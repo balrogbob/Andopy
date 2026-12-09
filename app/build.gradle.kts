@@ -54,6 +54,8 @@ android {
         resources.excludes += listOf(
             "META-INF/{AL2.0,LGPL2.1}",
             "META-INF/DEPENDENCIES",
+            "META-INF/LICENSE.md",
+            "META-INF/NOTICE.md",
             "META-INF/INDEX.LIST",
             "META-INF/versions/9/module-info.class",
             "META-INF/versions/*/module-info.class",
