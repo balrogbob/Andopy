@@ -109,4 +109,30 @@
     <string name="ai_openai_note">For a local model, run llama.cpp\'s llama-server (for example in Termux) or Ollama on this phone, or on a computer on your network and use its address. llama.cpp doesn\'t need a model name.</string>
     <string name="ai_ask_fix">Ask the assistant to fix</string>
     <string name="ai_fix_prompt">My program stopped with this error. Explain the cause and show the fix.\n\n```\n%1$s\n```</string>
+
+    <!-- MCP server -->
+    <string name="mcp_server">MCP server</string>
+    <string name="mcp_server_menu">MCP server…</string>
+    <string name="mcp_intro">Lets AI tools such as Claude Code, Claude Desktop or Cursor read, edit and run the Python files in your Andopy workspace, using the Model Context Protocol. Clients need the access token.</string>
+    <string name="mcp_enable">Run the MCP server</string>
+    <string name="mcp_allow_network">Allow other devices on the network</string>
+    <string name="mcp_allow_write">Allow changing files</string>
+    <string name="mcp_allow_run">Allow running Python and pip</string>
+    <string name="mcp_port">Port</string>
+    <string name="mcp_status_running">Running at:\n%1$s</string>
+    <string name="mcp_status_stopped">Not running.</string>
+    <string name="mcp_copy_token">Copy token</string>
+    <string name="mcp_new_token">New token</string>
+    <string name="mcp_new_token_confirm">Make a new access token? Clients using the old one will stop working.</string>
+    <string name="mcp_new_token_done">New token made. Tap Apply to use it.</string>
+    <string name="mcp_copy_claude">Copy Claude Code command</string>
+    <string name="mcp_copy_json">Copy JSON config</string>
+    <string name="mcp_apply">Apply</string>
+    <string name="mcp_started">Starting the MCP server…</string>
+    <string name="mcp_warning">Anyone with the token who can reach this device can read, change and run code in your workspace. Only allow other devices on networks you trust.</string>
+    <string name="mcp_starting">Starting…</string>
+    <string name="mcp_running">MCP server running</string>
+    <string name="mcp_channel">MCP server</string>
+    <string name="mcp_error_start">Could not start on port %1$d: %2$s</string>
+    <string name="mcp_file_changed">%1$s was changed by an MCP client. Your unsaved edits were kept; save to overwrite, or reopen the file to load the new version.</string>
 </resources>

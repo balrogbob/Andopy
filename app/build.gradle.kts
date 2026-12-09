@@ -12,8 +12,8 @@ android {
         applicationId = "io.github.balrogbob.andopy"
         minSdk = 24
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
 
         ndk {
             // Chaquopy ships Python 3.12+ for 64-bit ABIs only.
@@ -89,6 +89,9 @@ dependencies {
 
     // Official Anthropic SDK, for the Claude assistant.
     implementation("com.anthropic:anthropic-java:3.16.0")
+
+    // Small embedded HTTP server for the MCP server.
+    implementation("org.nanohttpd:nanohttpd:2.3.1")
 
     implementation(platform("io.github.Rosemoe.sora-editor:bom:0.23.6"))
     implementation("io.github.Rosemoe.sora-editor:editor")

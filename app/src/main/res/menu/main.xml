@@ -13,6 +13,7 @@
     <item android:id="@+id/action_arguments" android:title="@string/arguments" />
     <item android:id="@+id/action_repl" android:title="@string/python_console" />
     <item android:id="@+id/action_pip" android:title="@string/packages" />
+    <item android:id="@+id/action_mcp" android:title="@string/mcp_server_menu" />
     <item android:id="@+id/action_font_bigger" android:title="@string/font_bigger" />
     <item android:id="@+id/action_font_smaller" android:title="@string/font_smaller" />
     <item android:id="@+id/action_word_wrap" android:checkable="true" android:title="@string/word_wrap" />

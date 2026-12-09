@@ -1,6 +1,12 @@
 package io.github.balrogbob.andopy
 
+import android.Manifest
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.os.Build
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -22,6 +28,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.ActionBarDrawerToggle
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.view.GravityCompat
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -29,6 +36,8 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.appbar.MaterialToolbar
 import io.github.balrogbob.andopy.ai.AiSettingsDialog
 import io.github.balrogbob.andopy.ai.AssistantPanel
+import io.github.balrogbob.andopy.mcp.McpDialog
+import io.github.balrogbob.andopy.mcp.McpTools
 import io.github.rosemoe.sora.event.ContentChangeEvent
 import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.EditorSearcher
@@ -68,6 +77,40 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* the server runs either way */ }
+
+    /** Keeps the editor in step with changes made by MCP clients (which run in another process). */
+    private val mcpReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                McpTools.ACTION_FILES_CHANGED -> {
+                    refreshFiles()
+                    val open = (document as? Document.Local)?.file ?: return
+                    val paths = intent.getStringArrayExtra(McpTools.EXTRA_PATHS) ?: return
+                    if (open.absolutePath !in paths) return
+                    when {
+                        !open.isFile -> {
+                            document = null
+                            dirty = true
+                            updateTitle()
+                        }
+                        dirty -> toast(getString(R.string.mcp_file_changed, open.name))
+                        else -> reloadFromDisk(open)
+                    }
+                }
+                McpTools.ACTION_OPEN_FILE -> {
+                    val path = intent.getStringExtra(McpTools.EXTRA_PATH) ?: return
+                    val f = File(path)
+                    if (f.isFile) {
+                        drawer.closeDrawers()
+                        openDocument(Document.Local(f))
+                    }
+                }
+            }
+        }
+    }
 
     private val openDocumentLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -133,6 +176,12 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        val filter = IntentFilter().apply {
+            addAction(McpTools.ACTION_FILES_CHANGED)
+            addAction(McpTools.ACTION_OPEN_FILE)
+        }
+        ContextCompat.registerReceiver(this, mcpReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+
         Workspace.installExamples(this, prefs)
         refreshFiles()
 
@@ -164,6 +213,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        unregisterReceiver(mcpReceiver)
         editor.release()
     }
 
@@ -208,6 +258,23 @@ class MainActivity : AppCompatActivity() {
         dirty = false
         updateTitle()
         return true
+    }
+
+    private fun reloadFromDisk(file: File) {
+        val text = try {
+            file.readText()
+        } catch (e: Exception) {
+            return
+        }
+        if (text == editor.text.toString()) return
+        val line = editor.cursor.leftLine
+        loading = true
+        editor.setText(text)
+        loading = false
+        dirty = false
+        updateTitle()
+        val lastLine = (editor.text.lineCount - 1).coerceAtLeast(0)
+        editor.setSelection(line.coerceAtMost(lastLine), 0)
     }
 
     private fun setDocument(doc: Document) {
@@ -623,6 +690,13 @@ class MainActivity : AppCompatActivity() {
             R.id.action_arguments -> showArgsDialog()
             R.id.action_repl -> openRepl()
             R.id.action_pip -> showPipDialog()
+            R.id.action_mcp -> McpDialog.show(this) {
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
             R.id.action_font_bigger -> changeFontSize(1f)
             R.id.action_font_smaller -> changeFontSize(-1f)
             R.id.action_word_wrap -> {
