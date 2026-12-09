@@ -57,6 +57,8 @@ class AiSettings(context: Context) {
         LM_STUDIO("LM Studio (on your network)", "http://192.168.1.2:1234/v1", false),
         OPENAI("OpenAI", "https://api.openai.com/v1", true),
         OPENROUTER("OpenRouter", "https://openrouter.ai/api/v1", true),
+        OPENCODE_GO("OpenCode Go", "https://opencode.ai/zen/go/v1", true),
+        OPENCODE("OpenCode API", "https://opencode.ai/inference/openai/v1", true),
     }
 
     companion object {
