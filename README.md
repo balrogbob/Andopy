@@ -13,6 +13,7 @@ No ads, no accounts, no "premium" packages. Licensed under Apache 2.0.
 - **Packages:** install, uninstall and list packages with pip from inside the app. Pure-Python packages from PyPI install anywhere. Packages with native code (numpy, pandas, pillow…) need Android builds; the app points pip at [Chaquopy's package index](https://chaquo.com/pypi-13.1/) by default.
 - **Files:** a file browser for your workspace (create, rename and delete files and folders), plus opening and saving any file on the device through Android's file picker. "Open with Andopy" works from file managers.
 - **AI assistant** (optional, bring your own model): a chat panel beside the editor that can see the open file and selection, with quick actions (explain, find bugs, improve, add comments, write tests), "Ask the assistant to fix" after a crash, and one-tap insert or replace for code in answers. Works with Claude through the Anthropic API, or any OpenAI-compatible server, including a local llama.cpp or Ollama model. See [AI assistant](#ai-assistant).
+- **MCP server** (optional): lets AI tools you already use (Claude Code, Cursor, other MCP clients) read, edit and run the Python files on your phone, while you watch the changes in Andopy's editor. See [MCP server](#mcp-server).
 - Every program runs in its own process with a fresh interpreter, so a crash or infinite loop can never take the editor down with it.
 
 Python 3.13 is provided by [Chaquopy](https://github.com/chaquo/chaquopy) (MIT license). The editor is [Sora Editor](https://github.com/Rosemoe/sora-editor) (LGPL 2.1) with the MagicPython TextMate grammar (MIT license).
@@ -30,6 +31,36 @@ Open it with the ✦ button in the toolbar, then tap ⚙ to choose a model. Noth
 - **Others:** Ollama, LM Studio, OpenAI, OpenRouter and other servers with an OpenAI-compatible `/v1/chat/completions` endpoint work the same way. *Fetch* lists the server's models.
 
 API keys are encrypted with a key kept in the Android Keystore and never leave the device except in requests to the server you configured.
+
+## MCP server
+
+Andopy can run a [Model Context Protocol](https://modelcontextprotocol.io) server so that an AI tool on your computer (or anywhere that can reach the phone) can work on your Andopy workspace. Open **⋮ → MCP server…**, turn it on and tap **Apply**. A notification shows while it runs; tap **Stop** there or turn it off in the same dialog.
+
+Tools offered to clients:
+
+| Tool | What it does |
+| --- | --- |
+| `list_files`, `read_file` | Browse and read the workspace |
+| `write_file`, `edit_file`, `move_path`, `delete_path` | Change files (the editor reloads open files live) |
+| `run_python` | Run code or a script on the phone with Python 3.13, with arguments, stdin and a timeout; returns exit code, stdout and stderr |
+| `pip` | Install, list or remove packages |
+| `open_in_editor` | Show a file in Andopy's editor |
+
+**Connecting.** The dialog copies a ready-made command. For Claude Code:
+
+```sh
+claude mcp add --transport http andopy http://PHONE_IP:8765/mcp --header "Authorization: Bearer YOUR_TOKEN"
+```
+
+- **Over USB (most private):** keep "Allow other devices" off, run `adb forward tcp:8765 tcp:8765` on the computer, and use `http://127.0.0.1:8765/mcp`.
+- **Over Wi-Fi:** turn on "Allow other devices on the network" and use the phone's address shown in the dialog. Only do this on networks you trust.
+- **From the phone itself** (for example a client in Termux): use `http://127.0.0.1:8765/mcp`.
+- **From anywhere:** put the phone and computer on a private network such as [Tailscale](https://tailscale.com) and use the phone's Tailscale address. Cloud-hosted clients (such as Claude Code on the web) can only reach the phone through a public HTTPS tunnel; that exposes code execution on your phone to the internet, protected only by the token, so think twice.
+- **Clients that only support stdio** (such as Claude Desktop's local config) can use a bridge like `npx mcp-remote http://PHONE_IP:8765/mcp --header "Authorization: Bearer YOUR_TOKEN"`.
+
+**Security.** The server is off by default, requires the access token on every request, listens only on the phone itself unless you allow other devices, rejects browser requests from other sites, and can't reach files outside the workspace. You can turn off file changes or code running separately. Code run through MCP has the same access as code you run yourself in Andopy, including the network. Make a new token in the dialog if it leaks.
+
+Programs run one at a time and are stopped after their timeout (60 seconds by default). A program that ignores the stop request blocks further runs until you restart the server.
 
 ## Release signing
 
@@ -65,6 +96,7 @@ Requirements:
 | Editor screen, file browser, menus | `app/src/main/java/io/github/balrogbob/andopy/MainActivity.kt` |
 | Console screen (runs in the `:runner` process) | `ConsoleActivity.kt` |
 | stdin/stdout bridge between Python and the console | `ConsoleBridge.kt`, `app/src/main/python/andopy_runner.py` |
+| MCP server: service, HTTP/JSON-RPC, tools, settings | `app/src/main/java/io/github/balrogbob/andopy/mcp/` |
 | AI assistant: chat panel, settings, Claude and OpenAI-compatible backends | `app/src/main/java/io/github/balrogbob/andopy/ai/` |
 | Syntax highlighting setup | `EditorSetup.kt`, `app/src/main/assets/textmate/` |
 | Example scripts copied into the workspace on first start | `app/src/main/assets/examples/` |
