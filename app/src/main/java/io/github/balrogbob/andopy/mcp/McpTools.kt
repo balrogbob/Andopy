@@ -120,8 +120,9 @@ class McpTools(
             add(Tool(
                 "pip",
                 "Run pip on the device, e.g. [\"install\", \"requests\"], [\"list\"] or [\"uninstall\", \"-y\", \"rich\"]. " +
-                    "Packages install into Andopy's own site-packages. Pure-Python packages always work; packages with " +
-                    "native code need an Android build (add [\"--extra-index-url\", \"https://chaquo.com/pypi-13.1\"]).",
+                    "Packages install into Andopy's own site-packages. Only wheels install (no source builds on the device): " +
+                    "pure-Python packages work; packages with native code need an Android build " +
+                    "(add [\"--extra-index-url\", \"https://chaquo.com/pypi-13.1\"]). tkinter and Kivy are not available.",
                 schema(
                     "args" to JSONObject().put("type", "array").put("items", JSONObject().put("type", "string"))
                         .put("description", "Arguments after `pip`."),
