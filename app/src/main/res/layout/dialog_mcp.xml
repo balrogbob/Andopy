@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingHorizontal="20dp"
+        android:paddingTop="8dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/mcp_intro"
+            android:textAppearance="?attr/textAppearanceBodySmall" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/mcp_enabled"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/mcp_enable" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/mcp_network"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/mcp_allow_network" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/mcp_allow_write"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/mcp_allow_write" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/mcp_allow_run"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/mcp_allow_run" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/mcp_https"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/mcp_https" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/mcp_url_token"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/mcp_url_token" />
+
+        <EditText
+            android:id="@+id/mcp_public_url"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="@string/mcp_public_url"
+            android:importantForAutofill="no"
+            android:inputType="textUri"
+            android:singleLine="true" />
+
+        <Button
+            android:id="@+id/mcp_copy_connector"
+            style="@style/Widget.Andopy.SmallTextButton"
+            android:text="@string/mcp_copy_connector" />
+
+        <EditText
+            android:id="@+id/mcp_port"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="@string/mcp_port"
+            android:importantForAutofill="no"
+            android:inputType="number"
+            android:maxLength="5" />
+
+        <TextView
+            android:id="@+id/mcp_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:fontFamily="monospace"
+            android:textIsSelectable="true"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/mcp_copy_token"
+                style="@style/Widget.Andopy.SmallTextButton"
+                android:text="@string/mcp_copy_token" />
+
+            <Button
+                android:id="@+id/mcp_new_token"
+                style="@style/Widget.Andopy.SmallTextButton"
+                android:text="@string/mcp_new_token" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/mcp_copy_claude"
+                style="@style/Widget.Andopy.SmallTextButton"
+                android:text="@string/mcp_copy_claude" />
+
+            <Button
+                android:id="@+id/mcp_copy_json"
+                style="@style/Widget.Andopy.SmallTextButton"
+                android:text="@string/mcp_copy_json" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/mcp_cert_row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/mcp_copy_cert"
+                style="@style/Widget.Andopy.SmallTextButton"
+                android:text="@string/mcp_copy_cert" />
+
+            <Button
+                android:id="@+id/mcp_new_cert"
+                style="@style/Widget.Andopy.SmallTextButton"
+                android:text="@string/mcp_new_cert" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/mcp_fingerprint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:textIsSelectable="true"
+            android:textSize="11sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="@string/mcp_warning"
+            android:textAppearance="?attr/textAppearanceBodySmall"
+            android:textColor="@color/console_error" />
+    </LinearLayout>
+</ScrollView>

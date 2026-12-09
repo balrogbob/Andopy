@@ -12,6 +12,8 @@ No ads, no accounts, no "premium" packages. Licensed under Apache 2.0.
 - **Python console (REPL)** for trying things out interactively.
 - **Packages:** install, uninstall and list packages with pip from inside the app. Pure-Python packages from PyPI install anywhere. Packages with native code (numpy, pandas, pillow…) need Android builds; the app points pip at [Chaquopy's package index](https://chaquo.com/pypi-13.1/) by default.
 - **Files:** a file browser for your workspace (create, rename and delete files and folders), plus opening and saving any file on the device through Android's file picker. "Open with Andopy" works from file managers.
+- **AI assistant** (optional, bring your own model): a chat panel beside the editor that can see the open file and selection, with quick actions (explain, find bugs, improve, add comments, write tests), "Ask the assistant to fix" after a crash, and one-tap insert or replace for code in answers. Works with Claude through the Anthropic API, or any OpenAI-compatible server, including a local llama.cpp or Ollama model. See [AI assistant](#ai-assistant).
+- **MCP server** (optional): lets AI tools you already use (Claude Code, Cursor, other MCP clients) read, edit and run the Python files on your phone, while you watch the changes in Andopy's editor. See [MCP server](#mcp-server).
 - Every program runs in its own process with a fresh interpreter, so a crash or infinite loop can never take the editor down with it.
 
 Python 3.13 is provided by [Chaquopy](https://github.com/chaquo/chaquopy) (MIT license). The editor is [Sora Editor](https://github.com/Rosemoe/sora-editor) (LGPL 2.1) with the MagicPython TextMate grammar (MIT license).
@@ -19,6 +21,90 @@ Python 3.13 is provided by [Chaquopy](https://github.com/chaquo/chaquopy) (MIT l
 ## Download
 
 Every push is built by GitHub Actions. Open the [Actions tab](../../actions), choose the latest successful **Build APK** run and download the `andopy-debug-apk` artifact. Unzip it and install the APK (Android 7.0 or newer, 64-bit ARM or x86_64).
+
+## AI assistant
+
+Open it with the ✦ button in the toolbar, then tap ⚙ to choose a model. Nothing is sent anywhere until you set it up.
+
+- **Claude:** create an API key in the [Claude Console](https://console.anthropic.com/settings/keys) and paste it in. Requests go directly from your phone to the Anthropic API using the official Anthropic Java SDK, billed to your own Console account. The default model is `claude-opus-5-5`; `claude-sonnet-5-5` and `claude-haiku-5-5` are faster and cheaper.
+- **Local model with llama.cpp:** run `llama-server -m model.gguf --port 8080` (for example in [Termux](https://termux.dev) on the same phone, or on a computer on your network), choose *OpenAI-compatible server*, and pick the *llama.cpp server* preset (`http://127.0.0.1:8080/v1`). Use the computer's IP address instead of `127.0.0.1` for a server on your network.
+- **Others:** Ollama, LM Studio, OpenAI, OpenRouter and other servers with an OpenAI-compatible `/v1/chat/completions` endpoint work the same way. *Fetch* lists the server's models.
+- **OpenCode:** choose *OpenAI-compatible server*, pick the *OpenCode Go* (`https://opencode.ai/zen/go/v1`) or *OpenCode API* (`https://opencode.ai/inference/openai/v1`) preset and enter your OpenCode API key. Andopy identifies itself as `Andopy/<version>` and sends a stable `x-opencode-session` ID per conversation (a new one after *New chat*), as OpenCode asks of coding clients.
+
+API keys are encrypted with a key kept in the Android Keystore and never leave the device except in requests to the server you configured.
+
+## MCP server
+
+Andopy can run a [Model Context Protocol](https://modelcontextprotocol.io) server so that an AI tool on your computer (or anywhere that can reach the phone) can work on your Andopy workspace. Open **⋮ → MCP server…**, turn it on and tap **Apply**. A notification shows while it runs; tap **Stop** there or turn it off in the same dialog.
+
+Tools offered to clients:
+
+| Tool | What it does |
+| --- | --- |
+| `list_files`, `read_file` | Browse and read the workspace |
+| `write_file`, `edit_file`, `move_path`, `delete_path` | Change files (the editor reloads open files live) |
+| `run_python` | Run code or a script on the phone with Python 3.13, with arguments, stdin and a timeout; returns exit code, stdout and stderr |
+| `pip` | Install, list or remove packages |
+| `open_in_editor` | Show a file in Andopy's editor |
+
+**Connecting.** The server uses HTTPS by default. Andopy creates its own small certificate authority (CA) on first use and, each time the server starts, issues the server a certificate for the phone's current addresses. You trust the CA once on each computer, even if the phone's address changes later.
+
+**Copy Claude Code setup** in the dialog copies a ready-made script for macOS or Linux, along these lines:
+
+```sh
+cat > ~/.andopy-ca.pem <<'EOF'
+-----BEGIN CERTIFICATE-----
+...
+-----END CERTIFICATE-----
+EOF
+export NODE_EXTRA_CA_CERTS=~/.andopy-ca.pem   # also add this line to your shell profile
+claude mcp add --transport http andopy https://PHONE_IP:8765/mcp --header "Authorization: Bearer YOUR_TOKEN"
+```
+
+Claude Code must always be started with `NODE_EXTRA_CA_CERTS` set, or it reports `SELF_SIGNED_CERT_IN_CHAIN`. On Windows, save the certificate (**Copy certificate**) as a `.pem` file and run `setx NODE_EXTRA_CA_CERTS C:\path\to\andopy-ca.pem`. `NODE_EXTRA_CA_CERTS` holds a single file; if you already use it for another CA, append Andopy's certificate to that file. The dialog shows the certificate's SHA-256 fingerprint so you can check that it was copied intact. HTTPS can be turned off for clients that accept plain `http://`.
+
+- **Over USB (most private):** keep "Allow other devices" off, run `adb forward tcp:8765 tcp:8765` on the computer, and use `https://127.0.0.1:8765/mcp`.
+- **Over Wi-Fi:** turn on "Allow other devices on the network" and use the phone's address shown in the dialog. Only do this on networks you trust.
+- **From the phone itself** (for example a client in Termux): use `https://127.0.0.1:8765/mcp`.
+- **From anywhere:** put the phone and computer on a private network such as [Tailscale](https://tailscale.com) and use the phone's Tailscale address.
+- **Clients that connect from the cloud** (the Claude app's Claude Code, Claude Code on the web, claude.ai custom connectors): see the next section.
+- **Clients that only support stdio** (such as Claude Desktop's local config) can use a bridge like `npx mcp-remote https://PHONE_IP:8765/mcp --header "Authorization: Bearer YOUR_TOKEN"`, started with the same `NODE_EXTRA_CA_CERTS` variable.
+
+### Using Andopy from the Claude app (Claude Code in the cloud)
+
+Claude Code in the Claude app (Android, iOS or web) runs in Anthropic's cloud, so the connection to Andopy comes from the internet, not from your phone. It needs a public `https://` address with a normal certificate, and claude.ai connectors can't send the token header. The way to do it is a tunnel plus a connector URL that contains the token.
+
+1. **In Andopy** (**⋮ → MCP server…**): turn the server on, leave *Allow other devices* **off**, turn *Use HTTPS* **off** (the tunnel provides HTTPS), turn *Allow token in URL* **on**, and tap **Apply**.
+2. **Start a tunnel** on the phone. With [Termux](https://termux.dev) (from F-Droid or GitHub):
+
+   ```sh
+   pkg install cloudflared
+   cloudflared tunnel --url http://127.0.0.1:8765
+   ```
+
+   It prints an address like `https://random-words.trycloudflare.com`. That quick-tunnel address changes every time; a free Cloudflare account with a named tunnel gives you a fixed one.
+3. **Back in Andopy**, enter that address as the *Public tunnel address* and tap **Copy connector URL**. It copies `https://random-words.trycloudflare.com/mcp/YOUR_TOKEN`.
+4. **Add a custom connector** at [claude.ai/customize/connectors](https://claude.ai/customize/connectors) with that URL (no OAuth settings), then **start a new Claude Code session**: connectors are read when a session starts.
+
+The connector URL is a password: anyone who has it can read, change and run code on your phone while the server and tunnel are running. Keep the server off when you are not using it, and tap **New token** (then update the connector) if the URL leaks. Cloudflare terminates the HTTPS connection, so it can see the traffic; a named tunnel on your own account, or Tailscale Funnel, works the same way.
+
+**Security.** The server is off by default, encrypts traffic with HTTPS, requires the access token on every request (as a header, or in the URL only if you allow it), listens only on the phone itself unless you allow other devices, rejects browser requests from other sites, and can't reach files outside the workspace. You can turn off file changes or code running separately. Code run through MCP has the same access as code you run yourself in Andopy, including the network. Make a new token in the dialog if it leaks.
+
+Programs run one at a time and are stopped after their timeout (60 seconds by default). A program that ignores the stop request blocks further runs until you restart the server.
+
+## Release signing
+
+Android security scanners (Play Protect, antivirus apps) are more suspicious of apps signed with a debug key. To produce properly signed release APKs, create a release key once and keep it safe: every future update must be signed with the same key.
+
+```sh
+keytool -genkeypair -v -keystore andopy-release.jks -alias andopy \
+  -keyalg RSA -keysize 4096 -validity 10000
+base64 -w0 andopy-release.jks   # copy the output
+```
+
+Then add four repository secrets (*Settings → Secrets and variables → Actions*): `ANDOPY_KEYSTORE_BASE64` (the base64 text), `ANDOPY_KEYSTORE_PASSWORD`, `ANDOPY_KEY_ALIAS` (`andopy`) and `ANDOPY_KEY_PASSWORD`. From then on every build also produces an `andopy-release-apk` artifact, and pushing a tag like `v0.2.0` publishes a GitHub Release with the signed APK.
+
+Note: switching from the debug build to the signed release build requires uninstalling the debug build first (Android refuses updates signed with a different key). Copy your scripts out of `Android/data/io.github.balrogbob.andopy/files/projects` before uninstalling.
 
 ## Building
 
@@ -40,6 +126,8 @@ Requirements:
 | Editor screen, file browser, menus | `app/src/main/java/io/github/balrogbob/andopy/MainActivity.kt` |
 | Console screen (runs in the `:runner` process) | `ConsoleActivity.kt` |
 | stdin/stdout bridge between Python and the console | `ConsoleBridge.kt`, `app/src/main/python/andopy_runner.py` |
+| MCP server: service, HTTP/JSON-RPC, tools, settings | `app/src/main/java/io/github/balrogbob/andopy/mcp/` |
+| AI assistant: chat panel, settings, Claude and OpenAI-compatible backends | `app/src/main/java/io/github/balrogbob/andopy/ai/` |
 | Syntax highlighting setup | `EditorSetup.kt`, `app/src/main/assets/textmate/` |
 | Example scripts copied into the workspace on first start | `app/src/main/assets/examples/` |
 
@@ -50,6 +138,7 @@ Your scripts live in `Android/data/io.github.balrogbob.andopy/files/projects` on
 Ideas for future work:
 
 - Code completion and inline errors (Jedi, or a language server)
+- Run a GGUF model inside the app with llama.cpp, without a separate server
 - Tabs for several open files
 - Light theme and theme selection
 - Graphics output: matplotlib plots shown in the app, turtle, a simple GUI toolkit (Kivy or similar)

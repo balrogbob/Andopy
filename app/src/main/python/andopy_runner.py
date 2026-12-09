@@ -14,6 +14,7 @@ replace sys.stdin/stdout/stderr, sys.argv and the working directory.
 
 import ctypes
 import io
+import json
 import os
 import runpy
 import site
@@ -110,6 +111,11 @@ class _ConsoleIn(io.TextIOBase):
 def _setup(bridge, site_dir, home_dir):
     global _main_ident
     _main_ident = threading.get_ident()
+
+    # Never cache bytecode for user code: a file rewritten within the same second
+    # could otherwise be imported from a stale .pyc, and it keeps __pycache__
+    # folders out of the user's workspace.
+    sys.dont_write_bytecode = True
 
     sys.stdout = _ConsoleOut(bridge, False)
     sys.stderr = _ConsoleOut(bridge, True)
@@ -246,3 +252,120 @@ def _flush_std():
             stream.flush()
         except Exception:
             pass
+
+
+# ---- Headless runs for the MCP server --------------------------------------------------------
+
+_capture_lock = threading.Lock()
+
+
+class _CaptureBridge:
+    """A bridge that collects output in memory and reads stdin from a string."""
+
+    def __init__(self, stdin_text, limit):
+        self._stdin = io.StringIO(stdin_text or "")
+        self._limit = limit
+        self.out = []
+        self.err = []
+        self._sizes = [0, 0]
+        self.truncated = False
+
+    def write(self, text, is_err):
+        i = 1 if is_err else 0
+        room = self._limit - self._sizes[i]
+        if room <= 0:
+            self.truncated = True
+            return
+        if len(text) > room:
+            text = text[:room]
+            self.truncated = True
+        (self.err if is_err else self.out).append(text)
+        self._sizes[i] += len(text)
+
+    def readLine(self, timeout_ms):
+        return self._stdin.readline()  # "" means end of input
+
+
+def _forget_modules(root_dir):
+    """Unloads modules imported from the workspace, so edited files are re-imported."""
+    if not root_dir:
+        return
+    root = os.path.realpath(str(root_dir)) + os.sep
+    for name, module in list(sys.modules.items()):
+        f = getattr(module, "__file__", None)
+        if f and os.path.realpath(f).startswith(root):
+            del sys.modules[name]
+
+
+def run_capture(code, path, args, stdin_text, site_dir, home_dir, work_dir, root_dir, limit=200000):
+    """Runs inline ``code`` or the script at ``path`` and returns a JSON string with
+    exit_code, stdout, stderr and truncated. Runs are serialized because they share
+    the interpreter's sys.stdout and working directory."""
+    with _capture_lock:
+        saved = (sys.stdout, sys.stderr, sys.stdin, list(sys.argv), list(sys.path), os.getcwd())
+        bridge = _CaptureBridge(None if stdin_text is None else str(stdin_text), int(limit))
+        exit_code = 0
+        try:
+            _setup(bridge, site_dir, home_dir)
+            _forget_modules(root_dir)
+            args = [str(a) for a in (args or [])]
+            if path:
+                path = os.path.abspath(str(path))
+                exit_code = _exec(lambda: runpy.run_path(path, run_name="__main__"),
+                                  [path] + args, os.path.dirname(path), path)
+            else:
+                source = str(code)
+                filename = "<mcp>"
+                def run_inline():
+                    compiled = compile(source, filename, "exec")
+                    namespace = {"__name__": "__main__", "__builtins__": __builtins__}
+                    exec(compiled, namespace)
+                exit_code = _exec(run_inline, ["-c"] + args, str(work_dir) if work_dir else None, filename)
+        finally:
+            _flush_std()
+            sys.stdout, sys.stderr, sys.stdin, sys.argv, sys.path[:], cwd = saved
+            try:
+                os.chdir(cwd)
+            except OSError:
+                pass
+        return json.dumps({
+            "exit_code": exit_code,
+            "stdout": "".join(bridge.out),
+            "stderr": "".join(bridge.err),
+            "truncated": bridge.truncated,
+        })
+
+
+def _exec(run, argv, cwd, filename):
+    sys.argv = argv
+    if cwd:
+        sys.path.insert(0, cwd)
+        try:
+            os.chdir(cwd)
+        except OSError:
+            pass
+    try:
+        run()
+        return 0
+    except SystemExit as e:
+        return _exit_code(e)
+    except BaseException as e:
+        _print_exception(e, filename)
+        return 1
+
+
+def pip_capture(args, site_dir, home_dir, cache_dir, limit=200000):
+    """Runs pip and returns JSON like run_capture."""
+    with _capture_lock:
+        saved = (sys.stdout, sys.stderr, sys.stdin, list(sys.argv))
+        bridge = _CaptureBridge("", int(limit))
+        try:
+            exit_code = run_pip([str(a) for a in args], bridge, site_dir, home_dir, cache_dir)
+        finally:
+            sys.stdout, sys.stderr, sys.stdin, sys.argv = saved
+        return json.dumps({
+            "exit_code": exit_code,
+            "stdout": "".join(bridge.out),
+            "stderr": "".join(bridge.err),
+            "truncated": bridge.truncated,
+        })

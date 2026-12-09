@@ -12,8 +12,8 @@ android {
         applicationId = "io.github.balrogbob.andopy"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 4
+        versionName = "0.3.1"
 
         ndk {
             // Chaquopy ships Python 3.12+ for 64-bit ABIs only.
@@ -21,12 +21,26 @@ android {
         }
     }
 
+    // Release signing comes from environment variables (set by CI from repository secrets):
+    // ANDOPY_KEYSTORE (path to the .jks file), ANDOPY_KEYSTORE_PASSWORD, ANDOPY_KEY_ALIAS, ANDOPY_KEY_PASSWORD.
+    val releaseKeystore = System.getenv("ANDOPY_KEYSTORE")?.let { file(it) }?.takeIf { it.isFile }
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = releaseKeystore
+                storePassword = System.getenv("ANDOPY_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ANDOPY_KEY_ALIAS")
+                keyPassword = System.getenv("ANDOPY_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             // Python code calls into Kotlin classes by reflection, so keep shrinking off.
             isMinifyEnabled = false
-            // Until a real release key is configured, sign with the debug key so the APK installs.
-            signingConfig = signingConfigs.getByName("debug")
+            // Without a release key (e.g. local builds), fall back to the debug key so the APK still installs.
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 
@@ -37,7 +51,15 @@ android {
     }
 
     packaging {
-        resources.excludes += "META-INF/{AL2.0,LGPL2.1}"
+        resources.excludes += listOf(
+            "META-INF/{AL2.0,LGPL2.1}",
+            "META-INF/DEPENDENCIES",
+            "META-INF/LICENSE.md",
+            "META-INF/NOTICE.md",
+            "META-INF/INDEX.LIST",
+            "META-INF/versions/9/module-info.class",
+            "META-INF/versions/*/module-info.class",
+        )
     }
 }
 
@@ -66,6 +88,15 @@ dependencies {
     implementation("androidx.recyclerview:recyclerview:1.4.0")
     implementation("androidx.drawerlayout:drawerlayout:1.2.0")
     implementation("com.google.android.material:material:1.12.0")
+
+    // Official Anthropic SDK, for the Claude assistant.
+    implementation("com.anthropic:anthropic-java:3.16.0")
+
+    // Small embedded HTTP server for the MCP server.
+    implementation("org.nanohttpd:nanohttpd:2.3.1")
+
+    // Creates the certificates for the MCP server's HTTPS.
+    implementation("org.bouncycastle:bcpkix-jdk18on:1.87")
 
     implementation(platform("io.github.Rosemoe.sora-editor:bom:0.23.6"))
     implementation("io.github.Rosemoe.sora-editor:editor")

@@ -179,4 +179,11 @@
             android:layout_weight="1"
             android:paddingTop="4dp" />
     </LinearLayout>
+
+    <include
+        android:id="@+id/ai_panel"
+        layout="@layout/ai_panel"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_gravity="end" />
 </androidx.drawerlayout.widget.DrawerLayout>

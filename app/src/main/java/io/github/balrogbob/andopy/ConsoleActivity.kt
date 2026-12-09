@@ -48,6 +48,9 @@ class ConsoleActivity : AppCompatActivity() {
     private var running = false
     private var exitCode: Int? = null
 
+    /** The end of the program's error output, for "Ask the assistant to fix". */
+    private val errorTail = StringBuilder()
+
     private var errColor = 0
     private var inputColor = 0
     private var infoColor = 0
@@ -76,6 +79,10 @@ class ConsoleActivity : AppCompatActivity() {
         bridge = ConsoleBridge { chunks ->
             for (chunk in chunks) {
                 appendOutput(chunk.text, if (chunk.isErr) errColor else null)
+                if (chunk.isErr) {
+                    errorTail.append(chunk.text)
+                    if (errorTail.length > MAX_ERROR_CHARS) errorTail.delete(0, errorTail.length - MAX_ERROR_CHARS)
+                }
             }
         }
         bridge.onInputStateChanged = { waiting ->
@@ -224,6 +231,8 @@ class ConsoleActivity : AppCompatActivity() {
         menu.findItem(R.id.action_stop).isVisible = running
         menu.findItem(R.id.action_eof).isVisible = running
         menu.findItem(R.id.action_rerun).isVisible = !running && mode != MODE_PIP
+        menu.findItem(R.id.action_ask_ai).isVisible =
+            !running && mode == MODE_SCRIPT && (exitCode ?: 0) != 0 && errorTail.isNotBlank()
         return super.onPrepareOptionsMenu(menu)
     }
 
@@ -239,6 +248,10 @@ class ConsoleActivity : AppCompatActivity() {
             R.id.action_rerun -> {
                 // The editor relaunches us in a fresh process.
                 setResult(RESULT_RERUN, Intent().putExtras(intent))
+                finish()
+            }
+            R.id.action_ask_ai -> {
+                setResult(RESULT_ASK_AI, Intent().putExtra(EXTRA_ERROR, errorTail.toString().trim()))
                 finish()
             }
             R.id.action_copy -> {
@@ -272,6 +285,9 @@ class ConsoleActivity : AppCompatActivity() {
         const val MODE_PIP = "pip"
 
         const val RESULT_RERUN = android.app.Activity.RESULT_FIRST_USER + 1
+        const val RESULT_ASK_AI = android.app.Activity.RESULT_FIRST_USER + 2
+        const val EXTRA_ERROR = "error"
+        private const val MAX_ERROR_CHARS = 6000
 
         private const val MAX_OUTPUT_CHARS = 400_000
         private const val TRIMMED_OUTPUT_CHARS = 300_000

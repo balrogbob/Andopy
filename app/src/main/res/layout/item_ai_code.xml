@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginHorizontal="6dp"
+    android:layout_marginVertical="4dp"
+    android:background="@drawable/ai_code_bg"
+    android:orientation="vertical">
+
+    <HorizontalScrollView
+        android:id="@+id/code_scroll"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content">
+
+        <TextView
+            android:id="@+id/code_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:padding="8dp"
+            android:textColor="@color/editor_fg"
+            android:textIsSelectable="true"
+            android:textSize="12sp" />
+    </HorizontalScrollView>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="end"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/code_copy"
+            style="@style/Widget.Andopy.SmallTextButton"
+            android:text="@string/ai_copy" />
+
+        <Button
+            android:id="@+id/code_replace"
+            style="@style/Widget.Andopy.SmallTextButton"
+            android:text="@string/ai_replace_file" />
+
+        <Button
+            android:id="@+id/code_insert"
+            style="@style/Widget.Andopy.SmallTextButton"
+            android:text="@string/ai_insert" />
+    </LinearLayout>
+</LinearLayout>
