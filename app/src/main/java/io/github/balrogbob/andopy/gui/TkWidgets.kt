@@ -216,7 +216,7 @@ open class TkLabelWidget(host: GuiHost, id: Int, private val isButton: Boolean) 
 
 /** checkbutton and radiobutton. Python owns the variable; this only shows and reports the state. */
 class TkCheckWidget(host: GuiHost, id: Int, radio: Boolean) : TkWidget(host, id) {
-    private val button = if (radio) AppCompatRadioButton(context) else AppCompatCheckBox(context)
+    private val button: CompoundButton = if (radio) AppCompatRadioButton(context) else AppCompatCheckBox(context)
     override val view: View get() = button
     private var updating = false
     private var font = TkFont()
