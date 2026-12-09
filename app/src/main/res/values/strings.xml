@@ -42,6 +42,10 @@
     <string name="status_running">Running</string>
     <string name="status_waiting_input">Waiting for input</string>
     <string name="status_finished">Finished (exit code %1$d)</string>
+    <string name="show_app">Show app window</string>
+    <string name="show_console">Show console</string>
+    <string name="gui_keyboard">Keyboard</string>
+    <string name="gui_arrow_keys">Arrow keys</string>
     <string name="program_finished">[Program finished with exit code %1$d]</string>
     <string name="input_hint">Input</string>
     <string name="send">Send</string>

@@ -11,11 +11,13 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.graphics.Typeface
 import android.view.KeyEvent
+import android.view.View
 import android.view.Menu
 import android.view.MenuItem
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ScrollView
 import android.widget.TextView
@@ -27,6 +29,8 @@ import androidx.core.content.ContextCompat
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import com.google.android.material.appbar.MaterialToolbar
+import io.github.balrogbob.andopy.gui.GuiBridge
+import io.github.balrogbob.andopy.gui.GuiHost
 import kotlin.concurrent.thread
 
 /**
@@ -43,6 +47,14 @@ class ConsoleActivity : AppCompatActivity() {
     private lateinit var input: EditText
     private lateinit var sendButton: ImageButton
     private lateinit var bridge: ConsoleBridge
+    private lateinit var consolePane: View
+    private lateinit var guiPane: FrameLayout
+    private lateinit var gui: GuiHost
+
+    /** Whether the GUI program's window is shown instead of the console. */
+    private var guiShown = false
+    private var hadWindow = false
+    private var consoleTitle: CharSequence = ""
 
     private var runner: PyObject? = null
     private var running = false
@@ -68,6 +80,19 @@ class ConsoleActivity : AppCompatActivity() {
         setSupportActionBar(toolbar)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
         title = intent.getStringExtra(EXTRA_TITLE) ?: getString(R.string.console)
+        consoleTitle = title
+
+        consolePane = findViewById(R.id.console_pane)
+        guiPane = findViewById(R.id.gui_pane)
+        gui = GuiHost(this, guiPane, object : GuiHost.Listener {
+            override fun onWindowsChanged() = onGuiWindowsChanged()
+            override fun onGuiError(message: String) {
+                appendOutput(message, errColor)
+                errorTail.append(message)
+            }
+        })
+        // Python programs in this process find the GUI through this (see andopy_gui/_core.py).
+        GuiBridge.install(gui.bridge)
 
         errColor = ContextCompat.getColor(this, R.color.console_error)
         inputColor = ContextCompat.getColor(this, R.color.console_input)
@@ -108,7 +133,13 @@ class ConsoleActivity : AppCompatActivity() {
         }
         sendButton.setOnClickListener { sendInput() }
 
-        onBackPressedDispatcher.addCallback(this) { requestClose() }
+        onBackPressedDispatcher.addCallback(this) {
+            when {
+                guiShown && running && gui.requestClose() -> {}
+                guiShown -> showGui(false)
+                else -> requestClose()
+            }
+        }
 
         startProgram()
     }
@@ -150,8 +181,40 @@ class ConsoleActivity : AppCompatActivity() {
         }
     }
 
+    private fun onGuiWindowsChanged() {
+        val hasWindow = gui.visibleWindow != null
+        // Show a program's window when it first appears, and the console when the last one closes.
+        if (hasWindow && !hadWindow) showGui(true)
+        if (!hasWindow && guiShown) showGui(false)
+        hadWindow = hasWindow
+        updateTitle()
+        invalidateOptionsMenu()
+    }
+
+    private fun showGui(show: Boolean) {
+        guiShown = show && gui.visibleWindow != null
+        guiPane.visibility = if (guiShown) View.VISIBLE else View.INVISIBLE
+        consolePane.visibility = if (guiShown) View.GONE else View.VISIBLE
+        if (!guiShown) {
+            gui.arrowPadVisible = false
+            getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(guiPane.windowToken, 0)
+        }
+        updateTitle()
+        invalidateOptionsMenu()
+    }
+
+    private fun updateTitle() {
+        title = if (guiShown) gui.visibleWindow?.title ?: consoleTitle else consoleTitle
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (guiShown && running && gui.onKeyEvent(event)) return true
+        return super.dispatchKeyEvent(event)
+    }
+
     private fun onProgramFinished(code: Int) {
         bridge.flush()
+        gui.shutdown()
         running = false
         exitCode = code
         val ed = output.editableText
@@ -229,8 +292,14 @@ class ConsoleActivity : AppCompatActivity() {
         val mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_SCRIPT
         menu.findItem(R.id.action_interrupt).isVisible = running
         menu.findItem(R.id.action_stop).isVisible = running
-        menu.findItem(R.id.action_eof).isVisible = running
         menu.findItem(R.id.action_rerun).isVisible = !running && mode != MODE_PIP
+        val hasWindow = gui.visibleWindow != null
+        menu.findItem(R.id.action_show_app).isVisible = hasWindow && !guiShown
+        menu.findItem(R.id.action_show_console).isVisible = guiShown
+        menu.findItem(R.id.action_keyboard).isVisible = guiShown && running
+        menu.findItem(R.id.action_arrow_keys).isVisible = guiShown && running
+        menu.findItem(R.id.action_arrow_keys).isChecked = gui.arrowPadVisible
+        menu.findItem(R.id.action_eof).isVisible = running && !guiShown
         menu.findItem(R.id.action_ask_ai).isVisible =
             !running && mode == MODE_SCRIPT && (exitCode ?: 0) != 0 && errorTail.isNotBlank()
         return super.onPrepareOptionsMenu(menu)
@@ -240,6 +309,13 @@ class ConsoleActivity : AppCompatActivity() {
         when (item.itemId) {
             android.R.id.home -> requestClose()
             R.id.action_interrupt -> interruptProgram()
+            R.id.action_show_app -> showGui(true)
+            R.id.action_show_console -> showGui(false)
+            R.id.action_keyboard -> gui.showKeyboard()
+            R.id.action_arrow_keys -> {
+                gui.arrowPadVisible = !gui.arrowPadVisible
+                invalidateOptionsMenu()
+            }
             R.id.action_stop -> finish()
             R.id.action_eof -> {
                 appendOutput("^D\n", inputColor)

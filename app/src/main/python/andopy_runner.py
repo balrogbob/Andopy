@@ -117,6 +117,12 @@ def _setup(bridge, site_dir, home_dir):
     # folders out of the user's workspace.
     sys.dont_write_bytecode = True
 
+    # Our own tkinter and turtle must win over any stdlib copies.
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here in sys.path:
+        sys.path.remove(here)
+    sys.path.insert(0, here)
+
     sys.stdout = _ConsoleOut(bridge, False)
     sys.stderr = _ConsoleOut(bridge, True)
     sys.stdin = _ConsoleIn(bridge)

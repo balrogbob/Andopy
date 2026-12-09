@@ -10,10 +10,11 @@ No ads, no accounts, no "premium" packages. Licensed under Apache 2.0.
 - **Symbol bar** above the keyboard for the characters that are awkward to type on a phone (`( ) : = " [ ] { }` and Tab).
 - **Run** any script with one tap. Output appears in an interactive console that supports `input()`, coloured error tracebacks, Ctrl-C (interrupt), Ctrl-D (end of input) and stopping a stuck program.
 - **Python console (REPL)** for trying things out interactively.
-- **Packages:** install, uninstall and list packages with pip from inside the app. Pure-Python packages from PyPI install anywhere. Packages with native code (numpy, pandas, pillow…) need Android builds; the app points pip at [Chaquopy's package index](https://chaquo.com/pypi-13.1/) by default. pip installs wheels only, because an Android app can't build packages from source; tkinter and Kivy aren't available.
+- **Packages:** install, uninstall and list packages with pip from inside the app. Pure-Python packages from PyPI install anywhere. Packages with native code (numpy, pandas, pillow…) need Android builds; the app points pip at [Chaquopy's package index](https://chaquo.com/pypi-13.1/) by default. pip installs wheels only, because an Android app can't build packages from source. Kivy isn't available; tkinter is built in (see below).
 - **Files:** a file browser for your workspace (create, rename and delete files and folders), plus opening and saving any file on the device through Android's file picker. "Open with Andopy" works from file managers.
 - **AI assistant** (optional, bring your own model): a chat panel beside the editor that can see the open file and selection, with quick actions (explain, find bugs, improve, add comments, write tests), "Ask the assistant to fix" after a crash, and one-tap insert or replace for code in answers. Works with Claude through the Anthropic API, or any OpenAI-compatible server, including a local llama.cpp or Ollama model. See [AI assistant](#ai-assistant).
 - **MCP server** (optional): lets AI tools you already use (Claude Code, Cursor, other MCP clients) read, edit and run the Python files on your phone, while you watch the changes in Andopy's editor. See [MCP server](#mcp-server).
+- **GUI programs:** `tkinter`, `tkinter.ttk` and `turtle` work, drawn with native Android views. See [GUI programs](#gui-programs-tkinter-and-turtle).
 - Every program runs in its own process with a fresh interpreter, so a crash or infinite loop can never take the editor down with it.
 
 Python 3.13 is provided by [Chaquopy](https://github.com/chaquo/chaquopy) (MIT license). The editor is [Sora Editor](https://github.com/Rosemoe/sora-editor) (LGPL 2.1) with the MagicPython TextMate grammar (MIT license).
@@ -21,6 +22,25 @@ Python 3.13 is provided by [Chaquopy](https://github.com/chaquo/chaquopy) (MIT l
 ## Download
 
 Every push is built by GitHub Actions. Open the [Actions tab](../../actions), choose the latest successful **Build APK** run and download the `andopy-debug-apk` artifact. Unzip it and install the APK (Android 7.0 or newer, 64-bit ARM or x86_64).
+
+## GUI programs (tkinter and turtle)
+
+Andopy has its own `tkinter`: the same API, drawn with Android views instead of Tcl/Tk. When a program opens a window, the console switches to it; the toolbar buttons switch between the app and the console, and Back closes the window.
+
+Supported:
+
+- `Tk`, `Toplevel`, `Frame`, `LabelFrame`, `Label`, `Message`, `Button`, `Checkbutton`, `Radiobutton`, `Entry`, `Spinbox`, `Text`, `Scale`, `Listbox`, `Scrollbar`, `Canvas`, `Menu`, `Menubutton`, `OptionMenu`, `PanedWindow`, `PhotoImage` (PNG/GIF files, `put`, `get`, `copy`, `zoom`, `subsample`, `write`)
+- `pack`, `grid` and `place`, using Tk's own pack algorithm
+- `StringVar`/`IntVar`/`DoubleVar`/`BooleanVar` with traces, `after`, `bind` with event sequences, bindtags and canvas `tag_bind`
+- `ttk`: the themed widgets above plus `Combobox`, `Progressbar`, `Notebook`, `Separator`, `Sizegrip` and a basic `Style`
+- `messagebox`, `simpledialog`, `filedialog` (browses the device), `colorchooser`, `scrolledtext`, `font`
+- `turtle`, unchanged from the standard library
+
+Touch counts as mouse button 1 (`<Button-1>`, `<B1-Motion>`, `<ButtonRelease-1>`, `<Double-Button-1>`). The menu also offers the soft keyboard and an arrow-key pad for programs that read keys, and a hardware keyboard works too.
+
+Not supported (yet): `ttk.Treeview`, styling of `Text` tags, `Canvas.create_window`, `postscript`, raw Tcl (`tk.call`/`eval`). Units are Android dp, so a 400-pixel window fits on a phone.
+
+The `andopy_gui` package is where Andopy's own, Android-first GUI API will grow; `tkinter` is built on it.
 
 ## AI assistant
 
@@ -128,6 +148,8 @@ Requirements:
 | stdin/stdout bridge between Python and the console | `ConsoleBridge.kt`, `app/src/main/python/andopy_runner.py` |
 | MCP server: service, HTTP/JSON-RPC, tools, settings | `app/src/main/java/io/github/balrogbob/andopy/mcp/` |
 | AI assistant: chat panel, settings, Claude and OpenAI-compatible backends | `app/src/main/java/io/github/balrogbob/andopy/ai/` |
+| GUI toolkit: Android side (views, Tk layout, canvas) | `app/src/main/java/io/github/balrogbob/andopy/gui/` |
+| GUI toolkit: Python side | `app/src/main/python/andopy_gui/`, `app/src/main/python/tkinter/` |
 | Syntax highlighting setup | `EditorSetup.kt`, `app/src/main/assets/textmate/` |
 | Example scripts copied into the workspace on first start | `app/src/main/assets/examples/` |
 
@@ -141,7 +163,8 @@ Ideas for future work:
 - Run a GGUF model inside the app with llama.cpp, without a separate server
 - Tabs for several open files
 - Light theme and theme selection
-- Graphics output: matplotlib plots shown in the app, turtle, a simple GUI toolkit (Kivy or similar)
+- Graphics output: matplotlib plots shown in the app
+- More of Andopy's own GUI API (`andopy_gui`): gestures, Material widgets, layouts beyond Tk
 - Bundled scientific packages for offline use
 - Git integration
 - Projects with a configurable entry point

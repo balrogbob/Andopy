@@ -6,7 +6,7 @@ import android.os.Process
 import java.io.File
 
 object Workspace {
-    private const val EXAMPLES_VERSION = 1
+    private const val EXAMPLES_VERSION = 2
 
     /** Folder where the user's scripts live. Visible to file managers and over USB. */
     fun root(context: Context): File {
