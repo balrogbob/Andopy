@@ -71,4 +71,42 @@
     <string name="error_delete">Could not delete everything</string>
 
     <string name="about_text">Version %1$s\n\nA free and open-source Python IDE for Android. No ads, no paid features.\n\nYour scripts are stored in:\n%2$s\n\nPython is provided by Chaquopy (MIT license). The editor is Sora Editor (LGPL 2.1).</string>
+
+    <!-- Assistant -->
+    <string name="ai_assistant">Assistant</string>
+    <string name="ai_settings">Assistant settings</string>
+    <string name="ai_new_chat">New chat</string>
+    <string name="ai_not_configured">Not set up. Tap ⚙ to choose a model.</string>
+    <string name="ai_welcome">Ask about your code, or use a quick action below. With "Include current file" on, the assistant sees the open file and any selected text.\n\nCode in answers has buttons to insert it at the cursor or replace the whole file (both can be undone).</string>
+    <string name="ai_input_hint">Ask the assistant…</string>
+    <string name="ai_include_file">Include current file</string>
+    <string name="ai_thinking">Thinking…</string>
+    <string name="ai_error">Error: %1$s</string>
+    <string name="ai_stopped">[Stopped]</string>
+    <string name="ai_refused">[The model declined to answer this request.]</string>
+    <string name="ai_truncated">[The answer was cut off because it reached the length limit.]</string>
+    <string name="ai_insert">Insert</string>
+    <string name="ai_replace_file">Replace file</string>
+    <string name="ai_copy">Copy</string>
+    <string name="ai_inserted">Inserted at the cursor</string>
+    <string name="ai_replaced">File replaced. Use Undo to revert.</string>
+    <string name="ai_action_explain">Explain</string>
+    <string name="ai_action_bugs">Find bugs</string>
+    <string name="ai_action_improve">Improve</string>
+    <string name="ai_action_comments">Add comments</string>
+    <string name="ai_action_tests">Write tests</string>
+    <string name="ai_provider_claude">Claude (Anthropic API)</string>
+    <string name="ai_provider_openai">OpenAI-compatible server (llama.cpp, Ollama, LM Studio, OpenAI, OpenRouter…)</string>
+    <string name="ai_api_key">API key</string>
+    <string name="ai_api_key_optional">API key (if the server needs one)</string>
+    <string name="ai_claude_get_key">Get an API key from the Claude Console ↗</string>
+    <string name="ai_claude_note">Uses your own Anthropic API key, billed to your Console account. Keys are encrypted on this device and sent only to api.anthropic.com.</string>
+    <string name="ai_model">Model</string>
+    <string name="ai_base_url">Server URL (…/v1)</string>
+    <string name="ai_presets">Presets</string>
+    <string name="ai_fetch_models">Fetch</string>
+    <string name="ai_no_models">The server did not list any models</string>
+    <string name="ai_openai_note">For a local model, run llama.cpp\'s llama-server (for example in Termux) or Ollama on this phone, or on a computer on your network and use its address. llama.cpp doesn\'t need a model name.</string>
+    <string name="ai_ask_fix">Ask the assistant to fix</string>
+    <string name="ai_fix_prompt">My program stopped with this error. Explain the cause and show the fix.\n\n```\n%1$s\n```</string>
 </resources>

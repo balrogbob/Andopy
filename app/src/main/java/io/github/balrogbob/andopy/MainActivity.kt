@@ -27,6 +27,8 @@ import androidx.drawerlayout.widget.DrawerLayout
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.appbar.MaterialToolbar
+import io.github.balrogbob.andopy.ai.AiSettingsDialog
+import io.github.balrogbob.andopy.ai.AssistantPanel
 import io.github.rosemoe.sora.event.ContentChangeEvent
 import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.EditorSearcher
@@ -43,6 +45,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var replaceText: EditText
     private lateinit var pathLabel: TextView
     private lateinit var fileAdapter: FileListAdapter
+    private lateinit var assistant: AssistantPanel
 
     private var document: Document? = null
     private var dirty = false
@@ -51,10 +54,17 @@ class MainActivity : AppCompatActivity() {
 
     private val consoleLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            if (result.resultCode == ConsoleActivity.RESULT_RERUN) {
-                val extras = result.data?.extras
-                if (extras != null) {
-                    launchConsole(Intent(this, ConsoleActivity::class.java).putExtras(extras))
+            when (result.resultCode) {
+                ConsoleActivity.RESULT_RERUN -> {
+                    val extras = result.data?.extras
+                    if (extras != null) {
+                        launchConsole(Intent(this, ConsoleActivity::class.java).putExtras(extras))
+                    }
+                }
+                ConsoleActivity.RESULT_ASK_AI -> {
+                    val error = result.data?.getStringExtra(ConsoleActivity.EXTRA_ERROR).orEmpty()
+                    drawer.openDrawer(GravityCompat.END)
+                    assistant.ask(getString(R.string.ai_fix_prompt, error), forceIncludeFile = true)
                 }
             }
         }
@@ -103,10 +113,18 @@ class MainActivity : AppCompatActivity() {
         setupSymbolBar()
         setupFindBar()
         setupDrawer()
+        assistant = AssistantPanel(
+            activity = this,
+            root = findViewById(R.id.ai_panel),
+            editor = editor,
+            fileName = { document?.name },
+            openSettings = { AiSettingsDialog.show(this) { assistant.refreshHeader() } },
+        )
 
         onBackPressedDispatcher.addCallback(this) {
             when {
                 drawer.isDrawerOpen(GravityCompat.START) -> drawer.closeDrawer(GravityCompat.START)
+                drawer.isDrawerOpen(GravityCompat.END) -> drawer.closeDrawer(GravityCompat.END)
                 findBar.visibility == View.VISIBLE -> hideFindBar()
                 else -> {
                     saveIfNeeded()
@@ -591,6 +609,10 @@ class MainActivity : AppCompatActivity() {
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
             R.id.action_run -> runCurrent()
+            R.id.action_assistant -> {
+                if (drawer.isDrawerOpen(GravityCompat.END)) drawer.closeDrawer(GravityCompat.END)
+                else drawer.openDrawer(GravityCompat.END)
+            }
             R.id.action_undo -> editor.undo()
             R.id.action_redo -> editor.redo()
             R.id.action_save -> if (save()) toast(getString(R.string.saved))

@@ -21,4 +21,12 @@
         <item name="android:scaleType">center</item>
         <item name="android:tint">@color/editor_fg</item>
     </style>
+
+    <style name="Widget.Andopy.SmallTextButton" parent="Widget.Material3.Button.TextButton">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">40dp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:paddingHorizontal">10dp</item>
+        <item name="android:textSize">13sp</item>
+    </style>
 </resources>

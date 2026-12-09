@@ -4,6 +4,7 @@
     <item android:id="@+id/action_interrupt" android:icon="@drawable/ic_interrupt" android:title="@string/interrupt" app:showAsAction="ifRoom" />
     <item android:id="@+id/action_stop" android:icon="@drawable/ic_stop" android:title="@string/stop" app:showAsAction="always" />
     <item android:id="@+id/action_rerun" android:icon="@drawable/ic_run" android:title="@string/rerun" app:showAsAction="always" />
+    <item android:id="@+id/action_ask_ai" android:icon="@drawable/ic_assistant" android:title="@string/ai_ask_fix" app:showAsAction="ifRoom" />
     <item android:id="@+id/action_eof" android:title="@string/send_eof" />
     <item android:id="@+id/action_copy" android:title="@string/copy_output" />
     <item android:id="@+id/action_clear" android:title="@string/clear_output" />
