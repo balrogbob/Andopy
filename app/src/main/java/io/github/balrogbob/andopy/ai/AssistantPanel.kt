@@ -52,6 +52,8 @@ class AssistantPanel(
     private val send: ImageButton = root.findViewById(R.id.ai_send)
     private val includeFile: CheckBox = root.findViewById(R.id.ai_include_file)
     private val history = ArrayList<Entry>()
+    private var conversationId = java.util.UUID.randomUUID().toString()
+    private val userAgent = andopyUserAgent(activity)
 
     private var backend: ChatBackend? = null
     private var cancelRequested = false
@@ -105,7 +107,8 @@ class AssistantPanel(
         val answerView = addAssistantStreamingView()
         val reply = StringBuilder()
         val request = buildRequest()
-        val chat = ChatBackend.create(settings)
+        val chat = ChatBackend.create(settings, userAgent)
+        val conversation = conversationId
         backend = chat
         cancelRequested = false
         setBusy(true)
@@ -115,7 +118,7 @@ class AssistantPanel(
             var error: String? = null
             var note = StopNote.NONE
             try {
-                note = chat.stream(SYSTEM_PROMPT, request) { delta ->
+                note = chat.stream(SYSTEM_PROMPT, request, conversation) { delta ->
                     synchronized(reply) { reply.append(delta) }
                     if (!pendingUpdate) {
                         pendingUpdate = true
@@ -179,6 +182,7 @@ class AssistantPanel(
             return
         }
         history.clear()
+        conversationId = java.util.UUID.randomUUID().toString()
         messages.removeAllViews()
         showWelcome()
     }

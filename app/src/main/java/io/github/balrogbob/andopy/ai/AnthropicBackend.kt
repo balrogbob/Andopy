@@ -29,7 +29,7 @@ class AnthropicBackend(apiKey: String, private val model: String) : ChatBackend 
     @Volatile
     private var cancelled = false
 
-    override fun stream(system: String, messages: List<ChatMessage>, onText: (String) -> Unit): StopNote {
+    override fun stream(system: String, messages: List<ChatMessage>, conversationId: String, onText: (String) -> Unit): StopNote {
         val builder = MessageCreateParams.builder()
             .model(model)
             .maxTokens(64000L)

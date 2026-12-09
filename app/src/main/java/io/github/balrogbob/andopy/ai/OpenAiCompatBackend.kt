@@ -14,6 +14,7 @@ class OpenAiCompatBackend(
     private val baseUrl: String,
     private val apiKey: String,
     private val model: String,
+    private val userAgent: String,
 ) : ChatBackend {
 
     @Volatile
@@ -22,7 +23,7 @@ class OpenAiCompatBackend(
     @Volatile
     private var cancelled = false
 
-    override fun stream(system: String, messages: List<ChatMessage>, onText: (String) -> Unit): StopNote {
+    override fun stream(system: String, messages: List<ChatMessage>, conversationId: String, onText: (String) -> Unit): StopNote {
         val body = JSONObject().apply {
             // llama.cpp ignores the model name; most other servers require one.
             if (model.isNotBlank()) put("model", model)
@@ -44,6 +45,10 @@ class OpenAiCompatBackend(
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json")
             conn.setRequestProperty("Accept", "text/event-stream")
+            if (isOpenCode()) {
+                // OpenCode Go/Zen route and cache prompts per conversation using this header.
+                conn.setRequestProperty("x-opencode-session", conversationId)
+            }
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
 
             val code = conn.responseCode
@@ -106,7 +111,18 @@ class OpenAiCompatBackend(
         conn.connectTimeout = 15_000
         conn.readTimeout = 300_000 // local models on a phone can be slow to start answering
         if (apiKey.isNotBlank()) conn.setRequestProperty("Authorization", "Bearer $apiKey")
+        // Identify as Andopy rather than as a generic HTTP library (OpenCode Go requires this).
+        conn.setRequestProperty("User-Agent", userAgent)
         return conn
+    }
+
+    private fun isOpenCode(): Boolean {
+        val host = try {
+            URL(baseUrl).host.lowercase()
+        } catch (e: Exception) {
+            return false
+        }
+        return host == "opencode.ai" || host.endsWith(".opencode.ai")
     }
 
     private fun httpError(conn: HttpURLConnection, code: Int): String {

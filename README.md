@@ -29,6 +29,7 @@ Open it with the ✦ button in the toolbar, then tap ⚙ to choose a model. Noth
 - **Claude:** create an API key in the [Claude Console](https://console.anthropic.com/settings/keys) and paste it in. Requests go directly from your phone to the Anthropic API using the official Anthropic Java SDK, billed to your own Console account. The default model is `claude-opus-5-5`; `claude-sonnet-5-5` and `claude-haiku-5-5` are faster and cheaper.
 - **Local model with llama.cpp:** run `llama-server -m model.gguf --port 8080` (for example in [Termux](https://termux.dev) on the same phone, or on a computer on your network), choose *OpenAI-compatible server*, and pick the *llama.cpp server* preset (`http://127.0.0.1:8080/v1`). Use the computer's IP address instead of `127.0.0.1` for a server on your network.
 - **Others:** Ollama, LM Studio, OpenAI, OpenRouter and other servers with an OpenAI-compatible `/v1/chat/completions` endpoint work the same way. *Fetch* lists the server's models.
+- **OpenCode Go / Zen:** choose *OpenAI-compatible server* and enter the OpenAI-compatible base URL and API key from your OpenCode account. Andopy identifies itself as `Andopy/<version>` and sends a stable `x-opencode-session` ID per conversation (a new one after *New chat*), as OpenCode asks of coding clients.
 
 API keys are encrypted with a key kept in the Android Keystore and never leave the device except in requests to the server you configured.
 

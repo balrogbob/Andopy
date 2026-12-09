@@ -73,7 +73,9 @@ object AiSettingsDialog {
         val handler = Handler(Looper.getMainLooper())
         view.findViewById<Button>(R.id.ai_openai_fetch_models).setOnClickListener { button ->
             button.isEnabled = false
-            val backend = OpenAiCompatBackend(baseUrl.text.toString().trim(), openAiKey.text.toString().trim(), "")
+            val backend = OpenAiCompatBackend(
+                baseUrl.text.toString().trim(), openAiKey.text.toString().trim(), "", andopyUserAgent(activity),
+            )
             thread(isDaemon = true) {
                 val result = runCatching { backend.listModels() }
                 handler.post {
