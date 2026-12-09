@@ -21,7 +21,7 @@ Python 3.13 is provided by [Chaquopy](https://github.com/chaquo/chaquopy) (MIT l
 
 ## Download
 
-Every push is built by GitHub Actions. Open the [Actions tab](../../actions), choose the latest successful **Build APK** run and download the `andopy-debug-apk` artifact. Unzip it and install the APK (Android 7.0 or newer, 64-bit ARM or x86_64).
+Every push is built by GitHub Actions. Open the [Actions tab](../../actions), choose the latest successful **Build APK** run and download the `andopy-debug-apk` artifact. Unzip it and install the APK (Android 7.0 or newer, 64-bit ARM or x86_64). Debug builds are all signed with the same key (`app/debug.keystore`, committed on purpose), so a newer one installs as an update and keeps your scripts and settings. Release builds use your own key, so switching between debug and release APKs needs an uninstall.
 
 ## GUI programs (tkinter and turtle)
 

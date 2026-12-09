@@ -12,7 +12,8 @@ android {
         applicationId = "io.github.balrogbob.andopy"
         minSdk = 24
         targetSdk = 36
-        versionCode = 4
+        // CI builds count up with the run number, so each new APK installs as an update.
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.plus(100) ?: 4
         versionName = "0.3.1"
 
         ndk {
@@ -25,6 +26,14 @@ android {
     // ANDOPY_KEYSTORE (path to the .jks file), ANDOPY_KEYSTORE_PASSWORD, ANDOPY_KEY_ALIAS, ANDOPY_KEY_PASSWORD.
     val releaseKeystore = System.getenv("ANDOPY_KEYSTORE")?.let { file(it) }?.takeIf { it.isFile }
     signingConfigs {
+        // A fixed, public debug key (committed on purpose). Every debug build, local or CI, is signed
+        // with it, so a newer debug APK installs over an older one without wiping the app's data.
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         if (releaseKeystore != null) {
             create("release") {
                 storeFile = releaseKeystore

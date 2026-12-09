@@ -11,3 +11,4 @@ build/
 *.jks
 __pycache__/
 *.pyc
+!app/debug.keystore
