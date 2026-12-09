@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Andopy</string>
+    <string name="console">Console</string>
+    <string name="untitled">untitled</string>
+    <string name="device_file">File on device</string>
+    <string name="files">Files</string>
+    <string name="open_files">Open files</string>
+    <string name="close_files">Close files</string>
+
+    <string name="run">Run</string>
+    <string name="rerun">Run again</string>
+    <string name="undo">Undo</string>
+    <string name="redo">Redo</string>
+    <string name="save">Save</string>
+    <string name="saved">Saved</string>
+    <string name="new_file">New file</string>
+    <string name="new_folder">New folder</string>
+    <string name="open_from_device">Open from device…</string>
+    <string name="save_to_device">Save a copy to device…</string>
+    <string name="find_replace">Find and replace</string>
+    <string name="find">Find</string>
+    <string name="find_next">Next match</string>
+    <string name="find_previous">Previous match</string>
+    <string name="replace_with">Replace with</string>
+    <string name="replace">Replace</string>
+    <string name="replace_all">All</string>
+    <string name="close">Close</string>
+    <string name="arguments">Run arguments</string>
+    <string name="arguments_hint">Arguments passed to sys.argv</string>
+    <string name="python_console">Python console</string>
+    <string name="packages">Packages (pip)</string>
+    <string name="font_bigger">Larger text</string>
+    <string name="font_smaller">Smaller text</string>
+    <string name="word_wrap">Word wrap</string>
+    <string name="auto_save">Auto-save</string>
+    <string name="about">About</string>
+    <string name="rename">Rename</string>
+    <string name="delete">Delete</string>
+    <string name="confirm_delete">Delete %1$s? This cannot be undone.</string>
+
+    <string name="status_running">Running</string>
+    <string name="status_waiting_input">Waiting for input</string>
+    <string name="status_finished">Finished (exit code %1$d)</string>
+    <string name="program_finished">[Program finished with exit code %1$d]</string>
+    <string name="input_hint">Input</string>
+    <string name="send">Send</string>
+    <string name="interrupt">Interrupt (Ctrl-C)</string>
+    <string name="stop">Stop</string>
+    <string name="keep_running">Keep running</string>
+    <string name="send_eof">Send end of input (Ctrl-D)</string>
+    <string name="copy_output">Copy output</string>
+    <string name="clear_output">Clear output</string>
+    <string name="copied">Copied</string>
+    <string name="stop_program_title">Stop the program?</string>
+    <string name="stop_program_message">The program is still running. Leaving the console stops it.</string>
+
+    <string name="pip_packages_hint">Package names, e.g. requests rich</string>
+    <string name="pip_extra_index">Extra package index (optional)</string>
+    <string name="pip_note">Pure-Python packages from PyPI install anywhere. Packages with native code need Android builds; the default index above offers many (numpy, pandas, pillow…).</string>
+    <string name="pip_install">Install</string>
+    <string name="pip_uninstall">Uninstall</string>
+    <string name="pip_list">List</string>
+    <string name="pip_enter_package">Enter at least one package name</string>
+
+    <string name="error_open">Could not open the file: %1$s</string>
+    <string name="error_save">Could not save the file: %1$s</string>
+    <string name="error_exists">%1$s already exists</string>
+    <string name="error_invalid_name">That is not a valid name</string>
+    <string name="error_rename">Could not rename</string>
+    <string name="error_delete">Could not delete everything</string>
+
+    <string name="about_text">Version %1$s\n\nA free and open-source Python IDE for Android. No ads, no paid features.\n\nYour scripts are stored in:\n%2$s\n\nPython is provided by Chaquopy (MIT license). The editor is Sora Editor (LGPL 2.1).</string>
+</resources>

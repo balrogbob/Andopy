@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="editor_bg">#1E1F22</color>
+    <color name="editor_fg">#BCBEC4</color>
+    <color name="toolbar_bg">#2B2D30</color>
+    <color name="drawer_bg">#25272A</color>
+    <color name="accent">#FFD43B</color>
+    <color name="accent_blue">#4B8BBE</color>
+    <color name="file_selected">#2E436E</color>
+    <color name="console_error">#F75464</color>
+    <color name="console_input">#6AAB73</color>
+    <color name="console_info">#7A7E85</color>
+</resources>
