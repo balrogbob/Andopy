@@ -420,7 +420,7 @@ class TkScaleWidget(host: GuiHost, id: Int) : TkWidget(host, id) {
             if (o.has("sliderlength")) slider = o.optDouble("sliderlength").toFloat()
             if (o.has("showvalue")) showValue = o.optBoolean("showvalue")
             if (o.has("label")) label = o.optString("label")
-            if (o.has("state")) enabled = o.optString("state") != "disabled"
+            if (o.has("state")) active = o.optString("state") != "disabled"
             TkStyle.color(o, "background")?.let { bg = it }
             TkStyle.color(o, "foreground")?.let { fg = it }
             TkStyle.color(o, "troughcolor")?.let { trough = it }
@@ -443,7 +443,7 @@ class TkScaleWidget(host: GuiHost, id: Int) : TkWidget(host, id) {
         var slider = 30f
         var showValue = true
         var label = ""
-        var enabled = true
+        var active = true
         var bg = TkStyle.FACE
         var fg = Color.BLACK
         var trough = 0xFFC3C3C3.toInt()
@@ -507,7 +507,7 @@ class TkScaleWidget(host: GuiHost, id: Int) : TkWidget(host, id) {
                 }
                 paint.color = trough
                 canvas.drawRect(pad, y, w - pad, y + thickness, paint)
-                paint.color = if (enabled) TkStyle.ACCENT else TkStyle.DISABLED_FG
+                paint.color = if (active) TkStyle.ACCENT else TkStyle.DISABLED_FG
                 canvas.drawRect(sx, y, sx + slider, y + thickness, paint)
             } else {
                 var x = pad
@@ -524,7 +524,7 @@ class TkScaleWidget(host: GuiHost, id: Int) : TkWidget(host, id) {
                 }
                 paint.color = trough
                 canvas.drawRect(x, pad, x + thickness, h - pad, paint)
-                paint.color = if (enabled) TkStyle.ACCENT else TkStyle.DISABLED_FG
+                paint.color = if (active) TkStyle.ACCENT else TkStyle.DISABLED_FG
                 canvas.drawRect(x, sy, x + thickness, sy + slider, paint)
             }
             canvas.restore()
@@ -532,7 +532,7 @@ class TkScaleWidget(host: GuiHost, id: Int) : TkWidget(host, id) {
 
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(event: MotionEvent): Boolean {
-            if (!enabled) return false
+            if (!active) return false
             if (event.actionMasked == MotionEvent.ACTION_DOWN) parent?.requestDisallowInterceptTouchEvent(true)
             val f = if (horizontal) {
                 (event.x / d - pad - slider / 2) / (width / d - 2 * pad - slider)
