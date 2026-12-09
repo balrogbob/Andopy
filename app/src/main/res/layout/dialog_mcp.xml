@@ -47,6 +47,26 @@
             android:layout_height="wrap_content"
             android:text="@string/mcp_https" />
 
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/mcp_url_token"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/mcp_url_token" />
+
+        <EditText
+            android:id="@+id/mcp_public_url"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="@string/mcp_public_url"
+            android:importantForAutofill="no"
+            android:inputType="textUri"
+            android:singleLine="true" />
+
+        <Button
+            android:id="@+id/mcp_copy_connector"
+            style="@style/Widget.Andopy.SmallTextButton"
+            android:text="@string/mcp_copy_connector" />
+
         <EditText
             android:id="@+id/mcp_port"
             android:layout_width="match_parent"

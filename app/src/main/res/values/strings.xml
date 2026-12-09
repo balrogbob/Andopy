@@ -120,6 +120,12 @@
     <string name="mcp_allow_run">Allow running Python and pip</string>
     <string name="mcp_port">Port</string>
     <string name="mcp_https">Use HTTPS (needed by Claude Code)</string>
+    <string name="mcp_url_token">Allow token in URL (for claude.ai connectors)</string>
+    <string name="mcp_public_url">Public tunnel address, e.g. name.trycloudflare.com</string>
+    <string name="mcp_copy_connector">Copy connector URL</string>
+    <string name="mcp_public_url_needed">Enter the https:// address of your tunnel first</string>
+    <string name="mcp_url_token_enabled">Turned on \"Allow token in URL\". Tap Apply to use it.</string>
+    <string name="mcp_tunnel_https_hint">Point the tunnel at https://127.0.0.1, or turn HTTPS off here and point it at http://127.0.0.1.</string>
     <string name="mcp_copy_cert">Copy certificate</string>
     <string name="mcp_new_cert">New certificate</string>
     <string name="mcp_new_cert_confirm">Make a new certificate authority? Computers that trust the old one must trust the new one before they can connect again.</string>

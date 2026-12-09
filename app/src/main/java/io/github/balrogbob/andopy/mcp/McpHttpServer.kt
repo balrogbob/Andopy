@@ -19,13 +19,20 @@ class McpHttpServer(
 ) : NanoHTTPD(config.bindHost, config.port) {
 
     override fun serve(session: IHTTPSession): Response {
-        if (session.uri.trimEnd('/') != "/mcp") return text(Response.Status.NOT_FOUND, "Not found. The MCP endpoint is /mcp.")
+        val path = session.uri.trimEnd('/')
+        val pathToken = path.removePrefix("/mcp/").takeIf { path.startsWith("/mcp/") && !it.contains('/') }
+        if (path != "/mcp" && pathToken == null) {
+            return text(Response.Status.NOT_FOUND, "Not found. The MCP endpoint is /mcp.")
+        }
+        if (pathToken != null && !config.urlToken) {
+            return text(Response.Status.NOT_FOUND, "Not found. Turn on \"Allow token in URL\" in Andopy to use this address.")
+        }
 
         // Protection against DNS rebinding: browsers send Origin, MCP clients normally don't.
         session.headers["origin"]?.let { origin ->
             if (!isLocalOrigin(origin)) return text(Response.Status.FORBIDDEN, "Origin not allowed.")
         }
-        if (!authorized(session.headers["authorization"])) {
+        if (!authorized(session.headers["authorization"], pathToken)) {
             return text(Response.Status.UNAUTHORIZED, "Missing or wrong bearer token.").apply {
                 addHeader("WWW-Authenticate", "Bearer")
             }
@@ -84,7 +91,10 @@ class McpHttpServer(
         }
     }
 
-    private fun authorized(header: String?): Boolean {
+    private fun authorized(header: String?, pathToken: String?): Boolean {
+        if (pathToken != null) {
+            return MessageDigest.isEqual(config.token.toByteArray(), pathToken.toByteArray())
+        }
         val expected = "Bearer ${config.token}".toByteArray()
         val given = (header ?: "").trim().toByteArray()
         return MessageDigest.isEqual(expected, given)

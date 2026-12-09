@@ -30,6 +30,8 @@ object McpDialog {
         val allowRun = view.findViewById<MaterialSwitch>(R.id.mcp_allow_run)
         val allowWrite = view.findViewById<MaterialSwitch>(R.id.mcp_allow_write)
         val https = view.findViewById<MaterialSwitch>(R.id.mcp_https)
+        val urlToken = view.findViewById<MaterialSwitch>(R.id.mcp_url_token)
+        val publicUrl = view.findViewById<EditText>(R.id.mcp_public_url)
         val certRow = view.findViewById<android.view.View>(R.id.mcp_cert_row)
         val fingerprint = view.findViewById<TextView>(R.id.mcp_fingerprint)
         val port = view.findViewById<EditText>(R.id.mcp_port)
@@ -41,6 +43,8 @@ object McpDialog {
         allowRun.isChecked = saved.allowRun
         allowWrite.isChecked = saved.allowWrite
         https.isChecked = saved.https
+        urlToken.isChecked = saved.urlToken
+        publicUrl.setText(saved.publicUrl)
         fun showCert() {
             certRow.visibility = if (https.isChecked) android.view.View.VISIBLE else android.view.View.GONE
             fingerprint.visibility = certRow.visibility
@@ -58,6 +62,8 @@ object McpDialog {
             allowRun = allowRun.isChecked,
             allowWrite = allowWrite.isChecked,
             https = https.isChecked,
+            urlToken = urlToken.isChecked,
+            publicUrl = publicUrl.text.toString().trim(),
             token = token,
         )
 
@@ -92,6 +98,22 @@ object McpDialog {
                     append("export NODE_EXTRA_CA_CERTS=~/.andopy-ca.pem\n")
                     append(add).append('\n')
                 })
+            }
+        }
+        view.findViewById<Button>(R.id.mcp_copy_connector).setOnClickListener {
+            val cfg = current()
+            val url = cfg.connectorUrl()
+            when {
+                url == null -> publicUrl.error = activity.getString(R.string.mcp_public_url_needed)
+                !cfg.urlToken -> {
+                    urlToken.isChecked = true
+                    Toast.makeText(activity, R.string.mcp_url_token_enabled, Toast.LENGTH_LONG).show()
+                    copy("connector URL", url)
+                }
+                else -> copy("connector URL", url)
+            }
+            if (cfg.https && url != null) {
+                Toast.makeText(activity, R.string.mcp_tunnel_https_hint, Toast.LENGTH_LONG).show()
             }
         }
         view.findViewById<Button>(R.id.mcp_copy_cert).setOnClickListener { copy("certificate", McpTls.caPem(activity)) }
