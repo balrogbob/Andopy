@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A ">_" prompt in Python blue and yellow. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:strokeColor="#4B8BBE"
+        android:strokeWidth="8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M36,38 L52,54 L36,70" />
+    <path
+        android:strokeColor="#FFD43B"
+        android:strokeWidth="8"
+        android:strokeLineCap="round"
+        android:pathData="M58,70 L74,70" />
+</vector>

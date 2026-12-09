@@ -1,0 +1,280 @@
+package io.github.balrogbob.andopy
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.os.Process
+import android.text.Spannable
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
+import android.graphics.Typeface
+import android.view.KeyEvent
+import android.view.Menu
+import android.view.MenuItem
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.ImageButton
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.addCallback
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import com.chaquo.python.PyObject
+import com.chaquo.python.Python
+import com.google.android.material.appbar.MaterialToolbar
+import kotlin.concurrent.thread
+
+/**
+ * Runs one Python program (a script, the interactive console or pip) and shows its output.
+ *
+ * This activity lives in the separate ":runner" process. When it closes, the process is
+ * killed, so each run gets a fresh interpreter and runaway programs are always stopped.
+ */
+class ConsoleActivity : AppCompatActivity() {
+
+    private lateinit var toolbar: MaterialToolbar
+    private lateinit var scroll: ScrollView
+    private lateinit var output: TextView
+    private lateinit var input: EditText
+    private lateinit var sendButton: ImageButton
+    private lateinit var bridge: ConsoleBridge
+
+    private var runner: PyObject? = null
+    private var running = false
+    private var exitCode: Int? = null
+
+    private var errColor = 0
+    private var inputColor = 0
+    private var infoColor = 0
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_console)
+
+        toolbar = findViewById(R.id.toolbar)
+        scroll = findViewById(R.id.scroll)
+        output = findViewById(R.id.output)
+        input = findViewById(R.id.input)
+        sendButton = findViewById(R.id.send)
+
+        setSupportActionBar(toolbar)
+        supportActionBar?.setDisplayHomeAsUpEnabled(true)
+        title = intent.getStringExtra(EXTRA_TITLE) ?: getString(R.string.console)
+
+        errColor = ContextCompat.getColor(this, R.color.console_error)
+        inputColor = ContextCompat.getColor(this, R.color.console_input)
+        infoColor = ContextCompat.getColor(this, R.color.console_info)
+
+        output.setText("", TextView.BufferType.EDITABLE)
+        output.textSize = Prefs(this).fontSize
+
+        bridge = ConsoleBridge { chunks ->
+            for (chunk in chunks) {
+                appendOutput(chunk.text, if (chunk.isErr) errColor else null)
+            }
+        }
+        bridge.onInputStateChanged = { waiting ->
+            if (waiting && running) {
+                toolbar.subtitle = getString(R.string.status_waiting_input)
+                input.requestFocus()
+                getSystemService(InputMethodManager::class.java)
+                    ?.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+            } else if (running) {
+                toolbar.subtitle = getString(R.string.status_running)
+            }
+        }
+
+        input.setOnEditorActionListener { _, actionId, event ->
+            val isEnter = event != null && event.keyCode == KeyEvent.KEYCODE_ENTER &&
+                event.action == KeyEvent.ACTION_DOWN
+            if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE || isEnter) {
+                sendInput()
+                true
+            } else {
+                false
+            }
+        }
+        sendButton.setOnClickListener { sendInput() }
+
+        onBackPressedDispatcher.addCallback(this) { requestClose() }
+
+        startProgram()
+    }
+
+    private fun startProgram() {
+        val mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_SCRIPT
+        val path = intent.getStringExtra(EXTRA_PATH)
+        val args = intent.getStringArrayExtra(EXTRA_ARGS) ?: emptyArray()
+        val workDir = intent.getStringExtra(EXTRA_WORK_DIR)
+        val site = Workspace.sitePackages(this).absolutePath
+        val home = Workspace.home(this).absolutePath
+        val cache = Workspace.pipCache(this).absolutePath
+
+        running = true
+        toolbar.subtitle = getString(R.string.status_running)
+        invalidateOptionsMenu()
+
+        if (mode == MODE_PIP) {
+            appendOutput("$ pip ${args.joinToString(" ")}\n", infoColor, bold = true)
+        }
+
+        thread(name = "python-main", isDaemon = true) {
+            var code: Int
+            try {
+                val py = Python.getInstance()
+                val module = py.getModule("andopy_runner")
+                runner = module
+                val result = when (mode) {
+                    MODE_REPL -> module.callAttr("run_repl", bridge, site, home, workDir)
+                    MODE_PIP -> module.callAttr("run_pip", args, bridge, site, home, cache)
+                    else -> module.callAttr("run_script", path, bridge, site, home, args)
+                }
+                code = result?.toInt() ?: 0
+            } catch (e: Throwable) {
+                bridge.write("\n$e\n", true)
+                code = -1
+            }
+            runOnUiThread { onProgramFinished(code) }
+        }
+    }
+
+    private fun onProgramFinished(code: Int) {
+        bridge.flush()
+        running = false
+        exitCode = code
+        val ed = output.editableText
+        if (ed.isNotEmpty() && ed[ed.length - 1] != '\n') appendOutput("\n", null)
+        appendOutput(getString(R.string.program_finished, code) + "\n", infoColor, bold = true)
+        toolbar.subtitle = getString(R.string.status_finished, code)
+        input.isEnabled = false
+        sendButton.isEnabled = false
+        invalidateOptionsMenu()
+    }
+
+    private fun sendInput() {
+        if (!running) return
+        val line = input.text.toString()
+        input.text.clear()
+        appendOutput(line + "\n", inputColor)
+        bridge.submitLine(line)
+    }
+
+    private fun appendOutput(text: CharSequence, color: Int?, bold: Boolean = false) {
+        val atBottom = isScrolledToBottom()
+        val ed = output.editableText
+        val start = ed.length
+        ed.append(text)
+        if (color != null) {
+            ed.setSpan(ForegroundColorSpan(color), start, ed.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        if (bold) {
+            ed.setSpan(StyleSpan(Typeface.BOLD), start, ed.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        if (ed.length > MAX_OUTPUT_CHARS) {
+            ed.delete(0, ed.length - TRIMMED_OUTPUT_CHARS)
+        }
+        if (atBottom) {
+            scroll.post { scroll.scrollTo(0, output.bottom) }
+        }
+    }
+
+    private fun isScrolledToBottom(): Boolean {
+        val child = scroll.getChildAt(0) ?: return true
+        return scroll.scrollY + scroll.height >= child.bottom - SCROLL_SLOP_PX
+    }
+
+    private fun interruptProgram() {
+        val module = runner ?: return
+        // Interrupting needs the GIL, which a busy program may hold for a moment: don't block the UI.
+        thread(name = "python-interrupt", isDaemon = true) {
+            try {
+                module.callAttr("interrupt")
+            } catch (e: Throwable) {
+                // The program may have finished in the meantime.
+            }
+        }
+    }
+
+    private fun requestClose() {
+        if (!running) {
+            finish()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.stop_program_title)
+            .setMessage(R.string.stop_program_message)
+            .setPositiveButton(R.string.stop) { _, _ -> finish() }
+            .setNegativeButton(R.string.keep_running, null)
+            .show()
+    }
+
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        menuInflater.inflate(R.menu.console, menu)
+        return true
+    }
+
+    override fun onPrepareOptionsMenu(menu: Menu): Boolean {
+        val mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_SCRIPT
+        menu.findItem(R.id.action_interrupt).isVisible = running
+        menu.findItem(R.id.action_stop).isVisible = running
+        menu.findItem(R.id.action_eof).isVisible = running
+        menu.findItem(R.id.action_rerun).isVisible = !running && mode != MODE_PIP
+        return super.onPrepareOptionsMenu(menu)
+    }
+
+    override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        when (item.itemId) {
+            android.R.id.home -> requestClose()
+            R.id.action_interrupt -> interruptProgram()
+            R.id.action_stop -> finish()
+            R.id.action_eof -> {
+                appendOutput("^D\n", inputColor)
+                bridge.submitEof()
+            }
+            R.id.action_rerun -> {
+                // The editor relaunches us in a fresh process.
+                setResult(RESULT_RERUN, Intent().putExtras(intent))
+                finish()
+            }
+            R.id.action_copy -> {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("Andopy output", output.text.toString()))
+                Toast.makeText(this, R.string.copied, Toast.LENGTH_SHORT).show()
+            }
+            R.id.action_clear -> output.editableText.clear()
+            else -> return super.onOptionsItemSelected(item)
+        }
+        return true
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (isFinishing) {
+            // Ends the program (if still running) and gives the next run a clean interpreter.
+            Process.killProcess(Process.myPid())
+        }
+    }
+
+    companion object {
+        const val EXTRA_MODE = "mode"
+        const val EXTRA_PATH = "path"
+        const val EXTRA_ARGS = "args"
+        const val EXTRA_TITLE = "title"
+        const val EXTRA_WORK_DIR = "work_dir"
+
+        const val MODE_SCRIPT = "script"
+        const val MODE_REPL = "repl"
+        const val MODE_PIP = "pip"
+
+        const val RESULT_RERUN = android.app.Activity.RESULT_FIRST_USER + 1
+
+        private const val MAX_OUTPUT_CHARS = 400_000
+        private const val TRIMMED_OUTPUT_CHARS = 300_000
+        private const val SCROLL_SLOP_PX = 48
+    }
+}
