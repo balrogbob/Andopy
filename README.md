@@ -46,19 +46,30 @@ Tools offered to clients:
 | `pip` | Install, list or remove packages |
 | `open_in_editor` | Show a file in Andopy's editor |
 
-**Connecting.** The dialog copies a ready-made command. For Claude Code:
+**Connecting.** The server uses HTTPS by default. Andopy creates its own small certificate authority (CA) on first use and, each time the server starts, issues the server a certificate for the phone's current addresses. You trust the CA once on each computer, even if the phone's address changes later.
+
+**Copy Claude Code setup** in the dialog copies a ready-made script for macOS or Linux, along these lines:
 
 ```sh
-claude mcp add --transport http andopy http://PHONE_IP:8765/mcp --header "Authorization: Bearer YOUR_TOKEN"
+cat > ~/.andopy-ca.pem <<'EOF'
+-----BEGIN CERTIFICATE-----
+...
+-----END CERTIFICATE-----
+EOF
+export NODE_EXTRA_CA_CERTS=~/.andopy-ca.pem   # also add this line to your shell profile
+claude mcp add --transport http andopy https://PHONE_IP:8765/mcp --header "Authorization: Bearer YOUR_TOKEN"
 ```
 
-- **Over USB (most private):** keep "Allow other devices" off, run `adb forward tcp:8765 tcp:8765` on the computer, and use `http://127.0.0.1:8765/mcp`.
-- **Over Wi-Fi:** turn on "Allow other devices on the network" and use the phone's address shown in the dialog. Only do this on networks you trust.
-- **From the phone itself** (for example a client in Termux): use `http://127.0.0.1:8765/mcp`.
-- **From anywhere:** put the phone and computer on a private network such as [Tailscale](https://tailscale.com) and use the phone's Tailscale address. Cloud-hosted clients (such as Claude Code on the web) can only reach the phone through a public HTTPS tunnel; that exposes code execution on your phone to the internet, protected only by the token, so think twice.
-- **Clients that only support stdio** (such as Claude Desktop's local config) can use a bridge like `npx mcp-remote http://PHONE_IP:8765/mcp --header "Authorization: Bearer YOUR_TOKEN"`.
+Claude Code must always be started with `NODE_EXTRA_CA_CERTS` set, or it reports `SELF_SIGNED_CERT_IN_CHAIN`. On Windows, save the certificate (**Copy certificate**) as a `.pem` file and run `setx NODE_EXTRA_CA_CERTS C:\path\to\andopy-ca.pem`. `NODE_EXTRA_CA_CERTS` holds a single file; if you already use it for another CA, append Andopy's certificate to that file. The dialog shows the certificate's SHA-256 fingerprint so you can check that it was copied intact. HTTPS can be turned off for clients that accept plain `http://`.
 
-**Security.** The server is off by default, requires the access token on every request, listens only on the phone itself unless you allow other devices, rejects browser requests from other sites, and can't reach files outside the workspace. You can turn off file changes or code running separately. Code run through MCP has the same access as code you run yourself in Andopy, including the network. Make a new token in the dialog if it leaks.
+- **Over USB (most private):** keep "Allow other devices" off, run `adb forward tcp:8765 tcp:8765` on the computer, and use `https://127.0.0.1:8765/mcp`.
+- **Over Wi-Fi:** turn on "Allow other devices on the network" and use the phone's address shown in the dialog. Only do this on networks you trust.
+- **From the phone itself** (for example a client in Termux): use `https://127.0.0.1:8765/mcp`.
+- **From anywhere:** put the phone and computer on a private network such as [Tailscale](https://tailscale.com) and use the phone's Tailscale address.
+- **Clients that connect from the cloud** (Claude.ai and Claude Desktop custom connectors, Claude Code on the web) need a public HTTPS address with a publicly trusted certificate, which only a tunnel provides (for example Tailscale Funnel or Cloudflare Tunnel, pointed at the server with HTTPS turned off in Andopy). That puts code execution on your phone on the internet, protected only by the token, so think twice.
+- **Clients that only support stdio** (such as Claude Desktop's local config) can use a bridge like `npx mcp-remote https://PHONE_IP:8765/mcp --header "Authorization: Bearer YOUR_TOKEN"`, started with the same `NODE_EXTRA_CA_CERTS` variable.
+
+**Security.** The server is off by default, encrypts traffic with HTTPS, requires the access token on every request, listens only on the phone itself unless you allow other devices, rejects browser requests from other sites, and can't reach files outside the workspace. You can turn off file changes or code running separately. Code run through MCP has the same access as code you run yourself in Andopy, including the network. Make a new token in the dialog if it leaks.
 
 Programs run one at a time and are stopped after their timeout (60 seconds by default). A program that ignores the stop request blocks further runs until you restart the server.
 

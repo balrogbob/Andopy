@@ -41,6 +41,12 @@
             android:layout_height="wrap_content"
             android:text="@string/mcp_allow_run" />
 
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/mcp_https"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/mcp_https" />
+
         <EditText
             android:id="@+id/mcp_port"
             android:layout_width="match_parent"
@@ -91,6 +97,31 @@
                 style="@style/Widget.Andopy.SmallTextButton"
                 android:text="@string/mcp_copy_json" />
         </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/mcp_cert_row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/mcp_copy_cert"
+                style="@style/Widget.Andopy.SmallTextButton"
+                android:text="@string/mcp_copy_cert" />
+
+            <Button
+                android:id="@+id/mcp_new_cert"
+                style="@style/Widget.Andopy.SmallTextButton"
+                android:text="@string/mcp_new_cert" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/mcp_fingerprint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:textIsSelectable="true"
+            android:textSize="11sp" />
 
         <TextView
             android:layout_width="match_parent"

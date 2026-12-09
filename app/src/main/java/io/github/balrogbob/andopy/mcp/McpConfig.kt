@@ -15,6 +15,7 @@ data class McpConfig(
     val allowNetwork: Boolean,
     val allowRun: Boolean,
     val allowWrite: Boolean,
+    val https: Boolean,
     val token: String,
 ) {
     val bindHost: String get() = if (allowNetwork) "0.0.0.0" else "127.0.0.1"
@@ -24,12 +25,14 @@ data class McpConfig(
         .putExtra("allow_network", allowNetwork)
         .putExtra("allow_run", allowRun)
         .putExtra("allow_write", allowWrite)
+        .putExtra("https", https)
         .putExtra("token", token)
 
     /** Addresses clients can use, e.g. http://192.168.1.20:8765/mcp. */
     fun urls(): List<String> {
         val hosts = if (allowNetwork) lanAddresses() + "127.0.0.1" else listOf("127.0.0.1")
-        return hosts.distinct().map { "http://$it:$port/mcp" }
+        val scheme = if (https) "https" else "http"
+        return hosts.distinct().map { "$scheme://$it:$port/mcp" }
     }
 
     companion object {
@@ -42,6 +45,7 @@ data class McpConfig(
                 allowNetwork = intent.getBooleanExtra("allow_network", false),
                 allowRun = intent.getBooleanExtra("allow_run", true),
                 allowWrite = intent.getBooleanExtra("allow_write", true),
+                https = intent.getBooleanExtra("https", true),
                 token = token,
             )
         }
@@ -60,6 +64,7 @@ data class McpConfig(
                 allowNetwork = sp.getBoolean("allow_network", false),
                 allowRun = sp.getBoolean("allow_run", true),
                 allowWrite = sp.getBoolean("allow_write", true),
+                https = sp.getBoolean("https", true),
                 token = token,
             )
         }
@@ -70,6 +75,7 @@ data class McpConfig(
                 putBoolean("allow_network", config.allowNetwork)
                 putBoolean("allow_run", config.allowRun)
                 putBoolean("allow_write", config.allowWrite)
+                putBoolean("https", config.https)
                 putString("token", SecretStore.encrypt(config.token))
             }
         }

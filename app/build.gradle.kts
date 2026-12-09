@@ -12,8 +12,8 @@ android {
         applicationId = "io.github.balrogbob.andopy"
         minSdk = 24
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.3.1"
 
         ndk {
             // Chaquopy ships Python 3.12+ for 64-bit ABIs only.
@@ -92,6 +92,9 @@ dependencies {
 
     // Small embedded HTTP server for the MCP server.
     implementation("org.nanohttpd:nanohttpd:2.3.1")
+
+    // Creates the certificates for the MCP server's HTTPS.
+    implementation("org.bouncycastle:bcpkix-jdk18on:1.87")
 
     implementation(platform("io.github.Rosemoe.sora-editor:bom:0.23.6"))
     implementation("io.github.Rosemoe.sora-editor:editor")

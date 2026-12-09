@@ -61,12 +61,17 @@ class McpService : Service() {
                 lastActivity = activity
                 updateNotification()
             }
+            if (cfg.https) {
+                val hosts = if (cfg.allowNetwork) McpConfig.lanAddresses() else emptyList()
+                s.makeSecure(McpTls.serverSocketFactory(applicationContext, hosts), null)
+            }
             s.start(NanoHTTPD.SOCKET_READ_TIMEOUT, true)
             server = s
             writeStatus(this, running = true, urls = cfg.urls(), error = null)
             acquireLocks(cfg)
             updateNotification()
-        } catch (e: IOException) {
+        } catch (e: Exception) {
+            // IOException for a busy port; GeneralSecurityException if the certificate can't be made.
             writeStatus(this, running = false, urls = emptyList(), error = getString(R.string.mcp_error_start, cfg.port, e.message ?: e.toString()))
             stopSelf()
         }
@@ -91,7 +96,7 @@ class McpService : Service() {
 
     private fun updateNotification() {
         val cfg = config ?: return
-        val where = cfg.urls().first().removePrefix("http://").removeSuffix("/mcp")
+        val where = cfg.urls().first().substringAfter("://").removeSuffix("/mcp")
         val text = if (lastActivity.isEmpty()) where else "$where · $lastActivity"
         getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, buildNotification(text))
     }

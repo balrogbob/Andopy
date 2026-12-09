@@ -22,12 +22,16 @@ object McpDialog {
     fun show(activity: AppCompatActivity, beforeStart: () -> Unit) {
         val saved = McpConfig.load(activity)
         var token = saved.token
+        var certReset = false
         val view = activity.layoutInflater.inflate(R.layout.dialog_mcp, null)
 
         val enabled = view.findViewById<MaterialSwitch>(R.id.mcp_enabled)
         val network = view.findViewById<MaterialSwitch>(R.id.mcp_network)
         val allowRun = view.findViewById<MaterialSwitch>(R.id.mcp_allow_run)
         val allowWrite = view.findViewById<MaterialSwitch>(R.id.mcp_allow_write)
+        val https = view.findViewById<MaterialSwitch>(R.id.mcp_https)
+        val certRow = view.findViewById<android.view.View>(R.id.mcp_cert_row)
+        val fingerprint = view.findViewById<TextView>(R.id.mcp_fingerprint)
         val port = view.findViewById<EditText>(R.id.mcp_port)
         val status = view.findViewById<TextView>(R.id.mcp_status)
 
@@ -36,6 +40,16 @@ object McpDialog {
         network.isChecked = saved.allowNetwork
         allowRun.isChecked = saved.allowRun
         allowWrite.isChecked = saved.allowWrite
+        https.isChecked = saved.https
+        fun showCert() {
+            certRow.visibility = if (https.isChecked) android.view.View.VISIBLE else android.view.View.GONE
+            fingerprint.visibility = certRow.visibility
+            if (https.isChecked) {
+                fingerprint.text = activity.getString(R.string.mcp_fingerprint, McpTls.caFingerprint(activity))
+            }
+        }
+        https.setOnCheckedChangeListener { _, _ -> showCert() }
+        showCert()
         port.setText(saved.port.toString())
 
         fun current() = McpConfig(
@@ -43,6 +57,7 @@ object McpDialog {
             allowNetwork = network.isChecked,
             allowRun = allowRun.isChecked,
             allowWrite = allowWrite.isChecked,
+            https = https.isChecked,
             token = token,
         )
 
@@ -65,7 +80,32 @@ object McpDialog {
 
         view.findViewById<Button>(R.id.mcp_copy_claude).setOnClickListener {
             val cfg = current()
-            copy("command", "claude mcp add --transport http andopy ${cfg.urls().first()} --header \"Authorization: Bearer ${cfg.token}\"")
+            val add = "claude mcp add --transport http andopy ${cfg.urls().first()} --header \"Authorization: Bearer ${cfg.token}\""
+            if (!cfg.https) {
+                copy("command", add)
+            } else {
+                // Saves the CA certificate and points Claude Code at it (macOS/Linux shells).
+                copy("commands", buildString {
+                    append("# Save Andopy's certificate authority so Claude Code trusts the server\n")
+                    append("cat > ~/.andopy-ca.pem <<'EOF'\n").append(McpTls.caPem(activity)).append("EOF\n")
+                    append("# Claude Code must always start with this variable set: add this line to your shell profile\n")
+                    append("export NODE_EXTRA_CA_CERTS=~/.andopy-ca.pem\n")
+                    append(add).append('\n')
+                })
+            }
+        }
+        view.findViewById<Button>(R.id.mcp_copy_cert).setOnClickListener { copy("certificate", McpTls.caPem(activity)) }
+        view.findViewById<Button>(R.id.mcp_new_cert).setOnClickListener {
+            AlertDialog.Builder(activity)
+                .setMessage(R.string.mcp_new_cert_confirm)
+                .setPositiveButton(R.string.mcp_new_cert) { _, _ ->
+                    McpTls.resetCa(activity)
+                    certReset = true
+                    showCert()
+                    Toast.makeText(activity, R.string.mcp_new_cert_done, Toast.LENGTH_LONG).show()
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
         }
         view.findViewById<Button>(R.id.mcp_copy_json).setOnClickListener {
             val cfg = current()
@@ -92,7 +132,7 @@ object McpDialog {
             .setView(view)
             .setPositiveButton(R.string.mcp_apply) { _, _ ->
                 val cfg = current()
-                val changed = cfg != saved
+                val changed = cfg != saved || certReset
                 McpConfig.save(activity, cfg)
                 val isRunning = McpService.isRunning(activity)
                 when {
