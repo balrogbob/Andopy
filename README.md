@@ -12,6 +12,7 @@ No ads, no accounts, no "premium" packages. Licensed under Apache 2.0.
 - **Python console (REPL)** for trying things out interactively.
 - **Packages:** install, uninstall and list packages with pip from inside the app. Pure-Python packages from PyPI install anywhere. Packages with native code (numpy, pandas, pillow…) need Android builds; the app points pip at [Chaquopy's package index](https://chaquo.com/pypi-13.1/) by default.
 - **Files:** a file browser for your workspace (create, rename and delete files and folders), plus opening and saving any file on the device through Android's file picker. "Open with Andopy" works from file managers.
+- **AI assistant** (optional, bring your own model): a chat panel beside the editor that can see the open file and selection, with quick actions (explain, find bugs, improve, add comments, write tests), "Ask the assistant to fix" after a crash, and one-tap insert or replace for code in answers. Works with Claude through the Anthropic API, or any OpenAI-compatible server, including a local llama.cpp or Ollama model. See [AI assistant](#ai-assistant).
 - Every program runs in its own process with a fresh interpreter, so a crash or infinite loop can never take the editor down with it.
 
 Python 3.13 is provided by [Chaquopy](https://github.com/chaquo/chaquopy) (MIT license). The editor is [Sora Editor](https://github.com/Rosemoe/sora-editor) (LGPL 2.1) with the MagicPython TextMate grammar (MIT license).
@@ -19,6 +20,30 @@ Python 3.13 is provided by [Chaquopy](https://github.com/chaquo/chaquopy) (MIT l
 ## Download
 
 Every push is built by GitHub Actions. Open the [Actions tab](../../actions), choose the latest successful **Build APK** run and download the `andopy-debug-apk` artifact. Unzip it and install the APK (Android 7.0 or newer, 64-bit ARM or x86_64).
+
+## AI assistant
+
+Open it with the ✦ button in the toolbar, then tap ⚙ to choose a model. Nothing is sent anywhere until you set it up.
+
+- **Claude:** create an API key in the [Claude Console](https://console.anthropic.com/settings/keys) and paste it in. Requests go directly from your phone to the Anthropic API using the official Anthropic Java SDK, billed to your own Console account. The default model is `claude-opus-5-5`; `claude-sonnet-5-5` and `claude-haiku-5-5` are faster and cheaper.
+- **Local model with llama.cpp:** run `llama-server -m model.gguf --port 8080` (for example in [Termux](https://termux.dev) on the same phone, or on a computer on your network), choose *OpenAI-compatible server*, and pick the *llama.cpp server* preset (`http://127.0.0.1:8080/v1`). Use the computer's IP address instead of `127.0.0.1` for a server on your network.
+- **Others:** Ollama, LM Studio, OpenAI, OpenRouter and other servers with an OpenAI-compatible `/v1/chat/completions` endpoint work the same way. *Fetch* lists the server's models.
+
+API keys are encrypted with a key kept in the Android Keystore and never leave the device except in requests to the server you configured.
+
+## Release signing
+
+Android security scanners (Play Protect, antivirus apps) are more suspicious of apps signed with a debug key. To produce properly signed release APKs, create a release key once and keep it safe: every future update must be signed with the same key.
+
+```sh
+keytool -genkeypair -v -keystore andopy-release.jks -alias andopy \
+  -keyalg RSA -keysize 4096 -validity 10000
+base64 -w0 andopy-release.jks   # copy the output
+```
+
+Then add four repository secrets (*Settings → Secrets and variables → Actions*): `ANDOPY_KEYSTORE_BASE64` (the base64 text), `ANDOPY_KEYSTORE_PASSWORD`, `ANDOPY_KEY_ALIAS` (`andopy`) and `ANDOPY_KEY_PASSWORD`. From then on every build also produces an `andopy-release-apk` artifact, and pushing a tag like `v0.2.0` publishes a GitHub Release with the signed APK.
+
+Note: switching from the debug build to the signed release build requires uninstalling the debug build first (Android refuses updates signed with a different key). Copy your scripts out of `Android/data/io.github.balrogbob.andopy/files/projects` before uninstalling.
 
 ## Building
 
@@ -40,6 +65,7 @@ Requirements:
 | Editor screen, file browser, menus | `app/src/main/java/io/github/balrogbob/andopy/MainActivity.kt` |
 | Console screen (runs in the `:runner` process) | `ConsoleActivity.kt` |
 | stdin/stdout bridge between Python and the console | `ConsoleBridge.kt`, `app/src/main/python/andopy_runner.py` |
+| AI assistant: chat panel, settings, Claude and OpenAI-compatible backends | `app/src/main/java/io/github/balrogbob/andopy/ai/` |
 | Syntax highlighting setup | `EditorSetup.kt`, `app/src/main/assets/textmate/` |
 | Example scripts copied into the workspace on first start | `app/src/main/assets/examples/` |
 
@@ -50,6 +76,7 @@ Your scripts live in `Android/data/io.github.balrogbob.andopy/files/projects` on
 Ideas for future work:
 
 - Code completion and inline errors (Jedi, or a language server)
+- Run a GGUF model inside the app with llama.cpp, without a separate server
 - Tabs for several open files
 - Light theme and theme selection
 - Graphics output: matplotlib plots shown in the app, turtle, a simple GUI toolkit (Kivy or similar)
