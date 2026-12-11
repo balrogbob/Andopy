@@ -33,6 +33,15 @@ class AiSettings(context: Context) {
         get() = sp.getString("openai_model", "") ?: ""
         set(v) = sp.edit { putString("openai_model", v.trim()) }
 
+    /** Whether the OpenAI-compatible model takes images (many local models don't). */
+    var openAiVision: Boolean
+        get() = sp.getBoolean("openai_vision", false)
+        set(v) = sp.edit { putBoolean("openai_vision", v) }
+
+    /** Whether the current model can be sent images (every Claude model can). */
+    val canSeeImages: Boolean
+        get() = provider == Provider.ANTHROPIC || openAiVision
+
     var includeFile: Boolean
         get() = sp.getBoolean("include_file", true)
         set(v) = sp.edit { putBoolean("include_file", v) }

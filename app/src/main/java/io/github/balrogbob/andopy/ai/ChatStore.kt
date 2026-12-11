@@ -9,7 +9,7 @@ import java.io.File
  * Saved assistant conversations: one JSON file per chat in the app's private storage, holding the raw
  * text of every message. Saved after each question and answer, so a chat survives crashes and updates.
  */
-class ChatStore(context: Context) {
+class ChatStore(private val context: Context) {
     private val dir = File(context.filesDir, "chats").apply { mkdirs() }
 
     /** One round of an answer: what the model wrote, the tools it called, and what they returned. */
@@ -27,6 +27,8 @@ class ChatStore(context: Context) {
         val steps: List<Step> = emptyList(),
         val tail: String = "",
         val stop: String? = null,
+        /** Files the user attached to a question. */
+        val attachments: List<Attachment> = emptyList(),
     )
 
     class Chat(val id: String, var title: String?, val created: Long, var updated: Long, val messages: List<Message>)
@@ -55,6 +57,7 @@ class ChatStore(context: Context) {
                             put("tail", m.tail)
                         }
                         if (m.stop != null) put("stop", m.stop)
+                        if (m.attachments.isNotEmpty()) put("attachments", JSONArray().apply { m.attachments.forEach { put(it.toJson()) } })
                     })
                 }
             })
@@ -73,7 +76,14 @@ class ChatStore(context: Context) {
         save(chat)
     }
 
+    /** Deletes the chat and the images and files it kept in [MediaStore]. */
     fun delete(id: String) {
+        load(id)?.let { chat ->
+            val paths = chat.messages.flatMap { m ->
+                m.attachments.map { it.path } + m.steps.flatMap { s -> s.results.flatMap { r -> r.media.map { it.path } } }
+            }
+            MediaStore.deleteAll(context, paths)
+        }
         file(id).delete()
     }
 
@@ -88,7 +98,10 @@ class ChatStore(context: Context) {
             val tools = m.optJSONArray("tools")?.let { t -> (0 until t.length()).map { t.optString(it) } } ?: emptyList()
             val steps = m.optJSONArray("steps")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(::step) } }
                 ?: emptyList()
-            Message(role, m.optString("text"), tools, steps, m.optString("tail"), m.optString("stop").ifEmpty { null })
+            val attachments = m.optJSONArray("attachments")?.let { a ->
+                (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let { o -> Attachment.fromJson(o) } }
+            } ?: emptyList()
+            Message(role, m.optString("text"), tools, steps, m.optString("tail"), m.optString("stop").ifEmpty { null }, attachments)
         }
         return Chat(
             id = json.getString("id"),
@@ -105,7 +118,11 @@ class ChatStore(context: Context) {
             step.calls.forEach { put(JSONObject().put("id", it.id).put("name", it.name).put("input", it.input)) }
         })
         .put("results", JSONArray().apply {
-            step.results.forEach { put(JSONObject().put("id", it.id).put("content", it.content).put("error", it.isError)) }
+            step.results.forEach { r ->
+                put(JSONObject().put("id", r.id).put("content", r.content).put("error", r.isError).apply {
+                    if (r.media.isNotEmpty()) put("media", JSONArray().apply { r.media.forEach { put(mediaJson(it)) } })
+                })
+            }
         })
 
     private fun step(o: JSONObject): Step {
@@ -117,16 +134,24 @@ class ChatStore(context: Context) {
                 calls.optJSONObject(i)?.let { ToolCallRecord(it.optString("id"), it.optString("name"), it.optString("input", "{}")) }
             },
             (0 until results.length()).mapNotNull { i ->
-                results.optJSONObject(i)?.let { ToolResultRecord(it.optString("id"), it.optString("content"), it.optBoolean("error")) }
+                results.optJSONObject(i)?.let {
+                    val media = it.optJSONArray("media")?.let { a -> (0 until a.length()).mapNotNull { j -> a.optJSONObject(j)?.let(::media) } }
+                    ToolResultRecord(it.optString("id"), it.optString("content"), it.optBoolean("error"), media ?: emptyList())
+                }
             },
         )
     }
 
+    private fun mediaJson(m: Media) = JSONObject().put("path", m.path).put("mime", m.mime).put("name", m.name)
+
+    private fun media(o: JSONObject) = Media(o.optString("path"), o.optString("mime"), o.optString("name"))
+
     companion object {
         /** A title from the first question, until (or unless) the model names the chat. */
         fun fallbackTitle(chat: Chat): String {
-            val first = chat.messages.firstOrNull { it.role == ChatMessage.Role.USER }?.text?.lineSequence()
-                ?.firstOrNull { it.isNotBlank() }?.trim() ?: return "Empty chat"
+            val question = chat.messages.firstOrNull { it.role == ChatMessage.Role.USER } ?: return "Empty chat"
+            val first = question.text.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
+                ?: question.attachments.firstOrNull()?.name ?: return "Empty chat"
             return if (first.length <= 50) first else first.take(48).trimEnd() + "…"
         }
     }

@@ -11,7 +11,11 @@ import com.anthropic.errors.RateLimitException
 import com.anthropic.errors.UnauthorizedException
 import com.anthropic.helpers.BetaMessageAccumulator
 import com.anthropic.models.beta.AnthropicBeta
+import com.anthropic.models.beta.messages.BetaBase64ImageSource
+import com.anthropic.models.beta.messages.BetaBase64PdfSource
 import com.anthropic.models.beta.messages.BetaContentBlockParam
+import com.anthropic.models.beta.messages.BetaImageBlockParam
+import com.anthropic.models.beta.messages.BetaRequestDocumentBlock
 import com.anthropic.models.beta.messages.BetaMessageParam
 import com.anthropic.models.beta.messages.BetaOutputConfig
 import com.anthropic.models.beta.messages.BetaRawMessageStreamEvent
@@ -116,8 +120,8 @@ class AnthropicBackend(
                         ToolOutcome("Invalid tool input: ${e.message}", isError = true)
                     }
                     records.add(ToolCallRecord(call.id(), call.name(), inputText))
-                    outcomes.add(ToolResultRecord(call.id(), outcome.text, outcome.isError))
-                    toolResult(call.id(), outcome.text, outcome.isError)
+                    outcomes.add(ToolResultRecord(call.id(), outcome.text, outcome.isError, outcome.media))
+                    toolResult(call.id(), outcome.text, outcome.isError, outcome.media)
                 }
                 loop.add(LoopMessage.Results(results))
                 val text = message.content().mapNotNull { it.text().orElse(null)?.text() }.joinToString("")
@@ -166,12 +170,18 @@ class AnthropicBackend(
     private fun addHistory(builder: MessageCreateParams.Builder, m: ChatMessage) {
         when (m.role) {
             ChatMessage.Role.USER -> {
-                if (m.results.isEmpty()) {
+                if (m.results.isEmpty() && m.media.isEmpty()) {
                     builder.addUserMessage(m.content)
                 } else {
-                    // Tool results first, as the API requires, then any text.
-                    val blocks = m.results.map { toolResult(it.id, it.content, it.isError) }.toMutableList()
-                    if (m.content.isNotBlank()) blocks.add(BetaContentBlockParam.ofText(m.content))
+                    // Tool results first, as the API requires, then images and documents, then the text.
+                    val blocks = m.results.map { toolResult(it.id, it.content, it.isError, it.media) }.toMutableList()
+                    val notes = ArrayList<String>()
+                    for (media in m.media) {
+                        val block = mediaBlock(media)
+                        if (block != null) blocks.add(block) else notes.add(media.placeholder())
+                    }
+                    val text = (notes + listOf(m.content)).filter { it.isNotBlank() }.joinToString("\n\n")
+                    if (text.isNotBlank() || blocks.isEmpty()) blocks.add(BetaContentBlockParam.ofText(text.ifBlank { "(empty)" }))
                     builder.addUserMessageOfContentBlockParams(blocks)
                 }
             }
@@ -197,14 +207,38 @@ class AnthropicBackend(
         }
     }
 
-    private fun toolResult(id: String, text: String, isError: Boolean): BetaContentBlockParam =
-        BetaContentBlockParam.ofToolResult(
-            BetaToolResultBlockParam.builder()
-                .toolUseId(safeId(id))
-                .content(text.ifEmpty { "(empty)" })
-                .isError(isError)
+    private fun toolResult(id: String, text: String, isError: Boolean, media: List<Media> = emptyList()): BetaContentBlockParam {
+        val builder = BetaToolResultBlockParam.builder().toolUseId(safeId(id)).isError(isError)
+        val images = media.filter { it.isImage && it.exists() }
+        if (images.isEmpty()) {
+            builder.content(text.ifEmpty { "(empty)" })
+        } else {
+            // A screenshot goes back inside the tool result, next to its description.
+            val blocks = ArrayList<BetaToolResultBlockParam.Content.Block>()
+            blocks.add(BetaToolResultBlockParam.Content.Block.ofText(text.ifEmpty { "(image)" }))
+            for (image in images) blocks.add(BetaToolResultBlockParam.Content.Block.ofImage(imageSource(image)))
+            builder.contentOfBlocks(blocks)
+        }
+        return BetaContentBlockParam.ofToolResult(builder.build())
+    }
+
+    private fun imageSource(media: Media): BetaBase64ImageSource = BetaBase64ImageSource.builder()
+        .data(media.base64())
+        .mediaType(BetaBase64ImageSource.MediaType.of(media.mime))
+        .build()
+
+    /** An image or PDF as a content block, or null when it can't be sent (the caller says so in text). */
+    private fun mediaBlock(media: Media): BetaContentBlockParam? = when {
+        !media.exists() -> null
+        media.isImage -> BetaContentBlockParam.ofImage(BetaImageBlockParam.builder().source(imageSource(media)).build())
+        media.isPdf -> BetaContentBlockParam.ofDocument(
+            BetaRequestDocumentBlock.builder()
+                .source(BetaBase64PdfSource.builder().data(media.base64()).build())
+                .title(media.name)
                 .build(),
         )
+        else -> null
+    }
 
     /** Tool call IDs from another provider may hold characters the API rejects. */
     private fun safeId(id: String) = id.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifEmpty { "call" }

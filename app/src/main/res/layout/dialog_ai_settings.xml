@@ -134,6 +134,19 @@
                 android:layout_marginTop="4dp"
                 android:text="@string/ai_openai_note"
                 android:textAppearance="?attr/textAppearanceBodySmall" />
+
+            <CheckBox
+                android:id="@+id/ai_openai_vision"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/ai_openai_vision" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/ai_openai_vision_note"
+                android:textAppearance="?attr/textAppearanceBodySmall" />
         </LinearLayout>
 
         <TextView

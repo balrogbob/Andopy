@@ -16,6 +16,8 @@ class OpenAiCompatBackend(
     private val model: String,
     private val userAgent: String,
     private val maxToolRounds: Int = 25,
+    /** Whether the model takes images; when false they're replaced by a note. */
+    private val vision: Boolean = false,
 ) : ChatBackend {
 
     @Volatile
@@ -47,8 +49,10 @@ class OpenAiCompatBackend(
                         put(assistantWithCalls(m.content, m.calls.map { ToolCall(it.id, it.name, StringBuilder(it.input)) }))
                     m.role == ChatMessage.Role.USER && m.results.isNotEmpty() -> {
                         for (r in m.results) put(toolMessage(r.id, r.content, r.isError))
-                        if (m.content.isNotBlank()) put(JSONObject().put("role", "user").put("content", m.content))
+                        toolImages(m.results.flatMap { it.media })?.let { put(it) }
+                        if (m.content.isNotBlank() || m.media.isNotEmpty()) put(userMessage(m.content, m.media))
                     }
+                    m.role == ChatMessage.Role.USER -> put(userMessage(m.content, m.media))
                     else -> {
                         val role = if (m.role == ChatMessage.Role.USER) "user" else "assistant"
                         put(JSONObject().put("role", role).put("content", m.content))
@@ -85,8 +89,10 @@ class OpenAiCompatBackend(
                     ToolOutcome("Invalid tool input (the arguments must be a JSON object): ${e.message}", isError = true)
                 }
                 history.put(toolMessage(c.id, outcome.text, outcome.isError))
-                results.add(ToolResultRecord(c.id, outcome.text, outcome.isError))
+                results.add(ToolResultRecord(c.id, outcome.text, outcome.isError, outcome.media))
             }
+            // Tool messages can only hold text, so images (screenshots) follow in a user message.
+            toolImages(results.flatMap { it.media })?.let { history.put(it) }
             listener.onToolRound(
                 round.text,
                 round.calls.map { ToolCallRecord(it.id, it.name, it.arguments.toString().ifBlank { "{}" }) },
@@ -107,6 +113,41 @@ class OpenAiCompatBackend(
             }
         })
     }
+
+    /** A user message; with images (or files the model can't read) it becomes a list of parts. */
+    private fun userMessage(text: String, media: List<Media>): JSONObject {
+        val message = JSONObject().put("role", "user")
+        if (media.isEmpty()) return message.put("content", text)
+        val notes = ArrayList<String>()
+        val images = JSONArray()
+        for (m in media) {
+            if (vision && m.isImage && m.exists()) images.put(imagePart(m)) else notes.add(m.placeholder())
+        }
+        val body = (notes + listOf(text)).filter { it.isNotBlank() }.joinToString("\n\n")
+        if (images.length() == 0) return message.put("content", body)
+        val parts = JSONArray()
+        parts.put(JSONObject().put("type", "text").put("text", body.ifBlank { "(see the image)" }))
+        for (i in 0 until images.length()) parts.put(images.get(i))
+        return message.put("content", parts)
+    }
+
+    /** The images that tool calls returned, as a user message after the tool messages; null if none. */
+    private fun toolImages(media: List<Media>): JSONObject? {
+        val images = media.filter { it.isImage }
+        if (images.isEmpty()) return null
+        if (!vision) {
+            return JSONObject().put("role", "user").put(
+                "content",
+                "[Andopy: the tool returned ${images.size} image(s), not sent because this model is set up without image input.]",
+            )
+        }
+        val parts = JSONArray().put(JSONObject().put("type", "text").put("text", "[Andopy: the image(s) the tool call above returned.]"))
+        for (m in images) if (m.exists()) parts.put(imagePart(m))
+        return JSONObject().put("role", "user").put("content", parts)
+    }
+
+    private fun imagePart(m: Media) = JSONObject().put("type", "image_url")
+        .put("image_url", JSONObject().put("url", "data:${m.mime};base64,${m.base64()}"))
 
     private fun toolMessage(id: String, text: String, isError: Boolean) =
         JSONObject().put("role", "tool").put("tool_call_id", id).put("content", if (isError) "Error: $text" else text)

@@ -62,6 +62,10 @@ class ConsoleActivity : AppCompatActivity() {
     /** Shares the output with the assistant (see ConsoleLog). */
     private var log: ConsoleLog.Writer? = null
 
+    /** Answers the assistant's screenshot requests while the console is visible. */
+    private var screenshots: ConsoleScreenshot.Responder? = null
+    private var visible = false
+
     /** The end of the program's error output, for "Ask the assistant to fix". */
     private val errorTail = StringBuilder()
 
@@ -144,7 +148,19 @@ class ConsoleActivity : AppCompatActivity() {
             }
         }
 
+        screenshots = ConsoleScreenshot.Responder(this) { visible }.also { it.register() }
+
         startProgram()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        visible = true
+    }
+
+    override fun onStop() {
+        visible = false
+        super.onStop()
     }
 
     private fun startProgram() {
@@ -350,6 +366,7 @@ class ConsoleActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        screenshots?.unregister()
         super.onDestroy()
         if (isFinishing) {
             log?.stopped()

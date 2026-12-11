@@ -84,6 +84,14 @@
     <string name="ai_welcome">Ask about your code, or use a quick action below. With "Include current file" on, the assistant sees the open file and any selected text.\n\nThe assistant can edit the open file directly; every change can be undone. Tap a "▸" line to see its reasoning or what a tool did. Long-press in the editor for "Suggest code".</string>
     <string name="ai_input_hint">Ask the assistant…</string>
     <string name="ai_include_file">Include current file</string>
+    <string name="ai_attach">Attach files</string>
+    <string name="ai_attach_remove">Remove %1$s</string>
+    <string name="ai_attach_wait">Still adding the attached files…</string>
+    <string name="no_file_picker">No app to pick files with was found.</string>
+    <string name="ai_attach_failed">Couldn\'t attach %1$s: %2$s</string>
+    <string name="ai_attach_no_vision">This model is set up without image input, so it will only be told an image was attached. Turn on \"Model can see images\" in the assistant settings if it can.</string>
+    <string name="ai_openai_vision">Model can see images</string>
+    <string name="ai_openai_vision_note">Turn on for vision models (GPT-4o, Gemma 3, Qwen-VL, llava…). Lets you attach images and lets the assistant take screenshots of your program.</string>
     <string name="ai_thinking">Thinking…</string>
     <string name="ai_thinking_now">Thinking…</string>
     <string name="ai_thought">Thought</string>

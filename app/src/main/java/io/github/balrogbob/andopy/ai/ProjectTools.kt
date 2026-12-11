@@ -24,6 +24,8 @@ class ProjectTools(
     private val runOpenFile: () -> String?,
     /** Asks the user; [kind] is what "allow for this chat" remembers. */
     private val ask: (kind: String, title: String, message: String) -> Boolean,
+    /** Whether the user stopped the reply, so long waits can end early. */
+    private val cancelled: () -> Boolean = { false },
 ) {
     private val main = Handler(Looper.getMainLooper())
 
@@ -42,6 +44,20 @@ class ProjectTools(
             "Read the console: the newest run's status (running, waiting for input, exit code) and the end " +
                 "of its output, including tracebacks. Use it to diagnose errors after the user ran the program.",
             schema("max_chars" to prop("integer", "How much of the output's end to return. Default 8000, at most 50000.")),
+        ),
+        AiTool(
+            SCREENSHOT,
+            "See the program: take a screenshot of Andopy's console screen (the program's window, its GUI, " +
+                "OpenGL or game view, or its text output) after delay_seconds, which you choose: long enough for " +
+                "the program to reach the state you want to look at, e.g. 2–3 s for a window to open, more for an " +
+                "animation, a game or a slow start (numpy imports take a few seconds). With run = true the open file " +
+                "is started first, like run_file (the user is asked), and the delay counts from its start; " +
+                "otherwise the program already in the console is captured. Returns the image with the console's " +
+                "status and the end of its output. The program keeps running afterwards.",
+            schema(
+                "delay_seconds" to prop("number", "Seconds to wait before capturing, 0–120. Default 3."),
+                "run" to prop("boolean", "Run the open file first. Default false."),
+            ),
         ),
         AiTool(
             CREATE,
@@ -85,6 +101,7 @@ class ProjectTools(
         when (name) {
             RUN -> run(input.optInt("timeout_seconds", 20).coerceIn(1, 120))
             CONSOLE -> console(input.optInt("max_chars", 8000).coerceIn(200, 50_000))
+            SCREENSHOT -> screenshot(input.optDouble("delay_seconds", 3.0).let { if (it.isNaN()) 3.0 else it }.coerceIn(0.0, 120.0), input.optBoolean("run", false))
             CREATE -> create(input.getString("path"), input.getString("content"), input.optBoolean("overwrite", false))
             else -> error(name, "Unknown tool: $name")
         }
@@ -92,24 +109,31 @@ class ProjectTools(
         error(name, e.message ?: e.toString())
     }
 
-    private fun run(timeout: Int): EditorTools.Result {
-        val file = currentFile()
-        val name = file?.name ?: "the open file"
+    /** Asks, runs the open file and waits for the console to start it: the new run, or why not. */
+    private fun startRun(tool: String): Pair<ConsoleLog.Snapshot?, EditorTools.Result?> {
+        val name = currentFile()?.name ?: "the open file"
         if (!ask(RUN, "Let the assistant run $name?", "It opens in the console. A program that's running now is stopped first.")) {
-            return denied(RUN, "The user didn't allow running $name.")
+            return null to denied(tool, "The user didn't allow running $name.")
         }
         val before = ConsoleLog.read(context)?.runId
         val problem = onMain { runOpenFile() }
-        if (problem != null) return error(RUN, problem)
-
-        // Wait for the console to start this run, then for it to end or need the user.
+        if (problem != null) return null to error(tool, problem)
         val startBy = System.currentTimeMillis() + 15_000
         var snap = ConsoleLog.read(context)
         while ((snap == null || snap.runId == before) && System.currentTimeMillis() < startBy) {
             Thread.sleep(POLL_MS)
             snap = ConsoleLog.read(context)
         }
-        if (snap == null || snap.runId == before) return error(RUN, "The console didn't start.")
+        if (snap == null || snap.runId == before) return null to error(tool, "The console didn't start.")
+        return snap to null
+    }
+
+    private fun run(timeout: Int): EditorTools.Result {
+        val name = currentFile()?.name ?: "the open file"
+        // Wait for the console to start this run, then for it to end or need the user.
+        val (started, failure) = startRun(RUN)
+        if (failure != null) return failure
+        var snap = started
         val endBy = System.currentTimeMillis() + timeout * 1000L
         var windowSince = 0L
         while (snap!!.running && !snap.waitingForInput && System.currentTimeMillis() < endBy) {
@@ -131,6 +155,49 @@ class ProjectTools(
         val report = report(snap, maxChars, null)
         return EditorTools.Result(ToolOutcome(report), "Read the console (${state(snap, null)})", report)
     }
+
+    private fun screenshot(delay: Double, runFirst: Boolean): EditorTools.Result {
+        val startedAt: Long
+        if (runFirst) {
+            val (_, failure) = startRun(SCREENSHOT)
+            if (failure != null) return failure
+            startedAt = System.currentTimeMillis()
+        } else {
+            // No question here: the console is usually on top of the editor then, so a dialog would go
+            // unseen, and the capture only shows Andopy's own console, never other apps.
+            startedAt = System.currentTimeMillis()
+        }
+        val captureAt = startedAt + (delay * 1000).toLong()
+        while (System.currentTimeMillis() < captureAt) {
+            if (cancelled()) return error(SCREENSHOT, "Stopped by the user.")
+            Thread.sleep(minOf(POLL_MS, captureAt - System.currentTimeMillis()).coerceAtLeast(1))
+        }
+        val shot = ConsoleScreenshot.request(context)
+            ?: return error(
+                SCREENSHOT,
+                "The console isn't on screen, so there was nothing to capture. " +
+                    "Set run to true to start the open file, or ask the user to open the program.",
+            )
+        shot.error?.let { return error(SCREENSHOT, it) }
+        val bitmap = android.graphics.BitmapFactory.decodeFile(shot.file!!.path)
+        shot.file.delete()
+        if (bitmap == null) return error(SCREENSHOT, "The screenshot couldn't be read.")
+        val (w, h) = bitmap.width to bitmap.height
+        val image = MediaStore.saveImage(context, bitmap, "screenshot.png")
+        bitmap.recycle()
+        val snap = ConsoleLog.read(context)
+        val taken = "Screenshot of the console screen, ${formatSeconds((shot.time - startedAt) / 1000.0)} after " +
+            (if (runFirst) "the program started" else "the request") + " ($w×$h pixels on the device)."
+        val text = if (snap != null) taken + "\n\n" + report(snap, MAX_SHOT_CHARS, null) else taken
+        return EditorTools.Result(
+            ToolOutcome(text, media = listOf(image.toMedia())),
+            "Screenshot after ${formatSeconds(delay)}",
+            text,
+        )
+    }
+
+    private fun formatSeconds(s: Double): String =
+        if (s == Math.floor(s)) "${s.toLong()} s" else String.format(java.util.Locale.US, "%.1f s", s)
 
     private fun create(path: String, content: String, overwrite: Boolean): EditorTools.Result {
         if (path.isBlank()) return error(CREATE, "path is empty.")
@@ -234,12 +301,14 @@ class ProjectTools(
         const val RUN = "run_file"
         const val CONSOLE = "read_console"
         const val CREATE = "create_file"
+        const val SCREENSHOT = "screenshot"
         private const val READ = "read_file"
         private const val OVERWRITE = "overwrite"
         private const val POLL_MS = 200L
         private const val WINDOW_SETTLE_MS = 2000L
         private const val MAX_RUN_CHARS = 12_000
+        private const val MAX_SHOT_CHARS = 3_000
         private const val MAX_READ_BYTES = 1_000_000L
-        val NAMES = setOf(RUN, CONSOLE, CREATE)
+        val NAMES = setOf(RUN, CONSOLE, CREATE, SCREENSHOT)
     }
 }

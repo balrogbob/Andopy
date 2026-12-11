@@ -46,6 +46,8 @@ object AiSettingsDialog {
         openAiKey.setText(settings.openAiKey)
         openAiModel.setText(settings.openAiModel)
         openAiModel.threshold = 0
+        val vision = view.findViewById<android.widget.CheckBox>(R.id.ai_openai_vision)
+        vision.isChecked = settings.openAiVision
 
         fun showSection() {
             claudeSection.visibility = if (claude.isChecked) View.VISIBLE else View.GONE
@@ -109,6 +111,7 @@ object AiSettingsDialog {
                 settings.openAiBaseUrl = baseUrl.text.toString()
                 settings.openAiKey = openAiKey.text.toString()
                 settings.openAiModel = openAiModel.text.toString()
+                settings.openAiVision = vision.isChecked
                 toolRounds.text.toString().toIntOrNull()?.let { settings.maxToolRounds = it }
                 onSaved()
             }

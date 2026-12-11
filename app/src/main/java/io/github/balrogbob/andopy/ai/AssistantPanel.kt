@@ -60,6 +60,8 @@ class AssistantPanel(
         val tail: String = "",
         /** Why the answer ended early: "tool_limit", "stopped", "error" or "truncated". */
         val stop: String? = null,
+        /** Files attached to a question. */
+        val attachments: List<Attachment> = emptyList(),
     ) {
         /** The text as the model sees it, for answers saved before tool rounds were kept: it names the tools used. */
         fun requestText(): String {
@@ -104,7 +106,16 @@ class AssistantPanel(
     private val userAgent = andopyUserAgent(activity)
     private val editorTools = EditorTools(editor, fileName)
     private val skillsDialog = SkillsDialog(activity)
-    private val projectTools = ProjectTools(activity, currentFile, runFile, ::askPermission)
+    private val projectTools = ProjectTools(activity, currentFile, runFile, ::askPermission) { cancelRequested }
+
+    /** Files attached to the message being written, shown as chips above the input. */
+    private val pending = ArrayList<Attachment>()
+    private val attachmentRow: LinearLayout = root.findViewById(R.id.ai_attachments)
+    private val attachmentScroll: View = root.findViewById(R.id.ai_attachments_scroll)
+    private var importing = 0
+    private val attachLauncher = activity.registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris -> if (uris.isNotEmpty()) importAttachments(uris) }
 
     /** What the user allowed for the rest of this chat ("Allow for this chat"). */
     private val grants = java.util.Collections.synchronizedSet(HashSet<String>())
@@ -128,12 +139,28 @@ class AssistantPanel(
         root.findViewById<ImageButton>(R.id.ai_history).setOnClickListener { showConversations() }
         root.findViewById<ImageButton>(R.id.ai_skills).setOnClickListener { skillsDialog.show() }
         send.setOnClickListener {
-            if (busy) cancel() else {
+            if (busy) cancel() else if (importing > 0) {
+                toast(R.string.ai_attach_wait)
+            } else {
                 val text = input.text.toString().trim()
-                if (text.isNotEmpty()) {
+                if (text.isNotEmpty() || pending.isNotEmpty()) {
+                    if (!settings.isConfigured) {
+                        openSettings()
+                        return@setOnClickListener
+                    }
+                    val files = pending.toList()
                     input.text.clear()
-                    ask(text)
+                    pending.clear()
+                    showPending()
+                    ask(text, attachments = files)
                 }
+            }
+        }
+        root.findViewById<ImageButton>(R.id.ai_attach).setOnClickListener {
+            try {
+                attachLauncher.launch(arrayOf("*/*"))
+            } catch (e: android.content.ActivityNotFoundException) {
+                toast(R.string.no_file_picker)
             }
         }
         includeFile.isChecked = settings.includeFile
@@ -158,7 +185,7 @@ class AssistantPanel(
     }
 
     /** Sends [prompt] as the user's next message. */
-    fun ask(prompt: String, forceIncludeFile: Boolean = false) {
+    fun ask(prompt: String, forceIncludeFile: Boolean = false, attachments: List<Attachment> = emptyList()) {
         if (busy) return
         if (!settings.isConfigured) {
             openSettings()
@@ -170,8 +197,8 @@ class AssistantPanel(
 
         val attach = forceIncludeFile || includeFile.isChecked
         val context = if (attach) fileContext() else null
-        history.add(Entry(ChatMessage.Role.USER, prompt, context))
-        addUserBubble(prompt, attached = context != null)
+        history.add(Entry(ChatMessage.Role.USER, prompt, context, attachments = attachments))
+        addUserBubble(prompt, attached = context != null, attachments = attachments)
         persist()
         startReply()
     }
@@ -201,6 +228,7 @@ class AssistantPanel(
         scrollToBottom()
 
         val request = buildRequest()
+        val seesImages = settings.canSeeImages
         val chat = ChatBackend.create(settings, userAgent)
         val conversation = conversationId
         backend = chat
@@ -246,7 +274,9 @@ class AssistantPanel(
             try {
                 // The user's skills can change between requests, so they're read each time (off the main thread).
                 val skills = Skills.all(activity)
-                note = chat.run(systemPrompt(skills), request, conversation, editorTools.tools + projectTools.tools + Skills.tools(skills), listener)
+                // Screenshots are only offered to models that can see them.
+                val project = projectTools.tools.filter { it.name != ProjectTools.SCREENSHOT || seesImages }
+                note = chat.run(systemPrompt(skills), request, conversation, editorTools.tools + project + Skills.tools(skills), listener)
             } catch (e: ChatException) {
                 error = e.message
             } catch (e: Exception) {
@@ -332,8 +362,8 @@ class AssistantPanel(
 
     /** Saves the open chat, including a question still waiting for (or without) an answer. */
     private fun persist() {
-        val saved = history.map { ChatStore.Message(it.role, it.text, it.tools, it.steps, it.tail, it.stop) } +
-            listOfNotNull(failedQuestion?.let { ChatStore.Message(it.role, it.text) })
+        val saved = history.map { ChatStore.Message(it.role, it.text, it.tools, it.steps, it.tail, it.stop, it.attachments) } +
+            listOfNotNull(failedQuestion?.let { ChatStore.Message(it.role, it.text, attachments = it.attachments) })
         if (saved.isEmpty()) return
         val now = System.currentTimeMillis()
         if (chatCreated == 0L) chatCreated = now
@@ -357,13 +387,13 @@ class AssistantPanel(
         for (m in chat.messages) {
             when (m.role) {
                 ChatMessage.Role.USER -> {
-                    history.add(Entry(m.role, m.text, null))
-                    addUserBubble(m.text, attached = false)
+                    history.add(Entry(m.role, m.text, null, attachments = m.attachments))
+                    addUserBubble(m.text, attached = false, attachments = m.attachments)
                 }
                 ChatMessage.Role.ASSISTANT -> {
                     history.add(Entry(m.role, m.text, null, m.tools, m.steps, m.tail, m.stop))
                     val turn = TurnView()
-                    turn.showSaved(m.text, m.tools)
+                    turn.showSaved(m.text, m.tools, m.steps.flatMap { st -> st.results.flatMap { it.media } })
                     messages.addView(turn.root)
                     lastTurn = turn
                 }
@@ -373,7 +403,7 @@ class AssistantPanel(
             // The app stopped before this question was answered: offer to send it again.
             failedQuestion = history.removeAt(history.size - 1)
             val turn = TurnView()
-            turn.showSaved("", emptyList())
+            turn.showSaved("", emptyList(), emptyList())
             turn.notice(activity.getString(R.string.ai_unanswered), isError = false)
             messages.addView(turn.root)
             lastTurn = turn
@@ -524,10 +554,140 @@ class AssistantPanel(
             if (e.role == ChatMessage.Role.ASSISTANT) {
                 e.requestMessages()
             } else {
-                val content = if (i == lastUser && e.fileContext != null) e.fileContext + "\n\n" + e.text else e.text
-                listOf(ChatMessage(e.role, content))
+                val parts = listOfNotNull(
+                    attachmentText(e.attachments),
+                    if (i == lastUser) e.fileContext else null,
+                    e.text.ifBlank { null },
+                )
+                val media = e.attachments.filter { it.kind == Attachment.Kind.IMAGE || it.kind == Attachment.Kind.PDF }
+                    .map { it.toMedia() }
+                listOf(ChatMessage(e.role, parts.joinToString("\n\n").ifEmpty { "(see the attachment)" }, media = media))
             }
         }
+    }
+
+    /** Attached text files written into the message, and where other attached files were saved. */
+    private fun attachmentText(attachments: List<Attachment>): String? {
+        val out = ArrayList<String>()
+        for (a in attachments) {
+            when (a.kind) {
+                Attachment.Kind.TEXT -> {
+                    val body = runCatching { java.io.File(a.path).readText() }.getOrNull()
+                    out.add(
+                        if (body == null) "[Attached file `${a.name}`: no longer available]"
+                        else "Attached file `${a.name}`:\n```${fenceLanguage(a.name)}\n${body.trimEnd()}\n```",
+                    )
+                }
+                Attachment.Kind.FILE -> out.add(
+                    "[Attached file `${a.name}` (${MediaStore.describeSize(a.size)}, ${a.mime}): saved at ${a.path} " +
+                        "so programs can open it.]",
+                )
+                else -> {}
+            }
+        }
+        return if (out.isEmpty()) null else out.joinToString("\n\n")
+    }
+
+    private fun fenceLanguage(name: String) = when (name.substringAfterLast('.', "").lowercase()) {
+        "py", "pyw" -> "python"
+        "json" -> "json"
+        "md" -> "markdown"
+        "csv" -> "csv"
+        "html", "htm" -> "html"
+        "xml" -> "xml"
+        "toml" -> "toml"
+        "yaml", "yml" -> "yaml"
+        else -> ""
+    }
+
+    private fun importAttachments(uris: List<android.net.Uri>) {
+        importing++
+        thread(name = "attach", isDaemon = true) {
+            val added = ArrayList<Attachment>()
+            val errors = ArrayList<String>()
+            for (uri in uris) {
+                try {
+                    added.add(MediaStore.import(activity, uri))
+                } catch (e: Exception) {
+                    errors.add(activity.getString(R.string.ai_attach_failed, uri.lastPathSegment ?: "file", e.message ?: e.toString()))
+                }
+            }
+            handler.post {
+                importing--
+                pending.addAll(added)
+                showPending()
+                errors.firstOrNull()?.let { Toast.makeText(activity, it, Toast.LENGTH_LONG).show() }
+                if (added.any { it.kind == Attachment.Kind.IMAGE } && !settings.canSeeImages) {
+                    Toast.makeText(activity, R.string.ai_attach_no_vision, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    /** The chips of files waiting to be sent; tapping one removes it. */
+    private fun showPending() {
+        attachmentRow.removeAllViews()
+        attachmentScroll.visibility = if (pending.isEmpty()) View.GONE else View.VISIBLE
+        for (a in pending.toList()) {
+            val chip = LayoutInflater.from(activity).inflate(R.layout.item_ai_action, attachmentRow, false) as TextView
+            chip.text = a.label() + "  ✕"
+            chip.contentDescription = activity.getString(R.string.ai_attach_remove, a.name)
+            chip.setOnClickListener {
+                pending.remove(a)
+                // Not sent: its copy in the app's storage isn't needed.
+                MediaStore.deleteAll(activity, listOf(a.path))
+                showPending()
+            }
+            attachmentRow.addView(chip)
+        }
+    }
+
+    /** A row of small previews of [images]; tapping one shows it full size. */
+    private fun thumbnails(images: List<Media>): View? {
+        val shown = images.filter { it.isImage && it.exists() }
+        if (shown.isEmpty()) return null
+        val row = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(10), dp(2), dp(10), dp(6))
+        }
+        for (m in shown) {
+            val bitmap = decodeSampled(m.path, dp(THUMB_DP)) ?: continue
+            row.addView(android.widget.ImageView(activity).apply {
+                setImageBitmap(bitmap)
+                adjustViewBounds = true
+                maxHeight = dp(THUMB_DP)
+                contentDescription = m.name
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(THUMB_DP)).apply {
+                    marginEnd = dp(6)
+                }
+                setOnClickListener { showImage(m) }
+            })
+        }
+        return if (row.childCount == 0) null else HorizontalScrollView(activity).apply { addView(row) }
+    }
+
+    private fun showImage(m: Media) {
+        val metrics = activity.resources.displayMetrics
+        val bitmap = decodeSampled(m.path, maxOf(metrics.widthPixels, metrics.heightPixels)) ?: return
+        val view = android.widget.ImageView(activity).apply {
+            setImageBitmap(bitmap)
+            adjustViewBounds = true
+        }
+        androidx.appcompat.app.AlertDialog.Builder(activity)
+            .setTitle(m.name)
+            .setView(view)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
+    }
+
+    /** Decodes an image no larger than about [maxEdge] pixels, to keep memory low. */
+    private fun decodeSampled(path: String, maxEdge: Int): android.graphics.Bitmap? {
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeFile(path, bounds)
+        if (bounds.outWidth <= 0) return null
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxEdge) sample *= 2
+        return android.graphics.BitmapFactory.decodeFile(path, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
     }
 
     private fun fileContext(): String? {
@@ -710,6 +870,7 @@ class AssistantPanel(
             val section = Collapsible("🔧 " + result.title, monospace = true, error = error)
             section.setBody(diffColored(result.detail))
             add(section.view)
+            thumbnails(result.outcome.media)?.let { add(it) }
             toolNotes.add(if (error) "${result.title}: ${result.outcome.text}" else result.title)
         }
 
@@ -737,7 +898,7 @@ class AssistantPanel(
         fun tools(): List<String> = toolNotes.toList()
 
         /** Shows a saved answer: its tool calls as lines, then its text. */
-        fun showSaved(text: String, tools: List<String>) {
+        fun showSaved(text: String, tools: List<String>, images: List<Media>) {
             root.removeView(waiting)
             for (t in tools) {
                 root.addView(TextView(activity).apply {
@@ -748,6 +909,7 @@ class AssistantPanel(
                 })
             }
             toolNotes.addAll(tools)
+            thumbnails(images)?.let { root.addView(it) }
             if (text.isNotEmpty()) {
                 val box = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
                 renderMarkdown(box, text)
@@ -865,14 +1027,24 @@ class AssistantPanel(
         messages.addView(noteView(activity.getString(R.string.ai_welcome), isError = false))
     }
 
-    private fun addUserBubble(text: String, attached: Boolean) {
+    private fun addUserBubble(text: String, attached: Boolean, attachments: List<Attachment> = emptyList()) {
         val tv = baseText()
-        tv.text = if (attached) "$text\n📎 ${fileName() ?: "file"}" else text
+        val lines = listOfNotNull(
+            text.ifEmpty { null },
+            if (attached) "📎 ${fileName() ?: "file"}" else null,
+        ) + attachments.map { it.label() }
+        tv.text = lines.joinToString("\n")
         tv.setBackgroundResource(R.drawable.ai_user_bubble)
         tv.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             setMargins(dp(40), dp(10), 0, dp(4))
         }
         messages.addView(tv)
+        thumbnails(attachments.filter { it.kind == Attachment.Kind.IMAGE }.map { it.toMedia() })?.let { thumbs ->
+            thumbs.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(dp(40), 0, 0, 0) }
+            messages.addView(thumbs)
+        }
         scrollToBottom()
     }
 
@@ -1013,6 +1185,9 @@ class AssistantPanel(
         /** How often streamed text reaches the screen. */
         private const val FLUSH_MS = 80L
 
+        /** Height of image previews in the chat. */
+        private const val THUMB_DP = 96
+
         private val SYSTEM_PROMPT = """
             You are the coding assistant built into Andopy, a Python IDE running on an Android phone or tablet.
             The user writes Python 3.13 in a small-screen editor and runs it in a text console. The file open in the editor is `{file}`.
@@ -1033,6 +1208,8 @@ class AssistantPanel(
             - Only edit when the user asks for a change (fix, add, improve, write…). For questions and explanations, just answer.
             - Other files: read_file with path reads another file; create_file makes new files (modules, data, assets) next to the open file. Writing elsewhere or replacing a file asks the user.
             - Running and debugging: run_file runs the open file in the console (the user is asked first) and returns its output and exit status; read_console shows the newest run's output, e.g. a traceback after the user ran it. Run after a change only when that helps (to check a fix, or when the user asks); programs that wait for input or open a window keep running for the user.
+            - Seeing the program: screenshot captures the console screen (a window, GUI, OpenGL or game view, or the text output) after a delay you choose, optionally running the open file first. Use it to check how a GUI or game looks or behaves, or when the user says something looks wrong; pick a delay long enough for the program to get to the state you want to see.
+            - The user can attach files to a message: images and PDFs are shown to you, text files are included in the message, and other files are saved in the workspace's attachments folder (the message says where) so programs can open them.
             - Without tools, put code in fenced ```python blocks; the app gives each block buttons to insert it at the cursor or replace the whole file.
 
             How to answer:
