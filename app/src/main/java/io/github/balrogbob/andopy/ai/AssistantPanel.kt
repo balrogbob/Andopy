@@ -149,25 +149,20 @@ class AssistantPanel(
         cancelRequested = false
         setBusy(true)
 
+        // Deltas are queued and applied in batches: one main-thread update per token makes long answers crawl.
         val listener = object : TurnListener {
-            override fun onText(delta: String) {
-                handler.post { turn.text(delta) }
-            }
+            override fun onText(delta: String) = turn.queue(Kind.TEXT, delta)
 
-            override fun onThinking(delta: String) {
-                handler.post { turn.thinking(delta) }
-            }
+            override fun onThinking(delta: String) = turn.queue(Kind.THINKING, delta)
 
             override fun onToolCall(name: String, input: JSONObject): ToolOutcome {
                 if (cancelRequested) return ToolOutcome("Stopped by the user.", isError = true)
                 val result = editorTools.call(name, input)
-                handler.post { turn.tool(result) }
+                turn.queue(Kind.TOOL, result)
                 return result.outcome
             }
 
-            override fun onNotice(text: String) {
-                handler.post { turn.notice(text, isError = false) }
-            }
+            override fun onNotice(text: String) = turn.queue(Kind.NOTICE, text)
         }
 
         thread(name = "assistant", isDaemon = true) {
@@ -273,6 +268,8 @@ class AssistantPanel(
      * The views of one answer, in the order things happened: reasoning and tool calls as collapsed
      * sections, and the text, which is rendered as Markdown once the answer is complete.
      */
+    private enum class Kind { TEXT, THINKING, TOOL, NOTICE }
+
     private inner class TurnView {
         val root = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         private val waiting = baseText().apply {
@@ -281,58 +278,87 @@ class AssistantPanel(
         }
         private val textParts = ArrayList<Pair<LinearLayout, StringBuilder>>()
         private val toolNotes = ArrayList<String>()
-        private var streaming: Pair<TextView, StringBuilder>? = null
+
+        /** The text part being streamed: a plain (not selectable) view that is appended to, never re-set. */
+        private var streaming: TextView? = null
         private var thought: Collapsible? = null
-        private val thoughtText = StringBuilder()
-        private var pendingUpdate = false
         private var regenerate: View? = null
+
+        /** Events from the background thread, merged and applied in batches on the main thread. */
+        private val pending = ArrayList<Pair<Kind, Any>>()
+        private var flushScheduled = false
 
         init {
             root.addView(waiting)
         }
 
-        fun text(delta: String) {
-            endThought()
-            val current = streaming ?: run {
-                val box = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-                val tv = baseText()
-                box.addView(tv)
-                add(box)
-                val sb = StringBuilder()
-                textParts.add(box to sb)
-                (tv to sb).also { streaming = it }
-            }
-            current.second.append(delta)
-            if (!pendingUpdate) {
-                pendingUpdate = true
-                handler.postDelayed({
-                    pendingUpdate = false
-                    streaming?.let { (tv, sb) -> tv.text = sb }
-                    scrollToBottom()
-                }, 60)
+        /** Called from any thread. Consecutive text or thinking deltas are merged into one. */
+        fun queue(kind: Kind, payload: Any) {
+            synchronized(pending) {
+                val last = pending.lastOrNull()
+                if (last != null && last.first == kind && (kind == Kind.TEXT || kind == Kind.THINKING)) {
+                    (last.second as StringBuilder).append(payload as String)
+                } else {
+                    pending.add(kind to if (payload is String && kind != Kind.NOTICE) StringBuilder(payload) else payload)
+                }
+                if (!flushScheduled) {
+                    flushScheduled = true
+                    handler.postDelayed(::flush, FLUSH_MS)
+                }
             }
         }
 
-        fun thinking(delta: String) {
+        /** Applies everything queued so far. Runs on the main thread. */
+        fun flush() {
+            val items = synchronized(pending) {
+                flushScheduled = false
+                ArrayList(pending).also { pending.clear() }
+            }
+            if (items.isEmpty()) return
+            val follow = isAtBottom()
+            for ((kind, payload) in items) {
+                when (kind) {
+                    Kind.TEXT -> text(payload.toString())
+                    Kind.THINKING -> thinking(payload.toString())
+                    Kind.TOOL -> tool(payload as EditorTools.Result)
+                    Kind.NOTICE -> notice(payload as String, isError = false)
+                }
+            }
+            if (follow) scrollToBottom()
+        }
+
+        private fun text(delta: String) {
+            endThought()
+            val tv = streaming ?: run {
+                val box = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+                val view = baseText(selectable = false).apply { setText("", TextView.BufferType.EDITABLE) }
+                box.addView(view)
+                add(box)
+                textParts.add(box to StringBuilder())
+                view.also { streaming = it }
+            }
+            textParts.last().second.append(delta)
+            // An editable buffer re-lays out only the changed paragraph, not the whole answer.
+            tv.editableText.append(delta)
+        }
+
+        private fun thinking(delta: String) {
             endText()
             val section = thought ?: Collapsible(activity.getString(R.string.ai_thinking_now), italic = true).also {
-                thoughtText.clear()
                 add(it.view)
                 thought = it
             }
-            thoughtText.append(delta)
-            section.body.text = thoughtText
+            section.append(delta)
         }
 
-        fun tool(result: EditorTools.Result) {
+        private fun tool(result: EditorTools.Result) {
             endText()
             endThought()
             val error = result.outcome.isError
             val section = Collapsible("🔧 " + result.title, monospace = true, error = error)
-            section.body.text = diffColored(result.detail)
+            section.setBody(diffColored(result.detail))
             add(section.view)
             toolNotes.add(if (error) "${result.title}: ${result.outcome.text}" else result.title)
-            scrollToBottom()
         }
 
         fun notice(message: String, isError: Boolean) {
@@ -342,6 +368,7 @@ class AssistantPanel(
         }
 
         fun finish() {
+            flush()
             endText()
             endThought()
             root.removeView(waiting)
@@ -383,7 +410,6 @@ class AssistantPanel(
         }
 
         private fun endText() {
-            streaming?.let { (tv, sb) -> tv.text = sb }
             streaming = null
         }
 
@@ -393,7 +419,10 @@ class AssistantPanel(
         }
     }
 
-    /** A header that expands to show its body. Collapsed by default. */
+    /**
+     * A header that expands to show its body. Collapsed by default. While collapsed the body text is only
+     * kept, not shown, so a long streaming reasoning costs nothing on screen.
+     */
     private inner class Collapsible(title: String, italic: Boolean = false, monospace: Boolean = false, error: Boolean = false) {
         val view = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         private val header = TextView(activity).apply {
@@ -403,7 +432,7 @@ class AssistantPanel(
             setSingleLine(true)
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
-        val body: TextView = baseText().apply {
+        private val body: TextView = baseText(selectable = false).apply {
             visibility = View.GONE
             setTextColor(color(R.color.console_info))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, if (monospace) 12f else 13f)
@@ -414,16 +443,35 @@ class AssistantPanel(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { setMargins(dp(6), 0, dp(6), dp(4)) }
         }
+        private val content = SpannableStringBuilder()
         private var title = title
+        private val expanded get() = body.visibility == View.VISIBLE
 
         init {
             view.addView(header)
             view.addView(body)
             header.setOnClickListener {
-                body.visibility = if (body.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                if (expanded) {
+                    body.visibility = View.GONE
+                    body.text = "" // drop the copy; [content] keeps the text
+                } else {
+                    body.setText(SpannableStringBuilder(content), TextView.BufferType.EDITABLE)
+                    body.visibility = View.VISIBLE
+                }
                 update()
             }
             update()
+        }
+
+        fun setBody(text: CharSequence) {
+            content.clear()
+            content.append(text)
+            if (expanded) body.setText(SpannableStringBuilder(content), TextView.BufferType.EDITABLE)
+        }
+
+        fun append(delta: String) {
+            content.append(delta)
+            if (expanded) body.editableText.append(delta)
         }
 
         fun setTitle(t: String) {
@@ -432,7 +480,7 @@ class AssistantPanel(
         }
 
         private fun update() {
-            header.text = (if (body.visibility == View.VISIBLE) "▾ " else "▸ ") + title
+            header.text = (if (expanded) "▾ " else "▸ ") + title
         }
     }
 
@@ -463,8 +511,8 @@ class AssistantPanel(
         setTextColor(color(if (isError) R.color.console_error else R.color.console_info))
     }
 
-    private fun baseText(): TextView = TextView(activity).apply {
-        setTextIsSelectable(true)
+    private fun baseText(selectable: Boolean = true): TextView = TextView(activity).apply {
+        if (selectable) setTextIsSelectable(true)
         setTextColor(color(R.color.editor_fg))
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         setPadding(dp(10), dp(6), dp(10), dp(6))
@@ -575,6 +623,12 @@ class AssistantPanel(
         scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
     }
 
+    /** True when the chat is scrolled to (near) the end, so new text should keep it there. */
+    private fun isAtBottom(): Boolean {
+        val child = scroll.getChildAt(0) ?: return true
+        return child.bottom - (scroll.height + scroll.scrollY) < dp(120)
+    }
+
     private fun toast(res: Int) = Toast.makeText(activity, res, Toast.LENGTH_SHORT).show()
 
     private fun color(res: Int) = ContextCompat.getColor(activity, res)
@@ -582,6 +636,9 @@ class AssistantPanel(
     private fun dp(v: Int) = (v * activity.resources.displayMetrics.density).toInt()
 
     companion object {
+        /** How often streamed text reaches the screen. */
+        private const val FLUSH_MS = 80L
+
         private val SYSTEM_PROMPT = """
             You are the coding assistant built into Andopy, a Python IDE running on an Android phone or tablet.
             The user writes Python 3.13 in a small-screen editor and runs it in a text console. The file open in the editor is `{file}`.

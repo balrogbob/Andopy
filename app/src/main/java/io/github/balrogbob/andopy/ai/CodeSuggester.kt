@@ -112,10 +112,22 @@ class CodeSuggester(
             val chat = ChatBackend.create(settings, userAgent)
             backend = chat
             val reply = StringBuilder()
+            var updateScheduled = false
             val listener = object : TurnListener {
                 override fun onText(delta: String) {
-                    synchronized(reply) { reply.append(delta) }
-                    handler.post { if (backend === chat) output.text = synchronized(reply) { reply.toString() } }
+                    synchronized(reply) {
+                        reply.append(delta)
+                        if (updateScheduled) return
+                        updateScheduled = true
+                    }
+                    // At most one screen update every 100 ms, however fast the text arrives.
+                    handler.postDelayed({
+                        val now = synchronized(reply) {
+                            updateScheduled = false
+                            reply.toString()
+                        }
+                        if (backend === chat) output.text = now
+                    }, 100)
                 }
 
                 override fun onThinking(delta: String) {}
