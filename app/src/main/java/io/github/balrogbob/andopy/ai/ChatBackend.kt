@@ -2,10 +2,25 @@ package io.github.balrogbob.andopy.ai
 
 import org.json.JSONObject
 
-/** One turn of the conversation, as sent to the model. */
-data class ChatMessage(val role: Role, val content: String) {
+/**
+ * One message of the conversation, as sent to the model. An assistant message may carry the tool
+ * [calls] it made; the user message after it then carries their [results]. Replaying both lets the
+ * model see what it already did in earlier replies (files read, edits made, program output).
+ */
+data class ChatMessage(
+    val role: Role,
+    val content: String,
+    val calls: List<ToolCallRecord> = emptyList(),
+    val results: List<ToolResultRecord> = emptyList(),
+) {
     enum class Role { USER, ASSISTANT }
 }
+
+/** A tool call the model made: [input] is its JSON object of arguments, as text. */
+data class ToolCallRecord(val id: String, val name: String, val input: String)
+
+/** What a tool call returned, matched to the call by [id]. */
+data class ToolResultRecord(val id: String, val content: String, val isError: Boolean)
 
 /** Why a reply ended, when that is worth telling the user. */
 enum class StopNote { NONE, TRUNCATED, REFUSED, TOOL_LIMIT }
@@ -28,6 +43,12 @@ interface TurnListener {
 
     /** Something the user should know about the request, e.g. that tools were turned off. */
     fun onNotice(text: String) {}
+
+    /**
+     * One finished round of the reply: the text the model wrote, the tools it called and what they
+     * returned. Lets the app keep the whole exchange for later requests.
+     */
+    fun onToolRound(text: String, calls: List<ToolCallRecord>, results: List<ToolResultRecord>) {}
 }
 
 /** A chat model. [run] blocks the calling (background) thread. */
@@ -51,13 +72,12 @@ interface ChatBackend {
     fun cancel()
 
     companion object {
-        /** Tool rounds allowed in one reply, so a confused model can't loop forever. */
-        const val MAX_TOOL_ROUNDS = 16
-
+        /** [AiSettings.maxToolRounds] limits tool rounds per reply, so a confused model can't loop forever. */
         fun create(settings: AiSettings, userAgent: String): ChatBackend = when (settings.provider) {
-            Provider.ANTHROPIC -> AnthropicBackend(settings.anthropicKey, settings.anthropicModel)
-            Provider.OPENAI_COMPATIBLE ->
-                OpenAiCompatBackend(settings.openAiBaseUrl, settings.openAiKey, settings.openAiModel, userAgent)
+            Provider.ANTHROPIC -> AnthropicBackend(settings.anthropicKey, settings.anthropicModel, settings.maxToolRounds)
+            Provider.OPENAI_COMPATIBLE -> OpenAiCompatBackend(
+                settings.openAiBaseUrl, settings.openAiKey, settings.openAiModel, userAgent, settings.maxToolRounds,
+            )
         }
     }
 }

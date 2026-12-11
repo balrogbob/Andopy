@@ -12,8 +12,22 @@ import java.io.File
 class ChatStore(context: Context) {
     private val dir = File(context.filesDir, "chats").apply { mkdirs() }
 
-    /** One message as saved. [tools] names the tool calls an answer made, for display and for the model. */
-    class Message(val role: ChatMessage.Role, val text: String, val tools: List<String> = emptyList())
+    /** One round of an answer: what the model wrote, the tools it called, and what they returned. */
+    class Step(val text: String, val calls: List<ToolCallRecord>, val results: List<ToolResultRecord>)
+
+    /**
+     * One message as saved. [text] is everything an answer said (for display), [tools] names its tool
+     * calls (for display). [steps] keeps the full tool exchange and [tail] the text after the last round,
+     * so later requests can replay exactly what happened; [stop] says why the answer ended early, if it did.
+     */
+    class Message(
+        val role: ChatMessage.Role,
+        val text: String,
+        val tools: List<String> = emptyList(),
+        val steps: List<Step> = emptyList(),
+        val tail: String = "",
+        val stop: String? = null,
+    )
 
     class Chat(val id: String, var title: String?, val created: Long, var updated: Long, val messages: List<Message>)
 
@@ -36,6 +50,11 @@ class ChatStore(context: Context) {
                 for (m in chat.messages) {
                     put(JSONObject().put("role", m.role.name.lowercase()).put("text", m.text).apply {
                         if (m.tools.isNotEmpty()) put("tools", JSONArray(m.tools))
+                        if (m.steps.isNotEmpty()) {
+                            put("steps", JSONArray().apply { m.steps.forEach { put(stepJson(it)) } })
+                            put("tail", m.tail)
+                        }
+                        if (m.stop != null) put("stop", m.stop)
                     })
                 }
             })
@@ -67,7 +86,9 @@ class ChatStore(context: Context) {
             val m = arr.optJSONObject(i) ?: return@mapNotNull null
             val role = if (m.optString("role") == "assistant") ChatMessage.Role.ASSISTANT else ChatMessage.Role.USER
             val tools = m.optJSONArray("tools")?.let { t -> (0 until t.length()).map { t.optString(it) } } ?: emptyList()
-            Message(role, m.optString("text"), tools)
+            val steps = m.optJSONArray("steps")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(::step) } }
+                ?: emptyList()
+            Message(role, m.optString("text"), tools, steps, m.optString("tail"), m.optString("stop").ifEmpty { null })
         }
         return Chat(
             id = json.getString("id"),
@@ -75,6 +96,29 @@ class ChatStore(context: Context) {
             created = json.optLong("created"),
             updated = json.optLong("updated"),
             messages = messages,
+        )
+    }
+
+    private fun stepJson(step: Step) = JSONObject()
+        .put("text", step.text)
+        .put("calls", JSONArray().apply {
+            step.calls.forEach { put(JSONObject().put("id", it.id).put("name", it.name).put("input", it.input)) }
+        })
+        .put("results", JSONArray().apply {
+            step.results.forEach { put(JSONObject().put("id", it.id).put("content", it.content).put("error", it.isError)) }
+        })
+
+    private fun step(o: JSONObject): Step {
+        val calls = o.optJSONArray("calls") ?: JSONArray()
+        val results = o.optJSONArray("results") ?: JSONArray()
+        return Step(
+            o.optString("text"),
+            (0 until calls.length()).mapNotNull { i ->
+                calls.optJSONObject(i)?.let { ToolCallRecord(it.optString("id"), it.optString("name"), it.optString("input", "{}")) }
+            },
+            (0 until results.length()).mapNotNull { i ->
+                results.optJSONObject(i)?.let { ToolResultRecord(it.optString("id"), it.optString("content"), it.optBoolean("error")) }
+            },
         )
     }
 

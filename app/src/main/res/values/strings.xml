@@ -90,7 +90,7 @@
     <string name="ai_regenerate">↻ Regenerate</string>
     <string name="ai_retry">↻ Retry</string>
     <string name="ai_retry_short">Retry</string>
-    <string name="ai_tool_limit">[Stopped after many tool calls. Ask again to continue.]</string>
+    <string name="ai_tool_limit">[Stopped after %1$d rounds of tool calls (the limit in the assistant settings). Say “continue” to let it carry on: it sees everything it did so far.]</string>
     <string name="ai_empty">[The model returned an empty answer.]</string>
     <string name="ai_suggest_code">Suggest code</string>
     <string name="ai_conversations">Conversations</string>
@@ -192,4 +192,7 @@
     <string name="ai_allow">Allow</string>
     <string name="ai_allow_chat">Allow for this chat</string>
     <string name="ai_deny">Don\'t allow</string>
+    <string name="ai_tool_rounds">Tool calls per reply</string>
+    <string name="ai_tool_rounds_hint">25</string>
+    <string name="ai_tool_rounds_note">How many rounds of tool calls (reading, editing, running…) one reply may make before it stops and waits for you, 1–200.</string>
 </resources>

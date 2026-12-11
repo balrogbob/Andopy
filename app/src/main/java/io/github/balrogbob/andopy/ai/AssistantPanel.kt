@@ -54,12 +54,40 @@ class AssistantPanel(
         val text: String,
         var fileContext: String?,
         val tools: List<String> = emptyList(),
+        /** An answer's tool rounds, replayed in full so the model knows what it already did. */
+        val steps: List<ChatStore.Step> = emptyList(),
+        /** The answer's text after its last tool round. */
+        val tail: String = "",
+        /** Why the answer ended early: "tool_limit", "stopped", "error" or "truncated". */
+        val stop: String? = null,
     ) {
-        /** The text as the model sees it: an answer also says which tools it used. */
+        /** The text as the model sees it, for answers saved before tool rounds were kept: it names the tools used. */
         fun requestText(): String {
             if (tools.isEmpty()) return text
             val used = "[Andopy: tool calls in this answer: ${tools.joinToString("; ")}]"
             return if (text.isEmpty()) used else "$text\n\n$used"
+        }
+
+        /** The answer as messages: each tool round (calls, then results), then its closing text. */
+        fun requestMessages(): List<ChatMessage> {
+            if (steps.isEmpty()) return listOf(ChatMessage(role, requestText()))
+            val out = ArrayList<ChatMessage>()
+            for (step in steps) {
+                out.add(ChatMessage(ChatMessage.Role.ASSISTANT, step.text, calls = step.calls))
+                out.add(ChatMessage(ChatMessage.Role.USER, "", results = step.results))
+            }
+            // Always end on the assistant's side, so the next question starts a new turn.
+            val ending = when (stop) {
+                "tool_limit" -> "[Andopy: this reply was stopped here because it reached the limit of tool-call rounds per reply. " +
+                    "Everything above was done. If the user says continue, pick up from here without redoing it.]"
+                "stopped" -> "[Andopy: the user stopped this reply here. Everything above was done.]"
+                "error" -> "[Andopy: an error interrupted this reply here. Everything above was done.]"
+                "truncated" -> "[Andopy: this reply was cut off by the output length limit.]"
+                else -> null
+            }
+            val closing = listOfNotNull(tail.trim().ifEmpty { null }, ending).joinToString("\n\n").ifEmpty { "(Done.)" }
+            out.add(ChatMessage(ChatMessage.Role.ASSISTANT, closing))
+            return out
         }
     }
 
@@ -180,8 +208,19 @@ class AssistantPanel(
         setBusy(true)
 
         // Deltas are queued and applied in batches: one main-thread update per token makes long answers crawl.
+        // The rounds of tool calls, kept for later requests; tail is the text since the last round.
+        val steps = java.util.Collections.synchronizedList(ArrayList<ChatStore.Step>())
+        val tail = StringBuffer()
         val listener = object : TurnListener {
-            override fun onText(delta: String) = turn.queue(Kind.TEXT, delta)
+            override fun onText(delta: String) {
+                tail.append(delta)
+                turn.queue(Kind.TEXT, delta)
+            }
+
+            override fun onToolRound(text: String, calls: List<ToolCallRecord>, results: List<ToolResultRecord>) {
+                steps.add(ChatStore.Step(text, calls, results))
+                tail.setLength(0)
+            }
 
             override fun onThinking(delta: String) = turn.queue(Kind.THINKING, delta)
 
@@ -213,19 +252,34 @@ class AssistantPanel(
             } catch (e: Exception) {
                 error = e.toString()
             }
-            handler.post { finishReply(turn, note, error, cancelled = cancelRequested) }
+            val cancelled = cancelRequested
+            handler.post { finishReply(turn, note, error, cancelled, steps.toList(), tail.toString()) }
         }
     }
 
-    private fun finishReply(turn: TurnView, note: StopNote, error: String?, cancelled: Boolean) {
+    private fun finishReply(
+        turn: TurnView,
+        note: StopNote,
+        error: String?,
+        cancelled: Boolean,
+        steps: List<ChatStore.Step>,
+        tail: String,
+    ) {
         backend = null
         setBusy(false)
         turn.finish()
         val said = turn.said()
         val tools = turn.tools()
-        val answered = said.isNotEmpty() || tools.isNotEmpty()
+        val answered = said.isNotEmpty() || tools.isNotEmpty() || steps.isNotEmpty()
+        val stop = when {
+            error != null -> "error"
+            cancelled -> "stopped"
+            note == StopNote.TOOL_LIMIT -> "tool_limit"
+            note == StopNote.TRUNCATED -> "truncated"
+            else -> null
+        }
         if (answered) {
-            history.add(Entry(ChatMessage.Role.ASSISTANT, said, null, tools))
+            history.add(Entry(ChatMessage.Role.ASSISTANT, said, null, tools, steps, tail, stop))
         } else if (history.lastOrNull()?.role == ChatMessage.Role.USER) {
             // Nothing came back: take the question out so the next request stays valid, but keep it for Retry.
             failedQuestion = history.removeAt(history.size - 1)
@@ -235,7 +289,7 @@ class AssistantPanel(
             cancelled -> activity.getString(R.string.ai_stopped)
             note == StopNote.REFUSED -> activity.getString(R.string.ai_refused)
             note == StopNote.TRUNCATED -> activity.getString(R.string.ai_truncated)
-            note == StopNote.TOOL_LIMIT -> activity.getString(R.string.ai_tool_limit)
+            note == StopNote.TOOL_LIMIT -> activity.getString(R.string.ai_tool_limit, settings.maxToolRounds)
             !answered -> activity.getString(R.string.ai_empty)
             else -> null
         }
@@ -278,7 +332,7 @@ class AssistantPanel(
 
     /** Saves the open chat, including a question still waiting for (or without) an answer. */
     private fun persist() {
-        val saved = history.map { ChatStore.Message(it.role, it.text, it.tools) } +
+        val saved = history.map { ChatStore.Message(it.role, it.text, it.tools, it.steps, it.tail, it.stop) } +
             listOfNotNull(failedQuestion?.let { ChatStore.Message(it.role, it.text) })
         if (saved.isEmpty()) return
         val now = System.currentTimeMillis()
@@ -307,7 +361,7 @@ class AssistantPanel(
                     addUserBubble(m.text, attached = false)
                 }
                 ChatMessage.Role.ASSISTANT -> {
-                    history.add(Entry(m.role, m.text, null, m.tools))
+                    history.add(Entry(m.role, m.text, null, m.tools, m.steps, m.tail, m.stop))
                     val turn = TurnView()
                     turn.showSaved(m.text, m.tools)
                     messages.addView(turn.root)
@@ -466,9 +520,13 @@ class AssistantPanel(
         // Only the newest user message carries the file, so the model always sees the current version
         // without the conversation growing by a full copy of the file each turn.
         val lastUser = history.indexOfLast { it.role == ChatMessage.Role.USER }
-        return history.mapIndexed { i, e ->
-            val content = if (i == lastUser && e.fileContext != null) e.fileContext + "\n\n" + e.text else e.text
-            ChatMessage(e.role, if (e.role == ChatMessage.Role.ASSISTANT) e.requestText() else content)
+        return history.flatMapIndexed { i, e ->
+            if (e.role == ChatMessage.Role.ASSISTANT) {
+                e.requestMessages()
+            } else {
+                val content = if (i == lastUser && e.fileContext != null) e.fileContext + "\n\n" + e.text else e.text
+                listOf(ChatMessage(e.role, content))
+            }
         }
     }
 

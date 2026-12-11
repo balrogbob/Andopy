@@ -15,6 +15,7 @@ class OpenAiCompatBackend(
     private val apiKey: String,
     private val model: String,
     private val userAgent: String,
+    private val maxToolRounds: Int = 25,
 ) : ChatBackend {
 
     @Volatile
@@ -41,13 +42,23 @@ class OpenAiCompatBackend(
         val history = JSONArray().apply {
             put(JSONObject().put("role", "system").put("content", system))
             for (m in messages) {
-                val role = if (m.role == ChatMessage.Role.USER) "user" else "assistant"
-                put(JSONObject().put("role", role).put("content", m.content))
+                when {
+                    m.role == ChatMessage.Role.ASSISTANT && m.calls.isNotEmpty() ->
+                        put(assistantWithCalls(m.content, m.calls.map { ToolCall(it.id, it.name, StringBuilder(it.input)) }))
+                    m.role == ChatMessage.Role.USER && m.results.isNotEmpty() -> {
+                        for (r in m.results) put(toolMessage(r.id, r.content, r.isError))
+                        if (m.content.isNotBlank()) put(JSONObject().put("role", "user").put("content", m.content))
+                    }
+                    else -> {
+                        val role = if (m.role == ChatMessage.Role.USER) "user" else "assistant"
+                        put(JSONObject().put("role", role).put("content", m.content))
+                    }
+                }
             }
         }
         var toolSpecs = toOpenAiTools(tools)
 
-        repeat(ChatBackend.MAX_TOOL_ROUNDS) {
+        repeat(maxToolRounds) {
             if (cancelled) return StopNote.NONE
             val round = try {
                 stream(history, toolSpecs, conversationId, listener)
@@ -65,29 +76,40 @@ class OpenAiCompatBackend(
             }
             if (round.calls.isEmpty()) return StopNote.NONE
 
-            history.put(JSONObject().apply {
-                put("role", "assistant")
-                put("content", if (round.text.isEmpty()) JSONObject.NULL else round.text)
-                put("tool_calls", JSONArray().apply {
-                    for (c in round.calls) {
-                        put(JSONObject().put("id", c.id).put("type", "function").put(
-                            "function", JSONObject().put("name", c.name).put("arguments", c.arguments.toString().ifBlank { "{}" }),
-                        ))
-                    }
-                })
-            })
+            history.put(assistantWithCalls(round.text, round.calls))
+            val results = ArrayList<ToolResultRecord>()
             for (c in round.calls) {
                 val outcome = try {
                     listener.onToolCall(c.name, JSONObject(c.arguments.toString().ifBlank { "{}" }))
                 } catch (e: Exception) {
                     ToolOutcome("Invalid tool input (the arguments must be a JSON object): ${e.message}", isError = true)
                 }
-                val content = if (outcome.isError) "Error: ${outcome.text}" else outcome.text
-                history.put(JSONObject().put("role", "tool").put("tool_call_id", c.id).put("content", content))
+                history.put(toolMessage(c.id, outcome.text, outcome.isError))
+                results.add(ToolResultRecord(c.id, outcome.text, outcome.isError))
             }
+            listener.onToolRound(
+                round.text,
+                round.calls.map { ToolCallRecord(it.id, it.name, it.arguments.toString().ifBlank { "{}" }) },
+                results,
+            )
         }
         return StopNote.TOOL_LIMIT
     }
+
+    private fun assistantWithCalls(text: String, calls: List<ToolCall>) = JSONObject().apply {
+        put("role", "assistant")
+        put("content", if (text.isEmpty()) JSONObject.NULL else text)
+        put("tool_calls", JSONArray().apply {
+            for (c in calls) {
+                put(JSONObject().put("id", c.id).put("type", "function").put(
+                    "function", JSONObject().put("name", c.name).put("arguments", c.arguments.toString().ifBlank { "{}" }),
+                ))
+            }
+        })
+    }
+
+    private fun toolMessage(id: String, text: String, isError: Boolean) =
+        JSONObject().put("role", "tool").put("tool_call_id", id).put("content", if (isError) "Error: $text" else text)
 
     /** Streams one model response. Returns null when cancelled. */
     private fun stream(history: JSONArray, tools: JSONArray?, conversationId: String, listener: TurnListener): Round? {

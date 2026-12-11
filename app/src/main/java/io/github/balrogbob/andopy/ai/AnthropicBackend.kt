@@ -19,6 +19,7 @@ import com.anthropic.models.beta.messages.BetaStopReason
 import com.anthropic.models.beta.messages.BetaThinkingConfigAdaptive
 import com.anthropic.models.beta.messages.BetaTool
 import com.anthropic.models.beta.messages.BetaToolResultBlockParam
+import com.anthropic.models.beta.messages.BetaToolUseBlockParam
 import com.anthropic.models.beta.messages.MessageCreateParams
 import org.json.JSONArray
 import org.json.JSONObject
@@ -26,7 +27,11 @@ import org.json.JSONObject
 /**
  * Claude through the Anthropic API, using the user's own API key from the Claude Console.
  */
-class AnthropicBackend(apiKey: String, private val model: String) : ChatBackend {
+class AnthropicBackend(
+    apiKey: String,
+    private val model: String,
+    private val maxToolRounds: Int = 25,
+) : ChatBackend {
 
     private val client: AnthropicClient = AnthropicOkHttpClient.builder()
         .apiKey(apiKey)
@@ -55,18 +60,13 @@ class AnthropicBackend(apiKey: String, private val model: String) : ChatBackend 
         val betaTools = tools.map(::toBetaTool)
         val loop = ArrayList<LoopMessage>()
         try {
-            repeat(ChatBackend.MAX_TOOL_ROUNDS) {
+            repeat(maxToolRounds) {
                 if (cancelled) return StopNote.NONE
                 val builder = MessageCreateParams.builder()
                     .model(model)
                     .maxTokens(if (quick) 4000L else 64000L)
                     .system(system)
-                for (m in messages) {
-                    when (m.role) {
-                        ChatMessage.Role.USER -> builder.addUserMessage(m.content)
-                        ChatMessage.Role.ASSISTANT -> builder.addAssistantMessage(m.content)
-                    }
-                }
+                for (m in messages) addHistory(builder, m)
                 for (m in loop) {
                     when (m) {
                         is LoopMessage.Assistant -> builder.addMessage(m.param)
@@ -103,23 +103,25 @@ class AnthropicBackend(apiKey: String, private val model: String) : ChatBackend 
                 if (calls.isEmpty()) return StopNote.NONE
                 loop.add(LoopMessage.Assistant(message.toParam()))
                 // Every call gets a result, all in one message, even when one fails.
+                val records = ArrayList<ToolCallRecord>()
+                val outcomes = ArrayList<ToolResultRecord>()
                 val results = calls.map { call ->
+                    var inputText = "{}"
                     val outcome = try {
                         @Suppress("UNCHECKED_CAST")
                         val input = JSONObject(call._input().convert(Map::class.java) as Map<String, Any?>)
+                        inputText = input.toString()
                         listener.onToolCall(call.name(), input)
                     } catch (e: Exception) {
                         ToolOutcome("Invalid tool input: ${e.message}", isError = true)
                     }
-                    BetaContentBlockParam.ofToolResult(
-                        BetaToolResultBlockParam.builder()
-                            .toolUseId(call.id())
-                            .content(outcome.text)
-                            .isError(outcome.isError)
-                            .build(),
-                    )
+                    records.add(ToolCallRecord(call.id(), call.name(), inputText))
+                    outcomes.add(ToolResultRecord(call.id(), outcome.text, outcome.isError))
+                    toolResult(call.id(), outcome.text, outcome.isError)
                 }
                 loop.add(LoopMessage.Results(results))
+                val text = message.content().mapNotNull { it.text().orElse(null)?.text() }.joinToString("")
+                listener.onToolRound(text, records, outcomes)
             }
             return StopNote.TOOL_LIMIT
         } catch (e: UnauthorizedException) {
@@ -159,6 +161,53 @@ class AnthropicBackend(apiKey: String, private val model: String) : ChatBackend 
             builder.addBeta(AnthropicBeta.SERVER_SIDE_FALLBACK_2026_07_01)
         }
     }
+
+    /** A saved message, with its tool calls or results, as API content. */
+    private fun addHistory(builder: MessageCreateParams.Builder, m: ChatMessage) {
+        when (m.role) {
+            ChatMessage.Role.USER -> {
+                if (m.results.isEmpty()) {
+                    builder.addUserMessage(m.content)
+                } else {
+                    // Tool results first, as the API requires, then any text.
+                    val blocks = m.results.map { toolResult(it.id, it.content, it.isError) }.toMutableList()
+                    if (m.content.isNotBlank()) blocks.add(BetaContentBlockParam.ofText(m.content))
+                    builder.addUserMessageOfContentBlockParams(blocks)
+                }
+            }
+            ChatMessage.Role.ASSISTANT -> {
+                if (m.calls.isEmpty()) {
+                    builder.addAssistantMessage(m.content.ifBlank { "(no text)" })
+                } else {
+                    val blocks = ArrayList<BetaContentBlockParam>()
+                    if (m.content.isNotBlank()) blocks.add(BetaContentBlockParam.ofText(m.content))
+                    for (c in m.calls) {
+                        val input = BetaToolUseBlockParam.Input.builder()
+                        val obj = runCatching { JSONObject(c.input) }.getOrElse { JSONObject() }
+                        for (key in obj.keys()) input.putAdditionalProperty(key, JsonValue.from(toPlain(obj.get(key))))
+                        blocks.add(
+                            BetaContentBlockParam.ofToolUse(
+                                BetaToolUseBlockParam.builder().id(safeId(c.id)).name(c.name).input(input.build()).build(),
+                            ),
+                        )
+                    }
+                    builder.addAssistantMessageOfContentBlockParams(blocks)
+                }
+            }
+        }
+    }
+
+    private fun toolResult(id: String, text: String, isError: Boolean): BetaContentBlockParam =
+        BetaContentBlockParam.ofToolResult(
+            BetaToolResultBlockParam.builder()
+                .toolUseId(safeId(id))
+                .content(text.ifEmpty { "(empty)" })
+                .isError(isError)
+                .build(),
+        )
+
+    /** Tool call IDs from another provider may hold characters the API rejects. */
+    private fun safeId(id: String) = id.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifEmpty { "call" }
 
     override fun cancel() {
         cancelled = true
