@@ -14,7 +14,7 @@ android {
         targetSdk = 36
         // CI builds count up with the run number, so each new APK installs as an update.
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.plus(100) ?: 4
-        versionName = "0.3.1"
+        versionName = "0.4.0"
 
         ndk {
             // Chaquopy ships Python 3.12+ for 64-bit ABIs only.
