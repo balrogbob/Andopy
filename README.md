@@ -17,7 +17,7 @@ No ads, no accounts, no "premium" packages. Licensed under Apache 2.0.
 - **GUI programs:** `tkinter`, `tkinter.ttk` and `turtle` work, drawn with native Android views. See [GUI programs](#gui-programs-tkinter-and-turtle).
 - Every program runs in its own process with a fresh interpreter, so a crash or infinite loop can never take the editor down with it.
 
-Python 3.13 is provided by [Chaquopy](https://github.com/chaquo/chaquopy) (MIT license). The editor is [Sora Editor](https://github.com/Rosemoe/sora-editor) (LGPL 2.1) with the MagicPython TextMate grammar (MIT license).
+Python 3.13 is provided by [Chaquopy](https://github.com/chaquo/chaquopy) (MIT license). Sound uses [miniaudio](https://github.com/mackron/miniaudio) and [stb_vorbis](https://github.com/nothings/stb) (both public domain or MIT-0/MIT). The editor is [Sora Editor](https://github.com/Rosemoe/sora-editor) (LGPL 2.1) with the MagicPython TextMate grammar (MIT license).
 
 ## Download
 
@@ -47,6 +47,24 @@ Andopy extras for games and custom controls (not in desktop Tk):
 Not supported (yet): `ttk.Treeview`, styling of `Text` tags, `Canvas.create_window`, `postscript`, raw Tcl (`tk.call`/`eval`). Units are Android dp, so a 400-pixel window fits on a phone.
 
 The `andopy_gui` package is where Andopy's own, Android-first GUI API will grow; `tkinter` is built on it.
+
+## Sound
+
+Programs can play sound with Andopy's built-in `andopy_audio` module, which uses [miniaudio](https://miniaud.io) (with stb_vorbis for Ogg) through AAudio or OpenSL ES:
+
+```python
+import andopy_audio as audio
+
+boom = audio.Sound("boom.wav")          # WAV, MP3, FLAC or Ogg Vorbis
+boom.play(volume=0.8, pan=-0.3, pitch=1.2)   # plays can overlap; returns a Voice to adjust or stop
+music = audio.play("theme.ogg", loop=True)
+audio.tone(440, 0.2, wave="square")     # beeps: sine, square, saw, triangle, noise
+
+stream = audio.Stream(rate=22050)       # generated audio: keep writing numpy/array samples
+stream.write(samples)
+```
+
+Mixing happens in native code, so a busy Python loop doesn't make sound stutter; Python pushes samples rather than running on the audio thread. Sound stops when the program ends. `tkinter`'s `bell()` beeps. The library is `app/src/main/cpp/andopy_audio.c`, loaded with `ctypes`, so it doesn't depend on the Python version.
 
 ## AI assistant
 

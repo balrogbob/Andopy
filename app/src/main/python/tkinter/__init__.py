@@ -1565,6 +1565,11 @@ class Misc:
 
     def bell(self, displayof=0):
         self._app.send({"op": "bell"})
+        try:
+            import andopy_audio
+            andopy_audio.tone(880, 0.08, 0.3)
+        except Exception:
+            pass  # no audio: the buzz is enough
 
     def option_add(self, pattern, value, priority=None):
         pass

@@ -27,7 +27,7 @@ If the user is connected through Andopy's MCP server instead, the `pip` tool can
   numpy, pandas, pillow, matplotlib, scipy, scikit-learn, opencv, cryptography, lxml, and more.
   If pip says "no matching distribution", there's no Android build: suggest a pure-Python alternative.
 - Native libraries that come as separate packages (e.g. numpy's OpenBLAS) are found automatically.
-- **Not available:** pygame, Kivy, PyQt/PySide, wxPython, tkinter from PyPI (Andopy has its own
+- **Not available:** pygame (use tkinter for graphics and the built-in `andopy_audio` for sound), Kivy, PyQt/PySide, wxPython, tkinter from PyPI (Andopy has its own
   tkinter built in; see the andopy-gui guide), anything needing a desktop window system,
   CUDA/GPU packages, and packages that only ship source distributions with C code.
 

@@ -163,6 +163,16 @@ def _exit_code(exc):
     return 1
 
 
+def _stop_audio():
+    """Stops a program's sound when it ends (the interpreter outlives it)."""
+    mod = sys.modules.get("andopy_audio")
+    if mod is not None:
+        try:
+            mod.shutdown()
+        except Exception:
+            pass
+
+
 def run_script(path, bridge, site_dir, home_dir, args=()):
     """Run the file at ``path`` as __main__. Returns the exit code."""
     _setup(bridge, site_dir, home_dir)
@@ -184,6 +194,7 @@ def run_script(path, bridge, site_dir, home_dir, args=()):
         _print_exception(e, path)
         return 1
     finally:
+        _stop_audio()
         _flush_std()
 
 
@@ -213,6 +224,7 @@ def run_repl(bridge, site_dir, home_dir, work_dir=None):
         _print_exception(e)
         return 1
     finally:
+        _stop_audio()
         _flush_std()
 
 
@@ -348,6 +360,7 @@ def run_capture(code, path, args, stdin_text, site_dir, home_dir, work_dir, root
                     exec(compiled, namespace)
                 exit_code = _exec(run_inline, ["-c"] + args, str(work_dir) if work_dir else None, filename)
         finally:
+            _stop_audio()
             _flush_std()
             sys.stdout, sys.stderr, sys.stdin, sys.argv, sys.path[:], cwd = saved
             try:

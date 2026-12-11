@@ -31,7 +31,8 @@ summary: Oddities of running Python inside an Android app that trip up desktop a
   ssl, zipfile, threading, random, math, datetime, etc.
 - Internet works (http/https). There's no access to the camera, sensors, notifications or other
   Android APIs from Python in Andopy.
-- Sound: no audio playback library is available; games should be silent (or use the `bell()` method).
+- Sound: use Andopy's built-in `andopy_audio` module (see the andopy-audio skill); pygame.mixer,
+  winsound and similar desktop libraries don't work.
 - Performance: a phone CPU is slower than a desktop. Use numpy for per-pixel work; keep pure-Python
   inner loops small (thousands of operations per frame, not millions).
 - Installing packages is the user's job: see the packages guide.

@@ -89,5 +89,8 @@ root.mainloop()
 - Cheaper than pixels when it fits: move existing canvas items with `c.coords`/`c.move` instead of
   deleting and recreating them each frame.
 
+## Sound
+For sound effects, music and beeps use the built-in `andopy_audio` module: read the andopy-audio skill.
+
 ## turtle
 Standard library turtle works unchanged (it's built on the Canvas). `turtle.done()` at the end.
