@@ -150,7 +150,7 @@ The bundled examples `gl_triangle.py`, `imgui_demo.py`, `scene_cubes.py` (3D wit
 - **Install, share or save** the APK when it's built. Installing needs your permission for Andopy to install apps (Android asks the first time).
 - Programs can tell they run as an exported app: the environment variable `ANDOPY_EXPORTED_APP` is `1`.
 
-It all works offline: Andopy carries a small template app (the `runner` module, without Python), and each export adds the Python runtime and native libraries from Andopy's own APK, your files, a rewritten manifest and a new signature (made with Android's own `apksig`). An exported app is about the size of Andopy's Python runtime plus your files, roughly 20 MB per device type. App Bundles (`.aab`) for Google Play are planned.
+It all works offline: Andopy carries a small template app (the `runner` module, without Python), and each export adds the Python runtime and native libraries from Andopy's own APK, your files, a rewritten manifest and a new signature (made with Android's own `apksig`). An exported app for one device type is about 35 MB plus your files (most of it is Python and its standard library). App Bundles (`.aab`) for Google Play are planned.
 
 ## AI assistant
 
