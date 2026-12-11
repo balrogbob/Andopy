@@ -118,6 +118,8 @@ class MainActivity : AppCompatActivity() {
             if (uri != null) openExternal(uri)
         }
 
+    private val exportDialog = io.github.balrogbob.andopy.export.ExportDialog(this)
+
     private val saveAsLauncher =
         registerForActivityResult(ActivityResultContracts.CreateDocument("text/x-python")) { uri ->
             if (uri != null) {
@@ -379,6 +381,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Runs the open file for the assistant: null once the console is starting, else why it can't. */
+    private fun exportApp() {
+        val file = (document as? Document.Local)?.file
+        if (file == null) {
+            toast(getString(R.string.export_needs_file))
+            return
+        }
+        if (dirty && !save()) return
+        exportDialog.show(file)
+    }
+
     private fun runForAssistant(): String? {
         if (document == null) return "No file is open in the editor. Ask the user to save it as a file first."
         if (dirty && !save()) return "The open file couldn't be saved, so it wasn't run."
@@ -707,6 +719,7 @@ class MainActivity : AppCompatActivity() {
             R.id.action_arguments -> showArgsDialog()
             R.id.action_repl -> openRepl()
             R.id.action_pip -> showPipDialog()
+            R.id.action_export -> exportApp()
             R.id.action_mcp -> McpDialog.show(this) {
                 if (Build.VERSION.SDK_INT >= 33 &&
                     checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

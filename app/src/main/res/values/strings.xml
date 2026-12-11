@@ -203,4 +203,44 @@
     <string name="ai_tool_rounds">Tool calls per reply</string>
     <string name="ai_tool_rounds_hint">25</string>
     <string name="ai_tool_rounds_note">How many rounds of tool calls (reading, editing, running…) one reply may make before it stops and waits for you, 1–200.</string>
+
+    <!-- Export as app -->
+    <string name="export_app">Export as app (APK)…</string>
+    <string name="export_title">Export as app</string>
+    <string name="export_intro">Builds an installable Android app that runs %1$s. Everything in the folder %2$s goes into the app with it.</string>
+    <string name="export_name">App name</string>
+    <string name="export_package">Package name</string>
+    <string name="export_version_name">Version</string>
+    <string name="export_version_code">Version code (must grow with each update)</string>
+    <string name="export_choose_icon">Choose icon…</string>
+    <string name="export_icon_failed">That image couldn\'t be used.</string>
+    <string name="export_orientation">Screen orientation</string>
+    <string-array name="export_orientations">
+        <item>Auto-rotate</item>
+        <item>Portrait</item>
+        <item>Landscape</item>
+    </string-array>
+    <string name="export_fullscreen">Full screen (hide the status and navigation bars)</string>
+    <string name="export_keep_screen_on">Keep the screen on</string>
+    <string name="export_packages">Include installed packages (%1$s)</string>
+    <string name="export_abis">Devices</string>
+    <string name="export_abi_arm">Phones and tablets (arm64)</string>
+    <string name="export_abi_x86">Emulators and Chromebooks (x86_64)</string>
+    <string name="export_key_note">Apps are signed with your own key, made on first export. Android only installs updates signed with the same key, so save a copy of it (Save key) before you reinstall Andopy or change phones.</string>
+    <string name="export_build">Build</string>
+    <string name="export_save_key">Save key</string>
+    <string name="export_working">Working…</string>
+    <string name="export_building">Building %1$s</string>
+    <string name="export_failed">Export failed</string>
+    <string name="export_done">App ready</string>
+    <string name="export_done_message">%1$s is built (%2$s, %3$s).</string>
+    <string name="export_install">Install</string>
+    <string name="export_share">Share</string>
+    <string name="export_save">Save…</string>
+    <string name="export_allow_install">Allow Andopy to install apps first: turn on \"Allow from this source\" in the next screen, then tap Install again.</string>
+    <string name="export_open_settings">Open settings</string>
+    <string name="export_no_installer">No app can install APK files here.</string>
+    <string name="export_saved">Saved.</string>
+    <string name="export_save_failed">Saving failed.</string>
+    <string name="export_needs_file">Save the file in the workspace first: an app is built from a file and its folder.</string>
 </resources>

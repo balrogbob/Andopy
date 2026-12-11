@@ -57,6 +57,24 @@ jobs:
       - name: Build debug APK
         run: ./gradlew --no-daemon assembleDebug
 
+      # Exports an app from the debug APK, as the phone would, and checks it with Android's own tools.
+      - name: Export an app and verify it
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          export ANDOPY_HOST_APK=$(ls "$PWD"/app/build/outputs/apk/debug/*.apk | head -1)
+          export ANDOPY_EXPORT_OUT="$RUNNER_TEMP/exported.apk"
+          status=0
+          ./gradlew --no-daemon :app:testDebugUnitTest --tests '*ApkExportTest*' -i > export-test.log 2>&1 || status=$?
+          grep -E "export:|Exported|<manifest|<application|<activity|FAILED|Exception|expected" export-test.log | head -60
+          if [ $status -ne 0 ]; then tail -80 export-test.log; exit $status; fi
+          test -f "$ANDOPY_EXPORT_OUT"
+          "$BT/apksigner" verify --verbose --min-sdk-version 24 "$ANDOPY_EXPORT_OUT"
+          "$BT/aapt2" dump badging "$ANDOPY_EXPORT_OUT" | tee badging.txt | head -12
+          grep -q "package: name='io.github.balrogbob.andopy.app.citest' versionCode='3' versionName='1.2'" badging.txt
+          grep -q "application-label:'CI Game'" badging.txt
+          "$BT/zipalign" -c -P 16 4 "$ANDOPY_EXPORT_OUT"
+          ls -l "$ANDOPY_EXPORT_OUT" app/build/outputs/apk/debug/*.apk
+
       - uses: actions/upload-artifact@v4
         with:
           name: andopy-debug-apk

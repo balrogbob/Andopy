@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Andopy"
-include(":app")
+include(":app", ":core", ":runner")

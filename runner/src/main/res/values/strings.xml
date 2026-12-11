@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Andopy App</string>
+    <string name="input_hint">Input</string>
+    <string name="send">Send</string>
+    <string name="starting">Starting…</string>
+    <string name="finished">The program ended (exit code %1$d).</string>
+    <string name="crashed">The program stopped because of an error.</string>
+</resources>

@@ -1,3 +1,8 @@
+import java.util.zip.CRC32
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -96,7 +101,61 @@ chaquopy {
     }
 }
 
+/**
+ * The template of exported apps: the :runner APK without the parts each export copies from Andopy's own
+ * APK (Python in assets/chaquopy, native libraries in lib/), which keeps Andopy small.
+ */
+abstract class PackExportTemplate : DefaultTask() {
+    @get:InputFile
+    abstract val template: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun pack() {
+        val out = outputDir.get().file("export/template.apk").asFile
+        out.parentFile.mkdirs()
+        ZipInputStream(template.get().asFile.inputStream().buffered()).use { input ->
+            ZipOutputStream(out.outputStream().buffered()).use { zip ->
+                while (true) {
+                    val e = input.nextEntry ?: break
+                    if (e.isDirectory || e.name.startsWith("lib/") || e.name.startsWith("assets/chaquopy/")) continue
+                    val bytes = input.readBytes()
+                    val copy = ZipEntry(e.name)
+                    copy.time = 1_262_304_000_000L
+                    if (e.method == ZipEntry.STORED) {
+                        copy.method = ZipEntry.STORED
+                        copy.size = bytes.size.toLong()
+                        copy.compressedSize = bytes.size.toLong()
+                        copy.crc = CRC32().apply { update(bytes) }.value
+                    }
+                    zip.putNextEntry(copy)
+                    zip.write(bytes)
+                    zip.closeEntry()
+                }
+            }
+        }
+    }
+}
+
+val packExportTemplate = tasks.register<PackExportTemplate>("packExportTemplate") {
+    dependsOn(":runner:assembleRelease")
+    template.set(rootProject.layout.projectDirectory.file("runner/build/outputs/apk/release/runner-release-unsigned.apk"))
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(packExportTemplate, PackExportTemplate::outputDir)
+    }
+}
+
 dependencies {
+    implementation(project(":core"))
+
+    // Signs the apps Andopy exports (the same library as Android's apksigner).
+    implementation("com.android.tools.build:apksig:8.13.0")
+
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 
     implementation("androidx.core:core-ktx:1.16.0")

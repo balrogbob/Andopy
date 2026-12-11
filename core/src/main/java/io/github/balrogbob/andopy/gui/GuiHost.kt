@@ -962,7 +962,7 @@ class GuiHost(val context: Context, private val pane: FrameLayout, private val l
     }
 
     companion object {
-        val TAG_ID = io.github.balrogbob.andopy.R.id.tk_widget_id
+        val TAG_ID = io.github.balrogbob.andopy.core.R.id.tk_widget_id
         private val UNSPECIFIED = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
         private const val KeyCharacterMapCombining = android.view.KeyCharacterMap.COMBINING_ACCENT
 

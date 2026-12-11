@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.AndopyApp" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="colorPrimary">#3574F0</item>
+        <item name="colorAccent">#3574F0</item>
+        <item name="android:windowBackground">@color/console_bg</item>
+    </style>
+    <color name="console_bg">#1E1F22</color>
+    <color name="console_fg">#BCBEC4</color>
+    <color name="console_err">#F75464</color>
+    <color name="console_input">#5FB865</color>
+    <color name="console_info">#868A91</color>
+    <color name="input_bg">#2B2D30</color>
+</resources>
