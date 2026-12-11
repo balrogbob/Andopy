@@ -4,6 +4,9 @@ summary: OpenGL ES 3.0 graphics in Andopy with the built-in andopy_gui.gl module
 ---
 # OpenGL ES: `andopy_gui.gl`
 
+For ordinary 3D (meshes, lighting, cameras) start with the higher-level `andopy_gui.scene`
+(andopy-scene skill); this skill covers raw OpenGL ES.
+
 Andopy draws with **OpenGL ES 3.0** (GLSL ES 3.00), the GPU API of phones. Desktop libraries —
 PyOpenGL, moderngl, glfw, pyglet, pygame's OpenGL display, vispy — don't work here. Desktop OpenGL
 code ports easily, but only ES 3.0 functions exist: no `glBegin`/`glEnd`, no fixed-function

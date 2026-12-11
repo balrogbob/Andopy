@@ -35,6 +35,8 @@ summary: Oddities of running Python inside an Android app that trip up desktop a
   winsound and similar desktop libraries don't work.
 - GPU graphics: OpenGL ES 3.0 through Andopy's `andopy_gui.gl` (see the andopy-gl skill); PyOpenGL,
   moderngl, glfw and pyglet don't work.
+- 3D: Andopy's `andopy_gui.scene` (see the andopy-scene skill); panda3d, ursina and vpython
+  don't work.
 - Dear ImGui: Andopy's `andopy_gui.imgui` (see the andopy-imgui skill); pyimgui and imgui-bundle
   don't work.
 - Performance: a phone CPU is slower than a desktop. Use numpy for per-pixel work; keep pure-Python

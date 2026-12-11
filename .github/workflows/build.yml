@@ -48,6 +48,9 @@ jobs:
       - name: Dear ImGui library test (Python, builds it with g++, runs a GUI offscreen on Mesa)
         run: python tests/imgui/test_imgui.py
 
+      - name: 3D scene test (Python, draws offscreen on Mesa)
+        run: python tests/scene/test_scene.py
+
       - name: Unit tests
         run: ./gradlew --no-daemon testDebugUnitTest
 

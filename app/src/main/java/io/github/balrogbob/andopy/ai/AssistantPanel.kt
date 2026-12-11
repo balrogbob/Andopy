@@ -1023,6 +1023,7 @@ class AssistantPanel(
             - Sound: the built-in andopy_audio module plays WAV/MP3/FLAC/Ogg files, beeps and generated audio (pygame.mixer and winsound don't exist); read the andopy-audio guide first.
             - GPU graphics: andopy_gui.gl gives OpenGL ES 3.0 in a GLView widget with the program owning the frame loop (PyOpenGL, moderngl, glfw, pyglet don't exist); read the andopy-gl guide first.
             - Dear ImGui: andopy_gui.imgui is a second GUI toolkit (immediate mode, docking, imgui-bundle-style snake_case API; pyimgui and imgui-bundle don't exist); read the andopy-imgui guide first.
+            - 3D: andopy_gui.scene adds meshes (cube/sphere/plane/OBJ/numpy), a lit default shader, textures, render targets and a touch orbit camera on top of andopy_gui.gl (panda3d, ursina, vpython don't exist); read the andopy-scene guide first.
             - The user can install packages with the app's pip screen. Pure-Python packages always work; packages with native code work only if an Android build exists (numpy, pandas and pillow do).
             - Files the script opens are relative to the script's own folder.
 

@@ -131,6 +131,15 @@ class Renderer:
         if self._keyboard:
             self._show_keyboard(False)
 
+    @property
+    def wants_mouse(self):
+        """Whether Dear ImGui is using the current touch (it's on one of its windows)."""
+        return bool(self.io is not None and self.io.want_capture_mouse)
+
+    @property
+    def wants_keyboard(self):
+        return bool(self.io is not None and self.io.want_capture_keyboard)
+
     # -- frames
 
     def new_frame(self, frame):

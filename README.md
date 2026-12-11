@@ -104,6 +104,27 @@ imgui.run(gui, dockspace=True)
 
 Touch acts as the mouse, two fingers scroll, and the soft keyboard opens while a text field is edited. Sizes and fonts follow the screen's density. `imgui.Renderer` draws Dear ImGui over a program's own OpenGL frames. `tests/imgui/test_imgui.py` checks the struct layouts against C++ and drives a GUI headless on Mesa.
 
+### 3D scenes
+
+`andopy_gui.scene` is a small 3D layer on top: numpy matrix helpers, meshes (cube, sphere, plane, OBJ files or your own arrays), a lit default shader, textures, render targets and an orbit camera driven by touch:
+
+```python
+from andopy_gui import gl, scene
+
+view = gl.window("Cube")
+cam = scene.OrbitCamera(distance=4).attach(view)   # drag to orbit, pinch to zoom
+mesh = {}
+
+def draw(f):
+    mesh.setdefault("cube", scene.Mesh.cube())
+    scene.clear((0.1, 0.1, 0.15, 1))
+    scene.draw(mesh["cube"], cam, f, model=scene.rotate_y(f.time * 30), color=(0.9, 0.5, 0.2))
+
+gl.run(view, draw)
+```
+
+The bundled examples `gl_triangle.py`, `imgui_demo.py` and `scene_cubes.py` (3D with a Dear ImGui panel) show the three layers.
+
 ## AI assistant
 
 Open it with the ✦ button in the toolbar, then tap ⚙ to choose a model. Nothing is sent anywhere until you set it up.
