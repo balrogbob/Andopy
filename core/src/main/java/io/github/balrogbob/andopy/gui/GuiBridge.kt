@@ -89,7 +89,7 @@ class GuiBridge internal constructor(private val host: GuiHost) {
         @JvmStatic
         fun current(): GuiBridge? = instance
 
-        internal fun install(bridge: GuiBridge?) {
+        fun install(bridge: GuiBridge?) {
             instance = bridge
         }
     }

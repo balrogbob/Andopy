@@ -94,7 +94,7 @@ class ExportDialog(private val activity: AppCompatActivity) {
         val versionName = field(saved?.optString("version_name")?.ifBlank { null } ?: "1.0")
         val versionCode = field(nextCode.toString(), InputType.TYPE_CLASS_NUMBER)
 
-        val orientation = Spinner(activity).apply {
+        val orientationPicker = Spinner(activity).apply {
             adapter = ArrayAdapter(
                 activity, android.R.layout.simple_spinner_dropdown_item,
                 activity.resources.getStringArray(R.array.export_orientations),
@@ -160,7 +160,7 @@ class ExportDialog(private val activity: AppCompatActivity) {
         form.addView(label(R.string.export_version_name)); form.addView(versionName)
         form.addView(label(R.string.export_version_code)); form.addView(versionCode)
         form.addView(iconRow)
-        form.addView(label(R.string.export_orientation)); form.addView(orientation)
+        form.addView(label(R.string.export_orientation)); form.addView(orientationPicker)
         form.addView(fullscreen); form.addView(screenOn); form.addView(packages)
         form.addView(label(R.string.export_abis)); form.addView(arm); form.addView(x86)
         form.addView(TextView(activity).apply {
@@ -189,7 +189,7 @@ class ExportDialog(private val activity: AppCompatActivity) {
                 versionCode = versionCode.text.toString().toIntOrNull() ?: 0,
                 versionName = versionName.text.toString().trim().ifEmpty { "1.0" },
                 entry = entry.name,
-                orientation = ORIENTATIONS[orientation.selectedItemPosition.coerceIn(0, ORIENTATIONS.size - 1)],
+                orientation = ORIENTATIONS[orientationPicker.selectedItemPosition.coerceIn(0, ORIENTATIONS.size - 1)],
                 fullscreen = fullscreen.isChecked,
                 keepScreenOn = screenOn.isChecked,
                 includePackages = packages.isChecked,

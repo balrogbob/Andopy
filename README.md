@@ -15,6 +15,7 @@ No ads, no accounts, no "premium" packages. Licensed under Apache 2.0.
 - **AI assistant** (optional, bring your own model): a chat panel beside the editor that can see the open file and selection, with quick actions (explain, find bugs, improve, add comments, write tests), "Ask the assistant to fix" after a crash, and one-tap insert or replace for code in answers. Works with Claude through the Anthropic API, or any OpenAI-compatible server, including a local llama.cpp or Ollama model. See [AI assistant](#ai-assistant).
 - **MCP server** (optional): lets AI tools you already use (Claude Code, Cursor, other MCP clients) read, edit and run the Python files on your phone, while you watch the changes in Andopy's editor. See [MCP server](#mcp-server).
 - **GUI programs:** `tkinter`, `tkinter.ttk` and `turtle` work, drawn with native Android views. See [GUI programs](#gui-programs-tkinter-and-turtle).
+- **Export as an app:** turn a script and its folder into a standalone, signed APK you can install, share or publish, built on the phone and offline. See [Exporting apps](#exporting-apps).
 - Every program runs in its own process with a fresh interpreter, so a crash or infinite loop can never take the editor down with it.
 
 Python 3.13 is provided by [Chaquopy](https://github.com/chaquo/chaquopy) (MIT license). Dear ImGui and cimgui are MIT licensed. Sound uses [miniaudio](https://github.com/mackron/miniaudio) and [stb_vorbis](https://github.com/nothings/stb) (both public domain or MIT-0/MIT). The editor is [Sora Editor](https://github.com/Rosemoe/sora-editor) (LGPL 2.1) with the MagicPython TextMate grammar (MIT license).
@@ -138,6 +139,19 @@ look = t.drag((0.5, 0, 1, 1))        # take(): pixels moved since last time
 
 The bundled examples `gl_triangle.py`, `imgui_demo.py`, `scene_cubes.py` (3D with a Dear ImGui panel) and `touch_walk.py` (first-person movement with two thumbs plus a panel) show the layers.
 
+## Exporting apps
+
+*Export as app (APK)…* in the menu builds an installable Android app from the open file. The app starts that script the way the Run button does: a tkinter, OpenGL or Dear ImGui window fills the screen once it opens, and text output, `input()` and tracebacks show in a plain console otherwise. The app closes when a windowed program ends without printing anything.
+
+- **What goes in:** every file in the open file's folder and its subfolders (hidden files and `__pycache__` are left out), so data files, images and sounds the program opens by relative path work as before. The packages you installed with pip (numpy…) can be included too. At first start the app copies its files to its own storage, so the program can also write files next to itself.
+- **Name, package and version:** the package name is the app's identity on Android and in stores; by default it's `io.github.balrogbob.andopy.app.<name>`. Raise the version code for every update you want to install over an older one. The choices are kept in the folder (`.andopy_app.json`), with the icon you pick (`.andopy_icon.png`, cropped to a square).
+- **Options:** screen orientation, full screen, keep the screen on, and which devices to build for (arm64 phones and tablets, x86_64 emulators and Chromebooks; one of them makes a smaller APK).
+- **Signing:** apps are signed with a key Andopy makes for you on the first export. Android only installs an update of an app signed with the same key, so use *Save key* to keep a copy of it (a PKCS#12 file, password `andopy`) before you uninstall Andopy or change phones.
+- **Install, share or save** the APK when it's built. Installing needs your permission for Andopy to install apps (Android asks the first time).
+- Programs can tell they run as an exported app: the environment variable `ANDOPY_EXPORTED_APP` is `1`.
+
+It all works offline: Andopy carries a small template app (the `runner` module, without Python), and each export adds the Python runtime and native libraries from Andopy's own APK, your files, a rewritten manifest and a new signature (made with Android's own `apksig`). An exported app is about the size of Andopy's Python runtime plus your files, roughly 20 MB per device type. App Bundles (`.aab`) for Google Play are planned.
+
 ## AI assistant
 
 Open it with the ✦ button in the toolbar, then tap ⚙ to choose a model. Nothing is sent anywhere until you set it up.
@@ -256,10 +270,12 @@ Requirements:
 | --- | --- |
 | Editor screen, file browser, menus | `app/src/main/java/io/github/balrogbob/andopy/MainActivity.kt` |
 | Console screen (runs in the `:runner` process) | `ConsoleActivity.kt` |
-| stdin/stdout bridge between Python and the console | `ConsoleBridge.kt`, `app/src/main/python/andopy_runner.py` |
+| stdin/stdout bridge between Python and the console | `core/.../ConsoleBridge.kt`, `app/src/main/python/andopy_runner.py` |
 | MCP server: service, HTTP/JSON-RPC, tools, settings | `app/src/main/java/io/github/balrogbob/andopy/mcp/` |
 | AI assistant: chat panel, settings, Claude and OpenAI-compatible backends | `app/src/main/java/io/github/balrogbob/andopy/ai/` |
-| GUI toolkit: Android side (views, Tk layout, canvas) | `app/src/main/java/io/github/balrogbob/andopy/gui/` |
+| GUI toolkit: Android side (views, Tk layout, canvas, GL surfaces), shared with exported apps | `core/src/main/java/io/github/balrogbob/andopy/gui/` |
+| App export: binary manifest editing, APK assembly and signing, export dialog | `app/src/main/java/io/github/balrogbob/andopy/export/` |
+| Template of exported apps | `runner/` |
 | GUI toolkit: Python side | `app/src/main/python/andopy_gui/`, `app/src/main/python/tkinter/` |
 | Syntax highlighting setup | `EditorSetup.kt`, `app/src/main/assets/textmate/` |
 | Example scripts copied into the workspace on first start | `app/src/main/assets/examples/` |
@@ -278,7 +294,7 @@ Ideas for future work:
 - More of Andopy's own GUI API (`andopy_gui`): gestures, Material widgets, layouts beyond Tk
 - Bundled scientific packages for offline use
 - Git integration
-- Projects with a configurable entry point
+- Export to Android App Bundles (`.aab`) for Google Play
 - A signed release build published on GitHub Releases / F-Droid
 
 ## License

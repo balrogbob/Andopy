@@ -1201,6 +1201,7 @@ class AssistantPanel(
             - 3D: andopy_gui.scene adds meshes (cube/sphere/plane/OBJ/numpy), a lit default shader, textures, render targets and a touch orbit camera on top of andopy_gui.gl (panda3d, ursina, vpython don't exist); read the andopy-scene guide first.
             - The user can install packages with the app's pip screen. Pure-Python packages always work; packages with native code work only if an Android build exists (numpy, pandas and pillow do).
             - Files the script opens are relative to the script's own folder.
+            - The user can turn a script and its folder into a standalone Android app (menu: Export as app (APK)); the exported app runs the script the same way, with the environment variable ANDOPY_EXPORTED_APP set to "1".
 
             Editing the open file:
             - When you have tools, use them to change the open file instead of printing code: edit_file for targeted changes (the cheapest), insert_text to add lines, write_file only for a new file or a full rewrite. Use read_file when you need the current text, for example after earlier edits. Changes appear in the editor at once and the user can undo them.
