@@ -39,7 +39,33 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-class TkImage(var bitmap: Bitmap, val growable: Boolean)
+class TkImage(var bitmap: Bitmap, val growable: Boolean) {
+    /** Andopy's chroma key: pixels of this color (within [tolerance] per channel) become transparent. */
+    var chroma: Int? = null
+    var tolerance = 0
+
+    fun applyChroma() {
+        val key = chroma ?: return
+        val w = bitmap.width
+        val h = bitmap.height
+        val px = IntArray(w * h)
+        bitmap.getPixels(px, 0, w, 0, 0, w, h)
+        val kr = (key shr 16) and 0xFF
+        val kg = (key shr 8) and 0xFF
+        val kb = key and 0xFF
+        var changed = false
+        for (i in px.indices) {
+            val c = px[i]
+            if (abs(((c shr 16) and 0xFF) - kr) <= tolerance && abs(((c shr 8) and 0xFF) - kg) <= tolerance &&
+                abs((c and 0xFF) - kb) <= tolerance && (c ushr 24) != 0
+            ) {
+                px[i] = 0
+                changed = true
+            }
+        }
+        if (changed) bitmap.setPixels(px, 0, w, 0, 0, w, h)
+    }
+}
 
 /**
  * Shows the windows of a Python GUI program (tkinter, for now) inside [pane] and runs the
@@ -184,6 +210,22 @@ class GuiHost(val context: Context, private val pane: FrameLayout, private val l
             "imgdel" -> images.remove(id)
             "imgput" -> putPixels(id, c)
             "imgblank" -> images[id]?.let { it.bitmap.eraseColor(Color.TRANSPARENT); imageChanged(id) }
+            "imgload" -> loadImage(id, c)
+            "imgchroma" -> images[id]?.let { img ->
+                img.chroma = if (c.isNull("c")) null else c.optLong("c").toInt()
+                img.tolerance = c.optInt("tol", 0).coerceIn(0, 255)
+                img.applyChroma()
+                imageChanged(id)
+            }
+            "imgtrans" -> images[id]?.let { img ->
+                val x = c.optInt("x")
+                val y = c.optInt("y")
+                if (x in 0 until img.bitmap.width && y in 0 until img.bitmap.height) {
+                    val p = img.bitmap.getPixel(x, y)
+                    img.bitmap.setPixel(x, y, if (c.optBoolean("on")) p and 0x00FFFFFF else p or (0xFF shl 24))
+                    imageChanged(id)
+                }
+            }
             "tapp" -> (widgets[id] as? TkEntryWidget)?.append(c.optString("text"))
             "tsee" -> (widgets[id] as? TkEntryWidget)?.scrollToEnd()
             "clip" -> {
@@ -368,6 +410,7 @@ class GuiHost(val context: Context, private val pane: FrameLayout, private val l
                 }
                 "textsize" -> answer(measureText(q))
                 "imgnew" -> answer(newImage(q))
+                "imgload" -> answer(loadImage(q.optInt("id"), q))
                 "imgcopy" -> answer(copyImage(q))
                 "imgget" -> {
                     val img = images[q.optInt("id")]
@@ -460,25 +503,62 @@ class GuiHost(val context: Context, private val pane: FrameLayout, private val l
 
     // ------------------------------------------------------------------ images
 
+    /** Decodes PNG, GIF, JPEG, WebP, BMP, and Netpbm (PPM, PGM, PAM) into a mutable bitmap. */
+    private fun decodeImage(bytes: ByteArray): Bitmap? {
+        Netpbm.decode(bytes)?.let { img ->
+            val bmp = Bitmap.createBitmap(img.width, img.height, Bitmap.Config.ARGB_8888)
+            bmp.setPixels(img.pixels, 0, img.width, 0, 0, img.width, img.height)
+            return bmp
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.copy(Bitmap.Config.ARGB_8888, true)
+    }
+
+    /** The bytes of an image from a "file" path or base64 "data", or an error message. */
+    private fun imageBytes(q: JSONObject): Pair<ByteArray?, String?> = when {
+        q.has("file") -> try {
+            File(q.optString("file")).readBytes() to null
+        } catch (e: Exception) {
+            null to "couldn't open \"${q.optString("file")}\": ${e.message}"
+        }
+        q.has("data") -> try {
+            Base64.decode(q.optString("data"), Base64.DEFAULT) to null
+        } catch (e: IllegalArgumentException) {
+            null to "invalid image data"
+        }
+        else -> null to null
+    }
+
     private fun newImage(q: JSONObject): JSONObject {
         val id = q.optInt("id")
-        val decoded: Bitmap? = when {
-            q.has("file") -> BitmapFactory.decodeFile(q.optString("file"))
-                ?: return JSONObject().put("error", "couldn't recognize data in image file \"${q.optString("file")}\"")
-            q.has("data") -> {
-                val bytes = Base64.decode(q.optString("data"), Base64.DEFAULT)
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                    ?: return JSONObject().put("error", "couldn't recognize image data")
-            }
-            else -> null
+        val (bytes, error) = imageBytes(q)
+        if (error != null) return JSONObject().put("error", error)
+        val decoded: Bitmap? = if (bytes != null) {
+            decodeImage(bytes) ?: return JSONObject().put("error", "couldn't recognize image data")
+        } else {
+            null
         }
         val growable = decoded == null && (q.optInt("w") <= 0 || q.optInt("h") <= 0)
-        val bitmap = decoded?.copy(Bitmap.Config.ARGB_8888, true)
+        val bitmap = decoded
             ?: Bitmap.createBitmap(max(1, q.optInt("w")), max(1, q.optInt("h")), Bitmap.Config.ARGB_8888)
         images[id] = TkImage(bitmap, growable)
         val reportW = if (decoded == null) max(0, q.optInt("w")) else bitmap.width
         val reportH = if (decoded == null) max(0, q.optInt("h")) else bitmap.height
         return JSONObject().put("w", reportW).put("h", reportH)
+    }
+
+    /**
+     * Replaces an image's picture with new file or data, keeping the image, so every widget and canvas
+     * item showing it updates: PhotoImage.configure(data=...), the fast way to show animation frames.
+     */
+    private fun loadImage(id: Int, q: JSONObject): JSONObject {
+        val img = images[id] ?: return JSONObject().put("error", "no such image")
+        val (bytes, error) = imageBytes(q)
+        if (error != null) return JSONObject().put("error", error)
+        val decoded = bytes?.let { decodeImage(it) } ?: return JSONObject().put("error", "couldn't recognize image data")
+        img.bitmap = decoded
+        img.applyChroma()
+        imageChanged(id)
+        return JSONObject().put("w", img.bitmap.width).put("h", img.bitmap.height)
     }
 
     private fun copyImage(q: JSONObject): JSONObject {

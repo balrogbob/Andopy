@@ -3,6 +3,7 @@ package io.github.balrogbob.andopy.mcp
 import android.content.Context
 import android.content.Intent
 import io.github.balrogbob.andopy.Workspace
+import io.github.balrogbob.andopy.ai.Skills
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -122,7 +123,8 @@ class McpTools(
                 "Run pip on the device, e.g. [\"install\", \"requests\"], [\"list\"] or [\"uninstall\", \"-y\", \"rich\"]. " +
                     "Packages install into Andopy's own site-packages. Only wheels install (no source builds on the device): " +
                     "pure-Python packages work; packages with native code need an Android build " +
-                    "(add [\"--extra-index-url\", \"https://chaquo.com/pypi-13.1\"]). tkinter and Kivy are not available.",
+                    "(add [\"--extra-index-url\", \"https://chaquo.com/pypi-13.1\"]). Kivy and pygame are not available; " +
+                    "tkinter is built into Andopy (see the andopy-gui guide).",
                 schema(
                     "args" to JSONObject().put("type", "array").put("items", JSONObject().put("type", "string"))
                         .put("description", "Arguments after `pip`."),
@@ -130,6 +132,21 @@ class McpTools(
                 ),
                 hints(destructive = true, openWorld = true),
             ) { pip(it) })
+        }
+
+        val skills = Skills.all(context)
+        if (skills.isNotEmpty()) {
+            add(Tool(
+                Skills.TOOL_NAME,
+                "Read one of Andopy's built-in guides, which explain how Python on Andopy differs from a desktop. " +
+                    skills.joinToString(" ") { "${it.name}: ${it.summary}" },
+                Skills.tool(skills).schema,
+                hints(readOnly = true, idempotent = true),
+            ) { args ->
+                val outcome = Skills.read(skills, args.optString("name"))
+                if (outcome.isError) throw ToolError(outcome.text)
+                outcome.text
+            })
         }
 
         add(Tool(

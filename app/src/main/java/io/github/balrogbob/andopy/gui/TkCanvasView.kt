@@ -41,6 +41,9 @@ class CanvasItem(val id: Int, val kind: String) {
     var image = 0
     var hidden = false
 
+    /** Andopy addition: opacity of the whole item, 0 (invisible) to 1 (opaque). Tk's stipple maps here too. */
+    var alpha = 1f
+
     fun configure(o: JSONObject) {
         if (o.has("fill")) fill = colorOrNone(o, "fill")
         if (o.has("outline")) outline = colorOrNone(o, "outline")
@@ -70,6 +73,7 @@ class CanvasItem(val id: Int, val kind: String) {
         if (o.has("style")) arcStyle = o.optString("style")
         if (o.has("image")) image = o.optInt("image")
         if (o.has("state")) hidden = o.optString("state") == "hidden"
+        if (o.has("alpha")) alpha = o.optDouble("alpha", 1.0).toFloat().coerceIn(0f, 1f)
     }
 
     private fun colorOrNone(o: JSONObject, key: String): Int? {
@@ -158,7 +162,8 @@ class TkCanvasView(context: Context, private val host: GuiHost) : View(context) 
         canvas.scale(density, density)
         canvas.translate(-originX, -originY)
         for (item in items) {
-            if (item.hidden) continue
+            if (item.hidden || item.alpha <= 0f) continue
+            itemAlpha = item.alpha
             try {
                 draw(canvas, item)
             } catch (e: RuntimeException) {
@@ -175,8 +180,17 @@ class TkCanvasView(context: Context, private val host: GuiHost) : View(context) 
         }
     }
 
+    /** The alpha of the item being drawn, applied to every color it uses. */
+    private var itemAlpha = 1f
+
+    private fun mod(color: Int): Int {
+        if (itemAlpha >= 1f) return color
+        val a = ((color ushr 24) * itemAlpha).toInt().coerceIn(0, 255)
+        return (a shl 24) or (color and 0x00FFFFFF)
+    }
+
     private fun setupStroke(item: CanvasItem, color: Int) {
-        stroke.color = color
+        stroke.color = mod(color)
         stroke.strokeWidth = if (item.width <= 0f) 1f / density else item.width
         stroke.strokeCap = when (item.capStyle) {
             "round" -> Paint.Cap.ROUND
@@ -210,7 +224,7 @@ class TkCanvasView(context: Context, private val host: GuiHost) : View(context) 
                 if (c.size < 4) return
                 buildPath(c, item.smooth, closed = true)
                 path.fillType = Path.FillType.EVEN_ODD
-                item.fill?.let { fill.color = it; canvas.drawPath(path, fill) }
+                item.fill?.let { fill.color = mod(it); canvas.drawPath(path, fill) }
                 item.outline?.let { setupStroke(item, it); canvas.drawPath(path, stroke) }
             }
             "rectangle", "oval" -> {
@@ -218,7 +232,7 @@ class TkCanvasView(context: Context, private val host: GuiHost) : View(context) 
                 rect.set(minOf(c[0], c[2]), minOf(c[1], c[3]), maxOf(c[0], c[2]), maxOf(c[1], c[3]))
                 val oval = item.kind == "oval"
                 item.fill?.let {
-                    fill.color = it
+                    fill.color = mod(it)
                     if (oval) canvas.drawOval(rect, fill) else canvas.drawRect(rect, fill)
                 }
                 item.outline?.let {
@@ -237,11 +251,11 @@ class TkCanvasView(context: Context, private val host: GuiHost) : View(context) 
                         path.reset()
                         path.arcTo(rect, startAngle, sweep, true)
                         path.close()
-                        item.fill?.let { fill.color = it; canvas.drawPath(path, fill) }
+                        item.fill?.let { fill.color = mod(it); canvas.drawPath(path, fill) }
                         item.outline?.let { setupStroke(item, it); canvas.drawPath(path, stroke) }
                     }
                     else -> {
-                        item.fill?.let { fill.color = it; canvas.drawArc(rect, startAngle, sweep, true, fill) }
+                        item.fill?.let { fill.color = mod(it); canvas.drawArc(rect, startAngle, sweep, true, fill) }
                         item.outline?.let { setupStroke(item, it); canvas.drawArc(rect, startAngle, sweep, true, stroke) }
                     }
                 }
@@ -250,7 +264,7 @@ class TkCanvasView(context: Context, private val host: GuiHost) : View(context) 
                 if (c.size < 2 || item.text.isEmpty()) return
                 val color = item.fill ?: return
                 val block = textBlock(item)
-                textPaint.color = color
+                textPaint.color = mod(color)
                 textPaint.style = Paint.Style.FILL
                 val x0 = c[0] - TkLayout.anchorH(item.anchor) * block.width
                 val y0 = c[1] - TkLayout.anchorV(item.anchor) * block.height
@@ -275,6 +289,7 @@ class TkCanvasView(context: Context, private val host: GuiHost) : View(context) 
                 val x0 = c[0] - TkLayout.anchorH(item.anchor) * w
                 val y0 = c[1] - TkLayout.anchorV(item.anchor) * h
                 rect.set(x0, y0, x0 + w, y0 + h)
+                bitmapPaint.alpha = (255 * itemAlpha).toInt()
                 canvas.drawBitmap(bmp, null, rect, bitmapPaint)
             }
         }
@@ -320,7 +335,7 @@ class TkCanvasView(context: Context, private val host: GuiHost) : View(context) 
         p.lineTo(tipX - d1 * ux, tipY - d1 * uy)
         p.lineTo(tipX - d2 * ux + d3 * uy, tipY - d2 * uy - d3 * ux)
         p.close()
-        fill.color = color
+        fill.color = mod(color)
         canvas.drawPath(p, fill)
     }
 

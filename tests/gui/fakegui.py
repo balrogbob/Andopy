@@ -57,6 +57,8 @@ class FakeBridge:
             return json.dumps({"w": n * 8.0, "h": 18.0 * (q["text"].count("\n") + 1), "ascent": 14, "descent": 4, "linespace": 18})
         if kind == "imgnew":
             return json.dumps({"w": q.get("w", 16) or 16, "h": q.get("h", 16) or 16})
+        if kind == "imgload":
+            return json.dumps({"w": 7, "h": 5})
         if kind == "imgcopy":
             return json.dumps({"w": 32, "h": 32})
         if kind == "dialog":

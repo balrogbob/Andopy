@@ -29,7 +29,7 @@ Andopy has its own `tkinter`: the same API, drawn with Android views instead of 
 
 Supported:
 
-- `Tk`, `Toplevel`, `Frame`, `LabelFrame`, `Label`, `Message`, `Button`, `Checkbutton`, `Radiobutton`, `Entry`, `Spinbox`, `Text`, `Scale`, `Listbox`, `Scrollbar`, `Canvas`, `Menu`, `Menubutton`, `OptionMenu`, `PanedWindow`, `PhotoImage` (PNG/GIF files, `put`, `get`, `copy`, `zoom`, `subsample`, `write`)
+- `Tk`, `Toplevel`, `Frame`, `LabelFrame`, `Label`, `Message`, `Button`, `Checkbutton`, `Radiobutton`, `Entry`, `Spinbox`, `Text`, `Scale`, `Listbox`, `Scrollbar`, `Canvas`, `Menu`, `Menubutton`, `OptionMenu`, `PanedWindow`, `PhotoImage` (PNG, GIF, JPEG and PPM/PGM/PAM files or data, `put`, `get`, `copy`, `zoom`, `subsample`, `write`, transparency)
 - `pack`, `grid` and `place`, using Tk's own pack algorithm
 - `StringVar`/`IntVar`/`DoubleVar`/`BooleanVar` with traces, `after`, `bind` with event sequences, bindtags and canvas `tag_bind`
 - `ttk`: the themed widgets above plus `Combobox`, `Progressbar`, `Notebook`, `Separator`, `Sizegrip` and a basic `Style`
@@ -37,6 +37,12 @@ Supported:
 - `turtle`, unchanged from the standard library
 
 Touch counts as mouse button 1 (`<Button-1>`, `<B1-Motion>`, `<ButtonRelease-1>`, `<Double-Button-1>`). Multitouch works: every finger is its own mouse on the widget or canvas item it touched, so several buttons or items can be held at once (a game pad, for example). `event.pointer` tells fingers apart: 0 for the first finger down, then 1, 2… The menu also offers the soft keyboard and an arrow-key pad for programs that read keys, and a hardware keyboard works too.
+
+Andopy extras for games and custom controls (not in desktop Tk):
+
+- **Alpha on canvas items:** every item takes `alpha=` from 0.0 to 1.0 (`c.create_oval(…, fill="red", alpha=0.4)`, `c.itemconfigure(item, alpha=…)`), images included. Tk's `stipple="gray50"` (and gray75/25/12) is drawn as the matching alpha. Canvas colors and `PhotoImage.put` also take `"#RRGGBBAA"` and `(r, g, b, a)`.
+- **Fast frames:** `img.configure(data=…)` replaces a `PhotoImage` in place and every widget or item showing it updates; with PPM, PAM or PNG data there's no round trip, so a numpy array rendered as `b"P6 w h 255\n" + rgb.tobytes()` can be shown every frame. PAM (`P7`, `DEPTH 4`) carries alpha.
+- **Chroma key:** `img.chroma_key("#ff00ff", tolerance=0)` makes a color see-through, now and after each reload, for sprites and non-rectangular controls.
 
 Not supported (yet): `ttk.Treeview`, styling of `Text` tags, `Canvas.create_window`, `postscript`, raw Tcl (`tk.call`/`eval`). Units are Android dp, so a 400-pixel window fits on a phone.
 
@@ -57,6 +63,7 @@ What the assistant can do:
 - **Show its work:** reasoning and each tool call appear as collapsed "▸" lines in the answer; tap one to expand it. Claude sends a summary of its thinking; local models' `reasoning_content` and `<think>` sections are shown the same way.
 - **Regenerate** the last answer (or **Retry** one that failed) with the button under it.
 - **Saved chats:** every conversation is saved on the device as it happens (the raw text of each message), and the chat that was open comes back when Andopy restarts, after a crash or an update too. The 🕘 button lists saved chats: tap one to open it, long-press to rename or delete it. After the first answer, the model gives the chat a short title.
+- **Built-in guides:** the assistant knows what's special about Andopy. Short summaries of a few guides (Python basics, installing packages, the GUI toolkit and its extras, how Android differs from a desktop) are in every request, and the model loads a whole guide with a `read_skill` tool only when it needs it. The guides are Markdown files in `app/src/main/assets/skills/`.
 - **Suggest code:** long-press in the editor and tap the ✦ button in the bar that appears (or right-click with a mouse and choose *Suggest code*). The model proposes code for the cursor position; *Insert* puts it in, *Retry* asks again.
 
 API keys are encrypted with a key kept in the Android Keystore and never leave the device except in requests to the server you configured.
@@ -74,6 +81,7 @@ Tools offered to clients:
 | `run_python` | Run code or a script on the phone with Python 3.13, with arguments, stdin and a timeout; returns exit code, stdout and stderr |
 | `pip` | Install, list or remove packages |
 | `open_in_editor` | Show a file in Andopy's editor |
+| `read_skill` | Read Andopy's built-in guides (GUI toolkit, packages, environment) |
 
 **Connecting.** The server uses HTTPS by default. Andopy creates its own small certificate authority (CA) on first use and, each time the server starts, issues the server a certificate for the phone's current addresses. You trust the CA once on each computer, even if the phone's address changes later.
 

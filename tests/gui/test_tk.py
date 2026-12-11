@@ -240,6 +240,51 @@ def test_photoimage():
     lbl = tk.Label(root, image=img)
     lbl.pack()
     check("get pixel", img.get(0, 0) == (255, 0, 0))
+    check("opaque pixel", img.transparency_get(0, 0) is False)
+    img.transparency_set(1, 1, True)
+    img.put("#ff000080 {} #00000000", to=(0, 0))
+    root.update()
+    put = bridge.ops("imgput")[-1]["rows"][0]
+    check("rgba put " + repr(put), put == [0x80FF0000, 0, 0])
+    img.put([[(1, 2, 3, 4)]])
+    root.update()
+    check("tuple rgba", bridge.ops("imgput")[-1]["rows"] == [[0x04010203]])
+    # Fast frame swap: a PPM's size is read locally, so no round trip.
+    ppm = b"P6\n# frame\n3 2\n255\n" + bytes(18)
+    img.configure(data=ppm)
+    root.update()
+    load = bridge.ops("imgload")[-1]
+    check("imgload op", load["id"] == img._id and "data" in load)
+    check("ppm size", (img.width(), img.height()) == (3, 2))
+    pam = b"P7\nWIDTH 4\nHEIGHT 6\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n" + bytes(96)
+    img["data"] = pam
+    check("pam size", (img.width(), img.height()) == (4, 6))
+    img.configure(data=b"GIF89a....")
+    check("other size asks", (img.width(), img.height()) == (7, 5))
+    img.chroma_key("#ff00ff", tolerance=8)
+    root.update()
+    ck = bridge.ops("imgchroma")[-1]
+    check("chroma " + repr(ck), ck["c"] == 0xFF00FF and ck["tol"] == 8)
+    img.chroma_key(None)
+    root.update()
+    check("chroma off", bridge.ops("imgchroma")[-1]["c"] is None)
+    root.update()
+    check("trans op", bridge.ops("imgtrans")[-1] == {"op": "imgtrans", "id": img._id, "x": 1, "y": 1, "on": True})
+    c = tk.Canvas(root)
+    a = c.create_rectangle(0, 0, 9, 9, fill="#00ff0080", alpha=0.5)
+    root.update()
+    ci = bridge.ops("ci")[-1]["o"]
+    check("alpha item " + repr(ci), ci["alpha"] == 0.5 and ci["fill"] == 0x8000FF00)
+    c.create_oval(0, 0, 9, 9, fill="red", stipple="gray25")
+    root.update()
+    check("stipple alpha", bridge.ops("ci")[-1]["o"]["alpha"] == 0.25)
+    c.create_line(0, 0, 9, 9)
+    root.update()
+    check("no alpha by default", "alpha" not in bridge.ops("ci")[-1]["o"])
+    c.itemconfigure(a, alpha=2)
+    root.update()
+    check("alpha clamp", bridge.ops("co")[-1]["o"]["alpha"] == 1.0)
+    check("alpha cget", c.itemcget(a, "alpha") == 2)
     root.destroy()
 
 
@@ -290,7 +335,7 @@ for test in [test_basic_app, test_grid_and_vars, test_text_widget, test_canvas_a
 errors = [c for c in bridge.commands if c.get("op") not in {
     "new", "cfg", "pack", "grid", "place", "forget", "porder", "rowcfg", "colcfg", "propagate", "del",
     "title", "show", "hide", "menubar", "focus", "track", "touch", "raise", "ci", "cc", "co", "cd", "cr",
-    "cv", "imgdel", "imgput", "imgblank", "tapp", "tsee", "clip", "toast", "bell"}]
+    "cv", "imgdel", "imgput", "imgblank", "imgload", "imgchroma", "imgtrans", "tapp", "tsee", "clip", "toast", "bell"}]
 check("unknown ops " + repr(errors[:3]), not errors)
 print("commands sent:", len(bridge.commands))
 print("FAILURES:", failures)

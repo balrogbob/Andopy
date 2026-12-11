@@ -71,6 +71,8 @@ class AssistantPanel(
     private var conversationId = java.util.UUID.randomUUID().toString()
     private val userAgent = andopyUserAgent(activity)
     private val editorTools = EditorTools(editor, fileName)
+    private val skills = Skills.all(activity)
+    private val tools = editorTools.tools + Skills.tool(skills)
     private val store = ChatStore(activity)
     private var chatTitle: String? = null
     private var chatCreated = 0L
@@ -177,7 +179,7 @@ class AssistantPanel(
 
             override fun onToolCall(name: String, input: JSONObject): ToolOutcome {
                 if (cancelRequested) return ToolOutcome("Stopped by the user.", isError = true)
-                val result = editorTools.call(name, input)
+                val result = if (name == Skills.TOOL_NAME) readSkill(input) else editorTools.call(name, input)
                 turn.queue(Kind.TOOL, result)
                 return result.outcome
             }
@@ -189,7 +191,7 @@ class AssistantPanel(
             var error: String? = null
             var note = StopNote.NONE
             try {
-                note = chat.run(systemPrompt(), request, conversation, editorTools.tools, listener)
+                note = chat.run(systemPrompt(), request, conversation, tools, listener)
             } catch (e: ChatException) {
                 error = e.message
             } catch (e: Exception) {
@@ -468,7 +470,15 @@ class AssistantPanel(
         return sb.toString()
     }
 
-    private fun systemPrompt(): String = SYSTEM_PROMPT.replace("{file}", fileName() ?: "untitled.py")
+    private fun systemPrompt(): String =
+        SYSTEM_PROMPT.replace("{file}", fileName() ?: "untitled.py") + "\n\n" + Skills.catalog(skills, withTool = true)
+
+    private fun readSkill(input: JSONObject): EditorTools.Result {
+        val name = input.optString("name")
+        val outcome = Skills.read(skills, name)
+        val title = if (outcome.isError) "Guide \"$name\" not found" else "Read guide: $name"
+        return EditorTools.Result(outcome, title, outcome.text)
+    }
 
     private fun quickActions(): List<Pair<String, () -> String>> = listOf(
         activity.getString(R.string.ai_action_explain) to {
@@ -883,7 +893,7 @@ class AssistantPanel(
 
             About the environment:
             - Scripts run with CPython 3.13 (Chaquopy) inside the app. Standard input and output go to a text console, so input() and print() work.
-            - GUI programs can use tkinter (with ttk) and turtle: Andopy draws them with Android views. Touch counts as mouse button 1. ttk.Treeview, Text tag styling and Canvas.create_window are not supported. pygame and Kivy are not available.
+            - GUI programs can use tkinter (with ttk) and turtle: Andopy draws them with Android views. Touch counts as mouse button 1. ttk.Treeview, Text tag styling and Canvas.create_window are not supported. pygame and Kivy are not available. Andopy adds extras for games (canvas item alpha, fast PhotoImage frame swaps, chroma key); read the andopy-gui guide before writing GUI code.
             - The user can install packages with the app's pip screen. Pure-Python packages always work; packages with native code work only if an Android build exists (numpy, pandas and pillow do).
             - Files the script opens are relative to the script's own folder.
 

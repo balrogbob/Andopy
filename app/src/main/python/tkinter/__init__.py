@@ -152,11 +152,33 @@ def _rgb(color):
     raise TclError(f'unknown color name "{color}"')
 
 
+def _argb(color):
+    """A color as 0xAARRGGBB. Andopy also takes "#RRGGBBAA" and (r, g, b, a) for see-through colors."""
+    if isinstance(color, (tuple, list)) and len(color) == 4:
+        r, g, b, a = (max(0, min(255, int(c))) for c in color)
+        return (a << 24) | (r << 16) | (g << 8) | b
+    if isinstance(color, str):
+        s = color.strip()
+        if s.startswith("#") and len(s) == 9:
+            try:
+                v = int(s[1:], 16)
+            except ValueError:
+                raise TclError(f'invalid color name "{color}"') from None
+            return ((v & 0xFF) << 24) | (v >> 8)
+        if s.lower() == "transparent":
+            return 0
+    return 0xFF000000 | _rgb(color)
+
+
 def _color(value):
     """A color for the wire: ARGB number, or None for "" (no color)."""
     if value is None or value == "":
         return None
-    return 0xFF000000 | _rgb(value)
+    return _argb(value)
+
+
+# Tk's stipple patterns, drawn as see-through fills instead.
+_STIPPLE_ALPHA = {"gray75": 0.75, "gray50": 0.5, "gray25": 0.25, "gray12": 0.125}
 
 
 # --------------------------------------------------------------------------- fonts
@@ -3494,19 +3516,19 @@ class _CanvasItem:
 _ITEM_DEFAULTS = {
     "line": {"fill": "black", "width": 1.0, "capstyle": "butt", "joinstyle": "round", "smooth": 0,
              "arrow": "none", "dash": "", "state": "", "arrowshape": "8 10 3", "splinesteps": 12,
-             "stipple": "", "activefill": "", "disabledfill": "", "tags": ""},
-    "rectangle": {"fill": "", "outline": "black", "width": 1.0, "dash": "", "state": "", "stipple": "",
+             "alpha": 1.0, "stipple": "", "activefill": "", "disabledfill": "", "tags": ""},
+    "rectangle": {"fill": "", "outline": "black", "width": 1.0, "dash": "", "state": "", "alpha": 1.0, "stipple": "",
                   "activefill": "", "activeoutline": "", "tags": ""},
-    "oval": {"fill": "", "outline": "black", "width": 1.0, "dash": "", "state": "", "stipple": "",
+    "oval": {"fill": "", "outline": "black", "width": 1.0, "dash": "", "state": "", "alpha": 1.0, "stipple": "",
              "activefill": "", "activeoutline": "", "tags": ""},
     "arc": {"fill": "", "outline": "black", "width": 1.0, "start": 0.0, "extent": 90.0,
-            "style": "pieslice", "dash": "", "state": "", "stipple": "", "tags": ""},
+            "style": "pieslice", "dash": "", "state": "", "alpha": 1.0, "stipple": "", "tags": ""},
     "polygon": {"fill": "black", "outline": "", "width": 1.0, "smooth": 0, "joinstyle": "round",
-                "dash": "", "state": "", "stipple": "", "splinesteps": 12, "tags": ""},
+                "dash": "", "state": "", "alpha": 1.0, "stipple": "", "splinesteps": 12, "tags": ""},
     "text": {"text": "", "fill": "black", "font": "TkDefaultFont", "anchor": "center",
-             "justify": "left", "width": 0, "angle": 0.0, "state": "", "stipple": "", "tags": "",
+             "justify": "left", "width": 0, "angle": 0.0, "state": "", "alpha": 1.0, "stipple": "", "tags": "",
              "underline": -1, "activefill": ""},
-    "image": {"image": "", "anchor": "center", "state": "", "activeimage": "", "disabledimage": "", "tags": ""},
+    "image": {"image": "", "alpha": 1.0, "anchor": "center", "state": "", "activeimage": "", "disabledimage": "", "tags": ""},
     "bitmap": {"bitmap": "", "anchor": "center", "state": "", "foreground": "black", "background": "", "tags": ""},
     "window": {"window": "", "anchor": "center", "width": 0, "height": 0, "state": "", "tags": ""},
 }
@@ -3745,6 +3767,12 @@ class Canvas(Widget, XView, YView):
                 out[k] = float(v)
             elif k in ("capstyle", "joinstyle", "arrow", "anchor", "justify", "style", "state"):
                 out[k] = str(v)
+        alpha = opts.get("alpha", "")
+        if alpha in ("", None):
+            stipple = str(opts.get("stipple", "") or "").strip().lstrip("@").lower()
+            alpha = _STIPPLE_ALPHA.get(stipple, 1.0 if "alpha" in opts or "stipple" in opts else None)
+        if alpha is not None:
+            out["alpha"] = max(0.0, min(1.0, float(alpha)))
         if kind == "text" and "width" in out:
             out["width"] = _units(opts["width"])
         return out
@@ -4732,8 +4760,40 @@ class Image:
         return "image"
 
 
+def _image_size(head):
+    """(width, height) from the first bytes of a PPM/PGM/PAM or PNG image, or None."""
+    if head[:8] == b"\x89PNG\r\n\x1a\n" and len(head) >= 24:
+        return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+    if head[:1] != b"P" or head[1:2] not in (b"2", b"3", b"5", b"6", b"7"):
+        return None
+    tokens = []
+    for line in head[2:].split(b"\n"):
+        line = line.split(b"#", 1)[0]
+        if head[1:2] == b"7":
+            parts = line.split()
+            if len(parts) >= 2 and parts[0] in (b"WIDTH", b"HEIGHT"):
+                tokens.append((parts[0], int(parts[1])))
+            if parts[:1] == [b"ENDHDR"]:
+                break
+        else:
+            tokens.extend(line.split())
+            if len(tokens) >= 2:
+                break
+    try:
+        if head[1:2] == b"7":
+            d = dict(tokens)
+            return d[b"WIDTH"], d[b"HEIGHT"]
+        return int(tokens[0]), int(tokens[1])
+    except (KeyError, IndexError, ValueError):
+        return None
+
+
 class PhotoImage(Image):
-    """A picture: loaded from a PNG, GIF or JPEG file or data, or drawn pixel by pixel."""
+    """A picture: loaded from a PNG, GIF, JPEG or PPM/PGM/PAM file or data, or drawn pixel by pixel.
+
+    Andopy additions: ``configure(data=...)`` swaps the picture in place, cheaply enough for
+    animation frames; ``chroma_key(color)`` makes one color see-through; pixels can carry alpha
+    ("#RRGGBBAA", (r, g, b, a), or a PAM image with an alpha channel)."""
 
     def __init__(self, name=None, cnf={}, master=None, **kw):
         Image.__init__(self, "photo", name, cnf, master)
@@ -4741,25 +4801,66 @@ class PhotoImage(Image):
         opts.update(kw)
         self._options = opts
         q = {"q": "imgnew", "id": self._id}
-        file = opts.get("file")
-        data = opts.get("data")
+        if not self._source(q, opts.get("file"), opts.get("data")):
+            q["w"] = int(opts.get("width", 0) or 0)
+            q["h"] = int(opts.get("height", 0) or 0)
+        answer = self._app.request(q)
+        if "error" in answer:
+            raise TclError(answer["error"])
+        self._w = int(answer.get("w", 0))
+        self._h = int(answer.get("h", 0))
+
+    @staticmethod
+    def _source(q, file, data):
+        """Put file= or data= into a message; returns the first bytes of the picture, or None."""
+        import base64
         if file:
             path = os.path.abspath(os.fspath(file))
             if not os.path.exists(path):
                 raise TclError(f'couldn\'t open "{file}": no such file or directory')
             q["file"] = path
-        elif data:
+            with open(path, "rb") as f:
+                return f.read(512) or b" "
+        if data is not None and len(data):
             if isinstance(data, str):
                 q["data"] = data
-            else:
-                import base64
-                q["data"] = base64.b64encode(bytes(data)).decode("ascii")
+                try:
+                    return base64.b64decode(data[:684] + "=" * (-len(data[:684]) % 4)) or b" "
+                except Exception:
+                    return b" "
+            raw = bytes(data)
+            q["data"] = base64.b64encode(raw).decode("ascii")
+            return raw[:512] or b" "
+        return None
+
+    def configure(self, **kw):
+        """Change options; file= or data= replaces the picture in place (items showing it update)."""
+        file, data = kw.get("file"), kw.get("data")
+        self._options.update(kw)
+        if not file and data is None:
+            return
+        msg = {"op": "imgload", "id": self._id}
+        head = self._source(msg, file, data)
+        size = _image_size(head) if head else None
+        if size is None:
+            msg["q"] = msg.pop("op")
+            answer = self._app.request(msg)
+            if "error" in answer:
+                raise TclError(answer["error"])
+            size = (int(answer.get("w", 0)), int(answer.get("h", 0)))
         else:
-            q["w"] = int(opts.get("width", 0) or 0)
-            q["h"] = int(opts.get("height", 0) or 0)
-        answer = self._app.request(q)
-        self._w = int(answer.get("w", 0))
-        self._h = int(answer.get("h", 0))
+            self._app.send(msg)
+        self._w, self._h = size
+
+    config = configure
+
+    def chroma_key(self, color=None, tolerance=0):
+        """Andopy extension: make every pixel of this color see-through, now and after each reload.
+
+        tolerance (0-255) also clears colors that close on each channel. chroma_key(None) turns it off
+        for later loads."""
+        self._app.send({"op": "imgchroma", "id": self._id, "c": None if color in (None, "") else _rgb(color),
+                        "tol": int(tolerance)})
 
     def type(self):
         return "photo"
@@ -4791,9 +4892,14 @@ class PhotoImage(Image):
         y = x if y == "" else y
         return self._copy(sx=int(x), sy=int(y))
 
-    def get(self, x, y):
+    def _pixel(self, x, y):
         answer = self._app.request({"q": "imgget", "id": self._id, "x": int(x), "y": int(y)})
-        c = int(answer.get("c", 0))
+        if "error" in answer:
+            raise TclError(answer["error"])
+        return int(answer.get("c", 0)) & 0xFFFFFFFF
+
+    def get(self, x, y):
+        c = self._pixel(x, y)
         return ((c >> 16) & 255, (c >> 8) & 255, c & 255)
 
     def put(self, data, to=None):
@@ -4836,8 +4942,8 @@ class PhotoImage(Image):
                     r = row.strip()
                     rows.append(_tcl_split(r[1:-1]) if r.startswith("{") else r.split())
                 else:
-                    rows.append([str(c) for c in row])
-        return [[0xFF000000 | _rgb(c) if c not in ("", "{}") else 0 for c in row] for row in rows if row]
+                    rows.append([c if isinstance(c, (tuple, list)) else str(c) for c in row])
+        return [[_argb(c) if c not in ("", "{}") else 0 for c in row] for row in rows if row]
 
     def write(self, filename, format=None, from_coords=None):
         self._app.request({"q": "imgwrite", "id": self._id, "path": os.path.abspath(os.fspath(filename)),
@@ -4848,10 +4954,10 @@ class PhotoImage(Image):
         raise TclError("PhotoImage.data() is not supported in Andopy yet")
 
     def transparency_get(self, x, y):
-        return False
+        return (self._pixel(x, y) >> 24) == 0
 
     def transparency_set(self, x, y, boolean):
-        pass
+        self._app.send({"op": "imgtrans", "id": self._id, "x": int(x), "y": int(y), "on": bool(boolean)})
 
     def read(self, filename, format=None, *, from_coords=None, to=None, shrink=False):
         raise TclError("PhotoImage.read() is not supported in Andopy yet")
