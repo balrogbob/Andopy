@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import io.github.balrogbob.andopy.ConsoleLog
+import io.github.balrogbob.andopy.ConsoleScreenshot
 import io.github.balrogbob.andopy.Workspace
 import org.json.JSONArray
 import org.json.JSONObject
