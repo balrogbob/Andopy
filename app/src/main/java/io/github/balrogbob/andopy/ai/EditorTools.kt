@@ -23,8 +23,11 @@ class EditorTools(private val editor: CodeEditor, private val fileName: () -> St
         AiTool(
             "read_file",
             "Read the file open in the editor, or some of its lines. Lines are numbered from 1. " +
-                "Use it to see the current text before editing, especially after earlier edits.",
+                "Use it to see the current text before editing, especially after earlier edits. " +
+                "With path, read another file instead (relative to the open file's folder; files elsewhere " +
+                "need the user's permission).",
             schema(
+                "path" to prop("string", "Optional: another file to read, e.g. \"helpers.py\". Default: the open file."),
                 "start_line" to prop("integer", "First line to read. Default 1."),
                 "end_line" to prop("integer", "Last line to read. Default: the end of the file."),
             ),

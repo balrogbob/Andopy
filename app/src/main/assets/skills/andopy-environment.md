@@ -1,6 +1,6 @@
 ---
 name: andopy-environment
-summary: Oddities of running Python inside an Android app that trip up desktop assumptions (files and paths, console I/O, no subprocess/multiprocessing, threads, network), what your tools can do, and where skills live and how to add or write one.
+summary: Oddities of running Python inside an Android app that trip up desktop assumptions (files and paths, console I/O, no subprocess/multiprocessing, threads, network), what your tools can do (run, console, other files), and where skills live and how to add or write one.
 ---
 # Andopy's environment: what differs from a desktop
 
@@ -38,10 +38,21 @@ summary: Oddities of running Python inside an Android app that trip up desktop a
 - Installing packages is the user's job: see the packages guide.
 
 ## You (the assistant) inside Andopy
-- In the app's assistant panel, your edit tools act on the file open in the editor only
-  (read_file, edit_file, insert_text, write_file). Apart from skill files (`write_skill_file`), you
-  can't create other files, run code, or see the console: ask the user to run the script and paste any error. For a multi-file project, tell
-  the user which file to create and what to put in it.
+- In the app's assistant panel you have:
+  - the edit tools for the open file (read_file, edit_file, insert_text, write_file);
+  - `read_file` with `path` to read another file (next to the open file freely; elsewhere the user is asked);
+  - `create_file` for new files next to the open file or in its subfolders (modules, data, assets).
+    Creating files elsewhere, or replacing an existing file, asks the user;
+  - `run_file` to run the open file in the console (the user is asked; they can allow it for the whole
+    chat), returning the exit status and the output's end;
+  - `read_console` to see the newest run's output and status: use it first when the user says
+    "it crashed" or "there's an error".
+- A program that waits for `input()` or opens a window keeps running for the user after `run_file`
+  returns; you can't type into it or tap its window. Check on it later with `read_console`.
+  For quick checks, prefer code paths that finish on their own.
+- Running a file stops any program that's already running in the console.
+- For a multi-file project, create the extra modules with `create_file` next to the main script, so
+  `import helpers` works (the script's folder is on sys.path).
 - Through Andopy's MCP server, a client has workspace file tools, run_python and pip instead; GUI
   programs still have to be run by the user in the app.
 - When unsure whether something works on Andopy, say so and suggest a small test.

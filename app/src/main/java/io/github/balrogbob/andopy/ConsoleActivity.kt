@@ -59,6 +59,8 @@ class ConsoleActivity : AppCompatActivity() {
     private var runner: PyObject? = null
     private var running = false
     private var exitCode: Int? = null
+    /** Shares the output with the assistant (see ConsoleLog). */
+    private var log: ConsoleLog.Writer? = null
 
     /** The end of the program's error output, for "Ask the assistant to fix". */
     private val errorTail = StringBuilder()
@@ -111,6 +113,7 @@ class ConsoleActivity : AppCompatActivity() {
             }
         }
         bridge.onInputStateChanged = { waiting ->
+            log?.waitingForInput(waiting && running)
             if (waiting && running) {
                 toolbar.subtitle = getString(R.string.status_waiting_input)
                 input.requestFocus()
@@ -149,6 +152,7 @@ class ConsoleActivity : AppCompatActivity() {
         val path = intent.getStringExtra(EXTRA_PATH)
         val args = intent.getStringArrayExtra(EXTRA_ARGS) ?: emptyArray()
         val workDir = intent.getStringExtra(EXTRA_WORK_DIR)
+        log = ConsoleLog.Writer(this, intent.getStringExtra(EXTRA_TITLE) ?: "", path, mode)
         val site = Workspace.sitePackages(this).absolutePath
         val home = Workspace.home(this).absolutePath
         val cache = Workspace.pipCache(this).absolutePath
@@ -184,6 +188,7 @@ class ConsoleActivity : AppCompatActivity() {
 
     private fun onGuiWindowsChanged() {
         val hasWindow = gui.visibleWindow != null
+        log?.windowOpen(hasWindow)
         // Show a program's window when it first appears, and the console when the last one closes.
         if (hasWindow && !hadWindow) showGui(true)
         if (!hasWindow && guiShown) showGui(false)
@@ -222,6 +227,7 @@ class ConsoleActivity : AppCompatActivity() {
         if (ed.isNotEmpty() && ed[ed.length - 1] != '\n') appendOutput("\n", null)
         appendOutput(getString(R.string.program_finished, code) + "\n", infoColor, bold = true)
         toolbar.subtitle = getString(R.string.status_finished, code)
+        log?.finished(code)
         input.isEnabled = false
         sendButton.isEnabled = false
         invalidateOptionsMenu()
@@ -240,6 +246,7 @@ class ConsoleActivity : AppCompatActivity() {
         val ed = output.editableText
         val start = ed.length
         ed.append(text)
+        log?.append(text)
         if (color != null) {
             ed.setSpan(ForegroundColorSpan(color), start, ed.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
@@ -345,6 +352,7 @@ class ConsoleActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         if (isFinishing) {
+            log?.stopped()
             // Ends the program (if still running) and gives the next run a clean interpreter.
             Process.killProcess(Process.myPid())
         }

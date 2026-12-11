@@ -43,6 +43,10 @@ class AssistantPanel(
     private val editor: CodeEditor,
     private val fileName: () -> String?,
     private val openSettings: () -> Unit,
+    /** The open file, when it's a file in storage. */
+    private val currentFile: () -> java.io.File? = { null },
+    /** Runs the open file in the console (main thread); returns why it couldn't, or null. */
+    private val runFile: () -> String? = { "Running isn't available here." },
 ) {
     /** One message. [fileContext] is sent with the newest question only and is not saved. */
     private class Entry(
@@ -72,6 +76,10 @@ class AssistantPanel(
     private val userAgent = andopyUserAgent(activity)
     private val editorTools = EditorTools(editor, fileName)
     private val skillsDialog = SkillsDialog(activity)
+    private val projectTools = ProjectTools(activity, currentFile, runFile, ::askPermission)
+
+    /** What the user allowed for the rest of this chat ("Allow for this chat"). */
+    private val grants = java.util.Collections.synchronizedSet(HashSet<String>())
     private val store = ChatStore(activity)
     private var chatTitle: String? = null
     private var chatCreated = 0L
@@ -182,6 +190,8 @@ class AssistantPanel(
                 val result = when (name) {
                     Skills.TOOL_NAME -> readSkill(input)
                     Skills.WRITE_TOOL_NAME -> writeSkill(input)
+                    in ProjectTools.NAMES -> projectTools.call(name, input)
+                    "read_file" -> projectTools.readOther(input) ?: editorTools.call(name, input)
                     else -> editorTools.call(name, input)
                 }
                 turn.queue(Kind.TOOL, result)
@@ -197,7 +207,7 @@ class AssistantPanel(
             try {
                 // The user's skills can change between requests, so they're read each time (off the main thread).
                 val skills = Skills.all(activity)
-                note = chat.run(systemPrompt(skills), request, conversation, editorTools.tools + Skills.tools(skills), listener)
+                note = chat.run(systemPrompt(skills), request, conversation, editorTools.tools + projectTools.tools + Skills.tools(skills), listener)
             } catch (e: ChatException) {
                 error = e.message
             } catch (e: Exception) {
@@ -258,6 +268,7 @@ class AssistantPanel(
         failedQuestion = null
         lastTurn = null
         conversationId = java.util.UUID.randomUUID().toString()
+        grants.clear()
         chatTitle = null
         chatCreated = 0L
         messages.removeAllViews()
@@ -286,6 +297,7 @@ class AssistantPanel(
         val chat = store.load(id) ?: return false
         resetChat()
         conversationId = chat.id
+        grants.clear()
         chatTitle = chat.title
         chatCreated = chat.created
         for (m in chat.messages) {
@@ -479,6 +491,34 @@ class AssistantPanel(
     private fun systemPrompt(skills: List<Skill>): String =
         SYSTEM_PROMPT.replace("{file}", fileName() ?: "untitled.py") + "\n\n" +
             Skills.catalog(skills, Skills.userDir(activity).path)
+
+    /**
+     * Asks the user whether the assistant may do something; blocks the calling (background) thread.
+     * "Allow for this chat" remembers [kind] until the chat changes.
+     */
+    private fun askPermission(kind: String, title: String, message: String): Boolean {
+        if (kind in grants) return true
+        if (cancelRequested) return false
+        val done = java.util.concurrent.CountDownLatch(1)
+        var answer = 0 // 0 no, 1 once, 2 for this chat
+        handler.post {
+            if (activity.isFinishing) {
+                done.countDown()
+                return@post
+            }
+            androidx.appcompat.app.AlertDialog.Builder(activity)
+                .setTitle(title)
+                .setMessage(message)
+                .setPositiveButton(R.string.ai_allow) { _, _ -> answer = 1 }
+                .setNeutralButton(R.string.ai_allow_chat) { _, _ -> answer = 2 }
+                .setNegativeButton(R.string.ai_deny) { _, _ -> answer = 0 }
+                .setOnDismissListener { done.countDown() }
+                .show()
+        }
+        if (!done.await(10, java.util.concurrent.TimeUnit.MINUTES)) return false
+        if (answer == 2) grants.add(kind)
+        return answer > 0 && !cancelRequested
+    }
 
     private fun readSkill(input: JSONObject): EditorTools.Result {
         val name = input.optString("name")
@@ -930,6 +970,8 @@ class AssistantPanel(
             - When you have tools, use them to change the open file instead of printing code: edit_file for targeted changes (the cheapest), insert_text to add lines, write_file only for a new file or a full rewrite. Use read_file when you need the current text, for example after earlier edits. Changes appear in the editor at once and the user can undo them.
             - After editing, say briefly what you changed. Don't repeat the code you wrote with a tool.
             - Only edit when the user asks for a change (fix, add, improve, write…). For questions and explanations, just answer.
+            - Other files: read_file with path reads another file; create_file makes new files (modules, data, assets) next to the open file. Writing elsewhere or replacing a file asks the user.
+            - Running and debugging: run_file runs the open file in the console (the user is asked first) and returns its output and exit status; read_console shows the newest run's output, e.g. a traceback after the user ran it. Run after a change only when that helps (to check a fix, or when the user asks); programs that wait for input or open a window keep running for the user.
             - Without tools, put code in fenced ```python blocks; the app gives each block buttons to insert it at the cursor or replace the whole file.
 
             How to answer:

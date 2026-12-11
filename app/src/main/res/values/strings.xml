@@ -189,4 +189,7 @@
     <string name="ai_skill_delete_folder">The skill\'s folder, with every file in it, is deleted from your workspace.</string>
     <string name="ai_skill_too_big">That file is too big for a skill (over 512 KB).</string>
     <string name="ai_skill_read_failed">Couldn\'t read that file.</string>
+    <string name="ai_allow">Allow</string>
+    <string name="ai_allow_chat">Allow for this chat</string>
+    <string name="ai_deny">Don\'t allow</string>
 </resources>
