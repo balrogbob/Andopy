@@ -15,17 +15,20 @@ object Workspace {
     }
 
     /**
-     * Loads the audio library and tells Python where the workspace and the user's skills are, as ANDOPY_WORKSPACE and ANDOPY_SKILLS,
+     * Loads the audio and GL libraries and tells Python where the workspace and the user's skills are, as ANDOPY_WORKSPACE and ANDOPY_SKILLS,
      * so scripts can import helpers kept in a skill folder. Python must be started.
      */
     fun exportToPython(context: Context) {
         // Loaded here so that Python's ctypes finds it already in the process, by name.
-        try {
-            System.loadLibrary("andopy_audio")
-        } catch (e: UnsatisfiedLinkError) {
-            android.util.Log.w("Andopy", "audio library not loaded", e)
+        for (lib in listOf("andopy_audio", "andopy_gl")) {
+            try {
+                System.loadLibrary(lib)
+            } catch (e: UnsatisfiedLinkError) {
+                android.util.Log.w("Andopy", "$lib not loaded", e)
+            }
         }
         val environ = com.chaquo.python.Python.getInstance().getModule("os")["environ"] ?: return
+        environ.callAttr("__setitem__", "ANDOPY_NATIVE_LIB_DIR", context.applicationInfo.nativeLibraryDir)
         environ.callAttr("__setitem__", "ANDOPY_WORKSPACE", root(context).absolutePath)
         environ.callAttr("__setitem__", "ANDOPY_SKILLS", File(root(context), "skills").absolutePath)
     }

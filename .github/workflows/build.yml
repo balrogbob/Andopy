@@ -39,6 +39,12 @@ jobs:
           python -m pip install --quiet numpy
           python tests/audio/test_audio.py
 
+      - name: OpenGL ES library test (Python, builds it with gcc, draws offscreen on Mesa)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libegl-dev libgles-dev libegl-mesa0 libgl1-mesa-dri > /dev/null
+          python tests/gl/test_gl.py
+
       - name: Unit tests
         run: ./gradlew --no-daemon testDebugUnitTest
 

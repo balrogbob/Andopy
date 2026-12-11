@@ -66,6 +66,25 @@ stream.write(samples)
 
 Mixing happens in native code, so a busy Python loop doesn't make sound stutter; Python pushes samples rather than running on the audio thread. Sound stops when the program ends. `tkinter`'s `bell()` beeps. The library is `app/src/main/cpp/andopy_audio.c`, loaded with `ctypes`, so it doesn't depend on the Python version.
 
+### OpenGL ES
+
+Programs can draw with the GPU through `andopy_gui.gl`: a `GLView` tkinter widget plus bindings for every OpenGL ES 3.0 function, generated from Khronos' registry (`tools/gen_gles.py`) and called through `ctypes`. Buffers and textures take numpy arrays. The program owns the frame loop:
+
+```python
+from andopy_gui import gl
+from andopy_gui.gl.gles import *
+
+view = gl.window("Demo")
+
+def draw(frame):                       # frame.width/height in pixels, frame.dt in seconds
+    glClearColor(0.1, 0.2, 0.3, 1)
+    glClear(GL_COLOR_BUFFER_BIT)
+
+gl.run(view, draw)                     # vsync-paced, handles tkinter events between frames
+```
+
+The EGL side is `app/src/main/cpp/andopy_gl.c`. `tests/gl/test_gl.py` runs it headless on Mesa.
+
 ## AI assistant
 
 Open it with the ✦ button in the toolbar, then tap ⚙ to choose a model. Nothing is sent anywhere until you set it up.

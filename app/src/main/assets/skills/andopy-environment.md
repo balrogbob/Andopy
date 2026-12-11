@@ -33,6 +33,8 @@ summary: Oddities of running Python inside an Android app that trip up desktop a
   Android APIs from Python in Andopy.
 - Sound: use Andopy's built-in `andopy_audio` module (see the andopy-audio skill); pygame.mixer,
   winsound and similar desktop libraries don't work.
+- GPU graphics: OpenGL ES 3.0 through Andopy's `andopy_gui.gl` (see the andopy-gl skill); PyOpenGL,
+  moderngl, glfw and pyglet don't work.
 - Performance: a phone CPU is slower than a desktop. Use numpy for per-pixel work; keep pure-Python
   inner loops small (thousands of operations per frame, not millions).
 - Installing packages is the user's job: see the packages guide.

@@ -250,6 +250,7 @@ class GuiHost(val context: Context, private val pane: FrameLayout, private val l
             "entry" -> TkEntryWidget(this, id, multiline = false)
             "text" -> TkEntryWidget(this, id, multiline = true)
             "canvas" -> TkCanvasWidget(this, id)
+            "glview" -> TkGlWidget(this, id)
             "scale" -> TkScaleWidget(this, id)
             "listbox" -> TkListboxWidget(this, id)
             "spinbox" -> TkSpinWidget(this, id, combo = false)
