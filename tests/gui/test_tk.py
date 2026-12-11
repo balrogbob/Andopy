@@ -143,6 +143,49 @@ def test_canvas_and_bindings():
     root.destroy()
 
 
+def test_multitouch():
+    root = tk.Tk()
+    left = tk.Frame(root, width=100, height=100)
+    right = tk.Frame(root, width=100, height=100)
+    left.pack(side="left")
+    right.pack(side="left")
+    log = []
+    for name, w in (("L", left), ("R", right)):
+        w.bind("<ButtonPress-1>", lambda e, n=name: log.append((n, "down", e.pointer)))
+        w.bind("<B1-Motion>", lambda e, n=name: log.append((n, "move", e.pointer)))
+        w.bind("<ButtonRelease-1>", lambda e, n=name: log.append((n, "up", e.pointer)))
+    ev = bridge.events.put
+    ev({"t": "touch", "id": left._id, "a": "down", "p": 0, "x": 10, "y": 10, "rx": 10, "ry": 10})
+    ev({"t": "touch", "id": right._id, "a": "down", "p": 1, "x": 20, "y": 20, "rx": 120, "ry": 20})
+    ev({"t": "touch", "id": left._id, "a": "move", "p": 0, "x": 15, "y": 10, "rx": 15, "ry": 10})
+    ev({"t": "touch", "id": right._id, "a": "up", "p": 1, "x": 20, "y": 20, "rx": 120, "ry": 20})
+    ev({"t": "touch", "id": left._id, "a": "up", "p": 0, "x": 15, "y": 10, "rx": 15, "ry": 10})
+    root.update()
+    check("two fingers, two widgets " + repr(log), log == [
+        ("L", "down", 0), ("R", "down", 1), ("L", "move", 0), ("R", "up", 1), ("L", "up", 0)])
+
+    # Two fingers on two canvas items: each release goes to the item its own finger pressed.
+    c = tk.Canvas(root, width=200, height=100)
+    c.pack()
+    a = c.create_oval(0, 0, 40, 40, fill="red", tags=("fire",))
+    b = c.create_oval(100, 0, 140, 40, fill="blue", tags=("jump",))
+    held = set()
+    for tag in ("fire", "jump"):
+        c.tag_bind(tag, "<ButtonPress-1>", lambda e, t=tag: held.add(t))
+        c.tag_bind(tag, "<ButtonRelease-1>", lambda e, t=tag: held.discard(t))
+    ev({"t": "touch", "id": c._id, "a": "down", "p": 0, "x": 20, "y": 20, "rx": 0, "ry": 0})
+    ev({"t": "touch", "id": c._id, "a": "down", "p": 1, "x": 120, "y": 20, "rx": 0, "ry": 0})
+    root.update()
+    check("both items held " + repr(held), held == {"fire", "jump"})
+    ev({"t": "touch", "id": c._id, "a": "up", "p": 0, "x": 120, "y": 20, "rx": 0, "ry": 0})
+    root.update()
+    check("finger 0 released its own item " + repr(held), held == {"jump"})
+    ev({"t": "touch", "id": c._id, "a": "up", "p": 1, "x": 0, "y": 0, "rx": 0, "ry": 0})
+    root.update()
+    check("all released", held == set())
+    root.destroy()
+
+
 def test_menu_and_dialogs():
     root = tk.Tk()
     menubar = tk.Menu(root)
@@ -234,7 +277,7 @@ def test_turtle():
     turtle.mainloop()
 
 
-for test in [test_basic_app, test_grid_and_vars, test_text_widget, test_canvas_and_bindings,
+for test in [test_basic_app, test_grid_and_vars, test_text_widget, test_canvas_and_bindings, test_multitouch,
              test_menu_and_dialogs, test_after_and_mainloop, test_photoimage, test_turtle]:
     try:
         test()

@@ -67,9 +67,11 @@ class GuiHost(val context: Context, private val pane: FrameLayout, private val l
     private val keyCatcher = KeyCatcher(context)
     private val arrowPad: View
     private var reportTouches = false
-    private var touchTarget: View? = null
-    private var lastTouchX = 0f
-    private var lastTouchY = 0f
+    /** One finger on the screen: the widget it grabbed when it went down, and where it last was. */
+    private class Finger(val target: View, var x: Float, var y: Float)
+
+    /** Fingers down, by Android pointer id. Each one is reported to Python as its own "mouse". */
+    private val fingers = HashMap<Int, Finger>()
     private var openDialog: AlertDialog? = null
     private var openPopup: PopupMenu? = null
     private var errors = 0
@@ -677,30 +679,57 @@ class GuiHost(val context: Context, private val pane: FrameLayout, private val l
 
     // ------------------------------------------------------------------ input
 
-    /** Reports a touch in a window to Python as mouse button 1, on the widget under the finger. */
+    /**
+     * Reports touches in a window to Python. Every finger is its own mouse button 1, on the widget it
+     * first touched (an implicit grab, as with a mouse), told apart by its pointer number "p".
+     */
     fun reportTouch(root: ViewGroup, ev: MotionEvent) {
-        val action = when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN -> "down"
-            MotionEvent.ACTION_MOVE -> "move"
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> "up"
-            else -> return
+        val rootLoc = IntArray(2)
+        root.getLocationOnScreen(rootLoc)
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val i = ev.actionIndex
+                val target = findTarget(root, ev.getX(i), ev.getY(i)) ?: return
+                val finger = Finger(target, rootLoc[0] + ev.getX(i), rootLoc[1] + ev.getY(i))
+                fingers[ev.getPointerId(i)] = finger
+                sendTouch(ev.getPointerId(i), finger, "down")
+            }
+            MotionEvent.ACTION_MOVE -> {
+                for (i in 0 until ev.pointerCount) {
+                    val finger = fingers[ev.getPointerId(i)] ?: continue
+                    val sx = rootLoc[0] + ev.getX(i)
+                    val sy = rootLoc[1] + ev.getY(i)
+                    if (abs(sx - finger.x) < density && abs(sy - finger.y) < density) continue
+                    finger.x = sx
+                    finger.y = sy
+                    sendTouch(ev.getPointerId(i), finger, "move")
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val i = ev.actionIndex
+                val finger = fingers.remove(ev.getPointerId(i)) ?: return
+                finger.x = rootLoc[0] + ev.getX(i)
+                finger.y = rootLoc[1] + ev.getY(i)
+                sendTouch(ev.getPointerId(i), finger, "up")
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                for ((pid, finger) in fingers) sendTouch(pid, finger, "up")
+                fingers.clear()
+            }
         }
-        if (action == "down") touchTarget = findTarget(root, ev.x, ev.y)
-        val target = touchTarget ?: return
-        val id = target.getTag(TAG_ID) as? Int ?: return
-        if (action == "move" && abs(ev.rawX - lastTouchX) < density && abs(ev.rawY - lastTouchY) < density) return
-        lastTouchX = ev.rawX
-        lastTouchY = ev.rawY
+    }
+
+    private fun sendTouch(pointer: Int, finger: Finger, action: String) {
+        val id = finger.target.getTag(TAG_ID) as? Int ?: return
         val loc = IntArray(2)
         val origin = IntArray(2)
-        target.getLocationOnScreen(loc)
+        finger.target.getLocationOnScreen(loc)
         pane.getLocationOnScreen(origin)
         emit(
-            JSONObject().put("t", "touch").put("id", id).put("a", action)
-                .put("x", unitsF(ev.rawX - loc[0])).put("y", unitsF(ev.rawY - loc[1]))
-                .put("rx", unitsF(ev.rawX - origin[0])).put("ry", unitsF(ev.rawY - origin[1])),
+            JSONObject().put("t", "touch").put("id", id).put("a", action).put("p", pointer)
+                .put("x", unitsF(finger.x - loc[0])).put("y", unitsF(finger.y - loc[1]))
+                .put("rx", unitsF(finger.x - origin[0])).put("ry", unitsF(finger.y - origin[1])),
         )
-        if (action == "up") touchTarget = null
     }
 
     private fun findTarget(v: View, x: Float, y: Float): View? {

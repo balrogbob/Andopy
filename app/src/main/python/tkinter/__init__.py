@@ -390,6 +390,7 @@ class Event:
         self.type = EventType.VirtualEvent
         self.widget = None
         self.delta = 0
+        self.pointer = 0  # which finger, for touches (Andopy addition; 0 = the first finger down)
         self.__dict__.update(kw)
 
     def __repr__(self):
@@ -474,8 +475,8 @@ class _App:
         self.widgets = {}
         self.bindings = {}          # tag -> {sequence key: [(funcid, func)]}
         self.focus = None
-        self.touch_target = None
-        self.last_click = (0.0, 0, 0, None, 0)
+        self.touch_targets = {}  # pointer number -> widget it went down on (each finger is a "mouse")
+        self.last_click = {}  # pointer number -> (time, x, y, widget, click count)
         self.touch_enabled = False
         self.quit_requested = False
         self.afters = {}            # "after#n" -> timer id
@@ -637,24 +638,30 @@ class _App:
             self.fire(w, "FocusIn", None, Event(type=EventType.FocusIn))
 
     def _touch(self, w, ev):
+        # Each finger is reported as its own mouse button 1, grabbed by the widget it went down on.
+        # event.pointer tells fingers apart: 0 for the first finger down, then 1, 2... (an Andopy addition).
         action = ev.get("a")
+        pointer = int(ev.get("p", 0))
         x = int(round(ev.get("x", 0)))
         y = int(round(ev.get("y", 0)))
-        common = dict(x=x, y=y, x_root=int(round(ev.get("rx", 0))), y_root=int(round(ev.get("ry", 0))))
+        common = dict(x=x, y=y, x_root=int(round(ev.get("rx", 0))), y_root=int(round(ev.get("ry", 0))),
+                      pointer=pointer)
         if action == "down":
-            self.touch_target = w
+            self.touch_targets[pointer] = w
             if w is None:
                 return
             now = time.monotonic()
-            t0, x0, y0, w0, n = self.last_click
+            t0, x0, y0, w0, n = self.last_click.get(pointer, (0.0, 0, 0, None, 0))
             count = n + 1 if (w0 is w and now - t0 < 0.4 and abs(x - x0) < 12 and abs(y - y0) < 12) else 1
-            self.last_click = (now, x, y, w, count)
+            self.last_click[pointer] = (now, x, y, w, count)
             event = Event(type=EventType.ButtonPress, num=1, state=0, **common)
             if isinstance(w, Canvas):
                 w._item_event("ButtonPress", event, 0, count)
             self.fire(w, "ButtonPress", 1, event, 0, count)
         else:
-            w = self.touch_target
+            w = self.touch_targets.get(pointer)
+            if action != "move":
+                self.touch_targets.pop(pointer, None)
             if w is None or not w._alive:
                 return
             if action == "move":
@@ -663,7 +670,6 @@ class _App:
                     w._item_event("Motion", event, 256, 1)
                 self.fire(w, "Motion", None, event, 256)
             else:
-                self.touch_target = None
                 event = Event(type=EventType.ButtonRelease, num=1, state=256, **common)
                 if isinstance(w, Canvas):
                     w._item_event("ButtonRelease", event, 256, 1)
@@ -3579,7 +3585,7 @@ class Canvas(Widget, XView, YView):
         self._origin = [0.0, 0.0]
         self._item_bindings = {}     # (tag or id) -> {key: [(funcid, func)]}
         self._current = None
-        self._pressed_item = None
+        self._pressed_items = {}  # pointer number -> item that finger went down on
         self._text_sizes = {}
         Widget.__init__(self, master, "canvas", cnf, kw)
 
@@ -4190,12 +4196,15 @@ class Canvas(Widget, XView, YView):
     def _item_event(self, etype, event, state, count):
         x = self.canvasx(event.x)
         y = self.canvasy(event.y)
+        pointer = getattr(event, "pointer", 0)
         if etype == "ButtonPress":
             self._current = self._item_at(x, y)
-            self._pressed_item = self._current
-        item_id = self._pressed_item if etype != "ButtonPress" else self._current
-        if etype == "ButtonRelease":
-            self._pressed_item = None
+            self._pressed_items[pointer] = self._current
+            item_id = self._current
+        elif etype == "ButtonRelease":
+            item_id = self._pressed_items.pop(pointer, None)
+        else:
+            item_id = self._pressed_items.get(pointer)
         if item_id is None or item_id not in self._items or not self._item_bindings:
             return
         detail = 1 if etype in ("ButtonPress", "ButtonRelease") else None
