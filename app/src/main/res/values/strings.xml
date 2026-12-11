@@ -93,6 +93,14 @@
     <string name="ai_tool_limit">[Stopped after many tool calls. Ask again to continue.]</string>
     <string name="ai_empty">[The model returned an empty answer.]</string>
     <string name="ai_suggest_code">Suggest code</string>
+    <string name="ai_conversations">Conversations</string>
+    <string name="ai_no_chats">No saved chats yet</string>
+    <string name="ai_chat_details">%1$s · %2$d messages</string>
+    <string name="ai_busy">Wait for the answer to finish, or stop it first</string>
+    <string name="ai_open_failed">Could not open this chat</string>
+    <string name="ai_delete_chat">Delete \"%1$s\"?</string>
+    <string name="ai_save_failed">Could not save the chat: %1$s</string>
+    <string name="ai_unanswered">[This question was not answered: the app stopped or the request failed.]</string>
     <string name="ai_no_suggestion">(No suggestion)</string>
     <string name="ai_suggest_moved">The file changed, so the code goes in at the cursor</string>
     <string name="ai_error">Error: %1$s</string>

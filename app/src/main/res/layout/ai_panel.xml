@@ -36,6 +36,12 @@
         </LinearLayout>
 
         <ImageButton
+            android:id="@+id/ai_history"
+            style="@style/Widget.Andopy.IconButton"
+            android:contentDescription="@string/ai_conversations"
+            android:src="@drawable/ic_history" />
+
+        <ImageButton
             android:id="@+id/ai_clear"
             style="@style/Widget.Andopy.IconButton"
             android:contentDescription="@string/ai_new_chat"

@@ -36,7 +36,7 @@ Supported:
 - `messagebox`, `simpledialog`, `filedialog` (browses the device), `colorchooser`, `scrolledtext`, `font`
 - `turtle`, unchanged from the standard library
 
-Touch counts as mouse button 1 (`<Button-1>`, `<B1-Motion>`, `<ButtonRelease-1>`, `<Double-Button-1>`). The menu also offers the soft keyboard and an arrow-key pad for programs that read keys, and a hardware keyboard works too.
+Touch counts as mouse button 1 (`<Button-1>`, `<B1-Motion>`, `<ButtonRelease-1>`, `<Double-Button-1>`). Multitouch works: every finger is its own mouse on the widget or canvas item it touched, so several buttons or items can be held at once (a game pad, for example). `event.pointer` tells fingers apart: 0 for the first finger down, then 1, 2… The menu also offers the soft keyboard and an arrow-key pad for programs that read keys, and a hardware keyboard works too.
 
 Not supported (yet): `ttk.Treeview`, styling of `Text` tags, `Canvas.create_window`, `postscript`, raw Tcl (`tk.call`/`eval`). Units are Android dp, so a 400-pixel window fits on a phone.
 
@@ -56,6 +56,7 @@ What the assistant can do:
 - **Edit the open file** with tools: `edit_file` replaces an exact piece of text (the cheap way to make small changes), `insert_text` adds lines, `write_file` rewrites the file and `read_file` reads it, or some of its lines. Edits show up in the editor at once, and Undo reverts them. Models on OpenAI-compatible servers need tool-call support for this (llama.cpp: start `llama-server` with `--jinja`); without it, Andopy turns tools off for that request and the assistant answers with code blocks instead.
 - **Show its work:** reasoning and each tool call appear as collapsed "▸" lines in the answer; tap one to expand it. Claude sends a summary of its thinking; local models' `reasoning_content` and `<think>` sections are shown the same way.
 - **Regenerate** the last answer (or **Retry** one that failed) with the button under it.
+- **Saved chats:** every conversation is saved on the device as it happens (the raw text of each message), and the chat that was open comes back when Andopy restarts, after a crash or an update too. The 🕘 button lists saved chats: tap one to open it, long-press to rename or delete it. After the first answer, the model gives the chat a short title.
 - **Suggest code:** long-press in the editor and tap the ✦ button in the bar that appears (or right-click with a mouse and choose *Suggest code*). The model proposes code for the cursor position; *Insert* puts it in, *Retry* asks again.
 
 API keys are encrypted with a key kept in the Android Keystore and never leave the device except in requests to the server you configured.

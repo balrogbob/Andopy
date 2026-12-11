@@ -37,6 +37,11 @@ class AiSettings(context: Context) {
         get() = sp.getBoolean("include_file", true)
         set(v) = sp.edit { putBoolean("include_file", v) }
 
+    /** The chat that was open last, reopened when the app starts. */
+    var lastChatId: String?
+        get() = sp.getString("last_chat", null)
+        set(v) = sp.edit { putString("last_chat", v) }
+
     val isConfigured: Boolean
         get() = when (provider) {
             Provider.ANTHROPIC -> anthropicKey.isNotEmpty()

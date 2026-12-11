@@ -44,7 +44,20 @@ class AssistantPanel(
     private val fileName: () -> String?,
     private val openSettings: () -> Unit,
 ) {
-    private class Entry(val role: ChatMessage.Role, val text: String, var fileContext: String?)
+    /** One message. [fileContext] is sent with the newest question only and is not saved. */
+    private class Entry(
+        val role: ChatMessage.Role,
+        val text: String,
+        var fileContext: String?,
+        val tools: List<String> = emptyList(),
+    ) {
+        /** The text as the model sees it: an answer also says which tools it used. */
+        fun requestText(): String {
+            if (tools.isEmpty()) return text
+            val used = "[Andopy: tool calls in this answer: ${tools.joinToString("; ")}]"
+            return if (text.isEmpty()) used else "$text\n\n$used"
+        }
+    }
 
     private val settings = AiSettings(activity)
     private val handler = Handler(Looper.getMainLooper())
@@ -58,6 +71,9 @@ class AssistantPanel(
     private var conversationId = java.util.UUID.randomUUID().toString()
     private val userAgent = andopyUserAgent(activity)
     private val editorTools = EditorTools(editor, fileName)
+    private val store = ChatStore(activity)
+    private var chatTitle: String? = null
+    private var chatCreated = 0L
 
     private var backend: ChatBackend? = null
     private var cancelRequested = false
@@ -72,6 +88,7 @@ class AssistantPanel(
     init {
         root.findViewById<ImageButton>(R.id.ai_settings).setOnClickListener { openSettings() }
         root.findViewById<ImageButton>(R.id.ai_clear).setOnClickListener { clear() }
+        root.findViewById<ImageButton>(R.id.ai_history).setOnClickListener { showConversations() }
         send.setOnClickListener {
             if (busy) cancel() else {
                 val text = input.text.toString().trim()
@@ -92,7 +109,9 @@ class AssistantPanel(
             actions.addView(chip)
         }
         refreshHeader()
-        showWelcome()
+        // Reopen the chat that was open last, so a crash or an update loses nothing.
+        val last = settings.lastChatId
+        if (last == null || !openChat(last)) showWelcome()
     }
 
     /** Called after the settings dialog closes. */
@@ -115,6 +134,7 @@ class AssistantPanel(
         val context = if (attach) fileContext() else null
         history.add(Entry(ChatMessage.Role.USER, prompt, context))
         addUserBubble(prompt, attached = context != null)
+        persist()
         startReply()
     }
 
@@ -183,9 +203,11 @@ class AssistantPanel(
         backend = null
         setBusy(false)
         turn.finish()
-        val answer = turn.historyText()
-        if (answer.isNotEmpty()) {
-            history.add(Entry(ChatMessage.Role.ASSISTANT, answer, null))
+        val said = turn.said()
+        val tools = turn.tools()
+        val answered = said.isNotEmpty() || tools.isNotEmpty()
+        if (answered) {
+            history.add(Entry(ChatMessage.Role.ASSISTANT, said, null, tools))
         } else if (history.lastOrNull()?.role == ChatMessage.Role.USER) {
             // Nothing came back: take the question out so the next request stays valid, but keep it for Retry.
             failedQuestion = history.removeAt(history.size - 1)
@@ -196,12 +218,14 @@ class AssistantPanel(
             note == StopNote.REFUSED -> activity.getString(R.string.ai_refused)
             note == StopNote.TRUNCATED -> activity.getString(R.string.ai_truncated)
             note == StopNote.TOOL_LIMIT -> activity.getString(R.string.ai_tool_limit)
-            answer.isEmpty() -> activity.getString(R.string.ai_empty)
+            !answered -> activity.getString(R.string.ai_empty)
             else -> null
         }
         if (notice != null) turn.notice(notice, isError = error != null)
         turn.showRegenerate(retry = failedQuestion != null)
         scrollToBottom()
+        persist()
+        if (answered && chatTitle == null) nameChat()
     }
 
     /** Stops the running reply. The panel stays busy until the request has actually ended. */
@@ -216,12 +240,206 @@ class AssistantPanel(
             cancel()
             return
         }
+        resetChat()
+        settings.lastChatId = null
+        showWelcome()
+    }
+
+    private fun resetChat() {
         history.clear()
         failedQuestion = null
         lastTurn = null
         conversationId = java.util.UUID.randomUUID().toString()
+        chatTitle = null
+        chatCreated = 0L
         messages.removeAllViews()
-        showWelcome()
+    }
+
+    // ---- Saved chats ---------------------------------------------------------------------------
+
+    /** Saves the open chat, including a question still waiting for (or without) an answer. */
+    private fun persist() {
+        val saved = history.map { ChatStore.Message(it.role, it.text, it.tools) } +
+            listOfNotNull(failedQuestion?.let { ChatStore.Message(it.role, it.text) })
+        if (saved.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (chatCreated == 0L) chatCreated = now
+        try {
+            store.save(ChatStore.Chat(conversationId, chatTitle, chatCreated, now, saved))
+            settings.lastChatId = conversationId
+        } catch (e: Exception) {
+            Toast.makeText(activity, activity.getString(R.string.ai_save_failed, e.message), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** Shows a saved chat. Returns false if it can't be read. */
+    private fun openChat(id: String): Boolean {
+        if (busy) return false
+        val chat = store.load(id) ?: return false
+        resetChat()
+        conversationId = chat.id
+        chatTitle = chat.title
+        chatCreated = chat.created
+        for (m in chat.messages) {
+            when (m.role) {
+                ChatMessage.Role.USER -> {
+                    history.add(Entry(m.role, m.text, null))
+                    addUserBubble(m.text, attached = false)
+                }
+                ChatMessage.Role.ASSISTANT -> {
+                    history.add(Entry(m.role, m.text, null, m.tools))
+                    val turn = TurnView()
+                    turn.showSaved(m.text, m.tools)
+                    messages.addView(turn.root)
+                    lastTurn = turn
+                }
+            }
+        }
+        if (history.lastOrNull()?.role == ChatMessage.Role.USER) {
+            // The app stopped before this question was answered: offer to send it again.
+            failedQuestion = history.removeAt(history.size - 1)
+            val turn = TurnView()
+            turn.showSaved("", emptyList())
+            turn.notice(activity.getString(R.string.ai_unanswered), isError = false)
+            messages.addView(turn.root)
+            lastTurn = turn
+        }
+        lastTurn?.showRegenerate(retry = failedQuestion != null)
+        settings.lastChatId = chat.id
+        scrollToBottom()
+        return true
+    }
+
+    private fun showConversations() {
+        val chats = store.list()
+        if (chats.isEmpty()) {
+            toast(R.string.ai_no_chats)
+            return
+        }
+        val format = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+        val adapter = object : android.widget.ArrayAdapter<ChatStore.Summary>(
+            activity, android.R.layout.simple_list_item_2, android.R.id.text1, chats,
+        ) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val view = super.getView(position, convertView, parent)
+                val chat = chats[position]
+                val open = chat.id == conversationId
+                view.findViewById<TextView>(android.R.id.text1).text = if (open) "● " + chat.title else chat.title
+                view.findViewById<TextView>(android.R.id.text2).text = activity.getString(
+                    R.string.ai_chat_details, format.format(java.util.Date(chat.updated)), chat.count,
+                )
+                return view
+            }
+        }
+        val dialog = androidx.appcompat.app.AlertDialog.Builder(activity)
+            .setTitle(R.string.ai_conversations)
+            .setAdapter(adapter) { _, which ->
+                if (busy) toast(R.string.ai_busy) else if (!openChat(chats[which].id)) toast(R.string.ai_open_failed)
+            }
+            .setPositiveButton(R.string.ai_new_chat) { _, _ -> clear() }
+            .setNegativeButton(R.string.close, null)
+            .create()
+        dialog.show()
+        dialog.listView?.setOnItemLongClickListener { _, _, position, _ ->
+            dialog.dismiss()
+            chatOptions(chats[position])
+            true
+        }
+    }
+
+    private fun chatOptions(chat: ChatStore.Summary) {
+        androidx.appcompat.app.AlertDialog.Builder(activity)
+            .setTitle(chat.title)
+            .setItems(arrayOf(activity.getString(R.string.rename), activity.getString(R.string.delete))) { _, which ->
+                if (which == 0) renameChat(chat) else deleteChat(chat)
+            }
+            .show()
+    }
+
+    private fun renameChat(chat: ChatStore.Summary) {
+        val field = EditText(activity).apply {
+            setText(chat.title)
+            setSingleLine(true)
+            selectAll()
+        }
+        val box = android.widget.FrameLayout(activity).apply {
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(field)
+        }
+        androidx.appcompat.app.AlertDialog.Builder(activity)
+            .setTitle(R.string.rename)
+            .setView(box)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                val title = field.text.toString().trim()
+                if (title.isNotEmpty()) setChatTitle(chat.id, title)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun deleteChat(chat: ChatStore.Summary) {
+        androidx.appcompat.app.AlertDialog.Builder(activity)
+            .setMessage(activity.getString(R.string.ai_delete_chat, chat.title))
+            .setPositiveButton(R.string.delete) { _, _ ->
+                if (chat.id == conversationId && busy) {
+                    toast(R.string.ai_busy)
+                    return@setPositiveButton
+                }
+                store.delete(chat.id)
+                if (chat.id == conversationId) clear()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun setChatTitle(id: String, title: String) {
+        if (id == conversationId) {
+            chatTitle = title
+            persist()
+        } else {
+            store.rename(id, title)
+        }
+    }
+
+    /** Asks the model for a short title, from the first question and answer, in the background. */
+    private fun nameChat() {
+        val question = history.firstOrNull { it.role == ChatMessage.Role.USER }?.text ?: return
+        val answer = history.firstOrNull { it.role == ChatMessage.Role.ASSISTANT }?.requestText() ?: ""
+        val id = conversationId
+        val prompt = "Write a short title (2 to 6 words) for a conversation that starts like this. " +
+            "Reply with only the title.\n\nUser: " + question.take(1500) + "\n\nAssistant: " + answer.take(1500)
+        val chat = ChatBackend.create(settings, userAgent)
+        thread(name = "chat-title", isDaemon = true) {
+            val reply = StringBuilder()
+            val listener = object : TurnListener {
+                override fun onText(delta: String) {
+                    reply.append(delta)
+                }
+
+                override fun onThinking(delta: String) {}
+
+                override fun onToolCall(name: String, input: JSONObject) = ToolOutcome("No tools here.", isError = true)
+            }
+            try {
+                chat.run(TITLE_PROMPT, listOf(ChatMessage(ChatMessage.Role.USER, prompt)), id, emptyList(), listener, quick = true)
+            } catch (e: Exception) {
+                return@thread // keep the title taken from the question
+            }
+            val title = reply.toString().lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
+                ?.trim('"', '\'', '*', '#', '`', ' ', '.')
+                ?.removePrefix("Title:")?.trim()
+                ?.take(60)
+            if (!title.isNullOrBlank()) {
+                handler.post {
+                    // Only if nobody named the chat meanwhile.
+                    if (id == conversationId) {
+                        if (chatTitle == null) setChatTitle(id, title)
+                    } else if (store.load(id)?.title == null) {
+                        store.rename(id, title)
+                    }
+                }
+            }
+        }
     }
 
     private fun buildRequest(): List<ChatMessage> {
@@ -230,7 +448,7 @@ class AssistantPanel(
         val lastUser = history.indexOfLast { it.role == ChatMessage.Role.USER }
         return history.mapIndexed { i, e ->
             val content = if (i == lastUser && e.fileContext != null) e.fileContext + "\n\n" + e.text else e.text
-            ChatMessage(e.role, content)
+            ChatMessage(e.role, if (e.role == ChatMessage.Role.ASSISTANT) e.requestText() else content)
         }
     }
 
@@ -378,12 +596,30 @@ class AssistantPanel(
             }
         }
 
-        /** What the model said this turn, plus a line about the tools it used, for the next request. */
-        fun historyText(): String {
-            val said = textParts.joinToString("\n\n") { it.second.toString().trim() }.trim()
-            if (toolNotes.isEmpty()) return said
-            val used = "[Andopy: tool calls in this answer: ${toolNotes.joinToString("; ")}]"
-            return if (said.isEmpty()) used else "$said\n\n$used"
+        /** What the model said this turn. */
+        fun said(): String = textParts.joinToString("\n\n") { it.second.toString().trim() }.trim()
+
+        /** The tool calls this turn made, as one line each. */
+        fun tools(): List<String> = toolNotes.toList()
+
+        /** Shows a saved answer: its tool calls as lines, then its text. */
+        fun showSaved(text: String, tools: List<String>) {
+            root.removeView(waiting)
+            for (t in tools) {
+                root.addView(TextView(activity).apply {
+                    this.text = "🔧 $t"
+                    setTextColor(color(R.color.console_info))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    setPadding(dp(10), dp(6), dp(10), dp(6))
+                })
+            }
+            toolNotes.addAll(tools)
+            if (text.isNotEmpty()) {
+                val box = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+                renderMarkdown(box, text)
+                root.addView(box)
+                textParts.add(box to StringBuilder(text))
+            }
         }
 
         fun showRegenerate(retry: Boolean) {
@@ -636,6 +872,8 @@ class AssistantPanel(
     private fun dp(v: Int) = (v * activity.resources.displayMetrics.density).toInt()
 
     companion object {
+        private const val TITLE_PROMPT = "You name chat conversations. Reply with a short title only."
+
         /** How often streamed text reaches the screen. */
         private const val FLUSH_MS = 80L
 
