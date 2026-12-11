@@ -243,6 +243,64 @@ def test_api_shapes():
     root.destroy()
 
 
+def test_multitouch_imgui_with_game_regions():
+    """One finger drags an ImGui slider while others use a stick and a look region, all at once."""
+    from andopy_gui import touch as touchmod
+    root, view = offscreen_view(600, 400)
+    layer = touchmod.layer(view)
+    stick = layer.stick((0, 0.5, 0.5, 1), radius=50)
+    look = layer.drag((0.5, 0, 1, 1))
+    caught = []
+    layer.on_touch(down=lambda f: caught.append(f.id))
+    s = {"frame": 0, "v": 0.0, "slider": None, "stick": [], "look": [0.0, 0.0], "owners": {}}
+
+    def gui():
+        s["frame"] += 1
+        f = s["frame"]
+        imgui.set_next_window_pos((0, 0))
+        imgui.set_next_window_size((280, 150))
+        imgui.begin("Panel", None, imgui.WindowFlags_.no_move)
+        imgui.set_next_item_width(200)
+        _, s["v"] = imgui.slider_float("v", s["v"], 0.0, 1.0)
+        s["slider"] = (imgui.get_item_rect_min(), imgui.get_item_rect_max())
+        imgui.end()
+        layer.debug_draw()
+        dx, dy = look.take()
+        s["look"][0] += dx
+        s["look"][1] += dy
+        s["stick"].append(stick.value)
+        (x0, y0), (x1, y1) = s["slider"]
+        ym = (y0 + y1) / 2
+        if f == 3:
+            touch(view, "down", x0 + 2, ym, p=5)          # on the slider
+            touch(view, "down", 100, 300, p=6)            # the stick
+            touch(view, "down", 450, 100, p=7)            # the look region
+        elif f == 5:
+            touch(view, "move", x1 - 2, ym, p=5)          # drag the slider to the end...
+            touch(view, "move", 150, 300, p=6)            # ...while pushing the stick right...
+            touch(view, "move", 470, 90, p=7)             # ...and looking around
+        elif f == 6:
+            s["owners"] = {fid: touchmod._owner_name(fg.owner) for fid, fg in layer.fingers.items()}
+            s["held"] = stick.value
+        elif f == 8:
+            for p, (x, y) in ((5, (x1 - 2, ym)), (6, (150, 300)), (7, (470, 90))):
+                touch(view, "up", x, y, p=p)
+        elif f == 10:
+            touch(view, "down", 290, 170, p=8)            # outside everything: the catch-all
+            touch(view, "up", 290, 170, p=8)
+        return f < 14
+
+    imgui.run(gui, view=view, ini=None)
+    check("owners", s["owners"] == {5: "imgui", 6: "stick", 7: "drag"})
+    check("slider dragged during the other touches", s["v"] > 0.9)
+    check("stick pushed right while held", s["held"] == (1.0, 0.0))
+    check("stick released", s["stick"][-1] == (0.0, 0.0))
+    check("look deltas", s["look"] == [20.0, -10.0])
+    check("catch-all got the stray finger", caught == [8])
+    check("all fingers released", not layer.fingers)
+    root.destroy()
+
+
 def main():
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

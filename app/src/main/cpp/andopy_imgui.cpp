@@ -69,3 +69,15 @@ AIM_API const char* aim_field(int i, long* offset, const char** st) {
     *st = aim_fields[i].st;
     return aim_fields[i].field;
 }
+
+// Whether a touch at (x, y) (pixels) belongs to Dear ImGui: it lands on one of its windows (as they
+// were last frame), or a popup is open (a tap elsewhere must reach it, to close it).
+AIM_API int aim_hit_test(float x, float y) {
+    ImGuiContext* ctx = ImGui::GetCurrentContext();
+    if (ctx == NULL) return 0;
+    if (ctx->OpenPopupStack.Size > 0) return 1;
+    ImGuiWindow* hovered = NULL;
+    ImGuiWindow* under_moving = NULL;
+    ImGui::FindHoveredWindowEx(ImVec2(x, y), false, &hovered, &under_moving);
+    return hovered != NULL;
+}

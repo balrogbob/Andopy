@@ -123,7 +123,20 @@ def draw(f):
 gl.run(view, draw)
 ```
 
-The bundled examples `gl_triangle.py`, `imgui_demo.py` and `scene_cubes.py` (3D with a Dear ImGui panel) show the three layers.
+### Multitouch
+
+`andopy_gui.touch` tracks each finger on a GL view separately and gives it to one owner when it lands: Dear ImGui (for fingers on its windows), then the program's regions (virtual sticks, drag areas, buttons), then catch-alls such as the orbit camera. So an ImGui panel, a movement stick and a look area can all be used at once:
+
+```python
+from andopy_gui import touch
+t = touch.layer(view)
+move = t.stick((0, 0.4, 0.5, 1))     # value: (-1..1, -1..1) while held
+look = t.drag((0.5, 0, 1, 1))        # take(): pixels moved since last time
+```
+
+`t.debug_draw()` shows fingers and their owners on screen, and `t.log = True` prints them.
+
+The bundled examples `gl_triangle.py`, `imgui_demo.py`, `scene_cubes.py` (3D with a Dear ImGui panel) and `touch_walk.py` (first-person movement with two thumbs plus a panel) show the layers.
 
 ## AI assistant
 

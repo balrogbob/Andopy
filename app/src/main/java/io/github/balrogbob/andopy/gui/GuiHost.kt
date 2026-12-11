@@ -774,7 +774,7 @@ class GuiHost(val context: Context, private val pane: FrameLayout, private val l
                 val target = findTarget(root, ev.getX(i), ev.getY(i)) ?: return
                 val finger = Finger(target, rootLoc[0] + ev.getX(i), rootLoc[1] + ev.getY(i))
                 fingers[ev.getPointerId(i)] = finger
-                sendTouch(ev.getPointerId(i), finger, "down")
+                sendTouch(ev.getPointerId(i), finger, "down", ev.eventTime)
             }
             MotionEvent.ACTION_MOVE -> {
                 for (i in 0 until ev.pointerCount) {
@@ -784,7 +784,7 @@ class GuiHost(val context: Context, private val pane: FrameLayout, private val l
                     if (abs(sx - finger.x) < density && abs(sy - finger.y) < density) continue
                     finger.x = sx
                     finger.y = sy
-                    sendTouch(ev.getPointerId(i), finger, "move")
+                    sendTouch(ev.getPointerId(i), finger, "move", ev.eventTime)
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
@@ -792,23 +792,24 @@ class GuiHost(val context: Context, private val pane: FrameLayout, private val l
                 val finger = fingers.remove(ev.getPointerId(i)) ?: return
                 finger.x = rootLoc[0] + ev.getX(i)
                 finger.y = rootLoc[1] + ev.getY(i)
-                sendTouch(ev.getPointerId(i), finger, "up")
+                sendTouch(ev.getPointerId(i), finger, "up", ev.eventTime)
             }
             MotionEvent.ACTION_CANCEL -> {
-                for ((pid, finger) in fingers) sendTouch(pid, finger, "up")
+                for ((pid, finger) in fingers) sendTouch(pid, finger, "cancel", ev.eventTime)
                 fingers.clear()
             }
         }
     }
 
-    private fun sendTouch(pointer: Int, finger: Finger, action: String) {
+    /** A finger's event for Python: pointer is Android's pointer id, ms the event's uptime clock. */
+    private fun sendTouch(pointer: Int, finger: Finger, action: String, ms: Long) {
         val id = finger.target.getTag(TAG_ID) as? Int ?: return
         val loc = IntArray(2)
         val origin = IntArray(2)
         finger.target.getLocationOnScreen(loc)
         pane.getLocationOnScreen(origin)
         emit(
-            JSONObject().put("t", "touch").put("id", id).put("a", action).put("p", pointer)
+            JSONObject().put("t", "touch").put("id", id).put("a", action).put("p", pointer).put("ms", ms)
                 .put("x", unitsF(finger.x - loc[0])).put("y", unitsF(finger.y - loc[1]))
                 .put("rx", unitsF(finger.x - origin[0])).put("ry", unitsF(finger.y - origin[1])),
         )

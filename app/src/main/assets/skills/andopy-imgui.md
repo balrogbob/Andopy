@@ -100,6 +100,10 @@ imgui.run(gui)                          # until the window closes; gui() runs ev
 
 ## Touch and keyboard
 A tap is a left click; drag works for sliders, windows and scrolling scrollbars. **Two fingers
-scroll** the window under them. The soft keyboard opens by itself while a text field is being
+scroll** the window under them. Dear ImGui only takes fingers that land on its windows (or any
+finger while a popup is open); other fingers go to the program, through the view's touch layer
+(`andopy_gui.touch`, see the andopy-gl skill): sticks, look-drag areas and cameras work while a
+finger holds an ImGui slider. With `dockspace=True` the empty middle of the dock space lets
+touches through too. The soft keyboard opens by itself while a text field is being
 edited and closes after. Hardware keyboards work (arrows, Tab, Enter, Ctrl shortcuts).
 Desktop-only features (multiple OS windows / viewports outside the app) aren't available.

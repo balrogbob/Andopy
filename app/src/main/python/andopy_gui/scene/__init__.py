@@ -595,7 +595,6 @@ class OrbitCamera(Camera):
         self.speed = 0.4  # degrees per Tk unit dragged
         self._fingers = {}
         self._pinch = None
-        self._ui = None
         self._update()
 
     def _update(self):
@@ -615,39 +614,39 @@ class OrbitCamera(Camera):
         self.distance = max(self.min_distance, min(self.max_distance, self.distance * factor))
 
     def attach(self, view, ui=None):
-        """Turns the camera with touches on view. ui: an imgui.Renderer drawn over the view, whose
-        windows then keep the touches that land on them."""
-        self._ui = ui
-        view.bind("<Button-1>", self._down, add=True)
-        view.bind("<B1-Motion>", self._move, add=True)
-        view.bind("<ButtonRelease-1>", self._up, add=True)
+        """Turns the camera with fingers on view that nothing else took: one finger orbits, two
+        pinch to zoom. It shares touch.layer(view), so Dear ImGui windows and touch regions made
+        there keep their own fingers (ui is accepted for older code and not needed)."""
+        from andopy_gui import touch
+        self.name = "camera"
+        self.touches = touch.layer(view)
+        self.touches.add_owner(self)
         return self
 
-    def _down(self, e):
-        self._fingers[e.pointer] = (e.x, e.y)
+    # touch-layer owner
+    def claim(self, f):
+        return True
+
+    def finger_down(self, f):
+        self._fingers[f.id] = f
         if len(self._fingers) == 2:
             self._pinch = self._spread()
 
     def _spread(self):
-        (x1, y1), (x2, y2) = list(self._fingers.values())[:2]
-        return math.hypot(x2 - x1, y2 - y1) or 1.0
+        a, b = list(self._fingers.values())[:2]
+        return math.hypot(b.x - a.x, b.y - a.y) or 1.0
 
-    def _move(self, e):
-        if e.pointer not in self._fingers:
-            return
-        ox, oy = self._fingers[e.pointer]
-        self._fingers[e.pointer] = (e.x, e.y)
-        if self._ui is not None and self._ui.wants_mouse:
-            return
+    def finger_move(self, f):
         if len(self._fingers) >= 2 and self._pinch:
             s = self._spread()
             self.zoom(self._pinch / s)
             self._pinch = s
         elif len(self._fingers) == 1:
-            self.orbit(-(e.x - ox) * self.speed, (e.y - oy) * self.speed)
+            scale = self.touches.scale if getattr(self, "touches", None) else 1.0
+            self.orbit(-(f.x - f._px) / scale * self.speed, (f.y - f._py) / scale * self.speed)
 
-    def _up(self, e):
-        self._fingers.pop(e.pointer, None)
+    def finger_up(self, f):
+        self._fingers.pop(f.id, None)
         if len(self._fingers) < 2:
             self._pinch = None
 

@@ -2,9 +2,9 @@
 fonts) and the OpenGL ES renderer."""
 
 import os
-from ctypes import c_char_p, c_int, c_void_p
+from ctypes import c_char_p, c_float, c_int, c_void_p
 
-from andopy_gui import gl
+from andopy_gui import gl, touch
 from andopy_gui.gl import gles
 
 from . import _bindings as b
@@ -20,6 +20,8 @@ lib.aim_create_context.restype = c_void_p
 lib.aim_create_context.argtypes = []
 lib.aim_destroy_context.restype = None
 lib.aim_destroy_context.argtypes = [c_void_p]
+lib.aim_hit_test.restype = c_int
+lib.aim_hit_test.argtypes = [c_float, c_float]
 
 FONTS = ("/system/fonts/Roboto-Regular.ttf", "/system/fonts/NotoSans-Regular.ttf", "/system/fonts/DroidSans.ttf")
 
@@ -32,6 +34,9 @@ _KEYS = {
     "bracketright": "right_bracket", "backslash": "backslash", "grave": "grave_accent",
 }
 _MODS = ((1, "ImGuiMod_Shift"), (4, "ImGuiMod_Ctrl"), (8, "ImGuiMod_Alt"))
+
+
+_active = None  # the Renderer whose Dear ImGui context is alive
 
 
 def take_check_failure():
@@ -78,21 +83,28 @@ class Renderer:
         self.io = None
         self.scale = 1.0
         self._ini_bytes = None
-        self._fingers = {}
+        self.name = "imgui"
+        self._mouse = None      # the finger acting as Dear ImGui's mouse
+        self._scrollers = []    # extra fingers on ImGui windows: scroll
+        self._wheel = None
         self._mods = {}
         self._keyboard = False
         self._two_finger = scroll_with_two_fingers
-        self._wheel_y = None
         if hasattr(view, "bind"):
-            view.bind("<Button-1>", self._down, add=True)
-            view.bind("<B1-Motion>", self._move, add=True)
-            view.bind("<ButtonRelease-1>", self._up, add=True)
+            # Dear ImGui is asked first about each finger (touch.layer(view) shares it with the
+            # program's own regions, sticks and cameras)
+            self.touches = touch.layer(view)
+            self.touches.add_owner(self, first=True)
             view.bind("<Key>", self._key_down, add=True)
             view.bind("<KeyRelease>", self._key_up, add=True)
 
     # -- setup
 
     def _start(self, frame):
+        global _active
+        if _active is not None and _active is not self:
+            _active.close()  # the renderer backend serves one Dear ImGui at a time
+        _active = self
         self.ctx = lib.aim_create_context()
         io = self.io = b.get_io()
         self.scale = frame.scale
@@ -123,6 +135,11 @@ class Renderer:
 
     def close(self):
         """Frees Dear ImGui (run() does this when it ends)."""
+        if getattr(self, "touches", None) is not None:
+            self.touches.remove(self)
+        global _active
+        if _active is self:
+            _active = None
         if self.ctx:
             lib.aim_renderer_shutdown()
             lib.aim_destroy_context(self.ctx)
@@ -175,54 +192,69 @@ class Renderer:
                 self.view.focus_set()
             app.send({"op": "kbd", "show": bool(show)})
 
-    # -- input (tkinter events on the view; positions in Tk units -> pixels)
+    # -- touches (as an owner in the view's touch layer; positions in pixels)
 
-    def _pos(self, e):
-        return getattr(e, "fx", e.x) * self.scale, getattr(e, "fy", e.y) * self.scale
+    def hit_test(self, x, y):
+        """Whether pixel (x, y) is on a Dear ImGui window (as of the last frame), or a popup is open."""
+        return self.ctx is not None and bool(lib.aim_hit_test(x, y))
 
-    def _down(self, e):
+    def claim(self, f):
         if self.io is None:
-            return
-        self._fingers[e.pointer] = self._pos(e)
-        io = self.io
-        if len(self._fingers) == 1:
-            io.add_mouse_source_event(b.MouseSource.touch_screen)
-            io.add_mouse_pos_event(*self._pos(e))
+            return False
+        if self.hit_test(f.x, f.y):
+            return self._mouse is None or self._two_finger
+        if self.io.want_text_input and self._mouse is None:
+            # a tap away from an edited text field ends the editing; the finger still goes on
+            # to its owner
+            io = self.io
+            io.add_mouse_pos_event(f.x, f.y)
             io.add_mouse_button_event(0, True)
-        elif len(self._fingers) == 2 and self._two_finger:
-            # a second finger: let go of what the first one holds, and scroll instead
+            io.add_mouse_button_event(0, False)
+            io.add_mouse_pos_event(-3.4e38, -3.4e38)
+        return False
+
+    def finger_down(self, f):
+        io = self.io
+        if self._mouse is None and not self._scrollers:
+            self._mouse = f
+            io.add_mouse_source_event(b.MouseSource.touch_screen)
+            io.add_mouse_pos_event(f.x, f.y)
+            io.add_mouse_button_event(0, True)
+            return
+        # another finger on ImGui: let go of what the first one holds, and scroll with both
+        if self._mouse is not None:
+            self._scrollers.append(self._mouse)
+            self._mouse = None
             io.add_mouse_pos_event(-3.4e38, -3.4e38)
             io.add_mouse_button_event(0, False)
-            self._wheel_y = self._mid()
+        self._scrollers.append(f)
+        self._wheel = self._mid()
 
     def _mid(self):
-        pts = list(self._fingers.values())[:2]
-        return sum(p[1] for p in pts) / len(pts), sum(p[0] for p in pts) / len(pts)
+        n = len(self._scrollers)
+        return (sum(f.x for f in self._scrollers) / n, sum(f.y for f in self._scrollers) / n)
 
-    def _move(self, e):
-        if self.io is None or e.pointer not in self._fingers:
-            return
-        self._fingers[e.pointer] = self._pos(e)
-        if self._wheel_y is not None:
-            y, x = self._mid()
+    def finger_move(self, f):
+        if f is self._mouse:
+            self.io.add_mouse_pos_event(f.x, f.y)
+        elif f in self._scrollers and self._wheel is not None:
+            x, y = self._mid()
             step = 5 * self.font_size * self.scale
-            dy, dx = y - self._wheel_y[0], x - self._wheel_y[1]
-            self._wheel_y = (y, x)
-            self.io.add_mouse_wheel_event(dx / step, dy / step)
-        elif len(self._fingers) == 1:
-            self.io.add_mouse_pos_event(*self._pos(e))
+            self.io.add_mouse_wheel_event((x - self._wheel[0]) / step, (y - self._wheel[1]) / step)
+            self._wheel = (x, y)
 
-    def _up(self, e):
-        if self.io is None:
+    def finger_up(self, f):
+        io = self.io
+        if io is None:
             return
-        self._fingers.pop(e.pointer, None)
-        if self._wheel_y is not None:
-            if not self._fingers:
-                self._wheel_y = None
-            return
-        if not self._fingers:
-            self.io.add_mouse_pos_event(*self._pos(e))
-            self.io.add_mouse_button_event(0, False)
+        if f is self._mouse:
+            self._mouse = None
+            io.add_mouse_pos_event(f.x, f.y)
+            io.add_mouse_button_event(0, False)
+            io.add_mouse_pos_event(-3.4e38, -3.4e38)  # no hover left behind once the finger lifts
+        elif f in self._scrollers:
+            self._scrollers.remove(f)
+            self._wheel = self._mid() if self._scrollers else None
 
     def _key_event(self, e, down):
         io = self.io

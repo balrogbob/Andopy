@@ -50,11 +50,34 @@ gl.run(view, draw)                    # until the window closes; gl.run(view, dr
   to fill space.
 - Stopping: the loop ends when the window closes; GL resources go with the program.
 
-## Input
-Bind tkinter events on the view: `view.bind("<Button-1>", fn)`, `"<B1-Motion>"`,
-`"<ButtonRelease-1>"`. Every finger is a separate pointer (`event.pointer`), with `event.x/y` in Tk
-units relative to the view — multiply by `f.scale` (or `view._scale()`) for pixels; y grows
-**downward** while GL's y grows upward. Handlers run between frames, in `gl.run`.
+## Input: multitouch with `andopy_gui.touch`
+For games, use the touch layer: every finger is tracked separately and owned by one thing from the
+moment it lands until it lifts (like Android's MotionEvent pointers).
+```python
+from andopy_gui import touch
+t = touch.layer(view)                     # one per view, shared with Dear ImGui and cameras
+move = t.stick((0, 0.4, 0.5, 1))          # virtual joystick in an area: (x0, y0, x1, y1) fractions
+look = t.drag((0.5, 0, 1, 1))             # drag area
+jump = t.button((0.85, 0.75, 1, 1))       # button area
+# in draw(f):
+mx, my = move.value                       # -1..1 each while held (y down positive), else (0, 0)
+dx, dy = look.take()                      # pixels moved since the last take()
+if jump.pressed: ...                      # once per press; jump.held while down
+for x, y in t.take_taps(): ...            # quick taps nobody owned
+```
+- A landing finger is offered, in order, to: Dear ImGui (if an `imgui.Renderer` runs on the view —
+  it takes fingers on its windows, or while a popup is open), then regions in creation order, then
+  catch-alls (`OrbitCamera.attach`, `t.on_touch(down=, move=, up=)`). So ImGui panels, sticks and
+  look-drags all work at the same time.
+- Custom areas: `t.region(area, on_down=f, on_move=f, on_up=f, max_fingers=None)`; area may be a
+  function `(x, y, width, height) -> bool`. `region.fingers`, `region.held`, `region.enabled`.
+- A `Finger` has `id`, `x`, `y` (pixels, from the view's top-left; GL's y grows upward), `start_x`,
+  `start_y`, `dx`, `dy` (from the start), `time`, `duration`, `owner`, `cancelled`. `t.fingers`
+  is every finger down now.
+- Debugging: `t.log = True` prints each finger's owner; inside an ImGui frame `t.debug_draw()`
+  shows the regions and fingers with their owners.
+- Plain tkinter bindings also work (`view.bind("<Button-1>", fn)`, `event.pointer` per finger,
+  `event.x/y` in Tk units — times `f.scale` for pixels), but they see every finger.
 
 ## Shaders
 - `prog = gl.program(vertex_src, fragment_src)` compiles and links; errors raise `gl.GLError` with

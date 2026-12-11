@@ -4,7 +4,7 @@ from andopy_gui import gl, imgui, scene
 
 view = gl.window("Cubes")
 ui = imgui.Renderer(view)
-cam = scene.OrbitCamera(distance=7, pitch=25).attach(view, ui)  # touches on ImGui windows don't turn it
+cam = scene.OrbitCamera(distance=7, pitch=25).attach(view)  # takes the fingers ImGui windows don't
 things = {}
 settings = {"spin": 40.0, "count": 5, "color": [0.95, 0.55, 0.2]}
 

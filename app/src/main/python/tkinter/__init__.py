@@ -667,7 +667,8 @@ class _App:
         x = int(round(ev.get("x", 0)))
         y = int(round(ev.get("y", 0)))
         common = dict(x=x, y=y, x_root=int(round(ev.get("rx", 0))), y_root=int(round(ev.get("ry", 0))),
-                      pointer=pointer, fx=float(ev.get("x", 0)), fy=float(ev.get("y", 0)))
+                      pointer=pointer, fx=float(ev.get("x", 0)), fy=float(ev.get("y", 0)),
+                      ms=ev.get("ms"), cancelled=action == "cancel")
         if action == "down":
             self.touch_targets[pointer] = w
             if w is None:

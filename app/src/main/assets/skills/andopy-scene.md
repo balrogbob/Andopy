@@ -52,8 +52,8 @@ things last.
 ## Cameras
 - `Camera(position, target, up, fov=60, near=0.1, far=100)`: set `.position` / `.target` (numpy).
 - `OrbitCamera(target, distance, yaw, pitch)`: `.orbit(d_yaw, d_pitch)`, `.zoom(factor)`,
-  `.attach(view)` for touch control; `.attach(view, ui)` with an `imgui.Renderer` so touches on
-  ImGui windows don't turn the camera. `min_distance`, `max_distance`, `speed` are adjustable.
+  `.attach(view)` for touch control: it takes the fingers nothing else took (ImGui windows and
+  `andopy_gui.touch` regions such as a movement stick keep theirs). `min_distance`, `max_distance`, `speed` are adjustable.
 
 ## Textures and render targets
 - `Texture(numpy_image)` — (h, w, 3|4) uint8 or floats 0..1, row 0 at the top; or

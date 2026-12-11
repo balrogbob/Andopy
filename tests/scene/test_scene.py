@@ -146,13 +146,12 @@ def test_orbit_camera():
     cam.view_matrix()
     check("zoom", math.isclose(float(np.linalg.norm(cam.position)), 2.5, rel_tol=1e-3))
 
-    class E:
-        def __init__(self, p, x, y):
-            self.pointer, self.x, self.y = p, x, y
-
-    cam._down(E(0, 0, 0))
-    cam._down(E(1, 100, 0))
-    cam._move(E(1, 200, 0))
+    from andopy_gui.touch import Finger
+    a, b = Finger(0, 0, 0, 0.0), Finger(1, 100, 0, 0.0)
+    cam.finger_down(a)
+    cam.finger_down(b)
+    b._px, b.x = b.x, 200
+    cam.finger_move(b)
     check("pinch zooms in when fingers spread", cam.distance < 2.5)
 
 

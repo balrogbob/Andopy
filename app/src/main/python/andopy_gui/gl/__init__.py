@@ -127,6 +127,7 @@ class _Drawable:
         self._last = now
         self._frames += 1
         gles.glViewport(0, 0, w.value, h.value)
+        self.size_px = (w.value, h.value)
         return Frame(self, w.value, h.value, self._scale(), now - self._started, dt, self._frames)
 
     def end(self):
