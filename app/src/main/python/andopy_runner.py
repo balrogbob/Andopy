@@ -134,6 +134,9 @@ def _setup(bridge, site_dir, home_dir):
         # addsitedir also processes .pth files of packages installed by pip.
         site.addsitedir(site_dir)
         os.environ["PYTHONUSERBASE"] = site_dir
+    # Let pip-installed packages (numpy, ...) find shared libraries in site-packages/chaquopy/lib.
+    import andopy_native
+    andopy_native.install()
 
 
 def _print_exception(exc, script_path=None):

@@ -31,6 +31,9 @@ jobs:
       - name: GUI toolkit tests (Python, headless)
         run: python tests/gui/test_tk.py
 
+      - name: Native library loader test (Python, needs gcc)
+        run: python tests/native/test_native.py
+
       - name: Unit tests
         run: ./gradlew --no-daemon testDebugUnitTest
 
