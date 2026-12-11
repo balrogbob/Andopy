@@ -36,6 +36,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.appbar.MaterialToolbar
 import io.github.balrogbob.andopy.ai.AiSettingsDialog
 import io.github.balrogbob.andopy.ai.AssistantPanel
+import io.github.balrogbob.andopy.ai.CodeSuggester
 import io.github.balrogbob.andopy.mcp.McpDialog
 import io.github.balrogbob.andopy.mcp.McpTools
 import io.github.rosemoe.sora.event.ContentChangeEvent
@@ -162,7 +163,15 @@ class MainActivity : AppCompatActivity() {
             editor = editor,
             fileName = { document?.name },
             openSettings = { AiSettingsDialog.show(this) { assistant.refreshHeader() } },
+            currentFile = { (document as? Document.Local)?.file },
+            runFile = { runForAssistant() },
         )
+        CodeSuggester(
+            activity = this,
+            editor = editor,
+            fileName = { document?.name },
+            openSettings = { AiSettingsDialog.show(this) { assistant.refreshHeader() } },
+        ).install()
 
         onBackPressedDispatcher.addCallback(this) {
             when {
@@ -367,6 +376,14 @@ class MainActivity : AppCompatActivity() {
             .putExtra(ConsoleActivity.EXTRA_ARGS, splitArgs(prefs.scriptArgs))
             .putExtra(ConsoleActivity.EXTRA_TITLE, doc.name)
         launchConsole(intent)
+    }
+
+    /** Runs the open file for the assistant: null once the console is starting, else why it can't. */
+    private fun runForAssistant(): String? {
+        if (document == null) return "No file is open in the editor. Ask the user to save it as a file first."
+        if (dirty && !save()) return "The open file couldn't be saved, so it wasn't run."
+        runCurrent()
+        return null
     }
 
     private fun openRepl() {

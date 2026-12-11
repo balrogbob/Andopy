@@ -12,8 +12,9 @@ android {
         applicationId = "io.github.balrogbob.andopy"
         minSdk = 24
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.3.1"
+        // CI builds count up with the run number, so each new APK installs as an update.
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.plus(100) ?: 4
+        versionName = "0.4.0"
 
         ndk {
             // Chaquopy ships Python 3.12+ for 64-bit ABIs only.
@@ -25,6 +26,14 @@ android {
     // ANDOPY_KEYSTORE (path to the .jks file), ANDOPY_KEYSTORE_PASSWORD, ANDOPY_KEY_ALIAS, ANDOPY_KEY_PASSWORD.
     val releaseKeystore = System.getenv("ANDOPY_KEYSTORE")?.let { file(it) }?.takeIf { it.isFile }
     signingConfigs {
+        // A fixed, public debug key (committed on purpose). Every debug build, local or CI, is signed
+        // with it, so a newer debug APK installs over an older one without wiping the app's data.
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         if (releaseKeystore != null) {
             create("release") {
                 storeFile = releaseKeystore
@@ -41,6 +50,14 @@ android {
             isMinifyEnabled = false
             // Without a release key (e.g. local builds), fall back to the debug key so the APK still installs.
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+        }
+    }
+
+    // Native code: Andopy's audio library (miniaudio), loaded from Python with ctypes.
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
         }
     }
 
@@ -101,4 +118,6 @@ dependencies {
     implementation(platform("io.github.Rosemoe.sora-editor:bom:0.23.6"))
     implementation("io.github.Rosemoe.sora-editor:editor")
     implementation("io.github.Rosemoe.sora-editor:language-textmate")
+
+    testImplementation("junit:junit:4.13.2")
 }

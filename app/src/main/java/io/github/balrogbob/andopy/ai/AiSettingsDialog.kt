@@ -34,6 +34,8 @@ object AiSettingsDialog {
         val baseUrl = view.findViewById<EditText>(R.id.ai_openai_url)
         val openAiKey = view.findViewById<EditText>(R.id.ai_openai_key)
         val openAiModel = view.findViewById<AutoCompleteTextView>(R.id.ai_openai_model)
+        val toolRounds = view.findViewById<EditText>(R.id.ai_tool_rounds)
+        toolRounds.setText(settings.maxToolRounds.toString())
 
         claudeKey.setText(settings.anthropicKey)
         claudeModel.setText(settings.anthropicModel)
@@ -107,6 +109,7 @@ object AiSettingsDialog {
                 settings.openAiBaseUrl = baseUrl.text.toString()
                 settings.openAiKey = openAiKey.text.toString()
                 settings.openAiModel = openAiModel.text.toString()
+                toolRounds.text.toString().toIntOrNull()?.let { settings.maxToolRounds = it }
                 onSaved()
             }
             .setNegativeButton(android.R.string.cancel, null)

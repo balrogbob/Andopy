@@ -10,17 +10,61 @@ No ads, no accounts, no "premium" packages. Licensed under Apache 2.0.
 - **Symbol bar** above the keyboard for the characters that are awkward to type on a phone (`( ) : = " [ ] { }` and Tab).
 - **Run** any script with one tap. Output appears in an interactive console that supports `input()`, coloured error tracebacks, Ctrl-C (interrupt), Ctrl-D (end of input) and stopping a stuck program.
 - **Python console (REPL)** for trying things out interactively.
-- **Packages:** install, uninstall and list packages with pip from inside the app. Pure-Python packages from PyPI install anywhere. Packages with native code (numpy, pandas, pillow…) need Android builds; the app points pip at [Chaquopy's package index](https://chaquo.com/pypi-13.1/) by default.
+- **Packages:** install, uninstall and list packages with pip from inside the app. Pure-Python packages from PyPI install anywhere. Packages with native code (numpy, pandas, pillow…) need Android builds; the app points pip at [Chaquopy's package index](https://chaquo.com/pypi-13.1/) by default. pip installs wheels only, because an Android app can't build packages from source. Kivy isn't available; tkinter is built in (see below).
 - **Files:** a file browser for your workspace (create, rename and delete files and folders), plus opening and saving any file on the device through Android's file picker. "Open with Andopy" works from file managers.
 - **AI assistant** (optional, bring your own model): a chat panel beside the editor that can see the open file and selection, with quick actions (explain, find bugs, improve, add comments, write tests), "Ask the assistant to fix" after a crash, and one-tap insert or replace for code in answers. Works with Claude through the Anthropic API, or any OpenAI-compatible server, including a local llama.cpp or Ollama model. See [AI assistant](#ai-assistant).
 - **MCP server** (optional): lets AI tools you already use (Claude Code, Cursor, other MCP clients) read, edit and run the Python files on your phone, while you watch the changes in Andopy's editor. See [MCP server](#mcp-server).
+- **GUI programs:** `tkinter`, `tkinter.ttk` and `turtle` work, drawn with native Android views. See [GUI programs](#gui-programs-tkinter-and-turtle).
 - Every program runs in its own process with a fresh interpreter, so a crash or infinite loop can never take the editor down with it.
 
-Python 3.13 is provided by [Chaquopy](https://github.com/chaquo/chaquopy) (MIT license). The editor is [Sora Editor](https://github.com/Rosemoe/sora-editor) (LGPL 2.1) with the MagicPython TextMate grammar (MIT license).
+Python 3.13 is provided by [Chaquopy](https://github.com/chaquo/chaquopy) (MIT license). Sound uses [miniaudio](https://github.com/mackron/miniaudio) and [stb_vorbis](https://github.com/nothings/stb) (both public domain or MIT-0/MIT). The editor is [Sora Editor](https://github.com/Rosemoe/sora-editor) (LGPL 2.1) with the MagicPython TextMate grammar (MIT license).
 
 ## Download
 
-Every push is built by GitHub Actions. Open the [Actions tab](../../actions), choose the latest successful **Build APK** run and download the `andopy-debug-apk` artifact. Unzip it and install the APK (Android 7.0 or newer, 64-bit ARM or x86_64).
+Every push is built by GitHub Actions. Open the [Actions tab](../../actions), choose the latest successful **Build APK** run and download the `andopy-debug-apk` artifact. Unzip it and install the APK (Android 7.0 or newer, 64-bit ARM or x86_64). Debug builds are all signed with the same key (`app/debug.keystore`, committed on purpose), so a newer one installs as an update and keeps your scripts and settings. Release builds use your own key, so switching between debug and release APKs needs an uninstall.
+
+## GUI programs (tkinter and turtle)
+
+Andopy has its own `tkinter`: the same API, drawn with Android views instead of Tcl/Tk. When a program opens a window, the console switches to it; the toolbar buttons switch between the app and the console, and Back closes the window.
+
+Supported:
+
+- `Tk`, `Toplevel`, `Frame`, `LabelFrame`, `Label`, `Message`, `Button`, `Checkbutton`, `Radiobutton`, `Entry`, `Spinbox`, `Text`, `Scale`, `Listbox`, `Scrollbar`, `Canvas`, `Menu`, `Menubutton`, `OptionMenu`, `PanedWindow`, `PhotoImage` (PNG, GIF, JPEG and PPM/PGM/PAM files or data, `put`, `get`, `copy`, `zoom`, `subsample`, `write`, transparency)
+- `pack`, `grid` and `place`, using Tk's own pack algorithm
+- `StringVar`/`IntVar`/`DoubleVar`/`BooleanVar` with traces, `after`, `bind` with event sequences, bindtags and canvas `tag_bind`
+- `ttk`: the themed widgets above plus `Combobox`, `Progressbar`, `Notebook`, `Separator`, `Sizegrip` and a basic `Style`
+- `messagebox`, `simpledialog`, `filedialog` (browses the device), `colorchooser`, `scrolledtext`, `font`
+- `turtle`, unchanged from the standard library
+
+Touch counts as mouse button 1 (`<Button-1>`, `<B1-Motion>`, `<ButtonRelease-1>`, `<Double-Button-1>`). Multitouch works: every finger is its own mouse on the widget or canvas item it touched, so several buttons or items can be held at once (a game pad, for example). `event.pointer` tells fingers apart: 0 for the first finger down, then 1, 2… The menu also offers the soft keyboard and an arrow-key pad for programs that read keys, and a hardware keyboard works too.
+
+Andopy extras for games and custom controls (not in desktop Tk):
+
+- **Alpha on canvas items:** every item takes `alpha=` from 0.0 to 1.0 (`c.create_oval(…, fill="red", alpha=0.4)`, `c.itemconfigure(item, alpha=…)`), images included. Tk's `stipple="gray50"` (and gray75/25/12) is drawn as the matching alpha. Canvas colors and `PhotoImage.put` also take `"#RRGGBBAA"` and `(r, g, b, a)`.
+- **Fast frames:** `img.configure(data=…)` replaces a `PhotoImage` in place and every widget or item showing it updates; with PPM, PAM or PNG data there's no round trip, so a numpy array rendered as `b"P6 w h 255\n" + rgb.tobytes()` can be shown every frame. PAM (`P7`, `DEPTH 4`) carries alpha.
+- **Chroma key:** `img.chroma_key("#ff00ff", tolerance=0)` makes a color see-through, now and after each reload, for sprites and non-rectangular controls.
+
+Not supported (yet): `ttk.Treeview`, styling of `Text` tags, `Canvas.create_window`, `postscript`, raw Tcl (`tk.call`/`eval`). Units are Android dp, so a 400-pixel window fits on a phone.
+
+The `andopy_gui` package is where Andopy's own, Android-first GUI API will grow; `tkinter` is built on it.
+
+## Sound
+
+Programs can play sound with Andopy's built-in `andopy_audio` module, which uses [miniaudio](https://miniaud.io) (with stb_vorbis for Ogg) through AAudio or OpenSL ES:
+
+```python
+import andopy_audio as audio
+
+boom = audio.Sound("boom.wav")          # WAV, MP3, FLAC or Ogg Vorbis
+boom.play(volume=0.8, pan=-0.3, pitch=1.2)   # plays can overlap; returns a Voice to adjust or stop
+music = audio.play("theme.ogg", loop=True)
+audio.tone(440, 0.2, wave="square")     # beeps: sine, square, saw, triangle, noise
+
+stream = audio.Stream(rate=22050)       # generated audio: keep writing numpy/array samples
+stream.write(samples)
+```
+
+Mixing happens in native code, so a busy Python loop doesn't make sound stutter; Python pushes samples rather than running on the audio thread. Sound stops when the program ends. `tkinter`'s `bell()` beeps. The library is `app/src/main/cpp/andopy_audio.c`, loaded with `ctypes`, so it doesn't depend on the Python version.
 
 ## AI assistant
 
@@ -30,6 +74,18 @@ Open it with the ✦ button in the toolbar, then tap ⚙ to choose a model. Noth
 - **Local model with llama.cpp:** run `llama-server -m model.gguf --port 8080` (for example in [Termux](https://termux.dev) on the same phone, or on a computer on your network), choose *OpenAI-compatible server*, and pick the *llama.cpp server* preset (`http://127.0.0.1:8080/v1`). Use the computer's IP address instead of `127.0.0.1` for a server on your network.
 - **Others:** Ollama, LM Studio, OpenAI, OpenRouter and other servers with an OpenAI-compatible `/v1/chat/completions` endpoint work the same way. *Fetch* lists the server's models.
 - **OpenCode:** choose *OpenAI-compatible server*, pick the *OpenCode Go* (`https://opencode.ai/zen/go/v1`) or *OpenCode API* (`https://opencode.ai/inference/openai/v1`) preset and enter your OpenCode API key. Andopy identifies itself as `Andopy/<version>` and sends a stable `x-opencode-session` ID per conversation (a new one after *New chat*), as OpenCode asks of coding clients.
+
+What the assistant can do:
+
+- **Edit the open file** with tools: `edit_file` replaces an exact piece of text (the cheap way to make small changes), `insert_text` adds lines, `write_file` rewrites the file and `read_file` reads it, or some of its lines. Edits show up in the editor at once, and Undo reverts them. Models on OpenAI-compatible servers need tool-call support for this (llama.cpp: start `llama-server` with `--jinja`); without it, Andopy turns tools off for that request and the assistant answers with code blocks instead.
+- **Run and debug:** `run_file` runs the open file in the console and gives the assistant the exit status and the end of the output; `read_console` lets it read the newest run's output (a traceback, say) when you ask about an error. Running asks you first: *Allow*, *Allow for this chat* or *Don't allow*. A program waiting for input or showing a window keeps running for you.
+- **Other files:** `create_file` makes new files (modules, data, assets) in the open file's folder or its subfolders, and `read_file` can read them. Creating files anywhere else, reading files outside that folder, or replacing an existing file asks you first.
+- **Show its work:** reasoning and each tool call appear as collapsed "▸" lines in the answer; tap one to expand it. Claude sends a summary of its thinking; local models' `reasoning_content` and `<think>` sections are shown the same way.
+- **Tool-call limit:** one reply may make up to 25 rounds of tool calls by default (change it under *Tool calls per reply* in the assistant settings, 1–200). When a reply stops at the limit, say "continue": every tool call and result of earlier replies is sent back with the chat, so the model picks up where it stopped instead of redoing its work.
+- **Regenerate** the last answer (or **Retry** one that failed) with the button under it.
+- **Saved chats:** every conversation is saved on the device as it happens (each message's text, plus the tool calls and results of each answer), and the chat that was open comes back when Andopy restarts, after a crash or an update too. The 🕘 button lists saved chats: tap one to open it, long-press to rename or delete it. After the first answer, the model gives the chat a short title.
+- **Skills:** the assistant knows what's special about Andopy. Short summaries of its guides (Python basics, installing packages, the GUI toolkit and its extras, how Android differs from a desktop) are in every request, and the model loads a whole guide with a `read_skill` tool only when it needs it. Add your own with the 💡 **Skills** button: paste Markdown or choose a `.md` file. Your skills are kept in the `skills` folder of the workspace, as `name.md` or as a `name/` folder with a `SKILL.md` plus scripts (`description:` front matter from other tools works too). The assistant can also write a skill for you (`write_skill_file`), and Python scripts find the folder in the `ANDOPY_SKILLS` environment variable. Andopy's own guides are in `app/src/main/assets/skills/`.
+- **Suggest code:** long-press in the editor and tap the ✦ button in the bar that appears (or right-click with a mouse and choose *Suggest code*). The model proposes code for the cursor position; *Insert* puts it in, *Retry* asks again.
 
 API keys are encrypted with a key kept in the Android Keystore and never leave the device except in requests to the server you configured.
 
@@ -46,6 +102,7 @@ Tools offered to clients:
 | `run_python` | Run code or a script on the phone with Python 3.13, with arguments, stdin and a timeout; returns exit code, stdout and stderr |
 | `pip` | Install, list or remove packages |
 | `open_in_editor` | Show a file in Andopy's editor |
+| `read_skill` | Read Andopy's guides and the user's skills (list them, or read one, or a file in a skill folder) |
 
 **Connecting.** The server uses HTTPS by default. Andopy creates its own small certificate authority (CA) on first use and, each time the server starts, issues the server a certificate for the phone's current addresses. You trust the CA once on each computer, even if the phone's address changes later.
 
@@ -128,6 +185,8 @@ Requirements:
 | stdin/stdout bridge between Python and the console | `ConsoleBridge.kt`, `app/src/main/python/andopy_runner.py` |
 | MCP server: service, HTTP/JSON-RPC, tools, settings | `app/src/main/java/io/github/balrogbob/andopy/mcp/` |
 | AI assistant: chat panel, settings, Claude and OpenAI-compatible backends | `app/src/main/java/io/github/balrogbob/andopy/ai/` |
+| GUI toolkit: Android side (views, Tk layout, canvas) | `app/src/main/java/io/github/balrogbob/andopy/gui/` |
+| GUI toolkit: Python side | `app/src/main/python/andopy_gui/`, `app/src/main/python/tkinter/` |
 | Syntax highlighting setup | `EditorSetup.kt`, `app/src/main/assets/textmate/` |
 | Example scripts copied into the workspace on first start | `app/src/main/assets/examples/` |
 
@@ -141,7 +200,8 @@ Ideas for future work:
 - Run a GGUF model inside the app with llama.cpp, without a separate server
 - Tabs for several open files
 - Light theme and theme selection
-- Graphics output: matplotlib plots shown in the app, turtle, a simple GUI toolkit (Kivy or similar)
+- Graphics output: matplotlib plots shown in the app
+- More of Andopy's own GUI API (`andopy_gui`): gestures, Material widgets, layouts beyond Tk
 - Bundled scientific packages for offline use
 - Git integration
 - Projects with a configurable entry point

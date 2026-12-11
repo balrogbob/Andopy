@@ -6,12 +6,28 @@ import android.os.Process
 import java.io.File
 
 object Workspace {
-    private const val EXAMPLES_VERSION = 1
+    private const val EXAMPLES_VERSION = 2
 
     /** Folder where the user's scripts live. Visible to file managers and over USB. */
     fun root(context: Context): File {
         val base = context.getExternalFilesDir(null) ?: context.filesDir
         return File(base, "projects").apply { mkdirs() }
+    }
+
+    /**
+     * Loads the audio library and tells Python where the workspace and the user's skills are, as ANDOPY_WORKSPACE and ANDOPY_SKILLS,
+     * so scripts can import helpers kept in a skill folder. Python must be started.
+     */
+    fun exportToPython(context: Context) {
+        // Loaded here so that Python's ctypes finds it already in the process, by name.
+        try {
+            System.loadLibrary("andopy_audio")
+        } catch (e: UnsatisfiedLinkError) {
+            android.util.Log.w("Andopy", "audio library not loaded", e)
+        }
+        val environ = com.chaquo.python.Python.getInstance().getModule("os")["environ"] ?: return
+        environ.callAttr("__setitem__", "ANDOPY_WORKSPACE", root(context).absolutePath)
+        environ.callAttr("__setitem__", "ANDOPY_SKILLS", File(root(context), "skills").absolutePath)
     }
 
     /** Where pip installs packages at runtime. */

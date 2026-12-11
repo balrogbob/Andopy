@@ -37,6 +37,16 @@ class AiSettings(context: Context) {
         get() = sp.getBoolean("include_file", true)
         set(v) = sp.edit { putBoolean("include_file", v) }
 
+    /** How many rounds of tool calls one reply may make before it stops and waits for the user. */
+    var maxToolRounds: Int
+        get() = sp.getInt("max_tool_rounds", DEFAULT_TOOL_ROUNDS).coerceIn(1, MAX_TOOL_ROUNDS)
+        set(v) = sp.edit { putInt("max_tool_rounds", v.coerceIn(1, MAX_TOOL_ROUNDS)) }
+
+    /** The chat that was open last, reopened when the app starts. */
+    var lastChatId: String?
+        get() = sp.getString("last_chat", null)
+        set(v) = sp.edit { putString("last_chat", v) }
+
     val isConfigured: Boolean
         get() = when (provider) {
             Provider.ANTHROPIC -> anthropicKey.isNotEmpty()
@@ -63,6 +73,8 @@ class AiSettings(context: Context) {
 
     companion object {
         const val DEFAULT_CLAUDE_MODEL = "claude-opus-5-5"
+        const val DEFAULT_TOOL_ROUNDS = 25
+        const val MAX_TOOL_ROUNDS = 200
         val CLAUDE_MODELS = listOf("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5")
     }
 }

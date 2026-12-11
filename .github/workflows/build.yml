@@ -28,6 +28,20 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: GUI toolkit tests (Python, headless)
+        run: python tests/gui/test_tk.py
+
+      - name: Native library loader test (Python, needs gcc)
+        run: python tests/native/test_native.py
+
+      - name: Audio library test (Python, builds it with gcc, plays into a null device)
+        run: |
+          python -m pip install --quiet numpy
+          python tests/audio/test_audio.py
+
+      - name: Unit tests
+        run: ./gradlew --no-daemon testDebugUnitTest
+
       - name: Build debug APK
         run: ./gradlew --no-daemon assembleDebug
 

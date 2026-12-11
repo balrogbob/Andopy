@@ -14,6 +14,26 @@
         android:background="@color/toolbar_bg"
         app:subtitleTextAppearance="@style/TextAppearance.Andopy.Subtitle" />
 
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+    <!-- The window of a GUI program (tkinter). Kept laid out while hidden so it stays measurable. -->
+    <FrameLayout
+        android:id="@+id/gui_pane"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#F0F0F0"
+        android:visibility="invisible" />
+
+    <LinearLayout
+        android:id="@+id/console_pane"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/editor_bg"
+        android:orientation="vertical">
+
     <ScrollView
         android:id="@+id/scroll"
         android:layout_width="match_parent"
@@ -57,4 +77,6 @@
             android:contentDescription="@string/send"
             android:src="@drawable/ic_send" />
     </LinearLayout>
+    </LinearLayout>
+    </FrameLayout>
 </LinearLayout>

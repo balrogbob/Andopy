@@ -30,6 +30,7 @@ class PythonExecutor(private val context: Context) {
 
     private val runner: PyObject by lazy {
         if (!Python.isStarted()) Python.start(AndroidPlatform(context.applicationContext))
+        Workspace.exportToPython(context)
         Python.getInstance().getModule("andopy_runner")
     }
 

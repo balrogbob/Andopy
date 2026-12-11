@@ -135,5 +135,28 @@
                 android:text="@string/ai_openai_note"
                 android:textAppearance="?attr/textAppearanceBodySmall" />
         </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="@string/ai_tool_rounds"
+            android:textAppearance="?attr/textAppearanceTitleSmall" />
+
+        <EditText
+            android:id="@+id/ai_tool_rounds"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="@string/ai_tool_rounds_hint"
+            android:importantForAutofill="no"
+            android:inputType="number"
+            android:maxLength="3"
+            android:singleLine="true" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/ai_tool_rounds_note"
+            android:textAppearance="?attr/textAppearanceBodySmall" />
     </LinearLayout>
 </ScrollView>

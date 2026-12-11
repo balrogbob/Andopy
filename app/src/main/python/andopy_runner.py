@@ -117,6 +117,12 @@ def _setup(bridge, site_dir, home_dir):
     # folders out of the user's workspace.
     sys.dont_write_bytecode = True
 
+    # Our own tkinter and turtle must win over any stdlib copies.
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here in sys.path:
+        sys.path.remove(here)
+    sys.path.insert(0, here)
+
     sys.stdout = _ConsoleOut(bridge, False)
     sys.stderr = _ConsoleOut(bridge, True)
     sys.stdin = _ConsoleIn(bridge)
@@ -128,6 +134,9 @@ def _setup(bridge, site_dir, home_dir):
         # addsitedir also processes .pth files of packages installed by pip.
         site.addsitedir(site_dir)
         os.environ["PYTHONUSERBASE"] = site_dir
+    # Let pip-installed packages (numpy, ...) find shared libraries in site-packages/chaquopy/lib.
+    import andopy_native
+    andopy_native.install()
 
 
 def _print_exception(exc, script_path=None):
@@ -154,6 +163,16 @@ def _exit_code(exc):
     return 1
 
 
+def _stop_audio():
+    """Stops a program's sound when it ends (the interpreter outlives it)."""
+    mod = sys.modules.get("andopy_audio")
+    if mod is not None:
+        try:
+            mod.shutdown()
+        except Exception:
+            pass
+
+
 def run_script(path, bridge, site_dir, home_dir, args=()):
     """Run the file at ``path`` as __main__. Returns the exit code."""
     _setup(bridge, site_dir, home_dir)
@@ -175,6 +194,7 @@ def run_script(path, bridge, site_dir, home_dir, args=()):
         _print_exception(e, path)
         return 1
     finally:
+        _stop_audio()
         _flush_std()
 
 
@@ -204,6 +224,7 @@ def run_repl(bridge, site_dir, home_dir, work_dir=None):
         _print_exception(e)
         return 1
     finally:
+        _stop_audio()
         _flush_std()
 
 
@@ -220,21 +241,38 @@ def run_pip(args, bridge, site_dir, home_dir, cache_dir):
     os.environ["PIP_ROOT_USER_ACTION"] = "ignore"
     if cache_dir:
         os.environ["PIP_CACHE_DIR"] = str(cache_dir)
+    # Building a source distribution makes pip start a new Python process, which an
+    # Android app cannot do (it aborts with exit code -6), and the device has no
+    # compiler anyway. So install only wheels: pip then picks the newest version that
+    # has a usable wheel, instead of trying to build the newest release from source.
+    os.environ["PIP_ONLY_BINARY"] = ":all:"
 
+    installing = bool(args) and args[0] in ("install", "download", "wheel")
     if args and args[0] == "install" and "--target" not in args and "-t" not in args:
         args = ["install", "--target", site_dir, "--upgrade"] + args[1:]
 
     sys.argv = ["pip"] + args
     try:
         from pip._internal.cli.main import main as pip_main
-        return int(pip_main(args) or 0)
+        code = int(pip_main(args) or 0)
     except SystemExit as e:
-        return _exit_code(e)
+        code = _exit_code(e)
     except BaseException as e:
         _print_exception(e)
-        return 1
-    finally:
-        _flush_std()
+        code = 1
+    if code != 0 and installing:
+        print(_PIP_HINT, file=sys.stderr)
+    _flush_std()
+    return code
+
+
+_PIP_HINT = """
+Note: Andopy can install only ready-built packages (wheels). Packages written in
+pure Python work. Packages with native code (C, C++, Rust) need a build made for
+Android, which Chaquopy's package index has for many popular ones (numpy, pandas,
+pillow, ...), but not always for the latest version or for Python 3.13.
+tkinter and Kivy cannot be installed: they need a desktop windowing system or
+their own Android app bundle."""
 
 
 def interrupt():
@@ -322,6 +360,7 @@ def run_capture(code, path, args, stdin_text, site_dir, home_dir, work_dir, root
                     exec(compiled, namespace)
                 exit_code = _exec(run_inline, ["-c"] + args, str(work_dir) if work_dir else None, filename)
         finally:
+            _stop_audio()
             _flush_std()
             sys.stdout, sys.stderr, sys.stdin, sys.argv, sys.path[:], cwd = saved
             try:
