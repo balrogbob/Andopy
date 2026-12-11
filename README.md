@@ -51,6 +51,13 @@ Open it with the ✦ button in the toolbar, then tap ⚙ to choose a model. Noth
 - **Others:** Ollama, LM Studio, OpenAI, OpenRouter and other servers with an OpenAI-compatible `/v1/chat/completions` endpoint work the same way. *Fetch* lists the server's models.
 - **OpenCode:** choose *OpenAI-compatible server*, pick the *OpenCode Go* (`https://opencode.ai/zen/go/v1`) or *OpenCode API* (`https://opencode.ai/inference/openai/v1`) preset and enter your OpenCode API key. Andopy identifies itself as `Andopy/<version>` and sends a stable `x-opencode-session` ID per conversation (a new one after *New chat*), as OpenCode asks of coding clients.
 
+What the assistant can do:
+
+- **Edit the open file** with tools: `edit_file` replaces an exact piece of text (the cheap way to make small changes), `insert_text` adds lines, `write_file` rewrites the file and `read_file` reads it, or some of its lines. Edits show up in the editor at once, and Undo reverts them. Models on OpenAI-compatible servers need tool-call support for this (llama.cpp: start `llama-server` with `--jinja`); without it, Andopy turns tools off for that request and the assistant answers with code blocks instead.
+- **Show its work:** reasoning and each tool call appear as collapsed "▸" lines in the answer; tap one to expand it. Claude sends a summary of its thinking; local models' `reasoning_content` and `<think>` sections are shown the same way.
+- **Regenerate** the last answer (or **Retry** one that failed) with the button under it.
+- **Suggest code:** long-press in the editor and tap the ✦ button in the bar that appears (or right-click with a mouse and choose *Suggest code*). The model proposes code for the cursor position; *Insert* puts it in, *Retry* asks again.
+
 API keys are encrypted with a key kept in the Android Keystore and never leave the device except in requests to the server you configured.
 
 ## MCP server

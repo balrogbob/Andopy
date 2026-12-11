@@ -9,6 +9,7 @@ import android.os.Looper
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
 import android.util.TypedValue
@@ -28,11 +29,13 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import io.github.balrogbob.andopy.R
 import io.github.rosemoe.sora.widget.CodeEditor
+import org.json.JSONObject
 import kotlin.concurrent.thread
 
 /**
- * The assistant chat in the editor's right-hand drawer. Answers stream in; code blocks
- * in answers can be inserted at the cursor, replace the whole file, or be copied.
+ * The assistant chat in the editor's right-hand drawer. Answers stream in. The assistant can read
+ * and edit the open file with tools; its reasoning and tool calls show as collapsed sections the
+ * user can expand. Code blocks in answers can be inserted at the cursor, replace the file, or be copied.
  */
 class AssistantPanel(
     private val activity: AppCompatActivity,
@@ -41,7 +44,7 @@ class AssistantPanel(
     private val fileName: () -> String?,
     private val openSettings: () -> Unit,
 ) {
-    private class Entry(val role: ChatMessage.Role, val text: String, val fileContext: String?)
+    private class Entry(val role: ChatMessage.Role, val text: String, var fileContext: String?)
 
     private val settings = AiSettings(activity)
     private val handler = Handler(Looper.getMainLooper())
@@ -54,10 +57,17 @@ class AssistantPanel(
     private val history = ArrayList<Entry>()
     private var conversationId = java.util.UUID.randomUUID().toString()
     private val userAgent = andopyUserAgent(activity)
+    private val editorTools = EditorTools(editor, fileName)
 
     private var backend: ChatBackend? = null
     private var cancelRequested = false
     private val busy get() = backend != null
+
+    /** The newest assistant turn, which Regenerate replaces. */
+    private var lastTurn: TurnView? = null
+
+    /** A question whose reply failed, kept so Retry can send it again. */
+    private var failedQuestion: Entry? = null
 
     init {
         root.findViewById<ImageButton>(R.id.ai_settings).setOnClickListener { openSettings() }
@@ -97,15 +107,41 @@ class AssistantPanel(
             openSettings()
             return
         }
-        if (history.isEmpty()) messages.removeAllViews()
+        if (history.isEmpty() && failedQuestion == null) messages.removeAllViews()
+        lastTurn?.hideRegenerate()
+        failedQuestion = null
 
         val attach = forceIncludeFile || includeFile.isChecked
         val context = if (attach) fileContext() else null
         history.add(Entry(ChatMessage.Role.USER, prompt, context))
         addUserBubble(prompt, attached = context != null)
+        startReply()
+    }
 
-        val answerView = addAssistantStreamingView()
-        val reply = StringBuilder()
+    /** Replaces the last answer with a new one, or retries a question whose answer failed. */
+    private fun regenerate() {
+        if (busy) return
+        val turn = lastTurn ?: return
+        val question = failedQuestion ?: run {
+            if (history.lastOrNull()?.role != ChatMessage.Role.ASSISTANT) return
+            history.removeAt(history.size - 1)
+            history.removeAt(history.size - 1)
+        }
+        failedQuestion = null
+        // The file may have changed since (for example by the last answer's edits): send it as it is now.
+        if (question.fileContext != null) question.fileContext = fileContext()
+        history.add(question)
+        messages.removeView(turn.root)
+        lastTurn = null
+        startReply()
+    }
+
+    private fun startReply() {
+        val turn = TurnView()
+        messages.addView(turn.root)
+        lastTurn = turn
+        scrollToBottom()
+
         val request = buildRequest()
         val chat = ChatBackend.create(settings, userAgent)
         val conversation = conversationId
@@ -113,59 +149,63 @@ class AssistantPanel(
         cancelRequested = false
         setBusy(true)
 
-        var pendingUpdate = false
+        val listener = object : TurnListener {
+            override fun onText(delta: String) {
+                handler.post { turn.text(delta) }
+            }
+
+            override fun onThinking(delta: String) {
+                handler.post { turn.thinking(delta) }
+            }
+
+            override fun onToolCall(name: String, input: JSONObject): ToolOutcome {
+                if (cancelRequested) return ToolOutcome("Stopped by the user.", isError = true)
+                val result = editorTools.call(name, input)
+                handler.post { turn.tool(result) }
+                return result.outcome
+            }
+
+            override fun onNotice(text: String) {
+                handler.post { turn.notice(text, isError = false) }
+            }
+        }
+
         thread(name = "assistant", isDaemon = true) {
             var error: String? = null
             var note = StopNote.NONE
             try {
-                note = chat.stream(SYSTEM_PROMPT, request, conversation) { delta ->
-                    synchronized(reply) { reply.append(delta) }
-                    if (!pendingUpdate) {
-                        pendingUpdate = true
-                        handler.postDelayed({
-                            pendingUpdate = false
-                            answerView.text = synchronized(reply) { reply.toString() }
-                            scrollToBottom()
-                        }, 60)
-                    }
-                }
+                note = chat.run(systemPrompt(), request, conversation, editorTools.tools, listener)
             } catch (e: ChatException) {
                 error = e.message
             } catch (e: Exception) {
                 error = e.toString()
             }
-            handler.post {
-                val text = synchronized(reply) { reply.toString() }
-                finishReply(answerView, text, note, error, cancelled = cancelRequested)
-            }
+            handler.post { finishReply(turn, note, error, cancelled = cancelRequested) }
         }
     }
 
-    private fun finishReply(view: TextView, text: String, note: StopNote, error: String?, cancelled: Boolean) {
+    private fun finishReply(turn: TurnView, note: StopNote, error: String?, cancelled: Boolean) {
         backend = null
         setBusy(false)
-        val container = view.parent as ViewGroup
-        container.removeView(view)
-        if (text.isNotEmpty()) {
-            history.add(Entry(ChatMessage.Role.ASSISTANT, text, null))
-            renderMarkdown(container, text)
-        } else if (error == null) {
-            // Nothing came back: drop the unanswered question so the next request stays valid.
-            if (history.lastOrNull()?.role == ChatMessage.Role.USER) history.removeAt(history.size - 1)
+        turn.finish()
+        val answer = turn.historyText()
+        if (answer.isNotEmpty()) {
+            history.add(Entry(ChatMessage.Role.ASSISTANT, answer, null))
+        } else if (history.lastOrNull()?.role == ChatMessage.Role.USER) {
+            // Nothing came back: take the question out so the next request stays valid, but keep it for Retry.
+            failedQuestion = history.removeAt(history.size - 1)
         }
         val notice = when {
             error != null -> activity.getString(R.string.ai_error, error)
             cancelled -> activity.getString(R.string.ai_stopped)
             note == StopNote.REFUSED -> activity.getString(R.string.ai_refused)
             note == StopNote.TRUNCATED -> activity.getString(R.string.ai_truncated)
+            note == StopNote.TOOL_LIMIT -> activity.getString(R.string.ai_tool_limit)
+            answer.isEmpty() -> activity.getString(R.string.ai_empty)
             else -> null
         }
-        if (notice != null) {
-            container.addView(noteView(notice, isError = error != null))
-            if (error != null && text.isEmpty() && history.lastOrNull()?.role == ChatMessage.Role.USER) {
-                history.removeAt(history.size - 1)
-            }
-        }
+        if (notice != null) turn.notice(notice, isError = error != null)
+        turn.showRegenerate(retry = failedQuestion != null)
         scrollToBottom()
     }
 
@@ -182,6 +222,8 @@ class AssistantPanel(
             return
         }
         history.clear()
+        failedQuestion = null
+        lastTurn = null
         conversationId = java.util.UUID.randomUUID().toString()
         messages.removeAllViews()
         showWelcome()
@@ -207,20 +249,192 @@ class AssistantPanel(
         if (!text.endsWith("\n")) sb.append('\n')
         sb.append("```")
         if (!selection.isNullOrBlank()) {
-            sb.append("\n\nI have this part selected:\n```python\n").append(selection).append("\n```")
+            sb.append("\n\nI have this part selected (from line ${cursor.leftLine + 1}):\n```python\n")
+                .append(selection).append("\n```")
         }
         return sb.toString()
     }
+
+    private fun systemPrompt(): String = SYSTEM_PROMPT.replace("{file}", fileName() ?: "untitled.py")
 
     private fun quickActions(): List<Pair<String, () -> String>> = listOf(
         activity.getString(R.string.ai_action_explain) to {
             if (editor.cursor.isSelected) "Explain what the selected code does." else "Explain what this program does, step by step."
         },
-        activity.getString(R.string.ai_action_bugs) to { "Find bugs or problems in this code and show how to fix them." },
-        activity.getString(R.string.ai_action_improve) to { "Suggest improvements to make this code clearer and more Pythonic. Show the improved version." },
-        activity.getString(R.string.ai_action_comments) to { "Add helpful comments and docstrings to this code. Return the complete file." },
+        activity.getString(R.string.ai_action_bugs) to { "Find bugs or problems in this code and fix them." },
+        activity.getString(R.string.ai_action_improve) to { "Improve this code to make it clearer and more Pythonic." },
+        activity.getString(R.string.ai_action_comments) to { "Add helpful comments and docstrings to this code." },
         activity.getString(R.string.ai_action_tests) to { "Write tests for this code that I can run as a plain script (no pytest needed)." },
     )
+
+    // ---- One assistant turn --------------------------------------------------------------------
+
+    /**
+     * The views of one answer, in the order things happened: reasoning and tool calls as collapsed
+     * sections, and the text, which is rendered as Markdown once the answer is complete.
+     */
+    private inner class TurnView {
+        val root = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        private val waiting = baseText().apply {
+            text = activity.getString(R.string.ai_thinking)
+            setTextColor(color(R.color.console_info))
+        }
+        private val textParts = ArrayList<Pair<LinearLayout, StringBuilder>>()
+        private val toolNotes = ArrayList<String>()
+        private var streaming: Pair<TextView, StringBuilder>? = null
+        private var thought: Collapsible? = null
+        private val thoughtText = StringBuilder()
+        private var pendingUpdate = false
+        private var regenerate: View? = null
+
+        init {
+            root.addView(waiting)
+        }
+
+        fun text(delta: String) {
+            endThought()
+            val current = streaming ?: run {
+                val box = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+                val tv = baseText()
+                box.addView(tv)
+                add(box)
+                val sb = StringBuilder()
+                textParts.add(box to sb)
+                (tv to sb).also { streaming = it }
+            }
+            current.second.append(delta)
+            if (!pendingUpdate) {
+                pendingUpdate = true
+                handler.postDelayed({
+                    pendingUpdate = false
+                    streaming?.let { (tv, sb) -> tv.text = sb }
+                    scrollToBottom()
+                }, 60)
+            }
+        }
+
+        fun thinking(delta: String) {
+            endText()
+            val section = thought ?: Collapsible(activity.getString(R.string.ai_thinking_now), italic = true).also {
+                thoughtText.clear()
+                add(it.view)
+                thought = it
+            }
+            thoughtText.append(delta)
+            section.body.text = thoughtText
+        }
+
+        fun tool(result: EditorTools.Result) {
+            endText()
+            endThought()
+            val error = result.outcome.isError
+            val section = Collapsible("🔧 " + result.title, monospace = true, error = error)
+            section.body.text = diffColored(result.detail)
+            add(section.view)
+            toolNotes.add(if (error) "${result.title}: ${result.outcome.text}" else result.title)
+            scrollToBottom()
+        }
+
+        fun notice(message: String, isError: Boolean) {
+            endText()
+            endThought()
+            add(noteView(message, isError))
+        }
+
+        fun finish() {
+            endText()
+            endThought()
+            root.removeView(waiting)
+            for ((box, sb) in textParts) {
+                box.removeAllViews()
+                renderMarkdown(box, sb.toString())
+            }
+        }
+
+        /** What the model said this turn, plus a line about the tools it used, for the next request. */
+        fun historyText(): String {
+            val said = textParts.joinToString("\n\n") { it.second.toString().trim() }.trim()
+            if (toolNotes.isEmpty()) return said
+            val used = "[Andopy: tool calls in this answer: ${toolNotes.joinToString("; ")}]"
+            return if (said.isEmpty()) used else "$said\n\n$used"
+        }
+
+        fun showRegenerate(retry: Boolean) {
+            hideRegenerate()
+            val button = TextView(activity).apply {
+                text = activity.getString(if (retry) R.string.ai_retry else R.string.ai_regenerate)
+                setTextColor(color(R.color.accent_blue))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setPadding(dp(10), dp(4), dp(10), dp(8))
+                setOnClickListener { regenerate() }
+            }
+            root.addView(button)
+            regenerate = button
+        }
+
+        fun hideRegenerate() {
+            regenerate?.let { root.removeView(it) }
+            regenerate = null
+        }
+
+        private fun add(view: View) {
+            if (waiting.parent != null) root.removeView(waiting)
+            root.addView(view)
+        }
+
+        private fun endText() {
+            streaming?.let { (tv, sb) -> tv.text = sb }
+            streaming = null
+        }
+
+        private fun endThought() {
+            thought?.setTitle(activity.getString(R.string.ai_thought))
+            thought = null
+        }
+    }
+
+    /** A header that expands to show its body. Collapsed by default. */
+    private inner class Collapsible(title: String, italic: Boolean = false, monospace: Boolean = false, error: Boolean = false) {
+        val view = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        private val header = TextView(activity).apply {
+            setTextColor(color(if (error) R.color.console_error else R.color.console_info))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setSingleLine(true)
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        val body: TextView = baseText().apply {
+            visibility = View.GONE
+            setTextColor(color(R.color.console_info))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (monospace) 12f else 13f)
+            if (monospace) typeface = Typeface.MONOSPACE
+            if (italic) setTypeface(typeface, Typeface.ITALIC)
+            if (monospace) setBackgroundResource(R.drawable.ai_code_bg)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(dp(6), 0, dp(6), dp(4)) }
+        }
+        private var title = title
+
+        init {
+            view.addView(header)
+            view.addView(body)
+            header.setOnClickListener {
+                body.visibility = if (body.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                update()
+            }
+            update()
+        }
+
+        fun setTitle(t: String) {
+            title = t
+            update()
+        }
+
+        private fun update() {
+            header.text = (if (body.visibility == View.VISIBLE) "▾ " else "▸ ") + title
+        }
+    }
 
     // ---- Views -------------------------------------------------------------------------------
 
@@ -244,27 +458,36 @@ class AssistantPanel(
         scrollToBottom()
     }
 
-    private fun addAssistantStreamingView(): TextView {
-        val container = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        val tv = baseText()
-        tv.text = activity.getString(R.string.ai_thinking)
-        container.addView(tv)
-        messages.addView(container)
-        scrollToBottom()
-        return tv
-    }
-
     private fun noteView(text: String, isError: Boolean): TextView = baseText().apply {
         this.text = text
-        setTextColor(ContextCompat.getColor(activity, if (isError) R.color.console_error else R.color.console_info))
+        setTextColor(color(if (isError) R.color.console_error else R.color.console_info))
     }
 
     private fun baseText(): TextView = TextView(activity).apply {
         setTextIsSelectable(true)
-        setTextColor(ContextCompat.getColor(activity, R.color.editor_fg))
+        setTextColor(color(R.color.editor_fg))
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         setPadding(dp(10), dp(6), dp(10), dp(6))
         setLineSpacing(0f, 1.1f)
+    }
+
+    /** Colors "- " lines red and "+ " lines green. */
+    private fun diffColored(detail: String): CharSequence {
+        val out = SpannableStringBuilder()
+        val red = color(R.color.console_error)
+        val green = color(R.color.console_input)
+        detail.lines().forEachIndexed { i, line ->
+            if (i > 0) out.append('\n')
+            val start = out.length
+            out.append(line)
+            val c = when {
+                line.startsWith("- ") -> red
+                line.startsWith("+ ") -> green
+                else -> null
+            }
+            if (c != null) out.setSpan(ForegroundColorSpan(c), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        return out
     }
 
     /** Minimal Markdown: fenced code blocks become code views; `code` and **bold** are styled. */
@@ -298,7 +521,7 @@ class AssistantPanel(
 
     private fun inlineMarkdown(s: String): CharSequence {
         val out = SpannableStringBuilder()
-        val codeBg = ContextCompat.getColor(activity, R.color.toolbar_bg)
+        val codeBg = color(R.color.toolbar_bg)
         var i = 0
         while (i < s.length) {
             when {
@@ -354,22 +577,29 @@ class AssistantPanel(
 
     private fun toast(res: Int) = Toast.makeText(activity, res, Toast.LENGTH_SHORT).show()
 
+    private fun color(res: Int) = ContextCompat.getColor(activity, res)
+
     private fun dp(v: Int) = (v * activity.resources.displayMetrics.density).toInt()
 
     companion object {
         private val SYSTEM_PROMPT = """
             You are the coding assistant built into Andopy, a Python IDE running on an Android phone or tablet.
-            The user writes Python 3.13 in a small-screen editor and runs it in a text console.
+            The user writes Python 3.13 in a small-screen editor and runs it in a text console. The file open in the editor is `{file}`.
 
             About the environment:
             - Scripts run with CPython 3.13 (Chaquopy) inside the app. Standard input and output go to a text console, so input() and print() work.
-            - There is no desktop GUI: tkinter, turtle and pygame windows are not available. Prefer text-based programs.
+            - GUI programs can use tkinter (with ttk) and turtle: Andopy draws them with Android views. Touch counts as mouse button 1. ttk.Treeview, Text tag styling and Canvas.create_window are not supported. pygame and Kivy are not available.
             - The user can install packages with the app's pip screen. Pure-Python packages always work; packages with native code work only if an Android build exists (numpy, pandas and pillow do).
             - Files the script opens are relative to the script's own folder.
 
+            Editing the open file:
+            - When you have tools, use them to change the open file instead of printing code: edit_file for targeted changes (the cheapest), insert_text to add lines, write_file only for a new file or a full rewrite. Use read_file when you need the current text, for example after earlier edits. Changes appear in the editor at once and the user can undo them.
+            - After editing, say briefly what you changed. Don't repeat the code you wrote with a tool.
+            - Only edit when the user asks for a change (fix, add, improve, write…). For questions and explanations, just answer.
+            - Without tools, put code in fenced ```python blocks; the app gives each block buttons to insert it at the cursor or replace the whole file.
+
             How to answer:
             - Be concise; the screen is small. Lead with the answer.
-            - Put code in fenced ```python blocks. The app gives each block buttons to insert it at the cursor or to replace the whole file, so when you change the user's file, give the complete updated file in one block unless the change is a small, self-contained snippet.
             - When explaining an error, name the cause first, then the fix.
         """.trimIndent()
     }

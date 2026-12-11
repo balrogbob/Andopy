@@ -36,6 +36,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.appbar.MaterialToolbar
 import io.github.balrogbob.andopy.ai.AiSettingsDialog
 import io.github.balrogbob.andopy.ai.AssistantPanel
+import io.github.balrogbob.andopy.ai.CodeSuggester
 import io.github.balrogbob.andopy.mcp.McpDialog
 import io.github.balrogbob.andopy.mcp.McpTools
 import io.github.rosemoe.sora.event.ContentChangeEvent
@@ -163,6 +164,12 @@ class MainActivity : AppCompatActivity() {
             fileName = { document?.name },
             openSettings = { AiSettingsDialog.show(this) { assistant.refreshHeader() } },
         )
+        CodeSuggester(
+            activity = this,
+            editor = editor,
+            fileName = { document?.name },
+            openSettings = { AiSettingsDialog.show(this) { assistant.refreshHeader() } },
+        ).install()
 
         onBackPressedDispatcher.addCallback(this) {
             when {
