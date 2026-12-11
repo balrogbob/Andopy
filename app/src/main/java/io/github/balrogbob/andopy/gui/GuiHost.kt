@@ -191,6 +191,7 @@ class GuiHost(val context: Context, private val pane: FrameLayout, private val l
             "hide" -> (widgets[id] as? TkWindow)?.let { it.withdrawn = true; updateWindows() }
             "menubar" -> (widgets[id] as? TkWindow)?.setMenu(c.optJSONArray("items"))
             "focus" -> focus(id)
+            "kbd" -> if (c.optBoolean("show")) showKeyboard() else hideKeyboard()
             "track" -> track(id, c.optBoolean("on", true))
             "touch" -> {
                 reportTouches = c.optBoolean("on", true)
@@ -859,6 +860,10 @@ class GuiHost(val context: Context, private val pane: FrameLayout, private val l
     fun showKeyboard() {
         keyCatcher.requestFocus()
         context.getSystemService(InputMethodManager::class.java)?.showSoftInput(keyCatcher, 0)
+    }
+
+    fun hideKeyboard() {
+        context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(keyCatcher.windowToken, 0)
     }
 
     /** Sends WM_DELETE_WINDOW for the visible window, as the window manager's close button would. */

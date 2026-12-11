@@ -17,7 +17,7 @@ No ads, no accounts, no "premium" packages. Licensed under Apache 2.0.
 - **GUI programs:** `tkinter`, `tkinter.ttk` and `turtle` work, drawn with native Android views. See [GUI programs](#gui-programs-tkinter-and-turtle).
 - Every program runs in its own process with a fresh interpreter, so a crash or infinite loop can never take the editor down with it.
 
-Python 3.13 is provided by [Chaquopy](https://github.com/chaquo/chaquopy) (MIT license). Sound uses [miniaudio](https://github.com/mackron/miniaudio) and [stb_vorbis](https://github.com/nothings/stb) (both public domain or MIT-0/MIT). The editor is [Sora Editor](https://github.com/Rosemoe/sora-editor) (LGPL 2.1) with the MagicPython TextMate grammar (MIT license).
+Python 3.13 is provided by [Chaquopy](https://github.com/chaquo/chaquopy) (MIT license). Dear ImGui and cimgui are MIT licensed. Sound uses [miniaudio](https://github.com/mackron/miniaudio) and [stb_vorbis](https://github.com/nothings/stb) (both public domain or MIT-0/MIT). The editor is [Sora Editor](https://github.com/Rosemoe/sora-editor) (LGPL 2.1) with the MagicPython TextMate grammar (MIT license).
 
 ## Download
 
@@ -84,6 +84,25 @@ gl.run(view, draw)                     # vsync-paced, handles tkinter events bet
 ```
 
 The EGL side is `app/src/main/cpp/andopy_gl.c`. `tests/gl/test_gl.py` runs it headless on Mesa.
+
+### Dear ImGui
+
+`andopy_gui.imgui` is a second GUI toolkit: [Dear ImGui](https://github.com/ocornut/imgui) (docking branch) drawn with OpenGL ES, with an imgui-bundle-style snake_case API generated from [cimgui](https://github.com/cimgui/cimgui)'s description (`tools/gen_imgui.py`):
+
+```python
+from andopy_gui import imgui
+
+value = 0.5
+def gui():
+    global value
+    imgui.begin("Hello")
+    changed, value = imgui.slider_float("value", value, 0.0, 1.0)
+    imgui.end()
+
+imgui.run(gui, dockspace=True)
+```
+
+Touch acts as the mouse, two fingers scroll, and the soft keyboard opens while a text field is edited. Sizes and fonts follow the screen's density. `imgui.Renderer` draws Dear ImGui over a program's own OpenGL frames. `tests/imgui/test_imgui.py` checks the struct layouts against C++ and drives a GUI headless on Mesa.
 
 ## AI assistant
 

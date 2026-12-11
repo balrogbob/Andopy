@@ -20,7 +20,7 @@ object Workspace {
      */
     fun exportToPython(context: Context) {
         // Loaded here so that Python's ctypes finds it already in the process, by name.
-        for (lib in listOf("andopy_audio", "andopy_gl")) {
+        for (lib in listOf("andopy_audio", "andopy_gl", "andopy_imgui")) {
             try {
                 System.loadLibrary(lib)
             } catch (e: UnsatisfiedLinkError) {

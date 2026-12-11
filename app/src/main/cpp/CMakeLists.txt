@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22.1)
-project(andopy_native C)
+project(andopy_native C CXX)
 
 # Andopy's audio library: miniaudio (plus stb_vorbis for Ogg) behind a small C API that Python
 # loads with ctypes (see andopy_audio.c and app/src/main/python/andopy_audio.py).
@@ -13,3 +13,15 @@ target_link_libraries(andopy_audio log m dl)
 add_library(andopy_gl SHARED andopy_gl.c)
 target_compile_options(andopy_gl PRIVATE -O2 -Wall -fvisibility=hidden)
 target_link_libraries(andopy_gl EGL android log)
+
+# Dear ImGui (docking branch, vendored in imgui/) with cimgui's C API and the OpenGL ES 3 renderer,
+# plus Andopy's helpers (andopy_imgui.cpp). Python's andopy_gui.imgui loads it with ctypes.
+add_library(andopy_imgui SHARED
+    andopy_imgui.cpp
+    cimgui/cimgui.cpp
+    imgui/imgui.cpp imgui/imgui_draw.cpp imgui/imgui_tables.cpp imgui/imgui_widgets.cpp imgui/imgui_demo.cpp
+    imgui/backends/imgui_impl_opengl3.cpp)
+target_include_directories(andopy_imgui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/imgui)
+target_compile_definitions(andopy_imgui PRIVATE "IMGUI_USER_CONFIG=\"andopy_imconfig.h\"")
+target_compile_options(andopy_imgui PRIVATE -O2 -w -fvisibility=hidden)
+target_link_libraries(andopy_imgui GLESv3 log)

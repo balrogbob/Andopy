@@ -92,6 +92,7 @@ root.mainloop()
 ## Sound
 For sound effects, music and beeps use the built-in `andopy_audio` module: read the andopy-audio skill.
 For GPU drawing, shaders and 3D, put a `GLView` in the window (OpenGL ES 3.0): read the andopy-gl skill.
+For tool-style or editor UIs, Dear ImGui is also available (`andopy_gui.imgui`): read the andopy-imgui skill.
 
 ## turtle
 Standard library turtle works unchanged (it's built on the Canvas). `turtle.done()` at the end.

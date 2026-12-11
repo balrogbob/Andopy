@@ -45,6 +45,9 @@ jobs:
           sudo apt-get install -y -qq libegl-dev libgles-dev libegl-mesa0 libgl1-mesa-dri > /dev/null
           python tests/gl/test_gl.py
 
+      - name: Dear ImGui library test (Python, builds it with g++, runs a GUI offscreen on Mesa)
+        run: python tests/imgui/test_imgui.py
+
       - name: Unit tests
         run: ./gradlew --no-daemon testDebugUnitTest
 

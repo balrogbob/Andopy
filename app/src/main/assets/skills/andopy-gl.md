@@ -107,3 +107,7 @@ way, call `glUniformMatrix4fv(loc, 1, GL_TRUE, m.astype(np.float32))` (or pass `
 ## Offscreen
 `v = gl.OffscreenView(w, h)`; `with v.frame(): ... ; rgba = v.read_pixels()` (top row first) draws
 without a window — useful to render a picture and save it, or for tests.
+
+## GUI on top
+For buttons, sliders and panels over a GL scene, use Dear ImGui's `imgui.Renderer(view)` inside
+your draw function (see the andopy-imgui skill).

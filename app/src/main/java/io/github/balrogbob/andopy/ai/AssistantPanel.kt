@@ -1022,6 +1022,7 @@ class AssistantPanel(
             - GUI programs can use tkinter (with ttk) and turtle: Andopy draws them with Android views. Touch counts as mouse button 1. ttk.Treeview, Text tag styling and Canvas.create_window are not supported. pygame and Kivy are not available. Andopy adds extras for games (canvas item alpha, fast PhotoImage frame swaps, chroma key); read the andopy-gui guide before writing GUI code.
             - Sound: the built-in andopy_audio module plays WAV/MP3/FLAC/Ogg files, beeps and generated audio (pygame.mixer and winsound don't exist); read the andopy-audio guide first.
             - GPU graphics: andopy_gui.gl gives OpenGL ES 3.0 in a GLView widget with the program owning the frame loop (PyOpenGL, moderngl, glfw, pyglet don't exist); read the andopy-gl guide first.
+            - Dear ImGui: andopy_gui.imgui is a second GUI toolkit (immediate mode, docking, imgui-bundle-style snake_case API; pyimgui and imgui-bundle don't exist); read the andopy-imgui guide first.
             - The user can install packages with the app's pip screen. Pure-Python packages always work; packages with native code work only if an Android build exists (numpy, pandas and pillow do).
             - Files the script opens are relative to the script's own folder.
 
