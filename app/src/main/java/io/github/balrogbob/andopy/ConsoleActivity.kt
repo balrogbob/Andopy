@@ -167,6 +167,7 @@ class ConsoleActivity : AppCompatActivity() {
                 val py = Python.getInstance()
                 val module = py.getModule("andopy_runner")
                 runner = module
+                Workspace.exportToPython(this@ConsoleActivity)
                 val result = when (mode) {
                     MODE_REPL -> module.callAttr("run_repl", bridge, site, home, workDir)
                     MODE_PIP -> module.callAttr("run_pip", args, bridge, site, home, cache)

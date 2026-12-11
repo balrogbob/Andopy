@@ -144,7 +144,8 @@ class McpHttpServer(
             in Andopy's file browser and editor. Paths are relative to the workspace root.
             run_python executes CPython 3.13 on the device (text output only; GUI programs must be run by the user in the app). Files you
             write appear in the user's editor; use open_in_editor to show the user a file. Andopy has its own tkinter (drawn with Android views, with extras for games)
-            and other differences from desktop Python: read the guides with read_skill before writing code for it.
+            and other differences from desktop Python: read the guides with read_skill before writing code for it. To make
+            a skill for the user, write skills/<name>/SKILL.md (front matter with name and summary).
         """.trimIndent().replace("\n", " ")
     }
 }

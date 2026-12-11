@@ -36,6 +36,12 @@
         </LinearLayout>
 
         <ImageButton
+            android:id="@+id/ai_skills"
+            style="@style/Widget.Andopy.IconButton"
+            android:contentDescription="@string/ai_skills"
+            android:src="@drawable/ic_skills" />
+
+        <ImageButton
             android:id="@+id/ai_history"
             style="@style/Widget.Andopy.IconButton"
             android:contentDescription="@string/ai_conversations"

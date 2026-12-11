@@ -71,8 +71,7 @@ class AssistantPanel(
     private var conversationId = java.util.UUID.randomUUID().toString()
     private val userAgent = andopyUserAgent(activity)
     private val editorTools = EditorTools(editor, fileName)
-    private val skills = Skills.all(activity)
-    private val tools = editorTools.tools + Skills.tool(skills)
+    private val skillsDialog = SkillsDialog(activity)
     private val store = ChatStore(activity)
     private var chatTitle: String? = null
     private var chatCreated = 0L
@@ -91,6 +90,7 @@ class AssistantPanel(
         root.findViewById<ImageButton>(R.id.ai_settings).setOnClickListener { openSettings() }
         root.findViewById<ImageButton>(R.id.ai_clear).setOnClickListener { clear() }
         root.findViewById<ImageButton>(R.id.ai_history).setOnClickListener { showConversations() }
+        root.findViewById<ImageButton>(R.id.ai_skills).setOnClickListener { skillsDialog.show() }
         send.setOnClickListener {
             if (busy) cancel() else {
                 val text = input.text.toString().trim()
@@ -179,7 +179,11 @@ class AssistantPanel(
 
             override fun onToolCall(name: String, input: JSONObject): ToolOutcome {
                 if (cancelRequested) return ToolOutcome("Stopped by the user.", isError = true)
-                val result = if (name == Skills.TOOL_NAME) readSkill(input) else editorTools.call(name, input)
+                val result = when (name) {
+                    Skills.TOOL_NAME -> readSkill(input)
+                    Skills.WRITE_TOOL_NAME -> writeSkill(input)
+                    else -> editorTools.call(name, input)
+                }
                 turn.queue(Kind.TOOL, result)
                 return result.outcome
             }
@@ -191,7 +195,9 @@ class AssistantPanel(
             var error: String? = null
             var note = StopNote.NONE
             try {
-                note = chat.run(systemPrompt(), request, conversation, tools, listener)
+                // The user's skills can change between requests, so they're read each time (off the main thread).
+                val skills = Skills.all(activity)
+                note = chat.run(systemPrompt(skills), request, conversation, editorTools.tools + Skills.tools(skills), listener)
             } catch (e: ChatException) {
                 error = e.message
             } catch (e: Exception) {
@@ -470,14 +476,34 @@ class AssistantPanel(
         return sb.toString()
     }
 
-    private fun systemPrompt(): String =
-        SYSTEM_PROMPT.replace("{file}", fileName() ?: "untitled.py") + "\n\n" + Skills.catalog(skills, withTool = true)
+    private fun systemPrompt(skills: List<Skill>): String =
+        SYSTEM_PROMPT.replace("{file}", fileName() ?: "untitled.py") + "\n\n" +
+            Skills.catalog(skills, Skills.userDir(activity).path)
 
     private fun readSkill(input: JSONObject): EditorTools.Result {
         val name = input.optString("name")
-        val outcome = Skills.read(skills, name)
-        val title = if (outcome.isError) "Guide \"$name\" not found" else "Read guide: $name"
+        val file = input.optString("file").ifBlank { null }
+        val outcome = Skills.read(Skills.all(activity), name, file)
+        val what = if (file != null) "$name/$file" else name
+        val title = if (outcome.isError) "Skill $what: not found" else "Read skill: $what"
         return EditorTools.Result(outcome, title, outcome.text)
+    }
+
+    private fun writeSkill(input: JSONObject): EditorTools.Result {
+        val name = input.optString("skill")
+        return try {
+            val file = Skills.write(activity, name, input.optString("path").ifBlank { null }, input.getString("content"))
+            SkillsDialog.notifyChanged(activity, file)
+            val rel = file.relativeTo(Skills.userDir(activity)).path
+            EditorTools.Result(
+                ToolOutcome("Saved ${file.path}. It's available as the skill \"${Skills.sanitize(name)}\"."),
+                "Saved skill file $rel",
+                input.optString("content"),
+            )
+        } catch (e: Exception) {
+            val message = e.message ?: e.toString()
+            EditorTools.Result(ToolOutcome(message, isError = true), "$WRITE_FAILED: $message", message)
+        }
     }
 
     private fun quickActions(): List<Pair<String, () -> String>> = listOf(
@@ -882,6 +908,8 @@ class AssistantPanel(
     private fun dp(v: Int) = (v * activity.resources.displayMetrics.density).toInt()
 
     companion object {
+        private const val WRITE_FAILED = "Writing the skill failed"
+
         private const val TITLE_PROMPT = "You name chat conversations. Reply with a short title only."
 
         /** How often streamed text reaches the screen. */

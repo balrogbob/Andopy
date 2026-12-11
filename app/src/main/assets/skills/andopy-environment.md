@@ -1,6 +1,6 @@
 ---
 name: andopy-environment
-summary: Oddities of running Python inside an Android app that trip up desktop assumptions: files and paths, console I/O, no subprocess/multiprocessing, threads, network, permissions, what the editor tools can and can't do.
+summary: Oddities of running Python inside an Android app that trip up desktop assumptions (files and paths, console I/O, no subprocess/multiprocessing, threads, network), what your tools can do, and where skills live and how to add or write one.
 ---
 # Andopy's environment: what differs from a desktop
 
@@ -38,9 +38,44 @@ summary: Oddities of running Python inside an Android app that trip up desktop a
 
 ## You (the assistant) inside Andopy
 - In the app's assistant panel, your edit tools act on the file open in the editor only
-  (read_file, edit_file, insert_text, write_file). You can't create other files, run code, or see
-  the console: ask the user to run the script and paste any error. For a multi-file project, tell
+  (read_file, edit_file, insert_text, write_file). Apart from skill files (`write_skill_file`), you
+  can't create other files, run code, or see the console: ask the user to run the script and paste any error. For a multi-file project, tell
   the user which file to create and what to put in it.
 - Through Andopy's MCP server, a client has workspace file tools, run_python and pip instead; GUI
   programs still have to be run by the user in the app.
 - When unsure whether something works on Andopy, say so and suggest a small test.
+
+## Skills (guides like this one)
+- Andopy's own skills are built into the app. The user's skills live in the **`skills` folder of the
+  workspace**: `Android/data/io.github.balrogbob.andopy/files/projects/skills` on the device storage
+  (the exact path is in your system prompt). They appear in your skill list on the next message.
+- Two forms:
+  - `skills/<name>.md` — one Markdown file.
+  - `skills/<name>/SKILL.md` plus any other files (Python helpers, data, templates). `read_skill`
+    lists the folder's files; read one with `read_skill(name, file="helper.py")`.
+- Start SKILL.md with front matter; the summary is what you see in every request, so make it say
+  *when* to use the skill:
+  ```
+  ---
+  name: sprite-tools
+  summary: Helpers for loading sprite sheets into tkinter PhotoImages; use for any game with sprites.
+  ---
+  # Sprite tools
+  ...
+  ```
+  (`description:` works in place of `summary:`, so skills written for other tools import unchanged.)
+- **How the user adds one:** in the assistant panel, tap the light-bulb **Skills** button → *Add skill…*,
+  then paste the text or *Choose a .md file*. For a skill with scripts, they create the folder with
+  Andopy's file browser (or copy it in over USB / a file manager) and put SKILL.md and the scripts in it.
+  The same screen shows and deletes skills.
+- **Writing one for the user (in the app):** when they ask, use `write_skill_file` with `skill` (a
+  lowercase-dashed name), `content`, and `path` (default `SKILL.md`; e.g. `helpers.py` for a script).
+  Through the MCP server, use `write_file` on `skills/<name>/SKILL.md` instead.
+- **Using a skill's scripts from a program:** the environment variable `ANDOPY_SKILLS` holds the
+  skills folder's path (and `ANDOPY_WORKSPACE` the workspace's), so a script can do:
+  ```python
+  import os, sys
+  sys.path.insert(0, os.path.join(os.environ["ANDOPY_SKILLS"], "sprite-tools"))
+  import sprites  # skills/sprite-tools/sprites.py
+  ```
+  Or copy the helper into the project's folder, which is simpler to share.

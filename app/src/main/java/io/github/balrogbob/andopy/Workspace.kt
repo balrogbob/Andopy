@@ -14,6 +14,16 @@ object Workspace {
         return File(base, "projects").apply { mkdirs() }
     }
 
+    /**
+     * Tells Python where the workspace and the user's skills are, as ANDOPY_WORKSPACE and ANDOPY_SKILLS,
+     * so scripts can import helpers kept in a skill folder. Python must be started.
+     */
+    fun exportToPython(context: Context) {
+        val environ = com.chaquo.python.Python.getInstance().getModule("os")["environ"] ?: return
+        environ.callAttr("__setitem__", "ANDOPY_WORKSPACE", root(context).absolutePath)
+        environ.callAttr("__setitem__", "ANDOPY_SKILLS", File(root(context), "skills").absolutePath)
+    }
+
     /** Where pip installs packages at runtime. */
     fun sitePackages(context: Context): File =
         File(context.filesDir, "site-packages").apply { mkdirs() }

@@ -63,7 +63,7 @@ What the assistant can do:
 - **Show its work:** reasoning and each tool call appear as collapsed "▸" lines in the answer; tap one to expand it. Claude sends a summary of its thinking; local models' `reasoning_content` and `<think>` sections are shown the same way.
 - **Regenerate** the last answer (or **Retry** one that failed) with the button under it.
 - **Saved chats:** every conversation is saved on the device as it happens (the raw text of each message), and the chat that was open comes back when Andopy restarts, after a crash or an update too. The 🕘 button lists saved chats: tap one to open it, long-press to rename or delete it. After the first answer, the model gives the chat a short title.
-- **Built-in guides:** the assistant knows what's special about Andopy. Short summaries of a few guides (Python basics, installing packages, the GUI toolkit and its extras, how Android differs from a desktop) are in every request, and the model loads a whole guide with a `read_skill` tool only when it needs it. The guides are Markdown files in `app/src/main/assets/skills/`.
+- **Skills:** the assistant knows what's special about Andopy. Short summaries of its guides (Python basics, installing packages, the GUI toolkit and its extras, how Android differs from a desktop) are in every request, and the model loads a whole guide with a `read_skill` tool only when it needs it. Add your own with the 💡 **Skills** button: paste Markdown or choose a `.md` file. Your skills are kept in the `skills` folder of the workspace, as `name.md` or as a `name/` folder with a `SKILL.md` plus scripts (`description:` front matter from other tools works too). The assistant can also write a skill for you (`write_skill_file`), and Python scripts find the folder in the `ANDOPY_SKILLS` environment variable. Andopy's own guides are in `app/src/main/assets/skills/`.
 - **Suggest code:** long-press in the editor and tap the ✦ button in the bar that appears (or right-click with a mouse and choose *Suggest code*). The model proposes code for the cursor position; *Insert* puts it in, *Retry* asks again.
 
 API keys are encrypted with a key kept in the Android Keystore and never leave the device except in requests to the server you configured.
@@ -81,7 +81,7 @@ Tools offered to clients:
 | `run_python` | Run code or a script on the phone with Python 3.13, with arguments, stdin and a timeout; returns exit code, stdout and stderr |
 | `pip` | Install, list or remove packages |
 | `open_in_editor` | Show a file in Andopy's editor |
-| `read_skill` | Read Andopy's built-in guides (GUI toolkit, packages, environment) |
+| `read_skill` | Read Andopy's guides and the user's skills (list them, or read one, or a file in a skill folder) |
 
 **Connecting.** The server uses HTTPS by default. Andopy creates its own small certificate authority (CA) on first use and, each time the server starts, issues the server a certificate for the phone's current addresses. You trust the CA once on each computer, even if the phone's address changes later.
 

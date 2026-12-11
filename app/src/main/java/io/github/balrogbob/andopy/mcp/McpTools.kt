@@ -134,20 +134,28 @@ class McpTools(
             ) { pip(it) })
         }
 
-        val skills = Skills.all(context)
-        if (skills.isNotEmpty()) {
-            add(Tool(
-                Skills.TOOL_NAME,
-                "Read one of Andopy's built-in guides, which explain how Python on Andopy differs from a desktop. " +
-                    skills.joinToString(" ") { "${it.name}: ${it.summary}" },
-                Skills.tool(skills).schema,
-                hints(readOnly = true, idempotent = true),
-            ) { args ->
-                val outcome = Skills.read(skills, args.optString("name"))
+        add(Tool(
+            Skills.TOOL_NAME,
+            "Read a skill: a guide to how Python on Andopy differs from a desktop, or one of the user's own. " +
+                "Andopy's: " + Skills.builtIn(context).joinToString(" ") { "${it.name}: ${it.summary}" } +
+                " The user's own skills are in the workspace's ${Skills.FOLDER}/ folder (name.md, or name/SKILL.md " +
+                "with scripts); read_skill with no name lists every skill. Pass file to read another file of a skill folder.",
+            schema(
+                "name" to prop("string", "The skill's name. Leave out to list the skills."),
+                "file" to prop("string", "Optional: a file inside the skill's folder, e.g. helper.py."),
+            ),
+            hints(readOnly = true, idempotent = true),
+        ) { args ->
+            val skills = Skills.all(context)
+            val name = args.optString("name").ifBlank { null }
+            if (name == null) {
+                skills.joinToString("\n") { "- ${it.name}${if (it.builtIn) "" else " (user's)"}: ${it.summary}" }
+            } else {
+                val outcome = Skills.read(skills, name, args.optString("file").ifBlank { null })
                 if (outcome.isError) throw ToolError(outcome.text)
                 outcome.text
-            })
-        }
+            }
+        })
 
         add(Tool(
             "open_in_editor",

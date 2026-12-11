@@ -169,4 +169,24 @@
     <string name="mcp_channel">MCP server</string>
     <string name="mcp_error_start">Could not start on port %1$d: %2$s</string>
     <string name="mcp_file_changed">%1$s was changed by an MCP client. Your unsaved edits were kept; save to overwrite, or reopen the file to load the new version.</string>
+    <string name="ai_skills">Skills</string>
+    <string name="ai_skill_builtin">%1$s · Andopy</string>
+    <string name="ai_skill_yours">%1$s · yours</string>
+    <string name="ai_skill_add">Add skill…</string>
+    <string name="ai_skill_add_title">Add a skill</string>
+    <string name="ai_skill_name_hint">Name, e.g. my-game-helpers</string>
+    <string name="ai_skill_content_hint">Paste the skill\'s Markdown here, or choose a file below</string>
+    <string name="ai_skill_pick_file">Choose a .md file…</string>
+    <string name="ai_skill_add_note">Skills are saved in %1$s. Start with front matter (--- name: … summary: … ---) so the assistant knows when to use it. For a skill with scripts, make a folder there holding SKILL.md and the scripts.</string>
+    <string name="ai_skill_need_content">Paste or choose the skill\'s text</string>
+    <string name="ai_skill_need_name">Give the skill a name</string>
+    <string name="ai_skill_replace">A skill named “%1$s” exists. Replace its text?</string>
+    <string name="ai_skill_saved">Saved the skill “%1$s”</string>
+    <string name="ai_skill_deleted">Deleted the skill “%1$s”</string>
+    <string name="ai_skill_location">Location: %1$s</string>
+    <string name="ai_skill_delete_title">Delete “%1$s”?</string>
+    <string name="ai_skill_delete_file">The skill\'s file is deleted from your workspace.</string>
+    <string name="ai_skill_delete_folder">The skill\'s folder, with every file in it, is deleted from your workspace.</string>
+    <string name="ai_skill_too_big">That file is too big for a skill (over 512 KB).</string>
+    <string name="ai_skill_read_failed">Couldn\'t read that file.</string>
 </resources>

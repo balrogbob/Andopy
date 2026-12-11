@@ -2,6 +2,7 @@ package io.github.balrogbob.andopy.ai
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -32,11 +33,50 @@ class SkillsTest {
     }
 
     @Test
-    fun catalogListsSummaries() {
-        val text = Skills.catalog(listOf(Skill("a", "first", ""), Skill("b", "second", "")), withTool = true)
+    fun catalogListsSummariesAndTheFolder() {
+        val mine = Skill("b", "second", "", file = File("/w/skills/b.md"))
+        val text = Skills.catalog(listOf(Skill("a", "first", ""), mine), "/w/skills")
         assertTrue(text.contains("read_skill"))
-        assertTrue(text.contains("\n- a: first\n- b: second"))
-        assertEquals("", Skills.catalog(emptyList(), withTool = true))
+        assertTrue(text.contains("\n- a: first\n- b (the user's): second"))
+        assertTrue(text.contains("/w/skills"))
+        assertEquals("", Skills.catalog(emptyList(), null))
+    }
+
+    @Test
+    fun descriptionWorksAsSummary() {
+        val s = Skills.parse("x", "---\nname: \"other\"\ndescription: Use for sprites.\n---\nBody")
+        assertEquals("other", s.name)
+        assertEquals("Use for sprites.", s.summary)
+        assertEquals("other", Skills.declaredName("---\nname: other\n---\n"))
+        assertNull(Skills.declaredName("# no front matter"))
+    }
+
+    @Test
+    fun sanitizesNames() {
+        assertEquals("my-game-helpers", Skills.sanitize("  My Game Helpers.md "))
+        assertEquals("a_b-c", Skills.sanitize("a_b/../c"))
+        assertNull(Skills.sanitize("../"))
+    }
+
+    @Test
+    fun folderSkillsReadTheirFilesButNothingOutside() {
+        val root = kotlin.io.path.createTempDirectory("skills").toFile()
+        try {
+            val dir = File(root, "tools").apply { mkdirs() }
+            File(dir, "SKILL.md").writeText("---\nsummary: Tools.\n---\nUse helper.py.")
+            File(dir, "lib").mkdirs()
+            File(dir, "lib/helper.py").writeText("X = 1\n")
+            File(root, "secret.txt").writeText("no")
+            val skill = Skill("tools", "Tools.", "Use helper.py.", dir = dir)
+            val main = Skills.read(listOf(skill), "tools")
+            assertTrue(main.text, main.text.contains("lib/helper.py") && main.text.contains(dir.path))
+            assertEquals("X = 1\n", Skills.read(listOf(skill), "tools", "lib/helper.py").text)
+            assertTrue(Skills.read(listOf(skill), "tools", "../secret.txt").isError)
+            assertTrue(Skills.read(listOf(skill), "tools", "missing.py").isError)
+            assertNull(Skills.inside(dir, "../secret.txt"))
+        } finally {
+            root.deleteRecursively()
+        }
     }
 
     /** Every bundled guide has front matter with a name matching its file and a one-line summary. */
