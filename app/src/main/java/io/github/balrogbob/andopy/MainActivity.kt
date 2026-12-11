@@ -120,6 +120,19 @@ class MainActivity : AppCompatActivity() {
 
     private val exportDialog = io.github.balrogbob.andopy.export.ExportDialog(this)
 
+    private val gitDialog by lazy {
+        io.github.balrogbob.andopy.git.GitDialog(
+            this,
+            saveOpenFile = { if (dirty) save() },
+            showFolder = { dir ->
+                currentDir = dir
+                prefs.lastDirectory = dir.absolutePath
+                refreshFiles()
+                drawer.openDrawer(GravityCompat.START)
+            },
+        )
+    }
+
     private val saveAsLauncher =
         registerForActivityResult(ActivityResultContracts.CreateDocument("text/x-python")) { uri ->
             if (uri != null) {
@@ -167,6 +180,7 @@ class MainActivity : AppCompatActivity() {
             openSettings = { AiSettingsDialog.show(this) { assistant.refreshHeader() } },
             currentFile = { (document as? Document.Local)?.file },
             runFile = { runForAssistant() },
+            saveFile = { if (dirty) save() },
         )
         CodeSuggester(
             activity = this,
@@ -720,6 +734,7 @@ class MainActivity : AppCompatActivity() {
             R.id.action_repl -> openRepl()
             R.id.action_pip -> showPipDialog()
             R.id.action_export -> exportApp()
+            R.id.action_git -> gitDialog.show((document as? Document.Local)?.file ?: currentDir)
             R.id.action_mcp -> McpDialog.show(this) {
                 if (Build.VERSION.SDK_INT >= 33 &&
                     checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

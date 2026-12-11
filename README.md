@@ -15,6 +15,7 @@ No ads, no accounts, no "premium" packages. Licensed under Apache 2.0.
 - **AI assistant** (optional, bring your own model): a chat panel beside the editor that can see the open file and selection, with quick actions (explain, find bugs, improve, add comments, write tests), "Ask the assistant to fix" after a crash, and one-tap insert or replace for code in answers. Works with Claude through the Anthropic API, or any OpenAI-compatible server, including a local llama.cpp or Ollama model. See [AI assistant](#ai-assistant).
 - **MCP server** (optional): lets AI tools you already use (Claude Code, Cursor, other MCP clients) read, edit and run the Python files on your phone, while you watch the changes in Andopy's editor. See [MCP server](#mcp-server).
 - **GUI programs:** `tkinter`, `tkinter.ttk` and `turtle` work, drawn with native Android views. See [GUI programs](#gui-programs-tkinter-and-turtle).
+- **Git and GitHub:** clone repositories into the workspace, commit, pull, push, switch and create branches, and open pull requests, with a GitHub token. The assistant can do the same, and can copy a library's source straight into your project. See [Git and GitHub](#git-and-github).
 - **Export as an app:** turn a script and its folder into a standalone, signed APK you can install, share or publish, built on the phone and offline. See [Exporting apps](#exporting-apps).
 - Every program runs in its own process with a fresh interpreter, so a crash or infinite loop can never take the editor down with it.
 
@@ -138,6 +139,21 @@ look = t.drag((0.5, 0, 1, 1))        # take(): pixels moved since last time
 `t.debug_draw()` shows fingers and their owners on screen, and `t.log = True` prints them.
 
 The bundled examples `gl_triangle.py`, `imgui_demo.py`, `scene_cubes.py` (3D with a Dear ImGui panel) and `touch_walk.py` (first-person movement with two thumbs plus a panel) show the layers.
+
+## Git and GitHub
+
+*Git…* in the menu works on the repository the open file is in (or the folder shown in the file browser):
+
+- **Clone** any Git repository over HTTPS into the workspace. Public repositories need no account.
+- **Commit** all changes with a message (and push right away if you like), **Pull**, **Push**, **Discard changes**, **History**.
+- **Branches:** switch to a local branch or one that's only on GitHub, or create a new one.
+- **Pull request:** pushes the current branch and opens a pull request into the default branch (or one you name), then links to it.
+- **GitHub account:** paste a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new) with *Contents* and *Pull requests* set to *Read and write* for the repositories you want. It's stored encrypted and only sent to github.com. Commits use the name and email shown there (your GitHub no-reply address by default). Signing in with your browser instead of a token is planned.
+- **Conflicts:** a pull never leaves a half-merged file behind. If your commits and GitHub's change the same lines, nothing is changed and Andopy lists the files; pull again choosing *Keep mine* or *Take theirs* for the clashing lines (all other changes merge normally). Commit your work before pulling.
+
+The assistant has the same abilities as tools (`git_clone`, `git_status`, `git_commit`, `git_pull`, `git_push`, `git_branch`, `git_pull_request`), and asks before each one that downloads, changes files or talks to GitHub. `git_clone` with `vendor` copies a repository's files, or just one folder of it, into your project without Git history: the quick way to use a pure-Python library that isn't on PyPI ("vendor the `rich` package from github.com/Textualize/rich into this project").
+
+Git is built on [JGit](https://www.eclipse.org/jgit/) (EDL 1.0) and needs Android 8.0 or newer. SSH remotes, Git LFS and submodules aren't supported.
 
 ## Exporting apps
 
@@ -274,6 +290,7 @@ Requirements:
 | MCP server: service, HTTP/JSON-RPC, tools, settings | `app/src/main/java/io/github/balrogbob/andopy/mcp/` |
 | AI assistant: chat panel, settings, Claude and OpenAI-compatible backends | `app/src/main/java/io/github/balrogbob/andopy/ai/` |
 | GUI toolkit: Android side (views, Tk layout, canvas, GL surfaces), shared with exported apps | `core/src/main/java/io/github/balrogbob/andopy/gui/` |
+| Git (JGit) and GitHub: repository operations, token and pull requests, Git screen | `app/src/main/java/io/github/balrogbob/andopy/git/` |
 | App export: binary manifest editing, APK assembly and signing, export dialog | `app/src/main/java/io/github/balrogbob/andopy/export/` |
 | Template of exported apps | `runner/` |
 | GUI toolkit: Python side | `app/src/main/python/andopy_gui/`, `app/src/main/python/tkinter/` |
@@ -293,7 +310,7 @@ Ideas for future work:
 - Graphics output: matplotlib plots shown in the app
 - More of Andopy's own GUI API (`andopy_gui`): gestures, Material widgets, layouts beyond Tk
 - Bundled scientific packages for offline use
-- Git integration
+- Sign in to GitHub in the browser (OAuth device flow) instead of pasting a token
 - Export to Android App Bundles (`.aab`) for Google Play
 - A signed release build published on GitHub Releases / F-Droid
 

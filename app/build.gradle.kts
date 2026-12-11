@@ -156,6 +156,10 @@ dependencies {
     // Signs the apps Andopy exports (the same library as Android's apksigner).
     implementation("com.android.tools.build:apksig:8.13.0")
 
+    // Git (clone, commit, pull, push, branches) in pure Java. The 5.13 line runs on Android 8+;
+    // newer JGit needs Java runtime APIs Android doesn't have.
+    implementation("org.eclipse.jgit:org.eclipse.jgit:5.13.5.202508271544-r")
+
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 
     implementation("androidx.core:core-ktx:1.16.0")
