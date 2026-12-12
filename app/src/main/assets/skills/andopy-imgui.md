@@ -49,6 +49,12 @@ imgui.run(gui)                          # until the window closes; gui() runs ev
       ui.render()                   # draws ImGui on top
   gl.run(view, draw)
   ```
+  The context exists once `Renderer(view)` returns, so `imgui.get_io()` / `get_style()` can set
+  flags, fonts and colors before the first frame, as in Dear ImGui's own examples (ImGui calls with
+  no Renderer at all raise `ImGuiError`). The view's size in pixels is `f.width`, `f.height`.
+- Draw-list and other calls follow Dear ImGui's current argument order, not old pyimgui's:
+  `dl.add_rect(p_min, p_max, col, rounding=0.0, thickness=1.0, flags=0)`. A wrong type raises a
+  TypeError that names the argument and the signature.
 
 ## API conventions (imgui-bundle style)
 - Functions: C++ `ImGui::SliderFloat` → `imgui.slider_float`, `BeginMenuBar` → `begin_menu_bar`,

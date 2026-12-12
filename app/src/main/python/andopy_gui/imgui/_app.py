@@ -22,6 +22,8 @@ lib.aim_destroy_context.restype = None
 lib.aim_destroy_context.argtypes = [c_void_p]
 lib.aim_hit_test.restype = c_int
 lib.aim_hit_test.argtypes = [c_float, c_float]
+lib.igSetCurrentContext.restype = None
+lib.igSetCurrentContext.argtypes = [c_void_p]
 
 FONTS = ("/system/fonts/Roboto-Regular.ttf", "/system/fonts/NotoSans-Regular.ttf", "/system/fonts/DroidSans.ttf")
 
@@ -69,7 +71,11 @@ class Renderer:
         gl.run(view, draw)
 
     Touch, keys and the soft keyboard are handled for you. font_size is in Tk units (scaled by the
-    screen's density); ini is where window layout is saved (None: not saved)."""
+    screen's density); ini is where window layout is saved (None: not saved).
+
+    As with Dear ImGui's own backends, the context exists (and is current) once the Renderer is made,
+    so imgui.get_io() and get_style() work before the first frame, e.g. to set flags or add fonts.
+    The OpenGL part starts with the first new_frame(), inside a frame, where GL is ready."""
 
     def __init__(self, view, font_size=16, font=None, theme="dark", docking=True, ini="imgui.ini",
                  scroll_with_two_fingers=True):
@@ -79,10 +85,23 @@ class Renderer:
         self.theme = theme
         self.docking = docking
         self.ini = ini
-        self.ctx = None
-        self.io = None
+        self._ini_bytes = None  # kept alive: Dear ImGui holds the pointer
+        self.ctx = lib.aim_create_context()
+        lib.igSetCurrentContext(self.ctx)
+        self.io = io = b.get_io()
+        self._gl = False        # the OpenGL renderer has started (first new_frame)
+        if docking:
+            io.config_flags |= b.ConfigFlags_.docking_enable
+        io.config_flags |= b.ConfigFlags_.nav_enable_keyboard
+        io.config_windows_move_from_title_bar_only = True
+        if ini is None:
+            io.ini_filename = None
+        else:
+            self._ini_bytes = os.path.abspath(ini).encode()
+            io.ini_filename = self._ini_bytes
+        {"dark": b.style_colors_dark, "light": b.style_colors_light,
+         "classic": b.style_colors_classic}.get(theme, b.style_colors_dark)()
         self.scale = 1.0
-        self._ini_bytes = None
         self.name = "imgui"
         self._mouse = None      # the finger acting as Dear ImGui's mouse
         self._scrollers = []    # extra fingers on ImGui windows: scroll
@@ -104,33 +123,24 @@ class Renderer:
         global _active
         if _active is not None and _active is not self:
             _active.close()  # the renderer backend serves one Dear ImGui at a time
+            lib.igSetCurrentContext(self.ctx)
         _active = self
-        self.ctx = lib.aim_create_context()
-        io = self.io = b.get_io()
+        io = self.io
         self.scale = frame.scale
-        if self.docking:
-            io.config_flags |= b.ConfigFlags_.docking_enable
-        io.config_flags |= b.ConfigFlags_.nav_enable_keyboard
-        io.config_windows_move_from_title_bar_only = True
-        if self.ini is None:
-            io.ini_filename = None
-        else:
-            self._ini_bytes = os.path.abspath(self.ini).encode()
-            io.ini_filename = self._ini_bytes
-        {"dark": b.style_colors_dark, "light": b.style_colors_light,
-         "classic": b.style_colors_classic}.get(self.theme, b.style_colors_dark)()
         style = b.get_style()
         style.scale_all_sizes(self.scale)
         style.touch_extra_padding = (4 * self.scale, 4 * self.scale)
         style.font_size_base = float(self.font_size)
         style.font_scale_dpi = self.scale
-        path = self.font or next((p for p in FONTS if os.path.exists(p)), None)
-        if path:
-            io.fonts.add_font_from_file_ttf(path, float(self.font_size))
-        else:
-            io.fonts.add_font_default()
+        if len(io.fonts.fonts) == 0:  # unless the program added its own before the first frame
+            path = self.font or next((p for p in FONTS if os.path.exists(p)), None)
+            if path:
+                io.fonts.add_font_from_file_ttf(path, float(self.font_size))
+            else:
+                io.fonts.add_font_default()
         if not lib.aim_renderer_init():
             raise ImGuiError("couldn't start Dear ImGui's OpenGL ES renderer")
+        self._gl = True
         self._check()
 
     def close(self):
@@ -141,7 +151,10 @@ class Renderer:
         if _active is self:
             _active = None
         if self.ctx:
-            lib.aim_renderer_shutdown()
+            if self._gl:
+                lib.igSetCurrentContext(self.ctx)
+                lib.aim_renderer_shutdown()
+                self._gl = False
             lib.aim_destroy_context(self.ctx)
             self.ctx = None
             self.io = None
@@ -162,7 +175,10 @@ class Renderer:
     def new_frame(self, frame):
         """Starts an ImGui frame inside a GL frame (frame from view.begin() or gl.run)."""
         if self.ctx is None:
+            raise ImGuiError("this Renderer was closed")
+        if not self._gl:
             self._start(frame)
+        lib.igSetCurrentContext(self.ctx)
         io = self.io
         io.display_size = (frame.width, frame.height)
         io.display_framebuffer_scale = (1.0, 1.0)
@@ -196,10 +212,10 @@ class Renderer:
 
     def hit_test(self, x, y):
         """Whether pixel (x, y) is on a Dear ImGui window (as of the last frame), or a popup is open."""
-        return self.ctx is not None and bool(lib.aim_hit_test(x, y))
+        return self._gl and bool(lib.aim_hit_test(x, y))
 
     def claim(self, f):
-        if self.io is None:
+        if self.io is None or not self._gl:
             return False
         if self.hit_test(f.x, f.y):
             return self._mouse is None or self._two_finger

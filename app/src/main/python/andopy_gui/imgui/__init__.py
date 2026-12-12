@@ -256,6 +256,34 @@ def input_text_with_hint(label, hint, text, flags=0):
                  text, flags)
 
 
+# ------------------------------------------------------------------ no context, no crash
+
+def _need_context(name):
+    if not _b.get_current_context():
+        raise ImGuiError(
+            f"imgui.{name}() needs a Dear ImGui context: make an imgui.Renderer(view) first "
+            "(imgui.run(gui) makes one for you)")
+
+
+def _guarded(name):
+    raw = getattr(_b, name)
+
+    def call(*args, **kwargs):
+        _need_context(name)
+        return raw(*args, **kwargs)
+
+    call.__name__ = name
+    call.__doc__ = raw.__doc__
+    return call
+
+
+# The usual first calls: without a context Dear ImGui would crash the process instead of raising.
+for _name in ("get_io", "get_style", "new_frame", "begin", "get_foreground_draw_list",
+              "get_background_draw_list", "get_window_draw_list", "show_demo_window"):
+    globals()[_name] = _guarded(_name)
+del _name
+
+
 # ------------------------------------------------------------------ running
 
 from ._app import Renderer, run, take_check_failure  # noqa: E402,F401

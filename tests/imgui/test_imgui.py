@@ -198,7 +198,43 @@ def test_draws_pixels_and_draw_list():
     check("draw list rectangle drawn", out.get("red") == (255, 0, 0, 255))
     err = out.get("argerr", "")
     check("wrong argument type explained", "ImDrawList.add_rect(" in err and "argument 7 (flags)" in err and "thickness" in err)
-    print("   ", err.replace("\n", "\n    "))
+    root.destroy()
+
+
+def test_get_io_before_first_frame():
+    # like Dear ImGui's own examples: context, io and style set up first, then frames
+    def no_context_raises():
+        try:
+            imgui.get_io()
+            return False
+        except imgui.ImGuiError:
+            return True
+
+    check("get_io() without a context raises", imgui.get_current_context() or no_context_raises())
+    root, view = offscreen_view(120, 90)
+    r = imgui.Renderer(view, ini=None)
+    io = imgui.get_io()
+    io.config_windows_move_from_title_bar_only = False
+    imgui.get_style().alpha = 0.5
+    sizes = []
+
+    def draw(f):
+        r.new_frame(f)
+        sizes.append(tuple(imgui.get_io().display_size))
+        imgui.begin("w")
+        imgui.text("hi")
+        imgui.end()
+        r.render()
+        return f.number < 2
+
+    try:
+        gl.run(view, draw)
+        check("settings made before the first frame are kept",
+              not imgui.get_io().config_windows_move_from_title_bar_only and abs(imgui.get_style().alpha - 0.5) < 1e-6)
+    finally:
+        r.close()
+    check("frames ran", sizes[-1:] == [(120.0, 90.0)])
+    check("get_io() after close raises", no_context_raises())
     root.destroy()
 
 
