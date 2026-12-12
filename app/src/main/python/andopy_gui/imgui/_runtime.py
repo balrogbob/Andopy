@@ -3,6 +3,7 @@
 import ctypes
 import os
 import re
+import sys
 from ctypes import (POINTER, Structure, Union, byref, c_char_p, c_float, c_int, c_void_p, cast,
                     sizeof)
 
@@ -42,7 +43,53 @@ def _fn(name, restype, argtypes):
         return _missing(name)
     f.restype = restype
     f.argtypes = argtypes
-    return f
+
+    def call(*args):
+        try:
+            return f(*args)
+        except ctypes.ArgumentError as e:
+            raise _explain(name, argtypes, args, e, sys._getframe(1)) from None
+
+    call.__name__ = name
+    return call
+
+
+_C_NAMES = {"c_float": "float", "c_double": "float", "c_int": "int", "c_uint": "int (ImU32: a color or flags)",
+            "c_bool": "bool", "c_char_p": "str", "c_void_p": "an ImGui object or None", "c_size_t": "int",
+            "c_short": "int", "c_ushort": "int", "c_byte": "int", "c_ubyte": "int"}
+
+
+def _explain(name, argtypes, args, error, caller):
+    """A TypeError that says which argument of which imgui function had the wrong type, and the signature."""
+    m = re.match(r"argument (\d+): (.*)", str(error))
+    n = int(m.group(1)) if m else 0
+    want = got = ""
+    if 0 < n <= len(argtypes):
+        t = argtypes[n - 1]
+        want = _C_NAMES.get(t.__name__, t.__name__)
+    if 0 < n <= len(args):
+        got = f"{type(args[n - 1]).__name__} {args[n - 1]!r}"
+    func = caller.f_globals.get(caller.f_code.co_name)
+    py = re.sub(r"^(Im[A-Za-z0-9]+)_", r"\1.", caller.f_code.co_name.lstrip("_"))
+    sig = ""
+    param = ""
+    if callable(func):
+        try:
+            import inspect
+            signature = inspect.signature(func)
+            sig = str(signature)
+            names = list(signature.parameters)
+            if len(names) == len(argtypes) and 0 < n <= len(names):
+                param = f" ({names[n - 1]})"
+        except (TypeError, ValueError):
+            pass
+    doc = (getattr(func, "__doc__", None) or "").strip().splitlines()
+    msg = f"{py}{sig}: argument {n}{param} should be {want or 'another type'}" + (f", got {got}" if got else "")
+    if doc:
+        msg += f"\nC++: {doc[0]}"
+    if "flags" in sig:
+        msg += "\n(Arguments follow Dear ImGui's current C++ order, which differs from old pyimgui in places.)"
+    return TypeError(msg)
 
 
 def _s(x):

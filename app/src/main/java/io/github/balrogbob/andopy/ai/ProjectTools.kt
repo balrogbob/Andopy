@@ -442,6 +442,7 @@ class ProjectTools(
         s.windowOpen -> "window open"
         s.running -> if (timeout != null) "still running after ${timeout}s" else "running"
         s.stopReason != null -> s.stopReason.replaceFirstChar { it.lowercase() }
+        s.died != null -> "process ended unexpectedly"
         s.stoppedByUser -> "stopped by the user"
         else -> "exit code ${s.exitCode ?: 0}"
     }
@@ -454,6 +455,7 @@ class ProjectTools(
                 s.windowOpen -> "still running with its window open (a GUI program); the user is using it."
                 s.running -> if (timeout != null) "still running after $timeout seconds." else "still running."
                 s.stopReason != null -> s.stopReason.replaceFirstChar { it.lowercase() } + "."
+                s.died != null -> s.died
                 s.stoppedByUser -> "stopped by the user before it finished."
                 else -> "finished with exit code ${s.exitCode ?: 0}."
             },

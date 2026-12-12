@@ -176,6 +176,13 @@ def test_draws_pixels_and_draw_list():
         dl = imgui.get_foreground_draw_list()
         dl.add_rect_filled((20, 20), (60, 60), imgui.color_u32(1, 0, 0))
         dl.add_polyline([(0, 100), (50, 120), (100, 100)], imgui.color_u32(0, 1, 0), 3.0)
+        if f.number == 1:
+            # old pyimgui's order (rounding, flags, thickness): a clear error naming the argument
+            try:
+                dl.add_rect((1, 1), (5, 5), imgui.color_u32(1, 1, 1), 0, 0, 2.0)
+                out["argerr"] = "no error"
+            except TypeError as e:
+                out["argerr"] = str(e)
         imgui.show_demo_window()
         r.render()
         if f.number == 3:
@@ -189,6 +196,9 @@ def test_draws_pixels_and_draw_list():
     finally:
         r.close()
     check("draw list rectangle drawn", out.get("red") == (255, 0, 0, 255))
+    err = out.get("argerr", "")
+    check("wrong argument type explained", "ImDrawList.add_rect(" in err and "argument 7 (flags)" in err and "thickness" in err)
+    print("   ", err.replace("\n", "\n    "))
     root.destroy()
 
 

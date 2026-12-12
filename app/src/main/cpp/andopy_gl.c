@@ -7,8 +7,12 @@
  * so GL resources can still be created then.
  *
  * Android gives us each GL view's window through JNI (GlSurfaces.attach/detach, called by the UI
- * thread when the SurfaceView's surface comes and goes). A per-view lock, held from agl_begin to
- * agl_end, keeps the UI thread from taking a window away in the middle of a frame.
+ * thread when the SurfaceView's surface comes and goes). The UI thread never touches EGL surfaces:
+ * it only leaves the new window (or its absence) "pending", under a lock held for an instant, and
+ * the Python thread takes it on between frames. A frame can take long (a program building its
+ * meshes in its first frame), and the UI thread must not wait for it: Android would call the app
+ * not responding, and a surface freed in the middle of a frame crashes the GL driver. Only when a
+ * window goes away does the UI thread wait, briefly, for a frame in progress, as Android asks.
  *
  * For tests (and drawing without a screen), agl_offscreen() makes a view backed by a pbuffer.
  */
@@ -32,12 +36,15 @@
 
 typedef struct {
     int id;                 /* 0 = free slot */
-    void* window;           /* ANativeWindow* on Android */
+    void* window;           /* ANativeWindow* on Android: the window the EGL surface is for */
+    void* pending;          /* the window Android gave since (NULL: taken away), if has_pending */
+    int has_pending;
     int offscreen_w, offscreen_h;  /* > 0 for a pbuffer view */
     EGLSurface surface;
     float density;
     int forgotten;          /* the widget is gone; free the slot once the window goes too */
-    pthread_mutex_t lock;
+    pthread_mutex_t lock;   /* held from agl_begin to agl_end */
+    pthread_mutex_t state;  /* guards window, pending and has_pending; held only for an instant */
 } View;
 
 static View g_views[MAX_VIEWS];
@@ -69,6 +76,7 @@ static View* find_view(int id, int create) {
     if (create && free_slot != NULL) {
         memset(free_slot, 0, sizeof *free_slot);
         pthread_mutex_init(&free_slot->lock, NULL);
+        pthread_mutex_init(&free_slot->state, NULL);
         free_slot->id = id;
         free_slot->surface = EGL_NO_SURFACE;
         free_slot->density = 1.0f;
@@ -130,6 +138,46 @@ static void drop_surface(View* v) {
     v->surface = EGL_NO_SURFACE;
 }
 
+static void release_window(void* window) {
+#ifdef __ANDROID__
+    if (window != NULL) ANativeWindow_release((ANativeWindow*)window);
+#else
+    (void)window;
+#endif
+}
+
+/* Takes on the window Android last gave or took away. The view's lock must be held, its surface not current. */
+static void apply_pending(View* v) {
+    pthread_mutex_lock(&v->state);
+    if (v->has_pending) {
+        drop_surface(v);
+        release_window(v->window);
+        v->window = v->pending;
+        v->pending = NULL;
+        v->has_pending = 0;
+    }
+    pthread_mutex_unlock(&v->state);
+}
+
+static int window_pending(View* v) {
+    pthread_mutex_lock(&v->state);
+    int pending = v->has_pending;
+    pthread_mutex_unlock(&v->state);
+    return pending;
+}
+
+/* Frees a forgotten view's slot once it has no window left. */
+static void free_if_done(View* v) {
+    pthread_mutex_lock(&v->state);
+    int done = v->forgotten && v->window == NULL && !(v->has_pending && v->pending != NULL);
+    pthread_mutex_unlock(&v->state);
+    if (done) {
+        pthread_mutex_lock(&g_table);
+        v->id = 0;
+        pthread_mutex_unlock(&g_table);
+    }
+}
+
 /* A view drawn into memory instead of on screen (tests, rendering to a picture). */
 AGL_API int agl_offscreen(int id, int width, int height) {
     View* v = find_view(id, 1);
@@ -151,6 +199,7 @@ AGL_API int agl_begin(int id, int* w, int* h) {
     View* v = find_view(id, 0);
     if (v == NULL) return 0;
     pthread_mutex_lock(&v->lock);
+    apply_pending(v);
     if (v->surface == EGL_NO_SURFACE) {
         if (v->offscreen_w > 0) {
             EGLint pb[] = { EGL_WIDTH, v->offscreen_w, EGL_HEIGHT, v->offscreen_h, EGL_NONE };
@@ -188,8 +237,11 @@ AGL_API int agl_end(int id) {
     if (v == NULL) return -1;
     int ok = 1;
     if (v->offscreen_w == 0 && v->surface != EGL_NO_SURFACE) ok = eglSwapBuffers(g_display, v->surface);
+    /* A window taken away during the frame can't show it; that's no error, the next frame waits for one. */
+    if (!ok && window_pending(v)) ok = 1;
     if (!ok) set_error("eglSwapBuffers");
     eglMakeCurrent(g_display, g_idle, g_idle, g_context);
+    apply_pending(v);
     pthread_mutex_unlock(&v->lock);
     return ok ? 0 : -1;
 }
@@ -203,7 +255,11 @@ AGL_API float agl_density(int id) {
 /* Whether a view has something to draw on (an attached window or an offscreen size). */
 AGL_API int agl_has_surface(int id) {
     View* v = find_view(id, 0);
-    return v != NULL && (v->window != NULL || v->offscreen_w > 0);
+    if (v == NULL) return 0;
+    pthread_mutex_lock(&v->state);
+    void* window = v->has_pending ? v->pending : v->window;
+    pthread_mutex_unlock(&v->state);
+    return window != NULL || v->offscreen_w > 0;
 }
 
 /* Forgets a view (its widget was destroyed). */
@@ -211,16 +267,14 @@ AGL_API void agl_forget(int id) {
     View* v = find_view(id, 0);
     if (v == NULL) return;
     pthread_mutex_lock(&v->lock);
+    apply_pending(v);
     drop_surface(v);
     v->offscreen_w = v->offscreen_h = 0;
-    int has_window = v->window != NULL;
+    pthread_mutex_lock(&v->state);
     v->forgotten = 1;
+    pthread_mutex_unlock(&v->state);
     pthread_mutex_unlock(&v->lock);
-    if (!has_window) {
-        pthread_mutex_lock(&g_table);
-        v->id = 0;
-        pthread_mutex_unlock(&g_table);
-    }
+    free_if_done(v);
 }
 
 AGL_API void agl_shutdown(void) {
@@ -241,43 +295,59 @@ AGL_API void agl_shutdown(void) {
 }
 
 #ifdef __ANDROID__
-/* Waits up to two seconds for a frame in progress to end. */
+/* Waits up to half a second for a frame in progress to end. */
 static int lock_view(View* v) {
     struct timespec until;
     clock_gettime(CLOCK_REALTIME, &until);
-    until.tv_sec += 2;
+    until.tv_nsec += 500L * 1000 * 1000;
+    if (until.tv_nsec >= 1000000000L) {
+        until.tv_sec += 1;
+        until.tv_nsec -= 1000000000L;
+    }
     return pthread_mutex_timedlock(&v->lock, &until) == 0;
 }
 
+/* A view's surface came or changed (UI thread). Never waits: the Python thread takes the window on. */
 JNIEXPORT void JNICALL Java_io_github_balrogbob_andopy_gui_GlSurfaces_attach(
         JNIEnv* env, jclass cls, jint id, jobject surface, jfloat density) {
     (void)cls;
     View* v = find_view(id, 1);
     if (v == NULL) return;
     ANativeWindow* window = ANativeWindow_fromSurface(env, surface);
-    int locked = lock_view(v);
-    drop_surface(v);
-    if (v->window != NULL) ANativeWindow_release((ANativeWindow*)v->window);
-    v->window = window;
+    pthread_mutex_lock(&v->state);
     v->density = density;
-    if (locked) pthread_mutex_unlock(&v->lock);
+    void* current = v->has_pending ? v->pending : v->window;
+    if ((void*)window == current) {
+        /* Only its size changed (surfaceChanged): the EGL surface follows by itself. */
+        pthread_mutex_unlock(&v->state);
+        release_window(window);
+        return;
+    }
+    if (v->has_pending) release_window(v->pending);
+    v->pending = window;
+    v->has_pending = 1;
+    pthread_mutex_unlock(&v->state);
 }
 
+/*
+ * A view's surface is going away (UI thread). Android wants it no longer drawn on once this returns,
+ * so a frame in progress is waited for, but only briefly: past that the frame ends on a window we
+ * still hold a reference to, and agl_end lets it go.
+ */
 JNIEXPORT void JNICALL Java_io_github_balrogbob_andopy_gui_GlSurfaces_detach(JNIEnv* env, jclass cls, jint id) {
     (void)env;
     (void)cls;
     View* v = find_view(id, 0);
     if (v == NULL) return;
-    int locked = lock_view(v);
-    drop_surface(v);
-    if (v->window != NULL) ANativeWindow_release((ANativeWindow*)v->window);
-    v->window = NULL;
-    int forgotten = v->forgotten;
-    if (locked) pthread_mutex_unlock(&v->lock);
-    if (forgotten) {
-        pthread_mutex_lock(&g_table);
-        v->id = 0;
-        pthread_mutex_unlock(&g_table);
+    pthread_mutex_lock(&v->state);
+    if (v->has_pending) release_window(v->pending);
+    v->pending = NULL;
+    v->has_pending = 1;
+    pthread_mutex_unlock(&v->state);
+    if (lock_view(v)) {
+        apply_pending(v);
+        pthread_mutex_unlock(&v->lock);
+        free_if_done(v);
     }
 }
 #endif
