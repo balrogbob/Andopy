@@ -209,9 +209,9 @@
     <string name="ai_expand_tools">Show tool call details (expanded)</string>
     <string name="ai_permissions">Permissions</string>
     <string name="ai_allow_all">Allow everything without asking (unsafe)</string>
-    <string name="ai_allow_all_note">The assistant runs code, creates and replaces files anywhere in your storage, installs, downloads and pushes to GitHub without asking you first. Only for tasks you trust it with, and keep your work in Git.</string>
+    <string name="ai_allow_all_note">The assistant runs code, creates and replaces files anywhere in your storage, installs, downloads and pushes to GitHub without asking you first. Only for tasks you trust it with, and keep your work in Git. Running any file other than the open file or its scratch script always needs your OK, even with this on.</string>
     <string name="ai_allow_all_confirm_title">Allow everything without asking?</string>
-    <string name="ai_allow_all_confirm">The assistant will no longer ask before it runs code, creates or replaces files anywhere, downloads, or pushes to GitHub. A mistake or a malicious instruction in a web page, file or library it reads could cause damage you only notice later.</string>
+    <string name="ai_allow_all_confirm">The assistant will no longer ask before it runs code, creates or replaces files anywhere, downloads, or pushes to GitHub. A mistake or a malicious instruction in a web page, file or library it reads could cause damage you only notice later.\n\nRunning other Python files (anything but the open file and the scratch script) still asks you every time.</string>
     <string name="ai_allow_all_on">Allow all</string>
     <string name="ai_tool_rounds_note">How many rounds of tool calls (reading, editing, running…) one reply may make before it stops and waits for you, 1–200.</string>
 

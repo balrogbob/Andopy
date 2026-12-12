@@ -26,6 +26,8 @@ class ProjectTools(
     private val startProgram: (RunRequest) -> String?,
     /** Asks the user; [kind] is what "allow for this chat" remembers. */
     private val ask: (kind: String, title: String, message: String) -> Boolean,
+    /** Like [ask], but asks even when the user allowed everything: for running arbitrary files. */
+    private val askAlways: (kind: String, title: String, message: String) -> Boolean,
     /** Whether the user stopped the reply, so long waits can end early. */
     private val cancelled: () -> Boolean = { false },
 ) {
@@ -42,17 +44,26 @@ class ProjectTools(
         val closeWhenDone: Boolean = false,
         /** Stop the program and close the console after this many seconds; 0 for no limit. */
         val stopAfterSeconds: Int = 0,
+        /** The user was already asked about this run. */
+        val asked: Boolean = false,
     )
 
     val tools: List<AiTool> = listOf(
         AiTool(
             RUN,
-            "Run the file open in the editor in Andopy's console, like the Run button (it's saved first). " +
-                "The user is asked for permission each time unless they allowed it for this chat. Waits until " +
+            "Run the file open in the editor in Andopy's console, like the Run button (it's saved first), or " +
+                "with path another Python file, e.g. a test script you keep in the project and run again after " +
+                "each change. The user is asked for permission each time unless they allowed it for this chat; " +
+                "for another file they are always asked (they can allow that file for the chat). Waits until " +
                 "the program ends, asks for input, opens a window, or timeout_seconds pass, then returns its " +
                 "status and the end of its output. A program still running keeps running for the user; check " +
                 "on it later with read_console.",
             schema(
+                "path" to prop(
+                    "string",
+                    "Optional: another .py file to run, relative to the open file's folder (it runs in its own " +
+                        "folder). Default: the open file.",
+                ),
                 "timeout_seconds" to prop("integer", "How long to wait, 1–120. Default 20."),
                 CLOSE_PROP to prop("boolean", CLOSE_DOC + " Default false."),
                 STOP_PROP to prop("integer", STOP_DOC),
@@ -141,7 +152,7 @@ class ProjectTools(
 
     fun call(name: String, input: JSONObject): EditorTools.Result = try {
         when (name) {
-            RUN -> run(RUN, RunRequest(closeWhenDone = input.optBoolean(CLOSE_PROP, false), stopAfterSeconds = stopAfter(input)), timeout(input))
+            RUN -> runFile(input)
             SCRATCH -> scratch(input.getString("code"), input.optBoolean(CLOSE_PROP, true), stopAfter(input), timeout(input))
             CONSOLE -> console(input.optInt("max_chars", 8000).coerceIn(200, 50_000))
             SCREENSHOT -> screenshot(
@@ -156,6 +167,114 @@ class ProjectTools(
         error(name, e.message ?: e.toString())
     }
 
+    /** run_file: the open file, or the .py file at path (always asked about, even with everything allowed). */
+    private fun runFile(input: JSONObject): EditorTools.Result {
+        val close = input.optBoolean(CLOSE_PROP, false)
+        val path = input.optString("path").trim()
+        val target = if (path.isEmpty()) null else resolve(path)
+        if (target == null || target == currentFile()?.canonicalFile) {
+            return run(RUN, RunRequest(closeWhenDone = close, stopAfterSeconds = stopAfter(input)), timeout(input))
+        }
+        if (!target.isFile) return error(RUN, "No file at ${target.path}.")
+        if (target.extension.lowercase() !in setOf("py", "pyw")) return error(RUN, "${target.name} isn't a Python file (.py).")
+        if (!askAlways(
+                "run:${target.path}", "Let the assistant run ${target.name}?",
+                "It wants to run ${target.path}, which isn't the open file, in the console. " +
+                    "Only allow files you know: they run with Andopy's access to your files.",
+            )
+        ) {
+            return denied(RUN, "The user didn't allow running ${target.path}.")
+        }
+        val request = RunRequest(target, null, target.name, close, stopAfter(input), asked = true)
+        return run(RUN, request, timeout(input))
+    }
+
+    /**
+     * edit_file and insert_text on a file other than the open one, changed on disk; null when the call is
+     * about the open file (no path, or its path), which the editor handles.
+     */
+    fun editOther(name: String, input: JSONObject): EditorTools.Result? {
+        val path = input.optString("path").trim()
+        if (path.isEmpty()) return null
+        val target = resolve(path)
+        if (target == currentFile()?.canonicalFile) return null
+        return try {
+            if (!target.isFile) return error(name, "No file at ${target.path}. Create it with create_file.")
+            if (target.length() > MAX_READ_BYTES) return error(name, "${target.name} is too big to edit (over 1 MB).")
+            if (!inBase(target) && !ask(
+                    "write-outside", "Let the assistant change a file?",
+                    "It wants to change ${target.path}, outside the open file's folder.",
+                )
+            ) {
+                return denied(name, "The user didn't allow changing ${target.path}.")
+            }
+            val raw = target.readText()
+            // Edits are written with \n; a file with Windows line ends keeps them.
+            val crlf = raw.contains("\r\n")
+            val text = if (crlf) raw.replace("\r\n", "\n") else raw
+            val (changed, result) = if (name == "insert_text") insertInto(target, text, input) else editIn(target, text, input)
+            if (changed != null) {
+                target.writeText(if (crlf) changed.replace("\n", "\r\n") else changed)
+                SkillsDialog.notifyChanged(context, target)
+            }
+            result
+        } catch (e: Exception) {
+            error(name, e.message ?: e.toString())
+        }
+    }
+
+    private fun editIn(target: File, text: String, input: JSONObject): Pair<String?, EditorTools.Result> {
+        val old = input.getString("old_text").replace("\r\n", "\n")
+        val new = input.optString("new_text", "").replace("\r\n", "\n")
+        val all = input.optBoolean("replace_all", false)
+        val tool = "edit_file"
+        if (old.isEmpty()) return null to error(tool, "old_text is empty. Use insert_text to add new lines.")
+        val hits = EditorTools.occurrences(text, old)
+        if (hits.isEmpty()) {
+            return null to error(
+                tool,
+                "old_text was not found in ${target.name}. It must match exactly, including indentation and blank " +
+                    "lines. Use read_file with this path to see the current text.",
+            )
+        }
+        if (hits.size > 1 && !all) {
+            return null to error(
+                tool,
+                "old_text occurs ${hits.size} times in ${target.name}. Include more surrounding lines to pick one, " +
+                    "or set replace_all to true.",
+            )
+        }
+        val firstLine = EditorTools.lineOf(text, hits.first())
+        val sb = StringBuilder(text)
+        for (at in hits.reversed()) sb.replace(at, at + old.length, new)
+        val lines = new.count { it == '\n' } + 1
+        val where = if (hits.size > 1) "${hits.size} places" else "line $firstLine"
+        val summary = "Edited ${target.path} at $where." +
+            if (hits.size == 1) " The new text spans lines $firstLine–${firstLine + lines - 1}." else ""
+        return sb.toString() to EditorTools.Result(ToolOutcome(summary), "Edited ${target.name} ($where)", EditorTools.diff(old, new))
+    }
+
+    private fun insertInto(target: File, text: String, input: JSONObject): Pair<String?, EditorTools.Result> {
+        var add = input.getString("text").replace("\r\n", "\n")
+        if (!add.endsWith("\n")) add += "\n"
+        val lines = text.split('\n')
+        // A file ending in a newline has an empty last "line" after it; inserting there appends.
+        val count = if (text.endsWith("\n")) lines.size - 1 else lines.size
+        val line = input.getInt("line").coerceIn(1, count + 1)
+        val changed = if (line <= count) {
+            val at = lines.take(line - 1).sumOf { it.length + 1 }
+            text.substring(0, at) + add + text.substring(at)
+        } else {
+            (if (text.isEmpty() || text.endsWith("\n")) text else text + "\n") + add
+        }
+        val n = add.count { it == '\n' }
+        return changed to EditorTools.Result(
+            ToolOutcome("Inserted $n line(s) into ${target.path} before line $line."),
+            "Inserted $n line(s) into ${target.name} at line $line",
+            add.trimEnd('\n').lines().joinToString("\n") { "+ $it" },
+        )
+    }
+
     private fun timeout(input: JSONObject) = input.optInt("timeout_seconds", 20).coerceIn(1, 120)
 
     private fun stopAfter(input: JSONObject) = input.optInt(STOP_PROP, 0).coerceIn(0, MAX_STOP_SECONDS)
@@ -163,7 +282,7 @@ class ProjectTools(
     /** Asks, starts [request] and waits for the console to start it: the new run, or why not. */
     private fun startRun(tool: String, request: RunRequest = RunRequest()): Pair<ConsoleLog.Snapshot?, EditorTools.Result?> {
         val name = request.title ?: currentFile()?.name ?: "the open file"
-        if (!ask(RUN, "Let the assistant run $name?", "It opens in the console. A program that's running now is stopped first.")) {
+        if (!request.asked && !ask(RUN, "Let the assistant run $name?", "It opens in the console. A program that's running now is stopped first.")) {
             return null to denied(tool, "The user didn't allow running $name.")
         }
         val before = ConsoleLog.read(context)?.runId

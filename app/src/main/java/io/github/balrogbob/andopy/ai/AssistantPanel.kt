@@ -108,7 +108,10 @@ class AssistantPanel(
     private val userAgent = andopyUserAgent(activity)
     private val editorTools = EditorTools(editor, fileName)
     private val skillsDialog = SkillsDialog(activity)
-    private val projectTools = ProjectTools(activity, currentFile, runFile, ::askPermission) { cancelRequested }
+    private val projectTools = ProjectTools(
+        activity, currentFile, runFile, ::askPermission,
+        askAlways = { kind, title, message -> askPermission(kind, title, message, evenIfAllowAll = true) },
+    ) { cancelRequested }
     private val gitTools = GitTools(activity, currentFile, saveFile, ::askPermission)
 
     /** Files attached to the message being written, shown as chips above the input. */
@@ -267,6 +270,7 @@ class AssistantPanel(
                     in ProjectTools.NAMES -> projectTools.call(name, input)
                     in GitTools.NAMES -> gitTools.call(name, input)
                     "read_file" -> projectTools.readOther(input) ?: editorTools.call(name, input)
+                    "edit_file", "insert_text" -> projectTools.editOther(name, input) ?: editorTools.call(name, input)
                     else -> editorTools.call(name, input)
                 }
                 turn.queue(Kind.TOOL, result)
@@ -720,10 +724,11 @@ class AssistantPanel(
 
     /**
      * Asks the user whether the assistant may do something; blocks the calling (background) thread.
-     * "Allow for this chat" remembers [kind] until the chat changes.
+     * "Allow for this chat" remembers [kind] until the chat changes. "Allow everything" in the settings
+     * answers yes without asking, except with [evenIfAllowAll] (running files other than the open one).
      */
-    private fun askPermission(kind: String, title: String, message: String): Boolean {
-        if (settings.allowAll || kind in grants) return true
+    private fun askPermission(kind: String, title: String, message: String, evenIfAllowAll: Boolean = false): Boolean {
+        if ((settings.allowAll && !evenIfAllowAll) || kind in grants) return true
         if (cancelRequested) return false
         val done = java.util.concurrent.CountDownLatch(1)
         var answer = 0 // 0 no, 1 once, 2 for this chat
@@ -1223,7 +1228,7 @@ class AssistantPanel(
             - After editing, say briefly what you changed. Don't repeat the code you wrote with a tool.
             - Only edit when the user asks for a change (fix, add, improve, write…). For questions and explanations, just answer.
             - Other files: read_file with path reads another file; create_file makes new files (modules, data, assets) next to the open file. Writing elsewhere or replacing a file asks the user.
-            - Running and debugging: run_file runs the open file in the console (the user is asked first) and returns its output and exit status; read_console shows the newest run's output, e.g. a traceback after the user ran it. Run after a change only when that helps (to check a fix, or when the user asks); programs that wait for input or open a window keep running for the user. For quick tests, probes and experiments use run_scratch, which runs code you write from a private scratch file in the project's folder, instead of rewriting the open file. When you run something only to check it, set close_when_done so the user doesn't have to close the console, and give games and windowed programs stop_after_seconds so they end by themselves.
+            - Running and debugging: run_file runs the open file in the console (the user is asked first) and returns its output and exit status; read_console shows the newest run's output, e.g. a traceback after the user ran it. Run after a change only when that helps (to check a fix, or when the user asks); programs that wait for input or open a window keep running for the user. run_file with path runs another .py file of the project (the user is always asked): keep test scripts you'll run more than once as files (create_file) and rerun them instead of rewriting the scratch script. For one-off tests, probes and experiments use run_scratch, which runs code you write from a private scratch file in the project's folder, instead of rewriting the open file. When you run something only to check it, set close_when_done so the user doesn't have to close the console, and give games and windowed programs stop_after_seconds so they end by themselves.
             - Seeing the program: screenshot captures the console screen (a window, GUI, OpenGL or game view, or the text output) after a delay you choose, optionally running the open file first. Use it to check how a GUI or game looks or behaves, or when the user says something looks wrong; pick a delay long enough for the program to get to the state you want to see.
             - Git and GitHub: git_clone downloads a repository into the workspace, or with vendor = true copies a library's files (or one subfolder) into the project without history, which is the easy way to use a pure-Python library that isn't on PyPI or to pin its source. git_status, git_commit, git_pull, git_push, git_branch and git_pull_request work on the repository the open file is in; each asks the user. Pushing and pull requests need the user's GitHub token (menu: Git… → GitHub account).
             - The user can attach files to a message: images and PDFs are shown to you, text files are included in the message, and other files are saved in the workspace's attachments folder (the message says where) so programs can open them.

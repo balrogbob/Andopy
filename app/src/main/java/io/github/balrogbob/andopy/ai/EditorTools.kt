@@ -34,10 +34,12 @@ class EditorTools(private val editor: CodeEditor, private val fileName: () -> St
         ),
         AiTool(
             "edit_file",
-            "Replace text in the open file. old_text must match the file exactly, including indentation, " +
-                "and must occur once unless replace_all is true; include a few surrounding lines to make it " +
-                "unique. Prefer this to rewriting the whole file for small changes.",
+            "Replace text in the open file, or with path in another file of the project. old_text must match " +
+                "the file exactly, including indentation, and must occur once unless replace_all is true; include " +
+                "a few surrounding lines to make it unique. Prefer this to rewriting a whole file (write_file, " +
+                "create_file with overwrite) for changes.",
             schema(
+                "path" to prop("string", PATH_DOC),
                 "old_text" to prop("string", "The exact text to replace."),
                 "new_text" to prop("string", "The text to put in its place (empty to delete)."),
                 "replace_all" to prop("boolean", "Replace every occurrence. Default false."),
@@ -46,9 +48,10 @@ class EditorTools(private val editor: CodeEditor, private val fileName: () -> St
         ),
         AiTool(
             "insert_text",
-            "Insert lines into the open file before the given line. Use line = (number of lines + 1) to " +
-                "append at the end, or 1 to insert at the top.",
+            "Insert lines into the open file, or with path into another file, before the given line. Use " +
+                "line = (number of lines + 1) to append at the end, or 1 to insert at the top.",
             schema(
+                "path" to prop("string", PATH_DOC),
                 "line" to prop("integer", "The line to insert before, from 1."),
                 "text" to prop("string", "The text to insert. A final newline is added if missing."),
                 required = listOf("line", "text"),
@@ -178,25 +181,31 @@ class EditorTools(private val editor: CodeEditor, private val fileName: () -> St
         editor.ensurePositionVisible(l, 0)
     }
 
-    private fun occurrences(text: String, needle: String): List<Int> {
-        val out = ArrayList<Int>()
-        var i = text.indexOf(needle)
-        while (i >= 0) {
-            out.add(i)
-            i = text.indexOf(needle, i + needle.length)
-        }
-        return out
-    }
-
-    private fun lineOf(text: String, index: Int) = text.substring(0, index).count { it == '\n' } + 1
-
-    private fun diff(old: String, new: String): String {
-        val a = old.trimEnd('\n').lines().joinToString("\n") { "- $it" }
-        val b = if (new.isEmpty()) "" else new.trimEnd('\n').lines().joinToString("\n") { "+ $it" }
-        return if (b.isEmpty()) a else "$a\n$b"
-    }
-
     private fun prop(type: String, description: String) = JSONObject().put("type", type).put("description", description)
+
+    companion object {
+        private const val PATH_DOC =
+            "Optional: another file to change, e.g. \"helpers.py\" (relative to the open file's folder; files " +
+                "elsewhere need the user's permission). Default: the open file."
+
+        fun occurrences(text: String, needle: String): List<Int> {
+            val out = ArrayList<Int>()
+            var i = text.indexOf(needle)
+            while (i >= 0) {
+                out.add(i)
+                i = text.indexOf(needle, i + needle.length)
+            }
+            return out
+        }
+
+        fun lineOf(text: String, index: Int) = text.substring(0, index).count { it == '\n' } + 1
+
+        fun diff(old: String, new: String): String {
+            val a = old.trimEnd('\n').lines().joinToString("\n") { "- $it" }
+            val b = if (new.isEmpty()) "" else new.trimEnd('\n').lines().joinToString("\n") { "+ $it" }
+            return if (b.isEmpty()) a else "$a\n$b"
+        }
+    }
 
     private fun schema(vararg props: Pair<String, JSONObject>, required: List<String> = emptyList()): JSONObject =
         JSONObject().apply {
