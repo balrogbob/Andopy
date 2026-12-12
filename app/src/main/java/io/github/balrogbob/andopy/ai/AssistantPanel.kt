@@ -45,8 +45,8 @@ class AssistantPanel(
     private val openSettings: () -> Unit,
     /** The open file, when it's a file in storage. */
     private val currentFile: () -> java.io.File? = { null },
-    /** Runs the open file in the console (main thread); returns why it couldn't, or null. */
-    private val runFile: () -> String? = { "Running isn't available here." },
+    /** Starts the open file or a scratch script in the console (main thread); returns why it couldn't, or null. */
+    private val runFile: (ProjectTools.RunRequest) -> String? = { "Running isn't available here." },
     /** Saves the open file if it has unsaved changes (main thread). */
     private val saveFile: () -> Unit = {},
 ) {
@@ -184,7 +184,11 @@ class AssistantPanel(
 
     /** Called after the settings dialog closes. */
     fun refreshHeader() {
-        subtitle.text = if (settings.isConfigured) settings.describe() else activity.getString(R.string.ai_not_configured)
+        subtitle.text = when {
+            !settings.isConfigured -> activity.getString(R.string.ai_not_configured)
+            settings.allowAll -> "⚠ " + activity.getString(R.string.ai_allow_all_on) + " · " + settings.describe()
+            else -> settings.describe()
+        }
     }
 
     /** Sends [prompt] as the user's next message. */
@@ -719,7 +723,7 @@ class AssistantPanel(
      * "Allow for this chat" remembers [kind] until the chat changes.
      */
     private fun askPermission(kind: String, title: String, message: String): Boolean {
-        if (kind in grants) return true
+        if (settings.allowAll || kind in grants) return true
         if (cancelRequested) return false
         val done = java.util.concurrent.CountDownLatch(1)
         var answer = 0 // 0 no, 1 once, 2 for this chat
@@ -860,7 +864,7 @@ class AssistantPanel(
 
         private fun thinking(delta: String) {
             endText()
-            val section = thought ?: Collapsible(activity.getString(R.string.ai_thinking_now), italic = true).also {
+            val section = thought ?: Collapsible(activity.getString(R.string.ai_thinking_now), italic = true, startExpanded = settings.expandThinking).also {
                 add(it.view)
                 thought = it
             }
@@ -871,7 +875,7 @@ class AssistantPanel(
             endText()
             endThought()
             val error = result.outcome.isError
-            val section = Collapsible("🔧 " + result.title, monospace = true, error = error)
+            val section = Collapsible("🔧 " + result.title, monospace = true, error = error, startExpanded = settings.expandTools)
             section.setBody(diffColored(result.detail))
             add(section.view)
             thumbnails(result.outcome.media)?.let { add(it) }
@@ -956,10 +960,16 @@ class AssistantPanel(
     }
 
     /**
-     * A header that expands to show its body. Collapsed by default. While collapsed the body text is only
-     * kept, not shown, so a long streaming reasoning costs nothing on screen.
+     * A header that expands to show its body, collapsed unless [startExpanded]. While collapsed the body text
+     * is only kept, not shown, so a long streaming reasoning costs nothing on screen.
      */
-    private inner class Collapsible(title: String, italic: Boolean = false, monospace: Boolean = false, error: Boolean = false) {
+    private inner class Collapsible(
+        title: String,
+        italic: Boolean = false,
+        monospace: Boolean = false,
+        error: Boolean = false,
+        startExpanded: Boolean = false,
+    ) {
         val view = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         private val header = TextView(activity).apply {
             setTextColor(color(if (error) R.color.console_error else R.color.console_info))
@@ -969,7 +979,8 @@ class AssistantPanel(
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
         private val body: TextView = baseText(selectable = false).apply {
-            visibility = View.GONE
+            visibility = if (startExpanded) View.VISIBLE else View.GONE
+            if (startExpanded) setText("", TextView.BufferType.EDITABLE)
             setTextColor(color(R.color.console_info))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, if (monospace) 12f else 13f)
             if (monospace) typeface = Typeface.MONOSPACE
@@ -1212,7 +1223,7 @@ class AssistantPanel(
             - After editing, say briefly what you changed. Don't repeat the code you wrote with a tool.
             - Only edit when the user asks for a change (fix, add, improve, write…). For questions and explanations, just answer.
             - Other files: read_file with path reads another file; create_file makes new files (modules, data, assets) next to the open file. Writing elsewhere or replacing a file asks the user.
-            - Running and debugging: run_file runs the open file in the console (the user is asked first) and returns its output and exit status; read_console shows the newest run's output, e.g. a traceback after the user ran it. Run after a change only when that helps (to check a fix, or when the user asks); programs that wait for input or open a window keep running for the user.
+            - Running and debugging: run_file runs the open file in the console (the user is asked first) and returns its output and exit status; read_console shows the newest run's output, e.g. a traceback after the user ran it. Run after a change only when that helps (to check a fix, or when the user asks); programs that wait for input or open a window keep running for the user. For quick tests, probes and experiments use run_scratch, which runs code you write from a private scratch file in the project's folder, instead of rewriting the open file. When you run something only to check it, set close_when_done so the user doesn't have to close the console, and give games and windowed programs stop_after_seconds so they end by themselves.
             - Seeing the program: screenshot captures the console screen (a window, GUI, OpenGL or game view, or the text output) after a delay you choose, optionally running the open file first. Use it to check how a GUI or game looks or behaves, or when the user says something looks wrong; pick a delay long enough for the program to get to the state you want to see.
             - Git and GitHub: git_clone downloads a repository into the workspace, or with vendor = true copies a library's files (or one subfolder) into the project without history, which is the easy way to use a pure-Python library that isn't on PyPI or to pin its source. git_status, git_commit, git_pull, git_push, git_branch and git_pull_request work on the repository the open file is in; each asks the user. Pushing and pull requests need the user's GitHub token (menu: Git… → GitHub account).
             - The user can attach files to a message: images and PDFs are shown to you, text files are included in the message, and other files are saved in the workspace's attachments folder (the message says where) so programs can open them.

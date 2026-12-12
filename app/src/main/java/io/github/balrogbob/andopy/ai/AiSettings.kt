@@ -51,6 +51,24 @@ class AiSettings(context: Context) {
         get() = sp.getInt("max_tool_rounds", DEFAULT_TOOL_ROUNDS).coerceIn(1, MAX_TOOL_ROUNDS)
         set(v) = sp.edit { putInt("max_tool_rounds", v.coerceIn(1, MAX_TOOL_ROUNDS)) }
 
+    /**
+     * Skip every permission question: the assistant may run code, replace and create files anywhere,
+     * download and talk to GitHub without asking. Unsafe, and off by default.
+     */
+    var allowAll: Boolean
+        get() = sp.getBoolean("allow_all", false)
+        set(v) = sp.edit { putBoolean("allow_all", v) }
+
+    /** Show the model's reasoning as it streams, instead of a collapsed section. */
+    var expandThinking: Boolean
+        get() = sp.getBoolean("expand_thinking", false)
+        set(v) = sp.edit { putBoolean("expand_thinking", v) }
+
+    /** Show each tool call's details (code written, output read) instead of a collapsed line. */
+    var expandTools: Boolean
+        get() = sp.getBoolean("expand_tools", false)
+        set(v) = sp.edit { putBoolean("expand_tools", v) }
+
     /** The chat that was open last, reopened when the app starts. */
     var lastChatId: String?
         get() = sp.getString("last_chat", null)

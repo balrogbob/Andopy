@@ -27,6 +27,8 @@ object ConsoleLog {
         val waitingForInput: Boolean,
         val windowOpen: Boolean,
         val stoppedByUser: Boolean,
+        /** Why the console stopped the program itself (a time limit the assistant set), or null. */
+        val stopReason: String?,
         val text: String,
         val trimmed: Boolean,
     )
@@ -49,6 +51,7 @@ object ConsoleLog {
             waitingForInput = alive && status.optBoolean("input"),
             windowOpen = alive && status.optBoolean("window"),
             stoppedByUser = status.optBoolean("stopped") || (status.optBoolean("running") && !alive),
+            stopReason = status.optString("reason").ifEmpty { null },
             text = text,
             trimmed = status.optBoolean("trimmed"),
         )
@@ -70,6 +73,7 @@ object ConsoleLog {
         private var input = false
         private var window = false
         private var stopped = false
+        private var reason = ""
         private val io = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "console-log").apply { isDaemon = true } }
         private var pending: ScheduledFuture<*>? = null
 
@@ -114,12 +118,16 @@ object ConsoleLog {
             flushNow()
         }
 
-        /** The user closed the console while the program ran; written at once. */
-        fun stopped() {
+        /**
+         * The console was closed while the program ran, by the user or, with a [why], by the console
+         * itself (e.g. a time limit); written at once.
+         */
+        fun stopped(why: String? = null) {
             synchronized(this) {
                 if (!running) return
                 running = false
                 stopped = true
+                if (why != null) reason = why
             }
             flushNow()
         }
@@ -139,7 +147,7 @@ object ConsoleLog {
                 text.toString() to JSONObject()
                     .put("id", id).put("title", title).put("path", path ?: "").put("mode", mode)
                     .put("running", running).put("input", input).put("window", window)
-                    .put("stopped", stopped).put("trimmed", trimmed)
+                    .put("stopped", stopped).put("reason", reason).put("trimmed", trimmed)
                     .apply { exit?.let { put("exit", it) } }
                     .toString()
             }

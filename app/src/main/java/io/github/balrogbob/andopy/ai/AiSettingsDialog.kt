@@ -48,6 +48,24 @@ object AiSettingsDialog {
         openAiModel.threshold = 0
         val vision = view.findViewById<android.widget.CheckBox>(R.id.ai_openai_vision)
         vision.isChecked = settings.openAiVision
+        val expandThinking = view.findViewById<android.widget.CheckBox>(R.id.ai_expand_thinking)
+        val expandTools = view.findViewById<android.widget.CheckBox>(R.id.ai_expand_tools)
+        val allowAll = view.findViewById<android.widget.CheckBox>(R.id.ai_allow_all)
+        expandThinking.isChecked = settings.expandThinking
+        expandTools.isChecked = settings.expandTools
+        allowAll.isChecked = settings.allowAll
+        allowAll.setOnCheckedChangeListener { box, checked ->
+            if (!checked || settings.allowAll) return@setOnCheckedChangeListener
+            // Turning it on is confirmed once more, with what it means.
+            var confirmed = false
+            AlertDialog.Builder(activity)
+                .setTitle(R.string.ai_allow_all_confirm_title)
+                .setMessage(R.string.ai_allow_all_confirm)
+                .setPositiveButton(R.string.ai_allow_all_on) { _, _ -> confirmed = true }
+                .setNegativeButton(android.R.string.cancel, null)
+                .setOnDismissListener { if (!confirmed) box.isChecked = false }
+                .show()
+        }
 
         fun showSection() {
             claudeSection.visibility = if (claude.isChecked) View.VISIBLE else View.GONE
@@ -112,6 +130,9 @@ object AiSettingsDialog {
                 settings.openAiKey = openAiKey.text.toString()
                 settings.openAiModel = openAiModel.text.toString()
                 settings.openAiVision = vision.isChecked
+                settings.expandThinking = expandThinking.isChecked
+                settings.expandTools = expandTools.isChecked
+                settings.allowAll = allowAll.isChecked
                 toolRounds.text.toString().toIntOrNull()?.let { settings.maxToolRounds = it }
                 onSaved()
             }

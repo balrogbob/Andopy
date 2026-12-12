@@ -173,11 +173,15 @@ def _stop_audio():
             pass
 
 
-def run_script(path, bridge, site_dir, home_dir, args=()):
-    """Run the file at ``path`` as __main__. Returns the exit code."""
+def run_script(path, bridge, site_dir, home_dir, args=(), work_dir=None):
+    """Run the file at ``path`` as __main__. Returns the exit code.
+
+    The working folder, also first on sys.path, is the script's own folder, or ``work_dir`` when
+    given (the assistant's scratch scripts run there so the project's modules import).
+    """
     _setup(bridge, site_dir, home_dir)
     path = os.path.abspath(str(path))
-    script_dir = os.path.dirname(path)
+    script_dir = str(work_dir) if work_dir else os.path.dirname(path)
     sys.argv = [path] + [str(a) for a in args]
     sys.path.insert(0, script_dir)
     try:

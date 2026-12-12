@@ -3,6 +3,7 @@ package io.github.balrogbob.andopy.ai
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import io.github.balrogbob.andopy.ConsoleActivity
 import io.github.balrogbob.andopy.ConsoleLog
 import io.github.balrogbob.andopy.ConsoleScreenshot
 import io.github.balrogbob.andopy.Workspace
@@ -21,14 +22,27 @@ class ProjectTools(
     private val context: Context,
     /** The open file, if it's a file in storage (not one opened from another app). */
     private val currentFile: () -> File?,
-    /** Starts the open file in the console (on the main thread); returns why it couldn't, or null. */
-    private val runOpenFile: () -> String?,
+    /** Starts a program in the console (on the main thread); returns why it couldn't, or null. */
+    private val startProgram: (RunRequest) -> String?,
     /** Asks the user; [kind] is what "allow for this chat" remembers. */
     private val ask: (kind: String, title: String, message: String) -> Boolean,
     /** Whether the user stopped the reply, so long waits can end early. */
     private val cancelled: () -> Boolean = { false },
 ) {
     private val main = Handler(Looper.getMainLooper())
+
+    /** What to start in the console. */
+    class RunRequest(
+        /** The script to run; null for the file open in the editor. */
+        val script: File? = null,
+        /** Working folder (and first on sys.path); null for the script's own folder. */
+        val workDir: File? = null,
+        val title: String? = null,
+        /** Close the console once the program ends. */
+        val closeWhenDone: Boolean = false,
+        /** Stop the program and close the console after this many seconds; 0 for no limit. */
+        val stopAfterSeconds: Int = 0,
+    )
 
     val tools: List<AiTool> = listOf(
         AiTool(
@@ -38,7 +52,29 @@ class ProjectTools(
                 "the program ends, asks for input, opens a window, or timeout_seconds pass, then returns its " +
                 "status and the end of its output. A program still running keeps running for the user; check " +
                 "on it later with read_console.",
-            schema("timeout_seconds" to prop("integer", "How long to wait, 1–120. Default 20.")),
+            schema(
+                "timeout_seconds" to prop("integer", "How long to wait, 1–120. Default 20."),
+                CLOSE_PROP to prop("boolean", CLOSE_DOC + " Default false."),
+                STOP_PROP to prop("integer", STOP_DOC),
+            ),
+        ),
+        AiTool(
+            SCRATCH,
+            "Run a scratch script: Python code you write for a quick test, probe or experiment (try an API, " +
+                "check a value, call a function from the project, test a fix) without touching the user's files " +
+                "or the open file. Prefer this to rewriting the open file to test something. The code is saved to " +
+                "a private scratch file (replaced each time) and run in the console with the open file's folder " +
+                "as the working folder and first on sys.path, so the project's modules and assets load as usual " +
+                "(a module's `if __name__ == \"__main__\"` block doesn't run on import). The user is asked like " +
+                "run_file. Returns the status and output like run_file; the console closes by itself when the " +
+                "script ends unless close_when_done is false.",
+            schema(
+                "code" to prop("string", "The complete Python script."),
+                "timeout_seconds" to prop("integer", "How long to wait, 1–120. Default 20."),
+                CLOSE_PROP to prop("boolean", CLOSE_DOC + " Default true here."),
+                STOP_PROP to prop("integer", STOP_DOC),
+                required = listOf("code"),
+            ),
         ),
         AiTool(
             CONSOLE,
@@ -58,6 +94,11 @@ class ProjectTools(
             schema(
                 "delay_seconds" to prop("number", "Seconds to wait before capturing, 0–120. Default 3."),
                 "run" to prop("boolean", "Run the open file first. Default false."),
+                "close_after" to prop(
+                    "boolean",
+                    "Stop the program and close the console once the screenshot is taken, so the user is back in " +
+                        "the editor. Default false.",
+                ),
             ),
         ),
         AiTool(
@@ -100,9 +141,14 @@ class ProjectTools(
 
     fun call(name: String, input: JSONObject): EditorTools.Result = try {
         when (name) {
-            RUN -> run(input.optInt("timeout_seconds", 20).coerceIn(1, 120))
+            RUN -> run(RUN, RunRequest(closeWhenDone = input.optBoolean(CLOSE_PROP, false), stopAfterSeconds = stopAfter(input)), timeout(input))
+            SCRATCH -> scratch(input.getString("code"), input.optBoolean(CLOSE_PROP, true), stopAfter(input), timeout(input))
             CONSOLE -> console(input.optInt("max_chars", 8000).coerceIn(200, 50_000))
-            SCREENSHOT -> screenshot(input.optDouble("delay_seconds", 3.0).let { if (it.isNaN()) 3.0 else it }.coerceIn(0.0, 120.0), input.optBoolean("run", false))
+            SCREENSHOT -> screenshot(
+                input.optDouble("delay_seconds", 3.0).let { if (it.isNaN()) 3.0 else it }.coerceIn(0.0, 120.0),
+                input.optBoolean("run", false),
+                input.optBoolean("close_after", false),
+            )
             CREATE -> create(input.getString("path"), input.getString("content"), input.optBoolean("overwrite", false))
             else -> error(name, "Unknown tool: $name")
         }
@@ -110,14 +156,18 @@ class ProjectTools(
         error(name, e.message ?: e.toString())
     }
 
-    /** Asks, runs the open file and waits for the console to start it: the new run, or why not. */
-    private fun startRun(tool: String): Pair<ConsoleLog.Snapshot?, EditorTools.Result?> {
-        val name = currentFile()?.name ?: "the open file"
+    private fun timeout(input: JSONObject) = input.optInt("timeout_seconds", 20).coerceIn(1, 120)
+
+    private fun stopAfter(input: JSONObject) = input.optInt(STOP_PROP, 0).coerceIn(0, MAX_STOP_SECONDS)
+
+    /** Asks, starts [request] and waits for the console to start it: the new run, or why not. */
+    private fun startRun(tool: String, request: RunRequest = RunRequest()): Pair<ConsoleLog.Snapshot?, EditorTools.Result?> {
+        val name = request.title ?: currentFile()?.name ?: "the open file"
         if (!ask(RUN, "Let the assistant run $name?", "It opens in the console. A program that's running now is stopped first.")) {
             return null to denied(tool, "The user didn't allow running $name.")
         }
         val before = ConsoleLog.read(context)?.runId
-        val problem = onMain { runOpenFile() }
+        val problem = onMain { startProgram(request) }
         if (problem != null) return null to error(tool, problem)
         val startBy = System.currentTimeMillis() + 15_000
         var snap = ConsoleLog.read(context)
@@ -129,16 +179,20 @@ class ProjectTools(
         return snap to null
     }
 
-    private fun run(timeout: Int): EditorTools.Result {
-        val name = currentFile()?.name ?: "the open file"
-        // Wait for the console to start this run, then for it to end or need the user.
-        val (started, failure) = startRun(RUN)
+    private fun run(tool: String, request: RunRequest, timeout: Int, detail: String? = null): EditorTools.Result {
+        val name = request.title ?: currentFile()?.name ?: "the open file"
+        // Wait for the console to start this run, then for it to end or need the user. With a time limit
+        // the console ends it, so wait for that (a window or an input prompt doesn't end the wait).
+        val (started, failure) = startRun(tool, request)
         if (failure != null) return failure
         var snap = started
-        val endBy = System.currentTimeMillis() + timeout * 1000L
+        val limited = request.stopAfterSeconds > 0
+        val waitSeconds = if (limited) maxOf(timeout, request.stopAfterSeconds + 10) else timeout
+        val endBy = System.currentTimeMillis() + waitSeconds * 1000L
         var windowSince = 0L
-        while (snap!!.running && !snap.waitingForInput && System.currentTimeMillis() < endBy) {
-            if (snap.windowOpen) {
+        while (snap!!.running && (limited || !snap.waitingForInput) && System.currentTimeMillis() < endBy) {
+            if (cancelled()) break
+            if (snap.windowOpen && !limited) {
                 if (windowSince == 0L) windowSince = System.currentTimeMillis()
                 if (System.currentTimeMillis() - windowSince > WINDOW_SETTLE_MS) break
             }
@@ -146,8 +200,23 @@ class ProjectTools(
             snap = ConsoleLog.read(context) ?: break
         }
         val last = snap!!
-        val report = report(last, MAX_RUN_CHARS, timeout)
-        return EditorTools.Result(ToolOutcome(report), "Ran $name: ${state(last, timeout)}", report)
+        val report = report(last, MAX_RUN_CHARS, waitSeconds)
+        val shown = if (detail != null) "$detail\n\n── output ──\n$report" else report
+        return EditorTools.Result(ToolOutcome(report), "Ran $name: ${state(last, waitSeconds)}", shown)
+    }
+
+    private fun scratch(code: String, closeWhenDone: Boolean, stopAfter: Int, timeout: Int): EditorTools.Result {
+        if (code.isBlank()) return error(SCRATCH, "code is empty.")
+        val file = scratchFile(context)
+        file.parentFile?.mkdirs()
+        file.writeText(code)
+        val workDir = base() ?: Workspace.root(context)
+        return run(
+            SCRATCH,
+            RunRequest(file, workDir, SCRATCH_TITLE, closeWhenDone, stopAfter),
+            timeout,
+            detail = code,
+        )
     }
 
     private fun console(maxChars: Int): EditorTools.Result {
@@ -157,7 +226,13 @@ class ProjectTools(
         return EditorTools.Result(ToolOutcome(report), "Read the console (${state(snap, null)})", report)
     }
 
-    private fun screenshot(delay: Double, runFirst: Boolean): EditorTools.Result {
+    private fun screenshot(delay: Double, runFirst: Boolean, closeAfter: Boolean): EditorTools.Result {
+        val result = capture(delay, runFirst)
+        if (closeAfter) ConsoleActivity.requestClose(context)
+        return result
+    }
+
+    private fun capture(delay: Double, runFirst: Boolean): EditorTools.Result {
         val startedAt: Long
         if (runFirst) {
             val (_, failure) = startRun(SCREENSHOT)
@@ -247,6 +322,7 @@ class ProjectTools(
         s.waitingForInput -> "waiting for input"
         s.windowOpen -> "window open"
         s.running -> if (timeout != null) "still running after ${timeout}s" else "running"
+        s.stopReason != null -> s.stopReason.replaceFirstChar { it.lowercase() }
         s.stoppedByUser -> "stopped by the user"
         else -> "exit code ${s.exitCode ?: 0}"
     }
@@ -258,6 +334,7 @@ class ProjectTools(
                 s.waitingForInput -> "still running, waiting for the user to type input in the console."
                 s.windowOpen -> "still running with its window open (a GUI program); the user is using it."
                 s.running -> if (timeout != null) "still running after $timeout seconds." else "still running."
+                s.stopReason != null -> s.stopReason.replaceFirstChar { it.lowercase() } + "."
                 s.stoppedByUser -> "stopped by the user before it finished."
                 else -> "finished with exit code ${s.exitCode ?: 0}."
             },
@@ -303,6 +380,21 @@ class ProjectTools(
         const val CONSOLE = "read_console"
         const val CREATE = "create_file"
         const val SCREENSHOT = "screenshot"
+        const val SCRATCH = "run_scratch"
+        private const val SCRATCH_TITLE = "Scratch script"
+        private const val CLOSE_PROP = "close_when_done"
+        private const val STOP_PROP = "stop_after_seconds"
+        private const val MAX_STOP_SECONDS = 600
+        private const val CLOSE_DOC =
+            "Close the console by itself as soon as the program ends, so the user is back in the editor without " +
+                "closing it; the output stays readable with read_console."
+        private const val STOP_DOC =
+            "Stop the program and close the console after this many seconds, 1–600: for games, windows and other " +
+                "programs that don't end by themselves (e.g. run a game for 10 s and read its log). The tool then " +
+                "waits for the whole run. Default: no limit."
+
+        /** Where run_scratch keeps its script: private to the app, replaced on each run. */
+        fun scratchFile(context: Context) = File(File(context.filesDir, "scratch"), "scratch.py")
         private const val READ = "read_file"
         private const val OVERWRITE = "overwrite"
         private const val POLL_MS = 200L
@@ -310,6 +402,6 @@ class ProjectTools(
         private const val MAX_RUN_CHARS = 12_000
         private const val MAX_SHOT_CHARS = 3_000
         private const val MAX_READ_BYTES = 1_000_000L
-        val NAMES = setOf(RUN, CONSOLE, CREATE, SCREENSHOT)
+        val NAMES = setOf(RUN, CONSOLE, CREATE, SCREENSHOT, SCRATCH)
     }
 }
