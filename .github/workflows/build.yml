@@ -51,6 +51,9 @@ jobs:
       - name: 3D scene test (Python, draws offscreen on Mesa)
         run: python tests/scene/test_scene.py
 
+      - name: Generated assets and example games test (Python, runs the games offscreen on Mesa)
+        run: python tests/games/test_games.py
+
       - name: Unit tests
         run: ./gradlew --no-daemon testDebugUnitTest
 

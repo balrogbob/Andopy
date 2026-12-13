@@ -1,0 +1,720 @@
+"""Texture-atlas layouts shared by the mesh and the texture generator.
+
+Every model uses ONE texture: an atlas split into a grid of material tiles.
+The mesh generator writes UVs that point into these tiles and the texture
+generator paints them, so any atlas of the same layout (any camo scheme, any
+team colour, textured or flat) fits any model of that layout. To recolour a
+unit for another team, swap the atlas.
+
+There is one layout per theme. "rts" (8x8: camo, team colour, military and
+structure materials) is the default; kits add their own, such as "urban"
+(8x16: roads, signs, shopfronts, car paints). A model names its layout in
+model.meta["atlas"] (missing = "rts"), and every exporter follows it.
+
+UV convention: (0, 0) is the TOP-LEFT of the image (the glTF convention).
+The OBJ exporter flips v, because OBJ puts (0, 0) at the bottom-left.
+
+This module only needs the standard library.
+"""
+
+GRID = 8  # tiles per row/column (64 slots; unused slots are reserved)
+
+# Order matters: index -> tile position (row-major, row 0 at the top).
+SLOTS = [
+    "paint",     # main camouflage paint
+    "panel",     # plated panels in the secondary colour, with seams and rivets
+    "team",      # team colour
+    "metal",     # bare, brushed steel
+    "gunmetal",  # dark metal: barrels, hubs, engines
+    "tread",     # tank-track links
+    "rubber",    # tyres, black rubber
+    "glass",     # canopies, windows
+    "deck",      # wooden deck planks
+    "hull_low",  # anti-fouling red under a ship's waterline
+    "skin",      # skin
+    "cloth",     # uniform fabric
+    "leather",   # boots, belts, straps
+    "glow",      # lights and engine exhaust (draw unlit if you can)
+    "insignia",  # team roundel on the paint colour
+    "grille",    # vents and slats
+    # --- structures, props and resources
+    "concrete",    # cast concrete with formwork lines
+    "brick",       # red brick
+    "roof_tile",   # clay roof tiles
+    "roof_metal",  # corrugated metal sheet
+    "plaster",     # rendered/plastered wall
+    "stone",       # stone blocks
+    "planks",      # wooden wall planks (vertical)
+    "window",      # a grid of window panes (some lit)
+    "door",        # metal door / hangar door
+    "hazard",      # yellow and black warning stripes
+    "sandbag",     # stacked sandbags
+    "camo_net",    # camouflage netting
+    "canvas",      # tent canvas
+    "pad",         # asphalt pad with a painted marking
+    "bark",        # tree bark
+    "leaves",      # broadleaf foliage
+    "pine",        # conifer needles
+    "palm",        # palm fronds
+    "rock",        # natural rock
+    "dirt",        # bare earth
+    "grass",       # grass (prop bases, turf roofs)
+    "char",        # burnt, sooty surface (wrecks, ruins)
+    "rubble",      # broken concrete and brick
+    "rust",        # rusted metal
+    "crate",       # wooden crate with a frame
+    "drum",        # oil drum with ribs
+    "ore",         # gold ore crystals (resource)
+    "crystal",     # blue crystal (resource)
+    "oil",         # glossy crude oil
+    "solar",       # solar panel cells
+]
+SLOT_INDEX = {name: i for i, name in enumerate(SLOTS)}
+
+# Fraction of each tile left as a border inside the tile, so texture filtering
+# and mipmaps do not bleed the neighbouring tiles in.
+PAD = 0.04
+
+SCHEMES = {
+    "woodland": {
+        "camo": [(78, 86, 54), (104, 96, 62), (52, 50, 36), (30, 32, 26)],
+        "panel": (84, 90, 62),
+        "cloth": (92, 96, 66),
+    },
+    "desert": {
+        "camo": [(198, 172, 122), (170, 142, 98), (142, 114, 80)],
+        "panel": (182, 158, 112),
+        "cloth": (190, 170, 126),
+    },
+    "arctic": {
+        "camo": [(228, 232, 234), (184, 190, 194), (122, 128, 132)],
+        "panel": (212, 216, 220),
+        "cloth": (222, 224, 228),
+    },
+    "navy": {
+        "camo": [(124, 132, 140), (110, 118, 126)],
+        "panel": (102, 110, 118),
+        "cloth": (54, 64, 90),
+    },
+    "urban": {
+        "camo": [(132, 134, 138), (98, 100, 104), (162, 164, 168), (62, 64, 68)],
+        "panel": (112, 114, 118),
+        "cloth": (92, 94, 100),
+    },
+}
+
+TEAMS = {
+    "red": (204, 42, 36),
+    "blue": (40, 92, 214),
+    "green": (52, 172, 62),
+    "yellow": (232, 192, 40),
+    "purple": (142, 62, 192),
+    "orange": (236, 122, 30),
+    "cyan": (40, 192, 202),
+    "white": (232, 232, 232),
+    "black": (40, 40, 44),
+}
+
+# Plain colours for the materials that do not depend on the scheme or team.
+FIXED_COLOURS = {
+    "metal": (150, 154, 158),
+    "gunmetal": (58, 60, 64),
+    "tread": (60, 58, 54),
+    "rubber": (34, 34, 36),
+    "glass": (90, 140, 180),
+    "deck": (150, 116, 76),
+    "hull_low": (140, 46, 40),
+    "skin": (214, 164, 128),
+    "leather": (70, 50, 34),
+    "glow": (255, 200, 90),
+    "grille": (44, 46, 48),
+    "concrete": (150, 148, 142),
+    "brick": (150, 70, 52),
+    "roof_tile": (160, 80, 56),
+    "roof_metal": (120, 126, 130),
+    "plaster": (206, 196, 176),
+    "stone": (140, 134, 124),
+    "planks": (128, 92, 58),
+    "window": (60, 90, 120),
+    "door": (88, 92, 96),
+    "hazard": (230, 190, 30),
+    "sandbag": (170, 150, 108),
+    "camo_net": (80, 92, 56),
+    "canvas": (150, 142, 108),
+    "pad": (62, 62, 64),
+    "bark": (90, 66, 44),
+    "leaves": (66, 112, 44),
+    "pine": (40, 78, 46),
+    "palm": (92, 136, 52),
+    "rock": (120, 116, 110),
+    "dirt": (112, 84, 56),
+    "grass": (82, 124, 46),
+    "char": (36, 32, 30),
+    "rubble": (128, 122, 114),
+    "rust": (130, 70, 36),
+    "crate": (150, 112, 66),
+    "drum": (60, 90, 60),
+    "ore": (220, 176, 50),
+    "crystal": (70, 170, 230),
+    "oil": (20, 20, 24),
+    "solar": (30, 50, 90),
+}
+
+
+def parse_colour(value):
+    """Accept a team name, '#rrggbb', 'rrggbb' or an (r, g, b) tuple."""
+    if isinstance(value, (tuple, list)):
+        return tuple(int(c) for c in value[:3])
+    text = str(value).strip().lower()
+    if text in TEAMS:
+        return TEAMS[text]
+    text = text.lstrip("#")
+    if len(text) == 6:
+        try:
+            return tuple(int(text[i:i + 2], 16) for i in (0, 2, 4))
+        except ValueError:
+            pass
+    raise ValueError(f"unknown colour {value!r}: use one of {sorted(TEAMS)} or #rrggbb")
+
+
+def scheme(name):
+    try:
+        return SCHEMES[name]
+    except KeyError:
+        raise ValueError(f"unknown scheme {name!r}: use one of {sorted(SCHEMES)}") from None
+
+
+def slot_colours(scheme_name="woodland", team="blue", layout_="rts"):
+    """Average colour of every slot: used for vertex colours and fallbacks."""
+    lay = layout(layout_)
+    if lay.name != "rts":
+        return dict(lay.colours)
+    s = scheme(scheme_name)
+    team_rgb = parse_colour(team)
+    camo = s["camo"]
+    avg = tuple(sum(c[i] for c in camo) // len(camo) for i in range(3))
+    colours = dict(FIXED_COLOURS)
+    colours.update(paint=avg, panel=s["panel"], team=team_rgb, cloth=s["cloth"], insignia=team_rgb)
+    return colours
+
+
+# --------------------------------------------------------------------------- layouts
+
+class Layout:
+    """A grid of named material tiles: `cols` x `rows` tiles, row-major from the top-left.
+
+    colours: average colour of each material (vertex colours, flat style, fallbacks)
+    unlit:   materials that emit light (draw them unlit if you can)
+    graphic: materials whose tile is a design (signs, windows, stripes) that the
+             flat style keeps, posterized, instead of filling with one colour
+    cutout:  materials with see-through holes (chain-link, netting): the atlas
+             gets an alpha channel, and exporters give them an alpha-masked material
+    """
+
+    def __init__(self, name, slots, cols=8, rows=8, colours=None, unlit=(), graphic=(), cutout=()):
+        if len(slots) > cols * rows:
+            raise ValueError(f"layout {name!r}: {len(slots)} slots do not fit {cols}x{rows}")
+        if len(set(slots)) != len(slots):
+            raise ValueError(f"layout {name!r} repeats a slot")
+        self.name, self.slots, self.cols, self.rows = name, list(slots), cols, rows
+        self.index = {n: i for i, n in enumerate(self.slots)}
+        self.colours = dict(colours or {})
+        self.unlit = set(unlit)
+        self.graphic = set(graphic)
+        self.cutout = set(cutout)
+        if self.cutout & self.unlit:
+            raise ValueError(f"layout {name!r}: a material cannot be both unlit and cutout")
+
+    def __contains__(self, material):
+        return material in self.index
+
+    def cell(self, material):
+        try:
+            i = self.index[material]
+        except KeyError:
+            raise KeyError(f"material {material!r} is not in the {self.name!r} atlas layout") from None
+        return i % self.cols, i // self.cols
+
+    def tile_rect(self, material):
+        """(u0, v0, u1, v1) of a material's tile, padding included."""
+        col, row = self.cell(material)
+        return col / self.cols, row / self.rows, (col + 1) / self.cols, (row + 1) / self.rows
+
+    def to_atlas(self, material, u, v):
+        """Map a tile-local (u, v) in [0, 1] to atlas UVs, inside the padding."""
+        col, row = self.cell(material)
+        u = min(max(u, 0.0), 1.0)
+        v = min(max(v, 0.0), 1.0)
+        span = 1.0 - 2.0 * PAD
+        return (col + PAD + u * span) / self.cols, (row + PAD + v * span) / self.rows
+
+    def image_size(self, tile):
+        """(width, height) in pixels of an atlas with `tile`-pixel tiles."""
+        return self.cols * tile, self.rows * tile
+
+
+LAYOUTS = {}
+
+
+def register_layout(layout):
+    LAYOUTS[layout.name] = layout
+    return layout
+
+
+def layout(which="rts"):
+    """A Layout from a Layout, a layout name, or a model (its meta["atlas"])."""
+    if isinstance(which, Layout):
+        return which
+    if which is None:
+        which = "rts"
+    if not isinstance(which, str):
+        which = getattr(which, "meta", {}).get("atlas", "rts")
+    try:
+        return LAYOUTS[which]
+    except KeyError:
+        raise ValueError(f"unknown atlas layout {which!r}: use one of {sorted(LAYOUTS)}") from None
+
+
+def tile_rect(material, layout_="rts"):
+    """(u0, v0, u1, v1) of a material's tile, padding included."""
+    return layout(layout_).tile_rect(material)
+
+
+def to_atlas(material, u, v, layout_="rts"):
+    """Map a tile-local (u, v) in [0, 1] to atlas UVs, inside the padding."""
+    return layout(layout_).to_atlas(material, u, v)
+
+
+RTS = register_layout(Layout(
+    "rts", SLOTS, 8, 8, FIXED_COLOURS, unlit={"glow"},
+    graphic={"insignia", "grille", "window", "door", "hazard", "crate", "solar", "pad", "tread", "drum"}))
+
+# --------------------------------------------------------------------------- urban layout
+
+URBAN_SLOTS = [
+    # shared with the rts atlas (painted the same way)
+    "metal", "gunmetal", "rubber", "glass", "glow", "grille", "concrete", "brick",
+    "roof_tile", "roof_metal", "plaster", "stone", "planks", "window", "door", "hazard",
+    "canvas", "bark", "leaves", "pine", "grass", "dirt", "rust", "crate",
+    "drum", "rubble", "char", "sandbag", "rock",
+    # roads
+    "asphalt", "paving", "kerb", "road_white", "road_yellow", "cobble", "manhole", "gravel",
+    # sign faces (each tile is the whole sign) and their backs
+    "sign_stop", "sign_yield", "sign_speed", "sign_noentry", "sign_warning", "sign_info",
+    "sign_parking", "sign_street", "sign_crossing", "sign_noparking", "sign_direction", "sign_back",
+    # lights (unlit)
+    "lamp_red", "lamp_amber", "lamp_green", "lamp_white",
+    # city
+    "shopfront", "awning_red", "awning_green", "awning_blue", "billboard", "neon_pink", "neon_cyan",
+    "roof_tar", "siding", "shingle", "office_glass", "office_band", "shop_sign",
+    # vehicles
+    "car_red", "car_blue", "car_white", "car_black", "car_yellow", "car_silver", "car_green",
+    # odds and ends
+    "plastic_green", "plastic_grey", "plastic_blue", "orange", "water", "poster", "white_paint",
+    # building sites (sitetex.py)
+    "machine_yellow", "primer", "galvanised", "rebar", "track", "tyre", "plywood", "osb",
+    "chainlink", "weld_mesh", "netting", "tarp_blue", "sand", "mud", "container_red", "container_blue",
+    "container_green", "cabin", "cast_concrete", "blocks", "bags", "lumber", "stripe_red", "hoarding",
+    "site_sign",
+    # suburbs and small towns (towntex.py)
+    "siding_blue", "siding_cream", "siding_sage", "barn_red", "shingle_dark", "brick_buff", "garage_door",
+    "house_window", "shutter", "front_door", "lawn", "mulch", "flowers", "hedge", "pool_tile", "hay",
+    "town_sign", "clock", "church_window", "fuel_pump", "town_sign_2",
+]
+
+URBAN_COLOURS = {k: FIXED_COLOURS[k] for k in URBAN_SLOTS if k in FIXED_COLOURS}
+URBAN_COLOURS.update({
+    "asphalt": (58, 60, 62), "paving": (168, 164, 156), "kerb": (186, 182, 174), "road_white": (232, 232, 226),
+    "road_yellow": (232, 186, 40), "cobble": (122, 116, 108), "manhole": (70, 70, 72), "gravel": (136, 130, 120),
+    "sign_stop": (196, 30, 36), "sign_yield": (222, 210, 200), "sign_speed": (226, 222, 216),
+    "sign_noentry": (196, 34, 36), "sign_warning": (228, 196, 60), "sign_info": (34, 82, 170),
+    "sign_parking": (34, 82, 170), "sign_street": (32, 110, 60), "sign_crossing": (40, 100, 190),
+    "sign_noparking": (40, 80, 170), "sign_direction": (30, 104, 64), "sign_back": (150, 152, 154),
+    "lamp_red": (250, 40, 30), "lamp_amber": (255, 170, 20), "lamp_green": (40, 240, 110),
+    "lamp_white": (255, 244, 214),
+    "shopfront": (70, 96, 116), "awning_red": (176, 40, 40), "awning_green": (40, 120, 70),
+    "awning_blue": (40, 76, 150), "billboard": (200, 180, 120), "neon_pink": (255, 70, 190),
+    "neon_cyan": (60, 240, 255), "roof_tar": (56, 56, 58), "siding": (196, 202, 196), "shingle": (84, 74, 70),
+    "office_glass": (80, 120, 150), "office_band": (150, 154, 158), "shop_sign": (220, 210, 180),
+    "car_red": (176, 28, 30), "car_blue": (30, 70, 160), "car_white": (230, 230, 228), "car_black": (30, 30, 34),
+    "car_yellow": (236, 186, 20), "car_silver": (170, 174, 178), "car_green": (40, 100, 60),
+    "plastic_green": (40, 110, 60), "plastic_grey": (96, 100, 104), "plastic_blue": (40, 90, 170),
+    "orange": (240, 110, 20), "water": (50, 110, 150), "poster": (200, 170, 120), "white_paint": (236, 236, 230),
+    "machine_yellow": (228, 170, 24), "primer": (140, 58, 40), "galvanised": (168, 172, 172), "rebar": (120, 68, 40),
+    "track": (66, 64, 62), "tyre": (40, 40, 42), "plywood": (208, 174, 122), "osb": (196, 160, 104),
+    "chainlink": (150, 156, 158), "weld_mesh": (160, 164, 164), "netting": (40, 112, 60), "tarp_blue": (40, 96, 180),
+    "sand": (204, 176, 128), "mud": (98, 76, 54), "container_red": (150, 46, 34), "container_blue": (36, 76, 130),
+    "container_green": (48, 100, 62), "cabin": (222, 222, 214), "cast_concrete": (170, 168, 160),
+    "blocks": (176, 174, 166), "bags": (196, 184, 156), "lumber": (204, 166, 112), "stripe_red": (218, 134, 130),
+    "hoarding": (60, 90, 80), "site_sign": (210, 214, 220),
+    "siding_blue": (132, 158, 182), "siding_cream": (224, 212, 180), "siding_sage": (150, 168, 140),
+    "barn_red": (138, 40, 32), "shingle_dark": (60, 60, 64), "brick_buff": (196, 164, 120),
+    "garage_door": (226, 224, 218), "house_window": (120, 150, 170), "shutter": (44, 70, 60),
+    "front_door": (120, 34, 36), "lawn": (88, 140, 60), "mulch": (96, 62, 40), "flowers": (120, 110, 70),
+    "hedge": (52, 96, 46), "pool_tile": (90, 170, 200), "hay": (206, 176, 96), "town_sign": (200, 190, 160), "town_sign_2": (200, 190, 160),
+    "clock": (220, 216, 204), "church_window": (120, 90, 120), "fuel_pump": (200, 70, 60),
+})
+
+URBAN = register_layout(Layout(
+    "urban", URBAN_SLOTS, 8, 16, URBAN_COLOURS,
+    unlit={"glow", "lamp_red", "lamp_amber", "lamp_green", "lamp_white", "neon_pink", "neon_cyan"},
+    graphic={"grille", "window", "door", "hazard", "crate", "drum", "manhole", "shopfront", "billboard",
+             "awning_red", "awning_green", "awning_blue", "office_glass", "shop_sign", "poster", "siding",
+             "brick", "track", "tyre", "blocks", "bags", "lumber", "stripe_red", "hoarding", "site_sign", "cabin",
+             "container_red", "container_blue", "container_green", "cast_concrete", "chainlink", "weld_mesh",
+             "siding_blue", "siding_cream", "siding_sage", "barn_red", "shingle_dark", "brick_buff", "garage_door",
+             "house_window", "shutter", "front_door", "lawn", "flowers", "pool_tile", "town_sign", "clock",
+             "church_window", "fuel_pump", "town_sign_2"}
+    | {s for s in URBAN_SLOTS if s.startswith("sign_")},
+    cutout={"chainlink", "weld_mesh", "netting"}))
+
+
+KITBASH_SLOTS = [
+    # shared with the rts and urban atlases
+    "metal", "gunmetal", "rubber", "glass", "glow", "grille", "concrete", "brick",
+    "plaster", "stone", "planks", "window", "door", "hazard", "canvas", "rust",
+    "crate", "drum", "rock", "bark", "leaves", "cobble", "water", "orange",
+    "lamp_red", "lamp_amber", "lamp_green", "lamp_white", "neon_pink", "neon_cyan", "white_paint", "roof_tile",
+    # hard surface
+    "panel_light", "panel_dark", "panel_lines", "plate_bolted", "tread_plate", "vent", "louvre", "hex_mesh",
+    "carbon", "chrome", "brass", "copper", "gold", "bronze", "iron", "heat",
+    "paint_red", "paint_yellow", "paint_blue", "paint_white", "paint_green", "paint_orange", "paint_black",
+    "decal_marks", "screen", "light_strip", "hose", "cable",
+    # stone and wood
+    "marble", "sandstone", "ashlar", "carved", "slate", "moss_stone", "terracotta", "dark_wood", "oak",
+    # fantasy
+    "rune_glow", "crystal", "fire", "stained_glass", "leather", "cloth_red", "cloth_blue", "cloth_purple",
+    "bone", "obsidian",
+]
+
+
+def _kitbash_colours():
+    from_urban = {k: URBAN_COLOURS[k] for k in KITBASH_SLOTS if k in URBAN_COLOURS}
+    from_fixed = {k: FIXED_COLOURS[k] for k in KITBASH_SLOTS if k in FIXED_COLOURS}
+    out = dict(from_fixed)
+    out.update(from_urban)
+    out.update(KITBASH_COLOURS)
+    return out
+
+
+KITBASH_COLOURS = {
+    "panel_light": (178, 182, 184), "panel_dark": (72, 76, 82), "panel_lines": (148, 152, 156),
+    "plate_bolted": (120, 124, 128), "tread_plate": (140, 142, 144), "vent": (64, 66, 70),
+    "louvre": (110, 114, 118), "hex_mesh": (60, 62, 66), "carbon": (40, 42, 46), "chrome": (196, 200, 206),
+    "brass": (196, 160, 82), "copper": (184, 104, 64), "gold": (230, 184, 60), "bronze": (150, 104, 56),
+    "iron": (58, 58, 60), "heat": (150, 120, 120), "paint_red": (170, 40, 34), "paint_yellow": (226, 178, 30),
+    "paint_blue": (40, 76, 150), "paint_white": (222, 222, 216), "paint_green": (58, 100, 62),
+    "paint_orange": (226, 110, 30), "paint_black": (34, 34, 38), "decal_marks": (150, 154, 158),
+    "screen": (40, 200, 190), "light_strip": (140, 230, 255), "hose": (40, 40, 42), "cable": (30, 30, 32),
+    "marble": (226, 224, 218), "sandstone": (204, 170, 120), "ashlar": (156, 150, 140), "carved": (150, 144, 134),
+    "slate": (70, 74, 82), "moss_stone": (110, 118, 92), "terracotta": (180, 96, 64), "dark_wood": (70, 46, 30),
+    "oak": (150, 110, 66), "rune_glow": (70, 210, 255), "crystal": (150, 110, 240), "fire": (255, 150, 40),
+    "stained_glass": (120, 60, 140), "leather": (104, 70, 44), "cloth_red": (150, 30, 36),
+    "cloth_blue": (36, 60, 130), "cloth_purple": (90, 40, 110), "bone": (222, 210, 182), "obsidian": (24, 20, 30),
+}
+
+KITBASH = register_layout(Layout(
+    "kitbash", KITBASH_SLOTS, 8, 16, _kitbash_colours(),
+    unlit={"glow", "lamp_red", "lamp_amber", "lamp_green", "lamp_white", "neon_pink", "neon_cyan", "screen",
+           "light_strip", "rune_glow", "fire", "crystal", "stained_glass"},
+    graphic={"grille", "window", "door", "hazard", "crate", "drum", "brick", "panel_light", "panel_dark",
+             "panel_lines", "plate_bolted", "tread_plate", "vent", "louvre", "hex_mesh", "carbon", "decal_marks",
+             "screen", "light_strip", "ashlar", "carved", "slate", "rune_glow", "stained_glass", "moss_stone"}))
+
+
+# --------------------------------------------------------------------------- rustic layout
+
+RUSTIC_SLOTS = [
+    # shared with the other atlases (painted the same way)
+    "metal", "gunmetal", "glass", "glow", "brick", "plaster", "stone", "planks",
+    "canvas", "bark", "leaves", "pine", "grass", "dirt", "rust", "crate",
+    "rock", "cobble", "gravel", "water", "white_paint", "lamp_amber", "roof_metal", "roof_tile",
+    "fire", "iron", "brass", "gold", "slate", "ashlar", "moss_stone", "terracotta",
+    "dark_wood", "oak", "leather", "cloth_red", "cloth_blue", "stained_glass", "sand", "mud",
+    "hay", "flowers", "hedge",
+    # timber, earth and stone (towntex.py)
+    "weathered", "boards_red", "boards_white", "boards_blue", "boards_green", "adobe", "daub", "thatch",
+    "wood_shingle", "fieldstone", "logs", "log_end",
+    # fittings
+    "window_old", "window_leaded", "door_plank", "barrel", "sacks", "rope",
+    # signs and cloth
+    "sign_western", "sign_medieval", "wanted", "stripes_red", "stripes_blue", "cloth_green", "sign_western_2",
+]
+
+RUSTIC_COLOURS = {
+    "weathered": (140, 128, 112), "boards_red": (150, 60, 46), "boards_white": (214, 208, 192),
+    "boards_blue": (90, 112, 136), "boards_green": (96, 120, 90), "adobe": (196, 152, 110), "daub": (222, 208, 176),
+    "thatch": (172, 140, 84), "wood_shingle": (120, 92, 64), "fieldstone": (140, 134, 122), "logs": (128, 92, 60),
+    "log_end": (178, 140, 96), "window_old": (90, 110, 120), "window_leaded": (100, 110, 110),
+    "door_plank": (110, 76, 48), "barrel": (120, 82, 50), "sacks": (180, 156, 112), "rope": (176, 150, 104),
+    "sign_western": (90, 70, 50), "sign_western_2": (90, 70, 50), "sign_medieval": (110, 80, 50), "wanted": (214, 196, 150),
+    "stripes_red": (200, 120, 110), "stripes_blue": (120, 140, 190), "cloth_green": (50, 100, 56),
+}
+
+
+def _rustic_colours():
+    out = {}
+    for src in (FIXED_COLOURS, URBAN_COLOURS, KITBASH_COLOURS, RUSTIC_COLOURS):
+        out.update({k: v for k, v in src.items() if k in RUSTIC_SLOTS})
+    return out
+
+
+RUSTIC = register_layout(Layout(
+    "rustic", RUSTIC_SLOTS, 8, 16, _rustic_colours(),
+    unlit={"glow", "lamp_amber", "fire"},
+    graphic={"brick", "crate", "ashlar", "slate", "moss_stone", "stained_glass", "flowers", "weathered",
+             "boards_red", "boards_white", "boards_blue", "boards_green", "thatch", "wood_shingle", "fieldstone",
+             "logs", "log_end", "window_old", "window_leaded", "door_plank", "barrel", "rope", "sign_western",
+             "sign_western_2", "sign_medieval", "wanted", "stripes_red", "stripes_blue", "roof_tile", "roof_metal"}))
+
+
+# --------------------------------------------------------------------------- wilds layout
+
+WILDS_SLOTS = [
+    # shared with the other atlases (painted the same way)
+    "metal", "iron", "rust", "glow", "fire", "planks", "dark_wood", "oak",
+    "logs", "log_end", "weathered", "canvas", "rope", "leather", "cloth_red", "cloth_blue",
+    "stripes_red", "stripes_blue", "crate", "barrel", "sacks", "thatch", "hay", "flowers",
+    "stone", "ashlar", "carved", "sandstone", "moss_stone", "terracotta", "adobe", "bone",
+    "gold", "crystal", "obsidian", "char", "bark", "leaves", "pine", "palm",
+    "rock", "dirt", "grass", "sand", "mud", "water", "gravel",
+    # forest (naturetex.py)
+    "bark_birch", "bark_dark", "bark_red", "leaves_dark", "leaves_light", "leaves_autumn", "leaves_gold", "blossom",
+    "willow", "pine_dark", "snow", "ice", "moss", "fern", "forest_floor", "needles",
+    "mushroom_red", "mushroom_brown", "fungus", "lichen", "reeds", "lily_pad", "berries", "trail",
+    "ash",
+    # desert (naturetex.py)
+    "cactus", "agave", "sage", "dry_grass", "twigs", "palm_trunk", "dune", "cracked_earth",
+    "red_rock", "red_sand", "salt", "bloom", "rug",
+]
+
+WILDS_COLOURS = {
+    "bark_birch": (214, 210, 200), "bark_dark": (62, 50, 40), "bark_red": (128, 70, 48),
+    "leaves_dark": (40, 84, 40), "leaves_light": (110, 160, 60), "leaves_autumn": (196, 92, 38),
+    "leaves_gold": (214, 168, 50), "blossom": (236, 170, 190), "willow": (120, 150, 70), "pine_dark": (34, 64, 44),
+    "snow": (236, 240, 246), "ice": (180, 214, 236), "moss": (86, 118, 50), "fern": (70, 130, 56),
+    "forest_floor": (96, 74, 50), "needles": (130, 94, 60), "mushroom_red": (190, 40, 36),
+    "mushroom_brown": (140, 100, 64), "fungus": (226, 214, 186), "lichen": (128, 132, 112), "reeds": (150, 150, 80),
+    "lily_pad": (60, 120, 60), "berries": (60, 90, 50), "trail": (150, 120, 86), "ash": (96, 94, 92),
+    "cactus": (80, 128, 72), "agave": (100, 140, 130), "sage": (140, 150, 120), "dry_grass": (196, 170, 110),
+    "twigs": (150, 120, 84), "palm_trunk": (130, 100, 70), "dune": (222, 190, 136), "cracked_earth": (190, 150, 110),
+    "red_rock": (176, 96, 62), "red_sand": (200, 120, 78), "salt": (236, 232, 222), "bloom": (230, 80, 120),
+    "rug": (150, 50, 40),
+}
+
+
+def _wilds_colours():
+    out = {}
+    for src in (FIXED_COLOURS, URBAN_COLOURS, KITBASH_COLOURS, RUSTIC_COLOURS, WILDS_COLOURS):
+        out.update({k: v for k, v in src.items() if k in WILDS_SLOTS})
+    return out
+
+
+WILDS = register_layout(Layout(
+    "wilds", WILDS_SLOTS, 8, 16, _wilds_colours(),
+    unlit={"glow", "fire"},
+    graphic={"crate", "barrel", "flowers", "thatch", "logs", "log_end", "weathered", "stripes_red", "stripes_blue",
+             "ashlar", "carved", "moss_stone", "bark_birch", "blossom", "mushroom_red", "lily_pad", "berries",
+             "cactus", "palm_trunk", "cracked_earth", "red_rock", "bloom", "rug"}))
+
+
+# --------------------------------------------------------------------------- neon (cyber city kit)
+
+NEON_SLOTS = [
+    # shared with the other layouts (painted the same way)
+    "metal", "gunmetal", "rubber", "glass", "glow", "grille", "concrete", "brick",
+    "plaster", "window", "door", "hazard", "rust", "crate", "drum", "water",
+    "asphalt", "paving", "kerb", "road_white", "road_yellow", "manhole", "gravel", "roof_tar",
+    "lamp_red", "lamp_amber", "lamp_green", "lamp_white", "neon_pink", "neon_cyan", "light_strip", "screen",
+    "billboard", "poster", "shopfront", "office_glass", "office_band", "garage_door", "chainlink", "galvanised",
+    "panel_light", "panel_dark", "panel_lines", "plate_bolted", "tread_plate", "vent", "louvre", "hex_mesh",
+    "carbon", "chrome", "cable", "hose", "decal_marks", "tyre", "plastic_grey", "white_paint",
+    "paint_red", "paint_yellow", "paint_blue", "paint_white", "paint_black", "paint_orange", "leaves", "bark",
+    "car_red", "car_blue", "car_white", "car_black", "car_silver", "car_yellow",
+    # neon and signs (lit)
+    "neon_green", "neon_yellow", "neon_purple", "neon_orange", "glyph_sign", "glyph_bar", "arrow_sign",
+    "cross_sign", "holo", "holo_ad", "led_ad", "ad_screen", "data_wall", "lane_glow", "thruster", "vending",
+    # facades
+    "night_windows", "tower_glass", "mirror_glass", "megablock", "panel_cyber", "streaked_concrete", "wall_tile",
+    "roll_shutter", "capsule", "graffiti", "menu_board", "cable_bundle",
+    # ground and vehicles
+    "wet_asphalt", "wet_paving", "grate", "drone_pad", "taxi",
+]
+
+NEON_COLOURS = {
+    "neon_green": (80, 255, 140), "neon_yellow": (255, 230, 70), "neon_purple": (170, 90, 255),
+    "neon_orange": (255, 140, 40), "glyph_sign": (60, 30, 60), "glyph_bar": (40, 30, 70), "arrow_sign": (40, 40, 50),
+    "cross_sign": (40, 200, 120), "holo": (90, 200, 255), "holo_ad": (120, 160, 255), "led_ad": (180, 60, 160),
+    "ad_screen": (200, 80, 140), "data_wall": (20, 120, 60), "lane_glow": (80, 230, 255), "thruster": (120, 200, 255),
+    "vending": (200, 210, 230), "night_windows": (70, 70, 80), "tower_glass": (40, 56, 80),
+    "mirror_glass": (34, 40, 52), "megablock": (120, 118, 112), "panel_cyber": (44, 48, 58),
+    "streaked_concrete": (110, 108, 104), "wall_tile": (190, 190, 180), "roll_shutter": (130, 134, 138),
+    "capsule": (200, 200, 196), "graffiti": (120, 110, 120), "menu_board": (60, 40, 30), "cable_bundle": (50, 50, 56),
+    "wet_asphalt": (40, 42, 48), "wet_paving": (84, 84, 90), "grate": (70, 72, 76), "drone_pad": (60, 62, 66),
+    "taxi": (236, 190, 40),
+}
+
+
+def _neon_colours():
+    out = {}
+    for src in (FIXED_COLOURS, URBAN_COLOURS, KITBASH_COLOURS, RUSTIC_COLOURS, WILDS_COLOURS, NEON_COLOURS):
+        out.update({k: v for k, v in src.items() if k in NEON_SLOTS})
+    return out
+
+
+NEON = register_layout(Layout(
+    "neon", NEON_SLOTS, 8, 16, _neon_colours(),
+    unlit={"glow", "lamp_red", "lamp_amber", "lamp_green", "lamp_white", "neon_pink", "neon_cyan", "light_strip",
+           "screen", "neon_green", "neon_yellow", "neon_purple", "neon_orange", "glyph_sign", "glyph_bar",
+           "arrow_sign", "cross_sign", "holo", "holo_ad", "led_ad", "ad_screen", "data_wall", "lane_glow", "thruster",
+           "vending"},
+    graphic={"window", "door", "hazard", "crate", "drum", "manhole", "billboard", "poster", "shopfront",
+             "office_glass", "office_band", "garage_door", "screen", "decal_marks", "vent", "louvre", "hex_mesh",
+             "tread_plate", "glyph_sign", "glyph_bar", "arrow_sign", "cross_sign", "holo_ad", "led_ad", "ad_screen",
+             "data_wall", "vending", "night_windows", "tower_glass", "megablock", "panel_cyber", "wall_tile",
+             "roll_shutter", "capsule", "graffiti", "menu_board", "cable_bundle", "grate", "drone_pad", "taxi"},
+    cutout={"chainlink"}))
+
+
+# --------------------------------------------------------------------------- characters and items ("folk")
+
+FOLK_SLOTS = [
+    # shared with the other layouts (painted the same way)
+    "metal", "gunmetal", "rubber", "glass", "glow", "canvas", "leather", "bone",
+    "brass", "bronze", "chrome", "copper", "crystal", "dark_wood", "oak", "fire",
+    "gold", "iron", "rope", "sacks", "hay", "cloth_red", "cloth_blue", "cloth_green",
+    "cloth_purple", "rune_glow", "neon_cyan", "neon_pink", "light_strip", "screen", "carbon", "panel_dark",
+    "plastic_grey", "rust", "paint_black", "paint_white", "paint_red", "paint_yellow",
+    # skin, faces (see-through decals over the skin) and hair
+    "skin_pale", "skin_light", "skin_tan", "skin_olive", "skin_brown", "skin_deep", "skin_green", "skin_grey",
+    "face_real", "face_real_stern", "face_stylized", "face_stylized_smile", "face_chibi", "face_chibi_happy",
+    "hair_black", "hair_brown", "hair_auburn", "hair_blonde", "hair_red", "hair_grey", "hair_white", "hair_blue",
+    "hair_pink",
+    # cloth and leather
+    "cloth_white", "cloth_black", "cloth_grey", "cloth_brown", "cloth_tan", "cloth_yellow", "cloth_orange",
+    "cloth_teal", "cloth_navy", "cloth_maroon", "cloth_olive", "denim", "plaid", "pinstripe", "camo_cloth", "knit",
+    "linen", "hi_vis", "tech_suit", "trim_gold", "trim_silver", "leather_dark", "leather_red", "fur", "suede",
+    # armour, metal and wood
+    "chainmail", "plate", "plate_dark", "plate_gold", "steel", "silver", "blade", "blade_glow", "wood_light",
+    # gems, magic and potions
+    "gem_red", "gem_blue", "gem_green", "gem_purple", "gem_yellow", "magic_blue", "magic_purple", "magic_green",
+    "potion_red", "potion_blue", "potion_green", "potion_purple",
+    # paper, food, coins and insignia
+    "parchment", "pages", "book_red", "book_blue", "book_brown", "bread", "cheese", "apple", "meat", "coin",
+    "crest_red", "crest_blue", "badge", "star_badge", "medic_cross", "visor", "polymer",
+]
+
+SKINS = ["skin_pale", "skin_light", "skin_tan", "skin_olive", "skin_brown", "skin_deep"]
+HAIRS = ["hair_black", "hair_brown", "hair_auburn", "hair_blonde", "hair_red", "hair_grey", "hair_white",
+         "hair_blue", "hair_pink"]
+FACES = ["face_real", "face_real_stern", "face_stylized", "face_stylized_smile", "face_chibi", "face_chibi_happy"]
+
+FOLK_COLOURS = {
+    "skin_pale": (240, 206, 186), "skin_light": (226, 180, 146), "skin_tan": (200, 150, 110),
+    "skin_olive": (176, 130, 90), "skin_brown": (132, 88, 58), "skin_deep": (84, 54, 38),
+    "skin_green": (110, 150, 80), "skin_grey": (150, 156, 160),
+    "face_real": (60, 40, 32), "face_real_stern": (60, 40, 32), "face_stylized": (50, 34, 30),
+    "face_stylized_smile": (50, 34, 30), "face_chibi": (40, 30, 40), "face_chibi_happy": (40, 30, 40),
+    "hair_black": (30, 26, 26), "hair_brown": (90, 58, 34), "hair_auburn": (130, 60, 34),
+    "hair_blonde": (214, 176, 100), "hair_red": (180, 70, 36), "hair_grey": (140, 138, 134),
+    "hair_white": (226, 224, 218), "hair_blue": (60, 110, 210), "hair_pink": (236, 120, 180),
+    "cloth_white": (226, 222, 210), "cloth_black": (34, 34, 38), "cloth_grey": (120, 120, 120),
+    "cloth_brown": (110, 76, 48), "cloth_tan": (184, 156, 112), "cloth_yellow": (214, 176, 50),
+    "cloth_orange": (210, 110, 40), "cloth_teal": (40, 140, 140), "cloth_navy": (30, 40, 76),
+    "cloth_maroon": (110, 30, 40), "cloth_olive": (92, 98, 52), "denim": (60, 84, 130), "plaid": (150, 50, 46),
+    "pinstripe": (50, 52, 60), "camo_cloth": (96, 100, 70), "knit": (150, 140, 126), "linen": (206, 194, 168),
+    "hi_vis": (230, 220, 40), "tech_suit": (40, 44, 54), "trim_gold": (200, 160, 60), "trim_silver": (180, 184, 190),
+    "leather_dark": (60, 40, 28), "leather_red": (120, 46, 36), "fur": (130, 104, 80), "suede": (160, 120, 84),
+    "chainmail": (120, 122, 126), "plate": (176, 180, 186), "plate_dark": (70, 72, 78), "plate_gold": (210, 170, 70),
+    "steel": (190, 194, 200), "silver": (200, 202, 208), "blade": (196, 200, 206), "blade_glow": (90, 230, 255),
+    "wood_light": (186, 146, 96),
+    "gem_red": (200, 30, 50), "gem_blue": (40, 90, 220), "gem_green": (30, 180, 90), "gem_purple": (150, 60, 200),
+    "gem_yellow": (240, 200, 40), "magic_blue": (80, 170, 255), "magic_purple": (190, 90, 255),
+    "magic_green": (90, 255, 140), "potion_red": (200, 30, 40), "potion_blue": (40, 80, 220),
+    "potion_green": (60, 190, 70), "potion_purple": (140, 50, 190),
+    "parchment": (222, 200, 150), "pages": (230, 222, 196), "book_red": (130, 36, 36), "book_blue": (36, 56, 120),
+    "book_brown": (100, 66, 40), "bread": (200, 140, 70), "cheese": (236, 196, 80), "apple": (190, 40, 40),
+    "meat": (170, 80, 60), "coin": (220, 176, 60), "crest_red": (160, 40, 40), "crest_blue": (40, 70, 150),
+    "badge": (210, 176, 70), "star_badge": (210, 176, 70), "medic_cross": (226, 226, 226), "visor": (60, 220, 255),
+    "polymer": (40, 40, 44),
+}
+
+
+def _folk_colours():
+    out = {}
+    for src in (FIXED_COLOURS, URBAN_COLOURS, KITBASH_COLOURS, RUSTIC_COLOURS, WILDS_COLOURS, NEON_COLOURS,
+                FOLK_COLOURS):
+        out.update({k: v for k, v in src.items() if k in FOLK_SLOTS})
+    return out
+
+
+FOLK = register_layout(Layout(
+    "folk", FOLK_SLOTS, 8, 16, _folk_colours(),
+    unlit={"glow", "fire", "rune_glow", "neon_cyan", "neon_pink", "light_strip", "screen", "blade_glow",
+           "magic_blue", "magic_purple", "magic_green", "visor"},
+    graphic={"screen", "plaid", "pinstripe", "camo_cloth", "hi_vis", "tech_suit", "trim_gold", "trim_silver",
+             "chainmail", "blade", "pages", "book_red", "book_blue", "book_brown", "coin", "crest_red", "crest_blue",
+             "badge", "star_badge", "medic_cross", "parchment", "panel_dark"} | set(FACES),
+    cutout=set(FACES)))
+
+
+# --------------------------------------------------------------------------- dungeons
+
+DUNGEON_SLOTS = [
+    # shared with the other layouts (painted the same way)
+    "metal", "iron", "rust", "glow", "fire", "brass", "gold", "silver",
+    "bronze", "steel", "stone", "ashlar", "moss_stone", "carved", "cobble", "slate",
+    "marble", "obsidian", "brick", "rock", "rubble", "dirt", "mud", "gravel",
+    "sand", "water", "ice", "planks", "dark_wood", "oak", "wood_light", "logs",
+    "door_plank", "barrel", "crate", "sacks", "rope", "hay", "leather", "canvas",
+    "cloth_red", "cloth_blue", "cloth_green", "cloth_purple", "rug", "parchment", "pages", "book_red",
+    "book_blue", "book_brown", "bone", "crystal", "ore", "rune_glow", "magic_blue", "magic_purple",
+    "magic_green", "gem_red", "gem_blue", "gem_green", "coin", "potion_red", "potion_blue", "potion_green",
+    "chainmail", "blade", "crest_red", "crest_blue", "stained_glass", "moss", "lichen", "fungus",
+    "mushroom_red", "mushroom_brown", "char", "ash", "trim_gold", "glass",
+    # walls (dungeontex.py)
+    "dungeon_wall", "dungeon_wall_mossy", "dungeon_wall_cracked", "dungeon_brick", "crypt_wall", "ossuary",
+    "cave_wall", "mine_wall", "sewer_brick", "wall_carving",
+    # floors
+    "flagstone", "flagstone_dark", "floor_cracked", "floor_mossy", "floor_checker", "cave_floor", "wet_stone",
+    "sludge", "lava", "lava_crust", "pit", "rune_floor", "grate_floor", "pressure_plate",
+    # fittings, cloth and clutter
+    "iron_bars", "cobweb", "portcullis", "door_iron", "door_dungeon", "trapdoor", "bones_decal", "blood_decal",
+    "banner_red", "banner_blue", "banner_green", "tapestry", "candle_wax", "slime", "glowshroom", "gold_pile",
+]
+
+DUNGEON_COLOURS = {
+    "dungeon_wall": (88, 90, 96), "dungeon_wall_mossy": (80, 92, 76), "dungeon_wall_cracked": (86, 86, 90),
+    "dungeon_brick": (96, 66, 56), "crypt_wall": (168, 156, 132), "ossuary": (150, 136, 110),
+    "cave_wall": (92, 82, 72), "mine_wall": (100, 88, 74), "sewer_brick": (84, 88, 66), "wall_carving": (130, 124, 112),
+    "flagstone": (112, 110, 106), "flagstone_dark": (72, 74, 80), "floor_cracked": (104, 102, 98),
+    "floor_mossy": (92, 102, 84), "floor_checker": (130, 128, 126), "cave_floor": (98, 86, 72),
+    "wet_stone": (66, 70, 76), "sludge": (70, 86, 44), "lava": (255, 120, 30), "lava_crust": (52, 40, 36),
+    "pit": (14, 12, 12), "rune_floor": (60, 70, 90), "grate_floor": (40, 40, 42), "pressure_plate": (110, 106, 100),
+    "iron_bars": (52, 50, 50), "cobweb": (220, 220, 216), "portcullis": (48, 46, 46), "door_iron": (74, 74, 78),
+    "door_dungeon": (82, 58, 40), "trapdoor": (96, 70, 46), "bones_decal": (214, 204, 180),
+    "blood_decal": (110, 20, 20), "banner_red": (150, 30, 34), "banner_blue": (36, 56, 130),
+    "banner_green": (34, 96, 52), "tapestry": (130, 70, 50), "candle_wax": (236, 228, 204),
+    "slime": (110, 190, 60), "glowshroom": (80, 220, 230), "gold_pile": (220, 170, 60),
+}
+
+
+def _dungeon_colours():
+    out = {}
+    for src in (FIXED_COLOURS, URBAN_COLOURS, KITBASH_COLOURS, RUSTIC_COLOURS, WILDS_COLOURS, NEON_COLOURS,
+                FOLK_COLOURS, DUNGEON_COLOURS):
+        out.update({k: v for k, v in src.items() if k in DUNGEON_SLOTS})
+    return out
+
+
+DUNGEON = register_layout(Layout(
+    "dungeon", DUNGEON_SLOTS, 8, 16, _dungeon_colours(),
+    unlit={"glow", "fire", "rune_glow", "magic_blue", "magic_purple", "magic_green", "lava", "rune_floor",
+           "glowshroom"},
+    graphic={"brick", "ashlar", "carved", "moss_stone", "slate", "crate", "barrel", "door_plank", "stained_glass",
+             "pages", "book_red", "book_blue", "book_brown", "coin", "crest_red", "crest_blue", "chainmail", "blade",
+             "dungeon_wall", "dungeon_wall_mossy", "dungeon_wall_cracked", "dungeon_brick", "crypt_wall", "ossuary",
+             "sewer_brick", "wall_carving", "flagstone", "flagstone_dark", "floor_cracked", "floor_mossy",
+             "floor_checker", "rune_floor", "grate_floor", "pressure_plate", "door_iron", "door_dungeon", "trapdoor",
+             "banner_red", "banner_blue", "banner_green", "tapestry", "gold_pile", "rug"},
+    cutout={"iron_bars", "cobweb", "portcullis", "bones_decal", "blood_decal"}))
