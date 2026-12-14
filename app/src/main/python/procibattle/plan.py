@@ -9,8 +9,11 @@ growing toward +z, the front), a list of storeys, and on each storey:
   links    the ways up: a straight flight (1 x 2 cells, an approach cell in front
            and a landing cell past its top), a spiral stair (2 x 2 cells, two
            approach cells on its entry side and two landing cells on its exit
-           side, 90 degrees round), or a ladder (1 cell, climbed: the landing is
-           the cell it leans toward). Each cuts `holes` in the floor above.
+           side, 90 degrees round), a ladder (1 cell, climbed: the landing is
+           the cell it leans toward) or a switchback (2 cells wide: up one
+           column away from the entry side, round a half landing, back up the
+           other; procibattle.floorplan stacks them). Each cuts `holes` in the
+           floor above.
   voids    extra holes in a floor (atriums, galleries), with rails round them
 
 Sides are "n" (-z), "s" (+z, the front), "w" (-x) and "e" (+x). Cells are
@@ -43,11 +46,12 @@ OPPOSITE = {"n": "s", "s": "n", "w": "e", "e": "w"}
 TURN_LEFT = {"n": "w", "w": "s", "s": "e", "e": "n"}   # seen from above, +z toward the viewer
 TURN_RIGHT = {v: k for k, v in TURN_LEFT.items()}
 LINKS = ["straight", "spiral", "ladder"]
-PASSAGES = {"corridor", "landing", "hall", "deck"}  # room kinds that are only for getting about
+PASSAGES = {"corridor", "landing", "hall", "deck", "stairwell", "stair_head", "lift", "plant"}  # only for getting about
 PRIVATE = {"bedroom", "store", "kitchen", "cells"}             # rooms the stairs had better not come up in
 SECRET = {"treasury", "hideout"}   # rooms behind a secret door (and no other)
 NO_STAIRS = SECRET | {"passage"}   # never a link's foot or head (a gate passage is a way through)
-OPEN = {"deck", "arcade"}          # storeys or rooms with no walls round them (battlements, posts)
+OPEN = {"deck", "arcade", "roof"}  # storeys or rooms with no walls round them (battlements, posts)
+DECKS = {"deck", "roof"}           # open-air rooms on top: a storey with one is a deck
 DOOR_KINDS = ["door", "arch", "open", "gate", "secret", "bars"]
 BARRED = {"cell"}                  # rooms shut by a door of iron bars
 
@@ -131,9 +135,9 @@ class Plan:
         return f"f{lv}_" if lv >= 0 else f"b{-lv}_"
 
     def is_deck(self, f):
-        """An open storey on top (a roof walk with battlements)."""
-        rooms = self.rooms_on(f)
-        return bool(rooms) and all(r.kind == "deck" for r in rooms)
+        """An open storey on top (a roof walk with battlements, a flat roof), which
+        may still have covered rooms on it (a stair head, a plant room)."""
+        return any(r.kind in DECKS for r in self.rooms_on(f))
 
     @property
     def extent(self):

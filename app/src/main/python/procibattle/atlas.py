@@ -759,3 +759,75 @@ DUNGEON = register_layout(Layout(
 
 # the rustic interior slots take their colours from here (defined after rustic)
 RUSTIC.colours.update({k: v for k, v in DUNGEON.colours.items() if k in RUSTIC.index and k not in RUSTIC.colours})
+
+
+# --------------------------------------------------------------------------- modern buildings
+
+MODERN_SLOTS = [
+    # shared with the other layouts (painted the same way)
+    "metal", "gunmetal", "steel", "chrome", "rubber", "glass", "glow", "grille",
+    "concrete", "cast_concrete", "brick", "brick_buff", "plaster", "white_paint", "stone", "marble",
+    "paving", "asphalt", "kerb", "road_white", "gravel", "lawn", "hedge", "mulch",
+    "flowers", "roof_tar", "office_glass", "office_band", "house_window", "front_door", "garage_door",
+    "siding_cream", "panel_light", "panel_dark", "wall_tile", "louvre", "vent", "hazard", "galvanised",
+    "chainlink", "lamp_white", "lamp_red", "lamp_green", "poster", "shop_sign", "shopfront", "awning_red",
+    "awning_blue", "plastic_grey", "plastic_blue", "plastic_green", "leather", "cloth_red", "cloth_blue",
+    "cloth_green", "wood_light", "oak", "dark_wood", "planks", "rug", "book_red", "book_blue", "book_brown",
+    "pages", "water", "leaves", "bark", "terracotta", "vending", "menu_board", "screen", "paint_red",
+    "paint_yellow", "crate", "canvas", "solar",
+    # floors (moderntex.py)
+    "carpet_grey", "carpet_blue", "carpet_tile", "floor_tile", "tile_dark", "terrazzo", "laminate", "parquet",
+    "lino",
+    # walls and ceilings
+    "drywall", "paint_cream", "paint_sage", "paint_slate", "paint_accent", "ceiling_tile", "light_panel",
+    # doors and signs
+    "wood_veneer", "door_flush", "door_glass", "lift_door", "lift_panel", "exit_sign", "floor_sign", "logo_wall",
+    # soft things, screens and pictures
+    "fabric_grey", "fabric_blue", "fabric_teal", "fabric_mustard", "linen", "duvet", "monitor", "tv_screen",
+    "whiteboard", "corkboard", "artwork", "artwork_2",
+    # kitchens and bathrooms
+    "appliance", "countertop", "kitchen_tile", "bath_tile", "mirror", "porcelain", "mailbox",
+    # outsides
+    "render", "cladding", "spandrel",
+]
+
+MODERN_COLOURS = {
+    "carpet_grey": (104, 106, 110), "carpet_blue": (62, 78, 110), "carpet_tile": (84, 88, 96),
+    "floor_tile": (222, 220, 212), "tile_dark": (70, 72, 76), "terrazzo": (214, 210, 200),
+    "laminate": (196, 164, 120), "parquet": (164, 116, 72), "lino": (150, 164, 156),
+    "drywall": (232, 230, 224), "paint_cream": (232, 222, 196), "paint_sage": (168, 184, 160),
+    "paint_slate": (110, 124, 138), "paint_accent": (190, 110, 80), "ceiling_tile": (236, 236, 232),
+    "light_panel": (250, 250, 244),
+    "wood_veneer": (176, 132, 90), "door_flush": (176, 132, 90), "door_glass": (130, 160, 170),
+    "lift_door": (170, 174, 178), "lift_panel": (150, 154, 158), "exit_sign": (30, 150, 70),
+    "floor_sign": (48, 60, 76), "logo_wall": (40, 42, 48),
+    "fabric_grey": (120, 122, 126), "fabric_blue": (60, 90, 140), "fabric_teal": (50, 120, 120),
+    "fabric_mustard": (200, 156, 60), "linen": (236, 234, 226), "duvet": (120, 150, 180),
+    "monitor": (230, 234, 240), "tv_screen": (22, 24, 28), "whiteboard": (244, 246, 246),
+    "corkboard": (170, 124, 76), "artwork": (190, 140, 100), "artwork_2": (160, 180, 170),
+    "appliance": (238, 238, 234), "countertop": (90, 88, 86), "kitchen_tile": (240, 240, 236),
+    "bath_tile": (150, 190, 200), "mirror": (190, 200, 204), "porcelain": (244, 244, 240),
+    "mailbox": (150, 154, 160),
+    "render": (226, 218, 204), "cladding": (150, 146, 140), "spandrel": (44, 52, 62),
+}
+
+
+def _modern_colours():
+    out = {}
+    for src in (FIXED_COLOURS, URBAN_COLOURS, KITBASH_COLOURS, RUSTIC_COLOURS, WILDS_COLOURS, NEON_COLOURS,
+                FOLK_COLOURS, DUNGEON_COLOURS, DUNGEON.colours, MODERN_COLOURS):
+        out.update({k: v for k, v in src.items() if k in MODERN_SLOTS})
+    return out
+
+
+MODERN = register_layout(Layout(
+    "modern", MODERN_SLOTS, 8, 16, _modern_colours(),
+    unlit={"glow", "lamp_white", "lamp_red", "lamp_green", "light_panel", "exit_sign", "monitor", "screen"},
+    graphic={"brick", "brick_buff", "office_glass", "house_window", "front_door", "garage_door", "siding_cream",
+             "poster", "shop_sign", "shopfront", "awning_red", "awning_blue", "book_red", "book_blue",
+             "book_brown", "pages", "vending", "menu_board", "screen", "crate", "solar", "wall_tile", "hazard",
+             "carpet_tile", "floor_tile", "tile_dark", "terrazzo", "laminate", "parquet", "ceiling_tile",
+             "light_panel", "door_flush", "door_glass", "lift_door", "lift_panel", "exit_sign", "floor_sign",
+             "logo_wall", "duvet", "monitor", "whiteboard", "corkboard", "artwork", "artwork_2", "kitchen_tile",
+             "bath_tile", "mailbox", "cladding", "spandrel"},
+    cutout={"chainlink"}))

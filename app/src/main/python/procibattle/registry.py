@@ -18,7 +18,7 @@ Standard library only.
 import importlib
 import inspect
 
-KIT_MODULES = ["rts", "roads", "city", "kitbash", "construction", "suburbs", "town", "western", "medieval", "forest", "desert", "cyber", "items", "characters", "dungeon", "creatures", "viewmodels", "interiors", "walkable", "castle", "arena"]  # procibattle.kits.<name>; each registers its assets on import
+KIT_MODULES = ["rts", "roads", "city", "kitbash", "construction", "suburbs", "town", "western", "medieval", "forest", "desert", "cyber", "items", "characters", "dungeon", "creatures", "viewmodels", "interiors", "walkable", "castle", "arena", "modern"]  # procibattle.kits.<name>; each registers its assets on import
 
 _ASSETS = {}
 _LOADED = False

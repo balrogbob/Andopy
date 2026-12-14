@@ -22,13 +22,19 @@ the doors (part, rooms, where), the links, and spots for the whole building:
 
 Build one storey at a time with build(plan, style, floors=[k]): a tall
 building's storeys come from the same plan, so they can be made as needed.
+
+build() also takes a style as a dict (kits/modern.py makes offices and flats
+that way): its own wall pieces, finishes per room kind on each side of a
+wall, ceilings and lights, plain parapets round a flat roof with covered
+rooms on it, switchback stairs and lifts (cars that slide up their shafts,
+doors that slide apart; meta["lifts"]).
 """
 
 import math
 
 from .. import assembly as asm
 from .. import plan as P
-from ..mesh import Mesh, apply, box, compose, cylinder, flat_poly, rot_x, rot_y, scale, translate
+from ..mesh import Mesh, apply, box, compose, cylinder, flat_poly, rot_x, rot_y, scale, sphere, translate
 from ..registry import Param, register
 from . import houses as H
 from . import interiors as I
@@ -39,6 +45,8 @@ C = P.C
 T = I.THICK
 SLAB = 0.12
 PARAPET = 0.45  # how far battlements stand out past a deck's edge
+PARAPET_H = 1.1  # a plain parapet's height (round a flat roof)
+LIFT_SLIDE = 0.56  # how far each lift door leaf slides open
 TURN = {"s": 0.0, "n": math.pi, "e": math.pi / 2, "w": -math.pi / 2}   # local +z toward the side
 RISE = {"n": 0.0, "s": math.pi, "e": -math.pi / 2, "w": math.pi / 2}   # local -z toward the side
 
@@ -177,7 +185,7 @@ def spiral_mesh(height, entry, exit_, radius=1.9, post=0.16, tread="planks"):
     return m
 
 
-def _rail(m, a, b, y, mat="oak"):
+def _rail(m, a, b, y, mat="oak", top="dark_wood"):
     """A rail along (x, z) a to b at floor height y: posts, a top and a middle rail."""
     (ax, az), (bx, bz) = a, b
     length = math.hypot(bx - ax, bz - az)
@@ -185,7 +193,7 @@ def _rail(m, a, b, y, mat="oak"):
     for t in (0.0, 0.5, 1.0):
         m.merge(box(0.07, 1.0, 0.07, mat, center=(ax + (bx - ax) * t, y + 0.5, az + (bz - az) * t)))
     for h in (1.0, 0.5):
-        m.merge(box(0.06, 0.06, length, "dark_wood").transformed(
+        m.merge(box(0.06, 0.06, length, top).transformed(
             compose(translate((ax + bx) / 2, y + h, (az + bz) / 2), rot_y(turn))))
 
 
@@ -485,11 +493,12 @@ def _door_side(plan, room, door):
     return plan.neighbour(c, door["side"]), P.OPPOSITE[door["side"]]
 
 
-def furnish(plan, room, seed, spots, layout=None):
+def furnish(plan, room, seed, spots, layout=None, fills=None):
     """A scene of the room's furniture in its own frame (its main door in the
     local south wall), its turn and centre; adds its spots (world) to `spots`."""
     kind = room.kind
-    if kind in P.PASSAGES or (kind not in I.ROOMS and kind not in FILLS):
+    fills = FILLS if fills is None else fills
+    if kind in P.PASSAGES or (kind not in I.ROOMS and kind not in fills):
         return None
     i0, j0, i1, j1 = room.rect
     x0, x1 = plan.x(i0) - C / 2 + T / 2, plan.x(i1 - 1) + C / 2 - T / 2
@@ -536,8 +545,8 @@ def furnish(plan, room, seed, spots, layout=None):
             p.keep_out(r[0] - 0.1, r[1] - 0.1, r[2] + 0.1, r[3] + 0.1)
             if c in gone:  # no floor (or a flight): kept clear of, like furniture
                 p.blocked |= p._cells(r)
-    if kind in FILLS:
-        FILLS[kind](p, w, d, rng)
+    if kind in fills:
+        fills[kind](p, w, d, rng)
     else:
         I._fill(p, kind, w, d, rng, "w")
     own = {}
@@ -606,6 +615,13 @@ def _parapet(m, mat, stone):
         m.merge(box(0.3, 0.4, 0.2, stone, center=(x, -0.2, PARAPET - 0.1)).transformed(mat))
 
 
+def _plain_parapet(m, mat, face, coping):
+    """A plain parapet on an edge piece (x along it, +z out): a low wall over
+    the outer wall below, a coping on top."""
+    m.merge(box(2.0, PARAPET_H, T, face, center=(0.0, PARAPET_H / 2, T / 2)).transformed(mat))
+    m.merge(box(2.0, 0.06, T + 0.1, coping, center=(0.0, PARAPET_H + 0.03, T / 2)).transformed(mat))
+
+
 def _box_world(out, part, mat, lo, hi):
     """A box collider for a local box (lo, hi) under the matrix mat (turns of 90 degrees)."""
     pts = [apply(mat, (x, y, z)) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]
@@ -649,20 +665,46 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
     if plan.base in want:
         found = Mesh()
         if plan.base == 0:
-            found.merge(box(x1 - x0 + 2 * T + 0.2, 0.3, z1 - z0 + 2 * T + 0.2, "fieldstone",
+            found.merge(box(x1 - x0 + 2 * T + 0.2, 0.3, z1 - z0 + 2 * T + 0.2, st.get("foundation", "fieldstone"),
                             center=(0.0, -0.17, 0.0)))  # just under the floor (no z-fighting)
         else:  # a plinth round the walls (the storey below is inside)
             for (a, b, c, d) in ((x0 - T - 0.1, z0 - T - 0.1, x1 + T + 0.1, z0 - T),
                                  (x0 - T - 0.1, z1 + T, x1 + T + 0.1, z1 + T + 0.1),
                                  (x0 - T - 0.1, z0 - T, x0 - T, z1 + T), (x1 + T, z0 - T, x1 + T + 0.1, z1 + T)):
-                found.merge(box(c - a, 0.3, d - b, "fieldstone", center=((a + c) / 2, -0.17, (b + d) / 2)))
+                found.merge(box(c - a, 0.3, d - b, st.get("foundation", "fieldstone"),
+                                center=((a + c) / 2, -0.17, (b + d) / 2)))
         out.add("foundation" if plan.base == 0 else plan.prefix(plan.base) + "plinth", found)  # (cut away with f0)
         if plan.base == 0:
             asm.box_collider(out, "foundation", (x0 - T, -0.3, z0 - T), (x1 + T, 0.0, z1 + T))
 
     def hinge(part, mat, turn, lo, hi):
+        if isinstance(leaf, tuple):  # a pair of sliding leaves (lift doors), in the wall's own frame
+            parts = []
+            for k, (piece, way) in enumerate(leaf):
+                name = f"{part}_{'ab'[k]}"
+                out.add(name, piece, apply(mat, (0.0, 0.0, 0.0)), (0.0, turn, 0.0))
+                d = apply(rot_y(turn), (way, 0.0, 0.0))
+                axis = "x" if abs(d[0]) > 0.5 else "z"
+                H.joint(out, name, axis, 0.0, round(d[0 if axis == "x" else 2] * LIFT_SLIDE, 4), kind="slide")
+                parts.append(name)
+            return parts
         out.add(part, leaf, apply(mat, (-I.DOOR_W / 2 + 0.02, 0.0, -0.05)), (0.0, turn, 0.0))
         H.joint(out, part, "y", lo, hi)
+        return [part]
+
+    wall_fn = st.get("wall_fn", I.wall_mesh)
+    faces = dict(I._WALL_FACE, **st.get("faces", {}))
+    fills = dict(FILLS, **st.get("fills", {}))
+    open_posts = st.get("open_posts", True)
+
+    def opening_of(kind, window):
+        if kind == "glass":
+            return "glass_door"
+        if kind == "lift":
+            return "lift"
+        if kind == "arch":
+            return "arch"
+        return "door" if kind else "window" if window else "none"
 
     for f in sorted(want):
         fl = plan.floors[f]
@@ -687,7 +729,7 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
                         a = (ex - dz * C / 2, ez + dx * C / 2)
                         b = (ex + dz * C / 2, ez - dx * C / 2)
                         slab.poly([(a[0], y - SLAB, a[1]), (b[0], y - SLAB, b[1]), (b[0], y, b[1]), (a[0], y, a[1])],
-                                  "dark_wood", outward=(ex + dx, y - SLAB / 2, ez + dz))
+                                  st.get("slab_edge", "dark_wood"), outward=(ex + dx, y - SLAB / 2, ez + dz))
         out.add(pre + "floor", slab)
         for r in plan.rooms_on(f):
             for c in r.cells:
@@ -705,11 +747,15 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
             kind = d.get("kind", "door") if d else None
             ex, _, ez = plan.edge(f, c, side)
             dx, dz = _dir(side)
-            if deck:
+            if deck and room.kind in P.DECKS:
                 if kind not in ("open", "gate"):
                     mat = _edge_matrix(plan, f, c, side, 0.0)
-                    _parapet(walls, mat, stone)
-                    _box_world(out, pre + "walls", mat, (-1.0, y, 0.0), (1.0, y + 1.0, PARAPET))
+                    if st.get("parapet") == "plain":
+                        _plain_parapet(walls, mat, stone, st.get("coping", stone))
+                        _box_world(out, pre + "walls", mat, (-1.0, 0.0, 0.0), (1.0, PARAPET_H, T))
+                    else:
+                        _parapet(walls, mat, stone)
+                        _box_world(out, pre + "walls", mat, (-1.0, 0.0, 0.0), (1.0, 1.0, PARAPET))
                 continue
             if room.kind in P.OPEN or kind in ("open", "gate"):
                 if room.kind in P.OPEN:
@@ -725,15 +771,15 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
             if kind == "secret":
                 piece, leaf = _secret_piece(outer[f], h, -1)
             else:
-                opening = "arch" if kind == "arch" else "door" if d else "window" if (f, c, side) in windows else "none"
-                piece, leaf = I.wall_mesh(outer[f], opening, h, st["glass"])
+                face = (outer[f], _style_of(st, plan, f, room.kind)) if st.get("two_faced") else outer[f]
+                piece, leaf = wall_fn(face, opening_of(kind, (f, c, side) in windows), h, st["glass"])
             walls.merge(piece.transformed(mat))
             if leaf is not None:
                 n_door += 1
                 part = f"{pre}door_{n_door}"
-                hinge(part, mat, TURN[side], 0.0, 1.6)  # swings in
-                doors_meta.append({"part": part, "floor": f, "rooms": [d["rooms"][0], None], "kind": kind,
-                                   "pos": [round(ex, 3), round(y, 3), round(ez, 3)], "side": side})
+                parts = hinge(part, mat, TURN[side], 0.0, 1.6)  # swings in
+                doors_meta.append({"part": parts[0], "parts": parts, "floor": f, "rooms": [d["rooms"][0], None],
+                                   "kind": kind, "pos": [round(ex, 3), round(y, 3), round(ez, 3)], "side": side})
             elif kind:
                 doors_meta.append({"part": None, "floor": f, "rooms": [d["rooms"][0], None], "kind": kind,
                                    "pos": [round(ex, 3), round(y, 3), round(ez, 3)], "side": side})
@@ -741,8 +787,16 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
             hi = (max(ex, ex + dx * T) + abs(dz), y + h, max(ez, ez + dz * T) + abs(dx))
             if not d:
                 asm.box_collider(out, pre + "walls", lo, hi)
-        wall_face = "dark_wood" if outer[f] == "timber" else I._WALL_FACE[outer[f]]
-        if deck:
+        wall_face = "dark_wood" if outer[f] == "timber" else faces[outer[f]]
+        if deck and st.get("parapet") == "plain":
+            for sx in (-1, 1):  # the parapet's corners
+                for sz in (-1, 1):
+                    px = (x1 if sx > 0 else x0) + sx * T / 2
+                    pz = (z1 if sz > 0 else z0) + sz * T / 2
+                    walls.merge(box(T, PARAPET_H, T, stone, center=(px, y + PARAPET_H / 2, pz)))
+                    walls.merge(box(T + 0.1, 0.06, T + 0.1, st.get("coping", stone),
+                                    center=(px, y + PARAPET_H + 0.03, pz)))
+        elif deck:
             for sx in (-1, 1):  # the battlements' corners
                 for sz in (-1, 1):
                     px = (x1 if sx > 0 else x0) + sx * PARAPET / 2
@@ -772,11 +826,14 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
                     kind = d.get("kind", "door") if d else None
                     ex, _, ez = plan.edge(f, c, side)
                     dx, dz = _dir(side)
-                    for t in (-1, 1):
-                        posts.add((round(ex + dz * t * C / 2, 3), round(ez + dx * t * C / 2, 3)))
+                    if kind != "open" or open_posts:
+                        for t in (-1, 1):
+                            posts.add((round(ex + dz * t * C / 2, 3), round(ez + dx * t * C / 2, 3)))
                     if kind == "open":
                         continue
                     wstyle = _style_of(st, plan, f, r.kind if r.kind not in P.SECRET else other.kind)
+                    if st.get("two_faced") and kind not in ("secret", "bars"):  # each side in its own room's finish
+                        wstyle = (wstyle, _style_of(st, plan, f, other.kind))
                     # its front toward c's room, its middle on the edge
                     mat = compose(translate(ex - dx * T / 2, y, ez - dz * T / 2), rot_y(TURN[P.OPPOSITE[side]]))
                     if kind == "secret":
@@ -785,15 +842,14 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
                         piece, _ = I.wall_mesh(wstyle, "door", inner_h, st["glass"])
                         leaf = _bars_leaf()
                     else:
-                        piece, leaf = I.wall_mesh(wstyle, "arch" if kind == "arch" else "door" if d else "none",
-                                                  inner_h, st["glass"])
+                        piece, leaf = wall_fn(wstyle, opening_of(kind, False), inner_h, st["glass"])
                     walls.merge(piece.transformed(mat))
+                    parts = []
                     if leaf is not None:
                         n_door += 1
-                        part = f"{pre}door_{n_door}"
-                        hinge(part, mat, TURN[P.OPPOSITE[side]], 0.0, -1.6)
+                        parts = hinge(f"{pre}door_{n_door}", mat, TURN[P.OPPOSITE[side]], 0.0, -1.6)
                     if d:
-                        doors_meta.append({"part": part if leaf is not None else None, "floor": f,
+                        doors_meta.append({"part": parts[0] if parts else None, "parts": parts, "floor": f,
                                            "rooms": list(d["rooms"]), "kind": kind,
                                            "pos": [round(ex, 3), round(y, 3), round(ez, 3)], "side": side})
                     else:
@@ -802,6 +858,7 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
                         asm.box_collider(out, pre + "walls", lo, hi)
         for px, pz in posts:
             walls.merge(box(T, inner_h, T, st.get("frame", "dark_wood"), center=(px, y + inner_h / 2, pz)))
+
         out.add(pre + "walls", walls)
         # rails round the holes (not across the way off the stairs)
         rails = Mesh()
@@ -815,28 +872,54 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
         for c in holes:
             for side in P.SIDES:
                 n = plan.neighbour(c, side)
-                if n in floor_cells and n not in open_edges and n not in holes:
+                if n in floor_cells and n not in open_edges and n not in holes and \
+                        plan.room_at(f, n) is plan.room_at(f, c):  # (a wall stands between rooms)
                     ex, _, ez = plan.edge(f, c, side)
                     dx, dz = _dir(side)
                     ex, ez = ex - dx * 0.05, ez - dz * 0.05
-                    _rail(rails, (ex - dz * C / 2, ez + dx * C / 2), (ex + dz * C / 2, ez - dx * C / 2), y)
+                    _rail(rails, (ex - dz * C / 2, ez + dx * C / 2), (ex + dz * C / 2, ez - dx * C / 2), y,
+                          st.get("rail", "oak"), st.get("rail_top", "dark_wood"))
         if rails.tris:
             out.add(pre + "rails", rails)
-        # the ceiling: under the storey above (or the attic); none over a deck
-        if not deck:
-            ceil = Mesh()
-            above = plan.holes(f + 1) if f < top else set()
-            under = "plaster" if st["ceiling"] == "plaster" else "planks"
-            for c in [c for r in plan.rooms_on(f) for c in r.cells]:
+        # the ceiling: under the storey above (or the attic); none over a deck, but
+        # its covered rooms (a stair head) have a flat roof
+        ceil, lid = Mesh(), Mesh()
+        above = plan.holes(f + 1) if f < top else set()
+        under = "plaster" if st["ceiling"] == "plaster" else "planks"
+        yc = y + h - SLAB
+        for r in plan.rooms_on(f):
+            if r.kind in P.DECKS:
+                continue
+            mat = st.get("ceiling_by", {}).get(r.kind, st.get("ceiling_mat", under))
+            light = st.get("light_by", {}).get(r.kind, st.get("light"))
+            for c in r.cells:
                 if c in above:
                     continue
                 cx, cz = plan.x(c[0]), plan.z(c[1])
-                yc = y + h - SLAB
                 flat_poly([(cx - C / 2, cz - C / 2), (cx + C / 2, cz - C / 2), (cx + C / 2, cz + C / 2),
-                           (cx - C / 2, cz + C / 2)], yc, under, cell=C, up=False, mesh=ceil)
+                           (cx - C / 2, cz + C / 2)], yc, mat, cell=C, up=False, mesh=ceil)
                 if st["ceiling"] == "beamed":
                     ceil.merge(box(C, 0.2, 0.18, "dark_wood", center=(cx, yc - 0.1, cz)))
+                if light == "panels" and (c[0] + c[1]) % 2 == 0:
+                    ceil.merge(box(0.6, 0.03, 1.2, st.get("lamp", "light_panel"), center=(cx, yc - 0.015, cz)))
+                if deck:
+                    lid.merge(box(C + 0.02, 0.25, C + 0.02, st.get("roof_slab", "roof_tar"),
+                                  center=(cx, y + h + 0.125 - SLAB, cz)))
+            if light == "pendant" and r.cells:
+                i0, j0, i1, j1 = r.rect
+                cx, cz = (plan.x(i0) + plan.x(i1 - 1)) / 2, (plan.z(j0) + plan.z(j1 - 1)) / 2
+                ceil.merge(cylinder(0.01, 0.01, 0.5, "metal", 4, "y", (cx, yc - 0.25, cz)))
+                ceil.merge(cylinder(0.08, 0.22, 0.22, st.get("shade", "white_paint"), 10, "y", (cx, yc - 0.6, cz)))
+                ceil.merge(sphere(0.07, st.get("lamp", "light_panel"), 4, 6, (cx, yc - 0.68, cz)))
+        if ceil.tris:
             out.add(pre + "ceiling", ceil)
+        if lid.tris:
+            out.add("roof" + ("_" + pre[:-1] if pre else ""), lid)
+            for r in plan.rooms_on(f):
+                if r.kind not in P.DECKS:
+                    i0, j0, i1, j1 = r.rect
+                    asm.box_collider(out, "roof_" + pre[:-1], (plan.x(i0) - C / 2, y + h - SLAB, plan.z(j0) - C / 2),
+                                     (plan.x(i1 - 1) + C / 2, y + h + 0.13, plan.z(j1 - 1) + C / 2))
         # the ways up
         for k in plan.links:
             if k.floor != f:
@@ -851,12 +934,15 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
                 cx, cz = sum(xs) / 4, sum(zs) / 4
                 out.add(f"{pre}stairs", spiral_mesh(h, k.entry, k.exit, tread=st.get("tread", "planks")),
                         (cx, y, cz))
+            elif k.kind == "switchback":
+                out.add(f"{pre}stairs", switchback_mesh(plan, k, h, st.get("tread", "planks"),
+                                                        st.get("frame", "dark_wood")))
             else:
                 ex, _, ez = plan.edge(f, k.cells[0], k.exit)
                 asm.place(out, I.stairs("ladder", seed, h), (ex, y, ez), RISE[k.exit], f"{pre}ladder")
         # furniture
         for r in plan.rooms_on(f):
-            got = furnish(plan, r, seed, spots, st["layout"]) if furnished else None
+            got = furnish(plan, r, seed, spots, st["layout"], fills) if furnished else None
             own = {}
             if got is not None:
                 scene, turn, centre, own = got
@@ -882,6 +968,7 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
             ex, _, ez = plan.edge(plan.base, tuple(d["cell"]), "s")
             sign = M.hanging_sign(extras["sign"], ex + 1.0, 2.6, ez + T)
             out.add("sign", sign)
+    lifts = _lifts(out, plan, want, doors_meta, st)
     front = next((d for d in plan.doors if d["rooms"][1] is None), None)
     if front is not None:
         ex, ey, ez = plan.edge(front["floor"], tuple(front["cell"]), front["side"])
@@ -894,9 +981,102 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
                             for f, fl in enumerate(plan.floors)],
                     links=[dict(k.to_dict(), bottom=[list(plan.centre(k.floor, c)) for c in k.approach],
                                 top=[list(plan.centre(k.floor + 1, c)) for c in k.landing]) for k in plan.links],
-                    built=sorted(want))
+                    built=sorted(want), lifts=lifts)
     _to_layout(out, st["layout"])
     return out
+
+
+def switchback_mesh(plan, k, height, tread="planks", wall="dark_wood"):
+    """A switchback link's stairs (world coordinates): up the column of its
+    approach cell, away from the entry side, onto a half landing across the
+    far row, and back up the other column to the landing cell; a wall
+    between the two flights."""
+    xs = [plan.x(c[0]) for c in k.cells]
+    zs = [plan.z(c[1]) for c in k.cells]
+    centre = ((min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2)
+    turn = TURN[k.entry]
+    along = len({c[1] if k.entry in "ns" else c[0] for c in k.cells})
+    ln = along * C                               # the block's depth (front at +ln / 2)
+    ax, _ = _local(turn, centre, plan.x(k.approach[0][0]), plan.z(k.approach[0][1]))
+    side = 1.0 if ax > 0 else -1.0               # the first flight's column: x = side * C / 2
+    y = plan.floors[k.floor]["y"]
+    half = height / 2
+    n = max(2, round(half / 0.17))
+    run = ln - C
+    step = run / n
+    rise = half / n
+    loc = Mesh()
+    width = C - T / 2 - 0.06                     # between the wall and the middle wall
+    for f_, x in ((0, side * C / 2), (1, -side * C / 2)):
+        for i in range(n):
+            top = (i + 1) * rise + f_ * half
+            if f_ == 0:
+                z0, z1 = ln / 2 - (i + 1) * step, ln / 2 - i * step
+            else:
+                z0, z1 = -ln / 2 + C + i * step, -ln / 2 + C + (i + 1) * step
+            bottom = max(0.0, top - 0.32) if f_ == 0 else top - 0.32
+            loc.merge(box(width, top - bottom, z1 - z0, tread, center=(x - side * 0.0, (top + bottom) / 2,
+                                                                         (z0 + z1) / 2)))
+    loc.merge(box(2 * C - T, 0.3, C - T / 2, tread, center=(0.0, half - 0.15, -ln / 2 + C / 2 + T / 4)))
+    loc.merge(box(0.12, height - SLAB, run, wall, center=(0.0, (height - SLAB) / 2, C / 2)))
+    m = Mesh()
+    mat = compose(translate(centre[0], y, centre[1]), rot_y(turn))
+    m.merge(loc.transformed(mat))
+    return m
+
+
+def _lift_car(st):
+    """A lift car, its floor's top at y = 0, its open front toward +z."""
+    m = Mesh()
+    w = C - T - 0.1
+    wall = st.get("lift_wall", "steel")
+    m.merge(box(w, 0.12, w, {"top": st.get("lift_floor", "tile_dark"), "default": wall}, center=(0.0, -0.06, 0.0)))
+    for x in (-1, 1):
+        m.merge(box(0.05, 2.4, w, wall, center=(x * (w / 2 - 0.025), 1.2, 0.0)))
+    m.merge(box(w, 2.4, 0.05, st.get("lift_back", "mirror"), center=(0.0, 1.2, -w / 2 + 0.025)))
+    m.merge(box(w, 0.08, w, wall, center=(0.0, 2.44, 0.0)))
+    m.merge(box(0.6, 0.02, 0.6, st.get("lamp", "light_panel"), center=(0.0, 2.39, 0.0)))
+    m.merge(box(0.03, 0.04, w - 0.3, wall, center=(w / 2 - 0.08, 0.95, 0.0)))  # a hand rail
+    m.merge(box(0.02, 0.5, 0.25, st.get("lift_panel", "lift_panel"), center=(-w / 2 + 0.06, 1.25, w / 2 - 0.25)))
+    return m
+
+
+def _lifts(out, plan, want, doors_meta, st):
+    """A car in each lift shaft (a room of kind "lift" on the ground storey),
+    sliding up and down (joint "y", from the ground storey's floor to the top
+    stop); meta for each: its car, where it is, the height of each stop and
+    the door parts at each."""
+    lifts = []
+    if plan.base not in want:
+        return lifts
+    for r in plan.rooms_on(plan.base):
+        if r.kind != "lift":
+            continue
+        d = next((d for d in plan.doors if d["floor"] == plan.base and r.id in d["rooms"]
+                  and d.get("kind") == "lift"), None)
+        if d is None:
+            continue
+        c, side = tuple(d["cell"]), d["side"]
+        shaft = plan.neighbour(c, side)
+        if plan.room_at(plan.base, shaft) is not r:
+            c, side, shaft = shaft, P.OPPOSITE[side], c
+        out_side = P.OPPOSITE[side]          # the car's front, toward the door
+        cx, cz = plan.x(shaft[0]), plan.z(shaft[1])
+        dx, dz = _dir(out_side)
+        cx, cz = cx - dx * 0.05, cz - dz * 0.05
+        stops = [plan.floors[f]["y"] for f in range(len(plan.floors))
+                 if any(q.kind == "lift" and shaft in q.cells for q in plan.rooms_on(f))]
+        part = f"lift_{len(lifts) + 1}_car"
+        out.add(part, _lift_car(st), (cx, plan.floors[plan.base]["y"], cz), (0.0, TURN[out_side], 0.0))
+        H.joint(out, part, "y", 0.0, round(max(stops) - plan.floors[plan.base]["y"], 3), kind="slide")
+        ex, _, ez = plan.edge(plan.base, c, side)
+        at = {}
+        for dm in doors_meta:
+            if dm.get("kind") == "lift" and abs(dm["pos"][0] - ex) < 1e-3 and abs(dm["pos"][2] - ez) < 1e-3:
+                at[str(dm["floor"])] = dm["parts"]
+        lifts.append({"car": part, "pos": [round(cx, 3), round(cz, 3)], "stops": stops, "doors": at,
+                      "front": out_side})
+    return lifts
 
 
 def _to_layout(model, layout_name):

@@ -77,6 +77,12 @@ gl.run(view, draw)
 - Castles and walkable buildings: `castle/castle` (fort, castle, fortress: walls, towers, gatehouse,
   keep, dungeons, secret tunnel), `castle/keep`, `walkable/medieval` (cottage, tavern, ... with every
   storey inside, stairs and doors); `cutaway_floor=` for a look inside; `procgen.nav(model)` walks them.
+- Modern buildings: `walkable/modern` (office_block, office_tower, apartment_block, walkup, mixed_use;
+  `floors=`, `furnished=`): lobby, open offices, meeting rooms, flats with kitchens and bedrooms,
+  switchback stairs, lifts and a flat roof. `model.meta["lifts"]` lists each lift: `car` part (a slide
+  joint, raise it with `joints={car: y}`), `stops` (the y of each floor), `doors` per floor (pairs of
+  sliding leaves). `procibattle.floorplan.generate(kind, seed)` gives just the plan. Furniture alone:
+  `modern/furniture` (desk_pod, sofa_3, bed_double, fridge, ...).
 
 ## Drawing
 - `procgen.Static(model)`: everything in one mesh per atlas. Cheapest: scenery, buildings, levels.

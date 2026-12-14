@@ -305,6 +305,24 @@ FALLBACK = {
     "car_green": ["paint_green"], "white_paint": ["paint_white"], "orange": ["paint_orange"],
     "lamp_red": ["glow"], "lamp_amber": ["glow"], "lamp_green": ["glow"], "lamp_white": ["glow"],
     "neon_pink": ["glow"], "neon_cyan": ["glow"],
+    # modern buildings (the "modern" layout) in other atlases
+    "carpet_grey": ["rug", "concrete"], "carpet_blue": ["rug", "concrete"], "carpet_tile": ["rug", "concrete"],
+    "floor_tile": ["paving", "plaster"], "tile_dark": ["flagstone_dark", "asphalt", "concrete"],
+    "terrazzo": ["marble", "paving", "concrete"], "laminate": ["wood_light", "planks"], "parquet": ["oak", "planks"],
+    "lino": ["plaster", "concrete"], "drywall": ["plaster"], "paint_cream": ["plaster"], "paint_sage": ["plaster"],
+    "paint_slate": ["plaster"], "paint_accent": ["brick", "plaster"], "ceiling_tile": ["plaster"],
+    "light_panel": ["lamp_white", "glow"], "wood_veneer": ["wood_light", "oak", "planks"],
+    "door_flush": ["door", "planks"], "door_glass": ["glass"], "lift_door": ["steel", "metal"],
+    "lift_panel": ["steel", "metal"], "exit_sign": ["lamp_green", "glow"], "floor_sign": ["sign_info", "metal"],
+    "logo_wall": ["billboard", "gunmetal"], "fabric_grey": ["canvas"], "fabric_blue": ["cloth_blue", "canvas"],
+    "fabric_teal": ["cloth_green", "canvas"], "fabric_mustard": ["canvas"], "linen": ["canvas", "plaster"],
+    "duvet": ["cloth_blue", "canvas"], "monitor": ["screen", "glow"], "tv_screen": ["gunmetal"],
+    "whiteboard": ["white_paint", "plaster"], "corkboard": ["planks"], "artwork": ["poster", "canvas"],
+    "artwork_2": ["poster", "canvas"], "appliance": ["white_paint", "plaster"], "countertop": ["stone", "concrete"],
+    "kitchen_tile": ["wall_tile", "plaster"], "bath_tile": ["pool_tile", "wall_tile", "plaster"],
+    "mirror": ["glass"], "porcelain": ["white_paint", "plaster"], "mailbox": ["steel", "metal"],
+    "render": ["plaster"], "cladding": ["concrete"], "spandrel": ["office_glass", "glass"],
+    "steel": ["metal"], "terracotta": ["brick"],
 }
 
 
