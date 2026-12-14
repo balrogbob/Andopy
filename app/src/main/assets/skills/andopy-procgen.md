@@ -94,6 +94,16 @@ gl.run(view, draw)
   `megablock/shell` is the same tower from outside (neon atlas, a few thousand triangles, `roof` and
   `door` sockets): show it, then swap in storeys. `cyber/block` variant `arcology` puts one in a city
   block. Furniture alone: `megablock/furniture` (server_rack, capsule_stack, food_stall, ...).
+- Pyramids and tombs (tomb atlas): `tomb/pyramid` (stepped, smooth, great; 54 to 90 m square) and
+  `tomb/tomb` (rock_cut in a cliff, mastaba, sunken), built whole, inside and out, entrance toward +z.
+  Sloping passages (3 m up over 6 m), a grand gallery, pit and false chambers, a burial chamber.
+  Doors: `slab` and `portcullis` (slide joints), `secret` (a turning wall), `sealed` (`meta["seals"]`,
+  collider, no joint: break it), granite plugs (`meta["plugs"]`). `meta["traps"]`: pit, spikes, darts
+  (`emitters`), blade, crusher, boulder (`path`), each with a `trigger` rectangle, `parts` and `joints`.
+  Spots: `entrance` (outside), `burial`, `loot`, `guard`; `meta["chambers"]` names the key rooms.
+  `procibattle.kits.tomb.cutaway(m, level)` opens it from above; `tomb/outside` is the shell alone;
+  `casing=` sets how much of a smooth pyramid's casing is left. Furniture alone: `tomb/furniture`
+  (sarcophagus, canopic_chest, statue, shrine, funerary_bed, ...).
 
 ## Drawing
 - `procgen.Static(model)`: everything in one mesh per atlas. Cheapest: scenery, buildings, levels.

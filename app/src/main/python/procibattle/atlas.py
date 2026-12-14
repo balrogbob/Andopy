@@ -890,3 +890,52 @@ MEGA = register_layout(Layout(
              "bath_tile", "spandrel", "server_rack", "hydro_tray", "grow_light", "clinic_tile", "med_screen",
              "hab_door", "escalator", "pad_marking", "zone_sign", "mural", "hab_panel"},
     cutout={"chainlink"}))
+
+
+# --------------------------------------------------------------------------- pyramids and tombs
+
+TOMB_SLOTS = [
+    # shared with the other layouts (painted the same way)
+    "metal", "iron", "bronze", "steel", "blade", "gold", "silver", "brass",
+    "glow", "fire", "stone", "ashlar", "carved", "sandstone", "marble", "obsidian",
+    "rock", "rubble", "sand", "dirt", "gravel", "dune", "red_rock", "cracked_earth",
+    "bone", "rope", "planks", "dark_wood", "oak", "wood_light", "logs", "leather",
+    "canvas", "linen", "cloth_red", "cloth_blue", "rug", "sacks", "barrel", "crate",
+    "parchment", "pages", "crystal", "gem_red", "gem_blue", "gem_green", "coin", "gold_pile",
+    "cobweb", "bones_decal", "pit", "pressure_plate", "grate_floor", "flagstone", "flagstone_dark", "floor_cracked",
+    "crypt_wall", "wall_carving", "cave_wall", "cave_floor", "rune_glow", "magic_blue", "candle_wax", "water",
+    "palm", "palm_trunk", "dry_grass", "cactus", "char", "ash", "trim_gold", "terracotta",
+    # the tomb's own (tombtex.py)
+    "limestone", "limestone_blocks", "granite_red", "granite_dark", "alabaster", "basalt", "bedrock", "ramp_floor",
+    "hieroglyphs", "tomb_paint", "star_ceiling", "ochre_plaster", "mud_brick", "column_lotus", "coffin_paint",
+    "faience", "gold_leaf", "lapis", "seal_plaster", "false_door", "frieze", "linen_wrap",
+]
+
+TOMB_COLOURS = {
+    "limestone": (226, 218, 198), "limestone_blocks": (196, 170, 128), "granite_red": (176, 112, 100),
+    "granite_dark": (54, 54, 60), "alabaster": (238, 230, 214), "basalt": (40, 40, 44), "bedrock": (170, 146, 112),
+    "ramp_floor": (200, 182, 150), "hieroglyphs": (214, 200, 170), "tomb_paint": (214, 180, 120),
+    "star_ceiling": (34, 44, 96), "ochre_plaster": (206, 160, 90), "mud_brick": (150, 116, 82),
+    "column_lotus": (218, 202, 170), "coffin_paint": (214, 170, 60), "faience": (60, 170, 170),
+    "gold_leaf": (226, 180, 70), "lapis": (36, 56, 140), "seal_plaster": (222, 210, 186),
+    "false_door": (210, 196, 166), "frieze": (214, 186, 130), "linen_wrap": (196, 176, 140),
+}
+
+
+def _tomb_colours():
+    out = {}
+    for src in (FIXED_COLOURS, URBAN_COLOURS, KITBASH_COLOURS, RUSTIC_COLOURS, WILDS_COLOURS, NEON_COLOURS,
+                FOLK_COLOURS, DUNGEON_COLOURS, DUNGEON.colours, MODERN.colours, TOMB_COLOURS):
+        out.update({k: v for k, v in src.items() if k in TOMB_SLOTS})
+    return out
+
+
+TOMB = register_layout(Layout(
+    "tomb", TOMB_SLOTS, 8, 16, _tomb_colours(),
+    unlit={"glow", "fire", "rune_glow", "magic_blue"},
+    graphic={"ashlar", "carved", "crate", "barrel", "pages", "coin", "blade", "flagstone", "flagstone_dark",
+             "floor_cracked", "crypt_wall", "wall_carving", "pressure_plate", "gold_pile", "rug", "cactus",
+             "palm_trunk", "cracked_earth", "red_rock",
+             "limestone", "limestone_blocks", "ramp_floor", "hieroglyphs", "tomb_paint", "star_ceiling", "mud_brick",
+             "column_lotus", "coffin_paint", "seal_plaster", "false_door", "frieze"},
+    cutout={"cobweb", "bones_decal"}))
