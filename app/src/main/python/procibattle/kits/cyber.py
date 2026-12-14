@@ -788,15 +788,19 @@ def walkway(variant="skybridge", seed=0, length=12.0):
 
 # --------------------------------------------------------------------------- blocks
 
-BLOCKS = ["downtown", "market", "residential", "industrial"]
+BLOCKS = ["downtown", "market", "residential", "industrial", "arcology"]
 
 
 def city_block(variant="downtown", seed=0, size=32, density=0.8):
     """A whole block (size x size m, a multiple of 8) as a prefab: street
     tiles round the edge, buildings on lots facing out, an alley or plaza in
-    the middle, props on the sidewalks and hover traffic."""
+    the middle, props on the sidewalks and hover traffic. "arcology" is a
+    block (at least 56 m) taken up by one megablock (megablock/shell; its
+    variant and seed are in meta["megablock"], for building its storeys)."""
     rng = rng_for("block", variant, seed)
     size = max(24, int(size // 8) * 8)
+    if variant == "arcology":
+        size = max(size, 56)
     scene = asm.scene(f"block_{variant}_{seed}", LAYOUT, size=size)
     cache = {}
 
@@ -819,12 +823,20 @@ def city_block(variant="downtown", seed=0, size=32, density=0.8):
     # lots along each side, fronts facing the street: the north and south strips
     # run the whole width, the east and west strips fill the space between
     lot = min(12.0, half_ - 2.0)  # lot depth, leaving an alley down the middle
+    if variant == "arcology":
+        kind = rng.pick(["arcology", "hab_stack", "corp_spire", "vertical_slum"])
+        mseed = rng.randrange(1000)
+        put("megablock/shell", kind, mseed, (0.0, 0.0, 0.0), 0.0)
+        scene.meta["megablock"] = {"variant": kind, "seed": mseed, "pos": [0.0, 0.0, 0.0]}
     tall = {"downtown": ["corp_spire", "arcology", "megablock"], "market": ["stacked", "pagoda"],
-            "residential": ["residential", "megablock", "stacked"], "industrial": ["megablock"]}[variant]
+            "residential": ["residential", "megablock", "stacked"], "industrial": ["megablock"],
+            "arcology": ["megablock"]}[variant]
     low = {"downtown": ["arcade", "clinic", "shop_row"], "market": ["noodle_bar", "shop_row", "capsule_hotel"],
-           "residential": ["shop_row", "capsule_hotel", "noodle_bar"], "industrial": ["garage", "shop_row"]}[variant]
-    for face, turn, reach in (("s", 0.0, half_), ("n", math.pi, half_), ("e", math.pi / 2, half_ - lot),
-                              ("w", -math.pi / 2, half_ - lot)):
+           "residential": ["shop_row", "capsule_hotel", "noodle_bar"], "industrial": ["garage", "shop_row"],
+           "arcology": ["shop_row"]}[variant]
+    for face, turn, reach in (() if variant == "arcology" else
+                              (("s", 0.0, half_), ("n", math.pi, half_), ("e", math.pi / 2, half_ - lot),
+                               ("w", -math.pi / 2, half_ - lot))):
         x = -reach
         while reach - x >= 4.0:
             span = min(reach - x, rng.choice([8.0, 10.0, 12.0]))

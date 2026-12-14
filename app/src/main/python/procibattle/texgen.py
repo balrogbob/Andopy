@@ -230,14 +230,14 @@ def layout_tiles(layout="rts", scheme="woodland", team="blue", tile=128, seed=0,
     if lay.name == "rts":
         return atlas_tiles(scheme, team, tile, seed, skin, camo_style)
     from . import beasttex, cybertex, dungeontex, folktex, kittex, moderntex, naturetex, sitetex, towntex
-    from . import urbantex
+    from . import megatex, urbantex
     shared = atlas_tiles(scheme, team, tile, seed, skin, camo_style)
     out = {}
     for name in lay.slots:
         painter = (kittex.PAINTERS.get(name) or urbantex.PAINTERS.get(name) or sitetex.PAINTERS.get(name)
                    or towntex.PAINTERS.get(name) or naturetex.PAINTERS.get(name) or cybertex.PAINTERS.get(name)
                    or folktex.PAINTERS.get(name) or dungeontex.PAINTERS.get(name) or beasttex.PAINTERS.get(name)
-                   or moderntex.PAINTERS.get(name))
+                   or moderntex.PAINTERS.get(name) or megatex.PAINTERS.get(name))
         if painter is not None:
             out[name] = painter(tile, _rng("atlas", lay.name, seed, name))
         elif name in shared:

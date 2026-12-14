@@ -831,3 +831,62 @@ MODERN = register_layout(Layout(
              "logo_wall", "duvet", "monitor", "whiteboard", "corkboard", "artwork", "artwork_2", "kitchen_tile",
              "bath_tile", "mailbox", "cladding", "spandrel"},
     cutout={"chainlink"}))
+
+
+# --------------------------------------------------------------------------- cyber megablocks ("mega")
+
+MEGA_SLOTS = [
+    # shared with the other layouts (painted the same way)
+    "metal", "gunmetal", "steel", "chrome", "rubber", "glass", "glow", "grille",
+    "concrete", "cast_concrete", "plaster", "white_paint", "roof_tar", "panel_light", "panel_dark", "panel_lines",
+    "plate_bolted", "tread_plate", "vent", "louvre", "hex_mesh", "hazard", "galvanised", "chainlink",
+    "cable", "hose", "carbon", "plastic_grey", "paint_red", "paint_yellow", "crate", "rust",
+    # light: lamps, neon and signs
+    "lamp_white", "lamp_red", "lamp_amber", "lamp_green", "neon_pink", "neon_cyan", "neon_green", "neon_yellow",
+    "neon_purple", "neon_orange", "light_strip", "screen", "glyph_sign", "glyph_bar", "arrow_sign", "cross_sign",
+    "holo", "holo_ad", "led_ad", "ad_screen", "data_wall", "vending", "menu_board", "poster",
+    # outsides and the street
+    "night_windows", "tower_glass", "mirror_glass", "megablock", "panel_cyber", "streaked_concrete", "wall_tile",
+    "roll_shutter", "capsule", "graffiti", "cable_bundle", "wet_asphalt", "wet_paving", "grate", "drone_pad",
+    "shopfront", "office_glass", "leaves", "bark", "wood_light", "dark_wood", "leather", "cloth_red", "water",
+    # inside (the modern layout's)
+    "carpet_tile", "floor_tile", "tile_dark", "terrazzo", "lino", "drywall", "paint_slate", "paint_accent",
+    "ceiling_tile", "light_panel", "exit_sign", "door_flush", "door_glass", "lift_door", "lift_panel", "floor_sign",
+    "fabric_grey", "fabric_teal", "fabric_mustard", "linen", "duvet", "monitor", "tv_screen", "appliance",
+    "countertop", "kitchen_tile", "bath_tile", "mirror", "porcelain", "spandrel", "wood_veneer",
+    # the megablock's own (megatex.py)
+    "server_rack", "hydro_tray", "grow_light", "clinic_tile", "med_screen", "hab_door", "escalator", "pad_marking",
+    "zone_sign", "soil", "mural", "hab_panel",
+]
+
+MEGA_COLOURS = {
+    "server_rack": (34, 36, 42), "hydro_tray": (80, 150, 60), "grow_light": (220, 70, 230),
+    "clinic_tile": (200, 226, 218), "med_screen": (30, 90, 70), "hab_door": (120, 126, 132),
+    "escalator": (160, 164, 170), "pad_marking": (58, 60, 64), "zone_sign": (24, 26, 34), "soil": (70, 52, 38),
+    "mural": (110, 60, 120), "hab_panel": (204, 196, 178),
+}
+
+
+def _mega_colours():
+    out = {}
+    for src in (FIXED_COLOURS, URBAN_COLOURS, KITBASH_COLOURS, RUSTIC_COLOURS, WILDS_COLOURS, NEON_COLOURS,
+                FOLK_COLOURS, DUNGEON_COLOURS, DUNGEON.colours, MODERN.colours, MEGA_COLOURS):
+        out.update({k: v for k, v in src.items() if k in MEGA_SLOTS})
+    return out
+
+
+MEGA = register_layout(Layout(
+    "mega", MEGA_SLOTS, 8, 16, _mega_colours(),
+    unlit={"glow", "lamp_white", "lamp_red", "lamp_amber", "lamp_green", "neon_pink", "neon_cyan", "neon_green",
+           "neon_yellow", "neon_purple", "neon_orange", "light_strip", "screen", "glyph_sign", "glyph_bar",
+           "arrow_sign", "cross_sign", "holo", "holo_ad", "led_ad", "ad_screen", "data_wall", "vending",
+           "light_panel", "exit_sign", "monitor", "grow_light", "med_screen", "zone_sign"},
+    graphic={"hazard", "crate", "poster", "shopfront", "office_glass", "vent", "louvre", "hex_mesh", "tread_plate",
+             "screen", "glyph_sign", "glyph_bar", "arrow_sign", "cross_sign", "holo_ad", "led_ad", "ad_screen",
+             "data_wall", "vending", "menu_board", "night_windows", "tower_glass", "megablock", "panel_cyber",
+             "wall_tile", "roll_shutter", "capsule", "graffiti", "cable_bundle", "grate", "drone_pad",
+             "carpet_tile", "floor_tile", "tile_dark", "terrazzo", "ceiling_tile", "light_panel", "door_flush",
+             "door_glass", "lift_door", "lift_panel", "exit_sign", "floor_sign", "monitor", "kitchen_tile",
+             "bath_tile", "spandrel", "server_rack", "hydro_tray", "grow_light", "clinic_tile", "med_screen",
+             "hab_door", "escalator", "pad_marking", "zone_sign", "mural", "hab_panel"},
+    cutout={"chainlink"}))

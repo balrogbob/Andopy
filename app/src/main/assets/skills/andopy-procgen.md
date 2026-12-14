@@ -83,6 +83,17 @@ gl.run(view, draw)
   joint, raise it with `joints={car: y}`), `stops` (the y of each floor), `doors` per floor (pairs of
   sliding leaves). `procibattle.floorplan.generate(kind, seed)` gives just the plan. Furniture alone:
   `modern/furniture` (desk_pod, sofa_3, bed_double, fridge, ...).
+- Cyber megablocks: `walkable/megablock` (arcology, hab_stack, corp_spire, vertical_slum; 70 to 120
+  storeys, 48 m square). Too big to build whole: `level=` is the first storey and `span=` how many, the
+  same seed always giving the same storey. Storey kinds: street, mall, sky_lobby, hab, capsule, clinic,
+  server, hydro, office, penthouse and the roof (landing pad, `spots["pad"]`); atriums through stacked
+  malls and habs, escalators, express and local lifts. `meta["megablock"]` has `kinds`, `ys`, `heights`,
+  `sky_lobbies` and `storeys`; `procibattle.kits.megablock.storey_at(variant, seed, y)` finds the storey
+  at a height, so build what the player is near. Lifts as in modern buildings, plus `floors` (storeys per
+  stop) and `base` (the stop the car is built at; the slide joint is relative to it).
+  `megablock/shell` is the same tower from outside (neon atlas, a few thousand triangles, `roof` and
+  `door` sockets): show it, then swap in storeys. `cyber/block` variant `arcology` puts one in a city
+  block. Furniture alone: `megablock/furniture` (server_rack, capsule_stack, food_stall, ...).
 
 ## Drawing
 - `procgen.Static(model)`: everything in one mesh per atlas. Cheapest: scenery, buildings, levels.

@@ -85,7 +85,7 @@ def _leaf(mat, handle="chrome"):
     return leaf
 
 
-def modern_wall(style="drywall", opening="none", height=3.0, glass="glass"):
+def modern_wall(style="drywall", opening="none", height=3.0, glass="glass", faces=None, solid=None):
     """One 2 m wall from x = -1 to 1, facing +z (its back at z = -THICK): its
     mesh and its door (None, a leaf hinged at x = -DOOR_W / 2, or for a lift
     two sliding leaves with the way each opens). `style` may be a pair
@@ -93,10 +93,13 @@ def modern_wall(style="drywall", opening="none", height=3.0, glass="glass"):
     spandrel glass over the slab), render, brick, brick_buff, cladding,
     concrete, the paints, kitchen_tile, bath_tile, wall_tile, wood_veneer,
     logo_wall, glass_partition. Openings: none, window, door, glass_door,
-    arch, lift."""
+    arch, lift. Another kit can pass its own `faces` (style: material) and
+    `solid` (its outside walls' styles)."""
     front, back = style if isinstance(style, tuple) else (style, style)
+    faces = FACES if faces is None else faces
+    solid = SOLID_OUTER if solid is None else solid
     m = Mesh()
-    ff, fb = FACES[front], FACES[back]
+    ff, fb = faces[front], faces[back]
     leaf = None
     if "curtain" in (front, back):
         top = height - 0.55
@@ -143,7 +146,7 @@ def modern_wall(style="drywall", opening="none", height=3.0, glass="glass"):
             m.merge(box(1.9, 0.04, 0.01, "white_paint", center=(0.0, 1.2, -T / 2 + 0.006)))  # a manifestation band
             m.merge(box(1.9, 0.04, 0.01, "white_paint", center=(0.0, 1.2, -T / 2 - 0.006)))
         return m, leaf
-    outer = front in SOLID_OUTER
+    outer = front in solid
     if opening == "window" and height >= WIN_TOP + 0.2:
         hw, b, t = WIN_W / 2, WIN_SILL, min(WIN_TOP, height - 0.3)
     elif opening in ("door", "glass_door", "arch", "lift"):

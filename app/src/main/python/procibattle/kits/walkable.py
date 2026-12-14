@@ -536,8 +536,9 @@ def furnish(plan, room, seed, spots, layout=None, fills=None):
         lx, lz = _local(turn, centre, ox - _dir(os_)[0] * 0.8, oz - _dir(os_)[1] * 0.8)
         p.keep_out(lx - 1.0, lz - 1.0, lx + 1.0, lz + 1.0)
     gone = plan.holes(room.floor) | plan.stairs(room.floor)
+    reserved = plan.reserved(room.floor)
     for c in room.cells:
-        if c in plan.reserved(room.floor):
+        if c in reserved:
             corners = [_local(turn, centre, plan.x(c[0]) + sx * C / 2, plan.z(c[1]) + sz * C / 2)
                        for sx in (-1, 1) for sz in (-1, 1)]
             r = (min(q[0] for q in corners), min(q[1] for q in corners), max(q[0] for q in corners),
@@ -655,7 +656,7 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
     stone = st.get("battlement", "ashlar")
     windows = {(f, tuple(c), s) for f, c, s in plan.windows}
     door_at = {}
-    for d in plan.doors:
+    for d in (d for f in sorted(want) for d in plan.doors_on(f)):
         door_at[(d["floor"], tuple(d["cell"]), d["side"])] = d
         if d["rooms"][1] is not None:
             door_at[(d["floor"], plan.neighbour(tuple(d["cell"]), d["side"]), P.OPPOSITE[d["side"]])] = d
@@ -863,11 +864,10 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
         # rails round the holes (not across the way off the stairs)
         rails = Mesh()
         open_edges = set()
-        for k in plan.links:
-            if k.floor == f - 1:
-                open_edges |= {c for c in k.landing}
-            if k.floor == f:
-                open_edges |= {c for c in k.approach}
+        for k in plan.links_from(f - 1):
+            open_edges |= {c for c in k.landing}
+        for k in plan.links_from(f):
+            open_edges |= {c for c in k.approach}
         floor_cells = plan.floor_cells(f) | stairs
         for c in holes:
             for side in P.SIDES:
@@ -892,6 +892,7 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
                 continue
             mat = st.get("ceiling_by", {}).get(r.kind, st.get("ceiling_mat", under))
             light = st.get("light_by", {}).get(r.kind, st.get("light"))
+            lamp = st.get("lamp_by", {}).get(r.kind, st.get("lamp", "light_panel"))
             for c in r.cells:
                 if c in above:
                     continue
@@ -901,7 +902,10 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
                 if st["ceiling"] == "beamed":
                     ceil.merge(box(C, 0.2, 0.18, "dark_wood", center=(cx, yc - 0.1, cz)))
                 if light == "panels" and (c[0] + c[1]) % 2 == 0:
-                    ceil.merge(box(0.6, 0.03, 1.2, st.get("lamp", "light_panel"), center=(cx, yc - 0.015, cz)))
+                    ceil.merge(box(0.6, 0.03, 1.2, lamp, center=(cx, yc - 0.015, cz)))
+                elif light == "strips" and r.kind not in P.DECKS:  # a line of light down the middle of each cell
+                    ceil.merge(box(0.12, 0.04, C, lamp, center=(cx, yc - 0.02, cz)) if c[0] % 2 else
+                               box(C, 0.04, 0.12, lamp, center=(cx, yc - 0.02, cz)))
                 if deck:
                     lid.merge(box(C + 0.02, 0.25, C + 0.02, st.get("roof_slab", "roof_tar"),
                                   center=(cx, y + h + 0.125 - SLAB, cz)))
@@ -910,7 +914,7 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
                 cx, cz = (plan.x(i0) + plan.x(i1 - 1)) / 2, (plan.z(j0) + plan.z(j1 - 1)) / 2
                 ceil.merge(cylinder(0.01, 0.01, 0.5, "metal", 4, "y", (cx, yc - 0.25, cz)))
                 ceil.merge(cylinder(0.08, 0.22, 0.22, st.get("shade", "white_paint"), 10, "y", (cx, yc - 0.6, cz)))
-                ceil.merge(sphere(0.07, st.get("lamp", "light_panel"), 4, 6, (cx, yc - 0.68, cz)))
+                ceil.merge(sphere(0.07, lamp, 4, 6, (cx, yc - 0.68, cz)))
         if ceil.tris:
             out.add(pre + "ceiling", ceil)
         if lid.tris:
@@ -921,22 +925,21 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
                     asm.box_collider(out, "roof_" + pre[:-1], (plan.x(i0) - C / 2, y + h - SLAB, plan.z(j0) - C / 2),
                                      (plan.x(i1 - 1) + C / 2, y + h + 0.13, plan.z(j1 - 1) + C / 2))
         # the ways up
-        for k in plan.links:
-            if k.floor != f:
-                continue
+        for n_link, k in enumerate(plan.links_from(f)):
+            sname = f"{pre}stairs" if n_link == 0 else f"{pre}stairs_{n_link + 1}"
             if k.kind == "straight":
                 mid = ((plan.x(k.cells[0][0]) + plan.x(k.cells[1][0])) / 2,
                        (plan.z(k.cells[0][1]) + plan.z(k.cells[1][1])) / 2)
-                asm.place(out, I.stairs("straight", seed, h), (mid[0], y, mid[1]), RISE[k.exit], f"{pre}stairs")
+                flight = st["straight_fn"](h) if st.get("straight_fn") else I.stairs("straight", seed, h)
+                asm.place(out, flight, (mid[0], y, mid[1]), RISE[k.exit], sname)
             elif k.kind == "spiral":
                 xs = [plan.x(c[0]) for c in k.cells]
                 zs = [plan.z(c[1]) for c in k.cells]
                 cx, cz = sum(xs) / 4, sum(zs) / 4
-                out.add(f"{pre}stairs", spiral_mesh(h, k.entry, k.exit, tread=st.get("tread", "planks")),
+                out.add(sname, spiral_mesh(h, k.entry, k.exit, tread=st.get("tread", "planks")),
                         (cx, y, cz))
             elif k.kind == "switchback":
-                out.add(f"{pre}stairs", switchback_mesh(plan, k, h, st.get("tread", "planks"),
-                                                        st.get("frame", "dark_wood")))
+                out.add(sname, switchback_mesh(plan, k, h, st.get("tread", "planks"), st.get("frame", "dark_wood")))
             else:
                 ex, _, ez = plan.edge(f, k.cells[0], k.exit)
                 asm.place(out, I.stairs("ladder", seed, h), (ex, y, ez), RISE[k.exit], f"{pre}ladder")
@@ -1041,41 +1044,95 @@ def _lift_car(st):
     return m
 
 
+LIFT_ROOMS = {"lift", "shaft"}   # a lift's shaft: "lift" where it stops (a door), "shaft" where it passes
+
+
+def _lift_runs(plan):
+    """Each lift shaft as (cell, first storey, last storey, the storeys it stops at):
+    a run of lift (or shaft) rooms on the same cell (the one by its doors), its first storey with a
+    floor and the rest voids. Shafts can stack (a low-rise and a high-rise
+    lift on the same cell), so the run ends where a floor comes back."""
+    runs, seen = [], set()
+    n = len(plan.floors)
+    doors = set()   # the cells by a lift door: a car stands in each shaft's one
+    for d in plan.doors:
+        if d.get("kind") == "lift":
+            doors.add(tuple(d["cell"]))
+            doors.add(plan.neighbour(tuple(d["cell"]), d["side"]))
+    for f in range(n):
+        for r in plan.rooms_on(f):
+            if r.kind not in LIFT_ROOMS:
+                continue
+            for c in r.cells:
+                if c not in doors or (f, c) in seen or (f > 0 and c in plan.voids.get(f, ()) and
+                                      _lift_room(plan, f - 1, c)):
+                    continue
+                g = f
+                while g + 1 < n and c in plan.voids.get(g + 1, ()) and _lift_room(plan, g + 1, c):
+                    g += 1
+                for q in range(f, g + 1):
+                    seen.add((q, c))
+                stops = [q for q in range(f, g + 1) if plan.room_at(q, c).kind == "lift"]
+                runs.append((c, f, g, stops))
+    return runs
+
+
+def _lift_room(plan, f, c):
+    r = plan.room_at(f, c)
+    return r is not None and r.kind in LIFT_ROOMS
+
+
 def _lifts(out, plan, want, doors_meta, st):
-    """A car in each lift shaft (a room of kind "lift" on the ground storey),
-    sliding up and down (joint "y", from the ground storey's floor to the top
-    stop); meta for each: its car, where it is, the height of each stop and
-    the door parts at each."""
+    """A car in each lift shaft (see _lift_runs) whose storeys are built,
+    sliding up and down (joint "y", from its lowest stop to its highest);
+    meta for each: its car, where it is, the height of each stop, the door
+    parts at each built stop, the storeys it serves and "base", the height
+    the car is built at (the joint moves it from there: to stop at y, pose
+    it at y - base)."""
     lifts = []
-    if plan.base not in want:
-        return lifts
-    for r in plan.rooms_on(plan.base):
-        if r.kind != "lift":
+    number = 0
+    for c0, f0, f1, stop_floors in _lift_runs(plan):
+        # the door at a stop: on a lift room's edge, toward the cell the room opens on
+        found = None
+        for f in stop_floors:
+            r = plan.room_at(f, c0)
+            for d in plan.doors_on(f):
+                if d.get("kind") != "lift" or r.id not in d["rooms"]:
+                    continue
+                cell, side = tuple(d["cell"]), d["side"]
+                if cell == c0 or plan.neighbour(cell, side) == c0:
+                    found = d
+                    break
+            if found:
+                break
+        if found is None or not stop_floors:
             continue
-        d = next((d for d in plan.doors if d["floor"] == plan.base and r.id in d["rooms"]
-                  and d.get("kind") == "lift"), None)
-        if d is None:
-            continue
-        c, side = tuple(d["cell"]), d["side"]
+        number += 1
+        c, side = tuple(found["cell"]), found["side"]
         shaft = plan.neighbour(c, side)
-        if plan.room_at(plan.base, shaft) is not r:
+        if shaft != c0:
             c, side, shaft = shaft, P.OPPOSITE[side], c
+        if not want & set(range(f0, f1 + 1)):
+            continue
         out_side = P.OPPOSITE[side]          # the car's front, toward the door
         cx, cz = plan.x(shaft[0]), plan.z(shaft[1])
         dx, dz = _dir(out_side)
         cx, cz = cx - dx * 0.05, cz - dz * 0.05
-        stops = [plan.floors[f]["y"] for f in range(len(plan.floors))
-                 if any(q.kind == "lift" and shaft in q.cells for q in plan.rooms_on(f))]
-        part = f"lift_{len(lifts) + 1}_car"
-        out.add(part, _lift_car(st), (cx, plan.floors[plan.base]["y"], cz), (0.0, TURN[out_side], 0.0))
-        H.joint(out, part, "y", 0.0, round(max(stops) - plan.floors[plan.base]["y"], 3), kind="slide")
-        ex, _, ez = plan.edge(plan.base, c, side)
+        stops = [plan.floors[f]["y"] for f in stop_floors]
+        # the car waits at the lowest stop that is built (its joint is the height above that)
+        here = min(stop_floors, key=lambda f: (f not in want, abs(f - min(want))))
+        y0 = plan.floors[here]["y"]
+        part = f"lift_{number}_car"
+        out.add(part, _lift_car(st), (cx, y0, cz), (0.0, TURN[out_side], 0.0))
+        H.joint(out, part, "y", round(min(stops) - y0, 3), round(max(stops) - y0, 3), kind="slide")
+        ex, _, ez = plan.edge(f0, c, side)
         at = {}
         for dm in doors_meta:
-            if dm.get("kind") == "lift" and abs(dm["pos"][0] - ex) < 1e-3 and abs(dm["pos"][2] - ez) < 1e-3:
+            if dm.get("kind") == "lift" and dm["floor"] in stop_floors and \
+                    abs(dm["pos"][0] - ex) < 1e-3 and abs(dm["pos"][2] - ez) < 1e-3:
                 at[str(dm["floor"])] = dm["parts"]
         lifts.append({"car": part, "pos": [round(cx, 3), round(cz, 3)], "stops": stops, "doors": at,
-                      "front": out_side})
+                      "front": out_side, "floors": stop_floors, "base": y0})
     return lifts
 
 

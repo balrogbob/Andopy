@@ -46,12 +46,13 @@ OPPOSITE = {"n": "s", "s": "n", "w": "e", "e": "w"}
 TURN_LEFT = {"n": "w", "w": "s", "s": "e", "e": "n"}   # seen from above, +z toward the viewer
 TURN_RIGHT = {v: k for k, v in TURN_LEFT.items()}
 LINKS = ["straight", "spiral", "ladder"]
-PASSAGES = {"corridor", "landing", "hall", "deck", "stairwell", "stair_head", "lift", "plant"}  # only for getting about
+# only for getting about
+PASSAGES = {"corridor", "landing", "hall", "deck", "stairwell", "stair_head", "lift", "plant", "shaft"}
 PRIVATE = {"bedroom", "store", "kitchen", "cells"}             # rooms the stairs had better not come up in
 SECRET = {"treasury", "hideout"}   # rooms behind a secret door (and no other)
 NO_STAIRS = SECRET | {"passage"}   # never a link's foot or head (a gate passage is a way through)
-OPEN = {"deck", "arcade", "roof"}  # storeys or rooms with no walls round them (battlements, posts)
-DECKS = {"deck", "roof"}           # open-air rooms on top: a storey with one is a deck
+OPEN = {"deck", "arcade", "roof", "helipad"}  # storeys or rooms with no walls round them (battlements, posts)
+DECKS = {"deck", "roof", "helipad"}           # open-air rooms on top: a storey with one is a deck
 DOOR_KINDS = ["door", "arch", "open", "gate", "secret", "bars"]
 BARRED = {"cell"}                  # rooms shut by a door of iron bars
 
@@ -147,44 +148,74 @@ class Plan:
 
     # ---- queries
 
+    def _index(self):
+        """Rooms by storey and by cell, rebuilt when rooms are added (tall plans
+        have thousands of rooms)."""
+        key = (id(self.rooms), len(self.rooms))
+        if getattr(self, "_ix_key", None) != key:
+            by = {}
+            for r in self.rooms:
+                by.setdefault(r.floor, []).append(r)
+            self._by_floor, self._at, self._ix_key = by, {}, key
+        return self._by_floor
+
     def rooms_on(self, f):
-        return [r for r in self.rooms if r.floor == f]
+        return list(self._index().get(f, ()))
 
     def room_at(self, f, cell):
-        for r in self.rooms_on(f):
-            i0, j0, i1, j1 = r.rect
-            if i0 <= cell[0] < i1 and j0 <= cell[1] < j1:
-                return r
-        return None
+        by = self._index()
+        at = self._at.get(f)
+        if at is None:
+            at = self._at[f] = {}
+            for r in by.get(f, ()):
+                for c in r.cells:
+                    at.setdefault(c, r)
+        return at.get((cell[0], cell[1]))
+
+    def links_from(self, f):
+        """The links up from storey f."""
+        key = (id(self.links), len(self.links))
+        if getattr(self, "_lk_key", None) != key:
+            by = {}
+            for k in self.links:
+                by.setdefault(k.floor, []).append(k)
+            self._lk_by, self._lk_key = by, key
+        return self._lk_by.get(f, [])
 
     def holes(self, f):
         """Cells with no floor on storey f: under a link from below, or voids."""
         out = set(self.voids.get(f, ()))
-        for k in self.links:
-            if k.floor == f - 1:
-                out |= set(k.holes)
+        for k in self.links_from(f - 1):
+            out |= set(k.holes)
         return out
 
     def stairs(self, f):
         """Cells taken by a link's flight on storey f."""
         out = set()
-        for k in self.links:
-            if k.floor == f:
-                out |= set(k.cells)
+        for k in self.links_from(f):
+            out |= set(k.cells)
         return out
 
     def reserved(self, f):
         """Cells on storey f that furniture must keep clear of."""
         out = self.holes(f) | self.stairs(f)
-        for k in self.links:
-            if k.floor == f:
-                out |= set(k.approach)
-            if k.floor == f - 1:
-                out |= set(k.landing)
+        for k in self.links_from(f):
+            out |= set(k.approach)
+        for k in self.links_from(f - 1):
+            out |= set(k.landing)
         return out
 
+    def doors_on(self, f):
+        key = (id(self.doors), len(self.doors))
+        if getattr(self, "_dr_key", None) != key:
+            by = {}
+            for d in self.doors:
+                by.setdefault(d["floor"], []).append(d)
+            self._dr_by, self._dr_key = by, key
+        return self._dr_by.get(f, [])
+
     def doors_of(self, room):
-        return [d for d in self.doors if d["floor"] == room.floor and room.id in d["rooms"]]
+        return [d for d in self.doors_on(room.floor) if room.id in d["rooms"]]
 
     def neighbour(self, cell, side):
         dx, dz = SIDES[side]
