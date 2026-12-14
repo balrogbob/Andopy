@@ -194,6 +194,21 @@ fantasy character variant to draw, lines (greeting, idle, rumours...), a dialogu
 (`{"text", "options": [{"text", "next", "action"}]}`, starting at `"start"`; `action` "open_shop") and a
 `shop` of items with prices. Roles: innkeeper, merchant, blacksmith, guard, priest, farmer, mage, hunter,
 noble, beggar. Also `rpg.tavern(seed)`, `rpg.town(seed)`, `rpg.quest(...)`, `rpg.item(...)`, `rpg.loot(...)`.
+Human foes for other settings: `rpg.FOES` (bandit, cultist, dark_knight, outlaw, gunslinger, thug, gunman,
+enforcer, ganger, netrunner, street_samurai, corp_security...); `rpg.enemy(v)["model"]` names the asset
+and variant to build for any enemy.
+
+## Enemies and loot in a level
+`from procibattle import encounters`: `e = encounters.place(level_model, level=4, seed=1,
+difficulty="normal", density=0.6)` for any level asset (dungeon/dungeon, walkable/*, castle/*, tomb/*,
+megablock storeys) or a dungeon map dict. It walks the level from its entrance, so danger and the area's
+level rise with depth. `e["encounters"]`: kind group, patrol (`patrol` route), ambush (`trigger` near a
+point), guard or boss, each with `spawns` (`enemy` stats with `model`, `pos`, `yaw`, rolled `drops`,
+`carries` a key id). Also `e["boss"]`, `e["loot"]` (`pos`, `table`, `contents`, `locked`, `key`),
+`e["keys"]` (`opens` a door part or a loot id, `held_by` an encounter), `e["locks"]`, `e["objectives"]`
+(slay, retrieve a relic, rescue a captive, reach the way out), `e["hazards"]` (traps with damage) and
+`e["areas"]` (`depth`, `danger`, `level`, `rect`). Building the walk grid takes a second or three on a
+big level: do it once, behind the loading screen.
 
 ## Picking and labels
 `procgen.screen_ray(cam, f, x, y)` gives the ray under a finger; `procgen.ray_plane(o, d, 0)` where it

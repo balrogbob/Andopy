@@ -104,7 +104,8 @@ def modern_wall(style="drywall", opening="none", height=3.0, glass="glass", face
     if "curtain" in (front, back):
         top = height - 0.55
         _run(m, -1.0, 1.0, top, height, "spandrel", "spandrel", "gunmetal")
-        for x in (-0.985, 0.0, 0.985):
+        doorway = opening in ("door", "glass_door", "arch")
+        for x in (-0.985, 0.985) if doorway else (-0.985, 0.0, 0.985):   # no mullion across a doorway
             m.merge(box(0.06, top, T, "gunmetal", center=(x, top / 2, -T / 2)))
         m.merge(box(2.0, 0.08, T, "gunmetal", center=(0.0, 0.04, -T / 2)))
         if opening in ("door", "glass_door", "arch"):

@@ -320,10 +320,17 @@ _WEIGHTS = {"melee": 3.0, "ranged": 3.0, "magic": 2.0, "shield": 5.0, "headwear"
             "tool": 1.5, "treasure": 0.1}
 
 
+_STAND_IN = {"magic": "tool", "shield": "headwear"}   # for settings without magic or shields
+
+
 def random_item(level=1, seed=0, category=None, setting="fantasy", luck=0.0):
-    """Any item of a setting (and category), rolled at a level."""
+    """Any item of a setting (and category), rolled at a level. A category
+    the setting has nothing in (magic out west) gives its stand-in
+    (_STAND_IN), else anything of the setting."""
     r = _rng("random_item", level, seed, category, setting)
-    return item(r.choice(item_variants(category, setting)), level, None, r.randrange(10 ** 6), luck)
+    pool = item_variants(category, setting) or item_variants(_STAND_IN.get(category), setting) or \
+        item_variants(None, setting)
+    return item(r.choice(pool), level, None, r.randrange(10 ** 6), luck)
 
 
 # ---------------------------------------------------------------- enemies
@@ -385,6 +392,32 @@ for _plan, _names in (("beast", "wolf dire_wolf fox boar bear great_cat giant_ra
     for _v in _names.split():
         ENEMY_ASSET[_v] = "creatures/" + _plan
 TIER_LEVELS = {1: (1, 3), 2: (3, 6), 3: (6, 10), 4: (10, 20)}
+#  human foes, played by characters-kit models: the same stats as ENEMIES, by setting
+FOES = {
+    "bandit": (28, (4, 7), 2, 1.1, 1.4, 14, 1, "pack", "slash", {}, set(), "humanoid"),
+    "bandit_archer": (22, (4, 8), 1, 0.8, 22.0, 16, 2, "ranged", "pierce", {}, set(), "humanoid"),
+    "brigand": (90, (10, 15), 5, 0.9, 1.8, 60, 3, "charger", "blunt", {}, set(), "brute"),
+    "cultist": (35, (5, 9), 1, 0.9, 18.0, 24, 2, "ranged", "fire", {"fire"}, {"holy"}, "spirit"),
+    "dark_knight": (150, (12, 19), 10, 0.9, 1.7, 120, 4, "aggressive", "slash", {"slash"}, {"holy"}, "elite"),
+    "outlaw": (30, (5, 9), 1, 1.0, 20.0, 18, 1, "ranged", "pierce", {}, set(), "humanoid"),
+    "desperado": (45, (6, 10), 2, 1.1, 1.4, 26, 2, "pack", "blunt", {}, set(), "humanoid"),
+    "gunslinger": (70, (10, 15), 2, 1.3, 22.0, 60, 3, "ranged", "pierce", {}, set(), "elite"),
+    "thug": (35, (4, 8), 1, 1.1, 1.3, 14, 1, "pack", "blunt", {}, set(), "humanoid"),
+    "gunman": (45, (7, 12), 3, 1.0, 25.0, 30, 2, "ranged", "pierce", {}, set(), "humanoid"),
+    "enforcer": (110, (10, 16), 8, 1.0, 1.7, 80, 3, "charger", "blunt", {"blunt"}, set(), "brute"),
+    "ganger": (35, (5, 9), 1, 1.2, 1.4, 16, 1, "pack", "slash", {}, set(), "humanoid"),
+    "netrunner": (30, (6, 11), 0, 0.8, 20.0, 30, 2, "ranged", "energy", {}, set(), "humanoid"),
+    "street_samurai": (95, (11, 17), 4, 1.3, 1.7, 80, 3, "aggressive", "slash", {}, set(), "elite"),
+    "corp_security": (120, (10, 16), 9, 1.0, 25.0, 100, 4, "ranged", "energy", {"pierce"}, {"energy"}, "elite"),
+}
+FOE_MODEL = {"bandit": ("fantasy", "rogue"), "bandit_archer": ("fantasy", "archer"),
+             "brigand": ("fantasy", "barbarian"), "cultist": ("fantasy", "mage"), "dark_knight": ("fantasy", "knight"),
+             "outlaw": ("western", "outlaw"),
+             "desperado": ("western", "townsfolk"), "gunslinger": ("western", "cowboy"), "thug": ("modern", "worker"),
+             "gunman": ("modern", "soldier"), "enforcer": ("modern", "athlete"), "ganger": ("cyber", "punk"),
+             "netrunner": ("cyber", "netrunner"), "street_samurai": ("cyber", "street_samurai"),
+             "corp_security": ("cyber", "enforcer")}
+FOE_SETTING = {v: m[0] for v, m in FOE_MODEL.items()}
 DISPLAY = {"stone": "Stone Golem", "mossy": "Mossy Golem", "ice": "Ice Golem", "crystal": "Crystal Golem",
            "slime_blue": "Frost Slime", "slime_purple": "Venom Slime"}
 ELITE_TITLES = {
@@ -394,6 +427,10 @@ ELITE_TITLES = {
     "humanoid": ["{O} {E}", "Warchief {O}"], "brute": ["{O} {E}", "Big {O}"],
     "golem": ["the {A} Sentinel", "the {A} Warden"],
     "hoard": ["{L} the Wyrm", "the {A} Drake"],
+    "human": ["{P} {E}", "Captain {P}", "{P} the {A}"],
+    "human_western": ["{P} \"{A}\" {S}", "Big {P}", "{P} {S}"],
+    "human_modern": ["{P} {S}", "Boss {P}", "{P} \"the {A}\" {S}"],
+    "human_cyber": ["{A}{B}", "{P} \"{A}{B}\" {S}", "Ghost {P}"],
 }
 _ELITE_A = ["Grey", "Iron", "Black", "Red", "Ash", "Frost", "Bone", "Scar", "Moss", "Deep", "Gloom", "Ember"]
 _ELITE_B = ["muzzle", "fang", "claw", "back", "hide", "maw", "tooth", "eye"]
@@ -404,7 +441,7 @@ def _elite_name(r, family, seed):
     pattern = r.choice(ELITE_TITLES[family])
     return pattern.format(A=r.choice(_ELITE_A), B=r.choice(_ELITE_B), T=r.choice(_ELITE_T),
                           P=person(seed, "common", surname=False), O=person(seed, "orcish", surname=False),
-                          E=r.choice(EPITHETS), L=legend(seed))
+                          E=r.choice(EPITHETS), L=legend(seed), S=person(seed + 1, "common").split()[-1])
 
 
 def enemy_variants(tier=None, level=None):
@@ -417,19 +454,40 @@ def enemy_variants(tier=None, level=None):
     return out
 
 
+def foe_variants(setting=None, tier=None, level=None):
+    """Human foes (FOES), optionally of one setting, tier or suited to a level."""
+    out = []
+    for v, e in FOES.items():
+        lo, hi = TIER_LEVELS[e[6]]
+        if (setting is None or FOE_SETTING[v] == setting) and (tier is None or e[6] == tier) and \
+                (level is None or lo <= level <= hi):
+            out.append(v)
+    return out
+
+
 def enemy(variant, level=None, elite=False, seed=0):
-    """Stats for a creatures-kit variant at a level (default: its tier's lowest).
-    Elites are named, tougher and drop better loot."""
-    hp, (lo, hi), armour, rate, reach, xp, tier, behaviour, dtype, resist, weak, table = ENEMIES[variant]
+    """Stats for a creatures-kit variant, or a human foe (FOES), at a level
+    (default: its tier's lowest). Elites are named, tougher and drop better
+    loot. "model" names the asset and variant to build for it."""
+    foe = variant in FOES
+    hp, (lo, hi), armour, rate, reach, xp, tier, behaviour, dtype, resist, weak, table = \
+        FOES[variant] if foe else ENEMIES[variant]
     level = TIER_LEVELS[tier][0] if level is None else level
     r = _rng("enemy", variant, level, elite, seed)
     k_hp, k_dmg = 1.0 + 0.25 * (level - 1), 1.0 + 0.12 * (level - 1)
     if elite:
         k_hp, k_dmg = k_hp * 2.5, k_dmg * 1.4
-    family = table if table in ELITE_TITLES else ENEMY_ASSET[variant].split("/")[1]
+    if foe:
+        family = "human" if FOE_SETTING[variant] == "fantasy" else "human_" + FOE_SETTING[variant]
+        asset, model = "characters/" + FOE_MODEL[variant][0], FOE_MODEL[variant][1]
+    else:
+        family = table if table in ELITE_TITLES else ENEMY_ASSET[variant].split("/")[1]
+        asset, model = ENEMY_ASSET[variant], variant
+    if table == "elite":
+        table = "humanoid"
     name = DISPLAY.get(variant, _title(variant))
     return {"name": _elite_name(r, family, seed) if elite else name, "kind": name, "variant": variant,
-            "asset": ENEMY_ASSET[variant], "level": level, "tier": tier, "elite": elite,
+            "asset": asset, "model": {"asset": asset, "variant": model}, "level": level, "tier": tier, "elite": elite,
             "health": round(hp * k_hp), "damage": [round(lo * k_dmg), round(hi * k_dmg)], "armour": armour + level // 3,
             "attack_rate": rate, "attack_range": reach, "damage_type": dtype, "behaviour": behaviour,
             "resist": sorted(resist), "weak": sorted(weak),
