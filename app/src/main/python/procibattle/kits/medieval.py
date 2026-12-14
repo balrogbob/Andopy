@@ -459,11 +459,13 @@ def wall_clips(variant, seed):
     return H.idle(lambda: town_wall(variant, seed))
 
 
-CARTS = ["cart", "hay_cart", "handcart", "wagon"]
+CARTS = ["cart", "hay_cart", "handcart", "wagon", "water_cart", "cage_cart"]
 
 
 def cart(variant="cart", seed=0):
-    """Carts with spoked wheel parts (wheel_*) for the drive clip; shafts point +z."""
+    """Carts with spoked wheel parts (wheel_*) for the drive clip; shafts point +z.
+    water_cart: the town's fire cart, a great cask on its side, a hand pump
+    and a stack of leather buckets; cage_cart: a prisoner's cage of iron bars."""
     rng = _rng("cart", variant, seed)
     m = H.model(f"cart_{variant}_{seed}", "vehicle", LAYOUT)
     b = Mesh()
@@ -478,9 +480,9 @@ def cart(variant="cart", seed=0):
         else:
             r, W, L, bed = 0.75, 1.4, 2.4, 0.85
         H.floor_slab(b, -W / 2, -L / 2, W / 2, L / 2, bed, bed + 0.12, wood, "planks", 1.0)
-        for sx in (-1, 1):
+        for sx in (-1, 1) if variant != "cage_cart" else ():
             b.merge(box(0.06, 0.45, L, wood, center=(sx * (W / 2 - 0.03), bed + 0.35, 0.0)))
-        for sz in (-1, 1):
+        for sz in (-1, 1) if variant != "cage_cart" else ():
             b.merge(box(W, 0.45, 0.06, wood, center=(0.0, bed + 0.35, sz * (L / 2 - 0.03))))
         if variant == "handcart":
             for sx in (-1, 1):
@@ -492,6 +494,28 @@ def cart(variant="cart", seed=0):
         if variant == "hay_cart":
             b.merge(box(W + 0.3, 0.9, L + 0.2, "hay", center=(0.0, bed + 0.75, 0.0), top=(0.8, 0.85)))
             b.merge(sphere(0.9, "hay", 3, 8, (0.0, bed + 1.2, 0.0), stretch=(0.85, 0.5, 1.3), hemisphere=True))
+        elif variant == "water_cart":
+            cask = S.lathe([(0.5, 0.0), (0.62, 0.8), (0.5, 1.6)], 12, "barrel")
+            for y in (0.18, 0.8, 1.42):
+                cask.merge(S.lathe([(0.57 if y != 0.8 else 0.63, y - 0.04), (0.58 if y != 0.8 else 0.64, y + 0.04)],
+                                   12, "iron", caps=False))
+            b.merge(cask.transformed(matmul(translate(0.0, bed + 0.72, 0.8), rot_x(-math.pi / 2))))
+            b.merge(box(0.12, 0.6, 0.12, "dark_wood", center=(0.0, bed + 1.6, 0.2)))           # the pump
+            b.merge(box(0.06, 0.06, 0.7, "dark_wood", center=(0.0, 0.0, -0.1)).transformed(
+                matmul(translate(0.0, bed + 1.9, 0.2), rot_x(0.35))))
+            for k in range(3):
+                b.merge(cylinder(0.13, 0.11, 0.28, "leather", 8, "y", (0.45 - k * 0.12, bed + 0.26 + k * 0.05,
+                                                                       -L / 2 + 0.3)))
+        elif variant == "cage_cart":
+            h = 1.5
+            for sx in (-1, 1):
+                for sz in (-1, 1):
+                    b.merge(box(0.1, h, 0.1, "iron", center=(sx * (W / 2 - 0.05), bed + h / 2, sz * (L / 2 - 0.05))))
+                b.merge(box(0.03, h - 0.2, L - 0.2, "iron_bars", center=(sx * (W / 2 - 0.05), bed + h / 2, 0.0)))
+            for sz in (-1, 1):
+                b.merge(box(W - 0.2, h - 0.2, 0.03, "iron_bars", center=(0.0, bed + h / 2, sz * (L / 2 - 0.05))))
+            b.merge(box(W, 0.1, L, {"default": "iron", "top": "planks"}, center=(0.0, bed + h, 0.0)))
+            b.merge(box(0.2, 0.12, 0.12, "iron", center=(0.0, bed + 0.9, L / 2 + 0.02)))         # the lock
         elif variant == "wagon":
             cloth = rng.pick(["cloth_red", "cloth_blue", "cloth_green", "canvas"])
             b.merge(H.cover(L - 0.3, W / 2 + 0.02, bed + 0.55, 0.1, mat=cloth))

@@ -592,17 +592,22 @@ def prop(variant="vending", seed=0):
 
 # --------------------------------------------------------------------------- vehicles
 
-VEHICLES = ["hover_car", "hover_taxi", "hover_bike", "cargo_van", "delivery_drone"]
+VEHICLES = ["hover_car", "hover_taxi", "hover_bike", "cargo_van", "delivery_drone", "med_hover", "police_hover",
+            "fire_hover"]
 PAINTS = ["car_red", "car_blue", "car_white", "car_black", "car_silver", "car_yellow", "panel_dark", "carbon"]
 
 
 def vehicle(variant="hover_car", seed=0, hover=0.6):
     """Hover vehicles floating `hover` metres up (the "hull" part bobs), with
-    glowing thrusters underneath; the drone's rotors spin."""
+    glowing thrusters underneath; the drone's rotors spin. The emergency
+    ones: med_hover (a white box ambulance, green bands), police_hover (a
+    black and white cruiser), fire_hover (a red heavy lifter with a water
+    cannon on a turret); each with a lightbar."""
     rng = rng_for("vehicle", variant, seed)
     m = model(f"vehicle_{variant}_{seed}", "vehicle")
     hull = Mesh()
     paint = "taxi" if variant == "hover_taxi" else rng.pick(PAINTS)
+    paint = {"med_hover": "paint_white", "police_hover": "paint_black", "fire_hover": "car_red"}.get(variant, paint)
     glow = rng.pick(["thruster", "neon_cyan", "neon_pink", "neon_purple"])
     rotors = []
     if variant in ("hover_car", "hover_taxi"):
@@ -645,6 +650,43 @@ def vehicle(variant="hover_car", seed=0, hover=0.6):
             hull.merge(strut((0.0, 0.55, 0.0), tip, 0.06, "carbon"))
             hull.merge(cylinder(0.08, 0.08, 0.12, "gunmetal", 6, "y", tip))
             rotors.append(tip)
+    elif variant in ("med_hover", "police_hover", "fire_hover"):
+        L, W = {"med_hover": (5.6, 2.2), "police_hover": (4.6, 1.95), "fire_hover": (7.4, 2.6)}[variant]
+        tall = variant != "police_hover"
+        if tall:     # a box body behind a short cab
+            hull.merge(box(W, 2.0, L * 0.66, {"default": paint, "back": "roll_shutter"},
+                           center=(0.0, 1.1, -L * 0.17)))
+            hull.merge(box(W, 1.3, L * 0.34, {"default": paint, "front": "glass"}, center=(0.0, 0.75, L * 0.33),
+                           top=(1.0, 0.6), shift=(0.0, -0.2)))
+        else:
+            hull.merge(box(W, 0.6, L, paint, center=(0.0, 0.3, 0.0), top=(1.0, 0.92)))
+            hull.merge(box(W * 0.86, 0.55, L * 0.5, {"default": "glass", "top": "paint_white"},
+                           center=(0.0, 0.87, -0.15), top=(0.8, 0.6), shift=(0.0, -0.2)))
+            for sx in (-1, 1):   # white doors on the black
+                hull.merge(box(0.02, 0.45, L * 0.4, "paint_white", center=(sx * (W / 2 + 0.005), 0.32, 0.1)))
+        band = {"med_hover": "neon_green", "police_hover": "paint_blue", "fire_hover": "paint_yellow"}[variant]
+        for sx in (-1, 1):
+            hull.merge(box(0.02, 0.18, L * 0.9, band, center=(sx * (W / 2 + 0.012), 0.55 if tall else 0.12, 0.0)))
+            hull.merge(box(0.12, 0.08, L * 0.8, glow, center=(sx * W / 2, 0.06, 0.0)))
+        top = 2.1 if tall else 1.15
+        z = L * 0.1 if tall else -0.15
+        lamps = ("lamp_red", "neon_cyan") if variant == "police_hover" else ("lamp_red", "lamp_white")
+        hull.merge(box(W * 0.7, 0.06, 0.3, "gunmetal", center=(0.0, top + 0.03, z)))
+        for k in range(4):
+            hull.merge(box(W * 0.16, 0.12, 0.26, lamps[k // 2], center=(-W * 0.26 + k * W * 0.175, top + 0.12, z)))
+        hull.merge(box(W * 0.8, 0.12, 0.05, "lamp_white", center=(0.0, 0.42, L / 2)))
+        hull.merge(box(W * 0.9, 0.1, 0.05, "lamp_red", center=(0.0, 0.45, -L / 2)))
+        for sx in (-1, 1):
+            for sz in (-1, 1):
+                hull.merge(cylinder(0.4, 0.35, 0.14, "thruster", 10, "y", (sx * W * 0.3, 0.0, sz * L * 0.3)))
+        if variant == "fire_hover":    # the water cannon on its turret, hose reels down the sides
+            hull.merge(cylinder(0.5, 0.5, 0.3, "gunmetal", 10, "y", (0.0, 2.25, -L * 0.25)))
+            hull.merge(cylinder(0.12, 0.08, 1.6, "chrome", 8, "z", (0.0, 2.55, -L * 0.25 + 0.8)))
+            for sx in (-1, 1):
+                hull.merge(cylinder(0.35, 0.35, 0.25, "hose", 10, "x", (sx * (W / 2 + 0.12), 1.2, -L * 0.3)))
+        elif variant == "med_hover":
+            for sx in (-1, 1):
+                hull.merge(box(0.02, 0.5, 0.5, "neon_green", center=(sx * (W / 2 + 0.012), 1.4, -L * 0.2)))
     else:
         raise ValueError(f"unknown vehicle {variant!r}")
     m.add("body", Mesh())

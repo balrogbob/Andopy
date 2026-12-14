@@ -18,7 +18,7 @@ are left alone. Each area's level is the party level plus up to `spread`
 more with danger.
 
 Enemies come from a pool for the level's theme (crypt, tomb, cave, mine,
-sewer, prison, castle, house, western, modern, cyber, dead_mall, dead_school...; POOLS) and are
+sewer, prison, castle, house, western, modern, cyber, dead_mall, dead_school, dead_hospital...; POOLS) and are
 picked to suit the area's level (rpg.TIER_LEVELS). Groups are shaped by the
 lead's behaviour: packs and swarms come in numbers, archers bring melee
 friends, guardians stand alone. Kinds: "group" (in a room), "patrol" (along a
@@ -68,10 +68,11 @@ POOLS = {
     "modern": ["thug", "gunman", "enforcer", "giant_rat"],
     "dead_mall": ["zombie", "giant_rat", "thug", "gunman", "spider", "slime"],
     "dead_school": ["zombie", "ghost", "giant_rat", "spider", "slime", "thug"],
+    "dead_hospital": ["zombie", "ghost", "slime", "giant_rat", "spider", "thug"],
     "cyber": ["ganger", "netrunner", "street_samurai", "corp_security", "giant_rat"],
 }
 SETTING = {"western": "western", "modern": "modern", "cyber": "cyber", "dead_mall": "modern",
-           "dead_school": "modern"}   # else fantasy
+           "dead_school": "modern", "dead_hospital": "modern"}   # else fantasy
 SAFE = {"entrance", "stairwell", "stairs", "lift", "shaft", "utility", "lobby", "well", "stairway"}
 PASSAGES = {"corridor", "passage", "walkway", "tunnel", "gallery", "landing", "hall", "street"}
 BOSS_ROOMS = ("burial", "throne", "great_hall", "solar", "keep", "penthouse", "boss")
@@ -361,6 +362,10 @@ def _theme(meta):
             return "dead_mall" if meta["mall"].get("decay", 0) >= 0.5 else "modern"
         if "school" in meta:
             return "dead_school" if meta["school"].get("decay", 0) >= 0.5 else "modern"
+        if "hospital" in meta:
+            return "dead_hospital" if meta["hospital"].get("decay", 0) >= 0.5 else "modern"
+        if "station" in meta:
+            return "dead_school" if meta["station"].get("decay", 0) >= 0.5 else "modern"
         if style in ("modern", "office", "apartment") or "building" in meta:
             return "modern"
         if style == "western":

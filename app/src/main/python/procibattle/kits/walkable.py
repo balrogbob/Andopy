@@ -840,7 +840,10 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
                     if kind == "secret":
                         piece, leaf = _secret_piece(wstyle, inner_h, -1 if r.kind in P.SECRET else 1)
                     elif kind == "bars":
-                        piece, _ = I.wall_mesh(wstyle, "door", inner_h, st["glass"])
+                        if wstyle in I._WALL_FACE:
+                            piece, _ = I.wall_mesh(wstyle, "door", inner_h, st["glass"])
+                        else:    # a modern kit's wall (a police station's cells)
+                            piece, _ = wall_fn(wstyle, "door", inner_h, st["glass"])
                         leaf = _bars_leaf()
                     else:
                         piece, leaf = wall_fn(wstyle, opening_of(kind, False), inner_h, st["glass"])

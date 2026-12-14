@@ -334,6 +334,16 @@ FALLBACK = {
     "padding": ["plastic_blue", "cloth_blue"], "stadium_sign": ["school_sign", "billboard", "poster"],
     "beach_sand": ["sand"], "gym_floor": ["laminate", "wood_light"], "track_red": ["brick", "paint_red"],
     "scoreboard": ["screen", "glow"],
+    # hospitals and emergency stations (the "emergency" layout) in other atlases
+    "hospital_floor": ["floor_tile", "terrazzo", "plaster"], "privacy_curtain": ["fabric_teal", "cloth_blue", "canvas"],
+    "lightbox": ["screen", "glow"], "vitals_screen": ["monitor", "screen", "glow"],
+    "hospital_sign": ["school_sign", "shop_sign", "poster"], "station_sign": ["school_sign", "shop_sign", "poster"],
+    "emblem": ["poster", "white_paint"], "turnout_gear": ["canvas", "cloth_red"],
+    "apparatus_floor": ["concrete"], "bay_door": ["garage_door", "roll_shutter", "metal"],
+    "cell_bars": ["chainlink", "grille", "metal"], "height_chart": ["white_paint", "plaster"],
+    "med_shelf": ["goods_shelf", "crate"],
+    "helipad": ["asphalt", "concrete"], "dispatch_map": ["screen", "monitor", "glow"],
+    "lamp_blue": ["neon_cyan", "glow"], "livery": ["white_paint", "car_white"], "iron_bars": ["cell_bars"],
 }
 
 

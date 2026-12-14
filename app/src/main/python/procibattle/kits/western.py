@@ -280,11 +280,14 @@ def _woodpile(n=12):
     return m
 
 
-WAGONS = ["covered_wagon", "buckboard", "stagecoach", "mine_cart"]
+WAGONS = ["covered_wagon", "buckboard", "stagecoach", "mine_cart", "fire_wagon", "prison_wagon", "doctor_buggy"]
 
 
 def wagon(variant="covered_wagon", seed=0):
-    """Horse-drawn wagons and a mine cart, with wheel parts (wheel_*) for the drive clip."""
+    """Horse-drawn wagons and a mine cart, with wheel parts (wheel_*) for the drive clip.
+    fire_wagon: a hand pumper (a brass air chamber, pump beams, a hose reel,
+    buckets); prison_wagon: a barred box with an iron-bound door; doctor_buggy:
+    a light buggy with a folding hood and the doctor's bag."""
     rng = _rng("wagon", variant, seed)
     m = H.model(f"wagon_{variant}_{seed}", "vehicle", LAYOUT)
     body = Mesh()
@@ -327,6 +330,45 @@ def wagon(variant="covered_wagon", seed=0):
             body.merge(box(1.4, 0.12, 0.5, "dark_wood", center=(0.0, bed + 1.45, 1.4)))       # driver's box
             body.merge(box(1.4, 0.7, 0.6, "leather", center=(0.0, bed + 0.5, -1.4)))           # boot
             body.merge(box(0.3, 0.3, 3.4, "dark_wood", center=(0.0, 0.75, 0.0)))
+        elif variant == "fire_wagon":
+            L, W, bed, r_back, r_front = 3.4, 1.3, 0.95, 0.75, 0.55
+            H.floor_slab(body, -W / 2, -L / 2, W / 2, L / 2, bed, bed + 0.45, "boards_red", "planks", 1.0)
+            body.merge(S.lathe([(0.0, 0.0), (0.28, 0.05), (0.3, 0.7), (0.22, 0.95), (0.08, 1.1), (0.0, 1.12)], 10,
+                               "brass", caps=False), translate(0.0, bed + 0.45, -0.2))      # the air chamber
+            for sx in (-1, 1):   # pump beams along both sides, on posts
+                body.merge(box(0.08, 0.08, L + 0.8, "dark_wood", center=(sx * (W / 2 + 0.25), bed + 0.95, 0.0)))
+                body.merge(box(0.1, 0.55, 0.1, "iron", center=(sx * (W / 2 + 0.1), bed + 0.7, -0.2)))
+                for z in (-0.9, 0.5):
+                    body.merge(cylinder(0.12, 0.12, 0.25, "leather", 8, "y", (sx * (W / 2 + 0.08), bed + 0.3, z)))
+            body.merge(cylinder(0.35, 0.35, 0.9, "canvas", 10, "x", (0.0, bed + 0.8, -L / 2 + 0.25),
+                                cap_mats=("boards_red", "boards_red")))          # the hose reel
+            body.merge(box(1.2, 0.1, 0.4, "leather", center=(0.0, bed + 0.7, L / 2 - 0.3)))
+            body.merge(cylinder(0.12, 0.12, 0.2, "lamp_amber", 8, "y", (0.5, bed + 0.95, L / 2 - 0.1)))
+        elif variant == "prison_wagon":
+            L, W, bed, r_back, r_front = 3.6, 1.6, 0.95, 0.75, 0.6
+            H.floor_slab(body, -W / 2, -L / 2, W / 2, L / 2, bed, bed + 0.15, "dark_wood", "planks", 1.0)
+            body.merge(box(W, 1.7, L - 0.9, {"default": "weathered", "back": "door_plank"},
+                           center=(0.0, bed + 1.0, -0.45)))
+            for sx in (-1, 1):
+                for z in (-1.3, -0.3):
+                    body.merge(box(0.04, 0.5, 0.7, "iron_bars", center=(sx * (W / 2 + 0.02), bed + 1.35, z)))
+                for y in (bed + 0.3, bed + 1.75):
+                    body.merge(box(0.03, 0.08, L - 0.9, "iron", center=(sx * (W / 2 + 0.02), y, -0.45)))
+            body.merge(box(W + 0.1, 0.1, L - 0.8, "iron", center=(0.0, bed + 1.9, -0.45)))
+            body.merge(box(1.4, 0.1, 0.45, "planks", center=(0.0, bed + 0.9, L / 2 - 0.35)))
+        elif variant == "doctor_buggy":
+            L, W, bed, r_back, r_front = 2.4, 1.1, 0.8, 0.7, 0.6
+            H.floor_slab(body, -W / 2, -L / 2 + 0.3, W / 2, L / 2 - 0.2, bed, bed + 0.35, "dark_wood", "planks", 1.0)
+            body.merge(box(1.0, 0.12, 0.5, "leather", center=(0.0, bed + 0.55, -0.15)))
+            body.merge(box(1.0, 0.45, 0.08, "leather", center=(0.0, bed + 0.8, -0.42)))
+            for k in range(4):     # the folding hood, in hoops
+                a = 0.25 + k * 0.32
+                body.merge(box(1.06, 0.04, 0.05, "iron", center=(0.0, bed + 0.6 + 0.85 * math.sin(a),
+                                                                  -0.4 - 0.4 * math.cos(a) + 0.4)))
+            body.merge(box(1.06, 0.04, 0.7, "canvas", center=(0.0, bed + 1.45, -0.2)))
+            body.merge(box(1.06, 0.8, 0.04, "canvas", center=(0.0, bed + 1.05, -0.58)))
+            body.merge(box(0.35, 0.22, 0.2, "leather", center=(0.3, bed + 0.72, -0.1)))        # the bag
+            body.merge(box(0.12, 0.04, 0.04, "brass", center=(0.3, bed + 0.85, -0.1)))
         else:
             raise ValueError(variant)
         body.merge(box(0.2, 0.2, L, "dark_wood", center=(0.0, min(r_back, r_front) + 0.05, 0.0)))   # reach

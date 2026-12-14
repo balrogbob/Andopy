@@ -296,16 +296,138 @@ CARS = {
     "bus": (11.0, 2.5, 0.5, 6.0, 1.2, (-5.45, 5.45, 1.75, 0.0)),
     "school_bus": (10.5, 2.4, 0.5, 5.8, 1.2, (-5.2, 4.2, 1.6, 0.0)),
     "truck": (7.5, 2.4, 0.5, 4.2, 1.1, (1.9, 3.65, 1.25, 0.05)),
+    # emergency vehicles (livery and lamp_blue: emergencytex.py)
+    "ambulance": (6.2, 2.2, 0.4, 3.8, 0.95, (1.45, 3.0, 1.2, 0.05)),
+    "fire_engine": (8.6, 2.5, 0.5, 4.6, 1.15, (1.9, 4.2, 1.45, 0.0)),
+    "ladder_truck": (10.8, 2.5, 0.52, 5.6, 1.1, (3.1, 5.3, 1.45, 0.0)),
+    "police_car": (4.8, 1.85, 0.34, 2.8, 0.75, (-1.4, 0.9, 0.62, 0.15)),
+    "police_van": (5.2, 2.0, 0.36, 3.2, 0.9, (-2.55, 1.6, 1.2, 0.05)),
 }
+EMERGENCY = {"ambulance", "fire_engine", "ladder_truck", "police_car", "police_van"}
+LIVERY = [(0.0, i / 6, 1.0, (i + 1) / 6) for i in range(6)]   # emergencytex.LIVERY_BANDS (no numpy here)
+# per vehicle: (body paint, check band, word band, the lightbar's two colours)
+SERVICE = {"ambulance": ("car_white", 0, 3, ("lamp_red", "lamp_white")),
+           "fire_engine": ("car_red", 2, 5, ("lamp_red", "lamp_white")),
+           "ladder_truck": ("car_red", 2, 5, ("lamp_red", "lamp_white")),
+           "police_car": ("car_white", 1, 4, ("lamp_blue", "lamp_red")),
+           "police_van": ("car_white", 1, 4, ("lamp_blue", "lamp_blue"))}
 
 
-def car(variant="sedan", seed=0):
-    """variants: sedan, hatchback, taxi, van, pickup, bus, school_bus, truck (box truck)."""
+def _lightbar(body, y, z, width, colours, phase):
+    """A bar of lamps across the roof at height y: in phase 0 the left half
+    lit in the first colour, in phase 1 the right half in the second (the
+    other half dark): the "lights" clip flashes between them."""
+    body.merge(box(width, 0.06, 0.3, "gunmetal", center=(0.0, y + 0.03, z)))
+    n = 4
+    seg = (width - 0.1) / n
+    for k in range(n):
+        x = -width / 2 + 0.05 + seg * (k + 0.5)
+        left = k < n // 2
+        lit = (left and phase == 0) or (not left and phase == 1)
+        mat = colours[0 if left else 1] if lit else "plastic_grey"
+        body.merge(box(seg - 0.03, 0.12, 0.26, mat, center=(x, y + 0.12, z)))
+
+
+def _livery(body, hw, y, z0, z1, h, band):
+    """A livery band down both sides from z0 to z1, centred at height y."""
+    for sx, right in ((1, (0.0, 0.0, -1.0)), (-1, (0.0, 0.0, 1.0))):
+        decal(body, (sx * (hw + 0.012), y, (z0 + z1) / 2), right, z1 - z0, h, "livery", LIVERY[band])
+
+
+def _emergency(model, body, variant, length, width, top, c0, c1, cab_h, paint, phase):
+    """What makes a vehicle an emergency one: the ambulance's box body, the
+    fire engine's lockers, ladders and hose, the ladder truck's turntable
+    and ladder (a part, raised by the "raise" clip), livery and lightbars."""
+    hl, hw = length / 2, width / 2
+    _, checks, words, lamps = SERVICE[variant]
+    extra = []
+    roof = top + cab_h + 0.06
+    if variant == "ambulance":
+        mod_h = 1.75
+        body.merge(box(width + 0.04, mod_h, hl + c0 - 0.05, {"default": "car_white", "back": "door"},
+                       center=(0.0, top + mod_h / 2, (-hl + c0) / 2)))
+        _livery(body, hw + 0.02, top + 0.35, -hl + 0.2, c0 - 0.2, 0.32, checks)
+        _livery(body, hw + 0.02, top + 1.0, -hl + 0.6, c0 - 0.6, 0.4, words)
+        _livery(body, hw, top - 0.3, c0 + 0.1, hl - 0.4, 0.3, checks)
+        for sx in (-1, 1):
+            for z in (-hl + 0.15, c0 - 0.15):
+                body.merge(box(0.14, 0.14, 0.14, lamps[0] if (phase == 0) == (sx < 0) else "plastic_grey",
+                               center=(sx * (hw - 0.05), top + mod_h + 0.07, z)))
+        _lightbar(body, roof, (c0 + c1) / 2, width - 0.5, lamps, phase)
+    elif variant in ("fire_engine", "ladder_truck"):
+        locker_h = 1.5 if variant == "fire_engine" else 1.1
+        body.merge(box(width + 0.02, locker_h, hl + c0 - 0.1, {"default": "car_red", "top": "grille"},
+                       center=(0.0, top + locker_h / 2, (-hl + c0) / 2)))
+        n = 3
+        span = (hl + c0 - 0.6) / n
+        for sx in (-1, 1):
+            for k in range(n):
+                z = -hl + 0.35 + span * (k + 0.5)
+                body.merge(box(0.03, locker_h - 0.3, span - 0.12, "garage_door",
+                               center=(sx * (hw + 0.02), top + locker_h / 2 + 0.05, z)))
+        _livery(body, hw + 0.02, top - 0.25, -hl + 0.2, hl - 0.4, 0.3, checks)
+        for sx in (-1, 1):     # the crew cab doors' word boards
+            decal(body, (sx * (hw + 0.015), top + 0.4, (c0 + c1) / 2), (0.0, 0.0, -sx), c1 - c0 - 0.3, 0.42,
+                  "livery", LIVERY[words])
+        if variant == "fire_engine":
+            mid = -hl + (hl + c0) * 0.55
+            for sx in (-1, 1):  # the pump panel
+                body.merge(box(0.06, 0.9, 1.0, "metal", center=(sx * (hw + 0.04), top + 0.6, c0 - 0.6)))
+                for k in range(3):
+                    body.merge(cylinder(0.07, 0.07, 0.06, "lamp_white" if k == 1 else "road_yellow", 8, "x",
+                                        (sx * (hw + 0.08), top + 0.35 + k * 0.25, c0 - 0.6)))
+            body.merge(box(width - 0.4, 0.35, hl + c0 - 1.4, "canvas", center=(0.0, top + locker_h + 0.18,
+                                                                               (-hl + c0) / 2 - 0.4)))
+            for sx in (-1, 1):  # a ladder racked along the top
+                for rail in (-0.15, 0.15):
+                    body.merge(box(0.05, 0.06, hl + c0 - 0.6, "metal",
+                                   center=(sx * (hw - 0.3) + rail, top + locker_h + 0.45, mid)))
+                for k in range(int((hl + c0 - 0.8) // 0.35)):
+                    body.merge(box(0.3, 0.04, 0.04, "metal",
+                                   center=(sx * (hw - 0.3), top + locker_h + 0.45, -hl + 0.5 + k * 0.35)))
+        else:     # the turntable at the back, the ladder folded forward over the cab (its own part)
+            body.merge(cylinder(0.9, 0.9, 0.35, "gunmetal", 12, "y", (0.0, top + locker_h + 0.17, -hl + 1.3)))
+            ladder = Mesh()
+            run = length - 1.6
+            for x in (-0.45, 0.45):
+                ladder.merge(box(0.08, 0.22, run, "metal", center=(x, 0.0, run / 2)))
+                ladder.merge(box(0.05, 0.05, run, "metal", center=(x * 0.8, 0.35, run / 2)))
+            for k in range(int(run // 0.4)):
+                ladder.merge(box(0.9, 0.04, 0.04, "galvanised", center=(0.0, 0.05, 0.2 + k * 0.4)))
+            ladder.merge(box(0.7, 0.5, 0.5, "car_red", center=(0.0, 0.15, -0.05)))
+            extra.append(("ladder", ladder, (0.0, top + locker_h + 0.55, -hl + 1.3)))
+            model.meta["ladder"] = "ladder"
+        _lightbar(body, roof, c1 - 0.25, width - 0.3, lamps, phase)
+        body.merge(box(width + 0.04, 0.25, 0.12, "metal", center=(0.0, top - 0.55, hl + 0.02)))
+    else:     # police: checks along the sides, the word on the doors, a lightbar, a push bar
+        _livery(body, hw, top - 0.32, -hl + 0.4, hl - 0.45, 0.24, checks)
+        if variant == "police_van":
+            _livery(body, hw - 0.05 + 0.0, top + 0.55, c0 + 0.3, c1 - 0.3, 0.35, words)
+            _lightbar(body, roof, c1 - 0.5, width - 0.3, lamps, phase)
+        else:
+            for sx in (-1, 1):
+                decal(body, (sx * (hw + 0.012), top - 0.05, 0.0), (0.0, 0.0, -sx), 1.6, 0.26, "livery",
+                      LIVERY[words])
+            _lightbar(body, top + cab_h + 0.04, (c0 + c1) / 2, width - 0.6, lamps, phase)
+        for x in (-0.35, 0.35):     # a push bar: two uprights and a rail
+            body.merge(box(0.07, 0.45, 0.07, "car_black", center=(x, top - 0.3, hl + 0.14)))
+        body.merge(box(0.9, 0.07, 0.07, "car_black", center=(0.0, top - 0.12, hl + 0.14)))
+    return extra
+
+
+def car(variant="sedan", seed=0, lights=0):
+    """variants: sedan, hatchback, taxi, van, pickup, bus, school_bus, truck (box truck); and the
+    emergency ones: ambulance, fire_engine, ladder_truck (its ladder a part), police_car, police_van
+    (livery, lightbars; `lights` 0 or 1 is the flash's phase)."""
     rng = _R(f"city-car-{variant}-{seed}")
     length, width, wr, base, body_h, (c0, c1, cab_h, inset) = CARS[variant]
     paint = {"taxi": "car_yellow", "school_bus": "car_yellow",
              "bus": rng.pick(["car_red", "car_blue", "car_white", "car_green"])}.get(
         variant, rng.pick(CAR_PAINTS))
+    if variant in SERVICE:
+        paint = SERVICE[variant][0]
+        if variant == "police_car" and rng.random() < 0.4:
+            paint = "car_black"
     model = Model(f"car_{variant}_{seed}", {"atlas": "urban", "kind": "vehicle", "paint": paint,
                                             "length": length, "width": width, "wheel_radius": wr})
     body = Mesh()
@@ -313,7 +435,8 @@ def car(variant="sedan", seed=0):
     floor = wr * 0.9
     top = floor + body_h
     # lower body: a side profile extruded across the car, with a sloped nose and tail
-    nose, tail = (0.35, 0.25) if variant not in ("bus", "school_bus", "van", "truck") else (0.12, 0.05)
+    nose, tail = (0.35, 0.25) if variant not in ("bus", "school_bus", "van", "truck", "ambulance", "fire_engine",
+                                                 "ladder_truck", "police_van") else (0.12, 0.05)
     prof = [(-hl, floor + 0.1), (-hl + 0.1, floor), (hl - 0.1, floor), (hl, floor + 0.1),
             (hl, top - nose * 0.6), (hl - nose, top), (-hl + tail, top), (-hl, top - tail * 0.6)]
     body.merge(extrude(prof, width, paint))
@@ -330,7 +453,7 @@ def car(variant="sedan", seed=0):
             decal(body, (hw + 0.02, top + 0.15, 0.0), (0.0, 0.0, -1.0), 4.0, 0.5, "billboard",
                   signs.BILLBOARD_HALVES[rng.randrange(2)])
     else:  # the cabin: a trapezoid profile, glass all round under a painted roof
-        rake = 0.35 if variant in ("sedan", "taxi", "hatchback", "pickup") else 0.12
+        rake = 0.35 if variant in ("sedan", "taxi", "hatchback", "pickup", "police_car") else 0.12
         cab = [(c0, top), (c1, top), (c1 - rake * 0.9, top + cab_h), (c0 + rake * 0.6, top + cab_h)]
         body.merge(extrude(cab, width - 2 * inset, {"default": "glass", "top": paint}))
         body.merge(box(width - 2 * inset - 0.02, 0.06, (c1 - c0) - rake * 1.5 - 0.05, paint,
@@ -349,13 +472,21 @@ def car(variant="sedan", seed=0):
                   signs.BILLBOARD_HALVES[rng.randrange(2)])
     if variant == "taxi":
         body.merge(box(0.6, 0.18, 0.25, "shop_sign", center=(0.0, top + cab_h + 0.15, (c0 + c1) / 2)))
+    extra = _emergency(model, body, variant, length, width, top, c0, c1, cab_h, paint, lights) \
+        if variant in SERVICE else []
     for sx in (-1, 1):  # head and tail lights
         decal(body, (sx * (hw - 0.3), top - 0.22, hl + 0.01), (1.0, 0.0, 0.0), 0.35, 0.14, "lamp_white")
         decal(body, (sx * (hw - 0.25), top - 0.2, -hl - 0.01), (-1.0, 0.0, 0.0), 0.3, 0.14, "lamp_red")
     for z in (hl, -hl):  # bumpers
         body.merge(box(width + 0.04, 0.18, 0.14, "gunmetal", center=(0.0, floor + 0.12, z)))
     model.add("body", body)
+    for name, mesh, at in extra:
+        model.add(name, mesh, at, parent="body")
     axles = {"f": hl - 2.2, "r": -hl + 2.8} if variant in ("bus", "school_bus") else {"f": base / 2, "r": -base / 2}
+    if variant == "ladder_truck":      # a tandem at the back
+        axles = {"f": base / 2, "r": -base / 2 + 0.65, "t": -base / 2 - 0.65}
+    elif variant == "fire_engine":
+        axles = {"f": hl - 1.55, "r": -base / 2 - 0.4}
     for side, zs in axles.items():
         for xs, lr in ((hw - 0.18, "l"), (-hw + 0.18, "r")):
             wheel = cylinder(wr, wr, 0.24, "rubber", 10, "x", (0.0, 0.0, 0.0), cap_mats=("metal", "metal"))
@@ -366,15 +497,32 @@ def car(variant="sedan", seed=0):
 
 def car_clips(variant, seed):
     """idle, and drive: the wheels turn (10-sided wheels repeat every 36 degrees,
-    so four frames of a 36 degree turn loop seamlessly)."""
-    frames = []
-    for k in range(4):
-        m = car(variant, seed)
-        for w in m.meta["wheels"]:
-            m.parts[w].rot = (k * (2 * math.pi / 10) / 4, 0.0, 0.0)
-        frames.append(m)
-    return {"idle": {"models": [car(variant, seed)], "fps": 1, "loop": True, "rigid": True},
-            "drive": {"models": frames, "fps": 16, "loop": True, "rigid": True}}
+    so four frames of a 36 degree turn loop seamlessly); the emergency vehicles
+    add lights (the lightbar flashing, parked) and respond (flashing while
+    driving), and the ladder truck raise (its ladder lifts and swings)."""
+    def frames_of(k_lights):
+        out = []
+        for k in range(4):
+            m = car(variant, seed, lights=k_lights[k])
+            for w in m.meta["wheels"]:
+                m.parts[w].rot = (k * (2 * math.pi / 10) / 4, 0.0, 0.0)
+            out.append(m)
+        return out
+    clips = {"idle": {"models": [car(variant, seed)], "fps": 1, "loop": True, "rigid": True},
+             "drive": {"models": frames_of([0, 0, 0, 0]), "fps": 16, "loop": True, "rigid": True}}
+    if variant in SERVICE:
+        clips["lights"] = {"models": [car(variant, seed, lights=k) for k in (0, 1)], "fps": 4, "loop": True,
+                           "rigid": True}
+        clips["respond"] = {"models": frames_of([0, 0, 1, 1]), "fps": 16, "loop": True, "rigid": True}
+    if variant == "ladder_truck":
+        raise_ = []
+        for k in range(8):
+            m = car(variant, seed)
+            t = k / 7
+            m.parts["ladder"].rot = (-0.75 * min(1.0, t * 1.6), 0.6 * max(0.0, t * 1.6 - 0.6), 0.0)
+            raise_.append(m)
+        clips["raise"] = {"models": raise_, "fps": 6, "loop": False, "rigid": True}
+    return clips
 
 
 # --------------------------------------------------------------------------- street furniture
@@ -573,7 +721,8 @@ register("city", "building", building, ["shop", "corner_shop", "apartment", "off
          ("building", "structure"), "urban",
          doc="shops, corner shops, apartment blocks, offices and towers on a 4 m module")
 register("city", "car", car, list(CARS), ("vehicle", "car"), "urban", clips=car_clips,
-         doc="cars, vans, pickups, taxis, buses and trucks with spinning wheels")
+         doc="cars, vans, pickups, taxis, buses and trucks with spinning wheels; ambulances, fire engines, a "
+             "ladder truck and police cars and vans with livery and flashing lightbars")
 register("city", "bench", bench, ["park", "metal"], _STREET, "urban")
 register("city", "bin", bin_, ["litter", "wheelie", "recycling", "dumpster"], _STREET, "urban")
 register("city", "hydrant", hydrant, ["red", "yellow"], _STREET, "urban")

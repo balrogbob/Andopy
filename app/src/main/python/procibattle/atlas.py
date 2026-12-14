@@ -320,6 +320,8 @@ URBAN_SLOTS = [
     "siding_blue", "siding_cream", "siding_sage", "barn_red", "shingle_dark", "brick_buff", "garage_door",
     "house_window", "shutter", "front_door", "lawn", "mulch", "flowers", "hedge", "pool_tile", "hay",
     "town_sign", "clock", "church_window", "fuel_pump", "town_sign_2",
+    # emergency vehicles (emergencytex.py)
+    "lamp_blue", "livery",
 ]
 
 URBAN_COLOURS = {k: FIXED_COLOURS[k] for k in URBAN_SLOTS if k in FIXED_COLOURS}
@@ -353,12 +355,13 @@ URBAN_COLOURS.update({
     "front_door": (120, 34, 36), "lawn": (88, 140, 60), "mulch": (96, 62, 40), "flowers": (120, 110, 70),
     "hedge": (52, 96, 46), "pool_tile": (90, 170, 200), "hay": (206, 176, 96), "town_sign": (200, 190, 160), "town_sign_2": (200, 190, 160),
     "clock": (220, 216, 204), "church_window": (120, 90, 120), "fuel_pump": (200, 70, 60),
+    "lamp_blue": (40, 110, 255), "livery": (240, 240, 240),
 })
 
 URBAN = register_layout(Layout(
     "urban", URBAN_SLOTS, 8, 16, URBAN_COLOURS,
-    unlit={"glow", "lamp_red", "lamp_amber", "lamp_green", "lamp_white", "neon_pink", "neon_cyan"},
-    graphic={"grille", "window", "door", "hazard", "crate", "drum", "manhole", "shopfront", "billboard",
+    unlit={"glow", "lamp_red", "lamp_amber", "lamp_green", "lamp_white", "neon_pink", "neon_cyan", "lamp_blue"},
+    graphic={"grille", "window", "door", "hazard", "crate", "drum", "manhole", "shopfront", "billboard", "livery",
              "awning_red", "awning_green", "awning_blue", "office_glass", "shop_sign", "poster", "siding",
              "brick", "track", "tyre", "blocks", "bags", "lumber", "stripe_red", "hoarding", "site_sign", "cabin",
              "container_red", "container_blue", "container_green", "cast_concrete", "chainlink", "weld_mesh",
@@ -1064,6 +1067,70 @@ SPORTS = register_layout(Layout(
              "gym_floor", "lockers", "pennant", "turf", "stadium_seats", "crowd", "jumbotron", "ad_board",
              "team_crest", "rink_boards", "yard_numbers", "stadium_sign", "lane_lines", "pool_lining"},
     cutout={"chainlink", "netting", "net_white", "crowd", "yard_numbers"}))
+
+
+# --------------------------------------------------------------------------- hospitals and emergency stations
+
+EMERGENCY_SLOTS = [
+    # shared with the other layouts (painted the same way)
+    "metal", "gunmetal", "steel", "chrome", "glass", "glow",
+    "concrete", "cast_concrete", "brick", "brick_buff", "plaster", "white_paint",
+    "paving", "asphalt", "kerb", "road_white", "gravel", "lawn", "hedge", "mulch", "flowers", "sand",
+    "roof_tar", "roof_metal", "panel_light", "panel_dark", "wall_tile", "vent", "galvanised",
+    "chainlink", "lamp_white", "lamp_red", "lamp_green", "poster",
+    "plastic_grey", "plastic_blue", "plastic_green", "leather", "cloth_red",
+    "wood_light", "oak", "dark_wood", "water", "leaves", "bark", "vending",
+    "screen", "paint_red", "paint_yellow", "crate",
+    "book_red", "book_blue",
+    # inside (the modern layout's)
+    "carpet_grey", "carpet_tile", "floor_tile", "tile_dark", "terrazzo", "laminate",
+    "drywall", "paint_cream", "paint_sage", "paint_slate", "paint_accent", "ceiling_tile", "light_panel",
+    "wood_veneer", "door_flush", "door_glass", "lift_door", "lift_panel", "exit_sign",
+    "fabric_grey", "fabric_blue", "fabric_teal", "monitor", "tv_screen", "artwork", "whiteboard", "corkboard",
+    "appliance", "countertop", "kitchen_tile", "bath_tile", "mirror", "porcelain", "render", "cladding",
+    # from the megablock, the city, the mall and the school (a dead hospital)
+    "tread_plate", "roll_shutter", "graffiti", "sign_parking", "moss", "rubble", "plywood",
+    "dirty_floor", "stained_ceiling", "broken_glass", "dead_panel", "grime_wall", "lockers",
+    # vehicles (the urban layout's)
+    "car_red", "car_blue", "car_white", "car_black", "car_yellow", "tyre", "rubber", "lamp_amber", "hazard",
+    "lamp_blue", "livery",
+    # the emergency kit's own (emergencytex.py)
+    "hospital_floor", "privacy_curtain", "lightbox", "vitals_screen", "hospital_sign", "station_sign", "emblem",
+    "turnout_gear", "hose", "apparatus_floor", "bay_door", "cell_bars", "height_chart", "linen", "med_shelf",
+    "helipad", "dispatch_map",
+]
+
+EMERGENCY_COLOURS = {
+    "hospital_floor": (222, 226, 222), "privacy_curtain": (170, 206, 210), "lightbox": (220, 230, 236),
+    "vitals_screen": (10, 16, 18), "hospital_sign": (30, 110, 80), "station_sign": (170, 26, 30),
+    "emblem": (30, 130, 90), "turnout_gear": (150, 128, 70), "hose": (220, 200, 150),
+    "apparatus_floor": (130, 70, 56), "bay_door": (226, 226, 222), "cell_bars": (120, 124, 128),
+    "height_chart": (226, 230, 226), "linen": (244, 246, 248), "med_shelf": (230, 230, 226),
+    "helipad": (60, 90, 70), "dispatch_map": (14, 22, 40), "lamp_blue": (40, 110, 255), "livery": (240, 240, 240),
+}
+
+
+def _emergency_colours():
+    out = {}
+    for src in (FIXED_COLOURS, URBAN_COLOURS, KITBASH_COLOURS, RUSTIC_COLOURS, WILDS_COLOURS, NEON_COLOURS,
+                FOLK_COLOURS, DUNGEON_COLOURS, DUNGEON.colours, MODERN.colours, MEGA.colours, MALL_COLOURS,
+                SCHOOL_COLOURS, EMERGENCY_COLOURS):
+        out.update({k: v for k, v in src.items() if k in EMERGENCY_SLOTS})
+    return out
+
+
+EMERGENCY = register_layout(Layout(
+    "emergency", EMERGENCY_SLOTS, 8, 16, _emergency_colours(),
+    unlit={"glow", "lamp_white", "lamp_red", "lamp_green", "lamp_amber", "lamp_blue", "light_panel", "exit_sign",
+           "monitor", "screen", "vending", "lightbox", "vitals_screen", "dispatch_map"},
+    graphic={"brick", "brick_buff", "poster", "vending", "screen", "crate", "wall_tile", "carpet_tile", "floor_tile",
+             "tile_dark", "terrazzo", "laminate", "ceiling_tile", "light_panel", "door_flush", "door_glass",
+             "lift_door", "lift_panel", "exit_sign", "monitor", "artwork", "whiteboard", "corkboard", "kitchen_tile",
+             "bath_tile", "cladding", "tread_plate", "roll_shutter", "graffiti", "sign_parking", "plywood",
+             "dirty_floor", "stained_ceiling", "dead_panel", "grime_wall", "lockers", "hazard", "livery",
+             "privacy_curtain", "lightbox", "vitals_screen", "hospital_sign", "station_sign", "emblem",
+             "turnout_gear", "bay_door", "height_chart", "med_shelf", "helipad", "dispatch_map"},
+    cutout={"chainlink", "broken_glass", "cell_bars"}))
 
 
 # --------------------------------------------------------------------------- pyramids and tombs

@@ -1,6 +1,6 @@
 ---
 name: andopy-procgen
-summary: Generated 3D game assets in Andopy: the bundled procibattle generator (vehicles, characters, creatures, weapons, towns, castles, malls, schools, stadiums, dungeons with enemies and loot, terrain, skies, weather, effects, sounds, music, NPC talk) drawn on OpenGL ES with andopy_gui.procgen. Read before writing a 3D game that needs assets without files.
+summary: Generated 3D game assets in Andopy: the bundled procibattle generator (vehicles, characters, creatures, weapons, towns, castles, malls, schools, stadiums, hospitals, fire and police stations, dungeons with enemies and loot, terrain, skies, weather, effects, sounds, music, NPC talk) drawn on OpenGL ES with andopy_gui.procgen. Read before writing a 3D game that needs assets without files.
 ---
 # Generated assets: `andopy_gui.procgen`
 
@@ -132,6 +132,17 @@ gl.run(view, draw)
   school_outdoor, school_indoor): `meta["water"]` gives each pool's rect, surface and floor for
   swimming. `meta["extent"]` is the site. Pieces alone: `sports/furniture` (soccer_goal,
   uprights, basketball_hoop, floodlight, starting_block, diving_tower, ...).
+- Emergency (emergency atlas): `walkable/hospital` (clinic, community, general with a roof
+  helipad, abandoned): an emergency department with an ambulance bay, imaging, theatres, wards,
+  ICU. `walkable/station` (fire_volunteer, fire_station, fire_hq, ambulance_station,
+  police_post, police_station): apparatus bays with the vehicles parked inside, bunk rooms and a
+  fire pole, holding cells behind bars, a sally port. `decay=`, `furnished=`, `outside=`.
+  `meta["hospital"]` (wards, er, theatres, helipad, vehicles) and `meta["station"]` (bays, cells,
+  vehicles as `[part, variant]`, bay_doors, pole_at); abandoned hospitals use the
+  `dead_hospital` encounter pool. Vehicles: `city/car` ambulance, fire_engine, ladder_truck,
+  police_car, police_van (clips `lights`, `respond`, and `raise` for the ladder);
+  `western/wagon` fire_wagon, prison_wagon, doctor_buggy; `medieval/cart` water_cart, cage_cart;
+  `cyber/vehicle` med_hover, police_hover, fire_hover. Furniture: `emergency/furniture`.
 
 ## Drawing
 - `procgen.Static(model)`: everything in one mesh per atlas. Cheapest: scenery, buildings, levels.
