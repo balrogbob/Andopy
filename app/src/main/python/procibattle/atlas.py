@@ -1243,3 +1243,68 @@ SHIP = register_layout(Layout(
              "heat_tiles", "space_floor", "bulkhead", "bulkhead_dark", "pipe_run", "space_console", "star_chart",
              "viewport", "airlock_door", "space_decal", "sailcloth"},
     cutout={"broken_glass"}))
+
+
+# --------------------------------------------------------------------------- space
+
+# the surface of each biome of a planet seen from orbit (also procibattle.space's biome colours)
+BIOME_COLOURS = {
+    "deep_ocean": (14, 40, 92), "ocean": (30, 84, 150), "ice_sea": (196, 220, 236), "shore": (206, 190, 140),
+    "grassland": (96, 140, 62), "forest": (44, 94, 46), "jungle": (34, 110, 52), "savanna": (170, 156, 82),
+    "desert": (214, 176, 116), "tundra": (124, 126, 104), "snow": (238, 242, 248), "bare_rock": (110, 102, 96),
+    "rust_dust": (176, 92, 56), "basalt": (44, 40, 40), "lava": (255, 120, 30), "toxic_sea": (120, 150, 30),
+    "toxic_land": (180, 170, 80), "crystal": (150, 110, 210), "city_grid": (96, 100, 110),
+    "crater_dust": (140, 138, 134), "gas_light": (226, 206, 170), "gas_mid": (196, 150, 100),
+    "gas_dark": (140, 90, 60), "gas_storm": (200, 100, 70), "ice_giant_light": (170, 220, 236),
+    "ice_giant": (110, 170, 210), "ice_giant_dark": (60, 100, 170),
+}
+
+SPACE_SLOTS = [
+    # shared with the ship layout (painted the same way)
+    "metal", "gunmetal", "steel", "chrome", "glass", "glow", "white_paint", "paint_red", "paint_yellow",
+    "paint_orange", "hazard", "grate_floor", "vent", "screen", "lamp_white", "lamp_red", "lamp_green", "lamp_amber",
+    "cable", "carbon", "thruster", "heat", "insignia", "holo", "container_blue", "container_red", "container_green",
+    "crate", "rust", "rubble", "dead_panel", "hull_plate", "hull_plate_dark", "heat_tiles", "viewport",
+    "reactor_glow", "engine_glow", "space_decal", "airlock_door", "pipe_run", "bulkhead_dark",
+    # asteroids
+    "rock_grey", "rock_dark", "regolith", "ice_rock", "metal_ore", "crystal_glow", "frost",
+    # planets from orbit: one per biome (crystal doubles as an asteroid's)
+    *BIOME_COLOURS,
+    "cloud", "ash_cloud", "toxic_cloud", "ring_dust", "ring_ice",
+    # stars
+    "star_blue", "star_white", "star_yellow", "star_orange", "star_red", "corona",
+    # stations and gates
+    "solar_panel", "radiator", "hab_module", "station_windows", "dock_lights", "gate_energy", "gate_metal", "truss",
+    "orbit_line",
+]
+
+SPACE_COLOURS = dict(BIOME_COLOURS, **{
+    "rock_grey": (112, 108, 104), "rock_dark": (58, 54, 52), "regolith": (150, 144, 136), "ice_rock": (190, 214, 232),
+    "metal_ore": (70, 64, 60), "crystal_glow": (110, 230, 240), "frost": (226, 236, 246),
+    "cloud": (246, 248, 252), "ash_cloud": (96, 88, 84), "toxic_cloud": (210, 212, 120),
+    "ring_dust": (196, 180, 150), "ring_ice": (210, 220, 232),
+    "star_blue": (170, 190, 255), "star_white": (240, 242, 255), "star_yellow": (255, 236, 190),
+    "star_orange": (255, 190, 120), "star_red": (255, 130, 80), "corona": (255, 230, 190),
+    "solar_panel": (40, 60, 120), "radiator": (226, 230, 234), "hab_module": (214, 216, 220),
+    "station_windows": (255, 224, 160), "dock_lights": (80, 230, 140), "gate_energy": (120, 200, 255),
+    "gate_metal": (70, 74, 86), "truss": (160, 164, 170), "orbit_line": (110, 160, 200),
+})
+
+
+def _space_colours():
+    out = {k: v for k, v in SHIP.colours.items() if k in SPACE_SLOTS}
+    out.update(SPACE_COLOURS)
+    return out
+
+
+SPACE = register_layout(Layout(
+    "space", SPACE_SLOTS, 8, 16, _space_colours(),
+    unlit={"glow", "lamp_white", "lamp_red", "lamp_green", "lamp_amber", "screen", "thruster", "heat", "holo",
+           "viewport", "reactor_glow", "engine_glow", "crystal_glow", "lava", "star_blue", "star_white",
+           "star_yellow", "star_orange", "star_red", "corona", "station_windows", "dock_lights", "gate_energy",
+           "orbit_line"},
+    graphic={"hazard", "grate_floor", "insignia", "container_blue", "container_red", "container_green", "crate",
+             "dead_panel", "hull_plate", "heat_tiles", "viewport", "space_decal", "airlock_door", "pipe_run",
+             "city_grid", "solar_panel", "radiator", "hab_module", "station_windows", "dock_lights", "gate_metal",
+             "truss", "ring_dust", "ring_ice"},
+    cutout={"truss", "ring_dust", "ring_ice"}))

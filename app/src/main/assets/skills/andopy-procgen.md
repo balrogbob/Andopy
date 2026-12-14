@@ -1,6 +1,6 @@
 ---
 name: andopy-procgen
-summary: Generated 3D game assets in Andopy: the bundled procibattle generator (vehicles, characters, creatures, weapons, towns, castles, malls, schools, stadiums, hospitals, stations, dungeons, enemies, loot, settled regions, ships, spaceships, terrain, skies, weather, effects, sounds, music, NPC talk) drawn with andopy_gui.procgen on OpenGL ES. Read before writing a 3D game needing assets without files.
+summary: Generated 3D game assets in Andopy: the bundled procibattle generator (vehicles, characters, creatures, weapons, towns, castles, malls, schools, stadiums, hospitals, stations, dungeons, enemies, loot, regions, ships, planets, galaxies, terrain, skies, weather, effects, sounds, music, NPC talk) drawn with andopy_gui.procgen on OpenGL ES. Read before writing a 3D game needing assets without files.
 ---
 # Generated assets: `andopy_gui.procgen`
 
@@ -160,6 +160,18 @@ gl.run(view, draw)
   door); spots `gangway` / `hatch`. Encounter pools `ship`, `modern`, `cyber`, `derelict`. Also
   `ship/furniture`, `ship/boat` (rowboat, sailboat, lifeboat, speedboat), `spaceship/furniture`,
   `spaceship/craft` (fighter, interceptor, pod, drone).
+- Space: `procibattle.space.sky(preset, seed)` (deep, nebula, core, void, dust, cluster) gives
+  `cubemap(size)` (dict px, nx, py, ny, pz, nz of RGB arrays), `panorama(width)` and `lighting()`.
+  `space.planet(kind, seed)` (terran, ocean, jungle, desert, arid, ice, tundra, lava, toxic,
+  barren, crystal, city, gas_giant, ice_giant): `texture()`, `render(size)` (RGBA, for sprites
+  far off), `biome_at(lat, lon)`; `space.SURFACES[biome]` is the landscape and region style to
+  land on. `space.star(kind, seed)`. `galaxy.generate(shape, seed, count)`: systems joined by
+  warp lanes, factions, `route(a, b)`, `system(i)` (planets, moons, belts, stations, gates with
+  orbits; `positions(days)`, `layout(scale)`), `sky(i)`, `map_image()`. Kit `space/`: `planet`,
+  `star`, `asteroid`, `asteroid_field`, `station` (ring, spindle, outpost, shipyard, trade_hub,
+  mining, research, derelict; `meta["station"]["docks"]`), `warp_gate` (ring, triad, arch, hex,
+  derelict; clip `active`), `prop`, `system` (a whole system as one model). Planet and ring
+  station clips `spin`.
 
 ## Drawing
 - `procgen.Static(model)`: everything in one mesh per atlas. Cheapest: scenery, buildings, levels.
