@@ -1,6 +1,6 @@
 ---
 name: andopy-procgen
-summary: Generated 3D game assets in Andopy: the bundled procibattle generator (vehicles, characters, creatures, weapons, towns, castles, malls, dungeons with enemies and loot, terrain, skies, weather, effects, sounds, music, NPC talk) drawn on OpenGL ES with andopy_gui.procgen. Read before writing a 3D game that needs assets without files.
+summary: Generated 3D game assets in Andopy: the bundled procibattle generator (vehicles, characters, creatures, weapons, towns, castles, malls, schools, dungeons with enemies and loot, terrain, skies, weather, effects, sounds, music, NPC talk) drawn on OpenGL ES with andopy_gui.procgen. Read before writing a 3D game that needs assets without files.
 ---
 # Generated assets: `andopy_gui.procgen`
 
@@ -112,6 +112,15 @@ gl.run(view, draw)
   `meta["mall"]` has `shops`, `anchors`, `court`, `food_court`, `escalators` and `decay`; spots:
   `entrance`, `keeper`, `seats`, `work`. Furniture alone: `mall/furniture` (gondola, checkout,
   fountain, food_counter, cinema_seats, kiosk, trolley, ...).
+- Schools (school atlas): `walkable/school` (elementary: one storey, infant classrooms, a hall
+  with a stage, a playground; middle and high: two storeys, rows of desks, labs, lockers, a gym
+  two storeys high with bleachers, an auditorium (high), the library upstairs, an outdoor court;
+  college: three storeys, seminar rooms, a raked lecture hall you can walk up, faculty offices, a
+  quad; abandoned: the high school run down), furnished, with a car park, a flag and a school
+  bus (`outside=False` leaves them off). `decay=` (0 to 1) runs any of them down; encounters
+  there use the `dead_school` pool. `meta["school"]` has `level`, `classrooms`, `offices`,
+  `gym`, `cafeteria`, `library`, `big_room` and `decay`. Furniture alone: `school/furniture`
+  (student_desk, chalk_board, lab_bench, lockers, bleachers, stage, lunch_table, slide, ...).
 
 ## Drawing
 - `procgen.Static(model)`: everything in one mesh per atlas. Cheapest: scenery, buildings, levels.

@@ -294,15 +294,17 @@ CARS = {
     "van": (5.0, 1.95, 0.36, 3.1, 0.9, (-2.45, 1.55, 1.15, 0.05)),
     "pickup": (5.2, 1.9, 0.38, 3.2, 0.85, (-0.2, 1.3, 0.72, 0.1)),
     "bus": (11.0, 2.5, 0.5, 6.0, 1.2, (-5.45, 5.45, 1.75, 0.0)),
+    "school_bus": (10.5, 2.4, 0.5, 5.8, 1.2, (-5.2, 4.2, 1.6, 0.0)),
     "truck": (7.5, 2.4, 0.5, 4.2, 1.1, (1.9, 3.65, 1.25, 0.05)),
 }
 
 
 def car(variant="sedan", seed=0):
-    """variants: sedan, hatchback, taxi, van, pickup, bus, truck (box truck)."""
+    """variants: sedan, hatchback, taxi, van, pickup, bus, school_bus, truck (box truck)."""
     rng = _R(f"city-car-{variant}-{seed}")
     length, width, wr, base, body_h, (c0, c1, cab_h, inset) = CARS[variant]
-    paint = {"taxi": "car_yellow", "bus": rng.pick(["car_red", "car_blue", "car_white", "car_green"])}.get(
+    paint = {"taxi": "car_yellow", "school_bus": "car_yellow",
+             "bus": rng.pick(["car_red", "car_blue", "car_white", "car_green"])}.get(
         variant, rng.pick(CAR_PAINTS))
     model = Model(f"car_{variant}_{seed}", {"atlas": "urban", "kind": "vehicle", "paint": paint,
                                             "length": length, "width": width, "wheel_radius": wr})
@@ -311,18 +313,22 @@ def car(variant="sedan", seed=0):
     floor = wr * 0.9
     top = floor + body_h
     # lower body: a side profile extruded across the car, with a sloped nose and tail
-    nose, tail = (0.35, 0.25) if variant not in ("bus", "van", "truck") else (0.12, 0.05)
+    nose, tail = (0.35, 0.25) if variant not in ("bus", "school_bus", "van", "truck") else (0.12, 0.05)
     prof = [(-hl, floor + 0.1), (-hl + 0.1, floor), (hl - 0.1, floor), (hl, floor + 0.1),
             (hl, top - nose * 0.6), (hl - nose, top), (-hl + tail, top), (-hl, top - tail * 0.6)]
     body.merge(extrude(prof, width, paint))
-    if variant == "bus":  # a band of windows between painted strips
+    if variant in ("bus", "school_bus"):  # a band of windows between painted strips
         mid = (c0 + c1) / 2
         body.merge(box(width - 0.04, cab_h * 0.55, c1 - c0 - 0.2, "glass", center=(0.0, top + cab_h * 0.35, mid)))
         body.merge(box(width, cab_h * 0.25, c1 - c0, paint, center=(0.0, top + cab_h * 0.06, mid)))
         body.merge(box(width, cab_h * 0.2, c1 - c0, paint, center=(0.0, top + cab_h * 0.72, mid)))
-        body.merge(box(1.6, 0.25, 3.0, "metal", center=(0.0, top + cab_h * 0.82 + 0.12, -2.0)))  # roof unit
-        decal(body, (hw + 0.02, top + 0.15, 0.0), (0.0, 0.0, -1.0), 4.0, 0.5, "billboard",
-              signs.BILLBOARD_HALVES[rng.randrange(2)])
+        if variant == "school_bus":   # black rub rails down the sides, a bonnet in front of the cab
+            for y in (floor + 0.35, top - 0.15):
+                body.merge(box(width + 0.04, 0.08, length - 0.3, "car_black", center=(0.0, y, 0.0)))
+        else:
+            body.merge(box(1.6, 0.25, 3.0, "metal", center=(0.0, top + cab_h * 0.82 + 0.12, -2.0)))  # roof unit
+            decal(body, (hw + 0.02, top + 0.15, 0.0), (0.0, 0.0, -1.0), 4.0, 0.5, "billboard",
+                  signs.BILLBOARD_HALVES[rng.randrange(2)])
     else:  # the cabin: a trapezoid profile, glass all round under a painted roof
         rake = 0.35 if variant in ("sedan", "taxi", "hatchback", "pickup") else 0.12
         cab = [(c0, top), (c1, top), (c1 - rake * 0.9, top + cab_h), (c0 + rake * 0.6, top + cab_h)]
@@ -349,7 +355,7 @@ def car(variant="sedan", seed=0):
     for z in (hl, -hl):  # bumpers
         body.merge(box(width + 0.04, 0.18, 0.14, "gunmetal", center=(0.0, floor + 0.12, z)))
     model.add("body", body)
-    axles = {"f": hl - 2.2, "r": -hl + 2.8} if variant == "bus" else {"f": base / 2, "r": -base / 2}
+    axles = {"f": hl - 2.2, "r": -hl + 2.8} if variant in ("bus", "school_bus") else {"f": base / 2, "r": -base / 2}
     for side, zs in axles.items():
         for xs, lr in ((hw - 0.18, "l"), (-hw + 0.18, "r")):
             wheel = cylinder(wr, wr, 0.24, "rubber", 10, "x", (0.0, 0.0, 0.0), cap_mats=("metal", "metal"))

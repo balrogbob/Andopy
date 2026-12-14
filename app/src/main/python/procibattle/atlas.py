@@ -952,6 +952,67 @@ MALL = register_layout(Layout(
     cutout={"chainlink", "broken_glass"}))
 
 
+SCHOOL_SLOTS = [
+    # shared with the other layouts (painted the same way)
+    "metal", "gunmetal", "steel", "chrome", "glass", "glow", 
+    "concrete", "cast_concrete", "brick", "brick_buff", "plaster", "white_paint", "stone", 
+    "paving", "asphalt", "kerb", "road_white", "gravel", "lawn", "hedge", "mulch", "flowers", "sand",
+    "roof_tar", "roof_metal", "panel_light", "panel_dark", "wall_tile", "vent", "galvanised",
+    "chainlink", "lamp_white", "lamp_red", "lamp_green", "poster",
+    "plastic_grey", "plastic_blue", "plastic_green", "leather", "cloth_red", "cloth_blue",
+    "wood_light", "oak", "dark_wood", "rug", "water", "leaves", "bark", "vending", "menu_board",
+    "screen", "paint_red", "paint_yellow", "crate", "gold",
+    "car_yellow", "car_white", "car_black", "tyre",
+    "book_red", "book_blue", "book_brown",
+    # inside (the modern layout's)
+    "carpet_grey", "carpet_tile", "floor_tile", "tile_dark", "terrazzo", "laminate", 
+    "drywall", "paint_cream", "paint_sage", "paint_slate", "paint_accent", "ceiling_tile", "light_panel",
+    "wood_veneer", "door_flush", "door_glass", "lift_door", "lift_panel", "exit_sign", "floor_sign",
+    "fabric_grey", "fabric_blue", "fabric_teal", "monitor", "tv_screen", "artwork", "whiteboard", "corkboard",
+    "appliance", "countertop", "kitchen_tile", "bath_tile", "mirror", "porcelain", "render", "cladding",
+    # from the megablock, the city and the mall (a dead school)
+    "tread_plate", "roll_shutter", "graffiti", "sign_parking", "moss", "rubble", "plywood", "apple", "orange",
+    "dirty_floor", "stained_ceiling", "broken_glass", "dead_panel", "grime_wall",
+    # the school's own (schooltex.py)
+    "chalkboard", "lockers", "gym_floor", "school_tile", "kid_art", "school_map", "periodic_chart",
+    "alphabet_strip", "school_sign", "pennant", "playground_mat", "scoreboard", "stage_curtain",
+    "projector_screen", "cubby_bins", "track_red",
+]
+
+SCHOOL_COLOURS = {
+    "chalkboard": (44, 70, 56), "lockers": (60, 90, 150), "gym_floor": (214, 170, 110), "school_tile": (226, 222,
+                                                                                                       206),
+    "kid_art": (240, 240, 236), "school_map": (90, 150, 210), "periodic_chart": (230, 228, 220),
+    "alphabet_strip": (250, 248, 236), "school_sign": (30, 70, 140), "pennant": (30, 70, 140),
+    "playground_mat": (176, 70, 60), "scoreboard": (24, 24, 26), "stage_curtain": (140, 20, 30),
+    "projector_screen": (240, 240, 238), "cubby_bins": (214, 180, 130), "track_red": (170, 60, 50),
+}
+
+
+def _school_colours():
+    out = {}
+    for src in (FIXED_COLOURS, URBAN_COLOURS, KITBASH_COLOURS, RUSTIC_COLOURS, WILDS_COLOURS, NEON_COLOURS,
+                FOLK_COLOURS, DUNGEON_COLOURS, DUNGEON.colours, MODERN.colours, MEGA.colours, MALL_COLOURS,
+                SCHOOL_COLOURS):
+        out.update({k: v for k, v in src.items() if k in SCHOOL_SLOTS})
+    return out
+
+
+SCHOOL = register_layout(Layout(
+    "school", SCHOOL_SLOTS, 8, 16, _school_colours(),
+    unlit={"glow", "lamp_white", "lamp_red", "lamp_green", "light_panel", "exit_sign", "monitor", "screen",
+           "vending", "scoreboard", "projector_screen"},
+    graphic={"brick", "brick_buff", "poster", "vending", "menu_board", "screen", "crate", "wall_tile",
+             "carpet_tile", "floor_tile", "tile_dark", "terrazzo", "laminate", "ceiling_tile", "light_panel",
+             "door_flush", "door_glass", "lift_door", "lift_panel", "exit_sign", "floor_sign", "monitor", "artwork",
+             "whiteboard", "corkboard", "kitchen_tile", "bath_tile", "cladding", "tread_plate", "roll_shutter",
+             "graffiti", "sign_parking", "plywood", "dirty_floor", "stained_ceiling", "dead_panel", "grime_wall",
+             "chalkboard", "lockers", "gym_floor", "school_tile", "kid_art", "school_map", "periodic_chart",
+             "alphabet_strip", "school_sign", "pennant", "playground_mat", "scoreboard", "stage_curtain",
+             "projector_screen", "cubby_bins"},
+    cutout={"chainlink", "broken_glass"}))
+
+
 # --------------------------------------------------------------------------- pyramids and tombs
 
 TOMB_SLOTS = [

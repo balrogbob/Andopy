@@ -57,7 +57,8 @@ SOUNDS = {  # kit -> (ambient loop, music mood)
     "arena": ("amb_battle", "exploration"), "interior": ("amb_tavern", "tavern"),
 }
 WALKABLE_SOUNDS = {"medieval": ("amb_tavern", "village"), "modern": ("amb_wind", "exploration"),
-                   "megablock": ("amb_rain", "exploration"), "mall": ("amb_tavern", "exploration")}
+                   "megablock": ("amb_rain", "exploration"), "mall": ("amb_tavern", "exploration"),
+                   "school": ("amb_tavern", "exploration")}
 
 
 # ------------------------------------------------------------------ navmesh
@@ -346,7 +347,8 @@ def pack(model, level=1, seed=0, difficulty="normal", density=0.6, encounters=Tr
     kit, asset = model.meta.get("kit"), model.meta.get("asset")
     ambient, mood = WALKABLE_SOUNDS.get(asset, ("amb_wind", "exploration")) if kit == "walkable" else \
         SOUNDS.get(kit, (None, None))
-    if model.meta.get("mall", {}).get("decay", 0) >= 0.5:    # a dead mall: wind through it
+    if max(model.meta.get("mall", {}).get("decay", 0),
+           model.meta.get("school", {}).get("decay", 0)) >= 0.5:    # a dead mall or school: wind through it
         ambient, mood = "amb_wind", "dungeon"
     lo, hi = model.world_mesh().bounds()
     moving = moving_parts(model)
