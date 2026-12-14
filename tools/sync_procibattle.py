@@ -2,8 +2,8 @@
 
     python tools/sync_procibattle.py /path/to/procibattle
 
-Copies the procibattle package (its Python modules only: not the web GUI's static files, the engine
-demos or caches) to app/src/main/python/procibattle, and records the source commit in VERSION.
+Copies the procibattle package (its Python modules only: not the command line, the web editor and
+its local server, the engine demos or caches, none of which Andopy uses) to app/src/main/python/procibattle, and records the source commit in VERSION.
 """
 import os
 import shutil
@@ -12,7 +12,8 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEST = os.path.join(ROOT, "app", "src", "main", "python", "procibattle")
-SKIP_DIRS = {"__pycache__", "static", "engine"}
+SKIP_DIRS = {"__pycache__", "gui", "engine"}
+SKIP_FILES = {"__main__.py"}
 
 
 def main(src):
@@ -26,7 +27,7 @@ def main(src):
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
         out = os.path.join(DEST, os.path.relpath(folder, pkg))
         for name in sorted(files):
-            if name.endswith(".py"):
+            if name.endswith(".py") and name not in SKIP_FILES:
                 os.makedirs(out, exist_ok=True)
                 shutil.copy2(os.path.join(folder, name), os.path.join(out, name))
                 count += 1
