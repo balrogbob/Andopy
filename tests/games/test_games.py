@@ -381,6 +381,48 @@ def test_rpg():
         check("rpg: a point inside a turned building pops out", out)
 
 
+def test_rpg_crypt():
+    """The crypt under Thornbury: its foes, loot, keys and boss come from procibattle.encounters."""
+    def down(view, g):
+        g["new_game"]("knight")
+        s = g["game"]
+        s["pos"] = g["CRYPT_MOUTH"].copy()
+
+    def descend(view, g):
+        g["game"]["placed"] = sum(len(e["spawns"]) for e in g["gpu"]["crypt_plan"]["encounters"])
+
+    def to_foes(view, g):  # next to the first group that isn't the boss's, and set on fighting
+        s, plan, grid = g["game"], g["gpu"]["crypt_plan"], g["gpu"]["crypt_nav"]
+        e = next(e for e in plan["encounters"] if e["kind"] != "boss")
+        x, _, z = e["spawns"][0]["pos"]
+        s["pos"] = np.array(grid.centre(grid.nearest(x + 1.5, 0.0, z, radius=3.0)))
+        s["hp"] = s["max_hp"] = 10000
+        s["target"] = e["id"]
+
+    def to_loot(view, g):
+        s, plan, grid = g["game"], g["gpu"]["crypt_plan"], g["gpu"]["crypt_nav"]
+        loot = next(lt for lt in plan["loot"] if not lt["locked"])
+        s["pos"] = np.array(grid.centre(grid.nearest(*loot["pos"], radius=3.0)))
+        s["loot_id"], s["gold_before"] = loot["id"], s["gold"]
+
+    r = harness.run("rpg_village.py", frames=200, save={30: shot("rpg_crypt.png"), 120: shot("rpg_crypt_fight.png")},
+                    script={8: [down], 10: [("key", "f")], 12: [descend], 40: [to_foes],
+                            50: [("keydown", "space")], 150: [("keyup", "space")], 160: [to_loot],
+                            163: [("key", "f")]})
+    s, gpu = r.globals["game"], r.globals["gpu"]
+    check("rpg crypt ran", r.frames == 200)
+    check("rpg: TALK at the crypt's mouth goes down", s["inside"] == "crypt")
+    check("rpg: every placed foe is in the crypt", len(s["crypt_foes"]) == s["placed"] > 3)
+    check("rpg: the crypt's quest names the boss", isinstance(r.globals["slay_target"](), str))
+    check("rpg: walking into a room wakes its foes", s["target"] in s["awake"])
+    group = [b for b in s["crypt_foes"] if b["enc"] == s["target"]]
+    check("rpg: the crypt's foes come and fight", all(b["state"] != "idle" for b in group))
+    check("rpg: they can be struck down", any(b["state"] == "dead" for b in group))
+    check("rpg: loot opens", s["loot_id"] in s["opened"])
+    check("rpg: the crypt is drawn", busy(shot("rpg_crypt.png")) > 10)
+    check("rpg: the crypt's floor is walkable", gpu["crypt_nav"].nearest(*gpu["crypt_stairs"]) is not None)
+
+
 def busy_texture(target):
     return float(target.read_pixels()[..., :3].astype(float).std())
 

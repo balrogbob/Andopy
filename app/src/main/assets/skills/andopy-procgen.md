@@ -209,6 +209,10 @@ point), guard or boss, each with `spawns` (`enemy` stats with `model`, `pos`, `y
 (slay, retrieve a relic, rescue a captive, reach the way out), `e["hazards"]` (traps with damage) and
 `e["areas"]` (`depth`, `danger`, `level`, `rect`). Building the walk grid takes a second or three on a
 big level: do it once, behind the loading screen.
+In a game: one foe dict per spawn (`hp` from `enemy["health"]`, rig from `enemy["model"]`), asleep
+until its encounter's `trigger` fires (`enter` a `rect`, or come `near` a `pos`); open loot with
+`contents` (`gold`, `items`), add a spawn's `carries` key to the player's keys when it dies, and keep a
+locked door's doorway barred until its key is held. `rpg_village.py`'s crypt does all of this.
 
 ## Picking and labels
 `procgen.screen_ray(cam, f, x, y)` gives the ray under a finger; `procgen.ray_plane(o, d, 0)` where it
@@ -225,4 +229,6 @@ world point's pixel (health bars and names with imgui's draw lists).
   zoom, team colours, LOD tanks, wrecks, explosions, weather, flags; on an arena map, pathfinding round
   walls, heights and line of sight), `rpg_village.py` (third-person
   camera on generated hills, a pond, a weather cycle, an enterable tavern on a nav grid with a generated
-  innkeeper, wolves, item icons rendered with `scene.RenderTarget`). All three use `procgen.Loader`.
+  innkeeper, wolves, item icons rendered with `scene.RenderTarget`, and a crypt whose foes, boss, loot,
+  keys and locked doors come from `encounters.place`; foes find you round corners on a field over the
+  dungeon map's 2 m cells, which is far cheaper than a path each). All three use `procgen.Loader`.

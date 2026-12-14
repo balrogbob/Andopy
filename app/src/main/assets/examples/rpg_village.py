@@ -2,20 +2,23 @@
 in a clearing among generated hills and forest; bandits have taken the village strongbox to their camp in the
 woods, and wolves roam the trees. The sky, the passing weather, the pond, the tavern you can walk into, its
 keeper and her talk, the fires, sounds and music are all generated too (procibattle, through andopy_gui.procgen).
+Behind the chapel, steps lead down into an old crypt: a generated dungeon whose foes, boss, loot, keys and locked
+doors are placed by procibattle.encounters.
 
 Left thumb: walk (push further to run). Right thumb: turn the camera. ATTACK swings your weapon, TALK
 speaks to whoever is near (or picks things up, or opens a door), and the bag opens your inventory. Keys: WASD
 to walk, Q/E to turn the camera, space to attack, F to talk, I for the bag.
 
 Talk to the guard by the well for the quest; the merchant sells potions, the smith sharpens your weapon,
-the priest heals you, and the innkeeper of the tavern north of the well sells food and gossip.
+the priest heals you (and has a task of his own, down in the crypt), and the innkeeper of the tavern north of
+the well sells food and gossip.
 """
 import math
 import random
 
 import numpy as np
 from andopy_gui import gl, imgui, procgen, scene, touch
-from procibattle import rpg
+from procibattle import encounters, rpg
 
 CLASSES = {  # archetype, hit points, damage, seconds between swings, about
     "knight": (140, 12, 0.9, "Heavy armour and a sword: hard to kill."),
@@ -27,6 +30,11 @@ STRONGBOX = CAMP + (0.0, 0.0, 3.0)
 POND = np.array([-40.0, 0.0, 46.0])
 POND_LEVEL = -0.45
 TAVERN_DOOR = np.array([0.0, 0.0, -14.0])  # just outside the tavern's door
+CRYPT_GATE = np.array([24.0, 0.0, 38.0])  # the crypt's entrance, its mouth toward the village
+CRYPT_MOUTH = CRYPT_GATE + (0.0, 0.0, -4.8)  # where you stand to go down
+CRYPT_SEED, CRYPT_LEVEL = 3, 1
+FOE_HP, FOE_DMG = 0.5, 0.7  # rpg stats are for a longer game: crypt foes take half the blows, hit a bit softer
+LIT = ("sconce", "candles", "brazier", "torch")  # crypt features that give light
 BUILDINGS = [  # kind, x, z, turned (degrees): round the square, doors toward it
     ("tavern", 0.0, -20.0, 0), ("market_hall", 20.0, -4.0, 270), ("smithy", -20.0, 2.0, 90),
     ("chapel", 2.0, 24.0, 180), ("cottage", -18.0, -22.0, 45), ("cottage", 20.0, 20.0, 225),
@@ -71,7 +79,7 @@ view.master.bind("<KeyPress>", key_down)
 view.master.bind("<KeyRelease>", lambda e: keys.discard(e.keysym.lower()))
 gpu = {}
 game = {"state": "menu", "choice": 0, "time": 0.0, "npcs": [], "bandits": [], "wolves": [], "quest": 0,
-        "carrying": False, "inside": False}
+        "carrying": False, "inside": None}  # inside: None (the village), "tavern" or "crypt"
 sounds = {}  # looping sounds playing now: the air, the weather
 
 
@@ -166,6 +174,9 @@ def build_world():
         placed.append((m, procgen.yaw_matrix(x, 0, z, yaw)))
         boxes.append(collider(m, x, z, yaw, inset=0.3))
     yield 0.36, "Setting out the props"
+    gate = procgen.build("interior/entrance", "crypt", seed=1)  # steps down, behind the chapel
+    placed.append((gate, procgen.yaw_matrix(*CRYPT_GATE, 180)))
+    boxes.append(collider(gate, CRYPT_GATE[0], CRYPT_GATE[2], 180, inset=1.4))
     for kind, x, z, yaw in PROPS:
         m = procgen.build("medieval/prop", kind, seed=1)
         placed.append((m, procgen.yaw_matrix(x, 0, z, yaw)))
@@ -214,6 +225,8 @@ def build_world():
     game["boxes"], game["circles"] = boxes, circles
     yield 0.74, "Furnishing the tavern"
     tavern()
+    yield 0.77, "Digging the crypt"
+    crypt()
     yield 0.8, "Painting the item pictures"
     gpu["icons"] = icons()
     yield 0.84, "Waking the wolves"
@@ -263,6 +276,63 @@ def tavern():
         character(p["rig"], 3, ["wave", "work"])
 
 
+def crypt():
+    """The crypt: a generated dungeon, its walkable floor, and who and what waits down there, placed by
+    procibattle.encounters (foes room by room, a boss by its hoard, loot in the coffins and urns, keys carried
+    by foes, the doors and chests they open, and the quest's objectives)."""
+    model = procgen.build("dungeon/dungeon", "crypt", seed=CRYPT_SEED, cutaway="low")
+    gpu["crypt"] = procgen.Static(model)
+    grid = gpu["crypt_nav"] = procgen.nav(model, cell=0.25, agent_radius=0.3)
+    plan = gpu["crypt_plan"] = encounters.place(model, level=CRYPT_LEVEL, seed=CRYPT_SEED, setting="fantasy")
+    m = model.meta["map"]
+    ox, _, oz = model.meta["origin"]
+    gpu["crypt_map"] = (m["grid"], ox, oz, m["cell"])
+    x, z = m["start"]
+    stairs = grid.nearest(ox + (x + 0.5) * m["cell"], 0.0, oz + (z + 0.5) * m["cell"])
+    gpu["crypt_stairs"] = np.array(grid.centre(stairs))
+    gpu["crypt_lights"] = [((ox + (f["cell"][0] + 0.5) * m["cell"], 1.9 if f["wall"] else 0.6,
+                             oz + (f["cell"][1] + 0.5) * m["cell"]), (1.6, 0.9, 0.4), 6.0)
+                           for f in m["features"] if f["kind"] in LIT]
+    for e in plan["encounters"]:
+        for spawn in e["spawns"]:
+            foe_rig(spawn["enemy"]["model"])
+    relic = next(o for o in plan["objectives"] if o["kind"] == "retrieve")["item"]
+    gpu["relic"] = procgen.Rig(procgen.build(relic["asset"], relic["variant"], seed=2))
+    gpu["crypt_decals"] = procgen.Decals(["blood_splat", "blood_pool"], seed=3)
+
+
+def foe_rig(model):
+    """The rig for a foe's model (rpg.enemy's "model": a creature, or a person from the characters kit)."""
+    if model["asset"] == "characters/fantasy":
+        return character(model["variant"], 30)
+    key = ("foe",) + tuple(model.values())
+    if key not in gpu:
+        gpu[key] = procgen.Rig(procgen.build(model["asset"], model["variant"], seed=4))
+    return gpu[key]
+
+
+def stock_crypt():
+    """The crypt's foes, loot and locks for a new game, from the placement."""
+    plan, rng = gpu["crypt_plan"], random.Random(9)
+    foes = []
+    for e in plan["encounters"]:
+        for k, spawn in enumerate(e["spawns"]):
+            foe, home = spawn["enemy"], np.array(spawn["pos"], float)
+            asset = foe["model"]["asset"]
+            boss = e["kind"] == "boss" and k == 0
+            foes.append({"kind": foe["variant"], "name": foe["name"], "pos": home.copy(), "home": home,
+                         "yaw": math.degrees(spawn["yaw"]), "hp": max(6, round(foe["health"] * FOE_HP)),
+                         "state": "idle", "t": rng.random(), "struck": False, "hit": 0.0, "cool": 0.0,
+                         "rig": foe_rig(foe["model"]), "dmg": max(2, round(sum(foe["damage"]) / 2 * FOE_DMG)),
+                         "speed": 2.6 if asset == "creatures/undead" else 3.8 if asset.startswith("char") else 4.6,
+                         "sight": 4.0, "reach": 2.2, "enc": e["id"], "drops": spawn["drops"], "boss": boss,
+                         "carries": spawn.get("carries"), "size": 1.35 if foe["elite"] else 1.0,
+                         "patrol": e.get("patrol")})
+    locked = {lk["key"]: lk for lk in plan["locks"]}
+    game.update(crypt_foes=foes, opened=set(), keys=set(), awake=set(), crypt_locks=locked, relic=False,
+                boss_dead=False, field=None, field_t=0.0)
+
+
 def character(kind, seed=1, extra=()):
     key = ("char", kind, seed)
     if key not in gpu:
@@ -277,7 +347,9 @@ def icons():
     r = procgen.renderer()
     shots = {"potion": ("items/consumable", "health_potion"), "gold": ("items/treasure", "coin_pile"),
              "chest": ("items/treasure", "chest"), "knight": ("items/melee", "longsword"),
-             "barbarian": ("items/melee", "battleaxe"), "rogue": ("items/melee", "dagger")}
+             "barbarian": ("items/melee", "battleaxe"), "rogue": ("items/melee", "dagger"),
+             "key": ("items/treasure", "key"), "treasure": ("items/treasure", "goblet"),
+             "relic": (relic()["item"]["asset"], relic()["item"]["variant"])}
     out = {}
     for name, (asset, variant) in shots.items():
         model = procgen.build(asset, variant, seed=1)
@@ -302,9 +374,11 @@ def icons():
 def new_game(cls):
     hp, dmg, cool, _ = CLASSES[cls]
     game.update(state="play", cls=cls, hp=hp, max_hp=hp, dmg=dmg, swing=cool, gold=20, potions=1, level=1,
-                quest=0, carrying=False, pos=np.array([0.0, 0.0, 8.0]), yaw=180.0, inside=False, node="start",
+                quest=0, carrying=False, pos=np.array([0.0, 0.0, 8.0]), yaw=180.0, inside=None, node="start",
                 shop=False, cam_yaw=0.0, cam_pitch=20.0, attack=None, hurt=0.0, talking=None, bag=False, msg="",
-                msg_t=0.0, moving=0.0, t=0.0, bandits=[], wolves=[], kills=0, step_t=0.0, weather_t=0.0)
+                msg_t=0.0, moving=0.0, t=0.0, bandits=[], wolves=[], kills=0, step_t=0.0, weather_t=0.0,
+                crypt=0, finds=[])
+    stock_crypt()
     rng = random.Random(5)
     for k in range(5):
         kind = "barbarian" if k % 2 else "rogue"
@@ -402,16 +476,74 @@ def walk_outside(p, v, radius):
     return p
 
 
-def walk_inside(p, v):
-    """p moved by v over the tavern's walkable floor: sliding along what blocks it."""
-    grid = gpu["room_nav"]
+def walk_inside(p, v, grid=None):
+    """p moved by v over a walkable floor (the tavern's, or the crypt's): sliding along what blocks it, and
+    stopped by the crypt's locked doors."""
+    grid = grid or gpu["room_nav"]
     for d in (v, (v[0], 0, 0), (0, 0, v[2])):
         q = p + d
         n = grid.node_at(q[0], p[1], q[2])
-        if n is not None and abs(grid.node_y[n] - p[1]) <= 0.4:
+        if n is not None and abs(grid.node_y[n] - p[1]) <= 0.4 and not (grid is gpu["crypt_nav"] and barred(q)):
             q[1] = grid.node_y[n]
             return q
     return p
+
+
+def barred(q):
+    """Whether q is in the doorway of a crypt door still locked."""
+    return any(lk["what"] == "door" and key not in game["keys"] and flat(np.array(lk["pos"]) - q) < 1.1
+               for key, lk in game["crypt_locks"].items())
+
+
+def walk(b, v):
+    """A foe moved by v where it is."""
+    if game["inside"] == "crypt":
+        return walk_inside(b["pos"], v, gpu["crypt_nav"])
+    return walk_outside(b["pos"], v, 0.4)
+
+
+def clear_line(a, b):
+    """Whether a straight walk from a to b stays on the crypt's floor."""
+    grid, n = gpu["crypt_nav"], max(1, int(flat(b - a) / 0.4))
+    for k in range(1, n):
+        q = a + (b - a) * k / n
+        if grid.node_at(q[0], a[1], q[2]) is None or barred(q):
+            return False
+    return True
+
+
+def crypt_field():
+    """Steps from your map cell to every open cell of the crypt (2 m cells, so it's quick): the way foes
+    find you round corners. Refreshed when you move to another cell."""
+    rows, ox, oz, cell = gpu["crypt_map"]
+    here = (int((game["pos"][0] - ox) // cell), int((game["pos"][2] - oz) // cell))
+    if game["field"] and game["field"][0] == here:
+        return game["field"][1]
+    dist, todo = {here: 0}, [here]
+    for x, z in todo:
+        for nx, nz in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+            if (nx, nz) in dist or not (0 <= nz < len(rows) and 0 <= nx < len(rows[nz])) or rows[nz][nx] == "#":
+                continue
+            if barred(np.array([ox + (nx + 0.5) * cell, 0.0, oz + (nz + 0.5) * cell])):
+                continue
+            dist[(nx, nz)] = dist[(x, z)] + 1
+            todo.append((nx, nz))
+    game["field"] = (here, dist)
+    return dist
+
+
+def toward(b, goal):
+    """Which way a foe heads for goal: straight there if it can, else to the next cell nearer you."""
+    if game["inside"] != "crypt" or clear_line(b["pos"], goal):
+        return goal - b["pos"]
+    rows, ox, oz, cell = gpu["crypt_map"]
+    dist = crypt_field()
+    x, z = int((b["pos"][0] - ox) // cell), int((b["pos"][2] - oz) // cell)
+    best = min(((nx, nz) for nx, nz in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1), (x, z)) if (nx, nz) in dist),
+               key=lambda c: dist[c], default=None)
+    if best is None:
+        return goal - b["pos"]
+    return np.array([ox + (best[0] + 0.5) * cell, b["pos"][1], oz + (best[1] + 0.5) * cell]) - b["pos"]
 
 
 def heading(v):
@@ -428,39 +560,58 @@ def flat(v):
 
 
 def people():
-    return gpu["patrons"] if game["inside"] else game["npcs"]
+    return {None: game["npcs"], "tavern": gpu["patrons"], "crypt": []}[game["inside"]]
+
+
+def foes():
+    """The foes where you are: the bandits and wolves outside, the crypt's dead below, nobody in the tavern."""
+    return {None: game["bandits"] + game["wolves"], "tavern": [], "crypt": game["crypt_foes"]}[game["inside"]]
 
 
 def nearest_npc():
     near = [(flat(n["pos"] - game["pos"]), n) for n in people()]
+    if not near:
+        return None
     d, npc = min(near, key=lambda n: n[0])
     return npc if d < (2.4 if game["inside"] else 3.2) else None
 
 
 def ground_kind(p):
     if game["inside"]:
-        return "wood"
+        return "wood" if game["inside"] == "tavern" else "stone"
     d = math.hypot(p[0], p[2])
     return "stone" if d < 15 else "gravel" if clearing(p[0], p[2]) < -2 and d > 48 else "grass"
 
 
-def go_inside(inside):
+def go_inside(place):
+    """Through the tavern's door or down the crypt's steps (place "tavern" or "crypt"), or back out (None)."""
     s = game
-    s["inside"], s["talking"], s["shop"] = inside, None, False
-    sound("door_creak", volume=0.7)
-    if inside:
+    was = s["inside"]
+    for b in foes():  # whoever was after you gives up at the door
+        if b["state"] in ("chase", "attack"):
+            b["state"] = "home"
+    s["inside"], s["talking"], s["shop"], s["attack"] = place, None, False, None
+    if place == "tavern":
+        sound("door_creak", volume=0.7)
         x, _, z, _ = gpu["room_spots"]["door"]
         n = gpu["room_nav"].nearest(x, 0.0, z)
         s["pos"], s["yaw"], s["cam_yaw"] = np.array(gpu["room_nav"].centre(n)), 180.0, 0.0
-        for b in s["bandits"] + s["wolves"]:
-            if b["state"] in ("chase", "attack"):
-                b["state"] = "home"
         loop_sound("air", "amb_tavern", 0.35)
         loop_sound("weather", None)
         switch_music("tavern")
         say(f"{gpu['tavern_name']}. Warm, loud, and smelling of stew.")
+    elif place == "crypt":
+        sound("gate_rattle", volume=0.7)
+        s["pos"], s["yaw"], s["cam_yaw"], s["field"] = gpu["crypt_stairs"].copy(), 180.0, 0.0, None
+        loop_sound("air", "amb_dungeon", 0.4)
+        loop_sound("weather", None)
+        switch_music("dungeon")
+        say("Cold air, old bones, and something moving in the dark.")
     else:
-        s["pos"], s["yaw"], s["cam_yaw"] = TAVERN_DOOR + (0, 0, 1.5), 0.0, 0.0
+        sound("door_creak", volume=0.7)
+        out = CRYPT_MOUTH if was == "crypt" else TAVERN_DOOR + (0, 0, 1.5)
+        s["pos"], s["yaw"], s["cam_yaw"] = out.copy(), 0.0, 0.0
+        s["pos"][1] = height(out[0], out[2])
         set_weather(WEATHERS.index(s["weather"]))
         switch_music("village")
 
@@ -473,21 +624,28 @@ def switch_music(mood):
 
 
 def strike(foe, damage):
-    """The hero's blow lands on a bandit or a wolf."""
+    """The hero's blow lands on a bandit, a wolf or one of the crypt's foes."""
     s = game
     foe["hp"] -= damage
     foe["hit"], foe["state"] = 0.25, "chase"
     sound("sword_hit", foe["pos"], 0.9)
-    gpu["puddles"].add("blood_splat", foe["pos"][0], foe["pos"][2], foe["pos"][1] + 0.05,
-                       size=random.uniform(0.6, 1.0))
-    if foe["kind"] == "wolf":
+    decals = gpu["crypt_decals"] if s["inside"] == "crypt" else gpu["puddles"]
+    bleeds = foe["rig"].model.meta.get("kit") != "creatures" or foe["rig"].model.meta.get("asset") != "undead"
+    if bleeds:
+        decals.add("blood_splat", foe["pos"][0], foe["pos"][2], foe["pos"][1] + 0.05, size=random.uniform(0.6, 1.0))
+    if "voice" in foe["rig"].model.meta:
         voice(foe, "hurt" if foe["hp"] > 0 else "die")
+    if "enc" in foe:
+        s["awake"].add(foe["enc"])  # its friends hear it
     if foe["hp"] > 0:
         return
     foe["state"], foe["t"] = "dead", 0.0
     s["kills"] += 1
-    gpu["puddles"].add("blood_pool", foe["pos"][0], foe["pos"][2], foe["pos"][1] + 0.05)
-    if foe["kind"] == "wolf":
+    if bleeds:
+        decals.add("blood_pool", foe["pos"][0], foe["pos"][2], foe["pos"][1] + 0.05)
+    if "enc" in foe:
+        fallen(foe)
+    elif foe["kind"] == "wolf":
         say("The wolf falls still.")
     else:
         sound("death_cry", foe["pos"])
@@ -497,22 +655,92 @@ def strike(foe, damage):
         say(f"The bandit falls. You find {loot} gold.")
 
 
+def fallen(foe):
+    """A crypt foe falls: what it drops, the key it carried, and whether that was the boss."""
+    s = game
+    got = take(foe["drops"]) if foe["drops"] else []
+    if foe["carries"]:
+        key = next(k for k in gpu["crypt_plan"]["keys"] if k["id"] == foe["carries"])
+        s["keys"].add(key["id"])
+        sound("pickup")
+        got.append(f"the {key['name']}")
+    if foe["boss"]:
+        s["boss_dead"] = True
+        sound("quest_complete")
+        say(f"{slay_target()} is laid to rest." + (f" You take {', '.join(got)}." if got else ""))
+    else:
+        say(f"The {foe['name'].lower()} falls." + (f" You take {', '.join(got)}." if got else ""))
+
+
+def take(contents):
+    """Gold and items found (loot or a foe's drops) into your purse and bag: names of what you got."""
+    s, got = game, []
+    if contents["gold"]:
+        s["gold"] += contents["gold"]
+        sound("coin", volume=0.6)
+        got.append(f"{contents['gold']} gold")
+    for item in contents["items"]:
+        if item["variant"] == "health_potion":
+            s["potions"] += 1
+        elif item["category"] == "consumable":  # food: eaten on the spot
+            s["hp"] = min(s["max_hp"], s["hp"] + item["stats"].get("amount", 10))
+        else:
+            s["finds"].append(item)
+        got.append(item["name"])
+    return got
+
+
+def slay_target():
+    return next(o for o in gpu["crypt_plan"]["objectives"] if o["kind"] == "slay")["target"]
+
+
+def relic():
+    return next(o for o in gpu["crypt_plan"]["objectives"] if o["kind"] == "retrieve")
+
+
 def voice(foe, what):
     name, pitch = foe["rig"].model.meta["voice"][what]
     sound(name, foe["pos"], 0.9, pitch)
 
 
+def wake_crypt():
+    """The crypt's encounters wake as placed: when you walk into their room (trigger "enter"), come near
+    ("near"), or one of them is struck; and any foe sees you close by."""
+    s = game
+    for e in gpu["crypt_plan"]["encounters"]:
+        if e["id"] in s["awake"]:
+            continue
+        t, (x, _, z) = e["trigger"], s["pos"]
+        if t["kind"] == "enter":
+            x0, z0, x1, z1 = t["rect"]
+            hit = x0 - 0.5 <= x <= x1 + 0.5 and z0 - 0.5 <= z <= z1 + 0.5
+        else:
+            hit = flat(np.array(t["pos"]) - s["pos"]) < t["radius"]
+        if hit:
+            s["awake"].add(e["id"])
+            say(f"{slay_target()} stirs!" if e["kind"] == "boss" else "Something moves in the dark!")
+    for b in s["crypt_foes"]:
+        if b["state"] == "idle" and (b["enc"] in s["awake"] or flat(s["pos"] - b["pos"]) < b["sight"]):
+            s["awake"].add(b["enc"])
+            b["state"] = "chase"
+            if "voice" in b["rig"].model.meta:
+                voice(b, "alert")
+
+
 def step_foes(dt):
     s = game
-    for b in s["bandits"] + s["wolves"]:
+    crypt = s["inside"] == "crypt"
+    if crypt:
+        wake_crypt()
+    for b in foes():
         b["t"] += dt
         b["hit"] = max(0.0, b["hit"] - dt)
         b["cool"] -= dt
-        if b["state"] == "dead" or s["inside"]:
+        if b["state"] == "dead":
             continue
         to = s["pos"] - b["pos"]
         d = flat(to)
-        if b["state"] == "idle" and d < b["sight"]:
+        if b["state"] == "idle" and not crypt and d < b["sight"]:
             b["state"] = "chase"
             if b["kind"] == "wolf":
                 voice(b, "alert")
@@ -520,19 +748,28 @@ def step_foes(dt):
             else:
                 sound("grunt", b["pos"])
                 say("Bandits!")
-        if b["state"] == "chase" and flat(b["pos"] - b["home"]) > 32:
+        if b["state"] == "idle" and b.get("patrol"):  # walk the beat between its two ends
+            end = np.array(b["patrol"][int(b["t"] / 9) % 2], float) + (b["home"] - b["patrol"][0]) * 0.3
+            v = end - b["pos"]
+            if flat(v) > 0.6:
+                b["pos"] = walk(b, scene.normalize(v * (1, 0, 1)) * 1.4 * dt)
+                b["yaw"] = turn_toward(b["yaw"], heading(v), 240 * dt)
+        if b["state"] == "chase" and flat(b["pos"] - b["home"]) > (60 if crypt else 32):
             b["state"] = "home"
         if b["state"] == "home":
             v = b["home"] - b["pos"]
-            if flat(v) < 1.0:
-                b["state"], b["hp"] = "idle", max(b["hp"], 40 if b["kind"] != "wolf" else 30)
+            if flat(v) < 1.0 or b.get("homing", 0.0) > 10:  # back, or stuck on the way
+                b["state"], b["homing"] = "idle", 0.0
+                if not crypt:
+                    b["hp"] = max(b["hp"], 40 if b["kind"] != "wolf" else 30)
             else:
-                b["pos"] = walk_outside(b["pos"], scene.normalize(v * (1, 0, 1)) * 3.5 * dt, 0.4)
-                b["yaw"] = heading(v)
+                b["pos"] = walk(b, scene.normalize(v * (1, 0, 1)) * 3.5 * dt)
+                b["yaw"], b["homing"] = heading(v), b.get("homing", 0.0) + dt
         elif b["state"] == "chase":
-            b["yaw"] = heading(to)
+            way = toward(b, s["pos"])
+            b["yaw"] = turn_toward(b["yaw"], heading(way), 540 * dt)
             if d > 1.7:
-                b["pos"] = walk_outside(b["pos"], to * (1, 0, 1) / max(d, 1e-6) * b["speed"] * dt, 0.4)
+                b["pos"] = walk(b, way * (1, 0, 1) / max(flat(way), 1e-6) * b["speed"] * dt)
             elif b["cool"] <= 0:
                 b["state"], b["t"], b["struck"] = "attack", 0.0, False
                 if b["kind"] == "wolf":
@@ -564,7 +801,7 @@ def step(dt):
              "drizzle": "It starts to drizzle.", "rain": "The heavens open."}[s["weather"]])
     dx, dy = look.take()
     s["cam_yaw"] -= dx / pad.scale * 0.35 + (("e" in keys) - ("q" in keys)) * 100 * dt
-    if s["inside"]:  # the tavern is seen through its missing front wall
+    if s["inside"] == "tavern":  # the tavern is seen through its missing front wall
         s["cam_yaw"] = max(-40.0, min(40.0, s["cam_yaw"]))
     s["cam_pitch"] = max(5.0, min(60.0, s["cam_pitch"] + dy / pad.scale * 0.25))
     mx, my = move.value
@@ -576,9 +813,12 @@ def step(dt):
         yc = math.radians(s["cam_yaw"])
         fwd, right = np.array([-math.sin(yc), 0, -math.cos(yc)]), np.array([math.cos(yc), 0, -math.sin(yc)])
         direction = scene.normalize(fwd * -my + right * mx)
-        speed = (3.2 if s["inside"] else 6.5) if push > 0.75 else 2.6
+        speed = {None: 6.5, "tavern": 3.2, "crypt": 5.0}[s["inside"]] if push > 0.75 else 2.6
         v = direction * speed * push * dt
-        s["pos"] = walk_inside(s["pos"], v) if s["inside"] else walk_outside(s["pos"], v, 0.45)
+        if s["inside"]:
+            s["pos"] = walk_inside(s["pos"], v, gpu["crypt_nav"] if s["inside"] == "crypt" else None)
+        else:
+            s["pos"] = walk_outside(s["pos"], v, 0.45)
         s["yaw"] = turn_toward(s["yaw"], heading(direction), 600 * dt)
         s["moving"] = speed * push
         s["step_t"] -= dt * speed / 2.6
@@ -590,15 +830,19 @@ def step(dt):
     # attacking
     rig = character(s["cls"])
     if (attack_btn.pressed or "space" in keys or "space" in tapped) and s["attack"] is None and not talking \
-            and not s["inside"]:
+            and s["inside"] != "tavern":
         s["attack"], s["struck"] = 0.0, False
         sound("sword_swing", volume=0.6)
+        close = [(flat(b["pos"] - s["pos"]), b) for b in foes() if b["hp"] > 0]
+        d, b = min(close, key=lambda c: c[0], default=(9.0, None))
+        if d < 3.0:  # swing at the nearest foe in reach, whichever way you were facing
+            s["yaw"] = heading(b["pos"] - s["pos"])
     if s["attack"] is not None:
         length = rig.clip_length("attack")
         s["attack"] += dt * length / s["swing"]  # the swing plays out in the class's swing time
         if s["attack"] > length * 0.45 and not s["struck"]:
             s["struck"] = True
-            for b in s["bandits"] + s["wolves"]:
+            for b in foes():
                 v = b["pos"] - s["pos"]
                 angle = abs((heading(v) - s["yaw"] + 180) % 360 - 180)
                 if b["hp"] > 0 and flat(v) < 2.6 and angle < 75:
@@ -621,13 +865,17 @@ def step(dt):
             npc["yaw"] = turn_toward(npc["yaw"], heading(v), 200 * dt)
             if npc["kind"] == "peasant":
                 npc["clip"] = "idle"
-    # the strongbox, the tavern's door, then talking
+    # doors and steps, the strongbox, the crypt's loot, then talking
     s["near"] = None
     door = np.array(gpu["room_spots"]["door"][:3])
-    if s["inside"] and flat(door - s["pos"]) < 1.4:
+    if s["inside"] == "tavern" and flat(door - s["pos"]) < 1.4:
         s["near"] = "out"
+    elif s["inside"] == "crypt":
+        s["near"] = near_in_crypt()
     elif not s["inside"] and flat(TAVERN_DOOR - s["pos"]) < 2.2:
         s["near"] = "in"
+    elif not s["inside"] and flat(CRYPT_MOUTH - s["pos"]) < 2.2:
+        s["near"] = "down"
     elif s["quest"] == 1 and not s["carrying"] and not s["inside"] and flat(STRONGBOX - s["pos"]) < 2.2:
         s["near"] = "chest"
     elif nearest_npc() is not None:
@@ -637,8 +885,10 @@ def step(dt):
             s["carrying"] = True
             sound("pickup")
             say("You heave the strongbox onto your back. Back to the guard!")
-        elif s["near"] in ("in", "out"):
-            go_inside(s["near"] == "in")
+        elif s["near"] in ("in", "out", "down"):
+            go_inside({"in": "tavern", "down": "crypt", "out": None}[s["near"]])
+        elif isinstance(s["near"], tuple):
+            use(s["near"])
         else:
             s["talking"], s["node"], s["shop"] = s["near"], "start", False
             npc = nearest_npc()
@@ -650,12 +900,52 @@ def step(dt):
         lost = s["gold"] // 2
         sound("death_cry")
         if s["inside"]:
-            go_inside(False)
+            go_inside(None)
         s.update(hp=s["max_hp"] // 2, gold=s["gold"] - lost, pos=np.array([2.0, 0.0, 14.0]), attack=None)
         say(f"You wake in the chapel. Father Olin found you, but {lost} gold didn't make it.")
-        for b in s["bandits"] + s["wolves"]:
+        for b in s["bandits"] + s["wolves"] + s["crypt_foes"]:
             if b["state"] != "dead":
                 b["state"] = "home"
+        s["awake"].clear()
+
+
+def near_in_crypt():
+    """What's at hand in the crypt: the steps up, a locked door, loot not yet opened, the relic."""
+    s, plan = game, gpu["crypt_plan"]
+    if flat(gpu["crypt_stairs"] - s["pos"]) < 1.6:
+        return "out"
+    for key, lk in s["crypt_locks"].items():
+        if lk["what"] == "door" and key not in s["keys"] and flat(np.array(lk["pos"]) - s["pos"]) < 2.2:
+            return ("door", key)
+    goal = relic()
+    if not s["relic"] and flat(np.array(goal["pos"]) - s["pos"]) < 1.8:
+        return ("relic", None)
+    spots = [(flat(np.array(l["pos"]) - s["pos"]), l["id"]) for l in plan["loot"] if l["id"] not in s["opened"]]
+    d, k = min(spots, default=(9.0, None))
+    return ("loot", k) if d < 1.8 else None
+
+
+def use(what):
+    """TALK on something in the crypt: open loot (if its key is in hand), pick up the relic, try a door."""
+    s, (kind, k) = game, what
+    if kind == "door":
+        name = next(key["name"] for key in gpu["crypt_plan"]["keys"] if key["id"] == k)
+        sound("gate_rattle", volume=0.6)
+        say(f"Locked fast. Somewhere down here is the {name}.")
+    elif kind == "relic":
+        s["relic"] = True
+        sound("discovery")
+        say(f"You lift the {relic()['item']['name']}. Father Olin will want this.")
+    else:
+        loot = next(lt for lt in gpu["crypt_plan"]["loot"] if lt["id"] == k)
+        if loot["locked"] and loot["key"] not in s["keys"]:
+            sound("ui_error", volume=0.5)
+            say(f"The {loot['kind']} is locked.")
+            return
+        s["opened"].add(k)
+        sound("chest_open")
+        got = take(loot["contents"])
+        say(f"In the {loot['kind']}: {', '.join(got)}." if got else f"The {loot['kind']} holds only dust.")
 
 
 # --------------------------------------------------------------------------- talking
@@ -725,6 +1015,12 @@ def dialogue(f):
         imgui.text_wrapped(f"Potions! Good for what ails you. 15 gold each. (You have {s['gold']} gold.)")
         if imgui.button("Buy a health potion (15)", (-1, 40)) and pay(15, "You buy a potion."):
             s["potions"] += 1
+        worth = sum(item["value"] for item in s["finds"]) // 2
+        if s["finds"] and imgui.button(f"Sell what you found ({len(s['finds'])} things, {worth} gold)", (-1, 40)):
+            s["gold"] += worth
+            s["finds"] = []
+            sound("coin", volume=0.7)
+            say(f"Mira counts out {worth} gold, and asks no questions.")
     elif kind == "blacksmith":
         cost = 40 * s["level"]
         imgui.text_wrapped(f"I can put a better edge on that. {cost} gold. (Sharpened {s['level'] - 1} times.)")
@@ -732,6 +1028,7 @@ def dialogue(f):
             s["level"] += 1
             sound("sword_hit", volume=0.5)
     elif kind == "cleric":
+        crypt_task(s)
         imgui.text_wrapped("Peace be with you. A donation of 10 gold, and I'll tend your wounds.")
         if imgui.button("Heal me (10)", (-1, 40)) and pay(10, "You feel whole again."):
             s["hp"] = s["max_hp"]
@@ -747,6 +1044,28 @@ def dialogue(f):
     imgui.end()
 
 
+def crypt_task(s):
+    """Father Olin's task: lay the crypt's restless dead to rest, and bring back what was taken from it."""
+    boss, item = slay_target(), relic()["item"]["name"]
+    if s["crypt"] == 0:
+        imgui.text_wrapped(f"The old crypt behind the chapel... the dead won't lie still. They say {boss} walks "
+                           f"again, and the {item} was carried down there. Put them to rest and bring it back: "
+                           "150 gold from the poor box.")
+        if imgui.button("I'll go down", (-1, 40)):
+            s["crypt"] = 1
+            sound("page_turn", volume=0.6)
+            say(f"Quest: lay {boss} to rest and recover the {item} (the crypt, behind the chapel).")
+    elif s["crypt"] == 1 and s["boss_dead"] and s["relic"]:
+        imgui.text_wrapped(f"The {item}! And the crypt is quiet at last. Bless you.")
+        if imgui.button("Take the reward", (-1, 40)):
+            s.update(crypt=2, gold=s["gold"] + 150)
+            sound("quest_complete")
+            say("Quest complete: +150 gold.")
+    elif s["crypt"] == 1:
+        imgui.text_wrapped(f"Mind yourself in the crypt. {boss} has not rested yet." if not s["boss_dead"] else
+                           f"Is the {item} still down there?")
+
+
 def bag(f):
     s = game
     imgui.set_next_window_pos((f.width / 2, f.height / 2), imgui.Cond_.always, (0.5, 0.5))
@@ -755,6 +1074,15 @@ def bag(f):
             ("gold", f"{s['gold']} gold"), ("potion", f"{s['potions']} health potions")]
     if s["carrying"]:
         rows.append(("chest", "Thornbury's strongbox"))
+    if s["relic"]:
+        rows.append(("relic", relic()["item"]["name"]))
+    for key in gpu["crypt_plan"]["keys"]:
+        if key["id"] in s["keys"]:
+            rows.append(("key", key["name"]))
+    if s["finds"]:
+        worth = sum(item["value"] for item in s["finds"])
+        rows.append(("treasure", f"{len(s['finds'])} find{'s' * (len(s['finds']) > 1)}, worth {worth} gold: "
+                     + ", ".join(item["name"] for item in s["finds"][:3]) + (" ..." if len(s["finds"]) > 3 else "")))
     for icon, label in rows:
         tex = gpu["icons"][icon].texture
         imgui.image(tex.id, (64 * pad.scale, 64 * pad.scale), (0, 1), (1, 0))
@@ -812,6 +1140,41 @@ def draw_tavern(f, hero):
     r.end()
 
 
+def draw_foes(r, crowd):
+    for b in crowd:
+        moving = b["state"] == "idle" and b.get("patrol")
+        clip = {"idle": "walk" if moving else "idle", "chase": "run", "home": "walk", "attack": "attack",
+                "dead": "die"}[b["state"]]
+        tint = (1, 0.5, 0.5, 1) if b["hit"] > 0 else (1, 1, 1, 1)
+        b["rig"].draw(r, procgen.yaw_matrix(*b["pos"], b["yaw"], b.get("size", 1.0)), clip=clip, time=b["t"],
+                      tint=tint)
+
+
+def draw_crypt(f, hero):
+    """The crypt by torchlight: yours, and the sconces' and candles' nearest you."""
+    s, plan = game, gpu["crypt_plan"]
+    r = procgen.renderer()
+    L = r.lights
+    L.sun_dir, L.sun, L.ambient = (-0.2, -1.0, -0.4), (0.1, 0.1, 0.14), (0.16, 0.16, 0.22)
+    L.fog, L.fog_near, L.fog_far = (0.02, 0.02, 0.03), 14.0, 36.0
+    flicker = 1.0 + 0.1 * math.sin(s["time"] * 12) * math.sin(s["time"] * 5.3)
+    torch = (s["pos"] + (0, 2.2, 0), (1.9 * flicker, 1.3 * flicker, 0.7), 10.0)
+    L.nearest([torch] + gpu["crypt_lights"], s["pos"], 6)
+    scene.clear((0.02, 0.02, 0.03, 1))
+    r.begin(cam, f)
+    gpu["crypt"].draw(r)
+    gpu["crypt_decals"].draw(r)
+    for loot in plan["loot"]:  # coffins and urns are in the crypt already; the hoards and caches are chests
+        if loot["source"] != "feature" and loot["id"] not in s["opened"]:
+            gpu["chest"].draw(r, procgen.yaw_matrix(*loot["pos"], math.degrees(loot["yaw"]), 1.8))
+    if not s["relic"]:
+        x, y, z = relic()["pos"]
+        gpu["relic"].draw(r, procgen.yaw_matrix(x, y + 0.8 + 0.08 * math.sin(s["time"] * 2), z, s["time"] * 50, 1.6))
+    draw_foes(r, s["crypt_foes"])
+    draw_hero(r, hero)
+    r.end()
+
+
 def draw_world(f, hero):
     """The world from cam, with hero: (archetype, position, facing, clip, clip time, carrying the box)."""
     s = game
@@ -836,10 +1199,7 @@ def draw_world(f, hero):
     gpu["forest"].draw(r)
     gpu["puddles"].draw(r)
     draw_people(r, s["npcs"])
-    for b in s["bandits"] + s["wolves"]:
-        clip = {"idle": "idle", "chase": "run", "home": "walk", "attack": "attack", "dead": "die"}[b["state"]]
-        tint = (1, 0.5, 0.5, 1) if b["hit"] > 0 else (1, 1, 1, 1)
-        b["rig"].draw(r, procgen.yaw_matrix(*b["pos"], b["yaw"]), clip=clip, time=b["t"], tint=tint)
+    draw_foes(r, s["bandits"] + s["wolves"])
     if s["quest"] < 2 and not s["carrying"]:
         gpu["chest"].draw(r, procgen.yaw_matrix(*STRONGBOX, 200, 2.2))
     draw_hero(r, hero)
@@ -853,8 +1213,10 @@ def hud(f):
     dl = imgui.get_foreground_draw_list()
     if s["hurt"] > 0:
         dl.add_rect_filled((0, 0), (f.width, f.height), imgui.color_u32(0.8, 0, 0, s["hurt"]))
-    talk = {"chest": "TAKE", "in": "ENTER", "out": "LEAVE"}.get(s["near"], "TALK")
-    for btn, label, show in ((attack_btn, "ATTACK", not s["inside"]), (talk_btn, talk, s["near"] is not None)):
+    near = s["near"][0] if isinstance(s["near"], tuple) else s["near"]
+    talk = {"chest": "TAKE", "in": "ENTER", "down": "DESCEND", "out": "LEAVE", "loot": "OPEN", "relic": "TAKE",
+            "door": "LOCKED"}.get(near, "TALK")
+    for btn, label, show in ((attack_btn, "ATTACK", s["inside"] != "tavern"), (talk_btn, talk, near is not None)):
         if show:
             x0, y0, x1, y1 = btn.rect()
             dl.add_circle_filled(((x0 + x1) / 2, (y0 + y1) / 2), min(x1 - x0, y1 - y0) * 0.36,
@@ -868,6 +1230,9 @@ def hud(f):
         dl.add_circle_filled((cx + POND[0] * k, cy + POND[2] * k), 9 * k, imgui.color_u32(0.25, 0.45, 0.6, 0.9))
         if s["quest"] >= 1:
             dl.add_circle_filled((cx + CAMP[0] * k, cy + CAMP[2] * k), 8 * k, imgui.color_u32(1, 0.3, 0.2, 1))
+        if s["crypt"] >= 1:
+            dl.add_circle_filled((cx + CRYPT_MOUTH[0] * k, cy + CRYPT_MOUTH[2] * k), 6 * k,
+                                 imgui.color_u32(0.7, 0.5, 1, 1))
         px, pz = cx + s["pos"][0] * k, cy + s["pos"][2] * k
         a = math.radians(s["yaw"])
         dl.add_circle_filled((px, pz), 4 * pad.scale, imgui.color_u32(1, 1, 1))
@@ -883,7 +1248,14 @@ def hud(f):
     quest = ["Talk to the guard by the well", "Recover the strongbox (north-east)" if not s["carrying"]
              else "Take the strongbox to the guard", "Thornbury is safe"][s["quest"]]
     imgui.text(quest)
-    imgui.text(gpu["tavern_name"] if s["inside"] else f"Weather: {s['weather']}")
+    if s["crypt"] == 1 or s["inside"] == "crypt":  # the crypt's objectives, from the placement
+        boss, item = slay_target(), relic()["item"]["name"]
+        imgui.text(f"{'[x]' if s['boss_dead'] else '[ ]'} Lay {boss} to rest")
+        imgui.text(f"{'[x]' if s['relic'] else '[ ]'} Find the {item}")
+        if s["boss_dead"] and s["relic"] and s["crypt"] == 1:
+            imgui.text("Return to Father Olin")
+    place = {None: f"Weather: {s['weather']}", "tavern": gpu["tavern_name"], "crypt": "The old crypt"}
+    imgui.text(place[s["inside"]])
     if s["msg_t"] > 0:
         imgui.text(s["msg"])
     if imgui.button("Bag", (90 * pad.scale, 0)):
@@ -936,7 +1308,10 @@ def draw(f):
         else:
             clip, t = ("run" if s["moving"] > 4 else "walk" if s["moving"] else "idle"), s["t"]
         hero = (s["cls"], s["pos"], s["yaw"], clip, t, s["carrying"])
-        if s["inside"]:
+        if s["inside"] == "crypt":
+            place_camera(s["pos"] + (0, 1.2, 0), s["cam_yaw"], max(40.0, s["cam_pitch"] + 25), 8.0)
+            draw_crypt(f, hero)
+        elif s["inside"]:
             place_camera(s["pos"] + (0, 1.2, 0), s["cam_yaw"], 48.0, 6.0)
             gpu["hearth_fx"].step(dt)
             draw_tavern(f, hero)
