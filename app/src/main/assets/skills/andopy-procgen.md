@@ -63,6 +63,20 @@ gl.run(view, draw)
   d = layouts.generate("crypt", seed=4, size=24)   # d.walkable(x, y), d.start, d.exit, d.rooms, d.distances(cell)
   level = kit.build(d, "level", cutaway="none", caps=False)   # cell (x, y) spans x*2..x*2+2 m, z likewise
   ```
+- RTS battlefields indoors: `arena/interior` (bunker, foundry, ruins, cavern; `players=` 2 to 4). For a game,
+  generate the arena to get its map and pathfinding (numpy only, fast enough to use while playing):
+  ```python
+  from procibattle import arena
+  a = arena.generate(players=2, seed=7, style="bunker")   # on x, z in [0, a.size]; floor at y = 0
+  a.starts[0]["pos"], a.resources                   # HQ sites (the first in the low-x, high-z corner), sites
+  a.height_at(x, z), a.walkable(x, z)               # platforms are 2 m up, ramps between
+  a.steer(pos, goal)       # the point to head for now (x, z): straight if clear, else round the walls
+  a.sight_clear(p, q)      # walls and pillars block shots; a.image() is a minimap (RGB)
+  level = procgen.Static(a.model())                # the level, in the rts atlas
+  ```
+- Castles and walkable buildings: `castle/castle` (fort, castle, fortress: walls, towers, gatehouse,
+  keep, dungeons, secret tunnel), `castle/keep`, `walkable/medieval` (cottage, tavern, ... with every
+  storey inside, stairs and doors); `cutaway_floor=` for a look inside; `procgen.nav(model)` walks them.
 
 ## Drawing
 - `procgen.Static(model)`: everything in one mesh per atlas. Cheapest: scenery, buildings, levels.
@@ -166,6 +180,7 @@ world point's pixel (health bars and names with imgui's draw lists).
   by identity instead (`items[:] = [x for x in items if x is not obj]`).
 - Examples to read: `fps_crypt.py` (dungeon crawler: generated levels, doors, lights, creatures, a
   staff viewmodel, sparks and decals, sounds and music), `rts_skirmish.py` (picking, selection, pinch
-  zoom, team colours, LOD tanks, wrecks, explosions, weather, flags), `rpg_village.py` (third-person
+  zoom, team colours, LOD tanks, wrecks, explosions, weather, flags; on an arena map, pathfinding round
+  walls, heights and line of sight), `rpg_village.py` (third-person
   camera on generated hills, a pond, a weather cycle, an enterable tavern on a nav grid with a generated
   innkeeper, wolves, item icons rendered with `scene.RenderTarget`). All three use `procgen.Loader`.

@@ -271,8 +271,11 @@ def test_rts():
         g["world"]["box"] = True
         g["world"]["selected"] = []
 
-    r = harness.run("rts_skirmish.py", frames=160, dt=1 / 15, save={150: shot("rts.png")},
-                    script={10: [select_army],
+    def field(view, g):
+        g["start_battle"]("field", 5)
+
+    r = harness.run("rts_skirmish.py", frames=160, dt=1 / 15, save={3: shot("rts_menu.png"), 150: shot("rts.png")},
+                    script={4: [field], 10: [select_army],
                             20: [("down", 700, 150), ("up", 700, 150)],                  # tap: move there
                             60: [("down", 500, 250)], 61: [("move", 420, 300)], 62: [("up", 420, 300)],  # drag
                             # box select: the rectangle is drawn while the finger is down
@@ -286,8 +289,50 @@ def test_rts():
     check("rts: income comes in", w["credits"]["blue"] > 0)
     check("rts: a box drag selects and switches box mode off", w["selected"] and not w["box"])
     check("rts: frames show the battlefield", busy(shot("rts.png")) > 10)
+    check("rts: the first screen offers the maps", busy(shot("rts_menu.png")) > 3)
     before = w["credits"]["blue"] = 1000.0
     check("rts: training costs credits", r.globals["train"]("blue", "rifle") and w["credits"]["blue"] < before)
+
+
+def test_rts_arena():
+    def bunker(view, g):
+        g["start_battle"]("bunker", 3)
+
+    def send(view, g):  # a tank to a resource site it can't see from where it is: walls in the way
+        w = g["world"]
+        a = w["arena"]
+        tank = next(u for u in w["units"] if u["team"] == "blue" and u["tank"])
+        here = (tank["pos"][0], tank["pos"][2])
+        site = next(r["pos"] for r in a.resources if r["owner"] is None and not a.line_clear(here, r["pos"]))
+        tank["goal"], tank["hunt"] = np.array([site[0], 0.0, site[1]]), False
+        w["tank"], w["start"], w["goal"], w["track"] = tank, tank["pos"].copy(), tank["goal"].copy(), []
+        w["selected"] = [tank]
+
+    def follow(view, g):
+        w = g["world"]
+        w["track"].append(w["tank"]["pos"].copy())
+        w["target"] = [float(w["tank"]["pos"][0]), float(w["tank"]["pos"][2])]
+
+    script = {2: [bunker], 12: [send]}
+    for k in range(13, 400, 4):
+        script.setdefault(k, []).append(follow)
+    r = harness.run("rts_skirmish.py", frames=400, dt=1 / 10, save={200: shot("rts_arena.png")}, script=script)
+    g = r.globals
+    w = g["world"]
+    a = w["arena"]
+    check("rts arena ran", r.frames == 400 and a is not None)
+    check("rts arena: refineries stand on resource sites",
+          all(any(math.hypot(b["pos"][0] - s["pos"][0], b["pos"][2] - s["pos"][1]) < 1 for s in a.resources)
+              for b in w["buildings"] if b["kind"] == "refinery"))
+    track = w["track"]
+    check("rts arena: the tank stays out of the walls", track and all(a.walkable(p[0], p[2]) for p in track))
+    goal = w["goal"]
+    start_d = math.hypot(w["start"][0] - goal[0], w["start"][2] - goal[2])
+    end = track[-1]
+    check("rts arena: the tank finds its way round the walls", math.hypot(end[0] - goal[0], end[2] - goal[2])
+          < start_d * 0.5 and not a.line_clear((w["start"][0], w["start"][2]), (goal[0], goal[2])))
+    check("rts arena: frames show the level", busy(shot("rts_arena.png")) > 10)
+    check("rts arena: a refinery can't go just anywhere", g["site_for"]("refinery", *g["HOMES"]["blue"]) is None)
 
 
 def test_rpg():

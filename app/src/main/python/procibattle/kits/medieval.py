@@ -249,20 +249,7 @@ def building(variant="cottage", seed=0):
                 rr = 3.0 - 0.8 * y / h
                 _window(b, (0.0, y, rr), w=0.6, h=0.8)
             b.merge(cylinder(0.25, 0.25, 1.6, "dark_wood", 8, "z", (0.0, h + 1.0, 2.0)))
-            sails = Mesh()
-            for k in range(4):
-                arm = Mesh()
-                arm.merge(box(0.2, 5.5, 0.2, "dark_wood", center=(0.0, 3.0, 0.0)))
-                H.plane(arm, (0.12, 1.0, 0.05), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), [(0, 0), (1.3, 0), (1.3, 4.4),
-                                                                                    (0, 4.4)], "canvas", 1.1,
-                        inside=(0.6, 3.0, -1.0))
-                H.plane(arm, (0.12, 1.0, 0.03), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), [(0, 0), (1.3, 0), (1.3, 4.4),
-                                                                                    (0, 4.4)], "canvas", 1.1,
-                        inside=(0.6, 3.0, 1.0))
-                for y in (1.5, 3.0, 4.5):
-                    arm.merge(box(1.5, 0.06, 0.06, "dark_wood", center=(0.75, y, 0.08)))
-                sails.merge(arm, rot_z(TAU * k / 4))
-            sails.merge(cylinder(0.35, 0.35, 0.4, "dark_wood", 8, "z"))
+            sails = windmill_sails()
             m.add("sails", sails, offset=(0.0, h + 1.0, 3.0), parent="body")
             H.joint(m, "sails", "z", 0.0, TAU, spin=TAU / 4)
             ent = (0.0, 0.0, 3.0)
@@ -278,21 +265,9 @@ def building(variant="cottage", seed=0):
             H.walls(b, x1 + 1.9, z0 - 1.0, x1 + 2.3, z1 + 1.0, 0.0, 0.6, "fieldstone", 1.0)
             H.floor_slab(b, x1, z0 - 1.0, x1 + 1.9, z1 + 1.0, 0.0, 0.3, "fieldstone", "water", 1.0)
             b.merge(cylinder(0.12, 0.12, 2.2, "iron", 8, "x", (x1 + 0.8, 2.4, 0.0)))
-            wheel = Mesh()
-            paddles = 12
-            r = 2.0
-            for side in (-0.4, 0.4):
-                wheel.merge(S.lathe([(r * 0.9, -0.06), (r, -0.06), (r, 0.06), (r * 0.9, 0.06)], 16, "dark_wood",
-                                    caps=False, follow=True).transformed(rot_z(math.pi / 2)), translate(side, 0.0, 0.0))
-            for k in range(paddles):
-                a = TAU * k / paddles
-                wheel.merge(box(0.9, 0.5, 0.06, "planks", center=(0.0, r - 0.1, 0.0)), rot_x(a))
-                if k % 2 == 0:
-                    for side in (-0.4, 0.4):
-                        wheel.merge(box(0.08, r * 1.9, 0.1, "dark_wood", center=(side, 0.0, 0.0)), rot_x(a))
-            wheel.merge(cylinder(0.3, 0.3, 1.0, "dark_wood", 8, "x"))
+            wheel = water_wheel()
             m.add("wheel", wheel, offset=(x1 + 1.1, 2.4, 0.0), parent="body")
-            H.joint(m, "wheel", "x", 0.0, TAU, spin=-TAU / paddles)
+            H.joint(m, "wheel", "x", 0.0, TAU, spin=-TAU / WHEEL_PADDLES)
             ent = (-1.5, 0.4, z1)
         else:
             raise ValueError(variant)
@@ -300,6 +275,44 @@ def building(variant="cottage", seed=0):
     m.meta.update(footprint=[round(bb[1][0] - bb[0][0], 2), round(bb[1][2] - bb[0][2], 2)],
                   height=round(bb[1][1], 2), entrance=list(ent))
     return m
+
+
+def windmill_sails():
+    """Four sails round a hub on the z axis (they turn about z), the hub at the origin."""
+    sails = Mesh()
+    for k in range(4):
+        arm = Mesh()
+        arm.merge(box(0.2, 5.5, 0.2, "dark_wood", center=(0.0, 3.0, 0.0)))
+        H.plane(arm, (0.12, 1.0, 0.05), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), [(0, 0), (1.3, 0), (1.3, 4.4),
+                                                                            (0, 4.4)], "canvas", 1.1,
+                inside=(0.6, 3.0, -1.0))
+        H.plane(arm, (0.12, 1.0, 0.03), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), [(0, 0), (1.3, 0), (1.3, 4.4),
+                                                                            (0, 4.4)], "canvas", 1.1,
+                inside=(0.6, 3.0, 1.0))
+        for y in (1.5, 3.0, 4.5):
+            arm.merge(box(1.5, 0.06, 0.06, "dark_wood", center=(0.75, y, 0.08)))
+        sails.merge(arm, rot_z(TAU * k / 4))
+    sails.merge(cylinder(0.35, 0.35, 0.4, "dark_wood", 8, "z"))
+    return sails
+
+
+WHEEL_PADDLES = 12
+
+
+def water_wheel(r=2.0):
+    """An undershot wheel turning about the x axis, its hub at the origin."""
+    wheel = Mesh()
+    for side in (-0.4, 0.4):
+        wheel.merge(S.lathe([(r * 0.9, -0.06), (r, -0.06), (r, 0.06), (r * 0.9, 0.06)], 16, "dark_wood",
+                            caps=False, follow=True).transformed(rot_z(math.pi / 2)), translate(side, 0.0, 0.0))
+    for k in range(WHEEL_PADDLES):
+        a = TAU * k / WHEEL_PADDLES
+        wheel.merge(box(0.9, 0.5, 0.06, "planks", center=(0.0, r - 0.1, 0.0)), rot_x(a))
+        if k % 2 == 0:
+            for side in (-0.4, 0.4):
+                wheel.merge(box(0.08, r * 1.9, 0.1, "dark_wood", center=(side, 0.0, 0.0)), rot_x(a))
+    wheel.merge(cylinder(0.3, 0.3, 1.0, "dark_wood", 8, "x"))
+    return wheel
 
 
 def building_clips(variant, seed):

@@ -77,7 +77,10 @@ def floor_asset(variant="planks", seed=0):
 
 WALLS = ["plaster", "timber", "stone", "log", "panelled", "brick"]
 _WALL_FACE = {"plaster": "plaster", "timber": "daub", "stone": "fieldstone", "log": "logs", "panelled": "plaster",
-              "brick": "brick"}
+              "brick": "brick",
+              # castles (walkable kit): dressed stone, and the rough walls of cellars and cells
+              "ashlar": "ashlar", "rough": "dungeon_wall", "brickwork": "dungeon_brick"}
+_STONE = {"stone", "ashlar", "rough", "brickwork"}
 OPENINGS = ["none", "window", "door", "arch"]
 
 
@@ -129,7 +132,7 @@ def wall_mesh(style="plaster", opening="none", height=HEIGHT, glass="window_lead
     leaf = None
     if hole is not None:
         hw, b, t = hole
-        trim = "dark_wood" if style != "stone" else "ashlar"
+        trim = "ashlar" if style in _STONE else "dark_wood"
         for s in (-1, 1):
             m.merge(box(0.12, t - b, THICK + 0.06, trim, center=(s * (hw + 0.06), (b + t) / 2, -THICK / 2)))
         if t < height:
@@ -680,6 +683,13 @@ class _Placer:
                         if abs(self._x(i)) > w / 2 - WALKER or abs(self._z(j)) > d / 2 - WALKER}
         self.door = (int((door[0] + w / 2) / WALK_CELL), int((door[1] + d / 2) / WALK_CELL))
 
+    def register(self, name, model):
+        """Use `model` for `name` (a piece no kit builds under that name)."""
+        if (name, 0) not in self.cache:
+            b = model.world_mesh().bounds()
+            for k in range(3):
+                self.cache[(name, k)] = model, b
+
     def _x(self, i):
         return -self.w / 2 + (i + 0.5) * WALK_CELL
 
@@ -899,12 +909,20 @@ def _fill(p, variant, w, d, rng, hearth_side):
         p.wall("barrel", "w", hd - 1.4)
         p.wall("cradle", "n", -hw + 1.8)
     elif variant == "shop":
-        got = p.wall("display_counter", "n", 0.0, off=1.5)
-        if got:
-            (x, _, z), _ = got
-            p.spots["keeper"] = [round(x, 3), 0.0, round(-hd + 0.97, 3), 0.0]
-        p.wall("goods_shelf", "n", 0.0)
-        p.keep_out(-1.6, -hd, 1.6, -hd + 1.5)
+        for side in ("n", "w", "e"):  # the back wall, else a side one (a stair may be on the back)
+            got = p.wall("display_counter", side, 0.0, off=1.5)
+            if got:
+                (x, _, z), _ = got
+                if side == "n":
+                    p.spots["keeper"] = [round(x, 3), 0.0, round(-hd + 0.97, 3), 0.0]
+                    p.wall("goods_shelf", "n", x)
+                    p.keep_out(x - 1.6, -hd, x + 1.6, -hd + 1.5)
+                else:
+                    sx = -1.0 if side == "w" else 1.0
+                    p.spots["keeper"] = [round(sx * (hw - 0.97), 3), 0.0, round(z, 3), round(-sx * math.pi / 2, 4)]
+                    p.wall("goods_shelf", side, z)
+                    p.keep_out(min(sx * hw, sx * (hw - 1.5)), z - 1.6, max(sx * hw, sx * (hw - 1.5)), z + 1.6)
+                break
         for side in ("w", "e"):
             for t in (-hd + 1.2, -hd + 3.2):
                 p.wall("goods_shelf", side, t)

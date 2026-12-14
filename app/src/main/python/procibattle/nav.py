@@ -349,6 +349,11 @@ def from_model(model, cell=0.25, agent_height=1.8, agent_radius=0.3, max_step=0.
     b0 = np.floor((node_y + max_step - ylo) / Y_BIN).astype(int) + 1  # the first bin above the step
     b1 = np.floor((node_y + agent_height - ylo) / Y_BIN).astype(int) + 1
     blocked = cs[node_iz, node_ix, np.minimum(b1, nb)] - cs[node_iz, node_ix, np.minimum(b0, nb)] > 0
+    # a floor with another floor over it in the same cell, closer than a head
+    # (the ground under the first tread of a stair), is covered too
+    same = np.flatnonzero((node_iz[1:] == node_iz[:-1]) & (node_ix[1:] == node_ix[:-1]))
+    low = same[node_y[same + 1] - node_y[same] < agent_height]
+    blocked[low] = True
     walk = ~blocked
 
     # neighbours: the floor in the next cell within a step, a clear one before
