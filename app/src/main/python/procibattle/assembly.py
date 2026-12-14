@@ -344,6 +344,21 @@ FALLBACK = {
     "med_shelf": ["goods_shelf", "crate"],
     "helipad": ["asphalt", "concrete"], "dispatch_map": ["screen", "monitor", "glow"],
     "lamp_blue": ["neon_cyan", "glow"], "livery": ["white_paint", "car_white"], "iron_bars": ["cell_bars"],
+    # the wilds (nature) in other atlases: trees, ground, water
+    "leaves": ["hedge", "grass"], "leaves_light": ["leaves", "hedge"], "leaves_dark": ["pine", "leaves"],
+    "leaves_autumn": ["leaves_autumn", "awning_red", "leaves"], "leaves_gold": ["hay", "leaves"],
+    "blossom": ["flowers", "leaves"], "willow": ["leaves"], "pine_dark": ["pine", "leaves"], "pine": ["leaves"],
+    "bark": ["dark_wood", "planks"], "bark_birch": ["white_paint", "bark"], "bark_dark": ["bark"],
+    "bark_red": ["bark"], "palm": ["leaves"], "palm_trunk": ["bark"], "fern": ["leaves"], "reeds": ["hay", "leaves"],
+    "lily_pad": ["leaves"], "berries": ["leaves"], "cactus": ["leaves"], "agave": ["leaves"], "sage": ["leaves"],
+    "twigs": ["bark"], "grass": ["lawn", "moss", "leaves"], "lawn": ["grass"], "moss": ["grass"],
+    "lichen": ["grass", "gravel"], "forest_floor": ["mulch", "dirt"], "needles": ["mulch", "dirt"],
+    "dry_grass": ["hay", "grass"], "trail": ["dirt"], "dirt": ["mud", "gravel"], "mud": ["dirt", "gravel"],
+    "sand": ["gravel", "paving"], "red_sand": ["sand"], "dune": ["sand"], "cracked_earth": ["dirt", "sand"],
+    "rock": ["stone", "concrete"], "red_rock": ["rock"], "stone": ["rock", "concrete"],
+    "gravel": ["rubble", "concrete"], "snow": ["white_paint", "plaster"], "ice": ["glass", "water"],
+    "water": ["glass"], "flowers": ["leaves"], "hay": ["planks"], "mushroom_red": ["awning_red", "brick"],
+    "mushroom_brown": ["bark"], "fungus": ["bark"], "salt": ["white_paint"], "bloom": ["flowers"],
 }
 
 

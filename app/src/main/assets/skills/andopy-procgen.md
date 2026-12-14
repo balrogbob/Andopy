@@ -1,6 +1,6 @@
 ---
 name: andopy-procgen
-summary: Generated 3D game assets in Andopy: the bundled procibattle generator (vehicles, characters, creatures, weapons, towns, castles, malls, schools, stadiums, hospitals, fire and police stations, dungeons with enemies and loot, terrain, skies, weather, effects, sounds, music, NPC talk) drawn on OpenGL ES with andopy_gui.procgen. Read before writing a 3D game that needs assets without files.
+summary: Generated 3D game assets in Andopy: the bundled procibattle generator (vehicles, characters, creatures, weapons, towns, castles, malls, schools, stadiums, hospitals, stations, dungeons with enemies and loot, settled regions, terrain, skies, weather, effects, sounds, music, NPC talk) drawn on OpenGL ES with andopy_gui.procgen. Read before writing a 3D game that needs assets without files.
 ---
 # Generated assets: `andopy_gui.procgen`
 
@@ -143,6 +143,15 @@ gl.run(view, draw)
   police_car, police_van (clips `lights`, `respond`, and `raise` for the ladder);
   `western/wagon` fire_wagon, prison_wagon, doctor_buggy; `medieval/cart` water_cart, cage_cart;
   `cyber/vehicle` med_hover, police_hover, fire_hover. Furniture: `emergency/furniture`.
+- Regions: `procibattle.region.generate(style, era, seed, size=256, at=None)` settles a 2 km
+  area (styles temperate, autumn, highlands, coast, desert, arctic, swamp; eras modern, western,
+  medieval, cyber) with farms, villages, towns and cities, their landmarks (malls, schools,
+  stadiums, hospitals, stations, castles, megablocks), roads and bridges. Regions at `at=(1, 0)`
+  and `(0, 0)` meet seamlessly. `r.height_at(x, z)`, `r.type_at`, `r.water_at`,
+  `r.settlements`; `r.chunk(ci, cj)` gives a 128 m chunk's ground Model and its placed
+  instances (asset, variant, seed, params, pos, rot); `r.chunk_model(ci, cj)` is one prefab.
+  Stream chunks round the player; build each instance once with a cache. `r.map_image()` is a
+  minimap. Kit: `region/<era>` (variant = style) builds one chunk.
 
 ## Drawing
 - `procgen.Static(model)`: everything in one mesh per atlas. Cheapest: scenery, buildings, levels.
