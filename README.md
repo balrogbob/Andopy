@@ -145,6 +145,8 @@ The bundled examples `gl_triangle.py`, `imgui_demo.py`, `scene_cubes.py` (3D wit
 
 Andopy bundles [procibattle](https://github.com/balrogbob/Procibattle), a generator of low-poly textured models: tanks, soldiers and RTS buildings, fantasy, western, modern and cyber characters with animation clips, weapons and items, medieval villages, forests, towns and whole dungeon levels. Every model comes from an id, a variant and a seed, so a game needs no asset files. `andopy_gui.procgen` draws them with OpenGL ES: `Static` merges a model (or a whole placed level) into a few meshes, `Rig` keeps the parts separate so clips play, doors open and turrets turn, and its renderer lights them with a sun, up to 8 point lights and fog. It also has picking helpers (`screen_ray`, `ray_plane`, `project`).
 
+The rest of a game comes from there too: skies and weather (rain, snow, fog, lightning), hills with water, furnished rooms with walkable-floor grids, creatures with their own voices, first-person weapon models, explosions, fire and other sprite effects, decals (blood, scorch marks, puddles), flags and emblems, distance LOD and wrecks, sounds and music (generated, cached, and positioned in the world), and NPCs with names, dialogue trees and shops. `procgen.Loader` runs a generator a little each frame behind a progress bar, so a game shows a loading screen instead of freezing while it builds its world.
+
 ```python
 from andopy_gui import gl, procgen, scene
 
@@ -166,13 +168,13 @@ def draw(f):
 gl.run(view, draw)
 ```
 
-Three example games use it with Dear ImGui and multitouch:
+Three example games use it with Dear ImGui and multitouch. Each shows a loading screen while it generates, and plays generated sounds and music:
 
 | Example | Game |
 |---|---|
-| `fps_crypt.py` | First-person dungeon crawler. Each level is generated (dungeon, crypt, prison, sewer, cave or mine) with doors that open as you come near, torch and brazier lights, traps, chests, gold and potions. Foes chase you through the corridors. Move with the left thumb, look with the right; there are FIRE and USE buttons, a minimap, and stairs down to a harder level. |
-| `rts_skirmish.py` | Real-time strategy against a computer opponent. Drag to scroll and pinch to zoom; tap to select, move and attack, or box-select. Train soldiers and three kinds of tank, and build refineries and gun turrets. Includes health bars, a minimap and enemy attack waves. Destroy the enemy HQ to win. |
-| `rpg_village.py` | Third-person role-playing game: a village with a forest around it. Talk to the guard, merchant, smith and priest. Fight the bandits at their camp, recover the strongbox for the reward, and buy potions and weapon upgrades. Item icons in the bag are drawn with a render target. |
+| `fps_crypt.py` | First-person dungeon crawler. Each level is generated (dungeon, crypt, prison, sewer, cave or mine) with doors that open as you come near, torch and brazier lights, traps, chests, gold and potions. Slimes, skeletons, goblins, spiders and orcs chase you through the corridors; you cast bolts from a staff held in your hands, and hits leave sparks, scorch marks and blood. Move with the left thumb, look with the right; there are FIRE and USE buttons, a minimap, and stairs down to a harder level. |
+| `rts_skirmish.py` | Real-time strategy against a computer opponent. Drag to scroll and pinch to zoom; tap to select, move and attack, or box-select. Train soldiers and three kinds of tank, and build refineries and gun turrets. Includes health bars, a minimap and enemy attack waves. Each battle has its own weather and sky; tanks leave tracks, explode into burning wrecks and switch to simpler models far away. Destroy the enemy HQ to win. |
+| `rpg_village.py` | Third-person role-playing game: a village in a clearing among forested hills, with a pond and passing weather. Talk to the guard, merchant, smith and priest, or walk into the tavern to talk to its innkeeper and patrons and buy food. Fight the bandits at their camp and the wolves in the woods, recover the strongbox for the reward, and buy potions and weapon upgrades. Item icons in the bag are drawn with a render target. |
 
 `tests/games/test_games.py` runs the three games offscreen on Mesa with scripted touches and keys (through `tests/games/harness.py`) and checks the procgen layer. `tools/sync_procibattle.py /path/to/procibattle` updates the bundled copy (`app/src/main/python/procibattle/VERSION` names the commit).
 
@@ -334,7 +336,7 @@ Requirements:
 | Template of exported apps | `runner/` |
 | GUI toolkit: Python side | `app/src/main/python/andopy_gui/`, `app/src/main/python/tkinter/` |
 | Syntax highlighting setup | `EditorSetup.kt`, `app/src/main/assets/textmate/` |
-| Example scripts copied into the workspace on first start | `app/src/main/assets/examples/` |
+| Example scripts copied into the workspace on first start (and rewritten ones again after an update, the old copy kept as `.bak`) | `app/src/main/assets/examples/` |
 
 Your scripts live in `Android/data/io.github.balrogbob.andopy/files/projects` on the device storage. Packages installed with pip go into the app's private storage.
 

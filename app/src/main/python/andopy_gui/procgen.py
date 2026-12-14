@@ -35,8 +35,11 @@ Helpers for games: `screen_ray` (a finger's ray into the world), `project` (a wo
 screen, for labels and health bars), `ray_plane`, `ray_box` and `quad` (a flat textured square).
 """
 
+import math
 import os
 import tempfile
+import threading
+import time
 
 import numpy as np
 
@@ -44,7 +47,10 @@ from andopy_gui import scene
 from andopy_gui.gl import gles as g
 
 __all__ = ["build", "kits", "texture", "atlas_pixels", "Static", "Rig", "Renderer", "Lights", "renderer",
-           "clips", "screen_ray", "project", "ray_plane", "ray_box", "quad", "cache_dir", "yaw_matrix", "sockets"]
+           "clips", "screen_ray", "project", "ray_plane", "ray_box", "quad", "cache_dir", "yaw_matrix", "sockets",
+           "Loader", "audio", "samples", "sound", "play", "Music", "SpriteSheet", "effect", "Effects", "Decals",
+           "Weather", "Sky", "Water", "landscape", "Terrain", "Viewmodel", "Lod", "lod_chain", "wreck", "emblem_image",
+           "flag_image", "image_texture", "nav"]
 
 
 def _pb():
@@ -68,7 +74,7 @@ def clips(model, kinds=None):
     more); for anything with joints (doors, chests, turrets), the asset's own clips if it was built
     from the registry. {name: {"models": [frame models], "fps": n, "loop": bool}}."""
     pb = _pb()
-    if "rig" in model.meta:
+    if "hold" in model.meta:  # a figure (characters, humanoid and undead creatures)
         from procibattle import figure
         return figure.clips(model, kinds or figure.BASE_CLIPS)
     asset = model.meta.get("kit"), model.meta.get("asset")
@@ -82,16 +88,52 @@ def clips(model, kinds=None):
 
 # --------------------------------------------------------------------------- atlases
 
-def cache_dir():
-    """Where painted atlases are kept between runs ($ANDOPY_PROCGEN_CACHE, else ~/.cache/andopy_procgen)."""
-    d = os.environ.get("ANDOPY_PROCGEN_CACHE") or os.path.join(os.path.expanduser("~"), ".cache", "andopy_procgen")
+def _revision():
+    """The bundled procibattle's revision (from its VERSION file), so caches from an older one aren't used."""
     try:
-        os.makedirs(d, exist_ok=True)
-        return d
-    except OSError:
-        d = os.path.join(tempfile.gettempdir(), "andopy_procgen")
-        os.makedirs(d, exist_ok=True)
-        return d
+        with open(os.path.join(os.path.dirname(_pb().__file__), "VERSION")) as f:
+            return f.read().split()[1].strip(":")
+    except (OSError, IndexError):
+        return _pb().__version__
+
+
+def cache_dir():
+    """Where painted atlases, sounds and music are kept between runs ($ANDOPY_PROCGEN_CACHE, else
+    ~/.cache/andopy_procgen), in a folder for the bundled procibattle's revision."""
+    base = os.environ.get("ANDOPY_PROCGEN_CACHE") or os.path.join(os.path.expanduser("~"), ".cache", "andopy_procgen")
+    global _cache
+    if _cache is None:
+        for root in (base, os.path.join(tempfile.gettempdir(), "andopy_procgen")):
+            d = os.path.join(root, _revision())
+            try:
+                os.makedirs(d, exist_ok=True)
+            except OSError:
+                continue
+            _cache = d
+            _prune(root, d)
+            break
+        else:
+            raise OSError("no writable cache folder for procgen")
+    return _cache
+
+
+_cache = None
+
+
+def _prune(root, keep):
+    """Removes what older procibattle revisions cached in root (their .npy files), keeping keep."""
+    for name in os.listdir(root):
+        path = os.path.join(root, name)
+        try:
+            if name.endswith(".npy") and os.path.isfile(path):
+                os.remove(path)
+            elif os.path.isdir(path) and path != keep:
+                for f in os.listdir(path):
+                    if f.endswith(".npy"):
+                        os.remove(os.path.join(path, f))
+                os.rmdir(path)
+        except OSError:
+            pass
 
 
 def atlas_pixels(layout="rts", tile=64, style="textured", team="blue", scheme="woodland"):
@@ -370,14 +412,22 @@ class Renderer:
         self.white = scene.Texture(np.full((2, 2, 4), 255, np.uint8), smooth=False, mipmaps=False)
         self._tex = None
         self.camera = None
+        self._sprite = None
 
     def begin(self, camera, frame, lights=None, cull=True):
-        s = self.shader.use()
         self.camera = camera
         self.aspect = frame.aspect
-        L = lights or self.lights
-        s.set("view", camera.view_matrix())
-        s.set("projection", camera.projection_matrix(frame.aspect))
+        self._view = np.asarray(camera.view_matrix(), dtype=np.float32)
+        self._proj = np.asarray(camera.projection_matrix(frame.aspect), dtype=np.float32)
+        self._L, self._cull = lights or self.lights, cull
+        return self.resume()
+
+    def resume(self):
+        """Sets the renderer's shader and state up again (after drawing with another shader)."""
+        s = self.shader.use()
+        camera, L, cull = self.camera, self._L, self._cull
+        s.set("view", self._view)
+        s.set("projection", self._proj)
         s.set("light_dir", L.sun_dir)
         s.set("light_color", L.sun)
         s.set("ambient", L.ambient)
@@ -417,10 +467,144 @@ class Renderer:
         if glow is not None:
             s.set("glow", 0.0)
 
+    def quads(self, sheet, corners, frames=0, colors=(1, 1, 1, 1)):
+        """Draws pictures from a SpriteSheet on quads, blended (sheet.blend) and not hiding what's behind:
+        corners (n, 4, 3) world points (the picture's bottom-left, bottom-right, top-right, top-left),
+        frames (n,) or one, colors (n, 4) or one RGBA tint."""
+        corners = np.asarray(corners, dtype=np.float32).reshape(-1, 4, 3)
+        n = len(corners)
+        if not n:
+            return
+        frames = np.broadcast_to(np.asarray(frames, dtype=int) % sheet.count, (n,))
+        rc = sheet.rects[frames]
+        uv4 = np.stack([rc[:, [0, 1]], rc[:, [2, 1]], rc[:, [2, 3]], rc[:, [0, 3]]], 1)
+        order = [0, 1, 2, 0, 2, 3]
+        cols = np.broadcast_to(np.asarray(colors, dtype=np.float32).reshape(-1, 4), (n, 4))
+        if self._sprite is None:
+            self._sprite = (scene.Shader(_SPRITE_VS, _SPRITE_FS), _Batch())
+        shader, batch = self._sprite
+        s = shader.use()
+        L = self._L
+        s.set("view", self._view)
+        s.set("projection", self._proj)
+        s.set("eye", self.camera.position)
+        s.set("fog_color", L.fog)
+        s.set("fog_near", L.fog_near)
+        s.set("fog_far", L.fog_far if L.fog_far > 0 else 1e9)
+        additive = sheet.blend == "additive"
+        s.set("additive", 1.0 if additive else 0.0)
+        s.set("tex", 0)
+        sheet.texture.bind(0)
+        g.glEnable(g.GL_BLEND)
+        if additive:
+            g.glBlendFunc(g.GL_ONE, g.GL_ONE)
+        else:
+            g.glBlendFunc(g.GL_SRC_ALPHA, g.GL_ONE_MINUS_SRC_ALPHA)
+        g.glDepthMask(False)
+        g.glDisable(g.GL_CULL_FACE)
+        batch.draw(corners[:, order].reshape(-1, 3), uv4[:, order].reshape(-1, 2), np.repeat(cols, 6, axis=0))
+        g.glDepthMask(True)
+        g.glDisable(g.GL_BLEND)
+        self.resume()
+
+    def sprites(self, sheet, centres, sizes=1.0, frames=0, colors=(1, 1, 1, 1), axis=None, anchor=0.5):
+        """Camera-facing pictures from a SpriteSheet (smoke, sparks, rain, leaves, flags...): centres
+        (n, 3); sizes (n,) widths in metres (height from the frame's shape) or (n, 2) widths and
+        heights; axis: a direction (or (n, 3)) to stand them along, turning only about it (rain
+        along its fall, flags and trees upright); anchor: where the centre is, up the picture
+        (0.5 the middle, 0 its foot)."""
+        c = np.asarray(centres, dtype=np.float32).reshape(-1, 3)
+        n = len(c)
+        if not n:
+            return
+        sz = np.asarray(sizes, dtype=np.float32)
+        if sz.ndim == 2:
+            w, h = sz[:, 0], sz[:, 1]
+        else:
+            w = np.broadcast_to(sz, (n,)).astype(np.float32)
+            h = w / sheet.aspect
+        if axis is None:
+            right = np.broadcast_to(self._view[0, :3], (n, 3))
+            up = np.broadcast_to(self._view[1, :3], (n, 3))
+        else:
+            up = np.broadcast_to(np.asarray(axis, dtype=np.float32).reshape(-1, 3), (n, 3))
+            up = up / np.maximum(np.linalg.norm(up, axis=1, keepdims=True), 1e-6)
+            right = np.cross(up, np.asarray(self.camera.position, dtype=np.float32) - c)
+            ln = np.linalg.norm(right, axis=1, keepdims=True)
+            right = np.where(ln > 1e-6, right / np.maximum(ln, 1e-6), self._view[0, :3])
+        a = np.broadcast_to(np.asarray(anchor, dtype=np.float32), (n,))
+        foot = c - up * (h * a)[:, None]
+        top = foot + up * h[:, None]
+        half = right * (w / 2)[:, None]
+        self.quads(sheet, np.stack([foot - half, foot + half, top + half, top - half], 1), frames, colors)
+
     def end(self):
         g.glDisable(g.GL_CULL_FACE)
         g.glBindTexture(g.GL_TEXTURE_2D, 0)
         self._tex = None
+
+
+_SPRITE_VS = """#version 300 es
+layout(location = 0) in vec3 position;
+layout(location = 2) in vec2 uv;
+layout(location = 3) in vec4 color;
+uniform mat4 view, projection;
+out vec2 v_uv;
+out vec4 v_color;
+out vec3 v_world;
+void main() {
+    v_uv = uv;
+    v_color = color;
+    v_world = position;
+    gl_Position = projection * view * vec4(position, 1.0);
+}
+"""
+
+_SPRITE_FS = """#version 300 es
+precision mediump float;
+in vec2 v_uv;
+in vec4 v_color;
+in vec3 v_world;
+uniform sampler2D tex;
+uniform vec3 eye;
+uniform vec3 fog_color;
+uniform float fog_near;
+uniform float fog_far;
+uniform float additive;
+out vec4 frag;
+void main() {
+    vec4 c = texture(tex, v_uv) * v_color;
+    if (c.a < 0.004) discard;
+    float fog = clamp((distance(eye, v_world) - fog_near) / max(fog_far - fog_near, 0.001), 0.0, 1.0);
+    if (additive > 0.5) frag = vec4(c.rgb * c.a * (1.0 - fog), 1.0);
+    else frag = vec4(mix(c.rgb, fog_color, fog), c.a);
+}
+"""
+
+
+class _Batch:
+    """Vertex buffers refilled on every draw: for sprites and quads, which change each frame."""
+
+    def __init__(self):
+        self.vao = g.glGenVertexArrays(1)
+        g.glBindVertexArray(self.vao)
+        self.vbos = []
+        for loc, size in ((0, 3), (2, 2), (3, 4)):
+            vbo = g.glGenBuffers(1)
+            g.glBindBuffer(g.GL_ARRAY_BUFFER, vbo)
+            g.glBufferData(g.GL_ARRAY_BUFFER, np.zeros((3, size), np.float32), g.GL_DYNAMIC_DRAW)
+            g.glEnableVertexAttribArray(loc)
+            g.glVertexAttribPointer(loc, size, g.GL_FLOAT, g.GL_FALSE, 0, 0)
+            self.vbos.append(vbo)
+        g.glBindVertexArray(0)
+
+    def draw(self, positions, uvs, colors):
+        g.glBindVertexArray(self.vao)
+        for vbo, data in zip(self.vbos, (positions, uvs, colors)):
+            g.glBindBuffer(g.GL_ARRAY_BUFFER, vbo)
+            g.glBufferData(g.GL_ARRAY_BUFFER, np.ascontiguousarray(data, dtype=np.float32), g.GL_DYNAMIC_DRAW)
+        g.glDrawArrays(g.GL_TRIANGLES, 0, len(positions))
+        g.glBindVertexArray(0)
 
 
 _renderer = []
@@ -497,3 +681,638 @@ def yaw_matrix(x, y, z, yaw_deg=0.0, size=1.0):
     m = scene.translate(x, y, z) @ scene.rotate_y(yaw_deg)
     return m if size == 1.0 else m @ scene.scale(size)
 
+
+
+# --------------------------------------------------------------------------- loading screens
+
+class Loader:
+    """Runs a long job a little each frame, so a game can show a progress bar while it generates.
+
+        def make_level():                       # a generator: yield (fraction 0..1, what comes next)
+            yield 0.0, "Painting textures"
+            procgen.texture("dungeon")
+            yield 0.5, "Carving the dungeon"
+            world["level"] = procgen.Static(procgen.build("dungeon/dungeon", "crypt", 3))
+
+        loader = procgen.Loader(make_level())
+
+        def draw(f):
+            if not loader.done:
+                loader.run()                     # steps until about budget seconds have gone (at least one)
+                loader.screen(f, ui)             # clears and draws the progress window
+                return
+            ...
+
+    run() returns True once the generator has finished (its return value is in result). A step that
+    raises passes its error on, with a note of the step it was in."""
+
+    def __init__(self, steps, title="Generating", budget=0.05):
+        self.steps = iter(steps)
+        self.title, self.budget = title, budget
+        self.fraction, self.label = 0.0, ""
+        self.done, self.result = False, None
+        self.started = time.perf_counter()
+
+    def run(self, budget=None):
+        if self.done:
+            return True
+        start = time.perf_counter()
+        while True:
+            try:
+                got = next(self.steps)
+            except StopIteration as stop:
+                self.done, self.fraction, self.result = True, 1.0, stop.value
+                return True
+            except Exception as e:  # noqa: BLE001  (say which step failed, then pass it on)
+                e.add_note(f"(procgen.Loader, while: {self.label or 'starting'})")
+                raise
+            if isinstance(got, tuple):
+                self.fraction, self.label = float(got[0]), str(got[1])
+            elif isinstance(got, str):
+                self.label = got
+            elif got is not None:
+                self.fraction = float(got)
+            if time.perf_counter() - start >= (self.budget if budget is None else budget):
+                return False
+
+    def window(self, f, note=None):
+        """The progress window, centred (call between ui.new_frame(f) and ui.render())."""
+        from andopy_gui import imgui
+        width = min(460.0, f.width * 0.8)
+        imgui.set_next_window_pos((f.width / 2, f.height / 2), imgui.Cond_.always, (0.5, 0.5))
+        imgui.set_next_window_size((width, 0))
+        imgui.begin(self.title, None, imgui.WindowFlags_.no_collapse | imgui.WindowFlags_.no_move
+                    | imgui.WindowFlags_.no_resize | imgui.WindowFlags_.no_saved_settings)
+        if note:
+            imgui.text_wrapped(note)
+        imgui.progress_bar(min(1.0, max(0.0, self.fraction)), (-1, 0), f"{int(self.fraction * 100)}%")
+        dots = "." * (1 + int((time.perf_counter() - self.started) * 2) % 3)
+        imgui.text(f"{self.label}{dots}" if self.label else dots)
+        imgui.end()
+
+    def screen(self, f, ui, colour=(0.05, 0.05, 0.06, 1), note=None):
+        """A whole loading frame: clears the screen and draws the progress window with ui (an imgui.Renderer)."""
+        scene.clear(colour)
+        ui.new_frame(f)
+        self.window(f, note)
+        ui.render()
+
+
+# --------------------------------------------------------------------------- sound
+
+_audio = []
+_sounds = {}
+
+
+def audio():
+    """The andopy_audio module, or None where there's no sound (a desktop without it)."""
+    if not _audio:
+        try:
+            import andopy_audio as a
+            a.sample_rate()
+        except (ImportError, OSError, AttributeError, RuntimeError):
+            a = None
+        _audio.append(a)
+    return _audio[0]
+
+
+def samples(name, seed=0):
+    """A procibattle sound as float32 samples at 22050 Hz (mono), made once and kept on disk. Names:
+    battle sounds (gunshot, cannon, explosion, ricochet, engine_tank, ui_click, ack_move...), fantasy
+    ones (sword_swing, sword_hit, bow_shot, door_creak, chest_open, coin, potion_drink, spell_cast,
+    magic_bolt, fireball, heal, growl, roar, hiss, hurt, death_cry, footstep_stone, level_up...) and
+    ambient loops (amb_dungeon, amb_cave, amb_forest, amb_night, amb_rain, amb_wind, amb_river,
+    amb_tavern, amb_fire, amb_battle)."""
+    path = os.path.join(cache_dir(), f"sfx_{name}_{seed}.npy")
+    if os.path.exists(path):
+        try:
+            return np.load(path)
+        except (OSError, ValueError):
+            pass
+    from procibattle import sfx
+    data = np.asarray(sfx.make(name, seed), dtype=np.float32)
+    try:
+        np.save(path, data)
+    except OSError:
+        pass
+    return data
+
+
+def sound(name, seed=0):
+    """An andopy_audio Sound of a procibattle sound (made once), or None without audio."""
+    a = audio()
+    if a is None:
+        return None
+    key = (name, seed)
+    if key not in _sounds:
+        from procibattle import sfx
+        _sounds[key] = a.Sound.from_samples(samples(name, seed), rate=sfx.RATE, channels=1)
+    return _sounds[key]
+
+
+def play(name, volume=1.0, pitch=1.0, pan=0.0, loop=False, seed=0, at=None, camera=None, reach=35.0):
+    """Plays a procibattle sound (see samples() for names) and returns its Voice, or None without audio.
+    With at (a world point) and camera, it fades with distance (silent past reach metres) and pans to
+    the side it's on."""
+    snd = sound(name, seed)
+    if snd is None:
+        return None
+    if at is not None and camera is not None:
+        d = np.asarray(at, dtype=np.float32) - np.asarray(camera.position, dtype=np.float32)
+        dist = float(np.linalg.norm(d))
+        if dist >= reach:
+            return None
+        volume *= (1.0 - dist / reach) ** 1.5
+        right = np.asarray(camera.view_matrix(), dtype=np.float32)[0, :3]
+        pan = float(np.clip(d @ right / max(dist, 1e-3), -1, 1)) * 0.8
+    return snd.play(volume=volume, pan=pan, pitch=pitch, loop=loop)
+
+
+class Music:
+    """A looping piece for a place, from procibattle's music moods: "village", "tavern", "dungeon",
+    "exploration" (layer: "calm" or the busier one, "busy"/"danger"...). The first time, it is
+    composed and rendered in the background (that takes a while on a phone) and kept on disk; call
+    update() each frame and it starts as soon as it's ready. Silent where there's no audio."""
+
+    def __init__(self, mood, seed=0, layer=None, volume=0.4):
+        self.mood, self.seed, self.layer, self.volume = mood, seed, layer, volume
+        self.voice, self._data, self.wanted = None, None, True
+        if audio() is None:
+            return
+        path = os.path.join(cache_dir(), f"music_{mood}_{seed}_{layer or 'first'}.npy")
+        if os.path.exists(path):
+            try:
+                self._data = np.load(path)
+                return
+            except (OSError, ValueError):
+                pass
+        threading.Thread(target=self._render, args=(path,), daemon=True).start()
+
+    def _render(self, path):
+        from procibattle import music
+        song = music.compose_mood(self.mood, self.seed)
+        tracks = song.layers[self.layer] if self.layer in song.layers else next(iter(song.layers.values()))
+        x = music.mix(song, tracks, loop=True, reverb=song.reverb, seed=self.seed)
+        data = np.ascontiguousarray((np.clip(x, -1, 1) * 32767).astype(np.int16))
+        try:
+            np.save(path, data)
+        except OSError:
+            pass
+        self._data = data
+
+    @property
+    def ready(self):
+        return self._data is not None
+
+    def update(self):
+        if self.voice is None and self.wanted and self._data is not None:
+            from procibattle import music
+            snd = audio().Sound.from_samples(self._data, rate=music.RATE, channels=2)
+            self.voice = snd.play(volume=self.volume, loop=True)
+
+    def stop(self, fade=1.5):
+        self.wanted = False
+        if self.voice is not None:
+            self.voice.fade(0.0, fade)
+            self.voice = None
+
+
+# --------------------------------------------------------------------------- sprites: effects, weather, decals
+
+class SpriteSheet:
+    """Frames (RGBA images of one size) packed into one texture: animations (fps, loop) or variants to
+    pick from. blend is "alpha" or "additive" (fire, sparks, glows). Draw with renderer.sprites() or
+    renderer.quads(); made while GL runs."""
+
+    def __init__(self, frames, columns=None, blend="alpha", fps=12, loop=True, smooth=True):
+        frames = [np.asarray(fr) for fr in frames]
+        frames = [fr if fr.shape[2] == 4 else np.concatenate([fr, np.full(fr.shape[:2] + (1,), 255, np.uint8)], 2)
+                  for fr in frames]
+        n = len(frames)
+        h, w = frames[0].shape[:2]
+        cols = columns or max(1, int(math.ceil(math.sqrt(n))))
+        rows = (n + cols - 1) // cols
+        sheet = np.zeros((rows * h, cols * w, 4), np.uint8)
+        rects = []
+        for k, fr in enumerate(frames):
+            r, c = divmod(k, cols)
+            sheet[r * h:(r + 1) * h, c * w:(c + 1) * w] = fr
+            du, dv = 0.5 / (cols * w), 0.5 / (rows * h)  # half a texel in, so neighbours never bleed
+            rects.append((c / cols + du, 1 - (r + 1) / rows + dv, (c + 1) / cols - du, 1 - r / rows - dv))
+        self.rects = np.array(rects, dtype=np.float32)  # u0, v0 (bottom), u1, v1 (top)
+        self.texture = scene.Texture(sheet, smooth=smooth, repeat=False, mipmaps=False)
+        self.count, self.blend, self.fps, self.loop = n, blend, fps, loop
+        self.aspect = w / h
+
+    def frame_at(self, t):
+        k = int(t * self.fps)
+        return k % self.count if self.loop else min(k, self.count - 1)
+
+    @property
+    def length(self):
+        return self.count / self.fps
+
+
+_sheets = {}
+
+
+def effect(name, seed=0, size=None):
+    """The SpriteSheet of a procibattle effect (made once): explosion, smoke, dust, fire, muzzle_flash,
+    splash, sparks, debris, impact, scorch, tracer... with its fps, loop and blend."""
+    key = ("effect", name, seed, size)
+    if key not in _sheets:
+        from procibattle import effects
+        frames, info = effects.make(name, size, seed)
+        _sheets[key] = SpriteSheet(frames, blend=info.get("blend", "alpha"), fps=info.get("fps", 16),
+                                   loop=info.get("loop", False))
+    return _sheets[key]
+
+
+class Effects:
+    """Effects playing in the world, drawn as camera-facing sprites:
+
+        fx = procgen.Effects()
+        fx.spawn("explosion", pos, size=5)          # plays once
+        fire = fx.spawn("fire", pos, size=1.5, hold=1e9, anchor=0.0)   # loops until fx.stop(fire)
+        each frame: fx.step(dt); between renderer.begin and end: fx.draw(r)"""
+
+    def __init__(self):
+        self.live = []
+
+    def spawn(self, name, pos, size=1.0, hold=0.0, rise=0.0, color=(1, 1, 1, 1), anchor=0.5, speed=1.0, seed=0):
+        """hold: seconds to keep a looping effect going (0: play it once); rise: metres a second it drifts up."""
+        sheet = effect(name, seed)
+        fx = {"sheet": sheet, "pos": np.array(pos, dtype=np.float32), "size": size, "t": 0.0, "hold": hold,
+              "rise": rise, "color": color, "anchor": anchor, "speed": speed}
+        self.live.append(fx)
+        return fx
+
+    def stop(self, fx):
+        self.live = [x for x in self.live if x is not fx]
+
+    def step(self, dt):
+        keep = []
+        for fx in self.live:
+            fx["t"] += dt * fx["speed"]
+            fx["pos"][1] += fx["rise"] * dt
+            if fx["t"] < max(fx["hold"], fx["sheet"].length):
+                keep.append(fx)
+        self.live = keep
+
+    def draw(self, r):
+        groups = {}
+        for fx in self.live:
+            groups.setdefault(id(fx["sheet"]), []).append(fx)
+        for fxs in groups.values():
+            sheet = fxs[0]["sheet"]
+            r.sprites(sheet, [fx["pos"] for fx in fxs], [fx["size"] for fx in fxs],
+                      [sheet.frame_at(fx["t"]) if fx["hold"] or not sheet.loop else
+                       min(int(fx["t"] * sheet.fps), sheet.count - 1) for fx in fxs],
+                      [fx["color"] for fx in fxs], anchor=[fx["anchor"] for fx in fxs])
+
+
+class Decals:
+    """Marks lying on surfaces: blood_splat, blood_pool, crack, scorch, puddle, oil_stain, moss, leaves,
+    dirt, snow, footprints, paw_prints, tyre_tracks, claw_marks, rune_circle (glows), slime,
+    paint_splat, bullet_hole (procibattle's decals). add() one, draw(r) them all; past limit the
+    oldest go."""
+
+    def __init__(self, names=None, seed=0, size=128, limit=300):
+        from procibattle import decals as D
+        self.names = list(names or D.NAMES)
+        self._frames, self.info = [], {}
+        for n in self.names:
+            img, info = D.make(n, size, seed)
+            self._frames.append(img)
+            self.info[n] = info
+        self.sheet, self.limit, self.items = None, limit, []
+        self._rng = np.random.default_rng(seed)
+        self._cache = None
+
+    def add(self, name, x, z, y=0.0, size=None, yaw=None, normal=(0.0, 1.0, 0.0), color=(1, 1, 1, 1)):
+        """Puts a decal centred on (x, y, z), lying on a surface facing normal (the ground by default),
+        size metres across (default: the decal's own), turned yaw degrees (default: at random)."""
+        size = size or self.info[name]["size_m"]
+        yaw = math.radians(self._rng.uniform(0, 360) if yaw is None else yaw)
+        n = scene.normalize(np.asarray(normal, dtype=np.float32))
+        ref = np.array([0, 1, 0], np.float32) if abs(n[1]) < 0.9 else np.array([0, 0, -1], np.float32)
+        a = scene.normalize(np.cross(ref, n))
+        b = np.cross(n, a)
+        a, b = a * math.cos(yaw) + b * math.sin(yaw), b * math.cos(yaw) - a * math.sin(yaw)
+        c = np.array([x, y, z], np.float32) + n * 0.02
+        h = size / 2
+        corners = [c - a * h - b * h, c + a * h - b * h, c + a * h + b * h, c - a * h + b * h]
+        self.items.append((self.names.index(name), corners, color, self.info[name]["blend"]))
+        self.items = self.items[-self.limit:]
+        self._cache = None
+
+    def clear(self):
+        self.items, self._cache = [], None
+
+    def draw(self, r):
+        if not self.items:
+            return
+        if self.sheet is None:
+            self.sheet = SpriteSheet(self._frames, blend="alpha")
+            self.glow = SpriteSheet(self._frames, blend="additive")
+        if self._cache is None:
+            self._cache = {}
+            for blend in ("alpha", "additive"):
+                got = [it for it in self.items if it[3] == blend]
+                if got:
+                    self._cache[blend] = (np.array([it[1] for it in got], np.float32), [it[0] for it in got],
+                                          [it[2] for it in got])
+        for blend, (corners, frames, colors) in self._cache.items():
+            r.quads(self.sheet if blend == "alpha" else self.glow, corners, frames, colors)
+
+
+class Weather:
+    """Weather from procibattle's presets (clear, drizzle, rain, storm, snow, blizzard, hail, fog,
+    sandstorm, ashfall, embers, autumn): particles in a box round the camera, fog and dimmer light,
+    and lightning. step(dt, camera_pos) and draw(r) each frame, apply(r.lights) before begin().
+    preset["ambient"] names the ambient loop to play (amb_rain, amb_wind...); struck is True on the
+    frame lightning strikes."""
+
+    def __init__(self, name="rain", seed=0, box=(36.0, 18.0, 36.0), limit=1500):
+        from procibattle import weather
+        self.name, self.preset = name, weather.preset(name)
+        self.particles = weather.Particles(name, seed, box, limit=limit)
+        self._frames = weather.sprite(self.preset["sprite"], 32, seed) if self.preset["sprite"] else None
+        self.strikes = list(weather.lightning_times(name, 3600, seed))
+        self.sheet, self.t, self.flash, self.struck = None, 0.0, 0.0, False
+
+    def step(self, dt, centre):
+        self.particles.step(dt, centre)
+        self.t += dt
+        self.struck = bool(self.strikes) and self.strikes[0] <= self.t
+        while self.strikes and self.strikes[0] <= self.t:
+            self.strikes.pop(0)
+        self.flash = 1.0 if self.struck else max(0.0, self.flash - dt * 3.0)
+
+    def apply(self, lights):
+        """Darkens and fogs lights (a procgen.Lights) for the weather: call after setting them for clear skies."""
+        p = self.preset
+        k = p["light"]
+        lights.sun = tuple(c * k for c in lights.sun)
+        lights.ambient = tuple(c * (0.75 + 0.25 * k) + self.flash * 0.8 for c in lights.ambient)
+        if p["fog"]:
+            far = min(lights.fog_far or 1e9, 3.0 / p["fog"])
+            lights.fog_far, lights.fog_near = far, far * 0.1
+            if p.get("fog_colour"):
+                lights.fog = tuple(v / 255.0 for v in p["fog_colour"])
+        return lights
+
+    def draw(self, r):
+        P = self.particles
+        if not P.count or self._frames is None:
+            return
+        if self.sheet is None:
+            frames, info = self._frames
+            self.sheet = SpriteSheet(frames, blend=info.get("blend", "alpha"), fps=info.get("fps", 1),
+                                     loop=info.get("loop", True))
+        sprite = self.preset["sprite"]
+        n = P.count
+        if sprite in ("rain", "hail"):
+            speed = np.linalg.norm(P.vel, axis=1)
+            axis = P.vel / np.maximum(speed, 1e-6)[:, None]
+            length = np.maximum(P.size * 3, speed * (0.05 if sprite == "rain" else 0.012))
+            sizes = np.stack([P.size * (1.5 if sprite == "rain" else 3.0), length], 1)
+            colors = (0.75, 0.8, 0.88, 0.5) if sprite == "rain" else (0.9, 0.92, 0.95, 0.9)
+            r.sprites(self.sheet, P.pos, sizes, P.variant, colors, axis=axis)
+        else:
+            frames = P.variant if not self.sheet.loop else (P.variant + int(self.t * self.sheet.fps)) % self.sheet.count
+            r.sprites(self.sheet, P.pos, P.size * (2.0 if sprite in ("snow", "ash", "ember") else 1.0),
+                      frames[:n], (1, 1, 1, 0.9))
+
+
+# --------------------------------------------------------------------------- sky, water and terrain
+
+_SKY_VS = """#version 300 es
+layout(location = 0) in vec3 position;
+uniform mat4 view_rot, projection;
+out vec3 v_dir;
+void main() {
+    v_dir = position;
+    vec4 p = projection * view_rot * vec4(position, 1.0);
+    gl_Position = p.xyww;
+}
+"""
+
+_SKY_FS = """#version 300 es
+precision mediump float;
+in vec3 v_dir;
+uniform sampler2D tex;
+out vec4 frag;
+void main() {
+    vec3 d = normalize(v_dir);
+    float u = atan(d.x, -d.z) / 6.2831853 + 0.5;
+    float v = 1.0 - acos(clamp(d.y, -1.0, 1.0)) / 3.1415927;
+    frag = vec4(texture(tex, vec2(u, v)).rgb, 1.0);
+}
+"""
+
+
+class Sky:
+    """A procibattle sky (day, dawn, dusk, night, overcast, storm): drawn behind everything, with the
+    sun, clouds or stars, and the light to match. apply(r.lights) before begin(), draw(r) first
+    after it; clear_colour is its horizon."""
+
+    def __init__(self, preset="day", seed=0, width=512, cover=None):
+        from procibattle import sky
+        s = sky.make(preset, seed, cover)
+        self.preset, self.pixels, self.lighting = preset, s.panorama(width), s.lighting()
+        self.clear_colour = tuple(self.lighting["clear_colour"]) + (1.0,)
+        self._gpu = None
+
+    def apply(self, lights, fog=True):
+        L = self.lighting
+        lights.sun_dir = tuple(-v for v in L["sun_dir"])
+        k = 0.35 + 0.9 * L["sun_intensity"]
+        lights.sun = tuple(c * k for c in L["sun_colour"])
+        lights.ambient = tuple(0.5 * a + 0.2 * g_ for a, g_ in zip(L["ambient"], L["ground"]))
+        if fog:
+            lights.fog = L["fog"]
+            far = min(600.0, 3.0 / max(L["fog_density"], 1e-4))
+            lights.fog_near, lights.fog_far = far * 0.25, far
+        return lights
+
+    def draw(self, r):
+        if self._gpu is None:
+            self._gpu = (scene.Shader(_SKY_VS, _SKY_FS), scene.Mesh.cube(2.0),
+                         scene.Texture(self.pixels, smooth=True, repeat=True, mipmaps=False))
+        shader, cube, tex = self._gpu
+        s = shader.use()
+        rot = np.array(r._view, dtype=np.float32)
+        rot[:3, 3] = 0
+        s.set("view_rot", rot)
+        s.set("projection", r._proj)
+        s.set("tex", 0)
+        tex.bind(0)
+        g.glDepthMask(False)
+        g.glDepthFunc(g.GL_LEQUAL)
+        g.glDisable(g.GL_CULL_FACE)
+        cube.draw()
+        g.glDepthFunc(g.GL_LESS)
+        g.glDepthMask(True)
+        r.resume()
+
+
+class Water:
+    """A flat, animated water surface width x depth metres at height level, centred on centre (x, z),
+    its texture tiling every tile metres. draw(r, time)."""
+
+    def __init__(self, width, depth, level=0.0, centre=(0.0, 0.0), seed=0, tile=6.0, colour=(36, 86, 132)):
+        from procibattle import landscape
+        self.frames = landscape.water_frames(128, 16, seed, colour, alpha=255)
+        self.size, self.level, self.centre, self.tile = (width, depth), level, centre, tile
+        self._gpu = None
+
+    def draw(self, r, time=0.0, fps=8):
+        if self._gpu is None:
+            (w, d), (cx, cz), y = self.size, self.centre, self.level
+            pos = [(cx - w / 2, y, cz + d / 2), (cx + w / 2, y, cz + d / 2), (cx + w / 2, y, cz - d / 2),
+                   (cx - w / 2, y, cz + d / 2), (cx + w / 2, y, cz - d / 2), (cx - w / 2, y, cz - d / 2)]
+            u, v = w / self.tile, d / self.tile
+            uvs = [(0, 0), (u, 0), (u, v), (0, 0), (u, v), (0, v)]
+            self._gpu = (scene.Mesh(pos, [(0, 1, 0)] * 6, uvs, [(1, 1, 1, 1)] * 6),
+                         [scene.Texture(fr, smooth=True, repeat=True) for fr in self.frames])
+        mesh, texs = self._gpu
+        r.draw(mesh, None, texs[int(time * fps) % len(texs)])
+
+
+def landscape(style="hills", seed=0, size=64, cell=2.0, **kw):
+    """A procibattle Landscape (plains, hills, mountains, island, canyon, dunes, swamp, tundra): heights,
+    height_at(x, z), normal_at, scatter(...) for where trees go. Draw it with procgen.Terrain."""
+    from procibattle import landscape as L
+    return L.generate(style, seed, size, cell, **kw)
+
+
+class Terrain:
+    """A Landscape on the GPU: its ground (textured from the wilds atlas, in chunks) and its water."""
+
+    def __init__(self, land, chunks=4):
+        self.land = land
+        self.ground = Static(land.model(chunks, water=False))
+        self.water = None if land.water is None else Water(land.extent, land.extent, land.water, seed=land.seed)
+
+    def height_at(self, x, z):
+        return self.land.height_at(x, z)
+
+    def draw(self, r, time=0.0):
+        self.ground.draw(r)
+        if self.water is not None:
+            self.water.draw(r, time)
+
+
+# --------------------------------------------------------------------------- first-person weapons, LOD, wrecks
+
+class Viewmodel:
+    """A first-person weapon held in a pair of arms (procibattle's "fps/..." kit: fps/gun pistol, rifle,
+    shotgun, crossbow...; fps/bow; fps/melee sword, axe...; fps/magic staff, wand, orb; fps/tool
+    torch, lantern, pickaxe; fps/fists) and its clips.
+
+        hands = procgen.Viewmodel("fps/magic", "staff")
+        hands.play("cast")                  # plays once, then back to idle (walk while moving)
+        hands.update(dt, moving)            # each frame
+        hands.draw(r)                       # last: clears depth and draws in front of the camera
+        hands.socket(r, "focus")            # where the shot leaves (muzzle, tip, focus)"""
+
+    def __init__(self, asset_id, variant=None, seed=0, team="blue", **params):
+        self.model = build(asset_id, variant, seed, **params)
+        self.rig = Rig(self.model, team=team)
+        self.fov, self.near = self.model.meta.get("fov", 65.0), self.model.meta.get("near", 0.03)
+        self.clip = "draw" if "draw" in self.rig.clips else "idle"
+        self.t = 0.0
+
+    @property
+    def busy(self):
+        """Playing something other than idle or walk."""
+        return self.clip not in ("idle", "walk")
+
+    def play(self, clip):
+        if clip not in self.rig.clips:
+            return False
+        self.clip, self.t = clip, 0.0
+        return True
+
+    def update(self, dt, moving=False):
+        self.t += dt
+        base = "walk" if moving and "walk" in self.rig.clips else "idle"
+        if not self.busy:
+            self.clip = base
+        elif not self.rig.clips[self.clip].get("loop", False) and self.t >= self.rig.clip_length(self.clip):
+            self.clip, self.t = base, 0.0
+
+    def _base(self, r):
+        return np.linalg.inv(np.asarray(r._view, dtype=np.float32))
+
+    def draw(self, r, tint=(1, 1, 1, 1)):
+        g.glClear(g.GL_DEPTH_BUFFER_BIT)
+        self.rig.draw(r, self._base(r), clip=self.clip, time=self.t, tint=tint)
+
+    def socket(self, r, name):
+        """The world position of a socket of the weapon (muzzle, tip, focus) as it is drawn now, or None."""
+        s = self.model.meta.get("sockets", {}).get(name)
+        if s is None:
+            return None
+        mats = self.rig.matrices(self.rig.frame(self.clip, self.t))
+        return (self._base(r) @ mats[s["part"]] @ np.array([*s["pos"], 1.0], dtype=np.float32))[:3]
+
+
+class Lod:
+    """Levels of detail of a model: as built, then simplified (procibattle's lod.simplify keeps the parts,
+    so rigs still move), each a Static (or a Rig with rig=True), picked by the camera's distance:
+    the first level nearer than distances[0], the next up to distances[1]... draw(r, matrix, **kw)."""
+
+    def __init__(self, model, ratios=(1.0, 0.45, 0.2), distances=(40.0, 90.0), rig=False, team="blue",
+                 style="textured", chain=None):
+        """chain: the models already simplified (procgen.lod_chain(model)), to share between Lods."""
+        kind = Rig if rig else Static
+        self.levels = [kind(m, team=team, style=style) for m in (chain or lod_chain(model, ratios))]
+        self.distances = distances
+        self.bounds = self.levels[0].bounds
+
+    def pick(self, r, matrix=None):
+        at = np.zeros(3) if matrix is None else np.asarray(matrix)[:3, 3]
+        d = float(np.linalg.norm(np.asarray(r.camera.position) - at))
+        return self.levels[min(sum(d > x for x in self.distances), len(self.levels) - 1)]
+
+    def draw(self, r, matrix=None, **kw):
+        self.pick(r, matrix).draw(r, matrix, **kw)
+
+
+def lod_chain(model, ratios=(1.0, 0.45, 0.2)):
+    """[model, simplified copies...] for each ratio, largest first (procibattle's lod.lod_chain)."""
+    from procibattle import lod
+    return lod.lod_chain(model, ratios)
+
+
+def wreck(model, seed=0, burn=0.65):
+    """A burnt, broken copy of a unit, building or prop model (procibattle's damage.wreck)."""
+    from procibattle import damage
+    return damage.wreck(model, seed, burn)
+
+
+def emblem_image(seed=0, primary=None, size=128):
+    """A faction emblem (RGBA numpy image; procibattle's emblems.emblem)."""
+    from procibattle import emblems
+    return np.asarray(emblems.emblem(seed, primary, size)[0])
+
+
+def flag_image(seed=0, primary=None, width=128):
+    """A faction flag (RGBA numpy image) to go with emblem_image's emblem of the same seed."""
+    from procibattle import emblems
+    return np.asarray(emblems.flag(seed, primary, width)[0])
+
+
+def image_texture(pixels, smooth=True):
+    """A scene.Texture of an image (numpy, RGB or RGBA): procibattle.ui panels, bars, markers and
+    selection circles, emblems, portraits... for imgui.image(tex.id, size, (0, 1), (1, 0)) or a quad."""
+    return scene.Texture(np.asarray(pixels), smooth=smooth, repeat=False, mipmaps=False)
+
+
+def nav(model, **kw):
+    """The walkable-area grid of a model (procibattle.nav.from_model: cell, agent_height, agent_radius,
+    max_step...): is_walkable(x, y, z), height_at(x, z), nearest(x, y, z), path(start, goal)."""
+    from procibattle import nav as N
+    return N.from_model(model, **kw)

@@ -1,7 +1,8 @@
 """Crypt Crawler: a first-person dungeon game on levels generated as you go (procibattle's dungeon
-generator and kit, drawn with andopy_gui.procgen).
+generator and kit, drawn with andopy_gui.procgen). The creatures, your staff and the arms that hold it,
+the sparks, the blood and cracks on the floor, every sound and the music are generated too.
 
-Left thumb: move. Right thumb: look. FIRE shoots a bolt from your wand, USE opens chests.
+Left thumb: move. Right thumb: look. FIRE casts a bolt from your staff, USE opens chests.
 A keyboard works too: WASD or arrows to move, Q/E to turn, space to fire, F to use.
 Find the stairs down (the minimap marks them once you've seen them) to go deeper.
 """
@@ -10,7 +11,6 @@ import random
 
 import numpy as np
 from andopy_gui import gl, imgui, procgen, scene, touch
-from andopy_gui.gl import gles as g
 from procibattle import dungeon as layouts
 from procibattle.kits import dungeon as kit
 from procibattle.mesh import Mesh as PMesh
@@ -18,7 +18,14 @@ from procibattle.views import without_parts
 
 C = layouts.CELL
 EYE, RADIUS = 1.6, 0.3
-FOES = [("rogue", 3, 3.1, 7), ("guard", 4, 2.6, 9), ("barbarian", 6, 2.3, 13)]  # archetype, hp, speed, damage
+FOES = [  # asset, variant, hp, speed, damage, decal it bleeds: tougher ones come deeper down
+    ("creatures/slime", "slime", 2, 2.0, 6, "slime"), ("creatures/undead", "skeleton", 3, 3.0, 7, "crack"),
+    ("creatures/humanoid", "goblin", 3, 3.4, 7, "blood_splat"),
+    ("creatures/bug", "giant_spider", 4, 3.6, 9, "slime"),
+    ("creatures/undead", "skeleton_warrior", 5, 2.6, 11, "crack"),
+    ("creatures/humanoid", "orc", 6, 2.6, 13, "blood_splat"),
+]
+FLOOR_MARKS = ["crack", "moss", "puddle", "dirt", "blood_pool", "claw_marks", "rune_circle"]
 LIGHTS = {"candles": ((1.0, 0.75, 0.4), 5.0), "brazier": ((1.4, 0.8, 0.35), 10.0), "campfire": ((1.4, 0.8, 0.3), 10.0),
           "sconce": ((1.2, 0.7, 0.35), 8.0), "crystals": ((0.4, 0.6, 1.3), 6.0), "glowshrooms": ((0.3, 1.0, 1.0), 5.0),
           "rune": ((0.7, 0.4, 1.4), 6.0), "altar": ((1.0, 0.8, 0.5), 6.0), "lantern": ((1.1, 0.9, 0.5), 7.0),
@@ -32,7 +39,7 @@ fire_btn = pad.button((0.8, 0.6, 1, 1), name="fire")      # buttons first: they 
 use_btn = pad.button((0.8, 0.35, 1, 0.58), name="use")
 move = pad.stick((0, 0.3, 0.45, 1), radius=70)
 look = pad.drag((0.45, 0.12, 1, 1))
-cam = scene.Camera(fov=72, near=0.05, far=40)
+cam = scene.Camera(fov=72, near=0.03, far=40)
 keys, tapped = set(), set()  # keys held now; keys pressed since the last frame (a quick tap can come and go in one)
 
 
@@ -47,6 +54,7 @@ view.master.bind("<KeyRelease>", lambda e: keys.discard(e.keysym.lower()))
 menu = {"variant": 1, "seed": random.randrange(1000)}
 gpu = {}        # GL objects, made while GL runs
 game = {"state": "menu"}
+music = {}      # the dungeon's music and ambient loop, started once they're made
 
 
 # --------------------------------------------------------------------------- building a level
@@ -69,16 +77,32 @@ def placed(inst):
 
 
 def foe_rig(kind):
-    key = "foe_" + kind
+    """kind: an index into FOES."""
+    key = ("foe", kind)
     if key not in gpu:
-        gpu[key] = procgen.Rig(procgen.build("characters/fantasy", kind, seed=7, style="stylized"))
+        asset, variant = FOES[kind][:2]
+        gpu[key] = procgen.Rig(procgen.build(asset, variant, seed=7))
     return gpu[key]
 
 
+def voice(foe, what):
+    """A foe's own sound for alert, attack, hurt or die (each creature has a voice)."""
+    name, pitch = foe_rig(foe["kind"]).model.meta["voice"][what]
+    procgen.play(name, 0.9, pitch * random.uniform(0.95, 1.05), at=foe["pos"], camera=cam, reach=20)
+
+
 def new_level(variant, seed, depth):
+    """Makes a level a step at a time: a generator for procgen.Loader, yielding (progress, what's next)."""
+    yield 0.0, "Painting the dungeon's textures"
+    procgen.texture("dungeon")
+    yield 0.15, "Painting the creatures' and the staff's textures"
+    procgen.texture("folk")
+    yield 0.3, "Laying out rooms and corridors"
     d = layouts.generate(variant, seed, size=22 + 4 * min(depth, 4), traps=0.04 + 0.01 * depth)
     st = kit.STYLES[variant]
+    yield 0.35, "Building walls, doors and props"
     full = kit.build(d, "level", cutaway="none", caps=False)
+    yield 0.6, "Baking the level"
     kinds = {f"{f['kind']}_{f['cell'][0]}_{f['cell'][1]}" + (f"_{f['wall']}" if f["wall"] else ""): f["kind"]
              for f in d.features}  # instance name -> prop kind, as the kit names them
     kinds.update({f"door_{dr['cell'][0]}_{dr['cell'][1]}": "door" for dr in d.doors
@@ -87,6 +111,7 @@ def new_level(variant, seed, depth):
     static = without_parts(full, [i["name"] for i in dynamic])
     gpu["level"] = procgen.Static.merge([(static, scene.identity()), (ceiling(d, st["height"], st["cap"]),
                                                                        scene.identity())])
+    yield 0.7, "Placing doors, chests and traps"
     lights = []
     for name, pos in procgen.sockets(full).items():
         if name.endswith("/light"):
@@ -119,6 +144,7 @@ def new_level(variant, seed, depth):
             blockers.append((inst["pos"][0], inst["pos"][2], 0.5))
         elif kinds.get(inst["name"]) == "stairs_up":  # the way you came in: a stair up into the rock
             blockers.append((inst["pos"][0], inst["pos"][2], 0.9))
+    yield 0.75, "Waking the creatures"
     # foes in every room but the first, more the deeper you go
     rng = random.Random(seed * 31 + depth)
     start_room = d.region[d.start[1]][d.start[0]]
@@ -131,17 +157,31 @@ def new_level(variant, seed, depth):
         if not cells:
             continue
         cx, cy = rng.choice(cells)
-        kind, hp, speed, dmg = FOES[min(rng.randrange(1 + depth), len(FOES) - 1)]
+        kind = min(rng.randrange(2 + depth), len(FOES) - 1)
+        _, _, hp, speed, dmg, _ = FOES[kind]
         foes.append({"kind": kind, "hp": hp + depth // 2, "speed": speed, "dmg": dmg,
                      "pos": np.array([(cx + 0.5) * C, 0.0, (cy + 0.5) * C]), "yaw": rng.uniform(0, 360),
                      "state": "idle", "t": rng.random(), "cool": 0.0, "hit": 0.0})
         foe_rig(kind)
+    yield 0.9, "Scattering potions, cracks and puddles"
     potions = []
     open_floor = [c for c in d.open_cells() if d.at(*c) == layouts.FLOOR and c not in blocked
                   and c not in (d.start, d.exit) and d.region[c[1]][c[0]] >= 0]
     gpu.setdefault("potion", procgen.Static(procgen.build("items/consumable", "health_potion", 0)))
     for c in rng.sample(open_floor, min(len(open_floor), 1 + depth // 2)):
         potions.append({"pos": np.array([(c[0] + 0.5) * C, 0.0, (c[1] + 0.5) * C])})
+    gpu.setdefault("marks", procgen.Decals(FLOOR_MARKS + ["scorch", "blood_splat", "slime"], seed=1))
+    gpu["marks"].clear()
+    for c in rng.sample(open_floor, min(len(open_floor), len(open_floor) // 6)):
+        mark = rng.choice(FLOOR_MARKS)
+        if mark != "rune_circle" or rng.random() < 0.2:  # glowing runes are rare
+            gpu["marks"].add(mark, (c[0] + rng.uniform(0.3, 0.7)) * C, (c[1] + rng.uniform(0.3, 0.7)) * C)
+    gpu.setdefault("staff", procgen.Viewmodel("fps/magic", "staff", seed=2))
+    gpu["staff"].play("draw")
+    yield 0.97, "Tuning the dungeon's music"
+    if not music:
+        music["tune"] = procgen.Music("dungeon", seed)
+        music["air"] = procgen.play("amb_dungeon", 0.35, loop=True)
     # start beside the stairs you came down, facing away from them
     sx, sy = d.start
     ax, ay = next(((dx, dy) for dx, dy in layouts.DIRS.values()
@@ -150,8 +190,9 @@ def new_level(variant, seed, depth):
                 lights=lights, doors=doors, chests=chests, gold_piles=gold, spikes=spikes, blockers=blockers,
                 foes=foes, potions=potions, bolts=[], flashes=[],
                 pos=np.array([(sx + ax + 0.5) * C, 0.0, (sy + ay + 0.5) * C]),
-                yaw=math.degrees(math.atan2(-ax, -ay)), pitch=0.0, bob=0.0, kick=0.0,
-                seen=set(), flow={}, flow_from=None, hurt=0.0, cool=0.0, msg="", msg_t=0.0, time=0.0)
+                yaw=math.degrees(math.atan2(-ax, -ay)), pitch=0.0, bob=0.0,
+                seen=set(), flow={}, flow_from=None, hurt=0.0, cool=0.0, msg="", msg_t=0.0, time=0.0,
+                fx=procgen.Effects(), step_t=0.0)
     game.setdefault("hp", 100)
     game.setdefault("gold", 0)
     say(f"Depth {depth}: {variant}. Find the stairs down.")
@@ -234,6 +275,11 @@ def step(dt):
         direction = scene.normalize(fwd * -my + right * mx)
         s["pos"] = push_out(s["pos"] + direction * speed * dt, RADIUS)
         s["bob"] += dt * speed * 2.2
+        s["step_t"] += dt * speed
+        if s["step_t"] > 2.2:  # a footstep every couple of metres
+            s["step_t"] = 0.0
+            procgen.play("footstep_stone", 0.35, random.uniform(0.9, 1.1))
+    s["moving"] = speed > 0
     here = cell_of(s["pos"])
     for x in range(here[0] - 3, here[0] + 4):
         for y in range(here[1] - 3, here[1] + 4):
@@ -241,32 +287,49 @@ def step(dt):
                 s["seen"].add((x, y))
     # fire
     s["cool"] -= dt
-    s["kick"] = max(0.0, s["kick"] - dt * 4)
     if (fire_btn.held or "space" in keys or "space" in tapped) and s["cool"] <= 0:
         pitch = math.radians(s["pitch"])
         aim = np.array([-math.sin(yaw) * math.cos(pitch), math.sin(pitch), -math.cos(yaw) * math.cos(pitch)])
         s["bolts"].append({"pos": s["pos"] + (0, EYE - 0.15, 0) + right * 0.15 + aim * 0.9, "vel": aim * 18.0,
                            "life": 2.0})
-        s["cool"], s["kick"] = 0.35, 1.0
+        s["cool"] = 0.45
+        gpu["staff"].play("cast")
+        procgen.play("magic_bolt", 0.7, random.uniform(0.95, 1.08))
     for b in list(s["bolts"]):
         b["pos"] = b["pos"] + b["vel"] * dt
         b["life"] -= dt
         hit = None
         for foe in s["foes"]:
-            if foe["hp"] > 0 and np.linalg.norm(foe["pos"] + (0, 1.0, 0) - b["pos"]) < 0.6:
+            middle = foe_rig(foe["kind"]).bounds[1][1] * 0.5
+            if foe["hp"] > 0 and np.linalg.norm(foe["pos"] + (0, middle, 0) - b["pos"]) < 0.4 + middle * 0.4:
                 hit = foe
         wall = solid(*cell_of(b["pos"])) or not 0 < b["pos"][1] < s["height"]
         if hit or wall or b["life"] <= 0:
             drop(s["bolts"], b)
-            s["flashes"].append({"pos": b["pos"] - b["vel"] * dt, "t": 0.25})
+            at = b["pos"] - b["vel"] * dt
+            s["flashes"].append({"pos": at, "t": 0.25})
+            s["fx"].spawn("sparks", at, 0.9, color=(0.6, 0.8, 1.0, 1.0))
+            if wall and not hit:
+                if b["pos"][1] <= 0.05:
+                    gpu["marks"].add("scorch", at[0], at[2], size=0.8)
+                procgen.play("arrow_hit", 0.5, 1.4, at=at, camera=cam)
             if hit:
                 hit["hp"] -= 1
                 hit["hit"] = 0.2
+                if hit["state"] == "idle":
+                    voice(hit, "alert")
                 hit["state"] = "chase"
+                gpu["marks"].add(FOES[hit["kind"]][5], hit["pos"][0], hit["pos"][2], size=0.9)
                 if hit["hp"] <= 0:
                     hit["state"], hit["t"] = "dead", 0.0
                     s["gold"] += 5
-                    say(f"The {hit['kind']} falls. +5 gold")
+                    voice(hit, "die")
+                    s["fx"].spawn("smoke", hit["pos"] + (0, 0.6, 0), 1.6, color=(0.6, 0.6, 0.65, 0.8))
+                    say(f"The {FOES[hit['kind']][1].replace('_', ' ')} falls. +5 gold")
+                else:
+                    voice(hit, "hurt")
+    s["fx"].step(dt)
+    gpu["staff"].update(dt, s["moving"])
     for fl in list(s["flashes"]):
         fl["t"] -= dt
         if fl["t"] <= 0:
@@ -282,12 +345,14 @@ def step(dt):
         dist = float(np.hypot(to[0], to[2]))
         if foe["state"] == "idle" and dist < 12 and line_of_sight(foe["pos"] + (0, 1.5, 0), s["pos"] + (0, 1.5, 0)):
             foe["state"] = "chase"
+            voice(foe, "alert")
         if foe["state"] in ("chase", "attack"):
             foe["yaw"] = math.degrees(math.atan2(to[0], to[2]))
             foe["cool"] -= dt
             if dist < 1.4:
                 if foe["state"] != "attack" and foe["cool"] <= 0:
                     foe["state"], foe["t"], foe["struck"] = "attack", 0.0, False
+                    voice(foe, "attack")
             elif foe["state"] == "chase":
                 if dist < 2.5 or line_of_sight(foe["pos"] + (0, 1, 0), s["pos"] + (0, 1, 0)):
                     goal = s["pos"]
@@ -307,7 +372,7 @@ def step(dt):
                 if foe["t"] > length * 0.5 and not foe["struck"]:
                     foe["struck"] = True
                     if dist < 1.8:
-                        hurt(foe["dmg"], f"A {foe['kind']} hits you")
+                        hurt(foe["dmg"], f"A {FOES[foe['kind']][1].replace('_', ' ')} hits you")
                 if foe["t"] >= length:
                     foe["state"], foe["cool"] = "chase", 0.6
     for a in s["foes"]:  # keep them apart
@@ -321,9 +386,14 @@ def step(dt):
     movers = [s["pos"]] + [f["pos"] for f in s["foes"] if f["state"] != "dead"]
     for door in s["doors"]:
         near = min(float(np.linalg.norm(p - door["pos"])) for p in movers) < 3.0
+        if near and door["open"] == 0.0:
+            procgen.play("door_creak", 0.6, random.uniform(0.9, 1.1), at=door["pos"], camera=cam)
         door["open"] = min(1.0, door["open"] + dt * 2) if near else max(0.0, door["open"] - dt)
     for sp in s["spikes"]:
-        sp["up"] = (s["time"] + sp["phase"]) % 3.0 > 2.0
+        up = (s["time"] + sp["phase"]) % 3.0 > 2.0
+        if up and not sp.get("up"):
+            procgen.play("trap_spikes", 0.6, at=sp["m"][:3, 3], camera=cam, reach=14)
+        sp["up"] = up
         if sp["up"] and here == sp["cell"]:
             hurt(25 * dt, "Spikes!")
     # pick things up, open chests, leave
@@ -331,11 +401,13 @@ def step(dt):
         if np.linalg.norm(gp["pos"] - s["pos"]) < 1.0:
             drop(s["gold_piles"], gp)
             s["gold"] += 10
+            procgen.play("coin", 0.8)
             say("+10 gold")
     for p in list(s["potions"]):
         if np.linalg.norm(p["pos"] - s["pos"]) < 1.0 and s["hp"] < 100:
             drop(s["potions"], p)
             s["hp"] = min(100, s["hp"] + 35)
+            procgen.play("potion_drink", 0.8)
             say("A health potion: +35")
     s["near_chest"] = None
     for ch in s["chests"]:
@@ -348,17 +420,23 @@ def step(dt):
         ch["opening"] = True
         found = random.randint(15, 40)
         s["gold"] += found
+        procgen.play("chest_open", 0.8)
+        procgen.play("coin", 0.7, 0.9)
         say(f"The chest holds {found} gold")
     s["hurt"] = max(0.0, s["hurt"] - dt)
     ex, ey = s["d"].exit
     if math.hypot(s["pos"][0] - (ex + 0.5) * C, s["pos"][2] - (ey + 0.5) * C) < 0.9:
         s["state"] = "down"
+        procgen.play("level_up", 0.8)
     if s["hp"] <= 0:
         s["state"] = "dead"
+        procgen.play("death_cry", 0.9, 0.8)
 
 
 def hurt(amount, text):
     game["hp"] -= amount
+    if amount >= 1 or game["hurt"] <= 0:
+        procgen.play("hurt", 0.7, random.uniform(0.95, 1.05))
     game["hurt"] = 0.35
     if amount >= 1:
         say(text)
@@ -384,6 +462,7 @@ def draw_world(f):
     scene.clear((0.02, 0.02, 0.03, 1))
     r.begin(cam, f)
     gpu["level"].draw(r)
+    gpu["marks"].draw(r)
     for door in s["doors"]:
         door["rig"].draw(r, door["m"], joints={"leaf": door["open"] * door["range"]})
     for ch in s["chests"]:
@@ -398,7 +477,8 @@ def draw_world(f):
     for foe in s["foes"]:
         if np.linalg.norm(foe["pos"] - s["pos"]) > 26:
             continue
-        clip = {"idle": "idle", "chase": "run", "attack": "attack", "dead": "die"}[foe["state"]]
+        clip = {"idle": "idle", "chase": "run" if foe["speed"] > 2.5 else "walk", "attack": "attack",
+                "dead": "die"}[foe["state"]]
         tint = (1.0, 0.45, 0.45, 1) if foe["hit"] > 0 else (1, 1, 1, 1)
         foe_rig(foe["kind"]).draw(r, procgen.yaw_matrix(*foe["pos"], foe["yaw"]), clip=clip, time=foe["t"], tint=tint)
     for b in s["bolts"]:
@@ -406,13 +486,9 @@ def draw_world(f):
     for fl in s["flashes"]:
         r.draw(gpu["ball"], scene.translate(*fl["pos"]) @ scene.scale(0.3 * fl["t"] / 0.25 + 0.05), None,
                (0.45, 0.7, 1.0), glow=1.0)
-    # the wand, in front of the camera and never inside a wall
-    g.glClear(g.GL_DEPTH_BUFFER_BIT)
-    inv = np.linalg.inv(cam.view_matrix())
-    kick = s["kick"]
-    hand = inv @ scene.translate(0.22, -0.26 + math.sin(s["bob"] * 2) * 0.01, -0.45 + kick * 0.06) \
-        @ scene.rotate_x(-75 + kick * 12) @ scene.rotate_z(8)
-    gpu["wand"].draw(r, hand)
+    s["fx"].draw(r)
+    # the staff in your hands, in front of the camera and never inside a wall
+    gpu["staff"].draw(r)
     r.end()
 
 
@@ -474,11 +550,18 @@ def centred_window(f, title, width=360):
 def draw(f):
     if not gpu:
         gpu["ball"] = scene.Mesh.sphere(1.0, 10, 6)
-        gpu["wand"] = procgen.Rig(procgen.build("items/magic", "wand", 2))
+    if "tune" in music:
+        music["tune"].update()
     dt = min(f.dt, 0.05)
     state = game["state"]
     if state == "loading":
-        new_level(*game["loading"])
+        if "loader" not in game:
+            game["loader"] = procgen.Loader(new_level(*game["loading"]), "Generating the dungeon")
+        if not game["loader"].run():
+            variant, _, depth = game["loading"]
+            game["loader"].screen(f, ui, (0.03, 0.025, 0.03, 1), f"Depth {depth}: {variant}")
+            tapped.clear()
+            return
         state = game["state"]
     if state == "play":
         step(dt)
@@ -502,28 +585,24 @@ def draw(f):
             game.clear()
             game.update(state="loading", loading=(layouts.VARIANTS[menu["variant"]], menu["seed"], 1))
         imgui.end()
-    elif state == "loading":
-        pass
     elif state == "down":
         centred_window(f, "The stairs")
         imgui.text(f"Depth {game['depth']} cleared. Gold: {game['gold']}")
         if imgui.button("Go deeper", (-1, 48)):
             variant = random.choice(layouts.VARIANTS)
+            game.pop("loader", None)
             game.update(state="loading", loading=(variant, game["seed"] + 1, game["depth"] + 1))
         imgui.end()
     elif state == "dead":
         centred_window(f, "You died")
         imgui.text(f"You reached depth {game['depth']} with {game['gold']} gold.")
         if imgui.button("Try again", (-1, 48)):
+            game.pop("loader", None)
             game.update(state="loading", loading=(game["variant"], game["seed"], game["depth"]), hp=100)
         if imgui.button("Menu", (-1, 40)):
             game.clear()
             game["state"] = "menu"
         imgui.end()
-    if game["state"] == "loading" and state != "loading":
-        dl = imgui.get_foreground_draw_list()
-        dl.add_rect_filled((0, 0), (f.width, f.height), imgui.color_u32(0, 0, 0, 0.6))
-        dl.add_text((f.width / 2 - 60, f.height / 2), imgui.color_u32(1, 1, 1), "Generating...")
     ui.render()
     tapped.clear()  # taps are for the frame they came in
 

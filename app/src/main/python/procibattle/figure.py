@@ -639,6 +639,7 @@ ARM_POSES = {
     "aim": ((-0.5, 0.0, 0.0), (-0.5, 0.0, 0.0), (0.0, 0.0, 0.0)),  # a gun points along the fingers
     "rifle": ((-0.4, 0.0, -0.1), (-1.15, 0.0, 0.0), (0.0, 0.0, 0.0)),
     "guard": ((-0.35, 0.0, -0.05), (-1.5, 1.2, 0.0), (0.0, 0.0, 0.0)),
+    "reach": ((-1.35, 0.0, 0.12), (-0.15, 0.0, 0.0), (0.2, 0.0, 0.0)),  # both arms out in front (the undead)
 }
 SPREAD = {"realistic": 0.1, "stylized": 0.14, "chibi": 0.3}  # the rest pose's arms, away from the body
 

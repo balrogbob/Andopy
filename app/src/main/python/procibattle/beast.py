@@ -1,0 +1,881 @@
+"""Creature rigs: four-legged beasts, many-legged bugs, winged flyers and
+slimes, built like the figures from rigid pivoted parts, with clips.
+
+    from procibattle import beast
+    m = beast.quadruped(beast.Quad(length=1.1, shoulder=0.8), "wolf")
+    clips = beast.clips(m)          # idle, walk, run, attack, hit, die
+
+Every body faces +Z with its feet (or a flyer's hover point) over y = 0.
+The kits/creatures.py kit fills in the specs; this module only knows body
+plans:
+
+  quadruped  body > neck > head > jaw, a tail chain, four legs of
+             upper > lower > foot (straight, digitigrade or sprawling),
+             optional wings
+  bug        thorax > head (fangs or mandibles), abdomen (and a curled tail
+             with a sting), pairs of legs of coxa > femur > tibia, optional
+             pincers
+  flyer      body > head, wing > wingtip on each side (bat membrane or
+             feathers), a tail fan and little legs; it hovers
+  slime      base > body > top, with eyes: it wobbles, hops and melts
+
+meta["plan"] names the plan the clips follow, meta["rest"] the rest pose
+(clips add to it), meta["rig"] the bones with their parents, and
+meta["walk_speed"] / meta["run_speed"] how fast (m/s) the walk and run
+clips move over the ground at their frame rate.
+"""
+
+import copy
+import math
+
+from .mesh import Mesh, Model, add, apply, box, cross, cylinder, loft, mul, normalize, scale, sphere, sub, translate
+
+TAU = 2 * math.pi
+ZERO = (0.0, 0.0, 0.0)
+CLIPS = ["idle", "walk", "run", "attack", "hit", "die"]
+
+
+# --------------------------------------------------------------------------- mesh helpers
+
+def tube(points, radii, mats, sides=8, belly=None, caps=(True, True)):
+    """Skin rings around a path of points. radii: a radius or (rx, ry) per point,
+    rx across and ry up the path; belly: a material for the lower edges."""
+    rings, angles = [], [math.pi / sides + TAU * k / sides for k in range(sides)]
+    for i, c in enumerate(points):
+        d = normalize(sub(points[min(i + 1, len(points) - 1)], points[max(i - 1, 0)]))
+        up = (0.0, 1.0, 0.0) if abs(d[1]) < 0.9 else (0.0, 0.0, 1.0)
+        side = normalize(cross(up, d))
+        up = cross(d, side)
+        r = radii[i]
+        rx, ry = (r, r) if isinstance(r, (int, float)) else r
+        rings.append([add(c, add(mul(side, math.cos(a) * rx), mul(up, math.sin(a) * ry))) for a in angles])
+    edges = None
+    if belly is not None:
+        low = [math.sin(a) < -0.2 for a in angles]
+        edges = [belly if low[k] and low[(k + 1) % sides] else None for k in range(sides)]
+    return loft(rings, mats, caps=caps, edge_mats=edges)
+
+
+def cone(base, tip, r, mats, sides=6):
+    """A spike from a circle of radius r at `base` to a point at `tip` (horns, fangs, claws)."""
+    return tube([base, tip], [r, r * 0.02], mats, sides)
+
+
+def sheet(points, mats):
+    """A flat convex polygon seen from both sides (wing membranes, ears, fins)."""
+    m = Mesh()
+    m.poly(points, mats)
+    return m.poly(list(reversed(points)), mats)
+
+
+def eye(centre, normal, r, mats):
+    """A small eye: the whole eye tile on a square facing `normal`, on a dark rim."""
+    n = normalize(normal)
+    up = (0.0, 1.0, 0.0) if abs(n[1]) < 0.9 else (0.0, 0.0, 1.0)
+    u = normalize(cross(up, n))
+    v = cross(n, u)
+    c = add(centre, mul(n, r * 0.15))
+    pts = [add(c, add(mul(u, su * r), mul(v, sv * r))) for su, sv in ((-1, 1), (1, 1), (1, -1), (-1, -1))]
+    return Mesh().poly(pts, mats, outward=sub(c, n), uvs=[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)])
+
+
+def _eyes(m_mesh, centre, spread, r, mats, count=2, rows=1):
+    """Pairs of eyes either side of x = 0 around `centre`, looking out and forward."""
+    for row in range(rows):
+        for k in range(count // 2):
+            for s in (1, -1):
+                x = s * (spread + k * r * 2.4)
+                p = (centre[0] + x, centre[1] + row * r * 2.2 - k * r * 0.6, centre[2] - k * r * 0.8)
+                m_mesh.merge(eye(p, (s * 0.75, 0.2 + 0.15 * row, 0.65), r, mats))
+    return m_mesh
+
+
+def wing(span, chord, mats, side, kind="bat", bone_mat=None):
+    """(inner, outer) meshes of one wing lying flat along +X (side 1) or -X (side -1),
+    leading edge forward (+Z): bat membranes between finger bones, or feathers."""
+    s = side
+    half = span / 2
+
+    def p(x, z):
+        return (s * x, 0.0, z)
+    inner, outer = Mesh(), Mesh()
+    if kind == "bat":
+        inner.merge(sheet([p(0, chord * 0.35), p(half, chord * 0.3), p(half, -chord * 0.45), p(0, -chord * 0.6)],
+                          mats))
+        tip, f2, f3 = p(half, chord * 0.1), p(half * 0.85, -chord * 0.75), p(half * 0.35, -chord * 0.6)
+        wrist, back = p(0, chord * 0.3), p(0, -chord * 0.45)
+        for a, b in ((tip, f2), (f2, f3), (f3, back)):
+            outer.merge(sheet([wrist, a, b], mats))
+        bones = bone_mat or mats
+        inner.merge(tube([p(0, chord * 0.32), p(half, chord * 0.3)], [chord * 0.05, chord * 0.04], bones, 5))
+        for f in (tip, f2, f3):
+            outer.merge(tube([wrist, f], [chord * 0.035, chord * 0.015], bones, 4))
+    else:  # feathers: a covert panel, then a fan of long primaries
+        inner.merge(sheet([p(0, chord * 0.3), p(half, chord * 0.25), p(half, -chord * 0.5), p(0, -chord * 0.6)],
+                          mats))
+        for k in range(5):
+            a = -0.25 - k * 0.22
+            root = p(0, chord * 0.2 - k * chord * 0.15)
+            tip = add(root, (s * math.cos(a) * half * 1.1, 0.0, math.sin(a) * half * 0.9 + chord * 0.2))
+            w = chord * 0.16
+            outer.merge(sheet([root, add(root, (0.0, 0.0, -w)), add(tip, (0.0, 0.0, -w * 0.5)), tip], mats))
+    return inner, outer
+
+
+# --------------------------------------------------------------------------- specs
+
+class Spec:
+    """Measurements of a body (metres); any keyword overrides a default."""
+    DEFAULTS = {}
+
+    def __init__(self, **kw):
+        unknown = set(kw) - set(self.DEFAULTS)
+        if unknown:
+            raise TypeError(f"{type(self).__name__} has no {sorted(unknown)}")
+        self.__dict__.update(self.DEFAULTS)
+        self.__dict__.update(kw)
+
+    def scaled(self, k):
+        """A copy with every length times k."""
+        out = copy.copy(self)
+        for name in self.LENGTHS:
+            v = getattr(out, name)
+            setattr(out, name, tuple(x * k for x in v) if isinstance(v, tuple) else v * k)
+        return out
+
+
+class Quad(Spec):
+    """A four-legged beast. stance: "straight" (bears, boars), "digitigrade"
+    (dogs, cats: the hind leg's hock high) or "sprawl" (lizards).
+    ears: None, "pointy", "round" or "small"; tail: None, "thin", "bushy" or
+    "thick", tail_lift its angle at the root (negative droops) and tail_curl the
+    bend at each joint after it; horns: None, "ram", "straight" or "back"; mats: coat, belly, skin
+    (nose and pads), feet (claws or hooves), eyes, mane, horn."""
+    DEFAULTS = dict(length=1.0, shoulder=0.75, chest=(0.17, 0.21), hips=(0.15, 0.17), tuck=0.25,
+                    neck=0.28, neck_r=0.085, neck_angle=0.55, head=0.2, head_r=0.085, snout=0.14, snout_r=0.045,
+                    leg_r=0.05, paw=0.06, stance="digitigrade", ears="pointy", ear=0.07, tail="bushy",
+                    tail_len=0.45, tail_r=0.05, tail_lift=-0.6, horns=None, horn=0.2, tusks=0.0, fangs=True,
+                    mane=False, spines=0, wings=0.0, hooves=False, tail_mat=None, tail_curl=0.25,
+                    coat="fur_grey", belly="fur_white", skin="paint_black", feet="claw", eyes="eye_yellow",
+                    mane_mat=None, horn_mat="horn", wing_mat="membrane")
+    LENGTHS = ["length", "shoulder", "chest", "hips", "neck", "neck_r", "head", "head_r", "snout", "snout_r",
+               "leg_r", "paw", "ear", "tail_len", "tail_r", "horn", "tusks", "wings"]
+
+
+class Bug(Spec):
+    """A many-legged crawler. legs: pairs of walking legs; abdomen (rx, ry, rz);
+    jaws: "fangs" or "mandibles"; tail: segments of a scorpion's tail (0 = none);
+    pincers: claws on the front; horn: a beetle's horn length."""
+    DEFAULTS = dict(thorax=(0.12, 0.08, 0.12), abdomen=(0.17, 0.14, 0.22), head=0.07, height=0.2, legs=4,
+                    reach=0.42, leg_r=0.018, raise_=0.75, jaws="fangs", eyes=8, tail=0, tail_len=0.5,
+                    pincers=0.0, horn=0.0, shell="chitin_black", leg_mat=None, belly=None, eye_mat="eye_red",
+                    fang_mat="claw", shell_abdomen=None)
+    LENGTHS = ["thorax", "abdomen", "head", "height", "reach", "leg_r", "tail_len", "pincers", "horn"]
+
+
+class Flyer(Spec):
+    """A winged flyer hovering at `hover` metres. wing: "bat" or "bird";
+    ears for bats, a beak for birds."""
+    DEFAULTS = dict(body=(0.08, 0.07, 0.12), head=0.06, span=0.7, chord=0.22, hover=1.3, wing="bat", ears=0.06,
+                    beak=0.0, tail=0.0, coat="fur_dark", wing_mat="membrane", eyes="eye_red", fangs=True,
+                    beak_mat="horn", feet="claw")
+    LENGTHS = ["body", "head", "span", "chord", "hover", "ears", "beak", "tail"]
+
+
+class Blob(Spec):
+    """A slime: radius and height at rest, its material and eyes (None for
+    none); core: a thing floating inside (None, "skull" or "gem")."""
+    DEFAULTS = dict(radius=0.35, height=0.45, mat="slime_green", eyes="eye_glow", core=None, eye_size=0.055)
+    LENGTHS = ["radius", "height", "eye_size"]
+
+
+# --------------------------------------------------------------------------- the model
+
+def _model(name, plan, root, meta):
+    return Model(name, dict(meta, atlas="folk", kind="creature", plan=plan, root=root))
+
+
+def _finish(m):
+    """Stand the model on the ground; record the rest pose, the rig and the size."""
+    if m.meta["plan"] in ("quadruped", "bug"):
+        place(m, "feet", _feet(m))
+    m.meta["rest"] = {n: p.rot for n, p in m.parts.items() if p.rot != ZERO}
+    m.meta["root_offset"] = m.parts[m.meta["root"]].offset
+    m.meta["rig"] = {"bones": [{"name": n, "parent": p.parent} for n, p in m.parts.items()]}
+    (x0, y0, z0), (x1, y1, z1) = m.world_mesh().bounds()
+    m.meta["height"] = round(y1, 4)
+    m.meta["footprint"] = [round(x1 - x0, 3), round(z1 - z0, 3)]
+    return m
+
+
+# --------------------------------------------------------------------------- quadrupeds
+
+# clip frames and the swing (radians) and lift of the legs in each gait
+QUAD_GAIT = {"walk": (16, 0.32, 0.55), "run": (10, 0.6, 1.0)}
+BUG_GAIT = {"walk": (12, 0.3, 0.35), "run": (8, 0.45, 0.55)}
+FPS = 12
+
+
+def speed(stride, frames):
+    """Ground speed (m/s) of a gait that covers `stride` metres a cycle of `frames` frames."""
+    return round(stride * FPS / frames, 3)
+
+
+LEG_POSE = {  # rest (upper, lower) angles about X of front and hind legs; the foot levels itself
+    "straight": ((0.05, -0.05), (-0.12, 0.2)),
+    "digitigrade": ((0.12, -0.2), (-0.45, 0.95)),
+    "sprawl": ((0.0, 0.0), (0.0, 0.0)),
+}
+SPRAWL = 1.15  # how far a sprawling leg turns out (radians), then back down
+
+
+def quadruped(q, name="beast"):
+    m = _model(name, "quadruped", "body", {"stance": q.stance, "length": q.length})
+    L = q.length
+    cx, cy = q.chest
+    hx, hy = q.hips
+    body_y = q.shoulder - cy * 0.45
+    tuck = q.tuck * cy
+    stations = [(-0.5, 0.05, 0.5, 0.5, hx, hy), (-0.4, 0.04, 1.0, 1.0, hx, hy), (-0.12, tuck, 0.85, 0.8, cx, cy),
+                (0.2, 0.0, 1.0, 1.0, cx, cy), (0.4, 0.05, 0.88, 0.85, cx, cy), (0.5, 0.1, 0.55, 0.55, cx, cy)]
+    pts = [(0.0, dy, z * L) for z, dy, _, _, _, _ in stations]
+    radii = [(kx * rx, ky * ry) for _, _, kx, ky, rx, ry in stations]
+    body = tube(pts, radii, q.coat, 10, belly=q.belly)
+    top = max(dy + ky * ry for _, dy, _, ky, _, ry in stations)
+    for k in range(q.spines):  # a ridge of spines down the back
+        z = L * (0.38 - 0.8 * k / max(q.spines - 1, 1))
+        body.merge(cone((0.0, top * 0.92, z), (0.0, top + q.horn * 0.35, z - q.horn * 0.15), q.horn * 0.08,
+                        q.horn_mat))
+    m.add("body", body, (0.0, body_y, 0.0))
+
+    # neck, head and jaw
+    neck_base = (0.0, cy * 0.35, L * 0.4)
+    m.add("neck", tube([ZERO, (0.0, 0.0, q.neck)], [(q.neck_r * 1.15, q.neck_r * 1.25), q.neck_r], q.coat, 8,
+                       belly=q.belly), neck_base, (-q.neck_angle, 0.0, 0.0), parent="body")
+    if q.mane:
+        m.parts["neck"].mesh.merge(tube([(0.0, q.neck_r * 0.3, -q.neck_r), (0.0, q.neck_r * 0.3, q.neck * 0.9)],
+                                        [q.neck_r * 1.7, q.neck_r * 1.4], q.mane_mat or q.coat, 8))
+    m.add("head", _skull(q), (0.0, 0.0, q.neck), (q.neck_angle * 0.8, 0.0, 0.0), parent="neck")
+    m.add("jaw", _jaw(q), (0.0, -q.head_r * 0.55, q.head * 0.15), parent="head")
+
+    # tail
+    if q.tail:
+        segs = 3
+        seg = q.tail_len / segs
+        r = q.tail_r
+        parent, at = "body", (0.0, hy * 0.45, -L * 0.48)
+        for k in range(segs):
+            r0 = r * (1.0 - 0.25 * k)
+            r1 = r * (1.0 - 0.25 * (k + 1)) * (0.4 if k == segs - 1 else 1.0)
+            if q.tail == "bushy":
+                r0, r1 = r0 * (1.0 + 0.5 * k), r1 * (1.0 + 0.5 * (k + 1)) * (1.6 if k == segs - 1 else 1.0)
+            mesh = tube([ZERO, (0.0, 0.0, -seg * 0.5), (0.0, 0.0, -seg * 1.08)], [r0, (r0 + r1) / 2, r1],
+                        q.tail_mat or q.coat, 6)
+            lift = q.tail_lift if k == 0 else q.tail_curl
+            m.add(f"tail_{k}", mesh, at, (lift, 0.0, 0.0), parent=parent)
+            parent, at = f"tail_{k}", (0.0, 0.0, -seg)
+        m.meta["tail"] = [f"tail_{k}" for k in range(segs)]
+    else:
+        m.meta["tail"] = []
+
+    # legs: solve the lengths so that each paw stands on the ground at rest
+    legs = {}
+    for end, z, w, front in (("f", L * 0.34, cx, True), ("b", -L * 0.36, hx, False)):
+        for side, s in (("l", 1), ("r", -1)):
+            leg = f"{end}{side}"
+            at = (s * w * 0.62, -cy * 0.25, z)
+            a, b = LEG_POSE[q.stance][0 if front else 1]
+            reach = body_y + at[1] - q.paw * 0.5
+            ratio = 1.0 if front else 1.1
+            if q.stance == "sprawl":  # the upper leg turns out to the side, the lower drops straight down
+                u = w * 2.2
+                l_ = reach - u * math.cos(SPRAWL)
+                legs[leg] = _leg(m, q, leg, at, u, l_, (0.0, 0.0, s * SPRAWL), (0.0, 0.0, -s * SPRAWL), ZERO, front, s)
+                continue
+            u = reach / (math.cos(a) + ratio * math.cos(a + b))
+            l_ = u * ratio
+            legs[leg] = _leg(m, q, leg, at, u, l_, (a, 0.0, 0.0), (b, 0.0, 0.0), (-(a + b), 0.0, 0.0), front, s)
+    m.meta["legs"] = legs
+
+    if q.wings:
+        for side, s in (("l", 1), ("r", -1)):
+            inner, outer = wing(q.wings, q.wings * 0.45, q.wing_mat, s, "bat", q.coat)
+            # half folded: swept back and raised, the tips drooping behind
+            m.add(f"wing_{side}", inner, (s * cx * 0.55, cy * 0.8, L * 0.25), (0.0, -s * 0.55, s * 0.45),
+                  parent="body")
+            m.add(f"wingtip_{side}", outer, (s * q.wings / 2, 0.0, 0.0), (0.0, -s * 0.7, -s * 0.6),
+                  parent=f"wing_{side}")
+    leg = sum(v["length"] for v in legs.values()) / len(legs)
+    frames, swing, _ = QUAD_GAIT["walk"]
+    m.meta["walk_speed"] = speed(2 * leg * math.sin(swing), frames)
+    frames, swing, _ = QUAD_GAIT["run"]
+    m.meta["run_speed"] = speed(2.4 * leg * math.sin(swing), frames)  # a trot leaves the ground a little
+    return _finish(m)
+
+
+def _skull(q):
+    hl, hr, sl, sr = q.head, q.head_r, q.snout, q.snout_r
+    drop = -hr * 0.25
+    m = tube([(0.0, 0.0, -hl * 0.35), (0.0, 0.0, 0.0), (0.0, -hr * 0.05, hl * 0.45)],
+             [hr * 0.7, (hr, hr * 0.95), (hr * 0.85, hr * 0.8)], q.coat, 8, belly=q.belly)
+    m.merge(tube([(0.0, drop, hl * 0.3), (0.0, drop, hl * 0.45 + sl * 0.6), (0.0, drop - sr * 0.2, hl * 0.45 + sl)],
+                 [(sr * 1.3, sr * 1.15), (sr * 1.05, sr), (sr * 0.8, sr * 0.75)], q.coat, 8, belly=q.belly))
+    tip = hl * 0.45 + sl
+    m.merge(box(sr * 1.1, sr * 0.8, sr * 0.5, q.skin, center=(0.0, drop + sr * 0.15, tip)))  # the nose
+    _eyes(m, (0.0, hr * 0.3, hl * 0.3), hr * 0.55, hr * 0.2, q.eyes)
+    for s in (1, -1):
+        base = (s * hr * 0.55, hr * 0.7, -hl * 0.05)
+        e = q.ear
+        if q.ears == "pointy":
+            m.merge(cone(base, add(base, (s * e * 0.35, e, -e * 0.15)), e * 0.38, q.coat, 4))
+        elif q.ears == "round":
+            m.merge(sphere(e * 0.5, q.coat, 3, 6, center=add(base, (s * e * 0.2, e * 0.35, 0.0)),
+                           stretch=(1.0, 1.0, 0.35)))
+        elif q.ears == "small":
+            m.merge(sphere(e * 0.35, q.coat, 3, 5, center=add(base, (s * e * 0.25, e * 0.1, -e * 0.1)),
+                           stretch=(1.0, 0.8, 0.5)))
+        if q.horns == "ram":  # a curl back, down and forward beside the head
+            pts = [add(base, (s * hr * 0.1 * k, q.horn * 0.25 * math.sin(k * 1.1), -q.horn * 0.35 * math.sin(k * 0.8)
+                              + (q.horn * 0.3 * (k - 2.5) if k > 3 else 0.0))) for k in range(6)]
+            m.merge(tube(pts, [q.horn * 0.18 * (1 - k / 7) for k in range(6)], q.horn_mat, 6))
+        elif q.horns == "straight":
+            m.merge(cone(add(base, (0.0, 0.0, hl * 0.1)), add(base, (s * q.horn * 0.25, q.horn, q.horn * 0.25)),
+                         q.horn * 0.15, q.horn_mat))
+        elif q.horns == "back":
+            m.merge(cone(base, add(base, (s * q.horn * 0.15, q.horn * 0.35, -q.horn)), q.horn * 0.13, q.horn_mat))
+        if q.fangs:  # upper fangs hanging over the lower jaw
+            f = (s * sr * 0.55, drop - sr * 0.6, tip - sr * 0.5)
+            m.merge(cone(f, add(f, (0.0, -sr * 0.65, 0.0)), sr * 0.16, "claw", 4))
+    return m
+
+
+def _jaw(q):
+    sl, sr, hl = q.snout, q.snout_r, q.head
+    length = hl * 0.3 + sl
+    m = tube([(0.0, 0.0, 0.0), (0.0, -sr * 0.1, length * 0.95)], [(sr, sr * 0.4), (sr * 0.7, sr * 0.3)],
+             q.coat, 6, belly=q.belly)
+    m.merge(box(sr * 1.3, sr * 0.06, length * 0.8, "maw", center=(0.0, sr * 0.38, length * 0.5)))
+    if q.tusks:
+        for s in (1, -1):
+            base = (s * sr * 0.9, sr * 0.2, length * 0.65)
+            m.merge(cone(base, add(base, (s * q.tusks * 0.35, q.tusks, q.tusks * 0.15)), q.tusks * 0.2, "claw", 5))
+    return m
+
+
+def _leg(m, q, leg, at, u, l_, rot_u, rot_l, rot_f, front, s):
+    """Upper > lower > foot of one leg hanging along -Y, the paw's sole at the ground."""
+    r = q.leg_r
+    thigh = r * (1.35 if front else 1.7)
+    m.add(f"upper_{leg}", tube([(0.0, r * 0.5, 0.0), (0.0, -u * 0.5, 0.0), (0.0, -u, 0.0)],
+                               [thigh, (r * 1.15, r * 1.25), r * 0.95], q.coat, 8), at, rot_u, parent="body")
+    m.add(f"lower_{leg}", tube([(0.0, r * 0.2, 0.0), (0.0, -l_, 0.0)], [r * 0.95, r * 0.7], q.coat, 7),
+          (0.0, -u, 0.0), rot_l, parent=f"upper_{leg}")
+    p = q.paw
+    foot = Mesh()
+    if q.hooves:
+        foot.merge(cylinder(p * 0.5, p * 0.6, p * 0.5, q.feet, 7, center=(0.0, -p * 0.25, p * 0.1)))
+    else:
+        foot.merge(box(p * 1.1, p * 0.5, p * 1.4, q.coat, center=(0.0, -p * 0.25, p * 0.35)))
+        for k in (-1, 0, 1):  # claws
+            c = (k * p * 0.35, -p * 0.32, p * 1.05)
+            foot.merge(cone(c, add(c, (0.0, -p * 0.17, p * 0.3)), p * 0.09, q.feet, 4))
+    m.add(f"foot_{leg}", foot, (0.0, -l_, 0.0), rot_f, parent=f"lower_{leg}")
+    return {"length": u + l_, "front": front, "side": s, "upper": u, "lower": l_}
+
+
+# --------------------------------------------------------------------------- bugs
+
+def bug(b, name="bug"):
+    m = _model(name, "bug", "thorax", {"jaws": b.jaws})
+    tx, ty, tz = b.thorax
+    shell = b.shell
+    legs_mat = b.leg_mat or shell
+    thorax = sphere(1.0, shell, 5, 10).transformed(scale(tx, ty, tz))
+    m.add("thorax", thorax, (0.0, b.height, 0.0))
+    ax, ay, az = b.abdomen
+    abdomen = sphere(1.0, b.shell_abdomen or shell, 6, 12).transformed(translate(0.0, 0.0, -az * 0.95),
+                                                                       scale(ax, ay, az))
+    m.add("abdomen", abdomen, (0.0, ty * 0.25, -tz * 0.75), (0.0 if b.tail else 0.12, 0.0, 0.0),
+          parent="thorax")
+    h = b.head
+    head = sphere(h, shell, 4, 8, stretch=(1.0, 0.85, 1.0), center=(0.0, 0.0, h * 0.6))
+    if b.eyes:
+        _eyes(head, (0.0, h * 0.35, h * 1.35), h * 0.22, h * 0.15, b.eye_mat, b.eyes if b.eyes <= 4 else 4,
+              rows=1 if b.eyes <= 4 else 2)
+    if b.horn:
+        head.merge(cone((0.0, h * 0.4, h * 1.2), (0.0, h * 0.4 + b.horn * 0.8, h * 1.2 + b.horn * 0.6),
+                        h * 0.3, shell, 6))
+    m.add("head", head, (0.0, ty * 0.1, tz * 0.85), parent="thorax")
+    for side, s in (("l", 1), ("r", -1)):
+        base = (s * h * 0.35, -h * 0.35, h * 1.3)
+        if b.jaws == "fangs":
+            jaw = cone(ZERO, (0.0, -h * 0.55, h * 0.15), h * 0.16, b.fang_mat, 5)
+        else:  # mandibles: hooked blades closing across the front
+            jaw = tube([ZERO, (s * h * 0.15, 0.0, h * 0.55), (-s * h * 0.2, 0.0, h * 0.85)],
+                       [h * 0.12, h * 0.1, h * 0.02], shell, 5)
+        m.add(f"jaw_{side}", jaw, base, parent="head")
+
+    # walking legs: coxa (yaw) > femur (raised) > tibia (down to the ground)
+    legs = {}
+    pairs = b.legs
+    for i in range(pairs):
+        f = i / max(pairs - 1, 1)
+        z = tz * (0.55 - 1.1 * f)
+        yaw = -0.75 + 1.5 * f  # the front pair reach forward, the back pair back
+        for side, s in (("l", 1), ("r", -1)):
+            leg = f"{i}{side}"
+            cox = tx * 0.35
+            u = b.reach * 0.45
+            a = b.raise_
+            c = 1.15  # the tibia's slope down to the ground
+            l_ = (b.height + u * math.sin(a)) / math.sin(c)
+            m.add(f"coxa_{leg}", tube([ZERO, (s * cox, 0.0, 0.0)], [b.leg_r * 1.3, b.leg_r * 1.2], legs_mat, 5),
+                  (s * tx * 0.75, -ty * 0.2, z), (0.0, s * yaw, 0.0), parent="thorax")
+            m.add(f"femur_{leg}", tube([ZERO, (s * u, 0.0, 0.0)], [b.leg_r * 1.2, b.leg_r], legs_mat, 5),
+                  (s * cox, 0.0, 0.0), (0.0, 0.0, s * a), parent=f"coxa_{leg}")
+            m.add(f"tibia_{leg}", tube([ZERO, (s * l_, 0.0, 0.0)], [b.leg_r, b.leg_r * 0.35], legs_mat, 5),
+                  (s * u, 0.0, 0.0), (0.0, 0.0, -s * (a + c)), parent=f"femur_{leg}")
+            legs[leg] = {"pair": i, "side": s, "reach": cox + u * math.cos(a) + l_ * math.cos(c)}
+    m.meta["legs"] = legs
+    if b.pincers:
+        p = b.pincers
+        for side, s in (("l", 1), ("r", -1)):
+            m.add(f"arm_{side}", tube([ZERO, (s * p * 0.5, 0.0, p * 0.25)], [b.leg_r * 1.8, b.leg_r * 1.5],
+                                      shell, 6), (s * tx * 0.6, 0.0, tz * 0.8), (0.0, -s * 0.5, s * 0.25),
+                  parent="thorax")
+            claw = tube([ZERO, (0.0, 0.0, p * 0.25), (0.0, 0.0, p * 0.55)], [p * 0.12, (p * 0.16, p * 0.11), p * 0.03],
+                        shell, 7)
+            claw.merge(cone((s * p * 0.05, 0.0, p * 0.25), (s * p * 0.12, 0.0, p * 0.55), p * 0.05, shell, 5))
+            m.add(f"claw_{side}", claw, (s * p * 0.5, 0.0, p * 0.25), (0.0, s * 0.6, 0.0), parent=f"arm_{side}")
+    tail = []
+    if b.tail:
+        seg = b.tail_len / b.tail
+        parent, at = "abdomen", (0.0, ay * 0.3, -az * 1.85)
+        for k in range(b.tail):
+            r = b.abdomen[0] * 0.35 * (1 - 0.12 * k)
+            mesh = tube([ZERO, (0.0, 0.0, -seg * 1.05)], [r, r * 0.88], shell, 6)
+            if k == b.tail - 1:
+                mesh.merge(sphere(r * 1.3, shell, 3, 6, center=(0.0, 0.0, -seg * 1.2)))
+                mesh.merge(cone((0.0, 0.0, -seg * 1.3), (0.0, -r * 1.6, -seg * 1.3 + r * 1.8), r * 0.4, "claw", 5))
+            m.add(f"tail_{k}", mesh, at, (0.75 if k else 0.35, 0.0, 0.0), parent=parent)
+            tail.append(f"tail_{k}")
+            parent, at = f"tail_{k}", (0.0, 0.0, -seg)
+    m.meta["tail"] = tail
+    reach = sum(v["reach"] for v in legs.values()) / len(legs)
+    for gait in ("walk", "run"):
+        frames, swing, _ = BUG_GAIT[gait]
+        m.meta[f"{gait}_speed"] = speed(2 * reach * math.sin(swing), frames)
+    return _finish(m)
+
+
+# --------------------------------------------------------------------------- flyers
+
+def flyer(f, name="flyer"):
+    m = _model(name, "flyer", "body", {"wing": f.wing})
+    bx, by, bz = f.body
+    body = sphere(1.0, f.coat, 5, 10).transformed(scale(bx, by, bz))
+    for s in (1, -1):  # little legs tucked under
+        hip = (s * bx * 0.4, -by * 0.7, -bz * 0.3)
+        body.merge(tube([hip, add(hip, (0.0, -by * 0.6, -bz * 0.2))], [bx * 0.12, bx * 0.08], f.feet, 4))
+    if f.tail:
+        for k in (-1, 0, 1):
+            body.merge(sheet([(0.0, 0.0, -bz * 0.8), (k * f.tail * 0.45 - f.tail * 0.12, 0.0, -bz * 0.8 - f.tail),
+                              (k * f.tail * 0.45 + f.tail * 0.12, 0.0, -bz * 0.8 - f.tail)], f.coat))
+    m.add("body", body, (0.0, f.hover, 0.0))
+    h = f.head
+    head = sphere(h, f.coat, 4, 8, center=(0.0, 0.0, h * 0.5))
+    _eyes(head, (0.0, h * 0.25, h * 1.25), h * 0.38, h * 0.2, f.eyes)
+    for s in (1, -1):
+        if f.ears:
+            base = (s * h * 0.45, h * 0.6, h * 0.35)
+            head.merge(cone(base, add(base, (s * f.ears * 0.4, f.ears, -f.ears * 0.2)), f.ears * 0.45, f.coat, 4))
+        if f.fangs and not f.beak:
+            c = (s * h * 0.2, -h * 0.45, h * 1.3)
+            head.merge(cone(c, add(c, (0.0, -h * 0.35, 0.0)), h * 0.07, "claw", 4))
+    if f.beak:
+        head.merge(cone((0.0, -h * 0.1, h * 1.2), (0.0, -h * 0.35, h * 1.2 + f.beak), h * 0.3, f.beak_mat, 6))
+    m.add("head", head, (0.0, by * 0.4, bz * 0.85), parent="body")
+    for side, s in (("l", 1), ("r", -1)):
+        inner, outer = wing(f.span, f.chord, f.wing_mat, s, f.wing, f.coat)
+        m.add(f"wing_{side}", inner, (s * bx * 0.8, by * 0.35, bz * 0.15), (0.0, 0.0, s * 0.15), parent="body")
+        m.add(f"wingtip_{side}", outer, (s * f.span / 2, 0.0, 0.0), parent=f"wing_{side}")
+    m.meta["walk_speed"] = round(f.span * 1.5, 3)  # suggestions: flying speed is not tied to the flap
+    m.meta["run_speed"] = round(f.span * 3.5, 3)
+    return _finish(m)
+
+
+# --------------------------------------------------------------------------- slimes
+
+def blob(b, name="slime"):
+    m = _model(name, "slime", "base", {})
+    R, H = b.radius, b.height
+
+    def rings(profile):
+        return [[(math.cos(TAU * k / 12) * r, y, math.sin(TAU * k / 12) * r) for k in range(12)] for y, r in profile]
+    # three pieces that overlap, so they can slide over each other as it squashes
+    m.add("base", loft(rings([(0.0, R * 0.82), (H * 0.06, R), (H * 0.22, R * 0.98), (H * 0.36, R * 0.93)]), b.mat))
+    m.add("body", loft(rings([(-H * 0.08, R * 0.9), (H * 0.15, R * 0.86), (H * 0.35, R * 0.72)]), b.mat),
+          (0.0, H * 0.3, 0.0), parent="base")
+    m.add("top", loft(rings([(-H * 0.06, R * 0.72), (H * 0.12, R * 0.58), (H * 0.28, R * 0.32), (H * 0.38, R * 0.05)]),
+                      b.mat), (0.0, H * 0.32, 0.0), parent="body")
+    inner = Mesh()
+    if b.core == "skull":
+        c = (0.0, H * 0.05, 0.0)
+        r = min(R, H) * 0.28
+        inner.merge(sphere(r, "bone", 4, 8, center=c, stretch=(1.0, 0.95, 1.1)))
+        for s in (1, -1):
+            inner.merge(box(r * 0.36, r * 0.28, r * 0.07, "paint_black", center=(s * r * 0.4, H * 0.06, r * 1.07)))
+    elif b.core == "gem":
+        inner.merge(sphere(min(R, H) * 0.2, "gem_purple", 2, 6, center=(0.0, H * 0.08, 0.0), stretch=(1.0, 1.5, 1.0)))
+    if b.eyes:
+        _eyes(inner, (0.0, H * 0.12, R * 0.78), R * 0.28, b.eye_size, b.eyes)
+    if inner.tris:
+        m.add("face", inner, parent="body")
+    m.meta["walk_speed"] = round(R * 1.6, 3)  # suggestions: one hop a cycle carries it about this far a second
+    m.meta["run_speed"] = round(R * 3.2, 3)
+    return _finish(m)
+
+
+# --------------------------------------------------------------------------- clips
+
+def _plus(a, b):
+    return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
+
+
+def pose(m, rots=None, moves=None):
+    """A copy of m sharing its meshes: rotations added to the rest pose, offsets added to the parts'."""
+    f = Model(m.name, m.meta)
+    rest = m.meta["rest"]
+    for n, part in m.parts.items():
+        p = copy.copy(part)
+        if rots and n in rots:
+            p.rot = _plus(rest.get(n, ZERO), rots[n])
+        if moves and n in moves:
+            p.offset = _plus(part.offset, moves[n])
+        f.parts[n] = p
+    return f
+
+
+def lowest(f, names=None):
+    """The lowest point (y) of the named parts of a model (all of them by default)."""
+    low = math.inf
+    for n in names or f.parts:
+        mat = f.world_matrix(n)
+        for tri in f.parts[n].mesh.tris:
+            for p in tri[:3]:
+                low = min(low, apply(mat, p)[1])
+    return low
+
+
+def _lift(f, dy):
+    root = f.parts[f.meta["root"]]
+    x, y, z = root.offset
+    root.offset = (x, y + dy, z)
+
+
+def place(f, how, feet=()):
+    """Put a posed frame on the ground: "feet" stands it on its feet (nothing
+    below the ground), "all" rests it on its lowest point, "floor" only lifts
+    whatever went below the ground."""
+    if how == "feet":
+        _lift(f, -lowest(f, feet))
+    elif how == "all":
+        _lift(f, -lowest(f))
+    if how != "all":
+        _lift(f, max(0.0, -lowest(f)))
+    return f
+
+
+def _keyed(keys, t):
+    """Interpolate keyed poses [(t, {part: rot}, {part: move})] at t in [0, 1] (smoothstep)."""
+    for (t0, r0, m0), (t1, r1, m1) in zip(keys, keys[1:]):
+        if t0 <= t <= t1:
+            e = (t - t0) / (t1 - t0)
+            e = e * e * (3 - 2 * e)
+
+            def blend(a, b):
+                return {n: tuple(a.get(n, ZERO)[i] + (b.get(n, ZERO)[i] - a.get(n, ZERO)[i]) * e for i in range(3))
+                        for n in set(a) | set(b)}
+            return blend(r0, r1), blend(m0, m1)
+    return dict(keys[-1][1]), dict(keys[-1][2])
+
+
+def _feet(m):
+    plan = m.meta["plan"]
+    if plan == "quadruped":
+        return [n for n in m.parts if n.startswith("foot_")]
+    if plan == "bug":
+        return [n for n in m.parts if n.startswith("tibia_")]
+    return []  # flyers and slimes are not on their feet
+
+
+def _quad_frames(kind, m):
+    L = m.meta["length"]
+    legs = m.meta["legs"]
+    tail = m.meta["tail"]
+    wings = [n for n in m.parts if n.startswith("wing")]
+
+    def legs_at(t, phases, swing, lift):
+        r = {}
+        for leg, info in legs.items():
+            a = TAU * (t + phases[leg])
+            du, dl = -swing * math.sin(a), lift * max(0.0, math.cos(a))
+            if not info["front"]:
+                du -= dl * 0.5  # the hind knee comes forward as the hock lifts
+            r[f"upper_{leg}"], r[f"lower_{leg}"] = (du, 0.0, 0.0), (dl, 0.0, 0.0)
+            r[f"foot_{leg}"] = (-(du + dl) * 0.7, 0.0, 0.0)
+        return r
+
+    def sway(r, t, amount):
+        for k, n in enumerate(tail):
+            r[n] = _plus(r.get(n, ZERO), (0.0, amount * math.sin(TAU * t - k * 0.8), 0.0))
+        for n in wings:
+            side = 1 if n.endswith("l") else -1
+            r[n] = _plus(r.get(n, ZERO), (0.0, 0.0, side * 0.08 * math.sin(TAU * t)))
+        return r
+
+    frames = []
+    if kind == "idle":
+        for i in range(16):
+            t = i / 16
+            r = sway({"body": (0.01 * math.sin(TAU * t), 0.0, 0.0),
+                      "neck": (0.06 * math.sin(TAU * t * 2) * 0.3, 0.2 * math.sin(TAU * t), 0.0),
+                      "head": (0.0, 0.1 * math.sin(TAU * t), 0.0)}, t, 0.2)
+            frames.append(pose(m, r))
+        return frames, FPS, True, "feet"
+    if kind in ("walk", "run"):
+        walk = kind == "walk"
+        n, swing, lift = QUAD_GAIT[kind]
+        phases = ({"bl": 0.0, "fl": 0.25, "br": 0.5, "fr": 0.75} if walk
+                  else {"fl": 0.0, "br": 0.0, "fr": 0.5, "bl": 0.5})
+        for i in range(n):
+            t = i / n
+            r = legs_at(t, phases, swing, lift)
+            r["body"] = (0.0 if walk else 0.05 * math.sin(TAU * t * 2), 0.0, 0.0)
+            r["neck"] = (0.05 * math.sin(TAU * t * 2), 0.0, 0.0)
+            frames.append(pose(m, sway(r, t, 0.15 if walk else 0.3)))
+        return frames, FPS, True, "feet"
+    if kind == "attack":
+        crouch = {"body": (0.08, 0.0, 0.0), "neck": (0.25, 0.0, 0.0), "jaw": (0.15, 0.0, 0.0)}
+        lunge = {"body": (-0.05, 0.0, 0.0), "neck": (-0.1, 0.0, 0.0), "head": (0.15, 0.0, 0.0), "jaw": (0.7, 0.0, 0.0)}
+        for leg, info in legs.items():
+            if not info["front"]:
+                lunge[f"upper_{leg}"] = (0.35, 0.0, 0.0)
+                lunge[f"foot_{leg}"] = (-0.35, 0.0, 0.0)
+        bite = dict(lunge, jaw=(-0.05, 0.0, 0.0))
+        back = {"body": (0.0, 0.0, -L * 0.1)}
+        keys = [(0.0, {}, {}), (0.3, crouch, back), (0.55, lunge, {"body": (0.0, 0.0, L * 0.22)}),
+                (0.7, bite, {"body": (0.0, 0.0, L * 0.22)}), (1.0, {}, {})]
+        for i in range(10):
+            r, mv = _keyed(keys, i / 9)
+            frames.append(pose(m, sway(r, i / 9, 0.1), mv))
+        return frames, FPS, False, "feet"
+    if kind == "hit":
+        keys = [(0.0, {}, {}), (0.3, {"body": (-0.12, 0.0, 0.12), "neck": (-0.4, 0.0, 0.0), "jaw": (0.35, 0.0, 0.0)},
+                                {"body": (0.0, 0.0, -L * 0.1)}), (1.0, {}, {})]
+        for i in range(6):
+            r, mv = _keyed(keys, i / 5)
+            frames.append(pose(m, r, mv))
+        return frames, FPS, False, "feet"
+    if kind == "die":
+        for i in range(12):
+            t = min(1.0, i / 9)
+            e = t * t * (3 - 2 * t)
+            r = {"body": (0.0, 0.0, e * math.pi / 2), "neck": (0.3 * e, 0.0, 0.0), "head": (0.2 * e, 0.0, 0.0),
+                 "jaw": (0.4 * e, 0.0, 0.0)}
+            for leg in legs:
+                r[f"lower_{leg}"] = (-0.2 * e, 0.0, 0.0)
+            for k, n in enumerate(tail):
+                r[n] = (-0.25 * e if k == 0 else 0.0, 0.0, 0.0)
+            for n in wings:
+                r[n] = (0.0, 0.0, -0.6 * e if n.endswith("l") else 0.6 * e)
+            frames.append(pose(m, r))
+        return frames, FPS, False, "all"
+    raise ValueError(f"unknown clip {kind!r}: use one of {CLIPS}")
+
+
+def _bug_frames(kind, m):
+    legs = m.meta["legs"]
+    tail = m.meta["tail"]
+    arms = [n for n in m.parts if n.startswith(("arm_", "claw_"))]
+
+    def legs_at(t, swing, lift):
+        r = {}
+        for leg, info in legs.items():
+            s = info["side"]
+            a = TAU * (t + 0.5 * ((info["pair"] + (0 if s > 0 else 1)) % 2))
+            r[f"coxa_{leg}"] = (0.0, s * swing * math.sin(a), 0.0)
+            r[f"femur_{leg}"] = (0.0, 0.0, s * lift * max(0.0, math.cos(a)))
+        return r
+
+    def jaws(r, amount):
+        if m.meta["jaws"] == "fangs":  # fangs swing forward, mandibles open sideways
+            r["jaw_l"] = r["jaw_r"] = (-amount, 0.0, 0.0)
+        else:
+            r["jaw_l"], r["jaw_r"] = (0.0, -amount, 0.0), (0.0, amount, 0.0)
+        for n in arms:
+            if n.startswith("claw_"):
+                r[n] = (0.0, (1 if n.endswith("l") else -1) * amount * 0.5, 0.0)
+        return r
+
+    frames = []
+    if kind == "idle":
+        for i in range(12):
+            t = i / 12
+            r = jaws({"abdomen": (0.04 * math.sin(TAU * t), 0.0, 0.0)}, 0.12 * max(0.0, math.sin(TAU * t * 2)))
+            for k, n in enumerate(tail):
+                r[n] = (0.06 * math.sin(TAU * t - k * 0.6), 0.0, 0.0)
+            frames.append(pose(m, r))
+        return frames, FPS, True, "feet"
+    if kind in ("walk", "run"):
+        n, swing, lift = BUG_GAIT[kind]
+        for i in range(n):
+            t = i / n
+            r = legs_at(t, swing, lift)
+            r["abdomen"] = (0.03 * math.sin(TAU * t * 2), 0.04 * math.sin(TAU * t), 0.0)
+            frames.append(pose(m, r))
+        return frames, FPS, True, "feet"
+    if kind == "attack":
+        rear = jaws({"thorax": (-0.35, 0.0, 0.0), "abdomen": (0.3, 0.0, 0.0)}, 0.5)
+        strike = jaws({"thorax": (0.12, 0.0, 0.0)}, -0.1)
+        for leg, info in legs.items():
+            if info["pair"] == 0:
+                rear[f"femur_{leg}"] = (0.0, 0.0, info["side"] * 0.9)
+                strike[f"femur_{leg}"] = (0.0, 0.0, info["side"] * 0.2)
+        for k, n in enumerate(tail):  # the sting comes over the back
+            rear[n] = (0.25, 0.0, 0.0)
+            strike[n] = (-0.45 if k else -0.2, 0.0, 0.0)
+        reach = m.meta["footprint"][1] * 0.15
+        keys = [(0.0, {}, {}), (0.4, rear, {}), (0.6, strike, {"thorax": (0.0, 0.0, reach)}),
+                (0.75, strike, {"thorax": (0.0, 0.0, reach)}), (1.0, {}, {})]
+        for i in range(10):
+            r, mv = _keyed(keys, i / 9)
+            frames.append(pose(m, r, mv))
+        return frames, FPS, False, "feet"
+    if kind == "hit":
+        keys = [(0.0, {}, {}), (0.3, {"thorax": (-0.2, 0.0, 0.1)}, {"thorax": (0.0, 0.0, -0.05)}), (1.0, {}, {})]
+        for i in range(6):
+            r, mv = _keyed(keys, i / 5)
+            frames.append(pose(m, r, mv))
+        return frames, FPS, False, "feet"
+    if kind == "die":  # over onto its back, legs curling in
+        for i in range(12):
+            t = min(1.0, i / 9)
+            e = t * t * (3 - 2 * t)
+            r = {"thorax": (0.0, 0.0, e * math.pi)}
+            for leg, info in legs.items():  # towards the belly, which ends up facing the sky
+                s = info["side"]
+                r[f"femur_{leg}"] = (0.0, 0.0, -s * 0.6 * e)
+                r[f"tibia_{leg}"] = (0.0, 0.0, -s * 0.9 * e)
+            for n in tail:
+                r[n] = (-0.3 * e, 0.0, 0.0)
+            frames.append(pose(m, r))
+        return frames, FPS, False, "all"
+    raise ValueError(f"unknown clip {kind!r}: use one of {CLIPS}")
+
+
+def _flyer_frames(kind, m):
+    hover = m.meta["root_offset"][1]
+
+    def flap(t, amount, pitch=0.0):
+        a = math.sin(TAU * t)
+        tip = math.sin(TAU * t - 0.9)
+        return {"wing_l": (0.0, 0.0, amount * a), "wing_r": (0.0, 0.0, -amount * a),
+                "wingtip_l": (0.0, 0.0, amount * 0.6 * tip), "wingtip_r": (0.0, 0.0, -amount * 0.6 * tip),
+                "body": (pitch, 0.0, 0.0)}, {"body": (0.0, -0.05 * hover * a, 0.0)}
+
+    frames = []
+    if kind in ("idle", "walk", "run"):
+        n, amount, pitch = {"idle": (10, 0.7, 0.0), "walk": (10, 0.8, 0.15), "run": (6, 0.95, 0.35)}[kind]
+        for i in range(n):
+            r, mv = flap(i / n, amount, pitch)
+            frames.append(pose(m, r, mv))
+        return frames, FPS, True, "floor"
+    if kind == "attack":
+        dive = {"body": (0.5, 0.0, 0.0), "head": (-0.3, 0.0, 0.0), "wing_l": (0.0, -0.6, 0.3),
+                "wing_r": (0.0, 0.6, -0.3)}
+        keys = [(0.0, {}, {}), (0.3, {"body": (-0.3, 0.0, 0.0), "wing_l": (0.0, 0.0, 0.9),
+                                      "wing_r": (0.0, 0.0, -0.9)}, {"body": (0.0, hover * 0.1, -0.1)}),
+                (0.6, dive, {"body": (0.0, -hover * 0.35, hover * 0.4)}),
+                (0.7, dive, {"body": (0.0, -hover * 0.35, hover * 0.4)}), (1.0, {}, {})]
+        for i in range(10):
+            r, mv = _keyed(keys, i / 9)
+            frames.append(pose(m, r, mv))
+        return frames, FPS, False, "floor"
+    if kind == "hit":
+        keys = [(0.0, {}, {}), (0.3, {"body": (-0.5, 0.0, 0.3), "wing_l": (0.0, 0.0, 0.8), "wing_r": (0.0, 0.0, -0.2)},
+                                {"body": (0.0, hover * 0.05, -hover * 0.15)}), (1.0, {}, {})]
+        for i in range(6):
+            r, mv = _keyed(keys, i / 5)
+            frames.append(pose(m, r, mv))
+        return frames, FPS, False, "floor"
+    if kind == "die":  # a tumbling fall, landing wings spread
+        for i in range(12):
+            t = min(1.0, i / 8)
+            r = {"body": (0.3 * t, 0.0, 0.6 * math.sin(math.pi * t)),
+                 "wing_l": (0.0, 0.0, 0.5 * math.cos(TAU * t * 1.5) * (1 - t) - 0.05 * t),
+                 "wing_r": (0.0, 0.0, -0.5 * math.cos(TAU * t * 1.5) * (1 - t) + 0.05 * t)}
+            frames.append(pose(m, r, {"body": (0.0, -hover * t * t, 0.0)}))
+        return frames, FPS, False, "floor"
+    raise ValueError(f"unknown clip {kind!r}: use one of {CLIPS}")
+
+
+def _slime_frames(kind, m):
+    H = m.meta["height"]
+    R = m.meta["footprint"][0] / 2
+    frames = []
+    if kind == "idle":
+        for i in range(16):
+            a = TAU * i / 16
+            frames.append(pose(m, {"top": (0.05 * math.sin(a), 0.0, 0.05 * math.cos(a))},
+                               {"body": (0.0, 0.02 * H * math.sin(a), 0.0),
+                                "top": (0.02 * R * math.cos(a), 0.03 * H * math.sin(a - 0.6), 0.0)}))
+        return frames, FPS, True, "floor"
+    if kind in ("walk", "run"):
+        n, jump = (12, 0.35) if kind == "walk" else (8, 0.6)
+        for i in range(n):
+            t = i / n
+            air = max(0.0, math.sin(TAU * t))
+            squash = max(0.0, -math.sin(TAU * t))
+            frames.append(pose(m, {"top": (-0.15 * math.cos(TAU * t), 0.0, 0.0)},
+                               {"base": (0.0, jump * H * air, 0.0), "body": (0.0, -0.12 * H * squash, 0.0),
+                                "top": (0.0, -0.1 * H * squash + 0.04 * H * air, 0.0)}))
+        return frames, FPS, True, "floor"
+    if kind == "attack":
+        keys = [(0.0, {}, {}), (0.35, {"top": (-0.3, 0.0, 0.0)}, {"body": (0.0, -0.12 * H, 0.0),
+                                                                  "top": (0.0, -0.1 * H, -0.1 * R)}),
+                (0.6, {"top": (0.5, 0.0, 0.0), "body": (0.2, 0.0, 0.0)},
+                 {"base": (0.0, 0.15 * H, R * 0.6), "top": (0.0, 0.0, R * 0.3)}), (1.0, {}, {})]
+        for i in range(10):
+            r, mv = _keyed(keys, i / 9)
+            frames.append(pose(m, r, mv))
+        return frames, FPS, False, "floor"
+    if kind == "hit":
+        keys = [(0.0, {}, {}), (0.3, {"top": (-0.4, 0.0, 0.0)}, {"top": (0.0, 0.05 * H, -0.2 * R)}), (0.6, {
+            "top": (0.2, 0.0, 0.0)}, {}), (1.0, {}, {})]
+        for i in range(8):
+            r, mv = _keyed(keys, i / 7)
+            frames.append(pose(m, r, mv))
+        return frames, FPS, False, "floor"
+    if kind == "die":  # melts into a puddle
+        for i in range(12):
+            t = min(1.0, i / 10)
+            frames.append(pose(m, {"top": (0.2 * t, 0.0, 0.0)}, {"body": (0.0, -0.2 * H * t, 0.0),
+                                                                   "top": (0.0, -0.25 * H * t, 0.0)}))
+        return frames, FPS, False, "floor"
+    raise ValueError(f"unknown clip {kind!r}: use one of {CLIPS}")
+
+
+FRAMES = {"quadruped": _quad_frames, "bug": _bug_frames, "flyer": _flyer_frames, "slime": _slime_frames}
+
+
+def clips(m, kinds=CLIPS):
+    """Animation clips of a built creature: rigid frames that share its meshes.
+    Walking bodies keep their lowest foot on the ground; a dying one ends
+    lying on it."""
+    out = {}
+    feet = _feet(m)
+    for kind in kinds:
+        frames, fps, loop, ground = FRAMES[m.meta["plan"]](kind, m)
+        out[kind] = {"models": [place(f, ground, feet) for f in frames], "fps": fps, "loop": loop, "rigid": True}
+    return out

@@ -604,6 +604,26 @@ FOLK_SLOTS = [
     "crest_red", "crest_blue", "badge", "star_badge", "medic_cross", "visor", "polymer",
 ]
 
+# creatures (beasttex.py), in the folk layout so they share it with characters and items
+BEAST_SLOTS = [
+    "fur_grey", "fur_black", "fur_white", "fur_tawny", "fur_dark", "hide", "hide_grey", "skin_pink",
+    "scales_green", "scales_red", "scales_black", "scales_gold", "chitin_black", "chitin_brown", "chitin_red",
+    "slime_green", "slime_blue", "slime_purple", "membrane", "horn", "claw", "maw", "eye_red", "eye_yellow",
+    "eye_glow", "ecto", "feathers",
+    "rock", "moss", "ice",  # shared: golems
+]
+FOLK_SLOTS += BEAST_SLOTS
+BEAST_COLOURS = {
+    "fur_grey": (128, 124, 118), "fur_black": (40, 36, 34), "fur_white": (226, 222, 212),
+    "fur_tawny": (180, 132, 76), "fur_dark": (82, 60, 44), "hide": (120, 96, 80), "hide_grey": (110, 112, 108),
+    "skin_pink": (214, 150, 146), "scales_green": (70, 120, 60), "scales_red": (150, 46, 36),
+    "scales_black": (44, 46, 52), "scales_gold": (200, 160, 70), "chitin_black": (36, 34, 40),
+    "chitin_brown": (96, 64, 40), "chitin_red": (180, 30, 30), "slime_green": (110, 190, 60),
+    "slime_blue": (70, 140, 220), "slime_purple": (150, 80, 200), "membrane": (96, 72, 68), "horn": (170, 150, 120),
+    "claw": (226, 216, 190), "maw": (150, 50, 56), "eye_red": (210, 40, 30), "eye_yellow": (230, 190, 40),
+    "eye_glow": (120, 240, 255), "ecto": (150, 230, 220), "feathers": (50, 50, 60),
+}
+
 SKINS = ["skin_pale", "skin_light", "skin_tan", "skin_olive", "skin_brown", "skin_deep"]
 HAIRS = ["hair_black", "hair_brown", "hair_auburn", "hair_blonde", "hair_red", "hair_grey", "hair_white",
          "hair_blue", "hair_pink"]
@@ -643,18 +663,19 @@ FOLK_COLOURS = {
 def _folk_colours():
     out = {}
     for src in (FIXED_COLOURS, URBAN_COLOURS, KITBASH_COLOURS, RUSTIC_COLOURS, WILDS_COLOURS, NEON_COLOURS,
-                FOLK_COLOURS):
+                FOLK_COLOURS, BEAST_COLOURS):
         out.update({k: v for k, v in src.items() if k in FOLK_SLOTS})
     return out
 
 
 FOLK = register_layout(Layout(
-    "folk", FOLK_SLOTS, 8, 16, _folk_colours(),
+    "folk", FOLK_SLOTS, 8, 20, _folk_colours(),
     unlit={"glow", "fire", "rune_glow", "neon_cyan", "neon_pink", "light_strip", "screen", "blade_glow",
-           "magic_blue", "magic_purple", "magic_green", "visor"},
+           "magic_blue", "magic_purple", "magic_green", "visor", "eye_glow", "ecto"},
     graphic={"screen", "plaid", "pinstripe", "camo_cloth", "hi_vis", "tech_suit", "trim_gold", "trim_silver",
              "chainmail", "blade", "pages", "book_red", "book_blue", "book_brown", "coin", "crest_red", "crest_blue",
-             "badge", "star_badge", "medic_cross", "parchment", "panel_dark"} | set(FACES),
+             "badge", "star_badge", "medic_cross", "parchment", "panel_dark", "scales_green", "scales_red",
+             "scales_black", "scales_gold", "chitin_red", "feathers", "eye_red", "eye_yellow"} | set(FACES),
     cutout=set(FACES)))
 
 
@@ -681,6 +702,8 @@ DUNGEON_SLOTS = [
     # fittings, cloth and clutter
     "iron_bars", "cobweb", "portcullis", "door_iron", "door_dungeon", "trapdoor", "bones_decal", "blood_decal",
     "banner_red", "banner_blue", "banner_green", "tapestry", "candle_wax", "slime", "glowshroom", "gold_pile",
+    # house interiors and the ground over dungeon entrances (interiors kit)
+    "plaster", "daub", "window_leaded", "weathered", "fieldstone", "grass",
 ]
 
 DUNGEON_COLOURS = {
@@ -711,7 +734,8 @@ DUNGEON = register_layout(Layout(
     "dungeon", DUNGEON_SLOTS, 8, 16, _dungeon_colours(),
     unlit={"glow", "fire", "rune_glow", "magic_blue", "magic_purple", "magic_green", "lava", "rune_floor",
            "glowshroom"},
-    graphic={"brick", "ashlar", "carved", "moss_stone", "slate", "crate", "barrel", "door_plank", "stained_glass",
+    graphic={"window_leaded", "fieldstone", "brick", "ashlar", "carved", "moss_stone", "slate", "crate", "barrel",
+             "door_plank", "stained_glass",
              "pages", "book_red", "book_blue", "book_brown", "coin", "crest_red", "crest_blue", "chainmail", "blade",
              "dungeon_wall", "dungeon_wall_mossy", "dungeon_wall_cracked", "dungeon_brick", "crypt_wall", "ossuary",
              "sewer_brick", "wall_carving", "flagstone", "flagstone_dark", "floor_cracked", "floor_mossy",

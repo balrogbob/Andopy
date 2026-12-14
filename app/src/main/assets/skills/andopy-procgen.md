@@ -1,6 +1,6 @@
 ---
 name: andopy-procgen
-summary: Generated 3D game assets in Andopy — the bundled procibattle generator (tanks, soldiers, RTS buildings, fantasy/western/modern/cyber characters with walk/attack clips, items, medieval and modern towns, forests, dungeon levels with doors, props and torches) drawn on OpenGL ES with andopy_gui.procgen. Use for 3D games that need models without asset files. Read before writing one.
+summary: Generated 3D game assets in Andopy — the bundled procibattle generator (tanks, soldiers, RTS buildings, fantasy/western/modern/cyber characters with walk/attack clips, creatures, first-person weapons, items, medieval and modern towns, forests, furnished rooms, dungeon levels, hills and water, skies, weather, effects, decals, sounds and music, NPC dialogue) drawn and played on OpenGL ES with andopy_gui.procgen, with a loading screen helper. Use for 3D games that need assets without files. Read before writing one.
 ---
 # Generated assets: `andopy_gui.procgen`
 
@@ -40,6 +40,17 @@ gl.run(view, draw)
   merchant, blacksmith), `characters/western`, `characters/modern`, `characters/cyber`. Pass
   `style="stylized"` to build. Clips: idle, walk, run, attack, hit, die (and wave, cast, work if you
   ask: `procgen.clips(model, ["idle", "walk", "wave"])`). They face +z.
+- Creatures: `creatures/beast` (wolf, dire_wolf, fox, boar, bear, great_cat, giant_rat, lizard, drake),
+  `creatures/humanoid` (goblin, orc, troll, ogre...), `creatures/undead` (skeleton, zombie, ghost...),
+  `creatures/bug` (giant_spider, scorpion...), `creatures/slime`, `creatures/flyer`, `creatures/golem`.
+  Clips idle, walk, run, attack, hit, die; `model.meta["voice"]` maps alert/attack/hurt/die to
+  `(sound name, pitch)` for `procgen.play`.
+- First-person weapons: `fps/magic` (staff, wand, orb...), `fps/melee`, `fps/gun`, `fps/bow`, `fps/tool`,
+  `fps/fists`: arms and weapon, for `procgen.Viewmodel`.
+- Rooms: `interior/room` (tavern, cottage, shop, smithy, chapel, bedroom; furnished; `cutaway="front"`
+  leaves the south wall and ceiling off for a third-person camera). `model.meta["spots"]` has where
+  people go: `door`, `keeper`, `hearth`, `seats`, `work`, `beds` (`[x, y, z, yaw radians]`). Also
+  `interior/wall`, `floor`, `furniture`, `fireplace`, `stairs`, and `interior/entrance` (cave, crypt... ways down).
 - Items: `items/melee`, `items/ranged`, `items/shield`, `items/magic`, `items/consumable`
   (health_potion, ...), `items/treasure` (chest, coin_pile, gem, ...), `items/tool`, `items/headwear`.
 - Places: `medieval/building` (cottage, tavern, smithy, chapel, market_hall, windmill, ...),
@@ -69,6 +80,80 @@ gl.run(view, draw)
 - `procgen.sockets(model)`: world positions of named points, e.g. every `".../light"` of a dungeon's
   torches and braziers; `rig.sockets(matrix)` for a placed rig.
 
+## Loading screens
+Generating takes seconds on a phone. Write the setup as a generator that yields `(fraction, "what's next")`
+and let `procgen.Loader` run it a little each frame behind a progress bar:
+```python
+def make_world():
+    yield 0.0, "Raising the hills"
+    things["land"] = procgen.Terrain(procgen.landscape("hills", seed=4))
+    yield 0.5, "Building the village"
+    ...
+
+def draw(f):
+    if "loader" not in things:
+        things["loader"] = procgen.Loader(make_world(), "Generating")
+    if not things["loader"].run():               # about 50 ms of work a frame
+        things["loader"].screen(f, ui, note="Everything is generated, nothing is loaded")
+        return
+```
+`loader.window(f)` draws only the window (between `ui.new_frame` and `ui.render`). An error in a step is
+raised again with a note naming the step.
+
+## World: sky, weather, terrain, water
+- `sky = procgen.Sky("day"|"dawn"|"dusk"|"night"|"overcast"|"storm", seed)`: `sky.apply(r.lights)`
+  before begin (sun, ambient, fog), `scene.clear(sky.clear_colour)`, then `sky.draw(r)` first after begin.
+- `w = procgen.Weather("rain", seed, box=(40, 20, 40))` (clear, drizzle, rain, storm, snow, blizzard, hail,
+  fog, sandstorm, ashfall, embers, autumn): `w.step(dt, cam.position)`, `w.apply(r.lights)` after the sky,
+  `w.draw(r)` last. `w.preset["sky"]` names the sky to go with it, `["ambient"]` a sound loop, `["wet"]`
+  how wet; `w.struck` is True on a lightning frame.
+- `land = procgen.landscape("hills", seed, size=64, cell=2.0)` (plains, hills, mountains, island, canyon,
+  dunes, swamp, tundra): `land.height_at(x, z)` (arrays too), `land.heights` (edit them and make a new
+  `type(land)(heights, land.cell, None, None, land.palette)` to flatten a village in),
+  `land.scatter(...)`. Draw with `procgen.Terrain(land)`. `procgen.Water(width, depth, level, centre)`
+  is an animated water plane: `water.draw(r, time)`.
+
+## Effects, decals, sprites
+- `fx = procgen.Effects()`; `fx.spawn("explosion", pos, size)` plays once; `fire = fx.spawn("fire", pos,
+  1.5, hold=1e9, anchor=0)` loops until `fx.stop(fire)` (smoke, dust, sparks, debris, impact,
+  muzzle_flash, splash, scorch, tracer too). Each frame `fx.step(dt)`; `fx.draw(r)` after the opaque things.
+- `marks = procgen.Decals(["blood_splat", "scorch", "puddle"])`; `marks.add(name, x, z, y, size)` lays one
+  on the ground (`normal=` for walls); `marks.draw(r)`. Old ones go past `limit`.
+- `procgen.SpriteSheet(frames, blend="alpha"|"additive")` and `r.sprites(sheet, centres, sizes, frames,
+  colors, axis=None, anchor=0.5)`: camera-facing pictures (`axis=(0, 1, 0)` keeps flags and trees
+  upright); `r.quads(sheet, corners, ...)` for pictures on any four points.
+  `procgen.image_texture(rgba)` makes a texture of any picture, e.g. `procgen.emblem_image(seed)`,
+  `procgen.flag_image(seed)`, or procibattle's `ui.selection_circle(...)` and `ui.marker(...)`.
+- Sprite sheets are GL textures: make them (and Effects, Decals, Weather draws) inside draw or a Loader step.
+
+## Sound and music
+`procgen.play("sword_hit", volume, pitch, at=pos, camera=cam)` plays a generated sound, quieter and
+panned the further `at` is from the camera; `loop=True` returns a voice to `.fade(s)` or `.stop()`.
+Names: footstep_grass/stone/wood/gravel/water, sword_swing, sword_hit, flesh_hit, hurt, death_cry,
+growl, howl, roar, magic_bolt, spell_cast, fireball, explosion, gunshot, coin, pickup, potion_drink,
+chest_open, door_creak, quest_complete, level_up, ui_click, ui_confirm, ui_error, and loops amb_forest,
+amb_rain, amb_wind, amb_tavern, amb_dungeon, amb_cave, amb_fire, amb_night... (`procibattle.sfx.SOUNDS`).
+`music = procgen.Music("village"|"tavern"|"dungeon"|"exploration", seed)` renders in the background and
+starts when ready: call `music.update()` each frame, `music.stop()` to fade it. Without audio (a
+desktop) these quietly do nothing. Sounds and atlases are cached on disk per procibattle revision.
+
+## First person, LOD, wrecks, walkable floors
+- `staff = procgen.Viewmodel("fps/magic", "staff", seed=2)`: `staff.play("cast")`, `staff.update(dt,
+  moving)`, `staff.busy` while a clip plays, `staff.draw(r)` last (over everything, at the camera), and
+  `staff.socket(r, "focus")` for where a bolt starts. Use `scene.Camera(near=0.03)`.
+- `procgen.Lod(model, ratios=(1, 0.45, 0.2), distances=(40, 90), rig=True)` draws fewer triangles far
+  away; build the chain once with `procgen.lod_chain(model)` and pass `chain=` to share it.
+- `procgen.wreck(model, seed)` is a burnt, broken copy for destroyed vehicles and buildings.
+- `grid = procgen.nav(room_model, cell=0.25, agent_radius=0.3)`: the walkable floor. `grid.node_at(x, y, z)`,
+  `grid.nearest(...)`, `grid.centre(n)`, `grid.is_walkable(x, y, z)`, `grid.path(start, goal)`.
+
+## Characters with something to say
+`from procibattle import rpg`: `rpg.npc("innkeeper", seed, town_name="Thornbury")` gives a name, the
+fantasy character variant to draw, lines (greeting, idle, rumours...), a dialogue `tree` of nodes
+(`{"text", "options": [{"text", "next", "action"}]}`, starting at `"start"`; `action` "open_shop") and a
+`shop` of items with prices. Roles: innkeeper, merchant, blacksmith, guard, priest, farmer, mage, hunter,
+noble, beggar. Also `rpg.tavern(seed)`, `rpg.town(seed)`, `rpg.quest(...)`, `rpg.item(...)`, `rpg.loot(...)`.
+
 ## Picking and labels
 `procgen.screen_ray(cam, f, x, y)` gives the ray under a finger; `procgen.ray_plane(o, d, 0)` where it
 meets the ground; `procgen.ray_box(o, d, lo, hi)` hits a box. `procgen.project(cam, f, point)` gives a
@@ -79,6 +164,8 @@ world point's pixel (health bars and names with imgui's draw lists).
 - Building in a loop of many different seeds is slow on a phone; reuse a few looks.
 - Game objects in dicts that hold numpy arrays: `list.remove(obj)` compares them and fails; filter
   by identity instead (`items[:] = [x for x in items if x is not obj]`).
-- Examples to read: `fps_crypt.py` (dungeon crawler: generated levels, doors, lights, enemies),
-  `rts_skirmish.py` (picking, selection, pinch zoom, team colours, turrets), `rpg_village.py`
-  (third-person camera, NPC dialogue, item icons rendered with `scene.RenderTarget`).
+- Examples to read: `fps_crypt.py` (dungeon crawler: generated levels, doors, lights, creatures, a
+  staff viewmodel, sparks and decals, sounds and music), `rts_skirmish.py` (picking, selection, pinch
+  zoom, team colours, LOD tanks, wrecks, explosions, weather, flags), `rpg_village.py` (third-person
+  camera on generated hills, a pond, a weather cycle, an enterable tavern on a nav grid with a generated
+  innkeeper, wolves, item icons rendered with `scene.RenderTarget`). All three use `procgen.Loader`.

@@ -234,3 +234,51 @@ def contact_sheet(images, columns, background=(46, 50, 56), labels=None):
         cell = out[r * h:(r + 1) * h, c * w:(c + 1) * w]
         out[r * h:(r + 1) * h, c * w:(c + 1) * w] = img[:, :, :3] * a + cell * (1 - a)
     return out.astype(np.uint8)
+
+
+def first_person(model, atlas_image, width=480, height=270, fov=65.0, supersample=2, light=(-0.35, 0.8, 0.5),
+                 ambient=0.5, background=(46, 50, 56)):
+    """What a camera at the origin looking down -Z (+Y up) sees of a model in view
+    space, such as a first-person weapon: an RGB uint8 image. fov is vertical, in degrees."""
+    pos, uv, glow = model_arrays(model) if not isinstance(model, tuple) else model
+    tex = np.asarray(atlas_image)[:, :, :3].astype(float)
+    th, tw = tex.shape[:2]
+    W, H = width * supersample, height * supersample
+    S = max(W, H)  # rasterise on a square canvas, keep the middle rows
+    f = (H / 2) / math.tan(math.radians(fov) / 2)
+    v = pos.reshape(-1, 3, 3)
+    front = (v[:, :, 2] < -0.01).all(axis=1)  # whole triangles in front of the near plane
+    z = np.minimum(v[:, :, 2], -0.01)
+    sx = S / 2 + f * v[:, :, 0] / -z
+    sy = S / 2 - f * v[:, :, 1] / -z
+    e1, e2 = v[:, 1] - v[:, 0], v[:, 2] - v[:, 0]
+    n = np.cross(e1, e2)
+    nlen = np.linalg.norm(n, axis=1)
+    n = n / np.maximum(nlen, 1e-12)[:, None]
+    facing = (n * v[:, 0]).sum(1) < 0  # front faces point back at the camera
+    L = np.array(light, dtype=float)
+    L /= np.linalg.norm(L)
+    lum = np.where(glow == 1, 1.0, ambient + (1.0 - ambient) * 1.15 * np.clip(n @ L, 0, 1))
+    colour = np.zeros((S, S, 3)) + np.asarray(background, dtype=float)
+    zbuf = np.full((S, S), -np.inf)
+    for i in np.nonzero(front & facing & (nlen > 1e-12))[0]:
+        cov = _tri_coverage(sx, sy, i, S)
+        if cov is None:
+            continue
+        x0, y0, x1, y1, w0, w1, w2, inside = cov
+        depth = w0 * z[i, 0] + w1 * z[i, 1] + w2 * z[i, 2]
+        zb = zbuf[y0:y1 + 1, x0:x1 + 1]
+        draw = inside & (depth > zb)
+        if not draw.any():
+            continue
+        u = w0 * uv[i, 0, 0] + w1 * uv[i, 1, 0] + w2 * uv[i, 2, 0]
+        vv = w0 * uv[i, 0, 1] + w1 * uv[i, 1, 1] + w2 * uv[i, 2, 1]
+        tx = np.clip((u * tw).astype(int), 0, tw - 1)
+        ty = np.clip((vv * th).astype(int), 0, th - 1)
+        zb[draw] = depth[draw]
+        colour[y0:y1 + 1, x0:x1 + 1][draw] = (tex[ty, tx] * lum[i])[draw]
+    top = (S - H) // 2
+    left = (S - W) // 2
+    img = colour[top:top + H, left:left + W]
+    img = img.reshape(height, supersample, width, supersample, 3).mean((1, 3))
+    return np.clip(img, 0, 255).astype(np.uint8)

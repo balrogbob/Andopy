@@ -13,27 +13,43 @@ scorch marks and bullet holes on what is left.
 import math
 import random
 
+from . import atlas
 from .mesh import Mesh, Model, centroid
 
 BURNABLE = {"paint", "panel", "team", "insignia", "cloth", "canvas", "deck", "planks", "leaves", "pine", "palm",
             "glass", "glow", "window", "crate", "plaster", "camo_net", "roof_tile", "skin"}
+# other atlases name their materials by kind: these prefixes burn too (cloth_red, wood_oak, thatch, ...)
+BURNABLE_PREFIXES = ("cloth", "paint", "plaster", "thatch", "wood", "plank", "roof", "canvas", "leaves", "timber",
+                     "leather", "hair", "skin", "banner", "rug", "straw", "hay")
+# what burnt patches become, for atlases without a "char" material
+CHARRED = ("char", "paint_black", "dark_wood", "iron")
 
 
-def _burn(mesh, rng, amount, salt):
-    """Swap burnable materials for 'char' in patches (decided per 1.2 m cell)."""
+def burnt_material(layout_name):
+    """The material burnt patches use in an atlas layout."""
+    slots = atlas.layout(layout_name).slots
+    return next(m for m in CHARRED if m in slots)
+
+
+def burnable(mat):
+    return mat in BURNABLE or mat.startswith(BURNABLE_PREFIXES)
+
+
+def _burn(mesh, rng, amount, salt, char="char"):
+    """Swap burnable materials for char in patches (decided per 1.2 m cell)."""
     if amount <= 0:
         return mesh
     out = Mesh()
     cells = {}
     for tri in mesh.tris:
         mat = tri[6]
-        if mat in BURNABLE:
+        if burnable(mat):
             c = centroid(tri[:3])
             k = (int(c[0] // 1.2), int(c[1] // 1.2), int(c[2] // 1.2))
             if k not in cells:
                 cells[k] = random.Random(f"{salt}-{k}").random()
             if cells[k] < amount or mat in ("glass", "glow", "window"):
-                mat = "char"
+                mat = char
         out.tris.append(tri[:6] + (mat,))
     return out
 
@@ -42,6 +58,7 @@ def wreck(model, seed=0, burn=0.65):
     """A wrecked copy of a unit, prop or building model."""
     rng = random.Random(f"wreck-{model.name}-{seed}")
     kind = model.meta.get("kind", "prop")
+    char = burnt_material(model.meta.get("atlas", "rts"))
     out = Model(model.name + "_wreck", dict(model.meta, wreck=True, wreck_seed=seed))
     root_offset, root_rot = (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)
     if kind == "plane":
@@ -72,7 +89,7 @@ def wreck(model, seed=0, burn=0.65):
             rot = (rot[0] + rng.uniform(0.12, 0.25), rot[1], rot[2])  # barrel droops
         elif name.startswith("prop") or name == "radar":
             rot = (rot[0], rot[1], rot[2] + rng.uniform(0, 3))
-        mesh = _burn(part.mesh, rng, burn, f"{model.name}-{seed}-{name}")
+        mesh = _burn(part.mesh, rng, burn, f"{model.name}-{seed}-{name}", char)
         out.add(name, mesh, offset, rot, part.parent)
     return out
 

@@ -6,7 +6,12 @@ import android.os.Process
 import java.io.File
 
 object Workspace {
-    private const val EXAMPLES_VERSION = 5
+    private const val EXAMPLES_VERSION = 6
+
+    /** Examples rewritten in a version: replaced in workspaces from older versions (a copy that differs is kept as .bak). */
+    private val UPDATED = mapOf(
+        6 to setOf("fps_crypt.py", "rts_skirmish.py", "rpg_village.py"),
+    )
 
     /** Folder where the user's scripts live. Visible to file managers and over USB. */
     fun root(context: Context): File {
@@ -41,17 +46,27 @@ object Workspace {
 
     fun pipCache(context: Context): File = File(context.cacheDir, "pip").apply { mkdirs() }
 
-    /** Copies the bundled example scripts into the workspace, once per examples version. */
+    /**
+     * Copies the bundled example scripts into the workspace, once per examples version: new ones, and
+     * ones rewritten since the version installed before (an old copy that differs is kept as name.bak).
+     */
     fun installExamples(context: Context, prefs: Prefs) {
-        if (prefs.examplesVersion >= EXAMPLES_VERSION) return
+        val installed = prefs.examplesVersion
+        if (installed >= EXAMPLES_VERSION) return
         val dest = File(root(context), "examples").apply { mkdirs() }
         val assets = context.assets
+        val rewritten = if (installed == 0) emptySet<String>()
+            else UPDATED.filterKeys { it > installed }.values.flatten().toSet()
         assets.list("examples")?.forEach { name ->
             val out = File(dest, name)
+            val bundled = assets.open("examples/$name").use { it.readBytes() }
+            if (out.exists() && name in rewritten && !out.readBytes().contentEquals(bundled)) {
+                val backup = File(dest, "$name.bak")
+                backup.delete()
+                out.renameTo(backup)
+            }
             if (!out.exists()) {
-                assets.open("examples/$name").use { input ->
-                    out.outputStream().use { input.copyTo(it) }
-                }
+                out.writeBytes(bundled)
             }
         }
         prefs.examplesVersion = EXAMPLES_VERSION

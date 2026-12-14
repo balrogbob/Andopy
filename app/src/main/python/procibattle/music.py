@@ -16,6 +16,17 @@ fighting heats up:
         wavio.write_wav(f"music_{name}.wav", audio, music.RATE)   # stereo, loops seamlessly
 
 Stingers for the end of a match: music.stinger("victory", song) / ("defeat", song).
+
+Fantasy moods use the same machinery with their own instruments (harp, lute,
+flute, fiddle, drone, bells, hand drums) and their own pair of layers:
+
+    village       calm: harp, drone, bass        busy: + flute, lute, hand drum
+    tavern (3/4)  quiet: lute, bass, hand drum   lively: + fiddle tune, shaker
+    dungeon       calm: drone, bells             danger: + low strings, timpani, heartbeat drum
+    exploration   calm: pad, harp, flute         tension: + strings, pulsing bass, hats
+
+    song = music.compose_mood("tavern", seed=2)
+    loops = music.render_layers(song)            # {'quiet': ..., 'lively': ...}
 """
 
 import math
@@ -34,6 +45,7 @@ NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 PROGRESSIONS = {
     "minor": [[0, 5, 2, 6], [0, 3, 5, 4], [0, 6, 5, 6], [0, 5, 3, 4], [0, 3, 0, 4]],
     "major": [[0, 4, 5, 3], [0, 3, 4, 3], [0, 5, 3, 4], [0, 1, 4, 0]],
+    "dark": [[0, 1, 0, 6], [0, 5, 1, 0], [0, 3, 1, 0], [0, 0, 5, 1]],  # leaning on the flat second
 }
 
 LAYERS = {"calm": ["pad", "arp", "bass_soft"],
@@ -43,8 +55,25 @@ LAYERS = {"calm": ["pad", "arp", "bass_soft"],
 # General MIDI program numbers (0-based) for each track, and the MIDI channel
 GM = {"pad": (89, 0), "arp": (46, 1), "bass_soft": (38, 2), "bass_pulse": (38, 2), "bass_drive": (38, 2),
       "strings": (48, 3), "lead": (61, 4), "stabs": (61, 5), "perc_light": (0, 9), "drums": (0, 9),
-      "timpani": (47, 6)}
-DRUM_NOTES = {"kick": 36, "snare": 38, "hat": 42, "open_hat": 46, "tom_low": 45, "tom_high": 50, "crash": 49}
+      "timpani": (47, 6), "lute": (24, 7), "flute": (73, 8), "fiddle": (40, 10), "drone": (109, 11),
+      "bell": (14, 12), "harp": (46, 13), "hand_drum": (0, 9)}
+DRUM_NOTES = {"kick": 36, "snare": 38, "hat": 42, "open_hat": 46, "tom_low": 45, "tom_high": 50, "crash": 49,
+              "frame_low": 64, "frame_high": 63, "shaker": 70}
+
+MOODS = {
+    "village": {"scales": ["major", "mixolydian"], "tempos": [84, 92, 100], "beats": 4, "reverb": 0.25,
+                "layers": {"calm": ["harp", "drone", "bass_soft"],
+                           "busy": ["harp", "bass_soft", "flute", "lute", "hand_drum"]}},
+    "tavern": {"scales": ["dorian", "mixolydian", "major"], "tempos": [120, 132, 144], "beats": 3, "reverb": 0.12,
+               "layers": {"quiet": ["lute", "bass_soft", "hand_drum"],
+                          "lively": ["lute", "bass_soft", "hand_drum", "fiddle"]}},
+    "dungeon": {"scales": ["phrygian", "harmonic", "minor"], "tempos": [60, 66, 72], "beats": 4, "reverb": 0.45,
+                "layers": {"calm": ["drone", "bell"],
+                           "danger": ["drone", "bell", "strings", "timpani", "hand_drum"]}},
+    "exploration": {"scales": ["dorian", "mixolydian", "major", "minor"], "tempos": [80, 88, 96], "beats": 4,
+                    "reverb": 0.3, "layers": {"calm": ["pad", "harp", "flute"],
+                                              "tension": ["pad", "harp", "strings", "bass_pulse", "perc_light"]}},
+}
 
 
 class Song:
@@ -55,6 +84,7 @@ class Song:
         self.beats_per_bar, self.seed = beats_per_bar, seed
         self.tracks = {}
         self.chords = []  # per bar: list of midi pitches of the chord
+        self.mood, self.layers, self.reverb = "battle", LAYERS, 0.22
 
     @property
     def beats(self):
@@ -70,7 +100,7 @@ class Song:
     def describe(self):
         return {"tempo": self.tempo, "key": NOTE_NAMES[self.key % 12], "scale": self.scale, "bars": self.bars,
                 "seconds": round(self.seconds, 2), "tracks": {k: len(v) for k, v in self.tracks.items()},
-                "layers": {k: [t for t in v if t in self.tracks] for k, v in LAYERS.items()}}
+                "mood": self.mood, "layers": {k: [t for t in v if t in self.tracks] for k, v in self.layers.items()}}
 
 
 # --------------------------------------------------------------------------- composition
@@ -85,10 +115,14 @@ def _chord(song, degree, octave=4, size=3):
     return [_degree_pitch(song, degree + 2 * i, octave) for i in range(size)]
 
 
+RHYTHMS = {4: [[1, 1, 1, 1], [1.5, 0.5, 1, 1], [0.5, 0.5, 1, 2], [2, 1, 1], [1, 0.5, 0.5, 2], [3, 1], [1, 1, 2]],
+           3: [[1, 1, 1], [2, 1], [1.5, 0.5, 1], [0.5, 0.5, 1, 1], [1, 0.5, 0.5, 1], [0.5, 0.5, 0.5, 0.5, 1]]}
+
+
 def _melody_phrase(song, r, bars, start_bar, motif=None):
     """Four bars of melody built on chord tones with stepwise passing notes.
     Returns notes relative to start_bar and the motif (rhythm + contour) used."""
-    rhythms = [[1, 1, 1, 1], [1.5, 0.5, 1, 1], [0.5, 0.5, 1, 2], [2, 1, 1], [1, 0.5, 0.5, 2], [3, 1], [1, 1, 2]]
+    rhythms = RHYTHMS[song.beats_per_bar]
     if motif is None:
         motif = [(r.choice(rhythms), [r.choice([-2, -1, 1, 2, 0]) for _ in range(4)]) for _ in range(bars)]
     notes = []
@@ -100,7 +134,7 @@ def _melody_phrase(song, r, bars, start_bar, motif=None):
         beat = 0.0
         deg = chord_deg + r.choice([0, 2, 4])  # start each bar on a chord tone
         for i, length in enumerate(rhythm):
-            strong = beat in (0.0, 2.0)
+            strong = beat == 0.0 or (song.beats_per_bar == 4 and beat == 2.0)
             if strong:  # snap to the nearest chord tone
                 options = [chord_deg + k for k in (0, 2, 4, 7)]
                 deg = min(options, key=lambda o: abs(o - deg))
@@ -180,16 +214,113 @@ def compose(seed=0, scale=None, key=None, tempo=None, bars=16):
             for p in _chord(song, deg, 4):
                 song.add("stabs", t0 + hit, 0.3, p, 0.6)
 
-    # lead melody, phrases A A' B A
-    for start in range(0, bars, 16):
+    _tune(song, r, "lead")
+    return song
+
+
+ENDINGS = {4: [[2, 2], [1, 1, 2], [3, 1]], 3: [[2, 1], [1, 1, 1], [3]]}
+
+
+def _tune(song, r, track, transpose=0, velocity=1.0):
+    """A melody in phrases A A' B A (four bars each) on the song's chords."""
+    end = song.bars * song.beats_per_bar
+    for start in range(0, song.bars, 16):
         phrase_a, motif_a = _melody_phrase(song, r, 4, start)
-        varied = motif_a[:3] + [(r.choice([[2, 2], [1, 1, 2], [3, 1]]), motif_a[3][1])]
+        varied = motif_a[:3] + [(r.choice(ENDINGS[song.beats_per_bar]), motif_a[3][1])]
         phrase_a2, _ = _melody_phrase(song, r, 4, start + 4, varied)
         phrase_b, _ = _melody_phrase(song, r, 4, start + 8)
         phrase_a3, _ = _melody_phrase(song, r, 4, start + 12, motif_a)
-        for n in phrase_a + phrase_a2 + phrase_b + phrase_a3:
-            if n[0] < bars * bpb:
-                song.add("lead", *n)
+        for t, length, pitch, vel in phrase_a + phrase_a2 + phrase_b + phrase_a3:
+            if t < end:
+                song.add(track, t, length, pitch + transpose, vel * velocity)
+
+
+def compose_mood(mood, seed=0, scale=None, key=None, tempo=None, bars=16):
+    """Compose a looping fantasy piece for a place (see MOODS and the module docstring).
+    render_layers() then gives that mood's two layers."""
+    spec = MOODS[mood]
+    r = random.Random(f"music-{mood}-{seed}")
+    scale = scale or r.choice(spec["scales"])
+    key = key if key is not None else r.randrange(12)
+    if isinstance(key, str):
+        key = NOTE_NAMES.index(key.upper())
+    tempo = tempo or r.choice(spec["tempos"])
+    bars = max(4, (bars + 3) // 4 * 4)
+    bpb = spec["beats"]
+    song = Song(tempo, key, scale, bars, beats_per_bar=bpb, seed=seed)
+    song.mood, song.layers, song.reverb = mood, spec["layers"], spec["reverb"]
+    family = "dark" if mood == "dungeon" else "major" if scale in ("major", "mixolydian") else "minor"
+    a, b = r.choice(PROGRESSIONS[family]), r.choice(PROGRESSIONS[family])
+    song.progression = ((a * 2 + b + a) * (bars // 16 + 1))[:bars]
+    tracks = {t for layer in spec["layers"].values() for t in layer}
+    roll = r.choice([[0, 1, 2, 3, 4, 3, 2, 1], [0, 2, 1, 3, 2, 4, 3, 1], [4, 3, 2, 1, 0, 1, 2, 3]])
+
+    for bar in range(bars):
+        deg = song.progression[bar]
+        song.chords.append(_chord(song, deg, 3))
+        t0 = bar * bpb
+        root = _degree_pitch(song, deg, 2)
+        if "pad" in tracks:
+            for p in _chord(song, deg, 4):
+                song.add("pad", t0, bpb, p, 0.45)
+        if "harp" in tracks:  # rolling eighths over two octaves
+            tones = _chord(song, deg, 3, 5)
+            for i in range(bpb * 2):
+                song.add("harp", t0 + i * 0.5, 1.5, tones[roll[i % 8]], 0.6 if i % 2 else 0.75)
+        if "drone" in tracks and bar % 4 == 0:  # tonic and fifth, held through the phrase
+            for p in (_degree_pitch(song, 0, 2), _degree_pitch(song, 4, 2)):
+                song.add("drone", t0, 4 * bpb, p, 0.5)
+        if "bass_soft" in tracks:
+            if bpb == 3:
+                song.add("bass_soft", t0, 1, root, 0.7)
+            else:
+                song.add("bass_soft", t0, 2, root, 0.6)
+                song.add("bass_soft", t0 + 2, 2, root + (7 if r.random() < 0.4 else 0), 0.5)
+        if "lute" in tracks:
+            if bpb == 3:  # oom-pa-pa: low root, then two strummed chords
+                song.add("lute", t0, 1, root + 12, 0.75)
+                for beat in (1, 2):
+                    for i, p in enumerate(_chord(song, deg, 4)):
+                        song.add("lute", t0 + beat + i * 0.04, 0.9, p, 0.55)
+            else:  # strummed on beats one and three
+                for beat in (0, 2):
+                    for i, p in enumerate(_chord(song, deg, 3, 4)):
+                        song.add("lute", t0 + beat + i * 0.05, 1.8, p, 0.5)
+        if "bell" in tracks and r.random() < 0.5:
+            song.add("bell", t0 + r.choice([0, 1, 2, 2.5]), 2, r.choice(_chord(song, deg, 5)), 0.5)
+        if "strings" in tracks:
+            low = 2 if mood == "dungeon" else 3
+            for p in _chord(song, deg, low)[:2]:
+                song.add("strings", t0, bpb, p, 0.5)
+            song.add("strings", t0, bpb, _degree_pitch(song, deg + 4, low + 1), 0.45)
+        if "timpani" in tracks and bar % 4 == 0:
+            for i in range(8):  # a swelling roll into the phrase
+                song.add("timpani", t0 + i * 0.125, 0.25, _degree_pitch(song, 0, 2), 0.3 + i * 0.07)
+        if "bass_pulse" in tracks:
+            for i in range(bpb * 2):
+                song.add("bass_pulse", t0 + i * 0.5, 0.4, root, 0.65 if i % 2 == 0 else 0.45)
+        if "perc_light" in tracks:
+            for i in range(bpb * 2):
+                song.add("perc_light", t0 + i * 0.5, 0.25, "hat", 0.3 if i % 2 else 0.45)
+        if "hand_drum" in tracks:
+            if mood == "dungeon":  # slow heartbeat
+                song.add("hand_drum", t0, 0.5, "frame_low", 0.8)
+                song.add("hand_drum", t0 + 0.4, 0.5, "frame_low", 0.55)
+            elif bpb == 3:
+                song.add("hand_drum", t0, 0.5, "frame_low", 0.85)
+                for beat in (1, 2):
+                    song.add("hand_drum", t0 + beat, 0.5, "frame_high", 0.6)
+                for i in range(6):
+                    song.add("hand_drum", t0 + i * 0.5, 0.25, "shaker", 0.45 if i % 2 else 0.3)
+            else:
+                for beat, name, vel in ((0, "frame_low", 0.8), (1.5, "frame_high", 0.5), (2.5, "frame_high", 0.55),
+                                        (3, "frame_low", 0.6)):
+                    song.add("hand_drum", t0 + beat, 0.5, name, vel)
+
+    if "flute" in tracks:
+        _tune(song, r, "flute", transpose=12, velocity=0.9)
+    if "fiddle" in tracks:
+        _tune(song, r, "fiddle", transpose=12)
     return song
 
 
@@ -359,6 +490,40 @@ def _voice(instrument, pitch, seconds, vel, rng):
         x = np.tanh(x * 1.5)
         env = _adsr(n, 0.02 if instrument == "lead" else 0.008, 0.25, 0.75 if instrument == "lead" else 0.3, 0.1)
         return x * env * vel * (0.45 if instrument == "lead" else 0.3)
+    if instrument == "harp":
+        n = int((seconds + 1.2) * RATE)
+        x = _additive(f, n, lambda k: 1 / k ** 1.6, lambda k: 1.2 + k * 0.9)
+        return x * _adsr(n, 0.002, 2.0, 0.0, 0.3) * vel * 0.55
+    if instrument == "lute":
+        n = int((seconds + 0.3) * RATE)
+        # plucked near the bridge: a comb in the harmonics, the upper ones dying fast
+        x = _additive(f, n, lambda k: abs(math.sin(math.pi * k * 0.18)) / k, lambda k: 2.5 + k * 2.8)
+        return x * _adsr(n, 0.002, 0.6, 0.0, 0.08) * vel * 0.6
+    if instrument == "flute":
+        n = int((seconds + 0.15) * RATE)
+        x = _additive(f, n, lambda k: (1.0, 0.25, 0.12)[k - 1] if k <= 3 else 0, vibrato=0.006, rng=rng)
+        breath = _fft_lowpass(rng.standard_normal(n), min(f * 3, 9000)) * 0.12
+        return (x + breath) * _adsr(n, 0.06, 0.3, 0.8, 0.12) * vel * 0.45
+    if instrument == "fiddle":
+        n = int((seconds + 0.12) * RATE)
+        x = _additive(f, n, lambda k: 1 / k, vibrato=0.007, rng=rng)
+        bow = _fft_lowpass(rng.standard_normal(n), 5000) * 0.05
+        return (x + bow) * _adsr(n, 0.05, 0.2, 0.85, 0.08) * vel * 0.35
+    if instrument == "drone":
+        n = int((seconds + 1.0) * RATE)
+        t = np.arange(n) / RATE
+        x = sum(_additive(f, n, lambda k: (1.0 if k % 2 else 0.45) / k ** 0.8, detune=d, rng=rng)
+                for d in (-0.002, 0.002)) / 2
+        return x * (0.85 + 0.15 * np.sin(2 * np.pi * 0.21 * t)) * _adsr(n, 1.2, 2.0, 0.9, 1.0) * vel * 0.4
+    if instrument == "bell":
+        n = int((seconds + 2.0) * RATE)
+        t = np.arange(n) / RATE
+        x = np.zeros(n)
+        for ratio, amp, decay in ((0.5, 0.5, 0.9), (1.0, 1.0, 1.4), (1.19, 0.5, 2.0), (1.56, 0.35, 2.6),
+                                  (2.0, 0.4, 3.2), (2.51, 0.25, 4.0), (3.01, 0.2, 5.0)):
+            if f * ratio < RATE * 0.45:
+                x += amp * np.sin(2 * np.pi * f * ratio * t + rng.random() * 6.283) * np.exp(-decay * t)
+        return x * np.clip(t / 0.003, 0, 1) * vel * 0.3
     if instrument == "timpani":
         n = int((seconds + 1.0) * RATE)
         t = np.arange(n) / RATE
@@ -397,6 +562,20 @@ def _drum(name, vel, rng):
         f0 = 95 if name == "tom_low" else 150
         f = f0 * (1 + 0.5 * np.exp(-t * 18))
         return np.sin(2 * np.pi * np.cumsum(f) / RATE) * np.exp(-t * 7) * vel * 0.8
+    if name.startswith("frame"):  # a frame drum: a thumped skin with a little rattle
+        n = int(0.5 * RATE)
+        t = np.arange(n) / RATE
+        f0 = 78 if name == "frame_low" else 185
+        f = f0 * (1 + 0.25 * np.exp(-t * 30))
+        x = np.sin(2 * np.pi * np.cumsum(f) / RATE) * np.exp(-t * (8 if name == "frame_low" else 16))
+        slap = _fft_lowpass(rng.standard_normal(n), 2500) * np.exp(-t * 60) * (0.2 if name == "frame_low" else 0.5)
+        return (x + slap) * vel * 0.8
+    if name == "shaker":
+        n = int(0.12 * RATE)
+        t = np.arange(n) / RATE
+        w = rng.standard_normal(n)
+        w = w - _fft_lowpass(w, 4500)
+        return w * np.clip(t / 0.015, 0, 1) * np.exp(-t * 35) * vel * 0.3
     if name == "crash":
         n = int(2.0 * RATE)
         t = np.arange(n) / RATE
@@ -410,7 +589,10 @@ TRACK_MIX = {  # gain, pan (-1 left .. 1 right)
     "pad": (0.55, 0.0), "arp": (0.42, 0.35), "bass_soft": (0.7, 0.0), "bass_pulse": (0.6, 0.0),
     "bass_drive": (0.55, 0.0), "strings": (0.5, -0.3), "lead": (0.55, 0.1), "stabs": (0.42, -0.15),
     "perc_light": (0.55, 0.2), "drums": (0.75, 0.0), "timpani": (0.7, -0.1),
+    "harp": (0.5, -0.3), "lute": (0.55, -0.25), "flute": (0.5, 0.25), "fiddle": (0.55, 0.3),
+    "drone": (0.45, 0.0), "bell": (0.4, 0.4), "hand_drum": (0.65, 0.1),
 }
+CUTOFFS = {"pad": 1400, "strings": 2600, "drone": 1800, "fiddle": 4000}  # per-track lowpass (Hz)
 
 
 def render_track(song, name, seed=0):
@@ -434,10 +616,8 @@ def render_track(song, name, seed=0):
         i = int(start * spb * RATE)
         j = min(i + len(x), len(out))
         out[i:j] += x[:j - i]
-    if name == "pad":
-        out = _fft_lowpass(out, 1400)
-    elif name == "strings":
-        out = _fft_lowpass(out, 2600)
+    if name in CUTOFFS:
+        out = _fft_lowpass(out, CUTOFFS[name])
     return out
 
 
@@ -470,8 +650,8 @@ def mix(song, tracks, loop=True, reverb=0.22, seed=0):
 
 
 def render_layers(song, seed=0):
-    """{'calm', 'tension', 'battle'} -> stereo loops of identical length."""
-    return {name: mix(song, tracks, loop=True, seed=seed) for name, tracks in LAYERS.items()}
+    """The song's layers (for a battle theme {'calm', 'tension', 'battle'}) -> stereo loops of identical length."""
+    return {name: mix(song, tracks, loop=True, reverb=song.reverb, seed=seed) for name, tracks in song.layers.items()}
 
 
 def render_stinger(kind, song=None, seed=0):

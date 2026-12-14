@@ -1,4 +1,5 @@
-"""Synthesized sound effects: weapons, explosions, engines, UI and unit chirps.
+"""Synthesized sound effects: weapons, explosions, engines, UI and unit chirps, plus (from
+foley.py) fantasy effects, footsteps, creature voices and ambient loops.
 
 Needs numpy. Every sound is built from oscillators, filtered noise and
 envelopes, so there are no sample files. Each takes a seed (small random
@@ -9,7 +10,8 @@ multiplier (a faction's "voice"); engine sounds loop seamlessly.
     wavio.write_wav("boom.wav", sfx.make("explosion", seed=2))
 """
 
-import math
+
+import importlib
 
 import numpy as np
 
@@ -187,7 +189,7 @@ def explosion(rng, pitch=1.0, size=1.0):
     for _ in range(int(25 * size)):
         i = rng.integers(int(0.05 * RATE), n - 400)
         crackle[i:i + 300] += noise(300 / RATE, rng) * exp_decay(300 / RATE, 0.003) * rng.uniform(0.2, 0.6)
-    mix = drive(rumble * 1.5 + blast * 1.4 + sub * 1.0, 2.0)
+    mix = drive(rumble * 1.5 + blast * 1.4 + sub, 2.0)
     mix = darken(mix, 5000 * pitch, 180) + crackle * exp_decay(d, 0.6 * size) * 0.5
     return normalize(reverb(mix, rng, 0.8, 0.3, 1.2 * size))
 
@@ -300,7 +302,7 @@ def build_complete(rng, pitch=1.0):
 def alarm(rng, pitch=1.0):
     d = 2.0
     n = int(round(d * RATE))
-    sweep = 600 + 300 * np.sin(2 * np.pi * np.arange(n) / RATE * 1.0 - np.pi / 2)
+    sweep = 600 + 300 * np.sin(2 * np.pi * np.arange(n) / RATE - np.pi / 2)
     return normalize(make_loop(lowpass(osc(sweep * pitch, shape="square"), 2500), 0.05), 0.7)
 
 
@@ -345,6 +347,10 @@ SOUNDS = {
     "ack_select": ack_select, "ack_move": ack_move, "ack_attack": ack_attack, "unit_lost": unit_lost,
 }
 LOOPING = {"engine_tank", "engine_truck", "engine_prop", "engine_jet", "engine_boat", "alarm"}
+
+# fantasy and adventure sounds, creature voices and ambient loops: foley builds on
+# the helpers above and adds its sounds to SOUNDS and LOOPING (whichever is imported first)
+importlib.import_module(".foley", __package__)
 
 
 def make(name, seed=0, pitch=1.0):

@@ -100,6 +100,146 @@ def test_picking():
     check("ray_box misses", procgen.ray_box(o, d, (10, -1, 10), (12, 1, 12)) is None)
 
 
+def render(cam, draw, size=(160, 120)):
+    """Draws a frame offscreen with draw(renderer) between begin and end; returns its pixels (top row first)."""
+    w, h = size
+    view = gl.OffscreenView(w, h)
+    with view.frame() as f:
+        r = procgen.renderer()
+        scene.clear((0, 0, 0, 1))
+        r.begin(cam, f)
+        draw(r)
+        r.end()
+        img = np.frombuffer(gl.gles.glReadPixels(0, 0, w, h, gl.gles.GL_RGBA, gl.gles.GL_UNSIGNED_BYTE),
+                            np.uint8).reshape(h, w, 4)[::-1]
+    return img
+
+
+def lit(img):
+    return float((img[..., :3].astype(int).sum(axis=2) > 30).mean())
+
+
+def test_loader():
+    def steps():
+        yield 0.0, "first"
+        yield 0.5, "second"
+        yield "third"
+        return "made"
+
+    loader = procgen.Loader(steps(), "Testing", budget=-1.0)  # a budget already spent: one step a run
+    check("a loader steps once a run", not loader.run() and loader.label == "first")
+    check("it keeps the fraction and label", not loader.run() and (loader.fraction, loader.label) == (0.5, "second"))
+    check("a bare label keeps the fraction", not loader.run() and (loader.fraction, loader.label) == (0.5, "third"))
+    check("it ends with the result", loader.run() and loader.done and loader.result == "made" and loader.fraction == 1)
+
+    def broken():
+        yield 0.1, "Carving"
+        raise ValueError("no room")
+
+    bad = procgen.Loader(broken(), budget=10.0)
+    try:
+        bad.run()
+        check("a failing step raises", False)
+    except ValueError as e:
+        check("the error says which step", any("Carving" in n for n in getattr(e, "__notes__", [])))
+
+
+def test_sky_terrain_and_water():
+    land = procgen.landscape("hills", seed=2, size=16, cell=2.0)
+    terrain = procgen.Terrain(land, chunks=2)
+    check("terrain heights match the land", abs(terrain.height_at(3.0, -5.0) - land.height_at(3.0, -5.0)) < 1e-9)
+    sky = procgen.Sky("dusk", 1, 128)
+    lights = sky.apply(procgen.Lights())
+    check("a sky sets the sun and fog", lights.fog_far > lights.fog_near > 0 and len(lights.sun) == 3)
+    pond = procgen.Water(10, 10, land.water or 0.0, seed=1)
+    top = max(float(land.heights.max()), 1.0)
+    cam = scene.Camera(position=(0, top + 18, 22), target=(0, 0, 0), fov=60, far=200)
+    img = render(cam, lambda r: (sky.draw(r), terrain.draw(r, 0.5), pond.draw(r, 0.5)))
+    check("the sky fills the background", lit(img[:10]) > 0.9)
+    check("the land is drawn", lit(img[60:]) > 0.9 and img[60:, :, :3].std() > 3)
+
+
+def test_sprites_effects_decals_weather():
+    got = {}
+
+    def scene_(r):  # sprite sheets are textures: made while GL runs, so inside the frame
+        fx = got["fx"] = procgen.Effects()
+        got["blast"] = fx.spawn("explosion", (0, 1, 0), 3.0)
+        got["fire"] = fx.spawn("fire", (2, 0, 0), 1.5, hold=1e9, anchor=0.0)
+        fx.step(0.3)
+        marks = procgen.Decals(["scorch", "blood_splat", "rune_circle"], seed=1, size=32)
+        marks.add("scorch", 0, 0, size=3)
+        marks.add("rune_circle", -2, 1, size=2)
+        rain = got["rain"] = procgen.Weather("rain", 1, box=(10, 8, 10), limit=300)
+        for _ in range(10):
+            rain.step(0.05, np.array([0.0, 4.0, 0.0]))
+        got["sheet"] = procgen.SpriteSheet([np.full((8, 8, 4), 255, np.uint8)] * 4, fps=10)
+        marks.draw(r)
+        fx.draw(r)
+        rain.draw(r)
+
+    cam = scene.Camera(position=(0, 5, 9), target=(0, 0.5, 0), fov=60, far=100)
+    img = render(cam, scene_)
+    check("effects, decals and rain draw", lit(img) > 0.01)
+    fx, rain, sheet = got["fx"], got["rain"], got["sheet"]
+    check("effects play", len(fx.live) == 2 and got["blast"]["t"] > 0)
+    check("weather makes particles", rain.particles.count > 50)
+    lights = procgen.Lights()
+    before = lights.sun
+    rain.apply(lights)
+    check("rain dims the sun", sum(lights.sun) < sum(before))
+    fx.stop(got["fire"])
+    for _ in range(100):
+        fx.step(0.1)
+    check("one-shot effects end; stopped loops go", not fx.live)
+    check("a sprite sheet loops its frames", sheet.count == 4 and sheet.frame_at(0.25) == 2
+          and sheet.frame_at(0.45) == 0)
+
+
+def test_creatures_viewmodels_lod_and_more():
+    wolf = procgen.Rig(procgen.build("creatures/beast", "wolf", seed=1))
+    check("four-legged creatures get their own clips", {"idle", "run", "attack", "die"} <= set(wolf.clips))
+    check("creatures have voices", wolf.model.meta["voice"]["alert"][0] in ("howl", "growl"))
+    staff = procgen.Viewmodel("fps/magic", "staff", seed=2)
+    staff.play("cast")
+    check("a viewmodel plays a clip", staff.busy)
+    for _ in range(60):
+        staff.update(0.05, moving=True)
+    check("and goes back to idle", not staff.busy)
+    tank = procgen.build("rts/tank", "light", seed=1)
+    lod = procgen.Lod(tank, ratios=(1.0, 0.3), distances=(30.0,))
+    near = scene.Camera(position=(0, 3, 8), target=(0, 0, 0))
+    far = scene.Camera(position=(0, 3, 80), target=(0, 0, 0))
+    picks = []
+    for c in (near, far):
+        view = gl.OffscreenView(32, 32)
+        with view.frame() as f:
+            r = procgen.renderer()
+            r.begin(c, f)
+            picks.append(lod.pick(r))
+            r.end()
+    check("lod picks fewer triangles far away", picks[0] is not picks[1])
+    check("a wreck is still a model", procgen.wreck(tank, seed=1).world_mesh().tris)
+    check("emblems and flags are images", procgen.emblem_image(1).shape[2] == 4 and procgen.flag_image(2).ndim == 3)
+    room = procgen.build("interior/room", "tavern", seed=3, cutaway="front")
+    grid = procgen.nav(room, cell=0.25, agent_radius=0.3)
+    door, keeper = room.meta["spots"]["door"], room.meta["spots"]["keeper"]
+    path = grid.path(door[:3], (keeper[0], 0.0, keeper[2] + 0.8))
+    check("the tavern's floor leads from the door to the bar", path)
+
+
+def test_sound_without_audio():
+    data = procgen.samples("coin", 1)
+    check("sounds are generated as samples", data.ndim >= 1 and len(data) > 1000)
+    check("the same sound comes from the cache", np.array_equal(procgen.samples("coin", 1), data))
+    if procgen.audio() is None:  # a desktop without andopy_audio: playing is quietly nothing
+        check("play does nothing without audio", procgen.play("coin") is None)
+        music = procgen.Music("village", 1)
+        music.update()
+        check("music waits quietly without audio", not music.ready)
+    check("the cache is kept per procibattle revision", os.path.basename(procgen.cache_dir()) == procgen._revision())
+
+
 # --------------------------------------------------------------------------- the games
 
 def test_fps():
