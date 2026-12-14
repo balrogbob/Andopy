@@ -362,9 +362,10 @@ def _line(cell, side, n):
     return [(cell[0] + dx * k, cell[1] + dz * k) for k in range(n)]
 
 
-def straight_link(f, start, travel):
-    """A straight flight whose bottom cell is `start`, rising toward `travel`."""
-    cells = _line(start, travel, 2)
+def straight_link(f, start, travel, length=2):
+    """A straight flight whose bottom cell is `start`, rising toward `travel`
+    over `length` cells (2: a stair; an escalator up a tall storey takes 4)."""
+    cells = _line(start, travel, length)
     back = OPPOSITE[travel]
     approach = [_line(start, back, 2)[1]]
     landing = [_line(cells[-1], travel, 2)[1]]

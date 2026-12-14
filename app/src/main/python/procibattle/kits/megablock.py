@@ -414,20 +414,22 @@ def mast():
     return _one("mast", m)
 
 
-def escalator(height=4.0):
-    """An escalator one cell wide rising toward -z over two cells (from z = 2
-    to -2) to `height`: steps, glass balustrades with rubber handrails and
-    lit skirts (the walkable kit places it like a straight stair)."""
+def escalator(height=4.0, cells=2):
+    """An escalator one cell wide rising toward -z over `cells` cells (from
+    z = cells to -cells: two for a low storey, four keeps a tall one walkable)
+    to `height`: steps, glass balustrades with rubber handrails and lit
+    skirts (the walkable kit places it like a straight stair)."""
     m = Mesh()
     n = max(int(round(height / 0.2)), 2)
-    run = 2 * C - 0.8
+    half = cells * C / 2
+    run = 2 * half - 0.8
     rise, step = height / n, run / n
     w = 1.0
-    m.merge(box(w, 0.04, 0.4, "tread_plate", center=(0.0, 0.0, C - 0.2)))
-    m.merge(box(w, 0.04, 0.4, "tread_plate", center=(0.0, height - 0.02, -C + 0.2)))
+    m.merge(box(w, 0.04, 0.4, "tread_plate", center=(0.0, 0.0, half - 0.2)))
+    m.merge(box(w, 0.04, 0.4, "tread_plate", center=(0.0, height - 0.02, -half + 0.2)))
     for k in range(n):
         top = (k + 1) * rise
-        z = C - 0.4 - step * (k + 0.5)
+        z = half - 0.4 - step * (k + 0.5)
         m.merge(box(w, 0.06, step + 0.02, {"top": "escalator", "default": "metal"}, center=(0.0, top - 0.03, z)))
         m.merge(box(w, rise - 0.04, 0.03, "metal", center=(0.0, top - rise / 2 - 0.03, z + step / 2 - 0.015)))
     slope = math.atan2(height, run)

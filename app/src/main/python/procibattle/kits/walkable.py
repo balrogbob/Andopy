@@ -928,9 +928,10 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
         for n_link, k in enumerate(plan.links_from(f)):
             sname = f"{pre}stairs" if n_link == 0 else f"{pre}stairs_{n_link + 1}"
             if k.kind == "straight":
-                mid = ((plan.x(k.cells[0][0]) + plan.x(k.cells[1][0])) / 2,
-                       (plan.z(k.cells[0][1]) + plan.z(k.cells[1][1])) / 2)
-                flight = st["straight_fn"](h) if st.get("straight_fn") else I.stairs("straight", seed, h)
+                mid = ((plan.x(k.cells[0][0]) + plan.x(k.cells[-1][0])) / 2,
+                       (plan.z(k.cells[0][1]) + plan.z(k.cells[-1][1])) / 2)
+                flight = st["straight_fn"](h, len(k.cells)) if st.get("straight_fn") else \
+                    I.stairs("straight", seed, h)
                 asm.place(out, flight, (mid[0], y, mid[1]), RISE[k.exit], sname)
             elif k.kind == "spiral":
                 xs = [plan.x(c[0]) for c in k.cells]

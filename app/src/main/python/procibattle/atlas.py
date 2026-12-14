@@ -892,6 +892,66 @@ MEGA = register_layout(Layout(
     cutout={"chainlink"}))
 
 
+# --------------------------------------------------------------------------- shopping malls ("mall")
+
+MALL_SLOTS = [
+    # shared with the other layouts (painted the same way)
+    "metal", "gunmetal", "steel", "chrome", "rubber", "glass", "glow", "grille",
+    "concrete", "cast_concrete", "brick", "brick_buff", "plaster", "white_paint", "stone", "marble",
+    "paving", "asphalt", "kerb", "road_white", "gravel", "lawn", "hedge", "mulch", "flowers",
+    "roof_tar", "roof_metal", "panel_light", "panel_dark", "wall_tile", "louvre", "vent", "hazard", "galvanised",
+    "chainlink", "lamp_white", "lamp_red", "lamp_green", "poster", "shopfront", "awning_red", "awning_blue",
+    "plastic_grey", "plastic_blue", "plastic_green", "leather", "cloth_red", "cloth_blue",
+    "wood_light", "oak", "dark_wood", "rug", "water", "leaves", "bark", "terracotta", "vending", "menu_board",
+    "screen", "paint_red", "paint_yellow", "crate", "canvas",
+    # inside (the modern layout's)
+    "carpet_grey", "carpet_tile", "floor_tile", "tile_dark", "terrazzo", "laminate", "lino",
+    "drywall", "paint_cream", "paint_sage", "paint_slate", "paint_accent", "ceiling_tile", "light_panel",
+    "wood_veneer", "door_flush", "door_glass", "lift_door", "lift_panel", "exit_sign", "floor_sign",
+    "fabric_grey", "fabric_blue", "fabric_teal", "monitor", "tv_screen", "artwork",
+    "appliance", "countertop", "kitchen_tile", "bath_tile", "mirror", "porcelain", "render", "cladding", "spandrel",
+    # from the megablock, the tombs and the city
+    "escalator", "tread_plate", "roll_shutter", "graffiti", "pool_tile", "sign_parking", "moss", "rubble",
+    "plywood", "apple", "orange", "bread", "light_strip",
+    # the mall's own (malltex.py)
+    "mall_floor", "food_court_tile", "brand_sign", "brand_sign_2", "directory", "skylight", "goods_shelf",
+    "produce", "clothes", "cinema_carpet", "cinema_screen", "dirty_floor", "stained_ceiling", "broken_glass",
+    "dead_panel", "grime_wall",
+]
+
+MALL_COLOURS = {
+    "mall_floor": (226, 218, 200), "food_court_tile": (232, 222, 200), "brand_sign": (120, 60, 60),
+    "brand_sign_2": (60, 70, 120), "directory": (200, 202, 206), "skylight": (190, 220, 248),
+    "goods_shelf": (150, 120, 90), "produce": (170, 110, 50), "clothes": (140, 120, 120),
+    "cinema_carpet": (54, 24, 50), "cinema_screen": (230, 220, 200), "dirty_floor": (170, 160, 140),
+    "stained_ceiling": (214, 208, 196), "broken_glass": (170, 190, 190), "dead_panel": (196, 198, 200),
+    "grime_wall": (200, 192, 170),
+}
+
+
+def _mall_colours():
+    out = {}
+    for src in (FIXED_COLOURS, URBAN_COLOURS, KITBASH_COLOURS, RUSTIC_COLOURS, WILDS_COLOURS, NEON_COLOURS,
+                FOLK_COLOURS, DUNGEON_COLOURS, DUNGEON.colours, MODERN.colours, MEGA.colours, MALL_COLOURS):
+        out.update({k: v for k, v in src.items() if k in MALL_SLOTS})
+    return out
+
+
+MALL = register_layout(Layout(
+    "mall", MALL_SLOTS, 8, 16, _mall_colours(),
+    unlit={"glow", "lamp_white", "lamp_red", "lamp_green", "light_panel", "exit_sign", "monitor", "screen",
+           "light_strip", "brand_sign", "brand_sign_2", "directory", "skylight", "cinema_screen", "vending"},
+    graphic={"brick", "brick_buff", "poster", "shopfront", "awning_red", "awning_blue", "vending", "menu_board",
+             "screen", "crate", "wall_tile", "hazard", "carpet_tile", "floor_tile", "tile_dark", "terrazzo",
+             "laminate", "ceiling_tile", "light_panel", "door_flush", "door_glass", "lift_door", "lift_panel",
+             "exit_sign", "floor_sign", "monitor", "artwork", "kitchen_tile", "bath_tile", "cladding", "spandrel",
+             "escalator", "tread_plate", "roll_shutter", "graffiti", "pool_tile", "sign_parking", "plywood",
+             "mall_floor", "food_court_tile", "brand_sign", "brand_sign_2", "directory", "skylight", "goods_shelf",
+             "produce", "clothes", "cinema_carpet", "cinema_screen", "dirty_floor", "stained_ceiling",
+             "dead_panel", "grime_wall"},
+    cutout={"chainlink", "broken_glass"}))
+
+
 # --------------------------------------------------------------------------- pyramids and tombs
 
 TOMB_SLOTS = [

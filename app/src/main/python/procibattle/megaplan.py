@@ -425,7 +425,7 @@ def generate(variant="arcology", seed=0, floors=0):
     for f in range(n - 1):   # escalators up the mall (from the street), alternating sides
         if kinds[f] in ("street", "mall") and kinds[f + 1] == "mall":
             west = len(escalators) % 2 == 0
-            link = P.straight_link(f, (6, 12), "s") if west else P.straight_link(f, (17, 13), "n")
+            link = P.straight_link(f, (6, 12), "s", 4) if west else P.straight_link(f, (17, 15), "n", 4)
             p.links.append(link)
             escalators.append(f)
     pad = _roof(_Plate(p, n))

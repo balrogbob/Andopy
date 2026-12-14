@@ -1,6 +1,6 @@
 ---
 name: andopy-procgen
-summary: Generated 3D game assets in Andopy: the bundled procibattle generator (vehicles, characters, creatures, weapons, towns, castles, dungeons with enemies and loot, terrain, skies, weather, effects, sounds, music, NPC talk) drawn on OpenGL ES with andopy_gui.procgen. Read before writing a 3D game that needs assets without files.
+summary: Generated 3D game assets in Andopy: the bundled procibattle generator (vehicles, characters, creatures, weapons, towns, castles, malls, dungeons with enemies and loot, terrain, skies, weather, effects, sounds, music, NPC talk) drawn on OpenGL ES with andopy_gui.procgen. Read before writing a 3D game that needs assets without files.
 ---
 # Generated assets: `andopy_gui.procgen`
 
@@ -104,6 +104,14 @@ gl.run(view, draw)
   `procibattle.kits.tomb.cutaway(m, level)` opens it from above; `tomb/outside` is the shell alone;
   `casing=` sets how much of a smooth pyramid's casing is left. Furniture alone: `tomb/furniture`
   (sarcophagus, canopic_chest, statue, shrine, funerary_bed, ...).
+- Shopping malls (mall atlas): `walkable/mall` (strip: one storey of shops on a covered walkway;
+  indoor: two storeys round a concourse, a centre court, a food court, a cinema, anchor stores,
+  escalators, fire stairs, lifts; abandoned and dead_strip: the same run down), furnished, with a
+  car park (`outside=False` leaves it off). `decay=` (0 to 1) runs any of them down: shutters,
+  boards, broken glass, dead lights, debris; encounters there use the `dead_mall` pool.
+  `meta["mall"]` has `shops`, `anchors`, `court`, `food_court`, `escalators` and `decay`; spots:
+  `entrance`, `keeper`, `seats`, `work`. Furniture alone: `mall/furniture` (gondola, checkout,
+  fountain, food_counter, cinema_seats, kiosk, trolley, ...).
 
 ## Drawing
 - `procgen.Static(model)`: everything in one mesh per atlas. Cheapest: scenery, buildings, levels.
