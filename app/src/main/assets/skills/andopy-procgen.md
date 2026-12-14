@@ -1,6 +1,6 @@
 ---
 name: andopy-procgen
-summary: Generated 3D game assets in Andopy — the bundled procibattle generator (tanks, soldiers, RTS buildings, fantasy/western/modern/cyber characters with walk/attack clips, creatures, first-person weapons, items, medieval and modern towns, forests, furnished rooms, dungeon levels, hills and water, skies, weather, effects, decals, sounds and music, NPC dialogue) drawn and played on OpenGL ES with andopy_gui.procgen, with a loading screen helper. Use for 3D games that need assets without files. Read before writing one.
+summary: Generated 3D game assets in Andopy: the bundled procibattle generator (vehicles, characters, creatures, weapons, towns, castles, dungeons with enemies and loot, terrain, skies, weather, effects, sounds, music, NPC talk) drawn on OpenGL ES with andopy_gui.procgen. Read before writing a 3D game that needs assets without files.
 ---
 # Generated assets: `andopy_gui.procgen`
 
@@ -213,6 +213,10 @@ In a game: one foe dict per spawn (`hp` from `enemy["health"]`, rig from `enemy[
 until its encounter's `trigger` fires (`enter` a `rect`, or come `near` a `pos`); open loot with
 `contents` (`gold`, `items`), add a spawn's `carries` key to the player's keys when it dies, and keep a
 locked door's doorway barred until its key is held. `rpg_village.py`'s crypt does all of this.
+`from procibattle import levelpack`: `data, grid = levelpack.pack(level_model, level=3)` gives it all
+in one dict (`start`, `lights` where the level glows, `markers` of kind start/enemy/loot/key/lock/
+objective/hazard, and `nav` with a navmesh: `vertices` and convex `polygons`); `levelpack.write(model,
+folder, engine="godot"|"unity"|"web"|"gltf")` writes it out with a textured `level.glb` for other engines.
 
 ## Picking and labels
 `procgen.screen_ray(cam, f, x, y)` gives the ray under a finger; `procgen.ray_plane(o, d, 0)` where it
