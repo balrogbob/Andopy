@@ -127,16 +127,24 @@ def test_rts():
         w["before"] = [u["pos"].copy() for u in w["selected"]]
         w["target0"] = list(w["target"])
 
+    def box_on(view, g):
+        g["world"]["box"] = True
+        g["world"]["selected"] = []
+
     r = harness.run("rts_skirmish.py", frames=160, dt=1 / 15, save={150: shot("rts.png")},
                     script={10: [select_army],
                             20: [("down", 700, 150), ("up", 700, 150)],                  # tap: move there
-                            60: [("down", 500, 250)], 61: [("move", 420, 300)], 62: [("up", 420, 300)]})  # drag
+                            60: [("down", 500, 250)], 61: [("move", 420, 300)], 62: [("up", 420, 300)],  # drag
+                            # box select: the rectangle is drawn while the finger is down
+                            100: [box_on], 101: [("down", 80, 60)], 102: [("move", 400, 300)],
+                            104: [("move", 900, 500)], 106: [("up", 900, 500)]})
     w = r.globals["world"]
     moved = [float(np.linalg.norm(u["pos"] - p)) for u, p in zip(w["selected"], w["before"])]
     check("rts ran", r.frames == 160)
     check("rts: a tap sends the selected units", moved and max(moved) > 5)
     check("rts: dragging scrolls the map", w["target"] != w["target0"])
     check("rts: income comes in", w["credits"]["blue"] > 0)
+    check("rts: a box drag selects and switches box mode off", w["selected"] and not w["box"])
     check("rts: frames show the battlefield", busy(shot("rts.png")) > 10)
     before = w["credits"]["blue"] = 1000.0
     check("rts: training costs credits", r.globals["train"]("blue", "rifle") and w["credits"]["blue"] < before)
@@ -169,6 +177,23 @@ def test_rpg():
     check("rpg: the bag opens", s["bag"])
     check("rpg: item icons were drawn", busy_texture(r.globals["gpu"]["icons"]["potion"]) > 5)
     check("rpg: frames show the village", busy(shot("rpg_village.png")) > 10)
+
+    # turned buildings collide with their own walls, not a box around them
+    push_out = r.globals["push_out"]
+    turned = [b for b in s["boxes"] if abs(math.sin(2 * b[2])) > 0.5]
+    check("rpg: some buildings stand at an angle", turned)
+    for cx, cz, angle, x0, z0, x1, z1 in turned:
+        place = scene.translate(cx, 0, cz) @ scene.rotate_y(math.degrees(angle))
+
+        def world(lx, lz):
+            return (place @ np.array([lx, 0.0, lz, 1.0]))[:3].copy()
+
+        off = world(x1 + 2.0, (z0 + z1) / 2)  # 2 m out from a side wall
+        check("rpg: a point beside a turned wall stays put", np.allclose(push_out(off.copy(), 0.45), off))
+        inside = push_out(world((x0 + x1) / 2, (z0 + z1) / 2), 0.45)
+        local = np.linalg.inv(place) @ np.append(inside, 1.0)
+        out = local[0] <= x0 - 0.44 or local[0] >= x1 + 0.44 or local[2] <= z0 - 0.44 or local[2] >= z1 + 0.44
+        check("rpg: a point inside a turned building pops out", out)
 
 
 def busy_texture(target):

@@ -93,14 +93,11 @@ def ground_texture():
     return np.clip(rgb, 0, 1)
 
 
-def footprint(model, x, z, yaw):
-    """The box (x0, z0, x1, z1) a model covers on the ground, turned yaw degrees about y."""
+def collider(model, x, z, yaw, inset=0.0):
+    """A turned box on the ground: (x, z, angle, x0, z0, x1, z1), the model's own bounds
+    (shrunk by inset) about its centre (x, z), turned yaw degrees about y."""
     lo, hi = model.world_mesh().bounds()
-    pts = [(a, b) for a in (lo[0], hi[0]) for b in (lo[2], hi[2])]
-    c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
-    xs = [x + px * c + pz * s for px, pz in pts]
-    zs = [z - px * s + pz * c for px, pz in pts]
-    return min(xs), min(zs), max(xs), max(zs)
+    return (x, z, math.radians(yaw), lo[0] + inset, lo[2] + inset, hi[0] - inset, hi[2] - inset)
 
 
 def build_world():
@@ -109,8 +106,7 @@ def build_world():
     for kind, x, z, yaw in BUILDINGS:
         m = procgen.build("medieval/building", kind, seed=len(placed))
         placed.append((m, procgen.yaw_matrix(x, 0, z, yaw)))
-        x0, z0, x1, z1 = footprint(m, x, z, yaw)
-        boxes.append((x0 + 0.3, z0 + 0.3, x1 - 0.3, z1 - 0.3))
+        boxes.append(collider(m, x, z, yaw, inset=0.3))
     for kind, x, z, yaw in PROPS:
         m = procgen.build("medieval/prop", kind, seed=1)
         placed.append((m, procgen.yaw_matrix(x, 0, z, yaw)))
@@ -122,7 +118,7 @@ def build_world():
         x, z = CAMP[0] + offset[0], CAMP[2] + offset[1]
         placed.append((m, procgen.yaw_matrix(x, 0, z, yaw)))
         if kind == "tent":
-            boxes.append(footprint(m, x, z, yaw))
+            boxes.append(collider(m, x, z, yaw))
     trees = []
     for _ in range(700):  # the forest: everywhere but the village, the trail and the camp
         x, z = rng.uniform(-115, 115), rng.uniform(-115, 115)
@@ -222,19 +218,23 @@ def say(text):
 # --------------------------------------------------------------------------- moving about
 
 def push_out(p, radius):
-    for x0, z0, x1, z1 in game["boxes"]:
-        qx, qz = min(max(p[0], x0), x1), min(max(p[2], z0), z1)
-        dx, dz = p[0] - qx, p[2] - qz
+    for cx, cz, angle, x0, z0, x1, z1 in game["boxes"]:
+        c, s = math.cos(angle), math.sin(angle)
+        wx, wz = p[0] - cx, p[2] - cz
+        lx, lz = wx * c - wz * s, wx * s + wz * c  # into the box's own frame
+        qx, qz = min(max(lx, x0), x1), min(max(lz, z0), z1)
+        dx, dz = lx - qx, lz - qz
         d = math.hypot(dx, dz)
-        if d < radius:
-            if d < 1e-6:  # inside: out the nearest side
-                exits = [(p[0] - x0, -1, 0), (x1 - p[0], 1, 0), (p[2] - z0, 0, -1), (z1 - p[2], 0, 1)]
-                depth, ex, ez = min(exits)
-                p[0] += ex * (depth + radius)
-                p[2] += ez * (depth + radius)
-            else:
-                p[0] += dx / d * (radius - d)
-                p[2] += dz / d * (radius - d)
+        if d >= radius:
+            continue
+        if d < 1e-6:  # inside: out the nearest side
+            exits = [(lx - x0, -1, 0), (x1 - lx, 1, 0), (lz - z0, 0, -1), (z1 - lz, 0, 1)]
+            depth, ex, ez = min(exits)
+            mx, mz = ex * (depth + radius), ez * (depth + radius)
+        else:
+            mx, mz = dx / d * (radius - d), dz / d * (radius - d)
+        p[0] += mx * c + mz * s  # the correction, back into the world
+        p[2] += -mx * s + mz * c
     for x, z, r in game["circles"]:
         dx, dz = p[0] - x, p[2] - z
         d = math.hypot(dx, dz)

@@ -550,7 +550,7 @@ def hud(f):
             dl.add_line(a, b, imgui.color_u32(1, 1, 1, 0.7), 1.5)
     if w["box"] and len(fingers) == 1:
         (fg,) = fingers.values()
-        dl.add_rect((fg.start_x, fg.start_y), (fg.x, fg.y), imgui.color_u32(0.3, 1, 0.4), 0, 0, 2)
+        dl.add_rect((fg.start_x, fg.start_y), (fg.x, fg.y), imgui.color_u32(0.3, 1, 0.4), thickness=2.0)
     # the command bar along the bottom: what to train and build, then selection and zoom
     imgui.set_next_window_pos((0, f.height), imgui.Cond_.always, (0, 1))
     imgui.set_next_window_size((f.width, 0))
