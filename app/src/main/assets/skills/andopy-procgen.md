@@ -1,6 +1,6 @@
 ---
 name: andopy-procgen
-summary: Generated 3D game assets in Andopy: the bundled procibattle generator (vehicles, characters, creatures, weapons, towns, castles, malls, schools, stadiums, hospitals, stations, dungeons with enemies and loot, settled regions, terrain, skies, weather, effects, sounds, music, NPC talk) drawn on OpenGL ES with andopy_gui.procgen. Read before writing a 3D game that needs assets without files.
+summary: Generated 3D game assets in Andopy: the bundled procibattle generator (vehicles, characters, creatures, weapons, towns, castles, malls, schools, stadiums, hospitals, stations, dungeons, enemies, loot, settled regions, ships, spaceships, terrain, skies, weather, effects, sounds, music, NPC talk) drawn with andopy_gui.procgen on OpenGL ES. Read before writing a 3D game needing assets without files.
 ---
 # Generated assets: `andopy_gui.procgen`
 
@@ -152,6 +152,14 @@ gl.run(view, draw)
   instances (asset, variant, seed, params, pos, rot); `r.chunk_model(ci, cj)` is one prefab.
   Stream chunks round the player; build each instance once with a cache. `r.map_image()` is a
   minimap. Kit: `region/<era>` (variant = style) builds one chunk.
+- Ships and spaceships: `walkable/ship` (cog, galleon, trawler, freighter, yacht, patrol) and
+  `walkable/spaceship` (shuttle, freighter, corvette, explorer, derelict) are walkable vessels:
+  modelled hulls, decks linked by ladders or stairs, furnished rooms, rigging and deck gear.
+  Params: ship `furnished`, `sails`; spaceship `furnished`, `decay` (derelict is run down).
+  `meta["ship"]` (waterline, length, beam, masts, gear) and `meta["spaceship"]` (ground, decks,
+  door); spots `gangway` / `hatch`. Encounter pools `ship`, `modern`, `cyber`, `derelict`. Also
+  `ship/furniture`, `ship/boat` (rowboat, sailboat, lifeboat, speedboat), `spaceship/furniture`,
+  `spaceship/craft` (fighter, interceptor, pod, drone).
 
 ## Drawing
 - `procgen.Static(model)`: everything in one mesh per atlas. Cheapest: scenery, buildings, levels.

@@ -18,7 +18,8 @@ are left alone. Each area's level is the party level plus up to `spread`
 more with danger.
 
 Enemies come from a pool for the level's theme (crypt, tomb, cave, mine,
-sewer, prison, castle, house, western, modern, cyber, dead_mall, dead_school, dead_hospital...; POOLS) and are
+sewer, prison, castle, house, western, modern, cyber, dead_mall, dead_school,
+dead_hospital, ship, derelict...; POOLS) and are
 picked to suit the area's level (rpg.TIER_LEVELS). Groups are shaped by the
 lead's behaviour: packs and swarms come in numbers, archers bring melee
 friends, guardians stand alone. Kinds: "group" (in a room), "patrol" (along a
@@ -70,9 +71,11 @@ POOLS = {
     "dead_school": ["zombie", "ghost", "giant_rat", "spider", "slime", "thug"],
     "dead_hospital": ["zombie", "ghost", "slime", "giant_rat", "spider", "thug"],
     "cyber": ["ganger", "netrunner", "street_samurai", "corp_security", "giant_rat"],
+    "ship": ["bandit", "bandit_archer", "brigand", "cultist", "giant_rat", "skeleton"],
+    "derelict": ["slime", "slime_purple", "ooze", "giant_spider", "zombie", "ghost"],
 }
 SETTING = {"western": "western", "modern": "modern", "cyber": "cyber", "dead_mall": "modern",
-           "dead_school": "modern", "dead_hospital": "modern"}   # else fantasy
+           "dead_school": "modern", "dead_hospital": "modern", "derelict": "cyber"}   # else fantasy
 SAFE = {"entrance", "stairwell", "stairs", "lift", "shaft", "utility", "lobby", "well", "stairway"}
 PASSAGES = {"corridor", "passage", "walkway", "tunnel", "gallery", "landing", "hall", "street"}
 BOSS_ROOMS = ("burial", "throne", "great_hall", "solar", "keep", "penthouse", "boss")
@@ -136,12 +139,21 @@ def _grid_field(model, cell):
     walkable = [n for n in range(len(g.node_y)) if g.walk[n]]
     index = {n: i for i, n in enumerate(walkable)}
     pts = [g.centre(n) for n in walkable]
+    climbs = {}     # ladders: the foot and the head joined, at a cost by the height climbed
+    for k in meta.get("links", []):
+        if k.get("climb") and k.get("bottom") and k.get("top"):
+            a, b = g.nearest(*k["bottom"][0][:3], radius=1.5), g.nearest(*k["top"][0][:3], radius=1.5)
+            if a in index and b in index:
+                c = 2.0 * abs(k["top"][0][1] - k["bottom"][0][1]) + 1.0
+                climbs.setdefault(index[a], []).append((index[b], c))
+                climbs.setdefault(index[b], []).append((index[a], c))
 
     def moves(i):
         for m, c in g._moves(walkable[i]):
             j = index.get(m)
             if j is not None:
                 yield j, c
+        yield from climbs.get(i, ())
     sources = []
     ent = (meta.get("spots") or {}).get("entrance") or []
     for e in ent:
@@ -364,6 +376,10 @@ def _theme(meta):
             return "dead_school" if meta["school"].get("decay", 0) >= 0.5 else "modern"
         if "hospital" in meta:
             return "dead_hospital" if meta["hospital"].get("decay", 0) >= 0.5 else "modern"
+        if "ship" in meta:
+            return "ship" if meta["ship"].get("era") == "medieval" else "modern"
+        if "spaceship" in meta:
+            return "derelict" if meta["spaceship"].get("decay", 0) >= 0.5 else "cyber"
         if "station" in meta:
             return "dead_school" if meta["station"].get("decay", 0) >= 0.5 else "modern"
         if style in ("modern", "office", "apartment") or "building" in meta:

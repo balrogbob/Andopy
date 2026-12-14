@@ -562,6 +562,39 @@ def furnish(plan, room, seed, spots, layout=None, fills=None):
 
 # --------------------------------------------------------------------------- building
 
+def _hull_edges(plan, f):
+    """Every (cell, side) of storey f's rooms with no room past it (a ship's
+    decks: the plan's footprint is only the box round the hull)."""
+    out = []
+    for r in plan.rooms_on(f):
+        for c in r.cells:
+            for side in ("s", "e", "n", "w"):
+                n = plan.neighbour(c, side)
+                if not plan.inside(n) or plan.room_at(f, n) is None:
+                    out.append((c, side))
+    return out
+
+
+def _hull_corners(plan, f):
+    """Where outside walls meet at an outward corner (a post fills the gap
+    their thickness leaves): (x, z) of each post."""
+    out = set()
+    for r in plan.rooms_on(f):
+        if r.kind in P.DECKS:
+            continue
+        for c in r.cells:
+            free = {side for side in P.SIDES
+                    if not plan.inside(plan.neighbour(c, side)) or plan.room_at(f, plan.neighbour(c, side)) is None}
+            for a, b in (("n", "e"), ("e", "s"), ("s", "w"), ("w", "n")):
+                if a in free and b in free:
+                    ax, az = _dir(a)
+                    bx, bz = _dir(b)
+                    x = plan.x(c[0]) + (ax + bx) * C / 2 + (ax + bx) * T / 2
+                    z = plan.z(c[1]) + (az + bz) * C / 2 + (az + bz) * T / 2
+                    out.add((round(x, 4), round(z, 4)))
+    return sorted(out)
+
+
 def _edge_matrix(plan, f, cell, side, out_by):
     """The matrix putting a wall piece (x along it, front +z) on a cell's edge,
     its front facing `side` and standing out_by metres past the edge."""
@@ -654,6 +687,8 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
         outer.append(st.get("below", st["outer"][0][0]) if lv < 0 else
                      rng.pick(st["outer"][min(lv, len(st["outer"]) - 1)]))
     stone = st.get("battlement", "ashlar")
+    hull = st.get("hull", False)       # a ship: rooms walled in wherever the next cell is empty
+    bare = set(st.get("bare_decks", ()))  # decks whose edges the hull's bulwark guards
     windows = {(f, tuple(c), s) for f, c, s in plan.windows}
     door_at = {}
     for d in (d for f in sorted(want) for d in plan.doors_on(f)):
@@ -663,7 +698,7 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
     spots, rooms_meta, doors_meta = {}, [], []
     x0, z0, x1, z1 = plan.extent
     n_door = 0
-    if plan.base in want:
+    if plan.base in want and not hull:
         found = Mesh()
         if plan.base == 0:
             found.merge(box(x1 - x0 + 2 * T + 0.2, 0.3, z1 - z0 + 2 * T + 0.2, st.get("foundation", "fieldstone"),
@@ -698,7 +733,10 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
     fills = dict(FILLS, **st.get("fills", {}))
     open_posts = st.get("open_posts", True)
 
-    def opening_of(kind, window):
+    def opening_of(kind, window, f=None):
+        if window and not kind and hull:
+            return st.get("window_below", "window") if f is not None and f < plan.base else \
+                st.get("window_kind", "window")
         if kind == "glass":
             return "glass_door"
         if kind == "lift":
@@ -740,7 +778,7 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
         # outer walls, with windows and doors (or battlements on a deck, posts round an arcade)
         walls = Mesh()
         posts = set()
-        for c, side in plan.outer_edges():
+        for c, side in (_hull_edges(plan, f) if hull else plan.outer_edges()):
             room = plan.room_at(f, c)
             if room is None:
                 continue
@@ -748,6 +786,18 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
             kind = d.get("kind", "door") if d else None
             ex, _, ez = plan.edge(f, c, side)
             dx, dz = _dir(side)
+            if hull and room.kind in P.DECKS:
+                if f not in bare and kind not in ("open", "gate"):
+                    _rail(walls, (ex - dz * C / 2 - dx * 0.05, ez + dx * C / 2 - dz * 0.05),
+                          (ex + dz * C / 2 - dx * 0.05, ez - dx * C / 2 - dz * 0.05), y,
+                          st.get("rail", "oak"), st.get("rail_top", "dark_wood"))
+                    lo = (min(ex, ex - dx * 0.1) - abs(dz), y, min(ez, ez - dz * 0.1) - abs(dx))
+                    hi = (max(ex, ex - dx * 0.1) + abs(dz), y + 1.05, max(ez, ez - dz * 0.1) + abs(dx))
+                    asm.box_collider(out, pre + "walls", lo, hi)
+                elif kind in ("open", "gate"):
+                    doors_meta.append({"part": None, "floor": f, "rooms": [d["rooms"][0], None], "kind": kind,
+                                       "pos": [round(ex, 3), round(y, 3), round(ez, 3)], "side": side})
+                continue
             if deck and room.kind in P.DECKS:
                 if kind not in ("open", "gate"):
                     mat = _edge_matrix(plan, f, c, side, 0.0)
@@ -773,7 +823,7 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
                 piece, leaf = _secret_piece(outer[f], h, -1)
             else:
                 face = (outer[f], _style_of(st, plan, f, room.kind)) if st.get("two_faced") else outer[f]
-                piece, leaf = wall_fn(face, opening_of(kind, (f, c, side) in windows), h, st["glass"])
+                piece, leaf = wall_fn(face, opening_of(kind, (f, c, side) in windows, f), h, st["glass"])
             walls.merge(piece.transformed(mat))
             if leaf is not None:
                 n_door += 1
@@ -789,7 +839,10 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
             if not d:
                 asm.box_collider(out, pre + "walls", lo, hi)
         wall_face = "dark_wood" if outer[f] == "timber" else faces[outer[f]]
-        if deck and st.get("parapet") == "plain":
+        if hull:
+            for px, pz in _hull_corners(plan, f):
+                walls.merge(box(T, h, T, wall_face, center=(px, y + h / 2, pz)))
+        elif deck and st.get("parapet") == "plain":
             for sx in (-1, 1):  # the parapet's corners
                 for sz in (-1, 1):
                     px = (x1 if sx > 0 else x0) + sx * T / 2
@@ -823,6 +876,8 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
                     other = plan.room_at(f, n)
                     if other is None or other is r:
                         continue
+                    if hull and r.kind in P.DECKS and other.kind in P.DECKS:
+                        continue   # one open deck
                     d = door_at.get((f, c, side))
                     kind = d.get("kind", "door") if d else None
                     ex, _, ez = plan.edge(f, c, side)
@@ -909,7 +964,7 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
                 elif light == "strips" and r.kind not in P.DECKS:  # a line of light down the middle of each cell
                     ceil.merge(box(0.12, 0.04, C, lamp, center=(cx, yc - 0.02, cz)) if c[0] % 2 else
                                box(C, 0.04, 0.12, lamp, center=(cx, yc - 0.02, cz)))
-                if deck:
+                if deck and not (hull and plan.room_at(f + 1, c) is not None):
                     lid.merge(box(C + 0.02, 0.25, C + 0.02, st.get("roof_slab", "roof_tar"),
                                   center=(cx, y + h + 0.125 - SLAB, cz)))
             if light == "pendant" and r.cells:
@@ -923,7 +978,7 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
         if lid.tris:
             out.add("roof" + ("_" + pre[:-1] if pre else ""), lid)
             for r in plan.rooms_on(f):
-                if r.kind not in P.DECKS:
+                if r.kind not in P.DECKS and not (hull and all(plan.room_at(f + 1, c) for c in r.cells)):
                     i0, j0, i1, j1 = r.rect
                     asm.box_collider(out, "roof_" + pre[:-1], (plan.x(i0) - C / 2, y + h - SLAB, plan.z(j0) - C / 2),
                                      (plan.x(i1 - 1) + C / 2, y + h + 0.13, plan.z(j1 - 1) + C / 2))
@@ -946,7 +1001,8 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
                 out.add(sname, switchback_mesh(plan, k, h, st.get("tread", "planks"), st.get("frame", "dark_wood")))
             else:
                 ex, _, ez = plan.edge(f, k.cells[0], k.exit)
-                asm.place(out, I.stairs("ladder", seed, h), (ex, y, ez), RISE[k.exit], f"{pre}ladder")
+                asm.place(out, I.stairs("ladder", seed, h), (ex, y, ez), RISE[k.exit],
+                          f"{pre}ladder" if n_link == 0 else f"{pre}ladder_{n_link + 1}")
         # furniture
         for r in plan.rooms_on(f):
             got = furnish(plan, r, seed, spots, st["layout"], fills) if furnished else None

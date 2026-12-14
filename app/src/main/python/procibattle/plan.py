@@ -174,7 +174,7 @@ class Plan:
 
     def links_from(self, f):
         """The links up from storey f."""
-        key = (id(self.links), len(self.links))
+        key = (id(self.links), tuple(map(id, self.links)))  # a link swapped for another changes it too
         if getattr(self, "_lk_key", None) != key:
             by = {}
             for k in self.links:

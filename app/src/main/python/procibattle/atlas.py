@@ -1180,3 +1180,66 @@ TOMB = register_layout(Layout(
              "limestone", "limestone_blocks", "ramp_floor", "hieroglyphs", "tomb_paint", "star_ceiling", "mud_brick",
              "column_lotus", "coffin_paint", "seal_plaster", "false_door", "frieze"},
     cutout={"cobweb", "bones_decal"}))
+
+
+# --------------------------------------------------------------------------- ships and spaceships
+
+SHIP_SLOTS = [
+    # shared with the other layouts (painted the same way)
+    "metal", "gunmetal", "steel", "chrome", "glass", "glow", "galvanised", "rubber", "white_paint", "paint_red",
+    "paint_yellow", "paint_orange", "plastic_grey", "plastic_blue", "hazard", "tread_plate", "grate_floor", "vent",
+    "screen", "monitor", "lamp_white", "lamp_red", "lamp_green", "lamp_amber", "cable", "carbon", "thruster", "heat",
+    "insignia", "holo", "server_rack", "container_blue", "container_red", "container_green", "crate", "tarp_blue",
+    "water", "concrete",
+    # wooden ships (the rustic, folk and dungeon layouts')
+    "oak", "dark_wood", "planks", "rope", "canvas", "iron", "brass", "barrel", "sacks", "parchment", "linen",
+    "leather", "cloth_red", "book_red", "gold", "candle_wax", "fire", "fieldstone", "wood_light",
+    # inside (the modern layout's)
+    "carpet_grey", "floor_tile", "tile_dark", "laminate", "drywall", "paint_cream", "paint_slate", "ceiling_tile",
+    "light_panel", "wood_veneer", "door_flush", "door_glass", "exit_sign", "fabric_grey", "fabric_blue",
+    "appliance", "countertop", "kitchen_tile", "bath_tile", "mirror", "porcelain", "lockers", "tv_screen",
+    "leather_dark",
+    # run down (a derelict)
+    "dirty_floor", "grime_wall", "dead_panel", "broken_glass", "rust", "rubble",
+    # the ship kit's own (shiptex.py)
+    "hull_planks", "hull_black", "hull_navy", "hull_white", "hull_grey", "hull_green", "hull_red", "antifoul",
+    "deck_teak", "deck_green", "sailcloth", "porthole", "ship_names", "radar_screen", "chart_screen", "sea_chart",
+    "hull_plate", "hull_plate_dark", "heat_tiles", "space_floor", "bulkhead", "bulkhead_dark", "pipe_run",
+    "space_console", "star_chart", "viewport", "cryo_glass", "reactor_glow", "engine_glow", "airlock_door",
+    "space_decal",
+]
+
+SHIP_COLOURS = {
+    "hull_planks": (110, 78, 50), "hull_black": (34, 36, 40), "hull_navy": (30, 46, 80), "hull_white": (232, 234, 232),
+    "hull_grey": (120, 128, 132), "hull_green": (40, 96, 70), "hull_red": (150, 40, 34), "antifoul": (140, 50, 40),
+    "deck_teak": (176, 128, 80), "deck_green": (70, 104, 76), "sailcloth": (226, 214, 186), "porthole": (226, 228, 224),
+    "ship_names": (30, 40, 70), "radar_screen": (8, 30, 18), "chart_screen": (70, 130, 190),
+    "sea_chart": (226, 214, 180), "hull_plate": (190, 194, 200), "hull_plate_dark": (70, 74, 82),
+    "heat_tiles": (34, 34, 38), "space_floor": (96, 100, 108), "bulkhead": (196, 200, 206),
+    "bulkhead_dark": (80, 84, 94), "pipe_run": (90, 92, 98), "space_console": (30, 32, 38),
+    "star_chart": (4, 8, 20), "viewport": (2, 4, 12), "cryo_glass": (120, 200, 240), "reactor_glow": (80, 230, 255),
+    "engine_glow": (90, 160, 255), "airlock_door": (170, 174, 180), "space_decal": (210, 212, 216),
+}
+
+
+def _ship_colours():
+    out = {}
+    for src in (FIXED_COLOURS, URBAN_COLOURS, KITBASH_COLOURS, RUSTIC_COLOURS, WILDS_COLOURS, NEON_COLOURS,
+                FOLK_COLOURS, DUNGEON_COLOURS, DUNGEON.colours, MODERN.colours, MEGA.colours, MALL_COLOURS,
+                SCHOOL_COLOURS, EMERGENCY_COLOURS, SHIP_COLOURS):
+        out.update({k: v for k, v in src.items() if k in SHIP_SLOTS})
+    return out
+
+
+SHIP = register_layout(Layout(
+    "ship", SHIP_SLOTS, 8, 16, _ship_colours(),
+    unlit={"glow", "lamp_white", "lamp_red", "lamp_green", "lamp_amber", "light_panel", "exit_sign", "monitor",
+           "screen", "tv_screen", "thruster", "heat", "holo", "fire", "radar_screen", "chart_screen", "star_chart",
+           "viewport", "cryo_glass", "reactor_glow", "engine_glow", "space_console"},
+    graphic={"hazard", "tread_plate", "grate_floor", "insignia", "container_blue", "container_red", "container_green",
+             "crate", "floor_tile", "tile_dark", "ceiling_tile", "light_panel", "door_flush", "door_glass",
+             "exit_sign", "kitchen_tile", "bath_tile", "lockers", "dirty_floor", "dead_panel", "hull_planks",
+             "deck_teak", "porthole", "ship_names", "radar_screen", "chart_screen", "sea_chart", "hull_plate",
+             "heat_tiles", "space_floor", "bulkhead", "bulkhead_dark", "pipe_run", "space_console", "star_chart",
+             "viewport", "airlock_door", "space_decal", "sailcloth"},
+    cutout={"broken_glass"}))
