@@ -18,7 +18,12 @@
              of lawns, paths, trees and benches; abandoned: the high school
              gone to ruin (dead lights, stained ceilings, broken glass,
              toppled desks, debris, puddles, weeds, graffiti outside).
-             Param `decay` (0 to 1) runs any of them down.
+             Param `decay` (0 to 1) runs any of them down. Middle, high
+             and college schools have a sports field behind the lawn (a
+             track round an American football field with soccer goals
+             under the goal posts: sports/field school_field; league
+             stands at a college); `fields=False` leaves it out and
+             meta["school"]["field"] gives its extent.
   school/furniture  each piece on its own (student_desk, lab_bench,
              lockers, bleachers, climbing_frame, ...)
 
@@ -1482,7 +1487,21 @@ def _grounds(m, p, st, rng, level, dead):
         m.add("yard", yard)
 
 
-def building(variant="high", seed=0, decay=-1.0, furnished=True, outside=True):
+def _field(m, p, seed, level):
+    """The sports field behind the lawn (middle, high and college): a track
+    round an American football field with soccer goals under the goal
+    posts (sports/field school_field); a college's has league stands."""
+    from . import sports
+    x0, z0, x1, z1 = p.extent
+    size = "small_league" if level == "college" else "school"
+    f = sports.field("school_field", seed, size=size, decals=False)
+    fx0, fz0, fx1, fz1 = f.meta["extent"]
+    pos = ((x0 + x1) / 2 - (fx0 + fx1) / 2, 0.0, z0 - T - 22.0 - fz1)
+    asm.place(m, f, pos, 0.0, "field")
+    return [round(pos[0] + fx0, 3), round(pos[2] + fz0, 3), round(pos[0] + fx1, 3), round(pos[2] + fz1, 3)]
+
+
+def building(variant="high", seed=0, decay=-1.0, furnished=True, outside=True, fields=True):
     """A walkable school (see the module docstring)."""
     p = plan_for(variant, seed, decay)
     st = style_for(variant, seed, p.meta["decay"])
@@ -1492,11 +1511,14 @@ def building(variant="high", seed=0, decay=-1.0, furnished=True, outside=True):
     rng = H.rng_for("school-outside", variant, seed)
     _roof(m, p, st, rng)
     _entrance(m, p, st, LEVEL_BAND[level])
+    field = None
     if outside:
         _grounds(m, p, st, rng, level, dead)
+        if fields and level != "elementary":
+            field = _field(m, p, seed, level)
     W._to_layout(m, LAYOUT)
     m.meta["variant"] = variant
-    m.meta["school"] = dict(p.meta)
+    m.meta["school"] = dict(p.meta, field=field)
     return m
 
 
@@ -1515,5 +1537,6 @@ register("walkable", "school", building, SP.KINDS,
          ("walkable", "building", "modern", "school", "interior"), LAYOUT, clips=_clips,
          params={"decay": Param(-1.0, -1.0, 1.0, "how run down (0 to 1; -1: the variant's own)"),
                  "furnished": Param(True, doc="put the furniture in"),
-                 "outside": Param(True, doc="the car park, the bus, the flag, the playground, court or quad")})
+                 "outside": Param(True, doc="the car park, the bus, the flag, the playground, court or quad"),
+                 "fields": Param(True, doc="the track and football field behind (middle, high, college)")})
 register("school", "furniture", furniture, PIECES, ("furniture", "modern", "school", "interior"), LAYOUT)

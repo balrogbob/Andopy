@@ -1013,6 +1013,59 @@ SCHOOL = register_layout(Layout(
     cutout={"chainlink", "broken_glass"}))
 
 
+# --------------------------------------------------------------------------- sports fields, stadiums and pools
+
+SPORTS_SLOTS = [
+    # shared with the other layouts (painted the same way)
+    "metal", "gunmetal", "steel", "chrome", "glass", "glow", "concrete", "cast_concrete",
+    "brick", "plaster", "white_paint", "paving", "asphalt", "kerb", "road_white", "gravel",
+    "lawn", "hedge", "sand", "roof_tar", "roof_metal", "panel_light", "panel_dark", "vent",
+    "galvanised", "chainlink", "netting", "lamp_white", "lamp_red", "lamp_green", "poster", "plastic_grey",
+    "plastic_blue", "plastic_green", "leather", "cloth_red", "cloth_blue", "wood_light", "oak", "dark_wood",
+    "water", "leaves", "bark", "vending", "menu_board", "screen", "paint_red", "paint_yellow",
+    "crate", "gold", "car_yellow", "car_white", "car_black", "tyre", "pool_tile", "floor_tile",
+    "tile_dark", "bath_tile", "kitchen_tile", "mirror", "porcelain", "door_flush", "door_glass", "drywall",
+    "paint_cream", "ceiling_tile", "light_panel", "exit_sign", "countertop", "appliance", "cladding", "render",
+    "wall_tile", "tread_plate", "roll_shutter", "graffiti", "sign_parking", "moss", "rubble", "plywood",
+    # from the school (schooltex.py)
+    "scoreboard", "track_red", "gym_floor", "lockers", "pennant", "playground_mat",
+    # the sports kit's own (sportstex.py)
+    "turf", "infield_dirt", "clay_court", "rink_ice", "court_blue", "court_green", "pool_water", "pool_lining",
+    "stadium_seats", "crowd", "jumbotron", "ad_board", "team_crest", "rink_boards", "yard_numbers", "net_white",
+    "padding", "stadium_sign", "lane_lines", "beach_sand",
+]
+
+SPORTS_COLOURS = {
+    "turf": (70, 140, 60), "infield_dirt": (176, 120, 80), "clay_court": (196, 100, 60), "rink_ice": (226, 236, 242),
+    "court_blue": (50, 100, 160), "court_green": (60, 130, 90), "pool_water": (70, 170, 210),
+    "pool_lining": (150, 210, 226), "stadium_seats": (40, 80, 150), "crowd": (120, 100, 90), "jumbotron": (20, 22, 30),
+    "ad_board": (40, 40, 60), "team_crest": (30, 60, 130), "rink_boards": (236, 236, 232),
+    "yard_numbers": (250, 250, 250), "net_white": (236, 236, 236), "padding": (30, 60, 130),
+    "stadium_sign": (30, 40, 70), "lane_lines": (150, 210, 226), "beach_sand": (226, 204, 150),
+}
+
+
+def _sports_colours():
+    out = {}
+    for src in (FIXED_COLOURS, URBAN_COLOURS, KITBASH_COLOURS, RUSTIC_COLOURS, WILDS_COLOURS, NEON_COLOURS,
+                FOLK_COLOURS, DUNGEON_COLOURS, DUNGEON.colours, MODERN.colours, MEGA.colours, MALL_COLOURS,
+                SCHOOL_COLOURS, SPORTS_COLOURS):
+        out.update({k: v for k, v in src.items() if k in SPORTS_SLOTS})
+    return out
+
+
+SPORTS = register_layout(Layout(
+    "sports", SPORTS_SLOTS, 8, 16, _sports_colours(),
+    unlit={"glow", "lamp_white", "lamp_red", "lamp_green", "light_panel", "exit_sign", "screen", "vending",
+           "scoreboard", "jumbotron"},
+    graphic={"brick", "poster", "vending", "menu_board", "screen", "crate", "wall_tile", "floor_tile", "tile_dark",
+             "ceiling_tile", "light_panel", "door_flush", "door_glass", "exit_sign", "kitchen_tile", "bath_tile",
+             "cladding", "tread_plate", "roll_shutter", "graffiti", "sign_parking", "plywood", "scoreboard",
+             "gym_floor", "lockers", "pennant", "turf", "stadium_seats", "crowd", "jumbotron", "ad_board",
+             "team_crest", "rink_boards", "yard_numbers", "stadium_sign", "lane_lines", "pool_lining"},
+    cutout={"chainlink", "netting", "net_white", "crowd", "yard_numbers"}))
+
+
 # --------------------------------------------------------------------------- pyramids and tombs
 
 TOMB_SLOTS = [

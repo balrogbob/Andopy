@@ -1,6 +1,6 @@
 ---
 name: andopy-procgen
-summary: Generated 3D game assets in Andopy: the bundled procibattle generator (vehicles, characters, creatures, weapons, towns, castles, malls, schools, dungeons with enemies and loot, terrain, skies, weather, effects, sounds, music, NPC talk) drawn on OpenGL ES with andopy_gui.procgen. Read before writing a 3D game that needs assets without files.
+summary: Generated 3D game assets in Andopy: the bundled procibattle generator (vehicles, characters, creatures, weapons, towns, castles, malls, schools, stadiums, dungeons with enemies and loot, terrain, skies, weather, effects, sounds, music, NPC talk) drawn on OpenGL ES with andopy_gui.procgen. Read before writing a 3D game that needs assets without files.
 ---
 # Generated assets: `andopy_gui.procgen`
 
@@ -121,6 +121,17 @@ gl.run(view, draw)
   there use the `dead_school` pool. `meta["school"]` has `level`, `classrooms`, `offices`,
   `gym`, `cafeteria`, `library`, `big_room` and `decay`. Furniture alone: `school/furniture`
   (student_desk, chalk_board, lab_bench, lockers, bleachers, stage, lunch_table, slide, ...).
+  Middle, high and college schools also have a sports field behind (`fields=False` leaves it
+  off; `meta["school"]["field"]` is its extent).
+- Sports (sports atlas): `sports/field` (american_football, soccer, baseball, hockey, track,
+  tennis, volleyball, basketball, school_field: a track round football with soccer goals under
+  the goal posts), marked out to real dimensions; `size=` school (bleachers, a fence, light
+  poles), small_league (stands, a press box, floodlights) or major_league (two-tier bowl, roofs,
+  big screens); `cover=` auto/indoor/outdoor puts it in an arena or not; `crowd=` 0 to 1 fills
+  seats. Stand rows are walkable by aisles. `sports/pool` (public_outdoor, public_indoor,
+  school_outdoor, school_indoor): `meta["water"]` gives each pool's rect, surface and floor for
+  swimming. `meta["extent"]` is the site. Pieces alone: `sports/furniture` (soccer_goal,
+  uprights, basketball_hoop, floodlight, starting_block, diving_tower, ...).
 
 ## Drawing
 - `procgen.Static(model)`: everything in one mesh per atlas. Cheapest: scenery, buildings, levels.

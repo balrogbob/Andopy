@@ -323,6 +323,17 @@ FALLBACK = {
     "mirror": ["glass"], "porcelain": ["white_paint", "plaster"], "mailbox": ["steel", "metal"],
     "render": ["plaster"], "cladding": ["concrete"], "spandrel": ["office_glass", "glass"],
     "steel": ["metal"], "terracotta": ["brick"],
+    # sports grounds (the "sports" layout) in other atlases
+    "turf": ["lawn", "grass"], "infield_dirt": ["dirt", "sand", "track_red"], "clay_court": ["track_red", "brick"],
+    "rink_ice": ["ice", "snow", "plaster"], "court_blue": ["plastic_blue", "paint_blue", "cloth_blue"],
+    "court_green": ["plastic_green", "lawn"], "pool_water": ["water"], "pool_lining": ["pool_tile", "bath_tile"],
+    "lane_lines": ["pool_tile", "bath_tile"], "stadium_seats": ["plastic_blue", "fabric_blue"],
+    "crowd": ["cloth_red", "canvas"], "jumbotron": ["screen", "tv_screen", "glow"], "ad_board": ["poster", "billboard"],
+    "team_crest": ["pennant", "poster"], "rink_boards": ["white_paint", "plaster"],
+    "yard_numbers": ["road_white", "white_paint"], "net_white": ["netting", "chainlink"],
+    "padding": ["plastic_blue", "cloth_blue"], "stadium_sign": ["school_sign", "billboard", "poster"],
+    "beach_sand": ["sand"], "gym_floor": ["laminate", "wood_light"], "track_red": ["brick", "paint_red"],
+    "scoreboard": ["screen", "glow"],
 }
 
 

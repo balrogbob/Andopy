@@ -54,7 +54,7 @@ LIGHT_BIN = 4.0      # metres: emissive surfaces are gathered into lights this f
 MAX_LIGHTS = 96
 SOUNDS = {  # kit -> (ambient loop, music mood)
     "dungeon": ("amb_dungeon", "dungeon"), "tomb": ("amb_cave", "dungeon"), "castle": ("amb_wind", "exploration"),
-    "arena": ("amb_battle", "exploration"), "interior": ("amb_tavern", "tavern"),
+    "arena": ("amb_battle", "exploration"), "interior": ("amb_tavern", "tavern"), "sports": ("amb_wind", "exploration"),
 }
 WALKABLE_SOUNDS = {"medieval": ("amb_tavern", "village"), "modern": ("amb_wind", "exploration"),
                    "megablock": ("amb_rain", "exploration"), "mall": ("amb_tavern", "exploration"),
