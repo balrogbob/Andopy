@@ -1353,6 +1353,8 @@ ALIEN_SLOTS = [
     "flesh_red", "flesh_pale", "flesh_grey", "flesh_bruise", "sinew", "veined", "biomech_black", "biomech_bone",
     "biomech_oil", "ribbed_tube", "ichor_green", "ichor_violet", "eye_cluster", "eye_milky", "eye_void", "pustule",
     "teeth", "tendril", "void_skin", "spore_cap", "membrane_dark",
+    # race ships and orbitals (procibattle.fleet): hull plating, solar panels, lit windows
+    "hull_light", "hull_grey", "hull_dark", "solar_panel", "window_lights",
 ]
 
 ALIEN_COLOURS = {
@@ -1408,12 +1410,14 @@ ALIEN_COLOURS.update({
     "ichor_green": (150, 255, 90), "ichor_violet": (200, 90, 255), "eye_cluster": (200, 180, 150),
     "eye_milky": (210, 214, 206), "eye_void": (20, 12, 30), "pustule": (200, 190, 90), "teeth": (226, 214, 186),
     "tendril": (70, 60, 76), "void_skin": (26, 22, 34), "spore_cap": (120, 70, 110), "membrane_dark": (60, 40, 50),
+    "hull_light": (200, 202, 204), "hull_grey": (130, 134, 140), "hull_dark": (60, 62, 68),
+    "solar_panel": (40, 60, 120), "window_lights": (255, 220, 150),
 })
 
 ALIEN = register_layout(Layout(
     "alien", ALIEN_SLOTS, 16, 16, ALIEN_COLOURS,
     unlit={"eye_glow", "crystal_glow", "screen", "visor", "energy_blue", "energy_red", "energy_green", "energy_violet",
-           "ichor_green", "ichor_violet"},
+           "ichor_green", "ichor_violet", "window_lights"},
     graphic={"banded_green", "banded_orange", "banded_blue", "spotted_tan", "spotted_grey", "striped_dark",
              "eye_compound", "cloth_woven", "beads", "fur_tabby", "fur_spotted", "fur_patched", "camo_cloth",
-             "panel_tech", "screen", "eye_cluster", "teeth"}))
+             "panel_tech", "screen", "eye_cluster", "teeth", "solar_panel", "window_lights"}))

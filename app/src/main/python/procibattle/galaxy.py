@@ -484,9 +484,14 @@ class Galaxy:
                 if nd < reach and nd < best.get(j, (np.inf,))[0]:
                     best[j] = (nd, k)
                     heapq.heappush(heap, (nd, j, k))
+        from .fleet import GALAXY_RACES
+        races = rng_for("galaxy-race", self.seed)  # its own stream: names and borders stay as they were
+        themes = [t for t, w in GALAXY_RACES.items() for _ in range(w)]
         for k, c in enumerate(caps):
+            race = {"theme": themes[int(races.integers(len(themes)))], "world": int(races.integers(100)),
+                    "era": "space" if races.random() < 0.7 else "scifi"}
             self.factions.append({"id": k, "name": self.names.faction(), "capital": c,
-                                  "colour": FACTION_COLOURS[k % len(FACTION_COLOURS)]})
+                                  "colour": FACTION_COLOURS[k % len(FACTION_COLOURS)], "race": race})
         for i, (_, k) in best.items():
             self.systems[i]["owner"] = k
 

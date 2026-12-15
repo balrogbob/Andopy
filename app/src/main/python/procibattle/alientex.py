@@ -772,5 +772,54 @@ def membrane_dark(n, rng):
     return img
 
 
+# --------------------------------------------------------------------------- ships and orbitals
+
+def _hull(n, rng, colour):
+    """Hull plating: panels of slightly different shades, dark seams, a few hatches."""
+    x, y = _xy(n)
+    px, py = np.floor(x * 4), np.floor(y * 6)
+    tone = ((px * 7 + py * 13) % 5) / 5.0
+    img = shade(_fill(n, colour), (0.88 + 0.1 * tone) * (0.95 + 0.08 * fbm(n, rng, 6, 3)))
+    seam = ((x * 4) % 1.0 < 0.03) | ((y * 6) % 1.0 < 0.03)
+    img[seam] *= 0.6
+    hatch = (np.abs(x - 0.62) < 0.07) & (np.abs(y - 0.41) < 0.05)
+    img[hatch] *= 0.8
+    return img + speckle(n, rng, 4)[:, :, None]
+
+
+def hull_light(n, rng):
+    return _hull(n, rng, A["hull_light"])
+
+
+def hull_grey(n, rng):
+    return _hull(n, rng, A["hull_grey"])
+
+
+def hull_dark(n, rng):
+    return _hull(n, rng, A["hull_dark"])
+
+
+def solar_panel(n, rng):
+    """Blue photovoltaic cells in a grid, a sheen across them."""
+    x, y = _xy(n)
+    img = shade(_fill(n, A["solar_panel"]), 0.85 + 0.25 * (1 - y))
+    grid = ((x * 6) % 1.0 < 0.06) | ((y * 6) % 1.0 < 0.06)
+    img[grid] = (190, 196, 206)
+    img = mix(img, rgb((140, 180, 240)), (np.exp(-((x - y) ** 2) / 0.02) * 0.35)[:, :, None])
+    return img
+
+
+def window_lights(n, rng):
+    """Rows of lit windows in a dark hull, some dark (draw unlit)."""
+    x, y = _xy(n)
+    img = _fill(n, (30, 32, 38)).astype(float) * np.ones((n, n, 1))
+    cx, cy = np.floor(x * 8), np.floor(y * 4)
+    on = ((cx * 31 + cy * 17 + 3) % 7) > 1
+    win = ((x * 8) % 1.0 > 0.25) & ((x * 8) % 1.0 < 0.75) & ((y * 4) % 1.0 > 0.3) & ((y * 4) % 1.0 < 0.7)
+    lit = win & on
+    img[lit] = rgb(A["window_lights"])[0, 0] * (0.8 + 0.2 * ((cx * 5) % 3 / 2.0))[lit][:, None]
+    return np.clip(img, 0, 255)
+
+
 PAINTERS = {name: fn for name, fn in globals().items()
             if callable(fn) and not name.startswith("_") and name in A}

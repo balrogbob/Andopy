@@ -212,6 +212,15 @@ gl.run(view, draw)
   one odd limb (`alien.PARTS`, usable on any theme). Three folk races per world (seerfolk,
   huskfolk, mawfolk, wrongfolk; eras as above) plus six horrors. Kit `horror/`: `plant`
   (eye_stalk, vein_tree, ...), `rock` (ribbed_pillar, monolith, husk, ...); region style "horror".
+- **Fleets** (`procibattle.fleet`): race spaceships and orbitals in five styles (plated humans,
+  sleek furrian, grown horror, augmented cybernetic, lattice robotic). `fleet.ship(cls, seed, style,
+  trim, glow)` (fighter, scout, gunship, shuttle, freighter, miner, frigate, cruiser, carrier,
+  colony; along +z, `meta["ship"]["stats"]`), `fleet.orbital(kind, ...)` (station, habitat,
+  factory, shipyard, solar_farm, defense, depot, outpost; `meta["spin"]` rings). Kit `fleet/ship`,
+  `fleet/orbital`. `f = fleet.faction(theme, world, "space", seed)` gives a race's faction with ship,
+  orbital and crew model refs; `fleet.encounter(f, "patrol"|"raid"|"trader"|...)` ships with stats,
+  pilots and a hail; `fleet.npc(f, "trader"|"bounty_hunter"|...)` name, lines, wares or bounty.
+  `fleet.presence(galaxy, system)`: what orbits and flies in a system.
 
 ## Drawing
 - `procgen.Static(model)`: everything in one mesh per atlas. Cheapest: scenery, buildings, levels.
