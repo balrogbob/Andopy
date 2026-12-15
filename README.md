@@ -222,10 +222,18 @@ The editor opens with four presets:
 |---|---|
 | Crypt Crawler | First person: a crypt, a flooded cave and a sunken tomb, with a healing shrine scripted in `crypt.py` |
 | Village Quest | Third person: a generated valley village; the captain's wolf quest (scripted in `village.py`), a merchant with a shop, and a crypt that opens once you're paid |
-| First Contact | Third person: land by a village of an alien race, built their way (`region/alien`); its elder, trader and folk are their species, the beasts of their world stalk the fields, and the elder's quest (`contact.py`) sends your shuttle up to a derelict station. Change the level's race, era or world and the village and its people follow |
+| First Contact | Third person: land by a village of an alien race, built their way (`region/alien`); its elder, trader and folk are their species, the beasts of their world stalk the fields, and the elder's quest (`contact.py`) sends your shuttle up to a derelict station. The trader talks like one of the race and sells their goods and weapons of their era. Change the level's race, era or world and the village and its people follow |
 | Skirmish | Commander: train riflemen and tanks at your HQ and destroy the enemy's in a generated bunker, while `skirmish.py` sends reinforcements |
 
-The modules are `andopy_gui.maker.project` (the format), `presets`, `world` (levels from the generators), `entities` (the built-in behaviours), `modes` (controls and cameras), `runtime` (the game), `editor` and `export`. `tests/maker/test_maker.py` plays each preset and drives the editor offscreen.
+Every game has **loot weapons** (`procibattle.gear`), unless its `loot` setting turns them off. They
+work like a looter-shooter's, in every era: bows and atlatls, crossbows and blunderbusses, revolvers,
+rifles, smart guns and plasma cannons. Each has a rarity from common to legendary, and numbers that do
+what they say. Foes drop them, chests hold them and traders sell them. They come with elements (fire,
+acid, cryo, shock, void), and legendaries add effects (vampire, split, endless, homing, frenzy, nova).
+FIRE shoots, R reloads, and B opens the bag to compare, equip or drop. Hovering a weapon shows its
+card.
+
+The modules are `andopy_gui.maker.project` (the format), `presets`, `world` (levels from the generators), `entities` (the built-in behaviours), `modes` (controls and cameras), `loot` (weapons), `runtime` (the game), `editor` and `export`. `tests/maker/test_maker.py` plays each preset and drives the editor offscreen.
 
 ## Andopy for PC
 

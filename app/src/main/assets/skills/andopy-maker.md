@@ -24,7 +24,31 @@ generator is `region/alien` (variant: the race, furrian, horror, cybernetic, rob
 spots (`spot:temple:0`, `spot:trader:0`, `spot:resident:k`, `spot:guard:0`, also hall, market,
 landmark, port) place the elder, trader and folk, whose models are `alien/species` refs
 (`procibattle.alien.model_ref(sp, world, caste=...)`); the beasts are the world's hunters. To set it on
-another world: `presets.contact(race="robotic", era="space", world=7)` gives the game.json dict.
+another world: `presets.contact(race="robotic", era="space", world=7)` gives the game.json dict. Its trader
+(`props` race, era, people) talks like one of the race and sells their goods and weapons of their era.
+
+## Loot weapons
+
+`game.json`'s `loot` turns on procedural weapons (`procibattle.gear`): `{"on": true, "era": "auto",
+"drop_chance": 0.25, "chest_chance": 0.6, "luck": 0.0, "start": null}`. Foes drop them (bosses always),
+chests hold them, and generated merchants, smiths and hunters sell them. With `era` "auto" a level's
+weapons follow its generator: crossbows and swords in a dungeon, smart guns in a megablock, an alien
+village's own era. `start` is `{"role", "era", "rarity"}` for a weapon in hand from the start.
+
+A weapon is a `gear.roll()` dict: role (pistol, smg, rifle, shotgun, sniper, launcher, melee), era,
+rarity, stats (damage per pellet, rate, magazine, reload, spread, range, speed, crit, element), and a
+legendary's effect. While the player holds one (`game.player.weapon`), its numbers replace
+`player.attack`. FIRE shoots, R reloads, and B opens the bag (`game.player.bag`, six slots) to equip or
+drop. First person shows it in hand (`fps/gear`). Elements burn, corrode, chill, arc or echo. Effects
+are vampire, split, endless, homing, frenzy and nova. In scripts:
+
+```python
+from andopy_gui.maker import loot
+from procibattle import gear
+loot.take(game, gear.roll("shotgun", "western", level=5, rarity="epic", seed=3))   # into hand or bag
+loot.equip(game, w)
+loot.spawn(game, pos, gear.drop(level=4, seed=9, era="scifi"))                     # one on the ground
+```
 
 ## game.json
 
@@ -43,6 +67,7 @@ another world: `presets.contact(race="robotic", era="space", world=7)` gives the
   - `goal`: `"exit"`, `"objectives"`, `"all_foes"` or `"none"`.
   - `entities`: the things placed by hand.
 - `scripts`: `["scripts/things.py", ...]`.
+- `loot`: procedural weapons (see Loot weapons below).
 - `editor`: the editor's own settings, no effect on the game: `{"keep_height": false, "max_jump": 1.5}`
   (when on, dragging a thing never moves it more than max_jump metres up or down).
 
@@ -62,8 +87,8 @@ Positions are put on the nearest floor when the level is played.
 Each kind has these props (`project.ENTITY_KINDS` has the defaults):
 - `prop`: solid
 - `enemy`: health, damage, speed, range, aggro, gold, boss
-- `npc`: role, lines, generated, shop
-- `pickup`: gold, heal, key, item
+- `npc`: role, lines, generated, shop (and race, era, people for an alien trader)
+- `pickup`: gold, heal, key, item, gear (a loot weapon)
 - `chest`: gold, key, items
 - `exit`: to (`"next"`, `"win"` or a level name)
 - `light`: color, range

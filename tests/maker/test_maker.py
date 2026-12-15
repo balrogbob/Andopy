@@ -165,13 +165,36 @@ def test_crypt():
         game.player.pos = foe.pos + np.array([1.2, 0, 0], dtype=np.float32)
         game.player.yaw = -90.0
         seen["gold0"] = game.player.gold
+        game.project.data["loot"]["drop_chance"] = 1.0
         foe.hurt(9999, game.player)
         seen["dead"] = not foe.alive
+        drops = [e for e in game.entities if e.kind == "pickup" and e.props.get("gear")]
+        seen["drop"] = drops[0] if drops else None
         chest = next(e for e in game.entities if e.kind == "chest" and not e.props.get("key"))
         game.player.pos = chest.pos + np.array([1.0, 0, 0], dtype=np.float32)
         game.use()
         seen["opened"] = chest.opened
         seen["gold1"] = game.player.gold
+
+    def grab(view, g):
+        game = g["game"]
+        if seen.get("drop") is not None:
+            game.player.pos = seen["drop"].pos.copy()
+
+    def fire(view, g):
+        game = g["game"]
+        p = game.player
+        w = p.weapon
+        seen["held"] = (w or {}).get("era"), not seen["drop"].alive if seen.get("drop") else None
+        hands = game.mode.hands
+        seen["hands"] = hands is not None and (hands.model.meta.get("weapon") or {}).get("name") == (w or {}).get(
+            "name")
+        game.player.reload_t = 0.0
+        ammo, n = p.ammo, len(game.bolts)
+        game.attack()
+        seen["fired"] = w is not None and (w["role"] == "melee" or (
+            len(game.bolts) > n and game.bolts[-1].get("weapon") is w and (p.ammo < ammo or w["effect"] == "endless")))
+        seen["cool"] = game.attack_cooldown(0.5) == 1.0 / w["stats"]["rate"] if w else False
 
     def leave(view, g):
         game = g["game"]
@@ -187,12 +210,17 @@ def test_crypt():
     def last(view, g):
         seen["next"] = (g["game"].state, g["game"].index, g["game"].scripts.errors)
 
-    r = play("crypt", 150, {30: [first], 40: [("keydown", "w")], 70: [("keyup", "w")], 72: [leave], 76: [after],
-                            150: [last]}, {60: shot("maker_crypt.png")})
+    r = play("crypt", 150, {30: [first], 33: [grab], 37: [fire], 40: [("keydown", "w")], 70: [("keyup", "w")],
+                            72: [leave], 76: [after], 150: [last]}, {60: shot("maker_crypt.png")})
     check("crypt: playing", seen.get("state") == "play", seen)
     check("crypt: foes placed", seen.get("foes", 0) >= 5, seen)
     check("crypt: a foe dies and pays", seen.get("dead") and seen.get("gold1", 0) > seen.get("gold0", 0), seen)
     check("crypt: a chest opens", seen.get("opened"), seen)
+    check("crypt: a foe drops a weapon of the level's era", seen.get("drop") is not None
+          and seen["drop"].props["gear"]["era"] == "fantasy", seen)
+    check("crypt: walking over it takes it up", seen.get("held", (None, None)) == ("fantasy", True), seen)
+    check("crypt: the first-person arms hold it", seen.get("hands"), seen)
+    check("crypt: it fires with its own numbers", seen.get("fired") and seen.get("cool"), seen)
     check("crypt: the exit clears the level", seen.get("cleared") == "cleared", seen)
     check("crypt: the next level plays", seen.get("next", ("",))[:2] == ("play", 1), seen)
     check("crypt: no script errors", not seen.get("next", ("", 0, ["?"]))[2], seen)
@@ -257,6 +285,16 @@ def test_contact():
         seen["beasts"] = sum(1 for e in game.entities if e.kind == "enemy"
                              and (e.model or {}).get("asset") == "alien/species")
         seen["kinds"] = len({runtime_key(e.model) for e in game.entities if e.model})
+        trader = by["Trader"]
+        game.player.pos = trader.pos + np.array([1.2, 0, 0], dtype=np.float32)
+        game.use()
+        ch = (game.talking or {}).get("character") or {}
+        race = game.project.data["contact"]["race"]
+        seen["trader"] = (ch.get("race") == race, ch.get("tree", {}).get("start", {}).get("text"),
+                          [(i["name"], i.get("era")) for i in ch.get("shop", [])])
+        w = game.player.weapon or {}
+        seen["sidearm"] = (w.get("era"), w.get("role"))
+        game.talking = None
         game.player.pos = elder.pos + np.array([1.2, 0, 0], dtype=np.float32)
         game.use()
         seen["asked"] = game.flags.get("asked") and game.talking is not None
@@ -285,6 +323,13 @@ def test_contact():
     check("contact: beasts of their world", seen.get("beasts", 0) >= 3, seen)
     check("contact: species with different params are different models", seen.get("kinds", 0) >= 4, seen)
     check("contact: the elder gives the quest", seen.get("asked"), seen)
+    from procibattle import rpg
+    race = presets.CONTACT["race"]
+    ok, hello, wares = seen.get("trader", (False, "", []))
+    check("contact: the trader is one of the race, in their words", ok and hello and any(
+        hello.startswith(t.split("{")[0]) for t in rpg.ALIEN_FOLK[race]["greet"]), seen)
+    check("contact: the trader sells weapons of their era", sum(1 for _, e in wares if e == "tribal") >= 3, seen)
+    check("contact: you land with your own sidearm", seen.get("sidearm") == ("scifi", "pistol"), seen)
     check("contact: the shuttle waits for the stone", seen.get("grounded") == "play", seen)
     check("contact: the elder gives the stone", seen.get("stone", (0, 0))[0] and seen["stone"][1] >= 40, seen)
     check("contact: then the shuttle takes off", seen.get("up") == "cleared", seen)

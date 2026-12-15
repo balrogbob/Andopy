@@ -739,11 +739,162 @@ _RUMOURS = ["They say there's gold still buried under {dungeon}.", "Something bi
 _CULTURE_ODDS = [("common", 70), ("elven", 10), ("dwarven", 15), ("orcish", 5)]
 
 
-def npc(role="merchant", seed=0, personality=None, quest=None, town_name=None, level=1):
+# ---------------------------------------------------------------- alien folk
+#  the intelligent races (procibattle.alien): how their townsfolk greet a visitor from the sky, talk shop,
+#  gossip and say goodbye; what the visitor asks them; and the race's own food and medicine.
+#  {town} is the place, {people} the species (alien.roster's name), {name} the speaker.
+ALIEN_FOLK = {
+    "furrian": dict(
+        greet=["*sniffs* You smell of metal and far places, sky-walker. Welcome to {town}.",
+               "A new scent in {town}! Come, come. The pack shares with guests.",
+               "Ears up, everyone, a sky-walker. Easy, stranger. What brings you?",
+               "Your fur is... missing. Are you ill, or do your kind grow that way?"],
+        farewell=["Run well, sky-walker.", "May the wind carry you home.", "Keep your nose to the wind."],
+        trade=["Good things from the den-makers. Trade fair, and the pack remembers.",
+               "Claws, teeth and sticks that sting. What does a hunter need?"],
+        life=["The hunt was good this moon. We eat well.", "The pups are loud today. It means good weather."],
+        rumours=["The {people} hunters say something hunts them now, past the far ridge.",
+                 "A fire fell from the sky before yours. Its den is still out there, cold.",
+                 "The elder smells rain coming. Rain, and trouble."],
+        ask=["What is this place?", "What news in {town}?", "Will you trade?", "Farewell."],
+        thanks=["Hm.", "I hear you.", "Good."],
+        goods=[("Honeyed haunch", "ham"), ("Moss poultice", "health_potion")]),
+    "horror": dict(
+        greet=["We see you, soft one. All of our eyes see you.",
+               "{town} tastes your arrival. It is... pleasant.",
+               "Do not stare at the walls. They stare back. You came to trade?",
+               "Only one of you, in one body. How lonely that must be."],
+        farewell=["Go. We will keep watching.", "Your shape will be remembered.", "Sleep well. If you sleep."],
+        trade=["Grown things, bred things. The weapons bite back, sometimes. Do not mind it.",
+               "We trade in what the deep gives up. Look, but do not touch the wet ones."],
+        life=["The walls are singing tonight. You cannot hear it. Lucky.", "We are tending the brood. It is hungry."],
+        rumours=["Something older than the {people} dreams under {town}. It is turning over.",
+                 "The last sky-walker traded us their eyes. Good eyes. We still use them.",
+                 "The pods to the east are opening early this year."],
+        ask=["What is this place?", "What do you hear?", "Show me what you have.", "I should go."],
+        thanks=["Yes.", "We understand.", "Mm."],
+        goods=[("Pulsing gland", "health_potion"), ("Grub cake", "bread")]),
+    "cybernetic": dict(
+        greet=["Scan complete: unaugmented. We can fix that, sky-walker.",
+               "Welcome to {town}. Your firmware looks very old.",
+               "Flesh and wire, both are welcome here. Which are you?",
+               "All meat? Brave. Come in."],
+        farewell=["Stay patched.", "Sync again soon.", "Don't let your parts wear out."],
+        trade=["Grafts, guns, good wiring. Everything here is tested. Mostly on me.",
+               "Upgrades for flesh or metal. Pay in coin or trade."],
+        life=["My left arm is new. Still learning its jokes.", "The network is slow today. Too many dreams on it."],
+        rumours=["The relay on the hill keeps sending one word. Nobody agrees what it means.",
+                 "A clan of {people} went all metal and stopped answering.",
+                 "There's old hardware under {town}. Very old, and not ours."],
+        ask=["What is this place?", "Any news on the network?", "Let me see your upgrades.", "Signing off."],
+        thanks=["Logged.", "Copy that.", "Noted."],
+        goods=[("Nanite shot", "health_potion"), ("Ration chip", "cheese")]),
+    "robotic": dict(
+        greet=["Greeting protocol seven. State your transaction.",
+               "Organic visitor detected. Welcome to {town}. Please do not leak.",
+               "Unit {name} online. Inventory available on request.",
+               "Your design is inefficient. Your currency is acceptable."],
+        farewell=["Session ended.", "Farewell protocol complete.", "Maintain your chassis, organic."],
+        trade=["All goods certified. Warranty void if fired at this unit.",
+               "Armaments matched to your frame class. Probability of satisfaction: high."],
+        life=["This unit maintains the district. It is satisfying work.",
+              "Cycle three of nine. All systems nominal."],
+        rumours=["Sensor logs show an unregistered signal beyond {town}. Classification pending.",
+                 "Three units walked into the old works. Zero units returned. Anomaly.",
+                 "The {people} archive predicts a storm. Confidence: low. Concern: high."],
+        ask=["Query: what is this place?", "Query: any reports?", "Query: inventory.", "End session."],
+        thanks=["Acknowledged.", "Confirmed.", "Logged."],
+        goods=[("Repair gel", "health_potion"), ("Charge cell", "elixir")]),
+    "humanoid": dict(
+        greet=["The {people} of {town} greet the star-traveller.",
+               "Be welcome. Few come down from the sky, and fewer walk so politely.",
+               "A visitor! Sit, sit. The tea will taste strange, but it will not harm you.",
+               "Your hands, your face... so like ours, and so not."],
+        farewell=["Go in light, star-traveller.", "The road remembers you.", "Come back with stories."],
+        trade=["Fine work from our makers. A traveller should not walk unarmed.",
+               "Honest goods, blessed at the temple. The swords, mostly."],
+        life=["The harvest festival is soon. You should stay.", "My daughter wants to see your ship. Is it loud?"],
+        rumours=["The old spire beyond {town} hums at night again.",
+                 "The elders argue about you, sky-walker. Kindly, mostly.",
+                 "A {people} caravan never came back from the plains."],
+        ask=["What is this place?", "What news, friend?", "May I see your goods?", "Farewell."],
+        thanks=["Just so.", "Truly.", "Indeed."],
+        goods=[("Sun tonic", "health_potion"), ("Spiced bread", "bread")]),
+}
+ALIEN_RACES = list(ALIEN_FOLK)
+#  traders who also sell weapons when an era is given (procibattle.gear)
+ARMS_DEALERS = {"merchant", "blacksmith", "hunter"}
+
+
+def alien_name(race, seed=0):
+    """A townsperson's name in a race's tongue (robots carry a unit code too)."""
+    from .names import Names
+    from .settlement import NAME_STYLES
+    r = _rng("alien-person", race, seed)
+    word = Names(r.randrange(1 << 30), NAME_STYLES.get(race, "hard")).word().title()
+    if race == "robotic":
+        return f"{word[:2].upper()}-{r.randrange(2, 99)}"
+    return word
+
+
+def _alien_npc(role, seed, race, era, people, town_name, level, personality, model):
+    if race not in ALIEN_FOLK:
+        raise ValueError(f"unknown race {race!r}: use one of {ALIEN_RACES}")
+    from . import gear
+    folk = ALIEN_FOLK[race]
+    r = _rng("alien-npc", race, role, seed)
+    personality = personality or r.choice(PERSONALITIES)
+    trades = ROLES.get(role, ("", False, []))[1] or role in ARMS_DEALERS
+    name = alien_name(race, seed)
+    if not town_name:
+        from .names import Names
+        from .settlement import NAME_STYLES
+        town_name = Names(r.randrange(1 << 30), NAME_STYLES.get(race, "hard")).place()
+    words = dict(name=name, town=town_name, people=people or "folk")
+    lines = {"greeting": [t.format(**words) for t in folk["greet"]],
+             "farewell": list(folk["farewell"]),
+             "idle": [t.format(**words) for t in (folk["trade"] if trades else folk["life"])],
+             "rumours": [t.format(**words) for t in r.sample(folk["rumours"], 2)]}
+    what, news, wares, bye = (t.format(**words) for t in folk["ask"])
+    ok = r.choice(folk["thanks"])
+    start = {"text": r.choice(lines["greeting"]), "options": []}
+    tree = {"start": start,
+            "talk": {"text": r.choice(lines["idle"]), "options": [{"text": ok, "next": "start"}]},
+            "rumour": {"text": lines["rumours"][0], "options": [{"text": ok, "next": "start"}]},
+            "bye": {"text": r.choice(lines["farewell"]), "options": []}}
+    start["options"].append({"text": what, "next": "talk"})
+    start["options"].append({"text": news, "next": "rumour"})
+    shop = []
+    if trades:
+        start["options"].append({"text": wares, "next": "start", "action": "open_shop"})
+        for label, variant in folk["goods"]:
+            good = item(variant, level, "common", seed)
+            good.update(name=label, race=race)
+            shop.append(good)
+        if era is not None:
+            shop += gear.stock(level, seed, gear.era_of(era), count=3 if role in ARMS_DEALERS else 1, race=race)
+        for entry in shop:
+            entry["price"] = max(1, round(entry["value"] * (1.4 if personality == "pompous" else 1.2)))
+    start["options"].append({"text": bye, "next": "bye"})
+    return {"name": name, "role": role, "personality": personality, "culture": race, "race": race,
+            "era": era, "town": town_name, "asset": (model or {}).get("asset"), "variant": (model or {}).get(
+                "variant"), "model": model, "lines": lines, "tree": tree, "shop": shop, "quest": None}
+
+
+def npc(role="merchant", seed=0, personality=None, quest=None, town_name=None, level=1, race=None, era=None,
+        people=None, model=None):
     """An NPC: name, look (characters-kit variant), lines and a dialogue tree. Pass a
     quest() to have them offer it. Tree nodes: {"text", "options": [{"text", "next",
     "action"}]}; next None ends the talk; actions: open_shop, accept_quest:<id>,
-    decline_quest:<id>."""
+    decline_quest:<id>.
+
+    era (a gear era, rpg setting or civ era) has traders stock procedural weapons
+    (procibattle.gear) as well. race (one of ALIEN_RACES) makes them one of an alien
+    people: their name in the race's tongue, their greetings, gossip and sales talk,
+    the visitor's questions in their idiom and the race's own goods; people names
+    the species in their lines, model is passed through as their look."""
+    if race:
+        return _alien_npc(role, seed, race, era, people, town_name, level, personality, model)
     r = _rng("npc", role, seed)
     variant, trades, stock = ROLES[role]
     personality = personality or r.choice(PERSONALITIES)
@@ -766,6 +917,9 @@ def npc(role="merchant", seed=0, personality=None, quest=None, town_name=None, l
     if trades:
         start["options"].append({"text": "Show me your wares.", "next": "start", "action": "open_shop"})
         shop = [item(v, level, "common", seed) for v in stock]
+        if era is not None and role in ARMS_DEALERS:
+            from . import gear
+            shop += gear.stock(level, seed, gear.era_of(era), count=3)
         for entry in shop:
             entry["price"] = max(1, round(entry["value"] * (1.4 if personality == "pompous" else 1.2)))
     if quest:

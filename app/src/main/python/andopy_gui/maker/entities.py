@@ -214,6 +214,11 @@ class Pickup(Behaviour):
         if p.get("item"):
             self.game.give(item=p["item"])
             bits.append(str(p["item"]).replace("_", " "))
+        if p.get("gear"):
+            from andopy_gui.maker import loot
+            if loot.take(self.game, p["gear"]):
+                self.remove()
+            return
         self.game.play("coin" if p.get("gold") else "potion_drink" if p.get("heal") else "pickup")
         self.say("You pick up " + ", ".join(bits) if bits else "You pick it up.")
         self.remove()
@@ -221,6 +226,10 @@ class Pickup(Behaviour):
     def draw(self, r):
         if not self.visible or not self.model:
             return
+        w = self.props.get("gear")
+        if w:   # a loot weapon: a beacon of its rarity's colour
+            c = w["colour"]
+            self.game.draw_beacon(r, self.pos, (c[0] / 255, c[1] / 255, c[2] / 255))
         thing = self.game.models.get(self.model, self.team, False)
         bob = 0.25 + 0.1 * math.sin(self.game.time * 3 + self.t)
         x, y, z = (float(v) for v in self.pos)
@@ -261,6 +270,12 @@ class Chest(Behaviour):
         for it in items:
             self.game.give(item=it)
             bits.append(it.get("name", "something") if isinstance(it, dict) else str(it))
+        from andopy_gui.maker import loot
+        w = loot.chest_weapon(self.game, self)
+        if w is not None:
+            bits.append(f"{w['name']} ({w['rarity']})")
+            if not loot.take(self.game, w):
+                loot.spawn(self.game, self.pos.copy(), w)
         self.game.play("chest_open")
         if gold:
             self.game.play("coin", 0.7)
@@ -310,9 +325,17 @@ class Npc(Behaviour):
     def start(self):
         if self.props.get("generated"):
             from procibattle import rpg
-            self.character = rpg.npc(self.props.get("role", "villager") if self.props.get("role") in rpg.ROLES
-                                     else "farmer", seed=sum(map(ord, self.id or self.name)) % 1000,
-                                     level=self.game.player.level)
+            from andopy_gui.maker import loot
+            role = self.props.get("role", "villager")
+            contact = self.game.project.data.get("contact") or {}
+            race = self.props.get("race") or contact.get("race")
+            era = self.props.get("era") or (contact.get("era") if race else None)
+            if era is None and loot.on(self.game) and role in rpg.ARMS_DEALERS:
+                era = loot.era_for(self.game)   # weapons on the rack, in the level's era
+            self.character = rpg.npc(role if role in rpg.ROLES or race else "farmer",
+                                     seed=sum(map(ord, self.id or self.name)) % 1000, level=self.game.player.level,
+                                     race=race, era=era, people=self.props.get("people") or contact.get("people"),
+                                     model=self.model)
 
     def use(self, by):
         self.face(by)
@@ -415,6 +438,8 @@ class Enemy(Fighter):
         carries = self.props.get("carries")
         if carries:
             self.game.drop_pickup(self.pos, key=carries, name="Key")
+        from andopy_gui.maker import loot
+        self.game._safe(loot.foe_died, self.game, self)
 
     def update(self, dt):
         if not self.alive:

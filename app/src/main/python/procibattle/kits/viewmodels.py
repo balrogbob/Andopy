@@ -23,9 +23,11 @@ import copy
 import math
 
 from .. import assembly as asm
+from .. import gear as G
 from .. import rpg
 from ..mesh import Mesh, Model, apply, box, compose, rot_x, rot_y, rot_z, translate
 from ..registry import Param, register
+from . import gear as GK
 from . import items as I
 
 LAYOUT = "folk"
@@ -168,11 +170,23 @@ def _pick(choice, options, rng):
     return rng.pick(options) if choice == "random" else choice
 
 
-def build(variant="pistol", seed=0, skin="random", sleeve="random"):
+def build(variant="pistol", seed=0, skin="random", sleeve="random", weapon=None):
+    """Arms holding `variant`, or holding `weapon` (a built model, as gear/weapon's: its "body" and
+    "mag" parts) posed and animated as `variant`."""
     rng = I.rng_for("viewmodel", variant, seed)
     skin, sleeve = _pick(skin, SKINS[:6], rng), _pick(sleeve, SLEEVES, rng)
     fam = family(variant)
-    body = Mesh() if fam == "fists" else _item(variant, seed).world_mesh()  # fists: an empty "weapon" to hold
+    own_mag = None
+    if weapon is not None:
+        body = Mesh()
+        body.merge(weapon.parts["body"].mesh)
+        if "mag" in weapon.parts:
+            if fam == "gun" and GUN[variant][2]:
+                own_mag = weapon.parts["mag"].mesh
+            else:
+                body.merge(weapon.parts["mag"].mesh)
+    else:
+        body = Mesh() if fam == "fists" else _item(variant, seed).world_mesh()  # fists: an empty "weapon" to hold
     pos, rot = HIP[_pose_key(variant)]
     m = Model(f"fps_{variant}_{seed}", {"atlas": LAYOUT, "kind": "viewmodel", "family": fam, "variant": variant,
                                         "fov": 65.0, "near": 0.03, "hand": "right", "skin": skin, "sleeve": sleeve})
@@ -224,7 +238,9 @@ def build(variant="pistol", seed=0, skin="random", sleeve="random"):
     if fam == "gun":
         barrel, (kick, climb, frames), mag = GUN[variant]
         asm.add_socket(m, "muzzle", (0.0, barrel, hi[2]), (0.0, 0.0, 1.0), (0.0, 1.0, 0.0), "weapon", 0.03)
-        if mag:
+        if own_mag is not None:
+            m.add("mag", own_mag, parent="weapon")
+        elif mag and weapon is None:
             size, centre = mag
             m.add("mag", box(*size, "gunmetal" if variant != "rifle" else "polymer", center=centre), parent="weapon")
         stats = rpg.RANGED[variant]
@@ -405,7 +421,7 @@ def _fist_clips(m):
 
 def clips(m):
     """Every clip of a built viewmodel."""
-    variant, fam = m.meta["variant"], m.meta["family"]
+    variant, fam = m.meta.get("pose", m.meta["variant"]), m.meta["family"]  # pose: what it is held as
     out = {"idle": _track(m, 48, _idle), "walk": _track(m, 20, _walk), "draw": _draw(m),
            "holster": _draw(m, reverse=True)}
     if fam == "gun":
@@ -437,9 +453,29 @@ def _clips(variant, seed, skin="random", sleeve="random"):
     return clips(build(variant, seed, skin, sleeve))
 
 
+def gear_arms(variant="pistol", seed=0, era="modern", rarity="rare", level=1, skin="random", sleeve="random"):
+    """Arms holding a procedural loot weapon (gear/weapon), posed and animated as the fps variant that
+    gear.view_as() names (meta["pose"]); meta["weapon"] is its gear.roll() dict, and fire_rate and magazine
+    are its own."""
+    w = G.roll(variant, era, level, rarity, seed)
+    m = build(G.view_as(w), seed, skin, sleeve, weapon=GK.build(w))
+    m.name = f"fps_gear_{variant}_{w['era']}_{seed}"
+    m.meta.update(weapon=w, pose=m.meta["variant"], variant=variant)
+    if m.meta["family"] == "gun":
+        m.meta.update(fire_rate=w["stats"]["rate"], magazine=w["stats"]["magazine"])
+    return m
+
+
+def _gear_clips(variant, seed, **params):
+    return clips(gear_arms(variant, seed, **params))
+
+
 _T = ("fps", "viewmodel", "animated")
 for _name, _variants, _tags in (("gun", GUNS, ("weapon", "ranged")), ("bow", BOWS, ("weapon", "ranged", "fantasy")),
                                 ("melee", BLADES, ("weapon", "melee")), ("magic", MAGIC, ("weapon", "fantasy")),
                                 ("tool", TOOLS, ("tool",)), ("fists", FISTS, ("weapon", "melee"))):
     register("fps", _name, _builder(_variants), _variants, _T + _tags, LAYOUT, clips=_clips, params=PARAMS,
              doc="first-person arms and weapon in view space (camera at the origin looking down -Z)")
+register("fps", "gear", gear_arms, G.ROLES, _T + ("weapon", "loot", "procedural"), LAYOUT, clips=_gear_clips,
+         params=dict(GK.PARAMS, **PARAMS),
+         doc="first-person arms holding a procedural loot weapon (gear/weapon), with its era's clips")

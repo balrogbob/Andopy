@@ -161,7 +161,7 @@ def contact(race=None, era=None, world=None):
     _e(town, "npc", (0.0, 0, 0.0), "spot:temple:0", "contact.py:Elder", name="The elder", yaw=180,
        model=who("elder"), props={"role": "elder", "generated": False})
     _e(town, "npc", (0.0, 0, 0.0), "spot:trader:0", name="Trader", yaw=180, model=who("worker", 1),
-       props={"role": "merchant", "generated": True, "shop": True})
+       props={"role": "merchant", "generated": True, "shop": True, "race": race, "era": era, "people": people})
     lines = [[f"You fell from the sky. The {people} have stories about that.",
               "The elder waits by the temple. Speak with them."],
              ["The beasts came down from the hills when your ship roared over.", "Keep clear of the fields at dusk."],
@@ -186,6 +186,7 @@ def contact(race=None, era=None, world=None):
     d["levels"] = [town, station]
     d["scripts"] = ["scripts/contact.py"]
     d["contact"] = {"race": race, "era": era, "world": world, "people": people}
+    d["loot"].update(start={"role": "pistol", "era": "scifi", "rarity": "common"})   # your own sidearm
     return d
 
 

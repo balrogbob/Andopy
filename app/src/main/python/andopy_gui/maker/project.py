@@ -14,6 +14,9 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
     player                {"model": {asset, variant, seed}, "health", "speed", "attack": {...},
                            "viewmodel": {asset, variant} (first person)}
     army                  commander mode: [{"model", "count", "health", "damage", "range", "speed", "cost"}]
+    loot                  procedural weapons (procibattle.gear; maker/loot.py): {"on", "era" ("auto" follows
+                          each level), "drop_chance", "chest_chance", "luck", "start": {"role", "era",
+                          "rarity"} or None}: foes drop them, chests hold them, traders sell them
     levels                [level, ...] played in order; a level is
         name
         generator         {"asset", "variant", "seed", "params"}: any level asset (LEVEL_ASSETS)
@@ -124,6 +127,7 @@ def default_data(mode="first_person", title="My game"):
                                             "rate": 0.5, "range": 1.8},
                    "viewmodel": {"asset": "fps/magic", "variant": "staff"} if mode == "first_person" else None},
         "army": [],
+        "loot": {"on": True, "era": "auto", "drop_chance": 0.25, "chest_chance": 0.6, "luck": 0.0, "start": None},
         "levels": [new_level("Level 1")],
         "scripts": [],
         # the editor's own settings (no effect on the game): keep_height stops a dragged thing
@@ -203,6 +207,8 @@ def fill_defaults(data):
         data.setdefault(k, copy.deepcopy(v))
     for k, v in base["editor"].items():
         data["editor"].setdefault(k, v)
+    for k, v in base["loot"].items():
+        data["loot"].setdefault(k, copy.deepcopy(v))
     for k, v in base["player"].items():
         data["player"].setdefault(k, copy.deepcopy(v))
     for k, v in base["player"]["attack"].items():

@@ -31,10 +31,15 @@ import numpy as np
 
 from andopy_gui import imgui, procgen, scene
 from andopy_gui.maker import entities as ent
+from andopy_gui.maker import loot
 from andopy_gui.maker import project as proj
 from andopy_gui.maker import world
 
 TEAM = "blue"
+
+
+def _rgba(colour):
+    return (colour[0] / 255, colour[1] / 255, colour[2] / 255, 1.0)
 
 
 def _np(v):
@@ -130,6 +135,8 @@ class Player:
         self.gold, self.keys, self.items = 0, set(), []
         self.level = 1
         self.bonus = 0.0
+        self.weapon, self.bag = None, []      # a procedural loot weapon in hand and in the bag (maker.loot)
+        self.ammo, self.reload_t, self.frenzy, self.frenzy_t = 0, 0.0, 0, 0.0
         self.pos = np.zeros(3, dtype=np.float32)
         self.yaw, self.pitch = 0.0, 0.0       # heading (degrees, 0 facing +z) and look pitch
         self.hurt_t = 0.0
@@ -224,6 +231,7 @@ class Game:
         self.time, self.msg, self.msg_t = 0.0, "", 0.0
         self.talking = None                  # (entity, text, options) or a conversation
         self.shop = None
+        self.bag_open = False
         self.result = ""
         self.running = True
         self.fx, self.bolts, self.flashes, self.shots = None, [], [], []
@@ -290,6 +298,8 @@ class Game:
         w = env.get("weather", "none")
         self.weather = procgen.Weather(w, seed=1) if w and w != "none" and lv.outdoor else None
         self._sounds(env)
+        if not self.started:
+            self._safe(loot.start, self)
         self.mode.enter_level()
         for e in self.entities:
             self._safe(e.start)
@@ -646,6 +656,12 @@ class Game:
             if e.alive or e.kind in ("enemy", "unit"):
                 self._safe(e.update, dt)
         self._touches()
+        if self.talking is None and self.shop is None:
+            if self.keys.tap("r"):
+                loot.reload(self)
+            if self.keys.tap("b"):
+                self.bag_open = not self.bag_open
+        loot.tick(self, dt)
         self._bolts(dt)
         self._shots(dt)
         self.level.movers.step(dt)
@@ -698,6 +714,7 @@ class Game:
 
     def _bolts(self, dt):
         for b in list(self.bolts):
+            loot.steer(self, b, dt)
             b["pos"] = b["pos"] + b["vel"] * dt
             b["life"] -= dt
             hit = None
@@ -714,7 +731,12 @@ class Game:
                 at = b["pos"] - b["vel"] * dt
                 self.flashes.append({"pos": at, "t": 0.25})
                 self.effect("sparks", at, 0.9, color=(0.6, 0.8, 1.0, 1.0))
-                if hit is not None:
+                if b.get("weapon") is not None:
+                    self._safe(loot.bolt_hit, self, b, hit, at)
+                    if hit is None:
+                        self.play("ricochet" if b["weapon"]["stats"]["projectile"] in ("bullet", "slug")
+                                  else "arrow_hit", 0.3, random.uniform(0.9, 1.3), at=at)
+                elif hit is not None:
                     self._safe(hit.hurt, b["damage"], self.player)
                 else:
                     self.play("arrow_hit", 0.4, 1.4, at=at)
@@ -768,8 +790,15 @@ class Game:
                     e.alive and e.kind in ("unit", "base") and e.team == TEAM for e in self.entities):
                 self.lose("Your forces are destroyed.")
 
+    def attack_cooldown(self, base):
+        """Seconds until the player can attack again: their weapon's, else base (the project's rate)."""
+        return loot.cooldown(self, base)
+
     def attack(self):
-        """The player's attack (first and third person): a bolt, or a swing at what's in front."""
+        """The player's attack (first and third person): their loot weapon's (maker.loot), else the
+        project's: a bolt, or a swing at what's in front."""
+        if loot.attack(self):
+            return
         a = self.project.player["attack"]
         dmg = float(a.get("damage", 10)) + self.player.bonus
         if a.get("kind") == "bolt":
@@ -860,7 +889,8 @@ class Game:
         if not hasattr(self, "_ball"):
             self._ball = scene.Mesh.sphere(1.0, 10, 6)
         for b in self.bolts:
-            r.draw(self._ball, scene.translate(*b["pos"]) @ scene.scale(0.07), None, (0.35, 0.6, 1.0), glow=1.0)
+            r.draw(self._ball, scene.translate(*b["pos"]) @ scene.scale(b.get("size", 0.07)), None,
+                   b.get("colour", (0.35, 0.6, 1.0)), glow=1.0)
         for fl in self.flashes:
             r.draw(self._ball, scene.translate(*fl["pos"]) @ scene.scale(0.3 * fl["t"] / 0.25 + 0.05), None,
                    (0.45, 0.7, 1.0), glow=1.0)
@@ -912,6 +942,17 @@ class Game:
                 imgui.text(("[x] " if o["done"] else "[ ] ") + label)
         if p.keys:
             imgui.text("Keys: " + ", ".join(sorted(self.key_name(k).removeprefix("the ") for k in p.keys)))
+        w = p.weapon
+        if w is not None:
+            imgui.text_colored(_rgba(w["colour"]), w["name"])
+            if w["role"] != "melee":
+                imgui.same_line()
+                imgui.text("  reloading..." if p.reload_t > 0 else f"  {p.ammo} / {w['stats']['magazine']}")
+            if p.frenzy:
+                imgui.same_line()
+                imgui.text(f"  frenzy x{p.frenzy}")
+        if (w is not None or p.bag) and imgui.button(f"Bag {len(p.bag)}/{loot.BAG} (B)"):
+            self.bag_open = not self.bag_open
         if self.msg_t > 0:
             imgui.text_wrapped(self.msg)
         near = self.usable_near() if self.project.mode != "commander" else None
@@ -922,6 +963,7 @@ class Game:
                 self.running = False
         imgui.end()
         self.mode.hud(f, dl)
+        self._bag_window(f)
         self._talk_window(f)
         self._errors_window(f)
 
@@ -982,29 +1024,91 @@ class Game:
             self.shop = None
         imgui.end()
 
+    def _weapon_card(self, w):
+        """A loot weapon's card as a tooltip, with how it compares to the one in hand."""
+        lines = loot.card_lines(w)
+        held = self.player.weapon
+        if held is not None and held is not w:
+            up = loot.gear.better(w, held)
+            lines.append(f"{'+' if up >= 0 else ''}{round(up * 100)}% DPS against your {held['name']}")
+        imgui.set_tooltip("\n".join(lines))
+
+    def _bag_window(self, f):
+        p = self.player
+        if not self.bag_open or (p.weapon is None and not p.bag):
+            return
+        imgui.set_next_window_pos((f.width - 10, 10), imgui.Cond_.always, (1.0, 0.0))
+        imgui.set_next_window_size((min(420, f.width * 0.5), 0))
+        imgui.begin("Weapons##bag", None, imgui.WindowFlags_.no_collapse | imgui.WindowFlags_.no_move
+                    | imgui.WindowFlags_.no_resize | imgui.WindowFlags_.no_saved_settings)
+        for k, w in enumerate([p.weapon] + p.bag if p.weapon is not None else list(p.bag)):
+            imgui.text_colored(_rgba(w["colour"]), ("In hand: " if w is p.weapon else "") + w["name"])
+            if imgui.is_item_hovered():
+                self._weapon_card(w)
+            imgui.text_disabled(f"{w['rarity']} {w['kind'].lower()}, {w['manufacturer']}, DPS {w['dps']:.0f}")
+            if w is not p.weapon:
+                if imgui.button(f"Equip##e{k}"):
+                    loot.equip(self, w)
+                imgui.same_line()
+                if imgui.button(f"Drop##d{k}"):
+                    loot.drop_from_bag(self, w)
+            imgui.separator()
+        if imgui.button("Close (B)", (-1, 0)):
+            self.bag_open = False
+        imgui.end()
+
     def _shop(self, ch):
         p = self.player
         imgui.text(f"You have {p.gold} gold.")
-        for k, item in enumerate(ch.get("shop", [])[:8]):
-            price = max(1, int(item.get("value", 10)))
-            if imgui.button(f"{item['name']}  ({price} gold)##s{k}", (-1, 0)):
+        for k, item in enumerate(ch.get("shop", [])[:10]):
+            price = max(1, int(item.get("price", item.get("value", 10))))
+            weapon = item.get("category") == "weapon"
+            label = f"{item['name']} [{item['rarity']}]" if weapon else item["name"]
+            if weapon:
+                imgui.push_style_color(imgui.Col_.text, _rgba(item["colour"]))
+            pressed = imgui.button(f"{label}  ({price} gold)##s{k}", (-1, 0))
+            if weapon:
+                imgui.pop_style_color()
+                if imgui.is_item_hovered():
+                    self._weapon_card(item)
+            if pressed:
                 if p.gold < price:
                     self.say("You can't afford that.")
                     self.play("ui_error")
+                    continue
+                stats = item.get("stats") or {}
+                if weapon:
+                    if item in p.bag or item is p.weapon:
+                        self.say("You already have that one.")
+                    elif loot.take(self, item):
+                        p.gold -= price
+                        self.play("coin")
+                elif item.get("category") == "consumable":
+                    p.gold -= price
+                    heal = stats.get("amount", 35) if stats.get("effect", "heal") == "heal" else 0
+                    p.health = min(p.max_health, p.health + float(heal or stats.get("heal", 0) or 0))
+                    self.say(f"You {'drink' if 'potion' in item.get('variant', '') else 'take'} the "
+                             f"{item['name'].lower()}.")
+                    self.play("potion_drink")
                 else:
                     p.gold -= price
-                    stats = item.get("stats") or {}
-                    if item.get("category") == "consumable":
-                        p.health = min(p.max_health, p.health + float(stats.get("heal", 35) or 35))
-                        self.say(f"You drink the {item['name'].lower()}.")
-                        self.play("potion_drink")
-                    else:
-                        dmg = stats.get("damage")
-                        if dmg:
-                            p.bonus = max(p.bonus, (sum(dmg) / 2) * 0.4)
-                        p.items.append(item)
-                        self.say(f"You buy the {item['name'].lower()}.")
-                        self.play("coin")
+                    dmg = stats.get("damage")
+                    if dmg:
+                        p.bonus = max(p.bonus, (sum(dmg) / 2) * 0.4)
+                    p.items.append(item)
+                    self.say(f"You buy the {item['name'].lower()}.")
+                    self.play("coin")
+        if p.bag:
+            imgui.separator()
+            imgui.text("Sell:")
+            for k, w in enumerate(list(p.bag)):
+                worth = max(1, int(w["value"]) // 2)
+                if imgui.button(f"{w['name']}  (+{worth} gold)##sell{k}", (-1, 0)):
+                    p.bag.remove(w)
+                    p.gold += worth
+                    self.play("coin")
+                if imgui.is_item_hovered():
+                    self._weapon_card(w)
         if imgui.button("Done", (-1, 0)):
             self.shop = None
 

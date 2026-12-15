@@ -62,6 +62,12 @@ class Mode:
     def hud(self, f, dl):
         pass
 
+    def weapon_changed(self):
+        """The player took up another loot weapon (maker.loot)."""
+
+    def reloading(self):
+        """The player's weapon is reloading."""
+
     def leave(self):
         for o in self.owners:
             self.game.pad.remove(o)
@@ -132,7 +138,7 @@ class Walker(Mode):
         self.cool -= dt
         self.swing = max(0.0, self.swing - dt)
         if (self.fire.held or k.any("space") or k.tap("space")) and self.cool <= 0:
-            self.cool = float(a.get("rate", 0.5))
+            self.cool = g.attack_cooldown(float(a.get("rate", 0.5)))
             self.swing = 0.5
             self.attacked()
             g.attack()
@@ -143,7 +149,9 @@ class Walker(Mode):
         pass
 
     def hud(self, f, dl):
-        self.button(dl, self.fire, "FIRE" if self.game.project.player["attack"].get("kind") == "bolt" else "HIT")
+        w = self.game.player.weapon
+        shoots = w["role"] != "melee" if w is not None else self.game.project.player["attack"].get("kind") == "bolt"
+        self.button(dl, self.fire, "FIRE" if shoots else "HIT")
         self.button(dl, self.use_btn, "USE")
 
 
@@ -156,6 +164,8 @@ class FirstPerson(Walker):
         self.hands = None
 
     def enter_level(self):
+        if self.game.player.weapon is not None and self.hands is None:
+            self.weapon_changed()
         vm = self.game.project.player.get("viewmodel")
         if vm and self.hands is None:
             try:
@@ -164,7 +174,21 @@ class FirstPerson(Walker):
             except Exception:  # noqa: BLE001  no weapon in hand, then
                 self.hands = None
 
+    def weapon_changed(self):
+        w = self.game.player.weapon
+        try:
+            self.hands = procgen.Viewmodel("fps/gear", w["role"], seed=w["seed"], **w["params"])
+            self.hands.play("draw")
+        except Exception:  # noqa: BLE001  keep the old hands, then
+            pass
+
+    def reloading(self):
+        if self.hands is not None:
+            self.hands.play("reload")
+
     def attacked(self):
+        if self.game.player.reload_t > 0:
+            return
         if self.hands is not None:
             self.hands.play("cast" if "cast" in self.hands.rig.clips else "attack" if "attack" in
                             self.hands.rig.clips else "fire")
