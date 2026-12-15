@@ -11,12 +11,20 @@ camera, HUD or level loader: the maker has them. Write scripts and edit `game.js
 
 ```python
 from andopy_gui.maker import project
-p = project.new("games/mine", preset="crypt")     # presets: crypt, village, skirmish (or None: empty)
+p = project.new("games/mine", preset="crypt")     # presets: crypt, village, skirmish, contact (or None)
 p = project.load("games/mine")
 lv = p.levels[0]
 p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
 p.save()                                          # validates first (project.validate(data) lists problems)
 ```
+
+The `contact` preset (First Contact, third person) is set on an alien world: its first level's
+generator is `region/alien` (variant: the race, furrian, horror, cybernetic, robotic or humanoid; params
+`era` tribal/modern/scifi/space, `world`, `size`), a chunk of that race's village built their way. Its
+spots (`spot:temple:0`, `spot:trader:0`, `spot:resident:k`, `spot:guard:0`, also hall, market,
+landmark, port) place the elder, trader and folk, whose models are `alien/species` refs
+(`procibattle.alien.model_ref(sp, world, caste=...)`); the beasts are the world's hunters. To set it on
+another world: `presets.contact(race="robotic", era="space", world=7)` gives the game.json dict.
 
 ## game.json
 

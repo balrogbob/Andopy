@@ -245,6 +245,58 @@ def test_village():
     check("village: draws", busy(shot("maker_village.png")) > 8)
 
 
+def test_contact():
+    seen = {}
+
+    def talk(view, g):
+        game = g["game"]
+        by = {e.name: e for e in game.entities}
+        elder = by["The elder"]
+        seen["people"] = sum(1 for e in game.entities if e.kind == "npc"
+                             and (e.model or {}).get("asset") == "alien/species")
+        seen["beasts"] = sum(1 for e in game.entities if e.kind == "enemy"
+                             and (e.model or {}).get("asset") == "alien/species")
+        seen["kinds"] = len({runtime_key(e.model) for e in game.entities if e.model})
+        game.player.pos = elder.pos + np.array([1.2, 0, 0], dtype=np.float32)
+        game.use()
+        seen["asked"] = game.flags.get("asked") and game.talking is not None
+        game.talking = None
+        game.player.pos = by["Your shuttle"].pos.copy()
+
+    def gate(view, g):
+        game = g["game"]
+        seen["grounded"] = game.state
+        for e in game.entities:
+            if e.props.get("pack") == "beasts":
+                e.hurt(9999, game.player)
+        by = {e.name: e for e in game.entities}
+        game.player.pos = by["The elder"].pos + np.array([1.2, 0, 0], dtype=np.float32)
+        game.use()
+        game.talking = None
+        seen["stone"] = (game.flags.get("stone"), game.player.gold)
+        game.player.pos = by["Your shuttle"].pos.copy()
+
+    def up(view, g):
+        seen["up"] = g["game"].state
+        seen["errors"] = g["game"].scripts.errors
+
+    play("contact", 90, {20: [talk], 24: [gate], 28: [up]}, {16: shot("maker_contact.png")})
+    check("contact: the village's folk are their species", seen.get("people", 0) >= 3, seen)
+    check("contact: beasts of their world", seen.get("beasts", 0) >= 3, seen)
+    check("contact: species with different params are different models", seen.get("kinds", 0) >= 4, seen)
+    check("contact: the elder gives the quest", seen.get("asked"), seen)
+    check("contact: the shuttle waits for the stone", seen.get("grounded") == "play", seen)
+    check("contact: the elder gives the stone", seen.get("stone", (0, 0))[0] and seen["stone"][1] >= 40, seen)
+    check("contact: then the shuttle takes off", seen.get("up") == "cleared", seen)
+    check("contact: no script errors", not seen.get("errors"), seen)
+    check("contact: draws", busy(shot("maker_contact.png")) > 8)
+
+
+def runtime_key(model):
+    from andopy_gui.maker import runtime
+    return runtime.Models.key(model)
+
+
 def test_skirmish():
     seen = {}
 
@@ -404,7 +456,7 @@ def test_example():
 
 
 def main():
-    for t in (test_project, test_world, test_crypt, test_village, test_skirmish, test_editor, test_export,
+    for t in (test_project, test_world, test_crypt, test_village, test_contact, test_skirmish, test_editor, test_export,
               test_example):
         print("--", t.__name__)
         try:

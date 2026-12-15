@@ -216,12 +216,13 @@ The editor has panels for the game, the levels, the things in them and the scrip
 - **Play** runs the game right there and **Stop** comes back.
 - **Export** writes a standalone game (`main.py` plus `game.json` and the scripts). It runs in Andopy, or on a PC with `andopy play FOLDER`. Export can also write every level as glTF, or for Godot, Unity or the web, through `procibattle.levelpack`.
 
-The editor opens with three presets:
+The editor opens with four presets:
 
 | Preset | |
 |---|---|
 | Crypt Crawler | First person: a crypt, a flooded cave and a sunken tomb, with a healing shrine scripted in `crypt.py` |
 | Village Quest | Third person: a generated valley village; the captain's wolf quest (scripted in `village.py`), a merchant with a shop, and a crypt that opens once you're paid |
+| First Contact | Third person: land by a village of an alien race, built their way (`region/alien`); its elder, trader and folk are their species, the beasts of their world stalk the fields, and the elder's quest (`contact.py`) sends your shuttle up to a derelict station. Change the level's race, era or world and the village and its people follow |
 | Skirmish | Commander: train riflemen and tanks at your HQ and destroy the enemy's in a generated bunker, while `skirmish.py` sends reinforcements |
 
 The modules are `andopy_gui.maker.project` (the format), `presets`, `world` (levels from the generators), `entities` (the built-in behaviours), `modes` (controls and cameras), `runtime` (the game), `editor` and `export`. `tests/maker/test_maker.py` plays each preset and drives the editor offscreen.
@@ -235,7 +236,7 @@ pip install ./pc                 # from a checkout; or a wheel from the "Andopy 
 andopy examples                  # copies the example programs into ./andopy_examples
 andopy run andopy_examples/rpg_village.py
 andopy info                      # what is available: OpenGL, Dear ImGui, sound, Cython
-andopy maker                     # the game maker (andopy maker FOLDER --preset crypt|village|skirmish)
+andopy maker                     # the game maker (andopy maker FOLDER --preset crypt|village|contact|skirmish)
 andopy play FOLDER               # play a game made with it
 ```
 

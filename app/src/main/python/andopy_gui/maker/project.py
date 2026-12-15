@@ -50,7 +50,7 @@ LEVEL_ASSETS = [
     ("walkable/station", "Emergency station"), ("walkable/ship", "Ship"), ("walkable/spaceship", "Spaceship"),
     ("arena/interior", "RTS arena"), ("interior/room", "Room"), ("region/medieval", "Medieval region"),
     ("region/western", "Western region"), ("region/modern", "Modern region"), ("region/cyber", "Cyber region"),
-    ("landing/site", "Planet landing site"),
+    ("region/alien", "Alien settlement"), ("landing/site", "Planet landing site"),
 ]
 OUTDOOR_KITS = ("region", "landing", "sports")
 SKIES = ("auto", "day", "dawn", "dusk", "night", "overcast", "storm")

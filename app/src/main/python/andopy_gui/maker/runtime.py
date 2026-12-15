@@ -20,6 +20,7 @@ What scripts can use (the game is self.game in a behaviour, and the argument of 
 """
 
 import importlib.util
+import json
 import math
 import os
 import random
@@ -49,8 +50,9 @@ class Models:
         self._models, self._gpu = {}, {}
 
     @staticmethod
-    def key(spec):
-        return (spec.get("asset"), spec.get("variant"), int(spec.get("seed", 0) or 0))
+    def key(spec):   # params count: two species of one world differ only by theirs
+        return (spec.get("asset"), spec.get("variant"), int(spec.get("seed", 0) or 0),
+                json.dumps(spec.get("params") or {}, sort_keys=True))
 
     def model(self, spec):
         k = self.key(spec)

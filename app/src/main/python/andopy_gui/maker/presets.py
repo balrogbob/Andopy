@@ -7,6 +7,10 @@
                villagers, wolves in the hills, and an old crypt the captain's quest opens (scripts).
     skirmish   Skirmish (commander): a generated bunker arena; your base trains soldiers and tanks, the enemy
                base sends waves; destroy it to win.
+    contact    First Contact (third person): you land by a village of an alien race (procibattle.settlement:
+               region/alien), built their way; its elder, traders and folk are their species, beasts of
+               their world stalk the fields, and the elder's quest sends you up to a derelict station.
+               Change the level's race, era or world and the town and its people follow.
 
     p = presets.make("village")          # a Project (not saved)
     presets.scripts("village")           # {file name: Python source} for its scripts folder
@@ -14,12 +18,16 @@
 
 from andopy_gui.maker import project as proj
 
-NAMES = {"crypt": "Crypt Crawler", "village": "Village Quest", "skirmish": "Skirmish"}
+NAMES = {"crypt": "Crypt Crawler", "village": "Village Quest", "skirmish": "Skirmish", "contact": "First Contact"}
 ABOUT = {
     "crypt": "First person: down through a crypt, a cave and a tomb. Foes, loot and keys are placed for you.",
     "village": "Third person: a valley village, a captain's quest, wolves in the hills and a crypt below.",
     "skirmish": "Commander: train soldiers and tanks, and destroy the enemy base in a generated bunker.",
+    "contact": "Third person: land by an alien village, help its elder against the beasts of their world, "
+               "then board the derelict station their sky-stone points to.",
 }
+# First Contact's world: the race, how far along it is, and the planet whose species live there
+CONTACT = {"race": "humanoid", "era": "tribal", "world": 3, "seed": 1}
 
 
 def _e(level, kind, pos, anchor="", script="", **kw):
@@ -123,6 +131,64 @@ def skirmish():
     return d
 
 
+def contact(race=None, era=None, world=None):
+    """First Contact, on a world of race (procibattle.settlement.RACES) in era (tribal, modern, scifi,
+    space); world picks its species."""
+    from procibattle import alien
+    race = race or CONTACT["race"]
+    era = era or CONTACT["era"]
+    world = CONTACT["world"] if world is None else int(world)
+    species = alien.roster(race, world, era=era)
+    folk = [sp for sp in species if sp.get("culture")]
+    beasts = [sp for sp in species if sp["role"] in ("hunter", "apex")] or [sp for sp in species
+                                                                           if not sp.get("culture")]
+    people = folk[0]["name"] if folk else "folk"
+
+    def who(caste, k=0):
+        sp = folk[k % len(folk)] if folk else species[0]
+        return alien.model_ref(sp, world, caste=caste)
+    d = proj.default_data("third_person", NAMES["contact"])
+    d["about"] = ABOUT["contact"]
+    d["player"]["model"] = {"asset": "characters/cyber", "variant": "medtech", "seed": 2}
+    d["player"].update(health=120, speed=4.6)
+    d["player"]["attack"].update(kind="bolt", damage=16, rate=0.4, range=24.0)
+    d["player"]["viewmodel"] = None
+    town = proj.new_level("The village", "region/alien", race, CONTACT["seed"],
+                          {"era": era, "world": world, "size": 128})
+    town["encounters"]["on"] = False
+    town["environment"].update(sky="dusk", weather="none")
+    town["goal"] = "exit"
+    _e(town, "npc", (0.0, 0, 0.0), "spot:temple:0", "contact.py:Elder", name="The elder", yaw=180,
+       model=who("elder"), props={"role": "elder", "generated": False})
+    _e(town, "npc", (0.0, 0, 0.0), "spot:trader:0", name="Trader", yaw=180, model=who("worker", 1),
+       props={"role": "merchant", "generated": True, "shop": True})
+    lines = [[f"You fell from the sky. The {people} have stories about that.",
+              "The elder waits by the temple. Speak with them."],
+             ["The beasts came down from the hills when your ship roared over.", "Keep clear of the fields at dusk."],
+             ["Your skin is so strange. Does it hurt?", "The elder will know what to do with you."]]
+    for k, text in enumerate(lines):
+        _e(town, "npc", (0.0, 0, 0.0), f"spot:resident:{k + 1}", name=f"{people} {('worker', 'hunter', 'elder')[k]}",
+           model=who(("worker", "hunter", "worker")[k], k), props={"role": "villager", "generated": False,
+                                                                     "lines": text})
+    _e(town, "npc", (2.0, 0, 0.0), "spot:guard:0", name="Warden", model=who("warrior"),
+       props={"role": "guard", "generated": False, "lines": [f"The {people} keep watch. Mind your manners."]})
+    for k, (x, z) in enumerate([(0, 0), (4, 3), (-4, 3), (3, -4)]):
+        sp = beasts[min(k, len(beasts) - 1)] if k == 0 else beasts[k % len(beasts)]
+        boss = k == 0 and sp["role"] == "apex"
+        _e(town, "enemy", (x, 0, z), "far", name=sp["name"], model=alien.model_ref(sp, world),
+           props={"health": 90 if boss else 40, "damage": 12 if boss else 7, "speed": 4.0, "aggro": 15.0,
+                  "gold": 10 if boss else 4, "pack": "beasts", "boss": boss})
+    _e(town, "exit", (-9.0, 0, -9.0), "start", "contact.py:Shuttle", name="Your shuttle", yaw=200,
+       model={"asset": "fleet/ship", "variant": "shuttle", "seed": 0}, props={"to": "next"})
+    station = proj.new_level("The dead station", "walkable/orbital", "derelict", 2)
+    station["encounters"].update(level=2, density=0.55)
+    station["goal"] = "objectives"
+    d["levels"] = [town, station]
+    d["scripts"] = ["scripts/contact.py"]
+    d["contact"] = {"race": race, "era": era, "world": world, "people": people}
+    return d
+
+
 SCRIPTS = {
     "crypt": {"crypt.py": '''"""Crypt Crawler's scripts: a healing shrine, and a word at the start of each level.
 
@@ -212,6 +278,60 @@ def on_update(game, dt):
         game.spawn_unit("Rifleman", "blue", count=3)
         game.say("Reinforcements have arrived!")
 '''},
+    "contact": {"contact.py": '''"""First Contact's scripts: the elder's quest, and the shuttle it lets you take up.
+
+The village, its folk and its beasts come from the level's generator (region/alien: race, era, world);
+game.project.data["contact"] says whose world it is.
+"""
+from andopy_gui import maker
+
+
+def people(game):
+    return game.project.data.get("contact", {}).get("people", "folk")
+
+
+class Elder(maker.Npc):
+    """Asks you to drive off the beasts, then gives you the sky-stone that wakes your shuttle's charts."""
+
+    def beasts_left(self):
+        return [e for e in self.game.entities if e.kind == "enemy" and e.alive and e.props.get("pack") == "beasts"]
+
+    def use(self, by):
+        flags = self.game.flags
+        if not flags.get("asked"):
+            flags["asked"] = True
+            self.talk(f"A sky-walker. The {people(self.game)} remember your kind's fire. "
+                      "The beasts your ship woke are hunting our fields. Drive them off, and we will talk.")
+        elif self.beasts_left():
+            self.talk(f"{len(self.beasts_left())} of the beasts still hunt out there.")
+        elif not flags.get("stone"):
+            flags["stone"] = True
+            self.game.give(gold=40)
+            self.game.play("level_up")
+            self.talk("The fields are quiet. Take this sky-stone: it fell burning, long ago, and it still sings "
+                      "to the dead star that crosses our night. Your ship will know the way.")
+        else:
+            self.talk("Go to the dead star. Bring back what sings there.")
+
+
+class Shuttle(maker.Exit):
+    """Takes off only once you have the sky-stone."""
+
+    def touched(self, by):
+        if self.game.flags.get("stone"):
+            super().touched(by)
+        else:
+            self.say("The shuttle's charts are blank. Nothing up there answers yet.", every=4.0)
+
+
+def on_start(game):
+    game.say(f"You have landed by a village of the {people(game)}. Find their elder by the temple (USE / F).")
+
+
+def on_level(game, level):
+    if level.name == "The dead station":
+        game.say("The station is dark and cold. Something here still sings.")
+'''},
 }
 
 
@@ -219,7 +339,7 @@ def make(name):
     """A Project from a preset (not saved: project.new(folder, preset=name) saves one)."""
     if name not in NAMES:
         raise ValueError(f"unknown preset {name!r}: use one of {sorted(NAMES)}")
-    return proj.Project({"crypt": crypt, "village": village, "skirmish": skirmish}[name]())
+    return proj.Project({"crypt": crypt, "village": village, "skirmish": skirmish, "contact": contact}[name]())
 
 
 def scripts(name):
