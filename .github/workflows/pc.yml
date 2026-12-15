@@ -56,7 +56,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb libgl1-mesa-dri libegl-mesa0 libgles2 libglx-mesa0 > /dev/null
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri libegl1 libegl-mesa0 libgles2 libglx-mesa0 > /dev/null
           python -m pip install --quiet numpy glfw cython setuptools
 
       - name: Desktop backend tests

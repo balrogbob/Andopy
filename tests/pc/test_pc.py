@@ -7,7 +7,8 @@ Needs a display: on a headless Linux run it under Xvfb (Mesa's llvmpipe draws):
     xvfb-run -a -s "-screen 0 1280x800x24" python tests/pc/test_pc.py
 
 Each GL API (gl, core, es) is tested in its own process, since a process keeps the context it starts with.
-Exits nonzero on failure. $ANDOPY_PC_TEST_QUICK=1 skips the slow parts (the games and compiling).
+Exits nonzero on failure. An API the machine doesn't offer (often OpenGL ES) is skipped, unless
+$ANDOPY_PC_TEST_ES=1. $ANDOPY_PC_TEST_QUICK=1 skips the slow parts (the games and compiling).
 """
 import os
 import subprocess
@@ -83,7 +84,10 @@ def test_api(api):
     from andopy_gui.gl import gles as g
     check(f"{api}: backend", gl.backend() == "desktop", gl.backend())
     check(f"{api}: available", gl.available())
-    check(f"{api}: api", g.api() == api or (api == "core" and g.api() == "core"), g.api())
+    if g.api() != api and api != "gl" and os.environ.get("ANDOPY_PC_TEST_ES") != "1":
+        print(f"SKIP: no {api} context here (got {g.api()})")
+        sys.exit(3)
+    check(f"{api}: api", g.api() == api, g.api())
 
     view = gl.OffscreenView(64, 48)
     for name, (vs, fs) in (("glsl300", (VS, FS)), ("glsl100", (VS100, FS100))):
@@ -316,11 +320,11 @@ def main():
     for api in ("gl", "core", "es"):
         r = subprocess.run([sys.executable, __file__, "--api", api], stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, text=True, timeout=600)
+        if r.returncode == 3:
+            print(f"[{api}] skipped:", r.stdout.strip().splitlines()[-1])
+            continue
         print(f"[{api}]", "ok" if r.returncode == 0 else "FAILED")
         if r.returncode:
-            if api == "es" and "couldn't" in r.stdout.lower() and os.environ.get("ANDOPY_PC_TEST_ES") != "1":
-                print("  (no OpenGL ES here: skipped)")
-                continue
             print(r.stdout[-4000:])
             failures.append("api " + api)
     r = subprocess.run([sys.executable, __file__, "--window"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
