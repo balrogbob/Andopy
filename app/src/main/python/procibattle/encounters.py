@@ -378,8 +378,8 @@ def _theme(meta):
             return "dead_hospital" if meta["hospital"].get("decay", 0) >= 0.5 else "modern"
         if "ship" in meta:
             return "ship" if meta["ship"].get("era") == "medieval" else "modern"
-        if "spaceship" in meta:
-            return "derelict" if meta["spaceship"].get("decay", 0) >= 0.5 else "cyber"
+        if "spaceship" in meta or "orbital" in meta:
+            return "derelict" if meta.get("spaceship", meta.get("orbital"))["decay"] >= 0.5 else "cyber"
         if "station" in meta:
             return "dead_school" if meta["station"].get("decay", 0) >= 0.5 else "modern"
         if style in ("modern", "office", "apartment") or "building" in meta:

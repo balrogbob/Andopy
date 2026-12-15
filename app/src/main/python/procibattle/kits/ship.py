@@ -63,8 +63,11 @@ def _one(name, m, kind="furniture"):
 FACES = dict(M.FACES, planks="planks", oak="oak", dark_wood="dark_wood", hull_planks="hull_planks",
              white_paint="white_paint", paint_slate="paint_slate", hull_white="hull_white", hull_grey="hull_grey",
              hull_navy="hull_navy", bulkhead="bulkhead", bulkhead_dark="bulkhead_dark", pipe_run="pipe_run",
-             galvanised="galvanised", grime="grime_wall", rust="rust", wood_veneer="wood_veneer")
-SOLID = ["hull_planks", "white_paint", "hull_white", "hull_grey", "hull_navy", "bulkhead", "bulkhead_dark", "oak"]
+             galvanised="galvanised", grime="grime_wall", rust="rust", wood_veneer="wood_veneer",
+             hull_plate="hull_plate", hull_plate_dark="hull_plate_dark", hull_green="hull_green",
+             hull_black="hull_black")
+SOLID = ["hull_planks", "white_paint", "hull_white", "hull_grey", "hull_navy", "bulkhead", "bulkhead_dark", "oak",
+         "hull_plate", "hull_plate_dark", "hull_green", "hull_black"]
 WOOD = {"planks", "oak", "dark_wood", "hull_planks"}
 
 

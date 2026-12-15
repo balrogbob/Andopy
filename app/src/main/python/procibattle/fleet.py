@@ -122,6 +122,7 @@ SHIP_ERAS = {"scifi": ["fighter", "scout", "gunship", "shuttle", "freighter", "m
 
 ORBITALS = ["station", "habitat", "factory", "shipyard", "solar_farm", "defense", "depot", "outpost"]
 ORBITAL_ERAS = {"scifi": ["station", "solar_farm", "depot", "outpost"], "space": ORBITALS}
+WALKABLE_ORBITALS = ["station", "habitat", "depot", "outpost"]   # those with an inside (kits/orbital.py)
 
 
 # --------------------------------------------------------------------------- shape helpers
@@ -639,8 +640,10 @@ def faction(theme="human", world=0, era="space", seed=0, name=None, temperament=
     """A spacefaring faction of a race: {"id", "name", "theme", "world", "era",
     "style", "trim", "glow", "colour", "temperament", "attitude", "race"
     (its main folk species' id, name and label; None for humans), "ships"
-    and "orbitals" (what it builds: class: model ref), "crew" (role: model
-    ref)}. theme: "human" or an alien theme with folk (procibattle.alien)."""
+    and "orbitals" (what it builds: class: model ref), "interiors" (the
+    orbitals you can walk through and land in: kind: a walkable/orbital
+    ref in the faction's hull, the same seed as its outside), "crew" (role:
+    model ref)}. theme: "human" or an alien theme with folk (procibattle.alien)."""
     from . import civ
     if era not in ("scifi", "space"):
         raise ValueError(f"only scifi and space factions go to space, not {era!r}")
@@ -682,6 +685,8 @@ def faction(theme="human", world=0, era="space", seed=0, name=None, temperament=
                       for k in SHIP_ERAS[era]},
             "orbitals": {k: {"asset": "fleet/orbital", "variant": k, "seed": seeds[k], "params": dict(look)}
                          for k in ORBITAL_ERAS[era]},
+            "interiors": {k: {"asset": "walkable/orbital", "variant": k, "seed": seeds[k], "params": {"look": style}}
+                          for k in ORBITAL_ERAS[era] if k in WALKABLE_ORBITALS},
             "crew": crew}
 
 

@@ -1210,6 +1210,8 @@ SHIP_SLOTS = [
     "hull_plate", "hull_plate_dark", "heat_tiles", "space_floor", "bulkhead", "bulkhead_dark", "pipe_run",
     "space_console", "star_chart", "viewport", "cryo_glass", "reactor_glow", "engine_glow", "airlock_door",
     "space_decal",
+    # orbitals (the urban and modern layouts'): hydroponics, the park, solar wings
+    "leaves", "dirt", "grass", "solar",
 ]
 
 SHIP_COLOURS = {

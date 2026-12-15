@@ -163,6 +163,14 @@ gl.run(view, draw)
   door); spots `gangway` / `hatch`. Encounter pools `ship`, `modern`, `cyber`, `derelict`. Also
   `ship/furniture`, `ship/boat` (rowboat, sailboat, lifeboat, speedboat), `spaceship/furniture`,
   `spaceship/craft` (fighter, interceptor, pod, drone).
+- Orbitals you walk through and land in: `walkable/orbital` (outpost, station, depot, habitat,
+  derelict): octagonal decks, a hangar open to space at the front (+z; no wall or collider across
+  the mouth, two or three decks tall) with landing pads, docking airlocks with collars on the
+  flanks. Params `furnished`, `decay`, `look` (a fleet style). `meta["orbital"]` has the hangar
+  (mouth x0/x1/y1/z), `pads` (pos, size, class small|large, clear headroom) and `docks`; spots
+  `approach`, `entrance`, `pad_N`, `dock_N`, `hatch`. Part `bay_field` marks where to draw a force
+  field. A station's large pad fits a `walkable/spaceship` shuttle. `fleet.faction(...)["interiors"]`
+  gives refs in the faction's look. Also `orbital/furniture` (grow_rack, market_stall, ...).
 - Space: `procibattle.space.sky(preset, seed)` (deep, nebula, core, void, dust, cluster) gives
   `cubemap(size)` (dict px, nx, py, ny, pz, nz of RGB arrays), `panorama(width)` and `lighting()`.
   `space.planet(kind, seed)` (terran, ocean, jungle, desert, arid, ice, tundra, lava, toxic,
