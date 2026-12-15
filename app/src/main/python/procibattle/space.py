@@ -439,6 +439,9 @@ PLANET_KINDS = {
 }
 PLANET_KINDS_LIST = list(PLANET_KINDS)
 THEMES = ["prehistoric", "furrian"]  # procibattle.alien world themes a planet can have
+RACES = ["furrian"]  # themes with intelligent folk, who have an era
+ERAS = ["tribal", "modern", "scifi", "space"]  # how far a world's folk have come (procibattle.civ.ERAS)
+TOWN_ERAS = {"tribal": None, "modern": "modern", "scifi": "cyber", "space": "cyber"}  # their towns' region era
 # region styles (procibattle.region) a themed world's lush ground becomes
 THEME_STYLES = {"prehistoric": {"temperate": "prehistoric", "swamp": "prehistoric", "coast": "prehistoric",
                                 "highlands": "prehistoric"},
@@ -450,7 +453,7 @@ class Planet:
     """A planet from PLANET_KINDS; see planet()."""
 
     def __init__(self, kind="terran", seed=0, radius_km=None, rings=None, tilt=None, inhabited=None, name=None,
-                 theme=None):
+                 theme=None, era=None):
         if kind not in PLANET_KINDS:
             raise ValueError(f"unknown planet kind {kind!r}: use one of {PLANET_KINDS_LIST}")
         self.kind, self.seed = kind, seed
@@ -477,9 +480,21 @@ class Planet:
             wild = k.get("life") and not self.inhabited and kind != "city"
             roll = rng_for("planet-theme", kind, seed).random()
             theme = None if not wild else "prehistoric" if roll < 0.45 else "furrian" if roll < 0.75 else None
+            if theme is None and self.inhabited and k.get("life") and kind != "city":
+                race = rng_for("planet-race", kind, seed)  # or the people living there are folk (procibattle.civ)
+                if race.random() < 0.4:
+                    theme = RACES[int(race.integers(len(RACES)))]
+                    era = era or ["modern", "scifi", "space"][int(race.integers(3))]
         elif theme not in THEMES:
             raise ValueError(f"unknown theme {theme!r}: use one of {THEMES}")
+        if theme in RACES:
+            era = era or ("modern" if self.inhabited else "tribal")
+            if era not in ERAS:
+                raise ValueError(f"unknown era {era!r}: use one of {ERAS}")
+        else:
+            era = None
         self.theme = theme
+        self.era = era  # the folk's (procibattle.civ), on worlds with a race
         self.name = name
         self.atmosphere = k.get("atmo")
         self.cloud_cover = k.get("clouds", 0.0)
@@ -804,20 +819,24 @@ class Planet:
         """What a game shows about it."""
         out = {"kind": self.kind, "name": self.name, "radius_km": round(self.radius_km),
                "tilt": round(self.tilt, 1), "day_hours": round(self.day_hours, 1), "inhabited": self.inhabited,
-               "theme": self.theme,
+               "theme": self.theme, "era": self.era,
                "atmosphere": self.atmosphere is not None, "rings": dict(self.rings) if self.rings else None}
         if not self.gas:
             out["biomes"] = self.biome_share(1500)
         return out
 
 
-def planet(kind="terran", seed=0, radius_km=None, rings=None, tilt=None, inhabited=None, name=None, theme=None):
+def planet(kind="terran", seed=0, radius_km=None, rings=None, tilt=None, inhabited=None, name=None, theme=None,
+           era=None):
     """A Planet of a PLANET_KINDS kind: terran, ocean, jungle, desert, arid, ice,
     tundra, lava, toxic, barren, crystal, city, gas_giant, ice_giant. rings and
     inhabited (city lights) default to chance; tilt is the axis's lean in degrees.
     theme: what lives there (THEMES, procibattle.alien's world themes; None for
-    none or settlers): by chance on worlds with life that nobody lives on."""
-    return Planet(kind, seed, radius_km, rings, tilt, inhabited, name, theme)
+    none or settlers): by chance on worlds with life that nobody lives on, and
+    on some settled ones, whose people are then a race (RACES) of a later
+    era. era: how far a race has come (ERAS; tribal on wild worlds, modern
+    on settled ones by default)."""
+    return Planet(kind, seed, radius_km, rings, tilt, inhabited, name, theme, era)
 
 
 def icosphere(detail=2):

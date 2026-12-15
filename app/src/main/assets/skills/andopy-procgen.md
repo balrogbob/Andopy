@@ -200,8 +200,13 @@ gl.run(view, draw)
   (`role == "folk"`) plus furred animals. Folk have hands and a culture; `alien.build(sp, n,
   caste=)` dresses one (worker, hunter, warrior, elder, chief), the held item is part `held_r`
   and a shield part `shield` (`meta["held"]`). `alien.clips(m)` adds the reared-up clips
-  `beast.UPRIGHT` (idle_up, walk_up, run_up, attack_up, hit_up, die_up, rise, drop); any
-  quadruped can use them. Foes: `"<id>-hunter"`, `"<id>-warrior"`, `"<id>-chief"`.
+  `beast.UPRIGHT` (idle_up, walk_up, run_up, attack_up, shoot_up, hit_up, die_up, rise, drop);
+  any quadruped can use them. Foes: `"<id>-hunter"`, `"<id>-warrior"`, `"<id>-chief"`.
+  Eras (`procibattle.civ.ERAS`: tribal, modern, scifi, space): `alien.roster(theme, world,
+  era=)` / `species(..., era=)` dress the same races in uniforms, armour or space suits with
+  guns, blasters and energy blades; `meta["era"]`, `meta["title"]` (soldier, trooper,
+  marine...), `meta["ranged"]`. Settled planets can be races too: `planet.theme`, `planet.era`.
+  Later-era foes are `"<id>-<era>-<caste>"`; asset param `era=`.
 
 ## Drawing
 - `procgen.Static(model)`: everything in one mesh per atlas. Cheapest: scenery, buildings, levels.

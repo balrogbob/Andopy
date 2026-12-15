@@ -1344,6 +1344,11 @@ ALIEN_SLOTS = [
     "cloth_red", "cloth_blue", "cloth_green", "cloth_purple", "cloth_white", "cloth_brown", "cloth_tan",
     "cloth_orange", "cloth_teal", "cloth_maroon", "cloth_woven", "leather", "leather_dark", "rope", "linen",
     "canvas", "beads", "iron", "steel", "brass", "copper", "gold", "silver", "dark_wood", "wood_light",
+    # later eras of the folk (procibattle.civ): uniforms, armour, suits, guns and energy
+    "cloth_olive", "camo_cloth", "uniform_khaki", "uniform_navy", "uniform_grey", "kevlar", "gunmetal", "rubber",
+    "chrome", "carbon", "glass", "screen", "visor", "helmet_glass", "tech_suit", "suit_white", "suit_orange",
+    "armour_white", "armour_black", "armour_red", "armour_blue", "panel_tech", "energy_blue", "energy_red",
+    "energy_green", "energy_violet",
 ]
 
 ALIEN_COLOURS = {
@@ -1385,9 +1390,19 @@ ALIEN_COLOURS.update({
     "beads": (60, 150, 160), "iron": (58, 58, 60), "steel": (190, 194, 200), "brass": (196, 160, 82),
     "copper": (184, 104, 64), "gold": (230, 184, 60), "silver": (200, 202, 208), "dark_wood": (70, 46, 30),
     "wood_light": (186, 146, 96),
+    "cloth_olive": (92, 98, 52), "camo_cloth": (96, 100, 70), "uniform_khaki": (176, 156, 108),
+    "uniform_navy": (40, 48, 78), "uniform_grey": (110, 114, 118), "kevlar": (70, 74, 60), "gunmetal": (58, 60, 64),
+    "rubber": (34, 34, 36), "chrome": (196, 200, 206), "carbon": (40, 42, 46), "glass": (90, 140, 180),
+    "screen": (40, 200, 190), "visor": (60, 220, 255), "helmet_glass": (60, 90, 120), "tech_suit": (40, 44, 54),
+    "suit_white": (222, 224, 226), "suit_orange": (226, 118, 40), "armour_white": (214, 216, 220),
+    "armour_black": (44, 46, 52), "armour_red": (160, 40, 40), "armour_blue": (50, 80, 150),
+    "panel_tech": (150, 156, 164), "energy_blue": (90, 200, 255), "energy_red": (255, 80, 70),
+    "energy_green": (110, 255, 130), "energy_violet": (190, 110, 255),
 })
 
 ALIEN = register_layout(Layout(
-    "alien", ALIEN_SLOTS, 8, 16, ALIEN_COLOURS, unlit={"eye_glow", "crystal_glow"},
+    "alien", ALIEN_SLOTS, 16, 16, ALIEN_COLOURS,
+    unlit={"eye_glow", "crystal_glow", "screen", "visor", "energy_blue", "energy_red", "energy_green", "energy_violet"},
     graphic={"banded_green", "banded_orange", "banded_blue", "spotted_tan", "spotted_grey", "striped_dark",
-             "eye_compound", "cloth_woven", "beads", "fur_tabby", "fur_spotted", "fur_patched"}))
+             "eye_compound", "cloth_woven", "beads", "fur_tabby", "fur_spotted", "fur_patched", "camo_cloth",
+             "panel_tech", "screen"}))

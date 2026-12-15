@@ -424,6 +424,8 @@ class Landing:
         self.theme = getattr(planet, "theme", None)
         self.style = S.THEME_STYLES.get(self.theme, {}).get(self.style, self.style)
         self.inhabited = planet.inhabited and not R.STYLES[self.style].get("flora")
+        if era is None and S.TOWN_ERAS.get(getattr(planet, "era", None)):
+            era = S.TOWN_ERAS[planet.era]  # a race's towns, as far along as they are
         if era is None:
             era = "cyber" if planet.kind == "city" else ["modern", "modern", "western", "medieval", "cyber"][
                 int(rng.integers(5))]
@@ -514,7 +516,7 @@ class Landing:
         if (ax, az) == (0, 0) and self.zone is not None:
             keep = (self.zone["centre"], self.zone["radius"] + 30.0)
         return alien.populate(self.region(ax, az), self.theme, self.planet.seed, seed=self.seed * 31 + ax * 7 + az,
-                              density=density, keep_clear=keep)
+                              density=density, keep_clear=keep, era=getattr(self.planet, "era", None))
 
     def _which(self, x, z):
         return (np.floor((np.asarray(x) + self.span / 2) / self.span).astype(int),
@@ -672,7 +674,7 @@ class Landing:
         return {"planet": p.kind, "seed": p.seed, "lat": round(self.lat, 4), "lon": round(self.lon, 4),
                 "biome": self.biome, "region_style": self.style, "landscape": self.landscape, "hazard": self.hazard,
                 "era": self.era if self.inhabited else None, "inhabited": self.inhabited, "colony": self.colony,
-                "theme": self.theme,
+                "theme": self.theme, "race_era": getattr(self.planet, "era", None),
                 "base": round(self.base, 1), "radius_m": round(self.surface.R), "gravity": self.gravity(),
                 "atmosphere": p.atmosphere is not None, "liquid": self.surface.liquid, "zone": self.zone,
                 "day_hours": round(p.day_hours, 2), "region_size_m": self.span, "regions": self.regions}

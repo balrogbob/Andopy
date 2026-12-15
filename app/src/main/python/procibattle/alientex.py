@@ -459,5 +459,131 @@ def beads(n, rng):
     return img + speckle(n, rng, 4)[:, :, None]
 
 
+# --------------------------------------------------------------------------- later eras: uniforms, armour, energy
+
+def _twill(n, rng, colour, contrast=0.08):
+    """Woven uniform cloth: fine diagonal ribs, a little mottling."""
+    x, y = _xy(n)
+    rib = np.sin((x + y) * n * 0.5 * np.pi)
+    img = shade(_fill(n, colour), 0.92 + contrast * rib + 0.08 * fbm(n, rng, 4, 3))
+    return img + speckle(n, rng, 5)[:, :, None]
+
+
+def uniform_khaki(n, rng):
+    return _twill(n, rng, A["uniform_khaki"])
+
+
+def uniform_navy(n, rng):
+    return _twill(n, rng, A["uniform_navy"], 0.12)
+
+
+def uniform_grey(n, rng):
+    return _twill(n, rng, A["uniform_grey"])
+
+
+def kevlar(n, rng):
+    """Heavy woven armour cloth: a coarse basket weave."""
+    x, y = _xy(n)
+    k = 10
+    cell = (np.floor(x * k) + np.floor(y * k)) % 2
+    along = np.where(cell > 0, np.sin(x * k * np.pi * 2), np.sin(y * k * np.pi * 2))
+    img = shade(_fill(n, A["kevlar"]), 0.85 + 0.12 * along)
+    return img + speckle(n, rng, 6)[:, :, None]
+
+
+def _suit(n, rng, colour, seams=True):
+    """A pressure suit's smooth fabric with quilted seams."""
+    x, y = _xy(n)
+    img = shade(_fill(n, colour), 0.9 + 0.1 * fbm(n, rng, 3, 3))
+    if seams:
+        seam = ((y * 4) % 1.0 < 0.04) | ((x * 2) % 1.0 < 0.03)
+        img[seam] = shade(img[seam], 0.7)
+    return img + speckle(n, rng, 3)[:, :, None]
+
+
+def suit_white(n, rng):
+    return _suit(n, rng, A["suit_white"])
+
+
+def suit_orange(n, rng):
+    return _suit(n, rng, A["suit_orange"])
+
+
+def _armour(n, rng, colour):
+    """Moulded armour plates: smooth, edged with dark seams, a sheen across the top."""
+    x, y = _xy(n)
+    f1, f2, _ = worley(n, 3, rng, 0.2)
+    edge = (f2 - f1) < 0.03
+    img = shade(_fill(n, colour), 0.88 + 0.22 * (1 - y) * 0.6 + 0.05 * fbm(n, rng, 3, 2))
+    img[edge] = shade(img[edge], 0.45)
+    return img + speckle(n, rng, 2)[:, :, None]
+
+
+def armour_white(n, rng):
+    return _armour(n, rng, A["armour_white"])
+
+
+def armour_black(n, rng):
+    return _armour(n, rng, A["armour_black"])
+
+
+def armour_red(n, rng):
+    return _armour(n, rng, A["armour_red"])
+
+
+def armour_blue(n, rng):
+    return _armour(n, rng, A["armour_blue"])
+
+
+def panel_tech(n, rng):
+    """Machined panels: a grid of plates, rivets, vents and a few lit strips."""
+    x, y = _xy(n)
+    img = shade(_fill(n, A["panel_tech"]), 0.9 + 0.08 * fbm(n, rng, 3, 2))
+    gx, gy = (x * 4) % 1.0, (y * 4) % 1.0
+    img[(gx < 0.03) | (gy < 0.03)] = rgb((60, 64, 70))[0, 0]
+    rivet = ((np.abs(gx - 0.1) < 0.03) | (np.abs(gx - 0.9) < 0.03)) & ((np.abs(gy - 0.1) < 0.03) |
+                                                                    (np.abs(gy - 0.9) < 0.03))
+    img[rivet] = rgb((200, 204, 210))[0, 0]
+    vent = (np.floor(x * 4) % 3 == 1) & (np.floor(y * 4) % 2 == 0) & ((gy * 8) % 1.0 < 0.4) & (gx > 0.2) & (gx < 0.8)
+    img[vent] = rgb((40, 42, 46))[0, 0]
+    lit = ((np.floor(x * 4) % 3 == 2) & (np.floor(y * 4) % 2 == 1) & (np.abs(gy - 0.5) < 0.05)
+           & (gx > 0.15) & (gx < 0.85))
+    img[lit] = rgb((120, 220, 255))[0, 0]
+    return img
+
+
+def _energy(n, rng, colour):
+    """Glowing energy: a bright core with brighter streaks (draw unlit)."""
+    x, y = _xy(n)
+    streak = value_noise_aniso(n, 3, 20, rng)
+    img = _fill(n, colour) * (0.8 + 0.3 * streak[:, :, None])
+    return np.clip(mix(img, np.full(3, 255.0), np.clip(streak - 0.6, 0, 1)[:, :, None] * 1.6), 0, 255)
+
+
+def energy_blue(n, rng):
+    return _energy(n, rng, A["energy_blue"])
+
+
+def energy_red(n, rng):
+    return _energy(n, rng, A["energy_red"])
+
+
+def energy_green(n, rng):
+    return _energy(n, rng, A["energy_green"])
+
+
+def energy_violet(n, rng):
+    return _energy(n, rng, A["energy_violet"])
+
+
+def helmet_glass(n, rng):
+    """A tinted helmet dome: dark glass with a bright reflection across the top."""
+    x, y = _xy(n)
+    img = shade(_fill(n, A["helmet_glass"]), 0.7 + 0.4 * (1 - y))
+    glint = (np.abs(y - 0.25 - 0.1 * np.sin(x * 3)) < 0.04) & (x > 0.2) & (x < 0.7)
+    img[glint] = mix(img[glint], np.full(3, 255.0), 0.7)
+    return img
+
+
 PAINTERS = {name: fn for name, fn in globals().items()
             if callable(fn) and not name.startswith("_") and name in A}

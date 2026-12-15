@@ -27,14 +27,16 @@ tail spikes, tail fans and stings; a dragonfly's long abdomen.
 Themes: "prehistoric" (big reptiles and giant bugs, no intelligent life)
 and "furrian" (four-legged folk of animal-like races who rear up on their
 hind legs, and furred animals; see procibattle.furrian). Folk species
-(role "folk") have a culture, and an individual is also a caste: build(sp,
-seed, caste="warrior") dresses and arms it, and clips() gives its clips on
-all fours and reared up.
+(role "folk") have an era (procibattle.civ: tribal, modern, scifi or
+space) and a culture, and an individual is also a caste: build(sp, seed,
+caste="warrior") dresses and arms it, and clips() gives its clips on all
+fours and reared up. roster(theme, world, era="space") gives the same
+world's races at another level of development.
 """
 
 import math
 
-from . import beast, furrian
+from . import beast, civ, furrian
 from .beast import cone, eye, sheet, tube
 from .mesh import Mesh, sphere
 from .names import Names
@@ -230,9 +232,10 @@ def _coat_fields(plan):
             "crawler": ("shell", "belly"), "flyer": ("coat", None)}[plan]
 
 
-def make_species(theme, archetype, seed=0, name=None):
+def make_species(theme, archetype, seed=0, name=None, era=None):
     """A species of an archetype (see ARCHETYPES) with its own proportions,
-    colours and parts, as a dict for build()."""
+    colours and parts, as a dict for build(). Folk also get an era (default
+    tribal) and a culture for it; the body is the same in every era."""
     a = ARCHETYPES[archetype]
     rng = rng_for("alien", theme, archetype, seed)
     spec = {}
@@ -281,8 +284,10 @@ def make_species(theme, archetype, seed=0, name=None):
         "size": size, "spec": spec, "parts": parts, "accent": accent, "voice": list(a["voice"]), "seed": seed,
     }
     if a.get("folk"):
-        sp["culture"] = furrian.culture(rng)
-        sp["castes"] = list(furrian.CASTES)
+        era = era or "tribal"
+        sp["era"] = era
+        sp["culture"] = civ.culture(rng_for("alien-culture", theme, archetype, seed, era), era)
+        sp["castes"] = list(civ.CASTES)
     sp["stats"] = _stats(sp)
     return sp
 
@@ -299,9 +304,10 @@ def _stats(sp):
             "height": h, "footprint": [w, d]}
 
 
-def roster(theme="prehistoric", world=0, count=None):
+def roster(theme="prehistoric", world=0, count=None, era=None):
     """The species of a world of `theme`: one for each of the theme's slots
-    (up to count), each a different archetype where it can be."""
+    (up to count), each a different archetype where it can be. era: how far
+    the world's folk have come (procibattle.civ.ERAS; default tribal)."""
     t = THEMES[theme]
     rng = rng_for("alien-roster", theme, world)
     slots = list(t["slots"])
@@ -312,26 +318,26 @@ def roster(theme="prehistoric", world=0, count=None):
         fresh = [o for o in options if o not in used] or options
         arch = fresh[int(rng.integers(len(fresh)))]
         used.add(arch)
-        sp = make_species(theme, arch, int(rng.integers(1 << 30)))
+        sp = make_species(theme, arch, int(rng.integers(1 << 30)), era=era)
         sp["id"] = f"{theme}-{world}-{k}"
         out.append(sp)
     while len(out) < count:  # more than the theme's slots: any archetype again
         arch = t["archetypes"][int(rng.integers(len(t["archetypes"])))]
-        sp = make_species(theme, arch, int(rng.integers(1 << 30)))
+        sp = make_species(theme, arch, int(rng.integers(1 << 30)), era=era)
         sp["id"] = f"{theme}-{world}-{len(out)}"
         out.append(sp)
     return out
 
 
-def species(theme="prehistoric", world=0, which=0):
+def species(theme="prehistoric", world=0, which=0, era=None):
     """One species of a world: by index in its roster, or by archetype (made
     for that world if its roster has none)."""
     if isinstance(which, int):
-        return roster(theme, world, max(which + 1, THEMES[theme]["count"]))[which]
-    for sp in roster(theme, world):
+        return roster(theme, world, max(which + 1, THEMES[theme]["count"]), era)[which]
+    for sp in roster(theme, world, era=era):
         if sp["archetype"] == which:
             return sp
-    sp = make_species(theme, which, int(rng_for("alien-extra", theme, world, which).integers(1 << 30)))
+    sp = make_species(theme, which, int(rng_for("alien-extra", theme, world, which).integers(1 << 30)), era=era)
     sp["id"] = f"{theme}-{world}-{which}"
     return sp
 
@@ -339,8 +345,8 @@ def species(theme="prehistoric", world=0, which=0):
 def build(sp, seed=0, caste=None):
     """The model of an animal of species sp (a dict from roster()/species()).
     seed varies the individual: a little in size. Folk (sp["culture"]) are
-    dressed for a caste (see procibattle.furrian.CASTES; by default one
-    picked by the seed) and can rear up: meta["upright"]."""
+    dressed for a caste in their era (see procibattle.civ; by default a
+    caste picked by the seed) and can rear up: meta["upright"]."""
     cls, make = PLANS[sp["plan"]]
     rng = rng_for("alien-one", sp.get("id"), seed)
     k = sp["size"] * (1.0 if not seed else float(rng.uniform(0.93, 1.07)))
@@ -350,10 +356,10 @@ def build(sp, seed=0, caste=None):
         PARTS[p["part"]](m, k, sp["accent"], sp["spec"], **{a: b for a, b in p.items() if a != "part"})
     if sp.get("culture"):
         if caste is None:
-            caste = furrian.pick_caste(rng) if seed else "worker"
-        elif caste not in furrian.CASTES:
-            raise ValueError(f"unknown caste {caste!r}: use one of {list(furrian.CASTES)}")
-        furrian.dress(m, sp, spec, caste, rng)
+            caste = civ.pick_caste(rng) if seed else "worker"
+        elif caste not in civ.CASTES:
+            raise ValueError(f"unknown caste {caste!r}: use one of {civ.CASTES}")
+        civ.dress(m, sp, spec, caste, rng)
         m.meta.update(caste=caste, upright=True)
     m.meta["atlas"] = LAYOUT
     m.meta.update(creature=sp["archetype"], species=sp["name"], theme=sp["theme"], role=sp["role"],
@@ -397,21 +403,23 @@ CRAWLS = {"forest", "rock", "scrub"}  # where crawlers and bugs keep to
 
 def model_ref(sp, world=None, caste=None):
     """How to build a species through the registry: {"asset", "variant", "seed", "params"}
-    (folk: of a caste, if given)."""
+    (folk: in their era, of a caste if given)."""
     theme, w, k = sp["id"].split("-")[:3]
     params = {"index": int(k)}
+    if sp.get("era") and sp["era"] != "tribal":
+        params["era"] = sp["era"]
     if caste:
         params["caste"] = caste
     return {"asset": "alien/species", "variant": theme, "seed": int(w if world is None else world), "params": params}
 
 
-def populate(region, theme="prehistoric", world=0, seed=0, density=1.0, keep_clear=None, count=None):
+def populate(region, theme="prehistoric", world=0, seed=0, density=1.0, keep_clear=None, count=None, era=None):
     """Herds of a world's species over a procibattle.region.Region, each on
     the ground its role lives on: [{"species", "name", "archetype", "role",
     "temperament", "model" (model_ref), "pos", "members": [{"pos", "yaw",
     "individual"}]}], positions in the region's frame (metres, y the ground).
     density scales how many; keep_clear: ((x, y, z), radius) to leave empty
-    (a landing zone)."""
+    (a landing zone); era: the folk's (procibattle.civ)."""
     import numpy as np
     from . import region as R
     rng = rng_for("alien-populate", theme, world, region.seed, seed)
@@ -419,7 +427,7 @@ def populate(region, theme="prehistoric", world=0, seed=0, density=1.0, keep_cle
     names = np.array(R.TYPES)
     kinds = names[region.types]
     out = []
-    for sp in roster(theme, world, count):
+    for sp in roster(theme, world, count, era):
         ground, per_km2 = HABITAT[sp["role"]]
         if sp["plan"] in ("bug", "crawler") and sp["role"] != "critter":
             ground = ground & CRAWLS or ground
@@ -508,6 +516,7 @@ def register_foes(species_list):
     return ids
 
 
+ERA_POWER = {"tribal": 1.0, "modern": 1.6, "scifi": 2.0, "space": 2.2}  # how much harder their arms hit
 FOLK_FOES = {  # caste: (health, damage, behaviour, tier step, loot)
     "hunter": (1.0, 1.0, "pack", 0, "humanoid"),
     "warrior": (1.4, 1.3, "aggressive", 1, "humanoid"),
@@ -516,27 +525,30 @@ FOLK_FOES = {  # caste: (health, damage, behaviour, tier step, loot)
 
 
 def _register_folk(sp):
-    """A folk species' fighting castes as foes: "<id>-hunter", "<id>-warrior", "<id>-chief"."""
+    """A folk species' fighting castes as foes: "<id>-hunter", "<id>-warrior",
+    "<id>-chief" (in a later era "<id>-<era>-<caste>")."""
     from . import encounters, rpg
     st, c = sp["stats"], sp["culture"]
+    era = sp.get("era", "tribal")
     theme, world, _ = sp["id"].split("-")[:3]
     pool = encounters.POOLS.setdefault(f"{theme}-{world}", [])
     ids = []
     for caste, (kh, kd, behaviour, step, loot) in FOLK_FOES.items():
-        v = f"{sp['id']}-{caste}"
-        hp = int(st["health"] * kh)
-        dmg = st["damage"] * kd
+        v = f"{sp['id']}-{caste}" if era == "tribal" else f"{sp['id']}-{era}-{caste}"
+        hp = int(st["health"] * kh * (1.0 if era == "tribal" else 1.2))
+        dmg = st["damage"] * kd * ERA_POWER[era]
         held = c["arms"][caste]
-        if caste == "hunter" and held == "bow":
+        if held in civ.RANGED and caste != "chief":
             behaviour = "ranged"
         tier = min(4, (1 if hp < 60 else 2 if hp < 160 else 3) + step)
         reach = 12.0 if behaviour == "ranged" else round(max(1.2, min(3.0, st["height"] * 0.9)), 2)
-        armour = (1 if c["tech"] == "stone" else 2 if c["tech"] == "bronze" else 3) * (2 if caste != "hunter" else 1)
+        armour = {"stone": 1, "bronze": 2, "iron": 3, "modern": 3, "scifi": 4, "space": 4}[c["tech"]] * (
+            2 if caste != "hunter" else 1)
         rpg.ENEMIES[v] = (hp, (max(1, int(dmg * 0.7)), max(2, int(dmg * 1.3))), armour, 1.0, reach,
-                          int(hp * 0.6 + dmg * 2), tier, behaviour, furrian.DAMAGE[held], set(), set(), loot)
+                          int(hp * 0.6 + dmg * 2), tier, behaviour, civ.DAMAGE[held], set(), set(), loot)
         rpg.ENEMY_ASSET[v] = "alien/species"
         rpg.ENEMY_MODEL[v] = model_ref(sp, caste=caste)
-        rpg.DISPLAY[v] = f"{sp['name']} {caste} ({sp['label']})"
+        rpg.DISPLAY[v] = f"{sp['name']} {civ.title(era, caste)} ({sp['label']})"
         if v not in pool:
             pool.append(v)
         ids.append(v)

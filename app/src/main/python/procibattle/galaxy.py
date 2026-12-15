@@ -134,7 +134,8 @@ class StarSystem:
             pid = self._add(kind="planet", name=pname, asset="space/planet", variant=pk, seed=p.seed, orbit=a,
                             period=_period(a, mass), phase=phase, incl=incl, radius_km=round(p.radius_km),
                             temp_k=round(temp), habitable=habitable, inhabited=p.inhabited,
-                            rings=p.rings is not None, tilt=round(p.tilt, 1), theme=p.theme)
+                            rings=p.rings is not None, tilt=round(p.tilt, 1), theme=p.theme,
+                            era=p.era)
             nm = {"gas_giant": (1, 6), "ice_giant": (1, 4)}.get(pk, (0, 2) if p.radius_km > 3000 else (0, 1))
             for j in range(int(rng.integers(nm[0], nm[1] + 1))):
                 mk = _pick(rng, {"barren": 4, "ice": 2 if temp < 260 else 0.3, "lava": 0.6, "toxic": 0.4,
@@ -199,7 +200,8 @@ class StarSystem:
         """The space.Planet of a planet or moon (a body dict or id)."""
         b = self.bodies[body] if isinstance(body, int) else body
         return S.planet(b["variant"], b["seed"], radius_km=b.get("radius_km"), rings=b.get("rings"),
-                        inhabited=b.get("inhabited", False), name=b["name"], theme=b.get("theme"))
+                        inhabited=b.get("inhabited", False), name=b["name"], theme=b.get("theme"),
+                        era=b.get("era"))
 
     def positions(self, days=0.0):
         """{id: (x, y, z)} in AU at a time (days); moons and stations near planets sit

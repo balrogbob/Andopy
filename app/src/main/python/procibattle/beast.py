@@ -434,9 +434,11 @@ def _leg(m, q, leg, at, u, l_, rot_u, rot_l, rot_f, front, s):
 
 # --------------------------------------------------------------------------- quadrupeds standing up
 
-UPRIGHT = ["idle_up", "walk_up", "run_up", "attack_up", "hit_up", "die_up", "rise", "drop"]
+UPRIGHT = ["idle_up", "walk_up", "run_up", "attack_up", "shoot_up", "hit_up", "die_up", "rise", "drop"]
 UPRIGHT_GAIT = {"walk_up": (18, 0.38, 0.6, 0.95), "run_up": (12, 0.6, 0.95, 0.72)}  # frames, swing, lift, lean
 HUNCH = 0.95  # how far the body rears up (radians): hunched, not straight
+HELD_TILT = 0.55  # a held item (part held_r) leans this far forward of the foreleg it is held in
+CARRY = 0.3  # how far forward of straight up a carried item points while reared up
 
 
 def upright_pose(m, lean=HUNCH):
@@ -483,6 +485,18 @@ def _upright_frames(kind, m):
             r[n] = _plus(r.get(n, ZERO), (0.0, amount * math.sin(TAU * t - k * 0.8), 0.0))
         return r
 
+    held = "held_r" in m.parts
+
+    def grip(r, target=CARRY):
+        """Turn the held item to point `target` radians forward of straight up,
+        whatever the arm is doing (key "_grip" adds to the target)."""
+        r = dict(r)
+        target += r.pop("_grip", ZERO)[0]
+        if held:
+            chain = sum(r.get(n, ZERO)[0] for n in ("body", "upper_fr", "lower_fr", "foot_fr"))
+            r["held_r"] = _plus(r.get("held_r", ZERO), (target - HELD_TILT - chain, 0.0, 0.0))
+        return r
+
     frames = []
     if kind == "idle_up":  # breathing, looking about, the arms hanging loose
         for i in range(20):
@@ -491,7 +505,7 @@ def _upright_frames(kind, m):
                  "head": (0.0, 0.3 * math.sin(TAU * t), 0.05 * math.sin(TAU * t * 2))}
             for leg, info in arms.items():
                 r[f"upper_{leg}"] = (0.06 * math.sin(TAU * t + info["side"]), 0.0, 0.0)
-            frames.append(pose(m, tail_sway(_with(base, r), t, 0.15)))
+            frames.append(pose(m, grip(tail_sway(_with(base, r), t, 0.15))))
         return frames, FPS, True, "hind"
     if kind in ("walk_up", "run_up"):  # a rolling, bow-legged gait, the arms swinging against the legs
         n, swing, lift, lean = UPRIGHT_GAIT[kind]
@@ -513,14 +527,14 @@ def _upright_frames(kind, m):
             roll = 0.07 * math.sin(TAU * t)  # the waddle: rolling over each foot in turn
             r["body"] = (0.04 * math.sin(TAU * t * 2), 0.06 * math.sin(TAU * t), roll)
             r["neck"] = (-0.04 * math.sin(TAU * t * 2), -0.05 * math.sin(TAU * t), -roll * 0.6)
-            frames.append(pose(m, tail_sway(_with(base, r), t, 0.2 if run else 0.12)))
+            frames.append(pose(m, grip(tail_sway(_with(base, r), t, 0.2 if run else 0.12))))
         return frames, FPS, True, "hind"
     if kind == "attack_up":  # rears back with the right arm raised, then strikes down and forward
         rr, ll = "upper_fr", "upper_fl"
         wind = {"body": (0.25, 0.0, 0.0), rr: (-2.5, 0.0, 0.25), "lower_fr": (-0.5, 0.0, 0.0),
-                ll: (-0.4, 0.0, 0.0), "neck": (-0.15, 0.0, 0.0), "jaw": (0.25, 0.0, 0.0)}
+                ll: (-0.4, 0.0, 0.0), "neck": (-0.15, 0.0, 0.0), "jaw": (0.25, 0.0, 0.0), "_grip": (-0.9, 0.0, 0.0)}
         strike = {"body": (-0.25, 0.0, 0.0), rr: (-1.1, 0.0, 0.0), "lower_fr": (0.1, 0.0, 0.0),
-                  ll: (0.3, 0.0, 0.0), "neck": (0.2, 0.0, 0.0), "jaw": (0.6, 0.0, 0.0)}
+                  ll: (0.3, 0.0, 0.0), "neck": (0.2, 0.0, 0.0), "jaw": (0.6, 0.0, 0.0), "_grip": (1.6, 0.0, 0.0)}
         for leg, info in hind.items():
             strike[f"upper_{leg}"] = (0.25 if info["side"] < 0 else -0.25, 0.0, 0.0)
         keys = [(0.0, {}, {}), (0.35, wind, {"body": (0.0, 0.0, -L * 0.08)}),
@@ -528,7 +542,17 @@ def _upright_frames(kind, m):
                 (1.0, {}, {})]
         for i in range(12):
             r, mv = _keyed(keys, i / 11)
-            frames.append(pose(m, _with(base, r), mv))
+            frames.append(pose(m, grip(_with(base, r)), mv))
+        return frames, FPS, False, "hind"
+    if kind == "shoot_up":  # raises what it holds to the shoulder, aims along it, fires and takes the kick
+        aim = {"upper_fr": (-1.0, 0.0, 0.1), "lower_fr": (0.35, 0.0, 0.0), "upper_fl": (-0.8, 0.0, -0.2),
+               "lower_fl": (-0.4, 0.0, 0.0), "neck": (-0.1, 0.0, 0.0), "_grip": (math.pi / 2 - CARRY, 0.0, 0.0)}
+        kick = _with(aim, {"body": (0.12, 0.0, 0.0), "upper_fr": (-0.15, 0.0, 0.0), "neck": (-0.08, 0.0, 0.0)})
+        keys = [(0.0, {}, {}), (0.3, aim, {}), (0.45, kick, {"body": (0.0, 0.0, -L * 0.04)}), (0.7, aim, {}),
+                (1.0, {}, {})]
+        for i in range(10):
+            r, mv = _keyed(keys, i / 9)
+            frames.append(pose(m, grip(_with(base, r)), mv))
         return frames, FPS, False, "hind"
     if kind == "hit_up":  # rocked back, arms flung up
         hurt = {"body": (-0.3, 0.0, 0.1), "neck": (-0.4, 0.0, 0.0), "jaw": (0.45, 0.0, 0.0),
@@ -536,7 +560,7 @@ def _upright_frames(kind, m):
         keys = [(0.0, {}, {}), (0.3, hurt, {"body": (0.0, 0.0, -L * 0.12)}), (1.0, {}, {})]
         for i in range(7):
             r, mv = _keyed(keys, i / 6)
-            frames.append(pose(m, _with(base, r), mv))
+            frames.append(pose(m, grip(_with(base, r)), mv))
         return frames, FPS, False, "hind"
     if kind == "die_up":  # the knees go, then it topples forward onto its side
         for i in range(16):
@@ -552,7 +576,7 @@ def _upright_frames(kind, m):
                     r[f"upper_{leg}"], r[f"lower_{leg}"] = (-0.7 * k, 0.0, 0.0), (0.6 * k, 0.0, 0.0)
             for j, nm in enumerate(tail):
                 r[nm] = (-0.4 * e if j == 0 else 0.0, 0.0, 0.0)
-            frames.append(pose(m, _with(base, r)))
+            frames.append(pose(m, grip(_with(base, r))))
         return frames, FPS, False, "all"
     if kind in ("rise", "drop"):  # from all fours up onto the hind legs, or back down
         n = 10
@@ -563,7 +587,7 @@ def _upright_frames(kind, m):
             r = {k: tuple(c * e for c in v) for k, v in base.items()}
             for leg, info in arms.items():  # the arms push off: bent through the middle of the move
                 r[f"lower_{leg}"] = _plus(r.get(f"lower_{leg}", ZERO), (-0.6 * math.sin(math.pi * e), 0.0, 0.0))
-            frames.append(pose(m, r))
+            frames.append(pose(m, grip(r, HELD_TILT + (CARRY - HELD_TILT) * e)))
         return frames, FPS, False, "feet"
     raise ValueError(f"unknown upright clip {kind!r}: use one of {UPRIGHT}")
 
