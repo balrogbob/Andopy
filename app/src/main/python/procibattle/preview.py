@@ -131,7 +131,7 @@ def _instance_tris(p, offset):
 
 
 def landing_view(site, step, width=480, height=270, fov=60.0, chunks=2, nature=True, sun=(0.4, 0.7, 0.55),
-                 supersample=1):
+                 supersample=1, wildlife=True):
     """See landing.Landing.view."""
     from . import region as R
     W, H = width * supersample, height * supersample
@@ -201,6 +201,19 @@ def landing_view(site, step, width=480, height=270, fov=60.0, chunks=2, nature=T
                         tris.append(a)
                         cols.append(b)
                         flags.append(c)
+    if wildlife and nature and alt < 1500 and getattr(site, "theme", None):  # the world's animals near the eye
+        for herd in site.wildlife():
+            ref = herd["model"]
+            for mb in herd["members"]:
+                if math.hypot(mb["pos"][0] - eye[0], mb["pos"][2] - eye[2]) > 600:
+                    continue
+                q = {"asset": ref["asset"], "variant": ref["variant"], "seed": ref["seed"],
+                     "params": dict(ref["params"], individual=mb["individual"]), "pos": mb["pos"],
+                     "rot": [0.0, math.radians(mb["yaw"]), 0.0]}
+                a, b, c = _instance_tris(q, (0.0, 0.0, 0.0))
+                tris.append(a)
+                cols.append(b)
+                flags.append(c)
     tris = np.concatenate(tris) if tris else np.zeros((0, 3, 3))
     cols = np.concatenate(cols) if cols else np.zeros((0, 3))
     flags = np.concatenate(flags) if flags else np.zeros(0, np.int8)

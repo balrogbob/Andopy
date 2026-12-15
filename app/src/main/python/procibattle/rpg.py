@@ -383,6 +383,7 @@ ENEMIES = {
                 {"blunt"}, "golem"),
 }
 ENEMY_ASSET = {}
+ENEMY_MODEL = {}  # variant -> {"asset", "variant", "seed", "params"} where the variant alone doesn't build it
 for _plan, _names in (("beast", "wolf dire_wolf fox boar bear great_cat giant_rat lizard drake"),
                       ("bug", "spider giant_spider scorpion beetle"), ("flyer", "bat giant_bat crow"),
                       ("slime", "slime slime_blue slime_purple ooze"),
@@ -487,7 +488,8 @@ def enemy(variant, level=None, elite=False, seed=0):
         table = "humanoid"
     name = DISPLAY.get(variant, _title(variant))
     return {"name": _elite_name(r, family, seed) if elite else name, "kind": name, "variant": variant,
-            "asset": asset, "model": {"asset": asset, "variant": model}, "level": level, "tier": tier, "elite": elite,
+            "asset": asset, "model": dict(ENEMY_MODEL.get(variant) or {"asset": asset, "variant": model}),
+            "level": level, "tier": tier, "elite": elite,
             "health": round(hp * k_hp), "damage": [round(lo * k_dmg), round(hi * k_dmg)], "armour": armour + level // 3,
             "attack_rate": rate, "attack_range": reach, "damage_type": dtype, "behaviour": behaviour,
             "resist": sorted(resist), "weak": sorted(weak),

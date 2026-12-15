@@ -1,0 +1,379 @@
+"""Atlas tiles of the "alien" layout (procibattle.alien's creatures and the
+plants, rocks and minerals of prehistoric worlds): scales in eight colours,
+banded, spotted and striped skins, hides, bony armour, down and quills,
+shells, eyes (amber, green, glossy black, compound), egg shell, fronds and
+fern-tree bark, cycads, horsetails, giant leaves, mud, and ores, amber,
+sulfur and quartz. Tiles the layout shares (fern, moss, horn, claw, the
+first eyes, rock...) are painted by the modules that already have them.
+Needs numpy.
+
+Each painter takes the tile size and a numpy Generator and returns an
+n x n x 3 float image, u right, v down. Skins and leaves run down the tile.
+"""
+
+import numpy as np
+
+from . import atlas
+from .beasttex import _chitin, _eye, _fur, _hide, _scales
+from .noise import fbm, mix, palette, rgb, shade, speckle, value_noise_aniso, worley
+from .urbantex import _fill, _xy
+
+A = atlas.ALIEN_COLOURS
+
+
+# --------------------------------------------------------------------------- scales and patterns
+
+def scales_olive(n, rng):
+    return _scales(n, rng, A["scales_olive"])
+
+
+def scales_teal(n, rng):
+    return _scales(n, rng, A["scales_teal"])
+
+
+def scales_ochre(n, rng):
+    return _scales(n, rng, A["scales_ochre"], 6)
+
+
+def scales_rust(n, rng):
+    return _scales(n, rng, A["scales_rust"])
+
+
+def scales_slate(n, rng):
+    return _scales(n, rng, A["scales_slate"], 10)
+
+
+def scales_violet(n, rng):
+    return _scales(n, rng, A["scales_violet"])
+
+
+def scales_sand(n, rng):
+    return _scales(n, rng, A["scales_sand"], 10)
+
+
+def scales_crimson(n, rng):
+    return _scales(n, rng, A["scales_crimson"], 6)
+
+
+def _banded(n, rng, colour, dark, bands=5):
+    """Scales crossed by bold bands round the body (across the tile, which runs along it)."""
+    img = _scales(n, rng, colour, 10)
+    x, y = _xy(n)
+    wave = np.sin((y * bands + 0.15 * fbm(n, rng, 3, 3)) * 2 * np.pi)
+    band = wave > 0.35
+    img[band] = mix(img[band], rgb(dark)[0, 0], 0.75)
+    return img
+
+
+def banded_green(n, rng):
+    return _banded(n, rng, A["banded_green"], (30, 40, 26))
+
+
+def banded_orange(n, rng):
+    return _banded(n, rng, A["banded_orange"], (40, 30, 24), 4)
+
+
+def banded_blue(n, rng):
+    return _banded(n, rng, A["banded_blue"], (230, 226, 210), 6)
+
+
+def _spotted(n, rng, colour, spot, cells=7):
+    """Hide with ringed spots: dark rims round a lighter centre."""
+    img = _hide(n, rng, colour)
+    f1, _, _ = worley(n, cells, rng, 0.8)
+    rim = (f1 > 0.12) & (f1 < 0.2)
+    inner = f1 <= 0.12
+    img[rim] = mix(img[rim], rgb(spot)[0, 0], 0.8)
+    img[inner] = mix(img[inner], rgb(spot)[0, 0], 0.35)
+    return img
+
+
+def spotted_tan(n, rng):
+    return _spotted(n, rng, A["spotted_tan"], (60, 40, 28))
+
+
+def spotted_grey(n, rng):
+    return _spotted(n, rng, A["spotted_grey"], (40, 42, 46), 9)
+
+
+def striped_dark(n, rng):
+    """Dark hide with pale, wavy stripes across it."""
+    img = _hide(n, rng, A["striped_dark"])
+    x, y = _xy(n)
+    s = np.sin((y * 7 + 0.6 * fbm(n, rng, 2, 3) + 0.2 * np.sin(x * 6.3)) * 2 * np.pi)
+    stripe = s > 0.55
+    img[stripe] = mix(img[stripe], rgb((190, 170, 120))[0, 0], 0.7)
+    return img
+
+
+# --------------------------------------------------------------------------- hides, armour and bellies
+
+def hide_olive(n, rng):
+    return _hide(n, rng, A["hide_olive"])
+
+
+def hide_brown(n, rng):
+    return _hide(n, rng, A["hide_brown"])
+
+
+def hide_ash(n, rng):
+    return _hide(n, rng, A["hide_ash"])
+
+
+def hide_ochre(n, rng):
+    return _hide(n, rng, A["hide_ochre"])
+
+
+def osteoderm(n, rng):
+    """Bony scutes: raised rounded plates set in creased hide."""
+    f1, f2, _ = worley(n, 6, rng, 0.7)
+    plate = np.clip(1.0 - f1 * 3.2, 0, 1)
+    seam = (f2 - f1) < 0.04
+    img = shade(_fill(n, A["osteoderm"]), (0.55 + 0.6 * plate) * (0.9 + 0.2 * fbm(n, rng, 6, 3)))
+    img[seam] *= 0.45
+    return img + speckle(n, rng, 8)[:, :, None]
+
+
+def _belly(n, rng, colour):
+    """Smooth belly scales: wide plates in rows."""
+    x, y = _xy(n)
+    seg = (y * 9) % 1.0
+    img = shade(_fill(n, colour), (0.82 + 0.2 * np.sin(seg * np.pi)) * (0.94 + 0.1 * fbm(n, rng, 4, 3)))
+    img[seg > 0.9] *= 0.7
+    return img + speckle(n, rng, 5)[:, :, None]
+
+
+def belly_cream(n, rng):
+    return _belly(n, rng, A["belly_cream"])
+
+
+def belly_pale(n, rng):
+    return _belly(n, rng, A["belly_pale"])
+
+
+# --------------------------------------------------------------------------- down, quills, shells
+
+def down_red(n, rng):
+    return _fur(n, rng, A["down_red"], 0.45)
+
+
+def down_blue(n, rng):
+    return _fur(n, rng, A["down_blue"], 0.45)
+
+
+def down_brown(n, rng):
+    return _fur(n, rng, A["down_brown"], 0.5)
+
+
+def quills(n, rng):
+    """Long stiff quills down the tile, banded dark and pale."""
+    x, y = _xy(n)
+    streak = value_noise_aniso(n, 4, 40, rng)
+    band = np.sin(y * 18 + streak * 4) > 0.2
+    img = shade(_fill(n, A["quills"]), 0.6 + 0.7 * streak)
+    img[band] = mix(img[band], rgb((214, 200, 170))[0, 0], 0.55)
+    return img + speckle(n, rng, 6)[:, :, None]
+
+
+def chitin_green(n, rng):
+    img = _chitin(n, rng, A["chitin_green"])
+    sheen = fbm(n, rng, 2, 2)  # an oily shimmer toward blue
+    return mix(img, rgb((60, 90, 180)), (sheen * 0.35)[..., None])
+
+
+def chitin_amber(n, rng):
+    return _chitin(n, rng, A["chitin_amber"])
+
+
+def chitin_blue(n, rng):
+    return _chitin(n, rng, A["chitin_blue"])
+
+
+def chitin_dark(n, rng):
+    return _chitin(n, rng, A["chitin_dark"], marks=(200, 170, 40))
+
+
+def membrane_pale(n, rng):
+    x, y = _xy(n)
+    veins = np.abs(np.sin((x * 3 + 0.4 * fbm(n, rng, 2, 3)) * np.pi)) < 0.05
+    img = shade(_fill(n, A["membrane_pale"]), 0.85 + 0.3 * fbm(n, rng, 5, 4))
+    img[veins] = mix(img[veins], rgb((150, 60, 60))[0, 0], 0.5)
+    return img + speckle(n, rng, 5)[:, :, None]
+
+
+# --------------------------------------------------------------------------- eyes and eggs
+
+def eye_amber(n, rng):
+    return _eye(n, rng, A["eye_amber"])
+
+
+def eye_green(n, rng):
+    return _eye(n, rng, A["eye_green"], slit=False)
+
+
+def eye_black(n, rng):
+    """A glossy black eye with a bright highlight."""
+    x, y = _xy(n)
+    r = np.sqrt((x - 0.5) ** 2 + (y - 0.5) ** 2)
+    out = palette(np.clip(r * 2, 0, 1), [(0.0, (34, 34, 44)), (0.85, A["eye_black"]), (1.0, (6, 6, 8))])
+    shine = (x - 0.34) ** 2 + (y - 0.34) ** 2 < 0.01
+    out[shine] = rgb((250, 250, 255))[0, 0]
+    return out
+
+
+def eye_compound(n, rng):
+    """A bug's compound eye: a honeycomb of small facets with a sheen."""
+    f1, f2, _ = worley(n, 14, rng, 0.25)
+    facet = np.clip(1.0 - f1 * 6.0, 0, 1)
+    img = shade(_fill(n, A["eye_compound"]), 0.55 + 0.7 * facet)
+    img[(f2 - f1) < 0.02] *= 0.35
+    x, y = _xy(n)
+    sheen = np.exp(-((x - 0.35) ** 2 + (y - 0.3) ** 2) / 0.03)
+    return mix(img, rgb((200, 230, 210)), (sheen * 0.6)[..., None])
+
+
+def egg_shell(n, rng):
+    """A pale, speckled egg shell."""
+    img = shade(_fill(n, A["egg_shell"]), 0.92 + 0.1 * fbm(n, rng, 4, 3))
+    dots = worley(n, 18, rng)[0] < 0.035
+    img[dots] = mix(img[dots], rgb((120, 90, 60))[0, 0], 0.7)
+    return img
+
+
+# --------------------------------------------------------------------------- plants
+
+def frond_dark(n, rng):
+    """A dark fern frond: leaflets either side of a rib running down the tile."""
+    x, y = _xy(n)
+    leaflet = np.abs(np.sin((y * 14 + np.abs(x - 0.5) * 3) * np.pi))
+    rib = np.abs(x - 0.5) < 0.025
+    img = shade(_fill(n, A["frond_dark"]), (0.55 + 0.55 * leaflet) * (0.9 + 0.2 * fbm(n, rng, 4, 3)))
+    img[rib] = mix(img[rib], rgb((140, 150, 80))[0, 0], 0.6)
+    return img + speckle(n, rng, 5)[:, :, None]
+
+
+def cycad_trunk(n, rng):
+    """A cycad's stout trunk: a diamond lattice of old leaf bases."""
+    x, y = _xy(n)
+    a = (x * 6 + y * 8) % 1.0
+    b = (x * 6 - y * 8) % 1.0
+    ridge = np.minimum(np.minimum(a, 1 - a), np.minimum(b, 1 - b))
+    img = shade(_fill(n, A["cycad_trunk"]), (0.5 + 1.4 * ridge) * (0.9 + 0.2 * fbm(n, rng, 4, 3)))
+    return img + speckle(n, rng, 8)[:, :, None]
+
+
+def cycad_leaf(n, rng):
+    """Stiff, glossy leaflets in a comb down the tile."""
+    x, y = _xy(n)
+    comb = (np.abs(np.sin(y * 24 * np.pi)) ** 0.5)
+    img = shade(_fill(n, A["cycad_leaf"]), (0.5 + 0.6 * comb) * (0.9 + 0.2 * fbm(n, rng, 3, 3)))
+    img[np.abs(x - 0.5) < 0.03] *= 0.75
+    return img + speckle(n, rng, 4)[:, :, None]
+
+
+def treefern_bark(n, rng):
+    """A tree fern's trunk: shaggy, matted root fibre."""
+    fib = value_noise_aniso(n, 5, 50, rng)
+    img = shade(_fill(n, A["treefern_bark"]), 0.55 + 0.75 * fib)
+    return img + speckle(n, rng, 10)[:, :, None]
+
+
+def scale_bark(n, rng):
+    """Scale-tree bark: diamond leaf scars in tight spiral rows."""
+    x, y = _xy(n)
+    row = np.floor(y * 12)
+    lx = (x * 8 + 0.5 * (row % 2)) % 1.0 - 0.5
+    ly = (y * 12) % 1.0 - 0.5
+    d = np.abs(lx) + np.abs(ly) * 0.8
+    scar = d < 0.18
+    img = shade(_fill(n, A["scale_bark"]), (0.65 + 0.5 * np.clip(0.5 - d, 0, 1)) * (0.9 + 0.2 * fbm(n, rng, 4, 3)))
+    img[scar] *= 0.6
+    return img + speckle(n, rng, 6)[:, :, None]
+
+
+def horsetail(n, rng):
+    """Jointed green stems: ridges down the tile, dark rings at the joints."""
+    x, y = _xy(n)
+    ridge = 0.8 + 0.2 * np.sin(x * 40)
+    img = shade(_fill(n, A["horsetail"]), ridge * (0.9 + 0.15 * fbm(n, rng, 3, 3)))
+    joint = (y * 5) % 1.0 > 0.93
+    img[joint] = mix(img[joint], rgb((40, 40, 30))[0, 0], 0.7)
+    return img + speckle(n, rng, 4)[:, :, None]
+
+
+def giant_leaf(n, rng):
+    """A broad leaf: a midrib down the tile and veins branching off it."""
+    x, y = _xy(n)
+    vein = np.abs(np.sin((y * 6 - np.abs(x - 0.5) * 2.5) * np.pi)) < 0.06
+    img = shade(_fill(n, A["giant_leaf"]), 0.85 + 0.25 * fbm(n, rng, 4, 4))
+    img[vein] = mix(img[vein], rgb((150, 190, 100))[0, 0], 0.4)
+    img[np.abs(x - 0.5) < 0.03] = mix(img[np.abs(x - 0.5) < 0.03], rgb((170, 200, 110))[0, 0], 0.6)
+    return img + speckle(n, rng, 4)[:, :, None]
+
+
+def mud(n, rng):
+    """Wet mud: dark, with glossy puddles and cracks."""
+    t = fbm(n, rng, 5, 5)
+    img = shade(_fill(n, A["mud"]), 0.7 + 0.5 * t)
+    wet = fbm(n, rng, 3, 3) > 0.62
+    img[wet] = mix(img[wet], rgb((140, 130, 120))[0, 0], 0.3)
+    f1, f2, _ = worley(n, 8, rng)
+    img[(f2 - f1) < 0.02] *= 0.6
+    return img + speckle(n, rng, 8)[:, :, None]
+
+
+# --------------------------------------------------------------------------- minerals
+
+def _ore(n, rng, host, vein, width=0.05, glint=0.0):
+    """Rock crossed by veins of a mineral (veins along the cracks between cells)."""
+    t = fbm(n, rng, 4, 5)
+    img = shade(_fill(n, host), 0.7 + 0.5 * t)
+    f1, f2, _ = worley(n, 5, rng)
+    v = (f2 - f1) < width * (0.6 + fbm(n, rng, 3, 2))
+    img[v] = shade(_fill(n, vein), 0.8 + 0.4 * fbm(n, rng, 8, 2))[v]
+    if glint:
+        sparks = speckle(n, rng, 1.0) > 0.9
+        img[v & sparks] = rgb((255, 250, 220))[0, 0]
+    return img + speckle(n, rng, 8)[:, :, None]
+
+
+def ore_iron(n, rng):
+    return _ore(n, rng, (90, 80, 76), A["ore_iron"], 0.08)
+
+
+def ore_copper(n, rng):
+    return _ore(n, rng, (96, 90, 84), A["ore_copper"], 0.07)
+
+
+def ore_gold(n, rng):
+    return _ore(n, rng, (200, 196, 186), A["ore_gold"], 0.04, glint=1.0)
+
+
+def amber(n, rng):
+    """Clear amber: warm, glossy, with a few dark specks caught inside."""
+    t = fbm(n, rng, 3, 4)
+    out = palette(t, [(0.0, (150, 70, 10)), (0.5, A["amber"]), (1.0, (255, 210, 110))])
+    specks = worley(n, 12, rng)[0] < 0.025
+    out[specks] = rgb((60, 30, 10))[0, 0]
+    return out
+
+
+def sulfur(n, rng):
+    """Crusted sulfur: bright yellow crystals over pale rock."""
+    f1, _, _ = worley(n, 12, rng)
+    img = shade(_fill(n, A["sulfur"]), 0.7 + 0.5 * np.clip(1 - f1 * 4, 0, 1))
+    pale = fbm(n, rng, 3, 3) > 0.65
+    img[pale] = mix(img[pale], rgb((200, 196, 170))[0, 0], 0.6)
+    return img + speckle(n, rng, 8)[:, :, None]
+
+
+def quartz(n, rng):
+    """Milky quartz: facets with a pale sheen."""
+    f1, f2, _ = worley(n, 6, rng, 0.6)
+    img = shade(_fill(n, A["quartz"]), 0.75 + 0.3 * np.clip(f1 * 3, 0, 1))
+    img[(f2 - f1) < 0.03] *= 0.8
+    return img + speckle(n, rng, 4)[:, :, None]
+
+
+PAINTERS = {name: fn for name, fn in globals().items()
+            if callable(fn) and not name.startswith("_") and name in A}

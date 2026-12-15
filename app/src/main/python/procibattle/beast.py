@@ -18,6 +18,11 @@ plans:
   flyer      body > head, wing > wingtip on each side (bat membrane or
              feathers), a tail fan and little legs; it hovers
   slime      base > body > top, with eyes: it wobbles, hops and melts
+  biped      body > neck > head > jaw, a tail chain, two legs of
+             upper > lower > foot (digitigrade), optional little arms
+             (procibattle.alien's theropods and other two-legged beasts)
+  crawler    a chain of segments (seg_0 at the front), each with a pair of
+             legs of femur > tibia, a head with antennae and fangs, tail cerci
 
 meta["plan"] names the plan the clips follow, meta["rest"] the rest pose
 (clips add to it), meta["rig"] the bones with their parents, and
@@ -197,7 +202,7 @@ def _model(name, plan, root, meta):
 
 def _finish(m):
     """Stand the model on the ground; record the rest pose, the rig and the size."""
-    if m.meta["plan"] in ("quadruped", "bug"):
+    if m.meta["plan"] in ("quadruped", "bug", "biped", "crawler"):
         place(m, "feet", _feet(m))
     m.meta["rest"] = {n: p.rot for n, p in m.parts.items() if p.rot != ZERO}
     m.meta["root_offset"] = m.parts[m.meta["root"]].offset
@@ -536,6 +541,164 @@ def blob(b, name="slime"):
     return _finish(m)
 
 
+# --------------------------------------------------------------------------- bipeds
+
+class Biped(Spec):
+    """A beast on two legs, its body held level over the hips and balanced by
+    a heavy tail (theropods, running birds, crested grazers). hip: the hip's
+    height; length: hips to the base of the neck; pitch: how far the body
+    tilts up toward the front (radians); arm: the little arms' length (0: none);
+    the head, ears, horns and fangs are a Quad's."""
+    DEFAULTS = dict(length=1.4, hip=1.0, chest=(0.2, 0.25), hips=(0.2, 0.24), pitch=0.12, neck=0.4, neck_r=0.1,
+                    neck_angle=0.45, head=0.34, head_r=0.11, snout=0.24, snout_r=0.07, leg_r=0.08, paw=0.12,
+                    hooves=False, arm=0.3, arm_r=0.035, tail_len=1.6, tail_r=0.13, tail_lift=0.08, tail_curl=-0.03,
+                    ears=None, ear=0.05, horns=None, horn=0.2, tusks=0.0, fangs=True, coat="scales_green",
+                    belly="hide", skin="maw", feet="claw", eyes="eye_yellow", horn_mat="horn", tail_mat=None)
+    LENGTHS = ["length", "hip", "chest", "hips", "neck", "neck_r", "head", "head_r", "snout", "snout_r", "leg_r",
+               "paw", "arm", "arm_r", "tail_len", "tail_r", "ear", "horn", "tusks"]
+
+
+BIPED_GAIT = {"walk": (16, 0.4, 0.7), "run": (10, 0.75, 1.15)}
+
+
+def biped(q, name="biped"):
+    m = _model(name, "biped", "body", {"length": q.length})
+    L = q.length
+    cx, cy = q.chest
+    hx, hy = q.hips
+    rise = math.tan(q.pitch)
+    stations = [(-0.28, 0.75, 0.75, hx, hy), (0.0, 1.05, 1.0, hx, hy), (0.35, 1.0, 1.0, cx, cy),
+                (0.62, 0.85, 0.85, cx, cy), (0.8, 0.55, 0.55, cx, cy)]
+    pts = [(0.0, z * L * rise, z * L) for z, _, _, _, _ in stations]
+    radii = [(kx * rx, ky * ry) for _, kx, ky, rx, ry in stations]
+    m.add("body", tube(pts, radii, q.coat, 10, belly=q.belly), (0.0, q.hip, 0.0))
+
+    # neck, head and jaw
+    neck_base = (0.0, 0.72 * L * rise + cy * 0.3, L * 0.72)
+    m.add("neck", tube([ZERO, (0.0, 0.0, q.neck)], [(q.neck_r * 1.2, q.neck_r * 1.3), q.neck_r], q.coat, 8,
+                       belly=q.belly), neck_base, (-q.neck_angle, 0.0, 0.0), parent="body")
+    m.add("head", _skull(q), (0.0, 0.0, q.neck), (q.neck_angle * 0.9, 0.0, 0.0), parent="neck")
+    m.add("jaw", _jaw(q), (0.0, -q.head_r * 0.55, q.head * 0.15), parent="head")
+
+    # little arms under the chest, reaching forward, with claws
+    arms = []
+    if q.arm:
+        for side, s in (("l", 1), ("r", -1)):
+            at = (s * cx * 0.7, 0.5 * L * rise - cy * 0.35, L * 0.55)
+            u = q.arm * 0.5
+            m.add(f"arm_{side}", tube([ZERO, (0.0, -u, 0.0)], [q.arm_r * 1.3, q.arm_r], q.coat, 6), at,
+                  (-0.5, 0.0, s * 0.15), parent="body")
+            hand = tube([ZERO, (0.0, -u, 0.0)], [q.arm_r, q.arm_r * 0.8], q.coat, 6)
+            for k in (-1, 1):
+                c = (k * q.arm_r * 0.5, -u, 0.0)
+                hand.merge(cone(c, add(c, (0.0, -q.arm_r * 2.2, q.arm_r * 1.2)), q.arm_r * 0.35, q.feet, 4))
+            m.add(f"hand_{side}", hand, (0.0, -u, 0.0), (-0.9, 0.0, 0.0), parent=f"arm_{side}")
+            arms += [f"arm_{side}", f"hand_{side}"]
+    m.meta["arms"] = arms
+
+    # the tail: four segments tapering behind the hips
+    segs = 4
+    seg = q.tail_len / segs
+    parent, at = "body", (0.0, -0.25 * L * rise + hy * 0.1, -L * 0.26)
+    for k in range(segs):
+        r0 = q.tail_r * (1.0 - 0.22 * k)
+        r1 = q.tail_r * (1.0 - 0.22 * (k + 1)) * (0.35 if k == segs - 1 else 1.0)
+        mesh = tube([ZERO, (0.0, 0.0, -seg * 0.5), (0.0, 0.0, -seg * 1.06)], [r0, (r0 + r1) / 2, r1],
+                    q.tail_mat or q.coat, 7, belly=q.belly)
+        m.add(f"tail_{k}", mesh, at, (q.tail_lift if k == 0 else q.tail_curl, 0.0, 0.0), parent=parent)
+        parent, at = f"tail_{k}", (0.0, 0.0, -seg)
+    m.meta["tail"] = [f"tail_{k}" for k in range(segs)]
+
+    # legs: digitigrade, the hock high, solved so each foot stands on the ground
+    legs = {}
+    for side, s in (("l", 1), ("r", -1)):
+        at = (s * hx * 0.8, -hy * 0.15, 0.0)
+        a, b = LEG_POSE["digitigrade"][1]
+        reach = q.hip + at[1] - q.paw * 0.5
+        u = reach / (math.cos(a) + 1.1 * math.cos(a + b))
+        legs[side] = _leg(m, q, side, at, u, u * 1.1, (a, 0.0, 0.0), (b, 0.0, 0.0), (-(a + b), 0.0, 0.0), False, s)
+    m.meta["legs"] = legs
+    leg = legs["l"]["length"]
+    for gait, k in (("walk", 2.0), ("run", 2.6)):
+        frames, swing, _ = BIPED_GAIT[gait]
+        m.meta[f"{gait}_speed"] = speed(k * leg * math.sin(swing), frames)
+    return _finish(m)
+
+
+# --------------------------------------------------------------------------- crawlers
+
+class Crawler(Spec):
+    """A long, many-legged crawler (centipedes, millipedes): `segments` body
+    segments of `seg` metres, each with a pair of legs, a head with antennae
+    and fangs, and tail feelers (cerci). height: the body's height over the
+    ground; leg: how far a leg reaches out."""
+    DEFAULTS = dict(segments=10, seg=0.16, width=0.09, height=0.08, leg=0.16, leg_r=0.012, head=0.08,
+                    antennae=0.22, fangs=True, cerci=0.12, spines=0.0, shell="chitin_brown", belly=None,
+                    leg_mat=None, eye_mat="eye_black", fang_mat="claw")
+    LENGTHS = ["seg", "width", "height", "leg", "leg_r", "head", "antennae", "cerci", "spines"]
+
+
+CRAWLER_GAIT = {"walk": (12, 0.35, 0.5), "run": (8, 0.5, 0.7)}
+
+
+def crawler(c, name="crawler"):
+    m = _model(name, "crawler", "seg_0", {"segments": c.segments})
+    n = int(c.segments)
+    legs_mat = c.leg_mat or c.shell
+    legs = {}
+    for k in range(n):
+        taper = 1.0 - 0.35 * max(0.0, (k - n * 0.6) / max(n * 0.4, 1))
+        w, h = c.width * taper, c.height * 0.75 * taper
+        mesh = sphere(1.0, c.shell, 4, 8).transformed(translate(0.0, 0.0, -c.seg * 0.45), scale(w, h, c.seg * 0.62))
+        if c.belly:
+            mesh.merge(box(w * 1.2, h * 0.2, c.seg * 0.8, c.belly, center=(0.0, -h * 0.75, -c.seg * 0.45)))
+        if c.spines:
+            for s in (1, -1):
+                b = (s * w * 0.6, h * 0.6, -c.seg * 0.45)
+                mesh.merge(cone(b, add(b, (s * c.spines * 0.5, c.spines, -c.spines * 0.3)), c.spines * 0.15,
+                                c.shell, 4))
+        at, parent = ((0.0, c.height, 0.0), None) if k == 0 else ((0.0, 0.0, -c.seg), f"seg_{k - 1}")
+        m.add(f"seg_{k}", mesh, at, parent=parent)
+        u = c.leg * 0.45
+        a, cc = 0.7, 1.2
+        length = (c.height + u * math.sin(a)) / math.sin(cc)
+        for side, s in (("l", 1), ("r", -1)):
+            leg = f"{k}{side}"
+            fem = tube([ZERO, (s * u, 0.0, 0.0)], [c.leg_r * 1.3, c.leg_r], legs_mat, 5)
+            m.add(f"femur_{leg}", fem, (s * w * 0.8, -h * 0.3, -c.seg * 0.45), (0.0, 0.0, s * a), parent=f"seg_{k}")
+            m.add(f"tibia_{leg}", tube([ZERO, (s * length, 0.0, 0.0)], [c.leg_r, c.leg_r * 0.4], legs_mat, 4),
+                  (s * u, 0.0, 0.0), (0.0, 0.0, -s * (a + cc)), parent=f"femur_{leg}")
+            legs[leg] = {"seg": k, "side": s, "reach": w * 0.8 + u * math.cos(a) + length * math.cos(cc)}
+    m.meta["legs"] = legs
+    hd = c.head
+    head = sphere(hd, c.shell, 4, 8, stretch=(1.2, 0.7, 1.0), center=(0.0, 0.0, hd * 0.6))
+    _eyes(head, (0.0, hd * 0.25, hd * 1.2), hd * 0.5, hd * 0.16, c.eye_mat)
+    m.add("head", head, (0.0, 0.0, c.seg * 0.1), parent="seg_0")
+    jaws = []
+    for side, s in (("l", 1), ("r", -1)):
+        if c.antennae:
+            base = (s * hd * 0.4, hd * 0.3, hd * 1.3)
+            m.add(f"antenna_{side}", tube([ZERO, (s * c.antennae * 0.3, c.antennae * 0.35, c.antennae * 0.9)],
+                                          [c.leg_r * 0.9, c.leg_r * 0.3], legs_mat, 4), base, parent="head")
+        if c.fangs:
+            jaw = tube([ZERO, (s * hd * 0.25, -hd * 0.2, hd * 0.5), (-s * hd * 0.3, -hd * 0.3, hd * 0.75)],
+                       [hd * 0.12, hd * 0.09, hd * 0.02], c.fang_mat, 5)
+            m.add(f"jaw_{side}", jaw, (s * hd * 0.45, -hd * 0.3, hd * 1.1), parent="head")
+            jaws.append(f"jaw_{side}")
+        if c.cerci:
+            last = f"seg_{n - 1}"
+            m.add(f"cercus_{side}", tube([ZERO, (s * c.cerci * 0.3, c.cerci * 0.15, -c.cerci)],
+                                         [c.leg_r, c.leg_r * 0.3], legs_mat, 4), (s * c.width * 0.3, 0.0, -c.seg * 0.9),
+                  parent=last)
+    m.meta["jaws"] = jaws
+    m.meta["antennae"] = [p for p in m.parts if p.startswith("antenna_")]
+    reach = c.seg * 0.9
+    for gait in ("walk", "run"):
+        frames, swing, _ = CRAWLER_GAIT[gait]
+        m.meta[f"{gait}_speed"] = speed(reach * 2.0 * math.sin(swing) * 2.0, frames)
+    return _finish(m)
+
+
 # --------------------------------------------------------------------------- clips
 
 def _plus(a, b):
@@ -604,8 +767,10 @@ def _feet(m):
     plan = m.meta["plan"]
     if plan == "quadruped":
         return [n for n in m.parts if n.startswith("foot_")]
-    if plan == "bug":
+    if plan in ("bug", "crawler"):
         return [n for n in m.parts if n.startswith("tibia_")]
+    if plan == "biped":
+        return [n for n in m.parts if n.startswith("foot_")]
     return []  # flyers and slimes are not on their feet
 
 
@@ -866,7 +1031,163 @@ def _slime_frames(kind, m):
     raise ValueError(f"unknown clip {kind!r}: use one of {CLIPS}")
 
 
-FRAMES = {"quadruped": _quad_frames, "bug": _bug_frames, "flyer": _flyer_frames, "slime": _slime_frames}
+def _biped_frames(kind, m):
+    L = m.meta["length"]
+    legs = m.meta["legs"]
+    tail = m.meta["tail"]
+    arms = m.meta["arms"]
+
+    def legs_at(t, swing, lift):
+        r = {}
+        for leg, info in legs.items():
+            a = TAU * (t + (0.0 if info["side"] > 0 else 0.5))
+            du, dl = -swing * math.sin(a), lift * max(0.0, math.cos(a))
+            du -= dl * 0.5
+            r[f"upper_{leg}"], r[f"lower_{leg}"] = (du, 0.0, 0.0), (dl, 0.0, 0.0)
+            r[f"foot_{leg}"] = (-(du + dl) * 0.7, 0.0, 0.0)
+        return r
+
+    def sway(r, t, amount):
+        for k, n in enumerate(tail):
+            r[n] = _plus(r.get(n, ZERO), (0.0, amount * math.sin(TAU * t - k * 0.7), 0.0))
+        return r
+
+    frames = []
+    if kind == "idle":
+        for i in range(16):
+            t = i / 16
+            r = sway({"body": (0.015 * math.sin(TAU * t), 0.0, 0.0), "neck": (0.05 * math.sin(TAU * t), 0.0, 0.0),
+                      "head": (0.0, 0.15 * math.sin(TAU * t), 0.0),
+                      "jaw": (0.06 * max(0.0, math.sin(TAU * t * 2)), 0.0, 0.0)}, t, 0.12)
+            for n in arms:
+                r[n] = (0.05 * math.sin(TAU * t), 0.0, 0.0)
+            frames.append(pose(m, r))
+        return frames, FPS, True, "feet"
+    if kind in ("walk", "run"):
+        n, swing, lift = BIPED_GAIT[kind]
+        lean = 0.0 if kind == "walk" else 0.12
+        for i in range(n):
+            t = i / n
+            r = legs_at(t, swing, lift)
+            r["body"] = (lean + 0.03 * math.sin(TAU * t * 2), 0.0, 0.04 * math.sin(TAU * t))
+            r["neck"] = (-lean * 0.8 - 0.04 * math.sin(TAU * t * 2), 0.0, 0.0)
+            r["head"] = (0.0, -0.05 * math.sin(TAU * t), 0.0)
+            for nm in arms:
+                r[nm] = (0.1 * math.sin(TAU * t), 0.0, 0.0)
+            frames.append(pose(m, sway(r, t, 0.12 if kind == "walk" else 0.08)))
+        return frames, FPS, True, "feet"
+    if kind == "attack":  # a lunging bite, arms clawing forward
+        crouch = {"body": (-0.1, 0.0, 0.0), "neck": (-0.25, 0.0, 0.0), "jaw": (0.2, 0.0, 0.0)}
+        lunge = {"body": (0.22, 0.0, 0.0), "neck": (0.2, 0.0, 0.0), "head": (-0.1, 0.0, 0.0), "jaw": (0.8, 0.0, 0.0)}
+        for nm in arms:
+            if nm.startswith("arm_"):
+                lunge[nm] = (-0.9, 0.0, 0.0)
+        for k, nm in enumerate(tail):
+            lunge[nm] = (-0.12 if k == 0 else 0.0, 0.0, 0.0)
+        bite = dict(lunge, jaw=(-0.05, 0.0, 0.0))
+        keys = [(0.0, {}, {}), (0.3, crouch, {"body": (0.0, 0.0, -L * 0.08)}),
+                (0.55, lunge, {"body": (0.0, 0.0, L * 0.25)}), (0.7, bite, {"body": (0.0, 0.0, L * 0.25)}),
+                (1.0, {}, {})]
+        for i in range(10):
+            r, mv = _keyed(keys, i / 9)
+            frames.append(pose(m, r, mv))
+        return frames, FPS, False, "feet"
+    if kind == "hit":
+        keys = [(0.0, {}, {}), (0.3, {"body": (-0.15, 0.0, 0.1), "neck": (-0.45, 0.0, 0.0), "jaw": (0.4, 0.0, 0.0)},
+                                {"body": (0.0, 0.0, -L * 0.1)}), (1.0, {}, {})]
+        for i in range(6):
+            r, mv = _keyed(keys, i / 5)
+            frames.append(pose(m, r, mv))
+        return frames, FPS, False, "feet"
+    if kind == "die":  # topples onto its side, legs folding, the tail and neck going slack
+        for i in range(14):
+            t = min(1.0, i / 10)
+            e = t * t * (3 - 2 * t)
+            r = {"body": (0.1 * e, 0.0, e * math.pi / 2), "neck": (0.4 * e, 0.0, 0.0), "head": (0.2 * e, 0.0, 0.0),
+                 "jaw": (0.5 * e, 0.0, 0.0)}
+            for leg in legs:
+                r[f"upper_{leg}"] = (0.5 * e, 0.0, 0.0)
+                r[f"lower_{leg}"] = (-0.3 * e, 0.0, 0.0)
+            for k, nm in enumerate(tail):
+                r[nm] = (0.06 * e, 0.0, 0.0)
+            frames.append(pose(m, r))
+        return frames, FPS, False, "all"
+    raise ValueError(f"unknown clip {kind!r}: use one of {CLIPS}")
+
+
+def _crawler_frames(kind, m):
+    legs = m.meta["legs"]
+    n = m.meta["segments"]
+    segs = [f"seg_{k}" for k in range(n)]
+    feelers = m.meta["antennae"]
+    jaws = m.meta["jaws"]
+
+    def legs_at(t, swing, lift):
+        r = {}
+        for leg, info in legs.items():
+            s = info["side"]
+            a = TAU * (t - info["seg"] * 0.13 + (0.0 if s > 0 else 0.5))  # a wave running back along the body
+            r[f"femur_{leg}"] = (0.0, s * swing * math.sin(a), s * lift * max(0.0, math.cos(a)))
+        return r
+
+    def wriggle(r, t, amount):
+        for k, nm in enumerate(segs[1:], 1):
+            r[nm] = _plus(r.get(nm, ZERO), (0.0, amount * math.sin(TAU * t - k * 0.7), 0.0))
+        for k, nm in enumerate(feelers):
+            r[nm] = _plus(r.get(nm, ZERO), (0.15 * math.sin(TAU * t * 2 + k), 0.1 * math.sin(TAU * t + k), 0.0))
+        return r
+
+    def bite(r, amount):
+        for nm in jaws:
+            r[nm] = (0.0, (1 if nm.endswith("l") else -1) * -amount, 0.0)
+        return r
+
+    frames = []
+    if kind == "idle":
+        for i in range(12):
+            t = i / 12
+            frames.append(pose(m, bite(wriggle({}, t, 0.03), 0.15 * max(0.0, math.sin(TAU * t)))))
+        return frames, FPS, True, "feet"
+    if kind in ("walk", "run"):
+        frames_n, swing, lift = CRAWLER_GAIT[kind]
+        for i in range(frames_n):
+            t = i / frames_n
+            frames.append(pose(m, wriggle(legs_at(t, swing, lift), t, 0.06 if kind == "walk" else 0.09)))
+        return frames, FPS, True, "feet"
+    if kind == "attack":  # rears the front up, then strikes down with the fangs
+        rear = bite({segs[0]: (-0.5, 0.0, 0.0), segs[1]: (0.25, 0.0, 0.0), segs[2]: (0.15, 0.0, 0.0)}, 0.5)
+        strike = bite({segs[0]: (0.15, 0.0, 0.0)}, -0.2)
+        reach = m.meta["footprint"][1] * 0.08
+        keys = [(0.0, {}, {}), (0.4, rear, {}), (0.6, strike, {segs[0]: (0.0, 0.0, reach)}),
+                (0.75, strike, {segs[0]: (0.0, 0.0, reach)}), (1.0, {}, {})]
+        for i in range(10):
+            r, mv = _keyed(keys, i / 9)
+            frames.append(pose(m, r, mv))
+        return frames, FPS, False, "feet"
+    if kind == "hit":
+        keys = [(0.0, {}, {}), (0.3, wriggle({segs[0]: (-0.25, 0.0, 0.0)}, 0.25, 0.2), {}), (1.0, {}, {})]
+        for i in range(6):
+            r, mv = _keyed(keys, i / 5)
+            frames.append(pose(m, r, mv))
+        return frames, FPS, False, "feet"
+    if kind == "die":  # rolls over and coils up, legs curling in
+        for i in range(12):
+            t = min(1.0, i / 9)
+            e = t * t * (3 - 2 * t)
+            r = {segs[0]: (0.0, 0.0, e * math.pi)}
+            for nm in segs[1:]:
+                r[nm] = (0.0, 0.3 * e, 0.0)
+            for leg, info in legs.items():
+                s = info["side"]
+                r[f"femur_{leg}"] = (0.0, 0.0, -s * 0.6 * e)
+                r[f"tibia_{leg}"] = (0.0, 0.0, -s * 0.8 * e)
+            frames.append(pose(m, r))
+        return frames, FPS, False, "all"
+    raise ValueError(f"unknown clip {kind!r}: use one of {CLIPS}")
+
+
+FRAMES = {"quadruped": _quad_frames, "bug": _bug_frames, "flyer": _flyer_frames, "slime": _slime_frames,
+          "biped": _biped_frames, "crawler": _crawler_frames}
 
 
 def clips(m, kinds=CLIPS):

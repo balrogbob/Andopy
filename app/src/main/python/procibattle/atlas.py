@@ -1316,3 +1316,56 @@ SPACE = register_layout(Layout(
              "city_grid", "solar_panel", "radiator", "hab_module", "station_windows", "dock_lights", "gate_metal",
              "truss", "ring_dust", "ring_ice", "pad_concrete", "pad_marking", "dome_glass"},
     cutout={"truss", "ring_dust", "ring_ice"}))
+
+
+# --------------------------------------------------------------------------- alien worlds
+
+# alientex.py: the creatures of procibattle.alien (every world theme) and the
+# plants, rocks and minerals of prehistoric worlds
+ALIEN_SLOTS = [
+    # skins: scales, banded and spotted patterns, hides, armour, bellies
+    "scales_olive", "scales_teal", "scales_ochre", "scales_rust", "scales_slate", "scales_violet", "scales_sand",
+    "scales_crimson", "banded_green", "banded_orange", "banded_blue", "spotted_tan", "spotted_grey",
+    "striped_dark", "hide_olive", "hide_brown", "hide_ash", "hide_ochre", "osteoderm", "belly_cream",
+    "belly_pale",
+    # feathers, shells, wings, horn, teeth, eyes
+    "down_red", "down_blue", "down_brown", "quills", "feathers", "chitin_green", "chitin_amber", "chitin_blue",
+    "chitin_dark", "membrane", "membrane_pale", "horn", "claw", "maw", "bone", "eye_red", "eye_yellow", "eye_glow",
+    "eye_amber", "eye_green", "eye_black", "eye_compound", "egg_shell",
+    # prehistoric plants
+    "fern", "frond_dark", "cycad_trunk", "cycad_leaf", "treefern_bark", "scale_bark", "needles", "horsetail",
+    "giant_leaf", "moss", "lichen", "mud", "bark_dark",
+    # rocks and minerals
+    "rock", "rock_grey", "rock_dark", "basalt", "metal_ore", "ore_iron", "ore_copper", "ore_gold", "amber",
+    "sulfur", "obsidian", "quartz", "crystal_glow",
+]
+
+ALIEN_COLOURS = {
+    "scales_olive": (96, 112, 56), "scales_teal": (40, 120, 116), "scales_ochre": (186, 140, 60),
+    "scales_rust": (150, 70, 40), "scales_slate": (84, 92, 104), "scales_violet": (104, 70, 130),
+    "scales_sand": (196, 176, 130), "scales_crimson": (150, 30, 44), "banded_green": (74, 120, 60),
+    "banded_orange": (206, 120, 46), "banded_blue": (56, 96, 160), "spotted_tan": (190, 156, 106),
+    "spotted_grey": (130, 132, 128), "striped_dark": (70, 64, 56), "hide_olive": (104, 108, 70),
+    "hide_brown": (112, 84, 62), "hide_ash": (128, 126, 120), "hide_ochre": (170, 128, 76),
+    "osteoderm": (140, 126, 100), "belly_cream": (220, 206, 170), "belly_pale": (190, 196, 180),
+    "down_red": (186, 60, 40), "down_blue": (60, 100, 170), "down_brown": (120, 90, 60), "quills": (60, 50, 44),
+    "feathers": (50, 50, 60), "chitin_green": (40, 110, 70), "chitin_amber": (170, 110, 30),
+    "chitin_blue": (40, 70, 140), "chitin_dark": (36, 34, 40), "membrane": (96, 72, 68),
+    "membrane_pale": (190, 150, 130), "horn": (170, 150, 120), "claw": (226, 216, 190), "maw": (150, 50, 56),
+    "bone": (222, 210, 182), "eye_red": (210, 40, 30), "eye_yellow": (230, 190, 40), "eye_glow": (120, 240, 255),
+    "eye_amber": (220, 130, 30), "eye_green": (90, 200, 80), "eye_black": (20, 20, 26),
+    "eye_compound": (60, 90, 70), "egg_shell": (226, 220, 196),
+    "fern": (70, 130, 56), "frond_dark": (40, 90, 50), "cycad_trunk": (110, 90, 60), "cycad_leaf": (60, 110, 50),
+    "treefern_bark": (70, 56, 40), "scale_bark": (96, 100, 70), "needles": (130, 94, 60),
+    "horsetail": (110, 140, 70), "giant_leaf": (50, 120, 46), "moss": (86, 118, 50), "lichen": (128, 132, 112),
+    "mud": (90, 72, 52), "bark_dark": (62, 50, 40),
+    "rock": (120, 116, 110), "rock_grey": (112, 108, 104), "rock_dark": (58, 54, 52), "basalt": (44, 40, 40),
+    "metal_ore": (70, 64, 60), "ore_iron": (130, 76, 56), "ore_copper": (60, 150, 130), "ore_gold": (220, 180, 70),
+    "amber": (220, 140, 30), "sulfur": (220, 210, 60), "obsidian": (24, 20, 30), "quartz": (226, 226, 236),
+    "crystal_glow": (110, 230, 240),
+}
+
+ALIEN = register_layout(Layout(
+    "alien", ALIEN_SLOTS, 8, 16, ALIEN_COLOURS, unlit={"eye_glow", "crystal_glow"},
+    graphic={"banded_green", "banded_orange", "banded_blue", "spotted_tan", "spotted_grey", "striped_dark",
+             "eye_compound"}))

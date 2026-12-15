@@ -223,7 +223,8 @@ def sprite_sheet(models, atlas_image, directions=8, size=96, elevation=35.0, out
 
 
 def contact_sheet(images, columns, background=(46, 50, 56), labels=None):
-    """Lay RGBA images (all the same size) out in a grid on a solid background."""
+    """Lay RGBA images (all the same size) out in a grid on a solid background,
+    with labels (one string per image, or None) along the bottom of each cell."""
     h, w = images[0].shape[:2]
     rows = (len(images) + columns - 1) // columns
     out = np.zeros((rows * h, columns * w, 3))
@@ -233,6 +234,13 @@ def contact_sheet(images, columns, background=(46, 50, 56), labels=None):
         a = img[:, :, 3:4] / 255.0
         cell = out[r * h:(r + 1) * h, c * w:(c + 1) * w]
         out[r * h:(r + 1) * h, c * w:(c + 1) * w] = img[:, :, :3] * a + cell * (1 - a)
+        if labels and i < len(labels) and labels[i]:
+            from .ui import text
+            t = text(labels[i], 1)[:, :w]  # 5x7 pixel font, cut to the cell
+            th, tw = t.shape[:2]
+            y, x = (r + 1) * h - th - 2, c * w + (w - tw) // 2
+            ta = t[:, :, 3:4] / 255.0
+            out[y:y + th, x:x + tw] = t[:, :, :3] * ta + out[y:y + th, x:x + tw] * (1 - ta)
     return out.astype(np.uint8)
 
 

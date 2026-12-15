@@ -187,6 +187,15 @@ gl.run(view, draw)
   Kit `landing/`: `formation` (boulder, outcrop, basalt_column, vent, crystal_cluster, crystal_spire,
   hoodoo, ice_spike), `flora` (bulb, tendril, glowcap, spire, fan), `outpost` (landing_pad,
   hab_dome, hab_module, greenhouse, comms_mast, solar_array, drill_rig, tank, colony), `site`.
+- Alien wildlife: `procibattle.alien` gives each world of a theme its own species. Planets with life
+  and nobody living there may have `planet.theme == "prehistoric"` (big lizards and bugs, ferns,
+  cycads, mineral deposits); their landings use the `prehistoric` region style and
+  `site.wildlife()` gives herds (`species`, `role`, `model` ref, `members` with `pos`, `yaw`,
+  `individual`). `alien.roster(theme, world)` lists the species (name, label, role, stats);
+  `alien.build(sp, individual)` and `alien.clips(model)` (idle, walk, run, attack, hit, die), or
+  `registry.build("alien/species", theme, world, index=k, individual=n)`. `alien.register_foes(rows)`
+  makes them rpg foes and an encounter pool `"<theme>-<world>"`. Kit `prehistoric/`: `plant`, `rock`,
+  `mineral` (`meta["resource"]`, `meta["amount"]`), `nest`, `fossil`.
 
 ## Drawing
 - `procgen.Static(model)`: everything in one mesh per atlas. Cheapest: scenery, buildings, levels.

@@ -99,6 +99,9 @@ STYLES = {
     "frozen": dict(palette="frozen", relief=50.0, land=1.2, mountains=0.6, rivers=0.5, forest=0.3,
                    desert=False, snow=None, marsh=0.0, ponds=0.0, season="winter", liquid=None, craters=0.2,
                    flora="frozen"),
+    "prehistoric": dict(palette="prehistoric", relief=55.0, land=0.35, mountains=0.6, rivers=1.2, forest=0.5,
+                        desert=False, snow=None, marsh=0.3, ponds=0.4, season="summer", liquid="water", craters=0.0,
+                        flora="prehistoric"),
     "dust": dict(palette="dust", relief=45.0, land=1.5, mountains=0.5, rivers=0.5, forest=0.0,
                  desert=True, snow=None, marsh=0.0, ponds=0.0, season="summer", liquid=None, craters=0.3,
                  flora="dust"),
@@ -137,6 +140,9 @@ GROUND.update({
     "frozen": dict(grass="snow", forest="ice", scrub="gravel", sand="snow", shore="ice", rock="rock", snow="snow",
                    marsh="ice", river="ice", water="ice", field="snow", track="gravel", road="gravel", street="gravel",
                    lot="gravel", site="gravel", park="snow"),
+    "prehistoric": dict(grass="moss", forest="forest_floor", scrub="grass", marsh="mud", shore="mud", sand="sand",
+                        rock="rock", river="gravel", field="grass", track="trail", lot="grass", site="grass",
+                        park="moss"),
     "dust": dict(grass="sand", forest="dune", scrub="sand", sand="dune", shore="sand", rock="sandstone",
                  river="sand", water="sand", field="sand", track="gravel", lot="cracked_earth", site="cracked_earth",
                  park="sand", marsh="sand", snow="salt"),
@@ -1942,6 +1948,25 @@ def _alien_layers(flora):
         return {"grass": [rocks({"ice_spike": 1, "boulder": 2}, 26.0, 0.35, 1.6, "ice")],
                 "forest": [rocks({"ice_spike": 3, "boulder": 1}, 10.0, 0.7, 1.6, "ice")],
                 "rock": [rocks({"outcrop": 2, "boulder": 1}, 16.0, 0.5, 2.0, "grey")]}
+    if flora == "prehistoric":  # procibattle.kits.prehistoric: ferns, cycads, tree ferns, rocks, ores, nests, bones
+        def pre(kind, v, spacing, density=0.5, radius=0.8, cluster=0.3):
+            return Layer(f"prehistoric/{kind}", v, spacing=spacing, density=density, radius=radius, cluster=cluster)
+        trees = {"tree_fern": 3, "conifer": 1, "scale_tree": 1, "cycad": 1}
+        under = {"fern": 4, "giant_leaf": 2, "horsetail": 1, "moss_mound": 1}
+        return {"forest": [pre("plant", trees, 8.0, 0.85, 1.0, 0.2), pre("plant", under, 4.0, 0.6, 0.6, 0.3),
+                           pre("rock", {"boulder": 2, "outcrop": 1}, 40.0, 0.3, 2.0, 0.0),
+                           pre("fossil", None, 110.0, 0.3, 1.5, 0.0), pre("nest", None, 90.0, 0.3, 1.2, 0.0)],
+                "grass": [pre("plant", {"cycad": 2, "fern": 3, "horsetail": 1, "tree_fern": 1}, 12.0, 0.5, 0.8, 0.5),
+                          pre("rock", {"boulder": 2, "outcrop": 1, "slab": 1}, 40.0, 0.3, 2.0, 0.0),
+                          pre("nest", None, 80.0, 0.3, 1.2, 0.0), pre("fossil", None, 120.0, 0.3, 1.5, 0.0),
+                          pre("mineral", None, 90.0, 0.3, 1.5, 0.0)],
+                "scrub": [pre("plant", {"cycad": 2, "fern": 1}, 14.0, 0.45, 0.8, 0.4),
+                          pre("rock", {"boulder": 1, "scree": 1}, 30.0, 0.35, 1.8, 0.0)],
+                "marsh": [pre("plant", {"horsetail": 3, "giant_leaf": 1, "fern": 1}, 5.0, 0.55, 0.6, 0.3)],
+                "shore": [pre("plant", {"horsetail": 1, "fern": 1}, 16.0, 0.3, 0.6, 0.3)],
+                "sand": [pre("fossil", None, 60.0, 0.3, 1.5, 0.0), pre("rock", {"scree": 1}, 40.0, 0.3, 1.5, 0.0)],
+                "rock": [pre("rock", {"outcrop": 2, "spire": 1, "scree": 1, "boulder": 1}, 14.0, 0.5, 2.0, 0.0),
+                         pre("mineral", None, 35.0, 0.4, 1.5, 0.0)]}
     if flora == "dust":
         return {"sand": [rocks({"boulder": 1}, 30.0, 0.3, 1.5, "pale")],
                 "scrub": [rocks({"boulder": 2, "hoodoo": 1}, 22.0, 0.4, 1.8, "pale")],

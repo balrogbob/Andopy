@@ -13,7 +13,8 @@ ambient loops (names starting "amb_") are in sfx.LOOPING:
 Groups: combat (swings, hits, bows, blocks), footsteps on five surfaces,
 doors, chests and levers, pickups (coins, potions, items), magic (casts,
 bolts, fireballs, heals), creatures (growls, howls, hisses, rattles,
-squeaks, roars, grunts and death cries), jingles, and ambient loops
+squeaks, roars, grunts, bellows, screeches, honks and death cries),
+jingles, and ambient loops
 (dungeon, cave, forest, night, rain, wind, river, tavern, fire, battle).
 """
 
@@ -469,6 +470,38 @@ def grunt(rng, pitch=1.0):
     return normalize(v * env(d, 0.01, 0.2), 0.8)
 
 
+def bellow(rng, pitch=1.0):
+    """A huge animal's long, low call (a longneck's), rising then falling."""
+    p = _vary(rng, pitch)
+    d = 2.6
+    g = voice(d, rng, 48 * p, "o", rough=0.5, glide=0.25, breath=0.4)
+    return normalize(reverb(low(g, 1200) * env(d, 0.4, 1.6, release=0.5), rng, 1.0, 0.4, 1.4))
+
+
+def screech(rng, pitch=1.0):
+    """A shrill, rasping cry (raptors, skywings)."""
+    p = _vary(rng, pitch)
+    d = 0.8
+    t = _t(d)
+    f0 = 1300 * p * (1 + 0.35 * np.sin(np.pi * np.clip(t / d, 0, 1)))
+    tone = osc(f0, shape="saw") * 0.6 + band(noise(d, rng), 2600 * p, 1800) * 0.6
+    return normalize(band(tone, 2200 * p, 2400) * env(d, 0.03, 0.5, release=0.2), 0.8)
+
+
+def honk(rng, pitch=1.0):
+    """A hollow, resonant hoot through a crest, in two notes."""
+    p = _vary(rng, pitch)
+    d = 1.1
+    out = np.zeros(_n(d))
+    for k, (start, f) in enumerate(((0.0, 210), (0.45, 170))):
+        s = 0.5
+        n = _n(s)
+        tone = osc(np.full(n, f * p)) + 0.5 * osc(np.full(n, f * 2.01 * p)) + 0.25 * osc(np.full(n, f * 3 * p))
+        i = int(start * RATE)
+        out[i:i + n] += band(tone, 500 * p, 500) * env(s, 0.04, 0.35, release=0.1)
+    return normalize(reverb(out, rng, 0.6, 0.3, 0.8), 0.8)
+
+
 def hurt(rng, pitch=1.0):
     p = _vary(rng, pitch, 0.1)
     d = 0.45
@@ -685,7 +718,8 @@ SOUNDS = {
     "lever": lever, "coin": coin, "pickup": pickup, "potion_drink": potion_drink, "equip": equip,
     "page_turn": page_turn, "spell_cast": spell_cast, "magic_bolt": magic_bolt, "fireball": fireball, "heal": heal,
     "curse": curse, "magic_explosion": magic_explosion, "growl": growl, "roar": roar, "howl": howl, "hiss": hiss,
-    "rattle": rattle, "squeak": squeak, "squelch": squelch, "buzz": buzz, "grunt": grunt, "hurt": hurt,
+    "rattle": rattle, "squeak": squeak, "squelch": squelch, "buzz": buzz, "grunt": grunt, "bellow": bellow,
+    "screech": screech, "honk": honk, "hurt": hurt,
     "death_cry": death_cry, "level_up": level_up, "quest_complete": quest_complete, "discovery": discovery,
     "fail": fail, "amb_dungeon": amb_dungeon, "amb_cave": amb_cave, "amb_forest": amb_forest,
     "amb_night": amb_night, "amb_rain": amb_rain, "amb_wind": amb_wind, "amb_river": amb_river,
