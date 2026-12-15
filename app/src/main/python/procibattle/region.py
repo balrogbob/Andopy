@@ -105,6 +105,12 @@ STYLES = {
     "horror": dict(palette="horror", relief=50.0, land=0.6, mountains=0.6, rivers=0.8, forest=0.45,
                    desert=False, snow=None, marsh=0.35, ponds=0.4, season="summer", liquid="toxic", craters=0.0,
                    flora="horror"),
+    "cybernetic": dict(palette="cybernetic", relief=45.0, land=0.7, mountains=0.5, rivers=0.6, forest=0.35,
+                       desert=False, snow=None, marsh=0.3, ponds=0.3, season="autumn", liquid="toxic", craters=0.05,
+                       flora="cybernetic"),
+    "robotic": dict(palette="robotic", relief=35.0, land=0.9, mountains=0.4, rivers=0.4, forest=0.3,
+                    desert=False, snow=None, marsh=0.1, ponds=0.2, season="summer", liquid="water", craters=0.1,
+                    flora="robotic"),
     "dust": dict(palette="dust", relief=45.0, land=1.5, mountains=0.5, rivers=0.5, forest=0.0,
                  desert=True, snow=None, marsh=0.0, ponds=0.0, season="summer", liquid=None, craters=0.3,
                  flora="dust"),
@@ -148,6 +154,12 @@ GROUND.update({
                         park="moss"),
     "horror": dict(grass="ash", forest="char", scrub="mud", marsh="mud", shore="basalt", sand="ash", rock="obsidian",
                    river="mud", field="ash", track="mud", lot="gravel", site="gravel", park="ash", snow="salt"),
+    "cybernetic": dict(grass="rust_dust", forest="cracked_earth", scrub="gravel", marsh="mud", shore="basalt",
+                       sand="crater_dust", rock="basalt", river="gravel", field="rust_dust", track="gravel",
+                       lot="gravel", site="gravel", park="dirt", snow="salt"),
+    "robotic": dict(grass="metal", forest="iron", scrub="gravel", marsh="salt", shore="metal", sand="salt",
+                    rock="basalt", river="gravel", field="metal", track="gravel", lot="metal", site="metal",
+                    park="gravel", snow="salt"),
     "dust": dict(grass="sand", forest="dune", scrub="sand", sand="dune", shore="sand", rock="sandstone",
                  river="sand", water="sand", field="sand", track="gravel", lot="cracked_earth", site="cracked_earth",
                  park="sand", marsh="sand", snow="salt"),
@@ -1990,6 +2002,38 @@ def _alien_layers(flora):
                 "shore": [hor("plant", {"tendril_bush": 1, "pod_cluster": 1}, 16.0, 0.3, 0.6, 0.3)],
                 "sand": [hor("rock", {"bone_spire": 1, "boulder": 1}, 40.0, 0.3, 1.5, 0.0)],
                 "rock": [hor("rock", {"ribbed_pillar": 1, "monolith": 1, "boulder": 2}, 14.0, 0.5, 2.0, 0.0)]}
+    if flora == "cybernetic":  # procibattle.kits.cybernetic: wire trees, masts, lamp pods, scrap, slag, ruins
+        def cyb(kind, v, spacing, density=0.5, radius=0.8, cluster=0.3):
+            return Layer(f"cybernetic/{kind}", v, spacing=spacing, density=density, radius=radius, cluster=cluster)
+        return {"forest": [cyb("plant", {"wire_tree": 3, "graft_tree": 2, "antenna_mast": 1}, 8.0, 0.8, 1.0, 0.25),
+                           cyb("plant", {"cable_bush": 3, "lamp_pod": 2, "coil_fern": 2}, 4.0, 0.55, 0.6, 0.3),
+                           cyb("rock", {"server_stack": 1, "pipe_ruin": 1}, 45.0, 0.3, 1.5, 0.0)],
+                "grass": [cyb("plant", {"cable_bush": 2, "coil_fern": 2, "lamp_pod": 1, "antenna_mast": 1},
+                              12.0, 0.5, 0.8, 0.5),
+                          cyb("rock", {"scrap_heap": 2, "slag": 1, "pipe_ruin": 1}, 40.0, 0.3, 2.0, 0.0),
+                          cyb("rock", {"pylon": 1, "cooling_tower": 1}, 160.0, 0.3, 8.0, 0.0)],
+                "scrub": [cyb("plant", {"cable_bush": 2, "coil_fern": 1}, 12.0, 0.45, 0.7, 0.4),
+                          cyb("rock", {"scrap_heap": 1, "slag": 2}, 30.0, 0.35, 1.8, 0.0)],
+                "marsh": [cyb("plant", {"lamp_pod": 2, "cable_bush": 2}, 6.0, 0.55, 0.6, 0.3)],
+                "shore": [cyb("rock", {"slag": 1, "pipe_ruin": 1}, 20.0, 0.3, 1.0, 0.0)],
+                "sand": [cyb("rock", {"scrap_heap": 1, "slag": 1}, 40.0, 0.3, 1.5, 0.0)],
+                "rock": [cyb("rock", {"slag": 2, "server_stack": 1, "pylon": 1}, 16.0, 0.5, 2.0, 0.0)]}
+    if flora == "robotic":  # procibattle.kits.robotic: solar trees, beacons, crystals, spires, wrecks, domes
+        def rob(kind, v, spacing, density=0.5, radius=0.8, cluster=0.3):
+            return Layer(f"robotic/{kind}", v, spacing=spacing, density=density, radius=radius, cluster=cluster)
+        return {"forest": [rob("plant", {"solar_tree": 3, "dish_flower": 1}, 8.0, 0.8, 1.0, 0.25),
+                           rob("plant", {"fiber_grass": 3, "crystal_array": 1, "conduit": 1}, 4.0, 0.55, 0.6, 0.3),
+                           rob("rock", {"data_spire": 1, "panel_slab": 1}, 45.0, 0.3, 1.5, 0.0)],
+                "grass": [rob("plant", {"fiber_grass": 3, "beacon": 1, "dish_flower": 1, "conduit": 1},
+                              12.0, 0.5, 0.8, 0.5),
+                          rob("rock", {"panel_slab": 2, "walker_wreck": 1, "data_spire": 1}, 40.0, 0.3, 2.0, 0.0),
+                          rob("rock", {"factory_shell": 1, "dome": 1, "rail": 1}, 150.0, 0.3, 8.0, 0.0)],
+                "scrub": [rob("plant", {"fiber_grass": 2, "crystal_array": 1}, 12.0, 0.45, 0.7, 0.4),
+                          rob("rock", {"panel_slab": 1, "walker_wreck": 1}, 30.0, 0.35, 1.8, 0.0)],
+                "marsh": [rob("plant", {"crystal_array": 2, "fiber_grass": 2}, 6.0, 0.5, 0.6, 0.3)],
+                "shore": [rob("plant", {"beacon": 1}, 25.0, 0.3, 0.6, 0.0)],
+                "sand": [rob("plant", {"crystal_array": 1}, 30.0, 0.3, 1.0, 0.3)],
+                "rock": [rob("rock", {"data_spire": 2, "panel_slab": 1}, 16.0, 0.5, 2.0, 0.0)]}
     if flora == "dust":
         return {"sand": [rocks({"boulder": 1}, 30.0, 0.3, 1.5, "pale")],
                 "scrub": [rocks({"boulder": 2, "hoodoo": 1}, 22.0, 0.4, 1.8, "pale")],

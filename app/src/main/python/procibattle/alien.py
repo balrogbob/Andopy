@@ -25,13 +25,20 @@ plates, sails, spikes, bony armour, quills, shoulder spikes; tail clubs,
 tail spikes, tail fans and stings; a dragonfly's long abdomen; and the
 horror parts: eye clusters, eyes along the body and on stalks, face and
 back tentacles, ribbed pipes, bare ribs, an elongated crown, blisters,
-mandibles and one mismatched limb (a scythe, a claw or tentacles).
+mandibles and one mismatched limb (a scythe, a claw or tentacles); and
+the cybernetic parts: a glowing optic, a jaw plate, riveted plating, a
+lit metal spine, a machine arm on the back, exhaust vents, cables, leg
+braces, aerials, a tail blade and grafted synthetic muscle; and the
+robotic parts: a boxed head with a screen face, a chassis, joint caps, a
+power core and a sensor dish.
 
 Themes: "prehistoric" (big reptiles and giant bugs, no intelligent life),
 "furrian" (four-legged folk of animal-like races who rear up on their
 hind legs, and furred animals; see procibattle.furrian) and "horror"
 (biomechanical cosmic horror: mismatched bodies, eyes by the dozen,
-tentacles, ribbed pipes; see procibattle.horror). Folk species
+tentacles, ribbed pipes; see procibattle.horror) and "cybernetic"
+(flesh and machine; see procibattle.cybernetic) and "robotic" (machines
+all the way through; see procibattle.robotic). Folk species
 (role "folk") have an era (procibattle.civ: tribal, modern, scifi or
 space) and a culture, and an individual is also a caste: build(sp, seed,
 caste="warrior") dresses and arms it, and clips() gives its clips on all
@@ -41,9 +48,9 @@ world's races at another level of development.
 
 import math
 
-from . import beast, civ, furrian, horror
+from . import beast, civ, cybernetic, furrian, horror, robotic
 from .beast import cone, eye, sheet, tube
-from .mesh import Mesh, sphere
+from .mesh import Mesh, box, cylinder, sphere
 from .names import Names
 from .noise import rng_for
 
@@ -218,10 +225,16 @@ THEMES = {
         count=8),
     "furrian": furrian.THEME,
     "horror": horror.THEME,
+    "cybernetic": cybernetic.THEME,
+    "robotic": robotic.THEME,
 }
 ARCHETYPES.update(furrian.ARCHETYPES)
 ARCHETYPES.update(horror.ARCHETYPES)
+ARCHETYPES.update(cybernetic.ARCHETYPES)
+ARCHETYPES.update(robotic.ARCHETYPES)
 COATS.update(horror.COATS)
+COATS.update(cybernetic.COATS)
+COATS.update(robotic.COATS)
 
 
 # --------------------------------------------------------------------------- species
@@ -271,16 +284,19 @@ def make_species(theme, archetype, seed=0, name=None, era=None):
         spec.update(eye_mat=eyes if spec.get("eyes", 8) <= 2 else "eye_black", fang_mat="claw",
                     leg_mat=coat if rng.random() < 0.6 else "chitin_dark")
         if rng.random() < 0.5:
-            spec["shell_abdomen"] = SHELLS[int(rng.integers(len(SHELLS)))]
+            shells = a.get("shell_pool", SHELLS)
+            spec["shell_abdomen"] = shells[int(rng.integers(len(shells)))]
     elif plan == "crawler":
         spec.update(eye_mat="eye_black", fang_mat="claw", leg_mat=accent if rng.random() < 0.4 else None,
                     belly=belly if rng.random() < 0.5 else None)
     elif plan == "flyer":
         glass = a.get("wings") == "glass"
-        wing = "membrane_dark" if a.get("wings") == "dark" else "membrane" if rng.random() < 0.5 else "membrane_pale"
+        wing = ("membrane_dark" if a.get("wings") == "dark" else coat if a.get("wings") == "metal"
+                else "membrane" if rng.random() < 0.5 else "membrane_pale")
         spec.update(eyes="eye_compound" if glass else eyes, wing_mat="membrane_pale" if glass else wing,
                     beak_mat=horn, feet="claw")
     spec.update(a.get("fixed", {}))
+    glow = spec.pop("glow", None)  # the colour of machine parts' lights, not part of the body
     parts = []
     for part, chance, ranges in a.get("parts", []):
         if rng.random() < chance:
@@ -302,6 +318,8 @@ def make_species(theme, archetype, seed=0, name=None, era=None):
     }
     if took:
         sp["mismatch"] = took
+    if glow:
+        sp["glow"] = glow
     if a.get("folk"):
         era = era or "tribal"
         sp["era"] = era
@@ -372,7 +390,8 @@ def build(sp, seed=0, caste=None):
     spec = cls(**{key: tuple(v) if isinstance(v, list) else v for key, v in sp["spec"].items()}).scaled(k)
     m = make(spec, f"{sp['name'].lower()}_{seed}")
     for p in sp["parts"]:
-        PARTS[p["part"]](m, k, sp["accent"], sp["spec"], **{a: b for a, b in p.items() if a != "part"})
+        pspec = dict(sp["spec"], glow=sp["glow"]) if sp.get("glow") else sp["spec"]
+        PARTS[p["part"]](m, k, sp["accent"], pspec, **{a: b for a, b in p.items() if a != "part"})
     if sp.get("culture"):
         if caste is None:
             caste = civ.pick_caste(rng) if seed else "worker"
@@ -1069,9 +1088,250 @@ def odd_limb(m, k, accent, spec, kind="scythe", size=0.8, side=1):
             mesh.merge(tube(pts, [r * 0.7, r * 0.55, r * 0.35, r * 0.08], "tendril", 5))
 
 
+# --------------------------------------------------------------------------- cybernetic parts
+#
+# Machines grafted onto flesh: optics, plates, rails and vents, braced legs,
+# cables, a working arm on the back, a bladed tail. Metals are "cyber_plate",
+# "gunmetal" and "chrome"; the light is "optic" (or spec["glow"]).
+
+def _glow(spec):
+    return spec.get("glow", "optic")
+
+
+def cyber_eye(m, k, accent, spec, size=0.06, side=1):
+    """One eye replaced by a glowing optic in a round metal housing."""
+    name, mesh = _head(m)
+    lo, hi = mesh.bounds()
+    p, n = _ellipsoid_point(lo, hi, (side * 0.55, 0.35, 0.75))
+    r = max(size * k, (hi[0] - lo[0]) * 0.14)
+    back = (p[0] - n[0] * r * 0.4, p[1] - n[1] * r * 0.4, p[2] - n[2] * r * 0.4)
+    tip = (p[0] + n[0] * r * 0.5, p[1] + n[1] * r * 0.5, p[2] + n[2] * r * 0.5)
+    mesh.merge(tube([back, tip], [r, r * 0.9], "gunmetal", 8))
+    mesh.merge(eye(tip, n, r * 0.75, _glow(spec)))
+
+
+def jaw_plate(m, k, accent, spec):
+    """A steel plate bolted over the jaw and the front of the muzzle."""
+    name, mesh = _part_mesh(m, "jaw", "jaw_l", "head")
+    (x0, y0, z0), (x1, y1, z1) = mesh.bounds()
+    w, h, d = (x1 - x0) * 1.08, (y1 - y0) * 0.55, (z1 - z0) * 0.6
+    mesh.merge(box(w, h, d, "cyber_plate", center=((x0 + x1) / 2, y0 + h * 0.4, z1 - d * 0.45), top=(0.85, 0.9)))
+
+
+def plating(m, k, accent, spec, count=4):
+    """Riveted plates over the back and shoulders, overlapping like armour."""
+    name, mesh, w, z0, z1 = _back(m)
+    shape = _verts(mesh)
+    L = z1 - z0
+    for i in range(count):
+        z = z1 - L * (0.15 + 0.7 * i / max(1, count - 1))
+        y = _top(shape, z, L * 0.06)
+        mesh.merge(box(w * 0.75, w * 0.07, L * 0.2, "cyber_plate", center=(0.0, y + w * 0.01, z), top=(0.8, 0.9)))
+
+
+def spine_rail(m, k, accent, spec, count=7):
+    """Metal vertebrae along the spine, a light in each."""
+    name, mesh, w, z0, z1 = _back(m)
+    shape = _verts(mesh)
+    L = z1 - z0
+    s = w * 0.12
+    for i in range(count):
+        z = z1 - L * (0.1 + 0.8 * i / max(1, count - 1))
+        y = _top(shape, z, L * 0.05)
+        mesh.merge(box(s * 1.4, s, s * 1.2, "gunmetal", center=(0.0, y + s * 0.3, z)))
+        mesh.merge(box(s * 0.5, s * 0.25, s * 0.5, _glow(spec), center=(0.0, y + s * 0.9, z)))
+
+
+def back_arm(m, k, accent, spec, size=0.6, side=1):
+    """A jointed machine arm mounted on the shoulders, ending in a claw."""
+    name, mesh, w, z0, z1 = _back(m)
+    shape = _verts(mesh)
+    L = z1 - z0
+    s = size * k
+    zb = z1 - L * 0.25
+    b = (side * w * 0.25, _top(shape, zb, L * 0.05), zb)
+    elbow = (b[0] + side * s * 0.15, b[1] + s * 0.55, b[2] - s * 0.1)
+    wrist = (elbow[0] + side * s * 0.05, elbow[1] + s * 0.05, elbow[2] + s * 0.55)
+    r = max(w * 0.06, s * 0.05)
+    mesh.merge(sphere(r * 1.6, "chrome", 3, 6, center=b))
+    mesh.merge(tube([b, elbow], [r, r * 0.9], "gunmetal", 6))
+    mesh.merge(sphere(r * 1.3, "chrome", 3, 6, center=elbow))
+    mesh.merge(tube([elbow, wrist], [r * 0.9, r * 0.7], "gunmetal", 6))
+    for a in (-1, 1):
+        mesh.merge(cone(wrist, (wrist[0] + a * s * 0.08, wrist[1] - s * 0.06, wrist[2] + s * 0.22), r * 0.5,
+                        "steel", 4))
+    mesh.merge(tube([b, (b[0], b[1] - r, b[2] - L * 0.2)], [r * 0.4, r * 0.4], "cable", 5))
+
+
+def vents(m, k, accent, spec, count=2):
+    """Exhaust stacks over the hips, glowing inside."""
+    name, mesh, w, z0, z1 = _back(m)
+    shape = _verts(mesh)
+    L = z1 - z0
+    r = w * 0.09
+    for i in range(count):
+        sd = 1 if i % 2 == 0 else -1
+        z = z0 + L * (0.3 + 0.08 * (i // 2))
+        y = _top(shape, z, L * 0.05)
+        c = (sd * w * 0.22, y + r * 1.2, z)
+        mesh.merge(cylinder(r, r * 1.15, r * 3.0, "carbon", 8, "y", c))
+        mesh.merge(cylinder(r * 0.8, r * 0.8, r * 0.1, _glow(spec), 8, "y", (c[0], c[1] + r * 1.5, c[2])))
+
+
+def cables(m, k, accent, spec, count=2):
+    """Cables slung from the back of the skull down into the shoulders."""
+    hname, head = _head(m)
+    name, mesh, w, z0, z1 = _back(m)
+    shape = _verts(mesh)
+    L = z1 - z0
+    r = w * 0.045
+    for i in range(count):
+        sd = 1 if i % 2 == 0 else -1
+        zf = z1 - L * 0.05
+        zb = z1 - L * (0.35 + 0.1 * i)
+        yf, yb = _top(shape, zf, L * 0.05), _top(shape, zb, L * 0.05)
+        x = sd * w * (0.15 + 0.08 * i)
+        pts = [(x * 0.6, yf + r, zf + L * 0.04), (x, max(yf, yb) + w * 0.15, (zf + zb) / 2), (x, yb, zb)]
+        mesh.merge(tube(pts, [r] * 3, "cable", 5))
+
+
+def leg_braces(m, k, accent, spec, which="all"):
+    """Chrome struts with pistons down the outside of each leg."""
+    for n, part in m.parts.items():
+        if not (n.startswith("upper_") or n.startswith("lower_")):
+            continue
+        if which == "front" and not n.endswith(("fl", "fr")):
+            continue
+        mesh = part.mesh
+        (x0, y0, z0), (x1, y1, z1) = mesh.bounds()
+        sd = 1 if n.endswith(("l", "fl", "bl")) else -1
+        x = x1 if sd > 0 else x0
+        zc = (z0 + z1) / 2
+        r = max(0.006, (x1 - x0) * 0.12)
+        mesh.merge(tube([(x, y1 - (y1 - y0) * 0.1, zc), (x, y0 + (y1 - y0) * 0.1, zc)], [r, r], "chrome", 5))
+        mesh.merge(box(r * 3, (y1 - y0) * 0.15, r * 3, "gunmetal", center=(x, y0 + (y1 - y0) * 0.5, zc)))
+
+
+def antenna_array(m, k, accent, spec, count=2, size=0.25):
+    """Thin aerials from the back of the skull, each tipped with a light."""
+    name, mesh = _head(m)
+    lo, hi = mesh.bounds()
+    s = size * k
+    for i in range(count):
+        a = (i - (count - 1) / 2) * 0.5
+        p, n = _ellipsoid_point(lo, hi, (a, 1.0, -0.6))
+        tip = (p[0] + a * s * 0.3, p[1] + s, p[2] - s * 0.35)
+        mesh.merge(tube([p, tip], [s * 0.025, s * 0.012], "chrome", 4))
+        mesh.merge(sphere(s * 0.04, _glow(spec), 2, 5, center=tip))
+
+
+def tail_blade(m, k, accent, spec, size=0.3):
+    """The tail ends in a flat blade."""
+    name = _last_tail(m)
+    if name is None:
+        return
+    mesh = m.parts[name].mesh
+    (_, y0, z0), (_, y1, _) = mesh.bounds()
+    s = size * k
+    yc = (y0 + y1) / 2
+    mesh.merge(box(s * 0.04, s * 0.3, s * 0.2, "gunmetal", center=(0.0, yc, z0 + s * 0.05)))
+    mesh.merge(box(s * 0.02, s * 0.35, s * 0.8, "steel", center=(0.0, yc, z0 - s * 0.4), top=(1.0, 0.2),
+                   shift=(0.0, -s * 0.3)))
+
+
+def muscle_graft(m, k, accent, spec, count=2):
+    """Bands of bare synthetic muscle along the flanks, stapled at the ends."""
+    name, mesh, w, z0, z1 = _back(m)
+    (_, y0, _), (_, y1, _) = mesh.bounds()
+    L = z1 - z0
+    for i in range(count):
+        sd = 1 if i % 2 == 0 else -1
+        y = y0 + (y1 - y0) * (0.55 - 0.1 * (i // 2))
+        pts = [(sd * w * 0.47, y, z1 - L * 0.25), (sd * w * 0.53, y, z1 - L * 0.5), (sd * w * 0.46, y, z1 - L * 0.75)]
+        mesh.merge(tube(pts, [w * 0.05, w * 0.08, w * 0.05], "synth_muscle", 6))
+        for p in (pts[0], pts[-1]):
+            mesh.merge(box(w * 0.04, w * 0.12, w * 0.04, "chrome", center=p))
+
+
+# --------------------------------------------------------------------------- robotic parts
+#
+# Whole machines: a boxed head with a screen for a face, a chassis over the
+# back, caps over every joint, a glowing power core, a sensor dish. They
+# take the body's coat (a painted panel) and the species' light, spec["glow"].
+
+def head_box(m, k, accent, spec, face="screen"):
+    """The head inside a box, its front a screen (face "screen") or a visor slit ("visor")."""
+    name, mesh = _part_mesh(m, "head", "thorax")
+    (x0, y0, z0), (x1, y1, z1) = mesh.bounds()
+    w, h, d = (x1 - x0) * 1.1, (y1 - y0) * 0.85, (z1 - z0) * 0.75
+    c = ((x0 + x1) / 2, y0 + (y1 - y0) * 0.55, z1 - d * 0.55)
+    coat = spec.get("coat") or spec.get("shell") or "robo_white"
+    mesh.merge(box(w, h, d, {"default": coat, "front": "servo"}, center=c, top=(0.9, 0.9)))
+    if face == "visor":
+        mesh.merge(box(w * 0.8, h * 0.18, d * 0.05, _glow(spec), center=(c[0], c[1] + h * 0.1, c[2] + d * 0.5)))
+    else:
+        mesh.merge(box(w * 0.75, h * 0.6, d * 0.04, "screen", center=(c[0], c[1], c[2] + d * 0.5)))
+        for sd in (-1, 1):
+            mesh.merge(box(w * 0.12, h * 0.12, d * 0.05, _glow(spec), center=(c[0] + sd * w * 0.18, c[1] + h * 0.08,
+                                                                           c[2] + d * 0.52)))
+
+
+def chassis(m, k, accent, spec, size=1.0):
+    """A boxy shell over the back: the body becomes a machine's frame."""
+    name, mesh, w, z0, z1 = _back(m)
+    (_, y0, _), (_, y1, _) = mesh.bounds()
+    L = z1 - z0
+    yc = y0 + (y1 - y0) * 0.62
+    coat = spec.get("coat") or spec.get("shell") or "robo_white"
+    mesh.merge(box(w * 1.08 * size, (y1 - y0) * 0.5, L * 0.72, {"default": coat, "bottom": "servo"},
+                   center=(0.0, yc, (z0 + z1) / 2 + L * 0.03), top=(0.85, 0.92)))
+    mesh.merge(box(w * 0.3, (y1 - y0) * 0.06, L * 0.5, spec.get("belly", "robo_black"),
+                   center=(0.0, yc + (y1 - y0) * 0.27, (z0 + z1) / 2)))
+
+
+def joint_caps(m, k, accent, spec):
+    """A ball of servo over the top of every limb joint."""
+    for n, part in m.parts.items():
+        if not n.startswith(("upper_", "lower_", "arm_", "femur_")):
+            continue
+        mesh = part.mesh
+        (x0, y0, z0), (x1, y1, z1) = mesh.bounds()
+        r = max(0.01, max(x1 - x0, z1 - z0) * 0.55)
+        top = ((x0 + x1) / 2, y1 - r * 0.4, (z0 + z1) / 2)
+        mesh.merge(sphere(r, "servo", 3, 6, center=top))
+
+
+def power_core(m, k, accent, spec, size=0.2):
+    """A glowing core in a ring frame, set into the chest or the back."""
+    name, mesh, w, z0, z1 = _back(m)
+    shape = _verts(mesh)
+    L = z1 - z0
+    z = z1 - L * 0.4
+    y = _top(shape, z, L * 0.06)
+    r = max(w * 0.2, size * k * 0.3)
+    mesh.merge(cylinder(r * 1.25, r * 1.25, r * 0.35, "chrome", 10, "y", (0.0, y + r * 0.1, z)))
+    mesh.merge(cylinder(r, r, r * 0.45, _glow(spec), 10, "y", (0.0, y + r * 0.15, z)))
+
+
+def sensor_dish(m, k, accent, spec, size=0.3):
+    """A small dish on a mast over the hips."""
+    name, mesh, w, z0, z1 = _back(m)
+    shape = _verts(mesh)
+    L = z1 - z0
+    z = z0 + L * 0.3
+    y = _top(shape, z, L * 0.06)
+    s = max(w * 0.4, size * k)
+    mesh.merge(cylinder(s * 0.05, s * 0.05, s * 0.6, "servo", 6, "y", (0.0, y + s * 0.3, z)))
+    mesh.merge(cylinder(s * 0.08, s * 0.5, s * 0.18, "cyber_plate", 10, "y", (0.0, y + s * 0.7, z),
+                        cap_mats=("chrome", "cyber_plate")))
+    mesh.merge(sphere(s * 0.06, _glow(spec), 2, 5, center=(0.0, y + s * 0.9, z)))
+
+
 PARTS = {f.__name__: f for f in (frill, nose_horn, brow_horns, crest_tube, crest_fan, dome, extra_eyes, antennae,
                                   plates, sail, spikes, osteoderms, shoulder_spikes, quill_crest, tail_club,
                                   tail_spikes, tail_fan, tail_sting, long_abdomen, eye_cluster, body_eyes,
                                   stalk_eyes, face_tentacles, back_tentacles, pipes, ribs, crown, pustules,
-                                  mandibles, odd_limb)}
+                                  mandibles, odd_limb, cyber_eye, jaw_plate, plating, spine_rail, back_arm,
+                                  vents, cables, leg_braces, antenna_array, tail_blade, muscle_graft, head_box,
+                                  chassis, joint_caps, power_core, sensor_dish)}
 

@@ -438,8 +438,9 @@ PLANET_KINDS = {
                       palette=["ice_giant_light", "ice_giant", "ice_giant_dark", "ice_giant_light"]),
 }
 PLANET_KINDS_LIST = list(PLANET_KINDS)
-THEMES = ["prehistoric", "furrian", "horror"]  # procibattle.alien world themes a planet can have
-RACES = ["furrian", "horror"]  # themes with intelligent folk, who have an era
+# procibattle.alien world themes a planet can have
+THEMES = ["prehistoric", "furrian", "horror", "cybernetic", "robotic"]
+RACES = ["furrian", "horror", "cybernetic", "robotic"]  # themes with intelligent folk, who have an era
 ERAS = ["tribal", "modern", "scifi", "space"]  # how far a world's folk have come (procibattle.civ.ERAS)
 TOWN_ERAS = {"tribal": None, "modern": "modern", "scifi": "cyber", "space": "cyber"}  # their towns' region era
 # region styles (procibattle.region) a themed world's lush ground becomes
@@ -447,7 +448,11 @@ THEME_STYLES = {"prehistoric": {"temperate": "prehistoric", "swamp": "prehistori
                                 "highlands": "prehistoric"},
                 "furrian": {},  # furrian worlds keep the ordinary styles: grassland, forest, hills
                 "horror": {"temperate": "horror", "swamp": "horror", "coast": "horror", "highlands": "horror",
-                           "autumn": "horror"}}
+                           "autumn": "horror"},
+                "cybernetic": {"temperate": "cybernetic", "swamp": "cybernetic", "coast": "cybernetic",
+                               "highlands": "cybernetic", "autumn": "cybernetic", "desert": "rust"},
+                "robotic": {"temperate": "robotic", "swamp": "robotic", "coast": "robotic", "highlands": "robotic",
+                            "autumn": "robotic", "desert": "robotic", "tundra": "robotic"}}
 ROCKY = [k for k, v in PLANET_KINDS.items() if not v.get("gas")]
 
 
@@ -478,11 +483,12 @@ class Planet:
         self.inhabited = bool(k.get("life") and rng.random() < 0.6) if inhabited is None else bool(inhabited)
         if kind == "city":
             self.inhabited = True
-        if theme is None:  # a world with life and no cities is often prehistoric, furrian or horror (procibattle.alien)
+        if theme is None:  # a world with life and no cities is often an alien theme (procibattle.alien)
             wild = k.get("life") and not self.inhabited and kind != "city"
             roll = rng_for("planet-theme", kind, seed).random()
             theme = (None if not wild else "prehistoric" if roll < 0.45 else "furrian" if roll < 0.75
-                     else "horror" if roll < 0.88 else None)
+                     else "horror" if roll < 0.88 else "cybernetic" if roll < 0.95
+                     else "robotic" if roll < 0.98 else None)
             if theme is None and self.inhabited and k.get("life") and kind != "city":
                 race = rng_for("planet-race", kind, seed)  # or the people living there are folk (procibattle.civ)
                 if race.random() < 0.4:

@@ -162,7 +162,7 @@ class Quad(Spec):
     "thick", tail_lift its angle at the root (negative droops) and tail_curl the
     bend at each joint after it; horns: None, "ram", "straight", "back" or
     "antlers"; hands: forepaws with fingers and a thumb (and hand sockets);
-    mats: coat, belly, skin (nose and pads), feet (claws or hooves), eyes,
+    mats: coat, belly, skin (nose and pads), mouth (inside it), feet (claws or hooves), eyes,
     mane, horn."""
     DEFAULTS = dict(length=1.0, shoulder=0.75, chest=(0.17, 0.21), hips=(0.15, 0.17), tuck=0.25,
                     neck=0.28, neck_r=0.085, neck_angle=0.55, head=0.2, head_r=0.085, snout=0.14, snout_r=0.045,
@@ -170,7 +170,7 @@ class Quad(Spec):
                     tail_len=0.45, tail_r=0.05, tail_lift=-0.6, horns=None, horn=0.2, tusks=0.0, fangs=True,
                     mane=False, spines=0, wings=0.0, hooves=False, tail_mat=None, tail_curl=0.25,
                     coat="fur_grey", belly="fur_white", skin="paint_black", feet="claw", eyes="eye_yellow",
-                    mane_mat=None, horn_mat="horn", wing_mat="membrane", hands=False)
+                    mane_mat=None, horn_mat="horn", wing_mat="membrane", hands=False, mouth="maw")
     LENGTHS = ["length", "shoulder", "chest", "hips", "neck", "neck_r", "head", "head_r", "snout", "snout_r",
                "leg_r", "paw", "ear", "tail_len", "tail_r", "horn", "tusks", "wings"]
 
@@ -394,7 +394,7 @@ def _jaw(q):
     length = hl * 0.3 + sl
     m = tube([(0.0, 0.0, 0.0), (0.0, -sr * 0.1, length * 0.95)], [(sr, sr * 0.4), (sr * 0.7, sr * 0.3)],
              q.coat, 6, belly=q.belly)
-    m.merge(box(sr * 1.3, sr * 0.06, length * 0.8, "maw", center=(0.0, sr * 0.38, length * 0.5)))
+    m.merge(box(sr * 1.3, sr * 0.06, length * 0.8, q.mouth, center=(0.0, sr * 0.38, length * 0.5)))
     if q.tusks:
         for s in (1, -1):
             base = (s * sr * 0.9, sr * 0.2, length * 0.65)
@@ -757,7 +757,8 @@ class Biped(Spec):
                     neck_angle=0.45, head=0.34, head_r=0.11, snout=0.24, snout_r=0.07, leg_r=0.08, paw=0.12,
                     hooves=False, arm=0.3, arm_r=0.035, tail_len=1.6, tail_r=0.13, tail_lift=0.08, tail_curl=-0.03,
                     ears=None, ear=0.05, horns=None, horn=0.2, tusks=0.0, fangs=True, coat="scales_green",
-                    belly="hide", skin="maw", feet="claw", eyes="eye_yellow", horn_mat="horn", tail_mat=None)
+                    belly="hide", skin="maw", feet="claw", eyes="eye_yellow", horn_mat="horn", tail_mat=None,
+                    mouth="maw")
     LENGTHS = ["length", "hip", "chest", "hips", "neck", "neck_r", "head", "head_r", "snout", "snout_r", "leg_r",
                "paw", "arm", "arm_r", "tail_len", "tail_r", "ear", "horn", "tusks"]
 

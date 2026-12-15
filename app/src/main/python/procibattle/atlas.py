@@ -1355,6 +1355,10 @@ ALIEN_SLOTS = [
     "teeth", "tendril", "void_skin", "spore_cap", "membrane_dark",
     # race ships and orbitals (procibattle.fleet): hull plating, solar panels, lit windows
     "hull_light", "hull_grey", "hull_dark", "solar_panel", "window_lights",
+    # cybernetic: grafted skin, boards, optics, plates, muscle and cable
+    "cyber_skin", "cyber_skin_dark", "circuit", "optic", "cyber_plate", "synth_muscle", "cable",
+    # robotic: painted panels and joints
+    "robo_white", "robo_yellow", "robo_red", "robo_blue", "robo_black", "servo",
 ]
 
 ALIEN_COLOURS = {
@@ -1412,12 +1416,17 @@ ALIEN_COLOURS.update({
     "tendril": (70, 60, 76), "void_skin": (26, 22, 34), "spore_cap": (120, 70, 110), "membrane_dark": (60, 40, 50),
     "hull_light": (200, 202, 204), "hull_grey": (130, 134, 140), "hull_dark": (60, 62, 68),
     "solar_panel": (40, 60, 120), "window_lights": (255, 220, 150),
+    "cyber_skin": (196, 170, 156), "cyber_skin_dark": (110, 84, 72), "circuit": (40, 110, 70),
+    "optic": (255, 60, 50), "cyber_plate": (150, 154, 160), "synth_muscle": (150, 60, 66), "cable": (34, 34, 38),
+    "robo_white": (222, 222, 216), "robo_yellow": (232, 182, 40), "robo_red": (196, 56, 44),
+    "robo_blue": (52, 96, 170), "robo_black": (44, 46, 52), "servo": (70, 72, 78),
 })
 
 ALIEN = register_layout(Layout(
     "alien", ALIEN_SLOTS, 16, 16, ALIEN_COLOURS,
     unlit={"eye_glow", "crystal_glow", "screen", "visor", "energy_blue", "energy_red", "energy_green", "energy_violet",
-           "ichor_green", "ichor_violet", "window_lights"},
+           "ichor_green", "ichor_violet", "window_lights", "optic"},
     graphic={"banded_green", "banded_orange", "banded_blue", "spotted_tan", "spotted_grey", "striped_dark",
              "eye_compound", "cloth_woven", "beads", "fur_tabby", "fur_spotted", "fur_patched", "camo_cloth",
-             "panel_tech", "screen", "eye_cluster", "teeth", "solar_panel", "window_lights"}))
+             "panel_tech", "screen", "eye_cluster", "teeth", "solar_panel", "window_lights",
+             "circuit", "optic"}))

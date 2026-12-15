@@ -618,7 +618,7 @@ TEMPERAMENTS = {  # how a faction behaves towards strangers: (attitude, what it 
 CREW_CASTES = {"captain": "chief", "pilot": "hunter", "marine": "warrior", "crew": "worker", "envoy": "elder"}
 HUMAN_CREW = {"captain": "corpo", "pilot": "netrunner", "marine": "street_samurai", "crew": "medtech",
               "envoy": "corpo"}
-RACE_THEMES = ["human", "furrian", "horror"]  # with a STYLE each; more as alien themes are added
+RACE_THEMES = ["human", "furrian", "horror", "cybernetic", "robotic"]  # each with a STYLE
 
 
 def faction(theme="human", world=0, era="space", seed=0, name=None, temperament=None):
@@ -699,8 +699,8 @@ HAILS = {
 GOODS = ["fuel cells", "ore", "alloys", "medical supplies", "machine parts", "food", "water ice", "weapons",
          "luxuries", "data cores", "exotic matter", "crystals"]
 STYLE_GOODS = {"grown": ["spawn sacs", "living hull", "ichor"], "sleek": ["furs", "spices", "fine cloth"],
-               "augmented": ["implants", "neural lace", "grafts"], "lattice": ["processors", "drone parts",
-                                                                                "nanites"],
+               "augmented": ["implants", "neural lace", "grafts", "synthetic muscle"],
+               "lattice": ["processors", "drone parts", "nanites"],
                "plated": ["electronics", "textiles"]}
 NPC_ROLES = {  # role: (crew model, what they do)
     "captain": ("captain", "commands a ship"), "trader": ("crew", "buys and sells"),
@@ -796,7 +796,8 @@ def npc(f, role="trader", seed=0, player="traveller"):
 
 # --------------------------------------------------------------------------- in a galaxy
 
-GALAXY_RACES = {"human": 4, "furrian": 2, "horror": 2}  # how often a territory's faction is each race
+# how often a galaxy territory's faction is each race
+GALAXY_RACES = {"human": 4, "furrian": 2, "horror": 2, "cybernetic": 2, "robotic": 2}
 
 
 def galaxy_faction(g, k):

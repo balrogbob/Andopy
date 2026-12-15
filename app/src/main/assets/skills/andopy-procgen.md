@@ -212,6 +212,13 @@ gl.run(view, draw)
   one odd limb (`alien.PARTS`, usable on any theme). Three folk races per world (seerfolk,
   huskfolk, mawfolk, wrongfolk; eras as above) plus six horrors. Kit `horror/`: `plant`
   (eye_stalk, vein_tree, ...), `rock` (ribbed_pillar, monolith, husk, ...); region style "horror".
+  Cybernetic worlds (`planet.theme == "cybernetic"`): flesh and machine. Races graftfolk,
+  chromefolk, wirefolk; beasts with optics, plates, vents, back arms (`alien.PARTS`: cyber_eye,
+  plating, back_arm, ...; `sp["glow"]` lights them). Kit `cybernetic/`: `plant` (wire_tree,
+  lamp_pod, ...), `rock` (scrap_heap, server_stack, pylon, ...); region style "cybernetic".
+  Robotic worlds (`"robotic"`): machines all through. Races boltfolk, sparkfolk, framefolk;
+  hauler, hunterbot, titan, drone, ... (parts head_box, chassis, joint_caps, power_core). Kit
+  `robotic/`: `plant` (solar_tree, beacon, ...), `rock` (data_spire, walker_wreck, dome, ...).
 - **Fleets** (`procibattle.fleet`): race spaceships and orbitals in five styles (plated humans,
   sleek furrian, grown horror, augmented cybernetic, lattice robotic). `fleet.ship(cls, seed, style,
   trim, glow)` (fighter, scout, gunship, shuttle, freighter, miner, frigate, cruiser, carrier,

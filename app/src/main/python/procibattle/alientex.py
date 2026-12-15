@@ -821,5 +821,144 @@ def window_lights(n, rng):
     return np.clip(img, 0, 255)
 
 
+# --------------------------------------------------------------------------- cybernetic
+
+def _traces(n, rng, density=5):
+    """A mask of circuit traces: straight runs with right-angle turns and pads."""
+    x, y = _xy(n)
+    gx, gy = x * density, y * density
+    cell = (np.floor(gx) * 7 + np.floor(gy) * 13) % 4
+    fx, fy = gx % 1.0, gy % 1.0
+    run = np.where(cell < 2, np.abs(fy - 0.5) < 0.05, np.abs(fx - 0.5) < 0.05)
+    turn = (cell == 3) & (((np.abs(fy - 0.5) < 0.05) & (fx > 0.5)) | ((np.abs(fx - 0.5) < 0.05) & (fy < 0.5)))
+    pad = ((fx - 0.5) ** 2 + (fy - 0.5) ** 2 < 0.012) & (cell == 1)
+    return run | turn | pad
+
+
+def _cyber_skin(n, rng, colour):
+    """Skin with surgical seams and fine circuit traces showing through."""
+    img = shade(_fill(n, colour), 0.92 + 0.12 * fbm(n, rng, 5, 3))
+    lines = _traces(n, rng, 4)
+    img[lines] = mix(img[lines], rgb((90, 200, 220))[0, 0], 0.3)
+    x, y = _xy(n)
+    seam = np.abs(y - 0.3 - 0.05 * np.sin(x * 12)) < 0.012
+    img[seam] *= 0.55
+    stitch = seam | ((np.abs(y - 0.3) < 0.04) & ((x * 20) % 1.0 < 0.12))
+    img[stitch & ~seam] *= 0.75
+    return img + speckle(n, rng, 3)[:, :, None]
+
+
+def cyber_skin(n, rng):
+    return _cyber_skin(n, rng, A["cyber_skin"])
+
+
+def cyber_skin_dark(n, rng):
+    return _cyber_skin(n, rng, A["cyber_skin_dark"])
+
+
+def circuit(n, rng):
+    """A green circuit board: copper traces, pads and black chips."""
+    img = shade(_fill(n, A["circuit"]), 0.9 + 0.1 * fbm(n, rng, 6, 2))
+    img[_traces(n, rng, 6)] = (200, 160, 80)
+    x, y = _xy(n)
+    chip = (((np.abs(x - 0.3) < 0.12) & (np.abs(y - 0.68) < 0.08)) |
+            ((np.abs(x - 0.75) < 0.07) & (np.abs(y - 0.25) < 0.07)))
+    img[chip] = (26, 26, 30)
+    return img
+
+
+def optic(n, rng):
+    """A glowing lens: a bright core in rings (draw unlit)."""
+    x, y = _xy(n)
+    d = np.sqrt((x - 0.5) ** 2 + (y - 0.5) ** 2)
+    img = _fill(n, A["optic"]).astype(float) * (0.5 + 0.5 * np.clip(1 - d * 1.6, 0, 1))[:, :, None]
+    img[(d * 10) % 1.0 < 0.15] *= 0.7
+    img[d < 0.1] = (255, 230, 200)
+    return np.clip(img, 0, 255)
+
+
+def cyber_plate(n, rng):
+    """Scratched metal plate with a border of rivets."""
+    x, y = _xy(n)
+    img = shade(_fill(n, A["cyber_plate"]), 0.9 + 0.12 * value_noise_aniso(n, 40, 2, rng))
+    edge = (np.minimum(np.minimum(x, 1 - x), np.minimum(y, 1 - y)) < 0.04)
+    img[edge] *= 0.7
+    rivet = ((((x * 8) % 1.0 - 0.5) ** 2 + (np.minimum(y, 1 - y) - 0.09) ** 2) < 0.0025) | \
+        ((((y * 8) % 1.0 - 0.5) ** 2 + (np.minimum(x, 1 - x) - 0.09) ** 2) < 0.0025)
+    img[rivet] = (205, 208, 212)
+    ring = rivet ^ (((((x * 8) % 1.0 - 0.5) ** 2 + (np.minimum(y, 1 - y) - 0.09) ** 2) < 0.006) |
+                    ((((y * 8) % 1.0 - 0.5) ** 2 + (np.minimum(x, 1 - x) - 0.09) ** 2) < 0.006))
+    img[ring & ~rivet] *= 0.55
+    return img + speckle(n, rng, 5)[:, :, None]
+
+
+def synth_muscle(n, rng):
+    """Synthetic muscle: bundled red fibres with pale tendon bands."""
+    fibre = value_noise_aniso(n, 2, 48, rng)
+    img = shade(_fill(n, A["synth_muscle"]), 0.7 + 0.5 * fibre)
+    x, y = _xy(n)
+    band = np.abs((y * 3) % 1.0 - 0.5) < 0.05
+    img[band] = mix(img[band], rgb((220, 210, 200))[0, 0], 0.7)
+    return img
+
+
+def cable(n, rng):
+    """A bundle of black cables, one or two coloured."""
+    x, y = _xy(n)
+    k = np.floor(y * 6)
+    f = (y * 6) % 1.0
+    img = _fill(n, A["cable"]).astype(float) * (0.6 + 0.6 * np.sin(f * np.pi))[:, :, None]
+    for lane, col in ((2, (200, 60, 40)), (4, (60, 120, 200))):
+        sel = k == lane
+        img[sel] = rgb(col)[0, 0] * (0.5 + 0.5 * np.sin(f[sel] * np.pi))[:, None]
+    return np.clip(img, 0, 255)
+
+
+# --------------------------------------------------------------------------- robotic
+
+def _robo(n, rng, colour):
+    """Painted robot panels: big plates with seams, a screw at each corner,
+    the paint chipped to bare metal at the edges."""
+    x, y = _xy(n)
+    img = shade(_fill(n, colour), 0.93 + 0.08 * fbm(n, rng, 4, 3) + 0.06 * (1 - y))
+    seam = (np.abs(x - 0.5) < 0.012) | (np.abs(y - 0.55) < 0.012) | (x < 0.012) | (y < 0.012)
+    img[seam] *= 0.5
+    fx, fy = (x * 2) % 1.0, (y * 2) % 1.0
+    screw = ((np.minimum(fx, 1 - fx) - 0.06) ** 2 + (np.minimum(fy, 1 - fy) - 0.06) ** 2) < 0.0006
+    img[screw] = (90, 92, 96)
+    chip = (fbm(n, rng, 9, 3) > 0.72) & (np.minimum(np.abs(x - 0.5), np.abs(y - 0.55)) < 0.06)
+    img[chip] = mix(img[chip], rgb((160, 162, 166))[0, 0], 0.8)
+    return img + speckle(n, rng, 3)[:, :, None]
+
+
+def robo_white(n, rng):
+    return _robo(n, rng, A["robo_white"])
+
+
+def robo_yellow(n, rng):
+    return _robo(n, rng, A["robo_yellow"])
+
+
+def robo_red(n, rng):
+    return _robo(n, rng, A["robo_red"])
+
+
+def robo_blue(n, rng):
+    return _robo(n, rng, A["robo_blue"])
+
+
+def robo_black(n, rng):
+    return _robo(n, rng, A["robo_black"])
+
+
+def servo(n, rng):
+    """Joints and mechanism: dark ribbed rubber over gears."""
+    x, y = _xy(n)
+    img = shade(_fill(n, A["servo"]), 0.75 + 0.35 * (0.5 + 0.5 * np.sin(y * 2 * np.pi * 8)))
+    teeth = np.abs(np.sin(x * 2 * np.pi * 12)) > 0.85
+    img[teeth & (np.abs(y - 0.5) < 0.1)] *= 1.4
+    return np.clip(img + speckle(n, rng, 3)[:, :, None], 0, 255)
+
+
 PAINTERS = {name: fn for name, fn in globals().items()
             if callable(fn) and not name.startswith("_") and name in A}
