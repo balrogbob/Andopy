@@ -9,6 +9,9 @@ draws them with `andopy_gui.scene` (read the andopy-scene skill for cameras, mes
 are made in Python from an id, a variant and a seed, so the same seed gives the same model. No files
 are needed. Textures (atlases) are painted on first use and cached on disk.
 
+For a whole game with levels, foes, loot, people and a HUD already done, the game maker
+(`andopy_gui.maker`, read the andopy-maker guide) may be all you need: it is built on this module.
+
 ```python
 from andopy_gui import gl, procgen, scene
 

@@ -5,6 +5,10 @@
     andopy info                      what is available: OpenGL, Dear ImGui, sound, Cython
     andopy build                     build the native libraries now (from a checkout)
     andopy compile GAME.py           compile a program with Cython (andopy_pc.cython): run it as usual
+    andopy maker [FOLDER] [--preset NAME]
+                                     the game maker's editor (no folder: pick or start a game first;
+                                     presets: crypt, village, skirmish)
+    andopy play FOLDER               play a game made with the game maker
 """
 
 import argparse
@@ -100,6 +104,23 @@ def cmd_compile(args):
         print(cy.compile_script(os.path.abspath(script), annotate=args.annotate))
 
 
+def cmd_maker(args):
+    _setup()
+    from andopy_gui.maker import editor, presets
+    if args.preset and args.preset not in presets.NAMES:
+        sys.exit(f"andopy: no preset {args.preset!r}: use one of {', '.join(presets.NAMES)}")
+    editor.run(os.path.abspath(args.folder) if args.folder else None, args.preset)
+
+
+def cmd_play(args):
+    _setup()
+    folder = os.path.abspath(args.folder)
+    if not os.path.exists(os.path.join(folder, "game.json")) and not folder.endswith(".json"):
+        sys.exit(f"andopy: no game.json in {args.folder}")
+    from andopy_gui import maker
+    maker.play(folder)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="andopy", description="Run Andopy programs on a PC.")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -117,6 +138,13 @@ def main(argv=None):
     c.add_argument("scripts", nargs="+")
     c.add_argument("--annotate", action="store_true", help="also write Cython's HTML report")
     c.set_defaults(fn=cmd_compile)
+    m = sub.add_parser("maker", help="the game maker's editor")
+    m.add_argument("folder", nargs="?", help="a game's folder (made if it's new)")
+    m.add_argument("--preset", help="start a new game from a preset: crypt, village or skirmish")
+    m.set_defaults(fn=cmd_maker)
+    pl = sub.add_parser("play", help="play a game made with the game maker")
+    pl.add_argument("folder")
+    pl.set_defaults(fn=cmd_play)
     args = p.parse_args(argv)
     args.fn(args)
 

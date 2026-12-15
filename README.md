@@ -16,6 +16,7 @@ No ads, no accounts, no "premium" packages. Licensed under Apache 2.0.
 - **MCP server** (optional): lets AI tools you already use (Claude Code, Cursor, other MCP clients) read, edit and run the Python files on your phone, while you watch the changes in Andopy's editor. See [MCP server](#mcp-server).
 - **GUI programs:** `tkinter`, `tkinter.ttk` and `turtle` work, drawn with native Android views. See [GUI programs](#gui-programs-tkinter-and-turtle).
 - **3D games without asset files:** OpenGL ES, Dear ImGui, multitouch and a bundled 3D model generator (units, characters, items, villages, forests, dungeons), with first-person, strategy and role-playing example games. See [Generated 3D assets and example games](#generated-3d-assets-and-example-games).
+- **Game maker:** make 3D games from generated levels, things placed in an editor and Python scripts, played in first person, third person or as a commander; export them as standalone games or as levels for Godot, Unity, glTF or the web. See [Game maker](#game-maker).
 - **Andopy for PC:** the same libraries on Windows, macOS and Linux, so the games run unchanged on a PC, with Cython compiling the hot loops. See [Andopy for PC](#andopy-for-pc).
 - **Git and GitHub:** clone repositories into the workspace, commit, pull, push, switch and create branches, and open pull requests, with a GitHub token. The assistant can do the same, and can copy a library's source straight into your project. See [Git and GitHub](#git-and-github).
 - **Export as an app:** turn a script and its folder into a standalone, signed APK you can install, share or publish, built on the phone and offline. See [Exporting apps](#exporting-apps).
@@ -179,6 +180,52 @@ Three example games use it with Dear ImGui and multitouch. Each shows a loading 
 
 `tests/games/test_games.py` runs the three games offscreen on Mesa with scripted touches and keys (through `tests/games/harness.py`) and checks the procgen layer. `tools/sync_procibattle.py /path/to/procibattle` updates the bundled copy (`app/src/main/python/procibattle/VERSION` names the commit).
 
+### Game maker
+
+`game_maker.py` (on a PC, `andopy maker`) is a game maker built on the same layers, with Python as its scripting language. A game is a folder holding `game.json` and its scripts. `game.json` sets how the game plays (first person, third person, or commander: top-down, giving orders to units), the player, and a list of levels. Each level comes from a generator: a dungeon, castle, tomb or pyramid, a medieval, modern or cyber building, a mall, school, hospital, ship or spaceship, an RTS arena, a region, or a planet landing site. You pick its seed and settings, and choose whether foes, loot, keys and locked doors are placed for you. You can also place things by hand, keep them where you want them with an anchor (the start, the far end, a spot in the level), and give them behaviour in Python:
+
+```python
+from andopy_gui import maker
+
+class Shrine(maker.Prop):              # a thing whose script is "crypt.py:Shrine"
+    def use(self, by):                 # the player pressed USE beside it
+        self.game.give(heal=50)
+        self.say("You feel better.")
+
+def on_start(game):                    # also on_level(game, level), on_update(game, dt), on_won(game)
+    game.say("Find the way down.")
+```
+
+Things you can place:
+
+- **Scenery** (`prop`)
+- **Foes** (`enemy`): they wake up, chase you along the floor and attack.
+- **People** (`npc`): fixed lines, or a generated character with a dialogue tree and a shop.
+- **Pickups**: gold, health, keys and items.
+- **Chests**, which can be locked.
+- **Exits**, to the next level or a named one.
+- **Lights**
+- For commander games, **bases** that train units or send waves, and **units**.
+
+Scripts reach the game through `game`: `say`, `dialogue`, `give`, `spawn`, `spawn_unit`, `play` (sounds), `effect`, `exit_to`, `win`, `lose`, `flags` (kept across levels), `player`, `entities` and the level's floor (`game.level.floor`, `path`, `anchor`).
+
+The editor has panels for the game, the levels, the things in them and the scripts, beside a 3D view of the level:
+- Drag to look around and pinch to zoom.
+- Tap a thing to select it, and drag it to move it along the floor.
+- A level rebuilds itself a moment after you change its generator.
+- **Play** runs the game right there and **Stop** comes back.
+- **Export** writes a standalone game (`main.py` plus `game.json` and the scripts). It runs in Andopy, or on a PC with `andopy play FOLDER`. Export can also write every level as glTF, or for Godot, Unity or the web, through `procibattle.levelpack`.
+
+The editor opens with three presets:
+
+| Preset | |
+|---|---|
+| Crypt Crawler | First person: a crypt, a flooded cave and a sunken tomb, with a healing shrine scripted in `crypt.py` |
+| Village Quest | Third person: a generated valley village; the captain's wolf quest (scripted in `village.py`), a merchant with a shop, and a crypt that opens once you're paid |
+| Skirmish | Commander: train riflemen and tanks at your HQ and destroy the enemy's in a generated bunker, while `skirmish.py` sends reinforcements |
+
+The modules are `andopy_gui.maker.project` (the format), `presets`, `world` (levels from the generators), `entities` (the built-in behaviours), `modes` (controls and cameras), `runtime` (the game), `editor` and `export`. `tests/maker/test_maker.py` plays each preset and drives the editor offscreen.
+
 ## Andopy for PC
 
 The same Python libraries also run on Windows, macOS and Linux, so a program written in Andopy runs unchanged on a PC, the three example games included. `pc/` packages them as `andopy-pc`: `andopy_gui.gl` (windows from GLFW, on desktop OpenGL 3.3 or OpenGL ES 3.0), Dear ImGui, `scene`, `procgen` with the bundled procibattle, `touch` (the mouse is finger 0) and `andopy_audio` (miniaudio on the system's sound output).
@@ -188,6 +235,8 @@ pip install ./pc                 # from a checkout; or a wheel from the "Andopy 
 andopy examples                  # copies the example programs into ./andopy_examples
 andopy run andopy_examples/rpg_village.py
 andopy info                      # what is available: OpenGL, Dear ImGui, sound, Cython
+andopy maker                     # the game maker (andopy maker FOLDER --preset crypt|village|skirmish)
+andopy play FOLDER               # play a game made with it
 ```
 
 Without installing, `python pc/andopy.py run GAME.py` runs a program from a checkout: the native libraries are built on first use with the system's C/C++ compiler (gcc or clang, or MSVC on Windows) into `~/.cache/andopy_pc`.

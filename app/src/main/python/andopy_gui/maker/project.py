@@ -1,0 +1,284 @@
+"""Game projects: a folder with game.json (what the game is: its play mode, player, levels and what is in
+them) and the Python scripts that give things their own behaviour.
+
+    from andopy_gui.maker import project
+    p = project.new("games/crawler", preset="crypt")     # a new project from a preset
+    p = project.load("games/crawler")
+    p.levels[0]["generator"]["seed"] = 7
+    p.save()
+
+game.json (format "andopy.game/1"), all positions in metres (y up):
+
+    title, about          the game's name and a line about it
+    mode                  "first_person", "third_person" or "commander" (top-down: you command units)
+    player                {"model": {asset, variant, seed}, "health", "speed", "attack": {...},
+                           "viewmodel": {asset, variant} (first person)}
+    army                  commander mode: [{"model", "count", "health", "damage", "range", "speed", "cost"}]
+    levels                [level, ...] played in order; a level is
+        name
+        generator         {"asset", "variant", "seed", "params"}: any level asset (LEVEL_ASSETS)
+        encounters        {"on", "level", "difficulty", "density"}: foes, loot, keys and locks placed by
+                          procibattle.encounters (they become entities when the level is played)
+        environment       {"sky", "weather", "music", "ambient", "dark"}: "auto" picks for the level
+        goal              "exit" (reach an exit entity, or the level's far end), "objectives" (the
+                          placed objectives: slay the boss, find the relic), "all_foes", "none"
+        entities          [entity, ...] placed by hand (see ENTITY_KINDS)
+    scripts               Python files (in the project folder) whose classes give entities behaviour
+                          and whose on_start(game), on_level(game, level), on_update(game, dt) are called
+
+An entity: {"id", "name", "kind", "model": {asset, variant, seed} or None, "pos": [x, y, z], "yaw" (degrees),
+"scale", "props": {...}, "script": "file.py:ClassName" or "", "anchor": ""}. With an anchor ("start", "far",
+"centre" or "spot:<name>:<k>", a spot of the level model) pos is an offset from it, so an entity keeps its
+place however the level comes out. Positions are put on the nearest floor when the level is played.
+"""
+
+import copy
+import json
+import os
+import re
+
+FORMAT = "andopy.game/1"
+MODES = ("first_person", "third_person", "commander")
+MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "commander": "Commander (RTS)"}
+
+# level assets the maker offers, with a label; any other walkable asset id works in game.json too
+LEVEL_ASSETS = [
+    ("dungeon/dungeon", "Dungeon level"), ("castle/castle", "Castle"), ("castle/keep", "Castle keep"),
+    ("tomb/tomb", "Tomb"), ("tomb/pyramid", "Pyramid"), ("walkable/medieval", "Medieval building"),
+    ("walkable/modern", "Modern building"), ("walkable/megablock", "Cyber megablock"),
+    ("walkable/mall", "Mall"), ("walkable/school", "School"), ("walkable/hospital", "Hospital"),
+    ("walkable/station", "Emergency station"), ("walkable/ship", "Ship"), ("walkable/spaceship", "Spaceship"),
+    ("arena/interior", "RTS arena"), ("interior/room", "Room"), ("region/medieval", "Medieval region"),
+    ("region/western", "Western region"), ("region/modern", "Modern region"), ("region/cyber", "Cyber region"),
+    ("landing/site", "Planet landing site"),
+]
+OUTDOOR_KITS = ("region", "landing", "sports")
+SKIES = ("auto", "day", "dawn", "dusk", "night", "overcast", "storm")
+WEATHERS = ("none", "drizzle", "rain", "storm", "snow", "blizzard", "hail", "fog", "sandstorm", "ashfall",
+            "embers", "autumn")
+GOALS = ("exit", "objectives", "all_foes", "none")
+DIFFICULTIES = ("easy", "normal", "hard")
+
+# kind -> (what it is, its props and their defaults)
+ENTITY_KINDS = {
+    "prop": ("Scenery: a model that stands there (it blocks the way if solid)", {"solid": True}),
+    "enemy": ("A foe: wakes when you come near, chases and attacks; drops gold",
+              {"health": 30, "damage": 8, "speed": 2.8, "range": 1.6, "aggro": 12.0, "gold": 5, "boss": False,
+               "team": "red"}),
+    "npc": ("A person to talk to (USE): lines, or a generated character with a dialogue tree and a shop",
+            {"role": "villager", "lines": [], "generated": True, "shop": False}),
+    "pickup": ("Something to pick up by walking over it: gold, health or a key",
+               {"gold": 10, "heal": 0, "key": "", "item": ""}),
+    "chest": ("A chest to open (USE): gold and items; locked chests need their key",
+              {"gold": 25, "key": ""}),
+    "exit": ("Where the level ends: walk in to go on (to the next level, or a named one)", {"to": "next"}),
+    "light": ("A point light", {"color": [1.0, 0.8, 0.5], "range": 8.0}),
+    "base": ("Commander mode: a base that trains units (your team) or sends waves (the enemy)",
+             {"team": "blue", "health": 400, "trains": [], "every": 25.0}),
+    "unit": ("Commander mode: a unit on a team", {"team": "blue", "health": 40, "damage": 6, "range": 8.0,
+                                                  "speed": 3.0}),
+    "start": ("Where the player starts (instead of the level's own start)", {}),
+}
+DEFAULT_MODELS = {
+    "prop": {"asset": "medieval/prop", "variant": None, "seed": 0},
+    "enemy": {"asset": "creatures/humanoid", "variant": "goblin", "seed": 0},
+    "npc": {"asset": "characters/fantasy", "variant": "peasant", "seed": 1},
+    "pickup": {"asset": "items/consumable", "variant": "health_potion", "seed": 0},
+    "chest": {"asset": "items/treasure", "variant": "chest", "seed": 3},
+    "exit": None, "light": None, "start": None,
+    "base": {"asset": "rts/building", "variant": "hq", "seed": 0},
+    "unit": {"asset": "rts/soldier", "variant": None, "seed": 0},
+}
+
+
+def level_label(asset_id):
+    return dict(LEVEL_ASSETS).get(asset_id, asset_id)
+
+
+def is_outdoor(asset_id):
+    return asset_id.split("/")[0] in OUTDOOR_KITS
+
+
+def new_level(name="Level", asset="dungeon/dungeon", variant=None, seed=0, params=None):
+    return {"name": name, "generator": {"asset": asset, "variant": variant, "seed": seed, "params": dict(params or {})},
+            "encounters": {"on": True, "level": 1, "difficulty": "normal", "density": 0.6},
+            "environment": {"sky": "auto", "weather": "none", "music": "auto", "ambient": "auto", "dark": "auto"},
+            "goal": "exit", "entities": []}
+
+
+def new_entity(kind, pos=(0.0, 0.0, 0.0), name=None, model="default", yaw=0.0, entity_id=None, **props):
+    if kind not in ENTITY_KINDS:
+        raise ValueError(f"unknown entity kind {kind!r}: use one of {sorted(ENTITY_KINDS)}")
+    p = dict(copy.deepcopy(ENTITY_KINDS[kind][1]))
+    p.update(props)
+    return {"id": entity_id or "", "name": name or kind.capitalize(), "kind": kind,
+            "model": copy.deepcopy(DEFAULT_MODELS.get(kind)) if model == "default" else model,
+            "pos": [float(v) for v in pos], "yaw": float(yaw), "scale": 1.0, "props": p, "script": "", "anchor": ""}
+
+
+def default_data(mode="first_person", title="My game"):
+    return {
+        "format": FORMAT, "title": title, "about": "", "mode": mode,
+        "player": {"model": {"asset": "characters/fantasy", "variant": "knight", "seed": 1}, "health": 100,
+                   "speed": 4.5, "attack": {"kind": "bolt" if mode == "first_person" else "melee", "damage": 10,
+                                            "rate": 0.5, "range": 1.8},
+                   "viewmodel": {"asset": "fps/magic", "variant": "staff"} if mode == "first_person" else None},
+        "army": [],
+        "levels": [new_level("Level 1")],
+        "scripts": [],
+    }
+
+
+class Project:
+    """A game project: data (the game.json dict) and folder (where it lives; None for one not saved)."""
+
+    def __init__(self, data=None, folder=None):
+        self.data = data if data is not None else default_data()
+        self.folder = folder
+        fill_defaults(self.data)
+
+    # shortcuts
+    @property
+    def title(self):
+        return self.data["title"]
+
+    @property
+    def mode(self):
+        return self.data["mode"]
+
+    @property
+    def levels(self):
+        return self.data["levels"]
+
+    @property
+    def player(self):
+        return self.data["player"]
+
+    def path(self, *parts):
+        return os.path.join(self.folder or ".", *parts)
+
+    def save(self, folder=None):
+        """Writes game.json (and makes the folder and its scripts folder)."""
+        if folder:
+            self.folder = folder
+        if not self.folder:
+            raise ValueError("the project has no folder: save(folder)")
+        os.makedirs(self.path("scripts"), exist_ok=True)
+        problems = validate(self.data)
+        if problems:
+            raise ValueError("game.json isn't valid: " + "; ".join(problems))
+        tmp = self.path("game.json.part")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self.data, f, indent=1)
+        os.replace(tmp, self.path("game.json"))
+        return self.path("game.json")
+
+    def copy(self):
+        return Project(copy.deepcopy(self.data), self.folder)
+
+    def next_id(self, level):
+        """A new entity id, unique in the level."""
+        used = {e["id"] for e in level["entities"]}
+        k = len(used) + 1
+        while f"e{k}" in used:
+            k += 1
+        return f"e{k}"
+
+    def add_entity(self, level, kind, pos, **kw):
+        e = new_entity(kind, pos, entity_id=self.next_id(level), **kw)
+        level["entities"].append(e)
+        return e
+
+    def script_paths(self):
+        return [self.path(s) for s in self.data.get("scripts", [])]
+
+
+def fill_defaults(data):
+    """Fills in what an older or hand-written game.json leaves out (in place)."""
+    base = default_data(data.get("mode", "first_person"), data.get("title", "My game"))
+    for k, v in base.items():
+        data.setdefault(k, copy.deepcopy(v))
+    for k, v in base["player"].items():
+        data["player"].setdefault(k, copy.deepcopy(v))
+    for k, v in base["player"]["attack"].items():
+        data["player"]["attack"].setdefault(k, v)
+    for i, lv in enumerate(data["levels"]):
+        ref = new_level(f"Level {i + 1}")
+        for k, v in ref.items():
+            lv.setdefault(k, copy.deepcopy(v))
+        for part in ("generator", "encounters", "environment"):
+            for k, v in ref[part].items():
+                lv[part].setdefault(k, v)
+        for e in lv["entities"]:
+            ref_e = new_entity(e.get("kind", "prop"))
+            for k, v in ref_e.items():
+                e.setdefault(k, copy.deepcopy(v))
+            for k, v in ENTITY_KINDS.get(e["kind"], ("", {}))[1].items():
+                e["props"].setdefault(k, copy.deepcopy(v))
+    return data
+
+
+def validate(data):
+    """Problems with a game.json dict, as a list of strings (empty: it's fine)."""
+    out = []
+    if data.get("format") != FORMAT:
+        out.append(f"format should be {FORMAT!r}")
+    if data.get("mode") not in MODES:
+        out.append(f"mode should be one of {MODES}")
+    if not data.get("levels"):
+        out.append("a game needs at least one level")
+    names = set()
+    for i, lv in enumerate(data.get("levels", [])):
+        gen = lv.get("generator", {})
+        if not gen.get("asset") or "/" not in gen["asset"]:
+            out.append(f"level {i + 1}: generator.asset should be a kit/asset id")
+        if lv.get("goal") not in GOALS:
+            out.append(f"level {i + 1}: goal should be one of {GOALS}")
+        if lv.get("name") in names:
+            out.append(f"level {i + 1}: two levels are called {lv.get('name')!r}")
+        names.add(lv.get("name"))
+        ids = set()
+        for e in lv.get("entities", []):
+            if e.get("kind") not in ENTITY_KINDS:
+                out.append(f"level {i + 1}: entity {e.get('id')!r} has an unknown kind {e.get('kind')!r}")
+            if e.get("id") in ids:
+                out.append(f"level {i + 1}: two entities have the id {e.get('id')!r}")
+            ids.add(e.get("id"))
+            if len(e.get("pos", [])) != 3:
+                out.append(f"level {i + 1}: entity {e.get('id')!r} needs pos [x, y, z]")
+            if e.get("script") and ":" not in e["script"]:
+                out.append(f"level {i + 1}: entity {e.get('id')!r}: script should be 'file.py:ClassName'")
+    return out
+
+
+def load(folder):
+    """The project in folder (its game.json)."""
+    path = folder if folder.endswith(".json") else os.path.join(folder, "game.json")
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    problems = validate(fill_defaults(data))
+    if problems:
+        raise ValueError(f"{path}: " + "; ".join(problems))
+    return Project(data, os.path.dirname(os.path.abspath(path)))
+
+
+def slug(text):
+    return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_") or "game"
+
+
+def new(folder, preset=None, title=None):
+    """A new project in folder (made, with game.json and scripts/), empty or from a preset (see presets)."""
+    from andopy_gui.maker import presets
+    if preset:
+        p = presets.make(preset)
+    else:
+        p = Project(default_data(title=title or "My game"))
+    if title:
+        p.data["title"] = title
+    p.folder = os.path.abspath(folder)
+    os.makedirs(p.path("scripts"), exist_ok=True)
+    for name, text in (presets.scripts(preset) if preset else {}).items():
+        with open(p.path("scripts", name), "w", encoding="utf-8") as f:
+            f.write(text)
+    p.save()
+    return p

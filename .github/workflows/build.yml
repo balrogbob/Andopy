@@ -54,6 +54,9 @@ jobs:
       - name: Generated assets and example games test (Python, runs the games offscreen on Mesa)
         run: python tests/games/test_games.py
 
+      - name: Game maker test (Python, plays the presets and drives the editor offscreen on Mesa)
+        run: python tests/maker/test_maker.py
+
       - name: Unit tests
         run: ./gradlew --no-daemon testDebugUnitTest
 

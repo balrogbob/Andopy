@@ -1,0 +1,404 @@
+"""Levels made from a project's level spec, ready to draw and to walk round: shared by the editor and the
+game. procibattle builds the level asset and packs it (procibattle.levelpack: start, lights, doors, foes,
+loot, keys, objectives and a walk grid); here it becomes GPU meshes, moving parts and a floor to walk on.
+
+    steps = world.build(spec)              # a generator for procgen.Loader: (progress, what's next)
+    loader = procgen.Loader(steps)
+    ...
+    level = loader.result                  # once loader.run() is True: a Level
+
+The packed data and walk grid are cached on disk (procgen.cache_dir()/maker), keyed by everything they
+depend on, so a level is generated once and then loads quickly.
+"""
+
+import hashlib
+import json
+import math
+import os
+import pickle
+
+import numpy as np
+
+from andopy_gui import procgen
+from andopy_gui.maker import project as proj
+
+BIG = 80.0          # metres: a level wider than this gets a coarser walk grid (faster to make)
+STEP_UP = 0.6       # metres a walker steps up or down in one move
+DOOR_WORDS = ("door", "gate", "hatch", "leaf", "portcullis", "shutter")
+LID_WORDS = ("lid", "cover")
+DARK_KITS = ("dungeon", "tomb")
+
+
+def cell_for(model):
+    lo, hi = model.world_mesh().bounds()
+    return 0.5 if max(hi[0] - lo[0], hi[2] - lo[2]) > BIG else 0.25
+
+
+def _cache_path(spec, cell):
+    key = json.dumps({"generator": spec["generator"], "encounters": spec["encounters"], "cell": cell, "v": 1},
+                     sort_keys=True)
+    folder = os.path.join(procgen.cache_dir(), "maker")
+    os.makedirs(folder, exist_ok=True)
+    return os.path.join(folder, hashlib.sha1(key.encode()).hexdigest()[:20] + ".pkl")
+
+
+def level_key(spec):
+    """What a built level depends on (its generator and encounters): levels with the same key are the same."""
+    return json.dumps([spec["generator"], spec["encounters"]], sort_keys=True)
+
+
+def make_model(gen):
+    return procgen.build(gen["asset"], gen.get("variant"), seed=int(gen.get("seed", 0)), **(gen.get("params") or {}))
+
+
+def pack(model, spec, cell=None):
+    """(data, grid) for a built level model and its spec, from the cache when it's there."""
+    from procibattle import levelpack
+    cell = cell or cell_for(model)
+    path = _cache_path(spec, cell)
+    if os.path.exists(path):
+        try:
+            with open(path, "rb") as f:
+                return pickle.load(f)
+        except Exception:  # noqa: BLE001  an unreadable cache is made again
+            pass
+    enc = spec["encounters"]
+    data, grid = levelpack.pack(model, level=int(enc.get("level", 1)), seed=int(spec["generator"].get("seed", 0)),
+                                difficulty=enc.get("difficulty", "normal"), density=float(enc.get("density", 0.6)),
+                                encounters=bool(enc.get("on", True)), cell=cell)
+    try:
+        with open(path + ".part", "wb") as f:
+            pickle.dump((data, grid), f, protocol=pickle.HIGHEST_PROTOCOL)
+        os.replace(path + ".part", path)
+    except OSError:
+        pass
+    return data, grid
+
+
+def _world_matrices(model):
+    """{part: its 4x4 world matrix as built}."""
+    from procibattle.mesh import euler
+    out = {}
+
+    def world(name):
+        if name in out:
+            return out[name]
+        p = model.parts[name]
+        local = np.array(euler(list(p.rot)), dtype=np.float32)
+        local[:3, 3] = p.offset
+        out[name] = local if p.parent is None or p.parent not in model.parts else world(p.parent) @ local
+        return out[name]
+
+    for n in model.parts:
+        world(n)
+    return out
+
+
+class Movers:
+    """The parts of a level that move along joints (doors, gates, lids, hatches), each drawn on its own so it
+    can open. items: [{"part", "kind" ("door" or "lid"), "pos" (world), "open" 0..1, "target" 0..1}]."""
+
+    def __init__(self, model):
+        from procibattle.mesh import euler
+        self._euler = euler
+        self.layout = procgen._layout(model)
+        joints = model.meta.get("joints", [])
+        world = _world_matrices(model) if joints else {}
+        children = {}
+        for n, p in model.parts.items():
+            children.setdefault(p.parent, []).append(n)
+        self.items = []
+        self.parts = set()
+        for j in joints:
+            name = j["part"]
+            low = name.lower()
+            if name not in model.parts or name in self.parts or not any(w in low for w in DOOR_WORDS + LID_WORDS):
+                continue    # trees sway, flags wave: only doors and lids move here
+            sub, stack = [], [name]
+            while stack:
+                n = stack.pop()
+                sub.append(n)
+                stack.extend(children.get(n, []))
+            self.parts.update(sub)
+            p = model.parts[name]
+            parent_w = world[p.parent] if p.parent in world else np.identity(4, dtype=np.float32)
+            inv = np.linalg.inv(world[name])
+            meshes = []
+            for n in sub:
+                part = model.parts[n]
+                if part.mesh is None:
+                    continue
+                arrays = procgen._arrays(part.mesh.tris, self.layout)
+                if arrays is not None:
+                    meshes.append((procgen._gpu(arrays), (inv @ world[n]).astype(np.float32)))
+            lo, hi = (part_bounds(model, sub, world))
+            self.items.append({
+                "part": name, "kind": "door" if any(w in low for w in DOOR_WORDS) else "lid",
+                "pos": (lo + hi) / 2, "parent": parent_w, "offset": list(p.offset), "rot": list(p.rot),
+                "type": j.get("type", "rotate"), "axis": "xyz".index(j.get("axis", "y")),
+                "range": float(j.get("range", [0.0, 1.5])[1]), "open": 0.0, "target": 0.0, "meshes": meshes,
+                "locked": False})
+
+    def step(self, dt, speed=2.0):
+        for it in self.items:
+            if it["open"] != it["target"]:
+                d = it["target"] - it["open"]
+                it["open"] += max(-speed * dt, min(speed * dt, d))
+
+    def near(self, pos, radius, kind=None):
+        p = np.asarray(pos, dtype=np.float32)
+        return [it for it in self.items if (kind is None or it["kind"] == kind)
+                and float(np.linalg.norm(it["pos"] - p)) < radius]
+
+    def draw(self, r, team="blue"):
+        if not self.items:
+            return
+        tex = procgen.texture(self.layout, team=team)
+        for it in self.items:
+            offset, rot = list(it["offset"]), list(it["rot"])
+            amount = it["open"] * it["range"]
+            (rot if it["type"] == "rotate" else offset)[it["axis"]] += amount
+            local = np.array(self._euler(rot), dtype=np.float32)
+            local[:3, 3] = offset
+            m = it["parent"] @ local
+            for mesh, rel in it["meshes"]:
+                r.draw(mesh, m @ rel, tex)
+
+
+def part_bounds(model, names, world):
+    pts = []
+    for n in names:
+        part = model.parts[n]
+        if part.mesh is None or not part.mesh.tris:
+            continue
+        a = np.asarray([t[0] + t[1] + t[2] for t in part.mesh.tris], dtype=np.float32).reshape(-1, 3)
+        pts.append(a @ world[n][:3, :3].T + world[n][:3, 3])
+    if not pts:
+        c = world[names[0]][:3, 3]
+        return c.copy(), c.copy()
+    a = np.concatenate(pts)
+    return a.min(axis=0), a.max(axis=0)
+
+
+class Level:
+    """A built level: spec (the project's level dict), model, data (levelpack's dict), grid (procibattle's
+    NavGrid), static (the level drawn as a few merged meshes), movers (doors and lids), lights
+    [(pos, colour, range)], outdoor, dark, start (position as a numpy array, heading in degrees).
+
+    Headings, here and on entities, are degrees about y with 0 facing +z (models face +z as built)."""
+
+    def __init__(self, spec, model, data, grid, team="blue"):
+        from procibattle.views import without_parts
+        self.model, self.data, self.grid = model, data, grid
+        self.key = level_key(spec)
+        self.asset = spec["generator"]["asset"]
+        self.outdoor = proj.is_outdoor(self.asset) or self.asset.split("/")[0] == "castle"
+        self.movers = Movers(model)
+        self.static = procgen.Static(without_parts(model, sorted(self.movers.parts)) if self.movers.parts else model,
+                                     team=team)
+        self.lights = [(np.array(li["pos"], dtype=np.float32),
+                        tuple(min(2.0, c * (0.6 + 0.6 * li.get("energy", 1.0))) for c in li["color"]),
+                        float(li.get("range", 6.0))) for li in data.get("lights", [])]
+        lo, hi = data["bounds"]
+        self.bounds = (np.array(lo, dtype=np.float32), np.array(hi, dtype=np.float32))
+        self.centre = (self.bounds[0] + self.bounds[1]) / 2
+        self.markers = data.get("markers", [])
+        self.refresh(spec)
+
+    def refresh(self, spec):
+        """Takes up spec's settings that don't need a rebuild (the start entity, darkness), and shuts every
+        door and lid: called each time the level is played."""
+        self.spec = spec
+        env = spec["environment"]
+        dark = env.get("dark", "auto")
+        self.dark = (self.asset.split("/")[0] in DARK_KITS) if dark == "auto" else dark in (True, "yes", "on")
+        for it in self.movers.items:
+            it["open"] = it["target"] = 0.0
+            it["locked"] = False
+        s = self.data["start"]
+        # a heading, as entities have (facing (sin, cos)); levelpack's yaw faces -z at 0, as Godot's markers do
+        self.start = (np.array(s[:3], dtype=np.float32), (math.degrees(s[3]) if len(s) > 3 else 0.0) + 180.0)
+        placed = next((e for e in spec["entities"] if e["kind"] == "start"), None)
+        if placed is not None:
+            self.start = (self.place(placed), float(placed.get("yaw", 0.0)))
+        else:  # face the way into the level: the longest level run of floor from the start
+            self.start = (self.start[0], self.open_heading(self.start[0], self.start[1]))
+
+    # -- the floor
+    def floor(self, pos, radius=4.0):
+        """The nearest walkable point to pos (within radius metres), or None."""
+        n = self.grid.node_at(float(pos[0]), float(pos[1]), float(pos[2]))
+        if n is None or abs(float(self.grid.node_y[n]) - float(pos[1])) > 1.5:
+            n = self.grid.nearest(float(pos[0]), float(pos[1]), float(pos[2]), radius=radius)
+        if n is None:
+            return None
+        x, y, z = self.grid.centre(n)
+        if self.grid.node_at(float(pos[0]), y, float(pos[2])) == n:  # the same floor: keep x and z
+            x, z = float(pos[0]), float(pos[2])
+        return np.array([x, y, z], dtype=np.float32)
+
+    def walk(self, pos, move):
+        """pos moved by move (x, z; y follows the floor), sliding along walls; pos where it can't go."""
+        p = np.asarray(pos, dtype=np.float32)
+        for dx, dz in ((move[0], move[2]), (move[0], 0.0), (0.0, move[2])):
+            if dx == 0.0 and dz == 0.0:
+                continue
+            x, z = float(p[0] + dx), float(p[2] + dz)
+            n = self.grid.node_at(x, float(p[1]), z)
+            if n is not None and abs(float(self.grid.node_y[n]) - float(p[1])) <= STEP_UP \
+                    and not self.barred(x, float(p[1]), z):
+                return np.array([x, float(self.grid.node_y[n]), z], dtype=np.float32)
+        return p
+
+    def _blockers(self):
+        """World boxes (lo, hi arrays) of the level's smaller solid parts: trees, houses, props."""
+        if getattr(self, "_boxes", None) is None:
+            world = _world_matrices(self.model)
+            lo, hi = [], []
+            for n, part in self.model.parts.items():
+                if part.mesh is None or not part.mesh.tris or n in self.movers.parts:
+                    continue
+                a, b = part_bounds(self.model, [n], world)
+                e = b - a
+                if max(e[0], e[2]) <= 20.0 and e[1] > 1.0:
+                    lo.append(a)
+                    hi.append(b)
+            self._boxes = (np.array(lo, dtype=np.float32).reshape(-1, 3), np.array(hi, dtype=np.float32).reshape(-1, 3))
+        return self._boxes
+
+    def camera_reach(self, target, back, dist):
+        """How far a camera can sit from target along the unit vector back (up to dist) before the level's
+        trees and buildings, or indoors its walls, get in between."""
+        lo, hi = self._blockers()
+        reach = dist
+        if len(lo):
+            with np.errstate(divide="ignore", invalid="ignore"):
+                inv = 1.0 / np.where(np.abs(back) < 1e-6, 1e-6, back)
+                t1, t2 = (lo - target) * inv, (hi - target) * inv
+                near = np.minimum(t1, t2).max(axis=1)
+                far = np.maximum(t1, t2).min(axis=1)
+            hit = (far >= np.maximum(near, 0.0)) & (near < reach) & (near > 0.0)
+            if hit.any():
+                reach = float(near[hit].min())
+        if not self.outdoor:
+            floor_y = float(target[1]) - 1.5
+            d = 0.3
+            while d < reach:
+                q = target + back * d
+                n = self.grid.node_at(float(q[0]), floor_y, float(q[2]))
+                if n is None or abs(float(self.grid.node_y[n]) - floor_y) > 1.0:
+                    reach = d
+                    break
+                d += 0.25
+        return max(0.8, reach - 0.3)
+
+    def barred(self, x, y, z):
+        """True where a locked door stands (closed doors are otherwise walked through as they swing open)."""
+        for it in self.movers.items:
+            if it["locked"] and it["open"] < 0.5:
+                c = it["pos"]
+                if abs(float(c[0]) - x) < 0.9 and abs(float(c[2]) - z) < 0.9 and abs(float(c[1]) - y) < 2.5:
+                    return True
+        return False
+
+    def open_heading(self, pos, prefer=0.0, reach=10.0):
+        """The heading (degrees) from pos with the longest clear, level run of floor (up to reach metres)."""
+        best, bl = prefer, -1.0
+        for k in range(16):
+            h = prefer + k * 22.5
+            d = np.array([math.sin(math.radians(h)), 0.0, math.cos(math.radians(h))], dtype=np.float32)
+            length = 0.0
+            while length < reach and self.clear_line(pos, pos + d * (length + 0.5)):
+                q = self.floor(pos + d * (length + 0.5), radius=0.3)
+                if q is None or abs(float(q[1] - pos[1])) > 0.5:
+                    break
+                length += 0.5
+            if length > bl + 0.25:
+                best, bl = h, length
+        return best % 360.0
+
+    def anchor(self, name):
+        """Where an anchor is: "start", "far" (a walkable point far from the start), "centre", or
+        "spot:<name>:<k>" (the level model's spots, as procibattle names them: start, resource, choke...)."""
+        if name in ("", None):
+            return np.zeros(3, dtype=np.float32)
+        if name == "start":
+            return self.start[0].copy()
+        if name == "far":
+            far = self.far_point()
+            return far if far is not None else self.start[0].copy()
+        if name == "centre":
+            return self.centre.copy()
+        if name.startswith("spot:"):
+            _, kind, *k = name.split(":")
+            spots = (self.model.meta.get("spots") or {}).get(kind) or []
+            if spots:
+                return np.array(spots[int(k[0]) % len(spots) if k else 0][:3], dtype=np.float32)
+        return self.start[0].copy()
+
+    def place(self, entity):
+        """Where an entity stands: its pos (plus its anchor's position, if it has one), on the nearest floor."""
+        p = np.array(entity["pos"], dtype=np.float32)
+        if entity.get("anchor"):
+            p = p + self.anchor(entity["anchor"])
+        q = self.floor(p, radius=6.0)
+        return q if q is not None else p
+
+    def can_stand(self, pos):
+        n = self.grid.node_at(float(pos[0]), float(pos[1]), float(pos[2]))
+        return n is not None and abs(float(self.grid.node_y[n]) - float(pos[1])) <= STEP_UP
+
+    def path(self, a, b):
+        return self.grid.path(tuple(float(v) for v in a), tuple(float(v) for v in b))
+
+    def clear_line(self, a, b, step=0.4):
+        """Whether a walker could go straight from a to b."""
+        a, b = np.asarray(a, dtype=np.float32), np.asarray(b, dtype=np.float32)
+        v = b - a
+        n = max(1, int(math.hypot(v[0], v[2]) / step))
+        y = float(a[1])
+        for k in range(1, n + 1):
+            q = a + v * (k / n)
+            node = self.grid.node_at(float(q[0]), y, float(q[2]))
+            if node is None or abs(float(self.grid.node_y[node]) - y) > STEP_UP:
+                return False
+            y = float(self.grid.node_y[node])
+        return True
+
+    def far_point(self):
+        """A walkable point far from the start (where an exit goes when none is placed)."""
+        g = self.grid
+        s = g.nearest(*[float(v) for v in self.start[0]], radius=4.0)
+        if s is None:
+            return None
+        reg = getattr(self, "_regions", None)
+        if reg is None:
+            reg = self._regions = g.regions()
+        same = np.nonzero(reg == reg[s])[0]
+        if not len(same):
+            return None
+        sx, _, sz = g.centre(s)
+        xs = g.origin[0] + (g.node_ix[same] + 0.5) * g.cell
+        zs = g.origin[1] + (g.node_iz[same] + 0.5) * g.cell
+        k = int(np.argmax((xs - sx) ** 2 + (zs - sz) ** 2))
+        return np.array(g.centre(int(same[k])), dtype=np.float32)
+
+    def draw(self, r, team="blue"):
+        self.static.draw(r)
+        self.movers.draw(r, team)
+
+
+def build(spec, team="blue"):
+    """Makes the level in spec a step at a time: a generator for procgen.Loader, yielding (progress, what's
+    next); the Loader's result is the Level."""
+    gen = spec["generator"]
+    yield 0.0, f"Building the {proj.level_label(gen['asset']).lower()}"
+    model = make_model(gen)
+    yield 0.25, "Painting its textures"
+    procgen.texture(procgen._layout(model), team=team)
+    yield 0.35, "Finding the floors, placing foes and loot"
+    data, grid = pack(model, spec)
+    yield 0.8, "Making the meshes"
+    level = Level(spec, model, data, grid, team)
+    yield 1.0, "Ready"
+    return level

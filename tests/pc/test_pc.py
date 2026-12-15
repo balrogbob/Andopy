@@ -269,6 +269,22 @@ def test_games(out):
         check(f"game {game}: screenshot", os.path.exists(shot) and png_size(shot)[0] > 100)
 
 
+def test_maker(out):
+    folder = os.path.join(out, "maker_game")
+    shot = os.path.join(out, "maker.png")
+    r = cli("maker", folder, "--preset", "crypt",
+            env={"ANDOPY_FRAMES": "90", "ANDOPY_SCREENSHOT": shot, "ANDOPY_WINDOW": "800x500"})
+    check("maker: the editor runs", r.returncode == 0, r.stdout[-2000:])
+    check("maker: makes the project", os.path.exists(os.path.join(folder, "game.json"))
+          and os.path.exists(os.path.join(folder, "scripts", "crypt.py")))
+    check("maker: screenshot", os.path.exists(shot) and png_size(shot)[0] > 100)
+    shot = os.path.join(out, "maker_play.png")
+    r = cli("play", folder, env={"ANDOPY_FRAMES": "60", "ANDOPY_SCREENSHOT": shot, "ANDOPY_WINDOW": "640x400"})
+    check("maker: play runs the game", r.returncode == 0 and os.path.exists(shot), r.stdout[-2000:])
+    r = cli("maker", folder, "--preset", "nothing")
+    check("maker: an unknown preset is refused", r.returncode != 0 and "no preset" in r.stdout, r.stdout[-500:])
+
+
 def test_compile(out):
     script = os.path.join(out, "prog.py")
     with open(script, "w") as f:
@@ -335,7 +351,7 @@ def main():
         failures.append("events/native")
     if not QUICK:
         out = tempfile.mkdtemp(prefix="andopy-pc-")
-        for t in (test_games, test_compile):
+        for t in (test_games, test_maker, test_compile):
             try:
                 t(out)
             except Exception:

@@ -1,0 +1,1083 @@
+"""Plays a project: maker.play(folder) runs it in a window of its own; Game(project, view, ui) runs it in a
+view the caller draws (the editor's Play button does this).
+
+    game = Game(project, view, ui)
+    def draw(f):
+        game.frame(f)            # False once the game asks to stop (Stop in the editor, or Quit)
+
+What scripts can use (the game is self.game in a behaviour, and the argument of on_start/on_level/on_update):
+
+    game.player          health, max_health, gold, keys (a set), items, pos, alive
+    game.entities        every entity of the level (behaviours)
+    game.level           the maker Level (its name, spec, floor and walk helpers)
+    game.flags           a dict kept for the whole game: quest state and the like
+    game.time            seconds since the level started
+    game.say(text)       a message on screen        game.give(gold=, heal=, key=, item=)
+    game.play(sound)     a generated sound          game.effect(name, pos, size=1.0)
+    game.spawn(kind, pos, **props)                  a new entity (an enemy, a pickup...)
+    game.spawn_unit(name, team, near=None, count=1) commander mode: a unit from the army
+    game.next_level() / game.exit_to(name) / game.win(text) / game.lose(text)
+"""
+
+import importlib.util
+import math
+import os
+import random
+import sys
+import traceback
+
+import numpy as np
+
+from andopy_gui import imgui, procgen, scene
+from andopy_gui.maker import entities as ent
+from andopy_gui.maker import project as proj
+from andopy_gui.maker import world
+
+TEAM = "blue"
+
+
+def _np(v):
+    return np.array(v, dtype=np.float32)
+
+
+# --------------------------------------------------------------------------- models, made once
+
+class Models:
+    """GPU models of entity model specs ({asset, variant, seed}), made on first use and kept."""
+
+    def __init__(self):
+        self._models, self._gpu = {}, {}
+
+    @staticmethod
+    def key(spec):
+        return (spec.get("asset"), spec.get("variant"), int(spec.get("seed", 0) or 0))
+
+    def model(self, spec):
+        k = self.key(spec)
+        if k not in self._models:
+            self._models[k] = procgen.build(k[0], k[1], seed=k[2], **(spec.get("params") or {}))
+        return self._models[k]
+
+    def get(self, spec, team=TEAM, animated=False):
+        k = self.key(spec) + (team, animated)
+        if k not in self._gpu:
+            m = self.model(spec)
+            self._gpu[k] = procgen.Rig(m, team=team) if animated else procgen.Static(m, team=team)
+        return self._gpu[k]
+
+    def wreck(self, spec, team=TEAM):
+        k = ("wreck",) + self.key(spec) + (team,)
+        if k not in self._gpu:
+            self._gpu[k] = procgen.Static(procgen.wreck(self.model(spec), 1), team=team)
+        return self._gpu[k]
+
+
+# --------------------------------------------------------------------------- input: keys, once per view
+
+class Keys:
+    """Keys held (held) and pressed since the last frame (tapped), lower-case Tk keysyms."""
+
+    def __init__(self, view):
+        self.held, self.tapped, self.wheel = set(), set(), 0.0
+        root = view.master
+        root.bind("<KeyPress>", self._down, add="+")
+        root.bind("<KeyRelease>", lambda e: self.held.discard(e.keysym.lower()), add="+")
+        try:
+            view.bind("<MouseWheel>", self._wheel, add="+")
+        except Exception:  # noqa: BLE001  (Android's views have no wheel)
+            pass
+
+    def _down(self, e):
+        k = e.keysym.lower()
+        self.held.add(k)
+        self.tapped.add(k)
+
+    def _wheel(self, e):
+        self.wheel += e.delta / 120.0
+
+    def any(self, *names):
+        return any(n in self.held for n in names)
+
+    def tap(self, *names):
+        return any(n in self.tapped for n in names)
+
+    def end_frame(self):
+        self.tapped.clear()
+        self.wheel = 0.0
+
+
+def keys_for(view):
+    k = getattr(view, "_maker_keys", None)
+    if k is None:
+        k = view._maker_keys = Keys(view)
+    return k
+
+
+# --------------------------------------------------------------------------- the player
+
+class Player:
+    kind = "player"
+    team = TEAM
+    radius = 0.4
+    solid = False
+
+    def __init__(self, game, spec):
+        self.game, self.spec = game, spec
+        self.max_health = float(spec.get("health", 100))
+        self.health = self.max_health
+        self.gold, self.keys, self.items = 0, set(), []
+        self.level = 1
+        self.bonus = 0.0
+        self.pos = np.zeros(3, dtype=np.float32)
+        self.yaw, self.pitch = 0.0, 0.0       # heading (degrees, 0 facing +z) and look pitch
+        self.hurt_t = 0.0
+        self.alive = True
+        self.name = "you"
+
+    def hurt(self, amount, by=None):
+        if not self.alive or self.game.state != "play":
+            return
+        self.health -= amount
+        self.hurt_t = 0.35
+        self.game.play("hurt", 0.7, random.uniform(0.95, 1.05))
+        if self.health <= 0:
+            self.health = 0
+            self.alive = False
+            self.game.lose(f"{getattr(by, 'name', 'Something')} killed you.")
+
+    def distance(self, other):
+        p = other.pos if hasattr(other, "pos") else other
+        return float(math.hypot(p[0] - self.pos[0], p[2] - self.pos[2]))
+
+
+# --------------------------------------------------------------------------- scripts
+
+class Scripts:
+    """A project's script files, loaded as modules: classes for entities, and the hooks on_start(game),
+    on_level(game, level), on_update(game, dt), on_won(game)."""
+
+    def __init__(self, project):
+        self.modules, self.errors = {}, []
+        for rel in project.data.get("scripts", []):
+            self.load(project, rel)
+
+    def load(self, project, rel):
+        path = project.path(rel)
+        name = os.path.basename(rel)
+        try:
+            spec = importlib.util.spec_from_file_location(f"maker_script_{os.path.splitext(name)[0]}", path)
+            mod = importlib.util.module_from_spec(spec)
+            folder = os.path.dirname(path)
+            if folder not in sys.path:
+                sys.path.insert(0, folder)
+            spec.loader.exec_module(mod)
+            self.modules[name] = mod
+        except Exception:  # noqa: BLE001  a broken script is reported, and the game goes on without it
+            self.errors.append(f"{rel}: " + traceback.format_exc(limit=3))
+
+    def cls(self, ref):
+        """The class for an entity's script ("file.py:ClassName"), or None."""
+        if not ref or ":" not in ref:
+            return None
+        fname, cname = ref.split(":", 1)
+        mod = self.modules.get(os.path.basename(fname))
+        c = getattr(mod, cname, None) if mod else None
+        if c is None:
+            self.errors.append(f"{ref}: no such class")
+        return c
+
+    def call(self, hook, *args):
+        for name, mod in self.modules.items():
+            fn = getattr(mod, hook, None)
+            if callable(fn):
+                try:
+                    fn(*args)
+                except Exception:  # noqa: BLE001
+                    self.errors.append(f"{name}.{hook}: " + traceback.format_exc(limit=3))
+
+
+# --------------------------------------------------------------------------- the game
+
+class Game:
+    """One play of a project in view (see the module's doc). level: the level to start at; editor: started
+    from the editor (no title screen; Stop returns to it)."""
+
+    def __init__(self, project, view, ui, level=0, editor=False, prepared=None):
+        from andopy_gui import touch
+        from andopy_gui.maker import modes
+        self.project, self.view, self.ui, self.editor = project, view, ui, editor
+        self.pad = touch.layer(view)
+        self.keys = keys_for(view)
+        self.cam = scene.Camera(fov=70, near=0.05, far=300)
+        self.models = Models()
+        self.scripts = Scripts(project)
+        self.flags = {}
+        self.player = Player(self, project.player)
+        self.player_team = TEAM
+        self.mode = modes.make(project.mode, self)
+        self.index, self.level, self.loader = level, None, None
+        self.prepared = prepared or {}      # levels the editor has built already: {index: Level}
+        self.state = "loading" if editor else "title"
+        self.entities, self.objectives, self.key_names = [], [], {}
+        self.time, self.msg, self.msg_t = 0.0, "", 0.0
+        self.talking = None                  # (entity, text, options) or a conversation
+        self.shop = None
+        self.result = ""
+        self.running = True
+        self.fx, self.bolts, self.flashes, self.shots = None, [], [], []
+        self.sky = self.weather = self.music = self.air = None
+        self._flow = {}
+        self.started = False
+
+    # ------------------------------------------------------------------ level flow
+    @property
+    def spec(self):
+        return self.project.levels[self.index]
+
+    def start_level(self, index):
+        self.index = index
+        self.level = None
+        self.loader = None
+        self.state = "loading"
+
+    def _load_step(self, f):
+        if self.loader is None:
+            ready = self.prepared.get(self.index)
+            if ready is not None and ready.key == world.level_key(self.spec):
+                self.loader = procgen.Loader(iter(()), self.project.title)
+                self.loader.done, self.loader.result = True, ready
+            else:
+                self.loader = procgen.Loader(world.build(self.spec, TEAM), self.project.title)
+        if not self.loader.run():
+            self.loader.screen(f, self.ui, (0.04, 0.04, 0.05, 1), self.spec["name"])
+            return False
+        self.level = self.loader.result
+        self.prepared[self.index] = self.level
+        self._enter_level()
+        return True
+
+    def _enter_level(self):
+        lv, spec = self.level, self.spec
+        lv.refresh(spec)
+        self.level.name = spec["name"]
+        self.time, self.bolts, self.flashes, self.shots = 0.0, [], [], []
+        self.fx = procgen.Effects()
+        self.talking = self.shop = None
+        self._flow = {}
+        for it in lv.movers.items:
+            it["open"] = it["target"] = 0.0
+        self.player.pos = lv.start[0].copy()
+        self.player.yaw = lv.start[1]
+        self.player.pitch = 0.0
+        self.entities = [self._make(e) for e in spec["entities"]]
+        self.objectives = []
+        self.key_names = {}
+        if spec["encounters"].get("on", True):
+            self._from_markers()
+        if spec["goal"] == "exit" and not any(e.kind == "exit" for e in self.entities):
+            reach = next((o for o in self.objectives if o["kind"] == "reach"), None)
+            where = _np(reach["pos"]) if reach else lv.far_point()
+            if where is not None:
+                self.entities.append(self._make(proj.new_entity("exit", where, name="Way out", model=None,
+                                                                entity_id="auto_exit")))
+        env = spec["environment"]
+        sky = env.get("sky", "auto")
+        if sky == "auto":
+            sky = "day" if lv.outdoor else None
+        self.sky = procgen.Sky(sky, seed=spec["generator"].get("seed", 0)) if sky else None
+        w = env.get("weather", "none")
+        self.weather = procgen.Weather(w, seed=1) if w and w != "none" and lv.outdoor else None
+        self._sounds(env)
+        self.mode.enter_level()
+        for e in self.entities:
+            self._safe(e.start)
+        if not self.started:
+            self.started = True
+            self.scripts.call("on_start", self)
+        self.scripts.call("on_level", self, lv)
+        self.state = "play"
+
+    def _sounds(self, env):
+        mood = env.get("music", "auto")
+        mood = self.level.data.get("music") if mood == "auto" else mood
+        amb = env.get("ambient", "auto")
+        amb = self.level.data.get("ambient") if amb == "auto" else amb
+        if self.weather is not None and self.weather.preset.get("ambient"):
+            amb = self.weather.preset["ambient"]
+        if self.music is not None and getattr(self.music, "mood", None) != mood:
+            self.music.stop()
+            self.music = None
+        if mood and mood != "none" and self.music is None:
+            self.music = procgen.Music(mood, seed=self.index)
+        if self.air is not None:
+            self.air.fade(0.0, 1.0)
+            self.air = None
+        if amb and amb != "none":
+            self.air = procgen.play(amb, 0.3, loop=True)
+
+    def stop_sounds(self):
+        if self.music is not None:
+            self.music.stop(0.5)
+            self.music = None
+        if self.air is not None:
+            self.air.fade(0.0, 0.5)
+            self.air = None
+
+    def _make(self, spec):
+        cls = self.scripts.cls(spec.get("script")) or ent.KINDS.get(spec["kind"], ent.Prop)
+        pos = self.level.place(spec)
+        try:
+            return cls(self, spec, pos)
+        except Exception:  # noqa: BLE001
+            self.scripts.errors.append(f"{spec.get('script')}: " + traceback.format_exc(limit=3))
+            return ent.KINDS.get(spec["kind"], ent.Prop)(self, spec, pos)
+
+    def _from_markers(self):
+        """Foes, loot, keys and objectives placed by procibattle.encounters, as entities."""
+        data = self.level.data
+        locks = {}
+        for m in data["markers"]:
+            d = m["data"]
+            if m["kind"] == "lock" and d.get("what") == "loot":
+                locks[d.get("loot")] = d.get("key")
+            elif m["kind"] == "lock" and d.get("what") == "door":
+                at = _np(d.get("pos") or m["pos"])
+                doors = [it for it in self.level.movers.items if it["kind"] == "door" and
+                         float(np.linalg.norm((it["pos"] - at)[[0, 2]])) < 2.5]
+                if doors:
+                    min(doors, key=lambda it: float(np.linalg.norm(it["pos"] - at)))["locked"] = d.get("key") or "key"
+            elif m["kind"] == "enemy" and d.get("carries"):
+                who = d["enemy"].get("name", "Foe")
+                who = who[4:] if who.lower().startswith("the ") else who
+                self.key_names[d["carries"]] = f"{who}'s key"
+        boss_names = {}
+        for m in data["markers"]:
+            k, d, pos = m["kind"], m["data"], m["pos"]
+            if k == "enemy":
+                foe = d["enemy"]
+                dmg = foe.get("damage", [5, 8])
+                spec = proj.new_entity("enemy", pos, name=foe.get("name", "Foe"), model=dict(foe["model"], seed=7),
+                                       yaw=math.degrees(m.get("yaw", 0.0)), entity_id=m["name"],
+                                       health=foe.get("health", 30) * 0.5, damage=[v * 0.6 for v in dmg],
+                                       speed=2.4 + 0.6 * random.random(), range=foe.get("attack_range", 1.5),
+                                       aggro=foe.get("aggro_range", 12.0), gold=(d.get("drops") or {}).get("gold", 3),
+                                       boss=d.get("boss", False), carries=d.get("carries") or "")
+                spec["props"]["rate"] = foe.get("attack_rate", 1.0)
+                spec["props"]["encounter"] = d.get("encounter")
+                spec["scale"] = 1.25 if d.get("boss") else 1.0
+                e = self._make(spec)
+                if d.get("leader"):
+                    boss_names[d.get("encounter")] = e
+                self.entities.append(e)
+            elif k == "loot":
+                contents = d.get("contents") or {}
+                spec = proj.new_entity("chest", pos, name=d.get("kind", "chest").replace("_", " ").capitalize(),
+                                       yaw=math.degrees(m.get("yaw", 0.0)), entity_id=m["name"],
+                                       gold=contents.get("gold", 0), key=locks.get(d.get("id")) or "")
+                spec["props"]["items"] = contents.get("items", [])
+                e = self._make(spec)
+                lids = self.level.movers.near(e.pos, 1.6, "lid")
+                if lids:
+                    e.mover = min(lids, key=lambda it: float(np.linalg.norm(it["pos"] - e.pos)))
+                elif d.get("source") == "feature":
+                    e.model = None      # a coffin, an urn: part of the level already
+                self.entities.append(e)
+            elif k == "key":
+                self.entities.append(self._make(proj.new_entity(
+                    "pickup", pos, name="Key", model={"asset": "items/treasure", "variant": "key", "seed": 0},
+                    entity_id=m["name"], gold=0, key=d.get("id", "key"))))
+                if d.get("name"):
+                    self.key_names[d.get("id", "key")] = d["name"]
+            elif k == "objective":
+                o = dict(d, done=False)
+                if o["kind"] == "retrieve":
+                    item = o.get("item") or {}
+                    pk = self._make(proj.new_entity("pickup", o["pos"], name=item.get("name", "Relic"),
+                                                    model={"asset": item.get("asset", "items/treasure"),
+                                                           "variant": item.get("variant", "idol"), "seed": 0},
+                                                    entity_id="objective_" + o["id"], gold=0,
+                                                    item=item.get("name", "relic")))
+                    o["entity"] = pk
+                    self.entities.append(pk)
+                elif o["kind"] == "rescue":
+                    npc = self._make(proj.new_entity("npc", o["pos"], name=o.get("name", "Prisoner"),
+                                                     model=dict(o.get("model") or {"asset": "characters/fantasy",
+                                                                                   "variant": "peasant"}, seed=2),
+                                                     entity_id="objective_rescue", generated=False,
+                                                     lines=["You came for me! Thank you. I'll find my own way out."]))
+                    o["entity"] = npc
+                    self.entities.append(npc)
+                self.objectives.append(o)
+        for o in self.objectives:
+            if o["kind"] == "slay":
+                o["entity"] = boss_names.get(o.get("encounter"))
+
+    # ------------------------------------------------------------------ what scripts and entities call
+    def say(self, text, seconds=3.5):
+        self.msg, self.msg_t = str(text), seconds
+
+    def dialogue(self, who, text, options=None):
+        self.talking = {"who": who, "text": text, "options": options or []}
+
+    def converse(self, who, character):
+        """A generated character's dialogue tree (procibattle.rpg.npc), from its start."""
+        self.talking = {"who": who, "character": character, "node": "start"}
+
+    def key_name(self, key):
+        """What a key id is called on screen ("the Warden's key"); scripts can set game.key_names[id]."""
+        name = self.key_names.get(key) or str(key).replace("_", " ")
+        return name if name.lower().startswith(("the ", "a ")) else "the " + name
+
+    def give(self, gold=0, heal=0, key=None, item=None):
+        p = self.player
+        p.gold += int(gold)
+        if heal:
+            p.health = min(p.max_health, p.health + float(heal))
+        if key:
+            p.keys.add(key)
+        if item:
+            p.items.append(item)
+
+    def play(self, name, volume=0.8, pitch=1.0, at=None):
+        try:
+            return procgen.play(name, volume, pitch, at=at, camera=self.cam if at is not None else None)
+        except Exception:  # noqa: BLE001  a missing sound is no reason to stop a game
+            return None
+
+    def effect(self, name, pos, size=1.0, color=(1, 1, 1, 1)):
+        if self.fx is not None:
+            self.fx.spawn(name, pos, size, color=color)
+
+    def spawn(self, kind, pos, script="", **kw):
+        spec = proj.new_entity(kind, pos, entity_id=f"spawned_{len(self.entities)}", **kw)
+        spec["script"] = script
+        e = self._make(spec)
+        self.entities.append(e)
+        self._safe(e.start)
+        return e
+
+    def spawn_unit(self, name, team, near=None, count=1):
+        """Commander mode: count units of the army type called name, beside near (a base) or the team's base."""
+        kind = next((a for a in self.project.data.get("army", []) if a.get("name") == name), None)
+        if kind is None:
+            return []
+        if near is None:
+            near = next((e for e in self.entities if e.kind == "base" and e.team == team and e.alive), None)
+        centre = near.pos if near is not None else self.level.start[0]
+        out = []
+        for k in range(count):
+            a = random.uniform(0, 2 * math.pi)
+            p = centre + _np((math.cos(a) * 9, 0, math.sin(a) * 9))
+            spec = proj.new_entity("unit", p, name=("Enemy " if team != TEAM else "") + kind["name"],
+                                   model=dict(kind["model"]), entity_id=f"unit_{len(self.entities)}",
+                                   team=team, health=kind.get("health", 40), damage=kind.get("damage", 6),
+                                   range=kind.get("range", 8.0), speed=kind.get("speed", 3.0))
+            spec["props"]["rate"] = kind.get("rate", 1.0)
+            u = self._make(spec)
+            self.entities.append(u)
+            out.append(u)
+        return out
+
+    def drop_pickup(self, pos, name="Loot", **props):
+        return self.spawn("pickup", pos, name=name, model={"asset": "items/treasure",
+                                                            "variant": "key" if props.get("key") else "coin_pile",
+                                                            "seed": 0}, **dict({"gold": 0}, **props))
+
+    def exit_to(self, to="next"):
+        if self.state != "play":
+            return
+        if self.project.data["levels"][self.index]["goal"] == "objectives" and not self.objectives_done():
+            self.say("There's still something to do here.", 2.0)
+            return
+        if to == "win":
+            self.win()
+            return
+        names = [lv["name"] for lv in self.project.levels]
+        if to in names:
+            self._next = names.index(to)
+        else:
+            self._next = self.index + 1
+        self.play("level_up")
+        if self._next >= len(self.project.levels):
+            self.win()
+        else:
+            self.state = "cleared"
+
+    def next_level(self):
+        self.exit_to("next")
+
+    def win(self, text="You win!"):
+        self.state, self.result = "won", text
+        self.play("quest_complete")
+        self.scripts.call("on_won", self)
+
+    def lose(self, text="You died."):
+        self.state, self.result = "dead", text
+        self.play("death_cry", 0.9, 0.8)
+
+    def on_death(self, thing):
+        self.effect("smoke", thing.pos + _np((0, 0.6, 0)), 1.6, color=(0.6, 0.6, 0.65, 0.8))
+        if getattr(thing, "tank", False):
+            self.effect("explosion", thing.pos + _np((0, 1, 0)), 4.0)
+            self.play("explosion", at=thing.pos)
+
+    def target_for(self, foe):
+        """Who a foe goes for: the player, or in commander mode the nearest of the other team's things."""
+        if self.project.mode != "commander":
+            return self.player if self.player.alive else None
+        return self.nearest_foe(foe, 1e9)
+
+    def nearest_foe(self, me, within, bases=False):
+        team = getattr(me, "team", "red")
+        best, bd = None, within
+        for e in self.entities:
+            if not e.alive or e is me or e.kind not in ("unit", "base", "enemy") or getattr(e, "team", "red") == team:
+                continue
+            if e.kind == "enemy" and team == "red":
+                continue
+            if bases and e.kind != "base":
+                continue
+            d = me.distance(e) - getattr(e, "radius", 1.0)
+            if d < bd:
+                best, bd = e, d
+        return best
+
+    def sees(self, a, b):
+        return self.level.clear_line(a.pos, b.pos) or a.distance(b) < 3.0
+
+    def shoot(self, shooter, target):
+        """Commander mode: a shot from shooter at target (hits after a moment)."""
+        big = getattr(shooter, "tank", False)
+        start = shooter.pos + _np((0, 2.0 if big else 1.4, 0))
+        self.shots.append({"pos": start, "to": target, "big": big, "by": shooter,
+                           "speed": 60.0 if big else 90.0})
+        self.play("cannon" if big else "gunshot", 0.5, random.uniform(0.9, 1.1), at=shooter.pos)
+
+    def route(self, who, goal):
+        """The next point for who on its way to goal: straight there if the way is clear, else down a
+        flow field over the level's floor."""
+        goal = _np(goal)
+        if who.distance(goal) < 4.0 or self.level.clear_line(who.pos, goal):
+            return goal
+        return self._flow_step(who.pos, goal)
+
+    def _flow_step(self, pos, goal):
+        g = self.level.grid
+        coarse = max(1.0, g.cell * 4)
+
+        def ckey(p):
+            return int(math.floor(p[0] / coarse)), int(math.floor(p[2] / coarse))
+
+        gk = ckey(goal)
+        field = self._flow.get(gk)
+        if field is None:
+            if len(self._flow) > 24:
+                self._flow.clear()
+            field = self._flow[gk] = self._make_flow(goal, coarse)
+        here = ckey(pos)
+        best, bd = None, field.get(here, 1e9)
+        for dx in (-1, 0, 1):
+            for dz in (-1, 0, 1):
+                c = (here[0] + dx, here[1] + dz)
+                d = field.get(c)
+                if d is not None and d < bd:
+                    best, bd = c, d
+        if best is None:
+            return goal
+        return _np(((best[0] + 0.5) * coarse, pos[1], (best[1] + 0.5) * coarse))
+
+    def _make_flow(self, goal, coarse):
+        """{coarse cell: distance to goal} over the level's walkable floor (all floors flattened)."""
+        g = self.level.grid
+        cells = getattr(self.level, "_coarse", None)
+        if cells is None or self.level._coarse_size != coarse:
+            walk = np.nonzero(g.walk)[0]
+            xs = g.origin[0] + (g.node_ix[walk] + 0.5) * g.cell
+            zs = g.origin[1] + (g.node_iz[walk] + 0.5) * g.cell
+            cells = set(zip(np.floor(xs / coarse).astype(int).tolist(), np.floor(zs / coarse).astype(int).tolist()))
+            self.level._coarse, self.level._coarse_size = cells, coarse
+        start = (int(math.floor(goal[0] / coarse)), int(math.floor(goal[2] / coarse)))
+        dist = {start: 0.0}
+        frontier = [start]
+        while frontier:
+            nxt = []
+            for c in frontier:
+                d = dist[c] + 1.0
+                for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    n = (c[0] + dx, c[1] + dz)
+                    if n in cells and n not in dist:
+                        dist[n] = d
+                        nxt.append(n)
+            frontier = nxt
+        return dist
+
+    def objectives_done(self):
+        return all(o["done"] for o in self.objectives if o["kind"] != "reach")
+
+    def draw_beacon(self, r, pos, color):
+        """A glowing column marking a place (exits, objectives)."""
+        if not hasattr(self, "_beacon"):
+            self._beacon = scene.Mesh.cube(1.0)
+        h = 2.0 + 0.2 * math.sin(self.time * 3)
+        r.draw(self._beacon, scene.translate(pos[0], pos[1] + h / 2, pos[2]) @ scene.scale(0.25, h, 0.25), None,
+               color, glow=1.0)
+
+    def _safe(self, fn, *args):
+        try:
+            return fn(*args)
+        except Exception:  # noqa: BLE001  a script error is shown and that entity's hook skipped
+            err = traceback.format_exc(limit=4)
+            if err not in self.scripts.errors:
+                self.scripts.errors.append(err)
+            return None
+
+    # ------------------------------------------------------------------ one step
+    def step(self, dt):
+        self.time += dt
+        self.msg_t -= dt
+        p = self.player
+        p.hurt_t = max(0.0, p.hurt_t - dt)
+        if self.talking is None and self.shop is None:
+            self.mode.step(dt)
+        for e in list(self.entities):
+            e._tick(dt)
+            if e.alive or e.kind in ("enemy", "unit"):
+                self._safe(e.update, dt)
+        self._touches()
+        self._bolts(dt)
+        self._shots(dt)
+        self.level.movers.step(dt)
+        self._doors()
+        self.fx.step(dt)
+        if self.weather is not None:
+            self.weather.step(dt, self.cam.position)
+        if self.music is not None:
+            self.music.update()
+        self._objectives()
+        self.scripts.call("on_update", self, dt)
+        self._goal()
+
+    def _touches(self):
+        if self.project.mode == "commander":
+            movers = [u for u in self.entities if u.kind == "unit" and u.alive and u.team == TEAM]
+        else:
+            movers = [self.player] if self.player.alive else []
+        for e in self.entities:
+            if not e.alive:
+                continue
+            inside = any(e.distance(m) < e.radius + 0.3 for m in movers)
+            if inside:
+                self._safe(e.touched, movers[0] if self.project.mode != "commander" else
+                           min(movers, key=e.distance))
+            e._inside = inside
+
+    def _doors(self):
+        walkers = [self.player.pos] + [e.pos for e in self.entities if e.alive and e.kind in ("enemy", "unit", "npc")]
+        p = self.player
+        for it in self.level.movers.items:
+            if it["kind"] != "door":
+                continue
+            if it["locked"]:
+                if p.alive and float(np.linalg.norm(it["pos"][[0, 2]] - p.pos[[0, 2]])) < 2.0 \
+                        and abs(float(it["pos"][1] - p.pos[1])) < 3:
+                    if it["locked"] in p.keys:
+                        self.say(f"You unlock the door with {self.key_name(it['locked'])}.")
+                        it["locked"] = False
+                    elif self.msg_t <= 0:
+                        self.play("gate_rattle", 0.6)
+                        self.say(f"Locked. It needs {self.key_name(it['locked'])}.", 2.0)
+                continue
+            near = any(float(np.linalg.norm(it["pos"][[0, 2]] - w[[0, 2]])) < 2.6
+                       and abs(float(it["pos"][1] - w[1])) < 3
+                       for w in walkers)
+            if near and it["target"] == 0.0:
+                self.play("door_creak", 0.5, random.uniform(0.9, 1.1), at=it["pos"])
+            it["target"] = 1.0 if near else 0.0
+
+    def _bolts(self, dt):
+        for b in list(self.bolts):
+            b["pos"] = b["pos"] + b["vel"] * dt
+            b["life"] -= dt
+            hit = None
+            for e in self.entities:
+                if e.alive and e.kind in ("enemy", "unit", "base") and getattr(e, "team", "red") != TEAM:
+                    if float(np.linalg.norm(e.pos + _np((0, 0.9 * e.scale, 0)) - b["pos"])) < 0.7 * e.scale:
+                        hit = e
+                        break
+            floor = self.level.grid.height_at(float(b["pos"][0]), float(b["pos"][2]), float(b["pos"][1]))
+            wall = not self.level.can_stand(_np((b["pos"][0], floor if floor is not None else -1e3, b["pos"][2]))) \
+                or floor is None or b["pos"][1] < floor
+            if hit is not None or wall or b["life"] <= 0:
+                self.bolts = [x for x in self.bolts if x is not b]
+                at = b["pos"] - b["vel"] * dt
+                self.flashes.append({"pos": at, "t": 0.25})
+                self.effect("sparks", at, 0.9, color=(0.6, 0.8, 1.0, 1.0))
+                if hit is not None:
+                    self._safe(hit.hurt, b["damage"], self.player)
+                else:
+                    self.play("arrow_hit", 0.4, 1.4, at=at)
+        for fl in list(self.flashes):
+            fl["t"] -= dt
+            if fl["t"] <= 0:
+                self.flashes = [x for x in self.flashes if x is not fl]
+
+    def _shots(self, dt):
+        for s in list(self.shots):
+            to = s["to"].pos + _np((0, 1.0, 0))
+            v = to - s["pos"]
+            n = float(np.linalg.norm(v))
+            if n < s["speed"] * dt or not s["to"].alive:
+                self.shots = [x for x in self.shots if x is not s]
+                if s["to"].alive:
+                    self._safe(s["to"].hurt, s["by"].roll_damage(), s["by"])
+                    self.effect("explosion" if s["big"] else "impact", to, 1.8 if s["big"] else 0.8)
+                continue
+            s["pos"] = s["pos"] + v / n * s["speed"] * dt
+
+    def _objectives(self):
+        for o in self.objectives:
+            if o["done"]:
+                continue
+            e = o.get("entity")
+            if o["kind"] == "slay" and e is not None and not e.alive:
+                o["done"] = True
+                self.say(f"{o.get('target', 'The boss')} is slain!")
+            elif o["kind"] == "retrieve" and e is not None and not e.alive:
+                o["done"] = True
+            elif o["kind"] == "rescue" and e is not None and e.line > 0:
+                o["done"] = True
+            elif o["kind"] == "reach" and self.objectives_done() and self.player.distance(_np(o["pos"])) < 1.8:
+                o["done"] = True
+
+    def _goal(self):
+        if self.state != "play":
+            return
+        goal = self.spec["goal"]
+        if goal == "objectives" and self.objectives:
+            if all(o["done"] for o in self.objectives) or (
+                    self.objectives_done() and not any(o["kind"] == "reach" for o in self.objectives)):
+                self.exit_to("next")
+        elif goal == "all_foes":
+            foes = [e for e in self.entities if e.alive and (e.kind == "enemy" or (
+                e.kind in ("unit", "base") and e.team != TEAM))]
+            if not foes:
+                self.exit_to("next")
+            elif self.project.mode == "commander" and not any(
+                    e.alive and e.kind in ("unit", "base") and e.team == TEAM for e in self.entities):
+                self.lose("Your forces are destroyed.")
+
+    def attack(self):
+        """The player's attack (first and third person): a bolt, or a swing at what's in front."""
+        a = self.project.player["attack"]
+        dmg = float(a.get("damage", 10)) + self.player.bonus
+        if a.get("kind") == "bolt":
+            yaw, pitch = math.radians(self.player.yaw), math.radians(self.player.pitch)
+            aim = _np((math.sin(yaw) * math.cos(pitch), math.sin(pitch), math.cos(yaw) * math.cos(pitch)))
+            right = _np((-math.cos(yaw), 0, math.sin(yaw)))
+            self.bolts.append({"pos": self.player.pos + _np((0, 1.45, 0)) + right * 0.15 + aim * 0.9,
+                               "vel": aim * 18.0, "life": 2.0, "damage": dmg})
+            self.play("magic_bolt", 0.7, random.uniform(0.95, 1.08))
+            return
+        self.play("sword_swing", 0.7, random.uniform(0.9, 1.1))
+        reach = float(a.get("range", 1.8))
+        yaw = math.radians(self.player.yaw)
+        fwd = _np((math.sin(yaw), 0, math.cos(yaw)))
+        for e in self.entities:
+            if not e.alive or e.kind not in ("enemy",) and not (e.kind in ("unit", "base") and e.team != TEAM):
+                continue
+            v = e.pos - self.player.pos
+            d = float(math.hypot(v[0], v[2]))
+            if d < reach + 0.4 * e.scale and (d < 0.6 or float(v[0] * fwd[0] + v[2] * fwd[2]) / d > 0.35):
+                self._safe(e.hurt, dmg, self.player)
+                self.play("sword_hit", 0.7, random.uniform(0.9, 1.1), at=e.pos)
+
+    def usable_near(self):
+        best, bd = None, None
+        for e in self.entities:
+            if e.alive and e.usable:
+                d = self.player.distance(e)
+                if d < e.reach and (bd is None or d < bd):
+                    best, bd = e, d
+        return best
+
+    def use(self):
+        e = self.usable_near()
+        if e is not None:
+            self._safe(e.use, self.player)
+
+    # ------------------------------------------------------------------ drawing
+    def lights(self, eye):
+        L = procgen.renderer().lights
+        lv = self.level
+        if self.sky is not None:
+            self.sky.apply(L)
+            L.fog_near, L.fog_far = max(L.fog_near, 60.0), max(L.fog_far, 200.0)
+        elif lv.dark:
+            L.sun_dir, L.sun, L.ambient = (0.2, -1.0, 0.3), (0.12, 0.11, 0.1), (0.16, 0.16, 0.19)
+            L.fog, L.fog_near, L.fog_far = (0.02, 0.02, 0.03), 6.0, 28.0
+        else:
+            L.sun_dir, L.sun, L.ambient = (-0.3, -1.0, -0.4), (0.55, 0.53, 0.5), (0.42, 0.42, 0.45)
+            L.fog, L.fog_near, L.fog_far = (0.08, 0.08, 0.1), 30.0, 90.0
+        if self.project.mode == "commander":
+            # seen from high above: brighter, and the fog pushed back past the camera's height
+            if self.sky is None:
+                L.sun_dir, L.sun, L.ambient = (-0.35, -1.0, -0.25), (0.75, 0.72, 0.68), (0.5, 0.5, 0.54)
+            L.fog_near, L.fog_far = max(L.fog_near, 140.0), max(L.fog_far, 420.0)
+        if self.weather is not None:
+            self.weather.apply(L)
+        extra = []
+        if lv.dark and self.project.mode != "commander":
+            extra.append((eye + _np((0, 0.3, 0)), (0.75, 0.6, 0.45), 8.0))
+        extra += [(b["pos"], (0.5, 0.8, 1.6), 5.0) for b in self.bolts]
+        extra += [(fl["pos"], (1.2, 1.4, 2.0), 6.0) for fl in self.flashes]
+        extra = extra[:4]
+        placed = lv.lights + [e.light() for e in self.entities if e.kind == "light" and e.alive]
+        L.nearest(placed, eye, 8 - len(extra))
+        L.points = extra + L.points
+        return L
+
+    def clear_colour(self):
+        if self.sky is not None:
+            return self.sky.clear_colour
+        return (0.02, 0.02, 0.03, 1) if self.level.dark else (0.08, 0.08, 0.1, 1)
+
+    def draw_world(self, f):
+        r = procgen.renderer()
+        self.mode.place_camera(f)
+        self.lights(self.cam.position)
+        scene.clear(self.clear_colour())
+        r.begin(self.cam, f)
+        if self.sky is not None:
+            self.sky.draw(r)
+        self.level.draw(r, TEAM)
+        far = 70.0 if self.project.mode != "commander" else 400.0
+        for e in self.entities:
+            if e.visible and float(np.linalg.norm(e.pos - self.cam.position)) < far:
+                self._safe(e.draw, r)
+        self.mode.draw(r)
+        if not hasattr(self, "_ball"):
+            self._ball = scene.Mesh.sphere(1.0, 10, 6)
+        for b in self.bolts:
+            r.draw(self._ball, scene.translate(*b["pos"]) @ scene.scale(0.07), None, (0.35, 0.6, 1.0), glow=1.0)
+        for fl in self.flashes:
+            r.draw(self._ball, scene.translate(*fl["pos"]) @ scene.scale(0.3 * fl["t"] / 0.25 + 0.05), None,
+                   (0.45, 0.7, 1.0), glow=1.0)
+        for s in self.shots:
+            r.draw(self._ball, scene.translate(*s["pos"]) @ scene.scale(0.35 if s["big"] else 0.15), None,
+                   (1.0, 0.85, 0.4), glow=1.5)
+        for o in self.objectives:
+            if not o["done"] and (o["kind"] != "reach" or self.objectives_done()) and \
+                    self.project.levels[self.index]["goal"] == "objectives":
+                self.draw_beacon(r, _np(o["pos"]), (1.0, 0.8, 0.3))
+        self.fx.draw(r)
+        if self.weather is not None:
+            self.weather.draw(r)
+        self.mode.draw_overlay(r)
+        r.end()
+
+    # ------------------------------------------------------------------ HUD and screens
+    def _centred(self, f, title, width=380):
+        imgui.set_next_window_pos((f.width / 2, f.height / 2), imgui.Cond_.always, (0.5, 0.5))
+        imgui.set_next_window_size((min(width, f.width * 0.9), 0))
+        imgui.begin(title, None, imgui.WindowFlags_.no_collapse | imgui.WindowFlags_.no_move
+                    | imgui.WindowFlags_.no_resize | imgui.WindowFlags_.no_saved_settings)
+
+    def hud(self, f):
+        p = self.player
+        dl = imgui.get_foreground_draw_list()
+        if p.hurt_t > 0:
+            dl.add_rect_filled((0, 0), (f.width, f.height), imgui.color_u32(0.8, 0, 0, p.hurt_t))
+        imgui.set_next_window_pos((10, 10))
+        imgui.set_next_window_bg_alpha(0.45)
+        imgui.begin("##status", None, imgui.WindowFlags_.no_decoration | imgui.WindowFlags_.always_auto_resize
+                    | imgui.WindowFlags_.no_saved_settings)
+        foes = sum(1 for e in self.entities if e.alive and (e.kind == "enemy" or (e.kind in ("unit", "base")
+                                                                                and e.team != TEAM)))
+        imgui.text(f"{self.spec['name']}   Gold {p.gold}   Foes {foes}")
+        if self.project.mode != "commander":
+            imgui.push_style_color(imgui.Col_.plot_histogram, (0.8, 0.15, 0.15, 1))
+            imgui.progress_bar(max(0.0, p.health) / max(1.0, p.max_health), (220, 0),
+                               f"{max(0, int(p.health))} / {int(p.max_health)}")
+            imgui.pop_style_color()
+        if self.spec["goal"] == "objectives":
+            for o in self.objectives:
+                if o["kind"] == "reach" and not self.objectives_done():
+                    continue
+                label = {"slay": f"Slay {o.get('target', 'the boss')}",
+                         "retrieve": f"Find the {(o.get('item') or {}).get('name', 'relic')}",
+                         "rescue": f"Free {o.get('name', 'the prisoner')}",
+                         "reach": "Get out"}.get(o["kind"], o["kind"])
+                imgui.text(("[x] " if o["done"] else "[ ] ") + label)
+        if p.keys:
+            imgui.text("Keys: " + ", ".join(sorted(self.key_name(k).removeprefix("the ") for k in p.keys)))
+        if self.msg_t > 0:
+            imgui.text_wrapped(self.msg)
+        near = self.usable_near() if self.project.mode != "commander" else None
+        if near is not None and self.talking is None:
+            imgui.text(f"USE (F): {near.name}")
+        if self.editor:
+            if imgui.button("Stop (Esc)"):
+                self.running = False
+        imgui.end()
+        self.mode.hud(f, dl)
+        self._talk_window(f)
+        self._errors_window(f)
+
+    def _errors_window(self, f):
+        if not self.scripts.errors:
+            return
+        imgui.set_next_window_pos((10, f.height - 10), imgui.Cond_.always, (0.0, 1.0))
+        imgui.set_next_window_size((min(640, f.width - 20), 0))
+        imgui.begin("Script errors", None, imgui.WindowFlags_.no_saved_settings | imgui.WindowFlags_.no_collapse)
+        for e in self.scripts.errors[-3:]:
+            imgui.text_wrapped(e)
+        if imgui.button("Dismiss"):
+            self.scripts.errors.clear()
+        imgui.end()
+
+    def _talk_window(self, f):
+        t = self.talking
+        if t is None:
+            return
+        who = t["who"]
+        imgui.set_next_window_pos((f.width / 2, f.height - 20), imgui.Cond_.always, (0.5, 1.0))
+        imgui.set_next_window_size((min(560, f.width * 0.92), 0))
+        imgui.begin(who.name + "##talk", None, imgui.WindowFlags_.no_collapse | imgui.WindowFlags_.no_move
+                    | imgui.WindowFlags_.no_resize | imgui.WindowFlags_.no_saved_settings)
+        close = False
+        if "character" in t:
+            ch = t["character"]
+            node = ch["tree"].get(t["node"]) or {"text": "...", "options": []}
+            imgui.text_wrapped(node["text"])
+            if self.shop is not None:
+                self._shop(ch)
+            else:
+                for k, opt in enumerate(node["options"]):
+                    if imgui.button(f"{opt['text']}##o{k}", (-1, 0)):
+                        act = opt.get("action") or ""
+                        if act == "open_shop":
+                            self.shop = ch
+                        if opt.get("next"):
+                            t["node"] = opt["next"]
+                        else:
+                            close = True
+                if not node["options"] and imgui.button("Bye", (-1, 0)):
+                    close = True
+        else:
+            imgui.text_wrapped(t["text"])
+            for k, (label, fn) in enumerate(t["options"]):
+                if imgui.button(f"{label}##o{k}", (-1, 0)):
+                    close = True
+                    if fn is not None:
+                        self._safe(fn)
+            if not t["options"] and imgui.button("OK", (-1, 0)):
+                close = True
+        if self.keys.tap("escape"):
+            close = True
+        if close:
+            if self.talking is t:
+                self.talking = None
+            self.shop = None
+        imgui.end()
+
+    def _shop(self, ch):
+        p = self.player
+        imgui.text(f"You have {p.gold} gold.")
+        for k, item in enumerate(ch.get("shop", [])[:8]):
+            price = max(1, int(item.get("value", 10)))
+            if imgui.button(f"{item['name']}  ({price} gold)##s{k}", (-1, 0)):
+                if p.gold < price:
+                    self.say("You can't afford that.")
+                    self.play("ui_error")
+                else:
+                    p.gold -= price
+                    stats = item.get("stats") or {}
+                    if item.get("category") == "consumable":
+                        p.health = min(p.max_health, p.health + float(stats.get("heal", 35) or 35))
+                        self.say(f"You drink the {item['name'].lower()}.")
+                        self.play("potion_drink")
+                    else:
+                        dmg = stats.get("damage")
+                        if dmg:
+                            p.bonus = max(p.bonus, (sum(dmg) / 2) * 0.4)
+                        p.items.append(item)
+                        self.say(f"You buy the {item['name'].lower()}.")
+                        self.play("coin")
+        if imgui.button("Done", (-1, 0)):
+            self.shop = None
+
+    def _screens(self, f):
+        st = self.state
+        if st == "title":
+            self._centred(f, self.project.title)
+            if self.project.data.get("about"):
+                imgui.text_wrapped(self.project.data["about"])
+            imgui.text_wrapped(self.mode.help)
+            if imgui.button("Play", (-1, 48)):
+                self.start_level(0)
+            imgui.end()
+        elif st == "cleared":
+            self._centred(f, "Level complete")
+            imgui.text(f"{self.spec['name']} cleared. Gold: {self.player.gold}")
+            if imgui.button("Go on", (-1, 48)):
+                self.start_level(self._next)
+            imgui.end()
+        elif st in ("dead", "won"):
+            self._centred(f, "You win!" if st == "won" else "Game over")
+            imgui.text_wrapped(self.result)
+            if st == "dead" and imgui.button("Try again", (-1, 48)):
+                self.player.health = self.player.max_health
+                self.player.alive = True
+                self.start_level(self.index)
+            if imgui.button("Back to the editor" if self.editor else "Play again", (-1, 40)):
+                if self.editor:
+                    self.running = False
+                else:
+                    self.__init__(self.project, self.view, self.ui, prepared=self.prepared)
+            imgui.end()
+
+    # ------------------------------------------------------------------ a frame
+    def frame(self, f):
+        """Steps and draws one frame. False once the game should stop (Stop or Esc from the editor)."""
+        if not self.running:
+            return False
+        if self.state == "loading":
+            if not self._load_step(f):
+                self.keys.end_frame()
+                return True
+        dt = min(f.dt, 0.05)
+        if self.state == "play":
+            self.step(dt)
+        if self.state == "title":
+            scene.clear((0.05, 0.05, 0.06, 1))
+        elif self.level is not None:
+            if self.state != "play" and self.fx is not None:
+                self.fx.step(dt)
+            self.draw_world(f)
+        self.ui.new_frame(f)
+        if self.level is not None and self.state in ("play", "cleared", "dead", "won"):
+            self.hud(f)
+        self._screens(f)
+        self.ui.render()
+        if self.editor and self.keys.tap("escape") and self.talking is None:
+            self.running = False
+        self.keys.end_frame()
+        if not self.running:
+            self.finish()
+        return self.running
+
+    def finish(self):
+        """Lets go of the touch regions and sounds (the editor calls this when play stops)."""
+        self.mode.leave()
+        self.stop_sounds()
+        self.running = False
+
+
+def play(folder_or_project, title=None):
+    """Runs a project (a folder, a game.json, or a Project) in a window until it closes."""
+    from andopy_gui import gl
+    p = folder_or_project if isinstance(folder_or_project, proj.Project) else proj.load(folder_or_project)
+    view = gl.window(title or p.title)
+    ui = imgui.Renderer(view)
+    game = Game(p, view, ui)
+    gl.run(view, game.frame)

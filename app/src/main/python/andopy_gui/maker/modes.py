@@ -1,0 +1,431 @@
+"""How a maker game is played: its controls, camera and HUD buttons, one class per project mode.
+
+    first_person   FirstPerson: move with the left thumb (WASD), look with the right (mouse drag, Q/E),
+                   FIRE (space) attacks, USE (F) talks, opens and picks up
+    third_person   ThirdPerson: the same, with the camera behind your character
+    commander      Commander: a camera over the battlefield; tap units to select them, the ground to move
+                   them and a foe to attack it; drag to scroll, pinch (mouse wheel) to zoom; train units
+                   at your base
+
+A mode makes its touch regions when the game starts and removes them in leave(), so the editor's own
+controls come back when play stops.
+"""
+
+import math
+import random
+
+import numpy as np
+
+from andopy_gui import imgui, procgen, scene
+
+
+def _np(v):
+    return np.array(v, dtype=np.float32)
+
+
+def forward(heading, pitch=0.0):
+    h, p = math.radians(heading), math.radians(pitch)
+    return _np((math.sin(h) * math.cos(p), math.sin(p), math.cos(h) * math.cos(p)))
+
+
+def right_of(heading):
+    h = math.radians(heading)
+    return _np((-math.cos(h), 0.0, math.sin(h)))
+
+
+class Mode:
+    help = ""
+
+    def __init__(self, game):
+        self.game = game
+        self.owners = []
+
+    def own(self, region):
+        self.owners.append(region)
+        return region
+
+    def enter_level(self):
+        pass
+
+    def step(self, dt):
+        pass
+
+    def place_camera(self, f):
+        pass
+
+    def draw(self, r):
+        pass
+
+    def draw_overlay(self, r):
+        pass
+
+    def hud(self, f, dl):
+        pass
+
+    def leave(self):
+        for o in self.owners:
+            self.game.pad.remove(o)
+        self.owners = []
+
+    def button(self, dl, btn, label):
+        x0, y0, x1, y1 = btn.rect()
+        dl.add_circle_filled(((x0 + x1) / 2, (y0 + y1) / 2), min(x1 - x0, y1 - y0) * 0.35,
+                             imgui.color_u32(1, 1, 1, 0.25 if btn.held else 0.12))
+        dl.add_text(((x0 + x1) / 2 - 4 * len(label), (y0 + y1) / 2 - 7), imgui.color_u32(1, 1, 1, 0.8), label)
+
+    def push_out(self, pos, radius=0.35):
+        """pos moved out of solid entities (props, NPCs, foes)."""
+        for e in self.game.entities:
+            if e.solid and e.alive and e.visible:
+                v = pos - e.pos
+                d = float(math.hypot(v[0], v[2]))
+                r = radius + 0.45 * e.scale
+                if 1e-4 < d < r:
+                    moved = self.game.level.walk(pos, _np((v[0] / d * (r - d), 0, v[2] / d * (r - d))))
+                    pos = moved
+        return pos
+
+
+class Walker(Mode):
+    """What first and third person share: a stick to move, a drag to look, FIRE and USE."""
+    camera_relative = False
+
+    def __init__(self, game):
+        super().__init__(game)
+        pad = game.pad
+        self.fire = self.own(pad.button((0.8, 0.6, 1, 1), name="fire"))
+        self.use_btn = self.own(pad.button((0.8, 0.35, 1, 0.58), name="use"))
+        self.move = self.own(pad.stick((0, 0.3, 0.45, 1), radius=70))
+        self.look = self.own(pad.drag((0.45, 0.12, 1, 1)))
+        self.cool, self.bob, self.step_t, self.moving = 0.0, 0.0, 0.0, 0.0
+        self.swing = 0.0
+
+    def stick(self):
+        k = self.game.keys
+        mx, my = self.move.value
+        mx += k.any("d", "right") - k.any("a", "left")
+        my += k.any("s", "down") - k.any("w", "up")
+        return mx, my
+
+    def walk(self, heading, dt):
+        g, p = self.game, self.game.player
+        mx, my = self.stick()
+        push = min(1.0, math.hypot(mx, my))
+        if push < 0.1:
+            self.moving = 0.0
+            return None
+        v = forward(heading) * -my + right_of(heading) * mx
+        n = float(np.linalg.norm(v))
+        speed = float(g.project.player.get("speed", 4.5)) * push
+        p.pos = self.push_out(g.level.walk(p.pos, v / n * speed * dt))
+        self.moving = speed
+        self.bob += dt * speed * 2.2
+        self.step_t += dt * speed
+        if self.step_t > 2.2:
+            self.step_t = 0.0
+            g.play("footstep_grass" if g.level.outdoor else "footstep_stone", 0.3, random.uniform(0.9, 1.1))
+        return v / n
+
+    def actions(self, dt):
+        g, k = self.game, self.game.keys
+        a = g.project.player["attack"]
+        self.cool -= dt
+        self.swing = max(0.0, self.swing - dt)
+        if (self.fire.held or k.any("space") or k.tap("space")) and self.cool <= 0:
+            self.cool = float(a.get("rate", 0.5))
+            self.swing = 0.5
+            self.attacked()
+            g.attack()
+        if self.use_btn.pressed or k.tap("f"):
+            g.use()
+
+    def attacked(self):
+        pass
+
+    def hud(self, f, dl):
+        self.button(dl, self.fire, "FIRE" if self.game.project.player["attack"].get("kind") == "bolt" else "HIT")
+        self.button(dl, self.use_btn, "USE")
+
+
+class FirstPerson(Walker):
+    help = ("Left thumb: move. Right thumb: look. FIRE attacks, USE talks, opens and picks up. "
+            "Keys: WASD or arrows, Q/E to turn (or drag with the mouse), space to attack, F to use.")
+
+    def __init__(self, game):
+        super().__init__(game)
+        self.hands = None
+
+    def enter_level(self):
+        vm = self.game.project.player.get("viewmodel")
+        if vm and self.hands is None:
+            try:
+                self.hands = procgen.Viewmodel(vm["asset"], vm.get("variant"), seed=2)
+                self.hands.play("draw")
+            except Exception:  # noqa: BLE001  no weapon in hand, then
+                self.hands = None
+
+    def attacked(self):
+        if self.hands is not None:
+            self.hands.play("cast" if "cast" in self.hands.rig.clips else "attack" if "attack" in
+                            self.hands.rig.clips else "fire")
+
+    def step(self, dt):
+        g, p, k = self.game, self.game.player, self.game.keys
+        dx, dy = self.look.take()
+        p.yaw -= dx / g.pad.scale * 0.3
+        p.pitch = max(-70.0, min(70.0, p.pitch - dy / g.pad.scale * 0.3))
+        p.yaw += (k.any("q") - k.any("e")) * 120 * dt
+        self.walk(p.yaw, dt)
+        self.actions(dt)
+        if self.hands is not None:
+            self.hands.update(dt, self.moving > 0)
+
+    def place_camera(self, f):
+        p, cam = self.game.player, self.game.cam
+        cam.fov, cam.near, cam.far = 72, 0.03, 200
+        eye = p.pos + _np((0, 1.6 + math.sin(self.bob) * 0.04, 0))
+        cam.position = eye
+        cam.target = eye + forward(p.yaw, p.pitch)
+
+    def draw_overlay(self, r):
+        if self.hands is not None:
+            self.hands.draw(r)
+
+
+class ThirdPerson(Walker):
+    help = ("Left thumb: walk. Right thumb: turn the camera. HIT attacks, USE talks, opens and picks up. "
+            "Keys: WASD to walk, Q/E to turn the camera (or drag with the mouse), space to attack, F to use.")
+
+    def __init__(self, game):
+        super().__init__(game)
+        self.cam_yaw, self.cam_pitch = 0.0, 22.0
+        self.t = 0.0
+
+    def enter_level(self):
+        self.cam_yaw = self.game.player.yaw
+        self.cam_pitch = 22.0
+
+    def step(self, dt):
+        g, p, k = self.game, self.game.player, self.game.keys
+        self.t += dt
+        dx, dy = self.look.take()
+        self.cam_yaw -= dx / g.pad.scale * 0.35
+        self.cam_yaw += (k.any("q") - k.any("e")) * 100 * dt
+        self.cam_pitch = max(5.0, min(65.0, self.cam_pitch + dy / g.pad.scale * 0.25))
+        d = None if self.swing > 0.25 else self.walk(self.cam_yaw, dt)
+        if d is not None:
+            want = math.degrees(math.atan2(d[0], d[2]))
+            diff = (want - p.yaw + 180) % 360 - 180
+            p.yaw += max(-600 * dt, min(600 * dt, diff))
+        self.actions(dt)
+
+    def attacked(self):
+        self.t = 0.0
+
+    def place_camera(self, f):
+        p, cam = self.game.player, self.game.cam
+        cam.fov, cam.near, cam.far = 60, 0.15, 300
+        target = p.pos + _np((0, 1.5, 0))
+        back = -forward(self.cam_yaw, -self.cam_pitch)
+        want = self.game.level.camera_reach(target, back, 6.0 if self.game.level.outdoor else 4.2)
+        # pull in at once when something gets in the way, ease back out
+        old = getattr(self, "dist", want)
+        self.dist = want if want < old else old + (want - old) * 0.1
+        cam.target = target
+        cam.position = target + back * self.dist
+
+    def draw(self, r):
+        g, p = self.game, self.game.player
+        model = g.project.player.get("model")
+        if not model:
+            return
+        rig = g.models.get(model, "blue", True)
+        if self.swing > 0:
+            clip, t = "attack", 0.5 - self.swing
+        elif self.moving > 0:
+            clip, t = ("run" if self.moving > 3.5 else "walk"), self.bob / 2.2
+        else:
+            clip, t = "idle", self.t
+        tint = (1.0, 0.5, 0.5, 1.0) if p.hurt_t > 0 else (1, 1, 1, 1)
+        rig.draw(r, procgen.yaw_matrix(*p.pos, p.yaw), clip=clip, time=t, tint=tint)
+
+
+class Commander(Mode):
+    help = ("Tap (click) your units to select them, then the ground to move or a foe to attack. Drag to scroll, "
+            "pinch or the mouse wheel to zoom. ALL selects every unit; train more at your base for gold. "
+            "Keys: WASD scroll, space selects all.")
+
+    def __init__(self, game):
+        super().__init__(game)
+        self.target = _np((0, 0, 0))
+        self.dist, self.yaw, self.pitch = 70.0, 45.0, 55.0
+        self.selected = []
+        self.fingers = {}
+        self.pinch = None
+        self.frame = None
+        self.income_t = 0.0
+        self.order_mark = None
+        self.handler = self.own(game.pad.on_touch(self._down, self._move, self._up, name="commander"))
+        self._ring = None
+
+    def enter_level(self):
+        g = self.game
+        base = next((e for e in g.entities if e.kind == "base" and e.team == g.player_team), None)
+        centre = base.pos if base is not None else g.level.start[0]
+        self.target = centre.copy()
+        mid = g.level.centre
+        self.yaw = math.degrees(math.atan2(centre[0] - mid[0], centre[2] - mid[2]))
+        for kind in g.project.data.get("army", []):
+            g.spawn_unit(kind["name"], g.player_team, near=base, count=int(kind.get("count", 1)))
+        g.player.gold = max(g.player.gold, 200)
+
+    # -- touch
+    def _ground(self, x, y):
+        if self.frame is None:
+            return None
+        o, d = procgen.screen_ray(self.game.cam, self.frame, x, y)
+        return procgen.ray_plane(o, d, float(self.target[1]))
+
+    def _down(self, f):
+        self.fingers[f.id] = f
+        if len(self.fingers) == 2:
+            a, b = list(self.fingers.values())
+            self.pinch = math.hypot(a.x - b.x, a.y - b.y) or 1.0
+
+    def _move(self, f):
+        if len(self.fingers) >= 2 and self.pinch:
+            a, b = list(self.fingers.values())[:2]
+            s = math.hypot(a.x - b.x, a.y - b.y) or 1.0
+            self.dist = max(18.0, min(160.0, self.dist * self.pinch / s))
+            self.pinch = s
+        elif len(self.fingers) == 1 and math.hypot(f.dx, f.dy) > 12 * self.game.pad.scale:
+            a, b = self._ground(f._px, f._py), self._ground(f.x, f.y)
+            if a is not None and b is not None:
+                self.target = self.target - (b - a) * _np((1, 0, 1))
+
+    def _up(self, f):
+        self.fingers.pop(f.id, None)
+        if len(self.fingers) < 2:
+            self.pinch = None
+        if f.cancelled or math.hypot(f.dx, f.dy) > 12 * self.game.pad.scale or f.duration > 0.6:
+            return
+        self.tap(f.x, f.y)
+
+    def tap(self, x, y):
+        g = self.game
+        hit = self._ground(x, y)
+        if hit is None:
+            return
+        best, bd = None, None
+        for e in g.entities:
+            if not e.alive or e.kind not in ("unit", "base", "enemy"):
+                continue
+            d = float(math.hypot(e.pos[0] - hit[0], e.pos[2] - hit[2])) - getattr(e, "radius", 1.0)
+            if d < 2.5 and (bd is None or d < bd):
+                best, bd = e, d
+        mine = [u for u in self.selected if u.alive]
+        if best is not None and best.kind == "unit" and best.team == g.player_team:
+            self.selected = [best]
+            g.play("ack_select", 0.6)
+        elif best is not None and getattr(best, "team", "red") != g.player_team and mine:
+            for u in mine:
+                u.target, u.order = best, None
+            g.play("ack_attack", 0.6)
+        elif mine:
+            floor = g.level.floor(hit, radius=6.0)
+            goal = floor if floor is not None else hit
+            n = len(mine)
+            for k, u in enumerate(mine):
+                a = 2 * math.pi * k / max(1, n)
+                spot = goal + (_np((math.cos(a), 0, math.sin(a))) * 2.5 * math.sqrt(n) if n > 1 else 0)
+                on_floor = g.level.floor(spot, radius=3.0)
+                u.order, u.target = (on_floor if on_floor is not None else goal), None
+            self.order_mark = (goal, 0.0)
+            g.play("ack_move", 0.6)
+
+    # -- each frame
+    def step(self, dt):
+        g, k = self.game, self.game.keys
+        h = math.radians(self.yaw)
+        fwd, right = _np((-math.sin(h), 0, -math.cos(h))), _np((math.cos(h), 0, -math.sin(h)))
+        pan = (fwd * (k.any("w", "up") - k.any("s", "down")) + right * (k.any("d", "right") - k.any("a", "left")))
+        self.target = self.target + pan * self.dist * 0.8 * dt
+        if k.wheel:
+            self.dist = max(18.0, min(160.0, self.dist * (0.88 ** k.wheel)))
+        lo, hi = g.level.bounds
+        self.target[0] = min(max(self.target[0], lo[0]), hi[0])
+        self.target[2] = min(max(self.target[2], lo[2]), hi[2])
+        floor = g.level.floor(self.target, radius=8.0)
+        if floor is not None:
+            self.target[1] += (floor[1] - self.target[1]) * min(1.0, dt * 4)
+        g.player.pos = self.target.copy()
+        if k.tap("space"):
+            self.select_all()
+        self.selected = [u for u in self.selected if u.alive]
+        base = next((e for e in g.entities if e.kind == "base" and e.team == g.player_team and e.alive), None)
+        if base is not None:
+            self.income_t += dt
+            if self.income_t >= 1.0:
+                self.income_t -= 1.0
+                g.player.gold += 6
+        if self.order_mark is not None:
+            p, t = self.order_mark
+            self.order_mark = (p, t + dt) if t < 1.2 else None
+
+    def select_all(self):
+        g = self.game
+        self.selected = [u for u in g.entities if u.kind == "unit" and u.alive and u.team == g.player_team]
+
+    def place_camera(self, f):
+        self.frame = f
+        cam = self.game.cam
+        cam.fov, cam.near, cam.far = 50, 0.5, 600
+        cam.target = self.target
+        cam.position = self.target + forward(self.yaw, self.pitch) * self.dist
+
+    def draw(self, r):
+        if self._ring is None:
+            self._ring = scene.Mesh.cube(1.0)
+        for u in self.selected:
+            s = u.radius * 2.2
+            r.draw(self._ring, scene.translate(u.pos[0], u.pos[1] + 0.05, u.pos[2]) @ scene.scale(s, 0.05, s), None,
+                   (0.3, 1.0, 0.4), glow=1.0)
+        if self.order_mark is not None:
+            p, t = self.order_mark
+            self.game.draw_beacon(r, p, (0.3, 1.0, 0.4))
+        for e in self.game.entities:  # health bars over damaged things
+            if e.alive and e.kind in ("unit", "base") and e.max_health and e.health < e.max_health:
+                frac = e.health / e.max_health
+                top = e.pos + _np((0, 3.5 if e.kind == "unit" else 9.0, 0))
+                r.draw(self._ring, scene.translate(*top) @ scene.scale(2.0 * frac, 0.25, 0.25), None,
+                       (1 - frac, frac, 0.2), glow=1.0)
+
+    def hud(self, f, dl):
+        g = self.game
+        imgui.set_next_window_pos((f.width / 2, f.height - 8), imgui.Cond_.always, (0.5, 1.0))
+        imgui.set_next_window_bg_alpha(0.55)
+        imgui.begin("##command", None, imgui.WindowFlags_.no_decoration | imgui.WindowFlags_.always_auto_resize
+                    | imgui.WindowFlags_.no_saved_settings)
+        mine = [u for u in g.entities if u.kind == "unit" and u.alive and u.team == g.player_team]
+        if imgui.button(f"ALL ({len(mine)})", (0, 44)):
+            self.select_all()
+        base = next((e for e in g.entities if e.kind == "base" and e.team == g.player_team and e.alive), None)
+        if base is not None:
+            for kind in g.project.data.get("army", []):
+                if kind["name"] not in base.props.get("trains", [kind["name"]]):
+                    continue
+                imgui.same_line()
+                cost = int(kind.get("cost", 50))
+                if imgui.button(f"{kind['name']} ({cost})", (0, 44)):
+                    if g.player.gold >= cost:
+                        g.player.gold -= cost
+                        g.spawn_unit(kind["name"], g.player_team, near=base)
+                        g.play("build_complete", 0.6)
+                    else:
+                        g.say("Not enough gold.")
+                        g.play("ui_error")
+        imgui.end()
+
+
+def make(mode, game):
+    return {"first_person": FirstPerson, "third_person": ThirdPerson, "commander": Commander}[mode](game)

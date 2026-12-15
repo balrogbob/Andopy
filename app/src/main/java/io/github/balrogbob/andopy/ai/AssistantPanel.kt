@@ -1220,6 +1220,7 @@ class AssistantPanel(
             - Dear ImGui: andopy_gui.imgui is a second GUI toolkit (immediate mode, docking, imgui-bundle-style snake_case API; pyimgui and imgui-bundle don't exist); read the andopy-imgui guide first.
             - 3D: andopy_gui.scene adds meshes (cube/sphere/plane/OBJ/numpy), a lit default shader, textures, render targets and a touch orbit camera on top of andopy_gui.gl (panda3d, ursina, vpython don't exist); read the andopy-scene guide first.
             - Generated 3D models: andopy_gui.procgen draws models from the bundled procibattle generator (tanks, soldiers, RTS buildings, characters with walk/attack clips, items, villages, forests, dungeon levels) with no asset files; read the andopy-procgen guide before writing a 3D game.
+            - Game maker: andopy_gui.maker makes whole 3D games from game.json (play mode, generated levels, placed things) plus Python scripts that subclass maker.Prop/Npc/Enemy/Exit (the game_maker.py example is its editor); read the andopy-maker guide before writing or changing a maker game.
             - The user can install packages with the app's pip screen. Pure-Python packages always work; packages with native code work only if an Android build exists (numpy, pandas and pillow do).
             - Files the script opens are relative to the script's own folder.
             - The user can turn a script and its folder into a standalone Android app (menu: Export as app (APK)); the exported app runs the script the same way, with the environment variable ANDOPY_EXPORTED_APP set to "1".
