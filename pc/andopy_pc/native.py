@@ -109,6 +109,10 @@ def build(name, cpp, out_dir, verbose=False):
     cc.link_shared_object(objects, part, libraries=libs, extra_postargs=link_args, target_lang=lang,
                           build_temp=tmp)
     os.replace(part, out)
+    for extra in (".exp", ".lib"):  # MSVC's import library and exports file: nothing loads them
+        for base in (part, out, os.path.splitext(out)[0]):
+            if os.path.exists(base + extra):
+                os.remove(base + extra)
     return out
 
 
