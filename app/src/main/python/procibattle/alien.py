@@ -24,12 +24,17 @@ horns, tube and fan crests, skull domes, extra eyes, antennae; back
 plates, sails, spikes, bony armour, quills, shoulder spikes; tail clubs,
 tail spikes, tail fans and stings; a dragonfly's long abdomen.
 
-Themes: "prehistoric" (big reptiles and giant bugs, no intelligent life).
+Themes: "prehistoric" (big reptiles and giant bugs, no intelligent life)
+and "furrian" (four-legged folk of animal-like races who rear up on their
+hind legs, and furred animals; see procibattle.furrian). Folk species
+(role "folk") have a culture, and an individual is also a caste: build(sp,
+seed, caste="warrior") dresses and arms it, and clips() gives its clips on
+all fours and reared up.
 """
 
 import math
 
-from . import beast
+from . import beast, furrian
 from .beast import cone, eye, sheet, tube
 from .mesh import Mesh, sphere
 from .names import Names
@@ -39,7 +44,7 @@ LAYOUT = "alien"
 PLANS = {"quadruped": (beast.Quad, beast.quadruped), "biped": (beast.Biped, beast.biped),
          "bug": (beast.Bug, beast.bug), "crawler": (beast.Crawler, beast.crawler),
          "flyer": (beast.Flyer, beast.flyer)}
-ROLES = ["grazer", "hunter", "apex", "critter", "flyer"]
+ROLES = ["grazer", "hunter", "apex", "critter", "flyer", "folk"]
 
 # --------------------------------------------------------------------------- archetypes
 #
@@ -179,7 +184,8 @@ SCALES = ["scales_olive", "scales_teal", "scales_ochre", "scales_rust", "scales_
 HIDES = ["hide_olive", "hide_brown", "hide_ash", "hide_ochre", "spotted_tan", "spotted_grey", "striped_dark"]
 DOWNS = ["down_red", "down_blue", "down_brown", "feathers", "quills", "spotted_tan", "striped_dark"]
 SHELLS = ["chitin_green", "chitin_amber", "chitin_blue", "chitin_dark", "scales_slate", "banded_orange"]
-COATS = {"scales": SCALES + HIDES, "hides": HIDES + ["scales_ochre", "scales_slate"], "downs": DOWNS,
+COATS = {"furs": furrian.FURS,
+         "scales": SCALES + HIDES, "hides": HIDES + ["scales_ochre", "scales_slate"], "downs": DOWNS,
          "shells": SHELLS}
 BELLIES = ["belly_cream", "belly_pale", "hide_ash", "scales_sand"]
 EYES = ["eye_yellow", "eye_amber", "eye_green", "eye_red", "eye_black"]
@@ -203,7 +209,9 @@ THEMES = {
                ("flyer", ["skywing", "dragonfly"]),
                ("critter", ["beetle", "lizard", "millipede"])],
         count=8),
+    "furrian": furrian.THEME,
 }
+ARCHETYPES.update(furrian.ARCHETYPES)
 
 
 # --------------------------------------------------------------------------- species
@@ -232,11 +240,12 @@ def make_species(theme, archetype, seed=0, name=None):
         spec[k] = _jitter(v, rng, a.get("vary", 0.15)) if k not in ("legs", "segments", "eyes", "tail") else v
     for k, options in a.get("choose", {}).items():
         spec[k] = options[int(rng.integers(len(options)))]
-    coats = COATS[a.get("coats", "scales")]
+    coats = a.get("coat_pool") or COATS[a.get("coats", "scales")]
     coat = coats[int(rng.integers(len(coats)))]
-    belly = BELLIES[int(rng.integers(len(BELLIES)))]
+    bellies, eye_pool = a.get("bellies", BELLIES), a.get("eyes", EYES)
+    belly = bellies[int(rng.integers(len(bellies)))]
     accent = ACCENTS[int(rng.integers(len(ACCENTS)))]
-    eyes = EYES[int(rng.integers(len(EYES)))]
+    eyes = eye_pool[int(rng.integers(len(eye_pool)))]
     horn = HORNS[int(rng.integers(len(HORNS)))]
     plan = a["plan"]
     cf, bf = _coat_fields(plan)
@@ -255,6 +264,7 @@ def make_species(theme, archetype, seed=0, name=None):
         glass = a.get("wings") == "glass"
         spec.update(eyes="eye_compound" if glass else eyes, wing_mat="membrane_pale" if glass else
                     ("membrane" if rng.random() < 0.5 else "membrane_pale"), beak_mat=horn, feet="claw")
+    spec.update(a.get("fixed", {}))
     parts = []
     for part, chance, ranges in a.get("parts", []):
         if rng.random() < chance:
@@ -270,6 +280,9 @@ def make_species(theme, archetype, seed=0, name=None):
         "plan": plan, "role": a["role"], "temperament": a["temperament"], "herd": list(a["herd"]),
         "size": size, "spec": spec, "parts": parts, "accent": accent, "voice": list(a["voice"]), "seed": seed,
     }
+    if a.get("folk"):
+        sp["culture"] = furrian.culture(rng)
+        sp["castes"] = list(furrian.CASTES)
     sp["stats"] = _stats(sp)
     return sp
 
@@ -280,7 +293,7 @@ def _stats(sp):
     h, (w, d) = m.meta["height"], m.meta["footprint"]
     bulk = max(0.05, h * w * d)
     health = int(round(min(900, 10 + 25 * bulk ** 0.55)))
-    hit = {"apex": 3.0, "hunter": 2.0, "grazer": 0.9, "critter": 0.5, "flyer": 0.7}[sp["role"]]
+    hit = {"apex": 3.0, "hunter": 2.0, "grazer": 0.9, "critter": 0.5, "flyer": 0.7, "folk": 1.6}[sp["role"]]
     damage = int(round(max(1, hit * (2 + 3 * bulk ** 0.3))))
     return {"health": health, "damage": damage, "walk_speed": m.meta["walk_speed"], "run_speed": m.meta["run_speed"],
             "height": h, "footprint": [w, d]}
@@ -323,15 +336,25 @@ def species(theme="prehistoric", world=0, which=0):
     return sp
 
 
-def build(sp, seed=0):
+def build(sp, seed=0, caste=None):
     """The model of an animal of species sp (a dict from roster()/species()).
-    seed varies the individual: a little in size."""
+    seed varies the individual: a little in size. Folk (sp["culture"]) are
+    dressed for a caste (see procibattle.furrian.CASTES; by default one
+    picked by the seed) and can rear up: meta["upright"]."""
     cls, make = PLANS[sp["plan"]]
-    k = sp["size"] * (1.0 if not seed else float(rng_for("alien-one", sp.get("id"), seed).uniform(0.93, 1.07)))
+    rng = rng_for("alien-one", sp.get("id"), seed)
+    k = sp["size"] * (1.0 if not seed else float(rng.uniform(0.93, 1.07)))
     spec = cls(**{key: tuple(v) if isinstance(v, list) else v for key, v in sp["spec"].items()}).scaled(k)
     m = make(spec, f"{sp['name'].lower()}_{seed}")
     for p in sp["parts"]:
         PARTS[p["part"]](m, k, sp["accent"], sp["spec"], **{a: b for a, b in p.items() if a != "part"})
+    if sp.get("culture"):
+        if caste is None:
+            caste = furrian.pick_caste(rng) if seed else "worker"
+        elif caste not in furrian.CASTES:
+            raise ValueError(f"unknown caste {caste!r}: use one of {list(furrian.CASTES)}")
+        furrian.dress(m, sp, spec, caste, rng)
+        m.meta.update(caste=caste, upright=True)
     m.meta["atlas"] = LAYOUT
     m.meta.update(creature=sp["archetype"], species=sp["name"], theme=sp["theme"], role=sp["role"],
                   temperament=sp["temperament"], voice=_voice(sp["voice"], k))
@@ -344,11 +367,15 @@ def build(sp, seed=0):
     m.meta["footprint"] = [round(x1 - x0, 3), round(z1 - z0, 3)]
     m.meta["rest"] = {n: p.rot for n, p in m.parts.items() if p.rot != beast.ZERO}
     m.meta["root_offset"] = m.parts[m.meta["root"]].offset
+    m.meta["rig"] = {"bones": [{"name": n, "parent": p.parent} for n, p in m.parts.items()]}
     return m
 
 
-def clips(m, kinds=beast.CLIPS):
-    """idle, walk, run, attack, hit and die of a built animal (beast.clips)."""
+def clips(m, kinds=None):
+    """idle, walk, run, attack, hit and die of a built animal (beast.clips);
+    folk also have the reared-up clips (beast.UPRIGHT)."""
+    if kinds is None:
+        kinds = beast.CLIPS + (beast.UPRIGHT if m.meta.get("upright") else [])
     return beast.clips(m, kinds)
 
 
@@ -363,15 +390,19 @@ def _voice(names, size):
 HABITAT = {"grazer": ({"grass", "field", "scrub", "marsh", "park"}, 5.0),
            "hunter": ({"forest", "grass", "scrub"}, 2.5), "apex": ({"grass", "forest", "scrub"}, 0.8),
            "critter": ({"grass", "forest", "scrub", "rock", "sand", "shore", "marsh"}, 7.0),
-           "flyer": ({"grass", "forest", "shore", "water", "rock", "marsh"}, 3.0)}
+           "flyer": ({"grass", "forest", "shore", "water", "rock", "marsh"}, 3.0),
+           "folk": ({"grass", "forest", "scrub", "field", "park"}, 0.6)}  # bands out hunting
 CRAWLS = {"forest", "rock", "scrub"}  # where crawlers and bugs keep to
 
 
-def model_ref(sp, world=None):
-    """How to build a species through the registry: {"asset", "variant", "seed", "params"}."""
-    theme, w, k = sp["id"].split("-")
-    return {"asset": "alien/species", "variant": theme, "seed": int(w if world is None else world),
-            "params": {"index": int(k)}}
+def model_ref(sp, world=None, caste=None):
+    """How to build a species through the registry: {"asset", "variant", "seed", "params"}
+    (folk: of a caste, if given)."""
+    theme, w, k = sp["id"].split("-")[:3]
+    params = {"index": int(k)}
+    if caste:
+        params["caste"] = caste
+    return {"asset": "alien/species", "variant": theme, "seed": int(w if world is None else world), "params": params}
 
 
 def populate(region, theme="prehistoric", world=0, seed=0, density=1.0, keep_clear=None, count=None):
@@ -408,6 +439,7 @@ def populate(region, theme="prehistoric", world=0, seed=0, density=1.0, keep_cle
                 if math.hypot(cx - kx, cz - kz) < kr + spread:
                     continue
             members = []
+            folk = sp.get("culture") is not None
             for j in range(int(rng.integers(lo, hi + 1))):
                 a, d = float(rng.uniform(0, 2 * math.pi)), spread * math.sqrt(float(rng.random())) * (1 if j else 0)
                 x, z = cx + math.cos(a) * d, cz + math.sin(a) * d
@@ -415,8 +447,11 @@ def populate(region, theme="prehistoric", world=0, seed=0, density=1.0, keep_cle
                     continue
                 if sp["role"] != "flyer" and region.type_at(x, z) in ("water", "river"):
                     continue
-                members.append({"pos": [round(x, 2), round(float(region.height_at(x, z)), 2), round(z, 2)],
-                                "yaw": round(float(rng.uniform(0, 360)), 1), "individual": int(rng.integers(1, 9999))})
+                member = {"pos": [round(x, 2), round(float(region.height_at(x, z)), 2), round(z, 2)],
+                          "yaw": round(float(rng.uniform(0, 360)), 1), "individual": int(rng.integers(1, 9999))}
+                if folk:  # a hunting party: hunters, led by a warrior when there are enough of them
+                    member["caste"] = "warrior" if j == 0 and hi > 3 else "hunter"
+                members.append(member)
             if not members:
                 continue
             out.append({"species": sp["id"], "name": sp["name"], "archetype": sp["archetype"], "role": sp["role"],
@@ -445,6 +480,9 @@ def register_foes(species_list):
     from . import encounters, rpg
     ids = []
     for sp in species_list:
+        if sp.get("culture"):
+            ids += _register_folk(sp)
+            continue
         v = sp["id"]
         st = sp["stats"]
         hp = st["health"]
@@ -464,6 +502,41 @@ def register_foes(species_list):
         rpg.DISPLAY[v] = f"{sp['name']} ({sp['label']})"
         theme, world, _ = v.split("-")
         pool = encounters.POOLS.setdefault(f"{theme}-{world}", [])
+        if v not in pool:
+            pool.append(v)
+        ids.append(v)
+    return ids
+
+
+FOLK_FOES = {  # caste: (health, damage, behaviour, tier step, loot)
+    "hunter": (1.0, 1.0, "pack", 0, "humanoid"),
+    "warrior": (1.4, 1.3, "aggressive", 1, "humanoid"),
+    "chief": (2.6, 1.6, "boss", 2, "elite"),
+}
+
+
+def _register_folk(sp):
+    """A folk species' fighting castes as foes: "<id>-hunter", "<id>-warrior", "<id>-chief"."""
+    from . import encounters, rpg
+    st, c = sp["stats"], sp["culture"]
+    theme, world, _ = sp["id"].split("-")[:3]
+    pool = encounters.POOLS.setdefault(f"{theme}-{world}", [])
+    ids = []
+    for caste, (kh, kd, behaviour, step, loot) in FOLK_FOES.items():
+        v = f"{sp['id']}-{caste}"
+        hp = int(st["health"] * kh)
+        dmg = st["damage"] * kd
+        held = c["arms"][caste]
+        if caste == "hunter" and held == "bow":
+            behaviour = "ranged"
+        tier = min(4, (1 if hp < 60 else 2 if hp < 160 else 3) + step)
+        reach = 12.0 if behaviour == "ranged" else round(max(1.2, min(3.0, st["height"] * 0.9)), 2)
+        armour = (1 if c["tech"] == "stone" else 2 if c["tech"] == "bronze" else 3) * (2 if caste != "hunter" else 1)
+        rpg.ENEMIES[v] = (hp, (max(1, int(dmg * 0.7)), max(2, int(dmg * 1.3))), armour, 1.0, reach,
+                          int(hp * 0.6 + dmg * 2), tier, behaviour, furrian.DAMAGE[held], set(), set(), loot)
+        rpg.ENEMY_ASSET[v] = "alien/species"
+        rpg.ENEMY_MODEL[v] = model_ref(sp, caste=caste)
+        rpg.DISPLAY[v] = f"{sp['name']} {caste} ({sp['label']})"
         if v not in pool:
             pool.append(v)
         ids.append(v)

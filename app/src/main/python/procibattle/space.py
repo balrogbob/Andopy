@@ -438,10 +438,11 @@ PLANET_KINDS = {
                       palette=["ice_giant_light", "ice_giant", "ice_giant_dark", "ice_giant_light"]),
 }
 PLANET_KINDS_LIST = list(PLANET_KINDS)
-THEMES = ["prehistoric"]  # procibattle.alien world themes a planet can have
+THEMES = ["prehistoric", "furrian"]  # procibattle.alien world themes a planet can have
 # region styles (procibattle.region) a themed world's lush ground becomes
 THEME_STYLES = {"prehistoric": {"temperate": "prehistoric", "swamp": "prehistoric", "coast": "prehistoric",
-                                "highlands": "prehistoric"}}
+                                "highlands": "prehistoric"},
+                "furrian": {}}  # furrian worlds keep the ordinary styles: grassland, forest, hills
 ROCKY = [k for k, v in PLANET_KINDS.items() if not v.get("gas")]
 
 
@@ -472,9 +473,10 @@ class Planet:
         self.inhabited = bool(k.get("life") and rng.random() < 0.6) if inhabited is None else bool(inhabited)
         if kind == "city":
             self.inhabited = True
-        if theme is None:  # a world with life and nobody on it is often a prehistoric one (procibattle.alien)
+        if theme is None:  # a world with life and no cities is often prehistoric or furrian (procibattle.alien)
             wild = k.get("life") and not self.inhabited and kind != "city"
-            theme = "prehistoric" if wild and rng_for("planet-theme", kind, seed).random() < 0.6 else None
+            roll = rng_for("planet-theme", kind, seed).random()
+            theme = None if not wild else "prehistoric" if roll < 0.45 else "furrian" if roll < 0.75 else None
         elif theme not in THEMES:
             raise ValueError(f"unknown theme {theme!r}: use one of {THEMES}")
         self.theme = theme

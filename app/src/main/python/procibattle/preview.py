@@ -208,7 +208,8 @@ def landing_view(site, step, width=480, height=270, fov=60.0, chunks=2, nature=T
                 if math.hypot(mb["pos"][0] - eye[0], mb["pos"][2] - eye[2]) > 600:
                     continue
                 q = {"asset": ref["asset"], "variant": ref["variant"], "seed": ref["seed"],
-                     "params": dict(ref["params"], individual=mb["individual"]), "pos": mb["pos"],
+                     "params": dict(ref["params"], individual=mb["individual"],
+                                    **({"caste": mb["caste"]} if "caste" in mb else {})), "pos": mb["pos"],
                      "rot": [0.0, math.radians(mb["yaw"]), 0.0]}
                 a, b, c = _instance_tris(q, (0.0, 0.0, 0.0))
                 tris.append(a)

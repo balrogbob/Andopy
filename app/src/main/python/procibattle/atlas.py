@@ -1338,6 +1338,12 @@ ALIEN_SLOTS = [
     # rocks and minerals
     "rock", "rock_grey", "rock_dark", "basalt", "metal_ore", "ore_iron", "ore_copper", "ore_gold", "amber",
     "sulfur", "obsidian", "quartz", "crystal_glow",
+    # furrian folk: fur, face paint, cloth, leather, metal and wood for their gear
+    "fur_grey", "fur_black", "fur_white", "fur_tawny", "fur_dark", "fur_red", "fur_cream", "fur_brown", "fur_sand",
+    "fur_tabby", "fur_spotted", "fur_brindle", "fur_patched", "paint_black", "paint_white", "paint_red",
+    "cloth_red", "cloth_blue", "cloth_green", "cloth_purple", "cloth_white", "cloth_brown", "cloth_tan",
+    "cloth_orange", "cloth_teal", "cloth_maroon", "cloth_woven", "leather", "leather_dark", "rope", "linen",
+    "canvas", "beads", "iron", "steel", "brass", "copper", "gold", "silver", "dark_wood", "wood_light",
 ]
 
 ALIEN_COLOURS = {
@@ -1365,7 +1371,23 @@ ALIEN_COLOURS = {
     "crystal_glow": (110, 230, 240),
 }
 
+ALIEN_COLOURS.update({
+    "fur_grey": (128, 124, 118), "fur_black": (40, 36, 34), "fur_white": (226, 222, 212),
+    "fur_tawny": (180, 132, 76), "fur_dark": (82, 60, 44), "fur_red": (176, 84, 40), "fur_cream": (226, 204, 160),
+    "fur_brown": (120, 82, 50), "fur_sand": (196, 170, 120), "fur_tabby": (170, 120, 70),
+    "fur_spotted": (206, 160, 80), "fur_brindle": (130, 92, 56), "fur_patched": (224, 218, 204),
+    "paint_black": (34, 34, 38), "paint_white": (222, 222, 216), "paint_red": (170, 40, 34),
+    "cloth_red": (150, 30, 36), "cloth_blue": (36, 60, 130), "cloth_green": (50, 100, 56),
+    "cloth_purple": (90, 40, 110), "cloth_white": (226, 222, 210), "cloth_brown": (110, 76, 48),
+    "cloth_tan": (184, 156, 112), "cloth_orange": (210, 110, 40), "cloth_teal": (40, 140, 140),
+    "cloth_maroon": (110, 30, 40), "cloth_woven": (160, 70, 40), "leather": (104, 70, 44),
+    "leather_dark": (60, 40, 28), "rope": (176, 150, 104), "linen": (206, 194, 168), "canvas": (150, 142, 108),
+    "beads": (60, 150, 160), "iron": (58, 58, 60), "steel": (190, 194, 200), "brass": (196, 160, 82),
+    "copper": (184, 104, 64), "gold": (230, 184, 60), "silver": (200, 202, 208), "dark_wood": (70, 46, 30),
+    "wood_light": (186, 146, 96),
+})
+
 ALIEN = register_layout(Layout(
     "alien", ALIEN_SLOTS, 8, 16, ALIEN_COLOURS, unlit={"eye_glow", "crystal_glow"},
     graphic={"banded_green", "banded_orange", "banded_blue", "spotted_tan", "spotted_grey", "striped_dark",
-             "eye_compound"}))
+             "eye_compound", "cloth_woven", "beads", "fur_tabby", "fur_spotted", "fur_patched"}))

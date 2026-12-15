@@ -375,5 +375,89 @@ def quartz(n, rng):
     return img + speckle(n, rng, 4)[:, :, None]
 
 
+# --------------------------------------------------------------------------- furrian folk
+
+def fur_red(n, rng):
+    return _fur(n, rng, A["fur_red"])
+
+
+def fur_cream(n, rng):
+    return _fur(n, rng, A["fur_cream"], 0.4)
+
+
+def fur_brown(n, rng):
+    return _fur(n, rng, A["fur_brown"], 0.7)
+
+
+def fur_sand(n, rng):
+    return _fur(n, rng, A["fur_sand"], 0.45)
+
+
+def fur_tabby(n, rng):
+    """Fur with dark stripes wrapping round the body (across the tile)."""
+    img = _fur(n, rng, A["fur_tabby"])
+    x, y = _xy(n)
+    wave = np.sin((y * 6 + 0.25 * fbm(n, rng, 3, 3) + 0.08 * np.sin(x * 2 * np.pi)) * 2 * np.pi)
+    stripe = wave > 0.45
+    img[stripe] = shade(img[stripe], 0.4)
+    return img
+
+
+def fur_spotted(n, rng):
+    """Golden fur with broken dark rosettes."""
+    img = _fur(n, rng, A["fur_spotted"], 0.45)
+    f1, _, _ = worley(n, 6, rng, 0.9)
+    broken = fbm(n, rng, 12, 2) > 0.42
+    rim = (f1 > 0.1) & (f1 < 0.17) & broken
+    img[rim] = shade(img[rim], 0.25)
+    img[f1 <= 0.1] = shade(img[f1 <= 0.1], 0.8)
+    return img
+
+
+def fur_brindle(n, rng):
+    """Brown fur streaked with fine, wavy dark stripes."""
+    img = _fur(n, rng, A["fur_brindle"])
+    streak = value_noise_aniso(n, 14, 2, rng) > 0.58
+    img[streak] = shade(img[streak], 0.5)
+    return img
+
+
+def fur_patched(n, rng):
+    """Pale fur with large dark patches (piebald)."""
+    img = _fur(n, rng, A["fur_patched"], 0.35)
+    dark = _fur(n, rng, (70, 52, 40), 0.7)
+    patch = fbm(n, rng, 2, 4) > 0.56
+    img[patch] = dark[patch]
+    return img
+
+
+def cloth_woven(n, rng):
+    """Hand-woven cloth: bands of zigzags and stripes in three dyes."""
+    x, y = _xy(n)
+    base = rgb(A["cloth_woven"])[0, 0]
+    img = _fill(n, A["cloth_woven"])
+    band = (y * 4) % 1.0
+    zig = np.abs(((x * 8 + band * 2) % 1.0) - 0.5) * 2
+    img[(band > 0.35) & (band < 0.65) & (np.abs(zig - (band - 0.35) / 0.3) < 0.25)] = rgb((230, 200, 120))[0, 0]
+    img[(band < 0.08) | (band > 0.92)] = rgb((40, 50, 70))[0, 0]
+    img[(band > 0.15) & (band < 0.2)] = mix(base, rgb((230, 220, 200))[0, 0], 0.7)
+    weave = 0.9 + 0.1 * np.sin(x * n * np.pi) * np.sin(y * n * np.pi)
+    return shade(img, weave) + speckle(n, rng, 6)[:, :, None]
+
+
+def beads(n, rng):
+    """Strings of round beads in turquoise, red, cream and black."""
+    x, y = _xy(n)
+    rows, per = 8, 8
+    cy, cx = (y * rows) % 1.0 - 0.5, (x * per + (np.floor(y * rows) % 2) * 0.5) % 1.0 - 0.5
+    d = np.sqrt(cx * cx + cy * cy)
+    pick = (np.floor(x * per + (np.floor(y * rows) % 2) * 0.5) * 7 + np.floor(y * rows) * 3).astype(int) % 4
+    cols = np.array([A["beads"], (170, 50, 40), (230, 220, 190), (30, 30, 34)], float) / 255.0
+    img = cols[pick]
+    img = shade(img, np.clip(1.15 - d * 1.4, 0.3, 1.2))
+    img[d > 0.45] = rgb((90, 70, 50))[0, 0]
+    return img + speckle(n, rng, 4)[:, :, None]
+
+
 PAINTERS = {name: fn for name, fn in globals().items()
             if callable(fn) and not name.startswith("_") and name in A}

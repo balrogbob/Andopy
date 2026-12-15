@@ -196,6 +196,12 @@ gl.run(view, draw)
   `registry.build("alien/species", theme, world, index=k, individual=n)`. `alien.register_foes(rows)`
   makes them rpg foes and an encounter pool `"<theme>-<world>"`. Kit `prehistoric/`: `plant`, `rock`,
   `mineral` (`meta["resource"]`, `meta["amount"]`), `nest`, `fossil`.
+  Furrian worlds (`planet.theme == "furrian"`): three races of four-legged folk per world
+  (`role == "folk"`) plus furred animals. Folk have hands and a culture; `alien.build(sp, n,
+  caste=)` dresses one (worker, hunter, warrior, elder, chief), the held item is part `held_r`
+  and a shield part `shield` (`meta["held"]`). `alien.clips(m)` adds the reared-up clips
+  `beast.UPRIGHT` (idle_up, walk_up, run_up, attack_up, hit_up, die_up, rise, drop); any
+  quadruped can use them. Foes: `"<id>-hunter"`, `"<id>-warrior"`, `"<id>-chief"`.
 
 ## Drawing
 - `procgen.Static(model)`: everything in one mesh per atlas. Cheapest: scenery, buildings, levels.

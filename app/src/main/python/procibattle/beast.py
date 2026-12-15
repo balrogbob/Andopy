@@ -4,6 +4,7 @@ slimes, built like the figures from rigid pivoted parts, with clips.
     from procibattle import beast
     m = beast.quadruped(beast.Quad(length=1.1, shoulder=0.8), "wolf")
     clips = beast.clips(m)          # idle, walk, run, attack, hit, die
+    up = beast.clips(m, beast.UPRIGHT)  # the same, reared up on its hind legs
 
 Every body faces +Z with its feet (or a flyer's hover point) over y = 0.
 The kits/creatures.py kit fills in the specs; this module only knows body
@@ -11,7 +12,11 @@ plans:
 
   quadruped  body > neck > head > jaw, a tail chain, four legs of
              upper > lower > foot (straight, digitigrade or sprawling),
-             optional wings
+             optional wings; with hands=True the forepaws have fingers
+             and hand sockets. Any quadruped can also rear up and go about
+             hunched on its hind legs: the UPRIGHT clips (idle_up, walk_up,
+             run_up, attack_up, hit_up, die_up, and rise and drop between
+             the two stances)
   bug        thorax > head (fangs or mandibles), abdomen (and a curled tail
              with a sting), pairs of legs of coxa > femur > tibia, optional
              pincers
@@ -152,17 +157,20 @@ class Spec:
 class Quad(Spec):
     """A four-legged beast. stance: "straight" (bears, boars), "digitigrade"
     (dogs, cats: the hind leg's hock high) or "sprawl" (lizards).
-    ears: None, "pointy", "round" or "small"; tail: None, "thin", "bushy" or
+    ears: None, "pointy", "round", "small", "long" (a hare's), "floppy" (a
+    hound's) or "tufted" (a lynx's); tail: None, "thin", "bushy" or
     "thick", tail_lift its angle at the root (negative droops) and tail_curl the
-    bend at each joint after it; horns: None, "ram", "straight" or "back"; mats: coat, belly, skin
-    (nose and pads), feet (claws or hooves), eyes, mane, horn."""
+    bend at each joint after it; horns: None, "ram", "straight", "back" or
+    "antlers"; hands: forepaws with fingers and a thumb (and hand sockets);
+    mats: coat, belly, skin (nose and pads), feet (claws or hooves), eyes,
+    mane, horn."""
     DEFAULTS = dict(length=1.0, shoulder=0.75, chest=(0.17, 0.21), hips=(0.15, 0.17), tuck=0.25,
                     neck=0.28, neck_r=0.085, neck_angle=0.55, head=0.2, head_r=0.085, snout=0.14, snout_r=0.045,
                     leg_r=0.05, paw=0.06, stance="digitigrade", ears="pointy", ear=0.07, tail="bushy",
                     tail_len=0.45, tail_r=0.05, tail_lift=-0.6, horns=None, horn=0.2, tusks=0.0, fangs=True,
                     mane=False, spines=0, wings=0.0, hooves=False, tail_mat=None, tail_curl=0.25,
                     coat="fur_grey", belly="fur_white", skin="paint_black", feet="claw", eyes="eye_yellow",
-                    mane_mat=None, horn_mat="horn", wing_mat="membrane")
+                    mane_mat=None, horn_mat="horn", wing_mat="membrane", hands=False)
     LENGTHS = ["length", "shoulder", "chest", "hips", "neck", "neck_r", "head", "head_r", "snout", "snout_r",
                "leg_r", "paw", "ear", "tail_len", "tail_r", "horn", "tusks", "wings"]
 
@@ -301,6 +309,11 @@ def quadruped(q, name="beast"):
             l_ = u * ratio
             legs[leg] = _leg(m, q, leg, at, u, l_, (a, 0.0, 0.0), (b, 0.0, 0.0), (-(a + b), 0.0, 0.0), front, s)
     m.meta["legs"] = legs
+    if q.hands:  # where a held item goes: the grip, pointing up the forearm
+        from .assembly import add_socket
+        for side, s in (("r", -1), ("l", 1)):
+            add_socket(m, f"hand_{side}", (s * q.paw * 0.75, -q.paw * 0.05, q.paw * 0.4), (0.0, 1.0, 0.0),
+                       (0.0, 0.0, 1.0), part=f"foot_f{side}", size=q.paw, kind="hand")
 
     if q.wings:
         for side, s in (("l", 1), ("r", -1)):
@@ -339,6 +352,17 @@ def _skull(q):
         elif q.ears == "small":
             m.merge(sphere(e * 0.35, q.coat, 3, 5, center=add(base, (s * e * 0.25, e * 0.1, -e * 0.1)),
                            stretch=(1.0, 0.8, 0.5)))
+        elif q.ears == "long":  # tall, narrow and upright
+            m.merge(sphere(e * 0.5, q.coat, 4, 6, center=add(base, (s * e * 0.2, e * 0.9, -e * 0.15)),
+                           stretch=(0.45, 2.0, 0.22)))
+        elif q.ears == "floppy":  # hanging down beside the head
+            m.merge(sphere(e * 0.5, q.coat, 4, 6, center=add(base, (s * (hr * 0.25 + e * 0.12), -e * 0.45, 0.0)),
+                           stretch=(0.28, 1.4, 0.8)))
+        elif q.ears == "tufted":  # pointy, with a dark tuft at the tip
+            top = add(base, (s * e * 0.3, e * 1.1, -e * 0.15))
+            m.merge(cone(base, top, e * 0.4, q.coat, 4))
+            m.merge(cone(add(top, (0.0, -e * 0.15, 0.0)), add(top, (s * e * 0.05, e * 0.4, 0.0)), e * 0.08,
+                         "paint_black" if q.skin == "paint_black" else q.skin, 3))
         if q.horns == "ram":  # a curl back, down and forward beside the head
             pts = [add(base, (s * hr * 0.1 * k, q.horn * 0.25 * math.sin(k * 1.1), -q.horn * 0.35 * math.sin(k * 0.8)
                               + (q.horn * 0.3 * (k - 2.5) if k > 3 else 0.0))) for k in range(6)]
@@ -348,6 +372,17 @@ def _skull(q):
                          q.horn * 0.15, q.horn_mat))
         elif q.horns == "back":
             m.merge(cone(base, add(base, (s * q.horn * 0.15, q.horn * 0.35, -q.horn)), q.horn * 0.13, q.horn_mat))
+        elif q.horns == "antlers":  # a beam up and back, tines branching forward
+            h = q.horn
+            beam = [base, add(base, (s * h * 0.25, h * 0.45, -h * 0.1)), add(base, (s * h * 0.45, h * 0.85, -h * 0.2)),
+                    add(base, (s * h * 0.55, h * 1.15, -h * 0.1))]
+            m.merge(tube(beam, [h * 0.07, h * 0.06, h * 0.05, h * 0.02], q.horn_mat, 5))
+            for k, (u, length) in enumerate(((0.3, 0.45), (0.6, 0.4), (0.85, 0.3))):
+                i = min(2, int(u * 3))
+                a, b = beam[i], beam[i + 1]
+                at = add(a, mul(sub(b, a), u * 3 - i))
+                m.merge(cone(at, add(at, (s * h * 0.1 * k, h * length * 0.7, h * length * 0.7)), h * 0.04,
+                             q.horn_mat, 4))
         if q.fangs:  # upper fangs hanging over the lower jaw
             f = (s * sr * 0.55, drop - sr * 0.6, tip - sr * 0.5)
             m.merge(cone(f, add(f, (0.0, -sr * 0.65, 0.0)), sr * 0.16, "claw", 4))
@@ -377,7 +412,16 @@ def _leg(m, q, leg, at, u, l_, rot_u, rot_l, rot_f, front, s):
           (0.0, -u, 0.0), rot_l, parent=f"upper_{leg}")
     p = q.paw
     foot = Mesh()
-    if q.hooves:
+    if front and q.hands and not q.hooves:  # a palm with four fingers and a thumb
+        foot.merge(box(p * 1.1, p * 0.5, p * 1.0, q.coat, center=(0.0, -p * 0.25, p * 0.25)))
+        for k in (-1.5, -0.5, 0.5, 1.5):
+            c = (k * p * 0.27, -p * 0.3, p * 0.72)
+            tip = add(c, (k * p * 0.04, -p * 0.12, p * 0.45))
+            foot.merge(tube([c, tip], [p * 0.11, p * 0.08], q.coat, 5))
+            foot.merge(cone(tip, add(tip, (0.0, -p * 0.08, p * 0.12)), p * 0.05, q.feet, 3))
+        t = (-s * p * 0.55, -p * 0.2, p * 0.35)  # the thumb, on the inside
+        foot.merge(tube([t, add(t, (-s * p * 0.25, -p * 0.05, p * 0.3))], [p * 0.12, p * 0.08], q.coat, 5))
+    elif q.hooves:
         foot.merge(cylinder(p * 0.5, p * 0.6, p * 0.5, q.feet, 7, center=(0.0, -p * 0.25, p * 0.1)))
     else:
         foot.merge(box(p * 1.1, p * 0.5, p * 1.4, q.coat, center=(0.0, -p * 0.25, p * 0.35)))
@@ -386,6 +430,142 @@ def _leg(m, q, leg, at, u, l_, rot_u, rot_l, rot_f, front, s):
             foot.merge(cone(c, add(c, (0.0, -p * 0.17, p * 0.3)), p * 0.09, q.feet, 4))
     m.add(f"foot_{leg}", foot, (0.0, -l_, 0.0), rot_f, parent=f"lower_{leg}")
     return {"length": u + l_, "front": front, "side": s, "upper": u, "lower": l_}
+
+
+# --------------------------------------------------------------------------- quadrupeds standing up
+
+UPRIGHT = ["idle_up", "walk_up", "run_up", "attack_up", "hit_up", "die_up", "rise", "drop"]
+UPRIGHT_GAIT = {"walk_up": (18, 0.38, 0.6, 0.95), "run_up": (12, 0.6, 0.95, 0.72)}  # frames, swing, lift, lean
+HUNCH = 0.95  # how far the body rears up (radians): hunched, not straight
+
+
+def upright_pose(m, lean=HUNCH):
+    """Rotations (added to the rest pose) that rear a quadruped up onto its
+    hind legs, hunched forward by the rest of a right angle: the hind legs
+    turn back under the hips, the forelegs hang as arms reaching a little
+    forward, and the neck, head and tail turn so the face looks ahead."""
+    r = {"body": (-lean, 0.0, 0.0)}
+    for leg, info in m.meta["legs"].items():
+        if info["front"]:
+            r[f"upper_{leg}"] = (lean - 0.35, 0.0, -info["side"] * 0.12)
+            r[f"lower_{leg}"] = (-0.35, 0.0, 0.0)
+            r[f"foot_{leg}"] = (0.25, 0.0, 0.0)
+        else:
+            r[f"upper_{leg}"] = (lean, 0.0, 0.0)
+    if "neck" in m.parts:
+        r["neck"] = (lean * 0.75, 0.0, 0.0)
+        r["head"] = (lean * 0.25, 0.0, 0.0)
+    for k, n in enumerate(m.meta.get("tail", [])):
+        r[n] = (lean * 0.8 if k == 0 else 0.05, 0.0, 0.0)
+    for n in m.parts:
+        if n.startswith("wing_"):
+            r[n] = (lean * 0.5, 0.0, 0.0)
+    return r
+
+
+def _with(base, extra):
+    out = dict(base)
+    for n, v in extra.items():
+        out[n] = _plus(out.get(n, ZERO), v)
+    return out
+
+
+def _upright_frames(kind, m):
+    L = m.meta["length"]
+    legs = m.meta["legs"]
+    tail = m.meta.get("tail", [])
+    arms = {leg: info for leg, info in legs.items() if info["front"]}
+    hind = {leg: info for leg, info in legs.items() if not info["front"]}
+    base = upright_pose(m)
+
+    def tail_sway(r, t, amount):
+        for k, n in enumerate(tail):
+            r[n] = _plus(r.get(n, ZERO), (0.0, amount * math.sin(TAU * t - k * 0.8), 0.0))
+        return r
+
+    frames = []
+    if kind == "idle_up":  # breathing, looking about, the arms hanging loose
+        for i in range(20):
+            t = i / 20
+            r = {"body": (0.03 * math.sin(TAU * t), 0.0, 0.0), "neck": (-0.03 * math.sin(TAU * t), 0.0, 0.0),
+                 "head": (0.0, 0.3 * math.sin(TAU * t), 0.05 * math.sin(TAU * t * 2))}
+            for leg, info in arms.items():
+                r[f"upper_{leg}"] = (0.06 * math.sin(TAU * t + info["side"]), 0.0, 0.0)
+            frames.append(pose(m, tail_sway(_with(base, r), t, 0.15)))
+        return frames, FPS, True, "hind"
+    if kind in ("walk_up", "run_up"):  # a rolling, bow-legged gait, the arms swinging against the legs
+        n, swing, lift, lean = UPRIGHT_GAIT[kind]
+        base = upright_pose(m, lean)
+        run = kind == "run_up"
+        for i in range(n):
+            t = i / n
+            r = {}
+            for leg, info in hind.items():
+                a = TAU * (t + (0.0 if info["side"] > 0 else 0.5))
+                du, dl = -swing * math.sin(a), lift * max(0.0, math.cos(a))
+                du -= dl * 0.5
+                r[f"upper_{leg}"], r[f"lower_{leg}"] = (du, 0.0, info["side"] * 0.08), (dl, 0.0, 0.0)
+                r[f"foot_{leg}"] = (-(du + dl) * 0.7, 0.0, 0.0)
+            for leg, info in arms.items():
+                a = TAU * (t + (0.5 if info["side"] > 0 else 0.0))
+                r[f"upper_{leg}"] = (-swing * (1.1 if run else 0.8) * math.sin(a), 0.0, 0.0)
+                r[f"lower_{leg}"] = (-0.5 if run else -0.1 * (1 + math.sin(a)), 0.0, 0.0)
+            roll = 0.07 * math.sin(TAU * t)  # the waddle: rolling over each foot in turn
+            r["body"] = (0.04 * math.sin(TAU * t * 2), 0.06 * math.sin(TAU * t), roll)
+            r["neck"] = (-0.04 * math.sin(TAU * t * 2), -0.05 * math.sin(TAU * t), -roll * 0.6)
+            frames.append(pose(m, tail_sway(_with(base, r), t, 0.2 if run else 0.12)))
+        return frames, FPS, True, "hind"
+    if kind == "attack_up":  # rears back with the right arm raised, then strikes down and forward
+        rr, ll = "upper_fr", "upper_fl"
+        wind = {"body": (0.25, 0.0, 0.0), rr: (-2.5, 0.0, 0.25), "lower_fr": (-0.5, 0.0, 0.0),
+                ll: (-0.4, 0.0, 0.0), "neck": (-0.15, 0.0, 0.0), "jaw": (0.25, 0.0, 0.0)}
+        strike = {"body": (-0.25, 0.0, 0.0), rr: (-1.1, 0.0, 0.0), "lower_fr": (0.1, 0.0, 0.0),
+                  ll: (0.3, 0.0, 0.0), "neck": (0.2, 0.0, 0.0), "jaw": (0.6, 0.0, 0.0)}
+        for leg, info in hind.items():
+            strike[f"upper_{leg}"] = (0.25 if info["side"] < 0 else -0.25, 0.0, 0.0)
+        keys = [(0.0, {}, {}), (0.35, wind, {"body": (0.0, 0.0, -L * 0.08)}),
+                (0.6, strike, {"body": (0.0, 0.0, L * 0.22)}), (0.72, strike, {"body": (0.0, 0.0, L * 0.22)}),
+                (1.0, {}, {})]
+        for i in range(12):
+            r, mv = _keyed(keys, i / 11)
+            frames.append(pose(m, _with(base, r), mv))
+        return frames, FPS, False, "hind"
+    if kind == "hit_up":  # rocked back, arms flung up
+        hurt = {"body": (-0.3, 0.0, 0.1), "neck": (-0.4, 0.0, 0.0), "jaw": (0.45, 0.0, 0.0),
+                "upper_fr": (-0.6, 0.0, 0.0), "upper_fl": (-0.5, 0.0, 0.0)}
+        keys = [(0.0, {}, {}), (0.3, hurt, {"body": (0.0, 0.0, -L * 0.12)}), (1.0, {}, {})]
+        for i in range(7):
+            r, mv = _keyed(keys, i / 6)
+            frames.append(pose(m, _with(base, r), mv))
+        return frames, FPS, False, "hind"
+    if kind == "die_up":  # the knees go, then it topples forward onto its side
+        for i in range(16):
+            t = min(1.0, i / 12)
+            e = t * t * (3 - 2 * t)
+            k = min(1.0, t * 2)
+            r = {"body": (HUNCH * e, 0.0, e * math.pi / 2), "neck": (0.3 * e, 0.0, 0.0), "head": (0.2 * e, 0.0, 0.0),
+                 "jaw": (0.4 * e, 0.0, 0.0)}
+            for leg, info in legs.items():
+                if info["front"]:
+                    r[f"upper_{leg}"] = (-0.6 * e, 0.0, 0.0)
+                else:
+                    r[f"upper_{leg}"], r[f"lower_{leg}"] = (-0.7 * k, 0.0, 0.0), (0.6 * k, 0.0, 0.0)
+            for j, nm in enumerate(tail):
+                r[nm] = (-0.4 * e if j == 0 else 0.0, 0.0, 0.0)
+            frames.append(pose(m, _with(base, r)))
+        return frames, FPS, False, "all"
+    if kind in ("rise", "drop"):  # from all fours up onto the hind legs, or back down
+        n = 10
+        for i in range(n):
+            t = i / (n - 1)
+            t = t if kind == "rise" else 1.0 - t
+            e = t * t * (3 - 2 * t)
+            r = {k: tuple(c * e for c in v) for k, v in base.items()}
+            for leg, info in arms.items():  # the arms push off: bent through the middle of the move
+                r[f"lower_{leg}"] = _plus(r.get(f"lower_{leg}", ZERO), (-0.6 * math.sin(math.pi * e), 0.0, 0.0))
+            frames.append(pose(m, r))
+        return frames, FPS, False, "feet"
+    raise ValueError(f"unknown upright clip {kind!r}: use one of {UPRIGHT}")
 
 
 # --------------------------------------------------------------------------- bugs
@@ -775,6 +955,8 @@ def _feet(m):
 
 
 def _quad_frames(kind, m):
+    if kind in UPRIGHT:
+        return _upright_frames(kind, m)
     L = m.meta["length"]
     legs = m.meta["legs"]
     tail = m.meta["tail"]
@@ -1196,7 +1378,11 @@ def clips(m, kinds=CLIPS):
     lying on it."""
     out = {}
     feet = _feet(m)
+    hind = [n for n in feet if n.startswith("foot_b")]
     for kind in kinds:
         frames, fps, loop, ground = FRAMES[m.meta["plan"]](kind, m)
-        out[kind] = {"models": [place(f, ground, feet) for f in frames], "fps": fps, "loop": loop, "rigid": True}
+        on = feet
+        if ground == "hind":  # standing up: on the hind feet only
+            ground, on = "feet", hind
+        out[kind] = {"models": [place(f, ground, on) for f in frames], "fps": fps, "loop": loop, "rigid": True}
     return out
