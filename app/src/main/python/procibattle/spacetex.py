@@ -301,9 +301,74 @@ def orbit_line(n, rng):
     return _fill(n, C["orbit_line"]).astype(float)
 
 
+# ---------------------------------------------------------------------------- on the ground
+
+def alien_skin(n, rng):
+    """Organic hide: soft cells with darker veins between them."""
+    w = _edges(n, 6, rng)
+    out = shade(_fill(n, C["alien_skin"]), (0.75 + 0.35 * np.clip(w * 5, 0, 1) + 0.1 * fbm(n, rng, 4, 3))[..., None])
+    return np.clip(out, 0, 255)
+
+
+def alien_frond(n, rng):
+    """Leaf: a rib down the middle (v) and veins slanting off it."""
+    x, y = _xy(n)
+    rib = np.exp(-((x - 0.5) / 0.03) ** 2)
+    veins = (np.sin((y * 10 + np.abs(x - 0.5) * 8) * np.pi * 2) > 0.85) * 0.12
+    out = shade(_fill(n, C["alien_frond"]), (0.85 + 0.2 * fbm(n, rng, 3, 3) + rib * 0.4 - veins)[..., None])
+    return np.clip(out, 0, 255)
+
+
+def alien_cap(n, rng):
+    """A fungal cap: warm colour with pale spots."""
+    out = shade(_fill(n, C["alien_cap"]), (0.85 + 0.25 * fbm(n, rng, 4, 3))[..., None])
+    f1, _, _ = worley(n, 5, rng)
+    out[f1 < 0.18] = (236, 220, 200)
+    return np.clip(out, 0, 255)
+
+
+def bio_glow(n, rng):
+    """Bioluminescence (unlit): bright cells fading at their edges."""
+    w = _edges(n, 5, rng)
+    out = shade(_fill(n, C["bio_glow"]), (0.55 + 0.5 * np.clip(w * 4, 0, 1))[..., None])
+    return np.clip(out, 0, 255)
+
+
+def pad_concrete(n, rng):
+    """Landing-pad slabs: poured panels with seams and scorch."""
+    x, y = _xy(n)
+    out = shade(_fill(n, C["pad_concrete"]), (0.88 + 0.15 * fbm(n, rng, 4, 4))[..., None])
+    seam = ((x % 0.5) < 0.02) | ((y % 0.5) < 0.02)
+    out[seam] = shade(rgb(C["pad_concrete"]), 0.6)[0, 0]
+    scorch = fbm(n, rng, 2, 3) > 0.62
+    out[scorch] = out[scorch] * 0.7
+    return np.clip(out + speckle(n, rng, 4)[:, :, None], 0, 255)
+
+
+def pad_marking(n, rng):
+    """Pad paint: a yellow band with black chevrons across it."""
+    x, y = _xy(n)
+    out = _fill(n, C["pad_marking"]).astype(float)
+    chev = ((x + np.abs(y - 0.5)) * 4) % 1 < 0.35
+    out[chev] = (34, 34, 36)
+    wear = fbm(n, rng, 6, 3) > 0.66
+    out[wear] = out[wear] * 0.6 + np.array(C["pad_concrete"]) * 0.4
+    return np.clip(out, 0, 255)
+
+
+def dome_glass(n, rng):
+    """Glazing in a triangular frame: tinted panes between struts."""
+    x, y = _xy(n)
+    strut = ((x % 0.5) < 0.04) | ((y % 0.5) < 0.04) | (np.abs((x + y) % 0.5) < 0.03)
+    out = shade(_fill(n, C["dome_glass"]), (0.8 + 0.3 * (1 - y) + 0.08 * fbm(n, rng, 3, 3))[..., None])
+    out[strut] = (200, 204, 210)
+    return np.clip(out, 0, 255)
+
+
 PAINTERS = {f.__name__: f for f in (
     rock_grey, rock_dark, regolith, ice_rock, metal_ore, crystal, crystal_glow, frost, lava, city_grid, corona,
-    solar_panel, radiator, hab_module, station_windows, dock_lights, gate_energy, gate_metal, truss, orbit_line)}
+    solar_panel, radiator, hab_module, station_windows, dock_lights, gate_energy, gate_metal, truss, orbit_line,
+    alien_skin, alien_frond, alien_cap, bio_glow, pad_concrete, pad_marking, dome_glass)}
 for _n in ("deep_ocean", "ocean", "toxic_sea", "ice_sea"):
     PAINTERS[_n] = _sea(_n)
 for _n in ("forest", "jungle", "grassland", "savanna", "tundra"):

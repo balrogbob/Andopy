@@ -79,7 +79,32 @@ STYLES = {
                    desert=False, snow=12.0, marsh=0.0, ponds=0.3, season="winter"),
     "swamp": dict(palette="swamp", relief=14.0, land=0.25, mountains=0.0, rivers=1.4, forest=0.45,
                   desert=False, snow=None, marsh=0.5, ponds=0.6, season="summer"),
+    # other worlds (procibattle.landing): liquid is what fills seas and rivers (None: dry beds),
+    # craters: how many impact bowls, flora: the scatter set (alien plants and rock formations)
+    "barren": dict(palette="barren", relief=60.0, land=2.0, mountains=0.5, rivers=0.0, forest=0.0,
+                   desert=False, snow=None, marsh=0.0, ponds=0.0, season="summer", liquid=None, craters=1.0,
+                   flora="barren"),
+    "rust": dict(palette="rust", relief=70.0, land=1.6, mountains=0.7, rivers=0.6, forest=0.0,
+                 desert=True, snow=None, marsh=0.0, ponds=0.0, season="summer", liquid=None, craters=0.4,
+                 flora="rust"),
+    "volcanic": dict(palette="volcanic", relief=80.0, land=0.45, mountains=0.9, rivers=1.2, forest=0.35,
+                     desert=False, snow=None, marsh=0.0, ponds=0.0, season="summer", liquid="lava", craters=0.0,
+                     flora="volcanic"),
+    "toxic": dict(palette="toxic", relief=24.0, land=0.3, mountains=0.2, rivers=1.0, forest=0.4,
+                  desert=False, snow=None, marsh=0.4, ponds=0.4, season="summer", liquid="toxic", craters=0.0,
+                  flora="toxic"),
+    "crystal": dict(palette="crystal", relief=60.0, land=1.4, mountains=0.8, rivers=0.0, forest=0.3,
+                    desert=False, snow=None, marsh=0.0, ponds=0.0, season="summer", liquid=None, craters=0.3,
+                    flora="crystal"),
+    "frozen": dict(palette="frozen", relief=50.0, land=1.2, mountains=0.6, rivers=0.5, forest=0.3,
+                   desert=False, snow=None, marsh=0.0, ponds=0.0, season="winter", liquid=None, craters=0.2,
+                   flora="frozen"),
+    "dust": dict(palette="dust", relief=45.0, land=1.5, mountains=0.5, rivers=0.5, forest=0.0,
+                 desert=True, snow=None, marsh=0.0, ponds=0.0, season="summer", liquid=None, craters=0.3,
+                 flora="dust"),
 }
+ALIEN = [k for k, v in STYLES.items() if v.get("flora")]
+LIQUIDS = {"water": "water", "lava": "lava", "toxic": "toxic_sea"}  # wilds material of each liquid
 GROUND = {  # wilds-atlas material of each ground type, per palette
     "temperate": dict(water="sand", river="gravel", shore="sand", grass="grass", forest="forest_floor",
                       scrub="dry_grass", sand="sand", marsh="mud", rock="rock", snow="snow", field="dirt",
@@ -93,13 +118,37 @@ GROUND = {  # wilds-atlas material of each ground type, per palette
     "swamp": dict(grass="moss", forest="mud", scrub="grass", marsh="mud", lot="grass", site="grass",
                   shore="mud", river="mud", field="mud"),
 }
+GROUND.update({
+    "barren": dict(grass="crater_dust", forest="crater_dust", scrub="gravel", sand="crater_dust", shore="gravel",
+                   rock="rock", snow="ice", marsh="ash", river="gravel", water="gravel", field="crater_dust",
+                   track="gravel", road="gravel", street="gravel", lot="gravel", site="gravel", park="crater_dust"),
+    "rust": dict(grass="rust_dust", forest="rust_dust", scrub="red_sand", sand="rust_dust", shore="red_sand",
+                 rock="red_rock", river="red_sand", water="red_sand", field="red_sand", track="red_sand",
+                 lot="cracked_earth", site="cracked_earth", park="rust_dust", marsh="red_sand", snow="salt"),
+    "volcanic": dict(grass="ash", forest="char", scrub="char", sand="ash", shore="basalt", rock="basalt",
+                     snow="obsidian", river="basalt", water="basalt", marsh="char", field="ash", track="gravel",
+                     lot="gravel", site="gravel", park="ash"),
+    "toxic": dict(grass="toxic_land", forest="moss", scrub="mud", sand="toxic_land", shore="mud", rock="moss_stone",
+                  marsh="mud", river="mud", water="mud", field="mud", track="mud", lot="gravel", site="gravel",
+                  park="moss", snow="salt"),
+    "crystal": dict(grass="gravel", forest="crater_dust", scrub="gravel", sand="salt", shore="salt", rock="rock",
+                    snow="salt", marsh="salt", river="gravel", water="gravel", field="gravel", track="gravel",
+                    lot="gravel", site="gravel", park="crater_dust"),
+    "frozen": dict(grass="snow", forest="ice", scrub="gravel", sand="snow", shore="ice", rock="rock", snow="snow",
+                   marsh="ice", river="ice", water="ice", field="snow", track="gravel", road="gravel", street="gravel",
+                   lot="gravel", site="gravel", park="snow"),
+    "dust": dict(grass="sand", forest="dune", scrub="sand", sand="dune", shore="sand", rock="sandstone",
+                 river="sand", water="sand", field="sand", track="gravel", lot="cracked_earth", site="cracked_earth",
+                 park="sand", marsh="sand", snow="salt"),
+})
 ERA_GROUND = {"western": dict(lot="dry_grass", street="dirt", site="dry_grass"),
               "medieval": dict(lot="dirt", street="mud", site="grass"),
               "cyber": dict(lot="gravel", street="gravel", site="gravel", park="moss")}
 
 
 def ground_material(palette, era, kind):
-    if kind in ERA_GROUND.get(era, {}) and not (palette == "arctic" and kind == "park"):
+    if kind in ERA_GROUND.get(era, {}) and not (palette == "arctic" and kind == "park") \
+            and not STYLES.get(palette, {}).get("flora"):
         return ERA_GROUND[era][kind]
     return GROUND.get(palette, {}).get(kind) or GROUND["temperate"][kind]
 
@@ -206,7 +255,7 @@ def _turned(box, turn):
 # --------------------------------------------------------------------------- world noise
 
 def _hash(ix, iz, seed):
-    h = (ix * 374761393 + iz * 668265263 + seed * 2246822519) & 0xFFFFFFFF
+    h = (ix * 374761393 + iz * 668265263 + ((int(seed) * 2246822519) & 0xFFFFFFFF)) & 0xFFFFFFFF
     h = ((h ^ (h >> 13)) * 1274126177) & 0xFFFFFFFF
     return (h ^ (h >> 16)).astype(np.float64) / 4294967296.0
 
@@ -244,6 +293,23 @@ def _spread(n, k=2.6):
     return np.clip((n - 0.5) * k + 0.5, 0.0, 1.0)
 
 
+def _craters(x, z, seed, amount, relief, cell=420.0):
+    """Impact bowls with raised rims: one chance per cell of a cell-sized grid."""
+    out = np.zeros(np.shape(x))
+    gx, gz = np.floor(x / cell).astype(np.int64), np.floor(z / cell).astype(np.int64)
+    for di in (-1, 0, 1):
+        for dj in (-1, 0, 1):
+            ix, iz = gx + di, gz + dj
+            here = _hash(ix, iz, seed) < 0.35 * amount
+            cx = (ix + 0.2 + 0.6 * _hash(ix, iz, seed + 1)) * cell
+            cz = (iz + 0.2 + 0.6 * _hash(ix, iz, seed + 2)) * cell
+            rad = cell * (0.12 + 0.3 * _hash(ix, iz, seed + 3) ** 2)
+            a = np.hypot(x - cx, z - cz) / rad
+            bowl = np.where(a < 1.0, (a * a - 1.0) * 0.32, 0.0) + 0.1 * np.exp(-((a - 1.0) / 0.22) ** 2)
+            out = out + np.where(here & (a < 1.8), bowl * np.minimum(rad * 0.5, relief * 0.6), 0.0)
+    return out
+
+
 def terrain(x, z, seed, style="temperate"):
     """Ground height (metres, sea at 0), river channel (0..1), river surface
     (metres) and moisture (0..1) at world points: the same anywhere for a seed."""
@@ -258,6 +324,8 @@ def terrain(x, z, seed, style="temperate"):
     ridge = 1.0 - np.abs(2 * _spread(fbm(x, z, 1300.0, s + 4, 5), 1.6) - 1)
     mount = ridge ** 2.2 * mask * relief * 2.0 * land
     h = base + hills + mount
+    if sp.get("craters"):
+        h = h + _craters(x, z, s + 11, sp["craters"], relief)
     if sp["ponds"]:
         pond = _smooth(0.66, 0.74, fbm(x, z, 300.0, s + 8, 3)) * sp["ponds"]
         h = h * (1 - pond) + (-1.5) * pond
@@ -411,7 +479,8 @@ class Region:
         """Everything but the instances, as plain data (region.json)."""
         return {
             "format": "procibattle.region/1", "name": self.name, "style": self.style, "era": self.era,
-            "seed": self.seed, "size": self.size, "at": list(self.at), "cell_m": CELL, "chunk_cells": CHUNK,
+            "seed": self.seed, "size": self.size, "at": list(self.at), "cell_m": CELL,
+            "liquid": self.spec.get("liquid", "water"), "chunk_cells": CHUNK,
             "chunks": self.size // CHUNK, "extent": [-self.half, -self.half, self.half, self.half],
             "origin_world": [round(self.origin[0], 3), round(self.origin[1], 3)],
             "coordinates": "metres, +y up, +x east, +z south, centred on the region; cells (i, j) = (east, south)",
@@ -570,7 +639,8 @@ def _shape_land(r):
         snowline = sp["snow"] + (fbm(CX, CZ, 200.0, r.seed + 13, 3) - 0.5) * 20
         t[hc > snowline] = T["snow"]
     water = np.full((n, n), np.nan)
-    sea = hc < 0.0
+    liquid = sp.get("liquid", "water")
+    sea = (hc < 0.0) if liquid else np.zeros((n, n), bool)
     near = sea.copy()
     for _ in range(2):
         p = np.pad(near, 1, mode="edge")
@@ -578,7 +648,7 @@ def _shape_land(r):
     t[near & (hc < 2.5) & ~sea] = T["shore"]
     water[sea] = 0.0
     river = (rch > 0.5) & ~sea
-    if sp["desert"]:                      # dry riverbeds
+    if sp["desert"] or not liquid:        # dry riverbeds
         t[river] = T["sand"]
     else:
         water[river] = surf[river]
@@ -627,6 +697,8 @@ def _rect_size(kind, rng):
 
 def _place_settlements(r, rng, density, counts):
     km2 = (r.span / 1000.0) ** 2
+    if counts is None and r.spec.get("flora"):
+        counts = {}  # other worlds stay wild unless asked (procibattle.landing lays out colonies)
     if counts is None:
         f = density * km2
         counts = {"city": int(rng.random() < f / 5.0) + int(f / 9.0), "town": int(f / 2.2 + rng.random()),
@@ -1789,6 +1861,8 @@ def _layers(r):
     sp = r.spec
     season = sp["season"]
     sea = {"season": season}
+    if sp.get("flora"):
+        return _alien_layers(sp["flora"])
     if sp["desert"]:
         return {
             "scrub": [Layer("desert/plant", {"sagebrush": 3, "dry_grass": 3, "agave": 1, "yucca": 1, "tumbleweed": 1},
@@ -1831,6 +1905,48 @@ def _layers(r):
                               params=sea),
                         Layer("forest/tree", trees, spacing=40.0, density=0.2, radius=1.0, params=sea)]
     return out
+
+
+def _alien_layers(flora):
+    """Scatter layers of the other-world styles: landing-kit rocks and plants."""
+    from .scatter import Layer
+
+    def rocks(v, spacing, density=0.45, radius=1.6, tone=""):
+        return Layer("landing/formation", v, spacing=spacing, density=density, radius=radius, params={"tone": tone})
+
+    def plants(v, spacing, density=0.5, radius=0.8, cluster=0.3):
+        return Layer("landing/flora", v, spacing=spacing, density=density, radius=radius, cluster=cluster)
+    if flora == "barren":
+        return {"grass": [rocks({"boulder": 3, "outcrop": 1}, 24.0, 0.4)],
+                "rock": [rocks({"outcrop": 2, "boulder": 1}, 14.0, 0.5, 2.5)]}
+    if flora == "rust":
+        return {"sand": [rocks({"boulder": 1}, 28.0, 0.35, 1.5, "red")],
+                "scrub": [rocks({"boulder": 2, "hoodoo": 1}, 22.0, 0.4, 1.8, "red")],
+                "rock": [rocks({"hoodoo": 2, "outcrop": 1}, 16.0, 0.5, 2.0, "red")]}
+    if flora == "volcanic":
+        return {"grass": [rocks({"boulder": 3, "basalt_column": 1, "vent": 0.3}, 20.0, 0.4, 2.0, "dark")],
+                "forest": [rocks({"basalt_column": 2, "vent": 1, "boulder": 2}, 16.0, 0.45, 2.5, "dark")],
+                "rock": [rocks({"basalt_column": 2, "outcrop": 1}, 14.0, 0.5, 2.5, "dark")],
+                "shore": [rocks({"vent": 1, "boulder": 2}, 30.0, 0.4, 4.0, "dark")]}
+    if flora == "toxic":
+        return {"forest": [plants({"bulb": 3, "tendril": 2, "glowcap": 2, "fan": 2}, 6.0, 0.8, 0.9, 0.2),
+                           plants({"spire": 1}, 20.0, 0.4, 1.0, 0.0)],
+                "grass": [plants({"fan": 2, "spire": 1, "glowcap": 1}, 18.0, 0.4)],
+                "marsh": [plants({"tendril": 2, "bulb": 1}, 7.0, 0.5, 0.6)],
+                "rock": [rocks({"boulder": 2, "outcrop": 1}, 16.0, 0.4, 2.0, "dark")]}
+    if flora == "crystal":
+        return {"forest": [rocks({"crystal_cluster": 3, "crystal_spire": 1}, 9.0, 0.7, 1.8, "dark")],
+                "grass": [rocks({"crystal_cluster": 1, "boulder": 2}, 26.0, 0.35, 1.6, "dark")],
+                "rock": [rocks({"crystal_spire": 1, "outcrop": 2}, 16.0, 0.5, 2.0, "dark")]}
+    if flora == "frozen":
+        return {"grass": [rocks({"ice_spike": 1, "boulder": 2}, 26.0, 0.35, 1.6, "ice")],
+                "forest": [rocks({"ice_spike": 3, "boulder": 1}, 10.0, 0.7, 1.6, "ice")],
+                "rock": [rocks({"outcrop": 2, "boulder": 1}, 16.0, 0.5, 2.0, "grey")]}
+    if flora == "dust":
+        return {"sand": [rocks({"boulder": 1}, 30.0, 0.3, 1.5, "pale")],
+                "scrub": [rocks({"boulder": 2, "hoodoo": 1}, 22.0, 0.4, 1.8, "pale")],
+                "rock": [rocks({"hoodoo": 2, "outcrop": 1}, 16.0, 0.5, 2.0, "pale")]}
+    raise ValueError(f"unknown flora {flora!r}")
 
 
 def _nature(r, ci, cj):
@@ -1879,6 +1995,7 @@ def chunk_ground(r, ci, cj, sub=SUB):
     mesh = Mesh()
     water = Mesh()
     pal = r.spec["palette"]
+    wet = LIQUIDS.get(r.spec.get("liquid", "water"), "water")
     wx, wz = r.world(X, Z)
     wobble = fbm(wx, wz, 9.0, r.seed + 77, 2)
     tracks = _track_mask(r, X, Z)
@@ -1909,8 +2026,8 @@ def chunk_ground(r, ci, cj, sub=SUB):
                     lv = [WL[b, a], WL[b + 1, a], WL[b + 1, a + 1], WL[b, a + 1]]
                     if min(p[1] - w for p, w in zip(pts, lv)) < 0:
                         wp = [(p[0], w, p[2]) for p, w in zip(pts, lv)]
-                        water.poly(wp[:3], "water", outward=(0.0, -1e6, 0.0))
-                        water.poly([wp[0], wp[2], wp[3]], "water", outward=(0.0, -1e6, 0.0))
+                        water.poly(wp[:3], wet, outward=(0.0, -1e6, 0.0))
+                        water.poly([wp[0], wp[2], wp[3]], wet, outward=(0.0, -1e6, 0.0))
     m.add("ground", mesh)
     if water.tris:
         m.add("water", water)
@@ -2010,6 +2127,15 @@ def map_image(r, px=4, labels=True, buildings=True):
     streets, every building's outline, settlement names."""
     n = r.size
     cols = np.array([COLOURS[t] for t in TYPES], float)
+    if r.spec.get("flora"):  # other worlds: the ground's own colours, and the liquid's
+        from .atlas import layout
+        wc = layout("wilds").colours
+        for k, t in enumerate(TYPES):
+            if t not in BUILT:
+                cols[k] = wc[ground_material(r.spec["palette"], r.era, t)]
+        liquid = r.spec.get("liquid")
+        if liquid:
+            cols[T["water"]] = cols[T["river"]] = wc[LIQUIDS[liquid]]
     img = cols[r.types]
     shade = np.ones((n, n))
     gz, gx = np.gradient(r.cell_h, CELL)

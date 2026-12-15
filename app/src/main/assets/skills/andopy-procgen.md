@@ -1,6 +1,6 @@
 ---
 name: andopy-procgen
-summary: Generated 3D game assets in Andopy: the bundled procibattle generator (vehicles, characters, creatures, weapons, towns, castles, malls, schools, stadiums, hospitals, stations, dungeons, enemies, loot, regions, ships, planets, galaxies, terrain, skies, weather, effects, sounds, music, NPC talk) drawn with andopy_gui.procgen on OpenGL ES. Read before writing a 3D game needing assets without files.
+summary: Generated 3D game assets in Andopy: the bundled procibattle generator (vehicles, characters, creatures, weapons, towns, castles, malls, schools, stadiums, hospitals, stations, dungeons, enemies, loot, regions, ships, planets, landings, terrain, skies, weather, effects, sounds, music, NPC talk) drawn with andopy_gui.procgen on OpenGL ES. Read before writing a 3D game needing assets without files.
 ---
 # Generated assets: `andopy_gui.procgen`
 
@@ -172,6 +172,18 @@ gl.run(view, draw)
   mining, research, derelict; `meta["station"]["docks"]`), `warp_gate` (ring, triad, arch, hex,
   derelict; clip `active`), `prop`, `system` (a whole system as one model). Planet and ring
   station clips `spin`.
+- Landing: `procibattle.landing.Landing(kind_or_planet, lat=None, lon=None, seed)` picks a landing
+  site on a rocky planet (or use `landing.sites(planet, n)`). `site.surface` is a cube-sphere LOD
+  surface: `select(eye)` gives the patch keys to draw from that eye, `patches(keys)` their arrays
+  (positions, normals, colours, indices, water) and `patch_model(key)` a model. Near the ground a
+  flat region (`site.region()`, alien styles barren, rust, volcanic, toxic, crystal, frozen, dust on
+  lifeless worlds) blends in: `site.chunk(ci, cj)`, `site.instances(...)`, `site.zone_model()` (the
+  pad or colony with the ship), `site.ground(x, z)`. `site.descent(steps)` is a path from orbit to the
+  pad (pos, look, altitude, stage), `site.view(step, w, h)` an RGB preview, `site.sky()`,
+  `site.haze()`, `site.gravity`, `site.info()`. Frames: `to_local(p)`, `to_planet(p)`.
+  Kit `landing/`: `formation` (boulder, outcrop, basalt_column, vent, crystal_cluster, crystal_spire,
+  hoodoo, ice_spike), `flora` (bulb, tendril, glowcap, spire, fan), `outpost` (landing_pad,
+  hab_dome, hab_module, greenhouse, comms_mast, solar_array, drill_rig, tank, colony), `site`.
 
 ## Drawing
 - `procgen.Static(model)`: everything in one mesh per atlas. Cheapest: scenery, buildings, levels.

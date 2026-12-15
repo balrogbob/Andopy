@@ -390,7 +390,7 @@ def sky(preset="deep", seed=0, plane=None, core=None, sun=None, bright=(), nebul
 # surface colour (0..255) of each biome; the names are also the space atlas's materials
 BIOMES = list(BIOME_COLOURS)
 
-# what a lander finds there: a landscape style, a region style (None: no settling), hazard
+# what a lander finds there: a landscape style, a region style (procibattle.region), hazard
 SURFACES = {
     "deep_ocean": ("island", "coast", "water"), "ocean": ("island", "coast", "water"),
     "ice_sea": ("tundra", "arctic", "cold"), "shore": ("island", "coast", None),
@@ -398,10 +398,10 @@ SURFACES = {
     "jungle": ("swamp", "swamp", None), "savanna": ("plains", "desert", None),
     "desert": ("dunes", "desert", "heat"), "tundra": ("tundra", "arctic", "cold"),
     "snow": ("mountains", "arctic", "cold"), "bare_rock": ("mountains", "highlands", None),
-    "rust_dust": ("canyon", None, "thin_air"), "basalt": ("mountains", None, "heat"),
-    "lava": ("canyon", None, "lava"), "toxic_sea": ("swamp", None, "toxic"), "toxic_land": ("swamp", None, "toxic"),
-    "crystal": ("canyon", None, None), "city_grid": ("plains", "temperate", None),
-    "crater_dust": ("plains", None, "vacuum"),
+    "rust_dust": ("canyon", "rust", "thin_air"), "basalt": ("mountains", "volcanic", "heat"),
+    "lava": ("canyon", "volcanic", "lava"), "toxic_sea": ("swamp", "toxic", "toxic"),
+    "toxic_land": ("swamp", "toxic", "toxic"), "crystal": ("canyon", "crystal", None),
+    "city_grid": ("plains", "temperate", None), "crater_dust": ("plains", "barren", "vacuum"),
 }
 
 #  sea: share under water (None: dry); relief: bumps on the low-poly model (share of the radius);

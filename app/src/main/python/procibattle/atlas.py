@@ -503,6 +503,8 @@ WILDS_SLOTS = [
     # desert (naturetex.py)
     "cactus", "agave", "sage", "dry_grass", "twigs", "palm_trunk", "dune", "cracked_earth",
     "red_rock", "red_sand", "salt", "bloom", "rug",
+    # other worlds (spacetex.py: the space atlas's biome tiles)
+    "lava", "basalt", "crater_dust", "rust_dust", "toxic_land", "toxic_sea",
 ]
 
 WILDS_COLOURS = {
@@ -516,7 +518,8 @@ WILDS_COLOURS = {
     "cactus": (80, 128, 72), "agave": (100, 140, 130), "sage": (140, 150, 120), "dry_grass": (196, 170, 110),
     "twigs": (150, 120, 84), "palm_trunk": (130, 100, 70), "dune": (222, 190, 136), "cracked_earth": (190, 150, 110),
     "red_rock": (176, 96, 62), "red_sand": (200, 120, 78), "salt": (236, 232, 222), "bloom": (230, 80, 120),
-    "rug": (150, 50, 40),
+    "rug": (150, 50, 40), "lava": (255, 120, 30), "basalt": (44, 40, 40), "crater_dust": (140, 138, 134),
+    "rust_dust": (176, 92, 56), "toxic_land": (180, 170, 80), "toxic_sea": (120, 150, 30),
 }
 
 
@@ -529,7 +532,7 @@ def _wilds_colours():
 
 WILDS = register_layout(Layout(
     "wilds", WILDS_SLOTS, 8, 16, _wilds_colours(),
-    unlit={"glow", "fire"},
+    unlit={"glow", "fire", "lava"},
     graphic={"crate", "barrel", "flowers", "thatch", "logs", "log_end", "weathered", "stripes_red", "stripes_blue",
              "ashlar", "carved", "moss_stone", "bark_birch", "blossom", "mushroom_red", "lily_pad", "berries",
              "cactus", "palm_trunk", "cracked_earth", "red_rock", "bloom", "rug"}))
@@ -1276,6 +1279,8 @@ SPACE_SLOTS = [
     # stations and gates
     "solar_panel", "radiator", "hab_module", "station_windows", "dock_lights", "gate_energy", "gate_metal", "truss",
     "orbit_line",
+    # on the ground (procibattle.landing): alien plants, landing pads and outposts
+    "alien_skin", "alien_frond", "alien_cap", "bio_glow", "pad_concrete", "pad_marking", "dome_glass",
 ]
 
 SPACE_COLOURS = dict(BIOME_COLOURS, **{
@@ -1288,6 +1293,9 @@ SPACE_COLOURS = dict(BIOME_COLOURS, **{
     "solar_panel": (40, 60, 120), "radiator": (226, 230, 234), "hab_module": (214, 216, 220),
     "station_windows": (255, 224, 160), "dock_lights": (80, 230, 140), "gate_energy": (120, 200, 255),
     "gate_metal": (70, 74, 86), "truss": (160, 164, 170), "orbit_line": (110, 160, 200),
+    "alien_skin": (120, 70, 130), "alien_frond": (40, 140, 130), "alien_cap": (200, 90, 60),
+    "bio_glow": (120, 255, 200), "pad_concrete": (150, 150, 146), "pad_marking": (230, 200, 60),
+    "dome_glass": (150, 200, 220),
 })
 
 
@@ -1302,9 +1310,9 @@ SPACE = register_layout(Layout(
     unlit={"glow", "lamp_white", "lamp_red", "lamp_green", "lamp_amber", "screen", "thruster", "heat", "holo",
            "viewport", "reactor_glow", "engine_glow", "crystal_glow", "lava", "star_blue", "star_white",
            "star_yellow", "star_orange", "star_red", "corona", "station_windows", "dock_lights", "gate_energy",
-           "orbit_line"},
+           "orbit_line", "bio_glow"},
     graphic={"hazard", "grate_floor", "insignia", "container_blue", "container_red", "container_green", "crate",
              "dead_panel", "hull_plate", "heat_tiles", "viewport", "space_decal", "airlock_door", "pipe_run",
              "city_grid", "solar_panel", "radiator", "hab_module", "station_windows", "dock_lights", "gate_metal",
-             "truss", "ring_dust", "ring_ice"},
+             "truss", "ring_dust", "ring_ice", "pad_concrete", "pad_marking", "dome_glass"},
     cutout={"truss", "ring_dust", "ring_ice"}))
