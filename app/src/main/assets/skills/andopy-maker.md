@@ -48,7 +48,12 @@ from procibattle import gear
 loot.take(game, gear.roll("shotgun", "western", level=5, rarity="epic", seed=3))   # into hand or bag
 loot.equip(game, w)
 loot.spawn(game, pos, gear.drop(level=4, seed=9, era="scifi"))                     # one on the ground
+loot.make(game, "melee", "rare", seed=7)   # rolled for this game: the level's era and level
 ```
+
+To place a weapon in a level, give a pickup a `weapon` prop: `{"role": "sniper", "rarity": "rare",
+"seed": 11}` (optional `era`, default "auto", and `level`). It is rolled when the level starts. The editor
+shows combos for it. Crypt Crawler places two, and Village Quest's captain hands over a blade by script.
 
 ## game.json
 

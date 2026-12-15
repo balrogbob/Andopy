@@ -220,8 +220,8 @@ The editor opens with four presets:
 
 | Preset | |
 |---|---|
-| Crypt Crawler | First person: a crypt, a flooded cave and a sunken tomb, with a healing shrine scripted in `crypt.py` |
-| Village Quest | Third person: a generated valley village; the captain's wolf quest (scripted in `village.py`), a merchant with a shop, and a crypt that opens once you're paid |
+| Crypt Crawler | First person: a crypt, a flooded cave and a sunken tomb, with a healing shrine scripted in `crypt.py`; fantasy loot weapons lie by the start and in the cave, and drop from foes and chests |
+| Village Quest | Third person: a generated valley village; the captain's wolf quest (scripted in `village.py`), a merchant with a shop, a smith selling loot weapons, and a crypt that opens once you're paid (with a rare blade as part of the reward) |
 | First Contact | Third person: land by a village of an alien race, built their way (`region/alien`); its elder, trader and folk are their species, the beasts of their world stalk the fields, and the elder's quest (`contact.py`) sends your shuttle up to a derelict station. The trader talks like one of the race and sells their goods and weapons of their era. Change the level's race, era or world and the village and its people follow |
 | Skirmish | Commander: train riflemen and tanks at your HQ and destroy the enemy's in a generated bunker, while `skirmish.py` sends reinforcements |
 

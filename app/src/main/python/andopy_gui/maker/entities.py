@@ -190,9 +190,15 @@ class Light(Behaviour):
 
 
 class Pickup(Behaviour):
-    """Gold, health or a key: picked up by walking over it."""
+    """Gold, health, a key or a loot weapon (props gear, or weapon: a role and rarity to roll): picked up by
+    walking over it."""
     kind = "pickup"
     radius = 1.0
+
+    def start(self):
+        if self.props.get("weapon"):
+            from andopy_gui.maker import loot
+            loot.placed(self.game, self)
 
     def touched(self, by):
         if by is not self.game.player:

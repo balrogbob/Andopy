@@ -670,6 +670,13 @@ class Editor:
                 changed, on = imgui.checkbox(f"{n}##train", on)
                 if changed:
                     props[key] = [x for x in v if x != n] + ([n] if on else [])
+        elif key == "weapon" and isinstance(v, dict):
+            from procibattle import gear
+            imgui.text("Weapon (rolled when the level starts):")
+            _, v["role"] = _combo("Role##weapon", v.get("role", "pistol"), list(gear.ROLES))
+            _, v["rarity"] = _combo("Rarity##weapon", v.get("rarity", "common"), list(gear.RARITIES))
+            _, v["era"] = _combo("Era##weapon", v.get("era", "auto"), ["auto"] + list(gear.ERAS))
+            _, v["seed"] = imgui.input_int("Seed##weapon", int(v.get("seed", 0)))
         elif key == "color" and isinstance(v, list) and len(v) == 3:
             _, props[key] = imgui.color_edit3(label, [float(c) for c in v])
         elif isinstance(v, bool):

@@ -158,6 +158,9 @@ def test_crypt():
         seen["state"] = game.state
         foes = [e for e in game.entities if e.kind == "enemy"]
         seen["foes"] = len(foes)
+        placed = next((e for e in game.entities if e.name == "Old hand crossbow"), None)
+        pw = placed.props.get("gear") if placed is not None else None
+        seen["placed"] = pw and (pw["era"], pw["rarity"], pw["role"]) == ("fantasy", "uncommon", "pistol")
         for e in game.entities:
             if e.kind == "enemy":
                 e.aggro = 0.0
@@ -168,7 +171,8 @@ def test_crypt():
         game.project.data["loot"]["drop_chance"] = 1.0
         foe.hurt(9999, game.player)
         seen["dead"] = not foe.alive
-        drops = [e for e in game.entities if e.kind == "pickup" and e.props.get("gear")]
+        drops = [e for e in game.entities
+                 if e.kind == "pickup" and e.props.get("gear") and not e.props.get("weapon")]
         seen["drop"] = drops[0] if drops else None
         chest = next(e for e in game.entities if e.kind == "chest" and not e.props.get("key"))
         game.player.pos = chest.pos + np.array([1.0, 0, 0], dtype=np.float32)
@@ -216,6 +220,7 @@ def test_crypt():
     check("crypt: foes placed", seen.get("foes", 0) >= 5, seen)
     check("crypt: a foe dies and pays", seen.get("dead") and seen.get("gold1", 0) > seen.get("gold0", 0), seen)
     check("crypt: a chest opens", seen.get("opened"), seen)
+    check("crypt: a crossbow lies by the start", seen.get("placed"), seen)
     check("crypt: a foe drops a weapon of the level's era", seen.get("drop") is not None
           and seen["drop"].props["gear"]["era"] == "fantasy", seen)
     check("crypt: walking over it takes it up", seen.get("held", (None, None)) == ("fantasy", True), seen)
@@ -251,11 +256,19 @@ def test_village():
         game.use()
         game.talking = None
         seen["paid"] = (game.flags.get("paid"), game.player.gold)
+        w = game.player.weapon or (game.player.bag or [{}])[-1]
+        seen["blade"] = (w.get("role"), w.get("rarity"), w.get("era"))
         m = by["Merchant"]
         game.player.pos = m.pos + np.array([1.2, 0, 0], dtype=np.float32)
         game.use()
         ch = (game.talking or {}).get("character") or {}
         seen["shop"] = bool(ch.get("shop"))
+        game.talking = None
+        game.player.pos = by["Smith"].pos + np.array([1.2, 0, 0], dtype=np.float32)
+        game.use()
+        ch = (game.talking or {}).get("character") or {}
+        arms = [it for it in ch.get("shop") or [] if it.get("category") == "weapon" and it.get("seed") is not None]
+        seen["smith"] = len(arms), all(it.get("era") == "fantasy" for it in arms)
         game.talking = None
         game.player.pos = by["Crypt steps"].pos.copy()
 
@@ -268,6 +281,9 @@ def test_village():
     check("village: the steps are barred until paid", seen.get("gated") == "play", seen)
     check("village: the captain pays for the wolves", seen.get("paid", (0, 0))[0] and seen["paid"][1] >= 50, seen)
     check("village: the merchant has a shop", seen.get("shop"), seen)
+    check("village: the captain's reward is a rare blade", seen.get("blade") == ("melee", "rare", "fantasy"), seen)
+    check("village: the smith sells weapons of the village's era", seen.get("smith", (0, False))[0] >= 2
+          and seen["smith"][1], seen)
     check("village: then the steps go down", seen.get("down") == "cleared", seen)
     check("village: no script errors", not seen.get("errors"), seen)
     check("village: draws", busy(shot("maker_village.png")) > 8)

@@ -1,6 +1,9 @@
 """Procedural weapon loot in a maker game (procibattle.gear): what the player carries, how a weapon fires,
 what its element and legendary effect do, and where new weapons come from.
 
+A pickup whose props have "weapon": {"role", "rarity", "seed", "era", "level"} is a weapon placed by
+hand: it is rolled (make) when the level starts, at the level's era and level unless they are given.
+
 The project's "loot" settings (project.py): {"on", "era", "drop_chance", "chest_chance", "luck", "start"}.
 era "auto" follows each level (a dungeon drops crossbows and swords, a cyber megablock smart guns, an alien
 village its people's own era); start is {"role", "era", "rarity"} for a weapon in hand at the start, or None.
@@ -117,6 +120,23 @@ def roll(game, seed, rarity=None, boss=False, roles=None):
     race = game.project.data.get("contact", {}).get("race") if game.spec.get("generator", {}).get(
         "asset") == "region/alien" else None
     return gear.drop(level_of(game), seed, luck, era_for(game), roles=roles, race=race, rarity=rarity)
+
+
+def make(game, role="pistol", rarity="common", seed=0, era="auto", level=None):
+    """A weapon rolled for this game: era "auto" is the level's, level None the level's."""
+    era = era_for(game) if era in (None, "auto") else gear.era_of(era)
+    return gear.roll(role, era, max(1, int(level or level_of(game))), rarity, seed=int(seed))
+
+
+def placed(game, pickup):
+    """A hand-placed weapon pickup (props "weapon"): rolls it, and shows its model."""
+    spec = pickup.props.get("weapon")
+    if not isinstance(spec, dict) or pickup.props.get("gear"):
+        return
+    w = make(game, spec.get("role", "pistol"), spec.get("rarity", "common"), spec.get("seed", 0),
+             spec.get("era", "auto"), spec.get("level"))
+    pickup.props["gear"] = w
+    pickup.model = dict(w["model"])
 
 
 def start(game):

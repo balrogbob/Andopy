@@ -2,9 +2,11 @@
 
     crypt      Crypt Crawler (first person): three generated levels down through a crypt, a cave and a tomb,
                with foes, loot, keys and locked chests placed by procibattle.encounters, and a healing shrine
-               written as a script.
+               written as a script. Fantasy loot weapons: a crossbow by the start, an arbalest in the cave,
+               more from foes and chests.
     village    Village Quest (third person): a generated medieval valley with a captain, a merchant and
-               villagers, wolves in the hills, and an old crypt the captain's quest opens (scripts).
+               villagers, wolves in the hills, and an old crypt the captain's quest opens (scripts). A smith
+               sells fantasy loot weapons, and the captain's reward includes a rare blade.
     skirmish   Skirmish (commander): a generated bunker arena; your base trains soldiers and tanks, the enemy
                base sends waves; destroy it to win.
     contact    First Contact (third person): you land by a village of an alien race (procibattle.settlement:
@@ -45,14 +47,19 @@ def crypt():
     d["player"].update(health=100, speed=4.2)
     d["player"]["attack"].update(kind="bolt", damage=12, rate=0.45, range=30.0)
     d["player"]["viewmodel"] = {"asset": "fps/magic", "variant": "staff"}
+    d["loot"].update(era="fantasy", drop_chance=0.3, chest_chance=0.7)   # crossbows, bows, blunderbusses, swords
     one = proj.new_level("The crypt", "dungeon/dungeon", "crypt", 3, {"size": 22})
     one["encounters"].update(level=1, density=0.5)
+    _e(one, "pickup", (2.6, 0, 0.6), "start", name="Old hand crossbow", model=None,
+       props={"gold": 0, "weapon": {"role": "pistol", "rarity": "uncommon", "seed": 4}})
     _e(one, "prop", (1.5, 0, 1.5), "start", "crypt.py:Shrine", name="Shrine",
        model={"asset": "dungeon/prop", "variant": "altar", "seed": 0})
     _e(one, "light", (1.5, 1.5, 1.5), "start", name="Shrine light", model=None,
        props={"color": [0.6, 0.7, 1.4], "range": 6.0})
     two = proj.new_level("The flooded cave", "dungeon/dungeon", "cave", 4, {"size": 26})
     two["encounters"].update(level=2, density=0.6)
+    _e(two, "pickup", (1.0, 0, 1.0), "far", name="Drowned arbalest", model=None,
+       props={"gold": 0, "weapon": {"role": "sniper", "rarity": "rare", "seed": 11}})
     three = proj.new_level("The sunken tomb", "tomb/tomb", "sunken", 2)
     three["encounters"].update(level=3, density=0.6)
     three["goal"] = "objectives"
@@ -67,6 +74,7 @@ def village():
     d["player"]["model"] = {"asset": "characters/fantasy", "variant": "knight", "seed": 1}
     d["player"]["attack"].update(kind="melee", damage=14, rate=0.8, range=1.9)
     d["player"]["viewmodel"] = None
+    d["loot"].update(era="fantasy", drop_chance=0.35)
     vale = proj.new_level("Thornvale", "region/medieval", "temperate", 5, {"size": 64})
     vale["encounters"]["on"] = False
     vale["environment"].update(sky="day", weather="none")
@@ -82,6 +90,9 @@ def village():
        props={"role": "villager", "generated": False,
               "lines": ["Mind the hills, stranger. The wolves come down at dusk.",
                         "The captain's by the road. He'll want a word."]})
+    _e(vale, "npc", (5.5, 0, -3.5), "start", name="Smith", yaw=230,
+       model={"asset": "characters/fantasy", "variant": "blacksmith", "seed": 5},
+       props={"role": "blacksmith", "generated": True, "shop": True})
     _e(vale, "prop", (-2.0, 0, -2.0), "start", name="Well",
        model={"asset": "medieval/prop", "variant": "well", "seed": 0})
     _e(vale, "prop", (4.0, 0, -3.0), "start", name="Stall", yaw=200,
@@ -225,6 +236,7 @@ def on_level(game, level):
 game.flags is a dict kept for the whole game (across levels): a good place for quest state.
 """
 from andopy_gui import maker
+from andopy_gui.maker import loot
 
 
 class Captain(maker.Npc):
@@ -243,8 +255,11 @@ class Captain(maker.Npc):
         elif not flags.get("paid"):
             flags["paid"] = True
             self.game.give(gold=50)
-            self.talk("That's the pack done. Here's 50 gold. Now, the old crypt: something stirs down there. "
-                      "The steps are just off the square.")
+            blade = loot.make(self.game, "melee", "rare", seed=7)   # a sword, in this game's era
+            loot.take(self.game, blade)
+            self.talk(f"That's the pack done. Here's 50 gold, and my old {blade['name']}: you'll want it "
+                      "where you're going. The old crypt: something stirs down there. The steps are just off "
+                      "the square.")
         else:
             self.talk("The crypt's down the steps. Whatever sleeps there, put it back to sleep.")
 
@@ -260,7 +275,7 @@ class CryptSteps(maker.Exit):
 
 
 def on_start(game):
-    game.say("Thornvale. Talk to the captain (USE / F).")
+    game.say("Thornvale. Talk to the captain (USE / F). The smith by the stall sells weapons.")
 '''},
     "skirmish": {"skirmish.py": '''"""Skirmish's script: a briefing, and reinforcements when you're losing.
 
