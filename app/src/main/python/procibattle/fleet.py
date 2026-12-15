@@ -2,7 +2,7 @@
 their NPCs, for space games. Everything is in the "alien" atlas.
 
 A faction is a people out among the stars: humans, or a race of an alien
-theme (procibattle.alien: furrian, horror, cybernetic, robotic...) in the
+theme (procibattle.alien: furrian, horror, cybernetic, robotic, humanoid) in the
 scifi or space era (procibattle.civ). Its race sets the look of everything
 it builds (a hull STYLE: plated, sleek, grown, augmented or lattice), its
 culture the trim and the colour of its drives:
@@ -66,15 +66,19 @@ STYLES = {
                     stretch=(1.0, 1.0), ribs=0, hull=["gunmetal", "chrome"], dark="carbon", wings="panels",
                     engines="block", sensor="array", glow="energy_green", weapon="ion", truss=True,
                     mods=dict(hull=1.25, speed=0.85, turn=0.8, cargo=1.3)),
+    "crescent": dict(doc="smooth pale hulls, crescent wings, gold trim and violet ring drives (humanoid races)",
+                     sides=10, stretch=(1.05, 0.7), ribs=1, hull=["armour_white", "hull_light"], dark="gold",
+                     wings="crescent", engines="ring", sensor="spire", glow="energy_violet", weapon="beam",
+                     mods=dict(shield=1.3, hull=0.9, speed=1.05)),
 }
 STYLE_NAMES = list(STYLES)
 THEME_STYLES = {"human": "plated", "furrian": "sleek", "horror": "grown", "cybernetic": "augmented",
-                "robotic": "lattice"}
+                "robotic": "lattice", "humanoid": "crescent"}
 TRIMS = ["armour_red", "armour_blue", "armour_white", "armour_black", "gold", "brass", "cloth_red", "cloth_teal",
          "energy_violet"]
 GLOWS = ["energy_blue", "energy_red", "energy_green", "energy_violet", "ichor_green", "ichor_violet"]
 CRATES = ["armour_red", "armour_blue", "hull_grey", "cloth_orange"]  # cargo containers
-DAMAGE = {"laser": "energy", "plasma": "fire", "acid": "acid", "railgun": "pierce", "ion": "energy"}
+DAMAGE = {"laser": "energy", "plasma": "fire", "acid": "acid", "railgun": "pierce", "ion": "energy", "beam": "energy"}
 
 # --------------------------------------------------------------------------- ship classes
 #
@@ -232,6 +236,16 @@ def _wings(st, L, r, size, trim, z):
                        (b[0] + sd * span * 0.35, b[1] - span * 0.15, b[2] - chord * 2.0)]
                 rr = r * L * 0.12 * size
                 out.merge(tube(pts, [rr, rr * 0.75, rr * 0.45, rr * 0.1], "tendril", 5))
+    elif kind == "crescent":  # a blade of wing curving out and forward, edged in the trim
+        for sd in (1, -1):
+            pts, radii = [], []
+            for i in range(6):
+                t = i / 5
+                pts.append((sd * (x0 + span * math.sin(t * math.pi / 2)), span * 0.08 * t,
+                            z + chord * 0.3 - chord * 0.5 * math.sin(t * math.pi) + chord * 1.1 * t * t))
+                radii.append((chord * 0.32 * (1.0 - 0.85 * t), chord * 0.035))
+            out.merge(tube(pts, radii, st["hull"][1], 6))
+            out.merge(sphere(chord * 0.06, trim or st["dark"], 2, 5, center=pts[-1]))
     elif kind == "panels":
         for sd in (1, -1):
             out.merge(box(span * 0.6, r * L * 0.08, r * L * 0.08, "gunmetal", center=(sd * (x0 + span * 0.3), 0.0, z)))
@@ -618,7 +632,7 @@ TEMPERAMENTS = {  # how a faction behaves towards strangers: (attitude, what it 
 CREW_CASTES = {"captain": "chief", "pilot": "hunter", "marine": "warrior", "crew": "worker", "envoy": "elder"}
 HUMAN_CREW = {"captain": "corpo", "pilot": "netrunner", "marine": "street_samurai", "crew": "medtech",
               "envoy": "corpo"}
-RACE_THEMES = ["human", "furrian", "horror", "cybernetic", "robotic"]  # each with a STYLE
+RACE_THEMES = ["human", "furrian", "horror", "cybernetic", "robotic", "humanoid"]  # each with a STYLE
 
 
 def faction(theme="human", world=0, era="space", seed=0, name=None, temperament=None):
@@ -797,7 +811,7 @@ def npc(f, role="trader", seed=0, player="traveller"):
 # --------------------------------------------------------------------------- in a galaxy
 
 # how often a galaxy territory's faction is each race
-GALAXY_RACES = {"human": 4, "furrian": 2, "horror": 2, "cybernetic": 2, "robotic": 2}
+GALAXY_RACES = {"human": 4, "furrian": 2, "horror": 2, "cybernetic": 2, "robotic": 2, "humanoid": 2}
 
 
 def galaxy_faction(g, k):

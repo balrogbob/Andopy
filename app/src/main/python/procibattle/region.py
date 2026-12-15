@@ -111,6 +111,9 @@ STYLES = {
     "robotic": dict(palette="robotic", relief=35.0, land=0.9, mountains=0.4, rivers=0.4, forest=0.3,
                     desert=False, snow=None, marsh=0.1, ponds=0.2, season="summer", liquid="water", craters=0.1,
                     flora="robotic"),
+    "humanoid": dict(palette="humanoid", relief=50.0, land=0.5, mountains=0.5, rivers=1.0, forest=0.45,
+                     desert=False, snow=None, marsh=0.2, ponds=0.35, season="summer", liquid="water", craters=0.0,
+                     flora="humanoid"),
     "dust": dict(palette="dust", relief=45.0, land=1.5, mountains=0.5, rivers=0.5, forest=0.0,
                  desert=True, snow=None, marsh=0.0, ponds=0.0, season="summer", liquid=None, craters=0.3,
                  flora="dust"),
@@ -160,6 +163,9 @@ GROUND.update({
     "robotic": dict(grass="metal", forest="iron", scrub="gravel", marsh="salt", shore="metal", sand="salt",
                     rock="basalt", river="gravel", field="metal", track="gravel", lot="metal", site="metal",
                     park="gravel", snow="salt"),
+    "humanoid": dict(grass="moss", forest="forest_floor", scrub="lichen", marsh="mud", shore="sand", sand="sand",
+                     rock="moss_stone", river="gravel", field="bloom", track="trail", lot="grass", site="grass",
+                     park="bloom"),
     "dust": dict(grass="sand", forest="dune", scrub="sand", sand="dune", shore="sand", rock="sandstone",
                  river="sand", water="sand", field="sand", track="gravel", lot="cracked_earth", site="cracked_earth",
                  park="sand", marsh="sand", snow="salt"),
@@ -2034,6 +2040,22 @@ def _alien_layers(flora):
                 "shore": [rob("plant", {"beacon": 1}, 25.0, 0.3, 0.6, 0.0)],
                 "sand": [rob("plant", {"crystal_array": 1}, 30.0, 0.3, 1.0, 0.3)],
                 "rock": [rob("rock", {"data_spire": 2, "panel_slab": 1}, 16.0, 0.5, 2.0, 0.0)]}
+    if flora == "humanoid":  # procibattle.kits.humanoid: parasol and spiral trees, reeds, blooms; stones, statues
+        def hum(kind, v, spacing, density=0.5, radius=0.8, cluster=0.3):
+            return Layer(f"humanoid/{kind}", v, spacing=spacing, density=density, radius=radius, cluster=cluster)
+        return {"forest": [hum("plant", {"parasol_tree": 3, "spiral_tree": 2}, 8.0, 0.8, 1.2, 0.25),
+                           hum("plant", {"fan_fern": 3, "puffball": 1, "bloom_shrub": 1}, 4.0, 0.55, 0.6, 0.3),
+                           hum("rock", {"standing_stone": 1, "balanced_stones": 1}, 50.0, 0.3, 1.5, 0.0)],
+                "grass": [hum("plant", {"bloom_shrub": 3, "fan_fern": 2, "parasol_tree": 1, "puffball": 1},
+                              12.0, 0.5, 0.8, 0.5),
+                          hum("rock", {"standing_stone": 2, "balanced_stones": 1, "monolith": 1}, 45.0, 0.3, 2.0, 0.0),
+                          hum("rock", {"stone_arch": 1, "statue": 1, "toppled_head": 1}, 160.0, 0.3, 6.0, 0.0)],
+                "scrub": [hum("plant", {"fan_fern": 2, "bloom_shrub": 1}, 12.0, 0.45, 0.7, 0.4),
+                          hum("rock", {"balanced_stones": 2, "standing_stone": 1}, 30.0, 0.35, 1.8, 0.0)],
+                "marsh": [hum("plant", {"lantern_reed": 3, "fan_fern": 1}, 5.0, 0.6, 0.6, 0.4)],
+                "shore": [hum("plant", {"lantern_reed": 1}, 18.0, 0.35, 0.6, 0.3)],
+                "sand": [hum("rock", {"balanced_stones": 1}, 35.0, 0.3, 1.0, 0.0)],
+                "rock": [hum("rock", {"balanced_stones": 2, "standing_stone": 1, "monolith": 1}, 16.0, 0.5, 2.0, 0.0)]}
     if flora == "dust":
         return {"sand": [rocks({"boulder": 1}, 30.0, 0.3, 1.5, "pale")],
                 "scrub": [rocks({"boulder": 2, "hoodoo": 1}, 22.0, 0.4, 1.8, "pale")],

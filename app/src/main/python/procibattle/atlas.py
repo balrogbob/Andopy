@@ -1359,6 +1359,10 @@ ALIEN_SLOTS = [
     "cyber_skin", "cyber_skin_dark", "circuit", "optic", "cyber_plate", "synth_muscle", "cable",
     # robotic: painted panels and joints
     "robo_white", "robo_yellow", "robo_red", "robo_blue", "robo_black", "servo",
+    # humanoid worlds (procibattle.humanoid): skins, faces (see-through decals), plants, carved stone
+    "skin_blue", "skin_teal", "skin_violet", "skin_ash", "skin_jade", "skin_rose", "skin_gold", "skin_slate",
+    "skin_freckled", "skin_marked", "face_almond", "face_slit", "face_tri", "face_wide", "face_marked", "face_four",
+    "leaf_violet", "leaf_teal", "bark_pale", "petals", "glow_pod", "stone_carved",
 ]
 
 ALIEN_COLOURS = {
@@ -1420,13 +1424,22 @@ ALIEN_COLOURS.update({
     "optic": (255, 60, 50), "cyber_plate": (150, 154, 160), "synth_muscle": (150, 60, 66), "cable": (34, 34, 38),
     "robo_white": (222, 222, 216), "robo_yellow": (232, 182, 40), "robo_red": (196, 56, 44),
     "robo_blue": (52, 96, 170), "robo_black": (44, 46, 52), "servo": (70, 72, 78),
+    "skin_blue": (96, 136, 196), "skin_teal": (70, 156, 150), "skin_violet": (140, 110, 176),
+    "skin_ash": (190, 192, 196), "skin_jade": (100, 160, 104), "skin_rose": (206, 120, 120),
+    "skin_gold": (214, 176, 100), "skin_slate": (92, 100, 116), "skin_freckled": (190, 150, 120),
+    "skin_marked": (120, 150, 190), "face_almond": (20, 20, 26), "face_slit": (200, 190, 60),
+    "face_tri": (40, 30, 30), "face_wide": (30, 40, 40), "face_marked": (220, 220, 240), "face_four": (30, 26, 30),
+    "leaf_violet": (110, 70, 140), "leaf_teal": (50, 140, 130), "bark_pale": (196, 190, 176),
+    "petals": (230, 130, 150), "glow_pod": (250, 210, 120), "stone_carved": (150, 140, 124),
 })
+HUMANOID_FACES = ["face_almond", "face_slit", "face_tri", "face_wide", "face_marked", "face_four"]
 
 ALIEN = register_layout(Layout(
     "alien", ALIEN_SLOTS, 16, 16, ALIEN_COLOURS,
     unlit={"eye_glow", "crystal_glow", "screen", "visor", "energy_blue", "energy_red", "energy_green", "energy_violet",
-           "ichor_green", "ichor_violet", "window_lights", "optic"},
+           "ichor_green", "ichor_violet", "window_lights", "optic", "glow_pod"},
     graphic={"banded_green", "banded_orange", "banded_blue", "spotted_tan", "spotted_grey", "striped_dark",
              "eye_compound", "cloth_woven", "beads", "fur_tabby", "fur_spotted", "fur_patched", "camo_cloth",
              "panel_tech", "screen", "eye_cluster", "teeth", "solar_panel", "window_lights",
-             "circuit", "optic"}))
+             "circuit", "optic", "skin_freckled", "skin_marked", "petals", "stone_carved"} | set(HUMANOID_FACES),
+    cutout=set(HUMANOID_FACES)))

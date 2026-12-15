@@ -18,7 +18,8 @@ body plan, role, temperament, herd size, size, stats, the body spec, the
 parts and the voice. build() makes the same animal from it every time; the
 seed only varies an individual a little (size, a shade of its markings).
 
-Body plans are procibattle.beast's: quadruped, biped, bug, crawler, flyer.
+Body plans are procibattle.beast's: quadruped, biped, bug, crawler, flyer;
+and humanoid (procibattle.humanoid, on procibattle.figure's rig).
 Parts are added onto them by name (see PARTS): head frills, nose and brow
 horns, tube and fan crests, skull domes, extra eyes, antennae; back
 plates, sails, spikes, bony armour, quills, shoulder spikes; tail clubs,
@@ -30,7 +31,9 @@ the cybernetic parts: a glowing optic, a jaw plate, riveted plating, a
 lit metal spine, a machine arm on the back, exhaust vents, cables, leg
 braces, aerials, a tail blade and grafted synthetic muscle; and the
 robotic parts: a boxed head with a screen face, a chassis, joint caps, a
-power core and a sensor dish.
+power core and a sensor dish; and, for humanoids, a long cranium, a crest,
+head horns, ear fins, feelers, head tendrils, gills, a tail, forearm spurs
+and shoulder spines.
 
 Themes: "prehistoric" (big reptiles and giant bugs, no intelligent life),
 "furrian" (four-legged folk of animal-like races who rear up on their
@@ -38,7 +41,9 @@ hind legs, and furred animals; see procibattle.furrian) and "horror"
 (biomechanical cosmic horror: mismatched bodies, eyes by the dozen,
 tentacles, ribbed pipes; see procibattle.horror) and "cybernetic"
 (flesh and machine; see procibattle.cybernetic) and "robotic" (machines
-all the way through; see procibattle.robotic). Folk species
+all the way through; see procibattle.robotic) and "humanoid" (people on
+two legs who are not us, on procibattle.figure's rig, and wild things on
+two legs; see procibattle.humanoid). Folk species
 (role "folk") have an era (procibattle.civ: tribal, modern, scifi or
 space) and a culture, and an individual is also a caste: build(sp, seed,
 caste="warrior") dresses and arms it, and clips() gives its clips on all
@@ -48,7 +53,7 @@ world's races at another level of development.
 
 import math
 
-from . import beast, civ, cybernetic, furrian, horror, robotic
+from . import beast, civ, cybernetic, figure, furrian, horror, humanoid, robotic
 from .beast import cone, eye, sheet, tube
 from .mesh import Mesh, box, cylinder, sphere
 from .names import Names
@@ -57,7 +62,7 @@ from .noise import rng_for
 LAYOUT = "alien"
 PLANS = {"quadruped": (beast.Quad, beast.quadruped), "biped": (beast.Biped, beast.biped),
          "bug": (beast.Bug, beast.bug), "crawler": (beast.Crawler, beast.crawler),
-         "flyer": (beast.Flyer, beast.flyer)}
+         "flyer": (beast.Flyer, beast.flyer), "humanoid": (humanoid.Humanoid, humanoid.body)}
 ROLES = ["grazer", "hunter", "apex", "critter", "flyer", "folk"]
 
 # --------------------------------------------------------------------------- archetypes
@@ -227,14 +232,17 @@ THEMES = {
     "horror": horror.THEME,
     "cybernetic": cybernetic.THEME,
     "robotic": robotic.THEME,
+    "humanoid": humanoid.THEME,
 }
 ARCHETYPES.update(furrian.ARCHETYPES)
 ARCHETYPES.update(horror.ARCHETYPES)
 ARCHETYPES.update(cybernetic.ARCHETYPES)
 ARCHETYPES.update(robotic.ARCHETYPES)
+ARCHETYPES.update(humanoid.ARCHETYPES)
 COATS.update(horror.COATS)
 COATS.update(cybernetic.COATS)
 COATS.update(robotic.COATS)
+COATS.update(humanoid.COATS)
 
 
 # --------------------------------------------------------------------------- species
@@ -250,7 +258,7 @@ def _jitter(v, rng, amount):
 
 def _coat_fields(plan):
     return {"quadruped": ("coat", "belly"), "biped": ("coat", "belly"), "bug": ("shell", "belly"),
-            "crawler": ("shell", "belly"), "flyer": ("coat", None)}[plan]
+            "crawler": ("shell", "belly"), "flyer": ("coat", None), "humanoid": ("skin", None)}[plan]
 
 
 def make_species(theme, archetype, seed=0, name=None, era=None):
@@ -295,6 +303,8 @@ def make_species(theme, archetype, seed=0, name=None, era=None):
                 else "membrane" if rng.random() < 0.5 else "membrane_pale")
         spec.update(eyes="eye_compound" if glass else eyes, wing_mat="membrane_pale" if glass else wing,
                     beak_mat=horn, feet="claw")
+    elif plan == "humanoid":
+        spec.update(horn_mat=horn)
     spec.update(a.get("fixed", {}))
     glow = spec.pop("glow", None)  # the colour of machine parts' lights, not part of the body
     parts = []
@@ -334,6 +344,8 @@ def _stats(sp):
     m = build(sp)
     h, (w, d) = m.meta["height"], m.meta["footprint"]
     bulk = max(0.05, h * w * d)
+    if sp["plan"] == "humanoid" and not sp.get("culture"):  # wild ones: dense muscle on a slim frame
+        bulk *= 4.0
     health = int(round(min(900, 10 + 25 * bulk ** 0.55)))
     hit = {"apex": 3.0, "hunter": 2.0, "grazer": 0.9, "critter": 0.5, "flyer": 0.7, "folk": 1.6}[sp["role"]]
     damage = int(round(max(1, hit * (2 + 3 * bulk ** 0.3))))
@@ -388,15 +400,20 @@ def build(sp, seed=0, caste=None):
     rng = rng_for("alien-one", sp.get("id"), seed)
     k = sp["size"] * (1.0 if not seed else float(rng.uniform(0.93, 1.07)))
     spec = cls(**{key: tuple(v) if isinstance(v, list) else v for key, v in sp["spec"].items()}).scaled(k)
-    m = make(spec, f"{sp['name'].lower()}_{seed}")
-    for p in sp["parts"]:
-        pspec = dict(sp["spec"], glow=sp["glow"]) if sp.get("glow") else sp["spec"]
-        PARTS[p["part"]](m, k, sp["accent"], pspec, **{a: b for a, b in p.items() if a != "part"})
+    upright = sp["plan"] == "humanoid"  # stands on two legs already: dressed as it is built
     if sp.get("culture"):
         if caste is None:
             caste = civ.pick_caste(rng) if seed else "worker"
         elif caste not in civ.CASTES:
             raise ValueError(f"unknown caste {caste!r}: use one of {civ.CASTES}")
+    if upright:
+        m = humanoid.build(sp, spec, caste, rng, f"{sp['name'].lower()}_{seed}")
+    else:
+        m = make(spec, f"{sp['name'].lower()}_{seed}")
+    for p in sp["parts"]:
+        pspec = dict(sp["spec"], glow=sp["glow"]) if sp.get("glow") else sp["spec"]
+        PARTS[p["part"]](m, k, sp["accent"], pspec, **{a: b for a, b in p.items() if a != "part"})
+    if sp.get("culture") and not upright:
         civ.dress(m, sp, spec, caste, rng)
         m.meta.update(caste=caste, upright=True)
     m.meta["atlas"] = LAYOUT
@@ -404,20 +421,33 @@ def build(sp, seed=0, caste=None):
                   temperament=sp["temperament"], voice=_voice(sp["voice"], k))
     if sp["plan"] == "flyer":
         beast.place(m, "floor")  # keep its hover
-    else:
+    elif not upright:  # figure's rig already stands on the ground
         beast.place(m, "feet", beast._feet(m))
     (x0, _, z0), (x1, y1, z1) = m.world_mesh().bounds()
     m.meta["height"] = round(y1, 4)
     m.meta["footprint"] = [round(x1 - x0, 3), round(z1 - z0, 3)]
     m.meta["rest"] = {n: p.rot for n, p in m.parts.items() if p.rot != beast.ZERO}
     m.meta["root_offset"] = m.parts[m.meta["root"]].offset
-    m.meta["rig"] = {"bones": [{"name": n, "parent": p.parent} for n, p in m.parts.items()]}
+    if not upright:  # figure's rig keeps its humanoid bone names
+        m.meta["rig"] = {"bones": [{"name": n, "parent": p.parent} for n, p in m.parts.items()]}
     return m
 
 
 def clips(m, kinds=None):
     """idle, walk, run, attack, hit and die of a built animal (beast.clips);
-    folk also have the reared-up clips (beast.UPRIGHT)."""
+    folk also have the reared-up clips (beast.UPRIGHT). Humanoids
+    (procibattle.humanoid) have figure's clips; their folk also wave, cast and work."""
+    if m.meta.get("plan") == "humanoid":
+        if kinds is None:
+            kinds = figure.BASE_CLIPS + (["wave", "cast", "work"] if m.meta.get("caste") else [])
+        out = figure.clips(m, kinds)
+        for clip in out.values():  # a tail, horns or a held haft must not go through the ground
+            for f in clip["models"]:
+                low = beast.lowest(f)
+                if low < 0.0:
+                    x, y, z = f.parts["hips"].offset
+                    f.parts["hips"].offset = (x, y - low, z)
+        return out
     if kinds is None:
         kinds = beast.CLIPS + (beast.UPRIGHT if m.meta.get("upright") else [])
     return beast.clips(m, kinds)
@@ -1334,4 +1364,5 @@ PARTS = {f.__name__: f for f in (frill, nose_horn, brow_horns, crest_tube, crest
                                   mandibles, odd_limb, cyber_eye, jaw_plate, plating, spine_rail, back_arm,
                                   vents, cables, leg_braces, antenna_array, tail_blade, muscle_graft, head_box,
                                   chassis, joint_caps, power_core, sensor_dish)}
+PARTS.update(humanoid.HEAD_PARTS)
 

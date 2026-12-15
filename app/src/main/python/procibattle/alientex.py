@@ -15,6 +15,8 @@ import numpy as np
 
 from . import atlas
 from .beasttex import _chitin, _eye, _fur, _hide, _scales
+from .folktex import BROW, LINE, MOUTH, _Decal
+from .folktex import _eye as _face_eye
 from .noise import fbm, mix, palette, rgb, shade, speckle, value_noise_aniso, worley
 from .urbantex import _fill, _xy
 
@@ -958,6 +960,229 @@ def servo(n, rng):
     teeth = np.abs(np.sin(x * 2 * np.pi * 12)) > 0.85
     img[teeth & (np.abs(y - 0.5) < 0.1)] *= 1.4
     return np.clip(img + speckle(n, rng, 3)[:, :, None], 0, 255)
+
+
+# --------------------------------------------------------------------------- humanoid worlds
+
+def _alien_skin(n, rng, colour):
+    """Smooth skin with a faint mottle and a cool sheen down the tile."""
+    x, y = _xy(n)
+    img = shade(_fill(n, colour), 0.92 + 0.1 * fbm(n, rng, 3, 4) + 0.04 * (1 - y))
+    return img + speckle(n, rng, 2)[:, :, None]
+
+
+def skin_blue(n, rng):
+    return _alien_skin(n, rng, A["skin_blue"])
+
+
+def skin_teal(n, rng):
+    return _alien_skin(n, rng, A["skin_teal"])
+
+
+def skin_violet(n, rng):
+    return _alien_skin(n, rng, A["skin_violet"])
+
+
+def skin_ash(n, rng):
+    return _alien_skin(n, rng, A["skin_ash"])
+
+
+def skin_jade(n, rng):
+    return _alien_skin(n, rng, A["skin_jade"])
+
+
+def skin_rose(n, rng):
+    return _alien_skin(n, rng, A["skin_rose"])
+
+
+def skin_gold(n, rng):
+    return _alien_skin(n, rng, A["skin_gold"])
+
+
+def skin_slate(n, rng):
+    return _alien_skin(n, rng, A["skin_slate"])
+
+
+def skin_freckled(n, rng):
+    """Warm skin scattered with dark freckles, thickest down the middle."""
+    x, y = _xy(n)
+    img = _alien_skin(n, rng, A["skin_freckled"])
+    f1, _, _ = worley(n, 14, rng)
+    spots = (f1 < 0.22) & (fbm(n, rng, 3, 3) > 0.55 + 0.3 * np.abs(x - 0.5))
+    img[spots] = mix(img[spots], rgb((110, 70, 50))[0, 0], 0.7)
+    return img
+
+
+def skin_marked(n, rng):
+    """Blue-grey skin with darker wavy bands across it, like a pattern grown in."""
+    x, y = _xy(n)
+    img = _alien_skin(n, rng, A["skin_marked"])
+    band = np.sin((y * 5 + 0.12 * np.sin(x * 2 * np.pi * 2)) * 2 * np.pi) > 0.55
+    img[band] = mix(img[band], rgb((40, 56, 96))[0, 0], 0.65)
+    return img
+
+
+# faces: see-through decals over any skin (the folk atlas's faces, drawn for aliens)
+
+def _almond(d, cx, cy, rx, ry, tilt, colour):
+    """A slanted almond eye: an ellipse turned by tilt (radians, outer end up)."""
+    c, s = np.cos(tilt), np.sin(tilt)
+    u, v = (d.x - cx) * c + (d.y - cy) * s, -(d.x - cx) * s + (d.y - cy) * c
+    m = (u / rx) ** 2 + (v / ry) ** 2 <= 1.0
+    d.paint(m, colour)
+    return m
+
+
+def face_almond(n, rng):
+    """Two great black almond eyes slanting up, a shine in each; a slit mouth, no nose."""
+    d = _Decal(n)
+    for s in (-1, 1):
+        inside = _almond(d, 0.5 + s * 0.21, 0.44, 0.17, 0.085, -s * 0.45, (14, 14, 20))
+        d.ellipse(0.5 + s * 0.23, 0.41, 0.03, 0.022, (140, 150, 170), clip=inside)
+    d.ellipse(0.47, 0.64, 0.008, 0.012, (40, 40, 46))
+    d.ellipse(0.53, 0.64, 0.008, 0.012, (40, 40, 46))
+    d.line([(0.43, 0.76), (0.57, 0.76)], 0.008, (50, 40, 46))
+    return d.tile()
+
+
+def face_slit(n, rng):
+    """Yellow eyes with upright slit pupils under a heavy brow, nostril slits, a wide lipless mouth."""
+    d = _Decal(n)
+    for s in (-1, 1):
+        cx = 0.5 + s * 0.2
+        inside = d.ellipse(cx, 0.46, 0.085, 0.05, (220, 196, 60))
+        d.ellipse(cx, 0.46, 0.014, 0.048, (14, 12, 10), clip=inside)
+        d.line([(0.5 + s * 0.07, 0.39), (cx, 0.385), (0.5 + s * 0.32, 0.41)], 0.022, (50, 40, 30))
+    for s in (-1, 1):
+        d.line([(0.5 + s * 0.03, 0.6), (0.5 + s * 0.045, 0.66)], 0.008, (40, 30, 26))
+    d.line([(0.3, 0.77), (0.4, 0.79), (0.6, 0.79), (0.7, 0.77)], 0.011, (60, 30, 30))
+    return d.tile()
+
+
+def face_tri(n, rng):
+    """Two eyes and a third on the brow, all with violet irises; a small mouth."""
+    d = _Decal(n)
+    iris = (140, 80, 200)
+    for cx, cy, r in ((0.3, 0.48, 1.0), (0.7, 0.48, 1.0), (0.5, 0.27, 0.8)):
+        _face_eye(d, cx, cy, 0.075 * r, 0.045 * r, iris, 0.034 * r, lid_w=0.012)
+    d.line([(0.47, 0.66), (0.5, 0.675), (0.53, 0.66)], 0.01, LINE)
+    d.line([(0.4, 0.78), (0.5, 0.79), (0.6, 0.78)], 0.014, MOUTH)
+    return d.tile()
+
+
+def face_wide(n, rng):
+    """Big round eyes set wide apart, dark and glossy, and a broad thin mouth (amphibious folk)."""
+    d = _Decal(n)
+    for s in (-1, 1):
+        cx = 0.5 + s * 0.29
+        inside = d.ellipse(cx, 0.46, 0.11, 0.1, (226, 220, 170))
+        d.ellipse(cx, 0.47, 0.085, 0.08, (20, 30, 34), clip=inside)
+        d.ellipse(cx - 0.03, 0.43, 0.022, 0.02, (255, 255, 255), clip=inside)
+    d.arc(0.5, 0.66, 0.24, 0.1, 20, 160, 0.011, (40, 50, 50))
+    return d.tile()
+
+
+def face_marked(n, rng):
+    """Calm eyes with pale markings: lines from the eyes down the cheeks and dots on the brow."""
+    d = _Decal(n)
+    mark = (226, 196, 90)
+    for s in (-1, 1):
+        cx = 0.5 + s * 0.19
+        d.line([(cx + s * 0.02, 0.52), (cx + s * 0.05, 0.65), (cx + s * 0.03, 0.78)], 0.014, mark)
+        _face_eye(d, cx, 0.46, 0.08, 0.04, (90, 170, 200), 0.032, lid_w=0.013)
+        d.line([(0.5 + s * 0.08, 0.36), (cx, 0.335), (0.5 + s * 0.3, 0.35)], 0.016, BROW)
+    for k, y in enumerate((0.12, 0.19, 0.26)):
+        d.ellipse(0.5, y, 0.02 - k * 0.003, 0.02 - k * 0.003, mark)
+    d.line([(0.42, 0.79), (0.5, 0.8), (0.58, 0.79)], 0.013, MOUTH)
+    return d.tile()
+
+
+def face_four(n, rng):
+    """Four small black eyes in two pairs, the upper pair wider apart; a narrow mouth."""
+    d = _Decal(n)
+    for cx, cy, r in ((0.27, 0.4, 0.06), (0.73, 0.4, 0.06), (0.38, 0.53, 0.045), (0.62, 0.53, 0.045)):
+        inside = d.ellipse(cx, cy, r, r * 0.8, (16, 14, 20))
+        d.ellipse(cx - r * 0.3, cy - r * 0.3, r * 0.25, r * 0.25, (200, 210, 230), clip=inside)
+    d.line([(0.44, 0.78), (0.56, 0.78)], 0.01, (40, 30, 36))
+    return d.tile()
+
+
+def _leaf(n, rng, colour, vein):
+    x, y = _xy(n)
+    veins = np.abs(np.sin((y * 7 - np.abs(x - 0.5) * 3) * np.pi)) < 0.05
+    img = shade(_fill(n, colour), 0.82 + 0.28 * fbm(n, rng, 4, 4))
+    img[veins] = mix(img[veins], rgb(vein)[0, 0], 0.45)
+    mid = np.abs(x - 0.5) < 0.025
+    img[mid] = mix(img[mid], rgb(vein)[0, 0], 0.6)
+    return img + speckle(n, rng, 4)[:, :, None]
+
+
+def leaf_violet(n, rng):
+    return _leaf(n, rng, A["leaf_violet"], (200, 150, 220))
+
+
+def leaf_teal(n, rng):
+    return _leaf(n, rng, A["leaf_teal"], (150, 220, 200))
+
+
+def bark_pale(n, rng):
+    """Smooth silvery bark with dark lenticels across it and soft vertical streaks."""
+    x, y = _xy(n)
+    img = shade(_fill(n, A["bark_pale"]), 0.85 + 0.2 * fbm(n, rng, 2, 4, stretch=(6, 1)))
+    marks = (np.abs(np.sin(y * 2 * np.pi * 9)) < 0.08) & (fbm(n, rng, 6, 2) > 0.55)
+    img[marks] = mix(img[marks], rgb((70, 64, 60))[0, 0], 0.7)
+    return img + speckle(n, rng, 3)[:, :, None]
+
+
+def petals(n, rng):
+    """Petals: pink to orange from base to tip, fine streaks running out along them."""
+    x, y = _xy(n)
+    base, tip = rgb((240, 150, 170))[0, 0], rgb((250, 190, 110))[0, 0]
+    img = mix(np.broadcast_to(base, (n, n, 3)).copy(), np.broadcast_to(tip, (n, n, 3)).copy(), y)
+    img = shade(img, 0.9 + 0.12 * fbm(n, rng, 2, 3, stretch=(1, 10)))
+    return img + speckle(n, rng, 3)[:, :, None]
+
+
+def glow_pod(n, rng):
+    """A lit seed pod: a warm glow brightest in the middle, seeds dark inside."""
+    x, y = _xy(n)
+    r = np.hypot(x - 0.5, y - 0.5)
+    img = shade(_fill(n, A["glow_pod"]), 1.15 - 0.6 * r)
+    f1, _, _ = worley(n, 5, rng)
+    img[f1 < 0.12] *= 0.75
+    return np.clip(img, 0, 255)
+
+
+def stone_carved(n, rng):
+    """Dressed stone carved with rows of invented glyphs: rings, bars, chevrons and dots."""
+    x, y = _xy(n)
+    img = shade(_fill(n, A["stone_carved"]), 0.85 + 0.2 * fbm(n, rng, 4, 4))
+    cut = np.zeros((n, n), bool)
+    rows, cols = 4, 4
+    for j in range(rows):
+        for i in range(cols):
+            cx, cy, r = (i + 0.5) / cols, (j + 0.5) / rows, 0.36 / cols
+            gx, gy = x - cx, y - cy
+            kind = int(rng.integers(5))
+            if kind == 0:  # a ring
+                cut |= np.abs(np.hypot(gx, gy) - r * 0.7) < 0.012
+            elif kind == 1:  # three bars
+                cut |= (np.abs(gx) < r * 0.8) & (np.abs(np.abs(gy) - r * 0.5) < 0.012)
+                cut |= (np.abs(gx) < r * 0.8) & (np.abs(gy) < 0.012)
+            elif kind == 2:  # a chevron
+                cut |= (np.abs(gy + r * 0.3 - np.abs(gx) * 0.9) < 0.014) & (np.abs(gx) < r * 0.8)
+            elif kind == 3:  # a dot in a square
+                cut |= (np.maximum(np.abs(gx), np.abs(gy)) < r * 0.75) & (np.maximum(np.abs(gx), np.abs(gy))
+                                                                          > r * 0.75 - 0.022)
+                cut |= np.hypot(gx, gy) < r * 0.2
+            else:  # an upright with a crossbar and a hook
+                cut |= (np.abs(gx) < 0.012) & (np.abs(gy) < r * 0.85)
+                cut |= (np.abs(gy + r * 0.3) < 0.012) & (np.abs(gx) < r * 0.6)
+                cut |= (np.abs(np.hypot(gx - r * 0.3, gy - r * 0.5) - r * 0.3) < 0.012) & (gx > r * 0.3)
+    groove = (np.abs(y * rows - np.round(y * rows)) < 0.03)
+    img[cut] *= 0.55
+    img[groove] *= 0.75
+    return img + speckle(n, rng, 4)[:, :, None]
 
 
 PAINTERS = {name: fn for name, fn in globals().items()

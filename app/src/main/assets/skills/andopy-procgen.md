@@ -219,8 +219,15 @@ gl.run(view, draw)
   Robotic worlds (`"robotic"`): machines all through. Races boltfolk, sparkfolk, framefolk;
   hauler, hunterbot, titan, drone, ... (parts head_box, chassis, joint_caps, power_core). Kit
   `robotic/`: `plant` (solar_tree, beacon, ...), `rock` (data_spire, walker_wreck, dome, ...).
-- **Fleets** (`procibattle.fleet`): race spaceships and orbitals in five styles (plated humans,
-  sleek furrian, grown horror, augmented cybernetic, lattice robotic). `fleet.ship(cls, seed, style,
+  Humanoid worlds (`"humanoid"`): people upright on two legs, on `procibattle.figure`'s rig (plan
+  "humanoid"; figure's bone names and clips idle/walk/run/attack/hit/die, folk also wave/cast/work).
+  Races tallfolk, crestfolk, veilfolk, stoutfolk, lumefolk (alien skins and face decals; parts
+  cranium, crest, head_horns, ear_fins, feelers, tendrils, gills, tail, ...), dressed per era in
+  figure's clothes with helmets; wild brute, wildling, strider, lasher, hopper, glider. Kit
+  `humanoid/`: `plant` (parasol_tree, spiral_tree, lantern_reed, ...), `rock` (standing_stone,
+  stone_arch, monolith, statue, toppled_head, ...); region style "humanoid".
+- **Fleets** (`procibattle.fleet`): race spaceships and orbitals in six styles (plated humans,
+  sleek furrian, grown horror, augmented cybernetic, lattice robotic, crescent humanoid). `fleet.ship(cls, seed, style,
   trim, glow)` (fighter, scout, gunship, shuttle, freighter, miner, frigate, cruiser, carrier,
   colony; along +z, `meta["ship"]["stats"]`), `fleet.orbital(kind, ...)` (station, habitat,
   factory, shipyard, solar_farm, defense, depot, outpost; `meta["spin"]` rings). Kit `fleet/ship`,

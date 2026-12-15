@@ -155,13 +155,16 @@ class Look:
     skirt (None, "skirt", "robe" or "kilt") and skirt_mat;
     extras: a list of (piece, material) from EXTRAS;
     headwear: an items.HEADWEAR variant; carry: {socket: (asset, variant)}
-    for held and worn items (hand_r, hand_l, arm_l, back, hip_l, hip_r).
+    for held and worn items (hand_r, hand_l, arm_l, back, hip_l, hip_r);
+    nose, ears: False leaves them off (procibattle.humanoid's aliens).
     """
 
     def __init__(self, skin="skin_light", face="face_real", hair="short", hair_mat="hair_brown", beard=None,
                  top="cloth_white", sleeves="long", bottom="cloth_brown", legs="long", shoes="leather_dark",
-                 boots=0.0, gloves=None, skirt=None, skirt_mat=None, extras=(), headwear=None, carry=None, seed=0):
+                 boots=0.0, gloves=None, skirt=None, skirt_mat=None, extras=(), headwear=None, carry=None, seed=0,
+                 nose=True, ears=True):
         self.skin, self.face, self.hair, self.hair_mat, self.beard = skin, face, hair, hair_mat, beard
+        self.nose, self.ears = nose, ears
         self.top, self.sleeves, self.bottom, self.legs = top or skin, sleeves, bottom or skin, legs
         self.shoes, self.boots, self.gloves = shoes or skin, boots, gloves
         self.skirt = skirt
@@ -260,12 +263,12 @@ def _head(spec, look):
             # clamped to the tile: its border is transparent, so the edge quads stretch nothing visible
             uvs = [(min(max(0.5 + p[0] / fw, 0.0), 1.0), min(max((top - p[1]) / height, 0.0), 1.0)) for p in pts]
             m.poly(pts, look.face, outward=centre, uvs=uvs)
-    if spec.style != "chibi":  # a nose and ears
+    if spec.style != "chibi" and look.nose:  # a nose and ears
         nose_y = -spec.chin * w * 0.5
         front = next(rz + cz for y, rx, rz, cz in specs if y >= nose_y)
         m.merge(box(w * 0.1, w * 0.2, w * 0.12, look.skin, center=(0.0, nose_y + w * 0.04, front + w * 0.03),
                     top=(0.5, 0.3), shift=(0.0, -w * 0.04)))
-    for s in (-1, 1):
+    for s in (-1, 1) if look.ears else ():
         r = w * (0.09 if spec.style != "chibi" else 0.07)
         m.merge(sphere(r, look.skin, 3, 6, center=(s * w * 0.49, -w * 0.22, -w * 0.02), stretch=(0.45, 1.3, 0.9)))
     return m
@@ -385,9 +388,11 @@ SLEEVES = {"none": 0.0, "short": 0.5, "elbow": 1.1, "long": 2.0}  # how far down
 LEGS = {"shorts": 0.45, "knee": 1.1, "long": 2.0}  # how far down the leg (upper leg = 0..1)
 
 
-def build(spec, look, name="figure", held=None):
+def build(spec, look, name="figure", held=None, fists=()):
     """A dressed figure (see the module docstring). `held` overrides the hold
-    pose of each hand ({"r": kind, "l": kind}); by default it follows the items."""
+    pose of each hand ({"r": kind, "l": kind}); by default it follows the items.
+    fists: sides ("l", "r") whose hand is a fist though it carries no item
+    (something held is added afterwards)."""
     from . import registry  # the kits import this module
 
     H = spec.H
@@ -459,7 +464,7 @@ def build(spec, look, name="figure", held=None):
         lower = _limb([(0.0, spec.r_e), (-0.25 * la, spec.r_f), (-la, spec.r_w)], _cover(la, lower_spans))
         lower.merge(sphere(spec.r_e * (1.08 if reach > 1.0 else 1.0), sleeve_mat if reach > 1.0 else skin, 3, 8))
         item = carry.get(f"hand_{side}")
-        hand, grip_at = _hand(spec, side, look.gloves or skin, item is not None)
+        hand, grip_at = _hand(spec, side, look.gloves or skin, item is not None or side in fists)
         m.add(f"upper_arm_{side}", upper, (s * spec.shoulder_x, sh_y - chest_y, 0.0), parent="chest")
         m.add(f"lower_arm_{side}", lower, (0.0, -ua, 0.0), parent=f"upper_arm_{side}")
         m.add(f"hand_{side}", hand, (0.0, -la, 0.0), parent=f"lower_arm_{side}")
