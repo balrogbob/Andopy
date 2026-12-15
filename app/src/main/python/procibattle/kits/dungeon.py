@@ -1027,6 +1027,7 @@ def build(d, name, cutaway="none", caps=True, style=None):
                     wall((ex - dy * C / 2, ez - dx * C / 2), (ex + dy * C / 2, ez + dx * C / 2), 0.0, top,
                          st["walls"][0], cell=C, outside=(ex + dx, ez + dy), mesh=cap)
         out.add("caps", cap)
+        out.meta["not_floor"] = ["caps"]  # over solid rock: nothing walks up there
     out.add("floors", floors)
     out.add("walls", walls)
     if sinks.tris:

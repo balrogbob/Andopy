@@ -16,7 +16,9 @@ and table tops don't. The walkable area is then shrunk by agent_radius
 from walls and drops.
 
 Parts that move (doors, hatches, lids: the model's joints) are left out by
-default, since they open; pass skip_joints=False to keep them.
+default, since they open; pass skip_joints=False to keep them. Parts the
+model lists in meta["not_floor"] (roofs over solid rock, wall caps: tops no
+walker gets onto) are never floors, though they still count as overhead.
 """
 
 import heapq
@@ -28,28 +30,35 @@ DIRS = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)]
 Y_BIN = 0.1  # metres per voxel step when looking for things overhead
 
 
-def _triangles(model, skip_joints=True, skip=()):
-    """World-space triangles as an (n, 3, 3) array, without the parts that move."""
+def _triangles(model, skip_joints=True, skip=(), mask=None):
+    """World-space triangles as an (n, 3, 3) array, without the parts that move.
+    Given mask (part names), returns (triangles, marks) instead: marks says
+    which triangles are of those parts or their children."""
     moving = set(skip)
+    names = set(mask or ())
     if skip_joints:
         moving |= {j["part"] for j in model.meta.get("joints", [])}
 
-    def skipped(name):
+    def under(name, names):
         while name is not None:
-            if name in moving:
+            if name in names:
                 return True
             name = model.parts[name].parent
         return False
 
-    pts = []
+    pts, marks = [], []
     for name, part in model.parts.items():
-        if skipped(name) or not part.mesh.tris:
+        if under(name, moving) or not part.mesh.tris:
             continue
         m = np.array(model.world_matrix(name), float)
         tri = np.array([t[:3] for t in part.mesh.tris], float)  # (n, 3, 3)
         flat = tri.reshape(-1, 3) @ m[:3, :3].T + m[:3, 3]
         pts.append(flat.reshape(-1, 3, 3))
-    return np.concatenate(pts) if pts else np.zeros((0, 3, 3))
+        marks.append(np.full(len(tri), under(name, names)))
+    tris = np.concatenate(pts) if pts else np.zeros((0, 3, 3))
+    if mask is None:
+        return tris
+    return tris, (np.concatenate(marks) if marks else np.zeros(0, bool))
 
 
 def _raster(tris, x0, z0, cell, w, d):
@@ -299,7 +308,8 @@ def from_model(model, cell=0.25, agent_height=1.8, agent_radius=0.3, max_step=0.
                skip_joints=True, skip=(), bounds=None):
     """Build the NavGrid of a model (see the module doc). bounds: ((x0, z0),
     (x1, z1)) to limit it to part of the model."""
-    tris = _triangles(model, skip_joints, skip)
+    roofs = [p for p in model.meta.get("not_floor", []) if p in model.parts]
+    tris, roof = _triangles(model, skip_joints, skip, mask=roofs)
     agent = {"height": agent_height, "radius": agent_radius, "max_step": max_step, "max_slope": max_slope}
     if bounds is None:
         if not len(tris):
@@ -313,10 +323,10 @@ def from_model(model, cell=0.25, agent_height=1.8, agent_radius=0.3, max_step=0.
     nrm = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
     ln = np.linalg.norm(nrm, axis=1)
     keep = ln > 1e-12
-    tris, nrm, ln = tris[keep], nrm[keep], ln[keep]
+    tris, nrm, ln, roof = tris[keep], nrm[keep], ln[keep], roof[keep]
     ny = nrm[:, 1] / ln
     flatish = np.abs(ny) >= math.cos(math.radians(max_slope))
-    up = ny >= math.cos(math.radians(max_slope))
+    up = (ny >= math.cos(math.radians(max_slope))) & ~roof  # not_floor parts still block, but are not stood on
 
     # floors: up faces at each cell centre, merged into layers
     fz, fx, fy = _raster(tris[up], x0, z0, cell, w, d)
