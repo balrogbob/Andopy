@@ -171,6 +171,17 @@ gl.run(view, draw)
   `approach`, `entrance`, `pad_N`, `dock_N`, `hatch`. Part `bay_field` marks where to draw a force
   field. A station's large pad fits a `walkable/spaceship` shuttle. `fleet.faction(...)["interiors"]`
   gives refs in the faction's look. Also `orbital/furniture` (grow_rack, market_stall, ...).
+- Settlements of the intelligent races (`procibattle.settlement`, atlas `alien`):
+  `settlement/building` (dwelling, hall, workshop, granary, shrine, tower, market, temple, landmark,
+  port: a landing pad and control tower, scifi and space) and `settlement/prop` (lamp, well, totem,
+  stall, crates, fire_pit, banner, fence), params `race` (furrian, horror, cybernetic, robotic,
+  humanoid), `era` (tribal, modern, scifi, space), `floors`. Each race builds its own way: tents and
+  thatch, membrane pods on bone ribs, plated blocks with grafted pods, stacked modules with solar
+  panels, domes and gold crescents. Front +z, spot `door`, `meta["settlement"]`.
+  `region.generate(style, era, race=...)` lays out their villages, towns and cities (their names,
+  plants, temples, ports); `settlement.residents(region)` gives their folk in the streets
+  (`alien/species` refs, roles townsfolk, trader, guard). Landing on a race's world
+  (`space.planet(..., theme=race, era=...)`) shows their own ground and towns; `Landing.residents()`.
 - Space: `procibattle.space.sky(preset, seed)` (deep, nebula, core, void, dust, cluster) gives
   `cubemap(size)` (dict px, nx, py, ny, pz, nz of RGB arrays), `panorama(width)` and `lighting()`.
   `space.planet(kind, seed)` (terran, ocean, jungle, desert, arid, ice, tundra, lava, toxic,

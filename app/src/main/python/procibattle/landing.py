@@ -422,16 +422,18 @@ class Landing:
         if not planet.k.get("life"):
             self.style = LIFELESS.get(planet.kind, "barren")
         self.theme = getattr(planet, "theme", None)
-        if not planet.inhabited:  # a race's settled world keeps ordinary ground for its towns
-            self.style = S.THEME_STYLES.get(self.theme, {}).get(self.style, self.style)
-        self.inhabited = planet.inhabited and not R.STYLES[self.style].get("flora")
-        if era is None and S.TOWN_ERAS.get(getattr(planet, "era", None)):
-            era = S.TOWN_ERAS[planet.era]  # a race's towns, as far along as they are
+        # a race's world: their own ground, and their settlements (procibattle.settlement), built
+        # their way as far along as they are: tribal villages on worlds nobody else has settled
+        self.race = self.theme if self.theme in S.RACES and getattr(planet, "era", None) else None
+        self.style = S.THEME_STYLES.get(self.theme, {}).get(self.style, self.style)
+        self.inhabited = bool(self.race) or (planet.inhabited and not R.STYLES[self.style].get("flora"))
+        if self.race and era is None:
+            era = planet.era
         if era is None:
             era = "cyber" if planet.kind == "city" else ["modern", "modern", "western", "medieval", "cyber"][
                 int(rng.integers(5))]
         self.era = era
-        self.colony = (not self.inhabited) if colony is None else bool(colony)
+        self.colony = (not planet.inhabited) if colony is None else bool(colony)
         self.size, self.regions, self.blend = int(size) // R.CHUNK * R.CHUNK, int(regions), float(blend)
         self.span = self.size * R.CELL
         self.reach = self.span * (self.regions + 0.5)
@@ -501,7 +503,7 @@ class Landing:
         if key not in self._regions:
             settle = None if self.inhabited else {}
             self._regions[key] = R.generate(self.style, self.era, self.region_seed, size=self.size,
-                                            at=(self.at[0] + ax, self.at[1] + az), settlements=settle)
+                                            at=(self.at[0] + ax, self.at[1] + az), settlements=settle, race=self.race)
             if key == (0, 0) and self.zone is not None:
                 self._clear_zone(self._regions[key])
         return self._regions[key]
@@ -518,6 +520,16 @@ class Landing:
             keep = (self.zone["centre"], self.zone["radius"] + 30.0)
         return alien.populate(self.region(ax, az), self.theme, self.planet.seed, seed=self.seed * 31 + ax * 7 + az,
                               density=density, keep_clear=keep, era=getattr(self.planet, "era", None))
+
+    def residents(self, ax=0, az=0, density=1.0):
+        """The folk of a race's settlements in a region: townsfolk before their
+        buildings, traders at the markets, guards where the roads come in
+        ([] on worlds without a race). See settlement.residents."""
+        if not self.race:
+            return []
+        from . import settlement
+        return settlement.residents(self.region(ax, az), self.planet.seed, seed=self.seed * 31 + ax * 7 + az,
+                                    density=density)
 
     def _which(self, x, z):
         return (np.floor((np.asarray(x) + self.span / 2) / self.span).astype(int),
@@ -579,7 +591,7 @@ class Landing:
         """The chunk with the landing pad, built into one prefab (see region.Region.chunk_model;
         layout defaults to the era's on settled worlds, "space" on alien ground, else "wilds")."""
         ci, cj = self.zone["placements"][0]["chunk"]
-        layout = layout or (None if self.inhabited else "space" if R.STYLES[self.style].get("flora") else "wilds")
+        layout = layout or ("space" if R.STYLES[self.style].get("flora") else None if self.inhabited else "wilds")
         m = self.region().chunk_model(ci, cj, layout=layout, nature=nature)
         m.meta["landing"] = self.info()
         return m
@@ -675,7 +687,7 @@ class Landing:
         return {"planet": p.kind, "seed": p.seed, "lat": round(self.lat, 4), "lon": round(self.lon, 4),
                 "biome": self.biome, "region_style": self.style, "landscape": self.landscape, "hazard": self.hazard,
                 "era": self.era if self.inhabited else None, "inhabited": self.inhabited, "colony": self.colony,
-                "theme": self.theme, "race_era": getattr(self.planet, "era", None),
+                "theme": self.theme, "race": self.race, "race_era": getattr(self.planet, "era", None),
                 "base": round(self.base, 1), "radius_m": round(self.surface.R), "gravity": self.gravity(),
                 "atmosphere": p.atmosphere is not None, "liquid": self.surface.liquid, "zone": self.zone,
                 "day_hours": round(p.day_hours, 2), "region_size_m": self.span, "regions": self.regions}

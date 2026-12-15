@@ -1365,6 +1365,9 @@ ALIEN_SLOTS = [
     "skin_blue", "skin_teal", "skin_violet", "skin_ash", "skin_jade", "skin_rose", "skin_gold", "skin_slate",
     "skin_freckled", "skin_marked", "face_almond", "face_slit", "face_tri", "face_wide", "face_marked", "face_four",
     "leaf_violet", "leaf_teal", "bark_pale", "petals", "glow_pod", "stone_carved",
+    # settlements of the intelligent races (procibattle.settlement): building materials
+    "logs", "thatch", "door_plank", "fieldstone", "plaster", "roof_tile", "house_window", "hab_door", "concrete",
+    "roof_metal", "ashlar",
 ]
 
 ALIEN_COLOURS = {
@@ -1433,6 +1436,9 @@ ALIEN_COLOURS.update({
     "face_tri": (40, 30, 30), "face_wide": (30, 40, 40), "face_marked": (220, 220, 240), "face_four": (30, 26, 30),
     "leaf_violet": (110, 70, 140), "leaf_teal": (50, 140, 130), "bark_pale": (196, 190, 176),
     "petals": (230, 130, 150), "glow_pod": (250, 210, 120), "stone_carved": (150, 140, 124),
+    "logs": (128, 92, 60), "thatch": (172, 140, 84), "door_plank": (110, 76, 48), "fieldstone": (140, 134, 122),
+    "plaster": (206, 196, 176), "roof_tile": (160, 80, 56), "house_window": (120, 150, 170),
+    "hab_door": (120, 126, 132), "concrete": (150, 148, 142), "roof_metal": (120, 126, 130), "ashlar": (156, 150, 140),
 })
 HUMANOID_FACES = ["face_almond", "face_slit", "face_tri", "face_wide", "face_marked", "face_four"]
 
