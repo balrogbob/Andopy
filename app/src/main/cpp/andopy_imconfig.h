@@ -9,4 +9,8 @@ void andopy_imgui_assert(const char* expr, const char* file, int line);
 #define IM_ASSERT(_EXPR) do { if (!(_EXPR)) andopy_imgui_assert(#_EXPR, __FILE__, __LINE__); } while (0)
 
 #define IMGUI_DISABLE_OBSOLETE_FUNCTIONS
+// Andopy for PC builds with ANDOPY_DESKTOP_GL: desktop OpenGL through Dear ImGui's own loader (which
+// still recognises an OpenGL ES 3 context at run time).
+#ifndef ANDOPY_DESKTOP_GL
 #define IMGUI_IMPL_OPENGL_ES3
+#endif

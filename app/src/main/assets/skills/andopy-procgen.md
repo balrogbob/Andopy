@@ -316,3 +316,5 @@ world point's pixel (health bars and names with imgui's draw lists).
   innkeeper, wolves, item icons rendered with `scene.RenderTarget`, and a crypt whose foes, boss, loot,
   keys and locked doors come from `encounters.place`; foes find you round corners on a field over the
   dungeon map's 2 m cells, which is far cheaper than a path each). All three use `procgen.Loader`.
+- The same code runs on a PC (`andopy run game.py`, see the README's "Andopy for PC"): the mouse is
+  finger 0 and keys come as Tk `<Key>` events, so bind keys as well as touch buttons where it helps.

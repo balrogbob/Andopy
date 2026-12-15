@@ -1,0 +1,63 @@
+name: Andopy for PC
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # Wheels: the shared Python (andopy_gui, procibattle, andopy_audio), the examples, the native libraries
+  # (Dear ImGui, audio) and the Cython-compiled hot modules, one per platform.
+  wheel:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Build the wheel
+        run: python -m pip wheel --no-deps -w dist ./pc
+
+      - name: Install it and check it (no display needed)
+        shell: bash
+        run: |
+          python -m pip install dist/*.whl
+          andopy info
+          andopy examples "$RUNNER_TEMP/examples"
+          ls "$RUNNER_TEMP/examples"
+          python -c "import andopy_pc, os; lib = andopy_pc.native_dirs()[0]; print(sorted(os.listdir(lib))); assert len(os.listdir(lib)) >= 2"
+          python -c "import andopy_pc; andopy_pc.setup(); from andopy_pc import cython as cy; n = cy.compiled_shared(); print(n); assert n"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: andopy-pc-${{ matrix.os }}-py${{ matrix.python }}
+          path: dist/*.whl
+
+  # The desktop backend on Linux under Xvfb (Mesa's llvmpipe): GL contexts, events, ImGui, the three games
+  # and compiling a program with Cython.
+  test-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri libegl-mesa0 libgles2 libglx-mesa0 > /dev/null
+          python -m pip install --quiet numpy glfw cython setuptools
+
+      - name: Desktop backend tests
+        run: xvfb-run -a -s "-screen 0 1280x800x24" python tests/pc/test_pc.py

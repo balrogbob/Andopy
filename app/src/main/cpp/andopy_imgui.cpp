@@ -13,7 +13,11 @@
 #include <android/log.h>
 #endif
 
+#ifdef _WIN32
+#define AIM_API extern "C" __declspec(dllexport)
+#else
 #define AIM_API extern "C" __attribute__((visibility("default")))
+#endif
 
 static char g_assert[512];
 static int g_assert_count;
@@ -37,6 +41,8 @@ AIM_API const char* aim_take_assert(void) {
 }
 
 AIM_API int aim_renderer_init(void) { return ImGui_ImplOpenGL3_Init("#version 300 es") ? 1 : 0; }
+// With the shader version of the context running: "#version 330 core" etc. on a PC (Andopy for PC).
+AIM_API int aim_renderer_init_glsl(const char* glsl) { return ImGui_ImplOpenGL3_Init(glsl) ? 1 : 0; }
 AIM_API void aim_renderer_new_frame(void) { ImGui_ImplOpenGL3_NewFrame(); }
 AIM_API void aim_renderer_draw(void) { ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData()); }
 AIM_API void aim_renderer_shutdown(void) { ImGui_ImplOpenGL3_Shutdown(); }

@@ -12,3 +12,4 @@ build/
 __pycache__/
 *.pyc
 !app/debug.keystore
+__andopy_build__/

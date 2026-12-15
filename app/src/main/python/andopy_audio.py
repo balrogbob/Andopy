@@ -48,11 +48,8 @@ def _load():
     global _lib
     if _lib is not None:
         return _lib
-    path = os.environ.get("ANDOPY_AUDIO_LIB") or "libandopy_audio.so"
-    try:
-        lib = ctypes.CDLL(path)
-    except OSError as e:
-        raise AudioError(f"Andopy's audio library isn't available: {e}") from None
+    from andopy_gui import _platform
+    lib = _platform.load_library("andopy_audio", "ANDOPY_AUDIO_LIB", AudioError)
     P, I, F, D = ctypes.c_void_p, ctypes.c_int, ctypes.c_float, ctypes.c_double
     IP = ctypes.POINTER(ctypes.c_int)
     sigs = {

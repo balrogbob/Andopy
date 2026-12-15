@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=64", "wheel", "cython>=3.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "andopy-pc"
+dynamic = ["version"]
+description = "Andopy's Python libraries (GL views, Dear ImGui, sound, touch, procibattle) on Windows, macOS and Linux"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10"
+dependencies = ["numpy", "glfw>=2.5"]
+
+[project.optional-dependencies]
+compile = ["cython>=3.0", "setuptools>=64"]
+
+[project.scripts]
+andopy = "andopy_pc.__main__:main"

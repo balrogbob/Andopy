@@ -16,11 +16,12 @@ No ads, no accounts, no "premium" packages. Licensed under Apache 2.0.
 - **MCP server** (optional): lets AI tools you already use (Claude Code, Cursor, other MCP clients) read, edit and run the Python files on your phone, while you watch the changes in Andopy's editor. See [MCP server](#mcp-server).
 - **GUI programs:** `tkinter`, `tkinter.ttk` and `turtle` work, drawn with native Android views. See [GUI programs](#gui-programs-tkinter-and-turtle).
 - **3D games without asset files:** OpenGL ES, Dear ImGui, multitouch and a bundled 3D model generator (units, characters, items, villages, forests, dungeons), with first-person, strategy and role-playing example games. See [Generated 3D assets and example games](#generated-3d-assets-and-example-games).
+- **Andopy for PC:** the same libraries on Windows, macOS and Linux, so the games run unchanged on a PC, with Cython compiling the hot loops. See [Andopy for PC](#andopy-for-pc).
 - **Git and GitHub:** clone repositories into the workspace, commit, pull, push, switch and create branches, and open pull requests, with a GitHub token. The assistant can do the same, and can copy a library's source straight into your project. See [Git and GitHub](#git-and-github).
 - **Export as an app:** turn a script and its folder into a standalone, signed APK you can install, share or publish, built on the phone and offline. See [Exporting apps](#exporting-apps).
 - Every program runs in its own process with a fresh interpreter, so a crash or infinite loop can never take the editor down with it.
 
-Python 3.13 is provided by [Chaquopy](https://github.com/chaquo/chaquopy) (MIT license). Dear ImGui and cimgui are MIT licensed. Sound uses [miniaudio](https://github.com/mackron/miniaudio) and [stb_vorbis](https://github.com/nothings/stb) (both public domain or MIT-0/MIT). The editor is [Sora Editor](https://github.com/Rosemoe/sora-editor) (LGPL 2.1) with the MagicPython TextMate grammar (MIT license).
+Python 3.13 is provided by [Chaquopy](https://github.com/chaquo/chaquopy) (MIT license). Dear ImGui and cimgui are MIT licensed. On a PC, windows come from [GLFW](https://www.glfw.org/) (zlib license) and compiling uses [Cython](https://cython.org/) (Apache 2.0). Sound uses [miniaudio](https://github.com/mackron/miniaudio) and [stb_vorbis](https://github.com/nothings/stb) (both public domain or MIT-0/MIT). The editor is [Sora Editor](https://github.com/Rosemoe/sora-editor) (LGPL 2.1) with the MagicPython TextMate grammar (MIT license).
 
 ## Download
 
@@ -177,6 +178,31 @@ Three example games use it with Dear ImGui and multitouch. Each shows a loading 
 | `rpg_village.py` | Third-person role-playing game: a village in a clearing among forested hills, with a pond and passing weather. Talk to the guard, merchant, smith and priest, or walk into the tavern to talk to its innkeeper and patrons and buy food. Fight the bandits at their camp and the wolves in the woods, recover the strongbox for the reward, and buy potions and weapon upgrades. The priest sends you down into the crypt behind the chapel: a generated dungeon whose foes, boss, loot, keys and locked doors are placed by `procibattle.encounters`. Item icons in the bag are drawn with a render target. |
 
 `tests/games/test_games.py` runs the three games offscreen on Mesa with scripted touches and keys (through `tests/games/harness.py`) and checks the procgen layer. `tools/sync_procibattle.py /path/to/procibattle` updates the bundled copy (`app/src/main/python/procibattle/VERSION` names the commit).
+
+## Andopy for PC
+
+The same Python libraries also run on Windows, macOS and Linux, so a program written in Andopy runs unchanged on a PC, the three example games included. `pc/` packages them as `andopy-pc`: `andopy_gui.gl` (windows from GLFW, on desktop OpenGL 3.3 or OpenGL ES 3.0), Dear ImGui, `scene`, `procgen` with the bundled procibattle, `touch` (the mouse is finger 0) and `andopy_audio` (miniaudio on the system's sound output).
+
+```sh
+pip install ./pc                 # from a checkout; or a wheel from the "Andopy for PC" workflow's artifacts
+andopy examples                  # copies the example programs into ./andopy_examples
+andopy run andopy_examples/rpg_village.py
+andopy info                      # what is available: OpenGL, Dear ImGui, sound, Cython
+```
+
+Without installing, `python pc/andopy.py run GAME.py` runs a program from a checkout: the native libraries are built on first use with the system's C/C++ compiler (gcc or clang, or MSVC on Windows) into `~/.cache/andopy_pc`.
+
+**Cython.** A wheel compiles the hot modules (mesh math, LOD, noise, pathfinding, the procgen renderer, touch and the GL bindings) with Cython, untyped so they behave exactly as the Python does; a module that won't compile stays Python. `andopy compile GAME.py` compiles a program too, into `__andopy_build__/` beside it, and `andopy run` then uses it for as long as the source is unchanged (`--source` runs the Python). Cython's [pure Python mode](https://cython.readthedocs.io/en/latest/src/tutorial/pure.html) adds C types in Python syntax (`import cython`, `x: cython.double`, `@cython.cfunc`) where a loop needs more; Andopy bundles Cython's shadow module, so the same file still runs uncompiled on the phone. Typed `.pxd` files for the shared modules go in `pc/cython/`.
+
+| Variable | Effect |
+|---|---|
+| `ANDOPY_WINDOW` | Window size, `1280x720`, or `fullscreen` |
+| `ANDOPY_GL_API` | `gl` (OpenGL 3.3 compatibility, the default), `core` (core profile, the default on macOS) or `es` (OpenGL ES 3.0); the others are tried if one fails |
+| `ANDOPY_SCALE` | Pixels per Tk unit (default: the monitor's content scale) |
+| `ANDOPY_VSYNC=0`, `ANDOPY_MSAA=4` | No vsync; multisampling |
+| `ANDOPY_FRAMES`, `ANDOPY_SCREENSHOT` | Stop after N frames, saving the last as a PNG (tests, CI) |
+
+Differences from a phone: plain `tkinter` programs use the PC's real Tk; a GL window holds one view, filling it; keys and the mouse wheel arrive as Tk events (`<Key>`, `<MouseWheel>`); `toast()` prints. Shaders are written for OpenGL ES (`#version 300 es`, or GLSL ES 1.00) and translated for desktop OpenGL. `tests/pc/test_pc.py` tests it all on Xvfb.
 
 ## Git and GitHub
 

@@ -13,6 +13,10 @@ from ._runtime import ImGuiError, lib
 lib.aim_take_assert.restype = c_char_p
 lib.aim_take_assert.argtypes = []
 lib.aim_renderer_init.restype = c_int
+_init_glsl = getattr(lib, "aim_renderer_init_glsl", None)
+if _init_glsl is not None:
+    _init_glsl.restype = c_int
+    _init_glsl.argtypes = [c_char_p]
 for _name in ("aim_renderer_new_frame", "aim_renderer_draw", "aim_renderer_shutdown"):
     getattr(lib, _name).restype = None
     getattr(lib, _name).argtypes = []
@@ -25,7 +29,12 @@ lib.aim_hit_test.argtypes = [c_float, c_float]
 lib.igSetCurrentContext.restype = None
 lib.igSetCurrentContext.argtypes = [c_void_p]
 
-FONTS = ("/system/fonts/Roboto-Regular.ttf", "/system/fonts/NotoSans-Regular.ttf", "/system/fonts/DroidSans.ttf")
+FONTS = ("/system/fonts/Roboto-Regular.ttf", "/system/fonts/NotoSans-Regular.ttf", "/system/fonts/DroidSans.ttf",
+         # Andopy for PC: Windows, macOS, Linux
+         "C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf",
+         "/System/Library/Fonts/Supplemental/Arial.ttf", "/Library/Fonts/Arial.ttf",
+         "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf")
 
 _KEYS = {
     "Tab": "tab", "Left": "left_arrow", "Right": "right_arrow", "Up": "up_arrow", "Down": "down_arrow",
@@ -116,6 +125,10 @@ class Renderer:
             self.touches.add_owner(self, first=True)
             view.bind("<Key>", self._key_down, add=True)
             view.bind("<KeyRelease>", self._key_up, add=True)
+            if gl.backend() == "desktop":
+                # a mouse: hover and the wheel as well as the finger it stands in for
+                view.bind("<Motion>", self._hover, add=True)
+                view.bind("<MouseWheel>", self._wheel_event, add=True)
 
     # -- setup
 
@@ -138,7 +151,11 @@ class Renderer:
                 io.fonts.add_font_from_file_ttf(path, float(self.font_size))
             else:
                 io.fonts.add_font_default()
-        if not lib.aim_renderer_init():
+        if gl.backend() == "desktop" and _init_glsl is not None:
+            ok = _init_glsl(gles.shading_language().encode())
+        else:
+            ok = lib.aim_renderer_init()
+        if not ok:
             raise ImGuiError("couldn't start Dear ImGui's OpenGL ES renderer")
         self._gl = True
         self._check()
@@ -233,7 +250,8 @@ class Renderer:
         io = self.io
         if self._mouse is None and not self._scrollers:
             self._mouse = f
-            io.add_mouse_source_event(b.MouseSource.touch_screen)
+            io.add_mouse_source_event(b.MouseSource.mouse if gl.backend() == "desktop"
+                                      else b.MouseSource.touch_screen)
             io.add_mouse_pos_event(f.x, f.y)
             io.add_mouse_button_event(0, True)
             return
@@ -271,6 +289,22 @@ class Renderer:
         elif f in self._scrollers:
             self._scrollers.remove(f)
             self._wheel = self._mid() if self._scrollers else None
+
+    # -- the mouse on a PC (Andopy for PC): hovering and the wheel
+
+    def _hover(self, e):
+        if self.io is None or not self._gl or self._mouse is not None or self._scrollers:
+            return
+        s = self.touches.scale
+        self.io.add_mouse_source_event(b.MouseSource.mouse)
+        self.io.add_mouse_pos_event(getattr(e, "fx", e.x) * s, getattr(e, "fy", e.y) * s)
+
+    def _wheel_event(self, e):
+        if self.io is None or not self._gl:
+            return
+        dy = getattr(e, "delta_y", e.delta / 120.0)
+        dx = getattr(e, "delta_x", 0.0)
+        self.io.add_mouse_wheel_event(-dx, dy)
 
     def _key_event(self, e, down):
         io = self.io

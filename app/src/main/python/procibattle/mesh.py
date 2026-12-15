@@ -64,7 +64,18 @@ IDENTITY = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0
 
 
 def matmul(a, b):
-    return [[sum(a[i][k] * b[k][j] for k in range(4)) for j in range(4)] for i in range(4)]
+    # unrolled: a hot loop (every part of every pose, every frame); the same products, summed in the same
+    # order, as [[sum(a[i][k] * b[k][j] for k in range(4)) for j in range(4)] for i in range(4)]
+    b0, b1, b2, b3 = b[0], b[1], b[2], b[3]
+    out = []
+    for i in range(4):
+        r = a[i]
+        x, y, z, w = r[0], r[1], r[2], r[3]
+        out.append([0 + x * b0[0] + y * b1[0] + z * b2[0] + w * b3[0],
+                    0 + x * b0[1] + y * b1[1] + z * b2[1] + w * b3[1],
+                    0 + x * b0[2] + y * b1[2] + z * b2[2] + w * b3[2],
+                    0 + x * b0[3] + y * b1[3] + z * b2[3] + w * b3[3]])
+    return out
 
 
 def compose(*matrices):

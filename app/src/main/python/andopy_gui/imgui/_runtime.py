@@ -1,7 +1,6 @@
 """Loading Andopy's Dear ImGui library, and the helpers the generated bindings (_bindings.py) use."""
 
 import ctypes
-import os
 import re
 import sys
 from ctypes import (POINTER, Structure, Union, byref, c_char_p, c_float, c_int, c_void_p, cast,
@@ -13,19 +12,8 @@ class ImGuiError(RuntimeError):
 
 
 def _load():
-    candidates = []
-    if os.environ.get("ANDOPY_IMGUI_LIB"):
-        candidates.append(os.environ["ANDOPY_IMGUI_LIB"])
-    candidates.append("libandopy_imgui.so")
-    if os.environ.get("ANDOPY_NATIVE_LIB_DIR"):
-        candidates.append(os.path.join(os.environ["ANDOPY_NATIVE_LIB_DIR"], "libandopy_imgui.so"))
-    errors = []
-    for path in candidates:
-        try:
-            return ctypes.CDLL(path)
-        except OSError as e:
-            errors.append(str(e))
-    raise ImGuiError("Andopy's Dear ImGui library isn't available: " + "; ".join(errors))
+    from andopy_gui import _platform
+    return _platform.load_library("andopy_imgui", "ANDOPY_IMGUI_LIB", ImGuiError)
 
 
 lib = _load()
