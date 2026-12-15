@@ -321,6 +321,21 @@ def test_editor():
         f.down = False
         ed._up(f)
         seen["moved"] = e["pos"] != before
+        seen["off"] = ed.project.data["editor"]["keep_height"] is False  # off by default
+        ed.project.data["editor"].update(keep_height=True, max_jump=-1.0)  # any height at all is a jump
+        held = list(e["pos"])
+        x, y = procgen.project(ed.cam, ed.frame_, ed.where(e) + np.array([0, 0.8, 0], dtype=np.float32))
+        f = touch.Finger(9, x, y, 0.0)
+        ed._down(f)
+        seen["grabbed"] = ed.drag == 9
+        for k in range(1, 6):
+            f._px, f._py = f.x, f.y
+            f.x, f.y = f.x - 5, f.y - 2
+            ed._move(f)
+        f.down = False
+        ed._up(f)
+        seen["held"] = e["pos"] == held
+        ed.project.data["editor"].update(keep_height=False, max_jump=1.5)
         n = len(ed.spec["entities"])
         ed.add_entity("pickup")
         seen["added"] = len(ed.spec["entities"]) == n + 1
@@ -352,6 +367,8 @@ def test_editor():
     check("editor: a preset opens and builds", seen.get("built"), seen)
     check("editor: tap selects", seen.get("selected"), seen)
     check("editor: drag moves", seen.get("moved"), seen)
+    check("editor: keep height is an option, off by default", seen.get("off"), seen)
+    check("editor: keep height holds a drag that would jump", seen.get("grabbed") and seen.get("held"), seen)
     check("editor: add", seen.get("added"), seen)
     check("editor: a new seed rebuilds", seen.get("stale") and seen.get("rebuilt"), seen)
     check("editor: play", seen.get("playing") and seen.get("game") == "play", seen)

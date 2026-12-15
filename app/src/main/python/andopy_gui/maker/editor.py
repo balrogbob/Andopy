@@ -244,8 +244,10 @@ class Editor:
             if hit is not None:
                 lv = self.built.get(self.k)
                 q = lv.floor(_np(hit), radius=2.0) if lv is not None else None
-                if lv is not None and (q is None or abs(float(q[1] - here[1])) > 1.5):
-                    return      # over a wall or a drop: it stays where it last stood
+                opt = self.project.data["editor"]
+                if lv is not None and opt["keep_height"] and (
+                        q is None or abs(float(q[1] - here[1])) > float(opt["max_jump"])):
+                    return      # a jump up or down: it stays where it last stood
                 spot = q if q is not None else _np(hit)
                 base = lv.anchor(e.get("anchor")) if lv is not None else np.zeros(3, dtype=np.float32)
                 e["pos"] = [round(float(v), 2) for v in spot - base]
@@ -618,6 +620,14 @@ class Editor:
         _, e["pos"] = imgui.drag_float3("Place", [float(v) for v in e["pos"]], 0.05, 0, 0, "%.2f")
         _, e["yaw"] = imgui.slider_float("Heading", float(e.get("yaw", 0.0)) % 360.0, 0.0, 360.0, "%.0f deg")
         _, e["scale"] = imgui.drag_float("Size", float(e.get("scale", 1.0)), 0.01, 0.1, 20.0, "%.2f")
+        opt = self.project.data["editor"]
+        _, opt["keep_height"] = imgui.checkbox("Keep height when dragging", bool(opt["keep_height"]))
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("Dragging won't lift it onto a table top or drop it off a ledge")
+        if opt["keep_height"]:
+            imgui.same_line()
+            imgui.set_next_item_width(110 * self.pad.scale)
+            _, opt["max_jump"] = imgui.slider_float("##jump", float(opt["max_jump"]), 0.2, 5.0, "%.1f m")
         lv = self.built.get(self.k)
         anchors = ["", "start", "far", "centre"]
         if lv is not None:

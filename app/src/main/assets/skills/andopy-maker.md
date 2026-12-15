@@ -35,6 +35,8 @@ p.save()                                          # validates first (project.val
   - `goal`: `"exit"`, `"objectives"`, `"all_foes"` or `"none"`.
   - `entities`: the things placed by hand.
 - `scripts`: `["scripts/things.py", ...]`.
+- `editor`: the editor's own settings, no effect on the game: `{"keep_height": false, "max_jump": 1.5}`
+  (when on, dragging a thing never moves it more than max_jump metres up or down).
 
 An entity has these fields:
 - `id` (unique in its level), `name`, `kind`.

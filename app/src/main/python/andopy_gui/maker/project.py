@@ -126,6 +126,9 @@ def default_data(mode="first_person", title="My game"):
         "army": [],
         "levels": [new_level("Level 1")],
         "scripts": [],
+        # the editor's own settings (no effect on the game): keep_height stops a dragged thing
+        # jumping more than max_jump metres up or down (onto a table top, off a ledge)
+        "editor": {"keep_height": False, "max_jump": 1.5},
     }
 
 
@@ -198,6 +201,8 @@ def fill_defaults(data):
     base = default_data(data.get("mode", "first_person"), data.get("title", "My game"))
     for k, v in base.items():
         data.setdefault(k, copy.deepcopy(v))
+    for k, v in base["editor"].items():
+        data["editor"].setdefault(k, v)
     for k, v in base["player"].items():
         data["player"].setdefault(k, copy.deepcopy(v))
     for k, v in base["player"]["attack"].items():

@@ -211,7 +211,7 @@ Scripts reach the game through `game`: `say`, `dialogue`, `give`, `spawn`, `spaw
 
 The editor has panels for the game, the levels, the things in them and the scripts, beside a 3D view of the level:
 - Drag to look around and pinch to zoom.
-- Tap a thing to select it, and drag it to move it along the floor.
+- Tap a thing to select it, and drag it to move it along the floor. Tick *Keep height when dragging* (Things tab) to stop a drag lifting it onto a table top or dropping it off a ledge.
 - A level rebuilds itself a moment after you change its generator.
 - **Play** runs the game right there and **Stop** comes back.
 - **Export** writes a standalone game (`main.py` plus `game.json` and the scripts). It runs in Andopy, or on a PC with `andopy play FOLDER`. Export can also write every level as glTF, or for Godot, Unity or the web, through `procibattle.levelpack`.
