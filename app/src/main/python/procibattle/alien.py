@@ -22,11 +22,16 @@ Body plans are procibattle.beast's: quadruped, biped, bug, crawler, flyer.
 Parts are added onto them by name (see PARTS): head frills, nose and brow
 horns, tube and fan crests, skull domes, extra eyes, antennae; back
 plates, sails, spikes, bony armour, quills, shoulder spikes; tail clubs,
-tail spikes, tail fans and stings; a dragonfly's long abdomen.
+tail spikes, tail fans and stings; a dragonfly's long abdomen; and the
+horror parts: eye clusters, eyes along the body and on stalks, face and
+back tentacles, ribbed pipes, bare ribs, an elongated crown, blisters,
+mandibles and one mismatched limb (a scythe, a claw or tentacles).
 
-Themes: "prehistoric" (big reptiles and giant bugs, no intelligent life)
-and "furrian" (four-legged folk of animal-like races who rear up on their
-hind legs, and furred animals; see procibattle.furrian). Folk species
+Themes: "prehistoric" (big reptiles and giant bugs, no intelligent life),
+"furrian" (four-legged folk of animal-like races who rear up on their
+hind legs, and furred animals; see procibattle.furrian) and "horror"
+(biomechanical cosmic horror: mismatched bodies, eyes by the dozen,
+tentacles, ribbed pipes; see procibattle.horror). Folk species
 (role "folk") have an era (procibattle.civ: tribal, modern, scifi or
 space) and a culture, and an individual is also a caste: build(sp, seed,
 caste="warrior") dresses and arms it, and clips() gives its clips on all
@@ -36,7 +41,7 @@ world's races at another level of development.
 
 import math
 
-from . import beast, civ, furrian
+from . import beast, civ, furrian, horror
 from .beast import cone, eye, sheet, tube
 from .mesh import Mesh, sphere
 from .names import Names
@@ -212,8 +217,11 @@ THEMES = {
                ("critter", ["beetle", "lizard", "millipede"])],
         count=8),
     "furrian": furrian.THEME,
+    "horror": horror.THEME,
 }
 ARCHETYPES.update(furrian.ARCHETYPES)
+ARCHETYPES.update(horror.ARCHETYPES)
+COATS.update(horror.COATS)
 
 
 # --------------------------------------------------------------------------- species
@@ -243,6 +251,11 @@ def make_species(theme, archetype, seed=0, name=None, era=None):
         spec[k] = _jitter(v, rng, a.get("vary", 0.15)) if k not in ("legs", "segments", "eyes", "tail") else v
     for k, options in a.get("choose", {}).items():
         spec[k] = options[int(rng.integers(len(options)))]
+    plan = a["plan"]
+    took = {}
+    if a.get("mismatch"):  # parts of other creatures (procibattle.horror)
+        donors = {n: d["spec"] for n, d in ARCHETYPES.items() if d["plan"] == plan and n != archetype}
+        took = horror.mismatch(spec, plan, rng_for("alien-mismatch", theme, archetype, seed), a["mismatch"], donors)
     coats = a.get("coat_pool") or COATS[a.get("coats", "scales")]
     coat = coats[int(rng.integers(len(coats)))]
     bellies, eye_pool = a.get("bellies", BELLIES), a.get("eyes", EYES)
@@ -250,7 +263,6 @@ def make_species(theme, archetype, seed=0, name=None, era=None):
     accent = ACCENTS[int(rng.integers(len(ACCENTS)))]
     eyes = eye_pool[int(rng.integers(len(eye_pool)))]
     horn = HORNS[int(rng.integers(len(HORNS)))]
-    plan = a["plan"]
     cf, bf = _coat_fields(plan)
     spec[cf] = coat
     if plan in ("quadruped", "biped"):
@@ -265,14 +277,19 @@ def make_species(theme, archetype, seed=0, name=None, era=None):
                     belly=belly if rng.random() < 0.5 else None)
     elif plan == "flyer":
         glass = a.get("wings") == "glass"
-        spec.update(eyes="eye_compound" if glass else eyes, wing_mat="membrane_pale" if glass else
-                    ("membrane" if rng.random() < 0.5 else "membrane_pale"), beak_mat=horn, feet="claw")
+        wing = "membrane_dark" if a.get("wings") == "dark" else "membrane" if rng.random() < 0.5 else "membrane_pale"
+        spec.update(eyes="eye_compound" if glass else eyes, wing_mat="membrane_pale" if glass else wing,
+                    beak_mat=horn, feet="claw")
     spec.update(a.get("fixed", {}))
     parts = []
     for part, chance, ranges in a.get("parts", []):
         if rng.random() < chance:
             p = {"part": part}
-            for k, (lo, hi) in ranges.items():
+            for k, r in ranges.items():
+                if isinstance(r, list):  # one of these
+                    p[k] = r[int(rng.integers(len(r)))]
+                    continue
+                lo, hi = r
                 p[k] = int(rng.integers(lo, hi + 1)) if isinstance(lo, int) else round(float(rng.uniform(lo, hi)), 3)
             parts.append(p)
     lo, hi = a["size"]
@@ -283,6 +300,8 @@ def make_species(theme, archetype, seed=0, name=None, era=None):
         "plan": plan, "role": a["role"], "temperament": a["temperament"], "herd": list(a["herd"]),
         "size": size, "spec": spec, "parts": parts, "accent": accent, "voice": list(a["voice"]), "seed": seed,
     }
+    if took:
+        sp["mismatch"] = took
     if a.get("folk"):
         era = era or "tribal"
         sp["era"] = era
@@ -844,7 +863,215 @@ def long_abdomen(m, k, accent, spec, size=0.5):
     mesh.merge(tube(pts, [r, r * 0.9, r * 0.8, r * 0.7, r * 0.4], spec.get("coat", "chitin_green"), 6))
 
 
+# --------------------------------------------------------------------------- horror parts
+#
+# Eyes by the dozen, tentacles, biomechanical pipes and ribs, an elongated
+# skull, blisters, and a single mismatched limb: added onto any body plan.
+
+HORROR_EYES = ["eye_milky", "eye_void", "eye_red", "eye_yellow", "eye_glow", "eye_black"]
+
+
+def _head(m):
+    return _part_mesh(m, "head", "seg_0", "thorax", "body")
+
+
+def _ellipsoid_point(lo, hi, d):
+    c = [(a + b) / 2 for a, b in zip(lo, hi)]
+    r = [(b - a) / 2 for a, b in zip(lo, hi)]
+    n = math.sqrt(sum(v * v for v in d)) or 1.0
+    d = [v / n for v in d]
+    return tuple(c[i] + d[i] * r[i] * 0.92 for i in range(3)), tuple(d)
+
+
+def _rand_dir(rng, up=0.0, front=0.0):
+    while True:
+        d = [float(v) for v in rng.normal(size=3)]
+        d[1] += up
+        d[2] += front
+        if d[1] > -0.2:
+            return d
+
+
+def eye_cluster(m, k, accent, spec, count=8, seed=0):
+    """A crowd of eyes of every size over the top and front of the head, each a different kind."""
+    name, mesh = _head(m)
+    lo, hi = mesh.bounds()
+    rng = rng_for("eye-cluster", m.name, count, seed)
+    big = min(hi[0] - lo[0], hi[1] - lo[1]) * 0.24
+    out = Mesh()
+    for i in range(count):
+        p, d = _ellipsoid_point(lo, hi, _rand_dir(rng, 0.6, 0.8))
+        own = spec.get("eyes") if isinstance(spec.get("eyes"), str) else spec.get("eye_mat", "eye_milky")
+        mat = HORROR_EYES[int(rng.integers(len(HORROR_EYES)))] if i else own
+        out.merge(eye(p, d, big * float(rng.uniform(0.45, 1.1)), mat))
+    mesh.merge(out)
+
+
+def body_eyes(m, k, accent, spec, count=6, seed=0):
+    """Eyes opening along the flanks and back."""
+    name, mesh = _part_mesh(m, "body", "abdomen", "thorax", "seg_1", "seg_0")
+    lo, hi = mesh.bounds()
+    rng = rng_for("body-eyes", m.name, count, seed)
+    big = (hi[1] - lo[1]) * 0.15
+    for _ in range(count):
+        d = _rand_dir(rng, 0.5)
+        d[2] *= 0.3
+        p, d = _ellipsoid_point(lo, hi, d)
+        mesh.merge(eye(p, d, big * float(rng.uniform(0.6, 1.2)), HORROR_EYES[int(rng.integers(3))]))
+
+
+def stalk_eyes(m, k, accent, spec, count=3, size=0.4):
+    """Eyes on long bending stalks from the top of the head."""
+    name, mesh = _head(m)
+    (x0, _, z0), (x1, y1, z1) = mesh.bounds()
+    s = size * k
+    r = s * 0.04
+    for i in range(count):
+        a = -0.9 + 1.8 * (i + 0.5) / count
+        b = (math.sin(a) * (x1 - x0) * 0.3, y1 * 0.9, z0 + (z1 - z0) * 0.5)
+        mid = (b[0] + math.sin(a) * s * 0.35, b[1] + s * 0.55, b[2] + s * 0.1)
+        tip = (b[0] + math.sin(a) * s * 0.6, b[1] + s * 0.8, b[2] + s * 0.35)
+        mesh.merge(tube([b, mid, tip], [r * 1.3, r, r * 0.8], "tendril", 5))
+        mesh.merge(sphere(r * 2.2, "flesh_pale", 3, 6, center=tip))
+        mesh.merge(eye((tip[0], tip[1], tip[2] + r * 1.6), (0.0, 0.2, 1.0), r * 2.0,
+                       HORROR_EYES[i % len(HORROR_EYES)]))
+
+
+def face_tentacles(m, k, accent, spec, count=4, size=0.5):
+    """Tentacles hanging from round the mouth, curling at the tips."""
+    name, mesh = _part_mesh(m, "jaw", "jaw_l", "head", "seg_0")
+    (x0, y0, z0), (x1, y1, z1) = mesh.bounds()
+    s = size * k
+    r = max((x1 - x0) * 0.07, s * 0.035)
+    for i in range(count):
+        a = math.pi * (i + 0.5) / count - math.pi / 2
+        b = (math.sin(a) * (x1 - x0) * 0.35, y0 + (y1 - y0) * 0.3, z1 - (z1 - z0) * 0.15)
+        curl = 1 if i % 2 else -1
+        pts = [b, (b[0] + math.sin(a) * s * 0.1, b[1] - s * 0.35, b[2] + s * 0.12),
+               (b[0] + math.sin(a) * s * 0.15, b[1] - s * 0.7, b[2] + s * 0.05),
+               (b[0] + math.sin(a) * s * 0.15 + curl * s * 0.12, b[1] - s * 0.85, b[2] - s * 0.1)]
+        mesh.merge(tube(pts, [r, r * 0.8, r * 0.5, r * 0.15], "tendril", 5))
+
+
+def back_tentacles(m, k, accent, spec, count=4, size=1.0):
+    """Long tentacles rising from the back and arching over it."""
+    name, mesh, w, z0, z1 = _back(m)
+    s = size * k
+    r = max(w * 0.06, s * 0.03)
+    for i in range(count):
+        z = z0 + (z1 - z0) * (0.3 + 0.45 * i / max(1, count - 1))
+        sd = 1 if i % 2 else -1
+        y = _top(mesh, z, (z1 - z0) * 0.08)
+        b = (sd * w * 0.15, y - r, z)
+        pts = [b, (b[0] + sd * s * 0.15, b[1] + s * 0.45, b[2] - s * 0.05),
+               (b[0] + sd * s * 0.35, b[1] + s * 0.7, b[2] - s * 0.3),
+               (b[0] + sd * s * 0.45, b[1] + s * 0.55, b[2] - s * 0.6),
+               (b[0] + sd * s * 0.4, b[1] + s * 0.35, b[2] - s * 0.7)]
+        mesh.merge(tube(pts, [r, r * 0.85, r * 0.6, r * 0.35, r * 0.1], "tendril", 5))
+
+
+def pipes(m, k, accent, spec, count=2):
+    """Ribbed pipes, half gristle and half machine, running from the shoulders into the hips."""
+    name, mesh, w, z0, z1 = _back(m)
+    r = w * 0.07
+    for i in range(count):
+        sd = 1 if i % 2 == 0 else -1
+        x = sd * w * (0.22 + 0.12 * (i // 2))
+        yf, yb = _top(mesh, z1 - (z1 - z0) * 0.2, (z1 - z0) * 0.1), _top(mesh, z0 + (z1 - z0) * 0.2, (z1 - z0) * 0.1)
+        zf, zb = z1 - (z1 - z0) * 0.18, z0 + (z1 - z0) * 0.18
+        hump = w * (0.25 + 0.1 * i)
+        pts = [(x * 0.8, yf - r, zf), (x, yf + hump * 0.8, zf - (zf - zb) * 0.25),
+               (x * 1.1, max(yf, yb) + hump, (zf + zb) / 2), (x, yb + hump * 0.8, zb + (zf - zb) * 0.25),
+               (x * 0.8, yb - r, zb)]
+        mesh.merge(tube(pts, [r] * len(pts), "ribbed_tube", 6))
+
+
+def ribs(m, k, accent, spec, count=5):
+    """Ribs showing through: bony arches standing proud of the flanks."""
+    name, mesh, w, z0, z1 = _back(m)
+    (_, y0, _), (_, y1, _) = mesh.bounds()
+    mat = "biomech_bone" if spec.get("coat", "").startswith("biomech") else "bone"
+    for i in range(count):
+        z = z1 - (z1 - z0) * (0.25 + 0.4 * i / max(1, count - 1))
+        y = _top(mesh, z, (z1 - z0) * 0.06)
+        for sd in (1, -1):
+            pts = [(sd * w * 0.08, y + w * 0.03, z), (sd * w * 0.48, y - (y1 - y0) * 0.1, z - w * 0.05),
+                   (sd * w * 0.56, y0 + (y1 - y0) * 0.45, z - w * 0.1), (sd * w * 0.42, y0 + (y1 - y0) * 0.15,
+                                                                         z - w * 0.12)]
+            mesh.merge(tube(pts, [w * 0.04, w * 0.035, w * 0.03, w * 0.02], mat, 5))
+
+
+def crown(m, k, accent, spec, size=0.6):
+    """The skull drawn out into a long, ridged dome sweeping back over the neck."""
+    name, mesh = _part_mesh(m, "head")
+    if mesh is None:
+        return
+    (x0, y0, z0), (x1, y1, z1) = mesh.bounds()
+    s = size * k
+    r = (x1 - x0) * 0.42
+    base = (0.0, y0 + (y1 - y0) * 0.6, z0 + (z1 - z0) * 0.55)
+    pts = [base, (0.0, base[1] + s * 0.15, base[2] - s * 0.4), (0.0, base[1] + s * 0.25, base[2] - s * 0.8),
+           (0.0, base[1] + s * 0.3, base[2] - s * 1.1)]
+    mat = spec.get("coat") if str(spec.get("coat", "")).startswith("biomech") else "biomech_black"
+    mesh.merge(tube(pts, [r, r * 0.85, r * 0.55, r * 0.12], mat, 7))
+
+
+def pustules(m, k, accent, spec, count=8, seed=0):
+    """Swollen blisters over the back and flanks."""
+    name, mesh = _part_mesh(m, "body", "abdomen", "seg_1", "seg_0")
+    lo, hi = mesh.bounds()
+    rng = rng_for("pustules", m.name, count, seed)
+    big = (hi[1] - lo[1]) * 0.14
+    for _ in range(count):
+        p, d = _ellipsoid_point(lo, hi, _rand_dir(rng, 0.8))
+        mesh.merge(sphere(big * float(rng.uniform(0.5, 1.2)), "pustule", 3, 6, center=p))
+
+
+def mandibles(m, k, accent, spec, size=0.3):
+    """Hooked mandibles either side of the mouth, opening sideways."""
+    name, mesh = _part_mesh(m, "jaw", "jaw_l", "head")
+    (x0, y0, z0), (x1, y1, z1) = mesh.bounds()
+    s = size * k
+    for sd in (1, -1):
+        b = (sd * (x1 - x0) * 0.45, y0 + (y1 - y0) * 0.4, z1 - (z1 - z0) * 0.3)
+        pts = [b, (b[0] + sd * s * 0.35, b[1], b[2] + s * 0.4), (b[0] + sd * s * 0.1, b[1] - s * 0.05, b[2] + s * 0.8)]
+        mesh.merge(tube(pts, [s * 0.08, s * 0.06, s * 0.01], "biomech_bone", 5))
+
+
+def odd_limb(m, k, accent, spec, kind="scythe", size=0.8, side=1):
+    """One limb that belongs to something else: a scythe, a crab's claw or a
+    bundle of tentacles, growing from one shoulder only."""
+    name, mesh, w, z0, z1 = _back(m)
+    (_, y0, _), (_, y1, _) = mesh.bounds()
+    s = size * k
+    b = (side * w * 0.45, y0 + (y1 - y0) * 0.65, z1 - (z1 - z0) * 0.2)
+    r = max(w * 0.07, s * 0.05)
+    if kind == "scythe":  # folded forward like a mantis's
+        elbow = (b[0] + side * s * 0.2, b[1] + s * 0.55, b[2] + s * 0.25)
+        tip = (elbow[0] + side * s * 0.05, elbow[1] - s * 0.2, elbow[2] + s * 0.6)
+        mesh.merge(tube([b, elbow], [r, r * 0.8], "biomech_black", 6))
+        mesh.merge(tube([elbow, (elbow[0], elbow[1] + s * 0.1, elbow[2] + s * 0.3), tip], [r * 0.8, r * 0.5, r * 0.05],
+                        "biomech_bone", 5))
+    elif kind == "claw":  # a heavy pincer held up
+        elbow = (b[0] + side * s * 0.35, b[1] + s * 0.2, b[2] + s * 0.3)
+        hand = (elbow[0], elbow[1] + s * 0.05, elbow[2] + s * 0.35)
+        mesh.merge(tube([b, elbow, hand], [r, r * 0.9, r * 1.4], spec.get("shell_mat", "chitin_dark"), 6))
+        for j, up in enumerate((1, -1)):
+            mesh.merge(tube([hand, (hand[0], hand[1] + up * s * 0.12, hand[2] + s * 0.25),
+                             (hand[0], hand[1] + up * s * 0.02, hand[2] + s * 0.45)],
+                            [r * 1.1, r * 0.7, r * 0.05], "chitin_dark" if j else "claw", 5))
+    else:  # a bundle of tentacles
+        for j in range(3):
+            a = (j - 1) * 0.5
+            pts = [b, (b[0] + side * s * 0.25, b[1] + s * 0.1 + a * s * 0.2, b[2] + s * 0.3),
+                   (b[0] + side * s * 0.35, b[1] - s * 0.25 + a * s * 0.3, b[2] + s * 0.55),
+                   (b[0] + side * s * 0.3, b[1] - s * 0.45 + a * s * 0.2, b[2] + s * 0.5)]
+            mesh.merge(tube(pts, [r * 0.7, r * 0.55, r * 0.35, r * 0.08], "tendril", 5))
+
+
 PARTS = {f.__name__: f for f in (frill, nose_horn, brow_horns, crest_tube, crest_fan, dome, extra_eyes, antennae,
                                   plates, sail, spikes, osteoderms, shoulder_spikes, quill_crest, tail_club,
-                                  tail_spikes, tail_fan, tail_sting, long_abdomen)}
+                                  tail_spikes, tail_fan, tail_sting, long_abdomen, eye_cluster, body_eyes,
+                                  stalk_eyes, face_tentacles, back_tentacles, pipes, ribs, crown, pustules,
+                                  mandibles, odd_limb)}
 

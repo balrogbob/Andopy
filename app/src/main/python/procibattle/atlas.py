@@ -1349,6 +1349,10 @@ ALIEN_SLOTS = [
     "chrome", "carbon", "glass", "screen", "visor", "helmet_glass", "tech_suit", "suit_white", "suit_orange",
     "armour_white", "armour_black", "armour_red", "armour_blue", "panel_tech", "energy_blue", "energy_red",
     "energy_green", "energy_violet",
+    # horror worlds: flesh, sinew, veins, biomechanical ribbing, ichor, eyes by the dozen, teeth, tendrils
+    "flesh_red", "flesh_pale", "flesh_grey", "flesh_bruise", "sinew", "veined", "biomech_black", "biomech_bone",
+    "biomech_oil", "ribbed_tube", "ichor_green", "ichor_violet", "eye_cluster", "eye_milky", "eye_void", "pustule",
+    "teeth", "tendril", "void_skin", "spore_cap", "membrane_dark",
 ]
 
 ALIEN_COLOURS = {
@@ -1398,11 +1402,18 @@ ALIEN_COLOURS.update({
     "armour_black": (44, 46, 52), "armour_red": (160, 40, 40), "armour_blue": (50, 80, 150),
     "panel_tech": (150, 156, 164), "energy_blue": (90, 200, 255), "energy_red": (255, 80, 70),
     "energy_green": (110, 255, 130), "energy_violet": (190, 110, 255),
+    "flesh_red": (150, 50, 54), "flesh_pale": (206, 168, 150), "flesh_grey": (130, 118, 116),
+    "flesh_bruise": (100, 60, 90), "sinew": (196, 150, 120), "veined": (190, 170, 160), "biomech_black": (36, 36, 42),
+    "biomech_bone": (196, 186, 160), "biomech_oil": (44, 40, 52), "ribbed_tube": (70, 66, 74),
+    "ichor_green": (150, 255, 90), "ichor_violet": (200, 90, 255), "eye_cluster": (200, 180, 150),
+    "eye_milky": (210, 214, 206), "eye_void": (20, 12, 30), "pustule": (200, 190, 90), "teeth": (226, 214, 186),
+    "tendril": (70, 60, 76), "void_skin": (26, 22, 34), "spore_cap": (120, 70, 110), "membrane_dark": (60, 40, 50),
 })
 
 ALIEN = register_layout(Layout(
     "alien", ALIEN_SLOTS, 16, 16, ALIEN_COLOURS,
-    unlit={"eye_glow", "crystal_glow", "screen", "visor", "energy_blue", "energy_red", "energy_green", "energy_violet"},
+    unlit={"eye_glow", "crystal_glow", "screen", "visor", "energy_blue", "energy_red", "energy_green", "energy_violet",
+           "ichor_green", "ichor_violet"},
     graphic={"banded_green", "banded_orange", "banded_blue", "spotted_tan", "spotted_grey", "striped_dark",
              "eye_compound", "cloth_woven", "beads", "fur_tabby", "fur_spotted", "fur_patched", "camo_cloth",
-             "panel_tech", "screen"}))
+             "panel_tech", "screen", "eye_cluster", "teeth"}))

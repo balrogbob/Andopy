@@ -102,6 +102,9 @@ STYLES = {
     "prehistoric": dict(palette="prehistoric", relief=55.0, land=0.35, mountains=0.6, rivers=1.2, forest=0.5,
                         desert=False, snow=None, marsh=0.3, ponds=0.4, season="summer", liquid="water", craters=0.0,
                         flora="prehistoric"),
+    "horror": dict(palette="horror", relief=50.0, land=0.6, mountains=0.6, rivers=0.8, forest=0.45,
+                   desert=False, snow=None, marsh=0.35, ponds=0.4, season="summer", liquid="toxic", craters=0.0,
+                   flora="horror"),
     "dust": dict(palette="dust", relief=45.0, land=1.5, mountains=0.5, rivers=0.5, forest=0.0,
                  desert=True, snow=None, marsh=0.0, ponds=0.0, season="summer", liquid=None, craters=0.3,
                  flora="dust"),
@@ -143,6 +146,8 @@ GROUND.update({
     "prehistoric": dict(grass="moss", forest="forest_floor", scrub="grass", marsh="mud", shore="mud", sand="sand",
                         rock="rock", river="gravel", field="grass", track="trail", lot="grass", site="grass",
                         park="moss"),
+    "horror": dict(grass="ash", forest="char", scrub="mud", marsh="mud", shore="basalt", sand="ash", rock="obsidian",
+                   river="mud", field="ash", track="mud", lot="gravel", site="gravel", park="ash", snow="salt"),
     "dust": dict(grass="sand", forest="dune", scrub="sand", sand="dune", shore="sand", rock="sandstone",
                  river="sand", water="sand", field="sand", track="gravel", lot="cracked_earth", site="cracked_earth",
                  park="sand", marsh="sand", snow="salt"),
@@ -1967,6 +1972,24 @@ def _alien_layers(flora):
                 "sand": [pre("fossil", None, 60.0, 0.3, 1.5, 0.0), pre("rock", {"scree": 1}, 40.0, 0.3, 1.5, 0.0)],
                 "rock": [pre("rock", {"outcrop": 2, "spire": 1, "scree": 1, "boulder": 1}, 14.0, 0.5, 2.0, 0.0),
                          pre("mineral", None, 35.0, 0.4, 1.5, 0.0)]}
+    if flora == "horror":  # procibattle.kits.horror: eye stalks, tendrils, vein trees, pods, pillars, husks
+        def hor(kind, v, spacing, density=0.5, radius=0.8, cluster=0.3):
+            return Layer(f"horror/{kind}", v, spacing=spacing, density=density, radius=radius, cluster=cluster)
+        return {"forest": [hor("plant", {"vein_tree": 3, "spore_stalk": 2}, 8.0, 0.8, 1.0, 0.25),
+                           hor("plant", {"eye_stalk": 2, "tendril_bush": 3, "pod_cluster": 1, "maw_bloom": 1}, 4.0,
+                               0.55, 0.6, 0.3),
+                           hor("rock", {"ribbed_pillar": 1, "bone_spire": 1}, 45.0, 0.3, 1.5, 0.0),
+                           hor("rock", {"egg_cluster": 1}, 70.0, 0.3, 1.5, 0.0)],
+                "grass": [hor("plant", {"eye_stalk": 2, "tendril_bush": 2, "flesh_mound": 1, "spore_stalk": 1},
+                              12.0, 0.5, 0.8, 0.5),
+                          hor("rock", {"boulder": 2, "bone_spire": 1, "monolith": 1}, 40.0, 0.3, 2.0, 0.0),
+                          hor("rock", {"husk": 1}, 150.0, 0.3, 4.0, 0.0)],
+                "scrub": [hor("plant", {"tendril_bush": 2, "maw_bloom": 1}, 12.0, 0.45, 0.7, 0.4),
+                          hor("rock", {"boulder": 1, "egg_cluster": 1}, 30.0, 0.35, 1.8, 0.0)],
+                "marsh": [hor("plant", {"tendril_bush": 3, "pod_cluster": 2, "flesh_mound": 1}, 5.0, 0.55, 0.6, 0.3)],
+                "shore": [hor("plant", {"tendril_bush": 1, "pod_cluster": 1}, 16.0, 0.3, 0.6, 0.3)],
+                "sand": [hor("rock", {"bone_spire": 1, "boulder": 1}, 40.0, 0.3, 1.5, 0.0)],
+                "rock": [hor("rock", {"ribbed_pillar": 1, "monolith": 1, "boulder": 2}, 14.0, 0.5, 2.0, 0.0)]}
     if flora == "dust":
         return {"sand": [rocks({"boulder": 1}, 30.0, 0.3, 1.5, "pale")],
                 "scrub": [rocks({"boulder": 2, "hoodoo": 1}, 22.0, 0.4, 1.8, "pale")],

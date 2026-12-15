@@ -207,6 +207,11 @@ gl.run(view, draw)
   guns, blasters and energy blades; `meta["era"]`, `meta["title"]` (soldier, trooper,
   marine...), `meta["ranged"]`. Settled planets can be races too: `planet.theme`, `planet.era`.
   Later-era foes are `"<id>-<era>-<caste>"`; asset param `era=`.
+  Horror worlds (`planet.theme == "horror"`): biomechanical cosmic horror. Bodies borrow parts
+  from other creatures (`sp["mismatch"]`), with eye clusters, tentacles, ribbed pipes, ribs and
+  one odd limb (`alien.PARTS`, usable on any theme). Three folk races per world (seerfolk,
+  huskfolk, mawfolk, wrongfolk; eras as above) plus six horrors. Kit `horror/`: `plant`
+  (eye_stalk, vein_tree, ...), `rock` (ribbed_pillar, monolith, husk, ...); region style "horror".
 
 ## Drawing
 - `procgen.Static(model)`: everything in one mesh per atlas. Cheapest: scenery, buildings, levels.

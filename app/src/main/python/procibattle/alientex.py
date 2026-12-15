@@ -585,5 +585,192 @@ def helmet_glass(n, rng):
     return img
 
 
+# --------------------------------------------------------------------------- horror worlds
+
+def _flesh(n, rng, colour, wet=0.35):
+    """Bare muscle: fibres running down the tile, darker clefts, wet highlights."""
+    fibre = value_noise_aniso(n, 3, 28, rng)
+    f1, f2, _ = worley(n, 5, rng, 0.8)
+    img = shade(_fill(n, colour), (0.7 + 0.45 * fibre) * (0.85 + 0.25 * fbm(n, rng, 4, 3)))
+    img[(f2 - f1) < 0.03] *= 0.55
+    glint = np.clip(fbm(n, rng, 6, 3) - (1 - wet * 0.6), 0, 1) * 3
+    return np.clip(mix(img, np.full(3, 255.0), np.clip(glint, 0, 0.6)) + speckle(n, rng, 6)[:, :, None], 0, 255)
+
+
+def flesh_red(n, rng):
+    return _flesh(n, rng, A["flesh_red"])
+
+
+def flesh_pale(n, rng):
+    return _flesh(n, rng, A["flesh_pale"], 0.25)
+
+
+def flesh_grey(n, rng):
+    return _flesh(n, rng, A["flesh_grey"], 0.2)
+
+
+def flesh_bruise(n, rng):
+    img = _flesh(n, rng, A["flesh_bruise"], 0.3)
+    blot = np.clip(fbm(n, rng, 3, 4) - 0.45, 0, 1)[:, :, None] * 1.5
+    return mix(img, rgb((150, 110, 60)), np.clip(blot, 0, 0.5))
+
+
+def sinew(n, rng):
+    """Taut, stringy tendon: pale fibres with dark gaps between them."""
+    fibre = value_noise_aniso(n, 2, 40, rng)
+    img = shade(_fill(n, A["sinew"]), 0.55 + 0.6 * fibre)
+    img[fibre < 0.3] *= 0.6
+    return img + speckle(n, rng, 5)[:, :, None]
+
+
+def veined(n, rng):
+    """Pallid skin with a web of dark veins showing through."""
+    warp = fbm(n, rng, 4, 3)
+    f1, f2, _ = worley(n, 6, rng, 0.9)
+    edge = np.abs((f2 - f1) - 0.05 * warp)
+    img = shade(_fill(n, A["veined"]), 0.85 + 0.2 * warp)
+    vein = np.clip(1 - edge * 22, 0, 1)
+    img = mix(img, rgb((90, 40, 70)), (vein * 0.8)[:, :, None])
+    return img + speckle(n, rng, 5)[:, :, None]
+
+
+def _biomech(n, rng, colour, ribs=10, sheen=(170, 170, 190)):
+    """Biomechanical hide: ribbed like a hose and grooved like bone, glossy."""
+    x, y = _xy(n)
+    rib = 0.5 + 0.5 * np.sin(y * ribs * 2 * np.pi + 1.6 * fbm(n, rng, 3, 2))
+    groove = np.abs(((x * 3 + 0.15 * fbm(n, rng, 4, 3)) % 1.0) - 0.5) < 0.04
+    img = shade(_fill(n, colour), (0.68 + 0.4 * rib) * (0.85 + 0.25 * fbm(n, rng, 5, 3)))
+    img[groove] *= 0.6
+    hi = np.clip(rib - 0.85, 0, 1) * 4
+    return np.clip(mix(img, rgb(sheen), (hi * 0.55)[:, :, None]), 0, 255)
+
+
+def biomech_black(n, rng):
+    return _biomech(n, rng, A["biomech_black"])
+
+
+def biomech_bone(n, rng):
+    return _biomech(n, rng, A["biomech_bone"], 7, (250, 246, 230))
+
+
+def biomech_oil(n, rng):
+    """Oily, dark carapace with a sheen that shifts from violet to green."""
+    t = fbm(n, rng, 3, 4)
+    img = shade(_fill(n, A["biomech_oil"]), 0.6 + 0.6 * fbm(n, rng, 6, 3))
+    tint = palette(t, [(0.0, (90, 40, 130)), (0.5, (40, 40, 50)), (1.0, (40, 120, 90))])
+    return mix(img, tint, 0.35)
+
+
+def ribbed_tube(n, rng):
+    """A segmented pipe of gristle and black metal: close rings round it."""
+    return _biomech(n, rng, A["ribbed_tube"], 18, (190, 180, 200))
+
+
+def _ichor(n, rng, colour):
+    """Glowing fluid in blobs and runnels (draw unlit)."""
+    f1, _, _ = worley(n, 5, rng, 0.9)
+    pool = np.clip(1 - f1 * 2.2, 0, 1)
+    img = _fill(n, colour) * (0.55 + 0.5 * pool[:, :, None])
+    return np.clip(mix(img, np.full(3, 255.0), np.clip(pool - 0.7, 0, 1)[:, :, None] * 2), 0, 255)
+
+
+def ichor_green(n, rng):
+    return _ichor(n, rng, A["ichor_green"])
+
+
+def ichor_violet(n, rng):
+    return _ichor(n, rng, A["ichor_violet"])
+
+
+def eye_cluster(n, rng):
+    """Dozens of eyes of every size crowded into folds of skin, each looking its own way."""
+    f1, f2, ids = worley(n, 6, rng, 0.75)
+    img = shade(_fill(n, A["flesh_pale"]), 0.6 + 0.3 * fbm(n, rng, 5, 3))
+    size = 0.22 + 0.2 * ((ids * 37) % 7) / 6.0
+    ball = f1 < size
+    img[ball] = rgb((236, 230, 214))[0, 0]
+    irises = [(200, 60, 30), (230, 190, 40), (90, 160, 70), (60, 90, 170), (150, 40, 150)]
+    iris = np.array(irises)[(ids * 13) % len(irises)]
+    ring = f1 < size * 0.6
+    img[ring] = iris[ring]
+    img[f1 < size * 0.28] = (10, 8, 8)
+    img[(f1 > size) & (f1 < size + 0.05)] *= 0.4  # the lids
+    img[(f2 - f1) < 0.02] *= 0.5
+    return img
+
+
+def eye_milky(n, rng):
+    return _eye(n, rng, A["eye_milky"], (150, 150, 146), slit=False)
+
+
+def eye_void(n, rng):
+    """A black eye with a violet ring and pinpoint stars in it."""
+    x, y = _xy(n)
+    r = np.hypot(x - 0.5, y - 0.5)
+    img = _fill(n, A["eye_void"])
+    img[(r > 0.33) & (r < 0.4)] = (150, 60, 200)
+    stars = (rng.random((n, n)) > 0.985) & (r < 0.33)
+    img[stars] = (220, 210, 255)
+    return img
+
+
+def pustule(n, rng):
+    """Swollen yellow-green blisters on inflamed skin."""
+    f1, _, _ = worley(n, 7, rng, 0.8)
+    blister = np.clip(1 - f1 * 3.0, 0, 1)
+    img = shade(_fill(n, A["flesh_red"]), 0.8 + 0.2 * fbm(n, rng, 5, 3))
+    img = mix(img, rgb(A["pustule"]), np.clip(blister * 2, 0, 1)[:, :, None])
+    return np.clip(mix(img, np.full(3, 255.0), (np.clip(blister - 0.75, 0, 1) * 2.5)[:, :, None]), 0, 255)
+
+
+def teeth(n, rng):
+    """Rows of needle teeth in dark gums."""
+    x, y = _xy(n)
+    img = _fill(n, (60, 20, 26))
+    for row, off in ((0.0, 0.0), (0.5, 0.5)):
+        u = (x * 8 + off) % 1.0
+        v = ((y - row) * 2) % 1.0
+        tooth = (np.abs(u - 0.5) < (1 - v) * 0.4) & (v < 0.9)
+        img[tooth] = shade(_fill(n, A["teeth"]), 0.75 + 0.25 * (1 - v))[tooth]
+    return img + speckle(n, rng, 6)[:, :, None]
+
+
+def tendril(n, rng):
+    """Slick, dark tentacle skin with rows of pale suckers."""
+    x, y = _xy(n)
+    img = shade(_fill(n, A["tendril"]), 0.7 + 0.4 * value_noise_aniso(n, 3, 16, rng))
+    u, v = (x * 4) % 1.0, (y * 8) % 1.0
+    sucker = np.hypot(u - 0.5, v - 0.5) < 0.22
+    img[sucker] = mix(img[sucker], rgb((200, 170, 180))[0, 0], 0.7)
+    img[np.hypot(u - 0.5, v - 0.5) < 0.09] *= 0.4
+    return img
+
+
+def void_skin(n, rng):
+    """Near-black skin that seems to have a night sky under it."""
+    img = shade(_fill(n, A["void_skin"]), 0.8 + 0.4 * fbm(n, rng, 4, 3))
+    glow = np.clip(fbm(n, rng, 3, 4) - 0.55, 0, 1) * 2
+    img = mix(img, rgb((80, 40, 120)), glow[:, :, None])
+    stars = rng.random((n, n)) > 0.992
+    img[stars] = (220, 220, 255)
+    return img
+
+
+def spore_cap(n, rng):
+    """A fungal cap, bruise-purple with pale scabby spots."""
+    f1, _, _ = worley(n, 8, rng, 0.8)
+    img = shade(_fill(n, A["spore_cap"]), 0.75 + 0.35 * fbm(n, rng, 5, 3))
+    img[f1 < 0.18] = mix(img[f1 < 0.18], rgb((220, 210, 180))[0, 0], 0.8)
+    return img
+
+
+def membrane_dark(n, rng):
+    """A thin dark wing of skin, veined."""
+    f1, f2, _ = worley(n, 4, rng, 0.9)
+    img = shade(_fill(n, A["membrane_dark"]), 0.8 + 0.3 * fbm(n, rng, 4, 3))
+    img[(f2 - f1) < 0.03] = mix(img[(f2 - f1) < 0.03], rgb((140, 60, 80))[0, 0], 0.7)
+    return img
+
+
 PAINTERS = {name: fn for name, fn in globals().items()
             if callable(fn) and not name.startswith("_") and name in A}

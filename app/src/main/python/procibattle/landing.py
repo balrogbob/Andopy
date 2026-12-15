@@ -422,7 +422,8 @@ class Landing:
         if not planet.k.get("life"):
             self.style = LIFELESS.get(planet.kind, "barren")
         self.theme = getattr(planet, "theme", None)
-        self.style = S.THEME_STYLES.get(self.theme, {}).get(self.style, self.style)
+        if not planet.inhabited:  # a race's settled world keeps ordinary ground for its towns
+            self.style = S.THEME_STYLES.get(self.theme, {}).get(self.style, self.style)
         self.inhabited = planet.inhabited and not R.STYLES[self.style].get("flora")
         if era is None and S.TOWN_ERAS.get(getattr(planet, "era", None)):
             era = S.TOWN_ERAS[planet.era]  # a race's towns, as far along as they are
