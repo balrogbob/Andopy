@@ -538,6 +538,15 @@ def test_voxel_survival():
             for _ in range(20):
                 g["physics"](1 / 30)
             seen.setdefault("slid", []).append(float(s["pos"][0]) - (x - 10.5))
+            # and a boar knocked along it
+            s["pos"] = np.array([x + 11.5, y, z + 0.5], np.float32)
+            s["mobs"] = []
+            g["spawn_mob"]("boar", np.array([x - 10.5, y, z + 0.5], np.float32))
+            m = s["mobs"][0]
+            m["vel"][:], m["ground"], m["state"], m["want"][:] = (5.0, 0.0, 0.0), True, "idle", 0.0
+            for _ in range(20):
+                g["mob_step"](m, 1 / 30)
+            seen.setdefault("mob_slid", []).append(float(m["pos"][0]) - (x - 10.5))
 
     r = harness.run("voxel_survival.py", frames=200, save={1: shot("voxel_menu.png"), 40: shot("voxel_play.png"),
                                                            169: shot("voxel_night.png"), 177: shot("voxel_dusk.png"),
@@ -552,6 +561,8 @@ def test_voxel_survival():
     check("voxel: snow settles in layers", seen.get("settled", 0) > 100)
     slid = seen.get("slid", [0, 1])
     check("voxel: ice is slippery", slid[0] > 1.5 and slid[0] > 3 * slid[1])
+    slid = seen.get("mob_slid", [0, 1])
+    check("voxel: mobs slide on ice too", slid[0] > 1.2 and slid[0] > 2 * slid[1])
     check("voxel: no water runs onto the village", seen.get("flooded") == 0)
     night_px = pngio.read_png(shot("voxel_night.png"))[:60, 300:900, :3].astype(int)
     stars = int(((night_px.min(axis=2) > 110) & (night_px.max(axis=2) - night_px.min(axis=2) < 50)).sum())

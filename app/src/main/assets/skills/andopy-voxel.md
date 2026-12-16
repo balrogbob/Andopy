@@ -72,7 +72,8 @@ gl.run(view, draw)
   against the blocks; hits holds "x", "z", "ground", "head". `fluids(pos)` -> {"water", "lava"}.
   `ground(pos)` is the Block underfoot (None in the air); its `grip` prop (default 1, ice 0.03) says how
   fast feet change speed on it: Blockhaven eases velocity toward the wanted one by `60 * grip * dt` a
-  frame, so on ice you speed up slowly, run a little faster and slide on when you let go.
+  frame (its mobs: `min(8, 60 * grip) * dt`), so on ice you speed up slowly, run a little faster and slide on
+  when you let go, and mobs slide and get knocked back further.
 - `save(path)` / `World.load(path)` (numpy .npz with block names).
 
 ## Drawing

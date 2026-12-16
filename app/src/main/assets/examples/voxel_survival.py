@@ -428,6 +428,12 @@ def drops_of(block):
     return [(what, 1)] if what in ITEMS else []
 
 
+def grip(pos, half, ground):
+    """How well feet hold where a body stands: 1 on most ground, a little on ice (Block grip), 1 in the air."""
+    under = game["world"].ground(pos, half) if ground else None
+    return under.props.get("grip", 1.0) if under else 1.0
+
+
 def physics(dt):
     s, w = game, game["world"]
     dx, dy = look.take()
@@ -442,13 +448,12 @@ def physics(dt):
     fluids = w.fluids(s["pos"], HALF, HEIGHT)
     wet, burning = "water" in fluids, "lava" in fluids
     # on ice, feet hardly grip: you speed up and slow down slowly, and slide on when you stop
-    under = w.ground(s["pos"], HALF) if s["ground"] else None
-    grip = under.props.get("grip", 1.0) if under else 1.0
-    speed = 1.6 if burning else 2.4 if wet else 4.3 * (1.3 if grip < 0.5 else 1.0)
+    hold = grip(s["pos"], HALF, s["ground"])
+    speed = 1.6 if burning else 2.4 if wet else 4.3 * (1.3 if hold < 0.5 else 1.0)
     amount = min(1.0, math.hypot(mx, my))
     wish = scene.normalize(fwd * -my + right * mx) * speed * amount if amount > 0.05 else np.zeros(3)
     v = s["vel"]
-    k = min(1.0, 60 * grip * dt) if s["ground"] else min(1.0, 8 * dt)
+    k = min(1.0, 60 * hold * dt) if s["ground"] else min(1.0, 8 * dt)
     v[0] += (wish[0] - v[0]) * k
     v[2] += (wish[2] - v[2]) * k
     jumping = jump_btn.held or "space" in keys or "space" in tapped
@@ -770,13 +775,15 @@ def mob_step(m, dt):
     v = m["vel"]
     fluids = w.fluids(m["pos"], vm.half, vm.height)
     hop = spec.get("hops")
-    k = min(1.0, dt * (8 if m["ground"] else 2))
+    # on ice they slide like you do: slow to start, slow to stop or turn, knocked back further
+    hold = grip(m["pos"], vm.half, m["ground"])
+    k = min(1.0, dt * (min(8.0, 60 * hold) if m["ground"] else 2))
     if not hop or not m["ground"]:
         v[0] += (want[0] - v[0]) * k
         v[2] += (want[2] - v[2]) * k
     else:
-        v[0] *= 0.5
-        v[2] *= 0.5
+        v[0] *= 1 - 0.5 * min(1.0, 60 * hold * dt)
+        v[2] *= 1 - 0.5 * min(1.0, 60 * hold * dt)
     if fluids:
         v[1] = min(v[1] + 20 * dt, 2.0) if "water" in fluids else max(v[1] - 6 * dt, -2.0)
     else:
