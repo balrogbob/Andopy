@@ -123,6 +123,7 @@ class VoxelLevel(wmod.Level):
         sky = self.spec["environment"].get("sky", "auto")
         daylight = {"night": 0.05, "dusk": 0.45, "dawn": 0.5, "storm": 0.4, "overcast": 0.65}.get(sky, 1.0)
         fog = (0.62, 0.78, 0.95) if daylight > 0.6 else (0.1, 0.12, 0.2)
+        self.voxels.daylight = vx.World.day_level(daylight)
         vr.begin(r.camera, frame, sky=fog, daylight=daylight, fog=r.camera.far)
         vr.draw_world(self.voxels)
         vr.end()

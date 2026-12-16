@@ -17,6 +17,7 @@ OpenGL ES. Meshing is stb_voxel_render (Sean Barrett, public domain), terrain no
         global r
         r = r or voxel.Renderer(blocks)          # textures painted by procibattle, GL objects made here
         world.step()                             # fluids flow, light catches up
+        world.daylight = 15                      # 0 night .. 15 noon: dims sky light, not torches
         r.begin(cam, f, daylight=1.0)
         r.draw_world(world)                      # meshes dirty chunks a few at a time, nearest first
         r.end()
@@ -24,9 +25,10 @@ OpenGL ES. Meshing is stb_voxel_render (Sean Barrett, public domain), terrain no
     gl.run(view, draw)
 
 What's in C (libandopy_voxel, built from app/src/main/cpp like miniaudio and Dear ImGui): the block arrays,
-terrain generation, light (sky light down each column, then flood-filled with block light from torches and
-lava), finite flowing water and lava (water sets lava into obsidian or cobblestone), chunk meshing, ray
-casts for picking blocks and box movement against blocks. Python sees the block arrays as numpy arrays
+terrain generation, light (sky light down each column and block light from torches and lava, each
+flood-filled and kept apart, so World.daylight darkens the sky but not the torches), finite flowing water
+and lava (water sets lava into obsidian or cobblestone), chunk meshing, ray casts for picking blocks and box
+movement against blocks. Python sees the block arrays as numpy arrays
 without copying (world.ids, world.meta, world.light, indexed [x, z, y]).
 
 Blocks are 1 m. Small voxel models (items, mobs) are 16 voxels to the metre: VoxelModel voxelizes any
@@ -84,6 +86,7 @@ def _load():
         "vx_get": (I, [P, I, I, I]), "vx_get_meta": (I, [P, I, I, I]), "vx_get_light": (I, [P, I, I, I]),
         "vx_set": (I, [P, I, I, I, I, I]), "vx_fill": (None, [P, I, I, I, I, I, I, I]), "vx_top": (I, [P, I, I, I]),
         "vx_touch_all": (None, [P]), "vx_dirty_chunks": (I, [P, IP, I, F, F]),
+        "vx_set_daylight": (None, [P, I]), "vx_get_daylight": (I, [P]),
         "vx_relight_all": (None, [P]), "vx_update_light": (I, [P]),
         "vx_fluid_step": (I, [P, I]), "vx_fluid_pending": (I, [P]), "vx_wake_fluids": (None, [P]),
         "vx_generate": (None, [P, I, IP, F, F, F, I]),
@@ -472,7 +475,10 @@ class World:
     """A block world of size (x, y up, z) blocks, each 1 m, in chunks of 16 x 16 columns.
 
     ids, meta and light are numpy views of the C arrays, indexed [x, z, y]: block ids, fluid levels (1..8)
-    and light (0..15). Changing them directly skips the bookkeeping: call touched() afterwards."""
+    and light, two nibbles: sky light (light >> 4) and block light from torches and lava (light & 15), each
+    0..15. Changing them directly skips the bookkeeping: call touched() afterwards.
+
+    daylight (0..15) dims the sky light but not block light, so torches glow at night."""
 
     def __init__(self, size=(128, 64, 128), blocks=None):
         lib = _load()
@@ -528,7 +534,36 @@ class World:
         return _lib.vx_get_meta(self._w, int(x), int(y), int(z))
 
     def light_at(self, x, y, z):
-        return _lib.vx_get_light(self._w, int(x), int(y), int(z))
+        """How lit a block is, 0..15: the brighter of its block light and its sky light dimmed by daylight."""
+        l = _lib.vx_get_light(self._w, int(x), int(y), int(z))
+        return max((l >> 4) - (15 - _lib.vx_get_daylight(self._w)), l & 15)
+
+    def sky_light_at(self, x, y, z):
+        """Sky light at a block, 0..15, whatever the time of day (15 open to the sky)."""
+        return _lib.vx_get_light(self._w, int(x), int(y), int(z)) >> 4
+
+    def block_light_at(self, x, y, z):
+        """Light from torches, lava and other glowing blocks, 0..15."""
+        return _lib.vx_get_light(self._w, int(x), int(y), int(z)) & 15
+
+    @property
+    def daylight(self):
+        """How bright the sky is, 0 (night) .. 15 (noon). Changing it remeshes every chunk, so change it in
+        steps (day_level turns 0..1 into one)."""
+        return _lib.vx_get_daylight(self._w)
+
+    @daylight.setter
+    def daylight(self, level):
+        _lib.vx_set_daylight(self._w, int(level))
+
+    def brightness_at(self, x, y, z):
+        """light_at as a 0..1 brightness on the same curve the world's meshes use, for lighting models."""
+        return max(0.04, 0.8 ** (15 - self.light_at(x, y, z)))
+
+    @staticmethod
+    def day_level(daylight, night=6):
+        """A daylight level for a time of day 0..1 (night to noon): night .. 15."""
+        return int(round(night + (15 - night) * max(0.0, min(1.0, daylight))))
 
     def set(self, x, y, z, block, level=0):
         """Puts a block (id or name; 0 or "air" to clear). Light, meshes and fluids nearby catch up on the next
@@ -791,7 +826,9 @@ class Renderer:
     def begin(self, camera, frame, sky=(0.62, 0.78, 0.95), sun=(0.35, -1.0, 0.25), daylight=1.0, fog=None,
               light=1.0):
         """Starts a frame: camera (andopy_gui.scene camera), frame (gl's), sky (the fog colour), sun (the
-        direction it shines), daylight 0..1 (night to noon), fog (far distance; default the camera's far)."""
+        direction it shines), daylight 0..1 (night to noon), fog (far distance; default the camera's far).
+        daylight here only tints the ambient light a little; set World.daylight to darken the sky light in
+        the world's meshes (torch light stays bright)."""
         from andopy_gui.gl import gles as g
         aspect = frame.width / max(1, frame.height)
         self.view = np.asarray(camera.view_matrix(), dtype=np.float32)
@@ -800,7 +837,7 @@ class Renderer:
         self.eye = np.asarray(camera.position, dtype=np.float32)
         d = -np.asarray(sun, dtype=np.float32)
         d /= max(1e-6, float(np.linalg.norm(d)))
-        day = 0.25 + 0.75 * max(0.0, min(1.0, daylight))
+        day = 0.6 + 0.4 * max(0.0, min(1.0, daylight))
         far = float(fog or camera.far)
         self.ambient = np.array([[d[0], d[2], d[1], 0.0],
                                  [0.35 * day, 0.33 * day, 0.30 * day, 0.0],

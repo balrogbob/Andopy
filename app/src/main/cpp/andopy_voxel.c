@@ -13,7 +13,7 @@
  * swaps y and z (andopy_voxel.py does).
  *
  * A world is sx * sy * sz blocks (sy high), one byte of block id, one of meta (a fluid's level, 1..8) and
- * one of light (0..15, the brighter of sky and block light) each. Python sees the three arrays as numpy
+ * one of light (sky light << 4 | block light, each 0..15) each. Python sees the three arrays as numpy
  * arrays without copying (vx_data). Block ids index a table of 256 block kinds that Python fills
  * (vx_define): what collides, what light passes, fluids, plants, light given off, textures and tints.
  *
@@ -92,6 +92,7 @@ typedef struct {
     uint8_t tex[256][6], color[256][6], selector[256];
     uint8_t lava_turns[2];                /* lava meeting water becomes [0] (a source) or [1] (flowing) */
     uint8_t light_curve[16];
+    int daylight;                         /* 0..15: how much sky light counts (vx_set_daylight) */
     int light_box[4], light_pending;      /* x0, z0, x1, z1 to relight */
     vx_ints fluid_now, fluid_next;
     int fluid_tick, lava_every, changes;
@@ -182,6 +183,7 @@ VX_API vx_world *vx_new(int sx, int sy, int sz) {
         float v = 255.0f * powf(0.8f, (float)(15 - i));
         w->light_curve[i] = (uint8_t)(v < 10.0f ? 10.0f : v);
     }
+    w->daylight = 15;
     w->lava_every = 4;
     w->rng = 0x12345678u;
     w->lava_turns[0] = w->lava_turns[1] = 0;
@@ -228,7 +230,27 @@ VX_API void vx_set_lava_turns(vx_world *w, int source, int flowing, int lava_eve
     w->lava_every = lava_every < 1 ? 1 : lava_every;
 }
 
-VX_API void vx_set_light_curve(vx_world *w, const uint8_t *curve16) { memcpy(w->light_curve, curve16, 16); }
+VX_API void vx_set_light_curve(vx_world *w, const uint8_t *curve16) {
+    memcpy(w->light_curve, curve16, 16);
+    memset(w->dirty, 1, (size_t)w->ncx * w->ncz);
+}
+
+/* How bright the sky is, 0 (night) .. 15 (noon). Sky light is dimmed by 15 - level and block light (torches,
+ * lava) is not, so torches glow at night. Changing it remeshes every chunk (vx_dirty_chunks lists them). */
+VX_API void vx_set_daylight(vx_world *w, int level) {
+    level = level < 0 ? 0 : level > 15 ? 15 : level;
+    if (level == w->daylight) return;
+    w->daylight = level;
+    memset(w->dirty, 1, (size_t)w->ncx * w->ncz);
+}
+
+VX_API int vx_get_daylight(vx_world *w) { return w->daylight; }
+
+/* The light a block is drawn with: the brighter of its block light and its sky light dimmed by the daylight. */
+static int seen_light(const vx_world *w, int l) {
+    int sky = (l >> 4) - (15 - w->daylight), b = l & 15;
+    return sky > b ? sky : b;
+}
 
 static void mark_cell(vx_world *w, int x, int z) {
     int cx = x / CHUNK, cz = z / CHUNK;
@@ -346,6 +368,33 @@ VX_API int vx_dirty_chunks(vx_world *w, int *out, int max, float near_x, float n
 
 /* ------------------------------------------------------------------ light */
 
+/* Light is two nibbles a block: sky light (high) and block light (low), each 0..15. They spread on their
+ * own, so the sky can darken (vx_set_daylight) without touching the torches. */
+static void spread(vx_world *w, vx_ints *q, int shift, int x0, int z0, int x1, int z1) {
+    int sy = w->sy, keep = shift ? 0x0f : 0xf0;
+    for (int h = 0; h < q->len; ++h) {
+        int i = q->v[h];
+        int y = i % sy, xz = i / sy, z = xz % w->sz, x = xz / w->sz;
+        const vx_kind *k = &w->kind[w->id[i]];
+        int l = (k->flags & F_OPAQUE) ? (shift ? 0 : k->emit) : (w->light[i] >> shift) & 15;
+        if (l <= 1) continue;
+        static const int d[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+        for (int f = 0; f < 6; ++f) {
+            int nx = x + d[f][0], ny = y + d[f][1], nz = z + d[f][2];
+            if (nx < x0 || nx >= x1 || nz < z0 || nz >= z1 || ny < 0 || ny >= sy) continue;
+            int n = at(w, nx, ny, nz);
+            const vx_kind *nk = &w->kind[w->id[n]];
+            if (nk->flags & F_OPAQUE) continue;
+            int nl = l - ((nk->flags & F_WATER) ? 2 : 1);
+            if (nl > ((w->light[n] >> shift) & 15)) {
+                w->light[n] = (uint8_t)((w->light[n] & keep) | (nl << shift));
+                ints_push(q, n);
+            }
+        }
+    }
+    q->len = 0;
+}
+
 static void relight(vx_world *w, int x0, int z0, int x1, int z1) {
     if (x0 < 0) x0 = 0;
     if (z0 < 0) z0 = 0;
@@ -364,48 +413,40 @@ static void relight(vx_world *w, int x0, int z0, int x1, int z1) {
             int sky = 15;
             for (int y = sy - 1; y >= 0; --y) {
                 const vx_kind *k = &w->kind[w->id[base + y]];
-                int l;
+                int b = k->emit & 15;
                 if (k->flags & F_OPAQUE) {
                     sky = 0;
-                    l = 0;
+                    w->light[base + y] = 0;
                 } else {
                     if (k->flags & F_WATER) sky = sky > 2 ? sky - 2 : 0;
-                    l = sky > k->emit ? sky : k->emit;
+                    w->light[base + y] = (uint8_t)(sky << 4 | b);
                 }
-                w->light[base + y] = (uint8_t)l;
-                if (l > 1 || k->emit > 1) ints_push(&q, base + y);
             }
         }
-    /* light coming in from round the box */
-    for (int x = x0 - 1; x <= x1; ++x)
-        for (int z = z0 - 1; z <= z1; ++z) {
-            if (x >= x0 && x < x1 && z >= z0 && z < z1) continue;
-            if (x < 0 || z < 0 || x >= w->sx || z >= w->sz) continue;
-            if ((x < x0 || x >= x1) && (z < z0 || z >= z1)) continue;  /* corners touch nothing inside */
-            int base = at(w, x, 0, z);
-            for (int y = 0; y < sy; ++y)
-                if (w->light[base + y] > 1) ints_push(&q, base + y);
-        }
-    /* spread: each step loses one (two through water) */
-    for (int h = 0; h < q.len; ++h) {
-        int i = q.v[h];
-        int y = i % sy, xz = i / sy, z = xz % w->sz, x = xz / w->sz;
-        const vx_kind *k = &w->kind[w->id[i]];
-        int l = (k->flags & F_OPAQUE) ? k->emit : w->light[i];
-        if (l <= 1) continue;
-        static const int d[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
-        for (int f = 0; f < 6; ++f) {
-            int nx = x + d[f][0], ny = y + d[f][1], nz = z + d[f][2];
-            if (nx < x0 || nx >= x1 || nz < z0 || nz >= z1 || ny < 0 || ny >= sy) continue;
-            int n = at(w, nx, ny, nz);
-            const vx_kind *nk = &w->kind[w->id[n]];
-            if (nk->flags & F_OPAQUE) continue;
-            int nl = l - ((nk->flags & F_WATER) ? 2 : 1);
-            if (nl > w->light[n]) {
-                w->light[n] = (uint8_t)nl;
-                ints_push(&q, n);
+    for (int shift = 4; shift >= 0; shift -= 4) {
+        for (int x = x0; x < x1; ++x)
+            for (int z = z0; z < z1; ++z) {
+                int base = at(w, x, 0, z);
+                for (int y = 0; y < sy; ++y) {
+                    int l = (w->light[base + y] >> shift) & 15;
+                    if (l > 1 || (!shift && w->kind[w->id[base + y]].emit > 1)) ints_push(&q, base + y);
+                }
             }
-        }
+        /* light coming in from round the box */
+        for (int x = x0 - 1; x <= x1; ++x)
+            for (int z = z0 - 1; z <= z1; ++z) {
+                if (x >= x0 && x < x1 && z >= z0 && z < z1) continue;
+                if (x < 0 || z < 0 || x >= w->sx || z >= w->sz) continue;
+                if ((x < x0 || x >= x1) && (z < z0 || z >= z1)) continue;  /* corners touch nothing inside */
+                int base = at(w, x, 0, z);
+                for (int y = 0; y < sy; ++y) {
+                    const vx_kind *k = &w->kind[w->id[base + y]];
+                    int l = (k->flags & F_OPAQUE) ? (shift ? 0 : k->emit) : (w->light[base + y] >> shift) & 15;
+                    if (l > 1) ints_push(&q, base + y);
+                }
+            }
+        /* spread: each step loses one (two through water) */
+        spread(w, &q, shift, x0, z0, x1, z1);
     }
     free(q.v);
     /* meshes where the light changed */
@@ -722,7 +763,7 @@ VX_API int vx_mesh_chunk(vx_world *w, int cx, int cz) {
             if (!in) {
                 memset(w->pad_type + base, 0, (size_t)PZ);
                 memset(w->pad_geom + base, 0, (size_t)PZ);
-                memset(w->pad_light + base, w->light_curve[15], (size_t)PZ);
+                memset(w->pad_light + base, w->light_curve[w->daylight], (size_t)PZ);
                 continue;
             }
             int col = at(w, wx, 0, wz);
@@ -737,11 +778,11 @@ VX_API int vx_mesh_chunk(vx_world *w, int cx, int cz) {
                 int geom = geom_of(w, id, w->meta[col + y], above);
                 w->pad_geom[base + 1 + y] = (uint8_t)STBVOX_MAKE_GEOMETRY(geom, 0, 0);
                 w->pad_light[base + 1 + y] = (w->kind[id].flags & F_OPAQUE) ? 0
-                                             : w->light_curve[w->light[col + y] & 15];
+                                             : w->light_curve[seen_light(w, w->light[col + y])];
             }
             w->pad_type[base + PZ - 1] = 0;
             w->pad_geom[base + PZ - 1] = 0;
-            w->pad_light[base + PZ - 1] = w->light_curve[15];
+            w->pad_light[base + PZ - 1] = w->light_curve[w->daylight];
         }
     stbvox_mesh_maker *mm = &w->mm;
     stbvox_init_mesh_maker(mm);

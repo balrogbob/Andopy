@@ -918,17 +918,18 @@ def draw_world(f):
     sun = (-math.cos(a) * 0.8, -max(0.25, abs(math.sin(a))), 0.35)
     colour = sky()
     scene.clear((*colour, 1))
+    w.daylight = w.day_level(daylight())  # dims sky light in the meshes; torches keep glowing
     r.begin(cam, f, sky=colour, sun=sun, daylight=daylight(), fog=70)
     r.draw_world(w)
     for d in s["drops"]:
         p = d["pos"] + (0, 0.25 + 0.06 * math.sin(s["time"] * 3 + d["age"]), 0)
-        light = 0.25 + 0.75 * w.light_at(*(int(c) for c in d["pos"])) / 15
+        light = w.brightness_at(*(int(c) for c in d["pos"]))
         draw_item(r, d["item"], scene.translate(*p) @ scene.rotate_y(s["time"] * 80 + d["age"] * 30), 0.32, light)
     for m in s["mobs"]:
         if np.linalg.norm(m["pos"] - s["pos"]) > 50:
             continue
         spec, vm = MOBS[m["kind"]], gpu["mobs"][m["kind"]]
-        light = 0.3 + 0.7 * w.light_at(*(int(c) for c in m["pos"] + (0, 0.5, 0))) / 15
+        light = w.brightness_at(*(int(c) for c in m["pos"] + (0, 0.5, 0)))
         if m["hit"] > 0:
             light *= 2.2
         clip = m["state"] if m["state"] in vm.clips else "idle"
@@ -953,7 +954,7 @@ def draw_world(f):
         inv_view = np.linalg.inv(np.asarray(cam.view_matrix(), np.float32))
         sw = math.sin(s["swing"] * math.pi)
         bob = math.sin(s["step_t"] * math.pi) * 0.02
-        light = 0.35 + 0.65 * w.light_at(*(int(c) for c in e)) / 15
+        light = max(0.2, w.brightness_at(*(int(c) for c in e)))
         hand = inv_view @ scene.translate(0.42, -0.36 + bob - sw * 0.1, -0.7 + sw * 0.1) @ scene.rotate_x(-sw * 50)
         if ITEMS[name]["show"][0] == "block":
             r.draw_block(ITEMS[name]["show"][1], hand @ scene.rotate_y(30) @ scene.scale(0.28), light)

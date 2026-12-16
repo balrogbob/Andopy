@@ -80,6 +80,23 @@ def test_light():
     w.set(12, 10, 12, "air")
     w.step()
     check("taking it away darkens it", w.light_at(12, 11, 12) == 0)
+    # sky and block light are kept apart, so night dims the sky but not the torches
+    o = vx.World((32, 32, 32))
+    o.fill((0, 0, 0), (31, 9, 31), "stone")
+    o.set(5, 10, 5, "torch")
+    o.step()
+    check("light: two nibbles", o.sky_light_at(20, 12, 20) == 15 and o.block_light_at(20, 12, 20) == 0
+          and o.block_light_at(5, 10, 5) >= 13 and int(o.light[20, 20, 12]) == 0xF0)
+    for c in o.dirty_chunks((8, 8)):
+        o.mesh_chunk(*c)
+    check("meshed: nothing dirty", not o.dirty_chunks((8, 8)))
+    o.daylight = o.day_level(0.0)
+    check("night: the open ground darkens", o.light_at(20, 12, 20) == 6 and o.light_at(5, 10, 5) >= 13,
+          (o.light_at(20, 12, 20), o.light_at(5, 10, 5)))
+    check("night: daylight remeshes every chunk", len(o.dirty_chunks((8, 8))) == 4, o.dirty_chunks((8, 8)))
+    check("night: brightness follows the mesh curve", o.brightness_at(5, 10, 5) > 4 * o.brightness_at(20, 12, 20))
+    o.daylight = 15
+    check("noon: sky light back", o.light_at(20, 12, 20) == 15)
 
 
 def test_fluids():

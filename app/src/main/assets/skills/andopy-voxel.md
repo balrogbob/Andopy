@@ -25,6 +25,7 @@ def draw(f):
     r = r or vx.Renderer(blocks)         # make GL things while GL runs
     world.step(f.dt)                     # fluids flow, light catches up
     scene.clear((0.62, 0.78, 0.95, 1))
+    world.daylight = world.day_level(1.0)  # 0..15: dims sky light in the meshes, torches stay bright
     r.begin(cam, f, daylight=1.0)        # sky= (fog colour), sun=, fog= (far distance)
     r.draw_world(world)                  # meshes a few changed chunks a frame, nearest first
     r.end()
@@ -44,9 +45,15 @@ gl.run(view, draw)
 
 ## The world
 - `get(x, y, z)` id, `block(x, y, z)` Block, `set(x, y, z, "stone")` (or `"air"`), `fill(a, b, block)`,
-  `top(x, z)` (the height to stand at), `level(x, y, z)` (fluid 1-8), `light_at(x, y, z)` (0-15).
-- `world.ids`, `world.meta`, `world.light`: numpy views (x, z, y) of the C arrays. After writing
-  them directly call `world.touched()`.
+  `top(x, z)` (the height to stand at), `level(x, y, z)` (fluid 1-8), `light_at(x, y, z)` (0-15: the brighter of
+  block light and sky light dimmed by `daylight`), `sky_light_at`, `block_light_at`, `brightness_at` (0-1 on
+  the meshes' light curve: pass it as a model's or held block's `light`).
+- Light is two kinds kept apart: sky light (15 under open sky, down each column, then spreading) and block
+  light from `emit` blocks. `world.daylight` (0 night .. 15 noon; `World.day_level(d)` turns a 0-1 time of day
+  into one, night 6) takes `15 - daylight` off sky light only, so torches glow at night. Changing it remeshes
+  every chunk over the next frames, so set it in steps (day_level does), not every frame to a new value.
+- `world.ids`, `world.meta`, `world.light` (sky `>> 4`, block `& 15`): numpy views (x, z, y) of the C arrays.
+  After writing them directly call `world.touched()`.
 - Fluids are finite: a pail of water (level 8) spreads out thinner and runs downhill, it doesn't
   multiply. Lava flows slower; water meeting lava makes obsidian (a source) or cobblestone.
   `world.step(dt)` moves them (`fluid_rate` steps a second); `world.settle()` runs them till they stop.

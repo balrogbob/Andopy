@@ -448,9 +448,33 @@ def test_voxel_survival():
     def landed(view, g):
         seen["hp"] = g["game"]["hp"]
 
-    r = harness.run("voxel_survival.py", frames=150, save={1: shot("voxel_menu.png"), 40: shot("voxel_play.png")},
-                    script={2: [start], 30: [ready, ("keydown", "f")], 90: [("keyup", "f"), dug], 140: [landed]})
-    check("voxel ran every frame", r.frames == 150)
+    def night(view, g):  # midnight, torches round you: the sky darkens, the torches don't
+        s, w = g["game"], g["game"]["world"]
+        s["clock"], s["pitch"], s["hp"] = 0.75, -20.0, 20.0
+        cx, cz = int(s["centre"][0]) + 20, int(s["centre"][2])   # out of the hole, past the village
+        s["pos"] = np.array([cx + 0.5, w.top(cx, cz), cz + 0.5], np.float32)
+        s["mobs"] = [m for m in s["mobs"] if g["MOBS"][m["kind"]]["kind"] == "villager"]
+        f = g["facing"]()
+        f, side = f / max(1e-6, math.hypot(f[0], f[2])), (-f[2], f[0])
+        for ahead, across in ((3, -2), (4, 2), (7, 0)):
+            x = int(s["pos"][0] + f[0] * ahead + side[0] * across)
+            z = int(s["pos"][2] + f[2] * ahead + side[1] * across)
+            y = w.top(x, z)
+            w.set(x, y, z, "torch")
+            seen.setdefault("torches", []).append((x, y, z))
+
+    def lit(view, g):
+        w = g["game"]["world"]
+        seen["daylight"] = w.daylight
+        seen["torch_light"] = min(w.light_at(*t) for t in seen["torches"])
+
+    r = harness.run("voxel_survival.py", frames=170, save={1: shot("voxel_menu.png"), 40: shot("voxel_play.png"),
+                                                           169: shot("voxel_night.png")},
+                    script={2: [start], 30: [ready, ("keydown", "f")], 90: [("keyup", "f"), dug], 140: [landed],
+                            141: [night], 168: [lit]})
+    check("voxel ran every frame", r.frames == 170)
+    check("voxel: night dims the sky, torches still glow", seen.get("daylight") == 6
+          and seen.get("torch_light", 0) >= 13)
     check("voxel: a world with villagers", seen.get("state") == "play" and
           {"peasant", "merchant", "blacksmith"} <= seen.get("mobs", set()))
     check("voxel: an icon for every item", seen.get("icons") == len(r.globals["ITEMS"]))
