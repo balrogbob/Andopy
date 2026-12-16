@@ -693,6 +693,102 @@ def test_editor():
     check("editor: draws it after play", busy_view(shot("maker_editor2.png"), 400) > 20)
 
 
+def test_ice_route():
+    """Foes and units route across frozen water (flow fields) and around it again once it thaws."""
+    seen = {}
+
+    class Who:
+        def __init__(self, pos):
+            self.pos = np.array(pos, dtype=np.float32)
+
+        def distance(self, p):
+            return float(np.linalg.norm(self.pos - np.asarray(p, dtype=np.float32)))
+
+    def go(view, g):
+        game = g["game"]
+        c, lv = game.climate, game.level
+        if lv.liquid is None:
+            return
+        s = c.surface
+        wet = s.water > s.ground
+        s.ice[wet] = 0.12                       # frozen hard
+        c._cache.clear()
+        c._stamp = None
+        # the water node deepest in from the shore (biggest all-water box round it)
+        js, is_ = np.nonzero(wet)
+        best, br = None, 0
+        for j, i in zip(js[::3], is_[::3]):
+            r = 1
+            while r < 12 and wet[max(0, j - r):j + r + 1, max(0, i - r):i + r + 1].all():
+                r += 1
+            if r > br:
+                best, br = (j, i), r
+        j, i = best
+        level = float(s.water[j, i])
+        goal = np.array([s.origin[0] + i * s.cell, level + 0.03, s.origin[1] + j * s.cell], dtype=np.float32)
+        seen["goal"], seen["box"] = goal, br
+        # a start on dry land some way off: the nearest dry floor node at least 8 m away
+        gr = lv.grid
+        walk = np.nonzero(gr.walk)[0]
+        xs = gr.origin[0] + (gr.node_ix[walk] + 0.5) * gr.cell
+        zs = gr.origin[1] + (gr.node_iz[walk] + 0.5) * gr.cell
+        far = np.hypot(xs - goal[0], zs - goal[2])
+        start = None
+        for k in np.argsort(far):
+            if far[k] < 8.0:
+                continue
+            pos = np.array([xs[k], gr.node_y[walk[k]], zs[k]], dtype=np.float32)
+            if c.liquid(float(pos[0]), float(pos[2])) is None and lv.can_stand(pos):
+                start = pos
+                break
+        seen["start"] = start
+        if start is None:
+            return
+        coarse = max(1.0, gr.cell * 4)
+        ck = (int(np.floor(goal[0] / coarse)), int(np.floor(goal[2] / coarse)))
+        sk = (int(np.floor(start[0] / coarse)), int(np.floor(start[2] / coarse)))
+        ice, water = c.water_cells(coarse)
+        seen["ice_cells"] = len(ice)
+        field = game._make_flow(goal, coarse)
+        seen["frozen_reach"] = sk in field
+        who = Who(start)
+        for _ in range(800):                    # a foe walking there: route, then step along the floor
+            tgt = game.route(who, goal)
+            v = np.asarray(tgt, dtype=np.float32) - who.pos
+            d = float(np.hypot(v[0], v[2]))
+            if d < 0.05:
+                break
+            mv = np.array([v[0] / d, 0.0, v[2] / d], dtype=np.float32) * min(0.4, d)
+            who.pos = np.asarray(lv.walk(who.pos, mv), dtype=np.float32)
+            if who.distance(goal) < 1.5:
+                break
+        seen["got"] = float(np.hypot(*(who.pos - goal)[[0, 2]]))
+        game._flow_step(start, goal)
+        old = game._flow.get(ck)
+        # the thaw: open water leaves the floor and the old fields go
+        s.ice[wet] = 0.0
+        c._cache.clear()
+        c._stamp = None
+        game._flow_step(start, goal)
+        new = game._flow.get(ck)
+        seen["remade"] = old is not None and new is not None and new is not old and sk in old
+        ice, water = c.water_cells(coarse)
+        seen["water_cells"] = ck in water
+        seen["open_reach"] = sk in game._make_flow(goal, coarse)
+
+    harness.run(program("play_coast_route.py", COAST % {"work": WORK}), frames=34, size=(640, 400),
+                script={30: [go]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("ice route: water out from the shore and land beside it", seen.get("start") is not None, seen)
+    check("ice route: frozen water joins the route floor", seen.get("ice_cells", 0) > 0, seen)
+    check("ice route: the flow field reaches the ice from the land", seen.get("frozen_reach"), seen)
+    check("ice route: a foe walks out onto the ice to its goal", seen.get("got", 1e9) < 1.5, seen)
+    check("ice route: thawed, the fields are made again", seen.get("remade"), seen)
+    check("ice route: open water leaves the floor", seen.get("water_cells"), seen)
+    check("ice route: and routes no longer cross it", seen.get("open_reach") is False, seen)
+
+
 def test_frontier():
     seen = {}
 
@@ -757,7 +853,7 @@ def test_example():
 
 def main():
     for t in (test_project, test_world, test_crypt, test_village, test_contact, test_skirmish, test_frozen,
-              test_ice_walk, test_frontier, test_editor, test_export, test_example):
+              test_ice_walk, test_ice_route, test_frontier, test_editor, test_export, test_example):
         print("--", t.__name__)
         try:
             t()

@@ -592,6 +592,11 @@ class Game:
             return int(math.floor(p[0] / coarse)), int(math.floor(p[2] / coarse))
 
         gk = ckey(goal)
+        if self.climate is not None:          # the ice changed: the fields were made for the old ice
+            stamp = self.climate.ice_stamp()
+            if stamp != getattr(self, "_flow_ice", None):
+                self._flow_ice = stamp
+                self._flow.clear()
         field = self._flow.get(gk)
         if field is None:
             if len(self._flow) > 24:
@@ -619,6 +624,9 @@ class Game:
             zs = g.origin[1] + (g.node_iz[walk] + 0.5) * g.cell
             cells = set(zip(np.floor(xs / coarse).astype(int).tolist(), np.floor(zs / coarse).astype(int).tolist()))
             self.level._coarse, self.level._coarse_size = cells, coarse
+        if self.climate is not None:          # frozen rivers and lakes join the floor; open water leaves it
+            ice, water = self.climate.water_cells(coarse)
+            cells = (cells | ice) - water
         start = (int(math.floor(goal[0] / coarse)), int(math.floor(goal[2] / coarse)))
         dist = {start: 0.0}
         frontier = [start]

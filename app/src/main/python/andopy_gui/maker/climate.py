@@ -3,9 +3,11 @@ worked out in native code), and what they do to the people on it. Game.climate i
 outdoor level (None indoors and in block worlds, which have their own snow).
 
 - Deep snow slows walkers, units and foes (andopy_surface.drag); ice and glaze make them slide.
-- Frozen water holds walkers (Level.step_to asks liquid(x, z)): thick ice (andopy_surface.SUPPORT, 5 cm)
-  safely; thin ice cracks under the player and gives way after a moment, dropping them into the icy water
-  to swim (slowly, and freezing) to the shore or thicker ice. Open water stops walkers at its edge.
+- Frozen water holds walkers (Level.step_to asks liquid(x, z)), and foes and units route across it
+  (water_cells feeds Game's flow fields; they are made again as the ice changes): thick ice
+  (andopy_surface.SUPPORT, 5 cm) safely; thin ice cracks under the player and gives way after a
+  moment, dropping them into the icy water to swim (slowly, and freezing) to the shore or thicker
+  ice. Open water stops walkers at its edge.
 - Cold air, wind and blizzards chill the player: their warmth (0..100) drains below freezing and
   comes back under a roof, beside a fire or a warm light, or in mild air. At 0 it costs health. Very hot
   places (deserts, lava fields) do the same with heat.
@@ -85,6 +87,7 @@ class Climate:
         self.cause = "cold"
         self._acc, self._cache, self._heat = 0.0, {}, None
         self.thin_t, self.swimming = 0.0, False
+        self._stamp, self._cells = None, {}
         sf = env.get("surface", "auto")
         if sf != "off" and level.outdoor and _available():
             import andopy_surface
@@ -153,6 +156,53 @@ class Climate:
         import andopy_surface
         kind = "ice" if spot.ice >= andopy_surface.SUPPORT else "thin" if spot.ice >= THIN else "water"
         return kind, spot.water
+
+    def ice_stamp(self):
+        """Changes when the ice that holds walkers has changed enough to route by (checked at most every
+        five seconds of play), so the flow fields foes and units follow are made again."""
+        s = self.surface
+        if s is None:
+            return None
+        now = self.game.time
+        if self._stamp is None or now - self._stamp[0] >= 5.0:
+            import andopy_surface
+            wet = s.water > s.ground
+            held = (s.ice >= andopy_surface.SUPPORT) & wet
+            key = hash(np.packbits(held).tobytes())
+            if self._stamp is None or key != self._stamp[1]:
+                self._cells.clear()
+            self._stamp = (now, key)
+        return self._stamp[1]
+
+    def water_cells(self, coarse):
+        """(ice, water): sets of coarse route cells (coarse metres square, as Game._flow_step keys them)
+        that are frozen water walkers can cross (all their water holds) and open water they can't (mostly
+        water, not frozen hard)."""
+        got = self._cells.get(coarse)
+        if got is not None:
+            return got
+        s = self.surface
+        if s is None:
+            return set(), set()
+        import andopy_surface
+        d, w = s.ground.shape
+        X = s.origin[0] + np.arange(w) * s.cell
+        Z = s.origin[1] + np.arange(d) * s.cell
+        ci = np.floor(X / coarse).astype(int)[None, :].repeat(d, 0)
+        cj = np.floor(Z / coarse).astype(int)[:, None].repeat(w, 1)
+        wet = s.water > s.ground
+        held = wet & (s.ice >= andopy_surface.SUPPORT)
+        dry = np.isfinite(s.ground) & ~wet
+        keys = np.stack([ci.ravel(), cj.ravel()], 1)
+        uniq, inv = np.unique(keys, axis=0, return_inverse=True)
+        inv = inv.ravel()
+        n_wet = np.bincount(inv, wet.ravel(), len(uniq))
+        n_held = np.bincount(inv, held.ravel(), len(uniq))
+        n_dry = np.bincount(inv, dry.ravel(), len(uniq))
+        ice = {tuple(k) for k in uniq[(n_wet > 0) & (n_held == n_wet)].tolist()}
+        water = {tuple(k) for k in uniq[(n_wet - n_held > n_dry)].tolist()}
+        got = self._cells[coarse] = (ice, water)
+        return got
 
     def footing(self, pos, knee=0.5):
         """(speed factor, grip) for a walker at pos: deep snow slows (knee: its knee height in metres),
