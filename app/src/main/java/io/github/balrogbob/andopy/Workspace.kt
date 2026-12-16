@@ -6,7 +6,7 @@ import android.os.Process
 import java.io.File
 
 object Workspace {
-    private const val EXAMPLES_VERSION = 9  // 8: voxel_survival.py; 9: factory_2d.py, work in Blockhaven and Thornbury
+    private const val EXAMPLES_VERSION = 10  // 9: factory_2d.py, work in Blockhaven and Thornbury; 10: 2D RPGs
 
     /** Examples rewritten in a version: replaced in workspaces from older versions (a copy that differs is kept as .bak). */
     private val UPDATED = mapOf(

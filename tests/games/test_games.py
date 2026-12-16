@@ -700,6 +700,199 @@ def test_factory_2d():
     check("factory 2d: frames show the works", busy(shot("factory_2d.png")) > 10)
 
 
+# --------------------------------------------------------------------------- 2D role-playing games
+
+def _jrpg_ready(view, g):
+    """Runs the loading screen to the end and waits for the art the first map asked for."""
+    game = g["game"]
+    while not game.loader.run():
+        pass
+    game.art.wait(600)
+
+
+def _jrpg_fight(game, seen, key):
+    """Plays the battle on screen to the end: every hero attacks the first foe still standing."""
+    F = game.fight
+    for _ in range(4000):
+        if game.mode != "battle":
+            break
+        if F["phase"] == "choose":
+            game.act("attack", F["b"].targets(F["actor"], "attack")[0])
+        elif F["phase"] == "end":
+            seen[key] = (F["b"].result, F["spoils"]["xp"] if F["spoils"] else 0)
+            game.end_battle()
+            break
+        game.step_battle(0.5)
+
+
+def test_jrpg_topdown():
+    """Thistlewick Saga: walking, the town's doors and people, a quest and a fight, top-down."""
+    seen = {}
+
+    def walk(view, g):
+        game = g["game"]
+        seen["start"] = (game.map.id, tuple(game.pos))
+        seen["art"] = game.art.progress
+
+    def walked(view, g):
+        seen["walked"] = tuple(g["game"].pos) != seen["start"][1]
+
+    def to_town(view, g):  # onto the first town's mark on the world map
+        game = g["game"]
+        e = next(e for e in game.map.exits if e["kind"] == "town")
+        game.pos = list(e["cell"])
+        game.arrived()
+        seen["town"] = game.map.kind
+        game.art.wait(600)
+
+    def to_door(view, g):  # the tile below the inn's door, then a step up into it
+        game = g["game"]
+        d = next(e for e in game.map.exits if e.get("role") == "inn")
+        x, y = d["cell"]
+        game.pos, game.facing = [x, y + 1], "n"
+        game.path = [(x, y)]
+
+    def rest(view, g):
+        game = g["game"]
+        seen["service"] = (game.mode, (game.service or {}).get("role"))
+        game.party[0]["hp"] = 1
+        game.gold = 100
+        game.rest()
+        seen["rested"] = game.party[0]["hp"] == game.party[0]["health"] and game.gold < 100
+        game.close()
+
+    def talk(view, g):  # walk up to someone with a quest (a tap on them), and take it
+        game = g["game"]
+        n = next(n for n in game.map.npcs if n.get("quest"))
+        n["wander"] = 0
+        near = game.map.path(game.pos, n["cell"])
+        game.pos = list(near[-4]) if near and len(near) > 4 else game.pos   # a few steps off
+        game.go(*n["cell"])
+        seen["going"] = bool(game.path) or game.mode == "talk"
+        seen["npc"] = n["id"]
+
+    def accept(view, g):
+        game = g["game"]
+        seen["talking"] = game.mode == "talk" and game.talking["id"] == seen["npc"]
+        if game.mode == "talk":
+            game.choose(next(o for o in game.talking["tree"]["start"]["options"] if o.get("next") == "quest"))
+            opt = next(o for o in game.talking["tree"]["quest"]["options"] if "accept_quest" in (o.get("action") or ""))
+            game.choose(opt)
+        seen["journal"] = dict(game.journal)
+
+    def fight(view, g):
+        game = g["game"]
+        game.close()
+        w = game.world.maps[game.world.start_map]
+        game.enter(w, *w.start)
+        z = next(iter(w.zones.values()))
+        import random
+        game.start_battle(g["jrpg2d"].jrpg.group(z, random.Random(4)))
+        game.art.wait(600)
+
+    def won(view, g):
+        _jrpg_fight(g["game"], seen, "fight")
+        seen["party"] = [(h["level"], h["xp"]) for h in g["game"].party]
+
+    r = harness.run("thistlewick_saga.py", frames=150,
+                    save={16: shot("jrpg_topdown.png"), 60: shot("jrpg_topdown_town.png"),
+                          95: shot("jrpg_topdown_talk.png"), 125: shot("jrpg_topdown_battle.png")},
+                    script={2: [_jrpg_ready], 4: [walk, ("keydown", "Right")], 10: [("keyup", "Right")],
+                            14: [walked], 20: [to_town], 40: [to_door], 56: [rest], 62: [talk], 94: [accept],
+                            100: [fight], 140: [won]})
+    game = r.globals["game"]
+    check("jrpg topdown ran", r.frames == 150)
+    check("jrpg: the party starts on the world map", seen.get("start", ("",))[0] == "overworld")
+    check("jrpg: the arrow keys walk", seen.get("walked"))
+    check("jrpg: a town's mark leads into the town", seen.get("town") == "town")
+    check("jrpg: a door opens its service", seen.get("service") == ("service", "inn"))
+    check("jrpg: the inn heals for gold", seen.get("rested"))
+    check("jrpg: a tap on someone walks up to them", seen.get("going"))
+    check("jrpg: and talks to them", seen.get("talking"))
+    check("jrpg: a quest can be taken", "accepted" in seen.get("journal", {}).values())
+    check("jrpg: fights are won", (seen.get("fight") or ("",))[0] == "won")
+    check("jrpg: and give xp", (seen.get("fight") or (0, 0))[1] > 0)
+    check("jrpg: back on the map after", game.mode == "map")
+    for name in ("jrpg_topdown.png", "jrpg_topdown_town.png", "jrpg_topdown_talk.png", "jrpg_topdown_battle.png"):
+        check(f"jrpg: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_jrpg_iso():
+    """Quillmoor Ascent: the same game on diamond tiles; taps walk, and dungeons go down."""
+    seen = {}
+
+    def tap(view, g):  # a tap a few tiles away walks there
+        game = g["game"]
+        m, (x, y) = game.map, game.pos
+        goal = next(((x + dx, y + dy) for dx, dy in ((3, 0), (0, 3), (-3, 0), (0, -3), (2, 2), (-2, -2))
+                     if m.walkable(x + dx, y + dy) and not m.exit_at(x + dx, y + dy)), None)
+        sx, sy = game.to_screen(game.frame_info, goal[0] + 0.5, goal[1] + 0.5)
+        seen["back"] = game.to_tile(game.frame_info, sx, sy) == goal
+        game.encounters = False
+        game.tap(sx, sy)
+        seen["goal"] = goal
+
+    def tapped(view, g):
+        seen["at"] = tuple(g["game"].pos)
+
+    def down(view, g):  # into the first dungeon, and down its stairs
+        game = g["game"]
+        e = next(e for e in game.map.exits if e["kind"] == "dungeon")
+        game.pos = list(e["cell"])
+        game.arrived()
+        seen["floor1"] = (game.map.kind, getattr(game.map, "depth", 0))
+        st = next(e for e in game.map.exits if e["kind"] == "stairs_down")
+        game.pos = list(st["cell"])
+        game.arrived()
+        seen["floor2"] = getattr(game.map, "depth", 0)
+        game.art.wait(600)
+
+    def chest(view, g):
+        game = g["game"]
+        o = next((o for o in game.map.objects if o.get("loot")), None)
+        seen["chest"] = o is not None
+        if o:
+            x, y = o["footprint"][:2]
+            gold = game.gold
+            game.interact(x, y)
+            seen["looted"] = o.get("opened") and (game.gold > gold or game.gear or sum(game.bag.values()) > 4)
+
+    def boss(view, g):
+        game = g["game"]
+        while getattr(game.map, "depth", 0) < getattr(game.map, "floors", 1):
+            st = next(e for e in game.map.exits if e["kind"] == "stairs_down")
+            game.pos = list(st["cell"])
+            game.arrived()
+        n = next(n for n in game.map.npcs if n["role"] == "boss")
+        for h in game.party:
+            h.update(level=20, strength=h["strength"] * 5, dexterity=h["dexterity"] * 3, hp=h["health"] * 8,
+                     health=h["health"] * 8)
+        game.interact(*n["cell"])
+        seen["boss"] = game.mode == "battle" and game.fight["boss"] is n
+        game.art.wait(600)
+
+    def beat(view, g):
+        _jrpg_fight(g["game"], seen, "boss_fight")
+        seen["bosses"] = set(g["game"].bosses)
+
+    r = harness.run("quillmoor_ascent.py", frames=110,
+                    save={14: shot("jrpg_iso.png"), 50: shot("jrpg_iso_dungeon.png"), 80: shot("jrpg_iso_boss.png")},
+                    script={2: [_jrpg_ready], 6: [tap], 40: [tapped, down], 52: [chest], 60: [boss], 100: [beat]})
+    game = r.globals["game"]
+    check("jrpg iso ran", r.frames == 110)
+    check("jrpg iso: screen and tile agree", seen.get("back"))
+    check("jrpg iso: a tap walks there", seen.get("at") == seen.get("goal"))
+    check("jrpg iso: a dungeon's mark goes in", seen.get("floor1") == ("dungeon", 1))
+    check("jrpg iso: stairs go down", seen.get("floor2") == 2)
+    check("jrpg iso: chests open", seen.get("looted"))
+    check("jrpg iso: the boss waits at the bottom", seen.get("boss"))
+    check("jrpg iso: and can be beaten", (seen.get("boss_fight") or ("",))[0] == "won")
+    check("jrpg iso: beaten bosses are kept", seen.get("bosses"))
+    check("jrpg iso: the boss is gone", not any(n["role"] == "boss" for n in game.map.npcs))
+    for name in ("jrpg_iso.png", "jrpg_iso_dungeon.png", "jrpg_iso_boss.png"):
+        check(f"jrpg iso: {name} is drawn", busy(shot(name)) > 10)
+
+
 def busy_texture(target):
     return float(target.read_pixels()[..., :3].astype(float).std())
 

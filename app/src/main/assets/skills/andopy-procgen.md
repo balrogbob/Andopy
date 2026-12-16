@@ -404,7 +404,12 @@ view))` (tiles layers), `jrpg.screen(view, x, y, tile, rows)`, `m.drawables(view
 "topdown" or "iso". Fights: `b = battle.Battle(party, foes, seed, items)` with `party =
 battle.party(["knight", "mage", "cleric"])`; loop `f = b.next_actor()`, foes `b.act(*b.ai(f))`, heroes
 `b.act(f, action, target)` from `b.options(f)` and `b.targets(f, action)`; `battle.describe(event, b)`;
-`b.finish()` gives xp, gold, loot and level-ups; `battle.rest(party)` at the inn.
+`b.finish()` gives xp, gold, loot and level-ups; `battle.rest(party)` at the inn. A whole game on these
+is `andopy_gui.jrpg2d`: `game = jrpg2d.Game(title, view="topdown" or "iso", seed, party=classes,
+towns, dungeons, floors, style)`, then `game.run()`; it draws the maps, people and fights with ImGui draw
+lists and caches the art on disk (see `thistlewick_saga.py` and `quillmoor_ascent.py`). Its state is
+plain: `game.map`, `pos`, `party`, `gold`, `bag`, `journal`, `mode`; `game.go(x, y)`, `game.start_battle(foes)`,
+`game.act(action, target)`, `game.rest()`; `game.encounters = False` stops random fights.
 
 ## Characters with something to say
 `from procibattle import rpg`: `rpg.npc("innkeeper", seed, town_name="Thornbury")` gives a name, the
@@ -454,6 +459,7 @@ world point's pixel (health bars and names with imgui's draw lists).
   innkeeper, wolves, item icons rendered with `scene.RenderTarget`, and a crypt whose foes, boss, loot,
   keys and locked doors come from `encounters.place`; foes find you round corners on a field over the
   dungeon map's 2 m cells, which is far cheaper than a path each), `factory_2d.py` (a 2D factory
-  from `sprites2d` sheets). All of them use `procgen.Loader`.
+  from `sprites2d` sheets), `thistlewick_saga.py` and `quillmoor_ascent.py` (2D role-playing games,
+  top-down and isometric, on `andopy_gui.jrpg2d`). All of them use `procgen.Loader`.
 - The same code runs on a PC (`andopy run game.py`, see the README's "Andopy for PC"): the mouse is
   finger 0 and keys come as Tk `<Key>` events, so bind keys as well as touch buttons where it helps.

@@ -127,7 +127,11 @@ class Fighter:
     @classmethod
     def foe(cls, e, i):
         special = FOE_SKILLS.get(e["asset"])
-        f = cls(f"f{i}", "foe", e["name"], e["health"], 0, _avg(e["damage"]) * 1.1 + e["level"],
+        # rpg.enemy's numbers are for real-time fights; turn by turn, strong foes would hit too hard and
+        # bosses last too long, so health and damage are eased off above level 6, and more for elites
+        k = 1.0 / (1.0 + 0.06 * max(0, e["level"] - 6))
+        hp = max(1, round(e["health"] * k * (0.5 if e.get("elite") else 1.0)))
+        f = cls(f"f{i}", "foe", e["name"], hp, 0, _avg(e["damage"]) * 1.1 * k + e["level"],
                 e["armour"] + e["level"] * 0.5, e["level"] * 2 + 4, 6 + e["level"] + e["attack_rate"] * 3,
                 e["level"], [special] if special else [], e, e.get("weak", ()), e.get("resist", ()),
                 e.get("damage_type"))

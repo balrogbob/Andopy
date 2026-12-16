@@ -714,7 +714,7 @@ def town(seed=0, level=1, width=34, height=30, id="town", name=None, buildings=N
             wander = 0
         m.npcs.append({"id": f"npc{k}", "name": n["name"], "role": n["role"], "cell": list(cell),
                        "facing": "s", "wander": wander, "home": list(cell), "personality": n["personality"],
-                       "lines": n["lines"], "shop": n["shop"], "quest": n["quest"],
+                       "lines": n["lines"], "tree": n.get("tree"), "shop": n["shop"], "quest": n["quest"],
                        "model": {"asset": n["asset"], "variant": n["variant"], "params": {"style": "chibi"},
                                  "seed": k}})
     return m
@@ -869,7 +869,47 @@ def world(seed=0, towns=2, dungeons=2, floors=2, size=56, style="temperate"):
                     pd["to"], pd["at"] = f.id, list(f.start)
                 if k == len(fl) - 1:
                     down["to"], down["at"] = ow.id, list(back)     # the way out once the boss is beaten
+    _local_quests(maps, ow)
     return World(seed, maps, ow.id)
+
+
+def _local_quests(maps, ow):
+    """Points the towns' quests at this world: its dungeons (and their foes and bosses) and region."""
+    import json
+    dungeons = []
+    for e in ow.exits:
+        if e["kind"] == "dungeon":
+            floors = sorted((m for m in maps.values() if m.id.startswith(e["to"].rsplit("_", 1)[0] + "_")),
+                            key=lambda m: m.depth)
+            boss = next((n for n in floors[-1].npcs if n["role"] == "boss"), None)
+            dungeons.append({"name": e["name"], "floors": [m.id for m in floors],
+                             "foes": floors[0].zones["floor"]["foes"], "boss": boss})
+    if not dungeons:
+        return
+    for k, t in enumerate(m for m in maps.values() if m.kind == "town"):
+        v = t.village
+        d = dungeons[k % len(dungeons)]
+        swaps = [(v["dungeon"], d["name"]), (v["region"], ow.name), (v["town"], t.name)]
+        for q in v["quests"]:
+            q["dungeon"] = d["floors"][0]
+            swaps.append((q["place"], d["name"]))
+            obj = q["objectives"][0]
+            if q["type"] in ("slay", "boss") and obj.get("target"):
+                old = obj["target"]
+                new = d["boss"]["foe"]["variant"] if q["type"] == "boss" and d["boss"] else d["foes"][0]
+                old_name, new_name = rpg.enemy(old)["kind"].lower(), rpg.enemy(new)["kind"].lower()
+                swaps += [(rpg._plural(old_name), rpg._plural(new_name)), (old_name, new_name)]
+                obj["target"], obj["asset"] = new, rpg.enemy(new)["asset"]
+                if q["type"] == "boss" and d["boss"]:
+                    swaps.append((obj.get("elite", "\0"), d["boss"]["name"]))
+                    obj["elite"] = d["boss"]["name"]
+        text = json.dumps(v["quests"])
+        npcs = json.dumps(t.npcs)
+        for a, b in swaps:
+            if a and a != b:
+                text, npcs = text.replace(a, b), npcs.replace(a, b)
+        v["quests"], t.npcs = json.loads(text), json.loads(npcs)
+        v["town"], v["dungeon"], v["region"] = t.name, d["name"], ow.name
 
 
 def _beside(m, cell):
