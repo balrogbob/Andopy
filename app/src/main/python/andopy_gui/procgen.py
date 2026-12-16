@@ -781,8 +781,8 @@ def samples(name, seed=0):
     battle sounds (gunshot, cannon, explosion, ricochet, engine_tank, ui_click, ack_move...), fantasy
     ones (sword_swing, sword_hit, bow_shot, door_creak, chest_open, coin, potion_drink, spell_cast,
     magic_bolt, fireball, heal, growl, roar, hiss, hurt, death_cry, footstep_stone, level_up...) and
-    ambient loops (amb_dungeon, amb_cave, amb_forest, amb_night, amb_rain, amb_wind, amb_river,
-    amb_tavern, amb_fire, amb_battle)."""
+    weather (thunder, thunder_far) and ambient loops (amb_dungeon, amb_cave, amb_forest, amb_night, amb_rain,
+    amb_rain_roof, amb_wind, amb_river, amb_tavern, amb_fire, amb_battle)."""
     path = os.path.join(cache_dir(), f"sfx_{name}_{seed}.npy")
     if os.path.exists(path):
         try:
@@ -875,6 +875,80 @@ class Music:
         if self.voice is not None:
             self.voice.fade(0.0, fade)
             self.voice = None
+
+
+class WeatherSounds:
+    """Rain, wind and thunder for the weather. update(dt, rain, wind, sheltered, muffled) every frame fades
+    three loops to fit: rain outdoors, rain drumming on the roof when sheltered (0..1: under a roof), and
+    wind; muffled (0..1: deep indoors or underground) quietens it all. thunder(distance) rolls in after
+    the time sound takes to come that far (343 m a second): a crack and roll close by, a low rumble far
+    off. Silent, but still keeping time, where there's no audio."""
+
+    LOOPS = ("amb_rain", "amb_rain_roof", "amb_wind")
+    SPEED = 343.0             # metres a second
+    NEAR = 1200.0             # closer than this, thunder cracks
+
+    def __init__(self, volume=0.8, seed=0, warm=True):
+        self.volume = volume
+        self.levels = {n: 0.0 for n in self.LOOPS}
+        self.voices = {}
+        self.pending = []     # [time due, sound name, volume, pitch, seed]
+        self.heard = []       # (time, name, volume) of the thunder played, the last few
+        self.t = 0.0
+        self._rng = np.random.default_rng(seed)
+        if warm and audio() is not None:   # make the sounds now, not when the first bolt strikes
+            threading.Thread(target=self._warm, daemon=True).start()
+
+    def _warm(self):
+        for name in self.LOOPS:
+            samples(name)
+        for k in range(3):
+            samples("thunder", k)
+            samples("thunder_far", k)
+
+    def thunder(self, distance):
+        """Lightning distance metres away: its thunder arrives distance / 343 seconds from now."""
+        d = max(0.0, float(distance))
+        name = "thunder" if d < self.NEAR else "thunder_far"
+        loud = float(np.clip(1.25 - d / 3000.0, 0.2, 1.0))
+        self.pending.append([self.t + d / self.SPEED, name, loud, float(self._rng.uniform(0.85, 1.1)),
+                             int(self._rng.integers(3))])
+        self.pending.sort(key=lambda p: p[0])
+
+    def update(self, dt, rain=0.0, wind=0.0, sheltered=0.0, muffled=0.0):
+        self.t += max(0.0, float(dt))
+        quiet = 1.0 - 0.85 * float(np.clip(muffled, 0, 1))
+        cover = float(np.clip(sheltered, 0, 1))
+        want = {"amb_rain": rain * (1 - cover), "amb_rain_roof": rain * cover * 0.9,
+                "amb_wind": wind * (1 - 0.6 * cover)}
+        k = 1.0 - math.exp(-max(0.0, float(dt)) / 0.4)
+        a = audio()
+        for name in self.LOOPS:
+            target = float(np.clip(want[name], 0, 1)) * quiet * self.volume
+            level = self.levels[name] = self.levels[name] + (target - self.levels[name]) * k
+            v = self.voices.get(name)
+            if a is None:
+                continue
+            if level > 0.004 and v is None:
+                v = self.voices[name] = play(name, volume=level, loop=True)
+            elif v is not None and level < 0.002:
+                v.stop()
+                del self.voices[name]
+            elif v is not None:
+                v.volume = level
+        while self.pending and self.pending[0][0] <= self.t:
+            _, name, loud, pitch, seed = self.pending.pop(0)
+            vol = loud * self.volume * (1.0 - 0.6 * float(np.clip(muffled, 0, 1)))
+            self.heard = (self.heard + [(self.t, name, vol)])[-8:]
+            if a is not None:
+                play(name, volume=vol, pitch=pitch, seed=seed)
+
+    def stop(self, fade=1.0):
+        for v in self.voices.values():
+            v.fade(0.0, fade)
+        self.voices.clear()
+        self.pending.clear()
+        self.levels = {n: 0.0 for n in self.LOOPS}
 
 
 # --------------------------------------------------------------------------- sprites: effects, weather, decals

@@ -14,8 +14,8 @@ Groups: combat (swings, hits, bows, blocks), footsteps on five surfaces,
 doors, chests and levers, pickups (coins, potions, items), magic (casts,
 bolts, fireballs, heals), creatures (growls, howls, hisses, rattles,
 squeaks, roars, grunts, bellows, screeches, honks and death cries),
-jingles, and ambient loops
-(dungeon, cave, forest, night, rain, wind, river, tavern, fire, battle).
+jingles, thunder (a close crack and roll, and a far rumble), and ambient loops
+(dungeon, cave, forest, night, rain, rain on a roof, wind, river, tavern, fire, battle).
 """
 
 import numpy as np
@@ -647,6 +647,57 @@ def amb_rain(rng, pitch=1.0):
     return _loop(hiss_ + _events(s, rng, 260, drop))
 
 
+def amb_rain_roof(rng, pitch=1.0):
+    """Rain heard from under a roof: a muffled wash, drops drumming on the roof above, now and then a drip."""
+    s = AMBIENT_SECONDS + 0.5
+    wash = low(noise(s, rng, "pink"), 650) * 0.55 + band(noise(s, rng), 1400, 500) * 0.06
+
+    def tap(r):
+        d = 0.06
+        f = r.uniform(160, 420) * pitch
+        thud = osc(np.full(_n(d), f)) * exp_decay(d, 0.012) + low(noise(d, r), 900) * exp_decay(d, 0.006)
+        return thud * r.uniform(0.05, 0.22)
+
+    return _loop(wash + _events(s, rng, 340, tap) + _events(s, rng, 5, _drip) * 0.5)
+
+
+def _rumble(rng, seconds, cutoff, rolls, attack):
+    """Thunder's roll: brown noise under `cutoff` Hz, swelling `rolls` times as the sound comes in from
+    different parts of the bolt, fading away."""
+    body = low(noise(seconds, rng, "brown"), cutoff, order=3) + 0.35 * low(noise(seconds, rng, "pink"), cutoff * 2.5)
+    t = _t(seconds)
+    shape = np.zeros(len(t))
+    for _ in range(rolls):
+        at = rng.uniform(0.0, seconds * 0.55)
+        width = rng.uniform(0.25, 0.9)
+        shape += rng.uniform(0.4, 1.0) * np.exp(-0.5 * ((t - at) / width) ** 2)
+    shape += np.exp(-t / (seconds * 0.3))
+    fade = np.minimum(1.0, t / attack) * np.exp(-t / (seconds * 0.45))
+    return body * shape * fade
+
+
+def thunder(rng, pitch=1.0):
+    """A bolt close by: a tearing crack, then a heavy roll that rumbles away over five seconds."""
+    s = 5.5
+    crack_len = 0.35
+    crack = (high(noise(crack_len, rng), 900) * 0.7 + band(noise(crack_len, rng), 2600 * pitch, 1600) * 0.6)
+    crack *= exp_decay(crack_len, 0.05) * (1 + 0.6 * np.sin(2 * np.pi * rng.uniform(25, 45) * _t(crack_len)))
+    tear = band(noise(1.2, rng), 700 * pitch, 450) * exp_decay(1.2, 0.3) * swell(rng, 1.2, 18, 0.9)
+    roll = _rumble(rng, s, 180 * pitch, 6, 0.08)
+    roll *= 0.3 / (np.sqrt((roll[:_n(2.0)] ** 2).mean()) + 1e-9)       # the roll carries it, whatever the seed
+    crack = normalize(crack, 0.9)
+    tear = normalize(tear, 0.35)
+    x = place(s, (0.0, drive(crack, 1.5)), (0.04, tear), (0.05, roll))
+    return normalize(reverb(x, rng, size=0.9, mix=0.3, tail=1.5), 0.95)
+
+
+def thunder_far(rng, pitch=1.0):
+    """Thunder far off: no crack, a low roll that comes in slowly and grumbles on."""
+    s = 6.5
+    x = _rumble(rng, s, 110 * pitch, 5, 0.6) + 0.15 * band(noise(s, rng), 320 * pitch, 120) * swell(rng, s, 1.5)
+    return normalize(reverb(x, rng, size=1.0, mix=0.35, tail=1.5), 0.7)
+
+
 def amb_wind(rng, pitch=1.0):
     s = AMBIENT_SECONDS + 0.5
     gust = swell(rng, s, 0.15, 0.85)
@@ -722,7 +773,8 @@ SOUNDS = {
     "screech": screech, "honk": honk, "hurt": hurt,
     "death_cry": death_cry, "level_up": level_up, "quest_complete": quest_complete, "discovery": discovery,
     "fail": fail, "amb_dungeon": amb_dungeon, "amb_cave": amb_cave, "amb_forest": amb_forest,
-    "amb_night": amb_night, "amb_rain": amb_rain, "amb_wind": amb_wind, "amb_river": amb_river,
+    "amb_night": amb_night, "amb_rain": amb_rain, "amb_rain_roof": amb_rain_roof, "amb_wind": amb_wind,
+    "amb_river": amb_river, "thunder": thunder, "thunder_far": thunder_far,
     "amb_tavern": amb_tavern, "amb_fire": amb_fire, "amb_battle": amb_battle,
 }
 LOOPING = {name for name in SOUNDS if name.startswith("amb_")}

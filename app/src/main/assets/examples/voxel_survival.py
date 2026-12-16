@@ -28,6 +28,7 @@ EYE, HALF, HEIGHT = 1.62, 0.3, 1.8
 REACH, GRAVITY, JUMP = 5.0, 24.0, 7.8
 DAY = 420.0          # seconds in a day
 SKY = vx.Sky(changes=True, seed=11)   # time of day, clouds and weather that changes every few minutes
+WEATHER_SOUNDS = procgen.WeatherSounds(volume=0.7)   # rain, rain on the roof, wind and thunder
 ICON = 64            # icon size in pixels
 SLOTS, HOTBAR = 36, 9
 
@@ -829,11 +830,28 @@ def drops_step(dt):
     s["drops"] = keep
 
 
+def weather_sounds(dt):
+    """Thunder for each bolt (it comes later the further off it struck); rain on the roof under cover, and
+    everything quieter underground."""
+    s, w = game, game.get("world")
+    for distance in SKY.take_strikes():
+        WEATHER_SOUNDS.thunder(distance)
+    rain, wind = SKY.sound_levels()
+    sheltered = muffled = 0.0
+    if w is not None and s["state"] == "play":
+        e = eye()
+        x, y, z = (int(math.floor(c)) for c in e)
+        sheltered = 1.0 if w.top(x, z, solid=False) > y + 1 else 0.0
+        muffled = float(np.clip((10 - w.sky_light_at(x, y, z)) / 8.0, 0.0, 1.0))
+    WEATHER_SOUNDS.update(dt, rain, wind, sheltered, muffled)
+
+
 def step(dt):
     s = game
     s["time"] += dt
     s["clock"] = (s["clock"] + dt / DAY) % 1.0
     SKY.step(dt)
+    weather_sounds(dt)
     s["msg_t"] -= dt
     s["hurt"] = max(0.0, s["hurt"] - dt)
     if s["state"] == "play":

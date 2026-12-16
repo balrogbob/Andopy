@@ -85,6 +85,11 @@ gl.run(view, draw)
   `changes=True` picks new weather every few minutes. `sky.visibility` (0-1): multiply begin's `fog=` by it.
   After `draw_world`, `r.draw_weather(sky, world)` draws rain streaks or snowflakes round the camera that
   stop at roofs and trees (`world.roofs()`: the height above each column's top block).
+- Weather sound: `sounds = procgen.WeatherSounds()`; each frame, after `sky.step(dt)`,
+  `for d in sky.take_strikes(): sounds.thunder(d)` (each bolt's distance: the thunder comes d / 343 s
+  later) and `sounds.update(dt, *sky.sound_levels(), sheltered, muffled)`, with sheltered 1 under a roof
+  (`world.top(x, z, solid=False) > head`) and muffled from `1 - world.sky_light_at(head) / 10` or so.
+  Blockhaven does exactly this.
 - `Renderer(blocks)`: `begin(camera, frame, sky, sun, daylight, fog, time)`, `draw_sky(sky)`,
   `draw_world(world)`, `draw_weather(sky, world)`, `draw_block(block, matrix, light)` (a held or dropped
   block, 1 m, centred), `draw_outline(cell)`,

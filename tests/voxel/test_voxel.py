@@ -164,6 +164,18 @@ def test_sky():
     check("weather: clouds drift with the wind", abs(w.drift[0] - 5.0 * (120 + 0.5 + 60)) < 0.1, w.drift)
     check("weather: rain greys the day and shortens the view", w.at(0.3).visibility < 0.7
           and vx.Sky(0.3).daylight > w.daylight)
+    storm = vx.Sky(0.3, weather="storm", seed=5)
+    for _ in range(30 * 120):
+        storm.step(1 / 30)
+    strikes = storm.take_strikes()
+    check("weather: lightning comes with distances for the thunder", len(strikes) >= 5
+          and all(200 < d < 9100 for d in strikes) and not storm.take_strikes(), strikes)
+    rain, wind = storm.sound_levels()
+    calm = vx.Sky(0.3).sound_levels()
+    check("weather: storm sounds, calm by default", rain > 0.9 and wind > 0.7 and calm[0] == 0 and calm[1] < 0.2,
+          (rain, wind, calm))
+    w.weather = "snow"
+    check("weather: snow makes no rain sound", w.sound_levels()[0] == 0.0)
     auto = vx.Sky(changes=True, seed=4)
     seen = {auto.step(5.0).weather for _ in range(2000)}
     check("weather: changes picks new weather", len(seen) >= 3, seen)

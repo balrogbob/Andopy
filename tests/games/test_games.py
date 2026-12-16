@@ -240,6 +240,30 @@ def test_sound_without_audio():
     check("the cache is kept per procibattle revision", os.path.basename(procgen.cache_dir()) == procgen._revision())
 
 
+def test_weather_sounds():
+    ws = procgen.WeatherSounds(warm=False)
+    ws.thunder(686.0)        # two seconds away
+    ws.thunder(5000.0)
+    for _ in range(60):      # one second of rain in the open
+        ws.update(1 / 60, rain=1.0, wind=0.3)
+    check("weather sounds: rain outdoors, none on a roof", ws.levels["amb_rain"] > 0.5
+          and ws.levels["amb_rain_roof"] < 0.01 and 0.1 < ws.levels["amb_wind"] < 0.3)
+    check("weather sounds: no thunder before the sound arrives", not ws.heard)
+    for _ in range(90):      # under a roof now
+        ws.update(1 / 60, rain=1.0, wind=0.3, sheltered=1.0)
+    check("weather sounds: thunder after distance / 343 s, a crack close by",
+          [h[1] for h in ws.heard] == ["thunder"] and abs(ws.heard[0][0] - 2.0) < 0.05)
+    check("weather sounds: rain drums on the roof under cover", ws.levels["amb_rain_roof"] > 0.4
+          and ws.levels["amb_rain"] < 0.05)
+    for _ in range(60 * 13):
+        ws.update(1 / 60, muffled=1.0)
+    check("weather sounds: far thunder rumbles, quieter", ws.heard[-1][1] == "thunder_far"
+          and ws.heard[-1][2] < ws.heard[0][2] and max(ws.levels.values()) < 0.01)
+    ws.stop()
+    check("weather sounds: synthesized", len(procgen.samples("thunder", 0)) > 22050 * 4
+          and len(procgen.samples("amb_rain_roof")) == 12 * 22050)
+
+
 # --------------------------------------------------------------------------- the games
 
 def test_fps():

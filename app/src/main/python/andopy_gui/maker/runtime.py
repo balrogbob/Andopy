@@ -236,6 +236,7 @@ class Game:
         self.running = True
         self.fx, self.bolts, self.flashes, self.shots = None, [], [], []
         self.sky = self.weather = self.music = self.air = None
+        self.thunder = procgen.WeatherSounds(volume=0.7, warm=False)   # the weather's ambient plays as air
         self._flow = {}
         self.started = False
 
@@ -328,6 +329,7 @@ class Game:
             self.air = procgen.play(amb, 0.3, loop=True)
 
     def stop_sounds(self):
+        self.thunder.stop()
         if self.music is not None:
             self.music.stop(0.5)
             self.music = None
@@ -669,6 +671,9 @@ class Game:
         self.fx.step(dt)
         if self.weather is not None:
             self.weather.step(dt, self.cam.position)
+            if self.weather.struck:      # thunder, later the further off the bolt
+                self.thunder.thunder(random.uniform(300.0, 3500.0))
+        self.thunder.update(dt)
         if self.music is not None:
             self.music.update()
         self._objectives()

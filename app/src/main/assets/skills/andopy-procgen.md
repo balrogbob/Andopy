@@ -322,8 +322,14 @@ raised again with a note naming the step.
 panned the further `at` is from the camera; `loop=True` returns a voice to `.fade(s)` or `.stop()`.
 Names: footstep_grass/stone/wood/gravel/water, sword_swing, sword_hit, flesh_hit, hurt, death_cry,
 growl, howl, roar, magic_bolt, spell_cast, fireball, explosion, gunshot, coin, pickup, potion_drink,
-chest_open, door_creak, quest_complete, level_up, ui_click, ui_confirm, ui_error, and loops amb_forest,
-amb_rain, amb_wind, amb_tavern, amb_dungeon, amb_cave, amb_fire, amb_night... (`procibattle.sfx.SOUNDS`).
+chest_open, door_creak, quest_complete, level_up, ui_click, ui_confirm, ui_error, thunder (close: a
+crack and a roll), thunder_far (a low rumble), and loops amb_forest, amb_rain, amb_rain_roof (rain heard
+from under a roof), amb_wind, amb_tavern, amb_dungeon, amb_cave, amb_fire, amb_night...
+(`procibattle.sfx.SOUNDS`).
+`ws = procgen.WeatherSounds(volume=0.8)` mixes weather sound: each frame
+`ws.update(dt, rain, wind, sheltered, muffled)` (all 0-1) fades rain outdoors into rain drumming on the
+roof as `sheltered` rises, wind, and quietens it all when `muffled` (underground); `ws.thunder(metres)`
+plays thunder after the time sound takes to come that far (343 m/s): a crack close by, a rumble far off.
 `music = procgen.Music("village"|"tavern"|"dungeon"|"exploration", seed)` renders in the background and
 starts when ready: call `music.update()` each frame, `music.stop()` to fade it. Without audio (a
 desktop) these quietly do nothing. Sounds and atlases are cached on disk per procibattle revision.

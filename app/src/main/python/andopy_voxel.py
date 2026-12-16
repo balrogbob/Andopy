@@ -1411,6 +1411,7 @@ class Sky:
         cover, fall, grey, snow = self.WEATHER[weather]
         self.cover, self.precip, self.grey, self.snow = cover, fall, grey, snow
         self.flash, self.drift = 0.0, np.zeros(2, np.float64)
+        self.strikes = []     # distances (m) of lightning since take_strikes(): for thunder
         self._rng = np.random.default_rng(seed)
         self._next = 120.0 + 240.0 * self._rng.random()
         self.at(clock)
@@ -1437,9 +1438,28 @@ class Sky:
         else:
             self.precip += (fall - self.precip) * k
         self.flash *= math.exp(-dt * 7.0)
-        if self.weather == "storm" and self.cover > 0.9 and self._rng.random() < dt * 0.12:
-            self.flash = 1.0
+        stormy = self.weather == "storm" and self.cover > 0.9
+        if stormy and self._rng.random() < dt * 0.12:            # a bolt: the closer, the brighter
+            d = float(250.0 + 3250.0 * self._rng.random() ** 1.5)
+            self.flash = max(self.flash, float(np.clip(1.3 - d / 3000.0, 0.3, 1.0)))
+            self.strikes.append(d)
+        elif stormy and self._rng.random() < dt * 0.05:          # beyond the hills: a glow, a far rumble
+            self.flash = max(self.flash, 0.1)
+            self.strikes.append(float(4000.0 + 5000.0 * self._rng.random()))
         return self
+
+    def take_strikes(self):
+        """The distances (m) of lightning since the last call: hand them to procgen.WeatherSounds.thunder."""
+        out, self.strikes = self.strikes, []
+        return out
+
+    def sound_levels(self):
+        """(rain, wind) 0..1 for procgen.WeatherSounds.update: rain as it falls (not snow), wind that rises
+        with the clouds, rain and snow."""
+        rain = 0.0 if self.snow else self.precip
+        storm = 1.0 if self.weather == "storm" else 0.0
+        wind = 0.1 + 0.3 * self.grey + 0.25 * self.precip * (1.0 if self.snow else 0.5) + 0.25 * storm * self.cover
+        return float(min(1.0, rain)), float(min(1.0, wind))
 
     def at(self, clock, overcast=None):
         """Moves the sky to a time of day (0..1). Returns self."""
