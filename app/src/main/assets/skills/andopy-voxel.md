@@ -98,6 +98,10 @@ gl.run(view, draw)
   are walked on at their height (`move` steps up onto drifts) and drawn by `draw_world` as their own quads.
   Call it in batches (Blockhaven: every 1.5 s, round the player, while `sky.snow`; rain and the noon sun
   melt it).
+- Warmth melts snow: `world.thaw(box, warm=11, rate=0.6)` melts a step of every snow layer, snow block
+  and ice block with block light of `warm` or more in or beside it (about three blocks from a torch, four
+  from lava), more often the warmer it is: layers thin and go, snow blocks become layers, ice becomes
+  water. It visits the whole box, so call it now and then (Blockhaven: every 1.5 s round the player).
 - Weather sound: `sounds = procgen.WeatherSounds()`; each frame, after `sky.step(dt)`,
   `for d in sky.take_strikes(): sounds.thunder(d)` (each bolt's distance: the thunder comes d / 343 s
   later) and `sounds.update(dt, *sky.sound_levels(), sheltered, muffled)`, with sheltered 1 under a roof

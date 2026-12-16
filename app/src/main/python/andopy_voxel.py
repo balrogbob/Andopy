@@ -100,7 +100,7 @@ def _load():
         "vx_mesh_chunk": (I, [P, I, I]), "vx_mesh_quads": (I, [P, I]), "vx_mesh_data": (P, [P, I]),
         "vx_mesh_transform": (None, [P, FP]), "vx_layer_quads": (I, [P]), "vx_layer_data": (P, [P]),
         "vx_define_layer": (None, [P, I, I]), "vx_define_ice": (None, [P, I, I]),
-        "vx_snow": (I, [P, I, I, I, I, I, I, I]),
+        "vx_snow": (I, [P, I, I, I, I, I, I, I]), "vx_thaw": (I, [P, I, I, I, I, I, I, F]),
         "vx_raycast": (I, [P, F, F, F, F, F, F, F, I, IP, FP]),
         "vx_box_solid": (I, [P, F, F, F, F, F, F]), "vx_box_fluids": (I, [P, F, F, F, F, F, F]),
         "vx_move": (I, [P, FP, F, F, FP, F]),
@@ -656,6 +656,17 @@ class World:
         x0, z0, x1, z1 = box or (0, 0, self.size[0], self.size[2])
         return _lib.vx_snow(self._w, self.blocks.id(layer), int(count), int(x0), int(z0), int(x1), int(z1),
                             int(bool(melt)))
+
+    def thaw(self, box=None, warm=11, rate=0.6, layer="snow_layer"):
+        """Snow and ice melt by warm light: in box (x0, z0, x1, z1; default the whole world) each snow layer,
+        snow block and ice block with block light of warm or more in or beside it (within about three blocks
+        of a torch, four of lava) melts a step, with chance rate scaled by how warm it is: layers get thinner
+        and go, a snow block becomes fifteen layers, ice turns back into water. Call it now and then (it
+        visits the whole box); light must be up to date (step). Returns the blocks changed."""
+        self._sync()
+        x0, z0, x1, z1 = box or (0, 0, self.size[0], self.size[2])
+        return _lib.vx_thaw(self._w, self.blocks.id(layer), int(x0), int(z0), int(x1), int(z1), int(warm),
+                            float(rate))
 
     def layer_mesh(self):
         """The last mesh_chunk's layered blocks (snow) as quads: (float32 [quads * 4, 9] vertices: position

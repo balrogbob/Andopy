@@ -871,7 +871,7 @@ SNOW_RATE = 1 / 25.0   # layers a column gains a second in a heavy snowfall (six
 def settle_snow(dt):
     """Snow lands round the player while it snows, a sixteenth of a block at a time, and still water
     freezes over (in batches, so chunks are remeshed now and then, not every frame); rain washes the layers
-    away and thaws the ice, and the midday sun slowly melts them."""
+    away and thaws the ice, the midday sun slowly melts them, and torches and lava melt what's near them."""
     s, w = game, game.get("world")
     if w is None or s["state"] != "play":
         return
@@ -883,6 +883,7 @@ def settle_snow(dt):
     x, z = int(s["pos"][0]), int(s["pos"][2])
     box = (x - r, z - r, x + r, z + r)
     columns = (2 * r) ** 2
+    w.thaw(box)
     if SKY.snow and SKY.precip > 0.15:
         w.snow(int(columns * SNOW_RATE * SKY.precip * t), box)
     elif SKY.precip > 0.15 or daylight() > 0.8:

@@ -866,6 +866,52 @@ VX_API int vx_snow(vx_world *w, int layer, int count, int x0, int z0, int x1, in
     return changed;
 }
 
+/* The warmth at a cell: the brightest block light (torches, lava) in it or beside it (an opaque snow block
+ * keeps no light of its own). */
+static int warmth(const vx_world *w, int x, int y, int z) {
+    static const int d[7][3] = {{0, 0, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    int best = 0;
+    for (int k = 0; k < 7; ++k) {
+        int nx = x + d[k][0], ny = y + d[k][1], nz = z + d[k][2];
+        if (!inside(w, nx, ny, nz)) continue;
+        int l = w->light[at(w, nx, ny, nz)] & 15;
+        if (l > best) best = l;
+    }
+    return best;
+}
+
+/* Snow and ice by warm light melt: in the box [x0, x1) x [z0, z1), every snow layer, snow block (the full
+ * block of kind layer) and ice block whose warmth (block light, see warmth) is at least warm melts a step
+ * with chance rate * (warmth - warm + 1) / (16 - warm): a layer gets thinner (and goes), a snow block
+ * becomes fifteen layers, ice turns back into water. Returns how many blocks changed. */
+VX_API int vx_thaw(vx_world *w, int layer, int x0, int z0, int x1, int z1, int warm, float rate) {
+    if (layer < 1 || layer > 255 || !(w->kind[layer].flags & F_LAYER)) return 0;
+    if (x0 < 0) x0 = 0;
+    if (z0 < 0) z0 = 0;
+    if (x1 > w->sx) x1 = w->sx;
+    if (z1 > w->sz) z1 = w->sz;
+    if (warm < 1) warm = 1;
+    if (warm > 15) warm = 15;
+    int full = w->kind[layer].full, changed = 0;
+    for (int x = x0; x < x1; ++x)
+        for (int z = z0; z < z1; ++z) {
+            int col = at(w, x, 0, z);
+            for (int y = 0; y < w->sy; ++y) {
+                int id = w->id[col + y];
+                if (id != layer && (id != full || !full) && (id != w->ice || !w->ice)) continue;
+                int heat = warmth(w, x, y, z);
+                if (heat < warm) continue;
+                float p = rate * (float)(heat - warm + 1) / (float)(16 - warm);
+                if ((next_rand(w) & 0xFFFF) >= (uint32_t)(p * 65536.0f)) continue;
+                if (id == layer) vx_set(w, x, y, z, w->meta[col + y] > 1 ? layer : 0, w->meta[col + y] - 1);
+                else if (id == full) vx_set(w, x, y, z, layer, 15);
+                else vx_set(w, x, y, z, w->ice_water, 8);
+                ++changed;
+            }
+        }
+    return changed;
+}
+
 /* ------------------------------------------------------------------ meshing */
 
 static int geom_of(const vx_world *w, int id, int meta, int above) {

@@ -251,6 +251,37 @@ def test_snow():
     w.set(8, 5, 8, "air")
     check("ice: slippery underfoot", w.ground(pos).name == "ice" and w.ground(pos).grip < 0.1
           and w.ground((8.5, 9.0, 8.5)) is None)
+    # torches and lava melt the snow and ice near them, and nothing further off
+    t = vx.World((24, 16, 16), b)
+    t.fill((0, 0, 0), (23, 4, 15), "dirt")
+    t.fill((0, 5, 0), (23, 5, 15), "snow")
+    t.fill((0, 6, 0), (23, 6, 15), "snow_layer")
+    for x in range(24):
+        for z in range(16):
+            t.set(x, 6, z, "snow_layer", 6)
+    t.fill((0, 4, 0), (3, 4, 15), "water")
+    t.fill((0, 4, 0), (3, 4, 15), "ice")
+    t.set(5, 7, 8, "torch")
+    t.set(20, 6, 8, "lava", 8)
+    t.step()
+    for _ in range(80):
+        t.thaw()
+        t.step()
+    cold = {b.id("snow"), b.id("snow_layer"), ice}
+    check("thaw: torches melt the snow near them", t.get(5, 6, 8) == 0 and t.get(6, 6, 8) == 0
+          and t.get(5, 5, 8) == 0)
+    check("thaw: lava melts the snow round it", not any(t.get(20 + dx, 5, 8 + dz) in cold
+                                                        for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))))
+    p = vx.World((8, 8, 8), b)
+    p.fill((0, 0, 0), (7, 3, 7), "stone")
+    p.set(3, 4, 3, "ice")
+    p.set(4, 4, 3, "torch")
+    p.step()
+    for _ in range(20):
+        p.thaw()
+    check("thaw: and ice turns back into water", p.get(3, 4, 3) == b.id("water"))
+    check("thaw: not far off", t.get(12, 6, 1) == b.id("snow_layer") and t.get(12, 5, 1) == snow
+          and t.get(0, 4, 0) == ice)
     for _ in range(60):
         w.snow(16 * 16, melt=True)
     check("ice: thaws into water", not (w.ids == ice).any() and (w.ids[:, :, 4] == water).all())
