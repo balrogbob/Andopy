@@ -240,6 +240,7 @@ class Game:
         self.fx, self.bolts, self.flashes, self.shots = None, [], [], []
         self.sky = self.weather = self.music = self.air = None
         self.climate = None                  # maker.climate: snow, ice and exposure outdoors
+        self.block_ice = None                # voxel_level.Ice: ice on a cold block world's water
         self.thunder = procgen.WeatherSounds(volume=0.7, warm=False)   # the weather's ambient plays as air
         self._flow = {}
         self.started = False
@@ -305,6 +306,8 @@ class Game:
         self.weather = procgen.Weather(w, seed=1) if w and w != "none" and lv.outdoor else None
         env = dict(env, sky=sky or "none")
         self.climate = clim.make(self, lv, env)
+        from andopy_gui.maker import voxel_level
+        self.block_ice = voxel_level.Ice.make(self, lv, env)   # a cold block world's ice (None elsewhere)
         self.player.warmth, self.player.chill_warned = 100.0, False
         self.player.vel = np.zeros(3, dtype=np.float32)
         self._sounds(env)
@@ -592,8 +595,9 @@ class Game:
             return int(math.floor(p[0] / coarse)), int(math.floor(p[2] / coarse))
 
         gk = ckey(goal)
-        if self.climate is not None:          # the ice changed: the fields were made for the old ice
-            stamp = self.climate.ice_stamp()
+        waters = self.climate or self.block_ice
+        if waters is not None:                # the ice changed: the fields were made for the old ice
+            stamp = waters.ice_stamp()
             if stamp != getattr(self, "_flow_ice", None):
                 self._flow_ice = stamp
                 self._flow.clear()
@@ -624,8 +628,9 @@ class Game:
             zs = g.origin[1] + (g.node_iz[walk] + 0.5) * g.cell
             cells = set(zip(np.floor(xs / coarse).astype(int).tolist(), np.floor(zs / coarse).astype(int).tolist()))
             self.level._coarse, self.level._coarse_size = cells, coarse
-        if self.climate is not None:          # frozen rivers and lakes join the floor; open water leaves it
-            ice, water = self.climate.water_cells(coarse)
+        waters = self.climate or self.block_ice
+        if waters is not None:                # frozen rivers and lakes join the floor; open water leaves it
+            ice, water = waters.water_cells(coarse)
             cells = (cells | ice) - water
         start = (int(math.floor(goal[0] / coarse)), int(math.floor(goal[2] / coarse)))
         dist = {start: 0.0}
@@ -697,6 +702,8 @@ class Game:
             if self.project.mode != "commander":
                 self.climate.ice_under(p, dt)
                 self.climate.expose(p, dt)
+        if self.block_ice is not None:
+            self.block_ice.step(dt)
         if self.music is not None:
             self.music.update()
         self._objectives()

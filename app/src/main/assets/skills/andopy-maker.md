@@ -98,6 +98,10 @@ shows combos for it. Crypt Crawler places two, and Village Quest's captain hands
     of 1 m blocks (andopy_voxel): variant hills, islands, mountains, plains or forest, params
     `{"size": "small"|"medium"|"large"}`; walkers step up a block at a time, foes and chests go on the
     surface, and the level's `voxels` is the andopy_voxel.World (scripts can `set` blocks in it).
+    Below freezing (`environment["temp"]`, or snow and blizzards) its still water turns to ice blocks
+    and snow lies on the ground when the level starts (`game.block_ice`, a `voxel_level.Ice`). Walkers
+    cross the ice and foes route over it, but it cracks through under foes and units (sooner under big
+    ones, at once under tanks): they drop into icy water that hurts them until they swim out.
   - `encounters`: `{"on", "level", "difficulty", "density"}`. Foes, loot, keys and locked doors are
     placed by procibattle.
   - `environment`: `{"sky", "weather", "dark", "temp", "surface", "hazards"}`, each `"auto"` or a

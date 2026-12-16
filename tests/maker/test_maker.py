@@ -858,6 +858,81 @@ def test_ice_foes():
     check("ice foes: no script errors", not seen.get("errors"), seen)
 
 
+FROZEN_BLOCKS = '''
+import os
+from andopy_gui import gl, imgui
+from andopy_gui.maker import project, runtime
+p = project.new(os.path.join(%(work)r, "frozen_blocks"), title="Frozen blocks")
+p.data["mode"] = "third_person"
+lv = project.new_level("The frozen isles", "voxel/world", "islands", 4, {"size": "small"})
+lv["environment"].update(temp=-10.0)
+lv["encounters"]["on"] = False
+p.data["levels"] = [lv]
+view = gl.window(p.title)
+ui = imgui.Renderer(view)
+game = runtime.Game(p, view, ui, editor=True)
+gl.run(view, game.frame)
+'''
+
+
+def test_block_ice():
+    """A cold voxel level: its water freezes into ice blocks that walkers cross; foes crack through them."""
+    seen = {}
+
+    def place(view, g):
+        game = g["game"]
+        ice, lv = game.block_ice, game.level
+        seen["ice"] = ice is not None
+        if ice is None:
+            return
+        k = ice.kind
+        seen["n_ice"] = int((k == 1).sum())
+        js, is_ = np.nonzero(k == 1)
+        spot = next(((i, j) for i, j in zip(js, is_) if (k[max(0, i - 1):i + 2, max(0, j - 1):j + 2] == 1).all()
+                     and 2 < i < k.shape[0] - 3 and 2 < j < k.shape[1] - 3), None)
+        seen["spot"] = spot
+        if spot is None:
+            return
+        x, z = spot[0] + 0.5, spot[1] + 0.5
+        y = float(ice.top[spot]) + 0.03
+        seen["block"] = lv.voxels.block(spot[0], int(round(y)) - 1, spot[1]).name
+        seen["stand"] = lv.step_to(x, y, z)
+        seen["cells"] = len(ice.water_cells(4.0)[0])
+        e = game.spawn("enemy", (x, y, z), health=100)
+        seen["foe"], seen["y"] = e, y
+
+    def mid(view, g):
+        e = seen.get("foe")
+        if e is not None:
+            game = g["game"]
+            seen["swim"] = game.level.swimming(e.pos)
+            i, j = seen["spot"]
+            seen["now"] = game.level.voxels.block(i, int(round(seen["y"])) - 1, j).name
+            seen["water"] = game.block_ice.liquid(i + 0.5, j + 0.5)
+            seen["dry"] = game.level.step_to(i + 0.5, seen["y"], j + 0.5)
+
+    def later(view, g):
+        e = seen.get("foe")
+        if e is not None:
+            seen["health"] = e.health
+            seen["errors"] = g["game"].scripts.errors
+
+    harness.run(program("play_frozen_blocks.py", FROZEN_BLOCKS % {"work": WORK}), frames=190, size=(640, 400),
+                save={188: shot("maker_block_ice.png")}, script={30: [place], 110: [mid], 186: [later]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print({k: v for k, v in seen.items() if k != "foe"})
+    check("block ice: a cold block world has ice", seen.get("ice") and seen.get("n_ice", 0) > 20, seen)
+    check("block ice: ice out on the water", seen.get("spot") is not None and seen.get("block") == "ice", seen)
+    check("block ice: walkers stand on it", seen.get("stand") is not None and abs(seen["stand"] - seen["y"]) < 1e-3,
+          seen)
+    check("block ice: foes route over it", seen.get("cells", 0) > 0, seen)
+    check("block ice: it cracks through under a foe", seen.get("swim") and seen.get("now") == "water", seen)
+    check("block ice: open water where it went in, and no floor", (seen.get("water") or ("",))[0] == "water"
+          and seen.get("dry") is None, seen)
+    check("block ice: icy water hurts the foe", seen.get("health", 100) < 100, seen)
+    check("block ice: no script errors", not seen.get("errors"), seen)
+
+
 def test_frontier():
     seen = {}
 
@@ -922,7 +997,8 @@ def test_example():
 
 def main():
     for t in (test_project, test_world, test_crypt, test_village, test_contact, test_skirmish, test_frozen,
-              test_ice_walk, test_ice_route, test_ice_foes, test_frontier, test_editor, test_export, test_example):
+              test_ice_walk, test_ice_route, test_ice_foes, test_block_ice, test_frontier, test_editor, test_export,
+              test_example):
         print("--", t.__name__)
         try:
             t()

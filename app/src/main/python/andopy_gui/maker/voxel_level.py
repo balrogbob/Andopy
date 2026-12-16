@@ -7,6 +7,11 @@ a block at a time.
     level = procgen.Loader(steps)...    # a VoxelLevel: a world.Level whose .voxels is the andopy_voxel.World
 
 generator: {"asset": "voxel/world", "variant": one of VARIANTS, "seed": n, "params": {"size": one of SIZES}}.
+
+In the cold (the environment's temp, or snow and blizzards: maker.climate.level_temp below 0 C) still water
+freezes into ice blocks and snow lies on the ground when the level starts (Ice, Game.block_ice). Walkers
+cross the ice; foes and units crack it (sooner the bigger they are, at once a tank) and drop through into
+icy water that hurts them until they swim out. Foes route over the ice and round open water.
 """
 
 import math
@@ -89,6 +94,161 @@ class _NoMovers:
         pass
 
 
+GIVE = 1.6      # seconds an ice block holds a foe of scale 1 before it cracks through
+FREEZE = 6      # flakes per column that settle when a cold level starts: water freezes, a little snow lies
+
+
+class Ice:
+    """The ice on a cold voxel level's water (see the module's doc): Game.block_ice. Sets level.liquid, so
+    Level.step_to and swimming see ice blocks (stand on them) and deep water (swim in it)."""
+
+    def __init__(self, game, level, temp):
+        self.game, self.level, self.temp = game, level, temp
+        w = level.voxels
+        self.world = w
+        ice = [b for b in w.blocks if b.props.get("thaws")]
+        self.ice_id = ice[0].id if ice else 0
+        self.water_id = w.blocks.id(ice[0].thaws) if ice else 0
+        if not getattr(level, "_frozen", False):          # the world is kept between plays: freeze it once
+            sx, _, sz = w.size
+            w.snow(sx * sz * FREEZE)
+            w.step(None)
+            level._frozen = True
+        self._stamp, self._cells = None, {}
+        self._scan()
+        level.liquid = self.liquid
+
+    @classmethod
+    def make(cls, game, level, env):
+        """An Ice for a voxel level whose air is below freezing, or None (and level.liquid None)."""
+        from andopy_gui.maker import climate
+        if not hasattr(level, "voxels"):
+            return None
+        level.liquid = None
+        temp = climate.level_temp(level, env)
+        return cls(game, level, temp) if temp < 0.0 and any(b.props.get("thaws") for b in level.voxels.blocks) else None
+
+    def _scan(self):
+        """kind[x, z]: 0 dry (the walk grid's), 1 ice, 2 water (the walk grid has no floor there either: only
+        swimmers, who fell through the ice, go in); top[x, z] its level."""
+        w = self.world
+        ids = w.ids                                       # [x, z, y]
+        sx, sz, sy = ids.shape
+        skip = np.zeros(256, bool)
+        for b in w.blocks:
+            skip[b.id] = b.id == 0 or b.plant or b.shape == "layer"
+        filled = ~skip[ids]
+        y = sy - 1 - np.argmax(filled[:, :, ::-1], axis=2)
+        y[~filled.any(axis=2)] = 0
+        top_id = np.take_along_axis(ids, y[:, :, None], axis=2)[:, :, 0]
+        self.kind = np.zeros((sx, sz), np.uint8)
+        self.top = np.zeros((sx, sz), np.float32)
+        is_ice = (top_id == self.ice_id) & (self.ice_id > 0)
+        self.kind[is_ice] = 1
+        self.top[is_ice] = y[is_ice] + 1 - wmod.ICE_TOP
+        wet = top_id == self.water_id
+        self.kind[wet] = 2
+        self.top[wet] = y[wet] + 0.9
+        self._stamp = None
+
+    def liquid(self, x, z):
+        """("ice" | "water", level) at (x, z), or None on dry ground (as maker.climate's)."""
+        i, k = int(math.floor(x)), int(math.floor(z))
+        if not (0 <= i < self.kind.shape[0] and 0 <= k < self.kind.shape[1]):
+            return None
+        kind = self.kind[i, k]
+        if kind == 0:
+            return None
+        return ("ice" if kind == 1 else "water"), float(self.top[i, k])
+
+    def break_ice(self, x, z, radius=0):
+        """Turns the ice in the columns within radius blocks of (x, z) back into water (and its snow off)."""
+        w, changed = self.world, False
+        i0, k0 = int(math.floor(x)), int(math.floor(z))
+        for i in range(i0 - radius, i0 + radius + 1):
+            for k in range(k0 - radius, k0 + radius + 1):
+                if not (0 <= i < self.kind.shape[0] and 0 <= k < self.kind.shape[1]) or self.kind[i, k] != 1:
+                    continue
+                y = int(round(self.top[i, k] + wmod.ICE_TOP)) - 1
+                if w.block(i, y + 1, k) is not None and w.block(i, y + 1, k).shape == "layer":
+                    w.set(i, y + 1, k, 0)
+                w.set(i, y, k, self.water_id, 8)
+                self.kind[i, k] = 2
+                self.top[i, k] = y + 0.9
+                changed = True
+        if changed:
+            w.step(None)
+            self._stamp = None
+            self._cells.clear()
+        return changed
+
+    def step(self, dt):
+        """Each frame: thin luck for foes on the ice, and anyone left standing over open water drops in."""
+        g = self.game
+        for e in g.entities:
+            if not e.alive or e.kind not in ("enemy", "unit"):
+                continue
+            w = self.liquid(float(e.pos[0]), float(e.pos[2]))
+            t0 = getattr(e, "_thin_t", 0.0)
+            if w is not None and w[0] == "ice" and abs(float(e.pos[1]) - (w[1] + wmod.ICE_TOP)) < 0.3:
+                tank = getattr(e, "tank", False)
+                e._thin_t = t0 + dt * (8.0 if tank else max(0.5, e.scale))
+                if int(t0 / 0.5) != int(e._thin_t / 0.5):
+                    g.play("footstep_gravel", 0.5, random.uniform(0.35, 0.5), at=e.pos)
+                if e._thin_t >= GIVE:
+                    e._thin_t = 0.0
+                    self.break_ice(e.pos[0], e.pos[2], 1 if (tank or e.scale >= 1.5) else 0)
+                    g.say(f"The ice gives way under {e.name}!")
+                continue
+            e._thin_t = 0.0
+            if self.level.swimming(e.pos) and self.temp < 15.0:     # icy water: a hit every second
+                e._chill = getattr(e, "_chill", 0.0) + dt
+                if e._chill >= 1.0:
+                    e._chill -= 1.0
+                    e.hurt(max(1.0, (15.0 - self.temp) * 0.25))
+        walkers = [e for e in g.entities if e.alive and e.kind in ("enemy", "unit", "npc")]
+        if g.player.alive:
+            walkers.append(g.player)
+        for e in walkers:                                 # over water that was ice a moment ago: in you go
+            w = self.liquid(float(e.pos[0]), float(e.pos[2]))
+            if w is not None and w[0] == "water" and float(e.pos[1]) > w[1] - 0.2:
+                e.pos = e.pos.copy()
+                e.pos[1] = w[1] - wmod.SWIM
+                if getattr(e, "_vel", None) is not None:
+                    e._vel = e._vel * 0.2
+                g.play("splash", 0.9, random.uniform(0.75, 0.95), at=e.pos)
+                g.effect("splash", e.pos + np.array([0, 0.5, 0], dtype=np.float32), 1.6)
+                if e is g.player:
+                    g.say("The ice gives way! Swim for the shore.", 3.0)
+
+    # -- routes (as maker.climate's, for Game's flow fields)
+    def ice_stamp(self):
+        if self._stamp is None:
+            self._stamp = hash(self.kind.tobytes())
+            self._cells.clear()
+        return self._stamp
+
+    def water_cells(self, coarse):
+        """(ice, water): coarse route cells of ice walkers can cross and of open water they can't."""
+        got = self._cells.get(coarse)
+        if got is not None:
+            return got
+        sx, sz = self.kind.shape
+        ci = np.floor((np.arange(sx) + 0.5) / coarse).astype(int)[:, None].repeat(sz, 1)
+        cj = np.floor((np.arange(sz) + 0.5) / coarse).astype(int)[None, :].repeat(sx, 0)
+        keys = np.stack([ci.ravel(), cj.ravel()], 1)
+        uniq, inv = np.unique(keys, axis=0, return_inverse=True)
+        inv = inv.ravel()
+        k = self.kind.ravel()
+        n_ice = np.bincount(inv, k == 1, len(uniq))
+        n_water = np.bincount(inv, k == 2, len(uniq))
+        n_dry = np.bincount(inv, k == 0, len(uniq))
+        ice = {tuple(c) for c in uniq[(n_ice > 0) & (n_water == 0)].tolist()}
+        water = {tuple(c) for c in uniq[n_water > n_dry].tolist()}
+        got = self._cells[coarse] = (ice, water)
+        return got
+
+
 class VoxelLevel(wmod.Level):
     """A world.Level made of blocks: voxels (the andopy_voxel.World), drawn by an andopy_voxel.Renderer."""
     step_up = STEP
@@ -107,6 +267,14 @@ class VoxelLevel(wmod.Level):
         self.markers = data.get("markers", [])
         self._renderer = None
         self.refresh(spec)
+
+    def step_to(self, x, y, z, swimming=False):
+        """As world.Level's; water (Ice.liquid) has no ford: it is for swimmers only."""
+        if self.liquid is not None:
+            w = self.liquid(x, z)
+            if w is not None and w[0] == "water":
+                return w[1] - wmod.SWIM if swimming else None
+        return super().step_to(x, y, z, swimming)
 
     def camera_reach(self, target, back, dist):
         hit = self.voxels.raycast(target, back, dist)

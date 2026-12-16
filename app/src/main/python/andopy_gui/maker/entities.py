@@ -142,6 +142,8 @@ class Behaviour:
             if float(np.linalg.norm(move)) > n:
                 move = move * (n / float(np.linalg.norm(move)))
         else:
+            if self.game.level.swimming(self.pos):     # fallen through a block world's ice
+                speed *= 0.4
             move = v / n * min(n, speed * dt)
         new = self.game.level.walk(self.pos, move)
         self.stuck = float(np.linalg.norm(new - self.pos)) < speed * dt * 0.2

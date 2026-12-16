@@ -233,7 +233,13 @@ class Level:
 
     # -- the floor
     def floor(self, pos, radius=4.0):
-        """The nearest walkable point to pos (within radius metres), or None."""
+        """The nearest walkable point to pos (within radius metres), or None: ice too, with a climate."""
+        w = self.liquid(float(pos[0]), float(pos[2])) if self.liquid is not None else None
+        if w is not None and w[0] != "water":
+            top = w[1] + ICE_TOP
+            n = self.grid.node_at(float(pos[0]), top, float(pos[2]))
+            if (n is None or float(self.grid.node_y[n]) < top + 0.3) and abs(top - float(pos[1])) <= 1.5:
+                return np.array([pos[0], top, pos[2]], dtype=np.float32)
         n = self.grid.node_at(float(pos[0]), float(pos[1]), float(pos[2]))
         if n is None or abs(float(self.grid.node_y[n]) - float(pos[1])) > 1.5:
             n = self.grid.nearest(float(pos[0]), float(pos[1]), float(pos[2]), radius=radius)
