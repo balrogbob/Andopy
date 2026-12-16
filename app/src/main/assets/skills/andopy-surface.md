@@ -1,6 +1,6 @@
 ---
 name: andopy-surface
-summary: Surface weather for 3D games in Andopy with the built-in andopy_surface module (native code): snow that piles up, compacts and melts, ice that forms on still water, glaze where wet ground freezes, and the grip and drag they give walkers and vehicles, over procgen landscapes, maker levels or any height function, drawn blended over the ground. Read before adding snow, ice or slippery ground to a non-block game.
+summary: Surface weather for 3D games in Andopy with the built-in andopy_surface module (native code): snow that piles up, compacts and melts, ice that forms on still water, glaze where wet ground freezes, and the grip and drag they give walkers and vehicles, over procgen landscapes, maker levels or any height function. Read before adding snow, ice or slippery ground to a non-block game.
 ---
 # Snow, ice and grip: `andopy_surface`
 
