@@ -93,10 +93,34 @@ def test_light():
     o.daylight = o.day_level(0.0)
     check("night: the open ground darkens", o.light_at(20, 12, 20) == 6 and o.light_at(5, 10, 5) >= 13,
           (o.light_at(20, 12, 20), o.light_at(5, 10, 5)))
-    check("night: daylight remeshes every chunk", len(o.dirty_chunks((8, 8))) == 4, o.dirty_chunks((8, 8)))
-    check("night: brightness follows the mesh curve", o.brightness_at(5, 10, 5) > 4 * o.brightness_at(20, 12, 20))
+    check("night: daylight remeshes nothing (the shader draws light)", not o.dirty_chunks((8, 8)))
+    check("night: brightness follows the light curve", o.brightness_at(5, 10, 5) > 4 * o.brightness_at(20, 12, 20))
+    # colour and flicker: what the light texture holds, and what light_rgb gives models
+    o.light_changes()
+    o.set(25, 10, 25, "lava", 8)
+    o.step()
+    check("light changes: the relit box", o.light_changes() is not None and o.light_changes() is None)
+    rgba, sky = o.light_texels(0, 0, 32, 32)
+    torch, lava = rgba[5, 6, 10], rgba[25, 24, 10]
+    check("texels: torch light is warm and flickers", torch[0] > torch[1] > torch[2] and torch[3] == 255, torch)
+    check("texels: lava light is red-orange and flickers less", lava[0] > 2 * lava[1] and 0 < lava[3] < 128, lava)
+    check("texels: sky light", sky[20, 20, 12] == 255 and sky[20, 20, 5] == 0)
+    check("light source: the torch", o.blocks[_lib_source(o, 5, 11, 6)].name == "torch")
+    near = [o.light_rgb((5.5, 11.5, 6.5), t / 20) for t in range(80)]
+    k = [float(c[0]) for c in near]
+    check("light_rgb: torch-coloured, flickering smoothly", all(c[0] > c[2] * 1.3 for c in near)
+          and max(k) - min(k) > 0.05 and max(abs(a - b) for a, b in zip(k, k[1:])) < 0.05,
+          (min(k), max(k), max(abs(a - b) for a, b in zip(k, k[1:]))))
+    o.daylight = 15
+    c = o.light_rgb((20.5, 12.5, 20.5))
+    check("light_rgb: white by day in the open", abs(c[0] - c[2]) < 1e-3 and c[0] > 0.99, c)
+    o.daylight = 0
     o.daylight = 15
     check("noon: sky light back", o.light_at(20, 12, 20) == 15)
+
+
+def _lib_source(w, x, y, z):
+    return vx._load().vx_light_source(w._w, x, y, z)
 
 
 def test_fluids():

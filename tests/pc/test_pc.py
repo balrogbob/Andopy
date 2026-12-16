@@ -124,6 +124,27 @@ def test_api(api):
     lit = sum(1 for k in range(0, len(px), 4) if px[k] + px[k + 1] + px[k + 2] > 30) / (120 * 90)
     check(f"{api}: scene has a building", 0.05 < lit < 0.95, lit)
 
+    # a block world at night: the voxel shaders, light from 3D textures, a torch's warm light
+    import andopy_voxel as vx
+    w = vx.World((32, 16, 32))
+    w.fill((0, 0, 0), (31, 4, 31), "stone")
+    w.set(16, 5, 14, "torch")
+    w.step()
+    w.daylight = 4
+    view3 = gl.OffscreenView(96, 72)
+    with view3.frame() as f:
+        cam = scene.Camera(position=(16.5, 8.0, 22.0), target=(16.5, 5.0, 14.5), fov=60, far=60)
+        vr = vx.Renderer(w.blocks)
+        vr.build_all(w)
+        scene.clear((0, 0, 0, 1))
+        vr.begin(cam, f, daylight=0.0, time=1.0)
+        vr.draw_world(w)
+        vr.end()
+        px = view3.read_pixels()
+        check(f"{api}: voxel world draws", g.glGetError() == 0)
+    mid = (36 * 96 + 48) * 4
+    check(f"{api}: torch light is warm", px[mid] > px[mid + 2] + 20 and px[mid] > 40, tuple(px[mid:mid + 4]))
+
     # a window: one frame, read back
     v = gl.window("test", width=200, height=150)
     frames = []

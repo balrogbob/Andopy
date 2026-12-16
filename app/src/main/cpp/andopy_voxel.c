@@ -13,7 +13,9 @@
  * swaps y and z (andopy_voxel.py does).
  *
  * A world is sx * sy * sz blocks (sy high), one byte of block id, one of meta (a fluid's level, 1..8) and
- * one of light (sky light << 4 | block light, each 0..15) each. Python sees the three arrays as numpy
+ * one of light (sky light << 4 | block light, each 0..15) each. Meshes carry only ambient occlusion: the
+ * light is drawn from a 3D texture (vx_light_texels) so it can flicker, take colour and follow daylight
+ * without remeshing. Python sees the three arrays as numpy
  * arrays without copying (vx_data). Block ids index a table of 256 block kinds that Python fills
  * (vx_define): what collides, what light passes, fluids, plants, light given off, textures and tints.
  *
@@ -32,6 +34,7 @@
 #define STBVOX_CONFIG_GLES3
 #define STBVOX_CONFIG_DISABLE_TEX2
 #define STBVOX_CONFIG_FOG_SMOOTHSTEP
+#define STBVOX_CONFIG_LIGHTING      /* light comes from a 3D texture: see vx_light_texels */
 #include "stb/stb_voxel_render.h"
 
 #define STB_PERLIN_IMPLEMENTATION
@@ -72,6 +75,7 @@ enum { G_STONE, G_DIRT, G_GRASS, G_SAND, G_WATER, G_LOG, G_LEAVES, G_COAL, G_IRO
 
 typedef struct {
     uint8_t flags, emit, geom, selector;
+    uint8_t glow[3], flicker;             /* the colour of the light it gives off, and how much it flickers */
 } vx_kind;
 
 typedef struct {
@@ -87,6 +91,7 @@ typedef struct {
 typedef struct {
     int sx, sy, sz, ncx, ncz;
     uint8_t *id, *meta, *light, *queued;
+    uint8_t *source;                      /* the id of the block whose light reached here (block light) */
     uint8_t *dirty;                       /* per chunk: its mesh is out of date */
     vx_kind kind[256];
     uint8_t tex[256][6], color[256][6], selector[256];
@@ -94,6 +99,7 @@ typedef struct {
     uint8_t light_curve[16];
     int daylight;                         /* 0..15: how much sky light counts (vx_set_daylight) */
     int light_box[4], light_pending;      /* x0, z0, x1, z1 to relight */
+    int lit_box[4], lit_pending;          /* x0, z0, x1, z1 whose light changed (vx_light_changes) */
     vx_ints fluid_now, fluid_next;
     int fluid_tick, lava_every, changes;
     uint32_t rng;
@@ -164,6 +170,7 @@ VX_API vx_world *vx_new(int sx, int sy, int sz) {
     w->meta = (uint8_t *)calloc(n, 1);
     w->light = (uint8_t *)calloc(n, 1);
     w->queued = (uint8_t *)calloc(n, 1);
+    w->source = (uint8_t *)calloc(n, 1);
     w->dirty = (uint8_t *)malloc((size_t)w->ncx * w->ncz);
     size_t pad = (size_t)(CHUNK + 2) * (CHUNK + 2) * (sy + 2);
     w->pad_type = (uint8_t *)calloc(pad, 1);
@@ -171,9 +178,9 @@ VX_API vx_world *vx_new(int sx, int sy, int sz) {
     w->pad_light = (uint8_t *)calloc(pad, 1);
     w->scratch[0] = (uint8_t *)malloc(SCRATCH_QUADS * QUAD_BYTES);
     w->scratch[1] = (uint8_t *)malloc(SCRATCH_QUADS * QUAD_BYTES);
-    if (!w->id || !w->meta || !w->light || !w->queued || !w->dirty || !w->pad_type || !w->pad_geom ||
+    if (!w->id || !w->meta || !w->light || !w->queued || !w->source || !w->dirty || !w->pad_type || !w->pad_geom ||
         !w->pad_light || !w->scratch[0] || !w->scratch[1]) {
-        free(w->id); free(w->meta); free(w->light); free(w->queued); free(w->dirty);
+        free(w->id); free(w->meta); free(w->light); free(w->queued); free(w->source); free(w->dirty);
         free(w->pad_type); free(w->pad_geom); free(w->pad_light); free(w->scratch[0]); free(w->scratch[1]);
         free(w);
         return NULL;
@@ -193,7 +200,7 @@ VX_API vx_world *vx_new(int sx, int sy, int sz) {
 
 VX_API void vx_free(vx_world *w) {
     if (!w) return;
-    free(w->id); free(w->meta); free(w->light); free(w->queued); free(w->dirty);
+    free(w->id); free(w->meta); free(w->light); free(w->queued); free(w->source); free(w->dirty);
     free(w->pad_type); free(w->pad_geom); free(w->pad_light); free(w->scratch[0]); free(w->scratch[1]);
     free(w->out[0].data); free(w->out[1].data);
     free(w->fluid_now.v); free(w->fluid_next.v);
@@ -215,11 +222,25 @@ VX_API void vx_define(vx_world *w, int id, int flags, int emit, int geom, int se
     if (id < 0 || id > 255) return;
     w->kind[id].flags = (uint8_t)flags;
     w->kind[id].emit = (uint8_t)(emit < 0 ? 0 : emit > 15 ? 15 : emit);
+    if (!w->kind[id].glow[0] && !w->kind[id].glow[1] && !w->kind[id].glow[2])
+        w->kind[id].glow[0] = w->kind[id].glow[1] = w->kind[id].glow[2] = 255;
     w->kind[id].geom = (uint8_t)geom;
     w->kind[id].selector = w->selector[id] = (uint8_t)selector;
     for (int f = 0; f < 6; ++f) {
         w->tex[id][f] = tex6 ? tex6[f] : 0;
         w->color[id][f] = color6 ? color6[f] : 0;
+    }
+}
+
+/* The colour of the light a block kind gives off (the brightest channel should be 255) and how much it
+ * flickers (0 steady .. 255 a torch). Drawing only: it doesn't change light levels. */
+VX_API void vx_define_glow(vx_world *w, int id, int r, int g, int b, int flicker) {
+    if (id < 0 || id > 255) return;
+    w->kind[id].glow[0] = (uint8_t)r; w->kind[id].glow[1] = (uint8_t)g; w->kind[id].glow[2] = (uint8_t)b;
+    w->kind[id].flicker = (uint8_t)flicker;
+    if (!w->lit_pending) {
+        w->lit_box[0] = 0; w->lit_box[1] = 0; w->lit_box[2] = w->sx; w->lit_box[3] = w->sz;
+        w->lit_pending = 1;
     }
 }
 
@@ -230,27 +251,16 @@ VX_API void vx_set_lava_turns(vx_world *w, int source, int flowing, int lava_eve
     w->lava_every = lava_every < 1 ? 1 : lava_every;
 }
 
-VX_API void vx_set_light_curve(vx_world *w, const uint8_t *curve16) {
-    memcpy(w->light_curve, curve16, 16);
-    memset(w->dirty, 1, (size_t)w->ncx * w->ncz);
-}
+/* Brightness (0..255) of each light level, for drawing: the renderer's shader reads it. */
+VX_API void vx_set_light_curve(vx_world *w, const uint8_t *curve16) { memcpy(w->light_curve, curve16, 16); }
+
+VX_API void vx_get_light_curve(vx_world *w, uint8_t *out16) { memcpy(out16, w->light_curve, 16); }
 
 /* How bright the sky is, 0 (night) .. 15 (noon). Sky light is dimmed by 15 - level and block light (torches,
- * lava) is not, so torches glow at night. Changing it remeshes every chunk (vx_dirty_chunks lists them). */
-VX_API void vx_set_daylight(vx_world *w, int level) {
-    level = level < 0 ? 0 : level > 15 ? 15 : level;
-    if (level == w->daylight) return;
-    w->daylight = level;
-    memset(w->dirty, 1, (size_t)w->ncx * w->ncz);
-}
+ * lava) is not, so torches glow at night. Light is drawn by the shader, so this remeshes nothing. */
+VX_API void vx_set_daylight(vx_world *w, int level) { w->daylight = level < 0 ? 0 : level > 15 ? 15 : level; }
 
 VX_API int vx_get_daylight(vx_world *w) { return w->daylight; }
-
-/* The light a block is drawn with: the brighter of its block light and its sky light dimmed by the daylight. */
-static int seen_light(const vx_world *w, int l) {
-    int sky = (l >> 4) - (15 - w->daylight), b = l & 15;
-    return sky > b ? sky : b;
-}
 
 static void mark_cell(vx_world *w, int x, int z) {
     int cx = x / CHUNK, cz = z / CHUNK;
@@ -388,6 +398,7 @@ static void spread(vx_world *w, vx_ints *q, int shift, int x0, int z0, int x1, i
             int nl = l - ((nk->flags & F_WATER) ? 2 : 1);
             if (nl > ((w->light[n] >> shift) & 15)) {
                 w->light[n] = (uint8_t)((w->light[n] & keep) | (nl << shift));
+                if (!shift) w->source[n] = w->source[i];
                 ints_push(q, n);
             }
         }
@@ -401,19 +412,17 @@ static void relight(vx_world *w, int x0, int z0, int x1, int z1) {
     if (x1 > w->sx) x1 = w->sx;
     if (z1 > w->sz) z1 = w->sz;
     if (x0 >= x1 || z0 >= z1) return;
-    int sy = w->sy, bw = x1 - x0, bd = z1 - z0;
-    uint8_t *old = (uint8_t *)malloc((size_t)bw * bd * sy);
-    if (!old) return;
+    int sy = w->sy;
     vx_ints q = {0};
     /* columns: sky light straight down, block light where it's given off */
     for (int x = x0; x < x1; ++x)
         for (int z = z0; z < z1; ++z) {
             int base = at(w, x, 0, z);
-            memcpy(old + ((size_t)(x - x0) * bd + (z - z0)) * sy, w->light + base, (size_t)sy);
             int sky = 15;
             for (int y = sy - 1; y >= 0; --y) {
                 const vx_kind *k = &w->kind[w->id[base + y]];
                 int b = k->emit & 15;
+                w->source[base + y] = b ? w->id[base + y] : 0;
                 if (k->flags & F_OPAQUE) {
                     sky = 0;
                     w->light[base + y] = 0;
@@ -449,19 +458,51 @@ static void relight(vx_world *w, int x0, int z0, int x1, int z1) {
         spread(w, &q, shift, x0, z0, x1, z1);
     }
     free(q.v);
-    /* meshes where the light changed */
+    /* the light texture needs this box again */
+    if (!w->lit_pending) {
+        w->lit_box[0] = x0; w->lit_box[1] = z0; w->lit_box[2] = x1; w->lit_box[3] = z1;
+        w->lit_pending = 1;
+    } else {
+        if (x0 < w->lit_box[0]) w->lit_box[0] = x0;
+        if (z0 < w->lit_box[1]) w->lit_box[1] = z0;
+        if (x1 > w->lit_box[2]) w->lit_box[2] = x1;
+        if (z1 > w->lit_box[3]) w->lit_box[3] = z1;
+    }
+}
+
+/* The box (x0, z0, x1, z1, whole columns) whose light changed since the last call; returns 0 if none. */
+VX_API int vx_light_changes(vx_world *w, int *out4) {
+    if (!w->lit_pending) return 0;
+    memcpy(out4, w->lit_box, sizeof(w->lit_box));
+    w->lit_pending = 0;
+    return 1;
+}
+
+/* The light texture of the columns x0..x1-1, z0..z1-1, laid out [x][z][y] (y fastest, as the world is), so
+ * a GL 3D texture of size (sy, sz, sx) takes it as it is. rgba: the block light's colour times its level
+ * (the brightest channel is level * 17) and how much it flickers; sky: sky light * 17. */
+VX_API void vx_light_texels(vx_world *w, int x0, int z0, int x1, int z1, uint8_t *rgba, uint8_t *sky) {
+    int sy = w->sy;
+    size_t k = 0;
     for (int x = x0; x < x1; ++x)
         for (int z = z0; z < z1; ++z) {
-            int cx = x / CHUNK, cz = z / CHUNK;
-            if (w->dirty[cx * w->ncz + cz] && (x % CHUNK) != 0 && (x % CHUNK) != CHUNK - 1 &&
-                (z % CHUNK) != 0 && (z % CHUNK) != CHUNK - 1)
-                continue;
-            if (memcmp(old + ((size_t)(x - x0) * bd + (z - z0)) * sy, w->light + at(w, x, 0, z), (size_t)sy)) {
-                w->dirty[cx * w->ncz + cz] = 1;
-                mark_cell(w, x, z);
+            int base = at(w, x, 0, z);
+            for (int y = 0; y < sy; ++y, ++k) {
+                int l = w->light[base + y], b = l & 15;
+                const vx_kind *src = &w->kind[w->source[base + y]];
+                uint8_t *o = rgba + 4 * k;
+                o[0] = (uint8_t)(src->glow[0] * b / 15);
+                o[1] = (uint8_t)(src->glow[1] * b / 15);
+                o[2] = (uint8_t)(src->glow[2] * b / 15);
+                o[3] = b ? src->flicker : 0;
+                sky[k] = (uint8_t)((l >> 4) * 17);
             }
         }
-    free(old);
+}
+
+/* The id of the block whose light lights (x, y, z) (0: none). */
+VX_API int vx_light_source(vx_world *w, int x, int y, int z) {
+    return inside(w, x, y, z) ? w->source[at(w, x, y, z)] : 0;
 }
 
 /* Relights the whole world (after vx_generate or loading). */
@@ -763,7 +804,7 @@ VX_API int vx_mesh_chunk(vx_world *w, int cx, int cz) {
             if (!in) {
                 memset(w->pad_type + base, 0, (size_t)PZ);
                 memset(w->pad_geom + base, 0, (size_t)PZ);
-                memset(w->pad_light + base, w->light_curve[w->daylight], (size_t)PZ);
+                memset(w->pad_light + base, 255, (size_t)PZ);
                 continue;
             }
             int col = at(w, wx, 0, wz);
@@ -777,12 +818,11 @@ VX_API int vx_mesh_chunk(vx_world *w, int cx, int cz) {
                 w->pad_type[base + 1 + y] = (uint8_t)id;
                 int geom = geom_of(w, id, w->meta[col + y], above);
                 w->pad_geom[base + 1 + y] = (uint8_t)STBVOX_MAKE_GEOMETRY(geom, 0, 0);
-                w->pad_light[base + 1 + y] = (w->kind[id].flags & F_OPAQUE) ? 0
-                                             : w->light_curve[seen_light(w, w->light[col + y])];
+                w->pad_light[base + 1 + y] = (w->kind[id].flags & F_OPAQUE) ? 0 : 255;  /* occlusion only */
             }
             w->pad_type[base + PZ - 1] = 0;
             w->pad_geom[base + PZ - 1] = 0;
-            w->pad_light[base + PZ - 1] = w->light_curve[w->daylight];
+            w->pad_light[base + PZ - 1] = 255;
         }
     stbvox_mesh_maker *mm = &w->mm;
     stbvox_init_mesh_maker(mm);

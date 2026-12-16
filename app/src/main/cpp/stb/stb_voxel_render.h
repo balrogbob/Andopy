@@ -195,7 +195,8 @@
 //   andopy (vendored copy): STBVOX_CONFIG_GLES3 emits GLSL ES 3.00 shaders; int/float fix in the tex2 blend;
 //          internal helpers made static, so two modes can be linked into one library; per-voxel geometry
 //          meshes blocks next to any non-solid neighbour; a transparent block keeps the faces it shares
-//          with solid neighbours hidden (they z-fought)
+//          with solid neighbours hidden (they z-fought); STBVOX_CONFIG_LIGHTING calls compute_lighting
+//          (it tested an STBVOX_ICONFIG_LIGHTING nothing defines)
 //   0.90   (2026-11-08)  bugfix rotation in packed_compact
 //   0.89   (2020-02-02)  bugfix in sample code
 //   0.88   (2019-03-04)  fix warnings
@@ -1818,7 +1819,7 @@ static const char *stbvox_fragment_program =
 
       "   vec3 lit_color;\n"
       "   if (!emissive)\n"
-      #if defined(STBVOX_ICONFIG_LIGHTING) || defined(STBVOX_CONFIG_LIGHTING_SIMPLE)
+      #if defined(STBVOX_CONFIG_LIGHTING) || defined(STBVOX_CONFIG_LIGHTING_SIMPLE)
          "      lit_color = compute_lighting(voxelspace_pos + transform[1], normal, albedo, ambient_color);\n"
       #else
          "      lit_color = albedo * ambient_color ;\n"

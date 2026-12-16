@@ -73,7 +73,7 @@ Mixing happens in native code, so a busy Python loop doesn't make sound stutter;
 
 ## Block worlds
 
-`andopy_voxel` is a built-in module for worlds of 1 m blocks: terrain generated with stb_perlin (hills, mountains, caves, rivers, a sea, trees and ore), digging and building, sky light and torch light kept apart (night darkens the sky, torches keep glowing), finite water and lava that flow (water meeting lava turns to stone), rays and body movement against the blocks, and saving. The world lives in native code (`app/src/main/cpp/andopy_voxel.c`, on [stb_voxel_render](https://github.com/nothings/stb)) and is drawn with stb_voxel_render's shaders on OpenGL ES 3.0, a few changed chunks remeshed each frame. Procibattle models become voxel models at 16 voxels to the metre (items at 16 voxels along their longest side) and keep their animations:
+`andopy_voxel` is a built-in module for worlds of 1 m blocks: terrain generated with stb_perlin (hills, mountains, caves, rivers, a sea, trees and ore), digging and building, sky light and torch light kept apart and drawn by the shader (night darkens the sky; torches glow warm and flicker, lava glows red-orange), finite water and lava that flow (water meeting lava turns to stone), rays and body movement against the blocks, and saving. The world lives in native code (`app/src/main/cpp/andopy_voxel.c`, on [stb_voxel_render](https://github.com/nothings/stb)) and is drawn with stb_voxel_render's shaders on OpenGL ES 3.0, a few changed chunks remeshed each frame. Procibattle models become voxel models at 16 voxels to the metre (items at 16 voxels along their longest side) and keep their animations:
 
 ```python
 import andopy_voxel as vx

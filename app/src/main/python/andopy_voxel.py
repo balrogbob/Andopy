@@ -17,7 +17,7 @@ OpenGL ES. Meshing is stb_voxel_render (Sean Barrett, public domain), terrain no
         global r
         r = r or voxel.Renderer(blocks)          # textures painted by procibattle, GL objects made here
         world.step()                             # fluids flow, light catches up
-        world.daylight = 15                      # 0 night .. 15 noon: dims sky light, not torches
+        world.daylight = 15                      # 0 night .. 15 noon: dims sky light, not torches or lava
         r.begin(cam, f, daylight=1.0)
         r.draw_world(world)                      # meshes dirty chunks a few at a time, nearest first
         r.end()
@@ -26,7 +26,8 @@ OpenGL ES. Meshing is stb_voxel_render (Sean Barrett, public domain), terrain no
 
 What's in C (libandopy_voxel, built from app/src/main/cpp like miniaudio and Dear ImGui): the block arrays,
 terrain generation, light (sky light down each column and block light from torches and lava, each
-flood-filled and kept apart, so World.daylight darkens the sky but not the torches), finite flowing water
+flood-filled and kept apart; the shader draws them from 3D textures, so World.daylight darkens the sky but
+not the torches, and torch and lava light take on colour and flicker without remeshing), finite flowing water
 and lava (water sets lava into obsidian or cobblestone), chunk meshing, ray casts for picking blocks and box
 movement against blocks. Python sees the block arrays as numpy arrays
 without copying (world.ids, world.meta, world.light, indexed [x, z, y]).
@@ -42,6 +43,7 @@ Axes are y up, as in andopy_gui.scene. Faces are named east (+x), north (+z), we
 import ctypes
 import math
 import os
+import time as time_module
 from collections import namedtuple
 
 import numpy as np
@@ -82,7 +84,9 @@ def _load():
     sigs = {
         "vx_new": (P, [I, I, I]), "vx_free": (None, [P]), "vx_data": (P, [P, I]), "vx_size": (None, [P, IP]),
         "vx_define": (None, [P, I, I, I, I, I, BP, BP]), "vx_set_lava_turns": (None, [P, I, I, I]),
-        "vx_set_light_curve": (None, [P, BP]),
+        "vx_set_light_curve": (None, [P, BP]), "vx_get_light_curve": (None, [P, BP]),
+        "vx_define_glow": (None, [P, I, I, I, I, I]), "vx_light_changes": (I, [P, IP]),
+        "vx_light_texels": (None, [P, I, I, I, I, BP, BP]), "vx_light_source": (I, [P, I, I, I]),
         "vx_get": (I, [P, I, I, I]), "vx_get_meta": (I, [P, I, I, I]), "vx_get_light": (I, [P, I, I, I]),
         "vx_set": (I, [P, I, I, I, I, I]), "vx_fill": (None, [P, I, I, I, I, I, I, I]), "vx_top": (I, [P, I, I, I]),
         "vx_touch_all": (None, [P]), "vx_dirty_chunks": (I, [P, IP, I, F, F]),
@@ -143,13 +147,18 @@ class Block:
     east, north, west, south, up, down; "side" fills the four sides). Tile names are procibattle's materials
     (paint_tile lists the extras). shape: cube, cross (a plant: two crossed quads), slab, leaves (a cube that
     shows the faces between neighbours) or transparent (glass: hides faces between neighbours).
-    fluid: None, "water" or "lava". glow: drawn full bright. props: anything a game wants (hardness, drops).
+    fluid: None, "water" or "lava". glow: drawn full bright. emit: light given off (0..15), coloured
+    light_colour (r, g, b 0..1; warm white if None) and flickering by flicker (0 steady .. 1 a torch).
+    props: anything a game wants (hardness, drops).
     """
 
     def __init__(self, name, textures, solid=True, opaque=None, fluid=None, plant=False, emit=0, shape="cube",
-                 blend=False, glow=False, target=None, **props):
+                 blend=False, glow=False, target=None, light_colour=None, flicker=0.0, **props):
         self.name, self.id = name, None
         self.fluid, self.plant, self.emit, self.shape, self.blend, self.glow = fluid, plant, int(emit), shape, blend, glow
+        c = np.asarray(light_colour if light_colour is not None else (1.0, 0.92, 0.8), np.float32)
+        self.light_colour = tuple(float(v) for v in c / max(1e-6, float(c.max())))
+        self.flicker = max(0.0, min(1.0, float(flicker)))
         self.solid = bool(solid) and not fluid and shape != "cross"
         self.opaque = (shape == "cube" and not fluid and not blend) if opaque is None else bool(opaque)
         self.target = (not fluid) if target is None else bool(target)
@@ -248,6 +257,8 @@ class Blocks:
             colour = np.full(6, (1 + 64) if b.glow else 0, dtype=np.uint8)
             lib.vx_define(world._w, b.id, flags, b.emit, geom, 1 if (b.blend or b.fluid == "water") else 0,
                           _ptr(tex, ctypes.c_uint8), _ptr(colour, ctypes.c_uint8))
+            r, g, bl = (int(round(255 * v)) for v in b.light_colour)
+            lib.vx_define_glow(world._w, b.id, r, g, bl, int(round(255 * b.flicker)))
         if "obsidian" in self.by_name and "cobblestone" in self.by_name:
             lib.vx_set_lava_turns(world._w, self.id("obsidian"), self.id("cobblestone"), 4)
 
@@ -270,7 +281,7 @@ def default_blocks(tile=16):
     add("iron_ore", "iron_ore", hardness=3.0, drop="iron_ore", tool="pickaxe", tier=1)
     add("gravel", "gravel", hardness=0.7, tool="shovel")
     add("bedrock", "bedrock", hardness=-1)
-    add("lava", "lava", fluid="lava", emit=15, glow=True, hardness=-1)
+    add("lava", "lava", fluid="lava", emit=15, glow=True, hardness=-1, light_colour=(1.0, 0.36, 0.08), flicker=0.3)
     add("snow", ("snow", "snow_side", "dirt"), hardness=0.5, drop="dirt", tool="shovel")
     add("tall_grass", "tall_grass", shape="cross", plant=True, hardness=0.05, drop=None)
     add("flower", "flower", shape="cross", plant=True, hardness=0.05)
@@ -283,8 +294,9 @@ def default_blocks(tile=16):
     add("crafting_table", ("crafting_top", "crafting_side", "planks"), hardness=1.4, tool="axe")
     add("furnace", {"south": "furnace_front", "side": "furnace_side", "top": "furnace_top", "bottom": "furnace_top"},
         hardness=2.4, tool="pickaxe")
-    add("torch", "torch", shape="cross", plant=True, emit=14, glow=True, hardness=0.05)
-    add("lamp", "glow", emit=15, glow=True, hardness=1.0)
+    add("torch", "torch", shape="cross", plant=True, emit=14, glow=True, hardness=0.05,
+        light_colour=(1.0, 0.68, 0.36), flicker=1.0)
+    add("lamp", "glow", emit=15, glow=True, hardness=1.0, light_colour=(1.0, 0.9, 0.7))
     add("thatch", "thatch", hardness=0.8)
     add("ashlar", "ashlar", hardness=2.4, tool="pickaxe")
     return b
@@ -500,6 +512,7 @@ class World:
         self._pos = (ctypes.c_float * 3)()
         self._delta = (ctypes.c_float * 3)()
         self.fluid_rate, self._fluid_t = 10.0, 0.0
+        self._daylight = 15.0
 
     def __del__(self):
         if getattr(self, "_w", None) and _lib is not None:
@@ -548,22 +561,60 @@ class World:
 
     @property
     def daylight(self):
-        """How bright the sky is, 0 (night) .. 15 (noon). Changing it remeshes every chunk, so change it in
-        steps (day_level turns 0..1 into one)."""
-        return _lib.vx_get_daylight(self._w)
+        """How bright the sky is, 0 (night) .. 15 (noon); fractions fade smoothly. The shader draws light, so
+        changing it every frame costs nothing (day_level turns a 0..1 time of day into one)."""
+        return self._daylight
 
     @daylight.setter
     def daylight(self, level):
-        _lib.vx_set_daylight(self._w, int(level))
-
-    def brightness_at(self, x, y, z):
-        """light_at as a 0..1 brightness on the same curve the world's meshes use, for lighting models."""
-        return max(0.04, 0.8 ** (15 - self.light_at(x, y, z)))
+        self._daylight = max(0.0, min(15.0, float(level)))
+        _lib.vx_set_daylight(self._w, int(round(self._daylight)))
 
     @staticmethod
     def day_level(daylight, night=6):
         """A daylight level for a time of day 0..1 (night to noon): night .. 15."""
-        return int(round(night + (15 - night) * max(0.0, min(1.0, daylight))))
+        return night + (15 - night) * max(0.0, min(1.0, daylight))
+
+    def light_curve(self):
+        """The brightness (0..1) of each light level 0..15, as the shader draws it."""
+        out = (ctypes.c_uint8 * 16)()
+        _lib.vx_get_light_curve(self._w, out)
+        return np.array(out, np.float32) / 255.0
+
+    def brightness_at(self, x, y, z):
+        """light_at as a 0..1 brightness on the shader's light curve (no colour, no flicker)."""
+        return float(self.light_curve()[self.light_at(x, y, z)])
+
+    def light_rgb(self, p, time=0.0):
+        """The light at a point p (x, y, z floats) as the shader draws it: an (r, g, b) multiplier with the
+        colour of torch or lava light and its flicker at time (the Renderer's clock, r.time). Pass it as a
+        model's or a held block's light so they match the blocks round them."""
+        x, y, z = (int(math.floor(v)) for v in p)
+        l = _lib.vx_get_light(self._w, x, y, z)
+        src = self.blocks[_lib.vx_light_source(self._w, x, y, z)]
+        sky = (l >> 4) - (15.0 - self._daylight)
+        blk = (l & 15) * flicker(p, src.flicker, time)
+        w = float(np.clip((blk - sky + 1.0) / 2.5, 0, 1))
+        w = w * w * (3 - 2 * w)
+        tint = 1.0 + (np.asarray(src.light_colour, np.float32) - 1.0) * w
+        curve = self.light_curve()
+        level = max(0.0, min(15.0, max(sky, blk)))
+        i = int(level)
+        b = curve[i] + (curve[min(i + 1, 15)] - curve[i]) * (level - i)
+        return tint * b
+
+    def light_changes(self):
+        """(x0, z0, x1, z1): the columns whose light changed since the last call, or None."""
+        out = (ctypes.c_int * 4)()
+        return tuple(out) if _lib.vx_light_changes(self._w, out) else None
+
+    def light_texels(self, x0, z0, x1, z1):
+        """The light texture of a box of columns: (rgba [x, z, y, 4], sky [x, z, y]) uint8 arrays (see
+        vx_light_texels)."""
+        n = (x1 - x0, z1 - z0, self.size[1])
+        rgba, sky = np.empty(n + (4,), np.uint8), np.empty(n, np.uint8)
+        _lib.vx_light_texels(self._w, x0, z0, x1, z1, _ptr(rgba, ctypes.c_uint8), _ptr(sky, ctypes.c_uint8))
+        return rgba, sky
 
     def set(self, x, y, z, block, level=0):
         """Puts a block (id or name; 0 or "air" to clear). Light, meshes and fluids nearby catch up on the next
@@ -703,6 +754,58 @@ class World:
 
 # --------------------------------------------------------------------------- drawing
 
+_WAVES = ((0.55, 1.0, (1.7, 2.3, 1.3)), (0.3, 1.9, (-2.1, 1.1, 2.9)), (0.15, 3.1, (0.7, -2.5, 1.9)))
+
+
+def flicker(p, amount, time):
+    """How much block light at a point p (x, y, z) is scaled by its flicker (amount 0..1) at a time: three
+    slow sine waves in space and time, so neighbouring blocks waver together (the shader does the same)."""
+    if amount <= 0.0:
+        return 1.0
+    t = time * (1.5 + 4.5 * amount)
+    n = sum(a * math.sin(t * k + 0.25 * (d[0] * p[0] + d[1] * p[1] + d[2] * p[2])) for a, k, d in _WAVES)
+    return 1.0 + 0.07 * amount * n
+
+
+def _glsl_waves():
+    return " + ".join(f"{a} * sin(t * {k} + dot(q, vec3({d[0]}, {d[1]}, {d[2]})))" for a, k, d in _WAVES)
+
+
+# compute_lighting for stb_voxel_render (STBVOX_CONFIG_LIGHTING): light from the world's light textures
+_LIGHTING = """
+uniform lowp sampler3D light_tex;
+uniform lowp sampler3D sky_tex;
+uniform vec4 light_size;
+uniform vec4 light_info;
+uniform float light_curve[16];
+
+float vx_curve(float l) {
+   l = clamp(l, 0.0, 15.0);
+   int i = int(floor(l));
+   return mix(light_curve[i], light_curve[min(i + 1, 15)], l - float(i));
+}
+
+float vx_flicker(vec3 q, float f) {
+   if (f <= 0.004) return 1.0;
+   float t = light_info.x * (1.5 + 4.5 * f);
+   q *= 0.25;
+   return 1.0 + 0.07 * f * (WAVES);
+}
+
+vec3 compute_lighting(vec3 pos, vec3 norm, vec3 albedo, vec3 ambient) {
+   if (light_size.w < 0.5) return albedo * ambient;
+   vec3 p = pos + norm * 0.5;
+   vec3 uvw = p.zyx / light_size.xyz;
+   vec4 b = texture(light_tex, uvw);
+   float sky = texture(sky_tex, uvw).r * 15.0 - (15.0 - light_info.y);
+   float m = max(b.r, max(b.g, b.b));
+   float blk = m * 15.0 * vx_flicker(p.xzy, b.a);
+   vec3 tint = m > 0.002 ? b.rgb / m : vec3(1.0);
+   tint = mix(vec3(1.0), tint, smoothstep(-1.0, 1.5, blk - sky));
+   return albedo * ambient * vx_curve(max(sky, blk)) * tint;
+}
+""".replace("WAVES", _glsl_waves())
+
 def _uniforms(model_mesher=False):
     lib = _load()
     fn = lib.vxm_uniform if model_mesher else lib.vx_uniform
@@ -730,7 +833,7 @@ class _Program:
         self.program = gl.program(vs, fs, attributes={"attr_vertex": 0, "attr_face": 1})
         self.loc = {}
         for n in ("model_view", "transform", "camera_pos", "normal_table", "ambient", "tex_array", "texscale",
-                  "color_table", "texgen"):
+                  "color_table", "texgen", "light_tex", "sky_tex", "light_size", "light_info", "light_curve"):
             self.loc[n] = g.glGetUniformLocation(self.program, n)
 
 
@@ -763,7 +866,7 @@ class Renderer:
         self.blocks = blocks or default_blocks()
         self.remesh = remesh
         self.world_vs = lib.vx_shader(0).decode()
-        fs = lib.vx_shader(1).decode()
+        fs = lib.vx_shader(1).decode() + _LIGHTING
         self.solid = _Program(self.world_vs, fs, cutout=True)
         self.blend = _Program(self.world_vs, fs, cutout=False)
         self.model = _Program(lib.vxm_shader(0).decode(), lib.vxm_shader(1).decode(), cutout=False)
@@ -786,6 +889,10 @@ class Renderer:
             self.colours[k] = c
         self.stats = {"chunks": 0, "quads": 0, "meshed": 0}
         self._frame = None
+        self._light = None        # the world's light textures: (rgba, sky)
+        self._t0 = time_module.perf_counter()
+        self.time = 0.0
+        self.light = 1.0
 
     def _upload_layers(self, layers):
         from andopy_gui.gl import gles as g
@@ -824,11 +931,12 @@ class Renderer:
 
     # -- frames
     def begin(self, camera, frame, sky=(0.62, 0.78, 0.95), sun=(0.35, -1.0, 0.25), daylight=1.0, fog=None,
-              light=1.0):
+              light=1.0, time=None):
         """Starts a frame: camera (andopy_gui.scene camera), frame (gl's), sky (the fog colour), sun (the
         direction it shines), daylight 0..1 (night to noon), fog (far distance; default the camera's far).
         daylight here only tints the ambient light a little; set World.daylight to darken the sky light in
-        the world's meshes (torch light stays bright)."""
+        the world's meshes (torch light stays bright). time (seconds; default the clock) drives the torch
+        flicker: r.time is what World.light_rgb wants."""
         from andopy_gui.gl import gles as g
         aspect = frame.width / max(1, frame.height)
         self.view = np.asarray(camera.view_matrix(), dtype=np.float32)
@@ -845,6 +953,7 @@ class Renderer:
                                  [sky[0], sky[1], sky[2], 1.0 / (far * far)]], dtype=np.float32)
         self.cam_vox = np.array([self.eye[0], self.eye[2], self.eye[1], 0.0], dtype=np.float32)
         self.light = light
+        self.time = float(time) if time is not None else time_module.perf_counter() - self._t0
         g.glEnable(g.GL_DEPTH_TEST)
         g.glEnable(g.GL_CULL_FACE)
         g.glCullFace(g.GL_BACK)
@@ -858,7 +967,7 @@ class Renderer:
         g.glDisable(g.GL_BLEND)
         g.glDepthMask(g.GL_TRUE)
 
-    def _use(self, p, ambient_scale=1.0, colours=True, model=False):
+    def _use(self, p, ambient_scale=1.0, colours=True, model=False, lit=False):
         from andopy_gui.gl import gles as g
         g.glUseProgram(p.program)
         defaults = self.model_defaults if model else self.defaults
@@ -868,7 +977,7 @@ class Renderer:
         if L["camera_pos"] >= 0:
             g.glUniform4fv(L["camera_pos"], 1, self.cam_vox)
         a = self.ambient.copy()
-        a[1:3, :3] *= ambient_scale
+        a[1:3, :3] *= np.asarray(ambient_scale, np.float32)
         self._amb = a
         if L["ambient"] >= 0:
             g.glUniform4fv(L["ambient"], 4, a)
@@ -884,6 +993,54 @@ class Renderer:
             g.glUniform1iv(L["tex_array"], 2, np.zeros(2, np.int32))
         g.glActiveTexture(g.GL_TEXTURE0)
         g.glBindTexture(g.GL_TEXTURE_2D_ARRAY, self.texture)
+        if L["light_size"] < 0:
+            return
+        if not (lit and self._light and self.world is not None):
+            g.glUniform4f(L["light_size"], 1.0, 1.0, 1.0, 0.0)
+            return
+        sx, sy, sz = self.world.size
+        g.glUniform4f(L["light_size"], float(sy), float(sz), float(sx), 1.0)
+        g.glUniform4f(L["light_info"], self.time, self.world.daylight, 0.0, 0.0)
+        g.glUniform1fv(L["light_curve"], 16, self.world.light_curve())
+        for unit, (name, tex) in enumerate(zip(("light_tex", "sky_tex"), self._light), 1):
+            g.glActiveTexture(g.GL_TEXTURE0 + unit)
+            g.glBindTexture(g.GL_TEXTURE_3D, tex)
+            g.glUniform1i(L[name], unit)
+        g.glActiveTexture(g.GL_TEXTURE0)
+
+    def _update_light(self, world):
+        """Uploads the world's light into two 3D textures (sized y, z, x, as the world's arrays are laid
+        out): all of it the first time, then just the columns whose light changed."""
+        from andopy_gui.gl import gles as g
+        sx, sy, sz = world.size
+        box = world.light_changes()
+        g.glPixelStorei(g.GL_UNPACK_ALIGNMENT, 1)
+        if self._light is None:
+            self._light = (g.glGenTextures(1), g.glGenTextures(1))
+            rgba, sky = world.light_texels(0, 0, sx, sz)
+            for tex, fmt, inner, data in ((self._light[0], g.GL_RGBA, g.GL_RGBA8, rgba),
+                                          (self._light[1], g.GL_RED, g.GL_R8, sky)):
+                g.glBindTexture(g.GL_TEXTURE_3D, tex)
+                g.glTexImage3D(g.GL_TEXTURE_3D, 0, inner, sy, sz, sx, 0, fmt, g.GL_UNSIGNED_BYTE, data)
+                for k in (g.GL_TEXTURE_MIN_FILTER, g.GL_TEXTURE_MAG_FILTER):
+                    g.glTexParameteri(g.GL_TEXTURE_3D, k, g.GL_LINEAR)
+                for k in (g.GL_TEXTURE_WRAP_S, g.GL_TEXTURE_WRAP_T, g.GL_TEXTURE_WRAP_R):
+                    g.glTexParameteri(g.GL_TEXTURE_3D, k, g.GL_CLAMP_TO_EDGE)
+        elif box:
+            x0, z0, x1, z1 = box
+            rgba, sky = world.light_texels(x0, z0, x1, z1)
+            for tex, fmt, data in ((self._light[0], g.GL_RGBA, rgba), (self._light[1], g.GL_RED, sky)):
+                g.glBindTexture(g.GL_TEXTURE_3D, tex)
+                g.glTexSubImage3D(g.GL_TEXTURE_3D, 0, 0, z0, x0, sy, z1 - z0, x1 - x0, fmt, g.GL_UNSIGNED_BYTE,
+                                  data)
+        g.glBindTexture(g.GL_TEXTURE_3D, 0)
+        g.glPixelStorei(g.GL_UNPACK_ALIGNMENT, 4)
+
+    def _release_light(self):
+        from andopy_gui.gl import gles as g
+        if self._light:
+            g.glDeleteTextures(2, (ctypes.c_uint * 2)(*self._light))
+        self._light = None
 
     def _mv(self, p, matrix):
         from andopy_gui.gl import gles as g
@@ -910,6 +1067,7 @@ class Renderer:
         from andopy_gui.gl import gles as g
         if world is not self.world:
             self.release_chunks()
+            self._release_light()
             self.world = world
         if self.blocks.version != self._layers_version:
             self._upload_layers(_texture_layers(self.blocks))
@@ -1000,10 +1158,11 @@ class Renderer:
         g = self._check_world(world)
         if update:
             self.update(world)
+        self._update_light(world)
         vis = sorted(self._visible(world))
         mv = self.pv @ _SWAP
         p = self.solid
-        self._use(p, self.light)
+        self._use(p, self.light, lit=True)
         self._mv(p, mv)
         quads = 0
         for _, key in vis:
@@ -1016,7 +1175,7 @@ class Renderer:
         blended = [(d, key) for d, key in vis if self.chunks[key][1][2]]
         if blended:
             p = self.blend
-            self._use(p, self.light)
+            self._use(p, self.light, lit=True)
             self._mv(p, mv)
             g.glEnable(g.GL_BLEND)
             g.glBlendFunc(g.GL_SRC_ALPHA, g.GL_ONE_MINUS_SRC_ALPHA)
@@ -1057,7 +1216,7 @@ class Renderer:
 
     def draw_block(self, block, matrix, light=1.0):
         """Draws one block (id or name) as a 1 m cube (or its shape) centred on matrix's origin: dropped items,
-        the block in your hand. light 0..1 dims it."""
+        the block in your hand. light 0..1 dims it, or (r, g, b) tints it too (World.light_rgb)."""
         from andopy_gui.gl import gles as g
         bid = self.blocks.id(block)
         if bid <= 0:
@@ -1067,7 +1226,7 @@ class Renderer:
         if not quads:
             return
         p = self.solid
-        self._use(p, self.light * light)
+        self._use(p, self.light * np.asarray(light, np.float32))
         m = np.asarray(matrix, dtype=np.float32) @ np.array(
             [[1, 0, 0, -0.5], [0, 1, 0, -0.5], [0, 0, 1, -0.5], [0, 0, 0, 1]], dtype=np.float32)
         self._mv(p, self.pv @ m @ _SWAP)
@@ -1186,13 +1345,14 @@ class VoxelModel:
         return procgen.Rig.clip_length(self, clip)
 
     def draw(self, r, matrix=None, clip=None, time=0.0, pose=None, light=1.0):
-        """Draws the model placed by matrix (in a clip at a time, or a pose), dimmed by light 0..1."""
+        """Draws the model placed by matrix (in a clip at a time, or a pose), dimmed by light 0..1 or lit by
+        an (r, g, b) light (World.light_rgb, to take on torch colour and flicker)."""
         g = self._g
         if clip is not None:
             pose = self.frame(clip, time)
         base = np.identity(4, np.float32) if matrix is None else np.asarray(matrix, dtype=np.float32)
         p = r.model
-        r._use(p, r.light * light, model=True)
+        r._use(p, r.light * np.asarray(light, np.float32), model=True)
         g.glDisable(g.GL_CULL_FACE)
         inv = 1.0 / self.vpm
         mats = self.matrices(pose)

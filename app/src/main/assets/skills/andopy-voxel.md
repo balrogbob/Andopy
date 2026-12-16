@@ -25,7 +25,7 @@ def draw(f):
     r = r or vx.Renderer(blocks)         # make GL things while GL runs
     world.step(f.dt)                     # fluids flow, light catches up
     scene.clear((0.62, 0.78, 0.95, 1))
-    world.daylight = world.day_level(1.0)  # 0..15: dims sky light in the meshes, torches stay bright
+    world.daylight = world.day_level(1.0)  # 0..15: dims sky light, torches and lava stay bright
     r.begin(cam, f, daylight=1.0)        # sky= (fog colour), sun=, fog= (far distance)
     r.draw_world(world)                  # meshes a few changed chunks a frame, nearest first
     r.end()
@@ -47,11 +47,16 @@ gl.run(view, draw)
 - `get(x, y, z)` id, `block(x, y, z)` Block, `set(x, y, z, "stone")` (or `"air"`), `fill(a, b, block)`,
   `top(x, z)` (the height to stand at), `level(x, y, z)` (fluid 1-8), `light_at(x, y, z)` (0-15: the brighter of
   block light and sky light dimmed by `daylight`), `sky_light_at`, `block_light_at`, `brightness_at` (0-1 on
-  the meshes' light curve: pass it as a model's or held block's `light`).
+  the light curve, no colour) and `light_rgb(p, time)`.
 - Light is two kinds kept apart: sky light (15 under open sky, down each column, then spreading) and block
-  light from `emit` blocks. `world.daylight` (0 night .. 15 noon; `World.day_level(d)` turns a 0-1 time of day
-  into one, night 6) takes `15 - daylight` off sky light only, so torches glow at night. Changing it remeshes
-  every chunk over the next frames, so set it in steps (day_level does), not every frame to a new value.
+  light from `emit` blocks. `world.daylight` (0 night .. 15 noon, fractions fade smoothly;
+  `World.day_level(d)` turns a 0-1 time of day into one, night 6) takes `15 - daylight` off sky light only,
+  so torches glow at night. Meshes hold only ambient occlusion: the shader reads the light from two 3D
+  textures the Renderer keeps up to date, so daylight, colour and flicker cost no remeshing.
+- Coloured, flickering light: `add(name, tex, emit=14, light_colour=(1, 0.68, 0.36), flicker=1.0)`.
+  Torches are warm and flicker, lava glows red-orange and pulses slowly, lamps are steady. Where two
+  lights meet, the colours blend. `world.light_rgb(p, r.time)` is the (r, g, b) light at a point with the
+  same colour and flicker: pass it as `light=` to `model.draw` and `r.draw_block` so mobs and items match.
 - `world.ids`, `world.meta`, `world.light` (sky `>> 4`, block `& 15`): numpy views (x, z, y) of the C arrays.
   After writing them directly call `world.touched()`.
 - Fluids are finite: a pail of water (level 8) spreads out thinner and runs downhill, it doesn't
@@ -64,7 +69,7 @@ gl.run(view, draw)
 - `save(path)` / `World.load(path)` (numpy .npz with block names).
 
 ## Drawing
-- `Renderer(blocks)`: `begin(camera, frame, sky, sun, daylight, fog)`, `draw_world(world)`,
+- `Renderer(blocks)`: `begin(camera, frame, sky, sun, daylight, fog, time)`, `draw_world(world)`,
   `draw_block(block, matrix, light)` (a held or dropped block, 1 m, centred), `draw_outline(cell)`,
   `end()`. `build_all(world)` meshes everything now (behind a loading screen).
 - `VoxelModel(procgen.build("creatures/beast", "boar"), vpm=16)`: a procibattle model as coloured

@@ -462,11 +462,17 @@ def test_voxel_survival():
             y = w.top(x, z)
             w.set(x, y, z, "torch")
             seen.setdefault("torches", []).append((x, y, z))
+        for ahead, across in ((4, 5), (4, 6), (5, 5), (5, 6)):  # a lava pool, sunk into the ground
+            x = int(s["pos"][0] + f[0] * ahead + side[0] * across)
+            z = int(s["pos"][2] + f[2] * ahead + side[1] * across)
+            w.set(x, w.top(x, z) - 1, z, "lava", 8)
+            seen["lava"] = (x, w.top(x, z), z)
 
     def lit(view, g):
         w = g["game"]["world"]
         seen["daylight"] = w.daylight
         seen["torch_light"] = min(w.light_at(*t) for t in seen["torches"])
+        seen["glow"] = w.light_rgb(np.array(seen["lava"], np.float32) + 0.5, 0.0)
 
     r = harness.run("voxel_survival.py", frames=170, save={1: shot("voxel_menu.png"), 40: shot("voxel_play.png"),
                                                            169: shot("voxel_night.png")},
@@ -475,6 +481,8 @@ def test_voxel_survival():
     check("voxel ran every frame", r.frames == 170)
     check("voxel: night dims the sky, torches still glow", seen.get("daylight") == 6
           and seen.get("torch_light", 0) >= 13)
+    glow = seen.get("glow", np.ones(3))
+    check("voxel: lava light is red-orange", glow[0] > 2 * glow[2] and glow[0] > 1.4 * glow[1])
     check("voxel: a world with villagers", seen.get("state") == "play" and
           {"peasant", "merchant", "blacksmith"} <= seen.get("mobs", set()))
     check("voxel: an icon for every item", seen.get("icons") == len(r.globals["ITEMS"]))
