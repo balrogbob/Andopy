@@ -17,8 +17,10 @@ OpenGL ES. Meshing is stb_voxel_render (Sean Barrett, public domain), terrain no
         global r
         r = r or voxel.Renderer(blocks)          # textures painted by procibattle, GL objects made here
         world.step()                             # fluids flow, light catches up
-        world.daylight = 15                      # 0 night .. 15 noon: dims sky light, not torches or lava
-        r.begin(cam, f, daylight=1.0)
+        sky = voxel.Sky(0.25)                    # noon; sky.at(clock) for other times, stars at night
+        world.daylight = world.day_level(sky.daylight)   # dims sky light, not torches or lava
+        r.begin(cam, f, sky=sky.fog, sun=sky.sun, daylight=sky.daylight)
+        r.draw_sky(sky)
         r.draw_world(world)                      # meshes dirty chunks a few at a time, nearest first
         r.end()
 
@@ -1244,6 +1246,36 @@ class Renderer:
         if blend:
             g.glDisable(g.GL_BLEND)
 
+    def draw_sky(self, sky):
+        """Draws a Sky behind everything (call it after begin, before draw_world): the gradient, the sun's
+        glow, the sun and moon, and the stars at night."""
+        from andopy_gui import gl
+        from andopy_gui.gl import gles as g
+        if getattr(self, "_sky", None) is None:
+            prog = gl.program(_SKY_VS, _SKY_FS)
+            names = ("inv_pv", "zenith", "horizon", "to_sun", "info", "clock")
+            self._sky = (prog, {n: g.glGetUniformLocation(prog, n) for n in names}, g.glGenVertexArrays(1))
+        prog, loc, vao = self._sky
+        rot = self.view.copy()
+        rot[:3, 3] = 0.0
+        inv = np.linalg.inv(self.projection.astype(np.float64) @ rot.astype(np.float64)).astype(np.float32)
+        g.glUseProgram(prog)
+        g.glUniformMatrix4fv(loc["inv_pv"], 1, g.GL_TRUE, np.ascontiguousarray(inv))
+        g.glUniform3f(loc["zenith"], *(float(v) for v in sky.zenith))
+        g.glUniform3f(loc["horizon"], *(float(v) for v in sky.horizon))
+        g.glUniform3f(loc["to_sun"], *(float(v) for v in sky.to_sun))
+        g.glUniform4f(loc["info"], self.time, float(sky.stars), float(sky.dusk), float(sky.overcast))
+        g.glUniform1f(loc["clock"], float(sky.clock))
+        g.glDepthMask(g.GL_FALSE)
+        g.glDisable(g.GL_DEPTH_TEST)
+        g.glDisable(g.GL_CULL_FACE)
+        g.glBindVertexArray(vao)
+        g.glDrawArrays(g.GL_TRIANGLES, 0, 3)
+        g.glBindVertexArray(0)
+        g.glDepthMask(g.GL_TRUE)
+        g.glEnable(g.GL_DEPTH_TEST)
+        g.glEnable(g.GL_CULL_FACE)
+
     def draw_outline(self, cell, colour=(0, 0, 0, 0.6)):
         """Outlines a block (x, y, z): the one you're looking at."""
         from andopy_gui import scene
@@ -1257,6 +1289,137 @@ class Renderer:
         e = 0.004
         m = scene.translate(cell[0] - e, cell[1] - e, cell[2] - e) @ scene.scale(1 + 2 * e)
         scene.draw(self._outline, cam, self._frame, model=m, color=colour, lit=False)
+
+
+def _smooth(a, b, x):
+    t = max(0.0, min(1.0, (x - a) / (b - a)))
+    return t * t * (3 - 2 * t)
+
+
+class Sky:
+    """The sky for a time of day: colours that change smoothly from night through dawn, day and dusk, the sun
+    and the moon, and stars that come out at night and wheel round with the clock. Renderer.draw_sky draws
+    it; use sky.fog as begin's sky= so the world fades into the horizon, sky.sun as its sun= and
+    sky.daylight as its daylight= (and World.day_level(sky.daylight) for the world's light).
+
+    clock: 0..1 a day: 0 sunrise, 0.25 noon, 0.5 sunset, 0.75 midnight. overcast 0..1 greys it and hides
+    the sun, moon and stars."""
+
+    DAY = ((0.25, 0.5, 0.92), (0.64, 0.8, 0.96))          # zenith, horizon
+    DUSK = ((0.24, 0.27, 0.52), (0.98, 0.52, 0.28))
+    NIGHT = ((0.008, 0.012, 0.035), (0.035, 0.045, 0.09))
+    GREY = ((0.42, 0.45, 0.5), (0.58, 0.6, 0.64))
+
+    def __init__(self, clock=0.25, overcast=0.0, tilt=0.35):
+        self.tilt, self.overcast = tilt, overcast
+        self.at(clock)
+
+    def at(self, clock, overcast=None):
+        """Moves the sky to a time of day (0..1). Returns self."""
+        if overcast is not None:
+            self.overcast = overcast
+        self.clock = clock % 1.0
+        a = self.clock * 2 * math.pi
+        to_sun = np.array([math.cos(a), math.sin(a), self.tilt * math.sin(a) * 0.3 + self.tilt], np.float32)
+        to_sun /= float(np.linalg.norm(to_sun))
+        self.to_sun = to_sun
+        e = float(to_sun[1])                                     # the sun's height, -1..1
+        self.daylight = max(0.0, min(1.0, math.sin(a) * 3 + 0.3))
+        day, night = _smooth(-0.02, 0.4, e), _smooth(0.02, -0.28, e)
+        dusk = max(0.0, 1.0 - day - night)
+        self.dusk = dusk
+        grey = max(0.0, min(1.0, self.overcast))
+        cols = []
+        for k in range(2):
+            c = np.array(self.DAY[k]) * day + np.array(self.DUSK[k]) * dusk + np.array(self.NIGHT[k]) * night
+            g = np.array(self.GREY[k]) * (0.15 + 0.85 * max(day, 0.0) + 0.3 * dusk)
+            cols.append((c * (1 - grey) + g * grey).astype(np.float32))
+        self.zenith, self.horizon = cols
+        self.fog = tuple(float(v) for v in self.horizon)
+        self.stars = (1 - grey) * _smooth(0.05, -0.2, e)
+        # the light: the sun by day, the moon by night, never grazing
+        light = to_sun if e > -0.05 else -to_sun
+        light = np.array([light[0], max(0.3, abs(float(light[1]))), light[2]], np.float32)
+        self.sun = tuple(float(v) for v in -light / float(np.linalg.norm(light)))
+        return self
+
+
+_SKY_VS = """#version 300 es
+out vec2 ndc;
+void main() {
+   vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)) * 2.0 - 1.0;
+   ndc = p;
+   gl_Position = vec4(p, 0.9999, 1.0);
+}
+"""
+
+_SKY_FS = """#version 300 es
+precision highp float;
+in vec2 ndc;
+out vec4 outcolor;
+uniform mat4 inv_pv;        // clip -> direction (the view's rotation and projection, no translation)
+uniform vec3 zenith, horizon, to_sun;
+uniform vec4 info;          // time, stars 0..1, dusk 0..1, overcast 0..1
+uniform float clock;
+
+float hash(vec3 p) {
+   p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+   p += dot(p, p.yxz + 33.33);
+   return fract((p.x + p.y) * p.z);
+}
+
+vec3 rot(vec3 v, vec3 axis, float a) {
+   float c = cos(a), s = sin(a);
+   return v * c + cross(axis, v) * s + axis * dot(axis, v) * (1.0 - c);
+}
+
+float stars(vec3 r) {
+   float sum = 0.0;
+   for (int layer = 0; layer < 2; ++layer) {
+      float scale = layer == 0 ? 90.0 : 170.0;
+      vec3 p = r * scale;
+      vec3 cell = floor(p);
+      float h = hash(cell + float(layer) * 17.0);
+      float keep = layer == 0 ? 0.985 : 0.965;
+      if (h > keep) {
+         vec3 centre = cell + 0.25 + 0.5 * vec3(hash(cell + 1.3), hash(cell + 2.7), hash(cell + 4.1));
+         float d = length(p - centre);
+         float b = (h - keep) / (1.0 - keep);
+         float tw = 0.65 + 0.35 * sin(info.x * (1.5 + 3.0 * hash(cell + 7.7)) + h * 60.0);
+         sum += smoothstep(0.55, 0.0, d) * (0.35 + 0.65 * b) * tw * (layer == 0 ? 1.0 : 0.6);
+      }
+   }
+   return sum;
+}
+
+void main() {
+   vec4 w = inv_pv * vec4(ndc, 1.0, 1.0);
+   vec3 r = normalize(w.xyz / w.w);
+   float h = r.y;
+   float up = clamp(h, 0.0, 1.0);
+   vec3 col = mix(horizon, zenith, pow(up, 0.55));
+   if (h < 0.0) col = mix(horizon, horizon * 0.55, clamp(-h * 3.0, 0.0, 1.0));
+   float s = dot(r, to_sun);
+   float clear = 1.0 - info.w;
+   // the glow round the sun, wide and orange at dusk, white and tight by day
+   vec3 glow = mix(vec3(1.0, 0.85, 0.6), vec3(1.0, 0.45, 0.18), info.z);
+   col += glow * (pow(max(s, 0.0), 6.0) * (0.15 + 0.5 * info.z) + pow(max(s, 0.0), 200.0) * 0.4) * clear
+          * smoothstep(-0.25, 0.0, to_sun.y);
+   // the sun and the moon
+   col = mix(col, vec3(1.0, 0.96, 0.85), smoothstep(0.99955, 0.9998, s) * clear * step(-0.1, h));
+   float m = dot(r, -to_sun);
+   float moon = smoothstep(0.99945, 0.9997, m) * clear * info.y;
+   col = mix(col, vec3(0.86, 0.88, 0.95), moon);
+   col += vec3(0.5, 0.55, 0.7) * pow(max(m, 0.0), 300.0) * 0.25 * info.y * clear;
+   // stars, turning with the sky, fading towards the horizon
+   if (info.y > 0.001 && h > -0.05) {
+      vec3 axis = normalize(vec3(0.0, 0.35, 1.0));
+      float st = stars(rot(r, axis, -clock * 6.2831853));
+      col += vec3(0.95, 0.95, 1.0) * st * info.y * smoothstep(-0.02, 0.25, h) * (1.0 - moon);
+   }
+   outcolor = vec4(col, 1.0);
+}
+"""
 
 
 class _FixedCamera:

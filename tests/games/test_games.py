@@ -474,11 +474,24 @@ def test_voxel_survival():
         seen["torch_light"] = min(w.light_at(*t) for t in seen["torches"])
         seen["glow"] = w.light_rgb(np.array(seen["lava"], np.float32) + 0.5, 0.0)
 
-    r = harness.run("voxel_survival.py", frames=170, save={1: shot("voxel_menu.png"), 40: shot("voxel_play.png"),
-                                                           169: shot("voxel_night.png")},
+    def look_up(clock):
+        def go(view, g):  # face west, where the sun sets, and the sky above the horizon
+            s = g["game"]
+            s["clock"], s["pitch"], s["yaw"], s["hp"] = clock, 12.0, 90.0, 20.0
+        return go
+
+    r = harness.run("voxel_survival.py", frames=186, save={1: shot("voxel_menu.png"), 40: shot("voxel_play.png"),
+                                                           169: shot("voxel_night.png"), 177: shot("voxel_dusk.png"),
+                                                           185: shot("voxel_day.png")},
                     script={2: [start], 30: [ready, ("keydown", "f")], 90: [("keyup", "f"), dug], 140: [landed],
-                            141: [night], 168: [lit]})
-    check("voxel ran every frame", r.frames == 170)
+                            141: [night], 168: [lit], 171: [look_up(0.485)], 179: [look_up(0.3)]})
+    check("voxel ran every frame", r.frames == 186)
+    night_px = pngio.read_png(shot("voxel_night.png"))[:60, 300:900, :3].astype(int)
+    stars = int(((night_px.min(axis=2) > 110) & (night_px.max(axis=2) - night_px.min(axis=2) < 50)).sum())
+    check("voxel: stars at night", stars > 8)
+    dusk = pngio.read_png(shot("voxel_dusk.png"))[:200, :, :3].astype(float).reshape(-1, 3).mean(0)
+    day = pngio.read_png(shot("voxel_day.png"))[:120, :, :3].astype(float).reshape(-1, 3).mean(0)
+    check("voxel: a warm sky at dusk, a blue one by day", dusk[0] > dusk[2] and day[2] > day[0] + 30)
     check("voxel: night dims the sky, torches still glow", seen.get("daylight") == 6
           and seen.get("torch_light", 0) >= 13)
     glow = seen.get("glow", np.ones(3))

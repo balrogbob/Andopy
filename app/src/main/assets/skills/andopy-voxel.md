@@ -25,8 +25,11 @@ def draw(f):
     r = r or vx.Renderer(blocks)         # make GL things while GL runs
     world.step(f.dt)                     # fluids flow, light catches up
     scene.clear((0.62, 0.78, 0.95, 1))
-    world.daylight = world.day_level(1.0)  # 0..15: dims sky light, torches and lava stay bright
-    r.begin(cam, f, daylight=1.0)        # sky= (fog colour), sun=, fog= (far distance)
+    sky.at(clock)                        # sky = voxel.Sky(); clock 0..1: 0 dawn, .25 noon, .5 dusk, .75 night
+    world.daylight = world.day_level(sky.daylight)  # dims sky light, torches and lava stay bright
+    scene.clear((*sky.fog, 1))
+    r.begin(cam, f, sky=sky.fog, sun=sky.sun, daylight=sky.daylight)   # fog= (far distance)
+    r.draw_sky(sky)                      # gradient, sun glow, sun, moon, stars; before draw_world
     r.draw_world(world)                  # meshes a few changed chunks a frame, nearest first
     r.end()
 
@@ -69,7 +72,13 @@ gl.run(view, draw)
 - `save(path)` / `World.load(path)` (numpy .npz with block names).
 
 ## Drawing
-- `Renderer(blocks)`: `begin(camera, frame, sky, sun, daylight, fog, time)`, `draw_world(world)`,
+- `Sky(clock=0.25, overcast=0)`: `at(clock, overcast=None)` moves it through the day. Zenith and horizon
+  colours blend smoothly from night through a warm dawn or dusk to blue day; `fog` (the horizon: pass it as
+  begin's `sky=` so far terrain fades into the sky), `sun` (the light's direction: the sun by day, the moon
+  by night), `daylight` (0-1), `stars` (0-1, out at night, faded by `overcast`), `dusk`, `to_sun`.
+  `r.draw_sky(sky)` draws it behind the world: the sun and its glow (wide and orange at dusk), the moon
+  opposite, and twinkling stars that wheel round with the clock.
+- `Renderer(blocks)`: `begin(camera, frame, sky, sun, daylight, fog, time)`, `draw_sky(sky)`, `draw_world(world)`,
   `draw_block(block, matrix, light)` (a held or dropped block, 1 m, centred), `draw_outline(cell)`,
   `end()`. `build_all(world)` meshes everything now (behind a loading screen).
 - `VoxelModel(procgen.build("creatures/beast", "boar"), vpm=16)`: a procibattle model as coloured

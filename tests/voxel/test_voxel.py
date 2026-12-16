@@ -123,6 +123,26 @@ def _lib_source(w, x, y, z):
     return vx._load().vx_light_source(w._w, x, y, z)
 
 
+def test_sky():
+    sky = vx.Sky()
+    prev, jump = None, 0.0
+    for k in range(2001):
+        sky.at(k / 2000)
+        c = np.concatenate([sky.zenith, sky.horizon, [sky.stars, sky.daylight / 4]])
+        if prev is not None:
+            jump = max(jump, float(np.abs(c - prev).max()))
+        prev = c
+    check("sky: colours change smoothly round the clock", jump < 0.02, jump)
+    noon, midnight, dusk = vx.Sky(0.25), vx.Sky(0.75), vx.Sky(0.485)
+    check("sky: blue by day, dark with stars at night", noon.zenith[2] > 0.8 and noon.stars == 0
+          and midnight.zenith.max() < 0.05 and midnight.stars > 0.99)
+    check("sky: a warm horizon at dusk", dusk.horizon[0] > dusk.horizon[2] + 0.3 and dusk.dusk > 0.5)
+    check("sky: fog is the horizon, light shines down", dusk.fog == tuple(float(v) for v in dusk.horizon)
+          and noon.sun[1] < 0 and midnight.sun[1] < 0)
+    grey = vx.Sky(0.75, overcast=1.0)
+    check("sky: overcast hides the stars", grey.stars == 0)
+
+
 def test_fluids():
     w = vx.World((32, 16, 32))
     w.fill((0, 0, 0), (31, 2, 31), "stone")
@@ -182,7 +202,7 @@ def test_image():
 
 
 def main():
-    for t in (test_blocks, test_world, test_light, test_fluids, test_mesh, test_save, test_image):
+    for t in (test_blocks, test_world, test_light, test_sky, test_fluids, test_mesh, test_save, test_image):
         try:
             t()
         except Exception:

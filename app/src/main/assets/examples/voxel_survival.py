@@ -901,25 +901,16 @@ def icon(name):
     return target
 
 
-def sky():
-    day = daylight()
-    night, noon, dusk = np.array([0.02, 0.03, 0.08]), np.array([0.55, 0.74, 0.96]), np.array([0.95, 0.55, 0.35])
-    c = night + (noon - night) * day
-    edge = max(0.0, 1 - abs(day - 0.35) * 4)
-    return c * (1 - edge * 0.5) + dusk * edge * 0.5
-
-
 def draw_world(f):
     s, r, w = game, gpu["r"], game["world"]
     e = eye()
     cam.position = e
     cam.target = e + facing()
-    a = s["clock"] * 2 * math.pi
-    sun = (-math.cos(a) * 0.8, -max(0.25, abs(math.sin(a))), 0.35)
-    colour = sky()
-    scene.clear((*colour, 1))
-    w.daylight = w.day_level(daylight())  # dims sky light, not torch or lava light (the shader draws it)
-    r.begin(cam, f, sky=colour, sun=sun, daylight=daylight(), fog=70)
+    sky = gpu.setdefault("sky", vx.Sky()).at(s["clock"])  # colours, sun, moon and stars for the hour
+    scene.clear((*sky.fog, 1))
+    w.daylight = w.day_level(sky.daylight)  # dims sky light, not torch or lava light (the shader draws it)
+    r.begin(cam, f, sky=sky.fog, sun=sky.sun, daylight=sky.daylight, fog=70)
+    r.draw_sky(sky)
     r.draw_world(w)
     for d in s["drops"]:
         p = d["pos"] + (0, 0.25 + 0.06 * math.sin(s["time"] * 3 + d["age"]), 0)
