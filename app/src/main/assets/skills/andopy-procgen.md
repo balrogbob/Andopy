@@ -387,6 +387,10 @@ for animals). `info["animations"][row]` is {"row", "frames", "fps", "loop"}; `in
 Top-down, +x is right and +z down, so a piece facing dir uses column `(4 - dir) % 4`. Make a texture with
 `procgen.image_texture(img)` and draw cells with `dl.add_image(tex.id, p0, p1, uv0, uv1)` (v runs up:
 row r spans v 1 - r*h/H down to 1 - (r+1)*h/H). `factory_2d.py` does all of this.
+`procgen.Sheets2D(ppm=28)` does it for you: `.get(asset, variant, rows, directions)` is a `Sheet2D`, or
+None while a background thread still draws it (cached on disk after); `sheet.draw(dl, row, x, y, scale,
+column, frame)` puts a cell's anchor at a screen point, `draw_turned(..., clockwise)` turns it to any
+angle, `frame_at(row, t)` animates. `procgen.sheet2d_image(...)` is the image and info, made at once.
 
 ## Characters with something to say
 `from procibattle import rpg`: `rpg.npc("innkeeper", seed, town_name="Thornbury")` gives a name, the

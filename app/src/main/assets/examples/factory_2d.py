@@ -6,15 +6,14 @@ Drag to scroll; + and - (or the keys) zoom.
 Everything on the map is a sprite: procibattle.sprites2d renders the factory and work kits' 3D models
 into sprite sheets (a row for each state and animation, a column for each way a piece can face), drawn
 here with Dear ImGui's draw list. procibattle.factory runs the works: belts, machines, rails and carts.
-The sheets are rendered once and kept in procgen's cache.
+The sheets are rendered once and kept in procgen's cache (procgen.sheet2d_image), and drawn with
+procgen.Sheet2D.
 """
-import json
 import math
-import os
 
 from andopy_gui import gl, imgui, procgen, scene, touch
 from procibattle import factory as F
-from procibattle import pngio, sprites2d, work
+from procibattle import work
 
 PPM = 28          # sprite pixels to a 1 m tile
 W, H = 26, 16     # the map, in tiles
@@ -68,22 +67,12 @@ def new_works():
 
 
 def sheet_steps():
-    """Renders the sprite sheets (or reads them from the cache) and makes their textures: for a Loader."""
+    """Renders the sprite sheets (or reads them from procgen's cache): steps for a Loader."""
     names = list(SHEETS)
     for k, name in enumerate(names):
         yield k / (len(names) + 1), f"Drawing the {name.replace('_', ' ')}"
         asset, variant, rows, cols = SHEETS[name]
-        path = os.path.join(procgen.cache_dir(), f"sheet2d_{name}_{PPM}")
-        try:
-            img = pngio.read_png(path + ".png")
-            with open(path + ".json", encoding="utf-8") as fh:
-                info = json.load(fh)
-        except (OSError, ValueError):
-            img, info = sprites2d.sheet(asset, variant, "topdown", PPM, rows=rows, directions=cols)
-            pngio.write_png(path + ".png", img)
-            with open(path + ".json", "w", encoding="utf-8") as fh:
-                json.dump(info, fh)
-        gpu[name] = (procgen.image_texture(img), info, img.shape[1], img.shape[0])
+        gpu[name] = procgen.Sheet2D(*procgen.sheet2d_image(asset, variant, "topdown", PPM, rows, cols))
     yield len(names) / (len(names) + 1), "Drawing the icons"
     icons, where = work.icon_sheet(24)
     gpu["icons"] = (procgen.image_texture(icons), where, icons.shape[1], icons.shape[0])
@@ -107,38 +96,15 @@ def to_tile(px, py):
     return int(math.floor(px / t + game["scroll"][0])), int(math.floor(py / t + game["scroll"][1]))
 
 
-def frame_of(name, row, frame=0, column=0):
-    """The texture and uv corners of one cell of a sheet (images are upside down in GL: v runs up)."""
-    tex, info, w, h = gpu[name]
-    cw, ch = info["cell"]
-    r = info["animations"][row]["row"] + frame
-    return tex, (column * cw / w, 1 - r * ch / h), ((column + 1) * cw / w, 1 - (r + 1) * ch / h)
-
-
 def sprite(dl, name, row, x, z, column=0, frame=0, tint=0xFFFFFFFF):
     """Draws a sprite with its anchor (the model's origin) at tile point (x, z)."""
-    tex, info, _, _ = gpu[name]
-    k = game["zoom"] * pad.scale      # the sheets are drawn at PPM pixels a tile
-    ax, ay = info["anchor"]
-    cw, ch = info["cell"]
-    sx, sy = to_screen(x, z)
-    _, uv0, uv1 = frame_of(name, row, frame, column)
-    dl.add_image(tex.id, (sx - ax * k, sy - ay * k), (sx + (cw - ax) * k, sy + (ch - ay) * k), uv0, uv1, tint)
+    gpu[name].draw(dl, row, *to_screen(x, z), game["zoom"] * pad.scale, column, frame, tint)
 
 
 def turned_sprite(dl, name, row, x, z, yaw):
-    """A sprite turned to any heading (yaw in degrees, 0 facing +z), from its r0 column."""
-    tex, info, _, _ = gpu[name]
-    k = game["zoom"] * pad.scale
-    ax, ay = info["anchor"]
-    cw, ch = info["cell"]
-    sx, sy = to_screen(x, z)
-    a = -math.radians(yaw)       # r0 faces +z, down the screen; turning by -yaw on screen faces the heading
-    c, s = math.cos(a), math.sin(a)
-    corners = [(-ax, -ay), (cw - ax, -ay), (cw - ax, ch - ay), (-ax, ch - ay)]
-    pts = [(sx + (u * c - v * s) * k, sy + (u * s + v * c) * k) for u, v in corners]
-    _, (u0, v0), (u1, v1) = frame_of(name, row)
-    dl.add_image_quad(tex.id, *pts, (u0, v0), (u1, v0), (u1, v1), (u0, v1))
+    """A sprite turned to any heading (yaw in degrees, 0 facing +z): r0 faces down the screen, so turning
+    it -yaw on screen faces the heading."""
+    gpu[name].draw_turned(dl, row, *to_screen(x, z), game["zoom"] * pad.scale, -yaw)
 
 
 def icon(dl, name, x, z, size=0.42):
@@ -158,8 +124,7 @@ def column(d):
 
 
 def animate(name, row):
-    a = gpu[name][1]["animations"][row]
-    return int(game["t"] * a["fps"]) % a["frames"]
+    return gpu[name].frame_at(row, game["t"])
 
 
 def draw_map(f):
@@ -187,10 +152,9 @@ def draw_map(f):
             sprite(dl, p.kind, row, cx, cz, column(p.dir), animate(p.kind, row))
         else:
             row = "idle"
-            info = gpu[p.kind][1]
-            if p.busy and "work" in info["animations"]:
+            if p.busy and gpu[p.kind].has("work"):
                 row = "work"
-            elif not p.busy and "unlit" in info["animations"]:
+            elif not p.busy and gpu[p.kind].has("unlit"):
                 row = "unlit"
             sprite(dl, p.kind, row, cx, cz, column(p.dir), animate(p.kind, row))
     for name, p, s in fw.items():     # what the belts carry

@@ -668,7 +668,7 @@ def test_factory_2d():
     def loaded(view, g):
         gpu, game = g["gpu"], g["game"]
         seen["sheets"] = all(n in gpu for n in g["SHEETS"]) and "icons" in gpu
-        seen["columns"] = (len(gpu["belt"][1]["columns"]), len(gpu["cart"][1]["columns"]))
+        seen["columns"] = (len(gpu["belt"].info["columns"]), len(gpu["cart"].info["columns"]))
         game["works"].step(0.0)
         for _ in range(90 * 30):            # a minute and a half of work
             game["works"].step(1 / 30)

@@ -1490,10 +1490,94 @@ def test_example():
     check("example: game_maker.py opens the chooser", r.frames == 6 and busy(shot("maker_example.png")) > 5)
 
 
+MAP2D = '''
+import os
+from andopy_gui import gl, imgui
+from andopy_gui.maker import project, runtime
+p = project.new(os.path.join(%(work)r, "map2d"), preset="works")
+p.data["factory"]["view"] = "2d"
+view = gl.window(p.title)
+ui = imgui.Renderer(view)
+game = runtime.Game(p, view, ui, editor=True)
+gl.run(view, game.frame)
+'''
+
+
+def test_works_map():
+    seen = {}
+
+    def start(view, g):
+        game = g["game"]
+        m = game.map2d
+        seen["state"], seen["on"] = game.state, m.on
+        seen["look_off"] = not game.mode.look.enabled
+        seen["ready"] = m.sheets.wait(900)
+
+    def build(view, g):
+        from procibattle import factory as F
+        game = g["game"]
+        m, w, p = game.map2d, game.works, game.player
+        seen["sheets"] = m.sheets.progress
+        seen["failed"] = list(m.sheets.failed)
+        seen["ground"] = sum(1 for v in m.ground.values() if v is not None)
+        # build a belt facing east by tapping a free tile two to the player's south-west
+        x, z = (int(v) for v in (float(p.pos[0]) - 2, float(p.pos[2]) - 2))
+        while w.factory.at(x, z) is not None:
+            x -= 1
+        w.building, w.choice, w.turn = True, "belt", F.EAST
+        stone = p.pack.count("stone")
+        m.tap(*m.to_screen(x + 0.5, z + 0.5))
+        q = w.factory.at(x, z)
+        seen["built"] = q is not None and q.kind == "belt" and q.dir == F.EAST and \
+            p.pack.count("stone") == stone - 1
+        m.tap(*m.to_screen(x + 0.5, z + 0.5))          # a tap on it picks it, and Take up takes it away
+        seen["unbuilt"] = w.unbuild() == "belt" and w.factory.at(x, z) is None
+        w.building, w.aim = False, None
+        furnace = next(q for q in w.factory.pieces if q.kind == "furnace")
+        m.tap(*m.to_screen(*furnace.centre()))         # from anywhere: its window
+        seen["menu"] = w.menu is not None and w.menu.piece is furnace
+        w.menu = None
+        seen["from"] = p.pos.copy()
+        m.tap(*m.to_screen(float(p.pos[0]) + 0.2, float(p.pos[2]) + 3.0))    # walk there (down the map)
+        seen["goal"] = m.goal is not None
+        for _ in range(300):                           # let the works run, so belts carry ore
+            w.factory.step(0.1)
+
+    def walked(view, g):
+        game = g["game"]
+        seen["walked"] = float(game.player.pos[2]) - float(seen["from"][2])
+        game.map2d.zoom = 0.8
+
+    def three(view, g):
+        game = g["game"]
+        game.map2d.set(False)
+        seen["off"] = not game.map2d.on and game.mode.look.enabled
+
+    r = harness.run(program("play_map2d.py", MAP2D % {"work": WORK}), frames=70, size=(800, 500),
+                    script={22: [start], 26: [build], 40: [walked], 60: [three]},
+                    save={50: shot("maker_map2d.png"), 66: shot("maker_map2d_3d.png")})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("map2d: ran", r.frames == 70)
+    check("map2d: a level set to 2D starts on the map", seen.get("state") == "play" and seen.get("on"), seen)
+    check("map2d: the map takes the right thumb's drag", seen.get("look_off"), seen)
+    check("map2d: every sheet drawn", seen.get("ready") and not seen.get("failed")
+          and seen.get("sheets", (0, 1))[0] >= 6, seen)
+    check("map2d: the floor is mapped", seen.get("ground", 0) > 200, seen)
+    check("map2d: a tap builds the chosen piece, facing the way Turn set", seen.get("built"), seen)
+    check("map2d: Take up takes away the tapped piece", seen.get("unbuilt"), seen)
+    check("map2d: a tap on a machine opens it from afar", seen.get("menu"), seen)
+    check("map2d: a tap on the ground walks there", seen.get("goal") and 1.5 < seen.get("walked", 0) < 3.5, seen)
+    check("map2d: M goes back to 3D", seen.get("off"), seen)
+    img = np.asarray(pngio.read_png(shot("maker_map2d.png")), dtype=float)[..., :3]
+    check("map2d: the map is drawn", float(img.std()) > 10)
+    check("map2d: and 3D again", busy(shot("maker_map2d_3d.png")) > 10)
+
+
 def main():
     for t in (test_project, test_world, test_crypt, test_village, test_contact, test_skirmish, test_frozen,
               test_ice_walk, test_ice_route, test_ice_foes, test_block_ice, test_frontier, test_homestead, test_delve,
-              test_works, test_claim, test_editor, test_export, test_example):
+              test_works, test_works_map, test_claim, test_editor, test_export, test_example):
         print("--", t.__name__)
         try:
             t()

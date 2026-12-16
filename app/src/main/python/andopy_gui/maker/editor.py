@@ -462,6 +462,8 @@ class Editor:
             _, fac["free"] = imgui.checkbox("Building costs nothing", bool(fac.get("free")))
             _, fac["speed"] = imgui.drag_float("Machine speed", float(fac.get("speed", 1.0) or 1.0), 0.05, 0.1, 10.0,
                                                "x%.2f")
+            _, fac["view"] = _combo("View", fac.get("view") or "3d", ("3d", "2d"),
+                                    ["3D (M shows the 2D map)", "2D map of sprites (M shows 3D)"])
         imgui.separator_text("Export")
         _, self.export_engine = _combo("Engine", self.export_engine, ("andopy",) + export.ENGINES,
                                        ["Andopy game (runs on its own)", "glTF + JSON", "Godot", "Unity", "Web page"])

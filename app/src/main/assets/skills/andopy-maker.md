@@ -158,15 +158,15 @@ entity (props `length`, `fast`) lays a run of belt from where it stands along it
 (prop `length`) a run of rail, and a `cart` entity (prop `auto`) puts a cart on the rail where it stands. With the
 `start` anchor, positions count from the start rounded to whole tiles, so a layout keeps to the grid.
 
-`game.json`'s `factory` is `{"build": false, "free": false, "pieces": [], "speed": 1.0}`. With `build`, G (or
-the Build button) is builder mode: a ghost of the piece shows where it goes, FIRE (space) places it facing the
-way you face (T turns it; hold it while walking to lay a line of belt), X takes up the piece in front (its
-cost and what it held go to your pack), 1-9 and 0 pick a piece (`pieces`: those you may build, [] for all;
-"cart" is a cart on the rail in front). Building costs `procibattle.factory.PIECES` items (a cart `CART_COST`)
-from the pack unless `free`. `speed` is how fast machines work. USE on a machine shows what it holds and does:
-take its output, put things in, choose an assembler's recipe. Belts carry the player too. The belts are
-stepped in native code (`andopy_belts`) where the library is (`game.works.native`), the same as in Python,
-only faster.
+`game.json`'s `factory` is `{"build": false, "free": false, "pieces": [], "speed": 1.0, "view": "3d"}`. With
+`build`, G (or the Build button) is builder mode: a ghost of the piece shows where it goes, FIRE (space)
+places it facing the way you face (T turns it; hold it while walking to lay a line of belt), X takes up the
+piece in front (its cost and what it held go to your pack), 1-9 and 0 pick a piece (`pieces`: those you may
+build, [] for all; "cart" is a cart on the rail in front). Building costs `procibattle.factory.PIECES` items
+(a cart `CART_COST`) from the pack unless `free`. `speed` is how fast machines work. USE on a machine shows
+what it holds and does: take its output, put things in, choose an assembler's recipe. Belts carry the player
+too. The belts are stepped in native code (`andopy_belts`) where the library is (`game.works.native`), the
+same as in Python, only faster.
 
 ```python
 w = game.works
@@ -177,6 +177,17 @@ w.tile(game.player.pos)                    # the tile under a point
 cart = w.add_cart(4, 0, 1)                 # a Cart entity on the rail at (4, 0): cart.cart is the
 cart.cart.push(); cart.cart.cargo          #   procibattle Cart; w.riding is the one the player is in
 ```
+
+The 2D map (`maker.map2d`): M (or the 2D map button) shows a factory level from above as sprites
+(`procibattle.sprites2d` sheets, drawn in the background the first time and cached): the floor, belts and
+what they carry, rails and carts, machines lit or idle, rocks as they're mined, herbs, fields and crops,
+animals and stations; people and foes are marks, the player a white arrow. +x is right and +z (north)
+down. The stick walks up and across the screen; a tap on the ground walks there, on a person or rock
+goes and USEs it, on a machine opens it from anywhere. Building, a tap puts the piece on that tile
+(its top left), facing the way Turn sets; a tap on a piece picks it for Take up. Drag pans, pinch or
+the wheel zooms. `factory.view: "2d"` starts levels on the map. `game.map2d.on`, `.set(True)`,
+`.zoom`, `.sheets` (a `procgen.Sheets2D`). The same sheets in your own 2D game: `procgen.Sheets2D`,
+`procgen.Sheet2D` and `procgen.sheet2d_image` (see andopy-procgen).
 
 A work goal's `made` (`{"copper_bar": 6}`) counts what machines have made. Brasswick Works (`works`) is
 the preset: a copper line whose coal drill the player must link with belt, and an ore cart that

@@ -50,7 +50,7 @@ __all__ = ["build", "kits", "texture", "atlas_pixels", "Static", "Rig", "Rendere
            "clips", "screen_ray", "project", "ray_plane", "ray_box", "quad", "cache_dir", "yaw_matrix", "sockets",
            "Loader", "audio", "samples", "sound", "play", "Music", "SpriteSheet", "effect", "Effects", "Decals",
            "Weather", "Sky", "Water", "landscape", "Terrain", "Viewmodel", "Lod", "lod_chain", "wreck", "emblem_image",
-           "flag_image", "image_texture", "nav"]
+           "flag_image", "image_texture", "nav", "sheet2d_image", "Sheet2D", "Sheets2D"]
 
 
 def _pb():
@@ -1392,6 +1392,161 @@ def image_texture(pixels, smooth=True):
     """A scene.Texture of an image (numpy, RGB or RGBA): procibattle.ui panels, bars, markers and
     selection circles, emblems, portraits... for imgui.image(tex.id, size, (0, 1), (1, 0)) or a quad."""
     return scene.Texture(np.asarray(pixels), smooth=smooth, repeat=False, mipmaps=False)
+
+
+# --------------------------------------------------------------------------- 2D sprite sheets
+
+def sheet2d_image(asset, variant=None, view="topdown", ppm=28, rows=None, directions=None):
+    """A procibattle.sprites2d sheet (RGBA numpy image, info), rendered once and kept on disk. Rows are
+    the asset's clips and states (a rock's cracked and rubble, a belt's left and right corners, a cart's
+    half and full loads...), columns the ways it faces: r0, r90, r180, r270 turn it clockwise on screen
+    (eight directions for animals). rows / directions: only those (see sprites2d.sheet). Seconds of work
+    the first time: use Sheets2D to have it done in the background."""
+    import hashlib
+    import json
+    from procibattle import pngio, sprites2d
+    key = repr((asset, variant, view, ppm, rows, directions))
+    name = f"sheet2d_{asset.replace('/', '_')}_{variant}_{hashlib.sha1(key.encode()).hexdigest()[:10]}"
+    path = os.path.join(cache_dir(), name)
+    try:
+        img = pngio.read_png(path + ".png")
+        with open(path + ".json", encoding="utf-8") as fh:
+            return img, json.load(fh)
+    except (OSError, ValueError):
+        pass
+    img, info = sprites2d.sheet(asset, variant, view, ppm, rows=rows, directions=directions)
+    try:
+        pngio.write_png(path + ".png", img)
+        with open(path + ".json", "w", encoding="utf-8") as fh:
+            json.dump(info, fh)
+    except OSError:
+        pass
+    return img, info
+
+
+class Sheet2D:
+    """A 2D sprite sheet to draw with a Dear ImGui draw list. The texture is made on the first draw (so
+    make one anywhere, draw it while GL runs). Points are on screen, in pixels; scale is screen pixels to
+    a sheet pixel (sheets are drawn at ppm pixels to the metre, so a tile T pixels across is T / ppm).
+
+        belt = procgen.Sheet2D(*procgen.sheet2d_image("factory/belt", "belt"))
+        belt.draw(dl, "work_left", x, y, scale, column=1, frame=belt.frame_at("work_left", t))
+    """
+
+    def __init__(self, image, info):
+        self.image, self.info = image, info
+        self._tex = None
+
+    @property
+    def texture(self):
+        if self._tex is None:
+            self._tex = image_texture(self.image)
+        return self._tex
+
+    def has(self, row):
+        return row in self.info["animations"]
+
+    def frame_at(self, row, t):
+        """The frame of a row's animation t seconds in (it loops, or holds its last frame)."""
+        a = self.info["animations"][row]
+        n = int(t * a["fps"])
+        return n % a["frames"] if a.get("loop", True) else min(n, a["frames"] - 1)
+
+    def uv(self, row, frame=0, column=0):
+        """The uv corners of a cell (GL images are upside down: v runs up)."""
+        h, w = self.image.shape[:2]
+        cw, ch = self.info["cell"]
+        r = self.info["animations"][row]["row"] + frame
+        return (column * cw / w, 1 - r * ch / h), ((column + 1) * cw / w, 1 - (r + 1) * ch / h)
+
+    def draw(self, dl, row, x, y, scale, column=0, frame=0, tint=0xFFFFFFFF):
+        """Draws a cell with its anchor (the model's origin) at screen point (x, y)."""
+        ax, ay = self.info["anchor"]
+        cw, ch = self.info["cell"]
+        uv0, uv1 = self.uv(row, frame, column)
+        dl.add_image(self.texture.id, (x - ax * scale, y - ay * scale),
+                     (x + (cw - ax) * scale, y + (ch - ay) * scale), uv0, uv1, tint)
+
+    def draw_turned(self, dl, row, x, y, scale, clockwise, column=0, frame=0, tint=0xFFFFFFFF):
+        """Draws a cell turned clockwise degrees on screen about its anchor. Top-down, with +x right and +z
+        down, a thing heading yaw (0 toward +z) is column r0 turned by -yaw."""
+        ax, ay = self.info["anchor"]
+        cw, ch = self.info["cell"]
+        a = math.radians(clockwise)
+        c, s = math.cos(a), math.sin(a)
+        pts = [(x + (u * c - v * s) * scale, y + (u * s + v * c) * scale)
+               for u, v in ((-ax, -ay), (cw - ax, -ay), (cw - ax, ch - ay), (-ax, ch - ay))]
+        (u0, v0), (u1, v1) = self.uv(row, frame, column)
+        dl.add_image_quad(self.texture.id, *pts, (u0, v0), (u1, v0), (u1, v1), (u0, v1), tint)
+
+
+class Sheets2D:
+    """2D sprite sheets rendered in a background thread, so a game goes on while they're made: get()
+    gives the Sheet2D, or None while it's still being drawn (ask again next frame).
+
+        sheets = procgen.Sheets2D(ppm=28)
+        rock = sheets.get("work/rock", "copper_vein")          # None at first
+        sheets.progress                                       # (done, asked for)
+    """
+
+    def __init__(self, view="topdown", ppm=28):
+        self.view, self.ppm = view, ppm
+        self.ready, self.failed = {}, {}
+        self._queue, self._asked = [], []
+        self._lock = threading.Lock()
+        self._thread = None
+
+    def _key(self, asset, variant, rows, directions):
+        return (asset, variant, tuple(rows) if rows else None,
+                tuple(tuple(d) for d in directions) if directions else None)
+
+    def get(self, asset, variant=None, rows=None, directions=None):
+        k = self._key(asset, variant, rows, directions)
+        got = self.ready.get(k)
+        if got is not None or k in self.failed:
+            return got
+        with self._lock:
+            if k not in self._asked:
+                self._asked.append(k)
+                self._queue.append(k)
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(target=self._work, name="sheets2d", daemon=True)
+                self._thread.start()
+        return None
+
+    def _work(self):
+        while True:
+            with self._lock:
+                if not self._queue:
+                    self._thread = None
+                    return
+                k = self._queue[0]
+            asset, variant, rows, dirs = k
+            try:
+                img, info = sheet2d_image(asset, variant, self.view, self.ppm, list(rows) if rows else None,
+                                          [tuple(d) for d in dirs] if dirs else None)
+                self.ready[k] = Sheet2D(img, info)
+            except Exception as e:  # noqa: BLE001  no such asset or state: it's drawn without
+                self.failed[k] = e
+            with self._lock:
+                self._queue.pop(0)
+
+    @property
+    def progress(self):
+        return len(self.ready) + len(self.failed), len(self._asked)
+
+    @property
+    def busy(self):
+        return bool(self._queue)
+
+    def wait(self, timeout=None):
+        """Blocks until everything asked for is drawn (tests, loading screens); False on a timeout."""
+        end = None if timeout is None else time.monotonic() + timeout
+        while self._queue:
+            if end is not None and time.monotonic() > end:
+                return False
+            time.sleep(0.01)
+        return True
 
 
 def nav(model, **kw):

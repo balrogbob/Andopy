@@ -219,7 +219,10 @@ class Game:
 
     def __init__(self, project, view, ui, level=0, editor=False, prepared=None):
         from andopy_gui import touch
-        from andopy_gui.maker import modes
+        from andopy_gui.maker import map2d, modes
+        old = getattr(self, "map2d", None)
+        if old is not None:                  # played again: the last play's map lets go of its touches
+            old.leave()
         self.project, self.view, self.ui, self.editor = project, view, ui, editor
         self.pad = touch.layer(view)
         self.keys = keys_for(view)
@@ -244,6 +247,7 @@ class Game:
         self.sky = self.weather = self.music = self.air = None
         self.climate = None                  # maker.climate: snow, ice and exposure outdoors
         self.works = None                    # maker.factory: the level's belts and machines
+        self.map2d = map2d.Map2D(self)       # maker.map2d: the level from above, as sprites (M)
         self.block_ice = None                # voxel_level.Ice: ice on a cold block world's water
         self.digging = None                  # maker.digging: the player digs a block world's blocks
         self.thunder = procgen.WeatherSounds(volume=0.7, warm=False)   # the weather's ambient plays as air
@@ -328,6 +332,9 @@ class Game:
         self.mode.enter_level()
         for e in self.entities:
             self._safe(e.start)
+        self.map2d.enter_level()
+        if self.map2d.available():
+            self.map2d.preload()
         if not self.started:
             self.started = True
             self.scripts.call("on_start", self)
@@ -685,8 +692,13 @@ class Game:
         self.msg_t -= dt
         p = self.player
         p.hurt_t = max(0.0, p.hurt_t - dt)
+        if self.talking is None and self.keys.tap("m") and self.map2d.available():
+            self.map2d.set(not self.map2d.on)
         if self.talking is None and self.shop is None:
-            self.mode.step(dt)
+            if self.map2d.on:
+                self.map2d.step(dt)
+            else:
+                self.mode.step(dt)
         for e in list(self.entities):
             e._tick(dt)
             if e.alive or e.kind in ("enemy", "unit"):
@@ -932,6 +944,9 @@ class Game:
         return (0.02, 0.02, 0.03, 1) if self.level.dark else (0.08, 0.08, 0.1, 1)
 
     def draw_world(self, f):
+        if self.map2d.on:                    # the 2D map is drawn with the HUD
+            scene.clear(self.map2d.clear_colour())
+            return
         r = procgen.renderer()
         self.mode.place_camera(f)
         self.lights(self.cam.position)
@@ -978,6 +993,8 @@ class Game:
 
     def hud(self, f):
         p = self.player
+        if self.map2d.on:
+            self._safe(self.map2d.draw, f)
         dl = imgui.get_foreground_draw_list()
         air = self.climate or self.block_ice
         if air is not None and self.project.mode != "commander":
@@ -1027,6 +1044,7 @@ class Game:
             self.bag_open = not self.bag_open
         work.hud_status(self)
         self.works.hud_status()
+        self.map2d.hud_status()
         if self.msg_t > 0:
             imgui.text_wrapped(self.msg)
         near = self.usable_near() if self.project.mode != "commander" else None
@@ -1251,6 +1269,7 @@ class Game:
     def finish(self):
         """Lets go of the touch regions and sounds (the editor calls this when play stops)."""
         self.mode.leave()
+        self.map2d.leave()
         self.stop_sounds()
         self.running = False
 

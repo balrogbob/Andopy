@@ -7,7 +7,8 @@ entity (kind "machine", class Machine) for each machine, so USE works on it like
 
 In game.json:
     factory      {"build": let the player build, "free": building costs nothing, "pieces": [the pieces
-                 they may build] ([] for all), "speed": how fast machines work}
+                 they may build] ([] for all), "speed": how fast machines work, "view": "2d" to play
+                 on the 2D map (maker.map2d; M switches between it and 3D)}
     machine      an entity (props machine: drill, furnace, assembler, crate, hopper, splitter; recipe:
                  an assembler's recipe): put on the grid where it stands, facing its yaw rounded to
                  north, east, south or west. A drill mines the rock under it (a rock entity there is
@@ -46,7 +47,7 @@ from andopy_gui.maker.entities import Behaviour, _np
 from procibattle import factory as F
 from procibattle import work as W
 
-DEFAULTS = {"build": False, "free": False, "pieces": [], "speed": 1.0}
+DEFAULTS = {"build": False, "free": False, "pieces": [], "speed": 1.0, "view": "3d"}
 KEYS = "1234567890"
 CART = "cart"           # the builder's last choice: not a piece, a cart on a rail
 ITEM_SIZE = 0.26     # metres an item on a belt measures across
@@ -104,6 +105,7 @@ class Works:
         self.covered = {}         # piece -> rock entities under it
         self.building, self.choice, self.turn = False, "belt", 0
         self.last_tile, self.menu = None, None
+        self.aim = None           # a tile picked on the 2D map (maker.map2d): building aims there
         self.time = 0.0
         self._sizes = {}
         for e in game.entities:   # ore in the ground: the rocks
@@ -256,6 +258,9 @@ class Works:
         """Where a piece goes: centred on the point 2 m in front of the player, facing as they face."""
         p = self.game.player
         a = math.radians(p.yaw)
+        if self.aim is not None:  # on the 2D map: the tapped tile, facing the way Turn set
+            d = self.turn % 4
+            return self.aim[0], self.aim[1], d    # its first tile (the top left of a machine)
         d = (F.dir_of(p.yaw) + self.turn) % 4
         if self.choice == CART:
             return self.front_tile() + (d,)
@@ -327,7 +332,7 @@ class Works:
         """Takes away the piece in front of the player: its cost and contents go to the pack."""
         g = self.game
         from andopy_gui.maker import activities
-        x, z = self.front_tile()
+        x, z = self.aim if self.aim is not None else self.front_tile()
         p = self.factory.at(x, z)
         if p is None:
             x, z, _ = self.target()
@@ -394,8 +399,13 @@ class Works:
             self._carry(dt)
         if self.riding is not None:
             self._ride()
-        if self.menu is not None and (not self.menu.alive or g.player.distance(self.menu) > self.menu.reach + 1.5):
+        far = g.player.distance(self.menu) > self.menu.reach + 1.5 if self.menu is not None else False
+        if self.menu is not None and (not self.menu.alive or far and not self._on_map()):
             self.menu = None
+
+    def _on_map(self):
+        m = getattr(self.game, "map2d", None)
+        return m is not None and m.on
 
     # ------------------------------------------------------------------ riding
     def get_on(self, cart):
@@ -504,7 +514,7 @@ class Works:
             spec = {"asset": "factory/rail", "variant": "rail", "seed": 0, "params": {"shape": shape}}
             g.models.get(spec, "blue", False).draw(r, procgen.yaw_matrix(cx, self.heights.get((p.x, p.z), 0.0), cz,
                                                                         k * 90.0))
-        if self.building:
+        if self.building and not self._on_map():
             self._ghost(r)
 
     def _ghost(self, r):
@@ -571,7 +581,10 @@ class Works:
         price = "free" if settings(g.project).get("free") else ", ".join(
             f"{v} {W.label(k).lower()} ({g.player.pack.count(k)})" for k, v in cost(self.choice).items())
         x, z, d = self.target()
-        imgui.text(f"{label(self.choice)}: {what(self.choice)}. Costs {price}. Facing {F.DIR_NAMES[d]}.")
+        facing = ("down", "right", "up", "left")[d] if self._on_map() else F.DIR_NAMES[d]
+        imgui.text(f"{label(self.choice)}: {what(self.choice)}. Costs {price}. Facing {facing}.")
+        if self._on_map():
+            imgui.text_disabled("Tap the map to build there; tap a piece, then Take up, to take it away.")
         if imgui.button("Turn (T)"):
             self.turn = (self.turn + 1) % 4
         imgui.same_line()

@@ -22,7 +22,8 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
                           to start with, "speed": how fast crops grow, animals get ready, rocks come back}
     factory               belts and machines (procibattle.factory; maker/factory.py): {"build": the player
                           may build them (G), "free": at no cost, "pieces": what they may build ([]: all),
-                          "speed": how fast machines work}
+                          "speed": how fast machines work, "view": "3d", or "2d" to start on the 2D map
+                          (maker/map2d.py: sprites from above; M switches)}
     levels                [level, ...] played in order; a level is
         name
         generator         {"asset", "variant", "seed", "params"}: any level asset (LEVEL_ASSETS)
@@ -176,7 +177,7 @@ def default_data(mode="first_person", title="My game"):
         "army": [],
         "loot": {"on": True, "era": "auto", "drop_chance": 0.25, "chest_chance": 0.6, "luck": 0.0, "start": None},
         "work": {"capacity": 24, "tools": [], "items": {}, "speed": 1.0},
-        "factory": {"build": False, "free": False, "pieces": [], "speed": 1.0},
+        "factory": {"build": False, "free": False, "pieces": [], "speed": 1.0, "view": "3d"},
         "levels": [new_level("Level 1")],
         "scripts": [],
         # the editor's own settings (no effect on the game): keep_height stops a dragged thing
