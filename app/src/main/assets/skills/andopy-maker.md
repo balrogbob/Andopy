@@ -43,6 +43,8 @@ Outdoor levels (regions, planet landing sites, sports grounds) have a climate (`
   warmth fast and climb out onto the shore or thicker ice. Open water stops walkers at its edge.
   Foes and units route across frozen rivers and lakes too: `game.route` flow fields take in frozen
   water (`climate.water_cells`) and leave out open water, and are made again as the ice forms or thaws.
+  Thin ice gives way under foes and units as well (`climate.foes_on_ice`): sooner under big ones, at
+  once under tanks, and icy water below 15 C hurts them each second until they climb out.
 - `environment["hazards"]` (`"auto"`: below 4 C or above 42 C): `player.warmth` (0..100) drains in the
   cold (more in wind and blizzards) and in great heat, and comes back under roofs, by warm lights
   (`light` entities and level lamps whose colour is warmer than blue) and in mild air; at 0 it costs

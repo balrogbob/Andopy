@@ -693,6 +693,7 @@ class Game:
         self.thunder.update(dt)
         if self.climate is not None:
             self.climate.step(dt)
+            self.climate.foes_on_ice(self.entities, dt)
             if self.project.mode != "commander":
                 self.climate.ice_under(p, dt)
                 self.climate.expose(p, dt)

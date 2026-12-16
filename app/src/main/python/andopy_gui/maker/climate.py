@@ -7,7 +7,8 @@ outdoor level (None indoors and in block worlds, which have their own snow).
   (water_cells feeds Game's flow fields; they are made again as the ice changes): thick ice
   (andopy_surface.SUPPORT, 5 cm) safely; thin ice cracks under the player and gives way after a
   moment, dropping them into the icy water to swim (slowly, and freezing) to the shore or thicker
-  ice. Open water stops walkers at its edge.
+  ice. Open water stops walkers at its edge. Thin ice gives way under foes and units too
+  (foes_on_ice), and icy water hurts them.
 - Cold air, wind and blizzards chill the player: their warmth (0..100) drains below freezing and
   comes back under a roof, beside a fire or a warm light, or in mild air. At 0 it costs health. Very hot
   places (deserts, lava fields) do the same with heat.
@@ -262,6 +263,39 @@ class Climate:
         if swim and not self.swimming and self.thin_t == 0.0:
             g.play("splash", 0.6)
         self.swimming = swim
+
+    def foes_on_ice(self, entities, dt):
+        """Thin ice under foes and units (enemy and unit entities) cracks and gives way too, sooner under
+        big ones (a tank goes straight through); in icy water they swim slowly and the cold hurts them."""
+        g = self.game
+        for e in entities:
+            if not e.alive or e.kind not in ("enemy", "unit"):
+                continue
+            x, z = float(e.pos[0]), float(e.pos[2])
+            w = self.liquid(x, z)
+            t0 = getattr(e, "_thin_t", 0.0)
+            if w is not None and w[0] == "thin" and abs(float(e.pos[1]) - (w[1] + 0.03)) < 0.2:
+                heavy = 8.0 if getattr(e, "tank", False) else max(0.5, e.scale)
+                e._thin_t = t0 + dt * heavy
+                if int(t0 / 0.4) != int(e._thin_t / 0.4):
+                    g.play("footstep_gravel", 0.5, random.uniform(0.35, 0.5), at=e.pos)
+                if e._thin_t >= GIVE:
+                    e._thin_t = 0.0
+                    self.break_ice(e.pos, 1.2 * max(1.0, e.scale) * (1.8 if getattr(e, "tank", False) else 1.0))
+                    e.pos = e.pos.copy()
+                    e.pos[1] = w[1] - 0.5
+                    if getattr(e, "_vel", None) is not None:
+                        e._vel = e._vel * 0.2
+                    g.play("splash", 0.9, random.uniform(0.75, 0.95), at=e.pos)
+                    g.effect("splash", e.pos + np.array([0, 0.5, 0], dtype=np.float32), 1.6 * max(1.0, e.scale))
+                    e.say(f"The ice gives way under {e.name}!", 4.0)
+                continue
+            e._thin_t = 0.0
+            if self.temp < 15.0 and self.level.swimming(e.pos):        # icy water: a hit every second
+                e._chill = getattr(e, "_chill", 0.0) + dt
+                if e._chill >= 1.0:
+                    e._chill -= 1.0
+                    e.hurt(max(1.0, (15.0 - self.temp) * 0.25))
 
     def break_ice(self, pos, radius):
         """Opens the ice (and drops its snow) within radius metres of pos."""

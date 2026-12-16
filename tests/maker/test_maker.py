@@ -789,6 +789,75 @@ def test_ice_route():
     check("ice route: and routes no longer cross it", seen.get("open_reach") is False, seen)
 
 
+def test_ice_foes():
+    """Thin ice gives way under foes too (bigger ones sooner); thick ice holds them; icy water hurts them."""
+    seen = {}
+
+    def place(view, g):
+        game = g["game"]
+        c, lv = game.climate, game.level
+        if lv.liquid is None:
+            return
+        s = c.surface
+        wet = s.water > s.ground
+        s.ice[wet] = 0.12
+        js, is_ = np.nonzero(wet)
+        spots = []
+        for j, i in zip(js, is_):
+            if wet[max(0, j - 1):j + 2, max(0, i - 1):i + 2].all() and all(
+                    abs(j - a) > 7 or abs(i - b) > 7 for a, b in spots):
+                spots.append((j, i))
+            if len(spots) == 3:
+                break
+        seen["spots"] = len(spots)
+        if len(spots) < 3:
+            return
+        foes = []
+        for k, (j, i) in enumerate(spots):
+            if k < 2:
+                s.ice[max(0, j - 1):j + 2, max(0, i - 1):i + 2] = 0.03        # thin
+            x, z = s.origin[0] + i * s.cell, s.origin[1] + j * s.cell
+            e = game.spawn("enemy", (x, float(s.water[j, i]) + 0.03, z), health=100)
+            e.scale = 2.0 if k == 1 else 1.0
+            foes.append(e)
+        c._cache.clear()
+        seen["foes"] = foes
+
+    def early(view, g):
+        f = seen.get("foes")
+        if f:
+            lv = g["game"].level
+            seen["early"] = [lv.swimming(e.pos) for e in f]
+
+    def mid(view, g):
+        f = seen.get("foes")
+        if f:
+            game = g["game"]
+            seen["mid"] = [game.level.swimming(e.pos) for e in f]
+            seen["hole"] = game.climate.liquid(float(f[0].pos[0]), float(f[0].pos[2]))
+
+    def later(view, g):
+        f = seen.get("foes")
+        if f:
+            game = g["game"]
+            seen["health"] = [e.health for e in f]
+            seen["errors"] = game.scripts.errors
+
+    harness.run(program("play_coast_foes.py", COAST % {"work": WORK}), frames=200, size=(640, 400),
+                save={198: shot("maker_ice_foes.png")}, script={30: [place], 52: [early], 76: [mid], 196: [later]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print({k: v for k, v in seen.items() if k != "foes"})
+    check("ice foes: three spots out on the water", seen.get("spots") == 3, seen)
+    check("ice foes: a big foe breaks thin ice sooner", seen.get("early") == [False, True, False], seen)
+    check("ice foes: thin ice gives way under a foe", seen.get("mid", [0])[0] is True, seen)
+    check("ice foes: thick ice holds one", seen.get("mid", [0, 0, True])[2] is False, seen)
+    check("ice foes: a hole in the ice where it went in", (seen.get("hole") or ("",))[0] == "water", seen)
+    hp = seen.get("health", [100, 100, 100])
+    check("ice foes: icy water hurts foes, not those on the ice", hp[0] < 100 and hp[1] < 100 and hp[2] == 100,
+          seen)
+    check("ice foes: no script errors", not seen.get("errors"), seen)
+
+
 def test_frontier():
     seen = {}
 
@@ -853,7 +922,7 @@ def test_example():
 
 def main():
     for t in (test_project, test_world, test_crypt, test_village, test_contact, test_skirmish, test_frozen,
-              test_ice_walk, test_ice_route, test_frontier, test_editor, test_export, test_example):
+              test_ice_walk, test_ice_route, test_ice_foes, test_frontier, test_editor, test_export, test_example):
         print("--", t.__name__)
         try:
             t()
