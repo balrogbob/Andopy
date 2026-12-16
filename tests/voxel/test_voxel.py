@@ -200,6 +200,45 @@ def test_fluids():
     check("fluids: a body in water", "water" in w.fluids((16.5, 3.0, 16.5)) or "water" in w.fluids((11.5, 3, 10.5)))
 
 
+def test_snow():
+    b = vx.default_blocks()
+    w = vx.World((16, 32, 16), b)
+    w.fill((0, 0, 0), (15, 9, 15), "dirt")
+    w.set(3, 10, 3, "torch")
+    w.set(8, 10, 8, "tall_grass")
+    w.step()
+    layer, snow = b.id("snow_layer"), b.id("snow")
+    check("snow: settles in layers", w.snow(16 * 16 * 2) > 400 and (w.ids[:, :, 10] == layer).sum() > 150)
+    check("snow: buries grass", w.get(8, 10, 8) in (layer, snow))
+    check("snow: not by a torch", w.get(4, 10, 3) == 0 and w.get(3, 10, 3) == b.id("torch"))
+    for _ in range(40):
+        w.snow(16 * 16)
+    above = (w.ids[:, :, 11] == snow) | (w.ids[:, :, 11] == layer)
+    check("snow: sixteen layers make a block, and more layer on top",
+          (w.ids[:, :, 10] == snow).sum() > 200 and above.sum() > 200)
+    # standing on half a block of snow, stepping up onto a thinner drift
+    w = vx.World((8, 16, 8), b)
+    w.fill((0, 0, 0), (7, 4, 7), "dirt")
+    for x in range(8):
+        for z in range(4):
+            w.set(x, 5, z, "snow_layer", 8)
+    w.set(4, 5, 6, "snow_layer", 5)
+    pos = np.array([4.0, 9.0, 2.0], np.float32)
+    for _ in range(40):
+        pos, hits = w.move(pos, np.array([0, -0.3, 0], np.float32))
+    check("snow: stand on its top", abs(pos[1] - 5.5) < 0.01)
+    pos = np.array([4.5, 5.0, 4.5], np.float32)
+    for _ in range(10):
+        pos, hits = w.move(pos, np.array([0, -0.1, 0.25], np.float32), step=0.6)
+    check("snow: step up onto a drift", abs(pos[1] - (5 + 5 / 16)) < 0.06 and pos[2] > 6.0)
+    w.mesh_chunk(0, 0)
+    data, quads = w.layer_mesh()
+    check("snow: its own quads, a sixteenth at a time", quads >= 33 and np.isclose(data[:, 2].max(), 5.5)
+          and data.shape == (quads * 4, 9))
+    w.snow(2000, melt=True)
+    check("snow: melts away", not (w.ids == b.id("snow_layer")).any())
+
+
 def test_mesh():
     w = vx.World((32, 24, 32))
     w.fill((0, 0, 0), (31, 4, 31), "dirt")
@@ -212,6 +251,18 @@ def test_mesh():
     (opaque, blend), _ = w.mesh_chunk(0, 0)
     check("mesh: plants add quads, and the ground under them stays", opaque[1] >= base + 2, opaque[1])
     check("mesh: water goes in the blended mesh, faces against the ground hidden", blend[1] == 5, blend[1])
+    # shallow water is a lower slab: the ground under it must still be drawn (it showed the void)
+    w.fill((10, 4, 10), (13, 5, 13), "air")
+    w.fill((10, 4, 10), (13, 4, 13), "water")
+    (deep, _), _ = w.mesh_chunk(0, 0)
+    for x in range(10, 14):
+        for z in range(10, 14):
+            w.set(x, 4, z, "water", 3)
+    (shallow, sb), _ = w.mesh_chunk(0, 0)
+    check("mesh: the ground under shallow water stays", shallow[1] == deep[1])
+    w.fill((10, 3, 10), (13, 3, 13), "water")
+    (_, over), _ = w.mesh_chunk(0, 0)
+    check("mesh: no floor between shallow water and the water under it", over[1] == sb[1])
     w.set(20, 6, 20, "stone")
     check("dirty chunks: the one a change touched", (1, 1) in w.dirty_chunks((8, 8)), w.dirty_chunks((8, 8)))
     lib = vx._load()
@@ -240,7 +291,7 @@ def test_image():
 
 
 def main():
-    for t in (test_blocks, test_world, test_light, test_sky, test_fluids, test_mesh, test_save, test_image):
+    for t in (test_blocks, test_world, test_light, test_sky, test_fluids, test_snow, test_mesh, test_save, test_image):
         try:
             t()
         except Exception:

@@ -35,6 +35,9 @@
 #define STBVOX_CONFIG_DISABLE_TEX2
 #define STBVOX_CONFIG_FOG_SMOOTHSTEP
 #define STBVOX_CONFIG_LIGHTING      /* light comes from a 3D texture: see vx_light_texels */
+/* block types that can be seen through: their shape never hides a neighbour's face (set by vx_mesh_chunk) */
+static uint8_t see_through[256];
+#define STBVOX_CONFIG_SEE_THROUGH(bt) see_through[bt]
 #include "stb/stb_voxel_render.h"
 
 #define STB_PERLIN_IMPLEMENTATION
@@ -66,6 +69,7 @@ enum {
     F_LAVA = 8,
     F_PLANT = 16,     /* fluids wash it away */
     F_TARGET = 32,    /* rays hit it */
+    F_LAYER = 64,     /* thin layers (snow): meta 1..15 sixteenths high, the 16th makes it its full block */
     F_FLUID = F_WATER | F_LAVA,
 };
 
@@ -76,6 +80,7 @@ enum { G_STONE, G_DIRT, G_GRASS, G_SAND, G_WATER, G_LOG, G_LEAVES, G_COAL, G_IRO
 typedef struct {
     uint8_t flags, emit, geom, selector;
     uint8_t glow[3], flicker;             /* the colour of the light it gives off, and how much it flickers */
+    uint8_t full;                         /* a layer kind: the block sixteen layers make */
 } vx_kind;
 
 typedef struct {
@@ -109,6 +114,8 @@ typedef struct {
     uint8_t *scratch[2];
     vx_bytes out[2];
     int quads[2];
+    vx_bytes layer_out;                   /* the last chunk's layer quads (vx_layer_quads, vx_layer_data) */
+    int layer_quads;
     float transform[3][3];
 } vx_world;
 
@@ -202,7 +209,7 @@ VX_API void vx_free(vx_world *w) {
     if (!w) return;
     free(w->id); free(w->meta); free(w->light); free(w->queued); free(w->source); free(w->dirty);
     free(w->pad_type); free(w->pad_geom); free(w->pad_light); free(w->scratch[0]); free(w->scratch[1]);
-    free(w->out[0].data); free(w->out[1].data);
+    free(w->out[0].data); free(w->out[1].data); free(w->layer_out.data);
     free(w->fluid_now.v); free(w->fluid_next.v);
     free(w);
 }
@@ -230,6 +237,14 @@ VX_API void vx_define(vx_world *w, int id, int flags, int emit, int geom, int se
         w->tex[id][f] = tex6 ? tex6[f] : 0;
         w->color[id][f] = color6 ? color6[f] : 0;
     }
+}
+
+/* Makes a kind layered (F_LAYER): meta 1..15 sixteenths of a block high; the sixteenth layer turns it into
+ * full (snow layers into a snow block). */
+VX_API void vx_define_layer(vx_world *w, int id, int full) {
+    if (id < 1 || id > 255) return;
+    w->kind[id].flags |= F_LAYER;
+    w->kind[id].full = (uint8_t)full;
 }
 
 /* The colour of the light a block kind gives off (the brightest channel should be 255) and how much it
@@ -782,6 +797,55 @@ VX_API void vx_generate(vx_world *w, int seed, const int *ids, float sea, float 
     vx_relight_all(w);
 }
 
+/* ------------------------------------------------------------------ snow */
+
+/* Snow settling (or melting, if melt) on count random columns of the box [x0, x1) x [z0, z1): each flake
+ * adds a layer of kind layer on the column's top block, or onto the layers there (sixteen of them make
+ * its full block, and new layers start on that). Flakes don't settle on fluids, plants that give light
+ * or next to warm light (block light 11 or more); grass and flowers are buried. Melting takes a layer off
+ * a column's top. Returns how many columns changed. */
+VX_API int vx_snow(vx_world *w, int layer, int count, int x0, int z0, int x1, int z1, int melt) {
+    if (layer < 1 || layer > 255 || !(w->kind[layer].flags & F_LAYER)) return 0;
+    if (x0 < 0) x0 = 0;
+    if (z0 < 0) z0 = 0;
+    if (x1 > w->sx) x1 = w->sx;
+    if (z1 > w->sz) z1 = w->sz;
+    if (x1 <= x0 || z1 <= z0) return 0;
+    int full = w->kind[layer].full, changed = 0;
+    for (int n = 0; n < count; ++n) {
+        int x = x0 + (int)(next_rand(w) % (uint32_t)(x1 - x0));
+        int z = z0 + (int)(next_rand(w) % (uint32_t)(z1 - z0));
+        int y = vx_top(w, x, z, 1) - 1;
+        if (y < 0) continue;
+        int i = at(w, x, y, z), id = w->id[i], f = w->kind[id].flags;
+        if (melt) {
+            if (id != layer) continue;
+            vx_set(w, x, y, z, w->meta[i] > 1 ? layer : 0, w->meta[i] - 1);
+            ++changed;
+            continue;
+        }
+        if (f & F_FLUID) continue;
+        if (id == layer) {
+            if ((w->light[i] & 15) >= 11) continue;
+            if (w->meta[i] >= 15) vx_set(w, x, y, z, full, 0);
+            else vx_set(w, x, y, z, layer, w->meta[i] + 1);
+            ++changed;
+            continue;
+        }
+        if ((f & F_PLANT) && !w->kind[id].emit) {  /* buried */
+            if ((w->light[i] & 15) >= 11) continue;
+            vx_set(w, x, y, z, layer, 1);
+            ++changed;
+            continue;
+        }
+        if (!(f & F_SOLID) || y + 1 >= w->sy) continue;
+        if ((w->light[i + 1] & 15) >= 11) continue;
+        vx_set(w, x, y + 1, z, layer, 1);
+        ++changed;
+    }
+    return changed;
+}
+
 /* ------------------------------------------------------------------ meshing */
 
 static int geom_of(const vx_world *w, int id, int meta, int above) {
@@ -789,6 +853,73 @@ static int geom_of(const vx_world *w, int id, int meta, int above) {
     if ((w->kind[id].flags & F_FLUID) && meta < 8 && above != id) return meta <= 4 ? STBVOX_GEOM_slab_lower : g;
     return g;
 }
+
+/* Layer quads: 4 vertices of 9 floats each: position in stb_voxel_render's space (x, z, y up), texture u, v
+ * and layer, and the face's normal (same space). */
+#define LAYER_FLOATS 36
+
+static int layer_quad(vx_bytes *out, const float c[4][3], float v0, float v1, int tex, float nx, float ny,
+                      float nz) {
+    float q[LAYER_FLOATS];
+    static const float us[4] = {0, 1, 1, 0};
+    for (int k = 0; k < 4; ++k) {
+        float *o = q + k * 9;
+        o[0] = c[k][0]; o[1] = c[k][2]; o[2] = c[k][1];
+        o[3] = us[k]; o[4] = k < 2 ? v0 : v1; o[5] = (float)tex;
+        o[6] = nx; o[7] = nz; o[8] = ny;
+    }
+    return bytes_append(out, (const uint8_t *)q, sizeof(q));
+}
+
+/* Meshes the layered blocks (snow) of chunk (cx, cz): stb_voxel_render can't make a block a sixteenth
+ * high, so they get their own quads (vx_layer_quads, vx_layer_data). Returns 0 if out of memory. */
+static int mesh_layers(vx_world *w, int cx, int cz) {
+    w->layer_out.len = 0;
+    w->layer_quads = 0;
+    static const int dirs[4][3] = {{1, 0, 0}, {0, 0, 1}, {-1, 0, 0}, {0, 0, -1}};  /* east north west south */
+    for (int x = cx * CHUNK; x < cx * CHUNK + CHUNK && x < w->sx; ++x)
+        for (int z = cz * CHUNK; z < cz * CHUNK + CHUNK && z < w->sz; ++z) {
+            int col = at(w, x, 0, z);
+            for (int y = 0; y < w->sy; ++y) {
+                int id = w->id[col + y];
+                if (!(w->kind[id].flags & F_LAYER) || !w->meta[col + y]) continue;
+                float h = w->meta[col + y] / 16.0f, top = y + h;
+                /* the top */
+                if (y + 1 >= w->sy || !(w->kind[w->id[col + y + 1]].flags & F_OPAQUE)) {
+                    const float c[4][3] = {{x, top, z}, {x + 1, top, z}, {x + 1, top, z + 1}, {x, top, z + 1}};
+                    if (!layer_quad(&w->layer_out, c, 0, 1, w->tex[id][4], 0, 1, 0)) return 0;
+                    w->layer_quads++;
+                }
+                /* the sides, down to the neighbour's own layers */
+                for (int d = 0; d < 4; ++d) {
+                    int nx = x + dirs[d][0], nz = z + dirs[d][2];
+                    if (!inside(w, nx, y, nz)) continue;
+                    int ni = at(w, nx, y, nz), nid = w->id[ni];
+                    if (w->kind[nid].flags & F_OPAQUE) continue;
+                    float lo = y + ((w->kind[nid].flags & F_LAYER) ? w->meta[ni] / 16.0f : 0.0f);
+                    if (lo >= top) continue;
+                    float ax = x + (dirs[d][0] > 0), az = z + (dirs[d][2] > 0);
+                    float bx = ax + (dirs[d][2] != 0 ? 1.0f : 0.0f), bz = az + (dirs[d][0] != 0 ? 1.0f : 0.0f);
+                    const float c[4][3] = {{ax, lo, az}, {bx, lo, bz}, {bx, top, bz}, {ax, top, az}};
+                    if (!layer_quad(&w->layer_out, c, 1.0f - (lo - y), 1.0f - h, w->tex[id][d],
+                                    (float)dirs[d][0], 0, (float)dirs[d][2]))
+                        return 0;
+                    w->layer_quads++;
+                }
+                /* the bottom, over anything that can be seen through */
+                if (y > 0 && !(w->kind[w->id[col + y - 1]].flags & F_OPAQUE)) {
+                    const float c[4][3] = {{x, y, z}, {x, y, z + 1}, {x + 1, y, z + 1}, {x + 1, y, z}};
+                    if (!layer_quad(&w->layer_out, c, 0, 1, w->tex[id][5], 0, -1, 0)) return 0;
+                    w->layer_quads++;
+                }
+            }
+        }
+    return 1;
+}
+
+VX_API int vx_layer_quads(vx_world *w) { return w->layer_quads; }
+
+VX_API uint8_t *vx_layer_data(vx_world *w) { return w->layer_out.data; }
 
 /* Meshes chunk (cx, cz) (16 x 16 columns, the world's full height): mesh 0 holds the opaque faces, mesh 1
  * the blended ones (vx_mesh_quads, vx_mesh_data). Clears the chunk's dirty mark. Returns 1, or 0 if out of
@@ -824,6 +955,7 @@ VX_API int vx_mesh_chunk(vx_world *w, int cx, int cz) {
             w->pad_geom[base + PZ - 1] = 0;
             w->pad_light[base + PZ - 1] = 255;
         }
+    for (int k = 0; k < 256; ++k) see_through[k] = k && !(w->kind[k].flags & F_OPAQUE);
     stbvox_mesh_maker *mm = &w->mm;
     stbvox_init_mesh_maker(mm);
     stbvox_input_description *in = stbvox_get_input_description(mm);
@@ -851,6 +983,7 @@ VX_API int vx_mesh_chunk(vx_world *w, int cx, int cz) {
     w->quads[0] = (int)(w->out[0].len / QUAD_BYTES);
     w->quads[1] = (int)(w->out[1].len / QUAD_BYTES);
     stbvox_get_transform(mm, w->transform);
+    if (!mesh_layers(w, cx, cz)) return 0;
     w->dirty[cx * w->ncz + cz] = 0;
     return 1;
 }
@@ -909,15 +1042,36 @@ static int solid_at(const vx_world *w, int x, int y, int z) {
     return (w->kind[w->id[at(w, x, y, z)]].flags & F_SOLID) != 0;
 }
 
-/* Whether any solid block overlaps the box [x0,x1) x [y0,y1) x [z0,z1). */
+/* The height of a block's solid part in its cell: 1, a layer's sixteenths, or 0 if it isn't solid. */
+static float solid_height(const vx_world *w, int x, int y, int z) {
+    if (!solid_at(w, x, y, z)) return 0.0f;
+    if (!inside(w, x, y, z)) return 1.0f;
+    int i = at(w, x, y, z);
+    return (w->kind[w->id[i]].flags & F_LAYER) ? w->meta[i] / 16.0f : 1.0f;
+}
+
+/* Whether any solid block overlaps the box [x0,x1) x [y0,y1) x [z0,z1) (a layer only up to its top). */
 VX_API int vx_box_solid(vx_world *w, float x0, float y0, float z0, float x1, float y1, float z1) {
     int ax = (int)floorf(x0), ay = (int)floorf(y0), az = (int)floorf(z0);
     int bx = (int)floorf(x1 - 1e-4f), by = (int)floorf(y1 - 1e-4f), bz = (int)floorf(z1 - 1e-4f);
     for (int x = ax; x <= bx; ++x)
         for (int y = ay; y <= by; ++y)
-            for (int z = az; z <= bz; ++z)
-                if (solid_at(w, x, y, z)) return 1;
+            for (int z = az; z <= bz; ++z) {
+                float h = solid_height(w, x, y, z);
+                if (h > 0.0f && y0 < y + h) return 1;
+            }
     return 0;
+}
+
+/* The top of the highest solid part in row y under the box's footprint (y + 1 for a full block). */
+static float floor_top(vx_world *w, float x0, float z0, float x1, float z1, int y) {
+    float top = (float)y + 1.0f, best = -1.0f;
+    for (int x = (int)floorf(x0); x <= (int)floorf(x1 - 1e-4f); ++x)
+        for (int z = (int)floorf(z0); z <= (int)floorf(z1 - 1e-4f); ++z) {
+            float h = solid_height(w, x, y, z);
+            if (h > 0.0f && y + h > best) best = y + h;
+        }
+    return best < 0.0f ? top : best;
 }
 
 /* Fluids the box touches: bit 0 water, bit 1 lava. */
@@ -980,7 +1134,11 @@ VX_API int vx_move(vx_world *w, float *pos, float half, float height, const floa
             }
             /* snap against the block face */
             if (a == 1) {
-                if (v < 0) { pos[1] = floorf(p[1]) + 1.0f + eps; if (pos[1] > p[1] - v) pos[1] = p[1] - v; hit |= 2; }
+                if (v < 0) {
+                    pos[1] = floor_top(w, p[0] - half, p[2] - half, p[0] + half, p[2] + half, (int)floorf(p[1])) + eps;
+                    if (pos[1] > p[1] - v) pos[1] = p[1] - v;
+                    hit |= 2;
+                }
                 else {
                     pos[1] = floorf(p[1] + height) - height - eps;
                     if (pos[1] < p[1] - v) pos[1] = p[1] - v;

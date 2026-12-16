@@ -63,9 +63,10 @@ FACES = ("east", "north", "west", "south", "up", "down")
 GENERATE = ("stone", "dirt", "grass", "sand", "water", "log", "leaves", "coal_ore", "iron_ore", "gravel", "bedrock",
             "lava", "snow", "tall_grass", "flower", "gold_ore")
 
-_SOLID, _OPAQUE, _WATER, _LAVA, _PLANT, _TARGET = 1, 2, 4, 8, 16, 32
+_SOLID, _OPAQUE, _WATER, _LAVA, _PLANT, _TARGET, _LAYER = 1, 2, 4, 8, 16, 32, 64
 # stb_voxel_render geometry
-_GEOM = {"empty": 0, "cube": 2, "transparent": 3, "slab_upper": 4, "slab_lower": 5, "cross": 10, "leaves": 11}
+_GEOM = {"empty": 0, "cube": 2, "transparent": 3, "slab_upper": 4, "slab_lower": 5, "cross": 10, "leaves": 11,
+         "layer": 0}
 _UNIFORMS = ("face_data", "transform", "tex_array", "texscale", "color_table", "normals", "texgen", "ambient",
              "camera_pos")
 _SWAP = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, 1, 0, 0], [0, 0, 0, 1]], dtype=np.float32)  # stbvox z up <-> y up
@@ -97,7 +98,8 @@ def _load():
         "vx_fluid_step": (I, [P, I]), "vx_fluid_pending": (I, [P]), "vx_wake_fluids": (None, [P]),
         "vx_generate": (None, [P, I, IP, F, F, F, I]),
         "vx_mesh_chunk": (I, [P, I, I]), "vx_mesh_quads": (I, [P, I]), "vx_mesh_data": (P, [P, I]),
-        "vx_mesh_transform": (None, [P, FP]),
+        "vx_mesh_transform": (None, [P, FP]), "vx_layer_quads": (I, [P]), "vx_layer_data": (P, [P]),
+        "vx_define_layer": (None, [P, I, I]), "vx_snow": (I, [P, I, I, I, I, I, I, I]),
         "vx_raycast": (I, [P, F, F, F, F, F, F, F, I, IP, FP]),
         "vx_box_solid": (I, [P, F, F, F, F, F, F]), "vx_box_fluids": (I, [P, F, F, F, F, F, F]),
         "vx_move": (I, [P, FP, F, F, FP, F]),
@@ -148,7 +150,9 @@ class Block:
     """A kind of block. textures: one tile name for every face, (top, side, bottom), or {face: name} (faces:
     east, north, west, south, up, down; "side" fills the four sides). Tile names are procibattle's materials
     (paint_tile lists the extras). shape: cube, cross (a plant: two crossed quads), slab, leaves (a cube that
-    shows the faces between neighbours) or transparent (glass: hides faces between neighbours).
+    shows the faces between neighbours), transparent (glass: hides faces between neighbours) or layer (thin
+    layers, a sixteenth of a block each, kept in the meta 1..15: snow; the sixteenth layer makes the block
+    named by the full prop).
     fluid: None, "water" or "lava". glow: drawn full bright. emit: light given off (0..15), coloured
     light_colour (r, g, b 0..1; warm white if None) and flickering by flicker (0 steady .. 1 a torch).
     props: anything a game wants (hardness, drops).
@@ -248,7 +252,7 @@ class Blocks:
         for b in self.list:
             flags = ((_SOLID if b.solid else 0) | (_OPAQUE if b.opaque else 0) | (_PLANT if b.plant else 0)
                      | (_TARGET if b.target else 0) | (_WATER if b.fluid == "water" else 0)
-                     | (_LAVA if b.fluid == "lava" else 0))
+                     | (_LAVA if b.fluid == "lava" else 0) | (_LAYER if b.shape == "layer" else 0))
             if b.id == 0:
                 geom = 0
             elif b.fluid:
@@ -261,12 +265,15 @@ class Blocks:
                           _ptr(tex, ctypes.c_uint8), _ptr(colour, ctypes.c_uint8))
             r, g, bl = (int(round(255 * v)) for v in b.light_colour)
             lib.vx_define_glow(world._w, b.id, r, g, bl, int(round(255 * b.flicker)))
+            if b.shape == "layer":
+                lib.vx_define_layer(world._w, b.id, self.id(b.props.get("full", b.id)))
         if "obsidian" in self.by_name and "cobblestone" in self.by_name:
             lib.vx_set_lava_turns(world._w, self.id("obsidian"), self.id("cobblestone"), 4)
 
 
 def default_blocks(tile=16):
-    """The blocks of a small survival game: ground (stone, dirt, grass, sand, gravel, snow, bedrock), ores
+    """The blocks of a small survival game: ground (stone, dirt, grass, sand, gravel, snow, bedrock), snow
+    layers (World.snow), ores
     (coal, iron, gold), water and lava, logs and leaves, plants, and things to build with (planks, cobblestone,
     bricks, glass, obsidian), a crafting table, a furnace, torches and lamps. props: hardness (seconds by
     hand), drop (what breaking it gives), tool (the tool that's quicker)."""
@@ -301,6 +308,7 @@ def default_blocks(tile=16):
     add("lamp", "glow", emit=15, glow=True, hardness=1.0, light_colour=(1.0, 0.9, 0.7))
     add("thatch", "thatch", hardness=0.8)
     add("ashlar", "ashlar", hardness=2.4, tool="pickaxe")
+    add("snow_layer", "snow", shape="layer", full="snow", hardness=0.1, drop=None, tool="shovel")
     return b
 
 
@@ -617,6 +625,25 @@ class World:
         top[filled.max(axis=2) == 0] = 0
         return top.astype(np.int32)
 
+    def snow(self, count, box=None, melt=False, layer="snow_layer"):
+        """Snow settling: count flakes land on random columns of box (x0, z0, x1, z1; default the whole world)
+        and each adds a sixteenth-high layer on the column's top block (on roofs and trees too), burying grass
+        and flowers. Sixteen layers make a full snow block and new layers start on top of it. Not on water or
+        lava, or next to a torch's warm light. melt takes a layer off instead. Returns the columns changed."""
+        self._sync()
+        x0, z0, x1, z1 = box or (0, 0, self.size[0], self.size[2])
+        return _lib.vx_snow(self._w, self.blocks.id(layer), int(count), int(x0), int(z0), int(x1), int(z1),
+                            int(bool(melt)))
+
+    def layer_mesh(self):
+        """The last mesh_chunk's layered blocks (snow) as quads: (float32 [quads * 4, 9] vertices: position
+        in stb_voxel_render's space (x, z, y up), texture u, v, layer, normal; quads)."""
+        q = _lib.vx_layer_quads(self._w)
+        if not q:
+            return np.zeros((0, 9), np.float32), 0
+        p = ctypes.cast(_lib.vx_layer_data(self._w), ctypes.POINTER(ctypes.c_float))
+        return np.ctypeslib.as_array(p, (q * 4, 9)), q
+
     def light_changes(self):
         """(x0, z0, x1, z1): the columns whose light changed since the last call, or None."""
         out = (ctypes.c_int * 4)()
@@ -820,6 +847,76 @@ vec3 compute_lighting(vec3 pos, vec3 norm, vec3 albedo, vec3 ambient) {
 }
 """.replace("WAVES", _glsl_waves())
 
+# snow layers: their own quads (World.layer_mesh), shaded like the world's faces
+_LAYER_VS = """#version 300 es
+in vec3 attr_pos;
+in vec3 attr_uvl;
+in vec3 attr_normal;
+uniform mat4 model_view;
+out vec3 voxelspace_pos;
+out vec3 v_uvl;
+out vec3 v_normal;
+void main() {
+   voxelspace_pos = attr_pos;
+   v_uvl = attr_uvl;
+   v_normal = attr_normal;
+   gl_Position = model_view * vec4(attr_pos, 1.0);
+}
+"""
+
+_LAYER_FS = """#version 300 es
+precision highp float;
+precision lowp sampler2DArray;
+precision lowp sampler3D;
+in vec3 voxelspace_pos;
+in vec3 v_uvl;
+in vec3 v_normal;
+uniform vec4 camera_pos;
+uniform vec4 ambient[4];
+uniform sampler2DArray tex_array[2];
+out vec4 outcolor;
+vec3 compute_lighting(vec3 pos, vec3 norm, vec3 albedo, vec3 ambient);
+void main() {
+   vec3 albedo = texture(tex_array[0], v_uvl).rgb;
+   vec3 amb = clamp(dot(v_normal, ambient[0].xyz) * ambient[1].xyz + ambient[2].xyz, 0.0, 1.0);
+   vec3 lit = compute_lighting(voxelspace_pos, v_normal, albedo, amb);
+   vec3 d = voxelspace_pos - camera_pos.xyz;
+   float f = clamp(dot(d, d) * ambient[3].w, 0.0, 1.0);
+   f = 3.0 * f * f - 2.0 * f * f * f;
+   outcolor = vec4(mix(lit, ambient[3].xyz, f), 1.0);
+}
+"""
+
+
+class _LayerProgram:
+    """The program for snow layers: answers _use and _mv like a _Program."""
+
+    def __init__(self):
+        from andopy_gui import gl
+        from andopy_gui.gl import gles as g
+        self.program = gl.program(_LAYER_VS, _LAYER_FS + _LIGHTING,
+                                  attributes={"attr_pos": 0, "attr_uvl": 1, "attr_normal": 2})
+        self.loc = {n: g.glGetUniformLocation(self.program, n)
+                    for n in ("model_view", "transform", "camera_pos", "normal_table", "ambient", "tex_array",
+                              "texscale", "color_table", "texgen", "light_tex", "sky_tex", "light_size",
+                              "light_info", "light_curve")}
+
+
+def _layer_vao(data, ebo):
+    from andopy_gui.gl import gles as g
+    vao = g.glGenVertexArrays(1)
+    g.glBindVertexArray(vao)
+    vbo = g.glGenBuffers(1)
+    g.glBindBuffer(g.GL_ARRAY_BUFFER, vbo)
+    g.glBufferData(g.GL_ARRAY_BUFFER, data, g.GL_STATIC_DRAW)
+    for k in range(3):
+        g.glEnableVertexAttribArray(k)
+        g.glVertexAttribPointer(k, 3, g.GL_FLOAT, g.GL_FALSE, 36, 12 * k)
+    g.glBindBuffer(g.GL_ELEMENT_ARRAY_BUFFER, ebo)
+    g.glBindVertexArray(0)
+    return vao, vbo
+
+
 def _uniforms(model_mesher=False):
     lib = _load()
     fn = lib.vxm_uniform if model_mesher else lib.vx_uniform
@@ -892,6 +989,8 @@ class Renderer:
         self.texture = g.glGenTextures(1)
         self._upload_layers(layers)
         self.chunks = {}          # (cx, cz) -> [(vao, vbo, quads) opaque, (...) blended, transform]
+        self.layers = {}          # (cx, cz) -> (vao, vbo, quads): snow layers
+        self.layer = None         # their program, made when first needed
         self.world = None
         self._block_meshes = {}
         self._ebo, self._ebo_quads = g.glGenBuffers(1), 0
@@ -938,7 +1037,7 @@ class Renderer:
                 if vao:
                     g.glBindVertexArray(vao)
                     g.glBindBuffer(g.GL_ELEMENT_ARRAY_BUFFER, self._ebo)
-        for parts in self._block_meshes.values():
+        for parts in list(self._block_meshes.values()) + list(self.layers.values()):
             g.glBindVertexArray(parts[0])
             g.glBindBuffer(g.GL_ELEMENT_ARRAY_BUFFER, self._ebo)
         g.glBindVertexArray(0)
@@ -1096,7 +1195,10 @@ class Renderer:
                 if vao:
                     g.glDeleteVertexArrays(1, (ctypes.c_uint * 1)(vao))
                     g.glDeleteBuffers(1, (ctypes.c_uint * 1)(vbo))
-        self.chunks = {}
+        for vao, vbo, _ in self.layers.values():
+            g.glDeleteVertexArrays(1, (ctypes.c_uint * 1)(vao))
+            g.glDeleteBuffers(1, (ctypes.c_uint * 1)(vbo))
+        self.chunks, self.layers = {}, {}
 
     def update(self, world, near=None, budget=None):
         """Remeshes up to budget out-of-date chunks of world, nearest near (x, z) first. Returns how many."""
@@ -1143,6 +1245,20 @@ class Renderer:
                 parts.append((vao, vbo, quads))
         parts.append(transform)
         self.chunks[(cx, cz)] = parts
+        data, quads = world.layer_mesh()
+        prev = self.layers.pop((cx, cz), None)
+        if quads:
+            self._grow_ebo(quads)
+            if prev:
+                g.glBindBuffer(g.GL_ARRAY_BUFFER, prev[1])
+                g.glBufferData(g.GL_ARRAY_BUFFER, np.ascontiguousarray(data), g.GL_STATIC_DRAW)
+                g.glBindBuffer(g.GL_ARRAY_BUFFER, 0)
+                self.layers[(cx, cz)] = (prev[0], prev[1], quads)
+            else:
+                self.layers[(cx, cz)] = _layer_vao(np.ascontiguousarray(data), self._ebo) + (quads,)
+        elif prev:
+            g.glDeleteVertexArrays(1, (ctypes.c_uint * 1)(prev[0]))
+            g.glDeleteBuffers(1, (ctypes.c_uint * 1)(prev[1]))
 
     def _visible(self, world):
         """Chunks in the view frustum, with their distances."""
@@ -1186,6 +1302,20 @@ class Renderer:
                 g.glBindVertexArray(vao)
                 g.glDrawElements(g.GL_TRIANGLES, n * 6, g.GL_UNSIGNED_INT, 0)
                 quads += n
+        layered = [key for _, key in vis if key in self.layers]
+        if layered:  # snow layers
+            if self.layer is None:
+                self.layer = _LayerProgram()
+            p = self.layer
+            self._use(p, self.light, lit=True)
+            self._mv(p, mv)
+            g.glDisable(g.GL_CULL_FACE)
+            for key in layered:
+                vao, _, n = self.layers[key]
+                g.glBindVertexArray(vao)
+                g.glDrawElements(g.GL_TRIANGLES, n * 6, g.GL_UNSIGNED_INT, 0)
+                quads += n
+            g.glEnable(g.GL_CULL_FACE)
         blended = [(d, key) for d, key in vis if self.chunks[key][1][2]]
         if blended:
             p = self.blend

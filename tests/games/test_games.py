@@ -459,6 +459,9 @@ def test_voxel_survival():
         seen["state"], seen["mobs"] = s["state"], {m["kind"] for m in s["mobs"]}
         seen["icons"] = len(g["gpu"]["icons"])
         seen["start"] = s["pos"].copy()
+        w, (cx, cy, cz) = s["world"], (int(v) for v in s["centre"])
+        w.settle(300)
+        seen["flooded"] = int((w.ids[cx - 20:cx + 21, cz - 20:cz + 21, cy:] == w.blocks.id("water")).sum())
         s["pitch"] = -80.0         # look down at the ground to dig it
         s["inv"][0] = ["stone_shovel", 1]
 
@@ -516,15 +519,24 @@ def test_voxel_survival():
     def falling(view, g):
         seen.setdefault("falling", []).append(g["gpu"]["r"].stats.get("falling", 0))
 
+    def settling(view, g):  # three seconds of heavy snow round the player
+        w = g["game"]["world"]
+        before = int((w.ids == w.blocks.id("snow_layer")).sum())
+        g["game"]["snow_t"] = 0.0
+        g["settle_snow"](3.0)
+        seen["settled"] = int((w.ids == w.blocks.id("snow_layer")).sum()) - before
+
     r = harness.run("voxel_survival.py", frames=200, save={1: shot("voxel_menu.png"), 40: shot("voxel_play.png"),
                                                            169: shot("voxel_night.png"), 177: shot("voxel_dusk.png"),
                                                            185: shot("voxel_day.png"), 191: shot("voxel_rain.png"),
                                                            198: shot("voxel_snow.png")},
                     script={2: [start], 30: [ready, ("keydown", "f")], 90: [("keyup", "f"), dug], 140: [landed],
                             141: [night], 168: [lit], 171: [look_up(0.485)], 179: [look_up(0.3)],
-                            186: [weather("rain")], 190: [falling], 193: [weather("snow")], 197: [falling]})
+                            186: [weather("rain")], 190: [falling], 193: [weather("snow")], 197: [falling, settling]})
     check("voxel ran every frame", r.frames == 200)
     check("voxel: rain and snow fall", len(seen.get("falling", [])) == 2 and min(seen["falling"]) > 100)
+    check("voxel: snow settles in layers", seen.get("settled", 0) > 100)
+    check("voxel: no water runs onto the village", seen.get("flooded") == 0)
     night_px = pngio.read_png(shot("voxel_night.png"))[:60, 300:900, :3].astype(int)
     stars = int(((night_px.min(axis=2) > 110) & (night_px.max(axis=2) - night_px.min(axis=2) < 50)).sum())
     check("voxel: stars at night", stars > 8)

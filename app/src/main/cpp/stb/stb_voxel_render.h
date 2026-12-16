@@ -196,7 +196,8 @@
 //          internal helpers made static, so two modes can be linked into one library; per-voxel geometry
 //          meshes blocks next to any non-solid neighbour; a transparent block keeps the faces it shares
 //          with solid neighbours hidden (they z-fought); STBVOX_CONFIG_LIGHTING calls compute_lighting
-//          (it tested an STBVOX_ICONFIG_LIGHTING nothing defines)
+//          (it tested an STBVOX_ICONFIG_LIGHTING nothing defines); STBVOX_CONFIG_SEE_THROUGH(blocktype)
+//          names types whose shape mustn't hide a neighbour's face (shallow water left the river bed open)
 //   0.90   (2026-11-08)  bugfix rotation in packed_compact
 //   0.89   (2020-02-02)  bugfix in sample code
 //   0.88   (2019-03-04)  fix warnings
@@ -3080,6 +3081,19 @@ static void stbvox_make_mesh_for_block_with_geo(stbvox_mesh_maker *mm, stbvox_po
             ngeo[i] = STBVOX_GEOM_solid;
       geo = STBVOX_GEOM_solid;
    }
+   #ifdef STBVOX_CONFIG_SEE_THROUGH
+   else {
+      // andopy: a neighbour of another type that can be seen through (shallow water as a lower slab, a
+      // snow layer) doesn't hide a face, whatever its shape: its own face there is hidden by this block
+      int i;
+      for (i=0; i < 6; ++i)
+         if (nbt[i] != bt && STBVOX_CONFIG_SEE_THROUGH(nbt[i]))
+            ngeo[i] = STBVOX_GEOM_empty;
+      // and shallow water over deeper water shows no floor between them
+      if (nbt[STBVOX_FACE_down] == bt && STBVOX_CONFIG_SEE_THROUGH(bt))
+         ngeo[STBVOX_FACE_down] = STBVOX_GEOM_solid;
+   }
+   #endif
 
    // now compute the face visibility
    visible_base = stbvox_hasface[geo][rot];

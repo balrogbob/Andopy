@@ -41,7 +41,8 @@ gl.run(view, draw)
   textures is one tile for all faces, `(top, side, bottom)`, or `{"up":..., "side":..., "south":...}`.
   Tiles are procibattle material names (stone, planks, brick, thatch, ashlar...) plus grass_side, ores,
   furnace and crafting tiles, sprites (tall_grass, flower, torch); `vx.paint_tile(name)` paints one.
-- shapes: cube, cross (plants, torches), leaves, transparent (glass). `fluid="water"|"lava"`.
+- shapes: cube, cross (plants, torches), leaves, transparent (glass), layer (thin layers a sixteenth of a
+  block each, kept in meta 1-15; the sixteenth makes the block named by `full=`). `fluid="water"|"lava"`.
   `emit` (0-15) is block light; `glow` draws it full bright. Extra keyword props are yours:
   `blocks["stone"].hardness`, `.drop`, `.tool` (default_blocks sets these).
 - At most 255 kinds; `blocks.id("stone")`, `blocks[3]`.
@@ -85,6 +86,12 @@ gl.run(view, draw)
   `changes=True` picks new weather every few minutes. `sky.visibility` (0-1): multiply begin's `fog=` by it.
   After `draw_world`, `r.draw_weather(sky, world)` draws rain streaks or snowflakes round the camera that
   stop at roofs and trees (`world.roofs()`: the height above each column's top block).
+- Settling snow: `world.snow(count, box=(x0, z0, x1, z1))` lands count flakes on random columns; each adds
+  a `snow_layer` (1/16 of a block) on the column's top block, roofs and trees included, burying grass and
+  flowers. Sixteen layers become a snow block, and new layers start on top of it. None settle on water or
+  lava or next to a torch's warm light. `melt=True` takes layers off instead. Layers are walked on at
+  their height (`move` steps up onto drifts) and drawn by `draw_world` as their own quads. Call it in
+  batches (Blockhaven: every 1.5 s, round the player, while `sky.snow`; rain and the noon sun melt it).
 - Weather sound: `sounds = procgen.WeatherSounds()`; each frame, after `sky.step(dt)`,
   `for d in sky.take_strikes(): sounds.thunder(d)` (each bolt's distance: the thunder comes d / 343 s
   later) and `sounds.update(dt, *sky.sound_levels(), sheltered, muffled)`, with sheltered 1 under a roof

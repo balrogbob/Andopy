@@ -67,7 +67,7 @@ item("pail", ("model", "items/gear", "canteen", 1), stack=1)
 item("water_pail", ("model", "items/gear", "canteen", 1), stack=1, pour="water", mark=(0.3, 0.5, 1.0))
 item("lava_pail", ("model", "items/gear", "canteen", 1), stack=1, pour="lava", mark=(1.0, 0.45, 0.1))
 for _b in blocks:
-    if _b.name not in ("air", "water", "lava", "bedrock", "tall_grass"):
+    if _b.name not in ("air", "water", "lava", "bedrock", "tall_grass", "snow_layer"):
         item(_b.name, ("block", _b.name), block=_b.name)
 
 RECIPES = [  # (where: None, "table" or "furnace"; what it takes; what it makes; how many)
@@ -155,6 +155,12 @@ def build_village(world, rng):
     """Four huts round a well, on the flattest dry ground near the middle; returns (centre, huts)."""
     sx, _, sz = world.size
     ground = {blocks.id(n) for n in ("grass", "dirt", "sand", "snow")}
+    water = blocks.id("water")
+
+    def water_top(cx, cz):
+        """The highest water level within 24 blocks, or -1."""
+        wet = np.nonzero((world.ids[cx - 24:cx + 25, cz - 24:cz + 25, :] == water).any(axis=(0, 1)))[0]
+        return int(wet[-1]) if len(wet) else -1
     best, best_score = None, 1e9
     for _ in range(80):
         cx, cz = rng.randrange(26, sx - 26), rng.randrange(26, sz - 26)
@@ -165,14 +171,17 @@ def build_village(world, rng):
                 hs.append(y)
                 ok = ok and world.get(cx + dx, y - 1, cz + dz) in ground
         score = max(hs) - min(hs) + abs(cx - sx / 2) * 0.05 + abs(cz - sz / 2) * 0.05
+        # levelling cuts into banks: keep the square above any lake or river nearby, or it floods
+        score += 100 * (water_top(cx, cz) >= sorted(hs)[4] - 1)
         if ok and score < best_score:
             best, best_score = (cx, cz, sorted(hs)[4]), score
     if best is None:
         best = (sx // 2, sz // 2, world.top(sx // 2, sz // 2))
     cx, cz, y = best
-    # level the ground
+    # raise the square a block above any water nearby so none can run onto it, then level the ground
+    y = max(y, water_top(cx, cz) + 2)
     world.fill((cx - 13, y, cz - 13), (cx + 13, y + 9, cz + 13), "air")
-    world.fill((cx - 13, y - 4, cz - 13), (cx + 13, y - 2, cz + 13), "dirt")
+    world.fill((cx - 13, y - 8, cz - 13), (cx + 13, y - 2, cz + 13), "dirt")
     world.fill((cx - 13, y - 1, cz - 13), (cx + 13, y - 1, cz + 13), "grass")
     # the well
     world.fill((cx - 1, y - 3, cz - 1), (cx + 1, y - 1, cz + 1), "cobblestone")
@@ -846,12 +855,38 @@ def weather_sounds(dt):
     WEATHER_SOUNDS.update(dt, rain, wind, sheltered, muffled)
 
 
+SNOW_RATE = 1 / 25.0   # layers a column gains a second in a heavy snowfall (sixteen make a block)
+
+
+def settle_snow(dt):
+    """Snow lands round the player while it snows, a sixteenth of a block at a time (in batches, so chunks
+    are remeshed now and then, not every frame); rain washes the layers away, and the midday sun slowly
+    melts them."""
+    s, w = game, game.get("world")
+    if w is None or s["state"] != "play":
+        return
+    s["snow_t"] = s.get("snow_t", 0.0) + dt
+    if s["snow_t"] < 1.5:
+        return
+    t, s["snow_t"] = s["snow_t"], 0.0
+    r = 40
+    x, z = int(s["pos"][0]), int(s["pos"][2])
+    box = (x - r, z - r, x + r, z + r)
+    columns = (2 * r) ** 2
+    if SKY.snow and SKY.precip > 0.15:
+        w.snow(int(columns * SNOW_RATE * SKY.precip * t), box)
+    elif SKY.precip > 0.15 or daylight() > 0.8:
+        rate = SNOW_RATE * (SKY.precip if SKY.precip > 0.15 else 0.1)
+        w.snow(int(columns * rate * t), box, melt=True)
+
+
 def step(dt):
     s = game
     s["time"] += dt
     s["clock"] = (s["clock"] + dt / DAY) % 1.0
     SKY.step(dt)
     weather_sounds(dt)
+    settle_snow(dt)
     s["msg_t"] -= dt
     s["hurt"] = max(0.0, s["hurt"] - dt)
     if s["state"] == "play":
