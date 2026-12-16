@@ -248,6 +248,9 @@ def test_snow():
     check("ice: snow lies on it", (w.ids[:, :, 5] == b.id("snow_layer")).sum() > 100)
     pos, _ = w.move(np.array([8.0, 6.0, 8.0], np.float32), np.array([0, -1.5, 0], np.float32))
     check("ice: walk on it", pos[1] >= 5.0)
+    w.set(8, 5, 8, "air")
+    check("ice: slippery underfoot", w.ground(pos).name == "ice" and w.ground(pos).grip < 0.1
+          and w.ground((8.5, 9.0, 8.5)) is None)
     for _ in range(60):
         w.snow(16 * 16, melt=True)
     check("ice: thaws into water", not (w.ids == ice).any() and (w.ids[:, :, 4] == water).all())

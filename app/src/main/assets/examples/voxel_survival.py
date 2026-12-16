@@ -441,11 +441,14 @@ def physics(dt):
     fwd, right = np.array([-math.sin(yaw), 0, -math.cos(yaw)]), np.array([math.cos(yaw), 0, -math.sin(yaw)])
     fluids = w.fluids(s["pos"], HALF, HEIGHT)
     wet, burning = "water" in fluids, "lava" in fluids
-    speed = 1.6 if burning else 2.4 if wet else 4.3
+    # on ice, feet hardly grip: you speed up and slow down slowly, and slide on when you stop
+    under = w.ground(s["pos"], HALF) if s["ground"] else None
+    grip = under.props.get("grip", 1.0) if under else 1.0
+    speed = 1.6 if burning else 2.4 if wet else 4.3 * (1.3 if grip < 0.5 else 1.0)
     amount = min(1.0, math.hypot(mx, my))
     wish = scene.normalize(fwd * -my + right * mx) * speed * amount if amount > 0.05 else np.zeros(3)
     v = s["vel"]
-    k = 1.0 if s["ground"] else min(1.0, 8 * dt)
+    k = min(1.0, 60 * grip * dt) if s["ground"] else min(1.0, 8 * dt)
     v[0] += (wish[0] - v[0]) * k
     v[2] += (wish[2] - v[2]) * k
     jumping = jump_btn.held or "space" in keys or "space" in tapped

@@ -279,7 +279,8 @@ def default_blocks(tile=16):
     layers and ice (World.snow), ores
     (coal, iron, gold), water and lava, logs and leaves, plants, and things to build with (planks, cobblestone,
     bricks, glass, obsidian), a crafting table, a furnace, torches and lamps. props: hardness (seconds by
-    hand), drop (what breaking it gives), tool (the tool that's quicker)."""
+    hand), drop (what breaking it gives), tool (the tool that's quicker), grip (how well feet hold: ice 0.03,
+    see World.ground)."""
     b = Blocks(tile)
     add = b.add
     add("stone", "stone", hardness=2.0, drop="cobblestone", tool="pickaxe")
@@ -312,7 +313,8 @@ def default_blocks(tile=16):
     add("thatch", "thatch", hardness=0.8)
     add("ashlar", "ashlar", hardness=2.4, tool="pickaxe")
     add("snow_layer", "snow", shape="layer", full="snow", hardness=0.1, drop=None, tool="shovel")
-    add("ice", "ice", shape="transparent", blend=True, thaws="water", hardness=0.5, drop=None, tool="pickaxe")
+    add("ice", "ice", shape="transparent", blend=True, thaws="water", grip=0.03, hardness=0.5, drop=None,
+        tool="pickaxe")
     return b
 
 
@@ -553,6 +555,18 @@ class World:
         """The Block at (x, y, z), or None outside the world."""
         i = self.get(x, y, z)
         return self.blocks[i] if i >= 0 else None
+
+    def ground(self, pos, half=0.3):
+        """The solid Block a body standing at pos (the middle of its feet) stands on: the one under the middle
+        of its feet, else under a corner; None in the air. Its grip prop (default 1; ice 0.03) is how well
+        feet hold on it."""
+        y = int(math.floor(float(pos[1]) - 0.05))
+        x, z = float(pos[0]), float(pos[2])
+        for dx, dz in ((0, 0), (-half, -half), (half, -half), (-half, half), (half, half)):
+            i = self.get(math.floor(x + dx), y, math.floor(z + dz))
+            if i > 0 and self.blocks[i].solid:
+                return self.blocks[i]
+        return None
 
     def at(self, p):
         """The block id at a point (floats, metres)."""
