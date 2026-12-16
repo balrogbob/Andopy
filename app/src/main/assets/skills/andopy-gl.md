@@ -130,6 +130,15 @@ There is no GLM/glu: build matrices with numpy (perspective, look-at, rotations)
 with `glUniformMatrix4fv`. GL is column-major: for a numpy matrix `m` written the usual row-major
 way, call `glUniformMatrix4fv(loc, 1, GL_TRUE, m.astype(np.float32))` (or pass `m.T` with GL_FALSE).
 
+## Many draws: batching
+Every GL call from Python goes through ctypes, so a loop of hundreds of draws a frame costs more in Python
+than on the GPU (most on a phone). `from andopy_gui.gl import batch`; if `batch.available()`,
+`batch.draw_list(vaos, index_counts, transforms=None, transform_loc=-1)` draws a whole list of meshes
+(unsigned-int indices, triangles; an optional vec3[3] uniform each) in one call, and
+`batch.draw_parts(...)` draws a model's parts with their matrices worked out in C. They live in the native
+voxel library and use the GL functions `gles` already has. The voxel `Renderer` uses them
+(`renderer.batched`); keep a plain loop for when `available()` is False.
+
 ## Offscreen
 `v = gl.OffscreenView(w, h)`; `with v.frame(): ... ; rgba = v.read_pixels()` (top row first) draws
 without a window — useful to render a picture and save it, or for tests.

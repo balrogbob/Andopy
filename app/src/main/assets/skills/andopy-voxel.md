@@ -110,7 +110,9 @@ gl.run(view, draw)
 - `Renderer(blocks)`: `begin(camera, frame, sky, sun, daylight, fog, time)`, `draw_sky(sky)`,
   `draw_world(world)`, `draw_weather(sky, world)`, `draw_block(block, matrix, light)` (a held or dropped
   block, 1 m, centred), `draw_outline(cell)`,
-  `end()`. `build_all(world)` meshes everything now (behind a loading screen).
+  `end()`. `build_all(world)` meshes everything now (behind a loading screen). Chunks and VoxelModel
+  parts are drawn by native batching (`r.batched`, andopy_gui.gl.batch): a call per pass, a call per
+  model, not a few ctypes calls per chunk and per part.
 - `VoxelModel(procgen.build("creatures/beast", "boar"), vpm=16)`: a procibattle model as coloured
   voxels, 16 to the metre, one mesh per part, so its clips play:
   `model.draw(r, matrix, clip="walk", time=t, light=0.8)`. `fit=16` instead gives 16 voxels along the

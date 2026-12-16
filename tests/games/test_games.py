@@ -557,6 +557,7 @@ def test_voxel_survival():
                             186: [weather("rain")], 190: [falling], 193: [weather("snow")], 197: [falling, settling],
                             199: [slide]})
     check("voxel ran every frame", r.frames == 200)
+    check("voxel: chunks and models drawn by native batching", r.globals["gpu"]["r"].batched)
     check("voxel: rain and snow fall", len(seen.get("falling", [])) == 2 and min(seen["falling"]) > 100)
     check("voxel: snow settles in layers", seen.get("settled", 0) > 100)
     slid = seen.get("slid", [0, 1])

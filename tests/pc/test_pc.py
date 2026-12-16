@@ -145,6 +145,7 @@ def test_api(api):
         vr.end()
         check(f"{api}: snow falls", vr.stats.get("falling", 0) > 50)
         check(f"{api}: voxel world and sky draw", g.glGetError() == 0)
+        check(f"{api}: chunks drawn by native batching", vr.batched and vr.stats["quads"] > 0)
     top = [tuple(px[(k * 96 + x) * 4:(k * 96 + x) * 4 + 3]) for k in range(64, 72) for x in range(96)]
     check(f"{api}: a night sky above", all(sum(c) < 120 for c in top[:20]), top[:3])
     mid = (36 * 96 + 48) * 4

@@ -1039,6 +1039,10 @@ class Renderer:
         self._t0 = time_module.perf_counter()
         self.time = 0.0
         self.light = 1.0
+        # draw lists go to native code in one call each (False: a Python loop, as before)
+        from andopy_gui.gl import batch
+        self._batch = batch
+        self.batched = batch.available()
 
     def _upload_layers(self, layers):
         from andopy_gui.gl import gles as g
@@ -1327,14 +1331,7 @@ class Renderer:
         p = self.solid
         self._use(p, self.light, lit=True)
         self._mv(p, mv)
-        quads = 0
-        for _, key in vis:
-            (vao, _, n), _, transform = self.chunks[key]
-            if n:
-                g.glUniform3fv(p.loc["transform"], 3, transform)
-                g.glBindVertexArray(vao)
-                g.glDrawElements(g.GL_TRIANGLES, n * 6, g.GL_UNSIGNED_INT, 0)
-                quads += n
+        quads = self._draw_meshes(p, [(c[0][0], c[0][2], c[2]) for c in (self.chunks[k] for _, k in vis)])
         layered = [key for _, key in vis if key in self.layers]
         if layered:  # snow layers
             if self.layer is None:
@@ -1343,11 +1340,7 @@ class Renderer:
             self._use(p, self.light, lit=True)
             self._mv(p, mv)
             g.glDisable(g.GL_CULL_FACE)
-            for key in layered:
-                vao, _, n = self.layers[key]
-                g.glBindVertexArray(vao)
-                g.glDrawElements(g.GL_TRIANGLES, n * 6, g.GL_UNSIGNED_INT, 0)
-                quads += n
+            quads += self._draw_meshes(p, [(self.layers[k][0], self.layers[k][2], None) for k in layered])
             g.glEnable(g.GL_CULL_FACE)
         blended = [(d, key) for d, key in vis if self.chunks[key][1][2]]
         if blended:
@@ -1358,17 +1351,32 @@ class Renderer:
             g.glBlendFunc(g.GL_SRC_ALPHA, g.GL_ONE_MINUS_SRC_ALPHA)
             g.glDepthMask(g.GL_FALSE)
             g.glDisable(g.GL_CULL_FACE)
-            for _, key in sorted(blended, reverse=True):
-                _, (vao, _, n), transform = self.chunks[key]
-                g.glUniform3fv(p.loc["transform"], 3, transform)
-                g.glBindVertexArray(vao)
-                g.glDrawElements(g.GL_TRIANGLES, n * 6, g.GL_UNSIGNED_INT, 0)
-                quads += n
+            quads += self._draw_meshes(p, [(self.chunks[k][1][0], self.chunks[k][1][2], self.chunks[k][2])
+                                           for _, k in sorted(blended, reverse=True)])
             g.glDepthMask(g.GL_TRUE)
             g.glDisable(g.GL_BLEND)
             g.glEnable(g.GL_CULL_FACE)
         g.glBindVertexArray(0)
         self.stats["chunks"], self.stats["quads"] = len(vis), quads
+
+    def _draw_meshes(self, p, meshes):
+        """Draws [(vao, quads, transform or None)] with program p: in one native call (andopy_gui.gl.batch)
+        when it can, else a GL call or three per mesh. Returns the quads drawn."""
+        from andopy_gui.gl import gles as g
+        meshes = [m for m in meshes if m[1]]
+        if not meshes:
+            return 0
+        loc = p.loc["transform"] if meshes[0][2] is not None else -1
+        if self.batched:
+            transforms = np.array([m[2] for m in meshes], np.float32) if loc >= 0 else None
+            self._batch.draw_list([m[0] for m in meshes], [m[1] * 6 for m in meshes], transforms, loc)
+        else:
+            for vao, n, transform in meshes:
+                if loc >= 0:
+                    g.glUniform3fv(loc, 3, transform)
+                g.glBindVertexArray(vao)
+                g.glDrawElements(g.GL_TRIANGLES, n * 6, g.GL_UNSIGNED_INT, 0)
+        return sum(m[1] for m in meshes)
 
     # -- single blocks
     def _block_mesh(self, block_id):
@@ -1898,6 +1906,10 @@ class VoxelModel:
         g.glDisable(g.GL_CULL_FACE)
         inv = 1.0 / self.vpm
         mats = self.matrices(pose)
+        if r.batched:
+            self._draw_batched(r, p, base, mats)
+            g.glEnable(g.GL_CULL_FACE)
+            return
         for name, part in self.parts.items():
             if name not in mats:
                 continue
@@ -1915,3 +1927,39 @@ class VoxelModel:
             g.glDrawElements(g.GL_TRIANGLES, part["quads"] * 6, g.GL_UNSIGNED_INT, 0)
         g.glBindVertexArray(0)
         g.glEnable(g.GL_CULL_FACE)
+
+    def _draw_batched(self, r, p, base, mats):
+        """Every part in one native call (andopy_gui.gl.batch.draw_parts): their matrices, camera, sun and fog
+        are worked out in C, not in numpy part by part."""
+        b = getattr(self, "_batch", None)
+        if b is None:  # made once: the parts' vertex arrays, sizes, transforms and voxel-to-metre matrices
+            names = list(self.parts)
+            inv = 1.0 / self.vpm
+            locs, tfs, idx, vaos = [], [], [], []
+            for name in names:
+                part = self.parts[name]
+                if part["vao"] is None:
+                    r._grow_ebo(part["quads"])
+                    part["vao"], part["vbo"] = _vao(part["data"], r._ebo)
+                o = part["offset"]
+                local = np.array([[inv, 0, 0, o[0] * inv], [0, inv, 0, o[1] * inv], [0, 0, inv, o[2] * inv],
+                                  [0, 0, 0, 1]], np.float32)
+                locs.append(local @ _SWAP)
+                tfs.append(part["transform"])
+                idx.append(part["quads"] * 6)
+                vaos.append(part["vao"])
+            b = self._batch = {"names": names, "locals": np.array(locs, np.float32),
+                               "transforms": np.array(tfs, np.float32), "indices": np.array(idx, np.int32),
+                               "vaos": np.array(vaos, np.uint32), "poses": np.zeros((len(names), 4, 4), np.float32)}
+        vaos = b["vaos"].copy()
+        for k, name in enumerate(b["names"]):
+            m = mats.get(name)
+            if m is None:
+                vaos[k] = 0
+            else:
+                b["poses"][k] = m
+        loc = p.loc
+        r._batch.draw_parts(vaos, b["indices"], base, b["poses"], b["locals"], r.pv, r.eye, r._amb, b["transforms"],
+                            np.array([loc["model_view"], loc["camera_pos"], loc["ambient"], loc["transform"]],
+                                     np.int32))
+        self._g.glBindVertexArray(0)

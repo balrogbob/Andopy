@@ -19,7 +19,8 @@ OUT = tempfile.mkdtemp(prefix="andopy-voxel-")
 LIB = os.path.join(OUT, "libandopy_voxel.so")
 
 subprocess.run([os.environ.get("CC", "cc"), "-shared", "-fPIC", "-O2", "-w", "-fvisibility=hidden", "-I" + CPP,
-                os.path.join(CPP, "andopy_voxel.c"), os.path.join(CPP, "andopy_voxel_model.c"), "-o", LIB, "-lm"],
+                os.path.join(CPP, "andopy_voxel.c"), os.path.join(CPP, "andopy_voxel_model.c"),
+                os.path.join(CPP, "andopy_draw.c"), "-o", LIB, "-lm"],
                check=True)
 os.environ["ANDOPY_VOXEL_LIB"] = LIB
 sys.path.insert(0, os.path.join(ROOT, "app", "src", "main", "python"))
@@ -287,6 +288,71 @@ def test_snow():
     check("ice: thaws into water", not (w.ids == ice).any() and (w.ids[:, :, 4] == water).all())
 
 
+def test_batch():
+    """andopy_draw.c against the numpy it replaces, with fake GL functions that record what they're given."""
+    import ctypes
+    lib = vx._load()
+    calls = []
+    FP, P = ctypes.POINTER(ctypes.c_float), ctypes.c_void_p
+    u3 = ctypes.CFUNCTYPE(None, ctypes.c_int, ctypes.c_int, FP)(
+        lambda loc, n, v: calls.append(("u3", loc, [v[i] for i in range(3 * n)])))
+    u4 = ctypes.CFUNCTYPE(None, ctypes.c_int, ctypes.c_int, FP)(
+        lambda loc, n, v: calls.append(("u4", loc, [v[i] for i in range(4 * n)])))
+    m4 = ctypes.CFUNCTYPE(None, ctypes.c_int, ctypes.c_int, ctypes.c_ubyte, FP)(
+        lambda loc, n, t, v: calls.append(("m4", loc, t, [v[i] for i in range(16 * n)])))
+    bind = ctypes.CFUNCTYPE(None, ctypes.c_uint)(lambda a: calls.append(("bind", a)))
+    draw = ctypes.CFUNCTYPE(None, ctypes.c_uint, ctypes.c_int, ctypes.c_uint, P)(
+        lambda mode, n, t, off: calls.append(("draw", mode, n, t)))
+    fns = [u3, u4, m4, bind, draw]
+    lib.adr_init.argtypes = [ctypes.POINTER(P), ctypes.c_int]
+    lib.adr_draw_list.argtypes = [ctypes.c_int, P, P, P, ctypes.c_int]
+    lib.adr_draw_parts.argtypes = [ctypes.c_int] + [P] * 10
+    procs = (P * 5)(*[ctypes.cast(f, P).value for f in fns])
+    check("batch: init", lib.adr_init(procs, 5) == 1)
+    vaos = np.array([7, 0, 9], np.uint32)
+    idx = np.array([12, 6, 30], np.int32)
+    tf = np.arange(27, dtype=np.float32)
+    n = lib.adr_draw_list(3, vaos.ctypes.data, idx.ctypes.data, tf.ctypes.data, 5)
+    check("batch: a draw list skips empty meshes", n == 2 and calls == [
+        ("u3", 5, list(range(9))), ("bind", 7), ("draw", 4, 12, 0x1405),
+        ("u3", 5, list(range(18, 27))), ("bind", 9), ("draw", 4, 30, 0x1405)])
+    rng = np.random.default_rng(3)
+
+    def rand_matrix():
+        a = rng.normal(size=(4, 4)) * 0.3 + np.identity(4) * 1.5
+        a[3] = (0, 0, 0, 1)
+        return a.astype(np.float32)
+
+    base, pv = rand_matrix(), rand_matrix()
+    poses = np.array([rand_matrix(), rand_matrix()], np.float32)
+    locals_ = np.array([rand_matrix(), rand_matrix()], np.float32)
+    eye = np.array([3.0, 4.0, -2.0], np.float32)
+    amb = rng.uniform(0.1, 1.0, (4, 4)).astype(np.float32)
+    tfs = rng.normal(size=(2, 9)).astype(np.float32)
+    locs = np.array([1, 2, 3, 4], np.int32)
+    vaos, idx = np.array([5, 6], np.uint32), np.array([6, 12], np.int32)
+    calls.clear()
+    n = lib.adr_draw_parts(2, vaos.ctypes.data, idx.ctypes.data, base.ctypes.data, poses.ctypes.data,
+                           locals_.ctypes.data, pv.ctypes.data, eye.ctypes.data, amb.ctypes.data, tfs.ctypes.data,
+                           locs.ctypes.data)
+    ok = n == 2 and len(calls) == 12
+    for i in range(2):  # what VoxelModel.draw and Renderer._local work out in numpy
+        placed = base.astype(np.float64) @ poses[i] @ locals_[i]
+        inv = np.linalg.inv(placed)
+        cam = (inv @ np.array([eye[0], eye[1], eye[2], 1.0]))[:3]
+        sun = inv[:3, :3] @ np.array([amb[0, 0], amb[0, 2], amb[0, 1]])
+        a = amb.astype(np.float64).copy()
+        a[0, :3] = sun / np.linalg.norm(sun)
+        a[3, 3] = amb[3, 3] * abs(np.linalg.det(placed[:3, :3])) ** (2.0 / 3.0)
+        got = calls[6 * i:6 * i + 6]
+        ok = ok and got[0][:3] == ("m4", 1, 1) and np.allclose(got[0][3], (pv @ placed).ravel(), atol=1e-4)
+        ok = ok and got[1][:2] == ("u4", 2) and np.allclose(got[1][2][:3], cam, atol=1e-4)
+        ok = ok and got[2][:2] == ("u4", 3) and np.allclose(got[2][2], a.ravel(), atol=1e-4)
+        ok = ok and got[3][:2] == ("u3", 4) and np.allclose(got[3][2], tfs[i])
+        ok = ok and got[4] == ("bind", vaos[i]) and got[5] == ("draw", 4, idx[i], 0x1405)
+    check("batch: model parts get the matrices, camera, sun and fog numpy gave them", ok)
+
+
 def test_mesh():
     w = vx.World((32, 24, 32))
     w.fill((0, 0, 0), (31, 4, 31), "dirt")
@@ -339,7 +405,8 @@ def test_image():
 
 
 def main():
-    for t in (test_blocks, test_world, test_light, test_sky, test_fluids, test_snow, test_mesh, test_save, test_image):
+    for t in (test_blocks, test_world, test_light, test_sky, test_fluids, test_snow, test_batch, test_mesh, test_save,
+              test_image):
         try:
             t()
         except Exception:
