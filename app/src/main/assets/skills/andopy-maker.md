@@ -11,7 +11,8 @@ camera, HUD or level loader: the maker has them. Write scripts and edit `game.js
 
 ```python
 from andopy_gui.maker import project
-p = project.new("games/mine", preset="crypt")     # presets: crypt, village, skirmish, contact, frontier
+p = project.new("games/mine", preset="crypt")     # presets: crypt, village, skirmish, contact, frontier,
+                                                  # whiteout
 p = project.load("games/mine")
 lv = p.levels[0]
 p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
@@ -26,6 +27,26 @@ landmark, port) place the elder, trader and folk, whose models are `alien/specie
 (`procibattle.alien.model_ref(sp, world, caste=...)`); the beasts are the world's hunters. To set it on
 another world: `presets.contact(race="robotic", era="space", world=7)` gives the game.json dict. Its trader
 (`props` race, era, people) talks like one of the race and sells their goods and weapons of their era.
+
+## Climate: snow, ice and the cold
+Outdoor levels (regions, planet landing sites, sports grounds) have a climate (`game.climate`, from
+`andopy_gui.maker.climate`; None indoors and in voxel worlds, which have their own snow):
+- `environment["temp"]`: the air in C, or `"auto"`: a landing site's biome (an ice moon -16, a desert
+  46, lava fields 58...), a region's style (arctic -12, frozen -20, desert 40...), colder in snow.
+- `environment["surface"]` (`"auto"`: when below 3 C or wet; `"on"`, `"off"`): snow piles up and
+  packs down, still water (triangles of a `water` material) freezes, rain freezes to glaze, warm lights
+  melt it, all in native code (`andopy_surface`, see the andopy-surface guide). Cold levels start
+  under old snow. Deep snow slows the player, foes and units; ice and glaze make them slide.
+- `environment["hazards"]` (`"auto"`: below 4 C or above 42 C): `player.warmth` (0..100) drains in the
+  cold (more in wind and blizzards) and in great heat, and comes back under roofs, by warm lights
+  (`light` entities and level lamps whose colour is warmer than blue) and in mild air; at 0 it costs
+  health. A planet landing adds a suit worth 15 C. The HUD shows a warmth bar; blizzards white out
+  the view and frost creeps in as warmth runs out.
+- Scripts: `game.climate.temp` (change it), `game.climate.at(pos)` (`depth, grip, ice, glaze, water`),
+  `game.climate.feels(pos)`, `game.climate.surface` (an `andopy_surface.Surface`), `player.warmth`.
+
+The `whiteout` preset (Whiteout, third person) lands you on an ice moon in a blizzard: go from heater
+(warm `light` entities) to heater to the relay beacon (`whiteout.py:Beacon`, which wants you warm).
 
 ## Loot weapons
 
@@ -71,7 +92,8 @@ shows combos for it. Crypt Crawler places two, and Village Quest's captain hands
     surface, and the level's `voxels` is the andopy_voxel.World (scripts can `set` blocks in it).
   - `encounters`: `{"on", "level", "difficulty", "density"}`. Foes, loot, keys and locked doors are
     placed by procibattle.
-  - `environment`: `{"sky", "weather", "dark"}`, each `"auto"` or a name.
+  - `environment`: `{"sky", "weather", "dark", "temp", "surface", "hazards"}`, each `"auto"` or a
+    value (see Climate below).
   - `goal`: `"exit"`, `"objectives"`, `"all_foes"` or `"none"`.
   - `entities`: the things placed by hand.
 - `scripts`: `["scripts/things.py", ...]`.

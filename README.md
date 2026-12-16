@@ -236,7 +236,7 @@ The editor has panels for the game, the levels, the things in them and the scrip
 - **Play** runs the game right there and **Stop** comes back.
 - **Export** writes a standalone game (`main.py` plus `game.json` and the scripts). It runs in Andopy, or on a PC with `andopy play FOLDER`. Export can also write every level as glTF, or for Godot, Unity or the web, through `procibattle.levelpack`.
 
-The editor opens with four presets:
+The editor opens with these presets:
 
 | Preset | |
 |---|---|
@@ -244,6 +244,9 @@ The editor opens with four presets:
 | Village Quest | Third person: a generated valley village; the captain's wolf quest (scripted in `village.py`), a merchant with a shop, a smith selling loot weapons, and a crypt that opens once you're paid (with a rare blade as part of the reward) |
 | First Contact | Third person: land by a village of an alien race, built their way (`region/alien`); its elder, trader and folk are their species, the beasts of their world stalk the fields, and the elder's quest (`contact.py`) sends your shuttle up to a derelict station. The trader talks like one of the race and sells their goods and weapons of their era. Change the level's race, era or world and the village and its people follow |
 | Skirmish | Commander: train riflemen and tanks at your HQ and destroy the enemy's in a generated bunker, while `skirmish.py` sends reinforcements |
+| Whiteout | Third person: land on an ice moon in a blizzard. Deep snow slows you, black ice makes you slide, and the cold drains your warmth; go from heater to heater to the relay beacon (`whiteout.py`), then clear the thaw line |
+
+Outdoor levels have a **climate** (`andopy_gui.maker.climate`). The air temperature comes from the level: a planet landing site's biome, a region's style, or the weather. In the cold, snow piles up and packs down, still water freezes, and rain freezes to black ice, all worked out in native code by `andopy_surface`. Deep snow slows the player, foes and units, and ice makes them slide. Below freezing, and in great heat, the player's warmth drains (faster in a blizzard, which also whites out the view). It comes back under a roof, by fires and warm lights, or in a spacesuit's margin on other worlds. At zero it costs health.
 
 Every game has **loot weapons** (`procibattle.gear`), unless its `loot` setting turns them off. They
 work like a looter-shooter's, in every era: bows and atlatls, crossbows and blunderbusses, revolvers,
@@ -253,7 +256,7 @@ acid, cryo, shock, void), and legendaries add effects (vampire, split, endless, 
 FIRE shoots, R reloads, and B opens the bag to compare, equip or drop. Hovering a weapon shows its
 card.
 
-The modules are `andopy_gui.maker.project` (the format), `presets`, `world` (levels from the generators), `entities` (the built-in behaviours), `modes` (controls and cameras), `loot` (weapons), `runtime` (the game), `editor` and `export`. `tests/maker/test_maker.py` plays each preset and drives the editor offscreen.
+The modules are `andopy_gui.maker.project` (the format), `presets`, `world` (levels from the generators), `entities` (the built-in behaviours), `modes` (controls and cameras), `loot` (weapons), `climate` (snow, ice and exposure), `runtime` (the game), `editor` and `export`. `tests/maker/test_maker.py` plays each preset and drives the editor offscreen.
 
 ## Andopy for PC
 
@@ -264,7 +267,7 @@ pip install ./pc                 # from a checkout; or a wheel from the "Andopy 
 andopy examples                  # copies the example programs into ./andopy_examples
 andopy run andopy_examples/rpg_village.py
 andopy info                      # what is available: OpenGL, Dear ImGui, sound, Cython
-andopy maker                     # the game maker (andopy maker FOLDER --preset crypt|village|contact|skirmish)
+andopy maker                     # the game maker (andopy maker FOLDER --preset crypt|village|contact|skirmish|frontier|whiteout)
 andopy play FOLDER               # play a game made with it
 ```
 

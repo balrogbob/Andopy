@@ -30,6 +30,7 @@ import traceback
 import numpy as np
 
 from andopy_gui import imgui, procgen, scene
+from andopy_gui.maker import climate as clim
 from andopy_gui.maker import entities as ent
 from andopy_gui.maker import loot
 from andopy_gui.maker import project as proj
@@ -142,6 +143,8 @@ class Player:
         self.hurt_t = 0.0
         self.alive = True
         self.name = "you"
+        self.warmth, self.chill_t, self.chill_warned = 100.0, 0.0, False   # maker.climate's exposure
+        self.vel = np.zeros(3, dtype=np.float32)                            # sliding on ice
 
     def hurt(self, amount, by=None):
         if not self.alive or self.game.state != "play":
@@ -236,6 +239,7 @@ class Game:
         self.running = True
         self.fx, self.bolts, self.flashes, self.shots = None, [], [], []
         self.sky = self.weather = self.music = self.air = None
+        self.climate = None                  # maker.climate: snow, ice and exposure outdoors
         self.thunder = procgen.WeatherSounds(volume=0.7, warm=False)   # the weather's ambient plays as air
         self._flow = {}
         self.started = False
@@ -294,10 +298,15 @@ class Game:
         env = spec["environment"]
         sky = env.get("sky", "auto")
         if sky == "auto":
-            sky = "day" if lv.outdoor else None
+            w = env.get("weather", "none")
+            sky = ((procgen.Weather.sky_for(w) if w and w != "none" else None) or "day") if lv.outdoor else None
         self.sky = procgen.Sky(sky, seed=spec["generator"].get("seed", 0)) if sky else None
         w = env.get("weather", "none")
         self.weather = procgen.Weather(w, seed=1) if w and w != "none" and lv.outdoor else None
+        env = dict(env, sky=sky or "none")
+        self.climate = clim.make(self, lv, env)
+        self.player.warmth, self.player.chill_warned = 100.0, False
+        self.player.vel = np.zeros(3, dtype=np.float32)
         self._sounds(env)
         if not self.started:
             self._safe(loot.start, self)
@@ -674,6 +683,10 @@ class Game:
             if self.weather.struck:      # thunder, later the further off the bolt
                 self.thunder.thunder(random.uniform(300.0, 3500.0))
         self.thunder.update(dt)
+        if self.climate is not None:
+            self.climate.step(dt)
+            if self.project.mode != "commander":
+                self.climate.expose(p, dt)
         if self.music is not None:
             self.music.update()
         self._objectives()
@@ -886,6 +899,8 @@ class Game:
         if self.sky is not None:
             self.sky.draw(r)
         self.level.draw(r, TEAM)
+        if self.climate is not None:
+            self.climate.draw(r)
         far = 70.0 if self.project.mode != "commander" else 400.0
         for e in self.entities:
             if e.visible and float(np.linalg.norm(e.pos - self.cam.position)) < far:
@@ -922,6 +937,8 @@ class Game:
     def hud(self, f):
         p = self.player
         dl = imgui.get_foreground_draw_list()
+        if self.climate is not None and self.project.mode != "commander":
+            self.climate.overlay(f, dl, imgui, p)
         if p.hurt_t > 0:
             dl.add_rect_filled((0, 0), (f.width, f.height), imgui.color_u32(0.8, 0, 0, p.hurt_t))
         imgui.set_next_window_pos((10, 10))
@@ -936,6 +953,13 @@ class Game:
             imgui.progress_bar(max(0.0, p.health) / max(1.0, p.max_health), (220, 0),
                                f"{max(0, int(p.health))} / {int(p.max_health)}")
             imgui.pop_style_color()
+            c = self.climate
+            if c is not None and c.hazards:
+                hot = c.cause == "heat" and p.warmth < 100
+                imgui.push_style_color(imgui.Col_.plot_histogram, (0.95, 0.5, 0.15, 1) if hot else (0.45, 0.7, 1.0, 1))
+                imgui.progress_bar(p.warmth / 100.0, (220, 0),
+                                   f"{'Heat' if hot else 'Warmth'} {int(p.warmth)}   {c.temp:+.0f} C")
+                imgui.pop_style_color()
         if self.spec["goal"] == "objectives":
             for o in self.objectives:
                 if o["kind"] == "reach" and not self.objectives_done():

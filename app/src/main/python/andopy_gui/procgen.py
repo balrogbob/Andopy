@@ -1115,6 +1115,15 @@ class Weather:
         self.strikes = list(weather.lightning_times(name, 3600, seed))
         self.sheet, self.t, self.flash, self.struck = None, 0.0, 0.0, False
 
+    @staticmethod
+    def sky_for(name):
+        """The sky a weather preset goes with (overcast for snow, storm for storms), or None."""
+        from procibattle import weather
+        try:
+            return weather.preset(name).get("sky")
+        except KeyError:
+            return None
+
     def step(self, dt, centre):
         self.particles.step(dt, centre)
         self.t += dt

@@ -7,7 +7,8 @@ summary: Surface weather for 3D games in Andopy with the built-in andopy_surface
 `andopy_surface` is built into Andopy (no install). It keeps snow, ice and glaze on a grid of nodes over
 the ground and works them out in native code (`andopy_surface.c`, in the voxel library), so a whole
 landscape steps in well under a millisecond. It is for games drawn with `andopy_gui.procgen`; block games
-have their own snow in `andopy_voxel` (see the andopy-voxel guide).
+have their own snow in `andopy_voxel` (see the andopy-voxel guide). Maker games get it without code:
+outdoor levels have a climate (`game.climate`, see the andopy-maker guide).
 
 ```python
 import andopy_surface as sf

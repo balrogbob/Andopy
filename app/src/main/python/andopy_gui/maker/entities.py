@@ -132,9 +132,21 @@ class Behaviour:
         n = float(np.linalg.norm(v))
         if n < 1e-4:
             return True
-        move = v / n * min(n, speed * dt)
+        c = self.game.climate
+        if c is not None:      # deep snow slows, ice slides (maker.climate)
+            drag, grip = c.footing(self.pos, 0.5 * self.scale)
+            speed *= drag
+            vel = getattr(self, "_vel", None)
+            self._vel = c.slide(np.zeros(3, np.float32) if vel is None else vel, v / n * speed, grip, dt)
+            move = self._vel * dt
+            if float(np.linalg.norm(move)) > n:
+                move = move * (n / float(np.linalg.norm(move)))
+        else:
+            move = v / n * min(n, speed * dt)
         new = self.game.level.walk(self.pos, move)
         self.stuck = float(np.linalg.norm(new - self.pos)) < speed * dt * 0.2
+        if c is not None and self.stuck:
+            self._vel = np.zeros(3, np.float32)
         self.pos = new
         self.yaw = math.degrees(math.atan2(v[0], v[2]))
         return False

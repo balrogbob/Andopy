@@ -43,6 +43,9 @@ def _np(v):
     return np.asarray(v, dtype=np.float32)
 
 
+CLIMATE = ("auto", "on", "off")
+
+
 def _combo(label, value, options, names=None):
     """(changed, value) for a combo over options (shown as names); a value not in options is shown first."""
     options = list(options)
@@ -552,6 +555,17 @@ class Editor:
         _, env["sky"] = _combo("Sky", env.get("sky", "auto"), proj.SKIES)
         _, env["weather"] = _combo("Weather", env.get("weather", "none"), proj.WEATHERS)
         _, env["dark"] = _combo("Dark", env.get("dark", "auto"), DARK)
+        auto_t = env.get("temp", "auto") in (None, "auto")
+        changed, fixed = imgui.checkbox("Set the temperature", not auto_t)
+        if changed:
+            env["temp"] = 0.0 if fixed else "auto"
+        if not auto_t or (changed and fixed):
+            _, t = imgui.slider_float("Air (C)", float(env.get("temp") or 0.0), -60.0, 70.0, "%.0f")
+            env["temp"] = t
+        _, env["surface"] = _combo("Snow and ice", env.get("surface", "auto"), CLIMATE,
+                                   ["Auto (when cold or wet)", "Always", "Never"])
+        _, env["hazards"] = _combo("Cold and heat", env.get("hazards", "auto"), CLIMATE,
+                                   ["Auto (below 4 C, above 42 C)", "Always", "Never"])
         imgui.separator_text("Goal")
         _, spec["goal"] = _combo("To finish it", spec["goal"], proj.GOALS,
                                  ["Reach an exit", "Do the objectives", "Defeat every foe", "None (scripts decide)"])

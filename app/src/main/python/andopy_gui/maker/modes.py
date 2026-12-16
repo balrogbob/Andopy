@@ -117,20 +117,34 @@ class Walker(Mode):
         g, p = self.game, self.game.player
         mx, my = self.stick()
         push = min(1.0, math.hypot(mx, my))
-        if push < 0.1:
+        drag, grip = g.climate.footing(p.pos) if g.climate is not None else (1.0, 1.0)
+        want, d = np.zeros(3, dtype=np.float32), None
+        if push >= 0.1:
+            v = forward(heading) * -my + right_of(heading) * mx
+            d = v / float(np.linalg.norm(v))
+            speed = float(g.project.player.get("speed", 4.5)) * push * drag
+            want = (d * speed * (1.3 if grip < 0.3 else 1.0)).astype(np.float32)   # ice: faster once going
+        p.vel = (g.climate.slide(p.vel, want, grip, dt) if g.climate is not None else want).astype(np.float32)
+        moved = float(np.linalg.norm(p.vel))
+        if moved < 0.05:
+            p.vel[:] = 0.0
             self.moving = 0.0
-            return None
-        v = forward(heading) * -my + right_of(heading) * mx
-        n = float(np.linalg.norm(v))
-        speed = float(g.project.player.get("speed", 4.5)) * push
-        p.pos = self.push_out(g.level.walk(p.pos, v / n * speed * dt))
-        self.moving = speed
-        self.bob += dt * speed * 2.2
-        self.step_t += dt * speed
+            return d
+        before = p.pos
+        p.pos = self.push_out(g.level.walk(p.pos, p.vel * dt))
+        if float(np.linalg.norm(p.pos[[0, 2]] - before[[0, 2]])) < moved * dt * 0.3:
+            p.vel[:] = 0.0                              # slid into a wall: stop
+        self.moving = moved if d is not None else 0.0
+        self.bob += dt * self.moving * 2.2
+        self.step_t += dt * self.moving
         if self.step_t > 2.2:
             self.step_t = 0.0
-            g.play("footstep_grass" if g.level.outdoor else "footstep_stone", 0.3, random.uniform(0.9, 1.1))
-        return v / n
+            spot = g.climate.at(p.pos) if g.climate is not None else None
+            if spot is not None and spot.depth > 0.03:
+                g.play("footstep_gravel", 0.35, random.uniform(0.7, 0.8))      # a crunch in the snow
+            else:
+                g.play("footstep_grass" if g.level.outdoor else "footstep_stone", 0.3, random.uniform(0.9, 1.1))
+        return d
 
     def actions(self, dt):
         g, k = self.game, self.game.keys

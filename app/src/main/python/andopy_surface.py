@@ -152,9 +152,11 @@ class Surface:
         return cls(ground, cell, lo, water, open)
 
     @classmethod
-    def from_level(cls, level, cell=1.0, water=None):
+    def from_level(cls, level, cell=1.0, water=("water", "river", "pond")):
         """Over a maker level (or any procibattle nav grid with its model): the top walkable floor of
-        each column, sheltered where the level's model has a roof above it."""
+        each column, sheltered where the level's model has a roof above it, and still water where the
+        model has triangles of a `water` material (they freeze over; the floor under them stays the nav
+        grid's business)."""
         g = getattr(level, "grid", level)
         model = getattr(level, "model", None)
         walk = np.nonzero(g.walk)[0]
@@ -168,12 +170,23 @@ class Surface:
         ii = np.clip(np.round((xs - lo[0]) / cell).astype(int), 0, w - 1)
         jj = np.clip(np.round((zs - lo[1]) / cell).astype(int), 0, d - 1)
         np.maximum.at(ground, (jj, ii), ys)
-        ground[~np.isfinite(ground)] = np.nan
+        level_w = np.full((d, w), NO_WATER)
         open_ = np.ones((d, w))
         if model is not None:
-            roof = _roofs(model, lo, cell, w, d)
-            open_[roof > np.nan_to_num(ground, nan=-1e9) + 0.6] = 0.0
-        return cls(ground, cell, lo, water, open_)
+            tris, mats = _model_triangles(model)
+            wet = np.isin(mats, list(water)) if len(mats) else np.zeros(0, bool)
+            if wet.any():
+                top = _raster_top(tris[wet], lo, cell, w, d)
+                has = np.isfinite(top)
+                level_w[has] = top[has]
+                # the bed under the water (not a bridge over it, nor a ford the nav grid walks through)
+                under = has & (~np.isfinite(ground) | ((ground > top - 0.05) & (ground < top + 0.3)))
+                ground[under] = top[under] - 1.0
+            roof = _raster_top(tris[~wet], lo, cell, w, d)
+            base = np.where(np.isfinite(ground), ground, np.where(level_w > -1e29, level_w, -1e9))
+            open_[roof > np.maximum(base, level_w) + 0.6] = 0.0
+        ground[~np.isfinite(ground)] = np.nan
+        return cls(ground, cell, lo, level_w, open_)
 
     # ---- weather
 
@@ -277,12 +290,32 @@ class Surface:
         self.version += 1
 
 
-def _roofs(model, lo, cell, w, d):
-    """The highest surface of the model's triangles over each node (-inf where none)."""
+def _model_triangles(model):
+    """World-space triangles (n, 3, 3) of a procibattle model, without its moving parts (doors), and the
+    material of each."""
+    moving = {j["part"] for j in model.meta.get("joints", [])}
+    pts, mats = [], []
+    for name, part in model.parts.items():
+        up, skip = name, False
+        while up is not None:
+            if up in moving:
+                skip = True
+                break
+            up = model.parts[up].parent
+        if skip or not part.mesh.tris:
+            continue
+        m = np.array(model.world_matrix(name), float)
+        tri = np.array([t[:3] for t in part.mesh.tris], float).reshape(-1, 3)
+        pts.append((tri @ m[:3, :3].T + m[:3, 3]).reshape(-1, 3, 3))
+        mats += [t[-1] for t in part.mesh.tris]
+    if not pts:
+        return np.zeros((0, 3, 3)), np.zeros(0, object)
+    return np.concatenate(pts), np.array(mats, dtype=object)
+
+
+def _raster_top(tris, lo, cell, w, d):
+    """The highest of the triangles over each node (-inf where none)."""
     from procibattle import nav
-    tris = nav._triangles(model)
-    if isinstance(tris, tuple):
-        tris = tris[0]
     top = np.full((d, w), -np.inf)
     if len(tris):
         iz, ix, y = nav._raster(np.asarray(tris, dtype=float), lo[0] - cell / 2, lo[1] - cell / 2, cell, w, d)

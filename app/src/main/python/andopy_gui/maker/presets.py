@@ -15,6 +15,9 @@
                region/alien), built their way; its elder, traders and folk are their species, beasts of
                their world stalk the fields, and the elder's quest sends you up to a derelict station.
                Change the level's race, era or world and the town and its people follow.
+    whiteout   Whiteout (third person): you land on an ice moon in a blizzard. Snow lies deep and slows you,
+               glaze makes you slide, and the cold drains your warmth (maker.climate): go from heater to heater
+               across the ice to the relay beacon, then down to the thaw line.
 
     p = presets.make("village")          # a Project (not saved)
     presets.scripts("village")           # {file name: Python source} for its scripts folder
@@ -23,7 +26,7 @@
 from andopy_gui.maker import project as proj
 
 NAMES = {"crypt": "Crypt Crawler", "village": "Village Quest", "skirmish": "Skirmish", "contact": "First Contact",
-         "frontier": "Block Frontier"}
+         "frontier": "Block Frontier", "whiteout": "Whiteout"}
 ABOUT = {
     "crypt": "First person: down through a crypt, a cave and a tomb. Foes, loot and keys are placed for you.",
     "village": "Third person: a valley village, a captain's quest, wolves in the hills and a crypt below.",
@@ -31,6 +34,7 @@ ABOUT = {
     "contact": "Third person: land by an alien village, help its elder against the beasts of their world, "
                "then board the derelict station their sky-stone points to.",
     "frontier": "Third person: a world of blocks with hills, caves and rivers; clear the monsters that roam it.",
+    "whiteout": "Third person: a blizzard on an ice moon. Deep snow, black ice and the cold: keep to the heaters.",
 }
 # First Contact's world: the race, how far along it is, and the planet whose species live there
 CONTACT = {"race": "humanoid", "era": "tribal", "world": 3, "seed": 1}
@@ -165,6 +169,36 @@ def skirmish():
        props={"team": "red", "health": 220, "damage": 20, "range": 13.0, "speed": 4.0})
     d["levels"] = [arena]
     d["scripts"] = ["scripts/skirmish.py"]
+    return d
+
+
+def whiteout():
+    d = proj.default_data("third_person", NAMES["whiteout"])
+    d["about"] = ABOUT["whiteout"]
+    d["player"]["model"] = {"asset": "characters/cyber", "variant": "medtech", "seed": 5}
+    d["player"].update(health=110, speed=4.6)
+    d["player"]["attack"].update(kind="bolt", damage=14, rate=0.45, range=24.0)
+    d["player"]["viewmodel"] = None
+    ice = proj.new_level("The ice moon", "landing/site", "ice", 5, {"size": 64})
+    ice["environment"].update(weather="blizzard")
+    ice["encounters"].update(level=2, density=0.35)
+    ice["goal"] = "exit"
+    heat = {"color": [1.0, 0.55, 0.25], "range": 9.0}
+    for k, (anchor, pos) in enumerate((("start", (3.0, 0, 3.0)), ("centre", (0.0, 0, 0.0)),
+                                       ("far", (-6.0, 0, -6.0)))):
+        _e(ice, "light", pos, anchor, name=f"Heater {k + 1}", props=heat)
+        _e(ice, "prop", (pos[0] + 1.2, 0, pos[2]), anchor, name=f"Heater {k + 1}",
+           model={"asset": "landing/outpost", "variant": "tank", "seed": k}, props={"solid": True})
+    _e(ice, "exit", (-9.0, 0, -9.0), "far", "whiteout.py:Beacon", name="Relay beacon", model=None,
+       props={"to": "next"})
+    thaw = proj.new_level("The thaw line", "landing/site", "tundra", 8, {"size": 64})
+    thaw["environment"].update(weather="snow")
+    thaw["encounters"].update(level=3, density=0.5)
+    thaw["goal"] = "all_foes"
+    _e(thaw, "light", (4.0, 0, 4.0), "start", name="Heater", props=heat)
+    d["levels"] = [ice, thaw]
+    d["scripts"] = ["scripts/whiteout.py"]
+    d["loot"].update(era="scifi", start={"role": "pistol", "era": "scifi", "rarity": "common"})
     return d
 
 
@@ -374,6 +408,31 @@ def on_level(game, level):
     if level.name == "The dead station":
         game.say("The station is dark and cold. Something here still sings.")
 '''},
+    "whiteout": {"whiteout.py": '''"""Whiteout's scripts: the relay beacon, and what the cold says.
+
+game.climate (maker.climate) is the level's weather on the ground: game.climate.temp is the air (C),
+game.climate.at(pos) the snow and ice there, game.player.warmth how warm you are (0..100).
+"""
+from andopy_gui import maker
+
+
+class Beacon(maker.Exit):
+    """The relay: it only takes you on once you have stood by its heater long enough to warm up."""
+
+    def touched(self, by):
+        if self.game.player.warmth < 50:
+            self.say("Your hands are too numb to work the relay. Warm up at the heater first.", every=4.0)
+            return
+        super().touched(by)
+
+
+def on_level(game, level):
+    if level.name == "The ice moon":
+        game.say(f"{game.climate.temp:+.0f} C and a blizzard. Go from heater to heater: the beacon is past the "
+                 "last one.")
+    else:
+        game.say("Warmer here, but the snow still falls. Clear the beasts from the thaw line.")
+'''},
 }
 
 
@@ -382,7 +441,7 @@ def make(name):
     if name not in NAMES:
         raise ValueError(f"unknown preset {name!r}: use one of {sorted(NAMES)}")
     return proj.Project({"crypt": crypt, "village": village, "skirmish": skirmish, "contact": contact,
-                         "frontier": frontier}[name]())
+                         "frontier": frontier, "whiteout": whiteout}[name]())
 
 
 def scripts(name):

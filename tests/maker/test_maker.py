@@ -375,6 +375,87 @@ def test_contact():
     check("contact: draws", busy(shot("maker_contact.png")) > 8)
 
 
+FROZEN = '''
+import os
+from andopy_gui import gl, imgui
+from andopy_gui.maker import project, runtime
+p = project.new(os.path.join(%(work)r, "frozen"), title="Frozen landing")
+lv = project.new_level("Ice moon", "landing/site", "ice", 3, {"size": 64})
+lv["environment"]["weather"] = "blizzard"
+lv["encounters"]["on"] = False
+p.data["levels"] = [lv]
+view = gl.window(p.title)
+ui = imgui.Renderer(view)
+game = runtime.Game(p, view, ui, editor=True)
+gl.run(view, game.frame)
+'''
+
+
+def test_frozen():
+    """A planet landing on an ice world in a blizzard: snow lies, it slows and slips, the cold bites."""
+    seen = {}
+
+    def first(view, g):
+        game = g["game"]
+        c = game.climate
+        seen["state"] = game.state
+        seen["climate"] = c is not None and c.surface is not None
+        if not seen["climate"]:
+            return
+        p = game.player
+        seen["temp"], seen["hazards"] = c.temp, c.hazards
+        d = c.surface.depth()
+        seen["snow"] = float(np.nanmax(d)), int((d > 0.05).sum())
+        # find open snowy ground and a node to compare: drag from the snow, grip from glaze or ice
+        spot = c.at(p.pos)
+        seen["footing"] = c.footing(p.pos)
+        seen["spot"] = spot
+        c.surface.glaze[...] = 0.005           # glaze everything: slippery
+        c.surface.swe[...] = 0.0
+        c.surface.version += 1
+        c._cache.clear()
+        p.warmth = 100.0
+        seen["w0"] = p.warmth
+        seen["feels"] = c.feels(p.pos)
+
+    def slip(view, g):
+        game = g["game"]
+        p = game.player
+        seen["vel_held"] = float(np.linalg.norm(p.vel))
+
+    def released(view, g):
+        game = g["game"]
+        p = game.player
+        seen["vel_after"] = float(np.linalg.norm(p.vel))     # still sliding after letting go
+        seen["w1"] = p.warmth
+        p.warmth = 0.0
+        p.chill_t = 0.9
+        seen["h0"] = p.health
+
+    def last(view, g):
+        game = g["game"]
+        seen["h1"] = game.player.health
+        seen["errors"] = game.scripts.errors
+
+    r = harness.run(program("play_frozen.py", FROZEN % {"work": WORK}), frames=110, size=(800, 500),
+                    save={28: shot("maker_frozen_snow.png"), 60: shot("maker_frozen.png")},
+                    script={30: [first], 32: [("keydown", "w")], 50: [slip], 52: [("keyup", "w")],
+                            54: [released], 110: [last]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("frozen: playing with a climate", seen.get("state") == "play" and seen.get("climate"), seen)
+    check("frozen: an ice world is cold, with hazards", seen.get("temp", 0) < -10 and seen.get("hazards"), seen)
+    check("frozen: snow already lies", seen.get("snow", (0, 0))[0] > 0.1 and seen["snow"][1] > 200, seen)
+    check("frozen: deep snow slows", seen.get("footing", (1, 1))[0] < 0.95, seen)
+    check("frozen: a blizzard feels colder", seen.get("feels", 0) < seen.get("temp", 0) + 15, seen)
+    check("frozen: walking on glaze builds speed", seen.get("vel_held", 0) > 1.0, seen)
+    check("frozen: and slides on after letting go", seen.get("vel_after", 0) > 0.3, seen)
+    check("frozen: the cold drains warmth", seen.get("w1", 100) < seen.get("w0", 0), seen)
+    check("frozen: at no warmth it hurts", seen.get("h1", 1e9) < seen.get("h0", 0), seen)
+    check("frozen: no script errors", not seen.get("errors"), seen)
+    check("frozen: draws", busy(shot("maker_frozen.png")) > 8, r.frames)
+
+
 def runtime_key(model):
     from andopy_gui.maker import runtime
     return runtime.Models.key(model)
@@ -577,8 +658,8 @@ def test_example():
 
 
 def main():
-    for t in (test_project, test_world, test_crypt, test_village, test_contact, test_skirmish, test_frontier,
-              test_editor, test_export, test_example):
+    for t in (test_project, test_world, test_crypt, test_village, test_contact, test_skirmish, test_frozen,
+              test_frontier, test_editor, test_export, test_example):
         print("--", t.__name__)
         try:
             t()
