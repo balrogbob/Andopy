@@ -37,6 +37,17 @@ MARKER_COLOURS = {"enemy": (1.0, 0.25, 0.2), "loot": (1.0, 0.8, 0.2), "key": (1.
 ENTITY_COLOURS = {"exit": (0.3, 0.8, 1.0), "light": (1.0, 0.9, 0.5), "start": (0.3, 1.0, 0.4)}
 TEAMS = ("blue", "red")
 DARK = ("auto", "yes", "no")
+WORK_KINDS = ("rock", "herb", "plot", "animal", "station")
+
+
+def _work_choices(kind, key):
+    """The names a work thing's prop can take (rock sources, crops, animals, stations), or None."""
+    from procibattle import work
+    if key == "source":
+        return [n for n, d in work.SOURCES.items() if d["kind"] == kind]
+    if key in ("crop", "planted"):
+        return [""] + list(work.CROPS)
+    return {"animal": list(work.ANIMALS), "station": list(work.STATIONS)}.get(key)
 
 
 def _np(v):
@@ -55,6 +66,21 @@ def _combo(label, value, options, names=None):
         shown.insert(0, str(value))
     changed, i = imgui.combo(label, options.index(value), shown)
     return changed, options[i]
+
+
+def _counts(text):
+    """{name: count} from "copper_bar: 3, wheat: 5" (names it doesn't know are left out)."""
+    from procibattle import work
+    out = {}
+    for bit in text.split(","):
+        name, _, n = bit.partition(":")
+        name = name.strip()
+        if name in work.RESOURCES or name in work.TOOLS or name in work.SKILLS:
+            try:
+                out[name] = max(1, int(n.strip() or 1))
+            except ValueError:
+                out[name] = 1
+    return out
 
 
 class Editor:
@@ -566,9 +592,17 @@ class Editor:
                                    ["Auto (when cold or wet)", "Always", "Never"])
         _, env["hazards"] = _combo("Cold and heat", env.get("hazards", "auto"), CLIMATE,
                                    ["Auto (below 4 C, above 42 C)", "Always", "Never"])
+        imgui.separator_text("Work")
+        res = spec.setdefault("resources", {"rocks": 0, "herbs": 0, "level": 1})
+        _, res["rocks"] = imgui.slider_int("Rocks to mine", int(res.get("rocks", 0)), 0, 40)
+        _, res["herbs"] = imgui.slider_int("Herbs to pick", int(res.get("herbs", 0)), 0, 40)
+        _, res["level"] = imgui.slider_int("Up to skill level", int(res.get("level", 1)), 1, 30)
         imgui.separator_text("Goal")
         _, spec["goal"] = _combo("To finish it", spec["goal"], proj.GOALS,
-                                 ["Reach an exit", "Do the objectives", "Defeat every foe", "None (scripts decide)"])
+                                 ["Reach an exit", "Do the objectives", "Defeat every foe", "Meet the work goal",
+                                  "None (scripts decide)"])
+        if spec["goal"] == "work":
+            self._work_goal(spec.setdefault("work_goal", {}))
         lv = self.built.get(self.k)
         if lv is not None:
             foes = sum(1 for m in lv.markers if m["kind"] == "enemy")
@@ -577,6 +611,15 @@ class Editor:
         bad = self.failed.get(self.k)
         if bad is not None and bad[0] == world.level_key(spec):
             imgui.text_colored((1.0, 0.5, 0.4, 1.0), "Didn't build: " + bad[1][:200])
+
+    def _work_goal(self, g):
+        _, g["gold"] = imgui.input_int("Gold to earn", int(g.get("gold", 0) or 0))
+        for key, label in (("have", "To have (name: count, ...)"), ("skills", "Skill levels (skill: level, ...)")):
+            text = ", ".join(f"{k}: {v}" for k, v in (g.get(key) or {}).items())
+            changed, text = imgui.input_text(label, text)
+            if changed:
+                g[key] = _counts(text)
+        _, g["text"] = imgui.input_text("What the HUD says", g.get("text", "") or "")
 
     def _param(self, params, name, prm):
         value = params.get(name, prm.default)
@@ -699,6 +742,17 @@ class Editor:
             _, v["rarity"] = _combo("Rarity##weapon", v.get("rarity", "common"), list(gear.RARITIES))
             _, v["era"] = _combo("Era##weapon", v.get("era", "auto"), ["auto"] + list(gear.ERAS))
             _, v["seed"] = imgui.input_int("Seed##weapon", int(v.get("seed", 0)))
+        elif e["kind"] in WORK_KINDS and _work_choices(e["kind"], key):
+            from procibattle import work
+            names = _work_choices(e["kind"], key)
+            changed, props[key] = _combo(label, v, names, [work.label(n) if n else "(any)" for n in names])
+            if changed and proj.WORK_VARIANT.get(e["kind"]) == key and e.get("model"):
+                e["model"]["variant"] = props[key]       # the model follows (an iron vein looks like one)
+                e["model"]["asset"] = work.world_asset(props[key])[0]
+                e["name"] = work.label(props[key])
+        elif key == "trade":
+            from procibattle import work
+            _, props[key] = _combo("Trades as", v or "", [""] + list(work.SHOPS), ["(no trade)"] + list(work.SHOPS))
         elif key == "color" and isinstance(v, list) and len(v) == 3:
             _, props[key] = imgui.color_edit3(label, [float(c) for c in v])
         elif isinstance(v, bool):

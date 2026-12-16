@@ -6,6 +6,7 @@ Run: python tests/maker/test_maker.py  (exits nonzero on failure; needs numpy, g
 Saves the frames it checks in $ANDOPY_TEST_SHOTS if set.
 """
 import json
+import math
 import os
 import sys
 import tempfile
@@ -992,6 +993,235 @@ def test_frontier():
     check("frontier: no script errors", not seen.get("errors"), seen.get("errors"))
 
 
+# --------------------------------------------------------------------------- work: farming, mining, crafting
+
+def _work_through(game, most=200):
+    """Runs the player's job to its end (as if the frames went by)."""
+    from andopy_gui.maker import activities
+    for _ in range(most):
+        if game.player.job is None:
+            return True
+        activities.tick(game, 0.25)
+    return game.player.job is None
+
+
+def _beside(game, e, d=1.2):
+    """Puts the player d metres from e, on the floor, facing it."""
+    for a in range(0, 360, 30):
+        q = e.pos + np.array([math.sin(math.radians(a)) * d, 1.0, math.cos(math.radians(a)) * d], np.float32)
+        f = game.level.floor(q, 2.0)
+        if f is not None:
+            game.player.pos = f
+            game.player.vel[:] = 0
+            return f
+    game.player.pos = e.pos.copy()
+    return e.pos
+
+
+def test_homestead():
+    seen = {}
+
+    def farm(view, g):
+        from andopy_gui.maker import activities
+        game = g["game"]
+        p = game.player
+        seen["state"] = game.state
+        seen["tools"] = sorted(k for k in p.pack.items if k in ("hoe", "watering_can", "milk_pail", "shears"))
+        by = {e.name: e for e in game.entities}
+        seen["kinds"] = sorted({e.kind for e in game.entities})
+        seen["herbs"] = sum(1 for e in game.entities if e.kind == "herb")
+        field = by["Wheat field"]
+        game.player.pos = field.pos.copy()
+        seeds = p.pack.count("wheat_seed")
+        field.use(p)
+        seen["sow_clip"] = (activities.job_clip(game) or ("",))[0]
+        _work_through(game)
+        seen["sown"] = sum(1 for c in field.cells if c["crop"] == "wheat")
+        seen["seeds"] = (seeds, p.pack.count("wheat_seed"))
+        field.update(30.0)
+        seen["dry_growth"] = field.cells[0]["grown"]
+        field.use(p)                   # dry and sown: waters it
+        _work_through(game)
+        seen["wet"] = field.wet
+        field.wet_t = 1e9
+        field.update(100.0)            # 200 s of growth at the farm's speed 2: ripe
+        seen["stage"] = field.stage(next(c for c in field.cells if c["crop"]))
+        before = p.skills.xp["farming"]
+        field.use(p)
+        _work_through(game)
+        seen["wheat"] = p.pack.count("wheat")
+        seen["farm_xp"] = p.skills.xp["farming"] - before
+        bare = by["Field"]
+        game.player.pos = bare.pos.copy()
+        bare.use(p)
+        _work_through(game)
+        bare.wet_t = 0.0
+        bare.update(65.0)
+        seen["wilted"] = bare.stage(next(c for c in bare.cells if c["crop"]))
+        bare.use(p)
+        _work_through(game)
+        seen["cleared"] = all(c["crop"] is None for c in bare.cells)
+        seen["carrots"] = by["Carrot bed"].stage(by["Carrot bed"].cells[0])
+        cow = by["Dappled cow"]
+        _beside(game, cow, 1.4)
+        cow.use(p)
+        seen["milk_clip"] = (activities.job_clip(game) or ("",))[0]
+        seen["worker_clips"] = "milk" in activities.worker_rig(game, game.project.player["model"]).clips
+        _work_through(game)
+        seen["milk"] = p.pack.count("milk")
+        seen["cow_after"] = (cow.ready, cow.fed)
+        cow.use(p)
+        _work_through(game)
+        seen["fed"] = cow.fed
+        cow.use(p)
+        seen["not_ready"] = game.msg
+        cow.update(50.0)
+        seen["ready_again"] = cow.ready
+        sheep = by["Woolback sheep"]
+        _beside(game, sheep, 1.4)
+        sheep.use(p)
+        seen["too_green"] = game.msg
+        p.skills.add("husbandry", 40)      # level 2: sheep
+        sheep.use(p)
+        _work_through(game)
+        seen["wool"] = p.pack.count("wool")
+        seen["shorn"] = (sheep.shorn, sheep.look["params"]["shorn"])
+        hen = next(e for e in game.entities if e.kind == "animal" and e.animal == "speckled_hen")
+        _beside(game, hen, 1.0)
+        hen.use(p)
+        _work_through(game)
+        seen["egg"] = p.pack.count("egg")
+        mill = by["Mill"]
+        _beside(game, mill, 1.6)
+        activities.give(game, "wheat", 3)
+        mill.use(p)
+        seen["menu"] = game.work_menu is not None and game.work_menu.get("station") is mill
+        seen["made"] = mill.make("mill_flour")
+        seen["busy"] = mill.update(0.0) or mill.clip
+        _work_through(game)
+        seen["flour"] = p.pack.count("flour")
+        maren = by["Maren the farmer"]
+        _beside(game, maren, 1.5)
+        maren.use(p)
+        menu = game.work_menu or {}
+        seen["trade"] = "shop" in menu
+        gold = p.gold
+        wheat = p.pack.count("wheat")
+        sold = activities.sell(game, menu["shop"], "wheat", wheat) if "shop" in menu else 0
+        seen["sold"] = (sold, p.gold - gold)
+        gold = p.gold
+        got = activities.buy(game, menu["shop"], "carrot_seed") if "shop" in menu else 0
+        seen["bought"] = (got, gold - p.gold)
+        seen["goal_lines"] = activities.goal_lines(game)
+        seen["errors"] = list(game.scripts.errors)
+
+    def pay(view, g):
+        game = g["game"]
+        seen["goal_before"] = game.state
+        game.player.gold = 130
+        game.work_menu = None
+
+    def after(view, g):
+        seen["end"] = g["game"].state
+
+    play("homestead", 70, {24: [farm], 30: [pay], 60: [after]}, {22: shot("maker_homestead.png")})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("homestead: plays with its tools", seen.get("state") == "play" and len(seen.get("tools", [])) == 4, seen)
+    check("homestead: plots, animals, stations and herbs", {"plot", "animal", "station", "herb"} <= set(
+        seen.get("kinds", [])) and seen.get("herbs", 0) >= 2, seen)
+    check("homestead: sowing takes a seed", seen.get("sown") == 1 and seen.get("seeds", (0, 0))[1] ==
+          seen.get("seeds", (0, 0))[0] - 1 and seen.get("sow_clip") == "plant", seen)
+    check("homestead: dry soil grows nothing; watering wets it", seen.get("dry_growth") == 0.0 and seen.get("wet"),
+          seen)
+    check("homestead: wheat ripens and is harvested", seen.get("stage") == "ripe" and seen.get("wheat", 0) >= 2
+          and seen.get("farm_xp", 0) > 0, seen)
+    check("homestead: left dry it wilts, and is cleared", seen.get("wilted") == "wilted" and seen.get("cleared"),
+          seen)
+    check("homestead: the carrot bed was sown and watered", seen.get("carrots") not in (None, "wilted"), seen)
+    check("homestead: milking the cow", seen.get("milk", 0) >= 1 and seen.get("cow_after") == (False, False)
+          and seen.get("milk_clip") == "milk" and seen.get("worker_clips"), seen)
+    check("homestead: fed, it's ready again in time", seen.get("fed") and "Not ready" in str(seen.get("not_ready"))
+          and seen.get("ready_again"), seen)
+    check("homestead: sheep need husbandry 2", "Husbandry level 2" in str(seen.get("too_green")), seen)
+    check("homestead: shearing and eggs", seen.get("wool", 0) >= 1 and seen.get("shorn") == (True, True)
+          and seen.get("egg") == 1, seen)
+    check("homestead: the mill makes flour", seen.get("menu") and seen.get("made") and seen.get("flour") == 1
+          and seen.get("busy") == "work", seen)
+    check("homestead: trading with the farmer", seen.get("trade") and seen.get("sold", (0, 0))[1] > 0
+          and seen.get("bought", (0, 0))[0] == 1 and seen["bought"][1] > 0, seen)
+    check("homestead: the rent pays out the level", seen.get("goal_before") == "play"
+          and seen.get("end") == "won", seen)
+    check("homestead: the farm is drawn", busy(shot("maker_homestead.png")) > 20)
+    check("homestead: no script errors", not seen.get("errors"), seen.get("errors"))
+
+
+def test_delve():
+    seen = {}
+
+    def start(view, g):
+        from andopy_gui.maker import activities
+        game = g["game"]
+        p = game.player
+        seen["state"] = game.state
+        seen["rocks"] = sum(1 for e in game.entities if e.kind == "rock")
+        seen["scattered"] = sum(1 for e in game.entities if e.id.startswith("res_rock"))
+        rock = next(e for e in game.entities if e.kind == "rock" and e.source == "copper_vein" and e.alive)
+        seen["rock"] = rock
+        _beside(game, rock, 1.3)
+        for e in game.entities:      # nothing to interrupt
+            if e.kind == "enemy":
+                e.remove()
+        rock.use(p)
+        seen["job"] = p.job is not None and p.job["clip"] == "mine"
+        from andopy_gui.maker import project as proj
+        spec = proj.new_entity("rock", list(rock.pos), source="iron_vein",
+                               model={"asset": "work/rock", "variant": "iron_vein", "seed": 0})
+        seen["blocked"] = activities.Rock(game, spec, rock.pos).blocked()
+
+    def mid(view, g):
+        seen["cracked"] = seen["rock"].stage
+
+    def done(view, g):
+        from andopy_gui.maker import activities
+        game = g["game"]
+        p = game.player
+        rock = seen["rock"]
+        seen["mined"] = (p.pack.count("copper_ore"), p.skills.xp["mining"], rock.stage, rock.solid)
+        rock.update(1000.0)
+        seen["back"] = rock.stage if game.player.distance(rock) > 1.2 else "whole"
+        smelter = next(e for e in game.entities if e.kind == "station" and e.station == "smelter")
+        _beside(game, smelter, 1.6)
+        activities.give(game, "copper_ore", 6)
+        activities.give(game, "coal", 3)
+        for _ in range(3):
+            smelter.make("smelt_copper")
+            _work_through(game)
+        seen["bars"] = p.pack.count("copper_bar")
+        seen["smith"] = p.skills.level("smithing"), p.skills.xp["smithing"]
+        seen["goal"] = activities.goal_met(game)
+        seen["errors"] = list(game.scripts.errors)
+
+    def after(view, g):
+        seen["end"] = g["game"].state
+
+    play("delve", 150, {22: [start], 70: [mid], 130: [done], 146: [after]}, {60: shot("maker_delve.png")})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print({k: v for k, v in seen.items() if k != "rock"})
+    check("delve: plays in the mine", seen.get("state") == "play", seen)
+    check("delve: rocks scattered through it", seen.get("scattered", 0) >= 8 and seen.get("rocks", 0) >= 10, seen)
+    check("delve: mining is a job with the mine clip", seen.get("job"), seen)
+    check("delve: a vein too hard for a beginner", "level 6" in str(seen.get("blocked")), seen)
+    check("delve: the rock cracks as you work", seen.get("cracked") in ("cracked", "rubble"), seen)
+    m = seen.get("mined", (0, 0, "", True))
+    check("delve: it breaks into ore and mining xp", m[0] >= 1 and m[1] > 0 and m[2] == "rubble" and not m[3], m)
+    check("delve: it comes back", seen.get("back") == "whole", seen)
+    check("delve: smelting copper bars", seen.get("bars") == 3 and seen.get("smith", (0, 0))[1] > 0, seen)
+    check("delve: the guild's order ends the level", seen.get("goal") and seen.get("end") == "won", seen)
+    check("delve: the mine is drawn", busy(shot("maker_delve.png")) > 10)
+    check("delve: no script errors", not seen.get("errors"), seen.get("errors"))
+
+
 def test_export():
     p = proj.load(os.path.join(WORK, "games", "crypt"))
     out = os.path.join(WORK, "export_game")
@@ -1028,8 +1258,8 @@ def test_example():
 
 def main():
     for t in (test_project, test_world, test_crypt, test_village, test_contact, test_skirmish, test_frozen,
-              test_ice_walk, test_ice_route, test_ice_foes, test_block_ice, test_frontier, test_editor, test_export,
-              test_example):
+              test_ice_walk, test_ice_route, test_ice_foes, test_block_ice, test_frontier, test_homestead, test_delve,
+              test_editor, test_export, test_example):
         print("--", t.__name__)
         try:
             t()

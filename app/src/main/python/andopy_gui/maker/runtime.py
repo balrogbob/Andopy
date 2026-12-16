@@ -13,6 +13,7 @@ What scripts can use (the game is self.game in a behaviour, and the argument of 
     game.flags           a dict kept for the whole game: quest state and the like
     game.time            seconds since the level started
     game.say(text)       a message on screen        game.give(gold=, heal=, key=, item=)
+    game.player.skills   work skills (procibattle.work.Skills)   game.player.pack  resources and tools
     game.play(sound)     a generated sound          game.effect(name, pos, size=1.0)
     game.spawn(kind, pos, **props)                  a new entity (an enemy, a pickup...)
     game.spawn_unit(name, team, near=None, count=1) commander mode: a unit from the army
@@ -30,6 +31,7 @@ import traceback
 import numpy as np
 
 from andopy_gui import imgui, procgen, scene
+from andopy_gui.maker import activities as work
 from andopy_gui.maker import climate as clim
 from andopy_gui.maker import entities as ent
 from andopy_gui.maker import loot
@@ -290,6 +292,7 @@ class Game:
         self.key_names = {}
         if spec["encounters"].get("on", True):
             self._from_markers()
+        self._safe(work.scatter, self)
         if spec["goal"] == "exit" and not any(e.kind == "exit" for e in self.entities):
             reach = next((o for o in self.objectives if o["kind"] == "reach"), None)
             where = _np(reach["pos"]) if reach else lv.far_point()
@@ -313,6 +316,9 @@ class Game:
         self._sounds(env)
         if not self.started:
             self._safe(loot.start, self)
+            work.setup(self)
+        self.player.job = None
+        self.work_menu = None
         self.mode.enter_level()
         for e in self.entities:
             self._safe(e.start)
@@ -686,6 +692,7 @@ class Game:
             if self.keys.tap("b"):
                 self.bag_open = not self.bag_open
         loot.tick(self, dt)
+        work.tick(self, dt)
         self._bolts(dt)
         self._shots(dt)
         self.level.movers.step(dt)
@@ -818,6 +825,9 @@ class Game:
         if goal == "objectives" and self.objectives:
             if all(o["done"] for o in self.objectives) or (
                     self.objectives_done() and not any(o["kind"] == "reach" for o in self.objectives)):
+                self.exit_to("next")
+        elif goal == "work":
+            if work.goal_met(self):
                 self.exit_to("next")
         elif goal == "all_foes":
             foes = [e for e in self.entities if e.alive and (e.kind == "enemy" or (
@@ -1003,6 +1013,7 @@ class Game:
                 imgui.text(f"  frenzy x{p.frenzy}")
         if (w is not None or p.bag) and imgui.button(f"Bag {len(p.bag)}/{loot.BAG} (B)"):
             self.bag_open = not self.bag_open
+        work.hud_status(self)
         if self.msg_t > 0:
             imgui.text_wrapped(self.msg)
         near = self.usable_near() if self.project.mode != "commander" else None
@@ -1014,6 +1025,7 @@ class Game:
         imgui.end()
         self.mode.hud(f, dl)
         self._bag_window(f)
+        work.hud(self, f)
         self._talk_window(f)
         self._errors_window(f)
 

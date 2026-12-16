@@ -7,7 +7,8 @@
     andopy compile GAME.py           compile a program with Cython (andopy_pc.cython): run it as usual
     andopy maker [FOLDER] [--preset NAME]
                                      the game maker's editor (no folder: pick or start a game first;
-                                     presets: crypt, village, contact, skirmish, frontier, whiteout)
+                                     presets: crypt, village, contact, skirmish, frontier, whiteout,
+                                     homestead, delve)
     andopy play FOLDER               play a game made with the game maker
 """
 

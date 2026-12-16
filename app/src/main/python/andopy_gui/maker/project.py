@@ -17,6 +17,9 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
     loot                  procedural weapons (procibattle.gear; maker/loot.py): {"on", "era" ("auto" follows
                           each level), "drop_chance", "chest_chance", "luck", "start": {"role", "era",
                           "rarity"} or None}: foes drop them, chests hold them, traders sell them
+    work                  mining, farming, husbandry, crafting (procibattle.work; maker/activities.py):
+                          {"capacity": the pack's stacks, "tools": [tool, ...] and "items": {resource: n}
+                          to start with, "speed": how fast crops grow, animals get ready, rocks come back}
     levels                [level, ...] played in order; a level is
         name
         generator         {"asset", "variant", "seed", "params"}: any level asset (LEVEL_ASSETS)
@@ -26,7 +29,11 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
                           picks for the level; temp is the air in C, surface the snow and ice on the ground,
                           hazards the cold and heat that drain the player's warmth (maker.climate)
         goal              "exit" (reach an exit entity, or the level's far end), "objectives" (the
-                          placed objectives: slay the boss, find the relic), "all_foes", "none"
+                          placed objectives: slay the boss, find the relic), "all_foes", "work" (its
+                          work_goal is met), "none"
+        resources         {"rocks", "herbs", "level"}: rocks and herb patches scattered over the level
+                          when it starts, of sources up to that skill level (maker.activities)
+        work_goal         {"gold", "have": {resource: n}, "skills": {skill: level}, "text"}: for goal "work"
         entities          [entity, ...] placed by hand (see ENTITY_KINDS)
     scripts               Python files (in the project folder) whose classes give entities behaviour
                           and whose on_start(game), on_level(game, level), on_update(game, dt) are called
@@ -62,7 +69,7 @@ OUTDOOR_KITS = ("region", "landing", "sports", "voxel")
 SKIES = ("auto", "day", "dawn", "dusk", "night", "overcast", "storm")
 WEATHERS = ("none", "drizzle", "rain", "storm", "snow", "blizzard", "hail", "fog", "sandstorm", "ashfall",
             "embers", "autumn")
-GOALS = ("exit", "objectives", "all_foes", "none")
+GOALS = ("exit", "objectives", "all_foes", "work", "none")
 DIFFICULTIES = ("easy", "normal", "hard")
 
 # kind -> (what it is, its props and their defaults)
@@ -71,8 +78,9 @@ ENTITY_KINDS = {
     "enemy": ("A foe: wakes when you come near, chases and attacks; drops gold",
               {"health": 30, "damage": 8, "speed": 2.8, "range": 1.6, "aggro": 12.0, "gold": 5, "boss": False,
                "team": "red"}),
-    "npc": ("A person to talk to (USE): lines, or a generated character with a dialogue tree and a shop",
-            {"role": "villager", "lines": [], "generated": True, "shop": False}),
+    "npc": ("A person to talk to (USE): lines, or a generated character with a dialogue tree and a shop; "
+            "trade (a profession: miner, farmer...) makes them buy and sell work goods",
+            {"role": "villager", "lines": [], "generated": True, "shop": False, "trade": ""}),
     "pickup": ("Something to pick up by walking over it: gold, health or a key",
                {"gold": 10, "heal": 0, "key": "", "item": ""}),
     "chest": ("A chest to open (USE): gold and items; locked chests need their key",
@@ -84,6 +92,16 @@ ENTITY_KINDS = {
     "unit": ("Commander mode: a unit on a team", {"team": "blue", "health": 40, "damage": 6, "range": 8.0,
                                                   "speed": 3.0}),
     "start": ("Where the player starts (instead of the level's own start)", {}),
+    # work (maker.activities): mining, farming, husbandry, crafting
+    "rock": ("A rock or ore vein to mine (USE, with a pickaxe): gives ore and stone, comes back later",
+             {"source": "copper_vein", "regrow": 0.0}),
+    "herb": ("An herb patch to pick (USE): grows back", {"source": "redleaf_patch", "regrow": 0.0}),
+    "plot": ("A field to farm (USE): sow seeds with a hoe, water them, harvest them when ripe",
+             {"crop": "", "planted": "", "wet": 0.0}),
+    "animal": ("A farm animal: roams and grazes; feed it (USE), then milk, shear or collect from it",
+               {"animal": "dappled_cow", "wander": 4.0, "young": False, "ready": True}),
+    "station": ("A crafting station (USE): smelter, anvil, mill, oven... makes things from your pack",
+                {"station": "workbench", "lit": True, "recipes": []}),
 }
 DEFAULT_MODELS = {
     "prop": {"asset": "medieval/prop", "variant": None, "seed": 0},
@@ -94,7 +112,14 @@ DEFAULT_MODELS = {
     "exit": None, "light": None, "start": None,
     "base": {"asset": "rts/building", "variant": "hq", "seed": 0},
     "unit": {"asset": "rts/soldier", "variant": None, "seed": 0},
+    "rock": {"asset": "work/rock", "variant": "copper_vein", "seed": 0},
+    "herb": {"asset": "work/herb", "variant": "redleaf_patch", "seed": 0},
+    "plot": {"asset": "work/field", "variant": "plot", "seed": 0, "params": {"cells": 3, "rows": 3}},
+    "animal": {"asset": "work/animal", "variant": "dappled_cow", "seed": 1},
+    "station": {"asset": "work/station", "variant": "workbench", "seed": 0},
 }
+# the prop that says which variant a work kind's model is (the editor keeps them in step)
+WORK_VARIANT = {"rock": "source", "herb": "source", "animal": "animal", "station": "station"}
 
 
 def level_label(asset_id):
@@ -110,7 +135,8 @@ def new_level(name="Level", asset="dungeon/dungeon", variant=None, seed=0, param
             "encounters": {"on": True, "level": 1, "difficulty": "normal", "density": 0.6},
             "environment": {"sky": "auto", "weather": "none", "music": "auto", "ambient": "auto", "dark": "auto",
                             "temp": "auto", "surface": "auto", "hazards": "auto"},
-            "goal": "exit", "entities": []}
+            "goal": "exit", "entities": [], "resources": {"rocks": 0, "herbs": 0, "level": 1},
+            "work_goal": {"gold": 0, "have": {}, "skills": {}, "text": ""}}
 
 
 def new_entity(kind, pos=(0.0, 0.0, 0.0), name=None, model="default", yaw=0.0, entity_id=None, **props):
@@ -132,6 +158,7 @@ def default_data(mode="first_person", title="My game"):
                    "viewmodel": {"asset": "fps/magic", "variant": "staff"} if mode == "first_person" else None},
         "army": [],
         "loot": {"on": True, "era": "auto", "drop_chance": 0.25, "chest_chance": 0.6, "luck": 0.0, "start": None},
+        "work": {"capacity": 24, "tools": [], "items": {}, "speed": 1.0},
         "levels": [new_level("Level 1")],
         "scripts": [],
         # the editor's own settings (no effect on the game): keep_height stops a dragged thing
@@ -211,8 +238,9 @@ def fill_defaults(data):
         data.setdefault(k, copy.deepcopy(v))
     for k, v in base["editor"].items():
         data["editor"].setdefault(k, v)
-    for k, v in base["loot"].items():
-        data["loot"].setdefault(k, copy.deepcopy(v))
+    for part in ("loot", "work"):
+        for k, v in base[part].items():
+            data[part].setdefault(k, copy.deepcopy(v))
     for k, v in base["player"].items():
         data["player"].setdefault(k, copy.deepcopy(v))
     for k, v in base["player"]["attack"].items():
@@ -221,7 +249,7 @@ def fill_defaults(data):
         ref = new_level(f"Level {i + 1}")
         for k, v in ref.items():
             lv.setdefault(k, copy.deepcopy(v))
-        for part in ("generator", "encounters", "environment"):
+        for part in ("generator", "encounters", "environment", "resources", "work_goal"):
             for k, v in ref[part].items():
                 lv[part].setdefault(k, v)
         for e in lv["entities"]:

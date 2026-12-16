@@ -245,6 +245,8 @@ The editor opens with these presets:
 | First Contact | Third person: land by a village of an alien race, built their way (`region/alien`); its elder, trader and folk are their species, the beasts of their world stalk the fields, and the elder's quest (`contact.py`) sends your shuttle up to a derelict station. The trader talks like one of the race and sells their goods and weapons of their era. Change the level's race, era or world and the village and its people follow |
 | Skirmish | Commander: train riflemen and tanks at your HQ and destroy the enemy's in a generated bunker, while `skirmish.py` sends reinforcements |
 | Whiteout | Third person: land on an ice moon in a blizzard. Deep snow slows you, black ice makes you slide, and the cold drains your warmth; go from heater to heater to the relay beacon (`whiteout.py`), then clear the thaw line |
+| Hollowfield Farm | Third person: a farm to run. Sow, water and harvest the fields, feed and milk the cow, shear the sheep, collect the eggs, mill and bake, and sell it all to the farmer and the herder to pay the rent |
+| Copperdeep | Third person: an old mine with rocks scattered through it. Mine copper and coal, smelt them into bars at the smelter, and fill the guild's order; a miner and a smith trade with you, and things lurk in the dark |
 
 Outdoor levels have a **climate** (`andopy_gui.maker.climate`). The air temperature comes from the level: a planet landing site's biome, a region's style, or the weather. In the cold, snow piles up and packs down, still water freezes, and rain freezes to black ice, all worked out in native code by `andopy_surface`. Deep snow slows the player, foes and units, and ice makes them slide. Frozen ponds, rivers and shores can be walked across once the ice is thick enough; thin ice cracks and drops the player into icy water to swim for the shore. Foes and units find their way across frozen water too, and back around it once it thaws; thin ice gives way under them as well, sooner under big ones, and the icy water hurts them. Block worlds freeze too: below zero their lakes and rivers turn to ice blocks that foes crack through, and that give way under a player who stands still on them. The player's warmth drains there as well, and comes back under a roof or by a torch. Below freezing, and in great heat, the player's warmth drains (faster in a blizzard, which also whites out the view). It comes back under a roof, by fires and warm lights, or in a spacesuit's margin on other worlds. At zero it costs health.
 
@@ -256,7 +258,9 @@ acid, cryo, shock, void), and legendaries add effects (vampire, split, endless, 
 FIRE shoots, R reloads, and B opens the bag to compare, equip or drop. Hovering a weapon shows its
 card.
 
-The modules are `andopy_gui.maker.project` (the format), `presets`, `world` (levels from the generators), `entities` (the built-in behaviours), `modes` (controls and cameras), `loot` (weapons), `climate` (snow, ice and exposure), `runtime` (the game), `editor` and `export`. `tests/maker/test_maker.py` plays each preset and drives the editor offscreen.
+Games can have **work** in them too (`andopy_gui.maker.activities`, built on `procibattle.work`). Rocks and ore veins are mined stroke by stroke with a pickaxe; they crack, break into ore and come back later. Herb patches are picked. Fields are sown, watered (or rained on) and harvested; crops grow only while the soil is wet and wilt if it stays dry. Farm animals roam and graze; once fed they give milk, wool or eggs. Stations (smelter, anvil, mill, oven, churn, apothecary's bench and more) turn what you carry into bars, flour, bread, potions and tools. Traders buy and sell by profession. Each kind of work trains a skill (mining, smithing, farming, husbandry, herbalism, healing) from level 1 to 30, and higher levels open harder rocks, crops and animals. In third person your character mines, hoes, waters and milks with clips of its own. A level can scatter rocks and herbs over itself, and its goal can be a work goal: earn so much gold, have so many bars, reach a skill level.
+
+The modules are `andopy_gui.maker.project` (the format), `presets`, `world` (levels from the generators), `entities` (the built-in behaviours), `activities` (mining, farming, husbandry and crafting), `modes` (controls and cameras), `loot` (weapons), `climate` (snow, ice and exposure), `runtime` (the game), `editor` and `export`. `tests/maker/test_maker.py` plays each preset and drives the editor offscreen.
 
 ## Andopy for PC
 
@@ -267,7 +271,7 @@ pip install ./pc                 # from a checkout; or a wheel from the "Andopy 
 andopy examples                  # copies the example programs into ./andopy_examples
 andopy run andopy_examples/rpg_village.py
 andopy info                      # what is available: OpenGL, Dear ImGui, sound, Cython
-andopy maker                     # the game maker (andopy maker FOLDER --preset crypt|village|contact|skirmish|frontier|whiteout)
+andopy maker                     # the game maker (andopy maker FOLDER --preset crypt|village|contact|skirmish|frontier|whiteout|homestead|delve)
 andopy play FOLDER               # play a game made with it
 ```
 

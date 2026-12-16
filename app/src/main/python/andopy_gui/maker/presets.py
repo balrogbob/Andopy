@@ -18,6 +18,12 @@
     whiteout   Whiteout (third person): you land on an ice moon in a blizzard. Snow lies deep and slows you,
                glaze makes you slide, and the cold drains your warmth (maker.climate): go from heater to heater
                across the ice to the relay beacon, then down to the thaw line.
+    homestead  Hollowfield Farm (third person): a farm in a medieval valley (maker.activities). Sow, water and
+               harvest the plots, feed and milk the cow, shear the sheep, collect the eggs, mill and bake, and
+               sell it all to the farmer and the herder to make the rent.
+    delve      Copperdeep (third person): an old mine. Mine the rocks scattered through it with your pickaxe,
+               smelt the ore into bars at the smelter by the shaft, and bring the guild its copper; the
+               miner and the smith trade with you, and things still lurk in the dark.
 
     p = presets.make("village")          # a Project (not saved)
     presets.scripts("village")           # {file name: Python source} for its scripts folder
@@ -26,7 +32,7 @@
 from andopy_gui.maker import project as proj
 
 NAMES = {"crypt": "Crypt Crawler", "village": "Village Quest", "skirmish": "Skirmish", "contact": "First Contact",
-         "frontier": "Block Frontier", "whiteout": "Whiteout"}
+         "frontier": "Block Frontier", "whiteout": "Whiteout", "homestead": "Hollowfield Farm", "delve": "Copperdeep"}
 ABOUT = {
     "crypt": "First person: down through a crypt, a cave and a tomb. Foes, loot and keys are placed for you.",
     "village": "Third person: a valley village, a captain's quest, wolves in the hills and a crypt below.",
@@ -35,6 +41,9 @@ ABOUT = {
                "then board the derelict station their sky-stone points to.",
     "frontier": "Third person: a world of blocks with hills, caves and rivers; clear the monsters that roam it.",
     "whiteout": "Third person: a blizzard on an ice moon. Deep snow, black ice and the cold: keep to the heaters.",
+    "homestead": "Third person: a farm to run. Grow crops, tend the animals, mill and bake, and sell enough "
+                 "to pay the rent.",
+    "delve": "Third person: an old copper mine. Mine ore, smelt it into bars and fill the guild's order.",
 }
 # First Contact's world: the race, how far along it is, and the planet whose species live there
 CONTACT = {"race": "humanoid", "era": "tribal", "world": 3, "seed": 1}
@@ -433,7 +442,122 @@ def on_level(game, level):
     else:
         game.say("Warmer here, but the snow still falls. Clear the beasts from the thaw line.")
 '''},
+    "homestead": {"homestead.py": '''"""Hollowfield Farm's script: a word at the start, and a tip when the pack fills.
+
+The farm itself is built-in work (maker.activities): plots, animals, stations, and traders whose "trade" prop
+says what they deal in. game.player.pack holds what you grow; game.player.skills what you've learned.
+"""
+
+
+def on_start(game):
+    game.say("The rent's due: 120 gold. Sow the fields, tend the beasts, and sell to Maren and Old Tobin. "
+             "I opens your pack.", 7.0)
+
+
+def on_update(game, dt):
+    pack = game.player.pack
+    if pack.stacks() >= pack.capacity and not game.flags.get("full"):
+        game.flags["full"] = True
+        game.say("Your pack is full: sell something to Maren or Old Tobin.")
+'''},
+    "delve": {"delve.py": '''"""Copperdeep's script: the guild's order, and a word when you've the makings of a bar.
+
+Rocks, the smelter and the traders are built-in work (maker.activities).
+"""
+
+
+def on_start(game):
+    game.say("Three copper bars for the guild. Mine copper and coal, then smelt them by the shaft.", 6.0)
+
+
+def on_update(game, dt):
+    pack = game.player.pack
+    if pack.count("copper_ore") >= 2 and pack.count("coal") >= 1 and not game.flags.get("can_smelt"):
+        game.flags["can_smelt"] = True
+        game.say("You've enough for a copper bar: take it to the smelter.")
+'''},
 }
+
+
+def _person(level, pos, name, variant, seed, yaw=0.0, **props):
+    return _e(level, "npc", pos, "start", name=name, yaw=yaw,
+              model={"asset": "characters/fantasy", "variant": variant, "seed": seed},
+              props=dict({"role": "villager", "generated": False}, **props))
+
+
+def _work(level, kind, pos, what, seed=0, yaw=0.0, **props):
+    """A work thing (rock, herb, animal, station) by the start: what is its source, animal or station."""
+    from procibattle import work
+    asset = work.world_asset(what)[0]
+    key = {"rock": "source", "herb": "source", "animal": "animal", "station": "station"}[kind]
+    return _e(level, kind, pos, "start", name=work.label(what), yaw=yaw,
+              model={"asset": asset, "variant": what, "seed": seed}, props=dict({key: what}, **props))
+
+
+def homestead():
+    d = proj.default_data("third_person", NAMES["homestead"])
+    d["about"] = ABOUT["homestead"]
+    d["player"]["model"] = {"asset": "characters/fantasy", "variant": "farmer", "seed": 2}
+    d["player"]["attack"].update(kind="melee", damage=10, rate=0.7, range=1.8)
+    d["player"]["viewmodel"] = None
+    d["loot"]["on"] = False
+    d["work"].update(capacity=24, tools=["hoe", "watering_can", "milk_pail", "shears"], speed=2.0,
+                     items={"wheat_seed": 6, "carrot_seed": 4, "feed": 4})
+    farm = proj.new_level("Hollowfield", "region/medieval", "temperate", 11, {"size": 48})
+    farm["encounters"]["on"] = False
+    farm["environment"].update(sky="day", weather="none")
+    farm["goal"] = "work"
+    farm["resources"].update(herbs=4, level=1)
+    farm["work_goal"].update(gold=120, text="The rent on Hollowfield is due: 120 gold by market day.")
+    for k, (x, z) in enumerate([(4.0, 3.0), (4.0, -1.0)]):
+        _e(farm, "plot", (x, 0, z), "start", name="Field" if k else "Wheat field",
+           model={"asset": "work/field", "variant": "plot", "seed": k, "params": {"cells": 3, "rows": 3}},
+           props={"crop": "" if k else "wheat"})
+    _e(farm, "plot", (8.0, 0, 1.0), "start", name="Carrot bed",
+       model={"asset": "work/field", "variant": "plot", "seed": 2, "params": {"cells": 2, "rows": 3}},
+       props={"crop": "carrot", "planted": "carrot", "wet": 60.0})
+    _work(farm, "animal", (-5.0, 0, 3.0), "dappled_cow", 1, 90)
+    _work(farm, "animal", (-6.0, 0, -1.0), "woolback_sheep", 2, 40)
+    for k in range(2):
+        _work(farm, "animal", (-3.0 + k, 0, -3.0 - k), "speckled_hen", 1 + k, 120 * k, wander=2.5)
+    _work(farm, "station", (1.5, 0, -5.0), "mill", 0, 0)
+    _work(farm, "station", (-1.5, 0, -5.0), "oven", 0, 0)
+    _work(farm, "station", (-3.5, 0, -6.0), "churn", 0, 20)
+    _person(farm, (2.0, 0, 6.0), "Maren the farmer", "farmer", 3, 180, trade="farmer",
+            lines=["Sow with the hoe, then water it. Dry soil grows nothing."])
+    _person(farm, (-7.0, 0, 5.0), "Old Tobin", "herder", 4, 120, trade="rancher",
+            lines=["Feed the beasts first. A fed cow gives milk in good time."])
+    _e(farm, "prop", (0.0, 0, 9.0), "start", name="Well",
+       model={"asset": "medieval/prop", "variant": "well", "seed": 0})
+    d["levels"] = [farm]
+    d["scripts"] = ["scripts/homestead.py"]
+    return d
+
+
+def delve():
+    d = proj.default_data("third_person", NAMES["delve"])
+    d["about"] = ABOUT["delve"]
+    d["player"]["model"] = {"asset": "characters/fantasy", "variant": "miner", "seed": 2}
+    d["player"]["attack"].update(kind="melee", damage=14, rate=0.7, range=1.9)
+    d["player"]["viewmodel"] = None
+    d["loot"].update(era="fantasy", drop_chance=0.2)
+    d["work"].update(capacity=24, tools=["pickaxe", "smith_hammer"], items={"coal": 4}, speed=1.0)
+    mine = proj.new_level("Copperdeep", "dungeon/dungeon", "mine", 6, {"size": 24})
+    mine["encounters"].update(level=1, density=0.3)
+    mine["goal"] = "work"
+    mine["resources"].update(rocks=14, level=1)
+    mine["work_goal"].update(have={"copper_bar": 3},
+                             text="The guild wants three copper bars from the old seam. Smelt them by the shaft.")
+    _work(mine, "rock", (2.5, 0, 2.0), "copper_vein", 1)
+    _work(mine, "rock", (-2.5, 0, 2.5), "coal_seam", 2)
+    _work(mine, "station", (2.0, 0, -2.0), "smelter", 0, 200)
+    _work(mine, "station", (-2.0, 0, -2.0), "anvil", 0, 160)
+    _person(mine, (0.0, 0, -3.5), "Brannoc", "miner", 6, 0, trade="miner",
+            lines=["Copper's in the green-streaked rock. Coal's the black."])
+    _person(mine, (3.5, 0, 0.0), "Ysolde the smith", "blacksmith", 7, 270, trade="blacksmith")
+    d["levels"] = [mine]
+    d["scripts"] = ["scripts/delve.py"]
+    return d
 
 
 def make(name):
@@ -441,7 +565,8 @@ def make(name):
     if name not in NAMES:
         raise ValueError(f"unknown preset {name!r}: use one of {sorted(NAMES)}")
     return proj.Project({"crypt": crypt, "village": village, "skirmish": skirmish, "contact": contact,
-                         "frontier": frontier, "whiteout": whiteout}[name]())
+                         "frontier": frontier, "whiteout": whiteout, "homestead": homestead,
+                         "delve": delve}[name]())
 
 
 def scripts(name):

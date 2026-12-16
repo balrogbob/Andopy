@@ -16,13 +16,15 @@ subclassing the built-in kinds:
             self.say("You feel better.")
 
 and set an entity's script to "shrine.py:Shrine". Modules: project (the format, load/save), presets (the
-ready-made games), world (levels from procibattle's generators), entities (the behaviours), modes (controls
-and cameras), runtime (the game), editor (the editor), export (a standalone game, and levels for engines).
+ready-made games), world (levels from procibattle's generators), entities (the behaviours), activities
+(mining, farming, husbandry and crafting), modes (controls and cameras), runtime (the game), editor (the
+editor), export (a standalone game, and levels for engines).
 """
 
 from andopy_gui.maker.project import Project, load, new
 
-_KINDS = ("Base", "Behaviour", "Chest", "Enemy", "Exit", "Light", "Npc", "Pickup", "Prop", "Start", "Unit")
+_KINDS = ("Animal", "Base", "Behaviour", "Chest", "Enemy", "Exit", "Herb", "Light", "Npc", "Pickup", "Plot", "Prop",
+          "Rock", "Start", "Station", "Unit")
 
 
 def __getattr__(name):
@@ -32,8 +34,7 @@ def __getattr__(name):
         return getattr(entities, name)
     raise AttributeError(f"module 'andopy_gui.maker' has no attribute {name!r}")
 
-__all__ = ["Base", "Behaviour", "Chest", "Enemy", "Exit", "Light", "Npc", "Pickup", "Prop", "Start", "Unit",
-           "Project", "load", "new", "play", "edit"]
+__all__ = list(_KINDS) + ["Project", "load", "new", "play", "edit"]
 
 
 def play(folder_or_project, title=None):

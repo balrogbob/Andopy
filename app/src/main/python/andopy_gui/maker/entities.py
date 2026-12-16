@@ -9,6 +9,9 @@ the entity's "script" ("file.py:ClassName") says which class it is made with.
             self.game.give(heal=50)
             self.say("You feel better.")
 
+The work kinds (Rock, Herb, Plot, Animal, Station: mining, farming, husbandry, crafting) are in
+maker.activities and are importable from here too.
+
 A behaviour has game (the running maker Game), spec (its entry in game.json), id, name, kind, props (a copy
 of its props: change them freely), pos (numpy x, y, z), yaw (degrees, 0 facing +z), alive, visible,
 health, team. Override any of:
@@ -360,6 +363,10 @@ class Npc(Behaviour):
     def use(self, by):
         self.face(by)
         self.talked_t = 0.0
+        if self.props.get("trade"):     # a trader in work goods (maker.activities)
+            from andopy_gui.maker import activities
+            if activities.open_trade(self.game, self, self.props["trade"]) is not None:
+                return
         if self.character is not None:
             self.game.converse(self, self.character)
             return
@@ -588,3 +595,19 @@ class Base(Behaviour):
 
 KINDS = {"prop": Prop, "enemy": Enemy, "npc": Npc, "pickup": Pickup, "chest": Chest, "exit": Exit,
          "light": Light, "base": Base, "unit": Unit, "start": Start}
+
+WORK_KINDS = ("Animal", "Herb", "Plot", "Rock", "Station")
+
+
+def __getattr__(name):
+    # the work kinds (rocks, herbs, plots, animals, stations) live in maker.activities
+    if name in WORK_KINDS:
+        from andopy_gui.maker import activities
+        return getattr(activities, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+# maker.activities adds its kinds to KINDS when it loads (or here, if it loaded first)
+from andopy_gui.maker import activities as _activities  # noqa: E402
+
+KINDS.update(getattr(_activities, "KINDS", {}))

@@ -1,6 +1,6 @@
 ---
 name: andopy-maker
-summary: Andopy's game maker (andopy_gui.maker): 3D games as a folder with game.json (play mode, player, generated levels, placed things) and Python scripts that subclass maker.Prop, Npc, Enemy, Exit... Read before writing or changing a maker game's scripts or game.json, or when asked to make a game with the game maker.
+summary: Andopy's game maker (andopy_gui.maker): 3D games as a folder with game.json (play mode, player, generated levels, placed things) and Python scripts that subclass maker.Prop, Npc, Enemy, Exit, Rock, Plot, Animal, Station (mining, farming, crafting)... Read before writing or changing a maker game's scripts or game.json, or when asked to make a game with the game maker.
 ---
 # The game maker: `andopy_gui.maker`
 
@@ -12,7 +12,7 @@ camera, HUD or level loader: the maker has them. Write scripts and edit `game.js
 ```python
 from andopy_gui.maker import project
 p = project.new("games/mine", preset="crypt")     # presets: crypt, village, skirmish, contact, frontier,
-                                                  # whiteout
+                                                  # whiteout, homestead, delve
 p = project.load("games/mine")
 lv = p.levels[0]
 p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
@@ -84,6 +84,52 @@ To place a weapon in a level, give a pickup a `weapon` prop: `{"role": "sniper",
 "seed": 11}` (optional `era`, default "auto", and `level`). It is rolled when the level starts. The editor
 shows combos for it. Crypt Crawler places two, and Village Quest's captain hands over a blade by script.
 
+## Work: mining, farming, husbandry, crafting
+
+`andopy_gui.maker.activities` runs `procibattle.work` in a game (first and third person). The work kinds
+are entities like the others (subclass `maker.Rock`, `Herb`, `Plot`, `Animal`, `Station` in scripts):
+- `rock` (props `source`: a work.SOURCES rock such as boulder, coal_seam, copper_vein, iron_vein;
+  `regrow` seconds, 0 for the source's own). USE mines it with a pickaxe, stroke by stroke. It cracks,
+  breaks into ore and stone, and comes back later. Too high a level says what skill it needs.
+- `herb` (props `source`: redleaf_patch, bluecap_patch...): USE picks it; it grows back.
+- `plot` (props `crop`: what it takes, "" for any seed you carry; `planted`: sown at the start; `wet`:
+  seconds it starts watered). Its model is `work/field` with params cells and rows. USE sows the nearest
+  empty cell (needs a hoe and a seed), waters a dry plot (a watering can; rain waters it too), harvests
+  the nearest ripe cell, or clears a wilted one. Crops grow only while the soil is wet and wilt after
+  `work.CROP_WILT` dry seconds. A gourd regrows after picking.
+- `animal` (props `animal`: dappled_cow, woolback_sheep, speckled_hen, tusked_hog, shaggy_goat; `wander`
+  metres; `young`; `ready`: has produce at the start). It roams near home, grazes and calls. USE milks,
+  shears or collects from it when it's ready (with the tool it needs), else feeds it (its feed from your
+  pack). Once fed it's ready again after its `every` seconds.
+- `station` (props `station`: smelter, anvil, mill, oven, churn, workbench, apothecary_bench...;
+  `recipes`: only these, or [] for all; `lit`). USE opens its recipes. Make starts a job that takes the
+  time and then takes the inputs and adds the outputs. The station plays its work clip meanwhile. A
+  `healer_cot` heals you for a bandage instead.
+- `npc` with props `trade` set to a profession (miner, blacksmith, farmer, rancher, apothecary,
+  healer): USE opens their trade. Buy what they sell; sell them the kinds they buy.
+
+The player has `game.player.skills` (`work.Skills`: mining, smithing, farming, husbandry, herbalism,
+healing; levels 1 to 30), `game.player.pack` (`work.Inventory`) and one job at a time
+(`game.player.job`). Walking off stops the job. I (or the Pack button) shows the pack and the skills. In
+third person the player's character plays the work's clip (mine, hoe, plant, water, milk, shear...).
+
+```python
+from andopy_gui.maker import activities
+activities.give(game, "iron_ore", 3)       # into the pack (returns how many fitted)
+activities.take(game, "wheat_seed")
+activities.xp(game, "mining", 50)          # says so when it levels up
+activities.has(game, "pickaxe")
+activities.open_trade(game, npc, "miner")
+activities.start_job(game, thing, work.activity("dig"), strokes=3, done=lambda: game.say("Dug."))
+```
+
+`game.json`'s `work` is `{"capacity": 24, "tools": [...], "items": {name: n}, "speed": 1.0}`: the pack's
+stacks, what you start with, and how fast crops grow, animals get ready and rocks come back. A level's
+`resources` `{"rocks": n, "herbs": n, "level": L}` scatters rocks and herb patches of sources up to
+skill level L over it when it starts (ids res_rock0, res_herb0...). Goal `"work"` ends the level once its
+`work_goal` is met: `{"gold": n, "have": {resource: n}, "skills": {skill: level}, "text": "..."}`. The HUD
+lists it. Hollowfield Farm (`homestead`) and Copperdeep (`delve`) are the presets that use all this.
+
 ## game.json
 
 - `mode`: `"first_person"`, `"third_person"` or `"commander"` (top-down; you order units about).
@@ -109,10 +155,13 @@ shows combos for it. Crypt Crawler places two, and Village Quest's captain hands
     placed by procibattle.
   - `environment`: `{"sky", "weather", "dark", "temp", "surface", "hazards"}`, each `"auto"` or a
     value (see Climate below).
-  - `goal`: `"exit"`, `"objectives"`, `"all_foes"` or `"none"`.
+  - `goal`: `"exit"`, `"objectives"`, `"all_foes"`, `"work"` (its `work_goal`; see Work above) or
+    `"none"`.
+  - `resources` and `work_goal`: rocks and herbs to scatter, and the work goal (see Work above).
   - `entities`: the things placed by hand.
 - `scripts`: `["scripts/things.py", ...]`.
-- `loot`: procedural weapons (see Loot weapons below).
+- `loot`: procedural weapons (see Loot weapons above).
+- `work`: the pack, starting tools and items, and the speed of growing things (see Work above).
 - `editor`: the editor's own settings, no effect on the game: `{"keep_height": false, "max_jump": 1.5}`
   (when on, dragging a thing never moves it more than max_jump metres up or down).
 
@@ -132,7 +181,7 @@ Positions are put on the nearest floor when the level is played.
 Each kind has these props (`project.ENTITY_KINDS` has the defaults):
 - `prop`: solid
 - `enemy`: health, damage, speed, range, aggro, gold, boss
-- `npc`: role, lines, generated, shop (and race, era, people for an alien trader)
+- `npc`: role, lines, generated, shop, trade (and race, era, people for an alien trader)
 - `pickup`: gold, heal, key, item, gear (a loot weapon)
 - `chest`: gold, key, items
 - `exit`: to (`"next"`, `"win"` or a level name)
@@ -140,6 +189,8 @@ Each kind has these props (`project.ENTITY_KINDS` has the defaults):
 - `base`: team, health, trains, every
 - `unit`: team, health, damage, range, speed
 - `start`
+- `rock`, `herb`: source, regrow; `plot`: crop, planted, wet; `animal`: animal, wander, young, ready;
+  `station`: station, lit, recipes (see Work above)
 
 ## Scripts
 

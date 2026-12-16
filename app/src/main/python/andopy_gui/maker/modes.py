@@ -281,7 +281,12 @@ class ThirdPerson(Walker):
         if not model:
             return
         rig = g.models.get(model, "blue", True)
-        if self.swing > 0:
+        from andopy_gui.maker import activities
+        job = activities.job_clip(g)
+        if job is not None:       # at work: mining, hoeing, milking... (the figure's work clips)
+            rig = activities.worker_rig(g, model)
+            clip, t = job
+        elif self.swing > 0:
             clip, t = "attack", 0.5 - self.swing
         elif self.moving > 0:
             clip, t = ("run" if self.moving > 3.5 else "walk"), self.bob / 2.2
