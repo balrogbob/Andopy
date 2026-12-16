@@ -159,6 +159,29 @@ def test_sky_terrain_and_water():
     check("the land is drawn", lit(img[60:]) > 0.9 and img[60:, :, :3].std() > 3)
 
 
+def test_surface_weather():
+    import andopy_surface as sf
+    land = procgen.landscape("tundra", seed=3, size=32, cell=2.0)
+    if land.water is None:
+        land = procgen.landscape("island", seed=3, size=32, cell=2.0)
+    terrain = procgen.Terrain(land, chunks=2)
+    surf = sf.Surface.from_landscape(land)
+    for _ in range(240):  # four minutes of play: four hours of a hard snowy frost
+        surf.step(1.0, "snow", temp=-14, heat=[(0.0, 0.0, 6.0, 40.0)])
+    check("surface: snow lies and water freezes", surf.stats()[0] > 100 and surf.ice.max() > sf.SUPPORT)
+    check("surface: a fire keeps its ground bare", surf.at(0.0, 0.0).depth < 0.005)
+    cover = sf.Cover(surf)
+    top = float(land.heights.max())
+    cam = scene.Camera(position=(0, top + 26, 34), target=(0, 0, 0), fov=60, far=300)
+    bare = render(cam, lambda r: terrain.draw(r, 0.5), (240, 160))
+    snowy = render(cam, lambda r: (terrain.draw(r, 0.5), cover.draw(r)), (240, 160))
+    pngio.write_png(shot("surface_snow.png"), snowy[..., :3])
+    ice, snow = cover.triangles()
+    check("surface: cover triangles", ice > 0 and snow > 100)
+    whiter = snowy[..., :3].astype(int).min(axis=2).mean() - bare[..., :3].astype(int).min(axis=2).mean()
+    check("surface: the land turns white", whiter > 25)
+
+
 def test_sprites_effects_decals_weather():
     got = {}
 

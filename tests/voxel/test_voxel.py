@@ -20,7 +20,7 @@ LIB = os.path.join(OUT, "libandopy_voxel.so")
 
 subprocess.run([os.environ.get("CC", "cc"), "-shared", "-fPIC", "-O2", "-w", "-fvisibility=hidden", "-I" + CPP,
                 os.path.join(CPP, "andopy_voxel.c"), os.path.join(CPP, "andopy_voxel_model.c"),
-                os.path.join(CPP, "andopy_draw.c"), "-o", LIB, "-lm"],
+                os.path.join(CPP, "andopy_draw.c"), os.path.join(CPP, "andopy_surface.c"), "-o", LIB, "-lm"],
                check=True)
 os.environ["ANDOPY_VOXEL_LIB"] = LIB
 sys.path.insert(0, os.path.join(ROOT, "app", "src", "main", "python"))

@@ -303,6 +303,9 @@ raised again with a note naming the step.
   `type(land)(heights, land.cell, None, None, land.palette)` to flatten a village in),
   `land.scatter(...)`. Draw with `procgen.Terrain(land)`. `procgen.Water(width, depth, level, centre)`
   is an animated water plane: `water.draw(r, time)`.
+- Snow that settles, ice on ponds and slippery ground: `andopy_surface` (read the andopy-surface guide):
+  `surf = andopy_surface.Surface.from_landscape(land)`, `surf.step(dt, "snow", temp=-8)`,
+  `andopy_surface.Cover(surf).draw(r)` after the terrain, `surf.at(x, z).grip` for movement.
 
 ## Effects, decals, sprites
 - `fx = procgen.Effects()`; `fx.spawn("explosion", pos, size)` plays once; `fire = fx.spawn("fire", pos,
