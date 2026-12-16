@@ -189,7 +189,7 @@ def draw(f):
 gl.run(view, draw)
 ```
 
-Four example games use it with Dear ImGui and multitouch. Each shows a loading screen while it generates, and plays generated sounds and music:
+Five example games use it with Dear ImGui and multitouch. Each shows a loading screen while it generates; the 3D ones play generated sounds and music:
 
 | Example | Game |
 |---|---|
@@ -197,6 +197,7 @@ Four example games use it with Dear ImGui and multitouch. Each shows a loading s
 | `rts_skirmish.py` | Real-time strategy against a computer opponent. Drag to scroll and pinch to zoom; tap to select, move and attack, or box-select. Train soldiers and three kinds of tank, and build refineries and gun turrets. Includes health bars, a minimap and enemy attack waves. Fight on an open field or inside a generated arena (bunker, foundry, ruins or cavern) with corridors, choke points, high ground and resource sites; units find their way round the walls. Each battle has its own weather and sky; tanks leave tracks, explode into burning wrecks and switch to simpler models far away. Destroy the enemy HQ to win. |
 | `voxel_survival.py` | Blockhaven: a survival game in a generated world of blocks (see [Block worlds](#block-worlds)). Mine with the MINE button (tools of wood, stone and iron mine faster and get ore; mining rock trains a Mining skill that speeds it up), smelt copper and tin into bronze, PLACE blocks, open the BAG to craft, USE to eat, fill and pour a pail, or trade with villagers. Health, hunger, breath, fall damage, day and night, animals, monsters and skeleton archers. |
 | `rpg_village.py` | Third-person role-playing game: a village in a clearing among forested hills, with a pond and passing weather. Talk to the guard, merchant, smith and priest, or walk into the tavern to talk to its innkeeper and patrons and buy food. Fight the bandits at their camp and the wolves in the woods, recover the strongbox for the reward, and buy potions and weapon upgrades. Mine copper, coal and stone in the old quarry with a pickaxe from the smith and sell it to him, and pick redleaf by the pond for the merchant's potions; Mining and Herbalism level up as you work (`procibattle.work`). The priest sends you down into the crypt behind the chapel: a generated dungeon whose foes, boss, loot, keys and locked doors are placed by `procibattle.encounters`. Item icons in the bag are drawn with a render target. |
+| `factory_2d.py` | Tinmarsh Works: a top-down factory in 2D. Drills mine copper and coal, belts carry the ore to a furnace and a cart takes the bars along the rails to a crate (`procibattle.factory`). Pick a piece (belts, fast belts, drills, furnaces, crates, splitters, rails, carts), turn it and tap the map to build; tap a piece to see what it holds, turn it or take it away. Every piece, rock, cart and item is a sprite from `procibattle.sprites2d` sheets (a row per state and animation, a column per facing), drawn with Dear ImGui's draw list; the sheets are rendered once and cached. |
 
 `tests/games/test_games.py` runs the games offscreen on Mesa with scripted touches and keys (through `tests/games/harness.py`) and checks the procgen layer. `tools/sync_procibattle.py /path/to/procibattle` updates the bundled copy (`app/src/main/python/procibattle/VERSION` names the commit).
 

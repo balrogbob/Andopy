@@ -2,10 +2,10 @@
 stone: a workshop look that sits beside the work kit):
 
   factory/belt     belt and fast_belt, one 1 m tile carrying toward +Z, `shape` straight, left or right
-                   (a corner fed from its left, +X, or its right, -X). The slats are a part, "track",
-                   with a joint: slide it along Z (straight) or turn it about the corner (corners) by
-                   meta["slat"] * the belt's progress to make it run. meta["top"] is the height items
-                   ride at; meta["speed"] the belt's tiles a second.
+                   (a corner fed from its left, +X, or its right, -X). The slats (not the band they
+                   sit on) are a part, "track", with a joint: slide it along Z (straight) or turn it
+                   about the corner (corners) by meta["slat"] * the belt's progress to make it run.
+                   meta["top"] is the height items ride at; meta["speed"] the belt's tiles a second.
   factory/machine  drill, furnace, assembler (2 x 2 tiles), crate, hopper, splitter (1 x 1), facing +Z:
                    they put what they make out of their front edge (a yellow chevron marks it). Spinning
                    parts (a drill's bit, an assembler's gears, a splitter's paddle) have joints with
@@ -63,8 +63,8 @@ def _straight(m, rail):
     b.merge(box(0.86, 0.03, 1.0, "gunmetal", center=(0.0, TOP - 0.04, 0.0)))
     for sz in (-1, 1):
         b.merge(cylinder(0.045, 0.045, 0.86, "iron", 8, "x", center=(0.0, TOP - 0.03, sz * 0.47)))
+    b.merge(box(0.84, 0.012, 1.0, "rubber", center=(0.0, TOP - 0.015, 0.0)))   # the band; its slats run
     track = Mesh()
-    track.merge(box(0.84, 0.012, 1.0, "rubber", center=(0.0, 0.0, 0.0)))
     for k in range(4):
         track.merge(box(0.82, 0.025, 0.05, "rubber", center=(0.0, 0.012, -0.5 + k * SLAT)))
     m.add("track", track, (0.0, TOP - 0.015, 0.0))
@@ -90,14 +90,15 @@ def _corner(m, rail, side):
     for r, a in ((0.96, 0.0), (0.96, math.pi / 2), (0.1, math.pi / 4)):
         x, z, _ = at(r, a)
         b.merge(box(0.05, TOP - 0.1, 0.05, "iron", center=(x, (TOP - 0.1) / 2, z)))
-    # the band and its slats, in a part pivoting on the corner
+    # the band, and its slats in a part pivoting on the corner (a slat's step turns it back to the start)
     step = math.pi / 2 / 4
-    track = Mesh()
     for k in range(n):
         a = (k + 0.5) / n * math.pi / 2
         x, z, yaw = at(0.5, a)
-        track.merge(_placed(box(0.84, 0.012, (math.pi / 2) / n * 0.5 + 0.06, "rubber"), x - cx, z - cz, yaw))
-    for k in range(5):
+        b.merge(_placed(box(0.84, 0.012, (math.pi / 2) / n * 0.5 + 0.06, "rubber", center=(0.0, TOP - 0.015, 0.0)),
+                        x, z, yaw))
+    track = Mesh()
+    for k in range(4):
         x, z, yaw = at(0.5, k * step)
         track.merge(_placed(box(0.82, 0.025, 0.05, "rubber", center=(0.0, 0.012, 0.0)), x - cx, z - cz, yaw))
     m.add("track", track, (cx, TOP - 0.015, cz))

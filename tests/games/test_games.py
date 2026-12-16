@@ -662,6 +662,44 @@ def test_voxel_survival():
     check("voxel: frames show the world", busy(shot("voxel_play.png")) > 10)
 
 
+def test_factory_2d():
+    seen = {}
+
+    def loaded(view, g):
+        gpu, game = g["gpu"], g["game"]
+        seen["sheets"] = all(n in gpu for n in g["SHEETS"]) and "icons" in gpu
+        seen["columns"] = (len(gpu["belt"][1]["columns"]), len(gpu["cart"][1]["columns"]))
+        game["works"].step(0.0)
+        for _ in range(90 * 30):            # a minute and a half of work
+            game["works"].step(1 / 30)
+        fw = game["works"]
+        seen["bars"] = fw.made.get("copper_bar", 0)
+        seen["stored"] = fw.at(19, 10).store.get("copper_bar", 0)
+        seen["on_belts"] = len(fw.items())
+
+    def build(view, g):
+        game = g["game"]
+        t = g["tile_px"]()
+        game["tool"], game["dir"] = "belt", 1
+        g["tap"]((4.5 - game["scroll"][0]) * t, (8.5 - game["scroll"][1]) * t)
+        p = game["works"].at(4, 8)
+        seen["built"] = p is not None and p.kind == "belt" and p.dir == 1
+        g["tap"]((9.5 - game["scroll"][0]) * t, (3.5 - game["scroll"][1]) * t)
+        seen["picked"] = game["picked"] is not None and game["picked"].kind == "furnace"
+
+    r = harness.run("factory_2d.py", frames=40, save={30: shot("factory_2d.png")},
+                    script={3: [loaded], 20: [build]})
+    check("factory 2d ran every frame", r.frames == 40)
+    check("factory 2d: every sheet and the icons", seen.get("sheets"))
+    check("factory 2d: four turns for pieces, one for the cart", seen.get("columns") == (4, 1))
+    check("factory 2d: ore to bars, by belt and furnace", seen.get("bars", 0) > 3)
+    check("factory 2d: the cart takes the bars to the crate", seen.get("stored", 0) > 0)
+    check("factory 2d: items ride the belts", seen.get("on_belts", 0) > 0)
+    check("factory 2d: a tap builds the chosen piece", seen.get("built"))
+    check("factory 2d: a tap on a piece picks it", seen.get("picked"))
+    check("factory 2d: frames show the works", busy(shot("factory_2d.png")) > 10)
+
+
 def busy_texture(target):
     return float(target.read_pixels()[..., :3].astype(float).std())
 

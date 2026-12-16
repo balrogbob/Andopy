@@ -19,13 +19,18 @@ Targets and what each one writes (under <out>/<target>/):
 
 2D sprites come in the views asked for (default side, iso and topdown) at a
 scale matching the tiles: top-down tiles of T px use T/4 px per metre, iso
-tiles T px wide use T/(4*sqrt 2), side view uses --side-ppm.
+tiles T px wide use T/(4*sqrt 2), side view uses --side-ppm. The work and
+factory kits' sheets have a row per state as well as their clips (rocks
+cracked and broken, crops growing, belt corners running, carts loaded:
+procibattle.sprites2d), and their bundles get icons/work_icons.png (+ .json).
 """
 
 import os
 import shutil
 
-from . import export, pngio, views
+import json
+
+from . import export, pngio, sprites2d, views
 
 # assets that move get no static collision shapes in the Godot bundle
 MOVING = {"unit", "vehicle", "character", "infantry", "creature"}
@@ -164,6 +169,8 @@ def build(target, out, views_=("side", "iso", "topdown"), kinds=None, seed=0, sc
                     names += [f"{kind}_{v}_hull", f"{kind}_{v}_turret"]
                 if key in cache_:
                     sheets_ = cache_[key]
+                elif asset.id in sprites2d.STATES:   # work and factory: every state, as rows
+                    sheets_ = [sprites2d.sheet(asset, v, view, ppm, seed, atlas_for(asset))]
                 else:
                     clips = asset.clips(v, seed)
                     at = atlas_for(asset)
@@ -181,6 +188,15 @@ def build(target, out, views_=("side", "iso", "topdown"), kinds=None, seed=0, sc
                 cache_[key] = [(os.path.join(sdir, f"{n}.png"), info) for n, (_, info) in zip(names, sheets_)]
                 count += 1
             _log(f"  {count} {view} sheets at {ppm:.2f} px/m -> {os.path.join(root, 'sprites', view)}")
+
+    if cfg["sheets"] and "work" in kits:   # the skill, resource and tool icons
+        idir = os.path.join(root, "icons")
+        os.makedirs(idir, exist_ok=True)
+        img, where = sprites2d.icons(32)
+        pngio.write_png(os.path.join(idir, "work_icons.png"), img)
+        with open(os.path.join(idir, "work_icons.json"), "w") as f:
+            json.dump({"image": "work_icons.png", "size": 32, "icons": where}, f, indent=1)
+        _log(f"  {len(where)} work icons -> {idir}")
 
     # ------------------------------------------------------------- tiles and maps
     if terrain_maps is None:

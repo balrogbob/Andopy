@@ -379,6 +379,14 @@ straight/corner and a dir), `c = f.add_cart(x, z, F.EAST)` runs to the line's en
 there (`auto` shuttles; `c.push()`, `c.position()` (x, z, yaw), `c.cargo`); models `factory/rail` (param
 shape straight/corner) and `factory/cart` (param load; wheel spin joints; `meta["seat"]`). For big
 works, `Factory(belts=andopy_belts.engine())` steps the belts in native code (None where it's missing).
+2D: `from procibattle import sprites2d`; `img, info = sprites2d.sheet("factory/belt", "belt", "topdown",
+ppm=28)` renders an asset's clips and states (rock stages, crop stages, belt corners, cart loads, unlit
+furnaces...) as rows of one sheet, with a column for each turn (r0, r90, r180, r270; eight directions
+for animals). `info["animations"][row]` is {"row", "frames", "fps", "loop"}; `info["cell"]` and
+`info["anchor"]` (the model's origin in a cell). `rows=[...]` and `directions=[("r0", 0)]` render less.
+Top-down, +x is right and +z down, so a piece facing dir uses column `(4 - dir) % 4`. Make a texture with
+`procgen.image_texture(img)` and draw cells with `dl.add_image(tex.id, p0, p1, uv0, uv1)` (v runs up:
+row r spans v 1 - r*h/H down to 1 - (r+1)*h/H). `factory_2d.py` does all of this.
 
 ## Characters with something to say
 `from procibattle import rpg`: `rpg.npc("innkeeper", seed, town_name="Thornbury")` gives a name, the
@@ -427,6 +435,7 @@ world point's pixel (health bars and names with imgui's draw lists).
   camera on generated hills, a pond, a weather cycle, an enterable tavern on a nav grid with a generated
   innkeeper, wolves, item icons rendered with `scene.RenderTarget`, and a crypt whose foes, boss, loot,
   keys and locked doors come from `encounters.place`; foes find you round corners on a field over the
-  dungeon map's 2 m cells, which is far cheaper than a path each). All three use `procgen.Loader`.
+  dungeon map's 2 m cells, which is far cheaper than a path each), `factory_2d.py` (a 2D factory
+  from `sprites2d` sheets). All of them use `procgen.Loader`.
 - The same code runs on a PC (`andopy run game.py`, see the README's "Andopy for PC"): the mouse is
   finger 0 and keys come as Tk `<Key>` events, so bind keys as well as touch buttons where it helps.

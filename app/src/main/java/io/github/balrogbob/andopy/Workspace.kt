@@ -6,11 +6,12 @@ import android.os.Process
 import java.io.File
 
 object Workspace {
-    private const val EXAMPLES_VERSION = 8  // 8: voxel_survival.py
+    private const val EXAMPLES_VERSION = 9  // 8: voxel_survival.py; 9: factory_2d.py, work in Blockhaven and Thornbury
 
     /** Examples rewritten in a version: replaced in workspaces from older versions (a copy that differs is kept as .bak). */
     private val UPDATED = mapOf(
         6 to setOf("fps_crypt.py", "rts_skirmish.py", "rpg_village.py"),
+        9 to setOf("voxel_survival.py", "rpg_village.py"),
     )
 
     /** Folder where the user's scripts live. Visible to file managers and over USB. */
