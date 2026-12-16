@@ -189,6 +189,12 @@ the wheel zooms. `factory.view: "2d"` starts levels on the map. `game.map2d.on`,
 `.zoom`, `.sheets` (a `procgen.Sheets2D`). The same sheets in your own 2D game: `procgen.Sheets2D`,
 `procgen.Sheet2D` and `procgen.sheet2d_image` (see andopy-procgen).
 
+The editor has the same map: the "2D map" button (top right; "3D view" goes back, Fit recentres) draws the
+level from above with the same sprites, factory runs laid on the grid as they'll be built, encounters as
+squares and the start and lights as dots. Tap a thing to pick it, drag it to move it (belts, rails and
+machines snap to tiles), drag the ground or WASD to pan, pinch or the wheel to zoom; Add puts a new thing
+at the middle of the view. `editor.set_view2d(True)`, `editor.preview` (a `map2d.Preview`).
+
 A work goal's `made` (`{"copper_bar": 6}`) counts what machines have made. Brasswick Works (`works`) is
 the preset: a copper line whose coal drill the player must link with belt, and an ore cart that
 shuttles from a far drill to the furnace.

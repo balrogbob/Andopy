@@ -123,6 +123,8 @@ class Editor:
         self.errors = []
         self._cube = None
         self._jump, self._shown_tab = True, None
+        self.view2d = False              # the view: the level in 3D, or from above as sprites (maker.map2d)
+        self.preview = None              # map2d.Preview, made the first time the 2D view is shown
         self.region = self.pad.region(lambda x, y, w, h: x > self.panel_w, name="maker-view",
                                       on_down=self._down, on_move=self._move, on_up=self._up)
         if project.data.get("scripts"):
@@ -253,17 +255,25 @@ class Editor:
                 best, bd = i, d
         return best
 
+    def _pick_at(self, x, y):
+        if self.view2d and self.preview is not None:
+            return self.preview.pick(x, y)
+        return self._pick(x, y)
+
     def _down(self, f):
         self.fingers[f.id] = f
         if len(self.fingers) == 2:
             a, b = list(self.fingers.values())
             self.pinch = (math.hypot(a.x - b.x, a.y - b.y) or 1.0, (a.x + b.x) / 2, (a.y + b.y) / 2)
             self.drag = None
-        elif len(self.fingers) == 1 and self.sel is not None and self._pick(f.x, f.y) == self.sel:
+        elif len(self.fingers) == 1 and self.sel is not None and self._pick_at(f.x, f.y) == self.sel:
             self.drag = f.id
 
     def _move(self, f):
         s = self.pad.scale
+        if self.view2d and self.preview is not None:
+            self._move2d(f)
+            return
         if len(self.fingers) >= 2 and self.pinch:
             a, b = list(self.fingers.values())[:2]
             dist = math.hypot(a.x - b.x, a.y - b.y) or 1.0
@@ -293,6 +303,20 @@ class Editor:
                 self.yaw -= dx / s * 0.35
                 self.pitch = max(8.0, min(88.0, self.pitch + dy / s * 0.3))
 
+    def _move2d(self, f):
+        pv = self.preview
+        if len(self.fingers) >= 2 and self.pinch:
+            a, b = list(self.fingers.values())[:2]
+            dist = math.hypot(a.x - b.x, a.y - b.y) or 1.0
+            mx, my = (a.x + b.x) / 2, (a.y + b.y) / 2
+            pv.zoom_by(dist / self.pinch[0])
+            pv.pan(mx - self.pinch[1], my - self.pinch[2])
+            self.pinch = (dist, mx, my)
+        elif self.drag == f.id and self.sel is not None and self.sel < len(self.spec["entities"]):
+            pv.move(self.sel, f.x, f.y, self.built.get(self.k))
+        elif len(self.fingers) == 1:
+            pv.pan(f.x - f._px, f.y - f._py)
+
     def _up(self, f):
         self.fingers.pop(f.id, None)
         if len(self.fingers) < 2:
@@ -301,7 +325,7 @@ class Editor:
             self.drag = None
             return
         if not f.cancelled and math.hypot(f.dx, f.dy) < 12 * self.pad.scale and f.duration < 0.6:
-            self.sel = self._pick(f.x, f.y)
+            self.sel = self._pick_at(f.x, f.y)
             if self.sel is not None:
                 self.tab = "Things"
 
@@ -314,6 +338,15 @@ class Editor:
     def _keys(self, dt):
         k = self.keys
         if imgui.get_io().want_capture_keyboard:
+            return
+        if self.view2d and self.preview is not None:
+            pv = self.preview
+            step = 600 * dt * self.pad.scale
+            pv.pan((k.any("a", "left") - k.any("d", "right")) * step, (k.any("w", "up") - k.any("s", "down")) * step)
+            if k.wheel and not imgui.get_io().want_capture_mouse:
+                pv.zoom_by(1.15 ** k.wheel)
+            if k.tap("delete") and self.sel is not None:
+                self.delete_entity()
             return
         h = math.radians(self.yaw)
         fwd, right = _np((-math.sin(h), 0, -math.cos(h))), _np((math.cos(h), 0, -math.sin(h)))
@@ -801,8 +834,12 @@ class Editor:
 
     def add_entity(self, kind):
         lv = self.built.get(self.k)
-        spot = lv.floor(self.target, radius=8.0) if lv is not None else None
-        spot = spot if spot is not None else self.target
+        at = self.target
+        if self.view2d and self.preview is not None:      # the middle of the 2D view, at the start's height
+            y = float(lv.start[0][1]) if lv is not None else float(self.target[1])
+            at = _np((self.preview.centre[0], y, self.preview.centre[1]))
+        spot = lv.floor(at, radius=8.0) if lv is not None else None
+        spot = spot if spot is not None else at
         e = self.project.add_entity(self.spec, kind, [round(float(v), 2) for v in spot])
         if kind == "enemy":
             e["props"]["team"] = "red"
@@ -905,6 +942,27 @@ class Editor:
             self.exporting = None
 
     # ------------------------------------------------------------------ each frame
+    def set_view2d(self, on):
+        """Shows the level from above as sprites (True) or in 3D."""
+        from andopy_gui.maker import map2d
+        self.view2d = bool(on)
+        if on and self.preview is None:
+            self.preview = map2d.Preview(self)
+        self.pinch = self.drag = None
+
+    def _view_switch(self, f, lv):
+        imgui.set_next_window_pos((f.width - 10, 10), imgui.Cond_.always, (1.0, 0.0))
+        imgui.set_next_window_bg_alpha(0.6)
+        imgui.begin("##view", None, imgui.WindowFlags_.no_decoration | imgui.WindowFlags_.always_auto_resize
+                    | imgui.WindowFlags_.no_saved_settings)
+        if imgui.button("3D view" if self.view2d else "2D map"):
+            self.set_view2d(not self.view2d)
+        if self.view2d and lv is not None:
+            imgui.same_line()
+            if imgui.button("Fit"):
+                self.preview.fit(lv)
+        imgui.end()
+
     def frame(self, f):
         self.frame_ = f
         dt = min(f.dt, 0.05)
@@ -921,12 +979,18 @@ class Editor:
         self._keys(dt)
         if self.keys.held & {"control_l", "control_r"} and self.keys.tap("s"):
             self.save()
-        self.draw_view(f)
+        lv = self.built.get(self.k)
+        if self.view2d:
+            scene.clear((0.08, 0.09, 0.08, 1))
+        else:
+            self.draw_view(f)
         self.ui.new_frame(f)
+        if self.view2d and lv is not None:
+            self.preview.draw(f, lv)
         self._jump = self.tab != getattr(self, "_shown_tab", self.tab)
         self.panel(f)
         self._shown_tab = self.tab
-        lv = self.built.get(self.k)
+        self._view_switch(f, lv)
         if lv is not None and self.level is None and self.loader is None:
             imgui.set_next_window_pos((self.panel_w + 10, 10), imgui.Cond_.always)
             imgui.begin("##stale", None, imgui.WindowFlags_.no_decoration | imgui.WindowFlags_.always_auto_resize

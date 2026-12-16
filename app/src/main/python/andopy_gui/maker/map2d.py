@@ -47,6 +47,236 @@ def _column(sheet, yaw):
     return min(range(len(cols)), key=lambda k: abs((cols[k]["azimuth"] - want + 180.0) % 360.0 - 180.0))
 
 
+class Painter:
+    """Draws a level from above with sprites: its floor, a procibattle Factory and the things in it (the
+    game's entities, or stand-ins with the same fields). centre (x, z) is the middle of the screen, size
+    the screen's, zoom and scale (the touch layer's) how big a tile is. The game's map and the editor's
+    preview both use one."""
+
+    def __init__(self):
+        self.sheets = procgen.Sheets2D("topdown", PPM)
+        self.ground = {}               # (x, z) -> floor height, or None where there's no floor
+        self.zoom, self.scale = 1.0, 1.0
+        self.centre, self.size = (0.0, 0.0), (1.0, 1.0)
+        self.origin = (0.0, 0.0)       # the top left of the screen area drawn on
+        self._icons = None
+
+    def sheet(self, asset, variant, rows=None, directions=None):
+        return self.sheets.get(asset, variant, rows, directions)
+
+    def tile_px(self):
+        return PPM * self.zoom * self.scale
+
+    def to_screen(self, x, z):
+        t, (cx, cz), (ox, oy) = self.tile_px(), self.centre, self.origin
+        return ox + self.size[0] / 2 + (x - cx) * t, oy + self.size[1] / 2 + (z - cz) * t
+
+    def to_world(self, sx, sy):
+        t, (cx, cz), (ox, oy) = self.tile_px(), self.centre, self.origin
+        return cx + (sx - ox - self.size[0] / 2) / t, cz + (sy - oy - self.size[1] / 2) / t
+
+    def floor_at(self, level, x, z, y0, budget):
+        """The floor height of tile (x, z) (None: no floor), looked up once near height y0; budget: [lookups
+        left this frame] (False once they're spent)."""
+        key = (x, z)
+        if key not in self.ground:
+            if budget[0] <= 0:
+                return False
+            budget[0] -= 1
+            q = level.floor(np.array((x + 0.5, y0 + 0.5, z + 0.5), dtype=np.float32), radius=0.7)
+            self.ground[key] = None if q is None else float(q[1])
+        return self.ground[key]
+
+    def paint(self, dl, level, y0, fac, things, time, flash=()):
+        """The floor round y0, then the factory and things (flash: machines to tint, just hit)."""
+        t = self.tile_px()
+        k = t / PPM
+        ox, oy = self.origin
+        x0, z0 = (int(math.floor(v)) for v in self.to_world(ox, oy))
+        x1, z1 = (int(math.floor(v)) + 1 for v in self.to_world(ox + self.size[0], oy + self.size[1]))
+        outdoor = getattr(level, "outdoor", True)
+        budget = [NEW_GROUND]
+        for x in range(x0, x1 + 1):                  # the floor
+            for z in range(z0, z1 + 1):
+                y = self.floor_at(level, x, z, y0, budget)
+                if y is False:                       # not looked up yet
+                    continue
+                if y is None:                        # walls, buildings, the level's edge
+                    a, b = self.to_screen(x, z), self.to_screen(x + 1, z + 1)
+                    dl.add_rect_filled(a, b, imgui.color_u32(0.11, 0.11, 0.12, 1))
+                    continue
+                h = max(-0.12, min(0.12, (y - y0) * 0.03))
+                v = 0.025 * (((x * 7 + z * 13) % 3) - 1)
+                col = (0.22 + h + v, 0.33 + h + v, 0.17 + h, 1) if outdoor else \
+                    (0.3 + h + v, 0.29 + h + v, 0.27 + h, 1)
+                a, b = self.to_screen(x, z), self.to_screen(x + 1, z + 1)
+                dl.add_rect_filled(a, b, imgui.color_u32(*col))
+
+        def seen(x, z, r=2.0):
+            return x0 - r <= x <= x1 + r and z0 - r <= z <= z1 + r
+
+        under = {t2 for p in fac.pieces if p.kind == "drill" for t2 in p.tiles()}
+        rocks = set()                                 # the ore round a rock entity is drawn as the rock
+        for e in things:
+            if e.kind == "rock":
+                rx, rz = (int(math.floor(float(e.pos[0]))), int(math.floor(float(e.pos[2]))))
+                rocks.update((rx + i, rz + j) for i in (-1, 0, 1) for j in (-1, 0, 1))
+        for (x, z), src in fac.deposits.items():     # ore with no rock entity (a block world's, or a script's)
+            if (x, z) in rocks or (x, z) in under or not seen(x, z):
+                continue
+            sh = self.sheet("work/rock", src, ["idle"])
+            if sh is not None:
+                sx, sy = self.to_screen(x + 0.5, z + 0.5)
+                sh.draw(dl, "idle", sx, sy, k * 0.7, column=(x * 3 + z) % 4)
+        for e in things:                          # fields first, then what stands on the ground
+            if e.kind == "plot" and e.alive and e.visible and seen(e.pos[0], e.pos[2], 4):
+                self._plot(dl, e, k)
+        for p in fac.pieces:
+            cx, cz = p.centre()
+            if not seen(cx, cz):
+                continue
+            sx, sy = self.to_screen(cx, cz)
+            if p.kind == "rail":
+                shape, d = fac.rail_shape(p)
+                sh = self.sheet("factory/rail", "rail")
+                row = "idle" if shape == "straight" else "corner"
+            elif p.belt:
+                sh = self.sheet("factory/belt", p.kind)
+                shape = fac.shape(p)
+                row = ("work" if p.items else "idle") if shape == "straight" else \
+                    ("work_" if p.items else "") + shape
+                d = p.dir
+            else:
+                continue
+            if sh is None:
+                self._box(dl, p, (0.2, 0.2, 0.22, 1))
+                continue
+            sh.draw(dl, row, sx, sy, k, column=(4 - d) % 4, frame=sh.frame_at(row, time))
+        for name, p, s in fac.items():
+            cx, cz = p.centre()
+            if seen(cx, cz):
+                lx, lz = F.path_point(fac.shape(p), s)
+                (fx, fz), (lx_, lz_) = F.DIRS[p.dir], F.DIRS[F.turn(p.dir, 1)]
+                self._icon(dl, name, cx + lx * lx_ + lz * fx, cz + lx * lz_ + lz * fz, 0.4 * t)
+        things = sorted((e for e in things if e.alive and e.visible and seen(e.pos[0], e.pos[2])),
+                        key=lambda e: float(e.pos[2]))
+        for e in things:
+            self._thing(dl, e, k)
+        for p in fac.pieces:
+            if p.belt or p.kind == "rail" or not seen(*p.centre()):
+                continue
+            sh = self.sheet("factory/machine", p.kind)
+            if sh is None:
+                self._box(dl, p, (0.45, 0.42, 0.38, 1))
+                continue
+            lit = p.busy or bool(p.inbox)
+            row = "work" if p.busy and sh.has("work") else "unlit" if not lit and sh.has("unlit") else "idle"
+            sx, sy = self.to_screen(*p.centre())
+            tint = imgui.color_u32(1.0, 0.55, 0.55, 1) if p in flash else 0xFFFFFFFF
+            sh.draw(dl, row, sx, sy, k, column=(4 - p.dir) % 4, frame=sh.frame_at(row, time), tint=tint)
+        for c in fac.carts:
+            x, z, yaw = c.position()
+            if not seen(x, z):
+                continue
+            sh = self.sheet("factory/cart", "cart", CART_ROWS, [("r0", 0.0)])
+            load = c.load_count() / max(1, c.capacity)
+            row = "idle" if load <= 0 else "half" if load < 0.6 else "full"
+            if sh is not None:
+                sh.draw_turned(dl, row, *self.to_screen(x, z), k, -yaw)
+
+    def progress_note(self, dl, height):
+        done, asked = self.sheets.progress
+        if done < asked:
+            dl.add_text((self.origin[0] + 10, height - 24), imgui.color_u32(1, 1, 1, 0.7),
+                        f"Drawing sprites {done}/{asked}...")
+
+    def _box(self, dl, p, col):
+        a, b = self.to_screen(p.x, p.z), self.to_screen(p.x + p.size[0], p.z + p.size[1])
+        dl.add_rect_filled(a, b, imgui.color_u32(*col))
+
+    def _icon(self, dl, name, x, z, size):
+        icons = getattr(self, "_icons", None)
+        if icons is None:
+            from procibattle import work as W
+            img, where = W.icon_sheet(24)
+            icons = self._icons = (procgen.Sheet2D(img, {"cell": [24, 24], "anchor": [12, 12], "animations": {}}),
+                                   where, img.shape[1], img.shape[0])
+        sh, where, w, h = icons
+        if name not in where:
+            return
+        ix, iy, iw, ih = where[name]
+        sx, sy = self.to_screen(x, z)
+        r = size / 2
+        dl.add_image(sh.texture.id, (sx - r, sy - r), (sx + r, sy + r), (ix / w, 1 - iy / h),
+                     ((ix + iw) / w, 1 - (iy + ih) / h))
+
+    def _plot(self, dl, e, k):
+        model = e.model or {}
+        sh = self.sheet(model.get("asset", "work/field"), model.get("variant") or "field")
+        sx, sy = self.to_screen(float(e.pos[0]), float(e.pos[2]))
+        if sh is not None:
+            row = "wet" if getattr(e, "wet", False) and sh.has("wet") else "idle"
+            sh.draw(dl, row, sx, sy, k * e.scale, column=_column(sh, e.yaw))
+        for n, c in enumerate(e.cells):
+            st = e.stage(c)
+            if st is None:
+                continue
+            crop = self.sheet("work/crop", c["crop"])
+            if crop is not None:
+                row = "idle" if st == "ripe" or not crop.has(st) else st
+                x, _, z = (float(v) for v in e.cell_pos(n))
+                crop.draw(dl, row, *self.to_screen(x, z), k * e.scale, column=n % 4)
+
+    def _thing(self, dl, e, k):
+        model = getattr(e, "model", None) or {}
+        asset = model.get("asset", "")
+        sx, sy = self.to_screen(float(e.pos[0]), float(e.pos[2]))
+        if e.kind in ("rock", "herb", "animal", "station") and asset.startswith("work/"):
+            sh = self.sheet(asset, model.get("variant"))
+            if sh is None:
+                dl.add_circle_filled((sx, sy), 0.3 * k * PPM, imgui.color_u32(0.5, 0.5, 0.5, 0.8))
+                return
+            row, frame = "idle", 0
+            if e.kind in ("rock", "herb"):
+                stage = getattr(e, "stage", "whole")
+                row = {"cracked": "cracked", "rubble": "picked" if e.kind == "herb" else "rubble"}.get(stage, "idle")
+            elif e.kind == "animal":
+                young = bool(e.props.get("young", False))
+                clip = e.clip if e.clip in ("idle", "walk") else "idle"
+                pre = "young" if young else "shorn" if getattr(e, "shorn", False) else ""
+                row = (pre if clip == "idle" else f"{clip}_{pre}") if pre else e.clip
+                frame = None
+            elif e.kind == "station":
+                from procibattle import work as W
+                lit = e.props.get("lit")
+                st = getattr(e, "station", None)
+                lit = W.STATIONS[st][2] if lit is None and st in W.STATIONS else lit
+                row = "work" if getattr(e, "busy", False) else "idle"
+                if not lit and sh.has("unlit"):
+                    row = "unlit"
+                frame = None
+            if not sh.has(row):
+                row = "idle"
+            if frame is None:
+                frame = sh.frame_at(row, e.t)
+            tint = imgui.color_u32(1.0, 0.55, 0.55, 1) if e.flash > 0 else 0xFFFFFFFF
+            sh.draw(dl, row, sx, sy, k * e.scale, column=_column(sh, e.yaw), frame=frame, tint=tint)
+            return
+        if e.kind == "prop" and asset:                # scenery: its model from above, standing still
+            sh = self.sheet(asset, model.get("variant"), ["idle"])
+            if sh is not None:
+                sh.draw(dl, "idle", sx, sy, k * e.scale, column=_column(sh, e.yaw))
+            return
+        col = MARKS.get(e.kind)
+        if e.kind == "unit" and getattr(e, "team", None) == "blue":
+            col = (0.35, 0.6, 1.0)
+        if col is None:
+            return
+        r = 0.28 * k * PPM
+        dl.add_circle_filled((sx, sy), r, imgui.color_u32(*col, 0.95))
+        dl.add_circle((sx, sy), r, imgui.color_u32(0, 0, 0, 0.6), 12, 1.5)
+
+
 class Map2D:
     """The 2D view of the game's level (see the module doc)."""
 
@@ -55,13 +285,19 @@ class Map2D:
         self.on = False
         self.zoom = 1.0
         self.pan = [0.0, 0.0]          # metres from the player to the middle of the screen
-        self.sheets = procgen.Sheets2D("topdown", PPM)
-        self.ground = {}               # (x, z) -> floor height, or None where there's no floor
+        self.painter = Painter()
         self.goal = None               # (x, z) to walk to, or None
         self.goal_thing = None         # and what to USE there
         self.fingers = {}
         self.owner = None
-        self.size = (1.0, 1.0)
+
+    @property
+    def sheets(self):
+        return self.painter.sheets
+
+    @property
+    def ground(self):
+        return self.painter.ground
 
     # ------------------------------------------------------------------ on and off
     def available(self):
@@ -71,7 +307,8 @@ class Map2D:
         return bool(g.works.can_build() or g.works.factory.pieces or settings(g.project).get("view") == "2d")
 
     def enter_level(self):
-        self.ground, self.goal, self.goal_thing, self.pan = {}, None, None, [0.0, 0.0]
+        self.painter.ground = {}
+        self.goal, self.goal_thing, self.pan = None, None, [0.0, 0.0]
         want = self.on or settings(self.game.project).get("view") == "2d"
         self.set(want and self.available())
 
@@ -99,32 +336,23 @@ class Map2D:
         self.fingers = {}
 
     # ------------------------------------------------------------------ the screen and the grid
-    def tile_px(self):
-        return PPM * self.zoom * self.game.pad.scale
-
     def centre(self):
         p = self.game.player.pos
         return float(p[0]) + self.pan[0], float(p[2]) + self.pan[1]
 
+    def _sync(self):
+        pt = self.painter
+        pt.zoom, pt.scale, pt.centre = self.zoom, self.game.pad.scale, self.centre()
+        return pt
+
+    def tile_px(self):
+        return self._sync().tile_px()
+
     def to_screen(self, x, z):
-        t, (cx, cz) = self.tile_px(), self.centre()
-        return self.size[0] / 2 + (x - cx) * t, self.size[1] / 2 + (z - cz) * t
+        return self._sync().to_screen(x, z)
 
     def to_world(self, sx, sy):
-        t, (cx, cz) = self.tile_px(), self.centre()
-        return cx + (sx - self.size[0] / 2) / t, cz + (sy - self.size[1] / 2) / t
-
-    def floor_at(self, x, z, budget):
-        """The floor height of tile (x, z) (None: no floor), looked up once; budget: [lookups left]."""
-        key = (x, z)
-        if key not in self.ground:
-            if budget[0] <= 0:
-                return False
-            budget[0] -= 1
-            q = self.game.level.floor(np.array((x + 0.5, float(self.game.player.pos[1]) + 0.5, z + 0.5),
-                                               dtype=np.float32), radius=0.7)
-            self.ground[key] = None if q is None else float(q[1])
-        return self.ground[key]
+        return self._sync().to_world(sx, sy)
 
     # ------------------------------------------------------------------ touch
     def _down(self, f):
@@ -230,198 +458,25 @@ class Map2D:
         return (0.05, 0.06, 0.05, 1) if lv.outdoor else (0.04, 0.04, 0.05, 1)
 
     def sheet(self, asset, variant, rows=None, directions=None):
-        return self.sheets.get(asset, variant, rows, directions)
+        return self.painter.sheet(asset, variant, rows, directions)
 
     def draw(self, f):
         """The map, under the HUD's windows (call between ui.new_frame and the windows)."""
         g, works = self.game, self.game.works
-        self.size = (f.width, f.height)
+        pt = self._sync()
+        pt.size = (f.width, f.height)
         dl = imgui.get_background_draw_list()
-        t = self.tile_px()
+        flash = {p for p, m in works.machines.items() if m.flash > 0}
+        pt.paint(dl, g.level, float(g.player.pos[1]), works.factory, g.entities, works.time, flash)
+        t = pt.tile_px()
         k = t / PPM
-        x0, z0 = (int(math.floor(v)) for v in self.to_world(0, 0))
-        x1, z1 = (int(math.floor(v)) + 1 for v in self.to_world(f.width, f.height))
-        py = float(g.player.pos[1])
-        outdoor = g.level.outdoor
-        budget = [NEW_GROUND]
-        for x in range(x0, x1 + 1):                  # the floor
-            for z in range(z0, z1 + 1):
-                y = self.floor_at(x, z, budget)
-                if y is False:                       # not looked up yet
-                    continue
-                if y is None:                        # walls, buildings, the level's edge
-                    a, b = self.to_screen(x, z), self.to_screen(x + 1, z + 1)
-                    dl.add_rect_filled(a, b, imgui.color_u32(0.11, 0.11, 0.12, 1))
-                    continue
-                h = max(-0.12, min(0.12, (y - py) * 0.03))
-                v = 0.025 * (((x * 7 + z * 13) % 3) - 1)
-                col = (0.22 + h + v, 0.33 + h + v, 0.17 + h, 1) if outdoor else (0.3 + h + v, 0.29 + h + v, 0.27 + h, 1)
-                a, b = self.to_screen(x, z), self.to_screen(x + 1, z + 1)
-                dl.add_rect_filled(a, b, imgui.color_u32(*col))
-        fac = works.factory
-
-        def seen(x, z, r=2.0):
-            return x0 - r <= x <= x1 + r and z0 - r <= z <= z1 + r
-
-        under = {t2 for p in fac.pieces if p.kind == "drill" for t2 in p.tiles()}
-        rocks = set()                                 # the ore round a rock entity is drawn as the rock
-        for e in g.entities:
-            if e.kind == "rock":
-                rx, rz = works.tile(e.pos)
-                rocks.update((rx + i, rz + j) for i in (-1, 0, 1) for j in (-1, 0, 1))
-        for (x, z), src in fac.deposits.items():     # ore with no rock entity (a block world's, or a script's)
-            if (x, z) in rocks or (x, z) in under or not seen(x, z):
-                continue
-            sh = self.sheet("work/rock", src, ["idle"])
-            if sh is not None:
-                sx, sy = self.to_screen(x + 0.5, z + 0.5)
-                sh.draw(dl, "idle", sx, sy, k * 0.7, column=(x * 3 + z) % 4)
-        for e in g.entities:                          # fields first, then what stands on the ground
-            if e.kind == "plot" and e.alive and e.visible and seen(e.pos[0], e.pos[2], 4):
-                self._plot(dl, e, k)
-        for p in fac.pieces:
-            cx, cz = p.centre()
-            if not seen(cx, cz):
-                continue
-            sx, sy = self.to_screen(cx, cz)
-            if p.kind == "rail":
-                shape, d = fac.rail_shape(p)
-                sh = self.sheet("factory/rail", "rail")
-                row = "idle" if shape == "straight" else "corner"
-            elif p.belt:
-                sh = self.sheet("factory/belt", p.kind)
-                shape = fac.shape(p)
-                row = ("work" if p.items else "idle") if shape == "straight" else \
-                    ("work_" if p.items else "") + shape
-                d = p.dir
-            else:
-                continue
-            if sh is None:
-                self._box(dl, p, (0.2, 0.2, 0.22, 1))
-                continue
-            sh.draw(dl, row, sx, sy, k, column=(4 - d) % 4, frame=sh.frame_at(row, works.time))
-        for name, p, s in fac.items():
-            cx, cz = p.centre()
-            if seen(cx, cz):
-                lx, lz = F.path_point(fac.shape(p), s)
-                (fx, fz), (lx_, lz_) = F.DIRS[p.dir], F.DIRS[F.turn(p.dir, 1)]
-                self._icon(dl, name, cx + lx * lx_ + lz * fx, cz + lx * lz_ + lz * fz, 0.4 * t)
-        things = sorted((e for e in g.entities if e.alive and e.visible and seen(e.pos[0], e.pos[2])),
-                        key=lambda e: float(e.pos[2]))
-        for e in things:
-            self._thing(dl, e, k)
-        for p in fac.pieces:
-            if p.belt or p.kind == "rail" or not seen(*p.centre()):
-                continue
-            sh = self.sheet("factory/machine", p.kind)
-            if sh is None:
-                self._box(dl, p, (0.45, 0.42, 0.38, 1))
-                continue
-            lit = p.busy or bool(p.inbox)
-            row = "work" if p.busy and sh.has("work") else "unlit" if not lit and sh.has("unlit") else "idle"
-            sx, sy = self.to_screen(*p.centre())
-            m = works.machines.get(p)
-            tint = imgui.color_u32(1.0, 0.55, 0.55, 1) if m is not None and m.flash > 0 else 0xFFFFFFFF
-            sh.draw(dl, row, sx, sy, k, column=(4 - p.dir) % 4, frame=sh.frame_at(row, works.time), tint=tint)
-        for c in fac.carts:
-            x, z, yaw = c.position()
-            if not seen(x, z):
-                continue
-            sh = self.sheet("factory/cart", "cart", CART_ROWS, [("r0", 0.0)])
-            load = c.load_count() / max(1, c.capacity)
-            row = "idle" if load <= 0 else "half" if load < 0.6 else "full"
-            if sh is not None:
-                sh.draw_turned(dl, row, *self.to_screen(x, z), k, -yaw)
         self._player(dl, t)
         if works.building:
             self._ghost(dl, k)
         if self.goal is not None:
             gx, gy = self.to_screen(*self.goal)
             dl.add_circle((gx, gy), 0.3 * t, imgui.color_u32(1, 1, 1, 0.6), 16, 2.0)
-        done, asked = self.sheets.progress
-        if done < asked:
-            dl.add_text((10, f.height - 24), imgui.color_u32(1, 1, 1, 0.7),
-                        f"Drawing sprites {done}/{asked}...")
-
-    def _box(self, dl, p, col):
-        a, b = self.to_screen(p.x, p.z), self.to_screen(p.x + p.size[0], p.z + p.size[1])
-        dl.add_rect_filled(a, b, imgui.color_u32(*col))
-
-    def _icon(self, dl, name, x, z, size):
-        icons = getattr(self, "_icons", None)
-        if icons is None:
-            from procibattle import work as W
-            img, where = W.icon_sheet(24)
-            icons = self._icons = (procgen.Sheet2D(img, {"cell": [24, 24], "anchor": [12, 12], "animations": {}}),
-                                   where, img.shape[1], img.shape[0])
-        sh, where, w, h = icons
-        if name not in where:
-            return
-        ix, iy, iw, ih = where[name]
-        sx, sy = self.to_screen(x, z)
-        r = size / 2
-        dl.add_image(sh.texture.id, (sx - r, sy - r), (sx + r, sy + r), (ix / w, 1 - iy / h),
-                     ((ix + iw) / w, 1 - (iy + ih) / h))
-
-    def _plot(self, dl, e, k):
-        model = e.model or {}
-        sh = self.sheet(model.get("asset", "work/field"), model.get("variant") or "field")
-        sx, sy = self.to_screen(float(e.pos[0]), float(e.pos[2]))
-        if sh is not None:
-            row = "wet" if getattr(e, "wet", False) and sh.has("wet") else "idle"
-            sh.draw(dl, row, sx, sy, k * e.scale, column=_column(sh, e.yaw))
-        for n, c in enumerate(e.cells):
-            st = e.stage(c)
-            if st is None:
-                continue
-            crop = self.sheet("work/crop", c["crop"])
-            if crop is not None:
-                row = "idle" if st == "ripe" or not crop.has(st) else st
-                x, _, z = (float(v) for v in e.cell_pos(n))
-                crop.draw(dl, row, *self.to_screen(x, z), k * e.scale, column=n % 4)
-
-    def _thing(self, dl, e, k):
-        model = getattr(e, "model", None) or {}
-        asset = model.get("asset", "")
-        sx, sy = self.to_screen(float(e.pos[0]), float(e.pos[2]))
-        if e.kind in ("rock", "herb", "animal", "station") and asset.startswith("work/"):
-            sh = self.sheet(asset, model.get("variant"))
-            if sh is None:
-                dl.add_circle_filled((sx, sy), 0.3 * k * PPM, imgui.color_u32(0.5, 0.5, 0.5, 0.8))
-                return
-            row, frame = "idle", 0
-            if e.kind in ("rock", "herb"):
-                stage = getattr(e, "stage", "whole")
-                row = {"cracked": "cracked", "rubble": "picked" if e.kind == "herb" else "rubble"}.get(stage, "idle")
-            elif e.kind == "animal":
-                young = bool(e.props.get("young", False))
-                clip = e.clip if e.clip in ("idle", "walk") else "idle"
-                pre = "young" if young else "shorn" if getattr(e, "shorn", False) else ""
-                row = (pre if clip == "idle" else f"{clip}_{pre}") if pre else e.clip
-                frame = None
-            elif e.kind == "station":
-                from procibattle import work as W
-                lit = e.props.get("lit")
-                lit = W.STATIONS[e.station][2] if lit is None and e.station in W.STATIONS else lit
-                row = "work" if getattr(e, "busy", False) else "idle"
-                if not lit and sh.has("unlit"):
-                    row = "unlit"
-                frame = None
-            if not sh.has(row):
-                row = "idle"
-            if frame is None:
-                frame = sh.frame_at(row, e.t)
-            tint = imgui.color_u32(1.0, 0.55, 0.55, 1) if e.flash > 0 else 0xFFFFFFFF
-            sh.draw(dl, row, sx, sy, k * e.scale, column=_column(sh, e.yaw), frame=frame, tint=tint)
-            return
-        col = MARKS.get(e.kind)
-        if e.kind == "unit" and getattr(e, "team", None) == "blue":
-            col = (0.35, 0.6, 1.0)
-        if col is None:
-            return
-        r = 0.28 * k * PPM
-        dl.add_circle_filled((sx, sy), r, imgui.color_u32(*col, 0.95))
-        dl.add_circle((sx, sy), r, imgui.color_u32(0, 0, 0, 0.6), 12, 1.5)
+        pt.progress_note(dl, f.height)
 
     def _player(self, dl, t):
         p = self.game.player
@@ -492,3 +547,177 @@ class Map2D:
         for p in works.factory.pieces:
             if not p.belt and p.kind != "rail":
                 self.sheet("factory/machine", p.kind)
+
+
+# --------------------------------------------------------------------------- the editor's preview
+
+class Thing:
+    """A stand-in for an entity spec (a dict from game.json), with the fields Painter reads."""
+
+    def __init__(self, spec, pos, index):
+        self.spec, self.index = spec, index
+        self.kind = spec["kind"]
+        self.pos = pos
+        self.yaw, self.scale = float(spec.get("yaw", 0.0)), float(spec.get("scale", 1.0))
+        self.model = spec.get("model") or {}
+        self.props = spec.get("props") or {}
+        self.alive = self.visible = True
+        self.flash, self.t, self.clip = 0.0, 0.0, "idle"
+        self.stage, self.shorn, self.busy, self.cells = "whole", False, False, []
+        self.station = self.props.get("station") or self.model.get("variant")
+        self.team = self.props.get("team")
+
+
+FACTORY_KINDS = ("machine", "belt", "rail", "cart")
+EDITOR_MARKS = {"start": (0.3, 1.0, 0.4), "light": (1.0, 0.9, 0.5), "prop": (0.7, 0.7, 0.7)}
+
+
+def layout(level, specs):
+    """The factory the level's machine, belt, rail and cart entities make (as maker.factory lays them out
+    when it's played), for a preview: a procibattle Factory, its pieces idle."""
+    fac = F.Factory()
+
+    def grid(e):
+        pos = e.get("pos") or [0, 0, 0]
+        if e.get("anchor"):
+            try:
+                a = level.anchor(e["anchor"])
+                return round(float(a[0])) + float(pos[0]), round(float(a[2])) + float(pos[2])
+            except Exception:  # noqa: BLE001  no such anchor: where it is
+                pass
+        q = level.place(e)
+        return float(q[0]), float(q[2])
+
+    carts = []
+    for e in specs:
+        kind = e["kind"]
+        if kind not in FACTORY_KINDS:
+            continue
+        gx, gz = grid(e)
+        d = F.dir_of(float(e.get("yaw", 0.0)))
+        props = e.get("props") or {}
+        if kind == "machine":
+            m = props.get("machine") or (e.get("model") or {}).get("variant") or "crate"
+            m = m if m in F.MACHINES else "crate"
+            w, dp = F.PIECES[m][1]
+            sx, sz = (w, dp) if d % 2 == 0 else (dp, w)
+            fac.place(m, int(round(gx - sx / 2.0)), int(round(gz - sz / 2.0)), d)
+        elif kind in ("belt", "rail"):
+            x, z = int(math.floor(gx)), int(math.floor(gz))
+            piece = "rail" if kind == "rail" else "fast_belt" if props.get("fast") else "belt"
+            for n in range(max(1, int(props.get("length", 4) or 1))):
+                fac.place(piece, *F.ahead(x, z, d, n), d)
+        else:
+            carts.append((int(math.floor(gx)), int(math.floor(gz)), d))
+    for x, z, d in carts:
+        fac.add_cart(x, z, d)
+    return fac
+
+
+class Preview:
+    """The editor's 2D view of the level it shows: Painter over the built level and the entities placed in
+    it. The editor hands it taps and drags (pick, move, pan) and the wheel and pinches (zoom)."""
+
+    def __init__(self, editor):
+        self.ed = editor
+        self.painter = Painter()
+        self.centre = [0.0, 0.0]
+        self.zoom = 0.6
+        self.fac, self._key, self._level = None, None, None
+        self.things = []
+
+    def fit(self, level):
+        """Centres on the level's start, zoomed to show most of it."""
+        lo, hi = level.bounds
+        s = level.start[0]
+        self.centre = [float(s[0]), float(s[2])]
+        size = float(max(hi[0] - lo[0], hi[2] - lo[2], 8.0))
+        w, h = self.painter.size
+        self.zoom = max(0.12, min(2.0, min(w, h) / (PPM * self.ed.pad.scale * min(size, 24.0))))
+        self._level = level
+
+    def _sync(self, f=None):
+        pt, ed = self.painter, self.ed
+        if f is not None:
+            pt.origin, pt.size = (ed.panel_w, 0.0), (max(1.0, f.width - ed.panel_w), f.height)
+        pt.zoom, pt.scale, pt.centre = self.zoom, ed.pad.scale, tuple(self.centre)
+        return pt
+
+    def refresh(self, level):
+        """The stand-ins and the factory, again if the entities changed."""
+        specs = self.ed.spec["entities"]
+        self.things = [Thing(e, self.ed.where(e), i) for i, e in enumerate(specs) if e["kind"] not in FACTORY_KINDS]
+        key = (id(level), repr([e for e in specs if e["kind"] in FACTORY_KINDS]))
+        if key != self._key:
+            self._key = key
+            try:
+                self.fac = layout(level, specs)
+            except Exception:  # noqa: BLE001  a layout that won't go down: show none
+                self.fac = F.Factory()
+        if level is not self._level:
+            self.painter.ground = {}
+            self.fit(level)
+
+    def draw(self, f, level):
+        """The preview, on the background (call after ui.new_frame)."""
+        pt = self._sync(f)
+        self.refresh(level)
+        dl = imgui.get_background_draw_list()
+        y0 = float(level.start[0][1])
+        pt.paint(dl, level, y0, self.fac, self.things, self.ed.t)
+        k = pt.tile_px() / PPM
+        from andopy_gui.maker.editor import MARKER_COLOURS
+        if self.ed.spec["encounters"].get("on", True):
+            for m in level.markers:            # what encounters will place
+                c = MARKER_COLOURS.get(m["kind"])
+                if c is not None:
+                    sx, sy = pt.to_screen(float(m["pos"][0]), float(m["pos"][2]))
+                    r = 0.18 * k * PPM
+                    dl.add_rect_filled((sx - r, sy - r), (sx + r, sy + r), imgui.color_u32(*c, 0.85))
+        for th in self.things:
+            sx, sy = pt.to_screen(float(th.pos[0]), float(th.pos[2]))
+            c = EDITOR_MARKS.get(th.kind)
+            if c is not None and not (th.kind == "prop" and th.model):
+                dl.add_circle_filled((sx, sy), 0.22 * k * PPM, imgui.color_u32(*c, 0.9))
+        sel = self.ed.sel
+        if sel is not None and sel < len(self.ed.spec["entities"]):
+            e = self.ed.spec["entities"][sel]
+            p = self.ed.where(e)
+            sx, sy = pt.to_screen(float(p[0]), float(p[2]))
+            pulse = 0.6 + 0.4 * math.sin(self.ed.t * 5)
+            dl.add_circle((sx, sy), 0.6 * k * PPM * float(e.get("scale", 1.0)), imgui.color_u32(0.3, 1.0, 0.4, pulse),
+                          24, 3.0)
+            dl.add_text((sx + 0.6 * k * PPM, sy - 8), imgui.color_u32(1, 1, 1, 0.9), e.get("name") or e["kind"])
+        pt.progress_note(dl, f.height)
+
+    def pick(self, sx, sy):
+        """The index of the entity nearest screen point (sx, sy), within a finger's width; or None."""
+        pt = self._sync()
+        best, bd = None, 30.0 * self.ed.pad.scale
+        for i, e in enumerate(self.ed.spec["entities"]):
+            p = self.ed.where(e)
+            x, y = pt.to_screen(float(p[0]), float(p[2]))
+            d = math.hypot(x - sx, y - sy)
+            if d < bd:
+                best, bd = i, d
+        return best
+
+    def move(self, index, sx, sy, level):
+        """Moves entity index to the floor under screen point (sx, sy)."""
+        e = self.ed.spec["entities"][index]
+        here = self.ed.where(e)
+        wx, wz = self._sync().to_world(sx, sy)
+        if e["kind"] in FACTORY_KINDS:       # on the grid: tile centres (machines: tile corners)
+            wx, wz = math.floor(wx) + 0.5, math.floor(wz) + 0.5
+        q = level.floor(np.array((wx, float(here[1]) + 0.5, wz), dtype=np.float32), radius=2.0) if level else None
+        spot = np.array((wx, float(q[1]) if q is not None else float(here[1]), wz), dtype=np.float32)
+        base = level.anchor(e.get("anchor")) if level is not None else np.zeros(3, dtype=np.float32)
+        e["pos"] = [round(float(v), 2) for v in spot - base]
+
+    def pan(self, dx, dy):
+        t = self._sync().tile_px()
+        self.centre[0] -= dx / t
+        self.centre[1] -= dy / t
+
+    def zoom_by(self, k):
+        self.zoom = max(0.08, min(4.0, self.zoom * k))

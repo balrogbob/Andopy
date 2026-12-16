@@ -694,6 +694,105 @@ def test_editor():
     check("editor: draws it after play", busy_view(shot("maker_editor2.png"), 400) > 20)
 
 
+def test_editor_map():
+    games = os.path.join(WORK, "games2d")
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("works", "works")
+
+    def flat(view, g):
+        ed = g["app"].editor
+        seen["built"] = ed.level is not None
+        ed.set_view2d(True)
+
+    def ready(view, g):
+        ed = g["app"].editor
+        pv = ed.preview
+        seen["ready"] = pv.painter.sheets.wait(900)
+        kinds = {}
+        for q in pv.fac.pieces:
+            kinds[q.kind] = kinds.get(q.kind, 0) + 1
+        seen["kinds"], seen["carts"] = kinds, len(pv.fac.carts)
+        seen["things"] = sorted({t.kind for t in pv.things})
+
+    def pick(view, g):
+        from andopy_gui import touch
+        ed = g["app"].editor
+        pv = ed.preview
+        i = next(k for k, e in enumerate(ed.spec["entities"]) if e["kind"] == "npc")
+        p = ed.where(ed.spec["entities"][i])
+        x, y = pv.painter.to_screen(float(p[0]), float(p[2]))
+        f = touch.Finger(7, x, y, 0.0)
+        ed._down(f)
+        f.down = False
+        ed._up(f)
+        seen["picked"] = ed.sel == i and ed.tab == "Things"
+        before = [float(v) for v in ed.where(ed.spec["entities"][i])]
+        f = touch.Finger(8, x, y, 0.0)
+        ed._down(f)
+        seen["grabbed"] = ed.drag == 8
+        t = pv.painter.tile_px()
+        for k in range(1, 7):
+            f._px, f._py = f.x, f.y
+            f.x, f.y = x + t * 0.5 * k, y
+            ed._move(f)
+        f.down = False
+        ed._up(f)
+        after = [float(v) for v in ed.where(ed.spec["entities"][i])]
+        seen["moved"] = after[0] - before[0]
+        centre = list(pv.centre)
+        f = touch.Finger(9, ed.panel_w + 40, 300, 0.0)     # a drag on the ground pans
+        ed._down(f)
+        f._px, f._py, f.x = f.x, f.y, f.x + 60
+        ed._move(f)
+        f.down = False
+        ed._up(f)
+        seen["panned"] = pv.centre[0] < centre[0]
+        zoom = pv.zoom                                       # two fingers apart: a pinch zooms in
+        a, b = touch.Finger(10, ed.panel_w + 200, 300, 0.0), touch.Finger(11, ed.panel_w + 260, 300, 0.0)
+        ed._down(a)
+        ed._down(b)
+        b._px, b._py, b.x = b.x, b.y, b.x + 60
+        ed._move(b)
+        for q in (a, b):
+            q.down = False
+            ed._up(q)
+        seen["zoomed"] = pv.zoom > zoom * 1.5
+        pv.zoom = zoom
+        n = len(ed.spec["entities"])
+        ed.add_entity("prop")
+        e = ed.spec["entities"][-1]
+        p = ed.where(e)
+        seen["added"] = len(ed.spec["entities"]) == n + 1 and \
+            math.hypot(float(p[0]) - pv.centre[0], float(p[2]) - pv.centre[1]) < 8.0
+
+    def back(view, g):
+        ed = g["app"].editor
+        ed.set_view2d(False)
+        seen["3d"] = not ed.view2d
+
+    r = harness.run(program("edit2d.py", EDIT % {"games": games}), frames=150, size=(1000, 620),
+                    save={110: shot("maker_editor_2d.png"), 140: shot("maker_editor_3d.png")},
+                    script={5: [start], 60: [flat], 64: [ready], 70: [pick], 130: [back]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("editor 2d: ran", r.frames == 150)
+    check("editor 2d: the level built", seen.get("built"), seen)
+    check("editor 2d: sprites drawn", seen.get("ready"), seen)
+    k = seen.get("kinds", {})
+    check("editor 2d: the factory as it will be played", (k.get("drill"), k.get("furnace"), k.get("crate"),
+                                                         k.get("belt"), k.get("rail"), seen.get("carts")) ==
+          (3, 1, 1, 6, 8, 1), seen)
+    check("editor 2d: rocks and people shown", {"rock", "npc"} <= set(seen.get("things", [])), seen)
+    check("editor 2d: a tap picks a thing", seen.get("picked"), seen)
+    check("editor 2d: dragging it moves it", seen.get("grabbed") and seen.get("moved", 0) > 1.0, seen)
+    check("editor 2d: a drag on the ground pans, a pinch zooms", seen.get("panned") and seen.get("zoomed"), seen)
+    check("editor 2d: things are added in the middle of the map", seen.get("added"), seen)
+    check("editor 2d: back to 3D", seen.get("3d"), seen)
+    check("editor 2d: the map is drawn", busy_view(shot("maker_editor_2d.png"), 400) > 15)
+
+
 def test_ice_route():
     """Foes and units route across frozen water (flow fields) and around it again once it thaws."""
     seen = {}
@@ -1577,7 +1676,7 @@ def test_works_map():
 def main():
     for t in (test_project, test_world, test_crypt, test_village, test_contact, test_skirmish, test_frozen,
               test_ice_walk, test_ice_route, test_ice_foes, test_block_ice, test_frontier, test_homestead, test_delve,
-              test_works, test_works_map, test_claim, test_editor, test_export, test_example):
+              test_works, test_works_map, test_claim, test_editor, test_editor_map, test_export, test_example):
         print("--", t.__name__)
         try:
             t()
