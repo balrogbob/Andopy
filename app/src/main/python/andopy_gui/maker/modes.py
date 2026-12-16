@@ -158,6 +158,12 @@ class Walker(Mode):
             if self.use_btn.pressed or k.tap("f"):
                 g.use()
             return
+        if works is not None and works.riding is not None:   # aboard a cart: FIRE sets it off again
+            self.swing = 0.0
+            works.ride_controls(self, dt)
+            if self.use_btn.pressed or k.tap("f"):
+                g.use()
+            return
         a = g.project.player["attack"]
         self.cool -= dt
         self.swing = max(0.0, self.swing - dt)

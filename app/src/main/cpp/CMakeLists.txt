@@ -30,8 +30,8 @@ target_link_libraries(andopy_imgui GLESv3 log)
 # made by stb_voxel_render (stb/, public domain, with stb_perlin and stb_image). Python's andopy_voxel loads it
 # with ctypes and draws the meshes with OpenGL ES itself, so this needs no GL. andopy_draw.c (draw batching for
 # andopy_gui.gl.batch) calls GL through function addresses Python hands it; andopy_surface.c is surface weather
-# (snow, ice, glaze, grip) for andopy_surface.
-add_library(andopy_voxel SHARED andopy_voxel.c andopy_voxel_model.c andopy_draw.c andopy_surface.c)
+# (snow, ice, glaze, grip) for andopy_surface; andopy_belts.c steps procibattle.factory's conveyor belts.
+add_library(andopy_voxel SHARED andopy_voxel.c andopy_voxel_model.c andopy_draw.c andopy_surface.c andopy_belts.c)
 target_include_directories(andopy_voxel PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(andopy_voxel PRIVATE -O2 -w -fvisibility=hidden)
 target_link_libraries(andopy_voxel m)

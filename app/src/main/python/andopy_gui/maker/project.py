@@ -111,6 +111,10 @@ ENTITY_KINDS = {
                 {"machine": "furnace", "recipe": ""}),
     "belt": ("A run of conveyor belt from here along its yaw: carries things (and you) forward",
              {"length": 4, "fast": False}),
+    "rail": ("A run of rail from here along its yaw: rails beside each other join up, turning corners",
+             {"length": 4}),
+    "cart": ("A cart on the rail here: it runs to the end of the line, loads and unloads there; ride it",
+             {"auto": True}),
 }
 DEFAULT_MODELS = {
     "prop": {"asset": "medieval/prop", "variant": None, "seed": 0},
@@ -128,6 +132,8 @@ DEFAULT_MODELS = {
     "station": {"asset": "work/station", "variant": "workbench", "seed": 0},
     "machine": {"asset": "factory/machine", "variant": "furnace", "seed": 0},
     "belt": {"asset": "factory/belt", "variant": "belt", "seed": 0},
+    "rail": {"asset": "factory/rail", "variant": "rail", "seed": 0},
+    "cart": {"asset": "factory/cart", "variant": "cart", "seed": 0},
 }
 # the prop that says which variant a work kind's model is (the editor keeps them in step)
 WORK_VARIANT = {"rock": "source", "herb": "source", "animal": "animal", "station": "station", "machine": "machine"}

@@ -27,7 +27,8 @@
     works      Brasswick Works (third person): a copper works (maker.factory). A drill on the copper vein
                feeds a belt to the furnace and a crate, but the coal drill isn't linked: press G to build,
                lay belt from it to the furnace, then build more drills, belts and furnaces from what you mine
-               to make the order of bars.
+               to make the order of bars. An ore cart shuttles between the far seam's drill and the
+               furnace on its own; climb in for a ride.
 
     p = presets.make("village")          # a Project (not saved)
     presets.scripts("village")           # {file name: Python source} for its scripts folder
@@ -619,9 +620,18 @@ def works():
     _work(yard, "rock", (7.0, 0, 1.0), "coal_seam", 2)
     _e(yard, "machine", (7.0, 0, 1.0), "start", name="Coal drill", yaw=180,
        model={"asset": "factory/machine", "variant": "drill", "seed": 0}, props={"machine": "drill"})
+    # the far seam: a drill loads a cart, which takes the ore along the rails to the furnace's south side
+    _work(yard, "rock", (12.0, 0, -4.0), "copper_vein", 3)
+    _e(yard, "machine", (12.0, 0, -4.0), "start", name="Seam drill", yaw=180,
+       model={"asset": "factory/machine", "variant": "drill", "seed": 0}, props={"machine": "drill"})
+    _e(yard, "rail", (12.5, 0, -5.5), "start", name="Ore track", yaw=270, model=None, props={"length": 7})
+    _e(yard, "rail", (6.5, 0, -4.5), "start", name="Furnace siding", yaw=0, model=None, props={"length": 1})
+    _e(yard, "cart", (12.5, 0, -5.5), "start", name="Ore cart", yaw=270,
+       model={"asset": "factory/cart", "variant": "cart", "seed": 0}, props={"auto": True})
     _person(yard, (3.0, 0, 0.5), "Hesketh the engineer", "blacksmith", 8, 0, trade="blacksmith",
             lines=["G builds. Lay belt from the coal drill to the furnace: it wants coal as well as ore.",
-                   "Drills go on rocks. Stone and copper bars pay for what you build."])
+                   "Drills go on rocks. Stone and copper bars pay for what you build.",
+                   "The ore cart runs itself. Climb in (USE) for a ride down the track."])
     d["levels"] = [yard]
     d["scripts"] = ["scripts/works.py"]
     return d

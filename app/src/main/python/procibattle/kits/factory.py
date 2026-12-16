@@ -11,6 +11,13 @@ stone: a workshop look that sits beside the work kit):
                    parts (a drill's bit, an assembler's gears, a splitter's paddle) have joints with
                    "spin" (radians a second at work); a furnace has a fire when `lit`. Clips idle and work.
 
+  factory/rail     a rail tile: `shape` straight (along Z) or corner (a quarter turn joining the -Z edge
+                   and the +X edge; turn it by procibattle.factory's rail_shape() dir * 90 degrees).
+                   meta["top"] is the rails' top; walkable.
+  factory/cart     a mine cart heading +Z, its wheels on rails at meta["top"]: parts wheel_0..3 spin
+                   (joints), `load` (0..1) heaps ore in its tub, meta["seat"] is where a rider stands.
+                   Clips idle and work (rolling).
+
 Every model's meta has "piece" (its procibattle.factory piece), "tiles" (width, depth), "label" and, on
 machines, sockets "out" (the front) and "in" (the sides and back).
 """
@@ -20,7 +27,7 @@ import math
 from .. import assembly as asm
 from .. import beast
 from .. import factory as F
-from ..mesh import Mesh, box, compose, cylinder, rot_y, sphere, translate
+from ..mesh import Mesh, box, compose, cylinder, rot_x, rot_y, rot_z, sphere, translate
 from ..registry import Param, register
 from .items import hoop, rng_for
 from .work import _collider, _finish, _fire, _joint, _legs, _model, _wheel
@@ -30,6 +37,8 @@ TOP = 0.22             # the belt's surface
 SLAT = 0.25            # metres between slats on a straight belt
 SHAPES = ("straight", "left", "right")
 MACHINES = list(F.MACHINES)
+RAIL_TOP = 0.12        # the rails' top
+GAUGE = 0.5            # metres between the rails
 
 
 def rot_z_q():
@@ -260,6 +269,96 @@ def machine_clips(variant, seed=0, **params):
     return asm.joint_clips(lambda: machine(variant, seed, **params), 12, 12, "work")
 
 
+# =========================================================================== rails and carts
+
+def rail(variant="rail", seed=0, shape="straight"):
+    """A rail tile: straight along Z, or a corner joining the -Z edge and the +X edge."""
+    if shape not in ("straight", "corner"):
+        raise ValueError(f"unknown rail shape {shape!r}: use straight or corner")
+    m = _model(f"rail_{shape}", "factory", piece="rail", shape=shape, tiles=[1, 1], label=F.PIECES["rail"][0],
+               top=RAIL_TOP)
+    m.add("body", Mesh())
+    b = m.parts["body"].mesh
+    if shape == "straight":
+        for k in range(4):
+            b.merge(box(0.8, 0.05, 0.12, "dark_wood", center=(0.0, 0.025, -0.375 + k * 0.25)))
+        for sx in (-1, 1):
+            b.merge(box(0.05, 0.07, 1.0, "iron", center=(sx * GAUGE / 2, 0.085, 0.0)))
+            b.merge(box(0.08, 0.02, 1.0, "steel", center=(sx * GAUGE / 2, RAIL_TOP - 0.01, 0.0)))
+    else:
+        cx, cz = 0.5, -0.5            # the turn's centre: the corner between its two edges
+        n = 6
+
+        def at(r, a):                 # a point at radius r, a from the -Z edge, and the heading there
+            return cx - r * math.cos(a), cz + r * math.sin(a), math.atan2(math.sin(a), math.cos(a))
+
+        for k in range(4):
+            a = (k + 0.5) / 4 * math.pi / 2
+            x, z, yaw = at(0.5, a)
+            b.merge(_placed(box(0.8, 0.05, 0.12, "dark_wood", center=(0.0, 0.025, 0.0)), x, z, yaw))
+        for r in (0.5 - GAUGE / 2, 0.5 + GAUGE / 2):
+            for k in range(n):
+                a = (k + 0.5) / n * math.pi / 2
+                x, z, yaw = at(r, a)
+                seg = (math.pi / 2) / n * r + 0.02
+                b.merge(_placed(box(0.05, 0.07, seg, "iron", center=(0.0, 0.085, 0.0)), x, z, yaw))
+                b.merge(_placed(box(0.08, 0.02, seg, "steel", center=(0.0, RAIL_TOP - 0.01, 0.0)), x, z, yaw))
+    m.meta["walkable"] = True
+    m.meta["colliders"] = []
+    return _finish(m)
+
+
+def cart(variant="cart", seed=0, load=0.0):
+    """A mine cart heading +Z on rails; load (0..1) heaps ore in its tub."""
+    rng = rng_for("factory-cart", variant, seed)
+    m = _model(f"cart_{seed}", "factory", piece="cart", label="Cart", top=RAIL_TOP, cost=dict(F.CART_COST),
+               capacity=F.CART_SIZE)
+    m.add("body", Mesh())
+    b = m.parts["body"].mesh
+    r = 0.14
+    y0 = RAIL_TOP + r                 # the axles
+    b.merge(box(0.66, 0.06, 0.95, "iron", center=(0.0, y0 + 0.13, 0.0)))                   # the frame
+    # the tub: open, its sides leaning out
+    w, d, h, y1, t = 0.62, 0.86, 0.38, y0 + 0.16, 0.04
+    b.merge(box(w - 0.04, t, d - 0.04, "rust", center=(0.0, y1 + t / 2, 0.0)))
+    for sx in (-1, 1):
+        side = box(t, h, d, "rust", center=(0.0, h / 2, 0.0), top=(1.0, 1.12))
+        b.merge(side.transformed(compose(translate(sx * w / 2, y1, 0.0), rot_z(-sx * 0.12))))
+    for sz in (-1, 1):
+        end = box(w + 0.08, h, t, "rust", center=(0.0, h / 2, 0.0), top=(1.2, 1.0))
+        b.merge(end.transformed(compose(translate(0.0, y1, sz * d / 2), rot_x(sz * 0.1))))
+    for y, k in ((y1 + 0.1, 1.04), (y1 + h - 0.04, 1.2)):    # iron bands round the top and bottom
+        for sx in (-1, 1):
+            b.merge(box(0.03, 0.05, d * k, "iron", center=(sx * (w / 2 * k + 0.02), y, 0.0)))
+        for sz in (-1, 1):
+            b.merge(box(w * k + 0.06, 0.05, 0.03, "iron", center=(0.0, y, sz * (d / 2 * k + 0.01))))
+    b.merge(box(0.05, 0.05, 0.25, "iron", center=(0.0, y0, 0.58)))                          # couplings
+    b.merge(box(0.05, 0.05, 0.25, "iron", center=(0.0, y0, -0.58)))
+    for k, (sx, sz) in enumerate(((-1, -1), (1, -1), (-1, 1), (1, 1))):
+        m.add(f"wheel_{k}", _wheel(r, 0.04, "iron", 6, "iron", axis="x"), (sx * GAUGE / 2, y0, sz * 0.3))
+        _joint(m, f"wheel_{k}", "x", 0.0, TAU, spin=F.CART_SPEED / r)
+    if load > 0:
+        heap = Mesh()
+        mat = "coal" if rng.random() < 0.3 else "rock"
+        for k in range(5):
+            x, z = rng.uniform(-0.18, 0.18), rng.uniform(-0.28, 0.28)
+            heap.merge(sphere(0.12 + 0.1 * load, mat, 4, 6, center=(x, 0.0, z)))
+        m.add("load", heap, (0.0, y1 + 0.05 + 0.32 * min(1.0, load), 0.0))
+    m.meta["seat"] = [0.0, round(y0 + 0.1, 3), 0.0]
+    _collider(m, (-0.4, 0.0, -0.55), (0.4, y0 + 0.5, 0.55))
+    return _finish(m)
+
+
+def cart_clips(variant, seed=0, **params):
+    return asm.joint_clips(lambda: cart(variant, seed, **params), 8, 8, "work")
+
+
+register("factory", "rail", rail, ["rail"], ("factory", "rail", "track"), "folk",
+         doc="rail tiles for carts: straight and corners", params={
+             "shape": Param("straight", choices=["straight", "corner"], doc="straight, or a quarter turn")})
+register("factory", "cart", cart, ["cart"], ("factory", "cart", "vehicle"), "folk", clips=cart_clips,
+         doc="a mine cart on rails with spinning wheels and a load of ore", params={
+             "load": Param(0.0, doc="how full it is, 0..1")})
 register("factory", "belt", belt, list(F.BELTS), ("factory", "belt", "conveyor"), "folk", clips=belt_clips,
          doc="conveyor belt tiles (straight and corners) with running slats", params={
              "shape": Param("straight", choices=list(SHAPES), doc="straight, or a corner fed from the left/right")})

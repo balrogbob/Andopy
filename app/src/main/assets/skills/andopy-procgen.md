@@ -374,7 +374,11 @@ Factories: `from procibattle import factory as F`; `f = F.Factory()` is a grid o
 straight/left/right and `F.path_point(shape, s)` where an item at s (0..1) sits on it. Models:
 `factory/belt` (variants belt, fast_belt; param shape; joint "track" to scroll; `meta["top"]`, `slat`) and
 `factory/machine` (drill, furnace, assembler, crate, hopper, splitter; param lit; spin joints, clips idle
-and work).
+and work). Rails and carts: `f.place("rail", x, z)` (rails beside each other join; `f.rail_shape(rail)` is
+straight/corner and a dir), `c = f.add_cart(x, z, F.EAST)` runs to the line's end, loads and unloads
+there (`auto` shuttles; `c.push()`, `c.position()` (x, z, yaw), `c.cargo`); models `factory/rail` (param
+shape straight/corner) and `factory/cart` (param load; wheel spin joints; `meta["seat"]`). For big
+works, `Factory(belts=andopy_belts.engine())` steps the belts in native code (None where it's missing).
 
 ## Characters with something to say
 `from procibattle import rpg`: `rpg.npc("innkeeper", seed, town_name="Thornbury")` gives a name, the

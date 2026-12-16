@@ -146,18 +146,27 @@ Machines take items from belts pointing into any side, and hand their output to 
 They pass on what they can't use, so a stray stone doesn't jam a line; but a belt full of ore with no
 coal coming stops, so feed a furnace's coal from another side rather than merging it into the ore line.
 
+Rails carry carts. Rails beside each other join into lines, turning corners. A cart runs to the end of
+its line and stops. Stopped, it loads what belts and drills hand onto its rail, and unloads into the
+machines and outgoing belts beside it. An `auto` cart sets off again by itself (full, emptied, idle a
+while with a load, or empty where nothing loads it), so a drill at one end and a furnace at the other
+make a shuttle. USE gets in (and sets it off) or out. Aboard, FIRE sets it off again from an end.
+
 In a level, a `machine` entity (props `machine`: drill, furnace, assembler, crate, hopper, splitter;
 `recipe`: an assembler's) goes on the grid where it stands, facing its yaw rounded to a side. A `belt`
-entity (props `length`, `fast`) lays a run of belt from where it stands along its yaw. With the
+entity (props `length`, `fast`) lays a run of belt from where it stands along its yaw, a `rail` entity
+(prop `length`) a run of rail, and a `cart` entity (prop `auto`) puts a cart on the rail where it stands. With the
 `start` anchor, positions count from the start rounded to whole tiles, so a layout keeps to the grid.
 
-`game.json`'s `factory` is `{"build": false, "free": false, "pieces": [], "speed": 1.0}`. With `build`,
-G (or the Build button) is builder mode: a ghost of the piece shows where it goes, FIRE (space) places
-it facing the way you face (T turns it; hold it while walking to lay a line of belt), X takes up the
-piece in front (its cost and what it held go to your pack), 1-8 pick a piece (`pieces`: those you may
-build, [] for all). Building costs `procibattle.factory.PIECES` items from the pack unless `free`.
-`speed` is how fast machines work. USE on a machine shows what it holds and does: take its output, put
-things in, choose an assembler's recipe. Belts carry the player too.
+`game.json`'s `factory` is `{"build": false, "free": false, "pieces": [], "speed": 1.0}`. With `build`, G (or
+the Build button) is builder mode: a ghost of the piece shows where it goes, FIRE (space) places it facing the
+way you face (T turns it; hold it while walking to lay a line of belt), X takes up the piece in front (its
+cost and what it held go to your pack), 1-9 and 0 pick a piece (`pieces`: those you may build, [] for all;
+"cart" is a cart on the rail in front). Building costs `procibattle.factory.PIECES` items (a cart `CART_COST`)
+from the pack unless `free`. `speed` is how fast machines work. USE on a machine shows what it holds and does:
+take its output, put things in, choose an assembler's recipe. Belts carry the player too. The belts are
+stepped in native code (`andopy_belts`) where the library is (`game.works.native`), the same as in Python,
+only faster.
 
 ```python
 w = game.works
@@ -165,10 +174,13 @@ w.place("drill", 4, -2, 1)                 # a piece by its first tile and direc
 w.remove(4, -2)                            # {item: n} it held
 w.factory.at(4, -2), w.factory.made        # the piece on a tile; {item: n} machines have made
 w.tile(game.player.pos)                    # the tile under a point
+cart = w.add_cart(4, 0, 1)                 # a Cart entity on the rail at (4, 0): cart.cart is the
+cart.cart.push(); cart.cart.cargo          #   procibattle Cart; w.riding is the one the player is in
 ```
 
 A work goal's `made` (`{"copper_bar": 6}`) counts what machines have made. Brasswick Works (`works`) is
-the preset: a copper line whose coal drill the player must link with belt.
+the preset: a copper line whose coal drill the player must link with belt, and an ore cart that
+shuttles from a far drill to the furnace.
 
 ## game.json
 
@@ -232,7 +244,7 @@ Each kind has these props (`project.ENTITY_KINDS` has the defaults):
 - `start`
 - `rock`, `herb`: source, regrow; `plot`: crop, planted, wet; `animal`: animal, wander, young, ready;
   `station`: station, lit, recipes (see Work above)
-- `machine`: machine, recipe; `belt`: length, fast (see Factory above)
+- `machine`: machine, recipe; `belt`: length, fast; `rail`: length; `cart`: auto (see Factory above)
 
 ## Scripts
 

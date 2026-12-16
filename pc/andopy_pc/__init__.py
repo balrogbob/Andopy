@@ -24,7 +24,7 @@ __version__ = "0.1.0"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # the packages shared with Andopy's app (app/src/main/python)
-SHARED = ("andopy_gui", "andopy_audio", "andopy_voxel", "andopy_surface", "procibattle")
+SHARED = ("andopy_gui", "andopy_audio", "andopy_voxel", "andopy_surface", "andopy_belts", "procibattle")
 
 
 def checkout():

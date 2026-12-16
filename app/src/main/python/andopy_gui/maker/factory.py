@@ -13,16 +13,28 @@ In game.json:
                  north, east, south or west. A drill mines the rock under it (a rock entity there is
                  covered by it), so put drills on rocks.
     belt         an entity (props length, fast): a run of belt from where it stands along its yaw
+    rail         an entity (props length): a run of rail from where it stands along its yaw; rails beside
+                 each other join up, turning corners
+    cart         an entity (props auto): a cart on the rail where it stands, heading along its yaw. It
+                 runs to the end of its line and stops; stopped, it loads what belts and drills hand onto
+                 its rail and unloads into the machines and belts beside it. An auto cart sets off again
+                 by itself (full, emptied, or idle a while with a load): a shuttle. USE gets in (and
+                 sets it off) or out; aboard, FIRE (space) sets it off again from the end of the line.
 
 Builder mode (G, or the Build button): the tile in front of you shows a ghost of the piece. FIRE
 (space) places it, facing the way you face (T turns it), and holding FIRE while you walk lays a line
-of belt. X takes away the piece in front of you (its cost and contents come back to your pack). 1-8
-pick a piece. Building takes the piece's cost from your pack (game.player.pack) unless "free" is set.
+of belt. X takes away the piece in front of you (its cost and contents come back to your pack). 1-9
+and 0 pick a piece (the last is a cart, put on the rail in front of you). Building takes the piece's
+cost from your pack (game.player.pack) unless "free" is set.
 USE on a machine shows what it holds and does: take its output, put things in (hoppers, furnaces), or
 choose an assembler's recipe. Belts carry you too.
 
-Scripts: game.works.place(kind, x, z, dir), game.works.remove(x, z), game.works.factory (the
-procibattle Factory: made, pieces, at(x, z)...), game.works.tile(pos).
+The belts are stepped in native code (andopy_belts) when the library is there (game.works.native), and
+in Python otherwise: they work the same either way.
+
+Scripts: game.works.place(kind, x, z, dir), game.works.remove(x, z), game.works.add_cart(x, z, dir),
+game.works.factory (the procibattle Factory: made, pieces, carts, at(x, z)...), game.works.tile(pos),
+game.works.riding (the cart entity the player is in, or None).
 """
 
 import math
@@ -35,7 +47,8 @@ from procibattle import factory as F
 from procibattle import work as W
 
 DEFAULTS = {"build": False, "free": False, "pieces": [], "speed": 1.0}
-KEYS = "12345678"
+KEYS = "1234567890"
+CART = "cart"           # the builder's last choice: not a piece, a cart on a rail
 ITEM_SIZE = 0.26     # metres an item on a belt measures across
 
 
@@ -43,6 +56,27 @@ def settings(project):
     s = dict(DEFAULTS)
     s.update(project.data.get("factory") or {})
     return s
+
+
+def _engine():
+    """The native belt engine, or None (the belts are then stepped in Python)."""
+    try:
+        import andopy_belts
+        return andopy_belts.engine()
+    except Exception:  # noqa: BLE001  no library, or an old one
+        return None
+
+
+def cost(kind):
+    return dict(F.CART_COST) if kind == CART else F.cost(kind)
+
+
+def label(kind):
+    return "Cart" if kind == CART else F.PIECES[kind][0]
+
+
+def what(kind):
+    return "rides the rails; carries a load from end to end" if kind == CART else F.PIECES[kind][3]
 
 
 def _yaw(d):
@@ -62,7 +96,9 @@ class Works:
     def __init__(self, game):
         self.game = game
         s = settings(game.project)
-        self.factory = F.Factory(float(s.get("speed", 1.0) or 1.0))
+        self.factory = F.Factory(float(s.get("speed", 1.0) or 1.0), belts=_engine())
+        self.native = self.factory.belts is not None
+        self.riding = None        # the Cart entity the player is in
         self.heights = {}
         self.machines = {}        # piece -> Machine entity
         self.covered = {}         # piece -> rock entities under it
@@ -109,7 +145,8 @@ class Works:
         return self.heights[(x, z)]
 
     def pieces(self):
-        return [p for p in settings(self.game.project).get("pieces") or F.PIECES if p in F.PIECES]
+        names = settings(self.game.project).get("pieces") or list(F.PIECES) + [CART]
+        return [p for p in names if p in F.PIECES or p == CART]
 
     def origin(self, kind, cx, cz, d):
         """The first tile of a piece centred on (cx, cz) metres."""
@@ -145,12 +182,48 @@ class Works:
                 self.covered[p] = under
         return p
 
+    def add_cart(self, x, z, d=F.NORTH, auto=True, entity=None):
+        """Puts a cart on the rail at (x, z) heading d: its Cart entity, or None if there's no free rail."""
+        c = self.factory.add_cart(x, z, d, auto)
+        if c is None:
+            return None
+        if entity is None:
+            from andopy_gui.maker import project as proj
+            px, pz, yaw = c.position()
+            y = self.height(x, z)
+            spec = proj.new_entity("cart", [px, y, pz], name="Cart", yaw=yaw,
+                                   model={"asset": "factory/cart", "variant": "cart", "seed": 0},
+                                   entity_id=f"c{len(self.game.entities)}", auto=auto)
+            entity = Cart(self.game, spec, _np((px, y, pz)))
+            self.game.entities.append(entity)
+        entity.attach(c)
+        return entity
+
+    def remove_cart(self, entity):
+        """Takes a cart entity off the rails: returns its load {item: n}."""
+        back = self.factory.remove_cart(entity.cart) if entity.cart is not None else {}
+        if self.riding is entity:
+            self.get_off()
+        entity.cart = None
+        entity.remove()
+        return back
+
+    def _orphans(self):
+        """Cart entities whose cart went with its rail."""
+        for e in self.game.entities:
+            if e.kind == "cart" and e.alive and e.cart is not None and e.cart not in self.factory.carts:
+                if self.riding is e:
+                    self.get_off()
+                e.cart = None
+                e.remove()
+
     def remove(self, x, z):
         """Takes away the piece on (x, z); returns {item: n} of what it held."""
         p = self.factory.at(x, z)
         if p is None:
             return None
         back = self.factory.remove(x, z)
+        self._orphans()
         m = self.machines.pop(p, None)
         if m is not None:
             m.remove()
@@ -164,6 +237,8 @@ class Works:
         p = self.game.player
         a = math.radians(p.yaw)
         d = (F.dir_of(p.yaw) + self.turn) % 4
+        if self.choice == CART:
+            return self.front_tile() + (d,)
         reach = 1.6 if F.PIECES[self.choice][1] == (1, 1) else 2.4
         cx, cz = float(p.pos[0]) + math.sin(a) * reach, float(p.pos[2]) + math.cos(a) * reach
         x, z = self.origin(self.choice, cx, cz, d)
@@ -179,16 +254,32 @@ class Works:
             return True
         from andopy_gui.maker import activities
         activities.ready(self.game)
-        return self.game.player.pack.has(F.cost(kind))
+        return self.game.player.pack.has(cost(kind))
+
+    def fits(self, kind, x, z, d):
+        if kind == CART:
+            q = self.factory.at(x, z)
+            return q is not None and q.kind == "rail" and self.factory.cart_at(x, z) is None
+        return self.factory.fits(kind, x, z, d)
 
     def build(self):
         """Places the chosen piece at the target (paying for it); the piece, or None (and says why)."""
         g = self.game
         x, z, d = self.target()
         if not self.affordable(self.choice):
-            need = ", ".join(f"{n} {W.label(k).lower()}" for k, n in F.cost(self.choice).items())
-            g.say(f"A {F.PIECES[self.choice][0].lower()} needs {need}.", 2.0)
+            need = ", ".join(f"{n} {W.label(k).lower()}" for k, n in cost(self.choice).items())
+            g.say(f"A {label(self.choice).lower()} needs {need}.", 2.0)
             return None
+        if self.choice == CART:
+            p = self.add_cart(x, z, d) if self.fits(CART, x, z, d) else None
+            if p is None:
+                g.say("A cart goes on a rail with no cart on it.", 1.5)
+                return None
+            if not settings(g.project).get("free"):
+                for k, n in cost(CART).items():
+                    g.player.pack.take(k, n)
+            g.play("craft_done", 0.5, 1.0)
+            return p
         if any(not self._ground(t) for t in self._tiles(self.choice, x, z, d)):
             g.say("Not there: it needs level ground.", 1.5)
             return None
@@ -203,7 +294,7 @@ class Works:
         return p
 
     def _tiles(self, kind, x, z, d):
-        w, dp = F.PIECES[kind][1]
+        w, dp = F.PIECES[kind][1] if kind != CART else (1, 1)
         sx, sz = (w, dp) if d % 2 == 0 else (dp, w)
         return [(x + i, z + j) for i in range(sx) for j in range(sz)]
 
@@ -215,17 +306,29 @@ class Works:
     def unbuild(self):
         """Takes away the piece in front of the player: its cost and contents go to the pack."""
         g = self.game
+        from andopy_gui.maker import activities
         x, z = self.front_tile()
         p = self.factory.at(x, z)
         if p is None:
             x, z, _ = self.target()
             p = self.factory.at(x, z)
+        cart = self.factory.cart_at(x, z) if p is not None and p.kind == "rail" else None
+        if cart is not None:                       # the cart on it first
+            ent = next((e for e in g.entities if e.kind == "cart" and e.cart is cart), None)
+            back = self.remove_cart(ent) if ent is not None else self.factory.remove_cart(cart)
+            if not settings(g.project).get("free"):
+                for k, n in cost(CART).items():
+                    back[k] = back.get(k, 0) + n
+            for k, n in back.items():
+                activities.give(g, k, n)
+            g.play("pickup", 0.5, 0.8)
+            g.say("Took up the cart.", 1.5)
+            return CART
         if p is None:
             g.say("Nothing to take away there.", 1.2)
             return None
         kind = p.kind
         back = self.remove(p.x, p.z) or {}
-        from andopy_gui.maker import activities
         if not settings(g.project).get("free"):
             for k, n in F.cost(kind).items():
                 back[k] = back.get(k, 0) + n
@@ -243,7 +346,7 @@ class Works:
             x, z, d = self.target()
             if (x, z, d) != self.last_tile or k.tap("space") or mode.fire.pressed:
                 self.last_tile = (x, z, d)
-                if self.factory.fits(self.choice, x, z, d):
+                if self.fits(self.choice, x, z, d):
                     self.build()
         else:
             self.last_tile = None
@@ -269,8 +372,55 @@ class Works:
         if self.factory.pieces:
             self.factory.step(dt)
             self._carry(dt)
+        if self.riding is not None:
+            self._ride()
         if self.menu is not None and (not self.menu.alive or g.player.distance(self.menu) > self.menu.reach + 1.5):
             self.menu = None
+
+    # ------------------------------------------------------------------ riding
+    def get_on(self, cart):
+        g = self.game
+        self.riding = cart
+        cart.cart.rider = True
+        self.building = False
+        g.player.vel[:] = 0
+        if not cart.cart.moving and not cart.cart.push():
+            g.say("The line ends here. Lay more rail to go further.", 2.0)
+        g.play("pickup", 0.4, 0.7)
+
+    def get_off(self):
+        g, cart = self.game, self.riding
+        self.riding = None
+        if cart is None or cart.cart is None:
+            return
+        cart.cart.rider = False
+        x, z, yaw = cart.cart.position()
+        a = math.radians(yaw + 90)
+        for side in (1, -1):         # beside the track
+            q = g.level.floor(_np((x + math.sin(a) * side, float(g.player.pos[1]) + 0.5, z + math.cos(a) * side)), 1.0)
+            if q is not None:
+                g.player.pos = q
+                break
+        g.player.vel[:] = 0
+
+    def ride_controls(self, mode, dt):
+        """Aboard a cart (from modes.Walker in place of attacking): FIRE sets it off again."""
+        k = self.game.keys
+        if (mode.fire.pressed or k.tap("space")) and self.riding is not None and self.riding.cart is not None:
+            if not self.riding.cart.moving and not self.riding.cart.push():
+                self.game.say("The line ends here.", 1.2)
+
+    def _ride(self):
+        g, e = self.game, self.riding
+        if e.cart is None or not e.alive:
+            self.riding = None
+            return
+        x, z, yaw = e.cart.position()
+        y = self.height(e.cart.x, e.cart.z) + e.seat
+        g.player.pos = _np((x, y, z))
+        g.player.vel[:] = 0
+        if e.cart.moving:
+            g.player.yaw = yaw
 
     def _carry(self, dt):
         """A belt carries the player (and what stands on it) along."""
@@ -324,6 +474,16 @@ class Works:
                 sc = self.item_scale(name)
                 thing = g.models.get(self.item_model(name), "blue", False)
                 thing.draw(r, procgen.yaw_matrix(cx + ox, top, cz + oz, _yaw(p.dir) + 30, sc))
+        for p in self.factory.pieces:
+            if p.kind != "rail":
+                continue
+            cx, cz = p.x + 0.5, p.z + 0.5
+            if abs(cx - eye[0]) > far or abs(cz - eye[2]) > far:
+                continue
+            shape, k = self.factory.rail_shape(p)
+            spec = {"asset": "factory/rail", "variant": "rail", "seed": 0, "params": {"shape": shape}}
+            g.models.get(spec, "blue", False).draw(r, procgen.yaw_matrix(cx, self.heights.get((p.x, p.z), 0.0), cz,
+                                                                        k * 90.0))
         if self.building:
             self._ghost(r)
 
@@ -331,13 +491,17 @@ class Works:
         g = self.game
         x, z, d = self.target()
         tiles = self._tiles(self.choice, x, z, d)
-        ok = self.factory.fits(self.choice, x, z, d) and self.affordable(self.choice) and all(
+        ok = self.fits(self.choice, x, z, d) and self.affordable(self.choice) and all(
             self._ground(t) for t in tiles)
         cx = sum(t[0] + 0.5 for t in tiles) / len(tiles)
         cz = sum(t[1] + 0.5 for t in tiles) / len(tiles)
         y = max(self.height(*t) for t in tiles) if ok else float(g.player.pos[1])
         if self.choice in F.BELTS:
             spec = {"asset": "factory/belt", "variant": self.choice, "seed": 0, "params": {"shape": "straight"}}
+        elif self.choice == "rail":
+            spec = {"asset": "factory/rail", "variant": "rail", "seed": 0, "params": {"shape": "straight"}}
+        elif self.choice == CART:
+            spec = {"asset": "factory/cart", "variant": "cart", "seed": 0, "params": {"load": 0.0}}
         else:
             spec = {"asset": "factory/machine", "variant": self.choice, "seed": 0, "params": {"lit": False}}
         pulse = 0.75 + 0.25 * math.sin(self.time * 6)
@@ -364,24 +528,30 @@ class Works:
         imgui.set_next_window_bg_alpha(0.85)
         imgui.begin("Build##factory", None, imgui.WindowFlags_.no_decoration | imgui.WindowFlags_.always_auto_resize
                     | imgui.WindowFlags_.no_saved_settings)
+        avail = f.width * 0.9
+        used = 0.0
         for n, kind in enumerate(self.pieces()):
-            label, _, cost, what = F.PIECES[kind]
-            if n:
+            name = f"{KEYS[n] if n < len(KEYS) else ''} {label(kind)}"
+            wide = imgui.calc_text_size(name)[0] + 16
+            if n and used + wide < avail:
                 imgui.same_line()
+            elif n:
+                used = 0.0
+            used += wide + 8
             sel = kind == self.choice
             if sel:
                 imgui.push_style_color(imgui.Col_.button, (0.75, 0.55, 0.15, 1.0))
-            if imgui.button(f"{n + 1} {label}##p{n}"):
+            if imgui.button(f"{name}##p{n}"):
                 self.choice = kind
             if sel:
                 imgui.pop_style_color()
             if imgui.is_item_hovered():
-                imgui.set_tooltip(what + ": " + ", ".join(f"{v} {W.label(k).lower()}" for k, v in cost.items()))
-        label, _, cost, what = F.PIECES[self.choice]
+                imgui.set_tooltip(what(kind) + ": " + ", ".join(f"{v} {W.label(k).lower()}"
+                                                                for k, v in cost(kind).items()))
         price = "free" if settings(g.project).get("free") else ", ".join(
-            f"{v} {W.label(k).lower()} ({g.player.pack.count(k)})" for k, v in cost.items())
+            f"{v} {W.label(k).lower()} ({g.player.pack.count(k)})" for k, v in cost(self.choice).items())
         x, z, d = self.target()
-        imgui.text(f"{label}: {what}. Costs {price}. Facing {F.DIR_NAMES[d]}.")
+        imgui.text(f"{label(self.choice)}: {what(self.choice)}. Costs {price}. Facing {F.DIR_NAMES[d]}.")
         if imgui.button("Turn (T)"):
             self.turn = (self.turn + 1) % 4
         imgui.same_line()
@@ -579,5 +749,90 @@ class BeltRun(Behaviour):
         pass
 
 
-KINDS = {"machine": Machine, "belt": BeltRun}
+class RailRun(BeltRun):
+    """A run of rail (props length) from where it stands along its yaw; it becomes rails on the grid when
+    the level starts (rails beside each other join up)."""
+    kind = "rail"
+
+    def start(self):
+        works = self.game.works
+        d = F.dir_of(self.yaw)
+        gx, gz = works.grid_pos(self)
+        x, z = works.tile((gx, 0, gz))
+        for k in range(max(1, int(self.props.get("length", 4) or 1))):
+            bx, bz = F.ahead(x, z, d, k)
+            works.place("rail", bx, bz, d, y=float(self.pos[1]))
+        self.remove()
+
+
+class Cart(Behaviour):
+    """A cart on the rails (props auto): on the rail where it stands, heading along its yaw. USE gets in
+    (and sets it off) or out."""
+    kind = "cart"
+    animated = True
+    reach = 1.8
+
+    def __init__(self, game, spec, pos):
+        super().__init__(game, spec, pos)
+        self.cart = None
+        self.roll = 0.0
+        self.seat = 0.36
+        self.solid = False
+        if not self.name or self.name == self.kind.capitalize():
+            self.name = "Cart"
+
+    def start(self):
+        self._place()
+
+    def _place(self):
+        if self.cart is not None:
+            return True
+        works = self.game.works
+        gx, gz = works.grid_pos(self)
+        x, z = works.tile((gx, 0, gz))
+        q = works.factory.at(x, z)
+        if q is None or q.kind != "rail":
+            return False
+        return works.add_cart(x, z, F.dir_of(self.yaw), bool(self.props.get("auto", True)), entity=self) is not None
+
+    def attach(self, cart):
+        self.cart = cart
+        self._follow()
+
+    def _follow(self):
+        c, works = self.cart, self.game.works
+        x, z, yaw = c.position()
+        self.pos = _np((x, works.height(c.x, c.z, near=float(self.pos[1])), z))
+        self.yaw = yaw
+
+    def use(self, by):
+        works = self.game.works
+        if self.cart is None:
+            return
+        if works.riding is self:
+            works.get_off()
+        else:
+            works.get_on(self)
+
+    def update(self, dt):
+        if self.cart is None:
+            if not self._place():         # no rail yet: rails laid by entities after it come first
+                return
+        if self.cart.moving:
+            self.roll += dt
+        self._follow()
+
+    def draw(self, r):
+        if not self.visible or self.cart is None:
+            return
+        load = self.cart.load_count() / max(1, self.cart.capacity)
+        load = 0.0 if load <= 0 else (0.5 if load < 0.6 else 1.0)
+        spec = {"asset": "factory/cart", "variant": "cart", "seed": 0, "params": {"load": load}}
+        rig = self.game.models.get(spec, self.team, True)
+        joints = {j["part"]: self.roll * j["spin"] for j in rig.model.meta.get("joints", []) if j.get("spin")}
+        tint = (1.0, 0.45, 0.45, 1.0) if self.flash > 0 else self.tint
+        rig.draw(r, self.matrix(), tint=tint, joints=joints)
+
+
+KINDS = {"machine": Machine, "belt": BeltRun, "rail": RailRun, "cart": Cart}
 _entities.KINDS.update(KINDS)

@@ -10,7 +10,8 @@ the entity's "script" ("file.py:ClassName") says which class it is made with.
             self.say("You feel better.")
 
 The work kinds (Rock, Herb, Plot, Animal, Station: mining, farming, husbandry, crafting) are in
-maker.activities, and the factory's (Machine, BeltRun) in maker.factory; both are importable from here too.
+maker.activities, and the factory's (Machine, BeltRun, RailRun, Cart) in maker.factory; both are
+importable from here too.
 
 A behaviour has game (the running maker Game), spec (its entry in game.json), id, name, kind, props (a copy
 of its props: change them freely), pos (numpy x, y, z), yaw (degrees, 0 facing +z), alive, visible,
@@ -597,7 +598,7 @@ KINDS = {"prop": Prop, "enemy": Enemy, "npc": Npc, "pickup": Pickup, "chest": Ch
          "light": Light, "base": Base, "unit": Unit, "start": Start}
 
 WORK_KINDS = ("Animal", "Herb", "Plot", "Rock", "Station")
-FACTORY_KINDS = ("Machine", "BeltRun")
+FACTORY_KINDS = ("Machine", "BeltRun", "RailRun", "Cart")
 
 
 def __getattr__(name):

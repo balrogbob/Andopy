@@ -1239,6 +1239,10 @@ def test_works():
         seen["ore"] = sorted(w.factory.deposits.get(q.tiles()[0]) or "" for q in drills)
         seen["covered"] = all(not e.visible for q in drills for e in w.covered.get(q, []))
         seen["machines"] = sum(1 for e in game.entities if e.kind == "machine")
+        seen["native"] = w.native
+        seen["rails"] = sum(1 for q in w.factory.pieces if q.kind == "rail")
+        seen["carts"] = [e for e in game.entities if e.kind == "cart" and e.cart is not None]
+        seen["corner"] = sorted(w.factory.rail_shape(q)[0] for q in w.factory.pieces if q.kind == "rail")[0]
         # link the coal drill to the furnace: one belt with the builder, the rest placed
         coal = next(q for q in drills if w.factory.deposits.get(q.tiles()[0]) == "coal_seam")
         furnace = next(q for q in w.factory.pieces if q.kind == "furnace")
@@ -1277,9 +1281,25 @@ def test_works():
         p.yaw = game.mode.cam_yaw = 20.0
         seen["furnace"] = m
 
+    def ride(view, g):
+        game = g["game"]
+        w, p = game.works, game.player
+        w.building = False
+        cart = seen["carts"][0]
+        p.pos = cart.pos.copy()
+        w.get_on(cart)
+        seen["aboard"] = w.riding is cart and cart.cart.moving and cart.cart.rider
+        seen["ride_from"] = float(p.pos[0])
+        game.mode.cam_yaw = 20.0
+
     def mid(view, g):
         game = g["game"]
-        game.works.building = False
+        w, p = game.works, game.player
+        cart = seen["carts"][0]
+        seen["rode"] = seen["ride_from"] - float(p.pos[0])
+        seen["with_cart"] = abs(float(p.pos[0]) - float(cart.pos[0])) < 0.3
+        game.use()                                  # USE gets out
+        seen["off"] = w.riding is None and not cart.cart.rider
         game.works.menu = seen["furnace"]
 
     def done(view, g):
@@ -1288,8 +1308,12 @@ def test_works():
         game = g["game"]
         w, p = game.works, game.player
         w.menu = None
+        cart = seen["carts"][0].cart
+        tiles = set()
         for _ in range(1200):         # two minutes of the works running
             w.factory.step(0.1)
+            tiles.add((cart.x, cart.z))
+        seen["cart_tiles"] = len(tiles)
         seen["made"] = dict(w.factory.made)
         crate = next(q for q in w.factory.pieces if q.kind == "crate")
         seen["crate_bars"] = crate.store.get("copper_bar", 0)
@@ -1298,22 +1322,31 @@ def test_works():
         got = works_mod.take_all(game, crate)
         seen["took"] = got.get("copper_bar", 0) and p.pack.count("copper_bar") == bars + got["copper_bar"]
         activities.give(game, "copper_ore", 2)
+        seen["furnace"].piece.inbox.pop("copper_ore", None)     # the cart keeps it full of ore: make room
         seen["put"] = works_mod.put_in(game, seen["furnace"].piece).get("copper_ore", 0)
         seen["errors"] = list(game.scripts.errors)
 
     def after(view, g):
         seen["end"] = g["game"].state
 
-    play("works", 150, {22: [start], 60: [mid], 120: [done], 146: [after]},
-         {50: shot("maker_works_build.png"), 70: shot("maker_works.png")})
+    play("works", 150, {22: [start], 32: [ride], 60: [mid], 120: [done], 146: [after]},
+         {30: shot("maker_works_build.png"), 58: shot("maker_works_ride.png"), 70: shot("maker_works.png")})
     if os.environ.get("ANDOPY_TEST_VERBOSE"):
-        print({k: v for k, v in seen.items() if k != "furnace"})
+        print({k: v for k, v in seen.items() if k not in ("furnace", "carts")})
     check("works: plays in the yard", seen.get("state") == "play", seen)
     k = seen.get("kinds", {})
-    check("works: two drills, a furnace, a crate and belts", (k.get("drill"), k.get("furnace"), k.get("crate"),
-                                                              k.get("belt")) == (2, 1, 1, 6), k)
-    check("works: machines are entities", seen.get("machines") == 4, seen)
-    check("works: the drills stand on copper and coal", seen.get("ore") == ["coal_seam", "copper_vein"], seen)
+    check("works: three drills, a furnace, a crate and belts", (k.get("drill"), k.get("furnace"), k.get("crate"),
+                                                                k.get("belt")) == (3, 1, 1, 6), k)
+    check("works: machines are entities", seen.get("machines") == 5, seen)
+    check("works: belts run natively", seen.get("native"), seen)
+    check("works: a track with a corner and a cart", seen.get("rails") == 8 and seen.get("corner") == "corner"
+          and len(seen.get("carts", [])) == 1, seen)
+    check("works: getting in a cart sets it off", seen.get("aboard"), seen)
+    check("works: riding along with it", seen.get("rode", 0) > 1.0 and seen.get("with_cart"), seen)
+    check("works: USE gets out", seen.get("off"), seen)
+    check("works: the cart shuttles along its track", seen.get("cart_tiles", 0) >= 8, seen)
+    check("works: the drills stand on copper and coal", seen.get("ore") == ["coal_seam", "copper_vein",
+                                                                          "copper_vein"], seen)
     check("works: the rocks under them are covered", seen.get("covered"), seen)
     check("works: the builder lays belt where you face, for a stone",
           seen.get("target") and seen.get("built") and seen.get("paid") == 1, seen)

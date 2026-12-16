@@ -23,8 +23,8 @@ cameras), runtime (the game), editor (the editor), export (a standalone game, an
 
 from andopy_gui.maker.project import Project, load, new
 
-_KINDS = ("Animal", "Base", "Behaviour", "BeltRun", "Chest", "Enemy", "Exit", "Herb", "Light", "Machine", "Npc",
-          "Pickup", "Plot", "Prop", "Rock", "Start", "Station", "Unit")
+_KINDS = ("Animal", "Base", "Behaviour", "BeltRun", "Cart", "Chest", "Enemy", "Exit", "Herb", "Light", "Machine",
+          "Npc", "Pickup", "Plot", "Prop", "RailRun", "Rock", "Start", "Station", "Unit")
 
 
 def __getattr__(name):
