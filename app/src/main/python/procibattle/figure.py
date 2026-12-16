@@ -813,10 +813,111 @@ def _clip_frames(kind, m, holds):
             out.append(({"upper_arm_r": (-0.2, 0.0, -2.5), "lower_arm_r": (0.0, 0.0, -0.5 + 0.45 * a),
                          "head": (0.0, -0.1, 0.0)}, 0.0, 0.0))
         return out, 12, True
+    if kind in WORK_CLIPS:
+        return _work_frames(kind, m, holds)
     raise ValueError(f"unknown clip {kind!r}: use one of {CLIPS}")
 
 
-CLIPS = ["idle", "walk", "run", "attack", "hit", "die", "wave", "cast", "work"]
+# --------------------------------------------------------------------------- work clips (procibattle.work)
+
+_KNEEL = {"upper_leg_l": (-1.35, 0.0, 0.05), "lower_leg_l": (1.35, 0.0, 0.0), "foot_l": (0.0, 0.0, 0.0),
+          "upper_leg_r": (0.05, 0.0, -0.05), "lower_leg_r": (1.5, 0.0, 0.0), "foot_r": (0.6, 0.0, 0.0)}
+_CROUCH = {"upper_leg_l": (-1.25, 0.0, 0.15), "lower_leg_l": (2.0, 0.0, 0.0), "foot_l": (-0.75, 0.0, 0.0),
+           "upper_leg_r": (-1.25, 0.0, -0.15), "lower_leg_r": (2.0, 0.0, 0.0), "foot_r": (-0.75, 0.0, 0.0)}
+
+
+def _both(upper, lower, spread=0.15):
+    """Both arms alike: upper and lower arm rotations (x), the arms spread by spread."""
+    return {"upper_arm_r": (upper, 0.0, -spread), "lower_arm_r": (lower, 0.0, 0.0),
+            "upper_arm_l": (upper, 0.0, spread), "lower_arm_l": (lower, 0.0, 0.0)}
+
+
+def _work_frames(kind, m, holds):
+    """[(delta rotations, dy, dz)], fps, loop for a work clip (all loop: a worker keeps at it)."""
+    H = m.meta["height"]
+    out = []
+    if kind in ("mine", "hoe"):     # an overhead two-handed chop down to the ground (a hoe's is lower)
+        big = kind == "mine"
+        wind = dict(_both(-2.3 if big else -1.3, -0.5 if big else -0.3), spine=(-0.12, 0.0, 0.0))
+        hit = dict(_both(-0.45 if big else -0.1, -0.05), spine=(0.5 if big else 0.35, 0.0, 0.0),
+                   upper_leg_l=(-0.25, 0.0, 0.0), lower_leg_l=(0.4, 0.0, 0.0), foot_l=(-0.15, 0.0, 0.0),
+                   upper_leg_r=(-0.25, 0.0, 0.0), lower_leg_r=(0.4, 0.0, 0.0), foot_r=(-0.15, 0.0, 0.0))
+        keys = [(0.0, {}, 0.0), (0.45, wind, 0.0), (0.62, hit, -0.02), (0.78, hit, -0.02), (1.0, {}, 0.0)]
+        for i in range(12):
+            d, dy = _keyed(keys, i / 12)
+            out.append((d, _stand(m, d) + dy * H, 0.0))
+        return out, 12 if big else 14, True
+    if kind == "hammer":           # a smith's short blows: the hammer hand up and down, tongs held still
+        up = {"upper_arm_r": (-1.4, 0.0, -0.15), "lower_arm_r": (-1.1, 0.0, 0.0), "spine": (0.08, 0.0, 0.0),
+              "upper_arm_l": (-0.7, 0.0, 0.2), "lower_arm_l": (-0.9, 0.0, 0.0)}
+        down = dict(up, upper_arm_r=(-0.55, 0.0, -0.1), lower_arm_r=(-0.35, 0.0, 0.0), spine=(0.18, 0.0, 0.0))
+        keys = [(0.0, up, 0.0), (0.55, up, 0.0), (0.7, down, -0.005), (0.8, down, -0.005), (1.0, up, 0.0)]
+        for i in range(10):
+            d, dy = _keyed(keys, i / 10)
+            out.append((d, dy * H, 0.0))
+        return out, 14, True
+    if kind in ("plant", "tend"):  # kneeling: one hand (planting) or both (tending the hurt) at the ground
+        for i in range(12):
+            a = math.sin(TAU * i / 12)
+            d = dict(_KNEEL, spine=(0.55, 0.0, 0.0), head=(-0.2, 0.0, 0.0))
+            if kind == "plant":
+                d.update(upper_arm_r=(-0.9 - 0.25 * a, 0.0, -0.1), lower_arm_r=(-0.25 + 0.2 * a, 0.0, 0.0),
+                         upper_arm_l=(-0.3, 0.0, 0.25), lower_arm_l=(-0.6, 0.0, 0.0))
+            else:
+                d.update(_both(-0.85 + 0.12 * a, -0.55 - 0.15 * a, 0.25))
+                d["lower_arm_l"] = (-0.55 + 0.15 * a, 0.0, 0.0)
+            out.append((d, _stand(m, d), 0.0))
+        return out, 10, True
+    if kind in ("milk", "shear"):  # crouched at an animal's side, hands busy low in front
+        for i in range(12):
+            a = math.sin(TAU * i / (6 if kind == "milk" else 12))
+            d = dict(_CROUCH, spine=(0.35, 0.0, 0.0), head=(-0.25, 0.0, 0.0))
+            if kind == "milk":
+                d.update(upper_arm_r=(-0.75, 0.0, -0.1), lower_arm_r=(-0.5 - 0.3 * a, 0.0, 0.0),
+                         upper_arm_l=(-0.75, 0.0, 0.1), lower_arm_l=(-0.5 + 0.3 * a, 0.0, 0.0))
+            else:
+                d.update(upper_arm_r=(-1.0 + 0.2 * a, 0.0, -0.1), lower_arm_r=(-0.4, 0.0, 0.0),
+                         hand_r=(0.0, 0.0, 0.3 * math.sin(TAU * i / 3)),
+                         upper_arm_l=(-0.9, 0.0, 0.3), lower_arm_l=(-0.4, 0.0, 0.0))
+            out.append((d, _stand(m, d), 0.0))
+        return out, 12, True
+    if kind == "water":            # standing, the can held out and tipping
+        for i in range(12):
+            a = math.sin(TAU * i / 12)
+            out.append(({"upper_arm_r": (-0.95, 0.0, -0.1), "lower_arm_r": (-0.15, 0.0, 0.0),
+                         "hand_r": (0.0, 0.0, 0.35 + 0.15 * a), "spine": (0.12, 0.0, 0.0),
+                         "head": (-0.15, 0.0, 0.0)}, 0.0, 0.0))
+        return out, 10, True
+    if kind in ("grind", "stir"):  # at a bench: a pestle (both hands) or a spoon (one) going round
+        for i in range(12):
+            a, c = math.sin(TAU * i / 12), math.cos(TAU * i / 12)
+            if kind == "grind":
+                d = _both(-0.65 + 0.08 * a, -1.15, 0.2)
+                d["upper_arm_r"] = (-0.65 + 0.08 * a, 0.08 * c, -0.2)
+                d["upper_arm_l"] = (-0.65 + 0.08 * a, 0.08 * c, 0.2)
+            else:
+                d = {"upper_arm_r": (-0.7 + 0.12 * a, 0.0, -0.15 + 0.15 * c), "lower_arm_r": (-0.9, 0.0, 0.0),
+                     "upper_arm_l": (-0.5, 0.0, 0.3), "lower_arm_l": (-1.2, 0.0, 0.0)}
+            d["spine"] = (0.22, 0.0, 0.0)
+            d["head"] = (-0.12, 0.0, 0.0)
+            out.append((d, 0.0, 0.0))
+        return out, 12, True
+    # carry and push: walking with the arms out in front (a load held, a cart pushed)
+    lean = 0.08 if kind == "carry" else 0.35
+    for i in range(12):
+        d = _gait(i / 12, 0.36, 0.65, 0.0, 0.0, lean, {"l": "held", "r": "held"})
+        if kind == "carry":
+            d.update(_both(-0.85, -1.0, 0.25))
+        else:
+            d.update(_both(-1.25, -0.25, 0.2))
+        out.append((d, _stand(m, d), 0.0))
+    return out, 12, True
+
+
+WORK_CLIPS = ["mine", "hoe", "hammer", "plant", "tend", "milk", "shear", "water", "grind", "stir", "carry", "push"]
+_OWN_ARMS = {"wave", "carry", "push"}   # clips that take over the arms from the hold
+
+CLIPS = ["idle", "walk", "run", "attack", "hit", "die", "wave", "cast", "work"] + WORK_CLIPS
 BASE_CLIPS = ["idle", "walk", "run", "attack", "hit", "die"]
 
 
@@ -829,7 +930,7 @@ def clips(m, kinds=BASE_CLIPS):
         frames, fps, loop = _clip_frames(kind, m, holds)
         models = []
         for d, dy, dz in frames:
-            if kind == "wave":  # the waving arm lets go of its hold
+            if kind in _OWN_ARMS:  # the waving (carrying, pushing) arms let go of their hold
                 rots = dict(base, **d)
             else:
                 rots = dict(base)

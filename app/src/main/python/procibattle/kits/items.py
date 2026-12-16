@@ -406,7 +406,9 @@ def magic(variant="staff", seed=0):
 # =========================================================================== tools
 
 TOOLS = ["pickaxe", "shovel", "hammer", "smith_hammer", "wrench", "saw", "pitchfork", "lantern", "torch",
-         "fishing_rod", "frying_pan", "broom"]
+         "fishing_rod", "frying_pan", "broom",
+         # work tools (procibattle.work.TOOLS)
+         "hoe", "watering_can", "sickle", "shears", "milk_pail", "tongs", "mortar", "herb_knife", "healer_bag"]
 
 
 def tool(variant="pickaxe", seed=0):
@@ -461,12 +463,244 @@ def tool(variant="pickaxe", seed=0):
         b.merge(rod(0.014, 0.003, -0.25, 1.6, rng.pick(["bone", "wood_light", "carbon"]), 5))
         b.merge(cylinder(0.03, 0.03, 0.03, "chrome", 8, "x", (0.025, 0.05, 0.0)))
         hold = "staff"
+    elif variant == "hoe":
+        b.merge(rod(0.016, 0.016, -0.7, 0.5, wood))
+        b.merge(box(0.012, 0.1, 0.16, metal, center=(0.0, -0.74, 0.07)))
+        b.merge(box(0.03, 0.04, 0.03, metal, center=(0.0, -0.68, 0.0)))
+        hold = "staff"
+    elif variant == "watering_can":
+        tin = rng.pick(["copper", "brass", "metal"])
+        b.merge(cylinder(0.09, 0.08, 0.2, tin, 10, "y", (0.0, -0.12, 0.0)))
+        b.merge(tube([(0.0, -0.18, 0.07), (0.0, -0.1, 0.18), (0.0, -0.02, 0.27)], [0.018, 0.014, 0.012], tin, 6))
+        b.merge(cylinder(0.022, 0.03, 0.03, tin, 8, "z", (0.0, 0.0, 0.29)))
+        b.merge(hoop(0.08, 0.009, tin, 0.0, 10, "x", centre=(0.0, 0.0, -0.02), squash=0.8))
+        hold = "lantern"
+    elif variant == "sickle":
+        b.merge(rod(0.016, 0.014, -0.1, 0.13, wood))
+        pts = [(0.0, 0.14 + 0.16 * math.sin(a), 0.16 * (1 - math.cos(a))) for a in
+               (i * math.pi / 7 for i in range(9))]
+        b.merge(tube(pts, [0.008, 0.012, 0.014, 0.014, 0.013, 0.011, 0.009, 0.006, 0.002], metal, 4))
+    elif variant == "shears":
+        for side in (-1, 1):
+            b.merge(slab([(-0.012, 0.0), (0.012, 0.0), (0.004, 0.22), (-0.002, 0.22)], -0.003, 0.003, "steel")
+                    .transformed(rot_z(side * 0.08)).transformed(translate(side * 0.01, 0.03, 0.0)))
+        b.merge(hoop(0.04, 0.008, metal, 0.0, 10, "z", centre=(0.0, 0.0, 0.0), squash=0.6))
+    elif variant == "milk_pail":
+        b.merge(cylinder(0.11, 0.13, 0.24, rng.pick(["oak", "wood_light"]), 10, "y", (0.0, -0.18, 0.0)))
+        for y in (-0.26, -0.1):
+            b.merge(cylinder(0.125 if y > -0.2 else 0.115, 0.13, 0.02, "iron", 10, "y", (0.0, y, 0.0)))
+        b.merge(cylinder(0.105, 0.105, 0.005, "paint_white", 10, "y", (0.0, -0.08, 0.0)))
+        b.merge(hoop(0.12, 0.006, "iron", 0.0, 10, "x", centre=(0.0, -0.06, 0.0), squash=0.7))
+        hold = "lantern"
+    elif variant == "tongs":
+        for side in (-1, 1):
+            b.merge(tube([(side * 0.012, -0.1, 0.0), (side * 0.01, 0.2, 0.0), (side * 0.03, 0.32, 0.0),
+                          (side * 0.012, 0.4, 0.0)], 0.008, "iron", 4))
+        b.merge(cylinder(0.014, 0.014, 0.04, "iron", 6, "z", (0.0, 0.2, 0.0)))
+    elif variant == "mortar":
+        b.merge(cylinder(0.08, 0.06, 0.08, "rock", 10, "y", (0.0, 0.04, 0.0)))
+        b.merge(cylinder(0.065, 0.065, 0.01, "dirt", 10, "y", (0.0, 0.08, 0.0)))
+        b.merge(tube([(0.02, 0.06, 0.0), (0.06, 0.2, 0.0)], [0.016, 0.012], "rock", 6))
+        hold = "item"
+    elif variant == "herb_knife":
+        b.merge(rod(0.012, 0.014, -0.1, 0.02, rng.pick(["bone", "oak"])))
+        b.merge(slab([(-0.002, 0.02), (0.002, 0.02), (0.02, 0.1), (0.012, 0.16), (-0.004, 0.09)], -0.003, 0.003,
+                     "steel").transformed(rot_y(math.pi / 2)))
+    elif variant == "healer_bag":
+        b.merge(box(0.3, 0.2, 0.14, {"default": "leather_red", "front": "medic_cross"}, center=(0.0, -0.12, 0.0),
+                    top=(0.85, 0.8)))
+        b.merge(hoop(0.06, 0.01, "leather_dark", 0.0, 8, "z", centre=(0.0, 0.0, 0.0), squash=0.8))
+        hold = "lantern"
     else:  # frying pan
         b.merge(rod(0.012, 0.014, -0.1, 0.15, "leather_dark"))
         b.merge(cylinder(0.11, 0.13, 0.04, "iron", 10, "z", (0.0, 0.29, -0.02)))  # its cooking side faces +Z
     m = one(f"tool_{variant}_{seed}", b, "tool", hold=hold)
     grip(m)
     base_side(m, x=0.02)
+    return m
+
+
+# =========================================================================== work resources
+
+def _lumps(b, rng, mat, n=3, size=0.05, fleck=None, y=0.0):
+    """A little heap of faceted lumps (ore, stone, coal), flecks of metal on them."""
+    for k in range(n):
+        a = k * TAU / n + rng.uniform(-0.3, 0.3)
+        r = size * rng.uniform(0.75, 1.1)
+        x, z = math.cos(a) * size * 0.8, math.sin(a) * size * 0.8
+        b.merge(sphere(r, mat, 2, 5, center=(x, y + r * 0.7, z), stretch=(1.0, 0.75, 1.1)))
+        if fleck:
+            for j in range(2):
+                fa = rng.uniform(0, TAU)
+                b.merge(sphere(r * 0.28, fleck, 2, 4, center=(x + math.cos(fa) * r * 0.8, y + r * 0.9,
+                                                              z + math.sin(fa) * r * 0.8)))
+    if n > 1:
+        r = size * 0.85
+        b.merge(sphere(r, mat, 2, 5, center=(0.0, y + r * 1.5, 0.0), stretch=(1.0, 0.75, 1.0)))
+        if fleck:
+            b.merge(sphere(r * 0.3, fleck, 2, 4, center=(r * 0.5, y + r * 2.0, 0.0)))
+
+
+def _leafy(b, rng, stem, leaf, n=5, h=0.16, spread=0.05):
+    """A sprig: a stem and leaves up it."""
+    b.merge(rod(0.005, 0.003, 0.0, h, stem, 4))
+    for k in range(n):
+        a = k * 2.4
+        y = h * (0.35 + 0.6 * k / n)
+        b.merge(sphere(0.018, leaf, 2, 4, center=(math.cos(a) * spread * 0.6, y, math.sin(a) * spread * 0.6),
+                       stretch=(0.6, 1.6, 0.35)))
+
+
+_ORE_FLECK = {"copper_ore": "copper", "tin_ore": "steel", "iron_ore": "rust", "silver_ore": "silver",
+              "gold_ore": "gold"}
+_BARS = {"copper_bar": "copper", "bronze_bar": "bronze", "iron_bar": "iron", "steel_bar": "steel",
+         "silver_bar": "silver"}
+_HERBS = {"redleaf": "cloth_red", "bluecap": "cloth_blue", "moonpetal": "linen", "bitterroot": "suede",
+          "emberbloom": "cloth_orange"}
+
+
+def _resource_names():
+    from .. import work
+    return [n for n, d in work.RESOURCES.items() if d["model"][0] == "items/resource"]
+
+
+RESOURCES = _resource_names()
+
+
+def resource(variant="iron_ore", seed=0):
+    """The resources of procibattle.work as things to hold, carry and drop: ore, bars, parts, crops, seeds,
+    produce, herbs, potions and medical supplies (those with a model elsewhere, bread or gold bars, are not
+    here). Each stands on its "base" socket and is held at the grip."""
+    from .. import work
+    if variant not in work.RESOURCES:
+        raise ValueError(f"unknown resource {variant!r}")
+    rng = rng_for("resource", variant, seed)
+    b = Mesh()
+    kind = work.RESOURCES[variant]["kind"]
+    if variant in _ORE_FLECK:
+        _lumps(b, rng, "rock", 3, 0.05, _ORE_FLECK[variant])
+    elif variant in ("stone", "coal"):
+        _lumps(b, rng, "rock" if variant == "stone" else "coal", 3, 0.05)
+    elif variant == "rough_gem":
+        _lumps(b, rng, "rock", 2, 0.05)
+        for k in range(3):
+            a = k * TAU / 3
+            b.merge(cylinder(0.014, 0.001, 0.07, "gem_purple", 5, "y", (math.cos(a) * 0.02, 0.09, math.sin(a) * 0.02)))
+    elif variant == "clay":
+        b.merge(sphere(0.07, "clay", 3, 8, center=(0.0, 0.03, 0.0), stretch=(1.0, 0.5, 0.8)))
+    elif variant in _BARS:
+        b.merge(box(0.16, 0.045, 0.07, _BARS[variant], center=(0.0, 0.0225, 0.0), top=(0.8, 0.7)))
+    elif variant == "nails":
+        for k in range(5):
+            a = rng.uniform(0, math.pi)
+            nail = rod(0.003, 0.001, 0.0, 0.08, "iron", 4)
+            nail.merge(cylinder(0.007, 0.007, 0.003, "iron", 6, "y", (0.0, 0.08, 0.0)))
+            b.merge(nail.transformed(rot_z(math.pi / 2)).transformed(rot_y(a)).transformed(
+                translate(rng.uniform(-0.03, 0.03), 0.004 + k * 0.004, rng.uniform(-0.03, 0.03))))
+    elif variant == "horseshoe":
+        pts = [(0.06 * math.sin(a), 0.01, 0.06 * math.cos(a)) for a in (i * 1.4 * math.pi / 10 - 0.7 * math.pi
+                                                                         for i in range(11))]
+        b.merge(tube(pts, 0.011, "iron", 4))
+    elif variant == "blade_blank":
+        b.merge(box(0.05, 0.008, 0.5, "steel", center=(0.0, 0.004, 0.05)))
+        b.merge(box(0.014, 0.012, 0.12, "iron", center=(0.0, 0.006, -0.26)))
+    elif variant == "tool_head":
+        b.merge(tube([(0.0, 0.02, -0.12), (0.0, 0.035, 0.0), (0.0, 0.02, 0.12)], [0.006, 0.02, 0.006], "iron", 5))
+    elif variant == "brick":
+        b.merge(box(0.2, 0.06, 0.1, "clay", center=(0.0, 0.03, 0.0)))
+    elif variant == "cut_gem":
+        b.merge(cylinder(0.001, 0.03, 0.03, "gem_purple", 8, "y", (0.0, 0.015, 0.0)))     # the pavilion, point down
+        b.merge(cylinder(0.03, 0.018, 0.012, "gem_purple", 8, "y", (0.0, 0.036, 0.0)))    # the crown
+    elif kind == "seed":
+        b.merge(sphere(0.05, "sacks", 3, 7, center=(0.0, 0.0, 0.0), stretch=(1.0, 1.3, 1.0), hemisphere=True))
+        b.merge(cylinder(0.02, 0.03, 0.03, "sacks", 6, "y", (0.0, 0.075, 0.0)))
+        b.merge(cylinder(0.022, 0.022, 0.008, "rope", 6, "y", (0.0, 0.065, 0.0)))
+    elif variant == "wheat":
+        for k in range(7):
+            a = k * TAU / 7
+            lean = rot_z(math.cos(a) * 0.15)
+            stalk = rod(0.003, 0.003, 0.0, 0.34, "wheat", 3)
+            stalk.merge(sphere(0.012, "wheat", 2, 4, center=(0.0, 0.36, 0.0), stretch=(1.0, 3.0, 1.0)))
+            b.merge(stalk.transformed(lean).transformed(translate(math.cos(a) * 0.02, 0.0, math.sin(a) * 0.02)))
+        b.merge(cylinder(0.03, 0.03, 0.02, "rope", 6, "y", (0.0, 0.14, 0.0)))
+    elif variant == "carrot":
+        b.merge(cylinder(0.003, 0.022, 0.15, "cloth_orange", 6, "y", (0.0, 0.075, 0.0)))
+        leaves = Mesh()
+        _leafy(leaves, rng, "leaves", "leaves", 4, 0.1, 0.03)
+        b.merge(leaves.transformed(translate(0.0, 0.15, 0.0)))
+    elif variant == "potato":
+        b.merge(sphere(0.045, "suede", 3, 6, center=(0.0, 0.035, 0.0), stretch=(1.3, 0.8, 1.0)))
+    elif variant == "gourd":
+        for k in range(6):
+            a = k * TAU / 6
+            b.merge(sphere(0.07, "cloth_orange", 3, 6, center=(math.cos(a) * 0.04, 0.08, math.sin(a) * 0.04),
+                           stretch=(0.7, 0.9, 0.7)))
+        b.merge(rod(0.008, 0.006, 0.15, 0.2, "leaves", 5))
+    elif variant == "flax":
+        for k in range(5):
+            a = k * TAU / 5
+            stem = rod(0.002, 0.002, 0.0, 0.3, "leaves", 3)
+            stem.merge(sphere(0.01, "cloth_blue", 2, 5, center=(0.0, 0.31, 0.0)))
+            b.merge(stem.transformed(rot_z(math.cos(a) * 0.12)).transformed(
+                translate(math.cos(a) * 0.015, 0.0, math.sin(a) * 0.015)))
+        b.merge(cylinder(0.022, 0.022, 0.02, "rope", 6, "y", (0.0, 0.12, 0.0)))
+    elif variant in ("flour", "feed"):
+        b.merge(box(0.18, 0.2, 0.12, "linen" if variant == "flour" else "sacks", center=(0.0, 0.1, 0.0),
+                    top=(0.8, 0.6)))
+        b.merge(cylinder(0.025, 0.04, 0.05, "linen" if variant == "flour" else "sacks", 6, "y", (0.0, 0.225, 0.0)))
+        b.merge(cylinder(0.03, 0.03, 0.01, "rope", 6, "y", (0.0, 0.21, 0.0)))
+    elif variant in ("linen", "leather"):
+        mat = "linen" if variant == "linen" else "leather"
+        b.merge(cylinder(0.05, 0.05, 0.24, mat, 10, "x", (0.0, 0.05, 0.0)))
+        b.merge(cylinder(0.015, 0.015, 0.26, "oak", 6, "x", (0.0, 0.05, 0.0)))
+    elif variant == "yarn":
+        b.merge(sphere(0.05, "knit", 4, 8, center=(0.0, 0.05, 0.0)))
+    elif variant == "wool":
+        for k in range(5):
+            a = k * TAU / 5
+            b.merge(sphere(0.035, "wool", 3, 6, center=(math.cos(a) * 0.035, 0.03, math.sin(a) * 0.035)))
+        b.merge(sphere(0.04, "wool", 3, 6, center=(0.0, 0.06, 0.0)))
+    elif variant == "milk":
+        b.merge(cylinder(0.05, 0.045, 0.13, "paint_white", 8, "y", (0.0, 0.065, 0.0)))    # a jug of milk
+        b.merge(cylinder(0.045, 0.025, 0.04, "glass", 8, "y", (0.0, 0.15, 0.0)))
+        b.merge(cylinder(0.025, 0.02, 0.05, "glass", 8, "y", (0.0, 0.185, 0.0)))
+        b.merge(cylinder(0.022, 0.022, 0.015, "oak", 6, "y", (0.0, 0.215, 0.0)))
+    elif variant == "egg":
+        b.merge(sphere(0.025, "linen", 3, 7, center=(0.0, 0.032, 0.0), stretch=(1.0, 1.3, 1.0)))
+    elif variant == "hide":
+        pts = [(math.cos(a) * 0.2 * (0.8 + 0.2 * math.sin(a * 4)), math.sin(a) * 0.15) for a in
+               (i * TAU / 12 for i in range(12))]
+        b.merge(slab(pts, -0.004, 0.004, "hide").transformed(rot_x(-math.pi / 2)).transformed(translate(0, 0.004, 0)))
+    elif variant == "butter":
+        b.merge(box(0.12, 0.05, 0.07, "cloth_yellow", center=(0.0, 0.025, 0.0)))
+    elif variant in _HERBS:
+        root = variant == "bitterroot"
+        _leafy(b, rng, "leaves", "leaves" if root else _HERBS[variant], 6, 0.16)
+        if root:
+            b.merge(cylinder(0.012, 0.004, 0.08, "suede", 5, "y", (0.0, -0.03, 0.0)))
+        else:
+            b.merge(sphere(0.02, _HERBS[variant], 2, 6, center=(0.0, 0.17, 0.0)))
+    elif kind == "potion":
+        liquid = {"antidote": "potion_green", "warming_draught": "fire", "tonic": "potion_purple"}[variant]
+        _flask(b, liquid, 0.04, 0.15)
+    elif variant == "bandage":
+        b.merge(cylinder(0.035, 0.035, 0.06, "linen", 10, "y", (0.0, 0.03, 0.0)))
+        b.merge(box(0.05, 0.002, 0.04, "linen", center=(0.04, 0.001, 0.02)))
+    elif variant == "salve":
+        b.merge(cylinder(0.04, 0.045, 0.045, "clay", 10, "y", (0.0, 0.0225, 0.0)))          # an open pot
+        b.merge(cylinder(0.036, 0.036, 0.004, "leaves", 10, "y", (0.0, 0.046, 0.0)))
+    elif variant == "splint":
+        for x in (-0.03, 0.03):
+            b.merge(box(0.025, 0.01, 0.3, "wood_light", center=(x, 0.005, 0.0)))
+        for z in (-0.09, 0.09):
+            b.merge(box(0.09, 0.014, 0.03, "linen", center=(0.0, 0.007, z)))
+    else:
+        raise ValueError(f"no model for resource {variant!r} (its model is {work.RESOURCES[variant]['model']})")
+    m = one(f"resource_{variant}_{seed}", b, "resource", hold="item", resource=variant)
+    lo, hi = b.bounds()
+    asm.add_socket(m, "grip", (0.0, (lo[1] + hi[1]) / 2, 0.0), (0.0, -1.0, 0.0), (0.0, 0.0, 1.0), "body", 0.03,
+                   kind="grip")
+    base_flat(m, lo[1])
     return m
 
 
@@ -895,6 +1129,7 @@ register("items", "ranged", ranged, RANGED, _T + ("weapon", "ranged"), LAYOUT)
 register("items", "shield", shield, SHIELDS, _T + ("armour", "shield"), LAYOUT)
 register("items", "magic", magic, MAGIC, _T + ("magic", "fantasy"), LAYOUT)
 register("items", "tool", tool, TOOLS, _T + ("tool",), LAYOUT)
+register("items", "resource", resource, RESOURCES, _T + ("resource", "work", "loot"), LAYOUT)
 register("items", "consumable", consumable, CONSUMABLES, _T + ("consumable", "loot"), LAYOUT)
 register("items", "treasure", treasure, TREASURE, _T + ("treasure", "loot"), LAYOUT, clips=treasure_clips)
 register("items", "gear", gear, GEAR, _T + ("gear", "wearable"), LAYOUT)

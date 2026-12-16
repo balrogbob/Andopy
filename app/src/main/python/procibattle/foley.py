@@ -14,8 +14,11 @@ Groups: combat (swings, hits, bows, blocks), footsteps on five surfaces,
 doors, chests and levers, pickups (coins, potions, items), magic (casts,
 bolts, fireballs, heals), creatures (growls, howls, hisses, rattles,
 squeaks, roars, grunts, bellows, screeches, honks and death cries),
-jingles, thunder (a close crack and roll, and a far rumble), and ambient loops
-(dungeon, cave, forest, night, rain, rain on a roof, wind, river, tavern, fire, battle).
+work (picks on rock, chopping, digging, the anvil, quenching, bellows,
+sawing, bubbling, pouring, grinding, snipping, milking, harvesting, crafting chimes)
+and farm animals (moo, baa, cluck, snort), jingles, thunder (a close crack
+and roll, and a far rumble), and ambient loops (dungeon, cave, forest, night, rain, rain on a roof, wind, river, tavern, fire, battle,
+farm, forge, mine).
 """
 
 import numpy as np
@@ -760,6 +763,242 @@ def amb_battle(rng, pitch=1.0):
     return _loop(rumble + _events(s, rng, 14, far))
 
 
+# --------------------------------------------------------------------------- work: gathering, crafting, farm animals
+
+def _thud(rng, d, hz, tau, amount=1.0):
+    return low(noise(d, rng, "brown"), hz) * exp_decay(d, tau) * amount
+
+
+def pick_rock(rng, pitch=1.0):
+    """A pick biting into rock: a bright chink, a crunch and a little scatter of grit."""
+    p = _vary(rng, pitch)
+    d = 0.7
+    f = 1700 * p
+    chink = ring([f, f * 2.3, f * 3.9], d, [0.06, 0.04, 0.025], [1.0, 0.5, 0.3], rng)
+    crunch = band(noise(d, rng), 1400 * p, 900) * exp_decay(d, 0.05)
+    grit = _events(d, rng, 6, lambda r: high(noise(0.01, r), 3000) * r.uniform(0.1, 0.3))
+    return normalize(chink * 0.5 + crunch + _thud(rng, d, 300, 0.06) + grit * exp_decay(d, 0.25), 0.85)
+
+
+def rock_break(rng, pitch=1.0):
+    """A rock splitting and tumbling apart."""
+    p = _vary(rng, pitch)
+    d = 1.0
+    crack = high(noise(d, rng), 900 * p) * exp_decay(d, 0.04)
+    bits = _events(d, rng, 14, lambda r: band(noise(0.04, r), r.uniform(600, 2200) * p, 500)
+                   * exp_decay(0.04, 0.01) * r.uniform(0.2, 0.6))
+    return normalize(crack + _thud(rng, d, 200, 0.18, 1.5) + bits * np.linspace(1, 0.2, _n(d)), 0.85)
+
+
+def chop(rng, pitch=1.0):
+    """An axe or sickle into wood or stalks: a dull knock with a woody ring."""
+    p = _vary(rng, pitch)
+    d = 0.4
+    knock = ring([380 * p, 610 * p, 1050 * p], d, [0.05, 0.035, 0.02], [1.0, 0.6, 0.3], rng)
+    return normalize(knock + band(noise(d, rng), 1800 * p, 1200) * exp_decay(d, 0.02) + _thud(rng, d, 250, 0.04), 0.85)
+
+
+def dig(rng, pitch=1.0):
+    """A hoe or spade into soil: a soft scrape and crumble."""
+    p = _vary(rng, pitch)
+    d = 0.45
+    scrape = band(noise(d, rng), 900 * p, 700) * env(d, 0.03, 0.15)
+    crumble = _events(d, rng, 10, lambda r: low(noise(0.02, r), 1500) * r.uniform(0.1, 0.4))
+    return normalize(scrape + _thud(rng, d, 180, 0.05) + crumble * exp_decay(d, 0.2), 0.8)
+
+
+def anvil(rng, pitch=1.0):
+    """A hammer on an anvil: a clear, long ring over the strike."""
+    p = _vary(rng, pitch, 0.03)
+    d = 1.4
+    f = 980 * p
+    tone = ring([f, f * 2.51, f * 4.13, f * 6.2], d, [0.5, 0.3, 0.15, 0.08], [1.0, 0.5, 0.35, 0.2], rng)
+    strike = high(noise(d, rng), 3000) * exp_decay(d, 0.006)
+    return normalize(reverb(tone * 0.7 + strike, rng, 0.3, 0.2, 0.4), 0.85)
+
+
+def quench(rng, pitch=1.0):
+    """Hot metal plunged in water: a hiss that bubbles away."""
+    p = _vary(rng, pitch)
+    d = 1.4
+    hissing = band(noise(d, rng), 4200 * p, 2500) * env(d, 0.01, 0.6)
+    pops = _events(d, rng, 30, _blub)
+    return normalize(hissing + pops * np.linspace(1, 0.3, _n(d)) * 0.5, 0.8)
+
+
+def bellows(rng, pitch=1.0):
+    """A forge bellows: a slow breath of air and a flare of the fire."""
+    d = 1.2
+    air = whoosh(d, rng, 200 * pitch, 900 * pitch, peak=0.45, width=0.6)
+    return normalize(air + low(noise(d, rng, "brown"), 250) * np.sin(np.pi * np.linspace(0, 1, _n(d))) * 0.4, 0.7)
+
+
+def saw(rng, pitch=1.0):
+    """A handsaw: three rasping strokes."""
+    p = _vary(rng, pitch)
+    d = 1.2
+    t = _t(d)
+    stroke = np.abs(np.sin(np.pi * t * 2.5)) ** 0.7
+    teeth = 1 + 0.6 * np.sin(2 * np.pi * (90 + 50 * stroke) * p * t)
+    return normalize(band(noise(d, rng), 2600 * p, 1500) * stroke * teeth * env(d, 0.02, sustain=1, release=0.05), 0.8)
+
+
+def _blub(r):
+    d = r.uniform(0.03, 0.09)
+    sweep = np.geomspace(r.uniform(250, 600), r.uniform(700, 1500), _n(d))
+    return osc(sweep) * np.sin(np.pi * np.linspace(0, 1, _n(d))) * r.uniform(0.2, 0.7)
+
+
+def bubble(rng, pitch=1.0):
+    """A pot or flask bubbling (brewing, cooking)."""
+    d = 1.5
+    pot = _events(d, rng, int(rng.integers(14, 22)), _blub)
+    return normalize(pot + low(noise(d, rng, "brown"), 200) * 0.15, 0.75)
+
+
+def pour(rng, pitch=1.0):
+    """Liquid poured from a jug or watering can: a rising gurgle over a splashy stream."""
+    p = _vary(rng, pitch)
+    d = 1.3
+    t = _t(d)
+    w = noise(d, rng)
+    rise = t / d  # the pitch climbs as the vessel fills: blend a low band into a higher one
+    stream = (band(w, 900 * p, 600) * (1 - rise) + band(w, 1500 * p, 800) * rise) * env(d, 0.08, sustain=1,
+                                                                                        release=0.25)
+    glug = _events(d, rng, 12, _blub)
+    return normalize(stream + glug * 0.4, 0.75)
+
+
+def grind(rng, pitch=1.0):
+    """A pestle in a mortar: a gritty scraping round and round."""
+    p = _vary(rng, pitch)
+    d = 1.2
+    t = _t(d)
+    turn = 0.5 + 0.5 * np.sin(2 * np.pi * 1.6 * t) ** 2
+    grit = band(noise(d, rng), 2000 * p, 1200) * (1 + 0.8 * (rng.random(_n(d)) > 0.97))
+    return normalize(grit * turn * env(d, 0.05, sustain=1, release=0.1), 0.7)
+
+
+def snip(rng, pitch=1.0):
+    """Shears or a herb knife cutting: two quick metal snips."""
+    p = _vary(rng, pitch)
+    d = 0.45
+    out = np.zeros(_n(d))
+    for start in (0.0, 0.2):
+        s = high(noise(0.08, rng), 4000 * p) * exp_decay(0.08, 0.012) + ring([5200 * p], 0.08, [0.02], rng=rng) * 0.3
+        i = int(start * RATE)
+        out[i:i + len(s)] += s
+    return normalize(out, 0.75)
+
+
+def milk(rng, pitch=1.0):
+    """Milk squirting into a pail: short ringing streams."""
+    p = _vary(rng, pitch)
+    d = 0.9
+    out = np.zeros(_n(d))
+    for k in range(3):
+        s = band(noise(0.12, rng), 3000 * p, 1500) * env(0.12, 0.01, 0.06)
+        s += ring([1500 * p * (1 + 0.1 * k)], 0.12, [0.05], rng=rng) * 0.15
+        i = int(k * 0.28 * RATE)
+        out[i:i + len(s)] += s
+    return normalize(out, 0.7)
+
+
+def harvest(rng, pitch=1.0):
+    """Pulling a crop: a rustle of leaves and a soft pop of earth."""
+    p = _vary(rng, pitch)
+    d = 0.5
+    rustle = band(noise(d, rng), 3500 * p, 2500) * env(d, 0.05, 0.25)
+    return normalize(rustle + _thud(rng, d, 220, 0.04, 1.2) * np.roll(env(d, 0.005, 0.1), _n(0.18)), 0.75)
+
+
+def craft_done(rng, pitch=1.0):
+    """A short, bright chime when something is made."""
+    return _jingle(rng, [0, 7, 12], 0.07, pitch, 659.3)
+
+
+def skill_up(rng, pitch=1.0):
+    """A skill level gained: a warm rising arpeggio."""
+    return _jingle(rng, [0, 4, 7, 11, 14], 0.08, pitch, 440.0)
+
+
+def moo(rng, pitch=1.0):
+    """A cow's long, low call."""
+    p = _vary(rng, pitch, 0.1)
+    d = 1.4
+    v = voice(d, rng, 105 * p, "u", rough=0.15, glide=0.15, breath=0.15) * env(d, 0.15, 0.9, release=0.3)
+    v += 0.6 * voice(d, rng, 105 * p, "o", rough=0.15, glide=0.15) * np.linspace(0, 1, _n(d)) * env(d, 0.15, 0.9)
+    return normalize(reverb(low(v, 2000), rng, 0.6, 0.15, 0.4), 0.8)
+
+
+def baa(rng, pitch=1.0):
+    """A sheep's (or goat's, higher) wavering bleat."""
+    p = _vary(rng, pitch, 0.1)
+    d = 0.8
+    v = voice(d, rng, 230 * p, "e", rough=0.9, glide=-0.1, breath=0.25)
+    return normalize(v * env(d, 0.04, 0.5, release=0.15), 0.8)
+
+
+def cluck(rng, pitch=1.0):
+    """A hen's busy clucks."""
+    p = _vary(rng, pitch, 0.1)
+    d = 0.9
+    out = np.zeros(_n(d))
+    for k in range(int(rng.integers(3, 6))):
+        s = voice(0.07, rng, 420 * p * rng.uniform(0.9, 1.15), "a", rough=0.1, glide=0.3) * env(0.07, 0.004, 0.04)
+        i = int((k * 0.16 + rng.uniform(0, 0.03)) * RATE)
+        out[i:i + len(s)] += s[:len(out) - i]
+    return normalize(out, 0.8)
+
+
+def snort(rng, pitch=1.0):
+    """A hog's snuffling grunts."""
+    p = _vary(rng, pitch, 0.1)
+    d = 0.7
+    out = np.zeros(_n(d))
+    for k in range(int(rng.integers(2, 4))):
+        s = voice(0.14, rng, 95 * p, "rr", rough=0.8, glide=-0.2, breath=0.6) * env(0.14, 0.01, 0.08)
+        i = int(k * 0.2 * RATE)
+        out[i:i + len(s)] += s[:len(out) - i]
+    return normalize(out, 0.8)
+
+
+def amb_farm(rng, pitch=1.0):
+    """A farmyard: a breeze, now and then a hen, a sheep or a cow far off."""
+    s = AMBIENT_SECONDS + 0.5
+    air = band(noise(s, rng), 600, 400) * swell(rng, s, 0.2, 0.7) * 0.25
+
+    def animal(r):
+        return low(r.choice([cluck, cluck, baa, moo, snort])(r, pitch=r.uniform(0.9, 1.1)), 2500) * r.uniform(0.1, 0.3)
+
+    return _loop(air + _events(s, rng, 7, animal) + _events(s, rng, 6, _bird) * 0.6)
+
+
+def amb_forge(rng, pitch=1.0):
+    """A working smithy: the roaring hearth, a bellows now and then, and the anvil."""
+    s = AMBIENT_SECONDS + 0.5
+    hearth = low(noise(s, rng, "brown"), 300) * 0.5 * swell(rng, s, 0.4, 0.4)
+    strikes = _events(s, rng, 10, lambda r: anvil(r, r.uniform(0.95, 1.05)) * r.uniform(0.2, 0.45))
+    return _loop(hearth + strikes + _events(s, rng, 3, lambda r: bellows(r) * 0.3))
+
+
+def amb_mine(rng, pitch=1.0):
+    """Deep in a mine: a hollow drone, drips, and picks working far down the tunnels."""
+    s = AMBIENT_SECONDS + 0.5
+    drone = band(noise(s, rng, "brown"), 90, 50) * 0.6
+    picks = _events(s, rng, 12, lambda r: reverb(low(pick_rock(r), 1500), r, 0.8, 0.5, 0.3) * r.uniform(0.08, 0.25))
+    return _loop(drone + picks + _events(s, rng, 8, _drip))
+
+
+WORK_SOUNDS = {
+    "pick_rock": pick_rock, "rock_break": rock_break, "chop": chop, "dig": dig, "anvil": anvil,
+    "quench": quench, "bellows": bellows, "saw": saw, "bubble": bubble, "pour": pour, "grind": grind,
+    "snip": snip, "milk": milk, "harvest": harvest, "craft_done": craft_done, "skill_up": skill_up,
+    "moo": moo, "baa": baa, "cluck": cluck, "snort": snort,
+    "amb_farm": amb_farm, "amb_forge": amb_forge, "amb_mine": amb_mine,
+}
+
+
 SOUNDS = {
     "sword_swing": sword_swing, "sword_hit": sword_hit, "blunt_hit": blunt_hit, "flesh_hit": flesh_hit,
     "shield_block": shield_block, "bow_shot": bow_shot, "arrow_hit": arrow_hit, "trap_spikes": trap_spikes,
@@ -776,6 +1015,7 @@ SOUNDS = {
     "amb_night": amb_night, "amb_rain": amb_rain, "amb_rain_roof": amb_rain_roof, "amb_wind": amb_wind,
     "amb_river": amb_river, "thunder": thunder, "thunder_far": thunder_far,
     "amb_tavern": amb_tavern, "amb_fire": amb_fire, "amb_battle": amb_battle,
+    **WORK_SOUNDS,
 }
 LOOPING = {name for name in SOUNDS if name.startswith("amb_")}
 

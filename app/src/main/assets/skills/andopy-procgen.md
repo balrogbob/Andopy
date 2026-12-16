@@ -1,6 +1,6 @@
 ---
 name: andopy-procgen
-summary: Generated 3D game assets in Andopy: the bundled procibattle generator (vehicles, characters, creatures, weapons, towns, castles, malls, schools, stadiums, hospitals, stations, dungeons, enemies, loot, regions, ships, planets, landings, terrain, skies, weather, effects, sounds, music, NPC talk) drawn with andopy_gui.procgen on OpenGL ES. Read before writing a 3D game needing assets without files.
+summary: Generated 3D game assets in Andopy: the bundled procibattle generator (vehicles, characters, creatures, weapons, towns, castles, malls, schools, stadiums, hospitals, dungeons, enemies, loot, regions, ships, planets, landings, terrain, skies, weather, effects, sounds, music, NPC talk, crafting) drawn with andopy_gui.procgen on OpenGL ES. Read before a 3D game needing assets without files.
 ---
 # Generated assets: `andopy_gui.procgen`
 
@@ -40,9 +40,10 @@ gl.run(view, draw)
   factory, refinery, gun_turret, ...), `rts/prop` (pine, oak, rock, crate, ...), `rts/plane`, `rts/boat`.
   Team colours: `Rig(model, team="blue"|"red"|...)`.
 - Characters: `characters/fantasy` (knight, guard, archer, mage, rogue, cleric, barbarian, peasant,
-  merchant, blacksmith), `characters/western`, `characters/modern`, `characters/cyber`. Pass
-  `style="stylized"` to build. Clips: idle, walk, run, attack, hit, die (and wave, cast, work if you
-  ask: `procgen.clips(model, ["idle", "walk", "wave"])`). They face +z.
+  merchant, blacksmith, miner, farmer, herder, apothecary, healer), `characters/western`,
+  `characters/modern`, `characters/cyber`. Pass `style="stylized"` to build. Clips: idle, walk, run,
+  attack, hit, die (and wave, cast, work if you ask: `procgen.clips(model, ["idle", "walk", "wave"])`),
+  and work clips mine, hoe, hammer, plant, tend, milk, shear, water, grind, stir, carry, push. They face +z.
 - Creatures: `creatures/beast` (wolf, dire_wolf, fox, boar, bear, great_cat, giant_rat, lizard, drake),
   `creatures/humanoid` (goblin, orc, troll, ogre...), `creatures/undead` (skeleton, zombie, ghost...),
   `creatures/bug` (giant_spider, scorpion...), `creatures/slime`, `creatures/flyer`, `creatures/golem`.
@@ -55,7 +56,9 @@ gl.run(view, draw)
   people go: `door`, `keeper`, `hearth`, `seats`, `work`, `beds` (`[x, y, z, yaw radians]`). Also
   `interior/wall`, `floor`, `furniture`, `fireplace`, `stairs`, and `interior/entrance` (cave, crypt... ways down).
 - Items: `items/melee`, `items/ranged`, `items/shield`, `items/magic`, `items/consumable`
-  (health_potion, ...), `items/treasure` (chest, coin_pile, gem, ...), `items/tool`, `items/headwear`.
+  (health_potion, ...), `items/treasure` (chest, coin_pile, gem, ...), `items/tool` (pickaxe, hoe,
+  watering_can, sickle, shears, milk_pail, tongs, mortar, herb_knife, healer_bag...), `items/resource`
+  (ores, bars, coal, crops, seed sacks, milk, wool, herbs, draughts, bandages...), `items/headwear`.
 - Places: `medieval/building` (cottage, tavern, smithy, chapel, market_hall, windmill, ...),
   `medieval/prop`, `forest/tree`, `forest/bush`, `forest/rock`, `forest/camp`, `town/...`, `city/...`.
 - Dungeons: `dungeon/dungeon` (variants dungeon, crypt, prison, sewer, cave, mine; whole level),
@@ -346,6 +349,19 @@ desktop) these quietly do nothing. Sounds and atlases are cached on disk per pro
 - `procgen.wreck(model, seed)` is a burnt, broken copy for destroyed vehicles and buildings.
 - `grid = procgen.nav(room_model, cell=0.25, agent_radius=0.3)`: the walkable floor. `grid.node_at(x, y, z)`,
   `grid.nearest(...)`, `grid.centre(n)`, `grid.is_walkable(x, y, z)`, `grid.path(start, goal)`.
+
+## Work: gathering, crafting and skills
+`from procibattle import work` is data for mining, smithing, farming, husbandry, herbalism and healing:
+`work.Skills()` (xp and levels 1-30, `add` returns a new level), `work.Inventory(capacity)` (`add`,
+`take`, `count`, `craft(recipe, skills)`), `work.gather("iron_vein", skills, rng, tool="pickaxe")`
+(what one break yields), `work.SOURCES` (rocks, herb patches), `work.CROPS` and `work.crop_stage`,
+`work.ANIMALS` (invented breeds and their produce), `work.STATIONS`, `work.RECIPES`, `work.shop(prof)`.
+`work.RESOURCES[name]["model"]` is the `(asset, variant)` to build. `work.activity(name)` gives the clip,
+the sound per stroke, a nearby loop and a done sound for an activity, station, source, recipe or animal:
+`a = work.activity("anvil")`, then play `a["clip"]` and `procgen.play(a["sound"])`. `work.icon(name, 32)`
+draws skill, resource and tool icons (RGBA numpy); `work.icon_sheet(32)` puts them on one sheet.
+Work sounds: pick_rock, rock_break, chop, dig, anvil, quench, bellows, saw, bubble, pour, grind, snip,
+milk, harvest, craft_done, skill_up; animals moo, baa, cluck, snort; loops amb_farm, amb_forge, amb_mine.
 
 ## Characters with something to say
 `from procibattle import rpg`: `rpg.npc("innkeeper", seed, town_name="Thornbury")` gives a name, the

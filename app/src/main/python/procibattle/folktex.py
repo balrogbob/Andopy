@@ -744,4 +744,36 @@ def polymer(n, rng):
     return shade(_fill(n, C["polymer"]), 0.9 + 0.2 * fbm(n, rng, 6, 4)) + speckle(n, rng, 6)[:, :, None]
 
 
+# --------------------------------------------------------------------------- work (procibattle.work)
+
+def coal(n, rng):
+    """Black lumps with glinting facets."""
+    f1, f2, _ = worley(n, 6, rng)
+    edge = np.clip((f2 - f1) * 3, 0, 1)
+    img = shade(_fill(n, C["coal"]), 0.6 + 0.6 * edge + 0.1 * fbm(n, rng, 4, 3))
+    img[(edge > 0.6) & (fbm(n, rng, 8, 2) > 0.6)] *= 1.9
+    return img + speckle(n, rng, 4)[:, :, None]
+
+
+def wheat(n, rng):
+    """Upright stalks and grain heads."""
+    x, y = _xy(n)
+    stalk = np.abs(np.sin(x * 22 * math.pi + fbm(n, rng, 3, 2) * 3)) ** 6
+    img = shade(_fill(n, C["wheat"]), 0.85 + 0.25 * stalk + 0.1 * fbm(n, rng, 2, 4, stretch=(1, 6)))
+    return img + speckle(n, rng, 5)[:, :, None]
+
+
+def wool(n, rng):
+    """Soft curly fleece."""
+    f1, _, _ = worley(n, 14, rng)
+    img = shade(_fill(n, C["wool"]), 0.8 + 0.22 * np.clip(1 - f1, 0, 1) + 0.08 * fbm(n, rng, 3, 3))
+    return img + speckle(n, rng, 3)[:, :, None]
+
+
+def clay(n, rng):
+    """Smooth wet clay, faint finger marks."""
+    swirl = fbm(n, rng, 2, 4, stretch=(3, 1))
+    return shade(_fill(n, C["clay"]), 0.88 + 0.2 * swirl) + speckle(n, rng, 3)[:, :, None]
+
+
 PAINTERS = {name: fn for name, fn in globals().items() if name in atlas.FOLK_COLOURS and callable(fn)}

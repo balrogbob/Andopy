@@ -622,6 +622,8 @@ FOLK_SLOTS = [
     # paper, food, coins and insignia
     "parchment", "pages", "book_red", "book_blue", "book_brown", "bread", "cheese", "apple", "meat", "coin",
     "crest_red", "crest_blue", "badge", "star_badge", "medic_cross", "visor", "polymer",
+    # work (procibattle.work): fuel, soil, crops, fleece and clay
+    "coal", "leaves", "dirt", "wheat", "wool", "clay",
 ]
 
 # creatures (beasttex.py), in the folk layout so they share it with characters and items
@@ -677,6 +679,7 @@ FOLK_COLOURS = {
     "meat": (170, 80, 60), "coin": (220, 176, 60), "crest_red": (160, 40, 40), "crest_blue": (40, 70, 150),
     "badge": (210, 176, 70), "star_badge": (210, 176, 70), "medic_cross": (226, 226, 226), "visor": (60, 220, 255),
     "polymer": (40, 40, 44),
+    "coal": (40, 38, 40), "wheat": (214, 180, 90), "wool": (228, 224, 210), "clay": (176, 96, 66),
 }
 
 
