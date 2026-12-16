@@ -37,7 +37,7 @@ MARKER_COLOURS = {"enemy": (1.0, 0.25, 0.2), "loot": (1.0, 0.8, 0.2), "key": (1.
 ENTITY_COLOURS = {"exit": (0.3, 0.8, 1.0), "light": (1.0, 0.9, 0.5), "start": (0.3, 1.0, 0.4)}
 TEAMS = ("blue", "red")
 DARK = ("auto", "yes", "no")
-WORK_KINDS = ("rock", "herb", "plot", "animal", "station")
+WORK_KINDS = ("rock", "herb", "plot", "animal", "station", "machine")
 
 
 def _work_choices(kind, key):
@@ -47,6 +47,11 @@ def _work_choices(kind, key):
         return [n for n, d in work.SOURCES.items() if d["kind"] == kind]
     if key in ("crop", "planted"):
         return [""] + list(work.CROPS)
+    if kind == "machine":
+        from procibattle import factory
+        if key == "recipe":
+            return [""] + factory.recipes_for("assembler")
+        return list(factory.MACHINES) if key == "machine" else None
     return {"animal": list(work.ANIMALS), "station": list(work.STATIONS)}.get(key)
 
 
@@ -450,6 +455,13 @@ class Editor:
                 army.append({"name": f"Unit {len(army) + 1}", "model": {"asset": "rts/soldier", "variant": None,
                                                                          "seed": 0},
                              "count": 0, "health": 40, "damage": 6, "range": 8.0, "speed": 3.0, "cost": 50})
+        if d["mode"] != "commander":
+            imgui.separator_text("Factory")
+            fac = d.setdefault("factory", {"build": False, "free": False, "pieces": [], "speed": 1.0})
+            _, fac["build"] = imgui.checkbox("Players can build belts and machines (G)", bool(fac.get("build")))
+            _, fac["free"] = imgui.checkbox("Building costs nothing", bool(fac.get("free")))
+            _, fac["speed"] = imgui.drag_float("Machine speed", float(fac.get("speed", 1.0) or 1.0), 0.05, 0.1, 10.0,
+                                               "x%.2f")
         imgui.separator_text("Export")
         _, self.export_engine = _combo("Engine", self.export_engine, ("andopy",) + export.ENGINES,
                                        ["Andopy game (runs on its own)", "glTF + JSON", "Godot", "Unity", "Web page"])
@@ -614,7 +626,8 @@ class Editor:
 
     def _work_goal(self, g):
         _, g["gold"] = imgui.input_int("Gold to earn", int(g.get("gold", 0) or 0))
-        for key, label in (("have", "To have (name: count, ...)"), ("skills", "Skill levels (skill: level, ...)")):
+        for key, label in (("have", "To have (name: count, ...)"), ("skills", "Skill levels (skill: level, ...)"),
+                           ("made", "Machines make (name: count, ...)")):
             text = ", ".join(f"{k}: {v}" for k, v in (g.get(key) or {}).items())
             changed, text = imgui.input_text(label, text)
             if changed:
@@ -748,8 +761,13 @@ class Editor:
             changed, props[key] = _combo(label, v, names, [work.label(n) if n else "(any)" for n in names])
             if changed and proj.WORK_VARIANT.get(e["kind"]) == key and e.get("model"):
                 e["model"]["variant"] = props[key]       # the model follows (an iron vein looks like one)
-                e["model"]["asset"] = work.world_asset(props[key])[0]
-                e["name"] = work.label(props[key])
+                if e["kind"] == "machine":
+                    from procibattle import factory
+                    e["model"]["asset"] = "factory/machine"
+                    e["name"] = factory.PIECES[props[key]][0]
+                else:
+                    e["model"]["asset"] = work.world_asset(props[key])[0]
+                    e["name"] = work.label(props[key])
         elif key == "trade":
             from procibattle import work
             _, props[key] = _combo("Trades as", v or "", [""] + list(work.SHOPS), ["(no trade)"] + list(work.SHOPS))

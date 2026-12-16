@@ -1222,6 +1222,112 @@ def test_delve():
     check("delve: no script errors", not seen.get("errors"), seen.get("errors"))
 
 
+def test_works():
+    seen = {}
+
+    def start(view, g):
+        from andopy_gui.maker import activities
+        from procibattle import factory as F
+        game = g["game"]
+        w, p = game.works, game.player
+        seen["state"] = game.state
+        kinds = {}
+        for q in w.factory.pieces:
+            kinds[q.kind] = kinds.get(q.kind, 0) + 1
+        seen["kinds"] = kinds
+        drills = [q for q in w.factory.pieces if q.kind == "drill"]
+        seen["ore"] = sorted(w.factory.deposits.get(q.tiles()[0]) or "" for q in drills)
+        seen["covered"] = all(not e.visible for q in drills for e in w.covered.get(q, []))
+        seen["machines"] = sum(1 for e in game.entities if e.kind == "machine")
+        # link the coal drill to the furnace: one belt with the builder, the rest placed
+        coal = next(q for q in drills if w.factory.deposits.get(q.tiles()[0]) == "coal_seam")
+        furnace = next(q for q in w.factory.pieces if q.kind == "furnace")
+        fx, fz = next((x, z) for x, z in coal.front()
+                      if any(w.factory.at(*F.ahead(x, z, coal.dir, k)) is furnace for k in range(1, 4)))
+        activities.ready(game)
+        stone = p.pack.count("stone")
+        y = w.height(fx, fz)
+        p.pos = np.array([fx + 0.5, y, fz + 0.5 + 1.6], np.float32)
+        p.yaw = 180.0
+        w.building, w.choice, w.turn = True, "belt", 0
+        seen["target"] = w.target() == (fx, fz, F.SOUTH)
+        seen["built"] = w.build() is not None
+        seen["paid"] = stone - p.pack.count("stone")
+        z = fz - 1
+        while w.factory.at(fx, z) is None:
+            w.place("belt", fx, z, F.SOUTH)
+            z -= 1
+        # build a crate and take it up again: its cost comes back
+        p.pos = np.array([fx + 0.5 + 4.0, y, fz + 0.5 + 1.6], np.float32)
+        w.choice = "crate"
+        before = p.pack.count("stone")
+        seen["crate"] = w.build() is not None and p.pack.count("stone") == before - 2
+        seen["unbuilt"] = w.unbuild() == "crate" and p.pack.count("stone") == before
+        w.choice = "belt"
+        # a belt carries the player
+        b = next(q for q in w.factory.pieces if q.belt and q.dir == F.EAST)
+        p.pos = np.array([b.x + 0.5, w.height(b.x, b.z), b.z + 0.5], np.float32)
+        x0 = float(p.pos[0])
+        w._carry(0.5)
+        seen["carried"] = float(p.pos[0]) - x0
+        # look at the line for the picture: the furnace's window open, building on
+        m = next(e for e in game.entities if e.kind == "machine" and e.machine == "furnace")
+        p.pos = game.level.floor(np.array([float(m.pos[0]) - 1.0, float(m.pos[1]) + 0.5, float(m.pos[2]) - 3.4],
+                                          np.float32), 1.0)
+        p.yaw = game.mode.cam_yaw = 20.0
+        seen["furnace"] = m
+
+    def mid(view, g):
+        game = g["game"]
+        game.works.building = False
+        game.works.menu = seen["furnace"]
+
+    def done(view, g):
+        from andopy_gui.maker import activities
+        from andopy_gui.maker import factory as works_mod
+        game = g["game"]
+        w, p = game.works, game.player
+        w.menu = None
+        for _ in range(1200):         # two minutes of the works running
+            w.factory.step(0.1)
+        seen["made"] = dict(w.factory.made)
+        crate = next(q for q in w.factory.pieces if q.kind == "crate")
+        seen["crate_bars"] = crate.store.get("copper_bar", 0)
+        seen["goal"] = activities.goal_met(game)
+        bars = p.pack.count("copper_bar")
+        got = works_mod.take_all(game, crate)
+        seen["took"] = got.get("copper_bar", 0) and p.pack.count("copper_bar") == bars + got["copper_bar"]
+        activities.give(game, "copper_ore", 2)
+        seen["put"] = works_mod.put_in(game, seen["furnace"].piece).get("copper_ore", 0)
+        seen["errors"] = list(game.scripts.errors)
+
+    def after(view, g):
+        seen["end"] = g["game"].state
+
+    play("works", 150, {22: [start], 60: [mid], 120: [done], 146: [after]},
+         {50: shot("maker_works_build.png"), 70: shot("maker_works.png")})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print({k: v for k, v in seen.items() if k != "furnace"})
+    check("works: plays in the yard", seen.get("state") == "play", seen)
+    k = seen.get("kinds", {})
+    check("works: two drills, a furnace, a crate and belts", (k.get("drill"), k.get("furnace"), k.get("crate"),
+                                                              k.get("belt")) == (2, 1, 1, 6), k)
+    check("works: machines are entities", seen.get("machines") == 4, seen)
+    check("works: the drills stand on copper and coal", seen.get("ore") == ["coal_seam", "copper_vein"], seen)
+    check("works: the rocks under them are covered", seen.get("covered"), seen)
+    check("works: the builder lays belt where you face, for a stone",
+          seen.get("target") and seen.get("built") and seen.get("paid") == 1, seen)
+    check("works: taking up a piece gives its cost back", seen.get("crate") and seen.get("unbuilt"), seen)
+    check("works: belts carry you", 0.3 < seen.get("carried", 0) < 1.5, seen.get("carried"))
+    check("works: the linked line makes copper bars", seen.get("made", {}).get("copper_bar", 0) >= 6, seen)
+    check("works: bars reach the crate", seen.get("crate_bars", 0) >= 3, seen)
+    check("works: the order is met", seen.get("goal") and seen.get("end") == "won", seen)
+    check("works: taking bars from the crate", seen.get("took"), seen)
+    check("works: putting ore in the furnace", seen.get("put", 0) >= 1, seen)
+    check("works: the yard is drawn", busy(shot("maker_works.png")) > 10)
+    check("works: no script errors", not seen.get("errors"), seen.get("errors"))
+
+
 def test_export():
     p = proj.load(os.path.join(WORK, "games", "crypt"))
     out = os.path.join(WORK, "export_game")
@@ -1259,7 +1365,7 @@ def test_example():
 def main():
     for t in (test_project, test_world, test_crypt, test_village, test_contact, test_skirmish, test_frozen,
               test_ice_walk, test_ice_route, test_ice_foes, test_block_ice, test_frontier, test_homestead, test_delve,
-              test_editor, test_export, test_example):
+              test_works, test_editor, test_export, test_example):
         print("--", t.__name__)
         try:
             t()

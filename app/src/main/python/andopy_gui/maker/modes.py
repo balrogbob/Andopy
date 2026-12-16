@@ -85,7 +85,7 @@ class Mode:
             if e.solid and e.alive and e.visible:
                 v = pos - e.pos
                 d = float(math.hypot(v[0], v[2]))
-                r = radius + 0.45 * e.scale
+                r = radius + getattr(e, "bulk", 0.45 * e.scale)
                 if 1e-4 < d < r:
                     moved = self.game.level.walk(pos, _np((v[0] / d * (r - d), 0, v[2] / d * (r - d))))
                     pos = moved
@@ -151,6 +151,13 @@ class Walker(Mode):
 
     def actions(self, dt):
         g, k = self.game, self.game.keys
+        works = getattr(g, "works", None)
+        if works is not None and works.building:     # builder mode: FIRE places (maker.factory)
+            self.swing = 0.0
+            works.controls(self, dt)
+            if self.use_btn.pressed or k.tap("f"):
+                g.use()
+            return
         a = g.project.player["attack"]
         self.cool -= dt
         self.swing = max(0.0, self.swing - dt)

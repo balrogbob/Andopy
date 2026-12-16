@@ -17,14 +17,14 @@ subclassing the built-in kinds:
 
 and set an entity's script to "shrine.py:Shrine". Modules: project (the format, load/save), presets (the
 ready-made games), world (levels from procibattle's generators), entities (the behaviours), activities
-(mining, farming, husbandry and crafting), modes (controls and cameras), runtime (the game), editor (the
-editor), export (a standalone game, and levels for engines).
+(mining, farming, husbandry and crafting), factory (belts, machines and building), modes (controls and
+cameras), runtime (the game), editor (the editor), export (a standalone game, and levels for engines).
 """
 
 from andopy_gui.maker.project import Project, load, new
 
-_KINDS = ("Animal", "Base", "Behaviour", "Chest", "Enemy", "Exit", "Herb", "Light", "Npc", "Pickup", "Plot", "Prop",
-          "Rock", "Start", "Station", "Unit")
+_KINDS = ("Animal", "Base", "Behaviour", "BeltRun", "Chest", "Enemy", "Exit", "Herb", "Light", "Machine", "Npc",
+          "Pickup", "Plot", "Prop", "Rock", "Start", "Station", "Unit")
 
 
 def __getattr__(name):

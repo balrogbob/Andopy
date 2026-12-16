@@ -24,6 +24,10 @@
     delve      Copperdeep (third person): an old mine. Mine the rocks scattered through it with your pickaxe,
                smelt the ore into bars at the smelter by the shaft, and bring the guild its copper; the
                miner and the smith trade with you, and things still lurk in the dark.
+    works      Brasswick Works (third person): a copper works (maker.factory). A drill on the copper vein
+               feeds a belt to the furnace and a crate, but the coal drill isn't linked: press G to build,
+               lay belt from it to the furnace, then build more drills, belts and furnaces from what you mine
+               to make the order of bars.
 
     p = presets.make("village")          # a Project (not saved)
     presets.scripts("village")           # {file name: Python source} for its scripts folder
@@ -32,7 +36,8 @@
 from andopy_gui.maker import project as proj
 
 NAMES = {"crypt": "Crypt Crawler", "village": "Village Quest", "skirmish": "Skirmish", "contact": "First Contact",
-         "frontier": "Block Frontier", "whiteout": "Whiteout", "homestead": "Hollowfield Farm", "delve": "Copperdeep"}
+         "frontier": "Block Frontier", "whiteout": "Whiteout", "homestead": "Hollowfield Farm", "delve": "Copperdeep",
+         "works": "Brasswick Works"}
 ABOUT = {
     "crypt": "First person: down through a crypt, a cave and a tomb. Foes, loot and keys are placed for you.",
     "village": "Third person: a valley village, a captain's quest, wolves in the hills and a crypt below.",
@@ -44,6 +49,8 @@ ABOUT = {
     "homestead": "Third person: a farm to run. Grow crops, tend the animals, mill and bake, and sell enough "
                  "to pay the rent.",
     "delve": "Third person: an old copper mine. Mine ore, smelt it into bars and fill the guild's order.",
+    "works": "Third person: a copper works half built. Link the coal drill to the furnace with belt, build "
+             "more drills and furnaces, and fill the crate with bars.",
 }
 # First Contact's world: the race, how far along it is, and the planet whose species live there
 CONTACT = {"race": "humanoid", "era": "tribal", "world": 3, "seed": 1}
@@ -479,6 +486,27 @@ def on_update(game, dt):
 }
 
 
+WORKS_SCRIPT = '''"""Brasswick Works' script: the order, and a word when the line runs.
+
+The belts and machines are built-in (maker.factory): game.works.factory is the procibattle Factory
+(made: {item: n} its machines have made; pieces; at(x, z)), and game.works.place(kind, x, z, dir) builds.
+"""
+
+
+def on_start(game):
+    game.say("The coal drill isn't linked. Press G to build: lay belt from it to the furnace, so the furnace "
+             "gets coal as well as ore.", 8.0)
+
+
+def on_update(game, dt):
+    made = game.works.factory.made.get("copper_bar", 0)
+    if made and not game.flags.get("first_bar"):
+        game.flags["first_bar"] = True
+        game.say("The first bar! Build more drills and furnaces to fill the order faster.")
+'''
+SCRIPTS["works"] = {"works.py": WORKS_SCRIPT}
+
+
 def _person(level, pos, name, variant, seed, yaw=0.0, **props):
     return _e(level, "npc", pos, "start", name=name, yaw=yaw,
               model={"asset": "characters/fantasy", "variant": variant, "seed": seed},
@@ -560,13 +588,52 @@ def delve():
     return d
 
 
+def works():
+    d = proj.default_data("third_person", NAMES["works"])
+    d["about"] = ABOUT["works"]
+    d["player"]["model"] = {"asset": "characters/fantasy", "variant": "miner", "seed": 5}
+    d["player"]["attack"].update(kind="melee", damage=12, rate=0.7, range=1.9)
+    d["player"]["viewmodel"] = None
+    d["loot"]["on"] = False
+    d["work"].update(capacity=24, tools=["pickaxe"], items={"stone": 30, "copper_bar": 4}, speed=1.5)
+    d["factory"].update(build=True, free=False, pieces=[], speed=1.5)
+    yard = proj.new_level("Brasswick", "region/medieval", "temperate", 23, {"size": 48})
+    yard["encounters"]["on"] = False
+    yard["environment"].update(sky="day", weather="none")
+    yard["goal"] = "work"
+    yard["resources"].update(rocks=8, herbs=0, level=1)
+    yard["work_goal"].update(made={"copper_bar": 6},
+                             text="The foundry wants six copper bars out of the works' furnaces.")
+    # the line, east from the copper drill in front of the start: drill -> belt -> furnace -> belt -> crate
+    # (positions from the start, which the grid rounds to whole tiles)
+    _work(yard, "rock", (1.0, 0, -3.0), "copper_vein", 1)
+    _e(yard, "machine", (1.0, 0, -3.0), "start", name="Copper drill", yaw=90,
+       model={"asset": "factory/machine", "variant": "drill", "seed": 0}, props={"machine": "drill"})
+    _e(yard, "belt", (2.5, 0, -3.5), "start", name="Ore line", yaw=90, model=None, props={"length": 4})
+    _e(yard, "machine", (7.0, 0, -3.0), "start", name="Furnace", yaw=90,
+       model={"asset": "factory/machine", "variant": "furnace", "seed": 0}, props={"machine": "furnace"})
+    _e(yard, "belt", (8.5, 0, -3.5), "start", name="Bar line", yaw=90, model=None, props={"length": 2})
+    _e(yard, "machine", (10.5, 0, -3.5), "start", name="Bar crate", yaw=90,
+       model={"asset": "factory/machine", "variant": "crate", "seed": 0}, props={"machine": "crate"})
+    # the coal drill faces the furnace's side, two tiles short of it: the player lays that belt
+    _work(yard, "rock", (7.0, 0, 1.0), "coal_seam", 2)
+    _e(yard, "machine", (7.0, 0, 1.0), "start", name="Coal drill", yaw=180,
+       model={"asset": "factory/machine", "variant": "drill", "seed": 0}, props={"machine": "drill"})
+    _person(yard, (3.0, 0, 0.5), "Hesketh the engineer", "blacksmith", 8, 0, trade="blacksmith",
+            lines=["G builds. Lay belt from the coal drill to the furnace: it wants coal as well as ore.",
+                   "Drills go on rocks. Stone and copper bars pay for what you build."])
+    d["levels"] = [yard]
+    d["scripts"] = ["scripts/works.py"]
+    return d
+
+
 def make(name):
     """A Project from a preset (not saved: project.new(folder, preset=name) saves one)."""
     if name not in NAMES:
         raise ValueError(f"unknown preset {name!r}: use one of {sorted(NAMES)}")
     return proj.Project({"crypt": crypt, "village": village, "skirmish": skirmish, "contact": contact,
                          "frontier": frontier, "whiteout": whiteout, "homestead": homestead,
-                         "delve": delve}[name]())
+                         "delve": delve, "works": works}[name]())
 
 
 def scripts(name):

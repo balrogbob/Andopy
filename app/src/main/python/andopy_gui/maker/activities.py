@@ -285,6 +285,11 @@ def goal_lines(game):
         out.append((f"Have {n} {W.label(k).lower()} ({min(have, int(n))})", have >= int(n)))
     for k, n in (g.get("skills") or {}).items():
         out.append((f"{W.label(k)} level {n}", p.skills.level(k) >= int(n)))
+    works = getattr(game, "works", None)
+    made = works.factory.made if works is not None else {}
+    for k, n in (g.get("made") or {}).items():
+        have = made.get(k, 0)
+        out.append((f"Machines make {n} {W.label(k).lower()} ({min(have, int(n))})", have >= int(n)))
     return out
 
 
@@ -317,7 +322,7 @@ def active(game):
     """Whether this game has work in it (the Pack button shows)."""
     p = game.player
     return game.project.mode != "commander" and (bool(getattr(p, "pack", None) and p.pack.items) or any(
-        e.kind in KINDS or e.props.get("trade") for e in game.entities))
+        e.kind in KINDS or e.kind == "machine" or e.props.get("trade") for e in game.entities))
 
 
 def hud(game, f):

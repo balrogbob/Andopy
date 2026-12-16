@@ -1,6 +1,6 @@
 ---
 name: andopy-maker
-summary: Andopy's game maker (andopy_gui.maker): 3D games as a folder with game.json (play mode, player, generated levels, placed things) and Python scripts that subclass maker.Prop, Npc, Enemy, Exit, Rock, Plot, Animal, Station (mining, farming, crafting)... Read before writing or changing a maker game's scripts or game.json, or when asked to make a game with the game maker.
+summary: Andopy's game maker (andopy_gui.maker): 3D games as a folder with game.json (play mode, player, generated levels, placed things) and Python scripts that subclass maker.Prop, Npc, Enemy, Exit, Rock, Plot, Animal, Station, Machine (mining, farming, crafting, factories)... Read before writing or changing a maker game's scripts or game.json, or when asked to make a game with the game maker.
 ---
 # The game maker: `andopy_gui.maker`
 
@@ -12,7 +12,7 @@ camera, HUD or level loader: the maker has them. Write scripts and edit `game.js
 ```python
 from andopy_gui.maker import project
 p = project.new("games/mine", preset="crypt")     # presets: crypt, village, skirmish, contact, frontier,
-                                                  # whiteout, homestead, delve
+                                                  # whiteout, homestead, delve, works
 p = project.load("games/mine")
 lv = p.levels[0]
 p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
@@ -127,8 +127,48 @@ activities.start_job(game, thing, work.activity("dig"), strokes=3, done=lambda: 
 stacks, what you start with, and how fast crops grow, animals get ready and rocks come back. A level's
 `resources` `{"rocks": n, "herbs": n, "level": L}` scatters rocks and herb patches of sources up to
 skill level L over it when it starts (ids res_rock0, res_herb0...). Goal `"work"` ends the level once its
-`work_goal` is met: `{"gold": n, "have": {resource: n}, "skills": {skill: level}, "text": "..."}`. The HUD
-lists it. Hollowfield Farm (`homestead`) and Copperdeep (`delve`) are the presets that use all this.
+`work_goal` is met: `{"gold": n, "have": {resource: n}, "skills": {skill: level}, "made": {item: n},
+"text": "..."}`. The HUD lists it. Hollowfield Farm (`homestead`) and Copperdeep (`delve`) are the presets
+that use all this.
+
+## Factory: belts and machines
+
+`andopy_gui.maker.factory` runs a `procibattle.factory.Factory` in each level (first and third person):
+`game.works`. It is a grid of 1 m tiles (tile (x, z) spans x..x+1, z..z+1). Pieces face north (+z), east
+(+x), south or west:
+- belts (`belt`, `fast_belt`) carry items forward; one fed only from a side turns the corner.
+- `drill` (2x2) stands on a rock and mines its source into its output: put drills on rocks.
+- `furnace` (2x2) smelts ore and coal into bars (the smelter's recipes).
+- `assembler` (2x2) makes one recipe of the workbench, anvil, mill, oven, loom... (chosen with USE).
+- `crate` stores what reaches it; `hopper` takes what you put in and feeds it out; `splitter` hands on
+  to the front, left and right in turn.
+Machines take items from belts pointing into any side, and hand their output to the tiles in front.
+They pass on what they can't use, so a stray stone doesn't jam a line; but a belt full of ore with no
+coal coming stops, so feed a furnace's coal from another side rather than merging it into the ore line.
+
+In a level, a `machine` entity (props `machine`: drill, furnace, assembler, crate, hopper, splitter;
+`recipe`: an assembler's) goes on the grid where it stands, facing its yaw rounded to a side. A `belt`
+entity (props `length`, `fast`) lays a run of belt from where it stands along its yaw. With the
+`start` anchor, positions count from the start rounded to whole tiles, so a layout keeps to the grid.
+
+`game.json`'s `factory` is `{"build": false, "free": false, "pieces": [], "speed": 1.0}`. With `build`,
+G (or the Build button) is builder mode: a ghost of the piece shows where it goes, FIRE (space) places
+it facing the way you face (T turns it; hold it while walking to lay a line of belt), X takes up the
+piece in front (its cost and what it held go to your pack), 1-8 pick a piece (`pieces`: those you may
+build, [] for all). Building costs `procibattle.factory.PIECES` items from the pack unless `free`.
+`speed` is how fast machines work. USE on a machine shows what it holds and does: take its output, put
+things in, choose an assembler's recipe. Belts carry the player too.
+
+```python
+w = game.works
+w.place("drill", 4, -2, 1)                 # a piece by its first tile and direction (0 N, 1 E, 2 S, 3 W)
+w.remove(4, -2)                            # {item: n} it held
+w.factory.at(4, -2), w.factory.made        # the piece on a tile; {item: n} machines have made
+w.tile(game.player.pos)                    # the tile under a point
+```
+
+A work goal's `made` (`{"copper_bar": 6}`) counts what machines have made. Brasswick Works (`works`) is
+the preset: a copper line whose coal drill the player must link with belt.
 
 ## game.json
 
@@ -162,6 +202,7 @@ lists it. Hollowfield Farm (`homestead`) and Copperdeep (`delve`) are the preset
 - `scripts`: `["scripts/things.py", ...]`.
 - `loot`: procedural weapons (see Loot weapons above).
 - `work`: the pack, starting tools and items, and the speed of growing things (see Work above).
+- `factory`: builder mode and machine speed (see Factory above).
 - `editor`: the editor's own settings, no effect on the game: `{"keep_height": false, "max_jump": 1.5}`
   (when on, dragging a thing never moves it more than max_jump metres up or down).
 
@@ -191,6 +232,7 @@ Each kind has these props (`project.ENTITY_KINDS` has the defaults):
 - `start`
 - `rock`, `herb`: source, regrow; `plot`: crop, planted, wet; `animal`: animal, wander, young, ready;
   `station`: station, lit, recipes (see Work above)
+- `machine`: machine, recipe; `belt`: length, fast (see Factory above)
 
 ## Scripts
 

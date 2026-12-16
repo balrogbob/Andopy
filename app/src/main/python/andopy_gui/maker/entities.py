@@ -10,7 +10,7 @@ the entity's "script" ("file.py:ClassName") says which class it is made with.
             self.say("You feel better.")
 
 The work kinds (Rock, Herb, Plot, Animal, Station: mining, farming, husbandry, crafting) are in
-maker.activities and are importable from here too.
+maker.activities, and the factory's (Machine, BeltRun) in maker.factory; both are importable from here too.
 
 A behaviour has game (the running maker Game), spec (its entry in game.json), id, name, kind, props (a copy
 of its props: change them freely), pos (numpy x, y, z), yaw (degrees, 0 facing +z), alive, visible,
@@ -597,17 +597,24 @@ KINDS = {"prop": Prop, "enemy": Enemy, "npc": Npc, "pickup": Pickup, "chest": Ch
          "light": Light, "base": Base, "unit": Unit, "start": Start}
 
 WORK_KINDS = ("Animal", "Herb", "Plot", "Rock", "Station")
+FACTORY_KINDS = ("Machine", "BeltRun")
 
 
 def __getattr__(name):
-    # the work kinds (rocks, herbs, plots, animals, stations) live in maker.activities
+    # the work kinds (rocks, herbs, plots, animals, stations) live in maker.activities, the factory's
+    # (machines, belts) in maker.factory
     if name in WORK_KINDS:
         from andopy_gui.maker import activities
         return getattr(activities, name)
+    if name in FACTORY_KINDS:
+        from andopy_gui.maker import factory
+        return getattr(factory, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-# maker.activities adds its kinds to KINDS when it loads (or here, if it loaded first)
+# maker.activities and maker.factory add their kinds to KINDS when they load (or here, if they loaded first)
 from andopy_gui.maker import activities as _activities  # noqa: E402
+from andopy_gui.maker import factory as _factory  # noqa: E402
 
 KINDS.update(getattr(_activities, "KINDS", {}))
+KINDS.update(getattr(_factory, "KINDS", {}))

@@ -33,6 +33,7 @@ import numpy as np
 from andopy_gui import imgui, procgen, scene
 from andopy_gui.maker import activities as work
 from andopy_gui.maker import climate as clim
+from andopy_gui.maker import factory as works_mod
 from andopy_gui.maker import entities as ent
 from andopy_gui.maker import loot
 from andopy_gui.maker import project as proj
@@ -242,6 +243,7 @@ class Game:
         self.fx, self.bolts, self.flashes, self.shots = None, [], [], []
         self.sky = self.weather = self.music = self.air = None
         self.climate = None                  # maker.climate: snow, ice and exposure outdoors
+        self.works = None                    # maker.factory: the level's belts and machines
         self.block_ice = None                # voxel_level.Ice: ice on a cold block world's water
         self.thunder = procgen.WeatherSounds(volume=0.7, warm=False)   # the weather's ambient plays as air
         self._flow = {}
@@ -293,6 +295,7 @@ class Game:
         if spec["encounters"].get("on", True):
             self._from_markers()
         self._safe(work.scatter, self)
+        self.works = works_mod.Works(self)     # maker.factory: belts and machines (entities join it in start)
         if spec["goal"] == "exit" and not any(e.kind == "exit" for e in self.entities):
             reach = next((o for o in self.objectives if o["kind"] == "reach"), None)
             where = _np(reach["pos"]) if reach else lv.far_point()
@@ -693,6 +696,7 @@ class Game:
                 self.bag_open = not self.bag_open
         loot.tick(self, dt)
         work.tick(self, dt)
+        self.works.step(dt)
         self._bolts(dt)
         self._shots(dt)
         self.level.movers.step(dt)
@@ -935,6 +939,7 @@ class Game:
         for e in self.entities:
             if e.visible and float(np.linalg.norm(e.pos - self.cam.position)) < far:
                 self._safe(e.draw, r)
+        self._safe(self.works.draw, r)
         self.mode.draw(r)
         if not hasattr(self, "_ball"):
             self._ball = scene.Mesh.sphere(1.0, 10, 6)
@@ -1014,6 +1019,7 @@ class Game:
         if (w is not None or p.bag) and imgui.button(f"Bag {len(p.bag)}/{loot.BAG} (B)"):
             self.bag_open = not self.bag_open
         work.hud_status(self)
+        self.works.hud_status()
         if self.msg_t > 0:
             imgui.text_wrapped(self.msg)
         near = self.usable_near() if self.project.mode != "commander" else None
@@ -1026,6 +1032,7 @@ class Game:
         self.mode.hud(f, dl)
         self._bag_window(f)
         work.hud(self, f)
+        self.works.hud(f)
         self._talk_window(f)
         self._errors_window(f)
 

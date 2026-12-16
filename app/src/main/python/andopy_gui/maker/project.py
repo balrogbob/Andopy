@@ -20,6 +20,9 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
     work                  mining, farming, husbandry, crafting (procibattle.work; maker/activities.py):
                           {"capacity": the pack's stacks, "tools": [tool, ...] and "items": {resource: n}
                           to start with, "speed": how fast crops grow, animals get ready, rocks come back}
+    factory               belts and machines (procibattle.factory; maker/factory.py): {"build": the player
+                          may build them (G), "free": at no cost, "pieces": what they may build ([]: all),
+                          "speed": how fast machines work}
     levels                [level, ...] played in order; a level is
         name
         generator         {"asset", "variant", "seed", "params"}: any level asset (LEVEL_ASSETS)
@@ -33,7 +36,8 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
                           work_goal is met), "none"
         resources         {"rocks", "herbs", "level"}: rocks and herb patches scattered over the level
                           when it starts, of sources up to that skill level (maker.activities)
-        work_goal         {"gold", "have": {resource: n}, "skills": {skill: level}, "text"}: for goal "work"
+        work_goal         {"gold", "have": {resource: n}, "skills": {skill: level}, "made": {item: n} (by
+                          the level's machines), "text"}: for goal "work"
         entities          [entity, ...] placed by hand (see ENTITY_KINDS)
     scripts               Python files (in the project folder) whose classes give entities behaviour
                           and whose on_start(game), on_level(game, level), on_update(game, dt) are called
@@ -102,6 +106,11 @@ ENTITY_KINDS = {
                {"animal": "dappled_cow", "wander": 4.0, "young": False, "ready": True}),
     "station": ("A crafting station (USE): smelter, anvil, mill, oven... makes things from your pack",
                 {"station": "workbench", "lit": True, "recipes": []}),
+    # factory (maker.factory): on a grid of 1 m tiles, facing their yaw rounded to a side
+    "machine": ("A factory machine: drill (on a rock), furnace, assembler, crate, hopper or splitter",
+                {"machine": "furnace", "recipe": ""}),
+    "belt": ("A run of conveyor belt from here along its yaw: carries things (and you) forward",
+             {"length": 4, "fast": False}),
 }
 DEFAULT_MODELS = {
     "prop": {"asset": "medieval/prop", "variant": None, "seed": 0},
@@ -117,9 +126,11 @@ DEFAULT_MODELS = {
     "plot": {"asset": "work/field", "variant": "plot", "seed": 0, "params": {"cells": 3, "rows": 3}},
     "animal": {"asset": "work/animal", "variant": "dappled_cow", "seed": 1},
     "station": {"asset": "work/station", "variant": "workbench", "seed": 0},
+    "machine": {"asset": "factory/machine", "variant": "furnace", "seed": 0},
+    "belt": {"asset": "factory/belt", "variant": "belt", "seed": 0},
 }
 # the prop that says which variant a work kind's model is (the editor keeps them in step)
-WORK_VARIANT = {"rock": "source", "herb": "source", "animal": "animal", "station": "station"}
+WORK_VARIANT = {"rock": "source", "herb": "source", "animal": "animal", "station": "station", "machine": "machine"}
 
 
 def level_label(asset_id):
@@ -136,7 +147,7 @@ def new_level(name="Level", asset="dungeon/dungeon", variant=None, seed=0, param
             "environment": {"sky": "auto", "weather": "none", "music": "auto", "ambient": "auto", "dark": "auto",
                             "temp": "auto", "surface": "auto", "hazards": "auto"},
             "goal": "exit", "entities": [], "resources": {"rocks": 0, "herbs": 0, "level": 1},
-            "work_goal": {"gold": 0, "have": {}, "skills": {}, "text": ""}}
+            "work_goal": {"gold": 0, "have": {}, "skills": {}, "made": {}, "text": ""}}
 
 
 def new_entity(kind, pos=(0.0, 0.0, 0.0), name=None, model="default", yaw=0.0, entity_id=None, **props):
@@ -159,6 +170,7 @@ def default_data(mode="first_person", title="My game"):
         "army": [],
         "loot": {"on": True, "era": "auto", "drop_chance": 0.25, "chest_chance": 0.6, "luck": 0.0, "start": None},
         "work": {"capacity": 24, "tools": [], "items": {}, "speed": 1.0},
+        "factory": {"build": False, "free": False, "pieces": [], "speed": 1.0},
         "levels": [new_level("Level 1")],
         "scripts": [],
         # the editor's own settings (no effect on the game): keep_height stops a dragged thing
@@ -238,7 +250,7 @@ def fill_defaults(data):
         data.setdefault(k, copy.deepcopy(v))
     for k, v in base["editor"].items():
         data["editor"].setdefault(k, v)
-    for part in ("loot", "work"):
+    for part in ("loot", "work", "factory"):
         for k, v in base[part].items():
             data[part].setdefault(k, copy.deepcopy(v))
     for k, v in base["player"].items():

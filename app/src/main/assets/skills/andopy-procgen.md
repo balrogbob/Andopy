@@ -367,6 +367,14 @@ idle, walk, run, eat, hit, die; `young`, `shorn`; `meta["voice"]["call"]`) and `
 work; `lit`; sockets `in` and `out`). Each has `meta["spots"]["work"]`: `[x, y, z, yaw]` places to stand.
 Work sounds: pick_rock, rock_break, chop, dig, anvil, quench, bellows, saw, bubble, pour, grind, snip,
 milk, harvest, craft_done, skill_up; animals moo, baa, cluck, snort; loops amb_farm, amb_forge, amb_mine.
+Factories: `from procibattle import factory as F`; `f = F.Factory()` is a grid of 1 m tiles;
+`f.place("drill", x, z, F.EAST)` (belt, fast_belt, drill, furnace, assembler, crate, hopper, splitter;
+`F.PIECES[kind]` = label, size, cost, what), `f.deposits[(x, z)] = "copper_vein"` puts ore under a drill,
+`f.step(dt)` moves belts and runs machines, `f.made` counts what they made, `f.shape(belt)` says
+straight/left/right and `F.path_point(shape, s)` where an item at s (0..1) sits on it. Models:
+`factory/belt` (variants belt, fast_belt; param shape; joint "track" to scroll; `meta["top"]`, `slat`) and
+`factory/machine` (drill, furnace, assembler, crate, hopper, splitter; param lit; spin joints, clips idle
+and work).
 
 ## Characters with something to say
 `from procibattle import rpg`: `rpg.npc("innkeeper", seed, town_name="Thornbury")` gives a name, the
