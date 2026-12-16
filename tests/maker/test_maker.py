@@ -129,6 +129,28 @@ def _world():
                             40.0)
     check("level: the camera stops at walls", reach < 40.0, reach)
     check("level: same spec, same key", world.level_key(spec) == lv.key)
+    _voxel_world()
+
+
+def _voxel_world():
+    spec = presets.make("frontier").levels[0]
+    gen = world.build(spec)
+    try:
+        while True:
+            next(gen)
+    except StopIteration as s:
+        lv = s.value
+    check("voxel level: built, with foes and chests", lv is not None and
+          sum(m["kind"] == "enemy" for m in lv.markers) >= 3 and any(m["kind"] == "loot" for m in lv.markers))
+    start = lv.start[0]
+    check("voxel level: the start is on a block", lv.can_stand(start) and float(start[1]) == int(start[1]), start)
+    moved = [lv.walk(start, np.array(d, dtype=np.float32)) for d in ((0.6, 0, 0), (-0.6, 0, 0), (0, 0, 0.6))]
+    check("voxel level: walking moves over the blocks", any(float(np.linalg.norm(m - start)) > 0.3 for m in moved))
+    path = lv.path(start, lv.anchor("far"))
+    check("voxel level: a path to the far point", path is not None and len(path) > 3)
+    down = lv.camera_reach(start + np.array([0, 1.0, 0], dtype=np.float32), np.array([0, -1, 0], dtype=np.float32),
+                           20.0)
+    check("voxel level: the camera stops at the ground", down < 2.0, down)
 
 
 # --------------------------------------------------------------------------- playing the presets
@@ -492,6 +514,34 @@ def test_editor():
     check("editor: draws it after play", busy_view(shot("maker_editor2.png"), 400) > 20)
 
 
+def test_frontier():
+    seen = {}
+
+    def look(view, g):
+        game = g["game"]
+        seen["state"] = game.state
+        seen["foes"] = sum(1 for e in game.entities if e.kind == "enemy")
+        seen["voxels"] = hasattr(game.level, "voxels")
+        foe = next(e for e in game.entities if e.kind == "enemy")
+        foe.hurt(9999, game.player)
+        seen["killed"] = not foe.alive
+        seen["errors"] = game.scripts.errors
+
+    def walk(view, g):
+        seen["start"] = g["game"].player.pos.copy()
+
+    def walked(view, g):
+        seen["walked"] = float(np.linalg.norm(g["game"].player.pos - seen["start"]))
+
+    play("frontier", 70, {20: [look, walk, ("keydown", "w")], 50: [("keyup", "w"), walked]},
+         {18: shot("maker_frontier.png")})
+    check("frontier: plays on a voxel world", seen.get("state") == "play" and seen.get("voxels"), seen)
+    check("frontier: monsters roam it", seen.get("foes", 0) >= 3 and seen.get("killed"), seen)
+    check("frontier: you walk over the blocks", seen.get("walked", 0) > 0.5, seen)
+    check("frontier: the world is drawn", busy(shot("maker_frontier.png")) > 20)
+    check("frontier: no script errors", not seen.get("errors"), seen.get("errors"))
+
+
 def test_export():
     p = proj.load(os.path.join(WORK, "games", "crypt"))
     out = os.path.join(WORK, "export_game")
@@ -508,6 +558,16 @@ def test_export():
     files = set(os.listdir(folders[0])) if folders else set()
     check("export: a level for Godot", {"level.glb", "level.json", "level.tscn", "maker_entities.json"} <= files,
           files)
+    v = proj.Project(presets.frontier())
+    v.levels[0]["generator"]["params"]["size"] = "small"
+    gen = export.levels(v, os.path.join(WORK, "export_voxel"), "gltf", only=[0])
+    try:
+        while True:
+            next(gen)
+    except StopIteration as s:
+        folders = s.value
+    files = set(os.listdir(folders[0])) if folders else set()
+    check("export: a voxel world", {"world.npz", "level.json", "maker_entities.json"} <= files, files)
 
 
 def test_example():
@@ -517,8 +577,8 @@ def test_example():
 
 
 def main():
-    for t in (test_project, test_world, test_crypt, test_village, test_contact, test_skirmish, test_editor, test_export,
-              test_example):
+    for t in (test_project, test_world, test_crypt, test_village, test_contact, test_skirmish, test_frontier,
+              test_editor, test_export, test_example):
         print("--", t.__name__)
         try:
             t()

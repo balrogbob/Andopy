@@ -6,7 +6,7 @@ import android.os.Process
 import java.io.File
 
 object Workspace {
-    private const val EXAMPLES_VERSION = 7
+    private const val EXAMPLES_VERSION = 8  // 8: voxel_survival.py
 
     /** Examples rewritten in a version: replaced in workspaces from older versions (a copy that differs is kept as .bak). */
     private val UPDATED = mapOf(
@@ -20,12 +20,13 @@ object Workspace {
     }
 
     /**
-     * Loads the audio and GL libraries and tells Python where the workspace and the user's skills are, as ANDOPY_WORKSPACE and ANDOPY_SKILLS,
+     * Loads the audio, GL, Dear ImGui and voxel libraries and tells Python where the workspace and the user's skills
+     * are, as ANDOPY_WORKSPACE and ANDOPY_SKILLS,
      * so scripts can import helpers kept in a skill folder. Python must be started.
      */
     fun exportToPython(context: Context) {
         // Loaded here so that Python's ctypes finds it already in the process, by name.
-        for (lib in listOf("andopy_audio", "andopy_gl", "andopy_imgui")) {
+        for (lib in listOf("andopy_audio", "andopy_gl", "andopy_imgui", "andopy_voxel")) {
             try {
                 System.loadLibrary(lib)
             } catch (e: UnsatisfiedLinkError) {

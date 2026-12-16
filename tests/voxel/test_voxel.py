@@ -1,0 +1,155 @@
+"""Tests andopy_voxel (the Python side) against the real C library (stb_voxel_render, stb_perlin and
+stb_image), built here with the system's C compiler. No GL needed: terrain, blocks, light, fluids, rays,
+movement, meshing, the shaders' source and saving.
+
+Run: python tests/voxel/test_voxel.py  (exits nonzero on failure; needs numpy)
+"""
+import os
+import subprocess
+import sys
+import tempfile
+import traceback
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+CPP = os.path.join(ROOT, "app", "src", "main", "cpp")
+OUT = tempfile.mkdtemp(prefix="andopy-voxel-")
+LIB = os.path.join(OUT, "libandopy_voxel.so")
+
+subprocess.run([os.environ.get("CC", "cc"), "-shared", "-fPIC", "-O2", "-w", "-fvisibility=hidden", "-I" + CPP,
+                os.path.join(CPP, "andopy_voxel.c"), os.path.join(CPP, "andopy_voxel_model.c"), "-o", LIB, "-lm"],
+               check=True)
+os.environ["ANDOPY_VOXEL_LIB"] = LIB
+sys.path.insert(0, os.path.join(ROOT, "app", "src", "main", "python"))
+
+import andopy_voxel as vx  # noqa: E402
+
+failures = []
+
+
+def check(name, cond, detail=""):
+    if not cond:
+        failures.append(name)
+        print("FAIL", name, detail)
+
+
+def test_blocks():
+    b = vx.default_blocks()
+    check("default blocks", len(b) > 20 and b["stone"].solid and not b["water"].solid and b["glass"].solid)
+    check("block props", b["stone"].hardness > 0 and b["stone"].drop == "cobblestone")
+    check("texture layers", "grass_side" in b.textures())
+    try:
+        b.add("stone")
+        check("a repeated name is refused", False)
+    except vx.VoxelError:
+        pass
+
+
+def test_world():
+    w = vx.World((64, 48, 64))
+    w.generate(seed=3)
+    names = {blk.name: int((w.ids == blk.id).sum()) for blk in w.blocks}
+    check("generate: ground, water, trees, ore", names["stone"] > 1000 and names["grass"] > 200
+          and names["log"] > 0 and names["coal_ore"] > 0, names)
+    check("generate: bedrock floor", (w.ids[:, :, 0] == w.blocks.id("bedrock")).all())
+    x, z = 20, 20
+    y = w.top(x, z)
+    check("top: on solid, under air", w.block(x, y - 1, z).solid and not w.block(x, y, z).solid)
+    check("sky light outdoors", w.light_at(x, y + 1, z) == 15)
+    w.fill((10, 40, 10), (12, 42, 12), "stone")
+    check("fill", w.get(11, 41, 11) == w.blocks.id("stone"))
+    hit = w.raycast((11.5, 46.0, 11.5), (0, -1, 0), 10)
+    check("raycast: hits the top", hit and hit.block == (11, 42, 11) and hit.before == (11, 43, 11), hit)
+    pos, hits = w.move((11.5, 46.0, 11.5), (0, -10, 0))
+    check("move: lands on the block", "ground" in hits and abs(pos[1] - 43.0) < 1e-3, (pos, hits))
+    pos, hits = w.move((9.0, 40.0, 11.5), (2, 0, 0))
+    check("move: stopped by a wall", "x" in hits and pos[0] < 9.75, (pos, hits))
+
+
+def test_light():
+    w = vx.World((32, 32, 32))
+    w.fill((0, 0, 0), (31, 20, 31), "stone")
+    w.fill((10, 10, 10), (14, 12, 14), "air")       # a closed cave
+    w.step()
+    check("a closed cave is dark", w.light_at(12, 11, 12) == 0)
+    w.set(12, 10, 12, "torch")
+    w.step()
+    check("a torch lights it", w.light_at(12, 11, 12) >= 12 and w.light_at(14, 11, 14) > w.light_at(12, 11, 12) - 6)
+    w.set(12, 10, 12, "air")
+    w.step()
+    check("taking it away darkens it", w.light_at(12, 11, 12) == 0)
+
+
+def test_fluids():
+    w = vx.World((32, 16, 32))
+    w.fill((0, 0, 0), (31, 2, 31), "stone")
+    w.set(16, 3, 16, "water", 8)
+    w.settle(400)
+    wid = w.blocks.id("water")
+    volume = int(w.meta[w.ids == wid].sum())
+    check("water spreads", int((w.ids == wid).sum()) > 4)
+    check("water is finite (no more than it started with)", 0 < volume <= 8, volume)
+    check("it settles", not w.fluids_moving())
+    w.set(10, 3, 10, "lava", 8)
+    w.set(11, 3, 10, "water", 8)
+    for _ in range(60):
+        w.step()
+    stone = {w.blocks.id("obsidian"), w.blocks.id("cobblestone")}
+    check("water and lava make stone", any(w.get(x, 3, 10) in stone for x in range(6, 16)))
+    check("fluids: a body in water", "water" in w.fluids((16.5, 3.0, 16.5)) or "water" in w.fluids((11.5, 3, 10.5)))
+
+
+def test_mesh():
+    w = vx.World((32, 24, 32))
+    w.fill((0, 0, 0), (31, 4, 31), "dirt")
+    w.fill((0, 5, 0), (31, 5, 31), "grass")
+    (opaque, blend), t = w.mesh_chunk(0, 0)
+    base = opaque[1]   # the top, and the sides at the world's edge (x = 0 and z = 0: 2 x 16 x 6)
+    check("mesh: the top layer and the world's edge", base == 256 + 192 and t.shape == (3, 3), base)
+    w.set(4, 6, 4, "tall_grass")
+    w.set(6, 6, 6, "water", 8)
+    (opaque, blend), _ = w.mesh_chunk(0, 0)
+    check("mesh: plants add quads, and the ground under them stays", opaque[1] >= base + 2, opaque[1])
+    check("mesh: water goes in the blended mesh, faces against the ground hidden", blend[1] == 5, blend[1])
+    w.set(20, 6, 20, "stone")
+    check("dirty chunks: the one a change touched", (1, 1) in w.dirty_chunks((8, 8)), w.dirty_chunks((8, 8)))
+    lib = vx._load()
+    check("shaders: GLSL ES 3.00", lib.vx_shader(0).decode().startswith("#version 300 es")
+          and lib.vxm_shader(1).decode().startswith("#version 300 es"))
+
+
+def test_save():
+    w = vx.World((32, 24, 32))
+    w.generate(seed=9)
+    path = os.path.join(OUT, "w.npz")
+    w.save(path)
+    v = vx.World.load(path)
+    check("save and load", (v.ids == w.ids).all() and v.size == w.size)
+
+
+def test_image():
+    from procibattle import pngio
+    path = os.path.join(OUT, "t.png")
+    img = np.zeros((4, 6, 3), np.uint8)
+    img[1, 2] = (255, 10, 20)
+    pngio.write_png(path, img)
+    with open(path, "rb") as f:
+        rgba = vx.load_image(f.read())
+    check("stb_image decodes a png", rgba.shape == (4, 6, 4) and tuple(rgba[1, 2, :3]) == (255, 10, 20))
+
+
+def main():
+    for t in (test_blocks, test_world, test_light, test_fluids, test_mesh, test_save, test_image):
+        try:
+            t()
+        except Exception:
+            traceback.print_exc()
+            failures.append(t.__name__)
+    print("FAILED: " + ", ".join(failures) if failures else "all voxel tests passed")
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == "__main__":
+    main()

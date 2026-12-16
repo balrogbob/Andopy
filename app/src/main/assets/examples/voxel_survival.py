@@ -1,0 +1,1183 @@
+"""Blockhaven: a small survival game in a world of 1 m blocks, drawn with andopy_voxel (stb_voxel_render).
+The terrain, the block textures, the villagers, the animals and monsters and every item are generated:
+procibattle's models become voxel models at 16 voxels to the metre (items get 16 voxels along their
+longest side), and its painters paint the blocks.
+
+Break blocks and place them, craft tools at a crafting table, smelt ore at a furnace, eat before you
+starve, mind the fall, don't swim in lava, and fill a pail with water (it flows, and runs out: there is
+only so much of it). Monsters come out at night and in dark caves; they drop coins, which the villagers
+take in trade.
+
+Left thumb: move. Right thumb: look. Buttons on the right: JUMP, MINE (hold), PLACE, USE (eat, fill or
+pour a pail, trade with a villager), BAG (your bag and crafting). Tap the hotbar to pick what you hold.
+Keyboard: WASD to move, arrows to look, space to jump, F to mine, R to place, T to use, E for the bag,
+1-9 for the hotbar.
+"""
+import math
+import random
+from types import SimpleNamespace
+
+import numpy as np
+import andopy_voxel as vx
+from andopy_gui import gl, imgui, procgen, scene, touch
+from andopy_gui.gl import gles as g
+
+TITLE = "Blockhaven"
+SIZE = (128, 64, 128)
+EYE, HALF, HEIGHT = 1.62, 0.3, 1.8
+REACH, GRAVITY, JUMP = 5.0, 24.0, 7.8
+DAY = 420.0          # seconds in a day
+ICON = 64            # icon size in pixels
+SLOTS, HOTBAR = 36, 9
+
+# --------------------------------------------------------------------------- items
+
+blocks = vx.default_blocks()
+ITEMS = {}  # name -> label, show (("block", name) or ("model", asset, variant, seed)), food, tool, damage...
+
+
+def item(name, show, label=None, **kw):
+    d = {"label": label or name.replace("_", " "), "show": show, "food": 0, "tool": None, "damage": 1.0,
+         "stack": 64, "block": None, "pour": None, "mark": None}
+    d.update(kw)
+    ITEMS[name] = d
+
+
+TIERS = ("wood", "stone", "iron")
+TIER_MATERIAL = ("planks", "cobblestone", "iron_ingot")
+TIER_MARK = ((0.62, 0.45, 0.25), (0.55, 0.55, 0.55), (0.92, 0.92, 0.98))
+TOOL_SHOW = {"pickaxe": ("items/tool", "pickaxe"), "shovel": ("items/tool", "shovel"),
+             "axe": ("items/melee", "axe"), "sword": ("items/melee", "sword")}
+TOOL_DAMAGE = {"pickaxe": 2.0, "shovel": 1.5, "axe": 3.0, "sword": 4.0}
+for _tier, _mat in enumerate(TIERS):
+    for _kind, (_asset, _variant) in TOOL_SHOW.items():
+        item(f"{_mat}_{_kind}", ("model", _asset, _variant, 1 + _tier * 7), tool=(_kind, _tier),
+             damage=TOOL_DAMAGE[_kind] + _tier, stack=1, mark=TIER_MARK[_tier])
+item("stick", ("model", "items/magic", "wand", 2))
+item("coal", ("block", "coal_ore"))
+item("iron_ingot", ("model", "items/treasure", "gold_bar", 3), mark=(0.9, 0.9, 0.95))
+item("coin", ("model", "items/treasure", "coin", 1))
+item("apple", ("model", "items/consumable", "apple", 1), food=4)
+item("bread", ("model", "items/consumable", "bread", 1), food=5)
+item("raw_meat", ("model", "items/consumable", "ham", 3), food=2, mark=(0.9, 0.35, 0.35))
+item("cooked_meat", ("model", "items/consumable", "ham", 9), food=8)
+item("pail", ("model", "items/gear", "canteen", 1), stack=1)
+item("water_pail", ("model", "items/gear", "canteen", 1), stack=1, pour="water", mark=(0.3, 0.5, 1.0))
+item("lava_pail", ("model", "items/gear", "canteen", 1), stack=1, pour="lava", mark=(1.0, 0.45, 0.1))
+for _b in blocks:
+    if _b.name not in ("air", "water", "lava", "bedrock", "tall_grass"):
+        item(_b.name, ("block", _b.name), block=_b.name)
+
+RECIPES = [  # (where: None, "table" or "furnace"; what it takes; what it makes; how many)
+    (None, {"log": 1}, "planks", 4),
+    (None, {"planks": 2}, "stick", 4),
+    (None, {"planks": 4}, "crafting_table", 1),
+    (None, {"coal": 1, "stick": 1}, "torch", 4),
+    ("table", {"cobblestone": 8}, "furnace", 1),
+    ("table", {"iron_ingot": 3}, "pail", 1),
+    ("table", {"glass": 4, "torch": 1}, "lamp", 2),
+    ("table", {"stone": 4}, "ashlar", 4),
+    ("table", {"stick": 4}, "thatch", 2),
+    ("furnace", {"log": 2}, "coal", 1),
+    ("furnace", {"iron_ore": 1, "coal": 1}, "iron_ingot", 1),
+    ("furnace", {"gold_ore": 1, "coal": 1}, "coin", 4),
+    ("furnace", {"sand": 4, "coal": 1}, "glass", 4),
+    ("furnace", {"cobblestone": 4, "coal": 1}, "stone", 4),
+    ("furnace", {"gravel": 4, "coal": 1}, "bricks", 4),
+    ("furnace", {"raw_meat": 2, "coal": 1}, "cooked_meat", 2),
+]
+for _tier, _mat in enumerate(TIERS):
+    _m = TIER_MATERIAL[_tier]
+    RECIPES += [("table", {_m: 3, "stick": 2}, f"{_mat}_pickaxe", 1),
+                ("table", {_m: 1, "stick": 2}, f"{_mat}_shovel", 1),
+                ("table", {_m: 3, "stick": 2}, f"{_mat}_axe", 1),
+                ("table", {_m: 2, "stick": 1}, f"{_mat}_sword", 1)]
+
+MOBS = {  # asset, scale, hp, speed, kind (passive, hostile, villager), damage, drop (item, least, most)
+    "boar": dict(asset=("creatures/beast", "boar"), scale=1.0, hp=10, speed=2.0, kind="passive",
+                 drop=("raw_meat", 1, 3), noise="growl"),
+    "fox": dict(asset=("creatures/beast", "fox"), scale=1.3, hp=6, speed=3.2, kind="passive",
+                drop=("raw_meat", 1, 1), noise="growl"),
+    "zombie": dict(asset=("creatures/undead", "zombie"), scale=1.0, hp=18, speed=2.3, kind="hostile", damage=3,
+                   drop=("coin", 0, 2), noise="growl"),
+    "skeleton": dict(asset=("creatures/undead", "skeleton"), scale=1.0, hp=14, speed=2.4, kind="hostile", damage=2,
+                     drop=("coin", 0, 2), ranged=True, noise="hiss"),
+    "spider": dict(asset=("creatures/bug", "giant_spider"), scale=0.75, hp=14, speed=3.6, kind="hostile", damage=2,
+                   drop=("coin", 0, 1), noise="hiss"),
+    "slime": dict(asset=("creatures/slime", "slime"), scale=1.8, hp=10, speed=2.8, kind="hostile", damage=2,
+                  drop=("coin", 0, 1), hops=True, noise="hiss"),
+    "peasant": dict(asset=("characters/fantasy", "peasant"), scale=1.0, hp=20, speed=1.3, kind="villager"),
+    "merchant": dict(asset=("characters/fantasy", "merchant"), scale=1.0, hp=20, speed=1.2, kind="villager"),
+    "blacksmith": dict(asset=("characters/fantasy", "blacksmith"), scale=1.0, hp=20, speed=1.2, kind="villager"),
+}
+TRADES = {  # what each villager takes and gives
+    "peasant": [({"coin": 1}, "apple", 3), ({"coin": 2}, "bread", 3), ({"raw_meat": 3}, "coin", 1)],
+    "merchant": [({"coin": 3}, "glass", 8), ({"coin": 4}, "lamp", 2), ({"coin": 5}, "pail", 1),
+                 ({"coal": 6}, "coin", 1)],
+    "blacksmith": [({"coin": 6}, "iron_sword", 1), ({"coin": 8}, "iron_pickaxe", 1), ({"coin": 3}, "iron_ingot", 2),
+                   ({"iron_ore": 2}, "coin", 1)],
+}
+
+# --------------------------------------------------------------------------- input
+
+view = gl.window(TITLE)
+ui = imgui.Renderer(view)
+pad = touch.layer(view)
+jump_btn = pad.button((0.70, 0.78, 0.84, 1.0), name="jump")    # buttons first: they win over the look area
+mine_btn = pad.button((0.86, 0.56, 1.0, 0.76), name="mine")
+place_btn = pad.button((0.86, 0.78, 1.0, 1.0), name="place")
+use_btn = pad.button((0.86, 0.34, 1.0, 0.54), name="use")
+bag_btn = pad.button((0.90, 0.0, 1.0, 0.14), name="bag")
+move = pad.stick((0, 0.3, 0.3, 1), radius=70)
+look = pad.drag((0.3, 0.12, 0.86, 0.84))
+cam = scene.Camera(fov=70, near=0.05, far=90)
+keys, tapped = set(), set()
+
+
+def key_down(e):
+    keys.add(e.keysym.lower())
+    tapped.add(e.keysym.lower())
+
+
+view.master.bind("<KeyPress>", key_down)
+view.master.bind("<KeyRelease>", lambda e: keys.discard(e.keysym.lower()))
+
+menu = {"seed": random.randrange(10000)}
+gpu = {"models": {}, "mobs": {}, "icons": {}}
+game = {"state": "menu"}
+
+# --------------------------------------------------------------------------- the world
+
+
+def build_village(world, rng):
+    """Four huts round a well, on the flattest dry ground near the middle; returns (centre, huts)."""
+    sx, _, sz = world.size
+    ground = {blocks.id(n) for n in ("grass", "dirt", "sand", "snow")}
+    best, best_score = None, 1e9
+    for _ in range(80):
+        cx, cz = rng.randrange(26, sx - 26), rng.randrange(26, sz - 26)
+        hs, ok = [], True
+        for dx in (-9, 0, 9):
+            for dz in (-9, 0, 9):
+                y = world.top(cx + dx, cz + dz)
+                hs.append(y)
+                ok = ok and world.get(cx + dx, y - 1, cz + dz) in ground
+        score = max(hs) - min(hs) + abs(cx - sx / 2) * 0.05 + abs(cz - sz / 2) * 0.05
+        if ok and score < best_score:
+            best, best_score = (cx, cz, sorted(hs)[4]), score
+    if best is None:
+        best = (sx // 2, sz // 2, world.top(sx // 2, sz // 2))
+    cx, cz, y = best
+    # level the ground
+    world.fill((cx - 13, y, cz - 13), (cx + 13, y + 9, cz + 13), "air")
+    world.fill((cx - 13, y - 4, cz - 13), (cx + 13, y - 2, cz + 13), "dirt")
+    world.fill((cx - 13, y - 1, cz - 13), (cx + 13, y - 1, cz + 13), "grass")
+    # the well
+    world.fill((cx - 1, y - 3, cz - 1), (cx + 1, y - 1, cz + 1), "cobblestone")
+    world.fill((cx, y - 3, cz), (cx, y - 1, cz), "water")
+    for x, z in ((cx - 1, cz - 1), (cx + 1, cz - 1), (cx - 1, cz + 1), (cx + 1, cz + 1)):
+        world.fill((x, y, z), (x, y + 2, z), "log")
+    world.fill((cx - 1, y + 3, cz - 1), (cx + 1, y + 3, cz + 1), "thatch")
+    huts = []
+    for k, (ox, oz) in enumerate(((-8, -7), (7, -7), (-8, 7), (7, 7))):
+        hx, hz = cx + ox, cz + oz
+        x0, x1, z0, z1 = hx - 2, hx + 2, hz - 2, hz + 2
+        wall = ("planks", "cobblestone", "bricks", "planks")[k]
+        world.fill((x0, y - 1, z0), (x1, y - 1, z1), "planks")
+        world.fill((x0, y, z0), (x1, y + 2, z1), wall)
+        world.fill((x0 + 1, y, z0 + 1), (x1 - 1, y + 2, z1 - 1), "air")
+        for x, z in ((x0, z0), (x1, z0), (x0, z1), (x1, z1)):
+            world.fill((x, y, z), (x, y + 2, z), "log")
+        for d in range(4):  # a roof that steps in
+            world.fill((x0 - 1 + d, y + 3 + d, z0 - 1 + d), (x1 + 1 - d, y + 3 + d, z1 + 1 - d), "thatch")
+        # a door towards the well, windows on the sides
+        door = (hx, hz + (2 if oz < 0 else -2))
+        world.fill((door[0], y, door[1]), (door[0], y + 1, door[1]), "air")
+        world.set(x0, y + 1, hz, "glass")
+        world.set(x1, y + 1, hz, "glass")
+        world.set(hx + 1, y, hz - (1 if oz < 0 else -1), "torch")
+        # a path from the door to the well
+        step = 1 if cz > door[1] else -1
+        for z in range(door[1] + step, cz - step * 2, step):
+            world.set(hx, y - 1, z, "gravel")
+        for x in range(min(hx, cx), max(hx, cx) + 1):
+            if abs(x - cx) > 1:
+                world.set(x, y - 1, cz - step * 2, "gravel")
+        huts.append((hx, y, hz))
+    smith = huts[1]
+    world.set(smith[0] - 1, smith[1], smith[2] - 1, "furnace")
+    world.set(smith[0] - 1, smith[1], smith[2] + 1, "crafting_table")
+    for x, z in ((cx - 4, cz - 3), (cx + 4, cz + 3)):  # lamp posts
+        world.fill((x, y, z), (x, y + 1, z), "log")
+        world.set(x, y + 2, z, "lamp")
+    return (cx, y, cz), huts
+
+
+def new_world(seed):
+    """Makes a world a step at a time, for procgen.Loader."""
+    yield 0.0, "Painting the blocks"
+    if "r" not in gpu:
+        gpu["r"] = vx.Renderer(blocks, remesh=8)
+    yield 0.12, "Shaping the land"
+    world = vx.World(SIZE, blocks)
+    world.generate(seed)
+    yield 0.2, "Building a village"
+    rng = random.Random(seed)
+    centre, huts = build_village(world, rng)
+    world.step()
+    yield 0.25, "Meshing the world"
+    gpu["r"].build_all(world)
+    shows = sorted({it["show"] for it in ITEMS.values() if it["show"][0] == "model"})
+    for k, show in enumerate(shows):
+        if show not in gpu["models"]:
+            yield 0.3 + 0.3 * k / len(shows), f"Voxelizing a {show[2].replace('_', ' ')}"
+            gpu["models"][show] = vx.VoxelModel(procgen.build(show[1], show[2], seed=show[3]), fit=16)
+    for k, (kind, spec) in enumerate(MOBS.items()):
+        if kind not in gpu["mobs"]:
+            yield 0.6 + 0.25 * k / len(MOBS), f"Voxelizing a {kind}"
+            vm = vx.VoxelModel(procgen.build(*spec["asset"], seed=1 + k), vpm=16 / spec["scale"])
+            lo, hi = vm.bounds
+            vm.half = float(np.clip(max(hi[0] - lo[0], hi[2] - lo[2]) * spec["scale"] * 0.4, 0.25, 0.6))
+            vm.height = float(hi[1] * spec["scale"])
+            gpu["mobs"][kind] = vm
+    yield 0.9, "Drawing icons"
+    for name in ITEMS:
+        icon(name)
+    game.clear()
+    game.update(state="play", world=world, seed=seed, centre=centre, spawn=np.array(
+        [centre[0] + 0.5, centre[1], centre[2] - 4.5], np.float32), clock=0.04, time=0.0, mobs=[], drops=[],
+        arrows=[], inv=[None] * SLOTS, sel=0, cursor=None, bag=False, trade=None, msg="", msg_t=0.0, hurt=0.0,
+        spawn_t=0.0, mine=None, swing=0.0, cool=0.0)
+    respawn(first=True)
+    give("wood_pickaxe", 1)
+    give("apple", 3)
+    for kind, home in zip(("peasant", "merchant", "blacksmith"), (huts[0], huts[3], huts[1])):
+        spawn_mob(kind, np.array([home[0] + 0.5, home[1], home[2] + 0.5], np.float32), home=home)
+    say("Welcome to Blockhaven. Night falls in a few minutes: build a shelter or keep a sword ready.")
+
+
+def respawn(first=False):
+    s = game
+    s.update(pos=s["spawn"].copy(), vel=np.zeros(3, np.float32), yaw=90.0, pitch=-10.0, hp=20.0, food=20.0,
+             tired=0.0, air=10.0, top=float(s["spawn"][1]), ground=True, regen_t=0.0, starve_t=0.0, lava_t=0.0,
+             drown_t=0.0, step_t=0.0)
+    if not first:
+        s["state"] = "play"
+
+
+# --------------------------------------------------------------------------- inventory
+
+def give(name, n=1):
+    """Puts n of an item in the inventory (hotbar first); returns what didn't fit."""
+    inv, stack = game["inv"], ITEMS[name]["stack"]
+    for i, slot in enumerate(inv):
+        if n and slot and slot[0] == name and slot[1] < stack:
+            add = min(n, stack - slot[1])
+            slot[1] += add
+            n -= add
+    for i, slot in enumerate(inv):
+        if n and slot is None:
+            add = min(n, stack)
+            inv[i] = [name, add]
+            n -= add
+    return n
+
+
+def count(name):
+    return sum(slot[1] for slot in game["inv"] if slot and slot[0] == name)
+
+
+def take(name, n):
+    inv = game["inv"]
+    for i, slot in enumerate(inv):
+        if n and slot and slot[0] == name:
+            used = min(n, slot[1])
+            slot[1] -= used
+            n -= used
+            if slot[1] <= 0:
+                inv[i] = None
+
+
+def held():
+    slot = game["inv"][game["sel"]]
+    return slot[0] if slot else None
+
+
+def can_pay(cost):
+    return all(count(k) >= n for k, n in cost.items())
+
+
+def near(names, radius=4):
+    """Whether any of the named blocks is within radius of you."""
+    w, p = game["world"], game["pos"]
+    ids = [blocks.id(n) for n in names]
+    x0, x1 = max(0, int(p[0]) - radius), int(p[0]) + radius + 1
+    z0, z1 = max(0, int(p[2]) - radius), int(p[2]) + radius + 1
+    y0, y1 = max(0, int(p[1]) - radius), int(p[1]) + radius + 1
+    return bool(np.isin(w.ids[x0:x1, z0:z1, y0:y1], ids).any())
+
+
+def drop(name, n, pos, fling=1.5):
+    game["drops"].append({"item": name, "n": n, "pos": np.array(pos, np.float32), "age": 0.0,
+                          "vel": np.array([random.uniform(-fling, fling), 3.0, random.uniform(-fling, fling)],
+                                          np.float32)})
+
+
+def say(text, t=4.0):
+    game["msg"], game["msg_t"] = text, t
+
+
+def sound(name, volume=0.7, pitch=1.0, at=None):
+    return procgen.play(name, volume, pitch * random.uniform(0.94, 1.06), at=at, camera=cam if at is not None else None,
+                        reach=24)
+
+
+# --------------------------------------------------------------------------- the player
+
+def hurt(amount, why):
+    s = game
+    if s["state"] != "play" or amount <= 0:
+        return
+    s["hp"] -= amount
+    s["hurt"] = 0.4
+    s["tired"] += 0.1
+    sound("hurt", 0.7)
+    if s["hp"] <= 0:
+        s["hp"] = 0
+        s["state"] = "dead"
+        s["why"] = why
+        s["bag"], s["trade"] = False, None
+        sound("death_cry", 0.9, 0.9)
+        for i, slot in enumerate(s["inv"]):
+            if slot:
+                drop(slot[0], slot[1], s["pos"] + (0, 1, 0), 3.0)
+                s["inv"][i] = None
+
+
+def eye():
+    return game["pos"] + np.array([0, EYE, 0], np.float32)
+
+
+def facing():
+    yaw, pitch = math.radians(game["yaw"]), math.radians(game["pitch"])
+    return np.array([-math.sin(yaw) * math.cos(pitch), math.sin(pitch), -math.cos(yaw) * math.cos(pitch)], np.float32)
+
+
+def ray_box(o, d, lo, hi):
+    t0, t1 = 0.0, 1e9
+    for a in range(3):
+        if abs(d[a]) < 1e-9:
+            if o[a] < lo[a] or o[a] > hi[a]:
+                return None
+            continue
+        ta, tb = (lo[a] - o[a]) / d[a], (hi[a] - o[a]) / d[a]
+        t0, t1 = max(t0, min(ta, tb)), min(t1, max(ta, tb))
+    return t0 if t0 <= t1 else None
+
+
+def aimed_mob():
+    """The mob you're looking at within reach, and how far."""
+    o, d = eye(), facing()
+    best = None
+    for m in game["mobs"]:
+        if m["state"] == "die":
+            continue
+        vm = gpu["mobs"][m["kind"]]
+        t = ray_box(o, d, m["pos"] - (vm.half, 0, vm.half), m["pos"] + (vm.half, vm.height, vm.half))
+        if t is not None and t < REACH * 0.8 and (best is None or t < best[1]):
+            best = (m, t)
+    return best
+
+
+def break_time(block):
+    hard = block.props.get("hardness", 1.0)
+    if hard < 0:
+        return None
+    t = hard * 1.5
+    tool = ITEMS[held()]["tool"] if held() else None
+    need = block.props.get("tool")
+    if tool and tool[0] == need:
+        t /= (2.0, 4.0, 6.0)[tool[1]]
+    elif need == "pickaxe":
+        t *= 3.3
+    return t
+
+
+def drops_of(block):
+    props = block.props
+    if "drop" in props and props["drop"] is None:
+        return []
+    what = props.get("drop", block.name)
+    if what == "sapling_chance":
+        return [("apple", 1)] if random.random() < 0.12 else []
+    if props.get("tool") == "pickaxe":
+        tool = ITEMS[held()]["tool"] if held() else None
+        if not tool or tool[0] != "pickaxe" or tool[1] < props.get("tier", 0):
+            return []
+    return [(what, 1)] if what in ITEMS else []
+
+
+def physics(dt):
+    s, w = game, game["world"]
+    dx, dy = look.take()
+    s["yaw"] -= dx / pad.scale * 0.3 + (("right" in keys) - ("left" in keys)) * 110 * dt
+    s["pitch"] -= dy / pad.scale * 0.3 + (("down" in keys) - ("up" in keys)) * 90 * dt
+    s["pitch"] = max(-89.0, min(89.0, s["pitch"]))
+    mx, my = move.value
+    mx += ("d" in keys) - ("a" in keys)
+    my += ("s" in keys) - ("w" in keys)
+    yaw = math.radians(s["yaw"])
+    fwd, right = np.array([-math.sin(yaw), 0, -math.cos(yaw)]), np.array([math.cos(yaw), 0, -math.sin(yaw)])
+    fluids = w.fluids(s["pos"], HALF, HEIGHT)
+    wet, burning = "water" in fluids, "lava" in fluids
+    speed = 1.6 if burning else 2.4 if wet else 4.3
+    amount = min(1.0, math.hypot(mx, my))
+    wish = scene.normalize(fwd * -my + right * mx) * speed * amount if amount > 0.05 else np.zeros(3)
+    v = s["vel"]
+    k = 1.0 if s["ground"] else min(1.0, 8 * dt)
+    v[0] += (wish[0] - v[0]) * k
+    v[2] += (wish[2] - v[2]) * k
+    jumping = jump_btn.held or "space" in keys or "space" in tapped
+    if wet or burning:
+        v[1] = max(v[1] - 8 * dt, -2.5)
+        if jumping:
+            v[1] = min(v[1] + 26 * dt, 3.2)
+    else:
+        v[1] = max(v[1] - GRAVITY * dt, -50.0)
+        if jumping and s["ground"]:
+            v[1] = JUMP
+            s["tired"] += 0.05
+    was_ground = s["ground"]
+    pos, hits = w.move(s["pos"], v * dt, HALF, HEIGHT)
+    moved = float(np.hypot(pos[0] - s["pos"][0], pos[2] - s["pos"][2]))
+    s["pos"] = pos
+    s["ground"] = "ground" in hits
+    if "head" in hits and v[1] > 0:
+        v[1] = 0
+    if s["ground"]:
+        fall = s["top"] - pos[1]
+        if not was_ground and fall > 3.4 and not wet:
+            hurt(int(fall - 3), "You fell too far.")
+            sound("footstep_stone", 0.9, 0.6)
+        v[1] = 0
+        # walk up single blocks by yourself (on a phone, jumping while steering is fiddly)
+        if ("x" in hits or "z" in hits) and amount > 0.3 and move.value != (0, 0):
+            v[1] = JUMP
+    if s["ground"] or wet or burning:
+        s["top"] = float(pos[1])
+    else:
+        s["top"] = max(s["top"], float(pos[1]))
+    if s["ground"] and moved > 0:
+        s["step_t"] += moved
+        if s["step_t"] > 2.0:
+            s["step_t"] = 0
+            sound("footstep_stone", 0.25, 1.2)
+    # hunger, health, breath, burning
+    s["tired"] += dt * 0.025 + moved * 0.012
+    while s["tired"] >= 1.0:
+        s["tired"] -= 1.0
+        s["food"] = max(0.0, s["food"] - 1)
+    s["regen_t"] += dt
+    if s["food"] >= 16 and s["hp"] < 20 and s["regen_t"] > 3.0:
+        s["regen_t"] = 0
+        s["hp"] = min(20.0, s["hp"] + 1)
+        s["tired"] += 0.5
+    if s["food"] <= 0:
+        s["starve_t"] += dt
+        if s["starve_t"] > 4.0:
+            s["starve_t"] = 0
+            hurt(1, "You starved.")
+    head = w.block(*(int(math.floor(c)) for c in eye()))
+    if head.fluid == "water":
+        s["air"] -= dt
+        if s["air"] < 0:
+            s["drown_t"] += dt
+            if s["drown_t"] > 1.0:
+                s["drown_t"] = 0
+                hurt(2, "You drowned.")
+    else:
+        s["air"] = min(10.0, s["air"] + dt * 4)
+    if burning:
+        s["lava_t"] += dt
+        if s["lava_t"] > 0.5:
+            s["lava_t"] = 0
+            hurt(4, "You tried to swim in lava.")
+    if pos[1] < -5:
+        hurt(20, "You fell out of the world.")
+
+
+def act(dt):
+    """Mining, fighting, placing and using."""
+    s, w = game, game["world"]
+    s["cool"] -= dt
+    s["swing"] = max(0.0, s["swing"] - dt * 3)
+    for k in range(HOTBAR):
+        if str(k + 1) in tapped:
+            s["sel"] = k
+    o, d = eye(), facing()
+    hit = w.raycast(o, d, REACH)
+    s["target"] = hit
+    mob = aimed_mob()
+    if mob and hit and hit.distance < mob[1]:
+        mob = None
+    mining = mine_btn.held or "f" in keys or "f" in tapped
+    if mining and mob and s["cool"] <= 0:
+        m = mob[0]
+        it = ITEMS[held()] if held() else None
+        strike(m, it["damage"] if it else 1.0, d)
+        s["cool"], s["swing"] = 0.45, 1.0
+        s["mine"] = None
+    elif mining and hit and not mob:
+        block = blocks[hit.id]
+        need = break_time(block)
+        if s["mine"] is None or s["mine"][0] != hit.block:
+            s["mine"] = [hit.block, 0.0]
+        if need is not None:
+            s["mine"][1] += dt
+            if s["swing"] <= 0:
+                s["swing"] = 1.0
+                sound("footstep_stone", 0.3, 1.5)
+            if s["mine"][1] >= need:
+                for name, n in drops_of(block):
+                    drop(name, n, np.array(hit.block, np.float32) + 0.5, 1.0)
+                w.set(*hit.block, "air")
+                s["tired"] += 0.025
+                sound("footstep_stone", 0.6, 0.8)
+                s["mine"] = None
+    else:
+        s["mine"] = None
+    if place_btn.pressed or "r" in tapped:
+        place(hit)
+    if use_btn.pressed or "t" in tapped:
+        use(hit, mob)
+    if bag_btn.pressed or "e" in tapped:
+        s["bag"] = not s["bag"]
+        s["trade"] = None
+
+
+def place(hit):
+    s, w = game, game["world"]
+    name = held()
+    if not name or not hit:
+        return
+    it = ITEMS[name]
+    if it["pour"]:
+        return pour(hit)
+    if not it["block"]:
+        return
+    x, y, z = hit.before
+    here = w.block(x, y, z)
+    if here.solid or not w.inside(x, y, z):
+        return
+    block = blocks[it["block"]]
+    if block.solid:
+        lo, hi = np.array([x, y, z], np.float32), np.array([x + 1, y + 1, z + 1], np.float32)
+        bodies = [(s["pos"], HALF, HEIGHT)] + [(m["pos"], gpu["mobs"][m["kind"]].half, gpu["mobs"][m["kind"]].height)
+                                                for m in s["mobs"]]
+        for p, h, ht in bodies:
+            if (p[0] + h > lo[0] and p[0] - h < hi[0] and p[2] + h > lo[2] and p[2] - h < hi[2]
+                    and p[1] + ht > lo[1] and p[1] < hi[1]):
+                return
+    w.set(x, y, z, block.name)
+    take(name, 1)
+    s["swing"] = 1.0
+    sound("ui_click", 0.5, 0.7)
+
+
+def pour(hit):
+    s, w = game, game["world"]
+    x, y, z = hit.before
+    if w.block(x, y, z).solid:
+        return
+    w.set(x, y, z, ITEMS[held()]["pour"], 8)
+    s["inv"][s["sel"]] = ["pail", 1]
+    s["swing"] = 1.0
+    sound("potion_drink", 0.5, 0.6)
+
+
+def use(hit, mob):
+    s, w = game, game["world"]
+    name = held()
+    if mob and MOBS[mob[0]["kind"]]["kind"] == "villager":
+        s["trade"], s["bag"] = mob[0], False
+        mob[0]["talk"] = 4.0
+        return
+    if name and ITEMS[name]["food"]:
+        if s["food"] >= 20:
+            say("You're not hungry.", 2)
+            return
+        s["food"] = min(20.0, s["food"] + ITEMS[name]["food"])
+        take(name, 1)
+        sound("potion_drink", 0.6, 0.7)
+        say(f"You eat the {ITEMS[name]['label']}.", 2)
+        return
+    if name == "pail":
+        wet = w.raycast(eye(), facing(), REACH, fluids=True)
+        if wet and blocks[wet.id].fluid:
+            if w.level(*wet.block) < 8:
+                say("Too shallow to fill a pail.", 2)
+                return
+            fluid = blocks[wet.id].fluid
+            w.set(*wet.block, "air")
+            s["inv"][s["sel"]] = [f"{fluid}_pail", 1]
+            sound("potion_drink", 0.5, 1.2)
+        return
+    if name and ITEMS[name]["pour"] and hit:
+        return pour(hit)
+    if hit and blocks[hit.id].name in ("crafting_table", "furnace"):
+        s["bag"] = True
+
+
+def strike(m, damage, d):
+    m["hp"] -= damage
+    m["hit"] = 0.25
+    m["vel"] += np.array([d[0] * 6, 4.0, d[2] * 6], np.float32)
+    spec = MOBS[m["kind"]]
+    sound("sword_hit", 0.6, at=m["pos"])
+    if spec["kind"] == "passive":
+        m["flee"] = 5.0
+    if spec["kind"] == "villager":
+        m["flee"] = 3.0
+    if m["hp"] <= 0:
+        m["state"], m["t"] = "die", 0.0
+        sound("death_cry", 0.6, 1.3 if spec["kind"] == "passive" else 0.8, at=m["pos"])
+        if "drop" in spec:
+            what, lo, hi = spec["drop"]
+            n = random.randint(lo, hi)
+            if n:
+                drop(what, n, m["pos"] + (0, 0.5, 0))
+
+
+# --------------------------------------------------------------------------- mobs
+
+def spawn_mob(kind, pos, home=None):
+    game["mobs"].append({"kind": kind, "pos": pos, "vel": np.zeros(3, np.float32), "yaw": random.uniform(0, 360),
+                         "hp": MOBS[kind]["hp"], "t": random.uniform(0, 5), "state": "idle", "timer": 0.0,
+                         "cool": 0.0, "hit": 0.0, "flee": 0.0, "want": np.zeros(3, np.float32), "home": home,
+                         "talk": 0.0, "ground": False, "lava_t": 0.0})
+
+
+def daylight():
+    return float(np.clip(math.sin(game["clock"] * 2 * math.pi) * 3 + 0.3, 0, 1))
+
+
+def spawning(dt):
+    s, w = game, game["world"]
+    s["spawn_t"] -= dt
+    if s["spawn_t"] > 0:
+        return
+    s["spawn_t"] = 1.0
+    night = daylight() < 0.25
+    hostile = sum(1 for m in s["mobs"] if MOBS[m["kind"]]["kind"] == "hostile")
+    passive = sum(1 for m in s["mobs"] if MOBS[m["kind"]]["kind"] == "passive")
+    a, r = random.uniform(0, 2 * math.pi), random.uniform(18, 34)
+    x, z = int(s["pos"][0] + math.cos(a) * r), int(s["pos"][2] + math.sin(a) * r)
+    if not w.inside(x, 1, z) or abs(x - s["centre"][0]) + abs(z - s["centre"][2]) < 16:
+        return
+    y = w.top(x, z)
+    under = w.block(x, y - 1, z)
+    if night and hostile < 8 and under.solid:
+        kind = random.choice(["zombie", "zombie", "skeleton", "spider", "slime"])
+        spawn_mob(kind, np.array([x + 0.5, y, z + 0.5], np.float32))
+    elif not night and passive < 8 and under.name == "grass":
+        spawn_mob(random.choice(["boar", "boar", "fox"]), np.array([x + 0.5, y, z + 0.5], np.float32))
+    elif hostile < 4:  # caves: dark air with ground under it
+        yy = random.randrange(2, max(3, y - 4))
+        if w.get(x, yy, z) == 0 and w.get(x, yy + 1, z) == 0 and w.block(x, yy - 1, z).solid \
+                and w.light_at(x, yy, z) < 5:
+            spawn_mob(random.choice(["zombie", "skeleton", "spider", "slime"]),
+                      np.array([x + 0.5, yy, z + 0.5], np.float32))
+
+
+def mob_step(m, dt):
+    s, w = game, game["world"]
+    spec, vm = MOBS[m["kind"]], gpu["mobs"][m["kind"]]
+    m["t"] += dt
+    m["cool"] -= dt
+    m["hit"] -= dt
+    m["flee"] -= dt
+    m["talk"] -= dt
+    if m["state"] == "die":
+        return m["t"] < 1.2
+    to = s["pos"] - m["pos"]
+    dist = float(math.hypot(to[0], to[2])) + 1e-6
+    if dist > 60 and spec["kind"] != "villager":
+        return False
+    if spec["kind"] == "hostile" and daylight() > 0.6 and w.light_at(*(int(c) for c in m["pos"] + (0, 1, 0))) > 12 \
+            and dist > 12 and random.random() < dt * 0.1:
+        return False  # they fade away by day
+    want = np.zeros(3, np.float32)
+    clip = "idle"
+    alive = s["state"] == "play"
+    if spec["kind"] == "hostile" and alive and dist < 18:
+        if spec.get("ranged") and dist < 11:
+            if m["cool"] <= 0 and w.raycast(m["pos"] + (0, 1.5, 0), to + (0, 0.2, 0), dist) is None:
+                d = scene.normalize(to + np.array([0, EYE - 1.5 + dist * 0.06, 0], np.float32))
+                s["arrows"].append({"pos": m["pos"] + np.array([0, 1.5, 0], np.float32), "vel": d * 16, "t": 0.0})
+                m["cool"] = 2.0
+                sound("bow_shot", 0.5, at=m["pos"])
+                clip = "attack"
+            if dist < 5:
+                want = -to / dist * spec["speed"]  # back off a little
+        else:
+            want = to / dist * spec["speed"]
+            clip = "run"
+        if dist < 1.0 + vm.half and abs(to[1]) < 1.6 and m["cool"] <= 0 and not spec.get("ranged"):
+            hurt(spec["damage"], f"A {m['kind']} got you.")
+            s["vel"] += np.array([to[0] / dist * 5, 3.5, to[2] / dist * 5], np.float32)
+            m["cool"] = 1.0
+            m["state"], m["t"] = "attack", 0.0
+    elif m["flee"] > 0:
+        want = -to / dist * spec["speed"] * 1.6
+        clip = "run"
+    else:
+        m["timer"] -= dt
+        if m["timer"] <= 0:
+            m["timer"] = random.uniform(2, 6)
+            if random.random() < 0.6:
+                a = random.uniform(0, 2 * math.pi)
+                m["want"] = np.array([math.cos(a), 0, math.sin(a)], np.float32) * spec["speed"] * 0.6
+            else:
+                m["want"] = np.zeros(3, np.float32)
+            home = m["home"]
+            if home is not None and math.hypot(m["pos"][0] - home[0], m["pos"][2] - home[2]) > 7:
+                back = np.array([home[0] - m["pos"][0], 0, home[2] - m["pos"][2]], np.float32)
+                m["want"] = scene.normalize(back).astype(np.float32) * spec["speed"] * 0.6
+        want = m["want"]
+        if m["talk"] > 0:
+            want = np.zeros(3, np.float32)
+        if np.any(want):
+            clip = "walk"
+    if m["talk"] > 0:
+        m["yaw"] = math.degrees(math.atan2(to[0], to[2]))
+    elif np.any(want):
+        target = math.degrees(math.atan2(want[0], want[2]))
+        m["yaw"] += ((target - m["yaw"] + 180) % 360 - 180) * min(1.0, dt * 8)
+    v = m["vel"]
+    fluids = w.fluids(m["pos"], vm.half, vm.height)
+    hop = spec.get("hops")
+    k = min(1.0, dt * (8 if m["ground"] else 2))
+    if not hop or not m["ground"]:
+        v[0] += (want[0] - v[0]) * k
+        v[2] += (want[2] - v[2]) * k
+    else:
+        v[0] *= 0.5
+        v[2] *= 0.5
+    if fluids:
+        v[1] = min(v[1] + 20 * dt, 2.0) if "water" in fluids else max(v[1] - 6 * dt, -2.0)
+    else:
+        v[1] = max(v[1] - GRAVITY * dt, -40)
+    pos, hits = w.move(m["pos"], v * dt, vm.half, vm.height)
+    m["ground"] = "ground" in hits
+    if m["ground"]:
+        v[1] = 0
+        if hop and np.any(want) and random.random() < dt * 2:
+            v[1] = 6.5
+            v[0], v[2] = want[0] * 1.6, want[2] * 1.6
+        elif ("x" in hits or "z" in hits) and np.any(want):
+            v[1] = JUMP * 0.95
+    if "lava" in fluids:
+        m["lava_t"] += dt
+        if m["lava_t"] > 0.5:
+            m["lava_t"] = 0
+            strike(m, 4, np.zeros(3))
+    m["pos"] = pos
+    if m["state"] == "attack":
+        if m["t"] > 0.5:
+            m["state"] = "idle"
+    else:
+        m["state"] = clip
+    return True
+
+
+def arrows_step(dt):
+    s, w = game, game["world"]
+    keep = []
+    for a in s["arrows"]:
+        a["t"] += dt
+        a["vel"][1] -= 9.8 * dt
+        a["pos"] = a["pos"] + a["vel"] * dt
+        p = a["pos"]
+        if a["t"] > 4 or w.block(*(int(math.floor(c)) for c in p)).solid:
+            continue
+        me = s["pos"]
+        if abs(p[0] - me[0]) < HALF + 0.1 and abs(p[2] - me[2]) < HALF + 0.1 and me[1] < p[1] < me[1] + HEIGHT:
+            hurt(2, "A skeleton shot you.")
+            sound("arrow_hit", 0.6)
+            continue
+        keep.append(a)
+    s["arrows"] = keep
+
+
+def drops_step(dt):
+    s, w = game, game["world"]
+    keep = []
+    for d in s["drops"]:
+        d["age"] += dt
+        d["vel"][1] = max(d["vel"][1] - GRAVITY * dt, -30)
+        d["pos"], hits = w.move(d["pos"], d["vel"] * dt, 0.12, 0.25)
+        if "ground" in hits:
+            d["vel"] *= np.array([0.8, 0, 0.8], np.float32)
+        if s["state"] == "play" and d["age"] > 0.6 and np.linalg.norm(d["pos"] - (s["pos"] + (0, 0.8, 0))) < 2.0:
+            left = give(d["item"], d["n"])
+            if left < d["n"]:
+                sound("coin" if d["item"] == "coin" else "ui_click", 0.5, 1.4)
+            d["n"] = left
+        if d["n"] > 0 and d["age"] < 300:
+            keep.append(d)
+    s["drops"] = keep
+
+
+def step(dt):
+    s = game
+    s["time"] += dt
+    s["clock"] = (s["clock"] + dt / DAY) % 1.0
+    s["msg_t"] -= dt
+    s["hurt"] = max(0.0, s["hurt"] - dt)
+    if s["state"] == "play":
+        physics(dt)
+        if not s["bag"] and s["trade"] is None:
+            act(dt)
+        elif bag_btn.pressed or "e" in tapped or "escape" in tapped:
+            s["bag"], s["trade"] = False, None
+    spawning(dt)
+    s["mobs"] = [m for m in s["mobs"] if mob_step(m, dt)]
+    arrows_step(dt)
+    drops_step(dt)
+    s["world"].step(dt)
+
+
+# --------------------------------------------------------------------------- drawing
+
+def item_matrix(name, matrix, size):
+    """matrix for drawing an item size metres across, centred on matrix's origin."""
+    show = ITEMS[name]["show"]
+    if show[0] == "block":
+        return matrix @ scene.scale(size * 0.7)
+    vm = gpu["models"][show]
+    mid = (vm.bounds[0] + vm.bounds[1]) / 2
+    return matrix @ scene.scale(size / vm.size) @ scene.translate(*(-mid))
+
+
+def draw_item(r, name, matrix, size=0.4, light=1.0):
+    show = ITEMS[name]["show"]
+    m = item_matrix(name, matrix, size)
+    if show[0] == "block":
+        r.draw_block(show[1], m, light)
+    else:
+        gpu["models"][show].draw(r, m, light=light)
+
+
+def icon_pose(vm):
+    """Turns a model so its broad side faces the camera (down -z) and its long side lies corner to corner."""
+    ext = vm.bounds[1] - vm.bounds[0]
+    thin, long_axis = int(np.argmin(ext)), int(np.argmax(ext))
+    face = (scene.rotate_y(90), scene.rotate_x(90), np.identity(4, np.float32))[thin]
+    along = face[:3, :3] @ np.eye(3)[long_axis]
+    roll = 45 - math.degrees(math.atan2(along[1], along[0]))
+    return scene.rotate_x(12) @ scene.rotate_y(-18) @ scene.rotate_z(roll) @ face
+
+
+def icon(name):
+    """The item's icon: a texture id, drawn once into a render target."""
+    if name in gpu["icons"]:
+        return gpu["icons"][name]
+    r = gpu["r"]
+    target = scene.RenderTarget(ICON, ICON)
+    show = ITEMS[name]["show"]
+    if show[0] == "block":
+        icam = scene.Camera(position=(2.2, 1.8, 2.2), target=(0, 0, 0), fov=30, near=0.1, far=20)
+        m = np.identity(4, np.float32)
+    else:
+        icam = scene.Camera(position=(0, 0, 3.2), target=(0, 0, 0), fov=30, near=0.1, far=20)
+        m = icon_pose(gpu["models"][show])
+    frame = SimpleNamespace(width=ICON, height=ICON)
+    with target:
+        scene.clear((0, 0, 0, 0))
+        r.begin(icam, frame, fog=1000)
+        draw_item(r, name, m, 1.05 if show[0] == "model" else 1.0, 1.35)
+        r.end()
+    gpu["icons"][name] = target
+    return target
+
+
+def sky():
+    day = daylight()
+    night, noon, dusk = np.array([0.02, 0.03, 0.08]), np.array([0.55, 0.74, 0.96]), np.array([0.95, 0.55, 0.35])
+    c = night + (noon - night) * day
+    edge = max(0.0, 1 - abs(day - 0.35) * 4)
+    return c * (1 - edge * 0.5) + dusk * edge * 0.5
+
+
+def draw_world(f):
+    s, r, w = game, gpu["r"], game["world"]
+    e = eye()
+    cam.position = e
+    cam.target = e + facing()
+    a = s["clock"] * 2 * math.pi
+    sun = (-math.cos(a) * 0.8, -max(0.25, abs(math.sin(a))), 0.35)
+    colour = sky()
+    scene.clear((*colour, 1))
+    r.begin(cam, f, sky=colour, sun=sun, daylight=daylight(), fog=70)
+    r.draw_world(w)
+    for d in s["drops"]:
+        p = d["pos"] + (0, 0.25 + 0.06 * math.sin(s["time"] * 3 + d["age"]), 0)
+        light = 0.25 + 0.75 * w.light_at(*(int(c) for c in d["pos"])) / 15
+        draw_item(r, d["item"], scene.translate(*p) @ scene.rotate_y(s["time"] * 80 + d["age"] * 30), 0.32, light)
+    for m in s["mobs"]:
+        if np.linalg.norm(m["pos"] - s["pos"]) > 50:
+            continue
+        spec, vm = MOBS[m["kind"]], gpu["mobs"][m["kind"]]
+        light = 0.3 + 0.7 * w.light_at(*(int(c) for c in m["pos"] + (0, 0.5, 0))) / 15
+        if m["hit"] > 0:
+            light *= 2.2
+        clip = m["state"] if m["state"] in vm.clips else "idle"
+        t = m["t"]
+        if clip == "die":
+            t = min(t, vm.clip_length("die") - 1e-3)
+        vm.draw(r, procgen.yaw_matrix(*m["pos"], m["yaw"]) @ scene.scale(spec["scale"]), clip=clip, time=t,
+                light=light)
+    for a_ in s["arrows"]:
+        d = scene.normalize(a_["vel"])
+        yaw, pitch = math.degrees(math.atan2(d[0], d[2])), math.degrees(math.asin(max(-1, min(1, d[1]))))
+        draw_item(r, "stick", scene.translate(*a_["pos"]) @ scene.rotate_y(yaw) @ scene.rotate_x(90 - pitch), 0.5)
+    hit = s.get("target")
+    if hit and s["state"] == "play":
+        mine = s["mine"]
+        k = mine[1] / max(1e-3, break_time(blocks[hit.id]) or 1e9) if mine and mine[0] == hit.block else 0
+        r.draw_outline(hit.block, (k, 0, 0, 0.55 + 0.45 * k))
+    # what you hold, in front of the camera and never inside a wall
+    name = held()
+    if name and s["state"] == "play":
+        g.glClear(g.GL_DEPTH_BUFFER_BIT)
+        inv_view = np.linalg.inv(np.asarray(cam.view_matrix(), np.float32))
+        sw = math.sin(s["swing"] * math.pi)
+        bob = math.sin(s["step_t"] * math.pi) * 0.02
+        light = 0.35 + 0.65 * w.light_at(*(int(c) for c in e)) / 15
+        hand = inv_view @ scene.translate(0.42, -0.36 + bob - sw * 0.1, -0.7 + sw * 0.1) @ scene.rotate_x(-sw * 50)
+        if ITEMS[name]["show"][0] == "block":
+            r.draw_block(ITEMS[name]["show"][1], hand @ scene.rotate_y(30) @ scene.scale(0.28), light)
+        else:
+            draw_item(r, name, hand @ scene.rotate_y(-80) @ scene.rotate_z(30), 0.45, light)
+    r.end()
+
+
+def slot_button(i, size=44):
+    """One inventory slot as an image button; returns whether it was clicked."""
+    slot = game["inv"][i]
+    imgui.push_id(i)
+    if slot:
+        clicked = imgui.image_button("slot", icon(slot[0]).texture.id, (size, size), (0, 1), (1, 0),
+                                     (0.1, 0.1, 0.12, 0.8))
+    else:
+        clicked = imgui.button("##empty", (size + 8, size + 8))
+    p0, p1 = imgui.get_item_rect_min(), imgui.get_item_rect_max()
+    dl = imgui.get_window_draw_list()
+    if slot:
+        mark = ITEMS[slot[0]]["mark"]
+        if mark:
+            dl.add_rect_filled((p0[0] + 4, p0[1] + 4), (p0[0] + 11, p0[1] + 11), imgui.color_u32(*mark, 1.0))
+        if slot[1] > 1:
+            dl.add_text((p1[0] - 20, p1[1] - 17), imgui.color_u32(1, 1, 1, 1), str(slot[1]))
+        if imgui.is_item_hovered():
+            imgui.set_tooltip(ITEMS[slot[0]]["label"])
+    if i == game["sel"]:
+        dl.add_rect(p0, p1, imgui.color_u32(1, 1, 0.4, 1), 3, 3)
+    imgui.pop_id()
+    return clicked
+
+
+def hud(f):
+    s = game
+    w, h = f.width, f.height
+    dl = imgui.get_foreground_draw_list()
+    if s["hurt"] > 0:
+        dl.add_rect_filled((0, 0), (w, h), imgui.color_u32(0.8, 0, 0, s["hurt"] * 0.8))
+    if game["world"].block(*(int(math.floor(c)) for c in eye())).fluid == "water":
+        dl.add_rect_filled((0, 0), (w, h), imgui.color_u32(0.1, 0.25, 0.6, 0.35))
+    cx, cy = w / 2, h / 2
+    dl.add_line((cx - 10, cy), (cx + 10, cy), imgui.color_u32(1, 1, 1, 0.8), 2)
+    dl.add_line((cx, cy - 10), (cx, cy + 10), imgui.color_u32(1, 1, 1, 0.8), 2)
+    for btn, label in ((jump_btn, "JUMP"), (mine_btn, "MINE"), (place_btn, "PLACE"), (use_btn, "USE"),
+                       (bag_btn, "BAG")):
+        x0, y0, x1, y1 = btn.rect()
+        dl.add_circle_filled(((x0 + x1) / 2, (y0 + y1) / 2), min(x1 - x0, y1 - y0) * 0.36,
+                             imgui.color_u32(1, 1, 1, 0.25 if btn.held else 0.12))
+        dl.add_text(((x0 + x1) / 2 - 4 * len(label), (y0 + y1) / 2 - 7), imgui.color_u32(1, 1, 1, 0.85), label)
+    # status
+    imgui.set_next_window_pos((10, 10))
+    imgui.set_next_window_bg_alpha(0.45)
+    imgui.begin("status", None, imgui.WindowFlags_.no_decoration | imgui.WindowFlags_.always_auto_resize
+                | imgui.WindowFlags_.no_inputs)
+    imgui.push_style_color(imgui.Col_.plot_histogram, (0.85, 0.15, 0.15, 1))
+    imgui.progress_bar(s["hp"] / 20, (200, 0), f"health {int(s['hp'])}")
+    imgui.pop_style_color()
+    imgui.push_style_color(imgui.Col_.plot_histogram, (0.8, 0.55, 0.2, 1))
+    imgui.progress_bar(s["food"] / 20, (200, 0), f"food {int(s['food'])}")
+    imgui.pop_style_color()
+    if s["air"] < 10:
+        imgui.push_style_color(imgui.Col_.plot_histogram, (0.3, 0.6, 1.0, 1))
+        imgui.progress_bar(max(0.0, s["air"]) / 10, (200, 0), "air")
+        imgui.pop_style_color()
+    hour = (s["clock"] * 24 + 6) % 24
+    imgui.text(f"{int(hour):02d}:{int(hour % 1 * 60):02d}  {'day' if daylight() > 0.3 else 'night'}")
+    if s["msg_t"] > 0:
+        imgui.text_wrapped(s["msg"])
+    imgui.end()
+    # hotbar
+    size = 44
+    imgui.set_next_window_pos((w / 2, h - 6), imgui.Cond_.always, (0.5, 1.0))
+    imgui.set_next_window_bg_alpha(0.4)
+    imgui.begin("hotbar", None, imgui.WindowFlags_.no_decoration | imgui.WindowFlags_.always_auto_resize
+                | imgui.WindowFlags_.no_move)
+    for i in range(HOTBAR):
+        if i:
+            imgui.same_line()
+        if slot_button(i, size):
+            s["sel"] = i
+    imgui.end()
+
+
+def window(title, width, height=0.0):
+    """A centred window width pixels wide (at most the screen's) and height of the screen tall (0: fit)."""
+    f = gpu["frame"]
+    imgui.set_next_window_pos((f.width / 2, f.height / 2), imgui.Cond_.always, (0.5, 0.5))
+    imgui.set_next_window_size((min(width, f.width * 0.95), f.height * height))
+    return imgui.begin(title, None, imgui.WindowFlags_.no_collapse | imgui.WindowFlags_.no_move
+                       | imgui.WindowFlags_.no_resize)
+
+
+def cost_text(cost):
+    return " + ".join(f"{n} {ITEMS[k]['label']}" for k, n in cost.items())
+
+
+def bag():
+    s = game
+    window("Bag and crafting", 640, 0.94)
+    imgui.text("Tap a slot to pick it up, then another to put it there.")
+    for row in range(SLOTS // HOTBAR):
+        for col in range(HOTBAR):
+            i = ((row + 1) % (SLOTS // HOTBAR)) * HOTBAR + col  # the hotbar is the bottom row
+            if col:
+                imgui.same_line()
+            if slot_button(i, 36):
+                s["cursor"], s["inv"][i] = s["inv"][i], s["cursor"]
+                if s["cursor"] and s["inv"][i] and s["cursor"][0] == s["inv"][i][0]:
+                    room = ITEMS[s["inv"][i][0]]["stack"] - s["inv"][i][1]
+                    moved = min(room, s["cursor"][1])
+                    s["inv"][i][1] += moved
+                    s["cursor"][1] -= moved
+                    if s["cursor"][1] <= 0:
+                        s["cursor"] = None
+    if s["cursor"]:
+        imgui.text(f"Holding {s['cursor'][1]} {ITEMS[s['cursor'][0]]['label']}")
+    stations = {None, "table" if near(["crafting_table"]) else None, "furnace" if near(["furnace"]) else None}
+    imgui.separator_text("Craft")
+    imgui.text_disabled("Near a crafting table: tools and more. Near a furnace: smelting (it burns coal).")
+    imgui.begin_child("recipes", (0, -50))
+    for k, (where, need, out, n) in enumerate(RECIPES):
+        if where not in stations:
+            continue
+        ok = can_pay(need)
+        imgui.push_id(k)
+        if not ok:
+            imgui.begin_disabled()
+        if imgui.button("Make", (70, 0)):
+            for name, c in need.items():
+                take(name, c)
+            left = give(out, n)
+            if left:
+                drop(out, left, s["pos"] + (0, 1, 0))
+            sound("ui_click", 0.6)
+        if not ok:
+            imgui.end_disabled()
+        imgui.same_line()
+        imgui.text(f"{n} {ITEMS[out]['label']}  <-  {cost_text(need)}")
+        imgui.pop_id()
+    imgui.end_child()
+    if imgui.button("Close", (-1, 40)):
+        s["bag"] = False
+    imgui.end()
+    if not s["bag"] and s["cursor"]:
+        left = give(*s["cursor"])
+        if left:
+            drop(s["cursor"][0], left, s["pos"] + (0, 1, 0))
+        s["cursor"] = None
+
+
+def trade():
+    s = game
+    m = s["trade"]
+    m["talk"] = 2.0
+    window(f"The {m['kind']}", 520)
+    imgui.text_wrapped({"peasant": "Fresh from the orchard! Coins, or meat if you've got it.",
+                        "merchant": "Glass, lamps, pails. And I'll buy coal.",
+                        "blacksmith": "Iron's my trade. Bring coins or ore."}[m["kind"]])
+    imgui.text(f"You have {count('coin')} coins.")
+    for k, (cost, out, n) in enumerate(TRADES[m["kind"]]):
+        imgui.push_id(k)
+        ok = can_pay(cost)
+        if not ok:
+            imgui.begin_disabled()
+        if imgui.button("Trade", (80, 0)):
+            for name, c in cost.items():
+                take(name, c)
+            left = give(out, n)
+            if left:
+                drop(out, left, s["pos"] + (0, 1, 0))
+            sound("coin", 0.7)
+        if not ok:
+            imgui.end_disabled()
+        imgui.same_line()
+        imgui.text(f"{n} {ITEMS[out]['label']}  for  {cost_text(cost)}")
+        imgui.pop_id()
+    if imgui.button("Goodbye", (-1, 40)) or np.linalg.norm(m["pos"] - s["pos"]) > 6 or m["state"] == "die":
+        s["trade"] = None
+    imgui.end()
+
+
+def draw(f):
+    gpu["frame"] = f
+    dt = min(f.dt, 0.05)
+    state = game["state"]
+    if state == "loading":
+        if not game["loader"].run():
+            game["loader"].screen(f, ui, (0.05, 0.07, 0.1, 1), TITLE)
+            tapped.clear()
+            return
+        state = game["state"]
+    if state in ("play", "dead"):
+        step(dt)
+        draw_world(f)
+    else:
+        scene.clear((0.08, 0.12, 0.18, 1))
+    ui.new_frame(f)
+    if state == "play":
+        hud(f)
+        if game["bag"]:
+            bag()
+        elif game["trade"] is not None:
+            trade()
+    elif state == "dead":
+        window("You died", 420)
+        imgui.text_wrapped(game.get("why", ""))
+        imgui.text_wrapped("Your things are where you fell.")
+        if imgui.button("Wake up in the village", (-1, 48)):
+            respawn()
+        imgui.end()
+    else:
+        window(TITLE, 480)
+        imgui.text_wrapped("A world of blocks to dig and build in: generated hills, caves, rivers and a village. "
+                           "Craft tools, smelt ore, keep fed, and keep out of the dark at night.")
+        _, menu["seed"] = imgui.input_int("world seed", menu["seed"])
+        imgui.text_wrapped("Left thumb moves, right thumb looks; JUMP, MINE, PLACE, USE and BAG are on the right. "
+                           "Keys: WASD, arrows, space, F mine, R place, T use, E bag, 1-9.")
+        if imgui.button("Start", (-1, 48)):
+            game["state"] = "loading"
+            game["loader"] = procgen.Loader(new_world(menu["seed"]), "Making a world")
+        imgui.end()
+    ui.render()
+    tapped.clear()
+
+
+gl.run(view, draw)

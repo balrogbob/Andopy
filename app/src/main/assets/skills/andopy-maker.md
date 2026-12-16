@@ -11,7 +11,7 @@ camera, HUD or level loader: the maker has them. Write scripts and edit `game.js
 
 ```python
 from andopy_gui.maker import project
-p = project.new("games/mine", preset="crypt")     # presets: crypt, village, skirmish, contact (or None)
+p = project.new("games/mine", preset="crypt")     # presets: crypt, village, skirmish, contact, frontier
 p = project.load("games/mine")
 lv = p.levels[0]
 p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
@@ -65,7 +65,10 @@ shows combos for it. Crypt Crawler places two, and Village Quest's captain hands
   - `name`
   - `generator`: `{"asset", "variant", "seed", "params"}`, any level asset (`project.LEVEL_ASSETS`:
     dungeon/dungeon, castle/castle, tomb/tomb, walkable/mall, arena/interior, region/medieval,
-    landing/site, ...). `params` are the asset's registry params.
+    landing/site, voxel/world, ...). `params` are the asset's registry params. `voxel/world` is a world
+    of 1 m blocks (andopy_voxel): variant hills, islands, mountains, plains or forest, params
+    `{"size": "small"|"medium"|"large"}`; walkers step up a block at a time, foes and chests go on the
+    surface, and the level's `voxels` is the andopy_voxel.World (scripts can `set` blocks in it).
   - `encounters`: `{"on", "level", "difficulty", "density"}`. Foes, loot, keys and locked doors are
     placed by procibattle.
   - `environment`: `{"sky", "weather", "dark"}`, each `"auto"` or a name.

@@ -186,6 +186,7 @@ class Level:
     [(pos, colour, range)], outdoor, dark, start (position as a numpy array, heading in degrees).
 
     Headings, here and on entities, are degrees about y with 0 facing +z (models face +z as built)."""
+    step_up = STEP_UP   # metres a walker steps up or down in one move
 
     def __init__(self, spec, model, data, grid, team="blue"):
         from procibattle.views import without_parts
@@ -245,7 +246,7 @@ class Level:
                 continue
             x, z = float(p[0] + dx), float(p[2] + dz)
             n = self.grid.node_at(x, float(p[1]), z)
-            if n is not None and abs(float(self.grid.node_y[n]) - float(p[1])) <= STEP_UP \
+            if n is not None and abs(float(self.grid.node_y[n]) - float(p[1])) <= self.step_up \
                     and not self.barred(x, float(p[1]), z):
                 return np.array([x, float(self.grid.node_y[n]), z], dtype=np.float32)
         return p
@@ -346,7 +347,7 @@ class Level:
 
     def can_stand(self, pos):
         n = self.grid.node_at(float(pos[0]), float(pos[1]), float(pos[2]))
-        return n is not None and abs(float(self.grid.node_y[n]) - float(pos[1])) <= STEP_UP
+        return n is not None and abs(float(self.grid.node_y[n]) - float(pos[1])) <= self.step_up
 
     def path(self, a, b):
         return self.grid.path(tuple(float(v) for v in a), tuple(float(v) for v in b))
@@ -360,7 +361,7 @@ class Level:
         for k in range(1, n + 1):
             q = a + v * (k / n)
             node = self.grid.node_at(float(q[0]), y, float(q[2]))
-            if node is None or abs(float(self.grid.node_y[node]) - y) > STEP_UP:
+            if node is None or abs(float(self.grid.node_y[node]) - y) > self.step_up:
                 return False
             y = float(self.grid.node_y[node])
         return True
@@ -392,6 +393,9 @@ def build(spec, team="blue"):
     """Makes the level in spec a step at a time: a generator for procgen.Loader, yielding (progress, what's
     next); the Loader's result is the Level."""
     gen = spec["generator"]
+    if gen["asset"].split("/")[0] == "voxel":
+        from andopy_gui.maker import voxel_level
+        return (yield from voxel_level.build(spec))
     yield 0.0, f"Building the {proj.level_label(gen['asset']).lower()}"
     model = make_model(gen)
     yield 0.25, "Painting its textures"

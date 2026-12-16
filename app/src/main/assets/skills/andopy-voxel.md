@@ -1,0 +1,74 @@
+---
+name: andopy-voxel
+summary: Block (voxel) worlds in Andopy with the built-in andopy_voxel module (stb_voxel_render, stb_perlin and stb_image in native code): generated terrain of 1 m blocks, digging and building, light, finite flowing water and lava, rays and body movement, and procibattle models as 16-voxels-per-metre voxel models. Read before writing a block game.
+---
+# Block worlds: `andopy_voxel`
+
+`andopy_voxel` is built into Andopy (no install): a world of 1 m blocks kept in native code, meshed with
+Sean Barrett's stb_voxel_render (public domain) and drawn with its shaders on OpenGL ES 3.0. Python only
+says what changes. It works with `andopy_gui.gl` and `scene`, and on a PC with andopy-pc. Axes are
+Andopy's: y up, metres.
+
+```python
+import andopy_voxel as vx
+from andopy_gui import gl, scene
+
+view = gl.window("Blocks")
+blocks = vx.default_blocks()             # stone, dirt, grass, sand, water, lava, logs, leaves, ores, torches...
+world = vx.World((128, 64, 128), blocks) # x, y (up, at most 250), z
+world.generate(seed=1)                   # hills, caves, rivers, sea, trees, ore (stb_perlin)
+cam = scene.Camera(position=(64, 40, 64), target=(70, 30, 70), far=90)
+r = None
+
+def draw(f):
+    global r
+    r = r or vx.Renderer(blocks)         # make GL things while GL runs
+    world.step(f.dt)                     # fluids flow, light catches up
+    scene.clear((0.62, 0.78, 0.95, 1))
+    r.begin(cam, f, daylight=1.0)        # sky= (fog colour), sun=, fog= (far distance)
+    r.draw_world(world)                  # meshes a few changed chunks a frame, nearest first
+    r.end()
+
+gl.run(view, draw)
+```
+
+## Blocks
+- `Blocks.add(name, textures, solid=True, fluid=None, shape="cube", emit=0, glow=False, **props)`:
+  textures is one tile for all faces, `(top, side, bottom)`, or `{"up":..., "side":..., "south":...}`.
+  Tiles are procibattle material names (stone, planks, brick, thatch, ashlar...) plus grass_side, ores,
+  furnace and crafting tiles, sprites (tall_grass, flower, torch); `vx.paint_tile(name)` paints one.
+- shapes: cube, cross (plants, torches), leaves, transparent (glass). `fluid="water"|"lava"`.
+  `emit` (0-15) is block light; `glow` draws it full bright. Extra keyword props are yours:
+  `blocks["stone"].hardness`, `.drop`, `.tool` (default_blocks sets these).
+- At most 255 kinds; `blocks.id("stone")`, `blocks[3]`.
+
+## The world
+- `get(x, y, z)` id, `block(x, y, z)` Block, `set(x, y, z, "stone")` (or `"air"`), `fill(a, b, block)`,
+  `top(x, z)` (the height to stand at), `level(x, y, z)` (fluid 1-8), `light_at(x, y, z)` (0-15).
+- `world.ids`, `world.meta`, `world.light`: numpy views (x, z, y) of the C arrays. After writing
+  them directly call `world.touched()`.
+- Fluids are finite: a pail of water (level 8) spreads out thinner and runs downhill, it doesn't
+  multiply. Lava flows slower; water meeting lava makes obsidian (a source) or cobblestone.
+  `world.step(dt)` moves them (`fluid_rate` steps a second); `world.settle()` runs them till they stop.
+- `raycast(origin, direction, distance=6)` -> `Hit(block, before, id, distance)` or None (`before` is
+  the cell in front: where a placed block goes). `fluids=True` hits water and lava too.
+- `move(pos, delta, half=0.3, height=1.8)` -> `(pos, hits)`: a box standing at pos (its feet) moved
+  against the blocks; hits holds "x", "z", "ground", "head". `fluids(pos)` -> {"water", "lava"}.
+- `save(path)` / `World.load(path)` (numpy .npz with block names).
+
+## Drawing
+- `Renderer(blocks)`: `begin(camera, frame, sky, sun, daylight, fog)`, `draw_world(world)`,
+  `draw_block(block, matrix, light)` (a held or dropped block, 1 m, centred), `draw_outline(cell)`,
+  `end()`. `build_all(world)` meshes everything now (behind a loading screen).
+- `VoxelModel(procgen.build("creatures/beast", "boar"), vpm=16)`: a procibattle model as coloured
+  voxels, 16 to the metre, one mesh per part, so its clips play:
+  `model.draw(r, matrix, clip="walk", time=t, light=0.8)`. `fit=16` instead gives 16 voxels along the
+  longest side (items: an apple and a sword both get 16); `model.size` is that side in metres.
+- Draw VoxelModels and blocks between `begin` and `end`. Drawing to a `scene.RenderTarget` works
+  (item icons): pass a frame with width and height.
+
+## Example
+`voxel_survival.py` (Blockhaven) is a small survival game: mining with tool tiers, placing, crafting
+and smelting, health, hunger, breath, fall damage, pails of water and lava, day and night, monsters,
+animals and trading villagers, all from procibattle models. The game maker has a "Voxel world"
+level kind (`voxel/world`) and the Block Frontier preset.

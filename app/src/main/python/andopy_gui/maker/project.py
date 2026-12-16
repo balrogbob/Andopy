@@ -54,8 +54,9 @@ LEVEL_ASSETS = [
     ("arena/interior", "RTS arena"), ("interior/room", "Room"), ("region/medieval", "Medieval region"),
     ("region/western", "Western region"), ("region/modern", "Modern region"), ("region/cyber", "Cyber region"),
     ("region/alien", "Alien settlement"), ("landing/site", "Planet landing site"),
+    ("voxel/world", "Voxel world (blocks)"),
 ]
-OUTDOOR_KITS = ("region", "landing", "sports")
+OUTDOOR_KITS = ("region", "landing", "sports", "voxel")
 SKIES = ("auto", "day", "dawn", "dusk", "night", "overcast", "storm")
 WEATHERS = ("none", "drizzle", "rain", "storm", "snow", "blizzard", "hail", "fog", "sandstorm", "ashfall",
             "embers", "autumn")

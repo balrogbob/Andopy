@@ -22,7 +22,7 @@ No ads, no accounts, no "premium" packages. Licensed under Apache 2.0.
 - **Export as an app:** turn a script and its folder into a standalone, signed APK you can install, share or publish, built on the phone and offline. See [Exporting apps](#exporting-apps).
 - Every program runs in its own process with a fresh interpreter, so a crash or infinite loop can never take the editor down with it.
 
-Python 3.13 is provided by [Chaquopy](https://github.com/chaquo/chaquopy) (MIT license). Dear ImGui and cimgui are MIT licensed. On a PC, windows come from [GLFW](https://www.glfw.org/) (zlib license) and compiling uses [Cython](https://cython.org/) (Apache 2.0). Sound uses [miniaudio](https://github.com/mackron/miniaudio) and [stb_vorbis](https://github.com/nothings/stb) (both public domain or MIT-0/MIT). The editor is [Sora Editor](https://github.com/Rosemoe/sora-editor) (LGPL 2.1) with the MagicPython TextMate grammar (MIT license).
+Python 3.13 is provided by [Chaquopy](https://github.com/chaquo/chaquopy) (MIT license). Dear ImGui and cimgui are MIT licensed. On a PC, windows come from [GLFW](https://www.glfw.org/) (zlib license) and compiling uses [Cython](https://cython.org/) (Apache 2.0). Sound uses [miniaudio](https://github.com/mackron/miniaudio) and [stb_vorbis](https://github.com/nothings/stb) (both public domain or MIT-0/MIT). Block worlds use [stb_voxel_render, stb_perlin and stb_image](https://github.com/nothings/stb) (public domain), vendored in `app/src/main/cpp/stb/`. The editor is [Sora Editor](https://github.com/Rosemoe/sora-editor) (LGPL 2.1) with the MagicPython TextMate grammar (MIT license).
 
 ## Download
 
@@ -70,6 +70,25 @@ stream.write(samples)
 ```
 
 Mixing happens in native code, so a busy Python loop doesn't make sound stutter; Python pushes samples rather than running on the audio thread. Sound stops when the program ends. `tkinter`'s `bell()` beeps. The library is `app/src/main/cpp/andopy_audio.c`, loaded with `ctypes`, so it doesn't depend on the Python version.
+
+## Block worlds
+
+`andopy_voxel` is a built-in module for worlds of 1 m blocks: terrain generated with stb_perlin (hills, mountains, caves, rivers, a sea, trees and ore), digging and building, light from the sky and from torches, finite water and lava that flow (water meeting lava turns to stone), rays and body movement against the blocks, and saving. The world lives in native code (`app/src/main/cpp/andopy_voxel.c`, on [stb_voxel_render](https://github.com/nothings/stb)) and is drawn with stb_voxel_render's shaders on OpenGL ES 3.0, a few changed chunks remeshed each frame. Procibattle models become voxel models at 16 voxels to the metre (items at 16 voxels along their longest side) and keep their animations:
+
+```python
+import andopy_voxel as vx
+
+blocks = vx.default_blocks()
+world = vx.World((128, 64, 128), blocks)
+world.generate(seed=1)
+world.set(10, world.top(10, 10), 10, "torch")
+hit = world.raycast(eye, forward)            # .block, .before (where to place), .id
+pos, hits = world.move(pos, velocity * dt)   # "ground", "head", "x", "z"
+r = vx.Renderer(blocks)                      # then r.begin(camera, frame); r.draw_world(world); r.end()
+boar = vx.VoxelModel(procgen.build("creatures/beast", "boar"))   # boar.draw(r, matrix, clip="walk", time=t)
+```
+
+The example `voxel_survival.py` (Blockhaven) is a small survival game on it: break and place blocks, craft tools at a crafting table and smelt ore at a furnace, keep fed, mind fall damage, lava and drowning, carry water and lava in a pail, and trade coins with villagers. Animals roam by day and monsters by night and in dark caves; all of them, and every item, are procibattle models as voxels. `tests/voxel/test_voxel.py` checks the library without a GPU.
 
 ### OpenGL ES
 
@@ -170,19 +189,20 @@ def draw(f):
 gl.run(view, draw)
 ```
 
-Three example games use it with Dear ImGui and multitouch. Each shows a loading screen while it generates, and plays generated sounds and music:
+Four example games use it with Dear ImGui and multitouch. Each shows a loading screen while it generates, and plays generated sounds and music:
 
 | Example | Game |
 |---|---|
 | `fps_crypt.py` | First-person dungeon crawler. Each level is generated (dungeon, crypt, prison, sewer, cave or mine) with doors that open as you come near, torch and brazier lights, traps, chests, gold and potions. Slimes, skeletons, goblins, spiders and orcs chase you through the corridors; you cast bolts from a staff held in your hands, and hits leave sparks, scorch marks and blood. Move with the left thumb, look with the right; there are FIRE and USE buttons, a minimap, and stairs down to a harder level. |
 | `rts_skirmish.py` | Real-time strategy against a computer opponent. Drag to scroll and pinch to zoom; tap to select, move and attack, or box-select. Train soldiers and three kinds of tank, and build refineries and gun turrets. Includes health bars, a minimap and enemy attack waves. Fight on an open field or inside a generated arena (bunker, foundry, ruins or cavern) with corridors, choke points, high ground and resource sites; units find their way round the walls. Each battle has its own weather and sky; tanks leave tracks, explode into burning wrecks and switch to simpler models far away. Destroy the enemy HQ to win. |
+| `voxel_survival.py` | Blockhaven: a survival game in a generated world of blocks (see [Block worlds](#block-worlds)). Mine with the MINE button (tools of wood, stone and iron mine faster and get ore), PLACE blocks, open the BAG to craft, USE to eat, fill and pour a pail, or trade with villagers. Health, hunger, breath, fall damage, day and night, animals, monsters and skeleton archers. |
 | `rpg_village.py` | Third-person role-playing game: a village in a clearing among forested hills, with a pond and passing weather. Talk to the guard, merchant, smith and priest, or walk into the tavern to talk to its innkeeper and patrons and buy food. Fight the bandits at their camp and the wolves in the woods, recover the strongbox for the reward, and buy potions and weapon upgrades. The priest sends you down into the crypt behind the chapel: a generated dungeon whose foes, boss, loot, keys and locked doors are placed by `procibattle.encounters`. Item icons in the bag are drawn with a render target. |
 
-`tests/games/test_games.py` runs the three games offscreen on Mesa with scripted touches and keys (through `tests/games/harness.py`) and checks the procgen layer. `tools/sync_procibattle.py /path/to/procibattle` updates the bundled copy (`app/src/main/python/procibattle/VERSION` names the commit).
+`tests/games/test_games.py` runs the games offscreen on Mesa with scripted touches and keys (through `tests/games/harness.py`) and checks the procgen layer. `tools/sync_procibattle.py /path/to/procibattle` updates the bundled copy (`app/src/main/python/procibattle/VERSION` names the commit).
 
 ### Game maker
 
-`game_maker.py` (on a PC, `andopy maker`) is a game maker built on the same layers, with Python as its scripting language. A game is a folder holding `game.json` and its scripts. `game.json` sets how the game plays (first person, third person, or commander: top-down, giving orders to units), the player, and a list of levels. Each level comes from a generator: a dungeon, castle, tomb or pyramid, a medieval, modern or cyber building, a mall, school, hospital, ship or spaceship, an RTS arena, a region, or a planet landing site. You pick its seed and settings, and choose whether foes, loot, keys and locked doors are placed for you. You can also place things by hand, keep them where you want them with an anchor (the start, the far end, a spot in the level), and give them behaviour in Python:
+`game_maker.py` (on a PC, `andopy maker`) is a game maker built on the same layers, with Python as its scripting language. A game is a folder holding `game.json` and its scripts. `game.json` sets how the game plays (first person, third person, or commander: top-down, giving orders to units), the player, and a list of levels. Each level comes from a generator: a dungeon, castle, tomb or pyramid, a medieval, modern or cyber building, a mall, school, hospital, ship or spaceship, an RTS arena, a region, a planet landing site, or a voxel world of blocks. You pick its seed and settings, and choose whether foes, loot, keys and locked doors are placed for you. You can also place things by hand, keep them where you want them with an anchor (the start, the far end, a spot in the level), and give them behaviour in Python:
 
 ```python
 from andopy_gui import maker

@@ -39,6 +39,9 @@ jobs:
           python -m pip install --quiet numpy
           python tests/audio/test_audio.py
 
+      - name: Voxel library test (Python, builds stb_voxel_render and stb_perlin with gcc)
+        run: python tests/voxel/test_voxel.py
+
       - name: OpenGL ES library test (Python, builds it with gcc, draws offscreen on Mesa)
         run: |
           sudo apt-get update -qq

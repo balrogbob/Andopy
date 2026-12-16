@@ -12,7 +12,9 @@ runs in the Andopy app on Android, and on a PC with `andopy play <folder>` or `p
 levels() is a generator (it takes a while: every level is built and packed): it writes each level with
 procibattle.levelpack (level.glb, level.json with its lights, markers, doors, colliders and navigation,
 navmesh.obj, and the engine's scene and script), plus maker_entities.json: the entities placed in the
-maker, as game.json has them (positions are offsets from their anchor, if they have one).
+maker, as game.json has them (positions are offsets from their anchor, if they have one). Voxel worlds
+(generator voxel/world) are written as world.npz (andopy_voxel.World.save) and level.json (start, markers)
+for any engine.
 """
 
 import json
@@ -69,11 +71,19 @@ def levels(project, out, engine="gltf", only=None):
         gen, enc = spec["generator"], spec["encounters"]
         folder = os.path.join(out, f"{k + 1:02d}_{proj.slug(spec['name']) or 'level'}")
         yield n / max(1, len(picked)), f"Building {spec['name']}"
-        model = world.make_model(gen)
-        yield (n + 0.3) / max(1, len(picked)), f"Writing {spec['name']} for {engine}"
-        levelpack.write(model, folder, engine, level=int(enc.get("level", 1)), seed=int(gen.get("seed", 0)),
-                        difficulty=enc.get("difficulty", "normal"), density=float(enc.get("density", 0.6)),
-                        encounters=bool(enc.get("on", True)), cell=world.cell_for(model))
+        if gen["asset"].split("/")[0] == "voxel":
+            # a block world: its blocks (andopy_voxel.World.save: numpy .npz with the block names) and the data
+            level = yield from world.build(spec)
+            os.makedirs(folder, exist_ok=True)
+            level.voxels.save(os.path.join(folder, "world.npz"))
+            with open(os.path.join(folder, "level.json"), "w") as f:
+                json.dump(dict(level.data, format="andopy.voxel_level/1", generator=gen), f, indent=1)
+        else:
+            model = world.make_model(gen)
+            yield (n + 0.3) / max(1, len(picked)), f"Writing {spec['name']} for {engine}"
+            levelpack.write(model, folder, engine, level=int(enc.get("level", 1)), seed=int(gen.get("seed", 0)),
+                            difficulty=enc.get("difficulty", "normal"), density=float(enc.get("density", 0.6)),
+                            encounters=bool(enc.get("on", True)), cell=world.cell_for(model))
         with open(os.path.join(folder, "maker_entities.json"), "w") as f:
             json.dump({"level": spec["name"], "goal": spec["goal"], "environment": spec["environment"],
                        "entities": spec["entities"]}, f, indent=1)

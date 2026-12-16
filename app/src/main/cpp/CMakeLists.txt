@@ -25,3 +25,11 @@ target_include_directories(andopy_imgui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CM
 target_compile_definitions(andopy_imgui PRIVATE "IMGUI_USER_CONFIG=\"andopy_imconfig.h\"")
 target_compile_options(andopy_imgui PRIVATE -O2 -w -fvisibility=hidden)
 target_link_libraries(andopy_imgui GLESv3 log)
+
+# Andopy's voxel library: block worlds (storage, terrain, light, finite fluids, rays, collision) and their meshes,
+# made by stb_voxel_render (stb/, public domain, with stb_perlin and stb_image). Python's andopy_voxel loads it
+# with ctypes and draws the meshes with OpenGL ES itself, so this needs no GL.
+add_library(andopy_voxel SHARED andopy_voxel.c andopy_voxel_model.c)
+target_include_directories(andopy_voxel PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(andopy_voxel PRIVATE -O2 -w -fvisibility=hidden)
+target_link_libraries(andopy_voxel m)

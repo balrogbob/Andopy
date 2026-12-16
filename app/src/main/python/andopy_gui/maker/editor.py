@@ -512,6 +512,14 @@ class Editor:
             reg = registry.get(gen["asset"])
         except (KeyError, ValueError):
             reg = None
+        if gen["asset"] == "voxel/world":
+            from andopy_gui.maker import voxel_level
+            kinds, sizes = list(voxel_level.VARIANTS), list(voxel_level.SIZES)
+            changed, gen["variant"] = _combo("Variant", gen.get("variant") or "hills", kinds)
+            params = gen.setdefault("params", {})
+            changed2, params["size"] = _combo("Size", params.get("size", "medium"), sizes)
+            if changed or changed2:
+                self.edited()
         if reg is not None and reg.variants:
             changed, gen["variant"] = _combo("Variant", gen.get("variant"), [None] + list(reg.variants),
                                              ["(default)"] + list(reg.variants))

@@ -1,0 +1,1178 @@
+"""Voxel worlds for Andopy programs: blocks stored, generated, lit, flowing and meshed in C, drawn with
+OpenGL ES. Meshing is stb_voxel_render (Sean Barrett, public domain), terrain noise stb_perlin.
+
+    import andopy_voxel as voxel
+    from andopy_gui import gl, scene
+
+    blocks = voxel.default_blocks()              # stone, dirt, grass, water, lava, logs, ores, torches...
+    world = voxel.World((128, 64, 128), blocks)  # x, y (up), z, in 1 m blocks
+    world.generate(seed=7)                       # hills, sea, caves, ores, trees, flowers
+    world.set(10, 40, 10, "glass")
+
+    view = gl.window("Voxels")
+    cam = scene.Camera(position=(64, 50, 90), target=(64, 30, 64), far=160)
+    r = None
+
+    def draw(f):
+        global r
+        r = r or voxel.Renderer(blocks)          # textures painted by procibattle, GL objects made here
+        world.step()                             # fluids flow, light catches up
+        r.begin(cam, f, daylight=1.0)
+        r.draw_world(world)                      # meshes dirty chunks a few at a time, nearest first
+        r.end()
+
+    gl.run(view, draw)
+
+What's in C (libandopy_voxel, built from app/src/main/cpp like miniaudio and Dear ImGui): the block arrays,
+terrain generation, light (sky light down each column, then flood-filled with block light from torches and
+lava), finite flowing water and lava (water sets lava into obsidian or cobblestone), chunk meshing, ray
+casts for picking blocks and box movement against blocks. Python sees the block arrays as numpy arrays
+without copying (world.ids, world.meta, world.light, indexed [x, z, y]).
+
+Blocks are 1 m. Small voxel models (items, mobs) are 16 voxels to the metre: VoxelModel voxelizes any
+procibattle model (procibattle.voxel), meshes each part with stb_voxel_render's colour mode and plays the
+model's animation clips, as procgen.Rig does.
+
+Axes are y up, as in andopy_gui.scene. Faces are named east (+x), north (+z), west (-x), south (-z), up
+(+y) and down (-y).
+"""
+
+import ctypes
+import math
+import os
+from collections import namedtuple
+
+import numpy as np
+
+__all__ = ["VoxelError", "Block", "Blocks", "World", "Hit", "Renderer", "VoxelModel", "default_blocks",
+           "paint_tile", "FACES", "GENERATE"]
+
+
+class VoxelError(RuntimeError):
+    """The voxel library couldn't be loaded, or was given something it can't use."""
+
+
+FACES = ("east", "north", "west", "south", "up", "down")
+# block ids vx_generate needs, in the C library's order
+GENERATE = ("stone", "dirt", "grass", "sand", "water", "log", "leaves", "coal_ore", "iron_ore", "gravel", "bedrock",
+            "lava", "snow", "tall_grass", "flower", "gold_ore")
+
+_SOLID, _OPAQUE, _WATER, _LAVA, _PLANT, _TARGET = 1, 2, 4, 8, 16, 32
+# stb_voxel_render geometry
+_GEOM = {"empty": 0, "cube": 2, "transparent": 3, "slab_upper": 4, "slab_lower": 5, "cross": 10, "leaves": 11}
+_UNIFORMS = ("face_data", "transform", "tex_array", "texscale", "color_table", "normals", "texgen", "ambient",
+             "camera_pos")
+_SWAP = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, 1, 0, 0], [0, 0, 0, 1]], dtype=np.float32)  # stbvox z up <-> y up
+CHUNK = 16
+
+_lib = None
+
+
+def _load():
+    global _lib
+    if _lib is not None:
+        return _lib
+    from andopy_gui import _platform
+    lib = _platform.load_library("andopy_voxel", "ANDOPY_VOXEL_LIB", VoxelError)
+    P, I, F = ctypes.c_void_p, ctypes.c_int, ctypes.c_float
+    IP, FP, BP = ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_float), ctypes.POINTER(ctypes.c_uint8)
+    CP = ctypes.c_char_p
+    sigs = {
+        "vx_new": (P, [I, I, I]), "vx_free": (None, [P]), "vx_data": (P, [P, I]), "vx_size": (None, [P, IP]),
+        "vx_define": (None, [P, I, I, I, I, I, BP, BP]), "vx_set_lava_turns": (None, [P, I, I, I]),
+        "vx_set_light_curve": (None, [P, BP]),
+        "vx_get": (I, [P, I, I, I]), "vx_get_meta": (I, [P, I, I, I]), "vx_get_light": (I, [P, I, I, I]),
+        "vx_set": (I, [P, I, I, I, I, I]), "vx_fill": (None, [P, I, I, I, I, I, I, I]), "vx_top": (I, [P, I, I, I]),
+        "vx_touch_all": (None, [P]), "vx_dirty_chunks": (I, [P, IP, I, F, F]),
+        "vx_relight_all": (None, [P]), "vx_update_light": (I, [P]),
+        "vx_fluid_step": (I, [P, I]), "vx_fluid_pending": (I, [P]), "vx_wake_fluids": (None, [P]),
+        "vx_generate": (None, [P, I, IP, F, F, F, I]),
+        "vx_mesh_chunk": (I, [P, I, I]), "vx_mesh_quads": (I, [P, I]), "vx_mesh_data": (P, [P, I]),
+        "vx_mesh_transform": (None, [P, FP]),
+        "vx_raycast": (I, [P, F, F, F, F, F, F, F, I, IP, FP]),
+        "vx_box_solid": (I, [P, F, F, F, F, F, F]), "vx_box_fluids": (I, [P, F, F, F, F, F, F]),
+        "vx_move": (I, [P, FP, F, F, FP, F]),
+        "vx_shader": (CP, [I]), "vx_uniform": (I, [I, IP, IP, IP, ctypes.POINTER(CP), ctypes.POINTER(FP)]),
+        "vx_image_load": (P, [P, I, IP, IP]), "vx_image_free": (None, [P]), "vx_image_error": (CP, []),
+        "vxm_new": (P, []), "vxm_free": (None, [P]), "vxm_mesh": (I, [P, P, I, I, I]), "vxm_data": (P, [P]),
+        "vxm_transform": (None, [P, FP]), "vxm_shader": (CP, [I]),
+        "vxm_uniform": (I, [I, IP, IP, IP, ctypes.POINTER(CP), ctypes.POINTER(FP)]),
+    }
+    for name, (res, args) in sigs.items():
+        fn = getattr(lib, name)
+        fn.restype, fn.argtypes = res, args
+    _lib = lib
+    return lib
+
+
+def available():
+    """Whether the native voxel library loads here."""
+    try:
+        _load()
+        return True
+    except VoxelError:
+        return False
+
+
+def _ptr(a, ctype):
+    return a.ctypes.data_as(ctypes.POINTER(ctype))
+
+
+def load_image(data):
+    """Decodes PNG, JPEG, BMP or TGA bytes (stb_image) into an (h, w, 4) uint8 array."""
+    lib = _load()
+    w, h = ctypes.c_int(), ctypes.c_int()
+    buf = ctypes.create_string_buffer(bytes(data), len(data))
+    p = lib.vx_image_load(buf, len(data), ctypes.byref(w), ctypes.byref(h))
+    if not p:
+        raise VoxelError("can't decode the image: " + (lib.vx_image_error() or b"?").decode())
+    try:
+        return np.ctypeslib.as_array(ctypes.cast(p, ctypes.POINTER(ctypes.c_uint8)),
+                                     (h.value, w.value, 4)).copy()
+    finally:
+        lib.vx_image_free(p)
+
+
+# --------------------------------------------------------------------------- blocks
+
+class Block:
+    """A kind of block. textures: one tile name for every face, (top, side, bottom), or {face: name} (faces:
+    east, north, west, south, up, down; "side" fills the four sides). Tile names are procibattle's materials
+    (paint_tile lists the extras). shape: cube, cross (a plant: two crossed quads), slab, leaves (a cube that
+    shows the faces between neighbours) or transparent (glass: hides faces between neighbours).
+    fluid: None, "water" or "lava". glow: drawn full bright. props: anything a game wants (hardness, drops).
+    """
+
+    def __init__(self, name, textures, solid=True, opaque=None, fluid=None, plant=False, emit=0, shape="cube",
+                 blend=False, glow=False, target=None, **props):
+        self.name, self.id = name, None
+        self.fluid, self.plant, self.emit, self.shape, self.blend, self.glow = fluid, plant, int(emit), shape, blend, glow
+        self.solid = bool(solid) and not fluid and shape != "cross"
+        self.opaque = (shape == "cube" and not fluid and not blend) if opaque is None else bool(opaque)
+        self.target = (not fluid) if target is None else bool(target)
+        self.props = props
+        self.faces = self._faces(textures)
+
+    @staticmethod
+    def _faces(t):
+        if isinstance(t, str):
+            return [t] * 6
+        if isinstance(t, (tuple, list)):
+            top, side, bottom = (list(t) + [t[-1]] * 3)[:3]
+            return [side, side, side, side, top, bottom]
+        faces = []
+        for f in FACES:
+            faces.append(t.get(f) or t.get("side" if f not in ("up", "down") else ("top" if f == "up" else "bottom"))
+                         or t.get("all"))
+        return faces
+
+    def __getattr__(self, key):
+        try:
+            return self.__dict__["props"][key]
+        except KeyError:
+            raise AttributeError(key) from None
+
+    def __repr__(self):
+        return f"Block({self.name!r}, id={self.id})"
+
+
+class Blocks:
+    """The kinds of block a world uses: up to 255, id 0 is air. blocks["stone"] -> Block, blocks[3] -> Block,
+    blocks.id("stone") -> 3. Their textures become the layers of one texture array (paint_tile)."""
+
+    def __init__(self, tile=16):
+        self.tile = tile
+        self.list = [Block("air", "air", solid=False, opaque=False, target=False, shape="empty")]
+        self.list[0].id = 0
+        self.by_name = {"air": self.list[0]}
+        self.colours = [(1.0, 1.0, 1.0, 1.0), (1.0, 1.0, 1.0, 2.0)]  # 0: plain, 1: full bright
+        self.version = 0
+
+    def add(self, name, textures=None, **kw):
+        """Adds a block kind (see Block) and returns it."""
+        if name in self.by_name:
+            raise VoxelError(f"there is already a block called {name!r}")
+        if len(self.list) >= 256:
+            raise VoxelError("a world holds at most 255 kinds of block")
+        b = Block(name, textures or name, **kw)
+        b.id = len(self.list)
+        self.list.append(b)
+        self.by_name[name] = b
+        self.version += 1
+        return b
+
+    def __getitem__(self, key):
+        return self.list[key] if isinstance(key, int) else self.by_name[key]
+
+    def __contains__(self, key):
+        return key in self.by_name if isinstance(key, str) else 0 <= key < len(self.list)
+
+    def __iter__(self):
+        return iter(self.list)
+
+    def __len__(self):
+        return len(self.list)
+
+    def id(self, key):
+        if isinstance(key, (int, np.integer)):
+            return int(key)
+        return self.by_name[key].id
+
+    def textures(self):
+        """Every tile name the blocks use, in texture-array layer order."""
+        out = []
+        for b in self.list[1:]:
+            for t in b.faces:
+                if t not in out:
+                    out.append(t)
+        return out
+
+    def define(self, world):
+        """Tells a world's C side what each block is."""
+        lib = _load()
+        layers = {t: i for i, t in enumerate(self.textures())}
+        for b in self.list:
+            flags = ((_SOLID if b.solid else 0) | (_OPAQUE if b.opaque else 0) | (_PLANT if b.plant else 0)
+                     | (_TARGET if b.target else 0) | (_WATER if b.fluid == "water" else 0)
+                     | (_LAVA if b.fluid == "lava" else 0))
+            if b.id == 0:
+                geom = 0
+            elif b.fluid:
+                geom = _GEOM["transparent"]
+            else:
+                geom = _GEOM.get(b.shape, _GEOM["cube"])
+            tex = np.array([layers.get(t, 0) for t in b.faces], dtype=np.uint8)
+            colour = np.full(6, (1 + 64) if b.glow else 0, dtype=np.uint8)
+            lib.vx_define(world._w, b.id, flags, b.emit, geom, 1 if (b.blend or b.fluid == "water") else 0,
+                          _ptr(tex, ctypes.c_uint8), _ptr(colour, ctypes.c_uint8))
+        if "obsidian" in self.by_name and "cobblestone" in self.by_name:
+            lib.vx_set_lava_turns(world._w, self.id("obsidian"), self.id("cobblestone"), 4)
+
+
+def default_blocks(tile=16):
+    """The blocks of a small survival game: ground (stone, dirt, grass, sand, gravel, snow, bedrock), ores
+    (coal, iron, gold), water and lava, logs and leaves, plants, and things to build with (planks, cobblestone,
+    bricks, glass, obsidian), a crafting table, a furnace, torches and lamps. props: hardness (seconds by
+    hand), drop (what breaking it gives), tool (the tool that's quicker)."""
+    b = Blocks(tile)
+    add = b.add
+    add("stone", "stone", hardness=2.0, drop="cobblestone", tool="pickaxe")
+    add("dirt", "dirt", hardness=0.6, tool="shovel")
+    add("grass", ("grass", "grass_side", "dirt"), hardness=0.7, drop="dirt", tool="shovel")
+    add("sand", "sand", hardness=0.6, tool="shovel")
+    add("water", "water", fluid="water", hardness=-1)
+    add("log", ("log_end", "bark", "log_end"), hardness=1.6, tool="axe")
+    add("leaves", "leaves", shape="leaves", opaque=False, hardness=0.3, drop="sapling_chance")
+    add("coal_ore", "coal_ore", hardness=2.6, drop="coal", tool="pickaxe")
+    add("iron_ore", "iron_ore", hardness=3.0, drop="iron_ore", tool="pickaxe", tier=1)
+    add("gravel", "gravel", hardness=0.7, tool="shovel")
+    add("bedrock", "bedrock", hardness=-1)
+    add("lava", "lava", fluid="lava", emit=15, glow=True, hardness=-1)
+    add("snow", ("snow", "snow_side", "dirt"), hardness=0.5, drop="dirt", tool="shovel")
+    add("tall_grass", "tall_grass", shape="cross", plant=True, hardness=0.05, drop=None)
+    add("flower", "flower", shape="cross", plant=True, hardness=0.05)
+    add("gold_ore", "gold_ore", hardness=3.0, drop="gold_ore", tool="pickaxe", tier=2)
+    add("cobblestone", "cobble", hardness=2.0, tool="pickaxe")
+    add("planks", "planks", hardness=1.2, tool="axe")
+    add("glass", "glass", shape="transparent", opaque=False, blend=False, hardness=0.4, drop=None)
+    add("obsidian", "obsidian", hardness=8.0, tool="pickaxe", tier=2)
+    add("bricks", "brick", hardness=2.2, tool="pickaxe")
+    add("crafting_table", ("crafting_top", "crafting_side", "planks"), hardness=1.4, tool="axe")
+    add("furnace", {"south": "furnace_front", "side": "furnace_side", "top": "furnace_top", "bottom": "furnace_top"},
+        hardness=2.4, tool="pickaxe")
+    add("torch", "torch", shape="cross", plant=True, emit=14, glow=True, hardness=0.05)
+    add("lamp", "glow", emit=15, glow=True, hardness=1.0)
+    add("thatch", "thatch", hardness=0.8)
+    add("ashlar", "ashlar", hardness=2.4, tool="pickaxe")
+    return b
+
+
+# --------------------------------------------------------------------------- textures
+
+def _procibattle_tile(name, px):
+    from procibattle import texgen
+    if name in texgen.WORLD_TEXTURES:
+        return np.asarray(texgen.world_texture(name, px), dtype=np.float32)
+    import importlib
+    for m in ("kittex", "urbantex", "sitetex", "towntex", "naturetex", "cybertex", "folktex", "dungeontex",
+              "beasttex", "moderntex", "megatex", "tombtex", "malltex", "schooltex", "sportstex", "emergencytex",
+              "shiptex", "spacetex", "alientex"):
+        painters = getattr(importlib.import_module("procibattle." + m), "PAINTERS", {})
+        if name in painters:
+            return np.asarray(painters[name](px, texgen._rng("atlas", "voxel", 0, name)), dtype=np.float32)
+    shared = _shared_tiles(px)
+    if name in shared:
+        return np.asarray(shared[name], dtype=np.float32)
+    return None
+
+
+_shared = {}
+
+
+def _shared_tiles(px):
+    if px not in _shared:
+        from procibattle import texgen
+        _shared[px] = texgen.atlas_tiles(tile=px)
+    return _shared[px]
+
+
+def _down(img, tile):
+    """Box-filters a square image down to tile x tile (crisp pixel art from a smooth painting)."""
+    n = img.shape[0] // tile
+    return img[:n * tile, :n * tile].reshape(tile, n, tile, n, -1).mean(axis=(1, 3))
+
+
+def _rgba(rgb, alpha=255.0):
+    a = np.full(rgb.shape[:2] + (1,), alpha, np.float32)
+    return np.concatenate([np.clip(rgb[..., :3], 0, 255), a], axis=2)
+
+
+def _speckle(base, colour, tile, seed, amount=0.18, size=2):
+    rng = np.random.default_rng(seed)
+    out = base.copy()
+    for _ in range(int(tile * tile * amount / (size * size))):
+        x, y = rng.integers(0, tile - size + 1, 2)
+        out[y:y + size, x:x + size, :3] = np.array(colour, np.float32) * rng.uniform(0.8, 1.15)
+    return out
+
+
+def _sprite(tile, kind, seed=0):
+    """Cut-out tiles: plants and torches."""
+    rng = np.random.default_rng(seed)
+    img = np.zeros((tile, tile, 4), np.float32)
+    s = tile / 16.0
+    if kind in ("tall_grass", "flower"):
+        for _ in range(9 if kind == "tall_grass" else 4):
+            x = rng.uniform(2, 14) * s
+            h = rng.uniform(6, 14) * s
+            lean = rng.uniform(-0.25, 0.25)
+            for k in range(int(h)):
+                xx = int(x + lean * k)
+                if 0 <= xx < tile:
+                    g = rng.uniform(0.75, 1.1)
+                    img[tile - 1 - k, xx] = (70 * g, 150 * g, 50 * g, 255)
+        if kind == "flower":
+            cx, cy = tile // 2, int(5 * s)
+            for k in range(int(10 * s)):
+                img[tile - 1 - k, cx] = (60, 140, 50, 255)
+            petal = (230, 70, 80) if seed % 2 else (240, 210, 60)
+            for dx, dy in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)):
+                img[cy + dy, cx + dx] = (*petal, 255)
+            img[cy, cx] = (250, 230, 120, 255)
+    elif kind == "torch":
+        c = tile // 2
+        for y in range(int(6 * s), tile):
+            img[y, c - 1:c + 1] = (120, 80, 45, 255)
+        for y in range(int(3 * s), int(7 * s)):
+            img[y, c - 1:c + 1] = (255, 200, 70, 255)
+        img[int(3 * s), c - 1:c + 1] = (255, 245, 170, 255)
+    return img
+
+
+def paint_tile(name, tile=16, seed=0):
+    """A block texture as (tile, tile, 4) uint8 RGBA: any procibattle material (stone, planks, bark,
+    leaves, brick, glass, obsidian, thatch...; texgen's world textures: grass, dirt, sand, rock, snow, water,
+    gravel, lava, cobble...) painted at 4x and box-filtered down, or one of these extras: grass_side,
+    snow_side, coal_ore, iron_ore, gold_ore, bedrock, crafting_top, crafting_side, furnace_front,
+    furnace_side, furnace_top, tall_grass, flower, torch. Unknown names get a checkerboard."""
+    px = tile * 4
+    special = {"tall_grass", "flower", "torch"}
+    if name in special:
+        return np.clip(_sprite(tile, name, seed + (1 if name == "flower" else 0)), 0, 255).astype(np.uint8)
+    if name == "grass_side" or name == "snow_side":
+        img = _rgba(_down(_procibattle_tile("dirt", px), tile))
+        top = _rgba(_down(_procibattle_tile("grass" if name == "grass_side" else "snow", px), tile))
+        rng = np.random.default_rng(3)
+        for x in range(tile):
+            d = int(tile * 0.2) + int(rng.integers(0, max(2, tile // 6)))
+            img[:d, x] = top[:d, x]
+        out = img
+    elif name.endswith("_ore"):
+        stone = _rgba(_down(_procibattle_tile("stone", px), tile))
+        colour = {"coal_ore": (40, 38, 36), "iron_ore": (205, 160, 120), "gold_ore": (245, 205, 60)}[name]
+        out = _speckle(stone, colour, tile, hash(name) & 0xFFFF)
+    elif name == "bedrock":
+        out = _rgba(_down(_procibattle_tile("basalt", px), tile) * 0.6)
+    elif name in ("crafting_top", "crafting_side"):
+        out = _rgba(_down(_procibattle_tile("planks", px), tile))
+        k = max(1, tile // 8)
+        if name == "crafting_top":
+            out[:k], out[-k:], out[:, :k], out[:, -k:] = 90, 90, 90, 90
+            out[tile // 2 - k // 2:tile // 2 + k, :, :3] *= 0.55
+            out[:, tile // 2 - k // 2:tile // 2 + k, :3] *= 0.55
+        else:
+            out[tile // 3:tile // 3 + k, k:tile - k, :3] = (110, 110, 115)
+            out[tile // 2:, tile // 4:tile // 4 + k, :3] = (95, 65, 40)
+        out[..., 3] = 255
+    elif name.startswith("furnace"):
+        out = _rgba(_down(_procibattle_tile("cobble", px), tile))
+        if name == "furnace_front":
+            k = tile // 4
+            out[tile // 2:tile - k // 2, k:tile - k, :3] = (35, 30, 28)
+            out[tile - k:tile - k // 2, k + 1:tile - k - 1, :3] = (230, 120, 40)
+    else:
+        t = _procibattle_tile(name, px)
+        if t is None:
+            out = np.zeros((tile, tile, 4), np.float32)
+            out[..., :3] = 200
+            out[(np.indices((tile, tile)).sum(0) // max(1, tile // 4)) % 2 == 0, :3] = 80
+            out[..., 3] = 255
+        else:
+            out = _rgba(_down(t, tile))
+        if name == "water":
+            out[..., 3] = 170
+        elif name == "glass":
+            out[..., 3] = 0
+            k = max(1, tile // 16)
+            for e in (slice(0, k), slice(tile - k, tile)):
+                out[e, :] = (215, 235, 240, 255)
+                out[:, e] = (215, 235, 240, 255)
+            out[3 * k:5 * k, 3 * k:4 * k] = (245, 250, 255, 255)
+        elif name == "leaves":
+            rng = np.random.default_rng(11)
+            holes = rng.random((tile, tile)) < 0.12
+            out[holes, :3] *= 0.45
+    # a little per-pixel grain, so the filtered-down painting reads as pixel art
+    grain = np.random.default_rng(sum(map(ord, name))).uniform(0.9, 1.08, (tile, tile, 1))
+    out[..., :3] *= grain
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def _texture_layers(blocks):
+    """(layers, tile, tile, 4) uint8 for blocks, cached on disk by procgen."""
+    names = blocks.textures()
+    key = None
+    try:
+        import hashlib
+        from andopy_gui import procgen
+        key = hashlib.sha1(repr((names, blocks.tile, 3)).encode()).hexdigest()[:16]
+        path = os.path.join(procgen.cache_dir(), f"voxel_tiles_{key}.npy")
+        if os.path.exists(path):
+            return np.load(path)
+    except Exception:
+        path = None
+    arr = np.stack([paint_tile(n, blocks.tile, k) for k, n in enumerate(names)]) if names else \
+        np.zeros((1, blocks.tile, blocks.tile, 4), np.uint8)
+    if path:
+        try:
+            np.save(path, arr)
+        except OSError:
+            pass
+    return arr
+
+
+# --------------------------------------------------------------------------- the world
+
+Hit = namedtuple("Hit", "block before id distance")
+Hit.__doc__ = """A ray's hit: block (x, y, z) it hit, before (x, y, z) the empty block in front of it (where a
+placed block goes), id the block's id, distance along the ray."""
+
+
+class World:
+    """A block world of size (x, y up, z) blocks, each 1 m, in chunks of 16 x 16 columns.
+
+    ids, meta and light are numpy views of the C arrays, indexed [x, z, y]: block ids, fluid levels (1..8)
+    and light (0..15). Changing them directly skips the bookkeeping: call touched() afterwards."""
+
+    def __init__(self, size=(128, 64, 128), blocks=None):
+        lib = _load()
+        sx, sy, sz = (int(v) for v in size)
+        self._w = lib.vx_new(sx, sy, sz)
+        if not self._w:
+            raise VoxelError(f"can't make a world of {sx} x {sy} x {sz} (y at most 250)")
+        self.size = (sx, sy, sz)
+        self.blocks = blocks or default_blocks()
+        self.blocks.define(self)
+        self._defined = self.blocks.version
+        n = sx * sy * sz
+        self.ids, self.meta, self.light = [
+            np.ctypeslib.as_array(ctypes.cast(lib.vx_data(self._w, k), ctypes.POINTER(ctypes.c_uint8)), (n,))
+            .reshape(sx, sz, sy) for k in range(3)]
+        self.chunks = ((sx + CHUNK - 1) // CHUNK, (sz + CHUNK - 1) // CHUNK)
+        self._out = (ctypes.c_int * 7)()
+        self._t = ctypes.c_float()
+        self._pos = (ctypes.c_float * 3)()
+        self._delta = (ctypes.c_float * 3)()
+        self.fluid_rate, self._fluid_t = 10.0, 0.0
+
+    def __del__(self):
+        if getattr(self, "_w", None) and _lib is not None:
+            _lib.vx_free(self._w)
+            self._w = None
+
+    def _sync(self):
+        if self._defined != self.blocks.version:
+            self.blocks.define(self)
+            self._defined = self.blocks.version
+            _lib.vx_touch_all(self._w)
+
+    # -- blocks
+    def inside(self, x, y, z):
+        return 0 <= x < self.size[0] and 0 <= y < self.size[1] and 0 <= z < self.size[2]
+
+    def get(self, x, y, z):
+        """The block id at (x, y, z) (integers), or -1 outside the world."""
+        return _lib.vx_get(self._w, int(x), int(y), int(z))
+
+    def block(self, x, y, z):
+        """The Block at (x, y, z), or None outside the world."""
+        i = self.get(x, y, z)
+        return self.blocks[i] if i >= 0 else None
+
+    def at(self, p):
+        """The block id at a point (floats, metres)."""
+        return self.get(math.floor(p[0]), math.floor(p[1]), math.floor(p[2]))
+
+    def level(self, x, y, z):
+        """A fluid block's level, 1..8 (8 is full)."""
+        return _lib.vx_get_meta(self._w, int(x), int(y), int(z))
+
+    def light_at(self, x, y, z):
+        return _lib.vx_get_light(self._w, int(x), int(y), int(z))
+
+    def set(self, x, y, z, block, level=0):
+        """Puts a block (id or name; 0 or "air" to clear). Light, meshes and fluids nearby catch up on the next
+        step(). Returns the old id (-1 outside the world)."""
+        self._sync()
+        return _lib.vx_set(self._w, int(x), int(y), int(z), self.blocks.id(block), int(level))
+
+    def fill(self, a, b, block):
+        """Fills the box between corners a and b (inclusive)."""
+        self._sync()
+        (x0, x1), (y0, y1), (z0, z1) = [sorted((int(a[i]), int(b[i]))) for i in range(3)]
+        _lib.vx_fill(self._w, x0, y0, z0, x1, y1, z1, self.blocks.id(block))
+
+    def top(self, x, z, solid=True):
+        """The height you'd stand at on column (x, z): one above its highest solid block (or any block)."""
+        return _lib.vx_top(self._w, int(x), int(z), 0 if solid else 1)
+
+    def touched(self):
+        """After changing ids/meta directly: relights everything, remeshes every chunk, wakes fluids."""
+        self._sync()
+        _lib.vx_relight_all(self._w)
+        _lib.vx_touch_all(self._w)
+        _lib.vx_wake_fluids(self._w)
+
+    def generate(self, seed=0, sea=0.38, hills=1.0, trees=1.0, caves=True):
+        """Generates terrain (stb_perlin): hills, mountains with snowy tops, rivers, a sea and beaches, caves
+        with lava at the bottom, coal, iron and gold, gravel, trees, grass and flowers. Needs the blocks named
+        in GENERATE (default_blocks has them)."""
+        self._sync()
+        missing = [n for n in GENERATE if n not in self.blocks]
+        if missing:
+            raise VoxelError("generate needs blocks called " + ", ".join(missing))
+        ids = (ctypes.c_int * len(GENERATE))(*[self.blocks.id(n) for n in GENERATE])
+        _lib.vx_generate(self._w, int(seed), ids, float(sea), float(hills), float(trees), int(bool(caves)))
+
+    # -- time
+    def step(self, dt=None, budget=0):
+        """Moves fluids on (fluid_rate steps a second; every call if dt is None) and brings light up to date.
+        Returns the number of blocks fluids changed."""
+        self._sync()
+        changed = 0
+        if dt is None:
+            changed = _lib.vx_fluid_step(self._w, int(budget))
+        else:
+            self._fluid_t += dt
+            while self._fluid_t >= 1.0 / self.fluid_rate:
+                self._fluid_t -= 1.0 / self.fluid_rate
+                changed += _lib.vx_fluid_step(self._w, int(budget))
+        _lib.vx_update_light(self._w)
+        return changed
+
+    def fluids_moving(self):
+        return _lib.vx_fluid_pending(self._w)
+
+    def settle(self, steps=400):
+        """Steps the fluids until they stop (or steps run out)."""
+        for _ in range(steps):
+            if not self.fluids_moving():
+                break
+            self.step()
+
+    # -- rays and boxes
+    def raycast(self, origin, direction, distance=6.0, fluids=False):
+        """The first block a ray hits (blocks with target; fluids too if fluids), as a Hit, or None."""
+        o, d = origin, direction
+        if not _lib.vx_raycast(self._w, float(o[0]), float(o[1]), float(o[2]), float(d[0]), float(d[1]), float(d[2]),
+                               float(distance), int(bool(fluids)), self._out, ctypes.byref(self._t)):
+            return None
+        r = self._out
+        return Hit((r[0], r[1], r[2]), (r[3], r[4], r[5]), r[6], self._t.value)
+
+    def box_solid(self, lo, hi):
+        """Whether a box (corners in metres) overlaps any solid block (or leaves the world's sides)."""
+        return bool(_lib.vx_box_solid(self._w, *(float(v) for v in lo), *(float(v) for v in hi)))
+
+    def fluids(self, pos, half=0.3, height=1.8):
+        """Which fluids a body standing at pos touches: a set of "water" and "lava"."""
+        f = _lib.vx_box_fluids(self._w, pos[0] - half, pos[1], pos[2] - half, pos[0] + half, pos[1] + height,
+                               pos[2] + half)
+        return {n for n, bit in (("water", 1), ("lava", 2)) if f & bit}
+
+    def move(self, pos, delta, half=0.3, height=1.8, step=0.0):
+        """Moves a body standing at pos (the middle of its feet) by delta, stopping at solid blocks; it steps up
+        onto blocks up to step high while on the ground. Returns (new pos, hits): hits is a set of "x", "z",
+        "ground" and "head"."""
+        p, d = self._pos, self._delta
+        p[0], p[1], p[2] = (float(v) for v in pos)
+        d[0], d[1], d[2] = (float(v) for v in delta)
+        flags = _lib.vx_move(self._w, p, float(half), float(height), d, float(step))
+        hits = {n for n, bit in (("x", 1), ("ground", 2), ("head", 4), ("z", 8)) if flags & bit}
+        return np.array([p[0], p[1], p[2]], dtype=np.float32), hits
+
+    # -- meshes
+    def dirty_chunks(self, near=(0.0, 0.0), most=64):
+        """[(cx, cz)] of chunks whose meshes are out of date, nearest to near (x, z) first."""
+        out = (ctypes.c_int * (2 * most))()
+        n = _lib.vx_dirty_chunks(self._w, out, most, float(near[0]), float(near[1]))
+        pairs = [(out[2 * k], out[2 * k + 1]) for k in range(n)]
+        return sorted(pairs, key=lambda c: ((c[0] + 0.5) * CHUNK - near[0]) ** 2 + ((c[1] + 0.5) * CHUNK - near[1]) ** 2)
+
+    def mesh_chunk(self, cx, cz):
+        """Meshes a chunk: [(opaque vertex bytes, quads), (blended vertex bytes, quads)] and its transform
+        uniform (3 x 3 floats). The bytes are views of C memory, good until the next mesh_chunk."""
+        self._sync()
+        if not _lib.vx_mesh_chunk(self._w, int(cx), int(cz)):
+            raise VoxelError("out of memory meshing a chunk")
+        out = []
+        for m in (0, 1):
+            q = _lib.vx_mesh_quads(self._w, m)
+            p = _lib.vx_mesh_data(self._w, m)
+            data = np.ctypeslib.as_array(ctypes.cast(p, ctypes.POINTER(ctypes.c_uint8)), (q * 32,)) if q else \
+                np.zeros(0, np.uint8)
+            out.append((data, q))
+        t = (ctypes.c_float * 9)()
+        _lib.vx_mesh_transform(self._w, t)
+        return out, np.array(t[:], dtype=np.float32).reshape(3, 3)
+
+    # -- saving
+    def save(self, path):
+        """Saves the blocks and fluid levels (numpy .npz, with the block names so ids can change)."""
+        np.savez_compressed(path, ids=self.ids, meta=self.meta, names=np.array([b.name for b in self.blocks]),
+                            size=np.array(self.size))
+
+    @classmethod
+    def load(cls, path, blocks=None):
+        """A world saved by save(), with blocks (default_blocks() if None); unknown names become air."""
+        d = np.load(path, allow_pickle=False)
+        w = cls(tuple(int(v) for v in d["size"]), blocks)
+        remap = np.zeros(256, np.uint8)
+        for i, n in enumerate(d["names"]):
+            remap[i] = w.blocks.by_name[str(n)].id if str(n) in w.blocks.by_name else 0
+        w.ids[...] = remap[d["ids"]]
+        w.meta[...] = d["meta"]
+        w.touched()
+        return w
+
+
+# --------------------------------------------------------------------------- drawing
+
+def _uniforms(model_mesher=False):
+    lib = _load()
+    fn = lib.vxm_uniform if model_mesher else lib.vx_uniform
+    out = {}
+    t, per, n = ctypes.c_int(), ctypes.c_int(), ctypes.c_int()
+    name, default = ctypes.c_char_p(), ctypes.POINTER(ctypes.c_float)()
+    for k, key in enumerate(_UNIFORMS):
+        if fn(k, ctypes.byref(t), ctypes.byref(per), ctypes.byref(n), ctypes.byref(name), ctypes.byref(default)):
+            vals = None
+            if default:
+                vals = np.ctypeslib.as_array(default, (n.value * max(per.value, 1),)).copy()
+            out[key] = (name.value.decode(), t.value, per.value, n.value, vals)
+    return out
+
+
+_DISCARD = "   outcolor = final_color;\n"
+
+
+class _Program:
+    def __init__(self, vs, fs, cutout):
+        from andopy_gui import gl
+        from andopy_gui.gl import gles as g
+        if cutout:
+            fs = fs.replace(_DISCARD, "   if (fragment_alpha < 0.5) discard;\n" + _DISCARD)
+        self.program = gl.program(vs, fs, attributes={"attr_vertex": 0, "attr_face": 1})
+        self.loc = {}
+        for n in ("model_view", "transform", "camera_pos", "normal_table", "ambient", "tex_array", "texscale",
+                  "color_table", "texgen"):
+            self.loc[n] = g.glGetUniformLocation(self.program, n)
+
+
+def _vao(data, ebo):
+    from andopy_gui.gl import gles as g
+    vao = g.glGenVertexArrays(1)
+    g.glBindVertexArray(vao)
+    vbo = g.glGenBuffers(1)
+    g.glBindBuffer(g.GL_ARRAY_BUFFER, vbo)
+    g.glBufferData(g.GL_ARRAY_BUFFER, data, g.GL_STATIC_DRAW)
+    g.glEnableVertexAttribArray(0)
+    g.glVertexAttribIPointer(0, 1, g.GL_UNSIGNED_INT, 8, 0)
+    g.glEnableVertexAttribArray(1)
+    g.glVertexAttribIPointer(1, 4, g.GL_UNSIGNED_BYTE, 8, 4)
+    g.glBindBuffer(g.GL_ELEMENT_ARRAY_BUFFER, ebo)
+    g.glBindVertexArray(0)
+    return vao, vbo
+
+
+class Renderer:
+    """Draws voxel worlds, blocks (held or dropped) and VoxelModels with stb_voxel_render's shaders. Make it
+    while GL runs; between begin(camera, frame) and end(), draw_world, draw_block and VoxelModel.draw as
+    often as you like.
+
+    remesh: chunks meshed per draw_world (nearest the camera first)."""
+
+    def __init__(self, blocks=None, remesh=6):
+        from andopy_gui.gl import gles as g
+        lib = _load()
+        self.blocks = blocks or default_blocks()
+        self.remesh = remesh
+        self.world_vs = lib.vx_shader(0).decode()
+        fs = lib.vx_shader(1).decode()
+        self.solid = _Program(self.world_vs, fs, cutout=True)
+        self.blend = _Program(self.world_vs, fs, cutout=False)
+        self.model = _Program(lib.vxm_shader(0).decode(), lib.vxm_shader(1).decode(), cutout=False)
+        self.defaults = _uniforms()
+        self.model_defaults = _uniforms(True)
+        # the block textures, one layer each
+        layers = _texture_layers(self.blocks)
+        self._layers_version = self.blocks.version
+        self.texture = g.glGenTextures(1)
+        self._upload_layers(layers)
+        self.chunks = {}          # (cx, cz) -> [(vao, vbo, quads) opaque, (...) blended, transform]
+        self.world = None
+        self._block_meshes = {}
+        self._ebo, self._ebo_quads = g.glGenBuffers(1), 0
+        self._grow_ebo(4096)
+        self._tiny = None
+        self.colours = np.zeros((64, 4), np.float32)
+        self.colours[:] = 1.0
+        for k, c in enumerate(self.blocks.colours[:64]):
+            self.colours[k] = c
+        self.stats = {"chunks": 0, "quads": 0, "meshed": 0}
+        self._frame = None
+
+    def _upload_layers(self, layers):
+        from andopy_gui.gl import gles as g
+        n, t = layers.shape[0], layers.shape[1]
+        g.glBindTexture(g.GL_TEXTURE_2D_ARRAY, self.texture)
+        g.glTexImage3D(g.GL_TEXTURE_2D_ARRAY, 0, g.GL_RGBA8, t, t, n, 0, g.GL_RGBA, g.GL_UNSIGNED_BYTE,
+                       np.ascontiguousarray(layers))
+        g.glGenerateMipmap(g.GL_TEXTURE_2D_ARRAY)
+        g.glTexParameteri(g.GL_TEXTURE_2D_ARRAY, g.GL_TEXTURE_MIN_FILTER, g.GL_NEAREST_MIPMAP_LINEAR)
+        g.glTexParameteri(g.GL_TEXTURE_2D_ARRAY, g.GL_TEXTURE_MAG_FILTER, g.GL_NEAREST)
+        g.glTexParameteri(g.GL_TEXTURE_2D_ARRAY, g.GL_TEXTURE_WRAP_S, g.GL_REPEAT)
+        g.glTexParameteri(g.GL_TEXTURE_2D_ARRAY, g.GL_TEXTURE_WRAP_T, g.GL_REPEAT)
+        g.glBindTexture(g.GL_TEXTURE_2D_ARRAY, 0)
+
+    def _grow_ebo(self, quads):
+        from andopy_gui.gl import gles as g
+        if quads <= self._ebo_quads:
+            return
+        n = max(quads, self._ebo_quads * 2)
+        q = np.arange(n, dtype=np.uint32)[:, None] * 4
+        idx = (q + np.array([0, 1, 2, 0, 2, 3], dtype=np.uint32)).ravel()
+        g.glBindBuffer(g.GL_ELEMENT_ARRAY_BUFFER, self._ebo)
+        g.glBufferData(g.GL_ELEMENT_ARRAY_BUFFER, idx, g.GL_STATIC_DRAW)
+        g.glBindBuffer(g.GL_ELEMENT_ARRAY_BUFFER, 0)
+        self._ebo_quads = n
+        # every vertex array uses the same index buffer: rebind it in the ones made so far
+        for parts in self.chunks.values():
+            for vao, _, _ in parts[:2]:
+                if vao:
+                    g.glBindVertexArray(vao)
+                    g.glBindBuffer(g.GL_ELEMENT_ARRAY_BUFFER, self._ebo)
+        for parts in self._block_meshes.values():
+            g.glBindVertexArray(parts[0])
+            g.glBindBuffer(g.GL_ELEMENT_ARRAY_BUFFER, self._ebo)
+        g.glBindVertexArray(0)
+
+    # -- frames
+    def begin(self, camera, frame, sky=(0.62, 0.78, 0.95), sun=(0.35, -1.0, 0.25), daylight=1.0, fog=None,
+              light=1.0):
+        """Starts a frame: camera (andopy_gui.scene camera), frame (gl's), sky (the fog colour), sun (the
+        direction it shines), daylight 0..1 (night to noon), fog (far distance; default the camera's far)."""
+        from andopy_gui.gl import gles as g
+        aspect = frame.width / max(1, frame.height)
+        self.view = np.asarray(camera.view_matrix(), dtype=np.float32)
+        self.projection = np.asarray(camera.projection_matrix(aspect), dtype=np.float32)
+        self.pv = self.projection @ self.view
+        self.eye = np.asarray(camera.position, dtype=np.float32)
+        d = -np.asarray(sun, dtype=np.float32)
+        d /= max(1e-6, float(np.linalg.norm(d)))
+        day = 0.25 + 0.75 * max(0.0, min(1.0, daylight))
+        far = float(fog or camera.far)
+        self.ambient = np.array([[d[0], d[2], d[1], 0.0],
+                                 [0.35 * day, 0.33 * day, 0.30 * day, 0.0],
+                                 [0.62 * day, 0.64 * day, 0.70 * day, 0.0],
+                                 [sky[0], sky[1], sky[2], 1.0 / (far * far)]], dtype=np.float32)
+        self.cam_vox = np.array([self.eye[0], self.eye[2], self.eye[1], 0.0], dtype=np.float32)
+        self.light = light
+        g.glEnable(g.GL_DEPTH_TEST)
+        g.glEnable(g.GL_CULL_FACE)
+        g.glCullFace(g.GL_BACK)
+        self._frame = frame
+
+    def end(self):
+        from andopy_gui.gl import gles as g
+        g.glBindVertexArray(0)
+        g.glUseProgram(0)
+        g.glDisable(g.GL_CULL_FACE)
+        g.glDisable(g.GL_BLEND)
+        g.glDepthMask(g.GL_TRUE)
+
+    def _use(self, p, ambient_scale=1.0, colours=True, model=False):
+        from andopy_gui.gl import gles as g
+        g.glUseProgram(p.program)
+        defaults = self.model_defaults if model else self.defaults
+        L = p.loc
+        if L["normal_table"] >= 0:
+            g.glUniform3fv(L["normal_table"], 32, defaults["normals"][4])
+        if L["camera_pos"] >= 0:
+            g.glUniform4fv(L["camera_pos"], 1, self.cam_vox)
+        a = self.ambient.copy()
+        a[1:3, :3] *= ambient_scale
+        self._amb = a
+        if L["ambient"] >= 0:
+            g.glUniform4fv(L["ambient"], 4, a)
+        if model:
+            return
+        if L["texscale"] >= 0:
+            g.glUniform4fv(L["texscale"], 64, defaults["texscale"][4])
+        if L["texgen"] >= 0:
+            g.glUniform3fv(L["texgen"], 64, defaults["texgen"][4])
+        if L["color_table"] >= 0:
+            g.glUniform4fv(L["color_table"], 64, self.colours)
+        if L["tex_array"] >= 0:
+            g.glUniform1iv(L["tex_array"], 2, np.zeros(2, np.int32))
+        g.glActiveTexture(g.GL_TEXTURE0)
+        g.glBindTexture(g.GL_TEXTURE_2D_ARRAY, self.texture)
+
+    def _mv(self, p, matrix):
+        from andopy_gui.gl import gles as g
+        g.glUniformMatrix4fv(p.loc["model_view"], 1, g.GL_TRUE, np.ascontiguousarray(matrix, dtype=np.float32))
+
+    def _local(self, p, model):
+        """For a mesh placed by model (mesh space -> world): the camera, the sun and the fog distance in the
+        mesh's own space, which is where stb_voxel_render's shaders work them out."""
+        from andopy_gui.gl import gles as g
+        inv = np.linalg.inv(np.asarray(model, dtype=np.float64))
+        eye = inv @ np.array([self.eye[0], self.eye[1], self.eye[2], 1.0])
+        a = self._amb.copy()
+        sun = inv[:3, :3] @ np.array([a[0, 0], a[0, 2], a[0, 1]])  # ambient keeps it z up
+        a[0, :3] = sun / max(1e-9, float(np.linalg.norm(sun)))
+        k = abs(float(np.linalg.det(model[:3, :3]))) ** (1.0 / 3.0)
+        a[3, 3] = self._amb[3, 3] * k * k
+        if p.loc["camera_pos"] >= 0:
+            g.glUniform4fv(p.loc["camera_pos"], 1, np.array([eye[0], eye[1], eye[2], 0.0], np.float32))
+        if p.loc["ambient"] >= 0:
+            g.glUniform4fv(p.loc["ambient"], 4, a.astype(np.float32))
+
+    # -- worlds
+    def _check_world(self, world):
+        from andopy_gui.gl import gles as g
+        if world is not self.world:
+            self.release_chunks()
+            self.world = world
+        if self.blocks.version != self._layers_version:
+            self._upload_layers(_texture_layers(self.blocks))
+            self._layers_version = self.blocks.version
+            self._block_meshes.clear()
+        return g
+
+    def release_chunks(self):
+        from andopy_gui.gl import gles as g
+        for parts in self.chunks.values():
+            for vao, vbo, _ in parts[:2]:
+                if vao:
+                    g.glDeleteVertexArrays(1, (ctypes.c_uint * 1)(vao))
+                    g.glDeleteBuffers(1, (ctypes.c_uint * 1)(vbo))
+        self.chunks = {}
+
+    def update(self, world, near=None, budget=None):
+        """Remeshes up to budget out-of-date chunks of world, nearest near (x, z) first. Returns how many."""
+        self._check_world(world)
+        if near is None:
+            near = (self.eye[0], self.eye[2]) if self._frame is not None else (world.size[0] / 2, world.size[2] / 2)
+        todo = world.dirty_chunks(near, budget or self.remesh)
+        for cx, cz in todo:
+            self._upload_chunk(world, cx, cz)
+        self.stats["meshed"] = len(todo)
+        return len(todo)
+
+    def build_all(self, world):
+        """Meshes every chunk now (a loading screen's job)."""
+        self._check_world(world)
+        while True:
+            todo = world.dirty_chunks((0, 0), 256)
+            if not todo:
+                break
+            for cx, cz in todo:
+                self._upload_chunk(world, cx, cz)
+
+    def _upload_chunk(self, world, cx, cz):
+        from andopy_gui.gl import gles as g
+        meshes, transform = world.mesh_chunk(cx, cz)
+        old = self.chunks.get((cx, cz))
+        parts = []
+        for k, (data, quads) in enumerate(meshes):
+            prev = old[k] if old else (0, 0, 0)
+            if not quads:
+                if prev[0]:
+                    g.glDeleteVertexArrays(1, (ctypes.c_uint * 1)(prev[0]))
+                    g.glDeleteBuffers(1, (ctypes.c_uint * 1)(prev[1]))
+                parts.append((0, 0, 0))
+                continue
+            self._grow_ebo(quads)
+            if prev[0]:
+                g.glBindBuffer(g.GL_ARRAY_BUFFER, prev[1])
+                g.glBufferData(g.GL_ARRAY_BUFFER, data, g.GL_STATIC_DRAW)
+                g.glBindBuffer(g.GL_ARRAY_BUFFER, 0)
+                parts.append((prev[0], prev[1], quads))
+            else:
+                vao, vbo = _vao(data, self._ebo)
+                parts.append((vao, vbo, quads))
+        parts.append(transform)
+        self.chunks[(cx, cz)] = parts
+
+    def _visible(self, world):
+        """Chunks in the view frustum, with their distances."""
+        keys = list(self.chunks)
+        if not keys:
+            return []
+        sy = world.size[1]
+        c = np.array(keys, dtype=np.float32) * CHUNK
+        corners = np.zeros((len(keys), 8, 4), np.float32)
+        for k in range(8):
+            corners[:, k, 0] = c[:, 0] + (CHUNK if k & 1 else 0)
+            corners[:, k, 1] = sy if k & 2 else 0
+            corners[:, k, 2] = c[:, 1] + (CHUNK if k & 4 else 0)
+        corners[:, :, 3] = 1
+        clip = corners @ self.pv.T
+        w = clip[..., 3:4]
+        out = np.zeros(len(keys), bool)
+        for axis in range(3):
+            out |= np.all(clip[..., axis] > w[..., 0], axis=1) | np.all(clip[..., axis] < -w[..., 0], axis=1)
+        centre = c + CHUNK / 2
+        dist = np.hypot(centre[:, 0] - self.eye[0], centre[:, 1] - self.eye[2])
+        return [(float(dist[i]), keys[i]) for i in range(len(keys)) if not out[i]]
+
+    def draw_world(self, world, update=True):
+        """Draws a world: meshes some dirty chunks first (update), opaque chunks front to back, then water and
+        glass back to front."""
+        g = self._check_world(world)
+        if update:
+            self.update(world)
+        vis = sorted(self._visible(world))
+        mv = self.pv @ _SWAP
+        p = self.solid
+        self._use(p, self.light)
+        self._mv(p, mv)
+        quads = 0
+        for _, key in vis:
+            (vao, _, n), _, transform = self.chunks[key]
+            if n:
+                g.glUniform3fv(p.loc["transform"], 3, transform)
+                g.glBindVertexArray(vao)
+                g.glDrawElements(g.GL_TRIANGLES, n * 6, g.GL_UNSIGNED_INT, 0)
+                quads += n
+        blended = [(d, key) for d, key in vis if self.chunks[key][1][2]]
+        if blended:
+            p = self.blend
+            self._use(p, self.light)
+            self._mv(p, mv)
+            g.glEnable(g.GL_BLEND)
+            g.glBlendFunc(g.GL_SRC_ALPHA, g.GL_ONE_MINUS_SRC_ALPHA)
+            g.glDepthMask(g.GL_FALSE)
+            g.glDisable(g.GL_CULL_FACE)
+            for _, key in sorted(blended, reverse=True):
+                _, (vao, _, n), transform = self.chunks[key]
+                g.glUniform3fv(p.loc["transform"], 3, transform)
+                g.glBindVertexArray(vao)
+                g.glDrawElements(g.GL_TRIANGLES, n * 6, g.GL_UNSIGNED_INT, 0)
+                quads += n
+            g.glDepthMask(g.GL_TRUE)
+            g.glDisable(g.GL_BLEND)
+            g.glEnable(g.GL_CULL_FACE)
+        g.glBindVertexArray(0)
+        self.stats["chunks"], self.stats["quads"] = len(vis), quads
+
+    # -- single blocks
+    def _block_mesh(self, block_id):
+        if block_id not in self._block_meshes:
+            if self._tiny is None:
+                self._tiny = World((1, 2, 1), self.blocks)
+            t = self._tiny
+            t._sync()
+            t.ids[...] = 0
+            t.meta[...] = 0
+            t.ids[0, 0, 0] = block_id
+            t.meta[0, 0, 0] = 8 if self.blocks[block_id].fluid else 0
+            t.light[...] = 15
+            _lib.vx_touch_all(t._w)
+            meshes, transform = t.mesh_chunk(0, 0)
+            data = np.concatenate([meshes[0][0], meshes[1][0]])
+            quads = meshes[0][1] + meshes[1][1]
+            self._grow_ebo(max(1, quads))
+            vao, vbo = _vao(data if quads else np.zeros(32, np.uint8), self._ebo)
+            self._block_meshes[block_id] = (vao, vbo, quads, transform)
+        return self._block_meshes[block_id]
+
+    def draw_block(self, block, matrix, light=1.0):
+        """Draws one block (id or name) as a 1 m cube (or its shape) centred on matrix's origin: dropped items,
+        the block in your hand. light 0..1 dims it."""
+        from andopy_gui.gl import gles as g
+        bid = self.blocks.id(block)
+        if bid <= 0:
+            return
+        self._check_world(self.world)
+        vao, _, quads, transform = self._block_mesh(bid)
+        if not quads:
+            return
+        p = self.solid
+        self._use(p, self.light * light)
+        m = np.asarray(matrix, dtype=np.float32) @ np.array(
+            [[1, 0, 0, -0.5], [0, 1, 0, -0.5], [0, 0, 1, -0.5], [0, 0, 0, 1]], dtype=np.float32)
+        self._mv(p, self.pv @ m @ _SWAP)
+        self._local(p, m @ _SWAP)
+        g.glUniform3fv(p.loc["transform"], 3, transform)
+        blend = self.blocks[bid].fluid == "water"
+        if blend:
+            g.glEnable(g.GL_BLEND)
+            g.glBlendFunc(g.GL_SRC_ALPHA, g.GL_ONE_MINUS_SRC_ALPHA)
+        g.glDisable(g.GL_CULL_FACE)
+        g.glBindVertexArray(vao)
+        g.glDrawElements(g.GL_TRIANGLES, quads * 6, g.GL_UNSIGNED_INT, 0)
+        g.glBindVertexArray(0)
+        g.glEnable(g.GL_CULL_FACE)
+        if blend:
+            g.glDisable(g.GL_BLEND)
+
+    def draw_outline(self, cell, colour=(0, 0, 0, 0.6)):
+        """Outlines a block (x, y, z): the one you're looking at."""
+        from andopy_gui import scene
+        from andopy_gui.gl import gles as g
+        if not hasattr(self, "_outline"):
+            c = np.array([[x, y, z] for x in (0, 1) for y in (0, 1) for z in (0, 1)], np.float32)
+            edges = [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)]
+            pts = np.array([c[i] for e in edges for i in e], np.float32)
+            self._outline = scene.Mesh(pts, mode=g.GL_LINES)
+        cam = _FixedCamera(self.view, self.projection, self.eye)
+        e = 0.004
+        m = scene.translate(cell[0] - e, cell[1] - e, cell[2] - e) @ scene.scale(1 + 2 * e)
+        scene.draw(self._outline, cam, self._frame, model=m, color=colour, lit=False)
+
+
+class _FixedCamera:
+    def __init__(self, view, projection, eye):
+        self._v, self._p, self.position = view, projection, eye
+
+    def view_matrix(self):
+        return self._v
+
+    def projection_matrix(self, aspect):
+        return self._p
+
+
+# --------------------------------------------------------------------------- voxel models
+
+class VoxelModel:
+    """A procibattle model as coloured voxels, vpm to the metre (16: items and mobs), one stb_voxel_render
+    mesh per part, so its clips play: model.draw(r, matrix, clip="walk", time=t). Make it while GL runs.
+
+    model: a procibattle Model (procgen.build(...)); image: its atlas (default procgen.atlas_pixels of its
+    layout); clips: procgen.clips(model) by default, made on first use. fit: instead of vpm, this many voxels
+    across the model's longest side (fit=16 makes an apple and a sword both 16 voxels long); size is that side
+    in metres, so scale(k / size) draws it k metres long."""
+
+    def __init__(self, model, vpm=16, image=None, clips=None, fill="thin", fit=None):
+        from andopy_gui import procgen
+        from andopy_gui.gl import gles as g
+        from procibattle import voxel as pv
+        lib = _load()
+        lo, hi = model.world_mesh().bounds()
+        self.bounds = (np.array(lo), np.array(hi))
+        self.size = max(1e-3, float(np.max(self.bounds[1] - self.bounds[0])))
+        if fit:
+            vpm = fit / self.size
+        self.model, self.vpm, self._clips = model, vpm, clips
+        if image is None:
+            image = procgen.atlas_pixels(model.meta.get("atlas", "rts"))
+        vox = pv.voxelize(model, image, vpm=vpm, fill=fill, local=True)
+        self.palette = vox.palette
+        self.parts = {}
+        self.count = 0
+        m = lib.vxm_new()
+        try:
+            for name, ijk, idx in vox.objects:
+                if not len(ijk):
+                    continue
+                lo = ijk.min(0)
+                span = ijk.max(0) - lo + 3
+                if span[0] > 125 or span[2] > 125 or span[1] > 248:
+                    continue
+                grid = np.zeros((span[0], span[2], span[1], 4), np.uint8)
+                q = ijk - lo + 1
+                grid[q[:, 0], q[:, 2], q[:, 1]] = vox.palette[idx]
+                grid[q[:, 0], q[:, 2], q[:, 1], 3] = 255
+                quads = lib.vxm_mesh(m, grid.ctypes.data, int(span[0]), int(span[1]), int(span[2]))
+                if quads <= 0:
+                    continue
+                data = np.ctypeslib.as_array(ctypes.cast(lib.vxm_data(m), ctypes.POINTER(ctypes.c_uint8)),
+                                             (quads * 32,)).copy()
+                t = (ctypes.c_float * 9)()
+                lib.vxm_transform(m, t)
+                self.parts[name] = {"data": data, "quads": quads, "transform": np.array(t[:], np.float32),
+                                    "offset": lo.astype(np.float32), "vao": None}
+                self.count += len(ijk)
+        finally:
+            lib.vxm_free(m)
+        self._g = g
+
+    @property
+    def clips(self):
+        if self._clips is None:
+            from andopy_gui import procgen
+            self._clips = procgen.clips(self.model)
+        return self._clips
+
+    def matrices(self, pose=None):
+        from andopy_gui import procgen
+        return procgen.Rig.matrices(self, pose)
+
+    def frame(self, clip, t):
+        from andopy_gui import procgen
+        return procgen.Rig.frame(self, clip, t)
+
+    def clip_length(self, clip):
+        from andopy_gui import procgen
+        return procgen.Rig.clip_length(self, clip)
+
+    def draw(self, r, matrix=None, clip=None, time=0.0, pose=None, light=1.0):
+        """Draws the model placed by matrix (in a clip at a time, or a pose), dimmed by light 0..1."""
+        g = self._g
+        if clip is not None:
+            pose = self.frame(clip, time)
+        base = np.identity(4, np.float32) if matrix is None else np.asarray(matrix, dtype=np.float32)
+        p = r.model
+        r._use(p, r.light * light, model=True)
+        g.glDisable(g.GL_CULL_FACE)
+        inv = 1.0 / self.vpm
+        mats = self.matrices(pose)
+        for name, part in self.parts.items():
+            if name not in mats:
+                continue
+            if part["vao"] is None:
+                r._grow_ebo(part["quads"])
+                part["vao"], part["vbo"] = _vao(part["data"], r._ebo)
+            o = part["offset"]
+            local = np.array([[inv, 0, 0, o[0] * inv], [0, inv, 0, o[1] * inv], [0, 0, inv, o[2] * inv], [0, 0, 0, 1]],
+                             np.float32)
+            placed = base @ mats[name] @ local @ _SWAP
+            r._mv(p, r.pv @ placed)
+            r._local(p, placed)
+            g.glUniform3fv(p.loc["transform"], 3, part["transform"])
+            g.glBindVertexArray(part["vao"])
+            g.glDrawElements(g.GL_TRIANGLES, part["quads"] * 6, g.GL_UNSIGNED_INT, 0)
+        g.glBindVertexArray(0)
+        g.glEnable(g.GL_CULL_FACE)

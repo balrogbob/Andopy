@@ -6,7 +6,7 @@ saved as PNG.
     shots = harness.run("rts_skirmish.py", frames=120, save={60: "rts.png"},
                         script={10: [("down", 300, 200), ("up", 300, 200)]})
 
-Builds Andopy's GL and Dear ImGui libraries once into $ANDOPY_TEST_BUILD (default: a temp folder).
+Builds Andopy's GL, Dear ImGui and voxel libraries once into $ANDOPY_TEST_BUILD (default: a temp folder).
 Needs g++, libegl-dev, libgles-dev and Mesa.
 """
 import os
@@ -53,12 +53,20 @@ def _build():
         with ThreadPoolExecutor(max_workers=os.cpu_count() or 2) as pool:
             objs = list(pool.map(compile_one, sources))
         subprocess.run([cxx, "-shared", "-o", imgui_lib] + objs + ["-lGLESv2"], check=True)
-    return gl_lib, imgui_lib
+    voxel_lib = os.path.join(OUT, "libandopy_voxel.so")
+    voxel = ["andopy_voxel.c", "andopy_voxel_model.c", "stb/stb_voxel_render.h", "stb/stb_perlin.h",
+             "stb/stb_image.h"]
+    if _stale(voxel_lib, voxel):
+        subprocess.run([os.environ.get("CC", "cc"), "-shared", "-fPIC", "-O2", "-w", "-fvisibility=hidden",
+                        "-I" + CPP] + [os.path.join(CPP, s) for s in voxel[:2]]
+                       + ["-o", voxel_lib, "-lm"], check=True)
+    return gl_lib, imgui_lib, voxel_lib
 
 
-GL_LIB, IMGUI_LIB = _build()
+GL_LIB, IMGUI_LIB, VOXEL_LIB = _build()
 os.environ["ANDOPY_GL_LIB"] = GL_LIB
 os.environ["ANDOPY_IMGUI_LIB"] = IMGUI_LIB
+os.environ["ANDOPY_VOXEL_LIB"] = VOXEL_LIB
 os.environ.setdefault("EGL_PLATFORM", "surfaceless")
 os.environ.setdefault("ANDOPY_PROCGEN_CACHE", os.path.join(OUT, "procgen-cache"))
 sys.path.insert(0, os.path.join(ROOT, "tests", "gui"))

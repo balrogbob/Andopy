@@ -423,6 +423,42 @@ def test_rpg_crypt():
     check("rpg: the crypt's floor is walkable", gpu["crypt_nav"].nearest(*gpu["crypt_stairs"]) is not None)
 
 
+def test_voxel_survival():
+    seen = {}
+
+    def start(view, g):  # the Start button, as the menu's own code does it
+        g["game"]["state"] = "loading"
+        g["game"]["loader"] = g["procgen"].Loader(g["new_world"](5), "x")
+
+    def ready(view, g):
+        s = g["game"]
+        seen["state"], seen["mobs"] = s["state"], {m["kind"] for m in s["mobs"]}
+        seen["icons"] = len(g["gpu"]["icons"])
+        seen["start"] = s["pos"].copy()
+        s["pitch"] = -80.0         # look down at the ground to dig it
+        s["inv"][0] = ["stone_shovel", 1]
+
+    def dug(view, g):
+        s = g["game"]
+        seen["dirt"] = g["count"]("dirt") + sum(d["n"] for d in s["drops"] if d["item"] == "dirt")
+        seen["fell"] = float(seen["start"][1] - s["pos"][1])
+        s["pos"] = s["pos"] + np.array([0, 9.0, 0], np.float32)
+        s["hp"] = 20.0
+
+    def landed(view, g):
+        seen["hp"] = g["game"]["hp"]
+
+    r = harness.run("voxel_survival.py", frames=150, save={1: shot("voxel_menu.png"), 40: shot("voxel_play.png")},
+                    script={2: [start], 30: [ready, ("keydown", "f")], 90: [("keyup", "f"), dug], 140: [landed]})
+    check("voxel ran every frame", r.frames == 150)
+    check("voxel: a world with villagers", seen.get("state") == "play" and
+          {"peasant", "merchant", "blacksmith"} <= seen.get("mobs", set()))
+    check("voxel: an icon for every item", seen.get("icons") == len(r.globals["ITEMS"]))
+    check("voxel: digging gives dirt", seen.get("dirt", 0) >= 1)
+    check("voxel: a long fall hurts", seen.get("hp", 20) < 20)
+    check("voxel: frames show the world", busy(shot("voxel_play.png")) > 10)
+
+
 def busy_texture(target):
     return float(target.read_pixels()[..., :3].astype(float).std())
 

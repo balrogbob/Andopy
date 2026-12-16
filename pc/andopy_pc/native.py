@@ -1,4 +1,5 @@
-"""Building Andopy's native libraries for a PC: Dear ImGui (libandopy_imgui) and sound (libandopy_audio),
+"""Building Andopy's native libraries for a PC: Dear ImGui (libandopy_imgui), sound (libandopy_audio) and voxels
+(libandopy_voxel),
 from the same C/C++ sources as the Android app (app/src/main/cpp), with the platform's compiler (gcc or
 clang on Linux and macOS, MSVC on Windows) through setuptools.
 
@@ -16,11 +17,13 @@ IMGUI_SOURCES = ["andopy_imgui.cpp", "cimgui/cimgui.cpp", "imgui/imgui.cpp", "im
                  "imgui/imgui_tables.cpp", "imgui/imgui_widgets.cpp", "imgui/imgui_demo.cpp",
                  "imgui/backends/imgui_impl_opengl3.cpp"]
 AUDIO_SOURCES = ["andopy_audio.c"]
-LIBRARIES = {"andopy_imgui": IMGUI_SOURCES, "andopy_audio": AUDIO_SOURCES}
+VOXEL_SOURCES = ["andopy_voxel.c", "andopy_voxel_model.c"]
+LIBRARIES = {"andopy_imgui": IMGUI_SOURCES, "andopy_audio": AUDIO_SOURCES, "andopy_voxel": VOXEL_SOURCES}
 # what each source pulls in, for telling when a build is out of date
 _DEPENDS = {"andopy_imgui": ["andopy_imconfig.h", "andopy_imgui_layout.inc", "imgui/imgui.h",
                              "imgui/backends/imgui_impl_opengl3_loader.h", "cimgui/cimgui.h"],
-            "andopy_audio": ["miniaudio.h", "stb_vorbis.c"]}
+            "andopy_audio": ["miniaudio.h", "stb_vorbis.c"],
+            "andopy_voxel": ["stb/stb_voxel_render.h", "stb/stb_perlin.h", "stb/stb_image.h"]}
 
 
 def file_name(name):
@@ -57,7 +60,7 @@ def _compiler():
 
 
 def build(name, cpp, out_dir, verbose=False):
-    """Compiles library name ("andopy_imgui" or "andopy_audio") from the sources in cpp into out_dir.
+    """Compiles library name ("andopy_imgui", "andopy_audio" or "andopy_voxel") from the sources in cpp into out_dir.
     Returns the library's path."""
     sources = LIBRARIES[name]
     os.makedirs(out_dir, exist_ok=True)

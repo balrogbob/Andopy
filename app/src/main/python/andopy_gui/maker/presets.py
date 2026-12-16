@@ -9,6 +9,8 @@
                sells fantasy loot weapons, and the captain's reward includes a rare blade.
     skirmish   Skirmish (commander): a generated bunker arena; your base trains soldiers and tanks, the enemy
                base sends waves; destroy it to win.
+    frontier   Block Frontier (third person): a voxel world (andopy_voxel: 1 m blocks, hills, caves, rivers and
+               woods) with monsters roaming the surface and chests to find; clear them all, a trader at hand.
     contact    First Contact (third person): you land by a village of an alien race (procibattle.settlement:
                region/alien), built their way; its elder, traders and folk are their species, beasts of
                their world stalk the fields, and the elder's quest sends you up to a derelict station.
@@ -20,13 +22,15 @@
 
 from andopy_gui.maker import project as proj
 
-NAMES = {"crypt": "Crypt Crawler", "village": "Village Quest", "skirmish": "Skirmish", "contact": "First Contact"}
+NAMES = {"crypt": "Crypt Crawler", "village": "Village Quest", "skirmish": "Skirmish", "contact": "First Contact",
+         "frontier": "Block Frontier"}
 ABOUT = {
     "crypt": "First person: down through a crypt, a cave and a tomb. Foes, loot and keys are placed for you.",
     "village": "Third person: a valley village, a captain's quest, wolves in the hills and a crypt below.",
     "skirmish": "Commander: train soldiers and tanks, and destroy the enemy base in a generated bunker.",
     "contact": "Third person: land by an alien village, help its elder against the beasts of their world, "
                "then board the derelict station their sky-stone points to.",
+    "frontier": "Third person: a world of blocks with hills, caves and rivers; clear the monsters that roam it.",
 }
 # First Contact's world: the race, how far along it is, and the planet whose species live there
 CONTACT = {"race": "humanoid", "era": "tribal", "world": 3, "seed": 1}
@@ -109,6 +113,28 @@ def village():
     crypt_level["goal"] = "objectives"
     d["levels"] = [vale, crypt_level]
     d["scripts"] = ["scripts/village.py"]
+    return d
+
+
+def frontier():
+    d = proj.default_data("third_person", NAMES["frontier"])
+    d["about"] = ABOUT["frontier"]
+    d["player"]["model"] = {"asset": "characters/fantasy", "variant": "rogue", "seed": 3}
+    d["player"]["attack"].update(kind="melee", damage=14, rate=0.7, range=1.9)
+    d["player"]["viewmodel"] = None
+    d["loot"].update(era="fantasy", drop_chance=0.3, chest_chance=0.7)
+    wilds = proj.new_level("The blocky wilds", "voxel/world", "hills", 7, {"size": "medium"})
+    wilds["encounters"].update(level=1, density=0.5)
+    wilds["environment"].update(sky="day")
+    wilds["goal"] = "all_foes"
+    _e(wilds, "npc", (2.0, 0, 2.0), "start", name="Trader", yaw=200,
+       model={"asset": "characters/fantasy", "variant": "merchant", "seed": 3},
+       props={"role": "merchant", "generated": True, "shop": True})
+    peaks = proj.new_level("The high peaks", "voxel/world", "mountains", 12, {"size": "medium"})
+    peaks["encounters"].update(level=3, density=0.6)
+    peaks["environment"].update(sky="dusk")
+    peaks["goal"] = "all_foes"
+    d["levels"] = [wilds, peaks]
     return d
 
 
@@ -355,7 +381,8 @@ def make(name):
     """A Project from a preset (not saved: project.new(folder, preset=name) saves one)."""
     if name not in NAMES:
         raise ValueError(f"unknown preset {name!r}: use one of {sorted(NAMES)}")
-    return proj.Project({"crypt": crypt, "village": village, "skirmish": skirmish, "contact": contact}[name]())
+    return proj.Project({"crypt": crypt, "village": village, "skirmish": skirmish, "contact": contact,
+                         "frontier": frontier}[name]())
 
 
 def scripts(name):
