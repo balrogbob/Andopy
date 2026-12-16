@@ -60,6 +60,7 @@ def test_world():
     check("sky light outdoors", w.light_at(x, y + 1, z) == 15)
     w.fill((10, 40, 10), (12, 42, 12), "stone")
     check("fill", w.get(11, 41, 11) == w.blocks.id("stone"))
+    check("roofs: rain stops on the top block", w.roofs()[11, 11] == 43 and w.roofs()[x, z] >= y)
     hit = w.raycast((11.5, 46.0, 11.5), (0, -1, 0), 10)
     check("raycast: hits the top", hit and hit.block == (11, 42, 11) and hit.before == (11, 43, 11), hit)
     pos, hits = w.move((11.5, 46.0, 11.5), (0, -10, 0))
@@ -141,6 +142,31 @@ def test_sky():
           and noon.sun[1] < 0 and midnight.sun[1] < 0)
     grey = vx.Sky(0.75, overcast=1.0)
     check("sky: overcast hides the stars", grey.stars == 0)
+    # weather: smooth changes, rain waits to stop before it turns to snow, lightning, clouds on the wind
+    w = vx.Sky(0.3, weather="clear", seed=2)
+    covers, flashes = [], 0
+    w.weather = "storm"
+    for _ in range(3600):
+        w.step(1 / 30)
+        w.at(0.3)
+        covers.append(w.cover)
+        flashes += w.flash > 0.99
+    check("weather: cover rises smoothly to a storm", covers[-1] > 0.97 and max(np.diff(covers)) < 0.01)
+    check("weather: storms flash, and light the world", flashes >= 2)
+    w.flash = 1.0
+    check("weather: a flash lights the world", w.at(0.75).daylight > 0.8)
+    w.weather = "snow"
+    w.step(0.5)
+    check("weather: rain stops before snow", not w.snow and w.precip < 1.0)
+    for _ in range(1800):
+        w.step(1 / 30)
+    check("weather: then it snows", w.snow and w.precip > 0.6)
+    check("weather: clouds drift with the wind", abs(w.drift[0] - 5.0 * (120 + 0.5 + 60)) < 0.1, w.drift)
+    check("weather: rain greys the day and shortens the view", w.at(0.3).visibility < 0.7
+          and vx.Sky(0.3).daylight > w.daylight)
+    auto = vx.Sky(changes=True, seed=4)
+    seen = {auto.step(5.0).weather for _ in range(2000)}
+    check("weather: changes picks new weather", len(seen) >= 3, seen)
 
 
 def test_fluids():

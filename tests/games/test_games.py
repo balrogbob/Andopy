@@ -480,12 +480,27 @@ def test_voxel_survival():
             s["clock"], s["pitch"], s["yaw"], s["hp"] = clock, 12.0, 90.0, 20.0
         return go
 
-    r = harness.run("voxel_survival.py", frames=186, save={1: shot("voxel_menu.png"), 40: shot("voxel_play.png"),
+    def weather(name):
+        def go(view, g):  # straight to it, without the half-minute change
+            sky = g["SKY"]
+            sky.weather = name
+            sky.cover, sky.precip, sky.grey, sky.snow = sky.WEATHER[name]
+            g["game"]["pitch"] = 5.0
+
+        return go
+
+    def falling(view, g):
+        seen.setdefault("falling", []).append(g["gpu"]["r"].stats.get("falling", 0))
+
+    r = harness.run("voxel_survival.py", frames=200, save={1: shot("voxel_menu.png"), 40: shot("voxel_play.png"),
                                                            169: shot("voxel_night.png"), 177: shot("voxel_dusk.png"),
-                                                           185: shot("voxel_day.png")},
+                                                           185: shot("voxel_day.png"), 191: shot("voxel_rain.png"),
+                                                           198: shot("voxel_snow.png")},
                     script={2: [start], 30: [ready, ("keydown", "f")], 90: [("keyup", "f"), dug], 140: [landed],
-                            141: [night], 168: [lit], 171: [look_up(0.485)], 179: [look_up(0.3)]})
-    check("voxel ran every frame", r.frames == 186)
+                            141: [night], 168: [lit], 171: [look_up(0.485)], 179: [look_up(0.3)],
+                            186: [weather("rain")], 190: [falling], 193: [weather("snow")], 197: [falling]})
+    check("voxel ran every frame", r.frames == 200)
+    check("voxel: rain and snow fall", len(seen.get("falling", [])) == 2 and min(seen["falling"]) > 100)
     night_px = pngio.read_png(shot("voxel_night.png"))[:60, 300:900, :3].astype(int)
     stars = int(((night_px.min(axis=2) > 110) & (night_px.max(axis=2) - night_px.min(axis=2) < 50)).sum())
     check("voxel: stars at night", stars > 8)

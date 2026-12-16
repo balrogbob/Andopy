@@ -29,7 +29,7 @@ def draw(f):
     world.daylight = world.day_level(sky.daylight)  # dims sky light, torches and lava stay bright
     scene.clear((*sky.fog, 1))
     r.begin(cam, f, sky=sky.fog, sun=sky.sun, daylight=sky.daylight)   # fog= (far distance)
-    r.draw_sky(sky)                      # gradient, sun glow, sun, moon, stars; before draw_world
+    r.draw_sky(sky)                      # gradient, sun, moon, stars, clouds; before draw_world
     r.draw_world(world)                  # meshes a few changed chunks a frame, nearest first
     r.end()
 
@@ -78,8 +78,16 @@ gl.run(view, draw)
   by night), `daylight` (0-1), `stars` (0-1, out at night, faded by `overcast`), `dusk`, `to_sun`.
   `r.draw_sky(sky)` draws it behind the world: the sun and its glow (wide and orange at dusk), the moon
   opposite, and twinkling stars that wheel round with the clock.
-- `Renderer(blocks)`: `begin(camera, frame, sky, sun, daylight, fog, time)`, `draw_sky(sky)`, `draw_world(world)`,
-  `draw_block(block, matrix, light)` (a held or dropped block, 1 m, centred), `draw_outline(cell)`,
+- Weather: `Sky(weather="clear", wind=(5, 1.5), changes=False, seed=0)`; set `sky.weather` to clear,
+  cloudy, rain, storm or snow and call `sky.step(dt)` every frame (before `at`): cloud cover, rain or snow
+  (`precip` 0-1, `snow`) and grey move there over half a minute, rain stops before it turns to snow,
+  clouds drift with `wind`, storms flash (`flash`, which also lights the world through `daylight`), and
+  `changes=True` picks new weather every few minutes. `sky.visibility` (0-1): multiply begin's `fog=` by it.
+  After `draw_world`, `r.draw_weather(sky, world)` draws rain streaks or snowflakes round the camera that
+  stop at roofs and trees (`world.roofs()`: the height above each column's top block).
+- `Renderer(blocks)`: `begin(camera, frame, sky, sun, daylight, fog, time)`, `draw_sky(sky)`,
+  `draw_world(world)`, `draw_weather(sky, world)`, `draw_block(block, matrix, light)` (a held or dropped
+  block, 1 m, centred), `draw_outline(cell)`,
   `end()`. `build_all(world)` meshes everything now (behind a loading screen).
 - `VoxelModel(procgen.build("creatures/beast", "boar"), vpm=16)`: a procibattle model as coloured
   voxels, 16 to the metre, one mesh per part, so its clips play:

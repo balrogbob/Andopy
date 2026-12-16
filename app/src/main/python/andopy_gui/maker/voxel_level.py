@@ -32,9 +32,9 @@ FOES = [  # name, model, health, damage, from encounter level
     ("Wolf", ("creatures/beast", "wolf"), 35, (5, 8), 2), ("Bear", ("creatures/beast", "bear"), 70, (8, 13), 5),
 ]
 STEP = 1.05  # metres a walker steps up or down: a block
-# the environment's sky setting -> (time of day 0..1, overcast 0..1) for andopy_voxel.Sky
-SKIES = {"night": (0.75, 0.0), "dusk": (0.485, 0.0), "dawn": (0.015, 0.0), "storm": (0.3, 0.85),
-         "overcast": (0.3, 0.6)}
+# the environment's sky setting -> (time of day 0..1, andopy_voxel.Sky weather) (the maker draws its own rain)
+SKIES = {"night": (0.75, "clear"), "dusk": (0.485, "clear"), "dawn": (0.015, "clear"), "storm": (0.3, "storm"),
+         "overcast": (0.3, "cloudy")}
 
 
 def nav_grid(world, agent_height=1.8):
@@ -124,9 +124,11 @@ class VoxelLevel(wmod.Level):
         vr = self._renderer
         frame = SimpleNamespace(width=1000.0 * r.aspect, height=1000.0)
         sky = self.spec["environment"].get("sky", "auto")
-        clock, overcast = SKIES.get(sky, (0.3, 0.0))
-        self._sky = getattr(self, "_sky", None) or vx.Sky()
-        self._sky.at(clock, overcast)
+        clock, weather = SKIES.get(sky, (0.3, "clear"))
+        if getattr(self, "_sky", None) is None or self._sky.weather != weather:
+            self._sky = vx.Sky(weather=weather)
+        self._sky.precip = 0.0
+        self._sky.step(1 / 60).at(clock)
         self.voxels.daylight = vx.World.day_level(self._sky.daylight)
         vr.begin(r.camera, frame, sky=self._sky.fog, sun=self._sky.sun, daylight=self._sky.daylight,
                  fog=r.camera.far)

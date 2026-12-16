@@ -27,6 +27,7 @@ SIZE = (128, 64, 128)
 EYE, HALF, HEIGHT = 1.62, 0.3, 1.8
 REACH, GRAVITY, JUMP = 5.0, 24.0, 7.8
 DAY = 420.0          # seconds in a day
+SKY = vx.Sky(changes=True, seed=11)   # time of day, clouds and weather that changes every few minutes
 ICON = 64            # icon size in pixels
 SLOTS, HOTBAR = 36, 9
 
@@ -832,6 +833,7 @@ def step(dt):
     s = game
     s["time"] += dt
     s["clock"] = (s["clock"] + dt / DAY) % 1.0
+    SKY.step(dt)
     s["msg_t"] -= dt
     s["hurt"] = max(0.0, s["hurt"] - dt)
     if s["state"] == "play":
@@ -906,12 +908,13 @@ def draw_world(f):
     e = eye()
     cam.position = e
     cam.target = e + facing()
-    sky = gpu.setdefault("sky", vx.Sky()).at(s["clock"])  # colours, sun, moon and stars for the hour
+    sky = SKY.at(s["clock"])  # colours, sun, moon, stars, clouds and weather for the hour
     scene.clear((*sky.fog, 1))
     w.daylight = w.day_level(sky.daylight)  # dims sky light, not torch or lava light (the shader draws it)
-    r.begin(cam, f, sky=sky.fog, sun=sky.sun, daylight=sky.daylight, fog=70)
+    r.begin(cam, f, sky=sky.fog, sun=sky.sun, daylight=sky.daylight, fog=70 * sky.visibility)
     r.draw_sky(sky)
     r.draw_world(w)
+    r.draw_weather(sky, w)
     for d in s["drops"]:
         p = d["pos"] + (0, 0.25 + 0.06 * math.sin(s["time"] * 3 + d["age"]), 0)
         light = w.light_rgb(d["pos"], r.time)   # torch colour and flicker, as on the blocks round it
@@ -1012,7 +1015,7 @@ def hud(f):
         imgui.progress_bar(max(0.0, s["air"]) / 10, (200, 0), "air")
         imgui.pop_style_color()
     hour = (s["clock"] * 24 + 6) % 24
-    imgui.text(f"{int(hour):02d}:{int(hour % 1 * 60):02d}  {'day' if daylight() > 0.3 else 'night'}")
+    imgui.text(f"{int(hour):02d}:{int(hour % 1 * 60):02d}  {'day' if daylight() > 0.3 else 'night'}  {SKY.weather}")
     if s["msg_t"] > 0:
         imgui.text_wrapped(s["msg"])
     imgui.end()

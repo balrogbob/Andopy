@@ -140,8 +140,10 @@ def test_api(api):
         vr.begin(cam, f, daylight=0.0, time=1.0)
         vr.draw_sky(vx.Sky(0.75))
         vr.draw_world(w)
-        vr.end()
         px = view3.read_pixels()
+        vr.draw_weather(vx.Sky(0.75, weather="snow"), w)
+        vr.end()
+        check(f"{api}: snow falls", vr.stats.get("falling", 0) > 50)
         check(f"{api}: voxel world and sky draw", g.glGetError() == 0)
     top = [tuple(px[(k * 96 + x) * 4:(k * 96 + x) * 4 + 3]) for k in range(64, 72) for x in range(96)]
     check(f"{api}: a night sky above", all(sum(c) < 120 for c in top[:20]), top[:3])

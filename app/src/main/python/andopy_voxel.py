@@ -605,6 +605,18 @@ class World:
         b = curve[i] + (curve[min(i + 1, 15)] - curve[i]) * (level - i)
         return tint * b
 
+    def roofs(self):
+        """[x, z]: the height above each column's highest block (air and plants don't count): where rain and
+        snow stop."""
+        ids = self.ids
+        lut = np.array([0 if (b.id == 0 or b.plant) else 1 for b in self.blocks], np.uint8)
+        full = np.zeros(256, np.uint8)
+        full[:len(lut)] = lut
+        filled = full[ids]
+        top = filled.shape[2] - np.argmax(filled[:, :, ::-1], axis=2)
+        top[filled.max(axis=2) == 0] = 0
+        return top.astype(np.int32)
+
     def light_changes(self):
         """(x0, z0, x1, z1): the columns whose light changed since the last call, or None."""
         out = (ctypes.c_int * 4)()
@@ -1253,7 +1265,8 @@ class Renderer:
         from andopy_gui.gl import gles as g
         if getattr(self, "_sky", None) is None:
             prog = gl.program(_SKY_VS, _SKY_FS)
-            names = ("inv_pv", "zenith", "horizon", "to_sun", "info", "clock")
+            names = ("inv_pv", "zenith", "horizon", "to_sun", "info", "clock", "clouds", "cloud_off", "cloud_lit",
+                     "cloud_shade")
             self._sky = (prog, {n: g.glGetUniformLocation(prog, n) for n in names}, g.glGenVertexArrays(1))
         prog, loc, vao = self._sky
         rot = self.view.copy()
@@ -1266,6 +1279,10 @@ class Renderer:
         g.glUniform3f(loc["to_sun"], *(float(v) for v in sky.to_sun))
         g.glUniform4f(loc["info"], self.time, float(sky.stars), float(sky.dusk), float(sky.overcast))
         g.glUniform1f(loc["clock"], float(sky.clock))
+        g.glUniform4f(loc["clouds"], float(sky.cover), 90.0, float(sky.flash), 0.0)
+        g.glUniform2f(loc["cloud_off"], float(self.eye[0] + sky.drift[0]), float(self.eye[2] + sky.drift[1]))
+        g.glUniform3f(loc["cloud_lit"], *(float(v) for v in sky.cloud_lit))
+        g.glUniform3f(loc["cloud_shade"], *(float(v) for v in sky.cloud_shade))
         g.glDepthMask(g.GL_FALSE)
         g.glDisable(g.GL_DEPTH_TEST)
         g.glDisable(g.GL_CULL_FACE)
@@ -1275,6 +1292,73 @@ class Renderer:
         g.glDepthMask(g.GL_TRUE)
         g.glEnable(g.GL_DEPTH_TEST)
         g.glEnable(g.GL_CULL_FACE)
+
+    def draw_weather(self, sky, world, most=1400):
+        """Draws a Sky's rain (streaks) or snow (flakes) in a box round the camera, after draw_world. They
+        stop at roofs, trees and the ground (World.roofs, refreshed every second or so)."""
+        from andopy_gui import gl
+        from andopy_gui.gl import gles as g
+        n = int(most * max(0.0, min(1.0, sky.precip)))
+        if n < 4:
+            return
+        if getattr(self, "_fall", None) is None:
+            prog = gl.program(_FALL_VS, _FALL_FS, attributes={"pos": 0})
+            loc = {k: g.glGetUniformLocation(prog, k) for k in ("pv", "point", "color", "round_points")}
+            vao, vbo = g.glGenVertexArrays(1), g.glGenBuffers(1)
+            g.glBindVertexArray(vao)
+            g.glBindBuffer(g.GL_ARRAY_BUFFER, vbo)
+            g.glEnableVertexAttribArray(0)
+            g.glVertexAttribPointer(0, 3, g.GL_FLOAT, g.GL_FALSE, 12, 0)
+            g.glBindVertexArray(0)
+            seeds = np.random.default_rng(7).random((most, 4)).astype(np.float32)
+            self._fall = {"prog": prog, "loc": loc, "vao": vao, "vbo": vbo, "seeds": seeds, "roofs": None,
+                          "roofs_t": -1e9}
+        st = self._fall
+        if st["roofs"] is None or st["world"] is not world or abs(self.time - st["roofs_t"]) > 1.0:
+            st["roofs"], st["roofs_t"], st["world"] = world.roofs(), self.time, world
+        u = st["seeds"][:n]
+        t, box, high = self.time, 22.0, 14.0
+        speed = 2.2 if sky.snow else 15.0
+        wind = np.asarray(sky.wind, np.float32) * (0.35 if sky.snow else 0.12)
+        e = self.eye
+        x = e[0] + np.mod(u[:, 0] * box + wind[0] * t - e[0], box) - box / 2
+        z = e[2] + np.mod(u[:, 1] * box + wind[1] * t - e[2], box) - box / 2
+        y = e[1] + high / 2 - np.mod(u[:, 2] * high + t * speed * (0.8 + 0.4 * u[:, 3]) + e[1], high)
+        if sky.snow:
+            x = x + 0.4 * np.sin(t * 1.3 + u[:, 3] * 40.0)
+            z = z + 0.4 * np.cos(t * 1.1 + u[:, 3] * 30.0)
+        roofs = st["roofs"]
+        ix = np.clip(np.floor(x).astype(np.int32), 0, roofs.shape[0] - 1)
+        iz = np.clip(np.floor(z).astype(np.int32), 0, roofs.shape[1] - 1)
+        open_air = (y > roofs[ix, iz]) & (x >= 0) & (z >= 0) & (x < roofs.shape[0]) & (z < roofs.shape[1])
+        p = np.stack([x, y, z], axis=1)[open_air].astype(np.float32)
+        if not len(p):
+            return
+        light = 0.35 + 0.65 * max(sky.daylight, 0.0)
+        if sky.snow:
+            data, mode, count = p, g.GL_POINTS, len(p)
+            colour, size, rounded = (0.95 * light, 0.96 * light, light, 0.85), 40.0, 1.0
+        else:
+            tail = p - np.array([wind[0], -speed, wind[1]], np.float32) * 0.045
+            data = np.stack([p, tail], axis=1).reshape(-1, 3)
+            mode, count = g.GL_LINES, 2 * len(p)
+            colour, size, rounded = (0.7 * light, 0.75 * light, 0.85 * light, 0.45), 1.0, 0.0
+        g.glUseProgram(st["prog"])
+        g.glUniformMatrix4fv(st["loc"]["pv"], 1, g.GL_TRUE, np.ascontiguousarray(self.pv, np.float32))
+        g.glUniform1f(st["loc"]["point"], size)
+        g.glUniform4f(st["loc"]["color"], *colour)
+        g.glUniform1f(st["loc"]["round_points"], rounded)
+        g.glBindVertexArray(st["vao"])
+        g.glBindBuffer(g.GL_ARRAY_BUFFER, st["vbo"])
+        g.glBufferData(g.GL_ARRAY_BUFFER, np.ascontiguousarray(data, np.float32), g.GL_STREAM_DRAW)
+        g.glEnable(g.GL_BLEND)
+        g.glBlendFunc(g.GL_SRC_ALPHA, g.GL_ONE_MINUS_SRC_ALPHA)
+        g.glDepthMask(g.GL_FALSE)
+        g.glDrawArrays(mode, 0, count)
+        g.glDepthMask(g.GL_TRUE)
+        g.glDisable(g.GL_BLEND)
+        g.glBindVertexArray(0)
+        self.stats["falling"] = len(p)
 
     def draw_outline(self, cell, colour=(0, 0, 0, 0.6)):
         """Outlines a block (x, y, z): the one you're looking at."""
@@ -1303,16 +1387,59 @@ class Sky:
     sky.daylight as its daylight= (and World.day_level(sky.daylight) for the world's light).
 
     clock: 0..1 a day: 0 sunrise, 0.25 noon, 0.5 sunset, 0.75 midnight. overcast 0..1 greys it and hides
-    the sun, moon and stars."""
+    the sun, moon and stars.
+
+    Weather: set sky.weather to one of WEATHER (clear, cloudy, rain, storm, snow) and call step(dt) each
+    frame: cloud cover, rain or snow and the greying of the sky move smoothly to it, clouds drift with wind
+    (x, z metres a second), storms flash with lightning (flash 0..1) and changes=True picks new weather now
+    and then by itself. Renderer.draw_weather draws the rain or snow round the camera."""
+
+    # name: (cloud cover, how much falls, grey, it's snow)
+    WEATHER = {"clear": (0.3, 0.0, 0.0, False), "cloudy": (0.68, 0.0, 0.25, False),
+               "rain": (0.95, 0.75, 0.78, False), "storm": (1.0, 1.0, 0.9, False),
+               "snow": (0.93, 0.7, 0.7, True)}
 
     DAY = ((0.25, 0.5, 0.92), (0.64, 0.8, 0.96))          # zenith, horizon
     DUSK = ((0.24, 0.27, 0.52), (0.98, 0.52, 0.28))
     NIGHT = ((0.008, 0.012, 0.035), (0.035, 0.045, 0.09))
     GREY = ((0.42, 0.45, 0.5), (0.58, 0.6, 0.64))
 
-    def __init__(self, clock=0.25, overcast=0.0, tilt=0.35):
+    def __init__(self, clock=0.25, overcast=0.0, tilt=0.35, weather="clear", wind=(5.0, 1.5), changes=False,
+                 seed=0):
         self.tilt, self.overcast = tilt, overcast
+        self.weather, self.wind, self.changes = weather, tuple(wind), changes
+        cover, fall, grey, snow = self.WEATHER[weather]
+        self.cover, self.precip, self.grey, self.snow = cover, fall, grey, snow
+        self.flash, self.drift = 0.0, np.zeros(2, np.float64)
+        self._rng = np.random.default_rng(seed)
+        self._next = 120.0 + 240.0 * self._rng.random()
         self.at(clock)
+
+    def step(self, dt):
+        """Moves the weather on by dt seconds: cover, rain or snow and grey towards sky.weather, the clouds
+        with the wind, lightning in a storm, and (changes) new weather every few minutes. Then call at()."""
+        dt = max(0.0, float(dt))
+        self.drift += np.asarray(self.wind, np.float64) * dt
+        if self.changes:
+            self._next -= dt
+            if self._next <= 0:
+                names = ["clear", "clear", "cloudy", "cloudy", "rain", "storm", "snow"]
+                self.weather = names[int(self._rng.integers(len(names)))]
+                self._next = 150.0 + 300.0 * self._rng.random()
+        cover, fall, grey, snow = self.WEATHER[self.weather]
+        k = 1.0 - math.exp(-dt / 12.0)                      # about half a minute to turn
+        self.cover += (cover - self.cover) * k
+        self.grey += (grey - self.grey) * k
+        if snow != self.snow:                               # rain turns to snow only once it has stopped
+            self.precip -= min(self.precip, dt / 6.0)
+            if self.precip <= 0.01:
+                self.snow = snow
+        else:
+            self.precip += (fall - self.precip) * k
+        self.flash *= math.exp(-dt * 7.0)
+        if self.weather == "storm" and self.cover > 0.9 and self._rng.random() < dt * 0.12:
+            self.flash = 1.0
+        return self
 
     def at(self, clock, overcast=None):
         """Moves the sky to a time of day (0..1). Returns self."""
@@ -1328,7 +1455,7 @@ class Sky:
         day, night = _smooth(-0.02, 0.4, e), _smooth(0.02, -0.28, e)
         dusk = max(0.0, 1.0 - day - night)
         self.dusk = dusk
-        grey = max(0.0, min(1.0, self.overcast))
+        grey = max(0.0, min(1.0, max(self.overcast, self.grey)))
         cols = []
         for k in range(2):
             c = np.array(self.DAY[k]) * day + np.array(self.DUSK[k]) * dusk + np.array(self.NIGHT[k]) * night
@@ -1336,13 +1463,45 @@ class Sky:
             cols.append((c * (1 - grey) + g * grey).astype(np.float32))
         self.zenith, self.horizon = cols
         self.fog = tuple(float(v) for v in self.horizon)
-        self.stars = (1 - grey) * _smooth(0.05, -0.2, e)
+        self.stars = (1 - grey) * _smooth(0.05, -0.2, e) * (1 - _smooth(0.5, 0.95, self.cover))
+        # clouds: lit white by day, pink and orange at dusk, a dim grey at night; storms darken them
+        lit = np.array([1.0, 1.0, 1.0]) * day + np.array([1.0, 0.62, 0.48]) * dusk + np.array([0.1, 0.11, 0.15]) * night
+        lit *= 1.0 - 0.5 * grey
+        self.cloud_lit = (lit * 0.97).astype(np.float32)
+        self.cloud_shade = (lit * (0.62 - 0.25 * grey) + cols[1] * 0.15).astype(np.float32)
+        self.visibility = 1.0 - 0.45 * self.precip * (1.0 if not self.snow else 1.2) - 0.15 * grey
+        self.daylight *= 1.0 - 0.35 * grey
+        self.daylight = max(self.daylight, 0.85 * self.flash)
         # the light: the sun by day, the moon by night, never grazing
         light = to_sun if e > -0.05 else -to_sun
         light = np.array([light[0], max(0.3, abs(float(light[1]))), light[2]], np.float32)
         self.sun = tuple(float(v) for v in -light / float(np.linalg.norm(light)))
         return self
 
+
+_FALL_VS = """#version 300 es
+in vec3 pos;
+uniform mat4 pv;
+uniform float point;
+void main() {
+   gl_Position = pv * vec4(pos, 1.0);
+   gl_PointSize = clamp(point / max(gl_Position.w, 0.6), 1.0, 7.0);
+}
+"""
+
+_FALL_FS = """#version 300 es
+precision mediump float;
+uniform vec4 color;
+uniform float round_points;
+out vec4 outcolor;
+void main() {
+   if (round_points > 0.5) {
+      vec2 d = gl_PointCoord - 0.5;
+      if (dot(d, d) > 0.25) discard;
+   }
+   outcolor = color;
+}
+"""
 
 _SKY_VS = """#version 300 es
 out vec2 ndc;
@@ -1361,6 +1520,31 @@ uniform mat4 inv_pv;        // clip -> direction (the view's rotation and projec
 uniform vec3 zenith, horizon, to_sun;
 uniform vec4 info;          // time, stars 0..1, dusk 0..1, overcast 0..1
 uniform float clock;
+uniform vec4 clouds;        // cover 0..1, layer height (m), lightning 0..1
+uniform vec2 cloud_off;     // the camera's x, z plus the wind's drift
+uniform vec3 cloud_lit, cloud_shade;
+
+float h2(vec2 p) {
+   vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+   q += dot(q, q.yzx + 33.33);
+   return fract((q.x + q.y) * q.z);
+}
+
+float vnoise(vec2 p) {
+   vec2 i = floor(p), f = fract(p);
+   f = f * f * (3.0 - 2.0 * f);
+   return mix(mix(h2(i), h2(i + vec2(1.0, 0.0)), f.x), mix(h2(i + vec2(0.0, 1.0)), h2(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
+float fbm(vec2 p) {
+   float s = 0.0, a = 0.5;
+   for (int i = 0; i < 4; ++i) {
+      s += a * vnoise(p);
+      p = p * 2.03 + vec2(17.1, 9.2);
+      a *= 0.5;
+   }
+   return s / 0.9375;
+}
 
 float hash(vec3 p) {
    p = fract(p * vec3(0.1031, 0.1030, 0.0973));
@@ -1417,6 +1601,18 @@ void main() {
       float st = stars(rot(r, axis, -clock * 6.2831853));
       col += vec3(0.95, 0.95, 1.0) * st * info.y * smoothstep(-0.02, 0.25, h) * (1.0 - moon);
    }
+   // clouds: a layer of noise overhead, drifting with the wind, lit from the sun's side
+   if (clouds.x > 0.001 && h > 0.0) {
+      vec2 p = (r.xz * (clouds.y / max(h, 0.03)) + cloud_off) * 0.012;
+      float n = fbm(p);
+      float thr = mix(0.8, 0.25, clouds.x);
+      float c = smoothstep(thr, thr + 0.2, n);
+      float lit = clamp(0.6 + (n - fbm(p + normalize(to_sun.xz + 1e-4) * 0.3)) * 2.5, 0.0, 1.0);
+      vec3 cc = mix(cloud_shade, cloud_lit, lit);
+      cc = mix(horizon, cc, smoothstep(0.0, 0.3, h));          // far clouds melt into the horizon
+      col = mix(col, cc, c * smoothstep(0.0, 0.12, h) * 0.96);
+   }
+   col += vec3(0.55, 0.6, 0.78) * clouds.z;                       // lightning
    outcolor = vec4(col, 1.0);
 }
 """
