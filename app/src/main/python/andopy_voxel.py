@@ -99,7 +99,8 @@ def _load():
         "vx_generate": (None, [P, I, IP, F, F, F, I]),
         "vx_mesh_chunk": (I, [P, I, I]), "vx_mesh_quads": (I, [P, I]), "vx_mesh_data": (P, [P, I]),
         "vx_mesh_transform": (None, [P, FP]), "vx_layer_quads": (I, [P]), "vx_layer_data": (P, [P]),
-        "vx_define_layer": (None, [P, I, I]), "vx_snow": (I, [P, I, I, I, I, I, I, I]),
+        "vx_define_layer": (None, [P, I, I]), "vx_define_ice": (None, [P, I, I]),
+        "vx_snow": (I, [P, I, I, I, I, I, I, I]),
         "vx_raycast": (I, [P, F, F, F, F, F, F, F, I, IP, FP]),
         "vx_box_solid": (I, [P, F, F, F, F, F, F]), "vx_box_fluids": (I, [P, F, F, F, F, F, F]),
         "vx_move": (I, [P, FP, F, F, FP, F]),
@@ -267,13 +268,15 @@ class Blocks:
             lib.vx_define_glow(world._w, b.id, r, g, bl, int(round(255 * b.flicker)))
             if b.shape == "layer":
                 lib.vx_define_layer(world._w, b.id, self.id(b.props.get("full", b.id)))
+        ice = [b for b in self.list if b.props.get("thaws")]
+        lib.vx_define_ice(world._w, ice[0].id if ice else 0, self.id(ice[0].thaws) if ice else 0)
         if "obsidian" in self.by_name and "cobblestone" in self.by_name:
             lib.vx_set_lava_turns(world._w, self.id("obsidian"), self.id("cobblestone"), 4)
 
 
 def default_blocks(tile=16):
     """The blocks of a small survival game: ground (stone, dirt, grass, sand, gravel, snow, bedrock), snow
-    layers (World.snow), ores
+    layers and ice (World.snow), ores
     (coal, iron, gold), water and lava, logs and leaves, plants, and things to build with (planks, cobblestone,
     bricks, glass, obsidian), a crafting table, a furnace, torches and lamps. props: hardness (seconds by
     hand), drop (what breaking it gives), tool (the tool that's quicker)."""
@@ -309,6 +312,7 @@ def default_blocks(tile=16):
     add("thatch", "thatch", hardness=0.8)
     add("ashlar", "ashlar", hardness=2.4, tool="pickaxe")
     add("snow_layer", "snow", shape="layer", full="snow", hardness=0.1, drop=None, tool="shovel")
+    add("ice", "ice", shape="transparent", blend=True, thaws="water", hardness=0.5, drop=None, tool="pickaxe")
     return b
 
 
@@ -446,6 +450,8 @@ def paint_tile(name, tile=16, seed=0):
             out = _rgba(_down(t, tile))
         if name == "water":
             out[..., 3] = 170
+        elif name == "ice":
+            out[..., 3] = 215
         elif name == "glass":
             out[..., 3] = 0
             k = max(1, tile // 16)
@@ -628,8 +634,10 @@ class World:
     def snow(self, count, box=None, melt=False, layer="snow_layer"):
         """Snow settling: count flakes land on random columns of box (x0, z0, x1, z1; default the whole world)
         and each adds a sixteenth-high layer on the column's top block (on roofs and trees too), burying grass
-        and flowers. Sixteen layers make a full snow block and new layers start on top of it. Not on water or
-        lava, or next to a torch's warm light. melt takes a layer off instead. Returns the columns changed."""
+        and flowers. Sixteen layers make a full snow block and new layers start on top of it. Not on lava, or
+        next to a torch's warm light; still water (a source) freezes into ice instead (a block with the prop
+        thaws="water": default_blocks' ice), and snow then settles on the ice. melt takes a layer off instead,
+        or thaws the ice back into water. Returns the columns changed."""
         self._sync()
         x0, z0, x1, z1 = box or (0, 0, self.size[0], self.size[2])
         return _lib.vx_snow(self._w, self.blocks.id(layer), int(count), int(x0), int(z0), int(x1), int(z1),

@@ -114,6 +114,7 @@ typedef struct {
     uint8_t *scratch[2];
     vx_bytes out[2];
     int quads[2];
+    int ice, ice_water;                   /* still water freezes into ice in the snow (vx_define_ice) */
     vx_bytes layer_out;                   /* the last chunk's layer quads (vx_layer_quads, vx_layer_data) */
     int layer_quads;
     float transform[3][3];
@@ -245,6 +246,13 @@ VX_API void vx_define_layer(vx_world *w, int id, int full) {
     if (id < 1 || id > 255) return;
     w->kind[id].flags |= F_LAYER;
     w->kind[id].full = (uint8_t)full;
+}
+
+/* In the snow (vx_snow), still water (a source) of kind water freezes into ice, and ice thaws back into
+ * it when melting. ice 0 turns that off. */
+VX_API void vx_define_ice(vx_world *w, int ice, int water) {
+    w->ice = ice > 0 && ice < 256 ? ice : 0;
+    w->ice_water = water;
 }
 
 /* The colour of the light a block kind gives off (the brightest channel should be 255) and how much it
@@ -802,8 +810,9 @@ VX_API void vx_generate(vx_world *w, int seed, const int *ids, float sea, float 
 /* Snow settling (or melting, if melt) on count random columns of the box [x0, x1) x [z0, z1): each flake
  * adds a layer of kind layer on the column's top block, or onto the layers there (sixteen of them make
  * its full block, and new layers start on that). Flakes don't settle on fluids, plants that give light
- * or next to warm light (block light 11 or more); grass and flowers are buried. Melting takes a layer off
- * a column's top. Returns how many columns changed. */
+ * or next to warm light (block light 11 or more); grass and flowers are buried. Still water at the top
+ * freezes into ice instead (see vx_define_ice), and snow then settles on the ice. Melting takes a layer off
+ * a column's top, or thaws its ice. Returns how many columns changed. */
 VX_API int vx_snow(vx_world *w, int layer, int count, int x0, int z0, int x1, int z1, int melt) {
     if (layer < 1 || layer > 255 || !(w->kind[layer].flags & F_LAYER)) return 0;
     if (x0 < 0) x0 = 0;
@@ -819,12 +828,23 @@ VX_API int vx_snow(vx_world *w, int layer, int count, int x0, int z0, int x1, in
         if (y < 0) continue;
         int i = at(w, x, y, z), id = w->id[i], f = w->kind[id].flags;
         if (melt) {
+            if (w->ice && id == w->ice) {
+                vx_set(w, x, y, z, w->ice_water, 8);
+                ++changed;
+                continue;
+            }
             if (id != layer) continue;
             vx_set(w, x, y, z, w->meta[i] > 1 ? layer : 0, w->meta[i] - 1);
             ++changed;
             continue;
         }
-        if (f & F_FLUID) continue;
+        if (f & F_FLUID) {
+            if (w->ice && id == w->ice_water && w->meta[i] >= 8 && (w->light[i] & 15) < 11) {
+                vx_set(w, x, y, z, w->ice, 0);
+                ++changed;
+            }
+            continue;
+        }
         if (id == layer) {
             if ((w->light[i] & 15) >= 11) continue;
             if (w->meta[i] >= 15) vx_set(w, x, y, z, full, 0);

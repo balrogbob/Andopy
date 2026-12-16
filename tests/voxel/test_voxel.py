@@ -237,6 +237,20 @@ def test_snow():
           and data.shape == (quads * 4, 9))
     w.snow(2000, melt=True)
     check("snow: melts away", not (w.ids == b.id("snow_layer")).any())
+    # still water freezes over, snow settles on the ice, and it thaws back into water
+    w = vx.World((16, 16, 16), b)
+    w.fill((0, 0, 0), (15, 4, 15), "dirt")
+    w.fill((0, 3, 0), (15, 4, 15), "water")
+    w.step()
+    ice, water = b.id("ice"), b.id("water")
+    w.snow(16 * 16 * 4)
+    check("ice: the pond freezes over", (w.ids[:, :, 4] == ice).sum() > 200 and (w.ids[:, :, 3] == water).all())
+    check("ice: snow lies on it", (w.ids[:, :, 5] == b.id("snow_layer")).sum() > 100)
+    pos, _ = w.move(np.array([8.0, 6.0, 8.0], np.float32), np.array([0, -1.5, 0], np.float32))
+    check("ice: walk on it", pos[1] >= 5.0)
+    for _ in range(60):
+        w.snow(16 * 16, melt=True)
+    check("ice: thaws into water", not (w.ids == ice).any() and (w.ids[:, :, 4] == water).all())
 
 
 def test_mesh():

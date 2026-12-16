@@ -67,7 +67,7 @@ item("pail", ("model", "items/gear", "canteen", 1), stack=1)
 item("water_pail", ("model", "items/gear", "canteen", 1), stack=1, pour="water", mark=(0.3, 0.5, 1.0))
 item("lava_pail", ("model", "items/gear", "canteen", 1), stack=1, pour="lava", mark=(1.0, 0.45, 0.1))
 for _b in blocks:
-    if _b.name not in ("air", "water", "lava", "bedrock", "tall_grass", "snow_layer"):
+    if _b.name not in ("air", "water", "lava", "bedrock", "tall_grass", "snow_layer", "ice"):
         item(_b.name, ("block", _b.name), block=_b.name)
 
 RECIPES = [  # (where: None, "table" or "furnace"; what it takes; what it makes; how many)
@@ -551,7 +551,7 @@ def act(dt):
             if s["mine"][1] >= need:
                 for name, n in drops_of(block):
                     drop(name, n, np.array(hit.block, np.float32) + 0.5, 1.0)
-                w.set(*hit.block, "air")
+                w.set(*hit.block, block.props.get("thaws", "air"))  # broken ice leaves water
                 s["tired"] += 0.025
                 sound("footstep_stone", 0.6, 0.8)
                 s["mine"] = None
@@ -859,9 +859,9 @@ SNOW_RATE = 1 / 25.0   # layers a column gains a second in a heavy snowfall (six
 
 
 def settle_snow(dt):
-    """Snow lands round the player while it snows, a sixteenth of a block at a time (in batches, so chunks
-    are remeshed now and then, not every frame); rain washes the layers away, and the midday sun slowly
-    melts them."""
+    """Snow lands round the player while it snows, a sixteenth of a block at a time, and still water
+    freezes over (in batches, so chunks are remeshed now and then, not every frame); rain washes the layers
+    away and thaws the ice, and the midday sun slowly melts them."""
     s, w = game, game.get("world")
     if w is None or s["state"] != "play":
         return
