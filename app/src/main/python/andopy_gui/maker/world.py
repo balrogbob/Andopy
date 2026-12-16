@@ -180,12 +180,18 @@ def part_bounds(model, names, world):
     return a.min(axis=0), a.max(axis=0)
 
 
+ICE_TOP = 0.03   # how far above the water a walker stands on ice
+SWIM = 0.5       # how far below it a swimmer's feet are
+
+
 class Level:
     """A built level: spec (the project's level dict), model, data (levelpack's dict), grid (procibattle's
     NavGrid), static (the level drawn as a few merged meshes), movers (doors and lids), lights
     [(pos, colour, range)], outdoor, dark, start (position as a numpy array, heading in degrees).
 
     Headings, here and on entities, are degrees about y with 0 facing +z (models face +z as built)."""
+    liquid = None    # maker.climate's liquid(x, z): None, or ("ice" | "thin" | "water", level)
+
     step_up = STEP_UP   # metres a walker steps up or down in one move
 
     def __init__(self, spec, model, data, grid, team="blue"):
@@ -241,15 +247,42 @@ class Level:
     def walk(self, pos, move):
         """pos moved by move (x, z; y follows the floor), sliding along walls; pos where it can't go."""
         p = np.asarray(pos, dtype=np.float32)
+        swim = self.swimming(p)
         for dx, dz in ((move[0], move[2]), (move[0], 0.0), (0.0, move[2])):
             if dx == 0.0 and dz == 0.0:
                 continue
             x, z = float(p[0] + dx), float(p[2] + dz)
-            n = self.grid.node_at(x, float(p[1]), z)
-            if n is not None and abs(float(self.grid.node_y[n]) - float(p[1])) <= self.step_up \
-                    and not self.barred(x, float(p[1]), z):
-                return np.array([x, float(self.grid.node_y[n]), z], dtype=np.float32)
+            y = self.step_to(x, float(p[1]), z, swim)
+            if y is not None and not self.barred(x, float(p[1]), z):
+                return np.array([x, y, z], dtype=np.float32)
         return p
+
+    def step_to(self, x, y, z, swimming=False):
+        """The height a walker at height y stands at on stepping to (x, z), or None if it can't: the
+        floor, or with a climate (self.liquid, set by maker.climate) the ice on frozen water; open water
+        only to someone already swimming, who can also climb out onto ice or the shore."""
+        n = self.grid.node_at(x, y, z)
+        ny = None if n is None else float(self.grid.node_y[n])
+        reach = self.step_up + (0.7 if swimming else 0.0)
+        w = self.liquid(x, z) if self.liquid is not None else None
+        if w is None:
+            return ny if ny is not None and abs(ny - y) <= reach else None
+        kind, level = w
+        if ny is not None and ny > level + 0.3 and abs(ny - y) <= reach:
+            return ny                                    # a bridge or a deck over the water
+        if kind != "water":
+            top = level + ICE_TOP
+            return top if abs(top - y) <= reach + 0.15 else None
+        if ny is not None and ny < level - 0.05 and abs(ny - y) <= reach:
+            return ny                                    # a ford: the bed under shallow water
+        return level - SWIM if swimming else None
+
+    def swimming(self, pos):
+        """Whether pos is in the water (fallen through the ice), with a climate."""
+        if self.liquid is None:
+            return False
+        w = self.liquid(float(pos[0]), float(pos[2]))
+        return w is not None and float(pos[1]) < w[1] - 0.2
 
     def _blockers(self):
         """World boxes (lo, hi arrays) of the level's smaller solid parts: trees, houses, props."""
@@ -346,6 +379,8 @@ class Level:
         return q if q is not None else p
 
     def can_stand(self, pos):
+        if self.liquid is not None:
+            return self.step_to(float(pos[0]), float(pos[1]), float(pos[2]), self.swimming(pos)) is not None
         n = self.grid.node_at(float(pos[0]), float(pos[1]), float(pos[2]))
         return n is not None and abs(float(self.grid.node_y[n]) - float(pos[1])) <= self.step_up
 
@@ -360,6 +395,11 @@ class Level:
         y = float(a[1])
         for k in range(1, n + 1):
             q = a + v * (k / n)
+            if self.liquid is not None:
+                y = self.step_to(float(q[0]), y, float(q[2]))
+                if y is None:
+                    return False
+                continue
             node = self.grid.node_at(float(q[0]), y, float(q[2]))
             if node is None or abs(float(self.grid.node_y[node]) - y) > self.step_up:
                 return False

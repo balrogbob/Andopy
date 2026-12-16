@@ -686,6 +686,7 @@ class Game:
         if self.climate is not None:
             self.climate.step(dt)
             if self.project.mode != "commander":
+                self.climate.ice_under(p, dt)
                 self.climate.expose(p, dt)
         if self.music is not None:
             self.music.update()

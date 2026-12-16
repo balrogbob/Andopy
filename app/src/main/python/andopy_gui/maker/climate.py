@@ -3,6 +3,9 @@ worked out in native code), and what they do to the people on it. Game.climate i
 outdoor level (None indoors and in block worlds, which have their own snow).
 
 - Deep snow slows walkers, units and foes (andopy_surface.drag); ice and glaze make them slide.
+- Frozen water holds walkers (Level.step_to asks liquid(x, z)): thick ice (andopy_surface.SUPPORT, 5 cm)
+  safely; thin ice cracks under the player and gives way after a moment, dropping them into the icy water
+  to swim (slowly, and freezing) to the shore or thicker ice. Open water stops walkers at its edge.
 - Cold air, wind and blizzards chill the player: their warmth (0..100) drains below freezing and
   comes back under a roof, beside a fire or a warm light, or in mild air. At 0 it costs health. Very hot
   places (deserts, lava fields) do the same with heat.
@@ -15,6 +18,7 @@ Scripts can change game.climate.temp, read game.climate.at(pos) or player.warmth
 """
 
 import math
+import random
 
 import numpy as np
 
@@ -33,6 +37,8 @@ STYLE_TEMP = {
 SKY_SUN = {"day": 1.0, "dawn": 0.4, "dusk": 0.35, "night": 0.0, "overcast": 0.35, "storm": 0.15}
 SUIT = 15.0          # degrees a spacesuit keeps out, on planet landings
 STEP = 0.5           # seconds of play between surface steps
+THIN = 0.015         # metres of ice a walker can step onto (it holds only from SUPPORT)
+GIVE = 1.2           # seconds thin ice holds the player
 COLD, HOT = 0.0, 42.0
 
 
@@ -78,6 +84,7 @@ class Climate:
         self.surface = self.cover = None
         self.cause = "cold"
         self._acc, self._cache, self._heat = 0.0, {}, None
+        self.thin_t, self.swimming = 0.0, False
         sf = env.get("surface", "auto")
         if sf != "off" and level.outdoor and _available():
             import andopy_surface
@@ -137,9 +144,21 @@ class Climate:
             spot = self._cache[key] = self.surface.at(float(pos[0]), float(pos[2]))
         return spot
 
+    def liquid(self, x, z):
+        """What is at (x, z) on water: None (no water), ("ice", level) that holds, ("thin", level) ice that
+        cracks, ("water", level) open water."""
+        spot = self.at((x, 0.0, z))
+        if spot is None or spot.water is None:
+            return None
+        import andopy_surface
+        kind = "ice" if spot.ice >= andopy_surface.SUPPORT else "thin" if spot.ice >= THIN else "water"
+        return kind, spot.water
+
     def footing(self, pos, knee=0.5):
         """(speed factor, grip) for a walker at pos: deep snow slows (knee: its knee height in metres),
-        ice and glaze have little grip."""
+        ice and glaze have little grip, swimmers are slow."""
+        if self.level.swimming(pos):
+            return 0.4, 1.0
         spot = self.at(pos)
         if spot is None:
             return 1.0, 1.0
@@ -167,12 +186,57 @@ class Climate:
                 t += deg * (1.0 - d / (r * 1.5)) ** 2 * 1.5
         return t
 
+    def ice_under(self, player, dt):
+        """Thin ice under the player cracks, then gives way; in the water they swim."""
+        g, p = self.game, player
+        w = self.liquid(float(p.pos[0]), float(p.pos[2]))
+        on_thin = w is not None and w[0] == "thin" and abs(float(p.pos[1]) - (w[1] + 0.03)) < 0.2
+        if on_thin and p.alive:
+            before = self.thin_t
+            self.thin_t += dt
+            if int(before / 0.4) != int(self.thin_t / 0.4):        # it creaks and cracks
+                g.play("footstep_gravel", 0.6, random.uniform(0.35, 0.5))
+            if before == 0.0 and g.msg_t <= 0:
+                g.say("The ice cracks under you!", 1.5)
+            if self.thin_t >= GIVE:
+                self.break_ice(p.pos, 1.6)
+                p.pos = p.pos.copy()
+                p.pos[1] = w[1] - 0.5
+                p.vel = p.vel * 0.2
+                g.play("splash", 0.9, random.uniform(0.85, 1.0))
+                g.effect("splash", p.pos + np.array([0, 0.5, 0], dtype=np.float32), 1.6)
+                g.say("The ice gives way! Swim for the shore.", 3.0)
+        else:
+            self.thin_t = 0.0
+        swim = self.level.swimming(p.pos)
+        if swim and not self.swimming and self.thin_t == 0.0:
+            g.play("splash", 0.6)
+        self.swimming = swim
+
+    def break_ice(self, pos, radius):
+        """Opens the ice (and drops its snow) within radius metres of pos."""
+        s = self.surface
+        if s is None:
+            return
+        d, w = s.ground.shape
+        X = s.origin[0] + np.arange(w) * s.cell
+        Z = s.origin[1] + np.arange(d) * s.cell
+        near = (X[None, :] - float(pos[0])) ** 2 + (Z[:, None] - float(pos[2])) ** 2 <= radius * radius
+        near &= s.water > s.ground
+        s.ice[near] = 0.0
+        s.swe[near] = 0.0
+        s.version += 1
+        self._cache.clear()
+
     def expose(self, player, dt):
         """Warms or chills the player for dt seconds; hurts them at 0 warmth."""
         if not self.hazards or not player.alive:
             player.warmth = min(100.0, player.warmth + 10.0 * dt)
             return
         t = self.feels(player.pos)
+        if self.swimming and self.temp < 15.0:
+            t -= 15.0                     # icy water takes the heat out of you fast
+            player.warmth -= (15.0 - self.temp) * 0.3 * dt
         if t < COLD:
             player.warmth -= (COLD - t) * 0.08 * dt
             self.cause = "cold"
@@ -241,7 +305,10 @@ def _available():
 
 def make(game, level, env):
     """The Climate for a level, or None where there is none (indoors without hazards, block worlds)."""
+    level.liquid = None
     if getattr(level, "voxel", False) or type(level).__name__ == "VoxelLevel":
         return None
     c = Climate(game, level, env)
+    if c.surface is not None and (c.surface.water > c.surface.ground).any():
+        level.liquid = c.liquid
     return c if (c.surface is not None or c.hazards) else None

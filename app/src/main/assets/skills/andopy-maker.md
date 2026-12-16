@@ -37,6 +37,10 @@ Outdoor levels (regions, planet landing sites, sports grounds) have a climate (`
   packs down, still water (triangles of a `water` material) freezes, rain freezes to glaze, warm lights
   melt it, all in native code (`andopy_surface`, see the andopy-surface guide). Cold levels start
   under old snow. Deep snow slows the player, foes and units; ice and glaze make them slide.
+- Frozen water is walkable: ice from 5 cm thick holds anyone (`game.level.step_to(x, y, z)` and
+  `can_stand`, `clear_line` know it, through `game.level.liquid`). Thinner ice cracks under the player
+  and gives way after a moment: they drop into icy water (`game.level.swimming(pos)`), swim slowly, lose
+  warmth fast and climb out onto the shore or thicker ice. Open water stops walkers at its edge.
 - `environment["hazards"]` (`"auto"`: below 4 C or above 42 C): `player.warmth` (0..100) drains in the
   cold (more in wind and blizzards) and in great heat, and comes back under roofs, by warm lights
   (`light` entities and level lamps whose colour is warmer than blue) and in mild air; at 0 it costs

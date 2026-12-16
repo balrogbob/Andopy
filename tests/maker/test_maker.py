@@ -456,6 +456,104 @@ def test_frozen():
     check("frozen: draws", busy(shot("maker_frozen.png")) > 8, r.frames)
 
 
+COAST = '''
+import os
+from andopy_gui import gl, imgui
+from andopy_gui.maker import project, runtime
+p = project.new(os.path.join(%(work)r, "coast"), title="Frozen coast")
+lv = project.new_level("The coast", "region/medieval", "coast", 3, {"size": 96})
+lv["environment"].update(temp=-14.0, weather="none", sky="day")
+lv["encounters"]["on"] = False
+p.data["levels"] = [lv]
+view = gl.window(p.title)
+ui = imgui.Renderer(view)
+game = runtime.Game(p, view, ui, editor=True)
+gl.run(view, game.frame)
+'''
+
+
+def test_ice_walk():
+    """Frozen water in a maker level: open water stops a walker, thick ice holds, thin ice gives way."""
+    seen = {}
+
+    def first(view, g):
+        game = g["game"]
+        c, lv, p = game.climate, game.level, game.player
+        seen["liquid"] = lv.liquid is not None
+        if not seen["liquid"]:
+            return
+        s = c.surface
+        seen["frozen"] = float(s.ice[s.water > s.ground].max())
+        # a water node well out from the shore, with no bridge or ford under it
+        wet = (s.water > s.ground)
+        js, is_ = np.nonzero(wet)
+        best = None
+        for j, i in zip(js, is_):
+            if wet[max(0, j - 2):j + 3, max(0, i - 2):i + 3].all():
+                x, z = s.origin[0] + i * s.cell, s.origin[1] + j * s.cell
+                best = (x, z, float(s.water[j, i]), j, i)
+                break
+        seen["spot"] = best
+        if best is None:
+            return
+        x, z, level, j, i = best
+        box = (slice(max(0, j - 2), j + 3), slice(max(0, i - 2), i + 3))
+        s.ice[box] = 0.0
+        c._cache.clear()
+        seen["open"] = lv.step_to(x, level + 0.03, z)
+        s.ice[box] = 0.12
+        c._cache.clear()
+        seen["thick"] = lv.step_to(x, level + 0.03, z)
+        p.pos = np.array([x, level + 0.03, z], dtype=np.float32)
+        p.vel[:] = 0.0
+        seen["start"] = p.pos.copy()
+
+    def walked(view, g):
+        game = g["game"]
+        p, c = game.player, game.climate
+        seen["walked"] = p.pos.copy()
+        if not seen.get("spot"):
+            return
+        x, z, level, j, i = seen["spot"]
+        s = c.surface
+        s.ice[max(0, j - 2):j + 3, max(0, i - 2):i + 3] = 0.03        # thin
+        c._cache.clear()
+        p.pos = np.array([x, level + 0.03, z], dtype=np.float32)
+        p.vel[:] = 0.0
+        seen["thin"] = c.liquid(x, z)
+        seen["w0"] = p.warmth
+
+    def fell(view, g):
+        game = g["game"]
+        p, c = game.player, game.climate
+        seen["fell"] = (float(p.pos[1]), game.level.swimming(p.pos), c.swimming)
+        seen["hole"] = c.liquid(float(p.pos[0]), float(p.pos[2]))
+        seen["w1"] = p.warmth
+        seen["errors"] = game.scripts.errors
+
+    harness.run(program("play_coast.py", COAST % {"work": WORK}), frames=150, size=(800, 500),
+                save={148: shot("maker_ice_walk.png")},
+                script={30: [first], 31: [("keydown", "w")], 50: [("keyup", "w")], 56: [walked], 140: [fell]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("ice walk: a coast at -14 C knows its water", seen.get("liquid"), seen)
+    check("ice walk: the water froze over", seen.get("frozen", 0) > 0.02, seen)
+    check("ice walk: water out from the shore", seen.get("spot") is not None, seen)
+    lvl = (seen.get("spot") or (0, 0, 0))[2]
+    check("ice walk: open water stops a walker", seen.get("open", 0) is None, seen)
+    check("ice walk: thick ice holds one", seen.get("thick") is not None and abs(seen["thick"] - lvl - 0.03) < 1e-4,
+          seen)
+    st, wk = seen.get("start"), seen.get("walked")
+    check("ice walk: walking across the ice", st is not None and wk is not None
+          and float(np.hypot(*(wk - st)[[0, 2]])) > 1.5, seen)
+    check("ice walk: thin ice", (seen.get("thin") or ("",))[0] == "thin", seen)
+    fell_ = seen.get("fell", (0, False, False))
+    check("ice walk: thin ice gives way: swimming", fell_[0] < lvl - 0.2 and fell_[1] and fell_[2], seen)
+    check("ice walk: a hole in the ice", (seen.get("hole") or ("",))[0] == "water", seen)
+    check("ice walk: icy water chills fast", seen.get("w1", 100) < seen.get("w0", 0) - 5, seen)
+    check("ice walk: no script errors", not seen.get("errors"), seen)
+
+
 def runtime_key(model):
     from andopy_gui.maker import runtime
     return runtime.Models.key(model)
@@ -659,7 +757,7 @@ def test_example():
 
 def main():
     for t in (test_project, test_world, test_crypt, test_village, test_contact, test_skirmish, test_frozen,
-              test_frontier, test_editor, test_export, test_example):
+              test_ice_walk, test_frontier, test_editor, test_export, test_example):
         print("--", t.__name__)
         try:
             t()
