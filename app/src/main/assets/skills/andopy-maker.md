@@ -12,7 +12,7 @@ camera, HUD or level loader: the maker has them. Write scripts and edit `game.js
 ```python
 from andopy_gui.maker import project
 p = project.new("games/mine", preset="crypt")     # presets: crypt, village, skirmish, contact, frontier,
-                                                  # whiteout, homestead, delve, works
+                                                  # whiteout, homestead, delve, works, claim
 p = project.load("games/mine")
 lv = p.levels[0]
 p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
@@ -182,6 +182,22 @@ A work goal's `made` (`{"copper_bar": 6}`) counts what machines have made. Brass
 the preset: a copper line whose coal drill the player must link with belt, and an ore cart that
 shuttles from a far drill to the furnace.
 
+In a block world (`voxel/world`) the player digs and mines the blocks themselves (`maker.digging`,
+`game.digging`): USE with nothing at hand works the block in front, outlined (under the crosshair in
+first person). Ore blocks need a pickaxe and their `work.SOURCES` vein's mining level and give its ore
+and xp; stone gives stone; dirt, sand, gravel and snow dig quicker with a shovel; bedrock, water and
+lava won't budge. The walk grid follows the holes, and a block world kept between plays gets its blocks
+back. Copper and tin run through the stone, and a few 3 x 3 ore seams crop out near the start
+(`params["seams"]`, default on): ore in a column's top two blocks is ground for drills, which mine
+it without using it up. Greyvein Claim (`claim`) is the preset.
+
+```python
+d = game.digging
+hit = d.aim()                              # the andopy_voxel Hit USE would work, or None
+d.dig(x, y, z)                             # takes a block out now: {resource: n} it gave
+digging.deposits(game.level.voxels)        # {(x, z): work source} for drills
+```
+
 ## game.json
 
 - `mode`: `"first_person"`, `"third_person"` or `"commander"` (top-down; you order units about).
@@ -195,7 +211,8 @@ shuttles from a far drill to the furnace.
     landing/site, voxel/world, ...). `params` are the asset's registry params. `voxel/world` is a world
     of 1 m blocks (andopy_voxel): variant hills, islands, mountains, plains or forest, params
     `{"size": "small"|"medium"|"large"}`; walkers step up a block at a time, foes and chests go on the
-    surface, and the level's `voxels` is the andopy_voxel.World (scripts can `set` blocks in it).
+    surface, and the level's `voxels` is the andopy_voxel.World (scripts can `set` blocks in it, then
+    call `game.digging.changed([(x, z), ...])` so walkers and drills catch up).
     Below freezing (`environment["temp"]`, or snow and blizzards) its still water turns to ice blocks
     and snow lies on the ground when the level starts (`game.block_ice`, a `voxel_level.Ice`). Walkers
     cross the ice and foes route over it, but it cracks through under foes and units (sooner under big

@@ -121,7 +121,10 @@ gl.run(view, draw)
   (item icons): pass a frame with width and height.
 
 ## Example
-`voxel_survival.py` (Blockhaven) is a small survival game: mining with tool tiers, placing, crafting
-and smelting, health, hunger, breath, fall damage, pails of water and lava, day and night, monsters,
-animals and trading villagers, all from procibattle models. The game maker has a "Voxel world"
-level kind (`voxel/world`) and the Block Frontier preset.
+`voxel_survival.py` (Blockhaven) is a small survival game: mining with tool tiers and a Mining skill
+(`procibattle.work.Skills`) that speeds it, placing, crafting and smelting (copper and tin into
+bronze), health, hunger, breath, fall damage, pails of water and lava, day and night, monsters,
+animals and trading villagers, all from procibattle models. `World.generate` makes coal, iron and
+gold ore; `andopy_gui.maker.digging.sprinkle(world, seed)` adds copper and tin (then `touched()`).
+The game maker has a "Voxel world" level kind (`voxel/world`), where the player digs and mines the
+blocks (`maker.digging`), and the Block Frontier and Greyvein Claim presets.

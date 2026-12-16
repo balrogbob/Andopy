@@ -245,6 +245,7 @@ class Game:
         self.climate = None                  # maker.climate: snow, ice and exposure outdoors
         self.works = None                    # maker.factory: the level's belts and machines
         self.block_ice = None                # voxel_level.Ice: ice on a cold block world's water
+        self.digging = None                  # maker.digging: the player digs a block world's blocks
         self.thunder = procgen.WeatherSounds(volume=0.7, warm=False)   # the weather's ambient plays as air
         self._flow = {}
         self.started = False
@@ -312,8 +313,10 @@ class Game:
         self.weather = procgen.Weather(w, seed=1) if w and w != "none" and lv.outdoor else None
         env = dict(env, sky=sky or "none")
         self.climate = clim.make(self, lv, env)
-        from andopy_gui.maker import voxel_level
+        from andopy_gui.maker import digging, voxel_level
+        digging.restore(lv)                                    # a block world kept between plays: as it was
         self.block_ice = voxel_level.Ice.make(self, lv, env)   # a cold block world's ice (None elsewhere)
+        self.digging = digging.Digging.make(self, lv) if self.project.mode != "commander" else None
         self.player.warmth, self.player.chill_warned = 100.0, False
         self.player.vel = np.zeros(3, dtype=np.float32)
         self._sounds(env)
@@ -713,6 +716,8 @@ class Game:
             if self.project.mode != "commander":
                 self.climate.ice_under(p, dt)
                 self.climate.expose(p, dt)
+        if self.digging is not None:
+            self._safe(self.digging.step, dt)
         if self.block_ice is not None:
             self.block_ice.step(dt)
             if self.project.mode != "commander":
@@ -887,6 +892,8 @@ class Game:
         e = self.usable_near()
         if e is not None:
             self._safe(e.use, self.player)
+        elif self.digging is not None:       # a block world: work the block in front (maker.digging)
+            self._safe(self.digging.use)
 
     # ------------------------------------------------------------------ drawing
     def lights(self, eye):

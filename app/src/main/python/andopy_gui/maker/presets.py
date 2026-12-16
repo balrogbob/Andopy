@@ -29,6 +29,9 @@
                lay belt from it to the furnace, then build more drills, belts and furnaces from what you mine
                to make the order of bars. An ore cart shuttles between the far seam's drill and the
                furnace on its own; climb in for a ride.
+    claim      Greyvein Claim (third person): a claim in a world of blocks (maker.digging). Dig and mine the
+               blocks themselves; copper, tin and coal seams crop out near the start: build drills on them,
+               belt the ore and coal to a furnace and fill the assay office's order of bars.
 
     p = presets.make("village")          # a Project (not saved)
     presets.scripts("village")           # {file name: Python source} for its scripts folder
@@ -38,7 +41,7 @@ from andopy_gui.maker import project as proj
 
 NAMES = {"crypt": "Crypt Crawler", "village": "Village Quest", "skirmish": "Skirmish", "contact": "First Contact",
          "frontier": "Block Frontier", "whiteout": "Whiteout", "homestead": "Hollowfield Farm", "delve": "Copperdeep",
-         "works": "Brasswick Works"}
+         "works": "Brasswick Works", "claim": "Greyvein Claim"}
 ABOUT = {
     "crypt": "First person: down through a crypt, a cave and a tomb. Foes, loot and keys are placed for you.",
     "village": "Third person: a valley village, a captain's quest, wolves in the hills and a crypt below.",
@@ -50,6 +53,8 @@ ABOUT = {
     "homestead": "Third person: a farm to run. Grow crops, tend the animals, mill and bake, and sell enough "
                  "to pay the rent.",
     "delve": "Third person: an old copper mine. Mine ore, smelt it into bars and fill the guild's order.",
+    "claim": "Third person: a claim in a world of blocks. Dig and mine the blocks, build drills on the ore seams "
+             "near the start and belt their ore to a furnace for the assay office's bars.",
     "works": "Third person: a copper works half built. Link the coal drill to the furnace with belt, build "
              "more drills and furnaces, and fill the crate with bars.",
 }
@@ -637,13 +642,36 @@ def works():
     return d
 
 
+def claim():
+    d = proj.default_data("third_person", NAMES["claim"])
+    d["about"] = ABOUT["claim"]
+    d["player"]["model"] = {"asset": "characters/fantasy", "variant": "miner", "seed": 9}
+    d["player"]["attack"].update(kind="melee", damage=14, rate=0.7, range=1.9)
+    d["player"]["viewmodel"] = None
+    d["loot"].update(era="fantasy", drop_chance=0.2, chest_chance=0.5)
+    d["work"].update(capacity=28, tools=["pickaxe", "shovel"], items={"stone": 16, "copper_bar": 4}, speed=1.5)
+    d["factory"].update(build=True, free=False, pieces=[], speed=1.5)
+    lv = proj.new_level("Greyvein", "voxel/world", "plains", 31, {"size": "medium"})
+    lv["encounters"].update(level=1, density=0.15)
+    lv["environment"].update(sky="day", weather="none")
+    lv["goal"] = "work"
+    lv["work_goal"].update(made={"copper_bar": 4},
+                           text="The assay office wants four copper bars out of a furnace on your claim.")
+    _person(lv, (2.0, 0, 1.0), "Odalric the assayer", "miner", 11, 200, trade="miner",
+            lines=["Copper seams show green-brown, coal black, tin grey: there's a few near here.",
+                   "G builds. A drill on a seam, belt to a furnace, coal to its side. Mine stone to pay for it.",
+                   "Dig with USE: a pickaxe for stone and ore, the shovel for dirt and sand."])
+    d["levels"] = [lv]
+    return d
+
+
 def make(name):
     """A Project from a preset (not saved: project.new(folder, preset=name) saves one)."""
     if name not in NAMES:
         raise ValueError(f"unknown preset {name!r}: use one of {sorted(NAMES)}")
     return proj.Project({"crypt": crypt, "village": village, "skirmish": skirmish, "contact": contact,
                          "frontier": frontier, "whiteout": whiteout, "homestead": homestead,
-                         "delve": delve, "works": works}[name]())
+                         "delve": delve, "works": works, "claim": claim}[name]())
 
 
 def scripts(name):

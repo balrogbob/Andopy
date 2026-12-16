@@ -1361,6 +1361,101 @@ def test_works():
     check("works: no script errors", not seen.get("errors"), seen.get("errors"))
 
 
+def test_claim():
+    """A block world: the player digs and mines its blocks, and drills stand on its ore seams."""
+    seen = {}
+
+    def start(view, g):
+        from andopy_gui.maker import activities, digging
+        from procibattle import factory as F
+        game = g["game"]
+        lv, w, p, dg = game.level, game.works, game.player, game.digging
+        world = lv.voxels
+        seen["state"] = game.state
+        seen["digging"] = dg is not None
+        seen["veins"] = int((world.ids == world.blocks.id("copper_ore")).sum())
+        ore = digging.deposits(world)
+        seen["seams"] = sorted(set(ore.values()))
+        seen["drill_ore"] = sorted(set(w.factory.deposits.values()))
+        activities.ready(game)
+        # mine a copper seam block: stand two tiles south of it, facing it
+        x, z = next(t for t, s in sorted(ore.items()) if s == "copper_vein" and
+                    ore.get((t[0], t[1] + 1)) == "copper_vein" and ore.get((t[0], t[1] - 1)) == "copper_vein")
+        top = world.top(x, z)
+        f = lv.floor(np.array([x + 0.5, top + 0.5, z + 2.5], np.float32), 1.0)
+        p.pos = f if f is not None else np.array([x + 0.5, top, z + 2.5], np.float32)
+        p.yaw = 180.0
+        h = dg.aim()
+        seen["aim"] = h is not None and world.blocks[h.id].name
+        seen["aim_cell"] = h is not None and tuple(h.block)
+        node0 = lv.grid.node_at(x + 0.5, top, z + 0.5)
+        y0 = None if node0 is None else float(lv.grid.node_y[node0])
+        ore0 = p.pack.count("copper_ore")
+        xp0 = p.skills.xp.get("mining", 0) if hasattr(p.skills, "xp") else None
+        seen["used"] = dg.use()
+        seen["job"] = p.job is not None and p.job["what"]
+        seen["done"] = _work_through(game)
+        bx, by, bz = h.block
+        seen["gone"] = world.get(bx, by, bz) == 0
+        seen["ore"] = p.pack.count("copper_ore") - ore0
+        node1 = lv.grid.node_at(bx + 0.5, by, bz + 0.5)
+        seen["floor"] = (y0, None if node1 is None else float(lv.grid.node_y[node1]))
+        seen["still_ore"] = w.factory.deposits.get((bx, bz))
+        seen["xp"] = (xp0, p.skills.xp.get("mining", 0) if xp0 is not None else None)
+        # dig a soft block by hand: a grass top far from the seams
+        gx, gz = next((i, k) for i in range(4, world.size[0] - 4) for k in range(4, world.size[2] - 4)
+                      if world.block(i, world.top(i, k) - 1, k).name == "grass")
+        stone0 = p.pack.count("stone")
+        got = dg.dig(gx, world.top(gx, gz) - 1, gz)
+        seen["grass"] = got == {}
+        # stone with the pickaxe gives a stone
+        sx, sz, sy = (int(v) for v in np.argwhere(world.ids == world.blocks.id("stone"))[0])
+        dg.dig(sx, sy, sz)
+        seen["stone"] = p.pack.count("stone") - stone0
+        # bedrock won't budge
+        seen["bedrock"] = dg.dig(x, 0, z) is None
+        # a drill on another copper seam mines it
+        cx, cz = next(t for t, s in sorted(ore.items()) if s == "copper_vein" and
+                      ore.get((t[0] + 1, t[1])) == "copper_vein" and ore.get((t[0], t[1] + 1)) == "copper_vein"
+                      and ore.get((t[0] + 1, t[1] + 1)) == "copper_vein" and (bx, bz) not in
+                      ((t[0], t[1]), (t[0] + 1, t[1]), (t[0], t[1] + 1), (t[0] + 1, t[1] + 1)))
+        drill = w.place("drill", cx, cz, F.NORTH)
+        seen["drill"] = drill is not None
+        if drill is not None:
+            for _ in range(400):
+                w.factory.step(0.1)
+            seen["mined"] = len(drill.outbox)
+            seen["guarded"] = dg.rule("copper_ore") is not None and dg.under_piece(cx, world.top(cx, cz) - 1, cz)
+        seen["errors"] = game.scripts.errors
+
+    def look(view, g):
+        game = g["game"]
+        seen["highlight"] = game.level.highlight
+
+    play("claim", 60, {20: [start], 40: [look]}, {58: shot("maker_claim.png")})
+    check("claim: plays on a voxel world with digging", seen.get("state") == "play" and seen.get("digging"), seen)
+    check("claim: copper runs through the stone", seen.get("veins", 0) > 100, seen.get("veins"))
+    check("claim: copper, coal and tin seams for drills",
+          {"copper_vein", "coal_seam"} <= set(seen.get("seams", [])) and
+          set(seen.get("seams", [])) <= set(seen.get("drill_ore", [])), seen)
+    check("claim: the player aims at the seam", seen.get("aim") == "copper_ore", seen)
+    check("claim: USE mines it stroke by stroke", seen.get("used") and str(seen.get("job")).startswith("Mining")
+          and seen.get("done"), seen)
+    check("claim: the block is gone and its ore in the pack", seen.get("gone") and seen.get("ore", 0) >= 1, seen)
+    check("claim: the walk grid goes down into the hole",
+          seen["floor"][1] is not None and seen["floor"][0] is not None and seen["floor"][1] < seen["floor"][0],
+          seen.get("floor"))
+    check("claim: the ore below is still a seam", seen.get("still_ore") == "copper_vein", seen)
+    check("claim: grass digs up to nothing, stone gives stone", seen.get("grass") and seen.get("stone", 0) >= 1,
+          seen)
+    check("claim: bedrock won't budge", seen.get("bedrock"), seen)
+    check("claim: a drill on a seam mines it", seen.get("drill") and seen.get("mined", 0) >= 2, seen)
+    check("claim: no digging under a machine", seen.get("guarded"), seen)
+    check("claim: the block in front is outlined", seen.get("highlight") is not None, seen)
+    check("claim: the world is drawn", busy(shot("maker_claim.png")) > 20)
+    check("claim: no script errors", not seen.get("errors"), seen.get("errors"))
+
+
 def test_export():
     p = proj.load(os.path.join(WORK, "games", "crypt"))
     out = os.path.join(WORK, "export_game")
@@ -1398,7 +1493,7 @@ def test_example():
 def main():
     for t in (test_project, test_world, test_crypt, test_village, test_contact, test_skirmish, test_frozen,
               test_ice_walk, test_ice_route, test_ice_foes, test_block_ice, test_frontier, test_homestead, test_delve,
-              test_works, test_editor, test_export, test_example):
+              test_works, test_claim, test_editor, test_export, test_example):
         print("--", t.__name__)
         try:
             t()

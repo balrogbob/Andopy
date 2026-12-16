@@ -6,7 +6,10 @@ a block at a time.
     steps = voxel_level.build(spec)     # what world.build hands on for asset "voxel/world"
     level = procgen.Loader(steps)...    # a VoxelLevel: a world.Level whose .voxels is the andopy_voxel.World
 
-generator: {"asset": "voxel/world", "variant": one of VARIANTS, "seed": n, "params": {"size": one of SIZES}}.
+generator: {"asset": "voxel/world", "variant": one of VARIANTS, "seed": n, "params": {"size": one of SIZES,
+"seams": False for no ore seams at the surface}}. Copper and tin run through the stone with coal, iron and
+gold, and the player digs and mines the blocks (maker.digging); a few ore seams lie at the surface near the
+start, for pickaxes and drills.
 
 In the cold (the environment's temp, or snow and blizzards: maker.climate.level_temp below 0 C) still water
 freezes into ice blocks and snow lies on the ground when the level starts (Ice, Game.block_ice). Walkers
@@ -325,6 +328,7 @@ class VoxelLevel(wmod.Level):
         self.bounds = (np.array(lo, dtype=np.float32), np.array(hi, dtype=np.float32))
         self.centre = (self.bounds[0] + self.bounds[1]) / 2
         self.markers = data.get("markers", [])
+        self.highlight = None       # the block outlined (maker.digging: the one the player would work)
         self._renderer = None
         self.refresh(spec)
 
@@ -335,6 +339,10 @@ class VoxelLevel(wmod.Level):
             if w is not None and w[0] == "water":
                 return w[1] - wmod.SWIM if swimming else None
         return super().step_to(x, y, z, swimming)
+
+    def blocks_changed(self):
+        """After blocks are taken out or put in (maker.digging): a new walk grid."""
+        self.grid = nav_grid(self.voxels)
 
     def camera_reach(self, target, back, dist):
         hit = self.voxels.raycast(target, back, dist)
@@ -350,7 +358,7 @@ class VoxelLevel(wmod.Level):
         if self._renderer is None:
             self._renderer = vx.Renderer(self.voxels.blocks, remesh=12)
         vr = self._renderer
-        frame = SimpleNamespace(width=1000.0 * r.aspect, height=1000.0)
+        frame = SimpleNamespace(width=1000.0 * r.aspect, height=1000.0, aspect=r.aspect)
         sky = self.spec["environment"].get("sky", "auto")
         clock, weather = SKIES.get(sky, (0.3, "clear"))
         if getattr(self, "_sky", None) is None or self._sky.weather != weather:
@@ -362,6 +370,8 @@ class VoxelLevel(wmod.Level):
                  fog=r.camera.far)
         vr.draw_sky(self._sky)   # the block world's own sky, stars at night, over the level's backdrop
         vr.draw_world(self.voxels)
+        if self.highlight is not None:
+            vr.draw_outline(self.highlight)
         vr.end()
         r.resume()
 
@@ -416,6 +426,10 @@ def build(spec):
     yield 0.1, "Shaping the land"
     w = vx.World(size, blocks)
     w.generate(seed, **VARIANTS.get(gen.get("variant") or "hills", VARIANTS["hills"]))
+    yield 0.35, "Laying the ore"
+    from andopy_gui.maker import digging
+    digging.sprinkle(w, seed)
+    w.touched()
     yield 0.4, "Finding the floors"
     grid = nav_grid(w)
     cx, cz = size[0] // 2, size[2] // 2
@@ -430,6 +444,10 @@ def build(spec):
         if start:
             break
     start = start or [cx + 0.5, float(w.top(cx, cz)), cz + 0.5, 0.0]
+    if (gen.get("params") or {}).get("seams", True):
+        if digging.seams(w, grid, start, seed):
+            w.touched()
+            grid = nav_grid(w)
     yield 0.6, "Placing foes and loot"
     markers = _markers(w, grid, start, spec["encounters"], seed)
     data = {"bounds": [[0.0, 0.0, 0.0], [float(size[0]), float(size[1]), float(size[2])]], "start": start,

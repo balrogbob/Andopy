@@ -395,11 +395,39 @@ def test_rpg():
         s["pos"] = g["CAMP"] + (-8.0, 0, 8.0)
         s["cam_yaw"] = 315
 
+    seen = {}
+
+    def quarry(view, g):  # the work: no pickaxe, then one; mine a vein, pick redleaf, sell to the smith
+        s = g["game"]
+        rock = next(k for k, w in enumerate(s["works"]) if w["source"] == "copper_vein")
+        herb = next(k for k, w in enumerate(s["works"]) if w["source"] == "redleaf_patch")
+        g["start_work"](rock)
+        seen["refused"] = s["job"] is None
+        s["pickaxe"], gold = True, s["gold"]
+        for k in (rock, herb):
+            s["pos"] = s["works"][k]["pos"] + (1.5, 0, 0)
+            seen.setdefault("near", []).append(g["near_work"]() == k)
+            g["start_work"](k)
+            seen.setdefault("strokes", []).append(s["job"]["n"])
+            for _ in range(20):
+                g["step_work"](0.5)
+        seen["pack"] = dict(s["pack"])
+        seen["xp"] = (s["skills"].xp["mining"], s["skills"].xp["herbalism"])
+        seen["down"] = s["works"][rock]["down"] > 0 and g["near_work"]() is None
+        seen["sold"] = g["sell"](("ore", "fuel", "stone"), "Bram")
+        seen["gold"] = s["gold"] - gold
+        seen["herbs_kept"] = s["pack"].get("redleaf", 0) > 0
+        other = next(k for k, w in enumerate(s["works"]) if w["source"] == "copper_vein" and k != rock)
+        s["pos"] = s["works"][other]["pos"] + (1.6, 0, 0.4)
+        g["start_work"](other)                 # and leave the hero at it, for the picture
+        s["cam_yaw"] = 160
+        seen["clip"] = s["job"]["clip"]
+
     r = harness.run("rpg_village.py", frames=150, save={5: shot("rpg_menu.png"), 40: shot("rpg_village.png"),
-                                                          150: shot("rpg_camp.png")},
+                                                          47: shot("rpg_quarry.png"), 150: shot("rpg_camp.png")},
                     script={8: [start],
                             10: [("down", 150, 420)], 11: [("move", 150, 330)],  # push the stick up...
-                            30: [("up", 150, 330), walked],                        # ...for 20 frames
+                            30: [("up", 150, 330), walked], 41: [quarry],          # ...for 20 frames
                             60: [to_camp], 61: [("keydown", "w")], 100: [("keyup", "w"), ("keydown", "space")],
                             140: [("key", "i")]})
     s = r.globals["game"]
@@ -409,6 +437,17 @@ def test_rpg():
     check("rpg: the bag opens", s["bag"])
     check("rpg: item icons were drawn", busy_texture(r.globals["gpu"]["icons"]["potion"]) > 5)
     check("rpg: frames show the village", busy(shot("rpg_village.png")) > 10)
+    check("rpg: no mining without a pickaxe", seen.get("refused"))
+    check("rpg: the quarry rock and herb patch are in reach", seen.get("near") == [True, True])
+    pack = seen.get("pack", {})
+    check("rpg: mining gives copper, picking gives redleaf", pack.get("copper_ore", 0) >= 1
+          and pack.get("redleaf", 0) >= 1)
+    check("rpg: Mining and Herbalism gain xp", min(seen.get("xp", (0, 0))) > 0)
+    check("rpg: a mined-out rock rests", seen.get("down"))
+    check("rpg: the smith buys ore", seen.get("sold", 0) >= 4 and seen.get("gold") == seen.get("sold")
+          and seen.get("herbs_kept"))
+    check("rpg: the hero mines with the mine clip", seen.get("clip") == "mine")
+    check("rpg: the quarry is drawn", busy(shot("rpg_quarry.png")) > 10)
 
     # turned buildings collide with their own walls, not a box around them
     push_out = r.globals["push_out"]
@@ -485,6 +524,15 @@ def test_voxel_survival():
         w, (cx, cy, cz) = s["world"], (int(v) for v in s["centre"])
         w.settle(300)
         seen["flooded"] = int((w.ids[cx - 20:cx + 21, cz - 20:cz + 21, cy:] == w.blocks.id("water")).sum())
+        seen["veins"] = {n: int((w.ids == w.blocks.id(n)).sum()) for n in ("copper_ore", "tin_ore")}
+        s["inv"][0] = ["stone_pickaxe", 1]  # Mining: xp for ore, and rock breaks quicker as it levels
+        ore = g["blocks"]["copper_ore"]
+        slow = g["break_time"](ore)
+        ups = [g["trained"](ore, [("copper_ore", 1)]) for _ in range(40)]
+        seen["mining"] = (s["skills"].level("mining"), [u for u in ups if u], slow, g["break_time"](ore))
+        seen["untrained"] = g["trained"](g["blocks"]["dirt"], [("dirt", 1)]) is None
+        seen["bronze"] = any(out == "bronze_ingot" and need == {"copper_ingot": 3, "tin_ingot": 1}
+                             for _, need, out, _ in g["RECIPES"])
         s["pitch"] = -80.0         # look down at the ground to dig it
         s["inv"][0] = ["stone_shovel", 1]
 
@@ -602,6 +650,14 @@ def test_voxel_survival():
           {"peasant", "merchant", "blacksmith"} <= seen.get("mobs", set()))
     check("voxel: an icon for every item", seen.get("icons") == len(r.globals["ITEMS"]))
     check("voxel: digging gives dirt", seen.get("dirt", 0) >= 1)
+    veins = seen.get("veins", {})
+    check("voxel: copper and tin run through the stone", veins.get("copper_ore", 0) > 200
+          and veins.get("tin_ore", 0) > 100)
+    lv, ups, slow, quick = seen.get("mining", (1, [], 1, 1))
+    check("voxel: mining ore trains Mining", lv >= 3 and ups == list(range(2, lv + 1)))
+    check("voxel: rock breaks quicker as Mining goes up", quick < slow * 0.97)
+    check("voxel: digging dirt doesn't train Mining", seen.get("untrained"))
+    check("voxel: copper and tin make bronze", seen.get("bronze"))
     check("voxel: a long fall hurts", seen.get("hp", 20) < 20)
     check("voxel: frames show the world", busy(shot("voxel_play.png")) > 10)
 

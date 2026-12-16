@@ -3,10 +3,11 @@ The terrain, the block textures, the villagers, the animals and monsters and eve
 procibattle's models become voxel models at 16 voxels to the metre (items get 16 voxels along their
 longest side), and its painters paint the blocks.
 
-Break blocks and place them, craft tools at a crafting table, smelt ore at a furnace, eat before you
-starve, mind the fall, don't swim in lava, and fill a pail with water (it flows, and runs out: there is
-only so much of it). Monsters come out at night and in dark caves; they drop coins, which the villagers
-take in trade.
+Break blocks and place them, craft tools at a crafting table, smelt ore at a furnace (copper and tin make
+bronze, which the smith pays well for), eat before you starve, mind the fall, don't swim in lava, and fill
+a pail with water (it flows, and runs out: there is only so much of it). Mining ore and stone trains your
+Mining skill (procibattle.work): each level breaks rock a little quicker, and the bag shows how far along
+you are. Monsters come out at night and in dark caves; they drop coins, which the villagers take in trade.
 
 Left thumb: move. Right thumb: look. Buttons on the right: JUMP, MINE (hold), PLACE, USE (eat, fill or
 pour a pail, trade with a villager), BAG (your bag and crafting). Tap the hotbar to pick what you hold.
@@ -21,6 +22,8 @@ import numpy as np
 import andopy_voxel as vx
 from andopy_gui import gl, imgui, procgen, scene, touch
 from andopy_gui.gl import gles as g
+from andopy_gui.maker import digging
+from procibattle import work
 
 TITLE = "Blockhaven"
 SIZE = (128, 64, 128)
@@ -58,6 +61,9 @@ for _tier, _mat in enumerate(TIERS):
 item("stick", ("model", "items/magic", "wand", 2))
 item("coal", ("block", "coal_ore"))
 item("iron_ingot", ("model", "items/treasure", "gold_bar", 3), mark=(0.9, 0.9, 0.95))
+item("copper_ingot", ("model", "items/treasure", "gold_bar", 5), mark=(0.85, 0.5, 0.3))
+item("tin_ingot", ("model", "items/treasure", "gold_bar", 6), mark=(0.8, 0.82, 0.86))
+item("bronze_ingot", ("model", "items/treasure", "gold_bar", 7), mark=(0.75, 0.55, 0.25))
 item("coin", ("model", "items/treasure", "coin", 1))
 item("apple", ("model", "items/consumable", "apple", 1), food=4)
 item("bread", ("model", "items/consumable", "bread", 1), food=5)
@@ -83,6 +89,9 @@ RECIPES = [  # (where: None, "table" or "furnace"; what it takes; what it makes;
     ("furnace", {"log": 2}, "coal", 1),
     ("furnace", {"iron_ore": 1, "coal": 1}, "iron_ingot", 1),
     ("furnace", {"gold_ore": 1, "coal": 1}, "coin", 4),
+    ("furnace", {"copper_ore": 1, "coal": 1}, "copper_ingot", 1),
+    ("furnace", {"tin_ore": 1, "coal": 1}, "tin_ingot", 1),
+    ("table", {"copper_ingot": 3, "tin_ingot": 1}, "bronze_ingot", 4),
     ("furnace", {"sand": 4, "coal": 1}, "glass", 4),
     ("furnace", {"cobblestone": 4, "coal": 1}, "stone", 4),
     ("furnace", {"gravel": 4, "coal": 1}, "bricks", 4),
@@ -94,6 +103,10 @@ for _tier, _mat in enumerate(TIERS):
                 ("table", {_m: 1, "stick": 2}, f"{_mat}_shovel", 1),
                 ("table", {_m: 3, "stick": 2}, f"{_mat}_axe", 1),
                 ("table", {_m: 2, "stick": 1}, f"{_mat}_sword", 1)]
+
+MINING_XP = {"stone": 1, "cobblestone": 1}           # xp for breaking rock; ores give their vein's
+MINING_XP.update({b: work.SOURCES[src]["xp"] for b, src in digging.ORE.items()})
+MINING_SPEED = 0.35                                    # how much quicker rock breaks at the top level
 
 MOBS = {  # asset, scale, hp, speed, kind (passive, hostile, villager), damage, drop (item, least, most)
     "boar": dict(asset=("creatures/beast", "boar"), scale=1.0, hp=10, speed=2.0, kind="passive",
@@ -117,7 +130,7 @@ TRADES = {  # what each villager takes and gives
     "merchant": [({"coin": 3}, "glass", 8), ({"coin": 4}, "lamp", 2), ({"coin": 5}, "pail", 1),
                  ({"coal": 6}, "coin", 1)],
     "blacksmith": [({"coin": 6}, "iron_sword", 1), ({"coin": 8}, "iron_pickaxe", 1), ({"coin": 3}, "iron_ingot", 2),
-                   ({"iron_ore": 2}, "coin", 1)],
+                   ({"iron_ore": 2}, "coin", 1), ({"bronze_ingot": 2}, "coin", 3)],
 }
 
 # --------------------------------------------------------------------------- input
@@ -232,6 +245,8 @@ def new_world(seed):
     yield 0.12, "Shaping the land"
     world = vx.World(SIZE, blocks)
     world.generate(seed)
+    digging.sprinkle(world, seed)    # copper and tin through the stone (generate makes coal, iron and gold)
+    world.touched()
     yield 0.2, "Building a village"
     rng = random.Random(seed)
     centre, huts = build_village(world, rng)
@@ -258,7 +273,7 @@ def new_world(seed):
     game.update(state="play", world=world, seed=seed, centre=centre, spawn=np.array(
         [centre[0] + 0.5, centre[1], centre[2] - 4.5], np.float32), clock=0.04, time=0.0, mobs=[], drops=[],
         arrows=[], inv=[None] * SLOTS, sel=0, cursor=None, bag=False, trade=None, msg="", msg_t=0.0, hurt=0.0,
-        spawn_t=0.0, mine=None, swing=0.0, cool=0.0)
+        spawn_t=0.0, mine=None, swing=0.0, cool=0.0, skills=work.Skills())
     respawn(first=True)
     give("wood_pickaxe", 1)
     give("apple", 3)
@@ -411,7 +426,21 @@ def break_time(block):
         t /= (2.0, 4.0, 6.0)[tool[1]]
     elif need == "pickaxe":
         t *= 3.3
+    if block.name in MINING_XP:          # the better your Mining, the quicker rock breaks
+        lv = game["skills"].level("mining")
+        t *= 1.0 - MINING_SPEED * (lv - 1) / (work.MAX_LEVEL - 1)
     return t
+
+
+def trained(block, got):
+    """Mining xp for breaking rock that gave something; says so when the skill goes up."""
+    if block.name not in MINING_XP or not got:
+        return None
+    up = game["skills"].add("mining", MINING_XP[block.name])
+    if up is not None:
+        say(f"Mining is now level {up}: rock breaks quicker.")
+        sound("skill_up", 0.7)
+    return up
 
 
 def drops_of(block):
@@ -557,8 +586,10 @@ def act(dt):
                 s["swing"] = 1.0
                 sound("footstep_stone", 0.3, 1.5)
             if s["mine"][1] >= need:
-                for name, n in drops_of(block):
+                got = drops_of(block)
+                for name, n in got:
                     drop(name, n, np.array(hit.block, np.float32) + 0.5, 1.0)
+                trained(block, got)
                 w.set(*hit.block, block.props.get("thaws", "air"))  # broken ice leaves water
                 s["tired"] += 0.025
                 sound("footstep_stone", 0.6, 0.8)
@@ -1130,6 +1161,10 @@ def bag():
                         s["cursor"] = None
     if s["cursor"]:
         imgui.text(f"Holding {s['cursor'][1]} {ITEMS[s['cursor'][0]]['label']}")
+    sk = s["skills"]
+    imgui.text(f"Mining level {sk.level('mining')}")
+    imgui.same_line()
+    imgui.progress_bar(sk.progress("mining"), (-1, 0), f"{sk.xp['mining']} xp")
     stations = {None, "table" if near(["crafting_table"]) else None, "furnace" if near(["furnace"]) else None}
     imgui.separator_text("Craft")
     imgui.text_disabled("Near a crafting table: tools and more. Near a furnace: smelting (it burns coal).")

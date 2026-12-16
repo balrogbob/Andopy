@@ -276,11 +276,11 @@ class Blocks:
 
 def default_blocks(tile=16):
     """The blocks of a small survival game: ground (stone, dirt, grass, sand, gravel, snow, bedrock), snow
-    layers and ice (World.snow), ores
-    (coal, iron, gold), water and lava, logs and leaves, plants, and things to build with (planks, cobblestone,
-    bricks, glass, obsidian), a crafting table, a furnace, torches and lamps. props: hardness (seconds by
-    hand), drop (what breaking it gives), tool (the tool that's quicker), grip (how well feet hold: ice 0.03,
-    see World.ground)."""
+    layers and ice (World.snow), ores (coal, iron, gold; copper and tin, which World.generate leaves to the
+    game), water and lava, logs and leaves, plants, and things to build with (planks, cobblestone, bricks,
+    glass, obsidian), a crafting table, a furnace, torches and lamps. props: hardness (seconds by hand),
+    drop (what breaking it gives), tool (the tool that's quicker), grip (how well feet hold: ice 0.03, see
+    World.ground)."""
     b = Blocks(tile)
     add = b.add
     add("stone", "stone", hardness=2.0, drop="cobblestone", tool="pickaxe")
@@ -315,6 +315,8 @@ def default_blocks(tile=16):
     add("snow_layer", "snow", shape="layer", full="snow", hardness=0.1, drop=None, tool="shovel")
     add("ice", "ice", shape="transparent", blend=True, thaws="water", grip=0.03, hardness=0.5, drop=None,
         tool="pickaxe")
+    add("copper_ore", "copper_ore", hardness=2.8, drop="copper_ore", tool="pickaxe")
+    add("tin_ore", "tin_ore", hardness=2.8, drop="tin_ore", tool="pickaxe", tier=1)
     return b
 
 
@@ -404,8 +406,8 @@ def paint_tile(name, tile=16, seed=0):
     """A block texture as (tile, tile, 4) uint8 RGBA: any procibattle material (stone, planks, bark,
     leaves, brick, glass, obsidian, thatch...; texgen's world textures: grass, dirt, sand, rock, snow, water,
     gravel, lava, cobble...) painted at 4x and box-filtered down, or one of these extras: grass_side,
-    snow_side, coal_ore, iron_ore, gold_ore, bedrock, crafting_top, crafting_side, furnace_front,
-    furnace_side, furnace_top, tall_grass, flower, torch. Unknown names get a checkerboard."""
+    snow_side, coal_ore, iron_ore, gold_ore, copper_ore, tin_ore, bedrock, crafting_top, crafting_side,
+    furnace_front, furnace_side, furnace_top, tall_grass, flower, torch. Unknown names get a checkerboard."""
     px = tile * 4
     special = {"tall_grass", "flower", "torch"}
     if name in special:
@@ -420,7 +422,8 @@ def paint_tile(name, tile=16, seed=0):
         out = img
     elif name.endswith("_ore"):
         stone = _rgba(_down(_procibattle_tile("stone", px), tile))
-        colour = {"coal_ore": (40, 38, 36), "iron_ore": (205, 160, 120), "gold_ore": (245, 205, 60)}[name]
+        colour = {"coal_ore": (40, 38, 36), "iron_ore": (205, 160, 120), "gold_ore": (245, 205, 60),
+                  "copper_ore": (196, 112, 58), "tin_ore": (196, 204, 212)}[name]
         out = _speckle(stone, colour, tile, hash(name) & 0xFFFF)
     elif name == "bedrock":
         out = _rgba(_down(_procibattle_tile("basalt", px), tile) * 0.6)

@@ -12,13 +12,18 @@ to walk, Q/E to turn the camera, space to attack, F to talk, I for the bag.
 Talk to the guard by the well for the quest; the merchant sells potions, the smith sharpens your weapon,
 the priest heals you (and has a task of his own, down in the crypt), and the innkeeper of the tavern north of
 the well sells food and gossip.
+
+There's honest work too (procibattle.work): the old quarry west of the square has copper, coal and stone to
+mine with a pickaxe from the smith, who buys what you dig, and redleaf grows by the pond for the merchant's
+potions. TALK by a rock or a patch works it, stroke by stroke; Mining and Herbalism level up as you go
+(fewer strokes, more yield), and the bag shows them.
 """
 import math
 import random
 
 import numpy as np
 from andopy_gui import gl, imgui, procgen, scene, touch
-from procibattle import encounters, rpg
+from procibattle import encounters, rpg, work
 
 CLASSES = {  # archetype, hit points, damage, seconds between swings, about
     "knight": (140, 12, 0.9, "Heavy armour and a sword: hard to kill."),
@@ -51,6 +56,12 @@ NPCS = [  # name, archetype, where, clip
     ("Bram the smith", "blacksmith", (-14.0, 4.0), "work"), ("Father Olin", "cleric", (2.0, 16.0), "idle"),
     ("Tam", "peasant", (-6.0, -6.0), "walk"),
 ]
+QUARRY = [("copper_vein", -36.0, -30.0), ("copper_vein", -30.5, -35.0), ("coal_seam", -39.5, -35.5),
+          ("boulder", -33.0, -26.5)]                      # work.SOURCES rocks, x, z: the old quarry
+HERBS = [("redleaf_patch", -31.0, 40.0), ("redleaf_patch", -47.0, 35.0), ("redleaf_patch", -31.0, 52.0)]
+STROKE = 0.8            # seconds a stroke of work takes
+PICKAXE_COST = 20
+POTION_HERBS = 3        # redleaf the merchant brews a potion from (and 5 gold)
 PATRONS = [("farmer", "peasant"), ("hunter", "archer"), ("guard", "guard"), ("beggar", "peasant")]
 WOLVES = [(-70.0, 62.0), (-78.0, -52.0), (74.0, 48.0), (30.0, 84.0)]
 WEATHERS = ["clear", "autumn", "drizzle", "rain"]  # in turn, WEATHER_TIME seconds each
@@ -218,6 +229,11 @@ def build_world():
                 rock = procgen.build("forest/rock", kind, seed=1)
                 trees.append((rock, procgen.yaw_matrix(x, height(x, z) - 0.2, z, rng.uniform(0, 360))))
                 circles.append((x, z, 1.4))
+    yield 0.69, "Opening the quarry"
+    for src, x, z in QUARRY + HERBS:
+        circles.append((x, z, 0.9 if work.SOURCES[src]["kind"] == "rock" else 0.3))
+        for stage in work_stages(src):
+            work_model(src, stage)
     yield 0.7, "Merging the village and the forest"
     gpu["village"] = procgen.Static.merge(placed)
     gpu["forest"] = procgen.Static.merge(trees)
@@ -334,6 +350,8 @@ def stock_crypt():
 
 
 def character(kind, seed=1, extra=()):
+    if kind in CLASSES:
+        extra = (*extra, "mine", "plant")    # the hero works the quarry and the herb patches
     key = ("char", kind, seed)
     if key not in gpu:
         model = procgen.build("characters/fantasy", kind, seed=seed, style="stylized")
@@ -349,7 +367,8 @@ def icons():
              "chest": ("items/treasure", "chest"), "knight": ("items/melee", "longsword"),
              "barbarian": ("items/melee", "battleaxe"), "rogue": ("items/melee", "dagger"),
              "key": ("items/treasure", "key"), "treasure": ("items/treasure", "goblet"),
-             "relic": (relic()["item"]["asset"], relic()["item"]["variant"])}
+             "relic": (relic()["item"]["asset"], relic()["item"]["variant"]),
+             "pickaxe": ("items/tool", "pickaxe"), "ore": ("items/resource", "copper_ore")}
     out = {}
     for name, (asset, variant) in shots.items():
         model = procgen.build(asset, variant, seed=1)
@@ -377,7 +396,9 @@ def new_game(cls):
                 quest=0, carrying=False, pos=np.array([0.0, 0.0, 8.0]), yaw=180.0, inside=None, node="start",
                 shop=False, cam_yaw=0.0, cam_pitch=20.0, attack=None, hurt=0.0, talking=None, bag=False, msg="",
                 msg_t=0.0, moving=0.0, t=0.0, bandits=[], wolves=[], kills=0, step_t=0.0, weather_t=0.0,
-                crypt=0, finds=[])
+                crypt=0, finds=[], skills=work.Skills(), pack={}, pickaxe=False, job=None,
+                works=[{"source": src, "pos": np.array([x, height(x, z), z]), "down": 0.0}
+                       for src, x, z in QUARRY + HERBS])
     stock_crypt()
     rng = random.Random(5)
     for k in range(5):
@@ -810,6 +831,7 @@ def step(dt):
     push = min(1.0, math.hypot(mx, my))
     talking = s["talking"] is not None or s["bag"]
     if push > 0.1 and s["attack"] is None and not talking:
+        s["job"] = None                                   # walking off stops work
         yc = math.radians(s["cam_yaw"])
         fwd, right = np.array([-math.sin(yc), 0, -math.cos(yc)]), np.array([math.cos(yc), 0, -math.sin(yc)])
         direction = scene.normalize(fwd * -my + right * mx)
@@ -878,10 +900,15 @@ def step(dt):
         s["near"] = "down"
     elif s["quest"] == 1 and not s["carrying"] and not s["inside"] and flat(STRONGBOX - s["pos"]) < 2.2:
         s["near"] = "chest"
+    elif not s["inside"] and near_work() is not None:
+        s["near"] = ("work", near_work())
     elif nearest_npc() is not None:
         s["near"] = nearest_npc()["name"]
+    step_work(dt)
     if (talk_btn.pressed or "f" in tapped) and s["near"] and s["talking"] is None:
-        if s["near"] == "chest":
+        if s["near"][0] == "work":
+            start_work(s["near"][1])
+        elif s["near"] == "chest":
             s["carrying"] = True
             sound("pickup")
             say("You heave the strongbox onto your back. Back to the guard!")
@@ -946,6 +973,100 @@ def use(what):
         sound("chest_open")
         got = take(loot["contents"])
         say(f"In the {loot['kind']}: {', '.join(got)}." if got else f"The {loot['kind']} holds only dust.")
+
+
+# --------------------------------------------------------------------------- work: the quarry and the herbs
+
+def work_stages(src):
+    return ("whole", "cracked", "rubble") if work.SOURCES[src]["kind"] == "rock" else ("whole", "rubble")
+
+
+def work_model(src, stage):
+    """The work kit's model of a rock or herb patch at a stage (rubble: mined out, or picked)."""
+    key = ("work", src, stage)
+    if key not in gpu:
+        asset, variant = work.world_asset(src)
+        params = {"stage": stage} if asset == "work/rock" else {"picked": stage == "rubble"}
+        gpu[key] = procgen.Static(procgen.build(asset, variant, seed=1, **params))
+    return gpu[key]
+
+
+def near_work():
+    """The index of the rock or herb patch within reach that isn't worked out, or None."""
+    best, bd = None, 2.4
+    for k, w in enumerate(game["works"]):
+        d = flat(w["pos"] - game["pos"])
+        if w["down"] <= 0 and d < bd:
+            best, bd = k, d
+    return best
+
+
+def start_work(k):
+    """TALK by a rock or patch: starts mining or picking it, a stroke every STROKE seconds."""
+    s, w = game, game["works"][k]
+    src = work.SOURCES[w["source"]]
+    if src["tool"] == "pickaxe" and not s["pickaxe"]:
+        sound("ui_error", volume=0.5)
+        say(f"You need a pickaxe. Bram the smith sells them ({PICKAXE_COST} gold).")
+        return
+    if s["skills"].level(src["skill"]) < src["level"]:
+        say(f"You need {work.label(src['skill'])} level {src['level']}.")
+        return
+    act = work.activity(w["source"])
+    s["job"] = {"k": k, "n": work.hits(w["source"], s["skills"]), "done": 0, "t": 0.0, "clip": act["clip"],
+                "sound": act["sound"], "end": act["done"]}
+    s["yaw"] = heading(w["pos"] - s["pos"])
+
+
+def step_work(dt):
+    """The job's strokes, then what it gives; worked-out rocks and patches come back in time."""
+    s = game
+    for w in s["works"]:
+        w["down"] = max(0.0, w["down"] - dt)
+    job = s["job"]
+    if job is None:
+        return
+    job["t"] += dt
+    if job["t"] < STROKE:
+        return
+    job["t"] = 0.0
+    job["done"] += 1
+    w = s["works"][job["k"]]
+    sound(job["sound"], at=w["pos"], volume=0.6)
+    if job["done"] < job["n"]:
+        return
+    s["job"] = None
+    src = work.SOURCES[w["source"]]
+    before = s["skills"].level(src["skill"])
+    got = work.gather(w["source"], s["skills"], random.Random(hash((job["k"], s["t"]))), src["tool"])
+    for name, n in got.items():
+        s["pack"][name] = s["pack"].get(name, 0) + n
+    w["down"] = src["regrow"]
+    if job["end"]:
+        sound(job["end"], at=w["pos"], volume=0.7)
+    say(("You mine " if src["kind"] == "rock" else "You pick ")
+        + ", ".join(f"{n} {work.label(name).lower()}" for name, n in got.items()) + ".")
+    after = s["skills"].level(src["skill"])
+    if after > before:
+        sound("skill_up", volume=0.8)
+        say(f"{work.label(src['skill'])} is now level {after}!")
+
+
+def sell(kinds, who):
+    """Sells everything in the pack of these resource kinds; returns the gold."""
+    s = game
+    worth = sum(work.RESOURCES[k]["value"] * n for k, n in s["pack"].items() if work.RESOURCES[k]["kind"] in kinds)
+    if worth:
+        for k in [k for k in s["pack"] if work.RESOURCES[k]["kind"] in kinds]:
+            del s["pack"][k]
+        s["gold"] += worth
+        sound("coin", volume=0.7)
+        say(f"{who} pays {worth} gold.")
+    return worth
+
+
+def worth_of(kinds):
+    return sum(work.RESOURCES[k]["value"] * n for k, n in game["pack"].items() if work.RESOURCES[k]["kind"] in kinds)
 
 
 # --------------------------------------------------------------------------- talking
@@ -1021,12 +1142,28 @@ def dialogue(f):
             s["finds"] = []
             sound("coin", volume=0.7)
             say(f"Mira counts out {worth} gold, and asks no questions.")
+        herbs = worth_of(("herb",))
+        if herbs and imgui.button(f"Sell your herbs ({herbs} gold)", (-1, 40)):
+            sell(("herb",), "Mira")
+        red = s["pack"].get("redleaf", 0)
+        if red >= POTION_HERBS and imgui.button(f"Brew a potion from {POTION_HERBS} redleaf (5)", (-1, 40)) \
+                and pay(5, "Mira brews you a potion from your redleaf."):
+            s["pack"]["redleaf"] = red - POTION_HERBS
+            s["potions"] += 1
     elif kind == "blacksmith":
         cost = 40 * s["level"]
         imgui.text_wrapped(f"I can put a better edge on that. {cost} gold. (Sharpened {s['level'] - 1} times.)")
         if imgui.button(f"Sharpen my weapon ({cost})", (-1, 40)) and pay(cost, "Your weapon gleams: +4 damage."):
             s["level"] += 1
             sound("sword_hit", volume=0.5)
+        if not s["pickaxe"]:
+            imgui.text_wrapped("There's copper and coal in the old quarry west of here, if you've the arms for it.")
+            if imgui.button(f"Buy a pickaxe ({PICKAXE_COST})", (-1, 40)) and pay(PICKAXE_COST, "Bram hands you a "
+                                                                                 "pickaxe. The quarry's west."):
+                s["pickaxe"] = True
+        dug = worth_of(("ore", "fuel", "stone"))
+        if dug and imgui.button(f"Sell your ore, coal and stone ({dug} gold)", (-1, 40)):
+            sell(("ore", "fuel", "stone"), "Bram")
     elif kind == "cleric":
         crypt_task(s)
         imgui.text_wrapped("Peace be with you. A donation of 10 gold, and I'll tend your wounds.")
@@ -1083,11 +1220,19 @@ def bag(f):
         worth = sum(item["value"] for item in s["finds"])
         rows.append(("treasure", f"{len(s['finds'])} find{'s' * (len(s['finds']) > 1)}, worth {worth} gold: "
                      + ", ".join(item["name"] for item in s["finds"][:3]) + (" ..." if len(s["finds"]) > 3 else "")))
+    if s["pickaxe"]:
+        rows.append(("pickaxe", "A pickaxe"))
+    if s["pack"]:
+        rows.append(("ore", ", ".join(f"{n} {work.label(k).lower()}" for k, n in sorted(s["pack"].items()) if n)))
     for icon, label in rows:
         tex = gpu["icons"][icon].texture
         imgui.image(tex.id, (64 * pad.scale, 64 * pad.scale), (0, 1), (1, 0))
         imgui.same_line()
         imgui.text(label)
+    for skill in ("mining", "herbalism"):
+        imgui.text(f"{work.label(skill)} {s['skills'].level(skill)}")
+        imgui.same_line(120 * pad.scale)
+        imgui.progress_bar(s["skills"].progress(skill), (-1, 0), f"{s['skills'].xp[skill]} xp")
     if imgui.button("Drink a potion", (-1, 40)) and s["potions"] > 0 and s["hp"] < s["max_hp"]:
         s["potions"] -= 1
         s["hp"] = min(s["max_hp"], s["hp"] + 50)
@@ -1198,6 +1343,13 @@ def draw_world(f, hero):
     gpu["village"].draw(r)
     gpu["forest"].draw(r)
     gpu["puddles"].draw(r)
+    job = s.get("job")
+    for spot in s.get("works", ()):     # the quarry and herb patches (none yet behind the menu)
+        stage = "rubble" if spot["down"] > 0 else "whole"
+        if stage == "whole" and job is not None and s["works"][job["k"]] is spot and job["done"] * 2 >= job["n"] \
+                and work.SOURCES[spot["source"]]["kind"] == "rock":
+            stage = "cracked"
+        work_model(spot["source"], stage).draw(r, procgen.yaw_matrix(*spot["pos"], 0.0))
     draw_people(r, s["npcs"])
     draw_foes(r, s["bandits"] + s["wolves"])
     if s["quest"] < 2 and not s["carrying"]:
@@ -1305,6 +1457,8 @@ def draw(f):
         step(dt)
         if s["attack"] is not None:
             clip, t = "attack", s["attack"]
+        elif s["job"] is not None:                       # at work: the mining or picking clip
+            clip, t = s["job"]["clip"], s["t"]
         else:
             clip, t = ("run" if s["moving"] > 4 else "walk" if s["moving"] else "idle"), s["t"]
         hero = (s["cls"], s["pos"], s["yaw"], clip, t, s["carrying"])

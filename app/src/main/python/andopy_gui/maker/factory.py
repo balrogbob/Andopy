@@ -108,6 +108,11 @@ class Works:
         self._sizes = {}
         for e in game.entities:   # ore in the ground: the rocks
             self.deposit(e)
+        voxels = getattr(game.level, "voxels", None)
+        if voxels is not None:    # and in a block world, ore blocks near the surface (maker.digging)
+            from andopy_gui.maker import digging
+            for t, src in digging.deposits(voxels).items():
+                self.factory.deposits.setdefault(t, src)
 
     # ------------------------------------------------------------------ the grid
     @staticmethod
@@ -135,6 +140,21 @@ class Works:
             for tz in range(int(math.floor(z)) - 1, int(math.floor(z)) + 2):
                 if math.hypot(tx + 0.5 - x, tz + 0.5 - z) < 0.8:
                     self.factory.deposits[(tx, tz)] = rock.source
+
+    def ground_changed(self, columns):
+        """After blocks were dug out of (x, z) columns in a block world: floor heights and ore again."""
+        voxels = getattr(self.game.level, "voxels", None)
+        ore = {}
+        if voxels is not None:
+            from andopy_gui.maker import digging
+            ore = digging.deposits(voxels)
+        for x, z in columns:
+            self.heights.pop((x, z), None)
+            if voxels is not None:
+                if (x, z) in ore:
+                    self.factory.deposits[(x, z)] = ore[(x, z)]
+                else:
+                    self.factory.deposits.pop((x, z), None)
 
     def height(self, x, z, near=None):
         """The floor height of tile (x, z) (near: a height to look from)."""
