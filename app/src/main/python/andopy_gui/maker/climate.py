@@ -68,7 +68,53 @@ def level_temp(level, env):
     return temp
 
 
-class Climate:
+class Exposure:
+    """Warmth for the player, shared by Climate and voxel_level.Ice: needs game, temp, hazards, cause."""
+
+    def warm(self, player, t, dt):
+        """Warms or chills the player for dt seconds in air that feels t C; hurts them at 0 warmth."""
+        if t < COLD:
+            player.warmth -= (COLD - t) * 0.08 * dt
+            self.cause = "cold"
+        elif t > HOT:
+            player.warmth -= (t - HOT) * 0.08 * dt
+            self.cause = "heat"
+        elif COLD + 5.0 < t < HOT - 5.0:
+            player.warmth += min(6.0, 1.0 + (t - COLD - 5.0) * 0.2) * dt
+        player.warmth = float(np.clip(player.warmth, 0.0, 100.0))
+        g = self.game
+        if player.warmth <= 0.0:
+            player.chill_t += dt
+            if player.chill_t >= 1.0:
+                player.chill_t = 0.0
+                player.hurt(3.0, _Exposure(self.cause))
+            if g.msg_t <= 0:
+                g.say("You are freezing! Find shelter or a fire." if self.cause == "cold"
+                      else "The heat is overwhelming! Find shade.", 2.5)
+        elif player.warmth < 35.0 and not player.chill_warned:
+            player.chill_warned = True
+            g.say("You are getting cold. Find shelter or a fire." if self.cause == "cold"
+                  else "The heat is getting to you. Find shade.", 3.0)
+        if player.warmth > 60.0:
+            player.chill_warned = False
+
+    def frost(self, f, dl, imgui, player):
+        """Frost (or a heat shimmer) round the edges of the view as warmth runs out."""
+        w, h = f.width, f.height
+        k = 1.0 - player.warmth / 100.0
+        if k <= 0.25 or not self.hazards:
+            return
+        a = min(0.85, (k - 0.25) / 0.75)
+        edge = (0.85, 0.93, 1.0) if self.cause == "cold" else (1.0, 0.5, 0.15)
+        on, off = imgui.color_u32(*edge, a), imgui.color_u32(*edge, 0.0)
+        b = min(w, h) * (0.12 + 0.25 * a)
+        dl.add_rect_filled_multi_color((0, 0), (w, b), on, on, off, off)
+        dl.add_rect_filled_multi_color((0, h - b), (w, h), off, off, on, on)
+        dl.add_rect_filled_multi_color((0, 0), (b, h), on, off, off, on)
+        dl.add_rect_filled_multi_color((w - b, 0), (w, h), off, on, on, off)
+
+
+class Climate(Exposure):
     """The climate of the level game is in (see the module's doc)."""
 
     def __init__(self, game, level, env):
@@ -321,30 +367,7 @@ class Climate:
         if self.swimming and self.temp < 15.0:
             t -= 15.0                     # icy water takes the heat out of you fast
             player.warmth -= (15.0 - self.temp) * 0.3 * dt
-        if t < COLD:
-            player.warmth -= (COLD - t) * 0.08 * dt
-            self.cause = "cold"
-        elif t > HOT:
-            player.warmth -= (t - HOT) * 0.08 * dt
-            self.cause = "heat"
-        elif COLD + 5.0 < t < HOT - 5.0:
-            player.warmth += min(6.0, 1.0 + (t - COLD - 5.0) * 0.2) * dt
-        player.warmth = float(np.clip(player.warmth, 0.0, 100.0))
-        g = self.game
-        if player.warmth <= 0.0:
-            player.chill_t += dt
-            if player.chill_t >= 1.0:
-                player.chill_t = 0.0
-                player.hurt(3.0, _Exposure(self.cause))
-            if g.msg_t <= 0:
-                g.say("You are freezing! Find shelter or a fire." if self.cause == "cold"
-                      else "The heat is overwhelming! Find shade.", 2.5)
-        elif player.warmth < 35.0 and not player.chill_warned:
-            player.chill_warned = True
-            g.say("You are getting cold. Find shelter or a fire." if self.cause == "cold"
-                  else "The heat is getting to you. Find shade.", 3.0)
-        if player.warmth > 60.0:
-            player.chill_warned = False
+        self.warm(player, t, dt)
 
     def draw(self, r):
         if self.cover is not None:
@@ -356,17 +379,7 @@ class Climate:
         exposed = self.surface is None or not self.surface.sheltered_at(float(player.pos[0]), float(player.pos[2]))
         if self.weather == "blizzard" and exposed:
             dl.add_rect_filled((0, 0), (w, h), imgui.color_u32(0.92, 0.94, 0.97, 0.22))
-        k = 1.0 - player.warmth / 100.0
-        if k <= 0.25 or not self.hazards:
-            return
-        a = min(0.85, (k - 0.25) / 0.75)
-        edge = (0.85, 0.93, 1.0) if self.cause == "cold" else (1.0, 0.5, 0.15)
-        on, off = imgui.color_u32(*edge, a), imgui.color_u32(*edge, 0.0)
-        b = min(w, h) * (0.12 + 0.25 * a)
-        dl.add_rect_filled_multi_color((0, 0), (w, b), on, on, off, off)
-        dl.add_rect_filled_multi_color((0, h - b), (w, h), off, off, on, on)
-        dl.add_rect_filled_multi_color((0, 0), (b, h), on, off, off, on)
-        dl.add_rect_filled_multi_color((w - b, 0), (w, h), off, on, on, off)
+        self.frost(f, dl, imgui, player)
 
 
 class _Exposure:

@@ -117,7 +117,10 @@ class Walker(Mode):
         g, p = self.game, self.game.player
         mx, my = self.stick()
         push = min(1.0, math.hypot(mx, my))
-        drag, grip = g.climate.footing(p.pos) if g.climate is not None else (1.0, 1.0)
+        if g.climate is not None:
+            drag, grip = g.climate.footing(p.pos)
+        else:                                  # swimming in a block world, through its ice
+            drag, grip = (0.4, 1.0) if g.level.swimming(p.pos) else (1.0, 1.0)
         want, d = np.zeros(3, dtype=np.float32), None
         if push >= 0.1:
             v = forward(heading) * -my + right_of(heading) * mx

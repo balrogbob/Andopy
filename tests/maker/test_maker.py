@@ -900,21 +900,48 @@ def test_block_ice():
         seen["cells"] = len(ice.water_cells(4.0)[0])
         e = game.spawn("enemy", (x, y, z), health=100)
         seen["foe"], seen["y"] = e, y
+        # the player, standing still on ice well away from the foe
+        far = next(((i, j) for i, j in zip(js, is_) if (k[max(0, i - 1):i + 2, max(0, j - 1):j + 2] == 1).all()
+                    and max(abs(i - spot[0]), abs(j - spot[1])) >= 4), None)
+        seen["far"] = far
+        p = game.player
+        if far is not None:
+            p.pos = np.array([far[0] + 0.5, float(ice.top[far]) + 0.03, far[1] + 0.5], dtype=np.float32)
+            p.vel[:] = 0.0
+        # the cold: warmer under a roof and by a torch than out in the open
+        w = lv.voxels
+        cols = [(a, b) for a in range(8, w.size[0] - 8, 3) for b in range(8, w.size[2] - 8, 3) if k[a, b] == 0]
+        a, b = cols[len(cols) // 2]
+        top = w.top(a, b)
+        spot_open = (a + 0.5, float(top), b + 0.5)
+        seen["open_t"] = ice.feels(spot_open)
+        w.set(a, top + 2, b, "stone")
+        w.step(None)
+        seen["roof_t"] = ice.feels(spot_open)
+        w.set(a + 1, top, b, "torch")
+        w.step(None)
+        seen["torch_t"] = ice.feels(spot_open)
+        seen["temp"] = ice.temp
 
     def mid(view, g):
         e = seen.get("foe")
         if e is not None:
             game = g["game"]
             seen["swim"] = game.level.swimming(e.pos)
-            i, j = seen["spot"]
-            seen["now"] = game.level.voxels.block(i, int(round(seen["y"])) - 1, j).name
+            i, j = int(np.floor(e.pos[0])), int(np.floor(e.pos[2]))         # where it went in
             seen["water"] = game.block_ice.liquid(i + 0.5, j + 0.5)
+            if seen["water"] is not None:
+                seen["now"] = game.level.voxels.block(i, int(round(seen["water"][1] - 0.9)), j).name
             seen["dry"] = game.level.step_to(i + 0.5, seen["y"], j + 0.5)
+            p = game.player
+            seen["p_swim"] = game.level.swimming(p.pos) and game.block_ice.swimming
+            seen["w0"] = p.warmth
 
     def later(view, g):
         e = seen.get("foe")
         if e is not None:
             seen["health"] = e.health
+            seen["w1"] = g["game"].player.warmth
             seen["errors"] = g["game"].scripts.errors
 
     harness.run(program("play_frozen_blocks.py", FROZEN_BLOCKS % {"work": WORK}), frames=190, size=(640, 400),
@@ -930,6 +957,10 @@ def test_block_ice():
     check("block ice: open water where it went in, and no floor", (seen.get("water") or ("",))[0] == "water"
           and seen.get("dry") is None, seen)
     check("block ice: icy water hurts the foe", seen.get("health", 100) < 100, seen)
+    check("block ice: and it gives way under a player who stands still", seen.get("p_swim"), seen)
+    check("block ice: icy water chills the player fast", seen.get("w1", 100) < seen.get("w0", 0) - 10, seen)
+    check("block ice: a roof keeps the wind off", seen.get("roof_t", -99) >= seen.get("open_t", 0) + 10, seen)
+    check("block ice: a torch warms the air", seen.get("torch_t", -99) >= seen.get("roof_t", 0) + 20, seen)
     check("block ice: no script errors", not seen.get("errors"), seen)
 
 

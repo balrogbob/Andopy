@@ -11,7 +11,10 @@ generator: {"asset": "voxel/world", "variant": one of VARIANTS, "seed": n, "para
 In the cold (the environment's temp, or snow and blizzards: maker.climate.level_temp below 0 C) still water
 freezes into ice blocks and snow lies on the ground when the level starts (Ice, Game.block_ice). Walkers
 cross the ice; foes and units crack it (sooner the bigger they are, at once a tank) and drop through into
-icy water that hurts them until they swim out. Foes route over the ice and round open water.
+icy water that hurts them until they swim out. Foes route over the ice and round open water. The player
+cracks it too, if they stand still on it, and feels the cold as on other cold levels (maker.climate's
+warmth): it drains out in the open (faster in the water, and in snow and blizzards) and comes back under
+a roof (no sky above) and by torches, lava and other glowing blocks.
 """
 
 import math
@@ -20,6 +23,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from andopy_gui.maker import climate
 from andopy_gui.maker import world as wmod
 
 VARIANTS = {  # andopy_voxel.World.generate settings
@@ -98,12 +102,17 @@ GIVE = 1.6      # seconds an ice block holds a foe of scale 1 before it cracks t
 FREEZE = 6      # flakes per column that settle when a cold level starts: water freezes, a little snow lies
 
 
-class Ice:
+class Ice(climate.Exposure):
     """The ice on a cold voxel level's water (see the module's doc): Game.block_ice. Sets level.liquid, so
     Level.step_to and swimming see ice blocks (stand on them) and deep water (swim in it)."""
 
-    def __init__(self, game, level, temp):
+    def __init__(self, game, level, temp, env=None):
+        env = env or {}
         self.game, self.level, self.temp = game, level, temp
+        self.weather = env.get("weather", "none")
+        hz = env.get("hazards", "auto")
+        self.hazards = hz == "on" or (hz == "auto" and temp < 4.0)
+        self.cause, self.swimming, self.thin_t = "cold", False, 0.0
         w = level.voxels
         self.world = w
         ice = [b for b in w.blocks if b.props.get("thaws")]
@@ -121,12 +130,12 @@ class Ice:
     @classmethod
     def make(cls, game, level, env):
         """An Ice for a voxel level whose air is below freezing, or None (and level.liquid None)."""
-        from andopy_gui.maker import climate
         if not hasattr(level, "voxels"):
             return None
         level.liquid = None
         temp = climate.level_temp(level, env)
-        return cls(game, level, temp) if temp < 0.0 and any(b.props.get("thaws") for b in level.voxels.blocks) else None
+        freezes = temp < 0.0 and any(b.props.get("thaws") for b in level.voxels.blocks)
+        return cls(game, level, temp, env) if freezes else None
 
     def _scan(self):
         """kind[x, z]: 0 dry (the walk grid's), 1 ice, 2 water (the walk grid has no floor there either: only
@@ -220,6 +229,57 @@ class Ice:
                 g.effect("splash", e.pos + np.array([0, 0.5, 0], dtype=np.float32), 1.6)
                 if e is g.player:
                     g.say("The ice gives way! Swim for the shore.", 3.0)
+
+    # -- the player (as maker.climate's)
+    def ice_under(self, player, dt):
+        """Ice under the player creaks while they stand still on it and breaks if they stay."""
+        g, p = self.game, player
+        w = self.liquid(float(p.pos[0]), float(p.pos[2]))
+        on = w is not None and w[0] == "ice" and abs(float(p.pos[1]) - (w[1] + wmod.ICE_TOP)) < 0.3
+        moving = float(np.hypot(p.vel[0], p.vel[2])) > 0.5 if getattr(p, "vel", None) is not None else False
+        if on and p.alive and not moving:
+            before = self.thin_t
+            self.thin_t += dt
+            if int(before / 0.5) != int(self.thin_t / 0.5):
+                g.play("footstep_gravel", 0.6, random.uniform(0.35, 0.5))
+            if before == 0.0 and g.msg_t <= 0:
+                g.say("The ice creaks under you. Keep moving!", 1.5)
+            if self.thin_t >= GIVE * 1.5:
+                self.thin_t = 0.0
+                self.break_ice(p.pos[0], p.pos[2])            # step() drops them in
+        else:                                             # moving on lets the ice settle
+            self.thin_t = 0.0 if not on else max(0.0, self.thin_t - dt)
+        self.swimming = self.level.swimming(p.pos)
+
+    def feels(self, pos):
+        """The air at pos (C): wind chill under the sky in snow, warmer under a roof and by glowing blocks."""
+        w = self.world
+        x, y, z = (int(math.floor(float(v))) for v in pos)
+        t = self.temp
+        if w.sky_light_at(x, y + 1, z) < 15:
+            t += 12.0
+        elif self.weather in ("blizzard", "snow", "storm"):
+            t -= {"blizzard": 10.0, "snow": 3.0, "storm": 5.0}[self.weather]
+        heat = max(w.block_light_at(x, y, z), w.block_light_at(x, y + 1, z))
+        return t + 40.0 * min(1.0, max(0.0, (heat - 6) / 7.0))
+
+    def expose(self, player, dt):
+        """Warms or chills the player for dt seconds; hurts them at 0 warmth."""
+        if not self.hazards or not player.alive:
+            player.warmth = min(100.0, player.warmth + 10.0 * dt)
+            return
+        t = self.feels(player.pos)
+        if self.swimming:
+            t -= 15.0                     # icy water takes the heat out of you fast
+            player.warmth -= (15.0 - self.temp) * 0.3 * dt
+        self.warm(player, t, dt)
+
+    def overlay(self, f, dl, imgui, player):
+        if self.weather == "blizzard":
+            x, y, z = (int(math.floor(float(v))) for v in player.pos)
+            if self.world.sky_light_at(x, y + 1, z) >= 15:
+                dl.add_rect_filled((0, 0), (f.width, f.height), imgui.color_u32(0.92, 0.94, 0.97, 0.22))
+        self.frost(f, dl, imgui, player)
 
     # -- routes (as maker.climate's, for Game's flow fields)
     def ice_stamp(self):

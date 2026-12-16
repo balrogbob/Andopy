@@ -30,7 +30,7 @@ another world: `presets.contact(race="robotic", era="space", world=7)` gives the
 
 ## Climate: snow, ice and the cold
 Outdoor levels (regions, planet landing sites, sports grounds) have a climate (`game.climate`, from
-`andopy_gui.maker.climate`; None indoors and in voxel worlds, which have their own snow):
+`andopy_gui.maker.climate`; None indoors and in voxel worlds, which have `game.block_ice` instead):
 - `environment["temp"]`: the air in C, or `"auto"`: a landing site's biome (an ice moon -16, a desert
   46, lava fields 58...), a region's style (arctic -12, frozen -20, desert 40...), colder in snow.
 - `environment["surface"]` (`"auto"`: when below 3 C or wet; `"on"`, `"off"`): snow piles up and
@@ -101,7 +101,10 @@ shows combos for it. Crypt Crawler places two, and Village Quest's captain hands
     Below freezing (`environment["temp"]`, or snow and blizzards) its still water turns to ice blocks
     and snow lies on the ground when the level starts (`game.block_ice`, a `voxel_level.Ice`). Walkers
     cross the ice and foes route over it, but it cracks through under foes and units (sooner under big
-    ones, at once under tanks): they drop into icy water that hurts them until they swim out.
+    ones, at once under tanks): they drop into icy water that hurts them until they swim out. It
+    creaks under a player who stands still on it and then gives way; they swim slowly. The player's
+    `warmth` works as on other cold levels (`hazards`): it drains in the open, in snow and blizzards and
+    fast in the water, and comes back under a roof (no sky above) and by torches, lava and glowing blocks.
   - `encounters`: `{"on", "level", "difficulty", "density"}`. Foes, loot, keys and locked doors are
     placed by procibattle.
   - `environment`: `{"sky", "weather", "dark", "temp", "surface", "hazards"}`, each `"auto"` or a

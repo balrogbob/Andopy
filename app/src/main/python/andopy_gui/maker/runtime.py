@@ -704,6 +704,9 @@ class Game:
                 self.climate.expose(p, dt)
         if self.block_ice is not None:
             self.block_ice.step(dt)
+            if self.project.mode != "commander":
+                self.block_ice.ice_under(p, dt)
+                self.block_ice.expose(p, dt)
         if self.music is not None:
             self.music.update()
         self._objectives()
@@ -954,8 +957,9 @@ class Game:
     def hud(self, f):
         p = self.player
         dl = imgui.get_foreground_draw_list()
-        if self.climate is not None and self.project.mode != "commander":
-            self.climate.overlay(f, dl, imgui, p)
+        air = self.climate or self.block_ice
+        if air is not None and self.project.mode != "commander":
+            air.overlay(f, dl, imgui, p)
         if p.hurt_t > 0:
             dl.add_rect_filled((0, 0), (f.width, f.height), imgui.color_u32(0.8, 0, 0, p.hurt_t))
         imgui.set_next_window_pos((10, 10))
@@ -970,7 +974,7 @@ class Game:
             imgui.progress_bar(max(0.0, p.health) / max(1.0, p.max_health), (220, 0),
                                f"{max(0, int(p.health))} / {int(p.max_health)}")
             imgui.pop_style_color()
-            c = self.climate
+            c = self.climate or self.block_ice
             if c is not None and c.hazards:
                 hot = c.cause == "heat" and p.warmth < 100
                 imgui.push_style_color(imgui.Col_.plot_histogram, (0.95, 0.5, 0.15, 1) if hot else (0.45, 0.7, 1.0, 1))
