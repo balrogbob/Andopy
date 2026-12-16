@@ -360,6 +360,11 @@ desktop) these quietly do nothing. Sounds and atlases are cached on disk per pro
 the sound per stroke, a nearby loop and a done sound for an activity, station, source, recipe or animal:
 `a = work.activity("anvil")`, then play `a["clip"]` and `procgen.play(a["sound"])`. `work.icon(name, 32)`
 draws skill, resource and tool icons (RGBA numpy); `work.icon_sheet(32)` puts them on one sheet.
+In the world: `asset, v = work.world_asset("iron_vein")` gives the kit asset to build: `work/rock`
+(`stage="whole"|"cracked"|"rubble"`), `work/herb` (`picked=True`), `work/crop` (`stage="seed"`...`"ripe"`,
+`"wilted"`), `work/field` (`cells`, `rows`, `wet`; `meta["cells"]` where crops go), `work/animal` (clips
+idle, walk, run, eat, hit, die; `young`, `shorn`; `meta["voice"]["call"]`) and `work/station` (clips idle and
+work; `lit`; sockets `in` and `out`). Each has `meta["spots"]["work"]`: `[x, y, z, yaw]` places to stand.
 Work sounds: pick_rock, rock_break, chop, dig, anvil, quench, bellows, saw, bubble, pour, grind, snip,
 milk, harvest, craft_done, skill_up; animals moo, baa, cluck, snort; loops amb_farm, amb_forge, amb_mine.
 

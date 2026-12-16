@@ -21,6 +21,7 @@ icons here (icon, icon_sheet; numpy), the work clips in figure.py and the sounds
     img = work.icon("iron_ore", 32)       # an RGBA icon (numpy uint8) for a resource, skill or tool
     sheet, where = work.icon_sheet(32)    # every icon on one sheet; where[name] = (x, y, w, h)
     work.activity("iron_vein")            # {"clip": "mine", "sound": "pick_rock", "loop": None, "done": "rock_break"}
+    work.world_asset("iron_vein")         # ("work/rock", "iron_vein"): its model in the world (kits/work.py)
 
 Kinds of resource: ore, bar, part, fuel, stone, seed, crop, food, herb, animal (animal produce), cloth,
 potion, medical and gem. Every resource and recipe name is in snake_case; labels are for people.
@@ -604,6 +605,22 @@ def activity(name):
         name = {"milk_pail": "milk", "shears": "shear"}.get(tool, "feed")
     clip, sound, loop = ACTIVITIES[name]
     return {"clip": clip, "sound": sound, "loop": loop, "done": done}
+
+
+def world_asset(name):
+    """The work-kit asset that shows a source, crop, animal, station or a field in the world:
+    (asset id, variant), e.g. ("work/rock", "iron_vein"). Build it with registry.build."""
+    if name in SOURCES:
+        return ("work/rock" if SOURCES[name]["kind"] == "rock" else "work/herb", name)
+    if name in CROPS:
+        return ("work/crop", name)
+    if name in ANIMALS:
+        return ("work/animal", name)
+    if name in STATIONS:
+        return ("work/station", name)
+    if name == "field":
+        return ("work/field", "plot")
+    raise ValueError(f"{name!r} is not a source, crop, animal or station")
 
 
 # --------------------------------------------------------------------------- icons

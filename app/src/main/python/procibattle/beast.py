@@ -43,6 +43,7 @@ from .mesh import Mesh, Model, add, apply, box, cross, cylinder, loft, mul, norm
 TAU = 2 * math.pi
 ZERO = (0.0, 0.0, 0.0)
 CLIPS = ["idle", "walk", "run", "attack", "hit", "die"]
+GRAZE = ["eat"]  # quadrupeds graze and bipeds peck: beast.clips(m, CLIPS + GRAZE)
 
 
 # --------------------------------------------------------------------------- mesh helpers
@@ -906,6 +907,10 @@ def crawler(c, name="crawler"):
 
 # --------------------------------------------------------------------------- clips
 
+def _ease(t):
+    return t * t * (3 - 2 * t)
+
+
 def _plus(a, b):
     return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
 
@@ -1013,6 +1018,21 @@ def _quad_frames(kind, m):
             r = sway({"body": (0.01 * math.sin(TAU * t), 0.0, 0.0),
                       "neck": (0.06 * math.sin(TAU * t * 2) * 0.3, 0.2 * math.sin(TAU * t), 0.0),
                       "head": (0.0, 0.1 * math.sin(TAU * t), 0.0)}, t, 0.2)
+            frames.append(pose(m, r))
+        return frames, FPS, True, "feet"
+    if kind == "eat":  # head down to graze, chewing, then up to look about
+        dip = m.meta.get("graze", 1.2)
+        for i in range(24):
+            t = i / 24
+            e = _ease(min(1.0, t / 0.2)) * _ease(min(1.0, (1.0 - t) / 0.15))
+            chew = 0.12 * max(0.0, math.sin(TAU * t * 5)) * e
+            r = sway({"body": (0.06 * e, 0.0, 0.0), "neck": (dip * e, 0.0, 0.0), "head": (0.3 * e, 0.0, 0.0),
+                      "jaw": (chew, 0.0, 0.0)}, t, 0.12)
+            for leg, info in legs.items():
+                if info["front"]:  # the forelegs give a little so the head reaches the grass
+                    r[f"upper_{leg}"] = (-0.12 * e, 0.0, 0.0)
+                    r[f"lower_{leg}"] = (0.2 * e, 0.0, 0.0)
+                    r[f"foot_{leg}"] = (-0.08 * e, 0.0, 0.0)
             frames.append(pose(m, r))
         return frames, FPS, True, "feet"
     if kind in ("walk", "run"):
@@ -1260,6 +1280,16 @@ def _biped_frames(kind, m):
         return r
 
     frames = []
+    if kind == "eat":  # pecking at the ground: quick dips of the head
+        dip = m.meta.get("graze", 1.3)
+        for i in range(18):
+            t = i / 18
+            e = _ease(min(1.0, t / 0.15)) * _ease(min(1.0, (1.0 - t) / 0.15))
+            peck = 0.5 + 0.5 * math.sin(TAU * t * 3)
+            r = sway({"body": (0.12 * e, 0.0, 0.0), "neck": (dip * e * (0.7 + 0.3 * peck), 0.0, 0.0),
+                      "head": (0.4 * e * peck, 0.0, 0.0), "jaw": (0.1 * e * peck, 0.0, 0.0)}, t, 0.1)
+            frames.append(pose(m, r))
+        return frames, FPS, True, "feet"
     if kind == "idle":
         for i in range(16):
             t = i / 16
