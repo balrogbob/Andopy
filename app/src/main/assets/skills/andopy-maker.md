@@ -12,7 +12,7 @@ camera, HUD or level loader: the maker has them. Write scripts and edit `game.js
 ```python
 from andopy_gui.maker import project
 p = project.new("games/mine", preset="crypt")     # presets: crypt, village, skirmish, contact, frontier,
-                                                  # whiteout, homestead, delve, works, claim
+                                                  # whiteout, homestead, delve, works, claim, bramble
 p = project.load("games/mine")
 lv = p.levels[0]
 p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
@@ -215,9 +215,38 @@ d.dig(x, y, z)                             # takes a block out now: {resource: n
 digging.deposits(game.level.voxels)        # {(x, z): work source} for drills
 ```
 
+## 2D role-playing games
+
+Mode `"rpg2d"` is a 2D RPG, top-down or isometric (`andopy_gui.maker.rpg2d`, playing `andopy_gui.jrpg2d`).
+Its levels aren't used; `game.json` keeps it all in `"rpg2d"`:
+
+```python
+st = p.data["rpg2d"]                      # project.rpg2d_settings(p.data) fills in what's missing
+st["view"] = "iso"                        # or "topdown"
+st["world"].update(seed=4, style="highlands", towns=2, dungeons=2, floors=3, size=56)
+st["party"] = ["knight", "archer", "cleric"]   # up to 4 of knight guard archer mage rogue cleric barbarian
+st.update(level=1, gold=60, items={"health_potion": 3}, encounters=1.0, intro="...", goal="bosses")
+# goal: "bosses" (every dungeon's boss), "flag" (st["goal_flag"] set), "none"; won_text says it's won
+pl = project.new_place(st, "person", "town0", (13, 24), "Old Wenna")   # maps: overworld, town0..,
+pl["props"].update(variant="herder", lines=["Wolves took my flock.", "Drive them off?"],  # dungeon2_1..
+                   sells=["health_potion"], wander=1, flag="met_wenna", gives={"gold": 0, "items": []})
+project.new_place(st, "fight", "overworld", (27, 34), "Wolf pack")["props"].update(
+    foes=["wolf", "wolf", "dire_wolf"], level=2, flag="wolves")       # a fight there, once
+project.new_place(st, "chest", "town0", (24, 26))["props"].update(gold=30, items=["bread"])
+project.new_place(st, "sign", "overworld", (22, 32))["props"]["text"] = "North: Ashwell."
+```
+
+A place on a wall or door moves to the nearest free tile. Scripts get `on_start(game)`, `on_map(game, m)`,
+`on_update(game, dt)`, `on_talk(game, person)`, `on_use(game, thing)`, `on_battle(game, result, foes)` and
+`on_won(game)`, where `game` is the `jrpg2d.Game`: `game.say(text)`, `game.flags`, `game.gold`, `game.bag`,
+`game.take(rpg.item(v))`, `game.party`, `game.map`, `game.start_battle(rpg2d.foes("orc", level=3))`,
+`game.win_game(text)`. Bramblereach (`bramble`) is the preset; `rpg2d.build_world(st)` gives the world with
+the places on it, without a window.
+
 ## game.json
 
-- `mode`: `"first_person"`, `"third_person"` or `"commander"` (top-down; you order units about).
+- `mode`: `"first_person"`, `"third_person"`, `"commander"` (top-down; you order units about) or
+  `"rpg2d"` (a 2D RPG: see above).
 - `player`: `{"model": {asset, variant, seed}, "health", "speed", "attack": {"kind": "bolt"|"melee",
   "damage", "rate", "range"}, "viewmodel"}`.
 - `army` (commander mode): `[{"name", "model", "count", "health", "damage", "range", "speed", "cost"}]`.

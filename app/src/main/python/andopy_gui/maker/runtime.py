@@ -1278,6 +1278,10 @@ def play(folder_or_project, title=None):
     """Runs a project (a folder, a game.json, or a Project) in a window until it closes."""
     from andopy_gui import gl
     p = folder_or_project if isinstance(folder_or_project, proj.Project) else proj.load(folder_or_project)
+    if p.mode == "rpg2d":
+        from andopy_gui.maker import rpg2d
+        rpg2d.play(p, title)
+        return
     view = gl.window(title or p.title)
     ui = imgui.Renderer(view)
     game = Game(p, view, ui)

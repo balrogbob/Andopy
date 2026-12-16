@@ -16,6 +16,12 @@ The panel (left) has four tabs:
 The view: drag to turn around, two fingers (or shift-drag) to move, pinch (or the mouse wheel) to zoom;
 tap a thing to select it, drag a selected thing to move it over the floor. Keys: WASD move, Q/E turn.
 A level is rebuilt by itself a moment after its generator or encounters change.
+
+A 2D RPG (mode "rpg2d", maker/rpg2d.py) has its own tabs: Game (the party, gold, bag, goal), World (the
+generated world's seed, land, towns, dungeons and floors, and its maps) and Places (people, chests, signs
+and fights placed on a map by hand), beside the chosen map drawn as the game draws it: tap "+ person" and
+then the map to place one, tap one to pick it, drag it to move it; drag the map to pan, pinch to zoom.
+Play here starts on the map shown.
 """
 
 import math
@@ -125,12 +131,23 @@ class Editor:
         self._jump, self._shown_tab = True, None
         self.view2d = False              # the view: the level in 3D, or from above as sprites (maker.map2d)
         self.preview = None              # map2d.Preview, made the first time the 2D view is shown
+        self._designer = None            # rpg2d.Designer, for a 2D RPG
         self.region = self.pad.region(lambda x, y, w, h: x > self.panel_w, name="maker-view",
                                       on_down=self._down, on_move=self._move, on_up=self._up)
         if project.data.get("scripts"):
             self.open_script(project.data["scripts"][0])
 
     # ------------------------------------------------------------------ helpers
+    @property
+    def rpg(self):
+        """The 2D RPG designer (maker.rpg2d.Designer) when the game is a 2D RPG, else None."""
+        if self.project.mode != "rpg2d":
+            return None
+        if self._designer is None:
+            from andopy_gui.maker import rpg2d
+            self._designer = rpg2d.Designer(self)
+        return self._designer
+
     @property
     def spec(self):
         return self.project.levels[self.k]
@@ -261,6 +278,9 @@ class Editor:
         return self._pick(x, y)
 
     def _down(self, f):
+        if self.rpg is not None:
+            self.rpg.down(f)
+            return
         self.fingers[f.id] = f
         if len(self.fingers) == 2:
             a, b = list(self.fingers.values())
@@ -270,6 +290,9 @@ class Editor:
             self.drag = f.id
 
     def _move(self, f):
+        if self.rpg is not None:
+            self.rpg.move(f)
+            return
         s = self.pad.scale
         if self.view2d and self.preview is not None:
             self._move2d(f)
@@ -318,6 +341,9 @@ class Editor:
             pv.pan(f.x - f._px, f.y - f._py)
 
     def _up(self, f):
+        if self.rpg is not None:
+            self.rpg.up(f)
+            return
         self.fingers.pop(f.id, None)
         if len(self.fingers) < 2:
             self.pinch = None
@@ -425,8 +451,8 @@ class Editor:
         if imgui.button("Save"):
             self.save()
         imgui.same_line()
-        if imgui.button("Play level"):
-            self.play(self.k)
+        if imgui.button("Play here" if self.rpg is not None else "Play level"):
+            self.play(self.k, here=True)
         imgui.same_line()
         if imgui.button("Play game"):
             self.play(0)
@@ -434,8 +460,12 @@ class Editor:
             imgui.text_wrapped(self.msg)
         imgui.push_item_width(-max(96.0 * s, self.panel_w * 0.34))
         if imgui.begin_tab_bar("tabs"):
-            for name, fn in (("Game", self.game_tab), ("Level", self.level_tab), ("Things", self.things_tab),
-                             ("Scripts", self.scripts_tab)):
+            tabs = (("Game", self.game_tab), ("Level", self.level_tab), ("Things", self.things_tab),
+                    ("Scripts", self.scripts_tab))
+            if self.rpg is not None:
+                tabs = (("Game", self.game_tab), ("World", self.rpg.world_tab), ("Places", self.rpg.places_tab),
+                        ("Scripts", self.scripts_tab))
+            for name, fn in tabs:
                 flags = imgui.TabItemFlags_.set_selected if self.tab == name and self._jump else 0
                 if imgui.begin_tab_item(name, None, flags):
                     if not self._jump:
@@ -455,6 +485,13 @@ class Editor:
             d["mode"] = mode
             if mode == "first_person" and not p.get("viewmodel"):
                 p["viewmodel"] = {"asset": "fps/magic", "variant": "staff"}
+            if mode == "rpg2d":
+                proj.rpg2d_settings(d)
+                self.tab = "Game"
+        if self.rpg is not None:
+            self.rpg.game_fields()
+            self.export_fields(("andopy",), ["Andopy game (runs on its own)"])
+            return
         imgui.separator_text("Player")
         _, p["health"] = imgui.input_int("Health", int(p.get("health", 100)))
         _, p["speed"] = imgui.drag_float("Speed", float(p.get("speed", 4.5)), 0.05, 1.0, 12.0, "%.1f m/s")
@@ -497,9 +534,12 @@ class Editor:
                                                "x%.2f")
             _, fac["view"] = _combo("View", fac.get("view") or "3d", ("3d", "2d"),
                                     ["3D (M shows the 2D map)", "2D map of sprites (M shows 3D)"])
+        self.export_fields(("andopy",) + export.ENGINES,
+                           ["Andopy game (runs on its own)", "glTF + JSON", "Godot", "Unity", "Web page"])
+
+    def export_fields(self, engines, names):
         imgui.separator_text("Export")
-        _, self.export_engine = _combo("Engine", self.export_engine, ("andopy",) + export.ENGINES,
-                                       ["Andopy game (runs on its own)", "glTF + JSON", "Godot", "Unity", "Web page"])
+        _, self.export_engine = _combo("Engine", self.export_engine, engines, names)
         if not self.export_dir:
             self.export_dir = os.path.join(os.path.dirname(self.project.folder or "."),
                                            proj.slug(self.project.title) + "_export")
@@ -875,7 +915,11 @@ class Editor:
                 files.append(rel)
                 if not os.path.exists(self.project.path(rel)):
                     self.open_script(rel)
-                    self.script_text, self.script_dirty = NEW_SCRIPT, True
+                    if self.rpg is not None:
+                        from andopy_gui.maker import rpg2d
+                        self.script_text, self.script_dirty = rpg2d.NEW_SCRIPT, True
+                    else:
+                        self.script_text, self.script_dirty = NEW_SCRIPT, True
                     self.save_script()
             self.open_script(rel)
         if self.script_file:
@@ -896,12 +940,18 @@ class Editor:
                 self.errors.clear()
 
     # ------------------------------------------------------------------ play and export
-    def play(self, k):
+    def play(self, k, here=False):
         if not self.save():
             return
         self.region.enabled = False
         self.fingers.clear()
         self.drag = self.pinch = None
+        if self.rpg is not None:
+            from andopy_gui.maker import rpg2d
+            start = self.rpg.start_here(self.frame_) if here and self.frame_ is not None else None
+            self.rpg.fingers.clear()
+            self.game = rpg2d.Play(self.project, self.view, self.ui, editor=True, start=start)
+            return
         prepared = {i: lv for i, lv in self.built.items() if lv.key == world.level_key(self.project.levels[i])}
         self.game = runtime.Game(self.project, self.view, self.ui, level=k, editor=True, prepared=prepared)
 
@@ -972,6 +1022,8 @@ class Editor:
             if not self.game.frame(f):
                 self._stop_play()
             return True
+        if self.rpg is not None:
+            return self._rpg_frame(f)
         if self._build_step(f):
             self.keys.end_frame()
             return True
@@ -997,6 +1049,25 @@ class Editor:
                         | imgui.WindowFlags_.no_saved_settings)
             imgui.text("Rebuilding when you stop editing...")
             imgui.end()
+        self.ui.render()
+        self.keys.end_frame()
+        return True
+
+
+    def _rpg_frame(self, f):
+        """A frame of the editor on a 2D RPG: the map shown on the right, the panel on the left."""
+        self._export_step()
+        if self.keys.held & {"control_l", "control_r"} and self.keys.tap("s"):
+            self.save()
+        if self.keys.wheel and not imgui.get_io().want_capture_mouse:
+            self.rpg.wheel(self.keys.wheel)
+        scene.clear((0.06, 0.07, 0.07, 1))
+        self.ui.new_frame(f)
+        self.rpg.draw(f)
+        self._jump = self.tab != getattr(self, "_shown_tab", self.tab)
+        self.panel(f)
+        self._shown_tab = self.tab
+        self.rpg.overlay(f)
         self.ui.render()
         self.keys.end_frame()
         return True

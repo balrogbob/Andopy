@@ -16,8 +16,15 @@ the ground of each map as one image, the buildings, trees, props and people as p
 sprites; the game goes on meanwhile, with stand-ins for what isn't drawn yet.
 
 Game holds the state a game (or a test) can reach: world, map, pos, facing, party (hero dicts),
-gold, bag ({item: count}), gear (unequipped items), journal ({quest id: state}), mode ("map",
-"talk", "shop", "service", "party", "battle", "over", "won") and fight (the battle being shown).
+gold, bag ({item: count}), gear (unequipped items), journal ({quest id: state}), flags (a dict for
+scripts), mode ("map", "talk", "shop", "service", "party", "battle", "over", "won") and fight (the
+battle being shown).
+
+The game maker's 2D RPG mode (andopy_gui.maker.rpg2d) runs a Game in its own window and view: it hands
+in window and ui, a ready world (with its hand-placed people and things), and hooks, a function called
+as hooks(event, *args) on "start", "map" (a map entered), "update" (dt), "talk" (a person), "use" (a
+thing with a "place"), "battle" (the result, the foes) and "won". frame(f) returns False once the game
+has stopped (stop(), or Esc in editor mode).
 """
 import hashlib
 import json
@@ -180,42 +187,68 @@ class Game:
     towns, dungeons, floors, size, style (see procibattle.jrpg.world)."""
 
     def __init__(self, title, view="topdown", seed=0, party=("knight", "mage", "cleric"), towns=2, dungeons=2,
-                 floors=2, size=56, style="temperate", intro="", zoom=None, gold=60):
+                 floors=2, size=56, style="temperate", intro="", zoom=None, gold=60, level=1, items=None,
+                 goal="bosses", world=None, window=None, ui=None, hooks=None, editor=False, start=None):
         self.title, self.view, self.seed, self.intro = title, view, seed, intro
         self.classes, self.shape = list(party), dict(towns=towns, dungeons=dungeons, floors=floors, size=size,
                                                      style=style)
+        self.start_level, self.goal, self.hooks, self.editor = max(1, int(level)), goal, hooks, editor
         self.tile = TILE[view]
         self.zoom = zoom or (1.5 if view == "topdown" else 1.0)
-        self.win = gl.window(title)
-        self.ui = imgui.Renderer(self.win)
+        self.win = window if window is not None else gl.window(title)
+        self.ui = ui if ui is not None else imgui.Renderer(self.win)
         self.pad = touch.layer(self.win)
+        self.running = True
         self.art = Art(view, self.tile)
         self.rng = random.Random(f"jrpg2d-{seed}")
         self.world = self.map = None
         self.pos, self.facing, self.move, self.path, self.then = [0, 0], "s", None, [], None
-        self.party, self.gold, self.bag, self.gear = [], gold, {"health_potion": 3, "mana_potion": 1}, []
-        self.journal, self.kills, self.bosses = {}, {}, set()
+        self.party, self.gold, self.gear = [], gold, []
+        self.bag = dict(items) if items is not None else {"health_potion": 3, "mana_potion": 1}
+        self.journal, self.kills, self.bosses, self.flags = {}, {}, set(), {}
+        self.given_world, self.start = world, start     # world: a World, or a function making one
         self.mode, self.talking, self.node, self.shop, self.service, self.fight = "map", None, None, None, None, None
         self.note, self.note_t, self.t, self.walkers = "", 0.0, 0.0, {}
         self.last_town = None
         self.keys, self.fingers = set(), {}
         self.loader = None
-        self.won_shown = False
+        self.won_shown, self.won_text = False, None
         self.encounters = True          # random fights in the wilds and dungeons
-        self.pad.on_touch(down=self._down, move=self._drag, up=self._up, name="jrpg")
-        self.win.master.bind("<KeyPress>", self._key_down)
-        self.win.master.bind("<KeyRelease>", lambda e: self.keys.discard(e.keysym.lower()))
+        self.touch = self.pad.on_touch(down=self._down, move=self._drag, up=self._up, name="jrpg",
+                                       claim=lambda f: self.running)
+        self.win.master.bind("<KeyPress>", self._key_down, add="+")
+        self.win.master.bind("<KeyRelease>", lambda e: self.keys.discard(e.keysym.lower()), add="+")
 
     def run(self):
         gl.run(self.win, self.frame)
 
+    def stop(self):
+        """Ends the game: frame() returns False from now on, and it lets go of touches and keys."""
+        if self.touch is not None:
+            self.pad.remove(self.touch)
+            self.touch = None
+        self.running = False
+        self.keys.clear()
+
+    def hook(self, event, *args):
+        if self.hooks is not None:
+            self.hooks(event, *args)
+
+    def win_game(self, text=None):
+        """The game is won (scripts can call this): the closing screen, with text if given."""
+        if not self.won_shown:
+            self.mode, self.won_shown, self.won_text = "won", True, text
+            self.hook("won")
+
     # ---- setting up
     def _setup(self):
         yield 0.05, "Shaping the land"
-        self.world = jrpg.world(self.seed, **self.shape)
-        self.party = B.party(self.classes, 1, self.seed)
+        w = self.given_world
+        self.world = (w() if callable(w) else w) or jrpg.world(self.seed, **self.shape)
+        self.party = B.party(self.classes, self.start_level, self.seed)
         yield 0.3, "Drawing the map"
-        self.enter(self.world.maps[self.world.start_map], *self.world.maps[self.world.start_map].start, "s")
+        mid, x, y = self.start or (self.world.start_map, *self.world.maps[self.world.start_map].start)
+        self.enter(self.world.maps[mid], x, y, "s")
         while self.art.ground(self.map) is None:
             yield 0.3 + 0.3 * (1 - len(self.art._queue) / max(1, len(self.art._jobs))), "Drawing the map"
             time.sleep(0.02)
@@ -226,6 +259,7 @@ class Game:
         for i, h in enumerate(self.party):
             self.art.battler(hero_model(h, i), "party")
         self.say(self.intro or f"Welcome to {self.map.name}.")
+        self.hook("start")
 
     def enter(self, m, x, y, facing="s"):
         """Puts the party on a map (and asks for everything on it to be drawn)."""
@@ -243,6 +277,8 @@ class Game:
             self.last_town = (m.id, list(m.start))
         if m.kind == "dungeon" and getattr(m, "depth", 1) >= getattr(m, "floors", 1):
             self._found_deep(m)
+        if self.party:
+            self.hook("map", m)
 
     def say(self, text):
         self.note, self.note_t = text, 4.0
@@ -277,9 +313,13 @@ class Game:
 
     # ---- input
     def _key_down(self, e):
+        if not self.running or self.loader is None:
+            return
         k = e.keysym.lower()
         self.keys.add(k)
-        if k in ("space", "return") and self.mode == "map":
+        if k == "escape" and self.editor and self.mode in ("map", "won", "over"):
+            self.stop()
+        elif k in ("space", "return") and self.mode == "map":
             self.interact(*self.map.facing_tile(*self.pos, self.facing))
         elif k == "escape" and self.mode in ("talk", "shop", "service", "party"):
             self.close()
@@ -448,11 +488,26 @@ class Game:
             n["facing"] = jrpg.facing_of(self.pos[0] - x, self.pos[1] - y)
             if n["role"] == "boss":
                 self.start_battle([n["foe"]] + self._minions(n), boss=n)
+            elif n.get("foes"):            # a fight placed by hand: its foes, once
+                self.start_battle([dict(e) for e in n["foes"]], boss=n)
             else:
                 self.talk(n)
             return
         o = m.object_at(x, y)
-        if o and o.get("loot") and not o.get("opened"):
+        if o and o.get("place"):
+            self.hook("use", o)
+        if o and o.get("text"):
+            self.say(o["text"])
+        elif o and ("gold" in o or "items" in o) and not o.get("opened"):
+            o["opened"] = True
+            self.gold += int(o.get("gold", 0))
+            got = [f"{o['gold']} gold"] if o.get("gold") else []
+            for v in o.get("items", []):
+                it = rpg.item(v)
+                self.take(it)
+                got.append(it["name"])
+            self.say(("Found " + ", ".join(got)) if got else "Nothing inside.")
+        elif o and o.get("loot") and not o.get("opened"):
             o["opened"] = True
             drop = rpg.loot(o["loot"], o.get("level", max(1, m.level)), seed=self.rng.randrange(10 ** 6))
             self.gold += drop["gold"]
@@ -479,6 +534,9 @@ class Game:
     # ---- people, shops, services
     def talk(self, n):
         self.mode, self.talking, self.node = "talk", n, "start"
+        self.hook("talk", n)
+        if self.mode != "talk":         # a hook took over (a fight, another screen)
+            return
         q = self.quest_of(n)
         if q and self.journal.get(q["id"]) == "done":
             self.node = "complete"
@@ -606,8 +664,13 @@ class Game:
                 for it in F["spoils"]["items"]:
                     self.take(it)
                 if F["boss"] is not None:
-                    self.map.npcs.remove(F["boss"])
-                    self.bosses.add(self.map.id)
+                    if F["boss"] in self.map.npcs:
+                        self.map.npcs.remove(F["boss"])
+                    if F["boss"]["role"] == "boss":
+                        self.bosses.add(self.map.id)
+                    if F["boss"].get("flag"):
+                        self.flags[F["boss"]["flag"]] = True
+            self.hook("battle", b.result, F["foes"])
             return
         f = b.next_actor()
         pending, b.pending = list(b.pending), []
@@ -702,8 +765,8 @@ class Game:
             dungeons = {e["to"].rsplit("_", 1)[0] for e in self.world.maps[self.world.start_map].exits
                         if e["kind"] == "dungeon"}
             done = {b.rsplit("_", 1)[0] for b in self.bosses}
-            if dungeons <= done and not self.won_shown:
-                self.mode, self.won_shown = "won", True
+            if self.goal == "bosses" and dungeons <= done:
+                self.win_game()
 
     def wake(self):
         """After a defeat: back at the last town's inn, with half the gold."""
@@ -716,15 +779,19 @@ class Game:
 
     # ---- each frame
     def frame(self, f):
+        """Steps and draws a frame; False once the game has stopped."""
+        if not self.running:
+            return False
         self.frame_info = f
         if self.loader is None:
             self.loader = procgen.Loader(self._setup(), self.title)
         if not self.loader.run():
             self.loader.screen(f, self.ui, (0.08, 0.09, 0.1, 1), "Drawing the world (only the first time).")
-            return
+            return True
         dt = min(f.dt, 0.05)
         self.t += dt
         self.note_t -= dt
+        self.hook("update", dt)
         if self.mode == "map":
             self.step_map(dt)
         elif self.mode == "battle":
@@ -743,6 +810,7 @@ class Game:
              "party": self.party_window, "over": self.over_window, "won": self.won_window}.get(
                 self.mode, lambda f: None)(f)
         self.ui.render()
+        return self.running
 
     # ---- drawing the map
     def draw_map(self, f):
@@ -971,8 +1039,9 @@ class Game:
 
     def won_window(self, f):
         self._box(f, "Peace returns###won", 400)
-        imgui.text_wrapped(f"Every dungeon's master is beaten. {self.world.maps[self.world.start_map].name} "
-                           "can breathe again. Wander on as long as you like.")
+        imgui.text_wrapped(self.won_text or f"Every dungeon's master is beaten. "
+                           f"{self.world.maps[self.world.start_map].name} can breathe again. "
+                           "Wander on as long as you like.")
         if imgui.button("Onward"):
             self.mode = "map"
         imgui.end()

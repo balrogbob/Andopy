@@ -1555,6 +1555,208 @@ def test_claim():
     check("claim: no script errors", not seen.get("errors"), seen.get("errors"))
 
 
+PLAY2D = '''
+import os
+from andopy_gui import gl, imgui
+from andopy_gui.maker import project, rpg2d
+p = project.new(os.path.join(%(work)r, "bramble"), preset="bramble")
+view = gl.window(p.title)
+ui = imgui.Renderer(view)
+play = rpg2d.Play(p, view, ui, editor=True)
+game = play.game
+gl.run(view, play.frame)
+'''
+
+
+def _rpg_ready(view, g):
+    game = g["game"]
+    while not game.loader.run():
+        pass
+    game.art.wait(600)
+
+
+def _rpg_fight(game):
+    F = game.fight
+    for _ in range(4000):
+        if game.mode != "battle":
+            return None
+        if F["phase"] == "choose":
+            game.act("attack", F["b"].targets(F["actor"], "attack")[0])
+        elif F["phase"] == "end":
+            result = F["b"].result
+            game.end_battle()
+            return result
+        game.step_battle(0.5)
+
+
+def test_rpg2d():
+    """Bramblereach (the 2D RPG preset): its signpost, wolf pack, Old Wenna, the chest, and its script."""
+    seen = {}
+
+    def start(view, g):
+        game = g["game"]
+        seen["map"] = game.map.id
+        seen["said"] = game.note
+        game.encounters = False
+        sign = next(o for o in game.map.objects if o.get("place") and o["kind"] == "prop")
+        game.interact(*sign["footprint"][:2])
+        seen["sign"] = game.note
+
+    def pack(view, g):
+        game = g["game"]
+        n = next(n for n in game.map.npcs if n["name"] == "Wolf pack")
+        for h in game.party:
+            h.update(level=8, strength=h["strength"] * 3, health=h["health"] * 4, hp=h["health"] * 4)
+        near = game.map.path(game.pos, n["cell"])
+        if near and len(near) > 4:
+            game.pos = list(near[-4])              # a few steps off
+        game.go(*n["cell"])
+        seen["going"] = bool(game.path) or game.mode == "battle"
+
+    def fought(view, g):
+        game = g["game"]
+        seen["battle"] = game.mode == "battle" and game.fight["boss"]["name"] == "Wolf pack"
+        game.art.wait(600)
+
+    def won(view, g):
+        game = g["game"]
+        seen["result"] = _rpg_fight(game)
+        seen["flag"] = game.flags.get("wolves")
+        seen["gone"] = not any(n["name"] == "Wolf pack" for n in game.map.npcs)
+
+    def town(view, g):
+        game = g["game"]
+        t = game.world.maps["town0"]
+        game.enter(t, *t.start, "n")
+        game.art.wait(600)
+        wenna = next(n for n in t.npcs if n["name"] == "Old Wenna")
+        bag, gold = dict(game.bag), game.gold
+        game.talk(wenna)
+        seen["talk"] = game.mode == "talk" and game.talking is wenna
+        seen["gift"] = game.bag.get("health_potion", 0) == bag.get("health_potion", 0) + 1
+        seen["thanked"] = game.flags.get("wenna_thanked") and game.gold == gold + 50 and game.bag.get("elixir")
+        seen["met"] = game.flags.get("met_wenna")
+        game.choose(game.talking["tree"]["start"]["options"][0])
+        seen["next_line"] = game.node == "l1"
+        game.close()
+        chest = next(o for o in t.objects if o.get("place") and o["kind"] == "chest")
+        gold = game.gold
+        game.interact(*chest["footprint"][:2])
+        seen["chest"] = game.gold == gold + 30 and chest["opened"]
+        aldo = next(n for n in t.npcs if n["name"] == "Brother Aldo")
+        game.talk(aldo)
+        last = game.talking["tree"]["start"]["options"]
+        game.choose(next(o for o in last if o.get("action") == "open_shop"))
+        seen["shop"] = game.mode == "shop" and len(aldo["shop"]) == 3
+
+    def stop(view, g):
+        g["game"].close()
+        g["game"].stop()
+
+    r = harness.run(program("play_rpg2d.py", PLAY2D % {"work": WORK}), frames=130, size=(900, 540),
+                    save={8: shot("rpg2d.png"), 46: shot("rpg2d_fight.png"), 90: shot("rpg2d_town.png")},
+                    script={2: [_rpg_ready], 6: [start], 12: [pack], 44: [fought], 60: [won], 70: [town],
+                            120: [stop]})
+    check("rpg2d: plays until stopped", 120 <= r.frames < 130, r.frames)
+    check("rpg2d: starts on the overworld with its intro", seen.get("map") == "overworld"
+          and "Bramblereach" in (seen.get("said") or ""), seen)
+    check("rpg2d: a placed sign reads", "wolves" in (seen.get("sign") or ""), seen)
+    check("rpg2d: a placed fight is walked up to", seen.get("going") and seen.get("battle"), seen)
+    check("rpg2d: and won, setting its flag", seen.get("result") == "won" and seen.get("flag")
+          and seen.get("gone"), seen)
+    check("rpg2d: placed people talk, line by line", seen.get("talk") and seen.get("next_line"), seen)
+    check("rpg2d: and give what they give, once, and set flags", seen.get("gift") and seen.get("met"), seen)
+    check("rpg2d: the preset's script rewards the wolves", seen.get("thanked"), seen)
+    check("rpg2d: a placed chest opens", seen.get("chest"), seen)
+    check("rpg2d: a placed seller's wares", seen.get("shop"), seen)
+    for name in ("rpg2d.png", "rpg2d_fight.png", "rpg2d_town.png"):
+        check(f"rpg2d: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_editor_rpg2d():
+    games = os.path.join(WORK, "games_rpg")
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("bramble", "bramble")
+
+    def design(view, g):
+        from andopy_gui import touch
+        ed = g["app"].editor
+        d = ed.rpg
+        seen["designer"] = d is not None and ed.tab in ("Game", "World", "Places")
+        d.show("town0")
+        d.ensure_world()
+        f = ed.frame_
+        d.fit(f)
+        d.art.ground(d.map)
+        for o in d.map.objects:
+            d.art.object(o)
+        d.art.wait(600)
+        n = len(d.st["places"])
+        d.adding = "person"
+        x, y = d.to_screen(f, 10.5, 24.5)
+        t = touch.Finger(5, x, y, 0.0)
+        ed._down(t)
+        t.down = False
+        ed._up(t)
+        p = d.place()
+        seen["added"] = len(d.st["places"]) == n + 1 and p["map"] == "town0" and p["cell"] == [10, 24]
+        seen["selected"] = d.sel == p["id"] and ed.tab == "Places"
+        t = touch.Finger(6, x, y, 0.0)
+        ed._down(t)
+        seen["grabbed"] = d.drag == 6
+        tx, ty = d.to_screen(f, 12.5, 24.5)
+        t._px, t._py, t.x, t.y = t.x, t.y, tx, ty
+        ed._move(t)
+        t.down = False
+        ed._up(t)
+        seen["moved"] = p["cell"] == [12, 24]
+        p["name"], p["props"]["lines"] = "Tester Tam", ["Hello from the editor."]
+        zoom = d.zoom
+        d.wheel(2)
+        seen["zoom"] = d.zoom > zoom
+        wenna = next(q for q in d.st["places"] if q["name"] == "Old Wenna")
+        x, y = d.to_screen(f, wenna["cell"][0] + 0.5, wenna["cell"][1] + 0.5)
+        seen["pick"] = d.pick(f, x, y) == wenna["id"]
+
+    def play(view, g):
+        ed = g["app"].editor
+        ed.play(0, here=True)
+        seen["playing"] = ed.game is not None and not ed.region.enabled
+
+    def playing(view, g):
+        ed = g["app"].editor
+        game = ed.game.game
+        while not game.loader.run():
+            pass
+        game.art.wait(600)
+        seen["here"] = game.map.id == "town0"
+        seen["tam"] = any(n["name"] == "Tester Tam" and n["cell"] == [12, 24] for n in game.map.npcs)
+
+    def stop(view, g):
+        ed = g["app"].editor
+        ed.game.game.stop()
+
+    def back(view, g):
+        ed = g["app"].editor
+        seen["back"] = ed.game is None and ed.region.enabled
+        q = proj.load(ed.project.folder)
+        seen["saved"] = any(p["name"] == "Tester Tam" for p in q.data["rpg2d"]["places"])
+
+    harness.run(program("edit_rpg.py", EDIT % {"games": games}), frames=110, size=(1000, 620),
+                save={30: shot("maker_rpg2d.png"), 90: shot("maker_rpg2d_play.png")},
+                script={5: [start], 20: [design], 60: [play], 70: [playing], 100: [stop], 104: [back]})
+    check("editor rpg2d: a 2D RPG opens in the designer", seen.get("designer"), seen)
+    check("editor rpg2d: a tap adds the armed kind", seen.get("added") and seen.get("selected"), seen)
+    check("editor rpg2d: a drag moves a place", seen.get("grabbed") and seen.get("moved"), seen)
+    check("editor rpg2d: the wheel zooms, a tap picks", seen.get("zoom") and seen.get("pick"), seen)
+    check("editor rpg2d: play here", seen.get("playing") and seen.get("here"), seen)
+    check("editor rpg2d: places made in the editor are in the game", seen.get("tam"), seen)
+    check("editor rpg2d: stop comes back, and play saved", seen.get("back") and seen.get("saved"), seen)
+    check("editor rpg2d: draws the map", busy_view(shot("maker_rpg2d.png"), 420) > 15)
+    check("editor rpg2d: draws the game", busy(shot("maker_rpg2d_play.png")) > 10)
+
 def test_export():
     p = proj.load(os.path.join(WORK, "games", "crypt"))
     out = os.path.join(WORK, "export_game")

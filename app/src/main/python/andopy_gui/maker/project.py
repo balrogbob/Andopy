@@ -10,7 +10,9 @@ them) and the Python scripts that give things their own behaviour.
 game.json (format "andopy.game/1"), all positions in metres (y up):
 
     title, about          the game's name and a line about it
-    mode                  "first_person", "third_person" or "commander" (top-down: you command units)
+    mode                  "first_person", "third_person", "commander" (top-down: you command units) or
+                          "rpg2d" (a 2D role-playing game, top-down or isometric: see maker/rpg2d.py; its
+                          world, party and hand-placed things are in "rpg2d", and levels aren't used)
     player                {"model": {asset, variant, seed}, "health", "speed", "attack": {...},
                            "viewmodel": {asset, variant} (first person)}
     army                  commander mode: [{"model", "count", "health", "damage", "range", "speed", "cost"}]
@@ -55,8 +57,9 @@ import os
 import re
 
 FORMAT = "andopy.game/1"
-MODES = ("first_person", "third_person", "commander")
-MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "commander": "Commander (RTS)"}
+MODES = ("first_person", "third_person", "commander", "rpg2d")
+MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "commander": "Commander (RTS)",
+              "rpg2d": "2D RPG (top-down or isometric)"}
 
 # level assets the maker offers, with a label; any other walkable asset id works in game.json too
 LEVEL_ASSETS = [
@@ -138,6 +141,75 @@ DEFAULT_MODELS = {
 }
 # the prop that says which variant a work kind's model is (the editor keeps them in step)
 WORK_VARIANT = {"rock": "source", "herb": "source", "animal": "animal", "station": "station", "machine": "machine"}
+
+
+# the 2D RPG mode's settings (maker/rpg2d.py plays and edits them)
+VIEWS_2D = ("topdown", "iso")
+CLASSES_2D = ("knight", "guard", "archer", "mage", "rogue", "cleric", "barbarian")
+GOALS_2D = ("bosses", "flag", "none")
+PLACE_KINDS = ("person", "chest", "sign", "fight")
+DEFAULTS_2D = {
+    "view": "topdown",
+    "world": {"seed": 1, "style": "temperate", "towns": 2, "dungeons": 2, "floors": 2, "size": 56},
+    "party": ["knight", "mage", "cleric"],
+    "level": 1, "gold": 60, "items": {"health_potion": 3, "mana_potion": 1},
+    "encounters": 1.0, "intro": "", "goal": "bosses", "goal_flag": "", "won_text": "",
+    "places": [],
+}
+PLACE_PROPS = {
+    "person": {"variant": "peasant", "role": "villager", "lines": ["Good day to you."], "sells": [], "wander": 0,
+               "flag": "", "gives": {"gold": 0, "items": []}},
+    "chest": {"gold": 25, "items": ["health_potion"]},
+    "sign": {"text": "North: the old road."},
+    "fight": {"foes": ["wolf"], "level": 2, "flag": ""},
+}
+
+
+def rpg2d_settings(data):
+    """A game.json dict's "rpg2d" part, with anything missing filled in (in place)."""
+    st = data.setdefault("rpg2d", {})
+    for k, v in DEFAULTS_2D.items():
+        st.setdefault(k, copy.deepcopy(v))
+    for k, v in DEFAULTS_2D["world"].items():
+        st["world"].setdefault(k, v)
+    for p in st["places"]:
+        for k, v in PLACE_PROPS.get(p.get("kind"), {}).items():
+            p.setdefault("props", {}).setdefault(k, copy.deepcopy(v))
+    return st
+
+
+def validate_rpg2d(st):
+    """Problems with a "rpg2d" dict (a list of strings)."""
+    out = []
+    if st.get("view") not in VIEWS_2D:
+        out.append(f"rpg2d.view should be one of {VIEWS_2D}")
+    if not st.get("party") or len(st["party"]) > 4 or any(c not in CLASSES_2D for c in st["party"]):
+        out.append(f"rpg2d.party should be 1-4 of {CLASSES_2D}")
+    if st.get("goal") not in GOALS_2D:
+        out.append(f"rpg2d.goal should be one of {GOALS_2D}")
+    ids = set()
+    for p in st.get("places", []):
+        if p.get("kind") not in PLACE_KINDS:
+            out.append(f"rpg2d place {p.get('id')!r}: kind should be one of {PLACE_KINDS}")
+        if p.get("id") in ids:
+            out.append(f"rpg2d: two places have the id {p.get('id')!r}")
+        ids.add(p.get("id"))
+        if len(p.get("cell", [])) != 2 or not p.get("map"):
+            out.append(f"rpg2d place {p.get('id')!r} needs a map and cell [x, y]")
+    return out
+
+
+def new_place(st, kind, map_id, cell, name=None):
+    """A new place on a map of a "rpg2d" dict (added to its places)."""
+    used = {p["id"] for p in st["places"]}
+    k = len(used) + 1
+    while f"p{k}" in used:
+        k += 1
+    p = {"id": f"p{k}", "kind": kind, "map": map_id, "cell": [int(cell[0]), int(cell[1])],
+         "name": name or {"person": "Villager", "chest": "Chest", "sign": "Sign", "fight": "Ambush"}[kind],
+         "props": copy.deepcopy(PLACE_PROPS[kind])}
+    st["places"].append(p)
+    return p
 
 
 def level_label(asset_id):
@@ -264,6 +336,8 @@ def fill_defaults(data):
         data["player"].setdefault(k, copy.deepcopy(v))
     for k, v in base["player"]["attack"].items():
         data["player"]["attack"].setdefault(k, v)
+    if data.get("mode") == "rpg2d":
+        rpg2d_settings(data)
     for i, lv in enumerate(data["levels"]):
         ref = new_level(f"Level {i + 1}")
         for k, v in ref.items():
@@ -289,6 +363,8 @@ def validate(data):
         out.append(f"mode should be one of {MODES}")
     if not data.get("levels"):
         out.append("a game needs at least one level")
+    if data.get("mode") == "rpg2d":
+        out += validate_rpg2d(data.get("rpg2d") or {})
     names = set()
     for i, lv in enumerate(data.get("levels", [])):
         gen = lv.get("generator", {})

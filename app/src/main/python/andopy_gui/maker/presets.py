@@ -29,6 +29,10 @@
                lay belt from it to the furnace, then build more drills, belts and furnaces from what you mine
                to make the order of bars. An ore cart shuttles between the far seam's drill and the
                furnace on its own; climb in for a ride.
+    bramble    Bramblereach (2D RPG, top-down): a generated land of towns and dungeons (maker.rpg2d). Old Wenna
+               in Ashwell lost her flock to the wolves on the moor road: beat the pack waiting there and she
+               rewards you; a healer sells potions, a sign and a chest are on the way, and the dungeons' bosses
+               wait below. Switch the view to isometric in the Game tab.
     claim      Greyvein Claim (third person): a claim in a world of blocks (maker.digging). Dig and mine the
                blocks themselves; copper, tin and coal seams crop out near the start: build drills on them,
                belt the ore and coal to a furnace and fill the assay office's order of bars.
@@ -41,7 +45,7 @@ from andopy_gui.maker import project as proj
 
 NAMES = {"crypt": "Crypt Crawler", "village": "Village Quest", "skirmish": "Skirmish", "contact": "First Contact",
          "frontier": "Block Frontier", "whiteout": "Whiteout", "homestead": "Hollowfield Farm", "delve": "Copperdeep",
-         "works": "Brasswick Works", "claim": "Greyvein Claim"}
+         "works": "Brasswick Works", "claim": "Greyvein Claim", "bramble": "Bramblereach"}
 ABOUT = {
     "crypt": "First person: down through a crypt, a cave and a tomb. Foes, loot and keys are placed for you.",
     "village": "Third person: a valley village, a captain's quest, wolves in the hills and a crypt below.",
@@ -55,6 +59,8 @@ ABOUT = {
     "delve": "Third person: an old copper mine. Mine ore, smelt it into bars and fill the guild's order.",
     "claim": "Third person: a claim in a world of blocks. Dig and mine the blocks, build drills on the ore seams "
              "near the start and belt their ore to a furnace for the assay office's bars.",
+    "bramble": "2D RPG: towns, quests and dungeons in a generated land, turn-based fights, and a wolf pack "
+               "on the moor road that Old Wenna wants gone.",
     "works": "Third person: a copper works half built. Link the coal drill to the furnace with belt, build "
              "more drills and furnaces, and fill the crate with bars.",
 }
@@ -665,13 +671,66 @@ def claim():
     return d
 
 
+BRAMBLE_SCRIPT = '''"""Bramblereach's own rules: Old Wenna's wolves. The places are set in the World and Places tabs;
+the hooks below are called by the game (game is andopy_gui.jrpg2d.Game, its flags kept all game).
+"""
+from procibattle import rpg
+
+
+def on_start(game):
+    game.flags.setdefault("wolves", False)
+
+
+def on_battle(game, result, beaten):
+    if result == "won" and game.flags.get("wolves") and not game.flags.get("wolves_told"):
+        game.flags["wolves_told"] = True
+        game.say("The pack scatters. Old Wenna will want to hear of this.")
+
+
+def on_talk(game, person):
+    if person["name"] == "Old Wenna" and game.flags.get("wolves") and not game.flags.get("wenna_thanked"):
+        game.flags["wenna_thanked"] = True
+        game.gold += 50
+        game.take(rpg.item("elixir"))
+        game.say("Old Wenna presses 50 gold and an elixir into your hands.")
+'''
+SCRIPTS["bramble"] = {"bramble.py": BRAMBLE_SCRIPT}
+
+
+def bramble():
+    d = proj.default_data("rpg2d", NAMES["bramble"])
+    d["about"] = ABOUT["bramble"]
+    st = proj.rpg2d_settings(d)
+    st["world"].update(seed=4, style="temperate", towns=2, dungeons=2, floors=2, size=56)
+    st["party"] = ["knight", "archer", "cleric"]
+    st["intro"] = "Bramblereach. Ashwell's gate is just north of here."
+    st["won_text"] = "Every dungeon's master is beaten, and Bramblereach sleeps easy."
+    sign = proj.new_place(st, "sign", "overworld", (22, 32), "Signpost")
+    sign["props"]["text"] = "North: Ashwell. East, over the moor: wolves. Travel in company."
+    pack = proj.new_place(st, "fight", "overworld", (27, 34), "Wolf pack")
+    pack["props"].update(foes=["wolf", "wolf", "dire_wolf"], level=2, flag="wolves")
+    wenna = proj.new_place(st, "person", "town0", (13, 24), "Old Wenna")
+    wenna["props"].update(variant="herder", role="shepherd", wander=1, flag="met_wenna",
+                          lines=["Wolves took my flock on the moor road, east of the signpost.",
+                                 "A whole pack, and a great grey brute leading them.",
+                                 "Drive them off and I'll make it worth your while."],
+                          gives={"gold": 0, "items": ["health_potion"]})
+    aldo = proj.new_place(st, "person", "town0", (18, 21), "Brother Aldo")
+    aldo["props"].update(variant="healer", role="healer", lines=["Bless you, traveller. Potions, if you need them."],
+                         sells=["health_potion", "mana_potion", "elixir"])
+    chest = proj.new_place(st, "chest", "town0", (24, 26), "Forgotten chest")
+    chest["props"].update(gold=30, items=["bread", "health_potion"])
+    d["scripts"] = ["scripts/bramble.py"]
+    return d
+
+
 def make(name):
     """A Project from a preset (not saved: project.new(folder, preset=name) saves one)."""
     if name not in NAMES:
         raise ValueError(f"unknown preset {name!r}: use one of {sorted(NAMES)}")
     return proj.Project({"crypt": crypt, "village": village, "skirmish": skirmish, "contact": contact,
                          "frontier": frontier, "whiteout": whiteout, "homestead": homestead,
-                         "delve": delve, "works": works, "claim": claim}[name]())
+                         "delve": delve, "works": works, "claim": claim, "bramble": bramble}[name]())
 
 
 def scripts(name):
