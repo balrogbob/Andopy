@@ -392,6 +392,20 @@ None while a background thread still draws it (cached on disk after); `sheet.dra
 column, frame)` puts a cell's anchor at a screen point, `draw_turned(..., clockwise)` turns it to any
 angle, `frame_at(row, t)` animates. `procgen.sheet2d_image(...)` is the image and info, made at once.
 
+2D role-playing games: `from procibattle import jrpg, battle`. `w = jrpg.world(seed)` is an overworld,
+towns and dungeon floors (`w.maps[id]`, each a `jrpg.Map` of 0.7 m tiles, x east, y south), every exit
+linked: `m.walkable(x, y)`, `m.exit_at(x, y)` (then `m, x, y, facing = w.arrive(exit)`; doors have a
+`role`: inn, shop, smith, chapel), `m.npc_at(x, y)` (people from `rpg.village`, with lines, shop and
+quest; a dungeon's last floor has a `boss`), `m.object_at(x, y)` (chests have `loot`), and
+`m.encounter(x, y, rng)` once per step (rpg.enemy dicts or None). Draw with `m.layers(jrpg.tileset(32,
+view))` (tiles layers), `jrpg.screen(view, x, y, tile, rows)`, `m.drawables(view)` (back to front),
+`jrpg.walker_sheet(variant, view, tile)` (chibi walkers: rows idle and walk, columns s w n e),
+`jrpg.object_sheet(asset, variant, view, tile, kind)` and `jrpg.battler_sheet(model, "foe")`. view is
+"topdown" or "iso". Fights: `b = battle.Battle(party, foes, seed, items)` with `party =
+battle.party(["knight", "mage", "cleric"])`; loop `f = b.next_actor()`, foes `b.act(*b.ai(f))`, heroes
+`b.act(f, action, target)` from `b.options(f)` and `b.targets(f, action)`; `battle.describe(event, b)`;
+`b.finish()` gives xp, gold, loot and level-ups; `battle.rest(party)` at the inn.
+
 ## Characters with something to say
 `from procibattle import rpg`: `rpg.npc("innkeeper", seed, town_name="Thornbury")` gives a name, the
 fantasy character variant to draw, lines (greeting, idle, rumours...), a dialogue `tree` of nodes

@@ -5,6 +5,7 @@ Views:
     iso      elevation 30 degrees, which makes ground tiles exactly 2:1 diamonds
     topdown  straight down
     rts      the classic 35 degree tilt
+    oblique  40 degrees, for sprites over square top-down tiles (2D role-playing games, procibattle.jrpg)
 
 Unlike render.sprite_sheet (which fills each cell), these sheets use a fixed
 scale in pixels per metre, so every unit, building and tile is to scale, and
@@ -30,6 +31,7 @@ VIEWS = {
     "iso": {"elevation": 30.0, "directions": 8, "static": [("se", 45.0)]},
     "topdown": {"elevation": 90.0, "directions": 8, "static": [("n", 0.0)]},
     "rts": {"elevation": 35.0, "directions": 8, "static": [("s", 0.0)]},
+    "oblique": {"elevation": 40.0, "directions": 4, "static": [("s", 0.0)]},
 }
 DIRECTION_NAMES_8 = ["s", "sw", "w", "nw", "n", "ne", "e", "se"]  # azimuth 0, 45, ... (screen directions)
 CELL_M = 4.0
@@ -125,7 +127,7 @@ def _arrays(model):
 
 
 def sheet(clips, atlas_image, view="side", ppm=32.0, directions=None, static=None, shadow=None,
-          outline=True, supersample=3, pad=2, clip_names=None):
+          outline=True, supersample=3, pad=2, clip_names=None, shadow_light=None):
     """Render clips (dict name -> {"models", "fps", "loop"}, see anim.clips) into
     one sheet: one row per frame (clips one after another), one column per direction.
 
@@ -133,6 +135,8 @@ def sheet(clips, atlas_image, view="side", ppm=32.0, directions=None, static=Non
     columns (direction name and azimuth) and, per animation, its first row,
     frame count, fps and looping. static=True uses the view's single static
     direction (buildings, props); by default it is chosen from the first model's kind.
+    shadow_light: the light direction in view space (render.SHADOW_LIGHT by default); a larger y
+    makes shorter shadows.
     """
     names = clip_names or list(clips)
     frames = [(n, i, m) for n in names for i, m in enumerate(clips[n]["models"])]
@@ -156,8 +160,9 @@ def sheet(clips, atlas_image, view="side", ppm=32.0, directions=None, static=Non
     radius = (S / 2 - 2) / ppm  # render(): pixels per metre = (size/2 - 2) / radius
     cells = []
     for arr in arrays:
+        extra = {"shadow_light": shadow_light} if shadow_light is not None else {}
         row = [render(arr, atlas_image, S, az, elev, supersample, outline, centre=(0.0, 0.0, 0.0), radius=radius,
-                      shadow=shadow, ground_y=0.0 if shadow else None) for _, az in cols]
+                      shadow=shadow, ground_y=0.0 if shadow else None, **extra) for _, az in cols]
         cells.append(row)
 
     # crop every cell to the union of what was drawn, so cells stay aligned

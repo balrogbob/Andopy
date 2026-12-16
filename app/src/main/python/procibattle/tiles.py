@@ -52,6 +52,8 @@ def corner_mask(bits, size, noise, softness=None):
     """Alpha (0..1) for a tile whose corners in `bits` (NW|NE|SE|SW) belong to the
     terrain. `noise` is a periodic size x size field in -1..1 shared by all tiles,
     so edges meet up between neighbours."""
+    if bits in (0, 15):         # wholly out or in: no soft edge inside a full tile, at any size
+        return np.full((size, size), float(bits == 15))
     c = [(bits >> i) & 1 for i in range(4)]  # NW, NE, SE, SW
     t = (np.arange(size) + 0.5) / size
     s, u = np.meshgrid(t, t)  # s: west->east, u: north->south
