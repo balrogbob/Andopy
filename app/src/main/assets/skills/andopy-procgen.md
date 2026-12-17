@@ -160,6 +160,16 @@ gl.run(view, draw)
   name, `tile_name(lv, c, r)` says which), `render_tiles`, `backdrop(theme, w, h)` (parallax
   layers), `player_sheet(variant, tile)` and `enemy_sheet(asset, variant, tile)` (side-view
   Sheet2D sheets). Sounds: jump, stomp, bump, spring, gem.
+- Cards, boards and puzzles: `procibattle.puzzles` (`sudoku(seed, clues)` with exactly one answer,
+  `nonogram`, `jigsaw(image, cols, rows)` with RGBA pieces and `snap`, `picture()` to cut, `sliding`,
+  `match3` whose `swap(a, b)` returns cascade steps, `gem_images`, `wordsearch`, `minesweeper`,
+  `maze`); `procibattle.cards` (`deck`, `card_face(rank, suit, w, figures=True)`, `card_back`,
+  `deck_sheet(w)` with `info["cards"][name]` rects, `game_card(title, text, cost, stats, art)`,
+  `Klondike` with `cards_at`, `move`, `draw`, `undo`, `hint`, `play`); `procibattle.boardgames`
+  (`Draughts`, `Reversi`, `FourRow`; `best(game, depth, blunder=)`). The `tabletop` kit: dice d4 to
+  d20 (`face_up(model, matrix)`, a `roll` clip), chess, draughts, go stones, meeples, boards with
+  `meta["squares"]`, hex terrain tiles, cards, chips, a table, `chess_set`. Sounds: card_flip,
+  card_slide, shuffle, piece_tap, dice_roll, chips, match_chime.
 - Emergency (emergency atlas): `walkable/hospital` (clinic, community, general with a roof
   helipad, abandoned): an emergency department with an ambulance bay, imaging, theatres, wards,
   ICU. `walkable/station` (fire_volunteer, fire_station, fire_hq, ambulance_station,
@@ -512,6 +522,7 @@ world point's pixel (health bars and names with imgui's draw lists).
   track, its land and scenery, cars as Rigs whose wheels roll and steer, AI drivers, laps and places,
   and an engine loop whose pitch follows the revs), and `mossmere_leap.py` (a 2D platformer on
   `procibattle.platformer`, drawn with a draw list: static tiles baked into 1024 px pieces, blocks,
-  items and Sheet2D sprites each frame). The games use `procgen.Loader`.
+  items and Sheet2D sprites each frame), and `parlour.py` (patience, gem swap, sudoku, jigsaw and
+  draughts on draw lists, with drag and tap on `pad.on_touch`). The games use `procgen.Loader`.
 - The same code runs on a PC (`andopy run game.py`, see the README's "Andopy for PC"): the mouse is
   finger 0 and keys come as Tk `<Key>` events, so bind keys as well as touch buttons where it helps.

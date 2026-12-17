@@ -1623,6 +1623,170 @@ def test_mossmere_leap():
         check(f"leap: {name} is drawn", busy(shot(name)) > 10)
 
 
+def test_parlour():
+    """Lamplight Parlour: the menu, then each table: patience (turning the stock, tapping cards home, the
+    computer playing on), gem swap (a tap swap and a swipe), sudoku (a square and the number pad, then
+    solving it), jigsaw (dragging a piece home, then the rest) and draughts against the computer."""
+    seen = {}
+
+    def patience(view, g):
+        game = g["game"]
+        seen["menu"] = game.state == "menu"
+        game.seed = 41
+        game.start("patience")
+        while not game.loader.run():
+            pass
+        game.state = "menu"
+        game.start("patience")
+        seen["deck"] = len(game.deck.info["cards"]) == 52 and game.table.name == "patience"
+
+    def patience_play(view, g):
+        game = g["game"]
+        t, k = game.table, game.table.g
+        geo = t.geo
+        game.tap(geo["xs"][0] + geo["cw"] / 2, geo["ytop"] + geo["ch"] / 2)
+        seen["drew"] = len(k.waste) == 1
+        moved = 0
+        for _ in range(40):
+            h = k.hint()
+            if h is None:
+                break
+            if h == "draw":
+                game.tap(geo["xs"][0] + geo["cw"] / 2, geo["ytop"] + geo["ch"] / 2)
+                continue
+            src, dst = h
+            if src[0] == "waste":
+                x, y = geo["xs"][1] + geo["cw"] * 0.4, geo["ytop"] + geo["ch"] / 2
+            elif src[0] == "tab":
+                x, y = geo["xs"][src[1]] + geo["cw"] / 2, t.pile_ys(src[1])[src[2]] + geo["ch"] * 0.1
+            else:
+                continue
+            before = k.moves_made
+            game.tap(x, y)
+            moved += k.moves_made > before
+        total = (sum(len(p) for p in k.tableau) + len(k.stock) + len(k.waste) + sum(len(f) for f in k.foundations))
+        seen["tapped"] = moved >= 3 and total == 52
+        t.auto = True
+        home = sum(len(f) for f in k.foundations)
+        for _ in range(600):
+            t.update(0.2)
+            if not t.auto:
+                break
+        seen["auto"] = sum(len(f) for f in k.foundations) > home or k.won()
+        while k.history and len(k.history) > 20:
+            k.undo()
+
+    def gems(view, g):
+        g["game"].start("gems")
+
+    def gems_play(view, g):
+        game = g["game"]
+        t = game.table
+        cs = t.cell
+
+        def centre(rc):
+            return t.bx + (rc[1] + 0.5) * cs, t.by + (rc[0] + 0.5) * cs
+        a, b = t.m.moves()[0]
+        game.tap(*centre(a))
+        game.tap(*centre(b))
+        seen["swap"] = t.m.score > 0 and t.moves == t.MOVES - 1
+        a, b = t.m.moves()[0]
+        game.drag(*centre(a), *centre(b))
+        seen["swipe"] = t.moves == t.MOVES - 2 and not t.m.matches()
+
+    def sudoku(view, g):
+        g["game"].start("sudoku")
+
+    def sudoku_play(view, g):
+        game = g["game"]
+        t = game.table
+        cs = t.size / 9
+        r, c = next((r, c) for r in range(9) for c in range(9) if not t.grid[r][c])
+        game.tap(t.bx + (c + 0.5) * cs, t.by + (r + 0.5) * cs)
+        v = t.p.solution[r][c]
+        x0, y0, x1, y1 = t.key_rect(v)
+        game.tap((x0 + x1) / 2, (y0 + y1) / 2)
+        seen["entered"] = t.sel == (r, c) and t.grid[r][c] == v and not t.p.check(t.grid)
+
+    def sudoku_finish(view, g):
+        t = g["game"].table
+        for r in range(9):
+            for c in range(9):
+                if not t.grid[r][c]:
+                    t.sel = (r, c)
+                    t.enter(t.p.solution[r][c])
+        seen["solved"] = t.done
+
+    def jigsaw(view, g):
+        g["game"].start("jigsaw")
+
+    def jigsaw_play(view, g):
+        game = g["game"]
+        t = game.table
+        img = t.j.pieces[0]["image"]
+        cx, cy = img.shape[1] / 2 * t.s, img.shape[0] / 2 * t.s
+        i = next(i for i in reversed(t.order) if t.piece_at(t.pos[i][0] + cx, t.pos[i][1] + cy) == i)
+        hx, hy = t.home(i)
+        game.drag(t.pos[i][0] + cx, t.pos[i][1] + cy, hx + cx + 3, hy + cy - 2)
+        seen["piece"] = t.placed[i] and t.pos[i] == [hx, hy] and sum(t.placed) == 1
+
+    def jigsaw_finish(view, g):
+        t = g["game"].table
+        for i in range(len(t.placed)):
+            if not t.placed[i]:
+                t.pos[i] = list(t.home(i))
+                t.drop(i)
+        seen["jigsaw"] = t.done
+
+    def draughts(view, g):
+        game = g["game"]
+        game.start("draughts")
+
+    def draughts_play(view, g):
+        game = g["game"]
+        t = game.table
+        sq = t.sq
+        m = t.g.moves()[0]
+        (r0, c0), (r1, c1) = m[0], m[-1]
+        game.tap(t.bx + (c0 + 0.5) * sq, t.by + (r0 + 0.5) * sq)
+        game.tap(t.bx + (c1 + 0.5) * sq, t.by + (r1 + 0.5) * sq)
+        seen["moved"] = t.g.turn == 2 and t.g.board[r1][c1] == 1
+        t.update(1.0)
+        seen["reply"] = t.g.turn == 1 and len(t.g.history) == 2
+
+    def back(view, g):
+        g["game"].state = "menu"
+        seen["back"] = True
+
+    r = harness.run("parlour.py", frames=40, size=(960, 600),
+                    save={2: shot("parlour_menu.png"), 8: shot("parlour_patience.png"), 14: shot("parlour_gems.png"),
+                          20: shot("parlour_sudoku.png"), 27: shot("parlour_jigsaw.png"),
+                          34: shot("parlour_draughts.png")},
+                    script={3: [patience], 6: [patience_play], 10: [gems], 12: [gems_play], 16: [sudoku],
+                            18: [sudoku_play], 21: [sudoku_finish], 23: [jigsaw], 25: [jigsaw_play],
+                            28: [jigsaw_finish], 30: [draughts], 32: [draughts_play], 37: [back]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("parlour ran", r.frames == 40)
+    check("parlour: the menu first", seen.get("menu"))
+    check("parlour: the deck is drawn", seen.get("deck"))
+    check("parlour: the stock turns a card", seen.get("drew"))
+    check("parlour: tapping cards moves them", seen.get("tapped"))
+    check("parlour: the computer plays patience on", seen.get("auto"))
+    check("parlour: gem swap by taps", seen.get("swap"))
+    check("parlour: gem swap by a swipe", seen.get("swipe"))
+    check("parlour: sudoku square and number pad", seen.get("entered"))
+    check("parlour: sudoku solved", seen.get("solved"))
+    check("parlour: a jigsaw piece snaps home", seen.get("piece"))
+    check("parlour: the jigsaw is complete", seen.get("jigsaw"))
+    check("parlour: draughts move", seen.get("moved"))
+    check("parlour: the computer replies", seen.get("reply"))
+    check("parlour: back to the menu", seen.get("back"))
+    for name in ("parlour_menu.png", "parlour_patience.png", "parlour_gems.png", "parlour_sudoku.png",
+                 "parlour_jigsaw.png", "parlour_draughts.png"):
+        check(f"parlour: {name} is drawn", busy(shot(name)) > 10)
+
+
 def busy_texture(target):
     return float(target.read_pixels()[..., :3].astype(float).std())
 

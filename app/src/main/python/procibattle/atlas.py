@@ -1462,3 +1462,34 @@ ALIEN = register_layout(Layout(
              "panel_tech", "screen", "eye_cluster", "teeth", "solar_panel", "window_lights",
              "circuit", "optic", "skin_freckled", "skin_marked", "petals", "stone_carved"} | set(HUMANOID_FACES),
     cutout=set(HUMANOID_FACES)))
+
+
+# --------------------------------------------------------------------------- tabletop: boards, dice, pieces, cards
+
+TABLETOP_COLOURS = {
+    "felt_green": (40, 110, 60), "felt_red": (130, 30, 36), "felt_blue": (30, 60, 120), "felt_black": (32, 34, 36),
+    "walnut": (100, 66, 40), "maple": (214, 176, 120), "ebony": (36, 30, 28), "ivory": (238, 230, 208),
+    "marble_white": (230, 228, 224), "marble_black": (44, 44, 48), "mahogany": (110, 44, 30), "cork": (180, 140, 96),
+    "chess_board": (150, 112, 74), "draughts_board": (120, 150, 100), "go_board": (220, 180, 110),
+    "track_board": (220, 220, 200), "hex_board": (220, 204, 168),
+    "pips_ivory": (236, 230, 214), "pips_red": (190, 36, 40), "numbers_ivory": (236, 230, 214),
+    "numbers_blue": (40, 70, 160),
+    "plastic_red": (200, 40, 40), "plastic_blue": (40, 90, 200), "plastic_green": (40, 150, 70),
+    "plastic_yellow": (236, 196, 40), "plastic_white": (236, 236, 232), "plastic_black": (36, 36, 40),
+    "plastic_purple": (120, 60, 170), "plastic_orange": (236, 120, 30),
+    "card_face": (240, 236, 226), "card_back": (60, 60, 140), "card_edge": (236, 234, 226),
+    "gold": (220, 180, 70), "silver": (196, 198, 204), "brass": (190, 150, 70), "glass": (200, 220, 226),
+    "sand": (226, 196, 130),
+    "chip_red": (180, 30, 36), "chip_blue": (36, 60, 160), "chip_green": (30, 120, 60), "chip_black": (30, 30, 34),
+    "hex_grass": (90, 150, 70), "hex_forest": (40, 96, 50), "hex_hills": (120, 140, 80),
+    "hex_mountain": (130, 126, 120), "hex_field": (220, 190, 90), "hex_desert": (226, 200, 140),
+    "hex_water": (50, 110, 180), "hex_snow": (236, 240, 244),
+    "stone_white": (236, 234, 226), "stone_black": (30, 30, 34), "leather": (110, 60, 36), "paper": (240, 236, 222),
+}
+TABLETOP_SLOTS = list(TABLETOP_COLOURS)
+
+TABLETOP = register_layout(Layout(
+    "tabletop", TABLETOP_SLOTS, 8, 8, TABLETOP_COLOURS,
+    graphic={"chess_board", "draughts_board", "go_board", "track_board", "hex_board", "pips_ivory", "pips_red",
+             "numbers_ivory", "numbers_blue", "card_face", "card_back", "chip_red", "chip_blue", "chip_green",
+             "chip_black", "paper"}))
