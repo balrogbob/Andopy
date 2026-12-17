@@ -12,6 +12,7 @@ import random
 
 import numpy as np
 from andopy_gui import gl, imgui, procgen, scene, touch
+from procibattle import cutscene
 from procibattle import racetrack as RT
 from procibattle.names import Names
 from procibattle.sportstex import RACE_PAINTS
@@ -33,6 +34,8 @@ view_btn = pad.button((0.88, 0.02, 1.0, 0.13), name="view")
 reset_btn = pad.button((0.76, 0.02, 0.87, 0.13), name="reset")
 pause_btn = pad.button((0.64, 0.02, 0.75, 0.13), name="pause")
 steer_stick = pad.stick((0.0, 0.4, 0.45, 1.0), radius=80)
+touched = []                                                    # a tap anywhere skips the track's intro
+pad.on_touch(down=lambda finger: touched.append(finger.id), name="skip")
 keys, tapped = set(), set()
 
 
@@ -180,7 +183,9 @@ class Game:
         self.steer = 0.0
         self.finish_t = None
         self.map_pts = [self.track.map_xy(p, 200) for p in self.track.xz[::max(1, self.track.n // 160)]]
-        self.say(f"{STYLE_NAMES[self.style]}: {self.track.length / 1000:.2f} km, {plural(self.laps, 'lap')}")
+        title = f"{STYLE_NAMES[self.style]}: {self.track.length / 1000:.2f} km, {plural(self.laps, 'lap')}"
+        self.intro = procgen.Cutscene(cutscene.track_intro(self.track, self.seed, title), sounds=False)
+        self.state = "intro"                                   # the flyover first, then the lights
         self.voices = {"engine": procgen.play("engine_race", 0.0, 0.6, loop=True),
                        "squeal": procgen.play("tyre_squeal", 0.0, loop=True),
                        "rival": procgen.play("engine_race", 0.0, 0.7, loop=True, seed=1)}
@@ -209,6 +214,14 @@ class Game:
         rate = 5.0 if want else 7.0
         self.steer += max(-rate * dt, min(rate * dt, want - self.steer))
         return throttle, brake, self.steer
+
+    def watch_intro(self):
+        """The flyover before the start: any tap, button or key skips it; then the lights."""
+        if tapped or touched or any(b.pressed for b in (gas_btn, brake_btn, view_btn, reset_btn, pause_btn)):
+            self.intro.skip()
+        if self.intro.done:
+            self.state, self.cam.fov = "countdown", 68
+            self.say(self.intro.timeline.subtitles[0]["text"] if self.intro.timeline.subtitles else "", 3.0)
 
     def step(self, dt):
         self.msg_t -= dt
@@ -362,10 +375,15 @@ class Game:
 
     def draw_world(self, f, dt):
         r = procgen.renderer()
-        self.camera(dt)
+        wide = self.state == "intro"                           # the flyover sees the whole track
+        if wide:
+            self.intro.update(self.cam, dt)
+        else:
+            self.camera(dt)
+        self.cam.far = 2600.0 if wide else 900.0
         self.sky.apply(r.lights)
         L = r.lights
-        L.fog_near, L.fog_far = max(L.fog_near, 160.0), max(L.fog_far, 650.0)
+        L.fog_near, L.fog_far = max(L.fog_near, 160.0), max(L.fog_far, 2200.0 if wide else 650.0)
         scene.clear(self.sky.clear_colour)
         r.begin(self.cam, f)
         self.sky.draw(r)
@@ -512,15 +530,19 @@ class Game:
                 tapped.clear()
                 return
             self.begin(self.loader.result)
+        if self.state == "intro":
+            self.watch_intro()
         if self.state in ("countdown", "race"):
             self.step(dt)
-        racing = self.state in ("countdown", "race", "paused", "results")
+        racing = self.state in ("intro", "countdown", "race", "paused", "results")
         if racing:
             self.draw_world(f, dt if self.state != "paused" else 0.0)
         else:
             scene.clear((0.06, 0.07, 0.09, 1))
         ui.new_frame(f)
-        if racing and self.state != "results":
+        if self.state == "intro":
+            self.intro.overlay(f)
+        elif racing and self.state != "results":
             self.hud(f)
         if self.state == "menu":
             self.menu(f)
@@ -530,6 +552,7 @@ class Game:
             self.results(f)
         ui.render()
         tapped.clear()
+        touched.clear()
 
 
 def centred_window(f, title, width=360):

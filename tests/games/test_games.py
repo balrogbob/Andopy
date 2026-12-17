@@ -1410,8 +1410,8 @@ def test_ashen_spiral():
 
 
 def test_apexridge_racing():
-    """Apexridge Racing: the menu, a generated kart track, the start lights, racing (gas, steering, the
-    camera views, reset, pause) and the results once the race is run."""
+    """Apexridge Racing: the menu, a generated kart track, the flyover cutscene (skipped with a key), the
+    start lights, racing (gas, steering, the camera views, reset, pause) and the results once the race is run."""
     seen = {}
 
     def start(view, g):
@@ -1425,6 +1425,20 @@ def test_apexridge_racing():
         seen["grid"] = (game.state, len(game.racers), len(game.drivers), game.player.name)
         seen["back"] = game.player.place == len(game.racers) or game.player is game.racers[-1]
         seen["parts"] = game.road.triangles > 1000 and game.land.triangles > 100 and game.scenery is not None
+        tl = game.intro.timeline
+        low = min(tl.sample(t).position[1] - game.track.ground([tl.sample(t).position[[0, 2]]])[0]
+                  for t in np.linspace(0, tl.duration, 30))
+        seen["intro"] = ([s.name for s in tl.shots], low > 1.5, tl.subtitles[0]["text"].startswith("Kart"))
+        game.intro.update(game.cam, 2.0)                    # into the opening arc, the title showing
+
+    def skip(view, g):
+        game = g["game"]
+        seen["watching"] = game.state == "intro" and not game.intro.done and game.intro.frame.subtitle is not None
+        g["tapped"].add("space")                            # any key skips the flyover
+
+    def lights(view, g):
+        game = g["game"]
+        seen["skipped"] = game.intro.done and game.state == "countdown" and game.cam.fov == 68
         for _ in range(int(2.9 / 0.05)):
             game.step(0.05)
         seen["lights"] = (game.state, game.lights)
@@ -1486,15 +1500,19 @@ def test_apexridge_racing():
         seen["best"] = game.player.best_lap
 
     r = harness.run("apexridge_racing.py", frames=44, size=(960, 600),
-                    save={4: shot("racing_lights.png"), 12: shot("racing_chase.png"), 20: shot("racing_bumper.png"),
-                          42: shot("racing_results.png")},
-                    script={3: [start], 6: [go], 14: [steer], 22: [views], 26: [reset], 30: [finish]})
+                    save={4: shot("racing_intro.png"), 7: shot("racing_lights.png"), 12: shot("racing_chase.png"),
+                          20: shot("racing_bumper.png"), 42: shot("racing_results.png")},
+                    script={3: [start], 5: [skip], 6: [lights], 8: [go], 14: [steer], 22: [views], 26: [reset],
+                            30: [finish]})
     if os.environ.get("ANDOPY_TEST_VERBOSE"):
         print(seen)
     check("racing ran", r.frames == 44)
     check("racing: the menu first", seen.get("menu"))
-    check("racing: four cars on the grid, you at the back", seen.get("grid") == ("countdown", 4, 3, "You")
+    check("racing: four cars on the grid, you at the back", seen.get("grid") == ("intro", 4, 3, "You")
           and seen.get("back"))
+    check("racing: the flyover cutscene stays above the land", seen.get("intro") == (
+        ["establishing", "flyover", "grid"], True, True))
+    check("racing: the intro plays with its title, then a key skips it", seen.get("watching") and seen.get("skipped"))
     check("racing: the road, the land and the scenery are built", seen.get("parts"))
     check("racing: the lights come on one by one", seen.get("lights") == ("countdown", 3))
     check("racing: lights out and away", seen.get("go") and seen.get("moving"))
@@ -1504,7 +1522,8 @@ def test_apexridge_racing():
     check("racing: P pauses and resumes", seen.get("paused") and seen.get("resumed"))
     check("racing: everyone finishes, then the results", seen.get("results") == ("results", 4, True)
           and seen.get("places") == [1, 2, 3, 4] and seen.get("best"))
-    for name in ("racing_lights.png", "racing_chase.png", "racing_bumper.png", "racing_results.png"):
+    for name in ("racing_intro.png", "racing_lights.png", "racing_chase.png", "racing_bumper.png",
+                 "racing_results.png"):
         check(f"racing: {name} is drawn", busy(shot(name)) > 10)
 
 

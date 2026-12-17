@@ -50,7 +50,8 @@ __all__ = ["build", "kits", "texture", "atlas_pixels", "Static", "Rig", "Rendere
            "clips", "screen_ray", "project", "ray_plane", "ray_box", "quad", "cache_dir", "yaw_matrix", "sockets",
            "Loader", "audio", "samples", "sound", "play", "Music", "SpriteSheet", "effect", "Effects", "Decals",
            "Weather", "Sky", "Water", "landscape", "Terrain", "Viewmodel", "Lod", "lod_chain", "wreck", "emblem_image",
-           "flag_image", "image_texture", "nav", "sheet2d_image", "Sheet2D", "Sheets2D"]
+           "flag_image", "image_texture", "nav", "sheet2d_image", "Sheet2D", "Sheets2D",
+           "Cutscene"]
 
 
 def _pb():
@@ -756,6 +757,139 @@ class Loader:
         ui.new_frame(f)
         self.window(f, note)
         ui.render()
+
+
+class Cutscene:
+    """Plays a procibattle.cutscene Timeline on a scene.Camera and draws its letterbox bars, fades,
+    subtitles and a skip hint over the picture.
+
+        from procibattle import cutscene
+        intro = procgen.Cutscene(cutscene.track_intro(track, seed), on_cue=handle)
+
+        def draw(f):
+            if not intro.done:
+                intro.update(cam, f.dt, actors={"hero": hero_pos})   # moves cam, fires the cues
+                ...draw the world with cam...
+                ui.new_frame(f)
+                intro.overlay(f)
+                ui.render()
+
+    Cues named "sound" play their sound (cue data: sound, volume, pitch); every cue also goes to on_cue
+    (a function taking the cue dict). skip() jumps to the end and passes the cues that had not fired yet,
+    other than sounds, to on_cue, so the game ends up where the cutscene would have left it."""
+
+    def __init__(self, timeline, on_cue=None, sounds=True, actors=None, skip_hint="Tap to skip"):
+        from procibattle import cutscene as _cs
+        self.timeline, self.on_cue, self.sounds = timeline, on_cue, sounds
+        self.playback = _cs.Playback(timeline, actors)
+        self.frame, self.skip_hint = None, skip_hint
+        self.done = False
+
+    @property
+    def t(self):
+        return self.playback.t
+
+    def _fire(self, cue, sound=True):
+        if cue["name"] == "sound" and self.sounds and sound and cue.get("sound"):
+            try:
+                play(cue["sound"], cue.get("volume", 0.8), cue.get("pitch", 1.0))
+            except Exception:  # noqa: BLE001  (no audio device: the picture goes on)
+                pass
+        if self.on_cue is not None:
+            self.on_cue(cue)
+
+    def apply(self, camera, frame=None):
+        """Puts a cutscene frame (the latest by default) on a camera."""
+        fr = frame or self.frame
+        if fr is None:
+            fr = self.frame = self.timeline.sample(self.playback.t, self.playback.actors)
+        camera.position = np.array(fr.position, np.float32)
+        camera.target = np.array(fr.target, np.float32)
+        camera.up = np.array(fr.up, np.float32)
+        camera.fov = float(fr.fov)
+
+    def update(self, camera, dt, actors=None):
+        """Steps dt seconds, moves the camera and fires the cues due; returns them."""
+        if self.done:
+            return []
+        self.frame, cues = self.playback.step(dt, actors)
+        for c in cues:
+            self._fire(c)
+        self.apply(camera)
+        self.done = self.playback.done
+        return cues
+
+    def skip(self):
+        """Ends the cutscene now (the rest of its cues, but no sounds, still go to on_cue)."""
+        if self.done:
+            return
+        for c in self.playback.skip():
+            self._fire(c, sound=False)
+        self.frame = self.timeline.sample(self.timeline.duration, self.playback.actors)
+        self.done = True
+
+    def overlay(self, f, draw_list=None):
+        """Letterbox bars, the fade, the subtitle and the skip hint (between ui.new_frame and ui.render)."""
+        from andopy_gui import imgui
+        fr = self.frame
+        if fr is None:
+            return
+        dl = draw_list or imgui.get_foreground_draw_list()
+        w, h = float(f.width), float(f.height)
+        bar = fr.letterbox * h
+        if bar > 0.5:
+            black = imgui.color_u32(0, 0, 0, 1)
+            dl.add_rect_filled((0, 0), (w, bar), black)
+            dl.add_rect_filled((0, h - bar), (w, h), black)
+        if fr.fade > 0.003:
+            c = fr.fade_colour
+            dl.add_rect_filled((0, 0), (w, h), imgui.color_u32(c[0], c[1], c[2], min(1.0, fr.fade)))
+        sub = fr.subtitle
+        if sub and sub["alpha"] > 0:
+            size = max(16.0, min(34.0, h * 0.034))
+            text = sub["text"][:max(1, int(round(len(sub["text"]) * sub["reveal"])))]
+            scale = size / max(1.0, imgui.get_font_size())
+            lines = _wrap_lines(text, w * 0.8, lambda s: imgui.calc_text_size(s)[0] * scale)
+            y = h - max(bar, h * 0.08) * 0.5 - len(lines) * size * 0.6
+            if sub.get("speaker"):
+                y -= size * 0.55
+            a = sub["alpha"]
+            if sub.get("speaker"):
+                name = str(sub["speaker"])
+                nw = imgui.calc_text_size(name)[0] * scale * 0.8
+                _text(dl, ((w - nw) / 2, y - size * 0.4), imgui.color_u32(1.0, 0.82, 0.45, a), name, size * 0.8)
+                y += size * 0.75
+            for ln in lines:
+                lw = imgui.calc_text_size(ln)[0] * scale
+                x = (w - lw) / 2
+                _text(dl, (x + 2, y + 2), imgui.color_u32(0, 0, 0, a * 0.8), ln, size)
+                _text(dl, (x, y), imgui.color_u32(1, 1, 1, a), ln, size)
+                y += size * 1.15
+        if self.skip_hint and fr.t > 0.8 and not self.done:
+            size = max(13.0, h * 0.022)
+            hw = imgui.calc_text_size(self.skip_hint)[0] * size / max(1.0, imgui.get_font_size())
+            _text(dl, (w - hw - size, max(bar, size) * 0.5 - size * 0.5 + 2), imgui.color_u32(1, 1, 1, 0.55),
+                  self.skip_hint, size)
+
+
+def _wrap_lines(text, width, measure):
+    out, cur = [], ""
+    for word in text.split():
+        trial = f"{cur} {word}" if cur else word
+        if cur and measure(trial) > width:
+            out.append(cur)
+            cur = word
+        else:
+            cur = trial
+    return out + ([cur] if cur else [])
+
+
+def _text(dl, pos, col, text, size):
+    try:
+        from andopy_gui import imgui
+        dl.add_text_font_ptr(imgui.get_font(), size, pos, col, text)
+    except Exception:  # noqa: BLE001  (older bindings: the plain size)
+        dl.add_text(pos, col, text)
 
 
 # --------------------------------------------------------------------------- sound

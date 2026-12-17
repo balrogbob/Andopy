@@ -170,6 +170,13 @@ gl.run(view, draw)
   d20 (`face_up(model, matrix)`, a `roll` clip), chess, draughts, go stones, meeples, boards with
   `meta["squares"]`, hex terrain tiles, cards, chips, a table, `chess_set`. Sounds: card_flip,
   card_slide, shuffle, piece_tap, dice_roll, chips, match_chime.
+- Cutscenes: `procibattle.cutscene` (`Timeline.add(shot, "cut"|"blend"|"dip")`; shots `orbit`,
+  `dolly`, `crane`, `push_in(vertigo=True)`, `flyby`, `establishing`, `over_shoulder`, `two_shot`,
+  `follow(actor)`, `track_flyover(track)`; `subtitle`, `cue`, `fade_in/out`, letterbox, `ground` to
+  keep it above the land; whole ones: `intro`, `dialogue(a, b, lines, names)` with a `voice` cue per
+  line, `track_intro(track)`). `procgen.Cutscene(timeline, on_cue=)`: `update(cam, dt, actors)` moves
+  the camera and fires cues ("sound" cues play), `overlay(f)` draws bars, fades and subtitles after
+  `ui.new_frame`, `skip()` on a tap. `apexridge_racing.py` opens each race with `track_intro`.
 - Emergency (emergency atlas): `walkable/hospital` (clinic, community, general with a roof
   helipad, abandoned): an emergency department with an ambulance bay, imaging, theatres, wards,
   ICU. `walkable/station` (fire_volunteer, fire_station, fire_hq, ambulance_station,
