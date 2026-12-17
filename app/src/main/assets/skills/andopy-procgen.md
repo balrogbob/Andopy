@@ -149,6 +149,17 @@ gl.run(view, draw)
   `racing/gantry` (`lit=` 0-5 start lights), `grandstand`, `pit_building`, `billboard`, `marshal_post`,
   `light_tower`, `tyre_stack`, `podium`, `venue`. Sounds: loops engine_race, tyre_squeal and
   amb_crowd, plus car_crash, start_beep, start_go and crowd_cheer.
+- 2D platformers: `procibattle.platformer.generate(theme, seed, length, difficulty, movers)` (meadow,
+  cavern, castle, frost, desert) gives a `Level`, proven playable by its planner: `grid` rows of tile
+  characters (`#` ground, `I` ice, `X` stone, `B` brick, `$` bonus block, `U` used, `=` one-way
+  ledge, `H` ladder, `^` spikes, `~`/`w` liquid), `entities` (start, goal, checkpoint, coin, gem,
+  spring, platform, enemy, decor), `hit_block(c, r)` and `platforms(t)`. `Body(x, y)` is the player's
+  physics in tiles (`step(dt, lv, move, jump, climb, platforms)` returns events: jump, land, bump,
+  spring, hurt, dead); `Foe(e)` walks, hops, flies or shoots (`touch(body)`: stomp or hurt); `Bot`
+  plays a level for attract modes. Art: `tileset(theme, tile)` (one image, `info["index"]` by
+  name, `tile_name(lv, c, r)` says which), `render_tiles`, `backdrop(theme, w, h)` (parallax
+  layers), `player_sheet(variant, tile)` and `enemy_sheet(asset, variant, tile)` (side-view
+  Sheet2D sheets). Sounds: jump, stomp, bump, spring, gem.
 - Emergency (emergency atlas): `walkable/hospital` (clinic, community, general with a roof
   helipad, abandoned): an emergency department with an ambulance bay, imaging, theatres, wards,
   ICU. `walkable/station` (fire_volunteer, fire_station, fire_hq, ambulance_station,
@@ -499,6 +510,8 @@ world point's pixel (health bars and names with imgui's draw lists).
   galaxy, a system and a planet view, four races with their own ships and buildings, AI rivals by
   race and difficulty), and `apexridge_racing.py` (racing on `procibattle.racetrack`: a generated
   track, its land and scenery, cars as Rigs whose wheels roll and steer, AI drivers, laps and places,
-  and an engine loop whose pitch follows the revs). The games use `procgen.Loader`.
+  and an engine loop whose pitch follows the revs), and `mossmere_leap.py` (a 2D platformer on
+  `procibattle.platformer`, drawn with a draw list: static tiles baked into 1024 px pieces, blocks,
+  items and Sheet2D sprites each frame). The games use `procgen.Loader`.
 - The same code runs on a PC (`andopy run game.py`, see the README's "Andopy for PC"): the mouse is
   finger 0 and keys come as Tk `<Key>` events, so bind keys as well as touch buttons where it helps.

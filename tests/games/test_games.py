@@ -1508,6 +1508,121 @@ def test_apexridge_racing():
         check(f"racing: {name} is drawn", busy(shot(name)) > 10)
 
 
+def test_mossmere_leap():
+    """Mossmere Leap: the menu, a generated meadow level, running and jumping with the keys, a bonus block,
+    a stomp, a fall into the void costing a life, the planner playing the level through, and the next stage."""
+    seen = {}
+
+    def start(view, g):
+        game = g["game"]
+        seen["menu"] = game.state == "menu"
+        game.seed, game.movers = 4, False
+        game.start(0)
+        while not game.loader.run():
+            pass
+        game.begin(game.loader.result)
+        lv = game.level
+        seen["level"] = (game.state, lv.theme, bool(lv.route), len(game.foes) > 0, len(game.coins) > 10)
+        seen["art"] = (len(game.pieces) >= 2 and game.hero.has("jump") and game.hero.has("climb")
+                       and all(game.foe_sheets.values()))
+
+    def run_right(view, g):
+        game = g["game"]
+        x = game.body.x
+        g["keys"].add("right")
+        for _ in range(30):
+            game.step(1 / 60)
+        seen["ran"] = game.body.x > x + 1.5 and game.body.on_ground
+        g["keys"].add("space")
+        y = top = game.body.y
+        for _ in range(30):
+            game.step(1 / 60)
+            top = min(top, game.body.y)
+        g["keys"].discard("space")
+        g["keys"].discard("right")
+        seen["jumped"] = y - top > 2.0
+
+    def blocks_and_foes(view, g):
+        game = g["game"]
+        lv, b = game.level, game.body
+        # a bonus block over the hero's head: jump into it
+        c, r = int(b.x), int(b.y) - 3
+        lv.grid[r][c] = "$"
+        lv.blocks[(c, r)] = "coin"
+        game.dynamic.append((c, r))
+        coins = game.got["coins"]
+        b.vx = 0.0
+        g["keys"].add("space")
+        for _ in range(40):
+            game.step(1 / 60)
+        g["keys"].discard("space")
+        for _ in range(60):
+            game.step(1 / 60)
+        seen["block"] = lv.tile(c, r) == "U" and game.got["coins"] == coins + 1
+        lv.grid[r][c] = "."                                     # (out of the planner's way)
+        # a walker underfoot: land on it
+        e = {"kind": "enemy", "type": "walker", "x": b.x, "y": b.y, "range": [b.x - 1, b.x + 1],
+             "asset": "creatures/slime", "variant": "slime"}
+        foe = g["P"].Foe(e)
+        game.foes.append(foe)
+        b.y -= 1.6
+        b.vy, b.on_ground = 6.0, False
+        for _ in range(20):
+            game.step(1 / 60)
+        seen["stomp"] = not foe.alive and game.got["foes"] >= 1
+
+    def fall(view, g):
+        game = g["game"]
+        lives = game.lives
+        game.body.y = game.level.height + 3
+        for _ in range(int(1.6 * 60)):
+            game.step(1 / 60)
+        seen["fell"] = game.lives == lives - 1 and game.state == "play" and game.hearts == 3
+
+    def autoplay(view, g):
+        game = g["game"]
+        game.autoplay = True
+        game.spawn()
+        for _ in range(int(240 * 60)):
+            game.step(1 / 60)
+            if game.state != "play":
+                break
+        seen["cleared"] = (game.state, game.body.x > game.level.goal[0] - 1)
+        seen["score"] = game.score > 0
+
+    def next_stage(view, g):
+        g["tapped"].add("return")
+
+    def stage_two(view, g):
+        game = g["game"]
+        while game.state == "loading" and not game.loader.run():
+            pass
+        if game.state == "loading":
+            game.begin(game.loader.result)
+        seen["stage2"] = (game.stage, game.theme, game.state)
+
+    r = harness.run("mossmere_leap.py", frames=46, size=(960, 600),
+                    save={2: shot("leap_menu.png"), 8: shot("leap_play.png"), 14: shot("leap_stomp.png"),
+                          24: shot("leap_clear.png"), 44: shot("leap_cavern.png")},
+                    script={3: [start], 5: [run_right], 10: [blocks_and_foes], 16: [fall], 18: [autoplay],
+                            26: [next_stage], 30: [stage_two]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("leap ran", r.frames == 46)
+    check("leap: the menu first", seen.get("menu"))
+    check("leap: a meadow level with a route, foes and coins", seen.get("level") == ("play", "meadow", True, True,
+                                                                                     True))
+    check("leap: tiles, the hero's and the foes' sprites", seen.get("art"))
+    check("leap: running and jumping", seen.get("ran") and seen.get("jumped"))
+    check("leap: a bonus block gives a coin", seen.get("block"))
+    check("leap: landing on a foe stomps it", seen.get("stomp"))
+    check("leap: falling costs a life", seen.get("fell"))
+    check("leap: the planner plays the level through", seen.get("cleared") == ("clear", True) and seen.get("score"))
+    check("leap: on to stage 2, the cavern", seen.get("stage2") == (1, "cavern", "play"))
+    for name in ("leap_menu.png", "leap_play.png", "leap_stomp.png", "leap_clear.png", "leap_cavern.png"):
+        check(f"leap: {name} is drawn", busy(shot(name)) > 10)
+
+
 def busy_texture(target):
     return float(target.read_pixels()[..., :3].astype(float).std())
 

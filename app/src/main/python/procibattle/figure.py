@@ -815,6 +815,8 @@ def _clip_frames(kind, m, holds):
         return out, 12, True
     if kind in WORK_CLIPS:
         return _work_frames(kind, m, holds)
+    if kind in PLATFORM_CLIPS:
+        return _platform_frames(kind, m)
     raise ValueError(f"unknown clip {kind!r}: use one of {CLIPS}")
 
 
@@ -830,6 +832,55 @@ def _both(upper, lower, spread=0.15):
     """Both arms alike: upper and lower arm rotations (x), the arms spread by spread."""
     return {"upper_arm_r": (upper, 0.0, -spread), "lower_arm_r": (lower, 0.0, 0.0),
             "upper_arm_l": (upper, 0.0, spread), "lower_arm_l": (lower, 0.0, 0.0)}
+
+
+def _legs(ul, ll, ur, lr, foot=True):
+    """Both legs: thigh (x, negative forward) and knee bend for left and right, the feet kept level."""
+    d = {"upper_leg_l": (ul, 0.0, 0.04), "lower_leg_l": (ll, 0.0, 0.0),
+         "upper_leg_r": (ur, 0.0, -0.04), "lower_leg_r": (lr, 0.0, 0.0)}
+    if foot:
+        d["foot_l"], d["foot_r"] = (-(ul + ll), 0.0, 0.0), (-(ur + lr), 0.0, 0.0)
+    return d
+
+
+def _platform_frames(kind, m):
+    """A side-scroller's moves: jump (crouch, spring, tuck: in the air the feet lift off the ground
+    line), fall (arms up and out), climb (a ladder, hand over hand) and crouch."""
+    H = m.meta["height"]
+    out = []
+    if kind == "jump":
+        crouch = dict(_legs(-0.6, 1.1, -0.6, 1.1), spine=(0.25, 0.0, 0.0), upper_arm_l=(0.5, 0.0, 0.1),
+                      upper_arm_r=(0.5, 0.0, -0.1))
+        spring = dict(_legs(0.1, 0.05, 0.25, 0.1), spine=(-0.1, 0.0, 0.0), upper_arm_l=(-1.3, 0.0, 0.2),
+                      upper_arm_r=(-1.3, 0.0, -0.2))
+        tuck = dict(_legs(-1.1, 1.3, -0.4, 0.9), spine=(0.12, 0.0, 0.0), upper_arm_l=(-1.5, 0.0, 0.35),
+                    lower_arm_l=(-0.5, 0.0, 0.0), upper_arm_r=(-1.5, 0.0, -0.35), lower_arm_r=(-0.5, 0.0, 0.0))
+        out.append((crouch, _stand(m, crouch), 0.0))
+        out.append((spring, 0.02 * H, 0.0))
+        out.append((tuck, 0.04 * H, 0.0))
+        out.append((tuck, 0.04 * H, 0.0))
+        return out, 12, False
+    if kind == "fall":
+        for i in range(2):
+            w = 0.12 if i else -0.12
+            out.append((dict(_legs(-0.35, 0.45, 0.25, 0.3), upper_arm_l=(-0.3, 0.0, 1.5 + w),
+                             lower_arm_l=(0.0, 0.0, 0.3), upper_arm_r=(-0.3, 0.0, -1.5 - w),
+                             lower_arm_r=(0.0, 0.0, -0.3), head=(-0.15, 0.0, 0.0)), 0.0, 0.0))
+        return out, 6, True
+    if kind == "climb":
+        for i in range(4):
+            a = math.sin(TAU * i / 4 + 0.7)
+            hi, lo = -2.7, -1.7
+            out.append((dict(_legs(-0.55 - 0.4 * a, 0.8 + 0.4 * a, -0.55 + 0.4 * a, 0.8 - 0.4 * a),
+                             upper_arm_l=(lo + (hi - lo) * (0.5 + 0.5 * a), 0.0, 0.1), lower_arm_l=(-0.5, 0.0, 0.0),
+                             upper_arm_r=(lo + (hi - lo) * (0.5 - 0.5 * a), 0.0, -0.1), lower_arm_r=(-0.5, 0.0, 0.0),
+                             spine=(0.1, 0.0, 0.0)), 0.0, 0.0))
+        return out, 8, True
+    if kind == "crouch":
+        d = dict(_legs(-1.2, 1.9, -1.2, 1.9), spine=(0.35, 0.0, 0.0), head=(-0.3, 0.0, 0.0))
+        out.append((d, _stand(m, d), 0.0))
+        return out, 1, True
+    raise ValueError(f"unknown clip {kind!r}")
 
 
 def _work_frames(kind, m, holds):
@@ -915,9 +966,10 @@ def _work_frames(kind, m, holds):
 
 
 WORK_CLIPS = ["mine", "hoe", "hammer", "plant", "tend", "milk", "shear", "water", "grind", "stir", "carry", "push"]
-_OWN_ARMS = {"wave", "carry", "push"}   # clips that take over the arms from the hold
+PLATFORM_CLIPS = ["jump", "fall", "climb", "crouch"]    # for side-scrollers (procibattle.platformer)
+_OWN_ARMS = {"wave", "carry", "push", "fall", "climb"}   # clips that take over the arms from the hold
 
-CLIPS = ["idle", "walk", "run", "attack", "hit", "die", "wave", "cast", "work"] + WORK_CLIPS
+CLIPS = ["idle", "walk", "run", "attack", "hit", "die", "wave", "cast", "work"] + WORK_CLIPS + PLATFORM_CLIPS
 BASE_CLIPS = ["idle", "walk", "run", "attack", "hit", "die"]
 
 

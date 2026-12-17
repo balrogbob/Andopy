@@ -16,7 +16,8 @@ bolts, fireballs, heals), creatures (growls, howls, hisses, rattles,
 squeaks, roars, grunts, bellows, screeches, honks and death cries),
 work (picks on rock, chopping, digging, the anvil, quenching, bellows,
 sawing, bubbling, pouring, grinding, snipping, milking, harvesting, crafting chimes)
-and farm animals (moo, baa, cluck, snort), jingles, thunder (a close crack
+and farm animals (moo, baa, cluck, snort), platformer sounds (jump, stomp,
+bump, spring, gem), jingles, thunder (a close crack
 and roll, and a far rumble), and ambient loops (dungeon, cave, forest, night, rain, rain on a roof, wind, river, tavern, fire, battle,
 farm, forge, mine).
 """
@@ -999,6 +1000,53 @@ WORK_SOUNDS = {
 }
 
 
+# --------------------------------------------------------------------------- platformer
+
+def jump(rng, pitch=1.0):
+    """A quick springy rise, for a jump."""
+    d = 0.2
+    t = _t(d)
+    f = np.geomspace(260 * pitch, 720 * pitch * rng.uniform(0.95, 1.05), len(t))
+    return normalize(osc(f, shape="triangle") * np.exp(-t / 0.09) * np.minimum(1, t / 0.004), 0.6)
+
+
+def stomp(rng, pitch=1.0):
+    """Landing on a foe: a soft squash and a low thump."""
+    d = 0.3
+    t = _t(d)
+    thump = osc(np.geomspace(190 * pitch, 60 * pitch, len(t))) * np.exp(-t / 0.07)
+    squish = _sfx.bandpass(noise(d, rng, "pink"), 300, 1800) * np.exp(-t / 0.05) * 0.5
+    return normalize(thump + squish, 0.8)
+
+
+def bump(rng, pitch=1.0):
+    """A head on a block: a hollow wooden knock."""
+    d = 0.25
+    k = ring([310 * pitch, 520 * pitch, 870 * pitch], d, [0.06, 0.04, 0.025], [1.0, 0.6, 0.3], rng)
+    click = _sfx.highpass(noise(0.02, rng), 1500) * 0.4
+    return normalize(k + place(d, (0.0, click)), 0.8)
+
+
+def spring(rng, pitch=1.0):
+    """A coiled spring let go: a wobbling boing."""
+    d = 0.55
+    t = _t(d)
+    f = 180 * pitch * (1 + 1.4 * np.exp(-t / 0.12)) * (1 + 0.08 * np.sin(2 * np.pi * 14 * t) * np.exp(-t / 0.3))
+    return normalize(osc(f) * np.exp(-t / 0.18) + osc(f * 2.01) * np.exp(-t / 0.1) * 0.3, 0.7)
+
+
+def gem(rng, pitch=1.0):
+    """A rare find: a bright rising arpeggio with a shimmer."""
+    events = []
+    for k, semis in enumerate((0, 4, 7, 12, 16)):
+        f = 1320 * pitch * 2 ** (semis / 12)
+        events.append((k * 0.055, ring([f, f * 2.0, f * 3.01], 0.5, [0.16, 0.08, 0.05], [1.0, 0.35, 0.15], rng)))
+    return normalize(place(0.85, *events), 0.65)
+
+
+PLATFORM_SOUNDS = {"jump": jump, "stomp": stomp, "bump": bump, "spring": spring, "gem": gem}
+
+
 SOUNDS = {
     "sword_swing": sword_swing, "sword_hit": sword_hit, "blunt_hit": blunt_hit, "flesh_hit": flesh_hit,
     "shield_block": shield_block, "bow_shot": bow_shot, "arrow_hit": arrow_hit, "trap_spikes": trap_spikes,
@@ -1015,7 +1063,7 @@ SOUNDS = {
     "amb_night": amb_night, "amb_rain": amb_rain, "amb_rain_roof": amb_rain_roof, "amb_wind": amb_wind,
     "amb_river": amb_river, "thunder": thunder, "thunder_far": thunder_far,
     "amb_tavern": amb_tavern, "amb_fire": amb_fire, "amb_battle": amb_battle,
-    **WORK_SOUNDS,
+    **WORK_SOUNDS, **PLATFORM_SOUNDS,
 }
 LOOPING = {name for name in SOUNDS if name.startswith("amb_")}
 
