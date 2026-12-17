@@ -1875,10 +1875,177 @@ def test_works_map():
     check("map2d: and 3D again", busy(shot("maker_map2d_3d.png")) > 10)
 
 
+# --------------------------------------------------------------------------- ships: shipyards and the Ships tab
+
+SHIPS = """
+import os
+from andopy_gui import gl, imgui
+from andopy_gui.maker import project, runtime, ships
+p = project.new(os.path.join(%(work)r, "ships"), preset="crypt")
+st = ships.settings(p.data)
+ships.add_design(st, "scout", name="Wren")
+ships.add_design(st, "frigate", name="Bulwark")
+st.update(player="Wren", unlocked=["thruster", "blaster", "fusion", "deflector", "plating", "sensor", "wings"],
+          max_tier=2)
+lv = p.levels[0]
+lv["encounters"]["on"] = False
+yard = p.add_entity(lv, "shipyard", [3.0, 0.0, 0.0], name="Dock Seven")
+yard["anchor"] = "start"
+yard["scale"] = 0.3
+plan = p.add_entity(lv, "pickup", [0.0, 0.0, 0.0], name="Blueprint", gold=0, part="railgun")
+plan["anchor"] = "start"
+p.save()
+view = gl.window(p.title)
+ui = imgui.Renderer(view)
+game = runtime.Game(p, view, ui, editor=True)
+gl.run(view, game.frame)
+"""
+
+
+def test_shipyard():
+    seen = {}
+
+    def start(view, g):
+        game = g["game"]
+        h = game.ships
+        seen["state"] = game.state
+        seen["ship"] = (h.ship or {}).get("name")
+        seen["blueprint"] = h.parts is not None and "railgun_s1" in h.parts and "lance_s1" not in h.parts
+        game.player.gold = 40000
+        yard = next(e for e in game.entities if e.kind == "shipyard")
+        game.player.pos = yard.pos + np.array([1.0, 0.0, 0.0], dtype=np.float32)
+        game.use()
+        seen["menu"] = h.yard is yard and h.busy
+
+    def refit(view, g):
+        game = g["game"]
+        yard = game.ships.refit()
+        seen["rules"] = yard.rules.allows("railgun_s1") and not yard.rules.allows("missiles_s1") \
+            and not yard.rules.allows("thruster_s3")
+        seen["locked"] = not yard.fit("missiles_s1", "weapon1")
+        seen["fitted"] = yard.fit("railgun_s1", "weapon1") and yard.fit("thruster_s2", "engine1")
+        seen["cost"] = yard.cost()
+        seen["waits"] = game.time
+
+    def bought(view, g):
+        game = g["game"]
+        seen["waited"] = game.time == seen.get("waits")
+        game.ships.designer.finish(True)
+        h = game.ships
+        seen["refitted"] = h.designer is None and h.ship["parts"]["weapon1"] == "railgun_s1" and \
+            game.player.gold == 40000 - seen["cost"]
+        gold, worth = game.player.gold, h.worth()
+        from procibattle import shipyard as sy
+        frigate = next(d for d in game.project.data["ships"]["designs"] if d["name"] == "Bulwark")
+        seen["bought"] = h.buy(frigate) and h.ship["class"] == "frigate" and \
+            game.player.gold == gold - (sy.price(frigate) - worth)
+        game.player.gold = 10
+        seen["broke"] = not h.buy(frigate)
+
+    def escape(view, g):
+        game = g["game"]
+        seen["still_open"] = game.ships.yard is not None
+        game.keys.tapped.add("escape")
+
+    def closed(view, g):
+        game = g["game"]
+        seen["closed"] = game.ships.yard is None and game.running
+        seen["errors"] = game.scripts.errors
+
+    r = harness.run(program("play_ships.py", SHIPS % {"work": WORK}), frames=90, size=(900, 560),
+                    script={30: [start], 40: [refit], 55: [bought], 75: [escape], 80: [closed]},
+                    save={36: shot("maker_shipyard.png"), 50: shot("maker_refit.png"),
+                          70: shot("maker_shipyard2.png")})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("ships: ran", r.frames == 90)
+    check("ships: the player starts in the game's ship", seen.get("state") == "play" and seen.get("ship") == "Wren",
+          seen)
+    check("ships: a blueprint unlocks its family", seen.get("blueprint"), seen)
+    check("ships: USE on a shipyard opens its menu", seen.get("menu"), seen)
+    check("ships: a refit allows only unlocked parts up to the best tier", seen.get("rules") and seen.get("locked"),
+          seen)
+    check("ships: the refit fits parts and costs gold", seen.get("fitted") and seen.get("cost", 0) > 0
+          and seen.get("refitted"), seen)
+    check("ships: the game waits during a refit", seen.get("waited"), seen)
+    check("ships: a ship is bought in part exchange, not without the gold", seen.get("bought") and seen.get("broke"),
+          seen)
+    check("ships: Esc closes the menu, not the game", seen.get("still_open") and seen.get("closed"), seen)
+    check("ships: no script errors", not seen.get("errors"), seen.get("errors"))
+    check("ships: the menu is drawn", busy(shot("maker_shipyard.png")) > 10)
+    check("ships: the designer is drawn for a refit", busy_view(shot("maker_refit.png"), 400) > 8)
+
+
+def test_editor_ships():
+    games = os.path.join(WORK, "games_ships")
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("crypt", "crypt")
+
+    def tab(view, g):
+        ed = g["app"].editor
+        ed.tab = "Ships"
+        d = ed.add_ship("gunship")
+        ed.add_ship("fighter", "voxel")
+        st = ed.project.data["ships"]
+        seen["added"] = len(st["designs"]) == 2 and st["player"] == d["name"] and \
+            st["designs"][1].get("mode") == "voxel"
+        e = ed.project.add_entity(ed.spec, "shipyard", [0.0, 0.0, 0.0])
+        e["props"]["sells"] = [st["designs"][1]["name"]]
+        seen["yard"] = e
+
+    def edit(view, g):
+        ed = g["app"].editor
+        seen["tab_shown"] = ed.tab == "Ships"
+        yard = ed.edit_ship(0)
+        seen["open"] = ed.ship_designer is yard and yard.rules.allows("lance_m3")
+
+    def done(view, g):
+        from procibattle import shipyard as sy
+        ed = g["app"].editor
+        yard = ed.ship_designer
+        sid = next(s["id"] for s in sy.slots(yard.design()) if s["type"] == "armour")
+        seen["fit"] = yard.fit("plating_s3", sid)
+        yard.d["name"] = "Hammer"
+        yard.finish(True)
+        st = ed.project.data["ships"]
+        d = st["designs"][0]
+        seen["edited"] = ed.ship_designer is None and d["parts"][sid] == "plating_s3" and d["name"] == "Hammer" \
+            and st["player"] == "Hammer"
+        old = st["designs"][1]["name"]
+        seen["renamed"] = ed.rename_ship(st["designs"][1], "Moth") and seen["yard"]["props"]["sells"] == ["Moth"] \
+            and not ed.rename_ship(st["designs"][1], "Hammer") and old != "Moth"
+        ed.delete_ship(1)
+        seen["deleted"] = len(st["designs"]) == 1 and seen["yard"]["props"]["sells"] == []
+        ed.save()
+        seen["saved"] = proj.load(ed.project.folder).data["ships"]["designs"][0]["name"] == "Hammer"
+
+    def back(view, g):
+        ed = g["app"].editor
+        seen["region"] = ed.region.enabled and not any(r.name == "shipyard-view" for r in ed.pad._regions)
+
+    harness.run(program("edit_ships.py", EDIT % {"games": games}), frames=120, size=(1100, 640),
+                script={5: [start], 60: [tab], 70: [edit], 95: [done], 110: [back]},
+                save={66: shot("maker_ships_tab.png"), 90: shot("maker_ship_edit.png")})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("editor ships: new ships, the first is the player's", seen.get("added"), seen)
+    check("editor ships: the Ships tab shows", seen.get("tab_shown"), seen)
+    check("editor ships: Edit opens the designer with every part", seen.get("open"), seen)
+    check("editor ships: Done puts the design back", seen.get("fit") and seen.get("edited"), seen)
+    check("editor ships: renames follow to shipyards and stay unique", seen.get("renamed"), seen)
+    check("editor ships: delete takes it off shipyards", seen.get("deleted"), seen)
+    check("editor ships: saved", seen.get("saved"), seen)
+    check("editor ships: the designer's touches end with it", seen.get("region"), seen)
+    check("editor ships: the designer is drawn", busy_view(shot("maker_ship_edit.png"), 420) > 8)
+
+
 def main():
     for t in (test_project, test_world, test_crypt, test_village, test_contact, test_skirmish, test_frozen,
               test_ice_walk, test_ice_route, test_ice_foes, test_block_ice, test_frontier, test_homestead, test_delve,
-              test_works, test_works_map, test_claim, test_editor, test_editor_map, test_export, test_example):
+              test_works, test_works_map, test_claim, test_editor, test_editor_map, test_shipyard, test_editor_ships,
+              test_export, test_example):
         print("--", t.__name__)
         try:
             t()

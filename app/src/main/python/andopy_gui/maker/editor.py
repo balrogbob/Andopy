@@ -4,13 +4,16 @@ level, with Play to try it there and then.
     from andopy_gui import maker
     maker.edit("games/crawler", preset="crypt")     # PC: andopy maker games/crawler --preset crypt
 
-The panel (left) has four tabs:
+The panel (left) has five tabs:
     Game      title, play mode, the player (health, speed, attack, model), the army (commander mode),
               Save, Play, Export (a standalone game, or the levels for glTF, Godot, Unity or the web)
     Level     the levels in order; the selected one's generator (any level asset, its variant, seed and
               parameters), encounters (foes and loot placed for you), environment and goal
     Things    the level's entities: add, duplicate, delete; the selected one's name, model, place,
               heading, size, anchor, script and properties
+    Ships     the game's ship designs (maker/ships.py): new, copy, delete, rename; Edit opens one in the ship
+              designer (andopy_gui.shipyard); which one the player starts in, and what refits allow (the era,
+              the best tier, the parts the player starts with)
     Scripts   the project's Python files, edited in place (classes there give entities behaviour)
 
 The view: drag to turn around, two fingers (or shift-drag) to move, pinch (or the mouse wheel) to zoom;
@@ -24,6 +27,7 @@ then the map to place one, tap one to pick it, drag it to move it; drag the map 
 Play here starts on the map shown.
 """
 
+import copy
 import math
 import os
 import random
@@ -132,6 +136,9 @@ class Editor:
         self.view2d = False              # the view: the level in 3D, or from above as sprites (maker.map2d)
         self.preview = None              # map2d.Preview, made the first time the 2D view is shown
         self._designer = None            # rpg2d.Designer, for a 2D RPG
+        self.ship_designer = None        # andopy_gui.shipyard.Designer on one of the game's ships, while open
+        self.ship_sel, self.new_class, self.new_mode = None, "fighter", "standard"
+        self._ship_prices = {}
         self.region = self.pad.region(lambda x, y, w, h: x > self.panel_w, name="maker-view",
                                       on_down=self._down, on_move=self._move, on_up=self._up)
         if project.data.get("scripts"):
@@ -461,7 +468,7 @@ class Editor:
         imgui.push_item_width(-max(96.0 * s, self.panel_w * 0.34))
         if imgui.begin_tab_bar("tabs"):
             tabs = (("Game", self.game_tab), ("Level", self.level_tab), ("Things", self.things_tab),
-                    ("Scripts", self.scripts_tab))
+                    ("Ships", self.ships_tab), ("Scripts", self.scripts_tab))
             if self.rpg is not None:
                 tabs = (("Game", self.game_tab), ("World", self.rpg.world_tab), ("Places", self.rpg.places_tab),
                         ("Scripts", self.scripts_tab))
@@ -843,6 +850,19 @@ class Editor:
                 else:
                     e["model"]["asset"] = work.world_asset(props[key])[0]
                     e["name"] = work.label(props[key])
+        elif key == "sells":
+            names = ["*"] + [d.get("name") for d in self.project.data.get("ships", {}).get("designs", [])]
+            imgui.text("Sells:")
+            for n in names:
+                changed, on = imgui.checkbox(("every ship" if n == "*" else n) + "##sells", n in v)
+                if changed:
+                    props[key] = [x for x in v if x != n] + ([n] if on else [])
+        elif key == "part":
+            from procibattle import shipyard as sy
+            names = [""] + list(sy.FAMILIES) + list(sy.PARTS)
+            labels = ["(none)"] + [f"all {sy.FAMILIES[n]['name'].lower()} parts" for n in sy.FAMILIES] + \
+                [sy.PARTS[n]["name"] for n in sy.PARTS]
+            _, props[key] = _combo("Blueprint", v or "", names, labels)
         elif key == "trade":
             from procibattle import work
             _, props[key] = _combo("Trades as", v or "", [""] + list(work.SHOPS), ["(no trade)"] + list(work.SHOPS))
@@ -872,6 +892,151 @@ class Editor:
         else:
             imgui.text(f"{label}: {v!r}")
 
+    # ------------------------------------------------------------------ ships (maker.ships)
+    def ships_tab(self):
+        from andopy_gui.maker import ships
+        from procibattle import shipyard as sy
+        st = ships.settings(self.project.data)
+        designs = st["designs"]
+        imgui.text_wrapped("The game's ships. The player starts in one; a shipyard (a thing: Things > shipyard) "
+                           "refits it and sells the others.")
+        rows = 6 * imgui.get_text_line_height_with_spacing()
+        if imgui.begin_list_box("##ships", (-1, rows)):
+            for i, d in enumerate(designs):
+                star = "> " if d.get("name") == st["player"] else ""
+                mode = d.get("mode", "standard")
+                label = f"{star}{d.get('name')}  ({d['class']}, {mode})  {self._ship_price(d)} gold"
+                if imgui.selectable(f"{label}##ship{i}", i == self.ship_sel):
+                    self.ship_sel = i
+            imgui.end_list_box()
+        imgui.set_next_item_width(120 * self.pad.scale)
+        _, self.new_class = _combo("##class", self.new_class, list(sy.CLASSES))
+        imgui.same_line()
+        imgui.set_next_item_width(100 * self.pad.scale)
+        _, self.new_mode = _combo("##mode", self.new_mode, ["standard", "voxel"])
+        imgui.same_line()
+        if imgui.button("New ship"):
+            self.add_ship(self.new_class, self.new_mode)
+        if self.ship_sel is not None and self.ship_sel < len(designs):
+            d = designs[self.ship_sel]
+            changed, name = imgui.input_text("Name##ship", d.get("name", ""))
+            if changed and name.strip():
+                self.rename_ship(d, name)
+            if imgui.button("Edit"):
+                self.edit_ship(self.ship_sel)
+            imgui.same_line()
+            if imgui.button("Copy##ship"):
+                c = copy.deepcopy(d)
+                c["name"] = ships.unique_name(st, d.get("name", "Ship"))
+                designs.append(c)
+                self.ship_sel = len(designs) - 1
+                self._ship_prices.clear()
+            imgui.same_line()
+            if imgui.button("Delete##ship"):
+                self.delete_ship(self.ship_sel)
+                return
+            changed, on = imgui.checkbox("The player starts in this ship", st["player"] == d.get("name"))
+            if changed:
+                st["player"] = d.get("name") if on else ""
+            s = sy.stats(d) if d.get("mode", "standard") == "standard" else None
+            if s is not None:
+                imgui.text_disabled(f"hull {s['hull']:.0f}  shield {s['shield']:.0f}  speed {s['speed']:.0f}  "
+                                    f"damage/s {s['dps']:.0f}  cargo {s['cargo']:.0f}")
+        else:
+            self.ship_sel = None
+        imgui.separator_text("Refits in the game")
+        _, st["era"] = _combo("Era##ships", st.get("era", "scifi"), ["scifi", "space"],
+                              ["Sci-fi (Mk I-II parts)", "Spacefaring (every part)"])
+        _, tier = imgui.slider_int("Best tier", int(st.get("max_tier", 2) or 2), 1, 3, "Mk %d")
+        st["max_tier"] = tier
+        changed, every = imgui.checkbox("Every part can be fitted", st.get("unlocked") is None)
+        if changed:
+            st["unlocked"] = None if every else ["thruster", "blaster", "fusion", "deflector", "plating"]
+        if st.get("unlocked") is not None:
+            imgui.text_wrapped("Parts the player starts with (blueprints, pickups with a part, unlock more):")
+            have = set(st["unlocked"])
+            for k, fam in enumerate(sy.FAMILIES):
+                if k % 2:
+                    imgui.same_line(self.panel_w * 0.5)
+                changed, on = imgui.checkbox(f"{sy.FAMILIES[fam]['name']}##fam", fam in have)
+                if changed:
+                    st["unlocked"] = [u for u in st["unlocked"] if u != fam] + ([fam] if on else [])
+
+    def _ship_price(self, d):
+        key = (id(d), d.get("name"))
+        if key not in self._ship_prices:
+            from procibattle import shipyard as sy
+            self._ship_prices[key] = sy.price(d)
+        return self._ship_prices[key]
+
+    def _yards(self):
+        for lv in self.project.levels:
+            for e in lv["entities"]:
+                if e.get("kind") == "shipyard":
+                    yield e
+
+    def add_ship(self, cls="fighter", mode="standard"):
+        """A new stock ship of a class added to the game's designs (and selected)."""
+        from andopy_gui.maker import ships
+        st = ships.settings(self.project.data)
+        d = ships.add_design(st, cls, mode)
+        if not st["player"]:
+            st["player"] = d["name"]
+        self.ship_sel = len(st["designs"]) - 1
+        self._ship_prices.clear()
+        self.say(f"Added the {d['name']}: Edit opens it in the ship designer.")
+        return d
+
+    def rename_ship(self, d, name):
+        """Renames a design (unique among the game's), and the player's ship and shipyards' lists with it."""
+        from andopy_gui.maker import ships
+        st = ships.settings(self.project.data)
+        old = d.get("name")
+        if any(o is not d and o.get("name") == name for o in st["designs"]):
+            return False
+        d["name"] = name
+        if st["player"] == old:
+            st["player"] = name
+        for e in self._yards():
+            sells = e["props"].get("sells") or []
+            e["props"]["sells"] = [name if n == old else n for n in sells]
+        self._ship_prices.clear()
+        return True
+
+    def delete_ship(self, i):
+        from andopy_gui.maker import ships
+        st = ships.settings(self.project.data)
+        d = st["designs"].pop(i)
+        if st["player"] == d.get("name"):
+            st["player"] = ""
+        for e in self._yards():
+            e["props"]["sells"] = [n for n in e["props"].get("sells") or [] if n != d.get("name")]
+        self.ship_sel = None
+        self._ship_prices.clear()
+
+    def edit_ship(self, i):
+        """Opens the ship designer (every part, for free) on design i; Done puts it back."""
+        from andopy_gui import shipyard
+        from andopy_gui.maker import ships
+        st = ships.settings(self.project.data)
+        d = st["designs"][i]
+
+        def done(design, cost):
+            self.ship_designer = None
+            if design is None:
+                return
+            name = design.get("name") or d.get("name")
+            design["name"] = d.get("name")
+            st["designs"][i] = design
+            if name != design["name"] and not self.rename_ship(design, name):
+                self.say(f"There is a ship called {name!r} already: kept the name {design['name']!r}.")
+            self._ship_prices.clear()
+            self.say(f"The {design['name']} is changed (Save keeps it).")
+
+        self.ship_designer = shipyard.Designer(self.view, self.ui, d, shipyard.Rules.editor(), done,
+                                               title=f"Ship: {d.get('name')}")
+        return self.ship_designer
+
     def add_entity(self, kind):
         lv = self.built.get(self.k)
         at = self.target
@@ -887,7 +1052,6 @@ class Editor:
         self.say(f"Added {e['name']}: drag it in the view to move it.")
 
     def duplicate(self):
-        import copy
         e = copy.deepcopy(self.spec["entities"][self.sel])
         e["id"] = self.project.next_id(self.spec)
         e["pos"] = [e["pos"][0] + 1.5, e["pos"][1], e["pos"][2]]
@@ -1021,6 +1185,10 @@ class Editor:
         if self.game is not None:
             if not self.game.frame(f):
                 self._stop_play()
+            return True
+        if self.ship_designer is not None:    # editing a ship: the designer has the view until Done or Cancel
+            if not self.ship_designer.frame(f):
+                self.ship_designer = None
             return True
         if self.rpg is not None:
             return self._rpg_frame(f)

@@ -276,7 +276,7 @@ gl.run(view, draw)
   `shipyard.Rules.editor()` allows everything free; `Rules.game(base=ship, credits=n, unlocked=ids,
   era="scifi", max_tier=2)` is a paid refit of the player's ship: parts already on it stay allowed, and
   Buy waits for a ship that flies and credits to pay. `yard.extra = fn(f)` adds ImGui windows. See
-  `ship_designer.py`.
+  `ship_designer.py`; maker games use it for their Ships tab and shipyards (andopy-maker).
 
 ## Drawing
 - `procgen.Static(model)`: everything in one mesh per atlas. Cheapest: scenery, buildings, levels.

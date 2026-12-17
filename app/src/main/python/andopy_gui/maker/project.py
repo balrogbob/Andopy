@@ -26,6 +26,10 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
                           may build them (G), "free": at no cost, "pieces": what they may build ([]: all),
                           "speed": how fast machines work, "view": "3d", or "2d" to start on the 2D map
                           (maker/map2d.py: sprites from above; M switches)}
+    ships                 ship designs (procibattle.shipyard; maker/ships.py): {"designs": [design, ...],
+                          "player": the design the player starts with, "era", "max_tier", "unlocked": None
+                          (every part) or the part ids and families the player starts with}; shipyards
+                          (entity kind "shipyard") refit the player's ship and sell designs
     levels                [level, ...] played in order; a level is
         name
         generator         {"asset", "variant", "seed", "params"}: any level asset (LEVEL_ASSETS)
@@ -89,8 +93,9 @@ ENTITY_KINDS = {
     "npc": ("A person to talk to (USE): lines, or a generated character with a dialogue tree and a shop; "
             "trade (a profession: miner, farmer...) makes them buy and sell work goods",
             {"role": "villager", "lines": [], "generated": True, "shop": False, "trade": ""}),
-    "pickup": ("Something to pick up by walking over it: gold, health or a key",
-               {"gold": 10, "heal": 0, "key": "", "item": ""}),
+    "pickup": ("Something to pick up by walking over it: gold, health, a key or a ship part's blueprint (part: "
+               "a part id or family it unlocks)",
+               {"gold": 10, "heal": 0, "key": "", "item": "", "part": ""}),
     "chest": ("A chest to open (USE): gold and items; locked chests need their key",
               {"gold": 25, "key": ""}),
     "exit": ("Where the level ends: walk in to go on (to the next level, or a named one)", {"to": "next"}),
@@ -119,6 +124,10 @@ ENTITY_KINDS = {
              {"length": 4}),
     "cart": ("A cart on the rail here: it runs to the end of the line, loads and unloads there; ride it",
              {"auto": True}),
+    # ships (maker.ships)
+    "shipyard": ("A shipyard (USE): refits the player's ship with the parts they have unlocked and sells the "
+                 "game's ship designs (sells: their names, * for all); dock shows the player's ship",
+                 {"refit": True, "sells": ["*"], "max_tier": 0, "dock": True}),
 }
 DEFAULT_MODELS = {
     "prop": {"asset": "medieval/prop", "variant": None, "seed": 0},
@@ -138,9 +147,15 @@ DEFAULT_MODELS = {
     "belt": {"asset": "factory/belt", "variant": "belt", "seed": 0},
     "rail": {"asset": "factory/rail", "variant": "rail", "seed": 0},
     "cart": {"asset": "factory/cart", "variant": "cart", "seed": 0},
+    "shipyard": {"asset": "shipyard/ship", "variant": "fighter", "seed": 0},
 }
 # the prop that says which variant a work kind's model is (the editor keeps them in step)
 WORK_VARIANT = {"rock": "source", "herb": "source", "animal": "animal", "station": "station", "machine": "machine"}
+
+
+# the ships section's defaults (maker/ships.py)
+SHIP_ERAS = ("scifi", "space")
+SHIPS_DEFAULTS = {"designs": [], "player": "", "era": "scifi", "max_tier": 2, "unlocked": None}
 
 
 # the 2D RPG mode's settings (maker/rpg2d.py plays and edits them)
@@ -250,6 +265,7 @@ def default_data(mode="first_person", title="My game"):
         "loot": {"on": True, "era": "auto", "drop_chance": 0.25, "chest_chance": 0.6, "luck": 0.0, "start": None},
         "work": {"capacity": 24, "tools": [], "items": {}, "speed": 1.0},
         "factory": {"build": False, "free": False, "pieces": [], "speed": 1.0, "view": "3d"},
+        "ships": copy.deepcopy(SHIPS_DEFAULTS),
         "levels": [new_level("Level 1")],
         "scripts": [],
         # the editor's own settings (no effect on the game): keep_height stops a dragged thing
@@ -329,7 +345,7 @@ def fill_defaults(data):
         data.setdefault(k, copy.deepcopy(v))
     for k, v in base["editor"].items():
         data["editor"].setdefault(k, v)
-    for part in ("loot", "work", "factory"):
+    for part in ("loot", "work", "factory", "ships"):
         for k, v in base[part].items():
             data[part].setdefault(k, copy.deepcopy(v))
     for k, v in base["player"].items():
@@ -354,6 +370,33 @@ def fill_defaults(data):
     return data
 
 
+def validate_ships(st):
+    """Problems with a "ships" dict (a list of strings)."""
+    out, names = [], set()
+    designs = st.get("designs") or []
+    if designs or st.get("unlocked"):
+        from procibattle import shipyard as sy
+        for i, d in enumerate(designs):
+            name = d.get("name")
+            if not name:
+                out.append(f"ships: design {i + 1} has no name")
+            elif name in names:
+                out.append(f"ships: two designs are called {name!r}")
+            names.add(name)
+            if d.get("class") not in sy.SLOTS or d.get("mode", "standard") not in ("standard", "voxel"):
+                out.append(f"ships: design {name!r} needs a ship class and a mode")
+        for u in st.get("unlocked") or []:
+            if u not in sy.FAMILIES and u not in sy.PARTS:
+                out.append(f"ships.unlocked: {u!r} is not a part or a family")
+    if st.get("player") and st["player"] not in names:
+        out.append(f"ships.player: there is no design called {st['player']!r}")
+    if st.get("era") not in SHIP_ERAS:
+        out.append(f"ships.era should be one of {SHIP_ERAS}")
+    if int(st.get("max_tier", 0) or 0) not in (1, 2, 3):
+        out.append("ships.max_tier should be 1, 2 or 3")
+    return out
+
+
 def validate(data):
     """Problems with a game.json dict, as a list of strings (empty: it's fine)."""
     out = []
@@ -365,6 +408,8 @@ def validate(data):
         out.append("a game needs at least one level")
     if data.get("mode") == "rpg2d":
         out += validate_rpg2d(data.get("rpg2d") or {})
+    if data.get("ships"):
+        out += validate_ships(data["ships"])
     names = set()
     for i, lv in enumerate(data.get("levels", [])):
         gen = lv.get("generator", {})

@@ -148,6 +148,8 @@ class Designer:
         self.static, self._cube, self._rev, self._cache = None, None, 0, {}
         self.region = self.pad.region(lambda x, y, w, h: x > self.panel_w, name="shipyard-view",
                                       on_down=self._down, on_move=self._move, on_up=self._up)
+        regions = self.pad._regions            # asked before the regions under it (an editor's, a game's)
+        regions.insert(0, regions.pop(regions.index(self.region)))
         self.frame_view()
 
     # ------------------------------------------------------------------ the design

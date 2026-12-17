@@ -10,8 +10,8 @@ the entity's "script" ("file.py:ClassName") says which class it is made with.
             self.say("You feel better.")
 
 The work kinds (Rock, Herb, Plot, Animal, Station: mining, farming, husbandry, crafting) are in
-maker.activities, and the factory's (Machine, BeltRun, RailRun, Cart) in maker.factory; both are
-importable from here too.
+maker.activities, the factory's (Machine, BeltRun, RailRun, Cart) in maker.factory and the Shipyard in
+maker.ships; all are importable from here too.
 
 A behaviour has game (the running maker Game), spec (its entry in game.json), id, name, kind, props (a copy
 of its props: change them freely), pos (numpy x, y, z), yaw (degrees, 0 facing +z), alive, visible,
@@ -208,8 +208,8 @@ class Light(Behaviour):
 
 
 class Pickup(Behaviour):
-    """Gold, health, a key or a loot weapon (props gear, or weapon: a role and rarity to roll): picked up by
-    walking over it."""
+    """Gold, health, a key, a ship part's blueprint (part) or a loot weapon (props gear, or weapon: a role and
+    rarity to roll): picked up by walking over it."""
     kind = "pickup"
     radius = 1.0
 
@@ -238,6 +238,9 @@ class Pickup(Behaviour):
         if p.get("item"):
             self.game.give(item=p["item"])
             bits.append(str(p["item"]).replace("_", " "))
+        if p.get("part"):
+            self.game.give(part=p["part"])
+            bits.append(f"the blueprint for {_part_name(p['part'])}")
         if p.get("gear"):
             from andopy_gui.maker import loot
             if loot.take(self.game, p["gear"]):
@@ -258,6 +261,14 @@ class Pickup(Behaviour):
         bob = 0.25 + 0.1 * math.sin(self.game.time * 3 + self.t)
         x, y, z = (float(v) for v in self.pos)
         thing.draw(r, procgen.yaw_matrix(x, y + bob, z, self.game.time * 90, 1.6 * self.scale))
+
+
+def _part_name(what):
+    """A ship part's or family's name (procibattle.shipyard), for "You pick up the blueprint for ..."."""
+    from procibattle import shipyard as sy
+    if what in sy.PARTS:
+        return sy.PARTS[what]["name"]
+    return sy.FAMILIES[what]["name"].lower() + " parts" if what in sy.FAMILIES else str(what).replace("_", " ")
 
 
 class Chest(Behaviour):
@@ -599,6 +610,7 @@ KINDS = {"prop": Prop, "enemy": Enemy, "npc": Npc, "pickup": Pickup, "chest": Ch
 
 WORK_KINDS = ("Animal", "Herb", "Plot", "Rock", "Station")
 FACTORY_KINDS = ("Machine", "BeltRun", "RailRun", "Cart")
+SHIP_KINDS = ("Shipyard",)
 
 
 def __getattr__(name):
@@ -607,15 +619,21 @@ def __getattr__(name):
     if name in WORK_KINDS:
         from andopy_gui.maker import activities
         return getattr(activities, name)
+    if name in SHIP_KINDS:
+        from andopy_gui.maker import ships
+        return getattr(ships, name)
     if name in FACTORY_KINDS:
         from andopy_gui.maker import factory
         return getattr(factory, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-# maker.activities and maker.factory add their kinds to KINDS when they load (or here, if they loaded first)
+# maker.activities, maker.factory and maker.ships add their kinds to KINDS when they load (or here, if they
+# loaded first)
 from andopy_gui.maker import activities as _activities  # noqa: E402
 from andopy_gui.maker import factory as _factory  # noqa: E402
+from andopy_gui.maker import ships as _ships  # noqa: E402
 
 KINDS.update(getattr(_activities, "KINDS", {}))
 KINDS.update(getattr(_factory, "KINDS", {}))
+KINDS.update(getattr(_ships, "KINDS", {}))

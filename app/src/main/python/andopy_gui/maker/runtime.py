@@ -37,6 +37,7 @@ from andopy_gui.maker import factory as works_mod
 from andopy_gui.maker import entities as ent
 from andopy_gui.maker import loot
 from andopy_gui.maker import project as proj
+from andopy_gui.maker import ships as ships_mod
 from andopy_gui.maker import world
 
 TEAM = "blue"
@@ -231,6 +232,7 @@ class Game:
         self.scripts = Scripts(project)
         self.flags = {}
         self.player = Player(self, project.player)
+        self.ships = ships_mod.Hangar(self)  # maker.ships: the player's ship, shipyards and blueprints
         self.player_team = TEAM
         self.mode = modes.make(project.mode, self)
         self.index, self.level, self.loader = level, None, None
@@ -473,8 +475,11 @@ class Game:
         name = self.key_names.get(key) or str(key).replace("_", " ")
         return name if name.lower().startswith(("the ", "a ")) else "the " + name
 
-    def give(self, gold=0, heal=0, key=None, item=None):
+    def give(self, gold=0, heal=0, key=None, item=None, part=None):
+        """Gives the player gold, health, a key, an item, or a ship part's blueprint (a part id or family)."""
         p = self.player
+        if part:
+            self.ships.unlock(part)
         p.gold += int(gold)
         if heal:
             p.health = min(p.max_health, p.health + float(heal))
@@ -692,9 +697,10 @@ class Game:
         self.msg_t -= dt
         p = self.player
         p.hurt_t = max(0.0, p.hurt_t - dt)
-        if self.talking is None and self.keys.tap("m") and self.map2d.available():
+        busy = self.ships.busy               # a shipyard's menu is open: the game waits
+        if self.talking is None and not busy and self.keys.tap("m") and self.map2d.available():
             self.map2d.set(not self.map2d.on)
-        if self.talking is None and self.shop is None:
+        if self.talking is None and self.shop is None and not busy:
             if self.map2d.on:
                 self.map2d.step(dt)
             else:
@@ -704,7 +710,7 @@ class Game:
             if e.alive or e.kind in ("enemy", "unit"):
                 self._safe(e.update, dt)
         self._touches()
-        if self.talking is None and self.shop is None:
+        if self.talking is None and self.shop is None and not busy:
             if self.keys.tap("r"):
                 loot.reload(self)
             if self.keys.tap("b"):
@@ -1008,6 +1014,8 @@ class Game:
         foes = sum(1 for e in self.entities if e.alive and (e.kind == "enemy" or (e.kind in ("unit", "base")
                                                                                 and e.team != TEAM)))
         imgui.text(f"{self.spec['name']}   Gold {p.gold}   Foes {foes}")
+        if self.ships.ship is not None:
+            imgui.text(f"Ship: {self.ships.ship.get('name', 'ship')} ({self.ships.ship['class']})")
         if self.project.mode != "commander":
             imgui.push_style_color(imgui.Col_.plot_histogram, (0.8, 0.15, 0.15, 1))
             imgui.progress_bar(max(0.0, p.health) / max(1.0, p.max_health), (220, 0),
@@ -1059,6 +1067,7 @@ class Game:
         work.hud(self, f)
         self.works.hud(f)
         self._talk_window(f)
+        self.ships.window(f)
         self._errors_window(f)
 
     def _errors_window(self, f):
@@ -1241,6 +1250,8 @@ class Game:
         """Steps and draws one frame. False once the game should stop (Stop or Esc from the editor)."""
         if not self.running:
             return False
+        if self.ships.designer is not None:  # a refit: the designer has the whole view until it's done
+            return self.ships.frame(f)
         if self.state == "loading":
             if not self._load_step(f):
                 self.keys.end_frame()
@@ -1259,7 +1270,9 @@ class Game:
             self.hud(f)
         self._screens(f)
         self.ui.render()
-        if self.editor and self.keys.tap("escape") and self.talking is None:
+        if self.ships.yard is not None and self.keys.tap("escape"):
+            self.ships.close()
+        elif self.editor and self.keys.tap("escape") and self.talking is None:
             self.running = False
         self.keys.end_frame()
         if not self.running:

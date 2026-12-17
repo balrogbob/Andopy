@@ -215,6 +215,40 @@ d.dig(x, y, z)                             # takes a block out now: {resource: n
 digging.deposits(game.level.voxels)        # {(x, z): work source} for drills
 ```
 
+## Ships: shipyards, refits and blueprints
+
+`andopy_gui.maker.ships` gives a game ships (`procibattle.shipyard` designs, edited in
+`andopy_gui.shipyard`'s designer; see andopy-procgen). The editor's **Ships** tab lists the game's designs:
+New (a stock ship of a class, standard or voxel), Copy, Delete, a name, and Edit, which opens the designer
+with every part, for free (Done puts it back; renames follow to shipyards). It also sets which ship the
+player starts in and what refits allow: the era (`"scifi"`: Mk I-II parts; `"space"`: every part), the best
+tier, and either every part or the families the player starts with.
+
+```python
+from andopy_gui.maker import ships
+st = ships.settings(p.data)                      # game.json's "ships", defaults filled in
+d = ships.add_design(st, "frigate", "standard", name="Bulwark")
+st.update(player="Bulwark", era="scifi", max_tier=2, unlocked=["thruster", "blaster", "plating"])
+p.add_entity(lv, "shipyard", [3, 0, 0], name="Dock Seven", sells=["*"])
+p.add_entity(lv, "pickup", [0, 0, 6], name="Blueprint", gold=0, part="railgun")   # unlocks a family
+```
+
+`game.json`'s `ships` is `{"designs": [design, ...], "player": "name" or "", "era", "max_tier": 1-3,
+"unlocked": null (every part) or [part id or family, ...]}`. A `shipyard` thing (USE) opens a menu: Refit
+opens the designer on the player's ship under game rules (its class and mode, unlocked parts up to the
+best tier, paid in gold: new parts at full price, old ones back at 60%), and its `sells` (design names,
+`"*"` for all) can be bought, the old ship going in part exchange. The game waits while it is open; Esc
+or Leave closes it. Props: `refit` (true), `sells`, `max_tier` (0: the game's), `dock` (true: it shows the
+player's ship in place of its model). A pickup's `part` is a blueprint for a part id or family.
+
+```python
+h = game.ships                       # the Hangar: the player's ships while the game runs
+h.ship, h.parts, h.stats()           # the design (or None), unlocked part ids (None: all), its numbers
+h.unlock("lance"); h.set_ship(d); h.buy(d); h.refit()    # refit() opens the designer
+def on_refit(game, design, cost): ...                    # script hooks
+def on_ship(game, design, price): ...                    # a ship was bought
+```
+
 ## 2D role-playing games
 
 Mode `"rpg2d"` is a 2D RPG, top-down or isometric (`andopy_gui.maker.rpg2d`, playing `andopy_gui.jrpg2d`).
@@ -278,6 +312,7 @@ the places on it, without a window.
 - `loot`: procedural weapons (see Loot weapons above).
 - `work`: the pack, starting tools and items, and the speed of growing things (see Work above).
 - `factory`: builder mode and machine speed (see Factory above).
+- `ships`: the game's ship designs, the player's ship and what refits allow (see Ships above).
 - `editor`: the editor's own settings, no effect on the game: `{"keep_height": false, "max_jump": 1.5}`
   (when on, dragging a thing never moves it more than max_jump metres up or down).
 
@@ -298,7 +333,7 @@ Each kind has these props (`project.ENTITY_KINDS` has the defaults):
 - `prop`: solid
 - `enemy`: health, damage, speed, range, aggro, gold, boss
 - `npc`: role, lines, generated, shop, trade (and race, era, people for an alien trader)
-- `pickup`: gold, heal, key, item, gear (a loot weapon)
+- `pickup`: gold, heal, key, item, part (a ship part's blueprint), gear (a loot weapon)
 - `chest`: gold, key, items
 - `exit`: to (`"next"`, `"win"` or a level name)
 - `light`: color, range
@@ -308,6 +343,7 @@ Each kind has these props (`project.ENTITY_KINDS` has the defaults):
 - `rock`, `herb`: source, regrow; `plot`: crop, planted, wet; `animal`: animal, wander, young, ready;
   `station`: station, lit, recipes (see Work above)
 - `machine`: machine, recipe; `belt`: length, fast; `rail`: length; `cart`: auto (see Factory above)
+- `shipyard`: refit, sells, max_tier, dock (see Ships above)
 
 ## Scripts
 
