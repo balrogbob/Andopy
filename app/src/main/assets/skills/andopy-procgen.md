@@ -480,7 +480,9 @@ world point's pixel (health bars and names with imgui's draw lists).
   keys and locked doors come from `encounters.place`; foes find you round corners on a field over the
   dungeon map's 2 m cells, which is far cheaper than a path each), `factory_2d.py` (a 2D factory
   from `sprites2d` sheets), `thistlewick_saga.py` and `quillmoor_ascent.py` (2D role-playing games,
-  top-down and isometric, on `andopy_gui.jrpg2d`), `ship_designer.py` (`andopy_gui.shipyard`). The
-  games use `procgen.Loader`.
+  top-down and isometric, on `andopy_gui.jrpg2d`), `ship_designer.py` (`andopy_gui.shipyard`),
+  `ashen_spiral.py` (a roguelike on `fps_crypt.py`'s lines: `gear` loot weapons held in `fps/gear`
+  viewmodels, perks, bosses, and upgrades kept in a JSON file between runs) and `hollowstar_run.py`
+  (a maker space game). The games use `procgen.Loader`.
 - The same code runs on a PC (`andopy run game.py`, see the README's "Andopy for PC"): the mouse is
   finger 0 and keys come as Tk `<Key>` events, so bind keys as well as touch buttons where it helps.

@@ -1095,6 +1095,127 @@ def test_hollowstar_run():
     check("hollowstar: the frame is drawn", busy(shot("hollowstar_run.png")) > 10)
 
 
+def test_ashen_spiral():
+    """Ashen Spiral: the Sanctum's upgrades, a run's weapon, kills, perks, loot, a boss floor, death and embers."""
+    import json
+    import tempfile
+    ws = tempfile.mkdtemp(prefix="andopy-ashen-")
+    os.environ["ANDOPY_WORKSPACE"] = ws
+    seen = {}
+
+    def sanctum(view, g):
+        seen["state0"] = g["game"]["state"]
+        g["sanctum"]["embers"] = 30
+        seen["bought"] = g["buy"]("vitality") and g["buy"]("armoury")
+        seen["left"] = g["sanctum"]["embers"]
+        seen["too_dear"] = not g["buy"]("second_wind")
+        g["start_run"]()
+        seen["hp"] = (g["run"]["hp"], g["max_hp"]())
+        seen["rarity"] = g["run"]["weapon"]["rarity"]
+
+    def fight(view, g):
+        game, run = g["game"], g["run"]
+        seen["playing"] = game["state"] == "play" and run["depth"] == 1
+        seen["foes"] = len(game["foes"])
+        foe = game["foes"][0]
+        game["pos"] = foe["pos"] + np.array([0.0, 0.0, 3.0])
+        game["yaw"], game["pitch"] = 0.0, 0.0          # facing -z: at the foe
+        hp0 = foe["hp"]
+        for _ in range(3):
+            game["cool"], run["reload"] = 0.0, 0.0
+            g["attack"]()
+        for _ in range(40):
+            g["bolts"](1 / 30)
+        seen["shot"] = foe["hp"] < hp0 or foe["state"] == "dead"
+        level = run["level"]
+        for f in game["foes"]:
+            if f["state"] != "dead":
+                g["strike"](f, 1e5, run["weapon"])
+        seen["kills"], seen["embers"] = run["kills"], run["embers"]
+        seen["levelled"] = run["level"] > level and run["offer"] is not None
+        seen["paused"] = game["time"]
+
+    def perk(view, g):
+        run = g["run"]
+        seen["waited"] = g["game"]["time"] == seen.get("paused")
+        hp = g["max_hp"]()
+        g["take_perk"]("tough") if "tough" in run["offer"] else g["take_perk"](run["offer"][0])
+        seen["perk"] = run["perks"]
+        seen["tough"] = "tough" not in run["perks"] or g["max_hp"]() == hp + 20
+        while run["offer"]:
+            g["take_perk"](run["offer"][0])
+
+    def loot(view, g):
+        game, run = g["game"], g["run"]
+        import random as _r
+        w = g["roll_weapon"](_r.Random(5), boss=True)
+        game["loot"].append({"w": w, "pos": game["pos"].copy()})
+        g["pick_up"](0.0)
+        seen["near"] = game["near"] is not None and game["near"][0] == "loot"
+        old = run["weapon"]
+        g["use"](*game["near"])
+        seen["took"] = run["weapon"] is w and any(lt["w"] is old for lt in game["loot"])
+        seen["boss_rarity"] = w["rarity"] in ("epic", "legendary")
+        d = game["d"]
+        ex, ey = d.exit
+        game["pos"] = np.array([(ex + 0.5) * g["C"], 0.0, (ey + 0.5) * g["C"]])
+
+    def stairs(view, g):
+        game, run = g["game"], g["run"]
+        seen["down"] = game["state"] == "down"
+        run["gold"], flasks = 100, run["flasks"]
+        seen["shrine"] = g["shrine"]("flask", 25) and run["flasks"] == flasks + 1 and run["gold"] == 75
+        run["depth"] = 2
+        g["deeper"]()
+
+    def boss(view, g):
+        game, run = g["game"], g["run"]
+        seen["floor3"] = game["state"] == "play" and run["depth"] == 3
+        b = next((f for f in game["foes"] if f["boss"]), None)
+        seen["boss"] = b is not None and b["hp"] > 300
+        if b is not None:
+            b["state"] = "chase"
+            game["pos"] = b["pos"] + np.array([0.0, 0.0, 4.0])
+            game["yaw"] = 0.0
+
+    def dead(view, g):
+        game, run = g["game"], g["run"]
+        run["hp"] = -5
+        g["step"](1 / 30)
+        seen["dead"] = game["state"] == "dead"
+        seen["banked"] = run.get("banked", 0) > 0 and g["sanctum"]["embers"] == seen["left"] + run["banked"]
+        with open(g["SAVE"]) as f:
+            saved = json.load(f)
+        seen["saved"] = saved["ranks"] == {"vitality": 1, "armoury": 1} and saved["best"] == 3
+
+    r = harness.run("ashen_spiral.py", frames=150, size=(960, 540),
+                    save={40: shot("ashen_spiral.png"), 52: shot("ashen_perk.png"), 118: shot("ashen_boss.png"),
+                          140: shot("ashen_dead.png"), 148: shot("ashen_sanctum.png")},
+                    script={3: [sanctum], 50: [fight], 54: [perk], 60: [loot], 66: [stairs], 110: [boss],
+                            138: [dead], 144: [lambda view, g: g["game"].update(state="sanctum")]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("ashen spiral ran", r.frames == 150)
+    check("ashen spiral: starts in the Sanctum", seen.get("state0") == "sanctum")
+    check("ashen spiral: embers buy upgrades, not past what you have", seen.get("bought") and seen.get("left") == 7
+          and seen.get("too_dear"))
+    check("ashen spiral: upgrades shape the run", seen.get("hp") == (115, 115) and seen.get("rarity") == "uncommon")
+    check("ashen spiral: a floor with foes", seen.get("playing") and seen.get("foes", 0) >= 3)
+    check("ashen spiral: the weapon's bolts hit", seen.get("shot"))
+    check("ashen spiral: kills earn embers and levels", seen.get("kills", 0) >= 3 and seen.get("embers", 0) > 0
+          and seen.get("levelled"))
+    check("ashen spiral: a perk, while the game waits", seen.get("perk") and seen.get("tough")
+          and seen.get("waited"))
+    check("ashen spiral: USE takes a dropped weapon, leaving yours", seen.get("near") and seen.get("took")
+          and seen.get("boss_rarity"))
+    check("ashen spiral: the stairs and their shrine", seen.get("down") and seen.get("shrine"))
+    check("ashen spiral: every third floor has a boss", seen.get("floor3") and seen.get("boss"))
+    check("ashen spiral: death banks the embers, saved", seen.get("dead") and seen.get("banked")
+          and seen.get("saved"))
+    for name in ("ashen_spiral.png", "ashen_perk.png", "ashen_boss.png", "ashen_dead.png", "ashen_sanctum.png"):
+        check(f"ashen spiral: {name} is drawn", busy(shot(name)) > 10)
+
+
 def busy_texture(target):
     return float(target.read_pixels()[..., :3].astype(float).std())
 
