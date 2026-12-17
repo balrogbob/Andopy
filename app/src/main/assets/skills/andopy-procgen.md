@@ -269,6 +269,14 @@ gl.run(view, draw)
   `add_part(id, cell, facing)`, `skin(side)`, `undo/redo`, `count()` vs `cap` (per class, no slots);
   kinds hull, armour, glass, thruster, reactor, cargo...; `v.design()` / `VoxelShip.load(d)`, `v.vox()`.
   Kit `shipyard/ship` (tier, mode standard|voxel), `shipyard/part`.
+  The designer UI is `andopy_gui.shipyard`: `yard = shipyard.Designer(view, ui, design, rules, on_done)`,
+  then `yard.frame(f)` each frame (False once Done/Buy or Cancel; `on_done(design, cost)` or `(None, 0)`).
+  Its panel lists slots with a part picker and the stats' change, or voxel tools (turn, place, paint,
+  erase, part; brush, mirror, coat, undo). Taps on the ship pick slots or edit voxels.
+  `shipyard.Rules.editor()` allows everything free; `Rules.game(base=ship, credits=n, unlocked=ids,
+  era="scifi", max_tier=2)` is a paid refit of the player's ship: parts already on it stay allowed, and
+  Buy waits for a ship that flies and credits to pay. `yard.extra = fn(f)` adds ImGui windows. See
+  `ship_designer.py`.
 
 ## Drawing
 - `procgen.Static(model)`: everything in one mesh per atlas. Cheapest: scenery, buildings, levels.
@@ -472,6 +480,7 @@ world point's pixel (health bars and names with imgui's draw lists).
   keys and locked doors come from `encounters.place`; foes find you round corners on a field over the
   dungeon map's 2 m cells, which is far cheaper than a path each), `factory_2d.py` (a 2D factory
   from `sprites2d` sheets), `thistlewick_saga.py` and `quillmoor_ascent.py` (2D role-playing games,
-  top-down and isometric, on `andopy_gui.jrpg2d`). All of them use `procgen.Loader`.
+  top-down and isometric, on `andopy_gui.jrpg2d`), `ship_designer.py` (`andopy_gui.shipyard`). The
+  games use `procgen.Loader`.
 - The same code runs on a PC (`andopy run game.py`, see the README's "Andopy for PC"): the mouse is
   finger 0 and keys come as Tk `<Key>` events, so bind keys as well as touch buttons where it helps.

@@ -1013,9 +1013,15 @@ class VoxelShip:
     @classmethod
     def stock(cls_, ship_class="fighter", style="plated", trim="armour_red", glow=None, seed=0, tier=1, name=None):
         """The voxel hull with the class's stock parts stamped where its slots are."""
-        v = cls_(ship_class, style, trim, glow, seed, name)
-        d = stock(ship_class, style, trim, glow, seed, tier)
-        frames = slot_frames(ship_class, style, seed)
+        return cls_.from_design(stock(ship_class, style, trim, glow, seed, tier, name))
+
+    @classmethod
+    def from_design(cls_, d):
+        """A standard design as voxels: its hull, with each part stamped where its slot is. Armour
+        parts are left out: the voxel hull's own plating stands for them."""
+        ship_class, seed = d["class"], d.get("seed", 0)
+        v = cls_(ship_class, d["style"], d.get("trim"), d.get("glow"), seed, d.get("name"))
+        frames = slot_frames(ship_class, d["style"], seed)
         for s in SLOTS[ship_class]:
             pid = d["parts"].get(s["id"])
             if not pid or s["type"] == "armour":
@@ -1036,8 +1042,43 @@ class VoxelShip:
             elif s["type"] == "cargo":
                 cell = v._side(cell, 1 if facing == "starboard" else -1)
             v.parts.append(v._attach({"part": pid, "at": [int(c) for c in cell], "facing": facing}))
-        v._undo.clear()  # stock armour is the hull's own plating: its voxels
+        v._undo.clear()
         return v
+
+    def ray(self, origin, direction):
+        """The first filled cell a ray (model space, metres) meets, and the face it enters by:
+        (cell, normal) with normal a unit step such as (0, 1, 0); None if it misses the ship."""
+        g = self.voxels()
+        o = np.array([origin[i] / self.vs + self.shape[i] / 2 for i in range(3)], dtype=float)
+        d = np.array(direction, dtype=float)
+        if not np.any(d):
+            return None
+        # into the grid's box first
+        lo, hi = np.zeros(3), np.array(self.shape, dtype=float)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            inv = 1.0 / np.where(np.abs(d) < 1e-12, 1e-12, d)
+        t1, t2 = (lo - o) * inv, (hi - o) * inv
+        near, far = float(np.max(np.minimum(t1, t2))), float(np.min(np.maximum(t1, t2)))
+        if far < max(near, 0.0):
+            return None
+        t = max(near, 0.0)
+        p = o + d * (t + 1e-6)
+        cell = [int(min(max(math.floor(p[i]), 0), self.shape[i] - 1)) for i in range(3)]
+        step = [1 if d[i] > 0 else -1 for i in range(3)]
+        nxt = [((cell[i] + (step[i] > 0)) - o[i]) * inv[i] for i in range(3)]
+        delta = [abs(inv[i]) for i in range(3)]
+        normal = [0, 0, 0]
+        axis = int(np.argmax(np.minimum(t1, t2)))
+        normal[axis] = -step[axis]
+        while all(0 <= cell[i] < self.shape[i] for i in range(3)):
+            if g[cell[0], cell[1], cell[2]]:
+                return tuple(cell), tuple(normal)
+            axis = int(np.argmin(nxt))
+            cell[axis] += step[axis]
+            nxt[axis] += delta[axis]
+            normal = [0, 0, 0]
+            normal[axis] = -step[axis]
+        return None
 
     @classmethod
     def load(cls_, design):
@@ -1385,6 +1426,28 @@ class VoxelShip:
             index[i] = slot
             palette[slot] = (*kind_colour(k, self.style, self.trim, self.glow), 255)
         return V.Voxels([(self.name, ijk, index[kinds])], palette, 1.0 / self.vs, self.name)
+
+
+def standard_from(design):
+    """A voxel design's parts put into a standard hull's slots of the same class (biggest parts first,
+    each into the first free slot it fits; empty armour slots get plain plating): (standard design,
+    [part ids that found no slot])."""
+    d = new(design["class"], design["style"], design.get("trim"), design.get("glow"), design.get("seed", 0),
+            design.get("name"))
+    left = []
+    pids = sorted((p["part"] if isinstance(p, dict) else p for p in design.get("parts", [])),
+                  key=lambda pid: (-RANK[part(pid)["size"]], -part(pid)["tier"]))
+    for pid in pids:
+        for s in SLOTS[d["class"]]:
+            if s["id"] not in d["parts"] and fits(s, pid):
+                d["parts"][s["id"]] = pid
+                break
+        else:
+            left.append(pid)
+    for s in SLOTS[d["class"]]:  # the voxel hull's own plating stood for the armour: plain plating
+        if s["type"] == "armour" and s["id"] not in d["parts"]:
+            d["parts"][s["id"]] = part_id("plating", s["size"], 1)
+    return d, left
 
 
 def voxel_stock(cls="fighter", style="plated", trim="armour_red", glow=None, seed=0, tier=1):

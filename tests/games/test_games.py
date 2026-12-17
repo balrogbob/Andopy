@@ -910,6 +910,157 @@ def test_jrpg_iso():
         check(f"jrpg iso: {name} is drawn", busy(shot(name)) > 10)
 
 
+def test_ship_designer():
+    """Ship Designer: fitting slots, tapping the ship, voxel tools and the cap, converting, saving, game rules."""
+    import json
+    import tempfile
+    from andopy_gui import touch
+    ws = tempfile.mkdtemp(prefix="andopy-ships-")
+    os.environ["ANDOPY_WORKSPACE"] = ws
+    seen = {}
+
+    def finger(yard, x, y, k):
+        t = touch.Finger(k, x, y, 0.0)
+        yard._down(t)
+        t.down = False
+        yard._up(t)
+
+    def standard(view, g):
+        yard = g["app"]["yard"]
+        seen["start"] = (yard.mode, yard.cls, yard.problems())
+        speed = yard.stats()["speed"]
+        yard.pick_slot("engine1")
+        seen["choices"] = [p["id"] for p in yard.choices()]
+        seen["fit"] = yard.fit("afterburner_s2") and yard.stats()["speed"] > speed
+        seen["upgrade"] = yard.upgrade() and yard.design()["parts"]["engine1"] == "afterburner_s3"
+        yard.pick_slot("weapon1")
+        yard.fit("railgun_s1")
+        seen["dps"] = yard.stats()["dps"] != yard.base_stats()["dps"]
+        yard.slot = None
+        at = yard._slot_points()["engine2"]
+        x, y = procgen.project(yard.cam, yard.frame_, at)
+        finger(yard, x, y, 1)
+        seen["tap_slot"] = yard.slot
+
+    def no_engine(view, g):
+        yard = g["app"]["yard"]
+        for sid in ("engine1", "engine2"):
+            yard.fit(None, sid)
+        seen["no_engine"] = any(p["where"] == "engine" for p in yard.problems())
+        seen["cant_finish"] = not yard.finish(True) and yard.active
+        yard.undo()
+        yard.undo()
+        seen["undone"] = not yard.problems()
+
+    def voxel(view, g):
+        yard = g["app"]["yard"]
+        yard.set_mode("voxel")
+        seen["voxel"] = yard.mode == "voxel" and "afterburner_s3" in [p["part"] for p in yard.v.parts]
+        yard.frame_view()
+
+    def tools(view, g):
+        yard = g["app"]["yard"]
+        f = yard.frame_
+        v = yard.v
+        x, y = None, None
+        for cell in v.skin("top")[len(v.skin("top")) // 3:]:      # a spot on the top the camera sees
+            p = procgen.project(yard.cam, f, v.centre(cell))
+            if p and yard.target_at(*p):
+                x, y = p
+                break
+        n = v.count()
+        yard.set_tool("place")
+        yard.kind, yard.brush, yard.mirror = "armour", 2, False
+        finger(yard, x, y, 2)
+        seen["placed"] = v.count() - n
+        yard.set_tool("erase")
+        finger(yard, x, y, 3)
+        seen["erased"] = v.count() < n + seen["placed"]
+        yard.set_tool("part")
+        yard.family, yard.size, yard.tier, yard.facing = "turret", "S", 1, "auto"
+        k = len(v.parts)
+        want = g["shipyard"].NORMAL_FACING[yard.target_at(x, y)[1]]
+        finger(yard, x, y, 4)
+        seen["stamped"] = len(yard.v.parts) == k + 1 and yard.v.parts[-1]["facing"] == want
+        seen["coat"] = yard.coat("bottom") > 0
+        yard.undo()
+        while yard.v.left() > 0 and yard.coat("top"):
+            pass
+        seen["cap"] = yard.v.count() <= yard.v.cap and "cap" in yard.msg
+        while yard.v.left() <= 0:
+            yard.undo()
+
+    def back(view, g):
+        yard = g["app"]["yard"]
+        yard.set_mode("standard")
+        seen["back"] = yard.mode == "standard" and yard.design()["parts"].get("engine1") == "afterburner_s3"
+        yard.set_mode("voxel")
+        yard.v.name = "Test Hawk"
+        yard._changed()
+        seen["done"] = yard.finish(True)
+
+    def saved(view, g):
+        path = os.path.join(ws, "ships", "Test_Hawk.json")
+        seen["saved"] = os.path.exists(path) and os.path.exists(path[:-5] + ".vox")
+        with open(path) as fh:
+            seen["saved_mode"] = json.load(fh)["mode"]
+        app = g["app"]
+        seen["reopened"] = app["yard"].active and app["yard"].design()["name"] == "Test Hawk"
+        app["game"] = True
+        g["open_yard"]()
+
+    def game(view, g):
+        yard = g["app"]["yard"]
+        r = yard.rules
+        seen["rules"] = (r.credits, r.era, r.modes, r.classes)
+        yard.set_mode("standard")
+        seen["mode_kept"] = yard.mode == "voxel"
+        seen["cost0"] = yard.cost()
+        yard.set_tool("part")
+        yard.family, yard.size, yard.tier = "cloak", "S", 1
+        seen["cloak"] = yard.allowed_part()           # space era: not in a sci-fi game
+        yard.family, yard.tier = "thruster", 3
+        seen["tier"] = yard.allowed_part()            # Mk III is above max_tier 2
+        seen["owned_ok"] = yard.problems() == []      # its own Mk III afterburner is the player's already
+        yard.coat("port")
+        seen["paid"] = yard.cost() > 0
+        yard.rules.credits = 10
+        yard._changed()
+        seen["broke"] = [p["where"] for p in yard.problems()] == ["credits"] and not yard.finish(True)
+        yard.rules.credits = 5000
+        yard._changed()
+
+    r = harness.run("ship_designer.py", frames=70, size=(1100, 640),
+                    save={6: shot("ship_designer.png"), 26: shot("ship_designer_voxel.png"),
+                          66: shot("ship_designer_game.png")},
+                    script={4: [standard], 8: [no_engine], 12: [voxel], 18: [tools], 30: [back], 36: [saved],
+                            40: [game]})
+    check("ship designer ran", r.frames == 70)
+    check("ship designer: starts on a stock fighter that flies", seen.get("start") == ("standard", "fighter", []))
+    check("ship designer: lists parts for a slot", "afterburner_s2" in seen.get("choices", []))
+    check("ship designer: fitting a part changes the stats", seen.get("fit") and seen.get("dps"))
+    check("ship designer: upgrade fits the next tier", seen.get("upgrade"))
+    check("ship designer: a tap on a slot marker picks it", seen.get("tap_slot") == "engine2")
+    check("ship designer: no engine is a problem, and Done waits", seen.get("no_engine") and seen.get("cant_finish"))
+    check("ship designer: undo", seen.get("undone"))
+    check("ship designer: standard converts to voxel with its parts", seen.get("voxel"))
+    check("ship designer: place adds voxels where tapped", seen.get("placed", 0) > 0)
+    check("ship designer: erase takes them away", seen.get("erased"))
+    check("ship designer: the part tool stamps facing the face", seen.get("stamped"))
+    check("ship designer: coat and the voxel cap", seen.get("coat") and seen.get("cap"))
+    check("ship designer: voxel converts back to slots", seen.get("back"))
+    check("ship designer: done saves .json and .vox", seen.get("done") and seen.get("saved")
+          and seen.get("saved_mode") == "voxel")
+    check("ship designer: and reopens the saved ship", seen.get("reopened"))
+    check("ship designer: game rules", seen.get("rules") == (5000, "scifi", ("voxel",), ["fighter"]))
+    check("ship designer: game rules keep the mode", seen.get("mode_kept") and seen.get("cost0") == 0)
+    check("ship designer: game rules limit parts", seen.get("cloak") is None and seen.get("tier") == "thruster_s2")
+    check("ship designer: but not the parts the ship has", seen.get("owned_ok"))
+    check("ship designer: a refit costs, and must be paid for", seen.get("paid") and seen.get("broke"))
+    for name in ("ship_designer.png", "ship_designer_voxel.png", "ship_designer_game.png"):
+        check(f"ship designer: {name} is drawn", busy(shot(name)) > 10)
+
+
 def busy_texture(target):
     return float(target.read_pixels()[..., :3].astype(float).std())
 
