@@ -138,6 +138,17 @@ gl.run(view, draw)
   school_outdoor, school_indoor): `meta["water"]` gives each pool's rect, surface and floor for
   swimming. `meta["extent"]` is the site. Pieces alone: `sports/furniture` (soccer_goal,
   uprights, basketball_hoop, floodlight, starting_block, diving_tower, ...).
+- Racing (sports atlas): `procibattle.racetrack.Track(style, seed)` (circuit, street, oval, kart,
+  rally) is a closed track: `point(s, lateral)`, `yaw(s)`, `locate(pos)`, `under(s, lateral)` (the
+  surface under a wheel), `ground(points)` (the land's height), `grid(n)`, `racing_line(class)`,
+  `scenery(seed)` (placements), `image(size)` and `map_xy(pos)` for a minimap. `Racer` is an
+  arcade car (`control(throttle, brake, steer)`; Race steps it), `Driver(track, racer, skill)` an AI
+  (`drive()` gives the controls), `Race(track, racers, laps)` counts laps and places, with events
+  from `pop_events()`. Models: `racing/track`, `racing/ground`, `racing/car` (formula, gt, touring,
+  stock, kart, rally; wheels roll on `meta["joints"]` and steer with `Rig.draw(turn=...)`),
+  `racing/gantry` (`lit=` 0-5 start lights), `grandstand`, `pit_building`, `billboard`, `marshal_post`,
+  `light_tower`, `tyre_stack`, `podium`, `venue`. Sounds: loops engine_race, tyre_squeal and
+  amb_crowd, plus car_crash, start_beep, start_go and crowd_cheer.
 - Emergency (emergency atlas): `walkable/hospital` (clinic, community, general with a roof
   helipad, abandoned): an emergency department with an ambulance bay, imaging, theatres, wards,
   ICU. `walkable/station` (fire_volunteer, fire_station, fire_hq, ambulance_station,
@@ -486,6 +497,8 @@ world point's pixel (health bars and names with imgui's draw lists).
   (a maker space game), `farhaul_traders.py` (a maker space game with trade on) and
   `galactic_dominion.py` (a galactic RTS on `procibattle.dominion`, the rules with no graphics: a
   galaxy, a system and a planet view, four races with their own ships and buildings, AI rivals by
-  race and difficulty). The games use `procgen.Loader`.
+  race and difficulty), and `apexridge_racing.py` (racing on `procibattle.racetrack`: a generated
+  track, its land and scenery, cars as Rigs whose wheels roll and steer, AI drivers, laps and places,
+  and an engine loop whose pitch follows the revs). The games use `procgen.Loader`.
 - The same code runs on a PC (`andopy run game.py`, see the README's "Andopy for PC"): the mouse is
   finger 0 and keys come as Tk `<Key>` events, so bind keys as well as touch buttons where it helps.

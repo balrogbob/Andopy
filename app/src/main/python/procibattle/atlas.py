@@ -1042,6 +1042,9 @@ SPORTS_SLOTS = [
     "turf", "infield_dirt", "clay_court", "rink_ice", "court_blue", "court_green", "pool_water", "pool_lining",
     "stadium_seats", "crowd", "jumbotron", "ad_board", "team_crest", "rink_boards", "yard_numbers", "net_white",
     "padding", "stadium_sign", "lane_lines", "beach_sand",
+    # the racing kit's (sportstex.py)
+    "race_kerb", "chequer", "armco", "tyre_wall", "carbon", "track_dirt", "race_numbers",
+    "race_red", "race_blue", "race_green", "race_orange", "race_purple", "race_silver",
 ]
 
 SPORTS_COLOURS = {
@@ -1051,6 +1054,10 @@ SPORTS_COLOURS = {
     "ad_board": (40, 40, 60), "team_crest": (30, 60, 130), "rink_boards": (236, 236, 232),
     "yard_numbers": (250, 250, 250), "net_white": (236, 236, 236), "padding": (30, 60, 130),
     "stadium_sign": (30, 40, 70), "lane_lines": (150, 210, 226), "beach_sand": (226, 204, 150),
+    "race_kerb": (200, 70, 60), "chequer": (128, 128, 128), "armco": (170, 174, 176), "tyre_wall": (36, 36, 38),
+    "carbon": (38, 40, 44), "track_dirt": (140, 104, 70), "race_numbers": (236, 236, 232),
+    "race_red": (196, 28, 30), "race_blue": (26, 72, 180), "race_green": (24, 120, 70),
+    "race_orange": (240, 120, 20), "race_purple": (110, 40, 150), "race_silver": (180, 186, 194),
 }
 
 
@@ -1071,7 +1078,8 @@ SPORTS = register_layout(Layout(
              "ceiling_tile", "light_panel", "door_flush", "door_glass", "exit_sign", "kitchen_tile", "bath_tile",
              "cladding", "tread_plate", "roll_shutter", "graffiti", "sign_parking", "plywood", "scoreboard",
              "gym_floor", "lockers", "pennant", "turf", "stadium_seats", "crowd", "jumbotron", "ad_board",
-             "team_crest", "rink_boards", "yard_numbers", "stadium_sign", "lane_lines", "pool_lining"},
+             "team_crest", "rink_boards", "yard_numbers", "stadium_sign", "lane_lines", "pool_lining",
+             "race_kerb", "chequer", "armco", "tyre_wall", "carbon", "race_numbers"},
     cutout={"chainlink", "netting", "net_white", "crowd", "yard_numbers"}))
 
 

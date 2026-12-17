@@ -326,7 +326,107 @@ def beach_sand(n, rng):
     return np.clip(out + speckle(n, rng, 8)[:, :, None], 0, 255)
 
 
+# --------------------------------------------------------------------------- the racing kit's
+
+def race_kerb(n, rng):
+    """A kerb's red and white blocks: u across the kerb, v along the track (one red and one white block
+    per tile, 1 m each); ridges across it, rubbed dark where tyres run over it."""
+    x, y = _xy(n)
+    out = np.where((y < 0.5)[..., None], np.array(S["race_kerb"], float), np.array((236, 236, 232), float))
+    out = out * (0.92 + 0.08 * np.cos(y * np.pi * 8)[..., None])
+    out = shade(out, 0.9 + 0.12 * fbm(n, rng, 8, 3))
+    out[x > 0.8] *= 0.8
+    return np.clip(out + speckle(n, rng, 6)[:, :, None], 0, 255)
+
+
+def chequer(n, rng):
+    """A chequered flag's black and white squares, 8 by 8 (the start line, flags, the gantry)."""
+    x, y = _xy(n)
+    on = ((np.floor(x * 8) + np.floor(y * 8)) % 2) == 0
+    out = np.where(on[..., None], np.array((240, 240, 236), float), np.array((24, 24, 26), float))
+    return np.clip(out + speckle(n, rng, 4)[:, :, None], 0, 255)
+
+
+def armco(n, rng):
+    """A crash barrier from the side: two galvanised W-beam rails (u along, v down), bolts, posts below."""
+    x, y = _xy(n)
+    out = shade(_fill(n, (70, 74, 70)), 0.9 + 0.1 * fbm(n, rng, 4, 3))
+    for top in (0.08, 0.5):
+        band = (y >= top) & (y < top + 0.34)
+        wave = 0.85 + 0.25 * np.cos((y - top) / 0.34 * 2 * np.pi * 2)
+        steel = shade(_fill(n, S["armco"]), 0.92 + 0.1 * fbm(n, rng, 16, 3)) * wave[..., None]
+        out = np.where(band[..., None], steel, out)
+        bolt = band & (np.hypot((x % 0.25) - 0.125, y - top - 0.17) < 0.018)
+        out[bolt] = (110, 112, 112)
+    post = (np.abs((x % 0.5) - 0.25) < 0.04) & (y > 0.84)
+    out[post] = (96, 98, 100)
+    return np.clip(out + speckle(n, rng, 6)[:, :, None], 0, 255)
+
+
+def tyre_wall(n, rng):
+    """Stacked tyres from the side: four rows of treads, a belt of red and white straps round the front."""
+    x, y = _xy(n)
+    out = shade(_fill(n, S["tyre_wall"]), 0.85 + 0.2 * fbm(n, rng, 8, 3))
+    rows = (y * 4) % 1
+    out[(rows < 0.08) | (rows > 0.92)] *= 0.5
+    tread = (np.abs(((x * 16 + np.floor(y * 4) * 0.5) % 1) - 0.5) < 0.12) & (rows > 0.15) & (rows < 0.85)
+    out[tread] *= 0.7
+    strap = np.abs(y - 0.5) < 0.05
+    out[strap] = np.where(((x * 6) % 1 < 0.5)[strap][:, None], np.array((200, 40, 36), float),
+                          np.array((230, 230, 226), float))
+    return np.clip(out + speckle(n, rng, 6)[:, :, None], 0, 255)
+
+
+def carbon(n, rng):
+    """Carbon fibre: a fine twill weave catching the light."""
+    x, y = _xy(n)
+    k = 16
+    cell = (np.floor(x * k) + np.floor(y * k)) % 2
+    along = np.where(cell == 0, (x * k) % 1, (y * k) % 1)
+    out = _fill(n, S["carbon"]) * (0.8 + 0.4 * np.sin(along * np.pi))[..., None]
+    return np.clip(out + speckle(n, rng, 3)[:, :, None], 0, 255)
+
+
+def track_dirt(n, rng):
+    """A rally stage's packed dirt: two darker ruts along v where wheels run, loose stones between."""
+    x, y = _xy(n)
+    out = shade(_base(n, "track_dirt"), 0.85 + 0.25 * fbm(n, rng, 6, 4))
+    for cx in (0.27, 0.73):
+        rut = np.exp(-((x - cx) / 0.08) ** 2)
+        out *= (1 - 0.18 * rut)[..., None]
+    stones = speckle(n, rng, 18) > 14
+    out[stones] = (176, 160, 140)
+    return np.clip(out + speckle(n, rng, 8)[:, :, None], 0, 255)
+
+
+def race_numbers(n, rng):
+    """Racing numbers 1 to 9, a black number on a white roundel in each cell of a 3 x 3 grid
+    (NUMBER_ROUNDELS[k] is number k + 1's (u0, v0, u1, v1))."""
+    x, y = _xy(n)
+    out = _fill(n, (30, 30, 34))
+    for k, (u0, v0, u1, v1) in enumerate(NUMBER_ROUNDELS):
+        cx, cy = (u0 + u1) / 2, (v0 + v1) / 2
+        out[np.hypot(x - cx, y - cy) < (u1 - u0) * 0.47] = (240, 240, 236)
+        _text(out, str(k + 1), (20, 20, 24), cx, cy, (u1 - u0) * 0.5, (v1 - v0) * 0.6)
+    return out
+
+
+def _paint(name):
+    def painter(n, rng):
+        x, y = _xy(n)
+        out = shade(_base(n, name), 1.05 - 0.15 * y + 0.04 * fbm(n, rng, 4, 2))
+        return np.clip(out, 0, 255)
+    painter.__name__ = name
+    painter.__doc__ = f"Glossy {name.split('_')[1]} race paint, lighter at the top."
+    return painter
+
+
+NUMBER_ROUNDELS = [(c / 3, r / 3, (c + 1) / 3, (r + 1) / 3) for r in range(3) for c in range(3)]
+RACE_PAINTS = ["race_red", "race_blue", "race_green", "race_orange", "race_purple", "race_silver", "car_white",
+               "car_yellow", "car_black"]
+_PAINTERS = [_paint(p) for p in RACE_PAINTS[:6]]
+
 PAINTERS = {f.__name__: f for f in (
     turf, infield_dirt, clay_court, rink_ice, court_blue, court_green, pool_water, pool_lining, lane_lines,
     stadium_seats, crowd, jumbotron, ad_board, team_crest, rink_boards, yard_numbers, net_white, padding,
-    stadium_sign, beach_sand)}
+    stadium_sign, beach_sand, race_kerb, chequer, armco, tyre_wall, carbon, track_dirt, race_numbers, *_PAINTERS)}

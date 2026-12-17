@@ -1409,6 +1409,105 @@ def test_ashen_spiral():
         check(f"ashen spiral: {name} is drawn", busy(shot(name)) > 10)
 
 
+def test_apexridge_racing():
+    """Apexridge Racing: the menu, a generated kart track, the start lights, racing (gas, steering, the
+    camera views, reset, pause) and the results once the race is run."""
+    seen = {}
+
+    def start(view, g):
+        game = g["game"]
+        seen["menu"] = game.state == "menu"
+        game.style, game.laps, game.rivals, game.level = "kart", 1, 3, "easy"
+        game.start(seed=2)
+        while not game.loader.run():
+            pass
+        game.begin(game.loader.result)
+        seen["grid"] = (game.state, len(game.racers), len(game.drivers), game.player.name)
+        seen["back"] = game.player.place == len(game.racers) or game.player is game.racers[-1]
+        seen["parts"] = game.road.triangles > 1000 and game.land.triangles > 100 and game.scenery is not None
+        for _ in range(int(2.9 / 0.05)):
+            game.step(0.05)
+        seen["lights"] = (game.state, game.lights)
+
+    def go(view, g):
+        game = g["game"]
+        game.go_at = 0.0
+        game.step(0.05)
+        seen["go"] = game.state == "race"
+        g["keys"].add("up")
+        for _ in range(40):
+            game.step(1 / 30)
+        seen["moving"] = game.player.speed > 5.0
+
+    def steer(view, g):
+        game = g["game"]
+        me = game.player
+        yaw = me.yaw
+        g["keys"].add("right")
+        for _ in range(8):
+            game.step(1 / 30)
+        g["keys"].discard("right")
+        seen["steered"] = me.yaw < yaw and game.steer > 0.3
+        game.view = 2
+
+    def views(view, g):
+        game = g["game"]
+        seen["bumper"] = game.cam.position[1] > game.player.pos[1]
+        g["tapped"].add("c")
+        game.step(1 / 30)
+        seen["view"] = game.view == 0
+
+    def reset(view, g):
+        game = g["game"]
+        me = game.player
+        x, y, z = game.track.point(me.s, game.track.width / 2 + 2.0)
+        me.pos[:] = (x, y, z)
+        me.yaw += 2.0
+        g["tapped"].add("r")
+        game.step(1 / 30)
+        seen["reset"] = abs(me.lateral) < 1.0 and abs(math.cos(me.yaw - game.track.yaw(me.s))) > 0.99
+        g["tapped"].add("p")
+        game.step(1 / 30)
+        seen["paused"] = game.state == "paused"
+        g["tapped"].add("p")
+
+    def finish(view, g):
+        game = g["game"]
+        seen["resumed"] = game.state == "race"
+        g["keys"].clear()
+        game.controls = lambda dt: game.helper.drive()      # let the AI drive you home
+        for _ in range(int(240 / (1 / 30))):
+            game.step(1 / 30)
+            if game.state == "results":
+                break
+        r = game.race
+        seen["results"] = (game.state, len(r.finished), game.player.finished is not None)
+        seen["places"] = sorted(c.place for c in r.racers)
+        seen["best"] = game.player.best_lap
+
+    r = harness.run("apexridge_racing.py", frames=44, size=(960, 600),
+                    save={4: shot("racing_lights.png"), 12: shot("racing_chase.png"), 20: shot("racing_bumper.png"),
+                          42: shot("racing_results.png")},
+                    script={3: [start], 6: [go], 14: [steer], 22: [views], 26: [reset], 30: [finish]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("racing ran", r.frames == 44)
+    check("racing: the menu first", seen.get("menu"))
+    check("racing: four cars on the grid, you at the back", seen.get("grid") == ("countdown", 4, 3, "You")
+          and seen.get("back"))
+    check("racing: the road, the land and the scenery are built", seen.get("parts"))
+    check("racing: the lights come on one by one", seen.get("lights") == ("countdown", 3))
+    check("racing: lights out and away", seen.get("go") and seen.get("moving"))
+    check("racing: steering right turns right", seen.get("steered"))
+    check("racing: the bumper camera and C to change it", seen.get("bumper") and seen.get("view"))
+    check("racing: reset puts you back on the track", seen.get("reset"))
+    check("racing: P pauses and resumes", seen.get("paused") and seen.get("resumed"))
+    check("racing: everyone finishes, then the results", seen.get("results") == ("results", 4, True)
+          and seen.get("places") == [1, 2, 3, 4] and seen.get("best"))
+    for name in ("racing_lights.png", "racing_chase.png", "racing_bumper.png", "racing_results.png"):
+        check(f"racing: {name} is drawn", busy(shot(name)) > 10)
+
+
 def busy_texture(target):
     return float(target.read_pixels()[..., :3].astype(float).std())
 
