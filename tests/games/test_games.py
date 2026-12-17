@@ -277,6 +277,24 @@ def test_sound_without_audio():
         music = procgen.Music("village", 1)
         music.update()
         check("music waits quietly without audio", not music.ready)
+    tune = procgen.AdaptiveMusic("stealth", 3)
+    tune.set(0.1)
+    tune.threat(0.95, hold=2.0)
+    tune.stinger("alert")
+    events = []
+    for _ in range(80):                                          # four seconds
+        events += tune.update(0.05)
+    kinds = {e["type"] for e in events}
+    check("adaptive music: the conductor keeps time and climbs to the top layer",
+          {"beat", "bar", "layer", "stinger"} <= kinds and tune.layer == "alert" and tune.intensity > 0.75)
+    check("adaptive music: every stem has its range", set(tune.score.stems) == set(tune.conductor.gains())
+          and tune.score.layers == ["hidden", "wary", "alert"])
+    tune.calm()
+    for _ in range(200):
+        tune.update(0.05)
+    check("adaptive music: after the threat it settles back to rest", tune.layer == "hidden"
+          and abs(tune.intensity - 0.1) < 0.02)
+    tune.stop()
     check("the cache is kept per procibattle revision", os.path.basename(procgen.cache_dir()) == procgen._revision())
 
 
@@ -304,24 +322,63 @@ def test_weather_sounds():
           and len(procgen.samples("amb_rain_roof")) == 12 * 22050)
 
 
+def test_hud():
+    """Every andopy_gui.hud widget drawn on one screen (tests/games/hud_gallery.py)."""
+    gallery = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hud_gallery.py")
+    r = harness.run(gallery, frames=8, size=(960, 600), save={6: shot("hud_gallery.png")})
+    s = r.globals["state"]
+    check("hud: the gallery drew every frame", r.frames == 8 and s["drawn"] == 8)
+    check("hud: numbers, bars and arcs keep their state", len(s["numbers"].items) == 3
+          and s["bar"].ghost > s["bar"].value and len(s["arcs"].hits) == 2 and s["cool"].fraction > 0.9)
+    check("hud: four status icons in a row", s["icons_end"] > 300 + 4 * 30)
+    img = np.asarray(pngio.read_png(shot("hud_gallery.png")), dtype=int)
+    reds = (img[..., 0] - img[..., 1] > 100).sum()
+    check("hud: the gallery is drawn, red arcs and numbers and all", busy(shot("hud_gallery.png")) > 12
+          and reds > 200)
+    from andopy_gui import hud
+    from procibattle.hud import DamageNumbers as Same
+    check("hud: the bookkeeping is procibattle's", hud.DamageNumbers is Same)
+
+
 # --------------------------------------------------------------------------- the games
 
 def test_fps():
     def started(view, g):
         g["game"]["started"] = g["game"]["state"]
 
+    def brawl(view, g):  # a bolt lands on a foe right beside you, and it hits back
+        s = g["game"]
+        foe = next(f for f in s["foes"] if f["state"] != "dead")
+        foe["state"], foe["pos"], foe["hp"], foe["cool"] = "chase", s["pos"] + (1.2, 0.0, 0.0), 500, 0.0
+        s["bolts"].append({"pos": foe["pos"] + (0.0, 0.5, 0.0), "vel": np.zeros(3), "life": 1.0})
+        s["hp"], s["brawl"] = 100, foe
+
     # the Descend button, by touch, through Dear ImGui
     r = harness.run("fps_crypt.py", frames=90, save={4: shot("fps_menu.png"), 60: shot("fps_play.png"),
                                                        90: shot("fps_after.png")},
                     script={5: [("down", 480, 368)], 7: [("up", 480, 368)], 9: [started],
-                            20: [("keydown", "w")], 60: [("keyup", "w"), ("keydown", "space")]})
+                            20: [("keydown", "w")], 60: [("keyup", "w"), ("keydown", "space")],
+                            70: [brawl]})
     s = r.globals["game"]
     check("fps ran every frame", r.frames == 90)
+    check("fps: a hit pops a damage number", s["brawl"]["hp"] < 500 and len(s["numbers"].items) == 1
+          and s["numbers"].items[0]["amount"] == 500 - s["brawl"]["hp"])
+    check("fps: being hit shows where from, and the health bar keeps a ghost", s["hp"] < 100
+          and len(s["arcs"].hits) == 1 and s["ghost"].ghost > s["ghost"].value)
+    check("fps: firing opens the crosshair", s["spread"].value > s["spread"].rest)
     check("fps: the Descend button starts a level", s.get("started") in ("loading", "play") and s["state"] == "play")
     check("fps: a level has foes, doors and lights", s["foes"] and s["lights"])
     check("fps: walking moves you", s["seen"] and len(s["seen"]) > 4)
     check("fps: firing launches bolts", s["bolts"] or s["flashes"] or s["cool"] > 0)
     check("fps: frames show the level", busy(shot("fps_play.png")) > 10)
+    tune = r.globals["music"]["tune"]
+    foe = s["foes"][0]
+    foe["state"], foe["pos"] = "chase", s["pos"] + (1.5, 0.0, 0.0)  # a foe right beside you
+    r.globals["step"](0.05)
+    for _ in range(40):
+        tune.update(0.05)
+    check("fps: the dungeon music turns to danger as a foe closes in", isinstance(tune, procgen.AdaptiveMusic)
+          and tune.conductor.wanted > 0.7 and tune.layer == "danger")
 
 
 def test_rts():
@@ -354,6 +411,16 @@ def test_rts():
     check("rts: a box drag selects and switches box mode off", w["selected"] and not w["box"])
     check("rts: frames show the battlefield", busy(shot("rts.png")) > 10)
     check("rts: the first screen offers the maps", busy(shot("rts_menu.png")) > 3)
+    tune = r.globals["gpu"]["music"]
+    tune.calm()
+    blue = next(u for u in r.globals["alive"](w["units"]) if u["team"] == "blue")
+    red = next(u for u in r.globals["alive"](w["units"]) if u["team"] != "blue")
+    red["pos"] = blue["pos"] + (6.0, 0.0, 0.0)                # an enemy at the door
+    r.globals["step"](0.05)
+    for _ in range(40):
+        tune.update(0.05)
+    check("rts: the music climbs from calm as the enemy comes near", tune.score.layers == ["calm", "tension", "battle"]
+          and tune.conductor.wanted >= 0.4 and tune.layer != "calm")
     before = w["credits"]["blue"] = 1000.0
     check("rts: training costs credits", r.globals["train"]("blue", "rifle") and w["credits"]["blue"] < before)
 

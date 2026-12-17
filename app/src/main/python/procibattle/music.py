@@ -73,6 +73,14 @@ MOODS = {
     "exploration": {"scales": ["dorian", "mixolydian", "major", "minor"], "tempos": [80, 88, 96], "beats": 4,
                     "reverb": 0.3, "layers": {"calm": ["pad", "harp", "flute"],
                                               "tension": ["pad", "harp", "strings", "bass_pulse", "perc_light"]}},
+    "stealth": {"scales": ["phrygian", "minor", "harmonic"], "tempos": [96, 104, 112], "beats": 4, "reverb": 0.35,
+                "layers": {"hidden": ["drone", "bell", "bass_soft"],
+                           "wary": ["drone", "bell", "bass_pulse", "perc_light", "strings"],
+                           "alert": ["bass_drive", "strings", "perc_light", "timpani", "stabs", "drums"]}},
+    "boss": {"scales": ["harmonic", "phrygian"], "tempos": [132, 140, 150], "beats": 4, "reverb": 0.3,
+             "layers": {"approach": ["drone", "strings", "timpani"],
+                        "fight": ["strings", "bass_pulse", "timpani", "stabs", "drums"],
+                        "fury": ["strings", "bass_drive", "timpani", "stabs", "drums", "lead", "perc_light"]}},
 }
 
 
@@ -249,7 +257,8 @@ def compose_mood(mood, seed=0, scale=None, key=None, tempo=None, bars=16):
     bpb = spec["beats"]
     song = Song(tempo, key, scale, bars, beats_per_bar=bpb, seed=seed)
     song.mood, song.layers, song.reverb = mood, spec["layers"], spec["reverb"]
-    family = "dark" if mood == "dungeon" else "major" if scale in ("major", "mixolydian") else "minor"
+    family = ("dark" if mood in ("dungeon", "stealth", "boss")
+              else "major" if scale in ("major", "mixolydian") else "minor")
     a, b = r.choice(PROGRESSIONS[family]), r.choice(PROGRESSIONS[family])
     song.progression = ((a * 2 + b + a) * (bars // 16 + 1))[:bars]
     tracks = {t for layer in spec["layers"].values() for t in layer}
@@ -302,6 +311,23 @@ def compose_mood(mood, seed=0, scale=None, key=None, tempo=None, bars=16):
         if "perc_light" in tracks:
             for i in range(bpb * 2):
                 song.add("perc_light", t0 + i * 0.5, 0.25, "hat", 0.3 if i % 2 else 0.45)
+        if "bass_drive" in tracks:
+            for i in range(bpb * 4):
+                song.add("bass_drive", t0 + i * 0.25, 0.22, root + (12 if i % 4 == 2 else 0),
+                         0.8 if i % 4 == 0 else 0.6)
+        if "drums" in tracks:
+            for beat in range(bpb):
+                song.add("drums", t0 + beat, 0.5, "snare" if beat % 2 else "kick", 0.9 if beat % 2 else 1.0)
+                song.add("drums", t0 + beat + 0.5, 0.25, "hat", 0.4)
+            if bar % 4 == 3:
+                for i in range(4):
+                    song.add("drums", t0 + 3 + i * 0.25, 0.25, "tom_high" if i < 2 else "tom_low", 0.7 + i * 0.05)
+            if bar % 8 == 0:
+                song.add("drums", t0, 2, "crash", 0.7)
+        if "stabs" in tracks:
+            for hit in ([0, 1.5, 3] if bar % 2 == 0 else [0, 2.5]):
+                for p in _chord(song, deg, 4):
+                    song.add("stabs", t0 + hit, 0.3, p, 0.55)
         if "hand_drum" in tracks:
             if mood == "dungeon":  # slow heartbeat
                 song.add("hand_drum", t0, 0.5, "frame_low", 0.8)
@@ -321,12 +347,18 @@ def compose_mood(mood, seed=0, scale=None, key=None, tempo=None, bars=16):
         _tune(song, r, "flute", transpose=12, velocity=0.9)
     if "fiddle" in tracks:
         _tune(song, r, "fiddle", transpose=12)
+    if "lead" in tracks:
+        _tune(song, r, "lead")
     return song
 
 
 def stinger(kind, song=None, seed=0):
-    """A short victory or defeat cue (2 bars plus a held chord), in the song's key."""
+    """A short cue in the song's key and tempo: victory or defeat (2 bars plus a held chord); rise (one bar
+    swelling into the next downbeat, for the music heating up), hit (a single accented chord) or alert
+    (a sharp, clashing chord for being spotted)."""
     base = song or compose(seed)
+    if kind in ("rise", "hit", "alert"):
+        return _short_stinger(kind, base)
     if kind == "victory":
         s = Song(base.tempo, (base.key + (3 if base.scale not in ("major", "mixolydian") else 0)) % 12, "major", 3)
         prog = [0, 3, 4, 0]
@@ -334,7 +366,7 @@ def stinger(kind, song=None, seed=0):
         s = Song(max(60, base.tempo - 30), base.key, "minor", 3)
         prog = [0, 5, 3, 0]
     else:
-        raise ValueError("stinger kind is 'victory' or 'defeat'")
+        raise ValueError(f"stinger kind is one of {STINGERS}")
     s.seed = base.seed
     s.progression = prog
     for i, deg in enumerate(prog[:3]):
@@ -351,6 +383,40 @@ def stinger(kind, song=None, seed=0):
     s.add("timpani", 4, 4, _degree_pitch(s, 0, 2), 1.0)
     s.add("drums" if kind == "victory" else "perc_light", 4, 4, "crash", 0.8)
     s.bars = 3
+    s.loop = False
+    return s
+
+
+STINGERS = ("victory", "defeat", "rise", "hit", "alert")
+
+
+def _short_stinger(kind, base):
+    s = Song(base.tempo, base.key, base.scale, 2, base.beats_per_bar, seed=base.seed)
+    s.progression = [0, 0]
+    bpb = s.beats_per_bar
+    tonic = _chord(s, 0, 4)
+    if kind == "rise":                       # a bar-long crescendo landing on the next downbeat
+        for i in range(bpb * 4):
+            s.add("timpani", i * 0.25, 0.3, _degree_pitch(s, 0, 2), 0.25 + 0.7 * i / (bpb * 4))
+        for k, p in enumerate(_chord(s, 4, 3)):
+            for i in range(bpb * 2):
+                s.add("strings", i * 0.5, 0.5, p + (12 if k == 2 and i >= bpb else 0), 0.2 + 0.6 * i / (bpb * 2))
+        for p in tonic:
+            s.add("stabs", bpb, 1.5, p, 0.85)
+        s.add("drums", bpb, 2, "crash", 0.85)
+        s.add("timpani", bpb, 2, _degree_pitch(s, 0, 2), 1.0)
+    elif kind == "hit":
+        for p in tonic:
+            s.add("stabs", 0, 1.0, p, 0.9)
+        s.add("timpani", 0, 2, _degree_pitch(s, 0, 2), 1.0)
+        s.add("drums", 0, 2, "crash", 0.8)
+    else:                                    # alert: the tonic against its flat second, high and short
+        for p in (tonic[0] + 12, tonic[0] + 13, tonic[0] + 19):
+            s.add("stabs", 0, 0.6, p, 0.9)
+            s.add("strings", 0.5, 2.5, p, 0.6)
+        s.add("timpani", 0, 1, _degree_pitch(s, 0, 2), 0.9)
+        s.add("perc_light", 0, 1, "crash", 0.7)
+    s.bars = 2
     s.loop = False
     return s
 

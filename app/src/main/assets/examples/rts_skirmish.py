@@ -17,6 +17,7 @@ import random
 
 import numpy as np
 from andopy_gui import gl, imgui, procgen, scene, touch
+from procibattle import adaptive
 from procibattle import arena as arenas
 from procibattle import ui as hud_art
 
@@ -178,7 +179,7 @@ def new_game(seed, kind="field"):
             spawn(team, kind, x, z)
     if "air" not in gpu and gpu["weather"].preset.get("ambient"):
         gpu["air"] = procgen.play(gpu["weather"].preset["ambient"], 0.3, loop=True)
-    gpu.setdefault("music", procgen.Music("exploration", 2, volume=0.3))
+    gpu.setdefault("music", procgen.AdaptiveMusic("battle", 2, volume=0.3))   # calm, tension, battle
     if arena is None:
         say(f"Destroy the enemy HQ in the north-east. Weather: {weather}.")
     else:
@@ -452,6 +453,12 @@ def step(dt):
                     u["goal"], u["hunt"] = np.array([w["rally"][team][0], 0, w["rally"][team][1]]), True
     for u in alive(w["units"]):
         step_unit(u, dt)
+    if "music" in gpu:                                 # tension as the enemy comes near, battle when shooting
+        mine = [u for u in alive(w["units"]) if u["team"] == "blue"]
+        shooting = sum(1 for u in mine if u["target"] is not None and u["target"]["hp"] > 0)
+        near = sum(1 for e in alive(w["units"]) if e["team"] != "blue" and any(dist(e, u) < 35 for u in mine[:12]))
+        if shooting or near:
+            gpu["music"].threat(adaptive.danger(near=near, attacking=(shooting + 1) // 2 if shooting else 0))
     for b in alive(w["buildings"]):
         if b["kind"] == "gun_turret":
             spec = BUILDINGS["gun_turret"]
@@ -918,10 +925,10 @@ def draw(f):
         gpu["loader"].screen(f, ui, (0.1, 0.12, 0.1, 1), "Every unit, building, tree, sound and the weather "
                                                          "are being generated.")
         return
-    if "music" in gpu:
-        gpu["music"].update()
     world["frame"] = f
     dt = min(f.dt, 0.05)
+    if "music" in gpu:
+        gpu["music"].update(dt)
     pan = 60 * dt * world["zoom"] / 80
     world["target"][0] += (("d" in keys or "right" in keys) - ("a" in keys or "left" in keys)) * pan
     world["target"][1] += (("s" in keys or "down" in keys) - ("w" in keys or "up" in keys)) * pan

@@ -51,7 +51,7 @@ __all__ = ["build", "kits", "texture", "atlas_pixels", "Static", "Rig", "Rendere
            "Loader", "audio", "samples", "sound", "play", "Music", "SpriteSheet", "effect", "Effects", "Decals",
            "Weather", "Sky", "Water", "landscape", "Terrain", "Viewmodel", "Lod", "lod_chain", "wreck", "emblem_image",
            "flag_image", "image_texture", "nav", "sheet2d_image", "Sheet2D", "Sheets2D",
-           "Cutscene"]
+           "Cutscene", "AdaptiveMusic"]
 
 
 def _pb():
@@ -1009,6 +1009,134 @@ class Music:
         if self.voice is not None:
             self.voice.fade(0.0, fade)
             self.voice = None
+
+
+class AdaptiveMusic:
+    """Music that follows the action: procibattle.adaptive's stems played together, each at the volume the
+    conductor gives it, so instruments join as danger grows and drop out as it passes.
+
+        tune = procgen.AdaptiveMusic("stealth", seed)    # battle, stealth, boss, dungeon, exploration...
+        tune.set(0.1)                                    # the resting level
+        tune.threat(adaptive.danger(attacking=2))        # a fight: up to the top layer, held, then easing
+        for event in tune.update(dt): ...                # each frame: beats, bars, layer changes, stingers
+
+    The stems and stingers are rendered in the background the first time (kept on disk) and start
+    together, in time, as soon as they're ready; the conductor runs from the first frame either way, so
+    tune.intensity and tune.layer are there with no audio device too. Stingers play on their bar or
+    beat; tune.stinger("rise") asks for one."""
+
+    def __init__(self, mood="battle", seed=0, volume=0.4, intensity=0.0, **conductor):
+        from procibattle import adaptive, music
+        song = music.compose(seed) if mood == "battle" else music.compose_mood(mood, seed)
+        self.mood, self.seed, self.volume = mood, seed, float(volume)
+        self.score = adaptive.Score(song)
+        self.conductor = adaptive.Conductor(self.score, intensity, **conductor)
+        self.voices, self._gains = {}, {}
+        self._stems = self._stings = None
+        self._sting_sounds = {}
+        self.wanted, self.playing_stingers = True, []
+        if audio() is None:
+            return
+        names = [f"stem_{t}" for t in self.score.stems] + [f"sting_{k}" for k in music.STINGERS]
+        paths = {n: os.path.join(cache_dir(), f"adaptive_{mood}_{seed}_{n}.npy") for n in names}
+        if all(os.path.exists(p) for p in paths.values()):
+            try:
+                got = {n: np.load(p) for n, p in paths.items()}
+                self._take(got)
+                return
+            except (OSError, ValueError):
+                pass
+        threading.Thread(target=self._render, args=(paths,), daemon=True).start()
+
+    def _take(self, got):
+        self._stings = {n[6:]: v for n, v in got.items() if n.startswith("sting_")}
+        self._stems = {n[5:]: v for n, v in got.items() if n.startswith("stem_")}
+
+    def _render(self, paths):
+        from procibattle import adaptive
+        stems = adaptive.render_stems(self.score, self.seed)
+        stings = adaptive.render_stingers(self.score, seed=self.seed)
+        got = {}
+        for name, x in list(stems.items()) + list(stings.items()):
+            key = f"stem_{name}" if name in stems else f"sting_{name}"
+            data = np.ascontiguousarray((np.clip(x, -1, 1) * 32767).astype(np.int16))
+            try:
+                np.save(paths[key], data)
+            except OSError:
+                pass
+            got[key] = data
+        self._take(got)
+
+    @property
+    def ready(self):
+        return self._stems is not None
+
+    @property
+    def intensity(self):
+        return self.conductor.intensity
+
+    @property
+    def layer(self):
+        return self.conductor.layer
+
+    def set(self, intensity):
+        self.conductor.set(intensity)
+
+    def threat(self, intensity, hold=None):
+        self.conductor.threat(intensity, hold)
+
+    def calm(self):
+        self.conductor.calm()
+
+    def stinger(self, kind, at="bar"):
+        self.conductor.stinger(kind, at)
+
+    def _start(self):
+        from procibattle import music
+        a = audio()
+        gains = self.conductor.gains()
+        self._sounds = {name: a.Sound.from_samples(data, rate=music.RATE, channels=2)
+                        for name, data in self._stems.items()}
+        for name, snd in self._sounds.items():      # ready every voice first, then start them back to back
+            v = self.voices[name] = snd.voice()
+            v.loop, v.volume = True, self.volume * gains.get(name, 0.0)
+            self._gains[name] = gains.get(name, 0.0)
+        for v in self.voices.values():
+            v.play()
+
+    def update(self, dt):
+        """Steps the conductor, sets each stem's volume and plays the stingers due. Returns the events."""
+        if not self.voices and self.wanted and self._stems is not None:
+            self._start()
+        lead = next(iter(self.voices.values()), None)
+        clock = lead.position if lead is not None else None
+        events = self.conductor.step(dt, clock=clock)
+        gains = self.conductor.gains()
+        for name, v in self.voices.items():
+            g = gains.get(name, 0.0)
+            if abs(g - self._gains.get(name, -1.0)) > 0.004:
+                v.volume = self.volume * g
+                self._gains[name] = g
+        for e in events:
+            if e["type"] == "stinger" and self.voices and self._stings and e["kind"] in self._stings:
+                snd = self._sting_sounds.get(e["kind"])
+                if snd is None:
+                    from procibattle import music
+                    snd = self._sting_sounds[e["kind"]] = audio().Sound.from_samples(
+                        self._stings[e["kind"]], rate=music.RATE, channels=2)
+                self.playing_stingers = [v for v in self.playing_stingers if v.playing]
+                self.playing_stingers.append(snd.play(volume=self.volume))
+            elif e["type"] == "loop" and lead is not None:      # keep the stems sample-close
+                for v in self.voices.values():
+                    if v is not lead and abs(v.position - lead.position) > 0.03:
+                        v.position = lead.position
+        return events
+
+    def stop(self, fade=1.5):
+        self.wanted = False
+        for v in list(self.voices.values()) + self.playing_stingers:
+            v.fade(0.0, fade)
+        self.voices, self.playing_stingers = {}, []
 
 
 class WeatherSounds:

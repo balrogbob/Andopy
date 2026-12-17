@@ -177,6 +177,17 @@ gl.run(view, draw)
   line, `track_intro(track)`). `procgen.Cutscene(timeline, on_cue=)`: `update(cam, dt, actors)` moves
   the camera and fires cues ("sound" cues play), `overlay(f)` draws bars, fades and subtitles after
   `ui.new_frame`, `skip()` on a tap. `apexridge_racing.py` opens each race with `track_intro`.
+- HUD extras: `from andopy_gui import hud` draws on an ImGui draw list (`dl =
+  imgui.get_foreground_draw_list()` after `ui.new_frame`): `crosshair(dl, centre, style, spread)`,
+  `hit_marker(dl, centre, fresh, kill)`, `compass(dl, rect, yaw, things, origin)` (things: dicts with
+  "pos", "label", "colour"), `radar(dl, centre, radius, yaw, origin, things, reach, sweep)`, `gauge(dl,
+  centre, radius, value, lo, hi, red, label)`, `bar(dl, rect, fraction, ghost)`, `damage_arcs(dl,
+  centre, radius, arcs)`, `marker(dl, cam, f, point, label, colour, distance)` (pinned to the edge
+  when off screen), `damage_numbers(dl, cam, f, numbers)`, `cooldown`, `feed`, `keycap(dl, pos, "E",
+  hint=)`, `status_icons(dl, pos, ["poison", ...])`. The bookkeeping is `procibattle.hud`'s:
+  `DamageNumbers().add(pos, amount, "crit", target=)`, `GhostBar(value, max).set(v)`,
+  `DamageArcs().add(from, me, amount)` then `.arcs(yaw)`, `Spread().kick()`, `Feed`, `Cooldown`;
+  `.step(dt)` each one per frame. Yaw is a bearing (0 along +z, 90 along +x). `fps_crypt.py` uses them.
 - Emergency (emergency atlas): `walkable/hospital` (clinic, community, general with a roof
   helipad, abandoned): an emergency department with an ambulance bay, imaging, theatres, wards,
   ICU. `walkable/station` (fire_volunteer, fire_station, fire_hq, ambulance_station,
@@ -396,8 +407,14 @@ from under a roof), amb_wind, amb_tavern, amb_dungeon, amb_cave, amb_fire, amb_n
 roof as `sheltered` rises, wind, and quietens it all when `muffled` (underground); `ws.thunder(metres)`
 plays thunder after the time sound takes to come that far (343 m/s): a crack close by, a rumble far off.
 `music = procgen.Music("village"|"tavern"|"dungeon"|"exploration", seed)` renders in the background and
-starts when ready: call `music.update()` each frame, `music.stop()` to fade it. Without audio (a
-desktop) these quietly do nothing. Sounds and atlases are cached on disk per procibattle revision.
+starts when ready: call `music.update()` each frame, `music.stop()` to fade it.
+`tune = procgen.AdaptiveMusic(mood, seed)` (battle, stealth, boss, dungeon, exploration, village,
+tavern) plays `procibattle.adaptive` stems together, in time: `tune.set(rest)`,
+`tune.threat(adaptive.danger(near=, attacking=, spotted=, health=))` lifts it (held, then easing back),
+`tune.calm()`, `tune.stinger("rise"|"hit"|"alert"|"victory"|"defeat")` on the next bar; call
+`tune.update(dt)` each frame (it returns beat, bar, layer and stinger events); `tune.layer`,
+`tune.intensity`. `fps_crypt.py` and `rts_skirmish.py` use it. Without audio (a desktop) these
+quietly do nothing (the conductor still runs). Sounds and atlases are cached on disk per procibattle revision.
 
 ## First person, LOD, wrecks, walkable floors
 - `staff = procgen.Viewmodel("fps/magic", "staff", seed=2)`: `staff.play("cast")`, `staff.update(dt,
