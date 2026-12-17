@@ -1139,6 +1139,110 @@ def test_farhaul_traders():
 
 
 
+def test_galactic_dominion():
+    """Galactic Dominion: the race menu, the system view (select, move, train, build), the galaxy view
+    (send ships along a lane), AI rivals, and victory."""
+    from procibattle import dominion as D
+    seen = {}
+
+    def start(view, g):
+        game = g["game"]
+        seen["menu"] = game.state == "menu"
+        game.race, game.rivals = "robot", 2
+        game.rival_races = ["horror", "furrian", "human"]
+        game.start(seed=5)
+        while not game.loader.run():
+            pass
+        game.begin(game.loader.result)
+        w = game.world
+        seen["play"] = (game.state, game.mode, len(w.systems), [f.race for f in w.factions])
+        me = w.player
+        seen["home"] = game.sys == me.bases()[0].system and isinstance(game.pick, D.Base)
+        me.alloy = me.energy = 20000
+        seen["train"] = w.train(me.bases()[0], "frigate") and me.bases()[0].queue == ["frigate"]
+
+    def select(view, g):
+        game = g["game"]
+        me = game.world.player
+        ship = me.units(kind="gunship")[0]
+        game.centre = [ship.pos[0], ship.pos[1]]
+        game.zoom = 900.0
+        seen["ship"] = ship
+
+    def tap_ship(view, g):
+        game = g["game"]
+        ship = seen["ship"]
+        x, y = game.screen(ship.pos)
+        game.tap(x, y)
+        seen["selected"] = game.sel == [ship]
+        x2, y2 = game.screen((ship.pos[0] + 120.0, ship.pos[1] + 60.0))
+        game.tap(x2, y2)
+        seen["moving"] = ship.order is not None and ship.order["kind"] == "move"
+
+    def galaxy(view, g):
+        game = g["game"]
+        w, me = game.world, game.world.player
+        game.mode = "galaxy"
+        game.sel = me.units(kind="fighter")
+        to = next((k for k in w.neighbours(game.sys) if w.systems[k].owner is None), w.neighbours(game.sys)[0])
+        seen["to"] = to
+
+    def send(view, g):
+        game = g["game"]
+        s = game.world.systems[seen["to"]]
+        x, y = game.screen((s.pos[0] * 14.0, s.pos[1] * 14.0))
+        game.tap(x, y)
+        seen["sent"] = bool(game.sel) and all(u.order and u.order["system"] == seen["to"] for u in game.sel)
+
+    def build(view, g):
+        game = g["game"]
+        w, me = game.world, game.world.player
+        game.mode = "system"
+        planet = w.systems[game.sys].planets[0]
+        game.pick = planet
+        builder = me.units(kind="constructor")[0]
+        seen["build"] = w.order([builder], "build", planet=planet, building="mine")
+        for _ in range(900):
+            w.step(0.2)
+        seen["mine"] = [b.kind for b in planet.buildings if b.owner is me and b.built]
+        seen["frigates"] = len(me.units(kind="frigate"))
+        seen["lane"] = [u.system for u in me.units(kind="fighter")]
+        seen["ai"] = [(f.race, len(f.units()), len(f.buildings())) for f in w.factions[1:]]
+
+    def win(view, g):
+        game = g["game"]
+        w = game.world
+        for f in w.factions[1:]:
+            for b in f.bases(built=False):
+                b.hurt(1e9)
+            for u in f.units(kind="constructor"):
+                u.hurt(1e9)
+        for _ in range(12):
+            w.step(0.1)
+        seen["over"] = (w.over, w.winner is w.player)
+
+    r = harness.run("galactic_dominion.py", frames=70, size=(960, 600),
+                    save={12: shot("dominion_system.png"), 28: shot("dominion_galaxy.png"),
+                          36: shot("dominion_planet.png"), 66: shot("dominion_won.png")},
+                    script={3: [start], 8: [select], 11: [tap_ship], 20: [galaxy], 22: [send], 32: [build],
+                            60: [win]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print({k: v for k, v in seen.items() if k != "ship"})
+    check("dominion ran", r.frames == 70)
+    check("dominion: the race menu first", seen.get("menu"))
+    check("dominion: robots against two rivals in four systems",
+          seen.get("play") == ("play", "system", 4, ["robot", "horror", "furrian"]))
+    check("dominion: starts looking at your base", seen.get("home"))
+    check("dominion: the base trains ships", seen.get("train") and seen.get("frigates", 0) >= 1)
+    check("dominion: tap a ship to select it, then space to move it", seen.get("selected") and seen.get("moving"))
+    check("dominion: the galaxy view sends ships along a lane", seen.get("sent")
+          and seen.get("lane") and all(s == seen.get("to") for s in seen["lane"]))
+    check("dominion: a constructor builds a mine", seen.get("build") and "mine" in seen.get("mine", []))
+    check("dominion: AI rivals build up", all(n >= 3 for _, n, _b in seen.get("ai", [])))
+    check("dominion: wiping out the rivals wins", seen.get("over") == (True, True))
+    for name in ("dominion_system.png", "dominion_galaxy.png", "dominion_planet.png", "dominion_won.png"):
+        check(f"dominion: {name} is drawn", busy(shot(name)) > 10)
+
 def test_ashen_spiral():
     """Ashen Spiral: the Sanctum's upgrades, a run's weapon, kills, perks, loot, a boss floor, death and embers."""
     import json
