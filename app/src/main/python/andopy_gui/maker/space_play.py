@@ -1,0 +1,1037 @@
+"""Plays a maker space game (mode "space"; maker/space.py has the format): the player flies their ship from
+system to system of a generated galaxy.
+
+Controls: the left thumb (WASD or arrows) steers and sets the throttle: up for more, down for less, left
+and right to turn. FIRE (space) fires every gun: fixed guns straight ahead (they aim a little at a foe in
+front), turrets at the nearest foe in range. CRUISE (shift) goes five times as fast while no pirate is near.
+USE (F) docks at a station or jumps through a gate when you're close. MAP (M) shows the galaxy; TAB picks
+the next target. Pinch or the mouse wheel zooms the camera.
+
+Shields take hits first and come back a few seconds after the last one; at zero hull the ship is lost and
+you start again at the last station you docked at, without your cargo. Shooting asteroids breaks them into
+ore (more with a mining drill fitted) while there's cargo room; stations buy it. Pirates drop credits, and
+sometimes a blueprint that unlocks a part family. Docked, the station's menu repairs, buys ore, and by its
+kind refits your ship and sells others (maker.ships' Hangar and the ship designer), sells blueprints or
+can be salvaged.
+
+    from andopy_gui.maker import space_play
+    space_play.play(project)                       # a window of its own; the editor's Play uses Flight
+
+Scripts (the project's Python files) get hooks: on_start(game), on_system(game, system),
+on_update(game, dt), on_dock(game, station), on_kill(game, ship), on_won(game), and maker.ships'
+on_refit(game, design, cost) and on_ship(game, design, price). game is the Flight: game.say(text),
+game.player.gold (credits), game.craft (your ship: hull, shield, cargo, pos...), game.system (what the
+system holds: maker.space.system), game.pirates(), game.spawn_pirate(cls, near=None, name=None),
+game.ships (the Hangar), game.flags (kept all game), game.jump(k), game.win(text).
+"""
+
+import json
+import math
+import os
+import random
+
+import numpy as np
+
+from andopy_gui import imgui, procgen, scene
+from andopy_gui.maker import runtime
+from andopy_gui.maker import ships as ships_mod
+from andopy_gui.maker import space as sp
+
+SPEED = 0.3          # world units a second for each m/s of the ship's stats
+RANGE = 0.35         # world units for each metre of a weapon's range
+BOLT_SPEED = 520.0
+CRUISE = 5.0
+SHIELD_DELAY, SHIELD_RATE = 3.0, 0.12     # seconds after a hit; fraction of the shield a second
+AGGRO, CALM = 1300.0, 2600.0              # pirates notice you within AGGRO, give up beyond CALM
+DOCK = 160.0                               # how near (past a station's or gate's size) USE works
+BOLT_COLOURS = {"energy": (0.4, 0.8, 1.0), "kinetic": (1.0, 0.85, 0.4), "explosive": (1.0, 0.5, 0.25),
+                "style": (0.55, 1.0, 0.6)}
+
+
+def _np(v):
+    return np.array(v, dtype=np.float32)
+
+
+def _sy():
+    from procibattle import shipyard
+    return shipyard
+
+
+def _wrap(a):
+    return (a + 180.0) % 360.0 - 180.0
+
+
+def _bearing(frm, to):
+    return math.degrees(math.atan2(float(to[0] - frm[0]), float(to[2] - frm[2])))
+
+
+def _dist(a, b):
+    return float(np.linalg.norm(np.asarray(a, dtype=np.float32) - np.asarray(b, dtype=np.float32)))
+
+
+class _Pilot:
+    """The player as the Hangar and scripts see them: gold (credits), and distance to things."""
+
+    def __init__(self, flight, gold):
+        self.flight, self.gold = flight, int(gold)
+
+    @property
+    def pos(self):
+        return self.flight.craft.pos if self.flight.craft is not None else np.zeros(3, dtype=np.float32)
+
+    def distance(self, other):
+        return _dist(self.pos, getattr(other, "pos", other))
+
+
+class Craft:
+    """A ship in flight: design (a procibattle.shipyard design) and its stats, pos, yaw (degrees, 0 facing
+    +z), speed, hull, shield, cargo (tonnes of ore), team ("player" or "pirate")."""
+
+    def __init__(self, flight, design, pos, yaw=0.0, team="pirate", name="", boss=False):
+        sy = _sy()
+        self.flight, self.design, self.name, self.team, self.boss = flight, design, name, team, boss
+        self.stats = st = sy.stats(design)
+        self.pos, self.yaw, self.speed = _np(pos), float(yaw), 0.0
+        self.max_speed = max(25.0, st["speed"] * SPEED)
+        self.turn = max(8.0, float(st["turn"]))
+        self.accel = self.max_speed * 0.7
+        self.max_hull, self.max_shield = float(st["hull"]), float(st["shield"])
+        self.hull, self.shield = self.max_hull, self.max_shield
+        self.capacity = int(st.get("cargo", 0))
+        self.cargo = 0
+        self.mining = float(st.get("mining", 0.0))
+        self.weapons = [dict(w, cool=random.uniform(0, 0.3)) for w in st.get("weapons", [])]
+        self.static = flight.ship_model(design)
+        lo, hi = self.static.bounds
+        self.radius = max(4.0, float(np.max(np.asarray(hi) - np.asarray(lo))) * 0.5)
+        self.alive, self.hit_t, self.flash = True, 99.0, 0.0
+        self.home = self.pos.copy()
+        self.angry, self.target = False, None
+        self.worth = int(sy.price(design) * (0.08 if not boss else 0.25))
+
+    def forward(self):
+        h = math.radians(self.yaw)
+        return _np((math.sin(h), 0.0, math.cos(h)))
+
+    def steer(self, turn, throttle, dt, cruise=False):
+        """turn -1..1 (right is +), throttle 0..1."""
+        self.yaw = (self.yaw - turn * self.turn * dt) % 360.0
+        top = self.max_speed * (CRUISE if cruise else 1.0)
+        want = top * max(0.0, min(1.0, throttle))
+        rate = self.accel * (CRUISE if cruise or self.speed > self.max_speed else 1.0)
+        self.speed += max(-rate * dt, min(rate * dt, want - self.speed))
+        self.pos = self.pos + self.forward() * self.speed * dt
+        self.pos[1] *= max(0.0, 1.0 - dt)                  # drift back to the flight plane
+
+    def recharge(self, dt):
+        self.hit_t += dt
+        self.flash = max(0.0, self.flash - dt)
+        if self.hit_t > SHIELD_DELAY and self.shield < self.max_shield:
+            rate = SHIELD_RATE * self.max_shield + float(self.stats.get("regen", 0.0))
+            self.shield = min(self.max_shield, self.shield + rate * dt)
+        if self.stats.get("repair"):
+            self.hull = min(self.max_hull, self.hull + float(self.stats["repair"]) * 0.05 * dt)
+
+    def hurt(self, amount, by=None):
+        if not self.alive:
+            return
+        self.hit_t, self.flash = 0.0, 0.15
+        self.angry = True
+        if self.shield > 0:
+            took = min(self.shield, amount)
+            self.shield -= took
+            amount -= took
+            if took > 0:
+                self.flight.play("shield_block", 0.35, at=self.pos)
+        self.hull -= amount
+        if self.hull <= 0:
+            self.hull = 0.0
+            self.alive = False
+            self.flight.destroyed(self, by)
+
+    def fire(self, dt, target=None, trigger=True):
+        """Fires the guns that are ready: fixed guns ahead (aimed a little at target if it's in front),
+        turrets at target."""
+        f = self.flight
+        for w in self.weapons:
+            w["cool"] -= dt
+            if w["cool"] > 0 or not trigger:
+                continue
+            reach = float(w.get("range", 900.0)) * RANGE
+            fwd = self.forward()
+            aim = fwd
+            turret = w.get("kind") == "turret"
+            if target is not None and target.alive:
+                to = target.pos + target.forward() * target.speed * (_dist(self.pos, target.pos) / BOLT_SPEED)
+                v = to - self.pos
+                d = float(np.linalg.norm(v))
+                if 1e-3 < d < reach * 1.1:
+                    v = v / d
+                    if turret or float(np.dot(v, fwd)) > math.cos(math.radians(14)):
+                        aim = v
+                elif turret:
+                    continue
+            elif turret:
+                continue
+            w["cool"] = 1.0 / max(0.2, float(w.get("rate", 1.0)))
+            colour = BOLT_COLOURS.get(w.get("damage_type") or "energy", (0.4, 0.8, 1.0))
+            if self.team == "pirate":
+                colour = (1.0, 0.35, 0.3)
+            f.bolts.append({"pos": self.pos + fwd * self.radius * 0.8, "vel": aim * BOLT_SPEED + fwd * self.speed,
+                            "life": reach / BOLT_SPEED, "damage": float(w.get("damage", 4.0)), "team": self.team,
+                            "by": self, "colour": colour, "size": 1.2 + 0.08 * float(w.get("damage", 4.0)) ** 0.5})
+            f.play("magic_bolt", 0.25 if self.team == "player" else 0.15, random.uniform(0.9, 1.15), at=self.pos)
+
+    def draw(self, r):
+        m = procgen.yaw_matrix(*self.pos, self.yaw)
+        tint = (1.0, 0.5, 0.45, 1.0) if self.flash > 0 else (1, 1, 1, 1)
+        self.static.draw(r, m, tint)
+
+
+class _Aim:
+    """A still point to aim at (a rock, for mining)."""
+    alive, speed = True, 0.0
+
+    def __init__(self, pos):
+        self.pos = pos
+
+    @staticmethod
+    def forward():
+        return _np((0, 0, 1))
+
+
+class Place:
+    """A station or a gate in the system: name, kind ("station"/"gate"), pos, size, and its plan dict."""
+
+    def __init__(self, kind, plan, static, scale):
+        self.kind, self.plan, self.static, self.scale = kind, plan, static, scale
+        self.name, self.pos, self.size = plan["name"], _np(plan["pos"]), float(plan["size"])
+        self.role = plan.get("role")
+        self.reach = self.size + DOCK
+        self.alive = True
+        self.props = {"sells": ["*"], "max_tier": 0}         # as a shipyard (maker.ships.Hangar)
+        self.yaw = _bearing(self.pos, (0, 0, 0))
+
+    def draw(self, r):
+        self.static.draw(r, procgen.yaw_matrix(*self.pos, self.yaw, self.scale))
+
+
+class SpaceSky(procgen.Sky):
+    """A procibattle.space sky (stars, the galaxy's band, nebulae) drawn behind everything."""
+
+    def __init__(self, preset="deep", seed=0, width=1024):
+        from procibattle import space as S
+        path = os.path.join(procgen.cache_dir(), "space", f"sky_{preset}_{seed}_{width}.npy")
+        try:
+            pixels = np.load(path)
+        except (OSError, ValueError):
+            pixels = S.sky(preset, seed).panorama(width)
+            try:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                np.save(path, pixels)
+            except OSError:
+                pass
+        self.preset, self.pixels, self.lighting = preset, pixels, None
+        self.clear_colour = (0.0, 0.0, 0.01, 1.0)
+        self._gpu = None
+
+
+class Flight:
+    """A space game (see the module doc): frame(f) each frame, False once it stops."""
+
+    def __init__(self, project, view, ui, editor=False, start=None):
+        from andopy_gui import touch
+        self.project, self.view, self.ui, self.editor = project, view, ui, editor
+        self.st = sp.settings(project)
+        self.pad = touch.layer(view)
+        self.keys = runtime.keys_for(view)
+        self.scripts = runtime.Scripts(project)
+        self.cam = scene.Camera(fov=60, near=1.0, far=30000)
+        self.player = _Pilot(self, self.st.get("credits", 400))
+        self.ships = ships_mod.Hangar(self)
+        if self.ships.ship is None:
+            self.ships.set_ship(_sy().stock("scout", name="Scout"))
+        self.flags, self.visited = {}, set()
+        self.prepared = {}                     # (the editor keeps 3D levels a play has built: none here)
+        self.models, self._ship_models = runtime.Models(), {}
+        self.index = int(start if start is not None else self.st.get("start", 0)) % int(self.st["galaxy"]["systems"])
+        self.system = None
+        self.craft, self.foes, self.rocks, self.stations, self.gates = None, [], [], [], []
+        self.bolts, self.fx, self.sky = [], procgen.Effects(), None
+        self.bodies = []                       # (Static, matrix) of the star, planets and moons
+        self.docked, self.target, self.map_open = None, None, False
+        self.state, self.result, self.running = "loading", "", True
+        self.loader, self.arrive_from = None, None
+        self.respawn = None                    # (system, station name) to come back at
+        self.time, self.msg, self.msg_t = 0.0, "", 0.0
+        self.dist, self.cruise, self._throttle = 1.0, False, 0.0
+        self.started, self._ship_ref = False, None
+        self.salvaged = set()
+        self._ball = None
+        pad = self.pad
+        self.stick = pad.stick((0, 0.3, 0.45, 1), radius=70)
+        self.fire_btn = pad.button((0.8, 0.62, 1, 1), name="fire")
+        self.use_btn = pad.button((0.8, 0.38, 1, 0.6), name="use")
+        self.cruise_btn = pad.button((0.62, 0.72, 0.8, 1), name="cruise")
+        self.owners = [self.stick, self.fire_btn, self.use_btn, self.cruise_btn]
+        self.fingers = {}
+        self.goto(self.index)
+
+    # ------------------------------------------------------------------ sounds, words, hooks
+    def play(self, name, volume=0.8, pitch=1.0, at=None):
+        try:
+            return procgen.play(name, volume, pitch, at=at, camera=self.cam if at is not None else None,
+                                reach=2500.0)
+        except Exception:  # noqa: BLE001  a missing sound is no reason to stop a game
+            return None
+
+    def say(self, text, seconds=4.0):
+        self.msg, self.msg_t = str(text), seconds
+
+    def _centred(self, f, title, width=380):
+        imgui.set_next_window_pos((f.width / 2, f.height / 2), imgui.Cond_.always, (0.5, 0.5))
+        imgui.set_next_window_size((min(width, f.width * 0.9), 0))
+        imgui.begin(title, None, imgui.WindowFlags_.no_collapse | imgui.WindowFlags_.no_move
+                    | imgui.WindowFlags_.no_resize | imgui.WindowFlags_.no_saved_settings)
+
+    # ------------------------------------------------------------------ models
+    def ship_model(self, design):
+        key = json.dumps(design, sort_keys=True)
+        if key not in self._ship_models:
+            self._ship_models[key] = procgen.Static(_sy().build(design))
+        return self._ship_models[key]
+
+    def _model(self, asset, variant, seed, **params):
+        return self.models.get({"asset": asset, "variant": variant, "seed": int(seed) % 8, "params": params})
+
+    @staticmethod
+    def _fit(static, size):
+        lo, hi = static.bounds
+        return size / max(1e-3, float(np.max(np.asarray(hi) - np.asarray(lo))) * 0.5)
+
+    # ------------------------------------------------------------------ systems
+    def goto(self, k, came_from=None):
+        """Starts the jump to system k (the loading screen builds it)."""
+        self.index = int(k) % int(self.st["galaxy"]["systems"])
+        self.arrive_from = came_from
+        self.loader = procgen.Loader(self._build(), self.project.title)
+        self.loading_name = self._galaxy().systems[self.index]["name"]
+        self.state = "loading"
+        self.docked = self.target = None
+
+    def jump(self, k):
+        """Jumps the player to system k at once (for scripts)."""
+        self.goto(k, came_from=self.index)
+
+    def _build(self):
+        plan = sp.system(self.st, self.index)
+        yield 0.05, f"Charting {plan['name']}"
+        sky = SpaceSky(plan["sky"]["preset"], plan["sky"]["seed"])
+        yield 0.3, "The star and its worlds"
+        bodies = []
+        sun = self._model("space/star", plan["star"]["variant"], plan["star"]["seed"])
+        bodies.append((sun, procgen.yaw_matrix(0, 0, 0, 0, self._fit(sun, plan["star"]["size"]))))
+        for b in plan["bodies"]:
+            m = self._model("space/planet", b["variant"], b["seed"])
+            bodies.append((m, procgen.yaw_matrix(*b["pos"], 0, self._fit(m, b["size"]))))
+        yield 0.55, "Stations and gates"
+        stations, gates = [], []
+        for s in plan["stations"]:
+            m = self._model("space/station", s["variant"], s["seed"])
+            stations.append(Place("station", s, m, self._fit(m, s["size"])))
+        for g in plan["gates"]:
+            m = self._model("space/warp_gate", g["variant"], g["seed"])
+            gates.append(Place("gate", g, m, self._fit(m, g["size"])))
+        yield 0.7, "Asteroids"
+        rocks = []
+        for r in plan["rocks"]:
+            m = self._model("space/asteroid", r["variant"], r["seed"])
+            rocks.append({"pos": _np(r["pos"]), "size": r["size"], "ore": r["ore"], "hp": r["size"] * 3.0,
+                          "static": m, "scale": self._fit(m, r["size"]), "spin": random.uniform(0, 360)})
+        yield 0.8, "Ships"
+        foes = []
+        sy = _sy()
+        for p in plan["pirates"]:
+            d = sy.stock(p["class"], style=self.st.get("style", "augmented"), trim="armour_black", seed=p["seed"],
+                         tier=p["tier"], name=p["name"])
+            c = Craft(self, d, p["pos"], random.uniform(0, 360), "pirate", p["name"].capitalize(), p["boss"])
+            foes.append(c)
+        if self.craft is None or self._ship_ref is not self.ships.ship:
+            self._new_craft()
+        yield 1.0, "Ready"
+        return plan, sky, bodies, stations, gates, rocks, foes
+
+    def _new_craft(self):
+        old = self.craft
+        design = self.ships.ship
+        self.craft = Craft(self, design, old.pos if old is not None else (0, 0, 0), old.yaw if old else 0.0,
+                           "player", design.get("name", "your ship"))
+        if old is not None:            # keep the damage and the cargo (as far as it fits)
+            self.craft.hull = self.craft.max_hull * (old.hull / max(1.0, old.max_hull))
+            self.craft.cargo = min(old.cargo, self.craft.capacity)
+        self._ship_ref = design
+
+    def _enter(self, result):
+        plan, self.sky, self.bodies, self.stations, self.gates, self.rocks, self.foes = result
+        self.system = plan
+        self.bolts, self.fx = [], procgen.Effects()
+        c = self.craft
+        back = next((g for g in self.gates if g.plan["to"] == self.arrive_from), None) \
+            if self.arrive_from is not None else None
+        if back is not None:            # out of the gate we came through, heading in
+            out = back.pos / max(1.0, float(np.linalg.norm(back.pos)))
+            c.pos = back.pos - out * (back.size + 160.0)
+            c.yaw = _bearing(c.pos, (0, 0, 0))
+        else:                           # by a station (the respawn one, or the first)
+            at = self.stations[0]
+            if self.respawn is not None and self.respawn[0] == self.index:
+                at = next((s for s in self.stations if s.name == self.respawn[1]), at)
+            c.pos = at.pos + _np((0, 0, -(at.size + 120.0)))
+            c.yaw = _bearing(c.pos, (0, 0, 0))
+        c.speed = 0.0
+        self.state = "play"
+        self.visited.add(self.index)
+        if not self.started:
+            self.started = True
+            if self.st.get("intro"):
+                self.say(self.st["intro"], 6.0)
+            self.scripts.call("on_start", self)
+        if self.msg_t <= 0 or self.time > 1.0:
+            self.say(plan["name"], 3.0)
+        self.scripts.call("on_system", self, plan)
+
+    # ------------------------------------------------------------------ the world
+    def pirates(self):
+        return [f for f in self.foes if f.alive]
+
+    def spawn_pirate(self, cls="fighter", near=None, name=None, tier=1):
+        """A pirate of a hull class near a point (default: ahead of the player, out of sight)."""
+        c = self.craft
+        at = _np(near) if near is not None else c.pos + c.forward() * 900.0
+        d = _sy().stock(cls, style=self.st.get("style", "augmented"), trim="armour_black", tier=tier,
+                        seed=random.randrange(1 << 20), name=name or f"Pirate {cls}")
+        p = Craft(self, d, at + _np((random.uniform(-80, 80), 0, random.uniform(-80, 80))), random.uniform(0, 360),
+                  "pirate", name or f"Pirate {cls}")
+        p.angry = True
+        self.foes.append(p)
+        return p
+
+    def destroyed(self, ship, by):
+        self.fx.spawn("explosion", ship.pos, size=ship.radius * 2.5)
+        self.fx.spawn("debris", ship.pos, size=ship.radius * 2.0)
+        self.play("explosion" if ship.radius > 12 else "small_explosion", 0.9, at=ship.pos)
+        if ship is self.craft:
+            self.state = "dead"
+            self.result = f"{ship.name} is lost."
+            return
+        if self.target is ship:
+            self.target = None
+        gold = ship.worth
+        self.player.gold += gold
+        bits = [f"+{gold} credits"]
+        if random.random() < (1.0 if ship.boss else 0.2):
+            fam = self.blueprint()
+            if fam:
+                bits.append(f"the blueprint for {fam}")
+        self.say(f"{ship.name} destroyed: " + ", ".join(bits))
+        self.scripts.call("on_kill", self, ship)
+        if ship.boss and self.st.get("goal") == "flagship":
+            self.win(self.st.get("won_text") or f"{ship.name.capitalize()} is destroyed. The lanes are safe.")
+
+    def blueprint(self):
+        """Unlocks a part family the player hasn't got (a random one); its name, or None."""
+        sy, h = _sy(), self.ships
+        if h.parts is None:
+            return None
+        have = {sy.PARTS[p]["family"] for p in h.parts}
+        left = [f for f in sy.FAMILIES if f not in have and sy.FAMILIES[f].get("era", "scifi") == "scifi"]
+        if not left:
+            return None
+        fam = random.choice(left)
+        h.unlock(fam)
+        return sy.FAMILIES[fam]["name"].lower() + " parts"
+
+    def win(self, text="You win!"):
+        if self.state in ("won", "dead"):
+            return
+        self.state, self.result = "won", text
+        self.play("ui_confirm")
+        self.scripts.call("on_won", self)
+
+    def nearest(self, things, within):
+        c = self.craft
+        best, bd = None, within
+        for t in things:
+            d = _dist(c.pos, t.pos) - getattr(t, "size", 0.0)
+            if d < bd:
+                best, bd = t, d
+        return best
+
+    def usable(self):
+        """The station or gate USE would dock at or jump through, or None."""
+        c = self.craft
+        for t in self.stations + self.gates:
+            if _dist(c.pos, t.pos) < t.reach:
+                return t
+        return None
+
+    def use(self):
+        t = self.usable()
+        if t is None:
+            self.say("Nothing to dock with here: fly up to a station or a gate.", 2.5)
+            return
+        if t.kind == "gate":
+            self.play("magic_explosion", 0.7)
+            self.say(f"Jumping to {t.plan['to_name']}...")
+            self.goto(t.plan["to"], came_from=self.index)
+            return
+        if self.pirates() and any(_dist(p.pos, self.craft.pos) < AGGRO * 0.6 for p in self.pirates()):
+            self.say("Pirates are too close to dock.", 2.5)
+            self.play("ui_error")
+            return
+        self.docked = t
+        self.craft.speed = 0.0
+        self.respawn = (self.index, t.name)
+        self.ships.yard = t
+        self.play("ui_confirm", 0.6)
+        self.scripts.call("on_dock", self, t)
+
+    def undock(self):
+        self.docked = None
+        self.ships.close()
+
+    # what a docked station does (its window's buttons; scripts may call these too)
+    def repair_cost(self):
+        c = self.craft
+        return int((c.max_hull - c.hull) * 2)
+
+    def repair(self):
+        """Mends the hull, as far as the credits go."""
+        c, p, cost = self.craft, self.player, self.repair_cost()
+        if cost <= 0:
+            return
+        if p.gold >= cost:
+            p.gold -= cost
+            c.hull = c.max_hull
+            self.play("coin")
+        else:
+            pay = p.gold // 2
+            c.hull = min(c.max_hull, c.hull + pay / 2)
+            p.gold -= pay
+            self.say("You can only pay for some of it.")
+
+    def ore_price(self):
+        """Credits a tonne of ore fetches here (half as much again at a mining station)."""
+        role = self.docked.role if self.docked is not None else "port"
+        return int(self.st.get("ore_price", 40) * (1.5 if role == "mining" else 1.0))
+
+    def sell_ore(self):
+        c = self.craft
+        if c.cargo > 0:
+            self.player.gold += c.cargo * self.ore_price()
+            c.cargo = 0
+            self.play("coin")
+
+    def salvage(self):
+        """Strips the docked derelict, once: credits and maybe a blueprint."""
+        t = self.docked
+        if t is None or t.name in self.salvaged:
+            return
+        self.salvaged.add(t.name)
+        gold = random.randint(150, 400)
+        self.player.gold += gold
+        fam = self.blueprint()
+        self.say(f"Salvage: +{gold} credits" + (f" and the blueprint for {fam}" if fam else ""))
+        self.play("coin")
+
+    def offers(self):
+        """The part families the docked research station sells blueprints for (up to four)."""
+        t, h, sy = self.docked, self.ships, _sy()
+        if t is None or h.parts is None:
+            return []
+        have = {sy.PARTS[q]["family"] for q in h.parts}
+        rng = random.Random(f"{t.name}-{self.index}")
+        offer = [fam for fam in sy.FAMILIES if fam not in have and sy.FAMILIES[fam].get("era") == "scifi"]
+        rng.shuffle(offer)
+        return offer[:4]
+
+    def research(self, fam):
+        """Buys a part family's blueprint (6 times its cost); True if bought."""
+        sy, p = _sy(), self.player
+        cost = int(sy.FAMILIES[fam]["cost"] * 6)
+        if p.gold < cost:
+            self.say("You can't afford that.")
+            self.play("ui_error")
+            return False
+        p.gold -= cost
+        self.ships.unlock(fam)
+        self.say(f"You can fit {sy.FAMILIES[fam]['name'].lower()} parts now.")
+        self.play("coin")
+        return True
+
+    def respawn_now(self):
+        """After the ship is lost: back at the last station docked at (or the start), mended."""
+        c = self.craft
+        c.alive, c.hull, c.shield, c.cargo = True, c.max_hull, c.max_shield, 0
+        self.goto(self.respawn[0] if self.respawn else int(self.st.get("start", 0)))
+
+    # ------------------------------------------------------------------ each frame
+    def controls(self):
+        k = self.keys
+        mx, my = self.stick.value
+        mx += k.any("d", "right") - k.any("a", "left")
+        my += k.any("s", "down") - k.any("w", "up")
+        return max(-1.0, min(1.0, mx)), max(-1.0, min(1.0, my))
+
+    def step(self, dt):
+        c, k = self.craft, self.keys
+        self.time += dt
+        self.msg_t -= dt
+        if self.ships.ship is not self._ship_ref:            # refitted or bought: fly the new one
+            self._new_craft()
+            c = self.craft
+        if k.tap("m"):
+            self.map_open = not self.map_open
+        busy = self.docked is not None or self.map_open
+        mx, my = self.controls()
+        if not busy:
+            self._throttle = max(0.0, min(1.0, self._throttle - my * dt * 0.9))
+            if abs(my) > 0.85 and my > 0:
+                self._throttle = max(0.0, self._throttle - dt)
+        near = [p for p in self.pirates() if _dist(p.pos, c.pos) < AGGRO]
+        want_cruise = (self.cruise_btn.held or k.any("shift_l", "shift_r")) and not busy
+        self.cruise = want_cruise and not near
+        if want_cruise and near and k.tap("shift_l", "shift_r"):
+            self.say("Pirates nearby: no cruising.", 2.0)
+        if busy:
+            c.steer(0.0, 0.0, dt)
+        else:
+            c.steer(mx, self._throttle if not self.cruise else 1.0, dt, self.cruise)
+        self._keep_clear(c)
+        c.recharge(dt)
+        if k.tap("tab"):
+            alive = sorted(self.pirates(), key=lambda p: _dist(p.pos, c.pos))
+            if alive:
+                i = alive.index(self.target) + 1 if self.target in alive else 0
+                self.target = alive[i % len(alive)]
+        if self.target is None or not self.target.alive or _dist(self.target.pos, c.pos) > CALM:
+            self.target = min(near, key=lambda p: _dist(p.pos, c.pos)) if near else None
+        firing = (self.fire_btn.held or k.any("space")) and not busy
+        c.fire(dt, self.target if self.target is not None else self._rock_ahead(), firing)
+        if (self.use_btn.pressed or k.tap("f")) and self.docked is None:
+            self.use()
+        for p in self.pirates():
+            self._pirate(p, dt)
+        self._bolts(dt)
+        for r in self.rocks:
+            r["spin"] += dt * 6.0
+        self.fx.step(dt)
+        if self.st.get("goal") == "credits" and self.player.gold >= int(self.st.get("goal_credits", 0) or 0):
+            self.win(self.st.get("won_text") or f"You have {self.player.gold} credits. You're rich.")
+        self.scripts.call("on_update", self, dt)
+
+    def _rock_ahead(self):
+        """A rock in front, in range, for fixed guns to aim at when no pirate is targeted (mining)."""
+        c = self.craft
+        fwd = c.forward()
+        for r in self.rocks:
+            v = r["pos"] - c.pos
+            d = float(np.linalg.norm(v))
+            if d < 380 and float(np.dot(v / max(d, 1e-3), fwd)) > 0.96:
+                return _Aim(r["pos"])
+        return None
+
+    def _keep_clear(self, ship):
+        """Out of the star, planets, stations and rocks."""
+        for static, m in self.bodies:
+            centre = m[:3, 3]
+            rad = float(np.max(np.asarray(static.bounds[1]) - np.asarray(static.bounds[0]))) * 0.5 * float(m[0, 0])
+            v = ship.pos - centre
+            d = float(np.linalg.norm(v))
+            if d < rad + ship.radius:
+                ship.pos = centre + v / max(d, 1e-3) * (rad + ship.radius)
+                ship.speed *= 0.5
+        for t in self.stations:
+            v = ship.pos - t.pos
+            d = float(np.linalg.norm(v))
+            if d < t.size * 0.8 + ship.radius:
+                ship.pos = t.pos + v / max(d, 1e-3) * (t.size * 0.8 + ship.radius)
+        for r in self.rocks:
+            v = ship.pos - r["pos"]
+            d = float(np.linalg.norm(v))
+            if d < r["size"] + ship.radius:
+                ship.pos = r["pos"] + v / max(d, 1e-3) * (r["size"] + ship.radius)
+                if ship.speed > ship.max_speed * 0.5:
+                    ship.hurt(ship.speed * 0.05)
+                ship.speed *= 0.4
+
+    def _pirate(self, p, dt):
+        c = self.craft
+        d = _dist(p.pos, c.pos)
+        if not p.angry and d < AGGRO and self.docked is None:
+            p.angry = True
+        if p.angry and (d > CALM or self.state != "play"):
+            p.angry = False
+        if p.angry and self.docked is None:
+            reach = max([float(w.get("range", 900)) * RANGE for w in p.weapons] or [300.0])
+            aim = _bearing(p.pos, c.pos)
+            err = _wrap(aim - p.yaw)
+            if d < reach * 0.35:            # too close: peel off
+                err = _wrap(aim + 140.0 - p.yaw)
+            p.steer(-max(-1.0, min(1.0, err / 25.0)), 1.0 if d > reach * 0.6 else 0.55, dt)
+            p.fire(dt, c, abs(_wrap(aim - p.yaw)) < 12.0 and d < reach or
+                   any(w.get("kind") == "turret" for w in p.weapons) and d < reach)
+        else:                               # patrol round home
+            aim = _bearing(p.pos, p.home) + 70.0
+            err = _wrap(aim - p.yaw) if _dist(p.pos, p.home) > 200 else 20.0
+            p.steer(-max(-1.0, min(1.0, err / 30.0)), 0.35, dt)
+        self._keep_clear(p)
+        p.recharge(dt)
+
+    def _bolts(self, dt):
+        keep = []
+        for b in self.bolts:
+            b["pos"] = b["pos"] + b["vel"] * dt
+            b["life"] -= dt
+            if b["life"] <= 0:
+                continue
+            hit = False
+            ships = [self.craft] if b["team"] == "pirate" else self.pirates()
+            for s in ships:
+                if s.alive and _dist(s.pos, b["pos"]) < s.radius:
+                    s.hurt(b["damage"], b["by"])
+                    self.fx.spawn("sparks", b["pos"], size=4.0)
+                    hit = True
+                    break
+            if not hit and b["team"] == "player":
+                for r in self.rocks:
+                    if _dist(r["pos"], b["pos"]) < r["size"]:
+                        hit = True
+                        r["hp"] -= b["damage"]
+                        self.fx.spawn("dust", b["pos"], size=5.0)
+                        if r["hp"] <= 0:
+                            self._broke(r)
+                        break
+            if not hit:
+                keep.append(b)
+        self.bolts = keep
+
+    def _broke(self, r):
+        c = self.craft
+        self.rocks = [x for x in self.rocks if x is not r]   # (== on numpy positions would raise)
+        self.fx.spawn("debris", r["pos"], size=r["size"] * 2)
+        self.play("small_explosion", 0.6, at=r["pos"])
+        ore = int(r["ore"] * (1.0 + c.mining / 4.0))
+        room = c.capacity - c.cargo
+        took = max(0, min(ore, room))
+        c.cargo += took
+        if took:
+            self.play("pickup", 0.6)
+            self.say(f"+{took} t of ore ({c.cargo}/{c.capacity} t)", 2.5)
+        elif c.capacity == 0:
+            self.say("Your ship has no cargo hold to carry ore.", 2.5)
+        else:
+            self.say("The hold is full: sell the ore at a station.", 2.5)
+
+    # ------------------------------------------------------------------ drawing
+    def place_camera(self, f):
+        c, cam = self.craft, self.cam
+        if self.keys.wheel and not imgui.get_io().want_capture_mouse:
+            self.dist = max(0.5, min(4.0, self.dist * (0.88 ** self.keys.wheel)))
+        back = (c.radius * 3.2 + 22.0) * self.dist
+        fwd = c.forward()
+        cam.fov, cam.near, cam.far = 60, max(0.5, c.radius * 0.1), 30000
+        cam.target = c.pos + fwd * c.radius * 2.0
+        cam.position = c.pos - fwd * back + _np((0, back * 0.32, 0))
+
+    def lights(self):
+        L = procgen.renderer().lights
+        c = self.craft
+        to_star = -c.pos / max(1.0, float(np.linalg.norm(c.pos)))
+        col = [v / 255.0 for v in self.system["star"]["colour"]]
+        L.sun_dir = tuple(float(-v) for v in to_star)
+        L.sun = tuple(1.4 * v for v in col)
+        L.ambient = (0.34, 0.34, 0.4)
+        L.fog, L.fog_near, L.fog_far = (0, 0, 0), 1e6, 2e6
+        L.points = [(b["pos"], b["colour"], 30.0) for b in self.bolts[:4]]
+        return L
+
+    def draw_world(self, f):
+        r = procgen.renderer()
+        self.place_camera(f)
+        self.lights()
+        scene.clear((0.0, 0.0, 0.01, 1))
+        r.begin(self.cam, f)
+        if self.sky is not None:
+            self.sky.draw(r)
+        for static, m in self.bodies:
+            static.draw(r, m)
+        for t in self.stations + self.gates:
+            t.draw(r)
+        eye = self.cam.position
+        for rk in self.rocks:
+            if _dist(rk["pos"], eye) < 4000:
+                rk["static"].draw(r, procgen.yaw_matrix(*rk["pos"], rk["spin"], rk["scale"]))
+        for p in self.pirates():
+            if _dist(p.pos, eye) < 6000:
+                p.draw(r)
+        if self.craft.alive:
+            self.craft.draw(r)
+        if self._ball is None:
+            self._ball = scene.Mesh.sphere(1.0, 8, 5)
+        for b in self.bolts:
+            v = b["vel"] / BOLT_SPEED
+            for k in range(3):        # a short streak
+                q = b["pos"] - v * k * 2.2
+                r.draw(self._ball, scene.translate(*q) @ scene.scale(b["size"] * (1 - k * 0.25)), None,
+                       b["colour"], glow=1.5)
+        if self.target is not None and self.target.alive:     # a ring over the target
+            q = self.target.pos + _np((0, self.target.radius * 1.4, 0))
+            r.draw(self._ball, scene.translate(*q) @ scene.scale(2.5), None, (1.0, 0.3, 0.3), glow=1.5)
+        self.fx.draw(r)
+        r.end()
+
+    def hud(self, f):
+        c, p = self.craft, self.player
+        s = self.pad.scale
+        imgui.set_next_window_pos((10, 10))
+        imgui.set_next_window_bg_alpha(0.45)
+        imgui.begin("##spacehud", None, imgui.WindowFlags_.no_decoration | imgui.WindowFlags_.always_auto_resize
+                    | imgui.WindowFlags_.no_saved_settings)
+        imgui.text(f"{self.system['name']}   Credits {p.gold}   Pirates {len(self.pirates())}")
+        imgui.text(f"{c.name} ({c.design['class']})   {c.speed:.0f} m/s" + ("  CRUISE" if self.cruise else ""))
+        for label, v, top, col in (("Shield", c.shield, c.max_shield, (0.35, 0.65, 1.0, 1)),
+                                   ("Hull", c.hull, c.max_hull, (0.85, 0.25, 0.2, 1))):
+            imgui.push_style_color(imgui.Col_.plot_histogram, col)
+            imgui.progress_bar(v / max(1.0, top), (220 * s, 0), f"{label} {int(v)} / {int(top)}")
+            imgui.pop_style_color()
+        imgui.progress_bar(getattr(self, "_throttle", 0.0), (220 * s, 0), "Throttle")
+        if c.capacity:
+            imgui.text(f"Ore {c.cargo} / {c.capacity} t")
+        t = self.target
+        if t is not None and t.alive:
+            imgui.text_colored((1, 0.5, 0.45, 1), f"Target: {t.name}  {int(_dist(t.pos, c.pos))} m  "
+                                                  f"hull {int(t.hull)} shield {int(t.shield)}")
+        if self.st.get("goal") == "flagship":
+            k = sp.flagship_system(self.st)
+            where = f" in {self._galaxy().systems[k]['name']}" if k in self.visited else ""
+            imgui.text_disabled(f"Destroy the pirate flagship{where}")
+        elif self.st.get("goal") == "credits":
+            imgui.text_disabled(f"Goal: {int(self.st.get('goal_credits', 0))} credits")
+        if self.msg_t > 0:
+            imgui.text_wrapped(self.msg)
+        u = self.usable()
+        if u is not None and self.docked is None:
+            imgui.text(f"USE (F): {'dock at' if u.kind == 'station' else 'jump to'} "
+                       f"{u.name if u.kind == 'station' else u.plan['to_name']}")
+        if imgui.button("Map (M)"):
+            self.map_open = not self.map_open
+        if self.editor:
+            imgui.same_line()
+            if imgui.button("Stop (Esc)"):
+                self.running = False
+        imgui.end()
+        self.radar(f)
+        dl = imgui.get_foreground_draw_list()
+        for btn, label in ((self.fire_btn, "FIRE"), (self.use_btn, "USE"), (self.cruise_btn, "CRUISE")):
+            x0, y0, x1, y1 = btn.rect()
+            dl.add_circle_filled(((x0 + x1) / 2, (y0 + y1) / 2), min(x1 - x0, y1 - y0) * 0.35,
+                                 imgui.color_u32(1, 1, 1, 0.25 if btn.held else 0.12))
+            dl.add_text(((x0 + x1) / 2 - 4 * len(label), (y0 + y1) / 2 - 7), imgui.color_u32(1, 1, 1, 0.8), label)
+        if self.map_open:
+            self.galaxy_window(f)
+        if self.docked is not None:
+            self.station_window(f)
+        self._errors(f)
+
+    def radar(self, f):
+        c = self.craft
+        s = self.pad.scale
+        R = 70 * s
+        cx, cy = f.width - R - 12 * s, R + 12 * s
+        dl = imgui.get_foreground_draw_list()
+        dl.add_circle_filled((cx, cy), R, imgui.color_u32(0.02, 0.05, 0.08, 0.6))
+        dl.add_circle((cx, cy), R, imgui.color_u32(0.4, 0.7, 0.9, 0.6), 0, 1.5)
+        span = 3000.0
+        h = math.radians(c.yaw)
+
+        def dot(pos, col, size=3.0):
+            v = _np(pos) - c.pos
+            x, z = float(v[0]), float(v[2])
+            rx, rz = -(x * math.cos(h) - z * math.sin(h)), x * math.sin(h) + z * math.cos(h)
+            d = math.hypot(rx, rz)
+            if d > span:
+                rx, rz = rx / d * span, rz / d * span
+            dl.add_circle_filled((cx + rx / span * R, cy - rz / span * R), size * s, imgui.color_u32(*col))
+        dot((0, 0, 0), (1.0, 0.9, 0.4, 0.9), 4)
+        for b in self.system["bodies"]:
+            dot(b["pos"], (0.5, 0.55, 0.6, 0.5), 2)
+        for r in self.rocks:
+            dot(r["pos"], (0.6, 0.55, 0.5, 0.6), 1.5)
+        for t in self.stations:
+            dot(t.pos, (0.3, 0.9, 1.0, 1.0), 3.5)
+        for g in self.gates:
+            dot(g.pos, (0.4, 1.0, 0.5, 1.0), 3.5)
+        for p in self.pirates():
+            dot(p.pos, (1.0, 0.3, 0.25, 1.0), 3 if not p.boss else 5)
+        dl.add_triangle_filled((cx, cy - 6 * s), (cx - 4 * s, cy + 4 * s), (cx + 4 * s, cy + 4 * s),
+                               imgui.color_u32(1, 1, 1, 1))
+
+    def _galaxy(self):
+        return sp.galaxy(self.st)
+
+    def galaxy_window(self, f):
+        g = self._galaxy()
+        s = self.pad.scale
+        size = min(f.width, f.height) * 0.7
+        self._centred(f, "Galaxy##map", size + 20 * s)
+        x0, y0 = imgui.get_cursor_screen_pos()
+        dl = imgui.get_window_draw_list()
+        pts = np.array([[s_["pos"][0], s_["pos"][2]] for s_ in g.systems], dtype=float)
+        lo, hi = pts.min(0), pts.max(0)
+        span = max(1e-3, float(np.max(hi - lo)))
+
+        def at(k):
+            q = (pts[k] - lo) / span
+            return x0 + 14 * s + q[0] * (size - 28 * s), y0 + 14 * s + q[1] * (size - 28 * s)
+        dl.add_rect_filled((x0, y0), (x0 + size, y0 + size), imgui.color_u32(0.02, 0.02, 0.05, 1))
+        for a, b in g.lanes:
+            dl.add_line(at(a), at(b), imgui.color_u32(0.4, 0.5, 0.7, 0.6), 1.5)
+        boss = sp.flagship_system(self.st) if self.st.get("goal") == "flagship" else None
+        for k, sysd in enumerate(g.systems):
+            x, y = at(k)
+            col = (0.3, 1.0, 0.5, 1) if k == self.index else (0.85, 0.85, 0.9, 1) if k in self.visited \
+                else (0.5, 0.5, 0.6, 1)
+            dl.add_circle_filled((x, y), 5 * s if k == self.index else 3.5 * s, imgui.color_u32(*col))
+            if k == boss and k in self.visited:
+                dl.add_circle((x, y), 9 * s, imgui.color_u32(1, 0.3, 0.3, 1), 0, 2)
+            dl.add_text((x + 7 * s, y - 7 * s), imgui.color_u32(*col), sysd["name"])
+        imgui.dummy((size, size))
+        imgui.text_disabled("Gates follow the lanes. Green: you are here.")
+        if imgui.button("Close (M)", (-1, 0)):
+            self.map_open = False
+        imgui.end()
+
+    def station_window(self, f):
+        t, c, p, h = self.docked, self.craft, self.player, self.ships
+        sy = _sy()
+        self._centred(f, f"{t.name}##station", 460)
+        imgui.text_disabled(sp.ROLE_NAMES.get(t.role, t.role))
+        imgui.text(f"Credits {p.gold}")
+        if t.role == "derelict":
+            if t.name in self.salvaged:
+                imgui.text_disabled("Stripped bare.")
+            elif imgui.button("Salvage", (-1, 0)):
+                self.salvage()
+        else:
+            cost = self.repair_cost()
+            imgui.begin_disabled(cost <= 0)
+            if imgui.button(f"Repair the hull ({cost} credits)" if cost > 0 else "The hull is sound", (-1, 0)):
+                self.repair()
+            imgui.end_disabled()
+            price = self.ore_price()
+            imgui.begin_disabled(c.cargo <= 0)
+            if imgui.button(f"Sell {c.cargo} t of ore ({c.cargo * price} credits)" if c.cargo else
+                            f"No ore to sell ({price} a tonne here)", (-1, 0)):
+                self.sell_ore()
+            imgui.end_disabled()
+        if t.role == "shipyard":
+            imgui.separator_text("Shipyard")
+            if imgui.button("Refit your ship", (-1, 0)):
+                h.refit()
+            mine = h.ship.get("name") if h.ship else None
+            for k, d in enumerate([d for d in ships_mod.sold(h.st, t.props) if d.get("name") != mine]):
+                pay = h.price_of(d)
+                if imgui.button(f"{d.get('name')} ({d['class']})  " +
+                                (f"{pay} credits" if pay >= 0 else f"you get {-pay}") + f"##buy{k}", (-1, 0)):
+                    h.buy(d)
+                if imgui.is_item_hovered():
+                    s_ = sy.stats(d)
+                    imgui.set_tooltip(f"hull {s_['hull']:.0f}  shield {s_['shield']:.0f}  speed {s_['speed']:.0f}  "
+                                      f"damage/s {s_['dps']:.0f}  cargo {s_['cargo']:.0f}")
+        if t.role == "research" and h.parts is not None:
+            imgui.separator_text("Blueprints")
+            for fam in self.offers():
+                cost = int(sy.FAMILIES[fam]["cost"] * 6)
+                if imgui.button(f"{sy.FAMILIES[fam]['name']} parts  ({cost} credits)##bp{fam}", (-1, 0)):
+                    self.research(fam)
+        if imgui.button("Undock (Esc)", (-1, 0)):
+            self.undock()
+        imgui.end()
+
+    def _errors(self, f):
+        if not self.scripts.errors:
+            return
+        imgui.set_next_window_pos((10, f.height - 10), imgui.Cond_.always, (0.0, 1.0))
+        imgui.begin("Script errors##space", None, imgui.WindowFlags_.always_auto_resize
+                    | imgui.WindowFlags_.no_saved_settings)
+        for e in self.scripts.errors[-3:]:
+            imgui.text_colored((1, 0.5, 0.4, 1), str(e)[:300])
+        imgui.end()
+
+    def screens(self, f):
+        if self.state in ("dead", "won"):
+            self._centred(f, "You win!##end" if self.state == "won" else "Ship lost##end")
+            imgui.text_wrapped(self.result)
+            if self.state == "dead" and imgui.button("Try again", (-1, 48)):
+                self.respawn_now()
+            if imgui.button("Back to the editor" if self.editor else "Play again", (-1, 40)):
+                if self.editor:
+                    self.running = False
+                else:
+                    self.finish()
+                    self.__init__(self.project, self.view, self.ui)
+            imgui.end()
+
+    def frame(self, f):
+        """Steps and draws one frame; False once the game should stop."""
+        if not self.running:
+            return False
+        if self.ships.designer is not None:            # a refit: the designer has the view
+            return self.ships.frame(f)
+        if self.state == "loading":
+            if not self.loader.run():
+                self.loader.screen(f, self.ui, (0.0, 0.0, 0.02, 1), self.loading_name)
+                self.keys.end_frame()
+                return True
+            self._enter(self.loader.result)
+        dt = min(f.dt, 0.05)
+        if self.state == "play":
+            self.step(dt)
+        else:
+            self.fx.step(dt)
+        if self.state == "loading":                     # a jump started this frame
+            self.keys.end_frame()
+            return True
+        self.draw_world(f)
+        self.ui.new_frame(f)
+        self.hud(f)
+        self.screens(f)
+        self.ui.render()
+        if self.keys.tap("escape"):
+            if self.docked is not None:
+                self.undock()
+            elif self.map_open:
+                self.map_open = False
+            elif self.editor:
+                self.running = False
+        self.keys.end_frame()
+        if not self.running:
+            self.finish()
+        return self.running
+
+    def finish(self):
+        """Lets go of the touch controls (the editor calls this when play stops)."""
+        for o in self.owners:
+            self.pad.remove(o)
+        self.owners = []
+        self.running = False
+
+
+def play(project, title=None):
+    """Plays a space project in a window of its own."""
+    from andopy_gui import gl
+    view = gl.window(title or project.title)
+    ui = imgui.Renderer(view)
+    game = Flight(project, view, ui)
+    gl.run(view, game.frame)

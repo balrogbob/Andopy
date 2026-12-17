@@ -1,6 +1,6 @@
 """Andopy's game maker: games made of generated levels, things placed in them, and Python scripts, played
-in first person, third person or as a commander, or as 2D role-playing games (top-down or isometric), on a
-phone or a PC.
+in first person, third person or as a commander, as 2D role-playing games (top-down or isometric), or as
+space games (a ship flown between star systems), on a phone or a PC.
 
     from andopy_gui import maker
     maker.edit("games/crawler", preset="crypt")     # the editor (makes the project from a preset if it's new)
@@ -20,7 +20,8 @@ and set an entity's script to "shrine.py:Shrine". Modules: project (the format, 
 ready-made games), world (levels from procibattle's generators), entities (the behaviours), activities
 (mining, farming, husbandry and crafting), factory (belts, machines and building), ships (ship designs,
 shipyards and blueprints), modes (controls and cameras), runtime (the game), rpg2d (2D role-playing games),
-editor (the editor), export (a standalone game, and levels for engines).
+space, space_play and space_edit (space games: the format, the game and the editor's designer), editor
+(the editor), export (a standalone game, and levels for engines).
 """
 
 from andopy_gui.maker.project import Project, load, new

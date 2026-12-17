@@ -12,7 +12,8 @@ camera, HUD or level loader: the maker has them. Write scripts and edit `game.js
 ```python
 from andopy_gui.maker import project
 p = project.new("games/mine", preset="crypt")     # presets: crypt, village, skirmish, contact, frontier,
-                                                  # whiteout, homestead, delve, works, claim, bramble
+                                                  # whiteout, homestead, delve, works, claim, bramble,
+                                                  # hollowstar
 p = project.load("games/mine")
 lv = p.levels[0]
 p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
@@ -277,10 +278,43 @@ A place on a wall or door moves to the nearest free tile. Scripts get `on_start(
 `game.win_game(text)`. Bramblereach (`bramble`) is the preset; `rpg2d.build_world(st)` gives the world with
 the places on it, without a window.
 
+## Space games
+
+Mode `"space"` flies a ship between star systems (`andopy_gui.maker.space_play`; the format and galaxy are
+`andopy_gui.maker.space`, GL-free). Its levels aren't used; `game.json` keeps it in `"space"`, and the ship
+comes from `"ships"` (the player's design; a stock scout if none):
+
+```python
+st = p.data["space"]                       # project.space_settings(p.data) fills in what's missing
+st["galaxy"].update(seed=7, shape="cluster", systems=8)   # shapes: project.SPACE_SHAPES; 2-60 systems
+st.update(start=0, credits=600, pirates=1.0, danger=1, style="augmented", ore_price=40,
+          goal="flagship", intro="...", won_text="...")  # goal: "flagship", "credits" (goal_credits), "none"
+from andopy_gui.maker import space
+space.system(space.settings(p), 3)         # a system's plan: star, bodies, stations, gates, rocks, pirates
+space.jumps(space.settings(p))             # jumps from the start to each system
+```
+
+Each system has a star and worlds, stations (roles from their kind: `"shipyard"`, `"mining"`, `"research"`,
+`"derelict"`, `"port"`), a gate for each lane and asteroid belts. Pirates get more and tougher with jumps
+from the start (`pirates` scales the count, `danger` the level); the furthest system holds the boss
+flagship. Controls: the stick or A/D turns, W/S throttle, FIRE (Space) fires, USE (F) docks or jumps,
+CRUISE (Shift) when no pirate is near, Tab cycles targets, M the galaxy map. Kills pay the ship's worth
+and may drop a blueprint (the boss always does). Docked: repair, sell ore (x1.5 at mining stations),
+refit and buy ships at shipyards, blueprints at research stations, salvage a derelict once. A lost ship
+comes back at the last dock. The editor's Galaxy tab sets the galaxy and lists systems; tap one on the
+map, then Play here.
+
+Scripts get `on_start(game)`, `on_system(game, plan)`, `on_update(game, dt)`, `on_dock(game, station)`,
+`on_kill(game, ship)`, `on_won(game)`, and `on_refit`/`on_ship`. `game` is the `space_play.Flight`:
+`game.say(text)`, `game.flags`, `game.player.gold`, `game.craft` (hull, shield, cargo, capacity),
+`game.ships` (the Hangar), `game.system`, `game.pirates()`, `game.spawn_pirate("frigate", tier=2)`,
+`game.jump(k)`, `game.win(text)`; docked, `game.repair()`, `game.sell_ore()`, `game.research(family)`.
+Hollowstar Run (`hollowstar`) is the preset.
+
 ## game.json
 
-- `mode`: `"first_person"`, `"third_person"`, `"commander"` (top-down; you order units about) or
-  `"rpg2d"` (a 2D RPG: see above).
+- `mode`: `"first_person"`, `"third_person"`, `"commander"` (top-down; you order units about),
+  `"rpg2d"` (a 2D RPG) or `"space"` (a space game): see above.
 - `player`: `{"model": {asset, variant, seed}, "health", "speed", "attack": {"kind": "bolt"|"melee",
   "damage", "rate", "range"}, "viewmodel"}`.
 - `army` (commander mode): `[{"name", "model", "count", "health", "damage", "range", "speed", "cost"}]`.

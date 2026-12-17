@@ -136,6 +136,7 @@ class Editor:
         self.view2d = False              # the view: the level in 3D, or from above as sprites (maker.map2d)
         self.preview = None              # map2d.Preview, made the first time the 2D view is shown
         self._designer = None            # rpg2d.Designer, for a 2D RPG
+        self._space = None               # space_edit.Designer, for a space game
         self.ship_designer = None        # andopy_gui.shipyard.Designer on one of the game's ships, while open
         self.ship_sel, self.new_class, self.new_mode = None, "fighter", "standard"
         self._ship_prices = {}
@@ -154,6 +155,21 @@ class Editor:
             from andopy_gui.maker import rpg2d
             self._designer = rpg2d.Designer(self)
         return self._designer
+
+    @property
+    def space(self):
+        """The space designer (maker.space_edit.Designer) when the game is a space game, else None."""
+        if self.project.mode != "space":
+            return None
+        if self._space is None:
+            from andopy_gui.maker import space_edit
+            self._space = space_edit.Designer(self)
+        return self._space
+
+    @property
+    def map_side(self):
+        """What has the view instead of a 3D level: the 2D RPG's or the space game's designer, or None."""
+        return self.rpg if self.rpg is not None else self.space
 
     @property
     def spec(self):
@@ -285,8 +301,8 @@ class Editor:
         return self._pick(x, y)
 
     def _down(self, f):
-        if self.rpg is not None:
-            self.rpg.down(f)
+        if self.map_side is not None:
+            self.map_side.down(f)
             return
         self.fingers[f.id] = f
         if len(self.fingers) == 2:
@@ -297,8 +313,8 @@ class Editor:
             self.drag = f.id
 
     def _move(self, f):
-        if self.rpg is not None:
-            self.rpg.move(f)
+        if self.map_side is not None:
+            self.map_side.move(f)
             return
         s = self.pad.scale
         if self.view2d and self.preview is not None:
@@ -348,8 +364,8 @@ class Editor:
             pv.pan(f.x - f._px, f.y - f._py)
 
     def _up(self, f):
-        if self.rpg is not None:
-            self.rpg.up(f)
+        if self.map_side is not None:
+            self.map_side.up(f)
             return
         self.fingers.pop(f.id, None)
         if len(self.fingers) < 2:
@@ -458,7 +474,7 @@ class Editor:
         if imgui.button("Save"):
             self.save()
         imgui.same_line()
-        if imgui.button("Play here" if self.rpg is not None else "Play level"):
+        if imgui.button("Play here" if self.map_side is not None else "Play level"):
             self.play(self.k, here=True)
         imgui.same_line()
         if imgui.button("Play game"):
@@ -471,6 +487,9 @@ class Editor:
                     ("Ships", self.ships_tab), ("Scripts", self.scripts_tab))
             if self.rpg is not None:
                 tabs = (("Game", self.game_tab), ("World", self.rpg.world_tab), ("Places", self.rpg.places_tab),
+                        ("Scripts", self.scripts_tab))
+            elif self.space is not None:
+                tabs = (("Game", self.game_tab), ("Galaxy", self.space.galaxy_tab), ("Ships", self.ships_tab),
                         ("Scripts", self.scripts_tab))
             for name, fn in tabs:
                 flags = imgui.TabItemFlags_.set_selected if self.tab == name and self._jump else 0
@@ -495,8 +514,11 @@ class Editor:
             if mode == "rpg2d":
                 proj.rpg2d_settings(d)
                 self.tab = "Game"
-        if self.rpg is not None:
-            self.rpg.game_fields()
+            if mode == "space":
+                proj.space_settings(d)
+                self.tab = "Game"
+        if self.map_side is not None:
+            self.map_side.game_fields()
             self.export_fields(("andopy",), ["Andopy game (runs on its own)"])
             return
         imgui.separator_text("Player")
@@ -1082,6 +1104,8 @@ class Editor:
                     if self.rpg is not None:
                         from andopy_gui.maker import rpg2d
                         self.script_text, self.script_dirty = rpg2d.NEW_SCRIPT, True
+                    elif self.space is not None:
+                        self.script_text, self.script_dirty = SPACE_SCRIPT, True
                     else:
                         self.script_text, self.script_dirty = NEW_SCRIPT, True
                     self.save_script()
@@ -1115,6 +1139,12 @@ class Editor:
             start = self.rpg.start_here(self.frame_) if here and self.frame_ is not None else None
             self.rpg.fingers.clear()
             self.game = rpg2d.Play(self.project, self.view, self.ui, editor=True, start=start)
+            return
+        if self.space is not None:
+            from andopy_gui.maker import space_play
+            self.space.fingers.clear()
+            self.game = space_play.Flight(self.project, self.view, self.ui, editor=True,
+                                          start=self.space.start_here() if here else None)
             return
         prepared = {i: lv for i, lv in self.built.items() if lv.key == world.level_key(self.project.levels[i])}
         self.game = runtime.Game(self.project, self.view, self.ui, level=k, editor=True, prepared=prepared)
@@ -1190,7 +1220,7 @@ class Editor:
             if not self.ship_designer.frame(f):
                 self.ship_designer = None
             return True
-        if self.rpg is not None:
+        if self.map_side is not None:
             return self._rpg_frame(f)
         if self._build_step(f):
             self.keys.end_frame()
@@ -1223,22 +1253,41 @@ class Editor:
 
 
     def _rpg_frame(self, f):
-        """A frame of the editor on a 2D RPG: the map shown on the right, the panel on the left."""
+        """A frame of the editor on a 2D RPG or a space game: its map on the right, the panel on the left."""
+        side = self.map_side
         self._export_step()
         if self.keys.held & {"control_l", "control_r"} and self.keys.tap("s"):
             self.save()
         if self.keys.wheel and not imgui.get_io().want_capture_mouse:
-            self.rpg.wheel(self.keys.wheel)
-        scene.clear((0.06, 0.07, 0.07, 1))
+            side.wheel(self.keys.wheel)
+        scene.clear((0.06, 0.07, 0.07, 1) if self.rpg is not None else (0.01, 0.01, 0.03, 1))
         self.ui.new_frame(f)
-        self.rpg.draw(f)
+        side.draw(f)
         self._jump = self.tab != getattr(self, "_shown_tab", self.tab)
         self.panel(f)
         self._shown_tab = self.tab
-        self.rpg.overlay(f)
+        side.overlay(f)
         self.ui.render()
         self.keys.end_frame()
         return True
+
+
+SPACE_SCRIPT = '''"""This space game's hooks: the game is the maker.space_play.Flight."""
+
+
+def on_start(game):
+    game.say("Engines warm. Mind the pirates past the first gate.")
+
+
+def on_system(game, system):
+    if system["jumps"] >= 3:
+        game.say(f"{system['name']}: deep in pirate space.")
+
+
+def on_kill(game, ship):
+    if ship.boss:
+        game.say("Their flagship is gone!")
+'''
 
 
 NEW_SCRIPT = '''"""Behaviour for this game's things. Set a thing's script to "<file>.py:<Class>" to use a class here."""

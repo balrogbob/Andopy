@@ -1295,6 +1295,10 @@ def play(folder_or_project, title=None):
         from andopy_gui.maker import rpg2d
         rpg2d.play(p, title)
         return
+    if p.mode == "space":
+        from andopy_gui.maker import space_play
+        space_play.play(p, title)
+        return
     view = gl.window(title or p.title)
     ui = imgui.Renderer(view)
     game = Game(p, view, ui)

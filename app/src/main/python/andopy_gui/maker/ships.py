@@ -11,9 +11,10 @@ game.json's "ships":
     unlocked    None: every part may be fitted; or a list of part ids and families ("thruster") the player
                 starts with; blueprints (a pickup's "part") and scripts unlock more
 
-A shipyard (entity kind "shipyard", USE) offers a refit of the player's ship in the designer, under the game's
-rules (the parts they have unlocked, their gold, the ship's class and mode), and sells the designs in its
-"sells" ("*": all of them), taking the old ship in part exchange at 60% of its price. While its menu or
+A shipyard (entity kind "shipyard", USE; the class is entities.Shipyard) offers a refit of the player's ship
+in the designer, under the game's rules (the parts they have unlocked, their gold, the ship's class and
+mode), and sells the designs in its "sells" ("*": all of them), taking the old ship in part exchange at 60%
+of its price. While its menu or
 the designer is open the game waits.
 
 In a running game, game.ships is the player's Hangar:
@@ -29,12 +30,26 @@ and scripts can have on_refit(game, design, cost) and on_ship(game, design, pric
 import copy
 import json
 
-from andopy_gui import imgui, procgen
-from andopy_gui.maker import entities as _entities
-from andopy_gui.maker.entities import Behaviour
+import importlib
+
 from andopy_gui.maker import project as _proj
 
 ERAS = _proj.SHIP_ERAS
+
+
+class _Later:
+    """A module imported when first used: the format and presets need no GL, the game does."""
+
+    def __init__(self, name):
+        self._name, self._mod = name, None
+
+    def __getattr__(self, key):
+        if self._mod is None:
+            self._mod = importlib.import_module(self._name)
+        return getattr(self._mod, key)
+
+
+imgui, procgen = _Later("andopy_gui.imgui"), _Later("andopy_gui.procgen")
 
 
 def _sy():
@@ -253,26 +268,3 @@ class Hangar:
             for _, mesh in self._model[1].meshes:
                 mesh.delete()
             self._model = None
-
-
-class Shipyard(Behaviour):
-    """A shipyard (USE): its menu refits the player's ship and sells the game's designs. With props
-    "dock" true it shows the player's ship (else its own model)."""
-    kind = "shipyard"
-    reach = 3.0
-
-    def use(self, by):
-        if by is self.game.player:
-            self.game.ships.open(self)
-
-    def draw(self, r):
-        ships = getattr(self.game, "ships", None)
-        model = ships.model() if ships is not None and self.props.get("dock") else None
-        if model is None:
-            super().draw(r)
-        elif self.visible:
-            model.draw(r, self.matrix())
-
-
-KINDS = {"shipyard": Shipyard}
-_entities.KINDS.update(KINDS)

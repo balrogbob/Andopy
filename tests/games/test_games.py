@@ -1061,6 +1061,40 @@ def test_ship_designer():
         check(f"ship designer: {name} is drawn", busy(shot(name)) > 10)
 
 
+def test_hollowstar_run():
+    """Hollowstar Run: the space example saves its maker project, loads the start system and flies."""
+    import tempfile
+    ws = tempfile.mkdtemp(prefix="andopy-space-")
+    os.environ["ANDOPY_WORKSPACE"] = ws
+    seen = {}
+
+    def ready(view, g):
+        game = g["game"]
+        seen["state"], seen["index"] = game.state, game.index
+        seen["ship"] = game.ships.ship.get("name") if game.ships.ship else None
+        seen["stations"], seen["gates"] = len(game.stations), len(game.gates)
+        seen["pirates"] = len(game.pirates())
+        seen["z0"] = list(game.craft.pos)
+
+    def flown(view, g):
+        game = g["game"]
+        seen["moved"] = math.dist(game.craft.pos, seen["z0"])
+        seen["speed"] = game.craft.speed
+
+    r = harness.run("hollowstar_run.py", frames=150, size=(960, 540),
+                    save={148: shot("hollowstar_run.png")},
+                    script={110: [ready, ("keydown", "w")], 140: [("keyup", "w")], 146: [flown]})
+    folder = os.path.join(ws, "games", "hollowstar_run")
+    check("hollowstar ran", r.frames == 150)
+    check("hollowstar: saved as a maker project", os.path.exists(os.path.join(folder, "game.json"))
+          and os.path.exists(os.path.join(folder, "scripts", "hollowstar.py")))
+    check("hollowstar: in the start system", seen.get("state") == "play" and seen.get("index") == 0)
+    check("hollowstar: flying the Tern", seen.get("ship") == "Tern")
+    check("hollowstar: stations and a gate", seen.get("stations", 0) >= 1 and seen.get("gates", 0) >= 1)
+    check("hollowstar: W throttles up", seen.get("moved", 0) > 20 and seen.get("speed", 0) > 0)
+    check("hollowstar: the frame is drawn", busy(shot("hollowstar_run.png")) > 10)
+
+
 def busy_texture(target):
     return float(target.read_pixels()[..., :3].astype(float).std())
 

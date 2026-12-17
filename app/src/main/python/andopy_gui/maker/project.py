@@ -12,7 +12,9 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
     title, about          the game's name and a line about it
     mode                  "first_person", "third_person", "commander" (top-down: you command units) or
                           "rpg2d" (a 2D role-playing game, top-down or isometric: see maker/rpg2d.py; its
-                          world, party and hand-placed things are in "rpg2d", and levels aren't used)
+                          world, party and hand-placed things are in "rpg2d", and levels aren't used) or
+                          "space" (fly the player's ship through a generated galaxy: see maker/space.py; its
+                          galaxy, pirates and goal are in "space", and levels aren't used)
     player                {"model": {asset, variant, seed}, "health", "speed", "attack": {...},
                            "viewmodel": {asset, variant} (first person)}
     army                  commander mode: [{"model", "count", "health", "damage", "range", "speed", "cost"}]
@@ -61,9 +63,10 @@ import os
 import re
 
 FORMAT = "andopy.game/1"
-MODES = ("first_person", "third_person", "commander", "rpg2d")
+MODES = ("first_person", "third_person", "commander", "rpg2d", "space")
 MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "commander": "Commander (RTS)",
-              "rpg2d": "2D RPG (top-down or isometric)"}
+              "rpg2d": "2D RPG (top-down or isometric)",
+              "space": "Space (fly a ship between star systems)"}
 
 # level assets the maker offers, with a label; any other walkable asset id works in game.json too
 LEVEL_ASSETS = [
@@ -178,6 +181,42 @@ PLACE_PROPS = {
     "sign": {"text": "North: the old road."},
     "fight": {"foes": ["wolf"], "level": 2, "flag": ""},
 }
+
+
+# the space mode's settings (maker/space.py makes the galaxy, maker/space_play.py plays it)
+SPACE_GOALS = ("flagship", "credits", "none")
+SPACE_SHAPES = ("spiral", "barred", "elliptical", "ring", "irregular", "cluster")
+DEFAULTS_SPACE = {
+    "galaxy": {"seed": 1, "shape": "cluster", "systems": 8},
+    "start": 0, "credits": 400, "pirates": 1.0, "danger": 1, "style": "augmented", "ore_price": 40,
+    "goal": "flagship", "goal_credits": 20000, "intro": "", "won_text": "",
+}
+
+
+def space_settings(data):
+    """A game.json dict's "space" part, with anything missing filled in (in place)."""
+    st = data.setdefault("space", {})
+    for k, v in DEFAULTS_SPACE.items():
+        st.setdefault(k, copy.deepcopy(v))
+    for k, v in DEFAULTS_SPACE["galaxy"].items():
+        st["galaxy"].setdefault(k, v)
+    return st
+
+
+def validate_space(st):
+    """Problems with a "space" dict (a list of strings)."""
+    out = []
+    g = st.get("galaxy") or {}
+    n = int(g.get("systems", 0) or 0)
+    if not 2 <= n <= 60:
+        out.append("space.galaxy.systems should be 2 to 60")
+    if g.get("shape") not in SPACE_SHAPES:
+        out.append(f"space.galaxy.shape should be one of {SPACE_SHAPES}")
+    if not 0 <= int(st.get("start", 0) or 0) < max(n, 1):
+        out.append("space.start should be a system's index")
+    if st.get("goal") not in SPACE_GOALS:
+        out.append(f"space.goal should be one of {SPACE_GOALS}")
+    return out
 
 
 def rpg2d_settings(data):
@@ -354,6 +393,8 @@ def fill_defaults(data):
         data["player"]["attack"].setdefault(k, v)
     if data.get("mode") == "rpg2d":
         rpg2d_settings(data)
+    if data.get("mode") == "space":
+        space_settings(data)
     for i, lv in enumerate(data["levels"]):
         ref = new_level(f"Level {i + 1}")
         for k, v in ref.items():
@@ -408,6 +449,8 @@ def validate(data):
         out.append("a game needs at least one level")
     if data.get("mode") == "rpg2d":
         out += validate_rpg2d(data.get("rpg2d") or {})
+    if data.get("mode") == "space":
+        out += validate_space(data.get("space") or {})
     if data.get("ships"):
         out += validate_ships(data["ships"])
     names = set()

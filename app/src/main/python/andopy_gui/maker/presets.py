@@ -33,6 +33,10 @@
                in Ashwell lost her flock to the wolves on the moor road: beat the pack waiting there and she
                rewards you; a healer sells potions, a sign and a chest are on the way, and the dungeons' bosses
                wait below. Switch the view to isometric in the Game tab.
+    hollowstar Hollowstar Run (space): eight star systems joined by warp gates (maker.space). You fly the Tern,
+               a gunship; pirates thicken the further out you go. Shoot asteroids for ore and sell it,
+               refit at shipyards with the parts you've unlocked (research stations and pirates' wrecks
+               give blueprints), buy a hauler or a frigate, and destroy the raiders' flagship.
     claim      Greyvein Claim (third person): a claim in a world of blocks (maker.digging). Dig and mine the
                blocks themselves; copper, tin and coal seams crop out near the start: build drills on them,
                belt the ore and coal to a furnace and fill the assay office's order of bars.
@@ -45,7 +49,8 @@ from andopy_gui.maker import project as proj
 
 NAMES = {"crypt": "Crypt Crawler", "village": "Village Quest", "skirmish": "Skirmish", "contact": "First Contact",
          "frontier": "Block Frontier", "whiteout": "Whiteout", "homestead": "Hollowfield Farm", "delve": "Copperdeep",
-         "works": "Brasswick Works", "claim": "Greyvein Claim", "bramble": "Bramblereach"}
+         "works": "Brasswick Works", "claim": "Greyvein Claim", "bramble": "Bramblereach",
+         "hollowstar": "Hollowstar Run"}
 ABOUT = {
     "crypt": "First person: down through a crypt, a cave and a tomb. Foes, loot and keys are placed for you.",
     "village": "Third person: a valley village, a captain's quest, wolves in the hills and a crypt below.",
@@ -61,6 +66,8 @@ ABOUT = {
              "near the start and belt their ore to a furnace for the assay office's bars.",
     "bramble": "2D RPG: towns, quests and dungeons in a generated land, turn-based fights, and a wolf pack "
                "on the moor road that Old Wenna wants gone.",
+    "hollowstar": "Space: fly a gunship through eight star systems. Mine asteroids, trade and refit at the "
+                  "stations, and hunt down the raiders' flagship in the furthest system.",
     "works": "Third person: a copper works half built. Link the coal drill to the furnace with belt, build "
              "more drills and furnaces, and fill the crate with bars.",
 }
@@ -724,13 +731,63 @@ def bramble():
     return d
 
 
+HOLLOWSTAR_SCRIPT = '''"""Hollowstar Run's scripts: words on the way, and a reward for the first pirates."""
+
+
+def on_start(game):
+    game.flags["kills"] = 0
+
+
+def on_system(game, system):
+    if system["jumps"] == 0:
+        game.say(f"{system['name']}: home space. Shoot asteroids for ore, and sell it at the station.")
+    elif system["jumps"] >= 3:
+        game.say(f"{system['name']}: raider space. Their flagship can't be far.")
+
+
+def on_dock(game, station):
+    if station.role == "shipyard" and not game.flags.get("yard_tip"):
+        game.flags["yard_tip"] = True
+        game.say("A shipyard: refit the Tern with what you've unlocked, or trade her in.")
+
+
+def on_kill(game, ship):
+    game.flags["kills"] = game.flags.get("kills", 0) + 1
+    if game.flags["kills"] == 3:
+        game.player.gold += 300
+        game.say("The station guild pays a bounty of 300 credits for your first three raiders.")
+'''
+SCRIPTS["hollowstar"] = {"hollowstar.py": HOLLOWSTAR_SCRIPT}
+
+
+def hollowstar():
+    from andopy_gui.maker import ships
+    d = proj.default_data("space", NAMES["hollowstar"])
+    d["about"] = ABOUT["hollowstar"]
+    st = proj.space_settings(d)
+    st["galaxy"].update(seed=7, shape="cluster", systems=8)
+    st.update(start=0, credits=600, pirates=1.0, danger=1, style="augmented", ore_price=40, goal="flagship",
+              intro="Hollowstar Run. The lanes outward are thick with raiders: mine, trade, refit, and end them.",
+              won_text="The raiders' flagship breaks apart. The Hollowstar lanes are open again.")
+    sh = ships.settings(d)
+    ships.add_design(sh, "gunship", name="Tern", seed=3)
+    ships.add_design(sh, "shuttle", name="Haul Moth", seed=5)
+    ships.add_design(sh, "fighter", name="Wisp", seed=2)
+    ships.add_design(sh, "frigate", name="Bastion", seed=9)
+    sh.update(player="Tern", era="scifi", max_tier=2,
+              unlocked=["thruster", "blaster", "fusion", "deflector", "plating", "sensor", "wings", "cargo_pod"])
+    d["scripts"] = ["scripts/hollowstar.py"]
+    return d
+
+
 def make(name):
     """A Project from a preset (not saved: project.new(folder, preset=name) saves one)."""
     if name not in NAMES:
         raise ValueError(f"unknown preset {name!r}: use one of {sorted(NAMES)}")
     return proj.Project({"crypt": crypt, "village": village, "skirmish": skirmish, "contact": contact,
                          "frontier": frontier, "whiteout": whiteout, "homestead": homestead,
-                         "delve": delve, "works": works, "claim": claim, "bramble": bramble}[name]())
+                         "delve": delve, "works": works, "claim": claim, "bramble": bramble,
+                         "hollowstar": hollowstar}[name]())
 
 
 def scripts(name):

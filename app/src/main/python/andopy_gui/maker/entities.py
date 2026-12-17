@@ -10,8 +10,8 @@ the entity's "script" ("file.py:ClassName") says which class it is made with.
             self.say("You feel better.")
 
 The work kinds (Rock, Herb, Plot, Animal, Station: mining, farming, husbandry, crafting) are in
-maker.activities, the factory's (Machine, BeltRun, RailRun, Cart) in maker.factory and the Shipyard in
-maker.ships; all are importable from here too.
+maker.activities, and the factory's (Machine, BeltRun, RailRun, Cart) in maker.factory; both are
+importable from here too. Shipyard (USE: refits and ships; maker.ships has the player's Hangar) is here.
 
 A behaviour has game (the running maker Game), spec (its entry in game.json), id, name, kind, props (a copy
 of its props: change them freely), pos (numpy x, y, z), yaw (degrees, 0 facing +z), alive, visible,
@@ -605,12 +605,31 @@ class Base(Behaviour):
         super().draw(r)
 
 
+class Shipyard(Behaviour):
+    """A shipyard (USE): its menu refits the player's ship and sells the game's designs. With props
+    "dock" true it shows the player's ship (else its own model)."""
+    kind = "shipyard"
+    reach = 3.0
+
+    def use(self, by):
+        if by is self.game.player:
+            self.game.ships.open(self)
+
+    def draw(self, r):
+        ships = getattr(self.game, "ships", None)
+        model = ships.model() if ships is not None and self.props.get("dock") else None
+        if model is None:
+            super().draw(r)
+        elif self.visible:
+            model.draw(r, self.matrix())
+
+
+
 KINDS = {"prop": Prop, "enemy": Enemy, "npc": Npc, "pickup": Pickup, "chest": Chest, "exit": Exit,
-         "light": Light, "base": Base, "unit": Unit, "start": Start}
+         "light": Light, "base": Base, "unit": Unit, "start": Start, "shipyard": Shipyard}
 
 WORK_KINDS = ("Animal", "Herb", "Plot", "Rock", "Station")
 FACTORY_KINDS = ("Machine", "BeltRun", "RailRun", "Cart")
-SHIP_KINDS = ("Shipyard",)
 
 
 def __getattr__(name):
@@ -619,21 +638,15 @@ def __getattr__(name):
     if name in WORK_KINDS:
         from andopy_gui.maker import activities
         return getattr(activities, name)
-    if name in SHIP_KINDS:
-        from andopy_gui.maker import ships
-        return getattr(ships, name)
     if name in FACTORY_KINDS:
         from andopy_gui.maker import factory
         return getattr(factory, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-# maker.activities, maker.factory and maker.ships add their kinds to KINDS when they load (or here, if they
-# loaded first)
+# maker.activities and maker.factory add their kinds to KINDS when they load (or here, if they loaded first)
 from andopy_gui.maker import activities as _activities  # noqa: E402
 from andopy_gui.maker import factory as _factory  # noqa: E402
-from andopy_gui.maker import ships as _ships  # noqa: E402
 
 KINDS.update(getattr(_activities, "KINDS", {}))
 KINDS.update(getattr(_factory, "KINDS", {}))
-KINDS.update(getattr(_ships, "KINDS", {}))
