@@ -1,7 +1,8 @@
 """The editor's space side (mode "space"): the Game tab's space fields (credits, pirates, goal...), the Galaxy
-tab (the galaxy's seed, shape and size, the start, and what the chosen system holds), and the view on the
-right: the galaxy's map (tap a system to choose it) or the chosen system from above (the star, worlds,
-stations, gates, asteroids and pirates). Play here starts in the chosen system.
+tab (the galaxy's seed, shape and size, the start, and what the chosen system holds; with trade on, its
+markets, and the worlds and belt outposts to hand-set), and the view on the right: the galaxy's map (tap
+a system to choose it) or the chosen system from above (the star, worlds, stations, gates, asteroids and
+pirates). Play here starts in the chosen system.
 """
 
 import math
@@ -107,14 +108,17 @@ class Designer:
         for b in plan["bodies"]:
             x, y = at(b["pos"])
             dl.add_circle_filled((x, y), max(2.0, b["size"] * k * 2), _col(0.5, 0.6, 0.7, 0.9))
-            if b["kind"] == "planet":
+            if b.get("dock"):
+                dl.add_circle((x, y), max(2.0, b["size"] * k * 2) + 3, _col(1.0, 0.85, 0.3), 0, 2)
+                dl.add_text((x + 7, y - 6), _col(1.0, 0.9, 0.5), f"{b['name']} ({b['economy']})")
+            elif b["kind"] == "planet":
                 dl.add_text((x + 5, y - 6), _col(0.6, 0.65, 0.7), b["name"])
         for r in plan["rocks"]:
             dl.add_circle_filled(at(r["pos"]), 1.5, _col(0.65, 0.6, 0.5))
         for s in plan["stations"]:
             x, y = at(s["pos"])
             dl.add_rect_filled((x - 5, y - 5), (x + 5, y + 5), _col(0.3, 0.9, 1.0))
-            dl.add_text((x + 8, y - 7), _col(0.5, 0.95, 1.0), f"{s['name']} ({s['role']})")
+            dl.add_text((x + 8, y - 7), _col(0.5, 0.95, 1.0), f"{s['name']} ({s.get('economy') or s['role']})")
         for g in plan["gates"]:
             x, y = at(g["pos"])
             dl.add_circle((x, y), 7, _col(0.4, 1.0, 0.5), 0, 2)
@@ -190,6 +194,15 @@ class Designer:
         _, st["goal"] = _combo("Goal", st.get("goal", "flagship"), list(sp.GOALS), GOAL_NAMES)
         if st["goal"] == "credits":
             _, st["goal_credits"] = imgui.input_int("Credits to win", int(st.get("goal_credits", 20000)))
+        tr = st["trade"]
+        _, tr["on"] = imgui.checkbox("Trade", bool(tr.get("on")))
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("Markets and mission boards on inhabited worlds, stations and belt outposts; "
+                              "NPC traders and police; crime and piracy (maker.space_trade)")
+        if tr["on"]:
+            _, tr["traders"] = imgui.slider_float("Traders", float(tr.get("traders", 1.0)), 0.0, 3.0, "x%.1f")
+            _, tr["police"] = imgui.slider_float("Police", float(tr.get("police", 1.0)), 0.0, 3.0, "x%.1f")
+            imgui.text_disabled("Each system's worlds and outposts: the Galaxy tab.")
         _, st["intro"] = imgui.input_text("First words", st.get("intro", ""))
         _, st["won_text"] = imgui.input_text("Won text", st.get("won_text", ""))
         imgui.text_disabled("The player's ship and what refits allow are in the Ships tab.")
@@ -234,8 +247,57 @@ class Designer:
                 kinds[p["class"]] = kinds.get(p["class"], 0) + 1
             imgui.bullet_text("Pirates: " + ", ".join(f"{n_} {c}" for c, n_ in kinds.items()) +
                               ("; the flagship" if any(p["boss"] for p in foes) else ""))
+        if st["trade"].get("on"):
+            self.trade_fields(plan)
         if imgui.button("Start here"):
             st["start"] = self.sel
         imgui.same_line()
         if imgui.button("Show it"):
             self.view = "system"
+
+    def trade_fields(self, plan):
+        """The chosen system's markets; its worlds and outposts generated, or set by hand."""
+        tr = self.st["trade"]
+        imgui.separator_text("Markets")
+        for d in sp.docks(plan):
+            imgui.bullet_text(f"{d['name']}: {d['economy']}" + (" (haven)" if d["haven"] else ""))
+        hand = tr.setdefault("systems", [])
+        while len(hand) <= self.sel:
+            hand.append(None)
+        mine = hand[self.sel]
+        changed, on = imgui.checkbox("Set this system's worlds by hand", mine is not None)
+        if changed:
+            if on:       # start from what's generated
+                hand[self.sel] = mine = {
+                    "planets": [{"name": b["name"], "economy": b["economy"]} for b in plan["bodies"] if b.get("dock")],
+                    "outposts": [{"name": o["name"], "economy": o["economy"], "haven": bool(o.get("haven"))}
+                                 for o in plan["stations"] if o.get("role") == "outpost"]}
+            else:
+                hand[self.sel] = mine = None
+            while hand and hand[-1] is None:
+                hand.pop()
+        if mine is None:
+            return
+        econ = list(sp.ECONOMIES)
+        for what, label in (("planets", "Inhabited worlds"), ("outposts", "Belt outposts")):
+            imgui.text(label)
+            rows = mine.setdefault(what, [])
+            for i, w in enumerate(list(rows)):
+                imgui.push_id(f"{what}{i}")
+                imgui.set_next_item_width(140 * self.ed.pad.scale)
+                _, w["name"] = imgui.input_text("##name", w.get("name", ""))
+                imgui.same_line()
+                imgui.set_next_item_width(130 * self.ed.pad.scale)
+                choices = econ if what == "outposts" else [e for e in econ if e != "haven"]
+                _, w["economy"] = _combo("##econ", w.get("economy", choices[0]), choices)
+                if what == "outposts":
+                    w["haven"] = w["economy"] == "haven"
+                imgui.same_line()
+                if imgui.small_button("x"):
+                    rows.pop(i)
+                imgui.pop_id()
+            if imgui.small_button(f"Add##{what}"):
+                rows.append({"name": "", "economy": "mining" if what == "outposts" else "agricultural"})
+            imgui.text_disabled("Planets are given out from the star outward." if what == "planets" else
+                                "Outposts sit in the belts (one is made if there's none); havens are pirate "
+                                "hideouts.")

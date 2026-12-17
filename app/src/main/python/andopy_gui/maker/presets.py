@@ -37,6 +37,10 @@
                a gunship; pirates thicken the further out you go. Shoot asteroids for ore and sell it,
                refit at shipyards with the parts you've unlocked (research stations and pirates' wrecks
                give blueprints), buy a hauler or a frigate, and destroy the raiders' flagship.
+    farhaul    Farhaul Traders (space, trade on): three systems, six inhabited worlds and four belt outposts
+               with markets and mission boards (maker.space_trade). You fly the Wren, a courier: buy cheap,
+               sell dear, carry cargo and parcels, hunt bounties, buy the Brawler (a battleboat) at an
+               industrial world, or turn pirate: raid the traders and sell the loot at the Black Lantern.
     claim      Greyvein Claim (third person): a claim in a world of blocks (maker.digging). Dig and mine the
                blocks themselves; copper, tin and coal seams crop out near the start: build drills on them,
                belt the ore and coal to a furnace and fill the assay office's order of bars.
@@ -50,7 +54,7 @@ from andopy_gui.maker import project as proj
 NAMES = {"crypt": "Crypt Crawler", "village": "Village Quest", "skirmish": "Skirmish", "contact": "First Contact",
          "frontier": "Block Frontier", "whiteout": "Whiteout", "homestead": "Hollowfield Farm", "delve": "Copperdeep",
          "works": "Brasswick Works", "claim": "Greyvein Claim", "bramble": "Bramblereach",
-         "hollowstar": "Hollowstar Run"}
+         "hollowstar": "Hollowstar Run", "farhaul": "Farhaul Traders"}
 ABOUT = {
     "crypt": "First person: down through a crypt, a cave and a tomb. Foes, loot and keys are placed for you.",
     "village": "Third person: a valley village, a captain's quest, wolves in the hills and a crypt below.",
@@ -68,6 +72,8 @@ ABOUT = {
                "on the moor road that Old Wenna wants gone.",
     "hollowstar": "Space: fly a gunship through eight star systems. Mine asteroids, trade and refit at the "
                   "stations, and hunt down the raiders' flagship in the furthest system.",
+    "farhaul": "Space trading: three systems of markets and mission boards. Haul cargo, run parcels, hunt "
+               "pirates or become one, and buy a battleboat on the way to a fortune.",
     "works": "Third person: a copper works half built. Link the coal drill to the furnace with belt, build "
              "more drills and furnaces, and fill the crate with bars.",
 }
@@ -780,6 +786,65 @@ def hollowstar():
     return d
 
 
+FARHAUL_SCRIPT = '''"""Farhaul Traders' scripts: tips on the way, and a ledger of what you've made."""
+
+
+def on_start(game):
+    game.flags["traded"] = 0
+    game.say("Farhaul. Buy where it's made, sell where it's wanted: food from Meadowreach to the mines, "
+             "machinery from Ironhollow to the farms. Dock (F) at a world or outpost to trade.", 8.0)
+
+
+def on_dock(game, place):
+    if place.kind == "planet" and game.trade.places.get(game.trade.key(place), {}).get("economy") == "industrial" \\
+            and not game.flags.get("yard_tip"):
+        game.flags["yard_tip"] = True
+        game.say("An industrial world: its yards sell the Brawler, a battleboat with turrets and heavy shields.")
+
+
+def on_trade(game, good, tonnes, credits):
+    game.flags["traded"] = game.flags.get("traded", 0) + abs(tonnes)
+
+
+def on_mission(game, mission):
+    if game.trade.done == 1:
+        game.say("Your first contract done. The boards pay more for jobs further away.")
+'''
+SCRIPTS["farhaul"] = {"farhaul.py": FARHAUL_SCRIPT}
+
+
+def farhaul():
+    from andopy_gui.maker import ships
+    d = proj.default_data("space", NAMES["farhaul"])
+    d["about"] = ABOUT["farhaul"]
+    st = proj.space_settings(d)
+    st["galaxy"].update(seed=7, shape="cluster", systems=3)
+    st.update(start=0, credits=1500, pirates=0.8, danger=1, style="augmented", ore_price=40, goal="credits",
+              goal_credits=60000,
+              intro="Farhaul Traders. A courier, a hold, and three systems of markets.",
+              won_text="Sixty thousand credits. You own your lanes now: the Farhaul trade bows to you.")
+    st["trade"].update(on=True, traders=1.0, police=1.0, systems=[
+        {"planets": [{"name": "Meadowreach", "economy": "agricultural"},
+                     {"name": "Ironhollow", "economy": "industrial"}],
+         "outposts": [{"name": "Grit Hollow", "economy": "mining"}]},
+        {"planets": [{"name": "Lumen Spire", "economy": "hightech"},
+                     {"name": "Greenmarch", "economy": "agricultural"}],
+         "outposts": [{"name": "Rimstone", "economy": "mining"}]},
+        {"planets": [{"name": "Cinderfall", "economy": "industrial"},
+                     {"name": "Quillstar", "economy": "hightech"}],
+         "outposts": [{"name": "Slagpit", "economy": "mining"},
+                      {"name": "Black Lantern", "economy": "haven", "haven": True}]},
+    ])
+    sh = ships.settings(d)
+    ships.add_design(sh, "courier", name="Wren", seed=4)
+    ships.add_design(sh, "battleboat", name="Brawler", seed=8)
+    sh.update(player="Wren", era="scifi", max_tier=2,
+              unlocked=["thruster", "blaster", "fusion", "deflector", "plating", "sensor", "wings", "cargo_pod",
+                        "turret"])
+    d["scripts"] = ["scripts/farhaul.py"]
+    return d
+
+
 def make(name):
     """A Project from a preset (not saved: project.new(folder, preset=name) saves one)."""
     if name not in NAMES:
@@ -787,7 +852,7 @@ def make(name):
     return proj.Project({"crypt": crypt, "village": village, "skirmish": skirmish, "contact": contact,
                          "frontier": frontier, "whiteout": whiteout, "homestead": homestead,
                          "delve": delve, "works": works, "claim": claim, "bramble": bramble,
-                         "hollowstar": hollowstar}[name]())
+                         "hollowstar": hollowstar, "farhaul": farhaul}[name]())
 
 
 def scripts(name):

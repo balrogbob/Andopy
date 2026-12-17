@@ -15,6 +15,12 @@ game.json, mode "space", keeps the game in "space" (its levels are not used):
     goal          "flagship" (destroy the pirate flagship in the system furthest from the start),
                   "credits" (have goal_credits) or "none"
     intro         the first line on screen; won_text is said when the game is won
+    trade         {"on", "traders", "police", "systems"}: markets on inhabited worlds, stations and outposts
+                  in the belts, mission boards, NPC traders and police (maker/space_trade.py plays them).
+                  traders and police are how many, times the usual; systems hand-sets worlds by system
+                  index: [{"planets": [{"name", "economy"}], "outposts": [{"name", "economy", "haven"}]}]
+                  (None or missing: generated). Economies (ECONOMIES): agricultural, industrial, hightech,
+                  mining, trade, haven (pirate hideouts: contraband, and no police)
 
 The player's ship is the "ships" section's player design (a stock scout if there's none), and refits follow
 its rules. Stations by their kind: shipyards and trade hubs refit ships and sell the game's designs, mining
@@ -26,6 +32,7 @@ can be salvaged once; every other station repairs and buys ore.
     plan = space.system(st, 0)         # what's there: name, star, bodies, stations, gates, rocks, pirates
     space.jumps(st)                    # how many jumps each system is from the start
     space.flagship_system(st)          # where the flagship waits (goal "flagship")
+    space.docks(plan), space.all_docks(st)   # with trade on: the market places of a system, of the galaxy
 """
 
 import copy
@@ -34,11 +41,12 @@ import json
 import math
 import random
 
-from andopy_gui.maker.project import (DEFAULTS_SPACE as DEFAULTS, SPACE_GOALS as GOALS, SPACE_SHAPES as SHAPES,
-                                      space_settings, validate_space as validate)
+from andopy_gui.maker.project import (DEFAULTS_SPACE as DEFAULTS, SPACE_ECONOMIES as ECONOMIES,
+                                      SPACE_GOALS as GOALS, SPACE_SHAPES as SHAPES, space_settings,
+                                      validate_space as validate)
 
-__all__ = ["DEFAULTS", "GOALS", "SHAPES", "SCALE", "ROLES", "settings", "validate", "galaxy", "jumps",
-           "flagship_system", "system", "station_role", "pirate_classes"]
+__all__ = ["DEFAULTS", "GOALS", "SHAPES", "ECONOMIES", "SCALE", "ROLES", "settings", "validate", "galaxy", "jumps",
+           "flagship_system", "system", "station_role", "pirate_classes", "docks", "all_docks"]
 
 SCALE = 8.0            # a system's layout (about 1000 units across) times this: world units, about metres
 STATION_SIZE, GATE_SIZE = 60.0, 55.0
@@ -47,7 +55,7 @@ ROLES = {"shipyard": "shipyard", "trade_hub": "shipyard", "mining": "mining", "r
          "derelict": "derelict", "ring": "port", "spindle": "port", "outpost": "port"}
 ROLE_NAMES = {"shipyard": "shipyard: refits and ships", "mining": "mining station: buys ore dear",
               "research": "research station: blueprints", "derelict": "derelict: salvage",
-              "port": "port: repairs and buys ore"}
+              "port": "port: repairs and buys ore", "outpost": "belt outpost"}
 ROCK_KINDS = ("rocky", "carbon", "metallic", "icy")
 
 
@@ -58,7 +66,8 @@ def settings(project_or_data):
 
 
 def _key(st):
-    return json.dumps({k: st.get(k) for k in ("galaxy", "start", "pirates", "danger", "style")}, sort_keys=True)
+    return json.dumps({k: st.get(k) for k in ("galaxy", "start", "pirates", "danger", "style", "trade")},
+                      sort_keys=True)
 
 
 @functools.lru_cache(maxsize=8)
@@ -159,12 +168,17 @@ def _system(key, k):
         plan["stations"].append({"name": f"{s.name} Outpost", "variant": "outpost", "seed": s.seed,
                                  "pos": [round(at[0] * (d - 700) / d, 1), 0.0, round(at[2] * (d - 700) / d, 1)],
                                  "size": STATION_SIZE, "role": "port"})
+    if (st.get("trade") or {}).get("on"):
+        _trade(st, plan, s, rng, k)
     # rocks: clumps along each belt, and one clump by the first station
     clumps = []
     for belt in plan["belts"]:
         for _ in range(4):
             a = rng.uniform(0, 2 * math.pi)
             clumps.append((belt["radius"] * math.cos(a), belt["radius"] * math.sin(a), belt["width"] * 0.3))
+    for o in plan["stations"]:
+        if o["role"] == "outpost":                       # an outpost sits in its belt's rocks
+            clumps.append((o["pos"][0] * 1.06, o["pos"][2] * 1.06, 140.0))
     st0 = plan["stations"][0]["pos"]
     d0 = math.hypot(st0[0], st0[2]) or 1.0
     clumps.insert(0, (st0[0] + st0[0] / d0 * 450, st0[2] + st0[2] / d0 * 450, 160.0))
@@ -199,6 +213,84 @@ def _system(key, k):
         plan["pirates"].append({"class": "cruiser", "seed": s.seed % 9973, "tier": min(3, level), "boss": True,
                                 "name": f"the {nm}", "pos": [round(at[0] * 0.8 + 300, 1), 0.0, round(at[2] * 0.8, 1)]})
     return plan
+
+
+STATION_ECONOMY = {"shipyard": "industrial", "mining": "mining", "research": "hightech", "port": "trade"}
+WORLD_ECONOMIES = ("agricultural", "industrial", "hightech")
+
+
+def _trade(st, plan, s, rng, k):
+    """Markets: economies for stations, inhabited planets, outposts in the belts; NPC traders and police."""
+    tr = st["trade"]
+    hand = (tr.get("systems") or [])
+    hand = hand[k] if k < len(hand) and hand[k] else None
+    for o in plan["stations"]:
+        o["economy"] = STATION_ECONOMY.get(o["role"])
+    planets = sorted([b for b in plan["bodies"] if b["kind"] == "planet"],
+                     key=lambda b: math.hypot(b["pos"][0], b["pos"][2]))
+    want = hand["planets"] if hand and "planets" in hand else \
+        [{"economy": rng.choice(WORLD_ECONOMIES)} for _ in range(min(len(planets), rng.choice((1, 2, 2))))]
+    picks = planets[::max(1, len(planets) // max(1, len(want)))][:len(want)] if planets else []
+    for b, w in zip(picks, want):
+        b["economy"] = w.get("economy", "agricultural")
+        if w.get("name"):
+            b["name"] = w["name"]
+        b["dock"] = True
+    outposts = hand["outposts"] if hand and "outposts" in hand else \
+        ([{"economy": "haven" if (plan["jumps"] or 0) >= 2 and rng.random() < 0.4 else "mining"}]
+         if plan["belts"] else [])
+    if outposts and not plan["belts"]:            # a belt for them, between the worlds
+        far = max([math.hypot(b["pos"][0], b["pos"][2]) for b in plan["bodies"]] or [4000.0])
+        plan["belts"].append({"radius": round(far * 0.55, 1), "width": 300.0})
+    from procibattle.names import Names
+    words = Names(s.seed + 77, "hard")
+    a = rng.uniform(0, 2 * math.pi)
+    for i, o in enumerate(outposts):
+        belt = plan["belts"][i % len(plan["belts"])]
+        if i:
+            a += math.pi * (0.6 + 0.4 * rng.random())       # round the belt from the one before
+        r = belt["radius"]
+        haven = o.get("economy") == "haven" or bool(o.get("haven"))
+        plan["stations"].append({"name": o.get("name") or f"{words.word().capitalize()} "
+                                 + ("Hideout" if haven else "Outpost"),
+                                 "variant": "outpost", "seed": rng.randrange(1 << 16), "size": STATION_SIZE * 0.8,
+                                 "pos": [round(r * math.cos(a), 1), 0.0, round(r * math.sin(a), 1)],
+                                 "role": "outpost", "economy": "haven" if haven else o.get("economy", "mining"),
+                                 "haven": haven})
+    docks = sum(1 for o in plan["stations"] if o.get("economy")) + sum(1 for b in plan["bodies"] if b.get("dock"))
+    lawless = all(o.get("haven") for o in plan["stations"] if o.get("economy"))
+    n = int(round(float(tr.get("traders", 1.0) or 0) * (2 + docks / 2)))
+    plan["traders"] = [{"class": rng.choice(["courier", "freighter", "shuttle", "courier", "miner"]),
+                        "seed": rng.randrange(1 << 20)} for _ in range(n)]
+    n = 0 if lawless else int(round(float(tr.get("police", 1.0) or 0) * (1 + max(0, 2 - (plan["jumps"] or 0)))))
+    plan["police"] = [{"class": "gunship" if i % 2 else "fighter", "seed": rng.randrange(1 << 20)} for i in range(n)]
+
+
+def docks(plan):
+    """The places in a system plan with a market: [{"key", "name", "kind" ("station"/"planet"), "economy",
+    "haven", "pos", "size", "system", "system_name"}]."""
+    out = []
+    for o in plan["stations"]:
+        if o.get("economy"):
+            out.append({"key": f"{plan['index']}:{o['name']}", "name": o["name"], "kind": "station",
+                        "economy": o["economy"], "haven": bool(o.get("haven")), "pos": o["pos"], "size": o["size"],
+                        "system": plan["index"], "system_name": plan["name"]})
+    for b in plan["bodies"]:
+        if b.get("dock"):
+            out.append({"key": f"{plan['index']}:{b['name']}", "name": b["name"], "kind": "planet",
+                        "economy": b["economy"], "haven": False, "pos": b["pos"], "size": b["size"],
+                        "system": plan["index"], "system_name": plan["name"]})
+    return out
+
+
+def all_docks(st):
+    """Every market place in the galaxy (docks of each system), with "jumps" from the start."""
+    out, hops = [], jumps(st)
+    for k in range(len(galaxy(st).systems)):
+        for d in docks(system(st, k)):
+            d["jumps"] = hops[k] or 0
+            out.append(d)
+    return out
 
 
 def system(st, k):

@@ -13,7 +13,7 @@ camera, HUD or level loader: the maker has them. Write scripts and edit `game.js
 from andopy_gui.maker import project
 p = project.new("games/mine", preset="crypt")     # presets: crypt, village, skirmish, contact, frontier,
                                                   # whiteout, homestead, delve, works, claim, bramble,
-                                                  # hollowstar
+                                                  # hollowstar, farhaul
 p = project.load("games/mine")
 lv = p.levels[0]
 p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
@@ -310,6 +310,29 @@ Scripts get `on_start(game)`, `on_system(game, plan)`, `on_update(game, dt)`, `o
 `game.ships` (the Hangar), `game.system`, `game.pirates()`, `game.spawn_pirate("frigate", tier=2)`,
 `game.jump(k)`, `game.win(text)`; docked, `game.repair()`, `game.sell_ore()`, `game.research(family)`.
 Hollowstar Run (`hollowstar`) is the preset.
+
+Trade (`space.trade`, the Game tab's Trade box) adds markets and mission boards to inhabited worlds (USE
+lands on them), stations and outposts in the belts (`andopy_gui.maker.space_trade`):
+
+```python
+st["trade"].update(on=True, traders=1.0, police=1.0, systems=[      # systems: hand-set worlds, by index
+    {"planets": [{"name": "Meadowreach", "economy": "agricultural"}],  # else generated (None: generated)
+     "outposts": [{"name": "Black Lantern", "economy": "haven", "haven": True}]}])
+space.docks(space.system(st, 0))           # its market places: key, name, kind, economy, haven, pos
+```
+
+Economies (`space.ECONOMIES`): agricultural, industrial, hightech, mining, trade, haven. Each makes goods
+cheap and needs others dear (`procibattle.trade`); prices move as you buy and sell, and drift back.
+Contraband (weapons, relics) only trades at havens. Missions: delivery (sealed cargo in the hold),
+courier (a parcel), supply (bring a good), bounty (a named pirate turns up in its system), raid (havens:
+destroy traders). NPC traders fly between places and gates; police patrol and fight pirates. Shooting
+traders or police makes you wanted in that system (1-5 stars; lawful places refuse you; it wears off out
+of their sight, or a haven's fixer clears it); destroyed traders spill canisters to scoop up. With
+notoriety 3 (traders destroyed) pirates leave you be until you shoot them. Industrial worlds sell ships.
+Only your own kills of pirates pay. `game.trade`: `.buy(good, n)`, `.sell(good, n)`, `.board(place)`,
+`.accept(m)`, `.missions`, `.wanted()`, `.notoriety`, `.here()` (the docked market); `game.craft.hold`
+is `{good: tonnes}`. Hooks: `on_trade(game, good, tonnes, credits)`, `on_mission(game, mission)`.
+Farhaul Traders (`farhaul`) is the preset: the courier Wren, the battleboat Brawler for sale.
 
 ## game.json
 

@@ -21,8 +21,8 @@ plain JSON, so a game can save them, sell upgrades and refit ships.
     sy.stats(d3), sy.build(d3)                         # the same as for standard designs
 
 Ship classes are procibattle.fleet's (SHIPS), in its styles (STYLES), sizes S
-(fighter, scout, gunship, shuttle), M (freighter, miner, frigate) and L
-(cruiser, carrier, colony). A standard hull has set slots (SLOTS): weapon
+(fighter, scout, gunship, shuttle, courier), M (freighter, miner, frigate,
+battleboat) and L (cruiser, carrier, colony). A standard hull has set slots (SLOTS): weapon
 (fixed guns firing ahead), turret, engine, reactor, shield, armour, utility,
 cargo and wings, each of the class's size; a slot takes a part of its type
 and of its size or smaller. A voxel hull has no slots: any part can be stamped
@@ -67,7 +67,7 @@ VERSION = 1
 SIZES = ("S", "M", "L")
 RANK = {"S": 0, "M": 1, "L": 2}
 CLASS_SIZE = {"fighter": "S", "scout": "S", "gunship": "S", "shuttle": "S", "freighter": "M", "miner": "M",
-              "frigate": "M", "cruiser": "L", "carrier": "L", "colony": "L"}
+              "frigate": "M", "cruiser": "L", "carrier": "L", "colony": "L", "courier": "S", "battleboat": "M"}
 SLOT_TYPES = ("weapon", "turret", "engine", "reactor", "shield", "armour", "utility", "cargo", "wings")
 ERAS = ("scifi", "space")
 
@@ -75,6 +75,7 @@ ERAS = ("scifi", "space")
 _EXTRA_SLOTS = {  # reactor, shield, armour, utility, cargo
     "fighter": (1, 1, 2, 1, 0), "scout": (1, 1, 1, 2, 0), "gunship": (2, 1, 2, 1, 0), "shuttle": (1, 1, 2, 1, 1),
     "freighter": (2, 2, 3, 1, 4), "miner": (2, 2, 3, 2, 2), "frigate": (2, 2, 3, 2, 1),
+    "courier": (1, 1, 1, 1, 3), "battleboat": (2, 3, 3, 1, 2),
     "cruiser": (3, 3, 4, 3, 2), "carrier": (3, 3, 4, 3, 2), "colony": (3, 3, 4, 2, 4),
 }
 
@@ -344,7 +345,7 @@ def validate(design, era=None, unlocked=None, credits=None, base=None):
 # --------------------------------------------------------------------------- stats
 
 HULL_MASS = {"fighter": 20, "scout": 15, "gunship": 60, "shuttle": 40, "freighter": 400, "miner": 450,
-             "frigate": 600, "cruiser": 2000, "carrier": 3000, "colony": 2500}
+             "frigate": 600, "cruiser": 2000, "carrier": 3000, "colony": 2500, "courier": 50, "battleboat": 260}
 
 
 def _raw_parts(parts, style):
@@ -759,7 +760,8 @@ VOXEL_THRUST, VOXEL_POWER, VOXEL_CARGO = 4.0, 2.0, 1.0   # a voxel's worth, time
 VOXEL_PRICE = {"armour": 6, "thruster": 10, "reactor": 12, "glass": 3, "light": 2, "emitter": 4, "weapon": 4}
 GRID_CELLS = {"S": 40, "M": 64, "L": 96}                 # along the ship (z)
 VOXEL_CAPS = {"fighter": 1400, "scout": 1100, "gunship": 2600, "shuttle": 5000, "freighter": 10500,
-              "miner": 14000, "frigate": 6000, "cruiser": 24000, "carrier": 30000, "colony": 33000}
+              "miner": 14000, "frigate": 6000, "cruiser": 24000, "carrier": 30000, "colony": 33000,
+              "courier": 3600, "battleboat": 14000}
 FACINGS = {"fore": (0, 0, 1), "aft": (0, 0, -1), "up": (0, 1, 0), "down": (0, -1, 0), "starboard": (1, 0, 0),
            "port": (-1, 0, 0)}
 

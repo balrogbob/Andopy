@@ -2201,6 +2201,179 @@ def test_space():
     check("space: the designer is drawn for a refit", busy_view(shot("space_refit.png"), 400) > 8)
 
 
+def _near(game, place, gap=40.0):
+    """Puts the player's ship just outside place (a station or a planet), on its sunward side."""
+    out = place.pos / max(1.0, float(np.linalg.norm(place.pos)))
+    game.craft.pos = (place.pos - out * (place.size + gap)).astype(np.float32)
+    game.craft.speed = 0.0
+
+
+def test_space_trade():
+    """Farhaul Traders (space with trade on): markets, missions, a battleboat, crime, canisters, a haven,
+    turning pirate, and a lost ship's cargo and missions."""
+    seen = {}
+
+    def start(view, g):
+        game = g["game"]
+        _space_ready(game)
+        t = game.trade
+        seen["ship"] = (game.ships.ship.get("name"), game.craft.design["class"], game.craft.capacity)
+        seen["worlds"] = sorted(w.name for w in game.worlds)
+        seen["npcs"] = sorted({n.team for n in t.npcs})
+        for p in game.pirates():
+            p.alive = False
+        meadow = next(w for w in game.worlds if w.name == "Meadowreach")
+        _near(game, meadow)
+        seen["usable"] = game.usable() is meadow
+        game.use()
+        seen["docked"] = game.docked is meadow
+        m = t.here()
+        seen["economy"] = m.economy if m else None
+        gold, price = game.player.gold, m.price("food", "buy")
+        seen["bought"] = t.buy("food", 20) == 20 and game.craft.hold.get("food") == 20
+        seen["paid"] = gold - game.player.gold
+        seen["price"] = price
+        seen["dearer"] = m.price("food", "buy") > price
+        gold = game.player.gold
+        seen["sold"] = t.sell("food", 5) > 0 and game.player.gold > gold and game.craft.hold["food"] == 15
+        seen["no_weapons"] = t.buy("weapons", 1) == 0
+        board = t.board(meadow)
+        seen["board"] = len(board)
+        seen["board_again"] = t.board(meadow) is board
+        job = {"id": "test#1", "kind": "courier", "from": "0:Meadowreach", "to": "0:Ironhollow",
+               "to_name": "Ironhollow", "system": 0, "amount": 1, "reward": 500, "text": "Rush a parcel",
+               "count": 0, "done": 0}
+        seen["accepted"] = t.accept(job) and game.craft.hold.get("parcel#test#1") == 1
+        seen["cargo"] = game.craft.cargo
+
+    def deliver(view, g):
+        game = g["game"]
+        t = game.trade
+        game.undock()
+        iron = next(w for w in game.worlds if w.name == "Ironhollow")
+        _near(game, iron)
+        gold = game.player.gold
+        game.use()
+        seen["delivered"] = not t.missions and t.done == 1 and game.player.gold == gold + 500 \
+            and "parcel#test#1" not in game.craft.hold
+        brawler = next(d for d in game.project.data["ships"]["designs"] if d["name"] == "Brawler")
+        game.player.gold = 30000
+        seen["brawler"] = game.ships.buy(brawler)
+
+    def crime(view, g):
+        game = g["game"]
+        t = game.trade
+        c = game.craft
+        seen["battleboat"] = (c.design["class"], c.hold.get("food"),
+                              sum(1 for w in c.weapons if w.get("kind") == "turret"))
+        game.undock()
+        trader = next(n for n in t.npcs if n.team == "trader")
+        police = next(n for n in t.npcs if n.team == "police")
+        seen["lawful"] = not t.hostile(police, c) and t.hostile(c, trader) and t.hostile(police, game.spawn_pirate())
+        t.shot(trader, c)
+        trader.hurt(1e9, c)
+        seen["wanted"] = t.wanted()
+        seen["police_hostile"] = t.hostile(police, c)
+        seen["canisters"] = len(t.canisters)
+        seen["notoriety"] = t.notoriety
+        c.pos = t.canisters[0]["pos"].copy() if t.canisters else c.pos
+        c.speed = 0.0
+        seen["hold0"] = c.cargo
+        meadow = next(w for w in game.worlds if w.name == "Meadowreach")
+        seen["refused"] = not t.can_dock(meadow)
+
+    def scooped(view, g):
+        game = g["game"]
+        seen["scooped"] = game.craft.cargo > seen.get("hold0", 0)
+        meadow = next(w for w in game.worlds if w.name == "Meadowreach")
+        _near(game, meadow)
+        game.use()
+        seen["kept_out"] = game.docked is None
+        game.goto(2, came_from=0)
+
+    def haven(view, g):
+        game = g["game"]
+        _space_ready(game)
+        t = game.trade
+        for p in game.pirates():
+            p.alive = False
+        lantern = next(s for s in game.stations if s.name == "Black Lantern")
+        seen["lantern_haven"] = t.place_of(lantern)["haven"]
+        _near(game, lantern)
+        t.stars[2] = 2                          # wanted here too: a haven still lets you in
+        game.use()
+        seen["haven_dock"] = game.docked is lantern
+        seen["contraband"] = t.here().trades("weapons")
+        cost = t.clear_cost()
+        game.player.gold = 30000
+        seen["cleared"] = cost > 0 and t.clear_record() and not t.wanted() and not t.stars \
+            and game.player.gold == 30000 - cost
+        seen["raids"] = sum(1 for m in t.board(lantern) if m["kind"] == "raid")
+        t.notoriety = 3
+        game.undock()
+        p = game.spawn_pirate("fighter", near=game.craft.pos + np.array([150.0, 0.0, 0.0], dtype=np.float32))
+        p.angry = False
+        seen["friend"] = t.pirate_friend() and t.pirate_target(p, 1300.0) is not game.craft
+        p.provoked = True
+        seen["provoked"] = t.pirate_target(p, 1300.0) is not None
+        p.alive = False
+        t.missions.append({"id": "test#2", "kind": "delivery", "to": "0:Ironhollow", "amount": 10, "reward": 900,
+                           "text": "Carry sealed cargo", "count": 0, "done": 0})
+        game.craft.hold["sealed#test#2"] = 10
+        game.craft.hurt(1e9)
+        seen["dead"] = game.state == "dead"
+
+    def respawn(view, g):
+        game = g["game"]
+        game.respawn_now()
+        _space_ready(game)
+        t = game.trade
+        seen["respawned"] = game.state == "play" and game.craft.alive and game.craft.cargo == 0 and not t.missions
+        seen["errors"] = game.scripts.errors
+        game.keys.tapped.add("escape")
+
+    r = harness.run(program("play_trade.py", PLAYSPACE.replace('"hollowstar"', '"farhaul"') % {"work": WORK}),
+                    frames=130, size=(960, 560),
+                    script={3: [start], 20: [deliver], 30: [crime], 40: [scooped], 50: [haven], 80: [respawn]},
+                    save={12: shot("trade_market.png"), 25: shot("trade_yard.png"), 36: shot("trade_crime.png"),
+                          60: shot("trade_haven.png")})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("trade: plays until stopped", 80 <= r.frames < 130, r.frames)
+    check("trade: starts in the Wren, a courier with a hold", seen.get("ship") == ("Wren", "courier", 120), seen)
+    check("trade: two worlds to land on, traders and police", seen.get("worlds") == ["Ironhollow", "Meadowreach"]
+          and seen.get("npcs") == ["police", "trader"], seen)
+    check("trade: USE lands on a world", seen.get("usable") and seen.get("docked"), seen)
+    check("trade: buying fills the hold and costs credits", seen.get("economy") == "agricultural"
+          and seen.get("bought") and seen.get("paid", 0) >= 20 * seen.get("price", 1), seen)
+    check("trade: buying raises the price; selling pays", seen.get("dearer") and seen.get("sold"), seen)
+    check("trade: no contraband at a lawful market", seen.get("no_weapons"), seen)
+    check("trade: a mission board", seen.get("board", 0) >= 1 and seen.get("board_again"), seen)
+    check("trade: a parcel goes in the hold and pays on arrival", seen.get("accepted") and seen.get("delivered"),
+          seen)
+    check("trade: an industrial world sells the battleboat; the cargo comes along", seen.get("brawler")
+          and seen.get("battleboat") == ("battleboat", 15, 2), seen)
+    check("trade: police and traders are friends until you shoot", seen.get("lawful"), seen)
+    check("trade: destroying a trader makes you wanted and spills its cargo", seen.get("wanted", 0) >= 3
+          and seen.get("police_hostile") and seen.get("canisters", 0) >= 1 and seen.get("notoriety") == 1, seen)
+    check("trade: canisters are scooped up", seen.get("scooped"), seen)
+    check("trade: lawful places turn a wanted ship away", seen.get("refused") and seen.get("kept_out"), seen)
+    check("trade: the haven docks anyone, deals contraband and clears records", seen.get("lantern_haven")
+          and seen.get("haven_dock") and seen.get("contraband") and seen.get("cleared"), seen)
+    check("trade: the haven posts raids", seen.get("raids", 0) >= 1, seen)
+    check("trade: pirates leave a known pirate be, until shot at", seen.get("friend") and seen.get("provoked"),
+          seen)
+    check("trade: a lost ship loses its cargo and those missions", seen.get("dead") and seen.get("respawned"), seen)
+    check("trade: no script errors", not seen.get("errors"), seen.get("errors"))
+    for name in ("trade_market.png", "trade_crime.png", "trade_haven.png"):
+        check(f"trade: {name} is drawn", busy(shot(name)) > 10)
+
+
+def sp_docks(plan):
+    from andopy_gui.maker import space
+    return space.docks(plan)
+
+
 def test_editor_space():
     games = os.path.join(WORK, "games_space")
     seen = {}
@@ -2226,9 +2399,20 @@ def test_editor_space():
     def system(view, g):
         d = g["app"].editor.space
         d.view = "system"
+        d.st["trade"]["on"] = True             # the markets and hand-set worlds draw in the Galaxy tab
+        d.st["trade"]["systems"] = [None] * d.sel + [{"planets": [{"name": "Tidewell", "economy": "hightech"}],
+                                                      "outposts": [{"name": "Burrow", "economy": "haven",
+                                                                    "haven": True}]}]
+
+    def traded(view, g):
+        d = g["app"].editor.space
+        plan = d.plan()
+        seen["hand_set"] = sorted((x["name"], x["economy"]) for x in sp_docks(plan) if x["name"] in
+                                  ("Tidewell", "Burrow"))
 
     def play(view, g):
         ed = g["app"].editor
+        ed.space.st["trade"]["on"] = False
         ed.space.view = "galaxy"
         ed.play(0, here=True)
         seen["playing"] = ed.game is not None and not ed.region.enabled
@@ -2248,12 +2432,14 @@ def test_editor_space():
     harness.run(program("edit_space.py", EDIT % {"games": games}), frames=80, size=(1000, 620),
                 save={18: shot("maker_space.png"), 28: shot("maker_space_system.png"),
                       50: shot("maker_space_play.png")},
-                script={5: [start], 15: [design], 22: [system], 35: [play], 40: [playing], 60: [stop],
-                        66: [back]})
+                script={5: [start], 15: [design], 22: [system], 30: [traded], 35: [play], 40: [playing],
+                        60: [stop], 66: [back]})
     if os.environ.get("ANDOPY_TEST_VERBOSE"):
         print(seen)
     check("editor space: a space game opens in its designer", seen.get("designer"), seen)
     check("editor space: a tap on the galaxy map picks a system", seen.get("picked"), seen)
+    check("editor space: hand-set worlds and outposts trade", seen.get("hand_set") == [("Burrow", "haven"),
+                                                                                       ("Tidewell", "hightech")], seen)
     check("editor space: play here starts in the picked system", seen.get("playing") and seen.get("here"), seen)
     check("editor space: Esc comes back to the editor", seen.get("back"), seen)
     for name in ("maker_space.png", "maker_space_system.png", "maker_space_play.png"):
@@ -2264,7 +2450,8 @@ def main():
     for t in (test_project, test_world, test_crypt, test_village, test_contact, test_skirmish, test_frozen,
               test_ice_walk, test_ice_route, test_ice_foes, test_block_ice, test_frontier, test_homestead, test_delve,
               test_works, test_works_map, test_claim, test_editor, test_editor_map, test_shipyard, test_editor_ships,
-              test_rpg2d, test_editor_rpg2d, test_space, test_editor_space, test_export, test_example):
+              test_rpg2d, test_editor_rpg2d, test_space, test_space_trade, test_editor_space, test_export,
+              test_example):
         print("--", t.__name__)
         try:
             t()

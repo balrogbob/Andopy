@@ -14,6 +14,11 @@ sometimes a blueprint that unlocks a part family. Docked, the station's menu rep
 kind refits your ship and sells others (maker.ships' Hangar and the ship designer), sells blueprints or
 can be salvaged.
 
+With trade on (the "trade" settings), maker/space_trade.py adds markets and mission boards to inhabited
+worlds (USE lands on them), stations and belt outposts, NPC traders and police, crime and piracy: see its
+doc. Ore is then sold at the markets, industrial worlds sell ships as shipyards do, and only your own kills
+of pirates pay credits.
+
     from andopy_gui.maker import space_play
     space_play.play(project)                       # a window of its own; the editor's Play uses Flight
 
@@ -22,7 +27,9 @@ on_update(game, dt), on_dock(game, station), on_kill(game, ship), on_won(game), 
 on_refit(game, design, cost) and on_ship(game, design, price). game is the Flight: game.say(text),
 game.player.gold (credits), game.craft (your ship: hull, shield, cargo, pos...), game.system (what the
 system holds: maker.space.system), game.pirates(), game.spawn_pirate(cls, near=None, name=None),
-game.ships (the Hangar), game.flags (kept all game), game.jump(k), game.win(text).
+game.ships (the Hangar), game.flags (kept all game), game.jump(k), game.win(text), and with trade on
+game.trade (space_trade.Trade) and its hooks on_trade(game, good, tonnes, credits) and on_mission(game,
+mission).
 """
 
 import json
@@ -36,6 +43,7 @@ from andopy_gui import imgui, procgen, scene
 from andopy_gui.maker import runtime
 from andopy_gui.maker import ships as ships_mod
 from andopy_gui.maker import space as sp
+from andopy_gui.maker import space_trade
 
 SPEED = 0.3          # world units a second for each m/s of the ship's stats
 RANGE = 0.35         # world units for each metre of a weapon's range
@@ -85,7 +93,9 @@ class _Pilot:
 
 class Craft:
     """A ship in flight: design (a procibattle.shipyard design) and its stats, pos, yaw (degrees, 0 facing
-    +z), speed, hull, shield, cargo (tonnes of ore), team ("player" or "pirate")."""
+    +z), speed, hull, shield, hold ({good: tonnes}: ore, and with trade on what was bought), cargo (the
+    tonnes in the hold; setting it sets the ore), team ("player", "pirate", and with trade on "trader" or
+    "police")."""
 
     def __init__(self, flight, design, pos, yaw=0.0, team="pirate", name="", boss=False):
         sy = _sy()
@@ -98,7 +108,7 @@ class Craft:
         self.max_hull, self.max_shield = float(st["hull"]), float(st["shield"])
         self.hull, self.shield = self.max_hull, self.max_shield
         self.capacity = int(st.get("cargo", 0))
-        self.cargo = 0
+        self.hold = {}
         self.mining = float(st.get("mining", 0.0))
         self.weapons = [dict(w, cool=random.uniform(0, 0.3)) for w in st.get("weapons", [])]
         self.static = flight.ship_model(design)
@@ -108,6 +118,18 @@ class Craft:
         self.home = self.pos.copy()
         self.angry, self.target = False, None
         self.worth = int(sy.price(design) * (0.08 if not boss else 0.25))
+
+    @property
+    def cargo(self):
+        return int(sum(self.hold.values()))
+
+    @cargo.setter
+    def cargo(self, v):
+        ore = max(0, int(v) - (self.cargo - self.hold.get("ore", 0)))
+        if ore:
+            self.hold["ore"] = ore
+        else:
+            self.hold.pop("ore", None)
 
     def forward(self):
         h = math.radians(self.yaw)
@@ -201,7 +223,8 @@ class _Aim:
 
 
 class Place:
-    """A station or a gate in the system: name, kind ("station"/"gate"), pos, size, and its plan dict."""
+    """A station, a gate or (with trade on) an inhabited planet to land at: name, kind ("station"/"gate"/
+    "planet"), pos, size, and its plan dict. A planet's model is drawn with the other bodies (static None)."""
 
     def __init__(self, kind, plan, static, scale):
         self.kind, self.plan, self.static, self.scale = kind, plan, static, scale
@@ -213,7 +236,8 @@ class Place:
         self.yaw = _bearing(self.pos, (0, 0, 0))
 
     def draw(self, r):
-        self.static.draw(r, procgen.yaw_matrix(*self.pos, self.yaw, self.scale))
+        if self.static is not None:
+            self.static.draw(r, procgen.yaw_matrix(*self.pos, self.yaw, self.scale))
 
 
 class SpaceSky(procgen.Sky):
@@ -257,6 +281,7 @@ class Flight:
         self.index = int(start if start is not None else self.st.get("start", 0)) % int(self.st["galaxy"]["systems"])
         self.system = None
         self.craft, self.foes, self.rocks, self.stations, self.gates = None, [], [], [], []
+        self.worlds = []                       # planets to land at (trade)
         self.bolts, self.fx, self.sky = [], procgen.Effects(), None
         self.bodies = []                       # (Static, matrix) of the star, planets and moons
         self.docked, self.target, self.map_open = None, None, False
@@ -275,6 +300,7 @@ class Flight:
         self.cruise_btn = pad.button((0.62, 0.72, 0.8, 1), name="cruise")
         self.owners = [self.stick, self.fire_btn, self.use_btn, self.cruise_btn]
         self.fingers = {}
+        self.trade = space_trade.Trade(self) if (self.st.get("trade") or {}).get("on") else None
         self.goto(self.index)
 
     # ------------------------------------------------------------------ sounds, words, hooks
@@ -342,6 +368,7 @@ class Flight:
         for g in plan["gates"]:
             m = self._model("space/warp_gate", g["variant"], g["seed"])
             gates.append(Place("gate", g, m, self._fit(m, g["size"])))
+        worlds = [Place("planet", b, None, 1.0) for b in plan["bodies"] if b.get("dock")]
         yield 0.7, "Asteroids"
         rocks = []
         for r in plan["rocks"]:
@@ -359,20 +386,30 @@ class Flight:
         if self.craft is None or self._ship_ref is not self.ships.ship:
             self._new_craft()
         yield 1.0, "Ready"
-        return plan, sky, bodies, stations, gates, rocks, foes
+        return plan, sky, bodies, stations, gates, worlds, rocks, foes
 
     def _new_craft(self):
         old = self.craft
         design = self.ships.ship
         self.craft = Craft(self, design, old.pos if old is not None else (0, 0, 0), old.yaw if old else 0.0,
                            "player", design.get("name", "your ship"))
-        if old is not None:            # keep the damage and the cargo (as far as it fits)
-            self.craft.hull = self.craft.max_hull * (old.hull / max(1.0, old.max_hull))
-            self.craft.cargo = min(old.cargo, self.craft.capacity)
+        if old is not None:            # keep the damage and the cargo (as far as it fits: ore goes first)
+            new = self.craft
+            new.hull = new.max_hull * (old.hull / max(1.0, old.max_hull))
+            new.hold = dict(old.hold)
+            over = new.cargo - new.capacity
+            for k in sorted(new.hold, key=lambda k: (k != "ore", "#" in k)):
+                if over <= 0:
+                    break
+                take = min(over, new.hold[k])
+                new.hold[k] -= take
+                over -= take
+                if new.hold[k] <= 0:
+                    del new.hold[k]
         self._ship_ref = design
 
     def _enter(self, result):
-        plan, self.sky, self.bodies, self.stations, self.gates, self.rocks, self.foes = result
+        plan, self.sky, self.bodies, self.stations, self.gates, self.worlds, self.rocks, self.foes = result
         self.system = plan
         self.bolts, self.fx = [], procgen.Effects()
         c = self.craft
@@ -390,6 +427,8 @@ class Flight:
             c.yaw = _bearing(c.pos, (0, 0, 0))
         c.speed = 0.0
         self.state = "play"
+        if self.trade is not None:
+            self.trade.entered(plan)
         self.visited.add(self.index)
         if not self.started:
             self.started = True
@@ -416,6 +455,16 @@ class Flight:
         self.foes.append(p)
         return p
 
+    def threats(self):
+        """Pirates (and with trade on the police, while you're wanted) that are after you, or would be."""
+        if self.trade is None:
+            return self.pirates()
+        friend = self.trade.pirate_friend()
+        out = [p for p in self.pirates() if not friend or p.angry and getattr(p, "provoked", False)]
+        if self.trade.wanted():
+            out += [n for n in self.trade.npcs if n.alive and n.team == "police"]
+        return out
+
     def destroyed(self, ship, by):
         self.fx.spawn("explosion", ship.pos, size=ship.radius * 2.5)
         self.fx.spawn("debris", ship.pos, size=ship.radius * 2.0)
@@ -426,6 +475,12 @@ class Flight:
             return
         if self.target is ship:
             self.target = None
+        if self.trade is not None:
+            self.trade.destroyed(ship, by)
+            if ship.team != "pirate" or by is not self.craft:     # only your own kills of pirates pay
+                if by is self.craft:
+                    self.scripts.call("on_kill", self, ship)
+                return
         gold = ship.worth
         self.player.gold += gold
         bits = [f"+{gold} credits"]
@@ -468,9 +523,9 @@ class Flight:
         return best
 
     def usable(self):
-        """The station or gate USE would dock at or jump through, or None."""
+        """The station, planet or gate USE would dock at, land on or jump through, or None."""
         c = self.craft
-        for t in self.stations + self.gates:
+        for t in self.stations + self.worlds + self.gates:
             if _dist(c.pos, t.pos) < t.reach:
                 return t
         return None
@@ -485,7 +540,11 @@ class Flight:
             self.say(f"Jumping to {t.plan['to_name']}...")
             self.goto(t.plan["to"], came_from=self.index)
             return
-        if self.pirates() and any(_dist(p.pos, self.craft.pos) < AGGRO * 0.6 for p in self.pirates()):
+        if self.trade is not None and not self.trade.can_dock(t):
+            self.say(f"{t.name} won't let a wanted ship dock. Lose the police, or find a haven.", 3.0)
+            self.play("ui_error")
+            return
+        if any(_dist(p.pos, self.craft.pos) < AGGRO * 0.6 for p in self.threats()):
             self.say("Pirates are too close to dock.", 2.5)
             self.play("ui_error")
             return
@@ -494,6 +553,8 @@ class Flight:
         self.respawn = (self.index, t.name)
         self.ships.yard = t
         self.play("ui_confirm", 0.6)
+        if self.trade is not None:
+            self.trade.docked_at(t)
         self.scripts.call("on_dock", self, t)
 
     def undock(self):
@@ -527,9 +588,10 @@ class Flight:
 
     def sell_ore(self):
         c = self.craft
-        if c.cargo > 0:
-            self.player.gold += c.cargo * self.ore_price()
-            c.cargo = 0
+        ore = c.hold.get("ore", 0)
+        if ore > 0:
+            self.player.gold += ore * self.ore_price()
+            c.cargo -= ore
             self.play("coin")
 
     def salvage(self):
@@ -572,7 +634,10 @@ class Flight:
     def respawn_now(self):
         """After the ship is lost: back at the last station docked at (or the start), mended."""
         c = self.craft
-        c.alive, c.hull, c.shield, c.cargo = True, c.max_hull, c.max_shield, 0
+        c.alive, c.hull, c.shield = True, c.max_hull, c.max_shield
+        c.hold.clear()
+        if self.trade is not None:
+            self.trade.lost()
         self.goto(self.respawn[0] if self.respawn else int(self.st.get("start", 0)))
 
     # ------------------------------------------------------------------ each frame
@@ -598,7 +663,7 @@ class Flight:
             self._throttle = max(0.0, min(1.0, self._throttle - my * dt * 0.9))
             if abs(my) > 0.85 and my > 0:
                 self._throttle = max(0.0, self._throttle - dt)
-        near = [p for p in self.pirates() if _dist(p.pos, c.pos) < AGGRO]
+        near = [p for p in self.threats() if _dist(p.pos, c.pos) < AGGRO]
         want_cruise = (self.cruise_btn.held or k.any("shift_l", "shift_r")) and not busy
         self.cruise = want_cruise and not near
         if want_cruise and near and k.tap("shift_l", "shift_r"):
@@ -610,7 +675,8 @@ class Flight:
         self._keep_clear(c)
         c.recharge(dt)
         if k.tap("tab"):
-            alive = sorted(self.pirates(), key=lambda p: _dist(p.pos, c.pos))
+            ships = self.pirates() + ([n for n in self.trade.npcs if n.alive] if self.trade is not None else [])
+            alive = sorted([p for p in ships if _dist(p.pos, c.pos) < CALM], key=lambda p: _dist(p.pos, c.pos))
             if alive:
                 i = alive.index(self.target) + 1 if self.target in alive else 0
                 self.target = alive[i % len(alive)]
@@ -622,6 +688,8 @@ class Flight:
             self.use()
         for p in self.pirates():
             self._pirate(p, dt)
+        if self.trade is not None:
+            self.trade.step(dt)
         self._bolts(dt)
         for r in self.rocks:
             r["spin"] += dt * 6.0
@@ -666,13 +734,16 @@ class Flight:
                 ship.speed *= 0.4
 
     def _pirate(self, p, dt):
-        c = self.craft
-        d = _dist(p.pos, c.pos)
-        if not p.angry and d < AGGRO and self.docked is None:
+        if self.trade is not None:
+            c = self.trade.pirate_target(p, CALM if p.angry else AGGRO)
+        else:
+            c = self.craft if self.docked is None else None
+        d = _dist(p.pos, c.pos) if c is not None else 1e9
+        if c is not None and not p.angry and d < AGGRO:
             p.angry = True
-        if p.angry and (d > CALM or self.state != "play"):
+        if p.angry and (c is None or d > CALM or self.state != "play"):
             p.angry = False
-        if p.angry and self.docked is None:
+        if p.angry:
             reach = max([float(w.get("range", 900)) * RANGE for w in p.weapons] or [300.0])
             aim = _bearing(p.pos, c.pos)
             err = _wrap(aim - p.yaw)
@@ -696,9 +767,16 @@ class Flight:
             if b["life"] <= 0:
                 continue
             hit = False
-            ships = [self.craft] if b["team"] == "pirate" else self.pirates()
+            if self.trade is None:
+                ships = [self.craft] if b["team"] == "pirate" else self.pirates()
+            else:
+                ships = [s for s in [self.craft] + self.pirates() + self.trade.npcs if self.trade.hostile(b["by"], s)]
             for s in ships:
                 if s.alive and _dist(s.pos, b["pos"]) < s.radius:
+                    if b["by"] is self.craft and s.team == "pirate":
+                        s.provoked = True
+                    if self.trade is not None:
+                        self.trade.shot(s, b["by"])
                     s.hurt(b["damage"], b["by"])
                     self.fx.spawn("sparks", b["pos"], size=4.0)
                     hit = True
@@ -779,6 +857,8 @@ class Flight:
             self.craft.draw(r)
         if self._ball is None:
             self._ball = scene.Mesh.sphere(1.0, 8, 5)
+        if self.trade is not None:
+            self.trade.draw(r, eye, self._ball)
         for b in self.bolts:
             v = b["vel"] / BOLT_SPEED
             for k in range(3):        # a short streak
@@ -806,7 +886,9 @@ class Flight:
             imgui.progress_bar(v / max(1.0, top), (220 * s, 0), f"{label} {int(v)} / {int(top)}")
             imgui.pop_style_color()
         imgui.progress_bar(getattr(self, "_throttle", 0.0), (220 * s, 0), "Throttle")
-        if c.capacity:
+        if self.trade is not None:
+            self.trade.hud()
+        elif c.capacity:
             imgui.text(f"Ore {c.cargo} / {c.capacity} t")
         t = self.target
         if t is not None and t.alive:
@@ -822,8 +904,8 @@ class Flight:
             imgui.text_wrapped(self.msg)
         u = self.usable()
         if u is not None and self.docked is None:
-            imgui.text(f"USE (F): {'dock at' if u.kind == 'station' else 'jump to'} "
-                       f"{u.name if u.kind == 'station' else u.plan['to_name']}")
+            imgui.text(f"USE (F): {dict(station='dock at', planet='land on').get(u.kind, 'jump to')} "
+                       f"{u.name if u.kind != 'gate' else u.plan['to_name']}")
         if imgui.button("Map (M)"):
             self.map_open = not self.map_open
         if self.editor:
@@ -870,8 +952,13 @@ class Flight:
             dot(r["pos"], (0.6, 0.55, 0.5, 0.6), 1.5)
         for t in self.stations:
             dot(t.pos, (0.3, 0.9, 1.0, 1.0), 3.5)
+        for t in self.worlds:
+            dot(t.pos, (0.3, 0.9, 1.0, 1.0), 4.5)
         for g in self.gates:
             dot(g.pos, (0.4, 1.0, 0.5, 1.0), 3.5)
+        if self.trade is not None:
+            for pos, col, size in self.trade.radar_dots():
+                dot(pos, col, size)
         for p in self.pirates():
             dot(p.pos, (1.0, 0.3, 0.25, 1.0), 3 if not p.boss else 5)
         dl.add_triangle_filled((cx, cy - 6 * s), (cx - 4 * s, cy + 4 * s), (cx + 4 * s, cy + 4 * s),
@@ -915,8 +1002,13 @@ class Flight:
     def station_window(self, f):
         t, c, p, h = self.docked, self.craft, self.player, self.ships
         sy = _sy()
-        self._centred(f, f"{t.name}##station", 460)
-        imgui.text_disabled(sp.ROLE_NAMES.get(t.role, t.role))
+        info = self.trade.place_of(t) if self.trade is not None else None
+        self._centred(f, f"{t.name}##station", 600 if info else 460)
+        label = sp.ROLE_NAMES.get(t.role, t.role or "")
+        if info:
+            from procibattle import trade as T
+            label = T.ECONOMIES[info["economy"]][2] + (f"; {label}" if label else "")
+        imgui.text_disabled(label)
         imgui.text(f"Credits {p.gold}")
         if t.role == "derelict":
             if t.name in self.salvaged:
@@ -929,13 +1021,14 @@ class Flight:
             if imgui.button(f"Repair the hull ({cost} credits)" if cost > 0 else "The hull is sound", (-1, 0)):
                 self.repair()
             imgui.end_disabled()
-            price = self.ore_price()
-            imgui.begin_disabled(c.cargo <= 0)
-            if imgui.button(f"Sell {c.cargo} t of ore ({c.cargo * price} credits)" if c.cargo else
-                            f"No ore to sell ({price} a tonne here)", (-1, 0)):
-                self.sell_ore()
-            imgui.end_disabled()
-        if t.role == "shipyard":
+            price, ore = self.ore_price(), c.hold.get("ore", 0)
+            if info is None:                    # (with a market, ore is sold there)
+                imgui.begin_disabled(ore <= 0)
+                if imgui.button(f"Sell {ore} t of ore ({ore * price} credits)" if ore else
+                                f"No ore to sell ({price} a tonne here)", (-1, 0)):
+                    self.sell_ore()
+                imgui.end_disabled()
+        if t.role == "shipyard" or info and t.kind == "planet" and info["economy"] == "industrial":
             imgui.separator_text("Shipyard")
             if imgui.button("Refit your ship", (-1, 0)):
                 h.refit()
@@ -955,6 +1048,8 @@ class Flight:
                 cost = int(sy.FAMILIES[fam]["cost"] * 6)
                 if imgui.button(f"{sy.FAMILIES[fam]['name']} parts  ({cost} credits)##bp{fam}", (-1, 0)):
                     self.research(fam)
+        if info:
+            self.trade.window(t)
         if imgui.button("Undock (Esc)", (-1, 0)):
             self.undock()
         imgui.end()

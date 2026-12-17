@@ -1095,6 +1095,46 @@ def test_hollowstar_run():
     check("hollowstar: the frame is drawn", busy(shot("hollowstar_run.png")) > 10)
 
 
+def test_farhaul_traders():
+    """Farhaul Traders: the trading example saves its project, starts in the Wren with markets and traders."""
+    import tempfile
+    ws = tempfile.mkdtemp(prefix="andopy-trade-")
+    os.environ["ANDOPY_WORKSPACE"] = ws
+    seen = {}
+
+    def ready(view, g):
+        game = g["game"]
+        seen["state"], seen["index"] = game.state, game.index
+        seen["ship"] = game.ships.ship.get("name") if game.ships.ship else None
+        seen["worlds"] = sorted(w.name for w in game.worlds)
+        seen["traders"] = sum(1 for n in game.trade.npcs if n.team == "trader")
+        seen["places"] = len(game.trade.places)
+        seen["z0"] = list(game.craft.pos)
+
+    def flown(view, g):
+        game = g["game"]
+        seen["moved"] = math.dist(game.craft.pos, seen["z0"])
+        seen["errors"] = game.scripts.errors
+
+    r = harness.run("farhaul_traders.py", frames=150, size=(960, 540),
+                    save={148: shot("farhaul_traders.png")},
+                    script={110: [ready, ("keydown", "w")], 140: [("keyup", "w")], 146: [flown]})
+    folder = os.path.join(ws, "games", "farhaul_traders")
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("farhaul ran", r.frames == 150)
+    check("farhaul: saved as a maker project", os.path.exists(os.path.join(folder, "game.json"))
+          and os.path.exists(os.path.join(folder, "scripts", "farhaul.py")))
+    check("farhaul: in the start system in the Wren", seen.get("state") == "play" and seen.get("index") == 0
+          and seen.get("ship") == "Wren")
+    check("farhaul: Meadowreach and Ironhollow to land on", seen.get("worlds") == ["Ironhollow", "Meadowreach"])
+    check("farhaul: traders fly, and the galaxy's markets are known", seen.get("traders", 0) >= 1
+          and seen.get("places", 0) >= 10)
+    check("farhaul: W throttles up", seen.get("moved", 0) > 20)
+    check("farhaul: no script errors", not seen.get("errors"))
+    check("farhaul: the frame is drawn", busy(shot("farhaul_traders.png")) > 10)
+
+
 def test_ashen_spiral():
     """Ashen Spiral: the Sanctum's upgrades, a run's weapon, kills, perks, loot, a boss floor, death and embers."""
     import json

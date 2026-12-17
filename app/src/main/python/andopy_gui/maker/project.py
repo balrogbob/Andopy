@@ -190,7 +190,12 @@ DEFAULTS_SPACE = {
     "galaxy": {"seed": 1, "shape": "cluster", "systems": 8},
     "start": 0, "credits": 400, "pirates": 1.0, "danger": 1, "style": "augmented", "ore_price": 40,
     "goal": "flagship", "goal_credits": 20000, "intro": "", "won_text": "",
+    # trade (off: the plain space game): markets on inhabited planets, stations and belt outposts, missions,
+    # NPC traders and police. systems: hand-set worlds by system index, each {"planets": [{"name", "economy"}],
+    # "outposts": [{"name", "economy", "haven"}]} (else they're picked from the galaxy)
+    "trade": {"on": False, "traders": 1.0, "police": 1.0, "systems": []},
 }
+SPACE_ECONOMIES = ("agricultural", "industrial", "hightech", "mining", "trade", "haven")
 
 
 def space_settings(data):
@@ -200,6 +205,8 @@ def space_settings(data):
         st.setdefault(k, copy.deepcopy(v))
     for k, v in DEFAULTS_SPACE["galaxy"].items():
         st["galaxy"].setdefault(k, v)
+    for k, v in DEFAULTS_SPACE["trade"].items():
+        st["trade"].setdefault(k, copy.deepcopy(v))
     return st
 
 
@@ -216,6 +223,12 @@ def validate_space(st):
         out.append("space.start should be a system's index")
     if st.get("goal") not in SPACE_GOALS:
         out.append(f"space.goal should be one of {SPACE_GOALS}")
+    tr = st.get("trade") or {}
+    for i, sysd in enumerate(tr.get("systems") or []):
+        for what in ("planets", "outposts"):
+            for w in (sysd or {}).get(what, []):
+                if w.get("economy", "mining" if what == "outposts" else "agricultural") not in SPACE_ECONOMIES:
+                    out.append(f"space.trade.systems[{i}].{what}: economy should be one of {SPACE_ECONOMIES}")
     return out
 
 
