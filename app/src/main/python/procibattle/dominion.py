@@ -1,5 +1,5 @@
 """Galactic Dominion: the rules of a real-time strategy game on a galactic scale, with no graphics, so a
-game draws it however it likes (Andopy's galactic_dominion.py draws a galaxy view and a system view).
+game draws it however it likes (Andopy's galactic_dominion.py draws a galaxy view, a system view and a planet view).
 
     from procibattle import dominion
     w = dominion.new_game(seed=3, races=["human", "horror"])     # the player is faction 0
@@ -21,8 +21,11 @@ far system's gate. A faction with no base, and no constructor that can afford on
 left wins.
 
 Races (RACES) change how a faction's ships and economy work: humans, furrians (fast), robots (tough, quick
-factories) and horrors (cheap hulls that mend themselves). Factions the player doesn't control are run by
-AI (see the AI class): it mines, builds on planets, expands, trains a fleet and attacks.
+factories) and horrors (cheap hulls that mend themselves). Each has a ship and a planet building of its own
+(human carrier and trade port, furrian prowler and lodge, robot mender and foundry, horror leech and hive);
+surface_ref gives a building's model as it stands on the planet. Factions the player doesn't control are run
+by AI (see the AI class): it mines, builds on planets, expands, trains a fleet and attacks, in its race's own
+way; difficulty ("easy", "normal", "hard") sets the AIs' income and patience.
 
 Coordinates: a system is a plane (x, z) about SYSTEM_RADIUS across, star at the middle; the galaxy has
 its own plane (System.pos) the views can use. Everything is plain Python: deterministic for a seed.
@@ -43,23 +46,41 @@ LANE_TIME = 14.0                # seconds to cross an average lane
 FIELD_ALLOY = 15000             # alloy in an asteroid field
 MINE_RATE = 9.0                 # alloy a second a miner digs
 START = {"alloy": 600, "energy": 300}
+UNIT_CAP = 60              # ships a faction may have, queued ones included (wings and lodge guards aside)
 HABITABLE = ["terran", "ocean", "jungle", "desert", "arid", "tundra", "ice"]
 
-RACES = {  # theme for procibattle.fleet.faction, a line about them, and their multipliers
+RACES = {  # theme for procibattle.fleet.faction, a line about them, their multipliers, their own ship and
+    # planet building, and how their AI plays (ai: seconds before it attacks, how strong a fleet it waits for,
+    # constructors it keeps, the warships it trains and how often, raid: it hits the economy first, guard: it
+    # fortifies its planets early)
     "human": dict(name="Humans", theme="human", about="Adaptable: no weakness and no edge. Balanced ships, "
-                  "steady industry.", hp=1.0, damage=1.0, speed=1.0, cost=1.0, build=1.0, mining=1.0,
-                  income=1.0, regen=0.0),
+                  "steady industry. Their carriers launch fighter wings; trade ports make alloy and energy.",
+                  hp=1.0, damage=1.0, speed=1.0, cost=1.0, build=1.0, mining=1.0, income=1.0, regen=0.0,
+                  unit="carrier", building="trade_port",
+                  ai=dict(grace=210.0, need=1.0, builders=2, raid=False, guard=False,
+                          mix={"fighter": 1, "gunship": 2, "frigate": 2, "cruiser": 1, "carrier": 1})),
     "furrian": dict(name="Furrians", theme="furrian", about="Pack hunters: fast ships that strike hard, on "
-                    "thinner hulls.", hp=0.85, damage=1.12, speed=1.3, cost=1.0, build=1.0, mining=1.0,
-                    income=1.0, regen=0.0),
+                    "thinner hulls. Prowlers raid miners and buildings; hunting lodges raise fighters.",
+                    hp=0.85, damage=1.12, speed=1.3, cost=1.0, build=1.0, mining=1.0, income=1.0, regen=0.0,
+                    unit="prowler", building="lodge",
+                    ai=dict(grace=150.0, need=0.8, builders=1, raid=True, guard=False,
+                            mix={"fighter": 2, "gunship": 2, "prowler": 3, "frigate": 1})),
     "robot": dict(name="Robots", theme="robotic", about="Machine patience: tough hulls, quick factories and "
-                  "rich mines, on slow engines.", hp=1.2, damage=1.0, speed=0.85, cost=1.0, build=0.8,
-                  mining=1.2, income=1.0, regen=0.0),
+                  "rich mines, on slow engines. Menders repair the fleet; foundries pour out alloy.",
+                  hp=1.2, damage=1.0, speed=0.85, cost=1.0, build=0.8, mining=1.2, income=1.0, regen=0.0,
+                  unit="mender", building="foundry",
+                  ai=dict(grace=270.0, need=1.3, builders=2, raid=False, guard=True,
+                          mix={"gunship": 1, "frigate": 2, "cruiser": 2, "mender": 1})),
     "horror": dict(name="Horrors", theme="horror", about="Living fleets: cheap hulls that grow back, from a "
-                   "slower economy.", hp=1.0, damage=1.0, speed=1.0, cost=0.85, build=1.0, mining=1.0,
-                   income=0.85, regen=0.012),
+                   "slower economy. Leeches heal on what they bite; hives guard and regrow their worlds.",
+                   hp=1.0, damage=1.0, speed=1.0, cost=0.85, build=1.0, mining=1.0, income=0.85, regen=0.012,
+                   unit="leech", building="hive",
+                   ai=dict(grace=180.0, need=0.9, builders=2, raid=False, guard=False,
+                           mix={"fighter": 3, "leech": 3, "gunship": 1})),
 }
 RACE_NAMES = list(RACES)
+DIFFICULTY = {  # the AIs' income, and how strong a fleet they wait for before they attack
+    "easy": dict(income=0.75, need=1.35), "normal": dict(income=1.0, need=1.0), "hard": dict(income=1.3, need=0.8)}
 
 UNITS = {  # fleet class to draw, role, cost (alloy, energy), seconds to build, hull, damage/s, range, speed
     "miner": dict(ship="miner", role="miner", cost=(120, 0), time=18, hp=320, dps=0, range=0, speed=55,
@@ -75,8 +96,21 @@ UNITS = {  # fleet class to draw, role, cost (alloy, energy), seconds to build, 
                     speed=80, size=18, label="Frigate", about="The line of battle"),
     "cruiser": dict(ship="cruiser", role="warship", cost=(800, 320), time=65, hp=2700, dps=85, range=300,
                     speed=55, size=28, label="Cruiser", about="Slow, long-ranged and hard to kill"),
+    # each race's own ship (race: who can build it)
+    "carrier": dict(ship="carrier", role="warship", cost=(900, 400), time=75, hp=3400, dps=30, range=260,
+                    speed=50, size=32, label="Carrier", race="human", wing=4, launch=10.0,
+                    about="Launches a wing of four fighters and keeps it topped up"),
+    "prowler": dict(ship="scout", role="warship", cost=(220, 90), time=18, hp=260, dps=22, range=130,
+                    speed=190, size=9, label="Prowler", race="furrian", raid=2.5,
+                    about="A fast raider: hits ships and buildings without guns two and a half times as hard"),
+    "mender": dict(ship="battleboat", role="warship", cost=(380, 180), time=34, hp=1300, dps=10, range=150,
+                   speed=70, size=16, label="Mender", race="robot", repair=16.0, reach=260.0,
+                   about="Repairs the three most damaged ships near it"),
+    "leech": dict(ship="courier", role="warship", cost=(240, 60), time=20, hp=420, dps=24, range=140,
+                  speed=120, size=10, label="Leech", race="horror", drain=0.6,
+                  about="Heals itself by most of the damage it does"),
 }
-WARSHIPS = [k for k, u in UNITS.items() if u["role"] == "warship"]
+WARSHIPS = [k for k, u in UNITS.items() if u["role"] == "warship" and not u.get("race")]
 BUILDINGS = {  # on a planet's slots: cost, seconds to build, hull, what it makes a second (or its guns)
     "mine": dict(cost=(150, 0), time=20, hp=500, alloy=2.4, energy=0.0, dps=0, range=0, orbital="factory",
                  label="Mine", about="Alloy from the planet's crust"),
@@ -84,7 +118,24 @@ BUILDINGS = {  # on a planet's slots: cost, seconds to build, hull, what it make
                   label="Power plant", about="Energy for the bigger ships"),
     "defense": dict(cost=(220, 100), time=26, hp=1000, alloy=0.0, energy=0.0, dps=26, range=260,
                     orbital="defense", label="Defence battery", about="Fires on foes near the planet"),
+    # each race's own building (race: who can build it)
+    "trade_port": dict(cost=(260, 80), time=30, hp=700, alloy=1.6, energy=1.6, dps=0, range=0, orbital="station",
+                       race="human", label="Trade port", about="Alloy and energy from trade"),
+    "lodge": dict(cost=(240, 60), time=28, hp=650, alloy=0.0, energy=0.0, dps=0, range=0, orbital="outpost",
+                  race="furrian", spawn=45.0, keep=3, label="Hunting lodge",
+                  about="Raises a fighter every 45 s, up to three at a time"),
+    "foundry": dict(cost=(300, 0), time=30, hp=900, alloy=4.5, energy=-1.0, dps=0, range=0, orbital="depot",
+                    race="robot", label="Foundry", about="Much alloy, for a little energy"),
+    "hive": dict(cost=(200, 40), time=26, hp=800, alloy=1.4, energy=0.6, dps=14, range=220, orbital="habitat",
+                 race="horror", regrow=0.02, label="Hive",
+                 about="Alloy and energy; its tendrils sting foes in orbit and the planet's buildings grow back"),
 }
+# what the planet view draws for a building: humans build outposts (procibattle.kits.landing), the other
+# races their settlements' space-age buildings (settlement/building in their race's style)
+SURFACE = {"human": {"mine": ("landing/outpost", "drill_rig"), "power": ("landing/outpost", "solar_array"),
+                     "defense": ("rts/building", "gun_turret"), "trade_port": ("rts/building", "depot")},
+           "other": {"mine": "workshop", "power": "granary", "defense": "tower", "lodge": "hall",
+                     "foundry": "landmark", "hive": "temple"}}
 BASE = dict(cost=(800, 300), time=55, hp=4500, dps=60, range=320, alloy=2.0, energy=1.4, orbital="shipyard",
             label="Base", queue=5)
 COLOURS = [(70, 150, 240), (230, 80, 70), (90, 200, 110), (240, 190, 60)]
@@ -104,6 +155,15 @@ def _toward(a, b, step):
 def _polar(r, deg):
     a = math.radians(deg)
     return (r * math.cos(a), r * math.sin(a))
+
+
+def surface_ref(race, kind, seed=0):
+    """The model ref the planet view draws a building with: {"asset", "variant", "seed", "params"}."""
+    if race == "human":
+        asset, variant = SURFACE["human"][kind]
+        return {"asset": asset, "variant": variant, "seed": seed, "params": {}}
+    return {"asset": "settlement/building", "variant": SURFACE["other"][kind], "seed": seed,
+            "params": {"race": RACES[race]["theme"], "era": "space"}}
 
 
 # --------------------------------------------------------------------------- the map
@@ -205,6 +265,8 @@ class Unit(Thing):
         self.order, self.route, self.lane, self.target = None, [], None, None
         self.cargo, self.alive, self.hit_by = 0.0, True, None
         self.work = 0.0                       # seconds into the job (mining, building)
+        self.parent = None                    # the carrier or lodge that launched it (a wing's fighter)
+        self.timer = 0.0                      # a carrier's next launch
 
     @property
     def label(self):
@@ -247,6 +309,7 @@ class Building(Thing):
         self.dps, self.range = spec["dps"] * owner.traits["damage"], float(spec["range"])
         self.progress, self.built = 0.0, False
         self.alive, self.hit_by, self.size = True, None, 10.0
+        self.timer = 0.0                      # a lodge's next fighter
 
     @property
     def label(self):
@@ -281,6 +344,19 @@ class Faction:
         return [b for s in self.world.systems for p in s.planets for b in p.buildings
                 if b.owner is self and (kind is None or b.kind == kind)]
 
+    def can_build(self, kind):
+        """Whether this race may build a ship or a planet building (each race has one of each of its own)."""
+        spec = UNITS.get(kind) or BUILDINGS.get(kind)
+        if spec is None:
+            return False
+        return not spec.get("race") or spec["race"] == self.race
+
+    def unit_kinds(self):
+        return [k for k in UNITS if self.can_build(k)]
+
+    def building_kinds(self):
+        return [k for k in BUILDINGS if self.can_build(k)]
+
     def cost(self, alloy, energy):
         m = self.traits["cost"]
         return int(round(alloy * m)), int(round(energy * m))
@@ -297,7 +373,7 @@ class Faction:
 
     def income(self):
         """(alloy, energy) a second from bases and planet buildings (not counting miners)."""
-        m = self.traits["income"]
+        m = self.traits["income"] * (1.0 if self.player else DIFFICULTY[self.world.difficulty]["income"])
         a = sum(BASE["alloy"] for _ in self.bases()) + sum(BUILDINGS[b.kind]["alloy"] for b in self.buildings()
                                                            if b.built) * self.traits["mining"]
         e = sum(BASE["energy"] for _ in self.bases()) + sum(BUILDINGS[b.kind]["energy"] for b in self.buildings()
@@ -313,8 +389,10 @@ class Faction:
 class World:
     """A game of Galactic Dominion (see the module doc)."""
 
-    def __init__(self, seed=0):
-        self.seed = seed
+    def __init__(self, seed=0, difficulty="normal"):
+        if difficulty not in DIFFICULTY:
+            raise ValueError(f"unknown difficulty {difficulty!r}: use one of {list(DIFFICULTY)}")
+        self.seed, self.difficulty = seed, difficulty
         self.rng = random.Random(seed)
         self.systems, self.lanes, self.factions, self.units = [], [], [], []
         self.time, self.events, self.over, self.winner = 0.0, [], False, None
@@ -423,24 +501,30 @@ class World:
                 for u in ok:
                     u.order = {"kind": "build", "site": site}
                 return True
-            planet, what = kw["planet"], kw["building"]
+            planet, what, slot = kw["planet"], kw["building"], kw.get("slot")
             if what not in BUILDINGS:
                 raise ValueError(f"unknown building {what!r}: use one of {sorted(BUILDINGS)}")
+            if not ok[0].owner.can_build(what):
+                return False
             if planet.owner not in (None, ok[0].owner) or planet.free() <= 0:
                 return False
+            if slot is not None and (not 0 <= slot < SLOTS or any(b.slot == slot for b in planet.buildings)):
+                return False
             for u in ok:
-                u.order = {"kind": "build", "planet": planet, "building": what}
+                u.order = {"kind": "build", "planet": planet, "building": what, "slot": slot}
             return True
         raise ValueError(f"unknown order {kind!r}")
 
     def train(self, base, kind):
-        """Queues a ship at a base (paid now); False if it can't be paid for or the queue is full."""
+        """Queues a ship at a base (paid now); False if it can't be paid for, the queue is full, the faction's race
+        can't build it or the faction already has UNIT_CAP ships."""
         if kind not in UNITS:
             raise ValueError(f"unknown ship {kind!r}: use one of {sorted(UNITS)}")
         f = base.owner
-        if not base.alive or not base.built or len(base.queue) >= BASE["queue"]:
+        if not f.can_build(kind) or not base.alive or not base.built or len(base.queue) >= BASE["queue"]:
             return False
-        if not f.pay(f.cost(*UNITS[kind]["cost"])):
+        own = sum(1 for u in f.units() if u.parent is None) + sum(len(b.queue) for b in f.bases(built=None))
+        if own >= UNIT_CAP or not f.pay(f.cost(*UNITS[kind]["cost"])):
             return False
         base.queue.append(kind)
         return True
@@ -457,6 +541,19 @@ class World:
             base.progress = 0.0
         return True
 
+    def demolish(self, building):
+        """Pulls down a building (its owner gets half its cost back); False if it's gone already."""
+        if not building.alive or building not in building.planet.buildings:
+            return False
+        f = building.owner
+        a, e = f.cost(*BUILDINGS[building.kind]["cost"])
+        f.alloy += a * 0.5
+        f.energy += max(0, e) * 0.5
+        building.alive = False
+        building.planet.buildings = [b for b in building.planet.buildings if b is not building]
+        self._event("demolished", building)
+        return True
+
     # ------------------------------------------------------------------ a step
     def step(self, dt):
         """Moves the game on dt seconds."""
@@ -468,7 +565,7 @@ class World:
                 continue
             a, e = f.income()
             f.alloy += a * dt
-            f.energy += e * dt
+            f.energy = max(0.0, f.energy + e * dt)
         for s in self.systems:
             b = s.lagrange.base
             if b is not None and b.alive and b.built:
@@ -476,6 +573,12 @@ class World:
         for u in list(self.units):
             if u.alive:
                 self._unit(u, dt)
+                self._special(u, dt)
+        for s in self.systems:
+            for p in s.planets:
+                for b in list(p.buildings):
+                    if b.alive and b.built:
+                        self._special_building(b, dt)
         self._fire(dt)
         self._separate(dt)
         self._think += dt
@@ -485,6 +588,52 @@ class World:
                     f.ai.think(self._think)
             self._think = 0.0
             self._check_out()
+
+    def _wing(self, parent):
+        return [u for u in self.units if u.parent is parent and u.alive]
+
+    def _special(self, u, dt):
+        """What each race's own ship does besides fighting: carriers launch fighters, menders repair."""
+        spec = UNITS[u.kind]
+        if u.lane is not None:
+            return
+        if spec.get("wing"):
+            u.timer -= dt
+            if u.timer <= 0 and len(self._wing(u)) < spec["wing"]:
+                u.timer = spec["launch"]
+                x, z = _polar(u.size + 10.0, self.rng.uniform(0, 360))
+                f = self.spawn("fighter", u.owner, u.system, (u.pos[0] + x, u.pos[1] + z))
+                f.parent = u
+                self._event("launched", f, u)
+            for f in self._wing(u):            # an idle wing keeps close to its carrier
+                if f.idle() and (f.system != u.system or _dist(f.pos, u.pos) > 160.0) and f.lane is None:
+                    self.order([f], "move", system=u.system, pos=u.pos)
+                elif f.idle() and u.order is not None and u.order.get("kind") == "attack":
+                    self.order([f], "attack", target=u.order["target"])
+        if spec.get("repair"):
+            near = [x for x in self.units if x.owner is u.owner and x is not u and x.system == u.system
+                    and x.lane is None and x.hp < x.max_hp and _dist(x.pos, u.pos) <= spec["reach"]]
+            near.sort(key=lambda x: x.hp / x.max_hp)
+            for x in near[:3]:
+                x.hp = min(x.max_hp, x.hp + spec["repair"] * dt)
+            u.mending = near[:3]
+
+    def _special_building(self, b, dt):
+        """Lodges raise fighters; hives regrow their planet's buildings."""
+        spec = BUILDINGS[b.kind]
+        if spec.get("spawn"):
+            b.timer -= dt
+            if b.timer <= 0:
+                b.timer = spec["spawn"]
+                if len(self._wing(b)) < spec["keep"]:
+                    x, z = _polar(20.0, self.rng.uniform(0, 360))
+                    f = self.spawn("fighter", b.owner, b.system, (b.pos[0] + x, b.pos[1] + z))
+                    f.parent = b
+                    self._event("trained", f)
+        if spec.get("regrow"):
+            for x in b.planet.buildings:
+                if x.alive and x.built and x.hp < x.max_hp:
+                    x.hp = min(x.max_hp, x.hp + x.max_hp * spec["regrow"] * dt)
 
     def _produce(self, b, dt):
         if not b.queue:
@@ -627,7 +776,9 @@ class World:
                 self._event("poor", u, what)
                 return
             used = {b.slot for b in planet.buildings}
-            slot = next(k for k in range(SLOTS) if k not in used)
+            slot = o.get("slot")
+            if slot is None or slot in used:
+                slot = next(k for k in range(SLOTS) if k not in used)
             b = Building(self, what, f, planet, slot)
             planet.buildings.append(b)
             self._event("started", b)
@@ -659,13 +810,20 @@ class World:
                 if t is None and a.target is not None and a.target.alive and a.target.system == a.system \
                         and getattr(a.target, "lane", None) is None and _dist(a.pos, a.target.pos) <= a.range:
                     t = a.target
+                spec = UNITS.get(a.kind, {}) if isinstance(a, Unit) else {}
                 if t is None:
                     foes = [x for x in things if x.alive and x.owner is not a.owner
                             and _dist(x.pos, a.pos) <= a.range]
-                    t = min(foes, key=lambda x: (x.dps <= 0, _dist(x.pos, a.pos))) if foes else None
+                    raider = bool(spec.get("raid"))      # raiders go for what can't shoot back
+                    t = min(foes, key=lambda x: ((x.dps > 0) if raider else (x.dps <= 0),
+                                                 _dist(x.pos, a.pos))) if foes else None
                 a.target = t
                 if t is not None:
-                    t.hurt(a.dps * dt, a)
+                    hit = a.dps * dt * (spec.get("raid", 1.0) if t.dps <= 0 else 1.0)
+                    before = t.hp
+                    t.hurt(hit, a)
+                    if spec.get("drain"):
+                        a.hp = min(a.max_hp, a.hp + (before - max(0.0, t.hp)) * spec["drain"])
 
     def _separate(self, dt):
         """Ships pushed apart a little so a fleet doesn't sit in one spot."""
@@ -721,15 +879,16 @@ class World:
 
 
 # --------------------------------------------------------------------------- a new game
-def new_game(seed=0, races=("human", "horror"), player=0):
-    """A World: four systems and len(races) factions (2 to 4), faction `player` the human's (None: all AI)."""
+def new_game(seed=0, races=("human", "horror"), player=0, difficulty="normal"):
+    """A World: four systems and len(races) factions (2 to 4), faction `player` the human's (None: all AI);
+    difficulty ("easy", "normal", "hard") sets the AIs' income and how soon they attack."""
     races = list(races)
     if not 2 <= len(races) <= 4:
         raise ValueError("two to four factions")
     for r in races:
         if r not in RACES:
             raise ValueError(f"unknown race {r!r}: use one of {RACE_NAMES}")
-    w = World(seed)
+    w = World(seed, difficulty)
     rng = random.Random(seed * 7919 + 13)
     g = G.generate("cluster", seed=seed, count=SYSTEMS)
     turn = rng.uniform(0, 360)
@@ -771,17 +930,29 @@ def new_game(seed=0, races=("human", "horror"), player=0):
 
 
 # --------------------------------------------------------------------------- the AI
-class AI:
-    """Runs a faction: think(dt) once a second. It keeps two miners per base, a constructor building on its
-    planets and claiming empty Lagrange points nearby, a fleet in training, sends ships to defend its systems
-    and, once its fleet is strong enough (more so as the game goes on), attacks the nearest foe."""
+def _free(u):
+    """A ship its faction commands itself: not one of a living carrier's or lodge's wing."""
+    return u.parent is None or not u.parent.alive
 
-    GRACE = 180.0                   # seconds before it first attacks
+
+class AI:
+    """Runs a faction: think(dt) once a second. Its race's personality (RACES[race]["ai"]) sets how long it
+    waits before attacking (grace), how strong its fleet must be first (need, scaled by the difficulty), how
+    many constructors it keeps, the mix of ships it trains, whether it raids economies (miners and buildings
+    first) and whether it guards (defense early). It keeps two miners per base, builds mine, power, the race's
+    own building and defense on its planets, claims empty Lagrange points nearby, defends its systems and,
+    once its fleet is strong enough (more so as the game goes on), attacks the nearest foe."""
+
+    GRACE = 180.0                   # default seconds before it first attacks
 
     def __init__(self, world, faction):
         self.w, self.f = world, faction
         self.rng = random.Random(world.seed * 101 + faction.index)
         self.attacking = None           # the system it's attacking
+        self.style = dict(RACES[faction.race].get("ai", {}))
+        hard = DIFFICULTY[world.difficulty]["need"]
+        self.grace = self.style.get("grace", self.GRACE) * hard
+        self.need = self.style.get("need", 1.0) * hard
 
     def think(self, dt):
         f = self.f
@@ -809,9 +980,24 @@ class AI:
                         self.w.order([u], "mine", field=self.w.systems[best.system].field)
         builders = f.units(kind="constructor")
         queued = sum(b.queue.count("constructor") for b in bases)
-        want = 1 if f.alloy < 1500 else 2
+        want = 1 if f.alloy < 1500 else self.style.get("builders", 2)
         if len(builders) + queued < want:
             self.w.train(bases[0], "constructor")
+
+    def _what(self, p):
+        """What to build next on planet p (None: nothing worth it)."""
+        f = self.f
+        a, e = f.income()
+        have = [b.kind for b in p.buildings]
+        own = RACES[f.race].get("building")
+        if p.owner is f:
+            if self.style.get("guard") and "defense" not in have and have:
+                return "defense"
+            if own and own not in have and "mine" in have and "power" in have:
+                return own
+            if "defense" not in have and len(have) >= 2:
+                return "defense"
+        return "power" if e < a * 0.6 else "mine"
 
     def _builders(self, bases):
         w, f = self.w, self.f
@@ -819,16 +1005,12 @@ class AI:
             if not u.idle():
                 continue
             mine = {b.system for b in bases}
-            a, e = f.income()
             spots = [p for s in w.systems if s.index in mine for p in s.planets
                      if p.owner in (None, f) and p.free() > 0]
             if spots:
                 p = min(spots, key=lambda p: (len(w.route(u.system, p.system)), -p.free()))
-                if p.owner is f and not any(b.kind == "defense" for b in p.buildings) and len(p.buildings) >= 2:
-                    what = "defense"
-                else:
-                    what = "power" if e < a * 0.6 else "mine"
-                if f.can_pay(f.cost(*BUILDINGS[what]["cost"])):
+                what = self._what(p)
+                if what and f.can_pay(f.cost(*BUILDINGS[what]["cost"])):
                     w.order([u], "build", planet=p, building=what)
                 continue
             free = [s for s in w.systems if s.lagrange.base is None
@@ -837,17 +1019,25 @@ class AI:
                 s = min(free, key=lambda s: len(w.route(u.system, s.index)))
                 w.order([u], "build", site=s.lagrange)
 
+    def _pick(self):
+        """The next ship kind to train, drawn from the race's weighted mix; it saves up for it rather than
+        settling for something cheaper. None until it can pay."""
+        f = self.f
+        if getattr(self, "_next", None) is None:
+            mix = self.style.get("mix") or {"fighter": 1, "gunship": 2, "frigate": 2, "cruiser": 1}
+            kinds = [k for k in mix if f.can_build(k)]
+            self._next = self.rng.choices(kinds, [mix[k] for k in kinds])[0]
+        if not f.can_pay(f.cost(*UNITS[self._next]["cost"])):
+            return None
+        kind, self._next = self._next, None
+        return kind
+
     def _fleet(self, bases):
         w, f = self.w, self.f
         for b in bases:
             if len(b.queue) < 2:
-                if f.alloy > 1400 and f.energy > 500:
-                    kind = "cruiser"
-                elif f.alloy > 500 and f.energy > 180:
-                    kind = "frigate"
-                else:
-                    kind = self.rng.choice(["fighter", "gunship", "gunship"])
-                if f.alloy > 250 or kind == "fighter":
+                kind = self._pick()
+                if kind:
                     w.train(b, kind)
         ships = [u for u in f.units() if u.dps > 0]
         idle = [u for u in ships if u.idle() or u.order.get("kind") == "move"]
@@ -862,22 +1052,30 @@ class AI:
                     w.order(here, "attack", target=foes[0])
                 return
         power = f.strength()
-        need = 12000.0 * (1.0 + w.time / 300.0)
-        if w.time < self.GRACE or power < need:
+        need = 12000.0 * self.need * (1.0 + w.time / 300.0)
+        if w.time < self.grace or power < need:
             home = bases[0]
             for u in idle:
-                if u.idle() and (u.system != home.system or _dist(u.pos, home.pos) > 300):
+                if u.idle() and _free(u) and (u.system != home.system or _dist(u.pos, home.pos) > 300):
                     w.order([u], "move", system=home.system, pos=home.pos)
             return
         targets = [(s, t) for s in w.systems for t in w.things(s.index)
-                   if t.alive and t.owner is not f and not isinstance(t, Unit)]
+                   if t.alive and t.owner is not f and (not isinstance(t, Unit) or
+                                                        (self.style.get("raid") and t.kind == "miner"))]
         if not targets:
             return
-        s, t = min(targets, key=lambda st: (len(w.route(bases[0].system, st[0].index)),
-                                            not isinstance(st[1], Base)))
+        raid = self.style.get("raid")
+
+        def rank(st):
+            s, t = st
+            hops = len(w.route(bases[0].system, s.index))
+            if raid:                                  # economy first: miners, then planet buildings
+                return (hops, isinstance(t, Base), not (isinstance(t, Unit) or isinstance(t, Building)))
+            return (hops, not isinstance(t, Base))
+        s, t = min(targets, key=rank)
         self.attacking = s.index
         for u in ships:
-            if u.idle() or u.order.get("kind") == "move":
+            if (u.idle() or u.order.get("kind") == "move") and _free(u):
                 w.order([u], "attack", target=t)
 
     def _rebuild(self):

@@ -1150,12 +1150,14 @@ def test_galactic_dominion():
         seen["menu"] = game.state == "menu"
         game.race, game.rivals = "robot", 2
         game.rival_races = ["horror", "furrian", "human"]
+        game.difficulty = "hard"
         game.start(seed=5)
         while not game.loader.run():
             pass
         game.begin(game.loader.result)
         w = game.world
         seen["play"] = (game.state, game.mode, len(w.systems), [f.race for f in w.factions])
+        seen["hard"] = w.difficulty == "hard" and w.factions[1].ai.need < 1.0
         me = w.player
         seen["home"] = game.sys == me.bases()[0].system and isinstance(game.pick, D.Base)
         me.alloy = me.energy = 20000
@@ -1209,6 +1211,40 @@ def test_galactic_dominion():
         seen["lane"] = [u.system for u in me.units(kind="fighter")]
         seen["ai"] = [(f.race, len(f.units()), len(f.buildings())) for f in w.factions[1:]]
 
+    def land(view, g):
+        game = g["game"]
+        planet = game.world.systems[game.sys].planets[0]
+        game.land(planet)
+        seen["landed"] = game.mode == "planet" and game.planet is planet
+
+    def plot(view, g):
+        game = g["game"]
+        w, me, planet = game.world, game.world.player, game.planet
+        free = next(k for k in range(D.SLOTS) if k not in {b.slot for b in planet.buildings})
+        x, y, z = game.site(planet)["plots"][free]
+        c = procgen.project(game.cam, game.frame, np.array([x, y + 4.0, z], dtype=np.float32))
+        game.tap(c[0], c[1])
+        seen["plot"] = (game.plot, free)
+        builder = me.units(kind="constructor")[0]
+        seen["own_building"] = (w.order([builder], "build", planet=planet, building="foundry", slot=game.plot)
+                                and not w.order([builder], "build", planet=planet, building="hive"))
+        for _ in range(400):
+            w.step(0.2)
+            if builder.idle():
+                break
+        seen["foundry"] = [b.slot for b in planet.buildings if b.kind == "foundry" and b.built]
+        base = me.bases()[0]
+        seen["own_ship"] = w.train(base, "mender") and not w.train(base, "carrier")
+
+    def demolish(view, g):
+        game = g["game"]
+        w, planet = game.world, game.planet
+        mine = next(b for b in planet.buildings if b.kind == "mine")
+        before = w.player.alloy
+        seen["demolished"] = w.demolish(mine) and w.player.alloy > before
+        game.step(0.01)
+        game.mode = "system"
+
     def win(view, g):
         game = g["game"]
         w = game.world
@@ -1223,9 +1259,10 @@ def test_galactic_dominion():
 
     r = harness.run("galactic_dominion.py", frames=70, size=(960, 600),
                     save={12: shot("dominion_system.png"), 28: shot("dominion_galaxy.png"),
-                          36: shot("dominion_planet.png"), 66: shot("dominion_won.png")},
+                          36: shot("dominion_planet.png"), 46: shot("dominion_surface.png"),
+                          66: shot("dominion_won.png")},
                     script={3: [start], 8: [select], 11: [tap_ship], 20: [galaxy], 22: [send], 32: [build],
-                            60: [win]})
+                            38: [land], 41: [plot], 50: [demolish], 60: [win]})
     if os.environ.get("ANDOPY_TEST_VERBOSE"):
         print({k: v for k, v in seen.items() if k != "ship"})
     check("dominion ran", r.frames == 70)
@@ -1239,8 +1276,16 @@ def test_galactic_dominion():
           and seen.get("lane") and all(s == seen.get("to") for s in seen["lane"]))
     check("dominion: a constructor builds a mine", seen.get("build") and "mine" in seen.get("mine", []))
     check("dominion: AI rivals build up", all(n >= 3 for _, n, _b in seen.get("ai", [])))
+    check("dominion: hard rivals", seen.get("hard"))
+    check("dominion: the planet view opens", seen.get("landed"))
+    check("dominion: tap a plot to pick it", seen.get("plot") and seen["plot"][0] == seen["plot"][1])
+    check("dominion: robots build their own foundry, in the plot, and no hive",
+          seen.get("own_building") and seen.get("foundry") == [seen["plot"][1]])
+    check("dominion: robots train menders, not carriers", seen.get("own_ship"))
+    check("dominion: demolishing gives half back", seen.get("demolished"))
     check("dominion: wiping out the rivals wins", seen.get("over") == (True, True))
-    for name in ("dominion_system.png", "dominion_galaxy.png", "dominion_planet.png", "dominion_won.png"):
+    for name in ("dominion_system.png", "dominion_galaxy.png", "dominion_planet.png", "dominion_surface.png",
+                 "dominion_won.png"):
         check(f"dominion: {name} is drawn", busy(shot(name)) > 10)
 
 def test_ashen_spiral():
