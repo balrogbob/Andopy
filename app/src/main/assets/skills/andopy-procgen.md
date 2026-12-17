@@ -188,6 +188,17 @@ gl.run(view, draw)
   `DamageNumbers().add(pos, amount, "crit", target=)`, `GhostBar(value, max).set(v)`,
   `DamageArcs().add(from, me, amount)` then `.arcs(yaw)`, `Spread().kick()`, `Feed`, `Cooldown`;
   `.step(dt)` each one per frame. Yaw is a bearing (0 along +z, 90 along +x). `fps_crypt.py` uses them.
+- Quests and talk: `procibattle.story`. `chain(seed, level, arc)` (relic, cult, heir, feud) gives a
+  storyline: `cast`, `places`, `quests`, `talks` ({name: tree}), `endings`, `minion`, `villain`. A
+  middle choice sends it one way or another. `state = story.new_game(chain, gold, stats={"charm": 2})`
+  (flags, gold, items, rep, `state.journal`). `story.Conversation(tree, state)`: `.speaker`,
+  `.text`, `.options` (skill-check odds in labels), `.choose(i)`, `.done`. Write trees by hand with
+  `story.parse(script)` (`@node`, `Name: line | alt`, `> [if gold>=5] [do gold-5; set:paid] Pay -> n`,
+  `[check charm 2 fail=n]`, `-> END`). `state.journal.notify("kill", target)` / "find" / "reach";
+  `journal.log()`; `story.ending(chain, state)`. On screen: `from andopy_gui import talk`:
+  `box = talk.Dialogue()`, `box.open(conv)`, `box.draw(f, dt, tapped)` (a line types out, keys 1-9
+  answer), `box.take_events()`; `talk.journal(state.journal, pos, width)`; `talk.news(journal,
+  hud_feed)`. `lanternwick_tales.py` is a whole story game on them.
 - Emergency (emergency atlas): `walkable/hospital` (clinic, community, general with a roof
   helipad, abandoned): an emergency department with an ambulance bay, imaging, theatres, wards,
   ICU. `walkable/station` (fire_volunteer, fire_station, fire_hq, ambulance_station,
@@ -547,6 +558,7 @@ world point's pixel (health bars and names with imgui's draw lists).
   and an engine loop whose pitch follows the revs), and `mossmere_leap.py` (a 2D platformer on
   `procibattle.platformer`, drawn with a draw list: static tiles baked into 1024 px pieces, blocks,
   items and Sheet2D sprites each frame), and `parlour.py` (patience, gem swap, sudoku, jigsaw and
-  draughts on draw lists, with drag and tap on `pad.on_touch`). The games use `procgen.Loader`.
+  draughts on draw lists, with drag and tap on `pad.on_touch`), and `lanternwick_tales.py` (a story game
+  on `procibattle.story` and `andopy_gui.talk`). The games use `procgen.Loader`.
 - The same code runs on a PC (`andopy run game.py`, see the README's "Andopy for PC"): the mouse is
   finger 0 and keys come as Tk `<Key>` events, so bind keys as well as touch buttons where it helps.

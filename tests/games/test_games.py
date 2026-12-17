@@ -340,6 +340,84 @@ def test_hud():
     check("hud: the bookkeeping is procibattle's", hud.DamageNumbers is Same)
 
 
+def test_tales():
+    """Lanternwick Tales: a generated quest chain played to its end through the game's own talk box."""
+    from procibattle import story
+
+    seen = {"acts": 0}
+
+    def begin(view, g):
+        g["begin"]("Silver Tongue", "relic", 5)
+        seen["menu_ok"] = g["game"]["state"] == "play"
+
+    def say(g, name, want, prefer):
+        s = g["game"]
+        g["travel"](g["where"](name))
+        g["speak"](name)
+        path = story._path(s["ch"]["talks"][name], s["st"], want, prefer)
+        if path is None:
+            s["box"].close()
+            return
+        for pos in path:
+            if s["box"].conv is None:
+                break
+            s["box"].skip()
+            s["box"].choose(max(pos, 0))
+        s["box"].close()
+
+    def act(view, g, prefer=("spared",)):
+        s = g["game"]
+        if s["state"] != "play":
+            return
+        seen["acts"] += 1
+        s["box"].close()
+        st = s["st"]
+        seen["journal"] = max(seen.get("journal", 0), len(st.journal.log()))
+        for q in st.journal.available():
+            return say(g, q["giver"], f"start:{q['id']}", prefer)
+        for q in st.journal.active():
+            if q["state"] == "ready":
+                return say(g, q["giver"], f"done:{q['id']}", prefer)
+            o = g["current"](q)
+            if o["type"] == "talk":
+                return say(g, o["target"], f"notify:talk:{o['target']}", prefer)
+            key = next(k for k, v in s["ch"]["places"].items() if v == o["place"])
+            if key != s["at"]:
+                return g["travel"](key)
+            for label, kind, job in g["chores"]():
+                if job is o:
+                    seen.setdefault("chores", set()).add(kind)
+                    return g["chore"](kind, job)
+            return g["travel"]("town" if key != "town" else "wilds")
+
+    def listen(view, g):
+        s = g["game"]
+        s["box"].close()
+        g["travel"]("town")
+        g["speak"](s["ch"]["cast"]["patron"]["name"])
+        seen["typing"] = s["box"].typing
+
+    def check_box(view, g):
+        s = g["game"]
+        seen["options"] = [o["text"] for o in s["box"].conv.options] if s["box"].conv else []
+
+    script = {k: [act] for k in range(12, 330) if not 20 <= k < 32}
+    script.update({6: [begin], 20: [listen], 30: [check_box]})
+    r = harness.run("lanternwick_tales.py", frames=340, size=(1000, 640), script=script,
+                    save={4: shot("tales_menu.png"), 29: shot("tales_talk.png"), 338: shot("tales_end.png")})
+    s = r.globals["game"]
+    check("tales ran", r.frames == 340)
+    check("tales: Begin starts a tale", seen.get("menu_ok"))
+    check("tales: a line types itself out", seen.get("typing"))
+    check("tales: the talk box offers its options", len(seen.get("options", [])) >= 2)
+    check("tales: the journal lists what's under way", seen.get("journal", 0) >= 1)
+    check("tales: fights and searches", {"fight", "boss", "search"} <= seen.get("chores", set()))
+    check("tales: the tale reaches its ending", s["state"] == "ending" and s["ending"]["title"] == "The Hidden Way")
+    check("tales: the choice was made in the talk", "spared" in s["st"].flags)
+    check("tales: the menu, the talk and the ending are drawn", busy(shot("tales_menu.png")) > 8
+          and busy(shot("tales_talk.png")) > 15 and busy(shot("tales_end.png")) > 15)
+
+
 # --------------------------------------------------------------------------- the games
 
 def test_fps():
