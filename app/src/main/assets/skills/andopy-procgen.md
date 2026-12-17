@@ -1,0 +1,465 @@
+---
+name: andopy-procgen
+summary: Generated 3D game assets in Andopy: the bundled procibattle generator (vehicles, characters, creatures, weapons, towns, castles, malls, schools, stadiums, hospitals, dungeons, enemies, loot, regions, ships, planets, landings, terrain, skies, weather, effects, sounds, music, NPC talk, crafting) drawn with andopy_gui.procgen on OpenGL ES. Read before a 3D game needing assets without files.
+---
+# Generated assets: `andopy_gui.procgen`
+
+Andopy bundles **procibattle**, a generator of low-poly textured models, and `andopy_gui.procgen`, which
+draws them with `andopy_gui.scene` (read the andopy-scene skill for cameras, meshes and math). Models
+are made in Python from an id, a variant and a seed, so the same seed gives the same model. No files
+are needed. Textures (atlases) are painted on first use and cached on disk.
+
+For a whole game with levels, foes, loot, people and a HUD already done, the game maker
+(`andopy_gui.maker`, read the andopy-maker guide) may be all you need: it is built on this module.
+
+```python
+from andopy_gui import gl, procgen, scene
+
+view = gl.window("Generated")
+cam = scene.OrbitCamera(distance=12, pitch=25).attach(view)
+things = {}
+
+def draw(f):
+    if not things:                                    # GL objects: make them inside draw
+        things["tank"] = procgen.Rig(procgen.build("rts/tank", "heavy", seed=3), team="red")
+        things["hero"] = procgen.Rig(procgen.build("characters/fantasy", "knight", seed=1))
+    r = procgen.renderer()
+    scene.clear((0.6, 0.7, 0.8, 1))
+    r.begin(cam, f)                                   # lights and fog come from r.lights
+    things["tank"].draw(r, scene.translate(-3, 0, 0), turn={"turret": f.time})
+    things["hero"].draw(r, procgen.yaw_matrix(3, 0, 0, 180), clip="walk", time=f.time)
+    r.end()
+
+gl.run(view, draw)
+```
+
+## What there is
+`procgen.kits()` gives `{asset id: [variants]}`. Main ones:
+- RTS: `rts/tank` (light, medium, heavy, artillery, apc; parts hull/turret/gun), `rts/soldier`
+  (rifle, rocket, mg, sniper, officer; clips idle/walk/run/aim/die), `rts/building` (hq, barracks,
+  factory, refinery, gun_turret, ...), `rts/prop` (pine, oak, rock, crate, ...), `rts/plane`, `rts/boat`.
+  Team colours: `Rig(model, team="blue"|"red"|...)`.
+- Characters: `characters/fantasy` (knight, guard, archer, mage, rogue, cleric, barbarian, peasant,
+  merchant, blacksmith, miner, farmer, herder, apothecary, healer), `characters/western`,
+  `characters/modern`, `characters/cyber`. Pass `style="stylized"` to build. Clips: idle, walk, run,
+  attack, hit, die (and wave, cast, work if you ask: `procgen.clips(model, ["idle", "walk", "wave"])`),
+  and work clips mine, hoe, hammer, plant, tend, milk, shear, water, grind, stir, carry, push. They face +z.
+- Creatures: `creatures/beast` (wolf, dire_wolf, fox, boar, bear, great_cat, giant_rat, lizard, drake),
+  `creatures/humanoid` (goblin, orc, troll, ogre...), `creatures/undead` (skeleton, zombie, ghost...),
+  `creatures/bug` (giant_spider, scorpion...), `creatures/slime`, `creatures/flyer`, `creatures/golem`.
+  Clips idle, walk, run, attack, hit, die; `model.meta["voice"]` maps alert/attack/hurt/die to
+  `(sound name, pitch)` for `procgen.play`.
+- First-person weapons: `fps/magic` (staff, wand, orb...), `fps/melee`, `fps/gun`, `fps/bow`, `fps/tool`,
+  `fps/fists`: arms and weapon, for `procgen.Viewmodel`.
+- Rooms: `interior/room` (tavern, cottage, shop, smithy, chapel, bedroom; furnished; `cutaway="front"`
+  leaves the south wall and ceiling off for a third-person camera). `model.meta["spots"]` has where
+  people go: `door`, `keeper`, `hearth`, `seats`, `work`, `beds` (`[x, y, z, yaw radians]`). Also
+  `interior/wall`, `floor`, `furniture`, `fireplace`, `stairs`, and `interior/entrance` (cave, crypt... ways down).
+- Items: `items/melee`, `items/ranged`, `items/shield`, `items/magic`, `items/consumable`
+  (health_potion, ...), `items/treasure` (chest, coin_pile, gem, ...), `items/tool` (pickaxe, hoe,
+  watering_can, sickle, shears, milk_pail, tongs, mortar, herb_knife, healer_bag...), `items/resource`
+  (ores, bars, coal, crops, seed sacks, milk, wool, herbs, draughts, bandages...), `items/headwear`.
+- Places: `medieval/building` (cottage, tavern, smithy, chapel, market_hall, windmill, ...),
+  `medieval/prop`, `forest/tree`, `forest/bush`, `forest/rock`, `forest/camp`, `town/...`, `city/...`.
+- Dungeons: `dungeon/dungeon` (variants dungeon, crypt, prison, sewer, cave, mine; whole level),
+  `dungeon/room`, `dungeon/door`, `dungeon/prop`. For a game, generate the layout yourself to get the map:
+  ```python
+  from procibattle import dungeon as layouts
+  from procibattle.kits import dungeon as kit
+  d = layouts.generate("crypt", seed=4, size=24)   # d.walkable(x, y), d.start, d.exit, d.rooms, d.distances(cell)
+  level = kit.build(d, "level", cutaway="none", caps=False)   # cell (x, y) spans x*2..x*2+2 m, z likewise
+  ```
+- RTS battlefields indoors: `arena/interior` (bunker, foundry, ruins, cavern; `players=` 2 to 4). For a game,
+  generate the arena to get its map and pathfinding (numpy only, fast enough to use while playing):
+  ```python
+  from procibattle import arena
+  a = arena.generate(players=2, seed=7, style="bunker")   # on x, z in [0, a.size]; floor at y = 0
+  a.starts[0]["pos"], a.resources                   # HQ sites (the first in the low-x, high-z corner), sites
+  a.height_at(x, z), a.walkable(x, z)               # platforms are 2 m up, ramps between
+  a.steer(pos, goal)       # the point to head for now (x, z): straight if clear, else round the walls
+  a.sight_clear(p, q)      # walls and pillars block shots; a.image() is a minimap (RGB)
+  level = procgen.Static(a.model())                # the level, in the rts atlas
+  ```
+- Castles and walkable buildings: `castle/castle` (fort, castle, fortress: walls, towers, gatehouse,
+  keep, dungeons, secret tunnel), `castle/keep`, `walkable/medieval` (cottage, tavern, ... with every
+  storey inside, stairs and doors); `cutaway_floor=` for a look inside; `procgen.nav(model)` walks them.
+- Modern buildings: `walkable/modern` (office_block, office_tower, apartment_block, walkup, mixed_use;
+  `floors=`, `furnished=`): lobby, open offices, meeting rooms, flats with kitchens and bedrooms,
+  switchback stairs, lifts and a flat roof. `model.meta["lifts"]` lists each lift: `car` part (a slide
+  joint, raise it with `joints={car: y}`), `stops` (the y of each floor), `doors` per floor (pairs of
+  sliding leaves). `procibattle.floorplan.generate(kind, seed)` gives just the plan. Furniture alone:
+  `modern/furniture` (desk_pod, sofa_3, bed_double, fridge, ...).
+- Cyber megablocks: `walkable/megablock` (arcology, hab_stack, corp_spire, vertical_slum; 70 to 120
+  storeys, 48 m square). Too big to build whole: `level=` is the first storey and `span=` how many, the
+  same seed always giving the same storey. Storey kinds: street, mall, sky_lobby, hab, capsule, clinic,
+  server, hydro, office, penthouse and the roof (landing pad, `spots["pad"]`); atriums through stacked
+  malls and habs, escalators, express and local lifts. `meta["megablock"]` has `kinds`, `ys`, `heights`,
+  `sky_lobbies` and `storeys`; `procibattle.kits.megablock.storey_at(variant, seed, y)` finds the storey
+  at a height, so build what the player is near. Lifts as in modern buildings, plus `floors` (storeys per
+  stop) and `base` (the stop the car is built at; the slide joint is relative to it).
+  `megablock/shell` is the same tower from outside (neon atlas, a few thousand triangles, `roof` and
+  `door` sockets): show it, then swap in storeys. `cyber/block` variant `arcology` puts one in a city
+  block. Furniture alone: `megablock/furniture` (server_rack, capsule_stack, food_stall, ...).
+- Pyramids and tombs (tomb atlas): `tomb/pyramid` (stepped, smooth, great; 54 to 90 m square) and
+  `tomb/tomb` (rock_cut in a cliff, mastaba, sunken), built whole, inside and out, entrance toward +z.
+  Sloping passages (3 m up over 6 m), a grand gallery, pit and false chambers, a burial chamber.
+  Doors: `slab` and `portcullis` (slide joints), `secret` (a turning wall), `sealed` (`meta["seals"]`,
+  collider, no joint: break it), granite plugs (`meta["plugs"]`). `meta["traps"]`: pit, spikes, darts
+  (`emitters`), blade, crusher, boulder (`path`), each with a `trigger` rectangle, `parts` and `joints`.
+  Spots: `entrance` (outside), `burial`, `loot`, `guard`; `meta["chambers"]` names the key rooms.
+  `procibattle.kits.tomb.cutaway(m, level)` opens it from above; `tomb/outside` is the shell alone;
+  `casing=` sets how much of a smooth pyramid's casing is left. Furniture alone: `tomb/furniture`
+  (sarcophagus, canopic_chest, statue, shrine, funerary_bed, ...).
+- Shopping malls (mall atlas): `walkable/mall` (strip: one storey of shops on a covered walkway;
+  indoor: two storeys round a concourse, a centre court, a food court, a cinema, anchor stores,
+  escalators, fire stairs, lifts; abandoned and dead_strip: the same run down), furnished, with a
+  car park (`outside=False` leaves it off). `decay=` (0 to 1) runs any of them down: shutters,
+  boards, broken glass, dead lights, debris; encounters there use the `dead_mall` pool.
+  `meta["mall"]` has `shops`, `anchors`, `court`, `food_court`, `escalators` and `decay`; spots:
+  `entrance`, `keeper`, `seats`, `work`. Furniture alone: `mall/furniture` (gondola, checkout,
+  fountain, food_counter, cinema_seats, kiosk, trolley, ...).
+- Schools (school atlas): `walkable/school` (elementary: one storey, infant classrooms, a hall
+  with a stage, a playground; middle and high: two storeys, rows of desks, labs, lockers, a gym
+  two storeys high with bleachers, an auditorium (high), the library upstairs, an outdoor court;
+  college: three storeys, seminar rooms, a raked lecture hall you can walk up, faculty offices, a
+  quad; abandoned: the high school run down), furnished, with a car park, a flag and a school
+  bus (`outside=False` leaves them off). `decay=` (0 to 1) runs any of them down; encounters
+  there use the `dead_school` pool. `meta["school"]` has `level`, `classrooms`, `offices`,
+  `gym`, `cafeteria`, `library`, `big_room` and `decay`. Furniture alone: `school/furniture`
+  (student_desk, chalk_board, lab_bench, lockers, bleachers, stage, lunch_table, slide, ...).
+  Middle, high and college schools also have a sports field behind (`fields=False` leaves it
+  off; `meta["school"]["field"]` is its extent).
+- Sports (sports atlas): `sports/field` (american_football, soccer, baseball, hockey, track,
+  tennis, volleyball, basketball, school_field: a track round football with soccer goals under
+  the goal posts), marked out to real dimensions; `size=` school (bleachers, a fence, light
+  poles), small_league (stands, a press box, floodlights) or major_league (two-tier bowl, roofs,
+  big screens); `cover=` auto/indoor/outdoor puts it in an arena or not; `crowd=` 0 to 1 fills
+  seats. Stand rows are walkable by aisles. `sports/pool` (public_outdoor, public_indoor,
+  school_outdoor, school_indoor): `meta["water"]` gives each pool's rect, surface and floor for
+  swimming. `meta["extent"]` is the site. Pieces alone: `sports/furniture` (soccer_goal,
+  uprights, basketball_hoop, floodlight, starting_block, diving_tower, ...).
+- Emergency (emergency atlas): `walkable/hospital` (clinic, community, general with a roof
+  helipad, abandoned): an emergency department with an ambulance bay, imaging, theatres, wards,
+  ICU. `walkable/station` (fire_volunteer, fire_station, fire_hq, ambulance_station,
+  police_post, police_station): apparatus bays with the vehicles parked inside, bunk rooms and a
+  fire pole, holding cells behind bars, a sally port. `decay=`, `furnished=`, `outside=`.
+  `meta["hospital"]` (wards, er, theatres, helipad, vehicles) and `meta["station"]` (bays, cells,
+  vehicles as `[part, variant]`, bay_doors, pole_at); abandoned hospitals use the
+  `dead_hospital` encounter pool. Vehicles: `city/car` ambulance, fire_engine, ladder_truck,
+  police_car, police_van (clips `lights`, `respond`, and `raise` for the ladder);
+  `western/wagon` fire_wagon, prison_wagon, doctor_buggy; `medieval/cart` water_cart, cage_cart;
+  `cyber/vehicle` med_hover, police_hover, fire_hover. Furniture: `emergency/furniture`.
+- Regions: `procibattle.region.generate(style, era, seed, size=256, at=None)` settles a 2 km
+  area (styles temperate, autumn, highlands, coast, desert, arctic, swamp; eras modern, western,
+  medieval, cyber) with farms, villages, towns and cities, their landmarks (malls, schools,
+  stadiums, hospitals, stations, castles, megablocks), roads and bridges. Regions at `at=(1, 0)`
+  and `(0, 0)` meet seamlessly. `r.height_at(x, z)`, `r.type_at`, `r.water_at`,
+  `r.settlements`; `r.chunk(ci, cj)` gives a 128 m chunk's ground Model and its placed
+  instances (asset, variant, seed, params, pos, rot); `r.chunk_model(ci, cj)` is one prefab.
+  Stream chunks round the player; build each instance once with a cache. `r.map_image()` is a
+  minimap. Kit: `region/<era>` (variant = style) builds one chunk.
+- Ships and spaceships: `walkable/ship` (cog, galleon, trawler, freighter, yacht, patrol) and
+  `walkable/spaceship` (shuttle, freighter, corvette, explorer, derelict) are walkable vessels:
+  modelled hulls, decks linked by ladders or stairs, furnished rooms, rigging and deck gear.
+  Params: ship `furnished`, `sails`; spaceship `furnished`, `decay` (derelict is run down).
+  `meta["ship"]` (waterline, length, beam, masts, gear) and `meta["spaceship"]` (ground, decks,
+  door); spots `gangway` / `hatch`. Encounter pools `ship`, `modern`, `cyber`, `derelict`. Also
+  `ship/furniture`, `ship/boat` (rowboat, sailboat, lifeboat, speedboat), `spaceship/furniture`,
+  `spaceship/craft` (fighter, interceptor, pod, drone).
+- Orbitals you walk through and land in: `walkable/orbital` (outpost, station, depot, habitat,
+  derelict): octagonal decks, a hangar open to space at the front (+z; no wall or collider across
+  the mouth, two or three decks tall) with landing pads, docking airlocks with collars on the
+  flanks. Params `furnished`, `decay`, `look` (a fleet style). `meta["orbital"]` has the hangar
+  (mouth x0/x1/y1/z), `pads` (pos, size, class small|large, clear headroom) and `docks`; spots
+  `approach`, `entrance`, `pad_N`, `dock_N`, `hatch`. Part `bay_field` marks where to draw a force
+  field. A station's large pad fits a `walkable/spaceship` shuttle. `fleet.faction(...)["interiors"]`
+  gives refs in the faction's look. Also `orbital/furniture` (grow_rack, market_stall, ...).
+- Settlements of the intelligent races (`procibattle.settlement`, atlas `alien`):
+  `settlement/building` (dwelling, hall, workshop, granary, shrine, tower, market, temple, landmark,
+  port: a landing pad and control tower, scifi and space) and `settlement/prop` (lamp, well, totem,
+  stall, crates, fire_pit, banner, fence), params `race` (furrian, horror, cybernetic, robotic,
+  humanoid), `era` (tribal, modern, scifi, space), `floors`. Each race builds its own way: tents and
+  thatch, membrane pods on bone ribs, plated blocks with grafted pods, stacked modules with solar
+  panels, domes and gold crescents. Front +z, spot `door`, `meta["settlement"]`.
+  `region.generate(style, era, race=...)` lays out their villages, towns and cities (their names,
+  plants, temples, ports); `settlement.residents(region)` gives their folk in the streets
+  (`alien/species` refs, roles townsfolk, trader, guard). Landing on a race's world
+  (`space.planet(..., theme=race, era=...)`) shows their own ground and towns; `Landing.residents()`.
+- Space: `procibattle.space.sky(preset, seed)` (deep, nebula, core, void, dust, cluster) gives
+  `cubemap(size)` (dict px, nx, py, ny, pz, nz of RGB arrays), `panorama(width)` and `lighting()`.
+  `space.planet(kind, seed)` (terran, ocean, jungle, desert, arid, ice, tundra, lava, toxic,
+  barren, crystal, city, gas_giant, ice_giant): `texture()`, `render(size)` (RGBA, for sprites
+  far off), `biome_at(lat, lon)`; `space.SURFACES[biome]` is the landscape and region style to
+  land on. `space.star(kind, seed)`. `galaxy.generate(shape, seed, count)`: systems joined by
+  warp lanes, factions, `route(a, b)`, `system(i)` (planets, moons, belts, stations, gates with
+  orbits; `positions(days)`, `layout(scale)`), `sky(i)`, `map_image()`. Kit `space/`: `planet`,
+  `star`, `asteroid`, `asteroid_field`, `station` (ring, spindle, outpost, shipyard, trade_hub,
+  mining, research, derelict; `meta["station"]["docks"]`), `warp_gate` (ring, triad, arch, hex,
+  derelict; clip `active`), `prop`, `system` (a whole system as one model). Planet and ring
+  station clips `spin`.
+- Landing: `procibattle.landing.Landing(kind_or_planet, lat=None, lon=None, seed)` picks a landing
+  site on a rocky planet (or use `landing.sites(planet, n)`). `site.surface` is a cube-sphere LOD
+  surface: `select(eye)` gives the patch keys to draw from that eye, `patches(keys)` their arrays
+  (positions, normals, colours, indices, water) and `patch_model(key)` a model. Near the ground a
+  flat region (`site.region()`, alien styles barren, rust, volcanic, toxic, crystal, frozen, dust on
+  lifeless worlds) blends in: `site.chunk(ci, cj)`, `site.instances(...)`, `site.zone_model()` (the
+  pad or colony with the ship), `site.ground(x, z)`. `site.descent(steps)` is a path from orbit to the
+  pad (pos, look, altitude, stage), `site.view(step, w, h)` an RGB preview, `site.sky()`,
+  `site.haze()`, `site.gravity`, `site.info()`. Frames: `to_local(p)`, `to_planet(p)`.
+  Kit `landing/`: `formation` (boulder, outcrop, basalt_column, vent, crystal_cluster, crystal_spire,
+  hoodoo, ice_spike), `flora` (bulb, tendril, glowcap, spire, fan), `outpost` (landing_pad,
+  hab_dome, hab_module, greenhouse, comms_mast, solar_array, drill_rig, tank, colony), `site`.
+- Alien wildlife: `procibattle.alien` gives each world of a theme its own species. Planets with life
+  and nobody living there may have `planet.theme == "prehistoric"` (big lizards and bugs, ferns,
+  cycads, mineral deposits); their landings use the `prehistoric` region style and
+  `site.wildlife()` gives herds (`species`, `role`, `model` ref, `members` with `pos`, `yaw`,
+  `individual`). `alien.roster(theme, world)` lists the species (name, label, role, stats);
+  `alien.build(sp, individual)` and `alien.clips(model)` (idle, walk, run, attack, hit, die), or
+  `registry.build("alien/species", theme, world, index=k, individual=n)`. `alien.register_foes(rows)`
+  makes them rpg foes and an encounter pool `"<theme>-<world>"`. Kit `prehistoric/`: `plant`, `rock`,
+  `mineral` (`meta["resource"]`, `meta["amount"]`), `nest`, `fossil`.
+  Furrian worlds (`planet.theme == "furrian"`): three races of four-legged folk per world
+  (`role == "folk"`) plus furred animals. Folk have hands and a culture; `alien.build(sp, n,
+  caste=)` dresses one (worker, hunter, warrior, elder, chief), the held item is part `held_r`
+  and a shield part `shield` (`meta["held"]`). `alien.clips(m)` adds the reared-up clips
+  `beast.UPRIGHT` (idle_up, walk_up, run_up, attack_up, shoot_up, hit_up, die_up, rise, drop);
+  any quadruped can use them. Foes: `"<id>-hunter"`, `"<id>-warrior"`, `"<id>-chief"`.
+  Eras (`procibattle.civ.ERAS`: tribal, modern, scifi, space): `alien.roster(theme, world,
+  era=)` / `species(..., era=)` dress the same races in uniforms, armour or space suits with
+  guns, blasters and energy blades; `meta["era"]`, `meta["title"]` (soldier, trooper,
+  marine...), `meta["ranged"]`. Settled planets can be races too: `planet.theme`, `planet.era`.
+  Later-era foes are `"<id>-<era>-<caste>"`; asset param `era=`.
+  Horror worlds (`planet.theme == "horror"`): biomechanical cosmic horror. Bodies borrow parts
+  from other creatures (`sp["mismatch"]`), with eye clusters, tentacles, ribbed pipes, ribs and
+  one odd limb (`alien.PARTS`, usable on any theme). Three folk races per world (seerfolk,
+  huskfolk, mawfolk, wrongfolk; eras as above) plus six horrors. Kit `horror/`: `plant`
+  (eye_stalk, vein_tree, ...), `rock` (ribbed_pillar, monolith, husk, ...); region style "horror".
+  Cybernetic worlds (`planet.theme == "cybernetic"`): flesh and machine. Races graftfolk,
+  chromefolk, wirefolk; beasts with optics, plates, vents, back arms (`alien.PARTS`: cyber_eye,
+  plating, back_arm, ...; `sp["glow"]` lights them). Kit `cybernetic/`: `plant` (wire_tree,
+  lamp_pod, ...), `rock` (scrap_heap, server_stack, pylon, ...); region style "cybernetic".
+  Robotic worlds (`"robotic"`): machines all through. Races boltfolk, sparkfolk, framefolk;
+  hauler, hunterbot, titan, drone, ... (parts head_box, chassis, joint_caps, power_core). Kit
+  `robotic/`: `plant` (solar_tree, beacon, ...), `rock` (data_spire, walker_wreck, dome, ...).
+  Humanoid worlds (`"humanoid"`): people upright on two legs, on `procibattle.figure`'s rig (plan
+  "humanoid"; figure's bone names and clips idle/walk/run/attack/hit/die, folk also wave/cast/work).
+  Races tallfolk, crestfolk, veilfolk, stoutfolk, lumefolk (alien skins and face decals; parts
+  cranium, crest, head_horns, ear_fins, feelers, tendrils, gills, tail, ...), dressed per era in
+  figure's clothes with helmets; wild brute, wildling, strider, lasher, hopper, glider. Kit
+  `humanoid/`: `plant` (parasol_tree, spiral_tree, lantern_reed, ...), `rock` (standing_stone,
+  stone_arch, monolith, statue, toppled_head, ...); region style "humanoid".
+- **Fleets** (`procibattle.fleet`): race spaceships and orbitals in six styles (plated humans,
+  sleek furrian, grown horror, augmented cybernetic, lattice robotic, crescent humanoid). `fleet.ship(cls, seed, style,
+  trim, glow)` (fighter, scout, gunship, shuttle, freighter, miner, frigate, cruiser, carrier,
+  colony; along +z, `meta["ship"]["stats"]`), `fleet.orbital(kind, ...)` (station, habitat,
+  factory, shipyard, solar_farm, defense, depot, outpost; `meta["spin"]` rings). Kit `fleet/ship`,
+  `fleet/orbital`. `f = fleet.faction(theme, world, "space", seed)` gives a race's faction with ship,
+  orbital and crew model refs; `fleet.encounter(f, "patrol"|"raid"|"trader"|...)` ships with stats,
+  pilots and a hail; `fleet.npc(f, "trader"|"bounty_hunter"|...)` name, lines, wares or bounty.
+  `fleet.presence(galaxy, system)`: what orbits and flies in a system.
+
+## Drawing
+- `procgen.Static(model)`: everything in one mesh per atlas. Cheapest: scenery, buildings, levels.
+  `procgen.Static.merge([(model, matrix), ...])` bakes many placed models (a forest, a village) into one.
+- `procgen.Rig(model)`: one mesh per part, so parts move. `rig.draw(r, matrix, clip="walk", time=t)`
+  plays a clip; `joints={"leaf": -1.5}` moves parts along the model's joints (door leaves, chest lids,
+  spikes); `turn={"turret": radians}` turns a part about its y axis. Share one Rig between many
+  characters of the same look and draw it at each one's matrix.
+- `procgen.renderer()`: `begin(camera, frame)`, `draw(mesh, matrix, texture, tint, glow)`, `end()`.
+  `r.draw(scene.Mesh.sphere(), m, None, (1, 0.8, 0.3), glow=1)` draws a plain glowing shape (bullets, sparks).
+  Set the light before begin: `r.lights.sun_dir, .sun, .ambient`, `.fog, .fog_near, .fog_far`
+  (fog_far 0 means no fog) and up to 8 point lights `r.lights.points = [(pos, color, range)]`; with more,
+  `r.lights.nearest(all_lights, camera_pos, 8)` keeps the closest.
+- `procgen.yaw_matrix(x, y, z, yaw_degrees, size)` places most things. Bounds: `static.bounds`, `rig.bounds`.
+- `procgen.sockets(model)`: world positions of named points, e.g. every `".../light"` of a dungeon's
+  torches and braziers; `rig.sockets(matrix)` for a placed rig.
+
+## Loading screens
+Generating takes seconds on a phone. Write the setup as a generator that yields `(fraction, "what's next")`
+and let `procgen.Loader` run it a little each frame behind a progress bar:
+```python
+def make_world():
+    yield 0.0, "Raising the hills"
+    things["land"] = procgen.Terrain(procgen.landscape("hills", seed=4))
+    yield 0.5, "Building the village"
+    ...
+
+def draw(f):
+    if "loader" not in things:
+        things["loader"] = procgen.Loader(make_world(), "Generating")
+    if not things["loader"].run():               # about 50 ms of work a frame
+        things["loader"].screen(f, ui, note="Everything is generated, nothing is loaded")
+        return
+```
+`loader.window(f)` draws only the window (between `ui.new_frame` and `ui.render`). An error in a step is
+raised again with a note naming the step.
+
+## World: sky, weather, terrain, water
+- `sky = procgen.Sky("day"|"dawn"|"dusk"|"night"|"overcast"|"storm", seed)`: `sky.apply(r.lights)`
+  before begin (sun, ambient, fog), `scene.clear(sky.clear_colour)`, then `sky.draw(r)` first after begin.
+- `w = procgen.Weather("rain", seed, box=(40, 20, 40))` (clear, drizzle, rain, storm, snow, blizzard, hail,
+  fog, sandstorm, ashfall, embers, autumn): `w.step(dt, cam.position)`, `w.apply(r.lights)` after the sky,
+  `w.draw(r)` last. `w.preset["sky"]` names the sky to go with it, `["ambient"]` a sound loop, `["wet"]`
+  how wet; `w.struck` is True on a lightning frame.
+- `land = procgen.landscape("hills", seed, size=64, cell=2.0)` (plains, hills, mountains, island, canyon,
+  dunes, swamp, tundra): `land.height_at(x, z)` (arrays too), `land.heights` (edit them and make a new
+  `type(land)(heights, land.cell, None, None, land.palette)` to flatten a village in),
+  `land.scatter(...)`. Draw with `procgen.Terrain(land)`. `procgen.Water(width, depth, level, centre)`
+  is an animated water plane: `water.draw(r, time)`.
+- Snow that settles, ice on ponds and slippery ground: `andopy_surface` (read the andopy-surface guide):
+  `surf = andopy_surface.Surface.from_landscape(land)`, `surf.step(dt, "snow", temp=-8)`,
+  `andopy_surface.Cover(surf).draw(r)` after the terrain, `surf.at(x, z).grip` for movement.
+
+## Effects, decals, sprites
+- `fx = procgen.Effects()`; `fx.spawn("explosion", pos, size)` plays once; `fire = fx.spawn("fire", pos,
+  1.5, hold=1e9, anchor=0)` loops until `fx.stop(fire)` (smoke, dust, sparks, debris, impact,
+  muzzle_flash, splash, scorch, tracer too). Each frame `fx.step(dt)`; `fx.draw(r)` after the opaque things.
+- `marks = procgen.Decals(["blood_splat", "scorch", "puddle"])`; `marks.add(name, x, z, y, size)` lays one
+  on the ground (`normal=` for walls); `marks.draw(r)`. Old ones go past `limit`.
+- `procgen.SpriteSheet(frames, blend="alpha"|"additive")` and `r.sprites(sheet, centres, sizes, frames,
+  colors, axis=None, anchor=0.5)`: camera-facing pictures (`axis=(0, 1, 0)` keeps flags and trees
+  upright); `r.quads(sheet, corners, ...)` for pictures on any four points.
+  `procgen.image_texture(rgba)` makes a texture of any picture, e.g. `procgen.emblem_image(seed)`,
+  `procgen.flag_image(seed)`, or procibattle's `ui.selection_circle(...)` and `ui.marker(...)`.
+- Sprite sheets are GL textures: make them (and Effects, Decals, Weather draws) inside draw or a Loader step.
+
+## Sound and music
+`procgen.play("sword_hit", volume, pitch, at=pos, camera=cam)` plays a generated sound, quieter and
+panned the further `at` is from the camera; `loop=True` returns a voice to `.fade(s)` or `.stop()`.
+Names: footstep_grass/stone/wood/gravel/water, sword_swing, sword_hit, flesh_hit, hurt, death_cry,
+growl, howl, roar, magic_bolt, spell_cast, fireball, explosion, gunshot, coin, pickup, potion_drink,
+chest_open, door_creak, quest_complete, level_up, ui_click, ui_confirm, ui_error, thunder (close: a
+crack and a roll), thunder_far (a low rumble), and loops amb_forest, amb_rain, amb_rain_roof (rain heard
+from under a roof), amb_wind, amb_tavern, amb_dungeon, amb_cave, amb_fire, amb_night...
+(`procibattle.sfx.SOUNDS`).
+`ws = procgen.WeatherSounds(volume=0.8)` mixes weather sound: each frame
+`ws.update(dt, rain, wind, sheltered, muffled)` (all 0-1) fades rain outdoors into rain drumming on the
+roof as `sheltered` rises, wind, and quietens it all when `muffled` (underground); `ws.thunder(metres)`
+plays thunder after the time sound takes to come that far (343 m/s): a crack close by, a rumble far off.
+`music = procgen.Music("village"|"tavern"|"dungeon"|"exploration", seed)` renders in the background and
+starts when ready: call `music.update()` each frame, `music.stop()` to fade it. Without audio (a
+desktop) these quietly do nothing. Sounds and atlases are cached on disk per procibattle revision.
+
+## First person, LOD, wrecks, walkable floors
+- `staff = procgen.Viewmodel("fps/magic", "staff", seed=2)`: `staff.play("cast")`, `staff.update(dt,
+  moving)`, `staff.busy` while a clip plays, `staff.draw(r)` last (over everything, at the camera), and
+  `staff.socket(r, "focus")` for where a bolt starts. Use `scene.Camera(near=0.03)`.
+- `procgen.Lod(model, ratios=(1, 0.45, 0.2), distances=(40, 90), rig=True)` draws fewer triangles far
+  away; build the chain once with `procgen.lod_chain(model)` and pass `chain=` to share it.
+- `procgen.wreck(model, seed)` is a burnt, broken copy for destroyed vehicles and buildings.
+- `grid = procgen.nav(room_model, cell=0.25, agent_radius=0.3)`: the walkable floor. `grid.node_at(x, y, z)`,
+  `grid.nearest(...)`, `grid.centre(n)`, `grid.is_walkable(x, y, z)`, `grid.path(start, goal)`.
+
+## Work: gathering, crafting and skills
+`from procibattle import work` is data for mining, smithing, farming, husbandry, herbalism and healing:
+`work.Skills()` (xp and levels 1-30, `add` returns a new level), `work.Inventory(capacity)` (`add`,
+`take`, `count`, `craft(recipe, skills)`), `work.gather("iron_vein", skills, rng, tool="pickaxe")`
+(what one break yields), `work.SOURCES` (rocks, herb patches), `work.CROPS` and `work.crop_stage`,
+`work.ANIMALS` (invented breeds and their produce), `work.STATIONS`, `work.RECIPES`, `work.shop(prof)`.
+`work.RESOURCES[name]["model"]` is the `(asset, variant)` to build. `work.activity(name)` gives the clip,
+the sound per stroke, a nearby loop and a done sound for an activity, station, source, recipe or animal:
+`a = work.activity("anvil")`, then play `a["clip"]` and `procgen.play(a["sound"])`. `work.icon(name, 32)`
+draws skill, resource and tool icons (RGBA numpy); `work.icon_sheet(32)` puts them on one sheet.
+In the world: `asset, v = work.world_asset("iron_vein")` gives the kit asset to build: `work/rock`
+(`stage="whole"|"cracked"|"rubble"`), `work/herb` (`picked=True`), `work/crop` (`stage="seed"`...`"ripe"`,
+`"wilted"`), `work/field` (`cells`, `rows`, `wet`; `meta["cells"]` where crops go), `work/animal` (clips
+idle, walk, run, eat, hit, die; `young`, `shorn`; `meta["voice"]["call"]`) and `work/station` (clips idle and
+work; `lit`; sockets `in` and `out`). Each has `meta["spots"]["work"]`: `[x, y, z, yaw]` places to stand.
+Work sounds: pick_rock, rock_break, chop, dig, anvil, quench, bellows, saw, bubble, pour, grind, snip,
+milk, harvest, craft_done, skill_up; animals moo, baa, cluck, snort; loops amb_farm, amb_forge, amb_mine.
+Factories: `from procibattle import factory as F`; `f = F.Factory()` is a grid of 1 m tiles;
+`f.place("drill", x, z, F.EAST)` (belt, fast_belt, drill, furnace, assembler, crate, hopper, splitter;
+`F.PIECES[kind]` = label, size, cost, what), `f.deposits[(x, z)] = "copper_vein"` puts ore under a drill,
+`f.step(dt)` moves belts and runs machines, `f.made` counts what they made, `f.shape(belt)` says
+straight/left/right and `F.path_point(shape, s)` where an item at s (0..1) sits on it. Models:
+`factory/belt` (variants belt, fast_belt; param shape; joint "track" to scroll; `meta["top"]`, `slat`) and
+`factory/machine` (drill, furnace, assembler, crate, hopper, splitter; param lit; spin joints, clips idle
+and work). Rails and carts: `f.place("rail", x, z)` (rails beside each other join; `f.rail_shape(rail)` is
+straight/corner and a dir), `c = f.add_cart(x, z, F.EAST)` runs to the line's end, loads and unloads
+there (`auto` shuttles; `c.push()`, `c.position()` (x, z, yaw), `c.cargo`); models `factory/rail` (param
+shape straight/corner) and `factory/cart` (param load; wheel spin joints; `meta["seat"]`). For big
+works, `Factory(belts=andopy_belts.engine())` steps the belts in native code (None where it's missing).
+2D: `from procibattle import sprites2d`; `img, info = sprites2d.sheet("factory/belt", "belt", "topdown",
+ppm=28)` renders an asset's clips and states (rock stages, crop stages, belt corners, cart loads, unlit
+furnaces...) as rows of one sheet, with a column for each turn (r0, r90, r180, r270; eight directions
+for animals). `info["animations"][row]` is {"row", "frames", "fps", "loop"}; `info["cell"]` and
+`info["anchor"]` (the model's origin in a cell). `rows=[...]` and `directions=[("r0", 0)]` render less.
+Top-down, +x is right and +z down, so a piece facing dir uses column `(4 - dir) % 4`. Make a texture with
+`procgen.image_texture(img)` and draw cells with `dl.add_image(tex.id, p0, p1, uv0, uv1)` (v runs up:
+row r spans v 1 - r*h/H down to 1 - (r+1)*h/H). `factory_2d.py` does all of this.
+`procgen.Sheets2D(ppm=28)` does it for you: `.get(asset, variant, rows, directions)` is a `Sheet2D`, or
+None while a background thread still draws it (cached on disk after); `sheet.draw(dl, row, x, y, scale,
+column, frame)` puts a cell's anchor at a screen point, `draw_turned(..., clockwise)` turns it to any
+angle, `frame_at(row, t)` animates. `procgen.sheet2d_image(...)` is the image and info, made at once.
+
+2D role-playing games: `from procibattle import jrpg, battle`. `w = jrpg.world(seed)` is an overworld,
+towns and dungeon floors (`w.maps[id]`, each a `jrpg.Map` of 0.7 m tiles, x east, y south), every exit
+linked: `m.walkable(x, y)`, `m.exit_at(x, y)` (then `m, x, y, facing = w.arrive(exit)`; doors have a
+`role`: inn, shop, smith, chapel), `m.npc_at(x, y)` (people from `rpg.village`, with lines, shop and
+quest; a dungeon's last floor has a `boss`), `m.object_at(x, y)` (chests have `loot`), and
+`m.encounter(x, y, rng)` once per step (rpg.enemy dicts or None). Draw with `m.layers(jrpg.tileset(32,
+view))` (tiles layers), `jrpg.screen(view, x, y, tile, rows)`, `m.drawables(view)` (back to front),
+`jrpg.walker_sheet(variant, view, tile)` (chibi walkers: rows idle and walk, columns s w n e),
+`jrpg.object_sheet(asset, variant, view, tile, kind)` and `jrpg.battler_sheet(model, "foe")`. view is
+"topdown" or "iso". Fights: `b = battle.Battle(party, foes, seed, items)` with `party =
+battle.party(["knight", "mage", "cleric"])`; loop `f = b.next_actor()`, foes `b.act(*b.ai(f))`, heroes
+`b.act(f, action, target)` from `b.options(f)` and `b.targets(f, action)`; `battle.describe(event, b)`;
+`b.finish()` gives xp, gold, loot and level-ups; `battle.rest(party)` at the inn. A whole game on these
+is `andopy_gui.jrpg2d`: `game = jrpg2d.Game(title, view="topdown" or "iso", seed, party=classes,
+towns, dungeons, floors, style)`, then `game.run()`; it draws the maps, people and fights with ImGui draw
+lists and caches the art on disk (see `thistlewick_saga.py` and `quillmoor_ascent.py`). Its state is
+plain: `game.map`, `pos`, `party`, `gold`, `bag`, `journal`, `mode`; `game.go(x, y)`, `game.start_battle(foes)`,
+`game.act(action, target)`, `game.rest()`; `game.encounters = False` stops random fights.
+
+## Characters with something to say
+`from procibattle import rpg`: `rpg.npc("innkeeper", seed, town_name="Thornbury")` gives a name, the
+fantasy character variant to draw, lines (greeting, idle, rumours...), a dialogue `tree` of nodes
+(`{"text", "options": [{"text", "next", "action"}]}`, starting at `"start"`; `action` "open_shop") and a
+`shop` of items with prices. Roles: innkeeper, merchant, blacksmith, guard, priest, farmer, mage, hunter,
+noble, beggar. Also `rpg.tavern(seed)`, `rpg.town(seed)`, `rpg.quest(...)`, `rpg.item(...)`, `rpg.loot(...)`.
+Human foes for other settings: `rpg.FOES` (bandit, cultist, dark_knight, outlaw, gunslinger, thug, gunman,
+enforcer, ganger, netrunner, street_samurai, corp_security...); `rpg.enemy(v)["model"]` names the asset
+and variant to build for any enemy.
+
+## Enemies and loot in a level
+`from procibattle import encounters`: `e = encounters.place(level_model, level=4, seed=1,
+difficulty="normal", density=0.6)` for any level asset (dungeon/dungeon, walkable/*, castle/*, tomb/*,
+megablock storeys) or a dungeon map dict. It walks the level from its entrance, so danger and the area's
+level rise with depth. `e["encounters"]`: kind group, patrol (`patrol` route), ambush (`trigger` near a
+point), guard or boss, each with `spawns` (`enemy` stats with `model`, `pos`, `yaw`, rolled `drops`,
+`carries` a key id). Also `e["boss"]`, `e["loot"]` (`pos`, `table`, `contents`, `locked`, `key`),
+`e["keys"]` (`opens` a door part or a loot id, `held_by` an encounter), `e["locks"]`, `e["objectives"]`
+(slay, retrieve a relic, rescue a captive, reach the way out), `e["hazards"]` (traps with damage) and
+`e["areas"]` (`depth`, `danger`, `level`, `rect`). Building the walk grid takes a second or three on a
+big level: do it once, behind the loading screen.
+In a game: one foe dict per spawn (`hp` from `enemy["health"]`, rig from `enemy["model"]`), asleep
+until its encounter's `trigger` fires (`enter` a `rect`, or come `near` a `pos`); open loot with
+`contents` (`gold`, `items`), add a spawn's `carries` key to the player's keys when it dies, and keep a
+locked door's doorway barred until its key is held. `rpg_village.py`'s crypt does all of this.
+`from procibattle import levelpack`: `data, grid = levelpack.pack(level_model, level=3)` gives it all
+in one dict (`start`, `lights` where the level glows, `markers` of kind start/enemy/loot/key/lock/
+objective/hazard, and `nav` with a navmesh: `vertices` and convex `polygons`); `levelpack.write(model,
+folder, engine="godot"|"unity"|"web"|"gltf")` writes it out with a textured `level.glb` for other engines.
+
+## Picking and labels
+`procgen.screen_ray(cam, f, x, y)` gives the ray under a finger; `procgen.ray_plane(o, d, 0)` where it
+meets the ground; `procgen.ray_box(o, d, lo, hi)` hits a box. `procgen.project(cam, f, point)` gives a
+world point's pixel (health bars and names with imgui's draw lists).
+
+## Tips
+- Build models once (they take 10-300 ms each, dungeons ~0.3 s); keep Rigs and Statics in a dict made in draw.
+- Building in a loop of many different seeds is slow on a phone; reuse a few looks.
+- Game objects in dicts that hold numpy arrays: `list.remove(obj)` compares them and fails; filter
+  by identity instead (`items[:] = [x for x in items if x is not obj]`).
+- Examples to read: `fps_crypt.py` (dungeon crawler: generated levels, doors, lights, creatures, a
+  staff viewmodel, sparks and decals, sounds and music), `rts_skirmish.py` (picking, selection, pinch
+  zoom, team colours, LOD tanks, wrecks, explosions, weather, flags; on an arena map, pathfinding round
+  walls, heights and line of sight), `rpg_village.py` (third-person
+  camera on generated hills, a pond, a weather cycle, an enterable tavern on a nav grid with a generated
+  innkeeper, wolves, item icons rendered with `scene.RenderTarget`, and a crypt whose foes, boss, loot,
+  keys and locked doors come from `encounters.place`; foes find you round corners on a field over the
+  dungeon map's 2 m cells, which is far cheaper than a path each), `factory_2d.py` (a 2D factory
+  from `sprites2d` sheets), `thistlewick_saga.py` and `quillmoor_ascent.py` (2D role-playing games,
+  top-down and isometric, on `andopy_gui.jrpg2d`). All of them use `procgen.Loader`.
+- The same code runs on a PC (`andopy run game.py`, see the README's "Andopy for PC"): the mouse is
+  finger 0 and keys come as Tk `<Key>` events, so bind keys as well as touch buttons where it helps.

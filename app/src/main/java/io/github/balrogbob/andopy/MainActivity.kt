@@ -36,6 +36,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.appbar.MaterialToolbar
 import io.github.balrogbob.andopy.ai.AiSettingsDialog
 import io.github.balrogbob.andopy.ai.AssistantPanel
+import io.github.balrogbob.andopy.ai.ProjectTools
 import io.github.balrogbob.andopy.ai.CodeSuggester
 import io.github.balrogbob.andopy.mcp.McpDialog
 import io.github.balrogbob.andopy.mcp.McpTools
@@ -68,6 +69,9 @@ class MainActivity : AppCompatActivity() {
                 ConsoleActivity.RESULT_RERUN -> {
                     val extras = result.data?.extras
                     if (extras != null) {
+                        // A run again by the user doesn't close or stop by itself, as the assistant's might.
+                        extras.remove(ConsoleActivity.EXTRA_CLOSE_WHEN_DONE)
+                        extras.remove(ConsoleActivity.EXTRA_STOP_AFTER)
                         launchConsole(Intent(this, ConsoleActivity::class.java).putExtras(extras))
                     }
                 }
@@ -118,6 +122,21 @@ class MainActivity : AppCompatActivity() {
             if (uri != null) openExternal(uri)
         }
 
+    private val exportDialog = io.github.balrogbob.andopy.export.ExportDialog(this)
+
+    private val gitDialog by lazy {
+        io.github.balrogbob.andopy.git.GitDialog(
+            this,
+            saveOpenFile = { if (dirty) save() },
+            showFolder = { dir ->
+                currentDir = dir
+                prefs.lastDirectory = dir.absolutePath
+                refreshFiles()
+                drawer.openDrawer(GravityCompat.START)
+            },
+        )
+    }
+
     private val saveAsLauncher =
         registerForActivityResult(ActivityResultContracts.CreateDocument("text/x-python")) { uri ->
             if (uri != null) {
@@ -164,7 +183,8 @@ class MainActivity : AppCompatActivity() {
             fileName = { document?.name },
             openSettings = { AiSettingsDialog.show(this) { assistant.refreshHeader() } },
             currentFile = { (document as? Document.Local)?.file },
-            runFile = { runForAssistant() },
+            runFile = { runForAssistant(it) },
+            saveFile = { if (dirty) save() },
         )
         CodeSuggester(
             activity = this,
@@ -356,7 +376,7 @@ class MainActivity : AppCompatActivity() {
 
     // ---- Running ---------------------------------------------------------------------------
 
-    private fun runCurrent() {
+    private fun runCurrent(configure: (Intent) -> Unit = {}) {
         val doc = document
         if (doc == null || (dirty && !save())) {
             if (doc == null) promptNewFile(initialText = editor.text.toString())
@@ -375,14 +395,43 @@ class MainActivity : AppCompatActivity() {
             .putExtra(ConsoleActivity.EXTRA_PATH, script.absolutePath)
             .putExtra(ConsoleActivity.EXTRA_ARGS, splitArgs(prefs.scriptArgs))
             .putExtra(ConsoleActivity.EXTRA_TITLE, doc.name)
+        configure(intent)
         launchConsole(intent)
     }
 
-    /** Runs the open file for the assistant: null once the console is starting, else why it can't. */
-    private fun runForAssistant(): String? {
+    private fun exportApp() {
+        val file = (document as? Document.Local)?.file
+        if (file == null) {
+            toast(getString(R.string.export_needs_file))
+            return
+        }
+        if (dirty && !save()) return
+        exportDialog.show(file)
+    }
+
+    /** Runs the open file, or a scratch script, for the assistant: null once the console is starting, else why not. */
+    private fun runForAssistant(request: ProjectTools.RunRequest): String? {
+        val options = { intent: Intent ->
+            intent.putExtra(ConsoleActivity.EXTRA_CLOSE_WHEN_DONE, request.closeWhenDone)
+            if (request.stopAfterSeconds > 0) intent.putExtra(ConsoleActivity.EXTRA_STOP_AFTER, request.stopAfterSeconds)
+            Unit
+        }
+        val script = request.script
+        if (script != null) {
+            // The open file is saved too, so the scratch script imports what the editor shows.
+            if (dirty && document is Document.Local && !save()) return "The open file couldn't be saved, so nothing was run."
+            val intent = Intent(this, ConsoleActivity::class.java)
+                .putExtra(ConsoleActivity.EXTRA_MODE, ConsoleActivity.MODE_SCRIPT)
+                .putExtra(ConsoleActivity.EXTRA_PATH, script.absolutePath)
+                .putExtra(ConsoleActivity.EXTRA_TITLE, request.title ?: script.name)
+            request.workDir?.let { intent.putExtra(ConsoleActivity.EXTRA_WORK_DIR, it.absolutePath) }
+            options(intent)
+            launchConsole(intent)
+            return null
+        }
         if (document == null) return "No file is open in the editor. Ask the user to save it as a file first."
         if (dirty && !save()) return "The open file couldn't be saved, so it wasn't run."
-        runCurrent()
+        runCurrent(options)
         return null
     }
 
@@ -707,6 +756,8 @@ class MainActivity : AppCompatActivity() {
             R.id.action_arguments -> showArgsDialog()
             R.id.action_repl -> openRepl()
             R.id.action_pip -> showPipDialog()
+            R.id.action_export -> exportApp()
+            R.id.action_git -> gitDialog.show((document as? Document.Local)?.file ?: currentDir)
             R.id.action_mcp -> McpDialog.show(this) {
                 if (Build.VERSION.SDK_INT >= 33 &&
                     checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

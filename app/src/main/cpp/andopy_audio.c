@@ -29,7 +29,11 @@
 
 #include <stdlib.h>
 
+#ifdef _WIN32
+#define AA_API __declspec(dllexport)
+#else
 #define AA_API __attribute__((visibility("default")))
+#endif
 
 enum { KIND_FILE = 0, KIND_BUFFER = 1, KIND_STREAM = 2 };
 enum { SET_VOLUME = 0, SET_PAN = 1, SET_PITCH = 2, SET_LOOPING = 3 };

@@ -6,7 +6,13 @@ import android.os.Process
 import java.io.File
 
 object Workspace {
-    private const val EXAMPLES_VERSION = 2
+    private const val EXAMPLES_VERSION = 11  // 9: factory_2d.py, work in examples; 10: 2D RPGs; 11: puddles
+
+    /** Examples rewritten in a version: replaced in workspaces from older versions (a copy that differs is kept as .bak). */
+    private val UPDATED = mapOf(
+        6 to setOf("fps_crypt.py", "rts_skirmish.py", "rpg_village.py"),
+        9 to setOf("voxel_survival.py", "rpg_village.py"),
+    )
 
     /** Folder where the user's scripts live. Visible to file managers and over USB. */
     fun root(context: Context): File {
@@ -15,17 +21,21 @@ object Workspace {
     }
 
     /**
-     * Loads the audio library and tells Python where the workspace and the user's skills are, as ANDOPY_WORKSPACE and ANDOPY_SKILLS,
+     * Loads the audio, GL, Dear ImGui and voxel libraries and tells Python where the workspace and the user's skills
+     * are, as ANDOPY_WORKSPACE and ANDOPY_SKILLS,
      * so scripts can import helpers kept in a skill folder. Python must be started.
      */
     fun exportToPython(context: Context) {
         // Loaded here so that Python's ctypes finds it already in the process, by name.
-        try {
-            System.loadLibrary("andopy_audio")
-        } catch (e: UnsatisfiedLinkError) {
-            android.util.Log.w("Andopy", "audio library not loaded", e)
+        for (lib in listOf("andopy_audio", "andopy_gl", "andopy_imgui", "andopy_voxel")) {
+            try {
+                System.loadLibrary(lib)
+            } catch (e: UnsatisfiedLinkError) {
+                android.util.Log.w("Andopy", "$lib not loaded", e)
+            }
         }
         val environ = com.chaquo.python.Python.getInstance().getModule("os")["environ"] ?: return
+        environ.callAttr("__setitem__", "ANDOPY_NATIVE_LIB_DIR", context.applicationInfo.nativeLibraryDir)
         environ.callAttr("__setitem__", "ANDOPY_WORKSPACE", root(context).absolutePath)
         environ.callAttr("__setitem__", "ANDOPY_SKILLS", File(root(context), "skills").absolutePath)
     }
@@ -38,17 +48,27 @@ object Workspace {
 
     fun pipCache(context: Context): File = File(context.cacheDir, "pip").apply { mkdirs() }
 
-    /** Copies the bundled example scripts into the workspace, once per examples version. */
+    /**
+     * Copies the bundled example scripts into the workspace, once per examples version: new ones, and
+     * ones rewritten since the version installed before (an old copy that differs is kept as name.bak).
+     */
     fun installExamples(context: Context, prefs: Prefs) {
-        if (prefs.examplesVersion >= EXAMPLES_VERSION) return
+        val installed = prefs.examplesVersion
+        if (installed >= EXAMPLES_VERSION) return
         val dest = File(root(context), "examples").apply { mkdirs() }
         val assets = context.assets
+        val rewritten = if (installed == 0) emptySet<String>()
+            else UPDATED.filterKeys { it > installed }.values.flatten().toSet()
         assets.list("examples")?.forEach { name ->
             val out = File(dest, name)
+            val bundled = assets.open("examples/$name").use { it.readBytes() }
+            if (out.exists() && name in rewritten && !out.readBytes().contentEquals(bundled)) {
+                val backup = File(dest, "$name.bak")
+                backup.delete()
+                out.renameTo(backup)
+            }
             if (!out.exists()) {
-                assets.open("examples/$name").use { input ->
-                    out.outputStream().use { input.copyTo(it) }
-                }
+                out.writeBytes(bundled)
             }
         }
         prefs.examplesVersion = EXAMPLES_VERSION

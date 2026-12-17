@@ -1,0 +1,394 @@
+"""Tests Andopy for PC: the desktop backend (GLFW windows, Tk-like events, the gles loader on desktop
+OpenGL and OpenGL ES), the native libraries built by andopy_pc, the three example games and
+`andopy compile`.
+
+Needs a display: on a headless Linux run it under Xvfb (Mesa's llvmpipe draws):
+
+    xvfb-run -a -s "-screen 0 1280x800x24" python tests/pc/test_pc.py
+
+Each GL API (gl, core, es) is tested in its own process, since a process keeps the context it starts with.
+Exits nonzero on failure. An API the machine doesn't offer (often OpenGL ES) is skipped, unless
+$ANDOPY_PC_TEST_ES=1. $ANDOPY_PC_TEST_QUICK=1 skips the slow parts (the games and compiling).
+"""
+import os
+import subprocess
+import sys
+import tempfile
+import traceback
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+PC = os.path.join(ROOT, "pc")
+EXAMPLES = os.path.join(ROOT, "app", "src", "main", "assets", "examples")
+QUICK = os.environ.get("ANDOPY_PC_TEST_QUICK") == "1"
+
+failures = []
+
+
+def check(name, cond, detail=""):
+    if not cond:
+        failures.append(name)
+        print("FAIL", name, detail)
+
+
+def near(a, b, tol=3):
+    return all(abs(p - q) <= tol for p, q in zip(a, b))
+
+
+def setup():
+    sys.path.insert(0, PC)
+    import andopy_pc
+    andopy_pc.setup()
+
+
+# ---------------------------------------------------------------- one GL API, in a child process
+
+VS = """#version 300 es
+in vec2 pos;
+void main() { gl_Position = vec4(pos, 0.0, 1.0); }
+"""
+FS = """#version 300 es
+precision mediump float;
+uniform vec4 color;
+out vec4 frag;
+void main() { frag = color; }
+"""
+VS100 = """attribute vec2 pos;
+void main() { gl_Position = vec4(pos, 0.0, 1.0); gl_PointSize = 1.0; }
+"""
+FS100 = """precision mediump float;
+uniform vec4 color;
+void main() { gl_FragColor = color; }
+"""
+
+
+def triangle(g, prog, color):
+    import array
+    g.glUseProgram(prog)
+    g.glUniform4f(g.glGetUniformLocation(prog, "color"), *color)
+    vbo = g.glGenBuffers()
+    g.glBindBuffer(g.GL_ARRAY_BUFFER, vbo)
+    g.glBufferData(g.GL_ARRAY_BUFFER, array.array("f", [-1, -1, 3, -1, -1, 3]), g.GL_STATIC_DRAW)
+    loc = g.glGetAttribLocation(prog, "pos")
+    g.glEnableVertexAttribArray(loc)
+    g.glVertexAttribPointer(loc, 2, g.GL_FLOAT, False, 0, 0)
+    g.glDrawArrays(g.GL_TRIANGLES, 0, 3)
+    g.glDisableVertexAttribArray(loc)
+    g.glDeleteBuffers([vbo])
+
+
+def test_api(api):
+    os.environ["ANDOPY_GL_API"] = api
+    setup()
+    from andopy_gui import gl
+    from andopy_gui.gl import gles as g
+    check(f"{api}: backend", gl.backend() == "desktop", gl.backend())
+    check(f"{api}: available", gl.available())
+    if g.api() != api and api != "gl" and os.environ.get("ANDOPY_PC_TEST_ES") != "1":
+        print(f"SKIP: no {api} context here (got {g.api()})")
+        sys.exit(3)
+    check(f"{api}: api", g.api() == api, g.api())
+
+    view = gl.OffscreenView(64, 48)
+    for name, (vs, fs) in (("glsl300", (VS, FS)), ("glsl100", (VS100, FS100))):
+        with view.frame():
+            g.glClearColor(0, 0, 1, 1)
+            g.glClear(g.GL_COLOR_BUFFER_BIT | g.GL_DEPTH_BUFFER_BIT)
+            prog = gl.program(vs, fs, attributes={"pos": 0})
+            triangle(g, prog, (1.0, 0.5, 0.0, 1.0))
+            px = view.read_pixels()
+            check(f"{api}: {name} draws", g.glGetError() == 0)
+        i = (24 * 64 + 32) * 4
+        check(f"{api}: {name} pixel", near(tuple(px[i:i + 4]), (255, 128, 0, 255)), tuple(px[i:i + 4]))
+    # vertex arrays: 0 is the default one (core contexts need one bound)
+    with view.frame():
+        vao = g.glGenVertexArrays()
+        g.glBindVertexArray(vao)
+        g.glBindVertexArray(0)
+        g.glDeleteVertexArrays([vao])
+        g.glClearDepthf(1.0)
+        check(f"{api}: vao and doubles", g.glGetError() == 0)
+
+    # the scene renderer on a procgen model
+    from andopy_gui import scene, procgen
+    view2 = gl.OffscreenView(120, 90)
+    with view2.frame() as f:
+        cam = scene.Camera(position=(7, 5, 9), target=(0, 1.5, 0), fov=50, far=100)
+        r = procgen.renderer()
+        scene.clear((0, 0, 0, 1))
+        r.begin(cam, f)
+        procgen.Static(procgen.build("rts/building", "barracks", seed=1)).draw(r)
+        r.end()
+        px = view2.read_pixels()
+        check(f"{api}: scene draws", g.glGetError() == 0)
+    lit = sum(1 for k in range(0, len(px), 4) if px[k] + px[k + 1] + px[k + 2] > 30) / (120 * 90)
+    check(f"{api}: scene has a building", 0.05 < lit < 0.95, lit)
+
+    # a block world at night: the voxel shaders, light from 3D textures, a torch's warm light
+    import andopy_voxel as vx
+    w = vx.World((32, 16, 32))
+    w.fill((0, 0, 0), (31, 4, 31), "stone")
+    w.set(16, 5, 14, "torch")
+    w.step()
+    w.daylight = 4
+    view3 = gl.OffscreenView(96, 72)
+    with view3.frame() as f:
+        cam = scene.Camera(position=(16.5, 8.0, 22.0), target=(16.5, 5.0, 14.5), fov=60, far=60)
+        vr = vx.Renderer(w.blocks)
+        vr.build_all(w)
+        scene.clear((0, 0, 0, 1))
+        vr.begin(cam, f, daylight=0.0, time=1.0)
+        vr.draw_sky(vx.Sky(0.75))
+        vr.draw_world(w)
+        px = view3.read_pixels()
+        vr.draw_weather(vx.Sky(0.75, weather="snow"), w)
+        vr.end()
+        check(f"{api}: snow falls", vr.stats.get("falling", 0) > 50)
+        check(f"{api}: voxel world and sky draw", g.glGetError() == 0)
+        check(f"{api}: chunks drawn by native batching", vr.batched and vr.stats["quads"] > 0)
+    top = [tuple(px[(k * 96 + x) * 4:(k * 96 + x) * 4 + 3]) for k in range(64, 72) for x in range(96)]
+    check(f"{api}: a night sky above", all(sum(c) < 120 for c in top[:20]), top[:3])
+    mid = (36 * 96 + 48) * 4
+    check(f"{api}: torch light is warm", px[mid] > px[mid + 2] + 20 and px[mid] > 40, tuple(px[mid:mid + 4]))
+
+    # a window: one frame, read back
+    v = gl.window("test", width=200, height=150)
+    frames = []
+
+    def draw(frame):
+        g.glClearColor(0, 1, 0, 1)
+        g.glClear(g.GL_COLOR_BUFFER_BIT)
+        frames.append((frame.width, frame.height,
+                       tuple(g.glReadPixels(frame.width // 2, frame.height // 2, 1, 1, g.GL_RGBA,
+                                            g.GL_UNSIGNED_BYTE))))
+        return len(frames) < 3
+    gl.run(v, draw)
+    check(f"{api}: window frames", len(frames) == 3, frames)
+    check(f"{api}: window pixel", frames and near(frames[-1][2], (0, 255, 0, 255)), frames[-1:])
+    v.master.destroy()
+
+
+# ---------------------------------------------------------------- events (the Tk-like layer)
+
+def test_events():
+    import glfw
+    from andopy_gui.gl import _desktop as D
+    from andopy_gui import gl
+    v = gl.window("events", width=300, height=200)
+    w = v.master
+    w.update()
+    got = []
+    v.bind("<Button-1>", lambda e: got.append(("press", e.num, e.x, e.y)))
+    v.bind("<B1-Motion>", lambda e: got.append(("drag", e.x, e.y)))
+    v.bind("<ButtonRelease-1>", lambda e: got.append(("release", e.num)))
+    v.bind("<MouseWheel>", lambda e: got.append(("wheel", e.delta)))
+    v.bind("<KeyPress>", lambda e: got.append(("key", e.keysym, e.char)))
+    v.bind("<KeyRelease>", lambda e: got.append(("up", e.keysym)))
+    w.bind("<Key-Escape>", lambda e: got.append(("window-esc",)))
+    v.bind("<Key-q>", lambda e: (got.append(("view-q",)), "break")[1])
+    w.bind("<Key-q>", lambda e: got.append(("window-q",)))
+
+    q = w._queue
+    q.append(("motion", 10, 20))
+    q.append(("button", glfw.MOUSE_BUTTON_LEFT, glfw.PRESS, 0))
+    q.append(("motion", 30, 40))
+    q.append(("button", glfw.MOUSE_BUTTON_LEFT, glfw.RELEASE, 0))
+    q.append(("scroll", 0, -1.0))
+    q.append(("key", glfw.KEY_A, 38, glfw.PRESS, 0))
+    q.append(("char", ord("a")))
+    q.append(("key", glfw.KEY_A, 38, glfw.RELEASE, 0))
+    q.append(("key", glfw.KEY_ESCAPE, 9, glfw.PRESS, 0))
+    q.append(("key", glfw.KEY_Q, 24, glfw.PRESS, 0))
+    q.append(("key", glfw.KEY_W, 25, glfw.PRESS, 0))
+    q.append(("focus", 0))
+    w._handle_events()
+    press = [e for e in got if e[0] == "press"]
+    check("events: press", press and press[0][1] == 1, got)
+    check("events: drag", any(e[0] == "drag" for e in got), got)
+    check("events: release", ("release", 1) in got, got)
+    check("events: wheel", ("wheel", -120) in got, got)
+    check("events: key text", ("key", "a", "a") in got, got)
+    check("events: key up", ("up", "a") in got, got)
+    check("events: escape reaches the window", ("window-esc",) in got, got)
+    check("events: break stops the window binding", ("view-q",) in got and ("window-q",) not in got, got)
+    check("events: focus loss lets go of held keys", ("up", "w") in got and ("up", "q") in got, got)
+
+    got.clear()
+    v.event_generate("<Button-1>", x=5, y=6)
+    check("events: event_generate", ("press", 1, 5, 6) in got, got)
+
+    # timers
+    fired = []
+    w.after(1, lambda: fired.append(1))
+    tid = w.after(1, lambda: fired.append(2))
+    w.after_cancel(tid)
+    import time
+    t = time.monotonic()
+    while not fired and time.monotonic() - t < 2:
+        w.update()
+    check("events: after/after_cancel", fired == [1], fired)
+    check("events: keysym table", D._keysym(glfw.KEY_LEFT, 0, 0)[0] == "Left"
+          and D._keysym(glfw.KEY_SPACE, 0, 0)[0] == "space"
+          and D._keysym(glfw.KEY_ENTER, 0, 0)[0] == "Return")
+    w.destroy()
+
+
+# ---------------------------------------------------------------- native libraries
+
+def test_native():
+    import andopy_audio
+    from andopy_gui import imgui
+    from andopy_gui import gl
+    from andopy_gui.gl import gles as g
+    # imgui: one frame into an offscreen view
+    try:
+        imgui._runtime._load()
+        ok = True
+    except Exception as e:  # noqa: BLE001
+        ok = False
+        print(e)
+    check("native: imgui loads", ok)
+    try:
+        andopy_audio._load()
+        ok = True
+    except Exception as e:  # noqa: BLE001
+        ok = False
+        print(e)
+    check("native: audio loads", ok)
+    seen = []
+
+    def gui():
+        imgui.begin("Hello")
+        imgui.text("PC")
+        imgui.end()
+        seen.append(1)
+        return len(seen) < 3
+    v = gl.window("imgui", width=320, height=240)
+    try:
+        imgui.run(gui, view=v)
+    except TypeError:
+        imgui.run(gui, title="imgui")
+    check("native: imgui frames", len(seen) >= 3, seen)
+    check("native: imgui GL clean", g.glGetError() == 0)
+
+
+# ---------------------------------------------------------------- the games and the CLI
+
+def cli(*args, env=None, timeout=1200):
+    e = dict(os.environ)
+    e.update(env or {})
+    return subprocess.run([sys.executable, os.path.join(PC, "andopy.py"), *args], env=e, timeout=timeout,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+
+def png_size(path):
+    with open(path, "rb") as f:
+        head = f.read(24)
+    return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+
+
+def test_games(out):
+    for game in ("rts_skirmish", "fps_crypt", "rpg_village"):
+        shot = os.path.join(out, game + ".png")
+        r = cli("run", os.path.join(EXAMPLES, game + ".py"),
+                env={"ANDOPY_FRAMES": "120", "ANDOPY_SCREENSHOT": shot, "ANDOPY_WINDOW": "640x400"})
+        check(f"game {game}: runs", r.returncode == 0, r.stdout[-2000:])
+        check(f"game {game}: screenshot", os.path.exists(shot) and png_size(shot)[0] > 100)
+
+
+def test_maker(out):
+    folder = os.path.join(out, "maker_game")
+    shot = os.path.join(out, "maker.png")
+    r = cli("maker", folder, "--preset", "crypt",
+            env={"ANDOPY_FRAMES": "90", "ANDOPY_SCREENSHOT": shot, "ANDOPY_WINDOW": "800x500"})
+    check("maker: the editor runs", r.returncode == 0, r.stdout[-2000:])
+    check("maker: makes the project", os.path.exists(os.path.join(folder, "game.json"))
+          and os.path.exists(os.path.join(folder, "scripts", "crypt.py")))
+    check("maker: screenshot", os.path.exists(shot) and png_size(shot)[0] > 100)
+    shot = os.path.join(out, "maker_play.png")
+    r = cli("play", folder, env={"ANDOPY_FRAMES": "60", "ANDOPY_SCREENSHOT": shot, "ANDOPY_WINDOW": "640x400"})
+    check("maker: play runs the game", r.returncode == 0 and os.path.exists(shot), r.stdout[-2000:])
+    r = cli("maker", folder, "--preset", "nothing")
+    check("maker: an unknown preset is refused", r.returncode != 0 and "no preset" in r.stdout, r.stdout[-500:])
+
+
+def test_compile(out):
+    script = os.path.join(out, "prog.py")
+    with open(script, "w") as f:
+        f.write("import sys\n"
+                "def tint(hit):\n"
+                "    return (1, 1, 1, 1) if hit else (0.6, 0.55, 0.5, 1)\n"
+                "def total(n):\n"
+                "    s = 0\n"
+                "    for i in range(n):\n"
+                "        s += i * i\n"
+                "    return s\n"
+                "if __name__ == '__main__':\n"
+                "    print(tint(True), tint(False), total(10), __file__.endswith('prog.py'))\n")
+    r = cli("compile", script, timeout=900)
+    check("compile: builds", r.returncode == 0, r.stdout[-3000:])
+    check("compile: no warnings", "warning" not in r.stdout.lower(), r.stdout[-2000:])
+    built = os.path.join(out, "__andopy_build__")
+    libs = [n for n in os.listdir(built) if n.endswith((".so", ".pyd"))] if os.path.isdir(built) else []
+    check("compile: extension", len(libs) == 1, libs)
+    r = cli("run", script)
+    check("compile: runs", r.returncode == 0 and "(1, 1, 1, 1) (0.6, 0.55, 0.5, 1) 285 True" in r.stdout,
+          r.stdout[-2000:])
+    sys.path.insert(0, PC)
+    from andopy_pc import cython as cy
+    check("compile: used", cy.compiled_module(script) is not None)
+    with open(script, "a") as f:
+        f.write("# changed\n")
+    check("compile: stale after a change", cy.compiled_module(script) is None)
+
+
+def main():
+    if len(sys.argv) > 2 and sys.argv[1] == "--api":
+        try:
+            test_api(sys.argv[2])
+        except Exception:
+            traceback.print_exc()
+            failures.append("api " + sys.argv[2])
+        sys.exit(1 if failures else 0)
+    if len(sys.argv) > 1 and sys.argv[1] == "--window":
+        setup()
+        for t in (test_events, test_native):
+            try:
+                t()
+            except Exception:
+                traceback.print_exc()
+                failures.append(t.__name__)
+        sys.exit(1 if failures else 0)
+
+    for api in ("gl", "core", "es"):
+        r = subprocess.run([sys.executable, __file__, "--api", api], stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, text=True, timeout=600)
+        if r.returncode == 3:
+            print(f"[{api}] skipped:", r.stdout.strip().splitlines()[-1])
+            continue
+        print(f"[{api}]", "ok" if r.returncode == 0 else "FAILED")
+        if r.returncode:
+            print(r.stdout[-4000:])
+            failures.append("api " + api)
+    r = subprocess.run([sys.executable, __file__, "--window"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                       text=True, timeout=600)
+    print("[events, native]", "ok" if r.returncode == 0 else "FAILED")
+    if r.returncode:
+        print(r.stdout[-4000:])
+        failures.append("events/native")
+    if not QUICK:
+        out = tempfile.mkdtemp(prefix="andopy-pc-")
+        for t in (test_games, test_maker, test_compile):
+            try:
+                t(out)
+            except Exception:
+                traceback.print_exc()
+                failures.append(t.__name__)
+    if failures:
+        print(f"{len(failures)} failure(s):", ", ".join(failures))
+        sys.exit(1)
+    print("all PC tests passed")
+
+
+if __name__ == "__main__":
+    main()

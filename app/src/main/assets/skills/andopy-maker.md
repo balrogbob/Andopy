@@ -1,0 +1,378 @@
+---
+name: andopy-maker
+summary: Andopy's game maker (andopy_gui.maker): 3D games as a folder with game.json (play mode, player, generated levels, placed things) and Python scripts that subclass maker.Prop, Npc, Enemy, Exit, Rock, Plot, Animal, Station, Machine (mining, farming, crafting, factories)... Read before writing or changing a maker game's scripts or game.json, or when asked to make a game with the game maker.
+---
+# The game maker: `andopy_gui.maker`
+
+A maker game is a folder: `game.json` (what the game is) and `scripts/*.py` (behaviour). The editor is
+`game_maker.py` in the examples (on a PC: `andopy maker FOLDER`); `maker.play(folder)` plays a game, and
+the editor's Export writes a standalone folder whose `main.py` does just that. Don't write a game loop,
+camera, HUD or level loader: the maker has them. Write scripts and edit `game.json`.
+
+```python
+from andopy_gui.maker import project
+p = project.new("games/mine", preset="crypt")     # presets: crypt, village, skirmish, contact, frontier,
+                                                  # whiteout, homestead, delve, works, claim, bramble
+p = project.load("games/mine")
+lv = p.levels[0]
+p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
+p.save()                                          # validates first (project.validate(data) lists problems)
+```
+
+The `contact` preset (First Contact, third person) is set on an alien world: its first level's
+generator is `region/alien` (variant: the race, furrian, horror, cybernetic, robotic or humanoid; params
+`era` tribal/modern/scifi/space, `world`, `size`), a chunk of that race's village built their way. Its
+spots (`spot:temple:0`, `spot:trader:0`, `spot:resident:k`, `spot:guard:0`, also hall, market,
+landmark, port) place the elder, trader and folk, whose models are `alien/species` refs
+(`procibattle.alien.model_ref(sp, world, caste=...)`); the beasts are the world's hunters. To set it on
+another world: `presets.contact(race="robotic", era="space", world=7)` gives the game.json dict. Its trader
+(`props` race, era, people) talks like one of the race and sells their goods and weapons of their era.
+
+## Climate: snow, ice and the cold
+Outdoor levels (regions, planet landing sites, sports grounds) have a climate (`game.climate`, from
+`andopy_gui.maker.climate`; None indoors and in voxel worlds, which have `game.block_ice` instead):
+- `environment["temp"]`: the air in C, or `"auto"`: a landing site's biome (an ice moon -16, a desert
+  46, lava fields 58...), a region's style (arctic -12, frozen -20, desert 40...), colder in snow.
+- `environment["surface"]` (`"auto"`: when below 3 C or wet; `"on"`, `"off"`): snow piles up and
+  packs down, still water (triangles of a `water` material) freezes, rain freezes to glaze, warm lights
+  melt it, all in native code (`andopy_surface`, see the andopy-surface guide). Cold levels start
+  under old snow. Deep snow slows the player, foes and units; ice and glaze make them slide.
+- Frozen water is walkable: ice from 5 cm thick holds anyone (`game.level.step_to(x, y, z)` and
+  `can_stand`, `clear_line` know it, through `game.level.liquid`). Thinner ice cracks under the player
+  and gives way after a moment: they drop into icy water (`game.level.swimming(pos)`), swim slowly, lose
+  warmth fast and climb out onto the shore or thicker ice. Open water stops walkers at its edge.
+  Foes and units route across frozen rivers and lakes too: `game.route` flow fields take in frozen
+  water (`climate.water_cells`) and leave out open water, and are made again as the ice forms or thaws.
+  Thin ice gives way under foes and units as well (`climate.foes_on_ice`): sooner under big ones, at
+  once under tanks, and icy water below 15 C hurts them each second until they climb out.
+- `environment["hazards"]` (`"auto"`: below 4 C or above 42 C): `player.warmth` (0..100) drains in the
+  cold (more in wind and blizzards) and in great heat, and comes back under roofs, by warm lights
+  (`light` entities and level lamps whose colour is warmer than blue) and in mild air; at 0 it costs
+  health. A planet landing adds a suit worth 15 C. The HUD shows a warmth bar; blizzards white out
+  the view and frost creeps in as warmth runs out.
+- Scripts: `game.climate.temp` (change it), `game.climate.at(pos)` (`depth, grip, ice, glaze, water`),
+  `game.climate.feels(pos)`, `game.climate.surface` (an `andopy_surface.Surface`), `player.warmth`.
+
+The `whiteout` preset (Whiteout, third person) lands you on an ice moon in a blizzard: go from heater
+(warm `light` entities) to heater to the relay beacon (`whiteout.py:Beacon`, which wants you warm).
+
+## Loot weapons
+
+`game.json`'s `loot` turns on procedural weapons (`procibattle.gear`): `{"on": true, "era": "auto",
+"drop_chance": 0.25, "chest_chance": 0.6, "luck": 0.0, "start": null}`. Foes drop them (bosses always),
+chests hold them, and generated merchants, smiths and hunters sell them. With `era` "auto" a level's
+weapons follow its generator: crossbows and swords in a dungeon, smart guns in a megablock, an alien
+village's own era. `start` is `{"role", "era", "rarity"}` for a weapon in hand from the start.
+
+A weapon is a `gear.roll()` dict: role (pistol, smg, rifle, shotgun, sniper, launcher, melee), era,
+rarity, stats (damage per pellet, rate, magazine, reload, spread, range, speed, crit, element), and a
+legendary's effect. While the player holds one (`game.player.weapon`), its numbers replace
+`player.attack`. FIRE shoots, R reloads, and B opens the bag (`game.player.bag`, six slots) to equip or
+drop. First person shows it in hand (`fps/gear`). Elements burn, corrode, chill, arc or echo. Effects
+are vampire, split, endless, homing, frenzy and nova. In scripts:
+
+```python
+from andopy_gui.maker import loot
+from procibattle import gear
+loot.take(game, gear.roll("shotgun", "western", level=5, rarity="epic", seed=3))   # into hand or bag
+loot.equip(game, w)
+loot.spawn(game, pos, gear.drop(level=4, seed=9, era="scifi"))                     # one on the ground
+loot.make(game, "melee", "rare", seed=7)   # rolled for this game: the level's era and level
+```
+
+To place a weapon in a level, give a pickup a `weapon` prop: `{"role": "sniper", "rarity": "rare",
+"seed": 11}` (optional `era`, default "auto", and `level`). It is rolled when the level starts. The editor
+shows combos for it. Crypt Crawler places two, and Village Quest's captain hands over a blade by script.
+
+## Work: mining, farming, husbandry, crafting
+
+`andopy_gui.maker.activities` runs `procibattle.work` in a game (first and third person). The work kinds
+are entities like the others (subclass `maker.Rock`, `Herb`, `Plot`, `Animal`, `Station` in scripts):
+- `rock` (props `source`: a work.SOURCES rock such as boulder, coal_seam, copper_vein, iron_vein;
+  `regrow` seconds, 0 for the source's own). USE mines it with a pickaxe, stroke by stroke. It cracks,
+  breaks into ore and stone, and comes back later. Too high a level says what skill it needs.
+- `herb` (props `source`: redleaf_patch, bluecap_patch...): USE picks it; it grows back.
+- `plot` (props `crop`: what it takes, "" for any seed you carry; `planted`: sown at the start; `wet`:
+  seconds it starts watered). Its model is `work/field` with params cells and rows. USE sows the nearest
+  empty cell (needs a hoe and a seed), waters a dry plot (a watering can; rain waters it too), harvests
+  the nearest ripe cell, or clears a wilted one. Crops grow only while the soil is wet and wilt after
+  `work.CROP_WILT` dry seconds. A gourd regrows after picking.
+- `animal` (props `animal`: dappled_cow, woolback_sheep, speckled_hen, tusked_hog, shaggy_goat; `wander`
+  metres; `young`; `ready`: has produce at the start). It roams near home, grazes and calls. USE milks,
+  shears or collects from it when it's ready (with the tool it needs), else feeds it (its feed from your
+  pack). Once fed it's ready again after its `every` seconds.
+- `station` (props `station`: smelter, anvil, mill, oven, churn, workbench, apothecary_bench...;
+  `recipes`: only these, or [] for all; `lit`). USE opens its recipes. Make starts a job that takes the
+  time and then takes the inputs and adds the outputs. The station plays its work clip meanwhile. A
+  `healer_cot` heals you for a bandage instead.
+- `npc` with props `trade` set to a profession (miner, blacksmith, farmer, rancher, apothecary,
+  healer): USE opens their trade. Buy what they sell; sell them the kinds they buy.
+
+The player has `game.player.skills` (`work.Skills`: mining, smithing, farming, husbandry, herbalism,
+healing; levels 1 to 30), `game.player.pack` (`work.Inventory`) and one job at a time
+(`game.player.job`). Walking off stops the job. I (or the Pack button) shows the pack and the skills. In
+third person the player's character plays the work's clip (mine, hoe, plant, water, milk, shear...).
+
+```python
+from andopy_gui.maker import activities
+activities.give(game, "iron_ore", 3)       # into the pack (returns how many fitted)
+activities.take(game, "wheat_seed")
+activities.xp(game, "mining", 50)          # says so when it levels up
+activities.has(game, "pickaxe")
+activities.open_trade(game, npc, "miner")
+activities.start_job(game, thing, work.activity("dig"), strokes=3, done=lambda: game.say("Dug."))
+```
+
+`game.json`'s `work` is `{"capacity": 24, "tools": [...], "items": {name: n}, "speed": 1.0}`: the pack's
+stacks, what you start with, and how fast crops grow, animals get ready and rocks come back. A level's
+`resources` `{"rocks": n, "herbs": n, "level": L}` scatters rocks and herb patches of sources up to
+skill level L over it when it starts (ids res_rock0, res_herb0...). Goal `"work"` ends the level once its
+`work_goal` is met: `{"gold": n, "have": {resource: n}, "skills": {skill: level}, "made": {item: n},
+"text": "..."}`. The HUD lists it. Hollowfield Farm (`homestead`) and Copperdeep (`delve`) are the presets
+that use all this.
+
+## Factory: belts and machines
+
+`andopy_gui.maker.factory` runs a `procibattle.factory.Factory` in each level (first and third person):
+`game.works`. It is a grid of 1 m tiles (tile (x, z) spans x..x+1, z..z+1). Pieces face north (+z), east
+(+x), south or west:
+- belts (`belt`, `fast_belt`) carry items forward; one fed only from a side turns the corner.
+- `drill` (2x2) stands on a rock and mines its source into its output: put drills on rocks.
+- `furnace` (2x2) smelts ore and coal into bars (the smelter's recipes).
+- `assembler` (2x2) makes one recipe of the workbench, anvil, mill, oven, loom... (chosen with USE).
+- `crate` stores what reaches it; `hopper` takes what you put in and feeds it out; `splitter` hands on
+  to the front, left and right in turn.
+Machines take items from belts pointing into any side, and hand their output to the tiles in front.
+They pass on what they can't use, so a stray stone doesn't jam a line; but a belt full of ore with no
+coal coming stops, so feed a furnace's coal from another side rather than merging it into the ore line.
+
+Rails carry carts. Rails beside each other join into lines, turning corners. A cart runs to the end of
+its line and stops. Stopped, it loads what belts and drills hand onto its rail, and unloads into the
+machines and outgoing belts beside it. An `auto` cart sets off again by itself (full, emptied, idle a
+while with a load, or empty where nothing loads it), so a drill at one end and a furnace at the other
+make a shuttle. USE gets in (and sets it off) or out. Aboard, FIRE sets it off again from an end.
+
+In a level, a `machine` entity (props `machine`: drill, furnace, assembler, crate, hopper, splitter;
+`recipe`: an assembler's) goes on the grid where it stands, facing its yaw rounded to a side. A `belt`
+entity (props `length`, `fast`) lays a run of belt from where it stands along its yaw, a `rail` entity
+(prop `length`) a run of rail, and a `cart` entity (prop `auto`) puts a cart on the rail where it stands. With the
+`start` anchor, positions count from the start rounded to whole tiles, so a layout keeps to the grid.
+
+`game.json`'s `factory` is `{"build": false, "free": false, "pieces": [], "speed": 1.0, "view": "3d"}`. With
+`build`, G (or the Build button) is builder mode: a ghost of the piece shows where it goes, FIRE (space)
+places it facing the way you face (T turns it; hold it while walking to lay a line of belt), X takes up the
+piece in front (its cost and what it held go to your pack), 1-9 and 0 pick a piece (`pieces`: those you may
+build, [] for all; "cart" is a cart on the rail in front). Building costs `procibattle.factory.PIECES` items
+(a cart `CART_COST`) from the pack unless `free`. `speed` is how fast machines work. USE on a machine shows
+what it holds and does: take its output, put things in, choose an assembler's recipe. Belts carry the player
+too. The belts are stepped in native code (`andopy_belts`) where the library is (`game.works.native`), the
+same as in Python, only faster.
+
+```python
+w = game.works
+w.place("drill", 4, -2, 1)                 # a piece by its first tile and direction (0 N, 1 E, 2 S, 3 W)
+w.remove(4, -2)                            # {item: n} it held
+w.factory.at(4, -2), w.factory.made        # the piece on a tile; {item: n} machines have made
+w.tile(game.player.pos)                    # the tile under a point
+cart = w.add_cart(4, 0, 1)                 # a Cart entity on the rail at (4, 0): cart.cart is the
+cart.cart.push(); cart.cart.cargo          #   procibattle Cart; w.riding is the one the player is in
+```
+
+The 2D map (`maker.map2d`): M (or the 2D map button) shows a factory level from above as sprites
+(`procibattle.sprites2d` sheets, drawn in the background the first time and cached): the floor, belts and
+what they carry, rails and carts, machines lit or idle, rocks as they're mined, herbs, fields and crops,
+animals and stations; people and foes are marks, the player a white arrow. +x is right and +z (north)
+down. The stick walks up and across the screen; a tap on the ground walks there, on a person or rock
+goes and USEs it, on a machine opens it from anywhere. Building, a tap puts the piece on that tile
+(its top left), facing the way Turn sets; a tap on a piece picks it for Take up. Drag pans, pinch or
+the wheel zooms. `factory.view: "2d"` starts levels on the map. `game.map2d.on`, `.set(True)`,
+`.zoom`, `.sheets` (a `procgen.Sheets2D`). The same sheets in your own 2D game: `procgen.Sheets2D`,
+`procgen.Sheet2D` and `procgen.sheet2d_image` (see andopy-procgen).
+
+The editor has the same map: the "2D map" button (top right; "3D view" goes back, Fit recentres) draws the
+level from above with the same sprites, factory runs laid on the grid as they'll be built, encounters as
+squares and the start and lights as dots. Tap a thing to pick it, drag it to move it (belts, rails and
+machines snap to tiles), drag the ground or WASD to pan, pinch or the wheel to zoom; Add puts a new thing
+at the middle of the view. `editor.set_view2d(True)`, `editor.preview` (a `map2d.Preview`).
+
+A work goal's `made` (`{"copper_bar": 6}`) counts what machines have made. Brasswick Works (`works`) is
+the preset: a copper line whose coal drill the player must link with belt, and an ore cart that
+shuttles from a far drill to the furnace.
+
+In a block world (`voxel/world`) the player digs and mines the blocks themselves (`maker.digging`,
+`game.digging`): USE with nothing at hand works the block in front, outlined (under the crosshair in
+first person). Ore blocks need a pickaxe and their `work.SOURCES` vein's mining level and give its ore
+and xp; stone gives stone; dirt, sand, gravel and snow dig quicker with a shovel; bedrock, water and
+lava won't budge. The walk grid follows the holes, and a block world kept between plays gets its blocks
+back. Copper and tin run through the stone, and a few 3 x 3 ore seams crop out near the start
+(`params["seams"]`, default on): ore in a column's top two blocks is ground for drills, which mine
+it without using it up. Greyvein Claim (`claim`) is the preset.
+
+```python
+d = game.digging
+hit = d.aim()                              # the andopy_voxel Hit USE would work, or None
+d.dig(x, y, z)                             # takes a block out now: {resource: n} it gave
+digging.deposits(game.level.voxels)        # {(x, z): work source} for drills
+```
+
+## 2D role-playing games
+
+Mode `"rpg2d"` is a 2D RPG, top-down or isometric (`andopy_gui.maker.rpg2d`, playing `andopy_gui.jrpg2d`).
+Its levels aren't used; `game.json` keeps it all in `"rpg2d"`:
+
+```python
+st = p.data["rpg2d"]                      # project.rpg2d_settings(p.data) fills in what's missing
+st["view"] = "iso"                        # or "topdown"
+st["world"].update(seed=4, style="highlands", towns=2, dungeons=2, floors=3, size=56)
+st["party"] = ["knight", "archer", "cleric"]   # up to 4 of knight guard archer mage rogue cleric barbarian
+st.update(level=1, gold=60, items={"health_potion": 3}, encounters=1.0, intro="...", goal="bosses")
+# goal: "bosses" (every dungeon's boss), "flag" (st["goal_flag"] set), "none"; won_text says it's won
+pl = project.new_place(st, "person", "town0", (13, 24), "Old Wenna")   # maps: overworld, town0..,
+pl["props"].update(variant="herder", lines=["Wolves took my flock.", "Drive them off?"],  # dungeon2_1..
+                   sells=["health_potion"], wander=1, flag="met_wenna", gives={"gold": 0, "items": []})
+project.new_place(st, "fight", "overworld", (27, 34), "Wolf pack")["props"].update(
+    foes=["wolf", "wolf", "dire_wolf"], level=2, flag="wolves")       # a fight there, once
+project.new_place(st, "chest", "town0", (24, 26))["props"].update(gold=30, items=["bread"])
+project.new_place(st, "sign", "overworld", (22, 32))["props"]["text"] = "North: Ashwell."
+```
+
+A place on a wall or door moves to the nearest free tile. Scripts get `on_start(game)`, `on_map(game, m)`,
+`on_update(game, dt)`, `on_talk(game, person)`, `on_use(game, thing)`, `on_battle(game, result, foes)` and
+`on_won(game)`, where `game` is the `jrpg2d.Game`: `game.say(text)`, `game.flags`, `game.gold`, `game.bag`,
+`game.take(rpg.item(v))`, `game.party`, `game.map`, `game.start_battle(rpg2d.foes("orc", level=3))`,
+`game.win_game(text)`. Bramblereach (`bramble`) is the preset; `rpg2d.build_world(st)` gives the world with
+the places on it, without a window.
+
+## game.json
+
+- `mode`: `"first_person"`, `"third_person"`, `"commander"` (top-down; you order units about) or
+  `"rpg2d"` (a 2D RPG: see above).
+- `player`: `{"model": {asset, variant, seed}, "health", "speed", "attack": {"kind": "bolt"|"melee",
+  "damage", "rate", "range"}, "viewmodel"}`.
+- `army` (commander mode): `[{"name", "model", "count", "health", "damage", "range", "speed", "cost"}]`.
+- `levels`: played in order. Each level has:
+  - `name`
+  - `generator`: `{"asset", "variant", "seed", "params"}`, any level asset (`project.LEVEL_ASSETS`:
+    dungeon/dungeon, castle/castle, tomb/tomb, walkable/mall, arena/interior, region/medieval,
+    landing/site, voxel/world, ...). `params` are the asset's registry params. `voxel/world` is a world
+    of 1 m blocks (andopy_voxel): variant hills, islands, mountains, plains or forest, params
+    `{"size": "small"|"medium"|"large"}`; walkers step up a block at a time, foes and chests go on the
+    surface, and the level's `voxels` is the andopy_voxel.World (scripts can `set` blocks in it, then
+    call `game.digging.changed([(x, z), ...])` so walkers and drills catch up).
+    Below freezing (`environment["temp"]`, or snow and blizzards) its still water turns to ice blocks
+    and snow lies on the ground when the level starts (`game.block_ice`, a `voxel_level.Ice`). Walkers
+    cross the ice and foes route over it, but it cracks through under foes and units (sooner under big
+    ones, at once under tanks): they drop into icy water that hurts them until they swim out. It
+    creaks under a player who stands still on it and then gives way; they swim slowly. The player's
+    `warmth` works as on other cold levels (`hazards`): it drains in the open, in snow and blizzards and
+    fast in the water, and comes back under a roof (no sky above) and by torches, lava and glowing blocks.
+  - `encounters`: `{"on", "level", "difficulty", "density"}`. Foes, loot, keys and locked doors are
+    placed by procibattle.
+  - `environment`: `{"sky", "weather", "dark", "temp", "surface", "hazards"}`, each `"auto"` or a
+    value (see Climate below).
+  - `goal`: `"exit"`, `"objectives"`, `"all_foes"`, `"work"` (its `work_goal`; see Work above) or
+    `"none"`.
+  - `resources` and `work_goal`: rocks and herbs to scatter, and the work goal (see Work above).
+  - `entities`: the things placed by hand.
+- `scripts`: `["scripts/things.py", ...]`.
+- `loot`: procedural weapons (see Loot weapons above).
+- `work`: the pack, starting tools and items, and the speed of growing things (see Work above).
+- `factory`: builder mode and machine speed (see Factory above).
+- `editor`: the editor's own settings, no effect on the game: `{"keep_height": false, "max_jump": 1.5}`
+  (when on, dragging a thing never moves it more than max_jump metres up or down).
+
+An entity has these fields:
+- `id` (unique in its level), `name`, `kind`.
+- `model`: `{asset, variant, seed}`, or None.
+- `pos`: `[x, y, z]` in metres, y up.
+- `yaw`: degrees about y; 0 faces +z.
+- `scale`
+- `props`: settings for its kind.
+- `script`: `"file.py:Class"`, or empty.
+- `anchor`: empty, `"start"`, `"far"`, `"centre"` or `"spot:<name>:<k>"`. With an anchor, `pos` is an offset
+  from that point.
+
+Positions are put on the nearest floor when the level is played.
+
+Each kind has these props (`project.ENTITY_KINDS` has the defaults):
+- `prop`: solid
+- `enemy`: health, damage, speed, range, aggro, gold, boss
+- `npc`: role, lines, generated, shop, trade (and race, era, people for an alien trader)
+- `pickup`: gold, heal, key, item, gear (a loot weapon)
+- `chest`: gold, key, items
+- `exit`: to (`"next"`, `"win"` or a level name)
+- `light`: color, range
+- `base`: team, health, trains, every
+- `unit`: team, health, damage, range, speed
+- `start`
+- `rock`, `herb`: source, regrow; `plot`: crop, planted, wet; `animal`: animal, wander, young, ready;
+  `station`: station, lit, recipes (see Work above)
+- `machine`: machine, recipe; `belt`: length, fast; `rail`: length; `cart`: auto (see Factory above)
+
+## Scripts
+
+A thing whose script is `"things.py:Shrine"` is made with class `Shrine` from `scripts/things.py`.
+Subclass the built-in kind and override hooks. Module-level functions are game hooks.
+
+```python
+from andopy_gui import maker
+
+class Shrine(maker.Prop):
+    def start(self):                  # once, when the level starts
+        self.used = False
+    def use(self, by):                # the player pressed USE (F) within self.reach (2.2 m)
+        if not self.used:
+            self.used = True
+            self.game.give(heal=60)
+            self.game.play("level_up")
+            self.say("You feel better.")
+
+class Gate(maker.Exit):
+    def touched(self, by):            # something walked into it (within self.radius)
+        if self.game.flags.get("lever"):
+            super().touched(by)       # Exit: go to props["to"]
+        else:
+            self.say("It's shut.", every=3.0)
+
+class Hermit(maker.Npc):
+    def use(self, by):
+        self.talk("Take this.", [("Thanks", lambda: self.game.give(gold=10)), ("No", None)])
+
+def on_start(game): game.say("Find the lever.")
+def on_level(game, level): ...        # each level (level.name, level.floor(pos), level.anchor("far"))
+def on_update(game, dt): ...          # every frame
+def on_won(game): ...
+```
+
+Behaviour hooks: `start()`, `update(dt)`, `use(by)`, `touched(by)`, `hurt(amount, by)`, `died()`. Their
+fields are `game`, `id`, `name`, `kind`, `props` (a copy), `pos` (numpy), `yaw`, `health`, `alive`,
+`visible`, `clip` and `team`. Their helpers are:
+- `say(text, every=None)`
+- `talk(text, options)`
+- `remove()`
+- `distance(other)`
+- `face(point)`
+- `walk_toward(point, speed, dt)`, which follows the floor and goes round walls.
+
+`Enemy` adds `awake`, `wake()` and `strike(target)`.
+
+`game` has these:
+- `say(text)`
+- `dialogue(who, text, options)`
+- `give(gold=, heal=, key=, item=)`
+- `spawn(kind, pos, name=, model=, **props)`, which returns the behaviour.
+- `spawn_unit(army_name, team, near=None, count=1)`
+- `drop_pickup(pos, **props)`
+- `play(sound, volume, pitch, at=pos)`, with procibattle sounds such as coin, door_creak, sword_hit,
+  level_up, explosion and amb_*.
+- `effect(name, pos, size)`: explosion, smoke, sparks, fire, impact, dust, debris, splash.
+- `exit_to(level_name or "next" or "win")`, `win(text)` and `lose(text)`.
+- `flags`: a dict kept across levels, for quest state.
+- `player`: health, max_health, gold, keys (a set), items, pos, yaw, alive.
+- `entities`
+- `level`, with floor, walk, path, anchor, can_stand, clear_line and bounds.
+- `objectives`
+- `time`
+- `key_names`: `{key id: shown name}`.
+
+Script errors don't stop the game. They are listed in a window, and in the editor's Scripts tab.

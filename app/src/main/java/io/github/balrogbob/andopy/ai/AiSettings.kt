@@ -33,6 +33,15 @@ class AiSettings(context: Context) {
         get() = sp.getString("openai_model", "") ?: ""
         set(v) = sp.edit { putString("openai_model", v.trim()) }
 
+    /** Whether the OpenAI-compatible model takes images (many local models don't). */
+    var openAiVision: Boolean
+        get() = sp.getBoolean("openai_vision", false)
+        set(v) = sp.edit { putBoolean("openai_vision", v) }
+
+    /** Whether the current model can be sent images (every Claude model can). */
+    val canSeeImages: Boolean
+        get() = provider == Provider.ANTHROPIC || openAiVision
+
     var includeFile: Boolean
         get() = sp.getBoolean("include_file", true)
         set(v) = sp.edit { putBoolean("include_file", v) }
@@ -41,6 +50,24 @@ class AiSettings(context: Context) {
     var maxToolRounds: Int
         get() = sp.getInt("max_tool_rounds", DEFAULT_TOOL_ROUNDS).coerceIn(1, MAX_TOOL_ROUNDS)
         set(v) = sp.edit { putInt("max_tool_rounds", v.coerceIn(1, MAX_TOOL_ROUNDS)) }
+
+    /**
+     * Skip every permission question: the assistant may run code, replace and create files anywhere,
+     * download and talk to GitHub without asking. Unsafe, and off by default.
+     */
+    var allowAll: Boolean
+        get() = sp.getBoolean("allow_all", false)
+        set(v) = sp.edit { putBoolean("allow_all", v) }
+
+    /** Show the model's reasoning as it streams, instead of a collapsed section. */
+    var expandThinking: Boolean
+        get() = sp.getBoolean("expand_thinking", false)
+        set(v) = sp.edit { putBoolean("expand_thinking", v) }
+
+    /** Show each tool call's details (code written, output read) instead of a collapsed line. */
+    var expandTools: Boolean
+        get() = sp.getBoolean("expand_tools", false)
+        set(v) = sp.edit { putBoolean("expand_tools", v) }
 
     /** The chat that was open last, reopened when the app starts. */
     var lastChatId: String?

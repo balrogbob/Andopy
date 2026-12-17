@@ -39,11 +39,56 @@ jobs:
           python -m pip install --quiet numpy
           python tests/audio/test_audio.py
 
+      - name: Voxel library test (Python, builds stb_voxel_render and stb_perlin with gcc)
+        run: python tests/voxel/test_voxel.py
+
+      - name: Surface weather test (Python, builds andopy_surface with gcc)
+        run: python tests/surface/test_surface.py
+
+      - name: Native belt test (Python, builds andopy_belts with gcc)
+        run: python tests/belts/test_belts.py
+
+      - name: OpenGL ES library test (Python, builds it with gcc, draws offscreen on Mesa)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libegl-dev libgles-dev libegl-mesa0 libgl1-mesa-dri > /dev/null
+          python tests/gl/test_gl.py
+
+      - name: Dear ImGui library test (Python, builds it with g++, runs a GUI offscreen on Mesa)
+        run: python tests/imgui/test_imgui.py
+
+      - name: 3D scene test (Python, draws offscreen on Mesa)
+        run: python tests/scene/test_scene.py
+
+      - name: Generated assets and example games test (Python, runs the games offscreen on Mesa)
+        run: python tests/games/test_games.py
+
+      - name: Game maker test (Python, plays the presets and drives the editor offscreen on Mesa)
+        run: python tests/maker/test_maker.py
+
       - name: Unit tests
         run: ./gradlew --no-daemon testDebugUnitTest
 
       - name: Build debug APK
         run: ./gradlew --no-daemon assembleDebug
+
+      # Exports an app from the debug APK, as the phone would, and checks it with Android's own tools.
+      - name: Export an app and verify it
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          export ANDOPY_HOST_APK=$(ls "$PWD"/app/build/outputs/apk/debug/*.apk | head -1)
+          export ANDOPY_EXPORT_OUT="$RUNNER_TEMP/exported.apk"
+          status=0
+          ./gradlew --no-daemon :app:testDebugUnitTest --tests '*ApkExportTest*' -i > export-test.log 2>&1 || status=$?
+          grep -E "export:|Exported|<manifest|<application|<activity|FAILED|Exception|expected" export-test.log | head -60
+          if [ $status -ne 0 ]; then tail -80 export-test.log; exit $status; fi
+          test -f "$ANDOPY_EXPORT_OUT"
+          "$BT/apksigner" verify --verbose --min-sdk-version 24 "$ANDOPY_EXPORT_OUT"
+          "$BT/aapt2" dump badging "$ANDOPY_EXPORT_OUT" | tee badging.txt | head -12
+          grep -q "package: name='io.github.balrogbob.andopy.app.citest' versionCode='3' versionName='1.2'" badging.txt
+          grep -q "application-label:'CI Game'" badging.txt
+          "$BT/zipalign" -c -P 16 4 "$ANDOPY_EXPORT_OUT"
+          ls -l "$ANDOPY_EXPORT_OUT" app/build/outputs/apk/debug/*.apk
 
       - uses: actions/upload-artifact@v4
         with:

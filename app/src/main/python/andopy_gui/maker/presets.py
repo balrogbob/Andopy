@@ -1,0 +1,737 @@
+"""Ready-made games to start from, one for each play mode, after the three example games:
+
+    crypt      Crypt Crawler (first person): three generated levels down through a crypt, a cave and a tomb,
+               with foes, loot, keys and locked chests placed by procibattle.encounters, and a healing shrine
+               written as a script. Fantasy loot weapons: a crossbow by the start, an arbalest in the cave,
+               more from foes and chests.
+    village    Village Quest (third person): a generated medieval valley with a captain, a merchant and
+               villagers, wolves in the hills, and an old crypt the captain's quest opens (scripts). A smith
+               sells fantasy loot weapons, and the captain's reward includes a rare blade.
+    skirmish   Skirmish (commander): a generated bunker arena; your base trains soldiers and tanks, the enemy
+               base sends waves; destroy it to win.
+    frontier   Block Frontier (third person): a voxel world (andopy_voxel: 1 m blocks, hills, caves, rivers and
+               woods) with monsters roaming the surface and chests to find; clear them all, a trader at hand.
+    contact    First Contact (third person): you land by a village of an alien race (procibattle.settlement:
+               region/alien), built their way; its elder, traders and folk are their species, beasts of
+               their world stalk the fields, and the elder's quest sends you up to a derelict station.
+               Change the level's race, era or world and the town and its people follow.
+    whiteout   Whiteout (third person): you land on an ice moon in a blizzard. Snow lies deep and slows you,
+               glaze makes you slide, and the cold drains your warmth (maker.climate): go from heater to heater
+               across the ice to the relay beacon, then down to the thaw line.
+    homestead  Hollowfield Farm (third person): a farm in a medieval valley (maker.activities). Sow, water and
+               harvest the plots, feed and milk the cow, shear the sheep, collect the eggs, mill and bake, and
+               sell it all to the farmer and the herder to make the rent.
+    delve      Copperdeep (third person): an old mine. Mine the rocks scattered through it with your pickaxe,
+               smelt the ore into bars at the smelter by the shaft, and bring the guild its copper; the
+               miner and the smith trade with you, and things still lurk in the dark.
+    works      Brasswick Works (third person): a copper works (maker.factory). A drill on the copper vein
+               feeds a belt to the furnace and a crate, but the coal drill isn't linked: press G to build,
+               lay belt from it to the furnace, then build more drills, belts and furnaces from what you mine
+               to make the order of bars. An ore cart shuttles between the far seam's drill and the
+               furnace on its own; climb in for a ride.
+    bramble    Bramblereach (2D RPG, top-down): a generated land of towns and dungeons (maker.rpg2d). Old Wenna
+               in Ashwell lost her flock to the wolves on the moor road: beat the pack waiting there and she
+               rewards you; a healer sells potions, a sign and a chest are on the way, and the dungeons' bosses
+               wait below. Switch the view to isometric in the Game tab.
+    claim      Greyvein Claim (third person): a claim in a world of blocks (maker.digging). Dig and mine the
+               blocks themselves; copper, tin and coal seams crop out near the start: build drills on them,
+               belt the ore and coal to a furnace and fill the assay office's order of bars.
+
+    p = presets.make("village")          # a Project (not saved)
+    presets.scripts("village")           # {file name: Python source} for its scripts folder
+"""
+
+from andopy_gui.maker import project as proj
+
+NAMES = {"crypt": "Crypt Crawler", "village": "Village Quest", "skirmish": "Skirmish", "contact": "First Contact",
+         "frontier": "Block Frontier", "whiteout": "Whiteout", "homestead": "Hollowfield Farm", "delve": "Copperdeep",
+         "works": "Brasswick Works", "claim": "Greyvein Claim", "bramble": "Bramblereach"}
+ABOUT = {
+    "crypt": "First person: down through a crypt, a cave and a tomb. Foes, loot and keys are placed for you.",
+    "village": "Third person: a valley village, a captain's quest, wolves in the hills and a crypt below.",
+    "skirmish": "Commander: train soldiers and tanks, and destroy the enemy base in a generated bunker.",
+    "contact": "Third person: land by an alien village, help its elder against the beasts of their world, "
+               "then board the derelict station their sky-stone points to.",
+    "frontier": "Third person: a world of blocks with hills, caves and rivers; clear the monsters that roam it.",
+    "whiteout": "Third person: a blizzard on an ice moon. Deep snow, black ice and the cold: keep to the heaters.",
+    "homestead": "Third person: a farm to run. Grow crops, tend the animals, mill and bake, and sell enough "
+                 "to pay the rent.",
+    "delve": "Third person: an old copper mine. Mine ore, smelt it into bars and fill the guild's order.",
+    "claim": "Third person: a claim in a world of blocks. Dig and mine the blocks, build drills on the ore seams "
+             "near the start and belt their ore to a furnace for the assay office's bars.",
+    "bramble": "2D RPG: towns, quests and dungeons in a generated land, turn-based fights, and a wolf pack "
+               "on the moor road that Old Wenna wants gone.",
+    "works": "Third person: a copper works half built. Link the coal drill to the furnace with belt, build "
+             "more drills and furnaces, and fill the crate with bars.",
+}
+# First Contact's world: the race, how far along it is, and the planet whose species live there
+CONTACT = {"race": "humanoid", "era": "tribal", "world": 3, "seed": 1}
+
+
+def _e(level, kind, pos, anchor="", script="", **kw):
+    props = kw.pop("props", {})
+    e = proj.new_entity(kind, pos, entity_id=f"e{len(level['entities']) + 1}", **kw, **props)
+    e["anchor"] = anchor
+    e["script"] = script
+    level["entities"].append(e)
+    return e
+
+
+def crypt():
+    d = proj.default_data("first_person", NAMES["crypt"])
+    d["about"] = ABOUT["crypt"]
+    d["player"].update(health=100, speed=4.2)
+    d["player"]["attack"].update(kind="bolt", damage=12, rate=0.45, range=30.0)
+    d["player"]["viewmodel"] = {"asset": "fps/magic", "variant": "staff"}
+    d["loot"].update(era="fantasy", drop_chance=0.3, chest_chance=0.7)   # crossbows, bows, blunderbusses, swords
+    one = proj.new_level("The crypt", "dungeon/dungeon", "crypt", 3, {"size": 22})
+    one["encounters"].update(level=1, density=0.5)
+    _e(one, "pickup", (2.6, 0, 0.6), "start", name="Old hand crossbow", model=None,
+       props={"gold": 0, "weapon": {"role": "pistol", "rarity": "uncommon", "seed": 4}})
+    _e(one, "prop", (1.5, 0, 1.5), "start", "crypt.py:Shrine", name="Shrine",
+       model={"asset": "dungeon/prop", "variant": "altar", "seed": 0})
+    _e(one, "light", (1.5, 1.5, 1.5), "start", name="Shrine light", model=None,
+       props={"color": [0.6, 0.7, 1.4], "range": 6.0})
+    two = proj.new_level("The flooded cave", "dungeon/dungeon", "cave", 4, {"size": 26})
+    two["encounters"].update(level=2, density=0.6)
+    _e(two, "pickup", (1.0, 0, 1.0), "far", name="Drowned arbalest", model=None,
+       props={"gold": 0, "weapon": {"role": "sniper", "rarity": "rare", "seed": 11}})
+    three = proj.new_level("The sunken tomb", "tomb/tomb", "sunken", 2)
+    three["encounters"].update(level=3, density=0.6)
+    three["goal"] = "objectives"
+    d["levels"] = [one, two, three]
+    d["scripts"] = ["scripts/crypt.py"]
+    return d
+
+
+def village():
+    d = proj.default_data("third_person", NAMES["village"])
+    d["about"] = ABOUT["village"]
+    d["player"]["model"] = {"asset": "characters/fantasy", "variant": "knight", "seed": 1}
+    d["player"]["attack"].update(kind="melee", damage=14, rate=0.8, range=1.9)
+    d["player"]["viewmodel"] = None
+    d["loot"].update(era="fantasy", drop_chance=0.35)
+    vale = proj.new_level("Thornvale", "region/medieval", "temperate", 5, {"size": 64})
+    vale["encounters"]["on"] = False
+    vale["environment"].update(sky="day", weather="none")
+    vale["goal"] = "exit"
+    _e(vale, "npc", (3.0, 0, 2.0), "start", "village.py:Captain", name="Captain Hale",
+       model={"asset": "characters/fantasy", "variant": "guard", "seed": 2},
+       props={"role": "guard", "generated": False})
+    _e(vale, "npc", (-3.0, 0, 3.0), "start", name="Merchant", yaw=90,
+       model={"asset": "characters/fantasy", "variant": "merchant", "seed": 3},
+       props={"role": "merchant", "generated": True, "shop": True})
+    _e(vale, "npc", (0.0, 0, 6.0), "start", name="Villager", yaw=180,
+       model={"asset": "characters/fantasy", "variant": "peasant", "seed": 4},
+       props={"role": "villager", "generated": False,
+              "lines": ["Mind the hills, stranger. The wolves come down at dusk.",
+                        "The captain's by the road. He'll want a word."]})
+    _e(vale, "npc", (5.5, 0, -3.5), "start", name="Smith", yaw=230,
+       model={"asset": "characters/fantasy", "variant": "blacksmith", "seed": 5},
+       props={"role": "blacksmith", "generated": True, "shop": True})
+    _e(vale, "prop", (-2.0, 0, -2.0), "start", name="Well",
+       model={"asset": "medieval/prop", "variant": "well", "seed": 0})
+    _e(vale, "prop", (4.0, 0, -3.0), "start", name="Stall", yaw=200,
+       model={"asset": "medieval/prop", "variant": "market_stall", "seed": 1})
+    for k, (x, z) in enumerate([(0, 0), (3, 2), (-3, 3), (2, -3)]):
+        _e(vale, "enemy", (x, 0, z), "far", name="Wolf",
+           model={"asset": "creatures/beast", "variant": "wolf" if k else "dire_wolf", "seed": 4},
+           props={"health": 40 if k else 70, "damage": 7 if k else 11, "speed": 4.2, "aggro": 14.0, "gold": 4,
+                  "pack": "wolves"})
+    _e(vale, "exit", (-6.0, 0, -6.0), "start", "village.py:CryptSteps", name="Crypt steps",
+       model={"asset": "interior/entrance", "variant": "crypt", "seed": 0}, props={"to": "next"})
+    crypt_level = proj.new_level("The old crypt", "dungeon/dungeon", "crypt", 8, {"size": 22})
+    crypt_level["encounters"].update(level=2, density=0.55)
+    crypt_level["goal"] = "objectives"
+    d["levels"] = [vale, crypt_level]
+    d["scripts"] = ["scripts/village.py"]
+    return d
+
+
+def frontier():
+    d = proj.default_data("third_person", NAMES["frontier"])
+    d["about"] = ABOUT["frontier"]
+    d["player"]["model"] = {"asset": "characters/fantasy", "variant": "rogue", "seed": 3}
+    d["player"]["attack"].update(kind="melee", damage=14, rate=0.7, range=1.9)
+    d["player"]["viewmodel"] = None
+    d["loot"].update(era="fantasy", drop_chance=0.3, chest_chance=0.7)
+    wilds = proj.new_level("The blocky wilds", "voxel/world", "hills", 7, {"size": "medium"})
+    wilds["encounters"].update(level=1, density=0.5)
+    wilds["environment"].update(sky="day")
+    wilds["goal"] = "all_foes"
+    _e(wilds, "npc", (2.0, 0, 2.0), "start", name="Trader", yaw=200,
+       model={"asset": "characters/fantasy", "variant": "merchant", "seed": 3},
+       props={"role": "merchant", "generated": True, "shop": True})
+    peaks = proj.new_level("The high peaks", "voxel/world", "mountains", 12, {"size": "medium"})
+    peaks["encounters"].update(level=3, density=0.6)
+    peaks["environment"].update(sky="dusk")
+    peaks["goal"] = "all_foes"
+    d["levels"] = [wilds, peaks]
+    return d
+
+
+def skirmish():
+    d = proj.default_data("commander", NAMES["skirmish"])
+    d["about"] = ABOUT["skirmish"]
+    d["player"]["viewmodel"] = None
+    d["army"] = [
+        {"name": "Rifleman", "model": {"asset": "rts/soldier", "variant": "rifle", "seed": 0}, "count": 4,
+         "health": 40, "damage": 6, "range": 9.0, "speed": 3.2, "cost": 40},
+        {"name": "Light tank", "model": {"asset": "rts/tank", "variant": "light", "seed": 0}, "count": 1,
+         "health": 160, "damage": 18, "range": 13.0, "speed": 4.5, "cost": 120},
+    ]
+    arena = proj.new_level("Bunker", "arena/interior", "bunker", 2)
+    arena["encounters"]["on"] = False
+    arena["goal"] = "all_foes"
+    _e(arena, "base", (0, 0, 0), "spot:start:0", name="Your HQ",
+       props={"team": "blue", "health": 600, "trains": ["Rifleman", "Light tank"], "every": 0.0})
+    _e(arena, "base", (0, 0, 0), "spot:start:1", name="Enemy HQ",
+       model={"asset": "rts/building", "variant": "hq", "seed": 1},
+       props={"team": "red", "health": 600, "trains": ["Rifleman", "Rifleman", "Light tank"], "every": 30.0})
+    for k, (x, z) in enumerate([(-6, 6), (6, -6), (-8, -2), (2, 8)]):
+        _e(arena, "unit", (x, 0, z), "centre", name="Enemy rifleman",
+           model={"asset": "rts/soldier", "variant": "rifle", "seed": 0},
+           props={"team": "red", "health": 40, "damage": 6, "range": 9.0, "speed": 3.2})
+    _e(arena, "unit", (-6, 0, -6), "centre", name="Enemy tank",
+       model={"asset": "rts/tank", "variant": "medium", "seed": 0},
+       props={"team": "red", "health": 220, "damage": 20, "range": 13.0, "speed": 4.0})
+    d["levels"] = [arena]
+    d["scripts"] = ["scripts/skirmish.py"]
+    return d
+
+
+def whiteout():
+    d = proj.default_data("third_person", NAMES["whiteout"])
+    d["about"] = ABOUT["whiteout"]
+    d["player"]["model"] = {"asset": "characters/cyber", "variant": "medtech", "seed": 5}
+    d["player"].update(health=110, speed=4.6)
+    d["player"]["attack"].update(kind="bolt", damage=14, rate=0.45, range=24.0)
+    d["player"]["viewmodel"] = None
+    ice = proj.new_level("The ice moon", "landing/site", "ice", 5, {"size": 64})
+    ice["environment"].update(weather="blizzard")
+    ice["encounters"].update(level=2, density=0.35)
+    ice["goal"] = "exit"
+    heat = {"color": [1.0, 0.55, 0.25], "range": 9.0}
+    for k, (anchor, pos) in enumerate((("start", (3.0, 0, 3.0)), ("centre", (0.0, 0, 0.0)),
+                                       ("far", (-6.0, 0, -6.0)))):
+        _e(ice, "light", pos, anchor, name=f"Heater {k + 1}", props=heat)
+        _e(ice, "prop", (pos[0] + 1.2, 0, pos[2]), anchor, name=f"Heater {k + 1}",
+           model={"asset": "landing/outpost", "variant": "tank", "seed": k}, props={"solid": True})
+    _e(ice, "exit", (-9.0, 0, -9.0), "far", "whiteout.py:Beacon", name="Relay beacon", model=None,
+       props={"to": "next"})
+    thaw = proj.new_level("The thaw line", "landing/site", "tundra", 8, {"size": 64})
+    thaw["environment"].update(weather="snow")
+    thaw["encounters"].update(level=3, density=0.5)
+    thaw["goal"] = "all_foes"
+    _e(thaw, "light", (4.0, 0, 4.0), "start", name="Heater", props=heat)
+    d["levels"] = [ice, thaw]
+    d["scripts"] = ["scripts/whiteout.py"]
+    d["loot"].update(era="scifi", start={"role": "pistol", "era": "scifi", "rarity": "common"})
+    return d
+
+
+def contact(race=None, era=None, world=None):
+    """First Contact, on a world of race (procibattle.settlement.RACES) in era (tribal, modern, scifi,
+    space); world picks its species."""
+    from procibattle import alien
+    race = race or CONTACT["race"]
+    era = era or CONTACT["era"]
+    world = CONTACT["world"] if world is None else int(world)
+    species = alien.roster(race, world, era=era)
+    folk = [sp for sp in species if sp.get("culture")]
+    beasts = [sp for sp in species if sp["role"] in ("hunter", "apex")] or [sp for sp in species
+                                                                           if not sp.get("culture")]
+    people = folk[0]["name"] if folk else "folk"
+
+    def who(caste, k=0):
+        sp = folk[k % len(folk)] if folk else species[0]
+        return alien.model_ref(sp, world, caste=caste)
+    d = proj.default_data("third_person", NAMES["contact"])
+    d["about"] = ABOUT["contact"]
+    d["player"]["model"] = {"asset": "characters/cyber", "variant": "medtech", "seed": 2}
+    d["player"].update(health=120, speed=4.6)
+    d["player"]["attack"].update(kind="bolt", damage=16, rate=0.4, range=24.0)
+    d["player"]["viewmodel"] = None
+    town = proj.new_level("The village", "region/alien", race, CONTACT["seed"],
+                          {"era": era, "world": world, "size": 128})
+    town["encounters"]["on"] = False
+    town["environment"].update(sky="dusk", weather="none")
+    town["goal"] = "exit"
+    _e(town, "npc", (0.0, 0, 0.0), "spot:temple:0", "contact.py:Elder", name="The elder", yaw=180,
+       model=who("elder"), props={"role": "elder", "generated": False})
+    _e(town, "npc", (0.0, 0, 0.0), "spot:trader:0", name="Trader", yaw=180, model=who("worker", 1),
+       props={"role": "merchant", "generated": True, "shop": True, "race": race, "era": era, "people": people})
+    lines = [[f"You fell from the sky. The {people} have stories about that.",
+              "The elder waits by the temple. Speak with them."],
+             ["The beasts came down from the hills when your ship roared over.", "Keep clear of the fields at dusk."],
+             ["Your skin is so strange. Does it hurt?", "The elder will know what to do with you."]]
+    for k, text in enumerate(lines):
+        _e(town, "npc", (0.0, 0, 0.0), f"spot:resident:{k + 1}", name=f"{people} {('worker', 'hunter', 'elder')[k]}",
+           model=who(("worker", "hunter", "worker")[k], k), props={"role": "villager", "generated": False,
+                                                                     "lines": text})
+    _e(town, "npc", (2.0, 0, 0.0), "spot:guard:0", name="Warden", model=who("warrior"),
+       props={"role": "guard", "generated": False, "lines": [f"The {people} keep watch. Mind your manners."]})
+    for k, (x, z) in enumerate([(0, 0), (4, 3), (-4, 3), (3, -4)]):
+        sp = beasts[min(k, len(beasts) - 1)] if k == 0 else beasts[k % len(beasts)]
+        boss = k == 0 and sp["role"] == "apex"
+        _e(town, "enemy", (x, 0, z), "far", name=sp["name"], model=alien.model_ref(sp, world),
+           props={"health": 90 if boss else 40, "damage": 12 if boss else 7, "speed": 4.0, "aggro": 15.0,
+                  "gold": 10 if boss else 4, "pack": "beasts", "boss": boss})
+    _e(town, "exit", (-9.0, 0, -9.0), "start", "contact.py:Shuttle", name="Your shuttle", yaw=200,
+       model={"asset": "fleet/ship", "variant": "shuttle", "seed": 0}, props={"to": "next"})
+    station = proj.new_level("The dead station", "walkable/orbital", "derelict", 2)
+    station["encounters"].update(level=2, density=0.55)
+    station["goal"] = "objectives"
+    d["levels"] = [town, station]
+    d["scripts"] = ["scripts/contact.py"]
+    d["contact"] = {"race": race, "era": era, "world": world, "people": people}
+    d["loot"].update(start={"role": "pistol", "era": "scifi", "rarity": "common"})   # your own sidearm
+    return d
+
+
+SCRIPTS = {
+    "crypt": {"crypt.py": '''"""Crypt Crawler's scripts: a healing shrine, and a word at the start of each level.
+
+An entity whose script is "crypt.py:Shrine" is made with the class Shrine below. It is a maker.Prop (scenery)
+with its own use(): what happens when the player stands near it and presses USE (F).
+"""
+from andopy_gui import maker
+
+
+class Shrine(maker.Prop):
+    """Heals you once per level."""
+
+    def start(self):
+        self.used = False
+
+    def use(self, by):
+        if self.used:
+            self.say("The shrine is cold and dark now.")
+            return
+        self.used = True
+        self.game.give(heal=60)
+        self.game.play("level_up")
+        self.game.effect("sparks", self.pos + (0, 1.2, 0), size=1.5, color=(0.6, 0.8, 1.0, 1.0))
+        self.say("Blue light washes over you. (+60 health)")
+
+
+def on_level(game, level):
+    """Called when a level starts (level is the maker's Level, with its name and spec)."""
+    game.say(f"{level.name}. Find the way on.")
+'''},
+    "village": {"village.py": '''"""Village Quest's scripts: the captain's quest, and the crypt steps it opens.
+
+game.flags is a dict kept for the whole game (across levels): a good place for quest state.
+"""
+from andopy_gui import maker
+from andopy_gui.maker import loot
+
+
+class Captain(maker.Npc):
+    """Asks you to thin the wolf pack, pays you, then opens the way to the crypt."""
+
+    def wolves_left(self):
+        return [e for e in self.game.entities if e.kind == "enemy" and e.alive and e.props.get("pack") == "wolves"]
+
+    def use(self, by):
+        flags = self.game.flags
+        if not flags.get("quest"):
+            flags["quest"] = True
+            self.talk("Wolves have been at the flocks. Thin the pack out in the hills, then come back to me.")
+        elif self.wolves_left():
+            self.talk(f"{len(self.wolves_left())} of them still out there. Watch for the big one.")
+        elif not flags.get("paid"):
+            flags["paid"] = True
+            self.game.give(gold=50)
+            blade = loot.make(self.game, "melee", "rare", seed=7)   # a sword, in this game's era
+            loot.take(self.game, blade)
+            self.talk(f"That's the pack done. Here's 50 gold, and my old {blade['name']}: you'll want it "
+                      "where you're going. The old crypt: something stirs down there. The steps are just off "
+                      "the square.")
+        else:
+            self.talk("The crypt's down the steps. Whatever sleeps there, put it back to sleep.")
+
+
+class CryptSteps(maker.Exit):
+    """Only lets you down once the captain has paid you."""
+
+    def touched(self, by):
+        if self.game.flags.get("paid"):
+            super().touched(by)
+        else:
+            self.say("A rusted gate bars the steps. The captain has the key.", every=4.0)
+
+
+def on_start(game):
+    game.say("Thornvale. Talk to the captain (USE / F). The smith by the stall sells weapons.")
+'''},
+    "skirmish": {"skirmish.py": '''"""Skirmish's script: a briefing, and reinforcements when you're losing.
+
+on_update(game, dt) is called every frame while the game plays.
+"""
+
+
+def on_start(game):
+    game.say("Destroy the enemy HQ. Tap or click units to select them, then the ground to move or a foe to attack.")
+
+
+def on_update(game, dt):
+    mine = [u for u in game.entities if u.kind == "unit" and u.alive and u.team == "blue"]
+    if not mine and not game.flags.get("reinforced"):
+        game.flags["reinforced"] = True
+        game.spawn_unit("Rifleman", "blue", count=3)
+        game.say("Reinforcements have arrived!")
+'''},
+    "contact": {"contact.py": '''"""First Contact's scripts: the elder's quest, and the shuttle it lets you take up.
+
+The village, its folk and its beasts come from the level's generator (region/alien: race, era, world);
+game.project.data["contact"] says whose world it is.
+"""
+from andopy_gui import maker
+
+
+def people(game):
+    return game.project.data.get("contact", {}).get("people", "folk")
+
+
+class Elder(maker.Npc):
+    """Asks you to drive off the beasts, then gives you the sky-stone that wakes your shuttle's charts."""
+
+    def beasts_left(self):
+        return [e for e in self.game.entities if e.kind == "enemy" and e.alive and e.props.get("pack") == "beasts"]
+
+    def use(self, by):
+        flags = self.game.flags
+        if not flags.get("asked"):
+            flags["asked"] = True
+            self.talk(f"A sky-walker. The {people(self.game)} remember your kind's fire. "
+                      "The beasts your ship woke are hunting our fields. Drive them off, and we will talk.")
+        elif self.beasts_left():
+            self.talk(f"{len(self.beasts_left())} of the beasts still hunt out there.")
+        elif not flags.get("stone"):
+            flags["stone"] = True
+            self.game.give(gold=40)
+            self.game.play("level_up")
+            self.talk("The fields are quiet. Take this sky-stone: it fell burning, long ago, and it still sings "
+                      "to the dead star that crosses our night. Your ship will know the way.")
+        else:
+            self.talk("Go to the dead star. Bring back what sings there.")
+
+
+class Shuttle(maker.Exit):
+    """Takes off only once you have the sky-stone."""
+
+    def touched(self, by):
+        if self.game.flags.get("stone"):
+            super().touched(by)
+        else:
+            self.say("The shuttle's charts are blank. Nothing up there answers yet.", every=4.0)
+
+
+def on_start(game):
+    game.say(f"You have landed by a village of the {people(game)}. Find their elder by the temple (USE / F).")
+
+
+def on_level(game, level):
+    if level.name == "The dead station":
+        game.say("The station is dark and cold. Something here still sings.")
+'''},
+    "whiteout": {"whiteout.py": '''"""Whiteout's scripts: the relay beacon, and what the cold says.
+
+game.climate (maker.climate) is the level's weather on the ground: game.climate.temp is the air (C),
+game.climate.at(pos) the snow and ice there, game.player.warmth how warm you are (0..100).
+"""
+from andopy_gui import maker
+
+
+class Beacon(maker.Exit):
+    """The relay: it only takes you on once you have stood by its heater long enough to warm up."""
+
+    def touched(self, by):
+        if self.game.player.warmth < 50:
+            self.say("Your hands are too numb to work the relay. Warm up at the heater first.", every=4.0)
+            return
+        super().touched(by)
+
+
+def on_level(game, level):
+    if level.name == "The ice moon":
+        game.say(f"{game.climate.temp:+.0f} C and a blizzard. Go from heater to heater: the beacon is past the "
+                 "last one.")
+    else:
+        game.say("Warmer here, but the snow still falls. Clear the beasts from the thaw line.")
+'''},
+    "homestead": {"homestead.py": '''"""Hollowfield Farm's script: a word at the start, and a tip when the pack fills.
+
+The farm itself is built-in work (maker.activities): plots, animals, stations, and traders whose "trade" prop
+says what they deal in. game.player.pack holds what you grow; game.player.skills what you've learned.
+"""
+
+
+def on_start(game):
+    game.say("The rent's due: 120 gold. Sow the fields, tend the beasts, and sell to Maren and Old Tobin. "
+             "I opens your pack.", 7.0)
+
+
+def on_update(game, dt):
+    pack = game.player.pack
+    if pack.stacks() >= pack.capacity and not game.flags.get("full"):
+        game.flags["full"] = True
+        game.say("Your pack is full: sell something to Maren or Old Tobin.")
+'''},
+    "delve": {"delve.py": '''"""Copperdeep's script: the guild's order, and a word when you've the makings of a bar.
+
+Rocks, the smelter and the traders are built-in work (maker.activities).
+"""
+
+
+def on_start(game):
+    game.say("Three copper bars for the guild. Mine copper and coal, then smelt them by the shaft.", 6.0)
+
+
+def on_update(game, dt):
+    pack = game.player.pack
+    if pack.count("copper_ore") >= 2 and pack.count("coal") >= 1 and not game.flags.get("can_smelt"):
+        game.flags["can_smelt"] = True
+        game.say("You've enough for a copper bar: take it to the smelter.")
+'''},
+}
+
+
+WORKS_SCRIPT = '''"""Brasswick Works' script: the order, and a word when the line runs.
+
+The belts and machines are built-in (maker.factory): game.works.factory is the procibattle Factory
+(made: {item: n} its machines have made; pieces; at(x, z)), and game.works.place(kind, x, z, dir) builds.
+"""
+
+
+def on_start(game):
+    game.say("The coal drill isn't linked. Press G to build: lay belt from it to the furnace, so the furnace "
+             "gets coal as well as ore.", 8.0)
+
+
+def on_update(game, dt):
+    made = game.works.factory.made.get("copper_bar", 0)
+    if made and not game.flags.get("first_bar"):
+        game.flags["first_bar"] = True
+        game.say("The first bar! Build more drills and furnaces to fill the order faster.")
+'''
+SCRIPTS["works"] = {"works.py": WORKS_SCRIPT}
+
+
+def _person(level, pos, name, variant, seed, yaw=0.0, **props):
+    return _e(level, "npc", pos, "start", name=name, yaw=yaw,
+              model={"asset": "characters/fantasy", "variant": variant, "seed": seed},
+              props=dict({"role": "villager", "generated": False}, **props))
+
+
+def _work(level, kind, pos, what, seed=0, yaw=0.0, **props):
+    """A work thing (rock, herb, animal, station) by the start: what is its source, animal or station."""
+    from procibattle import work
+    asset = work.world_asset(what)[0]
+    key = {"rock": "source", "herb": "source", "animal": "animal", "station": "station"}[kind]
+    return _e(level, kind, pos, "start", name=work.label(what), yaw=yaw,
+              model={"asset": asset, "variant": what, "seed": seed}, props=dict({key: what}, **props))
+
+
+def homestead():
+    d = proj.default_data("third_person", NAMES["homestead"])
+    d["about"] = ABOUT["homestead"]
+    d["player"]["model"] = {"asset": "characters/fantasy", "variant": "farmer", "seed": 2}
+    d["player"]["attack"].update(kind="melee", damage=10, rate=0.7, range=1.8)
+    d["player"]["viewmodel"] = None
+    d["loot"]["on"] = False
+    d["work"].update(capacity=24, tools=["hoe", "watering_can", "milk_pail", "shears"], speed=2.0,
+                     items={"wheat_seed": 6, "carrot_seed": 4, "feed": 4})
+    farm = proj.new_level("Hollowfield", "region/medieval", "temperate", 11, {"size": 48})
+    farm["encounters"]["on"] = False
+    farm["environment"].update(sky="day", weather="none")
+    farm["goal"] = "work"
+    farm["resources"].update(herbs=4, level=1)
+    farm["work_goal"].update(gold=120, text="The rent on Hollowfield is due: 120 gold by market day.")
+    for k, (x, z) in enumerate([(4.0, 3.0), (4.0, -1.0)]):
+        _e(farm, "plot", (x, 0, z), "start", name="Field" if k else "Wheat field",
+           model={"asset": "work/field", "variant": "plot", "seed": k, "params": {"cells": 3, "rows": 3}},
+           props={"crop": "" if k else "wheat"})
+    _e(farm, "plot", (8.0, 0, 1.0), "start", name="Carrot bed",
+       model={"asset": "work/field", "variant": "plot", "seed": 2, "params": {"cells": 2, "rows": 3}},
+       props={"crop": "carrot", "planted": "carrot", "wet": 60.0})
+    _work(farm, "animal", (-5.0, 0, 3.0), "dappled_cow", 1, 90)
+    _work(farm, "animal", (-6.0, 0, -1.0), "woolback_sheep", 2, 40)
+    for k in range(2):
+        _work(farm, "animal", (-3.0 + k, 0, -3.0 - k), "speckled_hen", 1 + k, 120 * k, wander=2.5)
+    _work(farm, "station", (1.5, 0, -5.0), "mill", 0, 0)
+    _work(farm, "station", (-1.5, 0, -5.0), "oven", 0, 0)
+    _work(farm, "station", (-3.5, 0, -6.0), "churn", 0, 20)
+    _person(farm, (2.0, 0, 6.0), "Maren the farmer", "farmer", 3, 180, trade="farmer",
+            lines=["Sow with the hoe, then water it. Dry soil grows nothing."])
+    _person(farm, (-7.0, 0, 5.0), "Old Tobin", "herder", 4, 120, trade="rancher",
+            lines=["Feed the beasts first. A fed cow gives milk in good time."])
+    _e(farm, "prop", (0.0, 0, 9.0), "start", name="Well",
+       model={"asset": "medieval/prop", "variant": "well", "seed": 0})
+    d["levels"] = [farm]
+    d["scripts"] = ["scripts/homestead.py"]
+    return d
+
+
+def delve():
+    d = proj.default_data("third_person", NAMES["delve"])
+    d["about"] = ABOUT["delve"]
+    d["player"]["model"] = {"asset": "characters/fantasy", "variant": "miner", "seed": 2}
+    d["player"]["attack"].update(kind="melee", damage=14, rate=0.7, range=1.9)
+    d["player"]["viewmodel"] = None
+    d["loot"].update(era="fantasy", drop_chance=0.2)
+    d["work"].update(capacity=24, tools=["pickaxe", "smith_hammer"], items={"coal": 4}, speed=1.0)
+    mine = proj.new_level("Copperdeep", "dungeon/dungeon", "mine", 6, {"size": 24})
+    mine["encounters"].update(level=1, density=0.3)
+    mine["goal"] = "work"
+    mine["resources"].update(rocks=14, level=1)
+    mine["work_goal"].update(have={"copper_bar": 3},
+                             text="The guild wants three copper bars from the old seam. Smelt them by the shaft.")
+    _work(mine, "rock", (2.5, 0, 2.0), "copper_vein", 1)
+    _work(mine, "rock", (-2.5, 0, 2.5), "coal_seam", 2)
+    _work(mine, "station", (2.0, 0, -2.0), "smelter", 0, 200)
+    _work(mine, "station", (-2.0, 0, -2.0), "anvil", 0, 160)
+    _person(mine, (0.0, 0, -3.5), "Brannoc", "miner", 6, 0, trade="miner",
+            lines=["Copper's in the green-streaked rock. Coal's the black."])
+    _person(mine, (3.5, 0, 0.0), "Ysolde the smith", "blacksmith", 7, 270, trade="blacksmith")
+    d["levels"] = [mine]
+    d["scripts"] = ["scripts/delve.py"]
+    return d
+
+
+def works():
+    d = proj.default_data("third_person", NAMES["works"])
+    d["about"] = ABOUT["works"]
+    d["player"]["model"] = {"asset": "characters/fantasy", "variant": "miner", "seed": 5}
+    d["player"]["attack"].update(kind="melee", damage=12, rate=0.7, range=1.9)
+    d["player"]["viewmodel"] = None
+    d["loot"]["on"] = False
+    d["work"].update(capacity=24, tools=["pickaxe"], items={"stone": 30, "copper_bar": 4}, speed=1.5)
+    d["factory"].update(build=True, free=False, pieces=[], speed=1.5)
+    yard = proj.new_level("Brasswick", "region/medieval", "temperate", 23, {"size": 48})
+    yard["encounters"]["on"] = False
+    yard["environment"].update(sky="day", weather="none")
+    yard["goal"] = "work"
+    yard["resources"].update(rocks=8, herbs=0, level=1)
+    yard["work_goal"].update(made={"copper_bar": 6},
+                             text="The foundry wants six copper bars out of the works' furnaces.")
+    # the line, east from the copper drill in front of the start: drill -> belt -> furnace -> belt -> crate
+    # (positions from the start, which the grid rounds to whole tiles)
+    _work(yard, "rock", (1.0, 0, -3.0), "copper_vein", 1)
+    _e(yard, "machine", (1.0, 0, -3.0), "start", name="Copper drill", yaw=90,
+       model={"asset": "factory/machine", "variant": "drill", "seed": 0}, props={"machine": "drill"})
+    _e(yard, "belt", (2.5, 0, -3.5), "start", name="Ore line", yaw=90, model=None, props={"length": 4})
+    _e(yard, "machine", (7.0, 0, -3.0), "start", name="Furnace", yaw=90,
+       model={"asset": "factory/machine", "variant": "furnace", "seed": 0}, props={"machine": "furnace"})
+    _e(yard, "belt", (8.5, 0, -3.5), "start", name="Bar line", yaw=90, model=None, props={"length": 2})
+    _e(yard, "machine", (10.5, 0, -3.5), "start", name="Bar crate", yaw=90,
+       model={"asset": "factory/machine", "variant": "crate", "seed": 0}, props={"machine": "crate"})
+    # the coal drill faces the furnace's side, two tiles short of it: the player lays that belt
+    _work(yard, "rock", (7.0, 0, 1.0), "coal_seam", 2)
+    _e(yard, "machine", (7.0, 0, 1.0), "start", name="Coal drill", yaw=180,
+       model={"asset": "factory/machine", "variant": "drill", "seed": 0}, props={"machine": "drill"})
+    # the far seam: a drill loads a cart, which takes the ore along the rails to the furnace's south side
+    _work(yard, "rock", (12.0, 0, -4.0), "copper_vein", 3)
+    _e(yard, "machine", (12.0, 0, -4.0), "start", name="Seam drill", yaw=180,
+       model={"asset": "factory/machine", "variant": "drill", "seed": 0}, props={"machine": "drill"})
+    _e(yard, "rail", (12.5, 0, -5.5), "start", name="Ore track", yaw=270, model=None, props={"length": 7})
+    _e(yard, "rail", (6.5, 0, -4.5), "start", name="Furnace siding", yaw=0, model=None, props={"length": 1})
+    _e(yard, "cart", (12.5, 0, -5.5), "start", name="Ore cart", yaw=270,
+       model={"asset": "factory/cart", "variant": "cart", "seed": 0}, props={"auto": True})
+    _person(yard, (3.0, 0, 0.5), "Hesketh the engineer", "blacksmith", 8, 0, trade="blacksmith",
+            lines=["G builds. Lay belt from the coal drill to the furnace: it wants coal as well as ore.",
+                   "Drills go on rocks. Stone and copper bars pay for what you build.",
+                   "The ore cart runs itself. Climb in (USE) for a ride down the track."])
+    d["levels"] = [yard]
+    d["scripts"] = ["scripts/works.py"]
+    return d
+
+
+def claim():
+    d = proj.default_data("third_person", NAMES["claim"])
+    d["about"] = ABOUT["claim"]
+    d["player"]["model"] = {"asset": "characters/fantasy", "variant": "miner", "seed": 9}
+    d["player"]["attack"].update(kind="melee", damage=14, rate=0.7, range=1.9)
+    d["player"]["viewmodel"] = None
+    d["loot"].update(era="fantasy", drop_chance=0.2, chest_chance=0.5)
+    d["work"].update(capacity=28, tools=["pickaxe", "shovel"], items={"stone": 16, "copper_bar": 4}, speed=1.5)
+    d["factory"].update(build=True, free=False, pieces=[], speed=1.5)
+    lv = proj.new_level("Greyvein", "voxel/world", "plains", 31, {"size": "medium"})
+    lv["encounters"].update(level=1, density=0.15)
+    lv["environment"].update(sky="day", weather="none")
+    lv["goal"] = "work"
+    lv["work_goal"].update(made={"copper_bar": 4},
+                           text="The assay office wants four copper bars out of a furnace on your claim.")
+    _person(lv, (2.0, 0, 1.0), "Odalric the assayer", "miner", 11, 200, trade="miner",
+            lines=["Copper seams show green-brown, coal black, tin grey: there's a few near here.",
+                   "G builds. A drill on a seam, belt to a furnace, coal to its side. Mine stone to pay for it.",
+                   "Dig with USE: a pickaxe for stone and ore, the shovel for dirt and sand."])
+    d["levels"] = [lv]
+    return d
+
+
+BRAMBLE_SCRIPT = '''"""Bramblereach's own rules: Old Wenna's wolves. The places are set in the World and Places tabs;
+the hooks below are called by the game (game is andopy_gui.jrpg2d.Game, its flags kept all game).
+"""
+from procibattle import rpg
+
+
+def on_start(game):
+    game.flags.setdefault("wolves", False)
+
+
+def on_battle(game, result, beaten):
+    if result == "won" and game.flags.get("wolves") and not game.flags.get("wolves_told"):
+        game.flags["wolves_told"] = True
+        game.say("The pack scatters. Old Wenna will want to hear of this.")
+
+
+def on_talk(game, person):
+    if person["name"] == "Old Wenna" and game.flags.get("wolves") and not game.flags.get("wenna_thanked"):
+        game.flags["wenna_thanked"] = True
+        game.gold += 50
+        game.take(rpg.item("elixir"))
+        game.say("Old Wenna presses 50 gold and an elixir into your hands.")
+'''
+SCRIPTS["bramble"] = {"bramble.py": BRAMBLE_SCRIPT}
+
+
+def bramble():
+    d = proj.default_data("rpg2d", NAMES["bramble"])
+    d["about"] = ABOUT["bramble"]
+    st = proj.rpg2d_settings(d)
+    st["world"].update(seed=4, style="temperate", towns=2, dungeons=2, floors=2, size=56)
+    st["party"] = ["knight", "archer", "cleric"]
+    st["intro"] = "Bramblereach. Ashwell's gate is just north of here."
+    st["won_text"] = "Every dungeon's master is beaten, and Bramblereach sleeps easy."
+    sign = proj.new_place(st, "sign", "overworld", (22, 32), "Signpost")
+    sign["props"]["text"] = "North: Ashwell. East, over the moor: wolves. Travel in company."
+    pack = proj.new_place(st, "fight", "overworld", (27, 34), "Wolf pack")
+    pack["props"].update(foes=["wolf", "wolf", "dire_wolf"], level=2, flag="wolves")
+    wenna = proj.new_place(st, "person", "town0", (13, 24), "Old Wenna")
+    wenna["props"].update(variant="herder", role="shepherd", wander=1, flag="met_wenna",
+                          lines=["Wolves took my flock on the moor road, east of the signpost.",
+                                 "A whole pack, and a great grey brute leading them.",
+                                 "Drive them off and I'll make it worth your while."],
+                          gives={"gold": 0, "items": ["health_potion"]})
+    aldo = proj.new_place(st, "person", "town0", (18, 21), "Brother Aldo")
+    aldo["props"].update(variant="healer", role="healer", lines=["Bless you, traveller. Potions, if you need them."],
+                         sells=["health_potion", "mana_potion", "elixir"])
+    chest = proj.new_place(st, "chest", "town0", (24, 26), "Forgotten chest")
+    chest["props"].update(gold=30, items=["bread", "health_potion"])
+    d["scripts"] = ["scripts/bramble.py"]
+    return d
+
+
+def make(name):
+    """A Project from a preset (not saved: project.new(folder, preset=name) saves one)."""
+    if name not in NAMES:
+        raise ValueError(f"unknown preset {name!r}: use one of {sorted(NAMES)}")
+    return proj.Project({"crypt": crypt, "village": village, "skirmish": skirmish, "contact": contact,
+                         "frontier": frontier, "whiteout": whiteout, "homestead": homestead,
+                         "delve": delve, "works": works, "claim": claim, "bramble": bramble}[name]())
+
+
+def scripts(name):
+    return dict(SCRIPTS.get(name, {}))

@@ -1,0 +1,1893 @@
+"""Tests the game maker (andopy_gui.maker) offscreen on Mesa: the project format, the presets, building
+levels, playing each preset (first person, third person, commander) with scripted checks of what happens,
+the editor (its chooser, selecting and moving things, rebuilding, play and stop) and export.
+
+Run: python tests/maker/test_maker.py  (exits nonzero on failure; needs numpy, g++, libegl-dev, Mesa)
+Saves the frames it checks in $ANDOPY_TEST_SHOTS if set.
+"""
+import json
+import math
+import os
+import sys
+import tempfile
+import traceback
+
+import numpy as np
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "games"))
+import harness  # noqa: E402  (sets up GL, ImGui and the fake GUI first)
+
+from andopy_gui.maker import export, presets, world  # noqa: E402
+from andopy_gui.maker import project as proj  # noqa: E402
+from procibattle import pngio  # noqa: E402
+
+SHOTS = os.environ.get("ANDOPY_TEST_SHOTS") or harness.OUT
+os.makedirs(SHOTS, exist_ok=True)
+WORK = tempfile.mkdtemp(prefix="andopy-maker-")
+failures = []
+
+
+def check(name, cond, detail=""):
+    if not cond:
+        failures.append(name)
+        print("FAIL", name, detail)
+
+
+def shot(name):
+    return os.path.join(SHOTS, name)
+
+
+def busy(path):
+    return float(np.asarray(pngio.read_png(path), dtype=float)[..., :3].std())
+
+
+# each harness run has a GL context of its own: procgen's textures, kept for the process, start afresh
+FRESH = "from andopy_gui import procgen as _procgen\n_procgen._textures.clear()\n"
+
+
+def program(name, text):
+    """A program file for harness.run."""
+    path = os.path.join(WORK, name)
+    with open(path, "w") as f:
+        f.write(FRESH + text)
+    return path
+
+
+def busy_view(path, left):
+    """busy() of the part of a frame right of x = left (the editor's 3D view)."""
+    return float(np.asarray(pngio.read_png(path), dtype=float)[:, left:, :3].std())
+
+
+# --------------------------------------------------------------------------- the format
+
+def test_project():
+    for name in presets.NAMES:
+        p = presets.make(name)
+        check(f"preset {name} is valid", not proj.validate(p.data), proj.validate(p.data))
+        check(f"preset {name} has its scripts", set(os.path.basename(s) for s in p.data["scripts"])
+              == set(presets.scripts(name)))
+    folder = os.path.join(WORK, "format")
+    p = proj.new(folder, preset="crypt")
+    check("new writes game.json and scripts", os.path.exists(p.path("game.json"))
+          and os.path.exists(p.path("scripts", "crypt.py")))
+    lv = p.levels[0]
+    e = p.add_entity(lv, "chest", (1, 0, 2), name="Box", gold=40)
+    check("add_entity gives a unique id", e["id"] and len({x["id"] for x in lv["entities"]}) == len(lv["entities"]))
+    p.save()
+    q = proj.load(folder)
+    check("save and load round trip", q.data == p.data)
+    bad = json.loads(json.dumps(p.data))
+    bad["mode"] = "sideways"
+    bad["levels"][0]["entities"].append(dict(e))
+    probs = proj.validate(bad)
+    check("validate finds a bad mode", any("mode" in s for s in probs), probs)
+    check("validate finds a repeated id", any("two entities" in s for s in probs), probs)
+    old = {"format": proj.FORMAT, "title": "Old", "mode": "third_person",
+           "levels": [{"name": "A", "generator": {"asset": "dungeon/dungeon"}, "entities": [{"kind": "enemy",
+                                                                                          "id": "x"}]}]}
+    proj.fill_defaults(old)
+    check("fill_defaults completes an old game.json", not proj.validate(old) and
+          old["levels"][0]["entities"][0]["props"]["health"] == 30, proj.validate(old))
+
+
+IDLE = """
+from andopy_gui import gl
+view = gl.window("idle")
+gl.run(view, lambda f: True)
+"""
+
+
+def test_world():
+    """Level checks, run inside a window: GL textures and meshes need a context (and procgen keeps them)."""
+    harness.run(program("idle.py", IDLE), frames=2, size=(320, 200), script={1: [lambda view, g: _world()]})
+
+
+def _world():
+    spec = presets.make("crypt").levels[0]
+    gen = world.build(spec)
+    try:
+        while True:
+            next(gen)
+    except StopIteration as s:
+        lv = s.value
+    check("level: built", lv is not None and len(lv.markers) > 5)
+    start = lv.start[0]
+    check("level: the start is on the floor", lv.can_stand(start))
+    check("level: walking moves along the floor", float(np.linalg.norm(
+        lv.walk(start, np.array([0.3, 0, 0], dtype=np.float32)) - start)) > 0 or
+        float(np.linalg.norm(lv.walk(start, np.array([0, 0, 0.3], dtype=np.float32)) - start)) > 0)
+    check("level: anchors", np.allclose(lv.anchor("start"), start) and lv.anchor("far") is not None)
+    doors = [it for it in lv.movers.items if it["kind"] == "door"]
+    check("level: doors and lids move", doors and any(it["kind"] == "lid" for it in lv.movers.items))
+    if doors:
+        d = doors[0]
+        d["locked"] = "key_x"
+        check("level: a locked door bars the way", lv.barred(float(d["pos"][0]), float(d["pos"][1]),
+                                                             float(d["pos"][2])))
+        lv.refresh(spec)
+        check("level: refresh unlocks and shuts", not d["locked"] and d["open"] == 0.0)
+    reach = lv.camera_reach(start + np.array([0, 1.5, 0], dtype=np.float32), np.array([0, 0.3, 0.95], dtype=np.float32),
+                            40.0)
+    check("level: the camera stops at walls", reach < 40.0, reach)
+    check("level: same spec, same key", world.level_key(spec) == lv.key)
+    _voxel_world()
+
+
+def _voxel_world():
+    spec = presets.make("frontier").levels[0]
+    gen = world.build(spec)
+    try:
+        while True:
+            next(gen)
+    except StopIteration as s:
+        lv = s.value
+    check("voxel level: built, with foes and chests", lv is not None and
+          sum(m["kind"] == "enemy" for m in lv.markers) >= 3 and any(m["kind"] == "loot" for m in lv.markers))
+    start = lv.start[0]
+    check("voxel level: the start is on a block", lv.can_stand(start) and float(start[1]) == int(start[1]), start)
+    moved = [lv.walk(start, np.array(d, dtype=np.float32)) for d in ((0.6, 0, 0), (-0.6, 0, 0), (0, 0, 0.6))]
+    check("voxel level: walking moves over the blocks", any(float(np.linalg.norm(m - start)) > 0.3 for m in moved))
+    path = lv.path(start, lv.anchor("far"))
+    check("voxel level: a path to the far point", path is not None and len(path) > 3)
+    down = lv.camera_reach(start + np.array([0, 1.0, 0], dtype=np.float32), np.array([0, -1, 0], dtype=np.float32),
+                           20.0)
+    check("voxel level: the camera stops at the ground", down < 2.0, down)
+
+
+# --------------------------------------------------------------------------- playing the presets
+
+PLAY = '''
+import os
+from andopy_gui import gl, imgui
+from andopy_gui.maker import project, runtime
+p = project.new(os.path.join(%(work)r, %(name)r), preset=%(name)r)
+view = gl.window(p.title)
+ui = imgui.Renderer(view)
+game = runtime.Game(p, view, ui, editor=True)
+gl.run(view, game.frame)
+'''
+
+
+def play(name, frames, script, save):
+    return harness.run(program(f"play_{name}.py", PLAY % {"work": WORK, "name": name}), frames=frames,
+                       size=(800, 500), save=save, script=script)
+
+
+def test_crypt():
+    seen = {}
+
+    def first(view, g):
+        game = g["game"]
+        seen["state"] = game.state
+        foes = [e for e in game.entities if e.kind == "enemy"]
+        seen["foes"] = len(foes)
+        placed = next((e for e in game.entities if e.name == "Old hand crossbow"), None)
+        pw = placed.props.get("gear") if placed is not None else None
+        seen["placed"] = pw and (pw["era"], pw["rarity"], pw["role"]) == ("fantasy", "uncommon", "pistol")
+        for e in game.entities:
+            if e.kind == "enemy":
+                e.aggro = 0.0
+        foe = min(foes, key=lambda e: e.health)
+        game.player.pos = foe.pos + np.array([1.2, 0, 0], dtype=np.float32)
+        game.player.yaw = -90.0
+        seen["gold0"] = game.player.gold
+        game.project.data["loot"]["drop_chance"] = 1.0
+        foe.hurt(9999, game.player)
+        seen["dead"] = not foe.alive
+        drops = [e for e in game.entities
+                 if e.kind == "pickup" and e.props.get("gear") and not e.props.get("weapon")]
+        seen["drop"] = drops[0] if drops else None
+        chest = next(e for e in game.entities if e.kind == "chest" and not e.props.get("key"))
+        game.player.pos = chest.pos + np.array([1.0, 0, 0], dtype=np.float32)
+        game.use()
+        seen["opened"] = chest.opened
+        seen["gold1"] = game.player.gold
+
+    def grab(view, g):
+        game = g["game"]
+        if seen.get("drop") is not None:
+            game.player.pos = seen["drop"].pos.copy()
+
+    def fire(view, g):
+        game = g["game"]
+        p = game.player
+        w = p.weapon
+        seen["held"] = (w or {}).get("era"), not seen["drop"].alive if seen.get("drop") else None
+        hands = game.mode.hands
+        seen["hands"] = hands is not None and (hands.model.meta.get("weapon") or {}).get("name") == (w or {}).get(
+            "name")
+        game.player.reload_t = 0.0
+        ammo, n = p.ammo, len(game.bolts)
+        game.attack()
+        seen["fired"] = w is not None and (w["role"] == "melee" or (
+            len(game.bolts) > n and game.bolts[-1].get("weapon") is w and (p.ammo < ammo or w["effect"] == "endless")))
+        seen["cool"] = game.attack_cooldown(0.5) == 1.0 / w["stats"]["rate"] if w else False
+
+    def leave(view, g):
+        game = g["game"]
+        ex = next(e for e in game.entities if e.kind == "exit")
+        game.player.pos = ex.pos.copy()
+
+    def after(view, g):
+        game = g["game"]
+        seen["cleared"] = game.state
+        if game.state == "cleared":
+            game.start_level(game._next)
+
+    def last(view, g):
+        seen["next"] = (g["game"].state, g["game"].index, g["game"].scripts.errors)
+
+    r = play("crypt", 150, {30: [first], 33: [grab], 37: [fire], 40: [("keydown", "w")], 70: [("keyup", "w")],
+                            72: [leave], 76: [after], 150: [last]}, {60: shot("maker_crypt.png")})
+    check("crypt: playing", seen.get("state") == "play", seen)
+    check("crypt: foes placed", seen.get("foes", 0) >= 5, seen)
+    check("crypt: a foe dies and pays", seen.get("dead") and seen.get("gold1", 0) > seen.get("gold0", 0), seen)
+    check("crypt: a chest opens", seen.get("opened"), seen)
+    check("crypt: a crossbow lies by the start", seen.get("placed"), seen)
+    check("crypt: a foe drops a weapon of the level's era", seen.get("drop") is not None
+          and seen["drop"].props["gear"]["era"] == "fantasy", seen)
+    check("crypt: walking over it takes it up", seen.get("held", (None, None)) == ("fantasy", True), seen)
+    check("crypt: the first-person arms hold it", seen.get("hands"), seen)
+    check("crypt: it fires with its own numbers", seen.get("fired") and seen.get("cool"), seen)
+    check("crypt: the exit clears the level", seen.get("cleared") == "cleared", seen)
+    check("crypt: the next level plays", seen.get("next", ("",))[:2] == ("play", 1), seen)
+    check("crypt: no script errors", not seen.get("next", ("", 0, ["?"]))[2], seen)
+    check("crypt: draws", busy(shot("maker_crypt.png")) > 8, r.frames)
+
+
+def test_village():
+    seen = {}
+
+    def talk(view, g):
+        game = g["game"]
+        by = {e.name: e for e in game.entities}
+        cap = by["Captain Hale"]
+        game.player.pos = cap.pos + np.array([1.2, 0, 0], dtype=np.float32)
+        game.use()
+        seen["quest"] = game.flags.get("quest") and game.talking is not None
+        game.talking = None
+        game.player.pos = by["Crypt steps"].pos.copy()
+
+    def gate(view, g):
+        game = g["game"]
+        seen["gated"] = game.state
+        for e in game.entities:
+            if e.props.get("pack") == "wolves":
+                e.hurt(9999, game.player)
+        by = {e.name: e for e in game.entities}
+        game.player.pos = by["Captain Hale"].pos + np.array([1.2, 0, 0], dtype=np.float32)
+        game.use()
+        game.talking = None
+        seen["paid"] = (game.flags.get("paid"), game.player.gold)
+        w = game.player.weapon or (game.player.bag or [{}])[-1]
+        seen["blade"] = (w.get("role"), w.get("rarity"), w.get("era"))
+        m = by["Merchant"]
+        game.player.pos = m.pos + np.array([1.2, 0, 0], dtype=np.float32)
+        game.use()
+        ch = (game.talking or {}).get("character") or {}
+        seen["shop"] = bool(ch.get("shop"))
+        game.talking = None
+        game.player.pos = by["Smith"].pos + np.array([1.2, 0, 0], dtype=np.float32)
+        game.use()
+        ch = (game.talking or {}).get("character") or {}
+        arms = [it for it in ch.get("shop") or [] if it.get("category") == "weapon" and it.get("seed") is not None]
+        seen["smith"] = len(arms), all(it.get("era") == "fantasy" for it in arms)
+        game.talking = None
+        game.player.pos = by["Crypt steps"].pos.copy()
+
+    def down(view, g):
+        seen["down"] = g["game"].state
+        seen["errors"] = g["game"].scripts.errors
+
+    play("village", 90, {20: [talk], 24: [gate], 28: [down]}, {80: shot("maker_village.png")})
+    check("village: the captain gives the quest", seen.get("quest"), seen)
+    check("village: the steps are barred until paid", seen.get("gated") == "play", seen)
+    check("village: the captain pays for the wolves", seen.get("paid", (0, 0))[0] and seen["paid"][1] >= 50, seen)
+    check("village: the merchant has a shop", seen.get("shop"), seen)
+    check("village: the captain's reward is a rare blade", seen.get("blade") == ("melee", "rare", "fantasy"), seen)
+    check("village: the smith sells weapons of the village's era", seen.get("smith", (0, False))[0] >= 2
+          and seen["smith"][1], seen)
+    check("village: then the steps go down", seen.get("down") == "cleared", seen)
+    check("village: no script errors", not seen.get("errors"), seen)
+    check("village: draws", busy(shot("maker_village.png")) > 8)
+
+
+def test_contact():
+    seen = {}
+
+    def talk(view, g):
+        game = g["game"]
+        by = {e.name: e for e in game.entities}
+        elder = by["The elder"]
+        seen["people"] = sum(1 for e in game.entities if e.kind == "npc"
+                             and (e.model or {}).get("asset") == "alien/species")
+        seen["beasts"] = sum(1 for e in game.entities if e.kind == "enemy"
+                             and (e.model or {}).get("asset") == "alien/species")
+        seen["kinds"] = len({runtime_key(e.model) for e in game.entities if e.model})
+        trader = by["Trader"]
+        game.player.pos = trader.pos + np.array([1.2, 0, 0], dtype=np.float32)
+        game.use()
+        ch = (game.talking or {}).get("character") or {}
+        race = game.project.data["contact"]["race"]
+        seen["trader"] = (ch.get("race") == race, ch.get("tree", {}).get("start", {}).get("text"),
+                          [(i["name"], i.get("era")) for i in ch.get("shop", [])])
+        w = game.player.weapon or {}
+        seen["sidearm"] = (w.get("era"), w.get("role"))
+        game.talking = None
+        game.player.pos = elder.pos + np.array([1.2, 0, 0], dtype=np.float32)
+        game.use()
+        seen["asked"] = game.flags.get("asked") and game.talking is not None
+        game.talking = None
+        game.player.pos = by["Your shuttle"].pos.copy()
+
+    def gate(view, g):
+        game = g["game"]
+        seen["grounded"] = game.state
+        for e in game.entities:
+            if e.props.get("pack") == "beasts":
+                e.hurt(9999, game.player)
+        by = {e.name: e for e in game.entities}
+        game.player.pos = by["The elder"].pos + np.array([1.2, 0, 0], dtype=np.float32)
+        game.use()
+        game.talking = None
+        seen["stone"] = (game.flags.get("stone"), game.player.gold)
+        game.player.pos = by["Your shuttle"].pos.copy()
+
+    def up(view, g):
+        seen["up"] = g["game"].state
+        seen["errors"] = g["game"].scripts.errors
+
+    play("contact", 90, {20: [talk], 24: [gate], 28: [up]}, {16: shot("maker_contact.png")})
+    check("contact: the village's folk are their species", seen.get("people", 0) >= 3, seen)
+    check("contact: beasts of their world", seen.get("beasts", 0) >= 3, seen)
+    check("contact: species with different params are different models", seen.get("kinds", 0) >= 4, seen)
+    check("contact: the elder gives the quest", seen.get("asked"), seen)
+    from procibattle import rpg
+    race = presets.CONTACT["race"]
+    ok, hello, wares = seen.get("trader", (False, "", []))
+    check("contact: the trader is one of the race, in their words", ok and hello and any(
+        hello.startswith(t.split("{")[0]) for t in rpg.ALIEN_FOLK[race]["greet"]), seen)
+    check("contact: the trader sells weapons of their era", sum(1 for _, e in wares if e == "tribal") >= 3, seen)
+    check("contact: you land with your own sidearm", seen.get("sidearm") == ("scifi", "pistol"), seen)
+    check("contact: the shuttle waits for the stone", seen.get("grounded") == "play", seen)
+    check("contact: the elder gives the stone", seen.get("stone", (0, 0))[0] and seen["stone"][1] >= 40, seen)
+    check("contact: then the shuttle takes off", seen.get("up") == "cleared", seen)
+    check("contact: no script errors", not seen.get("errors"), seen)
+    check("contact: draws", busy(shot("maker_contact.png")) > 8)
+
+
+FROZEN = '''
+import os
+from andopy_gui import gl, imgui
+from andopy_gui.maker import project, runtime
+p = project.new(os.path.join(%(work)r, "frozen"), title="Frozen landing")
+lv = project.new_level("Ice moon", "landing/site", "ice", 3, {"size": 64})
+lv["environment"]["weather"] = "blizzard"
+lv["encounters"]["on"] = False
+p.data["levels"] = [lv]
+view = gl.window(p.title)
+ui = imgui.Renderer(view)
+game = runtime.Game(p, view, ui, editor=True)
+gl.run(view, game.frame)
+'''
+
+
+def test_frozen():
+    """A planet landing on an ice world in a blizzard: snow lies, it slows and slips, the cold bites."""
+    seen = {}
+
+    def first(view, g):
+        game = g["game"]
+        c = game.climate
+        seen["state"] = game.state
+        seen["climate"] = c is not None and c.surface is not None
+        if not seen["climate"]:
+            return
+        p = game.player
+        seen["temp"], seen["hazards"] = c.temp, c.hazards
+        d = c.surface.depth()
+        seen["snow"] = float(np.nanmax(d)), int((d > 0.05).sum())
+        # find open snowy ground and a node to compare: drag from the snow, grip from glaze or ice
+        spot = c.at(p.pos)
+        seen["footing"] = c.footing(p.pos)
+        seen["spot"] = spot
+        c.surface.glaze[...] = 0.005           # glaze everything: slippery
+        c.surface.swe[...] = 0.0
+        c.surface.version += 1
+        c._cache.clear()
+        p.warmth = 100.0
+        seen["w0"] = p.warmth
+        seen["feels"] = c.feels(p.pos)
+
+    def slip(view, g):
+        game = g["game"]
+        p = game.player
+        seen["vel_held"] = float(np.linalg.norm(p.vel))
+
+    def released(view, g):
+        game = g["game"]
+        p = game.player
+        seen["vel_after"] = float(np.linalg.norm(p.vel))     # still sliding after letting go
+        seen["w1"] = p.warmth
+        p.warmth = 0.0
+        p.chill_t = 0.9
+        seen["h0"] = p.health
+
+    def last(view, g):
+        game = g["game"]
+        seen["h1"] = game.player.health
+        seen["errors"] = game.scripts.errors
+
+    r = harness.run(program("play_frozen.py", FROZEN % {"work": WORK}), frames=110, size=(800, 500),
+                    save={28: shot("maker_frozen_snow.png"), 60: shot("maker_frozen.png")},
+                    script={30: [first], 32: [("keydown", "w")], 50: [slip], 52: [("keyup", "w")],
+                            54: [released], 110: [last]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("frozen: playing with a climate", seen.get("state") == "play" and seen.get("climate"), seen)
+    check("frozen: an ice world is cold, with hazards", seen.get("temp", 0) < -10 and seen.get("hazards"), seen)
+    check("frozen: snow already lies", seen.get("snow", (0, 0))[0] > 0.1 and seen["snow"][1] > 200, seen)
+    check("frozen: deep snow slows", seen.get("footing", (1, 1))[0] < 0.95, seen)
+    check("frozen: a blizzard feels colder", seen.get("feels", 0) < seen.get("temp", 0) + 15, seen)
+    check("frozen: walking on glaze builds speed", seen.get("vel_held", 0) > 1.0, seen)
+    check("frozen: and slides on after letting go", seen.get("vel_after", 0) > 0.3, seen)
+    check("frozen: the cold drains warmth", seen.get("w1", 100) < seen.get("w0", 0), seen)
+    check("frozen: at no warmth it hurts", seen.get("h1", 1e9) < seen.get("h0", 0), seen)
+    check("frozen: no script errors", not seen.get("errors"), seen)
+    check("frozen: draws", busy(shot("maker_frozen.png")) > 8, r.frames)
+
+
+COAST = '''
+import os
+from andopy_gui import gl, imgui
+from andopy_gui.maker import project, runtime
+p = project.new(os.path.join(%(work)r, "coast"), title="Frozen coast")
+lv = project.new_level("The coast", "region/medieval", "coast", 3, {"size": 96})
+lv["environment"].update(temp=-14.0, weather="none", sky="day")
+lv["encounters"]["on"] = False
+p.data["levels"] = [lv]
+view = gl.window(p.title)
+ui = imgui.Renderer(view)
+game = runtime.Game(p, view, ui, editor=True)
+gl.run(view, game.frame)
+'''
+
+
+def test_ice_walk():
+    """Frozen water in a maker level: open water stops a walker, thick ice holds, thin ice gives way."""
+    seen = {}
+
+    def first(view, g):
+        game = g["game"]
+        c, lv, p = game.climate, game.level, game.player
+        seen["liquid"] = lv.liquid is not None
+        if not seen["liquid"]:
+            return
+        s = c.surface
+        seen["frozen"] = float(s.ice[s.water > s.ground].max())
+        # a water node well out from the shore, with no bridge or ford under it
+        wet = (s.water > s.ground)
+        js, is_ = np.nonzero(wet)
+        best = None
+        for j, i in zip(js, is_):
+            if wet[max(0, j - 2):j + 3, max(0, i - 2):i + 3].all():
+                x, z = s.origin[0] + i * s.cell, s.origin[1] + j * s.cell
+                best = (x, z, float(s.water[j, i]), j, i)
+                break
+        seen["spot"] = best
+        if best is None:
+            return
+        x, z, level, j, i = best
+        box = (slice(max(0, j - 2), j + 3), slice(max(0, i - 2), i + 3))
+        s.ice[box] = 0.0
+        c._cache.clear()
+        seen["open"] = lv.step_to(x, level + 0.03, z)
+        s.ice[box] = 0.12
+        c._cache.clear()
+        seen["thick"] = lv.step_to(x, level + 0.03, z)
+        p.pos = np.array([x, level + 0.03, z], dtype=np.float32)
+        p.vel[:] = 0.0
+        seen["start"] = p.pos.copy()
+
+    def walked(view, g):
+        game = g["game"]
+        p, c = game.player, game.climate
+        seen["walked"] = p.pos.copy()
+        if not seen.get("spot"):
+            return
+        x, z, level, j, i = seen["spot"]
+        s = c.surface
+        s.ice[max(0, j - 2):j + 3, max(0, i - 2):i + 3] = 0.03        # thin
+        c._cache.clear()
+        p.pos = np.array([x, level + 0.03, z], dtype=np.float32)
+        p.vel[:] = 0.0
+        seen["thin"] = c.liquid(x, z)
+        seen["w0"] = p.warmth
+
+    def fell(view, g):
+        game = g["game"]
+        p, c = game.player, game.climate
+        seen["fell"] = (float(p.pos[1]), game.level.swimming(p.pos), c.swimming)
+        seen["hole"] = c.liquid(float(p.pos[0]), float(p.pos[2]))
+        seen["w1"] = p.warmth
+        seen["errors"] = game.scripts.errors
+
+    harness.run(program("play_coast.py", COAST % {"work": WORK}), frames=150, size=(800, 500),
+                save={148: shot("maker_ice_walk.png")},
+                script={30: [first], 31: [("keydown", "w")], 50: [("keyup", "w")], 56: [walked], 140: [fell]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("ice walk: a coast at -14 C knows its water", seen.get("liquid"), seen)
+    check("ice walk: the water froze over", seen.get("frozen", 0) > 0.02, seen)
+    check("ice walk: water out from the shore", seen.get("spot") is not None, seen)
+    lvl = (seen.get("spot") or (0, 0, 0))[2]
+    check("ice walk: open water stops a walker", seen.get("open", 0) is None, seen)
+    check("ice walk: thick ice holds one", seen.get("thick") is not None and abs(seen["thick"] - lvl - 0.03) < 1e-4,
+          seen)
+    st, wk = seen.get("start"), seen.get("walked")
+    check("ice walk: walking across the ice", st is not None and wk is not None
+          and float(np.hypot(*(wk - st)[[0, 2]])) > 1.5, seen)
+    check("ice walk: thin ice", (seen.get("thin") or ("",))[0] == "thin", seen)
+    fell_ = seen.get("fell", (0, False, False))
+    check("ice walk: thin ice gives way: swimming", fell_[0] < lvl - 0.2 and fell_[1] and fell_[2], seen)
+    check("ice walk: a hole in the ice", (seen.get("hole") or ("",))[0] == "water", seen)
+    check("ice walk: icy water chills fast", seen.get("w1", 100) < seen.get("w0", 0) - 5, seen)
+    check("ice walk: no script errors", not seen.get("errors"), seen)
+
+
+def runtime_key(model):
+    from andopy_gui.maker import runtime
+    return runtime.Models.key(model)
+
+
+def test_skirmish():
+    seen = {}
+
+    def order(view, g):
+        game = g["game"]
+        m = game.mode
+        mine = [u for u in game.entities if u.kind == "unit" and u.team == "blue"]
+        seen["army"] = len(mine)
+        m.select_all()
+        m.target = game.level.centre.copy()
+
+    def tap(view, g):
+        m = g["game"].mode
+        m.tap(m.frame.width / 2, m.frame.height / 2)
+        seen["orders"] = sum(1 for u in m.selected if u.order is not None)
+
+    def wipe(view, g):
+        game = g["game"]
+        seen["moved"] = any(u.clip == "walk" for u in game.entities if u.kind == "unit" and u.team == "blue")
+        for e in game.entities:
+            if e.kind in ("unit", "base") and e.team != "blue":
+                e.hurt(99999, None)
+
+    def last(view, g):
+        seen["state"] = g["game"].state
+        seen["errors"] = g["game"].scripts.errors
+
+    play("skirmish", 80, {20: [order], 22: [tap], 40: [wipe], 46: [last]}, {38: shot("maker_skirmish.png")})
+    check("skirmish: the army is there", seen.get("army", 0) >= 5, seen)
+    check("skirmish: tap the ground to move", seen.get("orders", 0) >= 5, seen)
+    check("skirmish: units go", seen.get("moved"), seen)
+    check("skirmish: wiping out the enemy wins", seen.get("state") == "won", seen)
+    check("skirmish: no script errors", not seen.get("errors"), seen)
+    check("skirmish: draws", busy(shot("maker_skirmish.png")) > 8)
+
+
+# --------------------------------------------------------------------------- the editor and export
+
+EDIT = '''
+from andopy_gui import gl, imgui
+from andopy_gui.maker import editor
+view = gl.window("Game maker")
+ui = imgui.Renderer(view)
+app = editor.Chooser(view, ui, %(games)r)
+gl.run(view, app.frame)
+'''
+
+
+def test_editor():
+    games = os.path.join(WORK, "games")
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("crypt", "crypt")
+
+    def select(view, g):
+        from andopy_gui import procgen, touch
+        ed = g["app"].editor
+        seen["built"] = ed.level is not None
+        e = ed.spec["entities"][0]
+        x, y = procgen.project(ed.cam, ed.frame_, ed.where(e) + np.array([0, 0.8, 0], dtype=np.float32))
+        f = touch.Finger(7, x, y, 0.0)
+        ed._down(f)
+        f.down = False
+        ed._up(f)
+        seen["selected"] = ed.sel == 0 and ed.tab == "Things"
+        before = list(e["pos"])
+        f = touch.Finger(8, x, y, 0.0)
+        ed._down(f)
+        for k in range(1, 8):
+            f._px, f._py = f.x, f.y
+            f.x, f.y = x + 5 * k, y + 2 * k
+            ed._move(f)
+        f.down = False
+        ed._up(f)
+        seen["moved"] = e["pos"] != before
+        seen["off"] = ed.project.data["editor"]["keep_height"] is False  # off by default
+        ed.project.data["editor"].update(keep_height=True, max_jump=-1.0)  # any height at all is a jump
+        held = list(e["pos"])
+        x, y = procgen.project(ed.cam, ed.frame_, ed.where(e) + np.array([0, 0.8, 0], dtype=np.float32))
+        f = touch.Finger(9, x, y, 0.0)
+        ed._down(f)
+        seen["grabbed"] = ed.drag == 9
+        for k in range(1, 6):
+            f._px, f._py = f.x, f.y
+            f.x, f.y = f.x - 5, f.y - 2
+            ed._move(f)
+        f.down = False
+        ed._up(f)
+        seen["held"] = e["pos"] == held
+        ed.project.data["editor"].update(keep_height=False, max_jump=1.5)
+        n = len(ed.spec["entities"])
+        ed.add_entity("pickup")
+        seen["added"] = len(ed.spec["entities"]) == n + 1
+        ed.spec["generator"]["seed"] = 21
+        ed.edited()
+        seen["stale"] = ed.level is None
+
+    def rebuilt(view, g):
+        ed = g["app"].editor
+        seen["rebuilt"] = ed.level is not None
+        ed.play(0)
+        seen["playing"] = ed.game is not None and not ed.region.enabled
+
+    def stop(view, g):
+        ed = g["app"].editor
+        seen["game"] = ed.game.state if ed.game else None
+        seen["reused"] = ed.game is not None and ed.game.prepared.get(0) is ed.built.get(0)
+        ed.game.running = False
+
+    def back(view, g):
+        ed = g["app"].editor
+        seen["back"] = ed.game is None and ed.region.enabled
+        seen["saved"] = proj.load(ed.project.folder).levels[0]["generator"]["seed"] == 21
+
+    r = harness.run(program("edit.py", EDIT % {"games": games}), frames=320, size=(1000, 620),
+                    save={3: shot("maker_chooser.png"), 60: shot("maker_editor.png"), 300: shot("maker_editor2.png")},
+                    script={5: [start], 70: [select], 250: [rebuilt], 290: [stop], 296: [back]})
+    check("editor: the chooser draws", busy(shot("maker_chooser.png")) > 5)
+    check("editor: a preset opens and builds", seen.get("built"), seen)
+    check("editor: tap selects", seen.get("selected"), seen)
+    check("editor: drag moves", seen.get("moved"), seen)
+    check("editor: keep height is an option, off by default", seen.get("off"), seen)
+    check("editor: keep height holds a drag that would jump", seen.get("grabbed") and seen.get("held"), seen)
+    check("editor: add", seen.get("added"), seen)
+    check("editor: a new seed rebuilds", seen.get("stale") and seen.get("rebuilt"), seen)
+    check("editor: play", seen.get("playing") and seen.get("game") == "play", seen)
+    check("editor: play reuses the built level", seen.get("reused"), seen)
+    check("editor: stop comes back", seen.get("back"), seen)
+    check("editor: play saves", seen.get("saved"), seen)
+    check("editor: draws the level", busy_view(shot("maker_editor.png"), 400) > 20, r.frames)
+    check("editor: draws it after play", busy_view(shot("maker_editor2.png"), 400) > 20)
+
+
+def test_editor_map():
+    games = os.path.join(WORK, "games2d")
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("works", "works")
+
+    def flat(view, g):
+        ed = g["app"].editor
+        seen["built"] = ed.level is not None
+        ed.set_view2d(True)
+
+    def ready(view, g):
+        ed = g["app"].editor
+        pv = ed.preview
+        seen["ready"] = pv.painter.sheets.wait(900)
+        kinds = {}
+        for q in pv.fac.pieces:
+            kinds[q.kind] = kinds.get(q.kind, 0) + 1
+        seen["kinds"], seen["carts"] = kinds, len(pv.fac.carts)
+        seen["things"] = sorted({t.kind for t in pv.things})
+
+    def pick(view, g):
+        from andopy_gui import touch
+        ed = g["app"].editor
+        pv = ed.preview
+        i = next(k for k, e in enumerate(ed.spec["entities"]) if e["kind"] == "npc")
+        p = ed.where(ed.spec["entities"][i])
+        x, y = pv.painter.to_screen(float(p[0]), float(p[2]))
+        f = touch.Finger(7, x, y, 0.0)
+        ed._down(f)
+        f.down = False
+        ed._up(f)
+        seen["picked"] = ed.sel == i and ed.tab == "Things"
+        before = [float(v) for v in ed.where(ed.spec["entities"][i])]
+        f = touch.Finger(8, x, y, 0.0)
+        ed._down(f)
+        seen["grabbed"] = ed.drag == 8
+        t = pv.painter.tile_px()
+        for k in range(1, 7):
+            f._px, f._py = f.x, f.y
+            f.x, f.y = x + t * 0.5 * k, y
+            ed._move(f)
+        f.down = False
+        ed._up(f)
+        after = [float(v) for v in ed.where(ed.spec["entities"][i])]
+        seen["moved"] = after[0] - before[0]
+        centre = list(pv.centre)
+        f = touch.Finger(9, ed.panel_w + 40, 300, 0.0)     # a drag on the ground pans
+        ed._down(f)
+        f._px, f._py, f.x = f.x, f.y, f.x + 60
+        ed._move(f)
+        f.down = False
+        ed._up(f)
+        seen["panned"] = pv.centre[0] < centre[0]
+        zoom = pv.zoom                                       # two fingers apart: a pinch zooms in
+        a, b = touch.Finger(10, ed.panel_w + 200, 300, 0.0), touch.Finger(11, ed.panel_w + 260, 300, 0.0)
+        ed._down(a)
+        ed._down(b)
+        b._px, b._py, b.x = b.x, b.y, b.x + 60
+        ed._move(b)
+        for q in (a, b):
+            q.down = False
+            ed._up(q)
+        seen["zoomed"] = pv.zoom > zoom * 1.5
+        pv.zoom = zoom
+        n = len(ed.spec["entities"])
+        ed.add_entity("prop")
+        e = ed.spec["entities"][-1]
+        p = ed.where(e)
+        seen["added"] = len(ed.spec["entities"]) == n + 1 and \
+            math.hypot(float(p[0]) - pv.centre[0], float(p[2]) - pv.centre[1]) < 8.0
+
+    def back(view, g):
+        ed = g["app"].editor
+        ed.set_view2d(False)
+        seen["3d"] = not ed.view2d
+
+    r = harness.run(program("edit2d.py", EDIT % {"games": games}), frames=150, size=(1000, 620),
+                    save={110: shot("maker_editor_2d.png"), 140: shot("maker_editor_3d.png")},
+                    script={5: [start], 60: [flat], 64: [ready], 70: [pick], 130: [back]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("editor 2d: ran", r.frames == 150)
+    check("editor 2d: the level built", seen.get("built"), seen)
+    check("editor 2d: sprites drawn", seen.get("ready"), seen)
+    k = seen.get("kinds", {})
+    check("editor 2d: the factory as it will be played", (k.get("drill"), k.get("furnace"), k.get("crate"),
+                                                         k.get("belt"), k.get("rail"), seen.get("carts")) ==
+          (3, 1, 1, 6, 8, 1), seen)
+    check("editor 2d: rocks and people shown", {"rock", "npc"} <= set(seen.get("things", [])), seen)
+    check("editor 2d: a tap picks a thing", seen.get("picked"), seen)
+    check("editor 2d: dragging it moves it", seen.get("grabbed") and seen.get("moved", 0) > 1.0, seen)
+    check("editor 2d: a drag on the ground pans, a pinch zooms", seen.get("panned") and seen.get("zoomed"), seen)
+    check("editor 2d: things are added in the middle of the map", seen.get("added"), seen)
+    check("editor 2d: back to 3D", seen.get("3d"), seen)
+    check("editor 2d: the map is drawn", busy_view(shot("maker_editor_2d.png"), 400) > 15)
+
+
+def test_ice_route():
+    """Foes and units route across frozen water (flow fields) and around it again once it thaws."""
+    seen = {}
+
+    class Who:
+        def __init__(self, pos):
+            self.pos = np.array(pos, dtype=np.float32)
+
+        def distance(self, p):
+            return float(np.linalg.norm(self.pos - np.asarray(p, dtype=np.float32)))
+
+    def go(view, g):
+        game = g["game"]
+        c, lv = game.climate, game.level
+        if lv.liquid is None:
+            return
+        s = c.surface
+        wet = s.water > s.ground
+        s.ice[wet] = 0.12                       # frozen hard
+        c._cache.clear()
+        c._stamp = None
+        # the water node deepest in from the shore (biggest all-water box round it)
+        js, is_ = np.nonzero(wet)
+        best, br = None, 0
+        for j, i in zip(js[::3], is_[::3]):
+            r = 1
+            while r < 12 and wet[max(0, j - r):j + r + 1, max(0, i - r):i + r + 1].all():
+                r += 1
+            if r > br:
+                best, br = (j, i), r
+        j, i = best
+        level = float(s.water[j, i])
+        goal = np.array([s.origin[0] + i * s.cell, level + 0.03, s.origin[1] + j * s.cell], dtype=np.float32)
+        seen["goal"], seen["box"] = goal, br
+        # a start on dry land some way off: the nearest dry floor node at least 8 m away
+        gr = lv.grid
+        walk = np.nonzero(gr.walk)[0]
+        xs = gr.origin[0] + (gr.node_ix[walk] + 0.5) * gr.cell
+        zs = gr.origin[1] + (gr.node_iz[walk] + 0.5) * gr.cell
+        far = np.hypot(xs - goal[0], zs - goal[2])
+        start = None
+        for k in np.argsort(far):
+            if far[k] < 8.0:
+                continue
+            pos = np.array([xs[k], gr.node_y[walk[k]], zs[k]], dtype=np.float32)
+            if c.liquid(float(pos[0]), float(pos[2])) is None and lv.can_stand(pos):
+                start = pos
+                break
+        seen["start"] = start
+        if start is None:
+            return
+        coarse = max(1.0, gr.cell * 4)
+        ck = (int(np.floor(goal[0] / coarse)), int(np.floor(goal[2] / coarse)))
+        sk = (int(np.floor(start[0] / coarse)), int(np.floor(start[2] / coarse)))
+        ice, water = c.water_cells(coarse)
+        seen["ice_cells"] = len(ice)
+        field = game._make_flow(goal, coarse)
+        seen["frozen_reach"] = sk in field
+        who = Who(start)
+        for _ in range(800):                    # a foe walking there: route, then step along the floor
+            tgt = game.route(who, goal)
+            v = np.asarray(tgt, dtype=np.float32) - who.pos
+            d = float(np.hypot(v[0], v[2]))
+            if d < 0.05:
+                break
+            mv = np.array([v[0] / d, 0.0, v[2] / d], dtype=np.float32) * min(0.4, d)
+            who.pos = np.asarray(lv.walk(who.pos, mv), dtype=np.float32)
+            if who.distance(goal) < 1.5:
+                break
+        seen["got"] = float(np.hypot(*(who.pos - goal)[[0, 2]]))
+        game._flow_step(start, goal)
+        old = game._flow.get(ck)
+        # the thaw: open water leaves the floor and the old fields go
+        s.ice[wet] = 0.0
+        c._cache.clear()
+        c._stamp = None
+        game._flow_step(start, goal)
+        new = game._flow.get(ck)
+        seen["remade"] = old is not None and new is not None and new is not old and sk in old
+        ice, water = c.water_cells(coarse)
+        seen["water_cells"] = ck in water
+        seen["open_reach"] = sk in game._make_flow(goal, coarse)
+
+    harness.run(program("play_coast_route.py", COAST % {"work": WORK}), frames=34, size=(640, 400),
+                script={30: [go]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("ice route: water out from the shore and land beside it", seen.get("start") is not None, seen)
+    check("ice route: frozen water joins the route floor", seen.get("ice_cells", 0) > 0, seen)
+    check("ice route: the flow field reaches the ice from the land", seen.get("frozen_reach"), seen)
+    check("ice route: a foe walks out onto the ice to its goal", seen.get("got", 1e9) < 1.5, seen)
+    check("ice route: thawed, the fields are made again", seen.get("remade"), seen)
+    check("ice route: open water leaves the floor", seen.get("water_cells"), seen)
+    check("ice route: and routes no longer cross it", seen.get("open_reach") is False, seen)
+
+
+def test_ice_foes():
+    """Thin ice gives way under foes too (bigger ones sooner); thick ice holds them; icy water hurts them."""
+    seen = {}
+
+    def place(view, g):
+        game = g["game"]
+        c, lv = game.climate, game.level
+        if lv.liquid is None:
+            return
+        s = c.surface
+        wet = s.water > s.ground
+        s.ice[wet] = 0.12
+        js, is_ = np.nonzero(wet)
+        spots = []
+        for j, i in zip(js, is_):
+            if wet[max(0, j - 1):j + 2, max(0, i - 1):i + 2].all() and all(
+                    abs(j - a) > 7 or abs(i - b) > 7 for a, b in spots):
+                spots.append((j, i))
+            if len(spots) == 3:
+                break
+        seen["spots"] = len(spots)
+        if len(spots) < 3:
+            return
+        foes = []
+        for k, (j, i) in enumerate(spots):
+            if k < 2:
+                s.ice[max(0, j - 1):j + 2, max(0, i - 1):i + 2] = 0.03        # thin
+            x, z = s.origin[0] + i * s.cell, s.origin[1] + j * s.cell
+            e = game.spawn("enemy", (x, float(s.water[j, i]) + 0.03, z), health=100)
+            e.scale = 2.0 if k == 1 else 1.0
+            foes.append(e)
+        c._cache.clear()
+        seen["foes"] = foes
+
+    def early(view, g):
+        f = seen.get("foes")
+        if f:
+            lv = g["game"].level
+            seen["early"] = [lv.swimming(e.pos) for e in f]
+
+    def mid(view, g):
+        f = seen.get("foes")
+        if f:
+            game = g["game"]
+            seen["mid"] = [game.level.swimming(e.pos) for e in f]
+            seen["hole"] = game.climate.liquid(float(f[0].pos[0]), float(f[0].pos[2]))
+
+    def later(view, g):
+        f = seen.get("foes")
+        if f:
+            game = g["game"]
+            seen["health"] = [e.health for e in f]
+            seen["errors"] = game.scripts.errors
+
+    harness.run(program("play_coast_foes.py", COAST % {"work": WORK}), frames=200, size=(640, 400),
+                save={198: shot("maker_ice_foes.png")}, script={30: [place], 52: [early], 76: [mid], 196: [later]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print({k: v for k, v in seen.items() if k != "foes"})
+    check("ice foes: three spots out on the water", seen.get("spots") == 3, seen)
+    check("ice foes: a big foe breaks thin ice sooner", seen.get("early") == [False, True, False], seen)
+    check("ice foes: thin ice gives way under a foe", seen.get("mid", [0])[0] is True, seen)
+    check("ice foes: thick ice holds one", seen.get("mid", [0, 0, True])[2] is False, seen)
+    check("ice foes: a hole in the ice where it went in", (seen.get("hole") or ("",))[0] == "water", seen)
+    hp = seen.get("health", [100, 100, 100])
+    check("ice foes: icy water hurts foes, not those on the ice", hp[0] < 100 and hp[1] < 100 and hp[2] == 100,
+          seen)
+    check("ice foes: no script errors", not seen.get("errors"), seen)
+
+
+FROZEN_BLOCKS = '''
+import os
+from andopy_gui import gl, imgui
+from andopy_gui.maker import project, runtime
+p = project.new(os.path.join(%(work)r, "frozen_blocks"), title="Frozen blocks")
+p.data["mode"] = "third_person"
+lv = project.new_level("The frozen isles", "voxel/world", "islands", 4, {"size": "small"})
+lv["environment"].update(temp=-10.0)
+lv["encounters"]["on"] = False
+p.data["levels"] = [lv]
+view = gl.window(p.title)
+ui = imgui.Renderer(view)
+game = runtime.Game(p, view, ui, editor=True)
+gl.run(view, game.frame)
+'''
+
+
+def test_block_ice():
+    """A cold voxel level: its water freezes into ice blocks that walkers cross; foes crack through them."""
+    seen = {}
+
+    def place(view, g):
+        game = g["game"]
+        ice, lv = game.block_ice, game.level
+        seen["ice"] = ice is not None
+        if ice is None:
+            return
+        k = ice.kind
+        seen["n_ice"] = int((k == 1).sum())
+        js, is_ = np.nonzero(k == 1)
+        spot = next(((i, j) for i, j in zip(js, is_) if (k[max(0, i - 1):i + 2, max(0, j - 1):j + 2] == 1).all()
+                     and 2 < i < k.shape[0] - 3 and 2 < j < k.shape[1] - 3), None)
+        seen["spot"] = spot
+        if spot is None:
+            return
+        x, z = spot[0] + 0.5, spot[1] + 0.5
+        y = float(ice.top[spot]) + 0.03
+        seen["block"] = lv.voxels.block(spot[0], int(round(y)) - 1, spot[1]).name
+        seen["stand"] = lv.step_to(x, y, z)
+        seen["cells"] = len(ice.water_cells(4.0)[0])
+        e = game.spawn("enemy", (x, y, z), health=100)
+        seen["foe"], seen["y"] = e, y
+        # the player, standing still on ice well away from the foe
+        far = next(((i, j) for i, j in zip(js, is_) if (k[max(0, i - 1):i + 2, max(0, j - 1):j + 2] == 1).all()
+                    and max(abs(i - spot[0]), abs(j - spot[1])) >= 4), None)
+        seen["far"] = far
+        p = game.player
+        if far is not None:
+            p.pos = np.array([far[0] + 0.5, float(ice.top[far]) + 0.03, far[1] + 0.5], dtype=np.float32)
+            p.vel[:] = 0.0
+        # the cold: warmer under a roof and by a torch than out in the open
+        w = lv.voxels
+        cols = [(a, b) for a in range(8, w.size[0] - 8, 3) for b in range(8, w.size[2] - 8, 3) if k[a, b] == 0]
+        a, b = cols[len(cols) // 2]
+        top = w.top(a, b)
+        spot_open = (a + 0.5, float(top), b + 0.5)
+        seen["open_t"] = ice.feels(spot_open)
+        w.set(a, top + 2, b, "stone")
+        w.step(None)
+        seen["roof_t"] = ice.feels(spot_open)
+        w.set(a + 1, top, b, "torch")
+        w.step(None)
+        seen["torch_t"] = ice.feels(spot_open)
+        seen["temp"] = ice.temp
+
+    def mid(view, g):
+        e = seen.get("foe")
+        if e is not None:
+            game = g["game"]
+            seen["swim"] = game.level.swimming(e.pos)
+            i, j = int(np.floor(e.pos[0])), int(np.floor(e.pos[2]))         # where it went in
+            seen["water"] = game.block_ice.liquid(i + 0.5, j + 0.5)
+            if seen["water"] is not None:
+                seen["now"] = game.level.voxels.block(i, int(round(seen["water"][1] - 0.9)), j).name
+            seen["dry"] = game.level.step_to(i + 0.5, seen["y"], j + 0.5)
+            p = game.player
+            seen["p_swim"] = game.level.swimming(p.pos) and game.block_ice.swimming
+            seen["w0"] = p.warmth
+
+    def later(view, g):
+        e = seen.get("foe")
+        if e is not None:
+            seen["health"] = e.health
+            seen["w1"] = g["game"].player.warmth
+            seen["errors"] = g["game"].scripts.errors
+
+    harness.run(program("play_frozen_blocks.py", FROZEN_BLOCKS % {"work": WORK}), frames=190, size=(640, 400),
+                save={188: shot("maker_block_ice.png")}, script={30: [place], 110: [mid], 186: [later]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print({k: v for k, v in seen.items() if k != "foe"})
+    check("block ice: a cold block world has ice", seen.get("ice") and seen.get("n_ice", 0) > 20, seen)
+    check("block ice: ice out on the water", seen.get("spot") is not None and seen.get("block") == "ice", seen)
+    check("block ice: walkers stand on it", seen.get("stand") is not None and abs(seen["stand"] - seen["y"]) < 1e-3,
+          seen)
+    check("block ice: foes route over it", seen.get("cells", 0) > 0, seen)
+    check("block ice: it cracks through under a foe", seen.get("swim") and seen.get("now") == "water", seen)
+    check("block ice: open water where it went in, and no floor", (seen.get("water") or ("",))[0] == "water"
+          and seen.get("dry") is None, seen)
+    check("block ice: icy water hurts the foe", seen.get("health", 100) < 100, seen)
+    check("block ice: and it gives way under a player who stands still", seen.get("p_swim"), seen)
+    check("block ice: icy water chills the player fast", seen.get("w1", 100) < seen.get("w0", 0) - 10, seen)
+    check("block ice: a roof keeps the wind off", seen.get("roof_t", -99) >= seen.get("open_t", 0) + 10, seen)
+    check("block ice: a torch warms the air", seen.get("torch_t", -99) >= seen.get("roof_t", 0) + 20, seen)
+    check("block ice: no script errors", not seen.get("errors"), seen)
+
+
+def test_frontier():
+    seen = {}
+
+    def look(view, g):
+        game = g["game"]
+        seen["state"] = game.state
+        seen["foes"] = sum(1 for e in game.entities if e.kind == "enemy")
+        seen["voxels"] = hasattr(game.level, "voxels")
+        foe = next(e for e in game.entities if e.kind == "enemy")
+        foe.hurt(9999, game.player)
+        seen["killed"] = not foe.alive
+        seen["errors"] = game.scripts.errors
+
+    def walk(view, g):
+        seen["start"] = g["game"].player.pos.copy()
+
+    def walked(view, g):
+        seen["walked"] = float(np.linalg.norm(g["game"].player.pos - seen["start"]))
+
+    play("frontier", 70, {20: [look, walk, ("keydown", "w")], 50: [("keyup", "w"), walked]},
+         {18: shot("maker_frontier.png")})
+    check("frontier: plays on a voxel world", seen.get("state") == "play" and seen.get("voxels"), seen)
+    check("frontier: monsters roam it", seen.get("foes", 0) >= 3 and seen.get("killed"), seen)
+    check("frontier: you walk over the blocks", seen.get("walked", 0) > 0.5, seen)
+    check("frontier: the world is drawn", busy(shot("maker_frontier.png")) > 20)
+    check("frontier: no script errors", not seen.get("errors"), seen.get("errors"))
+
+
+# --------------------------------------------------------------------------- work: farming, mining, crafting
+
+def _work_through(game, most=200):
+    """Runs the player's job to its end (as if the frames went by)."""
+    from andopy_gui.maker import activities
+    for _ in range(most):
+        if game.player.job is None:
+            return True
+        activities.tick(game, 0.25)
+    return game.player.job is None
+
+
+def _beside(game, e, d=1.2):
+    """Puts the player d metres from e, on the floor, facing it."""
+    for a in range(0, 360, 30):
+        q = e.pos + np.array([math.sin(math.radians(a)) * d, 1.0, math.cos(math.radians(a)) * d], np.float32)
+        f = game.level.floor(q, 2.0)
+        if f is not None:
+            game.player.pos = f
+            game.player.vel[:] = 0
+            return f
+    game.player.pos = e.pos.copy()
+    return e.pos
+
+
+def test_homestead():
+    seen = {}
+
+    def farm(view, g):
+        from andopy_gui.maker import activities
+        game = g["game"]
+        p = game.player
+        seen["state"] = game.state
+        seen["tools"] = sorted(k for k in p.pack.items if k in ("hoe", "watering_can", "milk_pail", "shears"))
+        by = {e.name: e for e in game.entities}
+        seen["kinds"] = sorted({e.kind for e in game.entities})
+        seen["herbs"] = sum(1 for e in game.entities if e.kind == "herb")
+        field = by["Wheat field"]
+        game.player.pos = field.pos.copy()
+        seeds = p.pack.count("wheat_seed")
+        field.use(p)
+        seen["sow_clip"] = (activities.job_clip(game) or ("",))[0]
+        _work_through(game)
+        seen["sown"] = sum(1 for c in field.cells if c["crop"] == "wheat")
+        seen["seeds"] = (seeds, p.pack.count("wheat_seed"))
+        field.update(30.0)
+        seen["dry_growth"] = field.cells[0]["grown"]
+        field.use(p)                   # dry and sown: waters it
+        _work_through(game)
+        seen["wet"] = field.wet
+        field.wet_t = 1e9
+        field.update(100.0)            # 200 s of growth at the farm's speed 2: ripe
+        seen["stage"] = field.stage(next(c for c in field.cells if c["crop"]))
+        before = p.skills.xp["farming"]
+        field.use(p)
+        _work_through(game)
+        seen["wheat"] = p.pack.count("wheat")
+        seen["farm_xp"] = p.skills.xp["farming"] - before
+        bare = by["Field"]
+        game.player.pos = bare.pos.copy()
+        bare.use(p)
+        _work_through(game)
+        bare.wet_t = 0.0
+        bare.update(65.0)
+        seen["wilted"] = bare.stage(next(c for c in bare.cells if c["crop"]))
+        bare.use(p)
+        _work_through(game)
+        seen["cleared"] = all(c["crop"] is None for c in bare.cells)
+        seen["carrots"] = by["Carrot bed"].stage(by["Carrot bed"].cells[0])
+        cow = by["Dappled cow"]
+        _beside(game, cow, 1.4)
+        cow.use(p)
+        seen["milk_clip"] = (activities.job_clip(game) or ("",))[0]
+        seen["worker_clips"] = "milk" in activities.worker_rig(game, game.project.player["model"]).clips
+        _work_through(game)
+        seen["milk"] = p.pack.count("milk")
+        seen["cow_after"] = (cow.ready, cow.fed)
+        cow.use(p)
+        _work_through(game)
+        seen["fed"] = cow.fed
+        cow.use(p)
+        seen["not_ready"] = game.msg
+        cow.update(50.0)
+        seen["ready_again"] = cow.ready
+        sheep = by["Woolback sheep"]
+        _beside(game, sheep, 1.4)
+        sheep.use(p)
+        seen["too_green"] = game.msg
+        p.skills.add("husbandry", 40)      # level 2: sheep
+        sheep.use(p)
+        _work_through(game)
+        seen["wool"] = p.pack.count("wool")
+        seen["shorn"] = (sheep.shorn, sheep.look["params"]["shorn"])
+        hen = next(e for e in game.entities if e.kind == "animal" and e.animal == "speckled_hen")
+        _beside(game, hen, 1.0)
+        hen.use(p)
+        _work_through(game)
+        seen["egg"] = p.pack.count("egg")
+        mill = by["Mill"]
+        _beside(game, mill, 1.6)
+        activities.give(game, "wheat", 3)
+        mill.use(p)
+        seen["menu"] = game.work_menu is not None and game.work_menu.get("station") is mill
+        seen["made"] = mill.make("mill_flour")
+        seen["busy"] = mill.update(0.0) or mill.clip
+        _work_through(game)
+        seen["flour"] = p.pack.count("flour")
+        maren = by["Maren the farmer"]
+        _beside(game, maren, 1.5)
+        maren.use(p)
+        menu = game.work_menu or {}
+        seen["trade"] = "shop" in menu
+        gold = p.gold
+        wheat = p.pack.count("wheat")
+        sold = activities.sell(game, menu["shop"], "wheat", wheat) if "shop" in menu else 0
+        seen["sold"] = (sold, p.gold - gold)
+        gold = p.gold
+        got = activities.buy(game, menu["shop"], "carrot_seed") if "shop" in menu else 0
+        seen["bought"] = (got, gold - p.gold)
+        seen["goal_lines"] = activities.goal_lines(game)
+        seen["errors"] = list(game.scripts.errors)
+
+    def pay(view, g):
+        game = g["game"]
+        seen["goal_before"] = game.state
+        game.player.gold = 130
+        game.work_menu = None
+
+    def after(view, g):
+        seen["end"] = g["game"].state
+
+    play("homestead", 70, {24: [farm], 30: [pay], 60: [after]}, {22: shot("maker_homestead.png")})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("homestead: plays with its tools", seen.get("state") == "play" and len(seen.get("tools", [])) == 4, seen)
+    check("homestead: plots, animals, stations and herbs", {"plot", "animal", "station", "herb"} <= set(
+        seen.get("kinds", [])) and seen.get("herbs", 0) >= 2, seen)
+    check("homestead: sowing takes a seed", seen.get("sown") == 1 and seen.get("seeds", (0, 0))[1] ==
+          seen.get("seeds", (0, 0))[0] - 1 and seen.get("sow_clip") == "plant", seen)
+    check("homestead: dry soil grows nothing; watering wets it", seen.get("dry_growth") == 0.0 and seen.get("wet"),
+          seen)
+    check("homestead: wheat ripens and is harvested", seen.get("stage") == "ripe" and seen.get("wheat", 0) >= 2
+          and seen.get("farm_xp", 0) > 0, seen)
+    check("homestead: left dry it wilts, and is cleared", seen.get("wilted") == "wilted" and seen.get("cleared"),
+          seen)
+    check("homestead: the carrot bed was sown and watered", seen.get("carrots") not in (None, "wilted"), seen)
+    check("homestead: milking the cow", seen.get("milk", 0) >= 1 and seen.get("cow_after") == (False, False)
+          and seen.get("milk_clip") == "milk" and seen.get("worker_clips"), seen)
+    check("homestead: fed, it's ready again in time", seen.get("fed") and "Not ready" in str(seen.get("not_ready"))
+          and seen.get("ready_again"), seen)
+    check("homestead: sheep need husbandry 2", "Husbandry level 2" in str(seen.get("too_green")), seen)
+    check("homestead: shearing and eggs", seen.get("wool", 0) >= 1 and seen.get("shorn") == (True, True)
+          and seen.get("egg") == 1, seen)
+    check("homestead: the mill makes flour", seen.get("menu") and seen.get("made") and seen.get("flour") == 1
+          and seen.get("busy") == "work", seen)
+    check("homestead: trading with the farmer", seen.get("trade") and seen.get("sold", (0, 0))[1] > 0
+          and seen.get("bought", (0, 0))[0] == 1 and seen["bought"][1] > 0, seen)
+    check("homestead: the rent pays out the level", seen.get("goal_before") == "play"
+          and seen.get("end") == "won", seen)
+    check("homestead: the farm is drawn", busy(shot("maker_homestead.png")) > 20)
+    check("homestead: no script errors", not seen.get("errors"), seen.get("errors"))
+
+
+def test_delve():
+    seen = {}
+
+    def start(view, g):
+        from andopy_gui.maker import activities
+        game = g["game"]
+        p = game.player
+        seen["state"] = game.state
+        seen["rocks"] = sum(1 for e in game.entities if e.kind == "rock")
+        seen["scattered"] = sum(1 for e in game.entities if e.id.startswith("res_rock"))
+        rock = next(e for e in game.entities if e.kind == "rock" and e.source == "copper_vein" and e.alive)
+        seen["rock"] = rock
+        _beside(game, rock, 1.3)
+        for e in game.entities:      # nothing to interrupt
+            if e.kind == "enemy":
+                e.remove()
+        rock.use(p)
+        seen["job"] = p.job is not None and p.job["clip"] == "mine"
+        from andopy_gui.maker import project as proj
+        spec = proj.new_entity("rock", list(rock.pos), source="iron_vein",
+                               model={"asset": "work/rock", "variant": "iron_vein", "seed": 0})
+        seen["blocked"] = activities.Rock(game, spec, rock.pos).blocked()
+
+    def mid(view, g):
+        seen["cracked"] = seen["rock"].stage
+
+    def done(view, g):
+        from andopy_gui.maker import activities
+        game = g["game"]
+        p = game.player
+        rock = seen["rock"]
+        seen["mined"] = (p.pack.count("copper_ore"), p.skills.xp["mining"], rock.stage, rock.solid)
+        rock.update(1000.0)
+        seen["back"] = rock.stage if game.player.distance(rock) > 1.2 else "whole"
+        smelter = next(e for e in game.entities if e.kind == "station" and e.station == "smelter")
+        _beside(game, smelter, 1.6)
+        activities.give(game, "copper_ore", 6)
+        activities.give(game, "coal", 3)
+        for _ in range(3):
+            smelter.make("smelt_copper")
+            _work_through(game)
+        seen["bars"] = p.pack.count("copper_bar")
+        seen["smith"] = p.skills.level("smithing"), p.skills.xp["smithing"]
+        seen["goal"] = activities.goal_met(game)
+        seen["errors"] = list(game.scripts.errors)
+
+    def after(view, g):
+        seen["end"] = g["game"].state
+
+    play("delve", 150, {22: [start], 70: [mid], 130: [done], 146: [after]}, {60: shot("maker_delve.png")})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print({k: v for k, v in seen.items() if k != "rock"})
+    check("delve: plays in the mine", seen.get("state") == "play", seen)
+    check("delve: rocks scattered through it", seen.get("scattered", 0) >= 8 and seen.get("rocks", 0) >= 10, seen)
+    check("delve: mining is a job with the mine clip", seen.get("job"), seen)
+    check("delve: a vein too hard for a beginner", "level 6" in str(seen.get("blocked")), seen)
+    check("delve: the rock cracks as you work", seen.get("cracked") in ("cracked", "rubble"), seen)
+    m = seen.get("mined", (0, 0, "", True))
+    check("delve: it breaks into ore and mining xp", m[0] >= 1 and m[1] > 0 and m[2] == "rubble" and not m[3], m)
+    check("delve: it comes back", seen.get("back") == "whole", seen)
+    check("delve: smelting copper bars", seen.get("bars") == 3 and seen.get("smith", (0, 0))[1] > 0, seen)
+    check("delve: the guild's order ends the level", seen.get("goal") and seen.get("end") == "won", seen)
+    check("delve: the mine is drawn", busy(shot("maker_delve.png")) > 10)
+    check("delve: no script errors", not seen.get("errors"), seen.get("errors"))
+
+
+def test_works():
+    seen = {}
+
+    def start(view, g):
+        from andopy_gui.maker import activities
+        from procibattle import factory as F
+        game = g["game"]
+        w, p = game.works, game.player
+        seen["state"] = game.state
+        kinds = {}
+        for q in w.factory.pieces:
+            kinds[q.kind] = kinds.get(q.kind, 0) + 1
+        seen["kinds"] = kinds
+        drills = [q for q in w.factory.pieces if q.kind == "drill"]
+        seen["ore"] = sorted(w.factory.deposits.get(q.tiles()[0]) or "" for q in drills)
+        seen["covered"] = all(not e.visible for q in drills for e in w.covered.get(q, []))
+        seen["machines"] = sum(1 for e in game.entities if e.kind == "machine")
+        seen["native"] = w.native
+        seen["rails"] = sum(1 for q in w.factory.pieces if q.kind == "rail")
+        seen["carts"] = [e for e in game.entities if e.kind == "cart" and e.cart is not None]
+        seen["corner"] = sorted(w.factory.rail_shape(q)[0] for q in w.factory.pieces if q.kind == "rail")[0]
+        # link the coal drill to the furnace: one belt with the builder, the rest placed
+        coal = next(q for q in drills if w.factory.deposits.get(q.tiles()[0]) == "coal_seam")
+        furnace = next(q for q in w.factory.pieces if q.kind == "furnace")
+        fx, fz = next((x, z) for x, z in coal.front()
+                      if any(w.factory.at(*F.ahead(x, z, coal.dir, k)) is furnace for k in range(1, 4)))
+        activities.ready(game)
+        stone = p.pack.count("stone")
+        y = w.height(fx, fz)
+        p.pos = np.array([fx + 0.5, y, fz + 0.5 + 1.6], np.float32)
+        p.yaw = 180.0
+        w.building, w.choice, w.turn = True, "belt", 0
+        seen["target"] = w.target() == (fx, fz, F.SOUTH)
+        seen["built"] = w.build() is not None
+        seen["paid"] = stone - p.pack.count("stone")
+        z = fz - 1
+        while w.factory.at(fx, z) is None:
+            w.place("belt", fx, z, F.SOUTH)
+            z -= 1
+        # build a crate and take it up again: its cost comes back
+        p.pos = np.array([fx + 0.5 + 4.0, y, fz + 0.5 + 1.6], np.float32)
+        w.choice = "crate"
+        before = p.pack.count("stone")
+        seen["crate"] = w.build() is not None and p.pack.count("stone") == before - 2
+        seen["unbuilt"] = w.unbuild() == "crate" and p.pack.count("stone") == before
+        w.choice = "belt"
+        # a belt carries the player
+        b = next(q for q in w.factory.pieces if q.belt and q.dir == F.EAST)
+        p.pos = np.array([b.x + 0.5, w.height(b.x, b.z), b.z + 0.5], np.float32)
+        x0 = float(p.pos[0])
+        w._carry(0.5)
+        seen["carried"] = float(p.pos[0]) - x0
+        # look at the line for the picture: the furnace's window open, building on
+        m = next(e for e in game.entities if e.kind == "machine" and e.machine == "furnace")
+        p.pos = game.level.floor(np.array([float(m.pos[0]) - 1.0, float(m.pos[1]) + 0.5, float(m.pos[2]) - 3.4],
+                                          np.float32), 1.0)
+        p.yaw = game.mode.cam_yaw = 20.0
+        seen["furnace"] = m
+
+    def ride(view, g):
+        game = g["game"]
+        w, p = game.works, game.player
+        w.building = False
+        cart = seen["carts"][0]
+        p.pos = cart.pos.copy()
+        w.get_on(cart)
+        seen["aboard"] = w.riding is cart and cart.cart.moving and cart.cart.rider
+        seen["ride_from"] = float(p.pos[0])
+        game.mode.cam_yaw = 20.0
+
+    def mid(view, g):
+        game = g["game"]
+        w, p = game.works, game.player
+        cart = seen["carts"][0]
+        seen["rode"] = seen["ride_from"] - float(p.pos[0])
+        seen["with_cart"] = abs(float(p.pos[0]) - float(cart.pos[0])) < 0.3
+        game.use()                                  # USE gets out
+        seen["off"] = w.riding is None and not cart.cart.rider
+        game.works.menu = seen["furnace"]
+
+    def done(view, g):
+        from andopy_gui.maker import activities
+        from andopy_gui.maker import factory as works_mod
+        game = g["game"]
+        w, p = game.works, game.player
+        w.menu = None
+        cart = seen["carts"][0].cart
+        tiles = set()
+        for _ in range(1200):         # two minutes of the works running
+            w.factory.step(0.1)
+            tiles.add((cart.x, cart.z))
+        seen["cart_tiles"] = len(tiles)
+        seen["made"] = dict(w.factory.made)
+        crate = next(q for q in w.factory.pieces if q.kind == "crate")
+        seen["crate_bars"] = crate.store.get("copper_bar", 0)
+        seen["goal"] = activities.goal_met(game)
+        bars = p.pack.count("copper_bar")
+        got = works_mod.take_all(game, crate)
+        seen["took"] = got.get("copper_bar", 0) and p.pack.count("copper_bar") == bars + got["copper_bar"]
+        activities.give(game, "copper_ore", 2)
+        seen["furnace"].piece.inbox.pop("copper_ore", None)     # the cart keeps it full of ore: make room
+        seen["put"] = works_mod.put_in(game, seen["furnace"].piece).get("copper_ore", 0)
+        seen["errors"] = list(game.scripts.errors)
+
+    def after(view, g):
+        seen["end"] = g["game"].state
+
+    play("works", 150, {22: [start], 32: [ride], 60: [mid], 120: [done], 146: [after]},
+         {30: shot("maker_works_build.png"), 58: shot("maker_works_ride.png"), 70: shot("maker_works.png")})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print({k: v for k, v in seen.items() if k not in ("furnace", "carts")})
+    check("works: plays in the yard", seen.get("state") == "play", seen)
+    k = seen.get("kinds", {})
+    check("works: three drills, a furnace, a crate and belts", (k.get("drill"), k.get("furnace"), k.get("crate"),
+                                                                k.get("belt")) == (3, 1, 1, 6), k)
+    check("works: machines are entities", seen.get("machines") == 5, seen)
+    check("works: belts run natively", seen.get("native"), seen)
+    check("works: a track with a corner and a cart", seen.get("rails") == 8 and seen.get("corner") == "corner"
+          and len(seen.get("carts", [])) == 1, seen)
+    check("works: getting in a cart sets it off", seen.get("aboard"), seen)
+    check("works: riding along with it", seen.get("rode", 0) > 1.0 and seen.get("with_cart"), seen)
+    check("works: USE gets out", seen.get("off"), seen)
+    check("works: the cart shuttles along its track", seen.get("cart_tiles", 0) >= 8, seen)
+    check("works: the drills stand on copper and coal", seen.get("ore") == ["coal_seam", "copper_vein",
+                                                                          "copper_vein"], seen)
+    check("works: the rocks under them are covered", seen.get("covered"), seen)
+    check("works: the builder lays belt where you face, for a stone",
+          seen.get("target") and seen.get("built") and seen.get("paid") == 1, seen)
+    check("works: taking up a piece gives its cost back", seen.get("crate") and seen.get("unbuilt"), seen)
+    check("works: belts carry you", 0.3 < seen.get("carried", 0) < 1.5, seen.get("carried"))
+    check("works: the linked line makes copper bars", seen.get("made", {}).get("copper_bar", 0) >= 6, seen)
+    check("works: bars reach the crate", seen.get("crate_bars", 0) >= 3, seen)
+    check("works: the order is met", seen.get("goal") and seen.get("end") == "won", seen)
+    check("works: taking bars from the crate", seen.get("took"), seen)
+    check("works: putting ore in the furnace", seen.get("put", 0) >= 1, seen)
+    check("works: the yard is drawn", busy(shot("maker_works.png")) > 10)
+    check("works: no script errors", not seen.get("errors"), seen.get("errors"))
+
+
+def test_claim():
+    """A block world: the player digs and mines its blocks, and drills stand on its ore seams."""
+    seen = {}
+
+    def start(view, g):
+        from andopy_gui.maker import activities, digging
+        from procibattle import factory as F
+        game = g["game"]
+        lv, w, p, dg = game.level, game.works, game.player, game.digging
+        world = lv.voxels
+        seen["state"] = game.state
+        seen["digging"] = dg is not None
+        seen["veins"] = int((world.ids == world.blocks.id("copper_ore")).sum())
+        ore = digging.deposits(world)
+        seen["seams"] = sorted(set(ore.values()))
+        seen["drill_ore"] = sorted(set(w.factory.deposits.values()))
+        activities.ready(game)
+        # mine a copper seam block: stand two tiles south of it, facing it
+        x, z = next(t for t, s in sorted(ore.items()) if s == "copper_vein" and
+                    ore.get((t[0], t[1] + 1)) == "copper_vein" and ore.get((t[0], t[1] - 1)) == "copper_vein")
+        top = world.top(x, z)
+        f = lv.floor(np.array([x + 0.5, top + 0.5, z + 2.5], np.float32), 1.0)
+        p.pos = f if f is not None else np.array([x + 0.5, top, z + 2.5], np.float32)
+        p.yaw = 180.0
+        h = dg.aim()
+        seen["aim"] = h is not None and world.blocks[h.id].name
+        seen["aim_cell"] = h is not None and tuple(h.block)
+        node0 = lv.grid.node_at(x + 0.5, top, z + 0.5)
+        y0 = None if node0 is None else float(lv.grid.node_y[node0])
+        ore0 = p.pack.count("copper_ore")
+        xp0 = p.skills.xp.get("mining", 0) if hasattr(p.skills, "xp") else None
+        seen["used"] = dg.use()
+        seen["job"] = p.job is not None and p.job["what"]
+        seen["done"] = _work_through(game)
+        bx, by, bz = h.block
+        seen["gone"] = world.get(bx, by, bz) == 0
+        seen["ore"] = p.pack.count("copper_ore") - ore0
+        node1 = lv.grid.node_at(bx + 0.5, by, bz + 0.5)
+        seen["floor"] = (y0, None if node1 is None else float(lv.grid.node_y[node1]))
+        seen["still_ore"] = w.factory.deposits.get((bx, bz))
+        seen["xp"] = (xp0, p.skills.xp.get("mining", 0) if xp0 is not None else None)
+        # dig a soft block by hand: a grass top far from the seams
+        gx, gz = next((i, k) for i in range(4, world.size[0] - 4) for k in range(4, world.size[2] - 4)
+                      if world.block(i, world.top(i, k) - 1, k).name == "grass")
+        stone0 = p.pack.count("stone")
+        got = dg.dig(gx, world.top(gx, gz) - 1, gz)
+        seen["grass"] = got == {}
+        # stone with the pickaxe gives a stone
+        sx, sz, sy = (int(v) for v in np.argwhere(world.ids == world.blocks.id("stone"))[0])
+        dg.dig(sx, sy, sz)
+        seen["stone"] = p.pack.count("stone") - stone0
+        # bedrock won't budge
+        seen["bedrock"] = dg.dig(x, 0, z) is None
+        # a drill on another copper seam mines it
+        cx, cz = next(t for t, s in sorted(ore.items()) if s == "copper_vein" and
+                      ore.get((t[0] + 1, t[1])) == "copper_vein" and ore.get((t[0], t[1] + 1)) == "copper_vein"
+                      and ore.get((t[0] + 1, t[1] + 1)) == "copper_vein" and (bx, bz) not in
+                      ((t[0], t[1]), (t[0] + 1, t[1]), (t[0], t[1] + 1), (t[0] + 1, t[1] + 1)))
+        drill = w.place("drill", cx, cz, F.NORTH)
+        seen["drill"] = drill is not None
+        if drill is not None:
+            for _ in range(400):
+                w.factory.step(0.1)
+            seen["mined"] = len(drill.outbox)
+            seen["guarded"] = dg.rule("copper_ore") is not None and dg.under_piece(cx, world.top(cx, cz) - 1, cz)
+        seen["errors"] = game.scripts.errors
+
+    def look(view, g):
+        game = g["game"]
+        seen["highlight"] = game.level.highlight
+
+    play("claim", 60, {20: [start], 40: [look]}, {58: shot("maker_claim.png")})
+    check("claim: plays on a voxel world with digging", seen.get("state") == "play" and seen.get("digging"), seen)
+    check("claim: copper runs through the stone", seen.get("veins", 0) > 100, seen.get("veins"))
+    check("claim: copper, coal and tin seams for drills",
+          {"copper_vein", "coal_seam"} <= set(seen.get("seams", [])) and
+          set(seen.get("seams", [])) <= set(seen.get("drill_ore", [])), seen)
+    check("claim: the player aims at the seam", seen.get("aim") == "copper_ore", seen)
+    check("claim: USE mines it stroke by stroke", seen.get("used") and str(seen.get("job")).startswith("Mining")
+          and seen.get("done"), seen)
+    check("claim: the block is gone and its ore in the pack", seen.get("gone") and seen.get("ore", 0) >= 1, seen)
+    check("claim: the walk grid goes down into the hole",
+          seen["floor"][1] is not None and seen["floor"][0] is not None and seen["floor"][1] < seen["floor"][0],
+          seen.get("floor"))
+    check("claim: the ore below is still a seam", seen.get("still_ore") == "copper_vein", seen)
+    check("claim: grass digs up to nothing, stone gives stone", seen.get("grass") and seen.get("stone", 0) >= 1,
+          seen)
+    check("claim: bedrock won't budge", seen.get("bedrock"), seen)
+    check("claim: a drill on a seam mines it", seen.get("drill") and seen.get("mined", 0) >= 2, seen)
+    check("claim: no digging under a machine", seen.get("guarded"), seen)
+    check("claim: the block in front is outlined", seen.get("highlight") is not None, seen)
+    check("claim: the world is drawn", busy(shot("maker_claim.png")) > 20)
+    check("claim: no script errors", not seen.get("errors"), seen.get("errors"))
+
+
+PLAY2D = '''
+import os
+from andopy_gui import gl, imgui
+from andopy_gui.maker import project, rpg2d
+p = project.new(os.path.join(%(work)r, "bramble"), preset="bramble")
+view = gl.window(p.title)
+ui = imgui.Renderer(view)
+play = rpg2d.Play(p, view, ui, editor=True)
+game = play.game
+gl.run(view, play.frame)
+'''
+
+
+def _rpg_ready(view, g):
+    game = g["game"]
+    while not game.loader.run():
+        pass
+    game.art.wait(600)
+
+
+def _rpg_fight(game):
+    F = game.fight
+    for _ in range(4000):
+        if game.mode != "battle":
+            return None
+        if F["phase"] == "choose":
+            game.act("attack", F["b"].targets(F["actor"], "attack")[0])
+        elif F["phase"] == "end":
+            result = F["b"].result
+            game.end_battle()
+            return result
+        game.step_battle(0.5)
+
+
+def test_rpg2d():
+    """Bramblereach (the 2D RPG preset): its signpost, wolf pack, Old Wenna, the chest, and its script."""
+    seen = {}
+
+    def start(view, g):
+        game = g["game"]
+        seen["map"] = game.map.id
+        seen["said"] = game.note
+        game.encounters = False
+        sign = next(o for o in game.map.objects if o.get("place") and o["kind"] == "prop")
+        game.interact(*sign["footprint"][:2])
+        seen["sign"] = game.note
+
+    def pack(view, g):
+        game = g["game"]
+        n = next(n for n in game.map.npcs if n["name"] == "Wolf pack")
+        for h in game.party:
+            h.update(level=8, strength=h["strength"] * 3, health=h["health"] * 4, hp=h["health"] * 4)
+        near = game.map.path(game.pos, n["cell"])
+        if near and len(near) > 4:
+            game.pos = list(near[-4])              # a few steps off
+        game.go(*n["cell"])
+        seen["going"] = bool(game.path) or game.mode == "battle"
+
+    def fought(view, g):
+        game = g["game"]
+        seen["battle"] = game.mode == "battle" and game.fight["boss"]["name"] == "Wolf pack"
+        game.art.wait(600)
+
+    def won(view, g):
+        game = g["game"]
+        seen["result"] = _rpg_fight(game)
+        seen["flag"] = game.flags.get("wolves")
+        seen["gone"] = not any(n["name"] == "Wolf pack" for n in game.map.npcs)
+
+    def town(view, g):
+        game = g["game"]
+        t = game.world.maps["town0"]
+        game.enter(t, *t.start, "n")
+        game.art.wait(600)
+        wenna = next(n for n in t.npcs if n["name"] == "Old Wenna")
+        bag, gold = dict(game.bag), game.gold
+        game.talk(wenna)
+        seen["talk"] = game.mode == "talk" and game.talking is wenna
+        seen["gift"] = game.bag.get("health_potion", 0) == bag.get("health_potion", 0) + 1
+        seen["thanked"] = game.flags.get("wenna_thanked") and game.gold == gold + 50 and game.bag.get("elixir")
+        seen["met"] = game.flags.get("met_wenna")
+        game.choose(game.talking["tree"]["start"]["options"][0])
+        seen["next_line"] = game.node == "l1"
+        game.close()
+        chest = next(o for o in t.objects if o.get("place") and o["kind"] == "chest")
+        gold = game.gold
+        game.interact(*chest["footprint"][:2])
+        seen["chest"] = game.gold == gold + 30 and chest["opened"]
+        aldo = next(n for n in t.npcs if n["name"] == "Brother Aldo")
+        game.talk(aldo)
+        last = game.talking["tree"]["start"]["options"]
+        game.choose(next(o for o in last if o.get("action") == "open_shop"))
+        seen["shop"] = game.mode == "shop" and len(aldo["shop"]) == 3
+
+    def stop(view, g):
+        g["game"].close()
+        g["game"].stop()
+
+    r = harness.run(program("play_rpg2d.py", PLAY2D % {"work": WORK}), frames=130, size=(900, 540),
+                    save={8: shot("rpg2d.png"), 46: shot("rpg2d_fight.png"), 90: shot("rpg2d_town.png")},
+                    script={2: [_rpg_ready], 6: [start], 12: [pack], 44: [fought], 60: [won], 70: [town],
+                            120: [stop]})
+    check("rpg2d: plays until stopped", 120 <= r.frames < 130, r.frames)
+    check("rpg2d: starts on the overworld with its intro", seen.get("map") == "overworld"
+          and "Bramblereach" in (seen.get("said") or ""), seen)
+    check("rpg2d: a placed sign reads", "wolves" in (seen.get("sign") or ""), seen)
+    check("rpg2d: a placed fight is walked up to", seen.get("going") and seen.get("battle"), seen)
+    check("rpg2d: and won, setting its flag", seen.get("result") == "won" and seen.get("flag")
+          and seen.get("gone"), seen)
+    check("rpg2d: placed people talk, line by line", seen.get("talk") and seen.get("next_line"), seen)
+    check("rpg2d: and give what they give, once, and set flags", seen.get("gift") and seen.get("met"), seen)
+    check("rpg2d: the preset's script rewards the wolves", seen.get("thanked"), seen)
+    check("rpg2d: a placed chest opens", seen.get("chest"), seen)
+    check("rpg2d: a placed seller's wares", seen.get("shop"), seen)
+    for name in ("rpg2d.png", "rpg2d_fight.png", "rpg2d_town.png"):
+        check(f"rpg2d: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_editor_rpg2d():
+    games = os.path.join(WORK, "games_rpg")
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("bramble", "bramble")
+
+    def design(view, g):
+        from andopy_gui import touch
+        ed = g["app"].editor
+        d = ed.rpg
+        seen["designer"] = d is not None and ed.tab in ("Game", "World", "Places")
+        d.show("town0")
+        d.ensure_world()
+        f = ed.frame_
+        d.fit(f)
+        d.art.ground(d.map)
+        for o in d.map.objects:
+            d.art.object(o)
+        d.art.wait(600)
+        n = len(d.st["places"])
+        d.adding = "person"
+        x, y = d.to_screen(f, 10.5, 24.5)
+        t = touch.Finger(5, x, y, 0.0)
+        ed._down(t)
+        t.down = False
+        ed._up(t)
+        p = d.place()
+        seen["added"] = len(d.st["places"]) == n + 1 and p["map"] == "town0" and p["cell"] == [10, 24]
+        seen["selected"] = d.sel == p["id"] and ed.tab == "Places"
+        t = touch.Finger(6, x, y, 0.0)
+        ed._down(t)
+        seen["grabbed"] = d.drag == 6
+        tx, ty = d.to_screen(f, 12.5, 24.5)
+        t._px, t._py, t.x, t.y = t.x, t.y, tx, ty
+        ed._move(t)
+        t.down = False
+        ed._up(t)
+        seen["moved"] = p["cell"] == [12, 24]
+        p["name"], p["props"]["lines"] = "Tester Tam", ["Hello from the editor."]
+        zoom = d.zoom
+        d.wheel(2)
+        seen["zoom"] = d.zoom > zoom
+        wenna = next(q for q in d.st["places"] if q["name"] == "Old Wenna")
+        x, y = d.to_screen(f, wenna["cell"][0] + 0.5, wenna["cell"][1] + 0.5)
+        seen["pick"] = d.pick(f, x, y) == wenna["id"]
+
+    def play(view, g):
+        ed = g["app"].editor
+        ed.play(0, here=True)
+        seen["playing"] = ed.game is not None and not ed.region.enabled
+
+    def playing(view, g):
+        ed = g["app"].editor
+        game = ed.game.game
+        while not game.loader.run():
+            pass
+        game.art.wait(600)
+        seen["here"] = game.map.id == "town0"
+        seen["tam"] = any(n["name"] == "Tester Tam" and n["cell"] == [12, 24] for n in game.map.npcs)
+
+    def stop(view, g):
+        ed = g["app"].editor
+        ed.game.game.stop()
+
+    def back(view, g):
+        ed = g["app"].editor
+        seen["back"] = ed.game is None and ed.region.enabled
+        q = proj.load(ed.project.folder)
+        seen["saved"] = any(p["name"] == "Tester Tam" for p in q.data["rpg2d"]["places"])
+
+    harness.run(program("edit_rpg.py", EDIT % {"games": games}), frames=110, size=(1000, 620),
+                save={30: shot("maker_rpg2d.png"), 90: shot("maker_rpg2d_play.png")},
+                script={5: [start], 20: [design], 60: [play], 70: [playing], 100: [stop], 104: [back]})
+    check("editor rpg2d: a 2D RPG opens in the designer", seen.get("designer"), seen)
+    check("editor rpg2d: a tap adds the armed kind", seen.get("added") and seen.get("selected"), seen)
+    check("editor rpg2d: a drag moves a place", seen.get("grabbed") and seen.get("moved"), seen)
+    check("editor rpg2d: the wheel zooms, a tap picks", seen.get("zoom") and seen.get("pick"), seen)
+    check("editor rpg2d: play here", seen.get("playing") and seen.get("here"), seen)
+    check("editor rpg2d: places made in the editor are in the game", seen.get("tam"), seen)
+    check("editor rpg2d: stop comes back, and play saved", seen.get("back") and seen.get("saved"), seen)
+    check("editor rpg2d: draws the map", busy_view(shot("maker_rpg2d.png"), 420) > 15)
+    check("editor rpg2d: draws the game", busy(shot("maker_rpg2d_play.png")) > 10)
+
+def test_export():
+    p = proj.load(os.path.join(WORK, "games", "crypt"))
+    out = os.path.join(WORK, "export_game")
+    export.standalone(p, out)
+    check("export: a standalone game", sorted(os.listdir(out)) == ["game.json", "main.py", "scripts"]
+          and os.path.exists(os.path.join(out, "scripts", "crypt.py")))
+    check("export: it loads", proj.load(out).title == p.title)
+    gen = export.levels(p, os.path.join(WORK, "export_godot"), "godot", only=[0])
+    try:
+        while True:
+            next(gen)
+    except StopIteration as s:
+        folders = s.value
+    files = set(os.listdir(folders[0])) if folders else set()
+    check("export: a level for Godot", {"level.glb", "level.json", "level.tscn", "maker_entities.json"} <= files,
+          files)
+    v = proj.Project(presets.frontier())
+    v.levels[0]["generator"]["params"]["size"] = "small"
+    gen = export.levels(v, os.path.join(WORK, "export_voxel"), "gltf", only=[0])
+    try:
+        while True:
+            next(gen)
+    except StopIteration as s:
+        folders = s.value
+    files = set(os.listdir(folders[0])) if folders else set()
+    check("export: a voxel world", {"world.npz", "level.json", "maker_entities.json"} <= files, files)
+
+
+def test_example():
+    os.environ["ANDOPY_WORKSPACE"] = os.path.join(WORK, "workspace")
+    r = harness.run("game_maker.py", frames=6, size=(800, 500), save={5: shot("maker_example.png")})
+    check("example: game_maker.py opens the chooser", r.frames == 6 and busy(shot("maker_example.png")) > 5)
+
+
+MAP2D = '''
+import os
+from andopy_gui import gl, imgui
+from andopy_gui.maker import project, runtime
+p = project.new(os.path.join(%(work)r, "map2d"), preset="works")
+p.data["factory"]["view"] = "2d"
+view = gl.window(p.title)
+ui = imgui.Renderer(view)
+game = runtime.Game(p, view, ui, editor=True)
+gl.run(view, game.frame)
+'''
+
+
+def test_works_map():
+    seen = {}
+
+    def start(view, g):
+        game = g["game"]
+        m = game.map2d
+        seen["state"], seen["on"] = game.state, m.on
+        seen["look_off"] = not game.mode.look.enabled
+        seen["ready"] = m.sheets.wait(900)
+
+    def build(view, g):
+        from procibattle import factory as F
+        game = g["game"]
+        m, w, p = game.map2d, game.works, game.player
+        seen["sheets"] = m.sheets.progress
+        seen["failed"] = list(m.sheets.failed)
+        seen["ground"] = sum(1 for v in m.ground.values() if v is not None)
+        # build a belt facing east by tapping a free tile two to the player's south-west
+        x, z = (int(v) for v in (float(p.pos[0]) - 2, float(p.pos[2]) - 2))
+        while w.factory.at(x, z) is not None:
+            x -= 1
+        w.building, w.choice, w.turn = True, "belt", F.EAST
+        stone = p.pack.count("stone")
+        m.tap(*m.to_screen(x + 0.5, z + 0.5))
+        q = w.factory.at(x, z)
+        seen["built"] = q is not None and q.kind == "belt" and q.dir == F.EAST and \
+            p.pack.count("stone") == stone - 1
+        m.tap(*m.to_screen(x + 0.5, z + 0.5))          # a tap on it picks it, and Take up takes it away
+        seen["unbuilt"] = w.unbuild() == "belt" and w.factory.at(x, z) is None
+        w.building, w.aim = False, None
+        furnace = next(q for q in w.factory.pieces if q.kind == "furnace")
+        m.tap(*m.to_screen(*furnace.centre()))         # from anywhere: its window
+        seen["menu"] = w.menu is not None and w.menu.piece is furnace
+        w.menu = None
+        seen["from"] = p.pos.copy()
+        m.tap(*m.to_screen(float(p.pos[0]) + 0.2, float(p.pos[2]) + 3.0))    # walk there (down the map)
+        seen["goal"] = m.goal is not None
+        for _ in range(300):                           # let the works run, so belts carry ore
+            w.factory.step(0.1)
+
+    def walked(view, g):
+        game = g["game"]
+        seen["walked"] = float(game.player.pos[2]) - float(seen["from"][2])
+        game.map2d.zoom = 0.8
+
+    def three(view, g):
+        game = g["game"]
+        game.map2d.set(False)
+        seen["off"] = not game.map2d.on and game.mode.look.enabled
+
+    r = harness.run(program("play_map2d.py", MAP2D % {"work": WORK}), frames=70, size=(800, 500),
+                    script={22: [start], 26: [build], 40: [walked], 60: [three]},
+                    save={50: shot("maker_map2d.png"), 66: shot("maker_map2d_3d.png")})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("map2d: ran", r.frames == 70)
+    check("map2d: a level set to 2D starts on the map", seen.get("state") == "play" and seen.get("on"), seen)
+    check("map2d: the map takes the right thumb's drag", seen.get("look_off"), seen)
+    check("map2d: every sheet drawn", seen.get("ready") and not seen.get("failed")
+          and seen.get("sheets", (0, 1))[0] >= 6, seen)
+    check("map2d: the floor is mapped", seen.get("ground", 0) > 200, seen)
+    check("map2d: a tap builds the chosen piece, facing the way Turn set", seen.get("built"), seen)
+    check("map2d: Take up takes away the tapped piece", seen.get("unbuilt"), seen)
+    check("map2d: a tap on a machine opens it from afar", seen.get("menu"), seen)
+    check("map2d: a tap on the ground walks there", seen.get("goal") and 1.5 < seen.get("walked", 0) < 3.5, seen)
+    check("map2d: M goes back to 3D", seen.get("off"), seen)
+    img = np.asarray(pngio.read_png(shot("maker_map2d.png")), dtype=float)[..., :3]
+    check("map2d: the map is drawn", float(img.std()) > 10)
+    check("map2d: and 3D again", busy(shot("maker_map2d_3d.png")) > 10)
+
+
+def main():
+    for t in (test_project, test_world, test_crypt, test_village, test_contact, test_skirmish, test_frozen,
+              test_ice_walk, test_ice_route, test_ice_foes, test_block_ice, test_frontier, test_homestead, test_delve,
+              test_works, test_works_map, test_claim, test_editor, test_editor_map, test_export, test_example):
+        print("--", t.__name__)
+        try:
+            t()
+        except Exception:
+            traceback.print_exc()
+            failures.append(t.__name__)
+    print("FAILED: " + ", ".join(failures) if failures else "all maker tests passed")
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == "__main__":
+    main()

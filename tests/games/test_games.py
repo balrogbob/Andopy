@@ -1,0 +1,933 @@
+"""Tests andopy_gui.procgen (generated assets on OpenGL ES) and the three example games that use it,
+offscreen on Mesa: each game runs for a few seconds of game time with scripted touches and keys, and
+its frames and state are checked.
+
+Run: python tests/games/test_games.py  (exits nonzero on failure; needs numpy, g++, libegl-dev, Mesa)
+Saves the frames it checks in $ANDOPY_TEST_SHOTS if set (handy to look at).
+"""
+import math
+import os
+import sys
+import traceback
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import harness  # noqa: E402  (sets up GL, ImGui and the fake GUI first)
+
+from andopy_gui import gl, procgen, scene  # noqa: E402
+from procibattle import pngio  # noqa: E402
+
+SHOTS = os.environ.get("ANDOPY_TEST_SHOTS") or harness.OUT
+os.makedirs(SHOTS, exist_ok=True)
+failures = []
+
+
+def check(name, cond):
+    if not cond:
+        failures.append(name)
+        print("FAIL", name)
+
+
+def shot(name):
+    return os.path.join(SHOTS, name)
+
+
+def busy(path):
+    """How much a saved frame has going on: the spread of its pixel values (a blank frame is 0)."""
+    return float(np.asarray(pngio.read_png(path), dtype=float)[..., :3].std())
+
+
+# --------------------------------------------------------------------------- procgen
+
+def test_build_and_convert():
+    tank = procgen.build("rts/tank", "medium", seed=1)
+    check("build gives a model with parts", {"hull", "turret", "gun"} <= set(tank.parts))
+    a = procgen._arrays(tank.world_mesh().tris, "rts")
+    check("one vertex per triangle corner", len(a["positions"]) == 3 * len(tank.world_mesh().tris))
+    check("uvs inside the atlas", a["uvs"].min() >= 0 and a["uvs"].max() <= 1)
+    check("normals are unit length", np.allclose(np.linalg.norm(a["normals"], axis=1), 1, atol=1e-3))
+    check("kits lists the generators", "dungeon/dungeon" in procgen.kits() and "rts/tank" in procgen.kits())
+
+
+def test_draw_static_and_rig():
+    view = gl.OffscreenView(160, 120)
+    cam = scene.Camera(position=(7, 5, 9), target=(0, 1.5, 0), fov=50, far=100)
+    with view.frame() as f:
+        r = procgen.renderer()
+        scene.clear((0, 0, 0, 1))
+        r.begin(cam, f)
+        procgen.Static(procgen.build("rts/building", "barracks", seed=1)).draw(r)
+        r.end()
+        img = np.frombuffer(gl.gles.glReadPixels(0, 0, 160, 120, gl.gles.GL_RGBA, gl.gles.GL_UNSIGNED_BYTE),
+                            np.uint8).reshape(120, 160, 4)
+    check("a Static draws something", (img[..., :3].sum(axis=2) > 30).mean() > 0.1)
+    knight = procgen.Rig(procgen.build("characters/fantasy", "knight", seed=1))
+    check("characters get figure clips", {"idle", "walk", "attack", "die"} <= set(knight.clips))
+    walk = [knight.matrices(knight.frame("walk", t))["upper_leg_l"] for t in (0.0, 0.2)]
+    check("a walk clip moves the legs", not np.allclose(walk[0], walk[1]))
+
+
+def test_joints_turns_and_sockets():
+    tank = procgen.Rig(procgen.build("rts/tank", "heavy", seed=3))
+    rest = tank.matrices()
+    turned = tank.matrices(turn={"turret": math.pi / 2})
+    check("turn turns the part", not np.allclose(rest["turret"], turned["turret"]))
+    check("children follow", not np.allclose(rest["gun"], turned["gun"]))
+    check("others stay", np.allclose(rest["hull"], turned["hull"]))
+    from procibattle.kits import dungeon as kit
+    door = procgen.Rig(kit.door("wood", 0))
+    opened = door.matrices(joints={"leaf": -1.5})["leaf"]
+    check("joints open a door", not np.allclose(opened, door.matrices()["leaf"]))
+    crypt = procgen.build("dungeon/dungeon", "crypt", seed=2, size=20)
+    socks = procgen.sockets(crypt)
+    check("a dungeon has light sockets", any(n.endswith("/light") for n in socks))
+    lo, hi = np.array(crypt.world_mesh().bounds())
+    check("sockets lie inside the level", all(np.all(p >= lo - 1) and np.all(p <= hi + 1) for p in socks.values()))
+
+
+def test_picking():
+    cam = scene.Camera(position=(0, 20, 20), target=(0, 0, 0), fov=50)
+
+    class F:
+        width, height, aspect = 800, 600, 800 / 600
+
+    p = procgen.project(cam, F, (3.0, 0.0, -2.0))
+    o, d = procgen.screen_ray(cam, F, *p)
+    hit = procgen.ray_plane(o, d, 0.0)
+    check("screen_ray undoes project", hit is not None and np.allclose(hit, (3, 0, -2), atol=0.05))
+    check("ray_box hits", procgen.ray_box(o, d, (2, -1, -3), (4, 1, -1)) is not None)
+    check("ray_box misses", procgen.ray_box(o, d, (10, -1, 10), (12, 1, 12)) is None)
+
+
+def render(cam, draw, size=(160, 120)):
+    """Draws a frame offscreen with draw(renderer) between begin and end; returns its pixels (top row first)."""
+    w, h = size
+    view = gl.OffscreenView(w, h)
+    with view.frame() as f:
+        r = procgen.renderer()
+        scene.clear((0, 0, 0, 1))
+        r.begin(cam, f)
+        draw(r)
+        r.end()
+        img = np.frombuffer(gl.gles.glReadPixels(0, 0, w, h, gl.gles.GL_RGBA, gl.gles.GL_UNSIGNED_BYTE),
+                            np.uint8).reshape(h, w, 4)[::-1]
+    return img
+
+
+def lit(img):
+    return float((img[..., :3].astype(int).sum(axis=2) > 30).mean())
+
+
+def test_loader():
+    def steps():
+        yield 0.0, "first"
+        yield 0.5, "second"
+        yield "third"
+        return "made"
+
+    loader = procgen.Loader(steps(), "Testing", budget=-1.0)  # a budget already spent: one step a run
+    check("a loader steps once a run", not loader.run() and loader.label == "first")
+    check("it keeps the fraction and label", not loader.run() and (loader.fraction, loader.label) == (0.5, "second"))
+    check("a bare label keeps the fraction", not loader.run() and (loader.fraction, loader.label) == (0.5, "third"))
+    check("it ends with the result", loader.run() and loader.done and loader.result == "made" and loader.fraction == 1)
+
+    def broken():
+        yield 0.1, "Carving"
+        raise ValueError("no room")
+
+    bad = procgen.Loader(broken(), budget=10.0)
+    try:
+        bad.run()
+        check("a failing step raises", False)
+    except ValueError as e:
+        check("the error says which step", any("Carving" in n for n in getattr(e, "__notes__", [])))
+
+
+def test_sky_terrain_and_water():
+    land = procgen.landscape("hills", seed=2, size=16, cell=2.0)
+    terrain = procgen.Terrain(land, chunks=2)
+    check("terrain heights match the land", abs(terrain.height_at(3.0, -5.0) - land.height_at(3.0, -5.0)) < 1e-9)
+    sky = procgen.Sky("dusk", 1, 128)
+    lights = sky.apply(procgen.Lights())
+    check("a sky sets the sun and fog", lights.fog_far > lights.fog_near > 0 and len(lights.sun) == 3)
+    pond = procgen.Water(10, 10, land.water or 0.0, seed=1)
+    top = max(float(land.heights.max()), 1.0)
+    cam = scene.Camera(position=(0, top + 18, 22), target=(0, 0, 0), fov=60, far=200)
+    img = render(cam, lambda r: (sky.draw(r), terrain.draw(r, 0.5), pond.draw(r, 0.5)))
+    check("the sky fills the background", lit(img[:10]) > 0.9)
+    check("the land is drawn", lit(img[60:]) > 0.9 and img[60:, :, :3].std() > 3)
+
+
+def test_surface_weather():
+    import andopy_surface as sf
+    land = procgen.landscape("tundra", seed=3, size=32, cell=2.0)
+    if land.water is None:
+        land = procgen.landscape("island", seed=3, size=32, cell=2.0)
+    terrain = procgen.Terrain(land, chunks=2)
+    surf = sf.Surface.from_landscape(land)
+    for _ in range(240):  # four minutes of play: four hours of a hard snowy frost
+        surf.step(1.0, "snow", temp=-14, heat=[(0.0, 0.0, 6.0, 40.0)])
+    check("surface: snow lies and water freezes", surf.stats()[0] > 100 and surf.ice.max() > sf.SUPPORT)
+    check("surface: a fire keeps its ground bare", surf.at(0.0, 0.0).depth < 0.005)
+    cover = sf.Cover(surf)
+    top = float(land.heights.max())
+    cam = scene.Camera(position=(0, top + 26, 34), target=(0, 0, 0), fov=60, far=300)
+    bare = render(cam, lambda r: terrain.draw(r, 0.5), (240, 160))
+    snowy = render(cam, lambda r: (terrain.draw(r, 0.5), cover.draw(r)), (240, 160))
+    pngio.write_png(shot("surface_snow.png"), snowy[..., :3])
+    ice, snow = cover.triangles()
+    check("surface: cover triangles", ice > 0 and snow > 100)
+    whiter = snowy[..., :3].astype(int).min(axis=2).mean() - bare[..., :3].astype(int).min(axis=2).mean()
+    check("surface: the land turns white", whiter > 25)
+    # a thaw on rolling ground: what the ground can't soak up stands in puddles in its hollows
+    hills = procgen.landscape("plains", seed=5, size=32, cell=2.0, water=None)
+    ground = procgen.Terrain(hills, chunks=2)
+    wet = sf.Surface.from_landscape(hills)
+    for _ in range(300):
+        wet.step(1.0, "snow", temp=-6)
+    for _ in range(600):
+        wet.step(1.0, None, temp=9, sun=0.2)
+    puddles = sf.Cover(wet)
+    cam = scene.Camera(position=(0, float(hills.heights.max()) + 14, 24), target=(0, 0, 0), fov=60, far=300)
+    dry = render(cam, lambda r: ground.draw(r, 0.5), (240, 160))
+    img = render(cam, lambda r: (ground.draw(r, 0.5), puddles.draw(r)), (240, 160))
+    pngio.write_png(shot("surface_puddles.png"), img[..., :3])
+    check("surface: melted snow stands in puddles", wet.puddles() > 15 and puddles.puddle_triangles() > 15
+          and wet.depth().max() == 0)
+    changed = np.abs(img[..., :3].astype(int) - dry[..., :3]).max(axis=2) > 12
+    check("surface: puddles show", changed.mean() > 0.01)
+
+
+def test_sprites_effects_decals_weather():
+    got = {}
+
+    def scene_(r):  # sprite sheets are textures: made while GL runs, so inside the frame
+        fx = got["fx"] = procgen.Effects()
+        got["blast"] = fx.spawn("explosion", (0, 1, 0), 3.0)
+        got["fire"] = fx.spawn("fire", (2, 0, 0), 1.5, hold=1e9, anchor=0.0)
+        fx.step(0.3)
+        marks = procgen.Decals(["scorch", "blood_splat", "rune_circle"], seed=1, size=32)
+        marks.add("scorch", 0, 0, size=3)
+        marks.add("rune_circle", -2, 1, size=2)
+        rain = got["rain"] = procgen.Weather("rain", 1, box=(10, 8, 10), limit=300)
+        for _ in range(10):
+            rain.step(0.05, np.array([0.0, 4.0, 0.0]))
+        got["sheet"] = procgen.SpriteSheet([np.full((8, 8, 4), 255, np.uint8)] * 4, fps=10)
+        marks.draw(r)
+        fx.draw(r)
+        rain.draw(r)
+
+    cam = scene.Camera(position=(0, 5, 9), target=(0, 0.5, 0), fov=60, far=100)
+    img = render(cam, scene_)
+    check("effects, decals and rain draw", lit(img) > 0.01)
+    fx, rain, sheet = got["fx"], got["rain"], got["sheet"]
+    check("effects play", len(fx.live) == 2 and got["blast"]["t"] > 0)
+    check("weather makes particles", rain.particles.count > 50)
+    lights = procgen.Lights()
+    before = lights.sun
+    rain.apply(lights)
+    check("rain dims the sun", sum(lights.sun) < sum(before))
+    fx.stop(got["fire"])
+    for _ in range(100):
+        fx.step(0.1)
+    check("one-shot effects end; stopped loops go", not fx.live)
+    check("a sprite sheet loops its frames", sheet.count == 4 and sheet.frame_at(0.25) == 2
+          and sheet.frame_at(0.45) == 0)
+
+
+def test_creatures_viewmodels_lod_and_more():
+    wolf = procgen.Rig(procgen.build("creatures/beast", "wolf", seed=1))
+    check("four-legged creatures get their own clips", {"idle", "run", "attack", "die"} <= set(wolf.clips))
+    check("creatures have voices", wolf.model.meta["voice"]["alert"][0] in ("howl", "growl"))
+    staff = procgen.Viewmodel("fps/magic", "staff", seed=2)
+    staff.play("cast")
+    check("a viewmodel plays a clip", staff.busy)
+    for _ in range(60):
+        staff.update(0.05, moving=True)
+    check("and goes back to idle", not staff.busy)
+    tank = procgen.build("rts/tank", "light", seed=1)
+    lod = procgen.Lod(tank, ratios=(1.0, 0.3), distances=(30.0,))
+    near = scene.Camera(position=(0, 3, 8), target=(0, 0, 0))
+    far = scene.Camera(position=(0, 3, 80), target=(0, 0, 0))
+    picks = []
+    for c in (near, far):
+        view = gl.OffscreenView(32, 32)
+        with view.frame() as f:
+            r = procgen.renderer()
+            r.begin(c, f)
+            picks.append(lod.pick(r))
+            r.end()
+    check("lod picks fewer triangles far away", picks[0] is not picks[1])
+    check("a wreck is still a model", procgen.wreck(tank, seed=1).world_mesh().tris)
+    check("emblems and flags are images", procgen.emblem_image(1).shape[2] == 4 and procgen.flag_image(2).ndim == 3)
+    room = procgen.build("interior/room", "tavern", seed=3, cutaway="front")
+    grid = procgen.nav(room, cell=0.25, agent_radius=0.3)
+    door, keeper = room.meta["spots"]["door"], room.meta["spots"]["keeper"]
+    path = grid.path(door[:3], (keeper[0], 0.0, keeper[2] + 0.8))
+    check("the tavern's floor leads from the door to the bar", path)
+
+
+def test_sound_without_audio():
+    data = procgen.samples("coin", 1)
+    check("sounds are generated as samples", data.ndim >= 1 and len(data) > 1000)
+    check("the same sound comes from the cache", np.array_equal(procgen.samples("coin", 1), data))
+    if procgen.audio() is None:  # a desktop without andopy_audio: playing is quietly nothing
+        check("play does nothing without audio", procgen.play("coin") is None)
+        music = procgen.Music("village", 1)
+        music.update()
+        check("music waits quietly without audio", not music.ready)
+    check("the cache is kept per procibattle revision", os.path.basename(procgen.cache_dir()) == procgen._revision())
+
+
+def test_weather_sounds():
+    ws = procgen.WeatherSounds(warm=False)
+    ws.thunder(686.0)        # two seconds away
+    ws.thunder(5000.0)
+    for _ in range(60):      # one second of rain in the open
+        ws.update(1 / 60, rain=1.0, wind=0.3)
+    check("weather sounds: rain outdoors, none on a roof", ws.levels["amb_rain"] > 0.5
+          and ws.levels["amb_rain_roof"] < 0.01 and 0.1 < ws.levels["amb_wind"] < 0.3)
+    check("weather sounds: no thunder before the sound arrives", not ws.heard)
+    for _ in range(90):      # under a roof now
+        ws.update(1 / 60, rain=1.0, wind=0.3, sheltered=1.0)
+    check("weather sounds: thunder after distance / 343 s, a crack close by",
+          [h[1] for h in ws.heard] == ["thunder"] and abs(ws.heard[0][0] - 2.0) < 0.05)
+    check("weather sounds: rain drums on the roof under cover", ws.levels["amb_rain_roof"] > 0.4
+          and ws.levels["amb_rain"] < 0.05)
+    for _ in range(60 * 13):
+        ws.update(1 / 60, muffled=1.0)
+    check("weather sounds: far thunder rumbles, quieter", ws.heard[-1][1] == "thunder_far"
+          and ws.heard[-1][2] < ws.heard[0][2] and max(ws.levels.values()) < 0.01)
+    ws.stop()
+    check("weather sounds: synthesized", len(procgen.samples("thunder", 0)) > 22050 * 4
+          and len(procgen.samples("amb_rain_roof")) == 12 * 22050)
+
+
+# --------------------------------------------------------------------------- the games
+
+def test_fps():
+    def started(view, g):
+        g["game"]["started"] = g["game"]["state"]
+
+    # the Descend button, by touch, through Dear ImGui
+    r = harness.run("fps_crypt.py", frames=90, save={4: shot("fps_menu.png"), 60: shot("fps_play.png"),
+                                                       90: shot("fps_after.png")},
+                    script={5: [("down", 480, 368)], 7: [("up", 480, 368)], 9: [started],
+                            20: [("keydown", "w")], 60: [("keyup", "w"), ("keydown", "space")]})
+    s = r.globals["game"]
+    check("fps ran every frame", r.frames == 90)
+    check("fps: the Descend button starts a level", s.get("started") in ("loading", "play") and s["state"] == "play")
+    check("fps: a level has foes, doors and lights", s["foes"] and s["lights"])
+    check("fps: walking moves you", s["seen"] and len(s["seen"]) > 4)
+    check("fps: firing launches bolts", s["bolts"] or s["flashes"] or s["cool"] > 0)
+    check("fps: frames show the level", busy(shot("fps_play.png")) > 10)
+
+
+def test_rts():
+    def select_army(view, g):
+        w = g["world"]
+        w["selected"] = [u for u in g["alive"](w["units"]) if u["team"] == "blue"]
+        w["before"] = [u["pos"].copy() for u in w["selected"]]
+        w["target0"] = list(w["target"])
+
+    def box_on(view, g):
+        g["world"]["box"] = True
+        g["world"]["selected"] = []
+
+    def field(view, g):
+        g["start_battle"]("field", 5)
+
+    r = harness.run("rts_skirmish.py", frames=160, dt=1 / 15, save={3: shot("rts_menu.png"), 150: shot("rts.png")},
+                    script={4: [field], 10: [select_army],
+                            20: [("down", 700, 150), ("up", 700, 150)],                  # tap: move there
+                            60: [("down", 500, 250)], 61: [("move", 420, 300)], 62: [("up", 420, 300)],  # drag
+                            # box select: the rectangle is drawn while the finger is down
+                            100: [box_on], 101: [("down", 80, 60)], 102: [("move", 400, 300)],
+                            104: [("move", 900, 500)], 106: [("up", 900, 500)]})
+    w = r.globals["world"]
+    moved = [float(np.linalg.norm(u["pos"] - p)) for u, p in zip(w["selected"], w["before"])]
+    check("rts ran", r.frames == 160)
+    check("rts: a tap sends the selected units", moved and max(moved) > 5)
+    check("rts: dragging scrolls the map", w["target"] != w["target0"])
+    check("rts: income comes in", w["credits"]["blue"] > 0)
+    check("rts: a box drag selects and switches box mode off", w["selected"] and not w["box"])
+    check("rts: frames show the battlefield", busy(shot("rts.png")) > 10)
+    check("rts: the first screen offers the maps", busy(shot("rts_menu.png")) > 3)
+    before = w["credits"]["blue"] = 1000.0
+    check("rts: training costs credits", r.globals["train"]("blue", "rifle") and w["credits"]["blue"] < before)
+
+
+def test_rts_arena():
+    def bunker(view, g):
+        g["start_battle"]("bunker", 3)
+
+    def send(view, g):  # a tank to a resource site it can't see from where it is: walls in the way
+        w = g["world"]
+        a = w["arena"]
+        tank = next(u for u in w["units"] if u["team"] == "blue" and u["tank"])
+        here = (tank["pos"][0], tank["pos"][2])
+        site = next(r["pos"] for r in a.resources if r["owner"] is None and not a.line_clear(here, r["pos"]))
+        tank["goal"], tank["hunt"] = np.array([site[0], 0.0, site[1]]), False
+        w["tank"], w["start"], w["goal"], w["track"] = tank, tank["pos"].copy(), tank["goal"].copy(), []
+        w["selected"] = [tank]
+
+    def follow(view, g):
+        w = g["world"]
+        w["track"].append(w["tank"]["pos"].copy())
+        w["target"] = [float(w["tank"]["pos"][0]), float(w["tank"]["pos"][2])]
+
+    script = {2: [bunker], 12: [send]}
+    for k in range(13, 400, 4):
+        script.setdefault(k, []).append(follow)
+    r = harness.run("rts_skirmish.py", frames=400, dt=1 / 10, save={200: shot("rts_arena.png")}, script=script)
+    g = r.globals
+    w = g["world"]
+    a = w["arena"]
+    check("rts arena ran", r.frames == 400 and a is not None)
+    check("rts arena: refineries stand on resource sites",
+          all(any(math.hypot(b["pos"][0] - s["pos"][0], b["pos"][2] - s["pos"][1]) < 1 for s in a.resources)
+              for b in w["buildings"] if b["kind"] == "refinery"))
+    track = w["track"]
+    check("rts arena: the tank stays out of the walls", track and all(a.walkable(p[0], p[2]) for p in track))
+    goal = w["goal"]
+    start_d = math.hypot(w["start"][0] - goal[0], w["start"][2] - goal[2])
+    end = track[-1]
+    check("rts arena: the tank finds its way round the walls", math.hypot(end[0] - goal[0], end[2] - goal[2])
+          < start_d * 0.5 and not a.line_clear((w["start"][0], w["start"][2]), (goal[0], goal[2])))
+    check("rts arena: frames show the level", busy(shot("rts_arena.png")) > 10)
+    check("rts arena: a refinery can't go just anywhere", g["site_for"]("refinery", *g["HOMES"]["blue"]) is None)
+
+
+def test_rpg():
+    def start(view, g):
+        g["new_game"]("barbarian")
+        g["game"]["start"] = g["game"]["pos"].copy()
+
+    def walked(view, g):
+        g["game"]["walked"] = float(np.linalg.norm(g["game"]["pos"] - g["game"]["start"]))
+
+    def to_camp(view, g):
+        s = g["game"]
+        s["pos"] = g["CAMP"] + (-8.0, 0, 8.0)
+        s["cam_yaw"] = 315
+
+    seen = {}
+
+    def quarry(view, g):  # the work: no pickaxe, then one; mine a vein, pick redleaf, sell to the smith
+        s = g["game"]
+        rock = next(k for k, w in enumerate(s["works"]) if w["source"] == "copper_vein")
+        herb = next(k for k, w in enumerate(s["works"]) if w["source"] == "redleaf_patch")
+        g["start_work"](rock)
+        seen["refused"] = s["job"] is None
+        s["pickaxe"], gold = True, s["gold"]
+        for k in (rock, herb):
+            s["pos"] = s["works"][k]["pos"] + (1.5, 0, 0)
+            seen.setdefault("near", []).append(g["near_work"]() == k)
+            g["start_work"](k)
+            seen.setdefault("strokes", []).append(s["job"]["n"])
+            for _ in range(20):
+                g["step_work"](0.5)
+        seen["pack"] = dict(s["pack"])
+        seen["xp"] = (s["skills"].xp["mining"], s["skills"].xp["herbalism"])
+        seen["down"] = s["works"][rock]["down"] > 0 and g["near_work"]() is None
+        seen["sold"] = g["sell"](("ore", "fuel", "stone"), "Bram")
+        seen["gold"] = s["gold"] - gold
+        seen["herbs_kept"] = s["pack"].get("redleaf", 0) > 0
+        other = next(k for k, w in enumerate(s["works"]) if w["source"] == "copper_vein" and k != rock)
+        s["pos"] = s["works"][other]["pos"] + (1.6, 0, 0.4)
+        g["start_work"](other)                 # and leave the hero at it, for the picture
+        s["cam_yaw"] = 160
+        seen["clip"] = s["job"]["clip"]
+
+    r = harness.run("rpg_village.py", frames=150, save={5: shot("rpg_menu.png"), 40: shot("rpg_village.png"),
+                                                          47: shot("rpg_quarry.png"), 150: shot("rpg_camp.png")},
+                    script={8: [start],
+                            10: [("down", 150, 420)], 11: [("move", 150, 330)],  # push the stick up...
+                            30: [("up", 150, 330), walked], 41: [quarry],          # ...for 20 frames
+                            60: [to_camp], 61: [("keydown", "w")], 100: [("keyup", "w"), ("keydown", "space")],
+                            140: [("key", "i")]})
+    s = r.globals["game"]
+    check("rpg ran", r.frames == 150)
+    check("rpg: the stick walks the hero", s["walked"] > 2)
+    check("rpg: the bandits come for you", any(b["state"] in ("chase", "attack", "dead") for b in s["bandits"]))
+    check("rpg: the bag opens", s["bag"])
+    check("rpg: item icons were drawn", busy_texture(r.globals["gpu"]["icons"]["potion"]) > 5)
+    check("rpg: frames show the village", busy(shot("rpg_village.png")) > 10)
+    check("rpg: no mining without a pickaxe", seen.get("refused"))
+    check("rpg: the quarry rock and herb patch are in reach", seen.get("near") == [True, True])
+    pack = seen.get("pack", {})
+    check("rpg: mining gives copper, picking gives redleaf", pack.get("copper_ore", 0) >= 1
+          and pack.get("redleaf", 0) >= 1)
+    check("rpg: Mining and Herbalism gain xp", min(seen.get("xp", (0, 0))) > 0)
+    check("rpg: a mined-out rock rests", seen.get("down"))
+    check("rpg: the smith buys ore", seen.get("sold", 0) >= 4 and seen.get("gold") == seen.get("sold")
+          and seen.get("herbs_kept"))
+    check("rpg: the hero mines with the mine clip", seen.get("clip") == "mine")
+    check("rpg: the quarry is drawn", busy(shot("rpg_quarry.png")) > 10)
+
+    # turned buildings collide with their own walls, not a box around them
+    push_out = r.globals["push_out"]
+    turned = [b for b in s["boxes"] if abs(math.sin(2 * b[2])) > 0.5]
+    check("rpg: some buildings stand at an angle", turned)
+    for cx, cz, angle, x0, z0, x1, z1 in turned:
+        place = scene.translate(cx, 0, cz) @ scene.rotate_y(math.degrees(angle))
+
+        def world(lx, lz):
+            return (place @ np.array([lx, 0.0, lz, 1.0]))[:3].copy()
+
+        off = world(x1 + 2.0, (z0 + z1) / 2)  # 2 m out from a side wall
+        check("rpg: a point beside a turned wall stays put", np.allclose(push_out(off.copy(), 0.45), off))
+        inside = push_out(world((x0 + x1) / 2, (z0 + z1) / 2), 0.45)
+        local = np.linalg.inv(place) @ np.append(inside, 1.0)
+        out = local[0] <= x0 - 0.44 or local[0] >= x1 + 0.44 or local[2] <= z0 - 0.44 or local[2] >= z1 + 0.44
+        check("rpg: a point inside a turned building pops out", out)
+
+
+def test_rpg_crypt():
+    """The crypt under Thornbury: its foes, loot, keys and boss come from procibattle.encounters."""
+    def down(view, g):
+        g["new_game"]("knight")
+        s = g["game"]
+        s["pos"] = g["CRYPT_MOUTH"].copy()
+
+    def descend(view, g):
+        g["game"]["placed"] = sum(len(e["spawns"]) for e in g["gpu"]["crypt_plan"]["encounters"])
+
+    def to_foes(view, g):  # next to the first group that isn't the boss's, and set on fighting
+        s, plan, grid = g["game"], g["gpu"]["crypt_plan"], g["gpu"]["crypt_nav"]
+        e = next(e for e in plan["encounters"] if e["kind"] != "boss")
+        x, _, z = e["spawns"][0]["pos"]
+        s["pos"] = np.array(grid.centre(grid.nearest(x + 1.5, 0.0, z, radius=3.0)))
+        s["hp"] = s["max_hp"] = 10000
+        s["target"] = e["id"]
+
+    def to_loot(view, g):
+        s, plan, grid = g["game"], g["gpu"]["crypt_plan"], g["gpu"]["crypt_nav"]
+        loot = next(lt for lt in plan["loot"] if not lt["locked"])
+        s["pos"] = np.array(grid.centre(grid.nearest(*loot["pos"], radius=3.0)))
+        s["loot_id"], s["gold_before"] = loot["id"], s["gold"]
+
+    r = harness.run("rpg_village.py", frames=200, save={30: shot("rpg_crypt.png"), 120: shot("rpg_crypt_fight.png")},
+                    script={8: [down], 10: [("key", "f")], 12: [descend], 40: [to_foes],
+                            50: [("keydown", "space")], 150: [("keyup", "space")], 160: [to_loot],
+                            163: [("key", "f")]})
+    s, gpu = r.globals["game"], r.globals["gpu"]
+    check("rpg crypt ran", r.frames == 200)
+    check("rpg: TALK at the crypt's mouth goes down", s["inside"] == "crypt")
+    check("rpg: every placed foe is in the crypt", len(s["crypt_foes"]) == s["placed"] > 3)
+    check("rpg: the crypt's quest names the boss", isinstance(r.globals["slay_target"](), str))
+    check("rpg: walking into a room wakes its foes", s["target"] in s["awake"])
+    group = [b for b in s["crypt_foes"] if b["enc"] == s["target"]]
+    check("rpg: the crypt's foes come and fight", all(b["state"] != "idle" for b in group))
+    check("rpg: they can be struck down", any(b["state"] == "dead" for b in group))
+    check("rpg: loot opens", s["loot_id"] in s["opened"])
+    check("rpg: the crypt is drawn", busy(shot("rpg_crypt.png")) > 10)
+    check("rpg: the crypt's floor is walkable", gpu["crypt_nav"].nearest(*gpu["crypt_stairs"]) is not None)
+
+
+def test_voxel_survival():
+    seen = {}
+
+    def start(view, g):  # the Start button, as the menu's own code does it
+        g["game"]["state"] = "loading"
+        g["game"]["loader"] = g["procgen"].Loader(g["new_world"](5), "x")
+
+    def ready(view, g):
+        s = g["game"]
+        seen["state"], seen["mobs"] = s["state"], {m["kind"] for m in s["mobs"]}
+        seen["icons"] = len(g["gpu"]["icons"])
+        seen["start"] = s["pos"].copy()
+        w, (cx, cy, cz) = s["world"], (int(v) for v in s["centre"])
+        w.settle(300)
+        seen["flooded"] = int((w.ids[cx - 20:cx + 21, cz - 20:cz + 21, cy:] == w.blocks.id("water")).sum())
+        seen["veins"] = {n: int((w.ids == w.blocks.id(n)).sum()) for n in ("copper_ore", "tin_ore")}
+        s["inv"][0] = ["stone_pickaxe", 1]  # Mining: xp for ore, and rock breaks quicker as it levels
+        ore = g["blocks"]["copper_ore"]
+        slow = g["break_time"](ore)
+        ups = [g["trained"](ore, [("copper_ore", 1)]) for _ in range(40)]
+        seen["mining"] = (s["skills"].level("mining"), [u for u in ups if u], slow, g["break_time"](ore))
+        seen["untrained"] = g["trained"](g["blocks"]["dirt"], [("dirt", 1)]) is None
+        seen["bronze"] = any(out == "bronze_ingot" and need == {"copper_ingot": 3, "tin_ingot": 1}
+                             for _, need, out, _ in g["RECIPES"])
+        s["pitch"] = -80.0         # look down at the ground to dig it
+        s["inv"][0] = ["stone_shovel", 1]
+
+    def dug(view, g):
+        s = g["game"]
+        seen["dirt"] = g["count"]("dirt") + sum(d["n"] for d in s["drops"] if d["item"] == "dirt")
+        seen["fell"] = float(seen["start"][1] - s["pos"][1])
+        s["pos"] = s["pos"] + np.array([0, 9.0, 0], np.float32)
+        s["hp"] = 20.0
+
+    def landed(view, g):
+        seen["hp"] = g["game"]["hp"]
+
+    def night(view, g):  # midnight, torches round you: the sky darkens, the torches don't
+        s, w = g["game"], g["game"]["world"]
+        s["clock"], s["pitch"], s["hp"] = 0.75, -20.0, 20.0
+        cx, cz = int(s["centre"][0]) + 20, int(s["centre"][2])   # out of the hole, past the village
+        s["pos"] = np.array([cx + 0.5, w.top(cx, cz), cz + 0.5], np.float32)
+        s["mobs"] = [m for m in s["mobs"] if g["MOBS"][m["kind"]]["kind"] == "villager"]
+        f = g["facing"]()
+        f, side = f / max(1e-6, math.hypot(f[0], f[2])), (-f[2], f[0])
+        for ahead, across in ((3, -2), (4, 2), (7, 0)):
+            x = int(s["pos"][0] + f[0] * ahead + side[0] * across)
+            z = int(s["pos"][2] + f[2] * ahead + side[1] * across)
+            y = w.top(x, z)
+            w.set(x, y, z, "torch")
+            seen.setdefault("torches", []).append((x, y, z))
+        for ahead, across in ((4, 5), (4, 6), (5, 5), (5, 6)):  # a lava pool, sunk into the ground
+            x = int(s["pos"][0] + f[0] * ahead + side[0] * across)
+            z = int(s["pos"][2] + f[2] * ahead + side[1] * across)
+            w.set(x, w.top(x, z) - 1, z, "lava", 8)
+            seen["lava"] = (x, w.top(x, z), z)
+
+    def lit(view, g):
+        w = g["game"]["world"]
+        seen["daylight"] = w.daylight
+        seen["torch_light"] = min(w.light_at(*t) for t in seen["torches"])
+        seen["glow"] = w.light_rgb(np.array(seen["lava"], np.float32) + 0.5, 0.0)
+
+    def look_up(clock):
+        def go(view, g):  # face west, where the sun sets, and the sky above the horizon
+            s = g["game"]
+            s["clock"], s["pitch"], s["yaw"], s["hp"] = clock, 12.0, 90.0, 20.0
+        return go
+
+    def weather(name):
+        def go(view, g):  # straight to it, without the half-minute change
+            sky = g["SKY"]
+            sky.weather = name
+            sky.cover, sky.precip, sky.grey, sky.snow = sky.WEATHER[name]
+            g["game"]["pitch"] = 5.0
+
+        return go
+
+    def falling(view, g):
+        seen.setdefault("falling", []).append(g["gpu"]["r"].stats.get("falling", 0))
+
+    def settling(view, g):  # three seconds of heavy snow round the player
+        w = g["game"]["world"]
+        before = int((w.ids == w.blocks.id("snow_layer")).sum())
+        g["game"]["snow_t"] = 0.0
+        g["settle_snow"](3.0)
+        seen["settled"] = int((w.ids == w.blocks.id("snow_layer")).sum()) - before
+
+    def slide(view, g):  # let go of the controls while running: you slide on ice, stop on stone
+        s, w = g["game"], g["game"]["world"]
+        x, y, z = (int(math.floor(c)) for c in s["pos"])
+        for floor in ("ice", "stone"):
+            w.fill((x - 12, y - 1, z - 2), (x + 12, y - 1, z + 2), floor)
+            w.fill((x - 12, y, z - 2), (x + 12, y + 2, z + 2), "air")
+            s["pos"] = np.array([x - 10.5, y, z + 0.5], np.float32)
+            s["vel"][:] = (5.0, 0.0, 0.0)
+            s["ground"] = True
+            for _ in range(20):
+                g["physics"](1 / 30)
+            seen.setdefault("slid", []).append(float(s["pos"][0]) - (x - 10.5))
+            # and a boar knocked along it
+            s["pos"] = np.array([x + 11.5, y, z + 0.5], np.float32)
+            s["mobs"] = []
+            g["spawn_mob"]("boar", np.array([x - 10.5, y, z + 0.5], np.float32))
+            m = s["mobs"][0]
+            m["vel"][:], m["ground"], m["state"], m["want"][:] = (5.0, 0.0, 0.0), True, "idle", 0.0
+            for _ in range(20):
+                g["mob_step"](m, 1 / 30)
+            seen.setdefault("mob_slid", []).append(float(m["pos"][0]) - (x - 10.5))
+
+    r = harness.run("voxel_survival.py", frames=200, save={1: shot("voxel_menu.png"), 40: shot("voxel_play.png"),
+                                                           169: shot("voxel_night.png"), 177: shot("voxel_dusk.png"),
+                                                           185: shot("voxel_day.png"), 191: shot("voxel_rain.png"),
+                                                           198: shot("voxel_snow.png")},
+                    script={2: [start], 30: [ready, ("keydown", "f")], 90: [("keyup", "f"), dug], 140: [landed],
+                            141: [night], 168: [lit], 171: [look_up(0.485)], 179: [look_up(0.3)],
+                            186: [weather("rain")], 190: [falling], 193: [weather("snow")], 197: [falling, settling],
+                            199: [slide]})
+    check("voxel ran every frame", r.frames == 200)
+    check("voxel: chunks and models drawn by native batching", r.globals["gpu"]["r"].batched)
+    check("voxel: rain and snow fall", len(seen.get("falling", [])) == 2 and min(seen["falling"]) > 100)
+    check("voxel: snow settles in layers", seen.get("settled", 0) > 100)
+    slid = seen.get("slid", [0, 1])
+    check("voxel: ice is slippery", slid[0] > 1.5 and slid[0] > 3 * slid[1])
+    slid = seen.get("mob_slid", [0, 1])
+    check("voxel: mobs slide on ice too", slid[0] > 1.2 and slid[0] > 2 * slid[1])
+    check("voxel: no water runs onto the village", seen.get("flooded") == 0)
+    night_px = pngio.read_png(shot("voxel_night.png"))[:60, 300:900, :3].astype(int)
+    stars = int(((night_px.min(axis=2) > 110) & (night_px.max(axis=2) - night_px.min(axis=2) < 50)).sum())
+    check("voxel: stars at night", stars > 8)
+    dusk = pngio.read_png(shot("voxel_dusk.png"))[:200, :, :3].astype(float).reshape(-1, 3).mean(0)
+    day = pngio.read_png(shot("voxel_day.png"))[:120, :, :3].astype(float).reshape(-1, 3).mean(0)
+    check("voxel: a warm sky at dusk, a blue one by day", dusk[0] > dusk[2] and day[2] > day[0] + 30)
+    check("voxel: night dims the sky, torches still glow", seen.get("daylight") == 6
+          and seen.get("torch_light", 0) >= 13)
+    glow = seen.get("glow", np.ones(3))
+    check("voxel: lava light is red-orange", glow[0] > 2 * glow[2] and glow[0] > 1.4 * glow[1])
+    check("voxel: a world with villagers", seen.get("state") == "play" and
+          {"peasant", "merchant", "blacksmith"} <= seen.get("mobs", set()))
+    check("voxel: an icon for every item", seen.get("icons") == len(r.globals["ITEMS"]))
+    check("voxel: digging gives dirt", seen.get("dirt", 0) >= 1)
+    veins = seen.get("veins", {})
+    check("voxel: copper and tin run through the stone", veins.get("copper_ore", 0) > 200
+          and veins.get("tin_ore", 0) > 100)
+    lv, ups, slow, quick = seen.get("mining", (1, [], 1, 1))
+    check("voxel: mining ore trains Mining", lv >= 3 and ups == list(range(2, lv + 1)))
+    check("voxel: rock breaks quicker as Mining goes up", quick < slow * 0.97)
+    check("voxel: digging dirt doesn't train Mining", seen.get("untrained"))
+    check("voxel: copper and tin make bronze", seen.get("bronze"))
+    check("voxel: a long fall hurts", seen.get("hp", 20) < 20)
+    check("voxel: frames show the world", busy(shot("voxel_play.png")) > 10)
+
+
+def test_factory_2d():
+    seen = {}
+
+    def loaded(view, g):
+        gpu, game = g["gpu"], g["game"]
+        seen["sheets"] = all(n in gpu for n in g["SHEETS"]) and "icons" in gpu
+        seen["columns"] = (len(gpu["belt"].info["columns"]), len(gpu["cart"].info["columns"]))
+        game["works"].step(0.0)
+        for _ in range(90 * 30):            # a minute and a half of work
+            game["works"].step(1 / 30)
+        fw = game["works"]
+        seen["bars"] = fw.made.get("copper_bar", 0)
+        seen["stored"] = fw.at(19, 10).store.get("copper_bar", 0)
+        seen["on_belts"] = len(fw.items())
+
+    def build(view, g):
+        game = g["game"]
+        t = g["tile_px"]()
+        game["tool"], game["dir"] = "belt", 1
+        g["tap"]((4.5 - game["scroll"][0]) * t, (8.5 - game["scroll"][1]) * t)
+        p = game["works"].at(4, 8)
+        seen["built"] = p is not None and p.kind == "belt" and p.dir == 1
+        g["tap"]((9.5 - game["scroll"][0]) * t, (3.5 - game["scroll"][1]) * t)
+        seen["picked"] = game["picked"] is not None and game["picked"].kind == "furnace"
+
+    r = harness.run("factory_2d.py", frames=40, save={30: shot("factory_2d.png")},
+                    script={3: [loaded], 20: [build]})
+    check("factory 2d ran every frame", r.frames == 40)
+    check("factory 2d: every sheet and the icons", seen.get("sheets"))
+    check("factory 2d: four turns for pieces, one for the cart", seen.get("columns") == (4, 1))
+    check("factory 2d: ore to bars, by belt and furnace", seen.get("bars", 0) > 3)
+    check("factory 2d: the cart takes the bars to the crate", seen.get("stored", 0) > 0)
+    check("factory 2d: items ride the belts", seen.get("on_belts", 0) > 0)
+    check("factory 2d: a tap builds the chosen piece", seen.get("built"))
+    check("factory 2d: a tap on a piece picks it", seen.get("picked"))
+    check("factory 2d: frames show the works", busy(shot("factory_2d.png")) > 10)
+
+
+# --------------------------------------------------------------------------- 2D role-playing games
+
+def _jrpg_ready(view, g):
+    """Runs the loading screen to the end and waits for the art the first map asked for."""
+    game = g["game"]
+    while not game.loader.run():
+        pass
+    game.art.wait(600)
+
+
+def _jrpg_fight(game, seen, key):
+    """Plays the battle on screen to the end: every hero attacks the first foe still standing."""
+    F = game.fight
+    for _ in range(4000):
+        if game.mode != "battle":
+            break
+        if F["phase"] == "choose":
+            game.act("attack", F["b"].targets(F["actor"], "attack")[0])
+        elif F["phase"] == "end":
+            seen[key] = (F["b"].result, F["spoils"]["xp"] if F["spoils"] else 0)
+            game.end_battle()
+            break
+        game.step_battle(0.5)
+
+
+def test_jrpg_topdown():
+    """Thistlewick Saga: walking, the town's doors and people, a quest and a fight, top-down."""
+    seen = {}
+
+    def walk(view, g):
+        game = g["game"]
+        seen["start"] = (game.map.id, tuple(game.pos))
+        seen["art"] = game.art.progress
+
+    def walked(view, g):
+        seen["walked"] = tuple(g["game"].pos) != seen["start"][1]
+
+    def to_town(view, g):  # onto the first town's mark on the world map
+        game = g["game"]
+        e = next(e for e in game.map.exits if e["kind"] == "town")
+        game.pos = list(e["cell"])
+        game.arrived()
+        seen["town"] = game.map.kind
+        game.art.wait(600)
+
+    def to_door(view, g):  # the tile below the inn's door, then a step up into it
+        game = g["game"]
+        d = next(e for e in game.map.exits if e.get("role") == "inn")
+        x, y = d["cell"]
+        game.pos, game.facing = [x, y + 1], "n"
+        game.path = [(x, y)]
+
+    def rest(view, g):
+        game = g["game"]
+        seen["service"] = (game.mode, (game.service or {}).get("role"))
+        game.party[0]["hp"] = 1
+        game.gold = 100
+        game.rest()
+        seen["rested"] = game.party[0]["hp"] == game.party[0]["health"] and game.gold < 100
+        game.close()
+
+    def talk(view, g):  # walk up to someone with a quest (a tap on them), and take it
+        game = g["game"]
+        n = next(n for n in game.map.npcs if n.get("quest"))
+        n["wander"] = 0
+        near = game.map.path(game.pos, n["cell"])
+        game.pos = list(near[-4]) if near and len(near) > 4 else game.pos   # a few steps off
+        game.go(*n["cell"])
+        seen["going"] = bool(game.path) or game.mode == "talk"
+        seen["npc"] = n["id"]
+
+    def accept(view, g):
+        game = g["game"]
+        seen["talking"] = game.mode == "talk" and game.talking["id"] == seen["npc"]
+        if game.mode == "talk":
+            game.choose(next(o for o in game.talking["tree"]["start"]["options"] if o.get("next") == "quest"))
+            opt = next(o for o in game.talking["tree"]["quest"]["options"] if "accept_quest" in (o.get("action") or ""))
+            game.choose(opt)
+        seen["journal"] = dict(game.journal)
+
+    def fight(view, g):
+        game = g["game"]
+        game.close()
+        w = game.world.maps[game.world.start_map]
+        game.enter(w, *w.start)
+        z = next(iter(w.zones.values()))
+        import random
+        game.start_battle(g["jrpg2d"].jrpg.group(z, random.Random(4)))
+        game.art.wait(600)
+
+    def won(view, g):
+        _jrpg_fight(g["game"], seen, "fight")
+        seen["party"] = [(h["level"], h["xp"]) for h in g["game"].party]
+
+    r = harness.run("thistlewick_saga.py", frames=150,
+                    save={16: shot("jrpg_topdown.png"), 60: shot("jrpg_topdown_town.png"),
+                          95: shot("jrpg_topdown_talk.png"), 125: shot("jrpg_topdown_battle.png")},
+                    script={2: [_jrpg_ready], 4: [walk, ("keydown", "Right")], 10: [("keyup", "Right")],
+                            14: [walked], 20: [to_town], 40: [to_door], 56: [rest], 62: [talk], 94: [accept],
+                            100: [fight], 140: [won]})
+    game = r.globals["game"]
+    check("jrpg topdown ran", r.frames == 150)
+    check("jrpg: the party starts on the world map", seen.get("start", ("",))[0] == "overworld")
+    check("jrpg: the arrow keys walk", seen.get("walked"))
+    check("jrpg: a town's mark leads into the town", seen.get("town") == "town")
+    check("jrpg: a door opens its service", seen.get("service") == ("service", "inn"))
+    check("jrpg: the inn heals for gold", seen.get("rested"))
+    check("jrpg: a tap on someone walks up to them", seen.get("going"))
+    check("jrpg: and talks to them", seen.get("talking"))
+    check("jrpg: a quest can be taken", "accepted" in seen.get("journal", {}).values())
+    check("jrpg: fights are won", (seen.get("fight") or ("",))[0] == "won")
+    check("jrpg: and give xp", (seen.get("fight") or (0, 0))[1] > 0)
+    check("jrpg: back on the map after", game.mode == "map")
+    for name in ("jrpg_topdown.png", "jrpg_topdown_town.png", "jrpg_topdown_talk.png", "jrpg_topdown_battle.png"):
+        check(f"jrpg: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_jrpg_iso():
+    """Quillmoor Ascent: the same game on diamond tiles; taps walk, and dungeons go down."""
+    seen = {}
+
+    def tap(view, g):  # a tap a few tiles away walks there
+        game = g["game"]
+        m, (x, y) = game.map, game.pos
+        goal = next(((x + dx, y + dy) for dx, dy in ((3, 0), (0, 3), (-3, 0), (0, -3), (2, 2), (-2, -2))
+                     if m.walkable(x + dx, y + dy) and not m.exit_at(x + dx, y + dy)), None)
+        sx, sy = game.to_screen(game.frame_info, goal[0] + 0.5, goal[1] + 0.5)
+        seen["back"] = game.to_tile(game.frame_info, sx, sy) == goal
+        game.encounters = False
+        game.tap(sx, sy)
+        seen["goal"] = goal
+
+    def tapped(view, g):
+        seen["at"] = tuple(g["game"].pos)
+
+    def down(view, g):  # into the first dungeon, and down its stairs
+        game = g["game"]
+        e = next(e for e in game.map.exits if e["kind"] == "dungeon")
+        game.pos = list(e["cell"])
+        game.arrived()
+        seen["floor1"] = (game.map.kind, getattr(game.map, "depth", 0))
+        st = next(e for e in game.map.exits if e["kind"] == "stairs_down")
+        game.pos = list(st["cell"])
+        game.arrived()
+        seen["floor2"] = getattr(game.map, "depth", 0)
+        game.art.wait(600)
+
+    def chest(view, g):
+        game = g["game"]
+        o = next((o for o in game.map.objects if o.get("loot")), None)
+        seen["chest"] = o is not None
+        if o:
+            x, y = o["footprint"][:2]
+            gold = game.gold
+            game.interact(x, y)
+            seen["looted"] = o.get("opened") and (game.gold > gold or game.gear or sum(game.bag.values()) > 4)
+
+    def boss(view, g):
+        game = g["game"]
+        while getattr(game.map, "depth", 0) < getattr(game.map, "floors", 1):
+            st = next(e for e in game.map.exits if e["kind"] == "stairs_down")
+            game.pos = list(st["cell"])
+            game.arrived()
+        n = next(n for n in game.map.npcs if n["role"] == "boss")
+        for h in game.party:
+            h.update(level=20, strength=h["strength"] * 5, dexterity=h["dexterity"] * 3, hp=h["health"] * 8,
+                     health=h["health"] * 8)
+        game.interact(*n["cell"])
+        seen["boss"] = game.mode == "battle" and game.fight["boss"] is n
+        game.art.wait(600)
+
+    def beat(view, g):
+        _jrpg_fight(g["game"], seen, "boss_fight")
+        seen["bosses"] = set(g["game"].bosses)
+
+    r = harness.run("quillmoor_ascent.py", frames=110,
+                    save={14: shot("jrpg_iso.png"), 50: shot("jrpg_iso_dungeon.png"), 80: shot("jrpg_iso_boss.png")},
+                    script={2: [_jrpg_ready], 6: [tap], 40: [tapped, down], 52: [chest], 60: [boss], 100: [beat]})
+    game = r.globals["game"]
+    check("jrpg iso ran", r.frames == 110)
+    check("jrpg iso: screen and tile agree", seen.get("back"))
+    check("jrpg iso: a tap walks there", seen.get("at") == seen.get("goal"))
+    check("jrpg iso: a dungeon's mark goes in", seen.get("floor1") == ("dungeon", 1))
+    check("jrpg iso: stairs go down", seen.get("floor2") == 2)
+    check("jrpg iso: chests open", seen.get("looted"))
+    check("jrpg iso: the boss waits at the bottom", seen.get("boss"))
+    check("jrpg iso: and can be beaten", (seen.get("boss_fight") or ("",))[0] == "won")
+    check("jrpg iso: beaten bosses are kept", seen.get("bosses"))
+    check("jrpg iso: the boss is gone", not any(n["role"] == "boss" for n in game.map.npcs))
+    for name in ("jrpg_iso.png", "jrpg_iso_dungeon.png", "jrpg_iso_boss.png"):
+        check(f"jrpg iso: {name} is drawn", busy(shot(name)) > 10)
+
+
+def busy_texture(target):
+    return float(target.read_pixels()[..., :3].astype(float).std())
+
+
+def main():
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    for t in tests:
+        try:
+            t()
+            print("ok", t.__name__)
+        except Exception:
+            failures.append(t.__name__)
+            traceback.print_exc()
+    if failures:
+        print(f"{len(failures)} failure(s)")
+        sys.exit(1)
+    print("all game tests passed")
+
+
+if __name__ == "__main__":
+    main()

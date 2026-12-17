@@ -2,8 +2,10 @@ package io.github.balrogbob.andopy
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Bundle
 import android.os.Process
 import android.text.Spannable
@@ -61,6 +63,23 @@ class ConsoleActivity : AppCompatActivity() {
     private var exitCode: Int? = null
     /** Shares the output with the assistant (see ConsoleLog). */
     private var log: ConsoleLog.Writer? = null
+
+    /** Answers the assistant's screenshot requests while the console is visible. */
+    private var screenshots: ConsoleScreenshot.Responder? = null
+    private var visible = false
+
+    /** Lets the assistant close the console (after a screenshot it asked to close after). */
+    private val closeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            stopByConsole(getString(R.string.console_closed_by_assistant))
+        }
+    }
+
+    /** Stops the program when the time limit the assistant set (EXTRA_STOP_AFTER) is up. */
+    private val stopTimer = Runnable {
+        val seconds = intent.getIntExtra(EXTRA_STOP_AFTER, 0)
+        stopByConsole(getString(R.string.console_time_limit, seconds))
+    }
 
     /** The end of the program's error output, for "Ask the assistant to fix". */
     private val errorTail = StringBuilder()
@@ -144,7 +163,20 @@ class ConsoleActivity : AppCompatActivity() {
             }
         }
 
+        screenshots = ConsoleScreenshot.Responder(this) { visible }.also { it.register() }
+        ContextCompat.registerReceiver(this, closeReceiver, IntentFilter(ACTION_CLOSE), ContextCompat.RECEIVER_NOT_EXPORTED)
+
         startProgram()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        visible = true
+    }
+
+    override fun onStop() {
+        visible = false
+        super.onStop()
     }
 
     private fun startProgram() {
@@ -160,6 +192,8 @@ class ConsoleActivity : AppCompatActivity() {
         running = true
         toolbar.subtitle = getString(R.string.status_running)
         invalidateOptionsMenu()
+        val stopAfter = intent.getIntExtra(EXTRA_STOP_AFTER, 0)
+        if (stopAfter > 0) output.postDelayed(stopTimer, stopAfter * 1000L)
 
         if (mode == MODE_PIP) {
             appendOutput("$ pip ${args.joinToString(" ")}\n", infoColor, bold = true)
@@ -175,7 +209,7 @@ class ConsoleActivity : AppCompatActivity() {
                 val result = when (mode) {
                     MODE_REPL -> module.callAttr("run_repl", bridge, site, home, workDir)
                     MODE_PIP -> module.callAttr("run_pip", args, bridge, site, home, cache)
-                    else -> module.callAttr("run_script", path, bridge, site, home, args)
+                    else -> module.callAttr("run_script", path, bridge, site, home, args, workDir)
                 }
                 code = result?.toInt() ?: 0
             } catch (e: Throwable) {
@@ -231,6 +265,25 @@ class ConsoleActivity : AppCompatActivity() {
         input.isEnabled = false
         sendButton.isEnabled = false
         invalidateOptionsMenu()
+        output.removeCallbacks(stopTimer)
+        // The assistant asked for the console to close by itself once the program ends.
+        if (intent.getBooleanExtra(EXTRA_CLOSE_WHEN_DONE, false)) {
+            output.postDelayed({ if (!isFinishing) finish() }, CLOSE_DELAY_MS)
+        }
+    }
+
+    /** Ends the program (if it still runs) and closes the console, noting [why] in the output and log. */
+    private fun stopByConsole(why: String) {
+        if (isFinishing) return
+        output.removeCallbacks(stopTimer)
+        if (running) {
+            bridge.flush()
+            val ed = output.editableText
+            if (ed.isNotEmpty() && ed[ed.length - 1] != '\n') appendOutput("\n", null)
+            appendOutput("[$why]\n", infoColor, bold = true)
+            log?.stopped(why)
+        }
+        finish()
     }
 
     private fun sendInput() {
@@ -350,6 +403,9 @@ class ConsoleActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        screenshots?.unregister()
+        runCatching { unregisterReceiver(closeReceiver) }
+        output.removeCallbacks(stopTimer)
         super.onDestroy()
         if (isFinishing) {
             log?.stopped()
@@ -364,6 +420,17 @@ class ConsoleActivity : AppCompatActivity() {
         const val EXTRA_ARGS = "args"
         const val EXTRA_TITLE = "title"
         const val EXTRA_WORK_DIR = "work_dir"
+        /** Close the console as soon as the program ends (set by the assistant). */
+        const val EXTRA_CLOSE_WHEN_DONE = "close_when_done"
+        /** Stop the program and close the console after this many seconds (set by the assistant). */
+        const val EXTRA_STOP_AFTER = "stop_after"
+        private const val CLOSE_DELAY_MS = 600L
+        private const val ACTION_CLOSE = "io.github.balrogbob.andopy.CLOSE_CONSOLE"
+
+        /** Asks an open console to stop its program and close. */
+        fun requestClose(context: Context) {
+            context.sendBroadcast(Intent(ACTION_CLOSE).setPackage(context.packageName))
+        }
 
         const val MODE_SCRIPT = "script"
         const val MODE_REPL = "repl"

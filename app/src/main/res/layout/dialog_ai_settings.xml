@@ -134,6 +134,19 @@
                 android:layout_marginTop="4dp"
                 android:text="@string/ai_openai_note"
                 android:textAppearance="?attr/textAppearanceBodySmall" />
+
+            <CheckBox
+                android:id="@+id/ai_openai_vision"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/ai_openai_vision" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/ai_openai_vision_note"
+                android:textAppearance="?attr/textAppearanceBodySmall" />
         </LinearLayout>
 
         <TextView
@@ -157,6 +170,45 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="@string/ai_tool_rounds_note"
+            android:textAppearance="?attr/textAppearanceBodySmall" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="@string/ai_chat_view"
+            android:textAppearance="?attr/textAppearanceTitleSmall" />
+
+        <CheckBox
+            android:id="@+id/ai_expand_thinking"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/ai_expand_thinking" />
+
+        <CheckBox
+            android:id="@+id/ai_expand_tools"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/ai_expand_tools" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="@string/ai_permissions"
+            android:textAppearance="?attr/textAppearanceTitleSmall" />
+
+        <CheckBox
+            android:id="@+id/ai_allow_all"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/ai_allow_all"
+            android:textColor="@color/console_error" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/ai_allow_all_note"
             android:textAppearance="?attr/textAppearanceBodySmall" />
     </LinearLayout>
 </ScrollView>

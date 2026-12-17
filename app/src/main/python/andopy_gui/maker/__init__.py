@@ -1,0 +1,52 @@
+"""Andopy's game maker: games made of generated levels, things placed in them, and Python scripts, played
+in first person, third person or as a commander, or as 2D role-playing games (top-down or isometric), on a
+phone or a PC.
+
+    from andopy_gui import maker
+    maker.edit("games/crawler", preset="crypt")     # the editor (makes the project from a preset if it's new)
+    maker.play("games/crawler")                     # plays a project
+
+A project is a folder: game.json (see maker.project) and scripts/. Scripts give things behaviour by
+subclassing the built-in kinds:
+
+    from andopy_gui import maker
+
+    class Shrine(maker.Prop):
+        def use(self, by):
+            self.game.give(heal=50)
+            self.say("You feel better.")
+
+and set an entity's script to "shrine.py:Shrine". Modules: project (the format, load/save), presets (the
+ready-made games), world (levels from procibattle's generators), entities (the behaviours), activities
+(mining, farming, husbandry and crafting), factory (belts, machines and building), modes (controls and
+cameras), runtime (the game), rpg2d (2D role-playing games), editor (the editor), export (a standalone game,
+and levels for engines).
+"""
+
+from andopy_gui.maker.project import Project, load, new
+
+_KINDS = ("Animal", "Base", "Behaviour", "BeltRun", "Cart", "Chest", "Enemy", "Exit", "Herb", "Light", "Machine",
+          "Npc", "Pickup", "Plot", "Prop", "RailRun", "Rock", "Start", "Station", "Unit")
+
+
+def __getattr__(name):
+    # the behaviours load GL: only when they're asked for (the project format and presets don't need it)
+    if name in _KINDS:
+        from andopy_gui.maker import entities
+        return getattr(entities, name)
+    raise AttributeError(f"module 'andopy_gui.maker' has no attribute {name!r}")
+
+__all__ = list(_KINDS) + ["Project", "load", "new", "play", "edit"]
+
+
+def play(folder_or_project, title=None):
+    """Plays a project in a window of its own until it closes."""
+    from andopy_gui.maker import runtime
+    runtime.play(folder_or_project, title)
+
+
+def edit(folder=None, preset=None):
+    """Opens the editor on a project folder (made from preset, or empty, if it has no game.json yet); with
+    neither, a screen to pick one of your games or start one comes first."""
+    from andopy_gui.maker import editor
+    editor.run(folder, preset)

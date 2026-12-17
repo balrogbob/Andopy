@@ -15,9 +15,14 @@ No ads, no accounts, no "premium" packages. Licensed under Apache 2.0.
 - **AI assistant** (optional, bring your own model): a chat panel beside the editor that can see the open file and selection, with quick actions (explain, find bugs, improve, add comments, write tests), "Ask the assistant to fix" after a crash, and one-tap insert or replace for code in answers. Works with Claude through the Anthropic API, or any OpenAI-compatible server, including a local llama.cpp or Ollama model. See [AI assistant](#ai-assistant).
 - **MCP server** (optional): lets AI tools you already use (Claude Code, Cursor, other MCP clients) read, edit and run the Python files on your phone, while you watch the changes in Andopy's editor. See [MCP server](#mcp-server).
 - **GUI programs:** `tkinter`, `tkinter.ttk` and `turtle` work, drawn with native Android views. See [GUI programs](#gui-programs-tkinter-and-turtle).
+- **3D games without asset files:** OpenGL ES, Dear ImGui, multitouch and a bundled 3D model generator (units, characters, items, villages, forests, dungeons), with first-person, strategy and role-playing example games. See [Generated 3D assets and example games](#generated-3d-assets-and-example-games).
+- **Game maker:** make 3D games from generated levels, things placed in an editor and Python scripts, played in first person, third person or as a commander, or 2D role-playing games, top-down or isometric; export them as standalone games or as levels for Godot, Unity, glTF or the web. See [Game maker](#game-maker).
+- **Andopy for PC:** the same libraries on Windows, macOS and Linux, so the games run unchanged on a PC, with Cython compiling the hot loops. See [Andopy for PC](#andopy-for-pc).
+- **Git and GitHub:** clone repositories into the workspace, commit, pull, push, switch and create branches, and open pull requests, with a GitHub token. The assistant can do the same, and can copy a library's source straight into your project. See [Git and GitHub](#git-and-github).
+- **Export as an app:** turn a script and its folder into a standalone, signed APK you can install, share or publish, built on the phone and offline. See [Exporting apps](#exporting-apps).
 - Every program runs in its own process with a fresh interpreter, so a crash or infinite loop can never take the editor down with it.
 
-Python 3.13 is provided by [Chaquopy](https://github.com/chaquo/chaquopy) (MIT license). Sound uses [miniaudio](https://github.com/mackron/miniaudio) and [stb_vorbis](https://github.com/nothings/stb) (both public domain or MIT-0/MIT). The editor is [Sora Editor](https://github.com/Rosemoe/sora-editor) (LGPL 2.1) with the MagicPython TextMate grammar (MIT license).
+Python 3.13 is provided by [Chaquopy](https://github.com/chaquo/chaquopy) (MIT license). Dear ImGui and cimgui are MIT licensed. On a PC, windows come from [GLFW](https://www.glfw.org/) (zlib license) and compiling uses [Cython](https://cython.org/) (Apache 2.0). Sound uses [miniaudio](https://github.com/mackron/miniaudio) and [stb_vorbis](https://github.com/nothings/stb) (both public domain or MIT-0/MIT). Block worlds use [stb_voxel_render, stb_perlin and stb_image](https://github.com/nothings/stb) (public domain), vendored in `app/src/main/cpp/stb/`. The editor is [Sora Editor](https://github.com/Rosemoe/sora-editor) (LGPL 2.1) with the MagicPython TextMate grammar (MIT license).
 
 ## Download
 
@@ -66,6 +71,264 @@ stream.write(samples)
 
 Mixing happens in native code, so a busy Python loop doesn't make sound stutter; Python pushes samples rather than running on the audio thread. Sound stops when the program ends. `tkinter`'s `bell()` beeps. The library is `app/src/main/cpp/andopy_audio.c`, loaded with `ctypes`, so it doesn't depend on the Python version.
 
+## Block worlds
+
+`andopy_voxel` is a built-in module for worlds of 1 m blocks: terrain generated with stb_perlin (hills, mountains, caves, rivers, a sea, trees and ore), digging and building, sky light and torch light kept apart and drawn by the shader (night darkens the sky; torches glow warm and flicker, lava glows red-orange), a sky that turns smoothly from dawn to day, dusk and a starry night with drifting clouds and changing weather (rain, snow that settles in layers a sixteenth of a block deep until it makes snow blocks and freezes still water into slippery ice (torches and lava melt it again), lightning storms, with rain that drums on the roof when you shelter and thunder that rolls in after the flash), finite water and lava that flow (water meeting lava turns to stone), rays and body movement against the blocks, and saving. The world lives in native code (`app/src/main/cpp/andopy_voxel.c`, on [stb_voxel_render](https://github.com/nothings/stb)) and is drawn with stb_voxel_render's shaders on OpenGL ES 3.0, a few changed chunks remeshed each frame. Procibattle models become voxel models at 16 voxels to the metre (items at 16 voxels along their longest side) and keep their animations:
+
+```python
+import andopy_voxel as vx
+
+blocks = vx.default_blocks()
+world = vx.World((128, 64, 128), blocks)
+world.generate(seed=1)
+world.set(10, world.top(10, 10), 10, "torch")
+hit = world.raycast(eye, forward)            # .block, .before (where to place), .id
+pos, hits = world.move(pos, velocity * dt)   # "ground", "head", "x", "z"
+r = vx.Renderer(blocks)                      # then r.begin(camera, frame); r.draw_world(world); r.end()
+boar = vx.VoxelModel(procgen.build("creatures/beast", "boar"))   # boar.draw(r, matrix, clip="walk", time=t)
+```
+
+The example `voxel_survival.py` (Blockhaven) is a small survival game on it: break and place blocks, craft tools at a crafting table and smelt ore at a furnace, keep fed, mind fall damage, lava and drowning, carry water and lava in a pail, and trade coins with villagers. Animals roam by day and monsters by night and in dark caves; all of them, and every item, are procibattle models as voxels. `tests/voxel/test_voxel.py` checks the library without a GPU.
+
+### OpenGL ES
+
+Programs can draw with the GPU through `andopy_gui.gl`: a `GLView` tkinter widget plus bindings for every OpenGL ES 3.0 function, generated from Khronos' registry (`tools/gen_gles.py`) and called through `ctypes`. Buffers and textures take numpy arrays. The program owns the frame loop:
+
+```python
+from andopy_gui import gl
+from andopy_gui.gl.gles import *
+
+view = gl.window("Demo")
+
+def draw(frame):                       # frame.width/height in pixels, frame.dt in seconds
+    glClearColor(0.1, 0.2, 0.3, 1)
+    glClear(GL_COLOR_BUFFER_BIT)
+
+gl.run(view, draw)                     # vsync-paced, handles tkinter events between frames
+```
+
+The EGL side is `app/src/main/cpp/andopy_gl.c`. `tests/gl/test_gl.py` runs it headless on Mesa.
+
+### Dear ImGui
+
+`andopy_gui.imgui` is a second GUI toolkit: [Dear ImGui](https://github.com/ocornut/imgui) (docking branch) drawn with OpenGL ES, with an imgui-bundle-style snake_case API generated from [cimgui](https://github.com/cimgui/cimgui)'s description (`tools/gen_imgui.py`):
+
+```python
+from andopy_gui import imgui
+
+value = 0.5
+def gui():
+    global value
+    imgui.begin("Hello")
+    changed, value = imgui.slider_float("value", value, 0.0, 1.0)
+    imgui.end()
+
+imgui.run(gui, dockspace=True)
+```
+
+Touch acts as the mouse, two fingers scroll, and the soft keyboard opens while a text field is edited. Sizes and fonts follow the screen's density. `imgui.Renderer` draws Dear ImGui over a program's own OpenGL frames. `tests/imgui/test_imgui.py` checks the struct layouts against C++ and drives a GUI headless on Mesa.
+
+### 3D scenes
+
+`andopy_gui.scene` is a small 3D layer on top: numpy matrix helpers, meshes (cube, sphere, plane, OBJ files or your own arrays), a lit default shader, textures, render targets and an orbit camera driven by touch:
+
+```python
+from andopy_gui import gl, scene
+
+view = gl.window("Cube")
+cam = scene.OrbitCamera(distance=4).attach(view)   # drag to orbit, pinch to zoom
+mesh = {}
+
+def draw(f):
+    mesh.setdefault("cube", scene.Mesh.cube())
+    scene.clear((0.1, 0.1, 0.15, 1))
+    scene.draw(mesh["cube"], cam, f, model=scene.rotate_y(f.time * 30), color=(0.9, 0.5, 0.2))
+
+gl.run(view, draw)
+```
+
+### Multitouch
+
+`andopy_gui.touch` tracks each finger on a GL view separately and gives it to one owner when it lands: Dear ImGui (for fingers on its windows), then the program's regions (virtual sticks, drag areas, buttons), then catch-alls such as the orbit camera. So an ImGui panel, a movement stick and a look area can all be used at once:
+
+```python
+from andopy_gui import touch
+t = touch.layer(view)
+move = t.stick((0, 0.4, 0.5, 1))     # value: (-1..1, -1..1) while held
+look = t.drag((0.5, 0, 1, 1))        # take(): pixels moved since last time
+```
+
+`t.debug_draw()` shows fingers and their owners on screen, and `t.log = True` prints them.
+
+The bundled examples `gl_triangle.py`, `imgui_demo.py`, `scene_cubes.py` (3D with a Dear ImGui panel) and `touch_walk.py` (first-person movement with two thumbs plus a panel) show the layers, and the three games below put them together.
+
+### Generated 3D assets and example games
+
+Andopy bundles [procibattle](https://github.com/balrogbob/Procibattle), a generator of low-poly textured models: tanks, soldiers and RTS buildings, fantasy, western, modern and cyber characters with animation clips, weapons and items, medieval villages, castles, modern offices and flats with lifts, hundred-storey cyber megablocks built a few storeys at a time, forests, towns and whole dungeon levels. Every model comes from an id, a variant and a seed, so a game needs no asset files. `andopy_gui.procgen` draws them with OpenGL ES: `Static` merges a model (or a whole placed level) into a few meshes, `Rig` keeps the parts separate so clips play, doors open and turrets turn, and its renderer lights them with a sun, up to 8 point lights and fog. It also has picking helpers (`screen_ray`, `ray_plane`, `project`).
+
+The rest of a game comes from there too: skies and weather (rain, snow, fog, lightning; with `andopy_surface`, snow that piles up and melts into puddles, ice on ponds and slippery glaze, worked out in native code), hills with water, furnished rooms with walkable-floor grids, creatures with their own voices, first-person weapon models, explosions, fire and other sprite effects, decals (blood, scorch marks, puddles), flags and emblems, distance LOD and wrecks, sounds and music (generated, cached, and positioned in the world), and NPCs with names, dialogue trees and shops. `procgen.Loader` runs a generator a little each frame behind a progress bar, so a game shows a loading screen instead of freezing while it builds its world.
+
+```python
+from andopy_gui import gl, procgen, scene
+
+view = gl.window("Generated")
+cam = scene.OrbitCamera(distance=12, pitch=25).attach(view)
+things = {}
+
+def draw(f):
+    if not things:
+        things["tank"] = procgen.Rig(procgen.build("rts/tank", "heavy", seed=3), team="red")
+        things["hero"] = procgen.Rig(procgen.build("characters/fantasy", "knight", seed=1))
+    r = procgen.renderer()
+    scene.clear((0.6, 0.7, 0.8, 1))
+    r.begin(cam, f)
+    things["tank"].draw(r, scene.translate(-3, 0, 0), turn={"turret": f.time})
+    things["hero"].draw(r, procgen.yaw_matrix(3, 0, 0, 180), clip="walk", time=f.time)
+    r.end()
+
+gl.run(view, draw)
+```
+
+Five example games use it with Dear ImGui and multitouch. Each shows a loading screen while it generates; the 3D ones play generated sounds and music:
+
+| Example | Game |
+|---|---|
+| `fps_crypt.py` | First-person dungeon crawler. Each level is generated (dungeon, crypt, prison, sewer, cave or mine) with doors that open as you come near, torch and brazier lights, traps, chests, gold and potions. Slimes, skeletons, goblins, spiders and orcs chase you through the corridors; you cast bolts from a staff held in your hands, and hits leave sparks, scorch marks and blood. Move with the left thumb, look with the right; there are FIRE and USE buttons, a minimap, and stairs down to a harder level. |
+| `rts_skirmish.py` | Real-time strategy against a computer opponent. Drag to scroll and pinch to zoom; tap to select, move and attack, or box-select. Train soldiers and three kinds of tank, and build refineries and gun turrets. Includes health bars, a minimap and enemy attack waves. Fight on an open field or inside a generated arena (bunker, foundry, ruins or cavern) with corridors, choke points, high ground and resource sites; units find their way round the walls. Each battle has its own weather and sky; tanks leave tracks, explode into burning wrecks and switch to simpler models far away. Destroy the enemy HQ to win. |
+| `voxel_survival.py` | Blockhaven: a survival game in a generated world of blocks (see [Block worlds](#block-worlds)). Mine with the MINE button (tools of wood, stone and iron mine faster and get ore; mining rock trains a Mining skill that speeds it up), smelt copper and tin into bronze, PLACE blocks, open the BAG to craft, USE to eat, fill and pour a pail, or trade with villagers. Health, hunger, breath, fall damage, day and night, animals, monsters and skeleton archers. |
+| `rpg_village.py` | Third-person role-playing game: a village in a clearing among forested hills, with a pond and passing weather. Talk to the guard, merchant, smith and priest, or walk into the tavern to talk to its innkeeper and patrons and buy food. Fight the bandits at their camp and the wolves in the woods, recover the strongbox for the reward, and buy potions and weapon upgrades. Mine copper, coal and stone in the old quarry with a pickaxe from the smith and sell it to him, and pick redleaf by the pond for the merchant's potions; Mining and Herbalism level up as you work (`procibattle.work`). The priest sends you down into the crypt behind the chapel: a generated dungeon whose foes, boss, loot, keys and locked doors are placed by `procibattle.encounters`. Item icons in the bag are drawn with a render target. |
+| `factory_2d.py` | Tinmarsh Works: a top-down factory in 2D. Drills mine copper and coal, belts carry the ore to a furnace and a cart takes the bars along the rails to a crate (`procibattle.factory`). Pick a piece (belts, fast belts, drills, furnaces, crates, splitters, rails, carts), turn it and tap the map to build; tap a piece to see what it holds, turn it or take it away. Every piece, rock, cart and item is a sprite from `procibattle.sprites2d` sheets (a row per state and animation, a column per facing), drawn with Dear ImGui's draw list; the sheets are rendered once and cached. |
+| `thistlewick_saga.py` | Thistlewick Saga: a top-down 2D role-playing game in the classic style, on `andopy_gui.jrpg2d`. A knight, a mage and a cleric walk a generated world (`procibattle.jrpg`): an overworld of fields, forest and roads, towns whose doors open on an inn, shops, a smith and a chapel, villagers with talk, wares and quests that send you to this world's own dungeons, and dungeons floor by floor down to a boss. Monsters jump out in the wilds for turn-based fights (`procibattle.battle`): attack, skills and magic by class, items, guarding and running, weaknesses and poison, then xp, gold, loot and levels. Arrow keys or a tap walk; tap a person to talk. Every tile, building, tree and person is a sprite rendered once and cached. |
+| `quillmoor_ascent.py` | Quillmoor Ascent: the same game in isometric 2D (2:1 diamond tiles), in the highlands, with a barbarian, an archer, a rogue and a cleric and three floors to each dungeon. Change `SEED`, `PARTY` or the style for another game. |
+
+`tests/games/test_games.py` runs the games offscreen on Mesa with scripted touches and keys (through `tests/games/harness.py`) and checks the procgen layer. `tools/sync_procibattle.py /path/to/procibattle` updates the bundled copy (`app/src/main/python/procibattle/VERSION` names the commit).
+
+### Game maker
+
+`game_maker.py` (on a PC, `andopy maker`) is a game maker built on the same layers, with Python as its scripting language. A game is a folder holding `game.json` and its scripts. `game.json` sets how the game plays (first person, third person, or commander: top-down, giving orders to units), the player, and a list of levels. Each level comes from a generator: a dungeon, castle, tomb or pyramid, a medieval, modern or cyber building, a mall, school, hospital, ship or spaceship, an RTS arena, a region, a planet landing site, or a voxel world of blocks. You pick its seed and settings, and choose whether foes, loot, keys and locked doors are placed for you. You can also place things by hand, keep them where you want them with an anchor (the start, the far end, a spot in the level), and give them behaviour in Python:
+
+```python
+from andopy_gui import maker
+
+class Shrine(maker.Prop):              # a thing whose script is "crypt.py:Shrine"
+    def use(self, by):                 # the player pressed USE beside it
+        self.game.give(heal=50)
+        self.say("You feel better.")
+
+def on_start(game):                    # also on_level(game, level), on_update(game, dt), on_won(game)
+    game.say("Find the way down.")
+```
+
+Things you can place:
+
+- **Scenery** (`prop`)
+- **Foes** (`enemy`): they wake up, chase you along the floor and attack.
+- **People** (`npc`): fixed lines, or a generated character with a dialogue tree and a shop.
+- **Pickups**: gold, health, keys and items.
+- **Chests**, which can be locked.
+- **Exits**, to the next level or a named one.
+- **Lights**
+- For commander games, **bases** that train units or send waves, and **units**.
+
+Scripts reach the game through `game`: `say`, `dialogue`, `give`, `spawn`, `spawn_unit`, `play` (sounds), `effect`, `exit_to`, `win`, `lose`, `flags` (kept across levels), `player`, `entities` and the level's floor (`game.level.floor`, `path`, `anchor`).
+
+The editor has panels for the game, the levels, the things in them and the scripts, beside a 3D view of the level:
+- Drag to look around and pinch to zoom.
+- Tap a thing to select it, and drag it to move it along the floor. Tick *Keep height when dragging* (Things tab) to stop a drag lifting it onto a table top or dropping it off a ledge.
+- A level rebuilds itself a moment after you change its generator.
+- **Play** runs the game right there and **Stop** comes back.
+- **Export** writes a standalone game (`main.py` plus `game.json` and the scripts). It runs in Andopy, or on a PC with `andopy play FOLDER`. Export can also write every level as glTF, or for Godot, Unity or the web, through `procibattle.levelpack`.
+
+The editor opens with these presets:
+
+| Preset | |
+|---|---|
+| Crypt Crawler | First person: a crypt, a flooded cave and a sunken tomb, with a healing shrine scripted in `crypt.py`; fantasy loot weapons lie by the start and in the cave, and drop from foes and chests |
+| Village Quest | Third person: a generated valley village; the captain's wolf quest (scripted in `village.py`), a merchant with a shop, a smith selling loot weapons, and a crypt that opens once you're paid (with a rare blade as part of the reward) |
+| First Contact | Third person: land by a village of an alien race, built their way (`region/alien`); its elder, trader and folk are their species, the beasts of their world stalk the fields, and the elder's quest (`contact.py`) sends your shuttle up to a derelict station. The trader talks like one of the race and sells their goods and weapons of their era. Change the level's race, era or world and the village and its people follow |
+| Skirmish | Commander: train riflemen and tanks at your HQ and destroy the enemy's in a generated bunker, while `skirmish.py` sends reinforcements |
+| Whiteout | Third person: land on an ice moon in a blizzard. Deep snow slows you, black ice makes you slide, and the cold drains your warmth; go from heater to heater to the relay beacon (`whiteout.py`), then clear the thaw line |
+| Hollowfield Farm | Third person: a farm to run. Sow, water and harvest the fields, feed and milk the cow, shear the sheep, collect the eggs, mill and bake, and sell it all to the farmer and the herder to pay the rent |
+| Copperdeep | Third person: an old mine with rocks scattered through it. Mine copper and coal, smelt them into bars at the smelter, and fill the guild's order; a miner and a smith trade with you, and things lurk in the dark |
+| Brasswick Works | Third person: a copper works half built. A drill on the copper vein feeds a belt to a furnace and a crate, but the coal drill isn't linked: build belt to the furnace, then more drills, belts and furnaces to make the foundry's order of bars. An ore cart shuttles from a far drill to the furnace; ride it |
+| Greyvein Claim | Third person: a claim in a world of blocks. Dig and mine the blocks themselves; copper, coal and tin seams crop out near the start: build drills on them and belt the ore and coal to a furnace for the assay office's bars |
+| Bramblereach | 2D RPG (top-down; switch it to isometric in the Game tab): a generated land of towns and dungeons. Old Wenna in Ashwell lost her flock to a wolf pack on the moor road; beat the pack and she rewards you (`bramble.py`). A healer sells potions, and a signpost and a chest are on the way. Beat the dungeons' bosses to win |
+
+Outdoor levels have a **climate** (`andopy_gui.maker.climate`). The air temperature comes from the level: a planet landing site's biome, a region's style, or the weather. In the cold, snow piles up and packs down, still water freezes, and rain freezes to black ice, all worked out in native code by `andopy_surface`. Deep snow slows the player, foes and units, and ice makes them slide. When it warms up, the melting snow leaves puddles that run into hollows and dry in the sun (and freeze into black ice again if it turns cold). Frozen ponds, rivers and shores can be walked across once the ice is thick enough; thin ice cracks and drops the player into icy water to swim for the shore. Foes and units find their way across frozen water too, and back around it once it thaws; thin ice gives way under them as well, sooner under big ones, and the icy water hurts them. Block worlds freeze too: below zero their lakes and rivers turn to ice blocks that foes crack through, and that give way under a player who stands still on them. The player's warmth drains there as well, and comes back under a roof or by a torch. Below freezing, and in great heat, the player's warmth drains (faster in a blizzard, which also whites out the view). It comes back under a roof, by fires and warm lights, or in a spacesuit's margin on other worlds. At zero it costs health.
+
+Every game has **loot weapons** (`procibattle.gear`), unless its `loot` setting turns them off. They
+work like a looter-shooter's, in every era: bows and atlatls, crossbows and blunderbusses, revolvers,
+rifles, smart guns and plasma cannons. Each has a rarity from common to legendary, and numbers that do
+what they say. Foes drop them, chests hold them and traders sell them. They come with elements (fire,
+acid, cryo, shock, void), and legendaries add effects (vampire, split, endless, homing, frenzy, nova).
+FIRE shoots, R reloads, and B opens the bag to compare, equip or drop. Hovering a weapon shows its
+card.
+
+Games can have **work** in them too (`andopy_gui.maker.activities`, built on `procibattle.work`). Rocks and ore veins are mined stroke by stroke with a pickaxe; they crack, break into ore and come back later. Herb patches are picked. Fields are sown, watered (or rained on) and harvested; crops grow only while the soil is wet and wilt if it stays dry. Farm animals roam and graze; once fed they give milk, wool or eggs. Stations (smelter, anvil, mill, oven, churn, apothecary's bench and more) turn what you carry into bars, flour, bread, potions and tools. Traders buy and sell by profession. Each kind of work trains a skill (mining, smithing, farming, husbandry, herbalism, healing) from level 1 to 30, and higher levels open harder rocks, crops and animals. In third person your character mines, hoes, waters and milks with clips of its own. A level can scatter rocks and herbs over itself, and its goal can be a work goal: earn so much gold, have so many bars, reach a skill level.
+
+Games can be **factories** too (`andopy_gui.maker.factory`, built on `procibattle.factory`). Each level has a grid of 1 m tiles for belts and machines: drills that stand on rocks and mine them, furnaces that smelt ore and coal into bars, assemblers that make a recipe of the workbench, anvil, mill or oven, crates that store what reaches them, hoppers to feed things in by hand, and splitters. Belts carry items forward, turn corners and carry the player too. Machines can be placed in the editor (`machine` and `belt` things), and with the game's *Factory* setting on, players build them: G is builder mode, where a ghost shows where the piece goes, FIRE places it (hold it while walking to lay belt), T turns it and X takes it up again. Pieces cost stone and copper bars from the pack. USE on a machine shows what it holds and does. Rails carry carts: a cart runs to the end of its line, loads what belts and drills hand onto it there, and unloads into the machines beside the other end, shuttling by itself; climb in (USE) for a ride. The belts are stepped in native code (`andopy_belts`, in the voxel library), item for item as in Python and several times faster. A work goal can ask for so many things made by machines.
+
+Factory levels have a **2D view** as well (`andopy_gui.maker.map2d`): M, or the 2D map button, shows the level from above as sprites rendered from the same models by `procibattle.sprites2d` (belts and what they carry, rails and carts, machines lit or idle, rocks as they're mined, herbs, crops, animals and stations), drawn in the background the first time and cached. Walk with the stick or tap where to go; tap a tile to build there, a piece to take it up, a machine to open it from anywhere; drag to pan and pinch to zoom. `"factory": {"view": "2d"}` starts a game's levels on the map (the editor's Settings has it). Your own 2D games can use the sheets through `procgen.Sheets2D`, as `factory_2d.py` does. The editor has a **2D map** button too: the level from above with the same sprites, where you tap a thing to pick it, drag it to move it (factory pieces snap to tiles), pan and zoom.
+
+A game can also be a **2D role-playing game** (play mode *2D RPG*, `andopy_gui.maker.rpg2d`, on `andopy_gui.jrpg2d` as in the example games). Its world is generated by `procibattle.jrpg`: an overworld, towns whose doors open on an inn, shops, a smith and a chapel, villagers with talk, wares and quests, and dungeons floor by floor down to a boss. Fights are turn based (`procibattle.battle`). The editor's tabs change for it. **Game** sets the view (top-down or isometric), the party (up to four heroes), their level, gold and bag, the first words, and the goal: beat every boss, set a flag, or none. **World** sets the seed, the land (temperate, highlands, river, islands, desert, arctic), the number of towns, dungeons and floors, and the size and how often monsters jump out. It also lists the maps. **Places** puts things on a map by hand: people who say their lines in turn, sell things, give gifts once and set flags; chests; signs; and fights that set a flag when won. The map on the right is drawn as the game draws it: tap *+ person* and then the map, tap a thing to pick it, drag it to move it, drag the map to pan, pinch to zoom. *Play here* starts on the map shown. Scripts get hooks: `on_start`, `on_map`, `on_update`, `on_talk`, `on_use`, `on_battle` and `on_won`, each passed the game.
+
+The modules are `andopy_gui.maker.project` (the format), `presets`, `world` (levels from the generators), `entities` (the built-in behaviours), `activities` (mining, farming, husbandry and crafting), `factory` (belts, machines and building), `modes` (controls and cameras), `loot` (weapons), `climate` (snow, ice and exposure), `runtime` (the game), `editor` and `export`. `tests/maker/test_maker.py` plays each preset and drives the editor offscreen.
+
+## Andopy for PC
+
+The same Python libraries also run on Windows, macOS and Linux, so a program written in Andopy runs unchanged on a PC, the three example games included. `pc/` packages them as `andopy-pc`: `andopy_gui.gl` (windows from GLFW, on desktop OpenGL 3.3 or OpenGL ES 3.0), Dear ImGui, `scene`, `procgen` with the bundled procibattle, `touch` (the mouse is finger 0) and `andopy_audio` (miniaudio on the system's sound output).
+
+```sh
+pip install ./pc                 # from a checkout; or a wheel from the "Andopy for PC" workflow's artifacts
+andopy examples                  # copies the example programs into ./andopy_examples
+andopy run andopy_examples/rpg_village.py
+andopy info                      # what is available: OpenGL, Dear ImGui, sound, Cython
+andopy maker                     # the game maker (andopy maker FOLDER --preset crypt|village|contact|skirmish|frontier|whiteout|homestead|delve|works|claim|bramble)
+andopy play FOLDER               # play a game made with it
+```
+
+Without installing, `python pc/andopy.py run GAME.py` runs a program from a checkout: the native libraries are built on first use with the system's C/C++ compiler (gcc or clang, or MSVC on Windows) into `~/.cache/andopy_pc`.
+
+**Cython.** A wheel compiles the hot modules (mesh math, LOD, noise, pathfinding, the procgen renderer, touch and the GL bindings) with Cython, untyped so they behave exactly as the Python does; a module that won't compile stays Python. `andopy compile GAME.py` compiles a program too, into `__andopy_build__/` beside it, and `andopy run` then uses it for as long as the source is unchanged (`--source` runs the Python). Cython's [pure Python mode](https://cython.readthedocs.io/en/latest/src/tutorial/pure.html) adds C types in Python syntax (`import cython`, `x: cython.double`, `@cython.cfunc`) where a loop needs more; Andopy bundles Cython's shadow module, so the same file still runs uncompiled on the phone. Typed `.pxd` files for the shared modules go in `pc/cython/`.
+
+| Variable | Effect |
+|---|---|
+| `ANDOPY_WINDOW` | Window size, `1280x720`, or `fullscreen` |
+| `ANDOPY_GL_API` | `gl` (OpenGL 3.3 compatibility, the default), `core` (core profile, the default on macOS) or `es` (OpenGL ES 3.0); the others are tried if one fails |
+| `ANDOPY_SCALE` | Pixels per Tk unit (default: the monitor's content scale) |
+| `ANDOPY_VSYNC=0`, `ANDOPY_MSAA=4` | No vsync; multisampling |
+| `ANDOPY_FRAMES`, `ANDOPY_SCREENSHOT` | Stop after N frames, saving the last as a PNG (tests, CI) |
+
+Differences from a phone: plain `tkinter` programs use the PC's real Tk; a GL window holds one view, filling it; keys and the mouse wheel arrive as Tk events (`<Key>`, `<MouseWheel>`); `toast()` prints. Shaders are written for OpenGL ES (`#version 300 es`, or GLSL ES 1.00) and translated for desktop OpenGL. `tests/pc/test_pc.py` tests it all on Xvfb.
+
+## Git and GitHub
+
+*Git…* in the menu works on the repository the open file is in (or the folder shown in the file browser):
+
+- **Clone** any Git repository over HTTPS into the workspace. Public repositories need no account.
+- **Commit** all changes with a message (and push right away if you like), **Pull**, **Push**, **Discard changes**, **History**.
+- **Branches:** switch to a local branch or one that's only on GitHub, or create a new one.
+- **Pull request:** pushes the current branch and opens a pull request into the default branch (or one you name), then links to it.
+- **GitHub account:** paste a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new) with *Contents* and *Pull requests* set to *Read and write* for the repositories you want. It's stored encrypted and only sent to github.com. Commits use the name and email shown there (your GitHub no-reply address by default). Signing in with your browser instead of a token is planned.
+- **Conflicts:** a pull never leaves a half-merged file behind. If your commits and GitHub's change the same lines, nothing is changed and Andopy lists the files; pull again choosing *Keep mine* or *Take theirs* for the clashing lines (all other changes merge normally). Commit your work before pulling.
+
+The assistant has the same abilities as tools (`git_clone`, `git_status`, `git_commit`, `git_pull`, `git_push`, `git_branch`, `git_pull_request`), and asks before each one that downloads, changes files or talks to GitHub. `git_clone` with `vendor` copies a repository's files, or just one folder of it, into your project without Git history: the quick way to use a pure-Python library that isn't on PyPI ("vendor the `rich` package from github.com/Textualize/rich into this project").
+
+Git is built on [JGit](https://www.eclipse.org/jgit/) (EDL 1.0) and needs Android 8.0 or newer. SSH remotes, Git LFS and submodules aren't supported.
+
+## Exporting apps
+
+*Export as app (APK)…* in the menu builds an installable Android app from the open file. The app starts that script the way the Run button does: a tkinter, OpenGL or Dear ImGui window fills the screen once it opens, and text output, `input()` and tracebacks show in a plain console otherwise. The app closes when a windowed program ends without printing anything.
+
+- **What goes in:** every file in the open file's folder and its subfolders (hidden files and `__pycache__` are left out), so data files, images and sounds the program opens by relative path work as before. The packages you installed with pip (numpy…) can be included too. At first start the app copies its files to its own storage, so the program can also write files next to itself.
+- **Name, package and version:** the package name is the app's identity on Android and in stores; by default it's `io.github.balrogbob.andopy.app.<name>`. Raise the version code for every update you want to install over an older one. The choices are kept in the folder (`.andopy_app.json`), with the icon you pick (`.andopy_icon.png`, cropped to a square).
+- **Options:** screen orientation, full screen, keep the screen on, and which devices to build for (arm64 phones and tablets, x86_64 emulators and Chromebooks; one of them makes a smaller APK).
+- **Signing:** apps are signed with a key Andopy makes for you on the first export. Android only installs an update of an app signed with the same key, so use *Save key* to keep a copy of it (a PKCS#12 file, password `andopy`) before you uninstall Andopy or change phones.
+- **Install, share or save** the APK when it's built. Installing needs your permission for Andopy to install apps (Android asks the first time).
+- Programs can tell they run as an exported app: the environment variable `ANDOPY_EXPORTED_APP` is `1`.
+
+It all works offline: Andopy carries a small template app (the `runner` module, without Python), and each export adds the Python runtime and native libraries from Andopy's own APK, your files, a rewritten manifest and a new signature (made with Android's own `apksig`). An exported app for one device type is about 35 MB plus your files (most of it is Python and its standard library). App Bundles (`.aab`) for Google Play are planned.
+
 ## AI assistant
 
 Open it with the ✦ button in the toolbar, then tap ⚙ to choose a model. Nothing is sent anywhere until you set it up.
@@ -78,9 +341,14 @@ Open it with the ✦ button in the toolbar, then tap ⚙ to choose a model. Noth
 What the assistant can do:
 
 - **Edit the open file** with tools: `edit_file` replaces an exact piece of text (the cheap way to make small changes), `insert_text` adds lines, `write_file` rewrites the file and `read_file` reads it, or some of its lines. Edits show up in the editor at once, and Undo reverts them. Models on OpenAI-compatible servers need tool-call support for this (llama.cpp: start `llama-server` with `--jinja`); without it, Andopy turns tools off for that request and the assistant answers with code blocks instead.
-- **Run and debug:** `run_file` runs the open file in the console and gives the assistant the exit status and the end of the output; `read_console` lets it read the newest run's output (a traceback, say) when you ask about an error. Running asks you first: *Allow*, *Allow for this chat* or *Don't allow*. A program waiting for input or showing a window keeps running for you.
+- **Run and debug:** `run_file` runs the open file in the console and gives the assistant the exit status and the end of the output; `read_console` lets it read the newest run's output (a traceback, say) when you ask about an error. Running asks you first: *Allow*, *Allow for this chat* or *Don't allow*. A program waiting for input or showing a window keeps running for you. The assistant can have the console close by itself when the program ends (`close_when_done`), or stop a game or windowed program after a number of seconds (`stop_after_seconds`), so you aren't left closing consoles after its test runs.
+- **Edit and run other files:** `edit_file` and `insert_text` take a `path`, so the assistant changes other files of the project in place instead of rewriting them whole (files outside the open file's folder need your OK). `run_file` with a `path` runs any `.py` file, such as a test script the assistant keeps in the project and reruns after each change. Running a file other than the open one always asks you, even with *Allow everything* on; *Allow for this chat* covers that one file.
+- **Scratch scripts:** `run_scratch` runs a quick test, probe or experiment the assistant writes, from a private scratch file, with your project's folder as the working folder so its modules import. Your files, and the open file, stay untouched. It asks like `run_file`, and the console closes by itself when the script ends.
+- **See the program:** `screenshot` captures the console screen (a tkinter window, Dear ImGui, an OpenGL or 3D view, or the text output) after a delay the assistant picks, so it can check how a GUI or game looks a few seconds in. With `run` it starts the open file first (asking you, like `run_file`). Only Andopy's console is captured, never other apps. Offered to models that can see images: every Claude model, and OpenAI-compatible models when *Model can see images* is on in the settings.
+- **Attach files** with the 📎 button: images and PDFs are shown to the model (PDFs to Claude only), text and code files are included in the message, and any other file is copied to the workspace's `attachments` folder and the model is told where, so your programs can use it. Attachments are kept with the saved chat and deleted with it.
 - **Other files:** `create_file` makes new files (modules, data, assets) in the open file's folder or its subfolders, and `read_file` can read them. Creating files anywhere else, reading files outside that folder, or replacing an existing file asks you first.
-- **Show its work:** reasoning and each tool call appear as collapsed "▸" lines in the answer; tap one to expand it. Claude sends a summary of its thinking; local models' `reasoning_content` and `<think>` sections are shown the same way.
+- **Show its work:** reasoning and each tool call appear as collapsed "▸" lines in the answer; tap one to expand it. To watch it all scroll by, turn on *Show reasoning as it streams* and *Show tool call details* in the assistant settings. Claude sends a summary of its thinking; local models' `reasoning_content` and `<think>` sections are shown the same way.
+- **Allow everything (unsafe):** *Allow everything without asking* in the assistant settings skips every permission question, for long unattended tasks. The assistant can then run code, create and replace files anywhere, download and push to GitHub on its own, so use it for work you trust it with and keep your project in Git. The header shows "⚠ Allow all" while it's on. Running Python files other than the open file and the scratch script still asks you every time.
 - **Tool-call limit:** one reply may make up to 25 rounds of tool calls by default (change it under *Tool calls per reply* in the assistant settings, 1–200). When a reply stops at the limit, say "continue": every tool call and result of earlier replies is sent back with the chat, so the model picks up where it stopped instead of redoing its work.
 - **Regenerate** the last answer (or **Retry** one that failed) with the button under it.
 - **Saved chats:** every conversation is saved on the device as it happens (each message's text, plus the tool calls and results of each answer), and the chat that was open comes back when Andopy restarts, after a crash or an update too. The 🕘 button lists saved chats: tap one to open it, long-press to rename or delete it. After the first answer, the model gives the chat a short title.
@@ -182,13 +450,16 @@ Requirements:
 | --- | --- |
 | Editor screen, file browser, menus | `app/src/main/java/io/github/balrogbob/andopy/MainActivity.kt` |
 | Console screen (runs in the `:runner` process) | `ConsoleActivity.kt` |
-| stdin/stdout bridge between Python and the console | `ConsoleBridge.kt`, `app/src/main/python/andopy_runner.py` |
+| stdin/stdout bridge between Python and the console | `core/.../ConsoleBridge.kt`, `app/src/main/python/andopy_runner.py` |
 | MCP server: service, HTTP/JSON-RPC, tools, settings | `app/src/main/java/io/github/balrogbob/andopy/mcp/` |
 | AI assistant: chat panel, settings, Claude and OpenAI-compatible backends | `app/src/main/java/io/github/balrogbob/andopy/ai/` |
-| GUI toolkit: Android side (views, Tk layout, canvas) | `app/src/main/java/io/github/balrogbob/andopy/gui/` |
+| GUI toolkit: Android side (views, Tk layout, canvas, GL surfaces), shared with exported apps | `core/src/main/java/io/github/balrogbob/andopy/gui/` |
+| Git (JGit) and GitHub: repository operations, token and pull requests, Git screen | `app/src/main/java/io/github/balrogbob/andopy/git/` |
+| App export: binary manifest editing, APK assembly and signing, export dialog | `app/src/main/java/io/github/balrogbob/andopy/export/` |
+| Template of exported apps | `runner/` |
 | GUI toolkit: Python side | `app/src/main/python/andopy_gui/`, `app/src/main/python/tkinter/` |
 | Syntax highlighting setup | `EditorSetup.kt`, `app/src/main/assets/textmate/` |
-| Example scripts copied into the workspace on first start | `app/src/main/assets/examples/` |
+| Example scripts copied into the workspace on first start (and rewritten ones again after an update, the old copy kept as `.bak`) | `app/src/main/assets/examples/` |
 
 Your scripts live in `Android/data/io.github.balrogbob.andopy/files/projects` on the device storage. Packages installed with pip go into the app's private storage.
 
@@ -203,8 +474,8 @@ Ideas for future work:
 - Graphics output: matplotlib plots shown in the app
 - More of Andopy's own GUI API (`andopy_gui`): gestures, Material widgets, layouts beyond Tk
 - Bundled scientific packages for offline use
-- Git integration
-- Projects with a configurable entry point
+- Sign in to GitHub in the browser (OAuth device flow) instead of pasting a token
+- Export to Android App Bundles (`.aab`) for Google Play
 - A signed release build published on GitHub Releases / F-Droid
 
 ## License

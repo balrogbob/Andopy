@@ -1,0 +1,422 @@
+"""Game projects: a folder with game.json (what the game is: its play mode, player, levels and what is in
+them) and the Python scripts that give things their own behaviour.
+
+    from andopy_gui.maker import project
+    p = project.new("games/crawler", preset="crypt")     # a new project from a preset
+    p = project.load("games/crawler")
+    p.levels[0]["generator"]["seed"] = 7
+    p.save()
+
+game.json (format "andopy.game/1"), all positions in metres (y up):
+
+    title, about          the game's name and a line about it
+    mode                  "first_person", "third_person", "commander" (top-down: you command units) or
+                          "rpg2d" (a 2D role-playing game, top-down or isometric: see maker/rpg2d.py; its
+                          world, party and hand-placed things are in "rpg2d", and levels aren't used)
+    player                {"model": {asset, variant, seed}, "health", "speed", "attack": {...},
+                           "viewmodel": {asset, variant} (first person)}
+    army                  commander mode: [{"model", "count", "health", "damage", "range", "speed", "cost"}]
+    loot                  procedural weapons (procibattle.gear; maker/loot.py): {"on", "era" ("auto" follows
+                          each level), "drop_chance", "chest_chance", "luck", "start": {"role", "era",
+                          "rarity"} or None}: foes drop them, chests hold them, traders sell them
+    work                  mining, farming, husbandry, crafting (procibattle.work; maker/activities.py):
+                          {"capacity": the pack's stacks, "tools": [tool, ...] and "items": {resource: n}
+                          to start with, "speed": how fast crops grow, animals get ready, rocks come back}
+    factory               belts and machines (procibattle.factory; maker/factory.py): {"build": the player
+                          may build them (G), "free": at no cost, "pieces": what they may build ([]: all),
+                          "speed": how fast machines work, "view": "3d", or "2d" to start on the 2D map
+                          (maker/map2d.py: sprites from above; M switches)}
+    levels                [level, ...] played in order; a level is
+        name
+        generator         {"asset", "variant", "seed", "params"}: any level asset (LEVEL_ASSETS)
+        encounters        {"on", "level", "difficulty", "density"}: foes, loot, keys and locks placed by
+                          procibattle.encounters (they become entities when the level is played)
+        environment       {"sky", "weather", "music", "ambient", "dark", "temp", "surface", "hazards"}: "auto"
+                          picks for the level; temp is the air in C, surface the snow and ice on the ground,
+                          hazards the cold and heat that drain the player's warmth (maker.climate)
+        goal              "exit" (reach an exit entity, or the level's far end), "objectives" (the
+                          placed objectives: slay the boss, find the relic), "all_foes", "work" (its
+                          work_goal is met), "none"
+        resources         {"rocks", "herbs", "level"}: rocks and herb patches scattered over the level
+                          when it starts, of sources up to that skill level (maker.activities)
+        work_goal         {"gold", "have": {resource: n}, "skills": {skill: level}, "made": {item: n} (by
+                          the level's machines), "text"}: for goal "work"
+        entities          [entity, ...] placed by hand (see ENTITY_KINDS)
+    scripts               Python files (in the project folder) whose classes give entities behaviour
+                          and whose on_start(game), on_level(game, level), on_update(game, dt) are called
+
+An entity: {"id", "name", "kind", "model": {asset, variant, seed} or None, "pos": [x, y, z], "yaw" (degrees),
+"scale", "props": {...}, "script": "file.py:ClassName" or "", "anchor": ""}. With an anchor ("start", "far",
+"centre" or "spot:<name>:<k>", a spot of the level model) pos is an offset from it, so an entity keeps its
+place however the level comes out. Positions are put on the nearest floor when the level is played.
+"""
+
+import copy
+import json
+import os
+import re
+
+FORMAT = "andopy.game/1"
+MODES = ("first_person", "third_person", "commander", "rpg2d")
+MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "commander": "Commander (RTS)",
+              "rpg2d": "2D RPG (top-down or isometric)"}
+
+# level assets the maker offers, with a label; any other walkable asset id works in game.json too
+LEVEL_ASSETS = [
+    ("dungeon/dungeon", "Dungeon level"), ("castle/castle", "Castle"), ("castle/keep", "Castle keep"),
+    ("tomb/tomb", "Tomb"), ("tomb/pyramid", "Pyramid"), ("walkable/medieval", "Medieval building"),
+    ("walkable/modern", "Modern building"), ("walkable/megablock", "Cyber megablock"),
+    ("walkable/mall", "Mall"), ("walkable/school", "School"), ("walkable/hospital", "Hospital"),
+    ("walkable/station", "Emergency station"), ("walkable/ship", "Ship"), ("walkable/spaceship", "Spaceship"),
+    ("arena/interior", "RTS arena"), ("interior/room", "Room"), ("region/medieval", "Medieval region"),
+    ("region/western", "Western region"), ("region/modern", "Modern region"), ("region/cyber", "Cyber region"),
+    ("region/alien", "Alien settlement"), ("landing/site", "Planet landing site"),
+    ("voxel/world", "Voxel world (blocks)"),
+]
+OUTDOOR_KITS = ("region", "landing", "sports", "voxel")
+SKIES = ("auto", "day", "dawn", "dusk", "night", "overcast", "storm")
+WEATHERS = ("none", "drizzle", "rain", "storm", "snow", "blizzard", "hail", "fog", "sandstorm", "ashfall",
+            "embers", "autumn")
+GOALS = ("exit", "objectives", "all_foes", "work", "none")
+DIFFICULTIES = ("easy", "normal", "hard")
+
+# kind -> (what it is, its props and their defaults)
+ENTITY_KINDS = {
+    "prop": ("Scenery: a model that stands there (it blocks the way if solid)", {"solid": True}),
+    "enemy": ("A foe: wakes when you come near, chases and attacks; drops gold",
+              {"health": 30, "damage": 8, "speed": 2.8, "range": 1.6, "aggro": 12.0, "gold": 5, "boss": False,
+               "team": "red"}),
+    "npc": ("A person to talk to (USE): lines, or a generated character with a dialogue tree and a shop; "
+            "trade (a profession: miner, farmer...) makes them buy and sell work goods",
+            {"role": "villager", "lines": [], "generated": True, "shop": False, "trade": ""}),
+    "pickup": ("Something to pick up by walking over it: gold, health or a key",
+               {"gold": 10, "heal": 0, "key": "", "item": ""}),
+    "chest": ("A chest to open (USE): gold and items; locked chests need their key",
+              {"gold": 25, "key": ""}),
+    "exit": ("Where the level ends: walk in to go on (to the next level, or a named one)", {"to": "next"}),
+    "light": ("A point light", {"color": [1.0, 0.8, 0.5], "range": 8.0}),
+    "base": ("Commander mode: a base that trains units (your team) or sends waves (the enemy)",
+             {"team": "blue", "health": 400, "trains": [], "every": 25.0}),
+    "unit": ("Commander mode: a unit on a team", {"team": "blue", "health": 40, "damage": 6, "range": 8.0,
+                                                  "speed": 3.0}),
+    "start": ("Where the player starts (instead of the level's own start)", {}),
+    # work (maker.activities): mining, farming, husbandry, crafting
+    "rock": ("A rock or ore vein to mine (USE, with a pickaxe): gives ore and stone, comes back later",
+             {"source": "copper_vein", "regrow": 0.0}),
+    "herb": ("An herb patch to pick (USE): grows back", {"source": "redleaf_patch", "regrow": 0.0}),
+    "plot": ("A field to farm (USE): sow seeds with a hoe, water them, harvest them when ripe",
+             {"crop": "", "planted": "", "wet": 0.0}),
+    "animal": ("A farm animal: roams and grazes; feed it (USE), then milk, shear or collect from it",
+               {"animal": "dappled_cow", "wander": 4.0, "young": False, "ready": True}),
+    "station": ("A crafting station (USE): smelter, anvil, mill, oven... makes things from your pack",
+                {"station": "workbench", "lit": True, "recipes": []}),
+    # factory (maker.factory): on a grid of 1 m tiles, facing their yaw rounded to a side
+    "machine": ("A factory machine: drill (on a rock), furnace, assembler, crate, hopper or splitter",
+                {"machine": "furnace", "recipe": ""}),
+    "belt": ("A run of conveyor belt from here along its yaw: carries things (and you) forward",
+             {"length": 4, "fast": False}),
+    "rail": ("A run of rail from here along its yaw: rails beside each other join up, turning corners",
+             {"length": 4}),
+    "cart": ("A cart on the rail here: it runs to the end of the line, loads and unloads there; ride it",
+             {"auto": True}),
+}
+DEFAULT_MODELS = {
+    "prop": {"asset": "medieval/prop", "variant": None, "seed": 0},
+    "enemy": {"asset": "creatures/humanoid", "variant": "goblin", "seed": 0},
+    "npc": {"asset": "characters/fantasy", "variant": "peasant", "seed": 1},
+    "pickup": {"asset": "items/consumable", "variant": "health_potion", "seed": 0},
+    "chest": {"asset": "items/treasure", "variant": "chest", "seed": 3},
+    "exit": None, "light": None, "start": None,
+    "base": {"asset": "rts/building", "variant": "hq", "seed": 0},
+    "unit": {"asset": "rts/soldier", "variant": None, "seed": 0},
+    "rock": {"asset": "work/rock", "variant": "copper_vein", "seed": 0},
+    "herb": {"asset": "work/herb", "variant": "redleaf_patch", "seed": 0},
+    "plot": {"asset": "work/field", "variant": "plot", "seed": 0, "params": {"cells": 3, "rows": 3}},
+    "animal": {"asset": "work/animal", "variant": "dappled_cow", "seed": 1},
+    "station": {"asset": "work/station", "variant": "workbench", "seed": 0},
+    "machine": {"asset": "factory/machine", "variant": "furnace", "seed": 0},
+    "belt": {"asset": "factory/belt", "variant": "belt", "seed": 0},
+    "rail": {"asset": "factory/rail", "variant": "rail", "seed": 0},
+    "cart": {"asset": "factory/cart", "variant": "cart", "seed": 0},
+}
+# the prop that says which variant a work kind's model is (the editor keeps them in step)
+WORK_VARIANT = {"rock": "source", "herb": "source", "animal": "animal", "station": "station", "machine": "machine"}
+
+
+# the 2D RPG mode's settings (maker/rpg2d.py plays and edits them)
+VIEWS_2D = ("topdown", "iso")
+CLASSES_2D = ("knight", "guard", "archer", "mage", "rogue", "cleric", "barbarian")
+GOALS_2D = ("bosses", "flag", "none")
+PLACE_KINDS = ("person", "chest", "sign", "fight")
+DEFAULTS_2D = {
+    "view": "topdown",
+    "world": {"seed": 1, "style": "temperate", "towns": 2, "dungeons": 2, "floors": 2, "size": 56},
+    "party": ["knight", "mage", "cleric"],
+    "level": 1, "gold": 60, "items": {"health_potion": 3, "mana_potion": 1},
+    "encounters": 1.0, "intro": "", "goal": "bosses", "goal_flag": "", "won_text": "",
+    "places": [],
+}
+PLACE_PROPS = {
+    "person": {"variant": "peasant", "role": "villager", "lines": ["Good day to you."], "sells": [], "wander": 0,
+               "flag": "", "gives": {"gold": 0, "items": []}},
+    "chest": {"gold": 25, "items": ["health_potion"]},
+    "sign": {"text": "North: the old road."},
+    "fight": {"foes": ["wolf"], "level": 2, "flag": ""},
+}
+
+
+def rpg2d_settings(data):
+    """A game.json dict's "rpg2d" part, with anything missing filled in (in place)."""
+    st = data.setdefault("rpg2d", {})
+    for k, v in DEFAULTS_2D.items():
+        st.setdefault(k, copy.deepcopy(v))
+    for k, v in DEFAULTS_2D["world"].items():
+        st["world"].setdefault(k, v)
+    for p in st["places"]:
+        for k, v in PLACE_PROPS.get(p.get("kind"), {}).items():
+            p.setdefault("props", {}).setdefault(k, copy.deepcopy(v))
+    return st
+
+
+def validate_rpg2d(st):
+    """Problems with a "rpg2d" dict (a list of strings)."""
+    out = []
+    if st.get("view") not in VIEWS_2D:
+        out.append(f"rpg2d.view should be one of {VIEWS_2D}")
+    if not st.get("party") or len(st["party"]) > 4 or any(c not in CLASSES_2D for c in st["party"]):
+        out.append(f"rpg2d.party should be 1-4 of {CLASSES_2D}")
+    if st.get("goal") not in GOALS_2D:
+        out.append(f"rpg2d.goal should be one of {GOALS_2D}")
+    ids = set()
+    for p in st.get("places", []):
+        if p.get("kind") not in PLACE_KINDS:
+            out.append(f"rpg2d place {p.get('id')!r}: kind should be one of {PLACE_KINDS}")
+        if p.get("id") in ids:
+            out.append(f"rpg2d: two places have the id {p.get('id')!r}")
+        ids.add(p.get("id"))
+        if len(p.get("cell", [])) != 2 or not p.get("map"):
+            out.append(f"rpg2d place {p.get('id')!r} needs a map and cell [x, y]")
+    return out
+
+
+def new_place(st, kind, map_id, cell, name=None):
+    """A new place on a map of a "rpg2d" dict (added to its places)."""
+    used = {p["id"] for p in st["places"]}
+    k = len(used) + 1
+    while f"p{k}" in used:
+        k += 1
+    p = {"id": f"p{k}", "kind": kind, "map": map_id, "cell": [int(cell[0]), int(cell[1])],
+         "name": name or {"person": "Villager", "chest": "Chest", "sign": "Sign", "fight": "Ambush"}[kind],
+         "props": copy.deepcopy(PLACE_PROPS[kind])}
+    st["places"].append(p)
+    return p
+
+
+def level_label(asset_id):
+    return dict(LEVEL_ASSETS).get(asset_id, asset_id)
+
+
+def is_outdoor(asset_id):
+    return asset_id.split("/")[0] in OUTDOOR_KITS
+
+
+def new_level(name="Level", asset="dungeon/dungeon", variant=None, seed=0, params=None):
+    return {"name": name, "generator": {"asset": asset, "variant": variant, "seed": seed, "params": dict(params or {})},
+            "encounters": {"on": True, "level": 1, "difficulty": "normal", "density": 0.6},
+            "environment": {"sky": "auto", "weather": "none", "music": "auto", "ambient": "auto", "dark": "auto",
+                            "temp": "auto", "surface": "auto", "hazards": "auto"},
+            "goal": "exit", "entities": [], "resources": {"rocks": 0, "herbs": 0, "level": 1},
+            "work_goal": {"gold": 0, "have": {}, "skills": {}, "made": {}, "text": ""}}
+
+
+def new_entity(kind, pos=(0.0, 0.0, 0.0), name=None, model="default", yaw=0.0, entity_id=None, **props):
+    if kind not in ENTITY_KINDS:
+        raise ValueError(f"unknown entity kind {kind!r}: use one of {sorted(ENTITY_KINDS)}")
+    p = dict(copy.deepcopy(ENTITY_KINDS[kind][1]))
+    p.update(props)
+    return {"id": entity_id or "", "name": name or kind.capitalize(), "kind": kind,
+            "model": copy.deepcopy(DEFAULT_MODELS.get(kind)) if model == "default" else model,
+            "pos": [float(v) for v in pos], "yaw": float(yaw), "scale": 1.0, "props": p, "script": "", "anchor": ""}
+
+
+def default_data(mode="first_person", title="My game"):
+    return {
+        "format": FORMAT, "title": title, "about": "", "mode": mode,
+        "player": {"model": {"asset": "characters/fantasy", "variant": "knight", "seed": 1}, "health": 100,
+                   "speed": 4.5, "attack": {"kind": "bolt" if mode == "first_person" else "melee", "damage": 10,
+                                            "rate": 0.5, "range": 1.8},
+                   "viewmodel": {"asset": "fps/magic", "variant": "staff"} if mode == "first_person" else None},
+        "army": [],
+        "loot": {"on": True, "era": "auto", "drop_chance": 0.25, "chest_chance": 0.6, "luck": 0.0, "start": None},
+        "work": {"capacity": 24, "tools": [], "items": {}, "speed": 1.0},
+        "factory": {"build": False, "free": False, "pieces": [], "speed": 1.0, "view": "3d"},
+        "levels": [new_level("Level 1")],
+        "scripts": [],
+        # the editor's own settings (no effect on the game): keep_height stops a dragged thing
+        # jumping more than max_jump metres up or down (onto a table top, off a ledge)
+        "editor": {"keep_height": False, "max_jump": 1.5},
+    }
+
+
+class Project:
+    """A game project: data (the game.json dict) and folder (where it lives; None for one not saved)."""
+
+    def __init__(self, data=None, folder=None):
+        self.data = data if data is not None else default_data()
+        self.folder = folder
+        fill_defaults(self.data)
+
+    # shortcuts
+    @property
+    def title(self):
+        return self.data["title"]
+
+    @property
+    def mode(self):
+        return self.data["mode"]
+
+    @property
+    def levels(self):
+        return self.data["levels"]
+
+    @property
+    def player(self):
+        return self.data["player"]
+
+    def path(self, *parts):
+        return os.path.join(self.folder or ".", *parts)
+
+    def save(self, folder=None):
+        """Writes game.json (and makes the folder and its scripts folder)."""
+        if folder:
+            self.folder = folder
+        if not self.folder:
+            raise ValueError("the project has no folder: save(folder)")
+        os.makedirs(self.path("scripts"), exist_ok=True)
+        problems = validate(self.data)
+        if problems:
+            raise ValueError("game.json isn't valid: " + "; ".join(problems))
+        tmp = self.path("game.json.part")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self.data, f, indent=1)
+        os.replace(tmp, self.path("game.json"))
+        return self.path("game.json")
+
+    def copy(self):
+        return Project(copy.deepcopy(self.data), self.folder)
+
+    def next_id(self, level):
+        """A new entity id, unique in the level."""
+        used = {e["id"] for e in level["entities"]}
+        k = len(used) + 1
+        while f"e{k}" in used:
+            k += 1
+        return f"e{k}"
+
+    def add_entity(self, level, kind, pos, **kw):
+        e = new_entity(kind, pos, entity_id=self.next_id(level), **kw)
+        level["entities"].append(e)
+        return e
+
+    def script_paths(self):
+        return [self.path(s) for s in self.data.get("scripts", [])]
+
+
+def fill_defaults(data):
+    """Fills in what an older or hand-written game.json leaves out (in place)."""
+    base = default_data(data.get("mode", "first_person"), data.get("title", "My game"))
+    for k, v in base.items():
+        data.setdefault(k, copy.deepcopy(v))
+    for k, v in base["editor"].items():
+        data["editor"].setdefault(k, v)
+    for part in ("loot", "work", "factory"):
+        for k, v in base[part].items():
+            data[part].setdefault(k, copy.deepcopy(v))
+    for k, v in base["player"].items():
+        data["player"].setdefault(k, copy.deepcopy(v))
+    for k, v in base["player"]["attack"].items():
+        data["player"]["attack"].setdefault(k, v)
+    if data.get("mode") == "rpg2d":
+        rpg2d_settings(data)
+    for i, lv in enumerate(data["levels"]):
+        ref = new_level(f"Level {i + 1}")
+        for k, v in ref.items():
+            lv.setdefault(k, copy.deepcopy(v))
+        for part in ("generator", "encounters", "environment", "resources", "work_goal"):
+            for k, v in ref[part].items():
+                lv[part].setdefault(k, v)
+        for e in lv["entities"]:
+            ref_e = new_entity(e.get("kind", "prop"))
+            for k, v in ref_e.items():
+                e.setdefault(k, copy.deepcopy(v))
+            for k, v in ENTITY_KINDS.get(e["kind"], ("", {}))[1].items():
+                e["props"].setdefault(k, copy.deepcopy(v))
+    return data
+
+
+def validate(data):
+    """Problems with a game.json dict, as a list of strings (empty: it's fine)."""
+    out = []
+    if data.get("format") != FORMAT:
+        out.append(f"format should be {FORMAT!r}")
+    if data.get("mode") not in MODES:
+        out.append(f"mode should be one of {MODES}")
+    if not data.get("levels"):
+        out.append("a game needs at least one level")
+    if data.get("mode") == "rpg2d":
+        out += validate_rpg2d(data.get("rpg2d") or {})
+    names = set()
+    for i, lv in enumerate(data.get("levels", [])):
+        gen = lv.get("generator", {})
+        if not gen.get("asset") or "/" not in gen["asset"]:
+            out.append(f"level {i + 1}: generator.asset should be a kit/asset id")
+        if lv.get("goal") not in GOALS:
+            out.append(f"level {i + 1}: goal should be one of {GOALS}")
+        if lv.get("name") in names:
+            out.append(f"level {i + 1}: two levels are called {lv.get('name')!r}")
+        names.add(lv.get("name"))
+        ids = set()
+        for e in lv.get("entities", []):
+            if e.get("kind") not in ENTITY_KINDS:
+                out.append(f"level {i + 1}: entity {e.get('id')!r} has an unknown kind {e.get('kind')!r}")
+            if e.get("id") in ids:
+                out.append(f"level {i + 1}: two entities have the id {e.get('id')!r}")
+            ids.add(e.get("id"))
+            if len(e.get("pos", [])) != 3:
+                out.append(f"level {i + 1}: entity {e.get('id')!r} needs pos [x, y, z]")
+            if e.get("script") and ":" not in e["script"]:
+                out.append(f"level {i + 1}: entity {e.get('id')!r}: script should be 'file.py:ClassName'")
+    return out
+
+
+def load(folder):
+    """The project in folder (its game.json)."""
+    path = folder if folder.endswith(".json") else os.path.join(folder, "game.json")
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    problems = validate(fill_defaults(data))
+    if problems:
+        raise ValueError(f"{path}: " + "; ".join(problems))
+    return Project(data, os.path.dirname(os.path.abspath(path)))
+
+
+def slug(text):
+    return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_") or "game"
+
+
+def new(folder, preset=None, title=None):
+    """A new project in folder (made, with game.json and scripts/), empty or from a preset (see presets)."""
+    from andopy_gui.maker import presets
+    if preset:
+        p = presets.make(preset)
+    else:
+        p = Project(default_data(title=title or "My game"))
+    if title:
+        p.data["title"] = title
+    p.folder = os.path.abspath(folder)
+    os.makedirs(p.path("scripts"), exist_ok=True)
+    for name, text in (presets.scripts(preset) if preset else {}).items():
+        with open(p.path("scripts", name), "w", encoding="utf-8") as f:
+            f.write(text)
+    p.save()
+    return p

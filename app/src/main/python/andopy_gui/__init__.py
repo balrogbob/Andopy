@@ -15,6 +15,10 @@ __all__ = ["GuiUnavailable", "available", "connection", "toast"]
 
 def toast(text):
     """Shows ``text`` briefly in a small popup at the bottom of the screen."""
+    from andopy_gui import _platform
+    if _platform.desktop():  # Andopy for PC: no toasts, so a line on the console
+        print(f"[{text}]")
+        return
     c = connection()
     c.send({"op": "toast", "text": str(text)})
     c.flush()

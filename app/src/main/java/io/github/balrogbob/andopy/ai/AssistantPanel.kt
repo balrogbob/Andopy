@@ -45,8 +45,10 @@ class AssistantPanel(
     private val openSettings: () -> Unit,
     /** The open file, when it's a file in storage. */
     private val currentFile: () -> java.io.File? = { null },
-    /** Runs the open file in the console (main thread); returns why it couldn't, or null. */
-    private val runFile: () -> String? = { "Running isn't available here." },
+    /** Starts the open file or a scratch script in the console (main thread); returns why it couldn't, or null. */
+    private val runFile: (ProjectTools.RunRequest) -> String? = { "Running isn't available here." },
+    /** Saves the open file if it has unsaved changes (main thread). */
+    private val saveFile: () -> Unit = {},
 ) {
     /** One message. [fileContext] is sent with the newest question only and is not saved. */
     private class Entry(
@@ -60,6 +62,8 @@ class AssistantPanel(
         val tail: String = "",
         /** Why the answer ended early: "tool_limit", "stopped", "error" or "truncated". */
         val stop: String? = null,
+        /** Files attached to a question. */
+        val attachments: List<Attachment> = emptyList(),
     ) {
         /** The text as the model sees it, for answers saved before tool rounds were kept: it names the tools used. */
         fun requestText(): String {
@@ -104,7 +108,20 @@ class AssistantPanel(
     private val userAgent = andopyUserAgent(activity)
     private val editorTools = EditorTools(editor, fileName)
     private val skillsDialog = SkillsDialog(activity)
-    private val projectTools = ProjectTools(activity, currentFile, runFile, ::askPermission)
+    private val projectTools = ProjectTools(
+        activity, currentFile, runFile, ::askPermission,
+        askAlways = { kind, title, message -> askPermission(kind, title, message, evenIfAllowAll = true) },
+    ) { cancelRequested }
+    private val gitTools = GitTools(activity, currentFile, saveFile, ::askPermission)
+
+    /** Files attached to the message being written, shown as chips above the input. */
+    private val pending = ArrayList<Attachment>()
+    private val attachmentRow: LinearLayout = root.findViewById(R.id.ai_attachments)
+    private val attachmentScroll: View = root.findViewById(R.id.ai_attachments_scroll)
+    private var importing = 0
+    private val attachLauncher = activity.registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris -> if (uris.isNotEmpty()) importAttachments(uris) }
 
     /** What the user allowed for the rest of this chat ("Allow for this chat"). */
     private val grants = java.util.Collections.synchronizedSet(HashSet<String>())
@@ -128,12 +145,28 @@ class AssistantPanel(
         root.findViewById<ImageButton>(R.id.ai_history).setOnClickListener { showConversations() }
         root.findViewById<ImageButton>(R.id.ai_skills).setOnClickListener { skillsDialog.show() }
         send.setOnClickListener {
-            if (busy) cancel() else {
+            if (busy) cancel() else if (importing > 0) {
+                toast(R.string.ai_attach_wait)
+            } else {
                 val text = input.text.toString().trim()
-                if (text.isNotEmpty()) {
+                if (text.isNotEmpty() || pending.isNotEmpty()) {
+                    if (!settings.isConfigured) {
+                        openSettings()
+                        return@setOnClickListener
+                    }
+                    val files = pending.toList()
                     input.text.clear()
-                    ask(text)
+                    pending.clear()
+                    showPending()
+                    ask(text, attachments = files)
                 }
+            }
+        }
+        root.findViewById<ImageButton>(R.id.ai_attach).setOnClickListener {
+            try {
+                attachLauncher.launch(arrayOf("*/*"))
+            } catch (e: android.content.ActivityNotFoundException) {
+                toast(R.string.no_file_picker)
             }
         }
         includeFile.isChecked = settings.includeFile
@@ -154,11 +187,15 @@ class AssistantPanel(
 
     /** Called after the settings dialog closes. */
     fun refreshHeader() {
-        subtitle.text = if (settings.isConfigured) settings.describe() else activity.getString(R.string.ai_not_configured)
+        subtitle.text = when {
+            !settings.isConfigured -> activity.getString(R.string.ai_not_configured)
+            settings.allowAll -> "⚠ " + activity.getString(R.string.ai_allow_all_on) + " · " + settings.describe()
+            else -> settings.describe()
+        }
     }
 
     /** Sends [prompt] as the user's next message. */
-    fun ask(prompt: String, forceIncludeFile: Boolean = false) {
+    fun ask(prompt: String, forceIncludeFile: Boolean = false, attachments: List<Attachment> = emptyList()) {
         if (busy) return
         if (!settings.isConfigured) {
             openSettings()
@@ -170,8 +207,8 @@ class AssistantPanel(
 
         val attach = forceIncludeFile || includeFile.isChecked
         val context = if (attach) fileContext() else null
-        history.add(Entry(ChatMessage.Role.USER, prompt, context))
-        addUserBubble(prompt, attached = context != null)
+        history.add(Entry(ChatMessage.Role.USER, prompt, context, attachments = attachments))
+        addUserBubble(prompt, attached = context != null, attachments = attachments)
         persist()
         startReply()
     }
@@ -201,6 +238,7 @@ class AssistantPanel(
         scrollToBottom()
 
         val request = buildRequest()
+        val seesImages = settings.canSeeImages
         val chat = ChatBackend.create(settings, userAgent)
         val conversation = conversationId
         backend = chat
@@ -230,7 +268,9 @@ class AssistantPanel(
                     Skills.TOOL_NAME -> readSkill(input)
                     Skills.WRITE_TOOL_NAME -> writeSkill(input)
                     in ProjectTools.NAMES -> projectTools.call(name, input)
+                    in GitTools.NAMES -> gitTools.call(name, input)
                     "read_file" -> projectTools.readOther(input) ?: editorTools.call(name, input)
+                    "edit_file", "insert_text" -> projectTools.editOther(name, input) ?: editorTools.call(name, input)
                     else -> editorTools.call(name, input)
                 }
                 turn.queue(Kind.TOOL, result)
@@ -246,7 +286,9 @@ class AssistantPanel(
             try {
                 // The user's skills can change between requests, so they're read each time (off the main thread).
                 val skills = Skills.all(activity)
-                note = chat.run(systemPrompt(skills), request, conversation, editorTools.tools + projectTools.tools + Skills.tools(skills), listener)
+                // Screenshots are only offered to models that can see them.
+                val project = projectTools.tools.filter { it.name != ProjectTools.SCREENSHOT || seesImages }
+                note = chat.run(systemPrompt(skills), request, conversation, editorTools.tools + project + gitTools.tools + Skills.tools(skills), listener)
             } catch (e: ChatException) {
                 error = e.message
             } catch (e: Exception) {
@@ -332,8 +374,8 @@ class AssistantPanel(
 
     /** Saves the open chat, including a question still waiting for (or without) an answer. */
     private fun persist() {
-        val saved = history.map { ChatStore.Message(it.role, it.text, it.tools, it.steps, it.tail, it.stop) } +
-            listOfNotNull(failedQuestion?.let { ChatStore.Message(it.role, it.text) })
+        val saved = history.map { ChatStore.Message(it.role, it.text, it.tools, it.steps, it.tail, it.stop, it.attachments) } +
+            listOfNotNull(failedQuestion?.let { ChatStore.Message(it.role, it.text, attachments = it.attachments) })
         if (saved.isEmpty()) return
         val now = System.currentTimeMillis()
         if (chatCreated == 0L) chatCreated = now
@@ -357,13 +399,13 @@ class AssistantPanel(
         for (m in chat.messages) {
             when (m.role) {
                 ChatMessage.Role.USER -> {
-                    history.add(Entry(m.role, m.text, null))
-                    addUserBubble(m.text, attached = false)
+                    history.add(Entry(m.role, m.text, null, attachments = m.attachments))
+                    addUserBubble(m.text, attached = false, attachments = m.attachments)
                 }
                 ChatMessage.Role.ASSISTANT -> {
                     history.add(Entry(m.role, m.text, null, m.tools, m.steps, m.tail, m.stop))
                     val turn = TurnView()
-                    turn.showSaved(m.text, m.tools)
+                    turn.showSaved(m.text, m.tools, m.steps.flatMap { st -> st.results.flatMap { it.media } })
                     messages.addView(turn.root)
                     lastTurn = turn
                 }
@@ -373,7 +415,7 @@ class AssistantPanel(
             // The app stopped before this question was answered: offer to send it again.
             failedQuestion = history.removeAt(history.size - 1)
             val turn = TurnView()
-            turn.showSaved("", emptyList())
+            turn.showSaved("", emptyList(), emptyList())
             turn.notice(activity.getString(R.string.ai_unanswered), isError = false)
             messages.addView(turn.root)
             lastTurn = turn
@@ -524,10 +566,140 @@ class AssistantPanel(
             if (e.role == ChatMessage.Role.ASSISTANT) {
                 e.requestMessages()
             } else {
-                val content = if (i == lastUser && e.fileContext != null) e.fileContext + "\n\n" + e.text else e.text
-                listOf(ChatMessage(e.role, content))
+                val parts = listOfNotNull(
+                    attachmentText(e.attachments),
+                    if (i == lastUser) e.fileContext else null,
+                    e.text.ifBlank { null },
+                )
+                val media = e.attachments.filter { it.kind == Attachment.Kind.IMAGE || it.kind == Attachment.Kind.PDF }
+                    .map { it.toMedia() }
+                listOf(ChatMessage(e.role, parts.joinToString("\n\n").ifEmpty { "(see the attachment)" }, media = media))
             }
         }
+    }
+
+    /** Attached text files written into the message, and where other attached files were saved. */
+    private fun attachmentText(attachments: List<Attachment>): String? {
+        val out = ArrayList<String>()
+        for (a in attachments) {
+            when (a.kind) {
+                Attachment.Kind.TEXT -> {
+                    val body = runCatching { java.io.File(a.path).readText() }.getOrNull()
+                    out.add(
+                        if (body == null) "[Attached file `${a.name}`: no longer available]"
+                        else "Attached file `${a.name}`:\n```${fenceLanguage(a.name)}\n${body.trimEnd()}\n```",
+                    )
+                }
+                Attachment.Kind.FILE -> out.add(
+                    "[Attached file `${a.name}` (${MediaStore.describeSize(a.size)}, ${a.mime}): saved at ${a.path} " +
+                        "so programs can open it.]",
+                )
+                else -> {}
+            }
+        }
+        return if (out.isEmpty()) null else out.joinToString("\n\n")
+    }
+
+    private fun fenceLanguage(name: String) = when (name.substringAfterLast('.', "").lowercase()) {
+        "py", "pyw" -> "python"
+        "json" -> "json"
+        "md" -> "markdown"
+        "csv" -> "csv"
+        "html", "htm" -> "html"
+        "xml" -> "xml"
+        "toml" -> "toml"
+        "yaml", "yml" -> "yaml"
+        else -> ""
+    }
+
+    private fun importAttachments(uris: List<android.net.Uri>) {
+        importing++
+        thread(name = "attach", isDaemon = true) {
+            val added = ArrayList<Attachment>()
+            val errors = ArrayList<String>()
+            for (uri in uris) {
+                try {
+                    added.add(MediaStore.import(activity, uri))
+                } catch (e: Exception) {
+                    errors.add(activity.getString(R.string.ai_attach_failed, uri.lastPathSegment ?: "file", e.message ?: e.toString()))
+                }
+            }
+            handler.post {
+                importing--
+                pending.addAll(added)
+                showPending()
+                errors.firstOrNull()?.let { Toast.makeText(activity, it, Toast.LENGTH_LONG).show() }
+                if (added.any { it.kind == Attachment.Kind.IMAGE } && !settings.canSeeImages) {
+                    Toast.makeText(activity, R.string.ai_attach_no_vision, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    /** The chips of files waiting to be sent; tapping one removes it. */
+    private fun showPending() {
+        attachmentRow.removeAllViews()
+        attachmentScroll.visibility = if (pending.isEmpty()) View.GONE else View.VISIBLE
+        for (a in pending.toList()) {
+            val chip = LayoutInflater.from(activity).inflate(R.layout.item_ai_action, attachmentRow, false) as TextView
+            chip.text = a.label() + "  ✕"
+            chip.contentDescription = activity.getString(R.string.ai_attach_remove, a.name)
+            chip.setOnClickListener {
+                pending.remove(a)
+                // Not sent: its copy in the app's storage isn't needed.
+                MediaStore.deleteAll(activity, listOf(a.path))
+                showPending()
+            }
+            attachmentRow.addView(chip)
+        }
+    }
+
+    /** A row of small previews of [images]; tapping one shows it full size. */
+    private fun thumbnails(images: List<Media>): View? {
+        val shown = images.filter { it.isImage && it.exists() }
+        if (shown.isEmpty()) return null
+        val row = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(10), dp(2), dp(10), dp(6))
+        }
+        for (m in shown) {
+            val bitmap = decodeSampled(m.path, dp(THUMB_DP)) ?: continue
+            row.addView(android.widget.ImageView(activity).apply {
+                setImageBitmap(bitmap)
+                adjustViewBounds = true
+                maxHeight = dp(THUMB_DP)
+                contentDescription = m.name
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(THUMB_DP)).apply {
+                    marginEnd = dp(6)
+                }
+                setOnClickListener { showImage(m) }
+            })
+        }
+        return if (row.childCount == 0) null else HorizontalScrollView(activity).apply { addView(row) }
+    }
+
+    private fun showImage(m: Media) {
+        val metrics = activity.resources.displayMetrics
+        val bitmap = decodeSampled(m.path, maxOf(metrics.widthPixels, metrics.heightPixels)) ?: return
+        val view = android.widget.ImageView(activity).apply {
+            setImageBitmap(bitmap)
+            adjustViewBounds = true
+        }
+        androidx.appcompat.app.AlertDialog.Builder(activity)
+            .setTitle(m.name)
+            .setView(view)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
+    }
+
+    /** Decodes an image no larger than about [maxEdge] pixels, to keep memory low. */
+    private fun decodeSampled(path: String, maxEdge: Int): android.graphics.Bitmap? {
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeFile(path, bounds)
+        if (bounds.outWidth <= 0) return null
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxEdge) sample *= 2
+        return android.graphics.BitmapFactory.decodeFile(path, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
     }
 
     private fun fileContext(): String? {
@@ -552,10 +724,11 @@ class AssistantPanel(
 
     /**
      * Asks the user whether the assistant may do something; blocks the calling (background) thread.
-     * "Allow for this chat" remembers [kind] until the chat changes.
+     * "Allow for this chat" remembers [kind] until the chat changes. "Allow everything" in the settings
+     * answers yes without asking, except with [evenIfAllowAll] (running files other than the open one).
      */
-    private fun askPermission(kind: String, title: String, message: String): Boolean {
-        if (kind in grants) return true
+    private fun askPermission(kind: String, title: String, message: String, evenIfAllowAll: Boolean = false): Boolean {
+        if ((settings.allowAll && !evenIfAllowAll) || kind in grants) return true
         if (cancelRequested) return false
         val done = java.util.concurrent.CountDownLatch(1)
         var answer = 0 // 0 no, 1 once, 2 for this chat
@@ -696,7 +869,7 @@ class AssistantPanel(
 
         private fun thinking(delta: String) {
             endText()
-            val section = thought ?: Collapsible(activity.getString(R.string.ai_thinking_now), italic = true).also {
+            val section = thought ?: Collapsible(activity.getString(R.string.ai_thinking_now), italic = true, startExpanded = settings.expandThinking).also {
                 add(it.view)
                 thought = it
             }
@@ -707,9 +880,10 @@ class AssistantPanel(
             endText()
             endThought()
             val error = result.outcome.isError
-            val section = Collapsible("🔧 " + result.title, monospace = true, error = error)
+            val section = Collapsible("🔧 " + result.title, monospace = true, error = error, startExpanded = settings.expandTools)
             section.setBody(diffColored(result.detail))
             add(section.view)
+            thumbnails(result.outcome.media)?.let { add(it) }
             toolNotes.add(if (error) "${result.title}: ${result.outcome.text}" else result.title)
         }
 
@@ -737,7 +911,7 @@ class AssistantPanel(
         fun tools(): List<String> = toolNotes.toList()
 
         /** Shows a saved answer: its tool calls as lines, then its text. */
-        fun showSaved(text: String, tools: List<String>) {
+        fun showSaved(text: String, tools: List<String>, images: List<Media>) {
             root.removeView(waiting)
             for (t in tools) {
                 root.addView(TextView(activity).apply {
@@ -748,6 +922,7 @@ class AssistantPanel(
                 })
             }
             toolNotes.addAll(tools)
+            thumbnails(images)?.let { root.addView(it) }
             if (text.isNotEmpty()) {
                 val box = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
                 renderMarkdown(box, text)
@@ -790,10 +965,16 @@ class AssistantPanel(
     }
 
     /**
-     * A header that expands to show its body. Collapsed by default. While collapsed the body text is only
-     * kept, not shown, so a long streaming reasoning costs nothing on screen.
+     * A header that expands to show its body, collapsed unless [startExpanded]. While collapsed the body text
+     * is only kept, not shown, so a long streaming reasoning costs nothing on screen.
      */
-    private inner class Collapsible(title: String, italic: Boolean = false, monospace: Boolean = false, error: Boolean = false) {
+    private inner class Collapsible(
+        title: String,
+        italic: Boolean = false,
+        monospace: Boolean = false,
+        error: Boolean = false,
+        startExpanded: Boolean = false,
+    ) {
         val view = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         private val header = TextView(activity).apply {
             setTextColor(color(if (error) R.color.console_error else R.color.console_info))
@@ -803,7 +984,8 @@ class AssistantPanel(
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
         private val body: TextView = baseText(selectable = false).apply {
-            visibility = View.GONE
+            visibility = if (startExpanded) View.VISIBLE else View.GONE
+            if (startExpanded) setText("", TextView.BufferType.EDITABLE)
             setTextColor(color(R.color.console_info))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, if (monospace) 12f else 13f)
             if (monospace) typeface = Typeface.MONOSPACE
@@ -865,14 +1047,24 @@ class AssistantPanel(
         messages.addView(noteView(activity.getString(R.string.ai_welcome), isError = false))
     }
 
-    private fun addUserBubble(text: String, attached: Boolean) {
+    private fun addUserBubble(text: String, attached: Boolean, attachments: List<Attachment> = emptyList()) {
         val tv = baseText()
-        tv.text = if (attached) "$text\n📎 ${fileName() ?: "file"}" else text
+        val lines = listOfNotNull(
+            text.ifEmpty { null },
+            if (attached) "📎 ${fileName() ?: "file"}" else null,
+        ) + attachments.map { it.label() }
+        tv.text = lines.joinToString("\n")
         tv.setBackgroundResource(R.drawable.ai_user_bubble)
         tv.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             setMargins(dp(40), dp(10), 0, dp(4))
         }
         messages.addView(tv)
+        thumbnails(attachments.filter { it.kind == Attachment.Kind.IMAGE }.map { it.toMedia() })?.let { thumbs ->
+            thumbs.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(dp(40), 0, 0, 0) }
+            messages.addView(thumbs)
+        }
         scrollToBottom()
     }
 
@@ -1013,6 +1205,9 @@ class AssistantPanel(
         /** How often streamed text reaches the screen. */
         private const val FLUSH_MS = 80L
 
+        /** Height of image previews in the chat. */
+        private const val THUMB_DP = 96
+
         private val SYSTEM_PROMPT = """
             You are the coding assistant built into Andopy, a Python IDE running on an Android phone or tablet.
             The user writes Python 3.13 in a small-screen editor and runs it in a text console. The file open in the editor is `{file}`.
@@ -1021,15 +1216,26 @@ class AssistantPanel(
             - Scripts run with CPython 3.13 (Chaquopy) inside the app. Standard input and output go to a text console, so input() and print() work.
             - GUI programs can use tkinter (with ttk) and turtle: Andopy draws them with Android views. Touch counts as mouse button 1. ttk.Treeview, Text tag styling and Canvas.create_window are not supported. pygame and Kivy are not available. Andopy adds extras for games (canvas item alpha, fast PhotoImage frame swaps, chroma key); read the andopy-gui guide before writing GUI code.
             - Sound: the built-in andopy_audio module plays WAV/MP3/FLAC/Ogg files, beeps and generated audio (pygame.mixer and winsound don't exist); read the andopy-audio guide first.
+            - GPU graphics: andopy_gui.gl gives OpenGL ES 3.0 in a GLView widget with the program owning the frame loop (PyOpenGL, moderngl, glfw, pyglet don't exist); read the andopy-gl guide first.
+            - Dear ImGui: andopy_gui.imgui is a second GUI toolkit (immediate mode, docking, imgui-bundle-style snake_case API; pyimgui and imgui-bundle don't exist); read the andopy-imgui guide first.
+            - 3D: andopy_gui.scene adds meshes (cube/sphere/plane/OBJ/numpy), a lit default shader, textures, render targets and a touch orbit camera on top of andopy_gui.gl (panda3d, ursina, vpython don't exist); read the andopy-scene guide first.
+            - Generated 3D models: andopy_gui.procgen draws models from the bundled procibattle generator (tanks, soldiers, RTS buildings, characters with walk/attack clips, items, villages, forests, dungeon levels) with no asset files; read the andopy-procgen guide before writing a 3D game.
+            - Block worlds: the built-in andopy_voxel module keeps a world of 1 m blocks in native code (stb_voxel_render): generated terrain, set/raycast/move, light, flowing water and lava, a renderer and procibattle models as voxels; read the andopy-voxel guide before writing a block game.
+            - Snow and ice in other 3D games: the built-in andopy_surface module keeps snow depth, ice on water, glaze and grip over procgen landscapes or maker levels in native code and draws it over the ground; read the andopy-surface guide first.
+            - Game maker: andopy_gui.maker makes whole 3D games from game.json (play mode, generated levels, placed things) plus Python scripts that subclass maker.Prop/Npc/Enemy/Exit (the game_maker.py example is its editor); read the andopy-maker guide before writing or changing a maker game.
             - The user can install packages with the app's pip screen. Pure-Python packages always work; packages with native code work only if an Android build exists (numpy, pandas and pillow do).
             - Files the script opens are relative to the script's own folder.
+            - The user can turn a script and its folder into a standalone Android app (menu: Export as app (APK)); the exported app runs the script the same way, with the environment variable ANDOPY_EXPORTED_APP set to "1".
 
             Editing the open file:
             - When you have tools, use them to change the open file instead of printing code: edit_file for targeted changes (the cheapest), insert_text to add lines, write_file only for a new file or a full rewrite. Use read_file when you need the current text, for example after earlier edits. Changes appear in the editor at once and the user can undo them.
             - After editing, say briefly what you changed. Don't repeat the code you wrote with a tool.
             - Only edit when the user asks for a change (fix, add, improve, write…). For questions and explanations, just answer.
             - Other files: read_file with path reads another file; create_file makes new files (modules, data, assets) next to the open file. Writing elsewhere or replacing a file asks the user.
-            - Running and debugging: run_file runs the open file in the console (the user is asked first) and returns its output and exit status; read_console shows the newest run's output, e.g. a traceback after the user ran it. Run after a change only when that helps (to check a fix, or when the user asks); programs that wait for input or open a window keep running for the user.
+            - Running and debugging: run_file runs the open file in the console (the user is asked first) and returns its output and exit status; read_console shows the newest run's output, e.g. a traceback after the user ran it. Run after a change only when that helps (to check a fix, or when the user asks); programs that wait for input or open a window keep running for the user. run_file with path runs another .py file of the project (the user is always asked): keep test scripts you'll run more than once as files (create_file) and rerun them instead of rewriting the scratch script. For one-off tests, probes and experiments use run_scratch, which runs code you write from a private scratch file in the project's folder, instead of rewriting the open file. When you run something only to check it, set close_when_done so the user doesn't have to close the console, and give games and windowed programs stop_after_seconds so they end by themselves.
+            - Seeing the program: screenshot captures the console screen (a window, GUI, OpenGL or game view, or the text output) after a delay you choose, optionally running the open file first. Use it to check how a GUI or game looks or behaves, or when the user says something looks wrong; pick a delay long enough for the program to get to the state you want to see.
+            - Git and GitHub: git_clone downloads a repository into the workspace, or with vendor = true copies a library's files (or one subfolder) into the project without history, which is the easy way to use a pure-Python library that isn't on PyPI or to pin its source. git_status, git_commit, git_pull, git_push, git_branch and git_pull_request work on the repository the open file is in; each asks the user. Pushing and pull requests need the user's GitHub token (menu: Git… → GitHub account).
+            - The user can attach files to a message: images and PDFs are shown to you, text files are included in the message, and other files are saved in the workspace's attachments folder (the message says where) so programs can open them.
             - Without tools, put code in fenced ```python blocks; the app gives each block buttons to insert it at the cursor or replace the whole file.
 
             How to answer:
