@@ -272,6 +272,7 @@ class Trade:
         shot at them) you, within range; None."""
         f, c = self.f, self.f.craft
         out = [n for n in self.npcs if n.alive and _dist(n.pos, p.pos) < within]
+        out += [a for a in f.allies() if _dist(a.pos, p.pos) < within]
         if c.alive and f.docked is None and _dist(c.pos, p.pos) < within and \
                 (not self.pirate_friend() or getattr(p, "provoked", False)):
             out.append(c)
@@ -327,8 +328,10 @@ class Trade:
         team = by.team
         if other is by or other.team == team:
             return False
-        if team == "player":
-            return True
+        if team == "player":            # your own guns hit anything; your carrier's and drones' only foes
+            if by is self.f.craft:
+                return True
+            return other.team == "pirate" or (other.team == "police" and self.wanted() > 0)
         if team == "pirate":
             return other.team in ("player", "trader", "police")
         if team == "police":

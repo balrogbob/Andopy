@@ -332,7 +332,19 @@ notoriety 3 (traders destroyed) pirates leave you be until you shoot them. Indus
 Only your own kills of pirates pay. `game.trade`: `.buy(good, n)`, `.sell(good, n)`, `.board(place)`,
 `.accept(m)`, `.missions`, `.wanted()`, `.notoriety`, `.here()` (the docked market); `game.craft.hold`
 is `{good: tonnes}`. Hooks: `on_trade(game, good, tonnes, credits)`, `on_mission(game, mission)`.
-Farhaul Traders (`farhaul`) is the preset: the courier Wren, the battleboat Brawler for sale.
+Farhaul Traders (`farhaul`) is the preset: the courier Wren, the battleboat Brawler and the superfreighter
+Hearthbarge for sale.
+
+Carriers (`andopy_gui.maker.space_carrier`): a design with docking ports (shipyard stats `hangar` > 0,
+such as the `superfreighter`) is a mobile base, `game.carrier`. Bought at a yard for its full price, it
+waits in orbit; parked, its turrets fire at foes and at zero hull it is crippled, never lost. USE docks
+with it: take the helm (your ship lands in its bay, `hangar` ports), fly a ship from the bay, move cargo
+between the holds, repair, build drones (600) or walk aboard (a third-person level of its decks,
+`walkable/spaceship` `superfreighter`). An L hull can't dock at stations or worlds; B opens its bay at the
+helm. Drones (stats `drones`, `drone_control` out at once): G or DRONES launches, H recalls; they escort
+whichever ship you fly. `game.carrier`: `.board()`, `.launch(entry)`, `.bay`, `.move(good, n, to_carrier)`,
+`.launch_drone()`, `.recall()`, `.build_drone()`, `.repair()`, `.crippled`; `game.buy_carrier(design)`,
+`game.walk_aboard()`. Hooks: `on_carrier(game, carrier)`, `on_drone(game, drone)`.
 
 ## game.json
 

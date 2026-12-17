@@ -22,7 +22,7 @@ plain JSON, so a game can save them, sell upgrades and refit ships.
 
 Ship classes are procibattle.fleet's (SHIPS), in its styles (STYLES), sizes S
 (fighter, scout, gunship, shuttle, courier), M (freighter, miner, frigate,
-battleboat) and L (cruiser, carrier, colony). A standard hull has set slots (SLOTS): weapon
+battleboat) and L (cruiser, carrier, colony, superfreighter). A standard hull has set slots (SLOTS): weapon
 (fixed guns firing ahead), turret, engine, reactor, shield, armour, utility,
 cargo and wings, each of the class's size; a slot takes a part of its type
 and of its size or smaller. A voxel hull has no slots: any part can be stamped
@@ -67,7 +67,8 @@ VERSION = 1
 SIZES = ("S", "M", "L")
 RANK = {"S": 0, "M": 1, "L": 2}
 CLASS_SIZE = {"fighter": "S", "scout": "S", "gunship": "S", "shuttle": "S", "freighter": "M", "miner": "M",
-              "frigate": "M", "cruiser": "L", "carrier": "L", "colony": "L", "courier": "S", "battleboat": "M"}
+              "frigate": "M", "cruiser": "L", "carrier": "L", "colony": "L", "courier": "S", "battleboat": "M",
+              "superfreighter": "L"}
 SLOT_TYPES = ("weapon", "turret", "engine", "reactor", "shield", "armour", "utility", "cargo", "wings")
 ERAS = ("scifi", "space")
 
@@ -75,7 +76,7 @@ ERAS = ("scifi", "space")
 _EXTRA_SLOTS = {  # reactor, shield, armour, utility, cargo
     "fighter": (1, 1, 2, 1, 0), "scout": (1, 1, 1, 2, 0), "gunship": (2, 1, 2, 1, 0), "shuttle": (1, 1, 2, 1, 1),
     "freighter": (2, 2, 3, 1, 4), "miner": (2, 2, 3, 2, 2), "frigate": (2, 2, 3, 2, 1),
-    "courier": (1, 1, 1, 1, 3), "battleboat": (2, 3, 3, 1, 2),
+    "courier": (1, 1, 1, 1, 3), "battleboat": (2, 3, 3, 1, 2), "superfreighter": (3, 4, 4, 3, 6),
     "cruiser": (3, 3, 4, 3, 2), "carrier": (3, 3, 4, 3, 2), "colony": (3, 3, 4, 2, 4),
 }
 
@@ -101,7 +102,8 @@ CLASSES = list(SLOTS)
 # them. stats: thrust, hull (armour points), shield, regen (shield a second),
 # power (reactors: what they make), damage (a shot), rate (shots a second),
 # range (m), cargo (t), sensor (m), repair (hull a second), tractor (t),
-# mining (t a minute), hangar (craft), cloak, turn (wings: + turn), speed.
+# mining (t a minute), hangar (craft), cloak, turn (wings: + turn), speed,
+# drones (carried) and drone_control (flown at once).
 
 FAMILIES = {
     "blaster": dict(slot="weapon", name="Blaster", mass=2, power=2, cost=75, era="scifi",
@@ -148,7 +150,10 @@ FAMILIES = {
     "drill": dict(slot="utility", name="Mining drill", mass=5, power=3, cost=175, era="scifi",
                   stats=dict(mining=2), doc="cuts ore from asteroids"),
     "hangar": dict(slot="utility", name="Hangar", sizes=("M", "L"), mass=20, power=3, cost=750, era="scifi",
-                   stats=dict(hangar=1), doc="launches fighters"),
+                   stats=dict(hangar=1), doc="launches fighters; small ships land and dock in it"),
+    "drone_bay": dict(slot="utility", name="Drone bay", sizes=("L",), mass=30, power=4, cost=900, era="scifi",
+                      stats=dict(drones=8, drone_control=4),
+                      doc="carries combat drones and flies some of them at once"),
     "cargo_pod": dict(slot="cargo", name="Cargo pod", mass=2, power=0, cost=37, era="scifi",
                       stats=dict(cargo=10), doc="holds cargo"),
     "wings": dict(slot="wings", name="Wings", mass=2, power=0, cost=50, era="scifi", stats=dict(turn=0.15),
@@ -173,7 +178,7 @@ def _make_part(family, size, tier):
     te, tm, tp, tc = TIER_SCALE[tier]
     stats = {}
     for k, v in f["stats"].items():
-        if k in ("rate", "cloak", "point_defence"):
+        if k in ("rate", "cloak", "point_defence", "drones", "drone_control"):
             stats[k] = v
         elif k in ("range", "turn"):
             stats[k] = round(v * (1.0 + 0.15 * (tier - 1)), 3)
@@ -223,7 +228,7 @@ def damage_type(p, style):
 
 # --------------------------------------------------------------------------- designs
 
-STOCK_UTILITY = {"sensor": "sensor", "drill": "drill", "hangar": "hangar"}
+STOCK_UTILITY = {"sensor": "sensor", "drill": "drill", "hangar": "hangar", "drones": "drone_bay"}
 
 
 def new(cls="fighter", style="plated", trim="armour_red", glow=None, seed=0, name=None):
@@ -345,13 +350,14 @@ def validate(design, era=None, unlocked=None, credits=None, base=None):
 # --------------------------------------------------------------------------- stats
 
 HULL_MASS = {"fighter": 20, "scout": 15, "gunship": 60, "shuttle": 40, "freighter": 400, "miner": 450,
-             "frigate": 600, "cruiser": 2000, "carrier": 3000, "colony": 2500, "courier": 50, "battleboat": 260}
+             "frigate": 600, "cruiser": 2000, "carrier": 3000, "colony": 2500, "courier": 50, "battleboat": 260,
+             "superfreighter": 2800}
 
 
 def _raw_parts(parts, style):
     r = dict(mass=0.0, thrust=0.0, armour=0.0, shield=0.0, regen=0.0, supply=0.0, use=0.0, cargo=0.0,
              turn=0.0, sensor=0.0, repair=0.0, tractor=0.0, mining=0.0, hangar=0, cloak=0, point_defence=0,
-             weapons=[])
+             drones=0, drone_control=0, weapons=[])
     for where, p in parts:
         st = p["stats"]
         r["mass"] += p["mass"]
@@ -369,6 +375,8 @@ def _raw_parts(parts, style):
         r["hangar"] += st.get("hangar", 0)
         r["cloak"] = max(r["cloak"], st.get("cloak", 0))
         r["point_defence"] += st.get("point_defence", 0)
+        r["drones"] += st.get("drones", 0)
+        r["drone_control"] = max(r["drone_control"], st.get("drone_control", 0))
         if "damage" in st:
             kind = "turret" if p["slot"] == "turret" else "fixed"
             r["weapons"].append({"where": where, "part": p["id"], "kind": kind,
@@ -417,8 +425,8 @@ def stats(design):
     """Game numbers: hull, shield, regen (shield a second), speed (m/s), turn
     (deg/s), cargo (t), crew, mass (t), thrust, power (supply, use, spare), dps,
     weapons [{where, part, kind, damage, rate, range, dps, damage_type}],
-    sensor (m), repair, tractor, mining, hangar, cloak, point_defence, cost and
-    threat. The class's stock design has its fleet.BASE_STATS."""
+    sensor (m), repair, tractor, mining, hangar, cloak, point_defence, drones
+    (carried) and drone_control (flown at once), cost and threat. The class's stock design has its fleet.BASE_STATS."""
     cls, style = design["class"], design["style"]
     hull0, shield0, speed0, turn0, cargo0, crew, _ = fleet.BASE_STATS[cls]
     mods = fleet.STYLES[style]["mods"]
@@ -444,7 +452,8 @@ def stats(design):
         "weapons": r["weapons"], "dps": round(sum(w["dps"] for w in r["weapons"]), 1),
         "sensor": int(r["sensor"]), "repair": round(r["repair"], 2), "tractor": round(r["tractor"], 1),
         "mining": round(r["mining"], 1), "hangar": r["hangar"], "cloak": bool(r["cloak"]),
-        "point_defence": r["point_defence"], "cost": price(design),
+        "point_defence": r["point_defence"], "drones": int(r["drones"]), "drone_control": int(r["drone_control"]),
+        "cost": price(design),
     }
     if design.get("mode") == "voxel":
         out["voxels"] = VoxelShip.load(design).count()
@@ -661,6 +670,12 @@ def part_mesh(pid, style="plated", trim="armour_red", glow=None, at=(0.0, 0.0, 0
             m.merge(box(k * 1.6, k * 0.3, k * 2.4, {"default": st["dark"], "top": st["hull"][1]},
                         center=(x, y + up * k * 0.15, z)))
             m.merge(box(k * 0.9, k * 0.2, k * 0.04, "window_lights", center=(x, y + up * k * 0.15, z + k * 1.2)))
+        elif fam == "drone_bay":        # a low bay with a launch slot and two drones on its rails
+            m.merge(box(k * 1.4, k * 0.35, k * 1.8, {"default": st["dark"], "top": st["hull"][1]},
+                        center=(x, y + up * k * 0.17, z)))
+            m.merge(box(k * 0.7, k * 0.05, k * 0.3, "window_lights", center=(x, y + up * k * 0.36, z + k * 0.7)))
+            for s_ in (-1, 1):
+                m.merge(box(k * 0.3, k * 0.12, k * 0.3, "gunmetal", center=(x + s_ * k * 0.35, y + up * k * 0.42, z)))
     elif p["slot"] == "cargo":
         side = -1.0 if facing == "port" else 1.0
         crate = ["armour_red", "armour_blue", "hull_grey", "cloth_orange"][(p["tier"] + RANK[p["size"]]) % 4]
@@ -761,7 +776,7 @@ VOXEL_PRICE = {"armour": 6, "thruster": 10, "reactor": 12, "glass": 3, "light": 
 GRID_CELLS = {"S": 40, "M": 64, "L": 96}                 # along the ship (z)
 VOXEL_CAPS = {"fighter": 1400, "scout": 1100, "gunship": 2600, "shuttle": 5000, "freighter": 10500,
               "miner": 14000, "frigate": 6000, "cruiser": 24000, "carrier": 30000, "colony": 33000,
-              "courier": 3600, "battleboat": 14000}
+              "courier": 3600, "battleboat": 14000, "superfreighter": 100000}
 FACINGS = {"fore": (0, 0, 1), "aft": (0, 0, -1), "up": (0, 1, 0), "down": (0, -1, 0), "starboard": (1, 0, 0),
            "port": (-1, 0, 0)}
 
@@ -927,6 +942,9 @@ def _stamp_cells(p):
         elif fam == "hangar":
             blk(-2 * n, 2 * n, 0, n, -3 * n, 3 * n, "panel")
             blk(-n, n, 0, n - 1 if n > 1 else 0, 3 * n, 3 * n, "light")
+        elif fam == "drone_bay":
+            blk(-2 * n, 2 * n, 0, n, -2 * n, 2 * n, "panel")
+            blk(-n, n, n + 1, n + 1, 2 * n, 2 * n, "light")
         elif fam == "cloak":
             for bx in (-1, 0, 1):
                 blk(bx * n, bx * n, 0, 2 * n, 0, 0, "trim")

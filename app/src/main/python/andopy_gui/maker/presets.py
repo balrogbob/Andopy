@@ -41,6 +41,8 @@
                with markets and mission boards (maker.space_trade). You fly the Wren, a courier: buy cheap,
                sell dear, carry cargo and parcels, hunt bounties, buy the Brawler (a battleboat) at an
                industrial world, or turn pirate: raid the traders and sell the loot at the Black Lantern.
+               Rich traders buy the Hearthbarge, a superfreighter (maker.space_carrier): a mobile base
+               your ships dock in, with eight turrets, drones and a deck you can walk.
     claim      Greyvein Claim (third person): a claim in a world of blocks (maker.digging). Dig and mine the
                blocks themselves; copper, tin and coal seams crop out near the start: build drills on them,
                belt the ore and coal to a furnace and fill the assay office's order of bars.
@@ -73,7 +75,7 @@ ABOUT = {
     "hollowstar": "Space: fly a gunship through eight star systems. Mine asteroids, trade and refit at the "
                   "stations, and hunt down the raiders' flagship in the furthest system.",
     "farhaul": "Space trading: three systems of markets and mission boards. Haul cargo, run parcels, hunt "
-               "pirates or become one, and buy a battleboat on the way to a fortune.",
+               "pirates or become one, buy a battleboat, and own a superfreighter on the way to a fortune.",
     "works": "Third person: a copper works half built. Link the coal drill to the furnace with belt, build "
              "more drills and furnaces, and fill the crate with bars.",
 }
@@ -799,7 +801,12 @@ def on_dock(game, place):
     if place.kind == "planet" and game.trade.places.get(game.trade.key(place), {}).get("economy") == "industrial" \\
             and not game.flags.get("yard_tip"):
         game.flags["yard_tip"] = True
-        game.say("An industrial world: its yards sell the Brawler, a battleboat with turrets and heavy shields.")
+        game.say("An industrial world: its yards sell the Brawler, a battleboat, and the Hearthbarge, a "
+                 "superfreighter that carries your ships, drones and cargo as a mobile base.")
+
+
+def on_carrier(game, carrier):
+    game.say("Fly up to the Hearthbarge and dock (F): take the helm, swap ships, move cargo, or walk aboard.")
 
 
 def on_trade(game, good, tonnes, credits):
@@ -820,9 +827,9 @@ def farhaul():
     st = proj.space_settings(d)
     st["galaxy"].update(seed=7, shape="cluster", systems=3)
     st.update(start=0, credits=1500, pirates=0.8, danger=1, style="augmented", ore_price=40, goal="credits",
-              goal_credits=60000,
+              goal_credits=150000,
               intro="Farhaul Traders. A courier, a hold, and three systems of markets.",
-              won_text="Sixty thousand credits. You own your lanes now: the Farhaul trade bows to you.")
+              won_text="A hundred and fifty thousand credits. You own your lanes now: the Farhaul trade bows to you.")
     st["trade"].update(on=True, traders=1.0, police=1.0, systems=[
         {"planets": [{"name": "Meadowreach", "economy": "agricultural"},
                      {"name": "Ironhollow", "economy": "industrial"}],
@@ -838,6 +845,7 @@ def farhaul():
     sh = ships.settings(d)
     ships.add_design(sh, "courier", name="Wren", seed=4)
     ships.add_design(sh, "battleboat", name="Brawler", seed=8)
+    ships.add_design(sh, "superfreighter", name="Hearthbarge", seed=6)
     sh.update(player="Wren", era="scifi", max_tier=2,
               unlocked=["thruster", "blaster", "fusion", "deflector", "plating", "sensor", "wings", "cargo_pod",
                         "turret"])

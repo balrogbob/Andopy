@@ -1075,6 +1075,7 @@ def test_hollowstar_run():
         seen["stations"], seen["gates"] = len(game.stations), len(game.gates)
         seen["pirates"] = len(game.pirates())
         seen["z0"] = list(game.craft.pos)
+        seen["barge"] = [d["class"] for d in game.project.data["ships"]["designs"] if d["name"] == "Hearthbarge"]
 
     def flown(view, g):
         game = g["game"]
@@ -1110,6 +1111,7 @@ def test_farhaul_traders():
         seen["traders"] = sum(1 for n in game.trade.npcs if n.team == "trader")
         seen["places"] = len(game.trade.places)
         seen["z0"] = list(game.craft.pos)
+        seen["barge"] = [d["class"] for d in game.project.data["ships"]["designs"] if d["name"] == "Hearthbarge"]
 
     def flown(view, g):
         game = g["game"]
@@ -1131,8 +1133,10 @@ def test_farhaul_traders():
     check("farhaul: traders fly, and the galaxy's markets are known", seen.get("traders", 0) >= 1
           and seen.get("places", 0) >= 10)
     check("farhaul: W throttles up", seen.get("moved", 0) > 20)
+    check("farhaul: the Hearthbarge superfreighter is for sale", seen.get("barge") == ["superfreighter"])
     check("farhaul: no script errors", not seen.get("errors"))
     check("farhaul: the frame is drawn", busy(shot("farhaul_traders.png")) > 10)
+
 
 
 def test_ashen_spiral():

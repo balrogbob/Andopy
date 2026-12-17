@@ -17,7 +17,7 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "games"))
 import harness  # noqa: E402  (sets up GL, ImGui and the fake GUI first)
 
-from andopy_gui.maker import export, presets, world  # noqa: E402
+from andopy_gui.maker import export, presets, space_carrier, world  # noqa: E402
 from andopy_gui.maker import project as proj  # noqa: E402
 from procibattle import pngio  # noqa: E402
 
@@ -2369,6 +2369,153 @@ def test_space_trade():
         check(f"trade: {name} is drawn", busy(shot(name)) > 10)
 
 
+
+def test_space_carrier():
+    """Farhaul's superfreighter (maker.space_carrier): bought to orbit, docked with, flown (no station docking),
+    ships launched from its bay, cargo moved, drones launched, recalled and built, crippled and repaired, and
+    walked aboard."""
+    seen = {}
+
+    def start(view, g):
+        game = g["game"]
+        _space_ready(game)
+        for p in game.pirates():
+            p.alive = False
+        iron = next(w for w in game.worlds if w.name == "Ironhollow")
+        _near(game, iron)
+        game.use()
+        barge = next(d for d in game.project.data["ships"]["designs"] if d["name"] == "Hearthbarge")
+        seen["is_carrier"] = space_carrier.is_carrier(barge) and space_carrier.is_capital(barge)
+        game.player.gold = 200000
+        seen["bought"] = game.buy_carrier(barge) is not False and game.carrier is not None
+        k = game.carrier
+        seen["paid"] = 200000 - game.player.gold
+        seen["still_wren"] = game.ships.ship.get("name") == "Wren"
+        seen["stats"] = (k.ports, k.drone_cap, k.control, k.drones)
+
+    def dock(view, g):
+        game = g["game"]
+        k = game.carrier
+        game.undock()
+        game.craft.hold.clear()
+        game.craft.hold["food"] = 12
+        game.craft.hull = game.craft.max_hull * 0.5
+        game.craft.pos = (k.craft.pos + np.array([0.0, 0.0, k.craft.radius + 60.0], dtype=np.float32))
+        game.craft.speed = 0.0
+        seen["usable"] = game.usable() is k.dock
+        game.use()
+        seen["docked"] = game.docked is k.dock
+        seen["moved"] = k.move("food", 8, True) == 8 and k.craft.hold.get("food") == 8 \
+            and game.craft.hold.get("food") == 4
+        cost = k.repair_cost()
+        gold = game.player.gold
+        seen["repaired"] = cost > 0 and k.repair() and game.player.gold == gold - cost \
+            and game.craft.hull == game.craft.max_hull
+
+    def helm(view, g):
+        game = g["game"]
+        k = game.carrier
+        seen["boarded"] = k.board() and k.flown and game.craft is k.craft and len(k.bay) == 1 \
+            and k.bay[0]["design"].get("name") == "Wren" and game.docked is None
+        meadow = next(w for w in game.worlds if w.name == "Meadowreach")
+        _near(game, meadow, gap=k.craft.radius + 40.0)
+        game.use()
+        seen["refused"] = game.docked is None
+        game.bay_open = True
+
+    def drones(view, g):
+        game = g["game"]
+        k = game.carrier
+        game.bay_open = False
+        out = [k.launch_drone() for _ in range(5)]
+        seen["launched"] = (sum(1 for d in out if d is not None), len(k.active), k.drones)
+        foe = game.spawn_pirate("fighter", near=game.craft.pos + np.array([300.0, 0.0, 0.0], dtype=np.float32))
+        seen["foe"] = foe
+
+    def fight(view, g):
+        game = g["game"]
+        k = game.carrier
+        foe = seen.pop("foe")
+        seen["drones_fought"] = foe.hull < foe.max_hull or not foe.alive or foe.shield < foe.max_shield
+        foe.alive = False
+        lost = k.active[0]
+        lost.hurt(1e9)
+        k.recall()
+        seen["recalling"] = all(d.recalled for d in k.active)
+
+    def recalled(view, g):
+        game = g["game"]
+        k = game.carrier
+        k.stow_all()
+        seen["stowed"] = (len(k.active), k.drones)
+        gold = game.player.gold
+        seen["built"] = k.build_drone() and k.drones == 8 and game.player.gold == gold - space_carrier.DRONE_COST
+        seen["full"] = not k.build_drone()
+        wren = k.bay[0]
+        seen["launch"] = k.launch(wren) and game.ships.ship.get("name") == "Wren" and not k.flown \
+            and k.parked_here() and not k.bay
+
+    def cripple(view, g):
+        game = g["game"]
+        k = game.carrier
+        k.craft.hurt(1e9)
+        seen["crippled"] = k.crippled and k.craft.alive and game.state == "play"
+        game.player.gold = 100000
+        seen["mended"] = k.repair() and not k.crippled
+        game.craft.pos = (k.craft.pos + np.array([0.0, 0.0, k.craft.radius + 60.0], dtype=np.float32))
+        game.use()
+        game.walk_aboard()
+        seen["walking"] = game.walk is not None
+
+    def aboard(view, g):
+        game = g["game"]
+        w = game.walk
+        seen["walk_state"] = w.game.state if w is not None else None
+        if w is not None and w.game.state == "play":
+            wg = w.game
+            seen["crew"] = sorted(e.name for e in wg.entities if getattr(e, "kind", "") == "npc")
+            seen["ships_aboard"] = sum(1 for e in wg.entities if getattr(e, "kind", "") == "prop")
+            ex = next(e for e in wg.entities if getattr(e, "kind", "") == "exit")
+            wg.player.pos = ex.pos.copy()
+
+    def back(view, g):
+        game = g["game"]
+        seen["back"] = game.walk is None and game.state == "play"
+        seen["errors"] = game.scripts.errors
+        game.undock()
+        game.keys.tapped.add("escape")
+
+    r = harness.run(program("play_carrier.py", PLAYSPACE.replace('"hollowstar"', '"farhaul"') % {"work": WORK}),
+                    frames=150, size=(960, 560),
+                    script={3: [start], 8: [dock], 16: [helm], 24: [drones], 60: [fight], 64: [recalled],
+                            72: [cripple], 100: [aboard], 112: [back]},
+                    save={14: shot("carrier_bay.png"), 22: shot("carrier_helm.png"), 40: shot("carrier_drones.png"),
+                          95: shot("carrier_aboard.png")})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("carrier: plays until stopped", 112 <= r.frames < 150, r.frames)
+    check("carrier: the Hearthbarge is a capital carrier", seen.get("is_carrier"), seen)
+    check("carrier: bought outright, delivered to orbit; you keep your ship", seen.get("bought")
+          and seen.get("paid", 0) >= 90000 and seen.get("still_wren"), seen)
+    check("carrier: three ports, eight drones, four flown at once", seen.get("stats") == (3, 8, 4, 8), seen)
+    check("carrier: USE docks with it", seen.get("usable") and seen.get("docked"), seen)
+    check("carrier: cargo moves between the holds; repairs", seen.get("moved") and seen.get("repaired"), seen)
+    check("carrier: taking the helm lands your ship in the bay", seen.get("boarded"), seen)
+    check("carrier: a capital ship can't land on a world", seen.get("refused"), seen)
+    check("carrier: four drones out at once", seen.get("launched") == (4, 4, 4), seen)
+    check("carrier: drones attack pirates", seen.get("drones_fought"), seen)
+    check("carrier: recalled and stowed; a lost drone is gone", seen.get("recalling")
+          and seen.get("stowed") == (0, 7), seen)
+    check("carrier: the bay builds drones up to its room", seen.get("built") and seen.get("full"), seen)
+    check("carrier: a ship launches from the bay; the carrier stays", seen.get("launch"), seen)
+    check("carrier: crippled at zero hull, never lost; repaired", seen.get("crippled") and seen.get("mended"), seen)
+    check("carrier: walking aboard: its crew and your ships", seen.get("walking") and seen.get("walk_state") == "play"
+          and len(seen.get("crew", [])) == 4 and seen.get("ships_aboard", 0) >= 1, seen)
+    check("carrier: the hatch brings you back", seen.get("back"), seen)
+    check("carrier: no script errors", not seen.get("errors"), seen.get("errors"))
+    for name in ("carrier_bay.png", "carrier_helm.png", "carrier_drones.png", "carrier_aboard.png"):
+        check(f"carrier: {name} is drawn", busy(shot(name)) > 10)
+
 def sp_docks(plan):
     from andopy_gui.maker import space
     return space.docks(plan)
@@ -2450,8 +2597,8 @@ def main():
     for t in (test_project, test_world, test_crypt, test_village, test_contact, test_skirmish, test_frozen,
               test_ice_walk, test_ice_route, test_ice_foes, test_block_ice, test_frontier, test_homestead, test_delve,
               test_works, test_works_map, test_claim, test_editor, test_editor_map, test_shipyard, test_editor_ships,
-              test_rpg2d, test_editor_rpg2d, test_space, test_space_trade, test_editor_space, test_export,
-              test_example):
+              test_rpg2d, test_editor_rpg2d, test_space, test_space_trade, test_space_carrier, test_editor_space,
+              test_export, test_example):
         print("--", t.__name__)
         try:
             t()

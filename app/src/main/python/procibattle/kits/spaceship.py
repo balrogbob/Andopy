@@ -12,9 +12,17 @@
              fins; explorer: engineering, a cryo bay, labs; an observation
              lounge, crew cabins, a galley, the bridge, a sensor dish;
              derelict: the freighter adrift for years (dead lights, rust,
-             grime, debris, the hull holed, the engines cold).
+             grime, debris, the hull holed, the engines cold);
+             superfreighter: a trader's mobile base, three decks (a landing
+             bay with pads for the small ships that dock aboard, opening on a
+             ramp at the stern, a drone bay of cradles, holds, engineering
+             and the reactor; holds, stores, crew cabins, the mess, the
+             medbay, an armory, the galley; life support, a lounge, officers'
+             cabins, the combat information centre, an observation deck and
+             the bridge), eight turrets on the spine and the belly.
   spaceship/furniture  each piece on its own (pilot_seat, flight_console,
-             holo_table, cryo_pod, bunk_pod, reactor_core, ...).
+             holo_table, cryo_pod, bunk_pod, reactor_core, drone_cradle,
+             landing_pad, ...).
   spaceship/craft  small craft not walked through: fighter, interceptor,
              pod, drone.
 
@@ -255,10 +263,41 @@ def suit_rack():
     return m
 
 
+def drone_cradle():
+    """A combat drone docked in its cradle: a frame, charging arms, the drone on top."""
+    m = Mesh()
+    m.merge(box(1.6, 0.5, 1.6, "hull_plate_dark", center=(0.0, 0.25, 0.0)))
+    m.merge(box(1.64, 0.06, 1.64, "hazard", center=(0.0, 0.52, 0.0)))
+    for x in (-0.7, 0.7):
+        m.merge(box(0.12, 1.3, 0.12, "gunmetal", center=(x, 1.1, -0.6)))
+    m.merge(box(1.52, 0.12, 0.12, "gunmetal", center=(0.0, 1.75, -0.6)))
+    m.merge(box(0.9, 0.3, 0.9, {"default": "hull_plate_dark", "top": "hull_plate"}, center=(0.0, 0.85, 0.0)))
+    m.merge(box(0.26, 0.16, 0.26, "monitor", center=(0.0, 0.7, 0.32)))
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            m.merge(cylinder(0.32, 0.32, 0.04, "carbon", 10, "y", (sx * 0.62, 1.04, sz * 0.62)))
+    m.merge(box(0.3, 0.5, 0.06, "light_panel", center=(0.0, 1.45, -0.58)))
+    return m
+
+
+def landing_pad():
+    """A pad marked on the deck for a small ship to set down on: hazard edges, a ring, lights."""
+    m = Mesh()
+    m.merge(box(7.0, 0.04, 7.0, "tread_plate", center=(0.0, 0.02, 0.0)))
+    for s in (-1, 1):
+        m.merge(box(7.0, 0.05, 0.3, "hazard", center=(0.0, 0.03, s * 3.35)))
+        m.merge(box(0.3, 0.05, 7.0, "hazard", center=(s * 3.35, 0.03, 0.0)))
+        for t in (-1, 1):
+            m.merge(box(0.2, 0.12, 0.2, "lamp_green", center=(s * 3.3, 0.08, t * 3.3)))
+    m.merge(cylinder(2.2, 2.2, 0.05, "white_paint", 24, "y", (0.0, 0.03, 0.0)))
+    m.merge(cylinder(1.9, 1.9, 0.06, "tread_plate", 24, "y", (0.0, 0.035, 0.0)))
+    return m
+
+
 FURNITURE = {f.__name__: f for f in (
     pilot_seat, flight_console, holo_table, cryo_pod, bunk_pod, reactor_core, fuel_tank, space_crate, med_pod,
     lab_station, ops_console, cargo_rack, passenger_seat, engine_unit, life_support_unit, galley_unit, mess_bench,
-    weapon_locker, suit_rack)}
+    weapon_locker, suit_rack, drone_cradle, landing_pad)}
 PIECES = sorted(FURNITURE)
 
 
@@ -377,6 +416,31 @@ def _f_hangar(p, w, d, rng):
     p.free("space_crate", (w / 4, d / 4))
 
 
+def _f_landing_bay(p, w, d, rng):
+    """Pads down the middle for the ships that dock aboard, fuel and racks along the walls."""
+    _use(p, "landing_pad", "fuel_tank", "cargo_rack", "suit_rack")
+    n = max(1, int((d - 2.0) // 8.0)) if _long(w, d) else max(1, int((w - 2.0) // 8.0))
+    for k in range(n):
+        t = (k + 0.5) / n - 0.5
+        p.free("landing_pad", (0.0, t * (d - 2.0)) if _long(w, d) else (t * (w - 2.0), 0.0), 0.0, k=k % 3)
+    p.wall("fuel_tank", "w" if _long(w, d) else "n", 0.0)
+    p.wall("cargo_rack", "e" if _long(w, d) else "s", -1.5, k=1)
+    p.wall("suit_rack", "e" if _long(w, d) else "s", 1.5)
+
+
+def _f_drone_bay(p, w, d, rng):
+    """Drone cradles in rows, a control console, spares."""
+    _use(p, "drone_cradle", "ops_console", "cargo_rack")
+    p.wall("ops_console", "s" if _long(w, d) else "w", 0.0)
+    rows = [(-1.6, z) for z in (-d / 2 + 1.6, 0.0, d / 2 - 1.6)] + [(1.6, z) for z in (-d / 2 + 1.6, 0.0, d / 2 - 1.6)]
+    if not _long(w, d):
+        rows = [(z, x) for x, z in rows]
+    for k, (x, z) in enumerate(rows[:8]):
+        if abs(x) < w / 2 - 0.9 and abs(z) < d / 2 - 0.9:
+            p.free("drone_cradle", (x, z), 0.0, k=k % 3)
+    p.wall("cargo_rack", "n" if _long(w, d) else "e", 0.0, k=2)
+
+
 def _f_store(p, w, d, rng):
     _use(p, "cargo_rack", "space_crate")
     p.wall("cargo_rack", "n", 0.0)
@@ -481,6 +545,7 @@ def _f_armory(p, w, d, rng):
 
 FILLS = {"cockpit": _f_cockpit, "bridge": _f_bridge, "cic": _f_cic, "cabin": _f_cabin, "engine_bay": _f_engine_bay,
          "engineering": _f_engineering, "reactor": _f_reactor, "cargo_bay": _f_cargo_bay, "hangar": _f_hangar,
+         "landing_bay": _f_landing_bay, "drone_bay": _f_drone_bay,
          "store": _f_store, "airlock": _f_airlock, "lounge": _f_lounge, "observation": _f_observation,
          "life_support": _f_life_support, "crew_cabin": _f_crew_cabin, "barracks": _f_barracks,
          "officer_cabin": _f_officer_cabin, "mess": _f_mess, "galley": _f_galley, "medbay": _f_medbay,
@@ -505,10 +570,12 @@ def _ruined(fill, decay):
 
 INNER = {"engine_bay": "bulkhead_dark", "engineering": "bulkhead_dark", "reactor": "bulkhead_dark",
          "cargo_bay": "bulkhead_dark", "hangar": "bulkhead_dark", "store": "bulkhead_dark",
+         "landing_bay": "bulkhead_dark", "drone_bay": "bulkhead_dark",
          "airlock": "bulkhead_dark", "life_support": "pipe_run", "stairwell": "pipe_run", "corridor": "pipe_run",
          "armory": "bulkhead_dark"}
 FLOOR = {"default": "space_floor", "engine_bay": "grate_floor", "engineering": "grate_floor",
          "reactor": "grate_floor", "cargo_bay": "tread_plate", "hangar": "tread_plate", "store": "tread_plate",
+         "landing_bay": "tread_plate", "drone_bay": "grate_floor",
          "airlock": "tread_plate", "life_support": "grate_floor", "stairwell": "grate_floor",
          "lounge": "carpet_grey", "observation": "carpet_grey", "officer_cabin": "carpet_grey",
          "crew_cabin": "space_floor", "medbay": "floor_tile", "lab": "floor_tile", "cryo_bay": "floor_tile"}
@@ -718,7 +785,7 @@ def _engines(h, kind, stern_open, glow=True):
             m.merge(box(abs(x) - h["B"] / 2 + 0.4, 0.4, L * 0.16, "hull_plate_dark",
                         center=(s * (h["B"] / 2 + (abs(x) - h["B"] / 2) / 2 - 0.2), mid, zc)))
         return m
-    n = {"shuttle": 2, "corvette": 3, "explorer": 2}.get(kind, 2)
+    n = {"shuttle": 2, "corvette": 3, "explorer": 2, "superfreighter": 5}.get(kind, 2)
     r = min(w / (n + 0.6), (yt - yb) * 0.32) * 0.8
     for k in range(n):
         x = (k - (n - 1) / 2) * (2 * w / (n + 0.4))
@@ -869,6 +936,15 @@ def spaceship(variant="shuttle", seed=0, furnished=True, decay=-1.0):
         for t, turn in ((0.62, 0.0), (0.3, math.pi)):
             z = -h["L"] / 2 + t * h["L"]
             extras.merge(_turret(0.0, SP.space_frame(h, z)[2], z, turn))
+    if variant == "superfreighter":           # eight turrets: four down the spine, two on each flank
+        for k in range(4):
+            z = -h["L"] / 2 + (0.2 + 0.18 * k) * h["L"]
+            w, yb, yt = SP.space_frame(h, z)
+            extras.merge(_turret(0.0, yt, z, 0.0 if k >= 2 else math.pi))
+            if k in (1, 2):
+                for s in (-1, 1):
+                    extras.merge(_turret(0.0, 0.0, 0.0, 0.0 if k >= 2 else math.pi).transformed(
+                        compose(translate(s * w, (yb + yt) / 2 + 1.5, z), rot_z(-s * math.pi / 2))))
     if variant in ("explorer", "freighter", "derelict"):
         z = -h["L"] * 0.05
         extras.merge(_dish(h["B"] * 0.2, SP.space_frame(h, z)[2], z, 1.6 if variant == "explorer" else 1.0))

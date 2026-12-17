@@ -32,6 +32,7 @@ game.trade (space_trade.Trade) and its hooks on_trade(game, good, tonnes, credit
 mission).
 """
 
+import copy
 import json
 import math
 import os
@@ -43,7 +44,7 @@ from andopy_gui import imgui, procgen, scene
 from andopy_gui.maker import runtime
 from andopy_gui.maker import ships as ships_mod
 from andopy_gui.maker import space as sp
-from andopy_gui.maker import space_trade
+from andopy_gui.maker import space_carrier, space_trade
 
 SPEED = 0.3          # world units a second for each m/s of the ship's stats
 RANGE = 0.35         # world units for each metre of a weapon's range
@@ -293,15 +294,24 @@ class Flight:
         self.started, self._ship_ref = False, None
         self.salvaged = set()
         self._ball = None
+        self.carrier = None                    # maker.space_carrier: the player's mobile base, once they own one
+        self.bay_open, self.walk = False, None
+        self.owners = []
+        self._buttons()
+        self.fingers = {}
+        self.trade = space_trade.Trade(self) if (self.st.get("trade") or {}).get("on") else None
+        self.goto(self.index)
+
+    def _buttons(self):
         pad = self.pad
+        for o in self.owners:
+            pad.remove(o)
         self.stick = pad.stick((0, 0.3, 0.45, 1), radius=70)
         self.fire_btn = pad.button((0.8, 0.62, 1, 1), name="fire")
         self.use_btn = pad.button((0.8, 0.38, 1, 0.6), name="use")
         self.cruise_btn = pad.button((0.62, 0.72, 0.8, 1), name="cruise")
-        self.owners = [self.stick, self.fire_btn, self.use_btn, self.cruise_btn]
-        self.fingers = {}
-        self.trade = space_trade.Trade(self) if (self.st.get("trade") or {}).get("on") else None
-        self.goto(self.index)
+        self.drone_btn = pad.button((0.62, 0.5, 0.8, 0.7), name="drones")
+        self.owners = [self.stick, self.fire_btn, self.use_btn, self.cruise_btn, self.drone_btn]
 
     # ------------------------------------------------------------------ sounds, words, hooks
     def play(self, name, volume=0.8, pitch=1.0, at=None):
@@ -340,6 +350,11 @@ class Flight:
         """Starts the jump to system k (the loading screen builds it)."""
         self.index = int(k) % int(self.st["galaxy"]["systems"])
         self.arrive_from = came_from
+        if self.carrier is not None:
+            self.carrier.stow_all()                 # drones come aboard for the jump
+            if self.carrier.flown:
+                self.carrier.system = self.index
+        self.bay_open = False
         self.loader = procgen.Loader(self._build(), self.project.title)
         self.loading_name = self._galaxy().systems[self.index]["name"]
         self.state = "loading"
@@ -391,6 +406,13 @@ class Flight:
     def _new_craft(self):
         old = self.craft
         design = self.ships.ship
+        if self.carrier is not None and design is self.carrier.design:   # back at the carrier's helm
+            self.craft, self._ship_ref = self.carrier.craft, design
+            return
+        if self.carrier is None and space_carrier.is_carrier(design):   # the game starts in a carrier
+            self.carrier = space_carrier.Carrier(self, design, self.index, old.pos if old is not None else (0, 0, 0))
+            self.craft, self._ship_ref = self.carrier.craft, design
+            return
         self.craft = Craft(self, design, old.pos if old is not None else (0, 0, 0), old.yaw if old else 0.0,
                            "player", design.get("name", "your ship"))
         if old is not None:            # keep the damage and the cargo (as far as it fits: ore goes first)
@@ -466,6 +488,13 @@ class Flight:
         return out
 
     def destroyed(self, ship, by):
+        if ship.team == "player" and ship is not self.craft:       # the parked carrier, or a drone
+            if self.carrier is not None and ship is self.carrier.craft:
+                self.carrier.cripple()
+                return
+            self.fx.spawn("explosion", ship.pos, size=ship.radius * 2.5)
+            self.play("small_explosion", 0.7, at=ship.pos)
+            return
         self.fx.spawn("explosion", ship.pos, size=ship.radius * 2.5)
         self.fx.spawn("debris", ship.pos, size=ship.radius * 2.0)
         self.play("explosion" if ship.radius > 12 else "small_explosion", 0.9, at=ship.pos)
@@ -525,7 +554,8 @@ class Flight:
     def usable(self):
         """The station, planet or gate USE would dock at, land on or jump through, or None."""
         c = self.craft
-        for t in self.stations + self.worlds + self.gates:
+        docks = [self.carrier.dock] if self.carrier is not None and self.carrier.parked_here() else []
+        for t in docks + self.stations + self.worlds + self.gates:
             if _dist(c.pos, t.pos) < t.reach:
                 return t
         return None
@@ -539,6 +569,16 @@ class Flight:
             self.play("magic_explosion", 0.7)
             self.say(f"Jumping to {t.plan['to_name']}...")
             self.goto(t.plan["to"], came_from=self.index)
+            return
+        if t.kind == "carrier":
+            self.docked = t
+            self.craft.speed = 0.0
+            self.play("ui_confirm", 0.6)
+            self.scripts.call("on_dock", self, t)
+            return
+        if space_carrier.is_capital(self.ships.ship):
+            self.say(f"The {self.craft.name} is too big to dock at {t.name}: fly a smaller ship from the bay.", 3.5)
+            self.play("ui_error")
             return
         if self.trade is not None and not self.trade.can_dock(t):
             self.say(f"{t.name} won't let a wanted ship dock. Lose the police, or find a haven.", 3.0)
@@ -631,6 +671,43 @@ class Flight:
         self.play("coin")
         return True
 
+    def buy_carrier(self, design):
+        """Buys a carrier at the docked shipyard for its full price: it waits in orbit there (you keep your
+        ship); False if they can't afford it or own one already."""
+        p, price = self.player, int(_sy().price(design))
+        if self.carrier is not None:
+            self.say("You have a mobile base already.")
+            return False
+        if p.gold < price:
+            self.say("You can't afford that ship.")
+            self.play("ui_error")
+            return False
+        p.gold -= price
+        self.carrier = space_carrier.Carrier(self, copy.deepcopy(design), self.index, (0, 0, 0))
+        if self.docked is not None:
+            self.carrier.deliver(self.docked)
+        self.say(f"The {self.carrier.name} is yours: she waits in orbit. Fly up to her and USE to dock.", 5.0)
+        self.play("coin")
+        self.scripts.call("on_carrier", self, self.carrier)
+        return True
+
+    def allies(self):
+        """Your ships besides the one you fly: the parked carrier (unless crippled) and its drones out."""
+        k = self.carrier
+        if k is None:
+            return []
+        out = [k.craft] if k.parked_here() and not k.crippled else []
+        return out + [d for d in k.active if d.alive]
+
+    def walk_aboard(self):
+        """Walks aboard the carrier (a third-person level of its inside) until the player comes back."""
+        if self.carrier is None:
+            return
+        self.walk = space_carrier.Walk(self, self.carrier)
+        for o in self.owners:
+            self.pad.remove(o)
+        self.owners = []
+
     def respawn_now(self):
         """After the ship is lost: back at the last station docked at (or the start), mended."""
         c = self.craft
@@ -657,7 +734,7 @@ class Flight:
             c = self.craft
         if k.tap("m"):
             self.map_open = not self.map_open
-        busy = self.docked is not None or self.map_open
+        busy = self.docked is not None or self.map_open or self.bay_open
         mx, my = self.controls()
         if not busy:
             self._throttle = max(0.0, min(1.0, self._throttle - my * dt * 0.9))
@@ -686,10 +763,25 @@ class Flight:
         c.fire(dt, self.target if self.target is not None else self._rock_ahead(), firing)
         if (self.use_btn.pressed or k.tap("f")) and self.docked is None:
             self.use()
+        kc = self.carrier
+        if kc is not None and not busy:
+            if k.tap("g"):
+                kc.launch_drone()
+            if k.tap("h"):
+                kc.recall()
+            if self.drone_btn.pressed:
+                if kc.can_launch():
+                    kc.launch_drone()
+                else:
+                    kc.recall()
+        if kc is not None and kc.flown and k.tap("b"):
+            self.bay_open = not self.bay_open
         for p in self.pirates():
             self._pirate(p, dt)
         if self.trade is not None:
             self.trade.step(dt)
+        if self.carrier is not None:
+            self.carrier.step(dt)
         self._bolts(dt)
         for r in self.rocks:
             r["spin"] += dt * 6.0
@@ -737,7 +829,9 @@ class Flight:
         if self.trade is not None:
             c = self.trade.pirate_target(p, CALM if p.angry else AGGRO)
         else:
-            c = self.craft if self.docked is None else None
+            near = ([self.craft] if self.docked is None else []) + \
+                [a for a in self.allies() if _dist(a.pos, p.pos) < (CALM if p.angry else AGGRO)]
+            c = min(near, key=lambda a: _dist(a.pos, p.pos)) if near else None
         d = _dist(p.pos, c.pos) if c is not None else 1e9
         if c is not None and not p.angry and d < AGGRO:
             p.angry = True
@@ -768,9 +862,10 @@ class Flight:
                 continue
             hit = False
             if self.trade is None:
-                ships = [self.craft] if b["team"] == "pirate" else self.pirates()
+                ships = [self.craft] + self.allies() if b["team"] == "pirate" else self.pirates()
             else:
-                ships = [s for s in [self.craft] + self.pirates() + self.trade.npcs if self.trade.hostile(b["by"], s)]
+                ships = [s for s in [self.craft] + self.allies() + self.pirates() + self.trade.npcs
+                         if self.trade.hostile(b["by"], s)]
             for s in ships:
                 if s.alive and _dist(s.pos, b["pos"]) < s.radius:
                     if b["by"] is self.craft and s.team == "pirate":
@@ -859,6 +954,8 @@ class Flight:
             self._ball = scene.Mesh.sphere(1.0, 8, 5)
         if self.trade is not None:
             self.trade.draw(r, eye, self._ball)
+        if self.carrier is not None:
+            self.carrier.draw(r, eye)
         for b in self.bolts:
             v = b["vel"] / BOLT_SPEED
             for k in range(3):        # a short streak
@@ -890,6 +987,8 @@ class Flight:
             self.trade.hud()
         elif c.capacity:
             imgui.text(f"Ore {c.cargo} / {c.capacity} t")
+        if self.carrier is not None:
+            self.carrier.hud()
         t = self.target
         if t is not None and t.alive:
             imgui.text_colored((1, 0.5, 0.45, 1), f"Target: {t.name}  {int(_dist(t.pos, c.pos))} m  "
@@ -904,7 +1003,8 @@ class Flight:
             imgui.text_wrapped(self.msg)
         u = self.usable()
         if u is not None and self.docked is None:
-            imgui.text(f"USE (F): {dict(station='dock at', planet='land on').get(u.kind, 'jump to')} "
+            verb = dict(station="dock at", planet="land on", carrier="dock with").get(u.kind, "jump to")
+            imgui.text(f"USE (F): {verb} "
                        f"{u.name if u.kind != 'gate' else u.plan['to_name']}")
         if imgui.button("Map (M)"):
             self.map_open = not self.map_open
@@ -915,15 +1015,25 @@ class Flight:
         imgui.end()
         self.radar(f)
         dl = imgui.get_foreground_draw_list()
-        for btn, label in ((self.fire_btn, "FIRE"), (self.use_btn, "USE"), (self.cruise_btn, "CRUISE")):
+        windowed = self.docked is not None or self.bay_open or self.map_open
+        for o in self.owners:                   # a window takes the taps: the controls step aside
+            o.enabled = not windowed
+        buttons = [] if windowed else [(self.fire_btn, "FIRE"), (self.use_btn, "USE"), (self.cruise_btn, "CRUISE")]
+        if self.carrier is not None and self.carrier.drone_cap and not windowed:
+            buttons.append((self.drone_btn, "DRONES"))
+        for btn, label in buttons:
             x0, y0, x1, y1 = btn.rect()
             dl.add_circle_filled(((x0 + x1) / 2, (y0 + y1) / 2), min(x1 - x0, y1 - y0) * 0.35,
                                  imgui.color_u32(1, 1, 1, 0.25 if btn.held else 0.12))
             dl.add_text(((x0 + x1) / 2 - 4 * len(label), (y0 + y1) / 2 - 7), imgui.color_u32(1, 1, 1, 0.8), label)
         if self.map_open:
             self.galaxy_window(f)
-        if self.docked is not None:
+        if self.docked is not None and self.docked.kind == "carrier":
+            self.carrier.window(f)
+        elif self.docked is not None:
             self.station_window(f)
+        elif self.bay_open and self.carrier is not None and self.carrier.flown:
+            self.carrier.window(f)
         self._errors(f)
 
     def radar(self, f):
@@ -958,6 +1068,9 @@ class Flight:
             dot(g.pos, (0.4, 1.0, 0.5, 1.0), 3.5)
         if self.trade is not None:
             for pos, col, size in self.trade.radar_dots():
+                dot(pos, col, size)
+        if self.carrier is not None:
+            for pos, col, size in self.carrier.radar_dots():
                 dot(pos, col, size)
         for p in self.pirates():
             dot(p.pos, (1.0, 0.3, 0.25, 1.0), 3 if not p.boss else 5)
@@ -1034,6 +1147,13 @@ class Flight:
                 h.refit()
             mine = h.ship.get("name") if h.ship else None
             for k, d in enumerate([d for d in ships_mod.sold(h.st, t.props) if d.get("name") != mine]):
+                if space_carrier.is_carrier(d):          # a mobile base: bought outright, waits in orbit
+                    if self.carrier is None:
+                        price = int(sy.price(d))
+                        if imgui.button(f"{d.get('name')} ({d['class']}, a mobile base)  {price} credits, "
+                                        f"delivered to orbit##buy{k}", (-1, 0)):
+                            self.buy_carrier(d)
+                    continue
                 pay = h.price_of(d)
                 if imgui.button(f"{d.get('name')} ({d['class']})  " +
                                 (f"{pay} credits" if pay >= 0 else f"you get {-pay}") + f"##buy{k}", (-1, 0)):
@@ -1082,6 +1202,12 @@ class Flight:
         """Steps and draws one frame; False once the game should stop."""
         if not self.running:
             return False
+        if self.walk is not None:                       # walking aboard the carrier
+            if not self.walk.frame(f):
+                self.walk = None
+                self._buttons()
+                self.keys.end_frame()
+            return self.running
         if self.ships.designer is not None:            # a refit: the designer has the view
             return self.ships.frame(f)
         if self.state == "loading":
@@ -1106,6 +1232,8 @@ class Flight:
         if self.keys.tap("escape"):
             if self.docked is not None:
                 self.undock()
+            elif self.bay_open:
+                self.bay_open = False
             elif self.map_open:
                 self.map_open = False
             elif self.editor:
@@ -1117,6 +1245,9 @@ class Flight:
 
     def finish(self):
         """Lets go of the touch controls (the editor calls this when play stops)."""
+        if self.walk is not None:
+            self.walk.game.finish()
+            self.walk = None
         for o in self.owners:
             self.pad.remove(o)
         self.owners = []

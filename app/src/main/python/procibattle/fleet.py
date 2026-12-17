@@ -112,6 +112,10 @@ SHIPS = {
                     turrets=0, guns=2, extras=["canopy", "cargo"], role="trader"),
     "battleboat": dict(L=44.0, r=0.14, profile=[(0, 0.7), (0.2, 1.0), (0.8, 0.95), (1, 0.35)], wings=0.6,
                        engines=3, turrets=2, guns=4, extras=["bridge", "cargo"], role="warship"),
+    # a trader's mobile base: holds, docking ports small ships land on, a drone bay, eight turrets
+    "superfreighter": dict(L=220.0, r=0.13, profile=[(0, 0.85), (0.08, 1.0), (0.9, 1.0), (1, 0.6)], wings=0.0,
+                           engines=5, turrets=8, guns=0, extras=["bridge", "hangar", "cargo", "drones"],
+                           role="carrier"),
 }
 SHIP_CLASSES = list(SHIPS)
 _SEED_ORDER = SHIP_CLASSES[:10]           # (classes added later draw their seeds after the orbitals', so a
@@ -124,9 +128,10 @@ BASE_STATS = {
     "frigate": (1400, 900, 140, 25, 80, 60, 30000), "cruiser": (4200, 2600, 100, 12, 200, 300, 120000),
     "carrier": (6000, 3200, 80, 8, 400, 900, 200000), "colony": (3000, 1500, 60, 6, 5000, 2000, 150000),
     "courier": (160, 70, 240, 65, 120, 2, 4000), "battleboat": (700, 520, 170, 40, 120, 6, 16000),
+    "superfreighter": (7000, 5000, 70, 6, 3000, 40, 90000),
 }
 SHIP_ERAS = {"scifi": ["fighter", "scout", "gunship", "shuttle", "freighter", "miner", "frigate", "courier",
-                       "battleboat"],
+                       "battleboat", "superfreighter"],
              "space": SHIP_CLASSES}
 
 ORBITALS = ["station", "habitat", "factory", "shipyard", "solar_farm", "defense", "depot", "outpost"]

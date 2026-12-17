@@ -7,14 +7,20 @@ an industrial world's machinery at the farms). Take on missions: sealed cargo, r
 bounties on named pirates. Industrial worlds sell the Brawler, a battleboat with heavy shields, two
 auto-targeting turrets and four guns. Or turn pirate: destroy traders, scoop up their cargo and sell it at
 the Black Lantern, the hideout in Frofrast's belt. The police remember, and the pirates will too.
-Make 60000 credits to win.
+Rich enough, buy the Hearthbarge, a superfreighter: a mobile base with eight turrets, the strongest shields,
+a 3000-tonne hold, a bay your ships land in and a drone launcher (eight drones, four out at once). It can't
+put in at stations or worlds: dock your small ship with it (F), take its helm, swap ships, move cargo
+between the holds, or walk its decks. Make 150000 credits to win.
 
-Keys: W/S throttle, A/D turn, Space fire, F dock, land or jump, Shift cruise, Tab next ship, M the galaxy map.
-On a phone: the stick flies, FIRE shoots, USE docks or jumps, CRUISE speeds you up when no foe is near.
+Keys: W/S throttle, A/D turn, Space fire, F dock, land or jump, Shift cruise, Tab next ship, M the galaxy map;
+with the superfreighter, G launches a drone, H calls them home, B (at its helm) opens its bay.
+On a phone: the stick flies, FIRE shoots, USE docks or jumps, CRUISE speeds you up when no foe is near,
+DRONES launches a drone (or recalls them when none can go).
 
 The game is a maker project: it is saved to games/farhaul_traders in your workspace the first time, so the
 Game Maker (game_maker.py) can open it and change anything: the worlds and their economies, the ships, the
-scripts. The runtime is andopy_gui.maker.space_play, with andopy_gui.maker.space_trade.
+scripts. The runtime is andopy_gui.maker.space_play, with andopy_gui.maker.space_trade and
+andopy_gui.maker.space_carrier.
 """
 import os
 
