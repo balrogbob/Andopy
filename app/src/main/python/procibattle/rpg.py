@@ -164,6 +164,8 @@ CONSUMABLES = {
     "book": ("xp", 50, 0, {F, W, M}), "bottle": ("heal", 5, 0, {W}), "medkit": ("heal", 60, 0, {M, C}),
     "stim": ("haste", 30, 15, {M, C}), "ration": ("heal", 25, 0, {M, C}),
 }
+# base values of consumables whose amount isn't points of health, mana or xp (the rest: 3 + amount * 0.6)
+CONSUMABLE_VALUES = {"elixir": 90, "scroll": 40, "poison": 18, "stim": 35}
 #  treasure: value in gold
 TREASURE = {
     "coin": (1, {F, W}), "coin_stack": (10, {F, W}), "coin_pile": (50, {F, W}), "gem": (80, {F, W, M, C}),
@@ -281,7 +283,7 @@ def item(variant, level=1, rarity=None, seed=0, luck=0.0):
                      seconds=secs, stack=20)
         if effect == "spell":
             stats["spell"] = r.choice(SPELLS)
-        value = 3 + amount * 0.6
+        value = CONSUMABLE_VALUES.get(variant, 3 + amount * 0.6)
     elif cat == "tool":
         use, amount, hands, _ = TOOLS[variant]
         stats = {use: amount, "hands": hands}
