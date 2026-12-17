@@ -257,6 +257,18 @@ gl.run(view, draw)
   orbital and crew model refs; `fleet.encounter(f, "patrol"|"raid"|"trader"|...)` ships with stats,
   pilots and a hail; `fleet.npc(f, "trader"|"bounty_hunter"|...)` name, lines, wares or bounty.
   `fleet.presence(galaxy, system)`: what orbits and flies in a system.
+- **Shipyard** (`procibattle.shipyard as sy`): ship designs as JSON, for designers and upgrades.
+  Standard: a class's hull with set slots (`sy.slots(d)`: weapon, turret, engine, reactor, shield,
+  armour, utility, cargo, wings; size S/M/L by class); a slot takes its type at its size or smaller.
+  `d = sy.stock(cls, style, tier=1)` (the fleet loadout; its stats are `fleet.BASE_STATS`),
+  `sy.choices(d, "engine1", era, unlocked)`, `sy.fit(d, slot, part_id)` (a copy), `sy.validate(d, era,
+  unlocked, credits, base)` (problems: fit, power, engine, era, credits), `sy.stats(d)` (hull, shield,
+  speed, turn, power, weapons, dps, cost, threat), `sy.compare(a, b)`, `sy.refit_cost(a, b)` (sells back
+  60%), `sy.build(d)` (model; `meta["slots"]` positions). Parts `sy.PARTS` ("thruster_m2": family, size,
+  tier Mk I-III). Voxel: `v = sy.VoxelShip.stock(cls)`; `place/paint/erase(cells, kind, mirror)`,
+  `add_part(id, cell, facing)`, `skin(side)`, `undo/redo`, `count()` vs `cap` (per class, no slots);
+  kinds hull, armour, glass, thruster, reactor, cargo...; `v.design()` / `VoxelShip.load(d)`, `v.vox()`.
+  Kit `shipyard/ship` (tier, mode standard|voxel), `shipyard/part`.
 
 ## Drawing
 - `procgen.Static(model)`: everything in one mesh per atlas. Cheapest: scenery, buildings, levels.
