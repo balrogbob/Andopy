@@ -897,12 +897,14 @@ def weather_sounds(dt):
 
 
 SNOW_RATE = 1 / 25.0   # layers a column gains a second in a heavy snowfall (sixteen make a block)
+DRY_RATE = 1 / 60.0    # how often a puddle (snow melted away) dries a level a second, in the midday sun
 
 
 def settle_snow(dt):
     """Snow lands round the player while it snows, a sixteenth of a block at a time, and still water
     freezes over (in batches, so chunks are remeshed now and then, not every frame); rain washes the layers
-    away and thaws the ice, the midday sun slowly melts them, and torches and lava melt what's near them."""
+    away and thaws the ice, the midday sun slowly melts them, and torches and lava melt what's near them.
+    Snow melting away leaves puddles, which dry up when it isn't raining (faster in the sun)."""
     s, w = game, game.get("world")
     if w is None or s["state"] != "play":
         return
@@ -920,6 +922,8 @@ def settle_snow(dt):
     elif SKY.precip > 0.15 or daylight() > 0.8:
         rate = SNOW_RATE * (SKY.precip if SKY.precip > 0.15 else 0.1)
         w.snow(int(columns * rate * t), box, melt=True)
+    if SKY.precip <= 0.15:
+        w.dry(int(columns * DRY_RATE * (0.25 + daylight()) * t), box)
 
 
 def step(dt):

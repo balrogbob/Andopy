@@ -102,6 +102,12 @@ gl.run(view, draw)
   and ice block with block light of `warm` or more in or beside it (about three blocks from a torch, four
   from lava), more often the warmer it is: layers thin and go, snow blocks become layers, ice becomes
   water. It visits the whole box, so call it now and then (Blockhaven: every 1.5 s round the player).
+- Puddles: a column's last snow layer melting away (`snow(melt=True)` or `thaw`) leaves a puddle about one
+  time in three (a level-1 block of water, which the fluids leave be; never by lava), drawn as a thin sheet
+  with the snow layers. `world.puddles(chance)` sets how often (0 off .. 1; default 0.3). Snow falling on a
+  puddle soaks it up into a layer. `world.dry(count, box)` dries them (count random columns; a puddle under
+  the open sky or by a torch loses a level): call it while it isn't raining or snowing (Blockhaven: faster
+  in the midday sun).
 - Weather sound: `sounds = procgen.WeatherSounds()`; each frame, after `sky.step(dt)`,
   `for d in sky.take_strikes(): sounds.thunder(d)` (each bolt's distance: the thunder comes d / 343 s
   later) and `sounds.update(dt, *sky.sound_levels(), sheltered, muffled)`, with sheltered 1 under a roof

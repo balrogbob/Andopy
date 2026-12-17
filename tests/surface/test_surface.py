@@ -132,11 +132,40 @@ def test_glaze():
     check("glaze melts and dries", t.glaze.max() == 0 and t.grip_at(3.0, 3.0) == 1.0)
 
 
+def test_puddles():
+    g = np.zeros((16, 16))
+    g[6:10, 6:10] = -0.1                               # a hollow
+    s = sf.Surface(g, 1.0)
+    run(s, 5, "snow", temp=-6)
+    check("no puddles in the cold", s.puddles() == 0 and s.at(8.0, 8.0).puddle == 0)
+    run(s, 13, None, temp=8, sun=0.2)
+    check("melting snow soaks the ground, then stands in puddles", s.depth().max() == 0 and s.puddles() > 100)
+    hollow, level = s.at(8.0, 8.0).puddle, s.at(2.0, 2.0).puddle
+    check("puddles run down into hollows", hollow > 0.04 and hollow > 3 * level)
+    check("a puddle's grip", s.at(8.0, 8.0).grip == 0.75)
+    m = s.mesh("puddles")
+    check("puddle triangles, see-through, on the water", len(m) and m[:, 9].max() < 0.9
+          and abs(m[(np.abs(m[:, 0] - 8) < 1e-6) & (np.abs(m[:, 2] - 8) < 1e-6)][0, 1] - (-0.1 + hollow + 0.01)) < 1e-3)
+    st = s.state()
+    check("puddles are saved", "pool" in st and st["pool"].max() > 0)
+    t = sf.Surface(g, 1.0)
+    t.restore(st)
+    run(s, 3, None, temp=12, sun=1.0)
+    check("the sun dries the shallow ones first", s.puddles() < 40 and s.at(8.0, 8.0).puddle > 0)
+    run(t, 2, None, temp=-8)
+    check("puddles freeze into glaze", t.at(8.0, 8.0).grip < 0.2 and t.glaze[8, 8] > 0
+          and t.pool[8, 8] < hollow)
+    u = flat()
+    run(u, 1, "rain", temp=5)
+    run(u, 2, "storm", temp=8, sun=0.0)
+    check("heavy rain puddles too", u.puddles() > 0)
+
+
 def test_query():
     s = flat(cell=2.0)
     s.swe[:, :8], s.dens[:, :8] = 0.01, 0.1
     q = s.query([(4.0, 4.0), (15.0, 4.0), (-10.0, 0.0), (100.0, 100.0)])
-    check("query shape", q.shape == (4, 5))
+    check("query shape", q.shape == (4, 6))
     check("query depth", abs(q[0, 0] - 0.1) < 1e-5)
     check("bilinear between nodes", 0.0 < q[1, 0] < 0.1)
     check("off the grid: bare", q[2, 0] == 0 and q[2, 1] == 1 and q[3, 4] < -1e29)

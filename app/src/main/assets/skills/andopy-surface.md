@@ -56,12 +56,17 @@ snow builds over minutes, not days). Step every frame or every second or so with
 - Ice grows on still water by Stefan's law (fast at first, slower as it thickens, slower under snow;
   about four times real speed) and melts when warm. It holds a walker from `sf.SUPPORT` (5 cm).
 - Rain wets the ground; wet ground freezes to glaze (black ice) when it turns cold. Sun dries it.
+- Puddles: once the ground is soaked, melting snow (and heavy rain) stands in puddles (`surf.pool`, metres
+  of water, at most 8 cm). They run down into hollows, soak in, dry in the sun and wind where no snow covers
+  them (shallow ones within a few game hours, a hollow's over a day), and freeze over into glaze when cold.
 
 ## Queries (fast, native)
-- `surf.at(x, z)` -> `Spot(depth, grip, ice, glaze, water)`; `water` is None away from water.
-- `surf.query(xz)`: the same for many points at once, an (n, 5) array (water -1e30 where none): use it
+- `surf.at(x, z)` -> `Spot(depth, grip, ice, glaze, water, puddle)`; `water` is None away from water,
+  `puddle` the puddle's depth (0 where none).
+- `surf.query(xz)`: the same for many points at once, an (n, 6) array (water -1e30 where none): use it
   for every mob or unit in one call.
-- `surf.depth_at`, `grip_at` (1 bare, 0.85 wet, 0.55-0.8 snow, 0.12 glaze, 0.08 ice), `frozen_at(x, z)`
+- `surf.depth_at`, `grip_at` (1 bare, 0.85 wet, 0.75 puddle, 0.55-0.8 snow, 0.12 glaze, 0.08 ice),
+  `puddle_at(x, z)`, `surf.puddles()` (how many nodes hold one), `frozen_at(x, z)`
   (ice that holds), `sheltered_at(x, z)`, `surface_at(x, z, ground_y)` (where feet rest: on the snow, or on
   the ice over frozen water).
 - `sf.drag(depth, knee=0.5)`: a speed factor, about half at knee depth, never under 0.25. Vehicles pass
@@ -71,8 +76,9 @@ snow builds over minutes, not days). Step every frame or every second or so with
 
 ## Drawing
 `sf.Cover(surf, radius=90)` draws the snow (raised by its depth, faded out at its edges, glints in the
-sun) and the ice (see-through, glossy) with the renderer's sun, ambient and fog, blended. It rebuilds its
+sun), the ice (see-through, glossy) and the puddles (dark, see-through, shiny) with the renderer's sun,
+ambient and fog, blended. It rebuilds its
 triangles when the surface steps or the camera moves, within `radius` metres of the camera. It writes
 depth, so feet and wheels sink into deep snow when drawn after it. `cover.triangles()` says how many it
-drew. `surf.mesh("snow" | "ice", lift, region)` gives the raw triangles (x, y, z, normal, RGBA) to draw
-your own way.
+drew (`cover.puddle_triangles()` the puddles). `surf.mesh("snow" | "ice" | "puddles", lift, region)`
+gives the raw triangles (x, y, z, normal, RGBA) to draw your own way.

@@ -115,6 +115,7 @@ typedef struct {
     vx_bytes out[2];
     int quads[2];
     int ice, ice_water;                   /* still water freezes into ice in the snow (vx_define_ice) */
+    int puddle;                           /* 0..256: the chance (in 256ths) melted snow leaves a puddle */
     vx_bytes layer_out;                   /* the last chunk's layer quads (vx_layer_quads, vx_layer_data) */
     int layer_quads;
     float transform[3][3];
@@ -253,6 +254,12 @@ VX_API void vx_define_layer(vx_world *w, int id, int full) {
 VX_API void vx_define_ice(vx_world *w, int ice, int water) {
     w->ice = ice > 0 && ice < 256 ? ice : 0;
     w->ice_water = water;
+}
+
+/* How often snow melting away (vx_snow's melt, vx_thaw) leaves a puddle of the ice's water (vx_define_ice):
+ * chance 0 (never) .. 1 (always). */
+VX_API void vx_define_puddles(vx_world *w, float chance) {
+    w->puddle = chance <= 0.0f ? 0 : chance >= 1.0f ? 256 : (int)(chance * 256.0f);
 }
 
 /* The colour of the light a block kind gives off (the brightest channel should be 255) and how much it
@@ -807,12 +814,67 @@ VX_API void vx_generate(vx_world *w, int seed, const int *ids, float sea, float 
 
 /* ------------------------------------------------------------------ snow */
 
+/* A snow layer at (x, y, z) has just melted away: by chance (vx_define_puddles) a puddle, a level of water
+ * the fluids leave be, stays on the solid ground under it (not by lava, which it would set into stone). */
+static void meltwater(vx_world *w, int x, int y, int z) {
+    if (!w->ice || !w->puddle || y < 1 || w->id[at(w, x, y, z)] != 0) return;
+    if (!(w->kind[w->id[at(w, x, y - 1, z)]].flags & F_SOLID)) return;
+    static const int d[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    for (int k = 0; k < 6; ++k)
+        if (inside(w, x + d[k][0], y + d[k][1], z + d[k][2]) &&
+            (w->kind[w->id[at(w, x + d[k][0], y + d[k][1], z + d[k][2])]].flags & F_LAVA))
+            return;
+    if (w->puddle < 256 && (int)(next_rand(w) & 255) >= w->puddle) return;
+    vx_set(w, x, y, z, w->ice_water, 1);
+}
+
+/* Shallow water a puddle can be: a level or two of the ice's water, no deeper water beside it. */
+static int is_puddle(const vx_world *w, int x, int y, int z) {
+    int i = at(w, x, y, z);
+    if (!w->ice || w->id[i] != w->ice_water || w->meta[i] > 2) return 0;
+    static const int d[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    for (int k = 0; k < 4; ++k) {
+        int nx = x + d[k][0], nz = z + d[k][1];
+        if (!inside(w, nx, y, nz)) continue;
+        int n = at(w, nx, y, nz);
+        if (w->id[n] == w->ice_water && w->meta[n] > 2) return 0;
+    }
+    return !(y + 1 < w->sy && w->id[i + 1] == w->ice_water);
+}
+
+/* Puddles drying: on count random columns of the box [x0, x1) x [z0, z1), each puddle (shallow water, see
+ * is_puddle) under the open sky (sky light 8 or more) or by warm light (block light 11 or more) loses a
+ * level (and goes). Returns how many dried. */
+VX_API int vx_dry(vx_world *w, int count, int x0, int z0, int x1, int z1) {
+    if (x0 < 0) x0 = 0;
+    if (z0 < 0) z0 = 0;
+    if (x1 > w->sx) x1 = w->sx;
+    if (z1 > w->sz) z1 = w->sz;
+    if (x1 <= x0 || z1 <= z0 || !w->ice) return 0;
+    int changed = 0;
+    for (int n = 0; n < count; ++n) {
+        int x = x0 + (int)(next_rand(w) % (uint32_t)(x1 - x0));
+        int z = z0 + (int)(next_rand(w) % (uint32_t)(z1 - z0));
+        int col = at(w, x, 0, z);
+        for (int y = 1; y < w->sy; ++y) {
+            if (w->id[col + y] != w->ice_water || !is_puddle(w, x, y, z)) continue;
+            int l = w->light[col + y];
+            if ((l >> 4) < 8 && (l & 15) < 11) continue;
+            int m = w->meta[col + y];
+            vx_set(w, x, y, z, m > 1 ? w->ice_water : 0, m - 1);
+            ++changed;
+        }
+    }
+    return changed;
+}
+
 /* Snow settling (or melting, if melt) on count random columns of the box [x0, x1) x [z0, z1): each flake
  * adds a layer of kind layer on the column's top block, or onto the layers there (sixteen of them make
  * its full block, and new layers start on that). Flakes don't settle on fluids, plants that give light
  * or next to warm light (block light 11 or more); grass and flowers are buried. Still water at the top
  * freezes into ice instead (see vx_define_ice), and snow then settles on the ice. Melting takes a layer off
- * a column's top, or thaws its ice. Returns how many columns changed. */
+ * a column's top, or thaws its ice; the last layer of a column may leave a puddle (vx_define_puddles), and
+ * snow falling on a puddle soaks it up into a layer of snow. Returns how many columns changed. */
 VX_API int vx_snow(vx_world *w, int layer, int count, int x0, int z0, int x1, int z1, int melt) {
     if (layer < 1 || layer > 255 || !(w->kind[layer].flags & F_LAYER)) return 0;
     if (x0 < 0) x0 = 0;
@@ -828,6 +890,12 @@ VX_API int vx_snow(vx_world *w, int layer, int count, int x0, int z0, int x1, in
         if (y < 0) continue;
         int i = at(w, x, y, z), id = w->id[i], f = w->kind[id].flags;
         if (melt) {
+            if (w->ice && y > 0 && w->id[i - 1] == w->ice && is_puddle(w, x, y, z)) {  /* runs into the pond */
+                vx_set(w, x, y, z, 0, 0);
+                vx_set(w, x, y - 1, z, w->ice_water, 8);
+                ++changed;
+                continue;
+            }
             if (w->ice && id == w->ice) {
                 vx_set(w, x, y, z, w->ice_water, 8);
                 ++changed;
@@ -835,7 +903,15 @@ VX_API int vx_snow(vx_world *w, int layer, int count, int x0, int z0, int x1, in
             }
             if (id != layer) continue;
             vx_set(w, x, y, z, w->meta[i] > 1 ? layer : 0, w->meta[i] - 1);
+            meltwater(w, x, y, z);
             ++changed;
+            continue;
+        }
+        if ((f & F_FLUID) && is_puddle(w, x, y, z)) {
+            if ((w->light[i] & 15) < 11) {
+                vx_set(w, x, y, z, layer, 1);
+                ++changed;
+            }
             continue;
         }
         if (f & F_FLUID) {
@@ -883,7 +959,8 @@ static int warmth(const vx_world *w, int x, int y, int z) {
 /* Snow and ice by warm light melt: in the box [x0, x1) x [z0, z1), every snow layer, snow block (the full
  * block of kind layer) and ice block whose warmth (block light, see warmth) is at least warm melts a step
  * with chance rate * (warmth - warm + 1) / (16 - warm): a layer gets thinner (and goes), a snow block
- * becomes fifteen layers, ice turns back into water. Returns how many blocks changed. */
+ * becomes fifteen layers, ice turns back into water; a layer melting away may leave a puddle
+ * (vx_define_puddles). Returns how many blocks changed. */
 VX_API int vx_thaw(vx_world *w, int layer, int x0, int z0, int x1, int z1, int warm, float rate) {
     if (layer < 1 || layer > 255 || !(w->kind[layer].flags & F_LAYER)) return 0;
     if (x0 < 0) x0 = 0;
@@ -903,8 +980,10 @@ VX_API int vx_thaw(vx_world *w, int layer, int x0, int z0, int x1, int z1, int w
                 if (heat < warm) continue;
                 float p = rate * (float)(heat - warm + 1) / (float)(16 - warm);
                 if ((next_rand(w) & 0xFFFF) >= (uint32_t)(p * 65536.0f)) continue;
-                if (id == layer) vx_set(w, x, y, z, w->meta[col + y] > 1 ? layer : 0, w->meta[col + y] - 1);
-                else if (id == full) vx_set(w, x, y, z, layer, 15);
+                if (id == layer) {
+                    vx_set(w, x, y, z, w->meta[col + y] > 1 ? layer : 0, w->meta[col + y] - 1);
+                    meltwater(w, x, y, z);
+                } else if (id == full) vx_set(w, x, y, z, layer, 15);
                 else vx_set(w, x, y, z, w->ice_water, 8);
                 ++changed;
             }
@@ -913,6 +992,22 @@ VX_API int vx_thaw(vx_world *w, int layer, int x0, int z0, int x1, int z1, int w
 }
 
 /* ------------------------------------------------------------------ meshing */
+
+/* Water a level or two deep on solid ground, with nothing deeper beside it or more water above: a puddle,
+ * drawn as a thin sheet with the snow layers (mesh_layers) rather than as a half block. */
+static int thin_water(const vx_world *w, int x, int y, int z) {
+    int i = at(w, x, y, z), id = w->id[i];
+    if (!(w->kind[id].flags & F_WATER) || w->meta[i] > 2 || y < 1) return 0;
+    if (!(w->kind[w->id[i - 1]].flags & F_SOLID) || (y + 1 < w->sy && w->id[i + 1] == id)) return 0;
+    static const int d[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    for (int k = 0; k < 4; ++k) {
+        int nx = x + d[k][0], nz = z + d[k][1];
+        if (!inside(w, nx, y, nz)) continue;
+        int n = at(w, nx, y, nz);
+        if (w->id[n] == id && w->meta[n] > 2) return 0;
+    }
+    return 1;
+}
 
 static int geom_of(const vx_world *w, int id, int meta, int above) {
     int g = w->kind[id].geom;
@@ -948,6 +1043,13 @@ static int mesh_layers(vx_world *w, int cx, int cz) {
             int col = at(w, x, 0, z);
             for (int y = 0; y < w->sy; ++y) {
                 int id = w->id[col + y];
+                if ((w->kind[id].flags & F_WATER) && thin_water(w, x, y, z)) {  /* a puddle: its top */
+                    float top = y + w->meta[col + y] / 16.0f;
+                    const float c[4][3] = {{x, top, z}, {x + 1, top, z}, {x + 1, top, z + 1}, {x, top, z + 1}};
+                    if (!layer_quad(&w->layer_out, c, 0, 1, w->tex[id][4], 0, 1, 0)) return 0;
+                    w->layer_quads++;
+                    continue;
+                }
                 if (!(w->kind[id].flags & F_LAYER) || !w->meta[col + y]) continue;
                 float h = w->meta[col + y] / 16.0f, top = y + h;
                 /* the top */
@@ -1012,6 +1114,8 @@ VX_API int vx_mesh_chunk(vx_world *w, int cx, int cz) {
             for (int y = 0; y < sy; ++y) {
                 int id = w->id[col + y];
                 int above = y + 1 < sy ? w->id[col + y + 1] : 0;
+                if ((w->kind[id].flags & F_WATER) && w->meta[col + y] <= 2 && thin_water(w, wx, y, wz))
+                    id = 0;  /* a puddle: drawn by mesh_layers */
                 w->pad_type[base + 1 + y] = (uint8_t)id;
                 int geom = geom_of(w, id, w->meta[col + y], above);
                 w->pad_geom[base + 1 + y] = (uint8_t)STBVOX_MAKE_GEOMETRY(geom, 0, 0);

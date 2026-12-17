@@ -1,12 +1,13 @@
 """Surface weather for any ground: snow that piles up and settles, ice on still water, glaze where wet
-ground freezes, and the grip and drag they give walkers and vehicles. It is the voxel world's snow and ice
-for the other kinds of game (procgen landscapes, maker levels, planet landings), worked out in native code
-(andopy_surface.c, built into libandopy_voxel).
+ground freezes, puddles where snow melts (or rain falls) faster than the ground soaks it up, and the grip
+and drag they give walkers and vehicles. It is the voxel world's snow and ice for the other kinds of game
+(procgen landscapes, maker levels, planet landings), worked out in native code (andopy_surface.c, built
+into libandopy_voxel).
 
     import andopy_surface as sf
     surf = sf.Surface.from_landscape(land)             # a procgen.landscape (or Surface(ground, cell...))
     surf.step(dt, "blizzard", temp=-8, heat=[(x, z, 6.0, 40.0)])   # each frame, or every second or so
-    spot = surf.at(x, z)                               # depth, grip, ice, glaze, water
+    spot = surf.at(x, z)                               # depth, grip, ice, glaze, water, puddle
     speed *= sf.drag(spot.depth)                       # deep snow slows a walker
     cover = sf.Cover(surf)                             # draws it (GL), after the ground and the water
     cover.draw(r)                                      # r: the procgen.Renderer, between begin() and end()
@@ -26,7 +27,8 @@ SUPPORT = 0.05  # metres of ice that hold a walker
 SPEED = 60.0
 NO_WATER = -1e30
 
-Spot = namedtuple("Spot", "depth grip ice glaze water")
+Spot = namedtuple("Spot", "depth grip ice glaze water puddle", defaults=(0.0,))
+STATE = ("swe", "dens", "ice", "glaze", "wet", "pool")
 
 
 class SurfaceError(RuntimeError):
@@ -38,7 +40,7 @@ class _Grid(ctypes.Structure):
                 ("cell", ctypes.c_float), ("ground", ctypes.c_void_p), ("water", ctypes.c_void_p),
                 ("open", ctypes.c_void_p), ("swe", ctypes.c_void_p), ("dens", ctypes.c_void_p),
                 ("ice", ctypes.c_void_p), ("glaze", ctypes.c_void_p), ("wet", ctypes.c_void_p),
-                ("warm", ctypes.c_void_p)]
+                ("warm", ctypes.c_void_p), ("pool", ctypes.c_void_p)]
 
 
 class _Weather(ctypes.Structure):
@@ -122,11 +124,12 @@ class Surface:
         self.open = np.ascontiguousarray(np.broadcast_to(np.round(o * 255), (d, w)).astype(np.uint8))
         z = np.zeros((d, w), np.float32)
         self.swe, self.ice, self.glaze, self.wet, self._warm = z.copy(), z.copy(), z.copy(), z.copy(), z.copy()
+        self.pool = z.copy()  # puddles: metres of standing water
         self.dens = np.full((d, w), 0.1, np.float32)
         self.version = 0
         self._grid = _Grid(w, d, self.origin[0], self.origin[1], self.cell,
                            *[a.ctypes.data for a in (self.ground, self.water, self.open, self.swe, self.dens,
-                                                     self.ice, self.glaze, self.wet, self._warm)])
+                                                     self.ice, self.glaze, self.wet, self._warm, self.pool)])
         self._lib = _load()
 
     # ---- making one
@@ -207,17 +210,17 @@ class Surface:
     # ---- queries
 
     def query(self, xz):
-        """(n, 5) float32 for points (n, 2) of (x, z): depth, grip, ice, glaze, water level."""
+        """(n, 6) float32 for points (n, 2) of (x, z): depth, grip, ice, glaze, water level, puddle depth."""
         p = np.ascontiguousarray(np.asarray(xz, dtype=np.float32).reshape(-1, 2))
-        out = np.empty((len(p), 5), np.float32)
+        out = np.empty((len(p), 6), np.float32)
         if len(p):
             self._lib.sw_query(ctypes.byref(self._grid), len(p), p.ctypes.data, out.ctypes.data)
         return out
 
     def at(self, x, z):
-        """A Spot (depth, grip, ice, glaze, water level or None) under world (x, z)."""
-        d, g, i, gl, wl = (float(v) for v in self.query((x, z))[0])
-        return Spot(d, g, i, gl, None if wl < -1e29 else wl)
+        """A Spot (depth, grip, ice, glaze, water level or None, puddle depth) under world (x, z)."""
+        d, g, i, gl, wl, pd = (float(v) for v in self.query((x, z))[0])
+        return Spot(d, g, i, gl, None if wl < -1e29 else wl, pd)
 
     def depth_at(self, x, z):
         return self.at(x, z).depth
@@ -248,6 +251,14 @@ class Surface:
         j = int(np.clip(round((z - self.origin[1]) / self.cell), 0, d - 1))
         return i, j
 
+    def puddle_at(self, x, z):
+        """How deep the puddle at (x, z) is (metres; 0 for none)."""
+        return self.at(x, z).puddle
+
+    def puddles(self, deeper=0.002):
+        """How many nodes hold a puddle deeper than `deeper` metres."""
+        return int((self.pool > deeper).sum())
+
     def depth(self):
         """Snow depth (metres) at every node."""
         return np.where(self.swe > 0, self.swe / np.maximum(self.dens, 0.05), 0.0)
@@ -260,10 +271,11 @@ class Surface:
 
     def mesh(self, kind="snow", lift=None, region=None):
         """(n, 10) float32 vertices (x, y, z, normal, RGBA) of triangles to draw blended over the ground:
-        kind "snow" (snow cover and glaze) or "ice"; lift raises it off the ground (default 3 cm for snow,
-        2 cm over the water for ice); region (x0, z0, x1, z1) in world metres or None."""
+        kind "snow" (snow cover and glaze), "ice" or "puddles"; lift raises it off the ground (default 3 cm
+        for snow, 2 cm over the water for ice, 1 cm over the puddle's water); region (x0, z0, x1, z1) in world
+        metres or None."""
         if lift is None:
-            lift = 0.02 if kind == "ice" else 0.03
+            lift = {"ice": 0.02, "puddles": 0.01}.get(kind, 0.03)
         d, w = self.ground.shape
         if region is None:
             i0, j0, i1, j1 = 0, 0, w - 1, d - 1
@@ -274,7 +286,7 @@ class Surface:
             j1 = int(math.ceil((region[3] - self.origin[1]) / self.cell))
         cap = max(0, (min(i1, w - 1) - max(i0, 0)) * (min(j1, d - 1) - max(j0, 0)) * 6)
         out = np.empty((max(cap, 1), 10), np.float32)
-        n = self._lib.sw_mesh(ctypes.byref(self._grid), 1 if kind == "ice" else 0, lift, i0, j0, i1, j1,
+        n = self._lib.sw_mesh(ctypes.byref(self._grid), {"ice": 1, "puddles": 2}.get(kind, 0), lift, i0, j0, i1, j1,
                               out.ctypes.data, cap)
         return out[:n]
 
@@ -282,7 +294,7 @@ class Surface:
 
     def state(self):
         """The changing arrays, to save (load with restore)."""
-        return {k: getattr(self, k).copy() for k in ("swe", "dens", "ice", "glaze", "wet")}
+        return {k: getattr(self, k).copy() for k in STATE}
 
     def restore(self, state):
         for k, v in state.items():
@@ -387,7 +399,7 @@ class Cover:
         from andopy_gui.gl import gles as g
         if self._shader is None:
             self._shader = scene.Shader(_VS, _FS)
-            for kind in ("ice", "snow"):
+            for kind in ("ice", "puddles", "snow"):
                 vao = g.glGenVertexArrays(1)
                 g.glBindVertexArray(vao)
                 vbo = g.glGenBuffers(1)
@@ -403,7 +415,7 @@ class Cover:
     def _rebuild(self, g, centre):
         s, r = self.surface, self.radius
         region = None if centre is None else (centre[0] - r, centre[2] - r, centre[0] + r, centre[2] + r)
-        for kind in ("ice", "snow"):
+        for kind in ("ice", "puddles", "snow"):
             data = s.mesh(kind, self.lift if kind == "snow" else None, region)
             buf = self._buffers[kind]
             g.glBindBuffer(g.GL_ARRAY_BUFFER, buf[1])
@@ -413,8 +425,11 @@ class Cover:
         self._built = (s.version, None if centre is None else np.array(centre, dtype=float))
 
     def triangles(self):
-        """How many triangles of (ice, snow) it drew last."""
+        """How many triangles of (ice, snow) it drew last (puddles: puddle_triangles)."""
         return tuple(self._buffers.get(k, [0, 0, 0])[2] // 3 for k in ("ice", "snow"))
+
+    def puddle_triangles(self):
+        return self._buffers.get("puddles", [0, 0, 0])[2] // 3
 
     def draw(self, r):
         g = self._gl()
@@ -439,7 +454,7 @@ class Cover:
         g.glEnable(g.GL_BLEND)
         g.glBlendFunc(g.GL_SRC_ALPHA, g.GL_ONE_MINUS_SRC_ALPHA)
         g.glDisable(g.GL_CULL_FACE)
-        for kind, shine in (("ice", 0.9), ("snow", 0.15)):
+        for kind, shine in (("ice", 0.9), ("puddles", 1.0), ("snow", 0.15)):
             vao, _vbo, n = self._buffers[kind]
             if n:
                 sh.set("shine", shine)

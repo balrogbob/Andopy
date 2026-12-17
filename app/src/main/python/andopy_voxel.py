@@ -101,6 +101,7 @@ def _load():
         "vx_mesh_transform": (None, [P, FP]), "vx_layer_quads": (I, [P]), "vx_layer_data": (P, [P]),
         "vx_define_layer": (None, [P, I, I]), "vx_define_ice": (None, [P, I, I]),
         "vx_snow": (I, [P, I, I, I, I, I, I, I]), "vx_thaw": (I, [P, I, I, I, I, I, I, F]),
+        "vx_define_puddles": (None, [P, F]), "vx_dry": (I, [P, I, I, I, I, I]),
         "vx_raycast": (I, [P, F, F, F, F, F, F, F, I, IP, FP]),
         "vx_box_solid": (I, [P, F, F, F, F, F, F]), "vx_box_fluids": (I, [P, F, F, F, F, F, F]),
         "vx_move": (I, [P, FP, F, F, FP, F]),
@@ -270,6 +271,10 @@ class Blocks:
                 lib.vx_define_layer(world._w, b.id, self.id(b.props.get("full", b.id)))
         ice = [b for b in self.list if b.props.get("thaws")]
         lib.vx_define_ice(world._w, ice[0].id if ice else 0, self.id(ice[0].thaws) if ice else 0)
+        chance = getattr(world, "_puddles", None)
+        if chance is None:
+            chance = float(ice[0].props.get("puddles", 0.3)) if ice else 0.0
+        lib.vx_define_puddles(world._w, chance)
         if "obsidian" in self.by_name and "cobblestone" in self.by_name:
             lib.vx_set_lava_turns(world._w, self.id("obsidian"), self.id("cobblestone"), 4)
 
@@ -654,7 +659,8 @@ class World:
         and flowers. Sixteen layers make a full snow block and new layers start on top of it. Not on lava, or
         next to a torch's warm light; still water (a source) freezes into ice instead (a block with the prop
         thaws="water": default_blocks' ice), and snow then settles on the ice. melt takes a layer off instead,
-        or thaws the ice back into water. Returns the columns changed."""
+        or thaws the ice back into water; a column's last layer melting away may leave a puddle (puddles,
+        dry), and snow falling on a puddle soaks it up into a layer. Returns the columns changed."""
         self._sync()
         x0, z0, x1, z1 = box or (0, 0, self.size[0], self.size[2])
         return _lib.vx_snow(self._w, self.blocks.id(layer), int(count), int(x0), int(z0), int(x1), int(z1),
@@ -664,12 +670,28 @@ class World:
         """Snow and ice melt by warm light: in box (x0, z0, x1, z1; default the whole world) each snow layer,
         snow block and ice block with block light of warm or more in or beside it (within about three blocks
         of a torch, four of lava) melts a step, with chance rate scaled by how warm it is: layers get thinner
-        and go, a snow block becomes fifteen layers, ice turns back into water. Call it now and then (it
+        and go (maybe leaving a puddle: puddles), a snow block becomes fifteen layers, ice turns back into
+        water. Call it now and then (it
         visits the whole box); light must be up to date (step). Returns the blocks changed."""
         self._sync()
         x0, z0, x1, z1 = box or (0, 0, self.size[0], self.size[2])
         return _lib.vx_thaw(self._w, self.blocks.id(layer), int(x0), int(z0), int(x1), int(z1), int(warm),
                             float(rate))
+
+    def puddles(self, chance):
+        """How often snow melting away (snow's melt, thaw) leaves a puddle: a level of the ice's water on the
+        ground (0 never .. 1 always; default the ice block's prop puddles, 0.3). dry dries them up."""
+        self._puddles = float(chance)
+        _lib.vx_define_puddles(self._w, self._puddles)
+
+    def dry(self, count, box=None):
+        """Puddles drying: count random columns of box (x0, z0, x1, z1; default the whole world) whose top is
+        a puddle (a level or two of the ice's water, no deeper water beside it) under the open sky or by a
+        torch lose a level, and the last level goes. Call it while it isn't raining or snowing (as snow
+        with melt). Returns the puddles changed."""
+        self._sync()
+        x0, z0, x1, z1 = box or (0, 0, self.size[0], self.size[2])
+        return _lib.vx_dry(self._w, int(count), int(x0), int(z0), int(x1), int(z1))
 
     def layer_mesh(self):
         """The last mesh_chunk's layered blocks (snow) as quads: (float32 [quads * 4, 9] vertices: position

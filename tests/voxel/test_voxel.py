@@ -269,8 +269,11 @@ def test_snow():
         t.thaw()
         t.step()
     cold = {b.id("snow"), b.id("snow_layer"), ice}
-    check("thaw: torches melt the snow near them", t.get(5, 6, 8) == 0 and t.get(6, 6, 8) == 0
-          and t.get(5, 5, 8) == 0)
+    wet = (0, b.id("water"))
+    check("thaw: torches melt the snow near them", t.get(5, 6, 8) in wet and t.get(6, 6, 8) in wet
+          and t.get(5, 5, 8) in wet)
+    check("thaw: no puddles by lava", all(t.get(20 + dx, y, 8 + dz) != b.id("water") for y in (5, 6)
+                                          for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))))
     check("thaw: lava melts the snow round it", not any(t.get(20 + dx, 5, 8 + dz) in cold
                                                         for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))))
     p = vx.World((8, 8, 8), b)
@@ -286,6 +289,68 @@ def test_snow():
     for _ in range(60):
         w.snow(16 * 16, melt=True)
     check("ice: thaws into water", not (w.ids == ice).any() and (w.ids[:, :, 4] == water).all())
+
+
+def test_puddles():
+    b = vx.default_blocks()
+    water, layer = b.id("water"), b.id("snow_layer")
+    w = vx.World((16, 16, 16), b)
+    w.fill((0, 0, 0), (15, 4, 15), "dirt")
+    for x in range(16):
+        for z in range(16):
+            w.set(x, 5, z, "snow_layer", 2)
+    w.step()
+    for _ in range(40):
+        w.snow(16 * 16, melt=True)
+    pud = (w.ids[:, :, 5] == water)
+    check("puddles: melted snow leaves some", 40 < pud.sum() < 220 and not (w.ids == layer).any(),
+          int(pud.sum()))
+    check("puddles: a level of water", all(w.level(x, 5, z) == 1 for x, z in zip(*np.nonzero(pud))))
+    for _ in range(20):
+        w.step()
+    check("puddles: the fluids leave them be", (w.ids[:, :, 5] == water).sum() == pud.sum()
+          and not (w.ids[:, :, 6] == water).any())
+    w.snow(16 * 16 * 3)
+    check("puddles: snow soaks them up", (w.ids[:, :, 5] == water).sum() < pud.sum() // 3)
+    w.snow(16 * 16 * 20, melt=True)
+    left = (w.ids[:, :, 5] == water).sum()
+    while w.dry(16 * 16):
+        pass
+    check("puddles: dry in the open", left > 0 and not (w.ids == water).any())
+    # none under a roof by day, but a torch dries them
+    r = vx.World((8, 12, 8), b)
+    r.fill((0, 0, 0), (7, 3, 7), "stone")
+    r.fill((0, 8, 0), (7, 8, 7), "stone")
+    r.set(2, 4, 2, "water", 1)
+    r.set(5, 4, 5, "water", 1)
+    r.set(5, 4, 6, "torch")
+    r.step()
+    for _ in range(50):
+        r.dry(64)
+    check("puddles: by a torch, not in the dark", r.get(2, 4, 2) == water and r.get(5, 4, 5) == 0)
+    o = vx.World((4, 8, 4), b)
+    o.fill((0, 0, 0), (3, 3, 3), "stone")
+    o.fill((0, 4, 0), (3, 4, 3), "snow_layer")
+    o.puddles(0.0)
+    o.snow(500, melt=True)
+    check("puddles: puddles(0) turns them off", not (o.ids == layer).any() and not (o.ids == water).any())
+    # a deeper pool beside it is no puddle
+    p = vx.World((8, 8, 8), b)
+    p.fill((0, 0, 0), (7, 3, 7), "stone")
+    p.set(2, 4, 2, "water", 1)
+    p.set(3, 4, 2, "water", 6)
+    p.dry(5000, (2, 2, 3, 3))
+    check("puddles: deeper water doesn't dry", p.get(2, 4, 2) == water)
+    # drawn as a thin sheet with the layers, not as half a block of water
+    m = vx.World((16, 8, 16), b)
+    m.fill((0, 0, 0), (15, 3, 15), "stone")
+    m.set(4, 4, 4, "water", 1)
+    m.mesh_chunk(0, 0)
+    data, quads = m.layer_mesh()
+    check("puddles: a thin sheet", quads == 1 and np.allclose(data[:, 2], 4 + 1 / 16))
+    m.set(4, 4, 4, "water", 6)
+    m.mesh_chunk(0, 0)
+    check("puddles: deeper water isn't", m.layer_mesh()[1] == 0)
 
 
 def test_batch():
@@ -405,8 +470,8 @@ def test_image():
 
 
 def main():
-    for t in (test_blocks, test_world, test_light, test_sky, test_fluids, test_snow, test_batch, test_mesh, test_save,
-              test_image):
+    for t in (test_blocks, test_world, test_light, test_sky, test_fluids, test_snow, test_puddles, test_batch,
+              test_mesh, test_save, test_image):
         try:
             t()
         except Exception:

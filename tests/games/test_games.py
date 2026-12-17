@@ -180,6 +180,23 @@ def test_surface_weather():
     check("surface: cover triangles", ice > 0 and snow > 100)
     whiter = snowy[..., :3].astype(int).min(axis=2).mean() - bare[..., :3].astype(int).min(axis=2).mean()
     check("surface: the land turns white", whiter > 25)
+    # a thaw on rolling ground: what the ground can't soak up stands in puddles in its hollows
+    hills = procgen.landscape("plains", seed=5, size=32, cell=2.0, water=None)
+    ground = procgen.Terrain(hills, chunks=2)
+    wet = sf.Surface.from_landscape(hills)
+    for _ in range(300):
+        wet.step(1.0, "snow", temp=-6)
+    for _ in range(600):
+        wet.step(1.0, None, temp=9, sun=0.2)
+    puddles = sf.Cover(wet)
+    cam = scene.Camera(position=(0, float(hills.heights.max()) + 14, 24), target=(0, 0, 0), fov=60, far=300)
+    dry = render(cam, lambda r: ground.draw(r, 0.5), (240, 160))
+    img = render(cam, lambda r: (ground.draw(r, 0.5), puddles.draw(r)), (240, 160))
+    pngio.write_png(shot("surface_puddles.png"), img[..., :3])
+    check("surface: melted snow stands in puddles", wet.puddles() > 15 and puddles.puddle_triangles() > 15
+          and wet.depth().max() == 0)
+    changed = np.abs(img[..., :3].astype(int) - dry[..., :3]).max(axis=2) > 12
+    check("surface: puddles show", changed.mean() > 0.01)
 
 
 def test_sprites_effects_decals_weather():
