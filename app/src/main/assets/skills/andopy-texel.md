@@ -17,8 +17,8 @@ https://github.com/dylanebert/texel-splatting). How it works, in short:
   depth: they grow just enough to close gaps where the depth jumps). Turning never moves a pixel: a texel is a
   direction from a fixed point.
 - When the camera crosses into another grid cell, a new probe is captured (a few faces a frame) and the two
-  **crossfade** with a dither. A small **eye probe** at the camera, drawn just behind, fills what the grid
-  probe can't see (behind pillars).
+  **crossfade** with a dither. A small **eye probe** at the camera, drawn behind all the grid splats, fills
+  only the gaps the grid probe can't see (behind pillars) and never spills over a splat's edge.
 
 Moving things (players, monsters, pickups) are not in the probes: they are **actors**, drawn each frame over
 the splats with a renderer that posterizes the same way, smooth or blocky at a fraction of the resolution.

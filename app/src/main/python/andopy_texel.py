@@ -6,7 +6,7 @@ into a small cube probe from an origin snapped to a world grid, every texel is s
 posterized in OKLab), and each texel is then drawn as a little world-space quad. A pixel belongs to a
 direction from a fixed point, not to the screen, so turning the camera never makes pixels crawl; the origin
 only jumps when the camera crosses a grid cell, and the old and new probes crossfade with a dither. A third
-probe at the eye fills the gaps the grid probe can't see (behind pillars), drawn just behind the others.
+probe at the eye fills the gaps the grid probe can't see (behind pillars), drawn behind all the others.
 
 andopy_texel.c (built into libandopy_voxel) does the per-texel work: world positions from the depth, edge
 masks that decide how far a quad may grow, outlines, posterizing, culling to the view, and a BVH for game
@@ -434,6 +434,8 @@ layout(location = 0) in vec3 position;
 layout(location = 3) in vec4 color;
 uniform mat4 view_projection;
 uniform float bias;
+uniform float behind;   // 1: squeeze depth into a band beyond every grid splat (the eye fill)
+uniform vec2 band;      // that band: its nearest depth (NDC), and the distance mapped to its back
 out vec4 v_color;
 out vec3 v_world;
 void main() {
@@ -443,6 +445,8 @@ void main() {
     uint id = uint(gl_VertexID) / 4u;
     float h = float((id * 2654435761u) >> 24u) / 255.0;   // a per-texel nudge: overlapping quads never fight
     p.z += (h * 2e-6 + bias) * p.w;
+    if (behind > 0.5)     // linear in distance: keeps its own front-to-back order, loses to every other splat
+        p.z = mix(band.x, 1.0 - 2e-6, clamp(p.w / band.y, 0.0, 1.0)) * p.w;
     gl_Position = p;
 }
 """
@@ -968,9 +972,14 @@ class Splatter:
         s.set("fog_near", L.fog_near)
         s.set("fog_far", L.fog_far if L.fog_far > 0 else 0.0)
         s.set("bands", float(self.bands))
+        reach = 2.0 * self.far          # past any grid splat; the band runs from there to the far plane
+        c = proj @ np.array([0.0, 0.0, -reach, 1.0], np.float32)
+        s.set("band", (min(float(c[2] / c[3]), 1.0 - 4e-5), reach))
+        # the eye fill goes last and behind everything else: it shows only where no grid splat landed (the
+        # gaps), so its big near texels never spill over the grid splats' edges
         for quads, lo, hi, bias in ((self._grid_q, 0.0, self.fade + 1e-6 if self.fade < 1 else 2.0, 0.0),
                                     (self._prev_q, self.fade, 2.0, 0.0),
-                                    (self._eye_q, 0.0, 2.0, 0.001)):
+                                    (self._eye_q, 0.0, 2.0, 0.0)):
             if quads is self._prev_q and self.fade >= 1.0:
                 continue
             if quads is self._eye_q and not self.eye:
@@ -978,6 +987,7 @@ class Splatter:
             s.set("fade_lo", lo)
             s.set("fade_hi", hi)
             s.set("bias", bias)
+            s.set("behind", 1.0 if quads is self._eye_q else 0.0)
             quads.draw()
         self.camera, self.frame = camera, frame
         return self
