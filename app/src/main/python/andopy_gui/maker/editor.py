@@ -576,7 +576,8 @@ class Editor:
                                   ["Standard", "Texel splatting (3D pixel art)"])
         if look["style"] == "texel":
             _, look["pixels"] = _combo("Pixel size", int(look.get("pixels", 128)), proj.LOOK_PIXELS,
-                                       ["Chunky (96)", "Medium (128)", "Fine (192)"])
+                                       ["Chunky (96)", "Medium (128)", "Fine (192)",
+                                        "Finer (256, PC)", "Finest (384, PC)"])
             _, look["outlines"] = imgui.checkbox("Outlines", bool(look.get("outlines", True)))
             _, look["eye"] = imgui.checkbox("Fill gaps behind things (eye probe)", bool(look.get("eye", True)))
             _, look["blocky"] = _combo("Creatures and people", int(look.get("blocky", 0) or 0), (0, 2, 3, 4),

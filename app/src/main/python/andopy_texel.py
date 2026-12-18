@@ -734,6 +734,11 @@ class Splatter:
         self._composite = scene.Shader(_SKY_VS, _COMPOSITE_FS)
         self._empty = g.glGenVertexArrays(1)
         self._white = scene.Texture(np.full((2, 2, 4), 255, np.uint8), smooth=False, mipmaps=False)
+        # a probe is 6 faces side by side: keep it within what this GPU can render to (a phone may stop at 2048)
+        limit = min(int(g.glGetIntegerv(g.GL_MAX_TEXTURE_SIZE) or 2048),
+                    int(g.glGetIntegerv(g.GL_MAX_RENDERBUFFER_SIZE) or 2048))
+        if 6 * self.size > limit:
+            self.size = limit // 6
         self._grid_cap = _Capture(self.size)
         self._eye_cap = _Capture(self.eye_size) if self.eye else None
         self._shadow = scene.RenderTarget(self.shadow_size, self.shadow_size)

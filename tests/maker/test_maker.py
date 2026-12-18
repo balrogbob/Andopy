@@ -260,7 +260,7 @@ import os
 from andopy_gui import gl, imgui
 from andopy_gui.maker import project, runtime
 p = project.new(os.path.join(%(work)r, "texel_" + %(name)r), preset=%(name)r)
-p.data["look"].update(style="texel", pixels=96, blocky=%(blocky)d)
+p.data["look"].update(style="texel", pixels=%(pixels)d, blocky=%(blocky)d)
 view = gl.window(p.title)
 ui = imgui.Renderer(view)
 game = runtime.Game(p, view, ui, editor=True)
@@ -275,10 +275,12 @@ def test_texel_look():
     old = proj.default_data("first_person")
     del old["look"]
     check("look: filled in for older games", proj.fill_defaults(old)["look"]["pixels"] == 128)
+    data["look"].update(pixels=384)
+    check("look: 256 and 384 texels for PCs", not proj.validate(data), proj.validate(data))
     data["look"].update(style="pretty", pixels=100)
     check("look: bad settings are reported", sum("look." in m for m in proj.validate(data)) == 2,
           proj.validate(data))
-    for name, mode, blocky in (("crypt", "first_person", 0), ("village", "third_person", 3)):
+    for name, mode, blocky, pixels in (("crypt", "first_person", 0, 384), ("village", "third_person", 3, 96)):
         seen = {}
 
         def playing(view, g):
@@ -287,7 +289,8 @@ def test_texel_look():
             seen["view"] = tv is not None and game.project.mode == mode
             if tv is not None:
                 st = tv.splatter.stats
-                seen["splats"] = st["grid"] > 5000 and st["captures"] > 0
+                seen["splats"] = st["grid"] > 5000 and st["captures"] > 0 and tv.splatter.size == pixels
+                seen["grid"] = st["grid"]
                 seen["lights"] = len(tv.scene.lights.points) > 0 if game.level.lights else True
                 foe = next((e for e in game.entities if e.kind == "enemy" and e.alive), None)
                 if foe is not None:                       # a foe in front of the camera
@@ -319,7 +322,8 @@ def test_texel_look():
                 if game.texel_view().splatted(e):
                     e.flash = 5.0
 
-        harness.run(program(f"play_texel_{name}.py", TEXEL % {"work": WORK, "name": name, "blocky": blocky}),
+        text = TEXEL % {"work": WORK, "name": name, "blocky": blocky, "pixels": pixels}
+        harness.run(program(f"play_texel_{name}.py", text),
                     frames=60, size=(800, 500), script={30: [playing], 45: [later], 53: [hit]},
                     save={44: shot(f"maker_texel_{name}.png"), 52: shot(f"maker_texel_{name}_calm.png"),
                           55: shot(f"maker_texel_{name}_hit.png")})

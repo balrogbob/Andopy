@@ -35,7 +35,7 @@ DUSK = {"sun_dir": (-0.85, -0.22, -0.35), "sun": (1.0, 0.6, 0.36), "ambient": (0
         "sky": ((0.26, 0.24, 0.48), (0.95, 0.56, 0.38)), "fog": (0.42, 0.34, 0.44)}
 DAWN = {"sun_dir": (0.7, -0.45, 0.3), "sun": (1.0, 0.92, 0.75), "ambient": (0.42, 0.44, 0.5),
         "sky": ((0.42, 0.62, 0.9), (1.0, 0.86, 0.66)), "fog": (0.8, 0.78, 0.74)}
-SIZES = [96, 128, 192]
+SIZES = [96, 128, 192, 256, 384]
 PIXEL = ["smooth", "2x", "3x", "4x"]
 
 view = gl.window("Cinderhill Vigil")
@@ -388,7 +388,8 @@ def centred_window(f, title, width=380):
 
 
 def options():
-    _, settings["size"] = imgui.combo("pixel size", settings["size"], ["large (96)", "medium (128)", "fine (192)"])
+    _, settings["size"] = imgui.combo("pixel size", settings["size"], ["large (96)", "medium (128)", "fine (192)",
+                                                                    "finer (256, PC)", "finest (384, PC)"])
     _, settings["outlines"] = imgui.checkbox("outlines", settings["outlines"])
     _, settings["eye"] = imgui.checkbox("eye probe (fills gaps)", settings["eye"])
     _, settings["pixel"] = imgui.combo("wisps", settings["pixel"], PIXEL)

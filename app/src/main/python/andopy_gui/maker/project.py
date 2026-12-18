@@ -30,7 +30,8 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
                           (maker/map2d.py: sprites from above; M switches)}
     look                  how 3D levels are drawn (maker/texel.py): {"style": "standard", or "texel" for
                           texel splatting (andopy_texel: 3D pixel art whose pixels stay put as you move),
-                          "pixels": probe texels a side (96, 128 or 192: smaller is chunkier), "outlines",
+                          "pixels": probe texels a side (96, 128, 192, 256 or 384: smaller is chunkier;
+                          the last two for PCs), "outlines",
                           "eye": fill what the probe can't see, "blocky": 0, or 2-4 to draw creatures and
                           people at that fraction of the resolution}; first and third person only
     ships                 ship designs (procibattle.shipyard; maker/ships.py): {"designs": [design, ...],
@@ -164,7 +165,7 @@ WORK_VARIANT = {"rock": "source", "herb": "source", "animal": "animal", "station
 # the ships section's defaults (maker/ships.py)
 SHIP_ERAS = ("scifi", "space")
 LOOK_STYLES = ("standard", "texel")
-LOOK_PIXELS = (96, 128, 192)
+LOOK_PIXELS = (96, 128, 192, 256, 384)
 LOOK_DEFAULTS = {"style": "standard", "pixels": 128, "outlines": True, "eye": True, "blocky": 0}
 SHIPS_DEFAULTS = {"designs": [], "player": "", "era": "scifi", "max_tier": 2, "unlocked": None}
 

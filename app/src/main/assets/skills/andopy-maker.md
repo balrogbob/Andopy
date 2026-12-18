@@ -382,13 +382,13 @@ whichever ship you fly. `game.carrier`: `.board()`, `.launch(entry)`, `.bay`, `.
 - `work`: the pack, starting tools and items, and the speed of growing things (see Work above).
 - `factory`: builder mode and machine speed (see Factory above).
 - `ships`: the game's ship designs, the player's ship and what refits allow (see Ships above).
-- `look` (first and third person): `{"style": "standard"|"texel", "pixels": 96|128|192, "outlines": true,
-  "eye": true, "blocky": 0}`. `"texel"` draws the level with texel splatting (andopy_texel: 3D pixel art from
-  grid-snapped cube probes; `pixels` is the probe size, `eye` fills gaps behind things) lit by the sun, the
-  level's placed lights and a lamp in dark levels. Still entities (props, exits, stations: a plain model, not
-  animated) are splatted with the level, and put back where they go when a script moves or changes them (one
-  that keeps changing is drawn as an actor); their hit flashes tint their splats. Creatures, people and the
-  player stay smooth, or `blocky` 2-4 draws them at half, a third or a quarter of the resolution. Voxel
+- `look` (first and third person): `{"style": "standard"|"texel", "pixels": 96|128|192|256|384, "outlines":
+  true, "eye": true, "blocky": 0}`. `"texel"` draws the level with texel splatting (andopy_texel: 3D pixel art
+  from grid-snapped cube probes; `pixels` is the probe size, `eye` fills gaps behind things) lit by the sun,
+  the level's placed lights and a lamp in dark levels. Still entities (props, exits, stations: a plain model,
+  not animated) are splatted with the level, and put back where they go when a script moves or changes them
+  (one that keeps changing is drawn as an actor); their hit flashes tint their splats. Creatures, people and
+  the player stay smooth, or `blocky` 2-4 draws them at half, a third or a quarter of the resolution. Voxel
   levels, other modes and phones without the native library fall back to standard; the editor view is always
   standard. `game.texel_view()` gives the `maker.texel.TexelView` in use (its `.splatter`), or None.
 - `editor`: the editor's own settings, no effect on the game: `{"keep_height": false, "max_jump": 1.5}`

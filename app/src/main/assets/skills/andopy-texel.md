@@ -71,7 +71,9 @@ gl.run(view, draw)
 `tx.Splatter(scene, size=128, eye_size=48, grid=1.0, near=0.05, far=80, bands=32, outlines=True, eye=True,
 blend=0.5, expansion=0.5, faces_per_frame=2, shadow_size=1024)`
 
-- `size`: texels per probe face side, the pixel size (96 chunky, 128 medium, 192 fine; cost grows with the square).
+- `size`: texels per probe face side, the pixel size (96 chunky, 128 medium, 192 fine; 256 and 384 for PCs;
+  cost grows with the square). A probe is 6 x size texels wide: a GPU that can't render that wide gets the
+  largest size it can (a phone's limit may be 2048, so 341).
   `grid`: metres between probe origins. `bands`: lightness steps (0: no posterizing). `blend`: crossfade seconds.
   `faces_per_frame`: probe faces captured per frame while a new grid probe builds (6: all at once).
 - `render(camera, frame, clear=True)` once a frame. `actor_renderer()` is a `procgen.Renderer` that posterizes
