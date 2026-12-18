@@ -68,6 +68,7 @@ SPACE = {
     "freighter": dict(L=47.0, B=14.9, nose=0.16, nose_p=1.8, tail=0.06, tail_w=0.92, chamfer=1.6, gear=2.2),
     "corvette": dict(L=56.0, B=11.0, nose=0.24, nose_p=1.3, tail=0.08, tail_w=0.8, chamfer=1.4, gear=2.0),
     "explorer": dict(L=43.0, B=11.0, nose=0.22, nose_p=2.0, tail=0.1, tail_w=0.86, chamfer=2.0, gear=2.6),
+    "superfreighter": dict(L=84.0, B=19.0, nose=0.14, nose_p=1.8, tail=0.05, tail_w=0.95, chamfer=2.0, gear=3.0),
 }
 SPACE["derelict"] = SPACE["freighter"]
 
@@ -243,10 +244,19 @@ PROGRAMS = {
                (2.8, [("observation", 3), ("store", 3), ("stairwell", 2), ("cabins:crew_cabin", 4),
                       ("galley", 2), ("bridge", "*")])],
         doors={"airlock": "e"}),
+    "superfreighter": dict(
+        sea=False, cols=9, rows=41, link="straight", era="space", entry="n",
+        decks=[(3.6, [("landing_bay", 11), ("drone_bay", 5), ("stairwell", 2), ("cargo_bay", 8), ("engineering", 4),
+                      ("airlock", 1), ("reactor", "*")]),
+               (3.0, [("cargo_bay", 8), ("store", 4), ("stairwell", 2), ("cabins:crew_cabin", 10), ("mess", 4),
+                      ("medbay", 3), ("armory", 3), ("galley", "*")]),
+               (2.8, [("life_support", 4), ("lounge", 4), ("stairwell", 2), ("cabins:officer_cabin", 6),
+                      ("cic", 4), ("observation", 4), ("bridge", "*")])],
+        doors={"landing_bay": "n"}),
 }
 PROGRAMS["derelict"] = dict(PROGRAMS["freighter_space"])
 SHIP_KINDS = ["cog", "galleon", "trawler", "freighter", "yacht", "patrol"]
-SPACESHIP_KINDS = ["shuttle", "freighter", "corvette", "explorer", "derelict"]
+SPACESHIP_KINDS = ["shuttle", "freighter", "corvette", "explorer", "derelict", "superfreighter"]
 
 # room kinds that are ways through, not places to furnish
 CORRIDORS = {"corridor", "stairwell", "airlock"}

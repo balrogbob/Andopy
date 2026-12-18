@@ -50,7 +50,8 @@ __all__ = ["build", "kits", "texture", "atlas_pixels", "Static", "Rig", "Rendere
            "clips", "screen_ray", "project", "ray_plane", "ray_box", "quad", "cache_dir", "yaw_matrix", "sockets",
            "Loader", "audio", "samples", "sound", "play", "Music", "SpriteSheet", "effect", "Effects", "Decals",
            "Weather", "Sky", "Water", "landscape", "Terrain", "Viewmodel", "Lod", "lod_chain", "wreck", "emblem_image",
-           "flag_image", "image_texture", "nav", "sheet2d_image", "Sheet2D", "Sheets2D"]
+           "flag_image", "image_texture", "nav", "sheet2d_image", "Sheet2D", "Sheets2D",
+           "Cutscene", "AdaptiveMusic"]
 
 
 def _pb():
@@ -758,6 +759,139 @@ class Loader:
         ui.render()
 
 
+class Cutscene:
+    """Plays a procibattle.cutscene Timeline on a scene.Camera and draws its letterbox bars, fades,
+    subtitles and a skip hint over the picture.
+
+        from procibattle import cutscene
+        intro = procgen.Cutscene(cutscene.track_intro(track, seed), on_cue=handle)
+
+        def draw(f):
+            if not intro.done:
+                intro.update(cam, f.dt, actors={"hero": hero_pos})   # moves cam, fires the cues
+                ...draw the world with cam...
+                ui.new_frame(f)
+                intro.overlay(f)
+                ui.render()
+
+    Cues named "sound" play their sound (cue data: sound, volume, pitch); every cue also goes to on_cue
+    (a function taking the cue dict). skip() jumps to the end and passes the cues that had not fired yet,
+    other than sounds, to on_cue, so the game ends up where the cutscene would have left it."""
+
+    def __init__(self, timeline, on_cue=None, sounds=True, actors=None, skip_hint="Tap to skip"):
+        from procibattle import cutscene as _cs
+        self.timeline, self.on_cue, self.sounds = timeline, on_cue, sounds
+        self.playback = _cs.Playback(timeline, actors)
+        self.frame, self.skip_hint = None, skip_hint
+        self.done = False
+
+    @property
+    def t(self):
+        return self.playback.t
+
+    def _fire(self, cue, sound=True):
+        if cue["name"] == "sound" and self.sounds and sound and cue.get("sound"):
+            try:
+                play(cue["sound"], cue.get("volume", 0.8), cue.get("pitch", 1.0))
+            except Exception:  # noqa: BLE001  (no audio device: the picture goes on)
+                pass
+        if self.on_cue is not None:
+            self.on_cue(cue)
+
+    def apply(self, camera, frame=None):
+        """Puts a cutscene frame (the latest by default) on a camera."""
+        fr = frame or self.frame
+        if fr is None:
+            fr = self.frame = self.timeline.sample(self.playback.t, self.playback.actors)
+        camera.position = np.array(fr.position, np.float32)
+        camera.target = np.array(fr.target, np.float32)
+        camera.up = np.array(fr.up, np.float32)
+        camera.fov = float(fr.fov)
+
+    def update(self, camera, dt, actors=None):
+        """Steps dt seconds, moves the camera and fires the cues due; returns them."""
+        if self.done:
+            return []
+        self.frame, cues = self.playback.step(dt, actors)
+        for c in cues:
+            self._fire(c)
+        self.apply(camera)
+        self.done = self.playback.done
+        return cues
+
+    def skip(self):
+        """Ends the cutscene now (the rest of its cues, but no sounds, still go to on_cue)."""
+        if self.done:
+            return
+        for c in self.playback.skip():
+            self._fire(c, sound=False)
+        self.frame = self.timeline.sample(self.timeline.duration, self.playback.actors)
+        self.done = True
+
+    def overlay(self, f, draw_list=None):
+        """Letterbox bars, the fade, the subtitle and the skip hint (between ui.new_frame and ui.render)."""
+        from andopy_gui import imgui
+        fr = self.frame
+        if fr is None:
+            return
+        dl = draw_list or imgui.get_foreground_draw_list()
+        w, h = float(f.width), float(f.height)
+        bar = fr.letterbox * h
+        if bar > 0.5:
+            black = imgui.color_u32(0, 0, 0, 1)
+            dl.add_rect_filled((0, 0), (w, bar), black)
+            dl.add_rect_filled((0, h - bar), (w, h), black)
+        if fr.fade > 0.003:
+            c = fr.fade_colour
+            dl.add_rect_filled((0, 0), (w, h), imgui.color_u32(c[0], c[1], c[2], min(1.0, fr.fade)))
+        sub = fr.subtitle
+        if sub and sub["alpha"] > 0:
+            size = max(16.0, min(34.0, h * 0.034))
+            text = sub["text"][:max(1, int(round(len(sub["text"]) * sub["reveal"])))]
+            scale = size / max(1.0, imgui.get_font_size())
+            lines = _wrap_lines(text, w * 0.8, lambda s: imgui.calc_text_size(s)[0] * scale)
+            y = h - max(bar, h * 0.08) * 0.5 - len(lines) * size * 0.6
+            if sub.get("speaker"):
+                y -= size * 0.55
+            a = sub["alpha"]
+            if sub.get("speaker"):
+                name = str(sub["speaker"])
+                nw = imgui.calc_text_size(name)[0] * scale * 0.8
+                _text(dl, ((w - nw) / 2, y - size * 0.4), imgui.color_u32(1.0, 0.82, 0.45, a), name, size * 0.8)
+                y += size * 0.75
+            for ln in lines:
+                lw = imgui.calc_text_size(ln)[0] * scale
+                x = (w - lw) / 2
+                _text(dl, (x + 2, y + 2), imgui.color_u32(0, 0, 0, a * 0.8), ln, size)
+                _text(dl, (x, y), imgui.color_u32(1, 1, 1, a), ln, size)
+                y += size * 1.15
+        if self.skip_hint and fr.t > 0.8 and not self.done:
+            size = max(13.0, h * 0.022)
+            hw = imgui.calc_text_size(self.skip_hint)[0] * size / max(1.0, imgui.get_font_size())
+            _text(dl, (w - hw - size, max(bar, size) * 0.5 - size * 0.5 + 2), imgui.color_u32(1, 1, 1, 0.55),
+                  self.skip_hint, size)
+
+
+def _wrap_lines(text, width, measure):
+    out, cur = [], ""
+    for word in text.split():
+        trial = f"{cur} {word}" if cur else word
+        if cur and measure(trial) > width:
+            out.append(cur)
+            cur = word
+        else:
+            cur = trial
+    return out + ([cur] if cur else [])
+
+
+def _text(dl, pos, col, text, size):
+    try:
+        from andopy_gui import imgui
+        dl.add_text_font_ptr(imgui.get_font(), size, pos, col, text)
+    except Exception:  # noqa: BLE001  (older bindings: the plain size)
+        dl.add_text(pos, col, text)
+
+
 # --------------------------------------------------------------------------- sound
 
 _audio = []
@@ -828,6 +962,16 @@ def play(name, volume=1.0, pitch=1.0, pan=0.0, loop=False, seed=0, at=None, came
     return snd.play(volume=volume, pan=pan, pitch=pitch, loop=loop)
 
 
+def play_samples(data, volume=1.0, pan=0.0, pitch=1.0, rate=22050):
+    """Plays generated mono float32 samples once (a voices.speak() line, an emote, any procibattle sound
+    made by hand) and returns its Voice, or None without audio."""
+    a = audio()
+    if a is None or data is None or not len(data):
+        return None
+    snd = a.Sound.from_samples(np.asarray(data, dtype=np.float32), rate=rate, channels=1)
+    return snd.play(volume=volume, pan=pan, pitch=pitch)
+
+
 class Music:
     """A looping piece for a place, from procibattle's music moods: "village", "tavern", "dungeon",
     "exploration" (layer: "calm" or the busier one, "busy"/"danger"...). The first time, it is
@@ -875,6 +1019,134 @@ class Music:
         if self.voice is not None:
             self.voice.fade(0.0, fade)
             self.voice = None
+
+
+class AdaptiveMusic:
+    """Music that follows the action: procibattle.adaptive's stems played together, each at the volume the
+    conductor gives it, so instruments join as danger grows and drop out as it passes.
+
+        tune = procgen.AdaptiveMusic("stealth", seed)    # battle, stealth, boss, dungeon, exploration...
+        tune.set(0.1)                                    # the resting level
+        tune.threat(adaptive.danger(attacking=2))        # a fight: up to the top layer, held, then easing
+        for event in tune.update(dt): ...                # each frame: beats, bars, layer changes, stingers
+
+    The stems and stingers are rendered in the background the first time (kept on disk) and start
+    together, in time, as soon as they're ready; the conductor runs from the first frame either way, so
+    tune.intensity and tune.layer are there with no audio device too. Stingers play on their bar or
+    beat; tune.stinger("rise") asks for one."""
+
+    def __init__(self, mood="battle", seed=0, volume=0.4, intensity=0.0, **conductor):
+        from procibattle import adaptive, music
+        song = music.compose(seed) if mood == "battle" else music.compose_mood(mood, seed)
+        self.mood, self.seed, self.volume = mood, seed, float(volume)
+        self.score = adaptive.Score(song)
+        self.conductor = adaptive.Conductor(self.score, intensity, **conductor)
+        self.voices, self._gains = {}, {}
+        self._stems = self._stings = None
+        self._sting_sounds = {}
+        self.wanted, self.playing_stingers = True, []
+        if audio() is None:
+            return
+        names = [f"stem_{t}" for t in self.score.stems] + [f"sting_{k}" for k in music.STINGERS]
+        paths = {n: os.path.join(cache_dir(), f"adaptive_{mood}_{seed}_{n}.npy") for n in names}
+        if all(os.path.exists(p) for p in paths.values()):
+            try:
+                got = {n: np.load(p) for n, p in paths.items()}
+                self._take(got)
+                return
+            except (OSError, ValueError):
+                pass
+        threading.Thread(target=self._render, args=(paths,), daemon=True).start()
+
+    def _take(self, got):
+        self._stings = {n[6:]: v for n, v in got.items() if n.startswith("sting_")}
+        self._stems = {n[5:]: v for n, v in got.items() if n.startswith("stem_")}
+
+    def _render(self, paths):
+        from procibattle import adaptive
+        stems = adaptive.render_stems(self.score, self.seed)
+        stings = adaptive.render_stingers(self.score, seed=self.seed)
+        got = {}
+        for name, x in list(stems.items()) + list(stings.items()):
+            key = f"stem_{name}" if name in stems else f"sting_{name}"
+            data = np.ascontiguousarray((np.clip(x, -1, 1) * 32767).astype(np.int16))
+            try:
+                np.save(paths[key], data)
+            except OSError:
+                pass
+            got[key] = data
+        self._take(got)
+
+    @property
+    def ready(self):
+        return self._stems is not None
+
+    @property
+    def intensity(self):
+        return self.conductor.intensity
+
+    @property
+    def layer(self):
+        return self.conductor.layer
+
+    def set(self, intensity):
+        self.conductor.set(intensity)
+
+    def threat(self, intensity, hold=None):
+        self.conductor.threat(intensity, hold)
+
+    def calm(self):
+        self.conductor.calm()
+
+    def stinger(self, kind, at="bar"):
+        self.conductor.stinger(kind, at)
+
+    def _start(self):
+        from procibattle import music
+        a = audio()
+        gains = self.conductor.gains()
+        self._sounds = {name: a.Sound.from_samples(data, rate=music.RATE, channels=2)
+                        for name, data in self._stems.items()}
+        for name, snd in self._sounds.items():      # ready every voice first, then start them back to back
+            v = self.voices[name] = snd.voice()
+            v.loop, v.volume = True, self.volume * gains.get(name, 0.0)
+            self._gains[name] = gains.get(name, 0.0)
+        for v in self.voices.values():
+            v.play()
+
+    def update(self, dt):
+        """Steps the conductor, sets each stem's volume and plays the stingers due. Returns the events."""
+        if not self.voices and self.wanted and self._stems is not None:
+            self._start()
+        lead = next(iter(self.voices.values()), None)
+        clock = lead.position if lead is not None else None
+        events = self.conductor.step(dt, clock=clock)
+        gains = self.conductor.gains()
+        for name, v in self.voices.items():
+            g = gains.get(name, 0.0)
+            if abs(g - self._gains.get(name, -1.0)) > 0.004:
+                v.volume = self.volume * g
+                self._gains[name] = g
+        for e in events:
+            if e["type"] == "stinger" and self.voices and self._stings and e["kind"] in self._stings:
+                snd = self._sting_sounds.get(e["kind"])
+                if snd is None:
+                    from procibattle import music
+                    snd = self._sting_sounds[e["kind"]] = audio().Sound.from_samples(
+                        self._stings[e["kind"]], rate=music.RATE, channels=2)
+                self.playing_stingers = [v for v in self.playing_stingers if v.playing]
+                self.playing_stingers.append(snd.play(volume=self.volume))
+            elif e["type"] == "loop" and lead is not None:      # keep the stems sample-close
+                for v in self.voices.values():
+                    if v is not lead and abs(v.position - lead.position) > 0.03:
+                        v.position = lead.position
+        return events
+
+    def stop(self, fade=1.5):
+        self.wanted = False
+        for v in list(self.voices.values()) + self.playing_stingers:
+            v.fade(0.0, fade)
+        self.voices, self.playing_stingers = {}, []
 
 
 class WeatherSounds:

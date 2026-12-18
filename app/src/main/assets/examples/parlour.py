@@ -1,0 +1,1056 @@
+"""Lamplight Parlour: five table games on generated art (procibattle's cards, puzzles and boardgames modules).
+
+- Patience: Klondike with a deck drawn from scratch (portraits on the court cards). Drag cards, or tap one
+  to send it where it can go; tap the stock to turn cards. Undo, a hint, or let the computer play it out.
+- Gem Swap: swap neighbouring gems to make lines of three; cascades score more. Reach the target in the
+  moves you have. Tap a gem then its neighbour, or swipe it.
+- Sudoku: always one answer; three difficulties. Tap a square, then a number. Clashes show in red.
+- Jigsaw: a landscape painted from the seed, cut into pieces with knobs and holes. Drag them into the frame;
+  a piece snaps home when it's near its place.
+- Draughts: against the computer (it thinks a few moves ahead). Captures are forced and carry on.
+"""
+import math
+import random
+
+import numpy as np
+
+from andopy_gui import imgui, procgen, scene, touch, gl
+from andopy_gui.jrpg2d import _cached
+from procibattle import boardgames as B
+from procibattle import cards as K
+from procibattle import puzzles as Z
+
+TABLES = ["patience", "gems", "sudoku", "jigsaw", "draughts"]
+TITLES = {"patience": "Patience", "gems": "Gem Swap", "sudoku": "Sudoku", "jigsaw": "Jigsaw",
+          "draughts": "Draughts"}
+BLURB = {"patience": "Build the four suits up from the aces. Klondike, one card or three at a time.",
+         "gems": "Line up three or more. Reach the target score before the moves run out.",
+         "sudoku": "Every row, column and box holds 1 to 9. Always exactly one answer.",
+         "jigsaw": "Drag the pieces into the frame. They snap home when they're close.",
+         "draughts": "Take every piece the computer has, or leave it no move."}
+SOUNDS = ("card_flip", "card_slide", "shuffle", "piece_tap", "match_chime", "coin", "gem", "level_up", "fail",
+          "page_turn", "pickup")
+CARD_W = 78                      # pixels a card on the deck sheet
+GEM = 64
+FELT = (0.09, 0.27, 0.16, 1.0)
+
+view = gl.window("Lamplight Parlour")
+ui = imgui.Renderer(view)
+pad = touch.layer(view)
+keys, tapped = set(), set()
+
+
+def key_down(e):
+    keys.add(e.keysym.lower())
+    tapped.add(e.keysym.lower())
+
+
+view.master.bind("<KeyPress>", key_down)
+view.master.bind("<KeyRelease>", lambda e: keys.discard(e.keysym.lower()))
+
+
+def col(r, g, b, a=1.0):
+    return imgui.color_u32(r, g, b, a)
+
+
+def sound(name, vol=0.6, pitch=1.0):
+    procgen.play(name, vol, pitch)
+
+
+def big_text(dl, pos, colour, text, size):
+    try:
+        dl.add_text_font_ptr(imgui.get_font(), size, pos, colour, text)
+    except Exception:
+        dl.add_text(pos, colour, text)
+
+
+class Tex:
+    """An image as a texture (made on first use); draw(dl, p0, p1, rect=(x, y, w, h) in image pixels)."""
+
+    def __init__(self, img, smooth=True):
+        self.img, self.smooth, self.tex = img, smooth, None
+
+    def draw(self, dl, p0, p1, rect=None, tint=0xFFFFFFFF):
+        if self.tex is None:
+            self.tex = procgen.image_texture(self.img, smooth=self.smooth)
+        h, w = self.img.shape[:2]
+        x, y, rw, rh = rect or (0, 0, w, h)
+        e = 0.5
+        uv0 = ((x + e) / w, 1 - (y + e) / h)
+        uv1 = ((x + rw - e) / w, 1 - (y + rh - e) / h)
+        dl.add_image(self.tex.id, p0, p1, uv0, uv1, tint)
+
+
+def inside(x, y, x0, y0, x1, y1):
+    return x0 <= x <= x1 and y0 <= y <= y1
+
+
+# --------------------------------------------------------------------------- patience
+
+class Patience:
+    name = "patience"
+
+    def __init__(self, app, seed, three=False):
+        self.app, self.seed, self.three = app, seed, three
+        self.g = K.Klondike(seed, 3 if three else 1)
+        self.drag = None                 # {"src", "cards", "x", "y", "dx", "dy"}
+        self.auto, self.auto_t, self.stuck = False, 0.0, 0
+        self.done = False
+        self.geo = None
+        self.flash = None
+        sound("shuffle", 0.5)
+
+    def status(self):
+        g = self.g
+        up = sum(len(f) for f in g.foundations)
+        return f"{up} of 52 home   moves {g.moves_made}   passes {g.passes}"
+
+    def layout(self, f):
+        top = self.app.top
+        W, H = f.width, f.height
+        gap = max(6.0, W * 0.012)
+        cw = min((W - gap * 8) / 7, (H - top - gap * 3) / (1.4 * 3.4))
+        ch = cw * 1.4
+        x0 = (W - (7 * cw + 6 * gap)) / 2
+        self.geo = {"cw": cw, "ch": ch, "gap": gap, "xs": [x0 + i * (cw + gap) for i in range(7)],
+                    "ytop": top + gap, "ytab": top + gap * 2.5 + ch, "H": H}
+
+    def pile_ys(self, i):
+        g, geo = self.g, self.geo
+        pile = g.tableau[i]
+        offs = [geo["ch"] * (0.26 if up else 0.11) for _, up in pile[:-1]]
+        room = geo["H"] - geo["gap"] - geo["ytab"] - geo["ch"]
+        k = min(1.0, room / max(1.0, sum(offs)))
+        ys, y = [], geo["ytab"]
+        for o in offs:
+            ys.append(y)
+            y += o * k
+        if pile:
+            ys.append(y)
+        return ys
+
+    def hit(self, x, y):
+        """The place under (x, y): ("stock",), ("waste",), ("found", i) or ("tab", i, k) (k: the card; the
+        pile's length below its last card), or None."""
+        geo = self.geo
+        cw, ch, xs = geo["cw"], geo["ch"], geo["xs"]
+        for i, x0 in enumerate(xs):
+            if not (x0 <= x <= x0 + cw):
+                continue
+            if geo["ytop"] <= y <= geo["ytop"] + ch:
+                if i == 0:
+                    return ("stock",)
+                if i == 1:
+                    return ("waste",)
+                if i >= 3:
+                    return ("found", i - 3)
+                return None
+            ys = self.pile_ys(i)
+            if not ys:
+                return ("tab", i, 0) if y >= geo["ytab"] else None
+            for k in range(len(ys) - 1, -1, -1):
+                if ys[k] <= y <= ys[k] + ch:
+                    return ("tab", i, k)
+            return ("tab", i, len(ys)) if y > ys[-1] else None
+        return None
+
+    def target(self, x, y):
+        """Where a dragged card dropped with its middle at (x, y) would go."""
+        geo = self.geo
+        for i, x0 in enumerate(geo["xs"]):
+            if x0 - geo["gap"] / 2 <= x <= x0 + geo["cw"] + geo["gap"] / 2:
+                if y < geo["ytab"] - geo["gap"]:
+                    return ("found", i - 3) if i >= 3 else None
+                return ("tab", i)
+        return None
+
+    def press(self, x, y):
+        if self.done:
+            return
+        self.auto = False
+        h = self.hit(x, y)
+        if h is None or h[0] == "stock":
+            return
+        src = h if h[0] != "tab" else ("tab", h[1], h[2])
+        cards = self.g.cards_at(src)
+        if not cards:
+            return
+        geo = self.geo
+        if h[0] == "tab":
+            sx, sy = geo["xs"][h[1]], self.pile_ys(h[1])[h[2]]
+        elif h[0] == "waste":
+            sx, sy = geo["xs"][1], geo["ytop"]
+        else:
+            sx, sy = geo["xs"][3 + h[1]], geo["ytop"]
+        self.drag = {"src": src, "cards": cards, "x": sx, "y": sy, "dx": x - sx, "dy": y - sy, "moved": False}
+
+    def move_to(self, x, y):
+        d = self.drag
+        if d:
+            d["x"], d["y"] = x - d["dx"], y - d["dy"]
+            d["moved"] = True
+
+    def release(self, x, y, moved):
+        d, self.drag = self.drag, None
+        if self.done:
+            return
+        if not moved:
+            self.tap(x, y)
+            return
+        if d is None:
+            return
+        dst = self.target(d["x"] + self.geo["cw"] / 2, d["y"] + self.geo["ch"] * 0.3)
+        if dst and self.do(d["src"], dst):
+            return
+        sound("card_flip", 0.25, 0.8)
+
+    def tap(self, x, y):
+        h = self.hit(x, y)
+        if h is None:
+            return
+        if h[0] == "stock":
+            if self.g.draw():
+                sound("card_flip" if self.g.waste else "shuffle", 0.5)
+            return
+        src = h if h[0] != "tab" else ("tab", h[1], h[2])
+        cards = self.g.cards_at(src)
+        if not cards:
+            return
+        if len(cards) == 1 and self.do(src, ("found", cards[0].suit)):
+            return
+        tabs = sorted(range(7), key=lambda j: (not self.g.tableau[j], j))
+        for j in tabs:
+            if self.do(src, ("tab", j)):
+                return
+        self.flash = (src, 0.3)
+        sound("card_flip", 0.25, 0.7)
+
+    def do(self, src, dst):
+        if not self.g.move(src, dst):
+            return False
+        sound("card_slide" if dst[0] == "tab" else "card_flip", 0.6, 1.0 if dst[0] == "tab" else 1.2)
+        if self.g.won():
+            self.done = True
+            self.app.say("All four suits home!")
+            sound("level_up", 0.7)
+        return True
+
+    def undo(self):
+        if self.g.undo():
+            sound("card_flip", 0.4, 0.9)
+
+    def hint(self):
+        h = self.g.hint()
+        if h == "draw":
+            self.app.say("Turn a card from the stock")
+        elif h:
+            src, dst = h
+            self.flash = (src, 1.0)
+            where = "home" if dst[0] == "found" else f"onto pile {dst[1] + 1}"
+            self.app.say(f"Move the {self.g.cards_at(src)[0].name()} {where}")
+        else:
+            self.app.say("No moves left: try a new deal")
+
+    def update(self, dt):
+        if self.flash:
+            self.flash = (self.flash[0], self.flash[1] - dt) if self.flash[1] > dt else None
+        if not self.auto or self.done:
+            return
+        self.auto_t -= dt
+        if self.auto_t > 0:
+            return
+        self.auto_t = 0.12
+        g = self.g
+        h = g.hint()
+        if h is None:
+            self.auto = False
+            return
+        if h == "draw":
+            before = g.moves_made
+            if not g.stock:
+                self.stuck = self.stuck + 1 if before == getattr(self, "_last", -1) else 0
+                self._last = before
+                if self.stuck >= 2:
+                    self.auto = False
+                    self.app.say("The computer is stuck too")
+                    return
+            g.draw()
+            sound("card_flip", 0.3)
+        else:
+            self.do(*h)
+
+    def draw_card(self, dl, card, x, y, up=True, tint=0xFFFFFFFF):
+        cw, ch = self.geo["cw"], self.geo["ch"]
+        deck = self.app.deck
+        rect = deck.info["cards"][card.name()] if up else deck.info["back"]
+        dl.add_rect_filled((x + 2, y + 3), (x + cw + 2, y + ch + 3), col(0, 0, 0, 0.25), cw * 0.07)
+        deck.draw(dl, (x, y), (x + cw, y + ch), rect, tint)
+
+    def slot(self, dl, x, y, label=""):
+        cw, ch = self.geo["cw"], self.geo["ch"]
+        dl.add_rect((x, y), (x + cw, y + ch), col(1, 1, 1, 0.25), cw * 0.07, thickness=2.0)
+        if label:
+            big_text(dl, (x + cw * 0.38, y + ch * 0.4), col(1, 1, 1, 0.3), label, cw * 0.3)
+
+    def draw(self, dl, f, dt):
+        self.layout(f)
+        geo, g = self.geo, self.g
+        xs, ytop, ch = geo["xs"], geo["ytop"], geo["ch"]
+        d = self.drag if self.drag and self.drag["moved"] else None
+        hidden = d["src"] if d else None
+        flash = self.flash[0] if self.flash else None
+        # stock and waste
+        if g.stock:
+            for k in range(min(3, len(g.stock))):
+                self.draw_card(dl, g.stock[-1], xs[0] - k * 1.5, ytop - k * 1.5, up=False)
+        else:
+            self.slot(dl, xs[0], ytop, "O")
+        show = g.waste[-3:] if self.three else g.waste[-1:]
+        if hidden and hidden[0] == "waste":
+            show = show[:-1]
+        if not g.waste:
+            self.slot(dl, xs[1], ytop)
+        for k, c in enumerate(show):
+            self.draw_card(dl, c, xs[1] + k * geo["cw"] * 0.22, ytop,
+                           tint=col(1, 1, 0.6) if flash == ("waste",) and k == len(show) - 1 else 0xFFFFFFFF)
+        for i in range(4):
+            pile = g.foundations[i]
+            if hidden == ("found", i):
+                pile = pile[:-1]
+            if pile:
+                self.draw_card(dl, pile[-1], xs[3 + i], ytop)
+            else:
+                self.slot(dl, xs[3 + i], ytop, "A")
+        for i in range(7):
+            ys = self.pile_ys(i)
+            if not ys:
+                self.slot(dl, xs[i], geo["ytab"], "K")
+            for k, ((c, up), y) in enumerate(zip(g.tableau[i], ys)):
+                if hidden and hidden[0] == "tab" and hidden[1] == i and k >= hidden[2]:
+                    break
+                lit = flash and flash[0] == "tab" and flash[1] == i and k >= flash[2]
+                self.draw_card(dl, c, xs[i], y, up, col(1, 1, 0.6) if lit else 0xFFFFFFFF)
+        if d:
+            for k, c in enumerate(d["cards"]):
+                self.draw_card(dl, c, d["x"], d["y"] + k * ch * 0.26)
+
+    def toolbar(self):
+        if imgui.button("New deal"):
+            self.app.start("patience")
+        imgui.same_line()
+        if imgui.button("Undo"):
+            self.undo()
+        imgui.same_line()
+        if imgui.button("Hint"):
+            self.hint()
+        imgui.same_line()
+        if imgui.button("Stop" if self.auto else "Auto-play"):
+            self.auto = not self.auto
+            self.stuck = 0
+
+
+# --------------------------------------------------------------------------- gem swap
+
+class Gems:
+    name = "gems"
+    N, KINDS, MOVES = 8, 6, 25
+
+    def __init__(self, app, seed, level=1):
+        self.app, self.seed, self.level = app, seed, level
+        self.m = Z.match3(self.N, self.N, self.KINDS, seed * 31 + level)
+        self.moves = self.MOVES
+        self.target = 1500 + 700 * level
+        self.sel, self.press_at = None, None
+        self.off = [[0.0] * self.N for _ in range(self.N)]
+        self.pops, self.shake = [], 0.0
+        self.done = None                  # "won" or "lost"
+
+    def status(self):
+        return f"level {self.level}   score {self.m.score:,} / {self.target:,}   moves {self.moves}"
+
+    def layout(self, f):
+        top = self.app.top
+        self.cell = min((f.width - 30) / self.N, (f.height - top - 50) / self.N)
+        self.bx = (f.width - self.N * self.cell) / 2
+        self.by = top + 40 + (f.height - top - 50 - self.N * self.cell) / 2
+
+    def cell_at(self, x, y):
+        c, r = int((x - self.bx) // self.cell), int((y - self.by) // self.cell)
+        return (r, c) if 0 <= r < self.N and 0 <= c < self.N else None
+
+    def press(self, x, y):
+        self.press_at = (x, y, self.cell_at(x, y))
+
+    def move_to(self, x, y):
+        pass
+
+    def release(self, x, y, moved):
+        if self.done or self.press_at is None:
+            return
+        x0, y0, a = self.press_at
+        self.press_at = None
+        if a is None:
+            return
+        if moved:                                 # a swipe: towards the neighbour it points at
+            dx, dy = x - x0, y - y0
+            b = (a[0], a[1] + (1 if dx > 0 else -1)) if abs(dx) > abs(dy) else (a[0] + (1 if dy > 0 else -1), a[1])
+            if 0 <= b[0] < self.N and 0 <= b[1] < self.N:
+                self.swap(a, b)
+            self.sel = None
+            return
+        if self.sel and abs(self.sel[0] - a[0]) + abs(self.sel[1] - a[1]) == 1:
+            self.swap(self.sel, a)
+            self.sel = None
+        else:
+            self.sel = None if self.sel == a else a
+            sound("pickup", 0.25, 1.4)
+
+    def swap(self, a, b):
+        steps = self.m.swap(a, b)
+        if not steps:
+            self.shake = 0.3
+            sound("fail", 0.25, 1.5)
+            return False
+        self.moves -= 1
+        cleared, low = {}, {}
+        for s in steps:
+            for r, c in s["cleared"]:
+                cleared[c] = cleared.get(c, 0) + 1
+                low[c] = max(low.get(c, 0), r)
+                self.pops.append([r, c, 0.0])
+        for c, n in cleared.items():
+            for r in range(low[c] + 1):
+                self.off[r][c] = -float(n)
+        for k in range(min(len(steps), 4)):
+            sound("match_chime", 0.5, 1.0 + 0.15 * k)
+        if len(steps) >= 3:
+            self.app.say(f"Cascade x{len(steps)}!")
+        if self.m.score >= self.target:
+            self.done = "won"
+            self.app.say(f"Level {self.level} cleared!")
+            sound("level_up", 0.7)
+        elif self.moves <= 0:
+            self.done = "lost"
+            self.app.say("Out of moves")
+            sound("fail", 0.6)
+        elif not self.m.moves():
+            self.m.shuffle()
+            self.app.say("No moves left: shuffled")
+            sound("shuffle", 0.5)
+        return True
+
+    def update(self, dt):
+        for row in self.off:
+            for c in range(self.N):
+                if row[c] < 0:
+                    row[c] = min(0.0, row[c] + dt * 9)
+        for p in self.pops:
+            p[2] += dt
+        self.pops = [p for p in self.pops if p[2] < 0.4]
+        self.shake = max(0.0, self.shake - dt)
+
+    def draw(self, dl, f, dt):
+        self.layout(f)
+        cs, N = self.cell, self.N
+        sx = math.sin(self.shake * 60) * 4 * (self.shake > 0)
+        bx, by = self.bx + sx, self.by
+        dl.add_rect_filled((bx - 6, by - 6), (bx + N * cs + 6, by + N * cs + 6), col(0.05, 0.08, 0.12, 0.85), 10)
+        for r in range(N):
+            for c in range(N):
+                if (r + c) % 2:
+                    dl.add_rect_filled((bx + c * cs, by + r * cs), (bx + (c + 1) * cs, by + (r + 1) * cs),
+                                       col(1, 1, 1, 0.04))
+        gems = self.app.gems
+        dl.push_clip_rect((bx - 6, by - 6), (bx + N * cs + 6, by + N * cs + 6), True)
+        for r in range(N):
+            for c in range(N):
+                k = self.m.board[r][c]
+                y = by + (r + self.off[r][c]) * cs
+                x = bx + c * cs
+                pad_ = cs * 0.06
+                if self.sel == (r, c):
+                    dl.add_rect_filled((x, y), (x + cs, y + cs), col(1, 1, 1, 0.25), 6)
+                    pad_ = cs * 0.02 - math.sin(self.app.t * 8) * cs * 0.03
+                gems.draw(dl, (x + pad_, y + pad_), (x + cs - pad_, y + cs - pad_), (k * GEM, 0, GEM, GEM))
+        dl.pop_clip_rect()
+        for r, c, t in self.pops:
+            cx, cy = bx + (c + 0.5) * cs, by + (r + 0.5) * cs
+            for i in range(6):
+                a = i * math.pi / 3 + r
+                d = t * cs * 2.2
+                dl.add_circle_filled((cx + math.cos(a) * d, cy + math.sin(a) * d), cs * 0.08 * (1 - t / 0.4),
+                                     col(1, 0.95, 0.7, 1 - t / 0.4))
+        frac = min(1.0, self.m.score / self.target)
+        k = pad.scale
+        dl.add_rect_filled((bx, by - 32 * k), (bx + N * cs, by - 18 * k), col(0, 0, 0, 0.4), 6)
+        dl.add_rect_filled((bx, by - 32 * k), (bx + N * cs * frac, by - 18 * k), col(1, 0.8, 0.3, 0.95), 6)
+
+    def toolbar(self):
+        if self.done == "won" and imgui.button("Next level"):
+            self.app.table = Gems(self.app, self.seed, self.level + 1)
+            imgui.same_line()
+        if imgui.button("Restart"):
+            self.app.table = Gems(self.app, self.seed + 1, self.level)
+        imgui.same_line()
+        if imgui.button("Show a move"):
+            mv = self.m.moves()
+            if mv:
+                self.sel = mv[0][0]
+
+
+# --------------------------------------------------------------------------- sudoku
+
+LEVELS = {"gentle": 38, "tricky": 31, "fiendish": 26}
+
+
+class Sudoku:
+    name = "sudoku"
+
+    def __init__(self, app, seed, level="gentle"):
+        self.app, self.seed, self.level = app, seed, level
+        self.p = Z.sudoku(seed, LEVELS[level])
+        self.grid = [row[:] for row in self.p.grid]
+        self.sel = None
+        self.mistakes, self.hints = 0, 0
+        self.done = False
+        self.t = 0.0
+
+    def status(self):
+        filled = sum(1 for row in self.grid for v in row if v)
+        m, s = divmod(int(self.t), 60)
+        return f"{self.level}   {filled}/81   {m}:{s:02d}   hints {self.hints}"
+
+    def layout(self, f):
+        top = self.app.top
+        W, H = f.width, f.height
+        wide = W > H * 1.1
+        if wide:
+            self.size = min(H - top - 30, W * 0.6)
+            self.bx, self.by = (W - self.size * 1.45) / 2, top + (H - top - self.size) / 2
+            self.kx, self.ky = self.bx + self.size * 1.07, self.by + self.size * 0.12
+        else:
+            self.size = min(W - 30, (H - top) * 0.62)
+            self.bx, self.by = (W - self.size) / 2, top + 20
+            self.kx, self.ky = (W - self.size * 0.38) / 2, self.by + self.size + 20
+        self.key = self.size * 0.12
+
+    def key_rect(self, v):
+        i = v - 1 if v else 9
+        r, c = divmod(i, 3)
+        x, y = self.kx + c * self.key * 1.06, self.ky + r * self.key * 1.06
+        return x, y, x + self.key, y + self.key
+
+    def press(self, x, y):
+        pass
+
+    def move_to(self, x, y):
+        pass
+
+    def release(self, x, y, moved):
+        if self.done:
+            return
+        cs = self.size / 9
+        if inside(x, y, self.bx, self.by, self.bx + self.size, self.by + self.size):
+            self.sel = (int((y - self.by) // cs), int((x - self.bx) // cs))
+            sound("pickup", 0.2, 1.6)
+            return
+        for v in range(10):
+            if inside(x, y, *self.key_rect(v)):
+                self.enter(v)
+                return
+
+    def enter(self, v):
+        if self.sel is None:
+            return
+        r, c = self.sel
+        if self.p.grid[r][c]:
+            return
+        self.grid[r][c] = v
+        if v and v != self.p.solution[r][c]:
+            self.mistakes += 1
+        sound("piece_tap", 0.4, 1.3)
+        if self.p.solved(self.grid):
+            self.done = True
+            self.app.say("Solved!")
+            sound("level_up", 0.7)
+
+    def hint(self):
+        h = self.p.hint(self.grid, random.Random(self.hints))
+        if h:
+            r, c, v = h
+            self.sel = (r, c)
+            self.hints += 1
+            self.enter(v)
+
+    def update(self, dt):
+        if not self.done:
+            self.t += dt
+        for k, v in (("1", 1), ("2", 2), ("3", 3), ("4", 4), ("5", 5), ("6", 6), ("7", 7), ("8", 8), ("9", 9),
+                     ("0", 0), ("backspace", 0), ("delete", 0)):
+            if k in tapped:
+                self.enter(v)
+        if self.sel:
+            r, c = self.sel
+            for k, (dr, dc) in (("up", (-1, 0)), ("down", (1, 0)), ("left", (0, -1)), ("right", (0, 1))):
+                if k in tapped:
+                    self.sel = ((r + dr) % 9, (c + dc) % 9)
+
+    def draw(self, dl, f, dt):
+        self.layout(f)
+        bx, by, size = self.bx, self.by, self.size
+        cs = size / 9
+        dl.add_rect_filled((bx - 4, by - 4), (bx + size + 4, by + size + 4), col(0.96, 0.94, 0.88), 6)
+        bad = self.p.check(self.grid)
+        sel = self.sel
+        same = self.grid[sel[0]][sel[1]] if sel else 0
+        for r in range(9):
+            for c in range(9):
+                x, y = bx + c * cs, by + r * cs
+                if sel and (r == sel[0] or c == sel[1] or (r // 3, c // 3) == (sel[0] // 3, sel[1] // 3)):
+                    dl.add_rect_filled((x, y), (x + cs, y + cs), col(0.85, 0.9, 1.0))
+                if sel == (r, c):
+                    dl.add_rect_filled((x, y), (x + cs, y + cs), col(0.6, 0.75, 1.0))
+                v = self.grid[r][c]
+                if not v:
+                    continue
+                if same and v == same and sel != (r, c):
+                    dl.add_rect_filled((x, y), (x + cs, y + cs), col(0.75, 0.85, 1.0))
+                given = bool(self.p.grid[r][c])
+                ink = col(0.85, 0.15, 0.15) if (r, c) in bad else (col(0.1, 0.1, 0.12) if given
+                                                                     else col(0.15, 0.3, 0.75))
+                big_text(dl, (x + cs * 0.32, y + cs * 0.14), ink, str(v), cs * 0.72)
+        for i in range(10):
+            w = 3 if i % 3 == 0 else 1
+            dl.add_line((bx + i * cs, by), (bx + i * cs, by + size), col(0.2, 0.2, 0.25), w)
+            dl.add_line((bx, by + i * cs), (bx + size, by + i * cs), col(0.2, 0.2, 0.25), w)
+        counts = [sum(row.count(v) for row in self.grid) for v in range(10)]
+        for v in range(10):
+            x0, y0, x1, y1 = self.key_rect(v)
+            full = v and counts[v] >= 9
+            dl.add_rect_filled((x0, y0), (x1, y1), col(1, 1, 1, 0.3 if full else 0.85), 8)
+            big_text(dl, (x0 + self.key * (0.3 if v else 0.12), y0 + self.key * 0.16), col(0.1, 0.1, 0.15),
+                     str(v) if v else "del", self.key * (0.66 if v else 0.42))
+
+    def toolbar(self):
+        if imgui.button("Hint"):
+            self.hint()
+        imgui.same_line()
+        for name in LEVELS:
+            if imgui.button(name.capitalize()):
+                self.app.table = Sudoku(self.app, self.seed + 1, name)
+            imgui.same_line()
+        imgui.new_line()
+
+
+# --------------------------------------------------------------------------- jigsaw
+
+class Jigsaw:
+    name = "jigsaw"
+
+    def __init__(self, app, seed, cols=5, rows=4):
+        self.app, self.seed = app, seed
+        self.pic = Z.picture(480, 320, seed)
+        self.j = Z.jigsaw(self.pic, cols, rows, seed)
+        self.texs = [Tex(p["image"]) for p in self.j.pieces]
+        self.guide = Tex(self.pic)
+        self.pos = None                   # screen top-left per piece (scaled image), set on first layout
+        self.placed = [False] * len(self.j.pieces)
+        self.order = list(range(len(self.j.pieces)))
+        self.drag = None
+        self.done = False
+        self.peek = 0.0
+
+    def status(self):
+        return f"{sum(self.placed)} of {len(self.placed)} pieces in place"
+
+    def layout(self, f):
+        top = self.app.top
+        W, H = f.width, f.height
+        ih, iw = self.pic.shape[:2]
+        wide = W > H
+        if wide:
+            self.s = min(W * 0.55 / iw, (H - top - 30) / ih)
+            self.fx, self.fy = W - iw * self.s - 20, top + (H - top - ih * self.s) / 2
+            tray = (10, top + 10, self.fx - 20, H - 10)
+        else:
+            self.s = min((W - 30) / iw, (H - top) * 0.45 / ih)
+            self.fx, self.fy = (W - iw * self.s) / 2, top + 15
+            tray = (10, self.fy + ih * self.s + 20, W - 10, H - 10)
+        if self.pos is None:
+            pw = self.j.pieces[0]["image"].shape[1] * self.s
+            ph = self.j.pieces[0]["image"].shape[0] * self.s
+            spots = self.j.scatter(max(1.0, tray[2] - tray[0] - pw), max(1.0, tray[3] - tray[1] - ph), 1)
+            self.pos = [[tray[0] + x, tray[1] + y] for x, y in spots]
+            for xy in self.pos:
+                xy[0] = min(xy[0], tray[2] - pw)
+                xy[1] = min(xy[1], tray[3] - ph)
+
+    def home(self, i):
+        p = self.j.pieces[i]
+        return self.fx + p["x"] * self.s, self.fy + p["y"] * self.s
+
+    def piece_at(self, x, y):
+        for i in reversed(self.order):
+            if self.placed[i]:
+                continue
+            img = self.j.pieces[i]["image"]
+            px, py = (x - self.pos[i][0]) / self.s, (y - self.pos[i][1]) / self.s
+            if 0 <= px < img.shape[1] and 0 <= py < img.shape[0] and img[int(py), int(px), 3] > 40:
+                return i
+        return None
+
+    def press(self, x, y):
+        i = self.piece_at(x, y)
+        if i is None:
+            return
+        self.order.remove(i)
+        self.order.append(i)
+        self.drag = (i, x - self.pos[i][0], y - self.pos[i][1])
+        sound("pickup", 0.2, 1.3)
+
+    def move_to(self, x, y):
+        if self.drag:
+            i, dx, dy = self.drag
+            self.pos[i] = [x - dx, y - dy]
+
+    def release(self, x, y, moved):
+        if not self.drag:
+            return
+        i = self.drag[0]
+        self.drag = None
+        self.drop(i)
+
+    def drop(self, i):
+        hx, hy = self.home(i)
+        if math.hypot(self.pos[i][0] - hx, self.pos[i][1] - hy) <= 16 * max(1.0, pad.scale):
+            self.pos[i] = [hx, hy]
+            self.placed[i] = True
+            self.order.remove(i)
+            self.order.insert(0, i)
+            sound("piece_tap", 0.6)
+            if all(self.placed):
+                self.done = True
+                self.app.say("Complete!")
+                sound("level_up", 0.7)
+        else:
+            sound("card_slide", 0.25, 1.4)
+
+    def update(self, dt):
+        self.peek = max(0.0, self.peek - dt)
+
+    def draw(self, dl, f, dt):
+        self.layout(f)
+        ih, iw = self.pic.shape[:2]
+        x0, y0 = self.fx, self.fy
+        x1, y1 = x0 + iw * self.s, y0 + ih * self.s
+        dl.add_rect_filled((x0 - 8, y0 - 8), (x1 + 8, y1 + 8), col(0.35, 0.22, 0.12), 6)
+        dl.add_rect_filled((x0, y0), (x1, y1), col(0.12, 0.1, 0.08))
+        a = 0.85 if self.peek > 0 else 0.18
+        self.guide.draw(dl, (x0, y0), (x1, y1), tint=col(1, 1, 1, a))
+        dl.push_clip_rect((x0, y0), (x1, y1), True)
+        for i in self.order:
+            if self.placed[i]:
+                self.draw_piece(dl, i)
+        dl.pop_clip_rect()
+        for i in self.order:
+            if not self.placed[i]:
+                self.draw_piece(dl, i, shadow=True)
+
+    def draw_piece(self, dl, i, shadow=False):
+        img = self.j.pieces[i]["image"]
+        x, y = self.pos[i]
+        w, h = img.shape[1] * self.s, img.shape[0] * self.s
+        if shadow:
+            self.texs[i].draw(dl, (x + 3, y + 4), (x + w + 3, y + h + 4), tint=col(0, 0, 0, 0.35))
+        self.texs[i].draw(dl, (x, y), (x + w, y + h))
+
+    def toolbar(self):
+        if imgui.button("Peek"):
+            self.peek = 1.5
+        imgui.same_line()
+        for label, (c, r) in (("12 pieces", (4, 3)), ("20 pieces", (5, 4)), ("35 pieces", (7, 5))):
+            if imgui.button(label):
+                self.app.table = Jigsaw(self.app, self.seed + 1, c, r)
+            imgui.same_line()
+        imgui.new_line()
+
+
+# --------------------------------------------------------------------------- draughts
+
+SKILL = {"easy": (1, 0.35), "steady": (3, 0.05), "sharp": (5, 0.0)}
+
+
+class Draughts:
+    name = "draughts"
+
+    def __init__(self, app, seed, skill="steady"):
+        self.app, self.seed, self.skill = app, seed, skill
+        self.g = B.Draughts()
+        self.sel = None
+        self.ai_wait = 0.0
+        self.last = None
+        self.done = False
+
+    def status(self):
+        g = self.g
+        mine = sum(1 for row in g.board for v in row if v in (1, 3))
+        theirs = sum(1 for row in g.board for v in row if v in (2, 4))
+        turn = "your move" if g.turn == 1 else "thinking..."
+        return f"{self.skill}   you {mine}   computer {theirs}   {turn}"
+
+    def layout(self, f):
+        top = self.app.top
+        self.size = min(f.width - 30, f.height - top - 30)
+        self.sq = self.size / 8
+        self.bx, self.by = (f.width - self.size) / 2, top + (f.height - top - self.size) / 2
+
+    def square_at(self, x, y):
+        c, r = int((x - self.bx) // self.sq), int((y - self.by) // self.sq)
+        return (r, c) if 0 <= r < 8 and 0 <= c < 8 else None
+
+    def press(self, x, y):
+        pass
+
+    def move_to(self, x, y):
+        pass
+
+    def release(self, x, y, moved):
+        if self.done or self.g.turn != 1:
+            return
+        s = self.square_at(x, y)
+        if s is None:
+            return
+        moves = self.g.moves()
+        if self.sel:
+            for m in moves:
+                if tuple(m[0]) == self.sel and tuple(m[-1]) == s:
+                    self.play(m)
+                    return
+        if any(tuple(m[0]) == s for m in moves):
+            self.sel = s
+            sound("pickup", 0.2, 1.4)
+        elif self.g.owner(self.g.board[s[0]][s[1]]) == 1:
+            self.app.say("That piece can't move" + (": you must capture" if any(len(m) > 2 or abs(m[0][0] -
+                                                                              m[1][0]) == 2 for m in moves) else ""))
+            sound("fail", 0.2, 1.5)
+
+    def play(self, m):
+        taken = self.g.play(m)
+        self.last, self.sel = m, None
+        sound("piece_tap", 0.6, 1.0 if not taken else 0.8)
+        if taken:
+            sound("chips", 0.3)
+        self.ai_wait = 0.6
+        self.check()
+
+    def check(self):
+        w = self.g.winner()
+        if w is not None:
+            self.done = True
+            self.app.say({1: "You win!", 2: "The computer wins", 0: "A draw"}[w])
+            sound("level_up" if w == 1 else "fail", 0.7)
+
+    def update(self, dt):
+        if self.done or self.g.turn != 2:
+            return
+        self.ai_wait -= dt
+        if self.ai_wait > 0:
+            return
+        depth, blunder = SKILL[self.skill]
+        m = B.best(self.g, depth, seed=len(self.g.history) + self.seed, blunder=blunder)
+        if m is None:
+            self.check()
+            return
+        taken = self.g.play(m)
+        self.last = m
+        sound("piece_tap", 0.6, 0.9)
+        if taken:
+            sound("chips", 0.3)
+        self.check()
+
+    def draw(self, dl, f, dt):
+        self.layout(f)
+        bx, by, sq = self.bx, self.by, self.sq
+        dl.add_rect_filled((bx - 10, by - 10), (bx + self.size + 10, by + self.size + 10), col(0.3, 0.18, 0.1), 6)
+        moves = self.g.moves() if self.g.turn == 1 and not self.done else []
+        targets = {tuple(m[-1]) for m in moves if self.sel and tuple(m[0]) == self.sel}
+        movers = {tuple(m[0]) for m in moves}
+        lastset = {tuple(p) for p in self.last} if self.last else set()
+        for r in range(8):
+            for c in range(8):
+                x, y = bx + c * sq, by + r * sq
+                dark = (r + c) % 2 == 1
+                dl.add_rect_filled((x, y), (x + sq, y + sq), col(0.25, 0.45, 0.28) if dark else col(0.92, 0.88, 0.76))
+                if (r, c) in lastset:
+                    dl.add_rect_filled((x, y), (x + sq, y + sq), col(1, 0.9, 0.3, 0.25))
+                if (r, c) in targets:
+                    dl.add_circle_filled((x + sq / 2, y + sq / 2), sq * 0.15, col(1, 1, 1, 0.6))
+                v = self.g.board[r][c]
+                if not v:
+                    continue
+                cx, cy = x + sq / 2, y + sq / 2
+                light = v in (1, 3)
+                body = col(0.93, 0.87, 0.72) if light else col(0.45, 0.12, 0.1)
+                edge = col(0.6, 0.5, 0.35) if light else col(0.25, 0.05, 0.04)
+                dl.add_circle_filled((cx + 2, cy + 4), sq * 0.4, col(0, 0, 0, 0.35))
+                dl.add_circle_filled((cx, cy), sq * 0.4, edge)
+                dl.add_circle_filled((cx, cy - 2), sq * 0.36, body)
+                dl.add_circle((cx, cy - 2), sq * 0.24, edge, 0, 2)
+                if v > 2:
+                    dl.add_circle_filled((cx, cy - 2), sq * 0.13, col(0.95, 0.78, 0.25))
+                if (r, c) == self.sel:
+                    dl.add_circle((cx, cy - 2), sq * 0.44, col(1, 1, 0.4), 0, 3)
+                elif (r, c) in movers and not self.sel:
+                    dl.add_circle((cx, cy - 2), sq * 0.43, col(1, 1, 1, 0.35), 0, 2)
+
+    def toolbar(self):
+        for name in SKILL:
+            if imgui.button(name.capitalize()):
+                self.app.table = Draughts(self.app, self.seed + 1, name)
+            imgui.same_line()
+        imgui.new_line()
+
+
+# --------------------------------------------------------------------------- the parlour
+
+MAKERS = {"patience": Patience, "gems": Gems, "sudoku": Sudoku, "jigsaw": Jigsaw, "draughts": Draughts}
+
+
+class Parlour:
+    def __init__(self):
+        self.state = "menu"
+        self.seed = random.randrange(1000)
+        self.table = None
+        self.loader = None
+        self.want = None
+        self.deck = self.gems = None
+        self.msg, self.msg_t = "", 0.0
+        self.three = False
+        self.t = 0.0
+        self.top = 60
+        self.fingers = {}
+        pad.on_touch(down=self.finger_down, move=self.finger_move, up=self.finger_up, name="table")
+
+    def build(self):
+        yield 0.0, "Drawing the cards (the court cards sit for portraits, the first time)"
+        img, info = _cached(("parlour-deck", CARD_W, 2), lambda: K.deck_sheet(CARD_W, "classic", True, back_seed=7))
+        self.deck = Tex(img)
+        self.deck.info = info
+        yield 0.7, "Cutting the gems"
+        gems = Z.gem_images(GEM, 6)
+        self.gems = Tex(np.concatenate(gems, 1))
+        yield 0.85, "Tuning the sounds"
+        for name in SOUNDS:
+            procgen.sound(name)
+        yield 1.0, "Ready"
+        return True
+
+    def start(self, which):
+        """Opens a table (loading the art the first time)."""
+        self.want = which
+        if self.deck is None:
+            self.loader = procgen.Loader(self.build(), "Setting up the parlour")
+            self.state = "loading"
+            return
+        self.seed += 1
+        self.table = MAKERS[which](self, self.seed, *((self.three,) if which == "patience" else ()))
+        self.state = "play"
+
+    def say(self, text):
+        self.msg, self.msg_t = text, 2.5
+
+    # touch and mouse
+    def finger_down(self, f):
+        self.fingers[f.id] = f
+        if self.state == "play" and self.table and not imgui.get_io().want_capture_mouse and len(self.fingers) == 1:
+            self.table.press(f.x, f.y)
+
+    def finger_move(self, f):
+        if self.state == "play" and self.table and len(self.fingers) == 1:
+            self.table.move_to(f.x, f.y)
+
+    def finger_up(self, f):
+        self.fingers.pop(f.id, None)
+        if self.state == "play" and self.table and not imgui.get_io().want_capture_mouse:
+            self.table.release(f.x, f.y, math.hypot(f.dx, f.dy) > 10 * max(1.0, pad.scale))
+
+    def tap(self, x, y):
+        """A press and release in one place (for tests and keys)."""
+        self.table.press(x, y)
+        self.table.release(x, y, False)
+
+    def drag(self, x0, y0, x1, y1):
+        self.table.press(x0, y0)
+        self.table.move_to(x1, y1)
+        self.table.release(x1, y1, True)
+
+    # windows
+    def menu(self, f):
+        k = max(1.0, pad.scale)
+        imgui.set_next_window_pos((f.width / 2, f.height / 2), imgui.Cond_.always, (0.5, 0.5))
+        imgui.set_next_window_size((min(f.width - 20, 520 * k), 0))
+        imgui.begin("Lamplight Parlour", None, imgui.WindowFlags_.no_collapse | imgui.WindowFlags_.no_move
+                    | imgui.WindowFlags_.no_resize)
+        imgui.text_wrapped("Five table games. The cards, gems, puzzles and pictures are all generated: no two "
+                           "deals or pictures alike.")
+        imgui.separator()
+        for name in TABLES:
+            if imgui.button(TITLES[name], (160 * k, 40 * k)):
+                self.start(name)
+            imgui.same_line()
+            imgui.text_wrapped(BLURB[name])
+        imgui.separator()
+        _, self.three = imgui.checkbox("patience: turn three cards at a time", self.three)
+        _, self.seed = imgui.input_int("seed", self.seed)
+        imgui.end()
+
+    def toolbar(self, f):
+        k = max(1.0, pad.scale)
+        imgui.set_next_window_pos((0, 0), imgui.Cond_.always)
+        imgui.set_next_window_size((f.width, 0))
+        imgui.begin("##bar", None, imgui.WindowFlags_.no_title_bar | imgui.WindowFlags_.no_move
+                    | imgui.WindowFlags_.no_resize | imgui.WindowFlags_.no_scrollbar)
+        if imgui.button("< Tables"):
+            self.state = "menu"
+        imgui.same_line()
+        imgui.text(f"{TITLES[self.table.name]}   {self.table.status()}")
+        self.table.toolbar()
+        self.top = imgui.get_window_height() + 4 * k
+        imgui.end()
+
+    def draw(self, f):
+        dt = min(f.dt, 0.05)
+        self.t += dt
+        if self.state == "loading":
+            if not self.loader.run():
+                self.loader.screen(f, ui, (0.06, 0.12, 0.08, 1), "Setting up the parlour")
+                tapped.clear()
+                return
+            self.state = "menu"
+            self.start(self.want)
+        scene.clear(FELT)
+        ui.new_frame(f)
+        dl = imgui.get_background_draw_list()
+        if self.state == "play":
+            self.table.update(dt)
+            self.toolbar(f)
+            self.table.draw(dl, f, dt)
+            if "escape" in tapped:
+                self.state = "menu"
+            if self.msg_t > 0:
+                self.msg_t -= dt
+                k = max(1.0, pad.scale)
+                w = len(self.msg) * 11 * k
+                fg = imgui.get_foreground_draw_list()
+                fg.add_rect_filled((f.width / 2 - w / 2 - 12, f.height - 64 * k), (f.width / 2 + w / 2 + 12,
+                                   f.height - 24 * k), col(0, 0, 0, 0.6 * min(1.0, self.msg_t)), 8)
+                big_text(fg, (f.width / 2 - w / 2, f.height - 58 * k), col(1, 1, 1, min(1.0, self.msg_t)),
+                         self.msg, 24 * k)
+        else:
+            self.menu(f)
+        ui.render()
+        tapped.clear()
+
+
+game = Parlour()
+gl.run(view, game.draw)

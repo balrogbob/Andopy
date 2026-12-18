@@ -270,9 +270,102 @@ def engine_boat(rng, pitch=1.0):
     return normalize(make_loop(lowpass(tone * 0.6 + rum, 600) + water * 0.4))
 
 
+def engine_heli(rng, pitch=1.0):
+    """A helicopter: the rotor's chop (blade slaps, about 5 a second each side) over a turbine whine."""
+    seconds = 2.0
+    n = int(round(seconds * RATE))
+    t = np.arange(n) / RATE
+    chop_rate = round(11 * pitch * seconds) / seconds  # whole slaps in the loop
+    slap = np.maximum(0.0, np.sin(2 * np.pi * chop_rate * t)) ** 6
+    thump = lowpass(noise(seconds, rng, "brown"), 220) * (0.25 + 1.6 * slap)
+    whine = osc(np.full(n, 1900 * pitch), shape="sine") * 0.05 + lowpass(noise(seconds, rng), 2500) * 0.12
+    return normalize(make_loop(drive(thump, 1.6) + whine))
+
+
+def engine_outboard(rng, pitch=1.0):
+    """An outboard motor: a high buzzy two-stroke with the water slapping the hull."""
+    f, tone, rum = _engine(rng, 85 * pitch, [(1, 1.0), (2, 0.9), (3, 0.5), (5, 0.25)], 500, wobble=0.025)
+    pops = 0.7 + 0.3 * osc(f * 0.5, shape="square")
+    slap = 0.6 + 0.4 * np.sin(np.arange(len(f)) / RATE * 2 * np.pi * 2.0)
+    water = bandpass(noise(len(f) / RATE, rng), 300, 1500) * slap
+    return normalize(make_loop(lowpass(drive(tone * pops + rum * 0.3, 2.4), 3000) * 0.8 + water * 0.3))
+
+
+def amb_sea(rng, pitch=1.0):
+    """The open sea: long swells breaking and drawing back, with spray (a loop)."""
+    seconds = 8.0
+    n = int(round(seconds * RATE))
+    t = np.arange(n) / RATE
+    swell = (0.5 + 0.5 * np.sin(2 * np.pi * t / 4.0 - 1.2)) ** 3  # two breakers in the loop
+    surf = lowpass(noise(seconds, rng), 900 * pitch) * swell + lowpass(noise(seconds, rng, "brown"), 160) * 0.8
+    spray = highpass(noise(seconds, rng), 3000) * swell ** 2 * 0.2
+    return normalize(make_loop(surf + spray, fade=0.5))
+
+
 def _beep(freq, seconds, shape="square", attack=0.002, release=0.02):
     n = int(round(seconds * RATE))
     return osc(np.full(n, float(freq)), shape=shape) * env(n, attack, seconds, 1.0, release=release)
+
+
+def engine_race(rng, pitch=1.0):
+    """A racing engine at a steady high rev: a buzzy saw with strong even harmonics (play it at a pitch
+    that follows the revs)."""
+    f, tone, rum = _engine(rng, 110 * pitch, [(1, 1.0), (2, 0.8), (3, 0.35), (4, 0.3), (6, 0.12)], 600,
+                           seconds=1.0, wobble=0.008)
+    firing = 0.75 + 0.25 * osc(f * 0.5, shape="square")        # the cylinders' pulse
+    return normalize(make_loop(lowpass(drive(tone * firing + rum * 0.4, 2.6), 3200), fade=0.05))
+
+
+def tyre_squeal(rng, pitch=1.0):
+    """Tyres sliding: a wavering squeal over a hiss (a loop; its volume follows the slide)."""
+    seconds = 1.0
+    n = int(round(seconds * RATE))
+    t = np.arange(n) / RATE
+    f = 1150 * pitch * (1 + 0.04 * np.sin(2 * np.pi * 7 * t) + 0.02 * np.sin(2 * np.pi * 13 * t))
+    squeal = osc(f, shape="sine") * 0.5 + osc(f * 2.01, shape="sine") * 0.15
+    hiss = bandpass(noise(seconds, rng), 1500, 5000) * 0.35
+    return normalize(make_loop(squeal + hiss, fade=0.05))
+
+
+def car_crash(rng, pitch=1.0):
+    """A car hitting a barrier: a thump, crumpling metal and bits falling."""
+    seconds = 1.1
+    thump = lowpass(noise(seconds, rng, "brown"), 200 * pitch) * exp_decay(seconds, 0.12) * 1.6
+    crunch = bandpass(noise(seconds, rng), 700 * pitch, 4000 * pitch) * exp_decay(seconds, 0.18)
+    ring = sum(osc(np.full(len(crunch), rng.uniform(500, 1600) * pitch), shape="sine")
+               for _ in range(3)) * exp_decay(seconds, 0.3) * 0.12
+    bits = place(seconds, *[(rng.uniform(0.15, 0.9), _beep(rng.uniform(2000, 4500) * pitch, 0.02, "sine") * 0.2)
+                            for _ in range(6)])
+    x = drive(thump + crunch + ring + bits, 1.6)
+    return normalize(x * env(len(x), 0.001, None, 1.0, release=0.25))
+
+
+def start_beep(rng, pitch=1.0):
+    """A start light coming on: a short low tone."""
+    return normalize(_beep(440 * pitch, 0.28, "sine", release=0.08) * 0.8)
+
+
+def start_go(rng, pitch=1.0):
+    """The lights go out: a longer, higher tone."""
+    return normalize(_beep(880 * pitch, 0.6, "sine", release=0.2) * 0.8)
+
+
+def crowd_cheer(rng, pitch=1.0):
+    """A grandstand cheering: a swell of voices and claps that dies away."""
+    seconds = 2.5
+    voices = bandpass(noise(seconds, rng), 300 * pitch, 2600 * pitch)
+    swell = env(seconds, attack=0.25, decay=seconds - 0.25, sustain=0.0, release=0.0, curve=2.0)
+    claps = place(seconds, *[(rng.uniform(0.0, 2.0), bandpass(noise(0.03, rng), 1000, 6000)
+                              * exp_decay(0.03, 0.006) * 0.6) for _ in range(40)])
+    return normalize(reverb(voices * swell + claps, rng, size=0.4, mix=0.3))
+
+
+def amb_crowd(rng, pitch=1.0):
+    """A crowd waiting in the stands: murmur, a loop."""
+    seconds = 3.0
+    t = np.arange(int(round(seconds * RATE))) / RATE
+    murmur = bandpass(noise(seconds, rng), 250 * pitch, 1800 * pitch) * (0.7 + 0.3 * np.sin(2 * np.pi * t / seconds))
+    return normalize(make_loop(murmur, fade=0.3)) * 0.8
 
 
 def ui_click(rng, pitch=1.0):
@@ -345,8 +438,12 @@ SOUNDS = {
     "engine_jet": engine_jet, "engine_boat": engine_boat, "ui_click": ui_click, "ui_hover": ui_hover,
     "ui_confirm": ui_confirm, "ui_error": ui_error, "build_complete": build_complete, "alarm": alarm,
     "ack_select": ack_select, "ack_move": ack_move, "ack_attack": ack_attack, "unit_lost": unit_lost,
+    "engine_race": engine_race, "tyre_squeal": tyre_squeal, "car_crash": car_crash, "start_beep": start_beep,
+    "start_go": start_go, "crowd_cheer": crowd_cheer, "amb_crowd": amb_crowd, "engine_heli": engine_heli,
+    "engine_outboard": engine_outboard, "amb_sea": amb_sea,
 }
-LOOPING = {"engine_tank", "engine_truck", "engine_prop", "engine_jet", "engine_boat", "alarm"}
+LOOPING = {"engine_tank", "engine_truck", "engine_prop", "engine_jet", "engine_boat", "alarm", "engine_race",
+           "tyre_squeal", "amb_crowd", "engine_heli", "engine_outboard", "amb_sea"}
 
 # fantasy and adventure sounds, creature voices and ambient loops: foley builds on
 # the helpers above and adds its sounds to SOUNDS and LOOPING (whichever is imported first)

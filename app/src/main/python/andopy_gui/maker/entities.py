@@ -11,7 +11,7 @@ the entity's "script" ("file.py:ClassName") says which class it is made with.
 
 The work kinds (Rock, Herb, Plot, Animal, Station: mining, farming, husbandry, crafting) are in
 maker.activities, and the factory's (Machine, BeltRun, RailRun, Cart) in maker.factory; both are
-importable from here too.
+importable from here too. Shipyard (USE: refits and ships; maker.ships has the player's Hangar) is here.
 
 A behaviour has game (the running maker Game), spec (its entry in game.json), id, name, kind, props (a copy
 of its props: change them freely), pos (numpy x, y, z), yaw (degrees, 0 facing +z), alive, visible,
@@ -170,6 +170,10 @@ class Behaviour:
         else:
             thing.draw(r, self.matrix(), tint)
 
+    def draw_marks(self, r):
+        """What's drawn over the model each frame (an exit's beacon): drawn as an actor when the model is in
+        texel splats."""
+
     def _tick(self, dt):
         self.t += dt
         self.flash = max(0.0, self.flash - dt)
@@ -208,8 +212,8 @@ class Light(Behaviour):
 
 
 class Pickup(Behaviour):
-    """Gold, health, a key or a loot weapon (props gear, or weapon: a role and rarity to roll): picked up by
-    walking over it."""
+    """Gold, health, a key, a ship part's blueprint (part) or a loot weapon (props gear, or weapon: a role and
+    rarity to roll): picked up by walking over it."""
     kind = "pickup"
     radius = 1.0
 
@@ -238,6 +242,9 @@ class Pickup(Behaviour):
         if p.get("item"):
             self.game.give(item=p["item"])
             bits.append(str(p["item"]).replace("_", " "))
+        if p.get("part"):
+            self.game.give(part=p["part"])
+            bits.append(f"the blueprint for {_part_name(p['part'])}")
         if p.get("gear"):
             from andopy_gui.maker import loot
             if loot.take(self.game, p["gear"]):
@@ -258,6 +265,14 @@ class Pickup(Behaviour):
         bob = 0.25 + 0.1 * math.sin(self.game.time * 3 + self.t)
         x, y, z = (float(v) for v in self.pos)
         thing.draw(r, procgen.yaw_matrix(x, y + bob, z, self.game.time * 90, 1.6 * self.scale))
+
+
+def _part_name(what):
+    """A ship part's or family's name (procibattle.shipyard), for "You pick up the blueprint for ..."."""
+    from procibattle import shipyard as sy
+    if what in sy.PARTS:
+        return sy.PARTS[what]["name"]
+    return sy.FAMILIES[what]["name"].lower() + " parts" if what in sy.FAMILIES else str(what).replace("_", " ")
 
 
 class Chest(Behaviour):
@@ -329,6 +344,9 @@ class Exit(Behaviour):
     def draw(self, r):
         if self.model:
             super().draw(r)
+        self.draw_marks(r)
+
+    def draw_marks(self, r):
         self.game.draw_beacon(r, self.pos, (0.4, 1.0, 0.5))
 
 
@@ -594,8 +612,28 @@ class Base(Behaviour):
         super().draw(r)
 
 
+class Shipyard(Behaviour):
+    """A shipyard (USE): its menu refits the player's ship and sells the game's designs. With props
+    "dock" true it shows the player's ship (else its own model)."""
+    kind = "shipyard"
+    reach = 3.0
+
+    def use(self, by):
+        if by is self.game.player:
+            self.game.ships.open(self)
+
+    def draw(self, r):
+        ships = getattr(self.game, "ships", None)
+        model = ships.model() if ships is not None and self.props.get("dock") else None
+        if model is None:
+            super().draw(r)
+        elif self.visible:
+            model.draw(r, self.matrix())
+
+
+
 KINDS = {"prop": Prop, "enemy": Enemy, "npc": Npc, "pickup": Pickup, "chest": Chest, "exit": Exit,
-         "light": Light, "base": Base, "unit": Unit, "start": Start}
+         "light": Light, "base": Base, "unit": Unit, "start": Start, "shipyard": Shipyard}
 
 WORK_KINDS = ("Animal", "Herb", "Plot", "Rock", "Station")
 FACTORY_KINDS = ("Machine", "BeltRun", "RailRun", "Cart")

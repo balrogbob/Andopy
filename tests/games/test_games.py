@@ -277,6 +277,24 @@ def test_sound_without_audio():
         music = procgen.Music("village", 1)
         music.update()
         check("music waits quietly without audio", not music.ready)
+    tune = procgen.AdaptiveMusic("stealth", 3)
+    tune.set(0.1)
+    tune.threat(0.95, hold=2.0)
+    tune.stinger("alert")
+    events = []
+    for _ in range(80):                                          # four seconds
+        events += tune.update(0.05)
+    kinds = {e["type"] for e in events}
+    check("adaptive music: the conductor keeps time and climbs to the top layer",
+          {"beat", "bar", "layer", "stinger"} <= kinds and tune.layer == "alert" and tune.intensity > 0.75)
+    check("adaptive music: every stem has its range", set(tune.score.stems) == set(tune.conductor.gains())
+          and tune.score.layers == ["hidden", "wary", "alert"])
+    tune.calm()
+    for _ in range(200):
+        tune.update(0.05)
+    check("adaptive music: after the threat it settles back to rest", tune.layer == "hidden"
+          and abs(tune.intensity - 0.1) < 0.02)
+    tune.stop()
     check("the cache is kept per procibattle revision", os.path.basename(procgen.cache_dir()) == procgen._revision())
 
 
@@ -304,24 +322,150 @@ def test_weather_sounds():
           and len(procgen.samples("amb_rain_roof")) == 12 * 22050)
 
 
+def test_hud():
+    """Every andopy_gui.hud widget drawn on one screen (tests/games/hud_gallery.py)."""
+    gallery = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hud_gallery.py")
+    r = harness.run(gallery, frames=8, size=(960, 600), save={6: shot("hud_gallery.png")})
+    s = r.globals["state"]
+    check("hud: the gallery drew every frame", r.frames == 8 and s["drawn"] == 8)
+    check("hud: numbers, bars and arcs keep their state", len(s["numbers"].items) == 3
+          and s["bar"].ghost > s["bar"].value and len(s["arcs"].hits) == 2 and s["cool"].fraction > 0.9)
+    check("hud: four status icons in a row", s["icons_end"] > 300 + 4 * 30)
+    img = np.asarray(pngio.read_png(shot("hud_gallery.png")), dtype=int)
+    reds = (img[..., 0] - img[..., 1] > 100).sum()
+    check("hud: the gallery is drawn, red arcs and numbers and all", busy(shot("hud_gallery.png")) > 12
+          and reds > 200)
+    from andopy_gui import hud
+    from procibattle.hud import DamageNumbers as Same
+    check("hud: the bookkeeping is procibattle's", hud.DamageNumbers is Same)
+
+
+def test_tales():
+    """Lanternwick Tales: a generated quest chain played to its end through the game's own talk box."""
+    from procibattle import story
+
+    seen = {"acts": 0}
+
+    def begin(view, g):
+        g["begin"]("Silver Tongue", "relic", 5)
+        seen["menu_ok"] = g["game"]["state"] == "play"
+
+    def say(g, name, want, prefer):
+        s = g["game"]
+        g["travel"](g["where"](name))
+        g["speak"](name)
+        path = story._path(s["ch"]["talks"][name], s["st"], want, prefer)
+        if path is None:
+            s["box"].close()
+            return
+        for pos in path:
+            if s["box"].conv is None:
+                break
+            s["box"].skip()
+            s["box"].choose(max(pos, 0))
+        s["box"].close()
+
+    def act(view, g, prefer=("spared",)):
+        s = g["game"]
+        if s["state"] != "play":
+            return
+        seen["acts"] += 1
+        s["box"].close()
+        st = s["st"]
+        seen["journal"] = max(seen.get("journal", 0), len(st.journal.log()))
+        for q in st.journal.available():
+            return say(g, q["giver"], f"start:{q['id']}", prefer)
+        for q in st.journal.active():
+            if q["state"] == "ready":
+                return say(g, q["giver"], f"done:{q['id']}", prefer)
+            o = g["current"](q)
+            if o["type"] == "talk":
+                return say(g, o["target"], f"notify:talk:{o['target']}", prefer)
+            key = next(k for k, v in s["ch"]["places"].items() if v == o["place"])
+            if key != s["at"]:
+                return g["travel"](key)
+            for label, kind, job in g["chores"]():
+                if job is o:
+                    seen.setdefault("chores", set()).add(kind)
+                    return g["chore"](kind, job)
+            return g["travel"]("town" if key != "town" else "wilds")
+
+    def listen(view, g):
+        s = g["game"]
+        s["box"].close()
+        g["travel"]("town")
+        g["speak"](s["ch"]["cast"]["patron"]["name"])
+        seen["typing"] = s["box"].typing
+
+    def check_box(view, g):
+        s = g["game"]
+        box = s["box"]
+        seen["options"] = [o["text"] for o in box.conv.options] if box.conv else []
+        sp = box.speech
+        seen["spoken"] = sp is not None and sp.made != sp.text and sp.seconds > 0.5 \
+            and 0 < int(box.shown) == sp.chars_at(box._t) and box.conv.speaker in box.voices.cast
+        chirps = g["talk"].Voices(mode="blip", every=2)
+        chirps.typed("Ann", "Hello there", 0, 11)
+        seen["blips"] = chirps._count
+
+    script = {k: [act] for k in range(12, 330) if not 20 <= k < 32}
+    script.update({6: [begin], 20: [listen], 30: [check_box]})
+    r = harness.run("lanternwick_tales.py", frames=340, size=(1000, 640), script=script,
+                    save={4: shot("tales_menu.png"), 29: shot("tales_talk.png"), 338: shot("tales_end.png")})
+    s = r.globals["game"]
+    check("tales ran", r.frames == 340)
+    check("tales: Begin starts a tale", seen.get("menu_ok"))
+    check("tales: a line types itself out", seen.get("typing"))
+    check("tales: the talk box offers its options", len(seen.get("options", [])) >= 2)
+    check("tales: people speak a made-up language, the text keeping time", seen.get("spoken"))
+    check("tales: blip voices chirp along as letters appear", seen.get("blips") == 10)
+    check("tales: the journal lists what's under way", seen.get("journal", 0) >= 1)
+    check("tales: fights and searches", {"fight", "boss", "search"} <= seen.get("chores", set()))
+    check("tales: the tale reaches its ending", s["state"] == "ending" and s["ending"]["title"] == "The Hidden Way")
+    check("tales: the choice was made in the talk", "spared" in s["st"].flags)
+    check("tales: the menu, the talk and the ending are drawn", busy(shot("tales_menu.png")) > 8
+          and busy(shot("tales_talk.png")) > 15 and busy(shot("tales_end.png")) > 15)
+
+
 # --------------------------------------------------------------------------- the games
 
 def test_fps():
     def started(view, g):
         g["game"]["started"] = g["game"]["state"]
 
+    def brawl(view, g):  # a bolt lands on a foe right beside you, and it hits back
+        s = g["game"]
+        foe = next(f for f in s["foes"] if f["state"] != "dead")
+        foe["state"], foe["pos"], foe["hp"], foe["cool"] = "chase", s["pos"] + (1.2, 0.0, 0.0), 500, 0.0
+        s["bolts"].append({"pos": foe["pos"] + (0.0, 0.5, 0.0), "vel": np.zeros(3), "life": 1.0})
+        s["hp"], s["brawl"] = 100, foe
+
     # the Descend button, by touch, through Dear ImGui
     r = harness.run("fps_crypt.py", frames=90, save={4: shot("fps_menu.png"), 60: shot("fps_play.png"),
                                                        90: shot("fps_after.png")},
                     script={5: [("down", 480, 368)], 7: [("up", 480, 368)], 9: [started],
-                            20: [("keydown", "w")], 60: [("keyup", "w"), ("keydown", "space")]})
+                            20: [("keydown", "w")], 60: [("keyup", "w"), ("keydown", "space")],
+                            70: [brawl]})
     s = r.globals["game"]
     check("fps ran every frame", r.frames == 90)
+    check("fps: a hit pops a damage number", s["brawl"]["hp"] < 500 and len(s["numbers"].items) == 1
+          and s["numbers"].items[0]["amount"] == 500 - s["brawl"]["hp"])
+    check("fps: being hit shows where from, and the health bar keeps a ghost", s["hp"] < 100
+          and len(s["arcs"].hits) == 1 and s["ghost"].ghost > s["ghost"].value)
+    check("fps: firing opens the crosshair", s["spread"].value > s["spread"].rest)
     check("fps: the Descend button starts a level", s.get("started") in ("loading", "play") and s["state"] == "play")
     check("fps: a level has foes, doors and lights", s["foes"] and s["lights"])
     check("fps: walking moves you", s["seen"] and len(s["seen"]) > 4)
     check("fps: firing launches bolts", s["bolts"] or s["flashes"] or s["cool"] > 0)
     check("fps: frames show the level", busy(shot("fps_play.png")) > 10)
+    tune = r.globals["music"]["tune"]
+    foe = s["foes"][0]
+    foe["state"], foe["pos"] = "chase", s["pos"] + (1.5, 0.0, 0.0)  # a foe right beside you
+    r.globals["step"](0.05)
+    for _ in range(40):
+        tune.update(0.05)
+    check("fps: the dungeon music turns to danger as a foe closes in", isinstance(tune, procgen.AdaptiveMusic)
+          and tune.conductor.wanted > 0.7 and tune.layer == "danger")
 
 
 def test_rts():
@@ -354,9 +498,103 @@ def test_rts():
     check("rts: a box drag selects and switches box mode off", w["selected"] and not w["box"])
     check("rts: frames show the battlefield", busy(shot("rts.png")) > 10)
     check("rts: the first screen offers the maps", busy(shot("rts_menu.png")) > 3)
+    tune = r.globals["gpu"]["music"]
+    tune.calm()
+    blue = next(u for u in r.globals["alive"](w["units"]) if u["team"] == "blue")
+    red = next(u for u in r.globals["alive"](w["units"]) if u["team"] != "blue")
+    red["pos"] = blue["pos"] + (6.0, 0.0, 0.0)                # an enemy at the door
+    r.globals["step"](0.05)
+    for _ in range(40):
+        tune.update(0.05)
+    check("rts: the music climbs from calm as the enemy comes near", tune.score.layers == ["calm", "tension", "battle"]
+          and tune.conductor.wanted >= 0.4 and tune.layer != "calm")
     before = w["credits"]["blue"] = 1000.0
     check("rts: training costs credits", r.globals["train"]("blue", "rifle") and w["credits"]["blue"] < before)
 
+
+def test_rts_radio():
+    """Skirmish's radio: units answer when picked and ordered, report in position, call fire on them and
+    cheer a kill, each kind in its own voice; the base's voice reports attacks, losses, waves and the end."""
+    seen = {}
+
+    def field(view, g):
+        g["start_battle"]("field", 5)
+
+    def pick(view, g):  # a box round the whole screen: the units on it are picked, and one answers
+        g["box_select"](0, 0, 5000, 5000)
+        seen["picked"] = list(g["radio"].asked)
+
+    def arrive(view, g):  # a short move order, carried out next step
+        w = g["world"]
+        u = w["selected"][0]
+        u["goal"] = u["pos"] + (0.5, 0.0, 0.0)
+        w["order"] = {"pos": u["goal"].copy(), "t": 0.0, "units": [u], "done": False}
+
+    def kill(view, g):
+        w = g["world"]
+        seen["ordered"] = list(g["radio"].asked)
+        blue = next(u for u in g["alive"](w["units"]) if u["team"] == "blue")
+        red = next(u for u in g["alive"](w["units"]) if u["team"] == "red")
+        red["pos"] = blue["pos"] + (8.0, 0.0, 0.0)
+        g["hit"](red, 10000, "blue")
+        w["blue"] = blue
+
+    def hurt(view, g):
+        g["hit"](g["world"]["blue"], 1, "red")
+
+    def base(view, g):
+        hq = next(b for b in g["world"]["buildings"] if b["team"] == "blue" and b["kind"] == "hq")
+        g["hit"](hq, 1, "red")
+
+    def on_air(view, g):
+        seen["on_air"] = g["radio"].now
+
+    def lost(view, g):
+        g["hit"](g["world"]["blue"], 10000, "red")
+
+    def wave(view, g):
+        w = g["world"]
+        seen["fought"] = list(g["radio"].asked)
+        for u in g["alive"](w["units"]):
+            if u["team"] == "red":
+                u["goal"], u["target"] = None, None
+        w["wave"], w["ai_t"] = 0, 0.0
+        for k in range(8):
+            g["spawn"]("red", "rifle", 120.0 + k, 40.0)
+        g["enemy_ai"](0.1)
+
+    def win(view, g):
+        w = g["world"]
+        for b in w["buildings"]:
+            if b["team"] == "red":
+                b["hp"] = 0
+        g["step"](0.05)
+
+    r = harness.run("rts_skirmish.py", frames=110, dt=1 / 15, save={24: shot("rts_radio.png")},
+                    script={4: [field], 10: [pick], 12: [("down", 700, 150), ("up", 700, 150)], 14: [arrive],
+                            18: [kill], 20: [hurt], 22: [base], 24: [on_air], 80: [lost], 82: [wave], 100: [win]})
+    asked, labels = r.globals["radio"].asked, {u["label"] for u in r.globals["UNITS"].values()}
+    barks = r.globals["voices"].BARKS
+    adviser = r.globals["ADVISER"]
+
+    def heard(log, who, lines):
+        return any((who is None or w in who) and line in lines for w, line in log)
+
+    check("rts radio ran", r.frames == 110)
+    check("rts radio: a picked unit answers", heard(seen.get("picked", []), labels, barks["select"]))
+    check("rts radio: an order is answered", heard(seen.get("ordered", []), labels, barks["move"]))
+    check("rts radio: in position, it says so", heard(seen.get("ordered", []), labels, barks["done"]))
+    fought = seen.get("fought", [])
+    check("rts radio: a kill is cheered", heard(fought, labels, barks["kill"]))
+    check("rts radio: a unit under fire calls it", heard(fought, labels, barks["hurt"]))
+    check("rts radio: the base calls an attack on it", heard(fought, {"HQ"}, adviser["base"]))
+    check("rts radio: a line is on the air, with its subtitle", seen.get("on_air") is not None
+          and busy(shot("rts_radio.png")) > 10)
+    lost_lines = [line.format(what="rifleman") for line in adviser["lost"]] + \
+        [line.format(what=u["label"].lower()) for u in r.globals["UNITS"].values() for line in adviser["lost"]]
+    check("rts radio: a unit lost is reported", heard(asked, {"HQ"}, lost_lines))
+    check("rts radio: an enemy wave is called", heard(asked, {"HQ"}, adviser["wave"]))
+    check("rts radio: and the victory", heard(asked, {"HQ"}, adviser["win"]))
 
 def test_rts_arena():
     def bunker(view, g):
@@ -525,6 +763,91 @@ def test_rpg_crypt():
     check("rpg: the crypt is drawn", busy(shot("rpg_crypt.png")) > 10)
     check("rpg: the crypt's floor is walkable", gpu["crypt_nav"].nearest(*gpu["crypt_stairs"]) is not None)
 
+
+def test_rpg_quests():
+    """Thornbury's quests on procibattle.story: the guard's strongbox taken, found and paid for through the
+    talk box (keys, as a player would), Father Olin's crypt, the merchant's shop, and the journal."""
+    seen = {}
+
+    def guard(view, g):
+        g["new_game"]("knight")
+        s = g["game"]
+        s["pos"], s["gold0"] = np.array([4.0, 0.0, 5.6]), s["gold"]
+
+    def voiced(view, g):  # the guard says his line in Thornbury's tongue, the text keeping time with him
+        box = g["game"]["box"]
+        seen["voiced"] = (box.speech is not None and box.conv.speaker == "Guard Hal" and box.typing
+                          and 0 < int(box.shown) == box.speech.chars_at(box._t))
+        seen["cast"] = all(p["name"] in box.voices.cast for p in g["gpu"]["patrons"])
+
+    def took(view, g):
+        s = g["game"]
+        seen["taken"] = (g["quest"]("strongbox"), s["talking"], s["msg"])
+        s["pos"] = g["STRONGBOX"] + (1.2, 0, 0)
+        s["hp"] = s["max_hp"] = 10000
+
+    def found(view, g):
+        s = g["game"]
+        seen["found"] = (s["carrying"], g["quest"]("strongbox"), g["todo"]("strongbox"))
+        s["pos"] = np.array([4.0, 0.0, 5.6])
+        for b in s["bandits"] + s["wolves"]:
+            b["state"] = "home"
+
+    def paid(view, g):
+        s = g["game"]
+        seen["paid"] = (g["quest"]("strongbox"), s["carrying"], s["gold"] - s["gold0"], s["talking"])
+        s["pos"] = np.array([2.0, 0.0, 18.2])
+
+    def priest(view, g):  # Father Olin's offer, by the box's own choose: ask, go on, take it
+        s, box = g["game"], g["game"]["box"]
+        for _ in range(4):                  # ...and goodbye
+            box.skip()
+            box.choose(0)
+        seen["crypt"] = g["quest"]("crypt")
+        s["relic"] = True                   # the relic first: it waits for the boss to fall
+        seen["early"] = g["quest"]("crypt")
+
+    def boss(view, g):
+        g["game"]["relic"] = True
+        g["game"]["boss_dead"] = True
+
+    def blessed(view, g):
+        s, box = g["game"], g["game"]["box"]
+        seen["ready"] = g["quest"]("crypt")
+        s["gold1"] = s["gold"]
+        box.skip()
+        box.choose(0)                       # take the reward
+        seen["done"] = (g["quest"]("crypt"), s["st"].gold - s["gold1"])  # the game takes it up next frame
+        box.close()
+        s["pos"] = np.array([8.5, 0.0, -1.6])
+
+    def trade(view, g):
+        box = g["game"]["box"]
+        box.skip()
+        box.choose(0)                       # Let's trade
+
+    r = harness.run("rpg_village.py", frames=110, save={16: shot("rpg_talk.png"), 104: shot("rpg_journal.png")},
+                    script={8: [guard], 10: [("key", "f")], 12: [voiced], 14: [("key", "space")], 16: [("key", "1")],
+                            18: [("key", "space")], 20: [("key", "1")], 22: [("key", "space")],
+                            23: [("key", "1")], 24: [took], 26: [("key", "f")], 30: [found], 32: [("key", "f")],
+                            34: [("key", "space")], 36: [("key", "1")], 38: [("key", "space")], 39: [("key", "1")],
+                            40: [paid], 44: [("key", "f")], 46: [priest], 50: [("key", "j")], 52: [boss],
+                            56: [("key", "f")], 58: [blessed], 62: [("key", "f")], 64: [trade]})
+    s = r.globals["game"]
+    check("rpg quests ran", r.frames == 110)
+    taken = seen.get("taken", ("", "", ""))
+    check("rpg: the guard's talk starts the strongbox quest", taken[0] == "active" and taken[1] is None)
+    check("rpg: and says so", "The stolen strongbox" in taken[2])
+    check("rpg: the strongbox found readies the quest", seen.get("found") == (True, "ready", "Return to Guard Hal"))
+    check("rpg: the guard takes it and pays 120", seen.get("paid") == ("done", False, 120, None))
+    check("rpg: Father Olin's talk starts the crypt", seen.get("crypt") == "active")
+    check("rpg: the relic waits for the boss", seen.get("early") == "active" and seen.get("ready") == "ready")
+    check("rpg: and he pays 150", seen.get("done") == ("done", 150))
+    check("rpg: Mira's talk opens her shop", s["shop"] and s["talking"] == "Mira the merchant")
+    check("rpg: the journal opens", s["journal"])
+    check("rpg: the talk box is drawn", busy(shot("rpg_talk.png")) > 10)
+    check("rpg: the guard speaks his line, the text in time with it", seen.get("voiced"))
+    check("rpg: the innkeeper and patrons have voices", seen.get("cast"))
 
 def test_voxel_survival():
     seen = {}
@@ -908,6 +1231,1199 @@ def test_jrpg_iso():
     check("jrpg iso: the boss is gone", not any(n["role"] == "boss" for n in game.map.npcs))
     for name in ("jrpg_iso.png", "jrpg_iso_dungeon.png", "jrpg_iso_boss.png"):
         check(f"jrpg iso: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_ship_designer():
+    """Ship Designer: fitting slots, tapping the ship, voxel tools and the cap, converting, saving, game rules."""
+    import json
+    import tempfile
+    from andopy_gui import touch
+    ws = tempfile.mkdtemp(prefix="andopy-ships-")
+    os.environ["ANDOPY_WORKSPACE"] = ws
+    seen = {}
+
+    def finger(yard, x, y, k):
+        t = touch.Finger(k, x, y, 0.0)
+        yard._down(t)
+        t.down = False
+        yard._up(t)
+
+    def standard(view, g):
+        yard = g["app"]["yard"]
+        seen["start"] = (yard.mode, yard.cls, yard.problems())
+        speed = yard.stats()["speed"]
+        yard.pick_slot("engine1")
+        seen["choices"] = [p["id"] for p in yard.choices()]
+        seen["fit"] = yard.fit("afterburner_s2") and yard.stats()["speed"] > speed
+        seen["upgrade"] = yard.upgrade() and yard.design()["parts"]["engine1"] == "afterburner_s3"
+        yard.pick_slot("weapon1")
+        yard.fit("railgun_s1")
+        seen["dps"] = yard.stats()["dps"] != yard.base_stats()["dps"]
+        yard.slot = None
+        at = yard._slot_points()["engine2"]
+        x, y = procgen.project(yard.cam, yard.frame_, at)
+        finger(yard, x, y, 1)
+        seen["tap_slot"] = yard.slot
+
+    def no_engine(view, g):
+        yard = g["app"]["yard"]
+        for sid in ("engine1", "engine2"):
+            yard.fit(None, sid)
+        seen["no_engine"] = any(p["where"] == "engine" for p in yard.problems())
+        seen["cant_finish"] = not yard.finish(True) and yard.active
+        yard.undo()
+        yard.undo()
+        seen["undone"] = not yard.problems()
+
+    def voxel(view, g):
+        yard = g["app"]["yard"]
+        yard.set_mode("voxel")
+        seen["voxel"] = yard.mode == "voxel" and "afterburner_s3" in [p["part"] for p in yard.v.parts]
+        yard.frame_view()
+
+    def tools(view, g):
+        yard = g["app"]["yard"]
+        f = yard.frame_
+        v = yard.v
+        x, y = None, None
+        for cell in v.skin("top")[len(v.skin("top")) // 3:]:      # a spot on the top the camera sees
+            p = procgen.project(yard.cam, f, v.centre(cell))
+            if p and yard.target_at(*p):
+                x, y = p
+                break
+        n = v.count()
+        yard.set_tool("place")
+        yard.kind, yard.brush, yard.mirror = "armour", 2, False
+        finger(yard, x, y, 2)
+        seen["placed"] = v.count() - n
+        yard.set_tool("erase")
+        finger(yard, x, y, 3)
+        seen["erased"] = v.count() < n + seen["placed"]
+        yard.set_tool("part")
+        yard.family, yard.size, yard.tier, yard.facing = "turret", "S", 1, "auto"
+        k = len(v.parts)
+        want = g["shipyard"].NORMAL_FACING[yard.target_at(x, y)[1]]
+        finger(yard, x, y, 4)
+        seen["stamped"] = len(yard.v.parts) == k + 1 and yard.v.parts[-1]["facing"] == want
+        seen["coat"] = yard.coat("bottom") > 0
+        yard.undo()
+        while yard.v.left() > 0 and yard.coat("top"):
+            pass
+        seen["cap"] = yard.v.count() <= yard.v.cap and "cap" in yard.msg
+        while yard.v.left() <= 0:
+            yard.undo()
+
+    def back(view, g):
+        yard = g["app"]["yard"]
+        yard.set_mode("standard")
+        seen["back"] = yard.mode == "standard" and yard.design()["parts"].get("engine1") == "afterburner_s3"
+        yard.set_mode("voxel")
+        yard.v.name = "Test Hawk"
+        yard._changed()
+        seen["done"] = yard.finish(True)
+
+    def saved(view, g):
+        path = os.path.join(ws, "ships", "Test_Hawk.json")
+        seen["saved"] = os.path.exists(path) and os.path.exists(path[:-5] + ".vox")
+        with open(path) as fh:
+            seen["saved_mode"] = json.load(fh)["mode"]
+        app = g["app"]
+        seen["reopened"] = app["yard"].active and app["yard"].design()["name"] == "Test Hawk"
+        app["game"] = True
+        g["open_yard"]()
+
+    def game(view, g):
+        yard = g["app"]["yard"]
+        r = yard.rules
+        seen["rules"] = (r.credits, r.era, r.modes, r.classes)
+        yard.set_mode("standard")
+        seen["mode_kept"] = yard.mode == "voxel"
+        seen["cost0"] = yard.cost()
+        yard.set_tool("part")
+        yard.family, yard.size, yard.tier = "cloak", "S", 1
+        seen["cloak"] = yard.allowed_part()           # space era: not in a sci-fi game
+        yard.family, yard.tier = "thruster", 3
+        seen["tier"] = yard.allowed_part()            # Mk III is above max_tier 2
+        seen["owned_ok"] = yard.problems() == []      # its own Mk III afterburner is the player's already
+        yard.coat("port")
+        seen["paid"] = yard.cost() > 0
+        yard.rules.credits = 10
+        yard._changed()
+        seen["broke"] = [p["where"] for p in yard.problems()] == ["credits"] and not yard.finish(True)
+        yard.rules.credits = 5000
+        yard._changed()
+
+    r = harness.run("ship_designer.py", frames=70, size=(1100, 640),
+                    save={6: shot("ship_designer.png"), 26: shot("ship_designer_voxel.png"),
+                          66: shot("ship_designer_game.png")},
+                    script={4: [standard], 8: [no_engine], 12: [voxel], 18: [tools], 30: [back], 36: [saved],
+                            40: [game]})
+    check("ship designer ran", r.frames == 70)
+    check("ship designer: starts on a stock fighter that flies", seen.get("start") == ("standard", "fighter", []))
+    check("ship designer: lists parts for a slot", "afterburner_s2" in seen.get("choices", []))
+    check("ship designer: fitting a part changes the stats", seen.get("fit") and seen.get("dps"))
+    check("ship designer: upgrade fits the next tier", seen.get("upgrade"))
+    check("ship designer: a tap on a slot marker picks it", seen.get("tap_slot") == "engine2")
+    check("ship designer: no engine is a problem, and Done waits", seen.get("no_engine") and seen.get("cant_finish"))
+    check("ship designer: undo", seen.get("undone"))
+    check("ship designer: standard converts to voxel with its parts", seen.get("voxel"))
+    check("ship designer: place adds voxels where tapped", seen.get("placed", 0) > 0)
+    check("ship designer: erase takes them away", seen.get("erased"))
+    check("ship designer: the part tool stamps facing the face", seen.get("stamped"))
+    check("ship designer: coat and the voxel cap", seen.get("coat") and seen.get("cap"))
+    check("ship designer: voxel converts back to slots", seen.get("back"))
+    check("ship designer: done saves .json and .vox", seen.get("done") and seen.get("saved")
+          and seen.get("saved_mode") == "voxel")
+    check("ship designer: and reopens the saved ship", seen.get("reopened"))
+    check("ship designer: game rules", seen.get("rules") == (5000, "scifi", ("voxel",), ["fighter"]))
+    check("ship designer: game rules keep the mode", seen.get("mode_kept") and seen.get("cost0") == 0)
+    check("ship designer: game rules limit parts", seen.get("cloak") is None and seen.get("tier") == "thruster_s2")
+    check("ship designer: but not the parts the ship has", seen.get("owned_ok"))
+    check("ship designer: a refit costs, and must be paid for", seen.get("paid") and seen.get("broke"))
+    for name in ("ship_designer.png", "ship_designer_voxel.png", "ship_designer_game.png"):
+        check(f"ship designer: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_hollowstar_run():
+    """Hollowstar Run: the space example saves its maker project, loads the start system and flies."""
+    import tempfile
+    ws = tempfile.mkdtemp(prefix="andopy-space-")
+    os.environ["ANDOPY_WORKSPACE"] = ws
+    seen = {}
+
+    def ready(view, g):
+        game = g["game"]
+        seen["state"], seen["index"] = game.state, game.index
+        seen["ship"] = game.ships.ship.get("name") if game.ships.ship else None
+        seen["stations"], seen["gates"] = len(game.stations), len(game.gates)
+        seen["pirates"] = len(game.pirates())
+        seen["z0"] = list(game.craft.pos)
+        seen["barge"] = [d["class"] for d in game.project.data["ships"]["designs"] if d["name"] == "Hearthbarge"]
+
+    def flown(view, g):
+        game = g["game"]
+        seen["moved"] = math.dist(game.craft.pos, seen["z0"])
+        seen["speed"] = game.craft.speed
+        st = game.stations[0]                               # the comms: station control, the ship's computer
+        game.craft.pos = st.pos + (st.reach * 0.5, 0.0, 0.0)
+        game.use()
+        game.undock()
+        game.comms.update(10.0)
+        game.craft.hurt(game.craft.shield + 1.0)
+        game.step(0.05)
+        seen["comms"] = (st.name, list(game.comms.asked))
+
+    r = harness.run("hollowstar_run.py", frames=150, size=(960, 540),
+                    save={148: shot("hollowstar_run.png")},
+                    script={110: [ready, ("keydown", "w")], 140: [("keyup", "w")], 146: [flown]})
+    folder = os.path.join(ws, "games", "hollowstar_run")
+    check("hollowstar ran", r.frames == 150)
+    check("hollowstar: saved as a maker project", os.path.exists(os.path.join(folder, "game.json"))
+          and os.path.exists(os.path.join(folder, "scripts", "hollowstar.py")))
+    check("hollowstar: in the start system", seen.get("state") == "play" and seen.get("index") == 0)
+    check("hollowstar: flying the Tern", seen.get("ship") == "Tern")
+    check("hollowstar: stations and a gate", seen.get("stations", 0) >= 1 and seen.get("gates", 0) >= 1)
+    check("hollowstar: W throttles up", seen.get("moved", 0) > 20 and seen.get("speed", 0) > 0)
+    check("hollowstar: the frame is drawn", busy(shot("hollowstar_run.png")) > 10)
+    name, heard = seen.get("comms") or ("", [])
+    comms = r.globals["space_play"].COMMS
+    check("hollowstar comms: station control clears you to dock",
+          any(w == name and line in [x.format(name=name) for x in comms["control"]["dock"]] for w, line in heard))
+    check("hollowstar comms: the Tern's computer calls the shields down",
+          any(w == "Tern" and line in comms["computer"]["shields"] for w, line in heard))
+
+
+def test_farhaul_traders():
+    """Farhaul Traders: the trading example saves its project, starts in the Wren with markets and traders."""
+    import tempfile
+    ws = tempfile.mkdtemp(prefix="andopy-trade-")
+    os.environ["ANDOPY_WORKSPACE"] = ws
+    seen = {}
+
+    def ready(view, g):
+        game = g["game"]
+        seen["state"], seen["index"] = game.state, game.index
+        seen["ship"] = game.ships.ship.get("name") if game.ships.ship else None
+        seen["worlds"] = sorted(w.name for w in game.worlds)
+        seen["traders"] = sum(1 for n in game.trade.npcs if n.team == "trader")
+        seen["places"] = len(game.trade.places)
+        seen["z0"] = list(game.craft.pos)
+        seen["barge"] = [d["class"] for d in game.project.data["ships"]["designs"] if d["name"] == "Hearthbarge"]
+
+    def flown(view, g):
+        game = g["game"]
+        seen["moved"] = math.dist(game.craft.pos, seen["z0"])
+        seen["errors"] = game.scripts.errors
+        c, st = game.craft, game.stations[0]                 # the comms: dock, undock, a pirate, the shields
+        c.pos = st.pos + (st.reach * 0.5, 0.0, 0.0)
+        game.use()
+        game.undock()
+        heard = list(game.comms.asked)
+        p = game.spawn_pirate("fighter", near=c.pos + (600.0, 0.0, 0.0), name="Gristle Vane")
+        p.angry = False
+        game.step(0.05)
+        heard += game.comms.asked[-1:]
+        game.comms.update(10.0)
+        c.hurt(c.shield + 1.0, p)
+        game.step(0.05)
+        heard += game.comms.asked[-1:]
+        game.comms.update(10.0)
+        game.trade.crime(2, "test")
+        heard += game.comms.asked[-1:]
+        seen["comms"] = (st.name, heard)
+        seen["voiced"] = {k: b.v.kind for (who, k), b in game._callers.items()}
+        game.foes.remove(p)
+
+    r = harness.run("farhaul_traders.py", frames=150, size=(960, 540),
+                    save={148: shot("farhaul_traders.png")},
+                    script={110: [ready, ("keydown", "w")], 140: [("keyup", "w")], 146: [flown]})
+    folder = os.path.join(ws, "games", "farhaul_traders")
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("farhaul ran", r.frames == 150)
+    check("farhaul: saved as a maker project", os.path.exists(os.path.join(folder, "game.json"))
+          and os.path.exists(os.path.join(folder, "scripts", "farhaul.py")))
+    check("farhaul: in the start system in the Wren", seen.get("state") == "play" and seen.get("index") == 0
+          and seen.get("ship") == "Wren")
+    check("farhaul: Meadowreach and Ironhollow to land on", seen.get("worlds") == ["Ironhollow", "Meadowreach"])
+    check("farhaul: traders fly, and the galaxy's markets are known", seen.get("traders", 0) >= 1
+          and seen.get("places", 0) >= 10)
+    check("farhaul: W throttles up", seen.get("moved", 0) > 20)
+    check("farhaul: the Hearthbarge superfreighter is for sale", seen.get("barge") == ["superfreighter"])
+    check("farhaul: no script errors", not seen.get("errors"))
+    comms = r.globals["space_play"].COMMS
+    name, heard = seen.get("comms") or ("", [])
+
+    def said(who, lines, **words):
+        return any(w == who and line in [x.format(**words) for x in lines] for w, line in heard)
+    check("farhaul comms: station control clears you to dock and sees you off",
+          said(name, comms["control"]["dock"], name=name) and said(name, comms["control"]["undock"], name=name))
+    check("farhaul comms: a pirate taunts you", said("Gristle Vane", comms["pirate"]["taunt"]))
+    check("farhaul comms: the ship's computer calls the shields down", said("Wren", comms["computer"]["shields"]))
+    check("farhaul comms: the police order you to stop", any(w.endswith(" police") and line in comms["police"]["halt"]
+                                                             for w, line in heard))
+    check("farhaul comms: a robot computer, a woman police officer",
+          seen.get("voiced", {}).get("computer") == "robot" and seen["voiced"].get("police") == "woman")
+    check("farhaul: the frame is drawn", busy(shot("farhaul_traders.png")) > 10)
+
+
+
+def test_galactic_dominion():
+    """Galactic Dominion: the race menu, the system view (select, move, train, build), the galaxy view
+    (send ships along a lane), AI rivals, and victory."""
+    from procibattle import dominion as D
+    seen = {}
+
+    def start(view, g):
+        game = g["game"]
+        seen["menu"] = game.state == "menu"
+        game.race, game.rivals = "robot", 2
+        game.rival_races = ["horror", "furrian", "human"]
+        game.difficulty = "hard"
+        game.start(seed=5)
+        while not game.loader.run():
+            pass
+        game.begin(game.loader.result)
+        w = game.world
+        seen["play"] = (game.state, game.mode, len(w.systems), [f.race for f in w.factions])
+        seen["hard"] = w.difficulty == "hard" and w.factions[1].ai.need < 1.0
+        me = w.player
+        seen["home"] = game.sys == me.bases()[0].system and isinstance(game.pick, D.Base)
+        me.alloy = me.energy = 20000
+        seen["train"] = w.train(me.bases()[0], "frigate") and me.bases()[0].queue == ["frigate"]
+
+    def select(view, g):
+        game = g["game"]
+        me = game.world.player
+        ship = me.units(kind="gunship")[0]
+        game.centre = [ship.pos[0], ship.pos[1]]
+        game.zoom = 900.0
+        seen["ship"] = ship
+
+    def tap_ship(view, g):
+        game = g["game"]
+        ship = seen["ship"]
+        x, y = game.screen(ship.pos)
+        game.tap(x, y)
+        seen["selected"] = game.sel == [ship]
+        seen["picked"] = list(game.radio.asked)
+        x2, y2 = game.screen((ship.pos[0] + 120.0, ship.pos[1] + 60.0))
+        game.tap(x2, y2)
+        seen["moving"] = ship.order is not None and ship.order["kind"] == "move"
+        seen["ordered"] = list(game.radio.asked)
+
+    def galaxy(view, g):
+        game = g["game"]
+        w, me = game.world, game.world.player
+        game.mode = "galaxy"
+        game.sel = me.units(kind="fighter")
+        to = next((k for k in w.neighbours(game.sys) if w.systems[k].owner is None), w.neighbours(game.sys)[0])
+        seen["to"] = to
+
+    def send(view, g):
+        game = g["game"]
+        s = game.world.systems[seen["to"]]
+        x, y = game.screen((s.pos[0] * 14.0, s.pos[1] * 14.0))
+        game.tap(x, y)
+        seen["sent"] = bool(game.sel) and all(u.order and u.order["system"] == seen["to"] for u in game.sel)
+        seen["jumped"] = list(game.radio.asked)
+
+    def build(view, g):
+        game = g["game"]
+        w, me = game.world, game.world.player
+        game.mode = "system"
+        planet = w.systems[game.sys].planets[0]
+        game.pick = planet
+        builder = me.units(kind="constructor")[0]
+        seen["build"] = w.order([builder], "build", planet=planet, building="mine")
+        for _ in range(900):
+            w.step(0.2)
+        seen["mine"] = [b.kind for b in planet.buildings if b.owner is me and b.built]
+        seen["frigates"] = len(me.units(kind="frigate"))
+        seen["lane"] = [u.system for u in me.units(kind="fighter")]
+        seen["ai"] = [(f.race, len(f.units()), len(f.buildings())) for f in w.factions[1:]]
+
+    def land(view, g):
+        game = g["game"]
+        seen["news"] = list(game.radio.asked)
+        planet = game.world.systems[game.sys].planets[0]
+        game.land(planet)
+        seen["landed"] = game.mode == "planet" and game.planet is planet
+
+    def plot(view, g):
+        game = g["game"]
+        w, me, planet = game.world, game.world.player, game.planet
+        free = next(k for k in range(D.SLOTS) if k not in {b.slot for b in planet.buildings})
+        x, y, z = game.site(planet)["plots"][free]
+        c = procgen.project(game.cam, game.frame, np.array([x, y + 4.0, z], dtype=np.float32))
+        game.tap(c[0], c[1])
+        seen["plot"] = (game.plot, free)
+        builder = me.units(kind="constructor")[0]
+        seen["own_building"] = (w.order([builder], "build", planet=planet, building="foundry", slot=game.plot)
+                                and not w.order([builder], "build", planet=planet, building="hive"))
+        for _ in range(400):
+            w.step(0.2)
+            if builder.idle():
+                break
+        seen["foundry"] = [b.slot for b in planet.buildings if b.kind == "foundry" and b.built]
+        base = me.bases()[0]
+        seen["own_ship"] = w.train(base, "mender") and not w.train(base, "carrier")
+
+    def demolish(view, g):
+        game = g["game"]
+        w, planet = game.world, game.planet
+        mine = next(b for b in planet.buildings if b.kind == "mine")
+        before = w.player.alloy
+        seen["demolished"] = w.demolish(mine) and w.player.alloy > before
+        game.step(0.01)
+        game.mode = "system"
+
+    def win(view, g):
+        game = g["game"]
+        w = game.world
+        foe = w.factions[1].units()[0]
+        w.player.bases()[0].hurt(1.0, foe)
+        game.step(0.01)
+        seen["alarm"] = list(game.radio.asked)
+        for f in w.factions[1:]:
+            for b in f.bases(built=False):
+                b.hurt(1e9)
+            for u in f.units(kind="constructor"):
+                u.hurt(1e9)
+        for _ in range(12):
+            w.step(0.1)
+        seen["over"] = (w.over, w.winner is w.player)
+
+    r = harness.run("galactic_dominion.py", frames=70, size=(960, 600),
+                    save={12: shot("dominion_system.png"), 28: shot("dominion_galaxy.png"),
+                          36: shot("dominion_planet.png"), 46: shot("dominion_surface.png"),
+                          66: shot("dominion_won.png")},
+                    script={3: [start], 8: [select], 11: [tap_ship], 20: [galaxy], 22: [send], 32: [build],
+                            38: [land], 41: [plot], 50: [demolish], 60: [win]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print({k: v for k, v in seen.items() if k != "ship"})
+    check("dominion ran", r.frames == 70)
+    check("dominion: the race menu first", seen.get("menu"))
+    check("dominion: robots against two rivals in four systems",
+          seen.get("play") == ("play", "system", 4, ["robot", "horror", "furrian"]))
+    check("dominion: starts looking at your base", seen.get("home"))
+    check("dominion: the base trains ships", seen.get("train") and seen.get("frigates", 0) >= 1)
+    check("dominion: tap a ship to select it, then space to move it", seen.get("selected") and seen.get("moving"))
+    check("dominion: the galaxy view sends ships along a lane", seen.get("sent")
+          and seen.get("lane") and all(s == seen.get("to") for s in seen["lane"]))
+    check("dominion: a constructor builds a mine", seen.get("build") and "mine" in seen.get("mine", []))
+    check("dominion: AI rivals build up", all(n >= 3 for _, n, _b in seen.get("ai", [])))
+    check("dominion: hard rivals", seen.get("hard"))
+    check("dominion: the planet view opens", seen.get("landed"))
+    check("dominion: tap a plot to pick it", seen.get("plot") and seen["plot"][0] == seen["plot"][1])
+    check("dominion: robots build their own foundry, in the plot, and no hive",
+          seen.get("own_building") and seen.get("foundry") == [seen["plot"][1]])
+    check("dominion: robots train menders, not carriers", seen.get("own_ship"))
+    check("dominion: demolishing gives half back", seen.get("demolished"))
+    check("dominion: wiping out the rivals wins", seen.get("over") == (True, True))
+    game, gd = r.globals["game"], r.globals
+
+    def heard(asked, who, lines):
+        return any(s in who and line in lines for s, line in asked)
+    crew, adviser = gd["CREW"], gd["ADVISER"]
+    check("dominion radio: robot crews and a robot adviser, in a harsh tongue",
+          game.adviser.v.kind == "robot" and game.adviser.lang.style == "harsh")
+    check("dominion radio: a picked ship answers", heard(seen.get("picked", []), {"Gunship"},
+                                                         crew["warship"]["select"]))
+    check("dominion radio: a move order is answered", heard(seen.get("ordered", []), {"Gunship"},
+                                                            crew["warship"]["move"]))
+    check("dominion radio: ships sent to another system jump",
+          heard(seen.get("jumped", []), {"Fighter"}, crew["warship"]["jump"]))
+    news = seen.get("news", [])
+    check("dominion radio: new ships and buildings are reported",
+          heard(news, {"Frigate", "Fighter", "Gunship", "Miner", "Constructor"},
+                sum((c["ready"] for c in crew.values()), []) + crew["warship"]["done"])
+          or any(s == "Adviser" for s, _ in news))
+    check("dominion radio: the adviser calls an attack on the base",
+          heard(seen.get("alarm", []), {"Adviser"}, [x.format(where=w) for x in adviser["base"]
+                                                    for w in [s.name for s in game.world.systems]]))
+    check("dominion radio: and the victory", heard(game.radio.asked, {"Adviser"}, adviser["win"]))
+    for name in ("dominion_system.png", "dominion_galaxy.png", "dominion_planet.png", "dominion_surface.png",
+                 "dominion_won.png"):
+        check(f"dominion: {name} is drawn", busy(shot(name)) > 10)
+
+def test_ashen_spiral():
+    """Ashen Spiral: the Sanctum's upgrades, a run's weapon, kills, perks, loot, a boss floor, death and embers."""
+    import json
+    import tempfile
+    ws = tempfile.mkdtemp(prefix="andopy-ashen-")
+    os.environ["ANDOPY_WORKSPACE"] = ws
+    seen = {}
+
+    def sanctum(view, g):
+        seen["state0"] = g["game"]["state"]
+        g["sanctum"]["embers"] = 30
+        seen["bought"] = g["buy"]("vitality") and g["buy"]("armoury")
+        seen["left"] = g["sanctum"]["embers"]
+        seen["too_dear"] = not g["buy"]("second_wind")
+        g["start_run"]()
+        seen["hp"] = (g["run"]["hp"], g["max_hp"]())
+        seen["rarity"] = g["run"]["weapon"]["rarity"]
+
+    def fight(view, g):
+        game, run = g["game"], g["run"]
+        seen["playing"] = game["state"] == "play" and run["depth"] == 1
+        seen["foes"] = len(game["foes"])
+        foe = game["foes"][0]
+        game["pos"] = foe["pos"] + np.array([0.0, 0.0, 3.0])
+        game["yaw"], game["pitch"] = 0.0, 0.0          # facing -z: at the foe
+        hp0 = foe["hp"]
+        for _ in range(3):
+            game["cool"], run["reload"] = 0.0, 0.0
+            g["attack"]()
+        for _ in range(40):
+            g["bolts"](1 / 30)
+        seen["shot"] = foe["hp"] < hp0 or foe["state"] == "dead"
+        level = run["level"]
+        for f in game["foes"]:
+            if f["state"] != "dead":
+                g["strike"](f, 1e5, run["weapon"])
+        seen["kills"], seen["embers"] = run["kills"], run["embers"]
+        seen["levelled"] = run["level"] > level and run["offer"] is not None
+        seen["paused"] = game["time"]
+
+    def perk(view, g):
+        run = g["run"]
+        seen["waited"] = g["game"]["time"] == seen.get("paused")
+        hp = g["max_hp"]()
+        g["take_perk"]("tough") if "tough" in run["offer"] else g["take_perk"](run["offer"][0])
+        seen["perk"] = run["perks"]
+        seen["tough"] = "tough" not in run["perks"] or g["max_hp"]() == hp + 20
+        while run["offer"]:
+            g["take_perk"](run["offer"][0])
+
+    def loot(view, g):
+        game, run = g["game"], g["run"]
+        import random as _r
+        w = g["roll_weapon"](_r.Random(5), boss=True)
+        game["loot"].append({"w": w, "pos": game["pos"].copy()})
+        g["pick_up"](0.0)
+        seen["near"] = game["near"] is not None and game["near"][0] == "loot"
+        old = run["weapon"]
+        g["use"](*game["near"])
+        seen["took"] = run["weapon"] is w and any(lt["w"] is old for lt in game["loot"])
+        seen["boss_rarity"] = w["rarity"] in ("epic", "legendary")
+        d = game["d"]
+        ex, ey = d.exit
+        game["pos"] = np.array([(ex + 0.5) * g["C"], 0.0, (ey + 0.5) * g["C"]])
+
+    def stairs(view, g):
+        game, run = g["game"], g["run"]
+        seen["down"] = game["state"] == "down"
+        run["gold"], flasks = 100, run["flasks"]
+        seen["shrine"] = g["shrine"]("flask", 25) and run["flasks"] == flasks + 1 and run["gold"] == 75
+        run["depth"] = 2
+        g["deeper"]()
+
+    def boss(view, g):
+        game, run = g["game"], g["run"]
+        seen["floor3"] = game["state"] == "play" and run["depth"] == 3
+        b = next((f for f in game["foes"] if f["boss"]), None)
+        seen["boss"] = b is not None and b["hp"] > 300
+        if b is not None:
+            b["state"] = "chase"
+            game["pos"] = b["pos"] + np.array([0.0, 0.0, 4.0])
+            game["yaw"] = 0.0
+
+    def dead(view, g):
+        game, run = g["game"], g["run"]
+        run["hp"] = -5
+        g["step"](1 / 30)
+        seen["dead"] = game["state"] == "dead"
+        seen["banked"] = run.get("banked", 0) > 0 and g["sanctum"]["embers"] == seen["left"] + run["banked"]
+        with open(g["SAVE"]) as f:
+            saved = json.load(f)
+        seen["saved"] = saved["ranks"] == {"vitality": 1, "armoury": 1} and saved["best"] == 3
+        seen["heard"] = list(g["speech"].asked)
+
+    r = harness.run("ashen_spiral.py", frames=150, size=(960, 540),
+                    save={40: shot("ashen_spiral.png"), 52: shot("ashen_perk.png"), 118: shot("ashen_boss.png"),
+                          140: shot("ashen_dead.png"), 148: shot("ashen_sanctum.png")},
+                    script={3: [sanctum], 50: [fight], 54: [perk], 60: [loot], 66: [stairs], 110: [boss],
+                            138: [dead], 144: [lambda view, g: g["game"].update(state="sanctum")]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("ashen spiral ran", r.frames == 150)
+    check("ashen spiral: starts in the Sanctum", seen.get("state0") == "sanctum")
+    check("ashen spiral: embers buy upgrades, not past what you have", seen.get("bought") and seen.get("left") == 7
+          and seen.get("too_dear"))
+    check("ashen spiral: upgrades shape the run", seen.get("hp") == (115, 115) and seen.get("rarity") == "uncommon")
+    check("ashen spiral: a floor with foes", seen.get("playing") and seen.get("foes", 0) >= 3)
+    check("ashen spiral: the weapon's bolts hit", seen.get("shot"))
+    check("ashen spiral: kills earn embers and levels", seen.get("kills", 0) >= 3 and seen.get("embers", 0) > 0
+          and seen.get("levelled"))
+    check("ashen spiral: a perk, while the game waits", seen.get("perk") and seen.get("tough")
+          and seen.get("waited"))
+    check("ashen spiral: USE takes a dropped weapon, leaving yours", seen.get("near") and seen.get("took")
+          and seen.get("boss_rarity"))
+    check("ashen spiral: the stairs and their shrine", seen.get("down") and seen.get("shrine"))
+    check("ashen spiral: every third floor has a boss", seen.get("floor3") and seen.get("boss"))
+    check("ashen spiral: death banks the embers, saved", seen.get("dead") and seen.get("banked")
+          and seen.get("saved"))
+    heard, gl_ = seen.get("heard", []), r.globals
+
+    def said(who, lines):
+        return any(w == who and line in lines for w, line in heard)
+    check("ashen spiral voices: the Keeper marks an upgrade", said("The Keeper", gl_["KEEPER"]["upgrade"]))
+    check("ashen spiral voices: you call out a level", said("You", gl_["HERO"]["level"]))
+    check("ashen spiral voices: the shrine keeper on the stairs", said("Shrine keeper", gl_["KEEPER"]["welcome"])
+          and said("Shrine keeper", gl_["KEEPER"]["deeper"]))
+    check("ashen spiral voices: the boss taunts you", any(line in gl_["BOSS"]["taunt"] and w.startswith("The ")
+                                                          for w, line in heard))
+    check("ashen spiral voices: and your last words", said("You", gl_["HERO"]["death"]))
+    for name in ("ashen_spiral.png", "ashen_perk.png", "ashen_boss.png", "ashen_dead.png", "ashen_sanctum.png"):
+        check(f"ashen spiral: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_apexridge_racing():
+    """Apexridge Racing: the menu, a generated kart track, the flyover cutscene (skipped with a key), the
+    start lights, racing (gas, steering, the camera views, reset, pause) and the results once the race is run."""
+    seen = {}
+
+    def start(view, g):
+        game = g["game"]
+        seen["menu"] = game.state == "menu"
+        game.style, game.laps, game.rivals, game.level = "kart", 1, 3, "easy"
+        game.start(seed=2)
+        while not game.loader.run():
+            pass
+        game.begin(game.loader.result)
+        seen["grid"] = (game.state, len(game.racers), len(game.drivers), game.player.name)
+        seen["back"] = game.player.place == len(game.racers) or game.player is game.racers[-1]
+        seen["parts"] = game.road.triangles > 1000 and game.land.triangles > 100 and game.scenery is not None
+        tl = game.intro.timeline
+        low = min(tl.sample(t).position[1] - game.track.ground([tl.sample(t).position[[0, 2]]])[0]
+                  for t in np.linspace(0, tl.duration, 30))
+        seen["intro"] = ([s.name for s in tl.shots], low > 1.5, tl.subtitles[0]["text"].startswith("Kart"))
+        game.intro.update(game.cam, 2.0)                    # into the opening arc, the title showing
+
+    def skip(view, g):
+        game = g["game"]
+        seen["watching"] = game.state == "intro" and not game.intro.done and game.intro.frame.subtitle is not None
+        g["tapped"].add("space")                            # any key skips the flyover
+
+    def lights(view, g):
+        game = g["game"]
+        seen["skipped"] = game.intro.done and game.state == "countdown" and game.cam.fov == 68
+        for _ in range(int(2.9 / 0.05)):
+            game.step(0.05)
+        seen["lights"] = (game.state, game.lights)
+
+    def go(view, g):
+        game = g["game"]
+        game.go_at = 0.0
+        game.step(0.05)
+        seen["go"] = game.state == "race"
+        seen["go_radio"] = list(game.radio.asked)
+        g["keys"].add("up")
+        for _ in range(40):
+            game.step(1 / 30)
+        seen["moving"] = game.player.speed > 5.0
+
+    def steer(view, g):
+        game = g["game"]
+        me = game.player
+        yaw = me.yaw
+        g["keys"].add("right")
+        for _ in range(8):
+            game.step(1 / 30)
+        g["keys"].discard("right")
+        seen["steered"] = me.yaw < yaw and game.steer > 0.3
+        game.view = 2
+
+    def views(view, g):
+        game = g["game"]
+        seen["bumper"] = game.cam.position[1] > game.player.pos[1]
+        g["tapped"].add("c")
+        game.step(1 / 30)
+        seen["view"] = game.view == 0
+
+    def reset(view, g):
+        game = g["game"]
+        me = game.player
+        x, y, z = game.track.point(me.s, game.track.width / 2 + 2.0)
+        me.pos[:] = (x, y, z)
+        me.yaw += 2.0
+        g["tapped"].add("r")
+        game.step(1 / 30)
+        seen["reset"] = abs(me.lateral) < 1.0 and abs(math.cos(me.yaw - game.track.yaw(me.s))) > 0.99
+        g["tapped"].add("p")
+        game.step(1 / 30)
+        seen["paused"] = game.state == "paused"
+        g["tapped"].add("p")
+
+    def finish(view, g):
+        game = g["game"]
+        seen["resumed"] = game.state == "race"
+        g["keys"].clear()
+        game.controls = lambda dt: game.helper.drive()      # let the AI drive you home
+        for _ in range(int(240 / (1 / 30))):
+            game.step(1 / 30)
+            if game.state == "results":
+                break
+        r = game.race
+        seen["results"] = (game.state, len(r.finished), game.player.finished is not None)
+        seen["places"] = sorted(c.place for c in r.racers)
+        seen["best"] = game.player.best_lap
+        seen["flag"] = (game.player.finished and game.race.finished.index(game.player) + 1, list(game.radio.asked))
+
+    r = harness.run("apexridge_racing.py", frames=44, size=(960, 600),
+                    save={4: shot("racing_intro.png"), 7: shot("racing_lights.png"), 12: shot("racing_chase.png"),
+                          20: shot("racing_bumper.png"), 42: shot("racing_results.png")},
+                    script={3: [start], 5: [skip], 6: [lights], 8: [go], 14: [steer], 22: [views], 26: [reset],
+                            30: [finish]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("racing ran", r.frames == 44)
+    check("racing: the menu first", seen.get("menu"))
+    check("racing: four cars on the grid, you at the back", seen.get("grid") == ("intro", 4, 3, "You")
+          and seen.get("back"))
+    check("racing: the flyover cutscene stays above the land", seen.get("intro") == (
+        ["establishing", "flyover", "grid"], True, True))
+    check("racing: the intro plays with its title, then a key skips it", seen.get("watching") and seen.get("skipped"))
+    check("racing: the road, the land and the scenery are built", seen.get("parts"))
+    check("racing: the lights come on one by one", seen.get("lights") == ("countdown", 3))
+    check("racing: lights out and away", seen.get("go") and seen.get("moving"))
+    check("racing: steering right turns right", seen.get("steered"))
+    check("racing: the bumper camera and C to change it", seen.get("bumper") and seen.get("view"))
+    check("racing: reset puts you back on the track", seen.get("reset"))
+    check("racing: P pauses and resumes", seen.get("paused") and seen.get("resumed"))
+    check("racing: everyone finishes, then the results", seen.get("results") == ("results", 4, True)
+          and seen.get("places") == [1, 2, 3, 4] and seen.get("best"))
+    pit, place = r.globals["PIT_WALL"], (seen.get("flag") or (0, []))[0]
+    flag = [x.format(place=place) for x in pit["win" if place == 1 else "finish"]]
+    check("racing radio: the pit wall calls lights out", any(w == "Pit wall" and line in pit["go"]
+                                                             for w, line in seen.get("go_radio", [])))
+    check("racing radio: and your place at the flag", any(w == "Pit wall" and line in flag
+                                                          for w, line in seen.get("flag", (0, []))[1]))
+    for name in ("racing_intro.png", "racing_lights.png", "racing_chase.png", "racing_bumper.png",
+                 "racing_results.png"):
+        check(f"racing: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_mossmere_leap():
+    """Mossmere Leap: the menu, a generated meadow level, running and jumping with the keys, a bonus block,
+    a stomp, a fall into the void costing a life, the planner playing the level through, and the next stage."""
+    seen = {}
+
+    def start(view, g):
+        game = g["game"]
+        seen["menu"] = game.state == "menu"
+        game.seed, game.movers = 4, False
+        game.start(0)
+        while not game.loader.run():
+            pass
+        game.begin(game.loader.result)
+        lv = game.level
+        seen["level"] = (game.state, lv.theme, bool(lv.route), len(game.foes) > 0, len(game.coins) > 10)
+        seen["art"] = (len(game.pieces) >= 2 and game.hero.has("jump") and game.hero.has("climb")
+                       and all(game.foe_sheets.values()))
+
+    def run_right(view, g):
+        game = g["game"]
+        x = game.body.x
+        g["keys"].add("right")
+        for _ in range(30):
+            game.step(1 / 60)
+        seen["ran"] = game.body.x > x + 1.5 and game.body.on_ground
+        g["keys"].add("space")
+        y = top = game.body.y
+        for _ in range(30):
+            game.step(1 / 60)
+            top = min(top, game.body.y)
+        g["keys"].discard("space")
+        g["keys"].discard("right")
+        seen["jumped"] = y - top > 2.0
+
+    def blocks_and_foes(view, g):
+        game = g["game"]
+        lv, b = game.level, game.body
+        # a bonus block over the hero's head: jump into it
+        c, r = int(b.x), int(b.y) - 3
+        lv.grid[r][c] = "$"
+        lv.blocks[(c, r)] = "coin"
+        game.dynamic.append((c, r))
+        coins = game.got["coins"]
+        b.vx = 0.0
+        g["keys"].add("space")
+        for _ in range(40):
+            game.step(1 / 60)
+        g["keys"].discard("space")
+        for _ in range(60):
+            game.step(1 / 60)
+        seen["block"] = lv.tile(c, r) == "U" and game.got["coins"] == coins + 1
+        lv.grid[r][c] = "."                                     # (out of the planner's way)
+        # a walker underfoot: land on it
+        e = {"kind": "enemy", "type": "walker", "x": b.x, "y": b.y, "range": [b.x - 1, b.x + 1],
+             "asset": "creatures/slime", "variant": "slime"}
+        foe = g["P"].Foe(e)
+        game.foes.append(foe)
+        b.y -= 1.6
+        b.vy, b.on_ground = 6.0, False
+        for _ in range(20):
+            game.step(1 / 60)
+        seen["stomp"] = not foe.alive and game.got["foes"] >= 1
+
+    def fall(view, g):
+        game = g["game"]
+        lives = game.lives
+        game.body.y = game.level.height + 3
+        for _ in range(int(1.6 * 60)):
+            game.step(1 / 60)
+        seen["fell"] = game.lives == lives - 1 and game.state == "play" and game.hearts == 3
+
+    def autoplay(view, g):
+        game = g["game"]
+        game.autoplay = True
+        game.spawn()
+        for _ in range(int(240 * 60)):
+            game.step(1 / 60)
+            if game.state != "play":
+                break
+        seen["cleared"] = (game.state, game.body.x > game.level.goal[0] - 1)
+        seen["score"] = game.score > 0
+
+    def next_stage(view, g):
+        g["tapped"].add("return")
+
+    def stage_two(view, g):
+        game = g["game"]
+        while game.state == "loading" and not game.loader.run():
+            pass
+        if game.state == "loading":
+            game.begin(game.loader.result)
+        seen["stage2"] = (game.stage, game.theme, game.state)
+
+    r = harness.run("mossmere_leap.py", frames=46, size=(960, 600),
+                    save={2: shot("leap_menu.png"), 8: shot("leap_play.png"), 14: shot("leap_stomp.png"),
+                          24: shot("leap_clear.png"), 44: shot("leap_cavern.png")},
+                    script={3: [start], 5: [run_right], 10: [blocks_and_foes], 16: [fall], 18: [autoplay],
+                            26: [next_stage], 30: [stage_two]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("leap ran", r.frames == 46)
+    check("leap: the menu first", seen.get("menu"))
+    check("leap: a meadow level with a route, foes and coins", seen.get("level") == ("play", "meadow", True, True,
+                                                                                     True))
+    check("leap: tiles, the hero's and the foes' sprites", seen.get("art"))
+    check("leap: running and jumping", seen.get("ran") and seen.get("jumped"))
+    check("leap: a bonus block gives a coin", seen.get("block"))
+    check("leap: landing on a foe stomps it", seen.get("stomp"))
+    check("leap: falling costs a life", seen.get("fell"))
+    check("leap: the planner plays the level through", seen.get("cleared") == ("clear", True) and seen.get("score"))
+    check("leap: on to stage 2, the cavern", seen.get("stage2") == (1, "cavern", "play"))
+    for name in ("leap_menu.png", "leap_play.png", "leap_stomp.png", "leap_clear.png", "leap_cavern.png"):
+        check(f"leap: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_parlour():
+    """Lamplight Parlour: the menu, then each table: patience (turning the stock, tapping cards home, the
+    computer playing on), gem swap (a tap swap and a swipe), sudoku (a square and the number pad, then
+    solving it), jigsaw (dragging a piece home, then the rest) and draughts against the computer."""
+    seen = {}
+
+    def patience(view, g):
+        game = g["game"]
+        seen["menu"] = game.state == "menu"
+        game.seed = 41
+        game.start("patience")
+        while not game.loader.run():
+            pass
+        game.state = "menu"
+        game.start("patience")
+        seen["deck"] = len(game.deck.info["cards"]) == 52 and game.table.name == "patience"
+
+    def patience_play(view, g):
+        game = g["game"]
+        t, k = game.table, game.table.g
+        geo = t.geo
+        game.tap(geo["xs"][0] + geo["cw"] / 2, geo["ytop"] + geo["ch"] / 2)
+        seen["drew"] = len(k.waste) == 1
+        moved = 0
+        for _ in range(40):
+            h = k.hint()
+            if h is None:
+                break
+            if h == "draw":
+                game.tap(geo["xs"][0] + geo["cw"] / 2, geo["ytop"] + geo["ch"] / 2)
+                continue
+            src, dst = h
+            if src[0] == "waste":
+                x, y = geo["xs"][1] + geo["cw"] * 0.4, geo["ytop"] + geo["ch"] / 2
+            elif src[0] == "tab":
+                x, y = geo["xs"][src[1]] + geo["cw"] / 2, t.pile_ys(src[1])[src[2]] + geo["ch"] * 0.1
+            else:
+                continue
+            before = k.moves_made
+            game.tap(x, y)
+            moved += k.moves_made > before
+        total = (sum(len(p) for p in k.tableau) + len(k.stock) + len(k.waste) + sum(len(f) for f in k.foundations))
+        seen["tapped"] = moved >= 3 and total == 52
+        t.auto = True
+        home = sum(len(f) for f in k.foundations)
+        for _ in range(600):
+            t.update(0.2)
+            if not t.auto:
+                break
+        seen["auto"] = sum(len(f) for f in k.foundations) > home or k.won()
+        while k.history and len(k.history) > 20:
+            k.undo()
+
+    def gems(view, g):
+        g["game"].start("gems")
+
+    def gems_play(view, g):
+        game = g["game"]
+        t = game.table
+        cs = t.cell
+
+        def centre(rc):
+            return t.bx + (rc[1] + 0.5) * cs, t.by + (rc[0] + 0.5) * cs
+        a, b = t.m.moves()[0]
+        game.tap(*centre(a))
+        game.tap(*centre(b))
+        seen["swap"] = t.m.score > 0 and t.moves == t.MOVES - 1
+        a, b = t.m.moves()[0]
+        game.drag(*centre(a), *centre(b))
+        seen["swipe"] = t.moves == t.MOVES - 2 and not t.m.matches()
+
+    def sudoku(view, g):
+        g["game"].start("sudoku")
+
+    def sudoku_play(view, g):
+        game = g["game"]
+        t = game.table
+        cs = t.size / 9
+        r, c = next((r, c) for r in range(9) for c in range(9) if not t.grid[r][c])
+        game.tap(t.bx + (c + 0.5) * cs, t.by + (r + 0.5) * cs)
+        v = t.p.solution[r][c]
+        x0, y0, x1, y1 = t.key_rect(v)
+        game.tap((x0 + x1) / 2, (y0 + y1) / 2)
+        seen["entered"] = t.sel == (r, c) and t.grid[r][c] == v and not t.p.check(t.grid)
+
+    def sudoku_finish(view, g):
+        t = g["game"].table
+        for r in range(9):
+            for c in range(9):
+                if not t.grid[r][c]:
+                    t.sel = (r, c)
+                    t.enter(t.p.solution[r][c])
+        seen["solved"] = t.done
+
+    def jigsaw(view, g):
+        g["game"].start("jigsaw")
+
+    def jigsaw_play(view, g):
+        game = g["game"]
+        t = game.table
+        img = t.j.pieces[0]["image"]
+        cx, cy = img.shape[1] / 2 * t.s, img.shape[0] / 2 * t.s
+        i = next(i for i in reversed(t.order) if t.piece_at(t.pos[i][0] + cx, t.pos[i][1] + cy) == i)
+        hx, hy = t.home(i)
+        game.drag(t.pos[i][0] + cx, t.pos[i][1] + cy, hx + cx + 3, hy + cy - 2)
+        seen["piece"] = t.placed[i] and t.pos[i] == [hx, hy] and sum(t.placed) == 1
+
+    def jigsaw_finish(view, g):
+        t = g["game"].table
+        for i in range(len(t.placed)):
+            if not t.placed[i]:
+                t.pos[i] = list(t.home(i))
+                t.drop(i)
+        seen["jigsaw"] = t.done
+
+    def draughts(view, g):
+        game = g["game"]
+        game.start("draughts")
+
+    def draughts_play(view, g):
+        game = g["game"]
+        t = game.table
+        sq = t.sq
+        m = t.g.moves()[0]
+        (r0, c0), (r1, c1) = m[0], m[-1]
+        game.tap(t.bx + (c0 + 0.5) * sq, t.by + (r0 + 0.5) * sq)
+        game.tap(t.bx + (c1 + 0.5) * sq, t.by + (r1 + 0.5) * sq)
+        seen["moved"] = t.g.turn == 2 and t.g.board[r1][c1] == 1
+        t.update(1.0)
+        seen["reply"] = t.g.turn == 1 and len(t.g.history) == 2
+
+    def back(view, g):
+        g["game"].state = "menu"
+        seen["back"] = True
+
+    r = harness.run("parlour.py", frames=40, size=(960, 600),
+                    save={2: shot("parlour_menu.png"), 8: shot("parlour_patience.png"), 14: shot("parlour_gems.png"),
+                          20: shot("parlour_sudoku.png"), 27: shot("parlour_jigsaw.png"),
+                          34: shot("parlour_draughts.png")},
+                    script={3: [patience], 6: [patience_play], 10: [gems], 12: [gems_play], 16: [sudoku],
+                            18: [sudoku_play], 21: [sudoku_finish], 23: [jigsaw], 25: [jigsaw_play],
+                            28: [jigsaw_finish], 30: [draughts], 32: [draughts_play], 37: [back]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("parlour ran", r.frames == 40)
+    check("parlour: the menu first", seen.get("menu"))
+    check("parlour: the deck is drawn", seen.get("deck"))
+    check("parlour: the stock turns a card", seen.get("drew"))
+    check("parlour: tapping cards moves them", seen.get("tapped"))
+    check("parlour: the computer plays patience on", seen.get("auto"))
+    check("parlour: gem swap by taps", seen.get("swap"))
+    check("parlour: gem swap by a swipe", seen.get("swipe"))
+    check("parlour: sudoku square and number pad", seen.get("entered"))
+    check("parlour: sudoku solved", seen.get("solved"))
+    check("parlour: a jigsaw piece snaps home", seen.get("piece"))
+    check("parlour: the jigsaw is complete", seen.get("jigsaw"))
+    check("parlour: draughts move", seen.get("moved"))
+    check("parlour: the computer replies", seen.get("reply"))
+    check("parlour: back to the menu", seen.get("back"))
+    for name in ("parlour_menu.png", "parlour_patience.png", "parlour_gems.png", "parlour_sudoku.png",
+                 "parlour_jigsaw.png", "parlour_draughts.png"):
+        check(f"parlour: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_saltreach_isles():
+    """Saltreach Isles: the menu, five generated islands with jetties and pads, a boat steered by AUTO to the
+    next island's jetty (a delivery), a helicopter lifting off its pad on the collective, the floatplane
+    taking off from the water, a crash and the rescue, the fishing fleet under way, and pausing."""
+    seen = {}
+
+    def start(view, g):
+        game = g["game"]
+        seen["menu"] = game.state == "menu"
+        game.kind, game.weather = "rib", "calm"
+        game.start(seed=3)
+        while not game.loader.run():
+            pass
+        game.begin(game.loader.result)
+        isl = game.islands
+        seen["world"] = (game.state, len(isl), len(game.traffic), game.harbour.triangles > 500,
+                         all(i.ground.triangles > 1000 for i in isl), game.trees is not None)
+        seen["docks"] = all(i.height(*i.dock_end) < 0 and i.height(i.dock[0], i.dock[1]) > -1.0 for i in isl)
+        seen["pads"] = all(i.pad[1] > 1.0 for i in isl)
+        seen["job"] = game.job["to"] != game.home and game.job["what"] in game.msg
+        seen["radio_job"] = game.radio.asked[-1:] == [("Control", game.radio.asked[-1][1])] \
+            and game.islands[game.job["to"]].name in game.radio.asked[-1][1]
+
+    def sail(view, g):
+        game = g["game"]
+        g["tapped"].add("t")
+        game.step(1 / 30)
+        seen["auto"] = game.auto
+        first = game.job["to"]
+        for _ in range(int(120 * 30)):
+            game.step(1 / 30)
+            if game.delivered:
+                break
+        seen["delivered"] = (game.delivered, game.home == first, game.earned > 0, game.job["to"] != first)
+        heard = dict(game.radio.asked)
+        seen["talked_in"] = f"{game.islands[first].name} harbour" in heard
+        seen["paid_heard"] = any(who == "Control" and "shells" in line for who, line in game.radio.asked)
+        seen.setdefault("heard", []).extend(game.radio.asked)
+        seen["traffic"] = all(abs(b.speed) > 1.0 for b in game.traffic)
+
+    def heli(view, g):
+        game = g["game"]
+        game.board("light_heli")
+        seen["on_pad"] = game.me.state == "parked" and game.me.altitude < 1.0
+        g["keys"].add("w")
+        for _ in range(int(4 * 30)):
+            game.step(1 / 30)
+        g["keys"].discard("w")
+        seen["lifted"] = (game.me.state, game.me.altitude > 3.0)
+
+    def floatplane(view, g):
+        game = g["game"]
+        game.board("floatplane")
+        seen["on_water"] = game.ground(game.me.pos[0], game.me.pos[2])[1]
+        g["tapped"].add("t")
+        for _ in range(int(90 * 30)):
+            game.step(1 / 30)
+            if game.me.altitude > 40:
+                break
+        seen["flying"] = (game.me.state, game.me.altitude > 40)
+        seen["airborne_heard"] = any(line in g["CONTROL"]["takeoff"] for _, line in game.radio.asked)
+        game.view = 1
+
+    def crash(view, g):
+        game = g["game"]
+        game.board("light_heli")
+        game.me.pos[1] += 60.0
+        game.me.state = "flying"
+        game.me.lift = 0.0
+        for _ in range(int(20 * 30)):
+            game.step(1 / 30)
+            if game.wreck_t is not None:
+                break
+        seen["crashed"] = game.wreck_t is not None and game.me.state in ("crashed", "ditched")
+        seen["mayday"] = any(line in g["CONTROL"]["mayday"] for _, line in game.radio.asked)
+        seen.setdefault("heard", []).extend(game.radio.asked)
+        for _ in range(int(4 * 30)):
+            game.step(1 / 30)
+        seen["rescued"] = game.wreck_t is None and game.me.state == "parked"
+        g["tapped"].add("p")
+        game.step(1 / 30)
+        seen["paused"] = game.state == "paused"
+        g["tapped"].add("p")
+
+    def resume(view, g):
+        seen["resumed"] = g["game"].state == "play"
+
+    r = harness.run("saltreach_isles.py", frames=30, size=(960, 600),
+                    save={2: shot("saltreach_menu.png"), 6: shot("saltreach_boat.png"), 10: shot("saltreach_heli.png"),
+                          16: shot("saltreach_floatplane.png"), 24: shot("saltreach_paused.png")},
+                    script={3: [start], 5: [sail], 8: [heli], 12: [floatplane], 18: [crash], 26: [resume]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("saltreach ran", r.frames == 30)
+    check("saltreach: the menu first", seen.get("menu"))
+    check("saltreach: five islands, the fleet, the jetties, pads and trees", seen.get("world") == (
+        "play", 5, 3, True, True, True))
+    check("saltreach: every jetty runs from the shore into the water", seen.get("docks"))
+    check("saltreach: every helipad is on dry land", seen.get("pads"))
+    check("saltreach: a load to carry to another island", seen.get("job"))
+    check("saltreach: AUTO steers the boat to the jetty and the load is delivered", seen.get("auto")
+          and seen.get("delivered") == (1, True, True, True))
+    check("saltreach: the fishing fleet is under way", seen.get("traffic"))
+    check("saltreach: the helicopter lifts off its pad", seen.get("on_pad") and seen.get("lifted") == ("flying", True))
+    check("saltreach: the floatplane takes off from the water", seen.get("on_water")
+          and seen.get("flying") == ("flying", True))
+    check("saltreach: a crash, and you're fished out", seen.get("crashed") and seen.get("rescued"))
+    check("saltreach: P pauses and resumes", seen.get("paused") and seen.get("resumed"))
+    check("saltreach: Control gives out the load on the radio", seen.get("radio_job"))
+    check("saltreach: the harbour talks you in, and Control pays", seen.get("talked_in") and seen.get("paid_heard"))
+    check("saltreach: the boats and the mail plane chatter",
+          any(who in ("Gull", "Stubborn", "Bluebell", "Mail plane") for who, _ in seen.get("heard", [])))
+    check("saltreach: Control calls the take-off and the mayday", seen.get("airborne_heard") and seen.get("mayday"))
+    for name in ("saltreach_menu.png", "saltreach_boat.png", "saltreach_heli.png", "saltreach_floatplane.png",
+                 "saltreach_paused.png"):
+        check(f"saltreach: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_cinderhill_vigil():
+    """Cinderhill Vigil: texel splatting (andopy_texel) draws the hill; walking, beacons, wisps, flares, dawn."""
+    seen = {}
+
+    def start(view, g):
+        g["settings"]["pixel"] = 2
+        g["begin"](7)
+
+    def playing(view, g):
+        game = g["game"]
+        seen["playing"] = game["state"] == "play"
+        st = game["splatter"].stats
+        seen["splats"] = st["grid"] > 10000 and st["eye"] > 100
+        seen["start"] = game["pos"].copy()
+        game["yaw"] = 0.0                                    # facing -z: up over the summit
+
+    def walked(view, g):
+        game = g["game"]
+        seen["walked"] = float(np.linalg.norm((game["pos"] - seen["start"])[[0, 2]])) > 1.0
+        ground = game["scene"].bvh().ground(game["pos"][0], game["pos"][2])
+        seen["on_ground"] = ground is not None and abs(game["pos"][1] - ground) < 0.2
+        sp = game["splatter"]
+        seen["probe_follows"] = sp.current[0] == sp.snap(g["cam"].position) or sp.pending is not None
+        seen["version"], seen["captures"] = game["scene"].version, sp.stats["captures"]
+        b = game["beacons"][0]
+        g["kindle"](b)
+        seen["lit_light"] = len(game["scene"].lights.points) == 1
+        g["spawn_wisp"](game["pos"] + np.array([0.3, 0.0, 0.0], np.float32))       # touches you this step
+        seen["kept_off"] = g["spawn_wisp"](b["pos"] + np.array([1.5, 0.0, 0.0], np.float32))
+
+    def flared(view, g):
+        game = g["game"]
+        seen["touched"] = game["embers"] == 2
+        w = seen["kept_off"]
+        seen["pushed"] = float(np.linalg.norm((w["pos"] - game["beacons"][0]["pos"])[[0, 2]])) >= 4.9
+        for dx in (2.0, -2.5):
+            g["spawn_wisp"](game["pos"] + np.array([dx, 0.0, 1.0], np.float32))
+        seen["flare"] = g["flare"]() >= 2 and g["flare"]() == 0       # then it has to recover
+
+    def recaptured(view, g):
+        game = g["game"]
+        sp = game["splatter"]
+        seen["relit"] = game["scene"].version > seen["version"] and sp.stats["captures"] > seen["captures"]
+        seen["current"] = sp.current[1] == game["scene"].version
+        b = game["beacons"][0]
+        game["pos"] = b["pos"] + np.array([-6.0, 0.0, 0.0], np.float32)
+        game["pos"][1] = game["scene"].bvh().ground(game["pos"][0], game["pos"][2])
+        game["yaw"], game["pitch"] = -90.0, -8.0                # facing +x: at the lit beacon
+        g["spawn_wisp"](b["pos"] + np.array([-1.0, 0.0, 7.0], np.float32))
+
+    def smooth(view, g):
+        g["settings"]["pixel"] = 0
+
+    def last_beacons(view, g):
+        game = g["game"]
+        for b in game["beacons"]:
+            if not b["lit"]:
+                g["kindle"](b)
+        seen["dawn"] = game["state"] == "dawn"
+
+    def done(view, g):
+        seen["won"] = g["game"]["state"] == "won"
+        seen["sky"] = g["game"]["scene"].sky[0][2] > 0.8
+
+    harness.run("cinderhill_vigil.py", frames=250, script={
+        4: [start], 40: [playing, ("keydown", "w")], 70: [("keyup", "w"), walked], 72: [flared],
+        100: [recaptured], 116: [smooth], 120: [last_beacons], 249: [done]},
+        save={3: shot("cinderhill_menu.png"), 69: shot("cinderhill_walk.png"), 115: shot("cinderhill_beacon.png"),
+              118: shot("cinderhill_smooth.png"), 250: shot("cinderhill_dawn.png")})
+    check("cinderhill: the vigil starts and the hill is splatted", seen.get("playing") and seen.get("splats"))
+    check("cinderhill: you walk over the hill on the ground", seen.get("walked") and seen.get("on_ground"))
+    check("cinderhill: the grid probe follows you", seen.get("probe_follows"))
+    check("cinderhill: a beacon's light goes into the probes",
+          seen.get("lit_light") and seen.get("relit") and seen.get("current"))
+    check("cinderhill: a wisp's touch costs an ember; lit beacons keep wisps off",
+          seen.get("touched") and seen.get("pushed"))
+    check("cinderhill: a flare scatters the wisps near you, then recovers", seen.get("flare"))
+    check("cinderhill: six beacons bring the dawn", seen.get("dawn") and seen.get("won") and seen.get("sky"))
+    for name in ("cinderhill_menu.png", "cinderhill_walk.png", "cinderhill_beacon.png", "cinderhill_smooth.png",
+                 "cinderhill_dawn.png"):
+        check(f"cinderhill: {name} is drawn", busy(shot(name)) > 10)
 
 
 def busy_texture(target):

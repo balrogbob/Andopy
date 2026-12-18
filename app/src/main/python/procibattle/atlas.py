@@ -1042,6 +1042,9 @@ SPORTS_SLOTS = [
     "turf", "infield_dirt", "clay_court", "rink_ice", "court_blue", "court_green", "pool_water", "pool_lining",
     "stadium_seats", "crowd", "jumbotron", "ad_board", "team_crest", "rink_boards", "yard_numbers", "net_white",
     "padding", "stadium_sign", "lane_lines", "beach_sand",
+    # the racing kit's (sportstex.py)
+    "race_kerb", "chequer", "armco", "tyre_wall", "carbon", "track_dirt", "race_numbers",
+    "race_red", "race_blue", "race_green", "race_orange", "race_purple", "race_silver",
 ]
 
 SPORTS_COLOURS = {
@@ -1051,6 +1054,10 @@ SPORTS_COLOURS = {
     "ad_board": (40, 40, 60), "team_crest": (30, 60, 130), "rink_boards": (236, 236, 232),
     "yard_numbers": (250, 250, 250), "net_white": (236, 236, 236), "padding": (30, 60, 130),
     "stadium_sign": (30, 40, 70), "lane_lines": (150, 210, 226), "beach_sand": (226, 204, 150),
+    "race_kerb": (200, 70, 60), "chequer": (128, 128, 128), "armco": (170, 174, 176), "tyre_wall": (36, 36, 38),
+    "carbon": (38, 40, 44), "track_dirt": (140, 104, 70), "race_numbers": (236, 236, 232),
+    "race_red": (196, 28, 30), "race_blue": (26, 72, 180), "race_green": (24, 120, 70),
+    "race_orange": (240, 120, 20), "race_purple": (110, 40, 150), "race_silver": (180, 186, 194),
 }
 
 
@@ -1071,7 +1078,8 @@ SPORTS = register_layout(Layout(
              "ceiling_tile", "light_panel", "door_flush", "door_glass", "exit_sign", "kitchen_tile", "bath_tile",
              "cladding", "tread_plate", "roll_shutter", "graffiti", "sign_parking", "plywood", "scoreboard",
              "gym_floor", "lockers", "pennant", "turf", "stadium_seats", "crowd", "jumbotron", "ad_board",
-             "team_crest", "rink_boards", "yard_numbers", "stadium_sign", "lane_lines", "pool_lining"},
+             "team_crest", "rink_boards", "yard_numbers", "stadium_sign", "lane_lines", "pool_lining",
+             "race_kerb", "chequer", "armco", "tyre_wall", "carbon", "race_numbers"},
     cutout={"chainlink", "netting", "net_white", "crowd", "yard_numbers"}))
 
 
@@ -1215,6 +1223,8 @@ SHIP_SLOTS = [
     "space_decal",
     # orbitals (the urban and modern layouts'): hydroponics, the park, solar wings
     "leaves", "dirt", "grass", "solar",
+    # aircraft (shiptex.py): riveted skins, doped fabric, tail codes, a balloon's envelope, runway
+    "air_skin", "air_white", "doped_fabric", "tail_codes", "envelope", "runway",
 ]
 
 SHIP_COLOURS = {
@@ -1227,6 +1237,8 @@ SHIP_COLOURS = {
     "bulkhead_dark": (80, 84, 94), "pipe_run": (90, 92, 98), "space_console": (30, 32, 38),
     "star_chart": (4, 8, 20), "viewport": (2, 4, 12), "cryo_glass": (120, 200, 240), "reactor_glow": (80, 230, 255),
     "engine_glow": (90, 160, 255), "airlock_door": (170, 174, 180), "space_decal": (210, 212, 216),
+    "air_skin": (176, 182, 188), "air_white": (236, 238, 240), "doped_fabric": (214, 200, 160),
+    "tail_codes": (236, 238, 240), "envelope": (200, 60, 50), "runway": (58, 60, 62),
 }
 
 
@@ -1249,7 +1261,7 @@ SHIP = register_layout(Layout(
              "exit_sign", "kitchen_tile", "bath_tile", "lockers", "dirty_floor", "dead_panel", "hull_planks",
              "deck_teak", "porthole", "ship_names", "radar_screen", "chart_screen", "sea_chart", "hull_plate",
              "heat_tiles", "space_floor", "bulkhead", "bulkhead_dark", "pipe_run", "space_console", "star_chart",
-             "viewport", "airlock_door", "space_decal", "sailcloth"},
+             "viewport", "airlock_door", "space_decal", "sailcloth", "tail_codes", "envelope", "runway"},
     cutout={"broken_glass"}))
 
 
@@ -1454,3 +1466,34 @@ ALIEN = register_layout(Layout(
              "panel_tech", "screen", "eye_cluster", "teeth", "solar_panel", "window_lights",
              "circuit", "optic", "skin_freckled", "skin_marked", "petals", "stone_carved"} | set(HUMANOID_FACES),
     cutout=set(HUMANOID_FACES)))
+
+
+# --------------------------------------------------------------------------- tabletop: boards, dice, pieces, cards
+
+TABLETOP_COLOURS = {
+    "felt_green": (40, 110, 60), "felt_red": (130, 30, 36), "felt_blue": (30, 60, 120), "felt_black": (32, 34, 36),
+    "walnut": (100, 66, 40), "maple": (214, 176, 120), "ebony": (36, 30, 28), "ivory": (238, 230, 208),
+    "marble_white": (230, 228, 224), "marble_black": (44, 44, 48), "mahogany": (110, 44, 30), "cork": (180, 140, 96),
+    "chess_board": (150, 112, 74), "draughts_board": (120, 150, 100), "go_board": (220, 180, 110),
+    "track_board": (220, 220, 200), "hex_board": (220, 204, 168),
+    "pips_ivory": (236, 230, 214), "pips_red": (190, 36, 40), "numbers_ivory": (236, 230, 214),
+    "numbers_blue": (40, 70, 160),
+    "plastic_red": (200, 40, 40), "plastic_blue": (40, 90, 200), "plastic_green": (40, 150, 70),
+    "plastic_yellow": (236, 196, 40), "plastic_white": (236, 236, 232), "plastic_black": (36, 36, 40),
+    "plastic_purple": (120, 60, 170), "plastic_orange": (236, 120, 30),
+    "card_face": (240, 236, 226), "card_back": (60, 60, 140), "card_edge": (236, 234, 226),
+    "gold": (220, 180, 70), "silver": (196, 198, 204), "brass": (190, 150, 70), "glass": (200, 220, 226),
+    "sand": (226, 196, 130),
+    "chip_red": (180, 30, 36), "chip_blue": (36, 60, 160), "chip_green": (30, 120, 60), "chip_black": (30, 30, 34),
+    "hex_grass": (90, 150, 70), "hex_forest": (40, 96, 50), "hex_hills": (120, 140, 80),
+    "hex_mountain": (130, 126, 120), "hex_field": (220, 190, 90), "hex_desert": (226, 200, 140),
+    "hex_water": (50, 110, 180), "hex_snow": (236, 240, 244),
+    "stone_white": (236, 234, 226), "stone_black": (30, 30, 34), "leather": (110, 60, 36), "paper": (240, 236, 222),
+}
+TABLETOP_SLOTS = list(TABLETOP_COLOURS)
+
+TABLETOP = register_layout(Layout(
+    "tabletop", TABLETOP_SLOTS, 8, 8, TABLETOP_COLOURS,
+    graphic={"chess_board", "draughts_board", "go_board", "track_board", "hex_board", "pips_ivory", "pips_red",
+             "numbers_ivory", "numbers_blue", "card_face", "card_back", "chip_red", "chip_blue", "chip_green",
+             "chip_black", "paper"}))

@@ -6,12 +6,19 @@ import android.os.Process
 import java.io.File
 
 object Workspace {
-    private const val EXAMPLES_VERSION = 11  // 9: factory_2d.py, work in examples; 10: 2D RPGs; 11: puddles
+    private const val EXAMPLES_VERSION = 30  // 27: quests; 28: Thornbury voices; 29: radio barks; 30: texel splatting
 
     /** Examples rewritten in a version: replaced in workspaces from older versions (a copy that differs is kept as .bak). */
     private val UPDATED = mapOf(
         6 to setOf("fps_crypt.py", "rts_skirmish.py", "rpg_village.py"),
         9 to setOf("voxel_survival.py", "rpg_village.py"),
+        22 to setOf("apexridge_racing.py"),
+        23 to setOf("fps_crypt.py", "rts_skirmish.py"),
+        25 to setOf("lanternwick_tales.py"),
+        27 to setOf("rpg_village.py"),
+        28 to setOf("rpg_village.py"),
+        29 to setOf("saltreach_isles.py", "rts_skirmish.py", "galactic_dominion.py", "apexridge_racing.py",
+                "ashen_spiral.py"),
     )
 
     /** Folder where the user's scripts live. Visible to file managers and over USB. */

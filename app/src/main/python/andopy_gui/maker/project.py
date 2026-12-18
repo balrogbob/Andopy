@@ -12,7 +12,9 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
     title, about          the game's name and a line about it
     mode                  "first_person", "third_person", "commander" (top-down: you command units) or
                           "rpg2d" (a 2D role-playing game, top-down or isometric: see maker/rpg2d.py; its
-                          world, party and hand-placed things are in "rpg2d", and levels aren't used)
+                          world, party and hand-placed things are in "rpg2d", and levels aren't used) or
+                          "space" (fly the player's ship through a generated galaxy: see maker/space.py; its
+                          galaxy, pirates and goal are in "space", and levels aren't used)
     player                {"model": {asset, variant, seed}, "health", "speed", "attack": {...},
                            "viewmodel": {asset, variant} (first person)}
     army                  commander mode: [{"model", "count", "health", "damage", "range", "speed", "cost"}]
@@ -26,6 +28,16 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
                           may build them (G), "free": at no cost, "pieces": what they may build ([]: all),
                           "speed": how fast machines work, "view": "3d", or "2d" to start on the 2D map
                           (maker/map2d.py: sprites from above; M switches)}
+    look                  how 3D levels are drawn (maker/texel.py): {"style": "standard", or "texel" for
+                          texel splatting (andopy_texel: 3D pixel art whose pixels stay put as you move),
+                          "pixels": probe texels a side (96, 128, 192, 256 or 384: smaller is chunkier;
+                          the last two for PCs), "outlines",
+                          "eye": fill what the probe can't see, "blocky": 0, or 2-4 to draw creatures and
+                          people at that fraction of the resolution}; first and third person only
+    ships                 ship designs (procibattle.shipyard; maker/ships.py): {"designs": [design, ...],
+                          "player": the design the player starts with, "era", "max_tier", "unlocked": None
+                          (every part) or the part ids and families the player starts with}; shipyards
+                          (entity kind "shipyard") refit the player's ship and sell designs
     levels                [level, ...] played in order; a level is
         name
         generator         {"asset", "variant", "seed", "params"}: any level asset (LEVEL_ASSETS)
@@ -57,9 +69,10 @@ import os
 import re
 
 FORMAT = "andopy.game/1"
-MODES = ("first_person", "third_person", "commander", "rpg2d")
+MODES = ("first_person", "third_person", "commander", "rpg2d", "space")
 MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "commander": "Commander (RTS)",
-              "rpg2d": "2D RPG (top-down or isometric)"}
+              "rpg2d": "2D RPG (top-down or isometric)",
+              "space": "Space (fly a ship between star systems)"}
 
 # level assets the maker offers, with a label; any other walkable asset id works in game.json too
 LEVEL_ASSETS = [
@@ -89,8 +102,9 @@ ENTITY_KINDS = {
     "npc": ("A person to talk to (USE): lines, or a generated character with a dialogue tree and a shop; "
             "trade (a profession: miner, farmer...) makes them buy and sell work goods",
             {"role": "villager", "lines": [], "generated": True, "shop": False, "trade": ""}),
-    "pickup": ("Something to pick up by walking over it: gold, health or a key",
-               {"gold": 10, "heal": 0, "key": "", "item": ""}),
+    "pickup": ("Something to pick up by walking over it: gold, health, a key or a ship part's blueprint (part: "
+               "a part id or family it unlocks)",
+               {"gold": 10, "heal": 0, "key": "", "item": "", "part": ""}),
     "chest": ("A chest to open (USE): gold and items; locked chests need their key",
               {"gold": 25, "key": ""}),
     "exit": ("Where the level ends: walk in to go on (to the next level, or a named one)", {"to": "next"}),
@@ -119,6 +133,10 @@ ENTITY_KINDS = {
              {"length": 4}),
     "cart": ("A cart on the rail here: it runs to the end of the line, loads and unloads there; ride it",
              {"auto": True}),
+    # ships (maker.ships)
+    "shipyard": ("A shipyard (USE): refits the player's ship with the parts they have unlocked and sells the "
+                 "game's ship designs (sells: their names, * for all); dock shows the player's ship",
+                 {"refit": True, "sells": ["*"], "max_tier": 0, "dock": True}),
 }
 DEFAULT_MODELS = {
     "prop": {"asset": "medieval/prop", "variant": None, "seed": 0},
@@ -138,9 +156,18 @@ DEFAULT_MODELS = {
     "belt": {"asset": "factory/belt", "variant": "belt", "seed": 0},
     "rail": {"asset": "factory/rail", "variant": "rail", "seed": 0},
     "cart": {"asset": "factory/cart", "variant": "cart", "seed": 0},
+    "shipyard": {"asset": "shipyard/ship", "variant": "fighter", "seed": 0},
 }
 # the prop that says which variant a work kind's model is (the editor keeps them in step)
 WORK_VARIANT = {"rock": "source", "herb": "source", "animal": "animal", "station": "station", "machine": "machine"}
+
+
+# the ships section's defaults (maker/ships.py)
+SHIP_ERAS = ("scifi", "space")
+LOOK_STYLES = ("standard", "texel")
+LOOK_PIXELS = (96, 128, 192, 256, 384)
+LOOK_DEFAULTS = {"style": "standard", "pixels": 128, "outlines": True, "eye": True, "blocky": 0}
+SHIPS_DEFAULTS = {"designs": [], "player": "", "era": "scifi", "max_tier": 2, "unlocked": None}
 
 
 # the 2D RPG mode's settings (maker/rpg2d.py plays and edits them)
@@ -163,6 +190,55 @@ PLACE_PROPS = {
     "sign": {"text": "North: the old road."},
     "fight": {"foes": ["wolf"], "level": 2, "flag": ""},
 }
+
+
+# the space mode's settings (maker/space.py makes the galaxy, maker/space_play.py plays it)
+SPACE_GOALS = ("flagship", "credits", "none")
+SPACE_SHAPES = ("spiral", "barred", "elliptical", "ring", "irregular", "cluster")
+DEFAULTS_SPACE = {
+    "galaxy": {"seed": 1, "shape": "cluster", "systems": 8},
+    "start": 0, "credits": 400, "pirates": 1.0, "danger": 1, "style": "augmented", "ore_price": 40,
+    "goal": "flagship", "goal_credits": 20000, "intro": "", "won_text": "",
+    # trade (off: the plain space game): markets on inhabited planets, stations and belt outposts, missions,
+    # NPC traders and police. systems: hand-set worlds by system index, each {"planets": [{"name", "economy"}],
+    # "outposts": [{"name", "economy", "haven"}]} (else they're picked from the galaxy)
+    "trade": {"on": False, "traders": 1.0, "police": 1.0, "systems": []},
+}
+SPACE_ECONOMIES = ("agricultural", "industrial", "hightech", "mining", "trade", "haven")
+
+
+def space_settings(data):
+    """A game.json dict's "space" part, with anything missing filled in (in place)."""
+    st = data.setdefault("space", {})
+    for k, v in DEFAULTS_SPACE.items():
+        st.setdefault(k, copy.deepcopy(v))
+    for k, v in DEFAULTS_SPACE["galaxy"].items():
+        st["galaxy"].setdefault(k, v)
+    for k, v in DEFAULTS_SPACE["trade"].items():
+        st["trade"].setdefault(k, copy.deepcopy(v))
+    return st
+
+
+def validate_space(st):
+    """Problems with a "space" dict (a list of strings)."""
+    out = []
+    g = st.get("galaxy") or {}
+    n = int(g.get("systems", 0) or 0)
+    if not 2 <= n <= 60:
+        out.append("space.galaxy.systems should be 2 to 60")
+    if g.get("shape") not in SPACE_SHAPES:
+        out.append(f"space.galaxy.shape should be one of {SPACE_SHAPES}")
+    if not 0 <= int(st.get("start", 0) or 0) < max(n, 1):
+        out.append("space.start should be a system's index")
+    if st.get("goal") not in SPACE_GOALS:
+        out.append(f"space.goal should be one of {SPACE_GOALS}")
+    tr = st.get("trade") or {}
+    for i, sysd in enumerate(tr.get("systems") or []):
+        for what in ("planets", "outposts"):
+            for w in (sysd or {}).get(what, []):
+                if w.get("economy", "mining" if what == "outposts" else "agricultural") not in SPACE_ECONOMIES:
+                    out.append(f"space.trade.systems[{i}].{what}: economy should be one of {SPACE_ECONOMIES}")
+    return out
 
 
 def rpg2d_settings(data):
@@ -250,6 +326,8 @@ def default_data(mode="first_person", title="My game"):
         "loot": {"on": True, "era": "auto", "drop_chance": 0.25, "chest_chance": 0.6, "luck": 0.0, "start": None},
         "work": {"capacity": 24, "tools": [], "items": {}, "speed": 1.0},
         "factory": {"build": False, "free": False, "pieces": [], "speed": 1.0, "view": "3d"},
+        "ships": copy.deepcopy(SHIPS_DEFAULTS),
+        "look": dict(LOOK_DEFAULTS),
         "levels": [new_level("Level 1")],
         "scripts": [],
         # the editor's own settings (no effect on the game): keep_height stops a dragged thing
@@ -329,7 +407,7 @@ def fill_defaults(data):
         data.setdefault(k, copy.deepcopy(v))
     for k, v in base["editor"].items():
         data["editor"].setdefault(k, v)
-    for part in ("loot", "work", "factory"):
+    for part in ("loot", "work", "factory", "ships", "look"):
         for k, v in base[part].items():
             data[part].setdefault(k, copy.deepcopy(v))
     for k, v in base["player"].items():
@@ -338,6 +416,8 @@ def fill_defaults(data):
         data["player"]["attack"].setdefault(k, v)
     if data.get("mode") == "rpg2d":
         rpg2d_settings(data)
+    if data.get("mode") == "space":
+        space_settings(data)
     for i, lv in enumerate(data["levels"]):
         ref = new_level(f"Level {i + 1}")
         for k, v in ref.items():
@@ -354,6 +434,33 @@ def fill_defaults(data):
     return data
 
 
+def validate_ships(st):
+    """Problems with a "ships" dict (a list of strings)."""
+    out, names = [], set()
+    designs = st.get("designs") or []
+    if designs or st.get("unlocked"):
+        from procibattle import shipyard as sy
+        for i, d in enumerate(designs):
+            name = d.get("name")
+            if not name:
+                out.append(f"ships: design {i + 1} has no name")
+            elif name in names:
+                out.append(f"ships: two designs are called {name!r}")
+            names.add(name)
+            if d.get("class") not in sy.SLOTS or d.get("mode", "standard") not in ("standard", "voxel"):
+                out.append(f"ships: design {name!r} needs a ship class and a mode")
+        for u in st.get("unlocked") or []:
+            if u not in sy.FAMILIES and u not in sy.PARTS:
+                out.append(f"ships.unlocked: {u!r} is not a part or a family")
+    if st.get("player") and st["player"] not in names:
+        out.append(f"ships.player: there is no design called {st['player']!r}")
+    if st.get("era") not in SHIP_ERAS:
+        out.append(f"ships.era should be one of {SHIP_ERAS}")
+    if int(st.get("max_tier", 0) or 0) not in (1, 2, 3):
+        out.append("ships.max_tier should be 1, 2 or 3")
+    return out
+
+
 def validate(data):
     """Problems with a game.json dict, as a list of strings (empty: it's fine)."""
     out = []
@@ -365,6 +472,17 @@ def validate(data):
         out.append("a game needs at least one level")
     if data.get("mode") == "rpg2d":
         out += validate_rpg2d(data.get("rpg2d") or {})
+    if data.get("mode") == "space":
+        out += validate_space(data.get("space") or {})
+    if data.get("ships"):
+        out += validate_ships(data["ships"])
+    look = data.get("look") or {}
+    if look.get("style", "standard") not in LOOK_STYLES:
+        out.append(f"look.style should be one of {LOOK_STYLES}")
+    if look.get("pixels", 128) not in LOOK_PIXELS:
+        out.append(f"look.pixels should be one of {LOOK_PIXELS}")
+    if look.get("blocky", 0) not in (0, 1, 2, 3, 4):
+        out.append("look.blocky should be 0 to 4")
     names = set()
     for i, lv in enumerate(data.get("levels", [])):
         gen = lv.get("generator", {})

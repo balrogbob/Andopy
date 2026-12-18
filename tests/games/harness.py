@@ -55,11 +55,11 @@ def _build():
         subprocess.run([cxx, "-shared", "-o", imgui_lib] + objs + ["-lGLESv2"], check=True)
     voxel_lib = os.path.join(OUT, "libandopy_voxel.so")
     voxel = ["andopy_voxel.c", "andopy_voxel_model.c", "andopy_draw.c", "andopy_surface.c", "andopy_belts.c",
-             "stb/stb_voxel_render.h",
+             "andopy_texel.c", "stb/stb_voxel_render.h",
              "stb/stb_perlin.h", "stb/stb_image.h"]
     if _stale(voxel_lib, voxel):
         subprocess.run([os.environ.get("CC", "cc"), "-shared", "-fPIC", "-O2", "-w", "-fvisibility=hidden",
-                        "-I" + CPP] + [os.path.join(CPP, s) for s in voxel[:5]]
+                        "-I" + CPP] + [os.path.join(CPP, s) for s in voxel[:6]]
                        + ["-o", voxel_lib, "-lm"], check=True)
     return gl_lib, imgui_lib, voxel_lib
 

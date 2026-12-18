@@ -107,8 +107,19 @@ SHIPS = {
                     turrets=4, guns=0, extras=["bridge", "hangar", "sensor"], role="carrier"),
     "colony": dict(L=200.0, r=0.07, profile=[(0, 0.9), (0.1, 1.0), (0.9, 1.0), (1, 0.5)], wings=0.0, engines=4,
                    turrets=0, guns=0, extras=["habring", "bridge"], role="colony"),
+    # traders' ships: a small armed freighter, and a warship whose crew quarters became a hold
+    "courier": dict(L=22.0, r=0.15, profile=[(0, 0.7), (0.15, 1.0), (0.85, 1.0), (1, 0.45)], wings=0.3, engines=2,
+                    turrets=0, guns=2, extras=["canopy", "cargo"], role="trader"),
+    "battleboat": dict(L=44.0, r=0.14, profile=[(0, 0.7), (0.2, 1.0), (0.8, 0.95), (1, 0.35)], wings=0.6,
+                       engines=3, turrets=2, guns=4, extras=["bridge", "cargo"], role="warship"),
+    # a trader's mobile base: holds, docking ports small ships land on, a drone bay, eight turrets
+    "superfreighter": dict(L=220.0, r=0.13, profile=[(0, 0.85), (0.08, 1.0), (0.9, 1.0), (1, 0.6)], wings=0.0,
+                           engines=5, turrets=8, guns=0, extras=["bridge", "hangar", "cargo", "drones"],
+                           role="carrier"),
 }
 SHIP_CLASSES = list(SHIPS)
+_SEED_ORDER = SHIP_CLASSES[:10]           # (classes added later draw their seeds after the orbitals', so a
+#                                          faction's older ships and orbitals keep theirs)
 # base stats: hull, shield, speed (m/s), turn (deg/s), cargo (t), crew, cost
 BASE_STATS = {
     "fighter": (60, 40, 320, 120, 0, 1, 900), "scout": (40, 30, 380, 110, 2, 1, 700),
@@ -116,8 +127,11 @@ BASE_STATS = {
     "freighter": (600, 200, 110, 20, 1200, 8, 9000), "miner": (700, 150, 90, 18, 600, 10, 8000),
     "frigate": (1400, 900, 140, 25, 80, 60, 30000), "cruiser": (4200, 2600, 100, 12, 200, 300, 120000),
     "carrier": (6000, 3200, 80, 8, 400, 900, 200000), "colony": (3000, 1500, 60, 6, 5000, 2000, 150000),
+    "courier": (160, 70, 240, 65, 120, 2, 4000), "battleboat": (700, 520, 170, 40, 120, 6, 16000),
+    "superfreighter": (7000, 5000, 70, 6, 3000, 40, 90000),
 }
-SHIP_ERAS = {"scifi": ["fighter", "scout", "gunship", "shuttle", "freighter", "miner", "frigate"],
+SHIP_ERAS = {"scifi": ["fighter", "scout", "gunship", "shuttle", "freighter", "miner", "frigate", "courier",
+                       "battleboat", "superfreighter"],
              "space": SHIP_CLASSES}
 
 ORBITALS = ["station", "habitat", "factory", "shipyard", "solar_farm", "defense", "depot", "outpost"]
@@ -677,7 +691,7 @@ def faction(theme="human", world=0, era="space", seed=0, name=None, temperament=
             name = f"{race['name']} {_pick(rng, ['Dominion', 'Concord', 'Hegemony', 'Reach', 'Swarm', 'Compact'])}"
     colour = [int(v) for v in rng.integers(60, 240, 3)]
     look = {"style": style, "trim": trim, "glow": glow}
-    seeds = {k: int(rng.integers(1 << 20)) for k in SHIP_CLASSES + ORBITALS}
+    seeds = {k: int(rng.integers(1 << 20)) for k in _SEED_ORDER + ORBITALS + SHIP_CLASSES[10:]}
     return {"id": f"{theme}-{world}-{era}-{seed}", "name": name, "theme": theme, "world": world, "era": era,
             "style": style, "trim": trim, "glow": glow, "colour": colour, "temperament": temperament,
             "attitude": TEMPERAMENTS[temperament][0], "race": race, "names": words.style,

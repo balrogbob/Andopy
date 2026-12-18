@@ -17,7 +17,7 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "games"))
 import harness  # noqa: E402  (sets up GL, ImGui and the fake GUI first)
 
-from andopy_gui.maker import export, presets, world  # noqa: E402
+from andopy_gui.maker import export, presets, space_carrier, world  # noqa: E402
 from andopy_gui.maker import project as proj  # noqa: E402
 from procibattle import pngio  # noqa: E402
 
@@ -253,6 +253,93 @@ def test_crypt():
     check("crypt: the next level plays", seen.get("next", ("",))[:2] == ("play", 1), seen)
     check("crypt: no script errors", not seen.get("next", ("", 0, ["?"]))[2], seen)
     check("crypt: draws", busy(shot("maker_crypt.png")) > 8, r.frames)
+
+
+TEXEL = '''
+import os
+from andopy_gui import gl, imgui
+from andopy_gui.maker import project, runtime
+p = project.new(os.path.join(%(work)r, "texel_" + %(name)r), preset=%(name)r)
+p.data["look"].update(style="texel", pixels=%(pixels)d, blocky=%(blocky)d)
+view = gl.window(p.title)
+ui = imgui.Renderer(view)
+game = runtime.Game(p, view, ui, editor=True)
+gl.run(view, game.frame)
+'''
+
+
+def test_texel_look():
+    """The game's look set to texel splatting (maker.texel): levels drawn as texel splats, actors over them."""
+    data = proj.default_data("first_person")
+    check("look: on by default as standard", data["look"]["style"] == "standard" and not proj.validate(data))
+    old = proj.default_data("first_person")
+    del old["look"]
+    check("look: filled in for older games", proj.fill_defaults(old)["look"]["pixels"] == 128)
+    data["look"].update(pixels=384)
+    check("look: 256 and 384 texels for PCs", not proj.validate(data), proj.validate(data))
+    data["look"].update(style="pretty", pixels=100)
+    check("look: bad settings are reported", sum("look." in m for m in proj.validate(data)) == 2,
+          proj.validate(data))
+    for name, mode, blocky, pixels in (("crypt", "first_person", 0, 384), ("village", "third_person", 3, 96)):
+        seen = {}
+
+        def playing(view, g):
+            game = g["game"]
+            tv = game.texel_view()
+            seen["view"] = tv is not None and game.project.mode == mode
+            if tv is not None:
+                st = tv.splatter.stats
+                seen["splats"] = st["grid"] > 5000 and st["captures"] > 0 and tv.splatter.size == pixels
+                seen["grid"] = st["grid"]
+                seen["lights"] = len(tv.scene.lights.points) > 0 if game.level.lights else True
+                foe = next((e for e in game.entities if e.kind == "enemy" and e.alive), None)
+                if foe is not None:                       # a foe in front of the camera
+                    yaw = math.radians(game.player.yaw)
+                    foe.pos = game.player.pos + np.array([math.sin(yaw), 0, math.cos(yaw)], np.float32) * 3.0
+                    foe.aggro = 0.0
+
+        def later(view, g):
+            game = g["game"]
+            seen["state"] = game.state
+            old = game._texel[2]
+            props = [e for e in game.entities if e.kind in ("prop", "exit") and e.model and e.visible]
+            people = [e for e in game.entities if e.kind in ("npc", "enemy")]
+            seen["props"] = all(old.splatted(e) for e in props) and not any(old.splatted(e) for e in people)
+            if props:                                   # a prop that keeps moving is drawn as an actor instead
+                e, items = props[0], len(old.scene.items)
+                for i in range(old.CHANGES + 1):
+                    e.pos = e.pos + np.array([0.01, 0, 0], np.float32)
+                    old.sync_props(game)
+                    seen.setdefault("moved", len(old.scene.items) == items)     # taken out and put back
+                seen["mover"] = not old.splatted(e) and len(old.scene.items) < items
+            seen["same"] = game.texel_view() is old              # kept between frames
+            game.project.data["look"]["outlines"] = False        # a changed look makes a new view
+            seen["remade"] = game.texel_view() is not old
+
+        def hit(view, g):                               # hit flashes tint splatted props' splats red
+            game = g["game"]
+            for e in game.entities:
+                if game.texel_view().splatted(e):
+                    e.flash = 5.0
+
+        text = TEXEL % {"work": WORK, "name": name, "blocky": blocky, "pixels": pixels}
+        harness.run(program(f"play_texel_{name}.py", text),
+                    frames=60, size=(800, 500), script={30: [playing], 45: [later], 53: [hit]},
+                    save={44: shot(f"maker_texel_{name}.png"), 52: shot(f"maker_texel_{name}_calm.png"),
+                          55: shot(f"maker_texel_{name}_hit.png")})
+        check(f"texel {name}: drawn as texel splats in {mode}", seen.get("view") and seen.get("splats"), seen)
+        check(f"texel {name}: the level's lights go into the probes", seen.get("lights"), seen)
+        check(f"texel {name}: still playing", seen.get("state") == "play" and seen.get("same"), seen)
+        check(f"texel {name}: a changed look makes a new view", seen.get("remade"), seen)
+        check(f"texel {name}: still props and exits are splatted, people aren't", seen.get("props"), seen)
+        if name == "village":
+            check("texel village: a moved prop is splatted again where it went", seen.get("moved"), seen)
+            check("texel village: one that keeps moving becomes an actor", seen.get("mover"), seen)
+        check(f"texel {name}: draws", busy(shot(f"maker_texel_{name}.png")) > 8)
+        calm, hurt = (np.asarray(pngio.read_png(shot(f"maker_texel_{name}_{k}.png")), dtype=float)[..., :3]
+                      for k in ("calm", "hit"))
+        redder = ((hurt[..., 0] - hurt[..., 1]) - (calm[..., 0] - calm[..., 1]) > 30).sum()
+        check(f"texel {name}: a hit flash reddens a splatted prop", redder > 200, redder)
 
 
 def test_village():
@@ -1875,10 +1962,730 @@ def test_works_map():
     check("map2d: and 3D again", busy(shot("maker_map2d_3d.png")) > 10)
 
 
+# --------------------------------------------------------------------------- ships: shipyards and the Ships tab
+
+SHIPS = """
+import os
+from andopy_gui import gl, imgui
+from andopy_gui.maker import project, runtime, ships
+p = project.new(os.path.join(%(work)r, "ships"), preset="crypt")
+st = ships.settings(p.data)
+ships.add_design(st, "scout", name="Wren")
+ships.add_design(st, "frigate", name="Bulwark")
+st.update(player="Wren", unlocked=["thruster", "blaster", "fusion", "deflector", "plating", "sensor", "wings"],
+          max_tier=2)
+lv = p.levels[0]
+lv["encounters"]["on"] = False
+yard = p.add_entity(lv, "shipyard", [3.0, 0.0, 0.0], name="Dock Seven")
+yard["anchor"] = "start"
+yard["scale"] = 0.3
+plan = p.add_entity(lv, "pickup", [0.0, 0.0, 0.0], name="Blueprint", gold=0, part="railgun")
+plan["anchor"] = "start"
+p.save()
+view = gl.window(p.title)
+ui = imgui.Renderer(view)
+game = runtime.Game(p, view, ui, editor=True)
+gl.run(view, game.frame)
+"""
+
+
+def test_shipyard():
+    seen = {}
+
+    def start(view, g):
+        game = g["game"]
+        h = game.ships
+        seen["state"] = game.state
+        seen["ship"] = (h.ship or {}).get("name")
+        seen["blueprint"] = h.parts is not None and "railgun_s1" in h.parts and "lance_s1" not in h.parts
+        game.player.gold = 40000
+        yard = next(e for e in game.entities if e.kind == "shipyard")
+        game.player.pos = yard.pos + np.array([1.0, 0.0, 0.0], dtype=np.float32)
+        game.use()
+        seen["menu"] = h.yard is yard and h.busy
+
+    def refit(view, g):
+        game = g["game"]
+        yard = game.ships.refit()
+        seen["rules"] = yard.rules.allows("railgun_s1") and not yard.rules.allows("missiles_s1") \
+            and not yard.rules.allows("thruster_s3")
+        seen["locked"] = not yard.fit("missiles_s1", "weapon1")
+        seen["fitted"] = yard.fit("railgun_s1", "weapon1") and yard.fit("thruster_s2", "engine1")
+        seen["cost"] = yard.cost()
+        seen["waits"] = game.time
+
+    def bought(view, g):
+        game = g["game"]
+        seen["waited"] = game.time == seen.get("waits")
+        game.ships.designer.finish(True)
+        h = game.ships
+        seen["refitted"] = h.designer is None and h.ship["parts"]["weapon1"] == "railgun_s1" and \
+            game.player.gold == 40000 - seen["cost"]
+        gold, worth = game.player.gold, h.worth()
+        from procibattle import shipyard as sy
+        frigate = next(d for d in game.project.data["ships"]["designs"] if d["name"] == "Bulwark")
+        seen["bought"] = h.buy(frigate) and h.ship["class"] == "frigate" and \
+            game.player.gold == gold - (sy.price(frigate) - worth)
+        game.player.gold = 10
+        seen["broke"] = not h.buy(frigate)
+
+    def escape(view, g):
+        game = g["game"]
+        seen["still_open"] = game.ships.yard is not None
+        game.keys.tapped.add("escape")
+
+    def closed(view, g):
+        game = g["game"]
+        seen["closed"] = game.ships.yard is None and game.running
+        seen["errors"] = game.scripts.errors
+
+    r = harness.run(program("play_ships.py", SHIPS % {"work": WORK}), frames=90, size=(900, 560),
+                    script={30: [start], 40: [refit], 55: [bought], 75: [escape], 80: [closed]},
+                    save={36: shot("maker_shipyard.png"), 50: shot("maker_refit.png"),
+                          70: shot("maker_shipyard2.png")})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("ships: ran", r.frames == 90)
+    check("ships: the player starts in the game's ship", seen.get("state") == "play" and seen.get("ship") == "Wren",
+          seen)
+    check("ships: a blueprint unlocks its family", seen.get("blueprint"), seen)
+    check("ships: USE on a shipyard opens its menu", seen.get("menu"), seen)
+    check("ships: a refit allows only unlocked parts up to the best tier", seen.get("rules") and seen.get("locked"),
+          seen)
+    check("ships: the refit fits parts and costs gold", seen.get("fitted") and seen.get("cost", 0) > 0
+          and seen.get("refitted"), seen)
+    check("ships: the game waits during a refit", seen.get("waited"), seen)
+    check("ships: a ship is bought in part exchange, not without the gold", seen.get("bought") and seen.get("broke"),
+          seen)
+    check("ships: Esc closes the menu, not the game", seen.get("still_open") and seen.get("closed"), seen)
+    check("ships: no script errors", not seen.get("errors"), seen.get("errors"))
+    check("ships: the menu is drawn", busy(shot("maker_shipyard.png")) > 10)
+    check("ships: the designer is drawn for a refit", busy_view(shot("maker_refit.png"), 400) > 8)
+
+
+def test_editor_ships():
+    games = os.path.join(WORK, "games_ships")
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("crypt", "crypt")
+
+    def tab(view, g):
+        ed = g["app"].editor
+        ed.tab = "Ships"
+        d = ed.add_ship("gunship")
+        ed.add_ship("fighter", "voxel")
+        st = ed.project.data["ships"]
+        seen["added"] = len(st["designs"]) == 2 and st["player"] == d["name"] and \
+            st["designs"][1].get("mode") == "voxel"
+        e = ed.project.add_entity(ed.spec, "shipyard", [0.0, 0.0, 0.0])
+        e["props"]["sells"] = [st["designs"][1]["name"]]
+        seen["yard"] = e
+
+    def edit(view, g):
+        ed = g["app"].editor
+        seen["tab_shown"] = ed.tab == "Ships"
+        yard = ed.edit_ship(0)
+        seen["open"] = ed.ship_designer is yard and yard.rules.allows("lance_m3")
+
+    def done(view, g):
+        from procibattle import shipyard as sy
+        ed = g["app"].editor
+        yard = ed.ship_designer
+        sid = next(s["id"] for s in sy.slots(yard.design()) if s["type"] == "armour")
+        seen["fit"] = yard.fit("plating_s3", sid)
+        yard.d["name"] = "Hammer"
+        yard.finish(True)
+        st = ed.project.data["ships"]
+        d = st["designs"][0]
+        seen["edited"] = ed.ship_designer is None and d["parts"][sid] == "plating_s3" and d["name"] == "Hammer" \
+            and st["player"] == "Hammer"
+        old = st["designs"][1]["name"]
+        seen["renamed"] = ed.rename_ship(st["designs"][1], "Moth") and seen["yard"]["props"]["sells"] == ["Moth"] \
+            and not ed.rename_ship(st["designs"][1], "Hammer") and old != "Moth"
+        ed.delete_ship(1)
+        seen["deleted"] = len(st["designs"]) == 1 and seen["yard"]["props"]["sells"] == []
+        ed.save()
+        seen["saved"] = proj.load(ed.project.folder).data["ships"]["designs"][0]["name"] == "Hammer"
+
+    def back(view, g):
+        ed = g["app"].editor
+        seen["region"] = ed.region.enabled and not any(r.name == "shipyard-view" for r in ed.pad._regions)
+
+    harness.run(program("edit_ships.py", EDIT % {"games": games}), frames=120, size=(1100, 640),
+                script={5: [start], 60: [tab], 70: [edit], 95: [done], 110: [back]},
+                save={66: shot("maker_ships_tab.png"), 90: shot("maker_ship_edit.png")})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("editor ships: new ships, the first is the player's", seen.get("added"), seen)
+    check("editor ships: the Ships tab shows", seen.get("tab_shown"), seen)
+    check("editor ships: Edit opens the designer with every part", seen.get("open"), seen)
+    check("editor ships: Done puts the design back", seen.get("fit") and seen.get("edited"), seen)
+    check("editor ships: renames follow to shipyards and stay unique", seen.get("renamed"), seen)
+    check("editor ships: delete takes it off shipyards", seen.get("deleted"), seen)
+    check("editor ships: saved", seen.get("saved"), seen)
+    check("editor ships: the designer's touches end with it", seen.get("region"), seen)
+    check("editor ships: the designer is drawn", busy_view(shot("maker_ship_edit.png"), 420) > 8)
+
+
+# --------------------------------------------------------------------------- space games
+
+PLAYSPACE = '''
+import os
+from andopy_gui import gl, imgui
+from andopy_gui.maker import project, space_play
+p = project.new(os.path.join(%(work)r, "hollowstar"), preset="hollowstar")
+view = gl.window(p.title)
+ui = imgui.Renderer(view)
+game = space_play.Flight(p, view, ui, editor=True)
+gl.run(view, game.frame)
+'''
+
+
+def _space_ready(game):
+    """Builds the system now (the loading screen would take a few frames)."""
+    if game.state == "loading":
+        while not game.loader.run():
+            pass
+        game._enter(game.loader.result)
+
+
+def test_space():
+    """Hollowstar Run (the space preset): pirates, bounties, mining, docking, refits, jumps, death and respawn."""
+    seen = {}
+
+    def start(view, g):
+        game = g["game"]
+        _space_ready(game)
+        seen["state"], seen["index"] = game.state, game.index
+        seen["ship"] = game.ships.ship.get("name")
+        seen["intro"] = "Hollowstar" in game.msg or game.flags.get("kills") == 0
+        seen["parts"] = sorted(game.ships.parts or [])[:3]
+        foes = game.pirates()
+        seen["pirate"] = len(foes)
+        gold = game.player.gold
+        worth = foes[0].worth
+        foes[0].hurt(1e9, game.craft)
+        seen["kill"] = game.player.gold >= gold + worth and game.flags.get("kills") == 1
+        for _ in range(2):
+            game.spawn_pirate("fighter").hurt(1e9, game.craft)
+        seen["bounty"] = game.flags.get("kills") == 3 and game.player.gold >= gold + worth * 3 + 300
+        rock = game.rocks[0]
+        game._broke(rock)
+        seen["ore"] = game.craft.cargo
+        seen["rock_gone"] = all(x is not rock for x in game.rocks)
+
+    def dock(view, g):
+        game = g["game"]
+        c = game.craft
+        mine = next(t for t in game.stations if t.role == "mining")
+        c.pos = mine.pos + np.array([0.0, 0.0, -(mine.size + 40.0)], dtype=np.float32)
+        seen["usable"] = game.usable() is mine
+        game.use()
+        seen["docked"] = game.docked is mine and game.respawn == (0, mine.name)
+        c.hull = c.max_hull - 50
+        gold = game.player.gold
+        game.repair()
+        seen["repaired"] = c.hull == c.max_hull and game.player.gold == gold - 100
+        gold, ore, price = game.player.gold, c.cargo, game.ore_price()
+        game.sell_ore()
+        seen["sold"] = c.cargo == 0 and price == 60 and game.player.gold == gold + ore * price
+
+    def refit(view, g):
+        game = g["game"]
+        game.player.gold = 40000
+        yard = game.ships.refit()
+        seen["refit_rules"] = yard.rules.allows("blaster_s2") and not yard.rules.allows("blaster_s3")
+        seen["fitted"] = yard.fit("blaster_s2", "weapon1")
+        seen["cost"] = yard.cost()
+        seen["paused"] = game.time
+
+    def refitted(view, g):
+        game = g["game"]
+        seen["waited"] = game.time == seen.get("paused")
+        game.ships.designer.finish(True)
+        seen["refitted"] = game.ships.ship["parts"]["weapon1"] == "blaster_s2" \
+            and game.player.gold == 40000 - seen.get("cost", 0)
+
+    def research(view, g):
+        game = g["game"]
+        seen["new_craft"] = game.craft.design["parts"]["weapon1"] == "blaster_s2"
+        lab = next(t for t in game.stations if t.role == "research")
+        game.undock()
+        game.craft.pos = lab.pos + np.array([0.0, 0.0, -(lab.size + 40.0)], dtype=np.float32)
+        game.use()
+        offers = game.offers()
+        seen["offers"] = len(offers)
+        fam = offers[0] if offers else None
+        seen["researched"] = fam is not None and game.research(fam) and game.ships.parts is not None \
+            and any(p.startswith(fam) for p in game.ships.parts)
+        bastion = next(d for d in game.project.data["ships"]["designs"] if d["name"] == "Bastion")
+        seen["bought"] = game.ships.buy(bastion)
+
+    def jump(view, g):
+        game = g["game"]
+        seen["frigate"] = game.craft.design["class"] == "frigate"
+        game.undock()
+        for p in game.pirates():
+            p.hurt(1e9, game.craft)
+        gate = next(t for t in game.gates if t.plan["to"] == 1)
+        game.craft.pos = gate.pos * (1.0 - (gate.size + 60.0) / float(np.linalg.norm(gate.pos)))
+        game.use()
+        seen["jumping"] = game.state == "loading"
+
+    def arrived(view, g):
+        game = g["game"]
+        _space_ready(game)
+        seen["arrived"] = game.index == 1 and game.state == "play"
+        back = next(t for t in game.gates if t.plan["to"] == 0)
+        seen["by_gate"] = math.dist(game.craft.pos, back.pos) < back.size + 400
+        seen["yard_here"] = any(t.role == "shipyard" for t in game.stations)
+        game.map_open = True
+
+    def lost(view, g):
+        game = g["game"]
+        game.map_open = False
+        game.craft.hurt(1e9)
+        seen["dead"] = game.state == "dead"
+
+    def respawn(view, g):
+        game = g["game"]
+        game.respawn_now()
+        _space_ready(game)
+        seen["respawned"] = game.state == "play" and game.index == 0 and game.craft.alive \
+            and game.craft.hull == game.craft.max_hull
+        seen["errors"] = game.scripts.errors
+        game.keys.tapped.add("escape")
+
+    r = harness.run(program("play_space.py", PLAYSPACE % {"work": WORK}), frames=150, size=(960, 560),
+                    script={3: [start], 20: [dock], 30: [refit], 40: [refitted], 50: [research], 60: [jump],
+                            66: [arrived], 90: [lost], 110: [respawn]},
+                    save={18: shot("space.png"), 25: shot("space_station.png"), 35: shot("space_refit.png"),
+                          80: shot("space_map.png"), 100: shot("space_dead.png")})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("space: plays until stopped", 110 <= r.frames < 150, r.frames)
+    check("space: starts in the start system in the Tern", seen.get("state") == "play" and seen.get("index") == 0
+          and seen.get("ship") == "Tern", seen)
+    check("space: a pirate in the start system", seen.get("pirate", 0) >= 1, seen)
+    check("space: kills pay, and the preset's script pays a bounty", seen.get("kill") and seen.get("bounty"), seen)
+    check("space: a broken rock gives ore", seen.get("ore", 0) > 0 and seen.get("rock_gone"), seen)
+    check("space: USE docks at a station near", seen.get("usable") and seen.get("docked"), seen)
+    check("space: repairs cost, ore sells dearer at a mining station", seen.get("repaired") and seen.get("sold"),
+          seen)
+    check("space: a refit under the game's rules", seen.get("refit_rules") and seen.get("fitted")
+          and seen.get("refitted"), seen)
+    check("space: the game waits during a refit", seen.get("waited"), seen)
+    check("space: the refitted ship flies", seen.get("new_craft"), seen)
+    check("space: research stations sell blueprints", seen.get("offers", 0) > 0 and seen.get("researched"), seen)
+    check("space: a ship bought flies", seen.get("bought") and seen.get("frigate"), seen)
+    check("space: a gate jumps to its system, arriving by the gate back", seen.get("jumping")
+          and seen.get("arrived") and seen.get("by_gate"), seen)
+    check("space: a lost ship, and Try again at the last dock", seen.get("dead") and seen.get("respawned"), seen)
+    check("space: no script errors", not seen.get("errors"), seen.get("errors"))
+    for name in ("space.png", "space_station.png", "space_map.png", "space_dead.png"):
+        check(f"space: {name} is drawn", busy(shot(name)) > 10)
+    check("space: the designer is drawn for a refit", busy_view(shot("space_refit.png"), 400) > 8)
+
+
+def _near(game, place, gap=40.0):
+    """Puts the player's ship just outside place (a station or a planet), on its sunward side."""
+    out = place.pos / max(1.0, float(np.linalg.norm(place.pos)))
+    game.craft.pos = (place.pos - out * (place.size + gap)).astype(np.float32)
+    game.craft.speed = 0.0
+
+
+def test_space_trade():
+    """Farhaul Traders (space with trade on): markets, missions, a battleboat, crime, canisters, a haven,
+    turning pirate, and a lost ship's cargo and missions."""
+    seen = {}
+
+    def start(view, g):
+        game = g["game"]
+        _space_ready(game)
+        t = game.trade
+        seen["ship"] = (game.ships.ship.get("name"), game.craft.design["class"], game.craft.capacity)
+        seen["worlds"] = sorted(w.name for w in game.worlds)
+        seen["npcs"] = sorted({n.team for n in t.npcs})
+        for p in game.pirates():
+            p.alive = False
+        meadow = next(w for w in game.worlds if w.name == "Meadowreach")
+        _near(game, meadow)
+        seen["usable"] = game.usable() is meadow
+        game.use()
+        seen["docked"] = game.docked is meadow
+        m = t.here()
+        seen["economy"] = m.economy if m else None
+        gold, price = game.player.gold, m.price("food", "buy")
+        seen["bought"] = t.buy("food", 20) == 20 and game.craft.hold.get("food") == 20
+        seen["paid"] = gold - game.player.gold
+        seen["price"] = price
+        seen["dearer"] = m.price("food", "buy") > price
+        gold = game.player.gold
+        seen["sold"] = t.sell("food", 5) > 0 and game.player.gold > gold and game.craft.hold["food"] == 15
+        seen["no_weapons"] = t.buy("weapons", 1) == 0
+        board = t.board(meadow)
+        seen["board"] = len(board)
+        seen["board_again"] = t.board(meadow) is board
+        job = {"id": "test#1", "kind": "courier", "from": "0:Meadowreach", "to": "0:Ironhollow",
+               "to_name": "Ironhollow", "system": 0, "amount": 1, "reward": 500, "text": "Rush a parcel",
+               "count": 0, "done": 0}
+        seen["accepted"] = t.accept(job) and game.craft.hold.get("parcel#test#1") == 1
+        seen["cargo"] = game.craft.cargo
+
+    def deliver(view, g):
+        game = g["game"]
+        t = game.trade
+        game.undock()
+        iron = next(w for w in game.worlds if w.name == "Ironhollow")
+        _near(game, iron)
+        gold = game.player.gold
+        game.use()
+        seen["delivered"] = not t.missions and t.done == 1 and game.player.gold == gold + 500 \
+            and "parcel#test#1" not in game.craft.hold
+        brawler = next(d for d in game.project.data["ships"]["designs"] if d["name"] == "Brawler")
+        game.player.gold = 30000
+        seen["brawler"] = game.ships.buy(brawler)
+
+    def crime(view, g):
+        game = g["game"]
+        t = game.trade
+        c = game.craft
+        seen["battleboat"] = (c.design["class"], c.hold.get("food"),
+                              sum(1 for w in c.weapons if w.get("kind") == "turret"))
+        game.undock()
+        trader = next(n for n in t.npcs if n.team == "trader")
+        police = next(n for n in t.npcs if n.team == "police")
+        seen["lawful"] = not t.hostile(police, c) and t.hostile(c, trader) and t.hostile(police, game.spawn_pirate())
+        t.shot(trader, c)
+        trader.hurt(1e9, c)
+        seen["wanted"] = t.wanted()
+        seen["police_hostile"] = t.hostile(police, c)
+        seen["canisters"] = len(t.canisters)
+        seen["notoriety"] = t.notoriety
+        c.pos = t.canisters[0]["pos"].copy() if t.canisters else c.pos
+        c.speed = 0.0
+        seen["hold0"] = c.cargo
+        meadow = next(w for w in game.worlds if w.name == "Meadowreach")
+        seen["refused"] = not t.can_dock(meadow)
+
+    def scooped(view, g):
+        game = g["game"]
+        seen["scooped"] = game.craft.cargo > seen.get("hold0", 0)
+        meadow = next(w for w in game.worlds if w.name == "Meadowreach")
+        _near(game, meadow)
+        game.use()
+        seen["kept_out"] = game.docked is None
+        game.goto(2, came_from=0)
+
+    def haven(view, g):
+        game = g["game"]
+        _space_ready(game)
+        t = game.trade
+        for p in game.pirates():
+            p.alive = False
+        lantern = next(s for s in game.stations if s.name == "Black Lantern")
+        seen["lantern_haven"] = t.place_of(lantern)["haven"]
+        _near(game, lantern)
+        t.stars[2] = 2                          # wanted here too: a haven still lets you in
+        game.use()
+        seen["haven_dock"] = game.docked is lantern
+        seen["contraband"] = t.here().trades("weapons")
+        cost = t.clear_cost()
+        game.player.gold = 30000
+        seen["cleared"] = cost > 0 and t.clear_record() and not t.wanted() and not t.stars \
+            and game.player.gold == 30000 - cost
+        seen["raids"] = sum(1 for m in t.board(lantern) if m["kind"] == "raid")
+        t.notoriety = 3
+        game.undock()
+        p = game.spawn_pirate("fighter", near=game.craft.pos + np.array([150.0, 0.0, 0.0], dtype=np.float32))
+        p.angry = False
+        seen["friend"] = t.pirate_friend() and t.pirate_target(p, 1300.0) is not game.craft
+        p.provoked = True
+        seen["provoked"] = t.pirate_target(p, 1300.0) is not None
+        p.alive = False
+        t.missions.append({"id": "test#2", "kind": "delivery", "to": "0:Ironhollow", "amount": 10, "reward": 900,
+                           "text": "Carry sealed cargo", "count": 0, "done": 0})
+        game.craft.hold["sealed#test#2"] = 10
+        game.craft.hurt(1e9)
+        seen["dead"] = game.state == "dead"
+
+    def respawn(view, g):
+        game = g["game"]
+        game.respawn_now()
+        _space_ready(game)
+        t = game.trade
+        seen["respawned"] = game.state == "play" and game.craft.alive and game.craft.cargo == 0 and not t.missions
+        seen["errors"] = game.scripts.errors
+        game.keys.tapped.add("escape")
+
+    r = harness.run(program("play_trade.py", PLAYSPACE.replace('"hollowstar"', '"farhaul"') % {"work": WORK}),
+                    frames=130, size=(960, 560),
+                    script={3: [start], 20: [deliver], 30: [crime], 40: [scooped], 50: [haven], 80: [respawn]},
+                    save={12: shot("trade_market.png"), 25: shot("trade_yard.png"), 36: shot("trade_crime.png"),
+                          60: shot("trade_haven.png")})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("trade: plays until stopped", 80 <= r.frames < 130, r.frames)
+    check("trade: starts in the Wren, a courier with a hold", seen.get("ship") == ("Wren", "courier", 120), seen)
+    check("trade: two worlds to land on, traders and police", seen.get("worlds") == ["Ironhollow", "Meadowreach"]
+          and seen.get("npcs") == ["police", "trader"], seen)
+    check("trade: USE lands on a world", seen.get("usable") and seen.get("docked"), seen)
+    check("trade: buying fills the hold and costs credits", seen.get("economy") == "agricultural"
+          and seen.get("bought") and seen.get("paid", 0) >= 20 * seen.get("price", 1), seen)
+    check("trade: buying raises the price; selling pays", seen.get("dearer") and seen.get("sold"), seen)
+    check("trade: no contraband at a lawful market", seen.get("no_weapons"), seen)
+    check("trade: a mission board", seen.get("board", 0) >= 1 and seen.get("board_again"), seen)
+    check("trade: a parcel goes in the hold and pays on arrival", seen.get("accepted") and seen.get("delivered"),
+          seen)
+    check("trade: an industrial world sells the battleboat; the cargo comes along", seen.get("brawler")
+          and seen.get("battleboat") == ("battleboat", 15, 2), seen)
+    check("trade: police and traders are friends until you shoot", seen.get("lawful"), seen)
+    check("trade: destroying a trader makes you wanted and spills its cargo", seen.get("wanted", 0) >= 3
+          and seen.get("police_hostile") and seen.get("canisters", 0) >= 1 and seen.get("notoriety") == 1, seen)
+    check("trade: canisters are scooped up", seen.get("scooped"), seen)
+    check("trade: lawful places turn a wanted ship away", seen.get("refused") and seen.get("kept_out"), seen)
+    check("trade: the haven docks anyone, deals contraband and clears records", seen.get("lantern_haven")
+          and seen.get("haven_dock") and seen.get("contraband") and seen.get("cleared"), seen)
+    check("trade: the haven posts raids", seen.get("raids", 0) >= 1, seen)
+    check("trade: pirates leave a known pirate be, until shot at", seen.get("friend") and seen.get("provoked"),
+          seen)
+    check("trade: a lost ship loses its cargo and those missions", seen.get("dead") and seen.get("respawned"), seen)
+    check("trade: no script errors", not seen.get("errors"), seen.get("errors"))
+    for name in ("trade_market.png", "trade_crime.png", "trade_haven.png"):
+        check(f"trade: {name} is drawn", busy(shot(name)) > 10)
+
+
+
+def test_space_carrier():
+    """Farhaul's superfreighter (maker.space_carrier): bought to orbit, docked with, flown (no station docking),
+    ships launched from its bay, cargo moved, drones launched, recalled and built, crippled and repaired, and
+    walked aboard."""
+    seen = {}
+
+    def start(view, g):
+        game = g["game"]
+        _space_ready(game)
+        for p in game.pirates():
+            p.alive = False
+        iron = next(w for w in game.worlds if w.name == "Ironhollow")
+        _near(game, iron)
+        game.use()
+        barge = next(d for d in game.project.data["ships"]["designs"] if d["name"] == "Hearthbarge")
+        seen["is_carrier"] = space_carrier.is_carrier(barge) and space_carrier.is_capital(barge)
+        game.player.gold = 200000
+        seen["bought"] = game.buy_carrier(barge) is not False and game.carrier is not None
+        k = game.carrier
+        seen["paid"] = 200000 - game.player.gold
+        seen["still_wren"] = game.ships.ship.get("name") == "Wren"
+        seen["stats"] = (k.ports, k.drone_cap, k.control, k.drones)
+
+    def dock(view, g):
+        game = g["game"]
+        k = game.carrier
+        game.undock()
+        game.craft.hold.clear()
+        game.craft.hold["food"] = 12
+        game.craft.hull = game.craft.max_hull * 0.5
+        game.craft.pos = (k.craft.pos + np.array([0.0, 0.0, k.craft.radius + 60.0], dtype=np.float32))
+        game.craft.speed = 0.0
+        seen["usable"] = game.usable() is k.dock
+        game.use()
+        seen["docked"] = game.docked is k.dock
+        seen["moved"] = k.move("food", 8, True) == 8 and k.craft.hold.get("food") == 8 \
+            and game.craft.hold.get("food") == 4
+        cost = k.repair_cost()
+        gold = game.player.gold
+        seen["repaired"] = cost > 0 and k.repair() and game.player.gold == gold - cost \
+            and game.craft.hull == game.craft.max_hull
+
+    def helm(view, g):
+        game = g["game"]
+        k = game.carrier
+        seen["boarded"] = k.board() and k.flown and game.craft is k.craft and len(k.bay) == 1 \
+            and k.bay[0]["design"].get("name") == "Wren" and game.docked is None
+        meadow = next(w for w in game.worlds if w.name == "Meadowreach")
+        _near(game, meadow, gap=k.craft.radius + 40.0)
+        game.use()
+        seen["refused"] = game.docked is None
+        game.bay_open = True
+
+    def drones(view, g):
+        game = g["game"]
+        k = game.carrier
+        game.bay_open = False
+        out = [k.launch_drone() for _ in range(5)]
+        seen["launched"] = (sum(1 for d in out if d is not None), len(k.active), k.drones)
+        foe = game.spawn_pirate("fighter", near=game.craft.pos + np.array([300.0, 0.0, 0.0], dtype=np.float32))
+        seen["foe"] = foe
+
+    def fight(view, g):
+        game = g["game"]
+        k = game.carrier
+        foe = seen.pop("foe")
+        seen["drones_fought"] = foe.hull < foe.max_hull or not foe.alive or foe.shield < foe.max_shield
+        foe.alive = False
+        lost = k.active[0]
+        lost.hurt(1e9)
+        k.recall()
+        seen["recalling"] = all(d.recalled for d in k.active)
+
+    def recalled(view, g):
+        game = g["game"]
+        k = game.carrier
+        k.stow_all()
+        seen["stowed"] = (len(k.active), k.drones)
+        gold = game.player.gold
+        seen["built"] = k.build_drone() and k.drones == 8 and game.player.gold == gold - space_carrier.DRONE_COST
+        seen["full"] = not k.build_drone()
+        wren = k.bay[0]
+        seen["launch"] = k.launch(wren) and game.ships.ship.get("name") == "Wren" and not k.flown \
+            and k.parked_here() and not k.bay
+
+    def cripple(view, g):
+        game = g["game"]
+        k = game.carrier
+        k.craft.hurt(1e9)
+        seen["crippled"] = k.crippled and k.craft.alive and game.state == "play"
+        game.player.gold = 100000
+        seen["mended"] = k.repair() and not k.crippled
+        game.craft.pos = (k.craft.pos + np.array([0.0, 0.0, k.craft.radius + 60.0], dtype=np.float32))
+        game.use()
+        game.walk_aboard()
+        seen["walking"] = game.walk is not None
+
+    def aboard(view, g):
+        game = g["game"]
+        w = game.walk
+        seen["walk_state"] = w.game.state if w is not None else None
+        if w is not None and w.game.state == "play":
+            wg = w.game
+            seen["crew"] = sorted(e.name for e in wg.entities if getattr(e, "kind", "") == "npc")
+            seen["ships_aboard"] = sum(1 for e in wg.entities if getattr(e, "kind", "") == "prop")
+            ex = next(e for e in wg.entities if getattr(e, "kind", "") == "exit")
+            wg.player.pos = ex.pos.copy()
+
+    def back(view, g):
+        game = g["game"]
+        seen["back"] = game.walk is None and game.state == "play"
+        seen["errors"] = game.scripts.errors
+        game.undock()
+        game.keys.tapped.add("escape")
+
+    r = harness.run(program("play_carrier.py", PLAYSPACE.replace('"hollowstar"', '"farhaul"') % {"work": WORK}),
+                    frames=150, size=(960, 560),
+                    script={3: [start], 8: [dock], 16: [helm], 24: [drones], 60: [fight], 64: [recalled],
+                            72: [cripple], 100: [aboard], 112: [back]},
+                    save={14: shot("carrier_bay.png"), 22: shot("carrier_helm.png"), 40: shot("carrier_drones.png"),
+                          95: shot("carrier_aboard.png")})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("carrier: plays until stopped", 112 <= r.frames < 150, r.frames)
+    check("carrier: the Hearthbarge is a capital carrier", seen.get("is_carrier"), seen)
+    check("carrier: bought outright, delivered to orbit; you keep your ship", seen.get("bought")
+          and seen.get("paid", 0) >= 90000 and seen.get("still_wren"), seen)
+    check("carrier: three ports, eight drones, four flown at once", seen.get("stats") == (3, 8, 4, 8), seen)
+    check("carrier: USE docks with it", seen.get("usable") and seen.get("docked"), seen)
+    check("carrier: cargo moves between the holds; repairs", seen.get("moved") and seen.get("repaired"), seen)
+    check("carrier: taking the helm lands your ship in the bay", seen.get("boarded"), seen)
+    check("carrier: a capital ship can't land on a world", seen.get("refused"), seen)
+    check("carrier: four drones out at once", seen.get("launched") == (4, 4, 4), seen)
+    check("carrier: drones attack pirates", seen.get("drones_fought"), seen)
+    check("carrier: recalled and stowed; a lost drone is gone", seen.get("recalling")
+          and seen.get("stowed") == (0, 7), seen)
+    check("carrier: the bay builds drones up to its room", seen.get("built") and seen.get("full"), seen)
+    check("carrier: a ship launches from the bay; the carrier stays", seen.get("launch"), seen)
+    check("carrier: crippled at zero hull, never lost; repaired", seen.get("crippled") and seen.get("mended"), seen)
+    check("carrier: walking aboard: its crew and your ships", seen.get("walking") and seen.get("walk_state") == "play"
+          and len(seen.get("crew", [])) == 4 and seen.get("ships_aboard", 0) >= 1, seen)
+    check("carrier: the hatch brings you back", seen.get("back"), seen)
+    check("carrier: no script errors", not seen.get("errors"), seen.get("errors"))
+    for name in ("carrier_bay.png", "carrier_helm.png", "carrier_drones.png", "carrier_aboard.png"):
+        check(f"carrier: {name} is drawn", busy(shot(name)) > 10)
+
+def sp_docks(plan):
+    from andopy_gui.maker import space
+    return space.docks(plan)
+
+
+def test_editor_space():
+    games = os.path.join(WORK, "games_space")
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("hollowstar", "hollowstar")
+
+    def design(view, g):
+        from andopy_gui import touch
+        ed = g["app"].editor
+        d = ed.space
+        seen["designer"] = d is not None and ed.map_side is d and ed.tab in ("Game", "Galaxy", "Ships", "Scripts")
+        ed.tab = "Galaxy"
+        f = ed.frame_
+        pts = d._galaxy_points(f)
+        x, y = pts[4][:2]
+        t = touch.Finger(5, x, y, 0.0)
+        ed._down(t)
+        t.down = False
+        ed._up(t)
+        seen["picked"] = d.sel == 4
+
+    def system(view, g):
+        d = g["app"].editor.space
+        d.view = "system"
+        d.st["trade"]["on"] = True             # the markets and hand-set worlds draw in the Galaxy tab
+        d.st["trade"]["systems"] = [None] * d.sel + [{"planets": [{"name": "Tidewell", "economy": "hightech"}],
+                                                      "outposts": [{"name": "Burrow", "economy": "haven",
+                                                                    "haven": True}]}]
+
+    def traded(view, g):
+        d = g["app"].editor.space
+        plan = d.plan()
+        seen["hand_set"] = sorted((x["name"], x["economy"]) for x in sp_docks(plan) if x["name"] in
+                                  ("Tidewell", "Burrow"))
+
+    def play(view, g):
+        ed = g["app"].editor
+        ed.space.st["trade"]["on"] = False
+        ed.space.view = "galaxy"
+        ed.play(0, here=True)
+        seen["playing"] = ed.game is not None and not ed.region.enabled
+
+    def playing(view, g):
+        game = g["app"].editor.game
+        _space_ready(game)
+        seen["here"] = game.index == 4 and game.state == "play"
+
+    def stop(view, g):
+        g["app"].editor.game.keys.tapped.add("escape")
+
+    def back(view, g):
+        ed = g["app"].editor
+        seen["back"] = ed.game is None and ed.region.enabled
+
+    harness.run(program("edit_space.py", EDIT % {"games": games}), frames=80, size=(1000, 620),
+                save={18: shot("maker_space.png"), 28: shot("maker_space_system.png"),
+                      50: shot("maker_space_play.png")},
+                script={5: [start], 15: [design], 22: [system], 30: [traded], 35: [play], 40: [playing],
+                        60: [stop], 66: [back]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("editor space: a space game opens in its designer", seen.get("designer"), seen)
+    check("editor space: a tap on the galaxy map picks a system", seen.get("picked"), seen)
+    check("editor space: hand-set worlds and outposts trade", seen.get("hand_set") == [("Burrow", "haven"),
+                                                                                       ("Tidewell", "hightech")], seen)
+    check("editor space: play here starts in the picked system", seen.get("playing") and seen.get("here"), seen)
+    check("editor space: Esc comes back to the editor", seen.get("back"), seen)
+    for name in ("maker_space.png", "maker_space_system.png", "maker_space_play.png"):
+        check(f"editor space: {name} is drawn", busy(shot(name)) > 10)
+
+
 def main():
     for t in (test_project, test_world, test_crypt, test_village, test_contact, test_skirmish, test_frozen,
               test_ice_walk, test_ice_route, test_ice_foes, test_block_ice, test_frontier, test_homestead, test_delve,
-              test_works, test_works_map, test_claim, test_editor, test_editor_map, test_export, test_example):
+              test_works, test_works_map, test_claim, test_editor, test_editor_map, test_shipyard, test_editor_ships,
+              test_rpg2d, test_editor_rpg2d, test_space, test_space_trade, test_space_carrier, test_editor_space,
+              test_export, test_example):
         print("--", t.__name__)
         try:
             t()

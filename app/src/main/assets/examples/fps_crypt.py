@@ -11,6 +11,8 @@ import random
 
 import numpy as np
 from andopy_gui import gl, imgui, procgen, scene, touch
+from andopy_gui import hud as hudkit
+from procibattle import adaptive
 from procibattle import dungeon as layouts
 from procibattle.kits import dungeon as kit
 from procibattle.mesh import Mesh as PMesh
@@ -159,7 +161,7 @@ def new_level(variant, seed, depth):
         cx, cy = rng.choice(cells)
         kind = min(rng.randrange(2 + depth), len(FOES) - 1)
         _, _, hp, speed, dmg, _ = FOES[kind]
-        foes.append({"kind": kind, "hp": hp + depth // 2, "speed": speed, "dmg": dmg,
+        foes.append({"kind": kind, "hp": (hp + depth // 2) * 10, "speed": speed, "dmg": dmg,
                      "pos": np.array([(cx + 0.5) * C, 0.0, (cy + 0.5) * C]), "yaw": rng.uniform(0, 360),
                      "state": "idle", "t": rng.random(), "cool": 0.0, "hit": 0.0})
         foe_rig(kind)
@@ -180,7 +182,7 @@ def new_level(variant, seed, depth):
     gpu["staff"].play("draw")
     yield 0.97, "Tuning the dungeon's music"
     if not music:
-        music["tune"] = procgen.Music("dungeon", seed)
+        music["tune"] = procgen.AdaptiveMusic("dungeon", seed)   # calm, then danger as foes close in
         music["air"] = procgen.play("amb_dungeon", 0.35, loop=True)
     # start beside the stairs you came down, facing away from them
     sx, sy = d.start
@@ -192,8 +194,10 @@ def new_level(variant, seed, depth):
                 pos=np.array([(sx + ax + 0.5) * C, 0.0, (sy + ay + 0.5) * C]),
                 yaw=math.degrees(math.atan2(-ax, -ay)), pitch=0.0, bob=0.0,
                 seen=set(), flow={}, flow_from=None, hurt=0.0, cool=0.0, msg="", msg_t=0.0, time=0.0,
-                fx=procgen.Effects(), step_t=0.0)
+                fx=procgen.Effects(), step_t=0.0, numbers=hudkit.DamageNumbers(seed=seed), arcs=hudkit.DamageArcs(),
+                spread=hudkit.Spread(rest=6, most=26), hit_t=0.0, kill=False)
     game.setdefault("hp", 100)
+    game["ghost"] = hudkit.GhostBar(game["hp"], 100)
     game.setdefault("gold", 0)
     say(f"Depth {depth}: {variant}. Find the stairs down.")
 
@@ -293,6 +297,7 @@ def step(dt):
         s["bolts"].append({"pos": s["pos"] + (0, EYE - 0.15, 0) + right * 0.15 + aim * 0.9, "vel": aim * 18.0,
                            "life": 2.0})
         s["cool"] = 0.45
+        s["spread"].kick()
         gpu["staff"].play("cast")
         procgen.play("magic_bolt", 0.7, random.uniform(0.95, 1.08))
     for b in list(s["bolts"]):
@@ -314,7 +319,11 @@ def step(dt):
                     gpu["marks"].add("scorch", at[0], at[2], size=0.8)
                 procgen.play("arrow_hit", 0.5, 1.4, at=at, camera=cam)
             if hit:
-                hit["hp"] -= 1
+                crit = random.random() < 0.1
+                dmg = random.randint(8, 12) * (2 if crit else 1)
+                hit["hp"] -= dmg
+                s["numbers"].add(hit["pos"] + (0, 1.3, 0), dmg, "crit" if crit else "damage", target=id(hit))
+                s["hit_t"], s["kill"] = 0.25, hit["hp"] <= 0
                 hit["hit"] = 0.2
                 if hit["state"] == "idle":
                     voice(hit, "alert")
@@ -372,9 +381,15 @@ def step(dt):
                 if foe["t"] > length * 0.5 and not foe["struck"]:
                     foe["struck"] = True
                     if dist < 1.8:
+                        s["arcs"].add(foe["pos"], s["pos"], foe["dmg"])
                         hurt(foe["dmg"], f"A {FOES[foe['kind']][1].replace('_', ' ')} hits you")
                 if foe["t"] >= length:
                     foe["state"], foe["cool"] = "chase", 0.6
+    hunting = [f for f in s["foes"] if f["state"] in ("chase", "attack")]
+    close = sum(1 for f in hunting if np.hypot(*(s["pos"] - f["pos"])[[0, 2]]) < 4.0)
+    if hunting and "tune" in music:                    # the music follows the danger
+        music["tune"].threat(adaptive.danger(near=len(hunting), attacking=close, spotted=True,
+                                             health=game.get("hp", 100) / 100))
     for a in s["foes"]:  # keep them apart
         for b in s["foes"]:
             if a is not b and a["state"] != "dead" and b["state"] != "dead":
@@ -424,6 +439,11 @@ def step(dt):
         procgen.play("coin", 0.7, 0.9)
         say(f"The chest holds {found} gold")
     s["hurt"] = max(0.0, s["hurt"] - dt)
+    for part in ("numbers", "arcs", "spread", "ghost"):  # the HUD's bookkeeping
+        s[part].step(dt)
+    s["spread"].moving(speed / 4.2)
+    s["ghost"].set(max(0.0, s["hp"]))
+    s["hit_t"] = max(0.0, s["hit_t"] - dt)
     ex, ey = s["d"].exit
     if math.hypot(s["pos"][0] - (ex + 0.5) * C, s["pos"][2] - (ey + 0.5) * C) < 0.9:
         s["state"] = "down"
@@ -499,15 +519,27 @@ def hud(f):
     if s["hurt"] > 0:
         dl.add_rect_filled((0, 0), (w, h), imgui.color_u32(0.8, 0, 0, s["hurt"]))
     cx, cy = w / 2, h / 2
-    dl.add_line((cx - 10, cy), (cx + 10, cy), imgui.color_u32(1, 1, 1, 0.7), 2)
-    dl.add_line((cx, cy - 10), (cx, cy + 10), imgui.color_u32(1, 1, 1, 0.7), 2)
+    look_yaw = s["yaw"] + 180  # the way you face, as a bearing
+    hudkit.damage_arcs(dl, (cx, cy), min(w, h) * 0.28, s["arcs"].arcs(look_yaw))
+    hudkit.crosshair(dl, (cx, cy), "cross_dot", s["spread"].value, alpha=0.85)
+    if s["hit_t"] > 0:
+        hudkit.hit_marker(dl, (cx, cy), s["hit_t"] / 0.25, s["kill"])
+    hudkit.damage_numbers(dl, cam, f, s["numbers"])
+    d = s["d"]
+    stairs = []
+    if d.exit in s["seen"]:  # once seen, the stairs down get a marker and a place on the compass
+        spot = ((d.exit[0] + 0.5) * C, 0.8, (d.exit[1] + 0.5) * C)
+        stairs = [{"pos": spot, "label": "STAIRS", "colour": (90, 240, 120)}]
+        far = math.hypot(spot[0] - s["pos"][0], spot[2] - s["pos"][2])
+        hudkit.marker(dl, cam, f, spot, "STAIRS", (90, 240, 120), far)
+    half = min(170.0, w * 0.2)
+    hudkit.compass(dl, (cx - half, 8, cx + half, 32), look_yaw, stairs, (s["pos"][0], s["pos"][2]))
     for btn, label in ((fire_btn, "FIRE"), (use_btn, "USE")):
         x0, y0, x1, y1 = btn.rect()
         dl.add_circle_filled(((x0 + x1) / 2, (y0 + y1) / 2), min(x1 - x0, y1 - y0) * 0.35,
                              imgui.color_u32(1, 1, 1, 0.25 if btn.held else 0.12))
         dl.add_text(((x0 + x1) / 2 - 16, (y0 + y1) / 2 - 7), imgui.color_u32(1, 1, 1, 0.8), label)
     # minimap: the cells you've seen
-    d = s["d"]
     k = max(3.0, min(w, h) * 0.22 / d.width)
     ox, oy = w - d.width * k - 12, 12
     dl.add_rect_filled((ox - 4, oy - 4), (ox + d.width * k + 4, oy + d.height * k + 4), imgui.color_u32(0, 0, 0, 0.45))
@@ -530,9 +562,10 @@ def hud(f):
                 | imgui.WindowFlags_.no_inputs)
     left = sum(1 for foe in s["foes"] if foe["state"] != "dead")
     imgui.text(f"Depth {s['depth']}   Gold {s['gold']}   Foes left {left}")
-    imgui.push_style_color(imgui.Col_.plot_histogram, (0.8, 0.15, 0.15, 1))
-    imgui.progress_bar(max(0.0, s["hp"]) / 100, (220, 0), f"{max(0, int(s['hp']))} / 100")
-    imgui.pop_style_color()
+    imgui.dummy((220, 18))  # the health bar, with a ghost that drains after a hit
+    (x0, y0), (x1, y1) = imgui.get_item_rect_min(), imgui.get_item_rect_max()
+    hudkit.bar(imgui.get_window_draw_list(), (x0 + 2, y0 + 2, x1 - 2, y1 - 2), s["ghost"].fraction,
+               s["ghost"].ghost_fraction, segments=10, label=f"{max(0, int(s['hp']))} / 100")
     if s["msg_t"] > 0:
         imgui.text(s["msg"])
     if s.get("near_chest") is not None:
@@ -550,9 +583,9 @@ def centred_window(f, title, width=360):
 def draw(f):
     if not gpu:
         gpu["ball"] = scene.Mesh.sphere(1.0, 10, 6)
-    if "tune" in music:
-        music["tune"].update()
     dt = min(f.dt, 0.05)
+    if "tune" in music:
+        music["tune"].update(dt if game.get("state") == "play" else 0.0)
     state = game["state"]
     if state == "loading":
         if "loader" not in game:

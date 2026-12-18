@@ -138,6 +138,89 @@ gl.run(view, draw)
   school_outdoor, school_indoor): `meta["water"]` gives each pool's rect, surface and floor for
   swimming. `meta["extent"]` is the site. Pieces alone: `sports/furniture` (soccer_goal,
   uprights, basketball_hoop, floodlight, starting_block, diving_tower, ...).
+- Racing (sports atlas): `procibattle.racetrack.Track(style, seed)` (circuit, street, oval, kart,
+  rally) is a closed track: `point(s, lateral)`, `yaw(s)`, `locate(pos)`, `under(s, lateral)` (the
+  surface under a wheel), `ground(points)` (the land's height), `grid(n)`, `racing_line(class)`,
+  `scenery(seed)` (placements), `image(size)` and `map_xy(pos)` for a minimap. `Racer` is an
+  arcade car (`control(throttle, brake, steer)`; Race steps it), `Driver(track, racer, skill)` an AI
+  (`drive()` gives the controls), `Race(track, racers, laps)` counts laps and places, with events
+  from `pop_events()`. Models: `racing/track`, `racing/ground`, `racing/car` (formula, gt, touring,
+  stock, kart, rally; wheels roll on `meta["joints"]` and steer with `Rig.draw(turn=...)`),
+  `racing/gantry` (`lit=` 0-5 start lights), `grandstand`, `pit_building`, `billboard`, `marshal_post`,
+  `light_tower`, `tyre_stack`, `podium`, `venue`. Sounds: loops engine_race, tyre_squeal and
+  amb_crowd, plus car_crash, start_beep, start_go and crowd_cheer.
+- 2D platformers: `procibattle.platformer.generate(theme, seed, length, difficulty, movers)` (meadow,
+  cavern, castle, frost, desert) gives a `Level`, proven playable by its planner: `grid` rows of tile
+  characters (`#` ground, `I` ice, `X` stone, `B` brick, `$` bonus block, `U` used, `=` one-way
+  ledge, `H` ladder, `^` spikes, `~`/`w` liquid), `entities` (start, goal, checkpoint, coin, gem,
+  spring, platform, enemy, decor), `hit_block(c, r)` and `platforms(t)`. `Body(x, y)` is the player's
+  physics in tiles (`step(dt, lv, move, jump, climb, platforms)` returns events: jump, land, bump,
+  spring, hurt, dead); `Foe(e)` walks, hops, flies or shoots (`touch(body)`: stomp or hurt); `Bot`
+  plays a level for attract modes. Art: `tileset(theme, tile)` (one image, `info["index"]` by
+  name, `tile_name(lv, c, r)` says which), `render_tiles`, `backdrop(theme, w, h)` (parallax
+  layers), `player_sheet(variant, tile)` and `enemy_sheet(asset, variant, tile)` (side-view
+  Sheet2D sheets). Sounds: jump, stomp, bump, spring, gem.
+- Cards, boards and puzzles: `procibattle.puzzles` (`sudoku(seed, clues)` with exactly one answer,
+  `nonogram`, `jigsaw(image, cols, rows)` with RGBA pieces and `snap`, `picture()` to cut, `sliding`,
+  `match3` whose `swap(a, b)` returns cascade steps, `gem_images`, `wordsearch`, `minesweeper`,
+  `maze`); `procibattle.cards` (`deck`, `card_face(rank, suit, w, figures=True)`, `card_back`,
+  `deck_sheet(w)` with `info["cards"][name]` rects, `game_card(title, text, cost, stats, art)`,
+  `Klondike` with `cards_at`, `move`, `draw`, `undo`, `hint`, `play`); `procibattle.boardgames`
+  (`Draughts`, `Reversi`, `FourRow`; `best(game, depth, blunder=)`). The `tabletop` kit: dice d4 to
+  d20 (`face_up(model, matrix)`, a `roll` clip), chess, draughts, go stones, meeples, boards with
+  `meta["squares"]`, hex terrain tiles, cards, chips, a table, `chess_set`. Sounds: card_flip,
+  card_slide, shuffle, piece_tap, dice_roll, chips, match_chime.
+- Cutscenes: `procibattle.cutscene` (`Timeline.add(shot, "cut"|"blend"|"dip")`; shots `orbit`,
+  `dolly`, `crane`, `push_in(vertigo=True)`, `flyby`, `establishing`, `over_shoulder`, `two_shot`,
+  `follow(actor)`, `track_flyover(track)`; `subtitle`, `cue`, `fade_in/out`, letterbox, `ground` to
+  keep it above the land; whole ones: `intro`, `dialogue(a, b, lines, names)` with a `voice` cue per
+  line, `track_intro(track)`). `procgen.Cutscene(timeline, on_cue=)`: `update(cam, dt, actors)` moves
+  the camera and fires cues ("sound" cues play), `overlay(f)` draws bars, fades and subtitles after
+  `ui.new_frame`, `skip()` on a tap. `apexridge_racing.py` opens each race with `track_intro`.
+- HUD extras: `from andopy_gui import hud` draws on an ImGui draw list (`dl =
+  imgui.get_foreground_draw_list()` after `ui.new_frame`): `crosshair(dl, centre, style, spread)`,
+  `hit_marker(dl, centre, fresh, kill)`, `compass(dl, rect, yaw, things, origin)` (things: dicts with
+  "pos", "label", "colour"), `radar(dl, centre, radius, yaw, origin, things, reach, sweep)`, `gauge(dl,
+  centre, radius, value, lo, hi, red, label)`, `bar(dl, rect, fraction, ghost)`, `damage_arcs(dl,
+  centre, radius, arcs)`, `marker(dl, cam, f, point, label, colour, distance)` (pinned to the edge
+  when off screen), `damage_numbers(dl, cam, f, numbers)`, `cooldown`, `feed`, `keycap(dl, pos, "E",
+  hint=)`, `status_icons(dl, pos, ["poison", ...])`. The bookkeeping is `procibattle.hud`'s:
+  `DamageNumbers().add(pos, amount, "crit", target=)`, `GhostBar(value, max).set(v)`,
+  `DamageArcs().add(from, me, amount)` then `.arcs(yaw)`, `Spread().kick()`, `Feed`, `Cooldown`;
+  `.step(dt)` each one per frame. Yaw is a bearing (0 along +z, 90 along +x). `fps_crypt.py` uses them.
+- Quests and talk: `procibattle.story`. `chain(seed, level, arc)` (relic, cult, heir, feud) gives a
+  storyline: `cast`, `places`, `quests`, `talks` ({name: tree}), `endings`, `minion`, `villain`. A
+  middle choice sends it one way or another. `state = story.new_game(chain, gold, stats={"charm": 2})`
+  (flags, gold, items, rep, `state.journal`). `story.Conversation(tree, state)`: `.speaker`,
+  `.text`, `.options` (skill-check odds in labels), `.choose(i)`, `.done`. Write trees by hand with
+  `story.parse(script)` (`@node`, `Name: line | alt`, `> [if gold>=5] [do gold-5; set:paid] Pay -> n`,
+  `[check charm 2 fail=n]`, `-> END`). `state.journal.notify("kill", target)` / "find" / "reach";
+  `journal.log()`; `story.ending(chain, state)`. On screen: `from andopy_gui import talk`:
+  `box = talk.Dialogue()`, `box.open(conv)`, `box.draw(f, dt, tapped)` (a line types out, keys 1-9
+  answer), `box.take_events()`; `talk.journal(state.journal, pos, width)`; `talk.news(journal,
+  hud_feed)`. `lanternwick_tales.py` is a whole story game on them; `rpg_village.py` puts
+  hand-written quests and talk scripts on them, ticking objectives off with `journal.notify`,
+  and voices its villagers by role (`voices.ROLE_KINDS`, `voices.PERSONALITY_MOODS`).
+- Made-up voices: `procibattle.voices`. `lang = voices.Language(seed, style)` (soft, harsh, bright,
+  round, hiss, sing): `lang.translate(text)`, `lang.name(seed)`. `voices.voice(kind, seed)` (child,
+  woman, man, elder, giant, goblin, sprite, robot, ghost, beast), `voices.voice_for(name)`,
+  `voices.cast(chain)` ({name: (Voice, mood)}). `sp = voices.speak(text, voice, lang, mood="angry")`:
+  `.audio` (float32, 22050 Hz), `.made`, `.words`, `.chars_at(t)`, `.mouth(fps)`.
+  `voices.emote("laugh", voice)` (giggle, sigh, gasp, hmm, yes, no, huh, ow, cheer, grumble, scream),
+  `voices.blips(voice)`. Play samples with `procgen.play_samples(sp.audio)`. In a talk box:
+  `talk.Dialogue(voices=talk.Voices(lang, voices.cast(chain), mode="speak"))` (or `"blip"`); the
+  text types out in time with the voice; `Voices.emote(speaker, "laugh")`.
+- Radio barks: `b = voices.Barks(voice, lang, lines=None, radio=True, moods=None, seed)` (lines
+  {event: [lines]}, default `voices.BARKS`: select, move, attack, done, hurt, base, lost, ready,
+  built, kill, win, lose; `{words}` filled in): `b.say("move")` -> Speech, never the same line twice
+  running, made once and kept; `voices.radio(audio)` makes any audio sound like a handset. On screen
+  `radio = talk.Radio(gap=6.0, priority={event: n})`: `radio.say(b, "hurt", "Tank", answer=False,
+  rest=10.0, **words)` queues a line (dropped if something more urgent is on air or the speaker said
+  it lately; synthesis runs on a worker thread), `radio.update(dt)` each frame, `radio.draw(f, pos,
+  width)` the subtitle, `radio.mode` "speak", "text" or "off", `radio.asked` / `.said`. Used by
+  `rts_skirmish.py`, `galactic_dominion.py`, `apexridge_racing.py`, `saltreach_isles.py`,
+  `ashen_spiral.py` (plain voices: `radio=False`) and the maker space runtime (`game.hail(who, kind,
+  event)`).
 - Emergency (emergency atlas): `walkable/hospital` (clinic, community, general with a roof
   helipad, abandoned): an emergency department with an ambulance bay, imaging, theatres, wards,
   ICU. `walkable/station` (fire_volunteer, fire_station, fire_hq, ambulance_station,
@@ -166,6 +249,26 @@ gl.run(view, draw)
   door); spots `gangway` / `hatch`. Encounter pools `ship`, `modern`, `cyber`, `derelict`. Also
   `ship/furniture`, `ship/boat` (rowboat, sailboat, lifeboat, speedboat), `spaceship/furniture`,
   `spaceship/craft` (fighter, interceptor, pod, drone).
+- Aircraft and boats: `procibattle.craft`. `craft.AIRCRAFT` (16: highwing, lowwing, biplane, floatplane,
+  flying_boat, glider, fighter, airliner, cargo, light_heli, utility_heli, tandem_heli, gyrocopter,
+  vtol, airship, balloon) and `craft.BOATS` (22: raft, dugout, outrigger, reedboat, longship, junk, dhow,
+  kayak, canoe, dinghy, catamaran, rib, fishing, tug, ferry, motor_yacht, jetski, hovercraft, hydrofoil,
+  skimmer, submarine, bioskiff) give sizes, speeds, rates, seats, `lands_on` and `sound`.
+  `f = craft.Flight(kind, pos, yaw, ground=fn(x, z) -> (h, is_water), wind=(x, z))`;
+  `f.step(dt, throttle, pitch, roll, yaw, lift)` returns events (takeoff, touchdown, stall, crash,
+  splash); read `pos`, `yaw`/`pitch`/`roll` (degrees), `speed`, `altitude`, `state`. Helicopters
+  hover at `lift` 0.5. `sea = craft.Sea(seed, state 0-6, wind=(from_deg, speed))`, `sea.height(x, z, t)`;
+  `b = craft.Boat(kind, sea, pos=(x, z), heading, land=fn(x, z) -> height or None)`,
+  `b.step(dt, throttle, rudder, dive)`: `x`, `z`, `y` (the water at it), `heading`, `pitch`, `roll`,
+  `sail`, `state` (afloat, foiling, hovering, submerged, aground, swamped). AI:
+  `f.step(dt, **craft.autopilot(f, altitude, heading))`, `b.step(dt, **craft.helm(b, heading))`.
+  Models (`ship` atlas): `aircraft/plane`, `aircraft/helicopter`, `aircraft/lighter`,
+  `aircraft/airfield` (runway, helipad, hangar, tower, windsock...), `boats/boat` (any BOATS kind),
+  `boats/harbour` (jetty, pontoon, buoys, lighthouse, boathouse, slipway, crane). The nose is +z;
+  draw with `procgen.Rig` at `yaw_matrix(x, y, z, yaw) @ scene.rotate_x(-pitch) @ scene.rotate_z(-roll)`
+  (a boat at `y - meta["waterline"]`), `joints={p: angle}` for `meta["props"]`, `["rotors"]`,
+  `["sails"]` and `rudder`. Sounds `engine_prop`, `engine_heli`, `engine_outboard`, `engine_boat`,
+  `amb_sea`. `saltreach_isles.py` is an island-hopping game on them.
 - Orbitals you walk through and land in: `walkable/orbital` (outpost, station, depot, habitat,
   derelict): octagonal decks, a hangar open to space at the front (+z; no wall or collider across
   the mouth, two or three decks tall) with landing pads, docking airlocks with collars on the
@@ -257,6 +360,26 @@ gl.run(view, draw)
   orbital and crew model refs; `fleet.encounter(f, "patrol"|"raid"|"trader"|...)` ships with stats,
   pilots and a hail; `fleet.npc(f, "trader"|"bounty_hunter"|...)` name, lines, wares or bounty.
   `fleet.presence(galaxy, system)`: what orbits and flies in a system.
+- **Shipyard** (`procibattle.shipyard as sy`): ship designs as JSON, for designers and upgrades.
+  Standard: a class's hull with set slots (`sy.slots(d)`: weapon, turret, engine, reactor, shield,
+  armour, utility, cargo, wings; size S/M/L by class); a slot takes its type at its size or smaller.
+  `d = sy.stock(cls, style, tier=1)` (the fleet loadout; its stats are `fleet.BASE_STATS`),
+  `sy.choices(d, "engine1", era, unlocked)`, `sy.fit(d, slot, part_id)` (a copy), `sy.validate(d, era,
+  unlocked, credits, base)` (problems: fit, power, engine, era, credits), `sy.stats(d)` (hull, shield,
+  speed, turn, power, weapons, dps, cost, threat), `sy.compare(a, b)`, `sy.refit_cost(a, b)` (sells back
+  60%), `sy.build(d)` (model; `meta["slots"]` positions). Parts `sy.PARTS` ("thruster_m2": family, size,
+  tier Mk I-III). Voxel: `v = sy.VoxelShip.stock(cls)`; `place/paint/erase(cells, kind, mirror)`,
+  `add_part(id, cell, facing)`, `skin(side)`, `undo/redo`, `count()` vs `cap` (per class, no slots);
+  kinds hull, armour, glass, thruster, reactor, cargo...; `v.design()` / `VoxelShip.load(d)`, `v.vox()`.
+  Kit `shipyard/ship` (tier, mode standard|voxel), `shipyard/part`.
+  The designer UI is `andopy_gui.shipyard`: `yard = shipyard.Designer(view, ui, design, rules, on_done)`,
+  then `yard.frame(f)` each frame (False once Done/Buy or Cancel; `on_done(design, cost)` or `(None, 0)`).
+  Its panel lists slots with a part picker and the stats' change, or voxel tools (turn, place, paint,
+  erase, part; brush, mirror, coat, undo). Taps on the ship pick slots or edit voxels.
+  `shipyard.Rules.editor()` allows everything free; `Rules.game(base=ship, credits=n, unlocked=ids,
+  era="scifi", max_tier=2)` is a paid refit of the player's ship: parts already on it stay allowed, and
+  Buy waits for a ship that flies and credits to pay. `yard.extra = fn(f)` adds ImGui windows. See
+  `ship_designer.py`; maker games use it for their Ships tab and shipyards (andopy-maker).
 
 ## Drawing
 - `procgen.Static(model)`: everything in one mesh per atlas. Cheapest: scenery, buildings, levels.
@@ -309,6 +432,8 @@ raised again with a note naming the step.
 - Snow that settles, ice on ponds and slippery ground: `andopy_surface` (read the andopy-surface guide):
   `surf = andopy_surface.Surface.from_landscape(land)`, `surf.step(dt, "snow", temp=-8)`,
   `andopy_surface.Cover(surf).draw(r)` after the terrain, `surf.at(x, z).grip` for movement.
+- Pixel art whose pixels stay put as the camera moves: `andopy_texel` (read the andopy-texel guide) splats
+  a `tx.Scene` of Statics into world-space texels; actors go on top with `splatter.actor_renderer()`.
 
 ## Effects, decals, sprites
 - `fx = procgen.Effects()`; `fx.spawn("explosion", pos, size)` plays once; `fire = fx.spawn("fire", pos,
@@ -337,8 +462,14 @@ from under a roof), amb_wind, amb_tavern, amb_dungeon, amb_cave, amb_fire, amb_n
 roof as `sheltered` rises, wind, and quietens it all when `muffled` (underground); `ws.thunder(metres)`
 plays thunder after the time sound takes to come that far (343 m/s): a crack close by, a rumble far off.
 `music = procgen.Music("village"|"tavern"|"dungeon"|"exploration", seed)` renders in the background and
-starts when ready: call `music.update()` each frame, `music.stop()` to fade it. Without audio (a
-desktop) these quietly do nothing. Sounds and atlases are cached on disk per procibattle revision.
+starts when ready: call `music.update()` each frame, `music.stop()` to fade it.
+`tune = procgen.AdaptiveMusic(mood, seed)` (battle, stealth, boss, dungeon, exploration, village,
+tavern) plays `procibattle.adaptive` stems together, in time: `tune.set(rest)`,
+`tune.threat(adaptive.danger(near=, attacking=, spotted=, health=))` lifts it (held, then easing back),
+`tune.calm()`, `tune.stinger("rise"|"hit"|"alert"|"victory"|"defeat")` on the next bar; call
+`tune.update(dt)` each frame (it returns beat, bar, layer and stinger events); `tune.layer`,
+`tune.intensity`. `fps_crypt.py` and `rts_skirmish.py` use it. Without audio (a desktop) these
+quietly do nothing (the conductor still runs). Sounds and atlases are cached on disk per procibattle revision.
 
 ## First person, LOD, wrecks, walkable floors
 - `staff = procgen.Viewmodel("fps/magic", "staff", seed=2)`: `staff.play("cast")`, `staff.update(dt,
@@ -460,6 +591,19 @@ world point's pixel (health bars and names with imgui's draw lists).
   keys and locked doors come from `encounters.place`; foes find you round corners on a field over the
   dungeon map's 2 m cells, which is far cheaper than a path each), `factory_2d.py` (a 2D factory
   from `sprites2d` sheets), `thistlewick_saga.py` and `quillmoor_ascent.py` (2D role-playing games,
-  top-down and isometric, on `andopy_gui.jrpg2d`). All of them use `procgen.Loader`.
+  top-down and isometric, on `andopy_gui.jrpg2d`), `ship_designer.py` (`andopy_gui.shipyard`),
+  `ashen_spiral.py` (a roguelike on `fps_crypt.py`'s lines: `gear` loot weapons held in `fps/gear`
+  viewmodels, perks, bosses, and upgrades kept in a JSON file between runs), `hollowstar_run.py`
+  (a maker space game), `farhaul_traders.py` (a maker space game with trade on) and
+  `galactic_dominion.py` (a galactic RTS on `procibattle.dominion`, the rules with no graphics: a
+  galaxy, a system and a planet view, four races with their own ships and buildings, AI rivals by
+  race and difficulty), and `apexridge_racing.py` (racing on `procibattle.racetrack`: a generated
+  track, its land and scenery, cars as Rigs whose wheels roll and steer, AI drivers, laps and places,
+  and an engine loop whose pitch follows the revs), and `mossmere_leap.py` (a 2D platformer on
+  `procibattle.platformer`, drawn with a draw list: static tiles baked into 1024 px pieces, blocks,
+  items and Sheet2D sprites each frame), and `parlour.py` (patience, gem swap, sudoku, jigsaw and
+  draughts on draw lists, with drag and tap on `pad.on_touch`), and `lanternwick_tales.py` (a story game
+  on `procibattle.story` and `andopy_gui.talk`), and `saltreach_isles.py` (planes, a helicopter and boats on
+  `procibattle.craft` among generated islands). The games use `procgen.Loader`.
 - The same code runs on a PC (`andopy run game.py`, see the README's "Andopy for PC"): the mouse is
   finger 0 and keys come as Tk `<Key>` events, so bind keys as well as touch buttons where it helps.

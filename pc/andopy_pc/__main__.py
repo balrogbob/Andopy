@@ -8,7 +8,8 @@
     andopy maker [FOLDER] [--preset NAME]
                                      the game maker's editor (no folder: pick or start a game first;
                                      presets: crypt, village, contact, skirmish, frontier, whiteout,
-                                     homestead, delve, works)
+                                     homestead, delve, works, claim, bramble, hollowstar,
+                                     farhaul)
     andopy play FOLDER               play a game made with the game maker
 """
 
@@ -141,7 +142,7 @@ def main(argv=None):
     c.set_defaults(fn=cmd_compile)
     m = sub.add_parser("maker", help="the game maker's editor")
     m.add_argument("folder", nargs="?", help="a game's folder (made if it's new)")
-    m.add_argument("--preset", help="start a new game from a preset: crypt, village, contact or skirmish")
+    m.add_argument("--preset", help="start a new game from a preset (see andopy maker --help)")
     m.set_defaults(fn=cmd_maker)
     pl = sub.add_parser("play", help="play a game made with the game maker")
     pl.add_argument("folder")

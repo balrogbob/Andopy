@@ -37,6 +37,8 @@ from andopy_gui.maker import factory as works_mod
 from andopy_gui.maker import entities as ent
 from andopy_gui.maker import loot
 from andopy_gui.maker import project as proj
+from andopy_gui.maker import ships as ships_mod
+from andopy_gui.maker import texel as texel_mod
 from andopy_gui.maker import world
 
 TEAM = "blue"
@@ -231,6 +233,7 @@ class Game:
         self.scripts = Scripts(project)
         self.flags = {}
         self.player = Player(self, project.player)
+        self.ships = ships_mod.Hangar(self)  # maker.ships: the player's ship, shipyards and blueprints
         self.player_team = TEAM
         self.mode = modes.make(project.mode, self)
         self.index, self.level, self.loader = level, None, None
@@ -253,6 +256,7 @@ class Game:
         self.thunder = procgen.WeatherSounds(volume=0.7, warm=False)   # the weather's ambient plays as air
         self._flow = {}
         self.started = False
+        self._texel = None                   # (level, look, maker.texel.TexelView) while the look is texel
 
     # ------------------------------------------------------------------ level flow
     @property
@@ -473,8 +477,11 @@ class Game:
         name = self.key_names.get(key) or str(key).replace("_", " ")
         return name if name.lower().startswith(("the ", "a ")) else "the " + name
 
-    def give(self, gold=0, heal=0, key=None, item=None):
+    def give(self, gold=0, heal=0, key=None, item=None, part=None):
+        """Gives the player gold, health, a key, an item, or a ship part's blueprint (a part id or family)."""
         p = self.player
+        if part:
+            self.ships.unlock(part)
         p.gold += int(gold)
         if heal:
             p.health = min(p.max_health, p.health + float(heal))
@@ -692,9 +699,10 @@ class Game:
         self.msg_t -= dt
         p = self.player
         p.hurt_t = max(0.0, p.hurt_t - dt)
-        if self.talking is None and self.keys.tap("m") and self.map2d.available():
+        busy = self.ships.busy               # a shipyard's menu is open: the game waits
+        if self.talking is None and not busy and self.keys.tap("m") and self.map2d.available():
             self.map2d.set(not self.map2d.on)
-        if self.talking is None and self.shop is None:
+        if self.talking is None and self.shop is None and not busy:
             if self.map2d.on:
                 self.map2d.step(dt)
             else:
@@ -704,7 +712,7 @@ class Game:
             if e.alive or e.kind in ("enemy", "unit"):
                 self._safe(e.update, dt)
         self._touches()
-        if self.talking is None and self.shop is None:
+        if self.talking is None and self.shop is None and not busy:
             if self.keys.tap("r"):
                 loot.reload(self)
             if self.keys.tap("b"):
@@ -938,6 +946,25 @@ class Game:
         L.points = extra + L.points
         return L
 
+    def texel_view(self):
+        """The level's maker.texel.TexelView when the game's look is texel splatting (None otherwise, or
+        where it can't be: other modes, block worlds, no native library)."""
+        if not texel_mod.wanted(self):
+            return None
+        look = dict(self.project.data.get("look") or {})
+        t = self._texel
+        if t is None or t[0] is not self.level or t[1] != look:
+            if t is not None:
+                t[2].delete()
+            try:
+                self._texel = (self.level, look, texel_mod.TexelView(self.level, look))
+            except Exception as e:           # no native library here: draw as standard, and say why once
+                self.say(f"Texel splatting isn't available ({e}); drawing the standard way")
+                self.project.data["look"]["style"] = "standard"
+                self._texel = None
+                return None
+        return self._texel[2]
+
     def clear_colour(self):
         if self.sky is not None:
             return self.sky.clear_colour
@@ -947,22 +974,39 @@ class Game:
         if self.map2d.on:                    # the 2D map is drawn with the HUD
             scene.clear(self.map2d.clear_colour())
             return
-        r = procgen.renderer()
         self.mode.place_camera(f)
-        self.lights(self.cam.position)
-        scene.clear(self.clear_colour())
-        r.begin(self.cam, f)
-        if self.sky is not None:
-            self.sky.draw(r)
-        self.level.draw(r, TEAM)
+        L = self.lights(self.cam.position)
+        far = 70.0 if self.project.mode != "commander" else 400.0
+        shown = [e for e in self.entities if e.visible and float(np.linalg.norm(e.pos - self.cam.position)) < far]
+        tv, blocky = self.texel_view(), None
+        if tv is not None:                   # the level as texel splats; everything else drawn over them
+            tv.render(self, f, L)
+            shown = [e for e in shown if not tv.splatted(e)]    # still things are in the splats
+            blocky = tv.pixelated(self, f)
+            if blocky is not None:           # creatures and people at a fraction of the resolution
+                with blocky as br:
+                    for e in shown:
+                        self._safe(e.draw, br)
+                    if self.project.mode == "third_person":
+                        self.mode.draw(br)   # the player's own figure, blocky as the rest
+                shown = []
+            r = tv.actors(self, f, L)
+            self.level.movers.draw(r, TEAM)
+            self._safe(tv.marks, r)
+        else:
+            r = procgen.renderer()
+            scene.clear(self.clear_colour())
+            r.begin(self.cam, f)
+            if self.sky is not None:
+                self.sky.draw(r)
+            self.level.draw(r, TEAM)
         if self.climate is not None:
             self.climate.draw(r)
-        far = 70.0 if self.project.mode != "commander" else 400.0
-        for e in self.entities:
-            if e.visible and float(np.linalg.norm(e.pos - self.cam.position)) < far:
-                self._safe(e.draw, r)
+        for e in shown:
+            self._safe(e.draw, r)
         self._safe(self.works.draw, r)
-        self.mode.draw(r)
+        if not (tv is not None and blocky is not None and self.project.mode == "third_person"):
+            self.mode.draw(r)
         if not hasattr(self, "_ball"):
             self._ball = scene.Mesh.sphere(1.0, 10, 6)
         for b in self.bolts:
@@ -1008,6 +1052,8 @@ class Game:
         foes = sum(1 for e in self.entities if e.alive and (e.kind == "enemy" or (e.kind in ("unit", "base")
                                                                                 and e.team != TEAM)))
         imgui.text(f"{self.spec['name']}   Gold {p.gold}   Foes {foes}")
+        if self.ships.ship is not None:
+            imgui.text(f"Ship: {self.ships.ship.get('name', 'ship')} ({self.ships.ship['class']})")
         if self.project.mode != "commander":
             imgui.push_style_color(imgui.Col_.plot_histogram, (0.8, 0.15, 0.15, 1))
             imgui.progress_bar(max(0.0, p.health) / max(1.0, p.max_health), (220, 0),
@@ -1059,6 +1105,7 @@ class Game:
         work.hud(self, f)
         self.works.hud(f)
         self._talk_window(f)
+        self.ships.window(f)
         self._errors_window(f)
 
     def _errors_window(self, f):
@@ -1241,6 +1288,8 @@ class Game:
         """Steps and draws one frame. False once the game should stop (Stop or Esc from the editor)."""
         if not self.running:
             return False
+        if self.ships.designer is not None:  # a refit: the designer has the whole view until it's done
+            return self.ships.frame(f)
         if self.state == "loading":
             if not self._load_step(f):
                 self.keys.end_frame()
@@ -1259,7 +1308,9 @@ class Game:
             self.hud(f)
         self._screens(f)
         self.ui.render()
-        if self.editor and self.keys.tap("escape") and self.talking is None:
+        if self.ships.yard is not None and self.keys.tap("escape"):
+            self.ships.close()
+        elif self.editor and self.keys.tap("escape") and self.talking is None:
             self.running = False
         self.keys.end_frame()
         if not self.running:
@@ -1281,6 +1332,10 @@ def play(folder_or_project, title=None):
     if p.mode == "rpg2d":
         from andopy_gui.maker import rpg2d
         rpg2d.play(p, title)
+        return
+    if p.mode == "space":
+        from andopy_gui.maker import space_play
+        space_play.play(p, title)
         return
     view = gl.window(title or p.title)
     ui = imgui.Renderer(view)

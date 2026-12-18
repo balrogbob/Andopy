@@ -12,7 +12,8 @@ camera, HUD or level loader: the maker has them. Write scripts and edit `game.js
 ```python
 from andopy_gui.maker import project
 p = project.new("games/mine", preset="crypt")     # presets: crypt, village, skirmish, contact, frontier,
-                                                  # whiteout, homestead, delve, works, claim, bramble
+                                                  # whiteout, homestead, delve, works, claim, bramble,
+                                                  # hollowstar, farhaul
 p = project.load("games/mine")
 lv = p.levels[0]
 p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
@@ -215,6 +216,40 @@ d.dig(x, y, z)                             # takes a block out now: {resource: n
 digging.deposits(game.level.voxels)        # {(x, z): work source} for drills
 ```
 
+## Ships: shipyards, refits and blueprints
+
+`andopy_gui.maker.ships` gives a game ships (`procibattle.shipyard` designs, edited in
+`andopy_gui.shipyard`'s designer; see andopy-procgen). The editor's **Ships** tab lists the game's designs:
+New (a stock ship of a class, standard or voxel), Copy, Delete, a name, and Edit, which opens the designer
+with every part, for free (Done puts it back; renames follow to shipyards). It also sets which ship the
+player starts in and what refits allow: the era (`"scifi"`: Mk I-II parts; `"space"`: every part), the best
+tier, and either every part or the families the player starts with.
+
+```python
+from andopy_gui.maker import ships
+st = ships.settings(p.data)                      # game.json's "ships", defaults filled in
+d = ships.add_design(st, "frigate", "standard", name="Bulwark")
+st.update(player="Bulwark", era="scifi", max_tier=2, unlocked=["thruster", "blaster", "plating"])
+p.add_entity(lv, "shipyard", [3, 0, 0], name="Dock Seven", sells=["*"])
+p.add_entity(lv, "pickup", [0, 0, 6], name="Blueprint", gold=0, part="railgun")   # unlocks a family
+```
+
+`game.json`'s `ships` is `{"designs": [design, ...], "player": "name" or "", "era", "max_tier": 1-3,
+"unlocked": null (every part) or [part id or family, ...]}`. A `shipyard` thing (USE) opens a menu: Refit
+opens the designer on the player's ship under game rules (its class and mode, unlocked parts up to the
+best tier, paid in gold: new parts at full price, old ones back at 60%), and its `sells` (design names,
+`"*"` for all) can be bought, the old ship going in part exchange. The game waits while it is open; Esc
+or Leave closes it. Props: `refit` (true), `sells`, `max_tier` (0: the game's), `dock` (true: it shows the
+player's ship in place of its model). A pickup's `part` is a blueprint for a part id or family.
+
+```python
+h = game.ships                       # the Hangar: the player's ships while the game runs
+h.ship, h.parts, h.stats()           # the design (or None), unlocked part ids (None: all), its numbers
+h.unlock("lance"); h.set_ship(d); h.buy(d); h.refit()    # refit() opens the designer
+def on_refit(game, design, cost): ...                    # script hooks
+def on_ship(game, design, price): ...                    # a ship was bought
+```
+
 ## 2D role-playing games
 
 Mode `"rpg2d"` is a 2D RPG, top-down or isometric (`andopy_gui.maker.rpg2d`, playing `andopy_gui.jrpg2d`).
@@ -243,10 +278,78 @@ A place on a wall or door moves to the nearest free tile. Scripts get `on_start(
 `game.win_game(text)`. Bramblereach (`bramble`) is the preset; `rpg2d.build_world(st)` gives the world with
 the places on it, without a window.
 
+## Space games
+
+Mode `"space"` flies a ship between star systems (`andopy_gui.maker.space_play`; the format and galaxy are
+`andopy_gui.maker.space`, GL-free). Its levels aren't used; `game.json` keeps it in `"space"`, and the ship
+comes from `"ships"` (the player's design; a stock scout if none):
+
+```python
+st = p.data["space"]                       # project.space_settings(p.data) fills in what's missing
+st["galaxy"].update(seed=7, shape="cluster", systems=8)   # shapes: project.SPACE_SHAPES; 2-60 systems
+st.update(start=0, credits=600, pirates=1.0, danger=1, style="augmented", ore_price=40,
+          goal="flagship", intro="...", won_text="...")  # goal: "flagship", "credits" (goal_credits), "none"
+from andopy_gui.maker import space
+space.system(space.settings(p), 3)         # a system's plan: star, bodies, stations, gates, rocks, pirates
+space.jumps(space.settings(p))             # jumps from the start to each system
+```
+
+Each system has a star and worlds, stations (roles from their kind: `"shipyard"`, `"mining"`, `"research"`,
+`"derelict"`, `"port"`), a gate for each lane and asteroid belts. Pirates get more and tougher with jumps
+from the start (`pirates` scales the count, `danger` the level); the furthest system holds the boss
+flagship. Controls: the stick or A/D turns, W/S throttle, FIRE (Space) fires, USE (F) docks or jumps,
+CRUISE (Shift) when no pirate is near, Tab cycles targets, M the galaxy map. Kills pay the ship's worth
+and may drop a blueprint (the boss always does). Docked: repair, sell ore (x1.5 at mining stations),
+refit and buy ships at shipyards, blueprints at research stations, salvage a derelict once. A lost ship
+comes back at the last dock. The editor's Galaxy tab sets the galaxy and lists systems; tap one on the
+map, then Play here.
+
+Scripts get `on_start(game)`, `on_system(game, plan)`, `on_update(game, dt)`, `on_dock(game, station)`,
+`on_kill(game, ship)`, `on_won(game)`, and `on_refit`/`on_ship`. `game` is the `space_play.Flight`:
+`game.say(text)`, `game.flags`, `game.player.gold`, `game.craft` (hull, shield, cargo, capacity),
+`game.ships` (the Hangar), `game.system`, `game.pirates()`, `game.spawn_pirate("frigate", tier=2)`,
+`game.jump(k)`, `game.win(text)`; docked, `game.repair()`, `game.sell_ore()`, `game.research(family)`.
+Hollowstar Run (`hollowstar`) is the preset.
+
+Trade (`space.trade`, the Game tab's Trade box) adds markets and mission boards to inhabited worlds (USE
+lands on them), stations and outposts in the belts (`andopy_gui.maker.space_trade`):
+
+```python
+st["trade"].update(on=True, traders=1.0, police=1.0, systems=[      # systems: hand-set worlds, by index
+    {"planets": [{"name": "Meadowreach", "economy": "agricultural"}],  # else generated (None: generated)
+     "outposts": [{"name": "Black Lantern", "economy": "haven", "haven": True}]}])
+space.docks(space.system(st, 0))           # its market places: key, name, kind, economy, haven, pos
+```
+
+Economies (`space.ECONOMIES`): agricultural, industrial, hightech, mining, trade, haven. Each makes goods
+cheap and needs others dear (`procibattle.trade`); prices move as you buy and sell, and drift back.
+Contraband (weapons, relics) only trades at havens. Missions: delivery (sealed cargo in the hold),
+courier (a parcel), supply (bring a good), bounty (a named pirate turns up in its system), raid (havens:
+destroy traders). NPC traders fly between places and gates; police patrol and fight pirates. Shooting
+traders or police makes you wanted in that system (1-5 stars; lawful places refuse you; it wears off out
+of their sight, or a haven's fixer clears it); destroyed traders spill canisters to scoop up. With
+notoriety 3 (traders destroyed) pirates leave you be until you shoot them. Industrial worlds sell ships.
+Only your own kills of pirates pay. `game.trade`: `.buy(good, n)`, `.sell(good, n)`, `.board(place)`,
+`.accept(m)`, `.missions`, `.wanted()`, `.notoriety`, `.here()` (the docked market); `game.craft.hold`
+is `{good: tonnes}`. Hooks: `on_trade(game, good, tonnes, credits)`, `on_mission(game, mission)`.
+Farhaul Traders (`farhaul`) is the preset: the courier Wren, the battleboat Brawler and the superfreighter
+Hearthbarge for sale.
+
+Carriers (`andopy_gui.maker.space_carrier`): a design with docking ports (shipyard stats `hangar` > 0,
+such as the `superfreighter`) is a mobile base, `game.carrier`. Bought at a yard for its full price, it
+waits in orbit; parked, its turrets fire at foes and at zero hull it is crippled, never lost. USE docks
+with it: take the helm (your ship lands in its bay, `hangar` ports), fly a ship from the bay, move cargo
+between the holds, repair, build drones (600) or walk aboard (a third-person level of its decks,
+`walkable/spaceship` `superfreighter`). An L hull can't dock at stations or worlds; B opens its bay at the
+helm. Drones (stats `drones`, `drone_control` out at once): G or DRONES launches, H recalls; they escort
+whichever ship you fly. `game.carrier`: `.board()`, `.launch(entry)`, `.bay`, `.move(good, n, to_carrier)`,
+`.launch_drone()`, `.recall()`, `.build_drone()`, `.repair()`, `.crippled`; `game.buy_carrier(design)`,
+`game.walk_aboard()`. Hooks: `on_carrier(game, carrier)`, `on_drone(game, drone)`.
+
 ## game.json
 
-- `mode`: `"first_person"`, `"third_person"`, `"commander"` (top-down; you order units about) or
-  `"rpg2d"` (a 2D RPG: see above).
+- `mode`: `"first_person"`, `"third_person"`, `"commander"` (top-down; you order units about),
+  `"rpg2d"` (a 2D RPG) or `"space"` (a space game): see above.
 - `player`: `{"model": {asset, variant, seed}, "health", "speed", "attack": {"kind": "bolt"|"melee",
   "damage", "rate", "range"}, "viewmodel"}`.
 - `army` (commander mode): `[{"name", "model", "count", "health", "damage", "range", "speed", "cost"}]`.
@@ -278,6 +381,16 @@ the places on it, without a window.
 - `loot`: procedural weapons (see Loot weapons above).
 - `work`: the pack, starting tools and items, and the speed of growing things (see Work above).
 - `factory`: builder mode and machine speed (see Factory above).
+- `ships`: the game's ship designs, the player's ship and what refits allow (see Ships above).
+- `look` (first and third person): `{"style": "standard"|"texel", "pixels": 96|128|192|256|384, "outlines":
+  true, "eye": true, "blocky": 0}`. `"texel"` draws the level with texel splatting (andopy_texel: 3D pixel art
+  from grid-snapped cube probes; `pixels` is the probe size, `eye` fills gaps behind things) lit by the sun,
+  the level's placed lights and a lamp in dark levels. Still entities (props, exits, stations: a plain model,
+  not animated) are splatted with the level, and put back where they go when a script moves or changes them
+  (one that keeps changing is drawn as an actor); their hit flashes tint their splats. Creatures, people and
+  the player stay smooth, or `blocky` 2-4 draws them at half, a third or a quarter of the resolution. Voxel
+  levels, other modes and phones without the native library fall back to standard; the editor view is always
+  standard. `game.texel_view()` gives the `maker.texel.TexelView` in use (its `.splatter`), or None.
 - `editor`: the editor's own settings, no effect on the game: `{"keep_height": false, "max_jump": 1.5}`
   (when on, dragging a thing never moves it more than max_jump metres up or down).
 
@@ -298,7 +411,7 @@ Each kind has these props (`project.ENTITY_KINDS` has the defaults):
 - `prop`: solid
 - `enemy`: health, damage, speed, range, aggro, gold, boss
 - `npc`: role, lines, generated, shop, trade (and race, era, people for an alien trader)
-- `pickup`: gold, heal, key, item, gear (a loot weapon)
+- `pickup`: gold, heal, key, item, part (a ship part's blueprint), gear (a loot weapon)
 - `chest`: gold, key, items
 - `exit`: to (`"next"`, `"win"` or a level name)
 - `light`: color, range
@@ -308,6 +421,7 @@ Each kind has these props (`project.ENTITY_KINDS` has the defaults):
 - `rock`, `herb`: source, regrow; `plot`: crop, planted, wet; `animal`: animal, wander, young, ready;
   `station`: station, lit, recipes (see Work above)
 - `machine`: machine, recipe; `belt`: length, fast; `rail`: length; `cart`: auto (see Factory above)
+- `shipyard`: refit, sells, max_tier, dock (see Ships above)
 
 ## Scripts
 
