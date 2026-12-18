@@ -172,7 +172,8 @@ static int edge_at(const TxProbe *p, const TxBuffers *b, int f, int x, int y, fl
 }
 
 /* Quads for every covered texel of the probe's chosen faces: 4 vertices each, a vertex 4 floats (x, y, z and
-   the colour's RGBA8 bytes in the fourth). Returns how many quads were written (at most cap). */
+   the colour's RGB8 bytes and the texel's object id in the fourth). Returns how many quads were written
+   (at most cap). */
 API int tx_splat(const TxProbe *p, const TxBuffers *b, float *out, int cap) {
     int n = p->n, count = 0;
     float half = 0.5f / n, grow = half + p->expansion / n, snug = half * 1.15f;
@@ -224,7 +225,7 @@ API int tx_splat(const TxProbe *p, const TxBuffers *b, float *out, int cap) {
                 }
                 posterize(rgb, p->bands, shift, rgb);
                 uint8_t rgba[4] = {(uint8_t)(rgb[0] * 255.0f + 0.5f), (uint8_t)(rgb[1] * 255.0f + 0.5f),
-                                   (uint8_t)(rgb[2] * 255.0f + 0.5f), 255};
+                                   (uint8_t)(rgb[2] * 255.0f + 0.5f), g[3]};   /* alpha: the object id */
                 float packed;
                 memcpy(&packed, rgba, 4);
                 float cu[4] = {u - hs[0], u + hs[1], u + hs[1], u - hs[0]};

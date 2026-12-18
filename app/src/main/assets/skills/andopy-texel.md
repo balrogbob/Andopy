@@ -77,6 +77,8 @@ blend=0.5, expansion=0.5, faces_per_frame=2, shadow_size=1024)`
 - `render(camera, frame, clear=True)` once a frame. `actor_renderer()` is a `procgen.Renderer` that posterizes
   (begin, draw, end, as usual; `glow=1.0` for flames). `pixelated(camera, frame, scale)` is a context manager
   giving that renderer, drawing at 1/scale resolution and composited with depth.
+- `tint(oid, rgb)` multiplies the splats of one scene object (the id `scene.add` returned) by rgb in the next
+  `render()` only, with no recapture: call it every frame of a hit flash (up to 8 objects at once).
 - `stats` (`grid`, `previous`, `eye` splat counts, `captures`, `faces`), `snap(position)` (the grid origin for a point),
   `invalidate()` (capture from scratch, after a teleport), `delete()` (GL objects, when you make a new one).
 - Lower-level: `tx.posterize(rgb, bands, shift)`, `tx.splat(n, colour, geo, normal, origin, ...)` (quads of probe

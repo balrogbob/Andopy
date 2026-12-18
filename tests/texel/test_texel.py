@@ -106,7 +106,7 @@ def test_splat_floor():
     check("every quad reaches the floor", np.all(quads[:, :, 1].min(1) <= -2.0 + 1e-3)
           and np.all(quads[:, :, 1].max(1) >= -2.0 - 1e-3))
     rgba = quads[:, :, 3].copy().view(np.uint8)          # (quads, 16): RGBA of each corner
-    check("colour carried in the fourth float", tuple(rgba[0, :4]) == (128, 160, 96, 255), rgba[0, :4])
+    check("colour and object id carried in the fourth float", tuple(rgba[0, :4]) == (128, 160, 96, 7), rgba[0, :4])
     face3 = tx.splat(n, *bufs, origin=(0, 0, 0), near=near, far=far, bands=0, outlines=False, faces=1 << 3)
     check("only the downward face when asked", len(face3) == n * n, len(face3))
     check("the downward face's corners lie on the floor", np.allclose(face3[:, :, 1], -2.0, atol=1e-4))

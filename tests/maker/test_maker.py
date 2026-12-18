@@ -313,9 +313,16 @@ def test_texel_look():
             game.project.data["look"]["outlines"] = False        # a changed look makes a new view
             seen["remade"] = game.texel_view() is not old
 
+        def hit(view, g):                               # hit flashes tint splatted props' splats red
+            game = g["game"]
+            for e in game.entities:
+                if game.texel_view().splatted(e):
+                    e.flash = 5.0
+
         harness.run(program(f"play_texel_{name}.py", TEXEL % {"work": WORK, "name": name, "blocky": blocky}),
-                    frames=60, size=(800, 500), script={30: [playing], 45: [later]},
-                    save={44: shot(f"maker_texel_{name}.png")})
+                    frames=60, size=(800, 500), script={30: [playing], 45: [later], 53: [hit]},
+                    save={44: shot(f"maker_texel_{name}.png"), 52: shot(f"maker_texel_{name}_calm.png"),
+                          55: shot(f"maker_texel_{name}_hit.png")})
         check(f"texel {name}: drawn as texel splats in {mode}", seen.get("view") and seen.get("splats"), seen)
         check(f"texel {name}: the level's lights go into the probes", seen.get("lights"), seen)
         check(f"texel {name}: still playing", seen.get("state") == "play" and seen.get("same"), seen)
@@ -325,6 +332,10 @@ def test_texel_look():
             check("texel village: a moved prop is splatted again where it went", seen.get("moved"), seen)
             check("texel village: one that keeps moving becomes an actor", seen.get("mover"), seen)
         check(f"texel {name}: draws", busy(shot(f"maker_texel_{name}.png")) > 8)
+        calm, hurt = (np.asarray(pngio.read_png(shot(f"maker_texel_{name}_{k}.png")), dtype=float)[..., :3]
+                      for k in ("calm", "hit"))
+        redder = ((hurt[..., 0] - hurt[..., 1]) - (calm[..., 0] - calm[..., 1]) > 30).sum()
+        check(f"texel {name}: a hit flash reddens a splatted prop", redder > 200, redder)
 
 
 def test_village():

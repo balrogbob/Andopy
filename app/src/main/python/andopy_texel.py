@@ -112,7 +112,8 @@ def posterize(rgb, bands=32, shift=0.0):
 def splat(n, colour, geo, normal, origin, near=0.05, far=80.0, bands=32, outlines=True, expansion=0.5,
           faces=0x3F, clip=None, margin=0.1, slack=0.5):
     """Quads of a captured probe: colour, geo and normal are glReadPixels bytes of a 6n x n image (see
-    andopy_texel.c). Returns (quads, 4, 4) float32: x, y, z and the RGBA8 colour's bytes as a float."""
+    andopy_texel.c). Returns (quads, 4, 4) float32: x, y, z and, as a float, the colour's RGB8 bytes
+    and the texel's object id (Scene.add's) as the fourth byte."""
     lib = _load()
     p = _Probe(n=n, faces=faces, near=near, far=far, bands=bands, outlines=int(bool(outlines)),
                expansion=expansion, cull=0 if clip is None else 1, margin=margin, slack=slack)
@@ -468,6 +469,8 @@ uniform vec3 eye;
 uniform vec3 fog_color;
 uniform float fog_near, fog_far;
 uniform float bands;
+uniform vec4 tints[8];    // (object id, r, g, b): those objects' splats multiplied (a hit flash)
+uniform int n_tints;
 out vec4 frag;
 """ + _POSTER + """
 float bayer4(vec2 p) {
@@ -479,6 +482,9 @@ void main() {
     float b = bayer4(gl_FragCoord.xy);
     if (b < fade_lo || b >= fade_hi) discard;
     vec3 c = v_color.rgb;
+    float id = floor(v_color.a * 255.0 + 0.5);
+    for (int i = 0; i < n_tints; i++)
+        if (abs(id - tints[i].x) < 0.5) c = tx_posterize(c * tints[i].yzw, bands);
     if (fog_far > fog_near) {
         float f = clamp((distance(eye, v_world) - fog_near) / (fog_far - fog_near), 0.0, 1.0);
         c = tx_posterize(mix(c, fog_color, f), bands);
@@ -709,6 +715,7 @@ class Splatter:
         self.faces_per_frame, self.shadow_size = max(1, int(faces_per_frame)), int(shadow_size)
         self._gl = False
         self.stats = {"grid": 0, "previous": 0, "eye": 0, "captures": 0, "faces": 0}
+        self._tints = {}
         self.current = None      # (origin, version) of the grid probe shown
         self.pending = None      # (origin, version, faces done) of the grid probe being captured
         self.fade = 1.0
@@ -980,6 +987,12 @@ class Splatter:
         s.set("fog_near", L.fog_near)
         s.set("fog_far", L.fog_far if L.fog_far > 0 else 0.0)
         s.set("bands", float(self.bands))
+        tints = list(self._tints.items())[:8]
+        self._tints = {}
+        s.set("n_tints", len(tints))
+        if tints:
+            g.glUniform4fv(s.uniforms["tints"][0], len(tints),
+                           np.array([(oid, *rgb[:3]) for oid, rgb in tints], np.float32).ravel())
         reach = 2.0 * self.far          # past any grid splat; the band runs from there to the far plane
         c = proj @ np.array([0.0, 0.0, -reach, 1.0], np.float32)
         s.set("band", (min(float(c[2] / c[3]), 1.0 - 4e-5), reach))
@@ -999,6 +1012,11 @@ class Splatter:
             quads.draw()
         self.camera, self.frame = camera, frame
         return self
+
+    def tint(self, oid, rgb):
+        """Multiplies the splats of object oid (Scene.add's id) by rgb in the next render() only, without
+        capturing again: call it each frame of a hit flash. Up to 8 objects at once."""
+        self._tints[int(oid)] = tuple(float(v) for v in rgb)
 
     def actor_renderer(self):
         """A procgen Renderer whose colours are posterized like the splats (for actors: begin, draw, end)."""

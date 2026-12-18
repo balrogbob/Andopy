@@ -4,8 +4,9 @@ arXiv 2603.14587, reference implementation MIT licensed: https://github.com/dyla
 
 The level's static mesh goes into an andopy_texel.Scene, and so do entities that stand still (props, exits,
 stations: a plain model, not animated, no drawing of their own), kept in step as they move, change or go;
-one that keeps changing is drawn as an actor instead. Creatures and people, doors and lids, effects, weather
-and the player's hands are drawn on top as actors, posterized the same way (blocky if "blocky" is 2 to 4).
+one that keeps changing is drawn as an actor instead. Their hit flashes tint their splats (Splatter.tint).
+Creatures and people, doors and lids, effects, weather and the player's hands are drawn on top as actors,
+posterized the same way (blocky if "blocky" is 2 to 4).
 Splatting the still things matters beyond their look: a model drawn over the splats whose base sits at the
 ground pokes through between them in stripes, since each splat lies a little off the true surface.
 The probes take the level's sun, ambient and fog from the runtime's lights, and its placed lights nearest
@@ -19,6 +20,7 @@ from andopy_gui import procgen
 from andopy_gui.maker import entities as ents
 
 MODES = ("first_person", "third_person")
+FLASH = (1.0, 0.45, 0.45)
 
 
 def wanted(game):
@@ -113,6 +115,9 @@ class TexelView:
         """Clears the screen and draws the sky and the level's splats."""
         self.sync_lights(game, L)
         self.sync_props(game)
+        for e, _sig, oid in self._props.values():
+            if e.flash > 0:                                # a hit flash, as Behaviour.draw tints it
+                self.splatter.tint(oid, FLASH)
         self.splatter.render(game.cam, f)
 
     def actors(self, game, f, L):
