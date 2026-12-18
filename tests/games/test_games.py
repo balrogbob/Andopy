@@ -1960,6 +1960,110 @@ def test_parlour():
         check(f"parlour: {name} is drawn", busy(shot(name)) > 10)
 
 
+def test_saltreach_isles():
+    """Saltreach Isles: the menu, five generated islands with jetties and pads, a boat steered by AUTO to the
+    next island's jetty (a delivery), a helicopter lifting off its pad on the collective, the floatplane
+    taking off from the water, a crash and the rescue, the fishing fleet under way, and pausing."""
+    seen = {}
+
+    def start(view, g):
+        game = g["game"]
+        seen["menu"] = game.state == "menu"
+        game.kind, game.weather = "rib", "calm"
+        game.start(seed=3)
+        while not game.loader.run():
+            pass
+        game.begin(game.loader.result)
+        isl = game.islands
+        seen["world"] = (game.state, len(isl), len(game.traffic), game.harbour.triangles > 500,
+                         all(i.ground.triangles > 1000 for i in isl), game.trees is not None)
+        seen["docks"] = all(i.height(*i.dock_end) < 0 and i.height(i.dock[0], i.dock[1]) > -1.0 for i in isl)
+        seen["pads"] = all(i.pad[1] > 1.0 for i in isl)
+        seen["job"] = game.job["to"] != game.home and game.job["what"] in game.msg
+
+    def sail(view, g):
+        game = g["game"]
+        g["tapped"].add("t")
+        game.step(1 / 30)
+        seen["auto"] = game.auto
+        first = game.job["to"]
+        for _ in range(int(120 * 30)):
+            game.step(1 / 30)
+            if game.delivered:
+                break
+        seen["delivered"] = (game.delivered, game.home == first, game.earned > 0, game.job["to"] != first)
+        seen["traffic"] = all(abs(b.speed) > 1.0 for b in game.traffic)
+
+    def heli(view, g):
+        game = g["game"]
+        game.board("light_heli")
+        seen["on_pad"] = game.me.state == "parked" and game.me.altitude < 1.0
+        g["keys"].add("w")
+        for _ in range(int(4 * 30)):
+            game.step(1 / 30)
+        g["keys"].discard("w")
+        seen["lifted"] = (game.me.state, game.me.altitude > 3.0)
+
+    def floatplane(view, g):
+        game = g["game"]
+        game.board("floatplane")
+        seen["on_water"] = game.ground(game.me.pos[0], game.me.pos[2])[1]
+        g["tapped"].add("t")
+        for _ in range(int(90 * 30)):
+            game.step(1 / 30)
+            if game.me.altitude > 40:
+                break
+        seen["flying"] = (game.me.state, game.me.altitude > 40)
+        game.view = 1
+
+    def crash(view, g):
+        game = g["game"]
+        game.board("light_heli")
+        game.me.pos[1] += 60.0
+        game.me.state = "flying"
+        game.me.lift = 0.0
+        for _ in range(int(20 * 30)):
+            game.step(1 / 30)
+            if game.wreck_t is not None:
+                break
+        seen["crashed"] = game.wreck_t is not None and game.me.state in ("crashed", "ditched")
+        for _ in range(int(4 * 30)):
+            game.step(1 / 30)
+        seen["rescued"] = game.wreck_t is None and game.me.state == "parked"
+        g["tapped"].add("p")
+        game.step(1 / 30)
+        seen["paused"] = game.state == "paused"
+        g["tapped"].add("p")
+
+    def resume(view, g):
+        seen["resumed"] = g["game"].state == "play"
+
+    r = harness.run("saltreach_isles.py", frames=30, size=(960, 600),
+                    save={2: shot("saltreach_menu.png"), 6: shot("saltreach_boat.png"), 10: shot("saltreach_heli.png"),
+                          16: shot("saltreach_floatplane.png"), 24: shot("saltreach_paused.png")},
+                    script={3: [start], 5: [sail], 8: [heli], 12: [floatplane], 18: [crash], 26: [resume]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("saltreach ran", r.frames == 30)
+    check("saltreach: the menu first", seen.get("menu"))
+    check("saltreach: five islands, the fleet, the jetties, pads and trees", seen.get("world") == (
+        "play", 5, 3, True, True, True))
+    check("saltreach: every jetty runs from the shore into the water", seen.get("docks"))
+    check("saltreach: every helipad is on dry land", seen.get("pads"))
+    check("saltreach: a load to carry to another island", seen.get("job"))
+    check("saltreach: AUTO steers the boat to the jetty and the load is delivered", seen.get("auto")
+          and seen.get("delivered") == (1, True, True, True))
+    check("saltreach: the fishing fleet is under way", seen.get("traffic"))
+    check("saltreach: the helicopter lifts off its pad", seen.get("on_pad") and seen.get("lifted") == ("flying", True))
+    check("saltreach: the floatplane takes off from the water", seen.get("on_water")
+          and seen.get("flying") == ("flying", True))
+    check("saltreach: a crash, and you're fished out", seen.get("crashed") and seen.get("rescued"))
+    check("saltreach: P pauses and resumes", seen.get("paused") and seen.get("resumed"))
+    for name in ("saltreach_menu.png", "saltreach_boat.png", "saltreach_heli.png", "saltreach_floatplane.png",
+                 "saltreach_paused.png"):
+        check(f"saltreach: {name} is drawn", busy(shot(name)) > 10)
+
+
 def busy_texture(target):
     return float(target.read_pixels()[..., :3].astype(float).std())
 

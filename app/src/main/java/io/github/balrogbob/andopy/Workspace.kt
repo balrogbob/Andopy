@@ -6,7 +6,7 @@ import android.os.Process
 import java.io.File
 
 object Workspace {
-    private const val EXAMPLES_VERSION = 25  // 21: parlour; 22: flyover; 23: music; 24: tales; 25: voices
+    private const val EXAMPLES_VERSION = 26  // 22: flyover; 23: music; 24: tales; 25: voices; 26: isles
 
     /** Examples rewritten in a version: replaced in workspaces from older versions (a copy that differs is kept as .bak). */
     private val UPDATED = mapOf(

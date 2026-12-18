@@ -15,6 +15,11 @@ wall of pipes, a console (lit keys and readouts), a star chart, a viewport
 engine's glow, an airlock door (hazard chevrons, a window) and the hull
 markings of four invented registries (see DECAL_BANDS).
 
+In the air: riveted aluminium skin (bare and painted white), doped fabric over
+ribs, the tail codes of four invented aircraft (one per band, like
+NAME_BANDS), a balloon envelope's coloured gores and runway asphalt with its
+centre line.
+
 Names, registries and emblems are invented. Each painter takes the tile size
 and a numpy Generator and returns an n x n x 3 float image (u right, v down).
 Needs numpy.
@@ -470,8 +475,91 @@ def space_decal(n, rng):
     return out
 
 
+# ---------------------------------------------------------------------------- air
+
+def _riveted(n, rng, name, line):
+    x, y = _xy(n)
+    out = shade(_base(n, name), 0.95 + 0.08 * fbm(n, rng, 3, 3)[..., None])
+    seams = ((x * 2) % 1 < 0.008) | ((y * 4) % 1 < 0.008)
+    out[seams] = line
+    rivets = (((x * 2) % 1 < 0.03) | ((y * 4) % 1 < 0.03)) & ((((x + y) * 40) % 1) < 0.25)
+    rivets &= ~seams
+    out[rivets] = shade(rgb(line), 1.25)[0, 0]
+    return np.clip(out + speckle(n, rng, 3)[:, :, None], 0, 255)
+
+
+def air_skin(n, rng):
+    """Bare aluminium skin: panels, seams, rows of rivets."""
+    return _riveted(n, rng, "air_skin", (128, 134, 142))
+
+
+def air_white(n, rng):
+    """An aircraft's white-painted skin: panels, faint seams, rivets."""
+    return _riveted(n, rng, "air_white", (200, 204, 210))
+
+
+def doped_fabric(n, rng):
+    """Doped linen over a frame: ribs showing through as pale lines, stitching along them."""
+    x, y = _xy(n)
+    out = shade(_base(n, "doped_fabric"), 0.92 + 0.1 * fbm(n, rng, 4, 3)[..., None])
+    rib = np.abs((x * 5) % 1 - 0.5) < 0.03
+    out[rib] = shade(rgb(S["doped_fabric"]), 1.1)[0, 0]
+    stitch = (np.abs((x * 5) % 1 - 0.5) < 0.05) & ((y * 40) % 1 < 0.4) & ~rib
+    out[stitch] = shade(rgb(S["doped_fabric"]), 0.8)[0, 0]
+    return np.clip(out + speckle(n, rng, 4)[:, :, None], 0, 255)
+
+
+def tail_code(rng):
+    """An invented registration: two letters, a dash, three letters or digits."""
+    letters = "ABCDEFGHJKLMNPRSTUVWXYZ"
+    head = "".join(letters[int(rng.integers(len(letters)))] for _ in range(2))
+    tail = "".join((letters + "0123456789")[int(rng.integers(33))] for _ in range(3))
+    return f"{head}-{tail}"
+
+
+def tail_codes(n, rng):
+    """Four invented registrations, one per band (NAME_BANDS): dark on white, white on blue, black on
+    yellow, white on red."""
+    out = _fill(n, (236, 238, 240))
+    x, y = _xy(n)
+    colours = [((236, 238, 240), (30, 34, 44)), ((34, 60, 120), (240, 240, 240)), ((236, 196, 60), (20, 20, 22)),
+               ((170, 40, 36), (245, 240, 230))]
+    for i, (u0, v0, u1, v1) in enumerate(NAME_BANDS):
+        bg, fg = colours[i]
+        out[(y >= v0) & (y < v1)] = bg
+        _text(out, tail_code(rng), fg, 0.5, (v0 + v1) / 2, 0.9, 0.16)
+    return out
+
+
+def envelope(n, rng):
+    """A balloon's envelope: gores of bright colours side by side (u goes round it), seams between."""
+    x, y = _xy(n)
+    palette = [(200, 50, 44), (240, 190, 50), (40, 110, 180), (240, 240, 236), (40, 140, 80), (230, 120, 40)]
+    order = rng.permutation(len(palette))
+    gore = (x * 8).astype(int)
+    out = np.zeros((n, n, 3))
+    for k in range(8):
+        out[gore == k] = palette[order[k % len(palette)]]
+    band = (y > 0.45) & (y < 0.55)
+    out[band] = shade(out[band], 0.75)
+    out[(x * 8) % 1 < 0.02] = (60, 50, 40)
+    return np.clip(shade(out, 0.95 + 0.08 * fbm(n, rng, 3, 3)[..., None]), 0, 255)
+
+
+def runway(n, rng):
+    """Runway asphalt: dark grain, tyre marks, a dashed white centre line down the middle (along v)."""
+    x, y = _xy(n)
+    out = shade(_base(n, "runway"), 0.85 + 0.25 * fbm(n, rng, 6, 4)[..., None])
+    marks = fbm(n, rng, 2, 3, stretch=(1, 8)) > 0.7
+    out[marks & (np.abs(x - 0.5) < 0.25)] = (36, 36, 38)
+    centre = (np.abs(x - 0.5) < 0.02) & ((y * 2) % 1 < 0.6)
+    out[centre] = (226, 226, 220)
+    return np.clip(out + speckle(n, rng, 6)[:, :, None], 0, 255)
+
+
 PAINTERS = {f.__name__: f for f in (
     [hull_planks] + HULL_PAINTERS + [antifoul, deck_teak, deck_green, sailcloth, porthole, ship_names, radar_screen,
                                      chart_screen, sea_chart, hull_plate, hull_plate_dark, heat_tiles, space_floor,
                                      bulkhead, bulkhead_dark, pipe_run, space_console, star_chart, viewport,
-                                     cryo_glass, reactor_glow, engine_glow, airlock_door, space_decal])}
+                                     cryo_glass, reactor_glow, engine_glow, airlock_door, space_decal, air_skin,
+                                     air_white, doped_fabric, tail_codes, envelope, runway])}

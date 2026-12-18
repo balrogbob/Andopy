@@ -236,6 +236,26 @@ gl.run(view, draw)
   door); spots `gangway` / `hatch`. Encounter pools `ship`, `modern`, `cyber`, `derelict`. Also
   `ship/furniture`, `ship/boat` (rowboat, sailboat, lifeboat, speedboat), `spaceship/furniture`,
   `spaceship/craft` (fighter, interceptor, pod, drone).
+- Aircraft and boats: `procibattle.craft`. `craft.AIRCRAFT` (16: highwing, lowwing, biplane, floatplane,
+  flying_boat, glider, fighter, airliner, cargo, light_heli, utility_heli, tandem_heli, gyrocopter,
+  vtol, airship, balloon) and `craft.BOATS` (22: raft, dugout, outrigger, reedboat, longship, junk, dhow,
+  kayak, canoe, dinghy, catamaran, rib, fishing, tug, ferry, motor_yacht, jetski, hovercraft, hydrofoil,
+  skimmer, submarine, bioskiff) give sizes, speeds, rates, seats, `lands_on` and `sound`.
+  `f = craft.Flight(kind, pos, yaw, ground=fn(x, z) -> (h, is_water), wind=(x, z))`;
+  `f.step(dt, throttle, pitch, roll, yaw, lift)` returns events (takeoff, touchdown, stall, crash,
+  splash); read `pos`, `yaw`/`pitch`/`roll` (degrees), `speed`, `altitude`, `state`. Helicopters
+  hover at `lift` 0.5. `sea = craft.Sea(seed, state 0-6, wind=(from_deg, speed))`, `sea.height(x, z, t)`;
+  `b = craft.Boat(kind, sea, pos=(x, z), heading, land=fn(x, z) -> height or None)`,
+  `b.step(dt, throttle, rudder, dive)`: `x`, `z`, `y` (the water at it), `heading`, `pitch`, `roll`,
+  `sail`, `state` (afloat, foiling, hovering, submerged, aground, swamped). AI:
+  `f.step(dt, **craft.autopilot(f, altitude, heading))`, `b.step(dt, **craft.helm(b, heading))`.
+  Models (`ship` atlas): `aircraft/plane`, `aircraft/helicopter`, `aircraft/lighter`,
+  `aircraft/airfield` (runway, helipad, hangar, tower, windsock...), `boats/boat` (any BOATS kind),
+  `boats/harbour` (jetty, pontoon, buoys, lighthouse, boathouse, slipway, crane). The nose is +z;
+  draw with `procgen.Rig` at `yaw_matrix(x, y, z, yaw) @ scene.rotate_x(-pitch) @ scene.rotate_z(-roll)`
+  (a boat at `y - meta["waterline"]`), `joints={p: angle}` for `meta["props"]`, `["rotors"]`,
+  `["sails"]` and `rudder`. Sounds `engine_prop`, `engine_heli`, `engine_outboard`, `engine_boat`,
+  `amb_sea`. `saltreach_isles.py` is an island-hopping game on them.
 - Orbitals you walk through and land in: `walkable/orbital` (outpost, station, depot, habitat,
   derelict): octagonal decks, a hangar open to space at the front (+z; no wall or collider across
   the mouth, two or three decks tall) with landing pads, docking airlocks with collars on the
@@ -568,6 +588,7 @@ world point's pixel (health bars and names with imgui's draw lists).
   `procibattle.platformer`, drawn with a draw list: static tiles baked into 1024 px pieces, blocks,
   items and Sheet2D sprites each frame), and `parlour.py` (patience, gem swap, sudoku, jigsaw and
   draughts on draw lists, with drag and tap on `pad.on_touch`), and `lanternwick_tales.py` (a story game
-  on `procibattle.story` and `andopy_gui.talk`). The games use `procgen.Loader`.
+  on `procibattle.story` and `andopy_gui.talk`), and `saltreach_isles.py` (planes, a helicopter and boats on
+  `procibattle.craft` among generated islands). The games use `procgen.Loader`.
 - The same code runs on a PC (`andopy run game.py`, see the README's "Andopy for PC"): the mouse is
   finger 0 and keys come as Tk `<Key>` events, so bind keys as well as touch buttons where it helps.

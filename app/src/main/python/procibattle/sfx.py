@@ -270,6 +270,38 @@ def engine_boat(rng, pitch=1.0):
     return normalize(make_loop(lowpass(tone * 0.6 + rum, 600) + water * 0.4))
 
 
+def engine_heli(rng, pitch=1.0):
+    """A helicopter: the rotor's chop (blade slaps, about 5 a second each side) over a turbine whine."""
+    seconds = 2.0
+    n = int(round(seconds * RATE))
+    t = np.arange(n) / RATE
+    chop_rate = round(11 * pitch * seconds) / seconds  # whole slaps in the loop
+    slap = np.maximum(0.0, np.sin(2 * np.pi * chop_rate * t)) ** 6
+    thump = lowpass(noise(seconds, rng, "brown"), 220) * (0.25 + 1.6 * slap)
+    whine = osc(np.full(n, 1900 * pitch), shape="sine") * 0.05 + lowpass(noise(seconds, rng), 2500) * 0.12
+    return normalize(make_loop(drive(thump, 1.6) + whine))
+
+
+def engine_outboard(rng, pitch=1.0):
+    """An outboard motor: a high buzzy two-stroke with the water slapping the hull."""
+    f, tone, rum = _engine(rng, 85 * pitch, [(1, 1.0), (2, 0.9), (3, 0.5), (5, 0.25)], 500, wobble=0.025)
+    pops = 0.7 + 0.3 * osc(f * 0.5, shape="square")
+    slap = 0.6 + 0.4 * np.sin(np.arange(len(f)) / RATE * 2 * np.pi * 2.0)
+    water = bandpass(noise(len(f) / RATE, rng), 300, 1500) * slap
+    return normalize(make_loop(lowpass(drive(tone * pops + rum * 0.3, 2.4), 3000) * 0.8 + water * 0.3))
+
+
+def amb_sea(rng, pitch=1.0):
+    """The open sea: long swells breaking and drawing back, with spray (a loop)."""
+    seconds = 8.0
+    n = int(round(seconds * RATE))
+    t = np.arange(n) / RATE
+    swell = (0.5 + 0.5 * np.sin(2 * np.pi * t / 4.0 - 1.2)) ** 3  # two breakers in the loop
+    surf = lowpass(noise(seconds, rng), 900 * pitch) * swell + lowpass(noise(seconds, rng, "brown"), 160) * 0.8
+    spray = highpass(noise(seconds, rng), 3000) * swell ** 2 * 0.2
+    return normalize(make_loop(surf + spray, fade=0.5))
+
+
 def _beep(freq, seconds, shape="square", attack=0.002, release=0.02):
     n = int(round(seconds * RATE))
     return osc(np.full(n, float(freq)), shape=shape) * env(n, attack, seconds, 1.0, release=release)
@@ -407,10 +439,11 @@ SOUNDS = {
     "ui_confirm": ui_confirm, "ui_error": ui_error, "build_complete": build_complete, "alarm": alarm,
     "ack_select": ack_select, "ack_move": ack_move, "ack_attack": ack_attack, "unit_lost": unit_lost,
     "engine_race": engine_race, "tyre_squeal": tyre_squeal, "car_crash": car_crash, "start_beep": start_beep,
-    "start_go": start_go, "crowd_cheer": crowd_cheer, "amb_crowd": amb_crowd,
+    "start_go": start_go, "crowd_cheer": crowd_cheer, "amb_crowd": amb_crowd, "engine_heli": engine_heli,
+    "engine_outboard": engine_outboard, "amb_sea": amb_sea,
 }
 LOOPING = {"engine_tank", "engine_truck", "engine_prop", "engine_jet", "engine_boat", "alarm", "engine_race",
-           "tyre_squeal", "amb_crowd"}
+           "tyre_squeal", "amb_crowd", "engine_heli", "engine_outboard", "amb_sea"}
 
 # fantasy and adventure sounds, creature voices and ambient loops: foley builds on
 # the helpers above and adds its sounds to SOUNDS and LOOPING (whichever is imported first)

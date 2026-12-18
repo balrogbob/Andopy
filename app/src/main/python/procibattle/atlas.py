@@ -1223,6 +1223,8 @@ SHIP_SLOTS = [
     "space_decal",
     # orbitals (the urban and modern layouts'): hydroponics, the park, solar wings
     "leaves", "dirt", "grass", "solar",
+    # aircraft (shiptex.py): riveted skins, doped fabric, tail codes, a balloon's envelope, runway
+    "air_skin", "air_white", "doped_fabric", "tail_codes", "envelope", "runway",
 ]
 
 SHIP_COLOURS = {
@@ -1235,6 +1237,8 @@ SHIP_COLOURS = {
     "bulkhead_dark": (80, 84, 94), "pipe_run": (90, 92, 98), "space_console": (30, 32, 38),
     "star_chart": (4, 8, 20), "viewport": (2, 4, 12), "cryo_glass": (120, 200, 240), "reactor_glow": (80, 230, 255),
     "engine_glow": (90, 160, 255), "airlock_door": (170, 174, 180), "space_decal": (210, 212, 216),
+    "air_skin": (176, 182, 188), "air_white": (236, 238, 240), "doped_fabric": (214, 200, 160),
+    "tail_codes": (236, 238, 240), "envelope": (200, 60, 50), "runway": (58, 60, 62),
 }
 
 
@@ -1257,7 +1261,7 @@ SHIP = register_layout(Layout(
              "exit_sign", "kitchen_tile", "bath_tile", "lockers", "dirty_floor", "dead_panel", "hull_planks",
              "deck_teak", "porthole", "ship_names", "radar_screen", "chart_screen", "sea_chart", "hull_plate",
              "heat_tiles", "space_floor", "bulkhead", "bulkhead_dark", "pipe_run", "space_console", "star_chart",
-             "viewport", "airlock_door", "space_decal", "sailcloth"},
+             "viewport", "airlock_door", "space_decal", "sailcloth", "tail_codes", "envelope", "runway"},
     cutout={"broken_glass"}))
 
 
