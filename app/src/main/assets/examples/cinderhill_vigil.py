@@ -408,8 +408,9 @@ def draw(f):
     if state == "loading":
         if "loader" not in game:
             game["loader"] = procgen.Loader(build(game["seed"]), "Climbing Cinderhill")
-        if not game["loader"].run():
-            game["loader"].screen(f, ui, (0.08, 0.06, 0.1, 1), "Cinderhill Vigil")
+        loader = game["loader"]   # held here: the build replaces game's contents (loader too) as play starts
+        if not loader.run() and game["state"] == "loading":
+            loader.screen(f, ui, (0.08, 0.06, 0.1, 1), "Cinderhill Vigil")
             ctl.end_frame()
             return
         state = game["state"]

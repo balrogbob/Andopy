@@ -1235,8 +1235,9 @@ def draw(f):
     state = game["state"]
     ctl.update(playing=state == "play" and not game.get("bag") and game.get("trade") is None)
     if state == "loading":
-        if not game["loader"].run():
-            game["loader"].screen(f, ui, (0.05, 0.07, 0.1, 1), TITLE)
+        loader = game["loader"]   # held here: the world's build replaces game's contents (loader too)
+        if not loader.run() and game["state"] == "loading":
+            loader.screen(f, ui, (0.05, 0.07, 0.1, 1), TITLE)
             ctl.end_frame()
             return
         state = game["state"]

@@ -2748,6 +2748,38 @@ def test_saltreach_isles():
         check(f"saltreach: {name} is drawn", busy(shot(name)) > 10)
 
 
+def test_slow_loading():
+    """On a slow phone a loader's time budget can run out on any step, the last one too, after the build has
+    replaced the game's state (and its loader) with play: Cinderhill Vigil and Blockhaven go on into play."""
+    from andopy_gui import procgen
+    seen = {}
+    real = procgen.Loader
+
+    def slow(steps, title="Generating", budget=0.05):
+        return real(steps, title, 0.0)          # every step overruns its budget
+
+    def start_cinder(view, g):
+        procgen.Loader = slow
+        g["begin"](7)
+
+    def cinder(view, g):
+        seen["cinder"] = g["game"]["state"] == "play"
+
+    def start_voxel(view, g):
+        g["game"].update(state="loading", loader=slow(g["new_world"](g["menu"]["seed"]), "Making a world"))
+
+    def voxel(view, g):
+        seen["voxel"] = g["game"]["state"] == "play"
+
+    try:
+        harness.run("cinderhill_vigil.py", frames=60, script={2: [start_cinder], 58: [cinder]})
+    finally:
+        procgen.Loader = real
+    check("slow loading: Cinderhill goes on into play", seen.get("cinder"))
+    harness.run("voxel_survival.py", frames=120, script={2: [start_voxel], 118: [voxel]})
+    check("slow loading: Blockhaven goes on into play", seen.get("voxel"))
+
+
 def test_cinderhill_vigil():
     """Cinderhill Vigil: texel splatting (andopy_texel) draws the hill; walking, beacons, wisps, flares, dawn."""
     seen = {}
