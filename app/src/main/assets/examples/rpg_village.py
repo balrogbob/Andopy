@@ -7,11 +7,13 @@ doors are placed by procibattle.encounters.
 
 Left thumb: walk (push further to run). Right thumb: turn the camera. ATTACK swings your weapon, TALK
 speaks to whoever is near (or picks things up, or opens a door), and the bag opens your inventory. Keys: WASD
-to walk, Q/E to turn the camera, space to attack, F to talk, I for the bag.
+to walk, Q/E to turn the camera, space to attack, F to talk, I for the bag, J for the journal.
 
 Talk to the guard by the well for the quest; the merchant sells potions, the smith sharpens your weapon,
 the priest heals you (and has a task of his own, down in the crypt), and the innkeeper of the tavern north of
-the well sells food and gossip.
+the well sells food and gossip. The quests and talk run on procibattle.story: a Journal of quests whose
+objectives the game ticks off (journal.notify), talks written as scripts (story.parse) with conditions and
+effects, played in andopy_gui.talk's dialogue box; the journal window lists what's under way.
 
 There's honest work too (procibattle.work): the old quarry west of the square has copper, coal and stone to
 mine with a pickaxe from the smith, who buys what you dig, and redleaf grows by the pond for the merchant's
@@ -22,8 +24,8 @@ import math
 import random
 
 import numpy as np
-from andopy_gui import gl, imgui, procgen, scene, touch
-from procibattle import encounters, rpg, work
+from andopy_gui import gl, imgui, procgen, scene, talk, touch
+from procibattle import encounters, rpg, story, work
 
 CLASSES = {  # archetype, hit points, damage, seconds between swings, about
     "knight": (140, 12, 0.9, "Heavy armour and a sword: hard to kill."),
@@ -69,6 +71,76 @@ WEATHER_TIME = 75.0
 SMALL_TALK = ["Fine day for it. Mind the woods to the north-east.", "The mill's been quiet since the bandits came.",
               "Mira's potions taste of turnip, but they work.", "Bram says a sharp blade beats a strong arm.",
               "Wolves in the hills again. Stay on the trail."]
+# The talk of the people with something to say, as story.parse() reads it: lines ([if ...] only when the
+# conditions hold, the first that does), options (> [if ...] [do ...] text -> next node) and effects; {boss}
+# and {item} are filled in from the crypt's placement (State.vars). The quests themselves are in quests().
+GUARD_TALK = """
+@start
+[if quest:strongbox=available] Bandits hit us last night and carried off the village strongbox.
+[if quest:strongbox=ready] The strongbox! You've done Thornbury a great service. Here, as promised.
+[if quest:strongbox=active] The camp is north-east, along the trail. Watch yourself out there.
+Thornbury sleeps easier tonight. Thank you, friend.
+> [if quest:strongbox=available] Where did they take it? -> camp
+> [if quest:strongbox=ready] [do take:strongbox; done:strongbox] Take the reward -> paid
+@camp
+Their camp is out along the trail to the north-east. Bring the box back and it's 120 gold.
+> [do start:strongbox] I'll get it back -> sworn
+> Not today -> END
+@sworn
+Good. The trail starts past the barn. Mind the wolves in the trees.
+@paid
+120 gold, counted twice. If you've strength left, Father Olin has been asking for help too.
+"""
+PRIEST_TALK = """
+@start
+[if quest:crypt=available] The old crypt behind the chapel... the dead won't lie still.
+[if quest:crypt=ready] The {item}! And the crypt is quiet at last. Bless you.
+[if quest:crypt=active; step:crypt>=1] {boss} rests, I feel it. But is the {item} still down there?
+[if quest:crypt=active] Mind yourself in the crypt. {boss} has not rested yet.
+Peace be with you. A donation of 10 gold, and I'll tend your wounds.
+> [if quest:crypt=available] What walks down there? -> crypt
+> [if quest:crypt=ready] [do done:crypt] Take the reward -> blessed
+> [if gold>=10] [do gold-10; event:heal] Tend my wounds (10 gold) -> healed
+> [if gold<10] Tend my wounds (10 gold) -> poor
+> Goodbye -> END
+@crypt
+They say {boss} walks again, and the {item} was carried down there.
+-> offer
+@offer
+Put them to rest and bring it back, and there's 150 gold in the poor box for you.
+> [do start:crypt] I'll go down -> blessing
+> Not yet -> start
+@blessing
+The steps are behind the chapel. The light keeps them back; don't linger in the dark.
+@healed
+There. Go gently, and come back whole.
+@poor
+Ten gold for the poor box, friend. Come back when you have it.
+-> start
+@blessed
+150 gold from the poor box, and my blessing with it.
+"""
+MERCHANT_TALK = """
+@start
+Potions! Good for what ails you. 15 gold each. | Mira's wares are the best between here and the river.
+> [do shop] Let's trade
+> Heard anything? -> news
+> Goodbye -> END
+@news
+[if quest:strongbox=done] They say the bandits have scattered into the hills. Good riddance.
+The bandits sell what they steal in the hill towns. If you find anything shiny, I'm buying.
+-> start
+"""
+SMITH_TALK = """
+@start
+I can put a better edge on that. | Bram's the name. Iron's the trade.
+> [do shop] Let's do business
+> Where's there ore? -> quarry
+> Goodbye -> END
+@quarry
+There's copper and coal in the old quarry west of here, if you've the arms for it. I'll buy what you dig.
+-> start
+"""
 
 view = gl.window("Thornbury")
 ui = imgui.Renderer(view)
@@ -89,7 +161,7 @@ def key_down(e):
 view.master.bind("<KeyPress>", key_down)
 view.master.bind("<KeyRelease>", lambda e: keys.discard(e.keysym.lower()))
 gpu = {}
-game = {"state": "menu", "choice": 0, "time": 0.0, "npcs": [], "bandits": [], "wolves": [], "quest": 0,
+game = {"state": "menu", "choice": 0, "time": 0.0, "npcs": [], "bandits": [], "wolves": [],
         "carrying": False, "inside": None}  # inside: None (the village), "tavern" or "crypt"
 sounds = {}  # looping sounds playing now: the air, the weather
 
@@ -393,10 +465,10 @@ def icons():
 def new_game(cls):
     hp, dmg, cool, _ = CLASSES[cls]
     game.update(state="play", cls=cls, hp=hp, max_hp=hp, dmg=dmg, swing=cool, gold=20, potions=1, level=1,
-                quest=0, carrying=False, pos=np.array([0.0, 0.0, 8.0]), yaw=180.0, inside=None, node="start",
+                carrying=False, pos=np.array([0.0, 0.0, 8.0]), yaw=180.0, inside=None,
                 shop=False, cam_yaw=0.0, cam_pitch=20.0, attack=None, hurt=0.0, talking=None, bag=False, msg="",
-                msg_t=0.0, moving=0.0, t=0.0, bandits=[], wolves=[], kills=0, step_t=0.0, weather_t=0.0,
-                crypt=0, finds=[], skills=work.Skills(), pack={}, pickaxe=False, job=None,
+                msg_t=0.0, journal=False, moving=0.0, t=0.0, bandits=[], wolves=[], kills=0, step_t=0.0, weather_t=0.0,
+                finds=[], skills=work.Skills(), pack={}, pickaxe=False, job=None,
                 works=[{"source": src, "pos": np.array([x, height(x, z), z]), "down": 0.0}
                        for src, x, z in QUARRY + HERBS])
     stock_crypt()
@@ -419,7 +491,44 @@ def new_game(cls):
     for npc in game["npcs"]:
         character(npc["kind"], 3, ["wave", "work"])
     set_weather(0)
+    st = story.State(story.Journal(quests()), gold=game["gold"], player=cls)
+    st.vars.update(boss=slay_target(), item=relic()["item"]["name"])  # for {boss} and {item} in the talk
+    st.journal.take_news()  # both quests opening is no news
+    game.update(st=st, box=talk.Dialogue(speed=70), talks={
+        "Guard Hal": story.parse(GUARD_TALK, "guard", "Guard Hal"),
+        "Father Olin": story.parse(PRIEST_TALK, "priest", "Father Olin"),
+        "Mira the merchant": story.parse(MERCHANT_TALK, "merchant", "Mira"),
+        "Bram the smith": story.parse(SMITH_TALK, "smith", "Bram")})
     say("Thornbury. The guard by the well looks worried.")
+
+
+def quests():
+    """Thornbury's quests for story.Journal: the guard's strongbox and Father Olin's crypt. The game ticks
+    their objectives off with journal.notify (see catch_up); the talk starts and finishes them."""
+    boss, item = slay_target(), relic()["item"]["name"]
+    return [{"id": "strongbox", "title": "The stolen strongbox", "giver": "Guard Hal", "rewards": {"gold": 120},
+             "objectives": [{"type": "find", "target": "strongbox", "label": "Recover the strongbox (north-east)"}]},
+            {"id": "crypt", "title": "The restless dead", "giver": "Father Olin", "rewards": {"gold": 150},
+             "objectives": [{"type": "kill", "target": "boss", "label": f"Lay {boss} to rest"},
+                            {"type": "find", "target": "relic", "label": f"Find the {item}"}]}]
+
+
+def quest(qid):
+    """Where a quest stands: available, active, ready (go back to its giver) or done (available on the menu)."""
+    return game["st"].journal.state_of(qid) if "st" in game else "available"
+
+
+def catch_up():
+    """Tells the journal what's been done: the strongbox on your back, the boss down, the relic found. Safe
+    every frame (an objective already done, or a quest not under way, doesn't move); and since objectives go
+    in order, a relic found before the boss falls counts once he does."""
+    s, j = game, game["st"].journal
+    if s["carrying"]:
+        j.notify("find", "strongbox")
+    if s["boss_dead"]:
+        j.notify("kill", "boss")
+    if s["relic"]:
+        j.notify("find", "relic")
 
 
 def say(text):
@@ -612,6 +721,7 @@ def go_inside(place):
         if b["state"] in ("chase", "attack"):
             b["state"] = "home"
     s["inside"], s["talking"], s["shop"], s["attack"] = place, None, False, None
+    s["box"].close()
     if place == "tavern":
         sound("door_creak", volume=0.7)
         x, _, z, _ = gpu["room_spots"]["door"]
@@ -898,7 +1008,8 @@ def step(dt):
         s["near"] = "in"
     elif not s["inside"] and flat(CRYPT_MOUTH - s["pos"]) < 2.2:
         s["near"] = "down"
-    elif s["quest"] == 1 and not s["carrying"] and not s["inside"] and flat(STRONGBOX - s["pos"]) < 2.2:
+    elif quest("strongbox") == "active" and not s["carrying"] and not s["inside"] \
+            and flat(STRONGBOX - s["pos"]) < 2.2:
         s["near"] = "chest"
     elif not s["inside"] and near_work() is not None:
         s["near"] = ("work", near_work())
@@ -909,20 +1020,21 @@ def step(dt):
         if s["near"][0] == "work":
             start_work(s["near"][1])
         elif s["near"] == "chest":
-            s["carrying"] = True
+            s["st"].apply("give:strongbox")
             sound("pickup")
-            say("You heave the strongbox onto your back. Back to the guard!")
+            say("You heave the strongbox onto your back.")
         elif s["near"] in ("in", "out", "down"):
             go_inside({"in": "tavern", "down": "crypt", "out": None}[s["near"]])
         elif isinstance(s["near"], tuple):
             use(s["near"])
         else:
-            s["talking"], s["node"], s["shop"] = s["near"], "start", False
-            npc = nearest_npc()
-            if npc.get("info"):
-                s["line"] = random.choice(npc["info"]["lines"]["rumours"] + npc["info"]["lines"]["idle"])
+            speak(nearest_npc())
+    s["carrying"] = s["st"].items.get("strongbox", 0) > 0  # the talk takes it from you
+    catch_up()
     if "i" in tapped:
         s["bag"] = not s["bag"]
+    if "j" in tapped:
+        s["journal"] = not s["journal"]
     if s["hp"] <= 0:  # wake up at the chapel, a little poorer
         lost = s["gold"] // 2
         sound("death_cry")
@@ -1083,30 +1195,80 @@ def pay(cost, what):
     return True
 
 
-def innkeeper(npc):
-    """The innkeeper's generated talk: a tree of lines and answers, and a shop of food."""
+def talk_for(npc):
+    """The talk for someone: a script of the guard's, the priest's, the merchant's or the smith's; the
+    innkeeper's generated tree (rpg.npc) as a story talk; a patron's gossip, or a villager's small talk."""
+    if npc["name"] in game["talks"]:
+        return game["talks"][npc["name"]]
+    if npc["kind"] == "innkeeper":
+        nodes = {}
+        for nid, node in npc["info"]["tree"].items():
+            opts = [dict({"text": o["text"], "next": o.get("next")},
+                         **({"do": ["shop"]} if o.get("action") == "open_shop" else {})) for o in node["options"]]
+            nodes[nid] = dict({"text": node["text"]}, **({"options": opts} if opts else {}))
+        return {"id": "innkeeper", "speaker": npc["name"], "start": "start", "nodes": nodes}
+    lines = npc["info"]["lines"]["rumours"] + npc["info"]["lines"]["idle"] if npc.get("info") else SMALL_TALK
+    return {"id": npc["name"], "speaker": npc["name"], "start": "start", "nodes": {"start": {"text": list(lines)}}}
+
+
+def speak(npc):
+    """Opens the talk box on someone's talk (a story.Conversation over the game's story.State)."""
     s = game
-    tree, shop = npc["info"]["tree"], npc["info"]["shop"]
-    if s["shop"]:
-        imgui.text_wrapped(f"Here's what's in the kitchen. (You have {s['gold']} gold.)")
-        for item in shop[:5]:
-            heal = item["stats"].get("amount", 0)
-            if imgui.button(f"{item['name']}: {item['price']} gold, heals {heal}", (-1, 36)):
-                if pay(item["price"], f"You eat the {item['name'].lower()}. +{heal} health."):
-                    s["hp"] = min(s["max_hp"], s["hp"] + heal)
-        if imgui.button("That's all", (-1, 36)):
-            s["shop"] = False
-        return
-    node = tree[s["node"]]
-    imgui.text_wrapped(node["text"])
-    for k, option in enumerate(node["options"]):
-        if imgui.button(f"{option['text']}##{k}", (-1, 36)):
-            if option.get("action") == "open_shop":
-                s["shop"] = True
-            s["node"] = option.get("next", "start")
+    s["talking"], s["shop"] = npc["name"], False
+    s["st"].gold = s["gold"]
+    s["box"].open(story.Conversation(talk_for(npc), s["st"], seed=random.randrange(10 ** 6)))
+    s["gold"] = s["st"].gold
 
 
-def dialogue(f):
+def todo(qid):
+    """What a quest wants next: its first objective not yet done, or going back to whoever gave it."""
+    q = game["st"].journal.quests[qid]
+    left = [o["label"] for o, p in zip(q["objectives"], q["progress"]) if p < o.get("count", 1)]
+    return left[0] if left else f"Return to {q['giver']}"
+
+
+def say_more(text):
+    """Adds to what was just said this frame, or says it."""
+    if game["msg_t"] >= 4.0 and game["msg"]:
+        game["msg"] += " " + text
+    else:
+        say(text)
+
+
+def talk_box(f, dt):
+    """The talk box (andopy_gui.talk.Dialogue), what the talk hands the game (the shop, the priest's healing)
+    and the journal's news (quests started, objectives done, quests ready and complete)."""
+    s, st, box = game, game["st"], game["box"]
+    st.gold = s["gold"]  # the talk spends and rewards gold: State's, kept in step with the game's
+    box.draw(f, dt, tapped)
+    s["gold"] = st.gold
+    for e in box.take_events():
+        if e == "shop":
+            box.close()
+            s["shop"] = True
+        elif e == "event:heal":
+            s["hp"] = s["max_hp"]
+            sound("coin", volume=0.6)
+            sound("heal")
+            say("You feel whole again.")
+    if s["talking"] and not box.open_now and not s["shop"]:
+        s["talking"] = None
+    for kind, qid, detail in talk.news(st.journal):
+        if kind == "started":
+            sound("page_turn", volume=0.6)
+            say(f"Quest: {detail}. {todo(qid)}.")
+        elif kind == "objective":
+            say_more(f"Done: {detail}.")
+        elif kind == "ready":
+            say_more(f"{todo(qid)}.")
+        elif kind == "done":
+            sound("quest_complete")
+            say(f"Quest complete: {detail}. +{st.journal.quests[qid]['rewards']['gold']} gold.")
+
+
+def shop(f):
+    """Trading with whoever handed you their shop from the talk: Mira's potions and buying, Bram's edge,
+    pickaxe and buying, or the innkeeper's kitchen."""
     s = game
     npc = next(n for n in people() if n["name"] == s["talking"])
     imgui.set_next_window_pos((f.width / 2, f.height - 20), imgui.Cond_.always, (0.5, 1.0))
@@ -1114,26 +1276,8 @@ def dialogue(f):
     imgui.begin(npc["name"], None, imgui.WindowFlags_.no_collapse | imgui.WindowFlags_.no_resize
                 | imgui.WindowFlags_.no_move | imgui.WindowFlags_.always_auto_resize)
     kind = npc["kind"]
-    if kind == "guard":
-        if s["quest"] == 0:
-            imgui.text_wrapped("Bandits raided us last night and carried off the village strongbox. Their camp "
-                               "is out along the trail to the north-east. Bring the box back and it's 120 gold.")
-            if imgui.button("I'll get it back", (-1, 40)):
-                s["quest"], s["talking"] = 1, None
-                sound("page_turn", volume=0.6)
-                say("Quest: recover the strongbox from the bandit camp (north-east).")
-        elif s["quest"] == 1 and s["carrying"]:
-            imgui.text_wrapped("The strongbox! You've done Thornbury a great service. Here, as promised.")
-            if imgui.button("Take the reward", (-1, 40)):
-                s.update(quest=2, carrying=False, gold=s["gold"] + 120, talking=None)
-                sound("quest_complete")
-                say("Quest complete: +120 gold.")
-        elif s["quest"] == 1:
-            imgui.text_wrapped("The camp is north-east, along the trail. Watch yourself out there.")
-        else:
-            imgui.text_wrapped("Thornbury sleeps easier tonight. Thank you, friend.")
-    elif kind == "merchant":
-        imgui.text_wrapped(f"Potions! Good for what ails you. 15 gold each. (You have {s['gold']} gold.)")
+    imgui.text(f"You have {s['gold']} gold.")
+    if kind == "merchant":
         if imgui.button("Buy a health potion (15)", (-1, 40)) and pay(15, "You buy a potion."):
             s["potions"] += 1
         worth = sum(item["value"] for item in s["finds"]) // 2
@@ -1152,55 +1296,25 @@ def dialogue(f):
             s["potions"] += 1
     elif kind == "blacksmith":
         cost = 40 * s["level"]
-        imgui.text_wrapped(f"I can put a better edge on that. {cost} gold. (Sharpened {s['level'] - 1} times.)")
+        imgui.text(f"Sharpened {s['level'] - 1} times.")
         if imgui.button(f"Sharpen my weapon ({cost})", (-1, 40)) and pay(cost, "Your weapon gleams: +4 damage."):
             s["level"] += 1
             sound("sword_hit", volume=0.5)
-        if not s["pickaxe"]:
-            imgui.text_wrapped("There's copper and coal in the old quarry west of here, if you've the arms for it.")
-            if imgui.button(f"Buy a pickaxe ({PICKAXE_COST})", (-1, 40)) and pay(PICKAXE_COST, "Bram hands you a "
-                                                                                 "pickaxe. The quarry's west."):
-                s["pickaxe"] = True
+        if not s["pickaxe"] and imgui.button(f"Buy a pickaxe ({PICKAXE_COST})", (-1, 40)) \
+                and pay(PICKAXE_COST, "Bram hands you a pickaxe. The quarry's west."):
+            s["pickaxe"] = True
         dug = worth_of(("ore", "fuel", "stone"))
         if dug and imgui.button(f"Sell your ore, coal and stone ({dug} gold)", (-1, 40)):
             sell(("ore", "fuel", "stone"), "Bram")
-    elif kind == "cleric":
-        crypt_task(s)
-        imgui.text_wrapped("Peace be with you. A donation of 10 gold, and I'll tend your wounds.")
-        if imgui.button("Heal me (10)", (-1, 40)) and pay(10, "You feel whole again."):
-            s["hp"] = s["max_hp"]
-            sound("heal")
     elif kind == "innkeeper":
-        innkeeper(npc)
-    elif kind == "patron":
-        imgui.text_wrapped(s.get("line", ""))
-    else:
-        imgui.text_wrapped(SMALL_TALK[int(s["t"] / 5) % len(SMALL_TALK)])
-    if imgui.button("Goodbye", (-1, 36)):
-        s["talking"] = None
+        for item in npc["info"]["shop"][:5]:
+            heal = item["stats"].get("amount", 0)
+            if imgui.button(f"{item['name']}: {item['price']} gold, heals {heal}", (-1, 36)):
+                if pay(item["price"], f"You eat the {item['name'].lower()}. +{heal} health."):
+                    s["hp"] = min(s["max_hp"], s["hp"] + heal)
+    if imgui.button("That's all", (-1, 36)):
+        s["talking"], s["shop"] = None, False
     imgui.end()
-
-
-def crypt_task(s):
-    """Father Olin's task: lay the crypt's restless dead to rest, and bring back what was taken from it."""
-    boss, item = slay_target(), relic()["item"]["name"]
-    if s["crypt"] == 0:
-        imgui.text_wrapped(f"The old crypt behind the chapel... the dead won't lie still. They say {boss} walks "
-                           f"again, and the {item} was carried down there. Put them to rest and bring it back: "
-                           "150 gold from the poor box.")
-        if imgui.button("I'll go down", (-1, 40)):
-            s["crypt"] = 1
-            sound("page_turn", volume=0.6)
-            say(f"Quest: lay {boss} to rest and recover the {item} (the crypt, behind the chapel).")
-    elif s["crypt"] == 1 and s["boss_dead"] and s["relic"]:
-        imgui.text_wrapped(f"The {item}! And the crypt is quiet at last. Bless you.")
-        if imgui.button("Take the reward", (-1, 40)):
-            s.update(crypt=2, gold=s["gold"] + 150)
-            sound("quest_complete")
-            say("Quest complete: +150 gold.")
-    elif s["crypt"] == 1:
-        imgui.text_wrapped(f"Mind yourself in the crypt. {boss} has not rested yet." if not s["boss_dead"] else
-                           f"Is the {item} still down there?")
 
 
 def bag(f):
@@ -1352,7 +1466,7 @@ def draw_world(f, hero):
         work_model(spot["source"], stage).draw(r, procgen.yaw_matrix(*spot["pos"], 0.0))
     draw_people(r, s["npcs"])
     draw_foes(r, s["bandits"] + s["wolves"])
-    if s["quest"] < 2 and not s["carrying"]:
+    if quest("strongbox") != "done" and not s["carrying"]:
         gpu["chest"].draw(r, procgen.yaw_matrix(*STRONGBOX, 200, 2.2))
     draw_hero(r, hero)
     gpu["fx"].draw(r)
@@ -1380,9 +1494,9 @@ def hud(f):
         dl.add_circle_filled((cx, cy), 115 * k, imgui.color_u32(0.15, 0.25, 0.12, 0.8))
         dl.add_circle_filled((cx, cy), 34 * k, imgui.color_u32(0.6, 0.55, 0.45, 0.9))
         dl.add_circle_filled((cx + POND[0] * k, cy + POND[2] * k), 9 * k, imgui.color_u32(0.25, 0.45, 0.6, 0.9))
-        if s["quest"] >= 1:
+        if quest("strongbox") != "available":
             dl.add_circle_filled((cx + CAMP[0] * k, cy + CAMP[2] * k), 8 * k, imgui.color_u32(1, 0.3, 0.2, 1))
-        if s["crypt"] >= 1:
+        if quest("crypt") != "available":
             dl.add_circle_filled((cx + CRYPT_MOUTH[0] * k, cy + CRYPT_MOUTH[2] * k), 6 * k,
                                  imgui.color_u32(0.7, 0.5, 1, 1))
         px, pz = cx + s["pos"][0] * k, cy + s["pos"][2] * k
@@ -1397,21 +1511,22 @@ def hud(f):
     imgui.progress_bar(max(0, s["hp"]) / s["max_hp"], (200 * pad.scale, 0), f"{max(0, int(s['hp']))} / {s['max_hp']}")
     imgui.pop_style_color()
     imgui.text(f"Gold {s['gold']}   Potions {s['potions']}")
-    quest = ["Talk to the guard by the well", "Recover the strongbox (north-east)" if not s["carrying"]
-             else "Take the strongbox to the guard", "Thornbury is safe"][s["quest"]]
-    imgui.text(quest)
-    if s["crypt"] == 1 or s["inside"] == "crypt":  # the crypt's objectives, from the placement
-        boss, item = slay_target(), relic()["item"]["name"]
-        imgui.text(f"{'[x]' if s['boss_dead'] else '[ ]'} Lay {boss} to rest")
-        imgui.text(f"{'[x]' if s['relic'] else '[ ]'} Find the {item}")
-        if s["boss_dead"] and s["relic"] and s["crypt"] == 1:
-            imgui.text("Return to Father Olin")
+    under_way = s["st"].journal.ids("active", "ready")
+    for qid in under_way:  # what each quest wants next (the journal, J, has the rest)
+        imgui.text(todo(qid))
+    if quest("strongbox") == "available":
+        imgui.text("Talk to the guard by the well")
+    elif not under_way:
+        imgui.text("Thornbury is safe")
     place = {None: f"Weather: {s['weather']}", "tavern": gpu["tavern_name"], "crypt": "The old crypt"}
     imgui.text(place[s["inside"]])
     if s["msg_t"] > 0:
         imgui.text(s["msg"])
     if imgui.button("Bag", (90 * pad.scale, 0)):
         s["bag"] = not s["bag"]
+    imgui.same_line()
+    if imgui.button("Journal", (90 * pad.scale, 0)):
+        s["journal"] = not s["journal"]
     imgui.end()
 
 
@@ -1478,8 +1593,12 @@ def draw(f):
         menu(f)
     else:
         hud(f)
-        if game["talking"]:
-            dialogue(f)
+        talk_box(f, dt)
+        if game["shop"]:
+            shop(f)
+        if game["journal"]:  # the quests under way and done, objectives ticked off (andopy_gui.talk)
+            w = min(320.0, f.width * 0.4)
+            talk.journal(game["st"].journal, (f.width - w - 10, min(f.width, f.height) * 0.27 + 20), w, done=True)
         if game["bag"]:
             bag(f)
     ui.render()

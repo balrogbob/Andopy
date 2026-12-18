@@ -680,6 +680,83 @@ def test_rpg_crypt():
     check("rpg: the crypt's floor is walkable", gpu["crypt_nav"].nearest(*gpu["crypt_stairs"]) is not None)
 
 
+def test_rpg_quests():
+    """Thornbury's quests on procibattle.story: the guard's strongbox taken, found and paid for through the
+    talk box (keys, as a player would), Father Olin's crypt, the merchant's shop, and the journal."""
+    seen = {}
+
+    def guard(view, g):
+        g["new_game"]("knight")
+        s = g["game"]
+        s["pos"], s["gold0"] = np.array([4.0, 0.0, 5.6]), s["gold"]
+
+    def took(view, g):
+        s = g["game"]
+        seen["taken"] = (g["quest"]("strongbox"), s["talking"], s["msg"])
+        s["pos"] = g["STRONGBOX"] + (1.2, 0, 0)
+        s["hp"] = s["max_hp"] = 10000
+
+    def found(view, g):
+        s = g["game"]
+        seen["found"] = (s["carrying"], g["quest"]("strongbox"), g["todo"]("strongbox"))
+        s["pos"] = np.array([4.0, 0.0, 5.6])
+        for b in s["bandits"] + s["wolves"]:
+            b["state"] = "home"
+
+    def paid(view, g):
+        s = g["game"]
+        seen["paid"] = (g["quest"]("strongbox"), s["carrying"], s["gold"] - s["gold0"], s["talking"])
+        s["pos"] = np.array([2.0, 0.0, 18.2])
+
+    def priest(view, g):  # Father Olin's offer, by the box's own choose: ask, go on, take it
+        s, box = g["game"], g["game"]["box"]
+        for _ in range(4):                  # ...and goodbye
+            box.skip()
+            box.choose(0)
+        seen["crypt"] = g["quest"]("crypt")
+        s["relic"] = True                   # the relic first: it waits for the boss to fall
+        seen["early"] = g["quest"]("crypt")
+
+    def boss(view, g):
+        g["game"]["relic"] = True
+        g["game"]["boss_dead"] = True
+
+    def blessed(view, g):
+        s, box = g["game"], g["game"]["box"]
+        seen["ready"] = g["quest"]("crypt")
+        s["gold1"] = s["gold"]
+        box.skip()
+        box.choose(0)                       # take the reward
+        seen["done"] = (g["quest"]("crypt"), s["st"].gold - s["gold1"])  # the game takes it up next frame
+        box.close()
+        s["pos"] = np.array([8.5, 0.0, -1.6])
+
+    def trade(view, g):
+        box = g["game"]["box"]
+        box.skip()
+        box.choose(0)                       # Let's trade
+
+    r = harness.run("rpg_village.py", frames=110, save={16: shot("rpg_talk.png"), 104: shot("rpg_journal.png")},
+                    script={8: [guard], 10: [("key", "f")], 14: [("key", "space")], 16: [("key", "1")],
+                            18: [("key", "space")], 20: [("key", "1")], 22: [("key", "space")],
+                            23: [("key", "1")], 24: [took], 26: [("key", "f")], 30: [found], 32: [("key", "f")],
+                            34: [("key", "space")], 36: [("key", "1")], 38: [("key", "space")], 39: [("key", "1")],
+                            40: [paid], 44: [("key", "f")], 46: [priest], 50: [("key", "j")], 52: [boss],
+                            56: [("key", "f")], 58: [blessed], 62: [("key", "f")], 64: [trade]})
+    s = r.globals["game"]
+    check("rpg quests ran", r.frames == 110)
+    taken = seen.get("taken", ("", "", ""))
+    check("rpg: the guard's talk starts the strongbox quest", taken[0] == "active" and taken[1] is None)
+    check("rpg: and says so", "The stolen strongbox" in taken[2])
+    check("rpg: the strongbox found readies the quest", seen.get("found") == (True, "ready", "Return to Guard Hal"))
+    check("rpg: the guard takes it and pays 120", seen.get("paid") == ("done", False, 120, None))
+    check("rpg: Father Olin's talk starts the crypt", seen.get("crypt") == "active")
+    check("rpg: the relic waits for the boss", seen.get("early") == "active" and seen.get("ready") == "ready")
+    check("rpg: and he pays 150", seen.get("done") == ("done", 150))
+    check("rpg: Mira's talk opens her shop", s["shop"] and s["talking"] == "Mira the merchant")
+    check("rpg: the journal opens", s["journal"])
+    check("rpg: the talk box is drawn", busy(shot("rpg_talk.png")) > 10)
+
 def test_voxel_survival():
     seen = {}
 
