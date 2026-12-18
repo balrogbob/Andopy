@@ -1,5 +1,6 @@
 """Turn-based battles for 2D role-playing games: a party of heroes against a group of foes, with
-skills, magic, items, guarding, running away, weaknesses, poison and shields, then experience,
+skills, magic, items, guarding, running away, weaknesses, poison, shields and wards (a bubble that
+soaks blows until it breaks), then experience,
 gold, loot and levels. Engine-agnostic and deterministic for a seed: a game shows the events it
 returns however it likes. Standard library only (with procibattle.rpg for stats and loot).
 
@@ -20,7 +21,8 @@ returns however it likes. Standard library only (with procibattle.rpg for stats 
 Actions: "attack", "guard", "run", a skill name (SKILLS), or "item:<variant>" (health_potion,
 mana_potion, elixir, bread...). Events are dicts with "type" (damage, heal, mana, miss, ko, status,
 guard, item, flee, fail, poison, turn) and "actor", "target" (fighter ids: p0.. and f0..), "amount",
-"crit", "weak", "resist", "element", "skill".
+"crit", "weak", "resist", "element", "skill", and "warded" (what a ward soaked of a blow; a ward's
+status event off has "broke" when it shattered).
 """
 
 import random
@@ -43,6 +45,7 @@ SKILLS = {
     "mend_all": (10, "allies", 0.8, None, "heal", "mends the whole party"),
     "cure": (3, "ally", 0.0, None, "cure", "draws out poison"),
     "shield": (4, "ally", 0.0, None, "shield", "defence up for three turns"),
+    "ward": (6, "ally", 1.2, None, "ward", "a bubble of blue force that soaks blows until it breaks"),
     "smite": (5, "foe", 1.5, "holy", None, "holy light, deadly to the undead"),
     "revive": (12, "fallen", 0.3, None, "revive", "brings a fallen ally back"),
 }
@@ -51,9 +54,9 @@ LEARNS = {
     "knight": [(1, "bash"), (3, "shield"), (6, "cleave")],
     "guard": [(1, "bash"), (2, "shield"), (5, "cleave")],
     "archer": [(1, "aimed_shot"), (4, "venom"), (7, "frost_nova")],
-    "mage": [(1, "firebolt"), (3, "frost_nova"), (5, "lightning"), (8, "shield")],
+    "mage": [(1, "firebolt"), (2, "ward"), (3, "frost_nova"), (5, "lightning"), (8, "shield")],
     "rogue": [(1, "backstab"), (2, "venom"), (6, "cleave")],
-    "cleric": [(1, "heal"), (2, "cure"), (4, "smite"), (6, "mend_all"), (9, "revive")],
+    "cleric": [(1, "heal"), (2, "cure"), (4, "smite"), (5, "ward"), (6, "mend_all"), (9, "revive")],
     "barbarian": [(1, "rage"), (4, "cleave")],
 }
 # foe asset -> its special move (as a skill, or its own)
@@ -101,7 +104,8 @@ class Fighter:
         self.atk, self.defence, self.mag, self.spd, self.level = atk, defence, mag, spd, level
         self.skills, self.source = list(skills), source
         self.weak, self.resist, self.element = set(weak), set(resist), element
-        self.status = {}        # name -> turns left: poison, shield, rage, guard
+        self.status = {}        # name -> turns left: poison, shield, rage, guard, ward
+        self.ward = 0           # what a ward has left to soak
         self.crit_bonus = 0.0
 
     def __repr__(self):
@@ -221,6 +225,8 @@ class Battle:
             f.status[s] -= 1
             if f.status[s] <= 0:
                 del f.status[s]
+                if s == "ward":
+                    f.ward = 0
                 ev.append({"type": "status", "target": f.id, "status": s, "on": False})
         self.log += ev
         return ev
@@ -353,6 +359,11 @@ class Battle:
             elif effect == "shield":
                 t.status["shield"] = 3
                 ev.append({"type": "status", "target": t.id, "status": "shield", "on": True, "skill": action})
+            elif effect == "ward":
+                t.ward = int(power * (f.mag * 1.5 + 10))
+                t.status["ward"] = 4
+                ev.append({"type": "status", "target": t.id, "status": "ward", "on": True, "skill": action,
+                           "amount": t.ward})
             elif effect == "rage":
                 t.status["rage"] = 3
                 ev.append({"type": "status", "target": t.id, "status": "rage", "on": True, "skill": action})
@@ -388,9 +399,17 @@ class Battle:
         if "guard" in t.status:
             dmg *= 0.5
         dmg = max(1, int(round(dmg)))
+        out = [e]
+        if "ward" in t.status and t.ward > 0:   # the ward soaks what it can, and breaks when spent
+            soak = min(t.ward, dmg)
+            t.ward -= soak
+            dmg -= soak
+            e["warded"] = soak
+            if t.ward <= 0:
+                del t.status["ward"]
+                out.append({"type": "status", "target": t.id, "status": "ward", "on": False, "broke": True})
         t.hp = max(0, t.hp - dmg)
         e["amount"] = dmg
-        out = [e]
         if effect == "drain":
             out.append(dict(self._heal(f, dmg // 2), actor=f.id))
         if (effect == "poison" or "venom_blade" in f.status and action == "attack") and t.alive \
@@ -465,6 +484,8 @@ def describe(e, battle=None):
     if t == "damage":
         extra = " Critical!" if e.get("crit") else (" It's weak to that!" if e.get("weak") else
                                                      (" It resists." if e.get("resist") else ""))
+        if e.get("warded"):
+            extra = f" The ward takes {e['warded']}." + extra
         return f"{n(e['target'])} takes {e['amount']} damage.{extra}"
     if t == "heal":
         return f"{n(e['target'])} {'is revived with' if e.get('revived') else 'recovers'} {e['amount']} HP."
@@ -476,6 +497,9 @@ def describe(e, battle=None):
         return f"{n(e['target'])} falls!"
     if t == "poison":
         return f"{n(e['target'])} suffers {e['amount']} from poison."
+    if t == "status" and e["status"] == "ward":
+        return (f"A ward of blue force wraps {n(e['target'])}." if e["on"] else
+                f"{n(e['target'])}'s ward {'shatters' if e.get('broke') else 'fades'}.")
     if t == "status":
         return f"{n(e['target'])} {'is' if e['on'] else 'is no longer'} {e['status'].replace('_', ' ')}."
     if t == "guard":

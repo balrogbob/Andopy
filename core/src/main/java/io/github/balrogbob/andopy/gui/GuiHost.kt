@@ -13,6 +13,7 @@ import android.text.InputType
 import android.util.Base64
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.Menu
 import android.view.MotionEvent
@@ -193,6 +194,7 @@ class GuiHost(val context: Context, private val pane: FrameLayout, private val l
             "focus" -> focus(id)
             "kbd" -> if (c.optBoolean("show")) showKeyboard() else hideKeyboard()
             "track" -> track(id, c.optBoolean("on", true))
+            "pointer" -> visibleWindow?.capturePointer(c.optBoolean("on", true))
             "touch" -> {
                 reportTouches = c.optBoolean("on", true)
                 windows.forEach { it.reportTouches = reportTouches }
@@ -768,6 +770,16 @@ class GuiHost(val context: Context, private val pane: FrameLayout, private val l
     fun reportTouch(root: ViewGroup, ev: MotionEvent) {
         val rootLoc = IntArray(2)
         root.getLocationOnScreen(rootLoc)
+        if (ev.isFromSource(InputDevice.SOURCE_MOUSE)) {
+            mouseButtons(root, ev, primary = false)
+            // the right or middle button alone is a button, not a finger: report where the mouse goes instead
+            val primary = (ev.buttonState and MotionEvent.BUTTON_PRIMARY) != 0
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN && !primary) return
+            if (ev.actionMasked == MotionEvent.ACTION_MOVE && fingers.isEmpty()) {
+                sendMouse(root, ev.x, ev.y, "motion")
+                return
+            }
+        }
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val i = ev.actionIndex
@@ -799,6 +811,110 @@ class GuiHost(val context: Context, private val pane: FrameLayout, private val l
                 fingers.clear()
             }
         }
+    }
+
+    /** Mouse buttons down (MotionEvent.BUTTON_* bits), to report presses and releases once each. */
+    private var buttonsDown = 0
+    /** Where a captured (locked) mouse has gone since capture, in units: Python gets it as motion. */
+    private var lockedX = 0.0
+    private var lockedY = 0.0
+
+    /**
+     * A mouse that hovers, scrolls or presses its other buttons (ChromeOS, a mouse on a tablet): reported
+     * to Python as "mouse" events (motion, wheel, press and release of buttons 2 and 3). Returns true if
+     * it was the mouse's.
+     */
+    fun reportMouse(root: ViewGroup, ev: MotionEvent): Boolean {
+        if (!ev.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) return false
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_HOVER_ENTER -> sendMouse(root, ev.x, ev.y, "motion")
+            MotionEvent.ACTION_SCROLL ->
+                sendMouse(root, ev.x, ev.y, "wheel", d = ev.getAxisValue(MotionEvent.AXIS_VSCROLL).toDouble())
+            MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE ->
+                mouseButtons(root, ev, primary = false)
+            else -> return false
+        }
+        return true
+    }
+
+    /** A locked mouse's event: moves are relative; every button is reported (no fingers while locked). */
+    fun reportCaptured(root: ViewGroup, ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_MOVE, MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP,
+            MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
+                var dx = ev.x
+                var dy = ev.y
+                for (h in 0 until ev.historySize) {
+                    dx += ev.getHistoricalX(h)
+                    dy += ev.getHistoricalY(h)
+                }
+                mouseButtons(root, ev, primary = true)
+                if (dx != 0f || dy != 0f) {
+                    lockedX += unitsF(dx)
+                    lockedY += unitsF(dy)
+                    val id = visibleWindow?.let { lockedTarget(it) } ?: return true
+                    emit(JSONObject().put("t", "mouse").put("id", id).put("a", "motion").put("x", lockedX)
+                        .put("y", lockedY).put("dx", unitsF(dx)).put("dy", unitsF(dy)).put("locked", true))
+                }
+            }
+            MotionEvent.ACTION_SCROLL -> {
+                val id = visibleWindow?.let { lockedTarget(it) } ?: return true
+                emit(JSONObject().put("t", "mouse").put("id", id).put("a", "wheel")
+                    .put("d", ev.getAxisValue(MotionEvent.AXIS_VSCROLL).toDouble()).put("x", lockedX).put("y", lockedY))
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    /** The view a locked mouse's events go to: the GL view (or other widget) last under the mouse. */
+    private var lockTarget = 0
+
+    private fun lockedTarget(w: TkWindow): Int = if (lockTarget != 0) lockTarget else w.id
+
+    fun pointerCaptureChanged(captured: Boolean) {
+        if (!captured) buttonsDown = 0
+        emit(JSONObject().put("t", "mouse").put("id", lockTarget).put("a", "lock").put("v", captured))
+    }
+
+    /** Reports buttons that went down or up (2 middle, 3 right; 1 too when primary, i.e. while locked). */
+    private fun mouseButtons(root: ViewGroup, ev: MotionEvent, primary: Boolean) {
+        val now = ev.buttonState
+        val changed = now xor buttonsDown
+        buttonsDown = now
+        for ((bit, num) in listOf(MotionEvent.BUTTON_PRIMARY to 1, MotionEvent.BUTTON_TERTIARY to 2,
+                MotionEvent.BUTTON_SECONDARY to 3)) {
+            if ((changed and bit) == 0 || (num == 1 && !primary)) continue
+            val action = if ((now and bit) != 0) "press" else "release"
+            if (primary) {
+                val id = visibleWindow?.let { lockedTarget(it) } ?: continue
+                emit(JSONObject().put("t", "mouse").put("id", id).put("a", action).put("b", num)
+                    .put("x", lockedX).put("y", lockedY))
+            } else {
+                sendMouse(root, ev.x, ev.y, action, b = num)
+            }
+        }
+    }
+
+    /** A mouse event at (x, y) in root, for the widget under it. */
+    private fun sendMouse(root: ViewGroup, x: Float, y: Float, action: String, b: Int = 0, d: Double = 0.0) {
+        val target = findTarget(root, x, y) ?: return
+        val id = target.getTag(TAG_ID) as? Int ?: return
+        val rootLoc = IntArray(2)
+        val loc = IntArray(2)
+        val origin = IntArray(2)
+        root.getLocationOnScreen(rootLoc)
+        target.getLocationOnScreen(loc)
+        pane.getLocationOnScreen(origin)
+        val sx = rootLoc[0] + x
+        val sy = rootLoc[1] + y
+        lockTarget = id
+        val e = JSONObject().put("t", "mouse").put("id", id).put("a", action)
+            .put("x", unitsF(sx - loc[0])).put("y", unitsF(sy - loc[1]))
+            .put("rx", unitsF(sx - origin[0])).put("ry", unitsF(sy - origin[1]))
+        if (b != 0) e.put("b", b)
+        if (d != 0.0) e.put("d", d)
+        emit(e)
     }
 
     /** A finger's event for Python: pointer is Android's pointer id, ms the event's uptime clock. */

@@ -24,6 +24,8 @@ class FakeBridge:
     def post(self, data):
         for c in json.loads(data):
             self.commands.append(c)
+            if c.get("op") == "pointer":     # Android grants pointer capture (or gives it up) at once
+                self.events.put({"t": "mouse", "id": 0, "a": "lock", "v": bool(c.get("on", True))})
 
     def awaitCapacity(self, max_pending, timeout):
         return True

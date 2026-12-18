@@ -12,7 +12,9 @@ ambient loops (names starting "amb_") are in sfx.LOOPING:
 
 Groups: combat (swings, hits, bows, blocks), footsteps on five surfaces,
 doors, chests and levers, pickups (coins, potions, items), magic (casts,
-bolts, fireballs, heals), creatures (growls, howls, hisses, rattles,
+bolts, fireballs, heals), shields and wards (shield_up, shield_hit,
+shield_down for ships; ward_cast, ward_hit, ward_break for spells),
+creatures (growls, howls, hisses, rattles,
 squeaks, roars, grunts, bellows, screeches, honks and death cries),
 work (picks on rock, chopping, digging, the anvil, quenching, bellows,
 sawing, bubbling, pouring, grinding, snipping, milking, harvesting, crafting chimes)
@@ -395,6 +397,74 @@ def magic_explosion(rng, pitch=1.0):
     boom = low(noise(d, rng, "brown"), 400 * pitch) * exp_decay(d, 0.35)
     sparkle = _shimmer(rng, d, 1500, 1.5, pitch) * exp_decay(d, 0.5) * 0.5
     return normalize(reverb(drive(boom * 1.5, 2.0) + sparkle, rng, 0.7, 0.35, 0.8))
+
+
+# --------------------------------------------------------------------------- shields and wards
+
+def shield_up(rng, pitch=1.0):
+    """A ship's shield coming up: a hum that sweeps up and settles, with a soft electric shimmer."""
+    d = 1.0
+    t = _t(d)
+    f = 90 * pitch * (1 + 1.5 * (1 - np.exp(-t / 0.18)))
+    hum = sum(osc(f * k, shape="sine") / k for k in (1, 2, 3)) * env(d, 0.05, 0.7)
+    fizz = band(noise(d, rng), 3000 * pitch, 2500) * env(d, 0.02, 0.35) * 0.25
+    return normalize(reverb(hum + fizz, rng, 0.3, 0.2, 0.4), 0.7)
+
+
+def shield_hit(rng, pitch=1.0):
+    """Something striking a ship's shield: a deep electric thrum with a sizzling crackle."""
+    p = _vary(rng, pitch)
+    d = 0.6
+    t = _t(d)
+    thrum = osc(np.geomspace(220 * p, 80 * p, len(t)), shape="saw")
+    thrum = low(thrum * (0.6 + 0.4 * np.sin(2 * np.pi * 34 * t)), 1400) * np.exp(-t / 0.18)
+    sizzle = high(noise(d, rng), 2500) * np.exp(-t / 0.08) * 0.45
+    return normalize(reverb(drive(thrum * 1.3, 1.5) + sizzle, rng, 0.3, 0.2, 0.3))
+
+
+def shield_down(rng, pitch=1.0):
+    """A ship's shield collapsing: a falling whine that sputters out among crackles."""
+    d = 1.3
+    t = _t(d)
+    whine = osc(np.geomspace(700 * pitch, 60 * pitch, len(t)), shape="saw")
+    whine = low(whine, 2200) * np.exp(-t / 0.45) * (0.55 + 0.45 * np.sign(np.sin(2 * np.pi * (8 + 20 * t) * t)))
+    crackle = np.zeros(len(t))
+    for _ in range(40):
+        i = int(rng.uniform(0, d * 0.8) * RATE)
+        crackle[i:i + 60] += rng.uniform(-1, 1) * np.exp(-np.arange(60) / 8)[:len(crackle) - i]
+    return normalize(reverb(whine + high(crackle, 2000) * 0.7, rng, 0.4, 0.25, 0.5))
+
+
+def ward_cast(rng, pitch=1.0):
+    """A shield spell forming: a rising choir-like shimmer that closes with a glassy bell."""
+    d = 1.1
+    rise = _shimmer(rng, d, 400, 1.5, pitch) * np.linspace(0, 1, _n(d)) ** 0.8 * env(d, 0.3, 0.9)
+    bell = ring([990 * pitch, 1980 * pitch, 2970 * pitch], 0.8, [0.35, 0.18, 0.1], [1.0, 0.35, 0.15], rng)
+    return normalize(reverb(place(d, (0, rise), (0.3, bell * 0.6)), rng, 0.6, 0.4, 0.8))
+
+
+def ward_hit(rng, pitch=1.0):
+    """A blow landing on a shield spell: a ringing glassy knock and a burst of blue flame."""
+    p = _vary(rng, pitch)
+    d = 0.8
+    glass = ring([1320 * p, 2110 * p, 3170 * p], d, [0.25, 0.14, 0.08], [1.0, 0.5, 0.3], rng)
+    flame = low(noise(d, rng, "brown"), 900) * env(d, 0.01, 0.25) * 1.2
+    return normalize(reverb(glass * 0.7 + flame, rng, 0.5, 0.3, 0.5))
+
+
+def ward_break(rng, pitch=1.0):
+    """A shield spell shattering: a burst of breaking glass over a falling shimmer."""
+    d = 1.2
+    t = _t(d)
+    shards = np.zeros(len(t))
+    for _ in range(30):
+        f = rng.uniform(1800, 5200) * pitch
+        i = int(rng.uniform(0, 0.25) * RATE)
+        b = ring([f, f * 1.47], 0.3, [0.06, 0.03], None, rng)
+        shards[i:i + len(b)] += b[:len(shards) - i] * rng.uniform(0.3, 1.0)
+    burst = high(noise(d, rng), 1500) * np.exp(-t / 0.06)
+    fall = _shimmer(rng, d, 300, 1.0, pitch) * np.exp(-t / 0.4) * 0.4
+    return normalize(reverb(shards * 0.5 + burst + fall, rng, 0.6, 0.35, 0.6))
 
 
 # --------------------------------------------------------------------------- creatures and people
@@ -1124,7 +1194,9 @@ SOUNDS = {
     "door_creak": door_creak, "door_slam": door_slam, "gate_rattle": gate_rattle, "chest_open": chest_open,
     "lever": lever, "coin": coin, "pickup": pickup, "potion_drink": potion_drink, "equip": equip,
     "page_turn": page_turn, "spell_cast": spell_cast, "magic_bolt": magic_bolt, "fireball": fireball, "heal": heal,
-    "curse": curse, "magic_explosion": magic_explosion, "growl": growl, "roar": roar, "howl": howl, "hiss": hiss,
+    "curse": curse, "magic_explosion": magic_explosion, "shield_up": shield_up, "shield_hit": shield_hit,
+    "shield_down": shield_down, "ward_cast": ward_cast, "ward_hit": ward_hit,
+    "ward_break": ward_break, "growl": growl, "roar": roar, "howl": howl, "hiss": hiss,
     "rattle": rattle, "squeak": squeak, "squelch": squelch, "buzz": buzz, "grunt": grunt, "bellow": bellow,
     "screech": screech, "honk": honk, "hurt": hurt,
     "death_cry": death_cry, "level_up": level_up, "quest_complete": quest_complete, "discovery": discovery,

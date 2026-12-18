@@ -6,8 +6,12 @@ Behind the chapel, steps lead down into an old crypt: a generated dungeon whose 
 doors are placed by procibattle.encounters.
 
 Left thumb: walk (push further to run). Right thumb: turn the camera. ATTACK swings your weapon, TALK
-speaks to whoever is near (or picks things up, or opens a door), and the bag opens your inventory. Keys: WASD
-to walk, Q/E to turn the camera, space to attack, F to talk, I for the bag, J for the journal.
+speaks to whoever is near (or picks things up, or opens a door), WARD casts a shield spell: a bubble of blue
+force that takes the blows (they burst on it in blue flame) until it breaks or fades, then needs a while to
+come back. The bag opens your inventory. Keys: WASD to walk, Q/E to turn the camera, space to attack, F to
+talk, R for the ward, I for the bag, J for the journal. With keyboard and mouse (on the menu: Chromebooks and
+PCs) the mouse turns the camera, the left button attacks, the right button talks and the middle one casts the
+ward; Esc frees the mouse.
 
 Talk to the guard by the well for the quest; the merchant sells potions, the smith sharpens your weapon,
 the priest heals you (and has a task of his own, down in the crypt), and the innkeeper of the tavern north of
@@ -27,8 +31,9 @@ import math
 import random
 
 import numpy as np
-from andopy_gui import gl, imgui, procgen, scene, talk, touch
-from procibattle import encounters, rpg, story, voices, work
+from andopy_gui import controls, gl, imgui, procgen, scene, talk, touch
+import andopy_texel as tx
+from procibattle import encounters, rpg, shields, story, voices, work
 
 CLASSES = {  # archetype, hit points, damage, seconds between swings, about
     "knight": (140, 12, 0.9, "Heavy armour and a sword: hard to kill."),
@@ -71,6 +76,8 @@ PATRONS = [("farmer", "peasant"), ("hunter", "archer"), ("guard", "guard"), ("be
 WOLVES = [(-70.0, 62.0), (-78.0, -52.0), (74.0, 48.0), (30.0, 84.0)]
 WEATHERS = ["clear", "autumn", "drizzle", "rain"]  # in turn, WEATHER_TIME seconds each
 WEATHER_TIME = 75.0
+LOOKS = ["Smooth", "Texel splats (96)", "Texel splats (128)", "Texel splats (192)", "Texel splats (256, PC)"]
+LOOK_SIZES = [0, 96, 128, 192, 256]  # the menu's look: smooth, or texel splats (andopy_texel) this fine
 VOICES = ["speak", "blip", "off"]  # the menu's choice: whole lines in Thornbury's tongue, chirps, or quiet
 TONGUE = voices.Language(11, style="round")  # how Thornbury talks: the same words every visit
 CAST = {"Guard Hal": ("man", "calm"), "Father Olin": ("elder", "calm"), "Mira": ("woman", "happy"),
@@ -154,22 +161,16 @@ ui = imgui.Renderer(view)
 pad = touch.layer(view)
 attack_btn = pad.button((0.8, 0.62, 1, 1), name="attack")
 talk_btn = pad.button((0.8, 0.38, 1, 0.6), name="talk")
+ward_btn = pad.button((0.62, 0.72, 0.8, 1), name="ward")
 move = pad.stick((0, 0.3, 0.45, 1), radius=70)
 look = pad.drag((0.45, 0.1, 1, 1))
 cam = scene.Camera(fov=60, near=0.2, far=300)
-keys, tapped = set(), set()  # keys held now; keys pressed since the last frame (a quick tap can come and go in one)
-
-
-def key_down(e):
-    keys.add(e.keysym.lower())
-    tapped.add(e.keysym.lower())
-
-
-view.master.bind("<KeyPress>", key_down)
-view.master.bind("<KeyRelease>", lambda e: keys.discard(e.keysym.lower()))
+ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse turns the camera, locked in play)
+keys, tapped = ctl.held, ctl.tapped  # keys held now; keys pressed since the last frame
 gpu = {}
-game = {"state": "menu", "choice": 0, "voices": 0, "time": 0.0, "npcs": [], "bandits": [], "wolves": [],
-        "carrying": False, "inside": None}  # inside: None (the village), "tavern" or "crypt"
+bubbles = procgen.Shields()  # draws the ward (its GL parts are made the first time it's drawn)
+game = {"state": "menu", "choice": 0, "voices": 0, "look": 0, "blocky": False, "time": 0.0, "npcs": [], "bandits": [],
+        "wolves": [], "carrying": False, "inside": None}  # inside: None (the village), "tavern" or "crypt"
 sounds = {}  # looping sounds playing now: the air, the weather
 
 
@@ -477,7 +478,9 @@ def new_game(cls):
                 msg_t=0.0, journal=False, moving=0.0, t=0.0, bandits=[], wolves=[], kills=0, step_t=0.0, weather_t=0.0,
                 finds=[], skills=work.Skills(), pack={}, pickaxe=False, job=None,
                 works=[{"source": src, "pos": np.array([x, height(x, z), z]), "down": 0.0}
-                       for src, x, z in QUARRY + HERBS])
+                       for src, x, z in QUARRY + HERBS],
+                ward=shields.Shield.spell(50, duration=10.0, cooldown=14.0, radii=(0.9, 1.2, 0.9),
+                                          centre=(0.0, 1.0, 0.0)))
     stock_crypt()
     rng = random.Random(5)
     for k in range(5):
@@ -933,9 +936,13 @@ def step_foes(dt):
             if b["t"] > length * 0.5 and not b["struck"]:
                 b["struck"] = True
                 if d < b["reach"]:
-                    s["hp"] -= b["dmg"]
-                    s["hurt"] = 0.3
-                    sound("hurt", volume=0.7)
+                    dmg = b["dmg"]
+                    if s["ward"].up:  # the ward takes it on the side the blow came from
+                        dmg = bubbles.strike(s["ward"], scene.translate(*s["pos"]), dmg, b["pos"] + (0, 1.0, 0))
+                    if dmg > 0:
+                        s["hp"] -= dmg
+                        s["hurt"] = 0.3
+                        sound("hurt", volume=0.7)
             if b["t"] >= length:
                 b["state"], b["cool"] = "chase", 0.8
 
@@ -951,7 +958,7 @@ def step(dt):
         set_weather(WEATHERS.index(s["weather"]) + 1)
         say({"clear": "The clouds part.", "autumn": "The wind picks up; leaves blow across the square.",
              "drizzle": "It starts to drizzle.", "rain": "The heavens open."}[s["weather"]])
-    dx, dy = look.take()
+    dx, dy = ctl.look(look)
     s["cam_yaw"] -= dx / pad.scale * 0.35 + (("e" in keys) - ("q" in keys)) * 100 * dt
     if s["inside"] == "tavern":  # the tavern is seen through its missing front wall
         s["cam_yaw"] = max(-40.0, min(40.0, s["cam_yaw"]))
@@ -980,10 +987,17 @@ def step(dt):
             sound(f"footstep_{ground_kind(s['pos'])}", volume=0.35)
     else:
         s["moving"] = 0.0
+    # the ward
+    ward = s["ward"]
+    if (ward_btn.pressed or ctl.tap(2, "r")) and not talking and s["inside"] != "tavern" and not ward.cast():
+        say("The ward is up" if ward.up else f"The ward returns in {ward.cooldown_left:.0f} s")
+    ward.step(dt)
+    bubbles.step(dt)
+    bubbles.react(ward, scene.translate(*s["pos"]), gpu["fx"])
     # attacking
     rig = character(s["cls"])
-    if (attack_btn.pressed or "space" in keys or "space" in tapped) and s["attack"] is None and not talking \
-            and s["inside"] != "tavern":
+    swing = attack_btn.pressed or ctl.down(1) or "space" in keys or "space" in tapped
+    if swing and s["attack"] is None and not talking and s["inside"] != "tavern":
         s["attack"], s["struck"] = 0.0, False
         sound("sword_swing", volume=0.6)
         close = [(flat(b["pos"] - s["pos"]), b) for b in foes() if b["hp"] > 0]
@@ -1037,7 +1051,7 @@ def step(dt):
     elif nearest_npc() is not None:
         s["near"] = nearest_npc()["name"]
     step_work(dt)
-    if (talk_btn.pressed or "f" in tapped) and s["near"] and s["talking"] is None:
+    if (talk_btn.pressed or ctl.tap(3, "f")) and s["near"] and s["talking"] is None:
         if s["near"][0] == "work":
             start_work(s["near"][1])
         elif s["near"] == "chest":
@@ -1379,6 +1393,50 @@ def bag(f):
 
 # --------------------------------------------------------------------------- drawing
 
+def texel(place):
+    """The texel-splat look for place (None: the village, "tavern" or "crypt"), made the first time it's
+    seen with the menu's look; None for the smooth look."""
+    size = LOOK_SIZES[game["look"]]
+    if not size:
+        return None
+    looks = gpu.setdefault("looks", {})
+    if gpu.get("look_key") != (size, game["blocky"]):     # the menu changed the look: start again
+        for lk in looks.values():
+            lk.delete()
+        looks.clear()
+        gpu["look_key"] = (size, game["blocky"])
+    if place not in looks:
+        blocky = 3 if game["blocky"] else 0
+        if place == "tavern":
+            lk = tx.Look(size, far=30.0, blocky=blocky)
+            lk.add(gpu["room"])
+        elif place == "crypt":
+            lk = tx.Look(size, far=40.0, blocky=blocky)
+            lk.add(gpu["crypt"])
+        else:                   # the hills, the village square, its houses and the forest; the sky is the game's
+            lk = tx.Look(size, far=110.0, blocky=blocky)
+            hills = lk.add(gpu["terrain"].ground)
+            lk.add(gpu["ground"], texture=gpu["ground_tex"], same_as=hills)
+            lk.add(gpu["village"])
+            lk.add(gpu["forest"])
+        looks[place] = lk
+    lk = looks[place]
+    marks = {"crypt": "crypt_decals", "tavern": None}.get(place, "puddles")
+    if marks:
+        lk.decals(gpu[marks])
+    return lk
+
+
+def characters(lk, r, draw):
+    """draw(r) draws the people and creatures: blocky when the menu says so."""
+    blocky = lk.pixelated() if lk else None
+    if blocky:
+        with blocky as br:
+            draw(br)
+    else:
+        draw(r)
+
+
 def place_camera(target, yaw, pitch, distance):
     yc, pc = math.radians(yaw), math.radians(pitch)
     cam.target = target
@@ -1409,13 +1467,16 @@ def draw_tavern(f, hero):
     L.fog, L.fog_near, L.fog_far = (0.08, 0.06, 0.05), 40.0, 90.0
     hx, _, hz, _ = gpu["room_spots"]["hearth"]
     flicker = 1.0 + 0.12 * math.sin(game["time"] * 13) * math.sin(game["time"] * 7.3)
-    L.points = [((hx - 1.0, 0.8, hz), (2.4 * flicker, 1.3 * flicker, 0.5), 8.0),
-                ((0.0, 2.6, -1.0), (1.4, 1.0, 0.6), 8.0), ((2.0, 2.4, 2.0), (1.2, 0.9, 0.55), 7.0)]
-    scene.clear((0.06, 0.045, 0.035, 1))
-    r.begin(cam, f)
-    gpu["room"].draw(r)
-    draw_people(r, gpu["patrons"])
-    draw_hero(r, hero)
+    lamps = [((0.0, 2.6, -1.0), (1.4, 1.0, 0.6), 8.0), ((2.0, 2.4, 2.0), (1.2, 0.9, 0.55), 7.0)]
+    L.points = [((hx - 1.0, 0.8, hz), (2.4 * flicker, 1.3 * flicker, 0.5), 8.0)] + lamps
+    lk = texel("tavern")
+    if lk:   # the probes get the hearth without its flicker: they'd be captured again every frame
+        r = lk.frame(cam, f, L, steady=[((hx - 1.0, 0.8, hz), (2.4, 1.3, 0.5), 8.0)] + lamps)
+    else:
+        scene.clear((0.06, 0.045, 0.035, 1))
+        r.begin(cam, f)
+        gpu["room"].draw(r)
+    characters(lk, r, lambda r: (draw_people(r, gpu["patrons"]), draw_hero(r, hero)))
     gpu["hearth_fx"].draw(r)
     r.end()
 
@@ -1440,18 +1501,23 @@ def draw_crypt(f, hero):
     flicker = 1.0 + 0.1 * math.sin(s["time"] * 12) * math.sin(s["time"] * 5.3)
     torch = (s["pos"] + (0, 2.2, 0), (1.9 * flicker, 1.3 * flicker, 0.7), 10.0)
     L.nearest([torch] + gpu["crypt_lights"], s["pos"], 6)
-    scene.clear((0.02, 0.02, 0.03, 1))
-    r.begin(cam, f)
-    gpu["crypt"].draw(r)
-    gpu["crypt_decals"].draw(r)
+    lk = texel("crypt")
+    if lk:   # your torch goes with the probe: it isn't captured again at every step
+        r = lk.frame(cam, f, L, steady=gpu["crypt_lights"], lamp=((1.9, 1.3, 0.7), 12.0))
+    else:
+        scene.clear((0.02, 0.02, 0.03, 1))
+        r.begin(cam, f)
+        gpu["crypt"].draw(r)
+        gpu["crypt_decals"].draw(r)
     for loot in plan["loot"]:  # coffins and urns are in the crypt already; the hoards and caches are chests
         if loot["source"] != "feature" and loot["id"] not in s["opened"]:
             gpu["chest"].draw(r, procgen.yaw_matrix(*loot["pos"], math.degrees(loot["yaw"]), 1.8))
     if not s["relic"]:
         x, y, z = relic()["pos"]
         gpu["relic"].draw(r, procgen.yaw_matrix(x, y + 0.8 + 0.08 * math.sin(s["time"] * 2), z, s["time"] * 50, 1.6))
-    draw_foes(r, s["crypt_foes"])
-    draw_hero(r, hero)
+    characters(lk, r, lambda r: (draw_foes(r, s["crypt_foes"]), draw_hero(r, hero)))
+    bubbles.draw(r, s["ward"], scene.translate(*s["pos"]))
+    gpu["fx"].draw(r)
     r.end()
 
 
@@ -1467,17 +1533,21 @@ def draw_world(f, hero):
     w.apply(L)
     L.fog_near, L.fog_far = max(L.fog_near, 25.0), max(L.fog_far, 90.0)
     flicker = 1.0 + 0.15 * math.sin(s["time"] * 11) * math.sin(s["time"] * 6.1)
-    L.nearest([(np.array(p) + (0, 0.6, 0), (2.2 * flicker, 1.3 * flicker, 0.5), 9.0 * size) for p, size in FIRES],
-              cam.target, 4)
-    scene.clear(sky.clear_colour)
-    r.begin(cam, f)
-    sky.draw(r)
-    gpu["terrain"].draw(r)
-    r.draw(gpu["ground"], None, gpu["ground_tex"])
+    fires = [(np.array(p) + (0, 0.6, 0), (2.2, 1.3, 0.5), 9.0 * size) for p, size in FIRES]
+    L.nearest([(p, (c[0] * flicker, c[1] * flicker, c[2]), rng) for p, c, rng in fires], cam.target, 4)
+    lk = texel(None)
+    if lk:   # the game's own sky behind the splats; the fires go into the probes without their flicker
+        r = lk.frame(cam, f, L, steady=fires, backdrop=sky.draw)
+    else:
+        scene.clear(sky.clear_colour)
+        r.begin(cam, f)
+        sky.draw(r)
+        gpu["terrain"].draw(r)
+        r.draw(gpu["ground"], None, gpu["ground_tex"])
+        gpu["village"].draw(r)
+        gpu["forest"].draw(r)
+        gpu["puddles"].draw(r)
     gpu["pond"].draw(r, s["time"])
-    gpu["village"].draw(r)
-    gpu["forest"].draw(r)
-    gpu["puddles"].draw(r)
     job = s.get("job")
     for spot in s.get("works", ()):     # the quarry and herb patches (none yet behind the menu)
         stage = "rubble" if spot["down"] > 0 else "whole"
@@ -1485,11 +1555,12 @@ def draw_world(f, hero):
                 and work.SOURCES[spot["source"]]["kind"] == "rock":
             stage = "cracked"
         work_model(spot["source"], stage).draw(r, procgen.yaw_matrix(*spot["pos"], 0.0))
-    draw_people(r, s["npcs"])
-    draw_foes(r, s["bandits"] + s["wolves"])
     if quest("strongbox") != "done" and not s["carrying"]:
         gpu["chest"].draw(r, procgen.yaw_matrix(*STRONGBOX, 200, 2.2))
-    draw_hero(r, hero)
+    characters(lk, r, lambda r: (draw_people(r, s["npcs"]), draw_foes(r, s["bandits"] + s["wolves"]),
+                                 draw_hero(r, hero)))
+    if s["state"] != "menu":
+        bubbles.draw(r, s["ward"], scene.translate(*s["pos"]))
     gpu["fx"].draw(r)
     w.draw(r)
     r.end()
@@ -1503,8 +1574,13 @@ def hud(f):
     near = s["near"][0] if isinstance(s["near"], tuple) else s["near"]
     talk = {"chest": "TAKE", "in": "ENTER", "down": "DESCEND", "out": "LEAVE", "loot": "OPEN", "relic": "TAKE",
             "door": "LOCKED"}.get(near, "TALK")
-    for btn, label, show in ((attack_btn, "ATTACK", s["inside"] != "tavern"), (talk_btn, talk, near is not None)):
-        if show:
+    ward = s["ward"]
+    ward_label = "WARD" if ward.ready else ("UP" if ward.up else f"{ward.cooldown_left:.0f}s")
+    for btn, label, show in ((attack_btn, "ATTACK", s["inside"] != "tavern"), (talk_btn, talk, near is not None),
+                             (ward_btn, ward_label, s["inside"] != "tavern")):
+        if show and not ctl.touch and btn is talk_btn:      # no buttons on the screen: say what the right one does
+            dl.add_text((f.width / 2 - 70, f.height * 0.8), imgui.color_u32(1, 1, 1, 0.9), f"Right click: {label}")
+        elif show and ctl.touch:
             x0, y0, x1, y1 = btn.rect()
             dl.add_circle_filled(((x0 + x1) / 2, (y0 + y1) / 2), min(x1 - x0, y1 - y0) * 0.36,
                                  imgui.color_u32(1, 1, 1, 0.3 if btn.held else 0.15))
@@ -1532,6 +1608,10 @@ def hud(f):
     imgui.progress_bar(max(0, s["hp"]) / s["max_hp"], (200 * pad.scale, 0), f"{max(0, int(s['hp']))} / {s['max_hp']}")
     imgui.pop_style_color()
     imgui.text(f"Gold {s['gold']}   Potions {s['potions']}")
+    if ward.up:
+        imgui.text(f"Ward {int(ward.value)}   {ward.left:.0f} s")
+    elif not ward.ready:
+        imgui.text(f"Ward in {ward.cooldown_left:.0f} s")
     under_way = s["st"].journal.ids("active", "ready")
     for qid in under_way:  # what each quest wants next (the journal, J, has the rest)
         imgui.text(todo(qid))
@@ -1573,6 +1653,10 @@ def menu(f):
         imgui.same_line()
         if imgui.radio_button(f"{mode}##v{k}", s["voices"] == k):
             s["voices"] = k
+    controls.option(ctl)
+    _, s["look"] = imgui.combo("look", s["look"], LOOKS)
+    if s["look"]:
+        _, s["blocky"] = imgui.checkbox("blocky people and beasts", s["blocky"])
     if imgui.button("Begin", (-1, 48)):
         sound("ui_confirm", volume=0.6)
         new_game(cls)
@@ -1588,6 +1672,9 @@ def draw(f):
         return
     dt = min(f.dt, 0.05)
     game["time"] += dt
+    s = game
+    ctl.update(playing=s["state"] != "menu" and s.get("talking") is None and not s.get("shop") and not s.get("bag")
+               and not s.get("journal") and not s["box"].open_now)
     gpu["music"].update()
     gpu["fx"].step(dt)
     s = game
@@ -1627,8 +1714,9 @@ def draw(f):
             talk.journal(game["st"].journal, (f.width - w - 10, min(f.width, f.height) * 0.27 + 20), w, done=True)
         if game["bag"]:
             bag(f)
+    ctl.hint(f)
     ui.render()
-    tapped.clear()  # taps are for the frame they came in
+    ctl.end_frame()  # taps and clicks are for the frame they came in
 
 
 gl.run(view, draw)

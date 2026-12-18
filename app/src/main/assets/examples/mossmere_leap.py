@@ -12,7 +12,7 @@ II pauses. Keys: arrows or A/D to run, W/S or up/down to climb, space, Z or K to
 import math
 import random
 
-from andopy_gui import gl, imgui, procgen, scene, touch
+from andopy_gui import controls, gl, imgui, procgen, scene, touch
 from andopy_gui.jrpg2d import _cached
 from procibattle import platformer as P
 from procibattle.names import Names
@@ -37,16 +37,8 @@ up_btn = pad.button((0.24, 0.72, 0.31, 0.86), name="up")
 down_btn = pad.button((0.24, 0.86, 0.31, 1.0), name="down")
 jump_btn = pad.button((0.80, 0.66, 1.0, 1.0), name="jump")
 pause_btn = pad.button((0.90, 0.0, 1.0, 0.11), name="pause")
-keys, tapped = set(), set()
-
-
-def key_down(e):
-    keys.add(e.keysym.lower())
-    tapped.add(e.keysym.lower())
-
-
-view.master.bind("<KeyPress>", key_down)
-view.master.bind("<KeyRelease>", lambda e: keys.discard(e.keysym.lower()))
+ctl = controls.Controls(view, lock=False)      # touch, or keyboard and mouse (the menu's choice)
+keys, tapped = ctl.held, ctl.tapped
 
 
 def col(r, g, b, a=1.0):
@@ -599,6 +591,8 @@ class Game:
             big_text(dl, (f.width / 2 - 60 * k, f.height - 40 * k), col(1, 1, 1, 0.8), "watching a run", 18 * k)
             return
         white = col(1, 1, 1, 0.85)
+        if not ctl.touch:                       # keyboard and mouse: no thumbs
+            return
         for btn, label in ((left_btn, "<"), (right_btn, ">"), (up_btn, "^"), (down_btn, "v"), (jump_btn, "JUMP"),
                            (pause_btn, "II")):
             x0, y0, x1, y1 = btn.rect()
@@ -617,6 +611,7 @@ class Game:
         _, self.movers = imgui.checkbox("moving platforms", self.movers)
         imgui.text_wrapped("Arrows or A/D run, W/S climb, space jumps (hold it to go higher), P pauses. "
                            "On a phone: the arrows on the left, JUMP on the right.")
+        controls.option(ctl)
         if imgui.button("Play", (-1, 48)):
             self.lives, self.score, self.autoplay = 3, 0, False
             self.start()
@@ -664,12 +659,13 @@ class Game:
         imgui.end()
 
     def draw(self, f):
+        ctl.update()
         self.frame = f
         dt = min(f.dt, 0.05)
         if self.state == "loading":
             if not self.loader.run():
                 self.loader.screen(f, ui, (0.06, 0.08, 0.1, 1), "Generating the level")
-                tapped.clear()
+                ctl.end_frame()
                 return
             self.begin(self.loader.result)
         if self.state == "play":
@@ -684,7 +680,7 @@ class Game:
         {"menu": self.menu, "paused": self.paused, "clear": self.cleared, "over": self.game_over}.get(
             self.state, lambda f: None)(f)
         ui.render()
-        tapped.clear()
+        ctl.end_frame()
 
 
 def centred_window(f, title, width=360):

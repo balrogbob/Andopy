@@ -20,6 +20,13 @@ p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
 p.save()                                          # validates first (project.validate(data) lists problems)
 ```
 
+Controls: every maker game offers touch or keyboard and mouse (`andopy_gui.controls`; the title screen,
+the editor's "Play with" and the space HUD's Controls button switch it, saved for every game). With
+keyboard and mouse the on-screen thumbs go; first and third person lock the mouse while playing (it looks;
+left button attacks, right button or F uses; Esc frees it); the commander selects with the left button,
+orders with the right and zooms with the wheel; in space the left button fires and the right uses.
+`game.keys` is the view's `controls.Controls` (`keys.any(...)`, `keys.tap(...)`, `keys.mouse`).
+
 The `contact` preset (First Contact, third person) is set on an alien world: its first level's
 generator is `region/alien` (variant: the race, furrian, horror, cybernetic, robotic or humanoid; params
 `era` tribal/modern/scifi/space, `world`, `size`), a chunk of that race's village built their way. Its
@@ -306,7 +313,8 @@ map, then Play here.
 
 Scripts get `on_start(game)`, `on_system(game, plan)`, `on_update(game, dt)`, `on_dock(game, station)`,
 `on_kill(game, ship)`, `on_won(game)`, and `on_refit`/`on_ship`. `game` is the `space_play.Flight`:
-`game.say(text)`, `game.flags`, `game.player.gold`, `game.craft` (hull, shield, cargo, capacity),
+`game.say(text)`, `game.flags`, `game.player.gold`, `game.craft` (hull, shield, cargo, capacity; a struck
+shield lights up as a blue hex oval, `space_play.bubble_of(craft)`),
 `game.ships` (the Hangar), `game.system`, `game.pirates()`, `game.spawn_pirate("frigate", tier=2)`,
 `game.jump(k)`, `game.win(text)`; docked, `game.repair()`, `game.sell_ore()`, `game.research(family)`.
 Hollowstar Run (`hollowstar`) is the preset.
@@ -351,7 +359,10 @@ whichever ship you fly. `game.carrier`: `.board()`, `.launch(entry)`, `.bay`, `.
 - `mode`: `"first_person"`, `"third_person"`, `"commander"` (top-down; you order units about),
   `"rpg2d"` (a 2D RPG) or `"space"` (a space game): see above.
 - `player`: `{"model": {asset, variant, seed}, "health", "speed", "attack": {"kind": "bolt"|"melee",
-  "damage", "rate", "range"}, "viewmodel"}`.
+  "damage", "rate", "range"}, "viewmodel", "ward"}`. `ward` (first and third person, optional):
+  `{"capacity": 45, "duration": 8.0, "cooldown": 12.0}`, a shield spell cast with G, the middle mouse
+  button or WARD; it soaks hits until it breaks or fades. Scripts see `game.player.ward`
+  (a `procibattle.shields.Shield`: `ready`, `up`, `value`, `cast()`).
 - `army` (commander mode): `[{"name", "model", "count", "health", "damage", "range", "speed", "cost"}]`.
 - `levels`: played in order. Each level has:
   - `name`

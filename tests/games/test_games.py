@@ -236,6 +236,48 @@ def test_sprites_effects_decals_weather():
           and sheet.frame_at(0.45) == 0)
 
 
+def test_shields():
+    from procibattle import shields
+    bubbles = procgen.Shields(level=2)
+    ship = shields.Shield.ship(100, radii=(2.0, 1.0, 3.0))
+    ward = shields.Shield.spell(30, radii=(1.0, 1.2, 1.0))
+    cam = scene.Camera(position=(0, 3, 9), target=(0, 0, 0), fov=60, far=100)
+    left, right = scene.translate(-2.5, 0, 0), scene.translate(2.5, 0, 0)
+
+    def ship_only(r):
+        bubbles.draw(r, ship, left)
+
+    check("a ship's shield is invisible until struck", lit(render(cam, ship_only)) == 0)
+    fx = procgen.Effects()
+    passed = bubbles.strike(ship, left, 30, source=(-2.5, 0, 9))
+    check("the shield soaks the blow", passed == 0 and ship.value == 70)
+    check("the hit lands on the side facing the attacker", ship.hits[0][0][2] > 0.9)
+    events = bubbles.react(ship, left, fx, sounds=False)
+    check("a hit throws up a blue flare", [e for e, _ in events] == ["hit"] and len(fx.live) == 1
+          and fx.live[0]["pos"][2] > 2.5)
+    check("a ward needs casting", not ward.up and ward.cast())
+    check("and says so", [e for e, _ in bubbles.react(ward, right, fx, sounds=False)] == ["up"])
+    ward.step(0.5)
+
+    def both(r):
+        bubbles.draw(r, ship, left)
+        bubbles.draw(r, ward, right)
+        fx.draw(r)
+
+    img = render(cam, both)
+    pngio.write_png(shot("shields.png"), img[..., :3])
+    blue = img[..., 2].astype(int) - img[..., 0]
+    check("struck shield and ward glow blue", (blue[:, :80] > 20).mean() > 0.002 and (blue[:, 80:] > 20).mean() > 0.01)
+    passed = bubbles.strike(ward, right, 50, source=(9, 0, 0))
+    check("a ward breaks under a heavy blow", passed == 20 and not ward.up)
+    events = bubbles.react(ward, right, fx, sounds=False)
+    check("and bursts", [e for e, _ in events] == ["hit", "break"] and len(fx.live) == 3)
+    for _ in range(40):
+        ship.step(0.1)
+        ward.step(0.1)
+    check("old hits fade and the bubble hides again", not ship.hits and lit(render(cam, ship_only)) == 0)
+
+
 def test_creatures_viewmodels_lod_and_more():
     wolf = procgen.Rig(procgen.build("creatures/beast", "wolf", seed=1))
     check("four-legged creatures get their own clips", {"idle", "run", "attack", "die"} <= set(wolf.clips))
@@ -468,6 +510,143 @@ def test_fps():
           and tune.conductor.wanted > 0.7 and tune.layer == "danger")
 
 
+def test_fps_ward():
+    """Crypt Crawler's ward: R raises it, a foe's blow bursts on it in blue flame and you take nothing."""
+    seen = {}
+
+    def brawl(view, g):
+        s = g["game"]
+        seen["cast"] = s["ward"].up
+        foe = next(f for f in s["foes"] if f["state"] != "dead")
+        foe["state"], foe["pos"], foe["hp"], foe["cool"] = "chase", s["pos"] + (0.0, 0.0, -1.3), 500, 0.0
+        s["yaw"], s["pitch"], s["hp"] = 0.0, -10.0, 100
+
+    def struck(view, g):
+        s = g["game"]
+        seen["flares"] = [fx["sheet"] is g["procgen"].effect("shield_flare") for fx in s["fx"].live]
+        seen["hits"] = len(s["ward"].hits)
+
+    r = harness.run("fps_crypt.py", frames=95, save={80: shot("fps_ward.png")},
+                    script={5: [("down", 480, 368)], 7: [("up", 480, 368)], 40: [("keydown", "r")],
+                            42: [("keyup", "r")], 50: [brawl], 80: [struck]})
+    s = r.globals["game"]
+    check("fps ward: R raises the ward", seen.get("cast"))
+    check("fps ward: blows land on the ward, not you", s["hp"] == 100 and s["ward"].value < 45)
+    check("fps ward: and burst in blue flame", any(seen.get("flares", [])) or seen.get("hits"))
+    check("fps ward: the frame shows it", busy(shot("fps_ward.png")) > 10)
+
+
+def test_fps_texel():
+    """Crypt Crawler's texel look: the level and its marks splatted, foes drawn blocky over them."""
+    seen = {}
+
+    def pick(view, g):
+        g["menu"]["look"], g["menu"]["blocky"] = 2, True
+
+    def playing(view, g):
+        lk = g["gpu"].get("look")
+        seen["look"] = lk is not None and lk.blocky == 3 and lk.splatter.size == 128
+        seen["splats"] = lk is not None and lk.stats["grid"] > 5000
+        s = g["game"]
+        foe = next(f for f in s["foes"] if f["state"] != "dead")
+        foe["state"], foe["pos"], foe["hp"], foe["cool"] = "idle", s["pos"] + (0.0, 0.0, 2.5), 500, 1.0
+        s["pitch"], seen["foe"] = -20.0, foe
+        g["gpu"]["marks"].add("scorch", s["pos"][0], s["pos"][2], size=0.8)
+        seen["objects"] = len(lk.scene.items)
+
+    def marked(view, g):
+        lk = g["gpu"]["look"]
+        seen["marks_in"] = len(lk.scene.items) == seen["objects"]       # marks replaced, not stacked up
+        seen["same_id"] = len(set(lk.scene._ids.values())) == 1         # the marks are the level's object
+
+    harness.run("fps_crypt.py", frames=70, script={3: [pick], 5: [("down", 480, 368)], 7: [("up", 480, 368)],
+                                                   50: [playing], 60: [marked]},
+                save={49: shot("fps_texel.png"), 70: shot("fps_texel_foe.png")})
+    check("fps texel: the menu's look gives the level a texel look", seen.get("look") and seen.get("splats"))
+    check("fps texel: new marks go into the probes as part of the level", seen.get("marks_in")
+          and seen.get("same_id"))
+    check("fps texel: frames show the splatted level", busy(shot("fps_texel.png")) > 10
+          and busy(shot("fps_texel_foe.png")) > 10)
+
+
+def test_fps_mouse():
+    """Crypt Crawler with keyboard and mouse: the mouse locks in play and looks, buttons fire and use, Esc
+    frees it, and a click takes it back; the touch sticks take no fingers."""
+    seen = {}
+
+    def pick(view, g):
+        g["ctl"].set_mode("mouse", save_it=False)
+
+    def playing(view, g):
+        s = g["game"]
+        seen["locked"] = view.pointer_locked and g["pad"].suspended
+        seen["regions_off"] = not g["pad"].regions_on
+        seen["yaw"], seen["pitch"] = s["yaw"], s["pitch"]
+
+    def looked(view, g):
+        s = g["game"]
+        seen["turned"] = s["yaw"] < seen["yaw"] - 5 and s["pitch"] < seen["pitch"]
+        seen["bolts"] = len(s["bolts"]) + len(s["flashes"])
+
+    def fired(view, g):
+        s = g["game"]
+        seen["fired"] = len(s["bolts"]) + len(s["flashes"]) > seen["bolts"] or s["cool"] > 0
+
+    def escaped(view, g):
+        seen["freed"] = not view.pointer_locked and not g["pad"].suspended
+
+    def relocked(view, g):
+        seen["relocked"] = view.pointer_locked
+
+    harness.run("fps_crypt.py", frames=64, script={
+        3: [pick], 5: [("down", 480, 368)], 7: [("up", 480, 368)], 40: [playing],
+        41: [("mouse", "motion", {"dx": 60.0, "dy": 25.0})], 43: [looked],
+        44: [("mouse", "press", {"b": 1})], 50: [("mouse", "release", {"b": 1}), fired],
+        52: [("key", "Escape")], 54: [escaped], 56: [("mouse", "press", {"b": 1})],
+        57: [("mouse", "release", {"b": 1})], 60: [relocked]},
+        save={39: shot("fps_mouse_menu.png"), 48: shot("fps_mouse.png")})
+    check("fps mouse: the mouse locks in play; the touch regions are off", seen.get("locked")
+          and seen.get("regions_off"))
+    check("fps mouse: moving the mouse looks around", seen.get("turned"))
+    check("fps mouse: the left button fires", seen.get("fired"))
+    check("fps mouse: Esc frees the mouse and a click locks it again", seen.get("freed") and seen.get("relocked"))
+
+
+def test_voxel_mouse():
+    """Blockhaven with keyboard and mouse: locked in play, the wheel picks from the hotbar, the mouse looks,
+    the left button mines; the bag frees the mouse."""
+    seen = {}
+
+    def start(view, g):
+        g["ctl"].set_mode("mouse", save_it=False)
+        g["game"]["state"] = "loading"
+        g["game"]["loader"] = g["procgen"].Loader(g["new_world"](5), "x")
+
+    def ready(view, g):
+        s = g["game"]
+        seen["locked"] = view.pointer_locked
+        seen["sel"], seen["yaw"] = s["sel"], s["yaw"]
+
+    def looked(view, g):
+        s = g["game"]
+        seen["picked"] = s["sel"] == (seen["sel"] + 1) % g["HOTBAR"]
+        seen["turned"] = s["yaw"] < seen["yaw"] - 5
+        seen["mining"] = s["swing"] > 0 or s["mine"] is not None or s["cool"] > 0
+
+    def bag(view, g):
+        seen["freed"] = g["game"]["bag"] and not view.pointer_locked
+
+    harness.run("voxel_survival.py", frames=48, script={
+        2: [start], 30: [ready], 31: [("mouse", "wheel", {"d": -1.0}), ("mouse", "motion", {"dx": 70.0, "dy": 160.0}),
+                                      ("mouse", "press", {"b": 1})],
+        36: [looked, ("mouse", "release", {"b": 1})], 38: [("key", "e")], 42: [bag]},
+        save={35: shot("voxel_mouse.png")})
+    check("voxel mouse: the mouse locks in play", seen.get("locked"))
+    check("voxel mouse: the wheel picks, the mouse looks, the left button mines", seen.get("picked")
+          and seen.get("turned") and seen.get("mining"))
+    check("voxel mouse: the bag frees the mouse", seen.get("freed"))
+
+
 def test_rts():
     def select_army(view, g):
         w = g["world"]
@@ -510,6 +689,71 @@ def test_rts():
           and tune.conductor.wanted >= 0.4 and tune.layer != "calm")
     before = w["credits"]["blue"] = 1000.0
     check("rts: training costs credits", r.globals["train"]("blue", "rifle") and w["credits"]["blue"] < before)
+
+
+def test_rts_mouse():
+    """Skirmish with keyboard and mouse: a left drag draws a box and picks the units in it, a right click
+    orders them there, a left click on open ground lets them go, and the wheel zooms."""
+    seen = {}
+
+    def field(view, g):
+        g["ctl"].set_mode("mouse", save_it=False)
+        g["start_battle"]("field", 5)
+
+    def before(view, g):
+        w = g["world"]
+        w["selected"] = []
+        seen["zoom"] = w["zoom"]
+
+    def boxed(view, g):
+        w = g["world"]
+        seen["picked"] = len(w["selected"]) > 0 and not w["box"]
+        seen["at"] = [u["pos"].copy() for u in w["selected"]]
+        seen["units"] = list(w["selected"])
+
+    def ordered(view, g):
+        moved = [float(np.linalg.norm(u["pos"] - p)) for u, p in zip(seen["units"], seen["at"])]
+        seen["moved"] = bool(moved) and max(moved) > 5
+        seen["kept"] = len(g["world"]["selected"]) == len(seen["units"])
+        seen["zoomed"] = g["world"]["zoom"] < seen["zoom"]
+
+    def let_go(view, g):
+        seen["let_go"] = g["world"]["selected"] == []
+
+    harness.run("rts_skirmish.py", frames=110, dt=1 / 15, script={
+        4: [field], 10: [before],
+        11: [("down", 10, 10)], 12: [("move", 400, 300)], 13: [("move", 950, 470)], 14: [("up", 950, 470)],
+        16: [boxed], 17: [("mouse", "motion", {"x": 700, "y": 150}), ("mouse", "press", {"b": 3})],
+        18: [("mouse", "release", {"b": 3}), ("mouse", "wheel", {"x": 480, "y": 200, "d": 2})],
+        90: [ordered], 92: [("down", 700, 120)], 93: [("up", 700, 120)], 96: [let_go]},
+        save={60: shot("rts_mouse.png")})
+    check("rts mouse: a left drag picks the units in its box", seen.get("picked"))
+    check("rts mouse: a right click orders them there, keeping them picked", seen.get("moved") and seen.get("kept"))
+    check("rts mouse: the wheel zooms", seen.get("zoomed"))
+    check("rts mouse: a left click on open ground lets them go", seen.get("let_go"))
+
+
+def test_factory_mouse():
+    """Tinmarsh Works with a mouse: the wheel zooms, the right button turns the piece to build."""
+    seen = {}
+
+    def pick(view, g):
+        g["ctl"].set_mode("mouse", save_it=False)
+
+    def ready(view, g):
+        while not g["gpu"]["loader"].run():          # the sprite sheets (quick once they're cached)
+            pass
+        seen["zoom"], seen["dir"] = g["game"]["zoom"], g["game"]["dir"]
+
+    def after(view, g):
+        game = g["game"]
+        seen["ok"] = (game["zoom"] > seen["zoom"], game["dir"] != seen["dir"], not g["pad"].regions_on)
+
+    harness.run("factory_2d.py", frames=60, script={
+        2: [pick], 50: [ready], 51: [("mouse", "wheel", {"x": 600, "y": 300, "d": 1}),
+                                     ("mouse", "press", {"x": 600, "y": 300, "b": 3})],
+        52: [("mouse", "release", {"x": 600, "y": 300, "b": 3})], 54: [after]})
+    check("factory mouse: the wheel zooms and a right click turns", all(seen.get("ok", ())))
 
 
 def test_rts_radio():
@@ -683,10 +927,13 @@ def test_rpg():
                     script={8: [start],
                             10: [("down", 150, 420)], 11: [("move", 150, 330)],  # push the stick up...
                             30: [("up", 150, 330), walked], 41: [quarry],          # ...for 20 frames
-                            60: [to_camp], 61: [("keydown", "w")], 100: [("keyup", "w"), ("keydown", "space")],
-                            140: [("key", "i")]})
+                            60: [to_camp], 61: [("keydown", "w")], 62: [("keydown", "r")], 64: [("keyup", "r")],
+                            100: [("keyup", "w"), ("keydown", "space")], 140: [("key", "i")]})
     s = r.globals["game"]
     check("rpg ran", r.frames == 150)
+    ward = s["ward"]
+    check("rpg: R casts the ward", ward.up or ward.cooldown_left > 0)
+    check("rpg: the ward takes the bandits' blows", ward.value < ward.capacity or not ward.up)
     check("rpg: the stick walks the hero", s["walked"] > 2)
     check("rpg: the bandits come for you", any(b["state"] in ("chase", "attack", "dead") for b in s["bandits"]))
     check("rpg: the bag opens", s["bag"])
@@ -720,6 +967,79 @@ def test_rpg():
         local = np.linalg.inv(place) @ np.append(inside, 1.0)
         out = local[0] <= x0 - 0.44 or local[0] >= x1 + 0.44 or local[2] <= z0 - 0.44 or local[2] >= z1 + 0.44
         check("rpg: a point inside a turned building pops out", out)
+
+
+def test_rpg_texel():
+    """Thornbury's texel look, picked on the menu: the village under the game's own sky, the tavern and the
+    crypt each splatted, the people and beasts blocky."""
+    seen = {}
+
+    def pick(view, g):
+        g["game"].update(look=2, blocky=True)
+
+    def menu(view, g):
+        lk = g["gpu"]["looks"].get(None)
+        seen["village"] = lk is not None and lk.stats["grid"] > 10000 and lk.blocky == 3
+        g["new_game"]("knight")
+        g["go_inside"]("tavern")
+
+    def tavern(view, g):
+        lk = g["gpu"]["looks"].get("tavern")
+        seen["tavern"] = lk is not None and lk.stats["grid"] > 5000
+        g["go_inside"]("crypt")
+
+    def crypt(view, g):
+        lk = g["gpu"]["looks"].get("crypt")
+        seen["crypt"] = lk is not None and lk.stats["grid"] > 5000
+        g["game"]["look"] = 0
+
+    def smooth(view, g):
+        seen["smooth"] = g["gpu"]["looks"] == {} or g["texel"]("crypt") is None
+
+    harness.run("rpg_village.py", frames=64, script={4: [pick], 20: [menu], 36: [tavern], 52: [crypt], 60: [smooth]},
+                save={19: shot("rpg_texel_village.png"), 35: shot("rpg_texel_tavern.png"),
+                      51: shot("rpg_texel_crypt.png")})
+    check("rpg texel: the village is splatted under the sky", seen.get("village"))
+    check("rpg texel: so are the tavern and the crypt, each with its own probes", seen.get("tavern")
+          and seen.get("crypt"))
+    check("rpg texel: the smooth look comes back", seen.get("smooth"))
+    check("rpg texel: frames show them", all(busy(shot(n)) > 10 for n in
+                                             ("rpg_texel_village.png", "rpg_texel_tavern.png", "rpg_texel_crypt.png")))
+
+
+def test_rpg_mouse():
+    """Thornbury with keyboard and mouse: the mouse turns the camera, the left button swings, the right talks
+    (and the talk frees the mouse)."""
+    seen = {}
+
+    def begin(view, g):
+        g["ctl"].set_mode("mouse", save_it=False)
+        g["new_game"]("knight")
+
+    def playing(view, g):
+        s = g["game"]
+        seen["locked"] = view.pointer_locked
+        seen["cam"] = s["cam_yaw"]
+
+    def swung(view, g):
+        s = g["game"]
+        seen["turned"] = s["cam_yaw"] < seen["cam"] - 5
+        seen["swung"] = s["attack"] is not None
+        npc = next(n for n in s["npcs"] if n["name"] == "Guard Hal")
+        s["pos"] = npc["pos"] + np.array([0.0, 0.0, 1.2])
+
+    def talking(view, g):
+        s = g["game"]
+        seen["talk"] = s["talking"] is not None or s["box"].open_now
+        seen["freed"] = not view.pointer_locked
+
+    harness.run("rpg_village.py", frames=40, script={
+        8: [begin], 14: [playing], 15: [("mouse", "motion", {"dx": 60.0}), ("mouse", "press", {"b": 1})],
+        17: [("mouse", "release", {"b": 1}), swung], 20: [("mouse", "press", {"b": 3})],
+        21: [("mouse", "release", {"b": 3})], 26: [talking]}, save={18: shot("rpg_mouse.png")})
+    check("rpg mouse: the mouse locks in play and turns the camera", seen.get("locked") and seen.get("turned"))
+    check("rpg mouse: the left button swings", seen.get("swung"))
+    check("rpg mouse: the right button talks, and the talk frees the mouse", seen.get("talk") and seen.get("freed"))
 
 
 def test_rpg_crypt():
@@ -1129,6 +1449,17 @@ def test_jrpg_topdown():
         import random
         game.start_battle(g["jrpg2d"].jrpg.group(z, random.Random(4)))
         game.art.wait(600)
+        F = game.fight                                   # the mage wards the knight, and a foe strikes it
+        b = F["b"]
+        knight, mage = b.party[0], next(x for x in b.party if x.source["class"] == "mage")
+        mage.mp = mage.max_mp
+        F["events"] += b.act(mage, "ward", knight) + b.act(b.foes[0], "attack", knight)
+        seen["warded"] = "ward" in knight.status or any(e.get("warded") for e in F["events"])
+        F["wait"] = 0.0
+
+    def ward_shown(view, g):
+        F = g["game"].fight
+        seen["ward_drawn"] = F is not None and (F["ward_hits"] or F["flares"] or F["log"])
 
     def won(view, g):
         _jrpg_fight(g["game"], seen, "fight")
@@ -1136,10 +1467,11 @@ def test_jrpg_topdown():
 
     r = harness.run("thistlewick_saga.py", frames=150,
                     save={16: shot("jrpg_topdown.png"), 60: shot("jrpg_topdown_town.png"),
-                          95: shot("jrpg_topdown_talk.png"), 125: shot("jrpg_topdown_battle.png")},
+                          95: shot("jrpg_topdown_talk.png"), 108: shot("jrpg_ward.png"),
+                          125: shot("jrpg_topdown_battle.png")},
                     script={2: [_jrpg_ready], 4: [walk, ("keydown", "Right")], 10: [("keyup", "Right")],
                             14: [walked], 20: [to_town], 40: [to_door], 56: [rest], 62: [talk], 94: [accept],
-                            100: [fight], 140: [won]})
+                            100: [fight], 108: [ward_shown], 140: [won]})
     game = r.globals["game"]
     check("jrpg topdown ran", r.frames == 150)
     check("jrpg: the party starts on the world map", seen.get("start", ("",))[0] == "overworld")
@@ -1150,6 +1482,7 @@ def test_jrpg_topdown():
     check("jrpg: a tap on someone walks up to them", seen.get("going"))
     check("jrpg: and talks to them", seen.get("talking"))
     check("jrpg: a quest can be taken", "accepted" in seen.get("journal", {}).values())
+    check("jrpg: a ward wraps a hero and soaks a blow", seen.get("warded") and seen.get("ward_drawn"))
     check("jrpg: fights are won", (seen.get("fight") or ("",))[0] == "won")
     check("jrpg: and give xp", (seen.get("fight") or (0, 0))[1] > 0)
     check("jrpg: back on the map after", game.mode == "map")
@@ -1508,6 +1841,131 @@ def test_farhaul_traders():
 
 
 
+def test_galactic_research():
+    """Galactic Dominion's research and shipyard: hulls locked until researched, the Research window, the
+    shipyard on the researched hulls and parts, a design added to the base's build list, trained, and drawn
+    from its own model."""
+    from procibattle import dominion as D
+    seen = {}
+
+    def start(view, g):
+        game = g["game"]
+        game.race, game.rivals = "human", 1
+        game.start(seed=8)
+        while not game.loader.run():
+            pass
+        game.begin(game.loader.result)
+        w, me = game.world, game.world.player
+        for f in w.factions[1:]:
+            f.ai = None
+        me.alloy = me.energy = 20000
+        base = me.bases()[0]
+        seen["locked"] = not w.train(base, "frigate") and not me.can_build("cruiser")
+        game.show_research = True
+        seen["started"] = w.research(me, "frigate") and me.research[0] == "frigate"
+
+    def learn(view, g):
+        game = g["game"]
+        w, me = game.world, game.world.player
+        for _ in range(int(D.TECHS["frigate"]["time"] / 0.5) + 2):
+            w.step(0.5)
+        game.step(0.01)
+        seen["learned"] = me.can_build("frigate") and "frigate" in me.known
+        seen["heard"] = any(s == "Adviser" for s, _ in game.radio.asked)
+        w.learn(me, "railgun")
+        game.show_research = False
+        game.pick = me.bases()[0]
+        yard = game.open_yard("gunship")
+        seen["rules"] = (yard.rules.unlocked == me.parts() and "frigate" in yard.rules.classes
+                         and "cruiser" not in yard.rules.classes)
+
+    def design(view, g):
+        game = g["game"]
+        yard = game.yard
+        yard.pick_slot("weapon1")
+        yard.fit("railgun_s1")
+        yard.d["name"] = "Longshot"
+        seen["done"] = yard.finish(True)
+
+    def train(view, g):
+        game = g["game"]
+        w, me = game.world, game.world.player
+        seen["designed"] = "Longshot" in me.designs and game.yard is None
+        base = me.bases()[0]
+        seen["queued"] = w.train(base, "Longshot")
+        for _ in range(int(me.spec("Longshot")["time"] / 0.5) + 2):
+            w.step(0.5)
+        game.step(0.01)
+        u = next((u for u in me.units(kind="gunship") if u.design == "Longshot"), None)
+        seen["trained"] = u is not None and u.range > D.UNITS["gunship"]["range"]
+        if u is not None:
+            seen["model"] = game.models.ship(u) is game.models.design(me, "Longshot")
+            game.centre = [u.pos[0], u.pos[1]]
+            game.zoom = 400.0
+            game.sel, game.pick = [u], None
+
+    r = harness.run("galactic_dominion.py", frames=40, size=(960, 600),
+                    save={8: shot("dominion_research.png"), 18: shot("dominion_shipyard.png"),
+                          36: shot("dominion_design.png")},
+                    script={3: [start], 12: [learn], 22: [design], 28: [train]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("dominion research ran", r.frames == 40)
+    check("dominion research: frigates and cruisers are locked at first", seen.get("locked"))
+    check("dominion research: research starts and finishes, and the adviser says so",
+          seen.get("started") and seen.get("learned") and seen.get("heard"))
+    check("dominion shipyard: researched hulls and parts only", seen.get("rules"))
+    check("dominion shipyard: a design is added to the build list", seen.get("done") and seen.get("designed"))
+    check("dominion shipyard: the design trains with its own numbers and model",
+          seen.get("queued") and seen.get("trained") and seen.get("model"))
+
+
+def test_galactic_mouse():
+    """Galactic Dominion with keyboard and mouse: a left click picks a ship and never orders, a right click
+    orders a move and keeps the pick, the wheel zooms, and a left click on space lets go."""
+    seen = {}
+
+    def start(view, g):
+        game = g["game"]
+        game.ctl.set_mode("mouse", save_it=False)
+        game.start(seed=5)
+        while not game.loader.run():
+            pass
+        game.begin(game.loader.result)
+        ship = game.world.player.units(kind="gunship")[0]
+        game.centre, game.zoom = [ship.pos[0], ship.pos[1]], 900.0
+        seen["ship"] = ship
+
+    def clicks(view, g):
+        game, ship = g["game"], seen["ship"]
+        game.tap(*game.screen(ship.pos), order=False)
+        seen["picked"] = game.sel == [ship]
+        x2, y2 = game.screen((ship.pos[0] + 120.0, ship.pos[1] + 60.0))
+        seen["to"] = (float(x2), float(y2))
+        game.tap(x2, y2, order=False)          # a left click on space: lets go, orders nothing
+        seen["no_order"] = game.sel == [] and (ship.order is None or ship.order["kind"] != "move")
+        game.tap(*game.screen(ship.pos), order=False)
+        seen["zoom"] = game.zoom
+
+    def right(view, g):
+        game, ship = g["game"], seen["ship"]
+        seen["ordered"] = ship.order is not None and ship.order["kind"] == "move" and game.sel == [ship]
+        seen["zoomed"] = game.zoom < seen["zoom"]
+
+    def go(view, g):
+        x, y = seen["to"]
+        harness.mouse(view, "motion", x, y)
+        harness.mouse(view, "press", x, y, b=3)
+        harness.mouse(view, "release", x, y, b=3)
+        harness.mouse(view, "wheel", x, y, d=1)
+
+    harness.run("galactic_dominion.py", frames=20, script={2: [start], 4: [clicks], 5: [go], 9: [right]})
+    check("galactic mouse: a left click picks a ship; on space it lets go and orders nothing",
+          seen.get("picked") and seen.get("no_order"))
+    check("galactic mouse: a right click orders the move, keeping the pick; the wheel zooms",
+          seen.get("ordered") and seen.get("zoomed"))
+
+
 def test_galactic_dominion():
     """Galactic Dominion: the race menu, the system view (select, move, train, build), the galaxy view
     (send ships along a lane), AI rivals, and victory."""
@@ -1530,6 +1988,9 @@ def test_galactic_dominion():
         me = w.player
         seen["home"] = game.sys == me.bases()[0].system and isinstance(game.pick, D.Base)
         me.alloy = me.energy = 20000
+        w.learn(me, "frigate")
+        w.learn(me, "own")
+        w.pop_events()                          # a head start, not news
         seen["train"] = w.train(me.bases()[0], "frigate") and me.bases()[0].queue == ["frigate"]
 
     def select(view, g):
@@ -1551,6 +2012,40 @@ def test_galactic_dominion():
         game.tap(x2, y2)
         seen["moving"] = ship.order is not None and ship.order["kind"] == "move"
         seen["ordered"] = list(game.radio.asked)
+
+    def shield_fight(view, g):
+        game = g["game"]
+        w = game.world
+        ship = seen["ship"]
+        foe = w.spawn("frigate", w.factions[1], ship.system, (ship.pos[0] + 150.0, ship.pos[1]))
+        seen["foe"] = foe
+        hull, full = ship.hp, ship.shield
+        foe.target = ship
+        for _ in range(3):
+            w._fire(0.1)
+            game.shields_step(0.02)
+        seen["soaked"] = ship.shield < full and ship.hp == hull and foe.shield < foe.max_shield
+        b = game.lit.get(ship)
+        if b is not None and b.hits:                  # on the side facing the foe
+            at = game.bubbles.surface(b, game.model_of(ship)[1], b.hits[0][0])
+            seen["lit"] = at[0] > ship.pos[0] and len(game.fx.live) > 0
+        end = game.beam_end(foe, ship)              # the foe's fire stops at the shield wall
+        seen["wall"] = end[0] > ship.pos[0] + 1.0 and abs(end[2] - ship.pos[1]) < ship.size * 2
+        game.centre = [ship.pos[0] + 60.0, ship.pos[1]]
+        game.zoom = 420.0
+
+    def shield_down(view, g):
+        game = g["game"]
+        w, ship, foe = game.world, seen["ship"], seen["foe"]
+        ship.hurt(ship.shield + 1.0, foe)
+        seen["down"] = ship.shield == 0 and any(e[0] == "shield_down" for e in w.events)
+        end = game.beam_end(foe, ship)              # and reaches the hull once the shield is down
+        seen["through"] = abs(end[0] - ship.pos[0]) < 1e-3 and abs(end[2] - ship.pos[1]) < 1e-3
+        foe.hurt(1e9)
+        ship.hit_by = None
+        game.radio.stop()                       # its "taking fire" call is over: the radio is free again
+        game.radio._pending = None
+        game.zoom = 900.0
 
     def galaxy(view, g):
         game = g["game"]
@@ -1578,6 +2073,7 @@ def test_galactic_dominion():
         seen["build"] = w.order([builder], "build", planet=planet, building="mine")
         for _ in range(900):
             w.step(0.2)
+        game.radio.update(10.0)                 # three minutes went by for the radio too: its last line is over
         seen["mine"] = [b.kind for b in planet.buildings if b.owner is me and b.built]
         seen["frigates"] = len(me.units(kind="frigate"))
         seen["lane"] = [u.system for u in me.units(kind="fighter")]
@@ -1635,10 +2131,12 @@ def test_galactic_dominion():
         seen["over"] = (w.over, w.winner is w.player)
 
     r = harness.run("galactic_dominion.py", frames=70, size=(960, 600),
-                    save={12: shot("dominion_system.png"), 28: shot("dominion_galaxy.png"),
+                    save={12: shot("dominion_system.png"), 16: shot("dominion_shields.png"),
+                          28: shot("dominion_galaxy.png"),
                           36: shot("dominion_planet.png"), 46: shot("dominion_surface.png"),
                           66: shot("dominion_won.png")},
-                    script={3: [start], 8: [select], 11: [tap_ship], 20: [galaxy], 22: [send], 32: [build],
+                    script={3: [start], 8: [select], 11: [tap_ship], 13: [shield_fight], 18: [shield_down],
+                            20: [galaxy], 22: [send], 32: [build],
                             38: [land], 41: [plot], 50: [demolish], 60: [win]})
     if os.environ.get("ANDOPY_TEST_VERBOSE"):
         print({k: v for k, v in seen.items() if k != "ship"})
@@ -1649,6 +2147,11 @@ def test_galactic_dominion():
     check("dominion: starts looking at your base", seen.get("home"))
     check("dominion: the base trains ships", seen.get("train") and seen.get("frigates", 0) >= 1)
     check("dominion: tap a ship to select it, then space to move it", seen.get("selected") and seen.get("moving"))
+    check("dominion: shields take fire before the hull", seen.get("soaked"))
+    check("dominion: a struck shield lights up on the side facing the shooter", seen.get("lit"))
+    check("dominion: a shield goes down", seen.get("down"))
+    check("dominion: fire stops at a shield's wall, and reaches the hull once it's down",
+          seen.get("wall") and seen.get("through"))
     check("dominion: the galaxy view sends ships along a lane", seen.get("sent")
           and seen.get("lane") and all(s == seen.get("to") for s in seen["lane"]))
     check("dominion: a constructor builds a mine", seen.get("build") and "mine" in seen.get("mine", []))
@@ -1686,6 +2189,67 @@ def test_galactic_dominion():
     for name in ("dominion_system.png", "dominion_galaxy.png", "dominion_planet.png", "dominion_surface.png",
                  "dominion_won.png"):
         check(f"dominion: {name} is drawn", busy(shot(name)) > 10)
+
+def test_ashen_texel():
+    """Ashen Spiral's texel look, picked in the Sanctum: the floor splatted at 256, foes blocky over it."""
+    import tempfile
+    os.environ["ANDOPY_WORKSPACE"] = tempfile.mkdtemp(prefix="andopy-ashen-texel-")
+    seen = {}
+
+    def start(view, g):
+        g["looks"].update(pick=4, blocky=True)
+        g["start_run"]()
+
+    def playing(view, g):
+        game, lk = g["game"], g["gpu"].get("look")
+        seen["look"] = lk is not None and lk.splatter.size == 256 and lk.blocky == 3
+        seen["splats"] = lk is not None and lk.stats["grid"] > 5000
+        foe = game["foes"][0]
+        game["pos"] = foe["pos"] + np.array([0.0, 0.0, 3.0])
+        game["yaw"], game["pitch"] = 0.0, -10.0          # facing -z: at the foe
+        seen["level"] = id(g["gpu"]["level"])
+
+    harness.run("ashen_spiral.py", frames=60, size=(960, 540), script={3: [start], 40: [playing]},
+                save={39: shot("ashen_texel.png"), 60: shot("ashen_texel_foe.png")})
+    check("ashen texel: the Sanctum's look splats the floor", seen.get("look") and seen.get("splats"))
+    check("ashen texel: frames show the splatted floor and a foe", busy(shot("ashen_texel.png")) > 10
+          and busy(shot("ashen_texel_foe.png")) > 10)
+
+
+def test_ashen_mouse():
+    """Ashen Spiral with keyboard and mouse, chosen in the Sanctum: locked in play, the mouse looks and the
+    left button attacks; a perk's window frees the mouse."""
+    import tempfile
+    os.environ["ANDOPY_WORKSPACE"] = tempfile.mkdtemp(prefix="andopy-ashen-mouse-")
+    seen = {}
+
+    def start(view, g):
+        g["ctl"].set_mode("mouse", save_it=False)
+        g["start_run"]()
+
+    def playing(view, g):
+        game = g["game"]
+        seen["locked"] = view.pointer_locked
+        seen["yaw"], seen["cool"] = game["yaw"], game["cool"]
+
+    def looked(view, g):
+        seen["turned"] = g["game"]["yaw"] < seen["yaw"] - 5
+        seen["attacked"] = g["game"]["cool"] > 0 or g["run"]["ammo"] < g["magazine"](g["run"]["weapon"])
+
+    def perk(view, g):
+        g["run"]["offer"] = ["tough", "brutal", "quick"]
+
+    def offered(view, g):
+        seen["freed"] = not view.pointer_locked
+
+    harness.run("ashen_spiral.py", frames=56, size=(960, 540), script={
+        3: [start], 40: [playing], 41: [("mouse", "motion", {"dx": 80.0}), ("mouse", "press", {"b": 1})],
+        44: [("mouse", "release", {"b": 1}), looked], 46: [perk], 50: [offered]},
+        save={45: shot("ashen_mouse.png")})
+    check("ashen mouse: the mouse locks in play", seen.get("locked"))
+    check("ashen mouse: it looks around and the left button attacks", seen.get("turned") and seen.get("attacked"))
+    check("ashen mouse: a perk's window frees the mouse", seen.get("freed"))
+
 
 def test_ashen_spiral():
     """Ashen Spiral: the Sanctum's upgrades, a run's weapon, kills, perks, loot, a boss floor, death and embers."""
@@ -1769,6 +2333,10 @@ def test_ashen_spiral():
             b["state"] = "chase"
             game["pos"] = b["pos"] + np.array([0.0, 0.0, 4.0])
             game["yaw"] = 0.0
+            ward, hp = run["ward"], run["hp"]
+            seen["ward_cast"] = ward.cast() and not ward.ready
+            g["hurt"](15, "test", b["pos"] + (0, 1.0, 0))    # the boss's blow, from in front
+            seen["ward_soaked"] = run["hp"] == hp and ward.value == ward.capacity - 15 and ward.hits[0][0][2] < -0.5
 
     def dead(view, g):
         game, run = g["game"], g["run"]
@@ -1803,6 +2371,8 @@ def test_ashen_spiral():
           and seen.get("boss_rarity"))
     check("ashen spiral: the stairs and their shrine", seen.get("down") and seen.get("shrine"))
     check("ashen spiral: every third floor has a boss", seen.get("floor3") and seen.get("boss"))
+    check("ashen spiral: the ward soaks a blow on the side it came from", seen.get("ward_cast")
+          and seen.get("ward_soaked"))
     check("ashen spiral: death banks the embers, saved", seen.get("dead") and seen.get("banked")
           and seen.get("saved"))
     heard, gl_ = seen.get("heard", []), r.globals
@@ -2059,6 +2629,55 @@ def test_mossmere_leap():
     check("leap: on to stage 2, the cavern", seen.get("stage2") == (1, "cavern", "play"))
     for name in ("leap_menu.png", "leap_play.png", "leap_stomp.png", "leap_clear.png", "leap_cavern.png"):
         check(f"leap: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_2d_mouse():
+    """Mossmere Leap, Apexridge Racing and Saltreach Isles with keyboard and mouse: the on-screen thumbs take
+    no fingers and aren't drawn, the mouse stays free (no look to lock), and the keys still drive."""
+    seen = {}
+
+    def leap(view, g):
+        game, ctl = g["game"], g["ctl"]
+        ctl.set_mode("mouse", save_it=False)
+        game.seed, game.movers = 4, False
+        game.start(0)
+        while not game.loader.run():
+            pass
+        game.begin(game.loader.result)
+        seen["leap_x"] = game.body.x
+
+    def leap_ran(view, g):
+        game = g["game"]
+        seen["leap"] = (game.body.x > seen["leap_x"] + 1.0, not g["pad"].regions_on, not view.pointer_locked,
+                        not g["jump_btn"].held)
+
+    harness.run("mossmere_leap.py", frames=40, script={
+        3: [leap], 5: [("keydown", "Right")], 6: [("down", 920, 500)], 30: [("keyup", "Right"), leap_ran],
+        31: [("up", 920, 500)]}, save={29: shot("mossmere_mouse.png")})
+    check("2d mouse: Mossmere runs on the keys; JUMP takes no finger; the mouse stays free",
+          all(seen.get("leap", ())))
+
+    def race(view, g):
+        g["ctl"].set_mode("mouse", save_it=False)
+        g["game"].start()
+
+    def raced(view, g):
+        seen["race"] = (g["game"].state != "menu", not g["pad"].regions_on, not view.pointer_locked)
+
+    harness.run("apexridge_racing.py", frames=60, script={3: [race], 58: [raced]},
+                save={57: shot("apexridge_mouse.png")})
+    check("2d mouse: Apexridge races with the thumbs off", all(seen.get("race", ())))
+
+    def sail(view, g):
+        g["ctl"].set_mode("mouse", save_it=False)
+        g["game"].start()
+
+    def sailed(view, g):
+        seen["sail"] = (g["game"].state != "menu", not g["pad"].regions_on, not view.pointer_locked)
+
+    harness.run("saltreach_isles.py", frames=60, script={3: [sail], 58: [sailed]},
+                save={57: shot("saltreach_mouse.png")})
+    check("2d mouse: Saltreach sails with the thumbs off", all(seen.get("sail", ())))
 
 
 def test_parlour():
@@ -2341,6 +2960,38 @@ def test_saltreach_isles():
     for name in ("saltreach_menu.png", "saltreach_boat.png", "saltreach_heli.png", "saltreach_floatplane.png",
                  "saltreach_paused.png"):
         check(f"saltreach: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_slow_loading():
+    """On a slow phone a loader's time budget can run out on any step, the last one too, after the build has
+    replaced the game's state (and its loader) with play: Cinderhill Vigil and Blockhaven go on into play."""
+    from andopy_gui import procgen
+    seen = {}
+    real = procgen.Loader
+
+    def slow(steps, title="Generating", budget=0.05):
+        return real(steps, title, 0.0)          # every step overruns its budget
+
+    def start_cinder(view, g):
+        procgen.Loader = slow
+        g["begin"](7)
+
+    def cinder(view, g):
+        seen["cinder"] = g["game"]["state"] == "play"
+
+    def start_voxel(view, g):
+        g["game"].update(state="loading", loader=slow(g["new_world"](g["menu"]["seed"]), "Making a world"))
+
+    def voxel(view, g):
+        seen["voxel"] = g["game"]["state"] == "play"
+
+    try:
+        harness.run("cinderhill_vigil.py", frames=60, script={2: [start_cinder], 58: [cinder]})
+    finally:
+        procgen.Loader = real
+    check("slow loading: Cinderhill goes on into play", seen.get("cinder"))
+    harness.run("voxel_survival.py", frames=120, script={2: [start_voxel], 118: [voxel]})
+    check("slow loading: Blockhaven goes on into play", seen.get("voxel"))
 
 
 def test_cinderhill_vigil():

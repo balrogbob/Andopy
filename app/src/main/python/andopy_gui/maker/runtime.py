@@ -30,7 +30,8 @@ import traceback
 
 import numpy as np
 
-from andopy_gui import imgui, procgen, scene
+from andopy_gui import controls, imgui, procgen, scene
+from procibattle import shields
 from andopy_gui.maker import activities as work
 from andopy_gui.maker import climate as clim
 from andopy_gui.maker import factory as works_mod
@@ -87,36 +88,16 @@ class Models:
 
 # --------------------------------------------------------------------------- input: keys, once per view
 
-class Keys:
-    """Keys held (held) and pressed since the last frame (tapped), lower-case Tk keysyms."""
+class Keys(controls.Controls):
+    """A view's keys, mouse and control mode (andopy_gui.controls): keys held (held) and pressed since the last
+    frame (tapped) as lower-case Tk keysyms, mouse buttons, the wheel, and touch or keyboard and mouse. A game
+    locks the mouse for its look (lock_wanted) in the first- and third-person modes."""
 
     def __init__(self, view):
-        self.held, self.tapped, self.wheel = set(), set(), 0.0
-        root = view.master
-        root.bind("<KeyPress>", self._down, add="+")
-        root.bind("<KeyRelease>", lambda e: self.held.discard(e.keysym.lower()), add="+")
-        try:
-            view.bind("<MouseWheel>", self._wheel, add="+")
-        except Exception:  # noqa: BLE001  (Android's views have no wheel)
-            pass
-
-    def _down(self, e):
-        k = e.keysym.lower()
-        self.held.add(k)
-        self.tapped.add(k)
-
-    def _wheel(self, e):
-        self.wheel += e.delta / 120.0
+        super().__init__(view, lock=False)
 
     def any(self, *names):
-        return any(n in self.held for n in names)
-
-    def tap(self, *names):
-        return any(n in self.tapped for n in names)
-
-    def end_frame(self):
-        self.tapped.clear()
-        self.wheel = 0.0
+        return self.down(*names)
 
 
 def keys_for(view):
@@ -138,6 +119,10 @@ class Player:
         self.game, self.spec = game, spec
         self.max_health = float(spec.get("health", 100))
         self.health = self.max_health
+        w = spec.get("ward")   # a shield spell: {"capacity", "duration", "cooldown"}, or None for none
+        self.ward = shields.Shield.spell(float(w.get("capacity", 40)), duration=float(w.get("duration", 8)),
+                                         cooldown=float(w.get("cooldown", 12)), radii=(0.8, 1.1, 0.8),
+                                         centre=(0.0, 1.0, 0.0)) if w else None
         self.gold, self.keys, self.items = 0, set(), []
         self.level = 1
         self.bonus = 0.0
@@ -154,6 +139,11 @@ class Player:
     def hurt(self, amount, by=None):
         if not self.alive or self.game.state != "play":
             return
+        if self.ward is not None and self.ward.up and getattr(by, "pos", None) is not None:
+            amount = self.game.bubbles.strike(self.ward, scene.translate(*self.pos), amount,
+                                              np.asarray(by.pos, dtype=np.float32) + (0, 1.0, 0))
+            if amount <= 0:
+                return
         self.health -= amount
         self.hurt_t = 0.35
         self.game.play("hurt", 0.7, random.uniform(0.95, 1.05))
@@ -233,9 +223,11 @@ class Game:
         self.scripts = Scripts(project)
         self.flags = {}
         self.player = Player(self, project.player)
+        self.bubbles = procgen.Shields()      # draws the player's ward, if the game gives one
         self.ships = ships_mod.Hangar(self)  # maker.ships: the player's ship, shipyards and blueprints
         self.player_team = TEAM
         self.mode = modes.make(project.mode, self)
+        self.keys.lock_wanted = bool(getattr(self.mode, "locks_mouse", False))
         self.index, self.level, self.loader = level, None, None
         self.prepared = prepared or {}      # levels the editor has built already: {index: Level}
         self.state = "loading" if editor else "title"
@@ -725,6 +717,11 @@ class Game:
         self.level.movers.step(dt)
         self._doors()
         self.fx.step(dt)
+        ward = self.player.ward
+        if ward is not None:
+            ward.step(dt)
+            self.bubbles.step(dt)
+            self.bubbles.react(ward, scene.translate(*self.player.pos), self.fx)
         if self.weather is not None:
             self.weather.step(dt, self.cam.position)
             if self.weather.struck:      # thunder, later the further off the bolt
@@ -1022,6 +1019,9 @@ class Game:
             if not o["done"] and (o["kind"] != "reach" or self.objectives_done()) and \
                     self.project.levels[self.index]["goal"] == "objectives":
                 self.draw_beacon(r, _np(o["pos"]), (1.0, 0.8, 0.3))
+        if self.player.ward is not None and self.project.mode in ("first_person", "third_person"):
+            self.bubbles.draw(r, self.player.ward, scene.translate(*self.player.pos),
+                              visible=0.14 if self.project.mode == "first_person" else None)
         self.fx.draw(r)
         if self.weather is not None:
             self.weather.draw(r)
@@ -1059,6 +1059,11 @@ class Game:
             imgui.progress_bar(max(0.0, p.health) / max(1.0, p.max_health), (220, 0),
                                f"{max(0, int(p.health))} / {int(p.max_health)}")
             imgui.pop_style_color()
+            w = p.ward
+            if w is not None:
+                imgui.text(f"Ward {int(w.value)}   {w.left:.0f} s" if w.up else
+                           ("Ward ready" + ("" if self.keys.touch else " (G)")) if w.ready else
+                           f"Ward in {w.cooldown_left:.0f} s")
             c = self.climate or self.block_ice
             if c is not None and c.hazards:
                 hot = c.cause == "heat" and p.warmth < 100
@@ -1095,7 +1100,7 @@ class Game:
             imgui.text_wrapped(self.msg)
         near = self.usable_near() if self.project.mode != "commander" else None
         if near is not None and self.talking is None:
-            imgui.text(f"USE (F): {near.name}")
+            imgui.text(f"USE ({'F, right click' if self.keys.mouse else 'F'}): {near.name}")
         if self.editor:
             if imgui.button("Stop (Esc)"):
                 self.running = False
@@ -1259,7 +1264,8 @@ class Game:
             self._centred(f, self.project.title)
             if self.project.data.get("about"):
                 imgui.text_wrapped(self.project.data["about"])
-            imgui.text_wrapped(self.mode.help)
+            imgui.text_wrapped(self.mode.mouse_help if self.keys.mouse and self.mode.mouse_help else self.mode.help)
+            controls.option(self.keys)
             if imgui.button("Play", (-1, 48)):
                 self.start_level(0)
             imgui.end()
@@ -1288,6 +1294,9 @@ class Game:
         """Steps and draws one frame. False once the game should stop (Stop or Esc from the editor)."""
         if not self.running:
             return False
+        self.keys.update(playing=self.state == "play" and self.talking is None and self.shop is None
+                         and not self.bag_open and not self.map2d.on and self.ships.yard is None
+                         and self.ships.designer is None)
         if self.ships.designer is not None:  # a refit: the designer has the whole view until it's done
             return self.ships.frame(f)
         if self.state == "loading":
@@ -1307,6 +1316,7 @@ class Game:
         if self.level is not None and self.state in ("play", "cleared", "dead", "won"):
             self.hud(f)
         self._screens(f)
+        self.keys.hint(f)
         self.ui.render()
         if self.ships.yard is not None and self.keys.tap("escape"):
             self.ships.close()
@@ -1322,6 +1332,8 @@ class Game:
         self.mode.leave()
         self.map2d.leave()
         self.stop_sounds()
+        self.keys.update(playing=False)        # frees a locked mouse (back to the editor)
+        self.keys.lock_wanted = False
         self.running = False
 
 

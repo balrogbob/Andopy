@@ -255,6 +255,35 @@ def test_crypt():
     check("crypt: draws", busy(shot("maker_crypt.png")) > 8, r.frames)
 
 
+def test_ward():
+    """The crypt preset's ward: G raises it, a foe's blow bursts on it and the player takes nothing."""
+    seen = {}
+
+    def struck(view, g):
+        game = g["game"]
+        p = game.player
+        seen["has"] = p.ward is not None and game.project.player["ward"]["capacity"] == 45
+        seen["up"] = p.ward is not None and p.ward.up
+        foe = next(e for e in game.entities if e.kind == "enemy")
+        foe.pos = p.pos + np.array([0, 0, -1.5], dtype=np.float32)
+        hp = p.health
+        p.hurt(10, foe)
+        seen["soaked"] = p.health == hp and p.ward.value == 35
+
+    def after(view, g):
+        game = g["game"]
+        seen["flare"] = bool(game.fx.live)
+        seen["hud"] = game.mode.ward_btn is not None
+
+    play("crypt", 46, {30: [("keydown", "g")], 32: [("keyup", "g")], 36: [struck], 40: [after]},
+         {44: shot("maker_ward.png")})
+    check("ward: the crypt preset gives a ward", seen.get("has"), seen)
+    check("ward: G raises it", seen.get("up"), seen)
+    check("ward: it takes the blow", seen.get("soaked"), seen)
+    check("ward: the blow bursts on it", seen.get("flare") and seen.get("hud"), seen)
+    check("ward: draws", busy(shot("maker_ward.png")) > 8)
+
+
 TEXEL = '''
 import os
 from andopy_gui import gl, imgui
@@ -681,6 +710,71 @@ def test_skirmish():
     check("skirmish: wiping out the enemy wins", seen.get("state") == "won", seen)
     check("skirmish: no script errors", not seen.get("errors"), seen)
     check("skirmish: draws", busy(shot("maker_skirmish.png")) > 8)
+
+
+def test_maker_mouse():
+    """Maker games with keyboard and mouse: first person locks the mouse in play and looks with it, the left
+    button attacks, Esc frees the mouse and the next Esc stops (from the editor); commander's right click
+    orders the selection."""
+    seen = {}
+
+    def pick(view, g):
+        g["game"].keys.set_mode("mouse", save_it=False)
+
+    def playing(view, g):
+        game = g["game"]
+        for e in game.entities:
+            if e.kind == "enemy":
+                e.aggro = 0.0
+        seen["state"] = game.state
+        seen["locked"] = view.pointer_locked and not game.pad.regions_on
+        seen["yaw"] = game.player.yaw
+        game.player.reload_t = 0.0
+
+    def looked(view, g):
+        game = g["game"]
+        seen["turned"] = game.player.yaw < seen["yaw"] - 3
+        seen["cool"] = game.mode.cool
+
+    def attacked(view, g):
+        seen["attacked"] = g["game"].mode.cool > seen["cool"] or g["game"].mode.swing > 0
+
+    def freed(view, g):
+        seen["freed"] = not view.pointer_locked and g["game"].running
+
+    r = play("crypt", 70, {2: [pick], 40: [playing], 41: [("mouse", "motion", {"dx": 50.0})], 43: [looked],
+                       44: [("mouse", "press", {"b": 1})], 46: [attacked, ("mouse", "release", {"b": 1})],
+                       50: [("key", "Escape")], 52: [freed], 54: [("key", "Escape")]},
+             {48: shot("maker_mouse.png")})
+    seen["stopped"] = not r.globals["game"].running and not r.globals["view"].pointer_locked
+    check("maker mouse: first person locks the mouse in play", seen.get("state") == "play" and seen.get("locked"),
+          seen)
+    check("maker mouse: the mouse looks", seen.get("turned"), seen)
+    check("maker mouse: the left button attacks", seen.get("attacked"), seen)
+    check("maker mouse: Esc frees the mouse, then stops play", seen.get("freed") and seen.get("stopped"), seen)
+
+    def command(view, g):
+        game = g["game"]
+        game.keys.set_mode("mouse", save_it=False)
+        m = game.mode
+        m.select_all()
+        m.target = game.level.centre.copy()
+
+    def right(view, g):
+        m = g["game"].mode
+        x, y = m.frame.width / 2, m.frame.height / 2
+        harness.mouse(view, "motion", x, y)
+        harness.mouse(view, "press", x, y, b=3)
+        harness.mouse(view, "release", x, y, b=3)
+
+    def ordered(view, g):
+        m = g["game"].mode
+        seen["orders"] = sum(1 for u in m.selected if u.order is not None)
+        seen["free"] = not view.pointer_locked
+
+    play("skirmish", 30, {20: [command], 22: [right], 25: [ordered]}, {})
+    check("maker mouse: commander's right click orders, the mouse stays free", seen.get("orders", 0) >= 5
+          and seen.get("free"), seen)
 
 
 # --------------------------------------------------------------------------- the editor and export
@@ -2175,6 +2269,20 @@ def test_space():
         seen["ore"] = game.craft.cargo
         seen["rock_gone"] = all(x is not rock for x in game.rocks)
 
+    def shielded(view, g):  # a shot on the ship's shield: the oval shows where it struck, in blue flame
+        game = g["game"]
+        c = game.craft
+        foe = game.spawn_pirate("fighter")
+        foe.pos = c.pos + c.forward() * 60.0
+        hull, sh = c.hull, c.shield
+        c.hurt(sh * 0.5, foe)
+        b = getattr(c, "bubble", None)
+        seen["shield_took"] = c.hull == hull and c.shield < sh
+        seen["shield_seen"] = b is not None and b.hits and b.hits[0][0][2] > 0.5 and c in game.struck
+        seen["shield_flare"] = any(fx["sheet"] is g["procgen"].effect("shield_flare") for fx in game.fx.live) \
+            if "procgen" in g else bool(game.fx.live)
+        foe.hurt(1e9, c)
+
     def dock(view, g):
         game = g["game"]
         c = game.craft
@@ -2258,9 +2366,11 @@ def test_space():
         game.keys.tapped.add("escape")
 
     r = harness.run(program("play_space.py", PLAYSPACE % {"work": WORK}), frames=150, size=(960, 560),
-                    script={3: [start], 20: [dock], 30: [refit], 40: [refitted], 50: [research], 60: [jump],
+                    script={3: [start], 12: [shielded], 20: [dock], 30: [refit], 40: [refitted], 50: [research],
+                            60: [jump],
                             66: [arrived], 90: [lost], 110: [respawn]},
-                    save={18: shot("space.png"), 25: shot("space_station.png"), 35: shot("space_refit.png"),
+                    save={14: shot("space_shield.png"), 18: shot("space.png"), 25: shot("space_station.png"),
+                          35: shot("space_refit.png"),
                           80: shot("space_map.png"), 100: shot("space_dead.png")})
     if os.environ.get("ANDOPY_TEST_VERBOSE"):
         print(seen)
@@ -2269,6 +2379,8 @@ def test_space():
           and seen.get("ship") == "Tern", seen)
     check("space: a pirate in the start system", seen.get("pirate", 0) >= 1, seen)
     check("space: kills pay, and the preset's script pays a bounty", seen.get("kill") and seen.get("bounty"), seen)
+    check("space: shots spend the shield first and light its oval where they strike",
+          seen.get("shield_took") and seen.get("shield_seen") and seen.get("shield_flare"), seen)
     check("space: a broken rock gives ore", seen.get("ore", 0) > 0 and seen.get("rock_gone"), seen)
     check("space: USE docks at a station near", seen.get("usable") and seen.get("docked"), seen)
     check("space: repairs cost, ore sells dearer at a mining station", seen.get("repaired") and seen.get("sold"),

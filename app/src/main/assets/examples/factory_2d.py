@@ -1,7 +1,7 @@
 """Tinmarsh Works: a small top-down factory in 2D. Drills mine copper and coal, belts carry the ore to a
 furnace, the bars ride a cart along the rails to the store. Build more: pick a piece in the Build panel,
 turn it, and tap the map to put it down. Tap a piece to see what it holds, turn it or take it away.
-Drag to scroll; + and - (or the keys) zoom.
+Drag to scroll; + and - (or the keys) zoom. With a mouse: the wheel zooms and the right button turns.
 
 Everything on the map is a sprite: procibattle.sprites2d renders the factory and work kits' 3D models
 into sprite sheets (a row for each state and animation, a column for each way a piece can face), drawn
@@ -11,7 +11,7 @@ procgen.Sheet2D.
 """
 import math
 
-from andopy_gui import gl, imgui, procgen, scene, touch
+from andopy_gui import controls, gl, imgui, procgen, scene, touch
 from procibattle import factory as F
 from procibattle import work
 
@@ -38,7 +38,6 @@ pad = touch.layer(view)
 gpu = {}
 game = {"zoom": 1.25, "scroll": [-5.5, -1.0], "tool": "belt", "dir": F.EAST, "picked": None, "hover": None,
         "t": 0.0, "note": ""}
-keys = set()
 
 
 # --------------------------------------------------------------------------- the works
@@ -238,8 +237,8 @@ def finger_up(f):
 
 
 pad.on_touch(down=finger_down, move=finger_move, up=finger_up, name="map")
-view.master.bind("<KeyPress>", lambda e: keys.add(e.keysym.lower()))
-view.master.bind("<KeyRelease>", lambda e: keys.discard(e.keysym.lower()))
+ctl = controls.Controls(view, lock=False)    # touch, or keyboard and mouse: the mouse is a finger either way
+keys = ctl.held
 
 
 def zoom(by):
@@ -266,6 +265,9 @@ def panels(f):
     imgui.same_line()
     if imgui.button(" - "):
         zoom(1 / 1.2)
+    controls.option(ctl)
+    if ctl.mouse:
+        imgui.text_disabled("Wheel: zoom. Right click: turn. WASD: scroll.")
     tool = game["tool"]
     imgui.text_wrapped(F.PIECES[tool][3] if tool in F.PIECES else "rides the rails, loading and unloading at the ends")
     if game["note"]:
@@ -305,10 +307,12 @@ def panels(f):
 
 
 def draw(f):
+    ctl.update()
     if "loader" not in gpu:
         gpu["loader"] = procgen.Loader(sheet_steps(), "Tinmarsh Works")
     if not gpu["loader"].run():
         gpu["loader"].screen(f, ui, (0.1, 0.12, 0.1, 1), "Rendering the sprite sheets (only the first time).")
+        ctl.end_frame()
         return
     dt = min(f.dt, 0.05)
     game["t"] += dt
@@ -320,11 +324,20 @@ def draw(f):
         zoom(1 + dt)
     if "minus" in keys:
         zoom(1 - dt)
+    if ctl.wheel and not ui.wants_mouse:                 # the mouse's wheel zooms, its right button turns
+        zoom(1.15 ** ctl.wheel)
+    if ctl.tap(3, "r"):
+        p = game["picked"]
+        if p is not None and p in game["works"].pieces and p.kind != "rail":
+            turn_piece(p)
+        else:
+            game["dir"] = F.turn(game["dir"], -1)
     scene.clear((0.08, 0.09, 0.08, 1))
     ui.new_frame(f)
     draw_map(f)
     panels(f)
     ui.render()
+    ctl.end_frame()
 
 
 gl.run(view, draw)

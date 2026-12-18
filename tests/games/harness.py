@@ -96,6 +96,19 @@ def key(view, sym, action="both", ch=None):
         bridge.events.put(e)
 
 
+def mouse(view, action, x=0.0, y=0.0, b=0, d=0.0, dx=0.0, dy=0.0):
+    """A mouse event as Android reports one (ChromeOS): "motion" (with dx, dy while locked), "press" and
+    "release" of button b, or "wheel" by d notches. A locked mouse's events go to the view that locked it."""
+    e = {"t": "mouse", "id": view._id, "a": action, "x": x, "y": y, "rx": x, "ry": y}
+    if b:
+        e["b"] = b
+    if d:
+        e["d"] = d
+    if dx or dy:
+        e.update(dx=dx, dy=dy, locked=True)
+    bridge.events.put(e)
+
+
 class Result:
     def __init__(self):
         self.frames = 0
@@ -109,7 +122,8 @@ def run(example, frames=60, size=(960, 540), save=None, script=None, dt=1 / 30):
     """Runs an example (a file in the examples folder, or a path) for `frames` frames.
 
     save: {frame number: png path}; script: {frame number: [("down"|"move"|"up", x, y[, finger]) or
-    ("key", keysym) or ("keydown"/"keyup", keysym) or a callable(view, globals)]}. Frame time is faked to
+    ("key", keysym) or ("keydown"/"keyup", keysym) or ("mouse", action, {x, y, b, d, dx, dy}) or a
+    callable(view, globals)]}. Frame time is faked to
     dt per frame and random is seeded, so runs are repeatable. Returns a Result (frames drawn, saved paths,
     the program's globals)."""
     path = example if os.path.isabs(example) else os.path.join(EXAMPLES, example)
@@ -144,6 +158,8 @@ def run(example, frames=60, size=(960, 540), save=None, script=None, dt=1 / 30):
                         key(view, ev[1])
                     elif ev[0] in ("keydown", "keyup"):
                         key(view, ev[1], ev[0][3:])
+                    elif ev[0] == "mouse":                  # ("mouse", action, {x, y, b, d, dx, dy})
+                        mouse(view, ev[1], **(ev[2] if len(ev) > 2 else {}))
                     else:
                         touch(view, ev[0], ev[1], ev[2], ev[3] if len(ev) > 3 else 0)
                 app.conn.flush()

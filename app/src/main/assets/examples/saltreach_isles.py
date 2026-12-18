@@ -17,7 +17,7 @@ import math
 import random
 
 import numpy as np
-from andopy_gui import gl, imgui, procgen, scene, talk, touch
+from andopy_gui import controls, gl, imgui, procgen, scene, talk, touch
 from procibattle import craft, voices
 from procibattle.names import Names
 
@@ -73,7 +73,8 @@ auto_btn = pad.button((0.88, 0.02, 1.0, 0.13), name="auto")
 view_btn = pad.button((0.76, 0.02, 0.87, 0.13), name="view")
 pause_btn = pad.button((0.64, 0.02, 0.75, 0.13), name="pause")
 stick = pad.stick((0.0, 0.4, 0.45, 1.0), radius=80)
-keys, tapped = set(), set()
+ctl = controls.Controls(view, lock=False)      # touch, or keyboard and mouse (the menu's choice)
+keys, tapped = ctl.held, ctl.tapped
 
 
 def took(key):
@@ -82,15 +83,6 @@ def took(key):
         tapped.discard(key)
         return True
     return False
-
-
-def key_down(e):
-    keys.add(e.keysym.lower())
-    tapped.add(e.keysym.lower())
-
-
-view.master.bind("<KeyPress>", key_down)
-view.master.bind("<KeyRelease>", lambda e: keys.discard(e.keysym.lower()))
 
 
 def bearing(dx, dz):
@@ -638,6 +630,8 @@ class Game:
         dl.add_circle_filled(at(p[0], p[2]), 5, imgui.color_u32(0.3, 0.85, 1, 1))
         if self.msg_t > 0:
             big_text(dl, (w * 0.5 - len(self.msg) * 6.5, h * 0.2), imgui.color_u32(1, 0.95, 0.6, 1), self.msg, 24)
+        if not ctl.touch:                       # keyboard and mouse: no thumbs
+            return
         for btn, label in ((up_btn, "UP"), (down_btn, "DOWN"), (left_btn, "<"), (right_btn, ">"),
                            (auto_btn, "AUTO"), (view_btn, "VIEW"), (pause_btn, "II")):
             x0, y0, x1, y1 = btn.rect()
@@ -671,6 +665,7 @@ class Game:
         _, self.seed = imgui.input_int("seed", self.seed)
         imgui.text_wrapped("Left thumb: stick or wheel. UP and DOWN: throttle (a helicopter's collective). "
                            "AUTO heads for the next island. Keys: arrows, W/S, A/D, T, C, P.")
+        controls.option(ctl)
         if imgui.button("Set off", (-1, 48)):
             self.start()
         imgui.end()
@@ -691,11 +686,12 @@ class Game:
         imgui.end()
 
     def draw(self, f):
+        ctl.update()
         dt = min(f.dt, 0.05)
         if self.state == "loading":
             if not self.loader.run():
                 self.loader.screen(f, ui, (0.05, 0.08, 0.12, 1), "Saltreach Isles")
-                tapped.clear()
+                ctl.end_frame()
                 return
             self.begin(self.loader.result)
         if self.state == "play":
@@ -714,7 +710,7 @@ class Game:
         elif self.state == "menu":
             self.menu(f)
         ui.render()
-        tapped.clear()
+        ctl.end_frame()
 
 
 def centred_window(f, title, width=360):

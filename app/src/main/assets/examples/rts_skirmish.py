@@ -19,7 +19,7 @@ import math
 import random
 
 import numpy as np
-from andopy_gui import gl, imgui, procgen, scene, talk, touch
+from andopy_gui import controls, gl, imgui, procgen, scene, talk, touch
 from procibattle import adaptive, voices
 from procibattle import arena as arenas
 from procibattle import ui as hud_art
@@ -697,14 +697,24 @@ def thing_at(p):
     return min(near, key=lambda n: n[0])[1] if near else None
 
 
-def tap(x, y):
+def tap(x, y, order=None):
+    """A tap (or a left click) at (x, y): on the minimap it looks there; otherwise it builds, selects, or orders
+    the selection there. order: with a mouse, True for a right click (an order, never a selection) and False
+    for a left click (a selection, never an order)."""
     w = world
     mm = minimap_rect()
     if mm[0] <= x <= mm[2] and mm[1] <= y <= mm[3]:
-        w["target"] = [(x - mm[0]) / (mm[2] - mm[0]) * SIZE, (y - mm[1]) / (mm[3] - mm[1]) * SIZE]
-        return
-    p = ground_at(x, y)
+        mx, mz = (x - mm[0]) / (mm[2] - mm[0]) * SIZE, (y - mm[1]) / (mm[3] - mm[1]) * SIZE
+        if not order:
+            w["target"] = [mx, mz]
+            return
+        p = np.array([mx, 0.0, mz])                 # a right click on the minimap: an order to go there
+    else:
+        p = ground_at(x, y)
     if p is None:
+        return
+    if order and w["placing"]:                       # a right click cancels building
+        w["placing"] = None
         return
     if w["placing"]:
         kind = w["placing"]
@@ -720,10 +730,12 @@ def tap(x, y):
             say("Can't build there: near your HQ, on open ground")
         return
     t = thing_at(p)
-    if t is not None and t["team"] == "blue" and not t["building"]:
+    if t is not None and t["team"] == "blue" and not t["building"] and not order:
         w["selected"] = [t]
         procgen.play("ack_select", 0.6)
         bark(t, "select", answer=True)
+    elif order is False:                            # a left click on nothing of ours: let go of the selection
+        w["selected"] = []
     elif t is not None and t["team"] == "red" and w["selected"]:
         procgen.play("ack_attack", 0.6)
         bark(w["selected"][0], "attack", answer=True)
@@ -772,7 +784,7 @@ def finger_move(f):
         before = math.hypot(a._px - b._px, a._py - b._py) if f is a else math.hypot(a.x - b._px, a.y - b._py)
         if now > 1 and before > 1:
             w["zoom"] = min(160.0, max(30.0, w["zoom"] * before / now))
-    elif not w["box"]:
+    elif not boxing():
         p0, p1 = ground_at(f._px, f._py), ground_at(f.x, f.y)
         if p0 is not None and p1 is not None:
             w["target"][0] = min(SIZE, max(0.0, w["target"][0] - (p1[0] - p0[0])))
@@ -784,17 +796,21 @@ def finger_up(f):
     if "frame" not in world:
         return
     moved = math.hypot(f.dx, f.dy) > 12 * pad.scale
-    if world["box"] and moved:
+    if boxing() and moved:
         box_select(f.start_x, f.start_y, f.x, f.y)
         world["box"] = False
     elif not moved and not fingers:
-        tap(f.x, f.y)
+        tap(f.x, f.y, False if ctl.mouse else None)
+
+
+def boxing():
+    """Whether a drag draws a box round units: the Box switch, or always with a mouse (keys scroll)."""
+    return world["box"] or ctl.mouse
 
 
 pad.on_touch(down=finger_down, move=finger_move, up=finger_up, name="map")
-keys = set()
-view.master.bind("<KeyPress>", lambda e: keys.add(e.keysym.lower()))
-view.master.bind("<KeyRelease>", lambda e: keys.discard(e.keysym.lower()))
+ctl = controls.Controls(view, lock=False)   # with a mouse: left selects (drag a box), right orders, wheel zooms
+keys = ctl.held
 
 
 # --------------------------------------------------------------------------- drawing
@@ -907,7 +923,7 @@ def hud(f):
         pts = [(x0 + min(max(c[0], 0), SIZE) * k, y0 + min(max(c[2], 0), SIZE) * k) for c in corners]
         for a, b in zip(pts, pts[1:] + pts[:1]):
             dl.add_line(a, b, imgui.color_u32(1, 1, 1, 0.7), 1.5)
-    if w["box"] and len(fingers) == 1:
+    if boxing() and len(fingers) == 1:
         (fg,) = fingers.values()
         dl.add_rect((fg.start_x, fg.start_y), (fg.x, fg.y), imgui.color_u32(0.3, 1, 0.4), thickness=2.0)
     # the command bar along the bottom: what to train and build, then selection and zoom
@@ -995,11 +1011,23 @@ def map_menu(f):
         imgui.same_line()
         if imgui.radio_button(f"{name}##r{k}", radio_mode[0] == name):
             radio_mode[0] = name
+    controls.option(ctl)
+    if ctl.mouse:
+        imgui.text_disabled("Left click selects (drag a box), right click orders,\n"
+                            "the wheel zooms and WASD or the arrows scroll.")
     imgui.end()
     ui.render()
 
 
 def draw(f):
+    ctl.update()
+    try:
+        frame(f)
+    finally:
+        ctl.end_frame()
+
+
+def frame(f):
     if "loader" not in gpu:
         map_menu(f)
         return
@@ -1017,6 +1045,10 @@ def draw(f):
     world["target"][1] += (("s" in keys or "down" in keys) - ("w" in keys or "up" in keys)) * pan
     zoom = ("minus" in keys) - ("plus" in keys or "equal" in keys)
     world["zoom"] = min(160.0, max(30.0, world["zoom"] * (1 + zoom * dt)))
+    if ctl.wheel and not ui.wants_mouse:                # the wheel zooms; a right click orders
+        world["zoom"] = min(160.0, max(30.0, world["zoom"] / 1.15 ** ctl.wheel))
+    if ctl.tap(3) and not ui.wants_mouse and not world["over"]:
+        tap(*ctl.pointer, order=True)
     if not world["over"]:
         step(dt)
     draw_world(f)

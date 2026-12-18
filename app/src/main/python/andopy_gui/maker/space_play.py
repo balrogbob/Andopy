@@ -7,7 +7,9 @@ front), turrets at the nearest foe in range. CRUISE (shift) goes five times as f
 USE (F) docks at a station or jumps through a gate when you're close. MAP (M) shows the galaxy; TAB picks
 the next target. Pinch or the mouse wheel zooms the camera.
 
-Shields take hits first and come back a few seconds after the last one; at zero hull the ship is lost and
+Shields take hits first and come back a few seconds after the last one. Each ship's shield is an oval of
+blue hex cells round it, unseen until a shot strikes it: then the cells light up and ripple where it hit, in
+a flare of blue flame, and it bursts when the shield gives out. At zero hull the ship is lost and
 you start again at the last station you docked at, without your cargo. Shooting asteroids breaks them into
 ore (more with a mining drill fitted) while there's cargo room; stations buy it. Pirates drop credits, and
 sometimes a blueprint that unlocks a part family. Docked, the station's menu repairs, buys ore, and by its
@@ -47,7 +49,8 @@ import random
 
 import numpy as np
 
-from andopy_gui import imgui, procgen, scene, talk
+from andopy_gui import controls, imgui, procgen, scene, talk
+from procibattle import shields
 from andopy_gui.maker import runtime
 from andopy_gui.maker import ships as ships_mod
 from andopy_gui.maker import space as sp
@@ -176,6 +179,8 @@ class Craft:
     def recharge(self, dt):
         self.hit_t += dt
         self.flash = max(0.0, self.flash - dt)
+        if getattr(self, "bubble", None) is not None:   # its hits fade
+            self.bubble.step(dt)
         if self.hit_t > SHIELD_DELAY and self.shield < self.max_shield:
             rate = SHIELD_RATE * self.max_shield + float(self.stats.get("regen", 0.0))
             self.shield = min(self.max_shield, self.shield + rate * dt)
@@ -192,7 +197,7 @@ class Craft:
             self.shield -= took
             amount -= took
             if took > 0:
-                self.flight.play("shield_block", 0.35, at=self.pos)
+                self.flight.shield_hit(self, took, by)
         self.hull -= amount
         if self.hull <= 0:
             self.hull = 0.0
@@ -236,6 +241,20 @@ class Craft:
         m = procgen.yaw_matrix(*self.pos, self.yaw)
         tint = (1.0, 0.5, 0.45, 1.0) if self.flash > 0 else (1, 1, 1, 1)
         self.static.draw(r, m, tint)
+
+
+def bubble_of(ship):
+    """The ship's shield bubble (made the first time it's struck): an oval round its model, or a sphere of its
+    radius for one without a model. Only its look: the numbers are ship.shield and ship.max_shield."""
+    b = getattr(ship, "bubble", None)
+    if b is None:
+        static = getattr(ship, "static", None)
+        if static is not None and getattr(static, "bounds", None) is not None:
+            centre, radii = shields.fit_box(*static.bounds)
+        else:
+            centre, radii = (0.0, 0.0, 0.0), (ship.radius * 1.2,) * 3
+        b = ship.bubble = shields.Shield.ship(max(1.0, ship.max_shield), radii=radii, centre=centre)
+    return b
 
 
 class _Aim:
@@ -311,6 +330,7 @@ class Flight:
         self.craft, self.foes, self.rocks, self.stations, self.gates = None, [], [], [], []
         self.worlds = []                       # planets to land at (trade)
         self.bolts, self.fx, self.sky = [], procgen.Effects(), None
+        self.bubbles, self.struck = procgen.Shields(level=2), []     # ships' shields, seen when struck
         self.bodies = []                       # (Static, matrix) of the star, planets and moons
         self.docked, self.target, self.map_open = None, None, False
         self.state, self.result, self.running = "loading", "", True
@@ -480,7 +500,7 @@ class Flight:
     def _enter(self, result):
         plan, self.sky, self.bodies, self.stations, self.gates, self.worlds, self.rocks, self.foes = result
         self.system = plan
-        self.bolts, self.fx = [], procgen.Effects()
+        self.bolts, self.fx, self.struck = [], procgen.Effects(), []
         c = self.craft
         back = next((g for g in self.gates if g.plan["to"] == self.arrive_from), None) \
             if self.arrive_from is not None else None
@@ -533,6 +553,30 @@ class Flight:
         if self.trade.wanted():
             out += [n for n in self.trade.npcs if n.alive and n.team == "police"]
         return out
+
+    def shield_hit(self, ship, took, by=None):
+        """A shot spent on a ship's shield: its oval lights up where it struck (on the side facing the shooter),
+        a blue flare, a crackle, and a burst if that was the last of it."""
+        b = bubble_of(ship)
+        m = procgen.yaw_matrix(*ship.pos, ship.yaw)
+        src = getattr(by, "pos", None)
+        d = self.bubbles.local(b, m, src) if src is not None else (0.0, 0.0, 1.0)
+        b.hit(d, 0.35 + 1.5 * took / max(1.0, ship.max_shield))
+        at = self.bubbles.surface(b, m, d)
+        self.fx.spawn("shield_flare", at, size=max(3.0, min(b.radii) * 0.9))
+        self.play("shield_hit", 0.35, random.uniform(0.9, 1.1), at=at)
+        if ship.shield <= 0:
+            self.fx.spawn("shield_break", ship.pos, size=max(b.radii) * 2.6)
+            self.play("shield_down", 0.6, at=ship.pos)
+        if ship not in self.struck:
+            self.struck.append(ship)
+
+    def draw_shields(self, r):
+        """The ovals of ships struck lately (the rest are unseen)."""
+        self.struck = [s for s in self.struck if s.alive and getattr(s, "bubble", None) is not None
+                       and s.bubble.hits]
+        for s in self.struck:
+            self.bubbles.draw(r, s.bubble, procgen.yaw_matrix(*s.pos, s.yaw))
 
     def destroyed(self, ship, by):
         if ship.team == "player" and ship is not self.craft:       # the parked carrier, or a drone
@@ -817,9 +861,9 @@ class Flight:
                 self.target = alive[i % len(alive)]
         if self.target is None or not self.target.alive or _dist(self.target.pos, c.pos) > CALM:
             self.target = min(near, key=lambda p: _dist(p.pos, c.pos)) if near else None
-        firing = (self.fire_btn.held or k.any("space")) and not busy
+        firing = (self.fire_btn.held or k.any("space") or (k.down(1) and not self.ui.wants_mouse)) and not busy
         c.fire(dt, self.target if self.target is not None else self._rock_ahead(), firing)
-        if (self.use_btn.pressed or k.tap("f")) and self.docked is None:
+        if (self.use_btn.pressed or k.tap("f") or (k.tap(3) and not self.ui.wants_mouse)) and self.docked is None:
             self.use()
         kc = self.carrier
         if kc is not None and not busy:
@@ -1035,6 +1079,7 @@ class Flight:
         if self.target is not None and self.target.alive:     # a ring over the target
             q = self.target.pos + _np((0, self.target.radius * 1.4, 0))
             r.draw(self._ball, scene.translate(*q) @ scene.scale(2.5), None, (1.0, 0.3, 0.3), glow=1.5)
+        self.draw_shields(r)
         self.fx.draw(r)
         r.end()
 
@@ -1075,7 +1120,7 @@ class Flight:
         u = self.usable()
         if u is not None and self.docked is None:
             verb = dict(station="dock at", planet="land on", carrier="dock with").get(u.kind, "jump to")
-            imgui.text(f"USE (F): {verb} "
+            imgui.text(f"USE ({'F, right click' if self.keys.mouse else 'F'}): {verb} "
                        f"{u.name if u.kind != 'gate' else u.plan['to_name']}")
         if imgui.button("Map (M)"):
             self.map_open = not self.map_open
@@ -1084,6 +1129,9 @@ class Flight:
             names = list(COMMS_MODES)
             self.comms_mode = names[(names.index(self.comms_mode) + 1) % len(names)]
             self.comms.mode = COMMS_MODES[self.comms_mode]
+        imgui.same_line()
+        if imgui.button(f"Controls: {controls.LABELS[self.keys.mode]}"):    # touch, or keyboard and mouse
+            self.keys.set_mode("touch" if self.keys.mouse else "mouse")
         if self.editor:
             imgui.same_line()
             if imgui.button("Stop (Esc)"):
@@ -1094,8 +1142,9 @@ class Flight:
         windowed = self.docked is not None or self.bay_open or self.map_open
         for o in self.owners:                   # a window takes the taps: the controls step aside
             o.enabled = not windowed
-        buttons = [] if windowed else [(self.fire_btn, "FIRE"), (self.use_btn, "USE"), (self.cruise_btn, "CRUISE")]
-        if self.carrier is not None and self.carrier.drone_cap and not windowed:
+        buttons = [] if windowed or not self.keys.touch else [(self.fire_btn, "FIRE"), (self.use_btn, "USE"),
+                                                               (self.cruise_btn, "CRUISE")]
+        if self.carrier is not None and self.carrier.drone_cap and buttons:
             buttons.append((self.drone_btn, "DRONES"))
         for btn, label in buttons:
             x0, y0, x1, y1 = btn.rect()

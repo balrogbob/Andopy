@@ -929,10 +929,42 @@ class TkWindow(host: GuiHost, id: Int) : TkWidget(host, id) {
         }
     }
 
+    /** Locks the mouse to this window (Android's pointer capture, API 26+): moves come relative, the
+     * pointer hidden, until [on] is false or the system takes the capture away (Esc, a switch of app). */
+    fun capturePointer(on: Boolean) {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) {
+            host.pointerCaptureChanged(false)
+            return
+        }
+        if (on) {
+            root.isFocusable = true
+            root.isFocusableInTouchMode = true
+            root.requestFocus()
+            root.requestPointerCapture()
+        } else {
+            root.releasePointerCapture()
+        }
+    }
+
     private inner class WindowView(context: Context) : LinearLayout(context) {
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
             if (reportTouches) host.reportTouch(this, ev)
             return super.dispatchTouchEvent(ev)
+        }
+
+        override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+            if (reportTouches && host.reportMouse(this, ev)) return true
+            return super.dispatchGenericMotionEvent(ev)
+        }
+
+        override fun dispatchCapturedPointerEvent(ev: MotionEvent): Boolean {
+            if (host.reportCaptured(this, ev)) return true
+            return super.dispatchCapturedPointerEvent(ev)
+        }
+
+        override fun onPointerCaptureChange(hasCapture: Boolean) {
+            super.onPointerCaptureChange(hasCapture)
+            host.pointerCaptureChanged(hasCapture)
         }
     }
 }

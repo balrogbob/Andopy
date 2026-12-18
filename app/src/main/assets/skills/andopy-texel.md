@@ -18,7 +18,9 @@ https://github.com/dylanebert/texel-splatting). How it works, in short:
   direction from a fixed point.
 - When the camera crosses into another grid cell, a new probe is captured (a few faces a frame) and the two
   **crossfade** with a dither. A small **eye probe** at the camera, drawn behind all the grid splats, fills
-  only the gaps the grid probe can't see (behind pillars) and never spills over a splat's edge.
+  only the gaps the grid probe can't see (behind pillars) and never spills over a splat's edge. A **sky check**
+  keeps it off the sky: it gives way wherever the grid probe saw sky in that direction, and grid splats don't
+  grow into the sky either, so silhouettes against the sky stay crisp.
 
 Moving things (players, monsters, pickups) are not in the probes: they are **actors**, drawn each frame over
 the splats with a renderer that posterizes the same way, smooth or blocky at a fraction of the resolution.
@@ -53,10 +55,12 @@ gl.run(view, draw)
 
 ## The scene
 
-- `tx.Scene(lights=None, sky=((zenith rgb), (horizon rgb)))`. `scene.add(static, matrix, tint, solid=True)` takes a
-  `procgen.Static` (or a `scene.Mesh` with `texture=`) and returns its object id (1..255; outlines come where
-  ids meet). `scene.add_ground(size, colour, cells=24, rough=0.0, height=None)`: a square of ground; `height(x, z)`
-  (numpy arrays in) raises a hill or valley.
+- `tx.Scene(lights=None, sky=((zenith rgb), (horizon rgb)))`. `scene.add(static, matrix, tint, solid=True,
+  same_as=None)` takes a `procgen.Static` (or a `scene.Mesh` with `texture=`) and returns a handle for
+  `scene.remove(handle)` and `Splatter.tint`. Each thing gets an object id (1..255; outlines come where ids
+  meet; `scene.object_id(handle)`), or the id of `same_as` (another handle: decals on a floor, no outline).
+  `scene.add_ground(size, colour, cells=24, rough=0.0, height=None)`: a square of ground; `height(x, z)` (numpy
+  arrays in) raises a hill or valley.
 - **Lighting** is `scene.lights` (a `procgen.Lights`: `sun_dir`, `sun`, `ambient`, `points` [(pos, colour, range)]
   up to 8, `fog`, `fog_near`, `fog_far`). Changing lights is noticed by itself and the probes are captured
   again; after adding things call `scene.touch()`. Each recapture costs a few frames of probe work: change lights
@@ -76,20 +80,45 @@ blend=0.5, expansion=0.5, faces_per_frame=2, shadow_size=1024)`
   largest size it can (a phone's limit may be 2048, so 341).
   `grid`: metres between probe origins. `bands`: lightness steps (0: no posterizing). `blend`: crossfade seconds.
   `faces_per_frame`: probe faces captured per frame while a new grid probe builds (6: all at once).
-- `render(camera, frame, clear=True)` once a frame. `actor_renderer()` is a `procgen.Renderer` that posterizes
-  (begin, draw, end, as usual; `glow=1.0` for flames). `pixelated(camera, frame, scale)` is a context manager
+- `render(camera, frame, clear=True, sky=True)` once a frame (`sky=False, clear=False` after drawing a sky of
+  your own, such as a `procgen.Sky`). `actor_renderer()` is a `procgen.Renderer` that posterizes (begin, draw,
+  end, as usual; `glow=1.0` for flames). `pixelated(camera, frame, scale, lights=None)` is a context manager
   giving that renderer, drawing at 1/scale resolution and composited with depth.
-- `tint(oid, rgb)` multiplies the splats of one scene object (the id `scene.add` returned) by rgb in the next
-  `render()` only, with no recapture: call it every frame of a hit flash (up to 8 objects at once).
+- `tint(handle, rgb)` multiplies the splats of one scene object (the handle `scene.add` returned) by rgb in the
+  next `render()` only, with no recapture: call it every frame of a hit flash (up to 8 objects at once).
 - `stats` (`grid`, `previous`, `eye` splat counts, `captures`, `faces`), `snap(position)` (the grid origin for a point),
   `invalidate()` (capture from scratch, after a teleport), `delete()` (GL objects, when you make a new one).
 - Lower-level: `tx.posterize(rgb, bands, shift)`, `tx.splat(n, colour, geo, normal, origin, ...)` (quads of probe
   buffers), `tx.FACES` (the face table), `tx.face_view(f, origin)`, `tx.available()`.
 
+## Look: texel splatting for a game that draws with procgen
+
+`tx.Look(size=128, outlines=True, eye=True, far=60.0, blocky=0, sky=None, eye_size=40)` wraps a Scene and a
+Splatter for a game that already has a `procgen.Lights` and draws everything with a procgen renderer. Add the
+still world once (`h = look.add(static_or_mesh, matrix, texture=, same_as=)`), then each frame:
+
+```python
+r = look.frame(cam, f, L, steady=torches, lamp=((0.75, 0.6, 0.45), 7.0))   # sky + splats; r is begun with L
+with look.pixelated() as br:          # only when blocky >= 2 (pixelated() returns None otherwise)
+    draw_foes(br)
+...draw the rest that moves with r (doors, chests, effects, the weapon)...
+r.end()
+```
+
+- The probes take L's sun, ambient and fog, the `steady` lights (pos, colour, range) nearest the probe and a
+  `lamp` (colour, range) the player carries, held at the probe origin (walking doesn't recapture every frame).
+  Pass flickering lights without the flicker: actors still get L as it is.
+- `look.decals(procgen_decals)` every frame keeps a `procgen.Decals` in the probes (recaptured when it changes).
+- `backdrop=sky.draw` draws the game's own sky (with the actor renderer) behind the splats instead of the
+  probes' gradient; the sky check keeps silhouettes against it crisp.
+- `look.tint(h, rgb)`, `look.remove(h)`, `look.stats`, `look.delete()` (make a new Look for a new level).
+- Crypt Crawler (`fps_crypt.py`), Ashen Spiral (`ashen_spiral.py`) and Thornbury (`rpg_village.py`: the village
+  under its sky, the tavern and the crypt, one Look each) use it from their menus.
+
 ## Notes
 
 - Only the scene in `Scene` is splatted; everything that moves is an actor. Static props that open or vanish
-  should be actors too, or come and go with `oid = scene.add(...)` and `scene.remove(oid)` (each change
+  should be actors too, or come and go with `h = scene.add(...)` and `scene.remove(h)` (each change
   recaptures the probes). Keep still models with a base at ground level in the scene: drawn as actors, such a
   base pokes through the splats in stripes, since each splat lies a little off the true surface.
 - Sky: a posterized gradient from `scene.sky` with a sun disc toward `-sun_dir`.

@@ -1,4 +1,4 @@
-"""Animated effect sprites: explosions, smoke, fire, flashes, splashes, sparks, dust.
+"""Animated effect sprites: explosions, smoke, fire, flashes, splashes, sparks, dust, shield flares and breaks.
 
 Needs numpy. Each effect returns a list of RGBA frames (uint8, size x size)
 and a dict of playback hints: frames per second, whether it loops, and the
@@ -245,9 +245,65 @@ def tracer(size=64, seed=0):
     return [_rgba(colour, np.clip(core * 1.5, 0, 1))], {"fps": 1, "loop": False, "blend": "additive"}
 
 
+SHIELD = [(0.0, (10, 30, 120)), (0.3, (30, 90, 230)), (0.6, (80, 180, 255)), (0.85, (170, 230, 255)),
+          (1.0, (240, 252, 255))]
+
+
+def shield_flare(size=96, frames=12, seed=0):
+    """A blue sphere of flame where something strikes a shield: a bright core that swells into a ball
+    whose rim burns in flickering tongues licking outwards, then fades (additive)."""
+    rng = rng_for("fx-shield-flare", seed)
+    x, y = _grid(size)
+    x, y = x * 1.15, y * 1.15
+    d = np.sqrt(x * x + y * y)
+    ang = np.arctan2(y, x)
+    layers, weights = _noise_stack(size, rng, (8, 16, 32), (0.5, 0.32, 0.18))
+    out = []
+    for f in range(frames):
+        t = f / max(frames - 1, 1)
+        r = 0.28 + 0.42 * (1 - (1 - t) ** 2)                  # the ball swells fast, then slows
+        # flame noise in polar space, scrolled outwards: tongues that lick off the rim
+        u = ((ang / math.tau + 0.5) * 2 * size).astype(int) % size
+        v = ((d * 0.3 - t * 0.8) * size).astype(int) % size
+        turb = sum(layer[v, u] * w for layer, w in zip(layers, weights))
+        out_of = np.clip((d - r) / (0.9 * r + 0.08), 0, 1)   # 0 at the rim, 1 a flame's length out
+        tongues = np.clip((turb - 0.35) * 3.0 - out_of * 1.6, 0, 1) * (d > r * 0.7)
+        ball = np.clip(1 - (d / max(r, 1e-3)) ** 2, 0, 1)
+        rim = np.exp(-((d - r * 0.95) / (0.09 * r + 0.02)) ** 2)
+        core = np.exp(-(d / (0.25 * (1 - t) + 0.05)) ** 2) * (1 - t)
+        heat = np.clip(ball * (0.3 + 0.35 * turb) + rim * 0.7 + tongues + core, 0, 1) * (1 - t ** 1.6)
+        out.append(_rgba(palette(heat, SHIELD), np.clip(heat * 1.8, 0, 1)))
+    return out, {"fps": 20, "loop": False, "blend": "additive"}
+
+
+def shield_break(size=128, frames=16, seed=0):
+    """A shield giving way: a blue ring bursting outwards and shards of light flying off (additive)."""
+    rng = rng_for("fx-shield-break", seed)
+    x, y = _grid(size)
+    d = np.sqrt(x * x + y * y)
+
+    def colour(k, i):
+        return tuple(palette(np.array([1 - k * 0.8]), SHIELD)[0]), 1.0 - k
+
+    shards = _particles(size, frames, rng, 40, 0.55, 0.0, colour, lambda k, i: 0.02 * (1 - k * 0.5),
+                        spread=math.tau, streak=True, origin=(0.5, 0.5))
+    out = []
+    for f, sh in enumerate(shards):
+        t = f / max(frames - 1, 1)
+        ring = np.exp(-((d - (0.25 + 0.7 * t)) / (0.05 + 0.05 * t)) ** 2) * (1 - t)
+        heat = np.clip(ring + np.exp(-(d / 0.3) ** 2) * (1 - t) ** 3, 0, 1)
+        a1 = np.clip(heat * 1.6, 0, 1)
+        a2 = sh[:, :, 3] / 255.0
+        col = palette(heat, SHIELD) * a1[:, :, None] + sh[:, :, :3] * a2[:, :, None]
+        a = np.clip(a1 + a2, 0, 1)
+        out.append(_rgba(col / np.maximum(a, 1e-3)[:, :, None], a))
+    return out, {"fps": 20, "loop": False, "blend": "additive"}
+
+
 EFFECTS = {
     "explosion": explosion, "smoke": smoke, "dust": dust, "fire": fire, "muzzle_flash": muzzle_flash,
     "splash": splash, "sparks": sparks, "debris": debris, "impact": impact, "scorch": scorch, "tracer": tracer,
+    "shield_flare": shield_flare, "shield_break": shield_break,
 }
 
 

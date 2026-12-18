@@ -12,7 +12,8 @@ you are. Monsters come out at night and in dark caves; they drop coins, which th
 Left thumb: move. Right thumb: look. Buttons on the right: JUMP, MINE (hold), PLACE, USE (eat, fill or
 pour a pail, trade with a villager), BAG (your bag and crafting). Tap the hotbar to pick what you hold.
 Keyboard: WASD to move, arrows to look, space to jump, F to mine, R to place, T to use, E for the bag,
-1-9 for the hotbar.
+1-9 for the hotbar. With keyboard and mouse (on the menu: Chromebooks and PCs) the mouse looks, the left button
+mines, the right places, the middle uses and the wheel picks from the hotbar; Esc frees the mouse.
 """
 import math
 import random
@@ -20,7 +21,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import andopy_voxel as vx
-from andopy_gui import gl, imgui, procgen, scene, touch
+from andopy_gui import controls, gl, imgui, procgen, scene, touch
 from andopy_gui.gl import gles as g
 from andopy_gui.maker import digging
 from procibattle import work
@@ -146,16 +147,8 @@ bag_btn = pad.button((0.90, 0.0, 1.0, 0.14), name="bag")
 move = pad.stick((0, 0.3, 0.3, 1), radius=70)
 look = pad.drag((0.3, 0.12, 0.86, 0.84))
 cam = scene.Camera(fov=70, near=0.05, far=90)
-keys, tapped = set(), set()
-
-
-def key_down(e):
-    keys.add(e.keysym.lower())
-    tapped.add(e.keysym.lower())
-
-
-view.master.bind("<KeyPress>", key_down)
-view.master.bind("<KeyRelease>", lambda e: keys.discard(e.keysym.lower()))
+ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse looks, locked to the view in play)
+keys, tapped = ctl.held, ctl.tapped
 
 menu = {"seed": random.randrange(10000)}
 gpu = {"models": {}, "mobs": {}, "icons": {}}
@@ -465,7 +458,7 @@ def grip(pos, half, ground):
 
 def physics(dt):
     s, w = game, game["world"]
-    dx, dy = look.take()
+    dx, dy = ctl.look(look)
     s["yaw"] -= dx / pad.scale * 0.3 + (("right" in keys) - ("left" in keys)) * 110 * dt
     s["pitch"] -= dy / pad.scale * 0.3 + (("down" in keys) - ("up" in keys)) * 90 * dt
     s["pitch"] = max(-89.0, min(89.0, s["pitch"]))
@@ -562,13 +555,15 @@ def act(dt):
     for k in range(HOTBAR):
         if str(k + 1) in tapped:
             s["sel"] = k
+    if ctl.wheel:                       # the wheel steps through the hotbar
+        s["sel"] = (s["sel"] - int(math.copysign(1, ctl.wheel))) % HOTBAR
     o, d = eye(), facing()
     hit = w.raycast(o, d, REACH)
     s["target"] = hit
     mob = aimed_mob()
     if mob and hit and hit.distance < mob[1]:
         mob = None
-    mining = mine_btn.held or "f" in keys or "f" in tapped
+    mining = mine_btn.held or ctl.down(1) or "f" in keys or "f" in tapped
     if mining and mob and s["cool"] <= 0:
         m = mob[0]
         it = ITEMS[held()] if held() else None
@@ -596,9 +591,9 @@ def act(dt):
                 s["mine"] = None
     else:
         s["mine"] = None
-    if place_btn.pressed or "r" in tapped:
+    if place_btn.pressed or ctl.tap(3, "r"):
         place(hit)
-    if use_btn.pressed or "t" in tapped:
+    if use_btn.pressed or ctl.tap(2, "t"):
         use(hit, mob)
     if bag_btn.pressed or "e" in tapped:
         s["bag"] = not s["bag"]
@@ -1092,8 +1087,8 @@ def hud(f):
     cx, cy = w / 2, h / 2
     dl.add_line((cx - 10, cy), (cx + 10, cy), imgui.color_u32(1, 1, 1, 0.8), 2)
     dl.add_line((cx, cy - 10), (cx, cy + 10), imgui.color_u32(1, 1, 1, 0.8), 2)
-    for btn, label in ((jump_btn, "JUMP"), (mine_btn, "MINE"), (place_btn, "PLACE"), (use_btn, "USE"),
-                       (bag_btn, "BAG")):
+    buttons = ((jump_btn, "JUMP"), (mine_btn, "MINE"), (place_btn, "PLACE"), (use_btn, "USE"), (bag_btn, "BAG"))
+    for btn, label in buttons if ctl.touch else ():
         x0, y0, x1, y1 = btn.rect()
         dl.add_circle_filled(((x0 + x1) / 2, (y0 + y1) / 2), min(x1 - x0, y1 - y0) * 0.36,
                              imgui.color_u32(1, 1, 1, 0.25 if btn.held else 0.12))
@@ -1238,10 +1233,12 @@ def draw(f):
     gpu["frame"] = f
     dt = min(f.dt, 0.05)
     state = game["state"]
+    ctl.update(playing=state == "play" and not game.get("bag") and game.get("trade") is None)
     if state == "loading":
-        if not game["loader"].run():
-            game["loader"].screen(f, ui, (0.05, 0.07, 0.1, 1), TITLE)
-            tapped.clear()
+        loader = game["loader"]   # held here: the world's build replaces game's contents (loader too)
+        if not loader.run() and game["state"] == "loading":
+            loader.screen(f, ui, (0.05, 0.07, 0.1, 1), TITLE)
+            ctl.end_frame()
             return
         state = game["state"]
     if state in ("play", "dead"):
@@ -1268,14 +1265,18 @@ def draw(f):
         imgui.text_wrapped("A world of blocks to dig and build in: generated hills, caves, rivers and a village. "
                            "Craft tools, smelt ore, keep fed, and keep out of the dark at night.")
         _, menu["seed"] = imgui.input_int("world seed", menu["seed"])
+        controls.option(ctl)
         imgui.text_wrapped("Left thumb moves, right thumb looks; JUMP, MINE, PLACE, USE and BAG are on the right. "
-                           "Keys: WASD, arrows, space, F mine, R place, T use, E bag, 1-9.")
+                           "Keys: WASD, arrows, space, F mine, R place, T use, E bag, 1-9." if ctl.touch else
+                           "WASD moves, the mouse looks, space jumps. Left button mines, right places, middle (or "
+                           "T) uses, the wheel or 1-9 picks; E opens the bag, Esc frees the mouse.")
         if imgui.button("Start", (-1, 48)):
             game["state"] = "loading"
             game["loader"] = procgen.Loader(new_world(menu["seed"]), "Making a world")
         imgui.end()
+    ctl.hint(f)
     ui.render()
-    tapped.clear()
+    ctl.end_frame()
 
 
 gl.run(view, draw)

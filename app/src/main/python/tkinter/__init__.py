@@ -436,6 +436,7 @@ _MODIFIERS = {
     "B4": 2048, "Button4": 2048, "B5": 4096, "Button5": 4096, "Any": 0,
 }
 _BUTTON_MASK = 256 | 512 | 1024 | 2048 | 4096
+_BUTTON_STATE = {1: 256, 2: 512, 3: 1024}
 
 
 def _parse_sequence(seq):
@@ -500,6 +501,8 @@ class _App:
         self.touch_targets = {}  # pointer number -> widget it went down on (each finger is a "mouse")
         self.last_click = {}  # pointer number -> (time, x, y, widget, click count)
         self.touch_enabled = False
+        self.pointer_lock = None    # the widget that asked for the mouse to be locked (GLView.pointer_lock)
+        self.mouse_buttons = set()  # mouse buttons down (Andopy: a mouse's buttons 2 and 3, and 1 while locked)
         self.quit_requested = False
         self.afters = {}            # "after#n" -> timer id
         self.screen = None
@@ -627,6 +630,8 @@ class _App:
         w = self.widgets.get(ev.get("id"))
         if kind == "touch":
             self._touch(w, ev)
+        elif kind == "mouse":
+            self._mouse(w, ev)
         elif kind == "key":
             self._key(w, ev)
         elif w is None:
@@ -697,6 +702,47 @@ class _App:
                 if isinstance(w, Canvas):
                     w._item_event("ButtonRelease", event, 256, 1)
                 self.fire(w, "ButtonRelease", 1, event, 256)
+
+    def _mouse(self, w, ev):
+        # A mouse (ChromeOS, a mouse on a tablet): hovering is <Motion>, the wheel <MouseWheel>, buttons 2 and 3
+        # <Button-2>/<Button-3> (button 1 stays a finger, see _touch). While a GLView holds the mouse locked
+        # (pointer capture) every event goes to it, button 1 included, and motion carries dx and dy.
+        action = ev.get("a")
+        lock = self.pointer_lock if self.pointer_lock is not None and self.pointer_lock._alive else None
+        if action == "lock":
+            locked = bool(ev.get("v"))
+            if lock is not None:
+                lock._pointer_locked = locked
+            if not locked:
+                self.pointer_lock = None
+                self.mouse_buttons.clear()
+            return
+        if ev.get("locked") or (lock is not None and getattr(lock, "_pointer_locked", False)):
+            w = lock if lock is not None else w
+        if w is None or not w._alive:
+            return
+        fx, fy = float(ev.get("x", 0)), float(ev.get("y", 0))
+        common = dict(x=int(round(fx)), y=int(round(fy)), x_root=int(round(ev.get("rx", fx))),
+                      y_root=int(round(ev.get("ry", fy))), fx=fx, fy=fy, pointer=0)
+        state = sum(_BUTTON_STATE.get(b, 0) for b in self.mouse_buttons)
+        if action == "motion":
+            event = Event(type=EventType.Motion, state=state, dx=float(ev.get("dx", 0.0)),
+                          dy=float(ev.get("dy", 0.0)), **common)
+            self.fire(w, "Motion", None, event, state)
+        elif action in ("press", "release"):
+            b = int(ev.get("b", 1))
+            if action == "press":
+                self.mouse_buttons.add(b)
+                event = Event(type=EventType.ButtonPress, num=b, **dict(common, state=state))
+                self.fire(w, "ButtonPress", b, event, state)
+            else:
+                self.mouse_buttons.discard(b)
+                event = Event(type=EventType.ButtonRelease, num=b, **dict(common, state=state))
+                self.fire(w, "ButtonRelease", b, event, state)
+        elif action == "wheel":
+            event = Event(type=EventType.MouseWheel, delta=int(round(float(ev.get("d", 0.0)) * 120)),
+                          state=state, **common)
+            self.fire(w, "MouseWheel", None, event, state)
 
     def _key(self, w, ev):
         target = self.focus if (self.focus is not None and self.focus._alive) else None

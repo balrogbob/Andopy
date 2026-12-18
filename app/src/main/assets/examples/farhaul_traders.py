@@ -7,6 +7,7 @@ an industrial world's machinery at the farms). Take on missions: sealed cargo, r
 bounties on named pirates. Industrial worlds sell the Brawler, a battleboat with heavy shields, two
 auto-targeting turrets and four guns. Or turn pirate: destroy traders, scoop up their cargo and sell it at
 the Black Lantern, the hideout in Frofrast's belt. The police remember, and the pirates will too.
+Shields are unseen ovals round each ship that light up in a blue hex grid where the shots land.
 Rich enough, buy the Hearthbarge, a superfreighter: a mobile base with eight turrets, the strongest shields,
 a 3000-tonne hold, a bay your ships land in and a drone launcher (eight drones, four out at once). It can't
 put in at stations or worlds: dock your small ship with it (F), take its helm, swap ships, move cargo

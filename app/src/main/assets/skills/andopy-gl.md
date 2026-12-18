@@ -79,6 +79,38 @@ for x, y in t.take_taps(): ...            # quick taps nobody owned
 - Plain tkinter bindings also work (`view.bind("<Button-1>", fn)`, `event.pointer` per finger,
   `event.x/y` in Tk units — times `f.scale` for pixels), but they see every finger.
 
+## Keyboard and mouse: `andopy_gui.controls`
+Chromebooks and PCs have a keyboard and a mouse. Give a game a choice of controls, touch or keyboard and
+mouse, with `controls.Controls`: it holds the mode (saved for every game in the workspace's
+controls.json; keyboard and mouse is the default on a PC, touch on Android), keys, mouse buttons and the
+wheel, and locks the mouse while playing for games that look around.
+```python
+from andopy_gui import controls, touch
+pad = touch.layer(view)
+move, look = pad.stick((0, 0.3, 0.45, 1)), pad.drag((0.45, 0.1, 1, 1))
+fire = pad.button((0.8, 0.6, 1, 1))
+ctl = controls.Controls(view)            # lock=False for games without a look (strategy, 2D, driving)
+# in draw(f):
+ctl.update(playing=state == "play")      # locks the mouse as play starts, frees it in menus
+dx, dy = ctl.look(look)                  # the drag on a touch screen, the locked mouse's moves otherwise
+mx = move.value[0] + ctl.axis(("a", "left"), ("d", "right"))
+if fire.held or ctl.down(1, "space"): ...    # ints are mouse buttons (1 left, 2 middle, 3 right)
+if ctl.tap("e", 3): ...                  # pressed this frame (keys or buttons); ctl.wheel: notches (up +)
+if ctl.touch: draw_the_on_screen_buttons()
+controls.option(ctl)                     # in a menu (inside an ImGui window): Touch / Keyboard & mouse
+ctl.hint(f)                              # "Click to play" while the mouse should be locked but isn't
+ctl.end_frame()                          # taps, clicks and the wheel belong to one frame
+```
+- In mouse mode the touch layer's regions (sticks, drags, buttons) take no fingers: clicks go to Dear
+  ImGui and catch-all handlers. `ctl.held`/`ctl.tapped` are sets of lower-case keysyms; `ctl.pointer` is
+  where the mouse is (pixels) while it isn't locked.
+- Esc frees a locked mouse (and is only that); a click on the game (not on an ImGui window) takes it
+  back. `ctl.lock()`/`ctl.unlock()` do it by hand; `view.pointer_lock(on)` and `view.pointer_locked` are
+  the view's own (GLFW on a PC, pointer capture on Android 8+, ChromeOS included).
+- Mouse events in plain bindings: `<Motion>` (with `e.dx`, `e.dy` while locked), `<ButtonPress>`
+  (`e.num` 1-3), `<ButtonRelease>`, `<MouseWheel>` (`e.delta`, 120 a notch). `$ANDOPY_CONTROLS`
+  (touch or mouse) overrides the saved choice.
+
 ## Shaders
 - `prog = gl.program(vertex_src, fragment_src)` compiles and links; errors raise `gl.GLError` with
   the compiler log. `gl.compile_shader(kind, src)` and `gl.link_program(*shaders)` are the parts.
