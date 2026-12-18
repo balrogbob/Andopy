@@ -962,6 +962,16 @@ def play(name, volume=1.0, pitch=1.0, pan=0.0, loop=False, seed=0, at=None, came
     return snd.play(volume=volume, pan=pan, pitch=pitch, loop=loop)
 
 
+def play_samples(data, volume=1.0, pan=0.0, pitch=1.0, rate=22050):
+    """Plays generated mono float32 samples once (a voices.speak() line, an emote, any procibattle sound
+    made by hand) and returns its Voice, or None without audio."""
+    a = audio()
+    if a is None or data is None or not len(data):
+        return None
+    snd = a.Sound.from_samples(np.asarray(data, dtype=np.float32), rate=rate, channels=1)
+    return snd.play(volume=volume, pan=pan, pitch=pitch)
+
+
 class Music:
     """A looping piece for a place, from procibattle's music moods: "village", "tavern", "dungeon",
     "exploration" (layer: "calm" or the busier one, "busy"/"danger"...). The first time, it is

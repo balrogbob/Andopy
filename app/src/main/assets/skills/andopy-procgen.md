@@ -199,6 +199,15 @@ gl.run(view, draw)
   `box = talk.Dialogue()`, `box.open(conv)`, `box.draw(f, dt, tapped)` (a line types out, keys 1-9
   answer), `box.take_events()`; `talk.journal(state.journal, pos, width)`; `talk.news(journal,
   hud_feed)`. `lanternwick_tales.py` is a whole story game on them.
+- Made-up voices: `procibattle.voices`. `lang = voices.Language(seed, style)` (soft, harsh, bright,
+  round, hiss, sing): `lang.translate(text)`, `lang.name(seed)`. `voices.voice(kind, seed)` (child,
+  woman, man, elder, giant, goblin, sprite, robot, ghost, beast), `voices.voice_for(name)`,
+  `voices.cast(chain)` ({name: (Voice, mood)}). `sp = voices.speak(text, voice, lang, mood="angry")`:
+  `.audio` (float32, 22050 Hz), `.made`, `.words`, `.chars_at(t)`, `.mouth(fps)`.
+  `voices.emote("laugh", voice)` (giggle, sigh, gasp, hmm, yes, no, huh, ow, cheer, grumble, scream),
+  `voices.blips(voice)`. Play samples with `procgen.play_samples(sp.audio)`. In a talk box:
+  `talk.Dialogue(voices=talk.Voices(lang, voices.cast(chain), mode="speak"))` (or `"blip"`); the
+  text types out in time with the voice; `Voices.emote(speaker, "laugh")`.
 - Emergency (emergency atlas): `walkable/hospital` (clinic, community, general with a roof
   helipad, abandoned): an emergency department with an ambulance bay, imaging, theatres, wards,
   ICU. `walkable/station` (fire_volunteer, fire_station, fire_hq, ambulance_station,

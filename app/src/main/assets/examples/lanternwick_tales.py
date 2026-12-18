@@ -4,7 +4,9 @@ Every tale is a chain of quests: a theft, a cult, a missing heir or a feud betwe
 people, places, a villain and their followers. Partway through, a choice sends the story one of two (or
 three) ways, and each way has its own ending. Talk to people: their lines, offers and choices come from
 generated dialogue trees with conditions, skill checks and bribes. Travel between the town, the wilds, a
-hideout and a lair; fight, search and bring things home. The journal keeps track.
+hideout and a lair; fight, search and bring things home. The journal keeps track. Everyone speaks a
+made-up language of the tale's own (procibattle.voices) in a voice that suits them, and their words type
+out in time with it; the menu can switch that to short chirps, or to quiet.
 
 Tap the buttons (or press 1-9 to answer in a conversation, space to hurry a line along).
 """
@@ -13,7 +15,7 @@ import random
 import numpy as np
 
 from andopy_gui import gl, hud, imgui, procgen, scene, talk
-from procibattle import puzzles, story
+from procibattle import puzzles, story, voices
 
 CALLINGS = {  # hit points, might (fights), charm (persuading), gold, about
     "Sellsword": (120, 3, 0, 30, "Hits hard and takes a beating. Talks with coin, not words."),
@@ -28,11 +30,12 @@ ABOUT = {"town": "Lamplight in the windows, and talk in the square.", "wilds": "
          "hideout": "A cold camp, and voices not far off.", "lair": "Dark, damp, and very quiet."}
 SOUNDS = ("page_turn", "quest_complete", "coin", "sword_hit", "hurt", "level_up", "door_creak", "pickup", "fail")
 REST = 10
+VOICES = ["speak", "blip", "off"]
 
 view = gl.window("Lanternwick Tales")
 ui = imgui.Renderer(view)
 keys, tapped = set(), set()
-game = {"state": "menu", "calling": 2, "arc": 0, "seed": random.randrange(1000), "time": 0.0}
+game = {"state": "menu", "calling": 2, "arc": 0, "voices": 0, "seed": random.randrange(1000), "time": 0.0}
 gpu = {}
 
 
@@ -77,8 +80,11 @@ def begin(calling=None, arc=None, seed=None):
     hp, might, charm, gold, _ = CALLINGS[calling]
     ch = story.chain(seed, level=2, arc=arc)
     st = story.new_game(ch, gold=gold, stats={"charm": charm}, player="you")
+    mode = VOICES[s["voices"]]
+    tongue = talk.Voices(voices.Language(seed), voices.cast(ch, seed), mode) if mode != "off" else None
     s.update(state="play", ch=ch, st=st, at="town", hp=hp, max_hp=hp, might=might, calling=calling,
-             tale_seed=seed, feed=hud.Feed(life=5.0, limit=5), box=talk.Dialogue(), ghost=hud.GhostBar(hp, hp),
+             tale_seed=seed, feed=hud.Feed(life=5.0, limit=5), box=talk.Dialogue(voices=tongue),
+             ghost=hud.GhostBar(hp, hp),
              rng=random.Random(seed), ending=None, fights=0, found=[])
     s["feed"].add(ch["hook"], (240, 230, 200))
     talk.news(st.journal)  # the first quest opening is no news
@@ -310,6 +316,11 @@ def draw_menu(f):
             imgui.same_line()
         if imgui.radio_button(f"{arc}##a{k}", s["arc"] == k):
             s["arc"] = k
+    imgui.text("Voices:")
+    for k, mode in enumerate(VOICES):
+        imgui.same_line()
+        if imgui.radio_button(f"{mode}##v{k}", s["voices"] == k):
+            s["voices"] = k
     imgui.text(f"Seed {s['seed']}")
     imgui.same_line()
     if imgui.button("New seed"):

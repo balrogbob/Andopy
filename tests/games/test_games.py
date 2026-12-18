@@ -399,7 +399,14 @@ def test_tales():
 
     def check_box(view, g):
         s = g["game"]
-        seen["options"] = [o["text"] for o in s["box"].conv.options] if s["box"].conv else []
+        box = s["box"]
+        seen["options"] = [o["text"] for o in box.conv.options] if box.conv else []
+        sp = box.speech
+        seen["spoken"] = sp is not None and sp.made != sp.text and sp.seconds > 0.5 \
+            and 0 < int(box.shown) == sp.chars_at(box._t) and box.conv.speaker in box.voices.cast
+        chirps = g["talk"].Voices(mode="blip", every=2)
+        chirps.typed("Ann", "Hello there", 0, 11)
+        seen["blips"] = chirps._count
 
     script = {k: [act] for k in range(12, 330) if not 20 <= k < 32}
     script.update({6: [begin], 20: [listen], 30: [check_box]})
@@ -410,6 +417,8 @@ def test_tales():
     check("tales: Begin starts a tale", seen.get("menu_ok"))
     check("tales: a line types itself out", seen.get("typing"))
     check("tales: the talk box offers its options", len(seen.get("options", [])) >= 2)
+    check("tales: people speak a made-up language, the text keeping time", seen.get("spoken"))
+    check("tales: blip voices chirp along as letters appear", seen.get("blips") == 10)
     check("tales: the journal lists what's under way", seen.get("journal", 0) >= 1)
     check("tales: fights and searches", {"fight", "boss", "search"} <= seen.get("chores", set()))
     check("tales: the tale reaches its ending", s["state"] == "ending" and s["ending"]["title"] == "The Hidden Way")
