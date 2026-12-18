@@ -19,7 +19,11 @@ No GL here: Python draws the quads. Built into libandopy_voxel with the other sm
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#define API __declspec(dllexport)
+#else
 #define API __attribute__((visibility("default")))
+#endif
 
 /* ------------------------------------------------------------------------------------------------ faces */
 /* Face f looks along F; screen x is R and screen y is U (R = F x U). Texel (px, py), py = 0 the bottom row,
