@@ -3,6 +3,10 @@ racing kit, drawn with andopy_gui.procgen). Pick a style (a hilly circuit, a str
 a banked oval, a tight kart track or a dirt rally loop), the laps and how many rivals; the track, the land,
 the stands, the pits, the cars, their AI drivers and every sound are generated.
 
+Your race engineer talks to you over the team radio, in a made-up tongue (procibattle.voices barks through
+andopy_gui.talk.Radio), with subtitles: lights out, places won and lost, laps, the fastest lap, knocks and
+the flag. The menu turns the radio to voices, subtitles only or off.
+
 Touch: steer with the left thumb; GAS and BRAKE on the right (hold BRAKE when stopped to reverse).
 VIEW changes the camera, RESET puts you back on the track, II pauses.
 Keys: arrows or WASD, C for the camera, R to reset, P to pause.
@@ -11,9 +15,10 @@ import math
 import random
 
 import numpy as np
-from andopy_gui import gl, imgui, procgen, scene, touch
+from andopy_gui import gl, imgui, procgen, scene, talk, touch
 from procibattle import cutscene
 from procibattle import racetrack as RT
+from procibattle import voices
 from procibattle.names import Names
 from procibattle.sportstex import RACE_PAINTS
 
@@ -24,6 +29,24 @@ LEVELS = {"easy": (0.78, 0.86), "normal": (0.85, 0.93), "hard": (0.92, 0.99)}
 VIEWS = ["chase", "far", "bumper"]
 SKY = {"circuit": "day", "street": "dusk", "oval": "dusk", "kart": "day", "rally": "overcast"}
 GEARS = 6
+PIT_WALL = {  # the race engineer on the team radio ({place}, {lap}, {time} and {who} filled in)
+    "go": ["Lights out, go go go!", "Green light! Push now!", "Go! Clean start, clean start."],
+    "gain": ["Nice move! P{place}.", "Up to P{place}!", "Good overtake. You're P{place}."],
+    "lose": ["{who} got by. P{place} now.", "Lost a place, P{place}.", "Dropped to P{place}. Stay calm."],
+    "lead": ["You're leading! Keep it clean.", "P1! Head down now."],
+    "lap": ["Lap {lap}, {time}.", "That's lap {lap}. {time}.", "Lap {lap} done. Good pace."],
+    "final": ["Final lap! Bring it home!", "Last lap, give it everything!"],
+    "best": ["Fastest lap! Great job.", "That's the fastest lap of the race!"],
+    "hit": ["Careful! Check the car.", "That was a big hit!", "Easy on the walls!"],
+    "wrong": ["Wrong way! Turn around!", "You're going the wrong way!"],
+    "finish": ["P{place}! Good race.", "Chequered flag. P{place}.", "That's P{place} at the flag."],
+    "win": ["You won it! Fantastic driving!", "Victory! What a race!"],
+}
+PIT_MOODS = {"go": "happy", "gain": "happy", "lose": "sad", "lead": "happy", "best": "happy", "hit": "scared",
+             "wrong": "angry", "win": "happy"}
+PIT_PRIORITY = {"go": 3, "gain": 1, "lose": 1, "lead": 2, "lap": 2, "final": 3, "best": 3, "hit": 2, "wrong": 3,
+                "finish": 5, "win": 5}
+RADIO_MODES = {"voices": "speak", "subtitles": "text", "off": "off"}
 
 view = gl.window("Apexridge Racing")
 ui = imgui.Renderer(view)
@@ -86,6 +109,9 @@ class Game:
         self.loader = None
         self.voices = {}
         self.msg, self.msg_t = "", 0.0
+        self.radio = talk.Radio(gap=5.0, priority=PIT_PRIORITY)
+        self.radio_mode = 0
+        self.engineer, self.last_place = None, 0
 
     # ----------------------------------------------------------------- making a race
     def start(self, style=None, seed=None):
@@ -191,12 +217,25 @@ class Game:
                        "rival": procgen.play("engine_race", 0.0, 0.7, loop=True, seed=1)}
         if self.style in ("circuit", "street", "oval"):
             self.voices["crowd"] = procgen.play("amb_crowd", 0.25, loop=True)
+        self.radio.stop()
+        self.radio.mode = list(RADIO_MODES.values())[self.radio_mode]
+        if self.engineer is None:                               # the same engineer race after race
+            self.engineer = voices.Barks(voices.voice("woman" if self.seed % 2 else "man", self.seed),
+                                         voices.Language(self.seed, style="bright"), PIT_WALL, True, PIT_MOODS,
+                                         self.seed)
+        self.last_place = self.player.place
 
     def stop_sounds(self):
         for v in self.voices.values():
             if v is not None:
                 v.stop()
         self.voices = {}
+        self.radio.stop()
+
+    def pit(self, event, answer=False, rest=None, **words):
+        """The race engineer says something on the team radio."""
+        if self.engineer is not None:
+            self.radio.say(self.engineer, event, "Pit wall", answer, rest=rest, **words)
 
     def say(self, text, seconds=3.0):
         self.msg, self.msg_t = text, seconds
@@ -244,6 +283,7 @@ class Game:
                 self.lights, self.state = 0, "race"
                 self.play("start_go", 0.8)
                 self.say("GO!", 1.5)
+                self.pit("go", True)
             self.sounds(dt, throttle)
             return
         if self.assist and self.finish_t is None:          # braking help: the AI's brakes, never its throttle
@@ -265,6 +305,16 @@ class Game:
             self.tyres(r, dt)
         for e in self.race.pop_events():
             self.event(e)
+        if self.state == "race" and me.finished is None and me.place != self.last_place:
+            ahead = next((r for r in self.racers if r.place == me.place - 1), None)
+            if me.place == 1:
+                self.pit("lead", rest=20.0)
+            elif me.place < self.last_place:
+                self.pit("gain", rest=4.0, place=me.place)
+            else:
+                self.pit("lose", rest=4.0, place=me.place, who=ahead.name if ahead is not None else "Someone")
+            self.last_place = me.place
+        self.radio.update(dt)
         self.fx.step(dt)
         self.sounds(dt, throttle)
         if self.finish_t is not None:
@@ -307,18 +357,28 @@ class Game:
             lap, time = e[2], e[3]
             if lap < self.laps:
                 self.say(f"Lap {lap}: {clock(time)}" + ("   Final lap!" if lap == self.laps - 1 else ""))
+                if lap == self.laps - 1:
+                    self.pit("final", True)
+                else:
+                    self.pit("lap", lap=lap, time=clock(time))
         elif kind == "best" and e[1] is me:
             self.say(f"Fastest lap! {clock(e[2])}")
+            if e[1].laps > 1:                                   # the first lap is always the best yet
+                self.pit("best", rest=20.0)
         elif kind == "finish" and e[1] is me:
             self.finish_t = 0.0
             self.say(f"Finished P{e[2]}!", 5.0)
+            self.pit("win" if e[2] == 1 else "finish", True, place=e[2])
             self.play("crowd_cheer", 0.8)
         elif kind == "hit":
             r, speed = e[1], e[2]
             self.play("car_crash", min(1.0, speed / 18.0), at=r.pos)
+            if r is me and speed > 8.0:
+                self.pit("hit", rest=10.0)
             self.fx.spawn("sparks", r.pos + (0, 0.6, 0), 0.9)
         elif kind == "wrong_way" and e[1] is me:
             self.say("Wrong way! (RESET puts you back)")
+            self.pit("wrong", rest=8.0)
 
     def play(self, name, volume, at=None):
         if at is None:
@@ -445,6 +505,7 @@ class Game:
         kmh = me.speed * 3.6
         big_text(dl, (w * 0.5 - 60, h - 92), white, f"{kmh:3.0f}", 56)
         dl.add_text((w * 0.5 + 50, h - 58), white, "km/h")
+        self.radio.draw(f, (w * 0.5, 12), min(w * 0.45, 480))  # the team radio, with its subtitle
         if self.msg_t > 0:
             big_text(dl, (w * 0.5 - len(self.msg) * 7, h * 0.22), imgui.color_u32(1, 0.95, 0.6, 1), self.msg, 26)
         # the start lights
@@ -504,6 +565,7 @@ class Game:
                                                           for p in RACE_PAINTS])
         _, self.number = imgui.slider_int("number", self.number, 1, 9)
         _, self.assist = imgui.checkbox("braking help", self.assist)
+        _, self.radio_mode = imgui.combo("team radio", self.radio_mode, list(RADIO_MODES))
         imgui.text_wrapped("Left thumb steers; GAS and BRAKE on the right. Keys: arrows or WASD, C camera, "
                            "R reset, P pause.")
         if imgui.button("Race", (-1, 48)):
@@ -534,6 +596,8 @@ class Game:
             self.watch_intro()
         if self.state in ("countdown", "race"):
             self.step(dt)
+        elif self.state == "results":
+            self.radio.update(dt)                               # the last word, over the results
         racing = self.state in ("intro", "countdown", "race", "paused", "results")
         if racing:
             self.draw_world(f, dt if self.state != "paused" else 0.0)

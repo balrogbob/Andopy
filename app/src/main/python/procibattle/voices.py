@@ -21,6 +21,10 @@ is, for lip flaps.
     blips = voices.blips(voices.voice("sprite"))   # short chirps for typewriter text
 
 Moods (calm, happy, angry, sad, scared, sly) change the pitch, speed, range and edge of a line.
+
+Barks are short lines said when something happens in a game: Barks(voice, lang, radio=True).say("move")
+speaks one of BARKS["move"] ("Moving out.", "On my way."...) over a radio; give lines of your own for a
+pit wall, a harbour master or a control tower. radio(audio) makes any line sound like a handset.
 Kinds of voice: child, woman, man, elder, giant, goblin, sprite, robot, ghost, beast; voice_for(name)
 picks one from a name and keeps it, and cast(chain) voices everyone in a story.chain (their
 personality sets their mood).
@@ -34,7 +38,7 @@ import numpy as np
 
 from .foley import band, high, low
 from .noise import rng_for
-from .sfx import RATE, env, normalize, osc, reverb
+from .sfx import RATE, bandpass, drive, env, exp_decay, noise, normalize, osc, reverb
 
 # --------------------------------------------------------------------------- sounds
 
@@ -613,6 +617,94 @@ def emote(kind, v=None, seed=0):
 
 
 # --------------------------------------------------------------------------- pictures and files
+
+# --------------------------------------------------------------------------- radio and barks
+
+RADIO_LEAD = 0.07  # seconds of squelch before a radio line's voice starts
+
+
+def radio(audio, seed=0, hiss=0.035, crunch=2.2, squelch=True):
+    """A line as heard over a radio: band-limited to a handset's 400-3200 Hz, driven a little (crunch), with
+    hiss under it and a squelch burst as the key goes down (RADIO_LEAD seconds) and up. Float32 audio in,
+    float32 audio out, a little longer."""
+    rng = rng_for("radio", seed, len(audio))
+    x = np.asarray(audio, dtype=float)
+    for _ in range(3):  # one-pole filters are gentle: a few in a row give a handset's narrow band
+        x = bandpass(x, 450, 3000)
+    body = drive(x / max(np.abs(x).max(), 1e-9), crunch)
+    if hiss:
+        body = body + bandpass(noise(len(body) / RATE, rng), 1500, 5000)[:len(body)] * hiss
+    if squelch:
+        burst = bandpass(noise(RADIO_LEAD, rng), 800, 4000) * exp_decay(RADIO_LEAD, 0.025) * 0.45
+        body = np.concatenate([burst, body, burst[::-1] * 0.5])
+    return normalize(body, 0.8).astype(np.float32)
+
+
+# what units, crews and controllers say when something happens: {event: [lines]}
+BARKS = {
+    "select": ["Ready.", "Standing by.", "Orders?", "Yes, commander?", "Awaiting orders."],
+    "move": ["Moving out.", "On my way.", "Understood, moving.", "Right away.", "Heading there now."],
+    "attack": ["Engaging!", "Target sighted, attacking!", "Open fire!", "Going in!", "Weapons free!"],
+    "done": ["In position.", "We're there.", "Holding here.", "Done, commander."],
+    "hurt": ["We're taking fire!", "Under attack!", "Contact, we're hit!", "Need support here!"],
+    "base": ["Our base is under attack!", "The base is taking fire!", "Enemy at the base!"],
+    "lost": ["Unit lost.", "We lost one.", "Man down!"],
+    "ready": ["Unit ready.", "Reporting for duty.", "Ready to roll."],
+    "built": ["Construction complete.", "Building ready.", "It's up and running."],
+    "kill": ["Target down!", "Got one!", "Enemy destroyed!"],
+    "win": ["Victory! The enemy is beaten!"],
+    "lose": ["We've lost the base. Fall back!"],
+}
+BARK_MOODS = {"attack": "angry", "hurt": "scared", "base": "angry", "lost": "sad", "kill": "happy",
+              "win": "happy", "lose": "sad"}
+
+
+class Barks:
+    """Short lines someone says when something happens (an order taken, a fight, a job done), in a made-up
+    language: say(event) picks one of the event's lines (never the same one twice running) and speaks it.
+    lines: {event: [lines]} (default BARKS; a line may hold {words} filled from say()'s words), v: a
+    Voice, lang: a Language, radio: heard over a radio (radio() on the audio, the text timed to match),
+    moods: {event: mood} (default BARK_MOODS, else calm). Speeches are made once and kept."""
+
+    def __init__(self, v=None, lang=None, lines=None, radio=False, moods=None, seed=0):
+        self.v, self.lang = v or voice("man", seed), lang or Language(seed)
+        self.lines = dict(BARKS if lines is None else lines)
+        self.radio, self.seed = radio, seed
+        self.moods = dict(BARK_MOODS if moods is None else moods)
+        self._rng = random.Random(_hash("barks", seed))
+        self._last = {}
+        self._made = {}
+
+    def line(self, event, **words):
+        """One of the event's lines (not the last one said for it), filled in; None for an event it has no
+        lines for."""
+        pool = self.lines.get(event)
+        if not pool:
+            return None
+        choices = [k for k in range(len(pool)) if k != self._last.get(event)] or [0]
+        k = self._rng.choice(choices)
+        self._last[event] = k
+        return pool[k].format(**words) if words else pool[k]
+
+    def speak(self, text, mood="calm"):
+        """A Speech of a line in this voice (made once and kept), over the radio if radio."""
+        key = (text, mood)
+        if key not in self._made:
+            if len(self._made) > 64:
+                self._made.pop(next(iter(self._made)))
+            sp = speak(text, self.v, self.lang, self.seed, mood)
+            if self.radio:
+                lead = RADIO_LEAD
+                words = [dict(w, start=w["start"] + lead, end=w["end"] + lead) for w in sp.words]
+                sp = Speech(sp.text, radio(sp.audio, self.seed), words, sp.made, sp.mood)
+            self._made[key] = sp
+        return self._made[key]
+
+    def say(self, event, **words):
+        """The Speech of one of the event's lines (None if it has none)."""
+        text = self.line(event, **words)
+        return None if text is None else self.speak(text, self.moods.get(event, "calm"))
+
 
 def chart(lines, width=720, row=46):
     """A picture of spoken lines: a waveform row each, with the made-up text and word boundaries.

@@ -85,6 +85,7 @@ class Trade:
             self.f.say(f"{what + ': ' if what else ''}you are wanted in {self.f.system['name']} "
                        f"({'*' * self.stars[k]})", 3.5)
             self.f.play("alarm", 0.6)
+            self.f.hail(f"{self.f.system['name']} police", "police", "halt", True)
         for n in self.npcs:
             if n.team == "police":
                 n.angry = True

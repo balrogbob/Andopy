@@ -11,6 +11,11 @@ your workspace, so every run starts a little stronger.
 Left thumb: move. Right thumb: look. FIRE attacks, USE picks up a weapon or opens a chest, FLASK drinks a
 healing flask. Keys: WASD or arrows, Q/E to turn, space to fire, F to use, R to reload, H for a flask.
 Between floors the stairs' shrine sells flasks and healing for gold.
+
+Voices (procibattle.voices barks through andopy_gui.talk.Radio, with subtitles), in the spiral's own made-up
+tongue: you call out when you level up, drink, find a fine weapon, run low or rise again; each boss taunts
+you, rages when hurt and curses you as it falls; the shrine keeper and the Sanctum's keeper talk you through
+the stairs and the upgrades. The Sanctum turns them to voices, subtitles only or off.
 """
 import json
 import math
@@ -18,9 +23,9 @@ import os
 import random
 
 import numpy as np
-from andopy_gui import gl, imgui, procgen, scene, touch
+from andopy_gui import gl, imgui, procgen, scene, talk, touch
 from procibattle import dungeon as layouts
-from procibattle import gear
+from procibattle import gear, voices
 from procibattle.kits import dungeon as kit
 from procibattle.mesh import Mesh as PMesh
 from procibattle.views import without_parts
@@ -50,6 +55,34 @@ LIGHTS = {"candles": ((1.0, 0.75, 0.4), 5.0), "brazier": ((1.4, 0.8, 0.35), 10.0
 DYNAMIC = {"chest", "gold", "spikes"}
 ROLES = ["pistol", "rifle", "shotgun", "smg", "sniper", "launcher", "melee"]
 RARITIES = gear.RARITIES
+
+BOSS_VOICES = {"troll": "giant", "stone": "robot", "ogre": "giant", "drake": "beast"}
+HERO = {  # what you say ({name} filled in)
+    "level": ["I feel stronger.", "Power rises in me.", "Yes! I can do this."],
+    "low": ["I need to heal!", "I can't take much more.", "Not good... not good."],
+    "flask": ["Ahh. Better.", "That's the stuff.", "Back on my feet."],
+    "loot": ["Now that's a weapon!", "This will do nicely.", "The {name}... beautiful."],
+    "floor": ["Deeper we go.", "Another floor down.", "Quiet. Too quiet."],
+    "revive": ["Not yet!", "I'm not done!"],
+    "death": ["No... not like this...", "The spiral... wins..."],
+}
+BOSS = {  # what a boss says
+    "taunt": ["You'll go no deeper!", "Another one for the spiral.", "Come closer, little ember."],
+    "rage": ["You'll pay for that!", "Enough! Now you burn!", "You dare wound me?"],
+    "dying": ["No... the spiral... endures...", "This isn't... the end...", "Others will come for you..."],
+}
+KEEPER = {  # the shrine keeper on the stairs, and the Sanctum's keeper
+    "welcome": ["Rest a moment, traveller.", "The shrine keeps you. A flask, or rest?"],
+    "buy": ["May it serve you.", "Go carefully."],
+    "deeper": ["The spiral waits below.", "Mind the dark down there."],
+    "home": ["Welcome back, ember-bearer.", "The spiral took you, but your embers came home."],
+    "upgrade": ["Your strength grows.", "It is done. You will be stronger.", "The embers remember."],
+}
+TALK_MOODS = {"level": "happy", "low": "scared", "loot": "happy", "revive": "angry", "death": "sad",
+              "taunt": "sly", "rage": "angry", "dying": "sad", "upgrade": "happy"}
+TALK_PRIORITY = {"death": 5, "revive": 4, "dying": 4, "taunt": 3, "rage": 3, "low": 3, "level": 2, "loot": 2,
+                 "flask": 1, "floor": 1, "welcome": 2, "buy": 2, "deeper": 2, "home": 2, "upgrade": 2}
+TALK_MODES = {"voices": "speak", "subtitles": "text", "off": "off"}
 
 # The Sanctum's upgrades: id: (name, what a rank does, ranks, cost of the first rank, more for each next)
 UPGRADES = {
@@ -96,6 +129,22 @@ gpu = {}
 music = {}
 game = {"state": "sanctum"}
 run = {}
+speech = talk.Radio(gap=5.0, priority=TALK_PRIORITY)
+talk_mode = ["voices"]
+TONGUE = voices.Language(13, style="harsh")
+SPEAKERS = {"You": voices.Barks(voices.voice("woman", 5), TONGUE, HERO, moods=TALK_MOODS, seed=5),
+            "Shrine keeper": voices.Barks(voices.voice("elder", 8), TONGUE, KEEPER, moods=TALK_MOODS, seed=8),
+            "The Keeper": voices.Barks(voices.voice("ghost", 3), TONGUE, KEEPER, moods=TALK_MOODS, seed=3)}
+
+
+def speak(who, event, answer=False, rest=None, **words):
+    """Someone says one of their lines: You, Shrine keeper, The Keeper, or a boss (by its title)."""
+    b = SPEAKERS.get(who)
+    if b is None:                                   # a boss: a voice to suit it, first time it speaks
+        variant = next((v for _, v, t in BOSSES if t == who), "troll")
+        b = SPEAKERS[who] = voices.Barks(voices.voice(BOSS_VOICES.get(variant, "giant"), len(who)), TONGUE, BOSS,
+                                         moods=TALK_MOODS, seed=len(who))
+    return speech.say(b, event, upper(who), answer, rest=rest, **words)
 
 
 # --------------------------------------------------------------------------- the Sanctum (kept between runs)
@@ -137,6 +186,7 @@ def buy(u):
     sanctum["ranks"][u] = rank(u) + 1
     save_sanctum()
     procgen.play("skill_up", 0.7)
+    speak("The Keeper", "upgrade", True)
     return True
 
 
@@ -200,6 +250,7 @@ def gain_xp(n):
         rng = random.Random(run["seed"] * 7 + run["level"])
         run["offer"] = rng.sample(sorted(PERKS), 3)
         procgen.play("level_up", 0.8)
+        speak("You", "level", True)
 
 
 def take_perk(p):
@@ -407,6 +458,7 @@ def new_floor(variant, seed, depth):
                 hurt=0.0, cool=0.0, msg="", msg_t=0.0, time=0.0, fx=procgen.Effects(), step_t=0.0, near=None)
     run["depth"] = depth
     say(f"Floor {depth}: {variant}." + (" Something huge waits by the stairs." if boss else " Find the stairs down."))
+    speak("You", "floor")
 
 
 def drop(items, item):
@@ -583,6 +635,7 @@ def killed(foe):
     rng = random.Random(run["seed"] * 13 + run["kills"])
     if foe["boss"]:
         run["bosses"] += 1
+        speak(foe["name"], "dying", True)
         earn(25 + 5 * run["depth"], f"{upper(foe['name'])} falls")
         s["loot"].append({"w": roll_weapon(rng, boss=True), "pos": foe["pos"].copy()})
         procgen.play("quest_complete", 0.8)
@@ -595,7 +648,10 @@ def killed(foe):
 
 
 def hurt(amount, text):
+    before = run["hp"]
     run["hp"] -= amount
+    if run["hp"] > 0 and run["hp"] < max_hp() * 0.3 <= before:
+        speak("You", "low", rest=15.0)
     if amount >= 1 or game["hurt"] <= 0:
         procgen.play("hurt", 0.7, random.uniform(0.95, 1.05))
     game["hurt"] = 0.35
@@ -609,6 +665,7 @@ def drink():
         run["hp"] = min(max_hp(), run["hp"] + 45)
         procgen.play("potion_drink", 0.8)
         say("A healing flask: +45")
+        speak("You", "flask", rest=8.0)
 
 
 # --------------------------------------------------------------------------- one step of the game
@@ -688,12 +745,14 @@ def step(dt):
             run["hp"] = max_hp() / 2
             procgen.play("magic_explosion", 0.8)
             say("Second Wind: you rise again!")
+            speak("You", "revive", True)
             for f in s["foes"]:
                 if f["state"] != "dead" and np.linalg.norm(f["pos"] - s["pos"]) < 4:
                     f["pos"] = push_out(f["pos"] + scene.normalize(f["pos"] - s["pos"]) * 2.5, 0.35)
         else:
             s["state"] = "dead"
             procgen.play("death_cry", 0.9, 0.8)
+            speak("You", "death", True)
             end_run()
 
 
@@ -747,6 +806,10 @@ def foes_step(dt):
             voice(foe, "alert")
         if foe["state"] not in ("chase", "attack"):
             continue
+        if foe["boss"] and not foe.get("taunted"):            # a boss has words for you, and more when hurt
+            foe["taunted"] = speak(foe["name"], "taunt", True)
+        elif foe["boss"] and foe["hp"] < foe["max"] * 0.5 and not foe.get("raged"):
+            foe["raged"] = speak(foe["name"], "rage", True)
         foe["yaw"] = math.degrees(math.atan2(to[0], to[2]))
         foe["cool"] -= dt
         reach = 1.4 * foe["scale"]
@@ -841,6 +904,8 @@ def use(what, thing):
         s["loot"].append({"w": old, "pos": s["pos"].copy()})
         procgen.play("pickup", 0.8)
         say(f"You take the {thing['w']['name']}")
+        if thing["w"]["rarity"] in ("epic", "legendary"):
+            speak("You", "loot", name=thing["w"]["name"])
 
 
 def down():
@@ -848,6 +913,7 @@ def down():
     s["state"] = "down"
     earn(4 * run["depth"], f"Floor {run['depth']} cleared")
     procgen.play("level_up", 0.8)
+    speak("Shrine keeper", "welcome", True)
 
 
 # --------------------------------------------------------------------------- drawing
@@ -1017,6 +1083,11 @@ def sanctum_window(f):
                 buy(u)
             imgui.end_disabled()
     imgui.separator()
+    imgui.text("Voices:")
+    for name, mode in TALK_MODES.items():
+        imgui.same_line()
+        if imgui.radio_button(f"{name}##talk", talk_mode[0] == name):
+            talk_mode[0], speech.mode = name, mode
     if imgui.button("Descend", (-1, 48)):
         start_run()
     imgui.end()
@@ -1054,10 +1125,12 @@ def shrine(act, price):
     else:
         run["hp"] = max_hp()
     procgen.play("coin", 0.8)
+    speak("Shrine keeper", "buy", True)
     return True
 
 
 def deeper():
+    speak("Shrine keeper", "deeper", True)
     game.pop("loader", None)
     game["state"] = "loading"
     game["loading"] = (random.choice(layouts.VARIANTS), run["seed"] + run["depth"], run["depth"] + 1)
@@ -1071,6 +1144,7 @@ def dead_window(f):
     if imgui.button("Return to the Sanctum", (-1, 48)):
         game.clear()
         game["state"] = "sanctum"
+        speak("The Keeper", "home", True)
     imgui.end()
 
 
@@ -1080,6 +1154,7 @@ def draw(f):
     if "tune" in music:
         music["tune"].update()
     dt = min(f.dt, 0.05)
+    speech.update(dt)
     state = game["state"]
     if state == "loading":
         if "loader" not in game:
@@ -1107,6 +1182,7 @@ def draw(f):
         stairs_window(f)
     elif state == "dead":
         dead_window(f)
+    speech.draw(f, (f.width / 2, f.height * 0.68), min(f.width * 0.5, 520))   # who's talking, and what
     ui.render()
     tapped.clear()
 

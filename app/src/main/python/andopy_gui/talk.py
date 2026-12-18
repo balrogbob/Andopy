@@ -14,9 +14,17 @@
     box = talk.Dialogue(voices=talk.Voices(voices.Language(seed)))   # everyone speaks a made-up language,
                                                 # and the text types out in time with their voice
 
+    radio = talk.Radio()                        # barks: units answering orders, a tower, a pit wall
+    tank = voices.Barks(voices.voice("man", 3), lang, radio=True)
+    radio.say(tank, "move", "Tank", answer=True)   # an order taken: always answered
+    radio.say(tank, "hurt", "Tank")             # under fire: once in a while, cutting off a lesser line
+    radio.update(dt); radio.draw(f)             # each frame: plays what's ready, shows it as a subtitle
+
 The talk itself (who says what, conditions, effects, skill checks) is procibattle.story's: build trees with
 story.parse() or take them from story.chain().
 """
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 NEWS = {"unlocked": ("New quest", (250, 205, 90)), "started": ("Quest started", (240, 240, 235)),
         "objective": ("Done", (140, 220, 140)), "ready": ("Return", (250, 205, 90)),
@@ -265,3 +273,142 @@ def news(j, feed=None):
             word, colour = NEWS.get(kind, ("", (240, 240, 235)))
             feed.add(f"{word}: {detail}" if word else detail, colour)
     return got
+
+
+_POOL = None
+_POOL_LOCK = threading.Lock()
+
+
+def _pool():
+    global _POOL
+    with _POOL_LOCK:
+        if _POOL is None:
+            _POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="barks")
+        return _POOL
+
+
+class Radio:
+    """Plays barks (procibattle.voices.Barks: what units, crews and controllers say when something happens)
+    one at a time, so a fight isn't a wall of voices.
+
+    say(barks, event, speaker) picks one of the event's lines and plays it. A line still being said is only
+    cut short by a more urgent one (PRIORITY: an attack on the base beats a unit's "Moving out"), and each
+    speaker rests gap seconds before saying the same event again; answer=True (an order just given) skips
+    the rest and wins a tie, as a unit always answers its orders. Lines new to a Barks are made on a worker
+    thread, so a frame never waits; one not ready within `late` seconds is dropped. mode: "speak", "text"
+    (subtitles only) or "off". now: {"speaker", "text", "event", "speech"} of the line being said (None when
+    quiet); said: the last few (speaker, text) said, asked: the last few taken (said, or still to be)."""
+
+    PRIORITY = {"select": 0, "move": 1, "done": 1, "ready": 1, "built": 1, "attack": 2, "kill": 2, "chatter": 0,
+                "hurt": 3, "lost": 3, "base": 4, "win": 5, "lose": 5}
+
+    def __init__(self, gap=6.0, volume=0.8, mode="speak", priority=None, late=1.5):
+        self.gap, self.volume, self.mode, self.late = gap, volume, mode, late
+        self.priority = dict(self.PRIORITY, **(priority or {}))
+        self.t = 0.0
+        self.now = None
+        self.said, self.asked = [], []
+        self._rest = {}
+        self._pending = None
+        self._voice = None
+
+    def busy(self):
+        """True while a line is being said or made."""
+        return self.now is not None or self._pending is not None
+
+    def _level(self):
+        levels = [j["prio"] for j in (self.now, self._pending) if j is not None]
+        return max(levels) if levels else None
+
+    def say(self, barks, event, speaker="", answer=False, priority=None, rest=None, **words):
+        """Says one of barks' lines for event (words fill its {names}). rest: seconds before this speaker says
+        this event again (default gap). Returns True if it was taken."""
+        if self.mode == "off":
+            return False
+        self._ready()
+        prio = self.priority.get(event, 1) if priority is None else priority
+        key = (speaker or id(barks), event)
+        if not answer and self.t < self._rest.get(key, -1.0):
+            return False
+        level = self._level()
+        if level is not None and (prio < level or (prio == level and not answer)):
+            return False
+        text = barks.line(event, **words)
+        if text is None:
+            return False
+        self._rest[key] = self.t + (self.gap if rest is None else rest)
+        mood = barks.moods.get(event, "calm")
+        job = {"speaker": speaker, "text": text, "event": event, "prio": prio, "asked": self.t}
+        self.asked = (self.asked + [(speaker, text)])[-12:]
+        self._pending = None
+        if self.mode == "text":
+            self._start(job, None)
+        else:
+            job["future"] = _pool().submit(barks.speak, text, mood)
+            self._pending = job
+            self._ready()
+        return True
+
+    def _ready(self):
+        job = self._pending
+        if job is not None and self.t - job["asked"] > self.late:  # too late now: it's dropped, made or not
+            self._pending = None
+            return
+        if job is None or not job["future"].done():
+            return
+        self._pending = None
+        try:
+            sp = job["future"].result()
+        except Exception:  # a line that can't be made is just not said
+            return
+        if self.t - job["asked"] <= self.late:
+            self._start(job, sp)
+
+    def _start(self, job, sp):
+        from andopy_gui import procgen
+        self.stop()
+        seconds = sp.seconds if sp is not None else 0.8 + 0.055 * len(job["text"])
+        if sp is not None and self.mode == "speak":
+            self._voice = procgen.play_samples(sp.audio, self.volume)
+        self.now = {"speaker": job["speaker"], "text": job["text"], "event": job["event"], "prio": job["prio"],
+                    "speech": sp, "start": self.t, "until": self.t + seconds}
+        self.said = (self.said + [(job["speaker"], job["text"])])[-12:]
+
+    def update(self, dt):
+        """Call each frame: plays lines once they're made, and ends the one being said."""
+        self.t += dt
+        self._ready()
+        if self.now is not None and self.t >= self.now["until"] + 0.4:
+            self.now = None
+            self._voice = None
+
+    def stop(self):
+        """Cuts off the line being said."""
+        if self._voice is not None:
+            try:
+                self._voice.stop()
+            except Exception:  # audio gone: nothing to stop
+                pass
+        self._voice, self.now = None, None
+
+    def draw(self, f, pos=None, width=None):
+        """A subtitle for the line being said: who, and the words so far (in time with the voice). pos: its
+        top centre (default near the bottom of the screen)."""
+        now = self.now
+        if now is None:
+            return
+        im = _imgui()
+        text, sp = now["text"], now["speech"]
+        shown = len(text) if sp is None else max(1, sp.chars_at(self.t - now["start"]))
+        width = width or min(f.width - 40, 560)
+        x, y = pos or (f.width / 2, f.height * 0.72)
+        im.set_next_window_pos((x, y), im.Cond_.always, (0.5, 0.0))
+        im.set_next_window_size((width, 0))
+        im.set_next_window_bg_alpha(0.55)
+        im.begin("###radio", None, im.WindowFlags_.no_decoration | im.WindowFlags_.no_inputs
+                 | im.WindowFlags_.always_auto_resize | im.WindowFlags_.no_saved_settings)
+        if now["speaker"]:
+            im.text_colored((1.0, 0.85, 0.45, 1.0), f"{now['speaker']}:")
+            im.same_line()
+        im.text_wrapped(text[:shown])
+        im.end()

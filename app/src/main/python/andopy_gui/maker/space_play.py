@@ -22,6 +22,12 @@ of pirates pay credits.
     from andopy_gui.maker import space_play
     space_play.play(project)                       # a window of its own; the editor's Play uses Flight
 
+Comms: station control clears you to dock and sees you off, pirates taunt you when they come for you and
+cry out when they're hit for good, the police order you to stop, and your ship's computer warns of the
+shields and the hull and calls the jumps, all in a made-up tongue over a radio, with subtitles
+(procibattle.voices barks through andopy_gui.talk.Radio; game.comms). The HUD's Comms button turns them to
+voices, subtitles only or off; the "comms" setting ("voices", "subtitles", "off") is where they start.
+
 Scripts (the project's Python files) get hooks: on_start(game), on_system(game, system),
 on_update(game, dt), on_dock(game, station), on_kill(game, ship), on_won(game), and maker.ships'
 on_refit(game, design, cost) and on_ship(game, design, price). game is the Flight: game.say(text),
@@ -29,7 +35,8 @@ game.player.gold (credits), game.craft (your ship: hull, shield, cargo, pos...),
 system holds: maker.space.system), game.pirates(), game.spawn_pirate(cls, near=None, name=None),
 game.ships (the Hangar), game.flags (kept all game), game.jump(k), game.win(text), and with trade on
 game.trade (space_trade.Trade) and its hooks on_trade(game, good, tonnes, credits) and on_mission(game,
-mission).
+mission). game.hail(who, kind, event, **words) says a COMMS line (who: a name, kind: control, pirate,
+police or computer).
 """
 
 import copy
@@ -40,7 +47,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import imgui, procgen, scene
+from andopy_gui import imgui, procgen, scene, talk
 from andopy_gui.maker import runtime
 from andopy_gui.maker import ships as ships_mod
 from andopy_gui.maker import space as sp
@@ -53,6 +60,26 @@ CRUISE = 5.0
 SHIELD_DELAY, SHIELD_RATE = 3.0, 0.12     # seconds after a hit; fraction of the shield a second
 AGGRO, CALM = 1300.0, 2600.0              # pirates notice you within AGGRO, give up beyond CALM
 DOCK = 160.0                               # how near (past a station's or gate's size) USE works
+COMMS = {  # who says what over the comms ({name} and {to} filled in): station control, pirates, police, the ship
+    "control": {"dock": ["{name} control: you're cleared to dock.", "Welcome to {name}, pilot.",
+                         "Docking clearance granted."],
+                "undock": ["You're clear to depart. Safe travels.", "Fly safe out there.", "{name} control, out."],
+                "refuse": ["Negative: wanted ships may not dock here.", "Clearance denied. Clean up your record."],
+                "danger": ["Hostiles too close! We can't open the doors.", "Deal with those pirates first!"]},
+    "pirate": {"taunt": ["Drop your cargo and nobody gets hurt!", "Easy pickings!",
+                         "You picked the wrong lane, trader.", "That's a nice ship. It's ours now."],
+               "dying": ["Argh! I'm going down!", "Mayday! Mayday!", "You'll pay for this!"]},
+    "police": {"halt": ["Halt! Cut your engines!", "This is the police. Stand down!",
+                        "You are wanted. Surrender your ship!"]},
+    "computer": {"shields": ["Shields down.", "Warning: shields failing."],
+                 "hull": ["Warning: hull integrity low.", "Hull damage critical."],
+                 "jump": ["Jump drive engaged. Destination {to}.", "Jumping to {to}."]},
+}
+COMMS_KINDS = {"control": None, "pirate": "man", "police": "woman", "computer": "robot"}
+COMMS_MOODS = {"taunt": "sly", "dying": "scared", "halt": "angry", "refuse": "angry", "danger": "scared"}
+COMMS_PRIORITY = {"dock": 1, "undock": 1, "refuse": 2, "danger": 2, "taunt": 2, "dying": 2, "halt": 3,
+                  "shields": 3, "hull": 4, "jump": 2}
+COMMS_MODES = {"voices": "speak", "subtitles": "text", "off": "off"}
 BOLT_COLOURS = {"energy": (0.4, 0.8, 1.0), "kinetic": (1.0, 0.85, 0.4), "explosive": (1.0, 0.5, 0.25),
                 "style": (0.55, 1.0, 0.6)}
 
@@ -299,6 +326,10 @@ class Flight:
         self.owners = []
         self._buttons()
         self.fingers = {}
+        self.comms = talk.Radio(gap=8.0, priority=COMMS_PRIORITY)
+        self.comms_mode = self.st.get("comms", "voices") if self.st.get("comms") in COMMS_MODES else "voices"
+        self.comms.mode = COMMS_MODES[self.comms_mode]
+        self._callers, self._tongue, self._was = {}, None, (1.0, 1.0)
         self.trade = space_trade.Trade(self) if (self.st.get("trade") or {}).get("on") else None
         self.goto(self.index)
 
@@ -323,6 +354,22 @@ class Flight:
 
     def say(self, text, seconds=4.0):
         self.msg, self.msg_t = str(text), seconds
+
+    def hail(self, who, kind, event, answer=False, rest=None, **words):
+        """Says a COMMS line on the comms: who (a name: the same voice every time), kind (control, pirate,
+        police or computer), event (one of that kind's lines), words to fill in."""
+        if kind not in COMMS or event not in COMMS[kind]:
+            return False
+        b = self._callers.get((who, kind))
+        if b is None:
+            from procibattle import voices
+            if self._tongue is None:
+                self._tongue = voices.Language(int(self.st["galaxy"].get("seed", 1)), style="sing")
+            sort = COMMS_KINDS[kind] or ("woman", "man", "elder")[sum(map(ord, who)) % 3]  # control: by its name
+            b = voices.Barks(voices.voice_for(f"{kind}:{who}", sort), self._tongue, COMMS[kind], True,
+                             COMMS_MOODS, seed=len(self._callers))
+            self._callers[(who, kind)] = b
+        return self.comms.say(b, event, who, answer, rest=rest, **words)
 
     def _centred(self, f, title, width=380):
         imgui.set_next_window_pos((f.width / 2, f.height / 2), imgui.Cond_.always, (0.5, 0.5))
@@ -504,6 +551,8 @@ class Flight:
             return
         if self.target is ship:
             self.target = None
+        if ship.team == "pirate" and by is self.craft:
+            self.hail(ship.name, "pirate", "dying", rest=5.0)
         if self.trade is not None:
             self.trade.destroyed(ship, by)
             if ship.team != "pirate" or by is not self.craft:     # only your own kills of pirates pay
@@ -568,6 +617,7 @@ class Flight:
         if t.kind == "gate":
             self.play("magic_explosion", 0.7)
             self.say(f"Jumping to {t.plan['to_name']}...")
+            self.hail(self.craft.name, "computer", "jump", True, to=t.plan["to_name"])
             self.goto(t.plan["to"], came_from=self.index)
             return
         if t.kind == "carrier":
@@ -582,10 +632,12 @@ class Flight:
             return
         if self.trade is not None and not self.trade.can_dock(t):
             self.say(f"{t.name} won't let a wanted ship dock. Lose the police, or find a haven.", 3.0)
+            self.hail(t.name, "control", "refuse", True, rest=4.0)
             self.play("ui_error")
             return
         if any(_dist(p.pos, self.craft.pos) < AGGRO * 0.6 for p in self.threats()):
             self.say("Pirates are too close to dock.", 2.5)
+            self.hail(t.name, "control", "danger", True, rest=4.0)
             self.play("ui_error")
             return
         self.docked = t
@@ -595,9 +647,13 @@ class Flight:
         self.play("ui_confirm", 0.6)
         if self.trade is not None:
             self.trade.docked_at(t)
+        self.hail(t.name, "control", "dock", True, name=t.name)
         self.scripts.call("on_dock", self, t)
 
     def undock(self):
+        t = self.docked
+        if t is not None and t.kind != "carrier":
+            self.hail(t.name, "control", "undock", True, name=t.name)
         self.docked = None
         self.ships.close()
 
@@ -751,6 +807,8 @@ class Flight:
             c.steer(mx, self._throttle if not self.cruise else 1.0, dt, self.cruise)
         self._keep_clear(c)
         c.recharge(dt)
+        self._ship_calls(c)
+        self.comms.update(dt)
         if k.tap("tab"):
             ships = self.pirates() + ([n for n in self.trade.npcs if n.alive] if self.trade is not None else [])
             alive = sorted([p for p in ships if _dist(p.pos, c.pos) < CALM], key=lambda p: _dist(p.pos, c.pos))
@@ -789,6 +847,16 @@ class Flight:
         if self.st.get("goal") == "credits" and self.player.gold >= int(self.st.get("goal_credits", 0) or 0):
             self.win(self.st.get("won_text") or f"You have {self.player.gold} credits. You're rich.")
         self.scripts.call("on_update", self, dt)
+
+    def _ship_calls(self, c):
+        """The ship's computer: shields gone, the hull low."""
+        sh = c.shield / max(1.0, c.max_shield) if c.max_shield else 1.0
+        hull = c.hull / max(1.0, c.max_hull)
+        if c.max_shield and sh <= 0.0 < self._was[0]:
+            self.hail(c.name, "computer", "shields", rest=15.0)
+        if hull < 0.3 <= self._was[1]:
+            self.hail(c.name, "computer", "hull", True, rest=20.0)
+        self._was = (sh, hull)
 
     def _rock_ahead(self):
         """A rock in front, in range, for fixed guns to aim at when no pirate is targeted (mining)."""
@@ -835,6 +903,8 @@ class Flight:
         d = _dist(p.pos, c.pos) if c is not None else 1e9
         if c is not None and not p.angry and d < AGGRO:
             p.angry = True
+            if c is self.craft:
+                self.hail(p.name, "pirate", "taunt", rest=20.0)
         if p.angry and (c is None or d > CALM or self.state != "play"):
             p.angry = False
         if p.angry:
@@ -1001,6 +1071,7 @@ class Flight:
             imgui.text_disabled(f"Goal: {int(self.st.get('goal_credits', 0))} credits")
         if self.msg_t > 0:
             imgui.text_wrapped(self.msg)
+        self.comms.draw(f, (f.width / 2, 12), min(f.width * 0.45, 480 * s))  # who's on the comms, and what
         u = self.usable()
         if u is not None and self.docked is None:
             verb = dict(station="dock at", planet="land on", carrier="dock with").get(u.kind, "jump to")
@@ -1008,6 +1079,11 @@ class Flight:
                        f"{u.name if u.kind != 'gate' else u.plan['to_name']}")
         if imgui.button("Map (M)"):
             self.map_open = not self.map_open
+        imgui.same_line()
+        if imgui.button(f"Comms: {self.comms_mode}"):
+            names = list(COMMS_MODES)
+            self.comms_mode = names[(names.index(self.comms_mode) + 1) % len(names)]
+            self.comms.mode = COMMS_MODES[self.comms_mode]
         if self.editor:
             imgui.same_line()
             if imgui.button("Stop (Esc)"):
@@ -1251,6 +1327,7 @@ class Flight:
         for o in self.owners:
             self.pad.remove(o)
         self.owners = []
+        self.comms.stop()
         self.running = False
 
 

@@ -3,6 +3,9 @@ seed (procibattle's craft module, aircraft and boats kits and island landscapes,
 andopy_gui.procgen). Pick a craft and the weather; carry each load to the island it's for: tie up at the
 end of its jetty, set the helicopter down on its pad, or put the floatplane down on the water near the
 jetty. Fishing boats, a tug and a mail plane go about their own business; storms knock up the sea.
+The radio crackles with the islands' own tongue (procibattle.voices, through andopy_gui.talk.Radio):
+Saltreach Control gives out the loads and calls your take-offs, landings and maydays, each island's harbour
+talks you in, and the boats and the mail plane chatter as they go. The menu can make it subtitles only.
 
 Touch: the left thumb is the stick (or the wheel, in a boat); UP and DOWN on the right are the throttle
 (a helicopter's collective); the small arrows at the bottom turn (rudder pedals). AUTO steers for the next
@@ -14,8 +17,8 @@ import math
 import random
 
 import numpy as np
-from andopy_gui import gl, imgui, procgen, scene, touch
-from procibattle import craft
+from andopy_gui import gl, imgui, procgen, scene, talk, touch
+from procibattle import craft, voices
 from procibattle.names import Names
 
 CRAFTS = ["floatplane", "light_heli", "rib", "catamaran", "hydrofoil"]
@@ -28,6 +31,36 @@ SEA = 1700.0                         # half the width of the sea drawn
 GOODS = ["the post", "medicine", "fresh bread", "lamp oil", "fishing nets", "a wedding cake", "seed potatoes",
          "a new ship's bell", "the doctor", "spare sails", "library books", "a crate of oranges"]
 TRAFFIC = [("fishing", 0), ("tug", 1), ("motor_yacht", 2)]
+RADIO_MODES = {"voices": "speak", "subtitles": "text", "off": "off"}
+CONTROL = {  # what Saltreach Control says over the radio ({what}, {island}, {pay} filled in)
+    "job": ["Saltreach Control. {what} for {island}, when you're ready.", "Control here. We've {what} "
+            "waiting, bound for {island}.", "Next load is {what}, for {island}. Safe trip."],
+    "paid": ["{island} has it. {pay} shells to you, skipper.", "Thanks, skipper! That's {pay} shells."],
+    "takeoff": ["Control has you airborne. Safe flying.", "Airborne, we see you. Mind the wind."],
+    "touchdown": ["Down safely. Nicely done.", "Touchdown, we see you."],
+    "stall": ["Watch your airspeed! Nose down!", "You're stalling! Nose down, now!"],
+    "mayday": ["Mayday heard! A boat's on the way!", "We see you in the water. Hold on!"],
+    "aground": ["You're on the rocks! Back her off, gently.", "Aground? Ease her astern."],
+    "swamped": ["She's swamped! Stay with her, we're coming."],
+}
+HARBOUR = {  # each island's harbour master, as you come in
+    "jetty": ["{island} harbour, we see you. Bring her in to the jetty's end.", "{island} here. Gently now, "
+              "the jetty's clear."],
+    "pad": ["{island} here, the pad is clear. Set her down.", "We hear your rotors, {island} pad is yours."],
+    "water": ["{island} here. Put her down on the water by the jetty.", "{island}, the bay is calm. Land "
+              "when ready."],
+}
+CHATTER = {  # the boats and the mail plane, now and then
+    "fishing": ["Gull here, heading out past the point.", "Nets are full today, Gull coming home.",
+                "Anyone seen the shoals off the lighthouse?"],
+    "tug": ["Tug Stubborn, towing a barge. Keep clear.", "Stubborn here, slow ahead round the reef."],
+    "motor_yacht": ["Motor yacht Bluebell, just cruising. Lovely day for it.", "Bluebell here. Is the cafe "
+                    "on the big island open?"],
+    "mail": ["Mail plane, overhead at one-sixty. All quiet up here.", "Mail run, the islands look fine "
+             "from up here."],
+}
+RADIO_PRIORITY = {"job": 2, "paid": 2, "jetty": 2, "pad": 2, "water": 2, "takeoff": 1, "touchdown": 1,
+                  "stall": 4, "mayday": 4, "aground": 4, "swamped": 4, "chatter": 0}
 
 view = gl.window("Saltreach Isles")
 ui = imgui.Renderer(view)
@@ -92,6 +125,8 @@ class Game:
         self.state = "menu"
         self.kind, self.weather, self.seed = "floatplane", "breezy", random.randrange(1000)
         self.view = 0
+        self.radio_mode = "voices"
+        self.radio = talk.Radio(gap=8.0, priority=RADIO_PRIORITY)
         self.cam = scene.Camera(fov=65, near=0.3, far=3200)
         self.loader = None
         self.voices = {}
@@ -199,9 +234,33 @@ class Game:
         self.auto = False
         self.voices = {"sea": procgen.play("amb_sea", 0.35, loop=True),
                        "wind": procgen.play("amb_wind", 0.0, loop=True)}
+        self.cast()
         self.board(self.kind)
         self.new_job()
         self.state = "play"
+
+    def cast(self):
+        """Who's on the radio: Saltreach Control, each island's harbour master, the boats and the mail
+        plane, all in the islands' own tongue and over a handset (procibattle.voices.Barks)."""
+        lang = voices.Language(self.seed, style="sing")
+        self.radio.stop()
+        self.radio.mode = RADIO_MODES[self.radio_mode]
+        moods = {"stall": "scared", "mayday": "scared", "aground": "angry", "swamped": "scared"}
+        self.control = voices.Barks(voices.voice_for("Saltreach Control", "woman"), lang, CONTROL, True, moods,
+                                    self.seed)
+        self.harbours = [voices.Barks(voices.voice_for(isl.name, "man" if k % 2 else "elder"), lang, HARBOUR,
+                                      True, {}, self.seed + k) for k, isl in enumerate(self.islands)]
+        kinds = {"fishing": "elder", "tug": "man", "motor_yacht": "woman", "mail": "woman"}
+        self.chatter = {who: voices.Barks(voices.voice_for(who, kind), lang, {"chatter": CHATTER[who]}, True, {},
+                                          self.seed) for who, kind in kinds.items()}
+        self.chatter_t, self.called_in = 12.0, False
+
+    def call(self, event, **words):
+        """Control on the radio about event, with the job's {what}, {island} and {pay} to hand."""
+        if self.job:
+            words = dict({"what": self.job["what"], "island": self.islands[self.job["to"]].name,
+                          "pay": self.job["pay"]}, **words)
+        self.radio.say(self.control, event, "Control", answer=event in ("job", "paid"), **words)
 
     # ----------------------------------------------------------------- the world
     def ground(self, x, z):
@@ -249,6 +308,8 @@ class Game:
         dist = math.hypot(there.ox - here.ox, there.oz - here.oz)
         self.job = {"to": to, "what": rng.choice(GOODS), "pay": int(20 + dist / 12)}
         self.say(f"Take {self.job['what']} to {there.name}", 4.0)
+        self.called_in = False
+        self.call("job")
 
     def target(self):
         """Where the job ends for this craft: (x, y, z) and how close counts."""
@@ -335,26 +396,51 @@ class Game:
             self.event(e)
         self.traffic_step(dt)
         self.check_job()
+        self.radio_step(dt)
         self.fx.step(dt)
         self.sounds()
+
+    def radio_step(self, dt):
+        """The radio: the harbour talking you in as you near it, and the boats and the mail plane now and then."""
+        self.radio.update(dt)
+        (tx, ty, tz), near = self.target()
+        p = self.pos()
+        if not self.called_in and math.hypot(tx - p[0], tz - p[2]) < near * 5 + 60:
+            self.called_in = True
+            isl = self.islands[self.job["to"]]
+            way = ("water" if craft.AIRCRAFT[self.kind]["lands_on"] == "water" else "pad") \
+                if self.kind in craft.AIRCRAFT else "jetty"
+            self.radio.say(self.harbours[isl.k], way, isl.name + " harbour", answer=True, island=isl.name)
+        self.chatter_t -= dt
+        if self.chatter_t <= 0:  # someone chats, unless the radio's busy: then they try again in a moment
+            who = random.choice(list(self.chatter))
+            name = {"fishing": "Gull", "tug": "Stubborn", "motor_yacht": "Bluebell", "mail": "Mail plane"}[who]
+            said = self.radio.say(self.chatter[who], "chatter", name)
+            self.chatter_t = random.uniform(25.0, 45.0) if said else 3.0
 
     def event(self, e):
         p = self.pos()
         if e == "takeoff":
             self.say("Airborne", 1.5)
+            self.call("takeoff")
         elif e == "touchdown":
             self.say("Down safely", 1.5)
+            self.call("touchdown")
         elif e == "stall":
             self.say("STALL! Nose down", 2.0)
+            self.call("stall")
         elif e in ("crash", "ditched", "splash") and self.me.state in ("crashed", "ditched"):
             self.say("Crashed! Fishing you out...", 3.0)
+            self.call("mayday")
             procgen.play("small_explosion" if e == "crash" else "splash", 0.8)
             self.fx.spawn("explosion" if e == "crash" else "splash", p + (0, 1, 0), 6.0)
             self.wreck_t, self.auto = 3.0, False
         elif e == "aground":
             self.say("Aground! Back her off (DOWN)", 2.5)
+            self.call("aground")
         elif e == "swamped":
             self.say("Swamped! Too rough for her", 3.0)
+            self.call("swamped")
             procgen.play("splash", 0.8)
             self.wreck_t, self.auto = 3.0, False
         elif e == "foiling":
@@ -377,6 +463,7 @@ class Game:
             self.auto = False
             procgen.play("ui_confirm", 0.7)
             self.say(f"Delivered {j['what']} to {self.islands[j['to']].name}: {j['pay']} shells", 3.0)
+            self.call("paid")
             self.new_job()
 
     def traffic_step(self, dt):
@@ -403,6 +490,7 @@ class Game:
             self.mail.rig, self.mail.spin = m.rig, 0.0
 
     def stop_sounds(self):
+        self.radio.stop()
         for v in self.voices.values():
             if v is not None:
                 v.stop()
@@ -577,6 +665,9 @@ class Game:
         names = list(WEATHER)
         _, j = imgui.combo("weather", names.index(self.weather), names)
         self.weather = names[j]
+        names = list(RADIO_MODES)
+        _, j = imgui.combo("radio", names.index(self.radio_mode), names)
+        self.radio_mode = names[j]
         _, self.seed = imgui.input_int("seed", self.seed)
         imgui.text_wrapped("Left thumb: stick or wheel. UP and DOWN: throttle (a helicopter's collective). "
                            "AUTO heads for the next island. Keys: arrows, W/S, A/D, T, C, P.")
@@ -617,6 +708,7 @@ class Game:
         ui.new_frame(f)
         if self.state == "play":
             self.hud(f)
+            self.radio.draw(f, (f.width * 0.42, f.height * 0.8), min(f.width * 0.5, 520))
         elif self.state == "paused":
             self.paused(f)
         elif self.state == "menu":

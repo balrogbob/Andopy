@@ -210,6 +210,17 @@ gl.run(view, draw)
   `voices.blips(voice)`. Play samples with `procgen.play_samples(sp.audio)`. In a talk box:
   `talk.Dialogue(voices=talk.Voices(lang, voices.cast(chain), mode="speak"))` (or `"blip"`); the
   text types out in time with the voice; `Voices.emote(speaker, "laugh")`.
+- Radio barks: `b = voices.Barks(voice, lang, lines=None, radio=True, moods=None, seed)` (lines
+  {event: [lines]}, default `voices.BARKS`: select, move, attack, done, hurt, base, lost, ready,
+  built, kill, win, lose; `{words}` filled in): `b.say("move")` -> Speech, never the same line twice
+  running, made once and kept; `voices.radio(audio)` makes any audio sound like a handset. On screen
+  `radio = talk.Radio(gap=6.0, priority={event: n})`: `radio.say(b, "hurt", "Tank", answer=False,
+  rest=10.0, **words)` queues a line (dropped if something more urgent is on air or the speaker said
+  it lately; synthesis runs on a worker thread), `radio.update(dt)` each frame, `radio.draw(f, pos,
+  width)` the subtitle, `radio.mode` "speak", "text" or "off", `radio.asked` / `.said`. Used by
+  `rts_skirmish.py`, `galactic_dominion.py`, `apexridge_racing.py`, `saltreach_isles.py`,
+  `ashen_spiral.py` (plain voices: `radio=False`) and the maker space runtime (`game.hail(who, kind,
+  event)`).
 - Emergency (emergency atlas): `walkable/hospital` (clinic, community, general with a roof
   helipad, abandoned): an emergency department with an ambulance bay, imaging, theatres, wards,
   ICU. `walkable/station` (fire_volunteer, fire_station, fire_hq, ambulance_station,

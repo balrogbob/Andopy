@@ -21,6 +21,10 @@ field to mine (miners), a planet or the Lagrange point to build (constructors), 
 base to build ships, a planet to see its slots and build on it. "Land" opens the planet view: the ground
 round the landing port, with four plots. Drag to look round, pinch to zoom; tap a plot to build on it in
 your race's style, or to pull down a building of yours for half its cost back.
+Your crews answer over the radio in your race's own made-up tongue (procibattle.voices barks through
+andopy_gui.talk.Radio), with subtitles: picked, ordered, under fire, at their post or fresh from the
+factory; and your race's adviser calls the news (bases under attack, buildings finished, ships lost, rival
+bases falling). The menu turns the radio to voices, subtitles only or off.
 Keys: WASD/arrows scroll (turn, on a planet), +/- zoom, G the galaxy view, P the planet view of the picked
 planet (back to orbit), 1-4 a system, Esc deselects.
 """
@@ -28,9 +32,10 @@ import math
 import random
 
 import numpy as np
-from andopy_gui import gl, imgui, procgen, scene, touch
+from andopy_gui import gl, imgui, procgen, scene, talk, touch
 from andopy_gui.maker.space_play import SpaceSky
 from procibattle import dominion as D
+from procibattle import voices
 
 view = gl.window("Galactic Dominion")
 ui = imgui.Renderer(view)
@@ -43,6 +48,42 @@ STAR_COLOURS = {"blue_giant": (0.6, 0.75, 1.0), "blue_white": (0.75, 0.85, 1.0),
 GALAXY_SCALE = 14.0          # galaxy-plane units to drawn units in the galaxy view
 DRAWN = {"star": 120.0, "base": 46.0, "building": 13.0, "gate": 42.0, "field": 120.0}
 ZOOM = (260.0, 2600.0)
+RACE_RADIO = {  # each race's tongue, its crews' voices (kind by kind of ship, in turn) and its adviser's
+    "human": ("bright", ["man", "woman"], "woman"),
+    "furrian": ("round", ["beast", "woman", "man"], "elder"),
+    "robot": ("harsh", ["robot"], "robot"),
+    "horror": ("hiss", ["ghost", "goblin"], "ghost"),
+}
+JUMP = ["Jumping.", "Into the gate.", "Plotting the jump.", "See you on the other side."]
+CREW = {  # what each sort of ship says: warships the usual barks; miners and constructors their own
+    "warship": dict(voices.BARKS, jump=JUMP),
+    "miner": dict(voices.BARKS, select=["Miner here.", "Ready to dig.", "Where's the rock?"],
+                  move=["Moving the miner.", "On my way.", "Heading there now."], jump=JUMP,
+                  mine=["Off to the rocks.", "Mining, commander.", "We'll dig it out."],
+                  hurt=["Miner under fire!", "They're shooting at the miners!", "We're unarmed out here!"],
+                  ready=["Miner ready.", "Ready to dig."]),
+    "builder": dict(voices.BARKS, select=["Constructor standing by.", "What shall we build?", "Tools ready."],
+                    build=["On my way to build.", "We'll get it up.", "Building, commander."], jump=JUMP,
+                    hurt=["Constructor under fire!", "We can't fight back!", "Get us some cover!"],
+                    ready=["Constructor ready.", "Ready to build."]),
+}
+ADVISER = {  # your race's adviser: the news ({what}, {where} and {who} filled in)
+    "built": ["{what} complete at {where}.", "Construction finished: {what}.", "The {what} is up and running."],
+    "base": ["Our base at {where} is under attack!", "Enemy ships at {where}! The base is taking fire!"],
+    "planet": ["Our {what} on {where} is under attack!", "{where} is under fire!"],
+    "lost": ["We've lost a {what}.", "{what} lost.", "A {what} is gone."],
+    "razed": ["Our {what} on {where} is destroyed!", "We've lost the {what} on {where}."],
+    "fallen": ["Our base at {where} is destroyed!", "{where} has fallen!"],
+    "destroyed": ["The enemy base at {where} has fallen!", "{who}'s base at {where} is destroyed!"],
+    "poor": ["Not enough to build that.", "We need more alloy and energy."],
+    "out": ["{who} are finished!", "That's the end of {who}."],
+    "win": ["The galaxy is ours!"], "lose": ["Our dominion has fallen."],
+}
+ADVISER_MOODS = {"base": "angry", "planet": "angry", "lost": "sad", "razed": "angry", "fallen": "sad",
+                 "destroyed": "happy", "out": "happy", "win": "happy", "lose": "sad"}
+RADIO_MODES = {"voices": "speak", "subtitles": "text", "off": "off"}
+RADIO_PRIORITY = {"jump": 1, "mine": 1, "build": 1, "planet": 3, "razed": 3, "fallen": 4, "destroyed": 3,
+                  "poor": 1, "out": 4}
 SITE = 64                    # the planet view's landing site: cells of 8 m (procibattle landing/site)
 PLOT_RING = 46.0             # metres from the landing port to the plots
 FOOTPRINT = 22.0             # metres across a building on a plot
@@ -116,6 +157,9 @@ class Dominion:
         self.planet, self.plot = None, None     # the planet view's planet and picked plot (slot)
         self.orbit = [35.0, 30.0, 130.0]        # its camera: yaw, pitch (degrees), distance (m)
         self.sites = {}                         # planet -> its landing site, built on first landing
+        self.radio = talk.Radio(gap=6.0, priority=RADIO_PRIORITY)
+        self.radio_mode = "voices"
+        self.crews, self.adviser, self.moving = {}, None, None  # moving: the last move order's ships
         pad.on_touch(down=self.finger_down, move=self.finger_move, up=self.finger_up, name="map")
         view.master.bind("<KeyPress>", self.key_down)
         view.master.bind("<KeyRelease>", lambda e: self.keys.discard(e.keysym.lower()))
@@ -169,12 +213,64 @@ class Dominion:
         self.zoom = 1500.0
         self.sel, self.pick = [], home
         self.state = "play"
+        self.cast()
         rivals = ", ".join(f"{the(f)} ({f.traits['name'].lower()})" for f in w.factions[1:])
         self.say(f"You lead {the(me)}. Rivals: {rivals}. Tap your base to build ships.", 8.0)
         sound("level_up", 0.5)
 
     def say(self, text, seconds=4.0):
         self.msg, self.msg_t = text, seconds
+
+    # ------------------------------------------------------------------ the radio
+    def cast(self):
+        """Who's on the radio: a crew for each kind of ship of yours (voices in turn from your race's) and
+        your race's adviser, over a handset in your race's tongue (procibattle.voices.Barks)."""
+        style, kinds, adviser = RACE_RADIO[self.race]
+        lang = voices.Language(self.seed, style=style)
+        self.radio.stop()
+        self.radio.mode = RADIO_MODES[self.radio_mode]
+        self.crews = {kind: voices.Barks(voices.voice(kinds[k % len(kinds)], self.seed + k), lang,
+                                         CREW[spec["role"]], True, seed=self.seed + k)
+                      for k, (kind, spec) in enumerate(D.UNITS.items())}
+        self.adviser = voices.Barks(voices.voice(adviser, self.seed), lang, ADVISER, True, ADVISER_MOODS,
+                                    self.seed)
+        self.moving = None
+
+    def bark(self, units, event, answer=True, rest=None):
+        """The first of units (yours, not a launched wing's fighter) says something about event."""
+        u = next((u for u in units if u.alive and u.owner is self.world.player and u.parent is None), None)
+        if u is not None and u.kind in self.crews:
+            self.radio.say(self.crews[u.kind], event, u.label, answer, rest=rest)
+
+    def advise(self, event, answer=False, rest=None, **words):
+        """Your adviser: built, base, planet, lost, razed, fallen, destroyed, poor, out, win, lose."""
+        if self.adviser is not None:
+            self.radio.say(self.adviser, event, "Adviser", answer, rest=rest, **words)
+
+    def ordered(self, units, event):
+        """Ships answer an order; for a move, remember them, to report when they get there."""
+        self.bark(units, event)
+        if event in ("move", "jump"):
+            self.moving = [(u, u.order) for u in units if u.order is not None]
+
+    def radio_step(self):
+        """Ships at their post, and anything of yours under fire, call it in."""
+        w, me = self.world, self.world.player
+        if self.moving and all(not u.alive or u.order is not o for u, o in self.moving):
+            self.bark([u for u, o in self.moving], "done", False)
+            self.moving = None
+        for u in me.units():
+            if u.hit_by is not None:
+                u.hit_by = None
+                self.bark([u], "hurt", False, rest=10.0)
+        for b in me.bases(built=False):
+            if b.hit_by is not None:
+                b.hit_by = None
+                self.advise("base", rest=20.0, where=w.systems[b.system].name)
+        for b in me.buildings():
+            if b.hit_by is not None:
+                b.hit_by = None
+                self.advise("planet", rest=20.0, what=b.label.lower(), where=b.planet.name)
 
     # ------------------------------------------------------------------ input
     def key_down(self, e):
@@ -268,6 +364,7 @@ class Dominion:
                 if any(u.system != hit for u in mine) and w.order(mine, "move", system=hit,
                                                                  pos=(dest[0] * 0.6, dest[1] * 0.6)):
                     self.say(f"{len(mine)} ship{'s' if len(mine) > 1 else ''} bound for {g.name}.")
+                    self.ordered(mine, "jump")
                     sound("ack_move")
                     return
             self.look_at(hit)
@@ -278,28 +375,33 @@ class Dominion:
         sel = [u for u in self.sel if u.alive]
         if isinstance(t, D.Unit) and t.owner is me:
             self.sel, self.pick = [t], None
+            self.bark([t], "select")
             sound("ack_select", 0.5)
             return
         if sel:
             if t is not None and getattr(t, "owner", None) not in (None, me):
                 if w.order(sel, "attack", target=t):
+                    self.ordered([u for u in sel if u.role == "warship"] or sel, "attack")
                     self.mark(t.pos)
                     sound("ack_attack")
                     return
             if isinstance(t, D.Field) and w.order(sel, "mine", field=t):
                 self.say("Mining the asteroid field.")
+                self.ordered([u for u in sel if u.role == "miner"], "mine")
                 self.mark(t.pos)
                 sound("ack_move")
                 return
             if isinstance(t, D.Planet) and any(u.role == "builder" for u in sel):
                 self.pick = t
                 self.say(f"Choose what to build on {t.name}.")
+                self.bark([u for u in sel if u.role == "builder"], "select")
                 return
             if isinstance(t, (D.Lagrange, D.Base)) and any(u.role == "builder" for u in sel):
                 site = t if isinstance(t, D.Lagrange) else t.site
                 if w.order(sel, "build", site=site):
                     a, e = me.cost(*D.BASE["cost"])
                     self.say(f"Building a base at {site.name}: {a} alloy, {e} energy when they arrive.")
+                    self.ordered([u for u in sel if u.role == "builder"], "build")
                     self.mark(site.pos)
                     sound("ack_move")
                     return
@@ -308,11 +410,13 @@ class Dominion:
                 back = far.gates[t.system].pos
                 w.order(sel, "move", system=t.to, pos=(back[0] * 0.75, back[1] * 0.75))
                 self.say(f"Jumping to {far.name}.")
+                self.ordered(sel, "jump")
                 self.mark(t.pos)
                 sound("ack_move")
                 return
             if p is not None and t is None:
                 w.order(sel, "move", system=self.sys, pos=p)
+                self.ordered(sel, "move")
                 self.mark(p)
                 sound("ack_move")
                 return
@@ -364,6 +468,7 @@ class Dominion:
                     out.append(u)
         self.sel, self.pick = out, None
         if out:
+            self.bark(sorted(out, key=lambda u: -u.max_hp), "select")
             sound("ack_select", 0.5)
 
     def system_at(self, x, y):
@@ -377,9 +482,10 @@ class Dominion:
     # ------------------------------------------------------------------ a frame
     def step(self, dt):
         w = self.world
-        if w is None or w.over:
+        if w is None:
             return
-        w.step(dt * self.speed)
+        if not w.over:
+            w.step(dt * self.speed)
         me = w.player
         for e in w.pop_events():
             kind, thing = e[0], e[1] if len(e) > 1 else None
@@ -393,29 +499,45 @@ class Dominion:
                     p = thing.pos
                     self.fx.spawn("explosion", (p[0], 6.0, p[1]), size=getattr(thing, "size", 12) * 2.2)
                     sound("explosion", 0.5)
+                by = e[2] if len(e) > 2 else None
                 if getattr(thing, "owner", None) is me:
                     if isinstance(thing, D.Base):
                         self.say(f"Your base at {w.systems[thing.system].name} is destroyed!", 6.0)
+                        self.advise("fallen", True, where=w.systems[thing.system].name)
                     elif isinstance(thing, D.Building):
                         self.say(f"Your {thing.label.lower()} on {thing.planet.name} is destroyed.")
+                        self.advise("razed", rest=4.0, what=thing.label.lower(), where=thing.planet.name)
+                    elif isinstance(thing, D.Unit) and thing.parent is None:
+                        self.advise("lost", rest=6.0, what=thing.label.lower())
                 elif isinstance(thing, D.Base):
                     self.say(f"{the(thing.owner, True)} base at {w.systems[thing.system].name} falls!", 6.0)
+                    self.advise("destroyed", True, where=w.systems[thing.system].name, who=thing.owner.name)
                     sound("level_up", 0.6)
+                elif isinstance(thing, D.Unit) and isinstance(by, D.Unit) and by.owner is me:
+                    self.bark([by], "kill", False, rest=12.0)
             elif kind == "trained" and thing.owner is me:
                 self.say(f"{thing.label} ready at {w.systems[thing.system].name}.", 2.5)
+                self.bark([thing], "ready", False)
                 sound("ui_confirm", 0.4)
             elif kind == "built" and thing.owner is me:
                 where = thing.planet.name if isinstance(thing, D.Building) else w.systems[thing.system].name
                 self.say(f"{thing.label} finished at {where}.")
+                self.advise("built", what=thing.label.lower(), where=where)
                 sound("ui_confirm", 0.5)
             elif kind == "demolished" and thing.owner is me:
                 self.say(f"The {thing.label.lower()} on {thing.planet.name} is pulled down: half its cost back.")
             elif kind == "poor" and thing.owner is me:
                 self.say("Not enough to build that: the constructor waits.")
+                self.advise("poor", rest=15.0)
                 sound("ui_error", 0.5)
             elif kind == "out":
                 self.say(f"{the(thing, True)} are finished." if thing is not me else "Your dominion has fallen.",
                          6.0)
+                if thing is not me:
+                    self.advise("out", who=the(thing))
+            elif kind == "over":
+                self.advise("win" if thing is me else "lose", True)
+        self.radio_step()
         self.sel = [u for u in self.sel if u.alive]
         if isinstance(self.pick, (D.Base, D.Unit, D.Building)) and not self.pick.alive:
             self.pick = None
@@ -446,6 +568,7 @@ class Dominion:
             z = ("minus" in k) - ("plus" in k or "equal" in k)
             self.zoom = min(ZOOM[1], max(ZOOM[0], self.zoom * (1 + z * dt * 1.5)))
         self.step(dt)
+        self.radio.update(dt)
         self.fx.step(dt)
         self.msg_t -= dt
         if self.mode == "planet" and (self.planet is None or not self.world):
@@ -495,6 +618,12 @@ class Dominion:
         imgui.same_line()
         imgui.text_disabled({"easy": "rivals earn less and wait longer", "normal": "",
                              "hard": "rivals earn more and strike sooner"}[self.difficulty])
+        imgui.separator_text("Radio")
+        for k, name in enumerate(RADIO_MODES):
+            if k:
+                imgui.same_line()
+            if imgui.radio_button(f"{name.capitalize()}##radio{name}", self.radio_mode == name):
+                self.radio_mode = name
         imgui.separator()
         if imgui.button("Begin", (-1, 44 * pad.scale)):
             self.start()
@@ -902,6 +1031,7 @@ class Dominion:
             imgui.text_wrapped(self.msg)
             imgui.pop_text_wrap_pos()
         imgui.end()
+        self.radio.draw(f, (f.width / 2, 12), min(f.width * 0.5, 520 * sc))  # who's talking, and what
         self.command(f)
         if w.over:
             self.over(f)
@@ -1047,6 +1177,7 @@ class Dominion:
                                                     math.hypot(u.pos[0] - p.pos[0], u.pos[1] - p.pos[1])))
                 if w.order([near], "build", planet=p, building=kind, slot=slot):
                     self.say(f"A constructor heads for {p.name} to build a {spec['label'].lower()}.")
+                    self.ordered([near], "build")
                     if self.mode == "system":
                         self.mark(p.pos)
                     sound("ack_move")

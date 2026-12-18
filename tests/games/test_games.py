@@ -512,6 +512,90 @@ def test_rts():
     check("rts: training costs credits", r.globals["train"]("blue", "rifle") and w["credits"]["blue"] < before)
 
 
+def test_rts_radio():
+    """Skirmish's radio: units answer when picked and ordered, report in position, call fire on them and
+    cheer a kill, each kind in its own voice; the base's voice reports attacks, losses, waves and the end."""
+    seen = {}
+
+    def field(view, g):
+        g["start_battle"]("field", 5)
+
+    def pick(view, g):  # a box round the whole screen: the units on it are picked, and one answers
+        g["box_select"](0, 0, 5000, 5000)
+        seen["picked"] = list(g["radio"].asked)
+
+    def arrive(view, g):  # a short move order, carried out next step
+        w = g["world"]
+        u = w["selected"][0]
+        u["goal"] = u["pos"] + (0.5, 0.0, 0.0)
+        w["order"] = {"pos": u["goal"].copy(), "t": 0.0, "units": [u], "done": False}
+
+    def kill(view, g):
+        w = g["world"]
+        seen["ordered"] = list(g["radio"].asked)
+        blue = next(u for u in g["alive"](w["units"]) if u["team"] == "blue")
+        red = next(u for u in g["alive"](w["units"]) if u["team"] == "red")
+        red["pos"] = blue["pos"] + (8.0, 0.0, 0.0)
+        g["hit"](red, 10000, "blue")
+        w["blue"] = blue
+
+    def hurt(view, g):
+        g["hit"](g["world"]["blue"], 1, "red")
+
+    def base(view, g):
+        hq = next(b for b in g["world"]["buildings"] if b["team"] == "blue" and b["kind"] == "hq")
+        g["hit"](hq, 1, "red")
+
+    def on_air(view, g):
+        seen["on_air"] = g["radio"].now
+
+    def lost(view, g):
+        g["hit"](g["world"]["blue"], 10000, "red")
+
+    def wave(view, g):
+        w = g["world"]
+        seen["fought"] = list(g["radio"].asked)
+        for u in g["alive"](w["units"]):
+            if u["team"] == "red":
+                u["goal"], u["target"] = None, None
+        w["wave"], w["ai_t"] = 0, 0.0
+        for k in range(8):
+            g["spawn"]("red", "rifle", 120.0 + k, 40.0)
+        g["enemy_ai"](0.1)
+
+    def win(view, g):
+        w = g["world"]
+        for b in w["buildings"]:
+            if b["team"] == "red":
+                b["hp"] = 0
+        g["step"](0.05)
+
+    r = harness.run("rts_skirmish.py", frames=110, dt=1 / 15, save={24: shot("rts_radio.png")},
+                    script={4: [field], 10: [pick], 12: [("down", 700, 150), ("up", 700, 150)], 14: [arrive],
+                            18: [kill], 20: [hurt], 22: [base], 24: [on_air], 80: [lost], 82: [wave], 100: [win]})
+    asked, labels = r.globals["radio"].asked, {u["label"] for u in r.globals["UNITS"].values()}
+    barks = r.globals["voices"].BARKS
+    adviser = r.globals["ADVISER"]
+
+    def heard(log, who, lines):
+        return any((who is None or w in who) and line in lines for w, line in log)
+
+    check("rts radio ran", r.frames == 110)
+    check("rts radio: a picked unit answers", heard(seen.get("picked", []), labels, barks["select"]))
+    check("rts radio: an order is answered", heard(seen.get("ordered", []), labels, barks["move"]))
+    check("rts radio: in position, it says so", heard(seen.get("ordered", []), labels, barks["done"]))
+    fought = seen.get("fought", [])
+    check("rts radio: a kill is cheered", heard(fought, labels, barks["kill"]))
+    check("rts radio: a unit under fire calls it", heard(fought, labels, barks["hurt"]))
+    check("rts radio: the base calls an attack on it", heard(fought, {"HQ"}, adviser["base"]))
+    check("rts radio: a line is on the air, with its subtitle", seen.get("on_air") is not None
+          and busy(shot("rts_radio.png")) > 10)
+    lost_lines = [line.format(what="rifleman") for line in adviser["lost"]] + \
+        [line.format(what=u["label"].lower()) for u in r.globals["UNITS"].values() for line in adviser["lost"]]
+    check("rts radio: a unit lost is reported", heard(asked, {"HQ"}, lost_lines))
+    check("rts radio: an enemy wave is called", heard(asked, {"HQ"}, adviser["wave"]))
+    check("rts radio: and the victory", heard(asked, {"HQ"}, adviser["win"]))
+
 def test_rts_arena():
     def bunker(view, g):
         g["start_battle"]("bunker", 3)
@@ -1320,6 +1404,14 @@ def test_hollowstar_run():
         game = g["game"]
         seen["moved"] = math.dist(game.craft.pos, seen["z0"])
         seen["speed"] = game.craft.speed
+        st = game.stations[0]                               # the comms: station control, the ship's computer
+        game.craft.pos = st.pos + (st.reach * 0.5, 0.0, 0.0)
+        game.use()
+        game.undock()
+        game.comms.update(10.0)
+        game.craft.hurt(game.craft.shield + 1.0)
+        game.step(0.05)
+        seen["comms"] = (st.name, list(game.comms.asked))
 
     r = harness.run("hollowstar_run.py", frames=150, size=(960, 540),
                     save={148: shot("hollowstar_run.png")},
@@ -1333,6 +1425,12 @@ def test_hollowstar_run():
     check("hollowstar: stations and a gate", seen.get("stations", 0) >= 1 and seen.get("gates", 0) >= 1)
     check("hollowstar: W throttles up", seen.get("moved", 0) > 20 and seen.get("speed", 0) > 0)
     check("hollowstar: the frame is drawn", busy(shot("hollowstar_run.png")) > 10)
+    name, heard = seen.get("comms") or ("", [])
+    comms = r.globals["space_play"].COMMS
+    check("hollowstar comms: station control clears you to dock",
+          any(w == name and line in [x.format(name=name) for x in comms["control"]["dock"]] for w, line in heard))
+    check("hollowstar comms: the Tern's computer calls the shields down",
+          any(w == "Tern" and line in comms["computer"]["shields"] for w, line in heard))
 
 
 def test_farhaul_traders():
@@ -1356,6 +1454,25 @@ def test_farhaul_traders():
         game = g["game"]
         seen["moved"] = math.dist(game.craft.pos, seen["z0"])
         seen["errors"] = game.scripts.errors
+        c, st = game.craft, game.stations[0]                 # the comms: dock, undock, a pirate, the shields
+        c.pos = st.pos + (st.reach * 0.5, 0.0, 0.0)
+        game.use()
+        game.undock()
+        heard = list(game.comms.asked)
+        p = game.spawn_pirate("fighter", near=c.pos + (600.0, 0.0, 0.0), name="Gristle Vane")
+        p.angry = False
+        game.step(0.05)
+        heard += game.comms.asked[-1:]
+        game.comms.update(10.0)
+        c.hurt(c.shield + 1.0, p)
+        game.step(0.05)
+        heard += game.comms.asked[-1:]
+        game.comms.update(10.0)
+        game.trade.crime(2, "test")
+        heard += game.comms.asked[-1:]
+        seen["comms"] = (st.name, heard)
+        seen["voiced"] = {k: b.v.kind for (who, k), b in game._callers.items()}
+        game.foes.remove(p)
 
     r = harness.run("farhaul_traders.py", frames=150, size=(960, 540),
                     save={148: shot("farhaul_traders.png")},
@@ -1374,6 +1491,19 @@ def test_farhaul_traders():
     check("farhaul: W throttles up", seen.get("moved", 0) > 20)
     check("farhaul: the Hearthbarge superfreighter is for sale", seen.get("barge") == ["superfreighter"])
     check("farhaul: no script errors", not seen.get("errors"))
+    comms = r.globals["space_play"].COMMS
+    name, heard = seen.get("comms") or ("", [])
+
+    def said(who, lines, **words):
+        return any(w == who and line in [x.format(**words) for x in lines] for w, line in heard)
+    check("farhaul comms: station control clears you to dock and sees you off",
+          said(name, comms["control"]["dock"], name=name) and said(name, comms["control"]["undock"], name=name))
+    check("farhaul comms: a pirate taunts you", said("Gristle Vane", comms["pirate"]["taunt"]))
+    check("farhaul comms: the ship's computer calls the shields down", said("Wren", comms["computer"]["shields"]))
+    check("farhaul comms: the police order you to stop", any(w.endswith(" police") and line in comms["police"]["halt"]
+                                                             for w, line in heard))
+    check("farhaul comms: a robot computer, a woman police officer",
+          seen.get("voiced", {}).get("computer") == "robot" and seen["voiced"].get("police") == "woman")
     check("farhaul: the frame is drawn", busy(shot("farhaul_traders.png")) > 10)
 
 
@@ -1416,9 +1546,11 @@ def test_galactic_dominion():
         x, y = game.screen(ship.pos)
         game.tap(x, y)
         seen["selected"] = game.sel == [ship]
+        seen["picked"] = list(game.radio.asked)
         x2, y2 = game.screen((ship.pos[0] + 120.0, ship.pos[1] + 60.0))
         game.tap(x2, y2)
         seen["moving"] = ship.order is not None and ship.order["kind"] == "move"
+        seen["ordered"] = list(game.radio.asked)
 
     def galaxy(view, g):
         game = g["game"]
@@ -1434,6 +1566,7 @@ def test_galactic_dominion():
         x, y = game.screen((s.pos[0] * 14.0, s.pos[1] * 14.0))
         game.tap(x, y)
         seen["sent"] = bool(game.sel) and all(u.order and u.order["system"] == seen["to"] for u in game.sel)
+        seen["jumped"] = list(game.radio.asked)
 
     def build(view, g):
         game = g["game"]
@@ -1452,6 +1585,7 @@ def test_galactic_dominion():
 
     def land(view, g):
         game = g["game"]
+        seen["news"] = list(game.radio.asked)
         planet = game.world.systems[game.sys].planets[0]
         game.land(planet)
         seen["landed"] = game.mode == "planet" and game.planet is planet
@@ -1487,6 +1621,10 @@ def test_galactic_dominion():
     def win(view, g):
         game = g["game"]
         w = game.world
+        foe = w.factions[1].units()[0]
+        w.player.bases()[0].hurt(1.0, foe)
+        game.step(0.01)
+        seen["alarm"] = list(game.radio.asked)
         for f in w.factions[1:]:
             for b in f.bases(built=False):
                 b.hurt(1e9)
@@ -1523,6 +1661,28 @@ def test_galactic_dominion():
     check("dominion: robots train menders, not carriers", seen.get("own_ship"))
     check("dominion: demolishing gives half back", seen.get("demolished"))
     check("dominion: wiping out the rivals wins", seen.get("over") == (True, True))
+    game, gd = r.globals["game"], r.globals
+
+    def heard(asked, who, lines):
+        return any(s in who and line in lines for s, line in asked)
+    crew, adviser = gd["CREW"], gd["ADVISER"]
+    check("dominion radio: robot crews and a robot adviser, in a harsh tongue",
+          game.adviser.v.kind == "robot" and game.adviser.lang.style == "harsh")
+    check("dominion radio: a picked ship answers", heard(seen.get("picked", []), {"Gunship"},
+                                                         crew["warship"]["select"]))
+    check("dominion radio: a move order is answered", heard(seen.get("ordered", []), {"Gunship"},
+                                                            crew["warship"]["move"]))
+    check("dominion radio: ships sent to another system jump",
+          heard(seen.get("jumped", []), {"Fighter"}, crew["warship"]["jump"]))
+    news = seen.get("news", [])
+    check("dominion radio: new ships and buildings are reported",
+          heard(news, {"Frigate", "Fighter", "Gunship", "Miner", "Constructor"},
+                sum((c["ready"] for c in crew.values()), []) + crew["warship"]["done"])
+          or any(s == "Adviser" for s, _ in news))
+    check("dominion radio: the adviser calls an attack on the base",
+          heard(seen.get("alarm", []), {"Adviser"}, [x.format(where=w) for x in adviser["base"]
+                                                    for w in [s.name for s in game.world.systems]]))
+    check("dominion radio: and the victory", heard(game.radio.asked, {"Adviser"}, adviser["win"]))
     for name in ("dominion_system.png", "dominion_galaxy.png", "dominion_planet.png", "dominion_surface.png",
                  "dominion_won.png"):
         check(f"dominion: {name} is drawn", busy(shot(name)) > 10)
@@ -1619,6 +1779,7 @@ def test_ashen_spiral():
         with open(g["SAVE"]) as f:
             saved = json.load(f)
         seen["saved"] = saved["ranks"] == {"vitality": 1, "armoury": 1} and saved["best"] == 3
+        seen["heard"] = list(g["speech"].asked)
 
     r = harness.run("ashen_spiral.py", frames=150, size=(960, 540),
                     save={40: shot("ashen_spiral.png"), 52: shot("ashen_perk.png"), 118: shot("ashen_boss.png"),
@@ -1644,6 +1805,17 @@ def test_ashen_spiral():
     check("ashen spiral: every third floor has a boss", seen.get("floor3") and seen.get("boss"))
     check("ashen spiral: death banks the embers, saved", seen.get("dead") and seen.get("banked")
           and seen.get("saved"))
+    heard, gl_ = seen.get("heard", []), r.globals
+
+    def said(who, lines):
+        return any(w == who and line in lines for w, line in heard)
+    check("ashen spiral voices: the Keeper marks an upgrade", said("The Keeper", gl_["KEEPER"]["upgrade"]))
+    check("ashen spiral voices: you call out a level", said("You", gl_["HERO"]["level"]))
+    check("ashen spiral voices: the shrine keeper on the stairs", said("Shrine keeper", gl_["KEEPER"]["welcome"])
+          and said("Shrine keeper", gl_["KEEPER"]["deeper"]))
+    check("ashen spiral voices: the boss taunts you", any(line in gl_["BOSS"]["taunt"] and w.startswith("The ")
+                                                          for w, line in heard))
+    check("ashen spiral voices: and your last words", said("You", gl_["HERO"]["death"]))
     for name in ("ashen_spiral.png", "ashen_perk.png", "ashen_boss.png", "ashen_dead.png", "ashen_sanctum.png"):
         check(f"ashen spiral: {name} is drawn", busy(shot(name)) > 10)
 
@@ -1687,6 +1859,7 @@ def test_apexridge_racing():
         game.go_at = 0.0
         game.step(0.05)
         seen["go"] = game.state == "race"
+        seen["go_radio"] = list(game.radio.asked)
         g["keys"].add("up")
         for _ in range(40):
             game.step(1 / 30)
@@ -1737,6 +1910,7 @@ def test_apexridge_racing():
         seen["results"] = (game.state, len(r.finished), game.player.finished is not None)
         seen["places"] = sorted(c.place for c in r.racers)
         seen["best"] = game.player.best_lap
+        seen["flag"] = (game.player.finished and game.race.finished.index(game.player) + 1, list(game.radio.asked))
 
     r = harness.run("apexridge_racing.py", frames=44, size=(960, 600),
                     save={4: shot("racing_intro.png"), 7: shot("racing_lights.png"), 12: shot("racing_chase.png"),
@@ -1761,6 +1935,12 @@ def test_apexridge_racing():
     check("racing: P pauses and resumes", seen.get("paused") and seen.get("resumed"))
     check("racing: everyone finishes, then the results", seen.get("results") == ("results", 4, True)
           and seen.get("places") == [1, 2, 3, 4] and seen.get("best"))
+    pit, place = r.globals["PIT_WALL"], (seen.get("flag") or (0, []))[0]
+    flag = [x.format(place=place) for x in pit["win" if place == 1 else "finish"]]
+    check("racing radio: the pit wall calls lights out", any(w == "Pit wall" and line in pit["go"]
+                                                             for w, line in seen.get("go_radio", [])))
+    check("racing radio: and your place at the flag", any(w == "Pit wall" and line in flag
+                                                          for w, line in seen.get("flag", (0, []))[1]))
     for name in ("racing_intro.png", "racing_lights.png", "racing_chase.png", "racing_bumper.png",
                  "racing_results.png"):
         check(f"racing: {name} is drawn", busy(shot(name)) > 10)
@@ -2065,6 +2245,8 @@ def test_saltreach_isles():
         seen["docks"] = all(i.height(*i.dock_end) < 0 and i.height(i.dock[0], i.dock[1]) > -1.0 for i in isl)
         seen["pads"] = all(i.pad[1] > 1.0 for i in isl)
         seen["job"] = game.job["to"] != game.home and game.job["what"] in game.msg
+        seen["radio_job"] = game.radio.asked[-1:] == [("Control", game.radio.asked[-1][1])] \
+            and game.islands[game.job["to"]].name in game.radio.asked[-1][1]
 
     def sail(view, g):
         game = g["game"]
@@ -2077,6 +2259,10 @@ def test_saltreach_isles():
             if game.delivered:
                 break
         seen["delivered"] = (game.delivered, game.home == first, game.earned > 0, game.job["to"] != first)
+        heard = dict(game.radio.asked)
+        seen["talked_in"] = f"{game.islands[first].name} harbour" in heard
+        seen["paid_heard"] = any(who == "Control" and "shells" in line for who, line in game.radio.asked)
+        seen.setdefault("heard", []).extend(game.radio.asked)
         seen["traffic"] = all(abs(b.speed) > 1.0 for b in game.traffic)
 
     def heli(view, g):
@@ -2099,6 +2285,7 @@ def test_saltreach_isles():
             if game.me.altitude > 40:
                 break
         seen["flying"] = (game.me.state, game.me.altitude > 40)
+        seen["airborne_heard"] = any(line in g["CONTROL"]["takeoff"] for _, line in game.radio.asked)
         game.view = 1
 
     def crash(view, g):
@@ -2112,6 +2299,8 @@ def test_saltreach_isles():
             if game.wreck_t is not None:
                 break
         seen["crashed"] = game.wreck_t is not None and game.me.state in ("crashed", "ditched")
+        seen["mayday"] = any(line in g["CONTROL"]["mayday"] for _, line in game.radio.asked)
+        seen.setdefault("heard", []).extend(game.radio.asked)
         for _ in range(int(4 * 30)):
             game.step(1 / 30)
         seen["rescued"] = game.wreck_t is None and game.me.state == "parked"
@@ -2144,6 +2333,11 @@ def test_saltreach_isles():
           and seen.get("flying") == ("flying", True))
     check("saltreach: a crash, and you're fished out", seen.get("crashed") and seen.get("rescued"))
     check("saltreach: P pauses and resumes", seen.get("paused") and seen.get("resumed"))
+    check("saltreach: Control gives out the load on the radio", seen.get("radio_job"))
+    check("saltreach: the harbour talks you in, and Control pays", seen.get("talked_in") and seen.get("paid_heard"))
+    check("saltreach: the boats and the mail plane chatter",
+          any(who in ("Gull", "Stubborn", "Bluebell", "Mail plane") for who, _ in seen.get("heard", [])))
+    check("saltreach: Control calls the take-off and the mayday", seen.get("airborne_heard") and seen.get("mayday"))
     for name in ("saltreach_menu.png", "saltreach_boat.png", "saltreach_heli.png", "saltreach_floatplane.png",
                  "saltreach_paused.png"):
         check(f"saltreach: {name} is drawn", busy(shot(name)) > 10)

@@ -15,6 +15,7 @@ game.json, mode "space", keeps the game in "space" (its levels are not used):
     goal          "flagship" (destroy the pirate flagship in the system furthest from the start),
                   "credits" (have goal_credits) or "none"
     intro         the first line on screen; won_text is said when the game is won
+    comms         how the comms start: "voices" (default), "subtitles" or "off" (maker/space_play.py)
     trade         {"on", "traders", "police", "systems"}: markets on inhabited worlds, stations and outposts
                   in the belts, mission boards, NPC traders and police (maker/space_trade.py plays them).
                   traders and police are how many, times the usual; systems hand-sets worlds by system
