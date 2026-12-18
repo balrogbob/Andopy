@@ -28,6 +28,7 @@ import random
 
 import numpy as np
 from andopy_gui import gl, imgui, procgen, scene, talk, touch
+import andopy_texel as tx
 from procibattle import encounters, rpg, story, voices, work
 
 CLASSES = {  # archetype, hit points, damage, seconds between swings, about
@@ -71,6 +72,8 @@ PATRONS = [("farmer", "peasant"), ("hunter", "archer"), ("guard", "guard"), ("be
 WOLVES = [(-70.0, 62.0), (-78.0, -52.0), (74.0, 48.0), (30.0, 84.0)]
 WEATHERS = ["clear", "autumn", "drizzle", "rain"]  # in turn, WEATHER_TIME seconds each
 WEATHER_TIME = 75.0
+LOOKS = ["Smooth", "Texel splats (96)", "Texel splats (128)", "Texel splats (192)", "Texel splats (256, PC)"]
+LOOK_SIZES = [0, 96, 128, 192, 256]  # the menu's look: smooth, or texel splats (andopy_texel) this fine
 VOICES = ["speak", "blip", "off"]  # the menu's choice: whole lines in Thornbury's tongue, chirps, or quiet
 TONGUE = voices.Language(11, style="round")  # how Thornbury talks: the same words every visit
 CAST = {"Guard Hal": ("man", "calm"), "Father Olin": ("elder", "calm"), "Mira": ("woman", "happy"),
@@ -168,8 +171,8 @@ def key_down(e):
 view.master.bind("<KeyPress>", key_down)
 view.master.bind("<KeyRelease>", lambda e: keys.discard(e.keysym.lower()))
 gpu = {}
-game = {"state": "menu", "choice": 0, "voices": 0, "time": 0.0, "npcs": [], "bandits": [], "wolves": [],
-        "carrying": False, "inside": None}  # inside: None (the village), "tavern" or "crypt"
+game = {"state": "menu", "choice": 0, "voices": 0, "look": 0, "blocky": False, "time": 0.0, "npcs": [], "bandits": [],
+        "wolves": [], "carrying": False, "inside": None}  # inside: None (the village), "tavern" or "crypt"
 sounds = {}  # looping sounds playing now: the air, the weather
 
 
@@ -1379,6 +1382,50 @@ def bag(f):
 
 # --------------------------------------------------------------------------- drawing
 
+def texel(place):
+    """The texel-splat look for place (None: the village, "tavern" or "crypt"), made the first time it's
+    seen with the menu's look; None for the smooth look."""
+    size = LOOK_SIZES[game["look"]]
+    if not size:
+        return None
+    looks = gpu.setdefault("looks", {})
+    if gpu.get("look_key") != (size, game["blocky"]):     # the menu changed the look: start again
+        for lk in looks.values():
+            lk.delete()
+        looks.clear()
+        gpu["look_key"] = (size, game["blocky"])
+    if place not in looks:
+        blocky = 3 if game["blocky"] else 0
+        if place == "tavern":
+            lk = tx.Look(size, far=30.0, blocky=blocky)
+            lk.add(gpu["room"])
+        elif place == "crypt":
+            lk = tx.Look(size, far=40.0, blocky=blocky)
+            lk.add(gpu["crypt"])
+        else:                   # the hills, the village square, its houses and the forest; the sky is the game's
+            lk = tx.Look(size, far=110.0, blocky=blocky)
+            hills = lk.add(gpu["terrain"].ground)
+            lk.add(gpu["ground"], texture=gpu["ground_tex"], same_as=hills)
+            lk.add(gpu["village"])
+            lk.add(gpu["forest"])
+        looks[place] = lk
+    lk = looks[place]
+    marks = {"crypt": "crypt_decals", "tavern": None}.get(place, "puddles")
+    if marks:
+        lk.decals(gpu[marks])
+    return lk
+
+
+def characters(lk, r, draw):
+    """draw(r) draws the people and creatures: blocky when the menu says so."""
+    blocky = lk.pixelated() if lk else None
+    if blocky:
+        with blocky as br:
+            draw(br)
+    else:
+        draw(r)
+
+
 def place_camera(target, yaw, pitch, distance):
     yc, pc = math.radians(yaw), math.radians(pitch)
     cam.target = target
@@ -1409,13 +1456,16 @@ def draw_tavern(f, hero):
     L.fog, L.fog_near, L.fog_far = (0.08, 0.06, 0.05), 40.0, 90.0
     hx, _, hz, _ = gpu["room_spots"]["hearth"]
     flicker = 1.0 + 0.12 * math.sin(game["time"] * 13) * math.sin(game["time"] * 7.3)
-    L.points = [((hx - 1.0, 0.8, hz), (2.4 * flicker, 1.3 * flicker, 0.5), 8.0),
-                ((0.0, 2.6, -1.0), (1.4, 1.0, 0.6), 8.0), ((2.0, 2.4, 2.0), (1.2, 0.9, 0.55), 7.0)]
-    scene.clear((0.06, 0.045, 0.035, 1))
-    r.begin(cam, f)
-    gpu["room"].draw(r)
-    draw_people(r, gpu["patrons"])
-    draw_hero(r, hero)
+    lamps = [((0.0, 2.6, -1.0), (1.4, 1.0, 0.6), 8.0), ((2.0, 2.4, 2.0), (1.2, 0.9, 0.55), 7.0)]
+    L.points = [((hx - 1.0, 0.8, hz), (2.4 * flicker, 1.3 * flicker, 0.5), 8.0)] + lamps
+    lk = texel("tavern")
+    if lk:   # the probes get the hearth without its flicker: they'd be captured again every frame
+        r = lk.frame(cam, f, L, steady=[((hx - 1.0, 0.8, hz), (2.4, 1.3, 0.5), 8.0)] + lamps)
+    else:
+        scene.clear((0.06, 0.045, 0.035, 1))
+        r.begin(cam, f)
+        gpu["room"].draw(r)
+    characters(lk, r, lambda r: (draw_people(r, gpu["patrons"]), draw_hero(r, hero)))
     gpu["hearth_fx"].draw(r)
     r.end()
 
@@ -1440,18 +1490,21 @@ def draw_crypt(f, hero):
     flicker = 1.0 + 0.1 * math.sin(s["time"] * 12) * math.sin(s["time"] * 5.3)
     torch = (s["pos"] + (0, 2.2, 0), (1.9 * flicker, 1.3 * flicker, 0.7), 10.0)
     L.nearest([torch] + gpu["crypt_lights"], s["pos"], 6)
-    scene.clear((0.02, 0.02, 0.03, 1))
-    r.begin(cam, f)
-    gpu["crypt"].draw(r)
-    gpu["crypt_decals"].draw(r)
+    lk = texel("crypt")
+    if lk:   # your torch goes with the probe: it isn't captured again at every step
+        r = lk.frame(cam, f, L, steady=gpu["crypt_lights"], lamp=((1.9, 1.3, 0.7), 12.0))
+    else:
+        scene.clear((0.02, 0.02, 0.03, 1))
+        r.begin(cam, f)
+        gpu["crypt"].draw(r)
+        gpu["crypt_decals"].draw(r)
     for loot in plan["loot"]:  # coffins and urns are in the crypt already; the hoards and caches are chests
         if loot["source"] != "feature" and loot["id"] not in s["opened"]:
             gpu["chest"].draw(r, procgen.yaw_matrix(*loot["pos"], math.degrees(loot["yaw"]), 1.8))
     if not s["relic"]:
         x, y, z = relic()["pos"]
         gpu["relic"].draw(r, procgen.yaw_matrix(x, y + 0.8 + 0.08 * math.sin(s["time"] * 2), z, s["time"] * 50, 1.6))
-    draw_foes(r, s["crypt_foes"])
-    draw_hero(r, hero)
+    characters(lk, r, lambda r: (draw_foes(r, s["crypt_foes"]), draw_hero(r, hero)))
     r.end()
 
 
@@ -1467,17 +1520,21 @@ def draw_world(f, hero):
     w.apply(L)
     L.fog_near, L.fog_far = max(L.fog_near, 25.0), max(L.fog_far, 90.0)
     flicker = 1.0 + 0.15 * math.sin(s["time"] * 11) * math.sin(s["time"] * 6.1)
-    L.nearest([(np.array(p) + (0, 0.6, 0), (2.2 * flicker, 1.3 * flicker, 0.5), 9.0 * size) for p, size in FIRES],
-              cam.target, 4)
-    scene.clear(sky.clear_colour)
-    r.begin(cam, f)
-    sky.draw(r)
-    gpu["terrain"].draw(r)
-    r.draw(gpu["ground"], None, gpu["ground_tex"])
+    fires = [(np.array(p) + (0, 0.6, 0), (2.2, 1.3, 0.5), 9.0 * size) for p, size in FIRES]
+    L.nearest([(p, (c[0] * flicker, c[1] * flicker, c[2]), rng) for p, c, rng in fires], cam.target, 4)
+    lk = texel(None)
+    if lk:   # the game's own sky behind the splats; the fires go into the probes without their flicker
+        r = lk.frame(cam, f, L, steady=fires, backdrop=sky.draw)
+    else:
+        scene.clear(sky.clear_colour)
+        r.begin(cam, f)
+        sky.draw(r)
+        gpu["terrain"].draw(r)
+        r.draw(gpu["ground"], None, gpu["ground_tex"])
+        gpu["village"].draw(r)
+        gpu["forest"].draw(r)
+        gpu["puddles"].draw(r)
     gpu["pond"].draw(r, s["time"])
-    gpu["village"].draw(r)
-    gpu["forest"].draw(r)
-    gpu["puddles"].draw(r)
     job = s.get("job")
     for spot in s.get("works", ()):     # the quarry and herb patches (none yet behind the menu)
         stage = "rubble" if spot["down"] > 0 else "whole"
@@ -1485,11 +1542,10 @@ def draw_world(f, hero):
                 and work.SOURCES[spot["source"]]["kind"] == "rock":
             stage = "cracked"
         work_model(spot["source"], stage).draw(r, procgen.yaw_matrix(*spot["pos"], 0.0))
-    draw_people(r, s["npcs"])
-    draw_foes(r, s["bandits"] + s["wolves"])
     if quest("strongbox") != "done" and not s["carrying"]:
         gpu["chest"].draw(r, procgen.yaw_matrix(*STRONGBOX, 200, 2.2))
-    draw_hero(r, hero)
+    characters(lk, r, lambda r: (draw_people(r, s["npcs"]), draw_foes(r, s["bandits"] + s["wolves"]),
+                                 draw_hero(r, hero)))
     gpu["fx"].draw(r)
     w.draw(r)
     r.end()
@@ -1573,6 +1629,9 @@ def menu(f):
         imgui.same_line()
         if imgui.radio_button(f"{mode}##v{k}", s["voices"] == k):
             s["voices"] = k
+    _, s["look"] = imgui.combo("look", s["look"], LOOKS)
+    if s["look"]:
+        _, s["blocky"] = imgui.checkbox("blocky people and beasts", s["blocky"])
     if imgui.button("Begin", (-1, 48)):
         sound("ui_confirm", volume=0.6)
         new_game(cls)

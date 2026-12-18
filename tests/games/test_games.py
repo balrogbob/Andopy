@@ -468,6 +468,39 @@ def test_fps():
           and tune.conductor.wanted > 0.7 and tune.layer == "danger")
 
 
+def test_fps_texel():
+    """Crypt Crawler's texel look: the level and its marks splatted, foes drawn blocky over them."""
+    seen = {}
+
+    def pick(view, g):
+        g["menu"]["look"], g["menu"]["blocky"] = 2, True
+
+    def playing(view, g):
+        lk = g["gpu"].get("look")
+        seen["look"] = lk is not None and lk.blocky == 3 and lk.splatter.size == 128
+        seen["splats"] = lk is not None and lk.stats["grid"] > 5000
+        s = g["game"]
+        foe = next(f for f in s["foes"] if f["state"] != "dead")
+        foe["state"], foe["pos"], foe["hp"], foe["cool"] = "idle", s["pos"] + (0.0, 0.0, 2.5), 500, 1.0
+        s["pitch"], seen["foe"] = -20.0, foe
+        g["gpu"]["marks"].add("scorch", s["pos"][0], s["pos"][2], size=0.8)
+        seen["objects"] = len(lk.scene.items)
+
+    def marked(view, g):
+        lk = g["gpu"]["look"]
+        seen["marks_in"] = len(lk.scene.items) == seen["objects"]       # marks replaced, not stacked up
+        seen["same_id"] = len(set(lk.scene._ids.values())) == 1         # the marks are the level's object
+
+    harness.run("fps_crypt.py", frames=70, script={3: [pick], 5: [("down", 480, 368)], 7: [("up", 480, 368)],
+                                                   50: [playing], 60: [marked]},
+                save={49: shot("fps_texel.png"), 70: shot("fps_texel_foe.png")})
+    check("fps texel: the menu's look gives the level a texel look", seen.get("look") and seen.get("splats"))
+    check("fps texel: new marks go into the probes as part of the level", seen.get("marks_in")
+          and seen.get("same_id"))
+    check("fps texel: frames show the splatted level", busy(shot("fps_texel.png")) > 10
+          and busy(shot("fps_texel_foe.png")) > 10)
+
+
 def test_rts():
     def select_army(view, g):
         w = g["world"]
@@ -720,6 +753,44 @@ def test_rpg():
         local = np.linalg.inv(place) @ np.append(inside, 1.0)
         out = local[0] <= x0 - 0.44 or local[0] >= x1 + 0.44 or local[2] <= z0 - 0.44 or local[2] >= z1 + 0.44
         check("rpg: a point inside a turned building pops out", out)
+
+
+def test_rpg_texel():
+    """Thornbury's texel look, picked on the menu: the village under the game's own sky, the tavern and the
+    crypt each splatted, the people and beasts blocky."""
+    seen = {}
+
+    def pick(view, g):
+        g["game"].update(look=2, blocky=True)
+
+    def menu(view, g):
+        lk = g["gpu"]["looks"].get(None)
+        seen["village"] = lk is not None and lk.stats["grid"] > 10000 and lk.blocky == 3
+        g["new_game"]("knight")
+        g["go_inside"]("tavern")
+
+    def tavern(view, g):
+        lk = g["gpu"]["looks"].get("tavern")
+        seen["tavern"] = lk is not None and lk.stats["grid"] > 5000
+        g["go_inside"]("crypt")
+
+    def crypt(view, g):
+        lk = g["gpu"]["looks"].get("crypt")
+        seen["crypt"] = lk is not None and lk.stats["grid"] > 5000
+        g["game"]["look"] = 0
+
+    def smooth(view, g):
+        seen["smooth"] = g["gpu"]["looks"] == {} or g["texel"]("crypt") is None
+
+    harness.run("rpg_village.py", frames=64, script={4: [pick], 20: [menu], 36: [tavern], 52: [crypt], 60: [smooth]},
+                save={19: shot("rpg_texel_village.png"), 35: shot("rpg_texel_tavern.png"),
+                      51: shot("rpg_texel_crypt.png")})
+    check("rpg texel: the village is splatted under the sky", seen.get("village"))
+    check("rpg texel: so are the tavern and the crypt, each with its own probes", seen.get("tavern")
+          and seen.get("crypt"))
+    check("rpg texel: the smooth look comes back", seen.get("smooth"))
+    check("rpg texel: frames show them", all(busy(shot(n)) > 10 for n in
+                                             ("rpg_texel_village.png", "rpg_texel_tavern.png", "rpg_texel_crypt.png")))
 
 
 def test_rpg_crypt():
@@ -1686,6 +1757,32 @@ def test_galactic_dominion():
     for name in ("dominion_system.png", "dominion_galaxy.png", "dominion_planet.png", "dominion_surface.png",
                  "dominion_won.png"):
         check(f"dominion: {name} is drawn", busy(shot(name)) > 10)
+
+def test_ashen_texel():
+    """Ashen Spiral's texel look, picked in the Sanctum: the floor splatted at 256, foes blocky over it."""
+    import tempfile
+    os.environ["ANDOPY_WORKSPACE"] = tempfile.mkdtemp(prefix="andopy-ashen-texel-")
+    seen = {}
+
+    def start(view, g):
+        g["looks"].update(pick=4, blocky=True)
+        g["start_run"]()
+
+    def playing(view, g):
+        game, lk = g["game"], g["gpu"].get("look")
+        seen["look"] = lk is not None and lk.splatter.size == 256 and lk.blocky == 3
+        seen["splats"] = lk is not None and lk.stats["grid"] > 5000
+        foe = game["foes"][0]
+        game["pos"] = foe["pos"] + np.array([0.0, 0.0, 3.0])
+        game["yaw"], game["pitch"] = 0.0, -10.0          # facing -z: at the foe
+        seen["level"] = id(g["gpu"]["level"])
+
+    harness.run("ashen_spiral.py", frames=60, size=(960, 540), script={3: [start], 40: [playing]},
+                save={39: shot("ashen_texel.png"), 60: shot("ashen_texel_foe.png")})
+    check("ashen texel: the Sanctum's look splats the floor", seen.get("look") and seen.get("splats"))
+    check("ashen texel: frames show the splatted floor and a foe", busy(shot("ashen_texel.png")) > 10
+          and busy(shot("ashen_texel_foe.png")) > 10)
+
 
 def test_ashen_spiral():
     """Ashen Spiral: the Sanctum's upgrades, a run's weapon, kills, perks, loot, a boss floor, death and embers."""

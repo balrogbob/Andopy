@@ -12,6 +12,7 @@ import random
 import numpy as np
 from andopy_gui import gl, imgui, procgen, scene, touch
 from andopy_gui import hud as hudkit
+import andopy_texel as tx
 from procibattle import adaptive
 from procibattle import dungeon as layouts
 from procibattle.kits import dungeon as kit
@@ -53,7 +54,9 @@ def key_down(e):
 view.master.bind("<KeyPress>", key_down)
 view.master.bind("<KeyRelease>", lambda e: keys.discard(e.keysym.lower()))
 
-menu = {"variant": 1, "seed": random.randrange(1000)}
+menu = {"variant": 1, "seed": random.randrange(1000), "look": 0, "blocky": False}
+LOOKS = ["Smooth", "Texel splats (96)", "Texel splats (128)", "Texel splats (192)", "Texel splats (256, PC)"]
+LOOK_SIZES = [0, 96, 128, 192, 256]
 gpu = {}        # GL objects, made while GL runs
 game = {"state": "menu"}
 music = {}      # the dungeon's music and ambient loop, started once they're made
@@ -464,6 +467,22 @@ def hurt(amount, text):
 
 # --------------------------------------------------------------------------- drawing
 
+def texel():
+    """The texel-splat look for this level (made once per level), or None for the smooth look."""
+    size = LOOK_SIZES[menu["look"]]
+    if not size:
+        return None
+    key = (id(gpu["level"]), size, menu["blocky"])
+    if gpu.get("look_key") != key:
+        if "look" in gpu:
+            gpu["look"].delete()
+        gpu["look"] = tx.Look(size, far=30.0, blocky=3 if menu["blocky"] else 0)
+        gpu["look"].add(gpu["level"])
+        gpu["look_key"] = key
+    gpu["look"].decals(gpu["marks"])
+    return gpu["look"]
+
+
 def draw_world(f):
     s = game
     r = procgen.renderer()
@@ -479,10 +498,14 @@ def draw_world(f):
     extra += [(fl["pos"], (1.2, 1.4, 2.0), 6.0) for fl in s["flashes"]]
     L.nearest(s["lights"], eye, 8 - min(len(extra), 4))
     L.points = extra[:4] + L.points
-    scene.clear((0.02, 0.02, 0.03, 1))
-    r.begin(cam, f)
-    gpu["level"].draw(r)
-    gpu["marks"].draw(r)
+    lk = texel()
+    if lk:   # the level and its marks as texel splats, lit by the torches and your own light
+        r = lk.frame(cam, f, L, steady=s["lights"], lamp=((0.75, 0.6, 0.45), 7.0))
+    else:
+        scene.clear((0.02, 0.02, 0.03, 1))
+        r.begin(cam, f)
+        gpu["level"].draw(r)
+        gpu["marks"].draw(r)
     for door in s["doors"]:
         door["rig"].draw(r, door["m"], joints={"leaf": door["open"] * door["range"]})
     for ch in s["chests"]:
@@ -494,13 +517,12 @@ def draw_world(f):
     for p in s["potions"]:
         gpu["potion"].draw(r, procgen.yaw_matrix(p["pos"][0], 0.3 + 0.1 * math.sin(s["time"] * 3), p["pos"][2],
                                                  s["time"] * 90, 2.0))
-    for foe in s["foes"]:
-        if np.linalg.norm(foe["pos"] - s["pos"]) > 26:
-            continue
-        clip = {"idle": "idle", "chase": "run" if foe["speed"] > 2.5 else "walk", "attack": "attack",
-                "dead": "die"}[foe["state"]]
-        tint = (1.0, 0.45, 0.45, 1) if foe["hit"] > 0 else (1, 1, 1, 1)
-        foe_rig(foe["kind"]).draw(r, procgen.yaw_matrix(*foe["pos"], foe["yaw"]), clip=clip, time=foe["t"], tint=tint)
+    blocky = lk.pixelated() if lk else None
+    if blocky:
+        with blocky as br:
+            draw_foes(br)
+    else:
+        draw_foes(r)
     for b in s["bolts"]:
         r.draw(gpu["ball"], scene.translate(*b["pos"]) @ scene.scale(0.07), None, (0.35, 0.6, 1.0), glow=1.0)
     for fl in s["flashes"]:
@@ -510,6 +532,17 @@ def draw_world(f):
     # the staff in your hands, in front of the camera and never inside a wall
     gpu["staff"].draw(r)
     r.end()
+
+
+def draw_foes(r):
+    s = game
+    for foe in s["foes"]:
+        if np.linalg.norm(foe["pos"] - s["pos"]) > 26:
+            continue
+        clip = {"idle": "idle", "chase": "run" if foe["speed"] > 2.5 else "walk", "attack": "attack",
+                "dead": "die"}[foe["state"]]
+        tint = (1.0, 0.45, 0.45, 1) if foe["hit"] > 0 else (1, 1, 1, 1)
+        foe_rig(foe["kind"]).draw(r, procgen.yaw_matrix(*foe["pos"], foe["yaw"]), clip=clip, time=foe["t"], tint=tint)
 
 
 def hud(f):
@@ -612,6 +645,9 @@ def draw(f):
                            "Find the stairs down; the deeper you go, the more foes.")
         _, menu["variant"] = imgui.combo("dungeon", menu["variant"], layouts.VARIANTS)
         _, menu["seed"] = imgui.input_int("seed", menu["seed"])
+        _, menu["look"] = imgui.combo("look", menu["look"], LOOKS)
+        if menu["look"]:
+            _, menu["blocky"] = imgui.checkbox("blocky creatures", menu["blocky"])
         imgui.text_wrapped("Left thumb moves, right thumb looks. FIRE and USE are on the right. "
                            "Keys: WASD, Q/E, space, F.")
         if imgui.button("Descend", (-1, 48)):

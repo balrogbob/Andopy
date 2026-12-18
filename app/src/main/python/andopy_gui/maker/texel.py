@@ -87,7 +87,7 @@ class TexelView:
 
     def marks(self, r):
         """Draws the splatted entities' marks (exit beacons) with actor renderer r."""
-        for e, _sig, _oid in self._props.values():
+        for e, _sig, _handle in self._props.values():
             e.draw_marks(r)
 
     def splatted(self, e):
@@ -115,9 +115,9 @@ class TexelView:
         """Clears the screen and draws the sky and the level's splats."""
         self.sync_lights(game, L)
         self.sync_props(game)
-        for e, _sig, oid in self._props.values():
+        for e, _sig, handle in self._props.values():
             if e.flash > 0:                                # a hit flash, as Behaviour.draw tints it
-                self.splatter.tint(oid, FLASH)
+                self.splatter.tint(handle, FLASH)
         self.splatter.render(game.cam, f)
 
     def actors(self, game, f, L):

@@ -24,6 +24,7 @@ import random
 
 import numpy as np
 from andopy_gui import gl, imgui, procgen, scene, talk, touch
+import andopy_texel as tx
 from procibattle import dungeon as layouts
 from procibattle import gear, voices
 from procibattle.kits import dungeon as kit
@@ -131,6 +132,9 @@ game = {"state": "sanctum"}
 run = {}
 speech = talk.Radio(gap=5.0, priority=TALK_PRIORITY)
 talk_mode = ["voices"]
+looks = {"pick": 0, "blocky": False}     # the Sanctum's look: smooth, or texel splats (andopy_texel)
+LOOKS = ["Smooth", "Texel splats (96)", "Texel splats (128)", "Texel splats (192)", "Texel splats (256, PC)"]
+LOOK_SIZES = [0, 96, 128, 192, 256]
 TONGUE = voices.Language(13, style="harsh")
 SPEAKERS = {"You": voices.Barks(voices.voice("woman", 5), TONGUE, HERO, moods=TALK_MOODS, seed=5),
             "Shrine keeper": voices.Barks(voices.voice("elder", 8), TONGUE, KEEPER, moods=TALK_MOODS, seed=8),
@@ -918,6 +922,34 @@ def down():
 
 # --------------------------------------------------------------------------- drawing
 
+def texel():
+    """The texel-splat look for this floor (made once per floor), or None for the smooth look."""
+    size = LOOK_SIZES[looks["pick"]]
+    if not size:
+        return None
+    key = (id(gpu["level"]), size, looks["blocky"])
+    if gpu.get("look_key") != key:
+        if "look" in gpu:
+            gpu["look"].delete()
+        gpu["look"] = tx.Look(size, far=30.0, blocky=3 if looks["blocky"] else 0)
+        gpu["look"].add(gpu["level"])
+        gpu["look_key"] = key
+    gpu["look"].decals(gpu["marks"])
+    return gpu["look"]
+
+
+def draw_foes(r):
+    s = game
+    for foe in s["foes"]:
+        if np.linalg.norm(foe["pos"] - s["pos"]) > 26:
+            continue
+        clip = {"idle": "idle", "chase": "run" if foe["speed"] > 2.5 else "walk", "attack": "attack",
+                "dead": "die"}[foe["state"]]
+        tint = (1.0, 0.45, 0.45, 1) if foe["hit"] > 0 else (0.7, 0.85, 1.3, 1) if foe["slow"] > 0 else (1, 1, 1, 1)
+        foe["rig"].draw(r, procgen.yaw_matrix(*foe["pos"], foe["yaw"], foe["scale"]), clip=clip, time=foe["t"],
+                        tint=tint)
+
+
 def draw_world(f):
     s = game
     r = procgen.renderer()
@@ -933,10 +965,14 @@ def draw_world(f):
     extra += [(fl["pos"], tuple(c * 1.6 for c in fl["colour"]), 5.0) for fl in s["flashes"]]
     L.nearest(s["lights"], eye, 8 - min(len(extra), 4))
     L.points = extra[:4] + L.points
-    scene.clear((0.03, 0.02, 0.02, 1))
-    r.begin(cam, f)
-    gpu["level"].draw(r)
-    gpu["marks"].draw(r)
+    lk = texel()
+    if lk:   # the floor and its marks as texel splats, lit by the torches and your own light
+        r = lk.frame(cam, f, L, steady=s["lights"], lamp=((0.8, 0.6, 0.45), 7.0))
+    else:
+        scene.clear((0.03, 0.02, 0.02, 1))
+        r.begin(cam, f)
+        gpu["level"].draw(r)
+        gpu["marks"].draw(r)
     for door in s["doors"]:
         door["rig"].draw(r, door["m"], joints={"leaf": door["open"] * door["range"]})
     for ch in s["chests"]:
@@ -956,14 +992,12 @@ def draw_world(f):
         col = tuple(c / 255 for c in lt["w"]["colour"])
         r.draw(gpu["ball"], scene.translate(lt["pos"][0], 0.05, lt["pos"][2]) @ scene.scale(0.35, 0.02, 0.35), None,
                col, glow=0.8)
-    for foe in s["foes"]:
-        if np.linalg.norm(foe["pos"] - s["pos"]) > 26:
-            continue
-        clip = {"idle": "idle", "chase": "run" if foe["speed"] > 2.5 else "walk", "attack": "attack",
-                "dead": "die"}[foe["state"]]
-        tint = (1.0, 0.45, 0.45, 1) if foe["hit"] > 0 else (0.7, 0.85, 1.3, 1) if foe["slow"] > 0 else (1, 1, 1, 1)
-        foe["rig"].draw(r, procgen.yaw_matrix(*foe["pos"], foe["yaw"], foe["scale"]), clip=clip, time=foe["t"],
-                        tint=tint)
+    blocky = lk.pixelated() if lk else None
+    if blocky:
+        with blocky as br:
+            draw_foes(br)
+    else:
+        draw_foes(r)
     for b in s["bolts"]:
         r.draw(gpu["ball"], scene.translate(*b["pos"]) @ scene.scale(b["size"]), None, b["colour"], glow=1.0)
     s["fx"].draw(r)
@@ -1088,6 +1122,11 @@ def sanctum_window(f):
         imgui.same_line()
         if imgui.radio_button(f"{name}##talk", talk_mode[0] == name):
             talk_mode[0], speech.mode = name, mode
+    imgui.set_next_item_width(220)
+    _, looks["pick"] = imgui.combo("look", looks["pick"], LOOKS)
+    if looks["pick"]:
+        imgui.same_line()
+        _, looks["blocky"] = imgui.checkbox("blocky foes", looks["blocky"])
     if imgui.button("Descend", (-1, 48)):
         start_run()
     imgui.end()
