@@ -199,7 +199,8 @@ gl.run(view, draw)
   `box = talk.Dialogue()`, `box.open(conv)`, `box.draw(f, dt, tapped)` (a line types out, keys 1-9
   answer), `box.take_events()`; `talk.journal(state.journal, pos, width)`; `talk.news(journal,
   hud_feed)`. `lanternwick_tales.py` is a whole story game on them; `rpg_village.py` puts
-  hand-written quests and talk scripts on them, ticking objectives off with `journal.notify`.
+  hand-written quests and talk scripts on them, ticking objectives off with `journal.notify`,
+  and voices its villagers by role (`voices.ROLE_KINDS`, `voices.PERSONALITY_MOODS`).
 - Made-up voices: `procibattle.voices`. `lang = voices.Language(seed, style)` (soft, harsh, bright,
   round, hiss, sing): `lang.translate(text)`, `lang.name(seed)`. `voices.voice(kind, seed)` (child,
   woman, man, elder, giant, goblin, sprite, robot, ghost, beast), `voices.voice_for(name)`,

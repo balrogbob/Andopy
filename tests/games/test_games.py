@@ -690,6 +690,12 @@ def test_rpg_quests():
         s = g["game"]
         s["pos"], s["gold0"] = np.array([4.0, 0.0, 5.6]), s["gold"]
 
+    def voiced(view, g):  # the guard says his line in Thornbury's tongue, the text keeping time with him
+        box = g["game"]["box"]
+        seen["voiced"] = (box.speech is not None and box.conv.speaker == "Guard Hal" and box.typing
+                          and 0 < int(box.shown) == box.speech.chars_at(box._t))
+        seen["cast"] = all(p["name"] in box.voices.cast for p in g["gpu"]["patrons"])
+
     def took(view, g):
         s = g["game"]
         seen["taken"] = (g["quest"]("strongbox"), s["talking"], s["msg"])
@@ -737,7 +743,7 @@ def test_rpg_quests():
         box.choose(0)                       # Let's trade
 
     r = harness.run("rpg_village.py", frames=110, save={16: shot("rpg_talk.png"), 104: shot("rpg_journal.png")},
-                    script={8: [guard], 10: [("key", "f")], 14: [("key", "space")], 16: [("key", "1")],
+                    script={8: [guard], 10: [("key", "f")], 12: [voiced], 14: [("key", "space")], 16: [("key", "1")],
                             18: [("key", "space")], 20: [("key", "1")], 22: [("key", "space")],
                             23: [("key", "1")], 24: [took], 26: [("key", "f")], 30: [found], 32: [("key", "f")],
                             34: [("key", "space")], 36: [("key", "1")], 38: [("key", "space")], 39: [("key", "1")],
@@ -756,6 +762,8 @@ def test_rpg_quests():
     check("rpg: Mira's talk opens her shop", s["shop"] and s["talking"] == "Mira the merchant")
     check("rpg: the journal opens", s["journal"])
     check("rpg: the talk box is drawn", busy(shot("rpg_talk.png")) > 10)
+    check("rpg: the guard speaks his line, the text in time with it", seen.get("voiced"))
+    check("rpg: the innkeeper and patrons have voices", seen.get("cast"))
 
 def test_voxel_survival():
     seen = {}

@@ -13,7 +13,10 @@ Talk to the guard by the well for the quest; the merchant sells potions, the smi
 the priest heals you (and has a task of his own, down in the crypt), and the innkeeper of the tavern north of
 the well sells food and gossip. The quests and talk run on procibattle.story: a Journal of quests whose
 objectives the game ticks off (journal.notify), talks written as scripts (story.parse) with conditions and
-effects, played in andopy_gui.talk's dialogue box; the journal window lists what's under way.
+effects, played in andopy_gui.talk's dialogue box; the journal window lists what's under way. Thornbury's
+folk speak a made-up tongue of their own (procibattle.voices) in voices that suit them, the priest older,
+the merchant brighter, and their words type out in time with it; the menu can switch that to short chirps,
+or to quiet.
 
 There's honest work too (procibattle.work): the old quarry west of the square has copper, coal and stone to
 mine with a pickaxe from the smith, who buys what you dig, and redleaf grows by the pond for the merchant's
@@ -25,7 +28,7 @@ import random
 
 import numpy as np
 from andopy_gui import gl, imgui, procgen, scene, talk, touch
-from procibattle import encounters, rpg, story, work
+from procibattle import encounters, rpg, story, voices, work
 
 CLASSES = {  # archetype, hit points, damage, seconds between swings, about
     "knight": (140, 12, 0.9, "Heavy armour and a sword: hard to kill."),
@@ -68,6 +71,10 @@ PATRONS = [("farmer", "peasant"), ("hunter", "archer"), ("guard", "guard"), ("be
 WOLVES = [(-70.0, 62.0), (-78.0, -52.0), (74.0, 48.0), (30.0, 84.0)]
 WEATHERS = ["clear", "autumn", "drizzle", "rain"]  # in turn, WEATHER_TIME seconds each
 WEATHER_TIME = 75.0
+VOICES = ["speak", "blip", "off"]  # the menu's choice: whole lines in Thornbury's tongue, chirps, or quiet
+TONGUE = voices.Language(11, style="round")  # how Thornbury talks: the same words every visit
+CAST = {"Guard Hal": ("man", "calm"), "Father Olin": ("elder", "calm"), "Mira": ("woman", "happy"),
+        "Bram": ("man", "angry"), "Tam": ("man", "calm")}  # speaker: kind of voice, and mood
 SMALL_TALK = ["Fine day for it. Mind the woods to the north-east.", "The mill's been quiet since the bandits came.",
               "Mira's potions taste of turnip, but they work.", "Bram says a sharp blade beats a strong arm.",
               "Wolves in the hills again. Stay on the trail."]
@@ -161,7 +168,7 @@ def key_down(e):
 view.master.bind("<KeyPress>", key_down)
 view.master.bind("<KeyRelease>", lambda e: keys.discard(e.keysym.lower()))
 gpu = {}
-game = {"state": "menu", "choice": 0, "time": 0.0, "npcs": [], "bandits": [], "wolves": [],
+game = {"state": "menu", "choice": 0, "voices": 0, "time": 0.0, "npcs": [], "bandits": [], "wolves": [],
         "carrying": False, "inside": None}  # inside: None (the village), "tavern" or "crypt"
 sounds = {}  # looping sounds playing now: the air, the weather
 
@@ -494,12 +501,26 @@ def new_game(cls):
     st = story.State(story.Journal(quests()), gold=game["gold"], player=cls)
     st.vars.update(boss=slay_target(), item=relic()["item"]["name"])  # for {boss} and {item} in the talk
     st.journal.take_news()  # both quests opening is no news
-    game.update(st=st, box=talk.Dialogue(speed=70), talks={
+    mode = VOICES[game["voices"]]
+    tongue = talk.Voices(TONGUE, voice_cast(), mode) if mode != "off" else None
+    game.update(st=st, box=talk.Dialogue(speed=70, voices=tongue), talks={
         "Guard Hal": story.parse(GUARD_TALK, "guard", "Guard Hal"),
         "Father Olin": story.parse(PRIEST_TALK, "priest", "Father Olin"),
         "Mira the merchant": story.parse(MERCHANT_TALK, "merchant", "Mira"),
         "Bram the smith": story.parse(SMITH_TALK, "smith", "Bram")})
     say("Thornbury. The guard by the well looks worried.")
+
+
+def voice_cast():
+    """Everyone's voice, for talk.Voices: {speaker: (Voice, mood)}. The village folk from CAST; the innkeeper
+    and the patrons by their role (procibattle.voices.ROLE_KINDS: a priest sounds older, the innkeeper is a
+    woman) and their mood by their personality (a gruff one sounds cross). Each name keeps its own voice."""
+    cast = {name: (voices.voice_for(name, kind), mood) for name, (kind, mood) in CAST.items()}
+    for p in gpu["patrons"]:
+        info = p["info"]
+        cast[p["name"]] = (voices.voice_for(p["name"], voices.ROLE_KINDS.get(info["role"])),
+                           voices.PERSONALITY_MOODS.get(info.get("personality"), "calm"))
+    return cast
 
 
 def quests():
@@ -1547,6 +1568,11 @@ def menu(f):
     hp, dmg, cool, about = CLASSES[cls]
     imgui.text_wrapped(about)
     imgui.text(f"Health {hp}   Damage {dmg}   Swing {cool:.2f}s")
+    imgui.text("Voices:")
+    for k, mode in enumerate(VOICES):
+        imgui.same_line()
+        if imgui.radio_button(f"{mode}##v{k}", s["voices"] == k):
+            s["voices"] = k
     if imgui.button("Begin", (-1, 48)):
         sound("ui_confirm", volume=0.6)
         new_game(cls)
