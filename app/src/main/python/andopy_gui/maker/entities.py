@@ -170,6 +170,10 @@ class Behaviour:
         else:
             thing.draw(r, self.matrix(), tint)
 
+    def draw_marks(self, r):
+        """What's drawn over the model each frame (an exit's beacon): drawn as an actor when the model is in
+        texel splats."""
+
     def _tick(self, dt):
         self.t += dt
         self.flash = max(0.0, self.flash - dt)
@@ -340,6 +344,9 @@ class Exit(Behaviour):
     def draw(self, r):
         if self.model:
             super().draw(r)
+        self.draw_marks(r)
+
+    def draw_marks(self, r):
         self.game.draw_beacon(r, self.pos, (0.4, 1.0, 0.5))
 
 

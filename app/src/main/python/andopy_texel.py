@@ -192,7 +192,8 @@ class Scene:
         self.lights = lights or procgen.Lights(fog_far=0.0)
         self.sky = sky
         self.items = []       # (mesh, texture or None, matrix, tint, id)
-        self._tris = []
+        self._tris = []       # (id, world triangles)
+        self._next = 0
         self.version = 0
         self._bvh = None
         self._bounds = None
@@ -203,7 +204,8 @@ class Scene:
         (1..255: neighbouring texels of different ids get an outline). solid: rays hit it."""
         from andopy_gui import procgen, scene
         m = scene.identity() if matrix is None else np.asarray(matrix, dtype=np.float32)
-        oid = len(self.items) % 255 + 1
+        oid = self._next % 255 + 1
+        self._next += 1
         if hasattr(thing, "meshes"):
             parts = [(mesh, procgen.texture(layout, style=thing.style, team=thing.team))
                      for layout, mesh in thing.meshes]
@@ -215,9 +217,15 @@ class Scene:
                 p = np.asarray(mesh.positions, dtype=np.float32)
                 p = p[:len(p) // 3 * 3]
                 w = p @ m[:3, :3].T + m[:3, 3]
-                self._tris.append(w.reshape(-1, 3, 3))
+                self._tris.append((oid, w.reshape(-1, 3, 3)))
         self.touch()
         return oid
+
+    def remove(self, oid):
+        """Takes away what add() returned oid for (the probes are captured again)."""
+        self.items = [it for it in self.items if it[4] != oid]
+        self._tris = [t for t in self._tris if t[0] != oid]
+        self.touch()
 
     def add_ground(self, size=60.0, colour=(0.35, 0.42, 0.28), y=0.0, cells=24, rough=0.0, seed=1, height=None):
         """A square of ground centred on the origin: cells x cells quads at y, or height(x, z) (numpy arrays
@@ -257,14 +265,14 @@ class Scene:
     def bvh(self):
         """A Bvh of every solid triangle (made again after changes)."""
         if self._bvh is None:
-            tris = np.concatenate(self._tris) if self._tris else np.zeros((0, 3, 3), np.float32)
+            tris = np.concatenate([t for _, t in self._tris]) if self._tris else np.zeros((0, 3, 3), np.float32)
             self._bvh = Bvh(tris)
         return self._bvh
 
     def bounds(self):
         if self._bounds is None:
             if self._tris:
-                t = np.concatenate(self._tris).reshape(-1, 3)
+                t = np.concatenate([t for _, t in self._tris]).reshape(-1, 3)
                 self._bounds = (t.min(0), t.max(0))
             else:
                 self._bounds = (np.full(3, -1.0, np.float32), np.ones(3, np.float32))

@@ -188,6 +188,11 @@ API int tx_splat(const TxProbe *p, const TxBuffers *b, float *out, int cap) {
                 for (int k = 0; k < 3; k++) w[k] = p->origin[k] + dir[k] * d;
                 if (p->cull && !in_view(p, w)) continue;
                 if (count >= cap) return count;
+                /* toward a face's edge the quads are seen slantwise, and seams between quads of one surface open
+                   into hairline cracks once the camera moves off the origin: grow those sides a little more there
+                   (the reference's halfTexel * 1.15 + 0.0005 * tan(theta)) */
+                float cos_t = fmaxf(1.0f / sqrtf(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]), 0.14f);
+                float snug_here = snug + 0.0005f * sqrtf(1.0f - cos_t * cos_t) / cos_t;
                 /* how far each side may grow: freely where the neighbour's depth jumps (the depth test sorts
                    the overlap), just past the texel where it is the same surface (no z-fighting) */
                 float hs[4];   /* left, right, bottom, top */
@@ -203,7 +208,7 @@ API int tx_splat(const TxProbe *p, const TxBuffers *b, float *out, int cap) {
                             if (fabsf(d01 - e) / fmaxf(fmaxf(d01, e), 1e-6f) >= SAME_DEPTH) same = 0;
                         }
                     }
-                    hs[i] = same ? snug : grow;
+                    hs[i] = same ? snug_here : grow;
                 }
                 /* colour: lit on the GPU, outlined and posterized here */
                 const uint8_t *c = b->colour + at(p, f, x, y);

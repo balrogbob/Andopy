@@ -981,6 +981,7 @@ class Game:
         tv, blocky = self.texel_view(), None
         if tv is not None:                   # the level as texel splats; everything else drawn over them
             tv.render(self, f, L)
+            shown = [e for e in shown if not tv.splatted(e)]    # still things are in the splats
             blocky = tv.pixelated(self, f)
             if blocky is not None:           # creatures and people at a fraction of the resolution
                 with blocky as br:
@@ -991,6 +992,7 @@ class Game:
                 shown = []
             r = tv.actors(self, f, L)
             self.level.movers.draw(r, TEAM)
+            self._safe(tv.marks, r)
         else:
             r = procgen.renderer()
             scene.clear(self.clear_colour())

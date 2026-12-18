@@ -299,6 +299,16 @@ def test_texel_look():
             game = g["game"]
             seen["state"] = game.state
             old = game._texel[2]
+            props = [e for e in game.entities if e.kind in ("prop", "exit") and e.model and e.visible]
+            people = [e for e in game.entities if e.kind in ("npc", "enemy")]
+            seen["props"] = all(old.splatted(e) for e in props) and not any(old.splatted(e) for e in people)
+            if props:                                   # a prop that keeps moving is drawn as an actor instead
+                e, items = props[0], len(old.scene.items)
+                for i in range(old.CHANGES + 1):
+                    e.pos = e.pos + np.array([0.01, 0, 0], np.float32)
+                    old.sync_props(game)
+                    seen.setdefault("moved", len(old.scene.items) == items)     # taken out and put back
+                seen["mover"] = not old.splatted(e) and len(old.scene.items) < items
             seen["same"] = game.texel_view() is old              # kept between frames
             game.project.data["look"]["outlines"] = False        # a changed look makes a new view
             seen["remade"] = game.texel_view() is not old
@@ -310,6 +320,10 @@ def test_texel_look():
         check(f"texel {name}: the level's lights go into the probes", seen.get("lights"), seen)
         check(f"texel {name}: still playing", seen.get("state") == "play" and seen.get("same"), seen)
         check(f"texel {name}: a changed look makes a new view", seen.get("remade"), seen)
+        check(f"texel {name}: still props and exits are splatted, people aren't", seen.get("props"), seen)
+        if name == "village":
+            check("texel village: a moved prop is splatted again where it went", seen.get("moved"), seen)
+            check("texel village: one that keeps moving becomes an actor", seen.get("mover"), seen)
         check(f"texel {name}: draws", busy(shot(f"maker_texel_{name}.png")) > 8)
 
 

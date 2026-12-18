@@ -85,7 +85,9 @@ blend=0.5, expansion=0.5, faces_per_frame=2, shadow_size=1024)`
 ## Notes
 
 - Only the scene in `Scene` is splatted; everything that moves is an actor. Static props that open or vanish
-  should be actors too (or call `scene.touch()` after taking them away and rebuilding the scene).
+  should be actors too, or come and go with `oid = scene.add(...)` and `scene.remove(oid)` (each change
+  recaptures the probes). Keep still models with a base at ground level in the scene: drawn as actors, such a
+  base pokes through the splats in stripes, since each splat lies a little off the true surface.
 - Sky: a posterized gradient from `scene.sky` with a sun disc toward `-sun_dir`.
 - Game maker games get it without code: game.json `look.style: "texel"` (Game tab, Look) in first and third
   person (`andopy_gui.maker.texel.TexelView`).
