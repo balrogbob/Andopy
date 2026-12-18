@@ -48,6 +48,9 @@ jobs:
       - name: Native belt test (Python, builds andopy_belts with gcc)
         run: python tests/belts/test_belts.py
 
+      - name: Texel splatting test (Python, builds andopy_texel with gcc)
+        run: python tests/texel/test_texel.py
+
       - name: OpenGL ES library test (Python, builds it with gcc, draws offscreen on Mesa)
         run: |
           sudo apt-get update -qq

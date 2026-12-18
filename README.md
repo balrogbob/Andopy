@@ -15,7 +15,7 @@ No ads, no accounts, no "premium" packages. Licensed under Apache 2.0.
 - **AI assistant** (optional, bring your own model): a chat panel beside the editor that can see the open file and selection, with quick actions (explain, find bugs, improve, add comments, write tests), "Ask the assistant to fix" after a crash, and one-tap insert or replace for code in answers. Works with Claude through the Anthropic API, or any OpenAI-compatible server, including a local llama.cpp or Ollama model. See [AI assistant](#ai-assistant).
 - **MCP server** (optional): lets AI tools you already use (Claude Code, Cursor, other MCP clients) read, edit and run the Python files on your phone, while you watch the changes in Andopy's editor. See [MCP server](#mcp-server).
 - **GUI programs:** `tkinter`, `tkinter.ttk` and `turtle` work, drawn with native Android views. See [GUI programs](#gui-programs-tkinter-and-turtle).
-- **3D games without asset files:** OpenGL ES, Dear ImGui, multitouch and a bundled 3D model generator (units, characters, items, villages, forests, dungeons), with first-person, strategy and role-playing example games. See [Generated 3D assets and example games](#generated-3d-assets-and-example-games).
+- **3D games without asset files:** OpenGL ES, Dear ImGui, multitouch and a bundled 3D model generator (units, characters, items, villages, forests, dungeons), with first-person, strategy and role-playing example games, and texel splatting for 3D pixel art. See [Generated 3D assets and example games](#generated-3d-assets-and-example-games).
 - **Game maker:** make 3D games from generated levels, things placed in an editor and Python scripts, played in first person, third person or as a commander, or 2D role-playing games, top-down or isometric; export them as standalone games or as levels for Godot, Unity, glTF or the web. See [Game maker](#game-maker).
 - **Andopy for PC:** the same libraries on Windows, macOS and Linux, so the games run unchanged on a PC, with Cython compiling the hot loops. See [Andopy for PC](#andopy-for-pc).
 - **Git and GitHub:** clone repositories into the workspace, commit, pull, push, switch and create branches, and open pull requests, with a GitHub token. The assistant can do the same, and can copy a library's source straight into your project. See [Git and GitHub](#git-and-github).
@@ -210,8 +210,38 @@ Five example games use it with Dear ImGui and multitouch. Each shows a loading s
 | `parlour.py` | Lamplight Parlour: five table games on generated art (`procibattle.cards`, `puzzles` and `boardgames`). *Patience* is Klondike with a deck drawn from scratch, with portraits on the court cards; drag cards or tap one to send it where it can go, with undo, a hint and auto-play. *Gem Swap* is match-3 with cascades, a target score and a move limit. *Sudoku* always has one answer, in three difficulties. *Jigsaw* cuts a painted landscape into 12 to 35 pieces that snap home. *Draughts* is played against the computer at three strengths. |
 | `lanternwick_tales.py` | Lanternwick Tales: a short story game made fresh from a seed each time (`procibattle.story`). A tale is a chain of quests: a theft, a cult, a missing heir or a feud between two houses. Each has its own people, places, villain and followers, and a choice partway through that sends it to one of two or three endings. Talk to people in a dialogue box: their offers, news, bribes, skill checks and choices come from generated dialogue trees. Travel between the town, the wilds, a hideout and a lair to fight, search and bring things home, while a journal keeps track. Everyone speaks a made-up language of the tale's own, in a voice that suits them (`procibattle.voices`). Pick a calling (sellsword, silver tongue or wanderer) and a kind of tale. |
 | `saltreach_isles.py` | Saltreach Isles: island-hopping deliveries on a sea generated from a seed (`procibattle.craft` and the `aircraft` and `boats` kits). Five islands, each with palms, a jetty and a helipad, round a lagoon with a lighthouse. Fly a floatplane or a helicopter, or take a rigid inflatable, a sailing catamaran or a hydrofoil. Carry loads from island to island: tie up at the jetty's end, set the helicopter down on the pad, or land the floatplane on the water nearby. Planes need speed to take off, bank to turn and stall when slow; helicopters lift on the collective; boats ride the waves, the catamaran sails by the wind and the hydrofoil rises onto its foils. Pick calm, breezy or squally weather. Fishing boats, a tug, a yacht and a mail plane go about their own business. AUTO flies or steers you toward the next island. The left thumb is the stick, UP and DOWN on the right are the throttle, and the arrows are the pedals. Control gives out the loads, harbours call you in, the other craft chatter, and Control answers your take-offs, landings, stalls and maydays over the radio, voiced in a made-up tongue with subtitles. |
+| `cinderhill_vigil.py` | Cinderhill Vigil: a first-person pixel-art game drawn with texel splatting (`andopy_texel`, see below). Dusk on a hill generated from a seed, with a ruined ring of columns on the summit, woods and boulders on the slopes and six old beacons. Stand by a beacon to kindle it: its fire lights the hill around it and keeps the gloamwisps away, which come up the slopes faster the more beacons burn. FLARE scatters the wisps around you, then has to recover. Three touches put out your embers; six beacons bring the dawn, the sky and the light turning to morning. The menu sets the pixel size, outlines, the eye probe and blocky or smooth wisps. |
 
 `tests/games/test_games.py` runs the games offscreen on Mesa with scripted touches and keys (through `tests/games/harness.py`) and checks the procgen layer. `tools/sync_procibattle.py /path/to/procibattle` updates the bundled copy (`app/src/main/python/procibattle/VERSION` names the commit).
+
+### Texel splatting
+
+`andopy_texel` draws 3D scenes as pixel art whose pixels stay put: turning the camera never makes them crawl and walking only changes them when you cross into another grid cell, where the new view crossfades in. It is Dylan Ebert's texel splatting ("Texel Splatting: Perspective-Stable 3D Pixel Art", arXiv 2603.14587; [reference implementation](https://github.com/dylanebert/texel-splatting), MIT licensed), on OpenGL ES 3 without compute shaders. A `Scene` of procgen models and lights is captured into a small cube probe from the middle of the camera's grid cell; each texel is lit there (sun with a shadow map, ambient, up to 8 point lights, glowing materials), outlined where objects end or faces crease, and posterized in OKLab lightness bands; then every texel is drawn as a little world-space square. A second, smaller probe at the eye fills what the grid probe can't see. Native code (`andopy_texel.c`, in the voxel library) builds the squares from the probe's depth, normals and object ids, and holds a BVH for ray casts (ground, walls, line of sight). Moving things are actors drawn on top, posterized the same way, smooth or blocky. Lighting changes go into the probes by themselves.
+
+```python
+import andopy_texel as tx
+from andopy_gui import gl, procgen, scene
+
+view = gl.window("Texels")
+cam = scene.Camera(position=(0, 1.6, 8), target=(0, 1, 0), fov=70, near=0.05, far=80)
+world = {}
+
+def draw(f):
+    if not world:
+        s = tx.Scene()
+        s.add_ground(60, (0.35, 0.42, 0.28), rough=0.1)
+        s.add(procgen.Static(procgen.build("desert/ruin", "column", seed=1)), scene.translate(3, 0, 0))
+        s.add(procgen.Static(procgen.build("dungeon/prop", "brazier", seed=1)))
+        s.lights.points = [((0, 1.2, 0), (1.6, 0.8, 0.3), 7.0)]
+        world["tx"] = tx.Splatter(s, size=128)
+    world["tx"].render(cam, f)               # the sky and the splats; then actors:
+    r = world["tx"].actor_renderer()          # or: with world["tx"].pixelated(cam, f, 3) as r:
+    ...
+
+gl.run(view, draw)
+```
+
+`tests/texel/test_texel.py` checks the native half against numpy (face table, posterizing, quads from synthetic probes, BVH rays); `cinderhill_vigil.py` is a whole game on it.
 
 ### Game maker
 

@@ -2343,6 +2343,89 @@ def test_saltreach_isles():
         check(f"saltreach: {name} is drawn", busy(shot(name)) > 10)
 
 
+def test_cinderhill_vigil():
+    """Cinderhill Vigil: texel splatting (andopy_texel) draws the hill; walking, beacons, wisps, flares, dawn."""
+    seen = {}
+
+    def start(view, g):
+        g["settings"]["pixel"] = 2
+        g["begin"](7)
+
+    def playing(view, g):
+        game = g["game"]
+        seen["playing"] = game["state"] == "play"
+        st = game["splatter"].stats
+        seen["splats"] = st["grid"] > 10000 and st["eye"] > 100
+        seen["start"] = game["pos"].copy()
+        game["yaw"] = 0.0                                    # facing -z: up over the summit
+
+    def walked(view, g):
+        game = g["game"]
+        seen["walked"] = float(np.linalg.norm((game["pos"] - seen["start"])[[0, 2]])) > 1.0
+        ground = game["scene"].bvh().ground(game["pos"][0], game["pos"][2])
+        seen["on_ground"] = ground is not None and abs(game["pos"][1] - ground) < 0.2
+        sp = game["splatter"]
+        seen["probe_follows"] = sp.current[0] == sp.snap(g["cam"].position) or sp.pending is not None
+        seen["version"], seen["captures"] = game["scene"].version, sp.stats["captures"]
+        b = game["beacons"][0]
+        g["kindle"](b)
+        seen["lit_light"] = len(game["scene"].lights.points) == 1
+        g["spawn_wisp"](game["pos"] + np.array([0.3, 0.0, 0.0], np.float32))       # touches you this step
+        seen["kept_off"] = g["spawn_wisp"](b["pos"] + np.array([1.5, 0.0, 0.0], np.float32))
+
+    def flared(view, g):
+        game = g["game"]
+        seen["touched"] = game["embers"] == 2
+        w = seen["kept_off"]
+        seen["pushed"] = float(np.linalg.norm((w["pos"] - game["beacons"][0]["pos"])[[0, 2]])) >= 4.9
+        for dx in (2.0, -2.5):
+            g["spawn_wisp"](game["pos"] + np.array([dx, 0.0, 1.0], np.float32))
+        seen["flare"] = g["flare"]() >= 2 and g["flare"]() == 0       # then it has to recover
+
+    def recaptured(view, g):
+        game = g["game"]
+        sp = game["splatter"]
+        seen["relit"] = game["scene"].version > seen["version"] and sp.stats["captures"] > seen["captures"]
+        seen["current"] = sp.current[1] == game["scene"].version
+        b = game["beacons"][0]
+        game["pos"] = b["pos"] + np.array([-6.0, 0.0, 0.0], np.float32)
+        game["pos"][1] = game["scene"].bvh().ground(game["pos"][0], game["pos"][2])
+        game["yaw"], game["pitch"] = -90.0, -8.0                # facing +x: at the lit beacon
+        g["spawn_wisp"](b["pos"] + np.array([-1.0, 0.0, 7.0], np.float32))
+
+    def smooth(view, g):
+        g["settings"]["pixel"] = 0
+
+    def last_beacons(view, g):
+        game = g["game"]
+        for b in game["beacons"]:
+            if not b["lit"]:
+                g["kindle"](b)
+        seen["dawn"] = game["state"] == "dawn"
+
+    def done(view, g):
+        seen["won"] = g["game"]["state"] == "won"
+        seen["sky"] = g["game"]["scene"].sky[0][2] > 0.8
+
+    harness.run("cinderhill_vigil.py", frames=250, script={
+        4: [start], 40: [playing, ("keydown", "w")], 70: [("keyup", "w"), walked], 72: [flared],
+        100: [recaptured], 116: [smooth], 120: [last_beacons], 249: [done]},
+        save={3: shot("cinderhill_menu.png"), 69: shot("cinderhill_walk.png"), 115: shot("cinderhill_beacon.png"),
+              118: shot("cinderhill_smooth.png"), 250: shot("cinderhill_dawn.png")})
+    check("cinderhill: the vigil starts and the hill is splatted", seen.get("playing") and seen.get("splats"))
+    check("cinderhill: you walk over the hill on the ground", seen.get("walked") and seen.get("on_ground"))
+    check("cinderhill: the grid probe follows you", seen.get("probe_follows"))
+    check("cinderhill: a beacon's light goes into the probes",
+          seen.get("lit_light") and seen.get("relit") and seen.get("current"))
+    check("cinderhill: a wisp's touch costs an ember; lit beacons keep wisps off",
+          seen.get("touched") and seen.get("pushed"))
+    check("cinderhill: a flare scatters the wisps near you, then recovers", seen.get("flare"))
+    check("cinderhill: six beacons bring the dawn", seen.get("dawn") and seen.get("won") and seen.get("sky"))
+    for name in ("cinderhill_menu.png", "cinderhill_walk.png", "cinderhill_beacon.png", "cinderhill_smooth.png",
+                 "cinderhill_dawn.png"):
+        check(f"cinderhill: {name} is drawn", busy(shot(name)) > 10)
+
+
 def busy_texture(target):
     return float(target.read_pixels()[..., :3].astype(float).std())
 

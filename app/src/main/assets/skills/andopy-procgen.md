@@ -432,6 +432,8 @@ raised again with a note naming the step.
 - Snow that settles, ice on ponds and slippery ground: `andopy_surface` (read the andopy-surface guide):
   `surf = andopy_surface.Surface.from_landscape(land)`, `surf.step(dt, "snow", temp=-8)`,
   `andopy_surface.Cover(surf).draw(r)` after the terrain, `surf.at(x, z).grip` for movement.
+- Pixel art whose pixels stay put as the camera moves: `andopy_texel` (read the andopy-texel guide) splats
+  a `tx.Scene` of Statics into world-space texels; actors go on top with `splatter.actor_renderer()`.
 
 ## Effects, decals, sprites
 - `fx = procgen.Effects()`; `fx.spawn("explosion", pos, size)` plays once; `fire = fx.spawn("fire", pos,
