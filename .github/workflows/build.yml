@@ -1,11 +1,16 @@
 name: Build APK
 
+# Runs on pull requests (and by hand), not on every push or merge, to save CI minutes. Version tags
+# (v*) still build, since they publish the release.
 on:
-  push:
-    branches: ["**"]
-    tags: ["v*"]
   pull_request:
+  push:
+    tags: ["v*"]
   workflow_dispatch:
+
+concurrency:          # a new push to a pull request cancels the run still going for the old one
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write # to publish GitHub Releases for v* tags
