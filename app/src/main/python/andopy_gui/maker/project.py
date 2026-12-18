@@ -28,6 +28,11 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
                           may build them (G), "free": at no cost, "pieces": what they may build ([]: all),
                           "speed": how fast machines work, "view": "3d", or "2d" to start on the 2D map
                           (maker/map2d.py: sprites from above; M switches)}
+    look                  how 3D levels are drawn (maker/texel.py): {"style": "standard", or "texel" for
+                          texel splatting (andopy_texel: 3D pixel art whose pixels stay put as you move),
+                          "pixels": probe texels a side (96, 128 or 192: smaller is chunkier), "outlines",
+                          "eye": fill what the probe can't see, "blocky": 0, or 2-4 to draw creatures and
+                          people at that fraction of the resolution}; first and third person only
     ships                 ship designs (procibattle.shipyard; maker/ships.py): {"designs": [design, ...],
                           "player": the design the player starts with, "era", "max_tier", "unlocked": None
                           (every part) or the part ids and families the player starts with}; shipyards
@@ -158,6 +163,9 @@ WORK_VARIANT = {"rock": "source", "herb": "source", "animal": "animal", "station
 
 # the ships section's defaults (maker/ships.py)
 SHIP_ERAS = ("scifi", "space")
+LOOK_STYLES = ("standard", "texel")
+LOOK_PIXELS = (96, 128, 192)
+LOOK_DEFAULTS = {"style": "standard", "pixels": 128, "outlines": True, "eye": True, "blocky": 0}
 SHIPS_DEFAULTS = {"designs": [], "player": "", "era": "scifi", "max_tier": 2, "unlocked": None}
 
 
@@ -318,6 +326,7 @@ def default_data(mode="first_person", title="My game"):
         "work": {"capacity": 24, "tools": [], "items": {}, "speed": 1.0},
         "factory": {"build": False, "free": False, "pieces": [], "speed": 1.0, "view": "3d"},
         "ships": copy.deepcopy(SHIPS_DEFAULTS),
+        "look": dict(LOOK_DEFAULTS),
         "levels": [new_level("Level 1")],
         "scripts": [],
         # the editor's own settings (no effect on the game): keep_height stops a dragged thing
@@ -397,7 +406,7 @@ def fill_defaults(data):
         data.setdefault(k, copy.deepcopy(v))
     for k, v in base["editor"].items():
         data["editor"].setdefault(k, v)
-    for part in ("loot", "work", "factory", "ships"):
+    for part in ("loot", "work", "factory", "ships", "look"):
         for k, v in base[part].items():
             data[part].setdefault(k, copy.deepcopy(v))
     for k, v in base["player"].items():
@@ -466,6 +475,13 @@ def validate(data):
         out += validate_space(data.get("space") or {})
     if data.get("ships"):
         out += validate_ships(data["ships"])
+    look = data.get("look") or {}
+    if look.get("style", "standard") not in LOOK_STYLES:
+        out.append(f"look.style should be one of {LOOK_STYLES}")
+    if look.get("pixels", 128) not in LOOK_PIXELS:
+        out.append(f"look.pixels should be one of {LOOK_PIXELS}")
+    if look.get("blocky", 0) not in (0, 1, 2, 3, 4):
+        out.append("look.blocky should be 0 to 4")
     names = set()
     for i, lv in enumerate(data.get("levels", [])):
         gen = lv.get("generator", {})

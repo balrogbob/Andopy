@@ -87,5 +87,7 @@ blend=0.5, expansion=0.5, faces_per_frame=2, shadow_size=1024)`
 - Only the scene in `Scene` is splatted; everything that moves is an actor. Static props that open or vanish
   should be actors too (or call `scene.touch()` after taking them away and rebuilding the scene).
 - Sky: a posterized gradient from `scene.sky` with a sun disc toward `-sun_dir`.
+- Game maker games get it without code: game.json `look.style: "texel"` (Game tab, Look) in first and third
+  person (`andopy_gui.maker.texel.TexelView`).
 - The bundled example `cinderhill_vigil.py` is a whole game on it: a first-person dusk hilltop with beacons to
   kindle (point lights going into the probes), wisps as blocky actors, BVH walking and a dawn that relights the hill.

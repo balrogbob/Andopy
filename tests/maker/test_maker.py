@@ -255,6 +255,64 @@ def test_crypt():
     check("crypt: draws", busy(shot("maker_crypt.png")) > 8, r.frames)
 
 
+TEXEL = '''
+import os
+from andopy_gui import gl, imgui
+from andopy_gui.maker import project, runtime
+p = project.new(os.path.join(%(work)r, "texel_" + %(name)r), preset=%(name)r)
+p.data["look"].update(style="texel", pixels=96, blocky=%(blocky)d)
+view = gl.window(p.title)
+ui = imgui.Renderer(view)
+game = runtime.Game(p, view, ui, editor=True)
+gl.run(view, game.frame)
+'''
+
+
+def test_texel_look():
+    """The game's look set to texel splatting (maker.texel): levels drawn as texel splats, actors over them."""
+    data = proj.default_data("first_person")
+    check("look: on by default as standard", data["look"]["style"] == "standard" and not proj.validate(data))
+    old = proj.default_data("first_person")
+    del old["look"]
+    check("look: filled in for older games", proj.fill_defaults(old)["look"]["pixels"] == 128)
+    data["look"].update(style="pretty", pixels=100)
+    check("look: bad settings are reported", sum("look." in m for m in proj.validate(data)) == 2,
+          proj.validate(data))
+    for name, mode, blocky in (("crypt", "first_person", 0), ("village", "third_person", 3)):
+        seen = {}
+
+        def playing(view, g):
+            game = g["game"]
+            tv = game.texel_view()
+            seen["view"] = tv is not None and game.project.mode == mode
+            if tv is not None:
+                st = tv.splatter.stats
+                seen["splats"] = st["grid"] > 5000 and st["captures"] > 0
+                seen["lights"] = len(tv.scene.lights.points) > 0 if game.level.lights else True
+                foe = next((e for e in game.entities if e.kind == "enemy" and e.alive), None)
+                if foe is not None:                       # a foe in front of the camera
+                    yaw = math.radians(game.player.yaw)
+                    foe.pos = game.player.pos + np.array([math.sin(yaw), 0, math.cos(yaw)], np.float32) * 3.0
+                    foe.aggro = 0.0
+
+        def later(view, g):
+            game = g["game"]
+            seen["state"] = game.state
+            old = game._texel[2]
+            seen["same"] = game.texel_view() is old              # kept between frames
+            game.project.data["look"]["outlines"] = False        # a changed look makes a new view
+            seen["remade"] = game.texel_view() is not old
+
+        harness.run(program(f"play_texel_{name}.py", TEXEL % {"work": WORK, "name": name, "blocky": blocky}),
+                    frames=60, size=(800, 500), script={30: [playing], 45: [later]},
+                    save={44: shot(f"maker_texel_{name}.png")})
+        check(f"texel {name}: drawn as texel splats in {mode}", seen.get("view") and seen.get("splats"), seen)
+        check(f"texel {name}: the level's lights go into the probes", seen.get("lights"), seen)
+        check(f"texel {name}: still playing", seen.get("state") == "play" and seen.get("same"), seen)
+        check(f"texel {name}: a changed look makes a new view", seen.get("remade"), seen)
+        check(f"texel {name}: draws", busy(shot(f"maker_texel_{name}.png")) > 8)
+
+
 def test_village():
     seen = {}
 

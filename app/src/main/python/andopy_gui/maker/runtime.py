@@ -38,6 +38,7 @@ from andopy_gui.maker import entities as ent
 from andopy_gui.maker import loot
 from andopy_gui.maker import project as proj
 from andopy_gui.maker import ships as ships_mod
+from andopy_gui.maker import texel as texel_mod
 from andopy_gui.maker import world
 
 TEAM = "blue"
@@ -255,6 +256,7 @@ class Game:
         self.thunder = procgen.WeatherSounds(volume=0.7, warm=False)   # the weather's ambient plays as air
         self._flow = {}
         self.started = False
+        self._texel = None                   # (level, look, maker.texel.TexelView) while the look is texel
 
     # ------------------------------------------------------------------ level flow
     @property
@@ -944,6 +946,25 @@ class Game:
         L.points = extra + L.points
         return L
 
+    def texel_view(self):
+        """The level's maker.texel.TexelView when the game's look is texel splatting (None otherwise, or
+        where it can't be: other modes, block worlds, no native library)."""
+        if not texel_mod.wanted(self):
+            return None
+        look = dict(self.project.data.get("look") or {})
+        t = self._texel
+        if t is None or t[0] is not self.level or t[1] != look:
+            if t is not None:
+                t[2].delete()
+            try:
+                self._texel = (self.level, look, texel_mod.TexelView(self.level, look))
+            except Exception as e:           # no native library here: draw as standard, and say why once
+                self.say(f"Texel splatting isn't available ({e}); drawing the standard way")
+                self.project.data["look"]["style"] = "standard"
+                self._texel = None
+                return None
+        return self._texel[2]
+
     def clear_colour(self):
         if self.sky is not None:
             return self.sky.clear_colour
@@ -953,22 +974,37 @@ class Game:
         if self.map2d.on:                    # the 2D map is drawn with the HUD
             scene.clear(self.map2d.clear_colour())
             return
-        r = procgen.renderer()
         self.mode.place_camera(f)
-        self.lights(self.cam.position)
-        scene.clear(self.clear_colour())
-        r.begin(self.cam, f)
-        if self.sky is not None:
-            self.sky.draw(r)
-        self.level.draw(r, TEAM)
+        L = self.lights(self.cam.position)
+        far = 70.0 if self.project.mode != "commander" else 400.0
+        shown = [e for e in self.entities if e.visible and float(np.linalg.norm(e.pos - self.cam.position)) < far]
+        tv, blocky = self.texel_view(), None
+        if tv is not None:                   # the level as texel splats; everything else drawn over them
+            tv.render(self, f, L)
+            blocky = tv.pixelated(self, f)
+            if blocky is not None:           # creatures and people at a fraction of the resolution
+                with blocky as br:
+                    for e in shown:
+                        self._safe(e.draw, br)
+                    if self.project.mode == "third_person":
+                        self.mode.draw(br)   # the player's own figure, blocky as the rest
+                shown = []
+            r = tv.actors(self, f, L)
+            self.level.movers.draw(r, TEAM)
+        else:
+            r = procgen.renderer()
+            scene.clear(self.clear_colour())
+            r.begin(self.cam, f)
+            if self.sky is not None:
+                self.sky.draw(r)
+            self.level.draw(r, TEAM)
         if self.climate is not None:
             self.climate.draw(r)
-        far = 70.0 if self.project.mode != "commander" else 400.0
-        for e in self.entities:
-            if e.visible and float(np.linalg.norm(e.pos - self.cam.position)) < far:
-                self._safe(e.draw, r)
+        for e in shown:
+            self._safe(e.draw, r)
         self._safe(self.works.draw, r)
-        self.mode.draw(r)
+        if not (tv is not None and blocky is not None and self.project.mode == "third_person"):
+            self.mode.draw(r)
         if not hasattr(self, "_ball"):
             self._ball = scene.Mesh.sphere(1.0, 10, 6)
         for b in self.bolts:

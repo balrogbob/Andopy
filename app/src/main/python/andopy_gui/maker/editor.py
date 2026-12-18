@@ -563,8 +563,25 @@ class Editor:
                                                "x%.2f")
             _, fac["view"] = _combo("View", fac.get("view") or "3d", ("3d", "2d"),
                                     ["3D (M shows the 2D map)", "2D map of sprites (M shows 3D)"])
+        if d["mode"] in ("first_person", "third_person"):
+            self.look_fields(d)
         self.export_fields(("andopy",) + export.ENGINES,
                            ["Andopy game (runs on its own)", "glTF + JSON", "Godot", "Unity", "Web page"])
+
+    def look_fields(self, d):
+        """The game's look: standard, or texel splatting (maker.texel) and its settings."""
+        imgui.separator_text("Look")
+        look = d.setdefault("look", dict(proj.LOOK_DEFAULTS))
+        _, look["style"] = _combo("Style", look.get("style", "standard"), proj.LOOK_STYLES,
+                                  ["Standard", "Texel splatting (3D pixel art)"])
+        if look["style"] == "texel":
+            _, look["pixels"] = _combo("Pixel size", int(look.get("pixels", 128)), proj.LOOK_PIXELS,
+                                       ["Chunky (96)", "Medium (128)", "Fine (192)"])
+            _, look["outlines"] = imgui.checkbox("Outlines", bool(look.get("outlines", True)))
+            _, look["eye"] = imgui.checkbox("Fill gaps behind things (eye probe)", bool(look.get("eye", True)))
+            _, look["blocky"] = _combo("Creatures and people", int(look.get("blocky", 0) or 0), (0, 2, 3, 4),
+                                       ["Smooth", "Blocky (half size)", "Blocky (a third)", "Blocky (a quarter)"])
+            imgui.text_disabled("Shown when the game is played (the editor's view stays standard).")
 
     def export_fields(self, engines, names):
         imgui.separator_text("Export")
