@@ -31,6 +31,7 @@ import traceback
 import numpy as np
 
 from andopy_gui import controls, imgui, procgen, scene
+from procibattle import shields
 from andopy_gui.maker import activities as work
 from andopy_gui.maker import climate as clim
 from andopy_gui.maker import factory as works_mod
@@ -118,6 +119,10 @@ class Player:
         self.game, self.spec = game, spec
         self.max_health = float(spec.get("health", 100))
         self.health = self.max_health
+        w = spec.get("ward")   # a shield spell: {"capacity", "duration", "cooldown"}, or None for none
+        self.ward = shields.Shield.spell(float(w.get("capacity", 40)), duration=float(w.get("duration", 8)),
+                                         cooldown=float(w.get("cooldown", 12)), radii=(0.8, 1.1, 0.8),
+                                         centre=(0.0, 1.0, 0.0)) if w else None
         self.gold, self.keys, self.items = 0, set(), []
         self.level = 1
         self.bonus = 0.0
@@ -134,6 +139,11 @@ class Player:
     def hurt(self, amount, by=None):
         if not self.alive or self.game.state != "play":
             return
+        if self.ward is not None and self.ward.up and getattr(by, "pos", None) is not None:
+            amount = self.game.bubbles.strike(self.ward, scene.translate(*self.pos), amount,
+                                              np.asarray(by.pos, dtype=np.float32) + (0, 1.0, 0))
+            if amount <= 0:
+                return
         self.health -= amount
         self.hurt_t = 0.35
         self.game.play("hurt", 0.7, random.uniform(0.95, 1.05))
@@ -213,6 +223,7 @@ class Game:
         self.scripts = Scripts(project)
         self.flags = {}
         self.player = Player(self, project.player)
+        self.bubbles = procgen.Shields()      # draws the player's ward, if the game gives one
         self.ships = ships_mod.Hangar(self)  # maker.ships: the player's ship, shipyards and blueprints
         self.player_team = TEAM
         self.mode = modes.make(project.mode, self)
@@ -706,6 +717,11 @@ class Game:
         self.level.movers.step(dt)
         self._doors()
         self.fx.step(dt)
+        ward = self.player.ward
+        if ward is not None:
+            ward.step(dt)
+            self.bubbles.step(dt)
+            self.bubbles.react(ward, scene.translate(*self.player.pos), self.fx)
         if self.weather is not None:
             self.weather.step(dt, self.cam.position)
             if self.weather.struck:      # thunder, later the further off the bolt
@@ -1003,6 +1019,9 @@ class Game:
             if not o["done"] and (o["kind"] != "reach" or self.objectives_done()) and \
                     self.project.levels[self.index]["goal"] == "objectives":
                 self.draw_beacon(r, _np(o["pos"]), (1.0, 0.8, 0.3))
+        if self.player.ward is not None and self.project.mode in ("first_person", "third_person"):
+            self.bubbles.draw(r, self.player.ward, scene.translate(*self.player.pos),
+                              visible=0.14 if self.project.mode == "first_person" else None)
         self.fx.draw(r)
         if self.weather is not None:
             self.weather.draw(r)
@@ -1040,6 +1059,11 @@ class Game:
             imgui.progress_bar(max(0.0, p.health) / max(1.0, p.max_health), (220, 0),
                                f"{max(0, int(p.health))} / {int(p.max_health)}")
             imgui.pop_style_color()
+            w = p.ward
+            if w is not None:
+                imgui.text(f"Ward {int(w.value)}   {w.left:.0f} s" if w.up else
+                           ("Ward ready" + ("" if self.keys.touch else " (G)")) if w.ready else
+                           f"Ward in {w.cooldown_left:.0f} s")
             c = self.climate or self.block_ice
             if c is not None and c.hazards:
                 hot = c.cause == "heat" and p.warmth < 100

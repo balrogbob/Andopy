@@ -6,10 +6,12 @@ Behind the chapel, steps lead down into an old crypt: a generated dungeon whose 
 doors are placed by procibattle.encounters.
 
 Left thumb: walk (push further to run). Right thumb: turn the camera. ATTACK swings your weapon, TALK
-speaks to whoever is near (or picks things up, or opens a door), and the bag opens your inventory. Keys: WASD
-to walk, Q/E to turn the camera, space to attack, F to talk, I for the bag, J for the journal. With keyboard and
-mouse (on the menu: Chromebooks and PCs) the mouse turns the camera, the left button attacks and the right button
-talks; Esc frees the mouse.
+speaks to whoever is near (or picks things up, or opens a door), WARD casts a shield spell: a bubble of blue
+force that takes the blows (they burst on it in blue flame) until it breaks or fades, then needs a while to
+come back. The bag opens your inventory. Keys: WASD to walk, Q/E to turn the camera, space to attack, F to
+talk, R for the ward, I for the bag, J for the journal. With keyboard and mouse (on the menu: Chromebooks and
+PCs) the mouse turns the camera, the left button attacks, the right button talks and the middle one casts the
+ward; Esc frees the mouse.
 
 Talk to the guard by the well for the quest; the merchant sells potions, the smith sharpens your weapon,
 the priest heals you (and has a task of his own, down in the crypt), and the innkeeper of the tavern north of
@@ -31,7 +33,7 @@ import random
 import numpy as np
 from andopy_gui import controls, gl, imgui, procgen, scene, talk, touch
 import andopy_texel as tx
-from procibattle import encounters, rpg, story, voices, work
+from procibattle import encounters, rpg, shields, story, voices, work
 
 CLASSES = {  # archetype, hit points, damage, seconds between swings, about
     "knight": (140, 12, 0.9, "Heavy armour and a sword: hard to kill."),
@@ -159,12 +161,14 @@ ui = imgui.Renderer(view)
 pad = touch.layer(view)
 attack_btn = pad.button((0.8, 0.62, 1, 1), name="attack")
 talk_btn = pad.button((0.8, 0.38, 1, 0.6), name="talk")
+ward_btn = pad.button((0.62, 0.72, 0.8, 1), name="ward")
 move = pad.stick((0, 0.3, 0.45, 1), radius=70)
 look = pad.drag((0.45, 0.1, 1, 1))
 cam = scene.Camera(fov=60, near=0.2, far=300)
 ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse turns the camera, locked in play)
 keys, tapped = ctl.held, ctl.tapped  # keys held now; keys pressed since the last frame
 gpu = {}
+bubbles = procgen.Shields()  # draws the ward (its GL parts are made the first time it's drawn)
 game = {"state": "menu", "choice": 0, "voices": 0, "look": 0, "blocky": False, "time": 0.0, "npcs": [], "bandits": [],
         "wolves": [], "carrying": False, "inside": None}  # inside: None (the village), "tavern" or "crypt"
 sounds = {}  # looping sounds playing now: the air, the weather
@@ -474,7 +478,9 @@ def new_game(cls):
                 msg_t=0.0, journal=False, moving=0.0, t=0.0, bandits=[], wolves=[], kills=0, step_t=0.0, weather_t=0.0,
                 finds=[], skills=work.Skills(), pack={}, pickaxe=False, job=None,
                 works=[{"source": src, "pos": np.array([x, height(x, z), z]), "down": 0.0}
-                       for src, x, z in QUARRY + HERBS])
+                       for src, x, z in QUARRY + HERBS],
+                ward=shields.Shield.spell(50, duration=10.0, cooldown=14.0, radii=(0.9, 1.2, 0.9),
+                                          centre=(0.0, 1.0, 0.0)))
     stock_crypt()
     rng = random.Random(5)
     for k in range(5):
@@ -930,9 +936,13 @@ def step_foes(dt):
             if b["t"] > length * 0.5 and not b["struck"]:
                 b["struck"] = True
                 if d < b["reach"]:
-                    s["hp"] -= b["dmg"]
-                    s["hurt"] = 0.3
-                    sound("hurt", volume=0.7)
+                    dmg = b["dmg"]
+                    if s["ward"].up:  # the ward takes it on the side the blow came from
+                        dmg = bubbles.strike(s["ward"], scene.translate(*s["pos"]), dmg, b["pos"] + (0, 1.0, 0))
+                    if dmg > 0:
+                        s["hp"] -= dmg
+                        s["hurt"] = 0.3
+                        sound("hurt", volume=0.7)
             if b["t"] >= length:
                 b["state"], b["cool"] = "chase", 0.8
 
@@ -977,6 +987,13 @@ def step(dt):
             sound(f"footstep_{ground_kind(s['pos'])}", volume=0.35)
     else:
         s["moving"] = 0.0
+    # the ward
+    ward = s["ward"]
+    if (ward_btn.pressed or ctl.tap(2, "r")) and not talking and s["inside"] != "tavern" and not ward.cast():
+        say("The ward is up" if ward.up else f"The ward returns in {ward.cooldown_left:.0f} s")
+    ward.step(dt)
+    bubbles.step(dt)
+    bubbles.react(ward, scene.translate(*s["pos"]), gpu["fx"])
     # attacking
     rig = character(s["cls"])
     swing = attack_btn.pressed or ctl.down(1) or "space" in keys or "space" in tapped
@@ -1499,6 +1516,8 @@ def draw_crypt(f, hero):
         x, y, z = relic()["pos"]
         gpu["relic"].draw(r, procgen.yaw_matrix(x, y + 0.8 + 0.08 * math.sin(s["time"] * 2), z, s["time"] * 50, 1.6))
     characters(lk, r, lambda r: (draw_foes(r, s["crypt_foes"]), draw_hero(r, hero)))
+    bubbles.draw(r, s["ward"], scene.translate(*s["pos"]))
+    gpu["fx"].draw(r)
     r.end()
 
 
@@ -1540,6 +1559,8 @@ def draw_world(f, hero):
         gpu["chest"].draw(r, procgen.yaw_matrix(*STRONGBOX, 200, 2.2))
     characters(lk, r, lambda r: (draw_people(r, s["npcs"]), draw_foes(r, s["bandits"] + s["wolves"]),
                                  draw_hero(r, hero)))
+    if s["state"] != "menu":
+        bubbles.draw(r, s["ward"], scene.translate(*s["pos"]))
     gpu["fx"].draw(r)
     w.draw(r)
     r.end()
@@ -1553,7 +1574,10 @@ def hud(f):
     near = s["near"][0] if isinstance(s["near"], tuple) else s["near"]
     talk = {"chest": "TAKE", "in": "ENTER", "down": "DESCEND", "out": "LEAVE", "loot": "OPEN", "relic": "TAKE",
             "door": "LOCKED"}.get(near, "TALK")
-    for btn, label, show in ((attack_btn, "ATTACK", s["inside"] != "tavern"), (talk_btn, talk, near is not None)):
+    ward = s["ward"]
+    ward_label = "WARD" if ward.ready else ("UP" if ward.up else f"{ward.cooldown_left:.0f}s")
+    for btn, label, show in ((attack_btn, "ATTACK", s["inside"] != "tavern"), (talk_btn, talk, near is not None),
+                             (ward_btn, ward_label, s["inside"] != "tavern")):
         if show and not ctl.touch and btn is talk_btn:      # no buttons on the screen: say what the right one does
             dl.add_text((f.width / 2 - 70, f.height * 0.8), imgui.color_u32(1, 1, 1, 0.9), f"Right click: {label}")
         elif show and ctl.touch:
@@ -1584,6 +1608,10 @@ def hud(f):
     imgui.progress_bar(max(0, s["hp"]) / s["max_hp"], (200 * pad.scale, 0), f"{max(0, int(s['hp']))} / {s['max_hp']}")
     imgui.pop_style_color()
     imgui.text(f"Gold {s['gold']}   Potions {s['potions']}")
+    if ward.up:
+        imgui.text(f"Ward {int(ward.value)}   {ward.left:.0f} s")
+    elif not ward.ready:
+        imgui.text(f"Ward in {ward.cooldown_left:.0f} s")
     under_way = s["st"].journal.ids("active", "ready")
     for qid in under_way:  # what each quest wants next (the journal, J, has the rest)
         imgui.text(todo(qid))

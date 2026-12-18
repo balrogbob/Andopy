@@ -531,6 +531,18 @@ class Editor:
         _, a["rate"] = imgui.drag_float("Seconds between", float(a.get("rate", 0.5)), 0.01, 0.1, 3.0, "%.2f")
         if a["kind"] == "melee":
             _, a["range"] = imgui.drag_float("Reach", float(a.get("range", 1.8)), 0.05, 0.5, 6.0, "%.1f m")
+        if d["mode"] in ("first_person", "third_person"):
+            changed, want = imgui.checkbox("Ward (a shield spell)", p.get("ward") is not None)
+            if changed:
+                p["ward"] = {"capacity": 40, "duration": 8.0, "cooldown": 12.0} if want else None
+            w = p.get("ward")
+            if w:
+                _, w["capacity"] = imgui.drag_float("Ward strength", float(w.get("capacity", 40)), 0.5, 5.0, 500.0,
+                                                    "%.0f")
+                _, w["duration"] = imgui.drag_float("Ward lasts", float(w.get("duration", 8)), 0.1, 1.0, 60.0,
+                                                    "%.1f s")
+                _, w["cooldown"] = imgui.drag_float("Ward returns after", float(w.get("cooldown", 12)), 0.1, 0.0,
+                                                    120.0, "%.1f s")
         if d["mode"] == "third_person":
             self.model_fields("player", p, "model")
         if d["mode"] == "first_person":

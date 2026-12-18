@@ -112,6 +112,7 @@ class Walker(Mode):
         self.fire = self.own(pad.button((0.8, 0.6, 1, 1), name="fire"))
         self.use_btn = self.own(pad.button((0.8, 0.35, 1, 0.58), name="use"))
         self.move = self.own(pad.stick((0, 0.3, 0.45, 1), radius=70))
+        self.ward_btn = self.own(pad.button((0.62, 0.72, 0.8, 1), name="ward")) if game.player.ward else None
         self.look = self.own(pad.drag((0.45, 0.12, 1, 1)))
         self.cool, self.bob, self.step_t, self.moving = 0.0, 0.0, 0.0, 0.0
         self.swing = 0.0
@@ -174,6 +175,10 @@ class Walker(Mode):
             if self.use_btn.pressed or k.tap("f", 3):
                 g.use()
             return
+        ward = g.player.ward
+        if ward is not None and ((self.ward_btn is not None and self.ward_btn.pressed) or k.tap("g", 2)) \
+                and not ward.cast():
+            g.say("The ward is up" if ward.up else f"The ward returns in {ward.cooldown_left:.0f} s")
         a = g.project.player["attack"]
         self.cool -= dt
         self.swing = max(0.0, self.swing - dt)
@@ -193,13 +198,19 @@ class Walker(Mode):
         shoots = w["role"] != "melee" if w is not None else self.game.project.player["attack"].get("kind") == "bolt"
         self.button(dl, self.fire, "FIRE" if shoots else "HIT")
         self.button(dl, self.use_btn, "USE")
+        ward = self.game.player.ward
+        if self.ward_btn is not None:
+            self.button(dl, self.ward_btn, "WARD" if ward.ready else ("UP" if ward.up else
+                                                                      f"{ward.cooldown_left:.0f}s"))
 
 
 class FirstPerson(Walker):
     help = ("Left thumb: move. Right thumb: look. FIRE attacks, USE talks, opens and picks up. "
-            "Keys: WASD or arrows, Q/E to turn (or drag with the mouse), space to attack, F to use.")
+            "Keys: WASD or arrows, Q/E to turn (or drag with the mouse), space to attack, F to use. "
+            "If the game gives you a ward, WARD (G) raises it.")
     mouse_help = ("WASD or the arrows move; the mouse looks. Left click (or space) attacks, right click (or F) "
-                  "talks, opens and picks up. Esc frees the mouse; click to take it back.")
+                  "talks, opens and picks up, the middle button (or G) raises a ward if you have one. Esc frees "
+                  "the mouse; click to take it back.")
 
     def __init__(self, game):
         super().__init__(game)
@@ -260,9 +271,11 @@ class FirstPerson(Walker):
 
 class ThirdPerson(Walker):
     help = ("Left thumb: walk. Right thumb: turn the camera. HIT attacks, USE talks, opens and picks up. "
-            "Keys: WASD to walk, Q/E to turn the camera (or drag with the mouse), space to attack, F to use.")
+            "Keys: WASD to walk, Q/E to turn the camera (or drag with the mouse), space to attack, F to use. "
+            "If the game gives you a ward, WARD (G) raises it.")
     mouse_help = ("WASD walks; the mouse turns the camera. Left click (or space) attacks, right click (or F) "
-                  "talks, opens and picks up. Esc frees the mouse; click to take it back.")
+                  "talks, opens and picks up, the middle button (or G) raises a ward if you have one. Esc frees "
+                  "the mouse; click to take it back.")
 
     def __init__(self, game):
         super().__init__(game)

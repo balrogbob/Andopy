@@ -646,7 +646,7 @@ class Game:
                  (self.map.zones.get(self.map.zone[self.pos[1]][self.pos[0]] or "", {}).get("biome", "plains")))
         self.fight = {"b": b, "foes": foes, "boss": boss, "events": [], "wait": 0.6, "phase": "events",
                       "actor": None, "action": None, "anim": {}, "floats": [], "log": [], "spoils": None,
-                      "biome": biome, "t": 0.0}
+                      "biome": biome, "t": 0.0, "ward_hits": {}, "flares": []}
         self.mode, self.path, self.then = "battle", [], None
         names = ", ".join(f.name for f in b.foes)
         self.fight["log"].append(f"{names} {'appears' if len(b.foes) == 1 else 'appear'}!")
@@ -704,6 +704,11 @@ class Game:
         elif t == "damage":
             F["anim"][e["target"]] = ("hit", F["t"])
             x, y = self._spot(b.get(e["target"]))
+            if e.get("warded"):   # the blow bursts on the ward in blue flame
+                F["ward_hits"][e["target"]] = F["t"]
+                F["flares"].append((e["target"], F["t"], "shield_flare"))
+                procgen.play("ward_hit", 0.7)
+                F["floats"].append((x - 0.03, y - 0.05, f"-{e['warded']}", (0.5, 0.8, 1), F["t"]))
             F["floats"].append((x, y, str(e["amount"]) + ("!" if e.get("crit") else ""),
                                 (1, 0.9, 0.3) if e.get("weak") or e.get("crit") else (1, 1, 1), F["t"]))
         elif t in ("heal", "mana"):
@@ -717,6 +722,12 @@ class Game:
         elif t == "miss":
             x, y = self._spot(b.get(e["target"]))
             F["floats"].append((x, y, "miss", (0.8, 0.8, 0.8), F["t"]))
+        elif t == "status" and e["status"] == "ward":
+            if e["on"]:
+                procgen.play("ward_cast", 0.6)
+            elif e.get("broke"):
+                F["flares"].append((e["target"], F["t"], "shield_break"))
+                procgen.play("ward_break", 0.7)
 
     def _spot(self, fighter):
         """Where a fighter stands on the battle screen, as fractions of the screen."""
@@ -1101,10 +1112,54 @@ class Game:
             if F["actor"] is x and F["phase"] in ("choose", "target"):
                 dl.add_triangle_filled((sx - 7 * scale, sy - 110 * scale), (sx + 7 * scale, sy - 110 * scale),
                                        (sx, sy - 100 * scale), col(1, 0.9, 0.3))
+            if "ward" in x.status and x.alive:
+                self._draw_ward(dl, x, sx, sy, scale)
+        self._draw_flares(dl, f, scale)
         fg = imgui.get_foreground_draw_list()
         for px, py, text, c, t0 in F["floats"]:
             k = F["t"] - t0
             fg.add_text((px * f.width - 8, py * f.height - 70 * scale - k * 40 * scale), col(*c, 1 - k / 1.2), text)
+
+    def _ward_art(self):
+        """The ward's bubble (plain, and lit on the side blows come from) as textures: made once, in GL."""
+        if getattr(self, "_ward", None) is None:
+            from procibattle import shields
+            self._ward = {"plain": procgen.image_texture(shields.bubble_sprite(128)),
+                          "lit": procgen.image_texture(shields.bubble_sprite(128, hit=(-0.6, 0.0)))}
+        return self._ward
+
+    def _draw_ward(self, dl, x, sx, sy, scale):
+        """A hex bubble round a warded fighter, faint while it waits and bright where a blow just landed."""
+        F = self.fight
+        art = self._ward_art()
+        r = (56 if x.side == "party" else 48) * scale
+        cy = sy - 36 * scale
+        pulse = 0.75 + 0.1 * math.sin(F["t"] * 3.0)
+        dl.add_image(art["plain"].id, (sx - r, cy - r), (sx + r, cy + r), (0, 1), (1, 0), col(1, 1, 1, pulse))
+        hit = F["ward_hits"].get(x.id)
+        if hit is not None and F["t"] - hit < 0.8:
+            dl.add_image(art["lit"].id, (sx - r, cy - r), (sx + r, cy + r), (0, 1), (1, 0),
+                         col(1, 1, 1, 1 - (F["t"] - hit) / 0.8))
+
+    def _draw_flares(self, dl, f, scale):
+        """Blue flame where blows strike a ward, and the burst when one shatters."""
+        F = self.fight
+        b = F["b"]
+        keep = []
+        for fid, t0, name in F["flares"]:
+            sheet = procgen.effect(name)
+            k = int((F["t"] - t0) * sheet.fps)
+            if k >= sheet.count:
+                continue
+            keep.append((fid, t0, name))
+            px, py = self._spot(b.get(fid))
+            sx, sy = px * f.width, py * f.height - 36 * scale
+            if name == "shield_flare":     # on the side facing the other team
+                sx += (-44 if b.get(fid).side == "party" else 44) * scale
+            r = (40 if name == "shield_flare" else 90) * scale
+            u0, v0, u1, v1 = sheet.rects[k]
+            dl.add_image(sheet.texture.id, (sx - r, sy - r), (sx + r, sy + r), (u0, v1), (u1, v0))
+        F["flares"] = keep
 
     def battle_menu(self, f):
         F = self.fight

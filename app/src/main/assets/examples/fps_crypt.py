@@ -2,9 +2,11 @@
 generator and kit, drawn with andopy_gui.procgen). The creatures, your staff and the arms that hold it,
 the sparks, the blood and cracks on the floor, every sound and the music are generated too.
 
-Left thumb: move. Right thumb: look. FIRE casts a bolt from your staff, USE opens chests.
+Left thumb: move. Right thumb: look. FIRE casts a bolt from your staff, USE opens chests, WARD raises a
+bubble of blue force round you for a few seconds: blows and spikes burst against it in blue flame until it
+breaks, then it needs time to come back.
 Keyboard and mouse (pick it on the menu; Chromebooks and PCs): WASD or arrows to move, the mouse to look,
-left button or space to fire, right button or F to use; Esc frees the mouse.
+left button or space to fire, right button or F to use, middle button or R for the ward; Esc frees the mouse.
 Find the stairs down (the minimap marks them once you've seen them) to go deeper.
 """
 import math
@@ -14,7 +16,7 @@ import numpy as np
 from andopy_gui import controls, gl, imgui, procgen, scene, touch
 from andopy_gui import hud as hudkit
 import andopy_texel as tx
-from procibattle import adaptive
+from procibattle import adaptive, shields
 from procibattle import dungeon as layouts
 from procibattle.kits import dungeon as kit
 from procibattle.mesh import Mesh as PMesh
@@ -41,6 +43,7 @@ ui = imgui.Renderer(view)
 pad = touch.layer(view)
 fire_btn = pad.button((0.8, 0.6, 1, 1), name="fire")      # buttons first: they win over the look area
 use_btn = pad.button((0.8, 0.35, 1, 0.58), name="use")
+ward_btn = pad.button((0.62, 0.72, 0.8, 1), name="ward")
 move = pad.stick((0, 0.3, 0.45, 1), radius=70)
 look = pad.drag((0.45, 0.12, 1, 1))
 cam = scene.Camera(fov=72, near=0.03, far=40)
@@ -193,6 +196,8 @@ def new_level(variant, seed, depth):
                 fx=procgen.Effects(), step_t=0.0, numbers=hudkit.DamageNumbers(seed=seed), arcs=hudkit.DamageArcs(),
                 spread=hudkit.Spread(rest=6, most=26), hit_t=0.0, kill=False)
     game.setdefault("hp", 100)
+    game.setdefault("ward", shields.Shield.spell(45, duration=8.0, cooldown=12.0, radii=(0.8, 1.1, 0.8),
+                                                 centre=(0.0, 1.0, 0.0)))
     game["ghost"] = hudkit.GhostBar(game["hp"], 100)
     game.setdefault("gold", 0)
     say(f"Depth {depth}: {variant}. Find the stairs down.")
@@ -287,6 +292,13 @@ def step(dt):
                 s["seen"].add((x, y))
     # fire
     s["cool"] -= dt
+    ward = s["ward"]
+    if ward_btn.pressed or ctl.tap(2, "r"):
+        if not ward.cast():
+            say(f"The ward returns in {ward.cooldown_left:.0f} s" if not ward.up else "The ward is up")
+    ward.step(dt)
+    gpu["bubbles"].step(dt)
+    gpu["bubbles"].react(ward, scene.translate(*s["pos"]), s["fx"])
     if (fire_btn.held or ctl.down(1) or "space" in keys or "space" in tapped) and s["cool"] <= 0:
         pitch = math.radians(s["pitch"])
         aim = np.array([-math.sin(yaw) * math.cos(pitch), math.sin(pitch), -math.cos(yaw) * math.cos(pitch)])
@@ -378,7 +390,8 @@ def step(dt):
                     foe["struck"] = True
                     if dist < 1.8:
                         s["arcs"].add(foe["pos"], s["pos"], foe["dmg"])
-                        hurt(foe["dmg"], f"A {FOES[foe['kind']][1].replace('_', ' ')} hits you")
+                        hurt(foe["dmg"], f"A {FOES[foe['kind']][1].replace('_', ' ')} hits you",
+                             foe["pos"] + (0, 1.0, 0))
                 if foe["t"] >= length:
                     foe["state"], foe["cool"] = "chase", 0.6
     hunting = [f for f in s["foes"] if f["state"] in ("chase", "attack")]
@@ -406,7 +419,7 @@ def step(dt):
             procgen.play("trap_spikes", 0.6, at=sp["m"][:3, 3], camera=cam, reach=14)
         sp["up"] = up
         if sp["up"] and here == sp["cell"]:
-            hurt(25 * dt, "Spikes!")
+            hurt(25 * dt, "Spikes!", s["pos"] - (0, 1.0, 0))
     # pick things up, open chests, leave
     for gp in list(s["gold_piles"]):
         if np.linalg.norm(gp["pos"] - s["pos"]) < 1.0:
@@ -449,7 +462,11 @@ def step(dt):
         procgen.play("death_cry", 0.9, 0.8)
 
 
-def hurt(amount, text):
+def hurt(amount, text, source=None):
+    if game["ward"].up and source is not None:   # the ward takes the blow on the side it came from
+        amount = gpu["bubbles"].strike(game["ward"], scene.translate(*game["pos"]), amount, source)
+        if amount <= 0:
+            return
     game["hp"] -= amount
     if amount >= 1 or game["hurt"] <= 0:
         procgen.play("hurt", 0.7, random.uniform(0.95, 1.05))
@@ -521,6 +538,7 @@ def draw_world(f):
     for fl in s["flashes"]:
         r.draw(gpu["ball"], scene.translate(*fl["pos"]) @ scene.scale(0.3 * fl["t"] / 0.25 + 0.05), None,
                (0.45, 0.7, 1.0), glow=1.0)
+    gpu["bubbles"].draw(r, s["ward"], scene.translate(*s["pos"]), visible=0.14)  # you stand inside it
     s["fx"].draw(r)
     # the staff in your hands, in front of the camera and never inside a wall
     gpu["staff"].draw(r)
@@ -560,7 +578,9 @@ def hud(f):
         hudkit.marker(dl, cam, f, spot, "STAIRS", (90, 240, 120), far)
     half = min(170.0, w * 0.2)
     hudkit.compass(dl, (cx - half, 8, cx + half, 32), look_yaw, stairs, (s["pos"][0], s["pos"][2]))
-    for btn, label in ((fire_btn, "FIRE"), (use_btn, "USE")) if ctl.touch else ():
+    ward = s["ward"]
+    ward_label = "WARD" if ward.ready else ("UP" if ward.up else f"{ward.cooldown_left:.0f}s")
+    for btn, label in ((fire_btn, "FIRE"), (use_btn, "USE"), (ward_btn, ward_label)) if ctl.touch else ():
         x0, y0, x1, y1 = btn.rect()
         dl.add_circle_filled(((x0 + x1) / 2, (y0 + y1) / 2), min(x1 - x0, y1 - y0) * 0.35,
                              imgui.color_u32(1, 1, 1, 0.25 if btn.held else 0.12))
@@ -592,6 +612,11 @@ def hud(f):
     (x0, y0), (x1, y1) = imgui.get_item_rect_min(), imgui.get_item_rect_max()
     hudkit.bar(imgui.get_window_draw_list(), (x0 + 2, y0 + 2, x1 - 2, y1 - 2), s["ghost"].fraction,
                s["ghost"].ghost_fraction, segments=10, label=f"{max(0, int(s['hp']))} / 100")
+    if ward.up:
+        imgui.text(f"Ward {int(ward.value)}   {ward.left:.0f} s")
+    else:
+        imgui.text("Ward ready" + ("" if ctl.touch else " (R)") if ward.ready
+                   else f"Ward in {ward.cooldown_left:.0f} s")
     if s["msg_t"] > 0:
         imgui.text(s["msg"])
     if s.get("near_chest") is not None:
@@ -609,6 +634,7 @@ def centred_window(f, title, width=360):
 def draw(f):
     if not gpu:
         gpu["ball"] = scene.Mesh.sphere(1.0, 10, 6)
+        gpu["bubbles"] = procgen.Shields()
     dt = min(f.dt, 0.05)
     if "tune" in music:
         music["tune"].update(dt if game.get("state") == "play" else 0.0)
@@ -643,9 +669,9 @@ def draw(f):
         if menu["look"]:
             _, menu["blocky"] = imgui.checkbox("blocky creatures", menu["blocky"])
         controls.option(ctl)
-        imgui.text_wrapped("Left thumb moves, right thumb looks. FIRE and USE are on the right." if ctl.touch else
-                           "WASD moves, the mouse looks. Left button fires, right button (or F) uses. "
-                           "Esc frees the mouse.")
+        imgui.text_wrapped("Left thumb moves, right thumb looks. FIRE, USE and WARD are on the right." if ctl.touch
+                           else "WASD moves, the mouse looks. Left button fires, right button (or F) uses, "
+                           "middle button (or R) raises a ward. Esc frees the mouse.")
         if imgui.button("Descend", (-1, 48)):
             game.clear()
             game.update(state="loading", loading=(layouts.VARIANTS[menu["variant"]], menu["seed"], 1))
@@ -663,6 +689,7 @@ def draw(f):
         imgui.text(f"You reached depth {game['depth']} with {game['gold']} gold.")
         if imgui.button("Try again", (-1, 48)):
             game.pop("loader", None)
+            game.pop("ward", None)
             game.update(state="loading", loading=(game["variant"], game["seed"], game["depth"]), hp=100)
         if imgui.button("Menu", (-1, 40)):
             game.clear()

@@ -439,6 +439,13 @@ raised again with a note naming the step.
 - `fx = procgen.Effects()`; `fx.spawn("explosion", pos, size)` plays once; `fire = fx.spawn("fire", pos,
   1.5, hold=1e9, anchor=0)` loops until `fx.stop(fire)` (smoke, dust, sparks, debris, impact,
   muzzle_flash, splash, scorch, tracer too). Each frame `fx.step(dt)`; `fx.draw(r)` after the opaque things.
+- Force fields: `bubbles = procgen.Shields()` draws `procibattle.shields.Shield`s as blue hex-grid ovals.
+  `ward = shields.Shield.spell(45, duration=8, cooldown=12, radii=(0.8, 1.1, 0.8), centre=(0, 1, 0))`,
+  `ward.cast()`; a ship's: `shields.Shield.ship(capacity, radii=r, centre=c)` with
+  `c, r = shields.fit_box(*static.bounds)` (unseen until hit). `left = bubbles.strike(shield, matrix,
+  damage, source=pos)` returns what gets through; `shield.hit(direction, strength)` only lights it. Each
+  frame `shield.step(dt)`, `bubbles.step(dt)`, `bubbles.react(shield, matrix, fx)` (sounds, shield_flare
+  and shield_break effects), then `bubbles.draw(r, shield, matrix, visible=0.14)` after the opaque things.
 - `marks = procgen.Decals(["blood_splat", "scorch", "puddle"])`; `marks.add(name, x, z, y, size)` lays one
   on the ground (`normal=` for walls); `marks.draw(r)`. Old ones go past `limit`.
 - `procgen.SpriteSheet(frames, blend="alpha"|"additive")` and `r.sprites(sheet, centres, sizes, frames,
@@ -597,7 +604,9 @@ world point's pixel (health bars and names with imgui's draw lists).
   (a maker space game), `farhaul_traders.py` (a maker space game with trade on) and
   `galactic_dominion.py` (a galactic RTS on `procibattle.dominion`, the rules with no graphics: a
   galaxy, a system and a planet view, four races with their own ships and buildings, AI rivals by
-  race and difficulty), and `apexridge_racing.py` (racing on `procibattle.racetrack`: a generated
+  race and difficulty, shields lit where shots land, research with `world.research(faction, tech)` and
+  shipyard designs trained by name after `world.add_design(faction, design)`), and `apexridge_racing.py`
+  (racing on `procibattle.racetrack`: a generated
   track, its land and scenery, cars as Rigs whose wheels roll and steer, AI drivers, laps and places,
   and an engine loop whose pitch follows the revs), and `mossmere_leap.py` (a 2D platformer on
   `procibattle.platformer`, drawn with a draw list: static tiles baked into 1024 px pieces, blocks,

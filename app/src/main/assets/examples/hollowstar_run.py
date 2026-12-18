@@ -1,7 +1,8 @@
 """Hollowstar Run: a space game made with the Game Maker's Space mode. Fly the Tern between eight star
 systems joined by jump gates. Shoot asteroids for ore and sell it at mining stations, fight raiders for
 credits and blueprints, and dock at a shipyard to refit your ship or buy a better one. The raiders get
-bolder the further you jump from home; their flagship waits in the furthest system.
+bolder the further you jump from home; their flagship waits in the furthest system. Every ship's shield is
+an unseen oval round it until a shot lands: then a hex grid of blue light ripples out from the hit.
 
 Keys: W/S throttle, A/D turn, Space fire, F dock or jump, Shift cruise, Tab next target, M the galaxy map.
 On a phone: the stick flies, FIRE shoots, USE docks or jumps, CRUISE speeds you up when no raider is near.

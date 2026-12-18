@@ -51,7 +51,7 @@ __all__ = ["build", "kits", "texture", "atlas_pixels", "Static", "Rig", "Rendere
            "Loader", "audio", "samples", "sound", "play", "Music", "SpriteSheet", "effect", "Effects", "Decals",
            "Weather", "Sky", "Water", "landscape", "Terrain", "Viewmodel", "Lod", "lod_chain", "wreck", "emblem_image",
            "flag_image", "image_texture", "nav", "sheet2d_image", "Sheet2D", "Sheets2D",
-           "Cutscene", "AdaptiveMusic"]
+           "Cutscene", "AdaptiveMusic", "Shields"]
 
 
 def _pb():
@@ -1315,6 +1315,188 @@ class Effects:
                       [sheet.frame_at(fx["t"]) if fx["hold"] or not sheet.loop else
                        min(int(fx["t"] * sheet.fps), sheet.count - 1) for fx in fxs],
                       [fx["color"] for fx in fxs], anchor=[fx["anchor"] for fx in fxs])
+
+
+class Shields:
+    """Force fields from procibattle.shields drawn round ships and casters: a hex-cell bubble, additive
+    and see-through, bright at its edges, with ripples and a flash spreading from every hit. A ship's
+    shield (Shield.ship) is invisible until struck; a ward (Shield.spell) shows faintly while up.
+
+        bubbles = procgen.Shields()
+        shield = shields.Shield.ship(120, radii=(3, 1.5, 6))      # from procibattle.shields
+        passed = bubbles.strike(shield, ship_matrix, damage, source=attacker_pos)   # shield takes what it can
+        each frame: shield.step(dt); bubbles.react(shield, ship_matrix, fx, camera)  # sounds, flares
+        between renderer.begin and end: bubbles.draw(r, shield, ship_matrix)
+
+    The bubble is the shield's unit sphere scaled by shield.radii, moved to shield.centre, then placed
+    by the owner's matrix (position, turn and size), so it turns with the ship."""
+
+    def __init__(self, level=3):
+        self.level = level
+        self._gl = None
+        self.time = 0.0
+
+    def _ready(self):
+        if self._gl is None:
+            from procibattle import shields
+            h = shields.hex_sphere(self.level)
+            mesh = scene.Mesh(h["positions"], h["normals"], h["uvs"], h["colors"], h["indices"])
+            self._gl = (scene.Shader(_SHIELD_VS, _SHIELD_FS), mesh)
+        return self._gl
+
+    @staticmethod
+    def bubble(shield, matrix=None):
+        """The bubble's model matrix: the owner's matrix, then the shield's centre and radii."""
+        m = scene.identity() if matrix is None else np.asarray(matrix, dtype=np.float32)
+        return m @ scene.translate(*shield.centre) @ scene.scale(*shield.radii)
+
+    def local(self, shield, matrix, point):
+        """A world point's direction on the shield (a unit vector in the bubble's own frame)."""
+        inv = np.linalg.inv(self.bubble(shield, matrix))
+        d = (inv @ np.append(np.asarray(point, dtype=np.float32), 1.0))[:3]
+        n = float(np.linalg.norm(d))
+        return tuple(float(v) for v in (d / n if n > 1e-6 else np.array((0.0, 0.0, 1.0))))
+
+    def surface(self, shield, matrix, direction):
+        """The world point on the bubble for a local direction."""
+        return (self.bubble(shield, matrix) @ np.append(np.asarray(direction, dtype=np.float32), 1.0))[:3]
+
+    def strike(self, shield, matrix, damage, source=None):
+        """A blow from `source` (the attacker or the shot, a world point): the shield soaks what it can
+        on the side facing it. Returns the damage that gets through."""
+        d = self.local(shield, matrix, source) if source is not None else (0.0, 0.0, 1.0)
+        return shield.absorb(damage, d)
+
+    def react(self, shield, matrix, fx=None, camera=None, size=None, sounds=True, volume=0.8, reach=60.0):
+        """Plays the shield's events since the last call: its sound for each, a shield_flare (Effects)
+        where a hit landed and a shield_break when it gives way. size: the flare's size (default a
+        third of the bubble's smallest radius times the owner's scale, at least 0.6)."""
+        events = shield.pop_events()
+        if not events:
+            return events
+        m = self.bubble(shield, matrix)
+        centre = m[:3, 3].copy()
+        span = float(np.min(np.linalg.norm(m[:3, :3], axis=0)))
+        for name, d in events:
+            at = self.surface(shield, matrix, d) if d is not None else centre
+            if fx is not None and name == "hit":
+                fx.spawn("shield_flare", at, size or max(0.6, span * 0.7))
+            elif fx is not None and name == "break":
+                fx.spawn("shield_break", centre, span * 2.4)
+            snd = shield.sound(name)
+            if sounds and snd:
+                play(snd, volume, at=at if camera is not None else None, camera=camera, reach=reach)
+        return events
+
+    def step(self, dt):
+        """Moves the shimmer on (call once a frame; shields themselves step with shield.step(dt))."""
+        self.time += dt
+
+    def draw(self, r, shield, matrix=None, colour=None, visible=None):
+        """Draws one bubble (nothing when it is down and has no fresh hits). colour: RGB 0..1 (default
+        the shield's); visible: overrides how much shows while idle (0 hides all but the hits)."""
+        if not shield.up and not shield.hits:
+            return
+        shader, mesh = self._ready()
+        s = shader.use()
+        L = r._L
+        model = self.bubble(shield, matrix)
+        s.set("model", model)
+        s.set("normal_matrix", scene.normal_matrix(model))
+        s.set("view", r._view)
+        s.set("projection", r._proj)
+        s.set("eye", r.camera.position)
+        s.set("fog_near", L.fog_near)
+        s.set("fog_far", L.fog_far if L.fog_far > 0 else 1e9)
+        c = colour or tuple(v / 255.0 for v in shield.colour)
+        s.set("colour", tuple(c[:3]))
+        idle = shield.idle if visible is None else visible
+        s.set("idle", float(idle * shield.rise) if shield.up else 0.0)
+        s.set("time", self.time)
+        hits = shield.hits[-8:]
+        from procibattle.shields import HIT_LIFE
+        data = np.zeros((8, 4), np.float32)
+        power = np.zeros(8, np.float32)
+        for k, (d, age, strength) in enumerate(hits):
+            data[k] = (d[0], d[1], d[2], age / HIT_LIFE)
+            power[k] = strength
+        g.glUniform4fv(s.uniforms["hits"][0], 8, data.ravel())
+        g.glUniform1fv(s.uniforms["power"][0], 8, power)
+        s.set("n_hits", len(hits))
+        g.glEnable(g.GL_BLEND)
+        g.glBlendFunc(g.GL_ONE, g.GL_ONE)
+        g.glEnable(g.GL_DEPTH_TEST)
+        g.glDepthMask(False)
+        g.glDisable(g.GL_CULL_FACE)
+        mesh.draw()
+        g.glDepthMask(True)
+        g.glDisable(g.GL_BLEND)
+        r.resume()
+
+
+_SHIELD_VS = """#version 300 es
+layout(location = 0) in vec3 position;
+layout(location = 1) in vec3 normal;
+layout(location = 3) in vec4 color;
+uniform mat4 model, view, projection;
+uniform mat3 normal_matrix;
+out vec3 v_local;
+out vec3 v_world;
+out vec3 v_normal;
+out vec2 v_cell;
+void main() {
+    v_local = position;
+    vec4 w = model * vec4(position, 1.0);
+    v_world = w.xyz;
+    v_normal = normal_matrix * normal;
+    v_cell = color.rg;
+    gl_Position = projection * view * w;
+}
+"""
+
+_SHIELD_FS = """#version 300 es
+precision mediump float;
+in vec3 v_local;
+in vec3 v_world;
+in vec3 v_normal;
+in vec2 v_cell;
+uniform vec3 colour;
+uniform vec3 eye;
+uniform float fog_near;
+uniform float fog_far;
+uniform float idle;
+uniform float time;
+uniform vec4 hits[8];
+uniform float power[8];
+uniform int n_hits;
+out vec4 frag;
+void main() {
+    float rim = v_cell.x;
+    float line = smoothstep(0.78, 0.97, rim);
+    vec3 V = normalize(eye - v_world);
+    float facing = abs(dot(normalize(v_normal), V));
+    float fres = pow(1.0 - facing, 2.5);
+    float twinkle = 0.5 + 0.5 * sin(time * 2.3 + v_cell.y * 40.0);
+    float a = idle * (0.12 + 0.9 * fres + line * (0.35 + 0.8 * fres) * (0.6 + 0.4 * twinkle));
+    vec3 dir = normalize(v_local);
+    float hot = 0.0;
+    for (int i = 0; i < 8; i++) {
+        if (i >= n_hits) break;
+        float t = clamp(hits[i].w, 0.0, 1.0);
+        float d = acos(clamp(dot(dir, hits[i].xyz), -1.0, 1.0));
+        float fade = 1.0 - t;
+        float spot = exp(-pow(d / (0.28 + 0.22 * t), 2.0)) * fade * fade;
+        float front = 0.15 + t * 0.85;
+        float ring = exp(-pow((d - front) / 0.12, 2.0)) * fade * fade;
+        hot += power[i] * (spot * (0.35 + 1.4 * line) + ring * (0.1 + 0.9 * line));
+    }
+    hot = min(hot, 1.6);
+    a += hot * (0.55 + 0.45 * fres);
+    float fog = clamp((distance(eye, v_world) - fog_near) / max(fog_far - fog_near, 0.001), 0.0, 1.0);
+    vec3 c = colour * a + vec3(0.7, 0.85, 1.0) * hot * line * 0.5;
+    frag = vec4(c * (1.0 - fog), 1.0);
+}
+"""
 
 
 class Decals:

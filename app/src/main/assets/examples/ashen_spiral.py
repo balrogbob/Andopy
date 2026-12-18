@@ -9,9 +9,11 @@ shots, a better weapon to start with, flasks, fortune, a second wind... They are
 your workspace, so every run starts a little stronger.
 
 Left thumb: move. Right thumb: look. FIRE attacks, USE picks up a weapon or opens a chest, FLASK drinks a
-healing flask. Keys: WASD or arrows, Q/E to turn, space to fire, F to use, R to reload, H for a flask. With
-keyboard and mouse (the Sanctum's choice, for Chromebooks and PCs) the mouse looks, the left button fires, the
-right button uses; Esc frees the mouse.
+healing flask, WARD casts a shield spell: a bubble of blue force that takes the blows (they burst on it in
+blue flame) until it breaks or fades, then needs a while to come back (the Sanctum's Warding makes it
+stronger and quicker). Keys: WASD or arrows, Q/E to turn, space to fire, F to use, R to reload, H for a
+flask, G for the ward. With keyboard and mouse (the Sanctum's choice, for Chromebooks and PCs) the mouse
+looks, the left button fires, the right button uses, the middle one casts the ward; Esc frees the mouse.
 Between floors the stairs' shrine sells flasks and healing for gold.
 
 Voices (procibattle.voices barks through andopy_gui.talk.Radio, with subtitles), in the spiral's own made-up
@@ -28,7 +30,7 @@ import numpy as np
 from andopy_gui import controls, gl, imgui, procgen, scene, talk, touch
 import andopy_texel as tx
 from procibattle import dungeon as layouts
-from procibattle import gear, voices
+from procibattle import gear, shields, voices
 from procibattle.kits import dungeon as kit
 from procibattle.mesh import Mesh as PMesh
 from procibattle.views import without_parts
@@ -98,6 +100,7 @@ UPGRADES = {
     "fortune": ("Fortune", "+20% gold and better loot", 3, 10, 10),
     "greed": ("Greed", "+15% embers", 3, 12, 12),
     "second_wind": ("Second Wind", "rise once a run at half health", 1, 60, 0),
+    "warding": ("Warding", "+25% ward strength, ward back 1.5 s sooner", 4, 10, 8),
 }
 # Run perks, one of three offered at each level up: id: (name, text)
 PERKS = {
@@ -114,6 +117,7 @@ pad = touch.layer(view)
 fire_btn = pad.button((0.8, 0.6, 1, 1), name="fire")      # buttons first: they win over the look area
 use_btn = pad.button((0.8, 0.35, 1, 0.58), name="use")
 flask_btn = pad.button((0.62, 0.78, 0.8, 1), name="flask")
+ward_btn = pad.button((0.62, 0.55, 0.8, 0.76), name="ward")
 move = pad.stick((0, 0.3, 0.45, 1), radius=70)
 look = pad.drag((0.45, 0.12, 1, 1))
 cam = scene.Camera(fov=72, near=0.03, far=40)
@@ -121,6 +125,7 @@ ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse looks, 
 keys, tapped = ctl.held, ctl.tapped
 
 gpu = {}
+bubbles = procgen.Shields()  # draws the ward (its GL parts are made the first time it's drawn)
 music = {}
 game = {"state": "sanctum"}
 run = {}
@@ -219,6 +224,9 @@ def start_run():
     run.update(seed=seed, depth=1, level=1, xp=0, perks={}, gold=0, embers=0.0, kills=0, bosses=0,
                flasks=1 + rank("flasks"), revived=False, offer=None)
     run["hp"] = max_hp()
+    run["ward"] = shields.Shield.spell(40 * (1 + 0.25 * rank("warding")), duration=8.0,
+                                       cooldown=14.0 - 1.5 * rank("warding"), radii=(0.8, 1.1, 0.8),
+                                       centre=(0.0, 1.0, 0.0))
     equip(gear.roll("pistol", ERA, level=1, rarity=rarity, seed=seed))
     sanctum["runs"] += 1
     save_sanctum()
@@ -645,7 +653,12 @@ def killed(foe):
     gain_xp(foe["xp"])
 
 
-def hurt(amount, text):
+def hurt(amount, text, source=None):
+    ward = run["ward"]
+    if ward.up and source is not None:   # the ward takes the blow on the side it came from
+        amount = bubbles.strike(ward, scene.translate(*game["pos"]), amount, source)
+        if amount <= 0:
+            return
     before = run["hp"]
     run["hp"] -= amount
     if run["hp"] > 0 and run["hp"] < max_hp() * 0.3 <= before:
@@ -707,6 +720,12 @@ def step(dt):
         reload()
     if flask_btn.pressed or "h" in tapped:
         drink()
+    ward = run["ward"]
+    if (ward_btn.pressed or ctl.tap(2, "g")) and not ward.cast():
+        say("The ward is up" if ward.up else f"The ward returns in {ward.cooldown_left:.0f} s")
+    ward.step(dt)
+    bubbles.step(dt)
+    bubbles.react(ward, scene.translate(*s["pos"]), s["fx"])
     bolts(dt)
     s["fx"].step(dt)
     hands().update(dt, s["moving"])
@@ -728,7 +747,7 @@ def step(dt):
             procgen.play("trap_spikes", 0.6, at=sp["m"][:3, 3], camera=cam, reach=14)
         sp["up"] = up
         if sp["up"] and here == sp["cell"]:
-            hurt(25 * dt, "Spikes!")
+            hurt(25 * dt, "Spikes!", s["pos"] - (0, 1.0, 0))
     pick_up(dt)
     s["hurt"] = max(0.0, s["hurt"] - dt)
     ex, ey = s["d"].exit
@@ -834,7 +853,8 @@ def foes_step(dt):
             if foe["t"] > length * 0.5 and not foe["struck"]:
                 foe["struck"] = True
                 if dist < reach + 0.4:
-                    hurt(foe["dmg"], f"{'The ' if not foe['boss'] else ''}{foe['name']} hits you")
+                    hurt(foe["dmg"], f"{'The ' if not foe['boss'] else ''}{foe['name']} hits you",
+                         foe["pos"] + (0, 1.0 * foe["scale"], 0))
             if foe["t"] >= length:
                 foe["state"], foe["cool"] = "chase", 0.6
     live = [f for f in s["foes"] if f["state"] != "dead"]
@@ -994,6 +1014,7 @@ def draw_world(f):
         draw_foes(r)
     for b in s["bolts"]:
         r.draw(gpu["ball"], scene.translate(*b["pos"]) @ scene.scale(b["size"]), None, b["colour"], glow=1.0)
+    bubbles.draw(r, run["ward"], scene.translate(*s["pos"]), visible=0.14)  # you stand inside it
     s["fx"].draw(r)
     hands().draw(r)
     r.end()
@@ -1018,7 +1039,10 @@ def hud(f):
     cx, cy = w / 2, h / 2
     dl.add_line((cx - 10, cy), (cx + 10, cy), imgui.color_u32(1, 1, 1, 0.7), 2)
     dl.add_line((cx, cy - 10), (cx, cy + 10), imgui.color_u32(1, 1, 1, 0.7), 2)
-    buttons = ((fire_btn, "FIRE"), (use_btn, "USE"), (flask_btn, f"FLASK {run['flasks']}")) if ctl.touch else ()
+    ward = run["ward"]
+    ward_label = "WARD" if ward.ready else ("UP" if ward.up else f"{ward.cooldown_left:.0f}s")
+    buttons = ((fire_btn, "FIRE"), (use_btn, "USE"), (flask_btn, f"FLASK {run['flasks']}"),
+               (ward_btn, ward_label)) if ctl.touch else ()
     for btn, label in buttons:
         x0, y0, x1, y1 = btn.rect()
         dl.add_circle_filled(((x0 + x1) / 2, (y0 + y1) / 2), min(x1 - x0, y1 - y0) * 0.35,
@@ -1064,6 +1088,11 @@ def hud(f):
         imgui.text("reloading" if run["reload"] > 0 else f"{run['ammo']}/{magazine(wpn)}")
     if ctl.mouse:   # no FLASK button on the screen: the count, and the key
         imgui.text(f"Flasks {run['flasks']} (H)")
+    if ward.up:
+        imgui.text(f"Ward {int(ward.value)}   {ward.left:.0f} s")
+    else:
+        imgui.text(("Ward ready" + ("" if ctl.touch else " (G)")) if ward.ready else
+                   f"Ward in {ward.cooldown_left:.0f} s")
     if s["msg_t"] > 0:
         imgui.text(s["msg"])
     imgui.end()

@@ -98,6 +98,7 @@ def crypt():
     d["player"].update(health=100, speed=4.2)
     d["player"]["attack"].update(kind="bolt", damage=12, rate=0.45, range=30.0)
     d["player"]["viewmodel"] = {"asset": "fps/magic", "variant": "staff"}
+    d["player"]["ward"] = {"capacity": 45, "duration": 8.0, "cooldown": 12.0}   # a shield spell
     d["loot"].update(era="fantasy", drop_chance=0.3, chest_chance=0.7)   # crossbows, bows, blunderbusses, swords
     one = proj.new_level("The crypt", "dungeon/dungeon", "crypt", 3, {"size": 22})
     one["encounters"].update(level=1, density=0.5)
@@ -125,6 +126,7 @@ def village():
     d["player"]["model"] = {"asset": "characters/fantasy", "variant": "knight", "seed": 1}
     d["player"]["attack"].update(kind="melee", damage=14, rate=0.8, range=1.9)
     d["player"]["viewmodel"] = None
+    d["player"]["ward"] = {"capacity": 50, "duration": 10.0, "cooldown": 14.0}  # a shield spell
     d["loot"].update(era="fantasy", drop_chance=0.35)
     vale = proj.new_level("Thornvale", "region/medieval", "temperate", 5, {"size": 64})
     vale["encounters"]["on"] = False

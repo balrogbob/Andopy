@@ -25,18 +25,29 @@ Your crews answer over the radio in your race's own made-up tongue (procibattle.
 andopy_gui.talk.Radio), with subtitles: picked, ordered, under fire, at their post or fresh from the
 factory; and your race's adviser calls the news (bases under attack, buildings finished, ships lost, rival
 bases falling). The menu turns the radio to voices, subtitles only or off.
+Research (the Research button, or R) unlocks the rest of the fleet: you start with miners, constructors,
+fighters and gunships, and research frigate and cruiser hulls, your race's own ship, new parts (railguns,
+missiles, lances, afterburners, regenerating shields...) and better tiers of every part, one at a time. The
+base's Shipyard opens the ship designer (andopy_gui.shipyard) on the hulls you can train, with the parts you
+have researched: give the design a name and Done adds it to the base's build buttons, its hull, shield, guns,
+range and speed from the parts you fitted. The AIs research their own way and refit as they go.
+Ships, bases and defence batteries carry shields that take fire before the hull and come back once a ship
+has gone a few seconds without a hit (blue bars over the hull bars). A shield is unseen until it's struck:
+then a translucent blue oval with a hex grid (procgen.Shields) lights up where the shots land, with a blue
+flare, and bursts when the last of it goes.
 Keys: WASD/arrows scroll (turn, on a planet), +/- zoom, G the galaxy view, P the planet view of the picked
-planet (back to orbit), 1-4 a system, Esc deselects. With keyboard and mouse (the menu's Controls): left
+planet (back to orbit), R research, 1-4 a system, Esc deselects. With keyboard and mouse (the menu's Controls): left
 click selects (drag a box round ships), right click orders, the wheel zooms.
 """
 import math
 import random
 
 import numpy as np
-from andopy_gui import controls, gl, imgui, procgen, scene, talk, touch
+from andopy_gui import controls, gl, imgui, procgen, scene, shipyard, talk, touch
 from andopy_gui.maker.space_play import SpaceSky
 from procibattle import dominion as D
-from procibattle import voices
+from procibattle import shields, voices
+from procibattle import shipyard as SY
 
 view = gl.window("Galactic Dominion")
 ui = imgui.Renderer(view)
@@ -78,9 +89,11 @@ ADVISER = {  # your race's adviser: the news ({what}, {where} and {who} filled i
     "destroyed": ["The enemy base at {where} has fallen!", "{who}'s base at {where} is destroyed!"],
     "poor": ["Not enough to build that.", "We need more alloy and energy."],
     "out": ["{who} are finished!", "That's the end of {who}."],
+    "researched": ["Research complete: {what}.", "Our scientists have cracked {what}.", "We now have {what}."],
     "win": ["The galaxy is ours!"], "lose": ["Our dominion has fallen."],
 }
-ADVISER_MOODS = {"base": "angry", "planet": "angry", "lost": "sad", "razed": "angry", "fallen": "sad",
+ADVISER_MOODS = {"researched": "happy", "base": "angry", "planet": "angry", "lost": "sad", "razed": "angry",
+                 "fallen": "sad",
                  "destroyed": "happy", "out": "happy", "win": "happy", "lose": "sad"}
 RADIO_MODES = {"voices": "speak", "subtitles": "text", "off": "off"}
 RADIO_PRIORITY = {"jump": 1, "mine": 1, "build": 1, "planet": 3, "razed": 3, "fallen": 4, "destroyed": 3,
@@ -114,6 +127,27 @@ class Models:
 
     def ref(self, r):
         return self.get(r["asset"], r["variant"], r["seed"], **(r.get("params") or {}))
+
+    def design(self, faction, name):
+        """A faction's ship design (procibattle.shipyard), built once."""
+        key = ("design", faction.index, name)
+        if key not in self.cache:
+            st = procgen.Static(SY.build(faction.designs[name]["design"]))
+            lo, hi = st.bounds
+            st.radius = max(1e-3, float(np.max(np.asarray(hi) - np.asarray(lo))) * 0.5)
+            self.cache[key] = st
+        return self.cache[key]
+
+    def ship(self, u):
+        """The model a ship is drawn with: its design's, or its race's ship of its kind."""
+        if u.design is not None and u.design in u.owner.designs:
+            return self.design(u.owner, u.design)
+        return self.ref(u.owner.look["ships"][D.UNITS[u.kind]["ship"]])
+
+
+def _scale(m):
+    """How much a model matrix scales by."""
+    return float(np.linalg.norm(m[:3, 0]))
 
 
 def the(f, cap=False):
@@ -151,6 +185,12 @@ class Dominion:
         self.keys = set()
         self.msg, self.msg_t = "", 0.0
         self.fx = procgen.Effects()
+        self.bubbles = procgen.Shields(level=2)
+        self.lit = {}                           # thing -> its shield's look (procibattle.shields.Shield)
+        self.ovals = {}                         # a model's id -> its shield's shape (for beams to stop at)
+        self.yard = None                        # the shipyard (andopy_gui.shipyard.Designer) while it's open
+        self.show_research = False
+        self.shield_sound = 0.0                 # seconds to the next shield crackle
         self.sky = None
         self.speed = 1.0
         self.marker = None                      # (system, pos, time) of the last order
@@ -214,6 +254,7 @@ class Dominion:
         self.centre = [home.pos[0] * 0.6, home.pos[1] * 0.6]
         self.zoom = 1500.0
         self.sel, self.pick = [], home
+        self.lit, self.yard, self.show_research = {}, None, False
         self.state = "play"
         self.cast()
         rivals = ", ".join(f"{the(f)} ({f.traits['name'].lower()})" for f in w.factions[1:])
@@ -280,8 +321,12 @@ class Dominion:
         self.keys.add(k)
         if self.state != "play":
             return
+        if self.yard is not None:
+            return
         if k == "g":
             self.mode = "system" if self.mode == "galaxy" else "galaxy"
+        elif k == "r":
+            self.show_research = not self.show_research
         elif k == "p":
             if self.mode == "planet":
                 self.mode = "system"
@@ -527,8 +572,19 @@ class Dominion:
                     sound("level_up", 0.6)
                 elif isinstance(thing, D.Unit) and isinstance(by, D.Unit) and by.owner is me:
                     self.bark([by], "kill", False, rest=12.0)
+            elif kind == "shield_down" and thing.system == self.sys and self.mode == "system":
+                st, m = self.model_of(thing)
+                b = self.bubble_of(thing, st)
+                self.fx.spawn("shield_break", (thing.pos[0], 4.0, thing.pos[1]),
+                              size=max(b.radii) * _scale(m) * 2.4)
+                sound("shield_down", 0.45)
+            elif kind == "researched" and thing is me:
+                what = D.TECHS[e[2]]["label"]
+                self.say(f"Research complete: {what}.", 4.0)
+                self.advise("researched", what=what.lower())
+                sound("ui_confirm", 0.5)
             elif kind == "trained" and thing.owner is me:
-                self.say(f"{thing.label} ready at {w.systems[thing.system].name}.", 2.5)
+                self.say(f"{thing.design or thing.label} ready at {w.systems[thing.system].name}.", 2.5)
                 self.bark([thing], "ready", False)
                 sound("ui_confirm", 0.4)
             elif kind == "built" and thing.owner is me:
@@ -549,10 +605,87 @@ class Dominion:
                     self.advise("out", who=the(thing))
             elif kind == "over":
                 self.advise("win" if thing is me else "lose", True)
+        self.shields_step(dt)
         self.radio_step()
         self.sel = [u for u in self.sel if u.alive]
         if isinstance(self.pick, (D.Base, D.Unit, D.Building)) and not self.pick.alive:
             self.pick = None
+
+    # ------------------------------------------------------------------ shields
+    def model_of(self, t):
+        """The model a thing is drawn with in the system view, and its matrix there."""
+        w, m = self.world, self.models
+        if isinstance(t, D.Unit):
+            st = m.ship(t)
+            return st, self.place(st, t.pos, t.size * 1.6, t.heading, y=4.0)
+        if isinstance(t, D.Base):
+            st = m.ref(t.owner.look["orbitals"][D.BASE["orbital"]])
+            return st, self.place(st, t.pos, DRAWN["base"], w.time * 4.0)
+        st = m.ref(t.owner.look["orbitals"][D.BUILDINGS[t.kind]["orbital"]])
+        return st, self.place(st, t.pos, DRAWN["building"], w.time * 10.0 + t.slot * 90)
+
+    def bubble_of(self, t, static):
+        """A thing's shield, as it's drawn: an oval round its model (procibattle.shields)."""
+        b = self.lit.get(t)
+        if b is None:
+            centre, radii = shields.fit_box(*static.bounds)
+            b = self.lit[t] = shields.Shield.ship(max(1.0, t.max_shield), radii=radii, centre=centre)
+            b.wait = 0.0                        # seconds to the next ripple it shows
+        return b
+
+    def shields_step(self, dt):
+        """Shots spent on shields (what each thing's shield soaked) light their ovals where they land, a
+        ripple every few tenths of a second while the fire goes on; out of sight they are just forgotten."""
+        w = self.world
+        self.shield_sound -= dt
+        here = self.mode == "system"
+        for t in w.things(self.sys) if here else ():
+            if t.soaked <= 0 or not t.alive:
+                continue
+            st, m = self.model_of(t)
+            b = self.bubble_of(t, st)
+            b.wait -= dt
+            if b.wait > 0:
+                continue
+            by = t.hit_by
+            src = (by.pos[0], 4.0, by.pos[1]) if getattr(by, "pos", None) is not None else None
+            d = self.bubbles.local(b, m, src) if src is not None else (0.0, 0.0, 1.0)
+            b.hit(d, min(1.4, 0.45 + 6.0 * t.soaked / max(1.0, t.max_shield)))
+            at = self.bubbles.surface(b, m, d)
+            self.fx.spawn("shield_flare", at, size=max(4.0, min(b.radii) * _scale(m) * 0.7))
+            if self.shield_sound <= 0:
+                sound("shield_hit", 0.25)
+                self.shield_sound = 0.35
+            t.soaked, b.wait = 0.0, random.uniform(0.3, 0.5)
+        for t in list(w.units) + [s.lagrange.base for s in w.systems if s.lagrange.base is not None] \
+                + [x for s in w.systems for p in s.planets for x in p.buildings]:
+            if not (here and t.system == self.sys):
+                t.soaked = 0.0
+        for t, b in list(self.lit.items()):
+            b.step(dt)
+            if not t.alive or (not b.hits and b.wait <= -2.0):
+                del self.lit[t]
+            elif not b.hits:
+                b.wait -= dt
+
+    def beam_end(self, a, t):
+        """Where a's fire meets t: the wall of its shield, on the side facing a, while the shield holds; its hull
+        once it's down."""
+        if t.max_shield and t.shield > 0:
+            st, m = self.model_of(t)
+            oval = self.ovals.get(id(st))
+            if oval is None:
+                centre, radii = shields.fit_box(*st.bounds)
+                oval = self.ovals[id(st)] = shields.Shield.ship(1.0, radii=radii, centre=centre)
+            d = self.bubbles.local(oval, m, (a.pos[0], 4.0, a.pos[1]))
+            return np.asarray(self.bubbles.surface(oval, m, d), dtype=np.float32)
+        return np.array([t.pos[0], 4.0, t.pos[1]], dtype=np.float32)
+
+    def draw_shields(self, r):
+        """The ovals of things struck lately, in this system (the rest are unseen)."""
+        for t, b in self.lit.items():
+            if b.hits and t.system == self.sys and getattr(t, "lane", None) is None:
+                self.bubbles.draw(r, b, self.model_of(t)[1])
 
     def frame_(self, f):
         self.ctl.update()
@@ -586,6 +719,13 @@ class Dominion:
             self.centre[1] += (("s" in k or "down" in k) - ("w" in k or "up" in k)) * pan
             z = ("minus" in k) - ("plus" in k or "equal" in k)
             self.zoom = min(ZOOM[1], max(ZOOM[0], self.zoom * (1 + z * dt * 1.5)))
+        if self.yard is not None:
+            self.step(dt)
+            self.radio.update(dt)
+            self.fx.step(dt)
+            if not self.yard.frame(f):
+                self.yard = None
+            return True
         self.mouse_step()
         self.step(dt)
         self.radio.update(dt)
@@ -713,8 +853,9 @@ class Dominion:
         for u in w.units:
             if u.system != self.sys or u.lane is not None:
                 continue
-            st = m.ref(u.owner.look["ships"][D.UNITS[u.kind]["ship"]])
+            st = m.ship(u)
             st.draw(r, self.place(st, u.pos, u.size * 1.6, u.heading, y=4.0))
+        self.draw_shields(r)
         self.fx.draw(r)
         r.end()
 
@@ -726,7 +867,8 @@ class Dominion:
             t = a.target
             if t is None or not t.alive or a.dps <= 0 or not getattr(a, "built", True):
                 continue
-            p0, p1 = self.screen(pos, 4.0), self.screen(t.pos, 4.0)
+            p0 = self.screen(pos, 4.0)
+            p1 = procgen.project(self.cam, self.frame, self.beam_end(a, t))
             if p0 and p1:
                 dl.add_line(p0, p1, _u32(a.owner.colour, 0.75), 1.6 * sc)
         for u in w.units:                         # menders' repair beams, wings to their carriers
@@ -773,6 +915,12 @@ class Dominion:
                 dl.add_rect_filled((x0 - 1, y0 - 1), (x0 + bw + 1, y0 + 4 * sc + 1), imgui.color_u32(0, 0, 0, 0.6))
                 col = (0.3, 0.9, 0.4) if t.owner is me else (0.95, 0.3, 0.25)
                 dl.add_rect_filled((x0, y0), (x0 + bw * t.hp / t.max_hp, y0 + 4 * sc), imgui.color_u32(*col))
+            if t.max_shield and (t.shield < t.max_shield or chosen):     # the shield, over the hull
+                bw = max(18 * sc, rr * 1.6)
+                x0, y0 = c[0] - bw / 2, c[1] - rr - 13 * sc
+                dl.add_rect_filled((x0 - 1, y0 - 1), (x0 + bw + 1, y0 + 3 * sc + 1), imgui.color_u32(0, 0, 0, 0.6))
+                dl.add_rect_filled((x0, y0), (x0 + bw * t.shield / t.max_shield, y0 + 3 * sc),
+                                   imgui.color_u32(0.35, 0.65, 1.0))
             if isinstance(t, D.Unit) and t.cargo > 0 and chosen:
                 dl.add_text((c[0] + rr, c[1]), imgui.color_u32(1, 0.85, 0.5, 0.9), f"{int(t.cargo)} t")
         if self.marker is not None and self.marker[0] == self.sys:
@@ -1031,6 +1179,80 @@ class Dominion:
         del me
 
     # ------------------------------------------------------------------ the panels
+    # ------------------------------------------------------------------ research and the shipyard
+    def open_yard(self, kind=None):
+        """Opens the shipyard on a stock design of a ship kind you can train (default: your best warship), with
+        the parts you've researched; Done adds the design to your bases' build buttons."""
+        me = self.world.player
+        kinds = [k for k in me.unit_kinds() if D.UNITS[k]["role"] == "warship"] or me.unit_kinds()
+        kind = kind if kind in kinds else kinds[-1]
+        base = me.stock(kind, tier=me.tier)
+        if me.problems(base):
+            base = me.stock(kind)
+        base["name"] = f"{D.UNITS[kind]['label']} {len(me.designs) + 1}"
+        rules = shipyard.Rules(era="space", unlocked=me.parts(), max_tier=me.tier, classes=me.classes(),
+                               restyle=False)
+        self.yard = shipyard.Designer(view, ui, base, rules, on_done=self.designed,
+                                      title=f"Shipyard: {the(me, True)}")
+        self.keys.clear()
+        return self.yard
+
+    def designed(self, design, cost):
+        """The shipyard's Done (design) or Cancel (None)."""
+        if design is None:
+            return
+        me = self.world.player
+        name = self.world.add_design(me, design, design.get("name"))
+        if name is None:
+            self.say("The design can't be built: " + "; ".join(me.problems(design)), 5.0)
+            sound("ui_error", 0.5)
+        else:
+            self.say(f"{name} added to the build list ({D.UNITS[me.designs[name]['kind']]['label'].lower()}).", 4.0)
+            sound("ui_confirm", 0.5)
+
+    def research_window(self, f):
+        w, me, sc = self.world, self.world.player, pad.scale
+        imgui.set_next_window_pos((f.width / 2, f.height * 0.45), imgui.Cond_.appearing, (0.5, 0.5))
+        imgui.set_next_window_size((min(560 * sc, f.width * 0.95), min(520 * sc, f.height * 0.8)),
+                                   imgui.Cond_.appearing)
+        opened, self.show_research = imgui.begin("Research", True)
+        if opened:
+            if me.research is not None:
+                tech, t = me.research
+                spec = D.TECHS[tech]
+                imgui.text(f"Researching {spec['label']}")
+                imgui.progress_bar(t / spec["time"], (-110 * sc, 0), f"{int(spec['time'] - t)} s")
+                imgui.same_line()
+                if imgui.button("Stop##research"):
+                    w.stop_research(me)
+            else:
+                imgui.text_disabled("Pick something to research: it's paid for now.")
+            imgui.separator_text("Can be researched")
+            for tech in me.techs():
+                spec = D.TECHS[tech]
+                a, e = me.cost(*spec["cost"])
+                label = D.UNITS[me.traits["unit"]]["label"] + " hulls" if tech == "own" else spec["label"]
+                imgui.begin_disabled(me.research is not None or not me.can_pay((a, e)))
+                if imgui.button(f"{label}##tech{tech}", (220 * sc, 0)):
+                    if w.research(me, tech):
+                        sound("ui_confirm", 0.4)
+                imgui.end_disabled()
+                imgui.same_line()
+                imgui.text_disabled(f"{a}a {e}e, {spec['time']} s: {spec['about']}")
+            later = [t for t in D.TECHS if t not in me.known and t not in me.techs()
+                     and not (me.research and me.research[0] == t)]
+            if later:
+                imgui.separator_text("Later")
+                for tech in later:
+                    needs = ", ".join(D.TECHS[n]["label"] for n in D.TECHS[tech]["needs"])
+                    imgui.text_disabled(f"{D.TECHS[tech]['label']} (needs {needs})")
+            imgui.separator_text("Known")
+            hulls = ", ".join(D.UNITS[k]["label"] for k in me.unit_kinds())
+            imgui.text_wrapped(f"Hulls: {hulls}. Parts up to {SY.TIER_NAMES[me.tier]}: "
+                               + ", ".join(SY.FAMILIES[x]["name"] for x in SY.FAMILY_NAMES if x in me.families)
+                               + ".")
+        imgui.end()
+
     def hud(self, f):
         w, me, sc = self.world, self.world.player, pad.scale
         a, e = me.income()
@@ -1059,6 +1281,13 @@ class Dominion:
             if imgui.is_item_hovered():
                 imgui.set_tooltip(s.name)
         imgui.same_line()
+        busy = me.research is not None
+        if imgui.button("Research (R)" + ("*" if busy else "")):
+            self.show_research = not self.show_research
+        if imgui.is_item_hovered() and busy:
+            imgui.set_tooltip(f"{D.TECHS[me.research[0]]['label']}: "
+                              f"{int(D.TECHS[me.research[0]]['time'] - me.research[1])} s to go")
+        imgui.same_line()
         if imgui.button(f"x{self.speed:g}##speed"):
             self.speed = {1.0: 2.0, 2.0: 4.0, 4.0: 0.5, 0.5: 1.0}[self.speed]
         if self.msg_t > 0:
@@ -1066,6 +1295,8 @@ class Dominion:
             imgui.text_wrapped(self.msg)
             imgui.pop_text_wrap_pos()
         imgui.end()
+        if self.show_research:
+            self.research_window(f)
         self.radio.draw(f, (f.width / 2, 12), min(f.width * 0.5, 520 * sc))  # who's talking, and what
         self.command(f)
         if w.over:
@@ -1091,11 +1322,16 @@ class Dominion:
         elif sel:
             kinds = {}
             for u in sel:
-                kinds[u.label] = kinds.get(u.label, 0) + 1
+                kinds[u.design or u.label] = kinds.get(u.design or u.label, 0) + 1
             imgui.text(", ".join(f"{n} {k}{'s' if n > 1 else ''}" for k, n in kinds.items()))
             hp = sum(u.hp for u in sel) / max(1.0, sum(u.max_hp for u in sel))
             imgui.same_line()
             imgui.progress_bar(hp, (120 * sc, 0), f"hull {int(hp * 100)}%")
+            sh = sum(u.shield for u in sel) / max(1.0, sum(u.max_shield for u in sel))
+            imgui.same_line()
+            imgui.push_style_color(imgui.Col_.plot_histogram, (0.35, 0.65, 1.0, 1.0))
+            imgui.progress_bar(sh, (110 * sc, 0), f"shield {int(sh * 100)}%")
+            imgui.pop_style_color()
             jobs = {u.order["kind"] for u in sel if u.order}
             imgui.same_line()
             imgui.text_disabled(("doing: " + ", ".join(sorted(jobs))) if jobs else "idle")
@@ -1141,7 +1377,8 @@ class Dominion:
     def describe(self, t):
         w = self.world
         if isinstance(t, D.Base):
-            return f"{t.owner.name} base: hull {int(t.hp)}/{int(t.max_hp)}" + ("" if t.built else " (building)")
+            return (f"{t.owner.name} base: shield {int(t.shield)}/{int(t.max_shield)}, hull {int(t.hp)}/"
+                    f"{int(t.max_hp)}" + ("" if t.built else " (building)"))
         if isinstance(t, D.Field):
             return f"{t.name}: {int(t.alloy)} alloy left. Select miners and tap it to mine it."
         if isinstance(t, D.Lagrange):
@@ -1149,33 +1386,43 @@ class Dominion:
         if isinstance(t, D.Gate):
             return f"The gate to {w.systems[t.to].name}: select ships and tap it to jump."
         if isinstance(t, D.Unit):
-            return f"{t.owner.name} {t.label}: hull {int(t.hp)}/{int(t.max_hp)}"
+            return (f"{t.owner.name} {t.design or t.label}: shield {int(t.shield)}/{int(t.max_shield)}, "
+                    f"hull {int(t.hp)}/{int(t.max_hp)}")
         return ""
 
     def base_panel(self, b, bsize):
         me = b.owner
-        imgui.text(f"Base at {self.world.systems[b.system].name}   hull {int(b.hp)}/{int(b.max_hp)}")
+        imgui.text(f"Base at {self.world.systems[b.system].name}   shield {int(b.shield)}/{int(b.max_shield)}"
+                   f"   hull {int(b.hp)}/{int(b.max_hp)}")
         if b.queue:
             kind = b.queue[0]
-            done = b.progress / (D.UNITS[kind]["time"] * me.traits["build"])
+            done = b.progress / (me.spec(kind)["time"] * me.traits["build"])
             imgui.same_line()
-            imgui.progress_bar(done, (160 * pad.scale, 0), f"{D.UNITS[kind]['label']} (+{len(b.queue) - 1})")
+            imgui.progress_bar(done, (160 * pad.scale, 0), f"{me.label_of(kind)} (+{len(b.queue) - 1})")
             imgui.same_line()
             if imgui.small_button("Cancel last"):
                 self.world.cancel(b)
-        for k, kind in enumerate(me.unit_kinds()):
-            spec = D.UNITS[kind]
-            if k:
+        for k, kind in enumerate(me.unit_kinds() + list(me.designs)):
+            spec = me.spec(kind)
+            if k % 7:
                 imgui.same_line()
             a, e = me.cost(*spec["cost"])
             imgui.begin_disabled(not me.can_pay((a, e)) or len(b.queue) >= D.BASE["queue"])
-            if imgui.button(f"{spec['label']}\n{a}a {e}e##train{kind}", bsize):
+            if imgui.button(f"{me.label_of(kind)}\n{a}a {e}e##train{kind}", bsize):
                 if self.world.train(b, kind):
                     sound("ui_confirm", 0.4)
             imgui.end_disabled()
             if imgui.is_item_hovered():
-                imgui.set_tooltip(f"{spec['about']}. Hull {int(spec['hp'] * me.traits['hp'])}, "
-                                  f"damage {spec['dps']}/s, range {spec['range']}, {spec['time']} s to build")
+                what = spec["about"] if kind in D.UNITS else f"Your {spec['label'].lower()} design"
+                imgui.set_tooltip(f"{what}. Shield {int(spec.get('shield', 0) * me.traits['shield'])}, "
+                                  f"hull {int(spec['hp'] * me.traits['hp'])}, damage {spec['dps']:.0f}/s, "
+                                  f"range {spec['range']:.0f}, speed {spec['speed']:.0f}, "
+                                  f"{spec['time']:.0f} s to build")
+        imgui.same_line()
+        if imgui.button("Shipyard...", bsize):
+            self.open_yard()
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("Design ships from the hulls and parts you've researched")
 
     def planet_panel(self, p, bsize, sel):
         me = self.world.player

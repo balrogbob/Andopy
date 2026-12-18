@@ -236,6 +236,48 @@ def test_sprites_effects_decals_weather():
           and sheet.frame_at(0.45) == 0)
 
 
+def test_shields():
+    from procibattle import shields
+    bubbles = procgen.Shields(level=2)
+    ship = shields.Shield.ship(100, radii=(2.0, 1.0, 3.0))
+    ward = shields.Shield.spell(30, radii=(1.0, 1.2, 1.0))
+    cam = scene.Camera(position=(0, 3, 9), target=(0, 0, 0), fov=60, far=100)
+    left, right = scene.translate(-2.5, 0, 0), scene.translate(2.5, 0, 0)
+
+    def ship_only(r):
+        bubbles.draw(r, ship, left)
+
+    check("a ship's shield is invisible until struck", lit(render(cam, ship_only)) == 0)
+    fx = procgen.Effects()
+    passed = bubbles.strike(ship, left, 30, source=(-2.5, 0, 9))
+    check("the shield soaks the blow", passed == 0 and ship.value == 70)
+    check("the hit lands on the side facing the attacker", ship.hits[0][0][2] > 0.9)
+    events = bubbles.react(ship, left, fx, sounds=False)
+    check("a hit throws up a blue flare", [e for e, _ in events] == ["hit"] and len(fx.live) == 1
+          and fx.live[0]["pos"][2] > 2.5)
+    check("a ward needs casting", not ward.up and ward.cast())
+    check("and says so", [e for e, _ in bubbles.react(ward, right, fx, sounds=False)] == ["up"])
+    ward.step(0.5)
+
+    def both(r):
+        bubbles.draw(r, ship, left)
+        bubbles.draw(r, ward, right)
+        fx.draw(r)
+
+    img = render(cam, both)
+    pngio.write_png(shot("shields.png"), img[..., :3])
+    blue = img[..., 2].astype(int) - img[..., 0]
+    check("struck shield and ward glow blue", (blue[:, :80] > 20).mean() > 0.002 and (blue[:, 80:] > 20).mean() > 0.01)
+    passed = bubbles.strike(ward, right, 50, source=(9, 0, 0))
+    check("a ward breaks under a heavy blow", passed == 20 and not ward.up)
+    events = bubbles.react(ward, right, fx, sounds=False)
+    check("and bursts", [e for e, _ in events] == ["hit", "break"] and len(fx.live) == 3)
+    for _ in range(40):
+        ship.step(0.1)
+        ward.step(0.1)
+    check("old hits fade and the bubble hides again", not ship.hits and lit(render(cam, ship_only)) == 0)
+
+
 def test_creatures_viewmodels_lod_and_more():
     wolf = procgen.Rig(procgen.build("creatures/beast", "wolf", seed=1))
     check("four-legged creatures get their own clips", {"idle", "run", "attack", "die"} <= set(wolf.clips))
@@ -466,6 +508,32 @@ def test_fps():
         tune.update(0.05)
     check("fps: the dungeon music turns to danger as a foe closes in", isinstance(tune, procgen.AdaptiveMusic)
           and tune.conductor.wanted > 0.7 and tune.layer == "danger")
+
+
+def test_fps_ward():
+    """Crypt Crawler's ward: R raises it, a foe's blow bursts on it in blue flame and you take nothing."""
+    seen = {}
+
+    def brawl(view, g):
+        s = g["game"]
+        seen["cast"] = s["ward"].up
+        foe = next(f for f in s["foes"] if f["state"] != "dead")
+        foe["state"], foe["pos"], foe["hp"], foe["cool"] = "chase", s["pos"] + (0.0, 0.0, -1.3), 500, 0.0
+        s["yaw"], s["pitch"], s["hp"] = 0.0, -10.0, 100
+
+    def struck(view, g):
+        s = g["game"]
+        seen["flares"] = [fx["sheet"] is g["procgen"].effect("shield_flare") for fx in s["fx"].live]
+        seen["hits"] = len(s["ward"].hits)
+
+    r = harness.run("fps_crypt.py", frames=95, save={80: shot("fps_ward.png")},
+                    script={5: [("down", 480, 368)], 7: [("up", 480, 368)], 40: [("keydown", "r")],
+                            42: [("keyup", "r")], 50: [brawl], 80: [struck]})
+    s = r.globals["game"]
+    check("fps ward: R raises the ward", seen.get("cast"))
+    check("fps ward: blows land on the ward, not you", s["hp"] == 100 and s["ward"].value < 45)
+    check("fps ward: and burst in blue flame", any(seen.get("flares", [])) or seen.get("hits"))
+    check("fps ward: the frame shows it", busy(shot("fps_ward.png")) > 10)
 
 
 def test_fps_texel():
@@ -859,10 +927,13 @@ def test_rpg():
                     script={8: [start],
                             10: [("down", 150, 420)], 11: [("move", 150, 330)],  # push the stick up...
                             30: [("up", 150, 330), walked], 41: [quarry],          # ...for 20 frames
-                            60: [to_camp], 61: [("keydown", "w")], 100: [("keyup", "w"), ("keydown", "space")],
-                            140: [("key", "i")]})
+                            60: [to_camp], 61: [("keydown", "w")], 62: [("keydown", "r")], 64: [("keyup", "r")],
+                            100: [("keyup", "w"), ("keydown", "space")], 140: [("key", "i")]})
     s = r.globals["game"]
     check("rpg ran", r.frames == 150)
+    ward = s["ward"]
+    check("rpg: R casts the ward", ward.up or ward.cooldown_left > 0)
+    check("rpg: the ward takes the bandits' blows", ward.value < ward.capacity or not ward.up)
     check("rpg: the stick walks the hero", s["walked"] > 2)
     check("rpg: the bandits come for you", any(b["state"] in ("chase", "attack", "dead") for b in s["bandits"]))
     check("rpg: the bag opens", s["bag"])
@@ -1378,6 +1449,17 @@ def test_jrpg_topdown():
         import random
         game.start_battle(g["jrpg2d"].jrpg.group(z, random.Random(4)))
         game.art.wait(600)
+        F = game.fight                                   # the mage wards the knight, and a foe strikes it
+        b = F["b"]
+        knight, mage = b.party[0], next(x for x in b.party if x.source["class"] == "mage")
+        mage.mp = mage.max_mp
+        F["events"] += b.act(mage, "ward", knight) + b.act(b.foes[0], "attack", knight)
+        seen["warded"] = "ward" in knight.status or any(e.get("warded") for e in F["events"])
+        F["wait"] = 0.0
+
+    def ward_shown(view, g):
+        F = g["game"].fight
+        seen["ward_drawn"] = F is not None and (F["ward_hits"] or F["flares"] or F["log"])
 
     def won(view, g):
         _jrpg_fight(g["game"], seen, "fight")
@@ -1385,10 +1467,11 @@ def test_jrpg_topdown():
 
     r = harness.run("thistlewick_saga.py", frames=150,
                     save={16: shot("jrpg_topdown.png"), 60: shot("jrpg_topdown_town.png"),
-                          95: shot("jrpg_topdown_talk.png"), 125: shot("jrpg_topdown_battle.png")},
+                          95: shot("jrpg_topdown_talk.png"), 108: shot("jrpg_ward.png"),
+                          125: shot("jrpg_topdown_battle.png")},
                     script={2: [_jrpg_ready], 4: [walk, ("keydown", "Right")], 10: [("keyup", "Right")],
                             14: [walked], 20: [to_town], 40: [to_door], 56: [rest], 62: [talk], 94: [accept],
-                            100: [fight], 140: [won]})
+                            100: [fight], 108: [ward_shown], 140: [won]})
     game = r.globals["game"]
     check("jrpg topdown ran", r.frames == 150)
     check("jrpg: the party starts on the world map", seen.get("start", ("",))[0] == "overworld")
@@ -1399,6 +1482,7 @@ def test_jrpg_topdown():
     check("jrpg: a tap on someone walks up to them", seen.get("going"))
     check("jrpg: and talks to them", seen.get("talking"))
     check("jrpg: a quest can be taken", "accepted" in seen.get("journal", {}).values())
+    check("jrpg: a ward wraps a hero and soaks a blow", seen.get("warded") and seen.get("ward_drawn"))
     check("jrpg: fights are won", (seen.get("fight") or ("",))[0] == "won")
     check("jrpg: and give xp", (seen.get("fight") or (0, 0))[1] > 0)
     check("jrpg: back on the map after", game.mode == "map")
@@ -1757,6 +1841,85 @@ def test_farhaul_traders():
 
 
 
+def test_galactic_research():
+    """Galactic Dominion's research and shipyard: hulls locked until researched, the Research window, the
+    shipyard on the researched hulls and parts, a design added to the base's build list, trained, and drawn
+    from its own model."""
+    from procibattle import dominion as D
+    seen = {}
+
+    def start(view, g):
+        game = g["game"]
+        game.race, game.rivals = "human", 1
+        game.start(seed=8)
+        while not game.loader.run():
+            pass
+        game.begin(game.loader.result)
+        w, me = game.world, game.world.player
+        for f in w.factions[1:]:
+            f.ai = None
+        me.alloy = me.energy = 20000
+        base = me.bases()[0]
+        seen["locked"] = not w.train(base, "frigate") and not me.can_build("cruiser")
+        game.show_research = True
+        seen["started"] = w.research(me, "frigate") and me.research[0] == "frigate"
+
+    def learn(view, g):
+        game = g["game"]
+        w, me = game.world, game.world.player
+        for _ in range(int(D.TECHS["frigate"]["time"] / 0.5) + 2):
+            w.step(0.5)
+        game.step(0.01)
+        seen["learned"] = me.can_build("frigate") and "frigate" in me.known
+        seen["heard"] = any(s == "Adviser" for s, _ in game.radio.asked)
+        w.learn(me, "railgun")
+        game.show_research = False
+        game.pick = me.bases()[0]
+        yard = game.open_yard("gunship")
+        seen["rules"] = (yard.rules.unlocked == me.parts() and "frigate" in yard.rules.classes
+                         and "cruiser" not in yard.rules.classes)
+
+    def design(view, g):
+        game = g["game"]
+        yard = game.yard
+        yard.pick_slot("weapon1")
+        yard.fit("railgun_s1")
+        yard.d["name"] = "Longshot"
+        seen["done"] = yard.finish(True)
+
+    def train(view, g):
+        game = g["game"]
+        w, me = game.world, game.world.player
+        seen["designed"] = "Longshot" in me.designs and game.yard is None
+        base = me.bases()[0]
+        seen["queued"] = w.train(base, "Longshot")
+        for _ in range(int(me.spec("Longshot")["time"] / 0.5) + 2):
+            w.step(0.5)
+        game.step(0.01)
+        u = next((u for u in me.units(kind="gunship") if u.design == "Longshot"), None)
+        seen["trained"] = u is not None and u.range > D.UNITS["gunship"]["range"]
+        if u is not None:
+            seen["model"] = game.models.ship(u) is game.models.design(me, "Longshot")
+            game.centre = [u.pos[0], u.pos[1]]
+            game.zoom = 400.0
+            game.sel, game.pick = [u], None
+
+    r = harness.run("galactic_dominion.py", frames=40, size=(960, 600),
+                    save={8: shot("dominion_research.png"), 18: shot("dominion_shipyard.png"),
+                          36: shot("dominion_design.png")},
+                    script={3: [start], 12: [learn], 22: [design], 28: [train]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("dominion research ran", r.frames == 40)
+    check("dominion research: frigates and cruisers are locked at first", seen.get("locked"))
+    check("dominion research: research starts and finishes, and the adviser says so",
+          seen.get("started") and seen.get("learned") and seen.get("heard"))
+    check("dominion shipyard: researched hulls and parts only", seen.get("rules"))
+    check("dominion shipyard: a design is added to the build list", seen.get("done") and seen.get("designed"))
+    check("dominion shipyard: the design trains with its own numbers and model",
+          seen.get("queued") and seen.get("trained") and seen.get("model"))
+
+
 def test_galactic_mouse():
     """Galactic Dominion with keyboard and mouse: a left click picks a ship and never orders, a right click
     orders a move and keeps the pick, the wheel zooms, and a left click on space lets go."""
@@ -1825,6 +1988,9 @@ def test_galactic_dominion():
         me = w.player
         seen["home"] = game.sys == me.bases()[0].system and isinstance(game.pick, D.Base)
         me.alloy = me.energy = 20000
+        w.learn(me, "frigate")
+        w.learn(me, "own")
+        w.pop_events()                          # a head start, not news
         seen["train"] = w.train(me.bases()[0], "frigate") and me.bases()[0].queue == ["frigate"]
 
     def select(view, g):
@@ -1846,6 +2012,40 @@ def test_galactic_dominion():
         game.tap(x2, y2)
         seen["moving"] = ship.order is not None and ship.order["kind"] == "move"
         seen["ordered"] = list(game.radio.asked)
+
+    def shield_fight(view, g):
+        game = g["game"]
+        w = game.world
+        ship = seen["ship"]
+        foe = w.spawn("frigate", w.factions[1], ship.system, (ship.pos[0] + 150.0, ship.pos[1]))
+        seen["foe"] = foe
+        hull, full = ship.hp, ship.shield
+        foe.target = ship
+        for _ in range(3):
+            w._fire(0.1)
+            game.shields_step(0.02)
+        seen["soaked"] = ship.shield < full and ship.hp == hull and foe.shield < foe.max_shield
+        b = game.lit.get(ship)
+        if b is not None and b.hits:                  # on the side facing the foe
+            at = game.bubbles.surface(b, game.model_of(ship)[1], b.hits[0][0])
+            seen["lit"] = at[0] > ship.pos[0] and len(game.fx.live) > 0
+        end = game.beam_end(foe, ship)              # the foe's fire stops at the shield wall
+        seen["wall"] = end[0] > ship.pos[0] + 1.0 and abs(end[2] - ship.pos[1]) < ship.size * 2
+        game.centre = [ship.pos[0] + 60.0, ship.pos[1]]
+        game.zoom = 420.0
+
+    def shield_down(view, g):
+        game = g["game"]
+        w, ship, foe = game.world, seen["ship"], seen["foe"]
+        ship.hurt(ship.shield + 1.0, foe)
+        seen["down"] = ship.shield == 0 and any(e[0] == "shield_down" for e in w.events)
+        end = game.beam_end(foe, ship)              # and reaches the hull once the shield is down
+        seen["through"] = abs(end[0] - ship.pos[0]) < 1e-3 and abs(end[2] - ship.pos[1]) < 1e-3
+        foe.hurt(1e9)
+        ship.hit_by = None
+        game.radio.stop()                       # its "taking fire" call is over: the radio is free again
+        game.radio._pending = None
+        game.zoom = 900.0
 
     def galaxy(view, g):
         game = g["game"]
@@ -1873,6 +2073,7 @@ def test_galactic_dominion():
         seen["build"] = w.order([builder], "build", planet=planet, building="mine")
         for _ in range(900):
             w.step(0.2)
+        game.radio.update(10.0)                 # three minutes went by for the radio too: its last line is over
         seen["mine"] = [b.kind for b in planet.buildings if b.owner is me and b.built]
         seen["frigates"] = len(me.units(kind="frigate"))
         seen["lane"] = [u.system for u in me.units(kind="fighter")]
@@ -1930,10 +2131,12 @@ def test_galactic_dominion():
         seen["over"] = (w.over, w.winner is w.player)
 
     r = harness.run("galactic_dominion.py", frames=70, size=(960, 600),
-                    save={12: shot("dominion_system.png"), 28: shot("dominion_galaxy.png"),
+                    save={12: shot("dominion_system.png"), 16: shot("dominion_shields.png"),
+                          28: shot("dominion_galaxy.png"),
                           36: shot("dominion_planet.png"), 46: shot("dominion_surface.png"),
                           66: shot("dominion_won.png")},
-                    script={3: [start], 8: [select], 11: [tap_ship], 20: [galaxy], 22: [send], 32: [build],
+                    script={3: [start], 8: [select], 11: [tap_ship], 13: [shield_fight], 18: [shield_down],
+                            20: [galaxy], 22: [send], 32: [build],
                             38: [land], 41: [plot], 50: [demolish], 60: [win]})
     if os.environ.get("ANDOPY_TEST_VERBOSE"):
         print({k: v for k, v in seen.items() if k != "ship"})
@@ -1944,6 +2147,11 @@ def test_galactic_dominion():
     check("dominion: starts looking at your base", seen.get("home"))
     check("dominion: the base trains ships", seen.get("train") and seen.get("frigates", 0) >= 1)
     check("dominion: tap a ship to select it, then space to move it", seen.get("selected") and seen.get("moving"))
+    check("dominion: shields take fire before the hull", seen.get("soaked"))
+    check("dominion: a struck shield lights up on the side facing the shooter", seen.get("lit"))
+    check("dominion: a shield goes down", seen.get("down"))
+    check("dominion: fire stops at a shield's wall, and reaches the hull once it's down",
+          seen.get("wall") and seen.get("through"))
     check("dominion: the galaxy view sends ships along a lane", seen.get("sent")
           and seen.get("lane") and all(s == seen.get("to") for s in seen["lane"]))
     check("dominion: a constructor builds a mine", seen.get("build") and "mine" in seen.get("mine", []))
@@ -2125,6 +2333,10 @@ def test_ashen_spiral():
             b["state"] = "chase"
             game["pos"] = b["pos"] + np.array([0.0, 0.0, 4.0])
             game["yaw"] = 0.0
+            ward, hp = run["ward"], run["hp"]
+            seen["ward_cast"] = ward.cast() and not ward.ready
+            g["hurt"](15, "test", b["pos"] + (0, 1.0, 0))    # the boss's blow, from in front
+            seen["ward_soaked"] = run["hp"] == hp and ward.value == ward.capacity - 15 and ward.hits[0][0][2] < -0.5
 
     def dead(view, g):
         game, run = g["game"], g["run"]
@@ -2159,6 +2371,8 @@ def test_ashen_spiral():
           and seen.get("boss_rarity"))
     check("ashen spiral: the stairs and their shrine", seen.get("down") and seen.get("shrine"))
     check("ashen spiral: every third floor has a boss", seen.get("floor3") and seen.get("boss"))
+    check("ashen spiral: the ward soaks a blow on the side it came from", seen.get("ward_cast")
+          and seen.get("ward_soaked"))
     check("ashen spiral: death banks the embers, saved", seen.get("dead") and seen.get("banked")
           and seen.get("saved"))
     heard, gl_ = seen.get("heard", []), r.globals
