@@ -18,7 +18,9 @@ https://github.com/dylanebert/texel-splatting). How it works, in short:
   direction from a fixed point.
 - When the camera crosses into another grid cell, a new probe is captured (a few faces a frame) and the two
   **crossfade** with a dither. A small **eye probe** at the camera, drawn behind all the grid splats, fills
-  only the gaps the grid probe can't see (behind pillars) and never spills over a splat's edge.
+  only the gaps the grid probe can't see (behind pillars) and never spills over a splat's edge. A **sky check**
+  keeps it off the sky: it gives way wherever the grid probe saw sky in that direction, and grid splats don't
+  grow into the sky either, so silhouettes against the sky stay crisp.
 
 Moving things (players, monsters, pickups) are not in the probes: they are **actors**, drawn each frame over
 the splats with a renderer that posterizes the same way, smooth or blocky at a fraction of the resolution.

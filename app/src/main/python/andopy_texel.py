@@ -471,8 +471,26 @@ uniform float fog_near, fog_far;
 uniform float bands;
 uniform vec4 tints[8];    // (object id, r, g, b): those objects' splats multiplied (a hit flash)
 uniform int n_tints;
+uniform int sky_check;    // 1: drop fragments where the grid probe saw sky (the eye fill never covers sky)
+uniform sampler2D sky_mask;   // the grid probe's depth + id target (id 0: sky)
+uniform vec3 mask_origin;
+uniform float mask_n;
 out vec4 frag;
 """ + _POSTER + """
+bool grid_saw_sky(vec3 p) {     // the grid probe's texel in the direction of p: nothing there?
+    vec3 d = p - mask_origin, a = abs(d);
+    int f = a.x >= a.y && a.x >= a.z ? (d.x > 0.0 ? 0 : 1)
+          : a.y >= a.z ? (d.y > 0.0 ? 2 : 3) : (d.z > 0.0 ? 4 : 5);
+    vec3 R[6] = vec3[6](vec3(0, 0, 1), vec3(0, 0, -1), vec3(-1, 0, 0),     // FACES: right and up of each face
+                        vec3(-1, 0, 0), vec3(-1, 0, 0), vec3(1, 0, 0));
+    vec3 U[6] = vec3[6](vec3(0, 1, 0), vec3(0, 1, 0), vec3(0, 0, -1),
+                        vec3(0, 0, 1), vec3(0, 1, 0), vec3(0, 1, 0));
+    float fd = max(a.x, max(a.y, a.z));
+    vec2 uv = clamp((vec2(dot(d, R[f]), dot(d, U[f])) / fd + 1.0) * 0.5, 0.0, 0.99999);
+    vec2 t = vec2((float(f) * mask_n + floor(uv.x * mask_n) + 0.5) / (6.0 * mask_n),
+                  (floor(uv.y * mask_n) + 0.5) / mask_n);
+    return texture(sky_mask, t).a < 0.5 / 255.0;
+}
 float bayer4(vec2 p) {
     ivec2 q = ivec2(mod(p, 4.0));
     int m[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
@@ -481,6 +499,7 @@ float bayer4(vec2 p) {
 void main() {
     float b = bayer4(gl_FragCoord.xy);
     if (b < fade_lo || b >= fade_hi) discard;
+    if (sky_check == 1 && grid_saw_sky(v_world)) discard;
     vec3 c = v_color.rgb;
     float id = floor(v_color.a * 255.0 + 0.5);
     for (int i = 0; i < n_tints; i++)
@@ -734,6 +753,8 @@ class Splatter:
         self._composite = scene.Shader(_SKY_VS, _COMPOSITE_FS)
         self._empty = g.glGenVertexArrays(1)
         self._white = scene.Texture(np.full((2, 2, 4), 255, np.uint8), smooth=False, mipmaps=False)
+        self._mask = g.glGenTextures(1)      # the current grid probe's depth + id, for the eye fill's sky check
+        self._mask_origin = None
         # a probe is 6 faces side by side: keep it within what this GPU can render to (a phone may stop at 2048)
         limit = min(int(g.glGetIntegerv(g.GL_MAX_TEXTURE_SIZE) or 2048),
                     int(g.glGetIntegerv(g.GL_MAX_RENDERBUFFER_SIZE) or 2048))
@@ -880,9 +901,11 @@ class Splatter:
         g.glBindFramebuffer(g.GL_FRAMEBUFFER, saved[0])
         g.glViewport(*saved[1])
 
-    def _splat(self, cap, origin, faces=0x3F, clip=None, outlines=None):
+    def _splat(self, cap, origin, faces=0x3F, clip=None, outlines=None, mask=False):
         colour, geo, normal = cap.read()
         self.stats["captures"] += 1
+        if mask:
+            self._upload_mask(cap, geo, origin)
         return splat(cap.n, colour, geo, normal, origin, self.near, self.far, self.bands,
                      self.outlines if outlines is None else outlines, self.expansion, faces, clip)
 
@@ -918,8 +941,21 @@ class Splatter:
             speed = float(np.linalg.norm(getattr(self, "_velocity", np.zeros(3))))
             self.fade = min(1.0, self.fade + max(1.0 / max(self.blend, 1e-3), speed / self.grid) * dt)
 
+    def _upload_mask(self, cap, geo, origin):
+        from andopy_gui.gl import gles as g
+        g.glBindTexture(g.GL_TEXTURE_2D, self._mask)
+        g.glPixelStorei(g.GL_UNPACK_ALIGNMENT, 1)
+        g.glTexImage2D(g.GL_TEXTURE_2D, 0, g.GL_RGBA8, cap.w, cap.n, 0, g.GL_RGBA, g.GL_UNSIGNED_BYTE,
+                       np.frombuffer(bytes(geo), np.uint8))       # glReadPixels rows: bottom first, as GL's
+        for p in (g.GL_TEXTURE_MIN_FILTER, g.GL_TEXTURE_MAG_FILTER):
+            g.glTexParameteri(g.GL_TEXTURE_2D, p, g.GL_NEAREST)
+        for p in (g.GL_TEXTURE_WRAP_S, g.GL_TEXTURE_WRAP_T):
+            g.glTexParameteri(g.GL_TEXTURE_2D, p, g.GL_CLAMP_TO_EDGE)
+        g.glBindTexture(g.GL_TEXTURE_2D, 0)
+        self._mask_origin = tuple(float(v) for v in origin)
+
     def _finish(self, origin, version, fade):
-        quads = self._splat(self._grid_cap, origin)
+        quads = self._splat(self._grid_cap, origin, mask=True)
         self._ensure_index(len(quads))
         self._grid_q, self._prev_q = self._prev_q, self._grid_q
         self._grid_q.upload(quads, self._index)
@@ -998,6 +1034,12 @@ class Splatter:
         if tints:
             g.glUniform4fv(s.uniforms["tints"][0], len(tints),
                            np.array([(oid, *rgb[:3]) for oid, rgb in tints], np.float32).ravel())
+        if self._mask_origin is not None:
+            g.glActiveTexture(g.GL_TEXTURE0)
+            g.glBindTexture(g.GL_TEXTURE_2D, self._mask)
+            s.set("sky_mask", 0)
+            s.set("mask_origin", self._mask_origin)
+            s.set("mask_n", float(self._grid_cap.n))
         reach = 2.0 * self.far          # past any grid splat; the band runs from there to the far plane
         c = proj @ np.array([0.0, 0.0, -reach, 1.0], np.float32)
         s.set("band", (min(float(c[2] / c[3]), 1.0 - 4e-5), reach))
@@ -1014,6 +1056,7 @@ class Splatter:
             s.set("fade_hi", hi)
             s.set("bias", bias)
             s.set("behind", 1.0 if quads is self._eye_q else 0.0)
+            s.set("sky_check", 1 if quads is self._eye_q and self._mask_origin is not None else 0)
             quads.draw()
         self.camera, self.frame = camera, frame
         return self
@@ -1065,5 +1108,6 @@ class Splatter:
             sh.delete()
         g.glDeleteVertexArrays([self._empty])
         self._white.delete()
+        g.glDeleteTextures([self._mask])
         self._actors = None
         self._gl = False

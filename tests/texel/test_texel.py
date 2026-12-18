@@ -141,6 +141,13 @@ def test_splat_edges_and_cull():
     edge = np.linalg.norm(grid[4, 4, 1, :3] - grid[4, 4, 0, :3])
     inner = np.linalg.norm(grid[5, 5, 1, :3] - grid[5, 5, 0, :3])
     check("quads grow at depth jumps", edge > inner * 1.2, (edge, inner))
+    # against the sky (nothing behind) a quad stays snug: it doesn't spill a texel of colour into the sky
+    sky = probe_buffers(n, lambda f, x, y: (0.1 if 4 <= x < 8 and 4 <= y < 8 else None) if f == 4 else None,
+                        lambda f, x, y: 2, normal=(0, 0, -1))
+    lone = tx.splat(n, *sky, origin=(0, 0, 0), near=0.1, far=10, bands=0, outlines=False).reshape(4, 4, 4, 4)
+    rim = np.linalg.norm(lone[0, 0, 1, :3] - lone[0, 0, 0, :3])
+    mid = np.linalg.norm(lone[1, 1, 1, :3] - lone[1, 1, 0, :3])
+    check("quads stay snug against the sky", abs(rim - mid) < mid * 0.05, (rim, mid))
     # culling to a camera looking away keeps nothing; looking at it keeps everything
     proj = perspective(60, 0.1, 100)
     at = proj @ look_at((0, 0, 0), (0, 0, 5))

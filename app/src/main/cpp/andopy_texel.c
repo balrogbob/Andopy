@@ -203,7 +203,7 @@ API int tx_splat(const TxProbe *p, const TxBuffers *b, float *out, int cap) {
                     int same = 1;
                     if (nx >= 0 && ny >= 0 && nx < n && ny < n) {
                         const uint8_t *h = b->geo + at(p, f, nx, ny);
-                        if (h[3] == 0) same = 0;
+                        if (h[3] == 0) same = 1;   /* sky: nothing behind to cover, so don't spill into it */
                         else {
                             float e = depth_of(h);
                             if (fabsf(d01 - e) / fmaxf(fmaxf(d01, e), 1e-6f) >= SAME_DEPTH) same = 0;
