@@ -10,10 +10,13 @@ the middle of the grid cell you stand in, every probe texel becomes a little wor
 probe crossfades in as you cross into the next cell. Light a beacon and its light goes into the probes too.
 
 Stand by a cold beacon to kindle it; a lit beacon keeps the wisps away. FLARE drives off the wisps around
-you, then needs time to recover. Six beacons alight bring the dawn; three wisp touches put out your embers.
+you, then needs time to recover. WARD raises a blue bubble round you for a while: a wisp that reaches it
+breaks on it instead of taking an ember, until the ward itself gives way. Six beacons alight bring the dawn;
+three wisp touches put out your embers.
 
-Left thumb: move. Right thumb: look. FLARE is on the right. Keys: WASD or arrows, Q/E to turn, space to flare.
-With keyboard and mouse (on the menu: Chromebooks and PCs) the mouse looks and a click flares; Esc frees it.
+Left thumb: move. Right thumb: look. FLARE and WARD are on the right. Keys: WASD or arrows, Q/E to turn, space
+to flare, R for the ward. With keyboard and mouse (on the menu: Chromebooks and PCs) the mouse looks, a click
+flares and the middle button raises the ward; Esc frees it.
 The menu sets the pixel size (probe texels), outlines, the eye probe and blocky wisps.
 """
 import math
@@ -23,6 +26,7 @@ import numpy as np
 
 import andopy_texel as tx
 from andopy_gui import controls, gl, imgui, procgen, scene, touch
+from procibattle import shields
 from andopy_gui import hud as hudkit
 
 EYE, RADIUS, SPEED = 1.6, 0.35, 3.8
@@ -31,6 +35,7 @@ KINDLE = 1.6             # seconds by a beacon to light it
 SAFE = 5.0               # a lit beacon keeps wisps this far away
 EMBERS = 3
 FLARE_RANGE, FLARE_COOL = 4.5, 8.0
+WARD, WISP_BLOW = 45, 20       # the ward's strength, and what a wisp breaking on it takes
 FIRE = (1.7, 0.85, 0.35)
 DUSK = {"sun_dir": (-0.85, -0.22, -0.35), "sun": (1.0, 0.6, 0.36), "ambient": (0.34, 0.3, 0.46),
         "sky": ((0.26, 0.24, 0.48), (0.95, 0.56, 0.38)), "fog": (0.42, 0.34, 0.44)}
@@ -43,6 +48,7 @@ view = gl.window("Cinderhill Vigil")
 ui = imgui.Renderer(view)
 pad = touch.layer(view)
 flare_btn = pad.button((0.8, 0.55, 1, 1), name="flare")
+ward_btn = pad.button((0.62, 0.72, 0.8, 1), name="ward")
 move = pad.stick((0, 0.3, 0.45, 1), radius=70)
 look = pad.drag((0.45, 0.12, 1, 1))
 cam = scene.Camera(fov=72, near=0.05, far=80)
@@ -52,6 +58,7 @@ keys, tapped = ctl.held, ctl.tapped
 settings = {"size": 1, "outlines": True, "eye": True, "pixel": 2, "seed": random.randrange(1000)}
 game = {"state": "menu"}
 gpu = {}
+bubbles = procgen.Shields()   # the ward's bubble (its GL objects are made on first draw)
 
 
 def hill(x, z):
@@ -130,7 +137,8 @@ def build(seed):
     game.clear()
     game.update(state="play", scene=s, beacons=beacons, wisps=[], pos=start, yaw=0.0, pitch=-4.0, bob=0.0,
                 embers=EMBERS, flare=0.0, flash=0.0, hurt=0.0, time=0.0, spawn=4.0, dawn=0.0, msg="", msg_t=0.0,
-                seed=seed, splatter=new_splatter(s))
+                seed=seed, splatter=new_splatter(s), fx=procgen.Effects(),
+                ward=shields.Shield.spell(WARD, duration=8.0, cooldown=14.0, radii=(0.9, 1.2, 0.9), centre=(0, 1, 0)))
     say("Kindle the six beacons before the gloom comes up the hill")
     yield 1.0, "Ready"
 
@@ -175,6 +183,16 @@ def flare():
     procgen.play("spell_cast", 0.8, 1.2)
     say(f"Your flare scatters {len(near)} wisp{'s' if len(near) != 1 else ''}" if near else "A flare into the dark")
     return len(near)
+
+
+def raise_ward():
+    """Raises the ward round you, if it's ready; True when it went up."""
+    ward = game["ward"]
+    if ward.cast():
+        say("A ward rises round you")
+        return True
+    say("The ward is up" if ward.up else f"The ward returns in {ward.cooldown_left:.0f} s")
+    return False
 
 
 def spawn_wisp(pos=None):
@@ -238,6 +256,13 @@ def step(dt):
         s["bob"] += dt * speed * 2.2
     if flare_btn.pressed or ctl.tap(1, "space"):
         flare()
+    ward = s["ward"]
+    if ward_btn.pressed or ctl.tap(2, "r"):
+        raise_ward()
+    ward.step(dt)
+    bubbles.step(dt)
+    bubbles.react(ward, scene.translate(*s["pos"]), s["fx"])
+    s["fx"].step(dt)
     # kindling: stand by a cold beacon
     for b in s["beacons"]:
         if b["lit"]:
@@ -272,6 +297,12 @@ def step(dt):
         floor = bvh.ground(w["pos"][0], w["pos"][2], top=w["pos"][1] + 3.0, depth=10.0)
         if floor is not None:
             w["pos"][1] = max(w["pos"][1], floor + 0.3)
+        if ward.up and dist < 1.25:      # it breaks on the ward; what the ward can't hold gets through
+            s["wisps"] = [x for x in s["wisps"] if x is not w]
+            if bubbles.strike(ward, scene.translate(*s["pos"]), WISP_BLOW, w["pos"]) <= 0:
+                say("A wisp breaks on your ward" if ward.up else "A wisp breaks your ward")
+                continue
+            dist = 0.0
         if dist < 1.0:
             s["wisps"] = [x for x in s["wisps"] if x is not w]
             s["embers"] -= 1
@@ -289,6 +320,9 @@ def step_dawn(dt):
     s["time"] += dt
     s["msg_t"] -= dt
     s["dawn"] = min(1.0, s["dawn"] + dt / 4.0)
+    s["ward"].step(dt)
+    bubbles.step(dt)
+    s["fx"].step(dt)
     k = round(s["dawn"] * 4) / 4
     if k != s.get("dawn_step"):
         s["dawn_step"] = k
@@ -330,6 +364,11 @@ def draw_world(f):
             r.begin(cam, f)
             draw_wisps(r)
             r.end()
+    # the ward round you (you stand inside it), and the flares where wisps break on it
+    r.begin(cam, f)
+    bubbles.draw(r, s["ward"], scene.translate(*s["pos"]), visible=0.14)
+    s["fx"].draw(r)
+    r.end()
 
 
 def draw_wisps(r):
@@ -351,13 +390,16 @@ def hud(f):
         if not b["lit"]:
             far = float(np.linalg.norm(b["pos"] - s["pos"]))
             hudkit.marker(dl, cam, f, b["pos"] + (0, 1.6, 0), "BEACON", (255, 170, 80), far)
-    ready = s["flare"] <= 0
+    ready, ward = s["flare"] <= 0, s["ward"]
     if ctl.touch:
-        x0, y0, x1, y1 = flare_btn.rect()
-        dl.add_circle_filled(((x0 + x1) / 2, (y0 + y1) / 2), min(x1 - x0, y1 - y0) * 0.35,
-                             imgui.color_u32(1, 0.7, 0.3, (0.3 if flare_btn.held else 0.18) if ready else 0.06))
-        dl.add_text(((x0 + x1) / 2 - 18, (y0 + y1) / 2 - 7), imgui.color_u32(1, 1, 1, 0.85 if ready else 0.35),
-                    "FLARE")
+        ward_label = "WARD" if ward.ready else ("UP" if ward.up else f"{ward.cooldown_left:.0f}s")
+        for btn, label, on, col in ((flare_btn, "FLARE", ready, (1, 0.7, 0.3)),
+                                    (ward_btn, ward_label, ward.ready, (0.45, 0.7, 1.0))):
+            x0, y0, x1, y1 = btn.rect()
+            dl.add_circle_filled(((x0 + x1) / 2, (y0 + y1) / 2), min(x1 - x0, y1 - y0) * 0.35,
+                                 imgui.color_u32(*col, (0.3 if btn.held else 0.18) if on else 0.06))
+            dl.add_text(((x0 + x1) / 2 - 3.5 * len(label), (y0 + y1) / 2 - 7),
+                        imgui.color_u32(1, 1, 1, 0.85 if on else 0.35), label)
     else:
         dl.add_text((w / 2 - 60, h - 30), imgui.color_u32(1, 0.8, 0.5, 0.85 if ready else 0.35), "CLICK: FLARE")
     imgui.set_next_window_pos((10, 10))
@@ -367,6 +409,11 @@ def hud(f):
     lit = sum(b["lit"] for b in s["beacons"])
     imgui.text(f"Beacons {lit}/{BEACONS}   Embers {'*' * max(0, s['embers'])}   Wisps {len(s['wisps'])}")
     imgui.text("Flare ready" if ready else f"Flare in {s['flare']:.0f}s")
+    if ward.up:
+        imgui.text(f"Ward {int(ward.value)}   {ward.left:.0f} s")
+    else:
+        imgui.text("Ward ready" + ("" if ctl.touch else " (R)") if ward.ready
+                   else f"Ward in {ward.cooldown_left:.0f} s")
     for b in s["beacons"]:
         if not b["lit"] and b["kindle"] > 0:
             imgui.progress_bar(b["kindle"] / KINDLE, (200, 0), "kindling")
@@ -429,7 +476,7 @@ def draw(f):
         centred_window(f, "Cinderhill Vigil")
         imgui.text_wrapped("Dusk on Cinderhill. Kindle its six old beacons before the gloamwisps reach you: "
                            "stand by one to light it. A lit beacon keeps the wisps away; FLARE scatters the "
-                           "ones around you.")
+                           "ones around you, and WARD (R, or the middle button) raises a bubble the wisps break on.")
         imgui.text_wrapped("Drawn with texel splatting: the pixels belong to the world, not the screen.")
         options()
         _, settings["seed"] = imgui.input_int("seed", settings["seed"])
