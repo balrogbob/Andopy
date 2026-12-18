@@ -26,13 +26,14 @@ andopy_gui.talk.Radio), with subtitles: picked, ordered, under fire, at their po
 factory; and your race's adviser calls the news (bases under attack, buildings finished, ships lost, rival
 bases falling). The menu turns the radio to voices, subtitles only or off.
 Keys: WASD/arrows scroll (turn, on a planet), +/- zoom, G the galaxy view, P the planet view of the picked
-planet (back to orbit), 1-4 a system, Esc deselects.
+planet (back to orbit), 1-4 a system, Esc deselects. With keyboard and mouse (the menu's Controls): left
+click selects (drag a box round ships), right click orders, the wheel zooms.
 """
 import math
 import random
 
 import numpy as np
-from andopy_gui import gl, imgui, procgen, scene, talk, touch
+from andopy_gui import controls, gl, imgui, procgen, scene, talk, touch
 from andopy_gui.maker.space_play import SpaceSky
 from procibattle import dominion as D
 from procibattle import voices
@@ -163,6 +164,7 @@ class Dominion:
         pad.on_touch(down=self.finger_down, move=self.finger_move, up=self.finger_up, name="map")
         view.master.bind("<KeyPress>", self.key_down)
         view.master.bind("<KeyRelease>", lambda e: self.keys.discard(e.keysym.lower()))
+        self.ctl = controls.Controls(view, lock=False)   # touch, or keyboard and mouse (the menu's choice)
 
     # ------------------------------------------------------------------ starting
     def start(self, seed=None):
@@ -315,7 +317,7 @@ class Dominion:
             before = math.hypot(a._px - b._px, a._py - b._py) if f is a else math.hypot(a.x - b._px, a.y - b._py)
             if now > 1 and before > 1:
                 self.zoom = min(ZOOM[1], max(ZOOM[0], self.zoom * before / now))
-        elif not self.box:
+        elif not self.boxing():
             p0, p1 = self.ground(f._px, f._py), self.ground(f.x, f.y)
             if p0 is not None and p1 is not None:
                 lim = D.SYSTEM_RADIUS * 1.1
@@ -329,11 +331,15 @@ class Dominion:
         if imgui.get_io().want_capture_mouse:
             return
         moved = math.hypot(f.dx, f.dy) > 12 * pad.scale
-        if self.box and moved and self.mode == "system":
+        if self.boxing() and moved and self.mode == "system":
             self.box_select(f.start_x, f.start_y, f.x, f.y)
             self.box = False
         elif not moved and not self.fingers:
-            self.tap(f.x, f.y)
+            self.tap(f.x, f.y, False if self.ctl.mouse else None)
+
+    def boxing(self):
+        """Whether a drag draws a box round ships: the Box switch, or always with a mouse (keys scroll)."""
+        return self.box or self.ctl.mouse
 
     def ground(self, x, y):
         o, d = procgen.screen_ray(self.cam, self.frame, x, y)
@@ -344,11 +350,15 @@ class Dominion:
         return procgen.project(self.cam, self.frame, np.array([pos[0], y, pos[1]], dtype=np.float32))
 
     # ------------------------------------------------------------------ taps
-    def tap(self, x, y):
+    def tap(self, x, y, order=None):
+        """A tap at (x, y). order: with a mouse, True for a right click (orders only) and False for a left
+        click (selects and looks, never orders)."""
         w = self.world
         if w is None:
             return
         if self.mode == "planet":
+            if order:
+                return
             self.plot = self.plot_at(x, y)
             if self.plot is not None:
                 sound("ack_select", 0.4)
@@ -358,7 +368,7 @@ class Dominion:
             if hit is None:
                 return
             mine = [u for u in self.sel if u.alive]
-            if mine:
+            if mine and order is not False:
                 g = w.systems[hit]
                 dest = g.lagrange.pos if g.owner is w.player else (0.0, 0.0)
                 if any(u.system != hit for u in mine) and w.order(mine, "move", system=hit,
@@ -373,12 +383,12 @@ class Dominion:
         p = self.ground(x, y)
         me = w.player
         sel = [u for u in self.sel if u.alive]
-        if isinstance(t, D.Unit) and t.owner is me:
+        if isinstance(t, D.Unit) and t.owner is me and not order:
             self.sel, self.pick = [t], None
             self.bark([t], "select")
             sound("ack_select", 0.5)
             return
-        if sel:
+        if sel and order is not False:
             if t is not None and getattr(t, "owner", None) not in (None, me):
                 if w.order(sel, "attack", target=t):
                     self.ordered([u for u in sel if u.role == "warship"] or sel, "attack")
@@ -420,6 +430,8 @@ class Dominion:
                 self.mark(p)
                 sound("ack_move")
                 return
+        if order:                               # a right click that orders nothing keeps the selection
+            return
         self.sel = []
         self.pick = t if isinstance(t, (D.Base, D.Planet, D.Field, D.Lagrange, D.Gate, D.Building, D.Unit)) else None
         if isinstance(self.pick, D.Building):
@@ -543,6 +555,13 @@ class Dominion:
             self.pick = None
 
     def frame_(self, f):
+        self.ctl.update()
+        try:
+            return self.frame_inner(f)
+        finally:
+            self.ctl.end_frame()
+
+    def frame_inner(self, f):
         self.frame = f
         dt = min(f.dt, 0.05)
         if self.state == "menu":
@@ -567,6 +586,7 @@ class Dominion:
             self.centre[1] += (("s" in k or "down" in k) - ("w" in k or "up" in k)) * pan
             z = ("minus" in k) - ("plus" in k or "equal" in k)
             self.zoom = min(ZOOM[1], max(ZOOM[0], self.zoom * (1 + z * dt * 1.5)))
+        self.mouse_step()
         self.step(dt)
         self.radio.update(dt)
         self.fx.step(dt)
@@ -579,6 +599,17 @@ class Dominion:
         self.hud(f)
         ui.render()
         return True
+
+    def mouse_step(self):
+        """The mouse's wheel zooms (the planet view's camera too); its right button orders."""
+        ctl = self.ctl
+        if ctl.wheel and not ui.wants_mouse:
+            if self.mode == "planet":
+                self.orbit[2] = min(320.0, max(60.0, self.orbit[2] / 1.15 ** ctl.wheel))
+            elif self.mode == "system":
+                self.zoom = min(ZOOM[1], max(ZOOM[0], self.zoom / 1.15 ** ctl.wheel))
+        if ctl.tap(3) and not ui.wants_mouse:
+            self.tap(*ctl.pointer, order=True)
 
     # ------------------------------------------------------------------ the menu
     def menu(self, f):
@@ -624,6 +655,10 @@ class Dominion:
                 imgui.same_line()
             if imgui.radio_button(f"{name.capitalize()}##radio{name}", self.radio_mode == name):
                 self.radio_mode = name
+        imgui.separator_text("Controls")
+        controls.option(self.ctl, "Play with")
+        if self.ctl.mouse:
+            imgui.text_disabled("Left click selects (drag a box round ships), right click orders, the wheel zooms.")
         imgui.separator()
         if imgui.button("Begin", (-1, 44 * pad.scale)):
             self.start()
@@ -747,7 +782,7 @@ class Dominion:
                 if c:
                     dl.add_circle(c, (10 + 20 * t) * sc, imgui.color_u32(0.4, 1, 0.5, 1 - t), 20, 2.0)
                 self.marker = (sysi, pos, t + self.frame.dt)
-        if self.box and len(self.fingers) == 1:
+        if self.boxing() and len(self.fingers) == 1:
             (fg,) = self.fingers.values()
             dl.add_rect((fg.start_x, fg.start_y), (fg.x, fg.y), imgui.color_u32(0.3, 1, 0.4), thickness=2.0)
 

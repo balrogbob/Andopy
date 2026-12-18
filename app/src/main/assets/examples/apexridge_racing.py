@@ -15,7 +15,7 @@ import math
 import random
 
 import numpy as np
-from andopy_gui import gl, imgui, procgen, scene, talk, touch
+from andopy_gui import controls, gl, imgui, procgen, scene, talk, touch
 from procibattle import cutscene
 from procibattle import racetrack as RT
 from procibattle import voices
@@ -59,16 +59,8 @@ pause_btn = pad.button((0.64, 0.02, 0.75, 0.13), name="pause")
 steer_stick = pad.stick((0.0, 0.4, 0.45, 1.0), radius=80)
 touched = []                                                    # a tap anywhere skips the track's intro
 pad.on_touch(down=lambda finger: touched.append(finger.id), name="skip")
-keys, tapped = set(), set()
-
-
-def key_down(e):
-    keys.add(e.keysym.lower())
-    tapped.add(e.keysym.lower())
-
-
-view.master.bind("<KeyPress>", key_down)
-view.master.bind("<KeyRelease>", lambda e: keys.discard(e.keysym.lower()))
+ctl = controls.Controls(view, lock=False)      # touch, or keyboard and mouse (the menu's choice)
+keys, tapped = ctl.held, ctl.tapped
 
 
 def drop(items, item):
@@ -516,6 +508,8 @@ class Game:
                 if i < self.lights:
                     dl.add_circle_filled(c, 15, imgui.color_u32(1, 0.1, 0.05, 1))
         # the thumbs
+        if not ctl.touch:                       # keyboard and mouse: no thumbs
+            return
         for btn, label, col in ((gas_btn, "GAS", (0.2, 0.8, 0.3)), (brake_btn, "BRAKE", (0.9, 0.25, 0.2)),
                                 (view_btn, "VIEW", (0.8, 0.8, 0.8)), (reset_btn, "RESET", (0.8, 0.8, 0.8)),
                                 (pause_btn, "II", (0.8, 0.8, 0.8))):
@@ -568,6 +562,7 @@ class Game:
         _, self.radio_mode = imgui.combo("team radio", self.radio_mode, list(RADIO_MODES))
         imgui.text_wrapped("Left thumb steers; GAS and BRAKE on the right. Keys: arrows or WASD, C camera, "
                            "R reset, P pause.")
+        controls.option(ctl)
         if imgui.button("Race", (-1, 48)):
             self.start()
         imgui.end()
@@ -584,12 +579,13 @@ class Game:
         imgui.end()
 
     def draw(self, f):
+        ctl.update()
         self.frame = f
         dt = min(f.dt, 0.05)
         if self.state == "loading":
             if not self.loader.run():
                 self.loader.screen(f, ui, (0.05, 0.06, 0.08, 1), STYLE_NAMES[self.style])
-                tapped.clear()
+                ctl.end_frame()
                 return
             self.begin(self.loader.result)
         if self.state == "intro":
@@ -615,7 +611,7 @@ class Game:
         elif self.state == "results":
             self.results(f)
         ui.render()
-        tapped.clear()
+        ctl.end_frame()
         touched.clear()
 
 

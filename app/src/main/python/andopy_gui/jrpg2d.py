@@ -5,11 +5,11 @@ procibattle.battle (the fights), drawn with Dear ImGui's draw lists:
     game = jrpg2d.Game("Thistlewick Saga", view="topdown", seed=3, party=("knight", "mage", "cleric"))
     game.run()
 
-Walk with the arrow keys or WASD, or tap where to go; tap a person, a chest or a barrel (or face it
-and press space) to talk to them or open it. Doors are the town's services: the inn (rest), the
-shops, the smith, the chapel (healing). Monsters jump out in the wilds and the dungeons: pick each
-hero's move from the battle menu and tap a foe to aim it. Beat the boss at the bottom of every
-dungeon to win.
+Walk with the arrow keys or WASD, or tap (click) where to go; +/- or the mouse wheel zoom. Tap a person,
+a chest or a barrel (or face it and press space) to talk to them or open it. Doors are the town's
+services: the inn (rest), the shops, the smith, the chapel (healing). Monsters jump out in the wilds
+and the dungeons: pick each hero's move from the battle menu and tap a foe to aim it. Beat the boss at
+the bottom of every dungeon to win.
 
 Everything is drawn in a background thread the first time and kept on disk (procgen.cache_dir()):
 the ground of each map as one image, the buildings, trees, props and people as procibattle
@@ -218,6 +218,10 @@ class Game:
                                        claim=lambda f: self.running)
         self.win.master.bind("<KeyPress>", self._key_down, add="+")
         self.win.master.bind("<KeyRelease>", lambda e: self.keys.discard(e.keysym.lower()), add="+")
+        try:                                    # a mouse's wheel zooms (a view without one has no such event)
+            self.win.master.bind("<MouseWheel>", self._wheel, add="+")
+        except Exception:  # noqa: BLE001
+            pass
 
     def run(self):
         gl.run(self.win, self.frame)
@@ -327,6 +331,11 @@ class Game:
             self.zoom = min(3.0, self.zoom * 1.15)
         elif k == "minus":
             self.zoom = max(0.4, self.zoom / 1.15)
+
+    def _wheel(self, e):
+        if not self.running or self.loader is None or self.mode == "battle" or self.ui.wants_mouse:
+            return
+        self.zoom = max(0.4, min(3.0, self.zoom * 1.15 ** (float(getattr(e, "delta", 0) or 0) / 120.0)))
 
     def _down(self, f):
         self.fingers[f.id] = f

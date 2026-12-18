@@ -47,7 +47,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import imgui, procgen, scene, talk
+from andopy_gui import controls, imgui, procgen, scene, talk
 from andopy_gui.maker import runtime
 from andopy_gui.maker import ships as ships_mod
 from andopy_gui.maker import space as sp
@@ -817,9 +817,9 @@ class Flight:
                 self.target = alive[i % len(alive)]
         if self.target is None or not self.target.alive or _dist(self.target.pos, c.pos) > CALM:
             self.target = min(near, key=lambda p: _dist(p.pos, c.pos)) if near else None
-        firing = (self.fire_btn.held or k.any("space")) and not busy
+        firing = (self.fire_btn.held or k.any("space") or (k.down(1) and not self.ui.wants_mouse)) and not busy
         c.fire(dt, self.target if self.target is not None else self._rock_ahead(), firing)
-        if (self.use_btn.pressed or k.tap("f")) and self.docked is None:
+        if (self.use_btn.pressed or k.tap("f") or (k.tap(3) and not self.ui.wants_mouse)) and self.docked is None:
             self.use()
         kc = self.carrier
         if kc is not None and not busy:
@@ -1075,7 +1075,7 @@ class Flight:
         u = self.usable()
         if u is not None and self.docked is None:
             verb = dict(station="dock at", planet="land on", carrier="dock with").get(u.kind, "jump to")
-            imgui.text(f"USE (F): {verb} "
+            imgui.text(f"USE ({'F, right click' if self.keys.mouse else 'F'}): {verb} "
                        f"{u.name if u.kind != 'gate' else u.plan['to_name']}")
         if imgui.button("Map (M)"):
             self.map_open = not self.map_open
@@ -1084,6 +1084,9 @@ class Flight:
             names = list(COMMS_MODES)
             self.comms_mode = names[(names.index(self.comms_mode) + 1) % len(names)]
             self.comms.mode = COMMS_MODES[self.comms_mode]
+        imgui.same_line()
+        if imgui.button(f"Controls: {controls.LABELS[self.keys.mode]}"):    # touch, or keyboard and mouse
+            self.keys.set_mode("touch" if self.keys.mouse else "mouse")
         if self.editor:
             imgui.same_line()
             if imgui.button("Stop (Esc)"):
@@ -1094,8 +1097,9 @@ class Flight:
         windowed = self.docked is not None or self.bay_open or self.map_open
         for o in self.owners:                   # a window takes the taps: the controls step aside
             o.enabled = not windowed
-        buttons = [] if windowed else [(self.fire_btn, "FIRE"), (self.use_btn, "USE"), (self.cruise_btn, "CRUISE")]
-        if self.carrier is not None and self.carrier.drone_cap and not windowed:
+        buttons = [] if windowed or not self.keys.touch else [(self.fire_btn, "FIRE"), (self.use_btn, "USE"),
+                                                               (self.cruise_btn, "CRUISE")]
+        if self.carrier is not None and self.carrier.drone_cap and buttons:
             buttons.append((self.drone_btn, "DRONES"))
         for btn, label in buttons:
             x0, y0, x1, y1 = btn.rect()

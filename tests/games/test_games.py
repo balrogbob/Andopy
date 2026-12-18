@@ -501,6 +501,84 @@ def test_fps_texel():
           and busy(shot("fps_texel_foe.png")) > 10)
 
 
+def test_fps_mouse():
+    """Crypt Crawler with keyboard and mouse: the mouse locks in play and looks, buttons fire and use, Esc
+    frees it, and a click takes it back; the touch sticks take no fingers."""
+    seen = {}
+
+    def pick(view, g):
+        g["ctl"].set_mode("mouse", save_it=False)
+
+    def playing(view, g):
+        s = g["game"]
+        seen["locked"] = view.pointer_locked and g["pad"].suspended
+        seen["regions_off"] = not g["pad"].regions_on
+        seen["yaw"], seen["pitch"] = s["yaw"], s["pitch"]
+
+    def looked(view, g):
+        s = g["game"]
+        seen["turned"] = s["yaw"] < seen["yaw"] - 5 and s["pitch"] < seen["pitch"]
+        seen["bolts"] = len(s["bolts"]) + len(s["flashes"])
+
+    def fired(view, g):
+        s = g["game"]
+        seen["fired"] = len(s["bolts"]) + len(s["flashes"]) > seen["bolts"] or s["cool"] > 0
+
+    def escaped(view, g):
+        seen["freed"] = not view.pointer_locked and not g["pad"].suspended
+
+    def relocked(view, g):
+        seen["relocked"] = view.pointer_locked
+
+    harness.run("fps_crypt.py", frames=64, script={
+        3: [pick], 5: [("down", 480, 368)], 7: [("up", 480, 368)], 40: [playing],
+        41: [("mouse", "motion", {"dx": 60.0, "dy": 25.0})], 43: [looked],
+        44: [("mouse", "press", {"b": 1})], 50: [("mouse", "release", {"b": 1}), fired],
+        52: [("key", "Escape")], 54: [escaped], 56: [("mouse", "press", {"b": 1})],
+        57: [("mouse", "release", {"b": 1})], 60: [relocked]},
+        save={39: shot("fps_mouse_menu.png"), 48: shot("fps_mouse.png")})
+    check("fps mouse: the mouse locks in play; the touch regions are off", seen.get("locked")
+          and seen.get("regions_off"))
+    check("fps mouse: moving the mouse looks around", seen.get("turned"))
+    check("fps mouse: the left button fires", seen.get("fired"))
+    check("fps mouse: Esc frees the mouse and a click locks it again", seen.get("freed") and seen.get("relocked"))
+
+
+def test_voxel_mouse():
+    """Blockhaven with keyboard and mouse: locked in play, the wheel picks from the hotbar, the mouse looks,
+    the left button mines; the bag frees the mouse."""
+    seen = {}
+
+    def start(view, g):
+        g["ctl"].set_mode("mouse", save_it=False)
+        g["game"]["state"] = "loading"
+        g["game"]["loader"] = g["procgen"].Loader(g["new_world"](5), "x")
+
+    def ready(view, g):
+        s = g["game"]
+        seen["locked"] = view.pointer_locked
+        seen["sel"], seen["yaw"] = s["sel"], s["yaw"]
+
+    def looked(view, g):
+        s = g["game"]
+        seen["picked"] = s["sel"] == (seen["sel"] + 1) % g["HOTBAR"]
+        seen["turned"] = s["yaw"] < seen["yaw"] - 5
+        seen["mining"] = s["swing"] > 0 or s["mine"] is not None or s["cool"] > 0
+
+    def bag(view, g):
+        seen["freed"] = g["game"]["bag"] and not view.pointer_locked
+
+    harness.run("voxel_survival.py", frames=48, script={
+        2: [start], 30: [ready], 31: [("mouse", "wheel", {"d": -1.0}), ("mouse", "motion", {"dx": 70.0, "dy": 160.0}),
+                                      ("mouse", "press", {"b": 1})],
+        36: [looked, ("mouse", "release", {"b": 1})], 38: [("key", "e")], 42: [bag]},
+        save={35: shot("voxel_mouse.png")})
+    check("voxel mouse: the mouse locks in play", seen.get("locked"))
+    check("voxel mouse: the wheel picks, the mouse looks, the left button mines", seen.get("picked")
+          and seen.get("turned") and seen.get("mining"))
+    check("voxel mouse: the bag frees the mouse", seen.get("freed"))
+
+
 def test_rts():
     def select_army(view, g):
         w = g["world"]
@@ -543,6 +621,71 @@ def test_rts():
           and tune.conductor.wanted >= 0.4 and tune.layer != "calm")
     before = w["credits"]["blue"] = 1000.0
     check("rts: training costs credits", r.globals["train"]("blue", "rifle") and w["credits"]["blue"] < before)
+
+
+def test_rts_mouse():
+    """Skirmish with keyboard and mouse: a left drag draws a box and picks the units in it, a right click
+    orders them there, a left click on open ground lets them go, and the wheel zooms."""
+    seen = {}
+
+    def field(view, g):
+        g["ctl"].set_mode("mouse", save_it=False)
+        g["start_battle"]("field", 5)
+
+    def before(view, g):
+        w = g["world"]
+        w["selected"] = []
+        seen["zoom"] = w["zoom"]
+
+    def boxed(view, g):
+        w = g["world"]
+        seen["picked"] = len(w["selected"]) > 0 and not w["box"]
+        seen["at"] = [u["pos"].copy() for u in w["selected"]]
+        seen["units"] = list(w["selected"])
+
+    def ordered(view, g):
+        moved = [float(np.linalg.norm(u["pos"] - p)) for u, p in zip(seen["units"], seen["at"])]
+        seen["moved"] = bool(moved) and max(moved) > 5
+        seen["kept"] = len(g["world"]["selected"]) == len(seen["units"])
+        seen["zoomed"] = g["world"]["zoom"] < seen["zoom"]
+
+    def let_go(view, g):
+        seen["let_go"] = g["world"]["selected"] == []
+
+    harness.run("rts_skirmish.py", frames=110, dt=1 / 15, script={
+        4: [field], 10: [before],
+        11: [("down", 10, 10)], 12: [("move", 400, 300)], 13: [("move", 950, 470)], 14: [("up", 950, 470)],
+        16: [boxed], 17: [("mouse", "motion", {"x": 700, "y": 150}), ("mouse", "press", {"b": 3})],
+        18: [("mouse", "release", {"b": 3}), ("mouse", "wheel", {"x": 480, "y": 200, "d": 2})],
+        90: [ordered], 92: [("down", 700, 120)], 93: [("up", 700, 120)], 96: [let_go]},
+        save={60: shot("rts_mouse.png")})
+    check("rts mouse: a left drag picks the units in its box", seen.get("picked"))
+    check("rts mouse: a right click orders them there, keeping them picked", seen.get("moved") and seen.get("kept"))
+    check("rts mouse: the wheel zooms", seen.get("zoomed"))
+    check("rts mouse: a left click on open ground lets them go", seen.get("let_go"))
+
+
+def test_factory_mouse():
+    """Tinmarsh Works with a mouse: the wheel zooms, the right button turns the piece to build."""
+    seen = {}
+
+    def pick(view, g):
+        g["ctl"].set_mode("mouse", save_it=False)
+
+    def ready(view, g):
+        while not g["gpu"]["loader"].run():          # the sprite sheets (quick once they're cached)
+            pass
+        seen["zoom"], seen["dir"] = g["game"]["zoom"], g["game"]["dir"]
+
+    def after(view, g):
+        game = g["game"]
+        seen["ok"] = (game["zoom"] > seen["zoom"], game["dir"] != seen["dir"], not g["pad"].regions_on)
+
+    harness.run("factory_2d.py", frames=60, script={
+        2: [pick], 50: [ready], 51: [("mouse", "wheel", {"x": 600, "y": 300, "d": 1}),
+                                     ("mouse", "press", {"x": 600, "y": 300, "b": 3})],
+        52: [("mouse", "release", {"x": 600, "y": 300, "b": 3})], 54: [after]})
+    check("factory mouse: the wheel zooms and a right click turns", all(seen.get("ok", ())))
 
 
 def test_rts_radio():
@@ -791,6 +934,41 @@ def test_rpg_texel():
     check("rpg texel: the smooth look comes back", seen.get("smooth"))
     check("rpg texel: frames show them", all(busy(shot(n)) > 10 for n in
                                              ("rpg_texel_village.png", "rpg_texel_tavern.png", "rpg_texel_crypt.png")))
+
+
+def test_rpg_mouse():
+    """Thornbury with keyboard and mouse: the mouse turns the camera, the left button swings, the right talks
+    (and the talk frees the mouse)."""
+    seen = {}
+
+    def begin(view, g):
+        g["ctl"].set_mode("mouse", save_it=False)
+        g["new_game"]("knight")
+
+    def playing(view, g):
+        s = g["game"]
+        seen["locked"] = view.pointer_locked
+        seen["cam"] = s["cam_yaw"]
+
+    def swung(view, g):
+        s = g["game"]
+        seen["turned"] = s["cam_yaw"] < seen["cam"] - 5
+        seen["swung"] = s["attack"] is not None
+        npc = next(n for n in s["npcs"] if n["name"] == "Guard Hal")
+        s["pos"] = npc["pos"] + np.array([0.0, 0.0, 1.2])
+
+    def talking(view, g):
+        s = g["game"]
+        seen["talk"] = s["talking"] is not None or s["box"].open_now
+        seen["freed"] = not view.pointer_locked
+
+    harness.run("rpg_village.py", frames=40, script={
+        8: [begin], 14: [playing], 15: [("mouse", "motion", {"dx": 60.0}), ("mouse", "press", {"b": 1})],
+        17: [("mouse", "release", {"b": 1}), swung], 20: [("mouse", "press", {"b": 3})],
+        21: [("mouse", "release", {"b": 3})], 26: [talking]}, save={18: shot("rpg_mouse.png")})
+    check("rpg mouse: the mouse locks in play and turns the camera", seen.get("locked") and seen.get("turned"))
+    check("rpg mouse: the left button swings", seen.get("swung"))
+    check("rpg mouse: the right button talks, and the talk frees the mouse", seen.get("talk") and seen.get("freed"))
 
 
 def test_rpg_crypt():
@@ -1579,6 +1757,52 @@ def test_farhaul_traders():
 
 
 
+def test_galactic_mouse():
+    """Galactic Dominion with keyboard and mouse: a left click picks a ship and never orders, a right click
+    orders a move and keeps the pick, the wheel zooms, and a left click on space lets go."""
+    seen = {}
+
+    def start(view, g):
+        game = g["game"]
+        game.ctl.set_mode("mouse", save_it=False)
+        game.start(seed=5)
+        while not game.loader.run():
+            pass
+        game.begin(game.loader.result)
+        ship = game.world.player.units(kind="gunship")[0]
+        game.centre, game.zoom = [ship.pos[0], ship.pos[1]], 900.0
+        seen["ship"] = ship
+
+    def clicks(view, g):
+        game, ship = g["game"], seen["ship"]
+        game.tap(*game.screen(ship.pos), order=False)
+        seen["picked"] = game.sel == [ship]
+        x2, y2 = game.screen((ship.pos[0] + 120.0, ship.pos[1] + 60.0))
+        seen["to"] = (float(x2), float(y2))
+        game.tap(x2, y2, order=False)          # a left click on space: lets go, orders nothing
+        seen["no_order"] = game.sel == [] and (ship.order is None or ship.order["kind"] != "move")
+        game.tap(*game.screen(ship.pos), order=False)
+        seen["zoom"] = game.zoom
+
+    def right(view, g):
+        game, ship = g["game"], seen["ship"]
+        seen["ordered"] = ship.order is not None and ship.order["kind"] == "move" and game.sel == [ship]
+        seen["zoomed"] = game.zoom < seen["zoom"]
+
+    def go(view, g):
+        x, y = seen["to"]
+        harness.mouse(view, "motion", x, y)
+        harness.mouse(view, "press", x, y, b=3)
+        harness.mouse(view, "release", x, y, b=3)
+        harness.mouse(view, "wheel", x, y, d=1)
+
+    harness.run("galactic_dominion.py", frames=20, script={2: [start], 4: [clicks], 5: [go], 9: [right]})
+    check("galactic mouse: a left click picks a ship; on space it lets go and orders nothing",
+          seen.get("picked") and seen.get("no_order"))
+    check("galactic mouse: a right click orders the move, keeping the pick; the wheel zooms",
+          seen.get("ordered") and seen.get("zoomed"))
+
+
 def test_galactic_dominion():
     """Galactic Dominion: the race menu, the system view (select, move, train, build), the galaxy view
     (send ships along a lane), AI rivals, and victory."""
@@ -1782,6 +2006,41 @@ def test_ashen_texel():
     check("ashen texel: the Sanctum's look splats the floor", seen.get("look") and seen.get("splats"))
     check("ashen texel: frames show the splatted floor and a foe", busy(shot("ashen_texel.png")) > 10
           and busy(shot("ashen_texel_foe.png")) > 10)
+
+
+def test_ashen_mouse():
+    """Ashen Spiral with keyboard and mouse, chosen in the Sanctum: locked in play, the mouse looks and the
+    left button attacks; a perk's window frees the mouse."""
+    import tempfile
+    os.environ["ANDOPY_WORKSPACE"] = tempfile.mkdtemp(prefix="andopy-ashen-mouse-")
+    seen = {}
+
+    def start(view, g):
+        g["ctl"].set_mode("mouse", save_it=False)
+        g["start_run"]()
+
+    def playing(view, g):
+        game = g["game"]
+        seen["locked"] = view.pointer_locked
+        seen["yaw"], seen["cool"] = game["yaw"], game["cool"]
+
+    def looked(view, g):
+        seen["turned"] = g["game"]["yaw"] < seen["yaw"] - 5
+        seen["attacked"] = g["game"]["cool"] > 0 or g["run"]["ammo"] < g["magazine"](g["run"]["weapon"])
+
+    def perk(view, g):
+        g["run"]["offer"] = ["tough", "brutal", "quick"]
+
+    def offered(view, g):
+        seen["freed"] = not view.pointer_locked
+
+    harness.run("ashen_spiral.py", frames=56, size=(960, 540), script={
+        3: [start], 40: [playing], 41: [("mouse", "motion", {"dx": 80.0}), ("mouse", "press", {"b": 1})],
+        44: [("mouse", "release", {"b": 1}), looked], 46: [perk], 50: [offered]},
+        save={45: shot("ashen_mouse.png")})
+    check("ashen mouse: the mouse locks in play", seen.get("locked"))
+    check("ashen mouse: it looks around and the left button attacks", seen.get("turned") and seen.get("attacked"))
+    check("ashen mouse: a perk's window frees the mouse", seen.get("freed"))
 
 
 def test_ashen_spiral():
@@ -2156,6 +2415,55 @@ def test_mossmere_leap():
     check("leap: on to stage 2, the cavern", seen.get("stage2") == (1, "cavern", "play"))
     for name in ("leap_menu.png", "leap_play.png", "leap_stomp.png", "leap_clear.png", "leap_cavern.png"):
         check(f"leap: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_2d_mouse():
+    """Mossmere Leap, Apexridge Racing and Saltreach Isles with keyboard and mouse: the on-screen thumbs take
+    no fingers and aren't drawn, the mouse stays free (no look to lock), and the keys still drive."""
+    seen = {}
+
+    def leap(view, g):
+        game, ctl = g["game"], g["ctl"]
+        ctl.set_mode("mouse", save_it=False)
+        game.seed, game.movers = 4, False
+        game.start(0)
+        while not game.loader.run():
+            pass
+        game.begin(game.loader.result)
+        seen["leap_x"] = game.body.x
+
+    def leap_ran(view, g):
+        game = g["game"]
+        seen["leap"] = (game.body.x > seen["leap_x"] + 1.0, not g["pad"].regions_on, not view.pointer_locked,
+                        not g["jump_btn"].held)
+
+    harness.run("mossmere_leap.py", frames=40, script={
+        3: [leap], 5: [("keydown", "Right")], 6: [("down", 920, 500)], 30: [("keyup", "Right"), leap_ran],
+        31: [("up", 920, 500)]}, save={29: shot("mossmere_mouse.png")})
+    check("2d mouse: Mossmere runs on the keys; JUMP takes no finger; the mouse stays free",
+          all(seen.get("leap", ())))
+
+    def race(view, g):
+        g["ctl"].set_mode("mouse", save_it=False)
+        g["game"].start()
+
+    def raced(view, g):
+        seen["race"] = (g["game"].state != "menu", not g["pad"].regions_on, not view.pointer_locked)
+
+    harness.run("apexridge_racing.py", frames=60, script={3: [race], 58: [raced]},
+                save={57: shot("apexridge_mouse.png")})
+    check("2d mouse: Apexridge races with the thumbs off", all(seen.get("race", ())))
+
+    def sail(view, g):
+        g["ctl"].set_mode("mouse", save_it=False)
+        g["game"].start()
+
+    def sailed(view, g):
+        seen["sail"] = (g["game"].state != "menu", not g["pad"].regions_on, not view.pointer_locked)
+
+    harness.run("saltreach_isles.py", frames=60, script={3: [sail], 58: [sailed]},
+                save={57: shot("saltreach_mouse.png")})
+    check("2d mouse: Saltreach sails with the thumbs off", all(seen.get("sail", ())))
 
 
 def test_parlour():

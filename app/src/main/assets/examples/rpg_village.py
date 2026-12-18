@@ -7,7 +7,9 @@ doors are placed by procibattle.encounters.
 
 Left thumb: walk (push further to run). Right thumb: turn the camera. ATTACK swings your weapon, TALK
 speaks to whoever is near (or picks things up, or opens a door), and the bag opens your inventory. Keys: WASD
-to walk, Q/E to turn the camera, space to attack, F to talk, I for the bag, J for the journal.
+to walk, Q/E to turn the camera, space to attack, F to talk, I for the bag, J for the journal. With keyboard and
+mouse (on the menu: Chromebooks and PCs) the mouse turns the camera, the left button attacks and the right button
+talks; Esc frees the mouse.
 
 Talk to the guard by the well for the quest; the merchant sells potions, the smith sharpens your weapon,
 the priest heals you (and has a task of his own, down in the crypt), and the innkeeper of the tavern north of
@@ -27,7 +29,7 @@ import math
 import random
 
 import numpy as np
-from andopy_gui import gl, imgui, procgen, scene, talk, touch
+from andopy_gui import controls, gl, imgui, procgen, scene, talk, touch
 import andopy_texel as tx
 from procibattle import encounters, rpg, story, voices, work
 
@@ -160,16 +162,8 @@ talk_btn = pad.button((0.8, 0.38, 1, 0.6), name="talk")
 move = pad.stick((0, 0.3, 0.45, 1), radius=70)
 look = pad.drag((0.45, 0.1, 1, 1))
 cam = scene.Camera(fov=60, near=0.2, far=300)
-keys, tapped = set(), set()  # keys held now; keys pressed since the last frame (a quick tap can come and go in one)
-
-
-def key_down(e):
-    keys.add(e.keysym.lower())
-    tapped.add(e.keysym.lower())
-
-
-view.master.bind("<KeyPress>", key_down)
-view.master.bind("<KeyRelease>", lambda e: keys.discard(e.keysym.lower()))
+ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse turns the camera, locked in play)
+keys, tapped = ctl.held, ctl.tapped  # keys held now; keys pressed since the last frame
 gpu = {}
 game = {"state": "menu", "choice": 0, "voices": 0, "look": 0, "blocky": False, "time": 0.0, "npcs": [], "bandits": [],
         "wolves": [], "carrying": False, "inside": None}  # inside: None (the village), "tavern" or "crypt"
@@ -954,7 +948,7 @@ def step(dt):
         set_weather(WEATHERS.index(s["weather"]) + 1)
         say({"clear": "The clouds part.", "autumn": "The wind picks up; leaves blow across the square.",
              "drizzle": "It starts to drizzle.", "rain": "The heavens open."}[s["weather"]])
-    dx, dy = look.take()
+    dx, dy = ctl.look(look)
     s["cam_yaw"] -= dx / pad.scale * 0.35 + (("e" in keys) - ("q" in keys)) * 100 * dt
     if s["inside"] == "tavern":  # the tavern is seen through its missing front wall
         s["cam_yaw"] = max(-40.0, min(40.0, s["cam_yaw"]))
@@ -985,8 +979,8 @@ def step(dt):
         s["moving"] = 0.0
     # attacking
     rig = character(s["cls"])
-    if (attack_btn.pressed or "space" in keys or "space" in tapped) and s["attack"] is None and not talking \
-            and s["inside"] != "tavern":
+    swing = attack_btn.pressed or ctl.down(1) or "space" in keys or "space" in tapped
+    if swing and s["attack"] is None and not talking and s["inside"] != "tavern":
         s["attack"], s["struck"] = 0.0, False
         sound("sword_swing", volume=0.6)
         close = [(flat(b["pos"] - s["pos"]), b) for b in foes() if b["hp"] > 0]
@@ -1040,7 +1034,7 @@ def step(dt):
     elif nearest_npc() is not None:
         s["near"] = nearest_npc()["name"]
     step_work(dt)
-    if (talk_btn.pressed or "f" in tapped) and s["near"] and s["talking"] is None:
+    if (talk_btn.pressed or ctl.tap(3, "f")) and s["near"] and s["talking"] is None:
         if s["near"][0] == "work":
             start_work(s["near"][1])
         elif s["near"] == "chest":
@@ -1560,7 +1554,9 @@ def hud(f):
     talk = {"chest": "TAKE", "in": "ENTER", "down": "DESCEND", "out": "LEAVE", "loot": "OPEN", "relic": "TAKE",
             "door": "LOCKED"}.get(near, "TALK")
     for btn, label, show in ((attack_btn, "ATTACK", s["inside"] != "tavern"), (talk_btn, talk, near is not None)):
-        if show:
+        if show and not ctl.touch and btn is talk_btn:      # no buttons on the screen: say what the right one does
+            dl.add_text((f.width / 2 - 70, f.height * 0.8), imgui.color_u32(1, 1, 1, 0.9), f"Right click: {label}")
+        elif show and ctl.touch:
             x0, y0, x1, y1 = btn.rect()
             dl.add_circle_filled(((x0 + x1) / 2, (y0 + y1) / 2), min(x1 - x0, y1 - y0) * 0.36,
                                  imgui.color_u32(1, 1, 1, 0.3 if btn.held else 0.15))
@@ -1629,6 +1625,7 @@ def menu(f):
         imgui.same_line()
         if imgui.radio_button(f"{mode}##v{k}", s["voices"] == k):
             s["voices"] = k
+    controls.option(ctl)
     _, s["look"] = imgui.combo("look", s["look"], LOOKS)
     if s["look"]:
         _, s["blocky"] = imgui.checkbox("blocky people and beasts", s["blocky"])
@@ -1647,6 +1644,9 @@ def draw(f):
         return
     dt = min(f.dt, 0.05)
     game["time"] += dt
+    s = game
+    ctl.update(playing=s["state"] != "menu" and s.get("talking") is None and not s.get("shop") and not s.get("bag")
+               and not s.get("journal") and not s["box"].open_now)
     gpu["music"].update()
     gpu["fx"].step(dt)
     s = game
@@ -1686,8 +1686,9 @@ def draw(f):
             talk.journal(game["st"].journal, (f.width - w - 10, min(f.width, f.height) * 0.27 + 20), w, done=True)
         if game["bag"]:
             bag(f)
+    ctl.hint(f)
     ui.render()
-    tapped.clear()  # taps are for the frame they came in
+    ctl.end_frame()  # taps and clicks are for the frame they came in
 
 
 gl.run(view, draw)

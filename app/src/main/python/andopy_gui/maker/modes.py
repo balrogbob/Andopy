@@ -7,6 +7,10 @@
                    them and a foe to attack it; drag to scroll, pinch (mouse wheel) to zoom; train units
                    at your base
 
+With keyboard and mouse (andopy_gui.controls, the title screen's choice) the on-screen thumbs go: first and third
+person lock the mouse while playing (it looks; left button attacks, right button uses; Esc frees it), and
+the commander selects with the left button and orders with the right.
+
 A mode makes its touch regions when the game starts and removes them in leave(), so the editor's own
 controls come back when play stops.
 """
@@ -35,6 +39,8 @@ def right_of(heading):
 
 class Mode:
     help = ""
+    mouse_help = ""          # the title screen's help with keyboard and mouse controls ("" for help)
+    locks_mouse = False      # keyboard and mouse: the mouse is locked while playing, and is the look
 
     def __init__(self, game):
         self.game = game
@@ -74,6 +80,8 @@ class Mode:
         self.owners = []
 
     def button(self, dl, btn, label):
+        if not self.game.keys.touch:           # keyboard and mouse: no on-screen thumbs
+            return
         x0, y0, x1, y1 = btn.rect()
         dl.add_circle_filled(((x0 + x1) / 2, (y0 + y1) / 2), min(x1 - x0, y1 - y0) * 0.35,
                              imgui.color_u32(1, 1, 1, 0.25 if btn.held else 0.12))
@@ -93,8 +101,10 @@ class Mode:
 
 
 class Walker(Mode):
-    """What first and third person share: a stick to move, a drag to look, FIRE and USE."""
+    """What first and third person share: a stick to move, a drag to look, FIRE and USE (with keyboard and mouse:
+    WASD, the locked mouse, the left button and the right)."""
     camera_relative = False
+    locks_mouse = True
 
     def __init__(self, game):
         super().__init__(game)
@@ -155,24 +165,24 @@ class Walker(Mode):
         if works is not None and works.building:     # builder mode: FIRE places (maker.factory)
             self.swing = 0.0
             works.controls(self, dt)
-            if self.use_btn.pressed or k.tap("f"):
+            if self.use_btn.pressed or k.tap("f", 3):
                 g.use()
             return
         if works is not None and works.riding is not None:   # aboard a cart: FIRE sets it off again
             self.swing = 0.0
             works.ride_controls(self, dt)
-            if self.use_btn.pressed or k.tap("f"):
+            if self.use_btn.pressed or k.tap("f", 3):
                 g.use()
             return
         a = g.project.player["attack"]
         self.cool -= dt
         self.swing = max(0.0, self.swing - dt)
-        if (self.fire.held or k.any("space") or k.tap("space")) and self.cool <= 0:
+        if (self.fire.held or k.any("space", 1) or k.tap("space", 1)) and self.cool <= 0:
             self.cool = g.attack_cooldown(float(a.get("rate", 0.5)))
             self.swing = 0.5
             self.attacked()
             g.attack()
-        if self.use_btn.pressed or k.tap("f"):
+        if self.use_btn.pressed or k.tap("f", 3):
             g.use()
 
     def attacked(self):
@@ -188,6 +198,8 @@ class Walker(Mode):
 class FirstPerson(Walker):
     help = ("Left thumb: move. Right thumb: look. FIRE attacks, USE talks, opens and picks up. "
             "Keys: WASD or arrows, Q/E to turn (or drag with the mouse), space to attack, F to use.")
+    mouse_help = ("WASD or the arrows move; the mouse looks. Left click (or space) attacks, right click (or F) "
+                  "talks, opens and picks up. Esc frees the mouse; click to take it back.")
 
     def __init__(self, game):
         super().__init__(game)
@@ -225,7 +237,7 @@ class FirstPerson(Walker):
 
     def step(self, dt):
         g, p, k = self.game, self.game.player, self.game.keys
-        dx, dy = self.look.take()
+        dx, dy = k.look(self.look)
         p.yaw -= dx / g.pad.scale * 0.3
         p.pitch = max(-70.0, min(70.0, p.pitch - dy / g.pad.scale * 0.3))
         p.yaw += (k.any("q") - k.any("e")) * 120 * dt
@@ -249,6 +261,8 @@ class FirstPerson(Walker):
 class ThirdPerson(Walker):
     help = ("Left thumb: walk. Right thumb: turn the camera. HIT attacks, USE talks, opens and picks up. "
             "Keys: WASD to walk, Q/E to turn the camera (or drag with the mouse), space to attack, F to use.")
+    mouse_help = ("WASD walks; the mouse turns the camera. Left click (or space) attacks, right click (or F) "
+                  "talks, opens and picks up. Esc frees the mouse; click to take it back.")
 
     def __init__(self, game):
         super().__init__(game)
@@ -262,7 +276,7 @@ class ThirdPerson(Walker):
     def step(self, dt):
         g, p, k = self.game, self.game.player, self.game.keys
         self.t += dt
-        dx, dy = self.look.take()
+        dx, dy = k.look(self.look)
         self.cam_yaw -= dx / g.pad.scale * 0.35
         self.cam_yaw += (k.any("q") - k.any("e")) * 100 * dt
         self.cam_pitch = max(5.0, min(65.0, self.cam_pitch + dy / g.pad.scale * 0.25))
@@ -313,6 +327,8 @@ class Commander(Mode):
     help = ("Tap (click) your units to select them, then the ground to move or a foe to attack. Drag to scroll, "
             "pinch or the mouse wheel to zoom. ALL selects every unit; train more at your base for gold. "
             "Keys: WASD scroll, space selects all.")
+    mouse_help = ("Left click selects your units (on open ground, lets them go); right click sends them there, "
+                  "or at a foe. Drag to scroll, the wheel zooms. Keys: WASD scroll, space selects all.")
 
     def __init__(self, game):
         super().__init__(game)
@@ -368,9 +384,11 @@ class Commander(Mode):
             self.pinch = None
         if f.cancelled or math.hypot(f.dx, f.dy) > 12 * self.game.pad.scale or f.duration > 0.6:
             return
-        self.tap(f.x, f.y)
+        self.tap(f.x, f.y, False if self.game.keys.mouse else None)
 
-    def tap(self, x, y):
+    def tap(self, x, y, order=None):
+        """A tap at (x, y): selects, or orders the selection. order: with a mouse, True for a right click
+        (orders only) and False for a left click (selects only; on open ground it lets go)."""
         g = self.game
         hit = self._ground(x, y)
         if hit is None:
@@ -383,9 +401,11 @@ class Commander(Mode):
             if d < 2.5 and (bd is None or d < bd):
                 best, bd = e, d
         mine = [u for u in self.selected if u.alive]
-        if best is not None and best.kind == "unit" and best.team == g.player_team:
+        if best is not None and best.kind == "unit" and best.team == g.player_team and not order:
             self.selected = [best]
             g.play("ack_select", 0.6)
+        elif order is False:
+            self.selected = []
         elif best is not None and getattr(best, "team", "red") != g.player_team and mine:
             for u in mine:
                 u.target, u.order = best, None
@@ -420,6 +440,8 @@ class Commander(Mode):
         g.player.pos = self.target.copy()
         if k.tap("space"):
             self.select_all()
+        if k.tap(3) and not g.ui.wants_mouse:
+            self.tap(*k.pointer, order=True)
         self.selected = [u for u in self.selected if u.alive]
         base = next((e for e in g.entities if e.kind == "base" and e.team == g.player_team and e.alive), None)
         if base is not None:

@@ -37,7 +37,7 @@ import traceback
 
 import numpy as np
 
-from andopy_gui import imgui, procgen, scene
+from andopy_gui import controls, imgui, procgen, scene
 from andopy_gui.maker import export, presets, runtime, world
 from andopy_gui.maker import project as proj
 
@@ -479,6 +479,7 @@ class Editor:
         imgui.same_line()
         if imgui.button("Play game"):
             self.play(0)
+        controls.option(self.keys, "Play with")      # touch, or keyboard and mouse (saved for every game)
         if self.msg_t > 0:
             imgui.text_wrapped(self.msg)
         imgui.push_item_width(-max(96.0 * s, self.panel_w * 0.34))

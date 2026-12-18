@@ -9,7 +9,9 @@ shots, a better weapon to start with, flasks, fortune, a second wind... They are
 your workspace, so every run starts a little stronger.
 
 Left thumb: move. Right thumb: look. FIRE attacks, USE picks up a weapon or opens a chest, FLASK drinks a
-healing flask. Keys: WASD or arrows, Q/E to turn, space to fire, F to use, R to reload, H for a flask.
+healing flask. Keys: WASD or arrows, Q/E to turn, space to fire, F to use, R to reload, H for a flask. With
+keyboard and mouse (the Sanctum's choice, for Chromebooks and PCs) the mouse looks, the left button fires, the
+right button uses; Esc frees the mouse.
 Between floors the stairs' shrine sells flasks and healing for gold.
 
 Voices (procibattle.voices barks through andopy_gui.talk.Radio, with subtitles), in the spiral's own made-up
@@ -23,7 +25,7 @@ import os
 import random
 
 import numpy as np
-from andopy_gui import gl, imgui, procgen, scene, talk, touch
+from andopy_gui import controls, gl, imgui, procgen, scene, talk, touch
 import andopy_texel as tx
 from procibattle import dungeon as layouts
 from procibattle import gear, voices
@@ -115,16 +117,8 @@ flask_btn = pad.button((0.62, 0.78, 0.8, 1), name="flask")
 move = pad.stick((0, 0.3, 0.45, 1), radius=70)
 look = pad.drag((0.45, 0.12, 1, 1))
 cam = scene.Camera(fov=72, near=0.03, far=40)
-keys, tapped = set(), set()
-
-
-def key_down(e):
-    keys.add(e.keysym.lower())
-    tapped.add(e.keysym.lower())
-
-
-view.master.bind("<KeyPress>", key_down)
-view.master.bind("<KeyRelease>", lambda e: keys.discard(e.keysym.lower()))
+ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse looks, locked to the view in play)
+keys, tapped = ctl.held, ctl.tapped
 
 gpu = {}
 music = {}
@@ -678,7 +672,7 @@ def step(dt):
     s = game
     s["time"] += dt
     s["msg_t"] -= dt
-    dx, dy = look.take()
+    dx, dy = ctl.look(look)
     s["yaw"] -= dx / pad.scale * 0.3
     s["pitch"] = max(-70.0, min(70.0, s["pitch"] - dy / pad.scale * 0.3))
     s["yaw"] += (("q" in keys) - ("e" in keys)) * 120 * dt
@@ -707,7 +701,7 @@ def step(dt):
         run["reload"] -= dt
         if run["reload"] <= 0:
             run["ammo"] = magazine(run["weapon"])
-    if fire_btn.held or "space" in keys or "space" in tapped:
+    if fire_btn.held or ctl.down(1) or "space" in keys or "space" in tapped:
         attack()
     if "r" in tapped:
         reload()
@@ -884,7 +878,7 @@ def pick_up(dt):
             ch["open"] = min(1.0, ch["open"] + dt * 1.5)
         elif s["near"] is None and np.linalg.norm(ch["pos"] - s["pos"]) < 1.8:
             s["near"] = ("chest", ch)
-    if s["near"] is not None and (use_btn.pressed or "f" in tapped):
+    if s["near"] is not None and (use_btn.pressed or ctl.tap(3, "f")):
         use(*s["near"])
 
 
@@ -1005,6 +999,10 @@ def draw_world(f):
     r.end()
 
 
+def use_word():
+    return "USE" if ctl.touch else "Right click or F"
+
+
 def bar(frac, colour, size, text):
     imgui.push_style_color(imgui.Col_.plot_histogram, colour)
     imgui.progress_bar(max(0.0, min(1.0, frac)), size, text)
@@ -1020,7 +1018,8 @@ def hud(f):
     cx, cy = w / 2, h / 2
     dl.add_line((cx - 10, cy), (cx + 10, cy), imgui.color_u32(1, 1, 1, 0.7), 2)
     dl.add_line((cx, cy - 10), (cx, cy + 10), imgui.color_u32(1, 1, 1, 0.7), 2)
-    for btn, label in ((fire_btn, "FIRE"), (use_btn, "USE"), (flask_btn, f"FLASK {run['flasks']}")):
+    buttons = ((fire_btn, "FIRE"), (use_btn, "USE"), (flask_btn, f"FLASK {run['flasks']}")) if ctl.touch else ()
+    for btn, label in buttons:
         x0, y0, x1, y1 = btn.rect()
         dl.add_circle_filled(((x0 + x1) / 2, (y0 + y1) / 2), min(x1 - x0, y1 - y0) * 0.35,
                              imgui.color_u32(1, 1, 1, 0.25 if btn.held else 0.12))
@@ -1063,6 +1062,8 @@ def hud(f):
     if wpn["stats"]["magazine"]:
         imgui.same_line()
         imgui.text("reloading" if run["reload"] > 0 else f"{run['ammo']}/{magazine(wpn)}")
+    if ctl.mouse:   # no FLASK button on the screen: the count, and the key
+        imgui.text(f"Flasks {run['flasks']} (H)")
     if s["msg_t"] > 0:
         imgui.text(s["msg"])
     imgui.end()
@@ -1073,7 +1074,7 @@ def hud(f):
         imgui.begin("near", None, imgui.WindowFlags_.no_decoration | imgui.WindowFlags_.always_auto_resize
                     | imgui.WindowFlags_.no_inputs)
         if what == "chest":
-            imgui.text("USE: open the chest")
+            imgui.text(f"{use_word()}: open the chest")
         else:
             nw = thing["w"]
             lines = gear.card(nw)
@@ -1084,7 +1085,7 @@ def hud(f):
                 imgui.text_colored((1, 0.7, 0.3, 1), nw["effect_text"])
             diff = nw["dps"] - wpn["dps"]
             imgui.text_colored((0.4, 1, 0.4, 1) if diff >= 0 else (1, 0.45, 0.4, 1),
-                               f"DPS {nw['dps']:.0f} ({diff:+.0f} on yours).  USE: take it")
+                               f"DPS {nw['dps']:.0f} ({diff:+.0f} on yours).  {use_word()}: take it")
         imgui.end()
 
 
@@ -1122,6 +1123,7 @@ def sanctum_window(f):
         imgui.same_line()
         if imgui.radio_button(f"{name}##talk", talk_mode[0] == name):
             talk_mode[0], speech.mode = name, mode
+    controls.option(ctl)
     imgui.set_next_item_width(220)
     _, looks["pick"] = imgui.combo("look", looks["pick"], LOOKS)
     if looks["pick"]:
@@ -1195,13 +1197,14 @@ def draw(f):
     dt = min(f.dt, 0.05)
     speech.update(dt)
     state = game["state"]
+    ctl.update(playing=state == "play" and run.get("offer") is None)
     if state == "loading":
         if "loader" not in game:
             game["loader"] = procgen.Loader(new_floor(*game["loading"]), "Descending the spiral")
         if not game["loader"].run():
             variant, _, depth = game["loading"]
             game["loader"].screen(f, ui, (0.04, 0.02, 0.02, 1), f"Floor {depth}: {variant}")
-            tapped.clear()
+            ctl.end_frame()
             return
         state = game["state"]
     if state == "play" and run.get("offer") is None:
@@ -1222,8 +1225,9 @@ def draw(f):
     elif state == "dead":
         dead_window(f)
     speech.draw(f, (f.width / 2, f.height * 0.68), min(f.width * 0.5, 520))   # who's talking, and what
+    ctl.hint(f)
     ui.render()
-    tapped.clear()
+    ctl.end_frame()
 
 
 gl.run(view, draw)

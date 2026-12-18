@@ -236,6 +236,8 @@ class TouchLayer:
         self._last = []            # catch-all owners
         self.log = False
         self.taps = []             # (x, y) of short touches nobody owned, since the last take_taps()
+        self.regions_on = True     # False: sticks, drags and buttons take no fingers (keyboard and mouse play)
+        self.suspended = False     # True: no finger is taken at all (a locked mouse's clicks are the game's)
         view.bind("<Button-1>", self._down, add=True)
         view.bind("<B1-Motion>", self._move, add=True)
         view.bind("<ButtonRelease-1>", self._up, add=True)
@@ -307,10 +309,12 @@ class TouchLayer:
         return ms / 1000.0 if isinstance(ms, (int, float)) else time.monotonic()
 
     def _down(self, e):
+        if self.suspended:
+            return
         x, y = self._xy(e)
         f = Finger(e.pointer, x, y, self._time(e))
         self.fingers[f.id] = f
-        for owner in self._first + self._regions + self._last:
+        for owner in self._first + (self._regions if self.regions_on else []) + self._last:
             if owner.claim(f):
                 f.owner = owner
                 break

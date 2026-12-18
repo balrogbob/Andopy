@@ -6,7 +6,7 @@ import android.os.Process
 import java.io.File
 
 object Workspace {
-    private const val EXAMPLES_VERSION = 31  // 29: radio barks; 30: texel splatting; 31: texel looks in three games
+    private const val EXAMPLES_VERSION = 32  // 30: texel splatting; 31: texel looks; 32: keyboard and mouse
 
     /** Examples rewritten in a version: replaced in workspaces from older versions (a copy that differs is kept as .bak). */
     private val UPDATED = mapOf(
@@ -20,6 +20,9 @@ object Workspace {
         29 to setOf("saltreach_isles.py", "rts_skirmish.py", "galactic_dominion.py", "apexridge_racing.py",
                 "ashen_spiral.py"),
         31 to setOf("fps_crypt.py", "ashen_spiral.py", "rpg_village.py"),
+        32 to setOf("fps_crypt.py", "ashen_spiral.py", "cinderhill_vigil.py", "voxel_survival.py", "rpg_village.py",
+                "saltreach_isles.py", "apexridge_racing.py", "mossmere_leap.py", "factory_2d.py", "rts_skirmish.py",
+                "galactic_dominion.py"),
     )
 
     /** Folder where the user's scripts live. Visible to file managers and over USB. */

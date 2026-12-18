@@ -30,7 +30,7 @@ import traceback
 
 import numpy as np
 
-from andopy_gui import imgui, procgen, scene
+from andopy_gui import controls, imgui, procgen, scene
 from andopy_gui.maker import activities as work
 from andopy_gui.maker import climate as clim
 from andopy_gui.maker import factory as works_mod
@@ -87,36 +87,16 @@ class Models:
 
 # --------------------------------------------------------------------------- input: keys, once per view
 
-class Keys:
-    """Keys held (held) and pressed since the last frame (tapped), lower-case Tk keysyms."""
+class Keys(controls.Controls):
+    """A view's keys, mouse and control mode (andopy_gui.controls): keys held (held) and pressed since the last
+    frame (tapped) as lower-case Tk keysyms, mouse buttons, the wheel, and touch or keyboard and mouse. A game
+    locks the mouse for its look (lock_wanted) in the first- and third-person modes."""
 
     def __init__(self, view):
-        self.held, self.tapped, self.wheel = set(), set(), 0.0
-        root = view.master
-        root.bind("<KeyPress>", self._down, add="+")
-        root.bind("<KeyRelease>", lambda e: self.held.discard(e.keysym.lower()), add="+")
-        try:
-            view.bind("<MouseWheel>", self._wheel, add="+")
-        except Exception:  # noqa: BLE001  (Android's views have no wheel)
-            pass
-
-    def _down(self, e):
-        k = e.keysym.lower()
-        self.held.add(k)
-        self.tapped.add(k)
-
-    def _wheel(self, e):
-        self.wheel += e.delta / 120.0
+        super().__init__(view, lock=False)
 
     def any(self, *names):
-        return any(n in self.held for n in names)
-
-    def tap(self, *names):
-        return any(n in self.tapped for n in names)
-
-    def end_frame(self):
-        self.tapped.clear()
-        self.wheel = 0.0
+        return self.down(*names)
 
 
 def keys_for(view):
@@ -236,6 +216,7 @@ class Game:
         self.ships = ships_mod.Hangar(self)  # maker.ships: the player's ship, shipyards and blueprints
         self.player_team = TEAM
         self.mode = modes.make(project.mode, self)
+        self.keys.lock_wanted = bool(getattr(self.mode, "locks_mouse", False))
         self.index, self.level, self.loader = level, None, None
         self.prepared = prepared or {}      # levels the editor has built already: {index: Level}
         self.state = "loading" if editor else "title"
@@ -1095,7 +1076,7 @@ class Game:
             imgui.text_wrapped(self.msg)
         near = self.usable_near() if self.project.mode != "commander" else None
         if near is not None and self.talking is None:
-            imgui.text(f"USE (F): {near.name}")
+            imgui.text(f"USE ({'F, right click' if self.keys.mouse else 'F'}): {near.name}")
         if self.editor:
             if imgui.button("Stop (Esc)"):
                 self.running = False
@@ -1259,7 +1240,8 @@ class Game:
             self._centred(f, self.project.title)
             if self.project.data.get("about"):
                 imgui.text_wrapped(self.project.data["about"])
-            imgui.text_wrapped(self.mode.help)
+            imgui.text_wrapped(self.mode.mouse_help if self.keys.mouse and self.mode.mouse_help else self.mode.help)
+            controls.option(self.keys)
             if imgui.button("Play", (-1, 48)):
                 self.start_level(0)
             imgui.end()
@@ -1288,6 +1270,9 @@ class Game:
         """Steps and draws one frame. False once the game should stop (Stop or Esc from the editor)."""
         if not self.running:
             return False
+        self.keys.update(playing=self.state == "play" and self.talking is None and self.shop is None
+                         and not self.bag_open and not self.map2d.on and self.ships.yard is None
+                         and self.ships.designer is None)
         if self.ships.designer is not None:  # a refit: the designer has the whole view until it's done
             return self.ships.frame(f)
         if self.state == "loading":
@@ -1307,6 +1292,7 @@ class Game:
         if self.level is not None and self.state in ("play", "cleared", "dead", "won"):
             self.hud(f)
         self._screens(f)
+        self.keys.hint(f)
         self.ui.render()
         if self.ships.yard is not None and self.keys.tap("escape"):
             self.ships.close()
@@ -1322,6 +1308,8 @@ class Game:
         self.mode.leave()
         self.map2d.leave()
         self.stop_sounds()
+        self.keys.update(playing=False)        # frees a locked mouse (back to the editor)
+        self.keys.lock_wanted = False
         self.running = False
 
 

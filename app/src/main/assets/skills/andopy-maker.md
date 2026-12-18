@@ -20,6 +20,13 @@ p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
 p.save()                                          # validates first (project.validate(data) lists problems)
 ```
 
+Controls: every maker game offers touch or keyboard and mouse (`andopy_gui.controls`; the title screen,
+the editor's "Play with" and the space HUD's Controls button switch it, saved for every game). With
+keyboard and mouse the on-screen thumbs go; first and third person lock the mouse while playing (it looks;
+left button attacks, right button or F uses; Esc frees it); the commander selects with the left button,
+orders with the right and zooms with the wheel; in space the left button fires and the right uses.
+`game.keys` is the view's `controls.Controls` (`keys.any(...)`, `keys.tap(...)`, `keys.mouse`).
+
 The `contact` preset (First Contact, third person) is set on an alien world: its first level's
 generator is `region/alien` (variant: the race, furrian, horror, cybernetic, robotic or humanoid; params
 `era` tribal/modern/scifi/space, `world`, `size`), a chunk of that race's village built their way. Its

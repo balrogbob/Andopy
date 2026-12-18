@@ -138,6 +138,20 @@ class GLView(_Drawable, tkinter.Widget):
     def _scale(self):
         return float(_native().agl_density(self._gl_id)) or 1.0
 
+    def pointer_lock(self, on=True):
+        """Locks a mouse to the view (Android's pointer capture, on ChromeOS or with a mouse plugged in:
+        hidden, <Motion> events carry dx and dy), or lets it go. The system can refuse it or take it back
+        (Esc, switching apps): pointer_locked says whether it holds."""
+        if on:
+            self._app.pointer_lock = self
+        else:
+            self._pointer_locked = False
+        self._app.send({"op": "pointer", "id": self._id, "on": bool(on)})
+
+    @property
+    def pointer_locked(self):
+        return getattr(self, "_pointer_locked", False)
+
     @property
     def ready(self):
         """Whether the view has a surface on screen to draw on yet."""

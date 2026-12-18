@@ -938,8 +938,9 @@ class Window(_Bindable):
     def _translate(self, item):
         kind = item[0]
         if kind == "motion":
-            self._cursor = (item[1], item[2])
+            (ox, oy), self._cursor = self._cursor_to_units(*self._cursor), (item[1], item[2])
             ev = self._mouse_event("Motion")
+            ev.dx, ev.dy = ev.fx - ox, ev.fy - oy    # Andopy: how far it moved (a locked mouse's look)
             return ev
         if kind == "button":
             _, button, action, mods = item
@@ -1149,6 +1150,24 @@ class GLView(_Drawable, _Bindable):
         return None
 
     config = configure
+
+    def pointer_lock(self, on=True):
+        """Locks the mouse to the view (hidden, moving without limits: <Motion> events' dx and dy are the
+        look), or lets it go. pointer_locked says whether it holds."""
+        h = self.master._handle
+        self._pointer_locked = bool(on) and h is not None
+        if h is None:
+            return
+        glfw.set_input_mode(h, glfw.CURSOR, glfw.CURSOR_DISABLED if on else glfw.CURSOR_NORMAL)
+        try:
+            if glfw.raw_mouse_motion_supported():
+                glfw.set_input_mode(h, glfw.RAW_MOUSE_MOTION, bool(on))
+        except Exception:  # noqa: BLE001  (older GLFW)
+            pass
+
+    @property
+    def pointer_locked(self):
+        return getattr(self, "_pointer_locked", False)
 
     def cget(self, key):
         return self._kw.get(key, "")

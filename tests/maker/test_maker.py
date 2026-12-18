@@ -683,6 +683,71 @@ def test_skirmish():
     check("skirmish: draws", busy(shot("maker_skirmish.png")) > 8)
 
 
+def test_maker_mouse():
+    """Maker games with keyboard and mouse: first person locks the mouse in play and looks with it, the left
+    button attacks, Esc frees the mouse and the next Esc stops (from the editor); commander's right click
+    orders the selection."""
+    seen = {}
+
+    def pick(view, g):
+        g["game"].keys.set_mode("mouse", save_it=False)
+
+    def playing(view, g):
+        game = g["game"]
+        for e in game.entities:
+            if e.kind == "enemy":
+                e.aggro = 0.0
+        seen["state"] = game.state
+        seen["locked"] = view.pointer_locked and not game.pad.regions_on
+        seen["yaw"] = game.player.yaw
+        game.player.reload_t = 0.0
+
+    def looked(view, g):
+        game = g["game"]
+        seen["turned"] = game.player.yaw < seen["yaw"] - 3
+        seen["cool"] = game.mode.cool
+
+    def attacked(view, g):
+        seen["attacked"] = g["game"].mode.cool > seen["cool"] or g["game"].mode.swing > 0
+
+    def freed(view, g):
+        seen["freed"] = not view.pointer_locked and g["game"].running
+
+    r = play("crypt", 70, {2: [pick], 40: [playing], 41: [("mouse", "motion", {"dx": 50.0})], 43: [looked],
+                       44: [("mouse", "press", {"b": 1})], 46: [attacked, ("mouse", "release", {"b": 1})],
+                       50: [("key", "Escape")], 52: [freed], 54: [("key", "Escape")]},
+             {48: shot("maker_mouse.png")})
+    seen["stopped"] = not r.globals["game"].running and not r.globals["view"].pointer_locked
+    check("maker mouse: first person locks the mouse in play", seen.get("state") == "play" and seen.get("locked"),
+          seen)
+    check("maker mouse: the mouse looks", seen.get("turned"), seen)
+    check("maker mouse: the left button attacks", seen.get("attacked"), seen)
+    check("maker mouse: Esc frees the mouse, then stops play", seen.get("freed") and seen.get("stopped"), seen)
+
+    def command(view, g):
+        game = g["game"]
+        game.keys.set_mode("mouse", save_it=False)
+        m = game.mode
+        m.select_all()
+        m.target = game.level.centre.copy()
+
+    def right(view, g):
+        m = g["game"].mode
+        x, y = m.frame.width / 2, m.frame.height / 2
+        harness.mouse(view, "motion", x, y)
+        harness.mouse(view, "press", x, y, b=3)
+        harness.mouse(view, "release", x, y, b=3)
+
+    def ordered(view, g):
+        m = g["game"].mode
+        seen["orders"] = sum(1 for u in m.selected if u.order is not None)
+        seen["free"] = not view.pointer_locked
+
+    play("skirmish", 30, {20: [command], 22: [right], 25: [ordered]}, {})
+    check("maker mouse: commander's right click orders, the mouse stays free", seen.get("orders", 0) >= 5
+          and seen.get("free"), seen)
+
+
 # --------------------------------------------------------------------------- the editor and export
 
 EDIT = '''

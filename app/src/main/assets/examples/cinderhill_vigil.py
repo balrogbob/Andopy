@@ -13,6 +13,7 @@ Stand by a cold beacon to kindle it; a lit beacon keeps the wisps away. FLARE dr
 you, then needs time to recover. Six beacons alight bring the dawn; three wisp touches put out your embers.
 
 Left thumb: move. Right thumb: look. FLARE is on the right. Keys: WASD or arrows, Q/E to turn, space to flare.
+With keyboard and mouse (on the menu: Chromebooks and PCs) the mouse looks and a click flares; Esc frees it.
 The menu sets the pixel size (probe texels), outlines, the eye probe and blocky wisps.
 """
 import math
@@ -21,7 +22,7 @@ import random
 import numpy as np
 
 import andopy_texel as tx
-from andopy_gui import gl, imgui, procgen, scene, touch
+from andopy_gui import controls, gl, imgui, procgen, scene, touch
 from andopy_gui import hud as hudkit
 
 EYE, RADIUS, SPEED = 1.6, 0.35, 3.8
@@ -45,16 +46,8 @@ flare_btn = pad.button((0.8, 0.55, 1, 1), name="flare")
 move = pad.stick((0, 0.3, 0.45, 1), radius=70)
 look = pad.drag((0.45, 0.12, 1, 1))
 cam = scene.Camera(fov=72, near=0.05, far=80)
-keys, tapped = set(), set()
-
-
-def key_down(e):
-    keys.add(e.keysym.lower())
-    tapped.add(e.keysym.lower())
-
-
-view.master.bind("<KeyPress>", key_down)
-view.master.bind("<KeyRelease>", lambda e: keys.discard(e.keysym.lower()))
+ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse looks, locked to the view in play)
+keys, tapped = ctl.held, ctl.tapped
 
 settings = {"size": 1, "outlines": True, "eye": True, "pixel": 2, "seed": random.randrange(1000)}
 game = {"state": "menu"}
@@ -230,7 +223,7 @@ def step(dt):
     s["flare"] = max(0.0, s["flare"] - dt)
     s["flash"] = max(0.0, s["flash"] - dt)
     s["hurt"] = max(0.0, s["hurt"] - dt)
-    dx, dy = look.take()
+    dx, dy = ctl.look(look)
     s["yaw"] -= dx / pad.scale * 0.3
     s["pitch"] = max(-70.0, min(70.0, s["pitch"] - dy / pad.scale * 0.3))
     s["yaw"] += (("q" in keys) - ("e" in keys)) * 120 * dt
@@ -243,7 +236,7 @@ def step(dt):
     if speed > 0:
         move_player((scene.normalize(fwd * -my + right * mx) * speed * dt).astype(np.float32))
         s["bob"] += dt * speed * 2.2
-    if flare_btn.pressed or "space" in tapped:
+    if flare_btn.pressed or ctl.tap(1, "space"):
         flare()
     # kindling: stand by a cold beacon
     for b in s["beacons"]:
@@ -358,11 +351,15 @@ def hud(f):
         if not b["lit"]:
             far = float(np.linalg.norm(b["pos"] - s["pos"]))
             hudkit.marker(dl, cam, f, b["pos"] + (0, 1.6, 0), "BEACON", (255, 170, 80), far)
-    x0, y0, x1, y1 = flare_btn.rect()
     ready = s["flare"] <= 0
-    dl.add_circle_filled(((x0 + x1) / 2, (y0 + y1) / 2), min(x1 - x0, y1 - y0) * 0.35,
-                         imgui.color_u32(1, 0.7, 0.3, (0.3 if flare_btn.held else 0.18) if ready else 0.06))
-    dl.add_text(((x0 + x1) / 2 - 18, (y0 + y1) / 2 - 7), imgui.color_u32(1, 1, 1, 0.85 if ready else 0.35), "FLARE")
+    if ctl.touch:
+        x0, y0, x1, y1 = flare_btn.rect()
+        dl.add_circle_filled(((x0 + x1) / 2, (y0 + y1) / 2), min(x1 - x0, y1 - y0) * 0.35,
+                             imgui.color_u32(1, 0.7, 0.3, (0.3 if flare_btn.held else 0.18) if ready else 0.06))
+        dl.add_text(((x0 + x1) / 2 - 18, (y0 + y1) / 2 - 7), imgui.color_u32(1, 1, 1, 0.85 if ready else 0.35),
+                    "FLARE")
+    else:
+        dl.add_text((w / 2 - 60, h - 30), imgui.color_u32(1, 0.8, 0.5, 0.85 if ready else 0.35), "CLICK: FLARE")
     imgui.set_next_window_pos((10, 10))
     imgui.set_next_window_bg_alpha(0.45)
     imgui.begin("status", None, imgui.WindowFlags_.no_decoration | imgui.WindowFlags_.always_auto_resize
@@ -388,6 +385,7 @@ def centred_window(f, title, width=380):
 
 
 def options():
+    controls.option(ctl)
     _, settings["size"] = imgui.combo("pixel size", settings["size"], ["large (96)", "medium (128)", "fine (192)",
                                                                     "finer (256, PC)", "finest (384, PC)"])
     _, settings["outlines"] = imgui.checkbox("outlines", settings["outlines"])
@@ -406,12 +404,13 @@ def begin(seed=None):
 def draw(f):
     dt = min(f.dt, 0.05)
     state = game["state"]
+    ctl.update(playing=state == "play")
     if state == "loading":
         if "loader" not in game:
             game["loader"] = procgen.Loader(build(game["seed"]), "Climbing Cinderhill")
         if not game["loader"].run():
             game["loader"].screen(f, ui, (0.08, 0.06, 0.1, 1), "Cinderhill Vigil")
-            tapped.clear()
+            ctl.end_frame()
             return
         state = game["state"]
     if state == "play":
@@ -450,8 +449,9 @@ def draw(f):
             game.clear()
             game["state"] = "menu"
         imgui.end()
+    ctl.hint(f)
     ui.render()
-    tapped.clear()
+    ctl.end_frame()
 
 
 gl.run(view, draw)

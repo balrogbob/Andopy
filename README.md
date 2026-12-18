@@ -162,6 +162,26 @@ look = t.drag((0.5, 0, 1, 1))        # take(): pixels moved since last time
 
 The bundled examples `gl_triangle.py`, `imgui_demo.py`, `scene_cubes.py` (3D with a Dear ImGui panel) and `touch_walk.py` (first-person movement with two thumbs plus a panel) show the layers, and the three games below put them together.
 
+### Keyboard and mouse
+
+Every example game and every game maker game can be played with touch or with a keyboard and mouse
+(Chromebooks and PCs): the choice is in each game's first menu (the maker: its title screen and the editor's
+"Play with"), and it is remembered for every game. Keyboard and mouse is the default on a PC, touch on
+Android. With keyboard and mouse the on-screen sticks and buttons go away; first- and third-person games
+lock the mouse while you play (it looks, the left button attacks or fires, the right button uses; Esc
+frees it, a click takes it back); strategy games select with the left button (drag a box), order with
+the right and zoom with the wheel. On Android the mouse lock uses pointer capture (Android 8 and up,
+ChromeOS included). Games use it through `andopy_gui.controls`:
+
+```python
+from andopy_gui import controls
+ctl = controls.Controls(view)          # lock=False for games without a look
+ctl.update(playing=True)               # each frame: locks the mouse in play, frees it in menus
+dx, dy = ctl.look(look_drag)           # the touch drag, or the locked mouse
+if ctl.down(1, "space"): fire()        # mouse buttons are 1-3, keys are Tk keysyms
+controls.option(ctl)                   # in a menu: Touch / Keyboard & mouse
+```
+
 ### Generated 3D assets and example games
 
 Andopy bundles [procibattle](https://github.com/balrogbob/Procibattle), a generator of low-poly textured models: tanks, soldiers and RTS buildings, fantasy, western, modern and cyber characters with animation clips, weapons and items, medieval villages, castles, modern offices and flats with lifts, hundred-storey cyber megablocks built a few storeys at a time, forests, towns and whole dungeon levels. Every model comes from an id, a variant and a seed, so a game needs no asset files. `andopy_gui.procgen` draws them with OpenGL ES: `Static` merges a model (or a whole placed level) into a few meshes, `Rig` keeps the parts separate so clips play, doors open and turrets turn, and its renderer lights them with a sun, up to 8 point lights and fog. It also has picking helpers (`screen_ray`, `ray_plane`, `project`).
