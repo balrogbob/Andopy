@@ -1,0 +1,4 @@
+[submodule "app/src/main/cpp/andoc"]
+	path = app/src/main/cpp/andoc
+	url = https://github.com/balrogbob/andoc.git
+	branch = claude/admiring-cori-e6sg9m

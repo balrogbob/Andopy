@@ -12,6 +12,7 @@ Each program runs in its own Android process, so this module can freely
 replace sys.stdin/stdout/stderr, sys.argv and the working directory.
 """
 
+import contextlib
 import ctypes
 import io
 import json
@@ -245,20 +246,37 @@ def run_pip(args, bridge, site_dir, home_dir, cache_dir):
     os.environ["PIP_ROOT_USER_ACTION"] = "ignore"
     if cache_dir:
         os.environ["PIP_CACHE_DIR"] = str(cache_dir)
-    # Building a source distribution makes pip start a new Python process, which an
-    # Android app cannot do (it aborts with exit code -6), and the device has no
-    # compiler anyway. So install only wheels: pip then picks the newest version that
-    # has a usable wheel, instead of trying to build the newest release from source.
-    os.environ["PIP_ONLY_BINARY"] = ":all:"
+    import andopy_cc
 
+    # Building from source runs the build in this process (andopy_cc.inprocess_hooks), with AndoC
+    # as the C compiler. Without AndoC (or outside Android), install only wheels: pip then picks the
+    # newest version that has a usable wheel, instead of trying to build the newest release.
+    compiler = andopy_cc.android_setup()
     installing = bool(args) and args[0] in ("install", "download", "wheel")
+    if compiler is None:
+        os.environ.pop("PIP_PREFER_BINARY", None)
+        os.environ["PIP_ONLY_BINARY"] = ":all:"
+    else:
+        os.environ.pop("PIP_ONLY_BINARY", None)
+        os.environ["PIP_PREFER_BINARY"] = "1"  # ready wheels are still taken when they exist
+        os.environ.update(compiler)
+        if installing and "--no-build-isolation" not in args:
+            # Isolation builds in a new environment, which needs a subprocess.
+            args = [args[0], "--no-build-isolation"] + args[1:]
+
     if args and args[0] == "install" and "--target" not in args and "-t" not in args:
         args = ["install", "--target", site_dir, "--upgrade"] + args[1:]
 
     sys.argv = ["pip"] + args
     try:
         from pip._internal.cli.main import main as pip_main
-        code = int(pip_main(args) or 0)
+        hooks = andopy_cc.inprocess_hooks() if compiler is not None else contextlib.nullcontext()
+        if compiler is not None and installing:
+            code = _ensure_build_tools(site_dir)
+            if code != 0:
+                raise SystemExit(code)
+        with hooks:
+            code = int(pip_main(args) or 0)
     except SystemExit as e:
         code = _exit_code(e)
     except BaseException as e:
@@ -270,10 +288,57 @@ def run_pip(args, bridge, site_dir, home_dir, cache_dir):
     return code
 
 
+_build_tools_checked = False
+_MIN_SETUPTOOLS = (77,)
+
+
+def _version_tuple(dist):
+    """The installed version of a distribution as a tuple of its leading numbers, or () if unknown."""
+    import importlib.metadata
+    try:
+        parts = importlib.metadata.version(dist).split(".")
+    except Exception:
+        return ()
+    out = []
+    for p in parts:
+        digits = "".join(c for c in p if c.isdigit()) if p[:1].isdigit() else ""
+        if not digits:
+            break
+        out.append(int(digits))
+    return tuple(out)
+
+
+def _ensure_build_tools(site_dir):
+    """Installs setuptools and wheel into site_dir when they are missing: source builds need them.
+
+    Done once per process. Returns pip's exit code (0 when nothing was needed or installing worked).
+    """
+    global _build_tools_checked
+    if _build_tools_checked:
+        return 0
+    import importlib
+    import importlib.util
+    missing = [m for m in ("setuptools", "wheel") if importlib.util.find_spec(m) is None]
+    # Current sdists need a recent setuptools (markupsafe needs 77+, for SPDX license fields).
+    if "setuptools" not in missing and _version_tuple("setuptools") < _MIN_SETUPTOOLS:
+        missing.append("setuptools")
+    if missing:
+        missing = ["setuptools>=%d" % _MIN_SETUPTOOLS[0] if m == "setuptools" else m for m in missing]
+        print("Installing %s, needed to build C extensions..." % " and ".join(missing), file=sys.stderr)
+        from pip._internal.cli.main import main as pip_main
+        code = int(pip_main(["install", "--target", site_dir] + missing) or 0)
+        importlib.invalidate_caches()
+        if code != 0:
+            return code
+    _build_tools_checked = True
+    return 0
+
+
 _PIP_HINT = """
-Note: Andopy can install only ready-built packages (wheels). Packages written in
-pure Python work. Packages with native code (C, C++, Rust) need a build made for
-Android, which Chaquopy's package index has for many popular ones (numpy, pandas,
+Note: Andopy installs ready-built packages (wheels) and, on Android, builds
+packages written in C from source with AndoC (see the README, "Building C
+extensions"). Pure Python packages work. C++, Rust and Fortran code still need a
+ready-built wheel: Chaquopy's package index has many popular ones (numpy, pandas,
 pillow, ...), but not always for the latest version or for Python 3.13.
 tkinter and Kivy cannot be installed: they need a desktop windowing system or
 their own Android app bundle."""

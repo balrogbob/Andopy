@@ -1,0 +1,263 @@
+"""Tests building C extensions with pip, AndoC as the C compiler, the way the device does it.
+
+* AndoC is built from app/src/main/cpp/andoc with cc, out of tree (the submodule is not written to).
+* The resources are extracted from a fake APK (assets/andoc/VERSION and res-<abi>.zip), by the same
+  andopy_cc.ensure_resources the app uses: extraction is idempotent and re-runs when VERSION changes.
+* pip builds a tiny project with a C extension, under andopy_cc.inprocess_hooks (the build hooks run in
+  this process, as on Android). Popen is patched: starting the Python interpreter as a subprocess fails
+  the test, and AndoC must have been run.
+* The wheel is installed to a temp folder and the extension is imported.
+* If network access works, markupsafe 3.0.4 (a real sdist with an optional C speedups module) is built too.
+
+Run: python tests/andoc/test_andoc_pip.py   (needs cc; setuptools and wheel are installed if missing)
+"""
+import importlib.util
+import io
+import os
+import shutil
+import subprocess
+import sys
+import sysconfig
+import tempfile
+import zipfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+ANDOC_SRC = os.path.join(ROOT, "app", "src", "main", "cpp", "andoc")
+sys.path.insert(0, os.path.join(ROOT, "app", "src", "main", "python"))
+import andopy_cc  # noqa: E402
+
+failures = []
+
+
+def check(name, ok, detail=""):
+    print(("PASS " if ok else "FAIL ") + name + ("" if ok or not detail else ": " + detail))
+    if not ok:
+        failures.append(name)
+
+
+def build_andoc(out):
+    """Compiles AndoC with cc into ``out``/andoc. The submodule's own Makefile would write into it."""
+    srcs = sorted(os.path.join(ANDOC_SRC, "src", f) for f in os.listdir(os.path.join(ANDOC_SRC, "src")) if f.endswith(".c"))
+    if not srcs:
+        raise SystemExit("FAIL: AndoC sources not found; run: git submodule update --init")
+    exe = os.path.join(out, "andoc")
+    subprocess.run(["cc", "-std=c11", "-O1", "-w", "-I" + os.path.join(ANDOC_SRC, "src"), "-o", exe] + srcs, check=True)
+    return exe
+
+
+def fake_apk(path, version, abi, res_files):
+    """An APK-like zip with AndoC's assets. ``res_files`` maps paths in the resource zip to bytes."""
+    inner = io.BytesIO()
+    with zipfile.ZipFile(inner, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in sorted(res_files.items()):
+            z.writestr(name, data)
+    with zipfile.ZipFile(path, "w") as apk:
+        apk.writestr("AndroidManifest.xml", "x")
+        apk.writestr("assets/andoc/VERSION", version + "\n")
+        apk.writestr("assets/andoc/res-%s.zip" % abi, inner.getvalue())
+
+
+def resource_files():
+    """The headers of AndoC's include/ tree, enough for a glibc host (the system headers are used too)."""
+    files = {}
+    inc = os.path.join(ANDOC_SRC, "include")
+    for dirpath, _, names in os.walk(inc):
+        for n in names:
+            p = os.path.join(dirpath, n)
+            with open(p, "rb") as f:
+                files["include/" + os.path.relpath(p, inc).replace(os.sep, "/")] = f.read()
+    return files
+
+
+def test_resources(work, andoc):
+    apk = os.path.join(work, "app.apk")
+    files_dir = os.path.join(work, "files")
+    fake_apk(apk, "test-1", "x86_64", resource_files())
+    res = andopy_cc.ensure_resources(apk, files_dir, "x86_64")
+    check("resources extracted", os.path.isfile(os.path.join(res, "include", "stddef.h")), res)
+    check("resources marked ok", os.path.isfile(os.path.join(res, andopy_cc.RESOURCE_MARKER)))
+    marker = os.path.join(res, "include", "stddef.h")
+    mtime = os.stat(marker).st_mtime_ns
+    res2 = andopy_cc.ensure_resources(apk, files_dir, "x86_64")
+    check("second call reuses the folder", res2 == res and os.stat(marker).st_mtime_ns == mtime)
+
+    fake_apk(apk, "test-2", "x86_64", resource_files())
+    res3 = andopy_cc.ensure_resources(apk, files_dir, "x86_64")
+    check("new VERSION re-extracts", res3 != res and os.path.isfile(os.path.join(res3, "include", "stddef.h")))
+    check("old VERSION folder removed", not os.path.exists(res))
+    try:
+        andopy_cc.ensure_resources(apk, files_dir, "arm64-v8a")
+        check("missing ABI is an error", False)
+    except FileNotFoundError:
+        check("missing ABI is an error", True)
+    return res3
+
+
+def write_project(root):
+    os.makedirs(root)
+    with open(os.path.join(root, "pyproject.toml"), "w") as f:
+        f.write('[build-system]\nrequires = ["setuptools>=61"]\nbuild-backend = "setuptools.build_meta"\n\n'
+                '[project]\nname = "fastadd"\nversion = "0.1"\n')
+    with open(os.path.join(root, "setup.py"), "w") as f:
+        f.write("from setuptools import Extension, setup\n"
+                "setup(ext_modules=[Extension('fastadd', ['fastadd.c'])])\n")
+    with open(os.path.join(root, "fastadd.c"), "w") as f:
+        f.write(
+            "#include <Python.h>\n"
+            "static PyObject *add(PyObject *s, PyObject *a) {\n"
+            "    long x, y;\n"
+            "    if (!PyArg_ParseTuple(a, \"ll\", &x, &y)) return NULL;\n"
+            "    return PyLong_FromLong(x + y);\n"
+            "}\n"
+            "static PyMethodDef methods[] = {{\"add\", add, METH_VARARGS, \"\"}, {NULL, NULL, 0, NULL}};\n"
+            "static struct PyModuleDef module = {PyModuleDef_HEAD_INIT, \"fastadd\", NULL, -1, methods};\n"
+            "PyMODINIT_FUNC PyInit_fastadd(void) { return PyModule_Create(&module); }\n")
+
+
+class Guard:
+    """Patches subprocess.Popen: starting this interpreter (a hook in a new process) fails the test."""
+
+    def __init__(self, andoc):
+        self.andoc = os.path.realpath(andoc)
+        self.andoc_runs = 0
+        self.python_runs = 0
+        self._real = subprocess.Popen
+        outer = self
+
+        class Popen(self._real):
+            def __init__(self, args, *a, **k):
+                argv0 = args[0] if isinstance(args, (list, tuple)) else str(args).split()[0]
+                real = os.path.realpath(str(argv0))
+                if real == os.path.realpath(sys.executable):
+                    outer.python_runs += 1
+                    raise AssertionError("a build hook started a new Python process: %r" % (args,))
+                if real == outer.andoc:
+                    outer.andoc_runs += 1
+                super().__init__(args, *a, **k)
+
+        self.popen = Popen
+
+    def __enter__(self):
+        subprocess.Popen = self.popen
+        return self
+
+    def __exit__(self, *exc):
+        subprocess.Popen = self._real
+
+
+def ensure_build_tools(target):
+    """Makes a modern setuptools and wheel importable first (the host's Debian copies are too old for
+    markupsafe 3.0.4's SPDX license field, and do not match each other). Falls back to what is installed."""
+    r = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--target", target,
+                        "setuptools>=77", "wheel>=0.45"], capture_output=True, text=True)
+    if r.returncode != 0:
+        print("note: could not install setuptools>=77 (%s); using the installed copy"
+              % (r.stderr.strip().splitlines() or ["?"])[-1])
+        return
+    sys.path.insert(0, target)
+    importlib.invalidate_caches()
+
+
+def pip_wheel(args, env):
+    """Runs pip's wheel command in this process with the AndoC environment and in-process hooks."""
+    from pip._internal.cli.main import main as pip_main
+    saved = dict(os.environ)
+    try:
+        os.environ.update(env)
+        os.environ["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
+        os.environ["PIP_NO_INPUT"] = "1"
+        with andopy_cc.inprocess_hooks():
+            return int(pip_main(["wheel", "--no-build-isolation", "--no-deps"] + args) or 0)
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+
+
+def import_check(wheel, code, work):
+    """Installs the wheel to a folder and runs ``code`` in a new interpreter (outside the guard)."""
+    target = os.path.join(work, "installed")
+    subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--no-deps", "--no-index",
+                    "--target", target, wheel], check=True)
+    r = subprocess.run([sys.executable, "-c", code], env=dict(os.environ, PYTHONPATH=target),
+                       capture_output=True, text=True)
+    return r.returncode == 0, (r.stdout + r.stderr).strip()
+
+
+def compile_env(andoc, res):
+    return andopy_cc.compiler_env(
+        andoc, res,
+        native_lib_dir=sysconfig.get_config_var("LIBDIR") or "/usr/lib",
+        python_include=sysconfig.get_paths()["include"],
+    )
+
+
+def test_pip_build(work, andoc, res):
+    proj = os.path.join(work, "fastadd")
+    write_project(proj)
+    wheels = os.path.join(work, "wheels")
+    env = compile_env(andoc, res)
+    env["ANDOC_RESOURCE_DIR"] = res
+    with Guard(andoc) as guard:
+        rc = pip_wheel(["-w", wheels, proj], env)
+    check("pip wheel builds with AndoC (in-process hooks)", rc == 0, "exit %d" % rc)
+    check("no build hook started Python as a subprocess", guard.python_runs == 0)
+    check("AndoC compiled the extension", guard.andoc_runs > 0, "AndoC was not run")
+    found = [f for f in os.listdir(wheels) if f.startswith("fastadd") and f.endswith(".whl")] if os.path.isdir(wheels) else []
+    if not found:
+        check("wheel produced", False)
+        return
+    whl = os.path.join(wheels, found[0])
+    with zipfile.ZipFile(whl) as z:
+        check("wheel contains the compiled extension", any(n.endswith(".so") for n in z.namelist()))
+    ok, out = import_check(whl, "import fastadd, sys; assert fastadd.add(2, 40) == 42; print('ok')", work)
+    check("fastadd imports and works", ok, out)
+
+
+def test_real_sdist(work, andoc, res):
+    dl = os.path.join(work, "dl")
+    r = subprocess.run([sys.executable, "-m", "pip", "download", "--quiet", "--no-binary", ":all:", "--no-deps",
+                        "-d", dl, "markupsafe==3.0.4"], capture_output=True, text=True, timeout=300)
+    sdists = [f for f in os.listdir(dl)] if os.path.isdir(dl) else []
+    if r.returncode != 0 or not sdists:
+        print("SKIP markupsafe sdist (no network: %s)" % (r.stderr.strip().splitlines() or ["?"])[-1])
+        return
+    wheels = os.path.join(work, "wheels-real")
+    env = compile_env(andoc, res)
+    env["ANDOC_RESOURCE_DIR"] = res
+    with Guard(andoc) as guard:
+        rc = pip_wheel(["-w", wheels, os.path.join(dl, sdists[0])], env)
+    check("markupsafe sdist builds with AndoC", rc == 0, "exit %d" % rc)
+    found = [f for f in os.listdir(wheels) if f.startswith("markupsafe")] if os.path.isdir(wheels) else []
+    if found:
+        whl = os.path.join(wheels, found[0])
+        with zipfile.ZipFile(whl) as z:
+            check("markupsafe speedups extension built", any("_speedups" in n and n.endswith(".so") for n in z.namelist()))
+        ok, out = import_check(whl, "import markupsafe, markupsafe._speedups as s; "
+                               "assert str(markupsafe.escape('<a&\"b>')) == '&lt;a&amp;&#34;b&gt;'; print('ok')", work)
+        check("markupsafe C speedups import and work", ok, out)
+    check("no build hook started Python as a subprocess", guard.python_runs == 0)
+
+
+def main():
+    if sys.platform.startswith("win"):
+        print("SKIP: host test needs a Unix host")
+        return 0
+    work = tempfile.mkdtemp(prefix="andoc-pip-")
+    try:
+        ensure_build_tools(os.path.join(work, "tools"))
+        andoc = build_andoc(work)
+        res = test_resources(work, andoc)
+        test_pip_build(work, andoc, res)
+        test_real_sdist(work, andoc, res)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    if failures:
+        print("FAILED: %s" % ", ".join(failures))
+        return 1
+    print("All AndoC pip tests passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

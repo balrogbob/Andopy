@@ -20,6 +20,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true # AndoC (app/src/main/cpp/andoc) is a git submodule
 
       - uses: actions/setup-java@v4
         with:
@@ -74,11 +76,23 @@ jobs:
       - name: Game maker test (Python, plays the presets and drives the editor offscreen on Mesa)
         run: python tests/maker/test_maker.py
 
+      - name: AndoC pip build test (Python, builds andoc with cc)
+        run: python tests/andoc/test_andoc_pip.py
+
       - name: Unit tests
         run: ./gradlew --no-daemon testDebugUnitTest
 
       - name: Build debug APK
         run: ./gradlew --no-daemon assembleDebug
+
+      # pip builds C extensions on the device with AndoC: its compiler and resources must be in the APK.
+      - name: Check the debug APK carries AndoC
+        run: |
+          APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          unzip -l "$APK" > apk-list.txt
+          for f in lib/arm64-v8a/libandoc.so lib/x86_64/libandoc.so assets/andoc/res-arm64-v8a.zip assets/andoc/res-x86_64.zip assets/andoc/VERSION; do
+            grep -q " $f\$" apk-list.txt || { echo "missing $f in the APK"; exit 1; }
+          done
 
       # Exports an app from the debug APK, as the phone would, and checks it with Android's own tools.
       - name: Export an app and verify it
