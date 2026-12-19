@@ -106,6 +106,15 @@ def compiler_env(andoc_path, res_dir, native_lib_dir, python_include):
     }
 
 
+def _android_app():
+    """(native library folder, APK path, private files folder) of the running app."""
+    from java import jclass  # Chaquopy's bridge to Android
+
+    app = jclass("com.chaquo.python.Python").getPlatform().getApplication()
+    info = app.getApplicationInfo()
+    return str(info.nativeLibraryDir), str(info.sourceDir), str(app.getFilesDir().getAbsolutePath())
+
+
 def android_setup():
     """The compiler environment for pip on this device, or None if AndoC is not available.
 
@@ -118,13 +127,7 @@ def android_setup():
     if abi is None:
         return None
     try:
-        from java import jclass  # Chaquopy's bridge to Android
-
-        app = jclass("com.chaquo.python.Python").getPlatform().getApplication()
-        info = app.getApplicationInfo()
-        native_dir = str(info.nativeLibraryDir)
-        apk_path = str(info.sourceDir)
-        files_dir = str(app.getFilesDir().getAbsolutePath())
+        native_dir, apk_path, files_dir = _android_app()
     except Exception as e:
         print("AndoC: cannot find the app (%s)" % e, file=sys.stderr)
         return None
@@ -245,3 +248,244 @@ def inprocess_hooks():
         yield
     finally:
         pip_subprocess.call_subprocess = original
+
+
+# ---- Building C for a program: andopy_cc.build() -----------------------------------------------
+
+class CompileError(Exception):
+    """The C code didn't compile or link; the message holds the compiler's errors."""
+
+
+class Toolchain:
+    """A C compiler that makes shared libraries, and where they are kept.
+
+    cc: the compiler command (a list). env: extra environment for it. cache: a folder libraries can be
+    loaded from (on Android, private storage: the shared workspace can't hold loadable code). abi:
+    the CPU type the libraries are for. version: changes when the compiler does (part of the cache key).
+    """
+
+    def __init__(self, cc, env, cache, abi, version):
+        self.cc = list(cc)
+        self.env = dict(env)
+        self.cache = cache
+        self.abi = abi
+        self.version = version
+
+
+_toolchain = None
+
+
+def toolchain():
+    """The C compiler here, or None (an exported app carries none). The result is remembered."""
+    global _toolchain
+    if _toolchain is None:
+        _toolchain = _find_toolchain()
+    return _toolchain or None
+
+
+def _find_toolchain():
+    if hasattr(sys, "getandroidapilevel"):
+        abi = _ABI_OF_MACHINE.get(os.uname().machine, os.uname().machine)
+        try:
+            native_dir, apk_path, files_dir = _android_app()
+        except Exception:
+            return False
+        cache = os.path.join(files_dir, "andoc-build")
+        andoc = os.path.join(native_dir, COMPILER_LIB)
+        if not os.path.isfile(andoc):
+            return Toolchain([], {}, cache, abi, None)  # loads prebuilt libraries only
+        try:
+            res_dir = ensure_resources(apk_path, files_dir, abi)
+        except (OSError, ValueError, zipfile.BadZipFile) as e:
+            raise CompileError("AndoC can't unpack its headers and libraries: %s" % e) from None
+        tmp = os.path.join(cache, "tmp")
+        os.makedirs(tmp, exist_ok=True)
+        return Toolchain([andoc], {"ANDOC_RESOURCE_DIR": res_dir, "TMPDIR": tmp}, cache, abi,
+                         "andoc-" + os.path.basename(res_dir))
+    import platform
+
+    abi = "%s-%s" % (sys.platform, platform.machine().lower())
+    cache = os.environ.get("ANDOPY_CC_CACHE") or os.path.join(os.path.expanduser("~"), ".cache", "andopy", "cc")
+    cmd = shlex.split(os.environ["ANDOPY_CC"]) if os.environ.get("ANDOPY_CC") else None
+    if cmd is None:
+        for name in ("cc", "gcc", "clang"):
+            path = shutil.which(name)
+            if path:
+                cmd = [path]
+                break
+    if cmd is None:
+        return Toolchain([], {}, cache, abi, None)
+    try:
+        st = os.stat(shutil.which(cmd[0]) or cmd[0])
+        version = "%s-%d-%d" % (os.path.basename(cmd[0]), st.st_size, int(st.st_mtime))
+    except OSError:
+        version = cmd[0]
+    return Toolchain(cmd, {}, cache, abi, version)
+
+
+def _key(sources, options, abi):
+    """A hash of everything that decides the library: the sources, the headers next to them, the options."""
+    import hashlib
+
+    h = hashlib.sha256()
+    folders = []
+    for path in sources:
+        with open(path, "rb") as f:
+            h.update(b"src\0" + os.path.basename(path).encode() + b"\0" + f.read())
+        folder = os.path.dirname(path)
+        if folder not in folders:
+            folders.append(folder)
+    for folder in folders:
+        for name in sorted(os.listdir(folder)):
+            if name.endswith((".h", ".inc")):
+                with open(os.path.join(folder, name), "rb") as f:
+                    h.update(b"hdr\0" + name.encode() + b"\0" + f.read())
+    h.update(("\0".join(options) + "\0" + abi).encode())
+    return h.hexdigest()[:16]
+
+
+def _replace(src, dest):
+    """Copies src to dest through a temporary file, so a half-written library is never loaded."""
+    tmp = dest + ".tmp%d" % os.getpid()
+    shutil.copyfile(src, tmp)
+    os.replace(tmp, dest)
+
+
+def _forget_others(folder, base, abi, keep):
+    """Deletes earlier builds of the same library for the same CPU type (a loaded one stays usable until
+    the program ends). Builds for other CPU types, from other phones, are kept for exported apps."""
+    import re
+
+    pattern = re.compile(r"%s-[0-9a-f]{16}-%s\.so$" % (re.escape(base), re.escape(abi)))
+    try:
+        for name in os.listdir(folder):
+            if pattern.match(name) and name != keep:
+                os.remove(os.path.join(folder, name))
+    except OSError:
+        pass
+
+
+def build(*sources, name=None, opt="-O2", flags=(), defines=None, include_dirs=(), libs=(),
+          prebuilt=True, verbose=False, _prebuilt_dir=None):
+    """Compiles C source files into a shared library and loads it with ctypes. Returns a ctypes.CDLL.
+
+        lib = andopy_cc.build("fastmath.c")
+        lib.dot.restype = ctypes.c_double
+        lib.dot.argtypes = [ctypes.POINTER(ctypes.c_double), ctypes.POINTER(ctypes.c_double), ctypes.c_int]
+
+    Paths are relative to the working folder (the script's folder when it runs). On Andopy the compiler is
+    AndoC, inside the app. A build is kept and reused until a source, a header next to one (.h, .inc),
+    an option or the compiler changes, so only the first run pays for compiling.
+
+    name: the library's name (default: the first source's). opt: optimization ("-O0" … "-O3").
+    flags: more compiler options. defines: {"NAME": value or None} for -D. include_dirs, libs: -I and
+    -l (libm is always linked).
+
+    prebuilt: also keep a copy beside the sources, in __andoc__/, so an exported app (which has no
+    compiler) can load it; an exported app runs on the same CPU type as the phone that built it.
+
+    Raises CompileError with the compiler's messages when the code doesn't compile.
+    """
+    import ctypes
+    import subprocess
+
+    if not sources:
+        raise ValueError("build() needs at least one C source file")
+    srcs = []
+    for s in sources:
+        path = os.path.abspath(os.fspath(s))
+        if not os.path.isfile(path):
+            raise FileNotFoundError("no C source file at %s" % path)
+        srcs.append(path)
+    base = name or os.path.splitext(os.path.basename(srcs[0]))[0]
+    base = "".join(c if c.isalnum() or c in "_-" else "_" for c in base) or "lib"
+    before = [opt] + [str(f) for f in flags]
+    for k, v in (defines or {}).items():
+        before.append("-D%s" % k if v is None else "-D%s=%s" % (k, v))
+    before += ["-I" + os.path.abspath(os.fspath(d)) for d in include_dirs]
+    after = ["-l" + str(lib) for lib in libs] + ["-lm"]
+    options = before + after
+
+    tc = toolchain()
+    if tc is None:
+        raise CompileError("andopy_cc.build: can't find the app's storage")
+    key = _key(srcs, options, tc.abi)
+    filename = "%s-%s-%s.so" % (base, key, tc.abi)
+    shipped_dir = _prebuilt_dir or os.path.join(os.path.dirname(srcs[0]), "__andoc__")
+    shipped = os.path.join(shipped_dir, filename)
+    os.makedirs(tc.cache, exist_ok=True)
+
+    if not tc.cc:
+        # No compiler (an exported app): use the library the IDE kept beside the sources.
+        if not (prebuilt and os.path.isfile(shipped)):
+            raise CompileError(
+                "no C compiler here, and no prebuilt %s for this CPU (%s) in %s. Run the program once in "
+                "Andopy on a phone of the same CPU type before exporting it." % (base, tc.abi, shipped_dir))
+        cached = os.path.join(tc.cache, filename)
+        if not os.path.isfile(cached):
+            _replace(shipped, cached)
+        return ctypes.CDLL(cached)
+
+    cached = os.path.join(tc.cache, "%s-%s-%s.so" % (base, _key_with(key, tc.version), tc.abi))
+    if not os.path.isfile(cached):
+        tmp = cached + ".build%d" % os.getpid()
+        cmd = tc.cc + ["-shared", "-fPIC"] + before + srcs + ["-o", tmp] + after
+        env = dict(os.environ)
+        env.update(tc.env)
+        if verbose:
+            print("$ " + " ".join(shlex.quote(c) for c in cmd), file=sys.stderr)
+        try:
+            r = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=600)
+        except subprocess.TimeoutExpired:
+            raise CompileError("compiling %s took over 10 minutes" % base) from None
+        except OSError as e:
+            raise CompileError("couldn't start the C compiler: %s" % e) from None
+        out = (r.stdout + r.stderr).strip()
+        if r.returncode != 0 or not os.path.isfile(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            raise CompileError("%s didn't compile:\n%s" % (base, out or "(no messages; exit code %d)" % r.returncode))
+        if verbose and out:
+            print(out, file=sys.stderr)
+        os.replace(tmp, cached)
+        _forget_others(tc.cache, base, tc.abi, os.path.basename(cached))
+    if prebuilt:
+        try:
+            if not os.path.isfile(shipped):
+                os.makedirs(shipped_dir, exist_ok=True)
+                _replace(cached, shipped)
+                _forget_others(shipped_dir, base, tc.abi, filename)
+        except OSError:
+            pass  # a read-only folder: the program still runs, only exporting it would lack the library
+    return ctypes.CDLL(cached)
+
+
+def _key_with(key, version):
+    import hashlib
+
+    return hashlib.sha256((key + "\0" + str(version)).encode()).hexdigest()[:16]
+
+
+def build_string(code, name="inline", **options):
+    """Like build(), for C code in a string: build_string("int twice(int x) { return 2 * x; }").
+
+    The code is written to name + ".c" in the cache folder (a source of its own, so #include "..."
+    finds only system headers). The prebuilt copy for exported apps goes into __andoc__/ in the
+    working folder (the script's folder). Returns a ctypes.CDLL.
+    """
+    import hashlib
+
+    tc = toolchain()
+    if tc is None:
+        raise CompileError("andopy_cc.build_string: can't find the app's storage")
+    folder = os.path.join(tc.cache, "src", hashlib.sha256(code.encode()).hexdigest()[:16])
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, name + ".c")
+    if not os.path.isfile(path):
+        with open(path + ".tmp", "w") as f:
+            f.write(code)
+        os.replace(path + ".tmp", path)
+    options.setdefault("_prebuilt_dir", os.path.join(os.getcwd(), "__andoc__"))
+    return build(path, name=name, **options)

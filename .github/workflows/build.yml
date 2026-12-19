@@ -79,6 +79,9 @@ jobs:
       - name: AndoC pip build test (Python, builds andoc with cc)
         run: python tests/andoc/test_andoc_pip.py
 
+      - name: C build helper test (Python, andopy_cc.build with andoc and cc)
+        run: python tests/andoc/test_andoc_build.py
+
       - name: Unit tests
         run: ./gradlew --no-daemon testDebugUnitTest
 

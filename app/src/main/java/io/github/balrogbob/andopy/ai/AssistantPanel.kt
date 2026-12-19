@@ -1226,7 +1226,8 @@ class AssistantPanel(
             - Shields and force fields: procgen.Shields draws procibattle.shields Shields (spell wards and ship shields) as blue hex-grid ovals that light up where they're struck, with flares and sounds; read andopy-procgen.
             - Snow and ice in other 3D games: the built-in andopy_surface module keeps snow depth, ice on water, glaze and grip over procgen landscapes or maker levels in native code and draws it over the ground; read the andopy-surface guide first.
             - Game maker: andopy_gui.maker makes whole 3D games from game.json (play mode, generated levels, placed things) plus Python scripts that subclass maker.Prop/Npc/Enemy/Exit (the game_maker.py example is its editor); read the andopy-maker guide before writing or changing a maker game.
-            - The user can install packages with the app's pip screen. Pure-Python packages always work; packages with native code work only if an Android build exists (numpy, pandas and pillow do).
+            - The user can install packages with the app's pip screen. Pure-Python packages always work; packages with native code install from an Android wheel (numpy, pandas and pillow have one), and packages written in C are built on the phone by Andopy's own C compiler, AndoC (not C++, Rust or Fortran); read the packages guide.
+            - C for speed: andopy_cc.build("fast.c") compiles a program's own C with AndoC on the phone and loads it with ctypes (cached; only the first run compiles), for hot loops pure Python makes slow; read the andopy-c guide before moving code to C.
             - Files the script opens are relative to the script's own folder.
             - The user can turn a script and its folder into a standalone Android app (menu: Export as app (APK)); the exported app runs the script the same way, with the environment variable ANDOPY_EXPORTED_APP set to "1".
 

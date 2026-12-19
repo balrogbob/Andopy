@@ -10,7 +10,7 @@ No ads, no accounts, no "premium" packages. Licensed under Apache 2.0.
 - **Symbol bar** above the keyboard for the characters that are awkward to type on a phone (`( ) : = " [ ] { }` and Tab).
 - **Run** any script with one tap. Output appears in an interactive console that supports `input()`, coloured error tracebacks, Ctrl-C (interrupt), Ctrl-D (end of input) and stopping a stuck program.
 - **Python console (REPL)** for trying things out interactively.
-- **Packages:** install, uninstall and list packages with pip from inside the app. Pure-Python packages from PyPI install anywhere. Packages with native code (numpy, pandas, pillow…) need Android builds; the app points pip at [Chaquopy's package index](https://chaquo.com/pypi-13.1/) by default. Packages written in C can also be built from source on the device (see [Building C extensions](#building-c-extensions)); C++, Rust and Fortran code still need a ready-built wheel. Kivy isn't available; tkinter is built in (see below).
+- **Packages:** install, uninstall and list packages with pip from inside the app. Pure-Python packages from PyPI install anywhere. Packages with native code (numpy, pandas, pillow…) need Android builds; the app points pip at [Chaquopy's package index](https://chaquo.com/pypi-13.1/) by default. Packages written in C can also be built from source on the device, and your own programs can compile and load C for their hot loops (see [Building C extensions](#building-c-extensions)); C++, Rust and Fortran code still need a ready-built wheel. Kivy isn't available; tkinter is built in (see below).
 - **Files:** a file browser for your workspace (create, rename and delete files and folders), plus opening and saving any file on the device through Android's file picker. "Open with Andopy" works from file managers.
 - **AI assistant** (optional, bring your own model): a chat panel beside the editor that can see the open file and selection, with quick actions (explain, find bugs, improve, add comments, write tests), "Ask the assistant to fix" after a crash, and one-tap insert or replace for code in answers. Works with Claude through the Anthropic API, or any OpenAI-compatible server, including a local llama.cpp or Ollama model. See [AI assistant](#ai-assistant).
 - **MCP server** (optional): lets AI tools you already use (Claude Code, Cursor, other MCP clients) read, edit and run the Python files on your phone, while you watch the changes in Andopy's editor. See [MCP server](#mcp-server).
@@ -410,6 +410,22 @@ Git is built on [JGit](https://www.eclipse.org/jgit/) (EDL 1.0) and needs Androi
 ## Building C extensions
 
 pip can build a package written in C on the device, with AndoC, a C compiler that is part of Andopy (its source is the `app/src/main/cpp/andoc` submodule). Install it as usual, for example `pip install <package>`: if no ready-built wheel exists for the package, pip builds it from its source with AndoC. Only C is supported. C++, Rust and Fortran code needs a ready-built wheel from Chaquopy's index. The build runs inside the app, so a large package can take a while. The build does not install build dependencies on its own: install them first (for example `pip install numpy` before a package whose build needs numpy).
+
+### C in your own programs
+
+A program can compile its own C with AndoC and call it through `ctypes`, for the loops that pure Python makes slow (pixels, physics, simulation):
+
+```python
+import ctypes, andopy_cc
+
+lib = andopy_cc.build("fastmath.c")       # paths are relative to the script's folder
+lib.dot.restype = ctypes.c_double
+lib.dot.argtypes = [ctypes.POINTER(ctypes.c_double), ctypes.POINTER(ctypes.c_double), ctypes.c_int]
+```
+
+The library is kept in the app's storage and reused until a source, a header beside it, an option or AndoC changes, so only the first run compiles. `build()` takes several sources, `opt="-O2"` (the default; `-O0` to `-O3`), `defines={"N": 64}`, `include_dirs`, `libs` and `flags`; `andopy_cc.build_string(code)` compiles C held in a string. A compile error raises `andopy_cc.CompileError` with the compiler's messages. `build()` also keeps a copy of the library in `__andoc__/` beside the sources: an exported app has no compiler and loads that copy, so run the program once in Andopy before exporting it (the copy is for the CPU type of the phone that built it). On a PC, `build()` uses the system's `cc`, or the compiler named by `ANDOPY_CC`. The assistant knows this too (its andopy-c guide).
+
+### Resources
 
 AndoC's compiler and its resources (headers, the C library stubs for Android API 24, and Python's headers) are packaged in the app. They are extracted to the app's storage the first time they are needed. Exported apps do not include AndoC; the packages it builds go into exported apps like any other installed package.
 
