@@ -450,10 +450,25 @@ def test_tales():
         chirps.typed("Ann", "Hello there", 0, 11)
         seen["blips"] = chirps._count
 
+    def ward_takes(view, g):
+        s = g["game"]
+        seen["ward_up"] = s["ward"].up and not g["raise_ward"]()        # W raised it; it doesn't stack
+        g["hurt"](10, "test")
+        seen["soaked"] = s["hp"] == s["max_hp"] and s["warded"] == 10
+
+    def ward_breaks(view, g):
+        s = g["game"]
+        g["hurt"](20, "test")                                           # 8 left in the ward: 12 get through
+        seen["ward_broke"] = not s["ward"].up and s["hp"] == s["max_hp"] - 12 and s["ward"].cooldown_left > 0
+        s["hp"] = s["max_hp"]
+        s["ghost"].set(s["hp"])
+
     script = {k: [act] for k in range(12, 330) if not 20 <= k < 32}
-    script.update({6: [begin], 20: [listen], 30: [check_box]})
+    script.update({6: [begin], 8: [("keydown", "w")], 9: [("keyup", "w"), ward_takes], 11: [ward_breaks],
+                   20: [listen], 30: [check_box]})
     r = harness.run("lanternwick_tales.py", frames=340, size=(1000, 640), script=script,
-                    save={4: shot("tales_menu.png"), 29: shot("tales_talk.png"), 338: shot("tales_end.png")})
+                    save={4: shot("tales_menu.png"), 10: shot("tales_ward.png"), 29: shot("tales_talk.png"),
+                          338: shot("tales_end.png")})
     s = r.globals["game"]
     check("tales ran", r.frames == 340)
     check("tales: Begin starts a tale", seen.get("menu_ok"))
@@ -462,10 +477,13 @@ def test_tales():
     check("tales: people speak a made-up language, the text keeping time", seen.get("spoken"))
     check("tales: blip voices chirp along as letters appear", seen.get("blips") == 10)
     check("tales: the journal lists what's under way", seen.get("journal", 0) >= 1)
+    check("tales: W raises a ward that soaks the blows, then breaks and rests",
+          seen.get("ward_up") and seen.get("soaked") and seen.get("ward_broke"))
     check("tales: fights and searches", {"fight", "boss", "search"} <= seen.get("chores", set()))
     check("tales: the tale reaches its ending", s["state"] == "ending" and s["ending"]["title"] == "The Hidden Way")
     check("tales: the choice was made in the talk", "spared" in s["st"].flags)
-    check("tales: the menu, the talk and the ending are drawn", busy(shot("tales_menu.png")) > 8
+    check("tales: the menu, the ward, the talk and the ending are drawn", busy(shot("tales_menu.png")) > 8
+          and busy(shot("tales_ward.png")) > 15
           and busy(shot("tales_talk.png")) > 15 and busy(shot("tales_end.png")) > 15)
 
 
@@ -3033,6 +3051,18 @@ def test_cinderhill_vigil():
             g["spawn_wisp"](game["pos"] + np.array([dx, 0.0, 1.0], np.float32))
         seen["flare"] = g["flare"]() >= 2 and g["flare"]() == 0       # then it has to recover
 
+    def warded(view, g):
+        game = g["game"]
+        seen["ward_up"] = game["ward"].up and not g["raise_ward"]()      # R raised it; it can't stack
+        seen["embers"] = game["embers"]
+        g["spawn_wisp"](game["pos"] + np.array([0.4, 0.0, 0.0], np.float32))      # breaks on the ward
+
+    def ward_held(view, g):
+        game, ward = g["game"], g["game"]["ward"]
+        near = [w for w in game["wisps"] if np.linalg.norm(w["pos"] - game["pos"]) < 1.5]
+        seen["ward"] = (seen["ward_up"] and game["embers"] == seen["embers"] and ward.value < g["WARD"]
+                        and ward.up and not near)
+
     def recaptured(view, g):
         game = g["game"]
         sp = game["splatter"]
@@ -3060,9 +3090,10 @@ def test_cinderhill_vigil():
 
     harness.run("cinderhill_vigil.py", frames=250, script={
         4: [start], 40: [playing, ("keydown", "w")], 70: [("keyup", "w"), walked], 72: [flared],
-        100: [recaptured], 116: [smooth], 120: [last_beacons], 249: [done]},
-        save={3: shot("cinderhill_menu.png"), 69: shot("cinderhill_walk.png"), 115: shot("cinderhill_beacon.png"),
-              118: shot("cinderhill_smooth.png"), 250: shot("cinderhill_dawn.png")})
+        74: [("keydown", "r")], 75: [("keyup", "r"), warded], 78: [ward_held], 100: [recaptured], 116: [smooth],
+        120: [last_beacons], 249: [done]},
+        save={3: shot("cinderhill_menu.png"), 69: shot("cinderhill_walk.png"), 79: shot("cinderhill_ward.png"),
+              115: shot("cinderhill_beacon.png"), 118: shot("cinderhill_smooth.png"), 250: shot("cinderhill_dawn.png")})
     check("cinderhill: the vigil starts and the hill is splatted", seen.get("playing") and seen.get("splats"))
     check("cinderhill: you walk over the hill on the ground", seen.get("walked") and seen.get("on_ground"))
     check("cinderhill: the grid probe follows you", seen.get("probe_follows"))
@@ -3071,9 +3102,10 @@ def test_cinderhill_vigil():
     check("cinderhill: a wisp's touch costs an ember; lit beacons keep wisps off",
           seen.get("touched") and seen.get("pushed"))
     check("cinderhill: a flare scatters the wisps near you, then recovers", seen.get("flare"))
+    check("cinderhill: R raises the ward and a wisp breaks on it, not on an ember", seen.get("ward"))
     check("cinderhill: six beacons bring the dawn", seen.get("dawn") and seen.get("won") and seen.get("sky"))
-    for name in ("cinderhill_menu.png", "cinderhill_walk.png", "cinderhill_beacon.png", "cinderhill_smooth.png",
-                 "cinderhill_dawn.png"):
+    for name in ("cinderhill_menu.png", "cinderhill_walk.png", "cinderhill_ward.png", "cinderhill_beacon.png",
+                 "cinderhill_smooth.png", "cinderhill_dawn.png"):
         check(f"cinderhill: {name} is drawn", busy(shot(name)) > 10)
 
 

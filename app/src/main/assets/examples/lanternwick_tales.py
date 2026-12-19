@@ -4,18 +4,20 @@ Every tale is a chain of quests: a theft, a cult, a missing heir or a feud betwe
 people, places, a villain and their followers. Partway through, a choice sends the story one of two (or
 three) ways, and each way has its own ending. Talk to people: their lines, offers and choices come from
 generated dialogue trees with conditions, skill checks and bribes. Travel between the town, the wilds, a
-hideout and a lair; fight, search and bring things home. The journal keeps track. Everyone speaks a
-made-up language of the tale's own (procibattle.voices) in a voice that suits them, and their words type
-out in time with it; the menu can switch that to short chirps, or to quiet.
+hideout and a lair; fight, search and bring things home. Before a fight you can raise a ward: a blue bubble
+that takes the blows until it breaks or fades, then needs a while to come back. The journal keeps track.
+Everyone speaks a made-up language of the tale's own (procibattle.voices) in a voice that suits them, and
+their words type out in time with it; the menu can switch that to short chirps, or to quiet.
 
-Tap the buttons (or press 1-9 to answer in a conversation, space to hurry a line along).
+Tap the buttons (or press 1-9 to answer in a conversation, space to hurry a line along, W to raise the ward).
 """
+import math
 import random
 
 import numpy as np
 
 from andopy_gui import gl, hud, imgui, procgen, scene, talk
-from procibattle import puzzles, story, voices
+from procibattle import puzzles, shields, story, voices
 
 CALLINGS = {  # hit points, might (fights), charm (persuading), gold, about
     "Sellsword": (120, 3, 0, 30, "Hits hard and takes a beating. Talks with coin, not words."),
@@ -30,6 +32,7 @@ ABOUT = {"town": "Lamplight in the windows, and talk in the square.", "wilds": "
          "hideout": "A cold camp, and voices not far off.", "lair": "Dark, damp, and very quiet."}
 SOUNDS = ("page_turn", "quest_complete", "coin", "sword_hit", "hurt", "level_up", "door_creak", "pickup", "fail")
 REST = 10
+WARD, WARD_TIME, WARD_COOL = 18, 90.0, 30.0   # what the ward soaks, how long it holds, and its rest (seconds)
 VOICES = ["speak", "blip", "off"]
 
 view = gl.window("Lanternwick Tales")
@@ -85,7 +88,8 @@ def begin(calling=None, arc=None, seed=None):
     s.update(state="play", ch=ch, st=st, at="town", hp=hp, max_hp=hp, might=might, calling=calling,
              tale_seed=seed, feed=hud.Feed(life=5.0, limit=5), box=talk.Dialogue(voices=tongue),
              ghost=hud.GhostBar(hp, hp),
-             rng=random.Random(seed), ending=None, fights=0, found=[])
+             rng=random.Random(seed), ending=None, fights=0, found=[], warded=0, ward_hit=-9.0,
+             ward=shields.Shield.spell(WARD, duration=WARD_TIME, cooldown=WARD_COOL))
     s["feed"].add(ch["hook"], (240, 230, 200))
     talk.news(st.journal)  # the first quest opening is no news
     if "music" not in gpu:
@@ -164,8 +168,28 @@ def travel(key):
     sound("door_creak" if key in ("hideout", "lair") else "page_turn", 0.5)
 
 
+def raise_ward():
+    """Raises the ward, if it's ready; True when it went up."""
+    s = game
+    if not s["ward"].cast():
+        return False
+    s["feed"].add("You trace a ward in the air; a blue bubble closes round you.", (150, 200, 255))
+    return True
+
+
 def hurt(amount, why):
     s = game
+    ward = s["ward"]
+    if ward.up and amount > 0:            # the ward takes what it can
+        soaked = amount - ward.absorb(amount)
+        amount -= soaked
+        s["warded"] += soaked
+        s["ward_hit"] = s["time"]
+        if amount <= 0:
+            s["feed"].add("Your ward takes the blow." if ward.up else "Your ward takes the blow, and breaks.",
+                          (150, 200, 255))
+            return
+        s["feed"].add(f"Your ward breaks, taking {soaked:.0f}.", (150, 200, 255))
     s["hp"] -= amount
     s["ghost"].set(max(0, s["hp"]))
     sound("hurt", 0.6)
@@ -222,6 +246,13 @@ def rest():
 def step(dt):
     s = game
     s["ghost"].step(dt)
+    s["ward"].step(dt)
+    for name, _ in s["ward"].pop_events():
+        snd = s["ward"].sound(name)
+        if snd:
+            sound(snd, 0.6)
+    if "w" in tapped and not s["box"].open_now:
+        raise_ward()
     s["feed"].step(dt)
     for e in s["box"].take_events():
         if e.startswith("fight:"):
@@ -266,6 +297,12 @@ def panel(f):
     for k, (label, kind, o) in enumerate(jobs):
         if imgui.button(f"{label}##job{k}", (-1, 34)) and not busy:
             chore(kind, o)
+    ward = s["ward"]
+    if ward.up:
+        muted(f"Your ward holds: {ward.value:.0f} to take, {ward.left:.0f} s left.")
+    elif imgui.button("Raise a ward (W)" if ward.ready else f"Ward returns in {ward.cooldown_left:.0f} s##ward",
+                      (-1, 34)) and not busy:
+        raise_ward()
     if s["at"] == "town" and s["hp"] < s["max_hp"]:
         if imgui.button(f"Rest at the inn ({REST} gold)", (-1, 34)) and not busy:
             rest()
@@ -288,10 +325,35 @@ def draw_play(f, dt):
     hud.text(dl, (w / 2, 22), (245, 235, 210), s["ch"]["title"], 22.0, True)
     hud.bar(dl, (w / 2 - 110, 42, w / 2 + 110, 58), s["ghost"].fraction, s["ghost"].ghost_fraction,
             label=f"{max(0, s['hp'])} / {s['max_hp']}")
+    draw_ward(dl, w / 2, 50)
     panel(f)
     talk.journal(s["st"].journal, (w - min(320, w * 0.36) - 10, 70), min(320, w * 0.36))
     hud.feed(dl, (w - 12, h * 0.5), s["feed"], 15.0)
     s["box"].draw(f, dt, tapped)
+
+
+def ward_art():
+    """The ward's bubble (plain, and lit where a blow lands) as textures: made once, in GL."""
+    if "ward" not in gpu:
+        gpu["ward"] = {"plain": procgen.image_texture(shields.bubble_sprite(96)),
+                      "lit": procgen.image_texture(shields.bubble_sprite(96, hit=(0.0, 0.5)))}
+    return gpu["ward"]
+
+
+def draw_ward(dl, cx, y, r=24):
+    """The ward by the health bar (centred on cx, y): a hex bubble at its end while the ward is up, its
+    charge under the bar, and a flash on each blow it takes."""
+    s = game
+    x = cx + 140
+    ward, art = s["ward"], ward_art()
+    since = s["time"] - s["ward_hit"]
+    if ward.up:
+        a = 0.6 + 0.15 * math.sin(s["time"] * 3.0)
+        dl.add_image(art["plain"].id, (x - r, y - r), (x + r, y + r), (0, 1), (1, 0), hud.col((255, 255, 255), a))
+        hud.bar(dl, (cx - 110, y + 14, cx + 110, y + 20), ward.fraction, colour=(80, 170, 255))
+    if since < 0.8:
+        dl.add_image(art["lit"].id, (x - r, y - r), (x + r, y + r), (0, 1), (1, 0),
+                     hud.col((255, 255, 255), 1 - since / 0.8))
 
 
 def draw_menu(f):
@@ -342,6 +404,8 @@ def draw_ending(f):
     imgui.separator()
     done = len(s["st"].journal.ids("done"))
     imgui.text(f"{done} quests done, {s['fights']} fights, {s['st'].gold} gold, {s['st'].xp} xp.")
+    if s["warded"]:
+        muted(f"Your ward took {s['warded']:.0f} damage for you.")
     muted("Another seed tells another tale; the same seed and other choices, another ending.")
     if imgui.button("Another tale", (-1, 40)):
         s["seed"] = random.randrange(1000)
