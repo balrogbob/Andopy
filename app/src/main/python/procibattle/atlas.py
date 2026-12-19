@@ -1700,3 +1700,57 @@ JUNGLE = register_layout(Layout(
     graphic={"crate", "barrel", "thatch", "logs", "log_end", "ashlar", "carved", "temple_carved", "rug",
              "heliconia", "bromeliad", "orchid", "rafflesia", "snake_banded", "frog_poison", "butterfly_wing",
              "hyacinth", "shelf_fungus", "bamboo", "corrugated_rust"}))
+
+
+# --------------------------------------------------------------------------- caves
+
+# shared with the other layouts (painted the same way)
+CAVE_SHARED = [
+    "metal", "iron", "rust", "glow", "fire", "brass", "gold", "silver", "copper", "steel", "stone", "rock",
+    "rubble", "dirt", "mud", "gravel", "sand", "water", "ice", "planks", "dark_wood", "oak", "logs", "log_end",
+    "weathered", "rope", "leather", "canvas", "cloth_red", "cloth_blue", "crate", "barrel", "sacks", "bone",
+    "crystal", "ore", "gem_red", "gem_blue", "gem_green", "coin", "gold_pile", "moss", "lichen", "fungus",
+    "mushroom_red", "mushroom_brown", "glowshroom", "cave_wall", "cave_floor", "mine_wall", "wet_stone", "lava",
+    "lava_crust", "cobweb", "char", "ash", "obsidian", "candle_wax", "glass", "slime", "paint_red", "paint_yellow",
+    "paint_black", "galvanised", "parchment", "hay", "basalt", "slate", "marble", "sleeper", "rail_rust",
+    "rail_steel", "coal", "limestone", "quartz", "salt", "sulfur", "blue_ice", "permafrost", "crystal_glow",
+    "bio_glow", "skin_pale", "chitin_black", "pearl", "fish_eye",
+]
+
+# the cave layout's own (cavetex.py)
+CAVE_COLOURS = {
+    # rock and dripstone
+    "flowstone": (196, 150, 104), "dripstone": (176, 150, 120), "calcite": (226, 220, 206), "shale": (70, 70, 74),
+    "cave_mud": (84, 66, 50), "guano": (120, 110, 96), "cave_sand": (170, 150, 120), "rimstone": (210, 196, 170),
+    "cave_paint": (150, 120, 96), "chalk_mark": (110, 104, 98),
+    # water and fire
+    "cave_lake": (24, 70, 84), "cave_pool": (60, 150, 160), "waterfall": (200, 220, 226), "magma": (255, 150, 40),
+    # glowing life (unlit)
+    "glowcap_green": (130, 240, 110), "glowcap_violet": (190, 120, 250), "glow_moss": (90, 210, 170),
+    "glowworm": (120, 200, 255),
+    # crystals and ore
+    "amethyst": (140, 80, 190), "citrine": (230, 180, 60), "geode_rind": (130, 120, 108), "vein_iron": (110, 80, 66),
+    "vein_copper": (90, 130, 110), "vein_gold": (120, 104, 80), "vein_silver": (110, 110, 116),
+    # mines
+    "mine_timber": (120, 90, 60), "dynamite": (180, 40, 30),
+    # cave animals
+    "olm_skin": (230, 196, 190), "cavefish": (220, 214, 206), "cricket": (150, 120, 84), "spider_cave": (70, 56, 44),
+    "crayfish": (200, 180, 170),
+}
+CAVE_SLOTS = CAVE_SHARED + list(CAVE_COLOURS)
+
+
+def _cave_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in CAVE_SHARED and k not in out})
+    out.update(CAVE_COLOURS)
+    return out
+
+
+CAVE = register_layout(Layout(
+    "cave", CAVE_SLOTS, 8, 16, _cave_colours(),
+    unlit={"glow", "fire", "lava", "magma", "glowshroom", "crystal_glow", "bio_glow", "glowcap_green",
+           "glowcap_violet", "glow_moss", "glowworm"},
+    graphic={"crate", "barrel", "logs", "log_end", "sleeper", "cave_paint", "chalk_mark", "dynamite", "amethyst",
+             "citrine", "vein_iron", "vein_copper", "vein_gold", "vein_silver", "rimstone", "spider_cave"}))
