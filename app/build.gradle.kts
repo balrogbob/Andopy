@@ -1,4 +1,3 @@
-import com.android.build.api.variant.AndroidComponentsExtension
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.ConfigurableFileCollection
@@ -304,11 +303,12 @@ val ndkHostTag: String = System.getProperty("os.name").let {
 
 // AndoC's sources: the andoc/ git submodule. Without it these resources are not built (see CMakeLists.txt too).
 val andocDir: File = file("src/main/cpp/andoc")
+val andocSdk = androidComponents.sdkComponents
 val andocResources = tasks.register<PackAndocResources>("packAndocResources") {
+    val sdk = andocSdk
     andocInclude.set(andocDir.resolve("include"))
     // Optional inputs must be left unset rather than point at a missing folder (Gradle rejects those).
     andocDir.resolve("lib").takeIf { it.isDirectory }?.let { andocLib.set(it) }
-    val sdk = project.extensions.getByType<AndroidComponentsExtension<*, *, *>>().sdkComponents
     ndkDir.set(sdk.ndkDirectory)
     ndkRevision.set(sdk.ndkDirectory.map { dir ->
         dir.file("source.properties").asFile.takeIf { it.isFile }?.readText() ?: ""
