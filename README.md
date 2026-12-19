@@ -2,7 +2,7 @@
 
 A free and open-source Python IDE for Android: write, run and debug Python 3 directly on your phone or tablet.
 
-No ads, no accounts, no "premium" packages. Licensed under Apache 2.0.
+No ads, no accounts, no "premium" packages. Licensed under Apache 2.0, apart from the bundled procibattle asset generators, which have their own license (see [Procibattle's license](#procibattles-license)).
 
 ## Features
 
@@ -184,7 +184,7 @@ controls.option(ctl)                   # in a menu: Touch / Keyboard & mouse
 
 ### Generated 3D assets and example games
 
-Andopy bundles [procibattle](https://github.com/balrogbob/Procibattle), a generator of low-poly textured models: tanks, soldiers and RTS buildings, fantasy, western, modern and cyber characters with animation clips, weapons and items, medieval villages, castles, modern offices and flats with lifts, hundred-storey cyber megablocks built a few storeys at a time, forests, towns and whole dungeon levels. Every model comes from an id, a variant and a seed, so a game needs no asset files. `andopy_gui.procgen` draws them with OpenGL ES: `Static` merges a model (or a whole placed level) into a few meshes, `Rig` keeps the parts separate so clips play, doors open and turrets turn, and its renderer lights them with a sun, up to 8 point lights and fog. It also has picking helpers (`screen_ray`, `ray_plane`, `project`).
+Andopy bundles [procibattle](https://github.com/balrogbob/Procibattle) (under its own license, see [below](#procibattles-license)), a generator of low-poly textured models: tanks, soldiers and RTS buildings, fantasy, western, modern and cyber characters with animation clips, weapons and items, medieval villages, castles, modern offices and flats with lifts, hundred-storey cyber megablocks built a few storeys at a time, forests, towns and whole dungeon levels. Every model comes from an id, a variant and a seed, so a game needs no asset files. `andopy_gui.procgen` draws them with OpenGL ES: `Static` merges a model (or a whole placed level) into a few meshes, `Rig` keeps the parts separate so clips play, doors open and turrets turn, and its renderer lights them with a sun, up to 8 point lights and fog. It also has picking helpers (`screen_ray`, `ray_plane`, `project`).
 
 The rest of a game comes from there too: skies and weather (rain, snow, fog, lightning; with `andopy_surface`, snow that piles up and melts into puddles, ice on ponds and slippery glaze, worked out in native code), hills with water, furnished rooms with walkable-floor grids, creatures with their own voices, first-person weapon models, explosions, fire and other sprite effects, decals (blood, scorch marks, puddles), flags and emblems, distance LOD and wrecks, sounds and music (generated, cached, and positioned in the world), and NPCs with names, dialogue trees and shops. `procgen.Loader` runs a generator a little each frame behind a progress bar, so a game shows a loading screen instead of freezing while it builds its world. `procgen.AdaptiveMusic` plays a score's stems together and fades each one in or out as a game's danger rises and falls (`procibattle.adaptive`), with stingers on the bar lines. `procgen.Cutscene` plays a `procibattle.cutscene` timeline (camera paths, cuts and blends, subtitles, fades, letterbox bars and cues) on a camera, and a tap skips it. `andopy_gui.hud` draws the rest of a heads-up display on Dear ImGui: crosshairs that open as you fire, hit markers, damage numbers that pop out of what you hit, a health bar whose lost part drains away after a hit, red arcs that point at whoever hit you, a compass strip, a radar, gauges, waypoint markers that cling to the screen edge when off screen, cooldowns, a message feed, key prompts and status icons (the bookkeeping is `procibattle.hud`). `andopy_gui.talk` runs `procibattle.story` conversations in a dialogue box (lines type themselves out, options are buttons or number keys, skill checks show their odds) and shows a quest journal and quest news. With `talk.Voices`, people speak their lines in a made-up language (`procibattle.voices`: invented words that stay the same each time, ten kinds of voice, moods, a question that rises at the end), and the text types out in time with them; or they chirp as it types. `procgen.play_samples` plays any generated sound, such as a voice's laugh or sigh. `talk.Radio` plays short barks (`procibattle.voices.Barks`: a unit answering an order, a base under attack, a control tower clearing a landing) over a radio-sounding handset, one at a time with the most urgent first, made on a worker thread, with a subtitle that types out in time.
 
@@ -406,6 +406,16 @@ Differences from a phone: plain `tkinter` programs use the PC's real Tk; a GL wi
 The assistant has the same abilities as tools (`git_clone`, `git_status`, `git_commit`, `git_pull`, `git_push`, `git_branch`, `git_pull_request`), and asks before each one that downloads, changes files or talks to GitHub. `git_clone` with `vendor` copies a repository's files, or just one folder of it, into your project without Git history: the quick way to use a pure-Python library that isn't on PyPI ("vendor the `rich` package from github.com/Textualize/rich into this project").
 
 Git is built on [JGit](https://www.eclipse.org/jgit/) (EDL 1.0) and needs Android 8.0 or newer. SSH remotes, Git LFS and submodules aren't supported.
+
+## Procibattle's license
+
+The procibattle generators bundled in Andopy (`app/src/main/python/procibattle/`) are not under Apache 2.0:
+they have the [Procibattle License](app/src/main/python/procibattle/LICENSE), which ships with them. Programs
+you write in Andopy, and the apps you export from it, may use everything procibattle generates royalty-free,
+including commercially, with no revenue limit. What that license never allows is selling or sharing the
+generated assets as assets: asset packs, template or project packs whose value is the assets, exported model
+files, or an Andopy app made as a wrapper to hand them out. Outside Andopy, procibattle is free for
+non-commercial use and for commercial use up to US$1,000 of revenue; after that it needs a commercial license.
 
 ## Building C extensions
 
