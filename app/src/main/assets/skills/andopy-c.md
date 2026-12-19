@@ -20,7 +20,7 @@ print(lib.dot(a, a, 3))
 
 ```c
 /* fastmath.c */
-double dot(const double *a, const double *b, int n) {
+ANDOPY_EXPORT double dot(const double *a, const double *b, int n) {
     double s = 0;
     for (int i = 0; i < n; i++) s += a[i] * b[i];
     return s;
@@ -41,7 +41,10 @@ double dot(const double *a, const double *b, int n) {
 - **Exporting:** `build()` also keeps a copy in `__andoc__/` beside the sources. An exported app has no
   compiler and loads that copy, so run the program once in Andopy before exporting. The copy is for
   the phone's CPU type (arm64-v8a on almost all phones); keep the folder in the project and in Git.
-- On a PC (Andopy for PC, desktop Python), `build()` uses the system's `cc` (or `ANDOPY_CC`).
+- On a PC (Andopy for PC), `build()` uses the PC's C compiler (gcc or clang; MSVC on Windows, or
+  `ANDOPY_CC`). MSVC only exports functions marked `ANDOPY_EXPORT` (a macro `build()` defines, empty
+  on Android): write `ANDOPY_EXPORT double dot(...)` for each function Python calls, so the same C
+  runs on the phone and on any PC.
 
 ## When to use it
 - A loop over many numbers that dominates the frame time or the run: pixel buffers, image filters,

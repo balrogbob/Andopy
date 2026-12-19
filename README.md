@@ -390,6 +390,8 @@ Without installing, `python pc/andopy.py run GAME.py` runs a program from a chec
 | `ANDOPY_VSYNC=0`, `ANDOPY_MSAA=4` | No vsync; multisampling |
 | `ANDOPY_FRAMES`, `ANDOPY_SCREENSHOT` | Stop after N frames, saving the last as a PNG (tests, CI) |
 
+**C.** `andopy_cc.build("fast.c")` works on a PC too: it compiles with the compiler Python builds extensions with (gcc or clang, MSVC on Windows; `ANDOPY_CC` names another, AndoC included) and keeps the library in `~/.cache/andopy/cc`. MSVC exports only functions marked `ANDOPY_EXPORT` (a macro `build()` defines, empty elsewhere), so mark the functions Python calls in C meant for Windows too. See [C in your own programs](#c-in-your-own-programs).
+
 Differences from a phone: plain `tkinter` programs use the PC's real Tk; a GL window holds one view, filling it; keys and the mouse wheel arrive as Tk events (`<Key>`, `<MouseWheel>`); `toast()` prints. Shaders are written for OpenGL ES (`#version 300 es`, or GLSL ES 1.00) and translated for desktop OpenGL. `tests/pc/test_pc.py` tests it all on Xvfb.
 
 ## Git and GitHub
@@ -423,7 +425,7 @@ lib.dot.restype = ctypes.c_double
 lib.dot.argtypes = [ctypes.POINTER(ctypes.c_double), ctypes.POINTER(ctypes.c_double), ctypes.c_int]
 ```
 
-The library is kept in the app's storage and reused until a source, a header beside it, an option or AndoC changes, so only the first run compiles. `build()` takes several sources, `opt="-O2"` (the default; `-O0` to `-O3`), `defines={"N": 64}`, `include_dirs`, `libs` and `flags`; `andopy_cc.build_string(code)` compiles C held in a string. A compile error raises `andopy_cc.CompileError` with the compiler's messages. `build()` also keeps a copy of the library in `__andoc__/` beside the sources: an exported app has no compiler and loads that copy, so run the program once in Andopy before exporting it (the copy is for the CPU type of the phone that built it). On a PC, `build()` uses the system's `cc`, or the compiler named by `ANDOPY_CC`. The assistant knows this too (its andopy-c guide).
+The library is kept in the app's storage and reused until a source, a header beside it, an option or AndoC changes, so only the first run compiles. `build()` takes several sources, `opt="-O2"` (the default; `-O0` to `-O3`), `defines={"N": 64}`, `include_dirs`, `libs` and `flags`; `andopy_cc.build_string(code)` compiles C held in a string. A compile error raises `andopy_cc.CompileError` with the compiler's messages. `build()` also keeps a copy of the library in `__andoc__/` beside the sources: an exported app has no compiler and loads that copy, so run the program once in Andopy before exporting it (the copy is for the CPU type of the phone that built it). On a PC, `build()` uses the compiler Python builds extensions with (or `ANDOPY_CC`; see [Andopy for PC](#andopy-for-pc)). The assistant knows this too (its andopy-c guide).
 
 ### Resources
 

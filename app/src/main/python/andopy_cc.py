@@ -259,17 +259,20 @@ class CompileError(Exception):
 class Toolchain:
     """A C compiler that makes shared libraries, and where they are kept.
 
-    cc: the compiler command (a list). env: extra environment for it. cache: a folder libraries can be
-    loaded from (on Android, private storage: the shared workspace can't hold loadable code). abi:
-    the CPU type the libraries are for. version: changes when the compiler does (part of the cache key).
+    cc: the compiler command (a list; empty: no compiler, only prebuilt libraries load). env: extra
+    environment for it. cache: a folder libraries can be loaded from (on Android, private storage: the
+    shared workspace can't hold loadable code). abi: the CPU type the libraries are for. version:
+    changes when the compiler does (part of the cache key). kind: "command" (a gcc-style command line:
+    AndoC, cc, gcc, clang) or "setuptools" (the platform's compiler through setuptools, MSVC on Windows).
     """
 
-    def __init__(self, cc, env, cache, abi, version):
+    def __init__(self, cc, env, cache, abi, version, kind="command"):
         self.cc = list(cc)
         self.env = dict(env)
         self.cache = cache
         self.abi = abi
         self.version = version
+        self.kind = kind
 
 
 _toolchain = None
@@ -308,6 +311,14 @@ def _find_toolchain():
     cache = os.environ.get("ANDOPY_CC_CACHE") or os.path.join(os.path.expanduser("~"), ".cache", "andopy", "cc")
     cmd = shlex.split(os.environ["ANDOPY_CC"]) if os.environ.get("ANDOPY_CC") else None
     if cmd is None:
+        # On a PC: the compiler Python's own extensions are built with (MSVC on Windows), through setuptools.
+        try:
+            cc = _setuptools_compiler()
+            exe = getattr(cc, "compiler_so", None) or getattr(cc, "cc", None) or ""
+            exe = exe[0] if isinstance(exe, (list, tuple)) and exe else exe
+            return Toolchain(["setuptools"], {}, cache, abi, "%s-%s" % (cc.compiler_type, exe), kind="setuptools")
+        except Exception:
+            pass
         for name in ("cc", "gcc", "clang"):
             path = shutil.which(name)
             if path:
@@ -321,6 +332,63 @@ def _find_toolchain():
     except OSError:
         version = cmd[0]
     return Toolchain(cmd, {}, cache, abi, version)
+
+
+def _setuptools_compiler():
+    """setuptools' C compiler for this platform, set up (raises when there is none, or no setuptools)."""
+    try:
+        from setuptools._distutils.ccompiler import new_compiler
+        from setuptools._distutils.sysconfig import customize_compiler
+    except ImportError:
+        from distutils.ccompiler import new_compiler
+        from distutils.sysconfig import customize_compiler
+    cc = new_compiler()
+    customize_compiler(cc)
+    if cc.compiler_type == "msvc" and not getattr(cc, "initialized", True):
+        cc.initialize()  # finds Visual Studio; raises when it isn't installed
+    return cc
+
+
+_MSVC_OPT = {"-O0": "/Od", "-O1": "/O1", "-O2": "/O2", "-O3": "/O2", "-Os": "/O1"}
+
+
+def _build_with_setuptools(base, opt, flags, defines, include_dirs, libs, srcs, out, scratch, verbose):
+    """Compiles and links with setuptools' compiler, collecting its messages for CompileError."""
+    import subprocess
+    import tempfile
+
+    cc = _setuptools_compiler()
+    msvc = cc.compiler_type == "msvc"
+    messages = []
+
+    def spawn(cmd, **kwargs):
+        env = dict(os.environ)
+        if getattr(cc, "_paths", None):
+            env["PATH"] = cc._paths  # MSVC's tools
+        if verbose:
+            print("$ " + " ".join(cmd), file=sys.stderr)
+        try:
+            r = subprocess.run(list(cmd), env=env, capture_output=True, text=True, timeout=600)
+        except subprocess.TimeoutExpired:
+            raise CompileError("compiling %s took over 10 minutes" % base) from None
+        text = (r.stdout + r.stderr).strip()
+        if text:
+            messages.append(text)
+            if verbose:
+                print(text, file=sys.stderr)
+        if r.returncode != 0:
+            raise CompileError("%s didn't compile:\n%s" % (base, "\n".join(messages) or "(exit code %d)" % r.returncode))
+
+    cc.spawn = spawn
+    pre = [_MSVC_OPT.get(opt, "/O2") if msvc else opt] + [str(f) for f in flags]
+    if not msvc and sys.platform != "win32":
+        pre.append("-fPIC")
+    macros = [(k, None if v is None else str(v)) for k, v in (defines or {}).items()]
+    os.makedirs(scratch, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=scratch) as objdir:
+        objs = cc.compile(srcs, output_dir=objdir, macros=macros,
+                          include_dirs=[os.path.abspath(os.fspath(d)) for d in include_dirs], extra_preargs=pre)
+        cc.link_shared_object(objs, out, libraries=list(libs) + ([] if msvc else ["m"]))
 
 
 def _key(sources, options, abi):
@@ -384,6 +452,11 @@ def build(*sources, name=None, opt="-O2", flags=(), defines=None, include_dirs=(
     prebuilt: also keep a copy beside the sources, in __andoc__/, so an exported app (which has no
     compiler) can load it; an exported app runs on the same CPU type as the phone that built it.
 
+    On a PC the compiler is the one named by ANDOPY_CC, else the one Python builds extensions with
+    (through setuptools: gcc or clang, MSVC on Windows), else cc. With MSVC, only functions marked
+    ANDOPY_EXPORT (a macro build() defines, empty elsewhere) can be called: write
+    `ANDOPY_EXPORT double dot(...)` for code meant to run on Windows too.
+
     Raises CompileError with the compiler's messages when the code doesn't compile.
     """
     import ctypes
@@ -399,8 +472,11 @@ def build(*sources, name=None, opt="-O2", flags=(), defines=None, include_dirs=(
         srcs.append(path)
     base = name or os.path.splitext(os.path.basename(srcs[0]))[0]
     base = "".join(c if c.isalnum() or c in "_-" else "_" for c in base) or "lib"
+    defines = dict(defines or {})
+    # Functions marked ANDOPY_EXPORT are visible in a Windows DLL (MSVC exports nothing unmarked).
+    defines.setdefault("ANDOPY_EXPORT", "__declspec(dllexport)" if sys.platform == "win32" else "")
     before = [opt] + [str(f) for f in flags]
-    for k, v in (defines or {}).items():
+    for k, v in defines.items():
         before.append("-D%s" % k if v is None else "-D%s=%s" % (k, v))
     before += ["-I" + os.path.abspath(os.fspath(d)) for d in include_dirs]
     after = ["-l" + str(lib) for lib in libs] + ["-lm"]
@@ -427,6 +503,17 @@ def build(*sources, name=None, opt="-O2", flags=(), defines=None, include_dirs=(
         return ctypes.CDLL(cached)
 
     cached = os.path.join(tc.cache, "%s-%s-%s.so" % (base, _key_with(key, tc.version), tc.abi))
+    if not os.path.isfile(cached) and tc.kind == "setuptools":
+        tmp = cached + ".build%d" % os.getpid()
+        try:
+            _build_with_setuptools(base, opt, flags, defines, include_dirs, libs, srcs, tmp,
+                                   os.path.join(tc.cache, "tmp"), verbose)
+        except CompileError:
+            raise
+        except Exception as e:  # setuptools' own CompileError, LinkError…
+            raise CompileError("%s didn't compile: %s" % (base, e)) from None
+        os.replace(tmp, cached)
+        _forget_others(tc.cache, base, tc.abi, os.path.basename(cached))
     if not os.path.isfile(cached):
         tmp = cached + ".build%d" % os.getpid()
         cmd = tc.cc + ["-shared", "-fPIC"] + before + srcs + ["-o", tmp] + after

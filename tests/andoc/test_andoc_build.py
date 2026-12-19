@@ -1,7 +1,8 @@
 """Tests andopy_cc.build(): a program compiling its own C code and loading it with ctypes.
 
-The suite runs twice: with AndoC (built from app/src/main/cpp/andoc with cc, out of tree) and with the
-host's cc, both through ANDOPY_CC, the way a PC without AndoC builds.
+The suite runs three times: with AndoC (built from app/src/main/cpp/andoc with cc, out of tree) and with
+the host's cc, both through ANDOPY_CC, and with the platform's compiler through setuptools, the way
+Andopy for PC builds by default.
 
 * a source with a header beside it builds, loads and computes the right answers;
 * a second build() of the same code doesn't run the compiler, and changing the header does;
@@ -29,7 +30,7 @@ failures = []
 
 SOURCE = r"""
 #include "vec.h"
-double dot(const double *a, const double *b, int n) {
+ANDOPY_EXPORT double dot(const double *a, const double *b, int n) {
     double s = 0;
     for (int i = 0; i < n; i++) s += a[i] * b[i];
     return s;
@@ -76,7 +77,10 @@ class CountRuns:
 
 
 def suite(label, cc, work):
-    os.environ["ANDOPY_CC"] = cc
+    if cc is None:
+        os.environ.pop("ANDOPY_CC", None)  # the platform's compiler through setuptools
+    else:
+        os.environ["ANDOPY_CC"] = cc
     os.environ["ANDOPY_CC_CACHE"] = os.path.join(work, "cache")
     andopy_cc._toolchain = None
     project = os.path.join(work, "project")
@@ -89,7 +93,11 @@ def suite(label, cc, work):
 
     with CountRuns() as c:
         lib = andopy_cc.build(src, defines={"EXTRA": 42})
-    check(label + ": built once", c.runs == 1, str(c.runs))
+    if label == "setuptools":
+        check(label + ": uses setuptools' compiler", andopy_cc.toolchain().kind == "setuptools")
+        check(label + ": compiled and linked", c.runs == 2, str(c.runs))  # compile, then link
+    else:
+        check(label + ": built once", c.runs == 1, str(c.runs))
     lib.dot.restype = ctypes.c_double
     lib.dot.argtypes = [ctypes.POINTER(ctypes.c_double), ctypes.POINTER(ctypes.c_double), ctypes.c_int]
     a = (ctypes.c_double * 4)(1, 2, 3, 4)
@@ -106,7 +114,7 @@ def suite(label, cc, work):
         f.write("#define SCALE 4\n")
     with CountRuns() as c:
         lib2 = andopy_cc.build(src, defines={"EXTRA": 42})
-    check(label + ": a changed header rebuilds", c.runs == 1 and lib2.scaled(5) == 20, str(c.runs))
+    check(label + ": a changed header rebuilds", c.runs >= 1 and lib2.scaled(5) == 20, str(c.runs))
 
     shipped = sorted(os.listdir(os.path.join(project, "__andoc__")))
     check(label + ": one prebuilt copy beside the sources", len(shipped) == 1 and shipped[0].startswith("vec-"), str(shipped))
@@ -154,7 +162,7 @@ def main():
     try:
         andoc = build_andoc(work)
         os.environ["ANDOC_RESOURCE_DIR"] = ANDOC_SRC
-        for label, cc in (("andoc", andoc), ("cc", "cc")):
+        for label, cc in (("andoc", andoc), ("cc", "cc"), ("setuptools", None)):
             sub = os.path.join(work, "run-" + label)
             os.makedirs(sub)
             suite(label, cc, sub)
