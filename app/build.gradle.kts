@@ -245,7 +245,7 @@ abstract class PackAndocResources : DefaultTask() {
             val target = pythonTargets.files.singleOrNull { it.name.contains(abi) }
                 ?: throw GradleException("No Chaquopy Python target for $abi")
             ZipFile(target).use { z ->
-                for (e in java.util.Collections.list(z.entries())) {
+                for (e in z.entries().toList()) {
                     if (e.isDirectory || !e.name.startsWith("include/python3.13/")) continue
                     val dest = stage.resolve("python/" + e.name)
                     dest.parentFile.mkdirs()
