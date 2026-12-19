@@ -1754,3 +1754,65 @@ CAVE = register_layout(Layout(
            "glowcap_violet", "glow_moss", "glowworm"},
     graphic={"crate", "barrel", "logs", "log_end", "sleeper", "cave_paint", "chalk_mark", "dynamite", "amethyst",
              "citrine", "vein_iron", "vein_copper", "vein_gold", "vein_silver", "rimstone", "spider_cave"}))
+
+
+# --------------------------------------------------------------------------- salvage (the wasteland and steampunk kits)
+
+SALVAGE_SHARED = [
+    "metal", "iron", "rust", "rust_dust", "glow", "fire", "brass", "gold", "silver", "copper", "steel", "gunmetal",
+    "chrome", "glass", "broken_glass", "planks", "weathered", "shack_boards", "corrugated_rust", "galvanised", "rope",
+    "leather", "leather_dark", "canvas", "sandbag", "tyre", "rubber", "concrete", "rebar", "chainlink",
+    "cracked_earth", "desert", "dirt", "sand", "gravel", "rubble", "asphalt", "crate", "barrel", "drum", "bone", "char",
+    "ash", "coal", "steam", "hazard", "paint_red", "paint_yellow", "paint_black", "paint_white", "grille", "lamp_amber",
+    "lamp_red", "lamp_white", "dark_wood", "oak", "mahogany", "brick", "cobble", "slate", "plaster", "window_old",
+    "clock", "stained_glass", "boiler_lagging", "smokebox", "pipe_run", "plate_bolted", "girder", "grate",
+    "tread_plate", "oil", "cloth_red", "cloth_brown", "cloth_tan", "sacks", "road_white", "road_yellow", "stone",
+    "porthole", "envelope",
+]
+
+# the salvage layout's own (salvagetex.py)
+SALVAGE_COLOURS = {
+    # scrap and wrecks
+    "scrap_panel": (128, 104, 86), "wreck_red": (140, 70, 56), "wreck_blue": (84, 104, 122),
+    "wreck_cream": (186, 170, 140), "wreck_green": (96, 112, 84), "rust_flake": (130, 66, 34),
+    "barbed_wire": (90, 86, 82), "bullet_plate": (110, 110, 106), "bunker_door": (92, 98, 84),
+    "duct_tape": (150, 150, 146),
+    # wasteland ground and growth
+    "wasteland": (168, 140, 104), "dust_drift": (196, 172, 132), "scorched_earth": (70, 60, 52),
+    "cracked_road": (78, 78, 76), "dead_grass": (160, 140, 92), "dead_wood": (128, 116, 102),
+    # radiation (unlit)
+    "rad_glow": (150, 255, 80), "rad_sludge": (110, 200, 60),
+    # signs and cloth
+    "rad_barrel": (214, 180, 40), "warning_skull": (200, 190, 170), "scrawled_sign": (170, 150, 120),
+    "tattered_cloth": (140, 120, 96), "patched_tarp": (90, 110, 120), "mutant_hide": (170, 130, 120),
+    # steampunk metal and machines
+    "brass_plate": (200, 160, 80), "copper_patina": (100, 170, 140), "gear_brass": (190, 150, 70),
+    "gauge_face": (230, 220, 196), "boiler_iron": (52, 50, 50), "cast_iron": (64, 62, 64),
+    "brass_grille": (170, 136, 66), "copper_coil": (184, 110, 70), "clock_dial": (226, 214, 186),
+    # airships
+    "envelope_tan": (200, 180, 140), "envelope_red": (150, 60, 50), "propeller_wood": (150, 100, 60),
+    # parlours and workshops
+    "leather_quilt": (110, 50, 40), "velvet": (120, 30, 40), "damask": (90, 60, 70), "soot_brick": (100, 70, 60),
+    "blueprint": (40, 80, 150),
+    # steam and sparks (unlit)
+    "furnace_glow": (255, 130, 40), "aether_glow": (100, 240, 220), "tesla_arc": (190, 160, 255),
+}
+SALVAGE_SLOTS = SALVAGE_SHARED + list(SALVAGE_COLOURS)
+
+
+def _salvage_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in SALVAGE_SHARED and k not in out})
+    out.update(SALVAGE_COLOURS)
+    return out
+
+
+SALVAGE = register_layout(Layout(
+    "salvage", SALVAGE_SLOTS, 8, 16, _salvage_colours(),
+    unlit={"glow", "fire", "steam", "lamp_amber", "lamp_red", "lamp_white", "rad_glow", "rad_sludge", "furnace_glow",
+           "aether_glow", "tesla_arc"},
+    graphic={"crate", "barrel", "hazard", "clock", "stained_glass", "porthole", "road_white", "road_yellow",
+             "window_old", "rad_barrel", "warning_skull", "scrawled_sign", "bunker_door", "gauge_face", "gear_brass",
+             "clock_dial", "blueprint", "damask"},
+    cutout={"chainlink", "broken_glass", "barbed_wire"}))
