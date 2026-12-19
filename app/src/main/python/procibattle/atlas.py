@@ -1497,3 +1497,56 @@ TABLETOP = register_layout(Layout(
     graphic={"chess_board", "draughts_board", "go_board", "track_board", "hex_board", "pips_ivory", "pips_red",
              "numbers_ivory", "numbers_blue", "card_face", "card_back", "chip_red", "chip_blue", "chip_green",
              "chip_black", "paper"}))
+
+
+# --------------------------------------------------------------------------- coast: sea life, reefs, beaches
+
+# shared with the other atlases (painted the same way)
+COAST_SHARED = [
+    "metal", "iron", "rust", "glow", "fire", "planks", "dark_wood", "weathered", "oak", "canvas", "rope",
+    "cloth_red", "cloth_blue", "stripes_red", "stripes_blue", "crate", "barrel", "sacks", "thatch", "stone",
+    "ashlar", "sandstone", "moss_stone", "terracotta", "plaster", "white_paint", "glass", "gold", "bone", "char",
+    "rock", "dirt", "grass", "sand", "mud", "water", "gravel", "dry_grass", "reeds", "palm", "palm_trunk", "dune",
+    "logs", "log_end",
+]
+
+# the coast's own (seatex.py)
+COAST_COLOURS = {
+    # reefs: corals, sponges, anemones, weed
+    "coral_red": (200, 70, 60), "coral_pink": (236, 140, 160), "coral_orange": (236, 140, 60),
+    "coral_purple": (130, 70, 150), "coral_yellow": (226, 200, 80), "coral_bleached": (232, 228, 216),
+    "brain_coral": (186, 170, 110), "sponge": (220, 170, 60), "anemone": (210, 110, 150), "kelp": (100, 110, 40),
+    "seagrass": (70, 130, 70), "seaweed_red": (140, 50, 60),
+    # the seabed and the shore
+    "seabed": (170, 160, 130), "wet_sand": (170, 150, 110), "shingle": (140, 136, 128), "barnacle": (150, 146, 136),
+    "driftwood": (176, 166, 150), "shell": (236, 222, 200), "pearl": (238, 236, 240), "starfish": (230, 120, 60),
+    "crab_shell": (200, 70, 40), "urchin": (60, 40, 70), "sea_foam": (240, 246, 248),
+    # fish and sea animals
+    "scales_silver": (176, 188, 200), "scales_blue": (60, 110, 180), "scales_gold": (226, 180, 60),
+    "scales_green": (90, 140, 90), "scales_red": (200, 70, 60), "clown_stripes": (236, 120, 40),
+    "reef_stripes": (230, 210, 60), "fish_belly": (230, 232, 230), "fin": (150, 160, 170), "fish_eye": (30, 30, 34),
+    "shark_skin": (110, 124, 136), "ray_skin": (120, 110, 96), "whale_skin": (60, 70, 86),
+    "dolphin_skin": (130, 146, 160), "turtle_shell": (110, 100, 60), "turtle_skin": (120, 130, 90),
+    "seal_fur": (110, 104, 96), "octopus": (190, 90, 70), "eel_skin": (90, 90, 60), "jelly": (200, 180, 230),
+    "jelly_glow": (170, 200, 255),
+    # beach things
+    "lifebuoy": (226, 60, 50), "lighthouse_paint": (230, 60, 50), "beach_towel": (60, 150, 200),
+    "umbrella_stripes": (240, 200, 60), "net": (140, 120, 90),
+}
+COAST_SLOTS = COAST_SHARED + list(COAST_COLOURS)
+
+
+def _coast_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in COAST_SHARED and k not in out})
+    out.update(COAST_COLOURS)
+    return out
+
+
+COAST = register_layout(Layout(
+    "coast", COAST_SLOTS, 8, 16, _coast_colours(),
+    unlit={"glow", "fire", "jelly_glow"},
+    graphic={"crate", "barrel", "thatch", "logs", "log_end", "stripes_red", "stripes_blue", "ashlar", "brain_coral",
+             "starfish", "clown_stripes", "reef_stripes", "fish_eye", "turtle_shell", "lifebuoy",
+             "lighthouse_paint", "beach_towel", "umbrella_stripes", "net", "shell"}))
