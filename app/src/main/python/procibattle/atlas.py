@@ -1518,7 +1518,7 @@ COAST_COLOURS = {
     "brain_coral": (186, 170, 110), "sponge": (220, 170, 60), "anemone": (210, 110, 150), "kelp": (100, 110, 40),
     "seagrass": (70, 130, 70), "seaweed_red": (140, 50, 60),
     # the seabed and the shore
-    "seabed": (170, 160, 130), "wet_sand": (170, 150, 110), "shingle": (140, 136, 128), "barnacle": (150, 146, 136),
+    "seabed": (170, 160, 130), "wet_sand": (170, 150, 110), "pebbles": (140, 136, 128), "barnacle": (150, 146, 136),
     "driftwood": (176, 166, 150), "shell": (236, 222, 200), "pearl": (238, 236, 240), "starfish": (230, 120, 60),
     "crab_shell": (200, 70, 40), "urchin": (60, 40, 70), "sea_foam": (240, 246, 248),
     # fish and sea animals
@@ -1550,3 +1550,47 @@ COAST = register_layout(Layout(
     graphic={"crate", "barrel", "thatch", "logs", "log_end", "stripes_red", "stripes_blue", "ashlar", "brain_coral",
              "starfish", "clown_stripes", "reef_stripes", "fish_eye", "turtle_shell", "lifebuoy",
              "lighthouse_paint", "beach_towel", "umbrella_stripes", "net", "shell"}))
+
+
+# --------------------------------------------------------------------------- frost: snow, ice and the Norse
+
+FROST_SHARED = [
+    "metal", "iron", "rust", "glow", "fire", "planks", "dark_wood", "oak", "logs", "log_end", "weathered", "canvas",
+    "rope", "leather", "fur", "cloth_red", "cloth_blue", "crate", "barrel", "sacks", "thatch", "hay", "stone",
+    "ashlar", "carved", "moss_stone", "bone", "gold", "char", "bark", "bark_birch", "bark_dark", "pine", "pine_dark",
+    "rock", "dirt", "grass", "mud", "water", "gravel", "snow", "ice", "moss", "lichen", "needles", "ash", "dry_grass",
+    "reeds", "berries", "trail", "glass",
+]
+
+# the frost layout's own (frosttex.py)
+FROST_COLOURS = {
+    # snow and ice
+    "packed_snow": (228, 234, 242), "snow_drift": (240, 244, 250), "slush": (170, 176, 180), "blue_ice": (150, 200, 236),
+    "glacier": (182, 214, 236), "icicle": (214, 236, 250), "frost": (220, 232, 240), "frozen_lake": (120, 160, 190),
+    "snow_rock": (170, 174, 180), "permafrost": (120, 110, 100), "snow_pine": (70, 100, 80),
+    "snow_block": (236, 240, 246), "tundra_scrub": (130, 120, 90),
+    # camp hides
+    "hide": (150, 116, 84), "fur_rug": (200, 190, 170),
+    # the Norse
+    "sod": (90, 110, 60), "wattle": (130, 100, 70), "daub": (184, 164, 134), "knotwork": (140, 100, 60),
+    "tarred": (52, 42, 36), "smoke_timber": (74, 58, 48), "studded_door": (110, 80, 50), "runestone": (132, 132, 126),
+    "shield_red": (190, 50, 40), "shield_blue": (50, 80, 150), "shield_yellow": (220, 180, 60),
+    "wool_red": (160, 50, 40), "wool_blue": (60, 80, 130), "wool_natural": (210, 200, 180), "wool_check": (150, 100, 70),
+    "sail_stripes": (200, 60, 50), "hearth": (110, 100, 90), "bronze": (180, 130, 60), "fish_dried": (190, 160, 110),
+}
+FROST_SLOTS = FROST_SHARED + list(FROST_COLOURS)
+
+
+def _frost_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in FROST_SHARED and k not in out})
+    out.update(FROST_COLOURS)
+    return out
+
+
+FROST = register_layout(Layout(
+    "frost", FROST_SLOTS, 8, 16, _frost_colours(),
+    unlit={"glow", "fire"},
+    graphic={"crate", "barrel", "thatch", "logs", "log_end", "ashlar", "knotwork", "studded_door", "runestone",
+             "wool_check", "sail_stripes", "snow_block"}))

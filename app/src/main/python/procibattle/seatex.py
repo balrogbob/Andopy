@@ -111,7 +111,7 @@ def wet_sand(n, rng):
     return out
 
 
-def shingle(n, rng):
+def pebbles(n, rng):
     """Rounded pebbles, each its own grey."""
     f1, f2, ids = worley(n, 12, rng)
     tone = _rand(ids.astype(float))
@@ -343,7 +343,7 @@ PAINTERS = {
     "coral_yellow": _coral(C["coral_yellow"]), "coral_bleached": _coral(C["coral_bleached"]),
     "brain_coral": brain_coral, "sponge": sponge, "anemone": anemone, "kelp": kelp, "seagrass": seagrass,
     "seaweed_red": seaweed_red,
-    "seabed": seabed, "wet_sand": wet_sand, "shingle": shingle, "barnacle": barnacle, "driftwood": driftwood,
+    "seabed": seabed, "wet_sand": wet_sand, "pebbles": pebbles, "barnacle": barnacle, "driftwood": driftwood,
     "shell": shell, "pearl": pearl, "starfish": starfish, "crab_shell": crab_shell, "urchin": urchin,
     "sea_foam": sea_foam,
     "scales_silver": _scales(C["scales_silver"]), "scales_blue": _scales(C["scales_blue"]),

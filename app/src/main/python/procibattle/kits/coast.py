@@ -1008,7 +1008,7 @@ def ground(variant="seabed", seed=0):
     rng = _rng("ground", variant, seed)
     m = Mesh()
     mat = {"seabed": "seabed", "reef": "seabed", "kelp_bed": "seabed", "beach": "sand", "wet_sand": "wet_sand",
-           "shingle": "shingle", "rock_shelf": "rock"}[variant]
+           "shingle": "pebbles", "rock_shelf": "rock"}[variant]
     with uv_density(1.0):
         N.ground_tile(m, mat, 0.05, 4.0 if variant in ("seabed", "beach", "wet_sand") else 2.0)
         if variant == "reef":
