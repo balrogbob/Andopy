@@ -1924,3 +1924,169 @@ PENNANT = register_layout(Layout(
              "ticket_sign", "booth_sign", "painted_backdrop", "checker", "bunting", "harlequin", "target",
              "candy_stripe", "midway_paint"},
     cutout={"bunting"}))
+
+
+# --------------------------------------------------------------------------- arcade (tower defence and shoot-em-up kits)
+
+ARCADE_SHARED = [
+    "metal", "steel", "gunmetal", "chrome", "brass", "copper", "iron", "rust", "concrete", "stone", "brick", "planks",
+    "oak", "dark_wood", "grass", "dirt", "gravel", "sand", "water", "lava", "ash", "snow", "ice", "glass",
+    "lamp_amber", "lamp_red", "lamp_white", "neon_cyan", "neon_pink", "neon_yellow", "glow", "fire", "steam", "hazard",
+    "rubber", "white_paint", "paint_red", "paint_blue", "paint_green", "paint_yellow", "paint_black", "bone",
+    "crystal", "marble", "gold", "gold_pile", "canvas", "thatch", "roof_tile", "cobble", "flagstone", "moss", "rock",
+    "basalt", "magma", "sandstone", "dry_grass", "asphalt", "roof_tar", "circuit", "panel_tech", "panel_dark",
+    "panel_light", "plate_bolted", "tread_plate", "hull_plate", "hull_plate_dark", "energy_blue", "energy_green",
+    "energy_red", "energy_violet", "thruster", "engine_glow", "armour_red", "armour_blue", "rune_glow", "magic_blue",
+    "magic_purple", "frost", "tesla_arc", "copper_coil", "cable", "grate", "banner_blue", "banner_red", "solar_panel",
+    "screen", "star_white", "cloth_red", "cloth_blue", "visor", "leaves",
+]
+
+ARCADE_COLOURS = {
+    # tower defence
+    "td_path": (170, 140, 100), "build_pad": (150, 146, 136), "spawn_swirl": (150, 60, 200),
+    "range_ring": (120, 220, 255), "crystal_core": (90, 200, 255), "upgrade_star": (240, 200, 60),
+    "arcane_stone": (70, 66, 96),
+    # shoot-em-up
+    "hull_hero": (226, 232, 240), "hull_foe": (170, 40, 46), "hull_boss": (96, 60, 130), "cockpit": (40, 90, 140),
+    "shot_yellow": (255, 230, 90), "shot_pink": (255, 90, 190), "laser_cyan": (110, 240, 255),
+    "plasma_green": (120, 255, 120), "missile_body": (230, 230, 226), "explosion": (255, 160, 40),
+    "power_weapon": (220, 60, 50), "power_shield": (60, 140, 230), "power_speed": (60, 200, 90),
+    "power_bomb": (240, 180, 40), "power_life": (240, 90, 140), "score_gem": (140, 255, 230),
+    "ocean_deep": (24, 70, 120), "canopy_top": (50, 110, 50), "rooftops": (120, 110, 104),
+    "station_deck": (110, 116, 126), "starfield": (8, 8, 20), "nebula": (60, 30, 90), "asteroid": (96, 88, 80),
+    "boss_eye": (255, 60, 60),
+}
+
+ARCADE_SLOTS = ARCADE_SHARED + list(ARCADE_COLOURS)
+
+
+def _arcade_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in ARCADE_SHARED and k not in out})
+    out.update(ARCADE_COLOURS)
+    return out
+
+
+ARCADE = register_layout(Layout(
+    "arcade", ARCADE_SLOTS, 8, 16, _arcade_colours(),
+    unlit={"fire", "glow", "lamp_amber", "lamp_red", "lamp_white", "neon_cyan", "neon_pink", "neon_yellow", "steam",
+           "lava", "magma", "energy_blue", "energy_green", "energy_red", "energy_violet", "engine_glow", "thruster",
+           "rune_glow", "tesla_arc", "spawn_swirl", "crystal_core", "shot_yellow", "shot_pink",
+           "laser_cyan", "plasma_green", "explosion", "score_gem", "starfield", "nebula", "boss_eye"},
+    graphic={"brick", "circuit", "hazard", "panel_tech", "plate_bolted", "tread_plate", "hull_plate", "grate",
+             "banner_blue", "banner_red", "solar_panel", "screen", "roof_tile", "build_pad", "range_ring",
+             "upgrade_star", "hull_hero", "hull_foe", "hull_boss", "missile_body", "power_weapon", "power_shield",
+             "power_speed", "power_bomb", "power_life", "rooftops", "station_deck"},
+    cutout={"range_ring"}))
+
+
+# --------------------------------------------------------------------------- leisure (fishing and golf kits)
+
+LEISURE_SHARED = [
+    "water", "reeds", "lily_pad", "mud", "sand", "wet_sand", "grass", "dry_grass", "moss", "rock", "pebbles", "gravel",
+    "dirt", "planks", "dark_wood", "oak", "weathered", "driftwood", "logs", "bark", "bark_birch", "leaves",
+    "pine", "pine_dark", "rope", "net", "canvas", "rubber", "cork", "brass", "steel", "chrome", "gunmetal",
+    "metal", "iron", "rust", "gold", "white_paint", "paint_red", "paint_blue", "paint_green", "paint_yellow",
+    "paint_black", "hull_white", "hull_red", "hull_green", "leather", "glass", "lamp_amber", "glow",
+    "fire", "flagstone", "brick", "stone", "plaster", "roof_tile", "thatch", "shingle", "wood_shingle", "siding",
+    "siding_blue", "siding_cream", "awning_green", "house_window", "front_door", "ice", "snow", "frozen_lake",
+    "fish_eye", "fin", "fish_belly", "scales_silver", "scales_blue", "scales_gold", "scales_green", "scales_red",
+    "crate", "barrel", "cloth_red", "stripes_red", "plastic_white", "plastic_black", "plastic_red",
+    "plastic_green", "felt_green", "turf", "asphalt", "concrete",
+    "menu_board",
+]
+
+# the fishing and golf kits' own (leisuretex.py)
+LEISURE_COLOURS = {
+    # fish skins
+    "trout_skin": (150, 140, 110), "bass_skin": (100, 124, 64), "pike_skin": (92, 112, 62), "carp_skin": (184, 144, 64),
+    "catfish_skin": (92, 86, 78), "perch_stripes": (176, 166, 72), "koi_skin": (240, 236, 230),
+    "sunfish_skin": (110, 140, 120),
+    # tackle and the water
+    "lure_spoon": (210, 190, 120), "lure_paint": (230, 200, 40), "bobber": (220, 40, 40), "tackle_green": (60, 110, 70),
+    "worm_pink": (200, 120, 120), "pond_water": (60, 92, 72), "river_water": (70, 112, 132), "dock_boards": (140, 130, 116),
+    "life_ring": (230, 96, 40), "bait_sign": (232, 222, 192), "ice_hole": (20, 40, 60),
+    # golf
+    "fairway": (92, 160, 60), "putting_green": (84, 172, 72), "rough": (70, 118, 50), "bunker_sand": (230, 214, 170),
+    "tee_box": (96, 168, 70), "golf_ball": (246, 246, 240), "golf_flag": (222, 40, 40), "hole_cup": (30, 30, 30),
+    "cart_body": (236, 234, 226), "golf_bag": (40, 80, 140), "club_head": (200, 200, 206), "grip_rubber": (40, 40, 40),
+    "scorecard": (240, 236, 220), "yardage_post": (240, 240, 240), "minigolf_felt": (40, 150, 80),
+    "mini_bumper": (220, 180, 40), "windmill_sail": (230, 220, 200), "driving_mat": (60, 124, 60),
+}
+
+LEISURE_SLOTS = LEISURE_SHARED + list(LEISURE_COLOURS)
+
+
+def _leisure_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in LEISURE_SHARED and k not in out})
+    out.update(LEISURE_COLOURS)
+    return out
+
+
+LEISURE = register_layout(Layout(
+    "leisure", LEISURE_SLOTS, 8, 16, _leisure_colours(),
+    unlit={"fire", "glow", "lamp_amber"},
+    graphic={"brick", "roof_tile", "menu_board", "stripes_red", "perch_stripes", "koi_skin", "lure_paint", "bobber",
+             "life_ring", "bait_sign", "golf_flag", "hole_cup", "golf_bag", "scorecard", "yardage_post", "mini_bumper",
+             "windmill_sail", "driving_mat", "fairway", "tee_box"}))
+
+
+# --------------------------------------------------------------------------- pantry (the food kit)
+
+PANTRY_SHARED = [
+    "apple", "bread", "cheese", "meat", "fruit", "popcorn", "pumpkin", "mushroom_brown", "mushroom_red", "egg_shell",
+    "toffee_apple", "candy_floss", "porcelain", "kitchen_tile", "countertop", "cast_iron", "checker", "salt", "sacks",
+    "crate", "steel", "copper", "iron", "chrome", "glass", "oak", "dark_wood", "wood_light", "planks", "marble_white",
+    "granite_dark", "cloth_red", "cloth_blue", "white_paint", "paint_red", "paint_black", "paint_yellow", "paint_green",
+    "paint_blue", "plastic_white", "plastic_red", "leaves", "grass", "thatch", "canvas", "gold", "fire", "glow",
+    "steam", "lamp_amber", "brick", "plaster", "awning_red", "menu_board", "barrel", "char", "coal",
+    "plastic_black", "metal", "wheat", "cloth_white", "water", "paper", "terracotta", "rope", "cork",
+]
+
+# the food kit's own (pantrytex.py)
+PANTRY_COLOURS = {
+    # produce
+    "pear_skin": (196, 200, 90), "orange_peel": (240, 140, 30), "lemon_peel": (246, 220, 70),
+    "banana_peel": (240, 210, 80), "grape_skin": (100, 50, 110), "strawberry_skin": (220, 40, 50),
+    "melon_rind": (60, 120, 50), "melon_flesh": (236, 80, 80), "carrot_skin": (236, 120, 30),
+    "potato_skin": (190, 150, 100), "onion_skin": (200, 140, 80), "tomato_skin": (220, 50, 40),
+    "cabbage_leaf": (140, 190, 100), "corn_kernels": (240, 200, 70), "eggplant_skin": (70, 40, 90),
+    "chili_skin": (200, 30, 30), "broccoli": (60, 120, 50),
+    # baking
+    "bread_crust": (180, 110, 50), "bread_crumb": (236, 214, 170), "cake_sponge": (240, 210, 150),
+    "frosting_pink": (246, 170, 190), "frosting_white": (248, 244, 236), "chocolate": (92, 54, 34),
+    "sprinkles": (246, 200, 210), "pie_lattice": (210, 150, 80), "donut_glaze": (236, 140, 170),
+    "cookie_dough": (214, 170, 110), "pastry_flaky": (226, 170, 90),
+    # meals
+    "burger_bun": (210, 140, 60), "patty": (100, 60, 40), "lettuce": (120, 190, 70), "pizza_top": (230, 180, 90),
+    "rice_grains": (244, 242, 236), "nori": (30, 50, 36), "salmon_flesh": (246, 140, 100), "noodles": (240, 210, 140),
+    "broth": (200, 140, 70), "steak_raw": (180, 50, 60), "steak_seared": (120, 70, 50), "roast_skin": (190, 120, 50),
+    "egg_white": (250, 250, 246), "egg_yolk": (250, 190, 40), "pancake": (220, 160, 80), "maple_syrup": (160, 80, 20),
+    "sausage_skin": (170, 80, 50), "bacon": (200, 90, 80),
+    # drinks
+    "coffee": (60, 36, 24), "tea": (170, 90, 40), "wine_red": (110, 20, 40), "milk": (248, 248, 244),
+    "orange_juice": (250, 160, 40), "soda_label": (200, 30, 40), "bottle_green": (40, 90, 50), "foam": (240, 230, 210),
+    # the kitchen and the market
+    "plate_rim": (240, 240, 236), "gingham": (200, 60, 60), "enamel_red": (200, 40, 40), "stove_top": (40, 40, 44),
+    "oven_window": (40, 30, 30), "fridge_white": (236, 238, 240), "price_tag": (250, 240, 200),
+}
+
+PANTRY_SLOTS = PANTRY_SHARED + list(PANTRY_COLOURS)
+
+
+def _pantry_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in PANTRY_SHARED and k not in out})
+    out.update(PANTRY_COLOURS)
+    return out
+
+
+PANTRY = register_layout(Layout(
+    "pantry", PANTRY_SLOTS, 8, 16, _pantry_colours(),
+    unlit={"fire", "glow", "lamp_amber", "steam"},
+    graphic={"checker", "kitchen_tile", "menu_board", "brick", "sprinkles", "pie_lattice", "pizza_top", "soda_label",
+             "plate_rim", "gingham", "price_tag", "oven_window", "awning_red", "corn_kernels"}))

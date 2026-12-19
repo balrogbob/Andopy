@@ -231,7 +231,8 @@ def layout_tiles(layout="rts", scheme="woodland", team="blue", tile=128, seed=0,
         return atlas_tiles(scheme, team, tile, seed, skin, camo_style)
     from . import beasttex, cybertex, dungeontex, folktex, kittex, moderntex, naturetex, sitetex, towntex
     from . import alientex, emergencytex, malltex, megatex, schooltex, shiptex, spacetex, sportstex, tombtex, urbantex
-    from . import cavetex, frosttex, heritagetex, jungletex, pennanttex, railtex, salvagetex, seatex, tabletex
+    from . import (arcadetex, cavetex, frosttex, heritagetex, jungletex, leisuretex,
+                   pantrytex, pennanttex, railtex, salvagetex, seatex, tabletex)
     shared = atlas_tiles(scheme, team, tile, seed, skin, camo_style)
     out = {}
     for name in lay.slots:
@@ -246,7 +247,9 @@ def layout_tiles(layout="rts", scheme="woodland", team="blue", tile=128, seed=0,
                    or seatex.PAINTERS.get(name) or frosttex.PAINTERS.get(name)
                    or railtex.PAINTERS.get(name) or jungletex.PAINTERS.get(name) or cavetex.PAINTERS.get(name)
                    or salvagetex.PAINTERS.get(name)
-                   or heritagetex.PAINTERS.get(name) or pennanttex.PAINTERS.get(name))
+                   or heritagetex.PAINTERS.get(name) or pennanttex.PAINTERS.get(name)
+                   or arcadetex.PAINTERS.get(name) or leisuretex.PAINTERS.get(name)
+                   or pantrytex.PAINTERS.get(name))
         if painter is not None:
             out[name] = painter(tile, _rng("atlas", lay.name, seed, name))
         elif name in shared:
