@@ -1645,3 +1645,58 @@ RAILWAY = register_layout(Layout(
     graphic={"crate", "barrel", "logs", "log_end", "clock", "poster", "timetable", "name_board", "signal_arm",
              "crossing_boom", "crossbuck", "platform_edge", "canopy_valance", "container_red", "container_blue",
              "container_green", "brick", "ashlar"}))
+
+
+# --------------------------------------------------------------------------- jungle: rainforest, ruins and swamp
+
+JUNGLE_SHARED = [
+    "metal", "iron", "rust", "glow", "fire", "planks", "dark_wood", "oak", "logs", "log_end", "weathered", "canvas",
+    "rope", "leather", "cloth_red", "cloth_blue", "crate", "barrel", "sacks", "thatch", "hay", "stone", "ashlar",
+    "carved", "moss_stone", "sandstone", "terracotta", "obsidian", "bone", "gold", "char", "bark", "bark_dark",
+    "bark_red", "leaves", "leaves_dark", "leaves_light", "willow", "palm_trunk", "rock", "dirt", "grass", "sand",
+    "mud", "water", "gravel", "moss", "fern", "lichen", "reeds", "lily_pad", "berries", "trail", "forest_floor",
+    "mushroom_red", "mushroom_brown", "fungus", "flowers", "bloom", "twigs", "rug", "copper", "brass", "glass",
+    "drum", "galvanised", "paint_red", "paint_yellow", "paint_black", "paint_white", "turtle_shell", "turtle_skin",
+    "fish_eye",
+]
+
+# the jungle layout's own (jungletex.py)
+JUNGLE_COLOURS = {
+    # rainforest trees and plants
+    "kapok_bark": (150, 146, 130), "strangler": (120, 104, 84), "liana": (96, 84, 56), "jungle_leaf": (30, 96, 46),
+    "monstera": (36, 110, 50), "banana_leaf": (110, 170, 60), "palm_frond": (70, 130, 50), "heliconia": (210, 50, 40),
+    "bromeliad": (200, 60, 90), "orchid": (200, 120, 200), "bamboo": (120, 160, 60), "bamboo_dry": (190, 170, 100),
+    "tree_fern": (60, 120, 50), "cycad": (50, 100, 50), "pitcher": (120, 140, 50), "rafflesia": (160, 40, 30),
+    "fruit": (230, 170, 40),
+    # jungle ground and ruins
+    "jungle_floor": (70, 56, 36), "leaf_litter": (120, 80, 44), "laterite": (160, 80, 50), "river_mud": (100, 84, 60),
+    "temple_stone": (130, 128, 112), "temple_carved": (120, 118, 100), "temple_moss": (90, 110, 70), "jade": (60, 150, 110),
+    # camp
+    "hammock": (190, 160, 110), "mosquito_net": (220, 222, 210),
+    # swamp
+    "cypress_bark": (120, 96, 80), "spanish_moss": (140, 150, 126), "mangrove_bark": (96, 80, 66),
+    "swamp_water": (60, 70, 44), "duckweed": (84, 122, 42), "peat": (56, 40, 30), "bog": (80, 70, 50),
+    "sawgrass": (150, 150, 80), "cattail": (110, 70, 40), "hyacinth": (150, 110, 200), "algae": (90, 120, 50),
+    "shelf_fungus": (200, 160, 100), "rotten_wood": (90, 76, 60), "shack_boards": (140, 130, 116),
+    "corrugated_rust": (140, 90, 60), "wisp": (170, 240, 230),
+    # small animals
+    "snake_green": (70, 140, 60), "snake_banded": (200, 60, 40), "frog_green": (90, 170, 60),
+    "frog_poison": (40, 120, 220), "dragonfly_wing": (190, 220, 230), "butterfly_wing": (60, 120, 220),
+}
+JUNGLE_SLOTS = JUNGLE_SHARED + list(JUNGLE_COLOURS)
+
+
+def _jungle_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in JUNGLE_SHARED and k not in out})
+    out.update(JUNGLE_COLOURS)
+    return out
+
+
+JUNGLE = register_layout(Layout(
+    "jungle", JUNGLE_SLOTS, 8, 16, _jungle_colours(),
+    unlit={"glow", "fire", "wisp"},
+    graphic={"crate", "barrel", "thatch", "logs", "log_end", "ashlar", "carved", "temple_carved", "rug",
+             "heliconia", "bromeliad", "orchid", "rafflesia", "snake_banded", "frog_poison", "butterfly_wing",
+             "hyacinth", "shelf_fungus", "bamboo", "corrugated_rust"}))
