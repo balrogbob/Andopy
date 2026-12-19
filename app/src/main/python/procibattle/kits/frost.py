@@ -17,7 +17,8 @@ import math
 from .. import assembly as asm
 from .. import beast, scatter
 from .. import shapes as S
-from ..mesh import Mesh, box, cylinder, flat_poly, rot_x, rot_y, rot_z, scale, sphere, translate, uv_density
+from ..mesh import (Mesh, box, cross, cylinder, flat_poly, length, rot_x, rot_y, rot_z, scale, sphere, sub, translate,
+                    uv_density)
 from ..props import displace
 from ..registry import Param, register
 from . import houses as H
@@ -83,10 +84,14 @@ def upper(mesh, y=0.0):
 
 
 def floor(mesh, y=-0.04):
-    """Press anything below y up onto it: ice and snow that would poke through the ground sit on it instead."""
+    """Press anything below y up onto it: ice and snow that would poke through the ground sit on it instead.
+    Triangles pressed flat into a line are dropped."""
     out = Mesh()
     lift = lambda p: (p[0], max(p[1], y), p[2])  # noqa: E731
-    out.tris = [(lift(a), lift(b), lift(c), ua, ub, uc, mat) for a, b, c, ua, ub, uc, mat in mesh.tris]
+    for a, b, c, ua, ub, uc, mat in mesh.tris:
+        a, b, c = lift(a), lift(b), lift(c)
+        if length(cross(sub(b, a), sub(c, a))) > 1e-9:
+            out.tris.append((a, b, c, ua, ub, uc, mat))
     return out
 
 

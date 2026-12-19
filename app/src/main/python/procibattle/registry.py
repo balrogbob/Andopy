@@ -18,7 +18,7 @@ Standard library only.
 import importlib
 import inspect
 
-KIT_MODULES = ["rts", "roads", "city", "kitbash", "construction", "suburbs", "town", "western", "medieval", "forest", "desert", "cyber", "items", "characters", "dungeon", "creatures", "viewmodels", "interiors", "walkable", "castle", "arena", "modern", "megablock", "tomb", "mall", "school", "sports", "emergency", "region", "ship", "spaceship", "orbital", "space", "landing", "alien", "prehistoric", "horror", "cybernetic", "robotic", "humanoid", "settlement", "fleet", "gear", "work", "factory", "shipyard", "racing", "tabletop", "aircraft", "boats", "coast", "frost", "norse", "railway", "jungle", "swamp", "cave", "wasteland", "steampunk"]  # procibattle.kits.<name>; each registers its assets on import
+KIT_MODULES = ["rts", "roads", "city", "kitbash", "construction", "suburbs", "town", "western", "medieval", "forest", "desert", "cyber", "items", "characters", "dungeon", "creatures", "viewmodels", "interiors", "walkable", "castle", "arena", "modern", "megablock", "tomb", "mall", "school", "sports", "emergency", "region", "ship", "spaceship", "orbital", "space", "landing", "alien", "prehistoric", "horror", "cybernetic", "robotic", "humanoid", "settlement", "fleet", "gear", "work", "factory", "shipyard", "racing", "tabletop", "aircraft", "boats", "coast", "frost", "norse", "railway", "jungle", "swamp", "cave", "wasteland", "steampunk", "classical", "gothic"]  # procibattle.kits.<name>; each registers its assets on import
 
 _ASSETS = {}
 _LOADED = False

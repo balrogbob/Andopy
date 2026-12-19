@@ -1816,3 +1816,55 @@ SALVAGE = register_layout(Layout(
              "window_old", "rad_barrel", "warning_skull", "scrawled_sign", "bunker_door", "gauge_face", "gear_brass",
              "clock_dial", "blueprint", "damask"},
     cutout={"chainlink", "broken_glass", "barbed_wire"}))
+
+
+# --------------------------------------------------------------------------- heritage (classical and gothic kits)
+
+HERITAGE_SHARED = [
+    "stone", "marble", "marble_white", "marble_black", "alabaster", "terracotta", "frieze", "sandstone",
+    "limestone_blocks", "ashlar", "flagstone", "cobble", "brick", "plaster", "roof_tile", "gold", "gold_leaf",
+    "bronze", "iron", "rust", "iron_bars", "oak", "dark_wood", "planks", "weathered", "hull_planks", "sailcloth",
+    "rope", "canvas", "cloth_red", "cloth_purple", "cloth_white", "linen", "fire", "glow", "lamp_amber", "candle_wax",
+    "bone", "grass", "dirt", "mud", "gravel", "moss", "moss_stone", "lichen", "leaves", "leaves_dark",
+    "leaves_autumn", "bark", "bark_dark", "water", "stained_glass", "church_window", "crypt_wall", "coffin_paint",
+    "cobweb", "slate", "wood_shingle", "soil", "sand", "rubble", "copper_patina", "damask", "velvet", "dead_grass",
+    "dead_wood", "parquet", "tapestry", "rug", "book_red", "book_brown", "book_blue", "feathers", "glass", "wisp",
+    "ecto", "char", "ash", "steam", "crate", "barrel", "sacks", "wool", "fur_rug", "hay",
+]
+
+HERITAGE_COLOURS = {
+    # classical
+    "travertine": (226, 214, 190), "mosaic": (190, 160, 120), "fresco": (200, 90, 70),
+    "inscription": (220, 212, 196), "pottery_figure": (200, 110, 60), "laurel": (70, 100, 50),
+    "olive_leaf": (120, 135, 95), "olive_bark": (110, 100, 85), "stone_pine": (60, 85, 45),
+    "arena_sand": (214, 190, 140), "galley_paint": (40, 60, 90), "porphyry": (110, 40, 60),
+    "grape_vine": (80, 110, 50), "bronze_shield": (180, 130, 60),
+    # gothic
+    "gravestone": (130, 130, 128), "grave_soil": (70, 55, 45), "wrought_iron": (40, 40, 44),
+    "lancet_window": (70, 80, 120), "window_glow": (250, 200, 110), "ivy": (50, 80, 40),
+    "rotted_shingle": (70, 65, 60), "manor_siding": (75, 70, 80), "ghost_glow": (170, 240, 220),
+    "jack_lantern": (255, 190, 60), "pumpkin": (225, 120, 30), "portrait": (60, 45, 35),
+    "cemetery_grass": (70, 90, 55),
+}
+
+HERITAGE_SLOTS = HERITAGE_SHARED + list(HERITAGE_COLOURS)
+
+
+def _heritage_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in HERITAGE_SHARED and k not in out})
+    out.update(HERITAGE_COLOURS)
+    return out
+
+
+HERITAGE = register_layout(Layout(
+    "heritage", HERITAGE_SLOTS, 8, 16, _heritage_colours(),
+    unlit={"fire", "glow", "lamp_amber", "stained_glass", "steam", "wisp", "ecto", "window_glow", "ghost_glow",
+           "jack_lantern"},
+    graphic={"ashlar", "barrel", "book_blue", "book_brown", "book_red", "brick", "church_window", "coffin_paint",
+             "crate", "crypt_wall", "damask", "feathers", "flagstone", "frieze", "hull_planks", "limestone_blocks",
+             "moss_stone", "parquet", "roof_tile", "rope", "rug", "sailcloth", "slate", "stained_glass", "tapestry",
+             "weathered", "wood_shingle", "mosaic", "fresco", "inscription", "pottery_figure", "galley_paint",
+             "bronze_shield", "lancet_window", "window_glow", "jack_lantern", "portrait", "gravestone"},
+    cutout={"cobweb", "iron_bars"}))
