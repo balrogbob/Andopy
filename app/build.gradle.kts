@@ -1,5 +1,20 @@
+import com.android.build.api.variant.AndroidComponentsExtension
+import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
+import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.Optional
+import org.gradle.api.tasks.TaskAction
+import java.security.MessageDigest
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
@@ -73,6 +88,11 @@ android {
     }
 
     packaging {
+        // Native libraries are extracted to nativeLibraryDir instead of run from the APK. AndoC (libandoc.so, built
+        // from CMakeLists.txt) is a compiler that pip runs as a program, and Android runs only extracted files.
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources.excludes += listOf(
             "META-INF/{AL2.0,LGPL2.1}",
             "META-INF/DEPENDENCIES",
@@ -144,9 +164,168 @@ val packExportTemplate = tasks.register<PackExportTemplate>("packExportTemplate"
     template.set(rootProject.layout.projectDirectory.file("runner/build/outputs/apk/release/runner-release-unsigned.apk"))
 }
 
+/**
+ * AndoC's resources for the device: one zip per CPU type, with the layout tools/android-resources.sh writes for a
+ * checkout. Per CPU type: AndoC's headers (include/), the NDK's C library headers (sysroot/), its stub libraries and
+ * start files for API 24, AndoC's helper library (lib/), and Python's headers from Chaquopy's target artifact
+ * (python/include/python3.13). VERSION holds a hash of the zips, so the app extracts them again when they change.
+ * The zips are written deterministically, so the task is incremental.
+ */
+abstract class PackAndocResources : DefaultTask() {
+    /** AndoC's own headers: its include/ folder. */
+    @get:Optional
+    @get:InputDirectory
+    abstract val andocInclude: DirectoryProperty
+
+    /** AndoC's helper library per CPU type (lib/<arch>/libandoc_rt.a), when the checkout has one. */
+    @get:Optional
+    @get:InputDirectory
+    abstract val andocLib: DirectoryProperty
+
+    /** The Android NDK. Its files are not hashed; its revision is the input. */
+    @get:Internal
+    abstract val ndkDir: DirectoryProperty
+
+    @get:Input
+    abstract val ndkRevision: Property<String>
+
+    /** The NDK's host folder: linux-x86_64, darwin-x86_64 or windows-x86_64. */
+    @get:Input
+    abstract val hostTag: Property<String>
+
+    /** Chaquopy's target artifacts, one per CPU type (each file name contains its CPU type). */
+    @get:InputFiles
+    abstract val pythonTargets: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun pack() {
+        val out = outputDir.get().asFile.resolve("andoc")
+        out.deleteRecursively()
+        out.mkdirs()
+        val digest = MessageDigest.getInstance("SHA-256")
+        val prebuilt = ndkDir.get().asFile.resolve("toolchains/llvm/prebuilt/${hostTag.get()}")
+        val sysroot = prebuilt.resolve("sysroot")
+        for ((abi, arch) in PackAndocResources.ABI_ARCH) {
+            val triple = "$arch-linux-android"
+            val libDir = sysroot.resolve("usr/lib/$triple/${PackAndocResources.API}")
+            if (!libDir.isDirectory) throw GradleException("The NDK has no API ${PackAndocResources.API} libraries for $triple")
+            val stage = temporaryDir.resolve(abi)
+            stage.deleteRecursively()
+            stage.mkdirs()
+
+            andocInclude.orNull?.asFile?.takeIf { it.isDirectory }?.let { it.copyPlaced(stage.resolve("include")) }
+
+            // Headers: everything except the other CPU types' arch-specific folders.
+            for (e in sysroot.resolve("usr/include").listFiles().orEmpty()) {
+                if (e.name.contains("-linux-android") && e.name != triple) continue
+                e.copyPlaced(stage.resolve("sysroot/$triple/usr/include/${e.name}"))
+            }
+            // Stub shared libraries and start files for the API level.
+            for (f in libDir.listFiles().orEmpty()) {
+                if (f.name.endsWith(".so") || (f.name.startsWith("crt") && f.name.endsWith(".o"))) {
+                    f.copyPlaced(stage.resolve("sysroot/$triple/usr/lib/$triple/${PackAndocResources.API}/${f.name}"))
+                }
+            }
+            for (f in PackAndocResources.START_FILES) {
+                libDir.resolve(f).copyPlaced(stage.resolve("lib/$arch/$f"))
+            }
+
+            // Helper routines: AndoC's own build when the checkout has one, else the NDK's compiler-rt builtins.
+            val own = andocLib.orNull?.asFile?.resolve("$arch/libandoc_rt.a")?.takeIf { it.isFile }
+            val rt = own ?: prebuilt.resolve("lib/clang").listFiles().orEmpty()
+                .map { it.resolve("lib/linux/libclang_rt.builtins-$arch-android.a") }
+                .firstOrNull { it.isFile }
+                ?: throw GradleException("The NDK has no helper library for $arch")
+            rt.copyPlaced(stage.resolve("lib/$arch/libandoc_rt.a"))
+
+            // Python's headers, from Chaquopy's target for this CPU type.
+            val target = pythonTargets.files.singleOrNull { it.name.contains(abi) }
+                ?: throw GradleException("No Chaquopy Python target for $abi")
+            ZipFile(target).use { z ->
+                for (e in java.util.Collections.list(z.entries())) {
+                    if (e.isDirectory || !e.name.startsWith("include/python3.13/")) continue
+                    val dest = stage.resolve("python/" + e.name)
+                    dest.parentFile.mkdirs()
+                    z.getInputStream(e).use { input -> dest.outputStream().use { input.copyTo(it) } }
+                }
+            }
+
+            val zip = out.resolve("res-$abi.zip")
+            writeZip(stage, zip)
+            digest.update(abi.toByteArray())
+            digest.update(zip.readBytes())
+        }
+        out.resolve("VERSION").writeText(digest.digest().joinToString("") { "%02x".format(it) }.take(16) + "\n")
+    }
+
+    /** A file or folder copied to [dest], creating its parent folders. */
+    private fun File.copyPlaced(dest: File) {
+        dest.parentFile.mkdirs()
+        if (isDirectory) copyRecursively(dest, overwrite = true) else copyTo(dest, overwrite = true)
+    }
+
+    /** Every file under [dir], in name order with fixed timestamps: the same input gives the same bytes. */
+    private fun writeZip(dir: File, zipFile: File) {
+        val files = dir.walkTopDown().filter { it.isFile }
+            .sortedBy { it.relativeTo(dir).invariantSeparatorsPath }
+            .toList()
+        ZipOutputStream(zipFile.outputStream().buffered()).use { zip ->
+            for (f in files) {
+                val entry = ZipEntry(f.relativeTo(dir).invariantSeparatorsPath)
+                entry.time = PackAndocResources.FIXED_TIME
+                zip.putNextEntry(entry)
+                f.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
+        }
+    }
+
+    companion object {
+        const val API = 24
+        const val FIXED_TIME = 1_262_304_000_000L // 2010-01-01, as Android build tools use
+        /** Android CPU type -> the NDK's triple prefix. */
+        val ABI_ARCH: Map<String, String> = linkedMapOf("arm64-v8a" to "aarch64", "x86_64" to "x86_64")
+        val START_FILES = listOf("crtbegin_dynamic.o", "crtend_android.o", "crtbegin_so.o", "crtend_so.o")
+    }
+}
+
+// The Python build the app runs (Chaquopy's plugin version 17.2.0 uses 3.13.16-0), and the NDK's host folder.
+val chaquopyPythonBuild = "3.13.16-0"
+val ndkHostTag: String = System.getProperty("os.name").let {
+    when {
+        it.startsWith("Mac") -> "darwin-x86_64"
+        it.startsWith("Windows") -> "windows-x86_64"
+        else -> "linux-x86_64"
+    }
+}
+
+// AndoC's sources: the andoc/ git submodule. Without it these resources are not built (see CMakeLists.txt too).
+val andocDir: File = file("src/main/cpp/andoc")
+val andocResources = tasks.register<PackAndocResources>("packAndocResources") {
+    andocInclude.set(andocDir.resolve("include"))
+    // Optional inputs must be left unset rather than point at a missing folder (Gradle rejects those).
+    andocDir.resolve("lib").takeIf { it.isDirectory }?.let { andocLib.set(it) }
+    val sdk = project.extensions.getByType<AndroidComponentsExtension<*, *, *>>().sdkComponents
+    ndkDir.set(sdk.ndkDirectory)
+    ndkRevision.set(sdk.ndkDirectory.map { dir ->
+        dir.file("source.properties").asFile.takeIf { it.isFile }?.readText() ?: ""
+    })
+    hostTag.set(ndkHostTag)
+    pythonTargets.from(PackAndocResources.ABI_ARCH.keys.map { abi ->
+        configurations.detachedConfiguration(
+            dependencies.create("com.chaquo.python:target:$chaquopyPythonBuild:$abi@zip"))
+    })
+    outputDir.set(layout.buildDirectory.dir("generated/andoc/assets"))
+    onlyIf { andocDir.resolve("include/stddef.h").isFile }
+}
+
 androidComponents {
     onVariants { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(packExportTemplate, PackExportTemplate::outputDir)
+        variant.sources.assets?.addGeneratedSourceDirectory(andocResources, PackAndocResources::outputDir)
     }
 }
 

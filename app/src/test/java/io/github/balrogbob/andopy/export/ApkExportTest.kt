@@ -94,6 +94,7 @@ class ApkExportTest {
             assertTrue("python", names.any { it.startsWith("assets/chaquopy/") })
             assertTrue("arm64 libs", names.any { it.startsWith("lib/arm64-v8a/") && it.endsWith(".so") })
             assertFalse("no x86_64", names.any { it.startsWith("lib/x86_64/") })
+            assertFalse("no AndoC compiler", names.any { it.endsWith("/libandoc.so") || it.startsWith("assets/andoc/") })
             assertTrue("dex", "classes.dex" in names)
             val config = String(z.getInputStream(z.getEntry("assets/andopy_export.json")).readBytes())
             assertTrue(config, config.contains("\"orientation\": \"landscape\""))

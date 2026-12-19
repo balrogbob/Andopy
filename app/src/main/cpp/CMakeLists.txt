@@ -37,3 +37,23 @@ add_library(andopy_voxel SHARED andopy_voxel.c andopy_voxel_model.c andopy_draw.
 target_include_directories(andopy_voxel PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(andopy_voxel PRIVATE -O2 -w -fvisibility=hidden)
 target_link_libraries(andopy_voxel m)
+
+# AndoC: Andopy's C compiler (the andoc/ submodule), which lets pip build C extensions on the device (see
+# app/src/main/python/andopy_cc.py). It is an executable, named libandoc.so so that the APK ships it as a native
+# library: Android runs only files from the app's nativeLibraryDir, and only native libraries are placed there.
+# app/build.gradle.kts extracts the libraries (useLegacyPackaging) so the file can be executed. Skipped when the
+# submodule is not checked out.
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/andoc/src/main.c)
+    file(GLOB andoc_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/andoc/src/*.c)
+    add_executable(andoc ${andoc_sources})
+    set_target_properties(andoc PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        PREFIX "lib"
+        OUTPUT_NAME "andoc"
+        SUFFIX ".so"
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}")
+    target_include_directories(andoc PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/andoc/src)
+    target_compile_options(andoc PRIVATE -O2 -w)
+    target_link_libraries(andoc m)
+endif()

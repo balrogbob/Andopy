@@ -178,12 +178,15 @@ class ApkExporter(
                         sawPython = true
                         true
                     }
-                    name.startsWith("lib/") -> name.split('/').getOrNull(1) in o.abis
+                    // AndoC is Andopy's own compiler for pip (see app/src/main/cpp/CMakeLists.txt): exported apps don't carry it.
+                    name.startsWith("lib/") -> name.split('/').getOrNull(1) in o.abis && name.substringAfterLast('/') != COMPILER_LIB
                     else -> false
                 }
                 if (!wanted || name in names) continue
                 val bytes = host.getInputStream(e).use { it.readBytes() }
-                put(zip, names, name, bytes, compress = e.method != ZipEntry.STORED)
+                // Native libraries are always stored: Andopy's own APK compresses them (it extracts them, for
+                // AndoC), but exported apps load them from the APK, which needs them uncompressed and aligned.
+                put(zip, names, name, bytes, compress = !name.startsWith("lib/") && e.method != ZipEntry.STORED)
             }
         }
         if (!sawPython) throw ExportException("Andopy's own APK has no Python runtime in it.")
@@ -227,6 +230,8 @@ class ApkExporter(
         const val FILE_LIST = "andopy_files.txt"
         const val CONFIG = "andopy_export.json"
         const val TEMPLATE_ASSET = "export/template.apk"
+        /** Andopy's C compiler, a native library in its APK (not copied into exported apps). */
+        const val COMPILER_LIB = "libandoc.so"
         private const val MIN_SDK = 24
         private const val FIXED_TIME = 1_262_304_000_000L // 2010-01-01, as Android build tools use
         private val ICON_MARKER = "andopy-icon-placeholder".toByteArray()
