@@ -1594,3 +1594,54 @@ FROST = register_layout(Layout(
     unlit={"glow", "fire"},
     graphic={"crate", "barrel", "thatch", "logs", "log_end", "ashlar", "knotwork", "studded_door", "runestone",
              "wool_check", "sail_stripes", "snow_block"}))
+
+
+# --------------------------------------------------------------------------- railway: track, trains and stations
+
+RAILWAY_SHARED = [
+    "metal", "gunmetal", "rubber", "glass", "glow", "grille", "concrete", "brick", "plaster", "stone", "planks",
+    "window", "door", "hazard", "canvas", "rust", "crate", "drum", "rock", "bark", "leaves", "pine", "grass", "dirt",
+    "gravel", "water", "white_paint", "lamp_red", "lamp_amber", "lamp_green", "lamp_white", "roof_metal", "roof_tile",
+    "slate", "iron", "brass", "chrome", "copper", "steel", "dark_wood", "oak", "sand", "mud", "sacks", "barrel",
+    "logs", "log_end", "rope", "fire", "char", "asphalt", "paving", "kerb", "road_white", "clock", "poster",
+    "galvanised", "chainlink", "coal", "paint_black", "paint_red", "paint_yellow", "paint_white", "hedge", "lawn",
+    "flowers", "cobble", "ashlar", "weathered", "plate_bolted", "tread_plate", "vent", "louvre", "cable", "leather",
+    "container_red", "container_blue", "container_green",
+]
+
+# the railway layout's own (railtex.py)
+RAILWAY_COLOURS = {
+    # the permanent way
+    "ballast": (128, 122, 114), "sleeper": (70, 56, 44), "concrete_sleeper": (168, 166, 160), "rail_steel": (190, 192, 196),
+    "rail_rust": (120, 76, 50), "cinders": (70, 66, 64), "girder": (90, 104, 96), "tunnel_dark": (20, 18, 18),
+    # locomotives
+    "loco_green": (30, 90, 50), "loco_red": (150, 30, 30), "loco_maroon": (110, 30, 40), "loco_black": (34, 34, 36),
+    "loco_blue": (40, 70, 130), "smokebox": (40, 40, 42), "boiler_lagging": (60, 110, 70), "diesel_yellow": (230, 190, 40),
+    "diesel_blue": (40, 90, 160), "diesel_red": (180, 50, 40), "electric_white": (226, 228, 226),
+    "electric_red": (200, 40, 50), "steam": (226, 226, 224),
+    # carriages and wagons
+    "coach_green": (40, 96, 70), "coach_maroon": (120, 40, 44), "coach_cream": (232, 220, 186), "coach_teak": (150, 96, 50),
+    "train_window": (60, 80, 96), "moquette": (110, 50, 70), "freight_brown": (120, 70, 44), "freight_red": (150, 60, 40),
+    "freight_grey": (130, 132, 130), "tank_black": (40, 40, 42), "tank_silver": (190, 194, 196),
+    # stations and signals
+    "platform_paving": (176, 170, 160), "platform_edge": (220, 200, 80), "name_board": (236, 236, 230),
+    "timetable": (240, 236, 220), "canopy_valance": (120, 70, 40), "signal_arm": (200, 40, 40),
+    "crossing_boom": (220, 60, 50), "crossbuck": (240, 240, 236),
+}
+RAILWAY_SLOTS = RAILWAY_SHARED + list(RAILWAY_COLOURS)
+
+
+def _railway_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in RAILWAY_SHARED and k not in out})
+    out.update(RAILWAY_COLOURS)
+    return out
+
+
+RAILWAY = register_layout(Layout(
+    "railway", RAILWAY_SLOTS, 8, 16, _railway_colours(),
+    unlit={"glow", "fire", "lamp_red", "lamp_amber", "lamp_green", "lamp_white"},
+    graphic={"crate", "barrel", "logs", "log_end", "clock", "poster", "timetable", "name_board", "signal_arm",
+             "crossing_boom", "crossbuck", "platform_edge", "canopy_valance", "container_red", "container_blue",
+             "container_green", "brick", "ashlar"}))
