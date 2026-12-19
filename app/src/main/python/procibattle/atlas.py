@@ -1868,3 +1868,59 @@ HERITAGE = register_layout(Layout(
              "weathered", "wood_shingle", "mosaic", "fresco", "inscription", "pottery_figure", "galley_paint",
              "bronze_shield", "lancet_window", "window_glow", "jack_lantern", "portrait", "gravestone"},
     cutout={"cobweb", "iron_bars"}))
+
+
+# --------------------------------------------------------------------------- pennant (age of sail and carnival kits)
+
+PENNANT_SHARED = [
+    "hull_planks", "hull_black", "hull_red", "hull_navy", "hull_white", "deck", "deck_teak", "sailcloth", "tarred",
+    "rope", "net", "canvas", "brass", "copper", "iron", "gunmetal", "gold", "trim_gold", "oak", "dark_wood", "planks",
+    "driftwood", "weathered", "wood_light", "barrel", "crate", "sacks", "sand", "wet_sand", "beach_sand", "water",
+    "palm_trunk", "palm_frond", "grass", "dry_grass", "cobble", "brick", "flagstone", "slate", "thatch",
+    "white_paint", "paint_red", "paint_yellow", "paint_blue", "paint_green", "paint_black", "lighthouse_paint",
+    "shell", "starfish", "crab_shell", "stone", "glass", "lamp_amber", "lamp_white", "lamp_red", "fire", "glow",
+    "steam", "gold_pile", "cloth_red", "cloth_white", "cloth_blue", "cloth_black", "cloth_yellow", "cloth_purple",
+    "stripes_red", "stripes_blue", "umbrella_stripes", "clown_stripes", "neon_pink", "neon_yellow", "neon_cyan",
+    "mirror", "velvet", "chrome", "rubber", "gravel", "dirt", "mud", "plaster", "roof_tile", "wood_shingle",
+    "leather", "bone", "rust", "hay", "tyre", "seagrass", "sea_chart",
+]
+
+PENNANT_COLOURS = {
+    # age of sail
+    "gunport_row": (28, 26, 24), "copper_sheathing": (180, 110, 60), "sail_patched": (226, 214, 186),
+    "black_flag": (22, 22, 24), "ensign": (30, 120, 120), "signal_flags": (200, 40, 40),
+    "tavern_sign": (40, 70, 120), "pitch": (26, 22, 20), "coconut": (110, 75, 45), "fort_stone": (176, 166, 144),
+    "gilded_carving": (196, 156, 60), "stern_windows": (60, 80, 110), "powder_keg": (70, 50, 36),
+    # carnival
+    "big_top": (196, 40, 40), "circus_star": (28, 36, 90), "carousel_paint": (240, 234, 214),
+    "bulb_string": (255, 220, 150), "marquee_lights": (170, 30, 40), "ticket_sign": (245, 205, 60),
+    "popcorn": (248, 238, 200), "candy_floss": (248, 170, 210), "toffee_apple": (170, 30, 30),
+    "sawdust": (200, 160, 100), "midway_paint": (170, 130, 90), "prize_plush": (200, 170, 220),
+    "booth_sign": (240, 230, 200), "ferris_paint": (100, 180, 210), "fortune_glow": (140, 80, 200),
+    "painted_backdrop": (250, 180, 110), "checker": (30, 30, 32), "confetti": (248, 246, 240),
+    "bunting": (220, 50, 60), "harlequin": (200, 40, 50), "target": (200, 40, 40), "candy_stripe": (210, 40, 50),
+}
+
+PENNANT_SLOTS = PENNANT_SHARED + list(PENNANT_COLOURS)
+
+
+def _pennant_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in PENNANT_SHARED and k not in out})
+    out.update(PENNANT_COLOURS)
+    return out
+
+
+PENNANT = register_layout(Layout(
+    "pennant", PENNANT_SLOTS, 8, 16, _pennant_colours(),
+    unlit={"fire", "glow", "lamp_amber", "lamp_red", "lamp_white", "neon_cyan", "neon_pink", "neon_yellow", "steam",
+           "bulb_string", "marquee_lights", "fortune_glow"},
+    graphic={"barrel", "brick", "clown_stripes", "crate", "deck_teak", "flagstone", "gold_pile", "hull_planks",
+             "lighthouse_paint", "net", "palm_trunk", "roof_tile", "rope", "sailcloth", "shell", "slate", "starfish",
+             "stripes_blue", "stripes_red", "thatch", "trim_gold", "tyre", "umbrella_stripes", "weathered",
+             "wood_shingle", "gunport_row", "black_flag", "ensign", "signal_flags", "sea_chart", "tavern_sign",
+             "stern_windows", "powder_keg", "big_top", "circus_star", "carousel_paint", "bulb_string", "marquee_lights",
+             "ticket_sign", "booth_sign", "painted_backdrop", "checker", "bunting", "harlequin", "target",
+             "candy_stripe", "midway_paint"},
+    cutout={"bunting"}))
