@@ -3,8 +3,8 @@ Procibattle License, version 1.0
 Copyright (c) 2025-2026 balrogbob (https://github.com/balrogbob). All rights reserved except as granted below.
 
 This license is free for non-commercial use, and for commercial use up to the Revenue Threshold. Any other
-commercial use needs a separate commercial license. Games and other programs made with Andopy may use the
-Assets without royalties or restrictions, apart from the limits in section 5.
+commercial use needs a separate commercial license. Games and other programs made with Andopy or TruVoxel
+may use the Assets without royalties or restrictions, apart from the limits in section 5.
 
 1. Definitions
 
@@ -36,13 +36,19 @@ for You in connection with all of Your Products together.
 counted over the whole lifetime of Your Products, not per product or per year.
 
 "Andopy" means the Andopy application and runtime published by the Licensor at
-https://github.com/balrogbob/Andopy, including Andopy for PC and apps exported by Andopy. It covers
-official releases and builds made from that official source. A modified version of Andopy counts as
-Andopy only if its changes do not affect how the Software or the Assets can be used, extracted or
-distributed.
+https://github.com/balrogbob/Andopy, including Andopy for PC and apps exported by Andopy.
 
-"Andopy Product" means a game, app or other program authored in Andopy whose code runs on Andopy, as
-written by You in Andopy (with the Andopy editor, its game maker, or Python code that Andopy runs).
+"TruVoxel" means the TruVoxel software published by the Licensor at https://github.com/balrogbob/truvoxel,
+including its runtime and the games, apps and builds it produces or exports.
+
+"Licensor Platform" means Andopy or TruVoxel. Each covers official releases and builds made from its
+official source. A modified version counts as that Licensor Platform only if its changes do not affect how
+the Software or the Assets can be used, extracted or distributed.
+
+"Platform Product" means a game, app or other program authored in a Licensor Platform, as written by You
+with that platform's own editor, game maker, scripting or code, and that runs on that platform (including
+as an app or build exported by it). An "Andopy Product" or a "TruVoxel Product" is a Platform Product of
+that platform.
 
 2. Non-commercial use
 
@@ -57,13 +63,13 @@ Commercial Use. That includes continuing to sell or distribute a Product that ha
 You have 30 days from the day the Revenue Threshold is passed to obtain the commercial license or to stop
 that Commercial Use.
 
-Revenue from Andopy Products that meet section 4 is not counted toward the Revenue Threshold.
+Revenue from Platform Products that meet section 4 is not counted toward the Revenue Threshold.
 
-4. Andopy Products: royalty-free
+4. Andopy and TruVoxel Products: royalty-free
 
-You may use the Assets, and the Software as bundled with Andopy, in Andopy Products, including Andopy
-Products in Commercial Use. This use is royalty-free, has no Revenue Threshold, and has no restrictions
-beyond those in section 5 and section 7.
+You may use the Assets, and the Software as bundled with a Licensor Platform, in Platform Products,
+including Platform Products in Commercial Use. This use is royalty-free, has no Revenue Threshold, and
+has no restrictions beyond those in section 5 and section 7.
 
 5. What is never allowed without a separate written license
 
@@ -74,7 +80,7 @@ These limits apply to all use, including use under sections 2, 3 and 4.
     or music packs, sprite sheets, level packs, templates, starter kits, game-maker projects or presets
     whose main value is the Assets, and files exported from the Software.
 
-(b) Wrappers and loopholes. You may not use an Andopy Product, or any other Product, as a wrapper for
+(b) Wrappers and loopholes. You may not use a Platform Product, or any other Product, as a wrapper for
     distributing Assets or the Software. Examples include:
     - a viewer, browser, generator, exporter or "game" whose main purpose or effect is to give people the
       Assets;
@@ -97,7 +103,8 @@ If it is not clear whether a use is allowed, ask the Licensor before relying on 
 
 6. Redistributing the Software
 
-When You share the Software or a modified version of it, under section 2 or as part of Andopy, You must:
+When You share the Software or a modified version of it, under section 2 or as part of a Licensor
+Platform, You must:
 - include this license;
 - keep the copyright notice above;
 - state clearly which files You changed.
