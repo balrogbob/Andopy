@@ -18,6 +18,7 @@ n x n x 3 float image (n x n x 4 for cut-outs), u right and v down.
 import numpy as np
 
 from . import atlas
+from .lettering import rune
 from .noise import fbm, mix, rgb, shade, speckle, worley
 from .sitetex import _wear
 from .urbantex import _cov, _fill, _text, _xy
@@ -158,11 +159,9 @@ def arcane_stone(n, rng):
     fx = (x * 2 + off) % 1.0
     out = shade(out, np.where(np.minimum(np.minimum(fx, 1 - fx), np.minimum(fy, 1 - fy)) < 0.03, 0.55, 1.0))
     glow = np.zeros((n, n))
-    for cx, cy in ((0.25, 0.25), (0.75, 0.75)):
-        u, v = x - cx, y - cy
-        glow += _cov(np.abs(np.hypot(u, v) - 0.1) - 0.012, n)
-        glow += _cov(np.abs(u) - 0.012, n) * (np.abs(v) < 0.14)
-        glow += _cov(np.abs(v + u) - 0.012, n) * (np.abs(u) < 0.08)
+    for cx, cy in ((0.25, 0.25), (0.75, 0.75)):        # a ring round a rune, a different rune on each stone
+        glow += _cov(np.abs(np.hypot(x - cx, y - cy) - 0.13) - 0.01, n)
+        glow += _cov(rune(x, y, cx, cy, 0.15, rng) - 0.012, n)
     return _paint(out, np.clip(glow, 0, 1), (190, 120, 255))
 
 

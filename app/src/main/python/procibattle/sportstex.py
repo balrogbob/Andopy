@@ -17,7 +17,8 @@ Names are made up from syllables; no real teams, leagues, brands or logos.
 import numpy as np
 
 from . import atlas
-from .malltex import SYLLABLES, _rgba
+from .lettering import made_up_name, small_print
+from .malltex import _rgba
 from .noise import fbm, mix, rgb, shade, speckle, value_noise_aniso
 from .urbantex import _fill, _text, _xy
 
@@ -32,7 +33,6 @@ TEAM_COLOURS = [((30, 60, 130), (250, 200, 50)), ((150, 20, 30), (245, 245, 240)
 GROUND_WORDS = ["FIELD", "PARK", "ARENA", "STADIUM"]
 _AD_COLOURS = [((220, 30, 40), (255, 255, 255)), ((20, 40, 100), (250, 210, 60)), ((30, 150, 90), (250, 250, 250)),
                ((250, 140, 20), (30, 30, 40))]
-_AD_WORDS = ["COLA", "BANK", "AUTO", "SPORT", "AIR", "TECH", "FOODS", "MOBILE"]
 
 
 def _base(n, name):
@@ -43,8 +43,8 @@ def _rect(x, y, x0, y0, x1, y1):
     return (x >= x0) & (x < x1) & (y >= y0) & (y < y1)
 
 
-def _name(rng, k=2):
-    return "".join(SYLLABLES[int(rng.integers(len(SYLLABLES)))] for _ in range(k))[:7]
+def _name(rng, k=2, limit=7):
+    return made_up_name(rng, k, limit)
 
 
 def _star(x, y, cx, cy, r):
@@ -205,8 +205,8 @@ def jumbotron(n, rng):
     out[_rect(x, y, 0.04, 0.74, 0.3, 0.95)] = a
     out[_rect(x, y, 0.7, 0.74, 0.96, 0.95)] = b
     _text(out, f"{int(rng.integers(0, 5))} - {int(rng.integers(0, 5))}", (250, 250, 250), 0.5, 0.845, 0.34, 0.15)
-    _text(out, _name(rng)[:4], (250, 250, 250), 0.17, 0.845, 0.22, 0.1)
-    _text(out, _name(rng)[:4], (250, 250, 250), 0.83, 0.845, 0.22, 0.1)
+    _text(out, _name(rng, 1, 3), (250, 250, 250), 0.17, 0.845, 0.24, 0.1)
+    _text(out, _name(rng, 1, 3), (250, 250, 250), 0.83, 0.845, 0.24, 0.1)
     dots = ((x * 64) % 1 < 0.15) | ((y * 64) % 1 < 0.15)
     out[dots] *= 0.8
     return out
@@ -225,7 +225,7 @@ def ad_board(n, rng):
         out[region & (np.hypot(x - 0.1, (y - cy) * 1.2) < 0.07)] = fg
         out[region & (np.hypot(x - 0.1, (y - cy) * 1.2) < 0.035)] = bg
         _text(out, _name(rng), fg, 0.48, cy, 0.5, 0.15)
-        _text(out, _AD_WORDS[int(rng.integers(len(_AD_WORDS)))], fg, 0.85, cy, 0.2, 0.09)
+        small_print(out, (0.76, cy - 0.05, 0.96, cy + 0.05), fg, rng, lines=2)     # the strapline
     return out
 
 
@@ -247,7 +247,9 @@ def team_crest(n, rng):
             out[shield & (np.abs(lx - ly * 0.6 - 0.2) < 0.07)] = fg
         else:
             out[shield & _star(lx, ly, 0.5, 0.33, 0.14)] = fg
-        _text(out, _name(rng)[:3], fg, (u0 + u1) / 2, v0 + 0.64 * (v1 - v0), 0.26, 0.1)
+        ty = v0 + 0.64 * (v1 - v0)
+        out[shield & (np.abs(y - ty) < 0.07)] = bg      # a plain band for the name, off the stripe and star
+        _text(out, _name(rng)[:3], fg, (u0 + u1) / 2, ty, 0.26, 0.1)
     return out
 
 
@@ -260,9 +262,9 @@ def rink_boards(n, rng):
     out[_rect(x, y, 0, 0.0, 1, 0.06)] = (200, 200, 196)
     for k in range(2):
         bg, fg = _AD_COLOURS[int(rng.integers(4))]
-        x0 = 0.04 + 0.5 * k
-        out[_rect(x, y, x0, 0.28, x0 + 0.42, 0.62)] = bg
-        _text(out, _name(rng), fg, x0 + 0.21, 0.45, 0.36, 0.2)
+        x0 = 0.02 + 0.5 * k
+        out[_rect(x, y, x0, 0.28, x0 + 0.46, 0.62)] = bg
+        _text(out, _name(rng, 2, 6), fg, x0 + 0.23, 0.45, 0.42, 0.2)     # a margin inside the panel
     for _ in range(40):
         px, py = rng.random(), rng.uniform(0.6, 0.86)
         out[np.hypot(x - px, (y - py) * 2) < 0.006] = (40, 40, 44)
@@ -311,8 +313,8 @@ def stadium_sign(n, rng):
         out[region & ((y - v0 < 0.012) | (v1 - y < 0.012))] = fg
         cy = (v0 + v1) / 2
         out[region & _star(x, y, 0.1, cy, 0.07)] = fg
-        _text(out, _name(rng), fg, 0.56, cy - 0.04, 0.74, 0.11)
-        _text(out, GROUND_WORDS[i], fg, 0.56, cy + 0.07, 0.6, 0.07)
+        _text(out, _name(rng), fg, 0.58, cy - 0.047, 0.7, 0.095)     # clear of the rules and each other
+        _text(out, GROUND_WORDS[i], fg, 0.58, cy + 0.055, 0.7, 0.08)
     return out
 
 

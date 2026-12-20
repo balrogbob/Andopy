@@ -496,3 +496,95 @@ def _resolve_across(model, lift, parts, local, starts):
                 out.append(tuple(tuple(float(c) + float(dv) for c, dv in zip(p, v)) for p in t[:3]) + tuple(t[3:]))
         part.mesh.tris = out
     return len(shift)
+
+
+# --------------------------------------------------------------------------- lettering
+
+def _text_problems(e):
+    """What is wrong with one logged string or block of small print (procibattle.lettering rules)."""
+    from . import lettering, ui
+    out = []
+    n = e["tile"]
+    k = lettering.TILE / n          # sizes are judged at the tile size games use
+    if e["under"] is not None:
+        c = lettering.contrast(e["colour"], e["under"])
+    else:
+        c = 21.0
+    if e["kind"] == "pseudo":
+        if e["line_px"] * k < 1:
+            out.append(f"small print {e['line_px'] * k:.1f} px")
+        if c < lettering.PSEUDO_CONTRAST:
+            out.append(f"contrast {c:.1f}")
+        if e["words"] < e["lines"]:
+            out.append("empty lines")
+        return out
+    s = e["text"]
+    cap = e["cap_px"] * k
+    if cap < lettering.READABLE_PX:
+        out.append(f"{cap:.0f} px tall")
+    if c < lettering.MIN_CONTRAST:
+        out.append(f"contrast {c:.1f}")
+    if e["clipped"]:
+        out.append("clipped")
+    if e.get("crowd", 0.0) > lettering.MAX_CROWD:
+        out.append("crowded")
+    missing = sorted({ch for ch in s.upper() if ch not in ui.FONT_CHARS})
+    if missing:
+        out.append("no glyph for " + "".join(missing))
+    if s != s.upper():
+        out.append("lower case")
+    kind = lettering.classify(s)
+    if kind == "jumble":
+        out.append("jumble")
+    b = lettering.blocked(s)
+    if b:
+        out.append(f"blocked word {b}")
+    for brit, us in lettering.SPELLINGS.items():
+        if us in s.upper().split():
+            out.append(f"{us} (write {brit})")
+    return out
+
+
+def _overlaps(entries):
+    """Pairs of strings in one tile whose boxes overlap."""
+    boxes = [(i, e["box"]) for i, e in enumerate(entries) if e["kind"] == "text"]
+    hit = set()
+    for a in range(len(boxes)):
+        for b in range(a + 1, len(boxes)):
+            (i, (x0, y0, w0, h0)), (j, (x1, y1, w1, h1)) = boxes[a], boxes[b]
+            if x0 < x1 + w1 and x1 < x0 + w0 and y0 < y1 + h1 and y1 < y0 + h0:
+                hit.update((i, j))
+    return hit
+
+
+def text_report(tile=None, seed=0, materials=None):
+    """Every string and block of small print the atlas painters draw, with its problems:
+
+        rows = audit.text_report()        # [{layout, material, kind, text, px, contrast, problems}]
+        python -m procibattle audit text  # the same, problems first
+
+    tile: the tile size to paint at (default lettering.TILE, 64 px); sizes are judged as if at 64."""
+    from . import atlas, lettering, texgen, urbantex
+    tile = tile or lettering.TILE
+    rows, done = [], set()
+    for lay in atlas.LAYOUTS.values():
+        if lay.name == "rts":
+            continue
+        for name in lay.slots:
+            if name in done or (materials and name not in materials):
+                continue
+            done.add(name)
+            painter = texgen.painter_for(name)
+            if painter is None:
+                continue
+            with urbantex.text_log() as log:
+                painter(tile, texgen._rng("atlas", lay.name, seed, name))
+            over = _overlaps(log)
+            for i, e in enumerate(log):
+                problems = _text_problems(e) + (["overlaps other text"] if i in over else [])
+                c = lettering.contrast(e["colour"], e["under"]) if e["under"] is not None else 21.0
+                rows.append({"layout": lay.name, "material": name, "kind": e["kind"],
+                             "text": e.get("text", f"{e.get('lines')} lines"),
+                             "px": (e["cap_px"] if e["kind"] == "text" else e["line_px"]) * lettering.TILE / tile,
+                             "contrast": round(float(c), 2), "problems": problems})
+    return rows

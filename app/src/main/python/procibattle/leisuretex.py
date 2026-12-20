@@ -365,7 +365,7 @@ def scorecard(n, rng):
     out = _paint(out, _cov(0.18 - y, n), (40, 100, 60))
     grid = ((np.abs(((x * 9) % 1.0)) < 0.06) | (np.abs(((y * 7) % 1.0)) < 0.06)) & (y > 0.18)
     out[grid] = rgb((120, 140, 120))[0, 0]
-    _text(out, "CARD", (240, 240, 230), 0.5, 0.09, 0.6, 0.12)
+    _text(out, "CARD", (30, 80, 46), 0.5, 0.09, 0.6, 0.12)
     return out
 
 

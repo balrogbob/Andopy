@@ -174,8 +174,9 @@ def tavern_sign(n, rng):
     out[ring] = rgb(gold)[0, 0]
     arm = (np.abs(np.hypot(x - 0.5, y - 0.64) - 0.17) < 0.022) & (y > 0.68)
     out[arm] = rgb(gold)[0, 0]
-    name = "".join(rng.choice(list("BRINEGULLHARKSALT"), 6))
-    _text(out, name, (235, 225, 200), 0.5, 0.25, 0.75, 0.12)
+    first, second = rng.choice(["SALT", "BRINE", "GULL", "KEEL", "TIDE", "ROPE"], 2, replace=False)
+    name = f"{first} {second}"
+    _text(out, name, (235, 225, 200), 0.5, 0.25, 0.8, 0.12)
     return _wear(out, rng, amount=0.3)
 
 

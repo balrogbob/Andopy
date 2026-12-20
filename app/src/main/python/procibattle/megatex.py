@@ -122,10 +122,10 @@ def hab_door(n, rng):
     out[win] = mix(out[win], rgb((60, 90, 110))[0, 0], 0.85)
     out[_rect(x, y, 0.78, 0.45, 0.88, 0.58)] = (30, 34, 40)
     out[_rect(x, y, 0.8, 0.47, 0.86, 0.5)] = NEONS[1]
-    plate = _rect(x, y, 0.3, 0.36, 0.7, 0.44)
+    plate = _rect(x, y, 0.3, 0.33, 0.7, 0.48)
     out[plate] = (220, 220, 210)
     digits = "".join(str(int(rng.integers(10))) for _ in range(3))
-    _text(out, digits, (20, 20, 20), 0.5, 0.4, 0.34, 0.07)
+    _text(out, digits, (20, 20, 20), 0.5, 0.405, 0.3, 0.09)
     seam = np.abs(x - 0.5) < 0.006
     out[seam & ~win & ~plate] *= 0.6
     return out + speckle(n, rng, 5)[:, :, None]

@@ -18,6 +18,7 @@ tanks) have u running round them.
 import numpy as np
 
 from . import atlas
+from .lettering import unblocked
 from .noise import fbm, mix, rgb, shade, speckle
 from .urbantex import _cov, _fill, _text, _xy
 
@@ -202,8 +203,8 @@ def number_plate(n, rng):
     border = (np.minimum(x, 1 - x) < 0.04) | (np.minimum(y, 1 - y) < 0.12)
     out[border] = (30, 30, 34)
     letters = "ABCDEFGHJKLMNPRSTVWXYZ"
-    s = "".join(letters[rng.integers(len(letters))] for _ in range(2)) + str(rng.integers(10, 99)) + " " + \
-        "".join(letters[rng.integers(len(letters))] for _ in range(3))
+    s = unblocked(lambda r: "".join(letters[r.integers(len(letters))] for _ in range(2)) + str(r.integers(10, 99))
+                  + " " + "".join(letters[r.integers(len(letters))] for _ in range(3)), rng)
     _text(out, s, (20, 20, 24), 0.5, 0.5, 0.86, 0.5)
     return np.clip(out + speckle(n, rng, 3)[:, :, None], 0, 255)
 
@@ -340,9 +341,9 @@ def _livery(n, rng, base, band, name, ink, sub=None):
     out = _tone(n, rng, base, 0.97, 1.02, 3, 2)
     swoosh = np.abs(y - (0.72 - 0.25 * x + 0.06 * np.sin(x * 6))) < 0.07
     out[swoosh] = band
-    _text(out, name, ink, 0.5, 0.38, 0.9, 0.22)
+    _text(out, name, ink, 0.5, 0.27, 0.9, 0.18)      # above the swoosh, which rises to 0.38 at the right
     if sub:
-        _text(out, sub, ink, 0.5, 0.9, 0.7, 0.08)
+        _text(out, sub, ink, 0.5, 0.9, 0.94, 0.085)
     return np.clip(out, 0, 255)
 
 

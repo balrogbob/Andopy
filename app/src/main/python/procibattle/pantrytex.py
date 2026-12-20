@@ -575,12 +575,12 @@ def fridge_white(n, rng):
 
 
 def price_tag(n, rng):
-    """A market price card: a border and 99c."""
+    """A market price card: a border and a price."""
     x, y = _xy(n)
     out = _tone(n, rng, C["price_tag"], 0.94, 1.04, 3, 3)
     edge = np.minimum(np.minimum(x, 1 - x), np.minimum(y, 1 - y))
     out = _paint(out, _cov(edge - 0.05, n), (40, 120, 60))
-    _text(out, "99c", (200, 40, 30), 0.5, 0.5, 0.8, 0.45)
+    _text(out, "$1.99", (200, 40, 30), 0.5, 0.5, 0.8, 0.45)
     return out
 
 

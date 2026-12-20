@@ -20,8 +20,10 @@ patterns that repeat, not pictures, except the signs and dials.
 import numpy as np
 
 from . import atlas
+from .lettering import rune
 from .noise import fbm, mix, rgb, shade, speckle, worley
 from .sitetex import _rand, _wear
+from .ui import sd_segment
 from .urbantex import _cov, _fill, _xy
 
 C = atlas.SALVAGE_COLOURS
@@ -332,16 +334,19 @@ def warning_skull(n, rng):
 
 
 def scrawled_sign(n, rng):
-    """Hand-painted marks on a board: wobbly arrows and made-up letters."""
+    """Hand-painted marks on a board: three lines of made-up letters and an arrow."""
     x, y = _xy(n)
     out, ink = _sign(n, rng, C["scrawled_sign"], (150, 40, 30))
-    rows = (0.25, 0.5, 0.75)
-    for r in rows:
-        wob = r + 0.02 * np.sin(x * 23 + rng.uniform(0, 6))
-        stroke = (np.abs(y - wob) < 0.035) & (np.abs(((x * 9) % 1.0) - 0.5) < 0.3) & (x > 0.1) & (x < 0.9)
-        out[stroke] = ink
-    head = (x > 0.78) & (np.abs(y - 0.75) < (0.9 - x) * 0.8)
-    out[head] = ink
+    d = np.full(x.shape, 9.0)
+    for r, count in ((0.22, 5), (0.5, 4), (0.78, 3)):        # three lines of daubed letters, the last ends in an arrow
+        for k in range(count):
+            cx = 0.14 + k * 0.17 + rng.uniform(-0.015, 0.015)
+            d = np.minimum(d, rune(x, y, cx, r + rng.uniform(-0.02, 0.02), 0.17, rng))
+    shaft = sd_segment(x, y, 0.66, 0.78, 0.86, 0.76)
+    tip = np.minimum(sd_segment(x, y, 0.86, 0.76, 0.79, 0.69), sd_segment(x, y, 0.86, 0.76, 0.79, 0.84))
+    d = np.minimum(d, np.minimum(shaft, tip))
+    wob = 0.004 * np.sin(x * 40 + y * 31)                      # a wavering brush
+    out[d + wob < 0.022] = ink
     return out
 
 

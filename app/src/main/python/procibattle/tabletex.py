@@ -12,7 +12,8 @@ import numpy as np
 
 from . import atlas
 from .noise import fbm, mix, rgb, shade, speckle
-from .urbantex import _cov, _fill, _paint, _text, _xy
+from .lettering import fine_text
+from .urbantex import _cov, _fill, _paint, _xy
 
 COLOURS = atlas.TABLETOP_COLOURS
 SLOTS = atlas.TABLETOP_SLOTS
@@ -204,7 +205,7 @@ def _numbers(name, ink):
         for k in range(1, 21):
             cx, cy = (k - 1) % NUMBER_CELLS, (k - 1) // NUMBER_CELLS
             label = str(k) + ("." if k in (6, 9) else "")
-            _text(out, label, ink, (cx + 0.5) * cell, (cy + 0.5) * cell, cell * 0.5, cell * 0.3)
+            fine_text(out, label, ink, (cx + 0.5) * cell, (cy + 0.5) * cell, cell * 0.46, cell * 0.36, rng)
         return out
     return paint
 
