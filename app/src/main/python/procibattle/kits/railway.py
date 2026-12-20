@@ -109,7 +109,7 @@ def track_mesh(path, gauge=GAUGE, sleepers="sleeper", ballast=True, low=0.0, rai
     with uv_density(1.0):
         if ballast:
             top = BALLAST_TOP - low
-            prof = [(-1.75, 0.0), (1.75, 0.0), (1.3, top), (-1.3, top)]
+            prof = [(-1.75 - low, low), (1.75 + low, low), (1.3, top), (-1.3, top)]
             m.merge(_sweep(path, prof, "ballast"))
         for x, z, yaw in _resample(path, 0.65)[:-1] if _length(path) > 0.7 else path[:1]:
             sl = box(gauge + 1.15, 0.14, 0.24, sleepers, center=(0.0, SLEEPER_TOP - 0.07, 0.0))

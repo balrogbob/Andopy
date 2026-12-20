@@ -89,6 +89,7 @@ class Asset:
             model.meta.setdefault("params", values)
         else:
             model = self.builder(variant, seed, **kwargs)
+        _tidy(model)
         model.meta.setdefault("atlas", self.layout)
         model.meta.setdefault("kit", self.kit)
         model.meta.setdefault("asset", self.name)
@@ -115,6 +116,7 @@ class Asset:
                 clips = self._clips(variant or self.variants[0], seed)
             for c in clips.values():
                 for m in c["models"]:
+                    _tidy(m)
                     m.meta.setdefault("atlas", self.layout)
             return clips
         return {"idle": {"models": [self.build(variant, seed, **params)], "fps": 1, "loop": True, "rigid": True}}
@@ -123,6 +125,22 @@ class Asset:
     def clips_take_params(self):
         """Whether clips() follows the parameters (or animates the default build)."""
         return self._clips is None or self._clips_take_params
+
+
+TIDY = True  # set False to skip the anti-flicker pass on builds (quicker, for slow devices)
+
+
+def _tidy(model):
+    """Drop repeated triangles and move overlapping coplanar patches apart
+    (see audit.resolve), so nothing a kit builds flickers."""
+    if TIDY and hasattr(model, "drop_duplicates"):
+        model.drop_duplicates()
+        from . import audit
+        # a patch moved off one face can land on another: go again, but only
+        # once over for the biggest models (a castle, a tower block), for speed
+        for _ in range(4 if model.triangle_count() <= 40000 else 1):
+            if not audit.resolve(model):
+                break
 
 
 def register(kit, name, builder, variants, tags=(), layout="rts", clips=None, doc="", footprint=None, params=None):

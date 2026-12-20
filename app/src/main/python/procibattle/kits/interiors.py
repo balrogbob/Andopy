@@ -69,7 +69,7 @@ def floor_asset(variant="planks", seed=0):
     """One 2 x 2 m floor tile, centred on the origin."""
     m = Mesh()
     D.floor_cell(m, 0.0, 0.0, _floor_mat(variant))
-    m.merge(box(C, 0.2, C, "stone", center=(0.0, -0.101, 0.0)))
+    m.merge(box(C, 0.2, C, "stone", center=(0.0, -0.106, 0.0)))
     out = H.one(f"floor_{variant}_{seed}", m, "floor", LAYOUT)
     asm.add_socket(out, "top", (0.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), "body", 1.0)
     return out
@@ -134,9 +134,10 @@ def wall_mesh(style="plaster", opening="none", height=HEIGHT, glass="window_lead
         hw, b, t = hole
         trim = "ashlar" if style in _STONE else "dark_wood"
         for s in (-1, 1):
-            m.merge(box(0.12, t - b, THICK + 0.06, trim, center=(s * (hw + 0.06), (b + t) / 2, -THICK / 2)))
+            # 6 mm proud of the reveals, so the trim's faces never lie in the wall's
+            m.merge(box(0.12, t - b, THICK + 0.06, trim, center=(s * (hw + 0.054), (b + t) / 2, -THICK / 2)))
         if t < height:
-            m.merge(box(2 * hw + 0.36, 0.16, THICK + 0.06, trim, center=(0.0, t + 0.08, -THICK / 2)))
+            m.merge(box(2 * hw + 0.36, 0.16, THICK + 0.06, trim, center=(0.0, t + 0.074, -THICK / 2)))
         if opening == "window":
             m.merge(box(2 * hw + 0.2, 0.06, THICK + 0.14, trim, center=(0.0, b - 0.03, -THICK / 2 + 0.04)))
             for sgn in (1, -1):  # the glass, seen from both sides
@@ -161,7 +162,7 @@ def _beams(m, hole, height):
     if hole is None:
         m.merge(box(1.76, 0.1, 0.05, mat, center=(0.0, 1.1, 0.02)))
         dx, dy = 1.6, height - 1.4
-        brace = box(math.hypot(dx, dy), 0.1, 0.05, mat, center=(0.0, 0.0, 0.0))
+        brace = box(math.hypot(dx, dy), 0.1, 0.04, mat, center=(0.0, 0.0, -0.005))  # behind the rail and posts
         m.merge(brace.transformed(compose(translate(0.0, 1.15 + dy / 2, 0.02), rot_z(math.atan2(dy, dx)))))
     else:
         hw, b, t = hole
@@ -820,7 +821,7 @@ def _room_shell(out, cfg, w, d, cutaway, door_t, windows):
     floor = Mesh()
     flat_poly([(-w / 2, -d / 2), (w / 2, -d / 2), (w / 2, d / 2), (-w / 2, d / 2)], 0.0, _floor_mat(cfg["floor"]),
               cell=C, mesh=floor)
-    floor.merge(box(w + 2 * THICK, 0.2, d + 2 * THICK, "stone", center=(0.0, -0.101, 0.0)))
+    floor.merge(box(w + 2 * THICK, 0.2, d + 2 * THICK, "stone", center=(0.0, -0.106, 0.0)))
     out.add("floor", floor)
     walls = Mesh()
     leaf_at = None

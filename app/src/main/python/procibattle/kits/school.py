@@ -1381,8 +1381,8 @@ def _roof(m, p, st, rng):
     x0, z0, x1, z1 = p.extent
     face = st["outer"][0][0] if st["outer"][0][0] in ("brick", "brick_buff", "render", "cladding") else "render"
     roof = Mesh()
-    roof.merge(box(x1 - x0, 0.25, z1 - z0, {"top": "roof_tar", "default": "concrete"},
-                   center=((x0 + x1) / 2, y + 0.005, (z0 + z1) / 2)))
+    roof.merge(box(x1 - x0, 0.244, z1 - z0, {"top": "roof_tar", "default": "concrete"},  # clear of the ceilings
+                   center=((x0 + x1) / 2, y + 0.008, (z0 + z1) / 2)))
     for (a, b, c, d) in ((x0 - T, z0 - T, x1 + T, z0), (x0 - T, z1, x1 + T, z1 + T), (x0 - T, z0, x0, z1),
                          (x1, z0, x1 + T, z1)):
         roof.merge(box(c - a, 0.9, d - b, {"top": "metal", "default": face},

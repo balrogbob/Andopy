@@ -247,7 +247,7 @@ def _head(spec, look):
     top = spec.face_top * w
     height = spec.face_h * w
     fw = spec.face_w * w
-    lift = w * 0.006
+    lift = max(w * 0.02, 0.004)  # clear of the skin, so the two never flicker
     centre = (0.0, 0.0, 0.0)
     for j in range(len(rings) - 1 if look.face else 0):
         if specs[j][0] > top:

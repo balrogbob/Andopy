@@ -597,6 +597,75 @@ VEHICLES = ["hover_car", "hover_taxi", "hover_bike", "cargo_van", "delivery_dron
 PAINTS = ["car_red", "car_blue", "car_white", "car_black", "car_silver", "car_yellow", "panel_dark", "carbon"]
 
 
+def _squircle(cx, cy, z, rx, ry, sides=16, k=0.55):
+    """A rounded-rectangle ring about z (k < 1 squares it off)."""
+    pts = []
+    for i in range(sides):
+        a = TAU * (i + 0.5) / sides
+        c, sn = math.cos(a), math.sin(a)
+        pts.append((cx + rx * math.copysign(abs(c) ** k, c), cy + ry * math.copysign(abs(sn) ** k, sn), z))
+    return pts
+
+
+def _hover_body(hull, L, W, H, paint, glow, pods=True):
+    """A hover car's streamlined body: rounded sections lofted nose to tail,
+    lamp strips set on its nose and tail, glowing skirts and (`pods`) a
+    thruster nacelle at each corner."""
+    from ..mesh import loft
+    from .vehicles import _pane
+    st = [(-0.5, 0.42, 0.55, 0.5), (-0.46, 0.49, 0.85, 0.48), (-0.3, 0.5, 1.0, 0.5), (0.2, 0.5, 1.0, 0.5),
+          (0.38, 0.47, 0.82, 0.45), (0.5, 0.36, 0.42, 0.36)]
+    # (z along the length, half width and height as shares of W and H, centre height)
+    rings = [_squircle(0.0, H * yc, z * L, W * kx, H * ky * 0.5) for z, kx, ky, yc in st]
+    hull.merge(loft(rings, paint))
+    z_f, z_b = L * 0.5, -L * 0.5
+    for sx in (-1, 1):  # lamps: a slit each side of the nose, a light bar across the tail
+        hull.merge(_pane([(sx * W * 0.08, H * 0.36, z_f), (sx * W * 0.34, H * 0.36, z_f - 0.02),
+                          (sx * W * 0.34, H * 0.46, z_f - 0.02), (sx * W * 0.08, H * 0.46, z_f)][::sx],
+                         "lamp_white", (0.0, 0.0, 1.0)))
+    hull.merge(_pane([(W * 0.34, H * 0.42, z_b), (-W * 0.34, H * 0.42, z_b), (-W * 0.34, H * 0.52, z_b),
+                      (W * 0.34, H * 0.52, z_b)], "lamp_red", (0.0, 0.0, -1.0)))
+    for sx in (-1, 1):  # a glowing skirt under each side, a crease line along it
+        hull.merge(box(0.08, 0.06, L * 0.7, glow, center=(sx * W * 0.47, H * 0.04, 0.0)))
+        hull.merge(box(0.03, 0.03, L * 0.62, "panel_dark", center=(sx * (W * 0.5 + 0.006), H * 0.55, 0.02)))
+    if pods:
+        for sx in (-1, 1):
+            for sz in (-1, 1):
+                c = (sx * W * 0.5, H * 0.25, sz * L * 0.3)
+                hull.merge(cylinder(0.2, 0.17, 0.5, "panel_dark", 12, "z", c, cap_mats=("thruster", "panel_dark")))
+                hull.merge(cylinder(0.15, 0.15, 0.04, "thruster", 12, "y", (c[0], c[1] - 0.2, c[2])))
+                hull.merge(cylinder(0.205, 0.205, 0.06, paint, 12, "z", (c[0], c[1], c[2] + 0.12)))
+    else:
+        for sz in (-1, 1):
+            hull.merge(cylinder(0.35, 0.3, 0.12, "thruster", 12, "y", (0.0, 0.0, sz * L * 0.32)))
+
+
+def _canopy(hull, zc, length, w, base, h, roof):
+    """A glass bubble canopy on the body: rounded rings lofted front to back
+    with a painted roof strip over its crown."""
+    from ..mesh import loft
+    st = [(-0.5, 0.75, 0.05), (-0.32, 0.95, 0.75), (0.0, 1.0, 1.0), (0.22, 0.95, 0.85), (0.5, 0.75, 0.05)]
+    rings = []
+    for z, kx, ky in st:
+        ring = []
+        for i in range(9):
+            a = math.pi * i / 8
+            c, sn = math.cos(a), math.sin(a)
+            ring.append((w / 2 * kx * math.copysign(abs(c) ** 0.7, c), base - 0.02 + h * ky * sn ** 0.7,
+                         zc + z * length))
+        rings.append(ring)
+    hull.merge(loft(rings, "glass"))
+    roof_rings = []
+    for z, kx, ky in st[1:4]:
+        roof_rings.append([(x * 0.55, y + 0.012, zz) for x, y, zz in
+                           [(w / 2 * kx * math.copysign(abs(math.cos(a)) ** 0.7, math.cos(a)),
+                             base - 0.02 + h * ky * math.sin(a) ** 0.7, zc + z * length)
+                            for a in (math.pi * 0.3, math.pi * 0.5, math.pi * 0.7)]])
+    for a, b in zip(roof_rings, roof_rings[1:]):
+        for i in range(2):
+            hull.poly([a[i], a[i + 1], b[i + 1], b[i]], roof, outward=(0.0, base - 1.0, zc))
+
+
 def vehicle(variant="hover_car", seed=0, hover=0.6):
     """Hover vehicles floating `hover` metres up (the "hull" part bobs), with
     glowing thrusters underneath; the drone's rotors spin. The emergency
@@ -612,15 +681,8 @@ def vehicle(variant="hover_car", seed=0, hover=0.6):
     rotors = []
     if variant in ("hover_car", "hover_taxi"):
         L, W = 4.4, 1.9
-        hull.merge(box(W, 0.6, L, paint, center=(0.0, 0.3, 0.0), top=(1.0, 0.92)))
-        hull.merge(box(W * 0.86, 0.55, L * 0.5, {"default": "glass", "top": paint}, center=(0.0, 0.87, -0.15),
-                       top=(0.8, 0.6), shift=(0.0, -0.2)))
-        for sx in (-1, 1):
-            hull.merge(box(0.12, 0.08, L * 0.8, glow, center=(sx * W / 2, 0.06, 0.0)))
-        hull.merge(box(W * 0.8, 0.12, 0.05, "lamp_white", center=(0.0, 0.42, L / 2)))
-        hull.merge(box(W * 0.9, 0.1, 0.05, "lamp_red", center=(0.0, 0.45, -L / 2)))
-        for sz in (-1, 1):
-            hull.merge(cylinder(0.35, 0.3, 0.12, "thruster", 10, "y", (0.0, 0.0, sz * L * 0.32)))
+        _hover_body(hull, L, W, 0.62, paint, glow)
+        _canopy(hull, -0.15, L * 0.52, W * 0.78, 0.6, 0.58, paint)
         if variant == "hover_taxi":
             hull.merge(box(0.6, 0.18, 0.3, {"default": "paint_black", "front": "lamp_amber"}, center=(0.0, 1.25, -0.1)))
     elif variant == "hover_bike":
@@ -659,14 +721,12 @@ def vehicle(variant="hover_car", seed=0, hover=0.6):
             hull.merge(box(W, 1.3, L * 0.34, {"default": paint, "front": "glass"}, center=(0.0, 0.75, L * 0.33),
                            top=(1.0, 0.6), shift=(0.0, -0.2)))
         else:
-            hull.merge(box(W, 0.6, L, paint, center=(0.0, 0.3, 0.0), top=(1.0, 0.92)))
-            hull.merge(box(W * 0.86, 0.55, L * 0.5, {"default": "glass", "top": "paint_white"},
-                           center=(0.0, 0.87, -0.15), top=(0.8, 0.6), shift=(0.0, -0.2)))
-            for sx in (-1, 1):   # white doors on the black
-                hull.merge(box(0.02, 0.45, L * 0.4, "paint_white", center=(sx * (W / 2 + 0.005), 0.32, 0.1)))
+            _hover_body(hull, L, W, 0.62, paint, glow, pods=False)
+            _canopy(hull, -0.15, L * 0.52, W * 0.78, 0.6, 0.58, "paint_white")
         band = {"med_hover": "neon_green", "police_hover": "paint_blue", "fire_hover": "paint_yellow"}[variant]
         for sx in (-1, 1):
-            hull.merge(box(0.02, 0.18, L * 0.9, band, center=(sx * (W / 2 + 0.012), 0.55 if tall else 0.12, 0.0)))
+            hull.merge(box(0.02, 0.12 if not tall else 0.18, L * (0.9 if tall else 0.7), band,
+                           center=(sx * (W / 2 + (0.012 if tall else 0.03)), 0.55 if tall else 0.22, 0.0)))
             hull.merge(box(0.12, 0.08, L * 0.8, glow, center=(sx * W / 2, 0.06, 0.0)))
         top = 2.1 if tall else 1.15
         z = L * 0.1 if tall else -0.15

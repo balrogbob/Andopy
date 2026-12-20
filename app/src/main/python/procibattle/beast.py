@@ -254,7 +254,7 @@ def quadruped(q, name="beast"):
                 (0.2, 0.0, 1.0, 1.0, cx, cy), (0.4, 0.05, 0.88, 0.85, cx, cy), (0.5, 0.1, 0.55, 0.55, cx, cy)]
     pts = [(0.0, dy, z * L) for z, dy, _, _, _, _ in stations]
     radii = [(kx * rx, ky * ry) for _, _, kx, ky, rx, ry in stations]
-    body = tube(pts, radii, q.coat, 10, belly=q.belly)
+    body = tube(pts, radii, q.coat, 12, belly=q.belly)
     top = max(dy + ky * ry for _, dy, _, ky, _, ry in stations)
     for k in range(q.spines):  # a ridge of spines down the back
         z = L * (0.38 - 0.8 * k / max(q.spines - 1, 1))
@@ -425,7 +425,10 @@ def _leg(m, q, leg, at, u, l_, rot_u, rot_l, rot_f, front, s):
     elif q.hooves:
         foot.merge(cylinder(p * 0.5, p * 0.6, p * 0.5, q.feet, 7, center=(0.0, -p * 0.25, p * 0.1)))
     else:
-        foot.merge(box(p * 1.1, p * 0.5, p * 1.4, q.coat, center=(0.0, -p * 0.25, p * 0.35)))
+        # a rounded paw, toes splayed a little, its sole flat on the ground
+        foot.merge(sphere(p * 0.62, q.coat, 3, 8, (0.0, -p * 0.06, p * 0.35), (0.9, 0.62, 1.15), hemisphere=True))
+        foot.merge(cylinder(p * 0.56, p * 0.5, p * 0.06, q.skin, 8, "y", (0.0, -p * 0.47, p * 0.35)))
+        foot.merge(box(p * 1.0, p * 0.36, p * 1.2, q.coat, center=(0.0, -p * 0.26, p * 0.38)))
         for k in (-1, 0, 1):  # claws
             c = (k * p * 0.35, -p * 0.32, p * 1.05)
             foot.merge(cone(c, add(c, (0.0, -p * 0.17, p * 0.3)), p * 0.09, q.feet, 4))

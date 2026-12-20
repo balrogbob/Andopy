@@ -170,8 +170,9 @@ def modern_wall(style="drywall", opening="none", height=3.0, glass="glass", face
         return m, None
     trim = "gunmetal" if outer else "steel" if opening == "lift" else "white_paint"
     for s in (-1, 1):
-        m.merge(box(0.06, t - b, T + 0.04, trim, center=(s * (hw + 0.03), (b + t) / 2, -T / 2)))
-    m.merge(box(2 * hw + 0.12, 0.06, T + 0.04, trim, center=(0.0, t + 0.03, -T / 2)))
+        # 6 mm proud of the reveals, so the trim's faces never lie in the wall's
+        m.merge(box(0.06, t - b, T + 0.04, trim, center=(s * (hw + 0.024), (b + t) / 2, -T / 2)))
+    m.merge(box(2 * hw + 0.12, 0.06, T + 0.04, trim, center=(0.0, t + 0.024, -T / 2)))
     if opening == "window":
         m.merge(box(2 * hw + 0.16, 0.05, T + 0.12, "stone" if outer else "white_paint",
                     center=(0.0, b - 0.025, -T / 2 + 0.04)))
