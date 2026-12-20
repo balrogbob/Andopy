@@ -2135,3 +2135,51 @@ GARAGE = register_layout(Layout(
     graphic={"hazard", "number_plate", "headlamp", "tail_lamp", "disc_brake", "truck_grille", "conspicuity_tape",
              "mud_flap", "livery_freight", "livery_icecream", "livery_food", "gauge_face", "menu_board", "grille",
              "awning_red", "bike_chain", "log_end"}))
+
+
+# --------------------------------------------------------------------------- hangar (armour, mech and titan kits)
+
+HANGAR_SHARED = [
+    "metal", "gunmetal", "steel", "chrome", "glass", "rubber", "carbon", "hazard", "grate", "glow", "lamp_white",
+    "lamp_red", "lamp_amber", "lamp_blue", "servo", "cable_bundle", "cable", "panel_dark", "panel_light", "thruster",
+    "tread", "vent", "paint_black", "paint_white", "paint_red", "paint_yellow", "rust", "concrete", "tread_plate",
+    "helmet_glass", "solar_panel", "decal_marks", "plate_bolted", "exhaust_pipe", "screen", "radar_screen",
+    "grate_floor", "hull_plate_dark",
+]
+
+# the mech kits' own (hangartex.py)
+HANGAR_COLOURS = {
+    "mech_white": (220, 222, 224), "mech_grey": (128, 132, 138), "mech_olive": (96, 104, 70),
+    "mech_sand": (188, 168, 126), "mech_navy": (44, 58, 90), "mech_red": (170, 40, 36), "mech_orange": (222, 112, 36),
+    "mech_black": (40, 42, 46), "mech_teal": (40, 130, 128), "mech_yellow": (226, 176, 36), "mech_camo": (118, 128, 110),
+    "mech_snow": (226, 230, 234), "mech_gold": (200, 160, 70),
+    "frame_dark": (56, 58, 62), "hydraulic": (200, 204, 210), "bellows": (40, 40, 42), "heat_sink": (110, 112, 116),
+    "vent_slats": (70, 72, 76), "joint_cap": (150, 152, 158), "barrel_steel": (60, 64, 72), "missile_pod": (80, 84, 80),
+    "cockpit_glass": (60, 80, 100), "visor_glow": (90, 220, 240), "visor_amber": (250, 170, 60),
+    "sensor_eye": (230, 50, 40),
+    "thruster_glow": (150, 200, 255), "reactor_core": (120, 230, 255), "energy_blade": (160, 240, 255),
+    "beam_glow": (240, 90, 220),
+    "unit_marks": (60, 64, 70), "warning_stencil": (70, 72, 76), "squad_emblem": (40, 46, 60),
+    "medic_mark": (30, 150, 140), "kill_tally": (60, 66, 60), "shield_face": (70, 74, 82),
+    "titan_hull": (120, 124, 130), "titan_windows": (40, 44, 52), "titan_hangar": (90, 94, 100),
+    "flight_suit": (96, 104, 92),
+}
+
+HANGAR_SLOTS = HANGAR_SHARED + list(HANGAR_COLOURS)
+
+
+def _hangar_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in HANGAR_SHARED and k not in out})
+    out.update(HANGAR_COLOURS)
+    return out
+
+
+HANGAR = register_layout(Layout(
+    "hangar", HANGAR_SLOTS, 8, 16, _hangar_colours(),
+    unlit={"glow", "lamp_white", "lamp_red", "lamp_amber", "lamp_blue", "thruster", "visor_glow", "visor_amber",
+           "sensor_eye", "thruster_glow", "reactor_core", "energy_blade", "beam_glow", "titan_windows"},
+    graphic={"hazard", "decal_marks", "screen", "radar_screen", "unit_marks", "warning_stencil", "squad_emblem",
+             "medic_mark", "kill_tally", "shield_face", "missile_pod", "titan_windows", "titan_hangar", "vent_slats",
+             "joint_cap", "sensor_eye", "reactor_core", "grate"}))
