@@ -238,6 +238,7 @@ class Game:
         self.bag_open = False
         self.result = ""
         self.running = True
+        self.on_seat = None                  # a function of a seat entity a game sets: taking the seat (USE)
         self.fx, self.bolts, self.flashes, self.shots = None, [], [], []
         self.sky = self.weather = self.music = self.air = None
         self.climate = None                  # maker.climate: snow, ice and exposure outdoors
@@ -549,6 +550,18 @@ class Game:
 
     def next_level(self):
         self.exit_to("next")
+
+    def travel(self, to):
+        """Goes to a level (by name or index) at once, as a lift does: no level complete screen; the player
+        arrives at its start."""
+        if isinstance(to, str):
+            names = [lv["name"] for lv in self.project.levels]
+            if to not in names:
+                return
+            to = names.index(to)
+        self.talking = None
+        self.play("ui_confirm")
+        self.start_level(int(to))
 
     def win(self, text="You win!"):
         self.state, self.result = "won", text

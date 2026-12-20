@@ -8,7 +8,8 @@ their shoulders ("hangar" atlas).
                   (rigged on procibattle.mechframe: idle, walk, fire, die; slow and heavy)
   titan/wreck     head, arm, hand: a fallen titan's pieces half sunk in the ground (set dressing)
 
-meta: height, speed, rig, mech_class ("titan"), crew. Sockets: muzzles,
+meta: height, speed, rig, mech_class ("titan"), crew, decks (the asset of
+its insides: walkable/titan, a deck a variant, with titan=<this variant>). Sockets: muzzles,
 "bridge" (where the command deck is) and hangar doors ("hangar_*").
 """
 
@@ -257,7 +258,8 @@ def colossus(variant="bastion", seed=0, scheme="auto"):
             asm.box_collider(m, part, lo, hi)
     # titans are heavy: slower cycles than the frame's square-root rule
     m.meta["rig"]["cycle"] = round(m.meta["rig"]["cycle"] * 1.3, 3)
-    m.meta.update(variant=variant, crew={"bastion": 4000, "ark": 12000}.get(variant, 300))
+    m.meta.update(variant=variant, crew={"bastion": 4000, "ark": 12000}.get(variant, 300),
+                  decks="walkable/titan")    # its insides: procibattle.kits.titandecks, one level a deck
     return m
 
 

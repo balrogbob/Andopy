@@ -632,8 +632,65 @@ class Shipyard(Behaviour):
 
 
 
+class Lift(Behaviour):
+    """A lift's controls (USE): a menu of its stops, the levels it goes to (props "stops": level names; empty:
+    every level), each named by props "labels" ({level name: label}) if given. Going is at once: no level
+    complete screen; you arrive at the level's start (put it in the lift there)."""
+    kind = "lift"
+    reach = 2.4
+
+    def __init__(self, game, spec, pos):
+        super().__init__(game, spec, pos)
+        if not self.model:
+            self.visible = False
+
+    def stops(self):
+        return list(self.props.get("stops") or [lv["name"] for lv in self.game.project.levels])
+
+    def use(self, by):
+        if by is not self.game.player:
+            return
+        here = self.game.spec["name"]
+        labels = self.props.get("labels") or {}
+        options = []
+        for s in self.stops():
+            label = labels.get(s, s)
+            if s == here:
+                options.append((f"{label}  (you are here)", None))
+            else:
+                options.append((label, lambda s=s: self.game.travel(s)))
+        self.talk(self.props.get("prompt") or "Which deck?", options)
+
+
+class Seat(Behaviour):
+    """A seat to take (USE), as the controls of a machine. A game that sets game.on_seat (a function of the
+    seat) takes over from there; otherwise props "to" says what sitting does: a level's name (go there),
+    "win" (the game is won) or "" (just a word, props "text")."""
+    kind = "seat"
+    reach = 3.2
+
+    def __init__(self, game, spec, pos):
+        super().__init__(game, spec, pos)
+        if not self.model:
+            self.visible = False
+
+    def use(self, by):
+        if by is not self.game.player:
+            return
+        hook = getattr(self.game, "on_seat", None)
+        if hook is not None:
+            hook(self)
+            return
+        to = self.props.get("to", "win")
+        if to:
+            self.game.exit_to(to)
+        else:
+            self.say(self.props.get("text") or "You sit a while.")
+
+
 KINDS = {"prop": Prop, "enemy": Enemy, "npc": Npc, "pickup": Pickup, "chest": Chest, "exit": Exit,
-         "light": Light, "base": Base, "unit": Unit, "start": Start, "shipyard": Shipyard}
+         "light": Light, "base": Base, "unit": Unit, "start": Start, "shipyard": Shipyard, "lift": Lift,
+         "seat": Seat}
 
 WORK_KINDS = ("Animal", "Herb", "Plot", "Rock", "Station")
 FACTORY_KINDS = ("Machine", "BeltRun", "RailRun", "Cart")
