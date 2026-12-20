@@ -2090,3 +2090,48 @@ PANTRY = register_layout(Layout(
     unlit={"fire", "glow", "lamp_amber", "steam"},
     graphic={"checker", "kitchen_tile", "menu_board", "brick", "sprinkles", "pie_lattice", "pizza_top", "soda_label",
              "plate_rim", "gingham", "price_tag", "oven_window", "awning_red", "corn_kernels"}))
+
+
+# --------------------------------------------------------------------------- garage (the vehicles kit)
+
+GARAGE_SHARED = [
+    "metal", "gunmetal", "steel", "chrome", "glass", "rubber", "tyre", "tyre_wall", "carbon", "grip_rubber",
+    "gauge_face", "leather", "leather_dark", "leather_quilt", "hazard", "tread_plate", "grate", "grille", "lamp_white",
+    "lamp_red", "lamp_amber", "car_red", "car_blue", "car_white", "car_black", "car_yellow", "car_silver",
+    "car_green", "paint_black", "paint_white", "paint_red", "paint_yellow", "paint_blue", "paint_orange",
+    "white_paint", "plastic_grey", "plastic_black", "canvas", "tarp_blue", "rust", "primer", "planks", "logs",
+    "log_end", "bark", "wood_light", "oak", "corrugated_rust", "tank_silver", "roof_metal", "chainlink", "glow",
+    "brass", "cloth_red", "cloth_blue", "crate", "water", "menu_board", "awning_red", "rope",
+]
+
+# the vehicles kit's own (garagetex.py)
+GARAGE_COLOURS = {
+    "car_orange": (232, 112, 30), "car_teal": (30, 140, 140), "car_purple": (110, 60, 150), "car_cream": (236, 226, 196),
+    "car_maroon": (120, 30, 40), "matte_olive": (92, 100, 64),
+    "tyre_road": (44, 44, 46), "tyre_knobby": (50, 48, 46),
+    "brushed_alu": (196, 198, 202), "exhaust_pipe": (200, 200, 204), "engine_fins": (150, 152, 156),
+    "bike_chain": (150, 150, 148), "disc_brake": (170, 170, 172), "truck_grille": (200, 202, 206),
+    "seat_vinyl": (50, 44, 42), "number_plate": (240, 238, 228), "headlamp": (230, 232, 236), "tail_lamp": (200, 30, 30),
+    "corrugated_alu": (200, 202, 204), "reefer_panel": (236, 238, 240), "tanker_steel": (206, 208, 212),
+    "trailer_deck": (140, 100, 64), "conspicuity_tape": (220, 60, 60), "mud_flap": (36, 36, 38),
+    "dump_yellow": (228, 176, 40), "refuse_green": (60, 110, 60), "camper_white": (240, 240, 236),
+    "livery_freight": (240, 240, 236), "livery_icecream": (250, 236, 240), "livery_food": (230, 90, 50),
+}
+
+GARAGE_SLOTS = GARAGE_SHARED + list(GARAGE_COLOURS)
+
+
+def _garage_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in GARAGE_SHARED and k not in out})
+    out.update(GARAGE_COLOURS)
+    return out
+
+
+GARAGE = register_layout(Layout(
+    "garage", GARAGE_SLOTS, 8, 16, _garage_colours(),
+    unlit={"glow", "lamp_white", "lamp_red", "lamp_amber", "headlamp", "tail_lamp"},
+    graphic={"hazard", "number_plate", "headlamp", "tail_lamp", "disc_brake", "truck_grille", "conspicuity_tape",
+             "mud_flap", "livery_freight", "livery_icecream", "livery_food", "gauge_face", "menu_board", "grille",
+             "awning_red", "bike_chain", "log_end"}))

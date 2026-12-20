@@ -813,7 +813,7 @@ def _clip_frames(kind, m, holds):
             out.append(({"upper_arm_r": (-0.2, 0.0, -2.5), "lower_arm_r": (0.0, 0.0, -0.5 + 0.45 * a),
                          "head": (0.0, -0.1, 0.0)}, 0.0, 0.0))
         return out, 12, True
-    if kind in WORK_CLIPS:
+    if kind in WORK_CLIPS or kind in SEATED_CLIPS:
         return _work_frames(kind, m, holds)
     if kind in PLATFORM_CLIPS:
         return _platform_frames(kind, m)
@@ -953,6 +953,28 @@ def _work_frames(kind, m, holds):
             d["head"] = (-0.12, 0.0, 0.0)
             out.append((d, 0.0, 0.0))
         return out, 12, True
+    if kind in ("ride", "ride_fast", "sit"):  # seated: the origin is the seat, under the hips
+        seat = m.meta["legs"][3] * 0.55 - sum(m.meta["legs"][:3])
+        fast = kind == "ride_fast"
+        n = 8 if fast else 12
+        for i in range(n):
+            a = math.sin(TAU * i / n)
+            if kind == "sit":  # on a bench or a chair: knees forward, shins down, hands in the lap
+                d = {"upper_leg_l": (-1.5, 0.0, 0.06), "lower_leg_l": (1.45, 0.0, 0.0),
+                     "upper_leg_r": (-1.5, 0.0, -0.06), "lower_leg_r": (1.45, 0.0, 0.0),
+                     "spine": (0.02 * a, 0.0, 0.0), "head": (-0.02 * a, 0.03 * a, 0.0)}
+                d.update(_both(-0.55, -0.75, 0.12))
+                out.append((d, seat, 0.0))
+                continue
+            # astride: thighs spread over the barrel, shins back to the stirrups, hands forward on the reins
+            lean = 0.32 if fast else 0.08
+            d = {"upper_leg_l": (-1.05, 0.0, 0.42), "lower_leg_l": (1.25, 0.0, -0.1), "foot_l": (-0.2, 0.0, 0.0),
+                 "upper_leg_r": (-1.05, 0.0, -0.42), "lower_leg_r": (1.25, 0.0, 0.1), "foot_r": (-0.2, 0.0, 0.0),
+                 "spine": (lean + (0.06 if fast else 0.025) * a, 0.0, 0.0), "head": (-lean * 0.8, 0.0, 0.0)}
+            d.update(_both(-0.55 - lean * 0.6, -0.95 + lean * 0.4, 0.14))
+            bob = (0.035 if fast else 0.015) * m.meta["height"] * abs(a)
+            out.append((d, seat + bob, 0.0))
+        return out, 12, True
     # carry and push: walking with the arms out in front (a load held, a cart pushed)
     lean = 0.08 if kind == "carry" else 0.35
     for i in range(12):
@@ -967,9 +989,10 @@ def _work_frames(kind, m, holds):
 
 WORK_CLIPS = ["mine", "hoe", "hammer", "plant", "tend", "milk", "shear", "water", "grind", "stir", "carry", "push"]
 PLATFORM_CLIPS = ["jump", "fall", "climb", "crouch"]    # for side-scrollers (procibattle.platformer)
-_OWN_ARMS = {"wave", "carry", "push", "fall", "climb"}   # clips that take over the arms from the hold
+SEATED_CLIPS = ["ride", "ride_fast", "sit"]              # the origin at the seat: drop it on a "seat" socket
+_OWN_ARMS = {"wave", "carry", "push", "fall", "climb", "ride", "ride_fast", "sit"}   # clips that take over the arms from the hold
 
-CLIPS = ["idle", "walk", "run", "attack", "hit", "die", "wave", "cast", "work"] + WORK_CLIPS + PLATFORM_CLIPS
+CLIPS = ["idle", "walk", "run", "attack", "hit", "die", "wave", "cast", "work"] + WORK_CLIPS + PLATFORM_CLIPS + SEATED_CLIPS
 BASE_CLIPS = ["idle", "walk", "run", "attack", "hit", "die"]
 
 
