@@ -83,13 +83,18 @@ class Asset:
         variant = variant or self.variants[0]
         if variant not in self.variants:
             raise ValueError(f"unknown variant {variant!r} of {self.id}: use one of {self.variants}")
-        if self.params:
-            values = self.values(kwargs)
-            model = self.builder(variant, seed, **values)
-            model.meta.setdefault("params", values)
-        else:
-            model = self.builder(variant, seed, **kwargs)
-        _tidy(model)
+        global _DEPTH
+        _DEPTH += 1
+        try:
+            if self.params:
+                values = self.values(kwargs)
+                model = self.builder(variant, seed, **values)
+                model.meta.setdefault("params", values)
+            else:
+                model = self.builder(variant, seed, **kwargs)
+        finally:
+            _DEPTH -= 1
+        _tidy(model, self.layout)
         model.meta.setdefault("atlas", self.layout)
         model.meta.setdefault("kit", self.kit)
         model.meta.setdefault("asset", self.name)
@@ -116,7 +121,7 @@ class Asset:
                 clips = self._clips(variant or self.variants[0], seed)
             for c in clips.values():
                 for m in c["models"]:
-                    _tidy(m)
+                    _tidy(m, self.layout)
                     m.meta.setdefault("atlas", self.layout)
             return clips
         return {"idle": {"models": [self.build(variant, seed, **params)], "fps": 1, "loop": True, "rigid": True}}
@@ -128,17 +133,26 @@ class Asset:
 
 
 TIDY = True  # set False to skip the anti-flicker pass on builds (quicker, for slow devices)
+RETILE = True  # set False to skip the texture-scale pass on builds (see retile.py)
+_DEPTH = 0     # builds under way: an asset built inside another is retiled with it, as part of the whole
 
 
-def _tidy(model):
+def _tidy(model, layout=None):
     """Drop repeated triangles and move overlapping coplanar patches apart
-    (see audit.resolve), so nothing a kit builds flickers."""
-    if TIDY and hasattr(model, "drop_duplicates"):
+    (see audit.resolve), so nothing a kit builds flickers. Before that, even out
+    the texture scale on big faces (see retile.py), so the patches it cuts are fixed too."""
+    tidy = TIDY and hasattr(model, "drop_duplicates")
+    if tidy:
         model.drop_duplicates()
+    n = model.triangle_count() if hasattr(model, "triangle_count") else 0
+    if RETILE and _DEPTH == 0 and hasattr(model, "parts"):
+        from . import retile
+        retile.retile(model, layout)
+    if tidy:
         from . import audit
         # a patch moved off one face can land on another: go again, but only
         # once over for the biggest models (a castle, a tower block), for speed
-        for _ in range(4 if model.triangle_count() <= 40000 else 1):
+        for _ in range(4 if n <= 40000 else 1):
             if not audit.resolve(model):
                 break
 

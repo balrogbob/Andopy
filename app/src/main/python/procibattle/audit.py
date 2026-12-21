@@ -236,6 +236,36 @@ def _wpct(x, w, q):
     return float(x[o][min(np.searchsorted(c, q * c[-1]), len(o) - 1)])
 
 
+def _texture_stats(area, mpt, an, good, M, skip, aniso=ANISO, coarse=COARSE):
+    """(stretch share, coarse share, spread) of a mesh's texture: see check()."""
+    ga = area * good
+    gsum = float(ga.sum()) or 1.0
+    stretch = float(ga[an > aniso].sum()) / gsum
+    big = np.sqrt(area * 2) > 0.75  # a stretched tile only shows on a face this big
+    coarse_f = float(ga[(mpt > coarse) & big].sum()) / gsum
+    spreads, wsum = 0.0, 0.0
+    mats = np.array(M, dtype=object)
+    for m in set(M) - set(skip):
+        sel = good & (mats == m)
+        w = area[sel]
+        if w.sum() <= 0 or sel.sum() < 3:
+            continue
+        lo, hi = _wpct(mpt[sel], w, 0.1), _wpct(mpt[sel], w, 0.9)
+        spreads += math.log2(max(hi, 1e-9) / max(lo, 1e-9)) * w.sum()
+        wsum += w.sum()
+    return stretch, coarse_f, (spreads / wsum if wsum else 0.0)
+
+
+def texture_penalty(P, UV, M, skip=(), weight=None):
+    """The points score() takes off for smeared, uneven and coarse texture (not z-fighting).
+    `weight` counts each triangle that many times (a mesh shared by several parts)."""
+    area, mpt, an, good = texture(P, UV, M, skip)
+    if weight is not None:
+        area = area * weight
+    st, co, sp = _texture_stats(area, mpt, an, good, M, skip)
+    return min(25.0, 60.0 * st) + min(20.0, 6.0 * max(0.0, sp - 0.5)) + min(15.0, 30.0 * co)
+
+
 def check(model, layout=None, eps=EPS, aniso=ANISO, coarse=COARSE):
     arr = _arrays(model)
     if arr is None:
@@ -246,22 +276,7 @@ def check(model, layout=None, eps=EPS, aniso=ANISO, coarse=COARSE):
     za, zp, worst = zfight(P, eps)
     area, mpt, an, good = texture(P, UV, M, skip)
     surf = float(area.sum()) or 1.0
-    ga = area * good
-    gsum = float(ga.sum()) or 1.0
-    stretch = float(ga[an > aniso].sum()) / gsum
-    big = np.sqrt(area * 2) > 0.75  # a stretched tile only shows on a face this big
-    coarse_f = float(ga[(mpt > coarse) & big].sum()) / gsum
-    spreads, wsum = 0.0, 0.0
-    mats = np.array(M)
-    for m in set(M) - skip:
-        sel = good & (mats == m)
-        w = area[sel]
-        if w.sum() <= 0 or sel.sum() < 3:
-            continue
-        lo, hi = _wpct(mpt[sel], w, 0.1), _wpct(mpt[sel], w, 0.9)
-        spreads += math.log2(max(hi, 1e-9) / max(lo, 1e-9)) * w.sum()
-        wsum += w.sum()
-    spread = spreads / wsum if wsum else 0.0
+    stretch, coarse_f, spread = _texture_stats(area, mpt, an, good, M, skip, aniso, coarse)
     rep = {"tris": len(M), "materials": len(set(M)), "surface": surf, "zfight": za, "zpairs": zp,
            "zfight_frac": za / surf, "stretch_frac": stretch, "coarse_frac": coarse_f, "spread": spread,
            "worst": [(M[i], M[j], a, P[i].mean(axis=0).round(3).tolist()) for i, j, a in worst[:8]]}
