@@ -1799,6 +1799,12 @@ def test_ironvale_watch():
     def piloting(view, g):
         cmd = g["game"]
         seen["pilot"] = cmd.state
+        seen["heading0"] = cmd.pilot.heading
+
+    def turned(view, g):
+        cmd = g["game"]
+        # D turns the titan right: on screen, right of +z is -x, so the heading falls (as in every game)
+        seen["turn_d"] = ((cmd.pilot.heading - seen["heading0"] + 180) % 360) - 180
 
     def stood(view, g):
         cmd = g["game"]
@@ -1806,13 +1812,14 @@ def test_ironvale_watch():
 
     r = harness.run("ironvale_watch.py", frames=320, size=(960, 540),
                     save={200: shot("ironvale_watch.png")},
-                    script={60: [aboard], 198: [piloting], 220: [("keydown", "f")], 222: [("keyup", "f")],
-                            300: [stood]})
+                    script={60: [aboard], 198: [piloting], 199: [("keydown", "d")], 214: [("keyup", "d")],
+                            216: [turned], 220: [("keydown", "f")], 222: [("keyup", "f")], 300: [stood]})
     check("ironvale ran", r.frames == 320)
     check("ironvale: starts aboard on the bridge", seen.get("start") == ("aboard", "Bridge"))
     check("ironvale: eight decks", len(seen.get("decks", [])) == 8)
     check("ironvale: the command chair is a seat", seen.get("seat") == 1)
     check("ironvale: the chair hands over the controls", seen.get("pilot") == "pilot")
+    check("ironvale: D turns the titan right", seen.get("turn_d", 0) < -0.5)
     check("ironvale: the frame is drawn", busy(shot("ironvale_watch.png")) > 10)
     check("ironvale: F gets up, back on the bridge", seen.get("stood") == ("aboard", "Bridge"))
 
@@ -2958,6 +2965,33 @@ def test_saltreach_isles():
         seen["airborne_heard"] = any(line in g["CONTROL"]["takeoff"] for _, line in game.radio.asked)
         game.view = 1
 
+    def by_hand(view, g):
+        """The floatplane flown on the keys: W opens the throttle, the up arrow lifts it off and climbs,
+        the right arrow banks right and turns right on screen (the heading falls), the left one back."""
+        game = g["game"]
+        game.board("floatplane")
+        game.auto = False
+        g["keys"].update({"w", "up"})
+        for _ in range(int(90 * 30)):
+            game.step(1 / 30)
+            if game.me.altitude > 25:
+                break
+        g["keys"].discard("up")
+        seen["hand_climb"] = (game.me.state, game.me.altitude > 25)
+        h0 = game.heading()
+        g["keys"].add("right")
+        for _ in range(int(3 * 30)):
+            game.step(1 / 30)
+        g["keys"].discard("right")
+        seen["hand_right"] = (((game.heading() - h0 + 180) % 360) - 180 < -5, game.me.roll < -5)
+        h0 = game.heading()
+        g["keys"].add("left")
+        for _ in range(int(5 * 30)):
+            game.step(1 / 30)
+        g["keys"].discard("left")
+        g["keys"].discard("w")
+        seen["hand_left"] = ((game.heading() - h0 + 180) % 360) - 180 > 5
+
     def crash(view, g):
         game = g["game"]
         game.board("light_heli")
@@ -2985,7 +3019,8 @@ def test_saltreach_isles():
     r = harness.run("saltreach_isles.py", frames=30, size=(960, 600),
                     save={2: shot("saltreach_menu.png"), 6: shot("saltreach_boat.png"), 10: shot("saltreach_heli.png"),
                           16: shot("saltreach_floatplane.png"), 24: shot("saltreach_paused.png")},
-                    script={3: [start], 5: [sail], 8: [heli], 12: [floatplane], 18: [crash], 26: [resume]})
+                    script={3: [start], 5: [sail], 8: [heli], 12: [floatplane], 14: [by_hand], 18: [crash],
+                            26: [resume]})
     if os.environ.get("ANDOPY_TEST_VERBOSE"):
         print(seen)
     check("saltreach ran", r.frames == 30)
@@ -3011,6 +3046,9 @@ def test_saltreach_isles():
     for name in ("saltreach_menu.png", "saltreach_boat.png", "saltreach_heli.png", "saltreach_floatplane.png",
                  "saltreach_paused.png"):
         check(f"saltreach: {name} is drawn", busy(shot(name)) > 10)
+    check("saltreach: the up arrow lifts the floatplane off and climbs", seen.get("hand_climb") == ("flying", True))
+    check("saltreach: the right arrow banks and turns right", seen.get("hand_right") == (True, True))
+    check("saltreach: the left arrow turns left", seen.get("hand_left") is True)
 
 
 def test_slow_loading():

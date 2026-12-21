@@ -275,7 +275,7 @@ class Pilot:
             ahead = keys.axis(("s", "down"), ("w", "up")) - sy
             turn = keys.axis(("a", "left"), ("d", "right")) + sx
             ahead, turn = max(-1.0, min(1.0, ahead)), max(-1.0, min(1.0, turn))
-            self.heading = (self.heading + turn * 14.0 * dt) % 360.0
+            self.heading = (self.heading - turn * 14.0 * dt) % 360.0   # right is +turn: yaw falls, as elsewhere
             if abs(ahead) > 0.15:
                 speed = self.walk_speed * (ahead if ahead > 0 else ahead * 0.5)
                 f = self.forward()
@@ -400,7 +400,7 @@ class Pilot:
             if not e.alive:
                 continue
             dx, dz = e.x - self.x, e.z - self.z
-            rx = dx * math.cos(hd) - dz * math.sin(hd)
+            rx = dz * math.sin(hd) - dx * math.cos(hd)     # to the right of the heading: (-cos, sin)
             rz = dx * math.sin(hd) + dz * math.cos(hd)
             d = math.hypot(rx, rz) * k
             if d < size / 2:
