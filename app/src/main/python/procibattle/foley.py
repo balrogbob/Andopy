@@ -19,11 +19,12 @@ squeaks, roars, grunts, bellows, screeches, honks and death cries),
 work (picks on rock, chopping, digging, the anvil, quenching, bellows,
 sawing, bubbling, pouring, grinding, snipping, milking, harvesting, crafting chimes)
 and farm animals (moo, baa, cluck, snort), pets (bark, whine, meow, purr,
-chirp, squawk), platformer sounds (jump, stomp,
+chirp, squawk), sports (ball_bounce, ball_kick, bat_crack, racket_hit,
+puck_hit, whistle, net_swish, weights_clank), platformer sounds (jump, stomp,
 bump, spring, gem), table sounds (card_flip, card_slide, shuffle,
 piece_tap, dice_roll, chips, match_chime), jingles, thunder (a close crack
 and roll, and a far rumble), and ambient loops (dungeon, cave, forest, night, rain, rain on a roof, wind, river, tavern, fire, battle,
-farm, forge, mine).
+farm, forge, mine, a crowd at a match).
 """
 
 import numpy as np
@@ -1259,6 +1260,108 @@ def squawk(rng, pitch=1.0):
 PET_SOUNDS = {"bark": bark, "whine": whine, "meow": meow, "purr": purr, "chirp": chirp, "squawk": squawk}
 
 
+# --------------------------------------------------------------------------- sports
+
+def ball_bounce(rng, pitch=1.0):
+    """An inflated ball on a hard court: a hollow, ringing boing with a slap at the front."""
+    p = _vary(rng, pitch)
+    d = 0.35
+    t = _t(d)
+    body = osc(np.geomspace(240 * p, 180 * p, len(t))) * np.exp(-t / 0.05)
+    shell = ring([620 * p, 1130 * p], d, [0.03, 0.02], [0.4, 0.2], rng)
+    slap = _sfx.bandpass(noise(0.02, rng), 800, 4000) * 0.6
+    return normalize(body + shell + place(d, (0.0, slap)), 0.85)
+
+
+def ball_kick(rng, pitch=1.0):
+    """A boot meeting a football: a deep, dull thump and a puff of air."""
+    p = _vary(rng, pitch)
+    d = 0.3
+    t = _t(d)
+    thump = osc(np.geomspace(150 * p, 70 * p, len(t))) * np.exp(-t / 0.045)
+    puff = low(noise(d, rng, "pink"), 1400) * np.exp(-t / 0.03) * 0.7
+    return normalize(thump + puff, 0.9)
+
+
+def bat_crack(rng, pitch=1.0):
+    """A wooden bat hitting the ball square: a sharp, bright crack with a woody ring."""
+    p = _vary(rng, pitch)
+    d = 0.4
+    t = _t(d)
+    crack = _sfx.bandpass(noise(d, rng), 1500 * p, 7000 * p) * np.exp(-t / 0.012)
+    wood = ring([480 * p, 1220 * p, 2050 * p], d, [0.05, 0.03, 0.02], [0.6, 0.4, 0.25], rng)
+    return normalize(reverb(crack + wood * 0.5, rng, 0.25, 0.25, 0.2), 0.9)
+
+
+def racket_hit(rng, pitch=1.0):
+    """A ball off a racket's strings: a tight pock with a twang."""
+    p = _vary(rng, pitch)
+    d = 0.25
+    t = _t(d)
+    pock = osc(np.geomspace(900 * p, 500 * p, len(t))) * np.exp(-t / 0.012)
+    twang = osc(1600 * p * (1 + 0.01 * np.sin(2 * np.pi * 30 * t))) * np.exp(-t / 0.04) * 0.25
+    return normalize(pock + twang + place(d, (0.0, _sfx.highpass(noise(0.008, rng), 3000) * 0.4)), 0.8)
+
+
+def puck_hit(rng, pitch=1.0):
+    """A stick slapping a puck on ice: a hard clack and the hiss of the slide."""
+    p = _vary(rng, pitch)
+    d = 0.6
+    t = _t(d)
+    clack = _sfx.bandpass(noise(d, rng), 1200 * p, 6000 * p) * np.exp(-t / 0.008)
+    knock = ring([700 * p, 1900 * p], d, [0.02, 0.015], [0.5, 0.3], rng)
+    slide = high(noise(d, rng), 4000) * np.exp(-t / 0.25) * 0.15
+    return normalize(clack + knock + slide, 0.9)
+
+
+def whistle(rng, pitch=1.0):
+    """A referee's pea whistle: a shrill, warbling blast."""
+    p = _vary(rng, pitch, 0.03)
+    d = rng.uniform(0.45, 0.7)
+    t = _t(d)
+    trill = 1 + 0.06 * np.sign(np.sin(2 * np.pi * 38 * t))
+    tone = osc(3100 * p * trill) + 0.15 * osc(6200 * p * trill)
+    breath = high(noise(d, rng), 5000) * 0.12
+    return normalize((tone + breath) * env(d, 0.01, d - 0.08, release=0.06), 0.7)
+
+
+def net_swish(rng, pitch=1.0):
+    """A ball dropping clean through a net: a soft, quick rustle."""
+    d = 0.4
+    t = _t(d)
+    rustle = _sfx.bandpass(noise(d, rng), 2500 * pitch, 9000 * pitch) * np.sin(np.pi * np.clip(t / 0.3, 0, 1)) ** 2
+    return normalize(rustle * (1 + 0.3 * np.sin(2 * np.pi * 25 * t)), 0.6)
+
+
+def weights_clank(rng, pitch=1.0):
+    """Iron plates set down on a rack: a heavy clank and a ringing rattle."""
+    p = _vary(rng, pitch)
+    d = 0.7
+    out = ring([310 * p, 760 * p, 1470 * p, 2390 * p], d, [0.25, 0.15, 0.08, 0.05], [1.0, 0.6, 0.4, 0.2], rng)
+    rattle = place(d, (0.06, ring([420 * p, 1010 * p], 0.4, [0.1, 0.05], [0.4, 0.2], rng)))
+    out = out[:len(rattle)] + rattle[:len(out)]
+    thud = osc(np.geomspace(110 * p, 60 * p, len(out))) * np.exp(-np.arange(len(out)) / RATE / 0.05)
+    return normalize(out + thud, 0.85)
+
+
+def amb_crowd(rng, pitch=1.0):
+    """A crowd at a match: a steady roar of voices, rising in cheers now and then, and claps."""
+    s = AMBIENT_SECONDS + 0.5
+    murmur = band(noise(s, rng, "pink"), 700, 500) * (0.5 + 0.3 * swell(rng, s, 0.3, 0.6))
+    cheer_env = np.zeros(_n(s))
+    for _ in range(3):
+        i, w = int(rng.uniform(0, s - 2.5) * RATE), _n(rng.uniform(1.5, 2.5))
+        cheer_env[i:i + w] += np.sin(np.pi * np.linspace(0, 1, w)) ** 2
+    cheers = band(noise(s, rng, "pink"), 1100, 700) * cheer_env * 0.8
+    claps = _events(s, rng, 60, lambda r: _sfx.bandpass(noise(0.015, r), 1000, 5000) * r.uniform(0.05, 0.15))
+    return _loop(murmur + cheers + claps)
+
+
+SPORT_SOUNDS = {"ball_bounce": ball_bounce, "ball_kick": ball_kick, "bat_crack": bat_crack,
+                "racket_hit": racket_hit, "puck_hit": puck_hit, "whistle": whistle, "net_swish": net_swish,
+                "weights_clank": weights_clank, "amb_crowd": amb_crowd}
+
+
 SOUNDS = {
     "sword_swing": sword_swing, "sword_hit": sword_hit, "blunt_hit": blunt_hit, "flesh_hit": flesh_hit,
     "shield_block": shield_block, "bow_shot": bow_shot, "arrow_hit": arrow_hit, "trap_spikes": trap_spikes,
@@ -1277,7 +1380,7 @@ SOUNDS = {
     "amb_night": amb_night, "amb_rain": amb_rain, "amb_rain_roof": amb_rain_roof, "amb_wind": amb_wind,
     "amb_river": amb_river, "thunder": thunder, "thunder_far": thunder_far,
     "amb_tavern": amb_tavern, "amb_fire": amb_fire, "amb_battle": amb_battle,
-    **WORK_SOUNDS, **PLATFORM_SOUNDS, **TABLE_SOUNDS, **PET_SOUNDS,
+    **WORK_SOUNDS, **PLATFORM_SOUNDS, **TABLE_SOUNDS, **PET_SOUNDS, **SPORT_SOUNDS,
 }
 LOOPING = {name for name in SOUNDS if name.startswith("amb_")}
 

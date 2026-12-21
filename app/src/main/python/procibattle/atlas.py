@@ -1045,9 +1045,15 @@ SPORTS_SLOTS = [
     # the racing kit's (sportstex.py)
     "race_kerb", "chequer", "armco", "tyre_wall", "carbon", "track_dirt", "race_numbers",
     "race_red", "race_blue", "race_green", "race_orange", "race_purple", "race_silver",
+    # sports equipment (kits/sportsgear.py)
+    "ball_orange", "ball_leather", "ball_white", "felt_yellow", "bowling_swirl", "rubber_black", "grip_tape",
+    "foam_mat", "string_bed",
 ]
 
 SPORTS_COLOURS = {
+    "ball_orange": (214, 104, 40), "ball_leather": (120, 66, 36), "ball_white": (238, 234, 224),
+    "felt_yellow": (206, 222, 70), "bowling_swirl": (40, 60, 140), "rubber_black": (32, 32, 34),
+    "grip_tape": (28, 28, 30), "foam_mat": (40, 90, 160), "string_bed": (236, 236, 228),
     "turf": (70, 140, 60), "infield_dirt": (176, 120, 80), "clay_court": (196, 100, 60), "rink_ice": (226, 236, 242),
     "court_blue": (50, 100, 160), "court_green": (60, 130, 90), "pool_water": (70, 170, 210),
     "pool_lining": (150, 210, 226), "stadium_seats": (40, 80, 150), "crowd": (120, 100, 90), "jumbotron": (20, 22, 30),
@@ -1080,7 +1086,7 @@ SPORTS = register_layout(Layout(
              "gym_floor", "lockers", "pennant", "turf", "stadium_seats", "crowd", "jumbotron", "ad_board",
              "team_crest", "rink_boards", "yard_numbers", "stadium_sign", "lane_lines", "pool_lining",
              "race_kerb", "chequer", "armco", "tyre_wall", "carbon", "race_numbers"},
-    cutout={"chainlink", "netting", "net_white", "crowd", "yard_numbers"}))
+    cutout={"chainlink", "netting", "net_white", "crowd", "yard_numbers", "string_bed"}))
 
 
 # --------------------------------------------------------------------------- hospitals and emergency stations
@@ -1503,6 +1509,10 @@ TABLETOP_COLOURS = {
     "hex_mountain": (130, 126, 120), "hex_field": (220, 190, 90), "hex_desert": (226, 200, 140),
     "hex_water": (50, 110, 180), "hex_snow": (236, 240, 244),
     "stone_white": (236, 234, 226), "stone_black": (30, 30, 34), "leather": (110, 60, 36), "paper": (240, 236, 222),
+    # instruments (procibattle.kits.instruments)
+    "spruce_top": (226, 196, 140), "rosewood": (84, 40, 30), "sunburst": (150, 80, 30), "piano_keys": (236, 232, 220),
+    "piano_black": (20, 20, 24), "drum_head": (234, 228, 212), "drum_shell": (160, 30, 40), "cymbal": (200, 160, 80),
+    "nickel": (200, 202, 206), "speaker_cloth": (40, 40, 44), "bellows_pleat": (120, 30, 40),
 }
 TABLETOP_SLOTS = list(TABLETOP_COLOURS)
 
@@ -1510,7 +1520,7 @@ TABLETOP = register_layout(Layout(
     "tabletop", TABLETOP_SLOTS, 8, 8, TABLETOP_COLOURS,
     graphic={"chess_board", "draughts_board", "go_board", "track_board", "hex_board", "pips_ivory", "pips_red",
              "numbers_ivory", "numbers_blue", "card_face", "card_back", "chip_red", "chip_blue", "chip_green",
-             "chip_black", "paper"}))
+             "chip_black", "paper", "piano_keys", "bellows_pleat", "sunburst", "cymbal"}))
 
 
 # --------------------------------------------------------------------------- coast: sea life, reefs, beaches
