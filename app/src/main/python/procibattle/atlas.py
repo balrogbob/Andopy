@@ -2394,3 +2394,65 @@ BAZAAR = register_layout(Layout(
     graphic={"crate", "barrel", "thatch", "logs", "log_end", "zellige", "lattice_screen", "cedar_door",
              "arch_stone", "awning_blue", "awning_red", "carpet_star", "kilim", "rug", "mosaic", "brass_tray",
              "lamp_glass", "pottery_blue", "dome_tile"}))
+
+
+# --------------------------------------------------------------------------- works (industry, sewers and metro, military base)
+
+# shared with the other layouts (painted the same way)
+WORKS_SHARED = [
+    "rock", "stone", "gravel", "dirt", "grass", "sand", "mud", "water", "planks", "dark_wood", "rope", "canvas",
+    "iron", "metal", "steel", "rust", "crate", "barrel", "sacks", "leaves", "bark", "dry_grass",
+    "char", "fire", "glow", "paint_black", "paint_white", "paint_red", "paint_yellow", "paint_orange",
+    "glass", "rubber", "tyre", "paint_blue", "coal", "container_red", "container_blue", "container_green",
+    # industry
+    "concrete", "cast_concrete", "streaked_concrete", "asphalt", "wet_asphalt", "brick", "soot_brick", "roof_tar",
+    "corrugated_rust", "corrugated_alu", "chainlink", "hazard", "tread_plate", "plate_bolted", "grate", "vent",
+    "pipe_run", "cable_bundle", "tarp_blue", "tank_silver", "barrel_steel", "window_old", "office_glass", "oil",
+    "graffiti", "gunmetal",
+    # sewers and metro
+    "sewer_brick", "wet_stone", "sludge", "slime", "moss", "rail_steel", "sleeper", "ballast", "wall_tile",
+    "floor_tile", "light_panel", "train_window", "platform_edge",
+    # military
+    "sandbag", "camo_net", "matte_olive", "cloth_olive", "radar_screen", "warning_stencil",
+    # what the beast rigs are made of
+    "fur_grey", "fur_dark", "fur_brown", "hide", "claw", "maw", "eye_yellow", "scales_olive",
+    "feather_pigeon",
+]
+
+# the works layout's own (workstex.py)
+WORKS_COLOURS = {
+    # industry
+    "sawtooth_glass": (150, 176, 186), "shutter_door": (150, 154, 156), "dock_bumper": (30, 30, 30),
+    "stack_bands": (200, 70, 50), "cooling_concrete": (176, 172, 164), "lagging": (190, 192, 190),
+    "crane_yellow": (230, 180, 40), "slag": (90, 80, 76), "scrap_metal": (120, 100, 86),
+    "molten": (255, 150, 40), "yard_concrete": (150, 148, 140), "gauge_panel": (70, 90, 80),
+    "conveyor_belt": (40, 40, 42), "cement_dust": (196, 192, 184),
+    # sewers and metro
+    "sewer_water": (80, 84, 60), "outfall_stain": (110, 96, 60), "tunnel_lining": (130, 128, 122),
+    "metro_tile": (226, 220, 200), "metro_car": (180, 184, 188),
+    "metro_seat": (60, 70, 120), "third_rail": (200, 160, 40), "signal_lamp": (90, 220, 120),
+    # military
+    "camo_woodland": (80, 90, 60), "camo_desert": (190, 170, 120), "armour_plate": (76, 82, 60),
+    "track_link": (70, 66, 60), "hesco": (176, 160, 120), "razor_wire": (170, 172, 176),
+    "ammo_box": (80, 88, 56), "target_rings": (230, 226, 210), "tent_khaki": (170, 150, 100),
+    "army_blanket": (100, 100, 96), "locker_green": (90, 104, 80), "parade_ground": (110, 110, 112),
+    "concrete_bunker": (140, 136, 126), "rat_fur": (110, 100, 92),
+}
+WORKS_SLOTS = WORKS_SHARED + list(WORKS_COLOURS)
+
+
+def _works_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in WORKS_SHARED and k not in out})
+    out.update(WORKS_COLOURS)
+    return out
+
+
+WORKS = register_layout(Layout(
+    "works", WORKS_SLOTS, 8, 16, _works_colours(),
+    unlit={"glow", "fire", "molten", "signal_lamp", "light_panel", "radar_screen"},
+    graphic={"crate", "barrel", "hazard", "warning_stencil", "graffiti", "stack_bands", "container_red",
+             "container_blue", "container_green", "dock_bumper", "gauge_panel", "platform_edge", "metro_seat",
+             "target_rings", "shutter_door", "ammo_box", "metro_tile"},
+    cutout={"chainlink", "razor_wire"}))
