@@ -1702,6 +1702,62 @@ JUNGLE = register_layout(Layout(
              "hyacinth", "shelf_fungus", "bamboo", "corrugated_rust"}))
 
 
+# --------------------------------------------------------------------------- upland: grassland, savanna and mountains
+
+UPLAND_SHARED = [
+    "rock", "stone", "gravel", "dirt", "grass", "sand", "mud", "water", "moss", "lichen", "snow", "ice", "planks",
+    "logs", "log_end", "oak", "dark_wood", "weathered", "thatch", "hay", "rope", "canvas", "leather", "cloth_red",
+    "cloth_blue", "iron", "metal", "rust", "galvanised", "crate", "barrel", "sacks", "bark", "bark_dark", "leaves",
+    "leaves_dark", "leaves_light", "pine_dark", "needles", "flowers", "bloom", "twigs", "dry_grass", "cracked_earth",
+    "trail", "bone", "char", "fire", "glow", "paint_black", "paint_white", "paint_red", "paint_yellow", "glass",
+    "ashlar", "brass",
+    # what the beast rigs are made of
+    "fur_grey", "fur_black", "fur_white", "fur_tawny", "fur_dark", "fur_sand", "fur_brown", "fur_cream",
+    "fur_spotted", "hide", "hide_grey", "horn", "claw", "maw", "membrane", "eye_yellow", "eye_red", "feathers",
+]
+
+# the upland layout's own (uplandtex.py)
+UPLAND_COLOURS = {
+    # grassland and savanna
+    "savanna_grass": (196, 168, 96), "prairie_grass": (150, 160, 80), "red_earth": (164, 90, 56),
+    "termite_clay": (178, 110, 70), "acacia_bark": (110, 96, 78), "acacia_leaf": (96, 128, 56),
+    "baobab_bark": (150, 130, 112), "euphorbia": (80, 120, 70), "thorn_scrub": (120, 104, 70),
+    "seed_heads": (210, 190, 130), "wildflower_mix": (140, 150, 70), "aloe": (110, 140, 100),
+    "thistle": (150, 110, 170), "waterhole": (84, 86, 62), "daub": (196, 160, 120), "kraal_thorn": (110, 90, 66),
+    # grassland animals
+    "coat_zebra": (230, 228, 220), "coat_giraffe": (210, 170, 110), "coat_wildebeest": (100, 96, 92),
+    "coat_antelope": (190, 130, 76), "hide_elephant": (130, 126, 120), "coat_bison": (86, 60, 40),
+    "mane_lion": (150, 96, 50), "coat_hyena": (170, 150, 110),
+    # mountains
+    "granite": (150, 148, 144), "granite_dark": (96, 96, 98), "limestone": (196, 190, 176), "strata": (150, 136, 120),
+    "scree": (134, 130, 124), "slate": (84, 88, 96), "alpine_turf": (100, 130, 66), "firn": (226, 232, 238),
+    "glacier": (170, 210, 230), "pine_bark": (110, 76, 56), "larch_needles": (150, 160, 60), "juniper": (60, 90, 70),
+    "alpine_flowers": (110, 140, 70), "gentian": (40, 70, 200), "star_flower": (230, 230, 220),
+    "heather": (150, 80, 130), "cushion_plant": (200, 120, 160), "tussock": (170, 160, 100),
+    "shingles": (120, 96, 72), "hut_timber": (90, 70, 54), "drystone": (140, 136, 128),
+    "trail_marker": (200, 60, 50),
+    # mountain animals
+    "coat_goat": (230, 226, 214), "coat_yak": (60, 46, 38), "coat_ibex": (150, 120, 86),
+    "coat_marmot": (150, 116, 80), "coat_snow_leopard": (200, 200, 196), "feather_eagle": (90, 64, 44),
+}
+UPLAND_SLOTS = UPLAND_SHARED + list(UPLAND_COLOURS)
+
+
+def _upland_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in UPLAND_SHARED and k not in out})
+    out.update(UPLAND_COLOURS)
+    return out
+
+
+UPLAND = register_layout(Layout(
+    "upland", UPLAND_SLOTS, 8, 16, _upland_colours(),
+    unlit={"glow", "fire"},
+    graphic={"crate", "barrel", "thatch", "logs", "log_end", "ashlar", "coat_zebra", "coat_giraffe", "coat_hyena",
+             "coat_snow_leopard", "gentian", "thistle", "star_flower", "trail_marker", "shingles", "drystone"}))
+
+
 # --------------------------------------------------------------------------- caves
 
 # shared with the other layouts (painted the same way)

@@ -229,7 +229,7 @@ def painter_for(name):
     from . import beasttex, cybertex, dungeontex, folktex, kittex, moderntex, naturetex, sitetex, towntex
     from . import alientex, emergencytex, malltex, megatex, schooltex, shiptex, spacetex, sportstex, tombtex, urbantex
     from . import (arcadetex, cavetex, frosttex, garagetex, hangartex, heritagetex, jungletex, leisuretex,
-                   pantrytex, pennanttex, railtex, salvagetex, seatex, tabletex)
+                   pantrytex, pennanttex, railtex, salvagetex, seatex, tabletex, uplandtex)
     painter = (kittex.PAINTERS.get(name) or urbantex.PAINTERS.get(name) or sitetex.PAINTERS.get(name)
                or towntex.PAINTERS.get(name) or naturetex.PAINTERS.get(name) or cybertex.PAINTERS.get(name)
                or folktex.PAINTERS.get(name) or dungeontex.PAINTERS.get(name) or beasttex.PAINTERS.get(name)
@@ -244,7 +244,7 @@ def painter_for(name):
                or heritagetex.PAINTERS.get(name) or pennanttex.PAINTERS.get(name)
                or arcadetex.PAINTERS.get(name) or leisuretex.PAINTERS.get(name)
                or pantrytex.PAINTERS.get(name) or garagetex.PAINTERS.get(name)
-               or hangartex.PAINTERS.get(name))
+               or hangartex.PAINTERS.get(name) or uplandtex.PAINTERS.get(name))
     return painter
 
 
