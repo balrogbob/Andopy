@@ -6,8 +6,10 @@ screen, advertising boards (four invented brands, one per band: see
 AD_BANDS), team crests (four invented teams, one per quarter: see
 CREST_QUADS), the dasher boards of a rink, the yard numbers of a
 football field (one per band: see NUMBER_BANDS), white netting (cut-out),
-padding, a stadium's name board (four invented grounds: see SIGN_BANDS)
-and beach-volleyball sand. Needs numpy.
+padding, a stadium's name board (four invented grounds: see SIGN_BANDS),
+beach-volleyball sand, and the sports equipment's ball skins (pebbled
+orange and leather, white, tennis felt, bowling resin), black rubber,
+grip tape, a gym mat's vinyl and a racket's strings (cut-out). Needs numpy.
 
 Each painter takes the tile size and a numpy Generator and returns an
 n x n x 3 float image (u right, v down), or n x n x 4 for cut-outs.
@@ -17,8 +19,9 @@ Names are made up from syllables; no real teams, leagues, brands or logos.
 import numpy as np
 
 from . import atlas
-from .malltex import SYLLABLES, _rgba
-from .noise import fbm, mix, rgb, shade, speckle, value_noise_aniso
+from .lettering import made_up_name, small_print
+from .malltex import _rgba
+from .noise import fbm, mix, rgb, shade, speckle, value_noise_aniso, worley
 from .urbantex import _fill, _text, _xy
 
 S = atlas.SPORTS_COLOURS
@@ -32,7 +35,6 @@ TEAM_COLOURS = [((30, 60, 130), (250, 200, 50)), ((150, 20, 30), (245, 245, 240)
 GROUND_WORDS = ["FIELD", "PARK", "ARENA", "STADIUM"]
 _AD_COLOURS = [((220, 30, 40), (255, 255, 255)), ((20, 40, 100), (250, 210, 60)), ((30, 150, 90), (250, 250, 250)),
                ((250, 140, 20), (30, 30, 40))]
-_AD_WORDS = ["COLA", "BANK", "AUTO", "SPORT", "AIR", "TECH", "FOODS", "MOBILE"]
 
 
 def _base(n, name):
@@ -43,8 +45,8 @@ def _rect(x, y, x0, y0, x1, y1):
     return (x >= x0) & (x < x1) & (y >= y0) & (y < y1)
 
 
-def _name(rng, k=2):
-    return "".join(SYLLABLES[int(rng.integers(len(SYLLABLES)))] for _ in range(k))[:7]
+def _name(rng, k=2, limit=7):
+    return made_up_name(rng, k, limit)
 
 
 def _star(x, y, cx, cy, r):
@@ -205,8 +207,8 @@ def jumbotron(n, rng):
     out[_rect(x, y, 0.04, 0.74, 0.3, 0.95)] = a
     out[_rect(x, y, 0.7, 0.74, 0.96, 0.95)] = b
     _text(out, f"{int(rng.integers(0, 5))} - {int(rng.integers(0, 5))}", (250, 250, 250), 0.5, 0.845, 0.34, 0.15)
-    _text(out, _name(rng)[:4], (250, 250, 250), 0.17, 0.845, 0.22, 0.1)
-    _text(out, _name(rng)[:4], (250, 250, 250), 0.83, 0.845, 0.22, 0.1)
+    _text(out, _name(rng, 1, 3), (250, 250, 250), 0.17, 0.845, 0.24, 0.1)
+    _text(out, _name(rng, 1, 3), (250, 250, 250), 0.83, 0.845, 0.24, 0.1)
     dots = ((x * 64) % 1 < 0.15) | ((y * 64) % 1 < 0.15)
     out[dots] *= 0.8
     return out
@@ -225,7 +227,7 @@ def ad_board(n, rng):
         out[region & (np.hypot(x - 0.1, (y - cy) * 1.2) < 0.07)] = fg
         out[region & (np.hypot(x - 0.1, (y - cy) * 1.2) < 0.035)] = bg
         _text(out, _name(rng), fg, 0.48, cy, 0.5, 0.15)
-        _text(out, _AD_WORDS[int(rng.integers(len(_AD_WORDS)))], fg, 0.85, cy, 0.2, 0.09)
+        small_print(out, (0.76, cy - 0.05, 0.96, cy + 0.05), fg, rng, lines=2)     # the strapline
     return out
 
 
@@ -247,7 +249,9 @@ def team_crest(n, rng):
             out[shield & (np.abs(lx - ly * 0.6 - 0.2) < 0.07)] = fg
         else:
             out[shield & _star(lx, ly, 0.5, 0.33, 0.14)] = fg
-        _text(out, _name(rng)[:3], fg, (u0 + u1) / 2, v0 + 0.64 * (v1 - v0), 0.26, 0.1)
+        ty = v0 + 0.64 * (v1 - v0)
+        out[shield & (np.abs(y - ty) < 0.07)] = bg      # a plain band for the name, off the stripe and star
+        _text(out, _name(rng)[:3], fg, (u0 + u1) / 2, ty, 0.26, 0.1)
     return out
 
 
@@ -260,9 +264,9 @@ def rink_boards(n, rng):
     out[_rect(x, y, 0, 0.0, 1, 0.06)] = (200, 200, 196)
     for k in range(2):
         bg, fg = _AD_COLOURS[int(rng.integers(4))]
-        x0 = 0.04 + 0.5 * k
-        out[_rect(x, y, x0, 0.28, x0 + 0.42, 0.62)] = bg
-        _text(out, _name(rng), fg, x0 + 0.21, 0.45, 0.36, 0.2)
+        x0 = 0.02 + 0.5 * k
+        out[_rect(x, y, x0, 0.28, x0 + 0.46, 0.62)] = bg
+        _text(out, _name(rng, 2, 6), fg, x0 + 0.23, 0.45, 0.42, 0.2)     # a margin inside the panel
     for _ in range(40):
         px, py = rng.random(), rng.uniform(0.6, 0.86)
         out[np.hypot(x - px, (y - py) * 2) < 0.006] = (40, 40, 44)
@@ -311,8 +315,8 @@ def stadium_sign(n, rng):
         out[region & ((y - v0 < 0.012) | (v1 - y < 0.012))] = fg
         cy = (v0 + v1) / 2
         out[region & _star(x, y, 0.1, cy, 0.07)] = fg
-        _text(out, _name(rng), fg, 0.56, cy - 0.04, 0.74, 0.11)
-        _text(out, GROUND_WORDS[i], fg, 0.56, cy + 0.07, 0.6, 0.07)
+        _text(out, _name(rng), fg, 0.58, cy - 0.047, 0.7, 0.095)     # clear of the rules and each other
+        _text(out, GROUND_WORDS[i], fg, 0.58, cy + 0.055, 0.7, 0.08)
     return out
 
 
@@ -411,6 +415,82 @@ def race_numbers(n, rng):
     return out
 
 
+# --------------------------------------------------------------------------- sports equipment
+
+def _pebbled(n, rng, name, depth=0.16):
+    """A grained ball skin: small raised pebbles catching the light."""
+    f1, _, _ = worley(n, 18, rng)
+    bumps = np.clip(1 - f1 * 1.6, 0, 1)
+    return shade(_base(n, name), 0.86 + depth * bumps + 0.06 * fbm(n, rng, 4, 3))
+
+
+def ball_orange(n, rng):
+    """A basketball's pebbled orange rubber (the black seams are the model's)."""
+    return np.clip(_pebbled(n, rng, "ball_orange") + speckle(n, rng, 4)[:, :, None], 0, 255)
+
+
+def ball_leather(n, rng):
+    """Brown pebbled leather: gridiron balls, medicine balls, gloves."""
+    return np.clip(_pebbled(n, rng, "ball_leather", 0.22) + speckle(n, rng, 5)[:, :, None], 0, 255)
+
+
+def ball_white(n, rng):
+    """Smooth white ball leather with a faint grain and scuffs."""
+    out = shade(_base(n, "ball_white"), 0.95 + 0.06 * fbm(n, rng, 6, 4))
+    scuff = fbm(n, rng, 6, 3, stretch=(1, 3)) > 0.8
+    out[scuff] *= 0.97
+    return np.clip(out + speckle(n, rng, 3)[:, :, None], 0, 255)
+
+
+def felt_yellow(n, rng):
+    """A tennis ball's fuzzy yellow-green felt: soft, fibrous noise."""
+    out = shade(_base(n, "felt_yellow"), 0.88 + 0.16 * fbm(n, rng, 16, 3))
+    return np.clip(out + speckle(n, rng, 14)[:, :, None], 0, 255)
+
+
+def bowling_swirl(n, rng):
+    """Polished resin swirled with lighter veins, a glossy highlight band."""
+    x, y = _xy(n)
+    warp = fbm(n, rng, 3, 4)
+    vein = np.abs(np.sin((x + y + 1.8 * warp) * np.pi * 3)) ** 6
+    out = mix(_base(n, "bowling_swirl"), rgb((120, 150, 220)), vein * 0.55)
+    return np.clip(shade(out, 0.92 + 0.12 * (1 - y)), 0, 255)
+
+
+def rubber_black(n, rng):
+    """Matt black rubber: weight plates, pucks, handles. Fine grain, no shine."""
+    out = shade(_base(n, "rubber_black"), 0.9 + 0.2 * fbm(n, rng, 10, 3))
+    return np.clip(out + speckle(n, rng, 6)[:, :, None], 0, 255)
+
+
+def grip_tape(n, rng):
+    """Gritty black grip tape: skateboard decks, wrapped handles."""
+    out = shade(_base(n, "grip_tape"), 0.85 + 0.15 * fbm(n, rng, 8, 2))
+    grit = rng.random((n, n)) > 0.9
+    out[grit] = (70, 70, 74)
+    return np.clip(out, 0, 255)
+
+
+def foam_mat(n, rng):
+    """A gym mat's vinyl over foam: a soft sheen and a stitched border."""
+    x, y = _xy(n)
+    out = shade(_base(n, "foam_mat"), 0.92 + 0.08 * fbm(n, rng, 3, 3) + 0.06 * (1 - y))
+    edge = (np.minimum(np.minimum(x, 1 - x), np.minimum(y, 1 - y)) < 0.03)
+    out[edge] *= 0.8
+    return np.clip(out, 0, 255)
+
+
+def string_bed(n, rng):
+    """A racket's strings, cut out: a tight square weave of pale nylon."""
+    x, y = _xy(n)
+    k = 14
+    fx, fy = (x * k) % 1.0, (y * k) % 1.0
+    cord = (fx < 0.16) | (fy < 0.16)
+    over = ((np.floor(x * k) + np.floor(y * k)) % 2 == 0)
+    out = shade(_base(n, "string_bed"), np.where(over & (fx < 0.16), 1.0, 0.85))
+    return _rgba(out, cord)
+
+
 def _paint(name):
     def painter(n, rng):
         x, y = _xy(n)
@@ -429,4 +509,6 @@ _PAINTERS = [_paint(p) for p in RACE_PAINTS[:6]]
 PAINTERS = {f.__name__: f for f in (
     turf, infield_dirt, clay_court, rink_ice, court_blue, court_green, pool_water, pool_lining, lane_lines,
     stadium_seats, crowd, jumbotron, ad_board, team_crest, rink_boards, yard_numbers, net_white, padding,
-    stadium_sign, beach_sand, race_kerb, chequer, armco, tyre_wall, carbon, track_dirt, race_numbers, *_PAINTERS)}
+    stadium_sign, beach_sand, race_kerb, chequer, armco, tyre_wall, carbon, track_dirt, race_numbers, *_PAINTERS,
+    ball_orange, ball_leather, ball_white, felt_yellow, bowling_swirl, rubber_black, grip_tape, foam_mat,
+    string_bed)}

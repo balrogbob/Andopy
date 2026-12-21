@@ -220,6 +220,60 @@ def _tyre_tracks(n, rng):
     return colour, a * 0.7, 0.5 - a * 0.25
 
 
+
+def _hoof_prints(n, rng):
+    """Shod hooves at a walk: a horseshoe's U, toe up the image, two to a tile; tiles along v."""
+    x, y = _grid(n)
+    a = np.zeros((n, n))
+    for side, cy in ((-1, 0.5), (1, -0.5)):
+        cx = side * 0.2
+        outer = _ellipse(x, y, cx, cy, 0.17, 0.2, 0.0, 0.02)
+        inner = _ellipse(x, y, cx, cy, 0.11, 0.14, 0.0, 0.02)
+        heel = np.clip((cy + 0.08 - y) / 0.02, 0, 1)                   # the shoe's U is open at the heel
+        shoe = outer * (1 - inner) * heel
+        frog = _ellipse(x, y, cx, cy + 0.07, 0.035, 0.08, 0.0, 0.02)    # the V in the middle of the hoof
+        sole = outer * 0.25
+        a = np.maximum(a, np.maximum(np.maximum(shoe, frog * 0.6), sole))
+    colour = _col(n, (54, 42, 32))
+    return colour, a * 0.8, 0.5 - a * 0.3
+
+
+def _bike_track(n, rng):
+    """One narrow knobbly tyre's line down the middle (a bicycle or a motorbike); tiles along v."""
+    x, y = _grid(n)
+    wob = np.sin(y * math.pi * 2) * 0.03                              # a rider never holds quite straight
+    band = np.clip((0.1 - np.abs(x - wob)) / 0.02, 0, 1)
+    knobs = (np.sin(y * math.pi * 16) > 0) * 0.45 + 0.55
+    colour = _col(n, (48, 38, 30))
+    return colour, band * knobs * 0.75, 0.5 - band * knobs * 0.25
+
+
+def _tank_treads(n, rng):
+    """Two broad caterpillar tracks with their cross bars, 10 links a tile; tiles along v."""
+    x, y = _grid(n)
+    a = np.zeros((n, n))
+    for cx in (-0.62, 0.62):
+        band = np.clip((0.32 - np.abs(x - cx)) / 0.02, 0, 1)
+        bars = np.clip((np.abs(np.sin(y * math.pi * 10)) - 0.35) * 4, 0, 1)
+        a = np.maximum(a, band * (0.35 + 0.65 * bars))
+    colour = _col(n, (44, 36, 28))
+    return colour, a * 0.8, 0.5 - a * 0.35
+
+
+def _skid_marks(n, rng):
+    """Two black rubber streaks where a car braked hard, darkest where it stopped (the top)."""
+    x, y = _grid(n)
+    a = np.zeros((n, n))
+    swerve = rng.uniform(-0.15, 0.15)
+    for cx in (-0.5, 0.5):
+        path = cx * 0.85 + swerve * (1 - (y + 1) / 2) ** 2
+        band = np.clip((0.12 - np.abs(x - path)) / 0.03, 0, 1)
+        ends = np.clip((0.9 - np.abs(y)) / 0.15, 0, 1)                 # faded in and out, no hard edge
+        a = np.maximum(a, band * ends * np.clip((1 - y) / 1.4, 0.15, 1) * (0.75 + 0.25 * fbm(n, rng, 8, 3)))
+    colour = _col(n, (18, 18, 20))
+    return colour, np.clip(a, 0, 1) * 0.85, 0.5 - a * 0.05
+
+
 def _claw_marks(n, rng):
     x, y = _grid(n)
     a = np.zeros((n, n))
@@ -310,6 +364,10 @@ DECALS = {
     "footprints": (_footprints, 0.8, "ground", "alpha", "v"),
     "paw_prints": (_paw_prints, 0.6, "ground", "alpha", "v"),
     "tyre_tracks": (_tyre_tracks, 2.2, "ground", "alpha", "v"),
+    "hoof_prints": (_hoof_prints, 0.6, "ground", "alpha", "v"),
+    "bike_track": (_bike_track, 0.5, "ground", "alpha", "v"),
+    "tank_treads": (_tank_treads, 3.4, "ground", "alpha", "v"),
+    "skid_marks": (_skid_marks, 2.0, "ground", "alpha", "none"),
     "claw_marks": (_claw_marks, 0.8, "wall", "alpha", "none"),
     "rune_circle": (_rune_circle, 3.0, "ground", "additive", "none"),
     "slime": (_slime, 1.2, "ground", "alpha", "none"),

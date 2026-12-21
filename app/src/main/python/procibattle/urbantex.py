@@ -12,7 +12,7 @@ import math
 import numpy as np
 
 from . import atlas, signs
-from .noise import fbm, mix, palette, rgb, shade, speckle, worley
+from .noise import fbm, mix, palette, rgb, shade, speckle
 
 SHOP_WORDS = ["CAFE", "BAKERY", "BOOKS", "DINER", "HOTEL", "PHARMACY", "BARBER", "GROCER", "TOYS", "FLOWERS",
               "BANK", "CINEMA", "PIZZA", "NOODLES", "RECORDS", "HARDWARE", "BAR", "LAUNDRY", "TAILOR", "MARKET"]
@@ -39,8 +39,9 @@ def _paint(img, colour, cov):
     return img
 
 
-def _text_mask(s, max_w, max_h):
-    """Boolean mask of `s` in the 5x7 pixel font, scaled to fit max_w x max_h pixels."""
+def _text_mask(s, max_w, max_h, whole=True):
+    """Boolean mask of `s` in the 5x7 pixel font, scaled to fit max_w x max_h pixels: by a whole
+    number when it fits at 1:1 or more (whole=True), otherwise to the exact size."""
     from .ui import FONT_H, FONT_W, _glyph_bits
 
     w = len(s) * (FONT_W + 1) - 1
@@ -48,24 +49,105 @@ def _text_mask(s, max_w, max_h):
     for i, ch in enumerate(s):
         m[:, i * (FONT_W + 1):i * (FONT_W + 1) + FONT_W] |= _glyph_bits(ch)
     scale = min(max_w / w, max_h / FONT_H)
-    if scale >= 1:
+    if scale >= 1 and whole:
         k = int(scale)
         return np.repeat(np.repeat(m, k, 0), k, 1)
-    th, tw = max(1, int(FONT_H * scale)), max(1, int(w * scale))
+    th, tw = max(1, int(FONT_H * scale + 1e-6)), max(1, int(w * scale + 1e-6))
     ys = (np.arange(th) / scale).astype(int).clip(0, FONT_H - 1)
     xs = (np.arange(tw) / scale).astype(int).clip(0, w - 1)
     return m[ys][:, xs]
 
 
-def _text(img, s, colour, cx, cy, max_w, max_h):
-    """Draw text centred at (cx, cy) (tile units), fitting max_w x max_h (tile units)."""
+def _small_text_mask(s):
+    """Boolean mask of `s` in the 3 x 5 pixel font at 1:1 (one clear column between glyphs)."""
+    from .ui import SMALL_FONT_H, _small_glyph_bits
+
+    glyphs = [_small_glyph_bits(ch) for ch in s]
+    w = sum(g.shape[1] for g in glyphs) + len(glyphs) - 1
+    m = np.zeros((SMALL_FONT_H, max(w, 1)), bool)
+    x = 0
+    for g in glyphs:
+        m[:, x:x + g.shape[1]] = g
+        x += g.shape[1] + 1
+    return m
+
+
+TEXT_LOG = []      # while text_log() is on: one dict per string ("text") or block of small print ("pseudo")
+_logging = [0]
+
+
+class text_log:
+    """Record every string the painters draw (with text_log() as log: ...; log is a list of dicts)."""
+
+    def __enter__(self):
+        _logging[0] += 1
+        self.start = len(TEXT_LOG)
+        self.entries = []
+        return self.entries
+
+    def __exit__(self, *exc):
+        self.entries.extend(TEXT_LOG[self.start:])
+        _logging[0] -= 1
+        if not _logging[0]:
+            TEXT_LOG.clear()
+        return False
+
+
+def _log_text(img, s, colour, x0, y0, w, h, cx, cy, max_w, max_h, dropped):
+    """Note a string about to be drawn: its box in pixels and what lies under it."""
     n = img.shape[0]
-    m = _text_mask(s, max(1, int(max_w * n)), max(1, int(max_h * n)))
-    h, w = m.shape
-    y0, x0 = int(cy * n - h / 2), int(cx * n - w / 2)
     ys, xs = slice(max(y0, 0), min(y0 + h, n)), slice(max(x0, 0), min(x0 + w, n))
-    sub = m[ys.start - y0:ys.stop - y0, xs.start - x0:xs.stop - x0]
-    img[ys, xs][sub] = rgb(colour)[0, 0]
+    under = img[ys, xs].reshape(-1, 3) if ys.stop > ys.start and xs.stop > xs.start else np.zeros((0, 3))
+    busy = 0.0
+    if len(under):
+        from .lettering import contrast
+        med = np.median(under, axis=0)
+        lum = under @ np.array([0.2126, 0.7152, 0.0722])
+        ml = float(med @ np.array([0.2126, 0.7152, 0.0722]))
+        if contrast((ml,) * 3, (lum.min(),) * 3) > 1.6 or contrast((ml,) * 3, (lum.max(),) * 3) > 1.6:
+            busy = float(np.mean([contrast((ml,) * 3, (v,) * 3) > 1.6 for v in lum]))
+    crowd = 0.0                 # the share of the ring of pixels round the text that stands out from its ground
+    if len(under):
+        from .lettering import contrast
+        ml = float(np.median(under, axis=0) @ np.array([0.2126, 0.7152, 0.0722]))
+        lum = img @ np.array([0.2126, 0.7152, 0.0722])
+        sides = []
+        for (ya, yb, xa, xb) in ((y0 - 1, y0, x0, x0 + w), (y0 + h, y0 + h + 1, x0, x0 + w),
+                                 (y0, y0 + h, x0 - 1, x0), (y0, y0 + h, x0 + w, x0 + w + 1)):
+            ring = lum[max(ya, 0):min(yb, n), max(xa, 0):min(xb, n)].ravel()
+            if len(ring):
+                sides.append(np.mean([contrast((ml,) * 3, (v,) * 3) > 1.6 for v in ring]))
+        crowd = float(max(sides)) if sides else 0.0
+    TEXT_LOG.append({"kind": "text", "busy": busy, "crowd": crowd, "text": s, "colour": tuple(float(c) for c in rgb(colour)[0, 0]), "tile": n,
+                     "box": (x0, y0, w, h), "cap_px": h, "max": (max_w * n, max_h * n),
+                     "centre": (cx, cy), "clipped": x0 < 0 or y0 < 0 or x0 + w > n or y0 + h > n,
+                     "under": np.median(under, axis=0) if len(under) else None, "dropped": dropped})
+
+
+def _text(img, s, colour, cx, cy, max_w, max_h, ss=4):
+    """Draw text centred at (cx, cy) (tile units), as large as fits max_w x max_h (tile units).
+    At whole-number scales the 5 x 7 font is drawn crisp. Where that will not fit but 5 rows will,
+    the 3 x 5 font is drawn crisp at 1:1. Smaller still, the 5 x 7 font is drawn ss times over size
+    and averaged down (anti-aliased), so no row or column of a glyph is dropped."""
+    n = img.shape[0]
+    pw, ph = max(1, int(max_w * n)), max(1, int(max_h * n))
+    m = _text_mask(s, pw, ph)
+    small = _small_text_mask(s) if m.shape[0] < 7 else None
+    if m.shape[0] >= 7:
+        cov = m.astype(float)
+    elif small.shape[0] <= ph and small.shape[1] <= pw:
+        cov = small.astype(float)
+    else:
+        big = _text_mask(s, pw * ss, ph * ss, whole=False).astype(float)
+        h, w = big.shape[0] // ss, big.shape[1] // ss
+        cov = big[:h * ss, :w * ss].reshape(h, ss, w, ss).mean(axis=(1, 3))
+    h, w = cov.shape
+    y0, x0 = int(round(cy * n - h / 2)), int(round(cx * n - w / 2))
+    if _logging[0]:
+        _log_text(img, s, colour, x0, y0, w, h, cx, cy, max_w, max_h, False)
+    ys, xs = slice(max(y0, 0), min(y0 + h, n)), slice(max(x0, 0), min(x0 + w, n))
+    c = cov[ys.start - y0:ys.stop - y0, xs.start - x0:xs.stop - x0, None]
+    img[ys, xs] = img[ys, xs] * (1 - c) + rgb(colour)[0, 0] * c
     return img
 
 
@@ -158,7 +240,7 @@ def _sign(n, rng, kind):
     shape = signs.SHAPES[kind]
     d = _sd_poly(x, y, shape)
     red, white, blue, black = (196, 30, 36), (240, 240, 236), (34, 82, 170), (24, 24, 26)
-    green, yellow = (30, 104, 64), (240, 200, 40)
+    green = (30, 104, 64)
     if kind == "stop":
         _paint(out, white, _cov(d, n))
         _paint(out, red, _cov(d + 0.035, n))
@@ -318,7 +400,8 @@ def awning_blue(n, rng):
 
 
 def _brand(rng):
-    return "".join(_SYL[int(i)] for i in rng.integers(0, len(_SYL), 2))
+    from .lettering import made_up_name
+    return made_up_name(rng, 2, 7, pool=_SYL)
 
 
 def billboard(n, rng):

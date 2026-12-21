@@ -14,8 +14,8 @@ Parts that move are separate, pivoted parts:
 import math
 import random
 
-from .mesh import (Mesh, Model, box, compose, cylinder, extrude, hexa, loft, panel, ring, rot_x,
-                   rot_y, rot_z, scale, sphere, translate, wing)
+from .mesh import (Mesh, Model, box, cylinder, extrude, loft, panel, ring, rot_x, rot_y, rot_z, sphere,
+                   translate, wing)
 
 TAU = 2.0 * math.pi
 
@@ -561,11 +561,16 @@ SOLDIER_POSES = ["idle", "walk", "aim", "run", "jump", "crouch", "die"]
 
 
 def _limb(top_w, bottom_w, length_, depth, mat, bottom_d=None):
-    """Tapered box hanging down from its pivot at y=0."""
+    """A rounded, tapered limb hanging down from its pivot at y=0: an eight-sided
+    tube that swells a little below the joint, closed at both ends."""
     bottom_d = depth if bottom_d is None else bottom_d
     tw, bw, td, bd = top_w / 2, bottom_w / 2, depth / 2, bottom_d / 2
-    return hexa([(-bw, -length_, -bd), (bw, -length_, -bd), (bw, -length_, bd), (-bw, -length_, bd),
-                 (-tw, 0.0, -td), (tw, 0.0, -td), (tw, 0.0, td), (-tw, 0.0, td)], mat)
+    rings = [ring((0.0, 0.0, 0.0), tw * 0.8, td * 0.8, 8, "y"),
+             ring((0.0, -length_ * 0.12, 0.0), tw * 1.02, td * 1.02, 8, "y"),
+             ring((0.0, -length_ * 0.55, 0.0), (tw + bw) / 2 * 1.04, (td + bd) / 2 * 1.04, 8, "y"),
+             ring((0.0, -length_ * 0.92, 0.0), bw, bd, 8, "y"),
+             ring((0.0, -length_, 0.0), bw * 0.8, bd * 0.8, 8, "y")]
+    return loft(rings, mat)
 
 
 def _weapon(kind, rng):
@@ -632,8 +637,15 @@ def soldier(variant="rifle", seed=0, pose="idle", phase=0.0):
     fall = min(max(phase, 0.0), 1.0) if pose == "die" else 0.0
     aiming = pose in ("aim", "crouch")
 
-    pelvis = box(0.34 * build, 0.2, 0.2 * build, "cloth", center=(0.0, 0.0, 0.0))
-    pelvis.merge(box(0.36 * build, 0.07, 0.22 * build, "leather", center=(0.0, 0.07, 0.0)))  # belt
+    pelvis = loft([ring((0.0, -0.1, 0.0), 0.15 * build, 0.1 * build, 10, "y"),
+                   ring((0.0, 0.0, 0.0), 0.17 * build, 0.105 * build, 10, "y"),
+                   ring((0.0, 0.1, 0.0), 0.16 * build, 0.1 * build, 10, "y")], "cloth")
+    pelvis.merge(cylinder(0.172 * build, 0.172 * build, 0.056, "leather", 10, "y", (0.0, 0.068, 0.0)))  # belt
+    pelvis.merge(box(0.06, 0.045, 0.02, "metal", center=(0.0, 0.07, 0.112 * build)))              # buckle
+    for sx in (-1, 1):  # a pouch on each hip, a canteen behind
+        pelvis.merge(box(0.07, 0.09, 0.06, {"default": "leather", "top": "paint"},
+                         center=(sx * 0.17 * build, 0.03, 0.03)))
+    pelvis.merge(cylinder(0.04, 0.04, 0.11, "paint", 8, "y", (0.07, 0.02, -0.12 * build), cap_mats=("paint", "metal")))
     model.add("pelvis", pelvis, offset=(0.0, hip_y + bob, 0.0))
 
     # legs
@@ -659,17 +671,38 @@ def soldier(variant="rifle", seed=0, pose="idle", phase=0.0):
         model.add(f"thigh_{side}", _limb(0.15 * build, 0.12 * build, thigh_l, 0.16 * build, "cloth"),
                   offset=(sx * 0.09 * build, -0.08, 0.0), rot=(hip, 0.0, sx * 0.03), parent="pelvis")
         shin = _limb(0.12 * build, 0.1 * build, shin_l - 0.08, 0.14 * build, "cloth")
-        shin.merge(box(0.12 * build, 0.12, 0.26, {"default": "leather", "bottom": "rubber"},
-                       center=(0.0, -shin_l + 0.06, 0.045)))  # boot
+        boot = loft([ring((0.0, 0.0, 0.0), 0.064 * build, 0.075, 8, "y"),
+                     ring((0.0, 0.085, 0.0), 0.062 * build, 0.072, 8, "y"),
+                     ring((0.0, 0.15, 0.0), 0.06 * build, 0.068, 8, "y")], "leather")
+        boot.merge(extrude([(-0.075, 0.025), (0.145, 0.025), (0.155, 0.05), (0.08, 0.1), (-0.075, 0.1)], 0.11 * build,
+                           {"default": "leather", "bottom": "rubber"}))   # the foot, its toe forward
+        boot.merge(box(0.12 * build, 0.025, 0.25, "rubber", center=(0.0, 0.0125, 0.035)))  # the sole
+        shin.merge(boot.transformed(translate(0.0, -shin_l, 0.0)))
         model.add(f"shin_{side}", shin, offset=(0.0, -thigh_l, 0.0), rot=(knee, 0.0, 0.0), parent=f"thigh_{side}")
 
     # torso, with a team-coloured vest stripe and a backpack
     lean = {"aim": -0.12, "walk": -0.08, "run": -0.3, "jump": -0.18, "crouch": -0.15, "die": 0.35 * fall}.get(pose, 0.0)
-    torso = hexa([(-0.16 * build, 0.0, -0.1 * build), (0.16 * build, 0.0, -0.1 * build),
-                  (0.16 * build, 0.0, 0.1 * build), (-0.16 * build, 0.0, 0.1 * build),
-                  (-0.22 * build, 0.52, -0.12 * build), (0.22 * build, 0.52, -0.12 * build),
-                  (0.22 * build, 0.52, 0.12 * build), (-0.22 * build, 0.52, 0.12 * build)], "cloth")
-    torso.merge(box(0.4 * build, 0.08, 0.25 * build, "leather", center=(0.0, 0.32, 0.0)))  # webbing
+    b = build
+    torso = loft([ring((0.0, 0.0, 0.0), 0.16 * b, 0.1 * b, 10, "y"),
+                  ring((0.0, 0.18, 0.005), 0.17 * b, 0.115 * b, 10, "y"),
+                  ring((0.0, 0.36, 0.01), 0.205 * b, 0.13 * b, 10, "y"),
+                  ring((0.0, 0.48, 0.0), 0.22 * b, 0.12 * b, 10, "y"),
+                  ring((0.0, 0.56, 0.0), 0.11 * b, 0.08 * b, 10, "y")], "cloth")
+    torso.merge(cylinder(0.07, 0.065, 0.05, "cloth", 8, "y", (0.0, 0.575, 0.0)))   # collar
+    # a vest over the chest (team trim along its hem), webbing straps and pouches
+    torso.merge(loft([ring((0.0, 0.2, 0.005), 0.182 * b, 0.127 * b, 10, "y"),
+                      ring((0.0, 0.36, 0.01), 0.217 * b, 0.142 * b, 10, "y"),
+                      ring((0.0, 0.45, 0.004), 0.224 * b, 0.134 * b, 10, "y")], "panel",
+                     seg_mats=["panel", "panel"], caps=(False, False)))
+    torso.merge(loft([ring((0.0, 0.17, 0.005), 0.185 * b, 0.13 * b, 10, "y"),
+                      ring((0.0, 0.205, 0.005), 0.186 * b, 0.131 * b, 10, "y")], "team", caps=(False, False)))
+    for sx in (-1, 1):
+        strap = box(0.05, 0.3, 0.03, "leather", center=(sx * 0.1 * b, 0.36, 0.145 * b))
+        torso.merge(strap.transformed(rot_z(sx * 0.12)))
+        torso.merge(box(0.05, 0.3, 0.03, "leather", center=(sx * 0.1 * b, 0.36, -0.145 * b)))
+    for x in (-0.11, 0.0, 0.11):  # magazine pouches across the vest
+        torso.merge(box(0.075 * b, 0.09, 0.05, {"default": "leather", "top": "paint"},
+                        center=(x * b, 0.28, 0.155 * b)))
     pack = {"rifle": (0.3, 0.34, 0.16), "sniper": (0.26, 0.3, 0.14), "mg": (0.32, 0.36, 0.18),
             "rocket": (0.3, 0.4, 0.18), "officer": (0.0, 0.0, 0.0)}[variant]
     if pack[0]:
@@ -682,14 +715,22 @@ def soldier(variant="rifle", seed=0, pose="idle", phase=0.0):
 
     # head with helmet (or an officer's cap)
     head = cylinder(0.055, 0.055, 0.08, "skin", 6, "y", (0.0, 0.04, 0.0))
-    head.merge(sphere(0.115, "skin", 4, 8, (0.0, 0.17, 0.01), (0.95, 1.1, 1.0)))
+    head.merge(sphere(0.115, "skin", 5, 10, (0.0, 0.17, 0.01), (0.95, 1.1, 1.0)))
+    for sx in (-1, 1):  # eyes and ears
+        head.merge(box(0.025, 0.018, 0.012, "gunmetal", center=(sx * 0.042, 0.185, 0.122)))
+        head.merge(sphere(0.022, "skin", 2, 6, (sx * 0.108, 0.165, 0.0), (0.5, 1.0, 0.8)))
+    head.merge(box(0.03, 0.045, 0.03, "skin", center=(0.0, 0.155, 0.128), top=(0.6, 0.4)))  # nose
     if variant == "officer":
         head.merge(cylinder(0.125, 0.14, 0.08, "cloth", 8, "y", (0.0, 0.29, 0.0), cap_mats=("cloth", "team")))
         head.merge(box(0.18, 0.02, 0.1, "leather", center=(0.0, 0.255, 0.12)))
     else:
-        head.merge(sphere(0.145, "paint", 3, 8, (0.0, 0.2, -0.005), (1.0, 0.85, 1.05), hemisphere=True))
-        head.merge(cylinder(0.149, 0.149, 0.045, "team", 8, "y", (0.0, 0.225, -0.005)))
-        head.merge(cylinder(0.165, 0.165, 0.02, "paint", 8, "y", (0.0, 0.2, -0.005)))
+        head.merge(sphere(0.145, "paint", 4, 12, (0.0, 0.2, -0.005), (1.0, 0.85, 1.05), hemisphere=True))
+        head.merge(cylinder(0.15, 0.15, 0.045, "team", 12, "y", (0.0, 0.225, -0.005)))
+        head.merge(cylinder(0.165, 0.158, 0.022, "paint", 12, "y", (0.0, 0.199, -0.005)))  # the brim
+        head.merge(box(0.17, 0.035, 0.03, {"default": "rubber", "front": "glass"},
+                       center=(0.0, 0.272, 0.122)))                                     # goggles on the brow
+        for sx in (-1, 1):  # chin strap
+            head.merge(box(0.012, 0.12, 0.02, "leather", center=(sx * 0.112, 0.13, 0.03)))
     model.add("head", head, offset=(0.0, 0.52, 0.0), rot=(-lean * 0.8, 0.0, 0.0), parent="torso")
 
     # arms
@@ -723,7 +764,8 @@ def soldier(variant="rifle", seed=0, pose="idle", phase=0.0):
         model.add(f"arm_{side}", upper, offset=(sx * 0.27 * build, 0.47, 0.0), rot=(shoulder, yaw, roll),
                   parent="torso")
         fore = _limb(0.09 * build, 0.075 * build, fore_l, 0.09 * build, "cloth")
-        fore.merge(box(0.08, 0.09, 0.08, "skin", center=(0.0, -fore_l - 0.04, 0.0)))  # hand
+        fore.merge(sphere(0.045, "skin", 3, 8, (0.0, -fore_l - 0.04, 0.0), (0.85, 1.1, 0.9)))  # hand
+        fore.merge(cylinder(0.046, 0.046, 0.04, "leather", 8, "y", (0.0, -fore_l + 0.02, 0.0)))  # cuff
         model.add(f"forearm_{side}", fore, offset=(0.0, -upper_l, 0.0), rot=(elbow, 0.0, 0.0),
                   parent=f"arm_{side}")
 

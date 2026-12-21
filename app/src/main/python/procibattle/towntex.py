@@ -16,7 +16,7 @@ import numpy as np
 from . import atlas, signs
 from .noise import fbm, mix, palette, rgb, shade, speckle, worley
 from .structtex import _courses, _grime
-from .urbantex import _cov, _fill, _sd_poly, _text_mask, _xy
+from .urbantex import _cov, _fill, _sd_poly, _text, _xy
 from .sitetex import _rand, _wear
 from .ui import sd_box, sd_circle, sd_segment
 
@@ -210,21 +210,6 @@ def hay(n, rng):
 
 
 # --------------------------------------------------------------------------- signs and fittings (urban)
-
-def _text(img, s, colour, cx, cy, max_w, max_h, ss=4):
-    """Draw text centred at (cx, cy) (tile units), as large as fits max_w x max_h,
-    anti-aliased: the 5 x 7 font is drawn ss times over size and averaged down,
-    so it scales to any height without dropping rows of the glyphs."""
-    n = img.shape[0]
-    big = _text_mask(s, max(1, int(max_w * n * ss)), max(1, int(max_h * n * ss))).astype(float)
-    h, w = big.shape[0] // ss, big.shape[1] // ss
-    cov = big[:h * ss, :w * ss].reshape(h, ss, w, ss).mean(axis=(1, 3))
-    y0, x0 = int(round(cy * n - h / 2)), int(round(cx * n - w / 2))
-    ys, xs = slice(max(y0, 0), min(y0 + h, n)), slice(max(x0, 0), min(x0 + w, n))
-    c = cov[ys.start - y0:ys.stop - y0, xs.start - x0:xs.stop - x0, None]
-    img[ys, xs] = img[ys, xs] * (1 - c) + rgb(colour)[0, 0] * c
-    return img
-
 
 def _rows_of_words(n, rng, words, schemes, wood=False):
     """Four name boards stacked down the tile (signs.SIGN_ROWS), one word each."""

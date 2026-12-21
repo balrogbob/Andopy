@@ -14,6 +14,7 @@ made up from syllables; no real names or logos.
 import numpy as np
 
 from . import atlas
+from .lettering import made_up_name
 from .noise import fbm, mix, palette, rgb, shade, speckle, value_noise_aniso
 from .urbantex import _fill, _text, _xy
 
@@ -40,8 +41,7 @@ def _rgba(out, mask):
 
 def brand_name(rng):
     """An invented brand name of two or three syllables."""
-    k = int(rng.integers(2, 4))
-    return "".join(SYLLABLES[int(rng.integers(len(SYLLABLES)))] for _ in range(k))[:7]
+    return made_up_name(rng, None, 7)
 
 
 def mall_floor(n, rng):

@@ -298,7 +298,8 @@ def stripe_red(n, rng):
 
 
 def _brand(rng):
-    return "".join(rng.choice(_SYL, 2)) + rng.choice([" BUILD", " CONSTRUCT", " & SONS", " GROUP", " WORKS"])
+    from .lettering import made_up_name
+    return made_up_name(rng, 2, limit=6, pool=_SYL) + rng.choice([" BUILD", " & SONS", " GROUP", " WORKS"])
 
 
 def hoarding(n, rng):
@@ -310,8 +311,8 @@ def hoarding(n, rng):
     band = (y > 0.3) & (y < 0.62)
     out[band] = rgb((232, 230, 222))[0, 0]
     out[(y > 0.3) & (y < 0.33)] = rgb((236, 190, 40))[0, 0]
-    _text(out, _brand(rng), base, 0.5, 0.42, 0.88, 0.1)
-    _text(out, HOARDING_WORDS[rng.integers(len(HOARDING_WORDS))], (40, 40, 44), 0.5, 0.54, 0.7, 0.08)
+    _text(out, _brand(rng), base, 0.5, 0.42, 0.92, 0.11)
+    _text(out, HOARDING_WORDS[rng.integers(len(HOARDING_WORDS))], (40, 40, 44), 0.5, 0.545, 0.94, 0.095)
     out[(x < 0.01) | (x > 0.99)] *= 0.6
     return out + speckle(n, rng, 4)[:, :, None]
 

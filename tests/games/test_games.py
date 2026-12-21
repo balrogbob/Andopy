@@ -1784,6 +1784,39 @@ def test_hollowstar_run():
           any(w == "Tern" and line in comms["computer"]["shields"] for w, line in heard))
 
 
+def test_ironvale_watch():
+    """Ironvale Watch: the titan example starts on the bridge, takes the chair to pilot, and gets up again."""
+    seen = {}
+
+    def aboard(view, g):
+        cmd = g["game"]
+        seen["start"] = (cmd.state, cmd.game.spec["name"] if cmd.game else None)
+        seen["decks"] = list(cmd.decks)
+        seat = [e for e in cmd.game.entities if e.kind == "seat"]
+        seen["seat"] = len(seat)
+        seat[0].use(cmd.game.player)
+
+    def piloting(view, g):
+        cmd = g["game"]
+        seen["pilot"] = cmd.state
+
+    def stood(view, g):
+        cmd = g["game"]
+        seen["stood"] = (cmd.state, cmd.game.spec["name"] if cmd.game else None)
+
+    r = harness.run("ironvale_watch.py", frames=320, size=(960, 540),
+                    save={200: shot("ironvale_watch.png")},
+                    script={60: [aboard], 198: [piloting], 220: [("keydown", "f")], 222: [("keyup", "f")],
+                            300: [stood]})
+    check("ironvale ran", r.frames == 320)
+    check("ironvale: starts aboard on the bridge", seen.get("start") == ("aboard", "Bridge"))
+    check("ironvale: eight decks", len(seen.get("decks", [])) == 8)
+    check("ironvale: the command chair is a seat", seen.get("seat") == 1)
+    check("ironvale: the chair hands over the controls", seen.get("pilot") == "pilot")
+    check("ironvale: the frame is drawn", busy(shot("ironvale_watch.png")) > 10)
+    check("ironvale: F gets up, back on the bridge", seen.get("stood") == ("aboard", "Bridge"))
+
+
 def test_farhaul_traders():
     """Farhaul Traders: the trading example saves its project, starts in the Wren with markets and traders."""
     import tempfile

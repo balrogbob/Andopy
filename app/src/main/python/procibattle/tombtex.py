@@ -150,21 +150,27 @@ def _pictogram(d, x, y, cx, cy, s, kind):
     return d
 
 
-def _glyph_columns(n, rng, img, colour, cols=4, rows=5, cut=True, margin=0.06):
-    """Columns of signs between ruled lines; cut ones are shaded as if sunk into the stone."""
+def _glyph_columns(n, rng, img, colour, cols=4, rows=5, cut=True, margin=0.06, box=(0.0, 0.0, 1.0, 1.0),
+                   rules=True):
+    """Columns of signs between ruled lines in `box` (u0, v0, u1, v1); cut ones are shaded as if sunk
+    into the stone."""
     x, y = _xy(n)
-    w = (1 - 2 * margin) / cols
-    for c in range(cols + 1):
-        line = np.abs(x - (margin + c * w)) < 0.006
-        img[line] = mix(img[line], rgb(colour)[0, 0], 0.6)
+    u0, v0, u1, v1 = box
+    inside = (x >= u0) & (x < u1) & (y >= v0) & (y < v1)
+    w = (u1 - u0 - 2 * margin) / cols
+    if rules:
+        for c in range(cols + 1):
+            line = inside & (np.abs(x - (u0 + margin + c * w)) < 0.006)
+            img[line] = mix(img[line], rgb(colour)[0, 0], 0.6)
     d = np.full(x.shape, 9.0)
-    h = (1 - 2 * margin) / rows
+    h = (v1 - v0 - 2 * margin) / rows
     for c in range(cols):
         for r in range(rows):
             if rng.random() < 0.12:
                 continue
-            d = _pictogram(d, x, y, margin + (c + 0.5) * w, margin + (r + 0.5) * h, min(w, h) * 0.85,
+            d = _pictogram(d, x, y, u0 + margin + (c + 0.5) * w, v0 + margin + (r + 0.5) * h, min(w, h) * 0.85,
                            int(rng.integers(10)))
+    d = np.where(inside, d, 9.0)
     cov = _cov(d, n, 0.9)
     if cut:
         shadow = _cov(_pictogram_shift(d, n), n, 0.9)
@@ -208,11 +214,13 @@ def tomb_paint(n, rng):
         facing = 1 if rng.random() < 0.5 else -1
         k = int(rng.integers(3, 5))
         for i in range(k):
-            d = _figure(d, x, y, (i + 0.5) / k, bottom - 0.02, (bottom - top) * 0.85, facing)
+            d = _figure(d, x, y, (i + 0.5) / k, bottom - 0.02, (bottom - top) * 0.7, facing)
         skin = colours[int(rng.integers(2))]
         out = _paint(out, skin, _cov(d, n, 0.9))
         edge = _cov(np.abs(d) - 0.003, n, 0.9)
         out = _paint(out, (30, 24, 20), edge * 0.7)
+        out = _glyph_columns(n, rng, out, (30, 30, 36), cols=8, rows=1, cut=False, margin=0.01,
+                             box=(0.02, top + 0.005, 0.98, top + 0.1), rules=False)      # the band of signs
     return shade(out, 0.92 + 0.12 * fbm(n, rng, 3, 3))
 
 
@@ -260,7 +268,8 @@ def coffin_paint(n, rng):
     out[stripe] = mix(out[stripe], rgb((30, 50, 130))[0, 0], 0.85)
     band = (np.abs(x - 0.5) < 0.12) & (y > 0.58)
     out[band] = (236, 224, 196)
-    return out
+    return _glyph_columns(n, rng, out, (30, 50, 130), cols=1, rows=4, cut=False, margin=0.01,
+                          box=(0.38, 0.6, 0.62, 0.99), rules=False)
 
 
 def faience(n, rng):
@@ -310,11 +319,7 @@ def false_door(n, rng):
     out[drum] *= 0.7
     door = (np.abs(x - 0.5) < 0.1) & (y > 0.38)
     out[door] *= 0.55
-    panel = (np.abs(x - 0.5) < 0.18) & (y > 0.12) & (y < 0.3)
-    sub = out.copy()
-    sub = _glyph_columns(n, rng, sub, (70, 60, 50), cols=3, rows=1, margin=0.0)
-    out[panel] = sub[panel]
-    return out
+    return _glyph_columns(n, rng, out, (70, 60, 50), cols=3, rows=1, margin=0.0, box=(0.32, 0.12, 0.68, 0.3))
 
 
 def frieze(n, rng):

@@ -60,7 +60,8 @@ WALKABLE_SOUNDS = {"medieval": ("amb_tavern", "village"), "modern": ("amb_wind",
                    "megablock": ("amb_rain", "exploration"), "mall": ("amb_tavern", "exploration"),
                    "school": ("amb_tavern", "exploration"), "hospital": ("amb_wind", "exploration"),
                    "station": ("amb_tavern", "exploration"), "ship": ("amb_river", "exploration"),
-                   "spaceship": ("amb_wind", "exploration"), "orbital": ("amb_wind", "exploration")}
+                   "spaceship": ("amb_wind", "exploration"), "orbital": ("amb_wind", "exploration"),
+                   "titan": ("amb_wind", "exploration")}
 
 
 # ------------------------------------------------------------------ navmesh

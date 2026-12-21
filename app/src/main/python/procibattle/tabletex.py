@@ -2,7 +2,10 @@
 and draughts, a go grid, a roll-and-move track, a hex grid), dice faces (pips on a 3x3 grid of cells,
 numbers 1..20 on a 5x5 grid: see PIP_CELLS and NUMBER_CELLS), plastics for game pieces, a card face and
 back (in the middle 5/7 of the tile, where a card's top lands), poker chips, go stones, metals, glass and
-sand, and hex terrain tops (grass, forest, hills, mountain, field, desert, water, snow). Needs numpy.
+sand, hex terrain tops (grass, forest, hills, mountain, field, desert, water, snow), and the instruments'
+materials: a spruce top, rosewood, a sunburst finish, piano keys (one octave across the tile: see
+OCTAVE_KEYS), piano black, a drum head and a sparkle drum shell, cymbal bronze (turned rings round the
+tile's centre), nickel, speaker cloth and accordion bellows (pleats across u). Needs numpy.
 
 Each painter takes the tile size and a numpy Generator and returns an n x n x 3 float image (u right,
 v down).
@@ -11,8 +14,9 @@ v down).
 import numpy as np
 
 from . import atlas
-from .noise import fbm, mix, rgb, shade, speckle
-from .urbantex import _cov, _fill, _paint, _text, _xy
+from .noise import fbm, mix, palette, rgb, shade, speckle
+from .lettering import fine_text
+from .urbantex import _cov, _fill, _paint, _xy
 
 COLOURS = atlas.TABLETOP_COLOURS
 SLOTS = atlas.TABLETOP_SLOTS
@@ -204,7 +208,7 @@ def _numbers(name, ink):
         for k in range(1, 21):
             cx, cy = (k - 1) % NUMBER_CELLS, (k - 1) // NUMBER_CELLS
             label = str(k) + ("." if k in (6, 9) else "")
-            _text(out, label, ink, (cx + 0.5) * cell, (cy + 0.5) * cell, cell * 0.5, cell * 0.3)
+            fine_text(out, label, ink, (cx + 0.5) * cell, (cy + 0.5) * cell, cell * 0.46, cell * 0.36, rng)
         return out
     return paint
 
@@ -321,3 +325,96 @@ PAINTERS = {
 PAINTERS.update({f"plastic_{c}": _plastic(f"plastic_{c}") for c in PLASTICS})
 PAINTERS.update({f"chip_{c}": _chip(f"chip_{c}") for c in CHIPS})
 PAINTERS.update({f"hex_{k}": _hex(k) for k in HEX_TERRAINS})
+
+
+# --------------------------------------------------------------------------- instruments
+
+OCTAVE_KEYS = 7        # piano_keys: seven white keys across the tile; the black keys sit in the back (low v) 62%
+BLACK_KEYS = [1, 2, 4, 5, 6]   # a black key sits on the left edge of these white keys (C# D# F# G# A#)
+BLACK_DEPTH = 0.62
+
+
+def spruce_top(n, rng):
+    x, y = _xy(n)
+    g = fbm(n, rng, 2, 3, stretch=(10, 1))
+    lines = 0.5 + 0.5 * np.sin((x + g * 0.05) * 70 * np.pi)
+    return shade(_base(n, "spruce_top", rng, 3.0), 0.94 + 0.08 * lines)
+
+
+def rosewood(n, rng):
+    out = _wood(n, rng, "rosewood", 16.0)
+    streak = fbm(n, rng, 3, 4, stretch=(1, 12))
+    return mix(out, rgb((40, 18, 14)), np.clip(streak - 0.6, 0, 0.3) / 0.3 * 0.7)
+
+
+def sunburst(n, rng):
+    """Amber at the middle darkening to near black at the rim (a guitar top seen face on)."""
+    x, y = _xy(n)
+    r = np.clip(np.hypot(x - 0.5, (y - 0.5) * 0.9) / 0.5, 0, 1)
+    grain = 0.95 + 0.06 * np.sin((x + fbm(n, rng, 2, 3, stretch=(10, 1)) * 0.05) * 60 * np.pi)
+    col = palette(r, [(0.0, (232, 168, 60)), (0.45, (210, 120, 30)), (0.75, (110, 40, 16)), (1.0, (30, 14, 10))])
+    return shade(col, grain)
+
+
+def piano_keys(n, rng):
+    """One octave of keys, the player at the bottom (v = 1): white keys with gaps, black keys at the back."""
+    x, y = _xy(n)
+    out = _base(n, "piano_keys", rng, 1.5)
+    w = 1.0 / OCTAVE_KEYS
+    gap = np.abs(((x + w / 2) % w) - w / 2) - 0.004
+    out = _paint(out, (120, 118, 112), _cov(gap, n))
+    out = shade(out, 1.0 - 0.08 * y)
+    for k in BLACK_KEYS:
+        d = np.maximum(np.abs(x - k * w) - w * 0.3, y - BLACK_DEPTH)
+        out = _paint(out, (22, 22, 26), _cov(d, n))
+        out = _paint(out, (60, 60, 66), _cov(np.maximum(np.abs(x - k * w) - w * 0.18, np.abs(y - BLACK_DEPTH + 0.05)
+                                                         - 0.03), n) * 0.6)
+    return out
+
+
+def piano_black(n, rng):
+    x, y = _xy(n)
+    out = _base(n, "piano_black", rng, 1.0)
+    return mix(out, rgb((120, 120, 130)), np.clip(0.05 - np.abs(x + y * 0.3 - 0.45), 0, 0.05) / 0.05 * 0.35)
+
+
+def drum_head(n, rng):
+    x, y = _xy(n)
+    out = shade(_base(n, "drum_head", rng, 3.0), 0.95 + 0.06 * fbm(n, rng, 10, 3))
+    return shade(out, 1.0 - 0.06 * np.clip(0.12 - np.hypot(x - 0.5, y - 0.5), 0, 0.12) / 0.12)
+
+
+def drum_shell(n, rng):
+    flakes = rng.random((n, n)) ** 12
+    out = shade(_base(n, "drum_shell", rng, 4.0), 0.85 + 0.2 * fbm(n, rng, 3, 3))
+    return mix(out, rgb((255, 220, 220)), np.clip(flakes * 1.5, 0, 0.8))
+
+
+def cymbal(n, rng):
+    x, y = _xy(n)
+    r = np.hypot(x - 0.5, y - 0.5)
+    rings = 0.5 + 0.5 * np.sin(r * 180 + fbm(n, rng, 4, 2) * 2)
+    out = shade(_base(n, "cymbal", rng, 2.0), 0.85 + 0.2 * rings)
+    return mix(out, rgb((150, 110, 50)), np.clip(0.06 - r, 0, 0.06) / 0.06 * 0.5)
+
+
+def speaker_cloth(n, rng):
+    x, y = _xy(n)
+    weave = (np.sin(x * n * np.pi) * np.sin(y * n * np.pi)) * 0.5 + 0.5
+    return shade(_base(n, "speaker_cloth", rng, 4.0), 0.85 + 0.25 * weave)
+
+
+def bellows_pleat(n, rng):
+    """Accordion bellows: eight folds across u, each lit on one face and shaded on the other, metal corners."""
+    x, y = _xy(n)
+    f = (x * 8) % 1
+    out = shade(_base(n, "bellows_pleat", rng, 3.0), np.where(f < 0.5, 1.12 - 0.2 * f, 0.62 + 0.3 * (f - 0.5)))
+    edge = np.minimum(y, 1 - y)
+    return _paint(out, (200, 200, 206), _cov(np.maximum(edge - 0.07, np.abs(f - 0.5) - 0.45), n))
+
+
+PAINTERS.update({
+    "spruce_top": spruce_top, "rosewood": rosewood, "sunburst": sunburst, "piano_keys": piano_keys,
+    "piano_black": piano_black, "drum_head": drum_head, "drum_shell": drum_shell, "cymbal": cymbal,
+    "nickel": _metal("nickel"), "speaker_cloth": speaker_cloth, "bellows_pleat": bellows_pleat,
+})

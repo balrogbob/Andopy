@@ -432,6 +432,11 @@ class Conversation:
         return self.node.get("speaker", self.talk.get("speaker", ""))
 
     @property
+    def mood(self):
+        """The current line's mood (portraits.MOODS): the node's, else the talk's, else "neutral"."""
+        return self.node.get("mood", self.talk.get("mood", "neutral"))
+
+    @property
     def text(self):
         return "" if self.done else self.line
 
@@ -497,6 +502,8 @@ def parse(script, talk_id="talk", speaker=""):
 
         @start                         a node (the first is where the talk starts)
         Mira: Well met, {player}. | Ah, a traveller.     a line (| between alternatives)
+        Mira (angry): Get out.         a line with the speaker's mood (for portraits.MOODS)
+        ~ worried                      the node's mood, without naming the speaker
         [if seen:start] Back again?    a line only when the conditions hold (the first that does)
         ! set:met; gold+5              effects on arriving
         > What do you sell? -> wares   an option
@@ -522,6 +529,8 @@ def parse(script, talk_id="talk", speaker=""):
             cur["next"] = line[2:].strip()
         elif line.startswith("!"):
             cur.setdefault("do", []).extend(_effects(line[1:]))
+        elif line.startswith("~"):
+            cur["mood"] = line[1:].strip()
         elif line.startswith(">"):
             cur["options"].append(_parse_option(line[1:].strip()))
         else:
@@ -529,10 +538,12 @@ def parse(script, talk_id="talk", speaker=""):
             if line.startswith("[if "):
                 tag, line = line[4:].split("]", 1)
                 cond, line = _conds(tag), line.strip()
-            m = re.match(r"^([A-Za-z][\w' .-]{0,40}):\s+(.*)$", line)
+            m = re.match(r"^([A-Za-z][\w' .-]{0,40}?)(?:\s*\((\w+)\))?:\s+(.*)$", line)
             if m:
                 cur["speaker"] = m.group(1).strip()
-                line = m.group(2)
+                if m.group(2):
+                    cur["mood"] = m.group(2)
+                line = m.group(3)
             alts = [t.strip() for t in line.split("|")]
             if cond is None:
                 cur["text"] += alts
@@ -589,8 +600,10 @@ def script(talk):
         for k, e in enumerate(entries):
             t = " | ".join(e["text"]) if isinstance(e["text"], list) else e["text"]
             if node.get("speaker") and k == 0:
-                t = f"{node['speaker']}: {t}"
+                t = f"{node['speaker']}" + (f" ({node['mood']})" if node.get("mood") else "") + f": {t}"
             out.append((f"[if {'; '.join(_conds(e['if']))}] " if e.get("if") else "") + t)
+        if node.get("mood") and not node.get("speaker"):
+            out.append(f"~ {node['mood']}")
         if node.get("do"):
             out.append("! " + "; ".join(node["do"]))
         for o in node.get("options", []):
@@ -1004,15 +1017,15 @@ def _talk_for(ch, who, r):
     for q in ch["quests"]:
         qi, key = q["id"], q["key"]
         if q["giver"] == name:
-            nodes[f"{key}_offer"] = {"text": q["lines"]["offer"], "options": [
+            nodes[f"{key}_offer"] = {"text": q["lines"]["offer"], "mood": "worried", "options": [
                 {"text": "I'll do it.", "next": f"{key}_accept", "do": [f"start:{qi}"]},
                 {"text": "Not now.", "next": "start"}]}
-            nodes[f"{key}_accept"] = {"text": q["lines"]["accept"], "next": "start"}
-            nodes[f"{key}_news"] = {"text": q["lines"]["progress"], "options": [
+            nodes[f"{key}_accept"] = {"text": q["lines"]["accept"], "mood": "happy", "next": "start"}
+            nodes[f"{key}_news"] = {"text": q["lines"]["progress"], "mood": "thinking", "options": [
                 {"text": "I'm working on it.", "next": "start"}]}
             opts.append({"text": _offer_prompt(q), "next": f"{key}_offer", "if": [f"quest:{qi}=available"]})
             opts.append({"text": f"About {q['title']}...", "next": f"{key}_news", "if": [f"quest:{qi}=active"]})
-            turn_in = {"text": q["lines"]["complete"], "options": []}
+            turn_in = {"text": q["lines"]["complete"], "mood": "happy", "options": []}
             if q.get("choice"):
                 for c in q["choice"]:
                     nodes[f"{key}_{c['flag']}"] = {"text": c["reply"], "next": "start"}
@@ -1024,7 +1037,7 @@ def _talk_for(ch, who, r):
             opts.append({"text": "It's done.", "next": f"{key}_done", "if": [f"quest:{qi}=ready"]})
         meet = q.get("meet")
         if meet and meet["who"] == name:
-            nodes[f"{key}_meet"] = {"text": meet["text"], "options": [
+            nodes[f"{key}_meet"] = {"text": meet["text"], "mood": "angry", "options": [
                 {"text": c["text"], "next": f"{key}_{c['flag']}",
                  "do": [f"set:{c['flag']}", f"notify:talk:{name}"] + ([f"event:fight:{name}"] if c["flag"] == "slain"
                                                                      else [])}
@@ -1053,7 +1066,34 @@ def _talk_for(ch, who, r):
                     e["text"] = e["text"][0]
             if len(text) == 1 and not isinstance(text[0], dict):
                 node["text"] = text[0]
-    return {"id": name, "speaker": name, "start": "start", "nodes": nodes}
+    return {"id": name, "speaker": name, "start": "start", "nodes": nodes,
+            "mood": PERSONALITY_MOOD.get(personality, "neutral")}
+
+
+# how each personality looks when nothing in particular is going on
+PERSONALITY_MOOD = {"cheerful": "happy", "gruff": "angry", "nervous": "worried", "pompous": "smug",
+                    "weary": "sad", "mysterious": "thinking"}
+
+
+def portraits(ch, size=128, style="realistic", moods=None, frame=True):
+    """{name: {mood: RGBA portrait}} for every cast member: their character (characters/fantasy, by role)
+    wearing each mood their talk uses, plus neutral (or every mood in `moods`). Needs numpy."""
+    from . import portraits as P
+    from . import registry, texgen
+
+    folk = texgen.atlas_image(layout="folk", tile=64)
+    kit = registry.get("characters/fantasy")
+    out = {}
+    for c in ch["cast"].values():
+        name = c["name"]
+        variant = c.get("variant") if c.get("variant") in kit.variants else "peasant"
+        seed = sum(ord(k) * (i + 1) for i, k in enumerate(name)) % 9973
+        model = kit.build(variant, seed, style=style, armed=False)
+        talk = ch["talks"].get(name, {})
+        want = moods or sorted({"neutral", talk.get("mood", "neutral")}
+                               | {n["mood"] for n in talk.get("nodes", {}).values() if n.get("mood")})
+        out[name] = {m: P.portrait(model, folk, m, size, frame=frame, seed=seed) for m in want}
+    return out
 
 
 def _offer_prompt(q):
@@ -1307,8 +1347,9 @@ def chart(ch, scale=2):
     return img
 
 
-def save(ch, folder):
-    """Writes chain.json, a .talk script per cast member and chart.png to folder. Returns the paths."""
+def save(ch, folder, with_portraits=False, size=128):
+    """Writes chain.json, a .talk script per cast member and chart.png to folder (and, with
+    with_portraits, portraits/<name>_<mood>.png for the cast). Returns the paths."""
     import os
 
     from . import pngio
@@ -1326,4 +1367,11 @@ def save(ch, folder):
     p = os.path.join(folder, "chart.png")
     pngio.write_png(p, chart(ch))
     paths.append(p)
+    if with_portraits:
+        os.makedirs(os.path.join(folder, "portraits"), exist_ok=True)
+        for name, faces in portraits(ch, size).items():
+            for mood, img in faces.items():
+                p = os.path.join(folder, "portraits", re.sub(r"\W+", "_", name).strip("_").lower() + f"_{mood}.png")
+                pngio.write_png(p, img)
+                paths.append(p)
     return paths

@@ -2715,6 +2715,118 @@ def test_space_carrier():
     for name in ("carrier_bay.png", "carrier_helm.png", "carrier_drones.png", "carrier_aboard.png"):
         check(f"carrier: {name} is drawn", busy(shot(name)) > 10)
 
+TITAN = """
+from andopy_gui import gl, imgui
+from andopy_gui.maker import titan_play
+view = gl.window("Titan")
+ui = imgui.Renderer(view)
+cmd = titan_play.Command(view, ui, titan="warden", seed=2)
+gl.run(view, cmd.frame)
+"""
+
+
+def test_titan():
+    """maker.titan_play: the titan's decks (walkable/titan) as levels joined by a lift entity, the command chair
+    (a seat entity) handing over to the pilot's view, and getting up putting you back on the bridge."""
+    seen = {}
+
+    def near(game, spot, k=0):
+        s = game.level.model.meta["spots"][spot][k]
+        return float(np.linalg.norm(game.player.pos[[0, 2]] - np.array([s[0], s[2]], dtype=np.float32)))
+
+    def bridge(view, g):
+        cmd = g["cmd"]
+        game = cmd.game
+        seen["bridge"] = (cmd.state, game.state, game.index, game.spec["name"])
+        seen["by_chair"] = near(game, "stand")
+        seen["kinds"] = sorted({e.kind for e in game.entities})
+        seen["crew"] = sum(e.kind == "npc" for e in game.entities)
+        lift = next(e for e in game.entities if e.kind == "lift")
+        game.player.pos = lift.pos.copy()
+        seen["lift_near"] = game.usable_near() is lift
+        game.use()
+        opts = game.talking["options"] if game.talking else []
+        seen["stops"] = [label for label, fn in opts]
+        fn = next(fn for label, fn in opts if label.startswith("Mess hall"))
+        fn()
+
+    def mess(view, g):
+        game = g["cmd"].game
+        seen["mess"] = (game.state, game.spec["name"], game.level.model.meta.get("titan_deck", {}).get("deck"))
+        seen["at_lift"] = near(game, "lift")
+        game.travel("Bridge")
+
+    def seat(view, g):
+        cmd = g["cmd"]
+        game = cmd.game
+        seen["back_on_bridge"] = (game.state, game.index)
+        chair = next(e for e in game.entities if e.kind == "seat")
+        game.player.pos = chair.pos.copy() + np.array([0.0, 0.0, -2.0], dtype=np.float32)
+        seen["seat_near"] = game.usable_near() is chair
+        game.use()
+        seen["took"] = cmd.state
+
+    def piloting(view, g):
+        cmd = g["cmd"]
+        p = cmd.pilot
+        seen["pilot"] = cmd.state
+        seen["foes"] = len(p.foes)
+        seen["xz0"] = (p.x, p.z)
+
+    def walking(view, g):
+        seen["clip"] = g["cmd"].pilot.clip
+
+    def fire(view, g):
+        p = g["cmd"].pilot
+        seen["walked"] = math.hypot(p.x - seen["xz0"][0], p.z - seen["xz0"][1])
+        foe = p.foes[0]
+        p.heading = math.degrees(math.atan2(foe.x - p.x, foe.z - p.z))
+        p.fire_t = 99.0
+        h = foe.health
+        p.fire()
+        seen["hit"] = foe.health < h and p.clip == "fire" and len(p.fx.live) > 0
+        p.view_k = 1                             # the bridge's view
+
+    def stood(view, g):
+        cmd = g["cmd"]
+        game = cmd.game
+        seen["stood"] = (cmd.state, game.index if game else None)
+
+    def standing(view, g):
+        game = g["cmd"].game
+        seen["standing"] = (game.state, game.index, round(near(game, "stand"), 2))
+        seen["errors"] = game.scripts.errors
+
+    r = harness.run(program("titan.py", TITAN), frames=230, size=(800, 500),
+                    save={40: shot("titan_bridge.png"), 75: shot("titan_mess.png"), 150: shot("titan_chase.png"),
+                          175: shot("titan_cockpit.png"), 225: shot("titan_aboard.png")},
+                    script={45: [bridge], 80: [mess], 110: [seat], 140: [piloting], 141: [("keydown", "w")],
+                            160: [walking], 165: [("keyup", "w")], 166: [fire], 180: [("key", "f")], 185: [stood],
+                            220: [standing]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("titan: plays", r.frames >= 225, r.frames)
+    check("titan: starts on the bridge by the chair", seen.get("bridge") == ("aboard", "play", 0, "Bridge")
+          and seen.get("by_chair", 9) < 1.0, seen)
+    check("titan: the bridge has the lift, the chair and its crew",
+          {"lift", "seat", "npc"} <= set(seen.get("kinds", [])) and seen.get("crew") == 2, seen)
+    check("titan: the lift stops at every deck", seen.get("lift_near") and len(seen.get("stops", [])) == 8
+          and seen["stops"][0].startswith("Bridge") and "(you are here)" in seen["stops"][0], seen)
+    check("titan: the lift goes to the mess hall at once", seen.get("mess") == ("play", "Mess hall", "mess_hall")
+          and seen.get("at_lift", 9) < 1.5, seen)
+    check("titan: and back to the bridge", seen.get("back_on_bridge") == ("play", 0), seen)
+    check("titan: the chair takes the controls", seen.get("seat_near") and seen.get("took") in ("loading", "pilot")
+          and seen.get("pilot") == "pilot", seen)
+    check("titan: walkers come", seen.get("foes", 0) >= 3, seen)
+    check("titan: W walks the titan", seen.get("walked", 0) > 8.0 and seen.get("clip") == "walk", seen)
+    check("titan: it fires and hits", seen.get("hit"), seen)
+    check("titan: getting up puts you back on the bridge, by the chair", seen.get("stood") == ("aboard", 0)
+          and seen.get("standing", ("", -1, 9))[:2] == ("play", 0) and seen["standing"][2] < 1.0, seen)
+    check("titan: no script errors", not seen.get("errors"), seen.get("errors"))
+    for name in ("titan_bridge.png", "titan_mess.png", "titan_chase.png", "titan_cockpit.png", "titan_aboard.png"):
+        check(f"titan: {name} is drawn", busy(shot(name)) > 10)
+
+
 def sp_docks(plan):
     from andopy_gui.maker import space
     return space.docks(plan)
@@ -2796,8 +2908,8 @@ def main():
     for t in (test_project, test_world, test_crypt, test_village, test_contact, test_skirmish, test_frozen,
               test_ice_walk, test_ice_route, test_ice_foes, test_block_ice, test_frontier, test_homestead, test_delve,
               test_works, test_works_map, test_claim, test_editor, test_editor_map, test_shipyard, test_editor_ships,
-              test_rpg2d, test_editor_rpg2d, test_space, test_space_trade, test_space_carrier, test_editor_space,
-              test_export, test_example):
+              test_rpg2d, test_editor_rpg2d, test_space, test_space_trade, test_space_carrier, test_titan,
+              test_editor_space, test_export, test_example):
         print("--", t.__name__)
         try:
             t()
