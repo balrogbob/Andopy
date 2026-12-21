@@ -1758,6 +1758,56 @@ UPLAND = register_layout(Layout(
              "coat_snow_leopard", "gentian", "thistle", "star_flower", "trail_marker", "shingles", "drystone"}))
 
 
+# --------------------------------------------------------------------------- ember (volcanic, step-pyramid city)
+
+# shared with the other layouts (painted the same way)
+EMBER_SHARED = [
+    "rock", "stone", "gravel", "dirt", "grass", "sand", "mud", "water", "moss", "lichen", "planks", "logs",
+    "log_end", "dark_wood", "weathered", "thatch", "rope", "canvas", "leather", "cloth_red", "cloth_white",
+    "cloth_yellow", "cloth_teal", "iron", "metal", "rust", "galvanised", "concrete", "crate", "barrel", "sacks",
+    "bark", "bark_dark", "leaves", "leaves_dark", "leaves_light", "palm_frond", "palm_trunk", "twigs", "dry_grass",
+    "bone", "char", "fire", "glow", "paint_black", "paint_white", "paint_red", "paint_yellow", "glass", "brass",
+    "gold_leaf", "jade", "lava", "lava_crust", "ash", "ash_cloud", "steam", "obsidian", "basalt", "sulfur",
+    "temple_stone", "temple_moss", "temple_carved", "limestone_blocks", "ochre_plaster", "adobe", "terracotta",
+    "clay", "feathers", "wool_red", "cloth_woven", "fieldstone", "flagstone", "reeds",
+]
+
+# the ember layout's own (embertex.py)
+EMBER_COLOURS = {
+    # volcanic
+    "magma": (240, 120, 30), "pahoehoe": (58, 54, 58), "aa_lava": (70, 60, 58), "scoria": (130, 60, 46),
+    "pumice": (196, 190, 176), "tuff": (190, 176, 150), "cinder": (44, 40, 40), "sulfur_crust": (226, 210, 70),
+    "fumarole_clay": (226, 214, 190), "hot_spring": (110, 190, 196), "sinter": (220, 206, 176),
+    "charred_wood": (40, 34, 32), "fireweed": (210, 70, 150), "ash_grass": (110, 120, 96),
+    "silver_rosette": (176, 186, 184), "pioneer_fern": (90, 150, 70), "hazard_stripe": (230, 190, 40),
+    "steel_grate": (120, 122, 126), "observatory_white": (226, 228, 230),
+    # the step-pyramid city
+    "stucco_red": (170, 54, 40), "stucco_white": (228, 222, 206), "stucco_teal": (60, 140, 130),
+    "stucco_ochre": (200, 150, 70), "step_fret": (160, 60, 44), "serpent_scales": (80, 130, 90),
+    "plaza_plaster": (216, 204, 180), "causeway": (222, 216, 200), "stair_stone": (190, 180, 160),
+    "roof_comb": (200, 190, 170), "maize_leaf": (100, 150, 60), "milpa_soil": (90, 66, 48),
+    "cacao_pod": (196, 90, 40), "ceiba_bark": (130, 140, 120), "squash": (226, 130, 40),
+    "agave_leaf": (100, 140, 130), "quetzal_feather": (30, 140, 90), "woven_mat": (190, 160, 110),
+    "pottery_painted": (160, 80, 50), "maize_cob": (230, 190, 60),
+}
+EMBER_SLOTS = EMBER_SHARED + list(EMBER_COLOURS)
+
+
+def _ember_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in EMBER_SHARED and k not in out})
+    out.update(EMBER_COLOURS)
+    return out
+
+
+EMBER = register_layout(Layout(
+    "ember", EMBER_SLOTS, 8, 16, _ember_colours(),
+    unlit={"glow", "fire", "lava", "magma"},
+    graphic={"crate", "barrel", "thatch", "logs", "log_end", "hazard_stripe", "steel_grate", "step_fret",
+             "serpent_scales", "roof_comb", "woven_mat", "pottery_painted", "temple_carved"}))
+
+
 # --------------------------------------------------------------------------- caves
 
 # shared with the other layouts (painted the same way)
@@ -2239,3 +2289,108 @@ HANGAR = register_layout(Layout(
     graphic={"hazard", "decal_marks", "screen", "radar_screen", "unit_marks", "warning_stencil", "squad_emblem",
              "medic_mark", "kill_tally", "shield_face", "missile_pod", "titan_windows", "titan_hangar", "vent_slats",
              "joint_cap", "sensor_eye", "reactor_core", "grate"}))
+
+
+# --------------------------------------------------------------------------- pagoda (East Asian-inspired temples and gardens)
+
+# shared with the other layouts (painted the same way)
+PAGODA_SHARED = [
+    "rock", "stone", "gravel", "dirt", "grass", "sand", "mud", "water", "moss", "lichen", "snow", "planks", "logs",
+    "log_end", "dark_wood", "weathered", "thatch", "rope", "canvas", "cloth_red", "cloth_white", "cloth_blue",
+    "iron", "metal", "brass", "gold_leaf", "crate", "barrel", "sacks", "bark", "bark_dark", "leaves",
+    "leaves_dark", "leaves_light", "pine_dark", "twigs", "dry_grass", "char", "fire", "glow", "paint_black",
+    "paint_white", "paint_red", "glass", "jade", "bamboo", "bamboo_dry", "blossom", "koi_skin", "pond_water",
+    "paper", "reeds", "willow", "pebbles", "granite", "fieldstone", "flagstone", "hay",
+    # what the beast rigs are made of
+    "fur_grey", "fur_white", "fur_dark", "fur_brown", "fur_cream", "hide", "horn", "claw", "maw", "eye_yellow",
+    "feathers",
+]
+
+# the pagoda layout's own (pagodatex.py)
+PAGODA_COLOURS = {
+    # roofs, timber and walls
+    "tile_grey": (96, 100, 106), "tile_green": (60, 130, 100), "tile_ochre": (200, 150, 50),
+    "lacquer_red": (170, 40, 32), "lacquer_black": (30, 26, 26), "cypress_wood": (200, 168, 120),
+    "painted_beam": (50, 120, 110), "paper_screen": (236, 230, 212), "lattice": (120, 70, 40),
+    "plaster_white": (232, 228, 218), "stone_base": (150, 148, 140), "cast_bronze": (90, 110, 90),
+    "lantern_paper": (250, 200, 120), "tatami": (196, 184, 120),
+    # gardens and fields
+    "raked_gravel": (206, 204, 196), "moss_garden": (80, 120, 60), "stepping_stone": (130, 128, 122),
+    "lotus_leaf": (70, 130, 70), "lotus_flower": (240, 170, 190), "maple_red": (200, 50, 36),
+    "maple_gold": (220, 160, 40), "cherry_bark": (90, 60, 56), "cloud_pine": (50, 90, 60),
+    "azalea": (220, 70, 130), "bamboo_leaf": (110, 160, 70), "rice_paddy": (110, 150, 120),
+    "tea_bush": (60, 110, 50), "fallen_petals": (240, 196, 206),
+    # animals
+    "coat_deer": (150, 100, 60), "coat_macaque": (140, 130, 116), "face_pink": (210, 130, 120),
+    "coat_red_panda": (180, 80, 40), "feather_crane": (236, 236, 232),
+}
+PAGODA_SLOTS = PAGODA_SHARED + list(PAGODA_COLOURS)
+
+
+def _pagoda_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in PAGODA_SHARED and k not in out})
+    out.update(PAGODA_COLOURS)
+    return out
+
+
+PAGODA = register_layout(Layout(
+    "pagoda", PAGODA_SLOTS, 8, 16, _pagoda_colours(),
+    unlit={"glow", "fire", "lantern_paper"},
+    graphic={"crate", "barrel", "thatch", "logs", "log_end", "paper_screen", "lattice", "painted_beam", "tatami",
+             "raked_gravel", "tile_grey", "tile_green", "tile_ochre"}))
+
+
+# --------------------------------------------------------------------------- bazaar (walled market city)
+
+# shared with the other layouts (painted the same way)
+BAZAAR_SHARED = [
+    "rock", "stone", "gravel", "dirt", "grass", "sand", "mud", "water", "pond_water", "moss", "planks", "logs",
+    "log_end", "dark_wood", "weathered", "thatch", "rope", "canvas", "leather", "cloth_red", "cloth_white",
+    "cloth_yellow", "cloth_teal", "cloth_blue", "cloth_green", "cloth_woven", "wool_red", "iron", "metal", "brass",
+    "copper", "gold_leaf", "crate", "barrel", "sacks", "bark", "bark_dark", "leaves", "leaves_dark", "leaves_light",
+    "palm_frond", "palm_trunk", "twigs", "dry_grass", "char", "fire", "glow", "paint_black", "paint_white",
+    "paint_red", "paint_yellow", "glass", "awning_red", "awning_blue", "rug", "mosaic", "adobe", "mud_brick", "sandstone",
+    "terracotta", "marble", "limestone_blocks", "flagstone", "clay", "hay",
+    # what the beast rigs are made of
+    "fur_grey", "fur_white", "fur_dark", "fur_brown", "fur_cream", "fur_sand", "fur_tawny", "hide", "horn", "claw",
+    "maw", "eye_yellow", "feathers",
+]
+
+# the bazaar layout's own (bazaartex.py)
+BAZAAR_COLOURS = {
+    # walls, roofs and woodwork
+    "whitewash_wall": (236, 232, 222), "plaster_pink": (220, 150, 140), "plaster_blue": (70, 110, 170),
+    "dome_tile": (50, 160, 170), "zellige": (40, 120, 110), "lattice_screen": (120, 80, 50),
+    "cedar_door": (110, 60, 36), "arch_stone": (220, 200, 160), "cobble_sand": (196, 176, 140),
+    "packed_earth": (170, 130, 90), "roof_plaster": (200, 176, 140),
+    "tent_wool": (40, 36, 34),
+    # goods
+    "spice_red": (190, 50, 30), "spice_yellow": (230, 180, 30), "spice_green": (110, 130, 60),
+    "spice_brown": (140, 80, 40), "dates": (110, 56, 30), "oranges": (240, 140, 30), "pomegranate": (180, 40, 50),
+    "olives": (110, 120, 50), "carpet_star": (150, 30, 36), "kilim": (170, 50, 40), "brass_tray": (200, 160, 70),
+    "lamp_glass": (230, 70, 80), "pottery_blue": (40, 70, 160),
+    # plants
+    "fig_leaf": (80, 130, 60), "orange_leaf": (40, 90, 40), "oleander": (230, 120, 150),
+    "bougainvillea": (200, 40, 140), "prickly_pear": (100, 140, 110),
+    # animals
+    "coat_camel": (190, 150, 100), "coat_donkey": (130, 124, 118), "feather_pigeon": (130, 136, 150),
+}
+BAZAAR_SLOTS = BAZAAR_SHARED + list(BAZAAR_COLOURS)
+
+
+def _bazaar_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in BAZAAR_SHARED and k not in out})
+    out.update(BAZAAR_COLOURS)
+    return out
+
+
+BAZAAR = register_layout(Layout(
+    "bazaar", BAZAAR_SLOTS, 8, 16, _bazaar_colours(),
+    unlit={"glow", "fire", "lamp_glass"},
+    graphic={"crate", "barrel", "thatch", "logs", "log_end", "zellige", "lattice_screen", "cedar_door",
+             "arch_stone", "awning_blue", "awning_red", "carpet_star", "kilim", "rug", "mosaic", "brass_tray",
+             "lamp_glass", "pottery_blue", "dome_tile"}))
