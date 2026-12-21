@@ -20,7 +20,8 @@ What it leaves alone:
   - faces that lie on another face (audit.resolve moves those apart afterwards);
   - anything, when the result would not raise the model's audit score by GAIN points.
 
-The pieces may add at most BUDGET times the model's triangles (or MIN_BUDGET). When that is not
+The pieces may add at most BUDGET times the model's triangles (or MIN_BUDGET, or the
+model's meta["retile_budget"] when a kit sets one: titans allow 48,000). When that is not
 enough, the cells of the whole model grow together (up to GROW_CAP metres), and then the faces,
 or the whole materials, that gain most for their pieces go first: whichever does better is kept.
 
@@ -234,7 +235,7 @@ def retile(model, layout=None, coarse=COARSE, aniso=ANISO, budget=BUDGET):
     span = P[idx].max(axis=1) - P[idx].min(axis=1)
     span[np.arange(len(idx)), ax] = 0.0
     du, dv = np.sort(span, axis=1)[:, 2], np.sort(span, axis=1)[:, 1]
-    room = max(MIN_BUDGET, budget * float(rep.sum()))
+    room = max(getattr(model, "meta", {}).get("retile_budget", MIN_BUDGET), budget * float(rep.sum()))
     base = cell[idx]
     cap = np.maximum(base, GROW_CAP)
 

@@ -26,6 +26,7 @@ from . import houses as H
 from .powerarmour import SCHEMES
 
 LAYOUT = "hangar"
+RETILE_BUDGET = 48000   # titans are bosses seen up close too: the retile pass may add this many triangles
 CELL = 3.0  # metres per texture tile
 
 TITANS = {
@@ -259,7 +260,8 @@ def colossus(variant="bastion", seed=0, scheme="auto"):
     # titans are heavy: slower cycles than the frame's square-root rule
     m.meta["rig"]["cycle"] = round(m.meta["rig"]["cycle"] * 1.3, 3)
     m.meta.update(variant=variant, crew={"bastion": 4000, "ark": 12000}.get(variant, 300),
-                  decks="walkable/titan")    # its insides: procibattle.kits.titandecks, one level a deck
+                  # its insides: procibattle.kits.titandecks, one level a deck
+                  decks="walkable/titan", retile_budget=RETILE_BUDGET)
     return m
 
 
@@ -318,7 +320,7 @@ def wreck(variant="head", seed=0, scheme="auto"):
     m = H.one(f"titan_wreck_{variant}_{seed}", piece, "prop", LAYOUT)
     lo, hi = piece.bounds()
     asm.box_collider(m, "body", (lo[0], 0.0, lo[2]), hi)
-    m.meta.update(height=round(hi[1], 2), span=round(span, 2))
+    m.meta.update(height=round(hi[1], 2), span=round(span, 2), retile_budget=RETILE_BUDGET)
     return m
 
 

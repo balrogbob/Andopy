@@ -139,22 +139,19 @@ _DEPTH = 0     # builds under way: an asset built inside another is retiled with
 
 def _tidy(model, layout=None):
     """Drop repeated triangles and move overlapping coplanar patches apart
-    (see audit.resolve), so nothing a kit builds flickers. Before that, even out
-    the texture scale on big faces (see retile.py), so the patches it cuts are fixed too."""
-    tidy = TIDY and hasattr(model, "drop_duplicates")
-    if tidy:
+    (see audit.resolve), so nothing a kit builds flickers. Then even out the texture
+    scale on big faces (see retile.py); it leaves faces that still lie on others whole."""
+    if TIDY and hasattr(model, "drop_duplicates"):
         model.drop_duplicates()
-    n = model.triangle_count() if hasattr(model, "triangle_count") else 0
-    if RETILE and _DEPTH == 0 and hasattr(model, "parts"):
-        from . import retile
-        retile.retile(model, layout)
-    if tidy:
         from . import audit
         # a patch moved off one face can land on another: go again, but only
         # once over for the biggest models (a castle, a tower block), for speed
-        for _ in range(4 if n <= 40000 else 1):
+        for _ in range(4 if model.triangle_count() <= 40000 else 1):
             if not audit.resolve(model):
                 break
+    if RETILE and _DEPTH == 0 and hasattr(model, "parts"):
+        from . import retile
+        retile.retile(model, layout)
 
 
 def register(kit, name, builder, variants, tags=(), layout="rts", clips=None, doc="", footprint=None, params=None):
