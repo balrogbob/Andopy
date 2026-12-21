@@ -1383,6 +1383,12 @@ ALIEN_SLOTS = [
     # settlements of the intelligent races (procibattle.settlement): building materials
     "logs", "thatch", "door_plank", "fieldstone", "plaster", "roof_tile", "house_window", "hab_door", "concrete",
     "roof_metal", "ashlar",
+    # dinosaurs and companion pets (pettex.py): dinosaur skins and fossil bone, pet furs and feathers, a
+    # tortoise's shell, and the bedding, food and toys of pet gear
+    "dino_mottle", "dino_stripe", "dino_dusk", "dino_crest", "fossil", "fur_golden", "fur_merle", "fur_calico",
+    "fur_chocolate", "fur_points", "fur_silver", "feathers_green", "feathers_yellow", "feathers_blue",
+    "feathers_grey", "tortoise_shell", "pet_fleece", "kibble", "sawdust", "carpet_post", "plastic_teal",
+    "gravel_tank",
 ]
 
 ALIEN_COLOURS = {
@@ -1454,6 +1460,13 @@ ALIEN_COLOURS.update({
     "logs": (128, 92, 60), "thatch": (172, 140, 84), "door_plank": (110, 76, 48), "fieldstone": (140, 134, 122),
     "plaster": (206, 196, 176), "roof_tile": (160, 80, 56), "house_window": (120, 150, 170),
     "hab_door": (120, 126, 132), "concrete": (150, 148, 142), "roof_metal": (120, 126, 130), "ashlar": (156, 150, 140),
+    "dino_mottle": (92, 110, 62), "dino_stripe": (168, 136, 84), "dino_dusk": (78, 88, 104),
+    "dino_crest": (190, 60, 44), "fossil": (150, 118, 82), "fur_golden": (214, 162, 82), "fur_merle": (130, 136, 146),
+    "fur_calico": (224, 214, 196), "fur_chocolate": (92, 58, 40), "fur_points": (214, 196, 166),
+    "fur_silver": (176, 178, 182), "feathers_green": (60, 160, 70), "feathers_yellow": (232, 200, 60),
+    "feathers_blue": (60, 120, 200), "feathers_grey": (150, 152, 160), "tortoise_shell": (120, 96, 56),
+    "pet_fleece": (90, 130, 170), "kibble": (150, 96, 52), "sawdust": (214, 190, 140), "carpet_post": (170, 150, 120),
+    "plastic_teal": (40, 160, 160), "gravel_tank": (120, 140, 150),
 })
 HUMANOID_FACES = ["face_almond", "face_slit", "face_tri", "face_wide", "face_marked", "face_four"]
 
@@ -1464,7 +1477,8 @@ ALIEN = register_layout(Layout(
     graphic={"banded_green", "banded_orange", "banded_blue", "spotted_tan", "spotted_grey", "striped_dark",
              "eye_compound", "cloth_woven", "beads", "fur_tabby", "fur_spotted", "fur_patched", "camo_cloth",
              "panel_tech", "screen", "eye_cluster", "teeth", "solar_panel", "window_lights",
-             "circuit", "optic", "skin_freckled", "skin_marked", "petals", "stone_carved"} | set(HUMANOID_FACES),
+             "circuit", "optic", "skin_freckled", "skin_marked", "petals", "stone_carved", "dino_stripe",
+             "fur_merle", "fur_calico", "tortoise_shell", "pet_fleece", "kibble", "gravel_tank"} | set(HUMANOID_FACES),
     cutout=set(HUMANOID_FACES)))
 
 

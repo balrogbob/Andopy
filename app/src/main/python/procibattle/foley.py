@@ -18,7 +18,8 @@ creatures (growls, howls, hisses, rattles,
 squeaks, roars, grunts, bellows, screeches, honks and death cries),
 work (picks on rock, chopping, digging, the anvil, quenching, bellows,
 sawing, bubbling, pouring, grinding, snipping, milking, harvesting, crafting chimes)
-and farm animals (moo, baa, cluck, snort), platformer sounds (jump, stomp,
+and farm animals (moo, baa, cluck, snort), pets (bark, whine, meow, purr,
+chirp, squawk), platformer sounds (jump, stomp,
 bump, spring, gem), table sounds (card_flip, card_slide, shuffle,
 piece_tap, dice_roll, chips, match_chime), jingles, thunder (a close crack
 and roll, and a far rumble), and ambient loops (dungeon, cave, forest, night, rain, rain on a roof, wind, river, tavern, fire, battle,
@@ -1186,6 +1187,78 @@ TABLE_SOUNDS = {"card_flip": card_flip, "card_slide": card_slide, "shuffle": shu
                 "dice_roll": dice_roll, "chips": chips, "match_chime": match_chime}
 
 
+# --------------------------------------------------------------------------- companion pets
+
+def bark(rng, pitch=1.0):
+    """A dog's bark: one or two short, rough, falling woofs (pitch up for a small dog's yap)."""
+    p = _vary(rng, pitch, 0.08)
+    out = np.zeros(_n(0.7))
+    for k in range(int(rng.integers(1, 3))):
+        d = 0.16
+        v = voice(d, rng, 260 * p, rng.choice(["a", "o"]), rough=0.75, glide=-0.35, breath=0.25)
+        i = int(k * 0.26 * RATE)
+        out[i:i + len(v)] += v * env(d, 0.008, 0.1, release=0.04)
+    return normalize(reverb(high(out, 120), rng, 0.3, 0.2, 0.3), 0.85)
+
+
+def whine(rng, pitch=1.0):
+    """A dog's thin, rising-then-falling whine through the nose."""
+    p = _vary(rng, pitch)
+    d = 0.9
+    t = _t(d)
+    f0 = 900 * p * (1 + 0.25 * np.sin(np.pi * t / d))
+    tone = osc(f0 * (1 + 0.012 * np.sin(2 * np.pi * 7 * t))) + 0.2 * osc(f0 * 2)
+    return normalize(band(tone, 1200 * p, 900) * env(d, 0.08, 0.6, release=0.2), 0.6)
+
+
+def meow(rng, pitch=1.0):
+    """A cat's meow: an "ee-ow" glide from bright to round."""
+    p = _vary(rng, pitch)
+    d = 0.7
+    t = _t(d)
+    f0 = 520 * p * (1 + 0.35 * np.sin(np.pi * np.clip(t / 0.45, 0, 1)) - 0.2 * np.clip((t - 0.45) / 0.25, 0, 1))
+    tone = osc(f0, shape="saw") * 0.5 + osc(f0) * 0.5
+    bright = band(tone, 2400 * p, 1600) * np.clip(1 - t / 0.35, 0, 1)
+    round_ = band(tone, 900 * p, 700) * np.clip(t / 0.3, 0, 1)
+    return normalize((bright + round_) * env(d, 0.04, 0.45, release=0.15), 0.75)
+
+
+def purr(rng, pitch=1.0):
+    """A cat's purr: a low buzz pulsing in and out with each breath (it loops)."""
+    d = 2.0
+    t = _t(d)
+    pulses = 0.5 + 0.5 * np.sign(np.sin(2 * np.pi * 26 * pitch * t))
+    rumble = low(noise(d, rng), 180 * pitch) * pulses
+    breath = 0.65 + 0.35 * np.sin(2 * np.pi * t / d) ** 2
+    return normalize(rumble * breath, 0.55)
+
+
+def chirp(rng, pitch=1.0):
+    """A small bird's chirps: quick rising whistles."""
+    d = 0.6
+    out = np.zeros(_n(d))
+    for k in range(int(rng.integers(2, 5))):
+        s = rng.uniform(0.04, 0.08)
+        sweep = np.geomspace(rng.uniform(2600, 3400) * pitch, rng.uniform(4200, 5600) * pitch, _n(s))
+        c = osc(sweep) * np.sin(np.pi * np.linspace(0, 1, _n(s)))
+        i = int(k * rng.uniform(0.09, 0.14) * RATE)
+        out[i:i + len(c)] += c
+    return normalize(out, 0.6)
+
+
+def squawk(rng, pitch=1.0):
+    """A parrot's harsh squawk."""
+    p = _vary(rng, pitch)
+    d = 0.45
+    t = _t(d)
+    f0 = 700 * p * (1 - 0.2 * t / d)
+    tone = osc(f0, shape="saw") * 0.6 + band(noise(d, rng), 2000 * p, 1500) * 0.5
+    return normalize(drive(band(tone, 1600 * p, 1800), 1.6) * env(d, 0.01, 0.3, release=0.08), 0.8)
+
+
+PET_SOUNDS = {"bark": bark, "whine": whine, "meow": meow, "purr": purr, "chirp": chirp, "squawk": squawk}
+
+
 SOUNDS = {
     "sword_swing": sword_swing, "sword_hit": sword_hit, "blunt_hit": blunt_hit, "flesh_hit": flesh_hit,
     "shield_block": shield_block, "bow_shot": bow_shot, "arrow_hit": arrow_hit, "trap_spikes": trap_spikes,
@@ -1204,7 +1277,7 @@ SOUNDS = {
     "amb_night": amb_night, "amb_rain": amb_rain, "amb_rain_roof": amb_rain_roof, "amb_wind": amb_wind,
     "amb_river": amb_river, "thunder": thunder, "thunder_far": thunder_far,
     "amb_tavern": amb_tavern, "amb_fire": amb_fire, "amb_battle": amb_battle,
-    **WORK_SOUNDS, **PLATFORM_SOUNDS, **TABLE_SOUNDS,
+    **WORK_SOUNDS, **PLATFORM_SOUNDS, **TABLE_SOUNDS, **PET_SOUNDS,
 }
 LOOPING = {name for name in SOUNDS if name.startswith("amb_")}
 

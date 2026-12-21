@@ -29,6 +29,11 @@ plans:
   crawler    a chain of segments (seg_0 at the front), each with a pair of
              legs of femur > tibia, a head with antennae and fangs, tail cerci
 
+Quadrupeds and bipeds also swim (beast.SWIM: paddling with the top of
+the back at the water line, y = 0), and quadrupeds have a companion's
+moves (beast.PET): sit, lie, sleep, beg, play (a play bow), wag, scratch
+and sniff.
+
 meta["plan"] names the plan the clips follow, meta["rest"] the rest pose
 (clips add to it), meta["rig"] the bones with their parents, and
 meta["walk_speed"] / meta["run_speed"] how fast (m/s) the walk and run
@@ -252,6 +257,9 @@ def quadruped(q, name="beast"):
     tuck = q.tuck * cy
     stations = [(-0.5, 0.05, 0.5, 0.5, hx, hy), (-0.4, 0.04, 1.0, 1.0, hx, hy), (-0.12, tuck, 0.85, 0.8, cx, cy),
                 (0.2, 0.0, 1.0, 1.0, cx, cy), (0.4, 0.05, 0.88, 0.85, cx, cy), (0.5, 0.1, 0.55, 0.55, cx, cy)]
+    small = min(1.0, L / 0.8)  # the back's rise is in metres: shrink it with a small beast (a cat, a hamster)
+    stations = [(z, dy if i == 2 else dy * small, kx, ky, rx, ry)
+                for i, (z, dy, kx, ky, rx, ry) in enumerate(stations)]
     pts = [(0.0, dy, z * L) for z, dy, _, _, _, _ in stations]
     radii = [(kx * rx, ky * ry) for _, _, kx, ky, rx, ry in stations]
     body = tube(pts, radii, q.coat, 12, belly=q.belly)
@@ -990,6 +998,10 @@ def _feet(m):
 def _quad_frames(kind, m):
     if kind in UPRIGHT:
         return _upright_frames(kind, m)
+    if kind in PET:
+        return _pet_frames(kind, m)
+    if kind == "swim":
+        return _swim_frames(m)
     L = m.meta["length"]
     legs = m.meta["legs"]
     tail = m.meta["tail"]
@@ -1283,6 +1295,8 @@ def _biped_frames(kind, m):
         return r
 
     frames = []
+    if kind == "swim":
+        return _swim_frames(m, biped=True)
     if kind == "eat":  # pecking at the ground: quick dips of the head
         dip = m.meta.get("graze", 1.3)
         for i in range(18):
@@ -1426,6 +1440,184 @@ def _crawler_frames(kind, m):
     raise ValueError(f"unknown clip {kind!r}: use one of {CLIPS}")
 
 
+# --------------------------------------------------------------------------- swimming and pets
+
+SWIM = ["swim"]  # paddling at the surface: the origin is the water line (quadrupeds and bipeds)
+# a companion's moves (quadrupeds): sit, lie down, curl up asleep, sit up and beg, a play bow, a wag,
+# scratch an ear with a hind foot, and walk nose down sniffing
+PET = ["sit", "lie", "sleep", "beg", "play", "wag", "scratch", "sniff"]
+
+
+def highest(f, names=None):
+    """The highest point (y) of the named parts of a model (all of them by default)."""
+    top = -math.inf
+    for n in names or f.parts:
+        mat = f.world_matrix(n)
+        for tri in f.parts[n].mesh.tris:
+            for p in tri[:3]:
+                top = max(top, apply(mat, p)[1])
+    return top
+
+
+def _totals(m, totals):
+    """Rotations to add to the rest pose so the parts end at these total rotations."""
+    rest = m.meta["rest"]
+    return {n: sub(r, rest.get(n, ZERO)) for n, r in totals.items() if n in m.parts}
+
+
+def _fold(m, pitch, hind=True, front=None):
+    """Total rotations folding the legs under a body pitched by `pitch` (negative: the front up).
+    hind: hind legs tucked under the haunches; front: None (straight down to the ground), "fold"
+    (stretched forward along the ground, lying) or "up" (lifted, paws hanging: begging)."""
+    t = {"body": (pitch, 0.0, 0.0)}
+    for leg, info in m.meta["legs"].items():  # world angles of the upper leg, lower leg and foot
+        if info["front"]:
+            U, L, F = {"fold": (-1.0, -1.45, 0.0), "up": (-0.9, 0.2, 0.4)}.get(front, (0.0, 0.0, 0.0))
+        else:
+            U, L, F = (-1.35, 1.35, 0.0) if hind else (0.0, 0.0, 0.0)
+        t[f"upper_{leg}"] = (U - pitch, 0.0, 0.0)
+        t[f"lower_{leg}"] = (L - U, 0.0, 0.0)
+        t[f"foot_{leg}"] = (F - L, 0.0, 0.0)
+    return t
+
+
+def _sit_pitch(m):
+    """How far a sitting body tips up so it rests on its haunches with the forepaws on the ground."""
+    if "sit_pitch" in m.meta:
+        return m.meta["sit_pitch"]
+    front = [f"foot_{leg}" for leg, i in m.meta["legs"].items() if i["front"]]
+    others = [n for n in m.parts if n not in front and not n.startswith(("lower_f", "upper_f"))]
+    lo, hi = -1.3, 0.0
+    for _ in range(14):
+        p = (lo + hi) / 2
+        f = pose(m, _totals(m, _fold(m, p)))
+        if lowest(f, front) < lowest(f, others):  # the forepaws reach lower: tip up further
+            hi = p
+        else:
+            lo = p
+    m.meta["sit_pitch"] = round((lo + hi) / 2, 4)
+    return m.meta["sit_pitch"]
+
+
+def _wag(r, tail, t, amount, beats=3):
+    for k, n in enumerate(tail):
+        r[n] = _plus(r.get(n, ZERO), (0.0, amount * math.sin(TAU * t * beats - k * 0.6), 0.0))
+    return r
+
+
+def _pet_frames(kind, m):
+    tail = m.meta["tail"]
+    legs = m.meta["legs"]
+    frames = []
+
+    def add(totals, extra=None, moves=None):
+        r = _totals(m, totals)
+        for n, v in (extra or {}).items():
+            if n in m.parts:
+                r[n] = _plus(r.get(n, ZERO), v)
+        frames.append(pose(m, r, moves))
+
+    if kind in ("sit", "beg", "scratch"):
+        p = _sit_pitch(m)
+        if kind == "beg":
+            p = min(p * 1.6, -0.9)
+        base = _fold(m, p, front="up" if kind == "beg" else None)
+        base["neck"] = _plus(m.meta["rest"].get("neck", ZERO), (-p * 0.9, 0.0, 0.0))
+        for i in range(12):
+            t = i / 12
+            extra = {"head": (0.0, 0.12 * math.sin(TAU * t), 0.08 * math.sin(TAU * t * 0.5))}
+            tot = dict(base)
+            if kind == "beg":
+                for leg, info in legs.items():
+                    if info["front"]:
+                        extra[f"upper_{leg}"] = (-0.12 * math.sin(TAU * t * 2), 0.0, 0.0)
+            if kind == "scratch":  # the near hind foot up at the ear, scratching fast
+                s = math.sin(TAU * t * 4)
+                tot["upper_br"] = (-2.0 - p + 0.15 * s, 0.0, -0.35)
+                tot["lower_br"] = (0.9 + 0.25 * s, 0.0, 0.0)
+                extra["head"] = (0.15, 0.0, -0.35)
+                extra["neck"] = (0.0, 0.0, -0.25)
+            frames_tail = _wag({}, tail, t, 0.1, 1)
+            extra.update({n: _plus(extra.get(n, ZERO), v) for n, v in frames_tail.items()})
+            add(tot, extra)
+        return frames, FPS, True, "all"
+    if kind in ("lie", "sleep"):
+        base = _fold(m, 0.0, front="fold")
+        rest_neck = m.meta["rest"].get("neck", ZERO)
+        for i in range(12):
+            t = i / 12
+            breath = math.sin(TAU * t)
+            if kind == "lie":  # head up, looking about, the tail stirring
+                extra = {"head": (0.0, 0.25 * math.sin(TAU * t * 0.5), 0.0), "neck": (-0.15, 0.0, 0.0)}
+                extra.update(_wag({}, tail, t, 0.08, 1))
+            else:  # head down on the forepaws, turned, the tail curled round, slow breaths
+                extra = {"neck": (0.75 - rest_neck[0] * 0.3, 0.35, 0.0), "head": (0.35, 0.35, 0.25),
+                         "body": (0.0, 0.0, 0.0 + 0.01 * breath)}
+                for k, n in enumerate(tail):
+                    extra[n] = (0.25 if k == 0 else 0.0, 0.55, 0.0)
+                extra["jaw"] = (-0.02, 0.0, 0.0)
+            add(base, extra, {"body": (0.0, 0.006 * m.meta["length"] * breath, 0.0)})
+        return frames, FPS if kind == "lie" else FPS // 2, True, "all"
+    if kind == "play":  # a play bow: front down on the forelegs, rump up, tail wagging, bouncing
+        for i in range(12):
+            t = i / 12
+            e = 0.5 + 0.5 * math.sin(TAU * t)
+            tot = {"body": (0.3 * e, 0.0, 0.0)}
+            for leg, info in legs.items():
+                if info["front"]:
+                    u, l_ = -0.9 * e, -1.25 * e
+                    tot[f"upper_{leg}"] = (u - 0.3 * e, 0.0, 0.0)
+                    tot[f"lower_{leg}"] = (l_ - u, 0.0, 0.0)
+                    tot[f"foot_{leg}"] = (-l_ * 0.6, 0.0, 0.0)
+                else:
+                    rest = m.meta["rest"]
+                    tot[f"upper_{leg}"] = _plus(rest.get(f"upper_{leg}", ZERO), (-0.3 * e, 0.0, 0.0))
+            tot["neck"] = _plus(m.meta["rest"].get("neck", ZERO), (-0.35 * e, 0.0, 0.0))
+            add(tot, _wag({"head": (0.0, 0.0, 0.2 * math.sin(TAU * t))}, tail, t, 0.55, 3))
+        return frames, FPS, True, "feet"
+    if kind == "wag":  # standing happy: the tail going, the head cocked
+        for i in range(12):
+            t = i / 12
+            r = _wag({"head": (0.0, 0.0, 0.25 * math.sin(TAU * t * 0.5)),
+                      "body": (0.0, 0.04 * math.sin(TAU * t * 3), 0.0)}, tail, t, 0.6, 3)
+            frames.append(pose(m, r))
+        return frames, FPS, True, "feet"
+    if kind == "sniff":  # a slow walk, nose to the ground
+        walk, fps, loop, ground = _quad_frames("walk", m)
+        dip = m.meta.get("graze", 1.2) * 0.8
+        out = []
+        for i, f in enumerate(walk):
+            t = i / len(walk)
+            nose = (0.25 + 0.08 * math.sin(TAU * t * 4), 0.15 * math.sin(TAU * t), 0.0)
+            for n, v in (("neck", (dip, 0.0, 0.0)), ("head", nose)):
+                f.parts[n].rot = _plus(f.parts[n].rot, v)
+            out.append(f)
+        return out, FPS * 3 // 4, True, "feet"
+    raise ValueError(f"unknown clip {kind!r}: use one of {PET}")
+
+
+def _swim_frames(m, biped=False):
+    """Paddling at the surface: legs (and a biped's arms tucked) churning, head up, tail sculling."""
+    legs = m.meta["legs"]
+    tail = m.meta["tail"]
+    frames = []
+    for i in range(12):
+        t = i / 12
+        r = {"neck": (-0.35, 0.0, 0.0), "head": (0.2, 0.0, 0.0), "body": (0.0 if not biped else -0.25, 0.0, 0.0)}
+        for leg, info in legs.items():
+            ph = {"fl": 0.0, "fr": 0.5, "bl": 0.25, "br": 0.75}.get(leg, 0.0 if info.get("side", 1) > 0 else 0.5)
+            a = TAU * (t + ph)
+            r[f"upper_{leg}"] = (-0.55 * math.sin(a) - 0.2, 0.0, 0.0)
+            r[f"lower_{leg}"] = (0.75 * max(0.0, math.cos(a)), 0.0, 0.0)
+            r[f"foot_{leg}"] = (0.4 * max(0.0, -math.cos(a)), 0.0, 0.0)
+        for n in m.meta.get("arms", []):
+            r[n] = (0.6, 0.0, 0.0)
+        for k, n in enumerate(tail):
+            r[n] = (0.08 if k == 0 else 0.0, 0.3 * math.sin(TAU * t - k * 0.7), 0.0)
+        frames.append(pose(m, r))
+    return frames, FPS, True, "swim"
+
+
 FRAMES = {"quadruped": _quad_frames, "bug": _bug_frames, "flyer": _flyer_frames, "slime": _slime_frames,
           "biped": _biped_frames, "crawler": _crawler_frames}
 
@@ -1442,5 +1634,10 @@ def clips(m, kinds=CLIPS):
         on = feet
         if ground == "hind":  # standing up: on the hind feet only
             ground, on = "feet", hind
+        if ground == "swim":  # float with the top of the back at the water line (y = 0)
+            for f in frames:
+                _lift(f, -highest(f, ["body"]))
+            out[kind] = {"models": frames, "fps": fps, "loop": loop, "rigid": True}
+            continue
         out[kind] = {"models": [place(f, ground, on) for f in frames], "fps": fps, "loop": loop, "rigid": True}
     return out

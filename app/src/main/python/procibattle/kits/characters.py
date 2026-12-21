@@ -7,7 +7,9 @@ details (colours, hair, beards, which weapon or hat); parameters fix them.
 Items come from the items kit and hang on the figure's sockets, which stay
 free for more (recipes can hang anything on hand_l, back, hip_r ...).
 Clips: idle, walk, run, attack, hit and die, plus wave, cast or work where
-the archetype suits it.
+the archetype suits it; with moves=True also swim, tread, swim_under, dive,
+ladder_up, ladder_down, ladder_idle, climb_wall, rope, hang, shimmy and
+mantle (figure.MOVE_CLIPS; the moving ones carry their "speed" in m/s).
 """
 
 from .. import atlas, figure
@@ -220,6 +222,7 @@ PARAMS = {
     "hair_colour": Param("random", choices=_CHOICE + list(atlas.HAIRS), doc="hair colour"),
     "face": Param("random", choices=_CHOICE + ["calm", "expressive"], doc="which of the style's faces"),
     "armed": Param(True, doc="carry the archetype's weapons and shield"),
+    "moves": Param(False, doc="also give the swim, ladder, climb and ledge clips (figure.MOVE_CLIPS)"),
 }
 
 
@@ -255,7 +258,7 @@ def look_for(kit, variant, seed=0, style="stylized", skin="random", hair="random
 
 def _builder(kit):
     def build(variant, seed=0, style="stylized", size=1.0, body="random", skin="random", hair="random",
-              hair_colour="random", face="random", armed=True):
+              hair_colour="random", face="random", armed=True, moves=False):
         a = ARCHETYPES[kit][variant]
         if body == "random":
             body = H.rng_for("characters-body", kit, variant, seed).pick(a.get("bodies", figure.BODIES))
@@ -271,9 +274,10 @@ def _builder(kit):
 def _clips(kit):
     build = _builder(kit)
 
-    def clips(variant, seed=0, **params):
+    def clips(variant, seed=0, moves=False, **params):
         m = build(variant, seed, **params)
-        return figure.clips(m, figure.BASE_CLIPS + ARCHETYPES[kit][variant].get("clips", []))
+        extra = figure.MOVE_CLIPS if moves else []
+        return figure.clips(m, figure.BASE_CLIPS + ARCHETYPES[kit][variant].get("clips", []) + extra)
     return clips
 
 

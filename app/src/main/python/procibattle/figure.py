@@ -817,7 +817,199 @@ def _clip_frames(kind, m, holds):
         return _work_frames(kind, m, holds)
     if kind in PLATFORM_CLIPS:
         return _platform_frames(kind, m)
+    if kind in MOVE_CLIPS:
+        return _move_frames(kind, m)
     raise ValueError(f"unknown clip {kind!r}: use one of {CLIPS}")
+
+
+# --------------------------------------------------------------------------- moving through water and up walls
+
+def _part_top(m, rots, dy, parts):
+    """The highest point of the named parts with the figure posed (hips dy from rest)."""
+    f = _frame(m, rots, dy)
+    top = -math.inf
+    for n in parts:
+        mat = f.world_matrix(n)
+        for tri in f.parts[n].mesh.tris:
+            for p in tri[:3]:
+                top = max(top, apply(mat, p)[1])
+    return top
+
+
+def _hip_y(m):
+    return sum(m.meta["legs"][:3])
+
+
+def _hang_pose(a=0.0, legs=0.0):
+    """Hanging by both hands from a ledge overhead: arms straight up, legs dangling."""
+    return dict(_legs(-0.1 - 0.1 * legs, 0.15 + 0.15 * legs, -0.05 + 0.1 * legs, 0.1, foot=False),
+                upper_arm_l=(-2.95, 0.0, 0.25 + a), lower_arm_l=(-0.15, 0.0, 0.0),
+                upper_arm_r=(-2.95, 0.0, -0.25 + a), lower_arm_r=(-0.15, 0.0, 0.0),
+                foot_l=(0.35, 0.0, 0.0), foot_r=(0.35, 0.0, 0.0), head=(-0.15, 0.0, 0.0))
+
+
+def _ladder_pose(a):
+    """On a ladder at phase a (-1..1): opposite hand and foot high, the body close to the rungs."""
+    hi, lo = -2.45, -1.85
+    lift = 0.5 + 0.5 * a
+    return dict(_legs(-0.35 - 0.75 * lift, 0.45 + 0.9 * lift, -0.35 - 0.75 * (1 - lift), 0.45 + 0.9 * (1 - lift)),
+                upper_arm_l=(lo + (hi - lo) * (1 - lift), 0.0, 0.18), lower_arm_l=(-0.55 - 0.3 * lift, 0.0, 0.0),
+                upper_arm_r=(lo + (hi - lo) * lift, 0.0, -0.18), lower_arm_r=(-0.55 - 0.3 * (1 - lift), 0.0, 0.0),
+                hand_l=(0.4, 0.0, 0.0), hand_r=(0.4, 0.0, 0.0), spine=(0.06, 0.0, 0.0), head=(-0.2, 0.0, 0.0))
+
+
+def _move_frames(kind, m):
+    """Swimming, diving, ladders, climbing, ropes and ledges: [(rotations, dy, dz)], fps, loop.
+
+    In the water the origin is the surface: swim and tread float at it, swim_under has the hips
+    on the origin (put it anywhere under water). On ladders, walls and ropes the figure faces +Z
+    at what it climbs and stays in place (move it at the clip's speed). hang and shimmy hang the
+    hands' grip on the origin: put it on the ledge's edge; mantle starts there and ends standing
+    on the ledge (its top at y = 0), a little way in along +Z."""
+    H = m.meta["height"]
+    hip = _hip_y(m)
+    P = PROPORTIONS[m.meta["style"]]
+    out = []
+    if kind == "swim":  # front crawl at the surface: arms windmill, a flutter kick, a roll to breathe
+        for i in range(12):
+            t = i / 12
+            a = TAU * t
+            roll = 0.22 * math.sin(a)
+            d = {"hips": (math.pi / 2 - 0.08, 0.0, roll), "spine": (0.0, 0.0, 0.0),
+                 "head": (-0.35, 0.35 * max(0.0, math.sin(a)) ** 2, 0.0),
+                 "upper_arm_l": (-a, 0.0, 0.12), "lower_arm_l": (-0.25 - 0.35 * max(0.0, math.sin(a)), 0.0, 0.0),
+                 "upper_arm_r": (-a - math.pi, 0.0, -0.12),
+                 "lower_arm_r": (-0.25 - 0.35 * max(0.0, -math.sin(a)), 0.0, 0.0)}
+            k = 0.28 * math.sin(2 * a)
+            d.update(_legs(k, 0.15 + 0.15 * max(0.0, k), -k, 0.15 + 0.15 * max(0.0, -k), foot=False))
+            d["foot_l"], d["foot_r"] = (0.9, 0.0, 0.0), (0.9, 0.0, 0.0)
+            out.append((d, -0.03 * H - hip, -0.1 * H))
+        return out, 12, True
+    if kind == "tread":  # upright, head out of the water, hands sculling, legs cycling
+        shoulders = (P["shoulder_y"] - P["hip_y"]) * H
+        for i in range(12):
+            a = math.sin(TAU * i / 12)
+            c = math.cos(TAU * i / 12)
+            d = dict(_legs(-0.75 - 0.35 * a, 1.0 + 0.4 * a, -0.75 + 0.35 * a, 1.0 - 0.4 * a, foot=False),
+                     upper_arm_l=(-0.55, 0.35 * c, 0.95 + 0.2 * a), lower_arm_l=(-0.5, 0.0, 0.0),
+                     upper_arm_r=(-0.55, -0.35 * c, -0.95 - 0.2 * a), lower_arm_r=(-0.5, 0.0, 0.0),
+                     hand_l=(0.0, 0.0, 0.3 * c), hand_r=(0.0, 0.0, -0.3 * c),
+                     spine=(0.08, 0.0, 0.0), head=(-0.12, 0.0, 0.0))
+            d["foot_l"], d["foot_r"] = (0.6, 0.0, 0.0), (0.6, 0.0, 0.0)
+            out.append((d, -shoulders - 0.04 * H - hip + 0.015 * H * a, 0.0))
+        return out, 10, True
+    if kind == "swim_under":  # breaststroke under water: glide, pull out and round, frog kick
+        glide = dict(_legs(0.0, 0.05, 0.0, 0.05, foot=False), upper_arm_l=(-3.05, 0.0, 0.08),
+                     upper_arm_r=(-3.05, 0.0, -0.08), foot_l=(1.0, 0.0, 0.0), foot_r=(1.0, 0.0, 0.0),
+                     head=(-0.25, 0.0, 0.0))
+        pull = dict(_legs(-0.15, 0.3, -0.15, 0.3, foot=False), upper_arm_l=(-2.3, 0.0, 0.95),
+                    lower_arm_l=(-0.4, 0.0, 0.0), upper_arm_r=(-2.3, 0.0, -0.95), lower_arm_r=(-0.4, 0.0, 0.0),
+                    foot_l=(0.9, 0.0, 0.0), foot_r=(0.9, 0.0, 0.0), head=(-0.5, 0.0, 0.0))
+        tuck = dict(upper_leg_l=(-0.9, 0.0, 0.45), lower_leg_l=(2.0, 0.0, 0.0), upper_leg_r=(-0.9, 0.0, -0.45),
+                    lower_leg_r=(2.0, 0.0, 0.0), foot_l=(-0.4, 0.0, 0.0), foot_r=(-0.4, 0.0, 0.0),
+                    upper_arm_l=(-1.2, 0.0, 0.4), lower_arm_l=(-1.7, 0.0, 0.0), upper_arm_r=(-1.2, 0.0, -0.4),
+                    lower_arm_r=(-1.7, 0.0, 0.0), head=(-0.55, 0.0, 0.0))
+        keys = [(0.0, glide, 0.0), (0.3, glide, 0.0), (0.55, pull, 0.0), (0.75, tuck, 0.0), (1.0, glide, 0.0)]
+        for i in range(12):
+            d, _ = _keyed(keys, i / 12)
+            d["hips"] = (math.pi / 2, 0.0, 0.0)
+            out.append((d, -hip, -0.1 * H))
+        return out, 10, True
+    if kind == "dive":  # from the edge: crouch with the arms up, spring, and in head first (the edge at y = 0)
+        crouch = dict(_legs(-0.75, 1.3, -0.75, 1.3), spine=(0.55, 0.0, 0.0), head=(-0.3, 0.0, 0.0),
+                      upper_arm_l=(-2.4, 0.0, 0.1), upper_arm_r=(-2.4, 0.0, -0.1))
+        spring = dict(_legs(0.05, 0.05, 0.05, 0.05, foot=False), foot_l=(0.9, 0.0, 0.0), foot_r=(0.9, 0.0, 0.0),
+                      upper_arm_l=(-3.0, 0.0, 0.08), upper_arm_r=(-3.0, 0.0, -0.08), head=(0.15, 0.0, 0.0),
+                      hips=(0.55, 0.0, 0.0))
+        enter = dict(spring, hips=(2.35, 0.0, 0.0), head=(0.05, 0.0, 0.0))
+        down = dict(enter, hips=(2.75, 0.0, 0.0))
+        keys = [(0.0, {}, (0.0, 0.0)), (0.3, crouch, (_stand(m, crouch), 0.0)), (0.5, spring, (0.1 * H, 0.25 * H)),
+                (0.8, enter, (-0.35 * H, 0.85 * H)), (1.0, down, (-1.1 * H, 1.1 * H))]
+        for i in range(12):
+            t = i / 11
+            for (t0, a, (y0, z0)), (t1, b, (y1, z1)) in zip(keys, keys[1:]):
+                if t0 <= t <= t1:
+                    e = _ease((t - t0) / (t1 - t0))
+                    d = {bone: tuple(a.get(bone, (0.0,) * 3)[j] + (b.get(bone, (0.0,) * 3)[j]
+                                                                    - a.get(bone, (0.0,) * 3)[j]) * e
+                                     for j in range(3)) for bone in set(a) | set(b)}
+                    out.append((d, y0 + (y1 - y0) * e, z0 + (z1 - z0) * e))
+                    break
+        return out, 14, False
+    if kind in ("ladder_up", "ladder_down", "ladder_idle"):
+        if kind == "ladder_idle":  # holding on, breathing, looking about
+            return [(dict(_ladder_pose(0.0), head=(-0.2, 0.25 * math.sin(TAU * i / 8), 0.0),
+                          chest=(0.02 * math.sin(TAU * i / 8), 0.0, 0.0)), 0.0, 0.0) for i in range(8)], 6, True
+        frames = [(_ladder_pose(math.sin(TAU * i / 8)), 0.0, 0.0) for i in range(8)]
+        return (frames if kind == "ladder_up" else frames[::-1]), 8, True
+    if kind == "climb_wall":  # free climbing: limbs spread wide, one reach at a time
+        for i in range(12):
+            t = i / 12
+            a, c = math.sin(TAU * t), math.cos(TAU * t)
+            lift = 0.5 + 0.5 * a
+            d = {"upper_leg_l": (-0.5 - 0.7 * lift, 0.0, 0.5), "lower_leg_l": (0.7 + 0.9 * lift, 0.0, 0.0),
+                 "upper_leg_r": (-0.5 - 0.7 * (1 - lift), 0.0, -0.5), "lower_leg_r": (0.7 + 0.9 * (1 - lift), 0.0, 0.0),
+                 "foot_l": (0.3, 0.0, 0.0), "foot_r": (0.3, 0.0, 0.0),
+                 "upper_arm_l": (-2.0 - 0.5 * (1 - lift), 0.0, 0.55),
+                 "lower_arm_l": (-0.7 + 0.4 * (1 - lift), 0.0, 0.0),
+                 "upper_arm_r": (-2.0 - 0.5 * lift, 0.0, -0.55), "lower_arm_r": (-0.7 + 0.4 * lift, 0.0, 0.0),
+                 "hand_l": (0.5, 0.0, 0.0), "hand_r": (0.5, 0.0, 0.0),
+                 "spine": (0.05, 0.0, 0.06 * c), "head": (-0.35, 0.15 * c, 0.0)}
+            out.append((d, 0.0, 0.0))
+        return out, 8, True
+    if kind == "rope":  # hand over hand up a rope in front of the face, the feet clamping it
+        for i in range(8):
+            a = math.sin(TAU * i / 8)
+            lift = 0.5 + 0.5 * a
+            d = {"upper_arm_l": (-2.25 - 0.55 * lift, 0.0, -0.32), "lower_arm_l": (-0.9 + 0.5 * lift, 0.0, 0.0),
+                 "upper_arm_r": (-2.25 - 0.55 * (1 - lift), 0.0, 0.32), "lower_arm_r": (-0.4 - 0.5 * lift, 0.0, 0.0),
+                 "hand_l": (0.3, 0.0, 0.0), "hand_r": (0.3, 0.0, 0.0), "head": (-0.25, 0.0, 0.0)}
+            d.update(_legs(-0.85 - 0.2 * a, 1.25 + 0.2 * a, -0.85 - 0.2 * a, 1.25 + 0.2 * a, foot=False))
+            d["upper_leg_l"], d["upper_leg_r"] = (d["upper_leg_l"][0], 0.0, -0.12), (d["upper_leg_r"][0], 0.0, 0.12)
+            d["foot_l"], d["foot_r"] = (0.5, 0.0, 0.0), (0.5, 0.0, 0.0)
+            out.append((d, 0.0, 0.0))
+        return out, 8, True
+    if kind in ("hang", "shimmy"):
+        top = _part_top(m, _hang_pose(), 0.0, ("hand_l", "hand_r"))
+        n = 12 if kind == "hang" else 8
+        for i in range(n):
+            a = math.sin(TAU * i / n)
+            if kind == "hang":  # still, the legs swinging a little
+                d = _hang_pose(0.0, a)
+                d["hips"] = (0.05 * a, 0.0, 0.0)
+            else:  # sideways along the ledge to +X: the hands part and close, the hips swing after them
+                d = _hang_pose(0.0, 0.3 * a)
+                d["upper_arm_l"] = (-2.95, 0.0, 0.25 + 0.3 * max(0.0, a))
+                d["upper_arm_r"] = (-2.95, 0.0, -0.25 - 0.3 * max(0.0, -a))
+                d["hips"] = (0.0, 0.0, 0.08 * a)
+            out.append((d, -top, 0.0))
+        return out, 8, True
+    if kind == "mantle":  # from hanging to standing on the ledge: pull up, press over, knee up, stand
+        top = _part_top(m, _hang_pose(), 0.0, ("hand_l", "hand_r"))
+        hang = _hang_pose()
+        pull = dict(_legs(-0.35, 0.6, -0.2, 0.35, foot=False), upper_arm_l=(-1.0, 0.0, 0.5),
+                    lower_arm_l=(-2.3, 0.0, 0.0), upper_arm_r=(-1.0, 0.0, -0.5), lower_arm_r=(-2.3, 0.0, 0.0),
+                    spine=(0.2, 0.0, 0.0), head=(-0.3, 0.0, 0.0))
+        press = dict(_legs(-1.5, 1.9, 0.2, 0.3, foot=False), upper_arm_l=(0.2, 0.0, 0.3), lower_arm_l=(0.0, 0.0, 0.0),
+                     upper_arm_r=(0.2, 0.0, -0.3), lower_arm_r=(0.0, 0.0, 0.0), spine=(0.6, 0.0, 0.0),
+                     head=(-0.4, 0.0, 0.0))
+        crouch = dict(_legs(-1.1, 1.7, -1.1, 1.7), spine=(0.4, 0.0, 0.0), head=(-0.2, 0.0, 0.0),
+                      upper_arm_l=(-0.4, 0.0, 0.2), upper_arm_r=(-0.4, 0.0, -0.2))
+        keys = [(0.0, hang, (-top, -0.12 * H)), (0.35, pull, (-top + 0.42 * H, -0.08 * H)),
+                (0.6, press, (-hip + 0.32 * H, 0.08 * H)), (0.8, crouch, (_stand(m, crouch), 0.22 * H)),
+                (1.0, {}, (0.0, 0.3 * H))]
+        for i in range(14):
+            t = i / 13
+            for (t0, a, (y0, z0)), (t1, b, (y1, z1)) in zip(keys, keys[1:]):
+                if t0 <= t <= t1:
+                    e = _ease((t - t0) / (t1 - t0))
+                    d = {bone: tuple(a.get(bone, (0.0,) * 3)[j] + (b.get(bone, (0.0,) * 3)[j]
+                                                                    - a.get(bone, (0.0,) * 3)[j]) * e
+                                     for j in range(3)) for bone in set(a) | set(b)}
+                    out.append((d, y0 + (y1 - y0) * e, z0 + (z1 - z0) * e))
+                    break
+        return out, 12, False
+    raise ValueError(f"unknown clip {kind!r}")
 
 
 # --------------------------------------------------------------------------- work clips (procibattle.work)
@@ -990,9 +1182,17 @@ def _work_frames(kind, m, holds):
 WORK_CLIPS = ["mine", "hoe", "hammer", "plant", "tend", "milk", "shear", "water", "grind", "stir", "carry", "push"]
 PLATFORM_CLIPS = ["jump", "fall", "climb", "crouch"]    # for side-scrollers (procibattle.platformer)
 SEATED_CLIPS = ["ride", "ride_fast", "sit"]              # the origin at the seat: drop it on a "seat" socket
-_OWN_ARMS = {"wave", "carry", "push", "fall", "climb", "ride", "ride_fast", "sit"}   # clips that take over the arms from the hold
+# swimming, diving, ladders, walls, ropes and ledges (see _move_frames for where each one's origin is)
+MOVE_CLIPS = ["swim", "tread", "swim_under", "dive", "ladder_up", "ladder_down", "ladder_idle", "climb_wall", "rope",
+              "hang", "shimmy", "mantle"]
+# how fast (m/s, for a 1.75 m figure: scaled by its height) a moving clip goes along its way: forward
+# (+Z) in the water, up a ladder, wall or rope (down for ladder_down), sideways (+X) for shimmy
+MOVE_SPEED = {"swim": 1.1, "swim_under": 0.8, "ladder_up": 0.5, "ladder_down": 0.6, "climb_wall": 0.25, "rope": 0.45,
+              "shimmy": 0.35}
+_OWN_ARMS = {"wave", "carry", "push", "fall", "climb", "ride", "ride_fast", "sit"} | set(MOVE_CLIPS)  # own arms
 
-CLIPS = ["idle", "walk", "run", "attack", "hit", "die", "wave", "cast", "work"] + WORK_CLIPS + PLATFORM_CLIPS + SEATED_CLIPS
+CLIPS = (["idle", "walk", "run", "attack", "hit", "die", "wave", "cast", "work"] + WORK_CLIPS + PLATFORM_CLIPS
+         + SEATED_CLIPS + MOVE_CLIPS)
 BASE_CLIPS = ["idle", "walk", "run", "attack", "hit", "die"]
 
 
@@ -1019,4 +1219,6 @@ def clips(m, kinds=BASE_CLIPS):
                 x, y, z = f.parts["hips"].offset
                 f.parts["hips"].offset = (x, y - low * fall, z)
         out[kind] = {"models": models, "fps": fps, "loop": loop, "rigid": True}
+        if kind in MOVE_SPEED:
+            out[kind]["speed"] = round(MOVE_SPEED[kind] * m.meta["height"] / 1.75, 3)
     return out
