@@ -2456,3 +2456,68 @@ WORKS = register_layout(Layout(
              "container_blue", "container_green", "dock_bumper", "gauge_panel", "platform_edge", "metro_seat",
              "target_rings", "shutter_door", "ammo_box", "metro_tile"},
     cutout={"chainlink", "razor_wire"}))
+
+
+# --------------------------------------------------------------------------- civic buildings
+# (kits/venues.py: prisons, museums, labs, churches, warehouses, office lobbies, taverns)
+
+CIVIC_SHARED = [
+    # common outside and structure
+    "metal", "gunmetal", "steel", "chrome", "glass", "glow",
+    "concrete", "cast_concrete", "brick", "brick_buff", "plaster", "white_paint", "render", "cladding", "spandrel",
+    "paving", "asphalt", "road_white", "gravel", "lawn", "hedge", "flowers", "sand",
+    "roof_tar", "roof_metal", "slate", "panel_dark", "wall_tile", "vent", "chainlink", "lamp_white",
+    "plastic_grey", "leather", "cloth_red", "velvet", "canvas", "rope",
+    "wood_light", "oak", "dark_wood", "water", "leaves", "bark", "screen", "paint_red", "paint_yellow", "crate",
+    "book_red", "book_brown", "tread_plate", "roll_shutter", "lockers", "hazard", "tyre", "rubber",
+    # inside (the modern layout's)
+    "carpet_grey", "carpet_tile", "floor_tile", "tile_dark", "terrazzo", "laminate", "parquet", "lino", "rug",
+    "drywall", "paint_cream", "paint_sage", "paint_slate", "paint_accent", "ceiling_tile", "light_panel",
+    "wood_veneer", "door_flush", "door_glass", "lift_door", "lift_panel", "exit_sign",
+    "fabric_grey", "fabric_blue", "fabric_teal", "monitor", "artwork", "whiteboard", "corkboard",
+    "appliance", "countertop", "kitchen_tile", "bath_tile", "mirror", "porcelain", "linen",
+    # the other layouts' that these buildings want
+    "marble", "stone", "brass", "gold", "stained_glass", "candle_wax", "bone", "felt_green", "barrel",
+    "bottle_green", "server_rack", "cell_bars", "periodic_chart",
+    # cars in the car parks
+    "car_red", "car_blue", "car_white", "car_black", "lamp_amber",
+]
+
+# the civic layout's own (civictex.py)
+CIVIC_COLOURS = {
+    # church
+    "altar_cloth": (236, 230, 214), "organ_pipes": (200, 186, 140), "nave_stone": (196, 186, 166),
+    # museum
+    "painting_land": (110, 130, 90), "painting_abstract": (180, 90, 60),
+    # lab
+    "specimen_jar": (170, 200, 180), "cleanroom_wall": (236, 240, 242),
+    # prison
+    "prison_paint": (180, 186, 170), "prison_floor": (150, 150, 146), "steel_door": (120, 126, 128),
+    # warehouse
+    "racking": (40, 90, 160), "cardboard": (176, 136, 90), "pallet_wrap": (200, 204, 206),
+    "warehouse_floor": (160, 160, 156),
+    # office lobby
+    "wood_slats": (170, 120, 76),
+    # tavern
+    "bottles": (90, 120, 70), "dartboard": (40, 40, 36), "pub_carpet": (120, 40, 44), "bar_wood": (110, 66, 36),
+}
+CIVIC_SLOTS = CIVIC_SHARED + list(CIVIC_COLOURS)
+
+
+def _civic_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in CIVIC_SHARED and k not in out})
+    out.update(CIVIC_COLOURS)
+    return out
+
+
+CIVIC = register_layout(Layout(
+    "civic", CIVIC_SLOTS, 8, 16, _civic_colours(),
+    unlit={"glow", "lamp_white", "lamp_amber", "light_panel", "exit_sign", "monitor", "screen"},
+    graphic={"brick", "brick_buff", "crate", "wall_tile", "carpet_tile", "floor_tile", "tile_dark", "terrazzo",
+             "laminate", "ceiling_tile", "light_panel", "door_flush", "door_glass", "lift_door", "lift_panel",
+             "exit_sign", "monitor", "artwork", "whiteboard", "corkboard", "kitchen_tile", "bath_tile", "cladding",
+             "tread_plate", "roll_shutter", "lockers", "hazard", "stained_glass", "periodic_chart",
+             "painting_land", "painting_abstract", "racking", "dartboard", "pub_carpet", "bottles", "server_rack"},
+    cutout={"chainlink", "cell_bars"}))
