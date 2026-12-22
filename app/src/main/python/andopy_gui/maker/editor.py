@@ -38,7 +38,7 @@ import traceback
 import numpy as np
 
 from andopy_gui import controls, imgui, procgen, scene
-from andopy_gui.maker import export, presets, runtime, world
+from andopy_gui.maker import export, history, presets, runtime, world
 from andopy_gui.maker import project as proj
 
 MARKER_COLOURS = {"enemy": (1.0, 0.25, 0.2), "loot": (1.0, 0.8, 0.2), "key": (1.0, 1.0, 0.3),
@@ -140,6 +140,7 @@ class Editor:
         self.ship_designer = None        # andopy_gui.shipyard.Designer on one of the game's ships, while open
         self.ship_sel, self.new_class, self.new_mode = None, "fighter", "standard"
         self._ship_prices = {}
+        self.history, self._settle_t = history.History(project.data), 0.0     # undo and redo
         self.region = self.pad.region(lambda x, y, w, h: x > self.panel_w, name="maker-view",
                                       on_down=self._down, on_move=self._move, on_up=self._up)
         if project.data.get("scripts"):
@@ -273,6 +274,49 @@ class Editor:
         self.k, self.sel, self.drag = k, None, None
         if self.k in self.built:
             self.frame_level()
+
+    # ------------------------------------------------------------------ undo and redo
+    def _shortcuts(self):
+        """Ctrl+S saves; Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z, undo and redo (a text field being typed in has
+        its own)."""
+        k = self.keys
+        if not k.held & {"control_l", "control_r"}:
+            return
+        if k.tap("s"):
+            self.save()
+        elif not imgui.get_io().want_text_input:
+            if k.tap("y") or k.tap("z") and k.held & {"shift_l", "shift_r"}:
+                self.redo()
+            elif k.tap("z"):
+                self.undo()
+
+    def _settle(self):
+        """Keeps what's been changed as a step to undo, once a drag has been let go and a field left."""
+        busy = self.fingers or self.drag is not None or imgui.is_any_item_active() or getattr(
+            self.map_side, "fingers", None)
+        if not busy and self.t >= self._settle_t:
+            self._settle_t = self.t + 0.25
+            self.history.settle(self.project.data)
+
+    def undo(self):
+        self._restored(self.history.undo(self.project.data), "Undone.", "Nothing to undo.")
+
+    def redo(self):
+        self._restored(self.history.redo(self.project.data), "Redone.", "Nothing to redo.")
+
+    def _restored(self, done, yes, no):
+        self.say(yes if done else no)
+        if not done:
+            return
+        levels, old = self.project.levels, self.built
+        self.k = min(self.k, len(levels) - 1)
+        self.sel = self.drag = None
+        self.built = {}
+        for i, spec in enumerate(levels):        # a level that moved keeps what was built for it
+            key = world.level_key(spec)
+            j = next((j for j in [i, *old] if j in old and old[j].key == key), i)
+            if j in old:
+                self.built[i] = old.pop(j)
 
     # ------------------------------------------------------------------ the view: touches
     def _ground(self, x, y, height):
@@ -473,6 +517,14 @@ class Editor:
                     | imgui.WindowFlags_.no_collapse | imgui.WindowFlags_.no_saved_settings)
         if imgui.button("Save"):
             self.save()
+        for name, ready, fn in (("Undo", self.history.back, self.undo), ("Redo", self.history.ahead, self.redo)):
+            imgui.same_line()
+            if not ready:
+                imgui.begin_disabled()
+            if imgui.button(name):
+                fn()
+            if not ready:
+                imgui.end_disabled()
         imgui.same_line()
         if imgui.button("Play here" if self.map_side is not None else "Play level"):
             self.play(self.k, here=True)
@@ -518,6 +570,7 @@ class Editor:
             if mode == "space":
                 proj.space_settings(d)
                 self.tab = "Game"
+        _, d["saves"] = imgui.checkbox("Players' games are saved", bool(d.get("saves", True)))
         if self.map_side is not None:
             self.map_side.game_fields()
             self.export_fields(("andopy",), ["Andopy game (runs on its own)"])
@@ -1257,9 +1310,9 @@ class Editor:
             self.keys.end_frame()
             return True
         self._export_step()
-        self._keys(dt)
-        if self.keys.held & {"control_l", "control_r"} and self.keys.tap("s"):
-            self.save()
+        if not self.keys.held & {"control_l", "control_r"}:       # Ctrl+S isn't a step back
+            self._keys(dt)
+        self._shortcuts()
         lv = self.built.get(self.k)
         if self.view2d:
             scene.clear((0.08, 0.09, 0.08, 1))
@@ -1278,6 +1331,7 @@ class Editor:
                         | imgui.WindowFlags_.no_saved_settings)
             imgui.text("Rebuilding when you stop editing...")
             imgui.end()
+        self._settle()
         self.ui.render()
         self.keys.end_frame()
         return True
@@ -1287,8 +1341,7 @@ class Editor:
         """A frame of the editor on a 2D RPG or a space game: its map on the right, the panel on the left."""
         side = self.map_side
         self._export_step()
-        if self.keys.held & {"control_l", "control_r"} and self.keys.tap("s"):
-            self.save()
+        self._shortcuts()
         if self.keys.wheel and not imgui.get_io().want_capture_mouse:
             side.wheel(self.keys.wheel)
         scene.clear((0.06, 0.07, 0.07, 1) if self.rpg is not None else (0.01, 0.01, 0.03, 1))
@@ -1298,6 +1351,7 @@ class Editor:
         self.panel(f)
         self._shown_tab = self.tab
         side.overlay(f)
+        self._settle()
         self.ui.render()
         self.keys.end_frame()
         return True

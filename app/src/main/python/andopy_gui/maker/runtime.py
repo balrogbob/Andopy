@@ -30,7 +30,7 @@ import traceback
 
 import numpy as np
 
-from andopy_gui import controls, imgui, procgen, scene
+from andopy_gui import controls, imgui, procgen, saves, scene
 from procibattle import shields
 from andopy_gui.maker import activities as work
 from andopy_gui.maker import climate as clim
@@ -161,7 +161,8 @@ class Player:
 
 class Scripts:
     """A project's script files, loaded as modules: classes for entities, and the hooks on_start(game),
-    on_level(game, level), on_update(game, dt), on_won(game)."""
+    on_level(game, level), on_update(game, dt), on_won(game), and on_save(game) and on_load(game, data) for what
+    maker.saving can't see."""
 
     def __init__(self, project):
         self.modules, self.errors = {}, []
@@ -195,12 +196,16 @@ class Scripts:
 
     def call(self, hook, *args):
         for name, mod in self.modules.items():
-            fn = getattr(mod, hook, None)
-            if callable(fn):
-                try:
-                    fn(*args)
-                except Exception:  # noqa: BLE001
-                    self.errors.append(f"{name}.{hook}: " + traceback.format_exc(limit=3))
+            if callable(getattr(mod, hook, None)):
+                self.call_one(name, hook, *args)
+
+    def call_one(self, name, hook, *args):
+        """One script's hook: what it returns (None if it fails, which is reported)."""
+        try:
+            return getattr(self.modules[name], hook)(*args)
+        except Exception:  # noqa: BLE001
+            self.errors.append(f"{name}.{hook}: " + traceback.format_exc(limit=3))
+            return None
 
 
 # --------------------------------------------------------------------------- the game
@@ -211,7 +216,7 @@ class Game:
 
     def __init__(self, project, view, ui, level=0, editor=False, prepared=None):
         from andopy_gui import touch
-        from andopy_gui.maker import map2d, modes
+        from andopy_gui.maker import map2d, modes, saving
         old = getattr(self, "map2d", None)
         if old is not None:                  # played again: the last play's map lets go of its touches
             old.leave()
@@ -250,6 +255,7 @@ class Game:
         self._flow = {}
         self.started = False
         self._texel = None                   # (level, look, maker.texel.TexelView) while the look is texel
+        self.saved = saving.Keeper(self)     # maker.saving: autosaves, and Continue on the title screen
 
     # ------------------------------------------------------------------ level flow
     @property
@@ -300,7 +306,10 @@ class Game:
         self.works = works_mod.Works(self)     # maker.factory: belts and machines (entities join it in start)
         if spec["goal"] == "exit" and not any(e.kind == "exit" for e in self.entities):
             reach = next((o for o in self.objectives if o["kind"] == "reach"), None)
-            where = _np(reach["pos"]) if reach else lv.far_point()
+            where = _np(reach["pos"]) if reach else None
+            if where is None or self.player.distance(where) < 4.0:     # a building's way out is its way in:
+                boss = next((o for o in self.objectives if o["kind"] == "slay"), None)
+                where = _np(boss["pos"]) if boss else lv.far_point()   # behind its boss, or across the level
             if where is not None:
                 self.entities.append(self._make(proj.new_entity("exit", where, name="Way out", model=None,
                                                                 entity_id="auto_exit")))
@@ -337,6 +346,7 @@ class Game:
             self.scripts.call("on_start", self)
         self.scripts.call("on_level", self, lv)
         self.state = "play"
+        self.saved.entered()
 
     def _sounds(self, env):
         mood = env.get("music", "auto")
@@ -547,6 +557,7 @@ class Game:
             self.win()
         else:
             self.state = "cleared"
+            self.saved.save(self._next)
 
     def next_level(self):
         self.exit_to("next")
@@ -567,10 +578,12 @@ class Game:
         self.state, self.result = "won", text
         self.play("quest_complete")
         self.scripts.call("on_won", self)
+        self.saved.over()
 
     def lose(self, text="You died."):
         self.state, self.result = "dead", text
         self.play("death_cry", 0.9, 0.8)
+        self.saved.save(self.index)            # Continue starts the level again, as Try again does
 
     def on_death(self, thing):
         self.effect("smoke", thing.pos + _np((0, 0.6, 0)), 1.6, color=(0.6, 0.6, 0.65, 0.8))
@@ -1279,7 +1292,8 @@ class Game:
                 imgui.text_wrapped(self.project.data["about"])
             imgui.text_wrapped(self.mode.mouse_help if self.keys.mouse and self.mode.mouse_help else self.mode.help)
             controls.option(self.keys)
-            if imgui.button("Play", (-1, 48)):
+            pick = saves.menu(self.saved.slot)
+            if pick == "new" or pick == "continue" and not self.saved.load():
                 self.start_level(0)
             imgui.end()
         elif st == "cleared":
@@ -1319,6 +1333,7 @@ class Game:
         dt = min(f.dt, 0.05)
         if self.state == "play":
             self.step(dt)
+            self.saved.step(dt)
         if self.state == "title":
             scene.clear((0.05, 0.05, 0.06, 1))
         elif self.level is not None:
@@ -1365,4 +1380,7 @@ def play(folder_or_project, title=None):
     view = gl.window(title or p.title)
     ui = imgui.Renderer(view)
     game = Game(p, view, ui)
-    gl.run(view, game.frame)
+    try:
+        gl.run(view, game.frame)
+    finally:
+        game.saved.save()                      # the window closed in mid-play

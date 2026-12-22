@@ -72,6 +72,18 @@ class Trade:
         self.spawn_t = 0.0
         self.tab = "Market"
 
+    # ---------------------------------------------------------------- saved games
+    KEPT = ("boards", "visits", "missions", "done", "stars", "cool", "notoriety")
+
+    def state(self):
+        return dict({k: getattr(self, k) for k in self.KEPT}, markets={k: m.state() for k, m in self.markets.items()})
+
+    def load(self, d):
+        for k in self.KEPT:
+            setattr(self, k, d[k])
+        for m in d["markets"]:
+            self.markets[m] = _trade().Market.load(d["markets"][m])
+
     # ---------------------------------------------------------------- the law
     def wanted(self, k=None):
         return int(self.stars.get(self.f.index if k is None else k, 0))

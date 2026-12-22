@@ -286,7 +286,7 @@ A game that already draws with procgen can take the look with `tx.Look`: add the
 
 ### Game maker
 
-`game_maker.py` (on a PC, `andopy maker`) is a game maker built on the same layers, with Python as its scripting language. A game is a folder holding `game.json` and its scripts. `game.json` sets how the game plays (first person, third person, or commander: top-down, giving orders to units), the player, and a list of levels. Each level comes from a generator: a dungeon, castle, tomb or pyramid, a medieval, modern or cyber building, a mall, school, hospital, ship or spaceship, an RTS arena, a region, a planet landing site, or a voxel world of blocks. First- and third-person games can also take a texel splatting look (3D pixel art, with outlines and chunky or fine pixels, and optionally blocky creatures) from the Game tab. You pick its seed and settings, and choose whether foes, loot, keys and locked doors are placed for you. You can also place things by hand, keep them where you want them with an anchor (the start, the far end, a spot in the level), and give them behaviour in Python:
+`game_maker.py` (on a PC, `andopy maker`) is a game maker built on the same layers, with Python as its scripting language. A game is a folder holding `game.json` and its scripts. `game.json` sets how the game plays (first person, third person, or commander: top-down, giving orders to units), the player, and a list of levels. Each level comes from a generator: a dungeon, castle, tomb or pyramid, a medieval, modern or cyber building, a mall, school, hospital, tavern, church, office lobby, laboratory, museum, prison, warehouse, ship, spaceship, orbital habitat or a titan's decks, an RTS arena, a region, a planet landing site, or a voxel world of blocks. First- and third-person games can also take a texel splatting look (3D pixel art, with outlines and chunky or fine pixels, and optionally blocky creatures) from the Game tab. You pick its seed and settings, and choose whether foes, loot, keys and locked doors are placed for you. You can also place things by hand, keep them where you want them with an anchor (the start, the far end, a spot in the level), and give them behaviour in Python:
 
 ```python
 from andopy_gui import maker
@@ -322,8 +322,21 @@ The editor has panels for the game, the levels, the things in them and the scrip
 - Drag to look around and pinch to zoom.
 - Tap a thing to select it, and drag it to move it along the floor. Tick *Keep height when dragging* (Things tab) to stop a drag lifting it onto a table top or dropping it off a ledge.
 - A level rebuilds itself a moment after you change its generator.
+- **Undo** and **Redo** (Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z) step through the last 200 changes to the game, a whole drag at a time; Ctrl+S saves. Script text isn't part of it.
 - **Play** runs the game right there and **Stop** comes back.
 - **Export** writes a standalone game (`main.py` plus `game.json` and the scripts). It runs in Andopy, or on a PC with `andopy play FOLDER`. Export can also write every level as glTF, or for Godot, Unity or the web, through `procibattle.levelpack`.
+
+Players' games are **saved**: every 30 seconds, on entering a level and on leaving, and the title screen then offers *Continue* beside *New game*. A save keeps the player, foes, chests, drops, doors, quests, flags, the factory, dug blocks, units, or the space game's ships and markets. Dying starts the level again; winning clears the save. Plays inside the editor aren't saved, and *Players' games are saved* in the Game tab (`"saves"` in `game.json`) turns it off. `game.flags` is saved for you; a script with more to keep adds two functions:
+
+```python
+def on_save(game):
+    return {"count": COUNT[0]}         # plain data: numbers, text, lists, dicts, numpy arrays
+
+def on_load(game, data):
+    COUNT[0] = data["count"]
+```
+
+Any game can use the same saves through `andopy_gui.saves`: `slot = saves.Slot("mygame")`, then `slot.write(data, "Level 3")`, `slot.read()` and `saves.menu(slot)` for the Continue and New game buttons. Each write keeps the one before as a backup, in the workspace's `saves/` folder (`ANDOPY_SAVES` moves it). Blockhaven, Thornbury, Thistlewick Saga and Quillmoor Ascent save this way.
 
 The editor opens with these presets:
 

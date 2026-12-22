@@ -22,6 +22,7 @@ import numpy as np
 from andopy_gui import procgen
 from andopy_gui.maker import project as proj
 
+FINE = 0.25         # metres: the walk grid's cells (a big level's are twice that)
 BIG = 80.0          # metres: a level wider than this gets a coarser walk grid (faster to make)
 STEP_UP = 0.6       # metres a walker steps up or down in one move
 DOOR_WORDS = ("door", "gate", "hatch", "leaf", "portcullis", "shutter")
@@ -31,11 +32,11 @@ DARK_KITS = ("dungeon", "tomb")
 
 def cell_for(model):
     lo, hi = model.world_mesh().bounds()
-    return 0.5 if max(hi[0] - lo[0], hi[2] - lo[2]) > BIG else 0.25
+    return 2 * FINE if max(hi[0] - lo[0], hi[2] - lo[2]) > BIG else FINE
 
 
 def _cache_path(spec, cell):
-    key = json.dumps({"generator": spec["generator"], "encounters": spec["encounters"], "cell": cell, "v": 1},
+    key = json.dumps({"generator": spec["generator"], "encounters": spec["encounters"], "cell": cell, "v": 2},
                      sort_keys=True)
     folder = os.path.join(procgen.cache_dir(), "maker")
     os.makedirs(folder, exist_ok=True)
@@ -63,9 +64,13 @@ def pack(model, spec, cell=None):
         except Exception:  # noqa: BLE001  an unreadable cache is made again
             pass
     enc = spec["encounters"]
-    data, grid = levelpack.pack(model, level=int(enc.get("level", 1)), seed=int(spec["generator"].get("seed", 0)),
-                                difficulty=enc.get("difficulty", "normal"), density=float(enc.get("density", 0.6)),
-                                encounters=bool(enc.get("on", True)), cell=cell)
+    on = bool(enc.get("on", True))
+    for c in (cell, FINE):
+        data, grid = levelpack.pack(model, level=int(enc.get("level", 1)), encounters=on, cell=c,
+                                    seed=int(spec["generator"].get("seed", 0)),
+                                    difficulty=enc.get("difficulty", "normal"), density=float(enc.get("density", 0.6)))
+        if c <= FINE or not on or not model.meta.get("rooms") or any(m["kind"] == "enemy" for m in data["markers"]):
+            break           # else its doorways are too narrow for the coarse grid: nobody could get in
     try:
         with open(path + ".part", "wb") as f:
             pickle.dump((data, grid), f, protocol=pickle.HIGHEST_PROTOCOL)
@@ -228,6 +233,8 @@ class Level:
         placed = next((e for e in spec["entities"] if e["kind"] == "start"), None)
         if placed is not None:
             self.start = (self.place(placed), float(placed.get("yaw", 0.0)))
+        elif self.asset.startswith("walkable/") and (self.model.meta.get("spots") or {}).get("entrance"):
+            self.start = (self.start[0], math.degrees(s[3]) % 360.0)    # at a building's door, facing in
         else:  # face the way into the level: the longest level run of floor from the start
             self.start = (self.start[0], self.open_heading(self.start[0], self.start[1]))
 

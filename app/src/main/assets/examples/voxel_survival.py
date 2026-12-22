@@ -18,13 +18,14 @@ Keyboard: WASD to move, arrows to look, space to jump, F to mine, R to place, T 
 1-9 for the hotbar. With keyboard and mouse (on the menu: Chromebooks and PCs) the mouse looks, the left button
 mines, the right places, the middle uses and the wheel picks from the hotbar; Esc frees the mouse.
 """
+import io
 import math
 import random
 from types import SimpleNamespace
 
 import numpy as np
 import andopy_voxel as vx
-from andopy_gui import controls, gl, imgui, procgen, scene, touch
+from andopy_gui import controls, gl, imgui, procgen, saves, scene, touch
 from andopy_gui.gl import gles as g
 from andopy_gui.maker import digging
 from procibattle import work
@@ -162,6 +163,9 @@ keys, tapped = ctl.held, ctl.tapped
 menu = {"seed": random.randrange(10000)}
 gpu = {"models": {}, "mobs": {}, "icons": {}}
 game = {"state": "menu"}
+slot, auto = saves.Slot("blockhaven"), saves.Auto(60.0)  # the saved game, and when to save it again
+KEPT = ("seed", "centre", "spawn", "clock", "time", "mobs", "drops", "inv", "sel", "pos", "vel", "yaw", "pitch", "hp",
+        "food", "tired", "air", "top")                    # what it keeps of game as it is
 
 # --------------------------------------------------------------------------- the world
 
@@ -239,20 +243,41 @@ def build_village(world, rng):
     return (cx, y, cz), huts
 
 
-def new_world(seed):
-    """Makes a world a step at a time, for procgen.Loader."""
+def save_game():
+    """Saves the world and everything in it, unless you're dead."""
+    s = game
+    if s["state"] != "play" or s["hp"] <= 0:
+        return
+    auto.t = 0.0
+    out = io.BytesIO()
+    s["world"].save(out)
+    d = {k: s[k] for k in KEPT}
+    if s["cursor"]:                             # what's held over the open bag goes back in it
+        d["drops"] = s["drops"] + [{"item": s["cursor"][0], "n": s["cursor"][1], "pos": s["pos"] + (0, 1, 0),
+                                    "age": 0.0, "vel": np.zeros(3, np.float32)}]
+    slot.write(dict(d, world=out.getvalue(), skills=s["skills"].xp), f"World {s['seed']}, day {day()}")
+
+
+def day():
+    return 1 + int(game["time"] / DAY + 0.04)
+
+
+def new_world(seed, saved=None):
+    """Makes a world (or puts a saved game's back) a step at a time, for procgen.Loader."""
     yield 0.0, "Painting the blocks"
     if "r" not in gpu:
         gpu["r"] = vx.Renderer(blocks, remesh=8)
     yield 0.12, "Shaping the land"
-    world = vx.World(SIZE, blocks)
-    world.generate(seed)
-    digging.sprinkle(world, seed)    # copper and tin through the stone (generate makes coal, iron and gold)
-    world.touched()
-    yield 0.2, "Building a village"
-    rng = random.Random(seed)
-    centre, huts = build_village(world, rng)
-    world.step()
+    if saved is not None:
+        world, centre, huts = vx.World.load(io.BytesIO(saved["world"]), blocks), saved["centre"], ()
+    else:
+        world = vx.World(SIZE, blocks)
+        world.generate(seed)
+        digging.sprinkle(world, seed)    # copper and tin through the stone (generate makes coal, iron and gold)
+        world.touched()
+        yield 0.2, "Building a village"
+        centre, huts = build_village(world, random.Random(seed))
+        world.step()
     yield 0.25, "Meshing the world"
     gpu["r"].build_all(world)
     shows = sorted({it["show"] for it in ITEMS.values() if it["show"][0] == "model"})
@@ -278,6 +303,10 @@ def new_world(seed):
         arrows=[], inv=[None] * SLOTS, sel=0, cursor=None, bag=False, trade=None, msg="", msg_t=0.0, hurt=0.0,
         spawn_t=0.0, mine=None, swing=0.0, cool=0.0, skills=work.Skills())
     respawn(first=True)
+    if saved is not None:
+        game.update({k: saved[k] for k in KEPT}, skills=work.Skills(saved["skills"]))
+        say(f"Welcome back. Day {day()} in Blockhaven.")
+        return
     give("wood_pickaxe", 1)
     give("apple", 3)
     for kind, home in zip(("peasant", "merchant", "blacksmith"), (huts[0], huts[3], huts[1])):
@@ -1323,6 +1352,8 @@ def draw(f):
         state = game["state"]
     if state in ("play", "dead"):
         step(dt)
+        if auto.due(dt):
+            save_game()
         draw_world(f)
     else:
         scene.clear((0.08, 0.12, 0.18, 1))
@@ -1350,13 +1381,19 @@ def draw(f):
                            "Keys: WASD, arrows, space, F mine, R place, T use, E bag, 1-9." if ctl.touch else
                            "WASD moves, the mouse looks, space jumps. Left button mines, right places, middle (or "
                            "T) uses, the wheel or 1-9 picks; E opens the bag, Esc frees the mouse.")
-        if imgui.button("Start", (-1, 48)):
+        pick = saves.menu(slot, "Start")
+        if pick:
+            saved = slot.read() if pick == "continue" else None
             game["state"] = "loading"
-            game["loader"] = procgen.Loader(new_world(menu["seed"]), "Making a world")
+            game["loader"] = procgen.Loader(new_world(saved["seed"] if saved else menu["seed"], saved),
+                                            "Opening your world" if saved else "Making a world")
         imgui.end()
     ctl.hint(f)
     ui.render()
     ctl.end_frame()
 
 
-gl.run(view, draw)
+try:
+    gl.run(view, draw)
+finally:
+    save_game()  # the window closed

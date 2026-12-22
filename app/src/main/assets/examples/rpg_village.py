@@ -39,7 +39,7 @@ import math
 import random
 
 import numpy as np
-from andopy_gui import companion, controls, gl, imgui, procgen, scene, talk, touch
+from andopy_gui import companion, controls, gl, imgui, procgen, saves, scene, talk, touch
 import andopy_texel as tx
 from procibattle import encounters, rpg, shields, story, voices, work
 
@@ -225,6 +225,7 @@ gpu = {}
 bubbles = procgen.Shields()  # draws the ward (its GL parts are made the first time it's drawn)
 game = {"state": "menu", "choice": 0, "voices": 0, "look": 0, "blocky": False, "time": 0.0, "npcs": [], "bandits": [],
         "wolves": [], "carrying": False, "inside": None}  # inside: None (the village), "tavern" or "crypt"
+slot, auto = saves.Slot("thornbury"), saves.Auto()  # the saved game, and when to save it again
 sounds = {}  # looping sounds playing now: the air, the weather
 
 
@@ -601,6 +602,53 @@ def new_game(cls):
         "Bram the smith": story.parse(SMITH_TALK, "smith", "Bram"),
         "Sella the beastkeeper": story.parse(SELLA_TALK, "beastkeeper", "Sella")})
     say("Thornbury. The guard by the well looks worried.")
+
+
+KEPT = ("cls", "hp", "max_hp", "dmg", "swing", "gold", "potions", "level", "carrying", "yaw", "cam_yaw", "cam_pitch",
+        "kills", "finds", "pack", "pickaxe", "opened", "keys", "awake", "relic", "boss_dead", "calf_state", "hired",
+        "pet", "weather", "inside")  # what a saved game keeps of game as it is
+FOES = ("bandits", "wolves", "crypt_foes")
+
+
+def save_game():
+    """Saves the game, unless it's a bad moment (hurt to death, in the air, or up the tower)."""
+    s = game
+    if s["state"] != "play" or s["hp"] <= 0 or s["mode"] not in (None, "swim"):
+        return
+    auto.t = 0.0
+    slot.write({**{k: s[k] for k in KEPT}, "pos": s["pos"], "skills": s["skills"].xp, "story": s["st"].to_dict(),
+                "foes": {k: [saves.plain(b) for b in s[k]] for k in FOES}, "down": [w["down"] for w in s["works"]],
+                "calf": s["calf"].pos, "strider": saves.plain(s["strider"])},
+               f"{s['cls'].title()}, level {s['level']}")
+
+
+def load_game():
+    """Continues the saved game: a new one with what was kept laid over it. False if it can't be read."""
+    s, d = game, slot.read()
+    if d is None or d.get("cls") not in CLASSES:
+        return False
+    new_game(d["cls"])
+    s.update({k: d[k] for k in KEPT if k != "inside"}, skills=work.Skills(d["skills"]),
+             st=story.State.from_dict(d["story"]))
+    s["st"].journal.take_news()
+    for k in FOES:
+        for b, was in zip(s[k], d["foes"][k]):
+            b.update(was)
+    for w, down in zip(s["works"], d["down"]):
+        w["down"] = down
+    s["calf"].place(d["calf"])
+    s["calf"].staying = s["calf_state"] != "found"
+    s["strider"].update(d["strider"])
+    if s["pet"]:
+        s["pets"][s["pet"]].staying = False
+    set_weather(WEATHERS.index(s["weather"]))
+    if d["inside"]:
+        go_inside(d["inside"])
+    s["pos"], s["yaw"], s["cam_yaw"] = d["pos"], d["yaw"], d["cam_yaw"]
+    if s["pet"]:
+        s["pets"][s["pet"]].place(s["pos"], s["yaw"])
+    say("Welcome back to Thornbury.")
+    return True
 
 
 def stock_yard():
@@ -2107,9 +2155,11 @@ def menu(f):
     _, s["look"] = imgui.combo("look", s["look"], LOOKS)
     if s["look"]:
         _, s["blocky"] = imgui.checkbox("blocky people and beasts", s["blocky"])
-    if imgui.button("Begin", (-1, 48)):
+    pick = saves.menu(slot, "Begin")
+    if pick:
         sound("ui_confirm", volume=0.6)
-        new_game(cls)
+        if pick == "new" or not load_game():
+            new_game(cls)
     imgui.end()
 
 
@@ -2133,6 +2183,8 @@ def draw(f):
         draw_world(f, (list(CLASSES)[s["choice"]], (0.0, 0.0, 6.0), 0.0, "idle", s["time"], False))
     else:
         step(dt)
+        if auto.due(dt):
+            save_game()
         if s["attack"] is not None:
             clip, t = "attack", s["attack"]
         elif s["job"] is not None:                       # at work: the mining or picking clip
@@ -2174,4 +2226,7 @@ def draw(f):
     ctl.end_frame()  # taps and clicks are for the frame they came in
 
 
-gl.run(view, draw)
+try:
+    gl.run(view, draw)
+finally:
+    save_game()  # the window closed

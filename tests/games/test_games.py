@@ -3463,6 +3463,125 @@ def busy_texture(target):
     return float(target.read_pixels()[..., :3].astype(float).std())
 
 
+def test_example_saves():
+    """Thornbury, Blockhaven and Thistlewick keep their games: saved, started again and continued from the menu's
+    own button."""
+    def press(label):          # presses the menu's button of that name, for one frame
+        def go(view, g):
+            real = g["imgui"].button
+
+            def button(text, *a):
+                return real(text, *a) or text == label
+            g["imgui"].button = button
+            g["_real"] = real
+        return go
+
+    def release(view, g):
+        g["imgui"].button = g["_real"]
+
+    seen = {}
+
+    def village(s):
+        return {"cls": s["cls"], "gold": s["gold"], "hp": s["hp"], "pos": np.round(s["pos"], 1).tolist(),
+                "pack": s["pack"], "xp": s["skills"].xp["mining"], "pet": s["pet"], "keys": sorted(s["keys"]),
+                "inside": s["inside"], "box": s["st"].journal.state_of("strongbox"),
+                "dead": [b["state"] == "dead" for b in s["bandits"]], "finds": len(s["finds"]), "calf": s["calf_state"]}
+
+    def in_crypt(view, g):
+        s = g["game"]
+        s["st"].journal.start("strongbox")
+        s.update(gold=88, hp=31, pack={"copper_ore": 3}, calf_state="home")
+        s["skills"].add("mining", 50)
+        s["bandits"][1].update(hp=0, state="dead")
+        g["adopt"]("shepherd")
+        g["go_inside"]("crypt")
+        s["keys"].add("brass")
+        g["save_game"]()
+        seen["village"] = village(s)
+
+    def village_back(view, g):
+        g["_real_load"] = g["load_game"]
+
+        def load():
+            done = g["_real_load"]()
+            seen["village_back"] = village(g["game"])
+            return done
+        g["load_game"] = load
+
+    size = dict(size=(960, 540))
+    a = harness.run("rpg_village.py", frames=32, script={
+        24: [lambda view, g: g["new_game"]("rogue")], 30: [in_crypt]}, **size)
+    b = harness.run("rpg_village.py", frames=60, keep_saves=True, save={20: shot("saves_village_menu.png"),
+                                                                        58: shot("saves_village.png")},
+                    script={22: [village_back, press("Continue")], 23: [release]}, **size)
+    check("saves: Thornbury comes back in the crypt", seen["village"] == seen.get("village_back")
+          and seen["village"]["inside"] == "crypt" and b.globals["game"]["state"] == "play" and a.frames == 32)
+
+    def blocks(s):
+        return {"seed": s["seed"], "inv": s["inv"][:4], "hp": s["hp"], "pos": np.round(s["pos"], 2).tolist(),
+                "clock": round(s["clock"], 3), "xp": s["skills"].xp["mining"],
+                "mobs": sorted((m["kind"], m["tame"]) for m in s["mobs"]),
+                "built": s["world"].ids[seen["at"]].tolist(), "ids": int(s["world"].ids.astype(np.int64).sum())}
+
+    def build(view, g):
+        s = g["game"]
+        x, z = int(s["pos"][0]) + 2, int(s["pos"][2])
+        y = s["world"].top(x, z)
+        for i in range(3):
+            s["world"].set(x, y + i, z, "bricks")
+        seen["at"] = (x, z, slice(y, y + 3))
+        s["inv"][1] = ["iron_sword", 1]
+        s["hp"], s["clock"], s["regen_t"] = 13.0, 0.3, 0.0       # (it saves on leaving too, a frame later)
+        s["skills"].add("mining", 30)
+        next(m for m in s["mobs"] if m["kind"] == "dog")["tame"] = True
+        g["save_game"]()
+        seen["blocks"] = blocks(s)
+
+    def seeded(view, g):
+        g["menu"]["seed"] = 5
+
+    def blocks_ready(view, g):
+        while not g["game"]["loader"].run():
+            pass
+        seen["blocks_back"] = blocks(g["game"])
+
+    a = harness.run("voxel_survival.py", frames=200, script={2: [seeded, press("Start")], 3: [release],
+                                                             199: [build]}, **size)
+    check("saves: Blockhaven starts", a.globals["game"]["state"] == "play")
+    b = harness.run("voxel_survival.py", frames=30, keep_saves=True, save={2: shot("saves_blocks_menu.png"),
+                                                                           29: shot("saves_blocks.png")},
+                    script={3: [press("Continue")], 4: [release, blocks_ready]}, **size)
+    check("saves: Blockhaven's world comes back block for block", seen.get("blocks") == seen.get("blocks_back"))
+
+    def quest(view, g):
+        game = g["game"]
+        game.gold = 432
+        seen["quest"] = game.save(), game.map.id, list(game.pos)
+
+    a = harness.run("thistlewick_saga.py", frames=30, script={29: [quest]}, **size)
+    b = harness.run("thistlewick_saga.py", frames=30, keep_saves=True, save={2: shot("saves_saga_menu.png")},
+                    script={2: [lambda view, g: seen.update(asked=g["game"].choosing)],
+                            3: [press_in_jrpg("Continue")]}, **size)
+    game = b.globals["game"]
+    check("saves: Thistlewick offers Continue and goes on", seen.get("asked") and game.gold == 432
+          and (True, game.map.id, list(game.pos)) == seen["quest"])
+
+
+def press_in_jrpg(label):
+    """Presses a button of a jrpg2d game's title screen (its ImGui is the module's, not the program's)."""
+    def go(view, g):
+        from andopy_gui import imgui
+        real = imgui.button
+
+        def button(text, *a):
+            hit = real(text, *a) or text == label
+            if text == label:
+                imgui.button = real
+            return hit
+        imgui.button = button
+    return go
+
+
 def main():
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

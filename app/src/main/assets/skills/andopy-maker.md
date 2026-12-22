@@ -482,7 +482,17 @@ def on_start(game): game.say("Find the lever.")
 def on_level(game, level): ...        # each level (level.name, level.floor(pos), level.anchor("far"))
 def on_update(game, dt): ...          # every frame
 def on_won(game): ...
+def on_save(game): return {"count": 3}    # plain data to keep in the player's saved game, beside game.flags
+def on_load(game, data): ...              # that data, when they continue
 ```
+
+Games save themselves (every 30 seconds, on a new level and on leaving) and offer Continue on the title
+screen; `"saves": false` in game.json turns it off. The player, foes, chests, drops, doors, objectives,
+`flags`, factories, dug blocks and a behaviour's plain attributes come back by themselves. State a script
+keeps anywhere else (a module's variables) needs `on_save` and `on_load`. In a game of your own use
+`from andopy_gui import saves`: `slot = saves.Slot("mygame")`, `slot.write(data, "Level 3")`, `slot.read()`
+(None without a save), `slot.clear()`, and `saves.menu(slot)` in a title window, which returns "continue",
+"new" or None.
 
 Behaviour hooks: `start()`, `update(dt)`, `use(by)`, `touched(by)`, `hurt(amount, by)`, `died()`. Their
 fields are `game`, `id`, `name`, `kind`, `props` (a copy), `pos` (numpy), `yaw`, `health`, `alive`,
