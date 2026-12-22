@@ -44,6 +44,9 @@ static uint8_t see_through[256];
 #include "stb/stb_perlin.h"
 
 #define STB_IMAGE_IMPLEMENTATION
+#ifdef __andoc__               /* it has no SIMD intrinsics (it vectorizes loops itself) */
+#define STBI_NO_SIMD
+#endif
 #define STB_IMAGE_STATIC
 #define STBI_ONLY_PNG
 #define STBI_ONLY_JPEG
