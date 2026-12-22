@@ -25,7 +25,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 ANDOC_SRC = os.path.join(ROOT, "app", "src", "main", "cpp", "andoc")
 sys.path.insert(0, os.path.join(ROOT, "app", "src", "main", "python"))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
 import andopy_cc  # noqa: E402
+import build_andoc_rt  # noqa: E402
 
 failures = []
 
@@ -34,16 +36,6 @@ def check(name, ok, detail=""):
     print(("PASS " if ok else "FAIL ") + name + ("" if ok or not detail else ": " + detail))
     if not ok:
         failures.append(name)
-
-
-def build_andoc(out):
-    """Compiles AndoC with cc into ``out``/andoc. The submodule's own Makefile would write into it."""
-    srcs = sorted(os.path.join(ANDOC_SRC, "src", f) for f in os.listdir(os.path.join(ANDOC_SRC, "src")) if f.endswith(".c"))
-    if not srcs:
-        raise SystemExit("FAIL: AndoC sources not found; run: git submodule update --init")
-    exe = os.path.join(out, "andoc")
-    subprocess.run(["cc", "-std=c11", "-O1", "-w", "-I" + os.path.join(ANDOC_SRC, "src"), "-o", exe] + srcs, check=True)
-    return exe
 
 
 def fake_apk(path, version, abi, res_files):
@@ -58,9 +50,15 @@ def fake_apk(path, version, abi, res_files):
         apk.writestr("assets/andoc/res-%s.zip" % abi, inner.getvalue())
 
 
-def resource_files():
-    """The headers of AndoC's include/ tree, enough for a glibc host (the system headers are used too)."""
+def resource_files(rt):
+    """AndoC's include/ tree and its runtime archives (tools/build_andoc_rt.py), enough for a glibc host (the
+    system headers are used too)."""
     files = {}
+    for dirpath, _, names in os.walk(os.path.join(rt, "lib")):
+        for n in names:
+            p = os.path.join(dirpath, n)
+            with open(p, "rb") as f:
+                files[os.path.relpath(p, rt).replace(os.sep, "/")] = f.read()
     inc = os.path.join(ANDOC_SRC, "include")
     for dirpath, _, names in os.walk(inc):
         for n in names:
@@ -70,10 +68,10 @@ def resource_files():
     return files
 
 
-def test_resources(work, andoc):
+def test_resources(work, files):
     apk = os.path.join(work, "app.apk")
     files_dir = os.path.join(work, "files")
-    fake_apk(apk, "test-1", "x86_64", resource_files())
+    fake_apk(apk, "test-1", "x86_64", files)
     res = andopy_cc.ensure_resources(apk, files_dir, "x86_64")
     check("resources extracted", os.path.isfile(os.path.join(res, "include", "stddef.h")), res)
     check("resources marked ok", os.path.isfile(os.path.join(res, andopy_cc.RESOURCE_MARKER)))
@@ -82,7 +80,7 @@ def test_resources(work, andoc):
     res2 = andopy_cc.ensure_resources(apk, files_dir, "x86_64")
     check("second call reuses the folder", res2 == res and os.stat(marker).st_mtime_ns == mtime)
 
-    fake_apk(apk, "test-2", "x86_64", resource_files())
+    fake_apk(apk, "test-2", "x86_64", files)
     res3 = andopy_cc.ensure_resources(apk, files_dir, "x86_64")
     check("new VERSION re-extracts", res3 != res and os.path.isfile(os.path.join(res3, "include", "stddef.h")))
     check("old VERSION folder removed", not os.path.exists(res))
@@ -214,6 +212,48 @@ def test_pip_build(work, andoc, res):
     check("fastadd imports and works", ok, out)
 
 
+C23 = r"""
+#include <Python.h>
+#include <stdckdint.h>
+#include <stdbit.h>
+constexpr int MASK = 0b1010'1010;
+static_assert(MASK == 170);
+static PyObject *factorial(PyObject *s, PyObject *a) {      /* n! modulo m, in 512 bits */
+    int n;
+    unsigned long long m;
+    if (!PyArg_ParseTuple(a, "iK", &n, &m)) return nullptr;
+    unsigned _BitInt(512) f = 1;
+    for (int i = 2; i <= n; i++) f *= i;
+    return PyLong_FromUnsignedLongLong((unsigned long long)(f % m));
+}
+static PyObject *bits(PyObject *s, PyObject *a) {
+    char out[64];
+    int r;
+    bool over = ckd_add(&r, 2147483647, 1);
+    snprintf(out, sizeof out, "%b %d %d", (unsigned)MASK, (int)over, (int)stdc_count_ones(0xF0F0u));
+    return PyUnicode_FromString(out);
+}
+static PyMethodDef methods[] = {{"factorial", factorial, METH_VARARGS, ""}, {"bits", bits, METH_NOARGS, ""}, {}};
+static struct PyModuleDef module = {PyModuleDef_HEAD_INIT, "modern", nullptr, -1, methods};
+PyMODINIT_FUNC PyInit_modern(void) { return PyModule_Create(&module); }
+"""
+
+
+def test_c23(work, andoc, res):
+    """A C23 extension: _BitInt and the checked and bit headers, with AndoC's archives linked in."""
+    env = dict(os.environ, **compile_env(andoc, res))
+    src, out = os.path.join(work, "modern.c"), os.path.join(work, "modern.so")
+    with open(src, "w") as f:
+        f.write(C23)
+    r = subprocess.run([andoc, "-std=c23", "-O2", "-shared", "-fPIC", *env["CFLAGS"].split(), "-o", out, src],
+                       env=env, capture_output=True, text=True)
+    check("C23 extension builds", r.returncode == 0, r.stderr)
+    r = subprocess.run([sys.executable, "-c", "import modern, math; assert modern.factorial(90, 10**18 + 9) == "
+                        "math.factorial(90) % (10**18 + 9); assert modern.bits() == '10101010 1 8', modern.bits()"],
+                       env=dict(os.environ, PYTHONPATH=work), capture_output=True, text=True)
+    check("C23 extension works", r.returncode == 0, r.stderr)
+
+
 def test_real_sdist(work, andoc, res):
     dl = os.path.join(work, "dl")
     r = subprocess.run([sys.executable, "-m", "pip", "download", "--quiet", "--no-binary", ":all:", "--no-deps",
@@ -246,9 +286,14 @@ def main():
     work = tempfile.mkdtemp(prefix="andoc-pip-")
     try:
         ensure_build_tools(os.path.join(work, "tools"))
-        andoc = build_andoc(work)
-        res = test_resources(work, andoc)
+        andoc = build_andoc_rt.compiler(work)
+        rt = build_andoc_rt.build(os.path.join(work, "rt"), gnu=True, exe=andoc)
+        for arch in build_andoc_rt.ARCHES:
+            check("runtime archives for " + arch, all(os.path.getsize(os.path.join(rt, "lib", arch, f)) > 10000
+                                                      for f in ("libandoc_rt.a", "libandoc_c23.a")))
+        res = test_resources(work, resource_files(rt))
         test_pip_build(work, andoc, res)
+        test_c23(work, andoc, res)
         test_real_sdist(work, andoc, res)
     finally:
         shutil.rmtree(work, ignore_errors=True)

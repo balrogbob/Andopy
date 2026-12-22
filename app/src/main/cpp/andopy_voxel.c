@@ -44,6 +44,9 @@ static uint8_t see_through[256];
 #include "stb/stb_perlin.h"
 
 #define STB_IMAGE_IMPLEMENTATION
+#ifdef __andoc__               /* it has no SIMD intrinsics (it vectorizes loops itself) */
+#define STBI_NO_SIMD
+#endif
 #define STB_IMAGE_STATIC
 #define STBI_ONLY_PNG
 #define STBI_ONLY_JPEG
@@ -1140,8 +1143,8 @@ VX_API int vx_mesh_chunk(vx_world *w, int cx, int cz) {
     stbvox_set_input_range(mm, 1, 1, 1, P - 1, P - 1, PZ - 1);
     stbvox_set_mesh_coordinates(mm, cx * CHUNK - 1, cz * CHUNK - 1, -1);
     w->out[0].len = w->out[1].len = 0;
-    for (int m = 0; m < 2; ++m) stbvox_set_buffer(mm, m, 0, w->scratch[m], SCRATCH_QUADS * QUAD_BYTES);
-    for (;;) {
+    for (;;) {      /* the buffers go in every time round: stbvox_reset_buffers forgets them */
+        for (int m = 0; m < 2; ++m) stbvox_set_buffer(mm, m, 0, w->scratch[m], SCRATCH_QUADS * QUAD_BYTES);
         int done = stbvox_make_mesh(mm);
         for (int m = 0; m < 2; ++m) {
             size_t n = (size_t)stbvox_get_quad_count(mm, m) * QUAD_BYTES;

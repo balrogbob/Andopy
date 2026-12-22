@@ -14,7 +14,7 @@ from andopy_gui import jrpg2d
 SEED = 11
 PARTY = ("barbarian", "archer", "rogue", "cleric")
 
-game = jrpg2d.Game("Quillmoor Ascent", view="iso", seed=SEED, party=PARTY, towns=2, dungeons=2, floors=3,
+game = jrpg2d.Game("Quillmoor Ascent", view="iso", seed=SEED, party=PARTY, towns=2, dungeons=2, floors=3, save=True,
                    style="highlands", gold=90,
                    intro="Wind off the moor. The road climbs to the next village.")
 game.run()

@@ -176,7 +176,7 @@ abstract class PackAndocResources : DefaultTask() {
     @get:InputDirectory
     abstract val andocInclude: DirectoryProperty
 
-    /** AndoC's helper library per CPU type (lib/<arch>/libandoc_rt.a), when the checkout has one. */
+    /** AndoC's archives per CPU type (<arch>/libandoc_rt.a, libandoc_c23.a), when tools/build_andoc_rt.py has run. */
     @get:Optional
     @get:InputDirectory
     abstract val andocLib: DirectoryProperty
@@ -215,7 +215,10 @@ abstract class PackAndocResources : DefaultTask() {
             stage.deleteRecursively()
             stage.mkdirs()
 
-            andocInclude.orNull?.asFile?.takeIf { it.isDirectory }?.let { it.copyPlaced(stage.resolve("include")) }
+            andocInclude.orNull?.asFile?.takeIf { it.isDirectory }?.let { inc ->
+                inc.copyPlaced(stage.resolve("include"))
+                for (d in PackAndocResources.WINDOWS_HEADERS) stage.resolve("include/$d").deleteRecursively()
+            }
 
             // Headers: everything except the other CPU types' arch-specific folders.
             for (e in sysroot.resolve("usr/include").listFiles().orEmpty()) {
@@ -239,6 +242,9 @@ abstract class PackAndocResources : DefaultTask() {
                 .firstOrNull { it.isFile }
                 ?: throw GradleException("The NDK has no helper library for $arch")
             rt.copyPlaced(stage.resolve("lib/$arch/libandoc_rt.a"))
+            // The C23 library functions that Android's C library lacks.
+            andocLib.orNull?.asFile?.resolve("$arch/libandoc_c23.a")?.takeIf { it.isFile }
+                ?.copyPlaced(stage.resolve("lib/$arch/libandoc_c23.a"))
 
             // Python's headers, from Chaquopy's target for this CPU type.
             val target = pythonTargets.files.singleOrNull { it.name.contains(abi) }
@@ -287,6 +293,8 @@ abstract class PackAndocResources : DefaultTask() {
         const val FIXED_TIME = 1_262_304_000_000L // 2010-01-01, as Android build tools use
         /** Android CPU type -> the NDK's triple prefix. */
         val ABI_ARCH: Map<String, String> = linkedMapOf("arm64-v8a" to "aarch64", "x86_64" to "x86_64")
+        /** Folders of AndoC's include/ that only its Windows targets use. */
+        val WINDOWS_HEADERS = listOf("windows", "posix")
         val START_FILES = listOf("crtbegin_dynamic.o", "crtend_android.o", "crtbegin_so.o", "crtend_so.o")
     }
 }
@@ -308,7 +316,8 @@ val andocResources = tasks.register<PackAndocResources>("packAndocResources") {
     val sdk = andocSdk
     andocInclude.set(andocDir.resolve("include"))
     // Optional inputs must be left unset rather than point at a missing folder (Gradle rejects those).
-    andocDir.resolve("lib").takeIf { it.isDirectory }?.let { andocLib.set(it) }
+    listOf(andocDir.resolve("lib"), layout.buildDirectory.dir("andoc-rt/lib").get().asFile)
+        .firstOrNull { it.isDirectory }?.let { andocLib.set(it) }
     ndkDir.set(sdk.ndkDirectory)
     ndkRevision.set(sdk.ndkDirectory.map { dir ->
         dir.file("source.properties").asFile.takeIf { it.isFile }?.readText() ?: ""

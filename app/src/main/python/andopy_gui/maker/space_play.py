@@ -49,9 +49,9 @@ import random
 
 import numpy as np
 
-from andopy_gui import controls, imgui, procgen, scene, talk
+from andopy_gui import controls, imgui, procgen, saves, scene, talk
 from procibattle import shields
-from andopy_gui.maker import runtime
+from andopy_gui.maker import runtime, saving
 from andopy_gui.maker import ships as ships_mod
 from andopy_gui.maker import space as sp
 from andopy_gui.maker import space_carrier, space_trade
@@ -351,7 +351,12 @@ class Flight:
         self.comms.mode = COMMS_MODES[self.comms_mode]
         self._callers, self._tongue, self._was = {}, None, (1.0, 1.0)
         self.trade = space_trade.Trade(self) if (self.st.get("trade") or {}).get("on") else None
-        self.goto(self.index)
+        self.slot = None if editor else saving.slot_for(project)     # Continue, and autosaves
+        self.auto, self._saved = saves.Auto(), None
+        if self.slot is not None and self.slot.exists():
+            self.state = "title"
+        else:
+            self.goto(self.index)
 
     def _buttons(self):
         pad = self.pad
@@ -527,6 +532,66 @@ class Flight:
         if self.msg_t <= 0 or self.time > 1.0:
             self.say(plan["name"], 3.0)
         self.scripts.call("on_system", self, plan)
+        if self._saved is not None:
+            d, self._saved = self._saved, None
+            self._resume(d)
+        self.save()
+
+    # ------------------------------------------------------------------ saved games
+    def save(self):
+        """Saves the game now (it does so itself on arriving in a system and every half minute)."""
+        if self.slot is None or self.state != "play":
+            return False
+        self.auto.t = 0.0
+        return self.slot.write(self.capture(), self.system["name"])
+
+    def capture(self):
+        """The game as plain data (see andopy_gui.saves)."""
+        def ship(c):
+            return {"hull": c.hull, "shield": c.shield, "hold": dict(c.hold), "pos": c.pos, "yaw": c.yaw}
+        k, t = self.carrier, self.trade
+        return {"index": self.index, "gold": self.player.gold, "ship": self.ships.ship, "parts": self.ships.parts,
+                "craft": ship(self.craft), "flags": saves.plain(self.flags), "visited": self.visited,
+                "respawn": self.respawn, "salvaged": self.salvaged, "time": self.time,
+                "scripts": saving.script_state(self.scripts, self),
+                "carrier": None if k is None else dict(
+                    ship(k.craft), design=k.design, system=k.system, bay=k.bay, drones=k.drones + len(k.active),
+                    crippled=k.crippled, flown=k.flown),
+                "trade": None if t is None else t.state()}
+
+    def load(self):
+        """Continues the saved game (the loading screen follows). False if it can't be read."""
+        d = self.slot.read() if self.slot is not None else None
+        if not isinstance(d, dict) or "craft" not in d or d["index"] >= int(self.st["galaxy"]["systems"]):
+            return False
+        self.ships.set_ship(d["ship"])
+        self.ships.parts, self.respawn = d["parts"], d["respawn"]
+        self.visited, self.salvaged, self.time = d["visited"], d["salvaged"], d["time"]
+        self.index = d["index"]
+        k = d["carrier"]
+        if k is not None:
+            self.carrier = c = space_carrier.Carrier(self, k["design"], k["system"], k["pos"], k["yaw"])
+            c.bay, c.drones, c.crippled = k["bay"], k["drones"], k["crippled"]
+            c.craft.hull, c.craft.shield, c.craft.hold = k["hull"], k["shield"], k["hold"]
+            if k["flown"]:
+                self.ships.ship = c.design
+        if self.trade is not None and d["trade"] is not None:
+            self.trade.load(d["trade"])
+        self._saved = d
+        self.goto(d["index"])
+        return True
+
+    def _resume(self, d):
+        """What a new start (and the scripts' on_start) may have changed, once the system is there."""
+        c, s = self.craft, d["craft"]
+        c.hull, c.shield, c.hold = min(c.max_hull, s["hull"]), min(c.max_shield, s["shield"]), s["hold"]
+        if all(_dist(f.pos, s["pos"]) > AGGRO for f in self.foes):      # else by the station: nobody's waiting
+            c.pos, c.yaw = _np(s["pos"]), s["yaw"]
+        self.player.gold = d["gold"]
+        self.flags.clear()
+        self.flags.update(d["flags"])
+        saving.scripts_loaded(self.scripts, self, d["scripts"])
+        self.say(f"Welcome back. {self.system['name']}.", 4.0)
 
     # ------------------------------------------------------------------ the world
     def pirates(self):
@@ -634,6 +699,8 @@ class Flight:
         self.state, self.result = "won", text
         self.play("ui_confirm")
         self.scripts.call("on_won", self)
+        if self.slot is not None:
+            self.slot.clear()
 
     def nearest(self, things, within):
         c = self.craft
@@ -1323,6 +1390,21 @@ class Flight:
                     self.__init__(self.project, self.view, self.ui)
             imgui.end()
 
+    def title_screen(self, f):
+        """Continue or a new game: only while there's a saved one."""
+        scene.clear((0.0, 0.0, 0.02, 1))
+        self.ui.new_frame(f)
+        self._centred(f, self.project.title)
+        if self.project.data.get("about"):
+            imgui.text_wrapped(self.project.data["about"])
+        pick = saves.menu(self.slot)
+        imgui.end()
+        self.ui.render()
+        self.keys.end_frame()
+        if pick == "new" or pick == "continue" and not self.load():
+            self.goto(self.index)
+        return self.running
+
     def frame(self, f):
         """Steps and draws one frame; False once the game should stop."""
         if not self.running:
@@ -1335,6 +1417,8 @@ class Flight:
             return self.running
         if self.ships.designer is not None:            # a refit: the designer has the view
             return self.ships.frame(f)
+        if self.state == "title":
+            return self.title_screen(f)
         if self.state == "loading":
             if not self.loader.run():
                 self.loader.screen(f, self.ui, (0.0, 0.0, 0.02, 1), self.loading_name)
@@ -1344,6 +1428,8 @@ class Flight:
         dt = min(f.dt, 0.05)
         if self.state == "play":
             self.step(dt)
+            if self.slot is not None and self.auto.due(dt):
+                self.save()
         else:
             self.fx.step(dt)
         if self.state == "loading":                     # a jump started this frame
@@ -1386,4 +1472,7 @@ def play(project, title=None):
     view = gl.window(title or project.title)
     ui = imgui.Renderer(view)
     game = Flight(project, view, ui)
-    gl.run(view, game.frame)
+    try:
+        gl.run(view, game.frame)
+    finally:
+        game.save()                            # the window closed in mid-play

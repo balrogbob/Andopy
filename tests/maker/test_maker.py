@@ -17,6 +17,7 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "games"))
 import harness  # noqa: E402  (sets up GL, ImGui and the fake GUI first)
 
+from andopy_gui import procgen  # noqa: E402
 from andopy_gui.maker import export, presets, space_carrier, world  # noqa: E402
 from andopy_gui.maker import project as proj  # noqa: E402
 from procibattle import pngio  # noqa: E402
@@ -2904,12 +2905,444 @@ def test_editor_space():
         check(f"editor space: {name} is drawn", busy(shot(name)) > 10)
 
 
+# --------------------------------------------------------------------------- saved games, undo, level choices
+
+SAVED = """
+import os
+from andopy_gui import gl, imgui
+from andopy_gui.maker import project, runtime, rpg2d, space_play
+folder = os.path.join(%(work)r, "saved_" + %(name)r)
+p = project.load(folder) if os.path.exists(folder) else project.new(folder, preset=%(name)r)
+view = gl.window(p.title)
+ui = imgui.Renderer(view)
+play = {"space": space_play.Flight, "rpg2d": rpg2d.Play}.get(p.mode, runtime.Game)(p, view, ui)
+game = getattr(play, "game", play)
+had = (game.saved.slot if hasattr(game, "entities") else game.slot).exists()
+gl.run(view, play.frame)
+"""
+
+
+def _saved(name, change, look, first=30, script=None, frames=40):
+    """Plays a preset, change(game)s it and saves it, plays it again, continues, and look(game)s at it."""
+    prog = program(f"saved_{name}.py", SAVED % {"work": WORK, "name": name})
+    out = {}
+
+    def ready(game):
+        if hasattr(game, "art"):                    # the 2D RPG
+            game.choosing = False
+            game.loader = game.loader or procgen.Loader(game._setup(), "x")
+            while not game.loader.run():
+                pass
+        elif hasattr(game, "salvaged"):             # space
+            _space_ready(game)
+        elif game.state == "title":
+            game.start_level(0)
+
+    def begin(view, g):
+        out["fresh"] = g["had"]
+        ready(g["game"])
+
+    def alter(view, g):
+        out["changed"] = change(g["game"])
+        game = g["game"]
+        out["wrote"] = game.saved.save() if hasattr(game, "entities") else game.save()
+
+    def go_on(view, g):
+        game = g["game"]
+        if hasattr(game, "art"):
+            out["offered"] = game.choosing
+            game.saved = game.saved_here()
+            ready(game)
+            out["found"] = look(game)
+        elif hasattr(game, "salvaged"):
+            out["offered"] = game.state == "title"
+            game.load()
+            ready(game)
+            out["found"] = look(game)
+        else:
+            out["offered"] = game.state == "title" and game.saved.slot.exists()
+            entered = game.saved.entered
+
+            def look_at_once():
+                entered()
+                out["found"] = look(game)
+            game.saved.entered = look_at_once
+            game.saved.load()
+
+    def see(view, g):
+        out["errors"] = list(getattr(g["game"], "scripts", None).errors) if hasattr(g["game"], "scripts") else []
+
+    kw = dict(frames=frames, size=(800, 500))
+    harness.run(prog, script={3: [begin], first: [alter]}, **kw)
+    harness.run(prog, script={3: [go_on], first: [see]}, keep_saves=True,
+                save={2: shot(f"maker_saved_{name}.png"), frames: shot(f"maker_back_{name}.png")}, **kw)
+    check(f"saves {name}: nothing saved at first", out["fresh"] is False, out)
+    check(f"saves {name}: it's written, and Continue offered", out.get("wrote") and out.get("offered"), out)
+    check(f"saves {name}: all back as it was", out["changed"] == out.get("found"), out)
+    check(f"saves {name}: no script errors", not out.get("errors"), out)
+    return out
+
+
+def test_saves():
+    """saves: the codec, a slot's files, and the history that undo steps through."""
+    from andopy_gui import saves
+    from andopy_gui.maker import history
+    big = np.arange(4000, dtype=np.uint8).reshape(40, 100)
+    data = {"a": 1, "b": [1.5, None, True, "x"], "t": (1, (2, 3)), "s": {3, 1}, "k": {(1, 2): "p", 7: {"q": 1}},
+            "small": np.array([1.5, 2.0], np.float32), "big": big, "raw": b"abc", "~odd": 3, "n": np.int64(4)}
+    back = saves.decode(json.loads(json.dumps(saves.encode(data))))
+    check("saves: plain data comes back", all(back[k] == data[k] for k in data if k not in ("small", "big"))
+          and type(back["t"]) is tuple and back["small"].dtype == np.float32
+          and np.array_equal(back["small"], data["small"]) and np.array_equal(back["big"], big), back)
+    loop = []
+    loop.append(loop)
+    check("saves: the rest is left out", sorted(saves.plain({"ok": 1, "no": object(), "f": check, "loop": loop,
+                                                            "skip": 2}, skip=("skip",))) == ["ok"])
+    slot = saves.Slot("A game: one/two")
+    slot.clear()
+    check("saves: no save yet", not slot.exists() and slot.read() is None and slot.about() == "")
+    check("saves: written and read", slot.write({"n": 1}, "Here") and slot.write({"n": 2}, "There")
+          and saves.Slot(slot.name).read() == {"n": 2} and slot.about().startswith("There, "), slot.about())
+    with open(slot.path, "w") as f:
+        f.write("{half a fi")
+    check("saves: a broken file falls back to the one before", saves.Slot(slot.name).read() == {"n": 1})
+    slot.clear()
+    check("saves: cleared", not os.path.exists(slot.path) and not saves.Slot(slot.name).exists())
+
+    d = {"title": "a", "part": {"n": 1, "list": [1]}}
+    part, h = d["part"], history.History(d)
+    d["title"] = "b"
+    h.settle(d)
+    d["part"].update(n=1.00000001, extra=0)
+    check("history: a rounded number and a zero filled in are no step", not h.settle(d) and len(h.back) == 1)
+    d["part"].update(n=2, more=3)
+    check("history: undo takes what hasn't settled too", h.undo(d) and round(part["n"], 6) == 1 and "more" not in part
+          and d["title"] == "b" and d["part"] is part, d)
+    check("history: back to the start", h.undo(d) and d["title"] == "a" and not h.undo(d), d)
+    check("history: redo", h.redo(d) and h.redo(d) and not h.redo(d)
+          and part == {"n": 2, "list": [1], "more": 3, "extra": 0}, d)
+    h.undo(d)
+    d["title"] = "c"
+    h.settle(d)
+    check("history: a new change ends redo", not h.redo(d) and d["title"] == "c")
+
+
+def test_saves_3d():
+    """The first-person crypt, saved in mid-level: the player, foes, chests, doors, drops and what a script keeps."""
+    folder = os.path.join(WORK, "saved_crypt")
+    p = proj.new(folder, preset="crypt")
+    with open(p.path("scripts", "keeps.py"), "w") as f:
+        f.write("COUNT = [0]\n\n\ndef on_save(game):\n    return {'count': COUNT[0]}\n\n\n"
+                "def on_load(game, data):\n    COUNT[0] = data['count']\n")
+    p.data["scripts"].append("scripts/keeps.py")
+    p.save()
+
+    def seen(game):
+        q = game.player
+        foes = [(e.id, e.alive, round(e.health, 2)) for e in game.entities if e.kind == "enemy"]
+        return {"pos": np.round(q.pos, 2).tolist(), "gold": q.gold, "keys": sorted(q.keys), "hp": round(q.health),
+                "weapon": (q.weapon or {}).get("name"), "pack": dict(q.pack.items), "xp": q.skills.xp["mining"],
+                "flags": dict(game.flags), "foes": foes, "count": game.scripts.modules["keeps.py"].COUNT[0],
+                "chests": [e.id for e in game.entities if e.kind == "chest" and e.opened],
+                "drops": sorted((e.id, e.name, e.alive) for e in game.entities if e.kind == "pickup"),
+                "met": [o["done"] for o in game.objectives], "objective": [
+                    o["entity"] in game.entities for o in game.objectives if o.get("entity") is not None],
+                "unlocked": [it["locked"] for it in game.level.movers.items], "state": game.state}
+
+    def change(game):
+        from andopy_gui.maker import activities, loot
+        q = game.player
+        foes = [e for e in game.entities if e.kind == "enemy"]
+        for e in foes:
+            e.aggro = 0.0
+        q.pos = foes[0].pos.copy()
+        foes[0].hurt(9999, q)
+        foes[1].hurt(3, q)
+        next(e for e in game.entities if e.kind == "chest" and not e.props.get("key")).use(q)
+        loot.equip(game, loot.make(game, "rifle", "rare", seed=4))
+        game.drop_pickup(q.pos + np.array([30.0, 0, 0], np.float32), name="Far coins", gold=9)
+        q.keys.add("brass")
+        q.gold, q.health = 123, 61.0
+        activities.give(game, "copper_ore", 5)
+        q.skills.add("mining", 40)
+        game.flags["met"] = {"who": ("Ada", 3)}
+        for it in game.level.movers.items:
+            it["locked"] = False
+        game.scripts.modules["keeps.py"].COUNT[0] = 7
+        return seen(game)
+
+    out = _saved("crypt", change, seen, first=200, frames=203)
+    check("saves crypt: something had changed", out["changed"]["chests"] and out["changed"]["gold"] == 123
+          and any(d[1] == "Far coins" for d in out["changed"]["drops"]), out)
+
+    seen_end = {}
+
+    def ends(view, g):              # killed, the level starts again with you whole; won, there's nothing to continue
+        game = g["game"]
+        slot = game.saved.slot
+        game.player.gold = 77
+        game.player.hurt(1e6)
+        d = slot.read()
+        seen_end["dead"] = (game.state, d["player"]["health"] == game.player.max_health, d["player"]["gold"],
+                            "level" in d)
+        game.state = "play"
+        game.win()
+        seen_end["won"] = slot.exists()
+
+    r = harness.run(program("saved_end.py", SAVED % {"work": WORK, "name": "crypt"}), frames=203, size=(800, 500),
+                    script={3: [lambda view, g: g["game"].start_level(0)], 200: [ends]})
+    check("saves: a death restarts the level, a win clears the save",
+          seen_end == {"dead": ("dead", True, 77, False), "won": False}, (seen_end, r.frames))
+
+
+def test_saves_blocks():
+    """A block world and its factory: dug blocks, machines built, what's on the belts, and carts."""
+    def works(game):
+        w = game.works
+        return {"pieces": sorted((p.kind, p.x, p.z, p.dir, p.recipe or "", len(p.items), sorted(p.store.items()))
+                                 for p in w.factory.pieces),
+                "machines": sorted((e.name, e.alive, e.piece is not None) for e in game.entities
+                                   if e.kind == "machine" and e.alive),
+                "carts": sorted((c.x, c.z, c.moving, sorted(c.cargo.items())) for c in w.factory.carts),
+                "cart_things": sum(e.kind == "cart" and e.alive and e.cart in w.factory.carts for e in game.entities),
+                "covered": sorted(e.id for e in game.entities if e.kind == "rock" and not e.visible)}
+
+    def build(game):
+        from procibattle import factory as F
+        w, p = game.works, game.player
+        for _ in range(60):
+            w.step(0.1)
+        x, z = next((x, z) for x in range(int(p.pos[0]) - 12, int(p.pos[0]) + 12)
+                    for z in range(int(p.pos[2]) - 12, int(p.pos[2]) + 12) if w.factory.fits("crate", x, z, 0))
+        w.place("crate", x, z).store["copper_bar"] = 4
+        gone = next(q for q in w.factory.pieces if q.kind == "belt")
+        w.remove(gone.x, gone.z)
+        for c in w.factory.carts:
+            c.cargo["coal"] = 2
+        assert F.MACHINES
+        return works(game)
+
+    out = _saved("works", build, works, first=120, frames=122)
+    check("saves works: belts carry, and there are carts", any(p[5] for p in out["changed"]["pieces"])
+          and out["changed"]["carts"], out["changed"])
+
+    def ground(game):
+        w = game.level.voxels
+        x, z = (int(v) for v in game.player.pos[[0, 2]])
+        n = game.level.grid.node_at(x + 3.5, 0.0, z + 0.5)
+        return {"tops": [int(w.top(x + i, z + j)) for i in range(-4, 5) for j in range(-4, 5)], "dug":
+                game.level._pristine is not None, "node": None if n is None else round(float(
+                    game.level.grid.node_y[n]), 2), "deposits": len(game.works.factory.deposits)}
+
+    def dig(game):
+        w = game.level.voxels
+        x, z = (int(v) for v in game.player.pos[[0, 2]])
+        for i in range(2, 5):
+            for j in range(-1, 2):
+                for _ in range(2):
+                    game.digging.dig(x + i, w.top(x + i, z + j) - 1, z + j)
+        return ground(game)
+
+    _saved("claim", dig, ground, first=120, frames=121)
+
+
+def test_saves_command():
+    """The commander game: units trained in play come back, with their health and the camera."""
+    def seen(game):
+        return {"units": sorted((e.id, e.team, e.alive, round(e.health), np.round(e.pos, 1).tolist())
+                                for e in game.entities if e.kind == "unit"), "gold": game.player.gold,
+                "at": np.round(game.mode.target, 1).tolist(), "dist": game.mode.dist}
+
+    def change(game):
+        game.player.gold = 321
+        name = game.project.data["army"][0]["name"]
+        units = game.spawn_unit(name, "blue", count=2)
+        units[0].hurt(5)
+        game.mode.target = game.mode.target + np.array([3.0, 0, 4.0], np.float32)
+        game.mode.dist = 44.0
+        return seen(game)
+
+    _saved("skirmish", change, seen, first=150, frames=150)
+
+
+def test_saves_rpg2d():
+    folder = os.path.join(WORK, "saved_bramble")
+    p = proj.new(folder, preset="bramble")
+    with open(p.path("scripts", "keeps.py"), "w") as f:
+        f.write("COUNT = [0]\n\n\ndef on_save(game):\n    game.flags['kept'] = COUNT[0]\n    return COUNT[0]\n\n\n"
+                "def on_load(game, data):\n    COUNT[0] = data\n    game.kept = data\n")
+    p.data["scripts"].append("scripts/keeps.py")
+    p.save()
+
+    def seen(game):
+        return {"map": game.map.id, "pos": list(game.pos), "gold": game.gold, "bag": dict(game.bag),
+                "hp": [h["hp"] for h in game.party], "flags": dict(game.flags), "kills": dict(game.kills),
+                "gone": not any(n["name"] == "Wolf pack" for n in game.world.maps["overworld"].npcs),
+                "opened": [o["id"] for m in game.world.maps.values() for o in m.objects if o.get("opened")],
+                "kept": getattr(game, "kept", None),
+                "gear": [it["name"] for it in game.gear], "given": [n["id"] for m in game.world.maps.values()
+                                                                    for n in m.npcs if n.get("given")]}
+
+    def change(game):
+        from procibattle import rpg
+        over, town = game.world.maps["overworld"], game.world.maps["town0"]
+        over.npcs.remove(next(n for n in over.npcs if n["name"] == "Wolf pack"))
+        game.enter(town, *town.start, "n")
+        game.gold, game.flags["wolves"], game.kills["wolf"] = 555, True, 4
+        game.party[1]["hp"] = 3
+        game.gear.append(rpg.item("longsword"))
+        town.npcs[0]["given"] = True
+        chest = next(o for m in game.world.maps.values() for o in m.objects if o["kind"] == "chest")
+        chest["opened"] = True
+        game.keeps[1]({"keeps.py": 5})
+        game.flags["kept"] = 5
+        return seen(game)
+
+    _saved("bramble", change, seen)
+
+
+def test_saves_space():
+    def seen(game):
+        t, k = game.trade, game.carrier
+        return {"system": game.system["name"], "gold": game.player.gold, "hold": dict(game.craft.hold),
+                "hull": round(game.craft.hull), "ship": game.ships.ship["name"], "visited": sorted(game.visited),
+                "missions": [m["id"] for m in t.missions], "stars": dict(t.stars), "visits": dict(t.visits),
+                "stock": {p: {g: round(v) for g, v in m.stock.items()} for p, m in t.markets.items()},
+                "carrier": (k.name, k.system, len(k.bay), k.drones, dict(k.craft.hold))}
+
+    def change(game):
+        for p in game.pirates():
+            p.alive = False
+        game.player.gold = 300000
+        _near(game, next(w for w in game.worlds if w.name == "Ironhollow"))
+        game.use()
+        barge = next(d for d in game.project.data["ships"]["designs"] if d["name"] == "Hearthbarge")
+        game.buy_carrier(barge)
+        game.player.gold = 5000                 # (150000 wins the game, which ends the save)
+        game.carrier.craft.hold["food"] = 9
+        game.trade.accept(next(m for m in game.trade.board(game.docked)))
+        game.undock()
+        game.craft.hold["ore"], game.craft.hull = 2, 20.0
+        game.trade.stars[0] = 2
+        return seen(game)
+
+    _saved("farhaul", change, seen, first=6, frames=8)
+
+
+def test_undo():
+    """The editor's undo and redo: adding, moving and deleting things, levels, and the space designer's galaxy."""
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("undo", "crypt")
+
+    def edit(view, g):
+        ed = g["app"].editor
+        seen["n"], seen["none"] = len(ed.spec["entities"]), not ed.history.back
+        ed.add_entity("pickup")
+
+    def move(view, g):
+        ed = g["app"].editor
+        seen["added"] = len(ed.history.back)
+        ed.sel = len(ed.spec["entities"]) - 1
+        seen["at"] = list(ed.spec["entities"][-1]["pos"])
+        ed.spec["entities"][-1]["pos"] = [9.0, 0.0, 9.0]
+
+    def level(view, g):
+        ed = g["app"].editor
+        seen["moved"] = len(ed.history.back)
+        ed.project.levels.append(proj.new_level("Extra", "interior/room"))
+        ed.k = len(ed.project.levels) - 1
+
+    def back(view, g):
+        ed = g["app"].editor
+        seen["level"], seen["levels"] = len(ed.history.back), len(ed.project.levels)
+        ed.undo()
+        seen["shown"] = ed.k < len(ed.project.levels) == seen["levels"] - 1 and ed.k + 1 == len(ed.project.levels)
+        ed.k = 0
+
+    def keys(view, g):
+        ed = g["app"].editor
+        seen["back"] = list(ed.spec["entities"][-1]["pos"]) == seen["at"]
+
+    def twice(view, g):
+        ed = g["app"].editor
+        seen["gone"] = len(ed.spec["entities"]) == seen["n"] and ed.sel is None and ed.level is not None
+
+    def redone(view, g):
+        ed = g["app"].editor
+        seen["redone"] = len(ed.spec["entities"]) == seen["n"] + 1 and list(ed.spec["entities"][-1]["pos"]) == \
+            seen["at"]
+
+    z = [("keydown", "Control_L"), ("keydown", "z")], [("keyup", "z"), ("keyup", "Control_L")]
+    y = [("keydown", "Control_L"), ("keydown", "y")], [("keyup", "y"), ("keyup", "Control_L")]
+    harness.run(program("undo.py", EDIT % {"games": os.path.join(WORK, "undo")}), frames=230, size=(1000, 620),
+                script={5: [start], 100: [edit], 120: [move], 140: [level], 160: [back], 170: z[0], 172: z[1],
+                        176: [keys], 180: z[0], 182: z[1], 200: [twice], 204: y[0], 206: y[1], 212: [redone]},
+                save={225: shot("maker_undo.png")})
+    check("undo: opening a game is no step", seen.get("none"), seen)
+    check("undo: each change is a step", (seen.get("added"), seen.get("moved"), seen.get("level")) == (1, 2, 3), seen)
+    check("undo: a level added goes, and the one before shows", seen.get("shown"), seen)
+    check("undo: Ctrl+Z puts back a move, then an added thing", seen.get("back") and seen.get("gone"), seen)
+    check("undo: Ctrl+Y does it again", seen.get("redone"), seen)
+
+    side = {}
+
+    def space(view, g):
+        g["app"].open("undo_space", "hollowstar")
+
+    def galaxy(view, g):
+        ed = g["app"].editor
+        side["was"] = ed.space.st["galaxy"]["seed"]
+        ed.space.st["galaxy"]["seed"] = 99
+
+    def undone(view, g):
+        ed = g["app"].editor
+        ed.undo()
+        side["undone"] = ed.space.st["galaxy"]["seed"] == side["was"] == ed.project.data["space"]["galaxy"]["seed"]
+
+    harness.run(program("undo2.py", EDIT % {"games": os.path.join(WORK, "undo")}), frames=60, size=(1000, 620),
+                script={5: [space], 25: [galaxy], 45: [undone]})
+    check("undo: the space designer sees it", side.get("undone"), side)
+
+
+def test_venues():
+    """The newer buildings as levels: all are real assets, and a prison has foes inside and an exit past them."""
+    from procibattle import registry
+    ids = {a.id for a in registry.assets()} | {"voxel/world"}
+    check("levels: every choice exists", all(a in ids for a, _ in proj.LEVEL_ASSETS))
+    check("levels: every walkable building is a choice",
+          {a for a in ids if a.startswith("walkable/")} <= {a for a, _ in proj.LEVEL_ASSETS})
+    seen = {}
+    folder = os.path.join(WORK, "saved_venue")
+    d = proj.default_data("first_person", "Venue")
+    d["levels"] = [proj.new_level("Prison", "walkable/prison")]
+    proj.Project(d).save(folder)
+
+    def look(view, g):
+        game = g["game"]
+        way = next(e for e in game.entities if e.kind == "exit")
+        grid, reg = game.level.grid, game.level.grid.regions()
+        seen.update(state=game.state, foes=sum(e.kind == "enemy" for e in game.entities),
+                    far=game.player.distance(way), way_in=round(game.level.start[1]) % 360,
+                    joined=bool(reg[grid.nearest(*game.player.pos)] == reg[grid.nearest(*way.pos)]))
+
+    harness.run(program("venue.py", SAVED % {"work": WORK, "name": "venue"}), frames=300, size=(800, 500),
+                save={300: shot("maker_venue.png")},
+                script={3: [lambda view, g: g["game"].start_level(0)], 299: [look]})
+    check("levels: the prison is guarded, and you don't start on the exit", seen.get("state") == "play"
+          and seen["foes"] > 10 and seen["far"] > 10 and seen["joined"], seen)
+    check("levels: you start facing its door", seen.get("way_in") == 180, seen)
+
+
 def main():
     for t in (test_project, test_world, test_crypt, test_village, test_contact, test_skirmish, test_frozen,
               test_ice_walk, test_ice_route, test_ice_foes, test_block_ice, test_frontier, test_homestead, test_delve,
               test_works, test_works_map, test_claim, test_editor, test_editor_map, test_shipyard, test_editor_ships,
               test_rpg2d, test_editor_rpg2d, test_space, test_space_trade, test_space_carrier, test_titan,
-              test_editor_space, test_export, test_example):
+              test_editor_space, test_export, test_example,
+              test_saves, test_saves_3d, test_saves_blocks, test_saves_command, test_saves_rpg2d,
+              test_saves_space, test_undo, test_venues):
         print("--", t.__name__)
         try:
             t()

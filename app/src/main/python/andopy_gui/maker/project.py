@@ -78,9 +78,12 @@ MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "c
 LEVEL_ASSETS = [
     ("dungeon/dungeon", "Dungeon level"), ("castle/castle", "Castle"), ("castle/keep", "Castle keep"),
     ("tomb/tomb", "Tomb"), ("tomb/pyramid", "Pyramid"), ("walkable/medieval", "Medieval building"),
-    ("walkable/modern", "Modern building"), ("walkable/megablock", "Cyber megablock"),
+    ("walkable/tavern", "Tavern"), ("walkable/church", "Church"), ("walkable/modern", "Modern building"),
+    ("walkable/lobby", "Office lobby"), ("walkable/lab", "Laboratory"), ("walkable/museum", "Museum"),
+    ("walkable/prison", "Prison"), ("walkable/warehouse", "Warehouse"), ("walkable/megablock", "Cyber megablock"),
     ("walkable/mall", "Mall"), ("walkable/school", "School"), ("walkable/hospital", "Hospital"),
     ("walkable/station", "Emergency station"), ("walkable/ship", "Ship"), ("walkable/spaceship", "Spaceship"),
+    ("walkable/orbital", "Orbital habitat"), ("walkable/titan", "Titan decks"),
     ("arena/interior", "RTS arena"), ("interior/room", "Room"), ("region/medieval", "Medieval region"),
     ("region/western", "Western region"), ("region/modern", "Modern region"), ("region/cyber", "Cyber region"),
     ("region/alien", "Alien settlement"), ("landing/site", "Planet landing site"),
@@ -336,6 +339,7 @@ def default_data(mode="first_person", title="My game"):
         "look": dict(LOOK_DEFAULTS),
         "levels": [new_level("Level 1")],
         "scripts": [],
+        "saves": True,        # the game saves itself, and its title screen offers Continue (maker.saving)
         # the editor's own settings (no effect on the game): keep_height stops a dragged thing
         # jumping more than max_jump metres up or down (onto a table top, off a ledge)
         "editor": {"keep_height": False, "max_jump": 1.5},

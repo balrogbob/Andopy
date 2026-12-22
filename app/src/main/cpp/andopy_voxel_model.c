@@ -92,7 +92,8 @@ VX_API int vxm_mesh(vxm_mesher *m, const uint8_t *rgba, int nx, int ny, int nz) 
         memcpy(m->data + m->len, scratch, bytes);
         m->len += bytes;
         if (done) break;
-        stbvox_reset_buffers(&m->mm);
+        stbvox_reset_buffers(&m->mm);      /* forgets the buffer as well: hand it back, or the rest goes to NULL */
+        stbvox_set_buffer(&m->mm, 0, 0, scratch, scratch_len);
     }
     stbvox_get_transform(&m->mm, m->transform);
     free(type); free(light); free(rgb); free(scratch);
