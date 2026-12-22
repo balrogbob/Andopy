@@ -13,7 +13,7 @@ camera, HUD or level loader: the maker has them. Write scripts and edit `game.js
 from andopy_gui.maker import project
 p = project.new("games/mine", preset="crypt")     # presets: crypt, village, skirmish, contact, frontier,
                                                   # whiteout, homestead, delve, works, claim, bramble,
-                                                  # hollowstar, farhaul
+                                                  # hollowstar, farhaul, starling
 p = project.load("games/mine")
 lv = p.levels[0]
 p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
@@ -365,10 +365,42 @@ whichever ship you fly. `game.carrier`: `.board()`, `.launch(entry)`, `.bay`, `.
 `.launch_drone()`, `.recall()`, `.build_drone()`, `.repair()`, `.crippled`; `game.buy_carrier(design)`,
 `game.walk_aboard()`. Hooks: `on_carrier(game, carrier)`, `on_drone(game, drone)`.
 
+## Tower defence
+
+Mode `"tower"` is tower defence (`andopy_gui.maker.tower_play.Defence`; the rules are `andopy_gui.maker.tower`,
+GL-free). Its levels aren't used; `game.json` keeps it in `"tower"`:
+
+```python
+from andopy_gui.maker import project, tower
+p = project.new("games/gate", preset="starling")
+st = p.data["tower"]                       # project.tower_settings(p.data) fills in what's missing
+# towers: what may be built in the whole game ([]: all); unlock: each map opens the next; intro, won_text
+m = project.new_tower_map(st, "The Ford", theme="frost", size=40, waves=12)      # theme: meadow, desert,
+m["path"] = [[0, 2], [1, 2], [2, 2], [2, 3]]      # frost, volcano. path: cells [column, row], each beside the
+m["ground"] = {"1,1": "pad", "3,2": "water"}      # last, from the portal to the core (None: from the seed);
+m["towers"] = ["arrow", "frost", "spikes"]        # ground: pad, open, rocks, trees, water for other cells
+m["wave_list"] = [{"creeps": {"slime": 8, "bat": 3}, "interval": 1.0, "hp_scale": 1.2}]   # None: by the seed
+m.update(toughness=1.2, gold=0, lives=20, sky="auto", weather="snow", intro="Hold the ford.")   # gold 0: auto
+b = tower.Battle(st, 0)                    # play it without a window: b.build("arrow", b.pads[0]),
+b.next_wave(); b.step(1.0)                 # b.upgrade(t), b.sell(t), b.creeps, b.gold, b.lives, b.over
+```
+
+Cells are 4 m. Towers: arrow, cannon (blast, walkers), mage (ignores armour), frost (slows), tesla (leaps,
+walkers), mortar (far, wide blast, walkers), laser, missile (flyers only), at levels 1 to 3; spikes go on the
+path, a mine (gold after each wave) on a pad. Creeps: slime, runner, brute, bat (flies straight over), beetle
+(armour), swarmer, raptor, boss. `tower.stats(kind, level)` gives the numbers. A small map with one short path
+and few pads is hard; check a map can be won before calling it done (try it with `Battle`).
+
+Scripts get `on_start(game)`, `on_map(game, map)`, `on_wave(game, number)`, `on_kill(game, creep)`,
+`on_leak(game, creep)`, `on_built(game, tower)`, `on_update(game, dt)`, `on_map_won(game, stars)`,
+`on_lost(game)`, `on_won(game)` (every map won), and `on_save`/`on_load`. `game` is the `Defence`:
+`game.say(text)`, `game.flags` (saved), `game.stars`, `game.battle` (`gold`, `lives`, `spawn("runner")`).
+Creeps and towers are dicts (`creep["kind"]`, `["hp"]`). Starling Gate (`starling`) is the preset.
+
 ## game.json
 
 - `mode`: `"first_person"`, `"third_person"`, `"commander"` (top-down; you order units about),
-  `"rpg2d"` (a 2D RPG) or `"space"` (a space game): see above.
+  `"rpg2d"` (a 2D RPG), `"space"` (a space game) or `"tower"` (tower defence): see above.
 - `player`: `{"model": {asset, variant, seed}, "health", "speed", "attack": {"kind": "bolt"|"melee",
   "damage", "rate", "range"}, "viewmodel", "ward"}`. `ward` (first and third person, optional):
   `{"capacity": 45, "duration": 8.0, "cooldown": 12.0}`, a shield spell cast with G, the middle mouse

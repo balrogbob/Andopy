@@ -601,7 +601,8 @@ world point's pixel (health bars and names with imgui's draw lists).
   top-down and isometric, on `andopy_gui.jrpg2d`), `ship_designer.py` (`andopy_gui.shipyard`),
   `ashen_spiral.py` (a roguelike on `fps_crypt.py`'s lines: `gear` loot weapons held in `fps/gear`
   viewmodels, perks, bosses, and upgrades kept in a JSON file between runs), `hollowstar_run.py`
-  (a maker space game), `farhaul_traders.py` (a maker space game with trade on) and
+  (a maker space game), `farhaul_traders.py` (a maker space game with trade on), `starling_gate.py` (a maker
+  tower defence game) and
   `galactic_dominion.py` (a galactic RTS on `procibattle.dominion`, the rules with no graphics: a
   galaxy, a system and a planet view, four races with their own ships and buildings, AI rivals by
   race and difficulty, shields lit where shots land, research with `world.research(faction, tech)` and

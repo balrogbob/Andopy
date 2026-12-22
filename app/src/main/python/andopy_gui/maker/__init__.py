@@ -20,8 +20,9 @@ and set an entity's script to "shrine.py:Shrine". Modules: project (the format, 
 ready-made games), world (levels from procibattle's generators), entities (the behaviours), activities
 (mining, farming, husbandry and crafting), factory (belts, machines and building), ships (ship designs,
 shipyards and blueprints), modes (controls and cameras), runtime (the game), rpg2d (2D role-playing games),
-space, space_play and space_edit (space games: the format, the game and the editor's designer), editor
-(the editor), export (a standalone game, and levels for engines).
+space, space_play and space_edit (space games: the format, the game and the editor's designer),
+tower, tower_play and tower_edit (tower defence, likewise), editor (the editor), export (a standalone game,
+and levels for engines).
 """
 
 from andopy_gui.maker.project import Project, load, new

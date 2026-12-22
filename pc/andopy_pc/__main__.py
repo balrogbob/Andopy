@@ -9,7 +9,7 @@
                                      the game maker's editor (no folder: pick or start a game first;
                                      presets: crypt, village, contact, skirmish, frontier, whiteout,
                                      homestead, delve, works, claim, bramble, hollowstar,
-                                     farhaul)
+                                     farhaul, starling)
     andopy play FOLDER               play a game made with the game maker
 """
 

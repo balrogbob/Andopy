@@ -1377,6 +1377,10 @@ def play(folder_or_project, title=None):
         from andopy_gui.maker import space_play
         space_play.play(p, title)
         return
+    if p.mode == "tower":
+        from andopy_gui.maker import tower_play
+        tower_play.play(p, title)
+        return
     view = gl.window(title or p.title)
     ui = imgui.Renderer(view)
     game = Game(p, view, ui)

@@ -47,6 +47,10 @@
                blocks themselves; copper, tin and coal seams crop out near the start: build drills on them,
                belt the ore and coal to a furnace and fill the assay office's order of bars.
 
+    starling   Starling Gate (tower defence): four maps on the road to the old gate, from the meadows to a
+               volcano (maker.tower). Build towers beside the path to keep the creeps from the Starling Stone;
+               each map brings new towers, and its script explains what's new as it comes.
+
     p = presets.make("village")          # a Project (not saved)
     presets.scripts("village")           # {file name: Python source} for its scripts folder
 """
@@ -56,7 +60,7 @@ from andopy_gui.maker import project as proj
 NAMES = {"crypt": "Crypt Crawler", "village": "Village Quest", "skirmish": "Skirmish", "contact": "First Contact",
          "frontier": "Block Frontier", "whiteout": "Whiteout", "homestead": "Hollowfield Farm", "delve": "Copperdeep",
          "works": "Brasswick Works", "claim": "Greyvein Claim", "bramble": "Bramblereach",
-         "hollowstar": "Hollowstar Run", "farhaul": "Farhaul Traders"}
+         "hollowstar": "Hollowstar Run", "farhaul": "Farhaul Traders", "starling": "Starling Gate"}
 ABOUT = {
     "crypt": "First person: down through a crypt, a cave and a tomb. Foes, loot and keys are placed for you.",
     "village": "Third person: a valley village, a captain's quest, wolves in the hills and a crypt below.",
@@ -76,6 +80,8 @@ ABOUT = {
                   "stations, and hunt down the raiders' flagship in the furthest system.",
     "farhaul": "Space trading: three systems of markets and mission boards. Haul cargo, run parcels, hunt "
                "pirates or become one, buy a battleboat, and own a superfreighter on the way to a fortune.",
+    "starling": "Tower defence: four maps on the road to the old gate. Build and upgrade towers beside the path, "
+                "lay spikes on it, dig for gold, and keep the creeps from the Starling Stone.",
     "works": "Third person: a copper works half built. Link the coal drill to the furnace with belt, build "
              "more drills and furnaces, and fill the crate with bars.",
 }
@@ -855,6 +861,82 @@ def farhaul():
     return d
 
 
+STARLING_SCRIPT = '''"""Starling Gate's scripts: old Warden Hesper says what's new the first time it matters."""
+
+FIRST = {
+    "bat": "Hesper: Bats! They fly straight over, whatever the path does. Cannons can't reach them, arrows can.",
+    "beetle": "Hesper: Beetles. Their shells shrug off small hits: use cannons, or a mage, whose bolts go through.",
+    "swarmer": "Hesper: Swarmers come by the dozen. Something with a blast, or frost, will hold them.",
+    "brute": "Hesper: Brutes are slow and take two lives each. Set a tower to aim at the strongest.",
+    "boss": "Hesper: That's the big one. Ten lives if it gets through! Slow it and hit it with all you have.",
+}
+
+
+def on_wave(game, number):
+    seen = game.flags.setdefault("seen", [])
+    for kind in game.battle.waves[number - 1]["creeps"]:
+        if kind in FIRST and kind not in seen:
+            seen.append(kind)
+            game.say(FIRST[kind], 8.0)
+            return
+
+
+def on_leak(game, creep):
+    if not game.flags.get("leaked"):
+        game.flags["leaked"] = True
+        game.say("Hesper: One got through! The Stone can only take so many.", 5.0)
+
+
+def on_kill(game, creep):
+    if creep["kind"] == "boss":
+        game.battle.gold += 40
+        game.say("Hesper: It had 40 gold in its belly. I won't ask.")
+'''
+SCRIPTS["starling"] = {"starling.py": STARLING_SCRIPT}
+
+
+def _cells(*turns):
+    """A path's cells from its two ends and the turns between."""
+    out = [list(turns[0])]
+    for c, r in turns[1:]:
+        while out[-1] != [c, r]:
+            c0, r0 = out[-1]
+            out.append([c0 + (c > c0) - (c < c0), r0 + (r > r0) - (r < r0)])
+    return out
+
+
+def starling():
+    d = proj.default_data("tower", NAMES["starling"])
+    d["about"] = ABOUT["starling"]
+    st = proj.tower_settings(d)
+    st.update(maps=[],
+              won_text="The gate shuts behind the last of them, and the Starling Stone sings. The road is safe.")
+    early = ["arrow", "cannon", "frost", "spikes"]
+    later = early + ["mage", "mortar", "mine"]
+
+    def wave(interval, hp, **creeps):
+        return {"creeps": creeps, "interval": interval, "hp_scale": hp}
+    proj.new_tower_map(st, "The Gate Road", theme="meadow", towers=early, toughness=0.8)
+    st["maps"][0].update(
+        seed=4, size=36, waves=8, path=_cells((0, 1), (4, 1), (4, 4), (1, 4), (1, 7), (6, 7), (6, 3), (8, 3)),
+        ground={"3,2": "pad", "3,3": "pad", "2,5": "pad", "2,6": "pad", "5,6": "pad", "5,2": "pad", "7,4": "pad"},
+        wave_list=[wave(1.4, 1.0, slime=6), wave(1.1, 1.0, slime=10), wave(1.0, 1.1, runner=6, slime=5),
+                   wave(0.9, 1.2, bat=6, slime=6), wave(1.0, 1.3, beetle=6, runner=5), wave(0.35, 1.4, swarmer=24),
+                   wave(0.9, 1.5, brute=3, slime=10), wave(1.0, 1.0, boss=1, runner=8)],
+        intro="Hesper: Tap a pad beside the road and build. An arrow tower or two will do for the first of them.")
+    proj.new_tower_map(st, "Saltpan Crossing", theme="desert", towers=later)
+    st["maps"][1].update(seed=2, size=36, waves=10,
+                         intro="Hesper: Mortars reach far, mages pierce armour, and a gold mine pays after every wave.")
+    proj.new_tower_map(st, "Rimewater", theme="frost", towers=later + ["missile"], toughness=1.1)
+    st["maps"][2].update(seed=2, size=40, waves=12, weather="snow",
+                         intro="Hesper: More wings than legs up here. Missiles reach a long way, and only hit flyers.")
+    proj.new_tower_map(st, "The Ember Stair", theme="volcano", toughness=1.25)
+    st["maps"][3].update(seed=1, size=40, waves=14, weather="embers", sky="dusk",
+                         intro="Hesper: The last climb. The old tesla coils and lasers still work: use everything.")
+    d["scripts"] = ["scripts/starling.py"]
+    return d
+
+
 def make(name):
     """A Project from a preset (not saved: project.new(folder, preset=name) saves one)."""
     if name not in NAMES:
@@ -862,7 +944,7 @@ def make(name):
     return proj.Project({"crypt": crypt, "village": village, "skirmish": skirmish, "contact": contact,
                          "frontier": frontier, "whiteout": whiteout, "homestead": homestead,
                          "delve": delve, "works": works, "claim": claim, "bramble": bramble,
-                         "hollowstar": hollowstar, "farhaul": farhaul}[name]())
+                         "hollowstar": hollowstar, "farhaul": farhaul, "starling": starling}[name]())
 
 
 def scripts(name):

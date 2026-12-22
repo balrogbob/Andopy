@@ -424,7 +424,8 @@ def prop(variant="crystal_core", seed=0):
             sp = Mesh()
             for i in range(5):
                 for j in range(5):
-                    sp.merge(S.lathe([(0.08, 0.0), (0.0, 0.5)], 4, "steel"), translate(-1.1 + i * 0.55, 0.0, -1.1 + j * 0.55))
+                    sp.merge(S.lathe([(0.15, 0.0), (0.0, 0.5)], 4, "steel"),
+                             translate(-1.1 + i * 0.55, 0.0, -1.1 + j * 0.55))
             m.add("spikes", sp, (0.0, 0.0, 0.0), parent="body")
             H.joint(m, "spikes", "y", 0.0, 0.45, kind="slide")
             m.meta.update(trap=True, damage=20)
@@ -564,22 +565,39 @@ def _waves(rng, n=12):
     return out
 
 
-MAPS = THEMES
+GROUND = ["pad", "open", "rocks", "trees", "water"]              # what a cell off the path can be
 
 
-def map_(variant="meadow", seed=0, size=36.0, waves=12):
-    """A whole level of 4 m cells, size metres a side: a path from a portal on
-    the west edge to the core on the east, build pads beside it and scenery.
-    meta["path"] holds the waypoints (x, z) at each turn, meta["pads"] the
-    pads' centres, meta["waves"] the waves and meta["grid"] the cells
-    ("path", "pad", "open" or "blocked") row by row from the north."""
+def _check_path(path, n):
+    cells = [(int(c), int(r)) for c, r in path]
+    if len(cells) < 3:
+        raise ValueError("a path needs at least 3 cells")
+    if len(set(cells)) != len(cells):
+        raise ValueError("a path can't cross itself")
+    if any(not (0 <= c < n and 0 <= r < n) for c, r in cells):
+        raise ValueError(f"a path's cells go from 0 to {n - 1}")
+    if any(abs(a[0] - b[0]) + abs(a[1] - b[1]) != 1 for a, b in zip(cells, cells[1:])):
+        raise ValueError("each cell of a path should touch the next, side to side")
+    return cells
+
+
+def plan(variant="meadow", seed=0, size=36.0, waves=12, path=None, ground=None):
+    """What a map is made of, without building it: a dict of n (cells a side), cells (the path's, from
+    the portal to the core), kinds (every cell's kind, row by row from the north: "path" or one of
+    GROUND), tiles (what map_ lays) and the map's meta. path: your own cells [(column, row), ...], each
+    beside the last, in place of a generated path; ground: {(column, row): kind} for cells off it."""
     rng = _rng("map", variant, seed)
     n = max(5, int(round(size / CELL)))
     half = n * CELL / 2
-    sc = asm.scene(f"td_map_{variant}_{seed}", LAYOUT)
-    cells = _path_cells(n, rng)
+    drawn = path is not None
+    cells = _check_path(path, n) if drawn else _path_cells(n, rng)
     on = set(cells)
-    grid = [["open"] * n for _ in range(n)]
+    ground = {(int(c), int(r)): v for (c, r), v in (ground or {}).items()}
+    for v in ground.values():
+        if v not in GROUND:
+            raise ValueError(f"a cell's ground should be one of {GROUND}, not {v!r}")
+    kinds = [["open"] * n for _ in range(n)]
+    tiles, pads = [], []
 
     def centre(c, r):
         return (-half + (c + 0.5) * CELL, -half + (r + 0.5) * CELL)
@@ -595,7 +613,7 @@ def map_(variant="meadow", seed=0, size=36.0, waves=12):
     turn_of = {"n": 0.0, "e": -math.pi / 2, "s": math.pi, "w": math.pi / 2}
     for i, (c, r) in enumerate(cells):
         ls = links(i)
-        grid[r][c] = "path"
+        kinds[r][c] = "path"
         if i == 0:
             v, turn = "spawn", turn_of[next(iter(ls))]
         elif i == len(cells) - 1:
@@ -606,42 +624,65 @@ def map_(variant="meadow", seed=0, size=36.0, waves=12):
             v = "corner"                                            # the tile turns north to east
             turn = {frozenset("ne"): 0.0, frozenset("es"): -math.pi / 2, frozenset("sw"): math.pi,
                     frozenset("wn"): math.pi / 2}[frozenset(ls)]
-        x, z = centre(c, r)
-        asm.place(sc, registry.build("towerdefence/tile", v, seed=(c + r) % 3, theme=variant), (x, 0.0, z), turn,
-                  name=f"cell_{c}_{r}")
-    pads = []
+        tiles.append((c, r, v, (c + r) % 3, turn))
     for r in range(n):
         for c in range(n):
             if (c, r) in on:
                 continue
+            cr = _rng("cell", variant, seed, c, r) if drawn else rng     # a drawn path leaves the rest as it was
             near = any((c + dc, r + dr) in on for dc in (-1, 0, 1) for dr in (-1, 0, 1))
-            roll = rng.random()
+            roll = cr.random()
             if near and roll < 0.55:
                 v = "pad"
-                pads.append(centre(c, r))
             elif not near and roll < 0.3:
-                v = rng.pick(["rocks", "trees", "trees"] + (["water"] if variant != "volcano" else []))
+                v = cr.pick(["rocks", "trees", "trees"] + (["water"] if variant != "volcano" else []))
             else:
                 v = "open"
-            grid[r][c] = {"pad": "pad", "open": "open"}.get(v, "blocked")
-            x, z = centre(c, r)
-            asm.place(sc, registry.build("towerdefence/tile", v, seed=(c * 7 + r) % 4, theme=variant), (x, 0.0, z),
-                      rng.randrange(4) * math.pi / 2 if v not in ("pad",) else 0.0, name=f"cell_{c}_{r}")
-    sx, sz = centre(*cells[0])
-    gx, gz = centre(*cells[-1])
-    asm.place(sc, registry.build("towerdefence/prop", "spawn_portal", seed), (sx - 1.2, 0.05, sz), math.pi / 2,
-              name="portal")
-    asm.place(sc, registry.build("towerdefence/prop", "crystal_core", seed), (gx, 0.3, gz), 0.0, name="core")
+            turn = cr.randrange(4) * math.pi / 2 if v != "pad" else 0.0
+            v = ground.get((c, r), v)
+            if v == "pad":
+                turn = 0.0
+                pads.append(centre(c, r))
+            kinds[r][c] = v
+            tiles.append((c, r, v, (c * 7 + r) % 4, turn))
     way = [centre(*cells[0])]
     for i in range(1, len(cells) - 1):
         (c0, r0), (c1, r1), (c2, r2) = cells[i - 1], cells[i], cells[i + 1]
         if (c1 - c0, r1 - r0) != (c2 - c1, r2 - r1):
             way.append(centre(c1, r1))
     way.append(centre(*cells[-1]))
-    sc.meta.update(footprint=[n * CELL, n * CELL], cell=CELL, theme=variant, path=[[round(a, 2), round(b, 2)] for a, b in way],
-                   pads=[[round(a, 2), round(b, 2)] for a, b in pads], spawn=[round(sx, 2), round(sz, 2)],
-                   goal=[round(gx, 2), round(gz, 2)], waves=_waves(rng, int(waves)), grid=grid,
-                   lives=20, gold=200 + 20 * len(pads) // 4)
+    (sx, sz), (gx, gz) = way[0], way[-1]
+    grid = [[{"path": "path", "pad": "pad", "open": "open"}.get(k, "blocked") for k in row] for row in kinds]
+    meta = dict(footprint=[n * CELL, n * CELL], cell=CELL, theme=variant,
+                path=[[round(a, 2), round(b, 2)] for a, b in way], pads=[[round(a, 2), round(b, 2)] for a, b in pads],
+                spawn=[round(sx, 2), round(sz, 2)], goal=[round(gx, 2), round(gz, 2)], waves=_waves(rng, int(waves)),
+                grid=grid, lives=20, gold=200 + 20 * len(pads) // 4)
+    return {"n": n, "cells": cells, "kinds": kinds, "tiles": tiles, "meta": meta}
+
+
+MAPS = THEMES
+
+
+def map_(variant="meadow", seed=0, size=36.0, waves=12, path=None, ground=None):
+    """A whole level of 4 m cells, size metres a side: a path from a portal on
+    the west edge to the core on the east, build pads beside it and scenery.
+    meta["path"] holds the waypoints (x, z) at each turn, meta["pads"] the
+    pads' centres, meta["waves"] the waves and meta["grid"] the cells
+    ("path", "pad", "open" or "blocked") row by row from the north. path and
+    ground lay it out by hand (see plan)."""
+    p = plan(variant, seed, size, waves, path, ground)
+    sc = asm.scene(f"td_map_{variant}_{seed}", LAYOUT)
+    half = p["n"] * CELL / 2
+    for c, r, v, s, turn in p["tiles"]:
+        asm.place(sc, registry.build("towerdefence/tile", v, seed=s, theme=variant),
+                  (-half + (c + 0.5) * CELL, 0.0, -half + (r + 0.5) * CELL), turn, name=f"cell_{c}_{r}")
+    way = p["meta"]["path"]
+    (sx, sz), (gx, gz) = way[0], way[-1]
+    dx, dz = p["cells"][1][0] - p["cells"][0][0], p["cells"][1][1] - p["cells"][0][1]
+    asm.place(sc, registry.build("towerdefence/prop", "spawn_portal", seed), (sx - 1.2 * dx, 0.05, sz - 1.2 * dz),
+              math.atan2(dx, dz), name="portal")
+    asm.place(sc, registry.build("towerdefence/prop", "crystal_core", seed), (gx, 0.3, gz), 0.0, name="core")
+    sc.meta.update(p["meta"])
     return sc
 
 

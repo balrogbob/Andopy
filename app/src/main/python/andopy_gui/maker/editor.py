@@ -25,6 +25,9 @@ generated world's seed, land, towns, dungeons and floors, and its maps) and Plac
 and fights placed on a map by hand), beside the chosen map drawn as the game draws it: tap "+ person" and
 then the map to place one, tap one to pick it, drag it to move it; drag the map to pan, pinch to zoom.
 Play here starts on the map shown.
+
+A tower defence game (mode "tower", maker/tower_edit.py) has the tabs Game, Maps (its maps, their waves and what
+may be built) and Scripts, beside the chosen map from above, whose path and ground are drawn with brushes.
 """
 
 import copy
@@ -137,6 +140,7 @@ class Editor:
         self.preview = None              # map2d.Preview, made the first time the 2D view is shown
         self._designer = None            # rpg2d.Designer, for a 2D RPG
         self._space = None               # space_edit.Designer, for a space game
+        self._tower = None               # tower_edit.Designer, for a tower defence game
         self.ship_designer = None        # andopy_gui.shipyard.Designer on one of the game's ships, while open
         self.ship_sel, self.new_class, self.new_mode = None, "fighter", "standard"
         self._ship_prices = {}
@@ -168,9 +172,20 @@ class Editor:
         return self._space
 
     @property
+    def tower(self):
+        """The tower defence designer (maker.tower_edit.Designer) when the game is one, else None."""
+        if self.project.mode != "tower":
+            return None
+        if self._tower is None:
+            from andopy_gui.maker import tower_edit
+            self._tower = tower_edit.Designer(self)
+        return self._tower
+
+    @property
     def map_side(self):
-        """What has the view instead of a 3D level: the 2D RPG's or the space game's designer, or None."""
-        return self.rpg if self.rpg is not None else self.space
+        """What has the view instead of a 3D level: the 2D RPG's, the space game's or the tower defence
+        game's designer, or None."""
+        return self.rpg or self.space or self.tower
 
     @property
     def spec(self):
@@ -544,6 +559,8 @@ class Editor:
             elif self.space is not None:
                 tabs = (("Game", self.game_tab), ("Galaxy", self.space.galaxy_tab), ("Ships", self.ships_tab),
                         ("Scripts", self.scripts_tab))
+            elif self.tower is not None:
+                tabs = (("Game", self.game_tab), ("Maps", self.tower.maps_tab), ("Scripts", self.scripts_tab))
             for name, fn in tabs:
                 flags = imgui.TabItemFlags_.set_selected if self.tab == name and self._jump else 0
                 if imgui.begin_tab_item(name, None, flags):
@@ -569,6 +586,9 @@ class Editor:
                 self.tab = "Game"
             if mode == "space":
                 proj.space_settings(d)
+                self.tab = "Game"
+            if mode == "tower":
+                proj.tower_settings(d)
                 self.tab = "Game"
         _, d["saves"] = imgui.checkbox("Players' games are saved", bool(d.get("saves", True)))
         if self.map_side is not None:
@@ -1190,6 +1210,8 @@ class Editor:
                         self.script_text, self.script_dirty = rpg2d.NEW_SCRIPT, True
                     elif self.space is not None:
                         self.script_text, self.script_dirty = SPACE_SCRIPT, True
+                    elif self.tower is not None:
+                        self.script_text, self.script_dirty = TOWER_SCRIPT, True
                     else:
                         self.script_text, self.script_dirty = NEW_SCRIPT, True
                     self.save_script()
@@ -1229,6 +1251,12 @@ class Editor:
             self.space.fingers.clear()
             self.game = space_play.Flight(self.project, self.view, self.ui, editor=True,
                                           start=self.space.start_here() if here else None)
+            return
+        if self.tower is not None:
+            from andopy_gui.maker import tower_play
+            self.tower.fingers.clear()
+            self.game = tower_play.Defence(self.project, self.view, self.ui, editor=True,
+                                           start=self.tower.start_here())
             return
         prepared = {i: lv for i, lv in self.built.items() if lv.key == world.level_key(self.project.levels[i])}
         self.game = runtime.Game(self.project, self.view, self.ui, level=k, editor=True, prepared=prepared)
@@ -1338,13 +1366,14 @@ class Editor:
 
 
     def _rpg_frame(self, f):
-        """A frame of the editor on a 2D RPG or a space game: its map on the right, the panel on the left."""
+        """A frame of the editor on a 2D RPG, a space or a tower defence game: its map on the right, the panel on the
+        left."""
         side = self.map_side
         self._export_step()
         self._shortcuts()
         if self.keys.wheel and not imgui.get_io().want_capture_mouse:
             side.wheel(self.keys.wheel)
-        scene.clear((0.06, 0.07, 0.07, 1) if self.rpg is not None else (0.01, 0.01, 0.03, 1))
+        scene.clear((0.01, 0.01, 0.03, 1) if self.space is not None else (0.06, 0.07, 0.07, 1))
         self.ui.new_frame(f)
         side.draw(f)
         self._jump = self.tab != getattr(self, "_shown_tab", self.tab)
@@ -1355,6 +1384,25 @@ class Editor:
         self.ui.render()
         self.keys.end_frame()
         return True
+
+
+TOWER_SCRIPT = '''"""This tower defence game's hooks: the game is a maker.tower_play.Defence, game.battle its battle."""
+
+
+def on_map(game, map):
+    game.say(f"{map['name']}. Build on the pads beside the path.")
+
+
+def on_wave(game, number):
+    if number == 5:
+        game.battle.gold += 50
+        game.say("The village sends 50 gold.")
+
+
+def on_kill(game, creep):
+    if creep["kind"] == "boss":
+        game.say("Down it goes!")
+'''
 
 
 SPACE_SCRIPT = '''"""This space game's hooks: the game is the maker.space_play.Flight."""

@@ -1977,6 +1977,53 @@ def test_hollowstar_run():
           any(w == "Tern" and line in comms["computer"]["shields"] for w, line in heard))
 
 
+def test_starling_gate():
+    """Starling Gate: the tower defence example saves its maker project, and a battle is fought and kept."""
+    import tempfile
+    ws = tempfile.mkdtemp(prefix="andopy-tower-")
+    os.environ["ANDOPY_WORKSPACE"] = ws
+    seen = {}
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"], seen["locked"] = game.state, [game.unlocked(k) for k in range(4)]
+        game.go(0)
+
+    def build(view, g):
+        game = g["game"]
+        b = game.battle
+        seen["state"] = game.state
+        b.gold = 2000
+        near = sorted(b.pads, key=lambda p: min(math.dist(p, b.track.at(d)[:2]) for d in range(0, 30)))
+        for i, p in enumerate(near[:9]):
+            b.build(("arrow", "cannon", "frost")[i % 3], p)
+        b.build("spikes", b.path_cells[3])
+        game.speed = 3
+        game.next_wave()
+
+    def after(view, g):
+        game = g["game"]
+        b = game.battle
+        seen["fight"] = (b.kills, b.lives, b.wave, len(b.towers))
+        seen["errors"] = list(game.scripts.errors)
+
+    r = harness.run("starling_gate.py", frames=420, size=(960, 540),
+                    save={3: shot("starling_title.png"), 160: shot("starling_gate.png")},
+                    script={4: [go], 90: [build], 419: [after]})
+    folder = os.path.join(ws, "games", "starling_gate")
+    check("starling ran", r.frames == 420)
+    check("starling: saved as a maker project", os.path.exists(os.path.join(folder, "game.json"))
+          and os.path.exists(os.path.join(folder, "scripts", "starling.py")))
+    check("starling: the first map is open, the rest wait", seen.get("title") == "title"
+          and seen.get("locked") == [True, False, False, False])
+    check("starling: the first wave falls to the towers", seen.get("state") == "play" and seen["fight"][0] >= 6
+          and seen["fight"][1] == 20 and seen["fight"][2] >= 1)
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("starling: no script errors", seen.get("errors") == [])
+    check("starling: the frame is drawn", busy(shot("starling_gate.png")) > 10)
+
+
 def test_ironvale_watch():
     """Ironvale Watch: the titan example starts on the bridge, takes the chair to pilot, and gets up again."""
     seen = {}

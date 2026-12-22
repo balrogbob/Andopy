@@ -12,9 +12,11 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
     title, about          the game's name and a line about it
     mode                  "first_person", "third_person", "commander" (top-down: you command units) or
                           "rpg2d" (a 2D role-playing game, top-down or isometric: see maker/rpg2d.py; its
-                          world, party and hand-placed things are in "rpg2d", and levels aren't used) or
+                          world, party and hand-placed things are in "rpg2d", and levels aren't used),
                           "space" (fly the player's ship through a generated galaxy: see maker/space.py; its
-                          galaxy, pirates and goal are in "space", and levels aren't used)
+                          galaxy, pirates and goal are in "space", and levels aren't used) or
+                          "tower" (tower defence: see maker/tower.py; its maps and waves are in "tower", and
+                          levels aren't used)
     player                {"model": {asset, variant, seed}, "health", "speed", "attack": {...},
                            "viewmodel": {asset, variant} (first person)}
     army                  commander mode: [{"model", "count", "health", "damage", "range", "speed", "cost"}]
@@ -69,10 +71,11 @@ import os
 import re
 
 FORMAT = "andopy.game/1"
-MODES = ("first_person", "third_person", "commander", "rpg2d", "space")
+MODES = ("first_person", "third_person", "commander", "rpg2d", "space", "tower")
 MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "commander": "Commander (RTS)",
               "rpg2d": "2D RPG (top-down or isometric)",
-              "space": "Space (fly a ship between star systems)"}
+              "space": "Space (fly a ship between star systems)",
+              "tower": "Tower defence (build towers along a path)"}
 
 # level assets the maker offers, with a label; any other walkable asset id works in game.json too
 LEVEL_ASSETS = [
@@ -247,6 +250,78 @@ def validate_space(st):
             for w in (sysd or {}).get(what, []):
                 if w.get("economy", "mining" if what == "outposts" else "agricultural") not in SPACE_ECONOMIES:
                     out.append(f"space.trade.systems[{i}].{what}: economy should be one of {SPACE_ECONOMIES}")
+    return out
+
+
+# the tower defence mode's settings (maker/tower.py has the rules, maker/tower_play.py plays them)
+TOWER_THEMES = ("meadow", "desert", "frost", "volcano")
+DEFAULTS_TOWER = {
+    "maps": [], "towers": [], "unlock": True, "intro": "", "won_text": "",      # towers: [] allows every kind
+}
+DEFAULTS_TOWER_MAP = {
+    "name": "Map", "theme": "meadow", "seed": 1, "size": 36, "waves": 10,
+    # wave_list: waves by hand ([{"creeps": {"slime": 8}, "interval": 1.0, "hp_scale": 1.0}, ...]) or None (made
+    # from the seed); path: the creeps' cells by hand ([[column, row], ...] from the north-west) or None;
+    # ground: other cells by hand ({"column,row": "pad", "open", "rocks", "trees" or "water"})
+    "wave_list": None, "path": None, "ground": {}, "toughness": 1.0,
+    "gold": 0, "lives": 20, "towers": [], "sky": "auto", "weather": "none", "intro": "",   # gold 0: by the map
+}
+
+
+def tower_settings(data):
+    """A project's (or game.json dict's) "tower" part, with anything missing filled in (in place)."""
+    st = getattr(data, "data", data).setdefault("tower", {})
+    for k, v in DEFAULTS_TOWER.items():
+        st.setdefault(k, copy.deepcopy(v))
+    if not st["maps"]:
+        st["maps"].append({"name": "Map 1"})
+    for m in st["maps"]:
+        for k, v in DEFAULTS_TOWER_MAP.items():
+            m.setdefault(k, copy.deepcopy(v))
+    return st
+
+
+def new_tower_map(st, name=None, **kw):
+    """A new map at the end of a "tower" dict's maps."""
+    used = {m["name"] for m in st["maps"]}
+    k = len(used) + 1
+    while name is None or name in used:
+        name, k = f"Map {k}", k + 1
+    m = dict(copy.deepcopy(DEFAULTS_TOWER_MAP), name=name, seed=k, **kw)
+    st["maps"].append(m)
+    return m
+
+
+def validate_tower(st):
+    """Problems with a "tower" dict (a list of strings)."""
+    from andopy_gui.maker import tower
+    out, kinds, creeps, names = [], tower.buildable(), tower.creeps(), set()
+    if not st.get("maps"):
+        out.append("tower: a game needs at least one map")
+    for where, ours in [("tower", st)] + [(f"tower map {i + 1}", m) for i, m in enumerate(st.get("maps") or [])]:
+        for t in ours.get("towers") or []:
+            if t not in kinds:
+                out.append(f"{where}: towers should be some of {kinds}, not {t!r}")
+    for i, m in enumerate(st.get("maps") or []):
+        at = f"tower map {i + 1}"
+        if m.get("name") in names:
+            out.append(f"{at}: two maps are called {m.get('name')!r}")
+        names.add(m.get("name"))
+        if m.get("theme") not in TOWER_THEMES:
+            out.append(f"{at}: theme should be one of {TOWER_THEMES}")
+            continue
+        if m.get("sky") not in SKIES or m.get("weather") not in WEATHERS:
+            out.append(f"{at}: sky should be one of {SKIES} and weather one of {WEATHERS}")
+        if not 20 <= float(m.get("size", 0) or 0) <= 96 or not 1 <= int(m.get("waves", 0) or 0) <= 60:
+            out.append(f"{at}: size should be 20 to 96 metres, and waves 1 to 60")
+            continue
+        try:
+            tower.plan(m)
+        except (ValueError, TypeError, KeyError) as e:
+            out.append(f"{at}: {e}")
+        for k, w in enumerate(m.get("wave_list") or []):
+            if not w.get("creeps") or any(c not in creeps or int(n) < 1 for c, n in w["creeps"].items()):
+                out.append(f"{at}: wave {k + 1} needs creeps, some of {creeps} and how many of each")
     return out
 
 
@@ -428,6 +503,8 @@ def fill_defaults(data):
         rpg2d_settings(data)
     if data.get("mode") == "space":
         space_settings(data)
+    if data.get("mode") == "tower":
+        tower_settings(data)
     for i, lv in enumerate(data["levels"]):
         ref = new_level(f"Level {i + 1}")
         for k, v in ref.items():
@@ -484,6 +561,8 @@ def validate(data):
         out += validate_rpg2d(data.get("rpg2d") or {})
     if data.get("mode") == "space":
         out += validate_space(data.get("space") or {})
+    if data.get("mode") == "tower":
+        out += validate_tower(data.get("tower") or {})
     if data.get("ships"):
         out += validate_ships(data["ships"])
     look = data.get("look") or {}

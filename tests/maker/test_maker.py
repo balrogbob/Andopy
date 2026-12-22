@@ -2910,12 +2910,13 @@ def test_editor_space():
 SAVED = """
 import os
 from andopy_gui import gl, imgui
-from andopy_gui.maker import project, runtime, rpg2d, space_play
+from andopy_gui.maker import project, runtime, rpg2d, space_play, tower_play
 folder = os.path.join(%(work)r, "saved_" + %(name)r)
 p = project.load(folder) if os.path.exists(folder) else project.new(folder, preset=%(name)r)
 view = gl.window(p.title)
 ui = imgui.Renderer(view)
-play = {"space": space_play.Flight, "rpg2d": rpg2d.Play}.get(p.mode, runtime.Game)(p, view, ui)
+kinds = {"space": space_play.Flight, "rpg2d": rpg2d.Play, "tower": tower_play.Defence}
+play = kinds.get(p.mode, runtime.Game)(p, view, ui)
 game = getattr(play, "game", play)
 had = (game.saved.slot if hasattr(game, "entities") else game.slot).exists()
 gl.run(view, play.frame)
@@ -2935,6 +2936,9 @@ def _saved(name, change, look, first=30, script=None, frames=40):
                 pass
         elif hasattr(game, "salvaged"):             # space
             _space_ready(game)
+        elif hasattr(game, "battle"):               # tower defence
+            game.go(game.index, game._resumed)
+            _tower_ready(game)
         elif game.state == "title":
             game.start_level(0)
 
@@ -2954,7 +2958,7 @@ def _saved(name, change, look, first=30, script=None, frames=40):
             game.saved = game.saved_here()
             ready(game)
             out["found"] = look(game)
-        elif hasattr(game, "salvaged"):
+        elif hasattr(game, "salvaged") or hasattr(game, "battle"):
             out["offered"] = game.state == "title"
             game.load()
             ready(game)
@@ -3335,6 +3339,368 @@ def test_venues():
     check("levels: you start facing its door", seen.get("way_in") == 180, seen)
 
 
+# --------------------------------------------------------------------------- tower defence
+
+def _battle(**spec):
+    from andopy_gui.maker import tower
+    st = proj.tower_settings({"tower": {"maps": [dict({"theme": "desert", "seed": 1}, **spec)]}})
+    return tower.Battle(st, 0)
+
+
+def test_tower_rules():
+    from andopy_gui.maker import tower
+    p = presets.make("starling")
+    check("tower: the preset's maps all lay out", len(p.data["tower"]["maps"]) == 4 and not proj.validate(p.data))
+    bad = {"maps": [{"name": "A", "theme": "swamp"}, {"name": "A", "path": [[0, 0], [2, 0], [3, 0]]},
+                    {"name": "B", "towers": ["trebuchet"], "wave_list": [{"creeps": {"dragon": 1}}]}]}
+    probs = " ".join(proj.validate_tower(proj.tower_settings({"tower": bad})))
+    check("tower: validate finds what's wrong", all(w in probs for w in ("theme", "two maps", "touch", "trebuchet",
+                                                                         "wave 1")), probs)
+    b = _battle()
+    pad = b.pads[0]
+    check("tower: spikes go on the path and towers on pads", b.build("spikes", pad) is None
+          and b.build("arrow", b.path_cells[0]) is None and b.build("arrow", (999.0, 0.0)) is None)
+    b.gold = 60
+    t = b.build("arrow", pad)
+    check("tower: a tower costs its price, once a pad", t is not None and b.gold == 0 and b.build("arrow", pad) is None)
+    check("tower: no gold, no upgrade", not b.upgrade(t) and t["level"] == 1)
+    b.gold = 500
+    check("tower: two upgrades and no more", b.upgrade(t) and b.upgrade(t) and not b.upgrade(t) and t["level"] == 3)
+    gold, spent = b.gold, t["spent"]
+    b.sell(t)
+    check("tower: selling gives back part", b.gold == gold + int(spent * tower.SELL) and not b.towers)
+
+    b = _battle()                                        # nothing built: they walk in
+    b.next_wave()
+    c = b.spawn("slime")
+    b.step(1.0)
+    check("tower: creeps walk the path at their pace", abs(c["d"] - 1.6) < 0.05, c)
+    c["slow"], c["slow_t"] = 0.5, 9.0
+    d = c["d"]
+    b.step(1.0)
+    check("tower: frost slows them", abs(c["d"] - d - 0.8) < 0.05, c)
+    while not b.over and b.time < 400:
+        b.step(1.0)
+    kinds = [e[0] for e in b.events]
+    check("tower: undefended, the core falls", b.over == "lost" and b.lives == 0 and "leak" in kinds
+          and kinds[-1] == "lost" and b.stars() == 0)
+
+    b = _battle()
+    hit = {}
+    for kind in ("cannon", "missile", "mage", "tesla", "frost", "laser", "mortar"):
+        b.gold, b.towers, b.creeps, b.shots = 999, [], [], []
+        t = b.build(kind, min(b.pads, key=lambda p: min(math.dist(p, q) for q in b.path_cells)))
+        d = min(range(int(b.track.length)), key=lambda d: math.dist(b.track.at(d)[:2], t["pos"]))
+        walker, flyer = b.spawn("beetle", 50, d=d - 2), b.spawn("bat", 50)
+        flyer["d"] = min(range(int(b.air.length)), key=lambda d: math.dist(b.air.at(d)[:2], t["pos"])) - 1
+        near = b.spawn("beetle", 50, d=d - 1)
+        for _ in range(40):
+            b.step(0.1)
+        hit[kind] = (walker["hp"] < walker["max"] or near["hp"] < near["max"], flyer["hp"] < flyer["max"],
+                     walker["slow"] > 0 or near["slow"] > 0)
+    check("tower: ground towers miss flyers, missiles only hit them", hit["cannon"][:2] == (True, False)
+          and hit["missile"][:2] == (False, True) and hit["tesla"][:2] == (True, False)
+          and hit["mortar"][:2] == (True, False), hit)
+    check("tower: mages, lasers and frost hit, and frost slows", hit["mage"][0] and hit["laser"][0] and hit["frost"][2]
+          and not hit["cannon"][2], hit)
+
+    b = _battle(waves=2)                                 # a good defence wins, with gold for the waves
+    b.gold = 9000
+    for i, p in enumerate(b.pads):
+        t = b.build(("arrow", "frost", "mage", "laser", "mine")[i % 5], p)
+        while b.upgrade(t):
+            pass
+    gold = b.gold
+    b.next_wave()
+    check("tower: the next wave can't be called while one is still coming", not b.next_wave() and b.queue)
+    while b.queue:
+        b.step(0.5)
+    b.next_wave()
+    check("tower: calling early pays", any(e[0] == "wave" and e[1]["bonus"] == 20 for e in b.events))
+    state = b.state()
+    while not b.over and b.time < 300:
+        b.step(0.5)
+    mines = sum(t["kind"] == "mine" for t in b.towers)
+    pays = [e[1]["pay"] for e in b.events if e[0] == "cleared"]
+    check("tower: a good defence wins three stars", b.over == "won" and b.stars() == 3 and b.lives == 20)
+    check("tower: waves and mines pay", len(pays) == 2 and pays[0] == 24 + mines * tower.stats("mine", 3)["pays"]
+          and b.gold > gold, pays)
+    from andopy_gui import saves
+    again = _battle(waves=2)
+    check("tower: a battle saves and loads", again.load(saves.decode(json.loads(json.dumps(saves.encode(state)))))
+          and again.state() == state and not _battle(waves=3).load(state))
+
+
+PLAYTOWER = PLAYSPACE.replace("hollowstar", "%(name)s").replace("space_play", "tower_play").replace("Flight", "Defence")
+
+
+def _tower_ready(game):
+    if game.state == "loading":
+        while not game.loader.run():
+            pass
+        game._enter(game.loader.result)
+
+
+def _at(game, x, z):
+    """The pixel of a point on the ground."""
+    return tuple(float(v) for v in procgen.project(game.cam, game.frame_, (x, 0.2, z)))
+
+
+def test_tower_play():
+    seen = {}
+
+    def start(view, g):
+        g["game"].go(0)
+        _tower_ready(g["game"])
+
+    def pads(game):
+        """Two pads in plain view."""
+        f = game.frame_
+        ok = [p for p in game.battle.pads if 100 < _at(game, *p)[1] < f.height - 130 and _at(game, *p)[0] < 700]
+        return ok[0], ok[-1]
+
+    def tap(which, key):
+        def go(view, g):
+            game = g["game"]
+            at = _at(game, *(pads(game)[which] if isinstance(which, int) else which(game)))
+            harness.touch(view, "down", *at)
+            harness.touch(view, "up", *at)
+            seen[key] = at
+        return go
+
+    def chosen(view, g):
+        game = g["game"]
+        seen["pad"] = game.spot == pads(game)[0]
+        game.choose("arrow")
+        seen["shown"] = game.pick == "arrow" and not game.battle.towers
+        game.choose("arrow")
+        seen["built"] = [t["kind"] for t in game.battle.towers] == ["arrow"] and game.pick is None
+        game.choose("cannon")                      # now the other way about: the tower, then the pad
+
+    def placed(view, g):
+        game = g["game"]
+        seen["placed"] = [(t["kind"], t["pos"]) for t in game.battle.towers][1:] == [("cannon", pads(game)[1])]
+
+    def picked(view, g):
+        game = g["game"]
+        seen["sel"] = game.sel is game.battle.towers[0]
+        game.battle.gold = 400
+        game.upgrade()
+        seen["level"] = game.battle.towers[0]["level"]
+        game.sel = None
+        game.next_wave()
+        track, at = game.battle.track, game.battle.towers[0]["pos"]
+        near = min(range(int(track.length)), key=lambda d: math.dist(track.at(d)[:2], at))
+        game.battle.spawn("boss", d=near)["hp"] = 1.0
+        seen["gold"] = game.battle.gold
+        seen["target"], seen["dist"] = list(game.target), game.dist
+
+    def fought(view, g):
+        game = g["game"]
+        seen["kills"], seen["said"] = game.battle.kills, game.flags.get("seen")
+        seen["paid"] = game.battle.gold - seen["gold"]
+        seen["errors"] = list(game.scripts.errors)
+
+    def drag(view, g):
+        harness.touch(view, "down", 480, 250)
+        for i in range(1, 6):
+            harness.touch(view, "move", 480 - i * 20, 250)
+        harness.touch(view, "up", 380, 250)
+
+    def dragged(view, g):
+        game = g["game"]
+        seen["panned"] = game.target[0] - seen["target"][0]
+        game.battle.lives = 1
+        game.battle.towers, c = [], game.battle.spawn("slime")
+        c["d"] = game.battle.track.length - 0.1
+
+    def lost(view, g):
+        game = g["game"]
+        seen["over"] = game.battle.over
+        game.go(0)
+        _tower_ready(game)
+        game.battle.over = None
+        game.battle.wave, game.battle.open_waves = len(game.battle.waves), []
+        game.step(0.05)
+        seen["won"], seen["stars"] = game.battle.over, dict(game.stars)
+
+    r = harness.run(program("play_tower.py", PLAYTOWER % {"work": WORK, "name": "starling"}), frames=150,
+                    size=(960, 540), save={3: shot("maker_tower_title.png"), 40: shot("maker_tower.png"),
+                                           146: shot("maker_tower_end.png")},
+                    script={4: [start], 8: [tap(0, "a")], 12: [chosen], 16: [tap(1, "b")], 20: [placed],
+                            24: [tap(lambda game: game.battle.towers[0]["pos"], "c")], 28: [picked],
+                            110: [fought, drag], 116: [dragged], 126: [lost]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("tower play: it runs", r.frames == 150)
+    check("tower play: tap a pad, see a tower's reach, build it", seen.get("pad") and seen.get("shown")
+          and seen.get("built"), seen)
+    check("tower play: or choose one and tap where it goes", seen.get("placed"), seen)
+    check("tower play: tap a tower to upgrade it", seen.get("sel") and seen.get("level") == 2, seen)
+    check("tower play: the towers fight, and kills pay", seen.get("kills", 0) >= 1 and seen.get("paid", 0) >= 120, seen)
+    check("tower play: no script errors", seen.get("errors") == [], seen)
+    check("tower play: a drag looks round", seen.get("panned", 0) > 1, seen)
+    check("tower play: lost, played again and won", seen.get("over") == "lost" and seen.get("won") == "won"
+          and seen.get("stars") == {"The Gate Road": 3}, seen)
+    for name in ("maker_tower.png", "maker_tower_end.png"):
+        check(f"tower play: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_tower_mouse():
+    seen = {}
+
+    def start(view, g):
+        game = g["game"]
+        game.go(3)
+        _tower_ready(game)
+        game.keys.set_mode("mouse", save_it=False)
+        game.battle.gold = 900
+
+    def click(b=1):
+        def go(view, g):
+            game = g["game"]
+            x, y = seen["at"] = _at(game, *max(game.battle.pads, key=lambda p: -abs(p[0]) - abs(p[1])))
+            harness.mouse(view, "press", x, y, b=b)
+            harness.mouse(view, "release", x, y, b=b)
+        return go
+
+    def built(view, g):
+        game = g["game"]
+        seen["built"], seen["dist"] = [t["kind"] for t in game.battle.towers], game.dist
+        seen["held"] = game.pick
+        harness.mouse(view, "press", 480, 270, b=3)
+        harness.mouse(view, "release", 480, 270, b=3)
+        harness.mouse(view, "wheel", 480, 270, d=2)
+
+    def after(view, g):
+        game = g["game"]
+        seen["let_go"], seen["closer"], seen["wave"] = game.pick is None, game.dist < seen["dist"], game.battle.wave
+        seen["speed"], seen["x"] = game.speed, game.target[0]
+
+    def ended(view, g):
+        seen["moved"], seen["paused"] = g["game"].target[0] - seen["x"], g["game"].paused
+
+    harness.run(program("mouse_tower.py", PLAYTOWER % {"work": WORK, "name": "starling"}), frames=60, size=(960, 540),
+                save={58: shot("maker_tower_mouse.png")},
+                script={4: [start], 8: [("key", "3")], 12: [click()], 18: [built], 22: [("key", "space"), ("key", "f")],
+                        26: [after, ("keydown", "d")], 40: [("keyup", "d"), ("key", "p")], 44: [ended]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("tower mouse: 3 and a click build a mage, still in hand", seen.get("built") == ["mage"]
+          and seen.get("held") == "mage", seen)
+    check("tower mouse: right click lets go, the wheel zooms", seen.get("let_go") and seen.get("closer"), seen)
+    check("tower mouse: Space calls the wave, F is faster", seen.get("wave") == 1 and seen.get("speed") == 2, seen)
+    check("tower mouse: D looks right, P pauses", seen.get("moved", 0) > 1 and seen.get("paused"), seen)
+
+
+def test_saves_tower():
+    def look(game):
+        b = game.battle
+        return {"map": b.spec["name"], "gold": b.gold, "wave": b.wave, "lives": b.lives, "creeps": len(b.creeps),
+                "towers": [(t["kind"], t["level"], tuple(t["pos"]), t["mode"]) for t in b.towers],
+                "stars": dict(game.stars), "seen": game.flags["seen"]}
+
+    def change(game):
+        game.stars = {"The Gate Road": 2}
+        game.go(1)
+        _tower_ready(game)
+        b = game.battle
+        b.gold = 500
+        b.build("mage", b.pads[2])["mode"] = "strong"
+        b.build("spikes", b.path_cells[1])
+        b.next_wave()
+        b.step(4.0)
+        b.lives = 13
+        game.flags["seen"] = ["slime"]
+        return look(game)
+
+    _saved("starling", change, look, first=6, frames=8)
+
+
+def test_editor_tower():
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("starling", "starling")
+
+    def finger(ed, *cells):
+        """A finger over cells of the map, one after another."""
+        from andopy_gui import touch
+        d = ed.tower
+        x0, y0, k = d._box(ed.frame_, d.plan()["n"])
+        pts = [(x0 + (c + 0.5) * k, y0 + (r + 0.5) * k) for c, r in cells]
+        t = touch.Finger(5, *pts[0], 0.0)
+        ed._down(t)
+        for t.x, t.y in pts[1:]:
+            ed._move(t)
+        t.down = False
+        ed._up(t)
+
+    def draw(view, g):
+        ed = g["app"].editor
+        d = ed.tower
+        seen["designer"] = d is not None and ed.map_side is d
+        ed.tab = "Maps"
+        d.sel = 1
+        d.plan()
+        d.brush = "path"
+        finger(ed, (0, 0), (0, 4), (6, 4), (3, 4), (3, 6))       # back three cells, then on
+        seen["path"] = d.spec["path"]
+        finger(ed, (3, 6), (3, 8))                                 # carried on from its end
+        seen["longer"] = d.spec["path"][-1] == [3, 8] and d.spec["path"][0] == [0, 0]
+        d.brush = "pad"
+        finger(ed, (5, 5), (6, 5), (0, 2))                         # (the last is the path: left alone)
+        k = d.plan()["kinds"]
+        seen["pads"] = (k[5][5], k[5][6], k[2][0], sorted(d.spec["ground"]))
+        d.spec["wave_list"] = [{"creeps": {"bat": 3}, "interval": 1.0, "hp_scale": 1.0}]
+
+    def undo(view, g):
+        ed = g["app"].editor
+        ed.tower.spec["name"] = "Elsewhere"
+
+    def undone(view, g):
+        ed = g["app"].editor
+        ed.undo()
+        seen["undone"] = ed.tower.spec["name"] == "Saltpan Crossing"
+
+    def play(view, g):
+        g["app"].editor.play(0, here=True)
+
+    def playing(view, g):
+        game = g["app"].editor.game
+        _tower_ready(game)
+        b = game.battle
+        seen["here"] = (game.index, b.waves, b.track.points[-1] == (-4.0, 16.0), game.slot)
+
+    def stop(view, g):
+        g["app"].editor.game.keys.tapped.add("escape")
+
+    def back(view, g):
+        ed = g["app"].editor
+        seen["back"] = ed.game is None and ed.region.enabled
+        seen["valid"] = proj.validate(ed.project.data)
+
+    harness.run(program("edit_tower.py", EDIT % {"games": os.path.join(WORK, "games_tower")}), frames=84,
+                size=(1000, 620),
+                save={28: shot("maker_tower_edit.png"), 60: shot("maker_tower_edit_play.png")},
+                script={5: [start], 15: [draw], 32: [undo], 44: [undone], 48: [play], 52: [playing], 64: [stop],
+                        72: [back]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("editor tower: it opens in its designer", seen.get("designer"), seen)
+    check("editor tower: a path is drawn, and shortened by going back",
+          seen.get("path") == [[0, r] for r in range(5)] + [[1, 4], [2, 4], [3, 4], [3, 5], [3, 6]], seen)
+    check("editor tower: and carried on from its end", seen.get("longer"), seen)
+    check("editor tower: pads are painted, but not over the path", seen.get("pads", ())[:3] == ("pad", "pad", "path")
+          and "0,2" not in seen["pads"][3], seen)
+    check("editor tower: undo", seen.get("undone"), seen)
+    check("editor tower: play here plays the drawn map, unsaved", seen.get("here") ==
+          (1, [{"creeps": {"bat": 3}, "interval": 1.0, "hp_scale": 1.0}], True, None), seen)
+    check("editor tower: Esc comes back to the editor", seen.get("back") and seen.get("valid") == [], seen)
+    for name in ("maker_tower_edit.png", "maker_tower_edit_play.png"):
+        check(f"editor tower: {name} is drawn", busy(shot(name)) > 10)
+
+
 def main():
     for t in (test_project, test_world, test_crypt, test_village, test_contact, test_skirmish, test_frozen,
               test_ice_walk, test_ice_route, test_ice_foes, test_block_ice, test_frontier, test_homestead, test_delve,
@@ -3342,7 +3708,8 @@ def main():
               test_rpg2d, test_editor_rpg2d, test_space, test_space_trade, test_space_carrier, test_titan,
               test_editor_space, test_export, test_example,
               test_saves, test_saves_3d, test_saves_blocks, test_saves_command, test_saves_rpg2d,
-              test_saves_space, test_undo, test_venues):
+              test_saves_space, test_undo, test_venues, test_tower_rules, test_tower_play, test_tower_mouse,
+              test_saves_tower, test_editor_tower):
         print("--", t.__name__)
         try:
             t()
