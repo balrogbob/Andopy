@@ -60,7 +60,8 @@ from andopy_gui.maker import project as proj
 NAMES = {"crypt": "Crypt Crawler", "village": "Village Quest", "skirmish": "Skirmish", "contact": "First Contact",
          "frontier": "Block Frontier", "whiteout": "Whiteout", "homestead": "Hollowfield Farm", "delve": "Copperdeep",
          "works": "Brasswick Works", "claim": "Greyvein Claim", "bramble": "Bramblereach",
-         "hollowstar": "Hollowstar Run", "farhaul": "Farhaul Traders", "starling": "Starling Gate"}
+         "hollowstar": "Hollowstar Run", "farhaul": "Farhaul Traders", "starling": "Starling Gate",
+         "larkspur": "Larkspur Cup", "thistledown": "Thistledown Trail"}
 ABOUT = {
     "crypt": "First person: down through a crypt, a cave and a tomb. Foes, loot and keys are placed for you.",
     "village": "Third person: a valley village, a captain's quest, wolves in the hills and a crypt below.",
@@ -82,6 +83,10 @@ ABOUT = {
                "pirates or become one, buy a battleboat, and own a superfreighter on the way to a fortune.",
     "starling": "Tower defence: four maps on the road to the old gate. Build and upgrade towers beside the path, "
                 "lay spikes on it, dig for gold, and keep the creeps from the Starling Stone.",
+    "larkspur": "Racing: a season of four rounds, from a kart track to a grand circuit drawn by hand, against the "
+                "same rivals, with an engineer on the radio.",
+    "thistledown": "Platformer: five levels of running, jumping and stomping, the first laid out by hand to teach "
+                   "the ropes. Every gem and coin counts towards the stars.",
     "works": "Third person: a copper works half built. Link the coal drill to the furnace with belt, build "
              "more drills and furnaces, and fill the crate with bars.",
 }
@@ -895,6 +900,47 @@ def on_kill(game, creep):
 SCRIPTS["starling"] = {"starling.py": STARLING_SCRIPT}
 
 
+LARKSPUR_SCRIPT = '''"""Larkspur Cup's script: clean laps are counted, and the season ends with a word."""
+
+
+def on_track(game, track):
+    game.clean = True
+
+
+def on_hit(game, speed):
+    if speed > 5:
+        game.clean = False
+
+
+def on_lap(game, lap, seconds):
+    if getattr(game, "clean", False):
+        game.flags["clean_laps"] = game.flags.get("clean_laps", 0) + 1
+        game.say(f"A clean lap! That's {game.flags['clean_laps']} this season.")
+    game.clean = True
+
+
+def on_won(game):
+    game.say("Every round won or placed. Winter can wait.")
+'''
+THISTLEDOWN_SCRIPT = '''"""Thistledown Trail's script: a heart for every 25 coins, and a word about the first gem."""
+
+
+def on_coin(game, count):
+    run = game.run
+    if count % 25 == 0 and run.hearts < run.max_hearts:
+        run.hearts += 1
+        game.say("Twenty-five coins: a heart back!")
+
+
+def on_gem(game, count):
+    if not game.flags.get("told"):
+        game.flags["told"] = True
+        game.say("A gem! Find every one in a level for another star.")
+'''
+SCRIPTS["larkspur"] = {"larkspur.py": LARKSPUR_SCRIPT}
+SCRIPTS["thistledown"] = {"thistledown.py": THISTLEDOWN_SCRIPT}
+
+
 def _cells(*turns):
     """A path's cells from its two ends and the turns between."""
     out = [list(turns[0])]
@@ -937,6 +983,95 @@ def starling():
     return d
 
 
+def larkspur():
+    d = proj.default_data("racing", NAMES["larkspur"])
+    d["about"] = ABOUT["larkspur"]
+    st = proj.racing_settings(d)
+    st.update(tracks=[], paint="race_blue", number=4, seed=8,
+              won_text="The Larkspur Cup is yours, dents and all. Same time next year?")
+
+    def track(name, **kw):
+        proj.new_stage(st["tracks"], proj.DEFAULTS_RACING_TRACK, name, **kw)
+    track("Pocket Kartway", style="kart", seed=5, laps=3, rivals=5, pace="easy",
+          intro="Round one. Karts are light: brake late, and let the kerbs do the steering.")
+    track("Lanternside", style="street", seed=3, laps=2, rivals=5, sky="dusk",
+          intro="Round two, in the streets. The walls don't move, so you'll have to.")
+    track("Sallow Wood", style="rally", seed=2, laps=1, rivals=5, weather="rain",
+          intro="Round three: dirt, and it's raining. Turn in early and let it slide.")
+    track("Larkspur Ring", style="circuit", seed=4, laps=3, rivals=7, pace="hard", corners=[
+        [-250, -140, 45], [150, -140, 60], [260, -30, 40], [130, 40, 35], [180, 150, 45], [40, 200, 50],
+        [-60, 90, 40], [-180, 170, 45], [-320, 40, 60]],
+        intro="The last round, on the grand circuit. Everything you've learned, three times round.")
+    d["scripts"] = ["scripts/larkspur.py"]
+    return d
+
+
+def _first_steps():
+    """Thistledown Trail's first level, laid out by hand: (rows of tiles, things, what's in the blocks)."""
+    width, ground = 84, 16
+    grid = [["."] * width for _ in range(ground)] + [["#"] * width for _ in range(4)]
+    things, blocks = [], {}
+
+    def fill(c0, c1, r0, r1, tile):
+        for r in range(r0, r1):
+            for c in range(c0, c1):
+                grid[r][c] = tile
+
+    def add(kind, x, y, **kw):
+        things.append(dict({"kind": kind, "x": x, "y": float(y)}, **kw))
+    add("start", 3.5, ground)
+    for x in (8.5, 9.5, 10.5):                              # a run of coins, then a step up and over a gap
+        add("coin", x, ground - 0.5)
+    fill(13, 18, ground - 2, ground, "#")
+    add("coin", 15.5, ground - 2.5)
+    fill(20, 22, ground, ground + 4, ".")
+    add("coin", 21.0, ground - 2.5)
+    for c, what in ((26, "coin"), (28, "heart"), (30, "coin")):      # blocks to bump, bricks to break
+        grid[ground - 4][c] = "$"
+        blocks[f"{c},{ground - 4}"] = what
+    grid[ground - 4][27] = grid[ground - 4][29] = "B"
+    add("foe", 34.5, ground, type="walker", range=[31.5, 38.5])
+    add("checkpoint", 41.5, ground)
+    fill(45, 48, ground - 3, ground - 2, "=")                # ledges up to the first gem
+    fill(49, 52, ground - 6, ground - 5, "=")
+    add("gem", 50.5, ground - 7.0)
+    fill(55, 62, ground + 1, ground + 4, "w")                # a pond with a way over
+    fill(55, 62, ground, ground + 1, ".")
+    fill(57, 60, ground - 2, ground - 1, "=")
+    for x in (57.5, 58.5, 59.5):
+        add("coin", x, ground - 2.5)
+    add("spring", 66.5, ground)                              # and a spring to the second
+    fill(68, 71, ground - 7, ground - 6, "=")
+    add("gem", 69.5, ground - 8.0)
+    for x in (73.5, 74.5, 75.5):
+        add("coin", x, ground - 0.5)
+    for x, name in ((6.5, "bush"), (24.5, "flower"), (43.5, "rock"), (64.5, "fern"), (78.5, "flower")):
+        add("decor", x, ground, name=name)
+    add("goal", 80.5, ground)
+    return ["".join(row) for row in grid], things, blocks
+
+
+def thistledown():
+    d = proj.default_data("platformer", NAMES["thistledown"])
+    d["about"] = ABOUT["thistledown"]
+    st = proj.platformer_settings(d)
+    st.update(levels=[], hero="rogue", hearts=3, lives=5,
+              won_text="The trail ends where it began, at a kettle and a warm step. Every light on it is lit.")
+
+    def level(name, **kw):
+        proj.new_stage(st["levels"], proj.DEFAULTS_PLATFORMER_LEVEL, name, **kw)
+    grid, things, blocks = _first_steps()
+    level("First Steps", theme="meadow", seed=1, grid=grid, things=things, blocks=blocks,
+          intro="Run right, jump the gaps, bump the bonus blocks from below, and land on foes from above.")
+    level("Hollow Way", theme="cavern", seed=5, length=110, difficulty=0.25)
+    level("Dune Stair", theme="desert", seed=4, length=130, difficulty=0.4)
+    level("Rime Ridge", theme="frost", seed=6, length=140, difficulty=0.5, intro="Ice: start stopping early.")
+    level("Bramble Keep", theme="castle", seed=2, length=160, difficulty=0.65,
+          intro="The last keep on the trail. Its archers don't sleep.")
+    d["scripts"] = ["scripts/thistledown.py"]
+    return d
+
+
 def make(name):
     """A Project from a preset (not saved: project.new(folder, preset=name) saves one)."""
     if name not in NAMES:
@@ -944,7 +1079,8 @@ def make(name):
     return proj.Project({"crypt": crypt, "village": village, "skirmish": skirmish, "contact": contact,
                          "frontier": frontier, "whiteout": whiteout, "homestead": homestead,
                          "delve": delve, "works": works, "claim": claim, "bramble": bramble,
-                         "hollowstar": hollowstar, "farhaul": farhaul, "starling": starling}[name]())
+                         "hollowstar": hollowstar, "farhaul": farhaul, "starling": starling,
+                         "larkspur": larkspur, "thistledown": thistledown}[name]())
 
 
 def scripts(name):

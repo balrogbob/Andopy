@@ -2,6 +2,7 @@
 
     from procibattle import racetrack as RT
     t = RT.Track("circuit", seed=4)             # styles: circuit, street, oval, kart, rally
+    RT.Track("kart", corners=[(0, 0), (120, 0), (120, 60), (0, 60)])    # or laid out by hand
     t.length, t.width, t.grid(8)                # metres; start slots (x, y, z, yaw) behind the line
     line = t.racing_line("gt")                  # the fast way round: points, speeds, a lap time
     car = RT.Racer(t, "gt", *t.grid(1)[0])      # an arcade car on the track
@@ -227,9 +228,12 @@ def _smooth(v, w):
 
 class Track:
     """A closed race track (see the module doc). style: circuit, street, oval, kart or rally; length: about
-    how long, in metres (0: the style's range)."""
+    how long, in metres (0: the style's range). corners: a layout by hand, the corner points in driving order
+    ([(x, z) or (x, z, radius), ...], metres); the straights between them are joined by arcs, drawn in where
+    there's no room for the radius. A layout that can't be raced on raises ValueError saying why. A generated
+    track has its own in .corners, to start from."""
 
-    def __init__(self, style="circuit", seed=0, length=0):
+    def __init__(self, style="circuit", seed=0, length=0, corners=None):
         if style not in STYLES:
             raise ValueError(f"unknown track style {style!r}: use one of {sorted(STYLES)}")
         self.style, self.seed = style, int(seed)
@@ -239,6 +243,14 @@ class Track:
         self.width = st["width"]
         self.surface = st["surface"]
         self.barrier = st["barrier"]
+        self.by_hand = bool(corners)
+        if corners:
+            self.ds = st["ds"]
+            self._build(self._by_hand(corners), rng)
+            if not self._clear():
+                raise ValueError("two parts of the track are too close together")
+            self.attempts, self._lines = 1, {}
+            return
         for attempt in range(80):
             segs = self._layout(rng, want)
             if segs is None:
@@ -253,6 +265,33 @@ class Track:
         self._lines = {}
 
     # ---- making the layout
+    def _by_hand(self, corners):
+        """The straights and arcs through corner points given by hand."""
+        if len(corners) < 3:
+            raise ValueError("a track needs at least 3 corners")
+        lo, hi = self.spec["radius"]
+        pts = [(float(c[0]), float(c[1])) for c in corners]
+        radii = [max(lo * 0.9, float(c[2])) if len(c) > 2 and c[2] else lo + (hi - lo) * 0.3 for c in corners]
+        for i in range(len(pts)):                          # one at a time, to say which corner is the trouble
+            a, p, b = pts[i - 1], pts[i], pts[(i + 1) % len(pts)]
+            short = min(math.dist(a, p), math.dist(p, b))
+            th = abs(_wrap(math.atan2(b[1] - p[1], b[0] - p[0]) - math.atan2(p[1] - a[1], p[0] - a[0])))
+            if short < 1.0:
+                raise ValueError(f"corner {i + 1} is on top of the next")
+            if th > math.radians(165) or th > 1e-3 and 0.47 * short / math.tan(th / 2) < lo * 0.9:
+                raise ValueError(f"corner {i + 1} is too tight: open it out, or move its neighbours away")
+        segs = _segments(pts, radii, lo * 0.9)
+        if segs is None:
+            raise ValueError("a corner is too tight")
+        lines = [(i, _seg_len(sg)) for i, sg in enumerate(segs) if sg[0] == "line"]
+        i, ln = max(lines, key=lambda x: x[1], default=(0, 0.0))
+        need = 45.0 if self.style == "kart" else 100.0
+        if ln < need:
+            raise ValueError(f"the start needs a straight of {need:.0f} metres")
+        self._straight = (i, ln)
+        self.corners = [[round(x, 2), round(z, 2), round(r, 2)] for (x, z), r in zip(pts, radii)]
+        return segs
+
     def _layout(self, rng, want):
         st = self.spec
         if self.style == "oval":
@@ -263,6 +302,9 @@ class Track:
                     ("line", np.array([straight / 2, r]), np.array([-straight / 2, r])),
                     ("arc", np.array([-straight / 2, 0.0]), r, math.pi / 2, math.pi)]
             self._straight = (0, straight)
+            x = straight / 2 + r
+            self.corners = [[round(float(a), 2), round(float(b), 2), round(float(r), 2)]
+                            for a, b in ((-x, -r), (x, -r), (x, r), (-x, r))]
             return segs
         n = rng.randint(*st["corners"])
         pts = _blocks(rng, max(3, n // 2)) if self.style == "street" else _polar(rng, n)
@@ -293,6 +335,7 @@ class Track:
         if ln < (60.0 if self.style == "kart" else 180.0):
             return None
         self._straight = (i, ln)
+        self.corners = [[round(x, 2), round(z, 2), round(r, 2)] for (x, z), r in zip(pts, radii)]
         return segs
 
     def _build(self, segs, rng):
@@ -655,7 +698,8 @@ class Track:
         return float((pos[0] - lo[0]) * sc + off[0]), float((pos[1] - lo[1]) * sc + off[1])
 
     def to_dict(self):
-        return {"style": self.style, "seed": self.seed, "length": round(self.length, 1), "width": self.width,
+        return {"style": self.style, "seed": self.seed, "corners": self.corners,
+                "length": round(self.length, 1), "width": self.width,
                 "surface": self.surface, "barrier": self.barrier, "ds": self.ds,
                 "centreline": [[round(float(x), 2), round(float(y), 2), round(float(z), 2)]
                                for (x, z), y in zip(self.xz, self.y)],

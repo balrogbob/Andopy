@@ -255,7 +255,7 @@ def _in_array(values, ctype):
 
 def _vec_array(points, vec):
     """Points (sequence of pairs, or a numpy (n, 2) array) as a C array of ImVec2/ImVec4."""
-    k = 2 if vec == "ImVec2" else 4
+    k = 4 if vec is ImVec4 else 2
     if points is None:
         return None, 0
     try:

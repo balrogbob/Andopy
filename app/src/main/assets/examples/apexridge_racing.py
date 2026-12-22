@@ -252,6 +252,7 @@ class Game:
             self.intro.skip()
         if self.intro.done:
             self.state, self.cam.fov = "countdown", 68
+            self.cam.up = np.array((0.0, 1.0, 0.0), np.float32)      # (it may have been leaning)
             self.say(self.intro.timeline.subtitles[0]["text"] if self.intro.timeline.subtitles else "", 3.0)
 
     def step(self, dt):

@@ -1,6 +1,6 @@
 ---
 name: andopy-maker
-summary: Andopy's game maker (andopy_gui.maker): 3D games as a folder with game.json (play mode, player, generated levels, placed things) and Python scripts that subclass maker.Prop, Npc, Enemy, Exit, Rock, Plot, Animal, Station, Machine (mining, farming, crafting, factories)... Read before writing or changing a maker game's scripts or game.json, or when asked to make a game with the game maker.
+summary: Andopy's game maker (andopy_gui.maker): 3D, 2D RPG, space, tower defence, racing and platform games as a folder with game.json (play mode, player, generated levels, placed things) and Python scripts that subclass maker.Prop, Npc, Enemy, Exit, Rock, Plot, Animal, Station, Machine (mining, farming, crafting, factories)... Read before writing or changing a maker game's scripts or game.json, or when asked to make a game with the game maker.
 ---
 # The game maker: `andopy_gui.maker`
 
@@ -13,7 +13,7 @@ camera, HUD or level loader: the maker has them. Write scripts and edit `game.js
 from andopy_gui.maker import project
 p = project.new("games/mine", preset="crypt")     # presets: crypt, village, skirmish, contact, frontier,
                                                   # whiteout, homestead, delve, works, claim, bramble,
-                                                  # hollowstar, farhaul, starling
+                                                  # hollowstar, farhaul, starling, larkspur, thistledown
 p = project.load("games/mine")
 lv = p.levels[0]
 p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
@@ -397,10 +397,67 @@ Scripts get `on_start(game)`, `on_map(game, map)`, `on_wave(game, number)`, `on_
 `game.say(text)`, `game.flags` (saved), `game.stars`, `game.battle` (`gold`, `lives`, `spawn("runner")`).
 Creeps and towers are dicts (`creep["kind"]`, `["hp"]`). Starling Gate (`starling`) is the preset.
 
+## Racing
+
+Mode `"racing"` (`andopy_gui.maker.racing_play.Racing`; the rules are `andopy_gui.maker.racing`, GL-free), kept in
+`"racing"`:
+
+```python
+from andopy_gui.maker import project, racing
+p = project.new("games/cup", preset="larkspur")
+st = p.data["racing"]                      # project.racing_settings(p.data) fills in what's missing
+st.update(qualify=3, season=True, points=[10, 8, 6, 5, 4, 3, 2, 1], paint="race_blue", number=4, assist=True)
+t = project.new_stage(st["tracks"], project.DEFAULTS_RACING_TRACK, "Millrace", style="kart", seed=9, laps=3)
+t.update(rivals=5, pace="easy", car="auto", weather="rain", sky="auto", length=0, intro="Mind the wet.")
+racing.bake(t)                             # corners by hand, from the seed's: t["corners"] = [[x, z, radius], ...]
+m = racing.Meet(st, 0)                     # race it without a window; m.autoplay = True drives for the player
+m.step(1 / 60, throttle=1.0, brake=0.0, steer=0.0)      # m.events, m.me, m.standings(), m.over: won or lost
+```
+
+Styles: circuit, street, oval, kart, rally. Pace: gentle, easy, normal, hard. Cars: auto, formula, gt, touring,
+stock, kart, rally. Up to 11 rivals. Corners are in metres in driving order, at least 3, with a straight of 100 m
+(45 for karts) for the start; `racing.track(t)` raises ValueError saying what's wrong with a layout.
+
+Scripts get `on_start(game)`, `on_track(game, track)`, `on_go(game)`, `on_lap(game, lap, seconds)`,
+`on_place(game, place, was)`, `on_hit(game, speed)`, `on_finish(game, place)`, `on_update(game, dt)`,
+`on_won(game)` (every track won), and `on_save`/`on_load`. `game.meet` is the `Meet`.
+
+## Platformer
+
+Mode `"platformer"` (`andopy_gui.maker.platformer_play.Platformer`; the rules are `andopy_gui.maker.platformer`,
+GL-free), kept in `"platformer"`:
+
+```python
+from andopy_gui.maker import platformer, project
+p = project.new("games/trail", preset="thistledown")
+st = p.data["platformer"]                  # project.platformer_settings(p.data) fills in what's missing
+st.update(hero="knight", hearts=3, lives=5)               # platformer.heroes() lists the characters
+lv = project.new_stage(st["levels"], project.DEFAULTS_PLATFORMER_LEVEL, "Windy Gap", theme="frost", seed=7)
+lv.update(length=120, difficulty=0.4, movers=True, enemies=True, time=0)      # time: seconds allowed (0: any)
+platformer.bake(lv)                        # by hand from there; platformer.blank(lv, 60) starts from flat ground
+lv["grid"]                                 # rows of tiles, all as long as each other
+lv["things"].append({"kind": "foe", "type": "hopper", "x": 20.5, "y": 14.0})
+lv["blocks"]["31,10"] = "shield"           # what's in the "$" at column 31, row 10: coin, heart or shield
+platformer.check(lv)                       # "" if the goal can be reached, else what's wrong: always check
+run = platformer.Run(st, 0, bot=True)      # play it without a window (bot: the planner plays)
+run.step(1 / 60, move=1, jump=True)        # run.events, run.hearts, run.lives, run.got, run.over
+```
+
+Themes: meadow, cavern, castle, frost, desert. Tiles: `#` ground, `X` block, `B` brick, `$` bonus, `=` one-way
+ledge, `H` ladder, `I` ice, `^` spikes, `w` liquid, `.` nothing. Things are placed in tiles, y down: start, goal,
+checkpoint, spring, foe and decor (`"name"`, by theme) by their feet (`y` is the row of ground they stand on),
+coin and gem by the middle, platform by its top left with `"axis"` x or y, `"a"`, `"b"`, `"w"`, `"speed"`. Foes:
+walker, hopper, flyer, shooter, spiker (can't be stomped). A jump clears 3 tiles up and about 4 across.
+
+Scripts get `on_start(game)`, `on_level(game, level)`, `on_coin(game, count)`, `on_gem(game, count)`,
+`on_stomp(game, foe)`, `on_hurt(game, by)`, `on_die(game, by)`, `on_checkpoint(game)`, `on_level_won(game, stars)`,
+`on_lost(game)`, `on_update(game, dt)`, `on_won(game)` (every level won), and `on_save`/`on_load`. `game.run` is
+the `Run`.
+
 ## game.json
 
 - `mode`: `"first_person"`, `"third_person"`, `"commander"` (top-down; you order units about),
-  `"rpg2d"` (a 2D RPG), `"space"` (a space game) or `"tower"` (tower defence): see above.
+  `"rpg2d"` (a 2D RPG), `"space"` (a space game), `"tower"` (tower defence), `"racing"` or `"platformer"`: see above.
 - `player`: `{"model": {asset, variant, seed}, "health", "speed", "attack": {"kind": "bolt"|"melee",
   "damage", "rate", "range"}, "viewmodel", "ward"}`. `ward` (first and third person, optional):
   `{"capacity": 45, "duration": 8.0, "cooldown": 12.0}`, a shield spell cast with G, the middle mouse

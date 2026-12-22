@@ -1,0 +1,436 @@
+"""What the maker's games in stages share: tower defence maps (maker/tower_play.py), race tracks
+(maker/racing_play.py) and platformer levels (maker/platformer_play.py). A game is a list of stages, each opened by
+the one before and worth up to three stars. Stages has the title, the choice of stages, loading, the saved game,
+the menu, the words on the screen and the script hooks; a game says how a stage is built, stepped and drawn.
+
+    class Defence(stages.Stages):
+        KIND = "map"
+        def settings(self): ...            # the project's part, defaults filled in
+        def list(self): ...                # its stages: dicts with a "name"
+        def build(self): ...               # a generator for procgen.Loader, returning what's made
+        def begin(self, made, state): ...  # starts the stage; state: what snapshot() gave, to carry on, or None
+        def step(self, dt): ...            # a frame's play
+        def draw_world(self, f): ...       # the 3D picture (before the ImGui frame)
+        def hud(self, f): ...              # and what goes over it
+        def ending(self, f): ...           # the window at a stage's end, once self.over
+
+Hooks scripts may have in every such game: on_start(game), on_update(game, dt), on_won(game) once every stage is
+won, on_save(game) and on_load(game, data).
+"""
+
+import math
+import random
+
+from andopy_gui import imgui, procgen, saves, scene, touch
+from andopy_gui.maker import runtime, saving
+
+
+def big_text(dl, pos, colour, text, size):
+    """Text at a size of its own on a draw list (plain size where the font call isn't there)."""
+    try:
+        dl.add_text_font_ptr(imgui.get_font(), size, pos, colour, text)
+    except Exception:  # noqa: BLE001
+        dl.add_text(pos, colour, text)
+
+
+def clock(t, places=2):
+    """1:23.45"""
+    if t is None:
+        return "--:--.--"
+    m, s = divmod(max(0.0, t), 60.0)
+    return f"{int(m)}:{s:0{3 + places}.{places}f}"
+
+
+class Stages:
+    """A game in stages (see the module doc): frame(f) each frame, False once it stops. start: the stage to go
+    straight to (the editor's Play here)."""
+
+    KIND = "stage"
+    BACK = (0.07, 0.09, 0.08, 1)               # behind the title and the loading bar
+
+    def __init__(self, project, view, ui, editor=False, start=None):
+        self.project, self.view, self.ui, self.editor = project, view, ui, editor
+        self.st = self.settings()
+        self.pad = touch.layer(view)
+        self.keys = runtime.keys_for(view)
+        self.keys.lock_wanted = False
+        self.scripts = runtime.Scripts(project)
+        self.prepared = {}                      # (the editor keeps 3D levels a play has built: none here)
+        self.flags, self.stars = {}, {}         # stars: a stage's name -> the best so far
+        self.index, self.paused, self.menu_open = 0, False, False
+        self.msg, self.msg_t, self.running = "", 0.0, True
+        self.time, self.started, self._quiet = 0.0, False, {}
+        self.loader, self._resumed, self.frame_, self._top = None, None, None, 0.0
+        self._mine = []                         # what this game put on the touch layer
+        self.slot = None if editor else saving.slot_for(project)
+        self.auto = saves.Auto()
+        self.state = "title"
+        self.setup()
+        if editor:
+            self.go(int(start or 0))
+        elif self.slot is None and len(self.list()) == 1 and not project.data.get("about"):
+            self.go(0)
+
+    # ------------------------------------------------------------------ what a game says
+    def settings(self):
+        raise NotImplementedError
+
+    def list(self):
+        raise NotImplementedError
+
+    def setup(self):
+        """Once, before the first stage: models, touch buttons."""
+
+    def build(self):
+        raise NotImplementedError
+
+    def begin(self, made, state):
+        raise NotImplementedError
+
+    def snapshot(self):
+        """The stage as it stands, as plain data to carry on from, or None (it starts afresh)."""
+        return None
+
+    def note(self):
+        """A line about the saved game, for the title's Continue."""
+        return f"{len(self.stars)} of {len(self.list())} won"
+
+    def fits(self, k, state):
+        """Whether a saved state is of stage k as it is now (it may have been edited since)."""
+        return True
+
+    @property
+    def over(self):
+        """Whether the stage has ended."""
+        return False
+
+    def look(self, f):
+        """The camera, before the controls are read."""
+
+    def controls(self, dt):
+        """The player's keys and thumbs (not while the menu is open, nor at the end)."""
+
+    def step(self, dt):
+        """A frame's play (called while held too: see self.held)."""
+
+    def draw_world(self, f):
+        scene.clear(self.BACK)
+
+    def hud(self, f):
+        pass
+
+    def ending(self, f):
+        pass
+
+    def let_go(self):
+        """Esc: True if there was something in hand to let go of first."""
+        return False
+
+    def stopped(self):
+        """The game has ended or gone back to its title: sounds and music off."""
+
+    def new_game(self):
+        """A new game was started: forget whatever is kept from stage to stage."""
+
+    # ------------------------------------------------------------------ words, sounds, buttons
+    @property
+    def held(self):
+        """Whether play stands still: paused, or the menu is open."""
+        return self.paused or self.menu_open
+
+    def play(self, name, volume=0.8, pitch=1.0, gap=0.05, **kw):
+        """A sound, unless the same one began less than gap seconds ago (twenty arrows are one sound)."""
+        if self.time - self._quiet.get(name, -9.0) < gap:
+            return
+        self._quiet[name] = self.time
+        try:
+            procgen.play(name, volume, pitch * random.uniform(0.95, 1.05), **kw)
+        except Exception:  # noqa: BLE001  a missing sound is no reason to stop a game
+            pass
+
+    def say(self, text, seconds=4.0):
+        self.msg, self.msg_t = str(text), seconds
+
+    def button(self, area, name):
+        """A button on the touch layer, taken off again when the game ends."""
+        return self._own(self.pad.button(area, name=name))
+
+    def stick(self, area, radius=80, name="stick"):
+        return self._own(self.pad.stick(area, radius=radius, name=name))
+
+    def on_touch(self, down, move, up, name="stages"):
+        """Callbacks for the fingers no button takes, while a stage is played."""
+        return self._own(self.pad.on_touch(down, move, up, name=name, claim=lambda f: self.state == "play"))
+
+    def _own(self, region):
+        region.enabled = False                  # (on while a stage is played)
+        self._mine.append(region)
+        return region
+
+    # ------------------------------------------------------------------ stages
+    def unlocked(self, k):
+        """Whether stage k can be played: the first, and those after one that's been won."""
+        return not self.st.get("unlock", True) or k == 0 or self.list()[k - 1]["name"] in self.stars
+
+    def go(self, k, state=None):
+        """Loads stage k (the loading screen follows); state: a snapshot saved on it."""
+        self.index = min(max(0, int(k)), len(self.list()) - 1)
+        self._resumed = state
+        self.loader = procgen.Loader(self.build(), self.project.title)
+        self.state = "loading"
+
+    def _enter(self, made):
+        self.loader = None
+        self.paused = self.menu_open = False
+        self.state = "play"
+        kept, self._resumed = self._resumed, None
+        self.begin(made, kept["state"] if kept is not None else None)
+        if not self.started:
+            self.started = True
+            self.scripts.call("on_start", self)
+        if kept is not None:
+            self.flags.clear()
+            self.flags.update(kept["flags"])
+            saving.scripts_loaded(self.scripts, self, kept["scripts"])
+            self.say(f"Welcome back. {self.list()[self.index]['name']}.")
+        else:
+            self.begun(self.list()[self.index])
+            self.save()
+
+    def begun(self, spec):
+        """A stage has begun afresh: its opening words, and the script's hook for it."""
+
+    def opening(self, spec, otherwise):
+        """A stage's opening words (the game's, on the first), else these."""
+        self.say(spec.get("intro") or (self.st.get("intro") if self.index == 0 else "") or otherwise, 7.0)
+
+    def won(self, stars):
+        """The stage is won with 1 to 3 stars: kept if it's the best, and the end if it was the last."""
+        names = [s["name"] for s in self.list()]
+        first = not all(n in self.stars for n in names)
+        name = names[self.index]
+        self.stars[name] = max(self.stars.get(name, 0), int(stars))
+        if first and self.all_won:
+            self.scripts.call("on_won", self)
+
+    @property
+    def all_won(self):
+        return all(s["name"] in self.stars for s in self.list())
+
+    def leave(self):
+        """Back to the choice of stages (or the editor)."""
+        if self.editor:
+            self.running = False
+            return
+        self.save()
+        self.stopped()
+        self.state, self.menu_open = "stages", False
+
+    # ------------------------------------------------------------------ saved games
+    def save(self):
+        """Saves now: the stars won, and the stage as it stands."""
+        if self.slot is None or not self.started:
+            return False
+        self.auto.t = 0.0
+        state = self.snapshot() if self.state in ("play", "stages") else None
+        return self.slot.write(dict({"stars": self.stars, "stage": self.list()[self.index]["name"], "state": state,
+                                     "flags": saves.plain(self.flags),
+                                     "scripts": saving.script_state(self.scripts, self)}, **self.keep()), self.note())
+
+    def keep(self):
+        """More to save beside the stars (a season's points): plain data, given back to kept()."""
+        return {}
+
+    def kept(self, d):
+        pass
+
+    def load(self):
+        """Continues the saved game: into its stage, or the choice of stages."""
+        d = self.slot.read() if self.slot is not None else None
+        if not isinstance(d, dict) or "stars" not in d or "stage" not in d:
+            return False
+        self.stars = d["stars"]
+        self.kept(d)
+        k = next((i for i, m in enumerate(self.list()) if m["name"] == d["stage"]), None)
+        if d["state"] and k is not None and self.fits(k, d["state"]):
+            self.go(k, d)
+        else:
+            self.flags.update(d["flags"])
+            self.state = "stages"
+        return True
+
+    # ------------------------------------------------------------------ screens
+    def centred(self, f, title, width=400):
+        imgui.set_next_window_pos((f.width / 2, f.height / 2), imgui.Cond_.always, (0.5, 0.5))
+        imgui.set_next_window_size((min(width * self.pad.scale, f.width * 0.94), 0))
+        imgui.begin(title, None, imgui.WindowFlags_.no_collapse | imgui.WindowFlags_.no_move
+                    | imgui.WindowFlags_.no_resize | imgui.WindowFlags_.no_saved_settings)
+
+    def words(self, f, y=None):
+        """The line said last, in the middle near the top."""
+        if self.msg_t <= 0 or not self.msg:
+            return
+        dl = imgui.get_background_draw_list()
+        size = imgui.calc_text_size(self.msg, wrap_width=f.width * 0.7)
+        x, y = (f.width - size[0]) / 2, self._top + 10 if y is None else y
+        dl.add_rect_filled((x - 12, y - 6), (x + size[0] + 12, y + size[1] + 6), imgui.color_u32(0, 0, 0, 0.6), 6.0)
+        imgui.set_next_window_pos((x, y), imgui.Cond_.always)
+        imgui.set_next_window_size((f.width * 0.7 + 8, 0))
+        imgui.push_style_var(imgui.StyleVar_.window_padding, (0, 0))
+        imgui.begin("##words", None, imgui.WindowFlags_.no_decoration | imgui.WindowFlags_.no_background
+                    | imgui.WindowFlags_.no_inputs | imgui.WindowFlags_.no_saved_settings)
+        imgui.text_wrapped(self.msg)
+        imgui.end()
+        imgui.pop_style_var()
+
+    def thumb(self, btn, label, colour=(1, 1, 1)):
+        """Draws a touch button (only while playing by touch, and not under the menu or a stage's end)."""
+        if self.keys.mouse or not btn.enabled:
+            return
+        dl = imgui.get_foreground_draw_list()
+        x0, y0, x1, y1 = btn.rect()
+        c = ((x0 + x1) / 2, (y0 + y1) / 2)
+        dl.add_circle_filled(c, min(x1 - x0, y1 - y0) * 0.42, imgui.color_u32(*colour, 0.45 if btn.held else 0.2))
+        w, h = imgui.calc_text_size(label)
+        dl.add_text((c[0] - w / 2, c[1] - h / 2), imgui.color_u32(1, 1, 1, 0.95), label)
+
+    def screens(self, f):
+        """The menu, and the end of a stage."""
+        tall = (-1, 40 * self.pad.scale)
+        if self.menu_open:
+            self.centred(f, f"{self.list()[self.index]['name']}###menu", 300)
+            if imgui.button("Back to it", tall):
+                self.menu_open = False
+            if imgui.button(f"Start this {self.KIND} again", tall):
+                self.go(self.index)
+            if imgui.button("Back to the editor" if self.editor else f"Choose a {self.KIND}", tall):
+                self.leave()
+            imgui.end()
+        elif self.over:
+            self.ending(f)
+
+    def end_buttons(self, won, again="Play it again"):
+        """The buttons under a stage's end: the next stage, this one again, or back."""
+        tall = (-1, 40 * self.pad.scale)
+        stages = self.list()
+        if won and self.index + 1 < len(stages) and not self.editor:
+            if imgui.button(f"On to {stages[self.index + 1]['name']}", tall):
+                self.go(self.index + 1)
+        if imgui.button(again if won else "Try again", tall):
+            self.go(self.index)
+        if imgui.button("Back to the editor" if self.editor else f"Choose a {self.KIND}", tall):
+            self.leave()
+        if won and self.all_won and self.st.get("won_text"):
+            imgui.text_wrapped(self.st["won_text"])
+
+    def extras(self, f):
+        """More for the window with the choice of stages (a season's table)."""
+
+    def title_screen(self, f):
+        """The title (Continue and New game), then the choice of stages."""
+        scene.clear(self.BACK)
+        self.ui.new_frame(f)
+        self.centred(f, self.project.title + "###title", 440)
+        stages = self.list()
+        if self.state == "title":
+            if self.project.data.get("about"):
+                imgui.text_wrapped(self.project.data["about"])
+            pick = saves.menu(self.slot)
+            if pick == "new" or pick == "continue" and not self.load():
+                self.stars = {}
+                self.flags.clear()
+                self.new_game()
+                if self.slot is not None:
+                    self.slot.clear()
+                if len(stages) == 1:
+                    self.go(0)
+                else:
+                    self.state = "stages"
+        else:
+            for i, m in enumerate(stages):
+                n = self.stars.get(m["name"])
+                note = f"{n} of 3 stars" if n else "" if self.unlocked(i) else "win the one before first"
+                imgui.begin_disabled(not self.unlocked(i))
+                if imgui.button(m["name"] + (f"   ({note})" if note else "") + f"###stage{i}",
+                                (-1, 42 * self.pad.scale)):
+                    self.go(i)
+                imgui.end_disabled()
+            self.extras(f)
+        imgui.end()
+        self.ui.render()
+
+    # ------------------------------------------------------------------ each frame
+    def frame(self, f):
+        """Steps and draws one frame; False once the game should stop."""
+        if not self.running:
+            return False
+        dt = min(f.dt, 0.05)
+        self.time += dt
+        self.msg_t -= dt
+        self.frame_ = f
+        self.keys.update(playing=self.state == "play")
+        for region in self._mine:
+            region.enabled = self.state == "play" and not self.menu_open and not self.over
+        if self.state in ("title", "stages"):
+            self.title_screen(f)
+            self.keys.end_frame()
+            return self.running
+        if self.state == "loading":
+            if not self.loader.run():
+                self.loader.screen(f, self.ui, self.BACK, self.list()[self.index]["name"])
+                self.keys.end_frame()
+                return True
+            self._enter(self.loader.result)
+        self.look(f)
+        if not self.menu_open and not self.over:
+            self.controls(dt)
+        self.step(dt)
+        if self.slot is not None and not self.over and self.auto.due(dt):
+            self.save()
+        self.draw_world(f)
+        self.ui.new_frame(f)
+        self.hud(f)
+        self.screens(f)
+        self.ui.render()
+        if self.keys.tap("escape") and not self.let_go():
+            if self.editor:
+                self.running = False
+            else:
+                self.menu_open = not self.menu_open
+        self.keys.end_frame()
+        if not self.running:
+            self.finish()
+        return self.running
+
+    def finish(self):
+        """Lets go of the touches and the sounds (the editor calls this when play stops)."""
+        for region in self._mine:
+            self.pad.remove(region)
+        self._mine = []
+        self.stopped()
+        self.running = False
+
+
+def play(game, project, title=None):
+    """Plays a project in stages (game: its Stages class) in a window of its own."""
+    from andopy_gui import gl
+    view = gl.window(title or project.title)
+    ui = imgui.Renderer(view)
+    run = game(project, view, ui)
+    try:
+        gl.run(view, run.frame)
+    finally:
+        run.save()                             # the window closed in mid-play
+
+
+def star_row(got, of=3, size=14):
+    """A row of stars in the current window: those got in gold, the rest in grey."""
+    dl, (x, y) = imgui.get_window_draw_list(), imgui.get_cursor_screen_pos()
+    for k in range(of):
+        cx, cy = x + size * (1.1 + 2.4 * k), y + size * 1.1
+        pts = [(cx + math.sin(a * math.pi / 5) * size * (1.0 if a % 2 == 0 else 0.45),
+                cy - math.cos(a * math.pi / 5) * size * (1.0 if a % 2 == 0 else 0.45)) for a in range(10)]
+        colour = imgui.color_u32(1.0, 0.82, 0.25, 1.0) if k < got else imgui.color_u32(0.35, 0.35, 0.38, 1.0)
+        for a in range(10):
+            dl.add_triangle_filled((cx, cy), pts[a], pts[(a + 1) % 10], colour)
+    imgui.dummy((size * 2.4 * of, size * 2.3))

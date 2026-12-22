@@ -1,6 +1,6 @@
 """Andopy's game maker: games made of generated levels, things placed in them, and Python scripts, played
-in first person, third person or as a commander, as 2D role-playing games (top-down or isometric), or as
-space games (a ship flown between star systems), on a phone or a PC.
+in first person, third person or as a commander, as 2D role-playing games (top-down or isometric), as
+space games (a ship flown between star systems), or as tower defence, racing and platform games, on a phone or a PC.
 
     from andopy_gui import maker
     maker.edit("games/crawler", preset="crypt")     # the editor (makes the project from a preset if it's new)
@@ -21,8 +21,9 @@ ready-made games), world (levels from procibattle's generators), entities (the b
 (mining, farming, husbandry and crafting), factory (belts, machines and building), ships (ship designs,
 shipyards and blueprints), modes (controls and cameras), runtime (the game), rpg2d (2D role-playing games),
 space, space_play and space_edit (space games: the format, the game and the editor's designer),
-tower, tower_play and tower_edit (tower defence, likewise), editor (the editor), export (a standalone game,
-and levels for engines).
+stages and stages_edit (what games in stages share), tower, racing and platformer (the rules of the tower defence,
+racing and platform games, each with its game in _play and its designer in _edit), editor (the editor), export (a
+standalone game, and levels for engines).
 """
 
 from andopy_gui.maker.project import Project, load, new

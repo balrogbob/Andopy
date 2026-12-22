@@ -252,6 +252,18 @@ def test_check_failure_raises():
     root.destroy()
 
 
+def test_point_lists():
+    """Every point of a list goes to ImGui, as pairs or as numpy arrays (half of them used to)."""
+    import numpy as np
+    from andopy_gui.imgui import _runtime
+    points = [(0.0, 1.0), (2.0, 3.0), (4.0, 5.0)]
+    for given in (points, np.array(points)):
+        buf, n = _runtime._vec_array(given, imgui.ImVec2)
+        check("three 2D points are three", n == 3 and list(buf) == [0.0, 1.0, 2.0, 3.0, 4.0, 5.0])
+    buf, n = _runtime._vec_array([(1, 2, 3, 4), (5, 6, 7, 8)], imgui.ImVec4)
+    check("two 4D points are two", n == 2 and list(buf) == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0])
+
+
 def test_api_shapes():
     root, view = offscreen_view(300, 300)
     seen = {}

@@ -2910,12 +2910,13 @@ def test_editor_space():
 SAVED = """
 import os
 from andopy_gui import gl, imgui
-from andopy_gui.maker import project, runtime, rpg2d, space_play, tower_play
+from andopy_gui.maker import platformer_play, project, racing_play, runtime, rpg2d, space_play, tower_play
 folder = os.path.join(%(work)r, "saved_" + %(name)r)
 p = project.load(folder) if os.path.exists(folder) else project.new(folder, preset=%(name)r)
 view = gl.window(p.title)
 ui = imgui.Renderer(view)
-kinds = {"space": space_play.Flight, "rpg2d": rpg2d.Play, "tower": tower_play.Defence}
+kinds = {"space": space_play.Flight, "rpg2d": rpg2d.Play, "tower": tower_play.Defence,
+         "racing": racing_play.Racing, "platformer": platformer_play.Platformer}
 play = kinds.get(p.mode, runtime.Game)(p, view, ui)
 game = getattr(play, "game", play)
 had = (game.saved.slot if hasattr(game, "entities") else game.slot).exists()
@@ -2936,8 +2937,9 @@ def _saved(name, change, look, first=30, script=None, frames=40):
                 pass
         elif hasattr(game, "salvaged"):             # space
             _space_ready(game)
-        elif hasattr(game, "battle"):               # tower defence
-            game.go(game.index, game._resumed)
+        elif hasattr(game, "stars"):                # a game in stages
+            if game.state != "stages":
+                game.go(game.index, game._resumed)
             _tower_ready(game)
         elif game.state == "title":
             game.start_level(0)
@@ -2958,7 +2960,7 @@ def _saved(name, change, look, first=30, script=None, frames=40):
             game.saved = game.saved_here()
             ready(game)
             out["found"] = look(game)
-        elif hasattr(game, "salvaged") or hasattr(game, "battle"):
+        elif hasattr(game, "salvaged") or hasattr(game, "stars"):
             out["offered"] = game.state == "title"
             game.load()
             ready(game)
@@ -3626,7 +3628,7 @@ def test_editor_tower():
     def finger(ed, *cells):
         """A finger over cells of the map, one after another."""
         from andopy_gui import touch
-        d = ed.tower
+        d = ed.map_side
         x0, y0, k = d._box(ed.frame_, d.plan()["n"])
         pts = [(x0 + (c + 0.5) * k, y0 + (r + 0.5) * k) for c, r in cells]
         t = touch.Finger(5, *pts[0], 0.0)
@@ -3638,7 +3640,7 @@ def test_editor_tower():
 
     def draw(view, g):
         ed = g["app"].editor
-        d = ed.tower
+        d = ed.map_side
         seen["designer"] = d is not None and ed.map_side is d
         ed.tab = "Maps"
         d.sel = 1
@@ -3656,12 +3658,12 @@ def test_editor_tower():
 
     def undo(view, g):
         ed = g["app"].editor
-        ed.tower.spec["name"] = "Elsewhere"
+        ed.map_side.spec["name"] = "Elsewhere"
 
     def undone(view, g):
         ed = g["app"].editor
         ed.undo()
-        seen["undone"] = ed.tower.spec["name"] == "Saltpan Crossing"
+        seen["undone"] = ed.map_side.spec["name"] == "Saltpan Crossing"
 
     def play(view, g):
         g["app"].editor.play(0, here=True)
@@ -3701,6 +3703,586 @@ def test_editor_tower():
         check(f"editor tower: {name} is drawn", busy(shot(name)) > 10)
 
 
+# --------------------------------------------------------------------------- racing
+
+def _racing(**track):
+    d = proj.default_data("racing", "Race")
+    d["racing"] = {"tracks": [dict({"name": "One", "style": "kart", "seed": 3, "laps": 1}, **track)]}
+    return d, proj.racing_settings(d)
+
+
+def _meet(st, index=0, limit=400):
+    """A race the computer drives for the player, and how often each thing happened."""
+    from andopy_gui.maker import racing
+    m, seen = racing.Meet(st, index), {}
+    m.autoplay = True
+    while not m.over and m.time < limit:
+        m.step(1 / 60)
+        for what, _ in m.events:
+            seen[what] = seen.get(what, 0) + 1
+        m.events = []
+    return m, seen
+
+
+def test_racing_rules():
+    from andopy_gui.maker import racing
+    p = presets.make("larkspur")
+    check("racing: the preset is a valid project", proj.validate(p.data) == [], proj.validate(p.data))
+    d, st = _racing()
+    m, seen = _meet(st)
+    check("racing: five lights, the start, a lap and the flag", seen.get("lamp") == 5 and seen.get("go") == 1
+          and seen.get("lap") == 1 and seen.get("finish") == 1, seen)
+    check("racing: everybody finishes, and it's won or lost by place", m.over == ("won" if m.me.place <= 3 else "lost")
+          and all(r.finished for r in m.racers), [(r.name, r.finished) for r in m.racers])
+    pts = m.points()
+    check("racing: points by place", [pts[r.name] for r in m.standings()] == [10, 8, 6, 5, 4, 3], pts)
+    table = racing.season_table({"One": {"You": 6, "Ann": 10}, "Two": {"You": 10, "Ann": 6}, "Three": {"Bo": 1}})
+    check("racing: a season adds up, you first in a tie", table == [("You", 16), ("Ann", 16), ("Bo", 1)], table)
+    _, wet = _racing(weather="snow")
+    slow, _ = _meet(wet)
+    check("racing: snow makes a race slower", slow.standings()[0].finished > m.standings()[0].finished * 1.1,
+          (slow.standings()[0].finished, m.standings()[0].finished))
+    names = [[r["name"] for r in racing.rivals(st, st["tracks"][0], s)] for s in (0, 1)]
+    check("racing: the same rivals at every race", names[0] == names[1] and len(set(names[0])) == 5, names)
+
+    # by hand: the corners a seed gave make the same track, moved ones another, and bad ones say why
+    spec = st["tracks"][0]
+    was = racing.track(spec).length
+    racing.bake(spec)
+    check("racing: a track's corners make it again", abs(racing.track(spec).length - was) < was * 0.02,
+          (was, racing.track(spec).length))
+    check("racing: laid out by hand it's still valid", proj.validate(d) == [], proj.validate(d))
+    spec["corners"] = [[0, 0, 10], [100, 0, 10]]
+    check("racing: a bad layout says why", any("at least 3 corners" in e for e in proj.validate(d)), proj.validate(d))
+    spec.update(corners=None, style="motorway", pace="mad", laps=0)
+    bad = proj.validate(d)
+    check("racing: other mistakes are named", all(any(w in e for e in bad) for w in ("style", "pace", "laps")), bad)
+
+
+def _stage_ready(game):
+    if game.state == "loading":
+        while not game.loader.run():
+            pass
+        game._enter(game.loader.result)
+
+
+PLAYSTAGES = """
+import os
+from andopy_gui import gl, imgui
+from andopy_gui.maker import project, %(mod)s
+p = project.new(os.path.join(%(work)r, "%(name)s_play"), preset="%(name)s")
+view = gl.window(p.title)
+ui = imgui.Renderer(view)
+game = %(mod)s.%(cls)s(p, view, ui)
+gl.run(view, game.frame)
+"""
+
+
+def test_racing_play():
+    """Larkspur Cup: the title, the flyover skipped, driven by thumb and by keys, a win, and the next round open."""
+    seen = {}
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"] = game.state
+        game.slot.clear()
+        seen["locked"] = [game.unlocked(k) for k in range(4)]
+        game.go(0)
+
+    def ready(view, g):
+        game = g["game"]
+        _stage_ready(game)
+        seen["intro"] = game.intro is not None and not game.meet.started
+
+    def tap(view, g):
+        harness.touch(view, "down", 480, 200, 1)
+
+    def tapped(view, g):
+        harness.touch(view, "up", 480, 200, 1)
+
+    def lights(view, g):
+        game = g["game"]
+        seen["skipped"] = game.intro is None and tuple(game.cam.up) == (0.0, 1.0, 0.0)
+        for _ in range(600):
+            if not game.meet.started:
+                game.step(1 / 60)
+        harness.touch(view, "down", 860, 420, 2)                        # GAS
+
+    def drive(view, g):
+        game = g["game"]
+        for _ in range(90):
+            game.step(1 / 60)
+        seen["speed"], seen["pedals"] = game.meet.me.speed, game.pedals
+        harness.touch(view, "up", 860, 420, 2)
+        game.keys.held.add("s")
+
+    def brake(view, g):
+        game = g["game"]
+        seen["brake"] = game.pedals[:2]
+        game.keys.held.discard("s")
+        seen["marks"] = sorted(game.scripts.errors)
+        game.meet.reset()
+        seen["reset"] = (game.meet.me.speed, abs(game.meet.me.lateral) < 0.5)
+        game.meet.autoplay = True
+
+    def finish(view, g):
+        game = g["game"]
+        me = game.meet.me
+        me.spec = dict(me.spec, vmax=me.spec["vmax"] * 1.3, accel=me.spec["accel"] * 2, grip=me.spec["grip"] * 1.6)
+        game.meet.helper = type(game.meet.helper)(game.meet.track, me, skill=2.5)
+        for _ in range(60 * 200):
+            if not game.over:
+                game.step(1 / 60)
+
+    def end(view, g):
+        game = g["game"]
+        seen["over"], seen["place"] = game.meet.over, game.meet.me.place
+        seen["stars"], seen["unlocked"] = dict(game.stars), game.unlocked(1)
+        seen["season"], seen["flags"] = game.table()[0], dict(game.flags)
+        seen["errors"] = list(game.scripts.errors)
+
+    r = harness.run(program("play_racing.py", PLAYSTAGES % {"work": WORK, "name": "larkspur", "mod": "racing_play",
+                                                            "cls": "Racing"}), frames=70, size=(960, 540),
+                    save={32: shot("maker_racing.png"), 66: shot("maker_racing_end.png")},
+                    script={4: [go], 6: [ready], 12: [tap], 14: [tapped], 20: [lights], 26: [drive], 34: [brake],
+                            40: [finish], 60: [end]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen, r.error)
+    check("racing: it opens on its title, the first track open", seen.get("title") == "title"
+          and seen.get("locked") == [True, False, False, False], seen)
+    check("racing: a flight round the track, skipped with a tap, the camera level after",
+          seen.get("intro") and seen.get("skipped"), seen)
+    check("racing: GAS drives", seen.get("speed", 0) > 5 and seen["pedals"][0] == 1.0, seen)
+    check("racing: S brakes", seen.get("brake") == (0.0, 1.0), seen)
+    check("racing: reset stands on the track", seen.get("reset") == (0.0, True), seen)
+    check("racing: a win is worth three stars and opens the next", seen.get("over") == "won" and seen["place"] == 1
+          and seen["stars"] == {"Pocket Kartway": 3} and seen["unlocked"], seen)
+    check("racing: and leads the season", seen.get("season") == ("You", 10), seen)
+    check("racing: the scripts ran without errors", seen.get("errors") == [], seen)
+    for name in ("maker_racing.png", "maker_racing_end.png"):
+        check(f"racing: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_saves_racing():
+    def look(game):
+        return {"stars": dict(game.stars), "table": game.table(), "races": game.races, "flags": dict(game.flags)}
+
+    def change(game):
+        game.stars = {"Pocket Kartway": 2}
+        game.season, game.races = {"Pocket Kartway": {"You": 8, "Thianae": 10}}, 3
+        game.flags["clean_laps"] = 4
+        return look(game)
+
+    _saved("larkspur", change, look, first=6, frames=8)
+
+
+def _drag(ed, *pts, up=True):
+    """A finger over the plane of an editor's canvas (maker.stages_edit.Canvas), one point after another."""
+    from andopy_gui import touch
+    d = ed.map_side
+    pts = [d.px(ed.frame_, *p) for p in pts]
+    t = touch.Finger(5, *pts[0], 0.0)
+    ed._down(t)
+    for t.x, t.y in pts[1:]:
+        ed._move(t)
+    t.down = False
+    ed._up(t)
+
+
+def test_editor_racing():
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("larkspur", "larkspur")
+
+    def draw(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        ed.tab = d.TAB
+        c = d.corners()[4][:2]
+        seen["seeded"] = d.spec["corners"] is None
+        _drag(ed, c, (c[0] + 4, c[1] + 3))
+        seen["moved"] = [round(b - a) for a, b in zip(c, d.spec["corners"][4][:2])]
+        seen["chosen"], n = d.corner, len(d.spec["corners"])
+        good = [list(c) for c in d.spec["corners"]]
+        _drag(ed, d.corners()[4][:2], d.corners()[0][:2])           # onto another corner: refused
+        seen["refused"] = d.spec["corners"] == good and "Not kept" in ed.msg
+        d.add_corner()
+        seen["added"] = (len(d.spec["corners"]) - n, d.corner)
+        d.remove_corner()
+        seen["removed"] = len(d.spec["corners"]) == n and d.corner is None
+        x, y = d.centre
+        _drag(ed, (x + 1, y + 1), (x + 21, y + 1))                    # nothing there: the view moves
+        seen["panned"] = round(d.centre[0] - x)
+        s = d.scale
+        d.wheel(2)
+        seen["zoomed"] = d.scale > s
+        d.corner = 4
+
+    def undo(view, g):
+        ed = g["app"].editor
+        ed.map_side.spec["laps"] = 9
+
+    def undone(view, g):
+        ed = g["app"].editor
+        ed.undo()
+        seen["undone"] = ed.map_side.spec["laps"] == 3 and ed.map_side.spec["corners"] is not None
+
+    def play(view, g):
+        g["app"].editor.play(0, here=True)
+
+    def playing(view, g):
+        game = g["app"].editor.game
+        _stage_ready(game)
+        spec = g["app"].editor.map_side.spec
+        seen["here"] = (game.index, game.intro, game.slot, game.meet.track.by_hand, len(game.meet.racers))
+        seen["same"] = game.meet.track.corners[4][:2] == spec["corners"][4][:2]
+
+    def stop(view, g):
+        g["app"].editor.game.keys.tapped.add("escape")
+
+    def back(view, g):
+        ed = g["app"].editor
+        seen["back"], seen["valid"] = ed.game is None and ed.region.enabled, proj.validate(ed.project.data)
+
+    harness.run(program("edit_racing.py", EDIT % {"games": os.path.join(WORK, "games_racing")}), frames=76,
+                size=(1000, 620), save={28: shot("maker_racing_edit.png")},
+                script={5: [start], 15: [draw], 32: [undo], 44: [undone], 48: [play], 52: [playing], 60: [stop],
+                        68: [back]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("editor racing: dragging a corner lays the track out by hand", seen.get("seeded")
+          and seen.get("moved") == [4, 3] and seen["chosen"] == 4, seen)
+    check("editor racing: a layout that can't be raced on isn't kept", seen.get("refused"), seen)
+    check("editor racing: corners are added and taken out", seen.get("added") == (1, 5) and seen["removed"], seen)
+    check("editor racing: the view pans and zooms", seen.get("panned") == -20 and seen["zoomed"], seen)
+    check("editor racing: a change can be undone", seen.get("undone"), seen)
+    check("editor racing: Play here races on it", seen.get("here") == (0, None, None, True, 6) and seen["same"], seen)
+    check("editor racing: and back, still valid", seen.get("back") and seen.get("valid") == [], seen)
+    check("editor racing: it's drawn", busy(shot("maker_racing_edit.png")) > 10)
+
+
+# --------------------------------------------------------------------------- platformer
+
+def _flat(width=30, **kw):
+    """A platformer project with one level of flat ground, and its settings."""
+    from andopy_gui.maker import platformer
+    d = proj.default_data("platformer", "Run")
+    d["platformer"] = {"levels": [dict({"name": "One"}, **kw)]}
+    st = proj.platformer_settings(d)
+    platformer.blank(st["levels"][0], width, 20)
+    return d, st, st["levels"][0]
+
+
+def _cell(spec, c, r, tile, inside=None):
+    spec["grid"][r] = spec["grid"][r][:c] + tile + spec["grid"][r][c + 1:]
+    if inside:
+        spec["blocks"][f"{c},{r}"] = inside
+
+
+def _run(st, seconds=1.0, until="", run=None, **held):
+    """A run (a new one, or on from run) with keys held: (run, the names of what happened)."""
+    from andopy_gui.maker import platformer
+    run = run or platformer.Run(st, 0)
+    seen = []
+    for _ in range(int(seconds * 60)):
+        run.step(1 / 60, **held)
+        seen += [e[0] for e in run.events]
+        run.events = []
+        if run.over or until and until in seen:
+            break
+    return run, seen
+
+
+def test_platformer_rules():
+    from andopy_gui.maker import platformer
+    p = presets.make("thistledown")
+    check("platformer: the preset is a valid project", proj.validate(p.data) == [], proj.validate(p.data))
+    levels = p.data["platformer"]["levels"]
+    check("platformer: its level by hand can be won", platformer.check(levels[0]) == "", platformer.check(levels[0]))
+    st = proj.platformer_settings(p.data)
+    won = {}
+    for k in (0, 1):
+        run = platformer.Run(st, k, bot=True)
+        run, seen = _run(st, 120, run=run)
+        won[k] = (run.over, run.stars(), "checkpoint" in seen)
+    check("platformer: the planner plays them to the goal", all(w[0] == "won" and w[1] >= 1 and w[2]
+                                                               for w in won.values()), won)
+    spec = levels[1]
+    before = platformer.level(spec)
+    platformer.bake(spec)
+    after = platformer.level(spec)
+    check("platformer: laid out by hand a level stays as it was", before.grid == after.grid
+          and before.blocks == after.blocks and len(before.entities) == len(after.entities))
+
+    # what's met on flat ground (ground at row 16): coins, blocks, foes, spikes, water, falling, the time
+    d, st, spec = _flat()
+    spec["things"] += [{"kind": "coin", "x": 5.5, "y": 15.5}, {"kind": "gem", "x": 6.5, "y": 15.5}]
+    run, seen = _run(st, 6, move=1)
+    check("platformer: coins, a gem and the goal", run.over == "won" and run.got["coins"] == 1 and run.stars() == 3
+          and seen == ["coin", "gem", "won"], (seen, run.got))
+    _cell(spec, 2, 12, "$", "shield")
+    run, seen = _run(st, 1.2, jump=True)
+    check("platformer: a bonus block gives a shield", "bump" in seen and run.items, seen)
+    run.body.y = 12.0                                         # (on top of the block, where it hangs)
+    run, seen = _run(st, 0.1, run=run)
+    check("platformer: which is picked up", run.shield and "item" in seen, seen)
+    run.safe = 0.0
+    run.hurt("test")
+    check("platformer: and takes a hit", not run.shield and run.hearts == 3 and run.safe > 1)
+    spec["things"].append({"kind": "foe", "type": "walker", "x": 9.5, "y": 16.0})
+    run = platformer.Run(st, 0)
+    run.safe = 0.0                                             # (the first second is safe)
+    run, seen = _run(st, 4, "hurt", run=run, move=1)
+    check("platformer: walking into a foe hurts", "hurt" in seen and run.hearts == 2, seen)
+    run = platformer.Run(st, 0)
+    run.body.x, run.body.y, run.body.vy, run.body.on_ground = run.foes[0].x, 13.0, 5.0, False
+    run, seen = _run(st, 1, "stomp", run=run)
+    check("platformer: landing on one beats it", "stomp" in seen and run.got["foes"] == 1 and run.hearts == 3, seen)
+    st["lives"] = 2
+    for r in range(16, 20):
+        for c in range(12, 18):
+            _cell(spec, c, r, "w" if r else ".")
+    spec["things"] = [e for e in spec["things"] if e["kind"] != "foe"]
+    spec["things"].append({"kind": "checkpoint", "x": 9.5, "y": 16.0})
+    run, seen = _run(st, 5, "back", move=1)
+    check("platformer: water costs a life, and back to the checkpoint", run.lives == 1 and "splash" in seen
+          and run.respawn == (9.5, 16.0) and abs(run.body.x - 9.5) < 1, (seen, run.lives, run.respawn))
+    keep = json.loads(json.dumps(run.state()))
+    again = platformer.Run(st, 0)
+    check("platformer: a run carries on from its state", again.load(keep) and again.lives == 1
+          and again.respawn == (9.5, 16.0) and again.state() == run.state(), keep)
+    run, seen = _run(st, 5, run=run, move=1)
+    check("platformer: the last life ends it", run.over == "lost" and run.stars() == 0, seen)
+    check("platformer: a pool too wide to jump can't be won", "can't be reached" in platformer.check(spec),
+          platformer.check(spec))
+    spec["time"] = 2
+    run, seen = _run(st, 5)
+    check("platformer: out of time", run.over == "lost" and run.time < 2.1, run.time)
+    check("platformer: a changed level isn't carried on", not again.load(dict(keep, key="other")))
+
+    platformer.resize(spec, 40)
+    goal = [e for e in spec["things"] if e["kind"] == "goal"][0]
+    check("platformer: made longer, the goal goes with the end", len(spec["grid"][0]) == 40 and goal["x"] == 37.5)
+    spec["things"] = [e for e in spec["things"] if e["kind"] != "goal"] + [{"kind": "decor", "x": 3.5, "y": 16.0,
+                                                                          "name": "lamp"}]
+    check("platformer: mistakes are named", any("no decor 'lamp'" in e for e in proj.validate(d)), proj.validate(d))
+    spec["things"].pop()
+    check("platformer: a goal is needed", any("needs one goal" in e for e in proj.validate(d)), proj.validate(d))
+
+
+def test_platformer_play():
+    """Thistledown Trail: run by touch and by keys, hearts and pauses, a win by the planner, and the next open."""
+    seen = {}
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"] = game.state
+        game.slot.clear()
+        game.go(0)
+
+    def ready(view, g):
+        game = g["game"]
+        _stage_ready(game)
+        seen["x"] = game.run.body.x
+        harness.touch(view, "down", 170, 460, 1)                        # right
+
+    def ran(view, g):
+        game = g["game"]
+        for _ in range(20):
+            game.step(1 / 60)
+        seen["ran"] = game.run.body.x
+        harness.touch(view, "up", 170, 460, 1)
+        harness.touch(view, "down", 860, 440, 2)                        # JUMP
+
+    def jumped(view, g):
+        game = g["game"]
+        seen["jumped"] = game.want[1] and game.run.body.y
+        harness.touch(view, "up", 860, 440, 2)
+        game.keys.held.add("a")
+
+    def back(view, g):
+        game = g["game"]
+        seen["left"] = game.want[0]
+        game.keys.held.discard("a")
+        game.keys.tapped.add("p")
+
+    def paused(view, g):
+        game = g["game"]
+        seen["paused"] = game.paused
+        t = game.run.time
+        game.step(0.1)
+        seen["still"] = game.run.time == t
+        game.paused = False
+        game.run.safe = 0.0
+        game.run.hurt("test")
+
+    def watch(view, g):
+        game = g["game"]
+        seen["hearts"] = game.run.hearts
+        game.watch = True
+        game.go(0)
+        _stage_ready(game)
+        game.step(0.05)
+        for _ in range(60 * 60):
+            if not game.over:
+                game.step(1 / 60)
+
+    def end(view, g):
+        game = g["game"]
+        seen["over"], seen["stars"], seen["open"] = game.run.over, dict(game.stars), game.unlocked(1)
+        seen["saved"] = game.slot.read()["stars"]
+        seen["told"], seen["errors"] = game.flags.get("told"), list(game.scripts.errors)
+
+    r = harness.run(program("play_platformer.py", PLAYSTAGES % {
+        "work": WORK, "name": "thistledown", "mod": "platformer_play", "cls": "Platformer"}), frames=66,
+        size=(960, 540), save={18: shot("maker_platformer.png"), 62: shot("maker_platformer_end.png")},
+        script={4: [go], 6: [ready], 12: [ran], 16: [jumped], 22: [back], 28: [paused], 34: [watch], 56: [end]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen, r.error)
+    check("platformer: it opens on its title", seen.get("title") == "title", seen)
+    check("platformer: the right button runs", seen.get("ran", 0) > seen.get("x", 99) + 1, seen)
+    check("platformer: JUMP jumps", seen.get("jumped") and seen["jumped"] < 16, seen)
+    check("platformer: A runs left", seen.get("left") == -1, seen)
+    check("platformer: P pauses", seen.get("paused") and seen.get("still"), seen)
+    check("platformer: a knock costs a heart", seen.get("hearts") == 2, seen)
+    check("platformer: the goal opens the next, and is saved", seen.get("over") == "won" and seen["open"]
+          and seen["saved"] == seen["stars"] == {"First Steps": seen["stars"].get("First Steps", 0)}, seen)
+    check("platformer: the scripts ran without errors", seen.get("told") and seen.get("errors") == [], seen)
+    for name in ("maker_platformer.png", "maker_platformer_end.png"):
+        check(f"platformer: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_saves_platformer():
+    def look(game):
+        run = game.run
+        return {"level": run.spec["name"], "lives": run.lives, "respawn": tuple(run.respawn), "got": dict(run.got),
+                "coins": len(run.coins), "bricks": sum(r.count("B") for r in run.level.grid),
+                "stars": dict(game.stars), "told": game.flags.get("told")}
+
+    def change(game):
+        run = game.run
+        run.lives, run.got["coins"] = 3, 2
+        run.coins = run.coins[2:]
+        run.level.hit_block(27, 12)
+        cp = run.checkpoints[0]
+        cp["reached"], run.respawn = True, (cp["x"], cp["y"])
+        game.stars, game.flags["told"] = {"Hollow Way": 1}, True
+        return look(game)
+
+    _saved("thistledown", change, look, first=6, frames=8)
+
+
+def test_editor_platformer():
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("thistledown", "thistledown")
+
+    def draw(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        ed.tab = d.TAB
+        spec = d.spec
+        d.brush = "X"
+        _drag(ed, (4.5, 12.5), (5.5, 12.5), (6.5, 12.5))
+        seen["row"] = spec["grid"][12][3:8]
+        d.brush = "$"
+        _drag(ed, (9.5, 12.5))
+        seen["bonus"] = spec["blocks"].get("9,12")
+        d.brush = "."
+        _drag(ed, (9.5, 12.5), (8.5, 15.5))                          # the bonus block, then a coin
+        seen["cleared"] = ("9,12" not in spec["blocks"] and spec["grid"][12][9] == "."
+                           and not any(e["kind"] == "coin" and e["x"] == 8.5 for e in spec["things"]))
+        d.brush, d.foe = "foe", "hopper"
+        _drag(ed, (24.5, 15.5))
+        foe = spec["things"][d.pick]
+        seen["foe"] = (foe["type"], foe["x"], foe["y"])
+        d.brush = "look"
+        _drag(ed, (24.5, 15.5), (25.5, 15.5))                        # the picked one moves
+        seen["foe moved"] = foe["x"]
+        d.brush = "goal"
+        _drag(ed, (76.5, 15.5))
+        seen["goals"] = [e["x"] for e in spec["things"] if e["kind"] == "goal"]
+        d.brush = "look"
+        x = d.centre[0]
+        d.pick = None
+        _drag(ed, (30.5, 5.5), (25.5, 5.5))
+        seen["panned"] = round(d.centre[0] - x)
+
+    def wait(view, g):
+        """The level is tried off to the side: given time, it says there's a way."""
+        import time
+        d = g["app"].editor.map_side
+        g["app"].editor.t += 5
+        end = time.time() + 40
+        while d.way() is None and time.time() < end:
+            time.sleep(0.05)
+        seen["way"] = len(d.way() or [])
+
+    def second(view, g):
+        """A level still from its seed is laid out by hand by painting on it."""
+        import time
+        d = g["app"].editor.map_side
+        d.sel = 1
+        d.chosen()
+        end = time.time() + 40
+        while not d.ready and time.time() < end:
+            time.sleep(0.05)
+
+    def painted(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        seen["seeded"] = d.spec["grid"] is None
+        d.brush = "="
+        _drag(ed, (20.5, 4.5))
+        seen["by hand"] = d.spec["grid"] is not None and d.spec["grid"][4][20] == "="
+
+    def undone(view, g):
+        ed = g["app"].editor
+        ed.undo()
+        seen["undone"] = ed.map_side.spec["grid"] is None
+        ed.map_side.sel = 0
+
+    def play(view, g):
+        g["app"].editor.play(0, here=True)
+
+    def playing(view, g):
+        game = g["app"].editor.game
+        _stage_ready(game)
+        seen["here"] = (game.index, game.slot, "".join(game.run.level.grid[12][3:8]), len(game.run.foes))
+
+    def stop(view, g):
+        g["app"].editor.game.keys.tapped.add("escape")
+
+    def back(view, g):
+        ed = g["app"].editor
+        seen["back"], seen["valid"] = ed.game is None and ed.region.enabled, proj.validate(ed.project.data)
+
+    harness.run(program("edit_platformer.py", EDIT % {"games": os.path.join(WORK, "games_platformer")}), frames=110,
+                size=(1100, 620),
+                save={34: shot("maker_platformer_edit.png"), 52: shot("maker_platformer_edit2.png")},
+                script={5: [start], 15: [draw], 24: [wait], 38: [second], 44: [painted], 74: [undone], 80: [play],
+                        84: [playing], 92: [stop], 100: [back]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("editor platformer: tiles are painted along a drag", seen.get("row") == ".XXX.", seen)
+    check("editor platformer: a bonus block holds a coin; Clear takes blocks and things", seen.get("bonus") == "coin"
+          and seen.get("cleared"), seen)
+    check("editor platformer: a foe is put down and dragged", seen.get("foe") == ("hopper", 24.5, 16.0)
+          and seen["foe moved"] == 25.5, seen)
+    check("editor platformer: there's one goal, and it moves", seen.get("goals") == [76.5], seen)
+    check("editor platformer: the view pans", seen.get("panned") == 5, seen)
+    check("editor platformer: the level is tried, and a way found", seen.get("way", 0) > 5, seen)
+    check("editor platformer: painting lays a seed's level out by hand", seen.get("seeded")
+          and seen.get("by hand"), seen)
+    check("editor platformer: which can be undone", seen.get("undone"), seen)
+    check("editor platformer: Play here plays it", seen.get("here", ())[:3] == (0, None, ".XXX."), seen)
+    check("editor platformer: and back, still valid", seen.get("back") and seen.get("valid") == [], seen)
+    for name in ("maker_platformer_edit.png", "maker_platformer_edit2.png"):
+        check(f"editor platformer: {name} is drawn", busy(shot(name)) > 10)
+
+
 def main():
     for t in (test_project, test_world, test_crypt, test_village, test_contact, test_skirmish, test_frozen,
               test_ice_walk, test_ice_route, test_ice_foes, test_block_ice, test_frontier, test_homestead, test_delve,
@@ -3709,7 +4291,9 @@ def main():
               test_editor_space, test_export, test_example,
               test_saves, test_saves_3d, test_saves_blocks, test_saves_command, test_saves_rpg2d,
               test_saves_space, test_undo, test_venues, test_tower_rules, test_tower_play, test_tower_mouse,
-              test_saves_tower, test_editor_tower):
+              test_saves_tower, test_editor_tower, test_racing_rules, test_racing_play, test_saves_racing,
+              test_editor_racing, test_platformer_rules, test_platformer_play, test_saves_platformer,
+              test_editor_platformer):
         print("--", t.__name__)
         try:
             t()

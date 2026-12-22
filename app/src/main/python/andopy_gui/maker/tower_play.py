@@ -22,8 +22,8 @@ import random
 
 import numpy as np
 
-from andopy_gui import imgui, procgen, saves, scene
-from andopy_gui.maker import runtime, saving, tower
+from andopy_gui import imgui, procgen, scene
+from andopy_gui.maker import runtime, stages, tower
 
 SKY = {"meadow": "day", "desert": "day", "frost": "overcast", "volcano": "dusk"}       # for "auto"
 FAR = {"meadow": (0.36, 0.5, 0.2), "desert": (0.82, 0.7, 0.51), "frost": (0.82, 0.87, 0.93),
@@ -89,74 +89,35 @@ class Creeps:
         self._frames[(key, clip, k)].draw(r, matrix, tint)
 
 
-class Defence:
+class Defence(stages.Stages):
     """A tower defence game (see the module doc): frame(f) each frame, False once it stops. start: the map to
     go straight to (the editor's Play here)."""
 
-    def __init__(self, project, view, ui, editor=False, start=None):
-        from andopy_gui import touch
-        self.project, self.view, self.ui, self.editor = project, view, ui, editor
-        self.st = tower.settings(project)
-        self.pad = touch.layer(view)
-        self.keys = runtime.keys_for(view)
-        self.scripts = runtime.Scripts(project)
+    KIND = "map"
+
+    def settings(self):
+        return tower.settings(self.project)
+
+    def list(self):
+        return self.st["maps"]
+
+    def setup(self):
         self.cam = scene.Camera(fov=42, near=1.0, far=700)
         self.models, self.creeps = runtime.Models(), Creeps()
-        self.prepared = {}                      # (the editor keeps 3D levels a play has built: none here)
-        self.flags, self.stars = {}, {}         # stars: map name -> the best so far
-        self.battle, self.index = None, 0
+        self.battle = None
         self.fx, self.corpses, self.beams, self.floats = procgen.Effects(), [], [], []
         self.sky = self.weather = self.level = self.music = None
         self.pick, self.spot, self.sel = None, None, None       # a kind to build, a pad chosen, a tower chosen
-        self.speed, self.paused, self.menu_open = 1, False, False
+        self.speed = 1
         self.target, self.dist, self.shake = [0.0, 0.0], 50.0, 0.0
-        self.msg, self.msg_t, self.running = "", 0.0, True
-        self.time, self.started, self._quiet, self._icons = 0.0, False, {}, {}
+        self._icons = {}
         self._ring = self._ring_tex = self._ground = None
-        self.frame_, self.fingers, self.pinch = None, {}, None
-        self.touches = self.pad.on_touch(self._down, self._move, self._up, name="defence",
-                                         claim=lambda f: self.state == "play")
-        self.loader, self._resumed = None, None
-        self.slot = None if editor else saving.slot_for(project)
-        self.auto = saves.Auto()
-        self.state = "title"
-        if editor:
-            self.go(int(start or 0))
-        elif self.slot is None and len(self.st["maps"]) == 1 and not project.data.get("about"):
-            self.go(0)
-
-    # ------------------------------------------------------------------ words, sounds, hooks
-    def play(self, name, volume=0.8, pitch=1.0, gap=0.05):
-        """A sound, unless the same one began less than gap seconds ago (twenty arrows are one sound)."""
-        if self.time - self._quiet.get(name, -9.0) < gap:
-            return
-        self._quiet[name] = self.time
-        try:
-            procgen.play(name, volume, pitch * random.uniform(0.95, 1.05))
-        except Exception:  # noqa: BLE001  a missing sound is no reason to stop a game
-            pass
-
-    def say(self, text, seconds=4.0):
-        self.msg, self.msg_t = str(text), seconds
+        self.fingers, self.pinch = {}, None
+        self.on_touch(self._down, self._move, self._up, name="defence")
 
     # ------------------------------------------------------------------ maps
-    @property
-    def maps(self):
-        return self.st["maps"]
-
-    def unlocked(self, k):
-        """Whether map k can be played: the first, and those after a map that's been won."""
-        return not self.st.get("unlock", True) or k == 0 or self.maps[k - 1]["name"] in self.stars
-
-    def go(self, k, state=None):
-        """Loads map k (the loading screen follows); state: a battle saved on it."""
-        self.index = min(max(0, int(k)), len(self.maps) - 1)
-        self._resumed = state
-        self.loader = procgen.Loader(self._build(), self.project.title)
-        self.state = "loading"
-
-    def _build(self):
-        spec = self.maps[self.index]
+    def build(self):
+        spec = self.list()[self.index]
         theme, seed = spec["theme"], int(spec["seed"])
         yield 0.05, "Painting the ground"
         procgen.texture("arcade")
@@ -196,69 +157,42 @@ class Defence:
         yield 1.0, "Ready"
         return level, sky, weather
 
-    def _enter(self, made):
+    def begin(self, made, state):
         self.level, self.sky, self.weather = made
-        self.loader = None
         self.battle = b = tower.Battle(self.st, self.index)
         b.muzzle = self.muzzle
         self.corpses, self.beams, self.floats, self.fx = [], [], [], procgen.Effects()
         self.pick = self.spot = self.sel = None
-        self.paused = self.menu_open = False
         self.target, self.dist = [0.0, 0.0], 0.0             # 0: fitted to the window when it's drawn
-        self.state = "play"
         if self.music is None:
             self.music = procgen.AdaptiveMusic("battle", 5, volume=0.25)
-        spec = b.spec
-        if not self.started:
-            self.started = True
-            self.scripts.call("on_start", self)
-        if self._resumed is not None:
-            d, self._resumed = self._resumed, None
-            if b.load(d["battle"]):
-                self.flags.clear()
-                self.flags.update(d["flags"])
-                saving.scripts_loaded(self.scripts, self, d["scripts"])
-                self.say(f"Welcome back. {spec['name']}.")
-                return
-        self.say(spec.get("intro") or (self.st.get("intro") if self.index == 0 else "") or
-                 f"{spec['name']}: hold off {len(b.waves)} waves.", 7.0)
-        self.scripts.call("on_map", self, spec)
-        self.save()
+        if state is not None:
+            b.load(state)
 
-    def leave(self):
-        """Back to the choice of maps (or the editor)."""
-        if self.editor:
-            self.running = False
-            return
-        self.save()
-        self.state, self.menu_open = "maps", False
+    def begun(self, spec):
+        self.opening(spec, f"{spec['name']}: hold off {len(self.battle.waves)} waves.")
+        self.scripts.call("on_map", self, spec)
+
+    @property
+    def over(self):
+        return bool(self.battle.over)
+
+    def stopped(self):
+        if self.music is not None:
+            self.music.stop()
+            self.music = None
 
     # ------------------------------------------------------------------ saved games
-    def save(self):
-        """Saves now: the stars won, and the battle as it stands."""
-        if self.slot is None or not self.started:
-            return False
-        self.auto.t = 0.0
+    def snapshot(self):
+        return self.battle.state() if self.battle is not None and not self.battle.over else None
+
+    def fits(self, k, state):
+        return state.get("key") == tower.map_key(self.list()[k])
+
+    def note(self):
         b = self.battle
         on = b is not None and not b.over
-        return self.slot.write({"stars": self.stars, "map": self.maps[self.index]["name"],
-                                "battle": b.state() if on else None, "flags": saves.plain(self.flags),
-                                "scripts": saving.script_state(self.scripts, self)},
-                               f"{b.spec['name']}, wave {b.wave}" if on else f"{len(self.stars)} maps won")
-
-    def load(self):
-        """Continues the saved game: into its battle, or the choice of maps."""
-        d = self.slot.read() if self.slot is not None else None
-        if not isinstance(d, dict) or "stars" not in d:
-            return False
-        self.stars = d["stars"]
-        k = next((i for i, m in enumerate(self.maps) if m["name"] == d["map"]), None)
-        if d["battle"] and k is not None and d["battle"].get("key") == tower.map_key(self.maps[k]):
-            self.go(k, d)
-        else:
-            self.flags.update(d["flags"])
-            self.state = "maps"
-        return True
+        return f"{b.spec['name']}, wave {b.wave}" if on else f"{len(self.stars)} maps won"
 
     # ------------------------------------------------------------------ models
     def rig(self, kind, level):
@@ -330,7 +264,7 @@ class Defence:
         elif math.hypot(f.dx, f.dy) > 10 * self.pad.scale:
             p0, p1 = self._ground_at(f._px, f._py), self._ground_at(f.x, f.y)
             if p0 is not None and p1 is not None:
-                self.look(self.target[0] - (p1[0] - p0[0]), self.target[1] - (p1[2] - p0[2]))
+                self.pan(self.target[0] - (p1[0] - p0[0]), self.target[1] - (p1[2] - p0[2]))
 
     def _up(self, f):
         one = len(self.fingers) == 1
@@ -339,7 +273,7 @@ class Defence:
         if one and not f.cancelled and self.frame_ is not None and math.hypot(f.dx, f.dy) <= 12 * self.pad.scale:
             self.tap(f.x, f.y)
 
-    def look(self, x, z):
+    def pan(self, x, z):
         k = self.battle.half
         self.target = [min(max(x, -k), k), min(max(z, -k), k)]
 
@@ -356,7 +290,7 @@ class Defence:
         there = b.tower_at(spot) if spot is not None else None
         if self.pick is not None and there is None:
             if spot is not None and spot in b.spots(self.pick):
-                self.build(self.pick, spot)
+                self.place(self.pick, spot)
             else:
                 self.pick = None if spot is None else self.pick
                 if spot is not None:
@@ -368,7 +302,7 @@ class Defence:
             self.play("ui_click", 0.4)
 
     # ------------------------------------------------------------------ what the player does
-    def build(self, kind, spot):
+    def place(self, kind, spot):
         """Builds a kind at a spot, or says why not. The new tower, or None."""
         why = self.battle.can_build(kind, spot)
         if why:
@@ -387,7 +321,7 @@ class Defence:
         spot = self.spot
         if spot is not None and spot in self.battle.spots(kind):
             if self.keys.mouse or self.pick == kind:
-                self.build(kind, spot)
+                self.place(kind, spot)
                 self.pick = None
             else:
                 self.pick = kind
@@ -410,13 +344,13 @@ class Defence:
     def next_wave(self):
         return self.battle.next_wave()
 
-    def _controls(self, dt):
+    def controls(self, dt):
         k, b = self.keys, self.battle
         if imgui.get_io().want_text_input:
             return
         pan = self.dist * 0.7 * dt
-        self.look(self.target[0] + k.axis(("a", "left"), ("d", "right")) * pan,
-                  self.target[1] + k.axis(("w", "up"), ("s", "down")) * pan)
+        self.pan(self.target[0] + k.axis(("a", "left"), ("d", "right")) * pan,
+                 self.target[1] + k.axis(("w", "up"), ("s", "down")) * pan)
         if k.wheel and not self.ui.wants_mouse:
             self.zoom(0.88 ** k.wheel)
         for i, kind in enumerate(b.allowed[:len(KEYS)]):
@@ -438,7 +372,7 @@ class Defence:
     # ------------------------------------------------------------------ each frame's play
     def step(self, dt):
         b = self.battle
-        if not self.paused and not self.menu_open:
+        if not self.held:
             b.step(dt * self.speed)
             self.scripts.call("on_update", self, dt * self.speed)
             self.fx.step(dt * self.speed)
@@ -535,17 +469,13 @@ class Defence:
         self.play("trap_spikes", 0.35, gap=0.15)
 
     def _on_won(self, d):
-        first = len(self.stars) < len(self.maps)
-        name = self.battle.spec["name"]
-        self.stars[name] = max(self.stars.get(name, 0), d["stars"])
         self.pick = self.sel = self.spot = None
         self.play("quest_complete", 0.8)
         gx, gz = self.battle.track.points[-1]
         for k in range(3):
             self.fx.spawn("firework_peony", (gx + (k - 1) * 4.0, 6.0 + k, gz), 6.0, seed=k)
         self.scripts.call("on_map_won", self, d["stars"])
-        if first and all(m["name"] in self.stars for m in self.maps):
-            self.scripts.call("on_won", self)
+        self.won(d["stars"])
         self.save()
 
     def _on_lost(self, d):
@@ -557,9 +487,8 @@ class Defence:
         self.save()
 
     # ------------------------------------------------------------------ drawing
-    def place_camera(self, f):
+    def look(self, f):
         b = self.battle
-        self.frame_ = f
         if self.dist <= 0:                                    # the whole map, whichever way up the window is
             half = math.tan(math.radians(self.cam.fov) / 2)
             self.dist = max(b.half * 0.98 / (half * f.aspect) + b.half * 0.56, b.half * 3.2)
@@ -572,7 +501,7 @@ class Defence:
 
     def draw_world(self, f):
         b, r = self.battle, procgen.renderer()
-        self.place_camera(f)
+        self.look(f)
         L = r.lights
         self.sky.apply(L)
         if self.weather is not None:
@@ -698,18 +627,7 @@ class Defence:
             self._build_bar(f)
             if self.sel is not None:
                 self._tower_panel(f)
-        if self.msg_t > 0 and self.msg:
-            size = imgui.calc_text_size(self.msg, wrap_width=f.width * 0.7)
-            x, y = (f.width - size[0]) / 2, self._top + 10
-            dl.add_rect_filled((x - 12, y - 6), (x + size[0] + 12, y + size[1] + 6), imgui.color_u32(0, 0, 0, 0.6), 6.0)
-            imgui.set_next_window_pos((x, y), imgui.Cond_.always)
-            imgui.set_next_window_size((f.width * 0.7 + 8, 0))
-            imgui.push_style_var(imgui.StyleVar_.window_padding, (0, 0))
-            imgui.begin("##words", None, imgui.WindowFlags_.no_decoration | imgui.WindowFlags_.no_background
-                        | imgui.WindowFlags_.no_inputs | imgui.WindowFlags_.no_saved_settings)
-            imgui.text_wrapped(self.msg)
-            imgui.end()
-            imgui.pop_style_var()
+        self.words(f)
 
     def _bar(self, name, f, pos, pivot, size=(0, 0)):
         imgui.set_next_window_pos(pos, imgui.Cond_.always, pivot)
@@ -820,130 +738,25 @@ class Defence:
         imgui.end()
 
     # ------------------------------------------------------------------ screens
-    def _centred(self, f, title, width=400):
-        imgui.set_next_window_pos((f.width / 2, f.height / 2), imgui.Cond_.always, (0.5, 0.5))
-        imgui.set_next_window_size((min(width * self.pad.scale, f.width * 0.94), 0))
-        imgui.begin(title, None, imgui.WindowFlags_.no_collapse | imgui.WindowFlags_.no_move
-                    | imgui.WindowFlags_.no_resize | imgui.WindowFlags_.no_saved_settings)
-
-    def screens(self, f):
-        """The menu, and the end of a battle."""
-        b, k = self.battle, self.pad.scale
-        tall = (-1, 40 * k)
-        if self.menu_open:
-            self._centred(f, f"{b.spec['name']}###menu", 300)
-            if imgui.button("Back to it", tall):
-                self.menu_open = False
-            if imgui.button("Start this map again", tall):
-                self.go(self.index)
-            if imgui.button("Back to the editor" if self.editor else "Choose a map", tall):
-                self.leave()
-            imgui.end()
-        elif b.over:
-            won = b.over == "won"
-            self._centred(f, ("The core is safe" if won else "The core has fallen") + "###end", 340)
-            if won:
-                imgui.text(f"{b.stars()} of 3 stars, with {b.lives} of {b.max_lives} lives left.")
-                if all(m["name"] in self.stars for m in self.maps) and self.st.get("won_text"):
-                    imgui.text_wrapped(self.st["won_text"])
-            else:
-                imgui.text_wrapped(f"They got through on wave {b.wave} of {len(b.waves)}.")
-            if won and self.index + 1 < len(self.maps) and not self.editor:
-                if imgui.button(f"On to {self.maps[self.index + 1]['name']}", tall):
-                    self.go(self.index + 1)
-            if imgui.button("Try again" if not won else "Play it again", tall):
-                self.go(self.index)
-            if imgui.button("Back to the editor" if self.editor else "Choose a map", tall):
-                self.leave()
-            imgui.end()
-
-    def title_screen(self, f):
-        """The title (Continue and New game), then the choice of maps."""
-        k = self.pad.scale
-        scene.clear((0.07, 0.09, 0.08, 1))
-        self.ui.new_frame(f)
-        self._centred(f, self.project.title + "###title", 440)
-        if self.state == "title":
-            if self.project.data.get("about"):
-                imgui.text_wrapped(self.project.data["about"])
-            pick = saves.menu(self.slot)
-            if pick == "new" or pick == "continue" and not self.load():
-                self.stars, self.battle = {}, None
-                self.flags.clear()
-                if self.slot is not None:
-                    self.slot.clear()
-                if len(self.maps) == 1:
-                    self.go(0)
-                else:
-                    self.state = "maps"
+    def ending(self, f):
+        b = self.battle
+        won = b.over == "won"
+        self.centred(f, ("The core is safe" if won else "The core has fallen") + "###end", 340)
+        if won:
+            stages.star_row(b.stars())
+            imgui.text(f"{b.lives} of {b.max_lives} lives left.")
         else:
-            for i, m in enumerate(self.maps):
-                n = self.stars.get(m["name"])
-                note = f"{n} of 3 stars" if n else "" if self.unlocked(i) else "hold the one before first"
-                imgui.begin_disabled(not self.unlocked(i))
-                if imgui.button(f"{m['name']}" + (f"   ({note})" if note else "") + f"###map{i}", (-1, 42 * k)):
-                    self.go(i)
-                imgui.end_disabled()
+            imgui.text_wrapped(f"They got through on wave {b.wave} of {len(b.waves)}.")
+        self.end_buttons(won)
         imgui.end()
-        self.ui.render()
-        self.keys.end_frame()
-        return self.running
 
-    def frame(self, f):
-        """Steps and draws one frame; False once the game should stop."""
-        if not self.running:
+    def let_go(self):
+        if self.pick is None and self.sel is None and self.spot is None:
             return False
-        dt = min(f.dt, 0.05)
-        self.time += dt
-        self.msg_t -= dt
-        self.keys.update(playing=self.state == "play")
-        if self.state in ("title", "maps"):
-            return self.title_screen(f)
-        if self.state == "loading":
-            if not self.loader.run():
-                self.loader.screen(f, self.ui, (0.07, 0.09, 0.08, 1), self.maps[self.index]["name"])
-                self.keys.end_frame()
-                return True
-            self._enter(self.loader.result)
-        self.place_camera(f)
-        if not self.menu_open and not self.battle.over:
-            self._controls(dt)
-        self.step(dt)
-        if self.slot is not None and not self.battle.over and self.auto.due(dt):
-            self.save()
-        self.draw_world(f)
-        self.ui.new_frame(f)
-        self.hud(f)
-        self.screens(f)
-        self.ui.render()
-        if self.keys.tap("escape"):
-            if self.pick is not None or self.sel is not None or self.spot is not None:
-                self.pick = self.sel = self.spot = None
-            elif self.editor:
-                self.running = False
-            else:
-                self.menu_open = not self.menu_open
-        self.keys.end_frame()
-        if not self.running:
-            self.finish()
-        return self.running
-
-    def finish(self):
-        """Lets go of the touches and the music (the editor calls this when play stops)."""
-        self.pad.remove(self.touches)
-        if self.music is not None:
-            self.music.stop()
-            self.music = None
-        self.running = False
+        self.pick = self.sel = self.spot = None
+        return True
 
 
 def play(project, title=None):
     """Plays a tower defence project in a window of its own."""
-    from andopy_gui import gl
-    view = gl.window(title or project.title)
-    ui = imgui.Renderer(view)
-    game = Defence(project, view, ui)
-    try:
-        gl.run(view, game.frame)
-    finally:
-        game.save()                            # the window closed in mid-play
+    stages.play(Defence, project, title)

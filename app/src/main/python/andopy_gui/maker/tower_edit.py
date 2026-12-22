@@ -9,7 +9,9 @@ import math
 
 from andopy_gui import imgui
 from andopy_gui.maker import project as proj
-from andopy_gui.maker import tower
+from andopy_gui.maker import stages_edit, tower
+from andopy_gui.maker.stages_edit import col as _col
+from andopy_gui.maker.stages_edit import combo as _combo
 
 BRUSHES = ["look", "path", "pad", "open", "rocks", "trees", "water"]
 BRUSH_NAMES = {"look": "Look", "path": "Path", "pad": "Pad", "open": "Open", "rocks": "Rocks", "trees": "Trees",
@@ -21,31 +23,36 @@ WAY = {"meadow": (0.6, 0.5, 0.33), "desert": (0.52, 0.38, 0.24), "frost": (0.45,
 MARK = {"rocks": (0.5, 0.5, 0.5), "trees": (0.12, 0.36, 0.14), "water": (0.2, 0.42, 0.75), "pad": (0.85, 0.85, 0.75)}
 
 
-def _combo(label, value, options, names=None):
-    names = names or [str(o).replace("_", " ") for o in options]
-    changed, j = imgui.combo(label, options.index(value) if value in options else 0, names)
-    return changed, options[j]
-
-
-def _col(r, g, b, a=1.0):
-    return imgui.color_u32(r, g, b, a)
-
-
-class Designer:
+class Designer(stages_edit.Designer):
     """The editor's tower defence side (see the module doc)."""
 
-    def __init__(self, editor):
-        self.ed = editor
-        self.st = tower.settings(editor.project)
-        self.sel, self.wave = 0, 0
-        self.brush = "look"
-        self.fingers, self.line, self.error = {}, None, ""     # line: the path being drawn
+    PART, STAGES, DEFAULTS = "tower", "maps", proj.DEFAULTS_TOWER_MAP
+    KIND, TAB = "map", "Maps"
+    SCRIPT = '''"""This tower defence game's hooks: the game is a maker.tower_play.Defence, game.battle its battle."""
 
-    @property
-    def spec(self):
-        self.st = tower.settings(self.ed.project)              # undo puts another dict's contents in
-        self.sel = min(max(0, self.sel), len(self.st["maps"]) - 1)
-        return self.st["maps"][self.sel]
+
+def on_map(game, map):
+    game.say(f"{map['name']}. Build on the pads beside the path.")
+
+
+def on_wave(game, number):
+    if number == 5:
+        game.battle.gold += 50
+        game.say("The village sends 50 gold.")
+
+
+def on_kill(game, creep):
+    if creep["kind"] == "boss":
+        game.say("Down it goes!")
+'''
+
+    def __init__(self, editor):
+        super().__init__(editor)
+        self.brush = "look"
+        self.line = None                                       # the path being drawn
+
+    def settings(self):
+        return tower.settings(self.ed.project)
 
     def plan(self):
         """The chosen map's layout, or None (error says why)."""
@@ -105,15 +112,8 @@ class Designer:
         dl.add_text((pts[-1][0] - k * 0.3, pts[-1][1] + k * 0.3), _col(1, 1, 1), "Core")
 
     def overlay(self, f):
-        imgui.set_next_window_pos((f.width - 10, 10), imgui.Cond_.always, (1.0, 0.0))
-        imgui.set_next_window_bg_alpha(0.6)
-        imgui.begin("##towermap", None, imgui.WindowFlags_.no_decoration | imgui.WindowFlags_.always_auto_resize
-                    | imgui.WindowFlags_.no_saved_settings)
-        for i, b in enumerate(BRUSHES):
-            if i:
-                imgui.same_line()
-            if imgui.radio_button(BRUSH_NAMES[b], self.brush == b):
-                self.brush = b
+        self._begin_overlay(f)
+        self.brush = self._choices(BRUSHES, BRUSH_NAMES, self.brush, len(BRUSHES))
         if self.error:
             imgui.text_colored((1, 0.5, 0.4, 1), self.error[:120])
         imgui.end()
@@ -169,12 +169,6 @@ class Designer:
         if p is not None and p["kinds"][cell[1]][cell[0]] not in ("path", kind):
             self.spec["ground"][f"{cell[0]},{cell[1]}"] = kind
 
-    def wheel(self, amount):
-        pass
-
-    def start_here(self):
-        return self.sel
-
     # ---- the panel
     def game_fields(self):
         _ = self.spec
@@ -182,9 +176,7 @@ class Designer:
         imgui.separator_text("Tower defence")
         _, st["unlock"] = imgui.checkbox("Each map opens the next", bool(st.get("unlock", True)))
         self._towers(st, "What may be built")
-        _, st["intro"] = imgui.input_text("First words", st.get("intro", ""))
-        _, st["won_text"] = imgui.input_text("Won text", st.get("won_text", ""))
-        imgui.text_disabled("The maps and their waves are in the Maps tab.")
+        self._words()
 
     def _towers(self, where, label):
         """Ticks for the towers allowed (none listed: all of them)."""
@@ -201,35 +193,7 @@ class Designer:
                 where["towers"] = [] if len(have) == len(every) or not have else have
         imgui.tree_pop()
 
-    def maps_tab(self):
-        spec, st = self.spec, self.st
-        maps = st["maps"]
-        if imgui.begin_list_box("##maps", (-1, min(6, len(maps) + 1) * imgui.get_text_line_height_with_spacing())):
-            for i, m in enumerate(maps):
-                if imgui.selectable(f"{i + 1}. {m['name']}##m{i}", i == self.sel):
-                    self.sel, self.wave = i, 0
-            imgui.end_list_box()
-        if imgui.button("Add"):
-            proj.new_tower_map(st)
-            self.sel = len(maps) - 1
-        imgui.same_line()
-        if imgui.button("Copy"):
-            import copy
-            extra = copy.deepcopy(spec)
-            names = {m["name"] for m in maps}
-            extra["name"] = next(f"{spec['name']} {i}" for i in range(2, 99) if f"{spec['name']} {i}" not in names)
-            maps.insert(self.sel + 1, extra)
-            self.sel += 1
-        imgui.same_line()
-        if imgui.button("Up") and self.sel > 0:
-            maps[self.sel - 1], maps[self.sel] = maps[self.sel], maps[self.sel - 1]
-            self.sel -= 1
-        imgui.same_line()
-        if imgui.button("Remove") and len(maps) > 1:
-            maps.pop(self.sel)
-        spec = self.spec
-        imgui.separator_text("The map")
-        _, spec["name"] = imgui.input_text("Name", spec["name"])
+    def stage_fields(self, spec):
         _, spec["theme"] = _combo("Ground", spec["theme"], list(proj.TOWER_THEMES))
         changed, spec["seed"] = imgui.input_int("Seed", int(spec["seed"]))
         _, cells = imgui.slider_int("Cells a side", int(round(float(spec["size"]) / 4)), 5, 24)
