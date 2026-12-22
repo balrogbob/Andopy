@@ -2816,6 +2816,175 @@ def test_apexridge_racing():
         check(f"racing: {name} is drawn", busy(shot(name)) > 10)
 
 
+def test_emberwing_sortie():
+    """Emberwing Sortie: the hangar, dragging the ship, shots and their sounds, a bomb, the boss, the next stage,
+    pausing, a save picked up again, the end and the score table, on a wide window and a tall one."""
+    from procibattle import shooter
+    seen = {}
+
+    def load(game):
+        while not game.loader.run():
+            pass
+
+    def hangar(view, g):
+        game = g["game"]
+        seen["title"] = game.state == "title" and not game.slot.exists()
+        game.state = "hangar"
+
+    def launch(view, g):
+        game = g["game"]
+        game.start(shooter.Run(3, "striker", "normal"))
+        load(game)
+
+    def ready(view, g):
+        game = g["game"]
+        seen["play"] = (game.state, game.wide, game.slot.exists())
+        while game.run.t < 3.2:
+            game.run.step(1 / 30)
+        seen["x"], seen["z"] = game.run.player.x, game.run.player.z
+        harness.touch(view, "down", 400, 300, 1)
+
+    def drag(view, g):
+        harness.touch(view, "move", 440, 260, 1)
+
+    def dragged(view, g):
+        game = g["game"]
+        p = game.run.player
+        seen["dragged"] = (p.x - seen["x"], p.z - seen["z"])        # up is across, right is ahead
+        seen["shots"] = len(game.run.shots)
+        harness.touch(view, "up", 440, 260, 1)
+        game.auto = False
+        game.run._orb(p.x + 6, 8.0, 0.0)
+        seen["bombs"] = game.run.bombs
+        harness.touch(view, "down", 905, 480, 2)
+
+    def bombed(view, g):
+        game = g["game"]
+        harness.touch(view, "up", 905, 480, 2)
+        seen["bomb"] = (game.run.bombs, len(game.run.orbs), game.flash > 0.1)
+        game.run.waves, game.run.boss_at, game.run.next_wave = [], 0.0, 0
+        game.run.foes.clear()
+        while game.run.boss is None or not game.run.boss.ready:
+            game.run.player.safe = 1.0
+            game.run.step(1 / 30, fire=False)
+
+    def boss(view, g):
+        game = g["game"]
+        seen["boss"] = (game.msg, [t for _, t in game.radio.asked][-1] in g["CONTROL"]["boss"])
+        game.run._hurt(game.run.boss, 1e9)
+
+    def cleared(view, g):
+        game = g["game"]
+        seen["cleared"] = (game.run.state, len(game.tally), game.msg)
+        game.wait = 10.0
+
+    def onward(view, g):
+        load(g["game"])
+
+    def second(view, g):
+        game = g["game"]
+        seen["second"] = (game.state, game.run.theme, game.slot.read()["stage"], game.run.score > 0)
+        g["tapped"].add("p")
+
+    def paused(view, g):
+        game = g["game"]
+        seen["paused"] = game.state
+        score = game.run.score
+        game.stop()
+        game.state = "title"
+        game.start(shooter.Run.load(game.slot.read()))
+        load(game)
+        seen["again"] = (game.run.theme, game.run.score == score)
+
+    def lose(view, g):
+        game = g["game"]
+        game.run.lives, game.run.player.safe = 1, 0.0
+        game.run.shield = 0
+        game.run._struck()
+        while game.run.state == "play":
+            game.run.step(1 / 30)
+        game.wait = 10.0
+
+    def ended(view, g):
+        game = g["game"]
+        seen["end"] = (game.state, game.place, game.slot.exists(), len(game.book.read()["campaign normal"]))
+
+    r = harness.run("emberwing_sortie.py", frames=42, size=(960, 540),
+                    save={6: shot("emberwing_hangar.png"), 20: shot("emberwing_bomb.png"),
+                          23: shot("emberwing_boss.png"), 40: shot("emberwing_end.png")},
+                    script={4: [hangar], 7: [launch], 9: [ready], 10: [drag], 18: [dragged], 19: [bombed],
+                            22: [boss], 25: [cleared], 26: [onward], 28: [second], 30: [paused], 33: [lose],
+                            36: [ended]})
+    check("emberwing ran", r.frames == 42)
+    check("emberwing: the title, and no save yet", seen.get("title"), seen)
+    check("emberwing: a wide screen flies right, and the run is saved", seen.get("play") == ("play", True, True), seen)
+    check("emberwing: a drag up and right moves it across and ahead", min(seen["dragged"]) > 1.6
+          and abs(seen["dragged"][0] - seen["dragged"][1]) < 0.01, seen)
+    check("emberwing: it fires by itself", seen["shots"] > 5, seen)
+    check("emberwing: a bomb clears the air", seen["bomb"] == (seen["bombs"] - 1, 0, True), seen)
+    check("emberwing: the boss is announced", seen["boss"] == ("Grey Leviathan", True), seen)
+    check("emberwing: the stage is cleared, and the next begins", seen["cleared"] == ("clear", 4, "Stage clear!")
+          and seen["second"] == ("play", "forest", 1, True), seen)
+    check("emberwing: P pauses, and the save goes on from there", seen["paused"] == "paused"
+          and seen["again"] == ("forest", True), seen)
+    check("emberwing: the end, the score kept and the save gone", seen["end"] == ("end", 1, False, 1), seen)
+    for name in ("hangar", "bomb", "boss", "end"):
+        check(f"emberwing: {name} is drawn", busy(shot(f"emberwing_{name}.png")) > 10)
+
+    def tall(view, g):
+        game = g["game"]
+        game.start(shooter.Run(3, "delta"))
+        load(game)
+
+    def up(view, g):
+        game = g["game"]
+        f = game.metres
+        seen["tall"] = game.wide, f
+        a, b = (procgen.project(game.cam, g["game"].frame, (0, 0, z)) for z in (-5.0, 5.0))
+        seen["ahead"] = b[1] < a[1] and abs(b[0] - a[0]) < 2
+
+    harness.run("emberwing_sortie.py", frames=12, size=(400, 760), save={10: shot("emberwing_tall.png")},
+                script={3: [tall], 9: [up]})
+    check("emberwing: a tall screen flies up", seen["tall"][0] is False and seen["ahead"], seen)
+
+
+def test_gamepad_sortie():
+    seen = {}
+
+    def play(view, g, p):
+        game = g["game"]
+        yield from p.wake()
+        yield from p.tap("a")
+        seen["hangar"] = game.state
+        yield from p.tap("a")
+        yield from p.until(lambda: game.state == "play")
+        game.auto = False
+        yield from p.until(lambda: game.run.t > 3.0)
+        x, z = game.run.player.x, game.run.player.z
+        yield from p.hold(8, lx=0.5, ly=-0.5)
+        seen["moved"] = game.run.player.x - x, game.run.player.z - z
+        yield from p.until(lambda: not game.run.shots)
+        p.axes(rt=1.0, lt=1.0)
+        for _ in range(6):
+            yield
+        seen["fires"], seen["slow"] = len(game.run.shots), "shift_l" in g["keys"]
+        p.axes()
+        bombs = game.run.bombs
+        yield from p.tap("x")
+        seen["bomb"] = bombs - game.run.bombs
+        yield from p.tap("start")
+        seen["paused"] = game.state
+        yield from p.tap("b")
+        seen["resumed"] = game.state
+
+    harness.pad_run("emberwing_sortie.py", play)
+    check("gamepad: A starts and launches", seen["hangar"] == "hangar", seen)
+    check("gamepad: the stick flies, half over at half speed", 0.5 < seen["moved"][0] < 3.5
+          and 0.5 < seen["moved"][1] < 3.5, seen)
+    check("gamepad: the triggers fire and slow, X bombs", seen["fires"] and seen["slow"] and seen["bomb"] == 1, seen)
+    check("gamepad: Start pauses, B resumes", (seen["paused"], seen["resumed"]) == ("paused", "play"), seen)
+
+
 def test_mossmere_leap():
     """Mossmere Leap: the menu, a generated meadow level, running and jumping with the keys, a bonus block,
     a stomp, a fall into the void costing a life, the planner playing the level through, and the next stage."""

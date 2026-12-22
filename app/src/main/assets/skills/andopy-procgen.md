@@ -614,6 +614,8 @@ world point's pixel (health bars and names with imgui's draw lists).
   items and Sheet2D sprites each frame), and `parlour.py` (patience, gem swap, sudoku, jigsaw and
   draughts on draw lists, with drag and tap on `pad.on_touch`), and `lanternwick_tales.py` (a story game
   on `procibattle.story` and `andopy_gui.talk`), and `saltreach_isles.py` (planes, a helicopter and boats on
-  `procibattle.craft` among generated islands). The games use `procgen.Loader`.
+  `procibattle.craft` among generated islands), and `emberwing_sortie.py` (a scrolling shooter on
+  `procibattle.shooter`: hundreds of shots as one batch of flat quads from a sheet made with numpy, land
+  scrolling below in proper perspective, and a camera that fits the field to any window). The games use `procgen.Loader`.
 - The same code runs on a PC (`andopy run game.py`, see the README's "Andopy for PC"): the mouse is
   finger 0 and keys come as Tk `<Key>` events, so bind keys as well as touch buttons where it helps.
