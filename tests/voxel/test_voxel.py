@@ -449,6 +449,37 @@ def test_mesh():
           and lib.vxm_shader(1).decode().startswith("#version 300 es"))
 
 
+def test_big_model():
+    """A model with more faces than the mesher's buffer holds (32768) comes out whole: every face, once."""
+    lib = vx._load()
+    nx, ny, nz = 44, 46, 91
+    grid = np.zeros((nx, nz, ny, 4), np.uint8)
+    on = np.random.default_rng(1).random((nx - 2, nz - 2, ny - 2)) < 0.5
+    grid[1:-1, 1:-1, 1:-1, 3] = on * 255
+    full = grid[..., 3] > 0
+    faces = sum(int((full & ~np.roll(full, d, axis)).sum()) for axis in range(3) for d in (1, -1))
+    m = lib.vxm_new()
+    quads = lib.vxm_mesh(m, grid.ctypes.data, nx, ny, nz)
+    lib.vxm_free(m)
+    check("a big model fills the buffer several times over", faces > 4 * 32768)
+    check("and every face of it is meshed", quads == faces)
+
+
+def test_dense_chunk():
+    """A chunk with more faces than the mesher's buffer (a chequered block of stone) comes out whole too."""
+    w = vx.World((32, 96, 32))
+    stone = w.blocks.id("stone")
+    n = 0
+    for x in range(1, 15):
+        for z in range(1, 15):
+            for y in range(2, 90):
+                if (x + y + z) % 2:
+                    w.set(x, y, z, stone)
+                    n += 1
+    (opaque, _), _ = w.mesh_chunk(0, 0)
+    check("a dense chunk is meshed whole", opaque[1] == n * 6 and n * 6 > 32768, (opaque[1], n * 6))
+
+
 def test_save():
     w = vx.World((32, 24, 32))
     w.generate(seed=9)
@@ -471,7 +502,7 @@ def test_image():
 
 def main():
     for t in (test_blocks, test_world, test_light, test_sky, test_fluids, test_snow, test_puddles, test_batch,
-              test_mesh, test_save, test_image):
+              test_mesh, test_big_model, test_dense_chunk, test_save, test_image):
         try:
             t()
         except Exception:

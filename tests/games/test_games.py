@@ -1102,6 +1102,198 @@ def test_rpg_crypt():
     check("rpg: the crypt's floor is walkable", gpu["crypt_nav"].nearest(*gpu["crypt_stairs"]) is not None)
 
 
+def test_rpg_beasts():
+    """Thornbury's beasts and moves: a dog adopted from Sella that heels, sits, bites, swims and comes indoors;
+    the strider hired and ridden; the calf coaxed home past the raptors; the grazers and the flock; and the
+    lookout climbed on the keys, dived from, and the swim ashore."""
+    seen = {}
+
+    def run(g, seconds, each=None):
+        for _ in range(int(seconds * 30)):
+            g["step"](1 / 30)
+            if each and each():
+                return True
+        return False
+
+    def talk(g):
+        g["tapped"].add("f")
+        g["step"](1 / 30)
+        g["tapped"].clear()
+
+    def calm(g):
+        for b in g["game"]["bandits"] + g["game"]["wolves"]:
+            b.update(state="dead", hp=0)
+
+    def adopt(view, g):
+        g["new_game"]("knight")
+        s = g["game"]
+        s["gold"] = 100
+        seen["sella"] = any(n["name"].startswith("Sella") for n in s["npcs"])
+        s["pos"] = g["YARD"] + (-4.0, 0, 3.0)
+        g["adopt"]("shepherd")
+        dog = s["pets"]["shepherd"]
+        s["cam_yaw"] = 200.0
+        run(g, 2)
+        s["pos"] = np.array([10.0, 0.0, 9.0])
+        run(g, 6)
+        seen["heels"] = float(np.linalg.norm(dog.pos - s["pos"])) < 3.5
+        seen["others_stay"] = s["pets"]["terrier"].staying and np.linalg.norm(s["pets"]["terrier"].pos - g["YARD"]) < 9
+        run(g, 1.5)
+        seen["sits"] = dog.clip in ("sit", "scratch", "sniff", "wag", "play")
+        seen["near_pat"] = s["near"] == ("pat", None)
+        talk(g)
+        seen["wag"] = dog.act == "wag"
+        wolf = next(b for b in s["wolves"] if b["kind"] == "wolf")
+        wolf.update(pos=s["pos"] + (6.0, 0, 0), home=s["pos"] + (6.0, 0, 0), state="chase")
+        s["hp"] = s["max_hp"] = 10000
+        seen["bites"] = run(g, 8, lambda: wolf["hp"] < 30)
+        calm(g)
+        g["go_inside"]("tavern")
+        run(g, 1)
+        seen["indoors"] = float(np.linalg.norm(dog.pos - s["pos"])) < 3.0
+        g["go_inside"](None)
+        s["pos"] = g["YARD"] + (-3.0, 0, 4.0)
+        s["cam_yaw"], s["cam_pitch"] = 20.0, 14.0
+        run(g, 3)
+
+    def ride(view, g):
+        s = g["game"]
+        s["pos"] = g["STRIDER"] + (-1.6, 0, 0.6)
+        run(g, 0.1)
+        talk(g)
+        seen["refused"] = s["mode"] is None and "Sella" in s["msg"]
+        s["hired"] = True
+        talk(g)
+        seen["mounted"] = s["mode"] == "ride"
+        s["cam_yaw"] = 90.0
+        g["keys"].add("w")                 # west, across the village's south side
+        s["pos"] = np.array([30.0, 0.0, 9.0])
+        a = s["pos"].copy()
+        run(g, 1.0)
+        seen["rides"] = float(np.linalg.norm(s["pos"] - a)) > 8 and np.allclose(s["strider"]["pos"], s["pos"])
+        seen["ride_clip"] = g["hero_pose"]()[0]
+        s["cam_yaw"], s["cam_pitch"] = 40.0, 12.0
+
+    def off(view, g):
+        s = g["game"]
+        g["keys"].discard("w")
+        run(g, 0.2)
+        talk(g)
+        seen["off"] = s["mode"] is None and np.linalg.norm(s["strider"]["pos"] - s["pos"]) < 2.5
+
+    def calf(view, g):
+        s = g["game"]
+        seen["raptors"] = sum(b["kind"] == "raptor" for b in s["wolves"])
+        s["st"].journal.start("calf")
+        s["pos"] = s["calf"].pos + (2.0, 0, 0)
+        run(g, 0.1)
+        talk(g)
+        run(g, 0.1)
+        seen["found"] = (s["calf_state"], g["todo"]("calf"))
+        s["cam_yaw"], s["cam_pitch"] = 60.0, 10.0
+
+    def home(view, g):
+        s = g["game"]
+        start = s["calf"].pos.copy()
+        s["pos"] = s["pos"] + (12.0, 0, 0)
+        run(g, 4)
+        seen["follows"] = float(np.linalg.norm(s["calf"].pos - start)) > 5
+        s["pos"] = g["YARD"].copy()
+        run(g, 5)                          # too far behind: she turns up beside you
+        g["catch_up"]()
+        seen["home"] = (s["calf_state"], g["quest"]("calf"))
+        s["pos"] = g["MEADOW"] + (9.5, 0, 6.0)
+        s["cam_yaw"], s["cam_pitch"] = 60.0, 10.0
+        run(g, 1)
+
+    def flock(view, g):
+        s = g["game"]
+        small = [b for b in s["herd"] if not b["wide"]]
+        seen["herd"] = (len(s["herd"]) - len(small), len(small))
+        s["pos"] = small[0]["pos"] + (1.5, 0, 0)
+        run(g, 1.5)
+        seen["scatter"] = min(float(np.linalg.norm(b["pos"] - s["pos"])) for b in small) > 3.0
+        big = s["herd"][0]
+        s["pos"] = big["pos"] + (0.5, 0, 0.1)
+        g["keys"].add("w")
+        run(g, 0.5)
+        g["keys"].discard("w")
+        seen["solid"] = float(np.linalg.norm((s["pos"] - big["pos"])[[0, 2]])) > 1.5
+        s["pos"] = g["LADDER"] + (0.8, 0, 0)
+        run(g, 0.1)
+        talk(g)
+        seen["ladder"] = s["mode"] == "ladder"
+        g["keys"].add("w")
+        run(g, 1.2)
+        seen["climbs"] = (s["pos"][1] > 1.0, g["hero_pose"]()[0])
+        s["cam_yaw"], s["cam_pitch"] = 60.0, 10.0
+
+    def deck(view, g):
+        s = g["game"]
+        seen["top"] = run(g, 6, lambda: s["mode"] == "deck")
+        g["keys"].discard("w")
+        s["cam_yaw"], s["cam_pitch"] = 20.0, 5.0
+        s["pos"][0] = g["LOOKOUT"][0] - 0.6
+        run(g, 0.1)
+        seen["edge"] = s["near"] == ("dive", None)
+        talk(g)
+        seen["dives"] = s["mode"] == "dive"
+        run(g, 0.75)
+
+    def swim(view, g):
+        s = g["game"]
+        seen["in"] = run(g, 2, lambda: s["mode"] == "swim")
+        seen["treads"] = g["hero_pose"]()[0]
+        s["cam_yaw"], s["cam_pitch"] = 90.0, 18.0
+        g["keys"].add("w")
+        run(g, 1.5)
+        seen["swims"] = (s["mode"], g["hero_pose"]()[0], abs(float(s["pos"][1]) - g["POND_LEVEL"]) < 1e-6)
+        run(g, 1.0)
+        dog = s["pets"]["shepherd"]
+        seen["dog_swims"] = run(g, 4, lambda: dog.clip == "swim")
+
+    def ashore(view, g):
+        s = g["game"]
+        seen["ashore"] = run(g, 15, lambda: s["mode"] is None)
+        g["keys"].discard("w")
+        run(g, 0.2)
+        seen["ground"] = abs(float(s["pos"][1]) - g["height"](s["pos"][0], s["pos"][2])) < 1e-3
+        s["pos"] = np.array([30.0, 0.0, 6.0]) + (0, 0, 1.5)
+        s["talking"], s["shop"] = "Sella the beastkeeper", True
+
+    r = harness.run("rpg_village.py", frames=60, size=(960, 600),
+                    script={6: [adopt], 10: [ride], 14: [off], 18: [calf], 22: [home], 26: [flock], 30: [deck],
+                            34: [swim], 38: [ashore]},
+                    save={7: shot("rpg_yard.png"), 11: shot("rpg_strider.png"), 19: shot("rpg_calf.png"),
+                          23: shot("rpg_meadow.png"), 27: shot("rpg_ladder.png"), 31: shot("rpg_dive.png"),
+                          35: shot("rpg_swim.png"), 42: shot("rpg_sella.png")})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("rpg beasts ran", r.frames == 60)
+    check("rpg: Sella keeps the yard", seen.get("sella") and seen.get("others_stay"))
+    check("rpg: the dog comes to heel, then sits", seen.get("heels") and seen.get("sits"))
+    check("rpg: TALK makes a fuss of it", seen.get("near_pat") and seen.get("wag"))
+    check("rpg: the dog bites a wolf that's after you", seen.get("bites"))
+    check("rpg: it comes into the tavern with you", seen.get("indoors"))
+    check("rpg: the strider is hired before it's ridden", seen.get("refused") and seen.get("mounted"))
+    check("rpg: the strider carries you, fast", seen.get("rides") and seen.get("ride_clip") == "ride_fast")
+    check("rpg: and you get off beside it", seen.get("off"))
+    check("rpg: two raptors hunt near the calf", seen.get("raptors") == 2)
+    check("rpg: the calf is coaxed", seen.get("found") == ("found", "Lead her home to Sella's yard"))
+    check("rpg: she follows you home", seen.get("follows") and seen.get("home") == ("home", "ready"))
+    check("rpg: grazers, solid ones, and a flock that scatters", seen.get("herd") == (3, 6) and seen.get("solid")
+          and seen.get("scatter"))
+    check("rpg: W climbs the ladder", seen.get("ladder") and seen.get("climbs") == (True, "ladder_up"))
+    check("rpg: onto the deck, and off its edge in a dive", seen.get("top") and seen.get("edge")
+          and seen.get("dives"))
+    check("rpg: into the pond, treading water, then swimming", seen.get("in") and seen.get("treads") == "tread"
+          and seen.get("swims") == ("swim", "swim", True))
+    check("rpg: the dog swims after you", seen.get("dog_swims"))
+    check("rpg: and out the other side on foot", seen.get("ashore") and seen.get("ground"))
+    check("rpg: frames show them", all(busy(shot(n)) > 10 for n in (
+        "rpg_yard.png", "rpg_strider.png", "rpg_calf.png", "rpg_ladder.png", "rpg_swim.png")))
+
+
 def test_rpg_quests():
     """Thornbury's quests on procibattle.story: the guard's strongbox taken, found and paid for through the
     talk box (keys, as a player would), Father Olin's crypt, the merchant's shop, and the journal."""
@@ -1293,6 +1485,7 @@ def test_voxel_survival():
             g["spawn_mob"]("boar", np.array([x - 10.5, y, z + 0.5], np.float32))
             m = s["mobs"][0]
             m["vel"][:], m["ground"], m["state"], m["want"][:] = (5.0, 0.0, 0.0), True, "idle", 0.0
+            m["timer"] = 9.0                                # and it doesn't decide to wander off meanwhile
             for _ in range(20):
                 g["mob_step"](m, 1 / 30)
             seen.setdefault("mob_slid", []).append(float(m["pos"][0]) - (x - 10.5))
@@ -3081,6 +3274,92 @@ def test_slow_loading():
     check("slow loading: Cinderhill goes on into play", seen.get("cinder"))
     harness.run("voxel_survival.py", frames=120, script={2: [start_voxel], 118: [voxel]})
     check("slow loading: Blockhaven goes on into play", seen.get("voxel"))
+
+
+def test_voxel_beasts():
+    """Blockhaven's beasts: the stray won over with raw meat, at your heel and biting what comes for you; compies
+    that bolt; a ceratopsian that charges only when struck."""
+    seen = {}
+
+    def start(view, g):
+        g["game"]["state"] = "loading"
+        g["game"]["loader"] = g["procgen"].Loader(g["new_world"](5), "x")
+
+    def beasts(view, g):
+        s, w = g["game"], g["game"]["world"]
+        dog = next(m for m in s["mobs"] if m["kind"] == "dog")
+
+        def run(seconds, until=None):
+            for _ in range(int(seconds * 30)):
+                s["hp"], s["food"] = 20.0, 20.0
+                g["step"](1 / 30)
+                if until and until():
+                    return True
+            return False
+
+        def gap(m):
+            return float(math.hypot(m["pos"][0] - s["pos"][0], m["pos"][2] - s["pos"][2]))
+
+        def put(kind, dx, dz):
+            x, z = int(s["pos"][0]) + dx, int(s["pos"][2]) + dz
+            g["spawn_mob"](kind, np.array([x + 0.5, w.top(x, z), z + 0.5], np.float32))
+            return s["mobs"][-1]
+
+        seen["stray"] = not dog["tame"]
+        g["use"](None, (dog, 1.0))
+        seen["wary"] = not dog["tame"] and "meat" in s["msg"]
+        g["give"]("raw_meat", 2)
+        s["sel"] = next(k for k, slot in enumerate(s["inv"]) if slot and slot[0] == "raw_meat")
+        g["use"](None, (dog, 1.0))
+        seen["tame"] = (dog["tame"], g["count"]("raw_meat"))
+        s["clock"] = 0.2
+        cx, cz = int(s["centre"][0]) + 20, int(s["centre"][2])      # out in the open, past the village
+        for x in range(cx - 9, cx + 12):
+            for z in range(cz - 9, cz + 10):                         # flat grass to run about on
+                y = w.top(cx, cz)
+                w.set(x, y - 1, z, "grass")
+                for up in range(8):
+                    w.set(x, y + up, z, "air")
+        s["pos"] = np.array([cx + 0.5, w.top(cx, cz), cz + 0.5], np.float32)
+        dog["pos"] = s["pos"] + np.array([-7.0, 0.0, 3.0], np.float32)
+        s["mobs"] = [m for m in s["mobs"] if m["kind"] in ("dog", "peasant", "merchant", "blacksmith")]
+        seen["heels"] = run(8, lambda: gap(dog) < 3)
+        zombie = put("zombie", 5, 0)
+        seen["bites"] = run(8, lambda: zombie["hp"] < 18)
+        zombie["state"], zombie["t"] = "die", 0.0
+        s["mobs"].remove(zombie)
+        s["mobs"].remove(dog)
+        compy = put("compy", 3, 0)
+        near = gap(compy)
+        run(1.5)
+        seen["bolts"] = gap(compy) > near + 1
+        s["mobs"].remove(compy)
+        big = put("ceratopsian", 4, 0)
+        run(1.0)
+        seen["peaceful"] = big["angry"] <= 0 and big["state"] in ("idle", "walk")
+        g["strike"](big, 1.0, (0, 0, 0))
+        seen["charges"] = run(6, lambda: big["state"] == "attack")
+        dog["pos"] = s["pos"] + np.array([30.0, 5.0, 0.0], np.float32)
+        s["mobs"].append(dog)
+        big["angry"] = 0.0
+        run(0.3)
+        seen["turns_up"] = gap(dog) < 3
+        for m, dx, dz in ((dog, 3.0, -1.2), (big, 5.5, 1.5)):       # where the picture can see them
+            m["pos"] = s["pos"] + np.array([dx, 0.0, dz], np.float32)
+        s["yaw"] = next(a for a in range(0, 360, 90) if not s.update(yaw=float(a)) and g["facing"]()[0] > 0.9)
+        s["pitch"] = -12.0
+        put("compy", 8, -2)
+
+    harness.run("voxel_survival.py", frames=46, size=(960, 600), script={2: [start], 40: [beasts]},
+                save={42: shot("voxel_beasts.png")})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("voxel: a stray that wants feeding", seen.get("stray") and seen.get("wary"))
+    check("voxel: raw meat wins it over", seen.get("tame") == (True, 1))
+    check("voxel: the dog comes to heel, and catches up", seen.get("heels") and seen.get("turns_up"))
+    check("voxel: it bites the monsters that come for you", seen.get("bites"))
+    check("voxel: compies bolt", seen.get("bolts"))
+    check("voxel: a ceratopsian charges only when struck", seen.get("peaceful") and seen.get("charges"))
 
 
 def test_cinderhill_vigil():

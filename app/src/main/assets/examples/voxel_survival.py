@@ -4,10 +4,13 @@ procibattle's models become voxel models at 16 voxels to the metre (items get 16
 longest side), and its painters paint the blocks.
 
 Break blocks and place them, craft tools at a crafting table, smelt ore at a furnace (copper and tin make
-bronze, which the smith pays well for), eat before you starve, mind the fall, don't swim in lava, and fill
-a pail with water (it flows, and runs out: there is only so much of it). Mining ore and stone trains your
-Mining skill (procibattle.work): each level breaks rock a little quicker, and the bag shows how far along
-you are. Monsters come out at night and in dark caves; they drop coins, which the villagers take in trade.
+bronze, which the smith pays well for), eat before you starve, mind the fall, don't swim in lava, and fill a
+pail with water (it flows, and runs out: there is only so much of it). Mining ore and stone trains your Mining
+skill (procibattle.work): each level breaks rock a little quicker, and the bag shows how far along you are. A
+stray dog hangs about the village: give it raw meat (USE) and it's yours, follows you anywhere and bites the
+monsters that come for you. Tiny compies bolt through the grass, and the odd ceratopsian grazes there too:
+leave it be and it leaves you be, but strike it and it charges. Monsters come out at night and in dark caves;
+they drop coins, which the villagers take in trade.
 
 Left thumb: move. Right thumb: look. Buttons on the right: JUMP, MINE (hold), PLACE, USE (eat, fill or
 pour a pail, trade with a villager), BAG (your bag and crafting). Tap the hotbar to pick what you hold.
@@ -109,11 +112,17 @@ MINING_XP = {"stone": 1, "cobblestone": 1}           # xp for breaking rock; ore
 MINING_XP.update({b: work.SOURCES[src]["xp"] for b, src in digging.ORE.items()})
 MINING_SPEED = 0.35                                    # how much quicker rock breaks at the top level
 
-MOBS = {  # asset, scale, hp, speed, kind (passive, hostile, villager), damage, drop (item, least, most)
+MOBS = {  # asset, scale, hp, speed, kind (passive, hostile, villager, pet), damage, drop (item, least, most);
+    # grain: voxels to the metre (16, fewer for the big ones); shy: metres it bolts at; charges: when struck
     "boar": dict(asset=("creatures/beast", "boar"), scale=1.0, hp=10, speed=2.0, kind="passive",
                  drop=("raw_meat", 1, 3), noise="growl"),
     "fox": dict(asset=("creatures/beast", "fox"), scale=1.3, hp=6, speed=3.2, kind="passive",
                 drop=("raw_meat", 1, 1), noise="growl"),
+    "compy": dict(asset=("dinosaurs/dino", "compy"), scale=1.3, hp=3, speed=4.2, kind="passive", shy=7.0,
+                  drop=("raw_meat", 0, 1), noise="squeak"),
+    "ceratopsian": dict(asset=("dinosaurs/dino", "ceratopsian"), scale=0.55, hp=30, speed=2.6, kind="passive",
+                        half=0.8, grain=9, charges=True, damage=5, drop=("raw_meat", 3, 6), noise="bellow"),
+    "dog": dict(asset=("pets/pet", "shepherd"), scale=1.0, hp=20, speed=3.4, kind="pet", bite=3),
     "zombie": dict(asset=("creatures/undead", "zombie"), scale=1.0, hp=18, speed=2.3, kind="hostile", damage=3,
                    drop=("coin", 0, 2), noise="growl"),
     "skeleton": dict(asset=("creatures/undead", "skeleton"), scale=1.0, hp=14, speed=2.4, kind="hostile", damage=2,
@@ -254,9 +263,10 @@ def new_world(seed):
     for k, (kind, spec) in enumerate(MOBS.items()):
         if kind not in gpu["mobs"]:
             yield 0.6 + 0.25 * k / len(MOBS), f"Voxelizing a {kind}"
-            vm = vx.VoxelModel(procgen.build(*spec["asset"], seed=1 + k), vpm=16 / spec["scale"])
+            vm = vx.VoxelModel(procgen.build(*spec["asset"], seed=1 + k), vpm=spec.get("grain", 16) / spec["scale"])
             lo, hi = vm.bounds
-            vm.half = float(np.clip(max(hi[0] - lo[0], hi[2] - lo[2]) * spec["scale"] * 0.4, 0.25, 0.6))
+            vm.half = float(np.clip(max(hi[0] - lo[0], hi[2] - lo[2]) * spec["scale"] * 0.4, 0.25,
+                                    spec.get("half", 0.6)))
             vm.height = float(hi[1] * spec["scale"])
             gpu["mobs"][kind] = vm
     yield 0.9, "Drawing icons"
@@ -272,6 +282,8 @@ def new_world(seed):
     give("apple", 3)
     for kind, home in zip(("peasant", "merchant", "blacksmith"), (huts[0], huts[3], huts[1])):
         spawn_mob(kind, np.array([home[0] + 0.5, home[1], home[2] + 0.5], np.float32), home=home)
+    dx, dz = int(centre[0]) + 2, int(centre[2]) - 6      # the stray, a few steps from where you start
+    spawn_mob("dog", np.array([dx + 0.5, world.top(dx, dz), dz + 0.5], np.float32), home=(dx, 0, dz))
     say("Welcome to Blockhaven. Night falls in a few minutes: build a shelter or keep a sword ready.")
 
 
@@ -564,6 +576,8 @@ def act(dt):
     if mob and hit and hit.distance < mob[1]:
         mob = None
     mining = mine_btn.held or ctl.down(1) or "f" in keys or "f" in tapped
+    if mob and mob[0]["tame"] and mining:
+        mob = None
     if mining and mob and s["cool"] <= 0:
         m = mob[0]
         it = ITEMS[held()] if held() else None
@@ -647,6 +661,8 @@ def use(hit, mob):
         s["trade"], s["bag"] = mob[0], False
         mob[0]["talk"] = 4.0
         return
+    if mob and mob[0]["kind"] == "dog":
+        return befriend(mob[0], name)
     if name and ITEMS[name]["food"]:
         if s["food"] >= 20:
             say("You're not hungry.", 2)
@@ -673,13 +689,30 @@ def use(hit, mob):
         s["bag"] = True
 
 
+def befriend(m, name):
+    """USE on the dog: raw meat makes a stray yours (and heals a hurt one); without it, a word and a pat."""
+    if name == "raw_meat" and (not m["tame"] or m["hp"] < MOBS["dog"]["hp"]):
+        take(name, 1)
+        m["hp"] = MOBS["dog"]["hp"]
+        say("The dog wolfs it down." if m["tame"] else "The stray wolfs it down, and decides you'll do. It's yours.")
+        m["tame"] = True
+    elif not m["tame"]:
+        say("The stray sniffs at you, hungry. Raw meat might win it over.", 3)
+        return sound("whine", 0.6, 0.85, at=m["pos"])
+    m["wag"] = 2.0
+    sound("bark", 0.6, 0.85, at=m["pos"])
+
+
 def strike(m, damage, d):
     m["hp"] -= damage
     m["hit"] = 0.25
     m["vel"] += np.array([d[0] * 6, 4.0, d[2] * 6], np.float32)
     spec = MOBS[m["kind"]]
     sound("sword_hit", 0.6, at=m["pos"])
-    if spec["kind"] == "passive":
+    if spec.get("charges"):
+        m["angry"] = 12.0
+        sound(spec["noise"], 0.8, at=m["pos"])
+    elif spec["kind"] == "passive":
         m["flee"] = 5.0
     if spec["kind"] == "villager":
         m["flee"] = 3.0
@@ -699,7 +732,8 @@ def spawn_mob(kind, pos, home=None):
     game["mobs"].append({"kind": kind, "pos": pos, "vel": np.zeros(3, np.float32), "yaw": random.uniform(0, 360),
                          "hp": MOBS[kind]["hp"], "t": random.uniform(0, 5), "state": "idle", "timer": 0.0,
                          "cool": 0.0, "hit": 0.0, "flee": 0.0, "want": np.zeros(3, np.float32), "home": home,
-                         "talk": 0.0, "ground": False, "lava_t": 0.0})
+                         "talk": 0.0, "ground": False, "lava_t": 0.0, "angry": 0.0, "tame": False,
+                         "wag": 0.0, "still": 0.0})
 
 
 def daylight():
@@ -725,13 +759,51 @@ def spawning(dt):
         kind = random.choice(["zombie", "zombie", "skeleton", "spider", "slime"])
         spawn_mob(kind, np.array([x + 0.5, y, z + 0.5], np.float32))
     elif not night and passive < 8 and under.name == "grass":
-        spawn_mob(random.choice(["boar", "boar", "fox"]), np.array([x + 0.5, y, z + 0.5], np.float32))
+        kind = random.choice(["boar", "boar", "fox", "fox", "compy", "compy", "ceratopsian"])
+        for k in range(3 if kind == "compy" else 1):       # compies go about in threes
+            px, pz = x + k % 2, z + k // 2
+            if w.inside(px, 1, pz):
+                spawn_mob(kind, np.array([px + 0.5, w.top(px, pz), pz + 0.5], np.float32))
     elif hostile < 4:  # caves: dark air with ground under it
         yy = random.randrange(2, max(3, y - 4))
         if w.get(x, yy, z) == 0 and w.get(x, yy + 1, z) == 0 and w.block(x, yy - 1, z).solid \
                 and w.light_at(x, yy, z) < 5:
             spawn_mob(random.choice(["zombie", "skeleton", "spider", "slime"]),
                       np.array([x + 0.5, yy, z + 0.5], np.float32))
+
+
+def dog_wants(m, to, dist):
+    """Where your dog goes and what it does: (velocity, clip). It keeps near you, turns up beside you when it's
+    left behind, and goes for monsters (and anything charging you) that come close."""
+    s, spec = game, MOBS["dog"]
+    still = np.zeros(3, np.float32)
+    if dist > 28 and s["ground"]:
+        m["pos"], m["vel"] = s["pos"].copy(), np.zeros(3, np.float32)
+        return still, "idle"
+    prey, near = None, 9.0
+    for o in s["mobs"]:
+        if o["state"] != "die" and (MOBS[o["kind"]]["kind"] == "hostile" or o["angry"] > 0):
+            d = float(np.linalg.norm(o["pos"] - s["pos"]))
+            if d < near:
+                prey, near = o, d
+    if prey is not None:
+        v = prey["pos"] - m["pos"]
+        d = float(math.hypot(v[0], v[2])) + 1e-6
+        m["still"] = 0.0
+        if d < 0.9 + gpu["mobs"][prey["kind"]].half:
+            if m["cool"] <= 0 and abs(v[1]) < 1.6:
+                m["cool"] = 0.9
+                m["yaw"] = math.degrees(math.atan2(v[0], v[2]))
+                sound("growl", 0.5, 1.2, at=m["pos"])
+                strike(prey, spec["bite"], (v[0] / d * 0.4, 0, v[2] / d * 0.4))
+            return still, "attack"
+        return np.array([v[0] / d, 0, v[2] / d], np.float32) * spec["speed"] * 1.6, "run"
+    if dist > (2.0 if m["state"] in ("walk", "run") else 3.4):      # sets off later than it stops
+        m["still"] = 0.0
+        run = dist > 6
+        return np.array([to[0] / dist, 0, to[2] / dist], np.float32) * spec["speed"] * (1.6 if run else 1.0), \
+            "run" if run else "walk"
+    return still, "wag" if m["wag"] > 0 else "sit" if m["still"] > 3 else "idle"
 
 
 def mob_step(m, dt):
@@ -742,11 +814,14 @@ def mob_step(m, dt):
     m["hit"] -= dt
     m["flee"] -= dt
     m["talk"] -= dt
+    m["angry"] -= dt
+    m["wag"] -= dt
+    m["still"] += dt
     if m["state"] == "die":
         return m["t"] < 1.2
     to = s["pos"] - m["pos"]
     dist = float(math.hypot(to[0], to[2])) + 1e-6
-    if dist > 60 and spec["kind"] != "villager":
+    if dist > 60 and spec["kind"] not in ("villager", "pet"):
         return False
     if spec["kind"] == "hostile" and daylight() > 0.6 and w.light_at(*(int(c) for c in m["pos"] + (0, 1, 0))) > 12 \
             and dist > 12 and random.random() < dt * 0.1:
@@ -754,7 +829,12 @@ def mob_step(m, dt):
     want = np.zeros(3, np.float32)
     clip = "idle"
     alive = s["state"] == "play"
-    if spec["kind"] == "hostile" and alive and dist < 18:
+    if dist < spec.get("shy", 0):
+        m["flee"] = max(m["flee"], 1.5)
+    if m["tame"]:
+        want, clip = dog_wants(m, to, dist)
+        dist = 1e9                                          # it may have just turned up beside you
+    elif (spec["kind"] == "hostile" or m["angry"] > 0) and alive and dist < 18:
         if spec.get("ranged") and dist < 11:
             if m["cool"] <= 0 and w.raycast(m["pos"] + (0, 1.5, 0), to + (0, 0.2, 0), dist) is None:
                 d = scene.normalize(to + np.array([0, EYE - 1.5 + dist * 0.06, 0], np.float32))
@@ -765,7 +845,7 @@ def mob_step(m, dt):
             if dist < 5:
                 want = -to / dist * spec["speed"]  # back off a little
         else:
-            want = to / dist * spec["speed"]
+            want = to / dist * spec["speed"] * (2.0 if m["angry"] > 0 else 1.0)
             clip = "run"
         if dist < 1.0 + vm.half and abs(to[1]) < 1.6 and m["cool"] <= 0 and not spec.get("ranged"):
             hurt(spec["damage"], f"A {m['kind']} got you.")
