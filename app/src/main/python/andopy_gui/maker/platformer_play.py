@@ -109,6 +109,8 @@ class Platformer(stages.Stages):
     """A platformer game (see the module doc): frame(f) each frame, False once it stops."""
 
     KIND = "level"
+    PAD = {"a": ("@jump", "Jump"), "b": ("@jump", ""), "x": ("@jump", ""), "y": ("@jump", ""),
+           "select": ("p", "Pause"), "start": ("@menu", "Menu")}
     BACK = (0.07, 0.09, 0.1, 1)
 
     def settings(self):

@@ -94,6 +94,9 @@ class Defence(stages.Stages):
     go straight to (the editor's Play here)."""
 
     KIND = "map"
+    PAD = {"y": ("n", "Next wave"), "x": ("u", "Upgrade"), "b": ("mouse3", "Let go"), "lb": ("x", "Sell"),
+           "rb": ("f", "Speed"), "select": ("p", "Pause"), "start": ("Escape", "Menu")}
+    PAD_POINTER = True
 
     def settings(self):
         return tower.settings(self.project)
@@ -320,7 +323,7 @@ class Defence(stages.Stages):
         reach), or holds it to be put where the next tap is."""
         spot = self.spot
         if spot is not None and spot in self.battle.spots(kind):
-            if self.keys.mouse or self.pick == kind:
+            if self.hovers() or self.pick == kind:
                 self.place(kind, spot)
                 self.pick = None
             else:
@@ -576,7 +579,7 @@ class Defence(stages.Stages):
             self._ring_at(r, *at, 4.0, (0.4, 0.9, 1.0))
         elif self.pick is not None:
             reach, at = tower.stats(self.pick).get("range"), self.spot
-            if at is None and self.keys.mouse and self.keys.pointer and not self.ui.wants_mouse:
+            if at is None and self.hovers() and self.keys.pointer and not self.ui.wants_mouse:
                 p = self._ground_at(*self.keys.pointer)
                 spot = b.spot_near(p[0], p[2])[0] if p is not None else None
                 at = spot if spot is not None and spot in b.spots(self.pick) else None
@@ -692,7 +695,7 @@ class Defence(stages.Stages):
             if imgui.image_button(f"##{kind}", self.icon(kind).id, (size, size), (0, 1), (1, 0), back,
                                   (1, 1, 1, 1) if can else (0.45, 0.45, 0.45, 1)):
                 self.choose(kind)
-            if imgui.is_item_hovered() and self.keys.mouse:
+            if imgui.is_item_hovered() and self.hovers():
                 about = kind
             imgui.text_colored((1.0, 0.85, 0.35, 1.0) if can else (0.6, 0.5, 0.4, 1.0), str(cost))
             imgui.end_group()
@@ -700,7 +703,7 @@ class Defence(stages.Stages):
         if about is not None:
             i = kinds.index(about)
             key = f"  [{KEYS[i]}]" if self.keys.mouse and i < len(KEYS) else ""
-            more = "" if self.spot is None or self.keys.mouse else "  Tap again to build."
+            more = "" if self.spot is None or self.hovers() else "  Tap again to build."
             imgui.text(f"{tower.NAMES[about]}{key}: {tower.ABOUT[about]}{more}")
         elif self.spot is not None:
             imgui.text("Choose what to build here.")
@@ -749,6 +752,10 @@ class Defence(stages.Stages):
             imgui.text_wrapped(f"They got through on wave {b.wave} of {len(b.waves)}.")
         self.end_buttons(won)
         imgui.end()
+
+    def hovers(self):
+        """Whether the player has a pointer that shows where it is before it presses: a mouse, or a gamepad's."""
+        return self.keys.mouse or self.keys.pads.active
 
     def let_go(self):
         if self.pick is None and self.sel is None and self.spot is None:

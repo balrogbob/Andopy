@@ -35,7 +35,7 @@ import random
 import threading
 import time
 
-from andopy_gui import gl, imgui, procgen, saves, scene, touch
+from andopy_gui import gamepad, gl, imgui, procgen, saves, scene, touch
 from procibattle import battle as B
 from procibattle import jrpg, rpg, tiles
 
@@ -222,6 +222,7 @@ class Game:
         self.encounters = True          # random fights in the wilds and dungeons
         self.touch = self.pad.on_touch(down=self._down, move=self._drag, up=self._up, name="jrpg",
                                        claim=lambda f: self.running)
+        self.pads = gamepad.layer(self.win)     # a gamepad walks (the stick or d-pad), A uses, Start is the party
         self.win.master.bind("<KeyPress>", self._key_down, add="+")
         self.win.master.bind("<KeyRelease>", lambda e: self.keys.discard(e.keysym.lower()), add="+")
         try:                                    # a mouse's wheel zooms (a view without one has no such event)
@@ -240,7 +241,8 @@ class Game:
         if self.touch is not None:
             self.pad.remove(self.touch)
             self.touch = None
-        self.running = False
+        self.running = self.pads.playing = False
+        self.pads.bind(None)
         self.keys.clear()
 
     def hook(self, event, *args):
@@ -416,6 +418,10 @@ class Game:
             self.interact(*self.map.facing_tile(*self.pos, self.facing))
         elif k == "escape" and self.mode in ("talk", "shop", "service", "party"):
             self.close()
+        elif k == "escape" and self.mode == "battle" and self.fight["phase"] == "target":
+            self.fight["phase"] = "choose"
+        elif k == "p" and self.mode in ("map", "party"):
+            self.mode = "map" if self.mode == "party" else "party"
         elif k in ("plus", "equal"):
             self.zoom = min(3.0, self.zoom * 1.15)
         elif k == "minus":
@@ -892,6 +898,10 @@ class Game:
         if not self.running:
             return False
         self.frame_info = f
+        self.pads.bind({"a": ("space", "Use"), "b": ("space", ""), "x": ("space", ""), "y": ("p", "Party"),
+                        "start": ("p", ""), "lb": ("minus", "Zoom out"), "rb": ("plus", "Zoom in"),
+                        "select": ("escape" if self.editor else "p", "")})
+        self.pads.playing = not self.choosing and self.loader is not None and self.mode == "map"
         if self.choosing:
             self.choose_game(f)
             return True

@@ -158,6 +158,9 @@ move = pad.stick((0, 0.3, 0.3, 1), radius=70)
 look = pad.drag((0.3, 0.12, 0.86, 0.84))
 cam = scene.Camera(fov=70, near=0.05, far=90)
 ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse looks, locked to the view in play)
+ctl.pads.bind({"rt": ("@mine", "Mine"), "lt": ("@place", "Place"), "a": ("@jump", "Jump"), "x": ("@use", "Use"),
+               "y": ("@bag", "Bag"), "lb": ("wheel_up", ""), "rb": ("wheel_down", "Next item")},
+              menus={"y": "e"})         # a gamepad: the sticks move and look
 keys, tapped = ctl.held, ctl.tapped
 
 menu = {"seed": random.randrange(10000)}
@@ -1378,7 +1381,7 @@ def draw(f):
         _, menu["seed"] = imgui.input_int("world seed", menu["seed"])
         controls.option(ctl)
         imgui.text_wrapped("Left thumb moves, right thumb looks; JUMP, MINE, PLACE, USE and BAG are on the right. "
-                           "Keys: WASD, arrows, space, F mine, R place, T use, E bag, 1-9." if ctl.touch else
+                           "Keys: WASD, arrows, space, F mine, R place, T use, E bag, 1-9." if not ctl.mouse else
                            "WASD moves, the mouse looks, space jumps. Left button mines, right places, middle (or "
                            "T) uses, the wheel or 1-9 picks; E opens the bag, Esc frees the mouse.")
         pick = saves.menu(slot, "Start")

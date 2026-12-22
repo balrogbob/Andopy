@@ -75,6 +75,9 @@ view_btn = pad.button((0.76, 0.02, 0.87, 0.13), name="view")
 pause_btn = pad.button((0.64, 0.02, 0.75, 0.13), name="pause")
 stick = pad.stick((0.0, 0.4, 0.45, 1.0), radius=80)
 ctl = controls.Controls(view, lock=False)      # touch, or keyboard and mouse (the menu's choice)
+ctl.pads.bind({"rt": ("@up", "Throttle up"), "lt": ("@down", "Throttle down"), "lb": ("@left", "Left pedal"),
+               "rb": ("@right", "Right pedal"), "x": ("@auto", "Autopilot"), "y": ("@view", "View"),
+               "start": ("@pause", "Pause")})        # a gamepad: its left stick is the stick
 keys, tapped = ctl.held, ctl.tapped
 
 
@@ -688,14 +691,16 @@ class Game:
         imgui.text_wrapped("Left thumb: stick or wheel. UP and DOWN: throttle (a helicopter's collective). "
                            "AUTO heads for the next island. Keys: arrows, W/S, A/D, T, C, P.")
         controls.option(ctl)
-        if imgui.button("Set off", (-1, 48)):
+        go = imgui.button("Set off", (-1, 48))
+        imgui.set_item_default_focus()        # (what a gamepad's A presses first)
+        if go:
             self.start()
         imgui.end()
 
     def paused(self, f):
         centred_window(f, "Paused", 320)
         imgui.text(f"Delivered {self.delivered}, {self.earned} shells")
-        if imgui.button("Resume", (-1, 44)) or took("p"):
+        if imgui.button("Resume", (-1, 44)) or took("p") or took("escape"):
             self.state = "play"
         imgui.text("Change craft (at the last island):")
         for c in CRAFTS:
@@ -708,7 +713,7 @@ class Game:
         imgui.end()
 
     def draw(self, f):
-        ctl.update()
+        ctl.update(playing=self.state == "play")
         dt = min(f.dt, 0.05)
         if self.state == "loading":
             if not self.loader.run():

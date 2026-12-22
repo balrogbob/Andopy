@@ -307,6 +307,11 @@ class SpaceSky(procgen.Sky):
         self._gpu = None
 
 
+PAD = {"rt": ("@fire", "Fire"), "a": ("@use", "Use"), "lt": ("@cruise", "Cruise"), "rb": ("Tab", "Next target"),
+       "x": ("@drones", "Drones"), "y": ("b", "Bay"), "select": ("m", "Map"),
+       "start": ("Escape", "")}       # a gamepad's buttons in flight (andopy_gui.gamepad)
+
+
 class Flight:
     """A space game (see the module doc): frame(f) each frame, False once it stops."""
 
@@ -1187,7 +1192,7 @@ class Flight:
         u = self.usable()
         if u is not None and self.docked is None:
             verb = dict(station="dock at", planet="land on", carrier="dock with").get(u.kind, "jump to")
-            imgui.text(f"USE ({'F, right click' if self.keys.mouse else 'F'}): {verb} "
+            imgui.text(f"USE ({self.keys.prompt('@use', 'F, right click' if self.keys.mouse else 'F')}): {verb} "
                        f"{u.name if u.kind != 'gate' else u.plan['to_name']}")
         if imgui.button("Map (M)"):
             self.map_open = not self.map_open
@@ -1415,6 +1420,9 @@ class Flight:
                 self._buttons()
                 self.keys.end_frame()
             return self.running
+        self.keys.pads.bind(PAD)
+        self.keys.update(playing=self.state == "play" and self.docked is None and not self.bay_open
+                         and not self.map_open and self.ships.designer is None)
         if self.ships.designer is not None:            # a refit: the designer has the view
             return self.ships.frame(f)
         if self.state == "title":
@@ -1463,6 +1471,8 @@ class Flight:
             self.pad.remove(o)
         self.owners = []
         self.comms.stop()
+        self.keys.pads.bind(None)
+        self.keys.update(playing=False)
         self.running = False
 
 

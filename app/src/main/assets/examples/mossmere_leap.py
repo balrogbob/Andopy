@@ -38,6 +38,7 @@ down_btn = pad.button((0.24, 0.86, 0.31, 1.0), name="down")
 jump_btn = pad.button((0.80, 0.66, 1.0, 1.0), name="jump")
 pause_btn = pad.button((0.90, 0.0, 1.0, 0.11), name="pause")
 ctl = controls.Controls(view, lock=False)      # touch, or keyboard and mouse (the menu's choice)
+ctl.pads.bind({"a": ("@jump", "Jump"), "b": ("@jump", ""), "x": ("@jump", ""), "start": ("@pause", "Pause")})
 keys, tapped = ctl.held, ctl.tapped
 
 
@@ -612,7 +613,9 @@ class Game:
         imgui.text_wrapped("Arrows or A/D run, W/S climb, space jumps (hold it to go higher), P pauses. "
                            "On a phone: the arrows on the left, JUMP on the right.")
         controls.option(ctl)
-        if imgui.button("Play", (-1, 48)):
+        go = imgui.button("Play", (-1, 48))
+        imgui.set_item_default_focus()        # (what a gamepad's A presses first)
+        if go:
             self.lives, self.score, self.autoplay = 3, 0, False
             self.start()
         if imgui.button("Watch a run", (-1, 36)):
@@ -622,7 +625,7 @@ class Game:
 
     def paused(self, f):
         centred_window(f, "Paused", 300)
-        if imgui.button("Resume", (-1, 44)) or "p" in tapped:
+        if imgui.button("Resume", (-1, 44)) or "p" in tapped or "escape" in tapped:
             self.state = self.paused_from
         if imgui.button("Restart the level", (-1, 40)):
             self.start()
@@ -659,7 +662,7 @@ class Game:
         imgui.end()
 
     def draw(self, f):
-        ctl.update()
+        ctl.update(playing=self.state == "play")
         self.frame = f
         dt = min(f.dt, 0.05)
         if self.state == "loading":

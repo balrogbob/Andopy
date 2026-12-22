@@ -46,6 +46,7 @@ class Stages:
     straight to (the editor's Play here)."""
 
     KIND = "stage"
+    PAD, PAD_POINTER = {"start": ("Escape", "Menu")}, False     # a gamepad's buttons in play (andopy_gui.gamepad)
     BACK = (0.07, 0.09, 0.08, 1)               # behind the title and the loading bar
 
     def __init__(self, project, view, ui, editor=False, start=None):
@@ -285,7 +286,7 @@ class Stages:
 
     def thumb(self, btn, label, colour=(1, 1, 1)):
         """Draws a touch button (only while playing by touch, and not under the menu or a stage's end)."""
-        if self.keys.mouse or not btn.enabled:
+        if not self.keys.touch or not btn.enabled:
             return
         dl = imgui.get_foreground_draw_list()
         x0, y0, x1, y1 = btn.rect()
@@ -368,7 +369,8 @@ class Stages:
         self.time += dt
         self.msg_t -= dt
         self.frame_ = f
-        self.keys.update(playing=self.state == "play")
+        self.keys.pads.bind(self.PAD, pointer=self.PAD_POINTER)
+        self.keys.update(playing=self.state == "play" and not self.menu_open and not self.over)
         for region in self._mine:
             region.enabled = self.state == "play" and not self.menu_open and not self.over
         if self.state in ("title", "stages"):
@@ -407,6 +409,8 @@ class Stages:
         for region in self._mine:
             self.pad.remove(region)
         self._mine = []
+        self.keys.pads.bind(None)
+        self.keys.update(playing=False)
         self.stopped()
         self.running = False
 

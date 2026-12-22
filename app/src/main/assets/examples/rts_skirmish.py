@@ -810,6 +810,7 @@ def boxing():
 
 pad.on_touch(down=finger_down, move=finger_move, up=finger_up, name="map")
 ctl = controls.Controls(view, lock=False)   # with a mouse: left selects (drag a box), right orders, wheel zooms
+ctl.pads.bind({"x": ("mouse3", "Order"), "y": ("space", "Whole army")}, pointer=True)   # a gamepad's pointer
 keys = ctl.held
 
 
@@ -956,7 +957,7 @@ def hud(f):
         imgui.progress_bar(1 - q[0]["left"] / UNITS[q[0]["kind"]]["build"], (size[0] * 1.5, 0),
                            f"{UNITS[q[0]['kind']]['label']} (+{len(q) - 1})")
         imgui.same_line()
-    if imgui.button("Army"):
+    if imgui.button("Army") or ctl.tap("space"):
         w["selected"] = [u for u in alive(w["units"]) if u["team"] == "blue"]
         if w["selected"]:
             bark(w["selected"][0], "select", answer=True)
@@ -1020,7 +1021,7 @@ def map_menu(f):
 
 
 def draw(f):
-    ctl.update()
+    ctl.update(playing="loader" in gpu and not world.get("over"))
     try:
         frame(f)
     finally:

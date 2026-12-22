@@ -24,6 +24,10 @@ lib.aim_create_context.restype = c_void_p
 lib.aim_create_context.argtypes = []
 lib.aim_destroy_context.restype = None
 lib.aim_destroy_context.argtypes = [c_void_p]
+lib.aim_nav_alive.restype = c_int
+lib.aim_nav_alive.argtypes = []
+lib.aim_nav_first.restype = None
+lib.aim_nav_first.argtypes = []
 lib.aim_hit_test.restype = c_int
 lib.aim_hit_test.argtypes = [c_float, c_float]
 lib.igSetCurrentContext.restype = None
@@ -101,7 +105,8 @@ class Renderer:
         self._gl = False        # the OpenGL renderer has started (first new_frame)
         if docking:
             io.config_flags |= b.ConfigFlags_.docking_enable
-        io.config_flags |= b.ConfigFlags_.nav_enable_keyboard
+        io.config_flags |= b.ConfigFlags_.nav_enable_keyboard | b.ConfigFlags_.nav_enable_gamepad
+        io.backend_flags |= b.BackendFlags_.has_gamepad
         io.config_windows_move_from_title_bar_only = True
         if ini is None:
             io.ini_filename = None
@@ -118,6 +123,7 @@ class Renderer:
         self._mods = {}
         self._keyboard = False
         self._two_finger = scroll_with_two_fingers
+        view._imgui = self      # the view's gamepad finds the menus here
         if hasattr(view, "bind"):
             # Dear ImGui is asked first about each finger (touch.layer(view) shares it with the
             # program's own regions, sticks and cameras)
@@ -167,6 +173,8 @@ class Renderer:
         global _active
         if _active is self:
             _active = None
+        if getattr(self.view, "_imgui", None) is self:
+            self.view._imgui = None
         if self.ctx:
             if self._gl:
                 lib.igSetCurrentContext(self.ctx)
@@ -201,10 +209,20 @@ class Renderer:
         io.display_framebuffer_scale = (1.0, 1.0)
         io.delta_time = frame.dt if frame.dt > 0 else 1 / 60
         lib.aim_renderer_new_frame()
+        alive = lib.aim_nav_alive()
         b.new_frame()
+        pads = getattr(self.view, "_gamepad", None)
+        if pads is not None and pads.active:    # show what A would press, as soon as a menu opens or changes
+            menu = not pads.playing and pads.pointer is None
+            b.set_nav_cursor_visible(menu)
+            if menu and not alive:
+                lib.aim_nav_first()
 
     def render(self):
         """Ends the ImGui frame and draws it over whatever is in the view."""
+        pads = getattr(self.view, "_gamepad", None)
+        if pads is not None:
+            pads.draw()         # the pointer a gamepad moves
         b.render()
         lib.aim_renderer_draw()
         self._check()
@@ -296,8 +314,26 @@ class Renderer:
         if self.io is None or not self._gl or self._mouse is not None or self._scrollers:
             return
         s = self.touches.scale
-        self.io.add_mouse_source_event(b.MouseSource.mouse)
-        self.io.add_mouse_pos_event(getattr(e, "fx", e.x) * s, getattr(e, "fy", e.y) * s)
+        self.hover(getattr(e, "fx", e.x) * s, getattr(e, "fy", e.y) * s)
+
+    def hover(self, x, y):
+        """The mouse is at pixel (x, y), pressing nothing."""
+        if self.io is not None and self._gl:
+            self.io.add_mouse_source_event(b.MouseSource.mouse)
+            self.io.add_mouse_pos_event(x, y)
+
+    def chosen(self):
+        """Whether the keys or a gamepad have something chosen, and show it."""
+        return self._gl and b.is_any_item_focused()
+
+    def busy(self):
+        """Whether Esc or B has something of Dear ImGui's own to close: a list, a slider being moved, text."""
+        return self._gl and (b.is_popup_open("", b.PopupFlags_.any_popup) or b.is_any_item_active())
+
+    def gamepad_key(self, name, down):
+        """A gamepad button for Dear ImGui's navigation: a Key's name ("gamepad_face_down")."""
+        if self.io is not None:
+            self.io.add_key_event(getattr(b.Key, name), down)
 
     def _wheel_event(self, e):
         if self.io is None or not self._gl:
@@ -308,7 +344,7 @@ class Renderer:
 
     def _key_event(self, e, down):
         io = self.io
-        if io is None:
+        if io is None or getattr(e, "from_pad", False):     # the gamepad has its own way through the menus
             return
         state = e.state if isinstance(e.state, int) else 0
         for bit, name in _MODS:

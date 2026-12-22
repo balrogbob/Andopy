@@ -213,7 +213,8 @@ class Dialogue:
         im.text_wrapped(full[:int(self.shown)])
         picked = None
         if self.typing:
-            if im.is_window_hovered() and im.is_mouse_clicked(0) or {"space", "return"} & set(keys):
+            if im.is_window_hovered() and im.is_mouse_clicked(0) or {"space", "return"} & set(keys) \
+                    or "a" in getattr(getattr(f.view, "_gamepad", None), "pressed", ()):
                 self.skip()
             im.text_disabled("...")
         else:

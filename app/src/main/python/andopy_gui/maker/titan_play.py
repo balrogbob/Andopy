@@ -112,6 +112,10 @@ class Foe:
         self.speed = 6.0 + random.random() * 4.0
 
 
+PAD = {"rt": ("@fire", "Fire"), "a": ("@fire", ""), "y": ("@view", "View"), "b": ("@stand", "Stand up"),
+       "start": ("@stand", "")}       # a gamepad's buttons at the controls (andopy_gui.gamepad)
+
+
 class Pilot:
     """The titan on open ground, its pilot in the chair: walk it, turn it, fire, get up (see the module doc).
     Made a step at a time (build(), for procgen.Loader); frame(f) returns "stand" when the pilot gets up."""
@@ -271,7 +275,7 @@ class Pilot:
                 self.clip, self.clip_t = "idle", 0.0
                 self.say("Back on its feet. Hull mended.")
         else:
-            sx, sy = self.stick.value if keys.touch else (0.0, 0.0)
+            sx, sy = self.stick.value
             ahead = keys.axis(("s", "down"), ("w", "up")) - sy
             turn = keys.axis(("a", "left"), ("d", "right")) + sx
             ahead, turn = max(-1.0, min(1.0, ahead)), max(-1.0, min(1.0, turn))
@@ -384,7 +388,8 @@ class Pilot:
         imgui.progress_bar(ready, (220, 0), "Guns ready" if ready >= 1.0 else "Reloading")
         imgui.text(f"Wave {self.wave}   walkers down: {self.kills}")
         if not keys.touch:
-            imgui.text("W/S walk  A/D turn  Space fire  V view  F stand up")
+            imgui.text("   ".join(f"{b}: {what.lower()}" for b, what in keys.pads.help()) if keys.pads.active
+                       else "W/S walk  A/D turn  Space fire  V view  F stand up")
         if self.msg_t > 0:
             imgui.text_wrapped(self.msg)
         imgui.end()
@@ -430,7 +435,9 @@ class Pilot:
     def frame(self, f):
         """A frame at the controls: "stand" once the pilot gets up, else None."""
         keys = self.cmd.keys
-        keys.update(playing=False)
+        keys.pads.bind(PAD)
+        keys.update(playing=False)             # (the mouse stays free)
+        keys.pads.playing = True
         dt = min(f.dt, 0.05)
         self.step(dt)
         self.draw(f, dt)
@@ -536,3 +543,5 @@ class Command:
         if self.game is not None:
             self.game.finish()
         self.pilot.leave()
+        self.keys.pads.bind(None)
+        self.keys.pads.playing = False

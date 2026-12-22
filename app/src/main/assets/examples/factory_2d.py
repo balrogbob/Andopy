@@ -238,6 +238,7 @@ def finger_up(f):
 
 pad.on_touch(down=finger_down, move=finger_move, up=finger_up, name="map")
 ctl = controls.Controls(view, lock=False)    # touch, or keyboard and mouse: the mouse is a finger either way
+ctl.pads.bind({"x": ("mouse3", "Turn")}, pointer=True)     # a gamepad moves a pointer
 keys = ctl.held
 
 

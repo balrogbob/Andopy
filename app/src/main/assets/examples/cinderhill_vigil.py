@@ -53,6 +53,7 @@ move = pad.stick((0, 0.3, 0.45, 1), radius=70)
 look = pad.drag((0.45, 0.12, 1, 1))
 cam = scene.Camera(fov=72, near=0.05, far=80)
 ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse looks, locked to the view in play)
+ctl.pads.bind({"rt": ("@flare", "Flare"), "a": ("@flare", ""), "b": ("@ward", "Ward")})     # a gamepad's buttons
 keys, tapped = ctl.held, ctl.tapped
 
 settings = {"size": 1, "outlines": True, "eye": True, "pixel": 2, "seed": random.randrange(1000)}
@@ -412,7 +413,7 @@ def hud(f):
     if ward.up:
         imgui.text(f"Ward {int(ward.value)}   {ward.left:.0f} s")
     else:
-        imgui.text("Ward ready" + ("" if ctl.touch else " (R)") if ward.ready
+        imgui.text("Ward ready" + ("" if ctl.touch else f" ({ctl.prompt('@ward', 'R')})") if ward.ready
                    else f"Ward in {ward.cooldown_left:.0f} s")
     for b in s["beacons"]:
         if not b["lit"] and b["kindle"] > 0:
@@ -480,7 +481,9 @@ def draw(f):
         imgui.text_wrapped("Drawn with texel splatting: the pixels belong to the world, not the screen.")
         options()
         _, settings["seed"] = imgui.input_int("seed", settings["seed"])
-        if imgui.button("Begin the vigil", (-1, 48)):
+        go = imgui.button("Begin the vigil", (-1, 48))
+        imgui.set_item_default_focus()        # (what a gamepad's A presses first)
+        if go:
             begin()
         imgui.end()
     elif state in ("won", "lost"):

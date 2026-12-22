@@ -205,6 +205,8 @@ class Dominion:
         view.master.bind("<KeyPress>", self.key_down)
         view.master.bind("<KeyRelease>", lambda e: self.keys.discard(e.keysym.lower()))
         self.ctl = controls.Controls(view, lock=False)   # touch, or keyboard and mouse (the menu's choice)
+        self.ctl.pads.bind({"x": ("mouse3", "Order"), "y": ("g", "Galaxy"), "select": ("p", "Planet"),
+                            "rb": ("r", "Research")}, pointer=True)       # a gamepad moves a pointer
 
     # ------------------------------------------------------------------ starting
     def start(self, seed=None):
@@ -688,7 +690,7 @@ class Dominion:
                 self.bubbles.draw(r, b, self.model_of(t)[1])
 
     def frame_(self, f):
-        self.ctl.update()
+        self.ctl.update(playing=self.state == "play" and self.yard is None)
         try:
             return self.frame_inner(f)
         finally:
@@ -800,7 +802,9 @@ class Dominion:
         if self.ctl.mouse:
             imgui.text_disabled("Left click selects (drag a box round ships), right click orders, the wheel zooms.")
         imgui.separator()
-        if imgui.button("Begin", (-1, 44 * pad.scale)):
+        go = imgui.button("Begin", (-1, 44 * pad.scale))
+        imgui.set_item_default_focus()        # (what a gamepad's A presses first)
+        if go:
             self.start()
         imgui.end()
         ui.render()

@@ -220,6 +220,8 @@ move = pad.stick((0, 0.3, 0.45, 1), radius=70)
 look = pad.drag((0.45, 0.1, 1, 1))
 cam = scene.Camera(fov=60, near=0.2, far=300)
 ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse turns the camera, locked in play)
+ctl.pads.bind({"rt": ("@attack", "Attack"), "x": ("@attack", ""), "a": ("@talk", "Talk"), "b": ("@ward", "Ward"),
+               "y": ("i", "Bag"), "select": ("j", "Journal"), "start": ("i", "")})     # a gamepad's buttons
 keys, tapped = ctl.held, ctl.tapped  # keys held now; keys pressed since the last frame
 gpu = {}
 bubbles = procgen.Shields()  # draws the ward (its GL parts are made the first time it's drawn)
@@ -1509,6 +1511,8 @@ def step(dt):
         s["bag"] = not s["bag"]
     if "j" in tapped:
         s["journal"] = not s["journal"]
+    if "escape" in tapped:
+        s["bag"] = s["journal"] = s["shop"] = False
     if s["hp"] <= 0:  # wake up at the chapel, a little poorer
         lost = s["gold"] // 2
         sound("death_cry")
@@ -2073,7 +2077,8 @@ def hud(f):
                              (talk_btn, talk, near is not None),
                              (ward_btn, ward_label, s["inside"] != "tavern")):
         if show and not ctl.touch and btn is talk_btn:      # no buttons on the screen: say what the right one does
-            dl.add_text((f.width / 2 - 70, f.height * 0.8), imgui.color_u32(1, 1, 1, 0.9), f"Right click: {label}")
+            dl.add_text((f.width / 2 - 70, f.height * 0.8), imgui.color_u32(1, 1, 1, 0.9),
+                        f"{ctl.prompt('@talk', 'Right click')}: {label}")
         elif show and ctl.touch:
             x0, y0, x1, y1 = btn.rect()
             dl.add_circle_filled(((x0 + x1) / 2, (y0 + y1) / 2), min(x1 - x0, y1 - y0) * 0.36,

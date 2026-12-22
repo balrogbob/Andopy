@@ -3,7 +3,7 @@ to one owner. Left half: movement stick. Right half: drag to look. Top-right: ju
 import math
 
 import numpy as np
-from andopy_gui import gl, imgui, scene, touch
+from andopy_gui import gamepad, gl, imgui, scene, touch
 
 view = gl.window("Walk")
 ui = imgui.Renderer(view)                  # Dear ImGui takes fingers that land on its windows
@@ -11,6 +11,9 @@ t = touch.layer(view)
 move = t.stick((0, 0.35, 0.5, 1), radius=70)
 look = t.drag((0.5, 0.2, 1, 1))
 jump = t.button((0.75, 0, 1, 0.2), name="jump")
+pads = gamepad.layer(view)                 # a gamepad's sticks are the stick and the drag; A is the jump button
+pads.bind({"a": ("@jump", "Jump")})
+pads.playing = True
 
 cam = scene.Camera(fov=70)
 player = {"pos": np.array([0.0, 0.0, 6.0]), "yaw": 0.0, "pitch": 0.0, "vy": 0.0}

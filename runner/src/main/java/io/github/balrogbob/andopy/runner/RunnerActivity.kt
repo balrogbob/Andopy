@@ -8,6 +8,7 @@ import android.text.Spannable
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -189,6 +190,11 @@ class RunnerActivity : AppCompatActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (guiShown && running && gui.onKeyEvent(event)) return true
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (guiShown && running && gui.onGamepadMotion(event)) return true
+        return super.dispatchGenericMotionEvent(event)
     }
 
     private fun sendInput() {

@@ -1087,8 +1087,9 @@ class Game:
             imgui.pop_style_color()
             w = p.ward
             if w is not None:
+                key = "" if self.keys.touch else f" ({self.keys.prompt('g', 'G')})"
                 imgui.text(f"Ward {int(w.value)}   {w.left:.0f} s" if w.up else
-                           ("Ward ready" + ("" if self.keys.touch else " (G)")) if w.ready else
+                           "Ward ready" + key if w.ready else
                            f"Ward in {w.cooldown_left:.0f} s")
             c = self.climate or self.block_ice
             if c is not None and c.hazards:
@@ -1126,7 +1127,7 @@ class Game:
             imgui.text_wrapped(self.msg)
         near = self.usable_near() if self.project.mode != "commander" else None
         if near is not None and self.talking is None:
-            imgui.text(f"USE ({'F, right click' if self.keys.mouse else 'F'}): {near.name}")
+            imgui.text(f"USE ({self.keys.prompt('@use', 'F, right click' if self.keys.mouse else 'F')}): {near.name}")
         if self.editor:
             if imgui.button("Stop (Esc)"):
                 self.running = False
@@ -1321,9 +1322,12 @@ class Game:
         """Steps and draws one frame. False once the game should stop (Stop or Esc from the editor)."""
         if not self.running:
             return False
+        self.keys.pads.bind(self.mode.pad, pointer=self.mode.pad_pointer)
         self.keys.update(playing=self.state == "play" and self.talking is None and self.shop is None
                          and not self.bag_open and not self.map2d.on and self.ships.yard is None
                          and self.ships.designer is None)
+        if self.map2d.on and self.state == "play" and self.talking is None and self.shop is None and not self.bag_open:
+            self.keys.pads.playing = True      # walking the 2D map (which leaves the mouse free)
         if self.ships.designer is not None:  # a refit: the designer has the whole view until it's done
             return self.ships.frame(f)
         if self.state == "loading":
@@ -1348,6 +1352,8 @@ class Game:
         self.ui.render()
         if self.ships.yard is not None and self.keys.tap("escape"):
             self.ships.close()
+        elif self.keys.tap("escape") and self.bag_open and self.talking is None and self.shop is None:
+            self.bag_open = False
         elif self.editor and self.keys.tap("escape") and self.talking is None:
             self.running = False
         self.keys.end_frame()
@@ -1360,6 +1366,7 @@ class Game:
         self.mode.leave()
         self.map2d.leave()
         self.stop_sounds()
+        self.keys.pads.bind(None)
         self.keys.update(playing=False)        # frees a locked mouse (back to the editor)
         self.keys.lock_wanted = False
         self.running = False

@@ -379,6 +379,9 @@ class Works:
             self.turn = (self.turn + 1) % 4
         if k.tap("x"):
             self.unbuild()
+        if k.wheel and self.choice in self.pieces():         # the wheel, or a gamepad's LB and RB: the next piece
+            all_ = self.pieces()
+            self.choice = all_[(all_.index(self.choice) + (-1 if k.wheel > 0 else 1)) % len(all_)]
         for n, key in enumerate(KEYS):
             if k.tap(key) and n < len(self.pieces()):
                 self.choice = self.pieces()[n]

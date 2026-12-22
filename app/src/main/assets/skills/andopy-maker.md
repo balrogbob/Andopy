@@ -27,6 +27,12 @@ left button attacks, right button or F uses; Esc frees it); the commander select
 orders with the right and zooms with the wheel; in space the left button fires and the right uses.
 `game.keys` is the view's `controls.Controls` (`keys.any(...)`, `keys.tap(...)`, `keys.mouse`).
 
+A gamepad plays every maker game too (`andopy_gui.gamepad`, see the andopy-gl skill), with no choice to make: the
+left stick walks and the right one looks (first and third person), or the left stick moves a pointer
+(commander, builder's 2D map, tower defence). A play mode's `pad` is its table of buttons ({button: (target,
+label)}) and `pad_pointer` says whether the left stick is a pointer. In a script, name what to press with
+`game.keys.prompt("f", "F")`, never a fixed key, so that it is right for whatever the player holds.
+
 The `contact` preset (First Contact, third person) is set on an alien world: its first level's
 generator is `region/alien` (variant: the race, furrian, horror, cybernetic, robotic or humanoid; params
 `era` tribal/modern/scifi/space, `world`, `size`), a chunk of that race's village built their way. Its

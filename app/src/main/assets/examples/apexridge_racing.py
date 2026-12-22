@@ -60,6 +60,8 @@ steer_stick = pad.stick((0.0, 0.4, 0.45, 1.0), radius=80)
 touched = []                                                    # a tap anywhere skips the track's intro
 pad.on_touch(down=lambda finger: touched.append(finger.id), name="skip")
 ctl = controls.Controls(view, lock=False)      # touch, or keyboard and mouse (the menu's choice)
+ctl.pads.bind({"rt": ("@gas", "Gas"), "lt": ("@brake", "Brake"), "a": ("@gas", ""), "b": ("@brake", ""),
+               "y": ("@view", "View"), "x": ("@reset", "Reset"), "start": ("@pause", "Pause")})   # a gamepad
 keys, tapped = ctl.held, ctl.tapped
 
 
@@ -237,8 +239,8 @@ class Game:
         """The player's throttle, brake and steering from the thumbs and the keys."""
         up = "up" in keys or "w" in keys
         down = "down" in keys or "s" in keys
-        throttle = 1.0 if (gas_btn.held or up) else 0.0
-        brake = 1.0 if (brake_btn.held or down) else 0.0
+        throttle = 1.0 if up else gas_btn.amount     # (part of the way, with a gamepad's trigger)
+        brake = 1.0 if down else brake_btn.amount
         sx, _ = steer_stick.value
         want = sx + (("right" in keys or "d" in keys) - ("left" in keys or "a" in keys))
         want = max(-1.0, min(1.0, want))
@@ -564,13 +566,15 @@ class Game:
         imgui.text_wrapped("Left thumb steers; GAS and BRAKE on the right. Keys: arrows or WASD, C camera, "
                            "R reset, P pause.")
         controls.option(ctl)
-        if imgui.button("Race", (-1, 48)):
+        go = imgui.button("Race", (-1, 48))
+        imgui.set_item_default_focus()        # (what a gamepad's A presses first)
+        if go:
             self.start()
         imgui.end()
 
     def paused(self, f):
         centred_window(f, "Paused", 300)
-        if imgui.button("Resume", (-1, 44)) or "p" in tapped:
+        if imgui.button("Resume", (-1, 44)) or "p" in tapped or "escape" in tapped:
             self.state = self.paused_from
         if imgui.button("Restart", (-1, 44)):
             self.start()
@@ -580,7 +584,7 @@ class Game:
         imgui.end()
 
     def draw(self, f):
-        ctl.update()
+        ctl.update(playing=self.state in ("intro", "countdown", "race"))
         self.frame = f
         dt = min(f.dt, 0.05)
         if self.state == "loading":

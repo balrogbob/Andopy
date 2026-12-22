@@ -7,7 +7,9 @@ Saves the frames it checks in $ANDOPY_TEST_SHOTS if set (handy to look at).
 """
 import math
 import os
+import shutil
 import sys
+import tempfile
 import traceback
 
 import numpy as np
@@ -23,10 +25,10 @@ os.makedirs(SHOTS, exist_ok=True)
 failures = []
 
 
-def check(name, cond):
+def check(name, cond, seen=""):
     if not cond:
         failures.append(name)
-        print("FAIL", name)
+        print("FAIL", name, seen)
 
 
 def shot(name):
@@ -3627,6 +3629,381 @@ def press_in_jrpg(label):
             return hit
         imgui.button = button
     return go
+
+
+# --------------------------------------------------------------------------- gamepads
+
+def test_gamepad_crypt():
+    seen = {}
+
+    def play(view, g, p):
+        s, ctl = g["game"], g["ctl"]
+        seen["touch"] = ctl.touch
+        yield from p.wake()                            # the main button is what's chosen to begin with
+        seen["menu"] = p.state.active and not ctl.touch and g["ui"].io.nav_visible
+        yield from p.tap("a")
+        yield from p.until(lambda: s.get("state") == "play")
+        yield
+        at, yaw = np.array(s["pos"]), s["yaw"]
+        yield from p.hold(12, ly=-0.6)
+        step = float(np.linalg.norm(s["pos"] - at))
+        yield from p.hold(12, ly=-1.0)
+        seen["analog"] = 0 < step < 0.8 * float(np.linalg.norm(s["pos"] - at)) or step
+        yield from p.hold(10, rx=1.0)
+        seen["look"] = yaw - s["yaw"]
+        p.axes(rt=1.0)
+        yield
+        yield
+        seen["fire"] = s["cool"] > 0
+        p.axes()
+        yield from p.tap("b")
+        seen["ward"] = s["ward"].up
+        seen["prompt"] = ctl.prompt("@use", "F", "USE")
+        harness.touch(view, "down", 100, 200)
+        yield
+        yield
+        seen["finger"] = ctl.touch, ctl.prompt("@use", "F", "USE")
+        harness.touch(view, "up", 100, 200)
+        yield from p.hold(3, lx=1.0)
+        seen["back"] = ctl.touch
+        harness.pad(view, "gone")
+        yield
+        yield
+        seen["gone"] = p.state.connected, ctl.touch
+
+    harness.pad_run("fps_crypt.py", play)
+    check("gamepad: it works the crypt's menu, and hides the thumbs", seen["touch"] and seen["menu"], seen)
+    check("gamepad: the left stick walks, slower part of the way", seen["analog"] is True, seen)
+    check("gamepad: the right stick looks right", seen["look"] > 20, seen)
+    check("gamepad: RT fires and B raises the ward", seen["fire"] and seen["ward"], seen)
+    check("gamepad: prompts name its button until a finger's down", seen["prompt"] == "A"
+          and seen["finger"] == (True, "USE") and seen["back"] is False, seen)
+    check("gamepad: unplugged, the thumbs are back", seen["gone"] == (False, True), seen)
+
+
+def test_gamepad_mouse_mode():
+    """With keyboard and mouse controls: the gamepad plays beside them, and Start frees nothing that's needed."""
+    seen = {}
+
+    def play(view, g, p):
+        s, ctl = g["game"], g["ctl"]
+        ctl.set_mode("mouse", save_it=False)
+        yield from p.wake()
+        yield from p.tap("a")
+        yield from p.until(lambda: s.get("state") == "play")
+        yield
+        yaw, at = s["yaw"], np.array(s["pos"])
+        yield from p.hold(10, rx=1.0)
+        seen["look"] = yaw - s["yaw"]
+        yield from p.hold(10, ly=-1.0)
+        seen["walk"] = float(np.linalg.norm(s["pos"] - at))
+        harness.key(view, "w", "down")
+        yield
+        yield
+        seen["keys"] = p.state.active
+        harness.key(view, "w", "up")
+        yield
+
+    harness.pad_run("fps_crypt.py", play)
+    check("gamepad: with keyboard and mouse controls it still looks and walks", seen["look"] > 20
+          and seen["walk"] > 0.3 and seen["keys"] is False, seen)
+
+
+def test_gamepad_race():
+    seen = {}
+
+    def play(view, g, p):
+        game = g["game"]
+        yield from p.wake()
+        yield from p.tap("a")
+        yield from p.until(lambda: game.state == "intro")
+        yield
+        yield from p.tap("a")
+        yield from p.until(lambda: game.state == "countdown", 20)
+        p.axes(rt=0.5, lx=0.5)
+        for _ in range(12):
+            yield
+        seen["half"] = game.controls(0.0)
+        p.axes(rt=1.0, lx=-1.0)
+        for _ in range(20):
+            yield
+        seen["full"] = game.controls(0.0)
+        p.axes(lt=1.0)
+        yield
+        yield
+        seen["brake"] = game.controls(0.0)[1]
+        p.axes()
+        yield from p.tap("start")
+        seen["paused"] = game.state
+        yield from p.tap("b")
+        seen["resumed"] = game.state
+
+    harness.pad_run("apexridge_racing.py", play)
+    t, b, steer = seen["half"]
+    check("gamepad: half a trigger is half the throttle, half a stick part of the lock", 0.4 < t < 0.6 and b == 0
+          and 0.2 < steer < 0.6, seen)
+    check("gamepad: all of them is all of it", seen["full"][0] == 1.0 and seen["full"][2] == -1.0
+          and seen["brake"] == 1.0, seen)
+    check("gamepad: Start pauses the race and B goes on", seen["paused"] == "paused"
+          and seen["resumed"] == "countdown", seen)
+
+
+def test_gamepad_leap_and_isles():
+    seen = {}
+
+    def leap(view, g, p):
+        game = g["game"]
+        yield from p.wake()
+        yield from p.tap("a")
+        yield from p.until(lambda: game.state == "play")
+        for _ in range(20):
+            yield
+        x, y = game.body.x, game.body.y
+        p.axes(hx=1.0)
+        for _ in range(12):
+            yield
+        seen["run"] = game.body.x - x
+        p.axes()
+        harness.pad(view, "down", "a")
+        top = y
+        for _ in range(12):
+            yield
+            top = max(top, game.body.y, 2 * y - game.body.y)
+        harness.pad(view, "up", "a")
+        seen["jump"] = top - y
+        yield from p.tap("start")
+        seen["paused"] = game.state
+        yield from p.tap("a")                          # Resume is chosen
+        seen["resumed"] = game.state
+
+    def isles(view, g, p):
+        game = g["game"]
+        yield from p.wake()
+        yield from p.tap("a")
+        yield from p.until(lambda: game.state == "play")
+        p.axes(rt=1.0, lx=0.6)
+        for _ in range(30):
+            yield
+        seen["stick"], seen["up"] = g["stick"].value, g["up_btn"].held
+        p.axes()
+        yield from p.tap("start")
+        seen["isles"] = game.state
+        yield from p.tap("b")
+        seen["isles_on"] = game.state
+
+    harness.pad_run("mossmere_leap.py", leap)
+    harness.pad_run("saltreach_isles.py", isles)
+    check("gamepad: the d-pad runs and A jumps in Mossmere", seen["run"] > 0.3 and seen["jump"] > 0.3, seen)
+    check("gamepad: Start pauses, A resumes", (seen["paused"], seen["resumed"]) == ("paused", "play"), seen)
+    check("gamepad: Saltreach's stick and throttle", 0.3 < seen["stick"][0] < 0.7 and seen["up"]
+          and (seen["isles"], seen["isles_on"]) == ("paused", "play"), seen)
+
+
+def test_gamepad_pointer():
+    """The strategy games: the left stick moves a pointer, A clicks, X orders, the right stick scrolls."""
+    seen = {}
+
+    def rts(view, g, p):
+        w = g["world"]
+        yield from p.wake()
+        yield from p.tap("a")
+        yield from p.until(lambda: w.get("frame") is not None and g["alive"](w["units"]))
+        yield
+        at = p.state.pointer
+        yield from p.hold(6, lx=1.0, ly=-0.5)
+        seen["moved"] = at is not None and p.state.pointer[0] > at[0] + 20 and p.state.pointer[1] < at[1]
+        yield from p.tap("y")
+        seen["army"] = len(w["selected"])
+        p.state.pointer = (300.0, 130.0)
+        yield from p.tap("x")
+        seen["orders"] = sum(1 for u in w["selected"] if u.get("goal") is not None)
+        target, zoom = list(w["target"]), w["zoom"]
+        yield from p.hold(10, rx=1.0)
+        seen["pan"] = w["target"][0] - target[0]
+        yield from p.hold(10, rt=1.0)
+        seen["zoom"] = w["zoom"] / zoom
+        harness.mouse(view, "motion", 10, 10)
+        yield
+
+    def galaxy(view, g, p):
+        game = g["game"]
+        yield from p.wake()
+        yield from p.tap("a")
+        yield from p.until(lambda: game.state == "play")
+        yield
+        yield from p.tap("y")
+        seen["galaxy"] = game.mode
+
+    def works(view, g, p):
+        yield from p.until(lambda: g["game"]["t"] > 0.1)
+        d = g["game"]["dir"]
+        p.state.pointer = (300.0, 200.0)
+        yield from p.hold(3, lx=1.0)
+        n = len(g["game"]["works"].pieces)
+        yield from p.tap("a")
+        yield from p.tap("x")
+        seen["works"] = g["game"]["dir"] != d or n
+
+    harness.pad_run("rts_skirmish.py", rts, size=(640, 360))
+    harness.pad_run("galactic_dominion.py", galaxy, size=(640, 360))
+    harness.pad_run("factory_2d.py", works, size=(640, 360))
+    check("gamepad: a pointer in the skirmish, and Y takes the whole army", seen["moved"] and seen["army"] > 0, seen)
+    check("gamepad: X orders the army off", seen["orders"] > 0, seen)
+    check("gamepad: the right stick scrolls and RT zooms in", seen["pan"] > 0 and seen["zoom"] < 0.95, seen)
+    check("gamepad: Y shows the galaxy", seen["galaxy"] == "galaxy", seen)
+    check("gamepad: X turns the next piece in the works", seen["works"] is True, seen)
+
+
+def test_gamepad_village_and_blocks():
+    seen = {}
+
+    def village(view, g, p):
+        s = g["game"]
+        yield from p.until(lambda: s.get("state") == "menu" and s["loader"].done)
+        yield from p.wake()
+        yield from p.tap("a")
+        yield from p.until(lambda: s["state"] != "menu", 30)
+        s["box"].conv, s["talking"] = None, None
+        yield
+        at = np.array(s["pos"])
+        yield from p.hold(15, ly=-1.0)
+        seen["village"] = float(np.linalg.norm(s["pos"] - at))
+        yield from p.tap("y")
+        seen["bag"] = bool(s["bag"])
+        yield from p.tap("b")
+        seen["bag_shut"] = not s["bag"]
+        yield from p.tap("rt")
+        seen["swing"] = s["attack"] is not None
+
+    def blocks(view, g, p):
+        s = g["game"]
+        yield from p.wake()
+        yield from p.tap("a")
+        yield from p.until(lambda: s["state"] == "play")
+        yield
+        sel = s["sel"]
+        yield from p.tap("rb")
+        seen["hotbar"] = s["sel"] - sel
+        yield from p.tap("y")
+        seen["blocks_bag"] = bool(s["bag"])
+        yield from p.tap("y")
+        seen["blocks_shut"] = not s["bag"]
+        p.axes(rt=1.0)
+        yield
+        yield
+        seen["mine"] = g["mine_btn"].held
+        p.axes()
+        yield
+
+    harness.pad_run("rpg_village.py", village)
+    harness.pad_run("voxel_survival.py", blocks)
+    check("gamepad: Thornbury: walk, the bag and back, a swing", seen["village"] > 0.5 and seen["bag"]
+          and seen["bag_shut"] and seen["swing"], seen)
+    check("gamepad: Blockhaven: RB the next item, Y the bag, RT mines", seen["hotbar"] == 1 and seen["blocks_bag"]
+          and seen["blocks_shut"] and seen["mine"], seen)
+
+
+def test_gamepad_tales():
+    """The tales, the parlour, the saga, the dungeon under the spiral and the vigil."""
+    seen = {}
+
+    def tales(view, g, p):
+        s = g["game"]
+        yield from p.wake()
+        yield from p.tap("a")
+        yield from p.until(lambda: s["state"] == "play", 30)
+        for _ in range(4):
+            yield
+        if s["box"].open_now:
+            s["box"].conv = None
+        yield from p.tap("y")
+        seen["tale_ward"] = s["ward"].up
+
+    def parlour(view, g, p):
+        game = g["game"]
+        yield from p.wake()
+        yield from p.tap("a")
+        yield from p.until(lambda: game.state == "play")
+        yield
+        yield
+        seen["table"] = game.table.name, p.state.pointer is not None
+        yield from p.tap("b")
+        seen["tables"] = game.state
+
+    def saga(view, g, p):
+        game = g["game"]
+        yield from p.until(lambda: game.map is not None and game.mode == "map" and p.state.playing)
+        at = list(game.pos)
+        for ax in ({"lx": 1.0}, {"lx": -1.0}, {"ly": 1.0}, {"ly": -1.0}):
+            yield from p.hold(12, **ax)
+            if list(game.pos) != at:
+                break
+        seen["saga"] = list(game.pos) != at
+        yield from p.tap("y")
+        seen["party"] = game.mode
+        yield from p.tap("b")
+        seen["party_shut"] = game.mode
+
+    def spiral(view, g, p):
+        s = g["game"]
+        yield from p.wake()
+        yield from p.tap("a")
+        yield from p.until(lambda: s["state"] == "play")
+        yield
+        yield from p.tap("rt")
+        seen["spiral"] = g["use_word"]()
+
+    def vigil(view, g, p):
+        s = g["game"]
+        yield from p.wake()
+        yield from p.tap("a")
+        yield from p.until(lambda: s.get("state") == "play")
+        yield
+        yield from p.tap("rt")
+        yield from p.tap("b")
+        seen["vigil"] = s["flare"] > 0, s["ward"].up
+
+    for name, play in (("lanternwick_tales", tales), ("parlour", parlour), ("thistlewick_saga", saga),
+                       ("ashen_spiral", spiral), ("cinderhill_vigil", vigil)):
+        harness.pad_run(name + ".py", play)
+    check("gamepad: Lanternwick's ward is on Y", seen["tale_ward"], seen)
+    check("gamepad: a pointer at the parlour's tables, B leaves one", seen["table"][1]
+          and seen["tables"] == "menu", seen)
+    check("gamepad: Thistlewick: walk, Y the party, B back", seen["saga"] and seen["party"] == "party"
+          and seen["party_shut"] == "map", seen)
+    check("gamepad: the spiral's prompts name the gamepad's button", seen["spiral"] == "A", seen)
+    check("gamepad: the vigil's flare and ward", seen["vigil"] == (True, True), seen)
+
+
+def test_gamepad_layer():
+    """The parts by themselves: dead zones, bindings, saved settings, a made-up source."""
+    from andopy_gui import gamepad
+    st = gamepad.State({"lx": 0.1, "ly": 0.05, "rx": 0.8, "ry": 0.8}, {"a"})
+    x, y = st.stick("r")
+    check("gamepad: a resting stick is at rest", st.stick("l") == (0.0, 0.0))
+    check("gamepad: a stick never goes past 1", 0.99 < math.hypot(x, y) <= 1.0001, (x, y))
+
+    class View:
+        pass
+    g = gamepad.Gamepad(View())
+    try:
+        g.bind({"z": "space"})
+        check("gamepad: an unknown button is an error", False)
+    except ValueError:
+        pass
+    old = os.environ.get("ANDOPY_WORKSPACE")
+    os.environ["ANDOPY_WORKSPACE"] = tempfile.mkdtemp()
+    try:
+        gamepad._settings.clear()
+        gamepad.settings().update(look=1.7, invert=True)
+        gamepad.save_settings()
+        gamepad._settings.clear()
+        check("gamepad: the look's speed is remembered", gamepad.settings() == {"look": 1.7, "invert": True})
+    finally:
+        shutil.rmtree(os.environ.pop("ANDOPY_WORKSPACE"))
+        if old is not None:
+            os.environ["ANDOPY_WORKSPACE"] = old
+        gamepad._settings.clear()
 
 
 def main():

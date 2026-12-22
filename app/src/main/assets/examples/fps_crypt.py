@@ -48,6 +48,7 @@ move = pad.stick((0, 0.3, 0.45, 1), radius=70)
 look = pad.drag((0.45, 0.12, 1, 1))
 cam = scene.Camera(fov=72, near=0.03, far=40)
 ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse looks, locked to the view in play)
+ctl.pads.bind({"rt": ("@fire", "Fire"), "a": ("@use", "Use"), "b": ("@ward", "Ward")})  # a gamepad's buttons
 keys, tapped = ctl.held, ctl.tapped  # keys held now; keys pressed since the last frame
 
 menu = {"variant": 1, "seed": random.randrange(1000), "look": 0, "blocky": False}
@@ -615,12 +616,12 @@ def hud(f):
     if ward.up:
         imgui.text(f"Ward {int(ward.value)}   {ward.left:.0f} s")
     else:
-        imgui.text("Ward ready" + ("" if ctl.touch else " (R)") if ward.ready
+        imgui.text("Ward ready" + ("" if ctl.touch else f" ({ctl.prompt('@ward', 'R')})") if ward.ready
                    else f"Ward in {ward.cooldown_left:.0f} s")
     if s["msg_t"] > 0:
         imgui.text(s["msg"])
     if s.get("near_chest") is not None:
-        imgui.text("USE: open the chest" if ctl.touch else "Right click or F: open the chest")
+        imgui.text(ctl.prompt("@use", "Right click or F", "USE") + ": open the chest")
     imgui.end()
 
 
@@ -669,10 +670,12 @@ def draw(f):
         if menu["look"]:
             _, menu["blocky"] = imgui.checkbox("blocky creatures", menu["blocky"])
         controls.option(ctl)
-        imgui.text_wrapped("Left thumb moves, right thumb looks. FIRE, USE and WARD are on the right." if ctl.touch
+        imgui.text_wrapped("Left thumb moves, right thumb looks. FIRE, USE and WARD are on the right." if not ctl.mouse
                            else "WASD moves, the mouse looks. Left button fires, right button (or F) uses, "
                            "middle button (or R) raises a ward. Esc frees the mouse.")
-        if imgui.button("Descend", (-1, 48)):
+        go = imgui.button("Descend", (-1, 48))
+        imgui.set_item_default_focus()        # (what a gamepad's A presses first)
+        if go:
             game.clear()
             game.update(state="loading", loading=(layouts.VARIANTS[menu["variant"]], menu["seed"], 1))
         imgui.end()

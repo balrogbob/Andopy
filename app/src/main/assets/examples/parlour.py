@@ -14,7 +14,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import imgui, procgen, scene, touch, gl
+from andopy_gui import gamepad, imgui, procgen, scene, touch, gl
 from andopy_gui.jrpg2d import _cached
 from procibattle import boardgames as B
 from procibattle import cards as K
@@ -46,6 +46,8 @@ def key_down(e):
 
 
 view.master.bind("<KeyPress>", key_down)
+pads = gamepad.layer(view)
+pads.bind({"b": ("Escape", "Tables"), "start": ("Escape", "")}, pointer=True)     # a gamepad moves a pointer
 view.master.bind("<KeyRelease>", lambda e: keys.discard(e.keysym.lower()))
 
 
@@ -1021,6 +1023,7 @@ class Parlour:
     def draw(self, f):
         dt = min(f.dt, 0.05)
         self.t += dt
+        pads.playing = self.state == "play"
         if self.state == "loading":
             if not self.loader.run():
                 self.loader.screen(f, ui, (0.06, 0.12, 0.08, 1), "Setting up the parlour")

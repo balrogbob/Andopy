@@ -231,7 +231,9 @@ def menu(slot, play="Play", height=48):
     (New game asks first), else just play. "continue", "new" or None."""
     from andopy_gui import imgui
     if slot is None or not slot.exists():
-        return "new" if imgui.button(play, (-1, height)) else None
+        go = imgui.button(play, (-1, height))
+        imgui.set_item_default_focus()          # what a gamepad's A presses first
+        return "new" if go else None
     if slot.asking:
         imgui.text_wrapped("Start again from the beginning? The saved game will be lost.")
         if imgui.button("Keep it", (-1, height)):
@@ -241,6 +243,7 @@ def menu(slot, play="Play", height=48):
             return "new"
         return None
     pick = "continue" if imgui.button("Continue", (-1, height)) else None
+    imgui.set_item_default_focus()
     imgui.text_wrapped(slot.about())
     if imgui.button("New game", (-1, height)):
         slot.asking = True

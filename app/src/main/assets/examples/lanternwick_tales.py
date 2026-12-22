@@ -16,7 +16,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import gl, hud, imgui, procgen, scene, talk
+from andopy_gui import gamepad, gl, hud, imgui, procgen, scene, talk
 from procibattle import puzzles, shields, story, voices
 
 CALLINGS = {  # hit points, might (fights), charm (persuading), gold, about
@@ -48,6 +48,7 @@ def key_down(e):
 
 
 view.master.bind("<KeyPress>", key_down)
+gamepad.layer(view).bind(menus={"y": ("w", "Ward")})     # a gamepad works the windows by itself; Y is the ward
 view.master.bind("<KeyRelease>", lambda e: keys.discard(e.keysym.lower()))
 
 
@@ -387,7 +388,9 @@ def draw_menu(f):
     imgui.same_line()
     if imgui.button("New seed"):
         s["seed"] = random.randrange(1000)
-    if imgui.button("Begin", (-1, 44)) or "return" in tapped:
+    go = imgui.button("Begin", (-1, 44)) or "return" in tapped
+    imgui.set_item_default_focus()        # (what a gamepad's A presses first)
+    if go:
         begin()
     imgui.end()
 

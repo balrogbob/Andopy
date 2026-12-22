@@ -25,6 +25,10 @@ Esc frees it; a click on the game (not on a window) locks it again. Locking work
 Android with a mouse, ChromeOS included (pointer capture). Games without a look (strategy, 2D) pass
 lock=False and keep the pointer: left button, right button and the wheel are theirs.
 
+A gamepad works beside either: the sticks move and look, and ctl.pads.bind({...}) says what the buttons do in
+play (andopy_gui.gamepad). update(playing=False) gives it to the menus. ctl.prompt("@use", "F") names what to
+press on whichever the player is using.
+
 The choice is saved for every game (controls.json in the workspace); $ANDOPY_CONTROLS ("touch" or "mouse")
 overrides it, for tests.
 """
@@ -32,7 +36,7 @@ overrides it, for tests.
 import json
 import os
 
-from andopy_gui import _platform, touch
+from andopy_gui import _platform, gamepad, touch
 
 __all__ = ["Controls", "MODES", "LABELS", "preferred", "save", "option"]
 
@@ -78,13 +82,15 @@ class Controls:
 
     def __init__(self, view, mode=None, lock=True, sensitivity=0.6):
         self.view, self.pad = view, touch.layer(view)
+        self.pads = gamepad.layer(view)                # its gamepad: ctl.pads.bind({...}) says what the buttons do
+        self.pads.controls = self
         self.lock_wanted, self.sensitivity = lock, sensitivity
         self.held, self.tapped = set(), set()          # lower-case Tk keysyms
         self.buttons, self.clicked, self.released = set(), set(), set()     # mouse buttons 1-3
         self.wheel = 0.0                               # notches since the last frame (up is positive)
         self.pointer = (0.0, 0.0)                      # where the mouse is, in pixels (when it isn't locked)
         self.playing = False
-        self._look = [0.0, 0.0]
+        self._look, self._mouse_at = [0.0, 0.0], None
         self._was_playing = False
         root = view.master
         root.bind("<KeyPress>", self._key_down, add="+")
@@ -103,12 +109,13 @@ class Controls:
 
     @property
     def touch(self):
-        """Whether the player uses touch (draw the on-screen sticks and buttons)."""
-        return self.mode == "touch"
+        """Whether the player uses touch (draw the on-screen sticks and buttons): not while playing with a
+        gamepad, until a finger comes back to the screen."""
+        return self.mode == "touch" and not self.pads.active
 
     @property
     def mouse(self):
-        """Whether the player uses a keyboard and mouse."""
+        """Whether the player uses a keyboard and mouse (a gamepad may be in use beside them)."""
         return self.mode == "mouse"
 
     @property
@@ -131,7 +138,7 @@ class Controls:
     def update(self, playing=True):
         """Call at the start of a frame. playing: the game is being played (no menu or dialog open): in mouse
         mode with lock, the mouse is locked as play starts and freed when it stops."""
-        self.playing = bool(playing)
+        self.playing = self.pads.playing = bool(playing)
         if self.mouse and self.lock_wanted:
             if self.playing and not self._was_playing:
                 self.lock()
@@ -176,21 +183,25 @@ class Controls:
 
     def look(self, drag=None):
         """(dx, dy) to look by, in pixels as a touch drag gives them: the drag's take() on a touch screen, the
-        locked mouse's moves (times sensitivity) otherwise."""
+        locked mouse's moves (times sensitivity) otherwise, and the gamepad's right stick in both."""
+        if self.mode == "touch":
+            return drag.take() if drag is not None else (0.0, 0.0)
+        px, py = drag.take_pad() if drag is not None else (0.0, 0.0)
         if drag is not None:
-            dx, dy = drag.take()
-            if self.touch:
-                return dx, dy
-        if self.touch:
-            return 0.0, 0.0
+            drag.take()
         (dx, dy), self._look = self._look, [0.0, 0.0]
         k = self.sensitivity * self.pad.scale
-        return dx * k, dy * k
+        return dx * k + px, dy * k + py
+
+    def prompt(self, target, keys, touch_name=None):
+        """What to press, on what the player is using: the gamepad button bound to target ("@fire", "f"), the
+        on-screen button's name, or the keys."""
+        return self.pads.prompt(target, touch_name if self.mode == "touch" and touch_name else keys)
 
     def hint(self, f, text="Click to play  -  Esc frees the mouse"):
         """Draws text in the middle of the screen while the mouse should be locked but isn't (inside an ImGui
         frame)."""
-        if not (self.mouse and self.lock_wanted and self.playing and not self.locked):
+        if self.pads.active or not (self.mouse and self.lock_wanted and self.playing and not self.locked):
             return
         from andopy_gui import imgui
         dl = imgui.get_foreground_draw_list()
@@ -205,6 +216,10 @@ class Controls:
 
     def _key_down(self, e):
         k = e.keysym.lower()
+        if not getattr(e, "from_pad", False):
+            self.pads.used_other()
+        elif k == "escape" and self.locked:    # a gamepad's Start opens the menu; the mouse goes free with it
+            self.unlock()
         if k == "escape" and self.locked:      # Esc frees the mouse, and is only that
             self.unlock()
             return
@@ -212,6 +227,10 @@ class Controls:
         self.tapped.add(k)
 
     def _motion(self, e):
+        at, was = (getattr(e, "fx", e.x), getattr(e, "fy", e.y)), self._mouse_at
+        self._mouse_at = at
+        if was is None or abs(at[0] - was[0]) + abs(at[1] - was[1]) > 2:
+            self.pads.used_other()             # (a mouse that only trembles on the table isn't in use)
         if self.locked:
             self._look[0] += float(getattr(e, "dx", 0.0) or 0.0)
             self._look[1] += float(getattr(e, "dy", 0.0) or 0.0)
@@ -221,6 +240,7 @@ class Controls:
 
     def _press(self, e):
         b = int(getattr(e, "num", 1) or 1)
+        self.pads.used_other()
         if not self.locked:
             self._motion(e)                    # where the click was (a right click may come with no move first)
         if self.mouse and self.lock_wanted and self.playing and not self.locked:
@@ -228,7 +248,7 @@ class Controls:
             if f is None or f.owner is None:   # not a click on a window or a button: it takes the mouse back
                 self.lock()
                 return
-        if self.touch and b == 1:
+        if self.mode == "touch" and b == 1:
             return                             # a finger, the touch layer's
         self.buttons.add(b)
         self.clicked.add(b)
@@ -253,4 +273,18 @@ def option(ctl, label="Controls"):
         if imgui.radio_button(f"{LABELS[mode]}##controls", ctl.mode == mode) and ctl.mode != mode:
             ctl.set_mode(mode)
             changed = True
+    pads = ctl.pads
+    if pads.connected:
+        does = "Gamepad: " + ", ".join(f"{b}: {what[:1].lower() + what[1:]}" for b, what in pads.help())
+        imgui.push_text_wrap_pos(0.0)
+        imgui.text_disabled(does + ".")
+        imgui.pop_text_wrap_pos()
+        if any(b == "Right stick" and what == "Look" for b, what in pads.help()):
+            s = gamepad.settings()
+            imgui.set_next_item_width(120 * ctl.pad.scale)
+            slid, s["look"] = imgui.slider_float("Look speed##pad", s["look"], 0.2, 3.0, "%.1f")
+            imgui.same_line()
+            flipped, s["invert"] = imgui.checkbox("Invert##pad", s["invert"])
+            if flipped or (slid and not imgui.is_any_mouse_down()) or imgui.is_item_deactivated_after_edit():
+                gamepad.save_settings()
     return changed

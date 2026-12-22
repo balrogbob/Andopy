@@ -182,6 +182,24 @@ if ctl.down(1, "space"): fire()        # mouse buttons are 1-3, keys are Tk keys
 controls.option(ctl)                   # in a menu: Touch / Keyboard & mouse
 ```
 
+### Gamepads
+
+Every example game and every game maker game also plays with a gamepad, plugged in or over Bluetooth, on a PC
+or Android. Pick it up at any time: it works beside touch or keyboard and mouse, the on-screen buttons go away
+while you use it, and what the screen tells you to press changes to its buttons. The d-pad or left stick moves
+through menus, A chooses, B goes back and Start is the game's menu. In play the left stick moves and the right
+one looks; in strategy, builder and board games the left stick moves a pointer, A clicks (hold it to drag), X
+is a right click, the right stick pans and the triggers zoom. A game's controls menu lists its buttons while a
+gamepad is connected, with the look speed and an option to turn up and down over. Dear ImGui programs get the
+menu part with no code at all, and in plain tkinter windows the d-pad, A and B are the arrow keys, Return and
+Escape. A game says what its buttons do with `andopy_gui.gamepad`:
+
+```python
+ctl.pads.bind({"rt": ("@fire", "Fire"),      # the touch button named "fire"
+               "x": ("f", "Use"), "start": ("Escape", "Menu")})      # keys
+ctl.prompt("f", "F")                          # what to press: "X" on a gamepad, "F" on a keyboard
+```
+
 ### Generated 3D assets and example games
 
 Andopy bundles [procibattle](https://github.com/balrogbob/Procibattle) (under its own license, see [below](#procibattles-license)), a generator of low-poly textured models: tanks, soldiers and RTS buildings, fantasy, western, modern and cyber characters with animation clips, weapons and items, medieval villages, castles, modern offices and flats with lifts, hundred-storey cyber megablocks built a few storeys at a time, forests, towns and whole dungeon levels. Every model comes from an id, a variant and a seed, so a game needs no asset files. `andopy_gui.procgen` draws them with OpenGL ES: `Static` merges a model (or a whole placed level) into a few meshes, `Rig` keeps the parts separate so clips play, doors open and turrets turn, and its renderer lights them with a sun, up to 8 point lights and fog. It also has picking helpers (`screen_ray`, `ray_plane`, `project`).

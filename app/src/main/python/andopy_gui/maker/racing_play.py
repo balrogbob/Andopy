@@ -50,6 +50,8 @@ class Racing(stages.Stages):
     """A racing game (see the module doc): frame(f) each frame, False once it stops."""
 
     KIND = "track"
+    PAD = {"rt": ("@gas", "Gas"), "lt": ("@brake", "Brake"), "a": ("@gas", ""), "b": ("@brake", ""),
+           "y": ("@view", "View"), "x": ("@reset", "Reset"), "select": ("p", "Pause"), "start": ("@menu", "Menu")}
     BACK = (0.05, 0.06, 0.08, 1)
 
     def settings(self):
@@ -212,7 +214,7 @@ class Racing(stages.Stages):
     def controls(self, dt):
         k = self.keys
         if self.intro is not None:
-            if self.touched or k.tapped or k.tap(1):
+            if self.touched or k.tapped or k.tap(1) or k.pads.pressed:
                 self.intro.skip()
             self.touched = False
             return
@@ -229,8 +231,8 @@ class Racing(stages.Stages):
         want = max(-1.0, min(1.0, want))
         rate = (5.0 if want else 7.0) * dt
         self.wheel += max(-rate, min(rate, want - self.wheel))
-        self.pedals = (1.0 if self.gas.held or k.down("w", "up") else 0.0,
-                       1.0 if self.stop_btn.held or k.down("s", "down") else 0.0, self.wheel)
+        self.pedals = (1.0 if k.down("w", "up") else self.gas.amount,
+                       1.0 if k.down("s", "down") else self.stop_btn.amount, self.wheel)
 
     def step(self, dt):
         if self.intro is not None and self.intro.done:
@@ -339,7 +341,7 @@ class Racing(stages.Stages):
             self.scripts.call("on_hit", self, d["speed"])
 
     def _on_wrong_way(self, d):
-        self.say("Wrong way! " + ("R" if self.keys.mouse else "RESET") + " puts you back")
+        self.say("Wrong way! " + self.keys.prompt("@reset", "R" if self.keys.mouse else "RESET") + " puts you back")
         self.pit("wrong", rest=8.0)
 
     def _on_rival_finish(self, d):

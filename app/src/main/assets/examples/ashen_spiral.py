@@ -122,6 +122,8 @@ move = pad.stick((0, 0.3, 0.45, 1), radius=70)
 look = pad.drag((0.45, 0.12, 1, 1))
 cam = scene.Camera(fov=72, near=0.03, far=40)
 ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse looks, locked to the view in play)
+ctl.pads.bind({"rt": ("@fire", "Fire"), "a": ("@use", "Use"), "x": ("r", "Reload"), "y": ("@flask", "Flask"),
+               "b": ("@ward", "Ward")})     # a gamepad: the sticks move and look
 keys, tapped = ctl.held, ctl.tapped
 
 gpu = {}
@@ -1021,7 +1023,7 @@ def draw_world(f):
 
 
 def use_word():
-    return "USE" if ctl.touch else "Right click or F"
+    return ctl.prompt("@use", "Right click or F", "USE")
 
 
 def bar(frac, colour, size, text):
@@ -1086,12 +1088,12 @@ def hud(f):
     if wpn["stats"]["magazine"]:
         imgui.same_line()
         imgui.text("reloading" if run["reload"] > 0 else f"{run['ammo']}/{magazine(wpn)}")
-    if ctl.mouse:   # no FLASK button on the screen: the count, and the key
-        imgui.text(f"Flasks {run['flasks']} (H)")
+    if not ctl.touch:   # no FLASK button on the screen: the count, and the key
+        imgui.text(f"Flasks {run['flasks']} ({ctl.prompt('@flask', 'H')})")
     if ward.up:
         imgui.text(f"Ward {int(ward.value)}   {ward.left:.0f} s")
     else:
-        imgui.text(("Ward ready" + ("" if ctl.touch else " (G)")) if ward.ready else
+        imgui.text(("Ward ready" + ("" if ctl.touch else f" ({ctl.prompt('@ward', 'G')})")) if ward.ready else
                    f"Ward in {ward.cooldown_left:.0f} s")
     if s["msg_t"] > 0:
         imgui.text(s["msg"])
@@ -1158,7 +1160,9 @@ def sanctum_window(f):
     if looks["pick"]:
         imgui.same_line()
         _, looks["blocky"] = imgui.checkbox("blocky foes", looks["blocky"])
-    if imgui.button("Descend", (-1, 48)):
+    go = imgui.button("Descend", (-1, 48))
+    imgui.set_item_default_focus()        # (what a gamepad's A presses first)
+    if go:
         start_run()
     imgui.end()
 

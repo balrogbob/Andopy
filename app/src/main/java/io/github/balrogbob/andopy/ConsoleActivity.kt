@@ -13,6 +13,7 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.graphics.Typeface
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.Menu
 import android.view.MenuItem
@@ -250,6 +251,11 @@ class ConsoleActivity : AppCompatActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (guiShown && running && gui.onKeyEvent(event)) return true
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (guiShown && running && gui.onGamepadMotion(event)) return true
+        return super.dispatchGenericMotionEvent(event)
     }
 
     private fun onProgramFinished(code: Int) {

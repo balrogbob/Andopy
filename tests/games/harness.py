@@ -113,6 +113,19 @@ def mouse(view, action, x=0.0, y=0.0, b=0, d=0.0, dx=0.0, dy=0.0):
     bridge.events.put(e)
 
 
+def pad(view, action, what=None):
+    """A gamepad's event as Android reports one: "down", "up" or "tap" of a button (its name in
+    andopy_gui.gamepad), "axes" with {"lx": 1.0, ...} (those left out are at rest), or "gone"."""
+    e = {"t": "pad", "id": view.master._id, "dev": 7, "name": "Test pad"}
+    if action == "axes":
+        bridge.events.put(dict(e, a=action, **(what or {})))
+    elif action == "gone":
+        bridge.events.put(dict(e, a=action))
+    else:
+        for a in (("down", "up") if action == "tap" else (action,)):
+            bridge.events.put(dict(e, a=a, b=what))
+
+
 class Result:
     def __init__(self):
         self.frames = 0
@@ -122,14 +135,17 @@ class Result:
         self.seconds = 0.0
 
 
-def run(example, frames=60, size=(960, 540), save=None, script=None, dt=1 / 30, keep_saves=False):
+def run(example, frames=60, size=(960, 540), save=None, script=None, dt=1 / 30, keep_saves=False,
+        drive=None):
     """Runs an example (a file in the examples folder, or a path) for `frames` frames.
 
     save: {frame number: png path}; script: {frame number: [("down"|"move"|"up", x, y[, finger]) or
-    ("key", keysym) or ("keydown"/"keyup", keysym) or ("mouse", action, {x, y, b, d, dx, dy}) or a
-    callable(view, globals)]}. Frame time is faked to
+    ("key", keysym) or ("keydown"/"keyup", keysym) or ("mouse", action, {x, y, b, d, dx, dy}) or
+    ("pad", action, button or axes) or a callable(view, globals)]}. Frame time is faked to
     dt per frame and random is seeded, so runs are repeatable. Returns a Result (frames drawn, saved paths,
-    the program's globals). Saved games are forgotten first, unless keep_saves."""
+    the program's globals). drive: a generator function (view, globals) run on up to its next yield before each
+    frame; the run ends with it, or with the program (it has `frames` frames to finish, or the run fails).
+    Saved games are forgotten first, unless keep_saves."""
     if not keep_saves:
         shutil.rmtree(os.environ["ANDOPY_SAVES"], ignore_errors=True)
     path = example if os.path.isabs(example) else os.path.join(EXAMPLES, example)
@@ -155,8 +171,15 @@ def run(example, frames=60, size=(960, 540), save=None, script=None, dt=1 / 30, 
         real_perf = time.perf_counter
         time.perf_counter = lambda: clock["t"]  # GL frames read time here: make it step by dt
         start = real_perf()
+        driver = drive(view, res.globals) if drive is not None else None
         try:
             for n in range(1, frames + 1):
+                if driver is not None:
+                    try:
+                        next(driver)
+                    except StopIteration:
+                        driver = None
+                        break
                 for ev in script.get(n, []):
                     if callable(ev):
                         ev(view, res.globals)
@@ -164,6 +187,8 @@ def run(example, frames=60, size=(960, 540), save=None, script=None, dt=1 / 30, 
                         key(view, ev[1])
                     elif ev[0] in ("keydown", "keyup"):
                         key(view, ev[1], ev[0][3:])
+                    elif ev[0] == "pad":                    # ("pad", "down"|"up"|"axes"|"gone", what)
+                        pad(view, *ev[1:])
                     elif ev[0] == "mouse":                  # ("mouse", action, {x, y, b, d, dx, dy})
                         mouse(view, ev[1], **(ev[2] if len(ev) > 2 else {}))
                     else:
@@ -185,7 +210,10 @@ def run(example, frames=60, size=(960, 540), save=None, script=None, dt=1 / 30, 
                     view.end()
                 res.frames = n
                 if keep is False:
+                    driver = None
                     break
+            if driver is not None:
+                raise TimeoutError(f"{example}: the driver wasn't done after {res.frames} frames")
         finally:
             time.perf_counter = real_perf
             res.seconds = real_perf() - start
@@ -207,3 +235,50 @@ def run(example, frames=60, size=(960, 540), save=None, script=None, dt=1 / 30, 
             except tk.TclError:  # already gone
                 pass
     return res
+
+
+def pad_run(example, play, frames=900, **kw):
+    """Plays an example with a scripted gamepad: play(view, globals, p) is a generator, p the gamepad."""
+    size = kw.pop("size", (480, 270))
+
+    class Pad:
+        def __init__(self, view):
+            self.view, self.state = view, view._gamepad
+
+        def tap(self, name):
+            pad(self.view, "down", name)
+            yield
+            yield
+            pad(self.view, "up", name)
+            yield
+            yield
+
+        def wake(self):
+            """Picks the gamepad up: a nudge of a stick, too small to choose anything else."""
+            yield from self.hold(3, lx=0.45)
+
+        def axes(self, **ax):
+            pad(self.view, "axes", ax)
+
+        def hold(self, n, **ax):
+            self.axes(**ax)
+            for _ in range(n):
+                yield
+            self.axes()
+            yield
+            yield
+
+        def until(self, cond, n=600):
+            for _ in range(n):
+                if cond():
+                    return
+                yield
+            raise TimeoutError(f"{example}: waited {n} frames")
+
+    def drive(view, g):
+        pad(view, "gone")                      # whatever an earlier run left held
+        yield
+        p = Pad(view)
+        yield from play(view, g, p)
+
+    return run(example, frames=frames, size=size, drive=drive, **kw)

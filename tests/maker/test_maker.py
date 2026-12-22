@@ -11,6 +11,7 @@ import os
 import sys
 import tempfile
 import traceback
+import types
 
 import numpy as np
 
@@ -4332,6 +4333,202 @@ def test_editor_platformer():
         check(f"editor platformer: {name} is drawn", busy(shot(name)) > 10)
 
 
+# --------------------------------------------------------------------------- gamepads (andopy_gui.gamepad)
+
+def test_gamepad_walk():
+    """First person, the builder's pieces and the commander's pointer."""
+    seen = {}
+
+    def ready(game, p):
+        yield from p.until(lambda: game.state == "play" and game.talking is None)
+        yield
+
+    def crypt(view, g, p):
+        game = g["game"]
+        yield from ready(game, p)
+        yield from p.wake()
+        at, yaw = game.player.pos.copy(), game.player.yaw
+        yield from p.hold(12, ly=-1.0)
+        seen["walk"] = float(np.linalg.norm(game.player.pos - at))
+        yield from p.hold(8, rx=1.0)
+        seen["look"] = yaw - game.player.yaw
+        yield from p.tap("rt")
+        seen["attack"] = game.mode.cool > 0
+        seen["prompt"] = game.keys.prompt("@use", "F")
+        yield from p.tap("y")
+        seen["bag"] = game.bag_open
+        yield from p.tap("b")
+        seen["bag_shut"] = not game.bag_open and game.running
+        game.dialogue(types.SimpleNamespace(name="Tester"), "An offer.",
+                      [("First", lambda: seen.update(picked=1)), ("Second", lambda: seen.update(picked=2))])
+        yield
+        yield
+        yield
+        yield from p.tap("down")
+        yield from p.tap("a")
+        seen["talked"] = game.talking is None
+        seen["game"] = game
+        yield from p.tap("start")
+
+    def works(view, g, p):
+        game = g["game"]
+        yield from ready(game, p)
+        yield from p.wake()
+        on = game.works.building
+        yield from p.tap("down")
+        seen["build"] = game.works.building != on
+        if not game.works.building:
+            game.works.building = True
+        first = game.works.choice
+        yield from p.tap("rb")
+        seen["piece"] = game.works.pieces().index(game.works.choice) - game.works.pieces().index(first)
+        turn = game.works.turn
+        yield from p.tap("left")
+        seen["turn"] = (game.works.turn - turn) % 4
+
+    def skirmish(view, g, p):
+        game = g["game"]
+        yield from ready(game, p)
+        yield from p.hold(4, lx=0.6)
+        seen["pointer"] = p.state.pointer is not None
+        yield from p.tap("y")
+        seen["units"] = len(game.mode.selected)
+        p.state.pointer = (300.0, 200.0)
+        yield from p.tap("x")
+        seen["orders"] = sum(1 for u in game.mode.selected if u.order is not None or u.target is not None)
+        dist = game.mode.dist
+        yield from p.hold(8, lt=1.0)
+        seen["zoom"] = game.mode.dist > dist
+
+    for name, play_ in (("crypt", crypt), ("works", works), ("skirmish", skirmish)):
+        harness.pad_run(program(f"pad_{name}.py", PLAY % {"work": WORK, "name": name}), play_, size=(640, 400))
+    check("gamepad: the first person walks, looks, attacks", seen["walk"] > 0.3 and seen["look"] > 15
+          and seen["attack"] and seen["prompt"] == "A", seen)
+    check("gamepad: Y is the bag and B shuts it", seen["bag"] and seen["bag_shut"], seen)
+    check("gamepad: a talk's answers by the d-pad and A", seen.get("picked") == 2 and seen["talked"], seen)
+    check("gamepad: Start goes back to the editor", not seen["game"].running, seen)
+    check("gamepad: builder mode's pieces and turns", seen["build"] and seen["piece"] == 1 and seen["turn"] == 1, seen)
+    check("gamepad: the commander's pointer selects, orders and zooms", seen["pointer"] and seen["units"] > 0
+          and seen["orders"] > 0 and seen["zoom"], seen)
+
+
+def test_gamepad_stages():
+    """The staged modes: their buttons, and their menus."""
+    seen = {}
+
+    def begin(g, p):
+        """The title's Play and the first stage, with nothing but the gamepad."""
+        game = g["game"]
+        yield from p.wake()
+        if game.state == "title":
+            yield from p.tap("a")
+        if game.state == "stages":
+            yield from p.tap("a")
+        yield from p.until(lambda: game.state == "play")
+        yield
+        yield
+        return game
+
+    def tower(view, g, p):
+        game = yield from begin(g, p)
+        yield from p.hold(3, lx=0.6)
+        x, z = next(q for q in game.battle.pads if 100 < _at(game, *q)[1] < 330 and 40 < _at(game, *q)[0] < 560)
+        p.state.pointer = tuple(float(v) for v in _at(game, x, z))
+        yield from p.tap("a")
+        seen["pad"] = game.spot is not None
+        yield from p.tap("b")
+        seen["let_go"] = game.spot is None
+        speed = game.speed
+        yield from p.tap("rb")
+        seen["speed"] = game.speed != speed
+        yield from p.tap("start")
+        seen["menu"] = game.menu_open
+        yield from p.tap("b")
+        seen["menu_shut"] = not game.menu_open and game.running
+
+    def race(view, g, p):
+        game = yield from begin(g, p)
+        if game.intro is not None:
+            yield from p.tap("a")
+        yield from p.until(lambda: game.intro is None, 30)
+        p.axes(rt=0.5, lx=1.0)
+        for _ in range(12):
+            yield
+        seen["pedals"] = game.pedals
+        p.axes()
+        yield from p.tap("start")
+        seen["race_menu"] = game.menu_open
+
+    def leap(view, g, p):
+        game = yield from begin(g, p)
+        p.axes(lx=1.0)
+        harness.pad(view, "down", "a")
+        yield
+        yield
+        seen["leap"] = game.want
+        harness.pad(view, "up", "a")
+        p.axes()
+        yield
+
+    stages = {"work": WORK, "name": "larkspur", "mod": "racing_play", "cls": "Racing"}
+    harness.pad_run(program("pad_race.py", PLAYSTAGES % stages), race, size=(640, 400))
+    stages.update(name="thistledown", mod="platformer_play", cls="Platformer")
+    harness.pad_run(program("pad_leap.py", PLAYSTAGES % stages), leap, size=(640, 400))
+    stages.update(name="starling", mod="tower_play", cls="Defence")
+    harness.pad_run(program("pad_tower.py", PLAYSTAGES % stages), tower, size=(640, 400))
+    check("gamepad: tower defence: a pad picked, let go, the speed", seen["pad"] and seen["let_go"]
+          and seen["speed"], seen)
+    check("gamepad: Start is the menu, B back out", seen["menu"] and seen["menu_shut"] and seen["race_menu"], seen)
+    check("gamepad: half the throttle and all the wheel", 0.4 < seen["pedals"][0] < 0.6 and seen["pedals"][2] == 1.0,
+          seen)
+    check("gamepad: run and jump", seen["leap"][:2] == (1, True), seen)
+
+
+def test_gamepad_space():
+    """A ship, and the titan's controls."""
+    seen = {}
+
+    def space(view, g, p):
+        game = g["game"]
+        yield from p.wake()
+        yield from p.until(lambda: game.state == "play")
+        yield
+        throttle = game._throttle
+        yield from p.hold(10, ly=-1.0)
+        seen["throttle"] = game._throttle > throttle
+        yield from p.tap("select")
+        seen["map"] = game.map_open
+        yield from p.tap("b")
+        seen["map_shut"] = not game.map_open and game.running
+        p.axes(rt=1.0)
+        yield
+        yield
+        seen["guns"] = game.fire_btn.held
+        p.axes()
+        yield
+
+    def titan(view, g, p):
+        cmd = g["game"]
+        yield from p.until(lambda: cmd.game is not None and cmd.game.state == "play")
+        cmd.take_controls()
+        yield from p.until(lambda: cmd.state == "pilot")
+        yield
+        x, z = cmd.pilot.x, cmd.pilot.z
+        yield from p.hold(10, ly=-1.0)
+        seen["titan"] = math.hypot(cmd.pilot.x - x, cmd.pilot.z - z)
+        yield from p.tap("y")
+        seen["view"] = cmd.pilot.view_k
+        yield from p.tap("b")
+        seen["stood"] = cmd.state
+
+    harness.pad_run(program("pad_space.py", PLAYSPACE % {"work": WORK}), space, size=(640, 400))
+    harness.pad_run("ironvale_watch.py", titan, size=(480, 300))
+    check("gamepad: a ship's throttle, map and guns", seen["throttle"] and seen["map"] and seen["map_shut"]
+          and seen["guns"], seen)
+    check("gamepad: the titan walks, shows another view, and B stands up", seen["titan"] > 1 and seen["view"] == 1
+          and seen["stood"] == "aboard", seen)
+
+
 def main():
     for t in (test_project, test_world, test_crypt, test_village, test_contact, test_skirmish, test_frozen,
               test_ice_walk, test_ice_route, test_ice_foes, test_block_ice, test_frontier, test_homestead, test_delve,
@@ -4343,7 +4540,8 @@ def main():
               test_tower_mouse,
               test_saves_tower, test_editor_tower, test_racing_rules, test_racing_play, test_saves_racing,
               test_editor_racing, test_platformer_rules, test_platformer_play, test_saves_platformer,
-              test_editor_platformer):
+              test_editor_platformer, test_gamepad_walk, test_gamepad_stages,
+              test_gamepad_space):
         print("--", t.__name__)
         try:
             t()
