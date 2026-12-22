@@ -7,7 +7,9 @@ joined by roads: farmsteads and hamlets, villages strung along a main street,
 towns and cities on a street grid. Towns and cities hold their landmarks on
 sites of merged blocks: in the modern era malls, schools (with their fields),
 hospitals, fire, ambulance and police stations, stadiums and pools; in the
-medieval era castles and town walls; in the cyber era megablocks. The
+medieval era castles and town walls; in the cyber era megablocks. Eight more
+settings (norse, classical, eastern, bazaar, steampunk, gothic, wasteland and
+jungle) are tables in procibattle.regioneras. The
 towns of an intelligent race (race=, procibattle.settlement) are built their
 own way: tents, pods, domes, spires and landing pads, as far along as they are.
 
@@ -44,13 +46,17 @@ import warnings
 
 import numpy as np
 
+from . import regioneras
+from .regioneras import ERAS as NEW   # the settings whose tables are in regioneras.py
+
 CELL = 8.0       # metres: one road tile
 PITCH = 6        # cells from one town street to the next (a 40 m block and an 8 m street)
 CHUNK = 16       # cells per chunk side (128 m)
 SUB = 4          # ground vertices per cell side in a chunk (2 m)
-ERAS = ["modern", "western", "medieval", "cyber"]
+ERAS = ["modern", "western", "medieval", "cyber"] + list(NEW)
 KINDS = ["farm", "village", "town", "city"]
 LAYOUTS = {"modern": "urban", "western": "rustic", "medieval": "rustic", "cyber": "neon"}
+LAYOUTS.update({k: v["layout"] for k, v in NEW.items()})
 
 TYPES = ["water", "river", "shore", "grass", "forest", "scrub", "sand", "marsh", "rock", "snow", "field",
          "track", "road", "street", "lot", "site", "park"]
@@ -81,6 +87,10 @@ STYLES = {
                    desert=False, snow=12.0, marsh=0.0, ponds=0.3, season="winter"),
     "swamp": dict(palette="swamp", relief=14.0, land=0.25, mountains=0.0, rivers=1.4, forest=0.45,
                   desert=False, snow=None, marsh=0.5, ponds=0.6, season="summer"),
+    "jungle": dict(palette="jungle", relief=42.0, land=0.35, mountains=0.4, rivers=1.4, forest=0.65,
+                   desert=False, snow=None, marsh=0.2, ponds=0.3, season="summer"),
+    "wasteland": dict(palette="wasteland", relief=32.0, land=0.8, mountains=0.4, rivers=0.5, forest=0.0,
+                      desert=True, snow=None, marsh=0.0, ponds=0.0, season="summer", liquid="toxic"),
     # other worlds (procibattle.landing): liquid is what fills seas and rivers (None: dry beds),
     # craters: how many impact bowls, flora: the scatter set (alien plants and rock formations)
     "barren": dict(palette="barren", relief=60.0, land=2.0, mountains=0.5, rivers=0.0, forest=0.0,
@@ -172,15 +182,26 @@ GROUND.update({
                  river="sand", water="sand", field="sand", track="gravel", lot="cracked_earth", site="cracked_earth",
                  park="sand", marsh="sand", snow="salt"),
 })
+GROUND.update({
+    "jungle": dict(grass="grass", forest="moss", scrub="grass", marsh="mud", shore="mud", river="mud",
+                   rock="moss_stone", field="dirt", track="trail", park="moss", lot="grass", site="grass"),
+    "wasteland": dict(grass="cracked_earth", forest="dry_grass", scrub="cracked_earth", sand="sand", shore="mud",
+                      rock="rock", river="mud", water="mud", field="cracked_earth", track="gravel",
+                      lot="cracked_earth", site="cracked_earth", park="dry_grass", marsh="mud"),
+})
 ERA_GROUND = {"western": dict(lot="dry_grass", street="dirt", site="dry_grass"),
               "medieval": dict(lot="dirt", street="mud", site="grass"),
               "cyber": dict(lot="gravel", street="gravel", site="gravel", park="moss")}
+ERA_GROUND.update({k: v["ground"] for k, v in NEW.items()})
 
 
 def ground_material(palette, era, kind):
     if kind in ERA_GROUND.get(era, {}) and not (palette == "arctic" and kind == "park") \
             and not STYLES.get(palette, {}).get("flora"):
-        return ERA_GROUND[era][kind]
+        mat = ERA_GROUND[era][kind]
+        if era in NEW and mat in ("grass", "moss") and palette in ("arctic", "desert", "wasteland"):
+            return "snow" if palette == "arctic" else GROUND[palette][kind]   # no lawns in the snow or the dust
+        return mat
     return GROUND.get(palette, {}).get(kind) or GROUND["temperate"][kind]
 
 
@@ -278,7 +299,7 @@ def footprint(asset, variant, params=None):
         return ST.footprint(variant, params)
     if asset == "settlement/prop":
         return (-2.0, -2.0, 2.0, 2.0)
-    return FOOT.get((asset, variant))
+    return FOOT.get((asset, variant)) or regioneras.footprint(asset, variant)
 
 
 def _turned(box, turn):
@@ -630,11 +651,15 @@ def generate(style="temperate", era="modern", seed=0, size=256, at=None, density
     for s in r.settlements:
         if s.era == "medieval" and s.kind in ("town", "city") and not s.race:
             _walls(r, s, rng)
+        elif s.era in NEW and not s.race and s.kind in NEW[s.era].get("wall", {}).get("of", ()):
+            _setting_walls(r, s, rng)
     _fields(r, rng)
     _grade_roads(r)
     _edges(r)
     _road_tiles(r, rng)
     for s in r.settlements:
+        if s.era in NEW and not s.race:
+            regioneras.dress(s.era, s.lots + s.landmarks, r.spec["season"] == "winter")
         for p in s.lots + s.landmarks:
             _put(r, p)
     r.placed.sort(key=lambda p: (p["chunk"][1], p["chunk"][0]))
@@ -913,6 +938,9 @@ CATALOGUE = {
         "midtown": _cyber_tower(["residential", "stacked", "pagoda"], 8, 20) + _cyber_low(["noodle_bar", "arcade"]),
     },
 }
+for _name, _spec in NEW.items():
+    CATALOGUE[_name] = {role: [_entry(*e[:3], once=len(e) > 3) for e in entries]
+                        for role, entries in _spec["catalogue"].items()}
 for _era in CATALOGUE.values():
     _era.setdefault("downtown", _era["main"])
     _era.setdefault("midtown", _era["main"])
@@ -925,8 +953,10 @@ ROLE_SPACING = {"house": (5.0, (3.0, 6.0), 18.0), "terrace": (3.0, (0.5, 1.5), 1
                 "midtown": (1.0, (0.5, 2.0), 20.0)}
 
 
-def _landmarks(era, kind, rng, decay):
+def _landmarks(era, kind, rng, decay, winter=False):
     """The sites a town or city of an era gets, most wanted first: (asset, variant, params)."""
+    if era in NEW:
+        return regioneras.landmarks(era, kind, rng, winter)
     dead = rng.random() < decay
 
     def pick(*v):
@@ -1012,7 +1042,7 @@ def _grid_town(r, s, rng, decay):
         from . import settlement as ST
         wanted = ST.landmarks(*s.race, s.kind, rng)
     else:
-        wanted = _landmarks(s.era, s.kind, rng, decay)
+        wanted = _landmarks(s.era, s.kind, rng, decay, r.spec["season"] == "winter")
     if s.kind == "city":
         # the most wanted sites that leave the city half its blocks, then the biggest
         # of those placed first, so they find room
@@ -1085,6 +1115,9 @@ def _grid_town(r, s, rng, decay):
         if c[0] in (i0, i1 - 1) or c[1] in (j0, j1 - 1):
             if (c[0] - i0) % PITCH == 0 and (c[1] - j0) % PITCH == 0:
                 s.gates.append(c)
+    if s.era in NEW and not s.race and s.kind in NEW[s.era].get("wall", {}).get("of", ()):
+        # a gatehouse has no room beside a corner tower: roads come in along the sides
+        s.gates = [c for c in s.gates if not (c[0] in (i0, i1 - 1) and c[1] in (j0, j1 - 1))] or s.gates
     # sites
     for bx, bz, kx, kz, asset, variant, params, turn in sites:
         a0, b0 = i0 + bx * PITCH + 1, j0 + bz * PITCH + 1
@@ -1126,7 +1159,8 @@ def _grid_town(r, s, rng, decay):
         if role == "house" and parks < (2 if s.kind == "city" else 1) and dist < 0.7 and rng.random() < 0.25:
             role = "park"
             parks += 1
-        if s.era == "medieval" and not s.race and role == "main" and parks == 0 and abs(bx + 0.5 - cx) < 1:
+        squared = s.era == "medieval" or s.era in NEW
+        if squared and not s.race and role == "main" and parks == 0 and abs(bx + 0.5 - cx) < 1:
             role = "square"
             parks += 1
         _fill_block(r, s, rect, "nsew", role, rng)
@@ -1262,6 +1296,9 @@ def _yard(r, s, p, role, side, turn, front, setback, rng):
     if s.race:
         _race_yard(r, s, p, role, turn, cx, cz, t, n, half_w, rng)
         return
+    if era in NEW:
+        _setting_yard(r, s, p, turn, cx, cz, t, half_w, rng)
+        return
     if era == "modern" and role == "house":
         s.lots.append(_placement("suburbs/yard_prop", "mailbox", rng.randrange(3), {}, (edge[0], s.level, edge[1]),
                                  turn, role="yard"))
@@ -1287,6 +1324,61 @@ def _yard(r, s, p, role, side, turn, front, setback, rng):
         s.lots.append(_placement(tree[0], tree[1], rng.randrange(4), params,
                                  (cx - sgn * t[0] * off, s.level, cz - sgn * t[1] * off), rng.uniform(0, 6.28),
                                  role="tree"))
+
+
+def _tree_params(r, asset):
+    return {"season": r.spec["season"]} if asset == "forest/tree" else {}
+
+
+def _clear(s, x, z, pad):
+    """Whether nothing standing in a settlement is within pad metres of a point."""
+    return not any(p.get("extent") and p["extent"][0] - pad < x < p["extent"][2] + pad
+                   and p["extent"][1] - pad < z < p["extent"][3] + pad for p in s.lots)
+
+
+def _setting_yard(r, s, p, turn, cx, cz, t, half_w, rng):
+    """A tree in the gap on one side of a building and one of the setting's own things on the other
+    (where there is room: the next building along is not up yet, so only the side behind is checked)."""
+    spec = NEW[s.era]
+    sgn = rng.choice([-1, 1])
+    for chance, things, off, side, role in ((0.4, spec["trees"], 2.2, sgn, "tree"),
+                                            (0.45, spec["yard"], 1.5, -sgn, "yard")):
+        asset, variant = rng.choice(things)
+        x, z = cx - side * t[0] * (half_w + off), cz - side * t[1] * (half_w + off)
+        if rng.random() < chance and _clear(s, x, z, 0.8):
+            s.lots.append(_placement(asset, variant, rng.randrange(4), _tree_params(r, asset), (x, s.level, z),
+                                     turn if role == "yard" else rng.uniform(0, 6.28), role=role))
+
+
+def _setting_park(r, s, rect, role, rng):
+    """A setting's square (paved, stalls or statues round a centrepiece) or green (trees round one)."""
+    spec = NEW[s.era][role]
+    x0, z0, x1, z1 = rect
+    mx, mz, y = (x0 + x1) / 2, (z0 + z1) / 2, s.level
+    if role == "square":
+        asset, variant = spec["tile"]
+        a0, b0 = r.cell_of(x0 + 1, z0 + 1)
+        a1, b1 = r.cell_of(x1 - 1, z1 - 1)
+        for a in range(a0, a1 + 1):
+            for b in range(b0, b1 + 1):
+                cx, cz = r.cell_xz(a, b)
+                s.lots.append(_placement(asset, variant, rng.randrange(3), {}, (cx, y, cz), 0.0, role="ground"))
+        y += 0.05
+
+    def put(thing, x, z, turn, kind="prop"):
+        s.lots.append(_placement(thing[0], thing[1], rng.randrange(4), _tree_params(r, thing[0]), (x, y, z), turn,
+                                 role=kind))
+    put(spec["centre"], mx, mz, 0.0)
+    ring, n = spec["ring"], 6 if role == "square" else 4
+    first = rng.randrange(len(ring))
+    for k in range(n):
+        a = k * 2 * math.pi / n + rng.uniform(-0.12, 0.12)
+        put(ring[(first + k) % len(ring)], mx + math.cos(a) * 11, mz + math.sin(a) * 11, -a - math.pi / 2)
+    if role == "park":
+        for k in range(rng.randint(8, 14)):
+            px, pz = rng.uniform(x0 + 3, x1 - 3), rng.uniform(z0 + 3, z1 - 3)
+            if math.hypot(px - mx, pz - mz) > 13.5:
+                put(rng.choice(NEW[s.era]["trees"]), px, pz, rng.uniform(0, 6.28), "tree")
 
 
 def _race_yard(r, s, p, role, turn, cx, cz, t, n, half_w, rng):
@@ -1351,6 +1443,9 @@ def _park(r, s, rect, role, rng):
     if s.race:
         _race_park(r, s, rect, rng)
         return
+    if era in NEW:
+        _setting_park(r, s, rect, role, rng)
+        return
     if role == "square":
         for a in range(ci0, ci1 + 1):
             for b in range(cj0, cj1 + 1):
@@ -1399,6 +1494,7 @@ FARMS = {
                  ("medieval/building", "windmill")],
     "cyber": [("cyber/building", "garage"), ("cyber/building", "shop_row"), ("cyber/building", "capsule_hotel")],
 }
+FARMS.update({k: v["farm"] for k, v in NEW.items()})
 FARM_PROPS = {
     "modern": [("town/farm_prop", ["hay_round", "hay_square", "trough", "fuel_tank", "picnic_table"]),
                ("town/vehicle", ["tractor", "hay_wagon"])],
@@ -1409,6 +1505,7 @@ FARM_PROPS = {
     "cyber": [("cyber/prop", ["generator", "water_tank", "antenna", "dish", "drone_pad"]),
               ("cyber/vehicle", ["cargo_van", "hover_bike"])],
 }
+FARM_PROPS.update({k: v["farm_props"] for k, v in NEW.items()})
 
 
 def _farm(r, s, rng):
@@ -1728,13 +1825,52 @@ def _walls(r, s, rng):
                     put("straight", start, d, t, lo, hi - lo)
 
 
+def _setting_walls(r, s, rng):
+    """A setting's own wall round a town (NEW[era]["wall"]): a palisade, a tiled or a scrap wall between
+    corner towers, with a gate over every road in and short runs of wall up to its posts."""
+    spec = NEW[s.era]["wall"]
+    used = {c for p in r.paths for c in (p["cells"][0], p["cells"][-1])} & set(s.gates)
+    x0, z0 = r.cell_xz(s.rect[0], s.rect[1], centre=False)
+    x1, z1 = r.cell_xz(s.rect[2], s.rect[3], centre=False)
+    x0, z0, x1, z1 = x0 - 3.0, z0 - 3.0, x1 + 3.0, z1 + 3.0
+    sides = [((x0, z1), (1, 0), 0.0, [r.cell_xz(*g)[0] - x0 for g in used if g[1] == s.rect[3] - 1]),
+             ((x1, z0), (-1, 0), math.pi, [x1 - r.cell_xz(*g)[0] for g in used if g[1] == s.rect[1]]),
+             ((x1, z1), (0, -1), math.pi / 2, [z1 - r.cell_xz(*g)[1] for g in used if g[0] == s.rect[2] - 1]),
+             ((x0, z0), (0, 1), -math.pi / 2, [r.cell_xz(*g)[1] - z0 for g in used if g[0] == s.rect[0]])]
+    seed = rng.randrange(1000)
+
+    def put(piece, start, d, t, at, length=None):
+        params = {"length": round(length, 2)} if length else {}
+        pos = (start[0] + d[0] * at, s.level, start[1] + d[1] * at)
+        s.lots.append(_placement(piece[0], piece[1], seed, params, pos, t, role="wall"))
+
+    (*corner, inset), (*gate, width) = spec["corner"], spec["gate"]
+    # the town_wall's round tower starts at its edge; the others stand on their centre
+    corner_at = -inset if corner[0] == "medieval/town_wall" else 0.0
+    for start, d, t, gates in sides:
+        total = (x1 - x0) if d[1] == 0 else (z1 - z0)
+        put(corner, start, d, t, corner_at)
+        spans, at = [], inset
+        for g in sorted(g for g in gates if 8 < g < total - 8):
+            spans.append((at, g - width / 2))
+            put(gate, start, d, t, g - width / 2 if spec.get("gate_from_end") else g)
+            at = g + width / 2
+        spans.append((at, total - inset))
+        for a, b in spans:
+            n = max(1, math.ceil((b - a) / 24.0))
+            for k in range(n):
+                if b - a > 0.5:
+                    put(spec["run"], start, d, t, a + k * (b - a) / n, (b - a) / n)
+
+
 def _fields(r, rng):
     """Farmland round farms and villages: patches of crops on gentle dry ground."""
-    if r.era == "cyber" or r.style == "arctic":
+    if r.era == "cyber" or r.style == "arctic" or (r.era in NEW and not NEW[r.era]["fields"]):
         return
     n = r.size
-    variants = {"modern": ["crops", "wheat", "plowed", "pasture"], "western": ["pasture", "plowed", "pasture"],
-                "medieval": ["wheat", "plowed", "pasture", "crops"]}[r.era]
+    variants = NEW[r.era]["fields"] if r.era in NEW else \
+        {"modern": ["crops", "wheat", "plowed", "pasture"], "western": ["pasture", "plowed", "pasture"],
+         "medieval": ["wheat", "plowed", "pasture", "crops"]}[r.era]
     ci = (np.arange(n) + 0.5) * CELL - r.half
     CX, CZ = np.meshgrid(ci + r.origin[0], ci + r.origin[1])
     patch = fbm(CX, CZ, 90.0, r.seed + 21, 2)
@@ -1921,6 +2057,7 @@ ROAD_TILES = {  # era: {shape: (asset, variant, base openings)}
                  "tee": ("medieval/ground", "cobble", ""), "cross": ("medieval/ground", "cobble", ""),
                  "end": ("medieval/ground", "cobble", ""), "none": ("medieval/ground", "cobble", "")},
 }
+ROAD_TILES.update({k: regioneras.road_tiles(k) for k in NEW})
 
 
 def _shape(links):
@@ -1967,7 +2104,8 @@ def _road_tiles(r, rng):
         x, z = r.cell_xz(a, b)
         y = float(np.mean([r.heights[b + q, a + p] for p in (0, 1) for q in (0, 1)]))
         y = max(y, float(np.max([r.heights[b + q, a + p] for p in (0, 1) for q in (0, 1)])) - 0.04)
-        _put(r, _placement("town/field", variant, rng.randrange(4), {}, (x, y - 0.03, z), 0.0, role="field"))
+        asset, _, variant = variant.rpartition("/")       # a setting's own crops, e.g. eastern/ground/rice_paddy
+        _put(r, _placement(asset or "town/field", variant, rng.randrange(4), {}, (x, y - 0.03, z), 0.0, role="field"))
     # lamps along town streets, signs where roads enter towns
     for s in r.settlements:
         if s.kind == "farm":
@@ -1984,8 +2122,9 @@ def _road_tiles(r, rng):
             off = 3.4 if r.era in ("modern", "cyber") else 4.6
             px, pz = (x + side * off, z) if along_z else (x, z + side * off)
             turn = (-math.pi / 2 if side > 0 else math.pi / 2) if along_z else (math.pi if side > 0 else 0.0)
-            lamp = {"modern": ("roads/street_light", "modern"), "cyber": ("cyber/prop", "street_lamp"),
-                    "western": ("western/prop", "street_lamp"), "medieval": ("medieval/prop", "brazier")}[r.era]
+            lamp = NEW[r.era]["lamp"] if r.era in NEW else \
+                {"modern": ("roads/street_light", "modern"), "cyber": ("cyber/prop", "street_lamp"),
+                 "western": ("western/prop", "street_lamp"), "medieval": ("medieval/prop", "brazier")}[r.era]
             params = {}
             if s.race:
                 lamp, params = ("settlement/prop", "lamp"), {"race": s.race[0], "era": s.race[1]}
@@ -2009,6 +2148,8 @@ def _layers(r):
     sea = {"season": season}
     if sp.get("flora"):
         return _alien_layers(sp["flora"])
+    if r.style in ("jungle", "wasteland"):
+        return regioneras.layers(r.style)
     if sp["desert"]:
         return {
             "scrub": [Layer("desert/plant", {"sagebrush": 3, "dry_grass": 3, "agave": 1, "yucca": 1, "tumbleweed": 1},

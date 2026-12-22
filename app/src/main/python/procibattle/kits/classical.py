@@ -23,6 +23,7 @@ from .. import registry, scatter
 from .. import shapes as S
 from ..mesh import Mesh, box, cylinder, rot_y, rot_z, sphere, translate, uv_density
 from ..registry import Param, register
+from . import homes
 from . import houses as H
 from . import nature as N
 from .boats import _hull, _skin
@@ -380,7 +381,8 @@ def column_asset(variant="doric", seed=0, height=0.0):
 
 # --------------------------------------------------------------------------- civic buildings
 
-BUILDINGS = ["theatre", "arena", "aqueduct", "stoa", "triumphal_arch", "villa"]
+BUILDINGS = ["theatre", "arena", "aqueduct", "stoa", "triumphal_arch", "villa", "house", "shop", "tenement"]
+HOMES = {"house": homes.classical_house, "shop": homes.classical_shop, "tenement": homes.classical_tenement}
 
 
 def building(variant="stoa", seed=0, length=0.0):
@@ -389,7 +391,8 @@ def building(variant="stoa", seed=0, length=0.0):
     aqueduct: arches carrying a water channel along +x (length: its run, 0
     means 16 m), with end sockets so runs chain; stoa: a long colonnade with
     a back wall; triumphal_arch: three arches under an inscribed attic;
-    villa: rooms round a courtyard with a pool open to the sky."""
+    villa: rooms round a courtyard with a pool open to the sky; house, shop
+    and tenement: the ordinary buildings of a town's streets."""
     rng = _rng("building", variant, seed)
     m = _model(f"classical_{variant}_{seed}", "building")
     b = Mesh()
@@ -545,6 +548,9 @@ def building(variant="stoa", seed=0, length=0.0):
             asm.add_socket(m, "atrium", (0.0, 0.3, 2.2), (0.0, 1.0, 0.0), part="body", kind="spawn")
             asm.box_collider(m, "body", (-W / 2, 0.0, -D / 2), (W / 2, 0.3 + h, D / 2))
             m.meta.update(floor=0.3, walkable=True)
+        elif variant in HOMES:
+            w, h, d = HOMES[variant](m, b, rng)
+            asm.box_collider(m, "body", (-w / 2, 0.0, -d / 2), (w / 2, h, d / 2))
         else:
             raise ValueError(variant)
     m.parts["body"].mesh = floor(b, -0.05)
@@ -1082,7 +1088,8 @@ register("classical", "column", column_asset, COLUMNS, ("classical", "prop", "co
          doc="doric, ionic and corinthian columns on plinths, a broken one and a fallen one")
 register("classical", "building", building, BUILDINGS, ("classical", "building"), LAYOUT,
          params={"length": Param(0.0, 0.0, 120.0, "an aqueduct's run in metres (0: 16 m)")},
-         doc="an open-air theatre, an arena, an aqueduct, a stoa, a triumphal arch and a courtyard villa")
+         doc="an open-air theatre, an arena, an aqueduct, a stoa, a triumphal arch, a courtyard villa, a "
+             "town house, a shop and a block of flats")
 register("classical", "ship", ship, SHIPS, ("classical", "vehicle", "boat", "sea"), LAYOUT, clips=ship_clips,
          doc="a war galley with a bronze ram, a two-banked bireme, a merchant ship with its cargo and a fishing boat")
 register("classical", "prop", prop, PROPS, ("classical", "prop"), LAYOUT, clips=prop_clips,

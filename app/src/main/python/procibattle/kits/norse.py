@@ -291,10 +291,10 @@ def _anvil():
 WALLS = ["palisade", "gate", "wattle_fence"]
 
 
-def wall(variant="palisade", seed=0, length=0.0):
+def wall(variant="palisade", seed=0, length=0.0, snow=0.5):
     """Defences. palisade and wattle_fence run along +x from x = 0 for
     `length` metres (0: 6 m) with end_a / end_b sockets; the gate's two
-    leaves swing open in "open"."""
+    leaves swing open in "open", with snow along its lintel unless snow is 0."""
     rng = _rng("wall", variant, seed)
     m = _model(f"norse_{variant}_{seed}", "wall")
     b = Mesh()
@@ -345,7 +345,8 @@ def wall(variant="palisade", seed=0, length=0.0):
             for s in (-1, 1):
                 b.merge(N.limb([(s * (span / 2 + 1.6), h - 0.6, 0.4), (s * (span / 2 + 2.0), h - 0.2, 0.4),
                                 (s * (span / 2 + 2.1), h + 0.25, 0.6)], [0.14, 0.11, 0.06], "carved", 4))
-                b.merge(box(span + 3.4, 0.08, 0.5, "snow", center=(0.0, h - 0.38, 0.4)))
+                if snow > 0:
+                    b.merge(box(span + 3.4, 0.08, 0.5, "snow", center=(0.0, h - 0.38, 0.4)))
                 leaf = Mesh()
                 hw = span / 2
                 for k in range(6):
@@ -376,7 +377,7 @@ def wall(variant="palisade", seed=0, length=0.0):
 
 def wall_clips(variant, seed, **params):
     if variant == "gate":
-        return asm.joint_clips(lambda: wall(variant, seed), 8, 6, "open")
+        return asm.joint_clips(lambda: wall(variant, seed, **params), 8, 6, "open")
     return H.idle(lambda: wall(variant, seed, **params))
 
 
@@ -386,8 +387,8 @@ PROPS = ["runestone", "carved_post", "fire_pit", "drying_rack", "weapon_rack", "
          "anvil", "cauldron", "high_seat", "long_table", "bench", "banner", "well"]
 
 
-def prop(variant="runestone", seed=0):
-    """Village life (see the module doc)."""
+def prop(variant="runestone", seed=0, snow=0.5):
+    """Village life (see the module doc). A runestone wears a cap of snow unless snow is 0."""
     rng = _rng("prop", variant, seed)
     m = _model(f"norse_prop_{variant}_{seed}", "prop")
     b = Mesh()
@@ -402,7 +403,8 @@ def prop(variant="runestone", seed=0):
                                             0.4 / max(hi[2] - lo[2], 0.1)))
             stone = recolour(stone, lambda c, ny, mm: "runestone" if abs(ny) < 0.6 and c[1] > 0.15 else mm)
             b.merge(N.seat(stone, 0.05))
-            b.merge(N.snowcap((0.0, 0.0), 0.35, h - 0.25, 0.1, 7))
+            if snow > 0:
+                b.merge(N.snowcap((0.0, 0.0), 0.35, h - 0.25, 0.1, 7))
         elif variant == "carved_post":
             h = rng.uniform(2.4, 3.2)
             b.merge(cylinder(0.22, 0.2, h, "knotwork", 8, "y", (0.0, h / 2, 0.0)))
@@ -563,12 +565,12 @@ def prop(variant="runestone", seed=0):
     return m
 
 
-def prop_clips(variant, seed):
+def prop_clips(variant, seed, **params):
     if variant == "fire_pit":
-        return asm.joint_clips(lambda: prop(variant, seed), 6, 12, "burn")
+        return asm.joint_clips(lambda: prop(variant, seed, **params), 6, 12, "burn")
     if variant == "banner":
-        return asm.joint_clips(lambda: prop(variant, seed), 8, 6, "wave")
-    return H.idle(lambda: prop(variant, seed))
+        return asm.joint_clips(lambda: prop(variant, seed, **params), 8, 6, "wave")
+    return H.idle(lambda: prop(variant, seed, **params))
 
 
 # --------------------------------------------------------------------------- boats
@@ -743,12 +745,14 @@ def patch(variant="village", seed=0, size=48.0, density=1.0):
 
 
 _LEN = {"length": Param(0.0, 0.0, 40.0, "palisade or fence length in metres (0: 6 m)")}
+_SNOW = Param(0.5, 0.0, 1.0, "how much snow has settled on it (0: none)")
 register("norse", "building", building, BUILDINGS, ("norse", "building", "frost", "medieval"), LAYOUT,
          doc="longhouse, great hall, pit hut, storehouse on stilts, smithy, boathouse and watchtower",
          params={"snow": Param(0.5, 0.0, 1.0, "how much snow lies on the roofs")})
-register("norse", "wall", wall, WALLS, ("norse", "wall", "frost"), LAYOUT, clips=wall_clips, params=_LEN,
+register("norse", "wall", wall, WALLS, ("norse", "wall", "frost"), LAYOUT, clips=wall_clips,
+         params=dict(_LEN, snow=_SNOW),
          doc="a palisade of sharpened stakes, a gate with log towers, a wattle fence")
-register("norse", "prop", prop, PROPS, ("norse", "prop", "frost"), LAYOUT, clips=prop_clips,
+register("norse", "prop", prop, PROPS, ("norse", "prop", "frost"), LAYOUT, clips=prop_clips, params={"snow": _SNOW},
          doc="runestone, carved post, fire pit, drying rack, weapon and shield racks, barrels, loom, anvil, "
              "cauldron, high seat, long table, bench, banner, well")
 register("norse", "boat", boat, BOATS, ("norse", "boat", "vehicle"), LAYOUT,

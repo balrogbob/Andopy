@@ -36,6 +36,7 @@ STYLE_TEMP = {
     "temperate": 13, "autumn": 7, "highlands": 4, "coast": 14, "desert": 40, "arctic": -12, "swamp": 19,
     "barren": -4, "rust": -25, "volcanic": 36, "toxic": 33, "crystal": -9, "frozen": -20, "prehistoric": 26,
     "horror": 6, "cybernetic": 10, "robotic": 8, "humanoid": 14, "dust": 30,
+    "jungle": 28, "wasteland": 34,
 }
 SKY_SUN = {"day": 1.0, "dawn": 0.4, "dusk": 0.35, "night": 0.0, "overcast": 0.35, "storm": 0.15}
 SUIT = 15.0          # degrees a spacesuit keeps out, on planet landings
@@ -57,7 +58,9 @@ def level_temp(level, env):
         temp = float(BIOME_TEMP[land["biome"]])
     else:
         gen = (getattr(level, "spec", None) or {}).get("generator") or {}
-        style = gen.get("variant") if str(gen.get("asset", "")).startswith("region/") else None
+        style = None
+        if str(gen.get("asset", "")).startswith("region/"):     # left to its default: the ground it was built with
+            style = gen.get("variant") or (meta.get("region") or {}).get("style")
         temp = float(STYLE_TEMP.get(style, 13))
     if weather in ("snow", "blizzard"):
         temp = min(temp, -4.0 if weather == "snow" else -12.0)

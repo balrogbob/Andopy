@@ -3312,6 +3312,55 @@ def test_undo():
     check("undo: the space designer sees it", side.get("undone"), side)
 
 
+SETTING = '''
+import os
+from andopy_gui import gl, imgui
+from andopy_gui.maker import project, runtime
+p = project.new(os.path.join(%(work)r, "settings"), title="Settings")
+p.data["levels"] = [project.new_level(e, "region/" + e, None, 3, {"size": 128}) for e in %(eras)r]
+view = gl.window(p.title)
+ui = imgui.Renderer(view)
+game = runtime.Game(p, view, ui, editor=True)
+gl.run(view, game.frame)
+'''
+
+
+def test_settings():
+    """Region levels of the newer settings: offered, playable, and with foes, weapons and air to suit."""
+    from procibattle import encounters, gear, region, regioneras, rpg
+    from andopy_gui.maker import climate, loot
+    offered = {a for a, _ in proj.LEVEL_ASSETS}
+    check("settings: every region setting is a choice", {f"region/{e}" for e in region.ERAS} <= offered)
+    check("settings: every ground has its temperature", set(region.STYLES) <= set(climate.STYLE_TEMP))
+    eras = list(regioneras.ERAS)
+    check("settings: weapons are given on purpose", all(e in gear.ERA_ALIASES for e in eras))
+    seen = {}
+
+    def look(view, g):
+        game = g["game"]
+        era = game.spec["name"]
+        if game.state != "play" or era in seen:
+            return
+        foes = [e for e in game.entities if e.kind == "enemy"]
+        seen[era] = dict(state=game.state, foes=len(foes), gear=loot.era_for(game),
+                         names=sorted({e.model["variant"] for e in foes if e.model}),
+                         temp=climate.level_temp(game.level, game.spec["environment"]),
+                         errors=list(game.scripts.errors))
+        if len(seen) < len(eras):
+            game.start_level(len(seen))
+
+    frames = 40 * len(eras)
+    harness.run(program("play_settings.py", SETTING % {"work": WORK, "eras": eras}), frames=frames,
+                size=(480, 300), script={k: [look] for k in range(5, frames)})
+    for era in eras:
+        s = seen.get(era, {})
+        check(f"settings: {era} plays", s.get("state") == "play" and s.get("foes", 0) > 0 and not s.get("errors"), s)
+        check(f"settings: {era} has its own foes and arms",
+              bool(s.get("names")) and s.get("gear") == gear.era_of(era)
+              and set(s["names"]) <= {rpg.enemy(v)["model"]["variant"] for v in encounters.POOLS[era]}, s)
+    check("settings: the jungle is hot", (seen.get("jungle", {}).get("temp") or 0) > 24, seen.get("jungle"))
+
+
 def test_venues():
     """The newer buildings as levels: all are real assets, and a prison has foes inside and an exit past them."""
     from procibattle import registry
@@ -4290,7 +4339,8 @@ def main():
               test_rpg2d, test_editor_rpg2d, test_space, test_space_trade, test_space_carrier, test_titan,
               test_editor_space, test_export, test_example,
               test_saves, test_saves_3d, test_saves_blocks, test_saves_command, test_saves_rpg2d,
-              test_saves_space, test_undo, test_venues, test_tower_rules, test_tower_play, test_tower_mouse,
+              test_saves_space, test_undo, test_venues, test_settings, test_tower_rules, test_tower_play,
+              test_tower_mouse,
               test_saves_tower, test_editor_tower, test_racing_rules, test_racing_play, test_saves_racing,
               test_editor_racing, test_platformer_rules, test_platformer_play, test_saves_platformer,
               test_editor_platformer):

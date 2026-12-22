@@ -93,6 +93,9 @@ LEVEL_ASSETS = [
     ("walkable/orbital", "Orbital habitat"), ("walkable/titan", "Titan decks"),
     ("arena/interior", "RTS arena"), ("interior/room", "Room"), ("region/medieval", "Medieval region"),
     ("region/western", "Western region"), ("region/modern", "Modern region"), ("region/cyber", "Cyber region"),
+    ("region/norse", "Norse region"), ("region/classical", "Classical region"), ("region/eastern", "Eastern region"),
+    ("region/bazaar", "Bazaar region"), ("region/steampunk", "Steampunk region"), ("region/gothic", "Gothic region"),
+    ("region/wasteland", "Wasteland region"), ("region/jungle", "Jungle region"),
     ("region/alien", "Alien settlement"), ("landing/site", "Planet landing site"),
     ("voxel/world", "Voxel world (blocks)"),
 ]

@@ -40,7 +40,7 @@ another world: `presets.contact(race="robotic", era="space", world=7)` gives the
 Outdoor levels (regions, planet landing sites, sports grounds) have a climate (`game.climate`, from
 `andopy_gui.maker.climate`; None indoors and in voxel worlds, which have `game.block_ice` instead):
 - `environment["temp"]`: the air in C, or `"auto"`: a landing site's biome (an ice moon -16, a desert
-  46, lava fields 58...), a region's style (arctic -12, frozen -20, desert 40...), colder in snow.
+  46, lava fields 58...), a region's style (arctic -12, frozen -20, desert 40, jungle 28...), colder in snow.
 - `environment["surface"]` (`"auto"`: when below 3 C or wet; `"on"`, `"off"`): snow piles up and
   packs down, still water (triangles of a `water` material) freezes, rain freezes to glaze, warm lights
   melt it, all in native code (`andopy_surface`, see the andopy-surface guide). Cold levels start
@@ -468,7 +468,9 @@ the `Run`.
   - `name`
   - `generator`: `{"asset", "variant", "seed", "params"}`, any level asset (`project.LEVEL_ASSETS`:
     dungeon/dungeon, castle/castle, tomb/tomb, walkable/mall, arena/interior, region/medieval,
-    landing/site, voxel/world, ...). `params` are the asset's registry params. `voxel/world` is a world
+    landing/site, voxel/world, ...). Regions come as medieval, western, modern, cyber, norse, classical,
+    eastern, bazaar, steampunk, gothic, wasteland and jungle; the variant is the ground (temperate, arctic,
+    desert, jungle, wasteland...; None is the one that suits the setting). `params` are the asset's registry params. `voxel/world` is a world
     of 1 m blocks (andopy_voxel): variant hills, islands, mountains, plains or forest, params
     `{"size": "small"|"medium"|"large"}`; walkers step up a block at a time, foes and chests go on the
     surface, and the level's `voxels` is the andopy_voxel.World (scripts can `set` blocks in it, then

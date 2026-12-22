@@ -1927,13 +1927,14 @@ SALVAGE_COLOURS = {
     # steam and sparks (unlit)
     "furnace_glow": (255, 130, 40), "aether_glow": (100, 240, 220), "tesla_arc": (190, 160, 255),
 }
-SALVAGE_SLOTS = SALVAGE_SHARED + list(SALVAGE_COLOURS)
+SALVAGE_NATURE = ["grass", "leaves", "water"]   # for what grows round a town built into this atlas (region.LAYOUTS)
+SALVAGE_SLOTS = SALVAGE_SHARED + list(SALVAGE_COLOURS) + SALVAGE_NATURE
 
 
 def _salvage_colours():
     out = {}
     for lay in LAYOUTS.values():
-        out.update({k: v for k, v in lay.colours.items() if k in SALVAGE_SHARED and k not in out})
+        out.update({k: v for k, v in lay.colours.items() if k in SALVAGE_SHARED + SALVAGE_NATURE and k not in out})
     out.update(SALVAGE_COLOURS)
     return out
 
