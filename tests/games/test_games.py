@@ -328,6 +328,54 @@ def test_creatures_viewmodels_lod_and_more():
     check("the tavern's floor leads from the door to the bar", path)
 
 
+def test_cockpits():
+    """Every family of cockpit seen from its seat, far from the origin and leaning; a picture on a screen; the
+    camera's own lens back after."""
+    from procibattle.kits import cockpits
+    seats = [("cockpit/car", "sports", {"steer": 0.7, "speed": 30.0}), ("cockpit/truck", "digger", {}),
+             ("cockpit/aircraft", "tourer", {"roll": 0.4, "altitude": 900.0}), ("cockpit/train", "steam", {}),
+             ("cockpit/boat", "trawler", {"steer": -0.5}), ("cockpit/mech", "titan", {"hull": 0.4}),
+             ("cockpit/spacecraft", "shuttle", {"throttle": 0.8})]
+
+    def inside(r, cab, values):
+        scene.clear((0.0, 1.0, 0.0, 1.0))
+        cab.draw(r, values)
+
+    away = procgen.yaw_matrix(4000.0, 60.0, -3000.0, 130.0) @ scene.rotate_z(12.0)
+    render(scene.Camera(), lambda r: None)                      # a GL context first, as a program's window gives it
+    for name, variant, values in seats:
+        cab = procgen.Cockpit(name, variant)
+        cam = scene.Camera(position=(0, 3, 9), target=(0, 0, 0), fov=61, far=300)
+        images = []
+        for m in (np.eye(4, dtype=np.float32), away):
+            cab.seat(cam, m, at=cab.eye)
+            images.append(render(cam, lambda r: inside(r, cab, values), (192, 108)).astype(int))
+        sky = [((i[..., 1] > 200) & (i[..., 0] < 60) & (i[..., 2] < 60)) for i in images]
+        check(f"{name}: a cab round a way to look out", 0.08 < sky[0].mean() < 0.9, sky[0].mean())
+        check(f"{name}: just as steady kilometres away", (sky[0] != sky[1]).mean() < 0.01, (sky[0] != sky[1]).mean())
+        still = sum(1 for n in cab.rig.parts if n != "still")
+        check(f"{name}: drawn in few pieces", still <= len(cab.model.meta["drives"]) + len(cab.model.meta["screens"]),
+              still)
+        cab.leave(cam)
+        check(f"{name}: the camera's lens is given back", cam.fov == 61 and tuple(cam.up) == (0.0, 1.0, 0.0))
+    cab = procgen.Cockpit("cockpit/mech", "titan")
+    pink = scene.Texture(np.full((8, 8, 4), (255, 0, 255, 255), np.uint8))
+    count = {}
+    for shown in (None, {"radar": pink, "nothing_here": pink}):
+        cab.seat(cam, np.eye(4, dtype=np.float32))
+        i = render(cam, lambda r: cab.draw(r, pictures=shown), (192, 108)).astype(int)
+        count[shown is not None] = int(((i[..., 0] > 180) & (i[..., 1] < 60) & (i[..., 2] > 180)).sum())
+    check("a picture of the game's own on a screen", count[False] == 0 and count[True] > 100, count)
+    check("the cockpit that goes with a car", procgen.Cockpit(procgen.build("racing/car", "kart", 1)).model.meta[
+        "variant"] == "kart")
+    try:
+        procgen.Cockpit("boats/boat", "canoe")
+        refused = False
+    except ValueError:
+        refused = True
+    check("a canoe has none, and says so", refused and cockpits.suits("boats/boat", "canoe") is None)
+
+
 def test_sound_without_audio():
     data = procgen.samples("coin", 1)
     check("sounds are generated as samples", data.ndim >= 1 and len(data) > 1000)
@@ -2820,7 +2868,27 @@ def test_apexridge_racing():
         seen["bumper"] = game.cam.position[1] > game.player.pos[1]
         g["tapped"].add("c")
         game.step(1 / 30)
-        seen["view"] = game.view == 0
+        g["tapped"].discard("c")
+        seen["inside"] = g["VIEWS"][game.view]
+        g["keys"].update({"right", "up"})
+        for _ in range(6):
+            game.step(1 / 30)
+        g["keys"].difference_update({"right", "up"})
+
+    def out(view, g):
+        """Out of the cockpit again, once it has been drawn: the eyes were in the car, the wheel turned."""
+        game, cab = g["game"], g["game"].cab
+        me = game.player
+        eye = game.cam.position - me.pos
+        d = game.cam.target - game.cam.position
+        ahead = float(d[0] * math.sin(me.yaw) + d[2] * math.cos(me.yaw)) / float(np.linalg.norm(d))
+        turned = cab.kit.state(cab.model, steer=1.0)
+        seen["seat"] = (float(np.linalg.norm(eye)) < 1.5, ahead > 0.9, game.cam.fov == cab.model.meta["fov"],
+                        bool(turned) and turned != cab.kit.state(cab.model, steer=-1.0))
+        g["tapped"].add("c")
+        game.step(1 / 30)
+        g["tapped"].discard("c")
+        seen["view"] = (game.view, game.cam.fov, tuple(game.cam.up)) == (0, 68, (0.0, 1.0, 0.0))
 
     def reset(view, g):
         game = g["game"]
@@ -2853,9 +2921,10 @@ def test_apexridge_racing():
 
     r = harness.run("apexridge_racing.py", frames=44, size=(960, 600),
                     save={4: shot("racing_intro.png"), 7: shot("racing_lights.png"), 12: shot("racing_chase.png"),
-                          20: shot("racing_bumper.png"), 42: shot("racing_results.png")},
-                    script={3: [start], 5: [skip], 6: [lights], 8: [go], 14: [steer], 22: [views], 26: [reset],
-                            30: [finish]})
+                          20: shot("racing_bumper.png"), 23: shot("racing_cockpit.png"),
+                          42: shot("racing_results.png")},
+                    script={3: [start], 5: [skip], 6: [lights], 8: [go], 14: [steer], 22: [views], 25: [out],
+                            26: [reset], 30: [finish]})
     if os.environ.get("ANDOPY_TEST_VERBOSE"):
         print(seen)
     check("racing ran", r.frames == 44)
@@ -2870,6 +2939,8 @@ def test_apexridge_racing():
     check("racing: lights out and away", seen.get("go") and seen.get("moving"))
     check("racing: steering right turns right", seen.get("steered"))
     check("racing: the bumper camera and C to change it", seen.get("bumper") and seen.get("view"))
+    check("racing: the cockpit seats you in the car, and C gives the camera its own lens again",
+          seen.get("inside") == "cockpit" and seen.get("seat") == (True, True, True, True), seen.get("seat"))
     check("racing: reset puts you back on the track", seen.get("reset"))
     check("racing: P pauses and resumes", seen.get("paused") and seen.get("resumed"))
     check("racing: everyone finishes, then the results", seen.get("results") == ("results", 4, True)
@@ -2881,7 +2952,7 @@ def test_apexridge_racing():
     check("racing radio: and your place at the flag", any(w == "Pit wall" and line in flag
                                                           for w, line in seen.get("flag", (0, []))[1]))
     for name in ("racing_intro.png", "racing_lights.png", "racing_chase.png", "racing_bumper.png",
-                 "racing_results.png"):
+                 "racing_cockpit.png", "racing_results.png"):
         check(f"racing: {name} is drawn", busy(shot(name)) > 10)
 
 
@@ -3659,8 +3730,12 @@ def test_saltreach_isles():
         seen.setdefault("heard", []).extend(game.radio.asked)
         seen["traffic"] = all(abs(b.speed) > 1.0 for b in game.traffic)
 
+    def helm(view, g):
+        g["game"].view = g["VIEWS"].index("cockpit")
+
     def heli(view, g):
         game = g["game"]
+        game.view = 0
         game.board("light_heli")
         seen["on_pad"] = game.me.state == "parked" and game.me.altitude < 1.0
         g["keys"].add("w")
@@ -3700,6 +3775,8 @@ def test_saltreach_isles():
         for _ in range(int(3 * 30)):
             game.step(1 / 30)
         g["keys"].discard("right")
+        dials, roll = game.dials(), game.cab.kit.state(game.cab.model, game.dials())
+        seen["dials"] = (dials["roll"] > 0.05, dials["roll_stick"] >= 0, dials["altitude"] > 20, len(roll) > 5)
         seen["hand_right"] = (((game.heading() - h0 + 180) % 360) - 180 < -5, game.me.roll < -5)
         h0 = game.heading()
         g["keys"].add("left")
@@ -3708,6 +3785,16 @@ def test_saltreach_isles():
         g["keys"].discard("left")
         g["keys"].discard("w")
         seen["hand_left"] = ((game.heading() - h0 + 180) % 360) - 180 > 5
+        g["keys"].add("right")
+        for _ in range(int(1.5 * 30)):
+            game.step(1 / 30)
+        g["keys"].discard("right")
+        game.view = g["VIEWS"].index("cockpit")
+
+    def aloft(view, g):
+        game = g["game"]
+        up = game.cam.up
+        seen["leaning"] = (game.cam.fov == game.cab.model.meta["fov"], abs(float(up[1])) < 0.9999)
 
     def crash(view, g):
         game = g["game"]
@@ -3734,9 +3821,12 @@ def test_saltreach_isles():
         seen["resumed"] = g["game"].state == "play"
 
     r = harness.run("saltreach_isles.py", frames=30, size=(960, 600),
-                    save={2: shot("saltreach_menu.png"), 6: shot("saltreach_boat.png"), 10: shot("saltreach_heli.png"),
-                          16: shot("saltreach_floatplane.png"), 24: shot("saltreach_paused.png")},
-                    script={3: [start], 5: [sail], 8: [heli], 12: [floatplane], 14: [by_hand], 18: [crash],
+                    save={2: shot("saltreach_menu.png"), 6: shot("saltreach_boat.png"), 7: shot("saltreach_helm.png"),
+                          10: shot("saltreach_heli.png"), 11: shot("saltreach_rotor.png"),
+                          17: shot("saltreach_cockpit.png"),
+                          13: shot("saltreach_floatplane.png"), 24: shot("saltreach_paused.png")},
+                    script={3: [start], 5: [sail], 7: [helm], 8: [heli], 11: [helm], 12: [floatplane], 14: [by_hand],
+                            18: [aloft, crash],
                             26: [resume]})
     if os.environ.get("ANDOPY_TEST_VERBOSE"):
         print(seen)
@@ -3760,7 +3850,11 @@ def test_saltreach_isles():
     check("saltreach: the boats and the mail plane chatter",
           any(who in ("Gull", "Stubborn", "Bluebell", "Mail plane") for who, _ in seen.get("heard", [])))
     check("saltreach: Control calls the take-off and the mayday", seen.get("airborne_heard") and seen.get("mayday"))
+    check("saltreach: the cockpit leans with the plane, and its dials follow",
+          seen.get("leaning") == (True, True) and seen.get("dials") == (True, True, True, True),
+          (seen.get("leaning"), seen.get("dials")))
     for name in ("saltreach_menu.png", "saltreach_boat.png", "saltreach_heli.png", "saltreach_floatplane.png",
+                 "saltreach_helm.png", "saltreach_rotor.png", "saltreach_cockpit.png",
                  "saltreach_paused.png"):
         check(f"saltreach: {name} is drawn", busy(shot(name)) > 10)
     check("saltreach: the up arrow lifts the floatplane off and climbs", seen.get("hand_climb") == ("flying", True))

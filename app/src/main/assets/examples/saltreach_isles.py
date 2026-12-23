@@ -9,10 +9,12 @@ talks you in, and the boats and the mail plane chatter as they go. The menu can 
 
 Touch: the left thumb is the stick (or the wheel, in a boat); UP and DOWN on the right are the throttle
 (a helicopter's collective); the small arrows at the bottom turn (rudder pedals). AUTO steers for the next
-island (touch the stick to take over again). VIEW changes the camera, II pauses.
+island (touch the stick to take over again). VIEW changes the camera (the last one is from the craft's own
+seat, its instruments and controls working), II pauses.
 Keys: arrows for the stick (up climbs, down dives, left and right bank and turn), W and S for the throttle,
-A and D for the pedals, T for AUTO, C for the camera, P to pause. A floatplane lifts off with the up arrow
-once it is fast enough; a held stick is eased so it can't stall or roll the plane over.
+A and D for the pedals, T for AUTO, C for the camera, Q and E to look aside from the seat, P to pause.
+A floatplane lifts off with the up arrow once it is fast enough; a held stick is eased so it can't stall
+or roll the plane over.
 """
 import math
 import random
@@ -26,7 +28,7 @@ CRAFTS = ["floatplane", "light_heli", "rib", "catamaran", "hydrofoil"]
 CRAFT_NAMES = {"floatplane": "Floatplane", "light_heli": "Helicopter", "rib": "Rigid inflatable",
                "catamaran": "Sailing catamaran", "hydrofoil": "Hydrofoil"}
 WEATHER = {"calm": (1, 4.0, "day"), "breezy": (2, 8.0, "day"), "squally": (4, 13.0, "overcast")}
-VIEWS = ["chase", "far", "high"]
+VIEWS = ["chase", "far", "high", "cockpit"]
 ISLANDS = 5
 SEA = 1700.0                         # half the width of the sea drawn
 GOODS = ["the post", "medicine", "fresh bread", "lamp oil", "fishing nets", "a wedding cake", "seed potatoes",
@@ -150,6 +152,7 @@ class Game:
         self.radio_mode = "voices"
         self.radio = talk.Radio(gap=8.0, priority=RADIO_PRIORITY)
         self.cam = scene.Camera(fov=65, near=0.3, far=3200)
+        self.cab = None                      # the craft's cockpit
         self.loader = None
         self.voices = {}
         self.msg, self.msg_t = "", 0.0
@@ -316,6 +319,9 @@ class Game:
             self.me = craft.Boat(kind, self.sea, pos=isl.berth, heading=yaw, land=self.land_height)
             model = procgen.build("boats/boat", kind, 1)
         self.rig = procgen.Rig(model)
+        if self.cab is not None:
+            self.cab.leave(self.cam)
+        self.cab, self.ctl, self.glance = procgen.Cockpit(model), {}, 0.0
         self.spin, self.cam_eye, self.wreck_t = 0.0, None, None
         engine = (craft.AIRCRAFT.get(kind) or craft.BOATS[kind])["sound"]
         old = self.voices.pop("engine", None)
@@ -403,6 +409,7 @@ class Game:
         self.time += dt
         if took("c") or view_btn.pressed:
             self.view = (self.view + 1) % len(VIEWS)
+            self.cam_eye = None
         if took("p") or took("escape") or pause_btn.pressed:
             self.state = "paused"
             return
@@ -415,7 +422,8 @@ class Game:
                 self.say(f"Back at {self.islands[self.home].name}", 2.5)
             self.fx.step(dt)
             return
-        events = me.step(dt, **self.controls(dt))
+        self.ctl = self.controls(dt)
+        events = me.step(dt, **self.ctl)
         if (isinstance(me, craft.Flight) and me.spec["lands_on"] == "water" and me.state in ("rolling", "landed")
                 and not self.ground(me.pos[0], me.pos[2])[1]):
             me.state = "crashed"                             # floats on the rocks
@@ -590,12 +598,41 @@ class Game:
             j["elevator"] = -controls.get("pitch", 0.0) * 0.3
         return j
 
+    def inside(self):
+        """Seen from the craft's own seat (until it's a wreck)."""
+        return VIEWS[self.view] == "cockpit" and self.wreck_t is None
+
+    def dials(self):
+        """What the cockpit shows. The compass counts right turns up; headings here count left ones."""
+        me, c = self.me, self.ctl
+        v = {"speed": abs(me.speed), "heading": -math.radians(self.heading()), "fuel": 0.7, "temp": 0.5,
+             "pressure": 0.6, "spin": self.spin}
+        if isinstance(me, craft.Flight):
+            power = me.lift if me.cls == "heli" else me.throttle
+            v.update(altitude=me.altitude, climb=float(me.vel[1]), pitch=math.radians(me.pitch),
+                     roll=-math.radians(me.roll), roll_stick=-c.get("roll", 0.0), pitch_stick=c.get("pitch", 0.0),
+                     pedals=-c.get("yaw", 0.0), throttle=power, collective=power, rpm=0.2 + 0.7 * power,
+                     warn=me.state == "stalled")
+        else:
+            v.update(steer=-me.rudder, throttle=me.throttle, rpm=0.12 + 0.8 * abs(me.throttle), sail=me.sail,
+                     wind=-math.radians(me._wind_angle()), warn=me.state == "aground")
+        return v
+
     def camera(self, dt):
+        if self.inside():                                      # Q and E look to the sides
+            glance = (("e" in keys) - ("q" in keys)) * 1.2
+            self.glance += (glance - self.glance) * min(1.0, dt * 6.0)
+            model = self.rig.model
+            high = self.cab.height + (model.meta.get("waterline", 0.0) if isinstance(self.me, craft.Boat) else 0.0)
+            self.cab.seat(self.cam, self.craft_matrix(self.me, model), height=high, turn=self.glance)
+            self.cam_eye = None
+            return
+        self.cab.leave(self.cam)
         p = self.pos()
         yaw = math.radians(self.heading())
         f = np.array([math.sin(yaw), 0.0, math.cos(yaw)])
         size = max(6.0, self.rig.model.meta.get("craft", {}).get("length", 8.0))
-        back, high = {"chase": (2.2, 0.7), "far": (4.5, 1.6), "high": (3.0, 4.0)}[VIEWS[self.view]]
+        back, high = {"chase": (2.2, 0.7), "far": (4.5, 1.6), "high": (3.0, 4.0)}.get(VIEWS[self.view], (2.2, 0.7))
         want = p - f * size * back + np.array([0.0, size * high + 2.0, 0.0])
         if self.cam_eye is None or float(np.linalg.norm(want - self.cam_eye)) > 150.0:
             self.cam_eye = want
@@ -628,9 +665,12 @@ class Game:
         if self.wreck_t is None:
             power = getattr(self.me, "lift", 0.0) if getattr(self.me, "cls", "") == "heli" else self.me.throttle
             self.spin = (self.spin + dt * (6.0 + 50.0 * abs(power))) % (2 * math.pi)
-            self.rig.draw(r, self.craft_matrix(self.me, self.rig.model),
-                          joints=self.joints(self.me, self.rig, self.spin))
+            if not self.inside():
+                self.rig.draw(r, self.craft_matrix(self.me, self.rig.model),
+                              joints=self.joints(self.me, self.rig, self.spin))
         self.fx.draw(r)
+        if self.inside():
+            self.cab.draw(r, self.dials())
         r.end()
 
     def hud(self, f):
@@ -721,7 +761,8 @@ class Game:
         self.radio_mode = names[j]
         _, self.seed = imgui.input_int("seed", self.seed)
         imgui.text_wrapped("Left thumb: stick or wheel. UP and DOWN: throttle (a helicopter's collective). "
-                           "AUTO heads for the next island. Keys: arrows, W/S, A/D, T, C, P.")
+                           "AUTO heads for the next island. Keys: arrows, W/S, A/D, T, C, P, "
+                           "and Q/E to look aside in the cockpit.")
         controls.option(ctl)
         CUPS.menu()
         go = imgui.button("Set off", (-1, 48))

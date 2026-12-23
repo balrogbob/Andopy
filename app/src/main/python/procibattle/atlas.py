@@ -2546,3 +2546,66 @@ CIVIC = register_layout(Layout(
              "tread_plate", "roll_shutter", "lockers", "hazard", "stained_glass", "periodic_chart",
              "painting_land", "painting_abstract", "racking", "dartboard", "pub_carpet", "bottles", "server_rack"},
     cutout={"chainlink", "cell_bars"}))
+
+
+# --------------------------------------------------------------------------- cockpit (the cockpits kit)
+
+COCKPIT_SHARED = [
+    "metal", "gunmetal", "steel", "chrome", "brass", "copper", "iron", "cast_iron", "boiler_iron", "brushed_alu",
+    "carbon", "glass", "glow", "rubber", "hazard", "tread_plate", "grate_floor", "plate_bolted", "bulkhead",
+    "space_floor", "pipe_run", "cable_bundle", "hydraulic", "vent_slats", "frame_dark", "heat_sink",
+    "leather", "leather_dark", "leather_quilt", "oak", "dark_wood", "rosewood", "deck_teak", "planks", "rope",
+    "canvas", "sailcloth", "hull_planks", "hull_white", "hull_navy", "hull_plate", "hull_plate_dark", "titan_hull",
+    "air_white", "air_skin", "doped_fabric", "propeller_wood", "tarred", "coal", "fire", "white_paint",
+    "car_red", "car_blue", "car_white", "car_black", "car_yellow", "car_silver", "car_green", "car_orange",
+    "car_cream", "car_maroon", "matte_olive", "race_red", "race_blue", "race_green", "race_orange",
+    "race_purple", "race_silver", "mech_white", "mech_grey", "mech_olive", "mech_sand", "mech_navy", "mech_red",
+    "mech_orange", "mech_black", "mech_camo", "mech_snow",
+    "loco_green", "loco_red", "loco_black", "loco_blue", "loco_maroon", "diesel_yellow", "diesel_blue", "diesel_red",
+    "electric_white", "dump_yellow", "steam", "radar_screen", "chart_screen", "sea_chart", "star_chart", "holo",
+    "lamp_white", "lamp_red", "lamp_amber", "lamp_green", "lamp_blue", "reactor_core", "flight_suit",
+    "cloth_navy", "cloth_brown", "cloth_white", "skin_light", "skin_tan", "skin_brown", "skin_deep",
+]
+
+# the cockpits kit's own (cockpittex.py)
+COCKPIT_COLOURS = {
+    "dial_dark": (24, 24, 26), "dial_cream": (232, 222, 196), "dial_race": (240, 240, 238), "dial_aero": (18, 18, 20),
+    "dial_alt": (18, 18, 20), "dial_brass": (236, 228, 204), "dial_lit": (90, 220, 240), "compass_card": (22, 24, 30),
+    "horizon_sky": (70, 140, 210), "horizon_ground": (116, 78, 44),
+    "dash_black": (44, 44, 47), "dash_tan": (166, 128, 88), "dash_grey": (112, 114, 118), "dash_red": (128, 30, 32),
+    "burr_walnut": (142, 82, 42), "panel_black": (40, 41, 44), "panel_grey": (120, 124, 126),
+    "cockpit_green": (122, 136, 92), "headlining": (206, 202, 192), "cab_carpet": (52, 50, 50),
+    "door_card": (62, 60, 60), "suede_black": (42, 40, 42),
+    "seat_black": (42, 42, 44), "seat_tan": (170, 122, 76), "seat_grey": (110, 112, 116), "seat_blue": (54, 72, 112),
+    "belt_red": (176, 34, 34), "belt_grey": (112, 114, 112), "rubber_mat": (52, 52, 54), "quilted_steel": (190, 194, 198),
+    "glove_black": (40, 40, 42), "glove_tan": (150, 108, 68), "glove_white": (226, 226, 222),
+    "switch_row": (52, 54, 58), "breaker_panel": (62, 66, 70), "button_pad": (22, 24, 28), "dash_vent": (44, 44, 48),
+    "speaker_grille": (70, 70, 74),
+    "lens_red": (74, 20, 18), "lens_green": (18, 58, 30), "lens_amber": (82, 56, 18), "lens_blue": (20, 40, 76),
+    "screen_off": (16, 20, 26), "screen_map": (90, 190, 250), "screen_engine": (90, 220, 150),
+    "screen_target": (110, 240, 130), "screen_status": (90, 230, 140), "screen_sounder": (20, 50, 110),
+    "screen_flight": (60, 130, 210), "hud_glow": (120, 255, 150), "hud_amber": (255, 180, 70),
+}
+
+COCKPIT_SLOTS = COCKPIT_SHARED + list(COCKPIT_COLOURS)
+
+
+def _cockpit_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in COCKPIT_SHARED and k not in out})
+    out.update(COCKPIT_COLOURS)
+    return out
+
+
+COCKPIT = register_layout(Layout(
+    "cockpit", COCKPIT_SLOTS, 8, 20, _cockpit_colours(),
+    unlit={"glow", "fire", "lamp_white", "lamp_red", "lamp_amber", "lamp_green", "lamp_blue", "holo", "reactor_core",
+           "radar_screen", "chart_screen", "star_chart", "dial_lit", "button_pad", "screen_off", "screen_map",
+           "screen_engine", "screen_target", "screen_status", "screen_sounder", "screen_flight", "hud_glow",
+           "hud_amber"},
+    graphic={"hazard", "dial_dark", "dial_cream", "dial_race", "dial_aero", "dial_alt", "dial_brass", "dial_lit",
+             "compass_card", "horizon_sky", "horizon_ground", "switch_row", "breaker_panel", "button_pad",
+             "dash_vent", "lens_red", "lens_green", "lens_amber", "lens_blue", "screen_map", "screen_engine",
+             "screen_target", "screen_status", "screen_sounder", "screen_flight", "radar_screen", "chart_screen",
+             "sea_chart", "star_chart"}))

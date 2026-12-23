@@ -490,6 +490,14 @@ quietly do nothing (the conductor still runs). Sounds and atlases are cached on 
 - `staff = procgen.Viewmodel("fps/magic", "staff", seed=2)`: `staff.play("cast")`, `staff.update(dt,
   moving)`, `staff.busy` while a clip plays, `staff.draw(r)` last (over everything, at the camera), and
   `staff.socket(r, "focus")` for where a bolt starts. Use `scene.Camera(near=0.03)`.
+- `cab = procgen.Cockpit(vehicle_model)`: the view from a vehicle's own seat (cars, trucks, planes, helicopters,
+  boats, trains, mechs, titans, spacecraft), or `procgen.Cockpit("cockpit/car", "gt")` by name (car, truck,
+  aircraft, boat, train, mech, spacecraft). Each frame `cab.seat(camera, matrix, turn=0.0)` with the vehicle's
+  matrix, draw the world without the vehicle, then last `cab.draw(r, speed=41.0, rpm=0.6, steer=0.3)`;
+  `cab.leave(camera)` when the view changes. `cab.values` lists what it shows: right and nose up are positive,
+  m/s, metres and radians, the rest 0..1. An Andopy yaw grows to the left, so `heading=-yaw`.
+  `pictures={"map": texture}` puts a `scene.Texture` on a screen (`cab.model.meta["screens"]`). ValueError when
+  nothing goes with the vehicle (a canoe). `apexridge_racing.py` and `saltreach_isles.py` use it.
 - `procgen.Lod(model, ratios=(1, 0.45, 0.2), distances=(40, 90), rig=True)` draws fewer triangles far
   away; build the chain once with `procgen.lod_chain(model)` and pass `chain=` to share it.
 - `procgen.wreck(model, seed)` is a burnt, broken copy for destroyed vehicles and buildings.

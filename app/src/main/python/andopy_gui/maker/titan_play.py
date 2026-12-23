@@ -8,7 +8,7 @@ between them, take the command chair on the bridge to pilot it, and get up again
 Aboard, the decks are a maker project (aboard_project): one third-person level per deck, each with a start
 in its lift lobby, the lift's controls in the car (a "lift" entity: USE picks the deck) and crew at their
 posts; the bridge starts by the command chair, a "seat" entity. Taking the seat (F, or USE) hands over to the
-pilot's view (Pilot): the titan on open ground, seen from behind (chase) or from its bridge (V). W/S walk,
+pilot's view (Pilot): the titan on open ground, seen from behind (chase) or the pilot's own seat (V). W/S walk,
 A/D turn, Space (or FIRE) fires at the walkers coming over the hills, F (or STAND) gets up: back on the
 bridge, standing by the chair. Esc on the decks opens a pause menu.
 """
@@ -151,7 +151,9 @@ class Pilot:
         w = self.height * 0.1        # clear of the head, the chest and the shoulders round it
         near = pts[(np.abs(pts[:, 0] - s[0]) < w) & (np.abs(pts[:, 1] - s[1]) < w)]
         front = float(near[:, 2].max()) if len(near) else float(s[2])
-        self.bridge_eye = np.array([s[0], s[1], front + self.height * 0.03, 1.0])
+        self.bridge_eye = np.array([s[0], s[1], front + self.height * 0.03])
+        self.cab = procgen.Cockpit(model)
+        self.stride = (0.0, 0.0)               # the walk and turn sticks, for the cockpit
         yield 0.7, "Sending the walkers"
         self.foe_rigs = [procgen.Rig(procgen.build("mech/walker", v, seed + k), team="red")
                          for k, v in enumerate(FOES)]
@@ -227,6 +229,11 @@ class Pilot:
         h = math.radians(self.heading)
         return np.array([math.sin(h), 0.0, math.cos(h)], dtype=np.float32)
 
+    def _ahead(self, foe):
+        """Is a walker in front of the titan?"""
+        d, f = np.array([foe.x - self.x, foe.z - self.z]), self.forward()
+        return d[0] * f[0] + d[1] * f[2] > 0.97 * math.hypot(*d)
+
     def fire(self):
         if self.fire_t < self.reload or self.down_t > 0:
             return
@@ -287,6 +294,7 @@ class Pilot:
             ahead = keys.axis(("s", "down"), ("w", "up")) - sy
             turn = keys.axis(("a", "left"), ("d", "right")) + sx
             ahead, turn = max(-1.0, min(1.0, ahead)), max(-1.0, min(1.0, turn))
+            self.stride = (ahead, turn)
             self.heading = (self.heading - turn * 14.0 * dt) % 360.0   # right is +turn: yaw falls, as elsewhere
             if abs(ahead) > 0.15:
                 speed = self.walk_speed * (ahead if ahead > 0 else ahead * 0.5)
@@ -355,11 +363,13 @@ class Pilot:
         f = self.forward()
         H = self.height
         if VIEWS[self.view_k] == "bridge":
-            eye = (np.asarray(self.matrix(), dtype=np.float32) @ self.bridge_eye.astype(np.float32))[:3]
-            self.cam.position = eye
-            self.cam.target = eye + f * 200.0 + np.array([0.0, -40.0, 0.0])
+            sway = 0.0
+            if self.clip == "walk":            # the head rolls with the stride
+                sway = 0.02 * math.sin(self.clip_t / max(0.1, self.rig.clip_length("walk")) * math.tau)
+            self.cab.seat(self.cam, self.matrix() @ scene.rotate_z(math.degrees(sway)), at=self.bridge_eye, nod=-0.06)
             self.eye = None
             return
+        self.cab.leave(self.cam)
         want = p - f * H * 1.5 + np.array([0.0, H * 1.1, 0.0])
         if self.eye is None:
             self.eye = want
@@ -379,7 +389,9 @@ class Pilot:
         self.sky.draw(r)
         self.backdrop.draw(r, scene.translate(0.0, -6.0, 0.0))
         self.terrain.draw(r)
-        self.rig.draw(r, self.matrix(), clip=self.clip, time=self.clip_t)
+        inside = VIEWS[self.view_k] == "bridge"
+        if not inside:
+            self.rig.draw(r, self.matrix(), clip=self.clip, time=self.clip_t)
         for e in self.foes:
             m = procgen.yaw_matrix(e.x, self.ground(e.x, e.z), e.z, e.yaw, e.size)
             if e.alive:
@@ -387,6 +399,13 @@ class Pilot:
             else:
                 e.rig.draw(r, m, clip="die", time=e.dead_t, tint=(0.4, 0.4, 0.4, 1))
         self.fx.draw(r)
+        if inside:
+            ahead, turn = self.stride
+            hull = self.hull / self.max_hull
+            self.cab.draw(r, speed=abs(ahead) * self.walk_speed, walk=ahead, strafe=turn, roll_stick=turn,
+                          pitch_stick=-ahead, hull=hull, power=min(1.0, self.fire_t / self.reload),
+                          heat=max(0.1, 0.9 - self.fire_t * 0.2), warn=hull < 0.35 or self.down_t > 0,
+                          lock=any(e.alive and self._ahead(e) for e in self.foes))
         r.end()
 
     def hud(self, f):

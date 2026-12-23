@@ -5,8 +5,9 @@
     gl.run(view, game.frame)
 
 A flight round the track first (tap or press a key to skip it), five lights, then the race. Touch: steer with the
-left thumb; GAS and BRAKE on the right (hold BRAKE when stopped to reverse); VIEW changes the camera, RESET puts
-you back on the track. With a keyboard: arrows or WASD, C for the camera, R to reset, P to pause, Esc for the menu.
+left thumb; GAS and BRAKE on the right (hold BRAKE when stopped to reverse); VIEW changes the camera (chase, far,
+bumper, cockpit), RESET puts you back on the track. With a keyboard: arrows or WASD, C for the camera, Q and E to
+look aside in the cockpit, R to reset, P to pause, Esc for the menu.
 
 Scripts may have these hooks, called with this Racing (game.meet is the racing.Meet: me, racers, standings(),
 laps, track; a car has pos, vel, speed, laps, place, name): on_start(game), on_track(game, track) as each race is
@@ -22,7 +23,7 @@ import numpy as np
 from andopy_gui import imgui, procgen, scene, talk
 from andopy_gui.maker import racing, stages
 
-VIEWS = ("chase", "far", "bumper")
+VIEWS = ("chase", "far", "bumper", "cockpit")
 SKY = {"circuit": "day", "street": "dusk", "oval": "dusk", "kart": "day", "rally": "overcast"}      # for "auto"
 SOFT = ("dirt", "gravel", "lawn", "sand")
 GEARS = 6
@@ -121,6 +122,8 @@ class Racing(stages.Stages):
             d = meet.info[id(r)]
             rigs.append(procgen.Rig(procgen.build("racing/car", meet.kind, 0, paint=d["paint"], number=d["number"])))
         out["meet"], out["rigs"] = meet, rigs
+        yield 0.93, "Fitting the cockpit"
+        out["cab"] = procgen.Cockpit(rigs[meet.racers.index(meet.me)].model)
         yield 0.95, "Choosing the weather"
         wx = spec["weather"]
         out["weather"] = procgen.Weather(wx, seed, box=(70.0, 26.0, 70.0), limit=600) if wx != "none" else None
@@ -138,6 +141,7 @@ class Racing(stages.Stages):
         from procibattle import cutscene, voices
         self.stopped()
         self.__dict__.update(made)
+        self.revs, self.gear, self.glance = 0.15, 1, 0.0
         meet, spec = self.meet, self.list()[self.index]
         self.races += 1
         for r in meet.racers:
@@ -222,6 +226,7 @@ class Racing(stages.Stages):
             self.paused = not self.paused
         if k.tap("c") or self.view_btn.pressed:
             self.view_k = (self.view_k + 1) % len(VIEWS)
+            self.cab.leave(self.cam)
         if self.menu_btn.pressed:
             self.menu_open = True
         if (k.tap("r") or self.reset_btn.pressed) and self.meet.started:
@@ -284,6 +289,7 @@ class Racing(stages.Stages):
         rev = frac * GEARS - gear                              # 0..1 through each gear
         if not self.meet.started:
             rev, gear = 0.15 + 0.7 * self.pedals[0], 0
+        self.revs, self.gear = rev, gear + 1
         if v.get("engine") is not None:
             v["engine"].pitch = 0.55 + rev * 0.75 + gear * 0.06
             v["engine"].volume = 0.0 if quiet else 0.25 + 0.3 * self.pedals[0]
@@ -376,6 +382,12 @@ class Racing(stages.Stages):
             self.cam.position, self.cam.target = eye, eye + d * 12.0 + (0, -0.6, 0)
             self.cam_eye = None
             return
+        if mode == "cockpit":                                   # Q and E glance to the sides
+            glance = self.keys.axis(("q",), ("e",)) * 1.2
+            self.glance += (glance - self.glance) * min(1.0, dt * 9.0)
+            self.cab.seat(self.cam, self._place(me), turn=self.glance)
+            self.cam_eye = None
+            return
         back, high = (7.5, 2.6) if mode == "chase" else (13.0, 5.0)
         want = me.pos - d * back + (0, high, 0)
         if self.cam_eye is None:
@@ -386,9 +398,16 @@ class Racing(stages.Stages):
         self.cam.position = self.cam_eye
         self.cam.target = me.pos + d * 5.0 + (0, 1.1, 0)
 
+    @staticmethod
+    def _place(car):
+        pitch, roll = car.pitch_roll()
+        return (procgen.yaw_matrix(*car.pos, math.degrees(car.yaw)) @ scene.rotate_x(math.degrees(pitch))
+                @ scene.rotate_z(math.degrees(roll)))
+
     def draw_world(self, f):
         r, m = procgen.renderer(), self.meet
         wide = self.intro is not None                          # the flyover sees the whole track
+        inside = VIEWS[self.view_k] == "cockpit" and not wide
         if wide:
             self.intro.update(self.cam, 0.0 if self.menu_open else min(f.dt, 0.05))
         self.cam.far = 2600.0 if wide else 900.0
@@ -410,18 +429,20 @@ class Racing(stages.Stages):
             statics[m.lights].draw(r, at)
         self.marks.draw(r)
         for car, rig in zip(m.racers, self.rigs):
-            if car is m.me and VIEWS[self.view_k] == "bumper" and not wide:
+            if car is m.me and not wide and VIEWS[self.view_k] in ("bumper", "cockpit"):
                 continue
             if float(np.linalg.norm(car.pos - self.cam.position)) > 400:
                 continue
-            pitch, roll = car.pitch_roll()
-            at = (procgen.yaw_matrix(*car.pos, math.degrees(car.yaw)) @ scene.rotate_x(math.degrees(pitch))
-                  @ scene.rotate_z(math.degrees(roll)))
-            rig.draw(r, at, joints={w: car.spin for w in WHEELS},
+            rig.draw(r, self._place(car), joints={w: car.spin for w in WHEELS},
                      turn={"wheel_fl": -car.wheel, "wheel_fr": -car.wheel})
         self.fx.draw(r)
         if self.weather is not None and not wide:
             self.weather.draw(r)
+        if inside:
+            me = m.me
+            self.cab.draw(r, speed=me.speed, rpm=0.12 + 0.85 * self.revs, gear=self.gear, steer=me.steer,
+                          throttle=me.throttle, brake=me.brake, fuel=0.8 - 0.1 * me.laps, temp=0.5, pressure=0.6,
+                          warn=me.wrong > 0.5)
         r.end()
 
     def hud(self, f):

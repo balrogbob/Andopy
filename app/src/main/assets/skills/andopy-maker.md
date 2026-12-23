@@ -312,8 +312,8 @@ titan="warden", seed=0, start="aboard")` (titan: bastion, paladin, warden, serap
 `gl.run(view, cmd.frame)`). Aboard is a maker project (`aboard_project(titan, seed)`): one third-person level
 per deck of procibattle's `walkable/titan` (bridge, war room, weapons control, mess hall, quarters, medbay, head,
 engineering), a `lift` in each lift car, crew at their posts and a `seat` on the command chair. USE on the
-chair hands over to the pilot: the titan on open hills, a chase view or the view from its bridge (V); W/S walk,
-A/D turn, Space or FIRE fires at waves of walkers, F or STAND gets up again, by the chair on the bridge.
+chair hands over to the pilot: the titan on open hills, a chase view or the view from the cockpit in its head
+(V); W/S walk, A/D turn, Space or FIRE fires at waves of walkers, F or STAND gets up again, by the chair on the bridge.
 Example: `ironvale_watch.py`.
 
 ## Space games

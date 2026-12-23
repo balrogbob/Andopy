@@ -3864,11 +3864,17 @@ def test_racing_play():
         for _ in range(90):
             game.step(1 / 60)
         seen["speed"], seen["pedals"] = game.meet.me.speed, game.pedals
+        game.view_k = 3                                                 # from the driver's seat
         harness.touch(view, "up", 860, 420, 2)
         game.keys.held.add("s")
 
     def brake(view, g):
         game = g["game"]
+        me = game.meet.me
+        seen["seat"] = (float(np.linalg.norm(game.cam.position - me.pos)) < 2.0, game.cam.fov)
+        game.keys.tapped.add("c")
+        game.controls(0.0)
+        seen["out"] = (game.view_k, game.cam.fov)
         seen["brake"] = game.pedals[:2]
         game.keys.held.discard("s")
         seen["marks"] = sorted(game.scripts.errors)
@@ -3894,7 +3900,8 @@ def test_racing_play():
 
     r = harness.run(program("play_racing.py", PLAYSTAGES % {"work": WORK, "name": "larkspur", "mod": "racing_play",
                                                             "cls": "Racing"}), frames=70, size=(960, 540),
-                    save={32: shot("maker_racing.png"), 66: shot("maker_racing_end.png")},
+                    save={24: shot("maker_racing.png"), 32: shot("maker_racing_cockpit.png"),
+                          66: shot("maker_racing_end.png")},
                     script={4: [go], 6: [ready], 12: [tap], 14: [tapped], 20: [lights], 26: [drive], 34: [brake],
                             40: [finish], 60: [end]})
     if os.environ.get("ANDOPY_TEST_VERBOSE"):
@@ -3910,7 +3917,9 @@ def test_racing_play():
           and seen["stars"] == {"Pocket Kartway": 3} and seen["unlocked"], seen)
     check("racing: and leads the season", seen.get("season") == ("You", 10), seen)
     check("racing: the scripts ran without errors", seen.get("errors") == [], seen)
-    for name in ("maker_racing.png", "maker_racing_end.png"):
+    check("racing: C steps from the driver's seat back to the chase view", seen.get("seat", (0,))[0]
+          and seen["seat"][1] == 70.0 and seen.get("out") == (0, 68), seen)
+    for name in ("maker_racing.png", "maker_racing_cockpit.png", "maker_racing_end.png"):
         check(f"racing: {name} is drawn", busy(shot(name)) > 10)
 
 
