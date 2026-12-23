@@ -235,6 +235,25 @@ class Static:
             groups.setdefault(_layout(model), []).extend(m.tris)
         return cls(team=team, style=style, _parts=groups)
 
+    @classmethod
+    def copies(cls, model, matrices, team="blue", style="textured"):
+        """One Static of many copies of a model, each placed by a 4x4 matrix (a wood, a crowd of stones): made
+        with numpy, so that hundreds take milliseconds, and drawn in one call."""
+        out = cls(team=team, style=style, _parts={})
+        a = _arrays(model.world_mesh().tris, _layout(model))
+        m = np.asarray(matrices, dtype=np.float32).reshape(-1, 4, 4)
+        if a is None or not len(m):
+            return out
+        rot = m[:, :3, :3].transpose(0, 2, 1)
+        pos = (a["positions"] @ rot + m[:, None, :3, 3]).reshape(-1, 3)
+        nrm = (a["normals"] @ rot).reshape(-1, 3)
+        nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12)
+        out.meshes.append((_layout(model), scene.Mesh(pos, nrm, np.tile(a["uvs"], (len(m), 1)),
+                                                      np.tile(a["colors"], (len(m), 1)))))
+        out.bounds = (pos.min(0), pos.max(0))
+        out.triangles = len(pos) // 3
+        return out
+
     def draw(self, r, matrix=None, tint=(1, 1, 1, 1)):
         for layout, mesh in self.meshes:
             r.draw(mesh, matrix, texture(layout, style=self.style, team=self.team), tint)

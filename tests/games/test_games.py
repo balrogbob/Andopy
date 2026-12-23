@@ -52,6 +52,20 @@ def test_build_and_convert():
     check("kits lists the generators", "dungeon/dungeon" in procgen.kits() and "rts/tank" in procgen.kits())
 
 
+def test_static_copies():
+    """Static.copies places a model like Static.merge does."""
+    model = procgen.build("golf/gear", "bench", 1)
+    places = [scene.translate(3 * k, 0.5, -k) @ scene.rotate_y(40.0 * k) @ scene.scale(1 + k) for k in range(4)]
+    with gl.OffscreenView(16, 16).frame():
+        a = procgen.Static.copies(model, places)
+        b = procgen.Static.merge([(model, m) for m in places])
+        none = procgen.Static.copies(model, [])
+    check("Static.copies matches Static.merge", a.triangles == b.triangles and np.allclose(
+        a.meshes[0][1].positions, b.meshes[0][1].positions, atol=1e-4))
+    check("its bounds too", np.allclose(a.bounds, b.bounds, atol=1e-4))
+    check("no places, no triangles", none.triangles == 0 and not none.meshes)
+
+
 def test_draw_static_and_rig():
     view = gl.OffscreenView(160, 120)
     cam = scene.Camera(position=(7, 5, 9), target=(0, 1.5, 0), fov=50, far=100)
@@ -2983,6 +2997,243 @@ def test_gamepad_sortie():
           and 0.5 < seen["moved"][1] < 3.5, seen)
     check("gamepad: the triggers fire and slow, X bombs", seen["fires"] and seen["slow"] and seen["bomb"] == 1, seen)
     check("gamepad: Start pauses, B resumes", (seen["paused"], seen["resumed"]) == ("paused", "play"), seen)
+
+
+def test_larkmoor_links():
+    """Larkmoor Links: the fly-over, aiming by finger and by key, changing club, the three-press swing, a putt that
+    drops, the card, a rival who plans a shot, a save picked up again, the end and the best rounds; then minigolf on a
+    tall window, with its map."""
+    from procibattle import golf
+    seen = {}
+
+    def load(game):
+        while not game.loader.run():
+            pass
+
+    def setup(view, g):
+        game = g["game"]
+        seen["title"] = game.state == "title" and not game.slot.exists()
+        game.state = "setup"
+
+    def start(view, g):
+        game = g["game"]
+        game.begin(golf.Round(golf.course(5, "parkland", 3), [golf.Player("You"), golf.Player("Wren", "steady", 1)]))
+        load(game)
+
+    def intro(view, g):
+        seen["intro"] = g["game"].state
+        harness.touch(view, "down", 480, 300, 1)
+        harness.touch(view, "up", 480, 300, 1)
+
+    def aim(view, g):
+        game = g["game"]
+        seen["aim"] = (game.state, game.club, game.slot.exists())
+        seen["heading"] = game.aim
+        harness.touch(view, "down", 480, 250, 1)
+        harness.touch(view, "move", 580, 250, 1)
+        harness.touch(view, "up", 580, 250, 1)
+        harness.touch(view, "down", 40, 480, 2)                 # a shorter club
+        harness.touch(view, "up", 40, 480, 2)
+
+    def aimed(view, g):
+        game = g["game"]
+        a = seen["heading"]
+        way = math.sin(game.aim), math.cos(game.aim)
+        seen["right"] = way[0] * -math.cos(a) + way[1] * math.sin(a)        # how far round to the right
+        seen["club"] = game.club
+        game.aim = game.round.bearing()
+        harness.touch(view, "down", 860, 440, 3)
+
+    def power(view, g):
+        game = g["game"]
+        harness.touch(view, "up", 860, 440, 3)
+        seen["meter"] = game.meter
+        game.meter_t = 0.9 / 0.85
+        harness.touch(view, "down", 860, 440, 4)
+
+    def line(view, g):
+        game = g["game"]
+        harness.touch(view, "up", 860, 440, 4)
+        seen["line"] = (game.meter, round(game.power, 1))
+        game.mark = 0.03
+        harness.touch(view, "down", 860, 440, 5)
+
+    def swinging(view, g):
+        harness.touch(view, "up", 860, 440, 5)
+        seen["swing"] = (g["game"].state, abs(g["game"].hit[3]) < 0.2)
+
+    def flying(view, g):
+        game = g["game"]
+        seen["flying"] = (game.state, game.round.ball.state, game.round.ball.y > 1.0)
+
+    def landed(view, g):
+        game = g["game"]
+        while game.round.state == "moving":
+            game.round.step(1 / 30)
+        game.wait, game.msg_t = 5.0, 0.0
+
+    def rival(view, g):
+        game = g["game"]
+        seen["rival"] = (game.state, game.round.player.name, game.brain is not None)
+        while game.shot is None:
+            game.think()
+        game.turned = -9.0
+        game.aim = game.shot["aim"]
+
+    def rival_swings(view, g):
+        game = g["game"]
+        seen["rival swings"] = game.state
+        r = game.round
+        r.state, r.turn, r.done[1] = "aim", 0, True
+        x, z = r.hole.pin
+        r.ball.place(x, z - 0.6)
+        game.my_turn(True)
+
+    def putt(view, g):
+        game = g["game"]
+        seen["putter"] = game.club
+        game.aim = game.round.bearing()
+        game.swing(1.1 / game.round.reach(), 0.0)
+
+    def holed(view, g):
+        game = g["game"]
+        while game.state == "swing":
+            game.swing_t = 9.0
+            game.strike()
+        while game.round.state == "moving":
+            game.round.step(1 / 30)
+        game.wait, game.msg_t = 5.0, 0.0
+
+    def carded(view, g):
+        game = g["game"]
+        seen["card"] = (game.state, len(game.round.players[0].scores))
+        game.next_hole()
+        load(game)
+
+    def second(view, g):
+        game = g["game"]
+        seen["second"] = (game.state, game.round.k)
+        g["tapped"].add("p")
+
+    def paused(view, g):
+        game = g["game"]
+        seen["paused"] = game.state
+        game.my_turn()
+        game.stop()
+        game.begin(golf.Round.load(game.slot.read()))
+        load(game)
+        seen["again"] = (game.round.k, game.round.players[1].name, len(game.round.players[0].scores))
+        for p in game.round.players:
+            p.scores = [4, 4, 4]
+        game.round.k = 2
+        game.next_hole()
+
+    def ended(view, g):
+        game = g["game"]
+        seen["end"] = (game.state, game.place, game.slot.exists(), len(game.book.read()["Parkland, 3 holes"]))
+
+    r = harness.run("larkmoor_links.py", frames=90, size=(960, 540),
+                    save={6: shot("larkmoor_setup.png"), 12: shot("larkmoor_intro.png"),
+                          23: shot("larkmoor_tee.png"), 60: shot("larkmoor_flight.png"),
+                          70: shot("larkmoor_green.png"), 76: shot("larkmoor_card.png"),
+                          88: shot("larkmoor_end.png")},
+                    script={3: [setup], 8: [start], 20: [intro], 22: [aim], 24: [aimed], 26: [power], 28: [line],
+                            30: [swinging], 61: [flying], 62: [landed], 64: [rival], 66: [rival_swings], 71: [putt],
+                            73: [holed], 76: [carded], 79: [second], 81: [paused], 86: [ended]})
+    check("larkmoor ran", r.frames == 90)
+    check("larkmoor: the title, and no save yet", seen.get("title"), seen)
+    check("larkmoor: over the hole, then a tap to the tee, and it's saved", seen["intro"] == "intro"
+          and seen["aim"] == ("aim", "driver", True), seen)
+    check("larkmoor: a drag to the right aims right, and a tap changes club", seen["right"] > 0.05
+          and seen["club"] == "wood3", seen)
+    check("larkmoor: three presses swing", seen["meter"] == "power" and seen["line"] == ("line", 0.9)
+          and seen["swing"] == ("swing", True), seen)
+    check("larkmoor: the swing sends it off", seen["flying"] == ("moving", "air", True), seen)
+    check("larkmoor: a rival plans and plays", seen["rival"] == ("aim", "Wren", True)
+          and seen["rival swings"] in ("swing", "moving"), seen)
+    check("larkmoor: a putt drops, and the card comes out", seen["putter"] == "putter"
+          and seen["card"] == ("card", 1), seen)
+    check("larkmoor: the second hole, a pause, and the save", seen["second"] == ("intro", 1)
+          and seen["paused"] == "paused" and seen["again"] == (1, "Wren", 1), seen)
+    check("larkmoor: the end, the round in the book and the save gone", seen["end"] == ("end", "You", False, 1), seen)
+    for name in ("setup", "intro", "tee", "flight", "green", "card", "end"):
+        check(f"larkmoor: {name} is drawn", busy(shot(f"larkmoor_{name}.png")) > 10)
+
+    def mini(view, g):
+        game = g["game"]
+        c = golf.mini_course(2, 18)
+        k = c.theme.index("windmill")
+        game.begin(golf.Round(c, [golf.Player("You")], k))
+        load(game)
+
+    def look_down(view, g):
+        game = g["game"]
+        seen["mini"] = (game.state, game.club)
+        harness.key(view, "m")
+
+    def from_above(view, g):
+        game = g["game"]
+        seen["map"] = game.map and game.eye[1] > 3
+        harness.key(view, "m")
+        game.swing(0.5, 0.0)
+
+    def rolling(view, g):
+        game = g["game"]
+        seen["rolls"] = (game.state, game.round.ball.z > 0.5)
+
+    harness.run("larkmoor_links.py", frames=46, size=(400, 760),
+                save={10: shot("larkmoor_mini.png"), 30: shot("larkmoor_map.png")},
+                script={3: [mini], 9: [look_down], 32: [from_above], 44: [rolling]})
+    check("larkmoor: minigolf, from above and rolling", seen["mini"] == ("aim", "putter") and seen["map"]
+          and seen["rolls"] == ("moving", True), seen)
+    for name in ("mini", "map"):
+        check(f"larkmoor: {name} is drawn", busy(shot(f"larkmoor_{name}.png")) > 10)
+
+
+def test_gamepad_links():
+    from procibattle import golf
+    seen = {}
+
+    def play(view, g, p):
+        game = g["game"]
+        yield from p.wake()
+        game.begin(golf.Round(golf.course(5, "links", 3), [golf.Player("You")]))
+        yield from p.until(lambda: game.state == "intro")
+        for _ in range(12):
+            yield
+        yield from p.tap("a")
+        yield from p.until(lambda: game.state == "aim")
+        a = game.aim
+        yield from p.hold(8, lx=1.0)
+        seen["right"] = a - game.aim                            # to the right is a smaller heading
+        yield from p.tap("lb")
+        seen["shorter"] = game.club
+        yield from p.tap("rb")
+        seen["longer"] = game.club
+        yield from p.tap("y")
+        seen["map"] = game.map
+        yield from p.tap("a")
+        yield from p.until(lambda: game.power > 0.5)
+        yield from p.tap("b")
+        seen["back"] = game.meter
+        yield from p.tap("a")
+        yield from p.until(lambda: game.power > 0.6)
+        yield from p.tap("a")
+        yield from p.until(lambda: game.mark < 0.05)
+        yield from p.tap("a")
+        yield from p.until(lambda: game.state == "moving")
+        seen["struck"] = game.round.strokes
+        yield from p.tap("start")
+        seen["paused"] = game.state
+        yield from p.tap("b")
+        seen["resumed"] = game.state
+
+    harness.pad_run("larkmoor_links.py", play)
+    check("gamepad: the stick aims right", 0.05 < seen["right"] < 0.5, seen)
+    check("gamepad: LB and RB change club, Y is the map", seen["shorter"] == "wood3" and seen["longer"] == "driver"
+          and seen["map"], seen)
+    check("gamepad: A swings, B takes it back", seen["back"] is None and seen["struck"] == [1], seen)
+    check("gamepad: Start pauses, B resumes", (seen["paused"], seen["resumed"]) == ("paused", "moving"), seen)
 
 
 def test_mossmere_leap():
