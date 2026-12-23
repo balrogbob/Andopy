@@ -4658,7 +4658,8 @@ def test_awards():
 
     from andopy_gui import imgui
     harness.run(program("awards_editor.py", EDIT % {"games": os.path.join(WORK, "games_awards")}), frames=70,
-                size=(1000, 640), script={2: [open_it], 30: [header], 40: [add], 42: [added]}, save={41: shot("awards_editor.png")})
+                size=(1000, 640), script={2: [open_it], 30: [header], 40: [add], 42: [added]},
+                save={41: shot("awards_editor.png")})
     check("awards: the editor adds one", seen.get("added", 0) >= 1 and seen.get("sound") == [],
           {k: seen.get(k) for k in ("added", "sound", "editor_rows")})
     check("awards: no save is touched", saves.Slot("x").read() is None)
