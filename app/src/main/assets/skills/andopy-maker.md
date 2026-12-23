@@ -13,7 +13,7 @@ camera, HUD or level loader: the maker has them. Write scripts and edit `game.js
 from andopy_gui.maker import project
 p = project.new("games/mine", preset="crypt")     # presets: crypt, village, skirmish, contact, frontier,
                                                   # whiteout, homestead, delve, works, claim, bramble,
-                                                  # hollowstar, farhaul, starling, larkspur, thistledown
+                                                  # hollowstar, farhaul, starling, larkspur, thistledown, lanternhook
 p = project.load("games/mine")
 lv = p.levels[0]
 p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
@@ -474,10 +474,53 @@ Scripts get `on_start(game)`, `on_level(game, level)`, `on_coin(game, count)`, `
 `on_lost(game)`, `on_update(game, dt)`, `on_won(game)` (every level won), and `on_save`/`on_load`. `game.run` is
 the `Run`.
 
+## Cards and board games
+
+Mode `"table"` (`andopy_gui.maker.table_play.Tables`; settings and art in `andopy_gui.maker.table`; the rules are
+procibattle's `tablegames`, `patience` and `cardduel`, all without a window), kept in `"table"`:
+
+```python
+from andopy_gui.maker import project, table
+p = project.new("games/inn", preset="lanternhook")
+st = p.data["table"]                       # project.table_settings(p.data) fills in what's missing
+new = lambda name, **kw: project.new_stage(st["tables"], project.DEFAULTS_TABLE_TABLE, name, **kw)
+new("Chess", kind="board", board={"game": "chess"}, skill="sharp", rival="friend")     # or rival "computer"
+hop = new("Hop", kind="board", board={"game": "own", "cols": 5, "rows": 6, "goal": "reach", "pieces": {
+    "F": {"name": "Ferret", "art": "pets/pet:ferret", "steps": [
+        {"dirs": "forward", "range": 1, "take": "yes"}, {"dirs": [[1, 2], [-1, 2]], "take": "never"}]}},
+    "setup": ["fffff", ".....", ".....", ".....", ".....", "FFFFF"]})     # capitals: the player at the bottom
+new("Road", kind="track", seed=7, track={"shape": "ring", "cols": 10, "rows": 7, "players": 4, "tokens": 2})
+new("Alone", kind="patience", seed=0, patience={"layout": "klondike", "draw": 3, "fair": True})
+st["cards"].append({"id": "imp", "name": "Imp", "cost": 2, "attack": 2, "health": 1, "words": ["swift"],
+                    "art": "creatures/humanoid:goblin@4", "effects": [
+                        {"when": "death", "do": "damage", "n": 1, "to": "foe"}]})
+new("Duel", kind="duel", foe="Nan", duel={"foe_deck": {"imp": 4, "rat": 8}, "prize": ["imp"], "foe_health": 15})
+table.check(st, hop)                       # "" if it can be played, else what's wrong: always check
+table.check_cards(st)                      # the same for the cards: a list
+```
+
+- Boards: `tablegames.RULES` are the ready-made games, `tablegames.DEFAULTS` everything that can be changed (its
+  module doc explains pieces' `steps`). `"rules": "place"` is for games of stones: `line`, `flip`, `gravity`.
+- Tracks: `path` ([[column, row], ...]), `spaces` ({"5": {"do": "to", "n": 12, "text": "A short cut"}}: what they do
+  is `tablegames.SPACES`; `n` for `to` counts from 0) and `cards` lay one out by hand.
+- Patience: `patience.LAYOUTS` and `patience.DEFAULTS`; `patience.fair_seed(rules, seed)` finds a deal that comes out.
+- Duels: `cardduel`'s module doc lists words and effects. `st["deck"]` is the player's first deck, `st["spare"]` more
+  to choose from, `st["build"]` whether they may; a duel's `"deck"` lends one. With no `st["cards"]` there's a
+  starter set (`table.STARTER`); copy it before adding to it.
+- Art for a piece or a card: a name from `table.PIECES`, a model (`"kit/asset:variant@seed"`), `"icon:potion"`.
+
+Scripts get `on_start(game)`, `on_table(game, table)`, `on_turn(game, player)`, `on_move(game, player, move)`,
+`on_take(game, player, piece)`, `on_roll(game, player, total)`, `on_space(game, player, space)`,
+`on_card(game, player, card)`, `on_effect(game, name, card, player, target)` (a card's `"do": "script"`),
+`on_die(game, player, card)`, `on_home(game, count)`, `on_table_won(game, stars)`, `on_lost(game)`,
+`on_update(game, dt)`, `on_won(game)` (every table won), and `on_save`/`on_load`. `game.table.g` is the rules' own
+game: a `BoardGame`, `TrackGame`, `Patience` or `Duel`.
+
 ## game.json
 
 - `mode`: `"first_person"`, `"third_person"`, `"commander"` (top-down; you order units about),
-  `"rpg2d"` (a 2D RPG), `"space"` (a space game), `"tower"` (tower defence), `"racing"` or `"platformer"`: see above.
+  `"rpg2d"` (a 2D RPG), `"space"` (a space game), `"tower"` (tower defence), `"racing"`, `"platformer"`
+  or `"table"` (cards and board games): see above.
 - `player`: `{"model": {asset, variant, seed}, "health", "speed", "attack": {"kind": "bolt"|"melee",
   "damage", "rate", "range"}, "viewmodel", "ward"}`. `ward` (first and third person, optional):
   `{"capacity": 45, "duration": 8.0, "cooldown": 12.0}`, a shield spell cast with G, the middle mouse

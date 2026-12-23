@@ -16,9 +16,10 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
                           "space" (fly the player's ship through a generated galaxy: see maker/space.py; its
                           galaxy, pirates and goal are in "space", and levels aren't used),
                           "tower" (tower defence: see maker/tower.py; its maps and waves are in "tower"),
-                          "racing" (see maker/racing.py; its tracks are in "racing") or "platformer" (a side
-                          scroller: see maker/platformer.py; its levels are in "platformer"): none of these
-                          three use levels
+                          "racing" (see maker/racing.py; its tracks are in "racing"), "platformer" (a side
+                          scroller: see maker/platformer.py; its levels are in "platformer") or "table"
+                          (card and board games: see maker/table.py; its tables and cards are in "table"):
+                          none of these four use levels
     player                {"model": {asset, variant, seed}, "health", "speed", "attack": {...},
                            "viewmodel": {asset, variant} (first person)}
     army                  commander mode: [{"model", "count", "health", "damage", "range", "speed", "cost"}]
@@ -79,13 +80,15 @@ import re
 from andopy_gui import awards
 
 FORMAT = "andopy.game/1"
-MODES = ("first_person", "third_person", "commander", "rpg2d", "space", "tower", "racing", "platformer")
+MODES = ("first_person", "third_person", "commander", "rpg2d", "space", "tower", "racing", "platformer",
+         "table")
 MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "commander": "Commander (RTS)",
               "rpg2d": "2D RPG (top-down or isometric)",
               "space": "Space (fly a ship between star systems)",
               "tower": "Tower defence (build towers along a path)",
               "racing": "Racing (cars on generated or drawn tracks)",
-              "platformer": "Platformer (run and jump, seen from the side)"}
+              "platformer": "Platformer (run and jump, seen from the side)",
+              "table": "Cards and board games (your own rules and cards)"}
 
 # level assets the maker offers, with a label; any other walkable asset id works in game.json too
 LEVEL_ASSETS = [
@@ -345,6 +348,15 @@ DEFAULTS_PLATFORMER_LEVEL = {
     "grid": None, "things": [], "blocks": {},               # by hand (see maker/platformer.py's module doc)
     "time": 0, "intro": "",                                 # time: seconds to reach the goal in (0: no limit)
 }
+# the card and board games' (maker/table.py says what's in a table; maker/table_play.py)
+DEFAULTS_TABLE = {
+    "tables": [], "unlock": True, "suits": "classic", "back": 3, "cards": [], "deck": {}, "spare": {},
+    "deck_size": 15, "build": True, "intro": "", "won_text": "",
+}
+DEFAULTS_TABLE_TABLE = {
+    "name": "Table", "kind": "board", "seed": 1, "skill": "steady", "rival": "computer", "foe": "", "first": True,
+    "look": "wood", "undo": True, "board": {}, "track": {}, "patience": {}, "duel": {}, "intro": "",
+}
 
 
 def _staged(data, part, defaults, stages, stage_defaults, first):
@@ -379,6 +391,11 @@ def racing_settings(data):
 def platformer_settings(data):
     """A project's (or game.json dict's) "platformer" part, with anything missing filled in (in place)."""
     return _staged(data, "platformer", DEFAULTS_PLATFORMER, "levels", DEFAULTS_PLATFORMER_LEVEL, "Level 1")
+
+
+def table_settings(data):
+    """A project's (or game.json dict's) "table" part, with anything missing filled in (in place)."""
+    return _staged(data, "table", DEFAULTS_TABLE, "tables", DEFAULTS_TABLE_TABLE, "Table 1")
 
 
 def _names(part, what, stages):
@@ -437,6 +454,25 @@ def validate_platformer(st):
                 out.append(f"{at}: {e}")
         elif int(m.get("length", 0) or 0) and not 60 <= int(m["length"]) <= 400:
             out.append(f"{at}: length should be 60 to 400 tiles, or 0")
+    return out
+
+
+def validate_table(st):
+    """Problems with a "table" dict (a list of strings)."""
+    from andopy_gui.maker import table
+    out = _names("table", "table", st.get("tables"))
+    if st.get("suits") not in ("classic", "fable"):
+        out.append("table: suits should be classic or fable")
+    out += [f"table cards: {why}" for why in table.check_cards(st)]
+    for i, m in enumerate(st.get("tables") or []):
+        at = f"table {i + 1}"
+        for key, ok in (("kind", table.KINDS), ("skill", table.SKILLS), ("rival", table.RIVALS),
+                        ("look", table.LOOKS)):
+            if m.get(key) not in ok:
+                out.append(f"{at}: {key} should be one of {ok}")
+        why = table.check(st, m) if m.get("kind") in table.KINDS else ""
+        if why:
+            out.append(f"{at}: {why}")
     return out
 
 
@@ -625,6 +661,8 @@ def fill_defaults(data):
         racing_settings(data)
     if data.get("mode") == "platformer":
         platformer_settings(data)
+    if data.get("mode") == "table":
+        table_settings(data)
     for i, lv in enumerate(data["levels"]):
         ref = new_level(f"Level {i + 1}")
         for k, v in ref.items():
@@ -687,6 +725,8 @@ def validate(data):
         out += validate_racing(data.get("racing") or {})
     if data.get("mode") == "platformer":
         out += validate_platformer(data.get("platformer") or {})
+    if data.get("mode") == "table":
+        out += validate_table(data.get("table") or {})
     out += awards.problems(data.get("awards") or [])
     if data.get("ships"):
         out += validate_ships(data["ships"])

@@ -1,5 +1,6 @@
-"""What the editor's sides for games in stages share (maker/tower_edit.py, maker/racing_edit.py and
-maker/platformer_edit.py): the list of stages, and a view of the chosen one to pan, zoom and draw on.
+"""What the editor's sides for games in stages share (maker/tower_edit.py, maker/racing_edit.py,
+maker/platformer_edit.py and maker/table_edit.py): the list of stages, slow work done off to the side, and a view of
+the chosen one to pan, zoom and draw on.
 
 A designer says what it's of (PART, STAGES, DEFAULTS, KIND, TAB, SCRIPT), and has draw(f) and overlay(f) for the
 view, game_fields() for the Game tab and stage_fields(spec) for its own.
@@ -7,6 +8,7 @@ view, game_fields() for the Game tab and stage_fields(spec) for its own.
 
 import copy
 import math
+import threading
 
 from andopy_gui import imgui
 from andopy_gui.maker import project as proj
@@ -22,6 +24,32 @@ def combo(label, value, options, names=None):
 
 def col(r, g, b, a=1.0):
     return imgui.color_u32(r, g, b, a)
+
+
+class Worker:
+    """Slow work done off the window's thread, one piece at a time: ask(key, fn) returns the result once it's
+    there, else None (error: why it failed)."""
+
+    def __init__(self, most=30):
+        self.most = most                                # how many results are kept
+        self.done, self.thread, self.error = {}, None, ""
+
+    def ask(self, key, fn):
+        if key in self.done:
+            out, self.error = self.done[key]
+            return out
+        if self.thread is None or not self.thread.is_alive():
+            def run():
+                try:
+                    out = fn(), ""
+                except Exception as e:  # noqa: BLE001  shown in the editor
+                    out = None, str(e)
+                while len(self.done) > self.most:
+                    self.done.pop(next(iter(self.done)))
+                self.done[key] = out
+            self.thread = threading.Thread(target=run, daemon=True)
+            self.thread.start()
+        return None
 
 
 class Designer:

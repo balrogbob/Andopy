@@ -10,7 +10,7 @@
                                      presets: crypt, village, contact, skirmish, frontier, whiteout,
                                      homestead, delve, works, claim, bramble, hollowstar,
                                      farhaul, starling, larkspur,
-                                     thistledown)
+                                     thistledown, lanternhook)
     andopy play FOLDER               play a game made with the game maker
 """
 

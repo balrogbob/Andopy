@@ -1426,6 +1426,10 @@ def play(folder_or_project, title=None):
         from andopy_gui.maker import platformer_play
         platformer_play.play(p, title)
         return
+    if p.mode == "table":
+        from andopy_gui.maker import table_play
+        table_play.play(p, title)
+        return
     view = gl.window(title or p.title)
     ui = imgui.Renderer(view)
     game = Game(p, view, ui)

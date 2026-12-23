@@ -2042,6 +2042,59 @@ def test_starling_gate():
     check("starling: the frame is drawn", busy(shot("starling_gate.png")) > 10)
 
 
+def test_lanternhook_inn():
+    """Lanternhook Inn: the card and board game example saves its maker project; a piece is moved by touch, the rival
+    answers, and the table's there again after the window's closed."""
+    import tempfile
+    os.environ["ANDOPY_WORKSPACE"] = ws = tempfile.mkdtemp(prefix="andopy-table-")
+    seen = {}
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"], seen["locked"] = game.state, [game.unlocked(k) for k in range(3)]
+        game.go(0)
+
+    def tap(end):
+        def run(view, g):
+            t = g["game"].table
+            m = t.g.moves()[0]
+            seen.setdefault("cell", m.dst)
+            x, y = t.middle(m.dst if end else m.src)
+            harness.touch(view, "down", x, y)
+            harness.touch(view, "up", x, y)
+        return run
+
+    def after(view, g):
+        game = g["game"]
+        seen["moves"], seen["errors"] = game.table.g.moves_made, list(game.scripts.errors)
+        seen["board"] = list(game.table.g.board)
+
+    r = harness.run("lanternhook_inn.py", frames=230, size=(960, 540),
+                    save={3: shot("lanternhook_title.png"), 225: shot("lanternhook_inn.png")},
+                    script={4: [go], 100: [tap(False)], 106: [tap(True)], 228: [after]})
+    folder = os.path.join(ws, "games", "lanternhook_inn")
+    check("lanternhook ran", r.frames == 230)
+    check("lanternhook: saved as a maker project", os.path.exists(os.path.join(folder, "game.json"))
+          and os.path.exists(os.path.join(folder, "scripts", "lanternhook.py")))
+    check("lanternhook: the first table is open, the rest wait", seen.get("title") == "title"
+          and seen.get("locked") == [True, False, False], seen)
+    check("lanternhook: a move by touch, and the rival's answer", seen.get("moves", 0) == 2, seen)
+    check("lanternhook: no script errors", seen.get("errors") == [], seen)
+
+    def again(view, g):
+        game = g["game"]
+        seen["had"] = game.load()
+
+    def there(view, g):
+        seen["there"] = list(g["game"].table.g.board)
+
+    harness.run("lanternhook_inn.py", frames=100, size=(960, 540), script={4: [again], 98: [there]}, keep_saves=True)
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("lanternhook: the table is there again", seen.get("had") and seen.get("there") == seen.get("board"), seen)
+    check("lanternhook: the frame is drawn", busy(shot("lanternhook_inn.png")) > 10)
+
+
 def test_ironvale_watch():
     """Ironvale Watch: the titan example starts on the bridge, takes the chair to pilot, and gets up again."""
     seen = {}

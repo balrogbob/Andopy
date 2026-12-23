@@ -51,6 +51,10 @@
                volcano (maker.tower). Build towers beside the path to keep the creeps from the Starling Stone;
                each map brings new towers, and its script explains what's new as it comes.
 
+    lanternhook  Lanternhook Inn (cards and board games): eight tables (maker.table): draughts, a track laid out
+               by hand, patience, a board game of its own with leaping rabbits, king's table, and three duels
+               with cards of its own, each won duel adding cards to the deck. Its script is the innkeeper.
+
     p = presets.make("village")          # a Project (not saved)
     presets.scripts("village")           # {file name: Python source} for its scripts folder
 """
@@ -61,7 +65,8 @@ NAMES = {"crypt": "Crypt Crawler", "village": "Village Quest", "skirmish": "Skir
          "frontier": "Block Frontier", "whiteout": "Whiteout", "homestead": "Hollowfield Farm", "delve": "Copperdeep",
          "works": "Brasswick Works", "claim": "Greyvein Claim", "bramble": "Bramblereach",
          "hollowstar": "Hollowstar Run", "farhaul": "Farhaul Traders", "starling": "Starling Gate",
-         "larkspur": "Larkspur Cup", "thistledown": "Thistledown Trail"}
+         "larkspur": "Larkspur Cup", "thistledown": "Thistledown Trail",
+         "lanternhook": "Lanternhook Inn"}
 ABOUT = {
     "crypt": "First person: down through a crypt, a cave and a tomb. Foes, loot and keys are placed for you.",
     "village": "Third person: a valley village, a captain's quest, wolves in the hills and a crypt below.",
@@ -87,6 +92,8 @@ ABOUT = {
                 "same rivals, with an engineer on the radio.",
     "thistledown": "Platformer: five levels of running, jumping and stomping, the first laid out by hand to teach "
                    "the ropes. Every gem and coin counts towards the stars.",
+    "lanternhook": "Cards and board games: eight tables at an old inn, from draughts and a race up the coast road to "
+                   "a game with rabbits and duels with a deck of cards you win and choose yourself.",
     "works": "Third person: a copper works half built. Link the coal drill to the furnace with belt, build "
              "more drills and furnaces, and fill the crate with bars.",
 }
@@ -1072,6 +1079,122 @@ def thistledown():
     return d
 
 
+LANTERNHOOK_SCRIPT = '''"""Lanternhook Inn's script: the innkeeper's remarks, and what a rowdy card does."""
+
+
+def on_take(game, player, piece):
+    if player == 1:
+        n = game.flags["taken"] = game.flags.get("taken", 0) + 1
+        if n in (10, 25, 50):
+            game.say(f"Maren: That's {n} pieces you've had off my regulars.")
+
+
+def on_space(game, player, space):
+    if space["do"] == "start" and player == 1:
+        game.say("Maren: Everyone goes in that ditch once.")
+
+
+def on_effect(game, name, card, player, target):
+    """The Accordionist's own effect: every creature on the table heals by one."""
+    if name == "a merry tune":
+        for side in game.table.g.sides:
+            for unit in side.row:
+                if unit.kind == "creature":
+                    unit.health = min(unit.most, unit.health + 1)
+        game.say("The whole table hums along: everyone feels a little better.")
+
+
+def on_lost(game):
+    game.flags["lost"] = game.flags.get("lost", 0) + 1
+    if game.flags["lost"] == 3:
+        game.say("Maren: Third time unlucky. The soup's on the house.")
+'''
+SCRIPTS["lanternhook"] = {"lanternhook.py": LANTERNHOOK_SCRIPT}
+
+
+def _inn_cards():
+    """Lanternhook's cards: the starter set with the inn's own people among them."""
+    from andopy_gui.maker import table
+    c = table._c
+    own = [
+        c("cat", "Cellar Cat", 1, 2, 1, "pets/pet:cat_shorthair", words=["swift"]),
+        c("hound", "Yard Hound", 2, 2, 3, "pets/pet:shepherd"),
+        c("cook", "Maren's Cook", 3, 2, 3, "characters/fantasy:blacksmith",
+          effects=[{"do": "buff", "n": 1, "m": 1, "to": "chosen_friend"}]),
+        c("player", "Accordionist", 3, 2, 4, "characters/fantasy:bard", rarity="uncommon",
+          effects=[{"when": "turn", "do": "script", "name": "a merry tune"}]),
+        c("smuggler", "Smuggler", 4, 4, 2, "characters/fantasy:rogue", rarity="uncommon",
+          effects=[{"when": "attack", "do": "draw", "n": 1}]),
+        c("wreck", "Wreck Ghost", 5, 4, 4, "creatures/undead:ghost", words=["drain"], rarity="rare",
+          effects=[{"when": "death", "do": "summon", "n": 2, "card": "rat"}]),
+        c("fog", "Sea Fog", 3, kind="spell", art="icon:portal", rarity="rare",
+          effects=[{"do": "freeze", "to": "all_foes"}]),
+        c("drake", "Harbour Drake", 7, 6, 7, "creatures/beast:drake", words=["ward"], rarity="legend",
+          effects=[{"do": "damage", "n": 3, "to": "chosen_foe"}]),
+    ]
+    return [dict(x) for x in table.STARTER] + own
+
+
+def lanternhook():
+    d = proj.default_data("table", NAMES["lanternhook"])
+    d["about"] = ABOUT["lanternhook"]
+    st = proj.table_settings(d)
+    st.update(tables=[], cards=_inn_cards(), suits="fable", back=8, deck_size=20,
+              deck={"rat": 2, "goblin": 2, "wolf": 2, "guard": 2, "healer": 2, "scribe": 1, "bear": 2, "spark": 2,
+                    "cat": 2, "hound": 2, "draught": 1},
+              spare={"moth": 1, "spider": 1, "scribe": 1},
+              won_text="Maren hangs your name by the fire, under the fish. You're a regular now.")
+
+    def table(name, kind, **kw):
+        proj.new_stage(st["tables"], proj.DEFAULTS_TABLE_TABLE, name, kind=kind, **kw)
+    table("The Snug", "board", board={"game": "draughts"}, skill="easy", foe="Old Tam", seed=1,
+          intro="Old Tam's table. Draughts: if you can take, you must.")
+    path = ([[c, 5] for c in range(8)] + [[8, 5], [8, 4], [8, 3]] + [[c, 3] for c in range(7, 1, -1)]
+            + [[1, 3], [1, 2], [1, 1]] + [[c, 1] for c in range(2, 9)] + [[9, 1], [9, 0], [8, 0], [7, 0], [6, 0]])
+    table("The Coast Road", "track", foe="Pim", look="sand", seed=3, track={
+        "path": path, "players": 3, "tokens": 1, "exact": False, "spaces": {
+            "3": {"do": "on", "n": 3, "text": "A lift on the milk cart"}, "5": {"do": "card"},
+            "8": {"do": "miss", "text": "You stop to look at the boats"}, "11": {"do": "card"},
+            "13": {"do": "to", "n": 20, "text": "The smugglers' tunnel!"}, "15": {"do": "back", "n": 4,
+                                                                               "text": "Wrong turning"},
+            "17": {"do": "safe"}, "19": {"do": "again", "text": "Downhill all the way"}, "22": {"do": "card"},
+            "24": {"do": "start", "text": "Into the ditch, and back to the start"}, "27": {"do": "swap"},
+            "29": {"do": "back", "n": 3, "text": "The gate's shut"}},
+        "cards": [{"text": "A tail wind", "do": "on", "n": 2}, {"text": "A loose bootlace", "do": "back", "n": 1},
+                  {"text": "Somebody's left soup out", "do": "miss"},
+                  {"text": "You know a short cut", "do": "on", "n": 4},
+                  {"text": "Gulls take your lunch", "do": "back", "n": 3},
+                  {"text": "The sun comes out", "do": "again"}]},
+          intro="A race up the coast road to the inn. Tap to throw the dice.")
+    table("Rainy Afternoon", "patience", seed=0, look="felt", patience={"layout": "cells", "fair": True},
+          intro="Four spaces to park a card in. Build down by turns of light and dark, and send every suit home.")
+    table("Warren", "board", foe="Nell", seed=4, look="felt", board={
+        "game": "own", "cols": 7, "rows": 8, "goal": "reach", "holes": [[1, 3], [5, 4]],
+        "pieces": {
+            "R": {"name": "Rabbit", "art": "pets/pet:rabbit@3",
+                  "steps": [{"dirs": "forward", "range": 1, "take": "never"},
+                            {"dirs": [[1, 2], [-1, 2]], "take": "yes"}]},
+            "B": {"name": "Boar", "art": "creatures/beast:boar", "steps": [{"dirs": "straight", "range": 2}]}},
+        "setup": ["rrrrrrr", "..b.b..", ".......", ".......", ".......", ".......", "..B.B..", "RRRRRRR"]},
+          intro="Nell made this one up. Rabbits hop on, or leap like a knight; boars charge two. First across wins.")
+    table("Penny a Card", "duel", foe="Pim", seed=5, skill="easy", duel={
+        "foe_health": 16, "foe_deck": {"rat": 4, "goblin": 4, "wolf": 4, "hound": 3, "bear": 2, "spark": 2,
+                                       "guard": 2}, "prize": ["player", "cook", "golem"]},
+          intro="Drag a card on to the table to play it, and a creature on to what it attacks. Hold a card to read it.")
+    table("King's Table", "board", foe="Old Tam", seed=6, look="sand", board={"game": "kings_table"},
+          intro="Get your king to a corner. He's taken only when he's hemmed in on every side.")
+    table("The Back Room", "duel", foe="The Smugglers", seed=7, look="slate", duel={
+        "foe_deck": {"cat": 3, "smuggler": 3, "spider": 2, "moth": 3, "scribe": 2, "orc": 2, "fog": 1, "spark": 3,
+                     "goblin": 3}, "prize": ["smuggler", "fog", "orc", "drake"]},
+          intro="They play fast. New cards you've won wait in your deck: choose from it before you sit down.")
+    table("Last Orders", "duel", foe="Maren", seed=8, skill="sharp", look="wood", duel={
+        "foe_health": 25, "foe_deck": {"cook": 2, "player": 2, "guard": 3, "golem": 2, "wreck": 2, "ogre": 2,
+                                       "healer": 2, "bear": 2, "draught": 2, "hail": 1, "lantern": 1, "hound": 3},
+        "prize": ["wreck", "lantern"]}, intro="Maren turns the sign to Closed and pulls up a chair.")
+    d["scripts"] = ["scripts/lanternhook.py"]
+    return d
+
+
 # achievements: (id, title, about, icon, when, goal, what)
 _FIRST = ("first", "First of Many", "Bring down a foe", "attack", "kill", 1, "")
 AWARDS = {
@@ -1130,13 +1253,18 @@ AWARDS = {
                     ("gems", "Magpie", "Find 10 gems", "gem", "item", 10, "gem"),
                     ("stars", "Not a Thing Missed", "Win every star", "favourite", "stars", "all", ""),
                     ("won", "Home Again", "Finish every level", "trophy", "won", 1, "")],
+    "lanternhook": [("table", "Pull Up a Chair", "Win at a table", "inn", "level", 1, ""),
+                    ("taken", "Light Fingers", "Take 50 pieces or creatures", "attack", "kill", 50, ""),
+                    ("cards", "Card Sharp", "Play 100 cards in duels", "book", "item", 100, "card"),
+                    ("stars", "House Rules", "Win every star", "favourite", "stars", "all", ""),
+                    ("won", "One of the Regulars", "Win at every table", "trophy", "won", 1, "")],
 }
 
 
 def awards_of(name, data):
     """A preset's achievements, as game.json has them."""
     stages = data.get(data["mode"], {})
-    stages = 3 * len(next((stages[k] for k in ("maps", "tracks", "levels") if isinstance(stages, dict)
+    stages = 3 * len(next((stages[k] for k in ("maps", "tracks", "levels", "tables") if isinstance(stages, dict)
                            and stages.get(k)), ()))
     return [{"id": i, "title": title, "about": about, "icon": icon, "when": when, "what": what, "secret": False,
              "goal": stages if goal == "all" else goal}
@@ -1151,7 +1279,8 @@ def make(name):
                          "frontier": frontier, "whiteout": whiteout, "homestead": homestead,
                          "delve": delve, "works": works, "claim": claim, "bramble": bramble,
                          "hollowstar": hollowstar, "farhaul": farhaul, "starling": starling,
-                         "larkspur": larkspur, "thistledown": thistledown}[name]()
+                         "larkspur": larkspur, "thistledown": thistledown,
+                         "lanternhook": lanternhook}[name]()
     data["awards"] = awards_of(name, data)
     return proj.Project(data)
 

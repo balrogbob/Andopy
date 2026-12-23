@@ -4471,7 +4471,22 @@ def test_gamepad_stages():
         p.axes()
         yield
 
-    stages = {"work": WORK, "name": "larkspur", "mod": "racing_play", "cls": "Racing"}
+    def board(view, g, p):
+        game = yield from begin(g, p)
+        t = game.table
+        m = t.g.moves()[0]
+        for c in (m.src, m.dst):
+            p.state.pointer = tuple(float(v) for v in t.middle(c))
+            yield from p.tap("a")
+            yield
+        yield from p.until(lambda: t.g.moves_made == 2 and t.mine() and not t.going)
+        seen["board"] = t.g.moves_made
+        yield from p.tap("x")
+        seen["board undone"] = t.g.moves_made
+
+    stages = {"work": WORK, "name": "lanternhook", "mod": "table_play", "cls": "Tables"}
+    harness.pad_run(program("pad_table.py", PLAYSTAGES % stages), board, size=(640, 400))
+    stages.update(name="larkspur", mod="racing_play", cls="Racing")
     harness.pad_run(program("pad_race.py", PLAYSTAGES % stages), race, size=(640, 400))
     stages.update(name="thistledown", mod="platformer_play", cls="Platformer")
     harness.pad_run(program("pad_leap.py", PLAYSTAGES % stages), leap, size=(640, 400))
@@ -4482,6 +4497,8 @@ def test_gamepad_stages():
     check("gamepad: Start is the menu, B back out", seen["menu"] and seen["menu_shut"] and seen["race_menu"], seen)
     check("gamepad: half the throttle and all the wheel", 0.4 < seen["pedals"][0] < 0.6 and seen["pedals"][2] == 1.0,
           seen)
+    check("gamepad: a piece moved with the pointer, and taken back", seen["board"] == 2
+          and seen["board undone"] == 0, seen)
     check("gamepad: run and jump", seen["leap"][:2] == (1, True), seen)
 
 
@@ -4665,6 +4682,417 @@ def test_awards():
     check("awards: no save is touched", saves.Slot("x").read() is None)
 
 
+def test_table():
+    """The card and board games' rules without a window: what a table plays by, writing it out by hand, and checks."""
+    from andopy_gui.maker import table
+    from procibattle import cardduel, tablegames
+    d = proj.default_data("table", "Tables")
+    st = proj.table_settings(d)
+    check("table: a new game has a table, and is valid", len(st["tables"]) == 1 and not proj.validate(d),
+          proj.validate(d))
+    spec = st["tables"][0]
+    for game in tablegames.RULES:
+        spec["board"] = {"game": game}
+        before = table.board_rules(spec)
+        part = table.own_board(spec)
+        check(f"table: {game} is the same by hand", part["game"] == "own" and table.board_rules(spec) == before
+              and not table.check(st, spec), table.check(st, spec))
+    for name in tablegames.CHESS_PIECES:            # changing your own pieces leaves the ready-made ones be
+        spec["board"] = {"game": "chess"}
+        table.own_board(spec)["pieces"][name]["steps"][0]["range"] = 5
+    check("table: the ready-made games aren't changed", tablegames.CHESS_PIECES["K"]["steps"][0]["range"] == 1)
+    spec["kind"] = "track"
+    wrong = []
+    for seed in range(1, 40):
+        for shape in table.SHAPES:
+            spec.update(seed=seed, track={"shape": shape, "cols": 4 + seed % 11, "rows": 3 + seed % 7})
+            why = table.check(st, spec)
+            if why:
+                wrong.append((seed, shape, why))
+    check("table: every seed's track can be raced on", not wrong, wrong[:3])
+    kept = table.track_rules(spec)
+    check("table: a track by hand is the seed's", table.own_track(spec)["path"] == kept["path"]
+          and table.track_rules(spec)["spaces"] == kept["spaces"])
+    for change, word in (({"kind": "board", "board": {"game": "own", "setup": []}}, ""),
+                         ({"kind": "board", "board": {"game": "ludicrous"}}, "ludicrous"),
+                         ({"kind": "board", "board": {"game": "breakthrough", "pieces": {
+                             "P": {"art": "pets/pet:gryphon", "steps": [{"dirs": "all"}]}}}}, "gryphon"),
+                         ({"kind": "track", "track": {"path": [[0, 0], [1, 0]]}}, "six"),
+                         ({"kind": "patience", "patience": {"layout": "nap"}}, "nap"),
+                         ({"kind": "duel", "duel": {"foe_deck": {"nobody": 9}}}, "nobody"),
+                         ({"kind": "duel", "duel": {"prize": ["nothing"]}}, "nothing")):
+        why = table.check(st, dict(proj.DEFAULTS_TABLE_TABLE, **change))
+        check(f"table: check says what's wrong with {change}", why and word in why, why)
+    st["cards"] = [cardduel.card(id="a", name="A", art="creatures/beast:unheard_of"), cardduel.card(id="a", name="B")]
+    probs = proj.validate_table(st)
+    check("table: validate finds a card's bad art and a repeated id", any("unheard_of" in p for p in probs)
+          and any("two cards" in p for p in probs), probs)
+
+
+def _spot(game, x, y, x1=None, y1=None):
+    """A touch on a table at a point, or from one to another, through the game's own touch handling."""
+    from andopy_gui import touch
+    f = touch.Finger(5, x, y, 0.0)
+    game._down(f)
+    if x1 is not None:
+        for k in range(1, 5):
+            f.x, f.y = x + (x1 - x) * k / 4, y + (y1 - y) * k / 4
+            game._move(f)
+    f.down = False
+    game._up(f)
+
+
+def _settle(game, seconds=0.0, until=None, most=3000):
+    """Lets a table run: so many seconds, or until something's so. The computer is given time to think."""
+    n = 0
+    while n < most and (until is not None and not until() or until is None and n < seconds * 30):
+        mind = getattr(game.table, "mind", None)
+        if mind is not None:
+            mind.join()
+        game.step(1 / 30)
+        n += 1
+    return until is None or until()
+
+
+def test_table_play():
+    """Lanternhook Inn: draughts by touch, taken back, saved and gone on with; the track; patience; a duel won for its
+    prize; the deck screen."""
+    seen = {}
+
+    def go(k):
+        def run(view, g):
+            g["game"].st["unlock"] = False
+            g["game"].go(k)
+        return run
+
+    def title(view, g):
+        game = g["game"]
+        seen["title"] = game.state
+        game.slot.clear()
+        seen["locked"] = [game.unlocked(k) for k in range(3)]
+
+    def draughts(view, g):
+        game = g["game"]
+        _stage_ready(game)
+        t = game.table
+        m = t.g.moves()[0]
+        _spot(game, *t.middle(m.src))
+        seen["chosen"] = t.chosen == m.src
+        _spot(game, *t.middle(m.dst))
+        seen["moved"] = t.g.moves_made == 1 and t.g.board[m.dst] != 0
+        seen["answered"] = _settle(game, until=lambda: t.mine() and not t.going) and t.g.moves_made == 2
+        m = t.g.moves()[-1]
+        _spot(game, *t.middle(m.src), *t.middle(m.dst))
+        seen["dragged"] = t.g.moves_made == 3
+        _settle(game, until=lambda: t.mine() and not t.going)
+        now = t.g.moves_made
+        t.undo()
+        seen["undone"] = (now, t.g.moves_made, t.undos)
+        t.hint()
+        seen["hint"] = t.told in t.g.moves()
+        _spot(game, 5, view.winfo_height() - 5)            # nowhere: nothing moves
+        seen["still"] = t.g.moves_made == now - 2
+        seen["board"] = list(t.g.board)
+
+    def resumed(view, g):
+        game = g["game"]
+        game.save()
+        seen["slot"] = (game.slot.read() or {}).get("state", {}).get("kind")
+        game.go(2)
+
+    def patience(view, g):
+        game = g["game"]
+        _stage_ready(game)
+        t = game.table
+        way = t.g.way(3000)
+        seen["fair"] = bool(way)
+        t.layout()
+        a = next(i for i, p in enumerate(t.g.piles) if len(p))
+        x, y = t.xs[a] + t.cw / 2, t.pile_ys(a)[-1] + 8
+        cx, cy = t.top[("cell", 0)]
+        _spot(game, x, y, cx + t.cw / 2, cy + t.ch / 2)
+        seen["celled"] = t.g.cells[0] is not None
+        t.undo()
+        seen["back"] = t.g.cells[0] is None
+        for m in way or []:
+            t.do(*m)
+        seen["patience"] = (t.result, game.stars.get("Rainy Afternoon"))
+
+    def track(view, g):
+        game = g["game"]
+        _stage_ready(game)
+        t = game.table
+        _settle(game, 1)
+        t.layout()
+        _spot(game, *t.tray)
+        seen["threw"] = t.g.dice is not None
+        turns = set()
+
+        def on():
+            turns.add(t.g.turn)
+            t.go()
+            return t.result is not None
+        seen["raced"] = _settle(game, until=on, most=20000)
+        seen["turns"], seen["tokens"] = sorted(turns), t.shown == [list(a) for a in t.g.at]
+
+    def duel(view, g):
+        game = g["game"]
+        _stage_ready(game)
+        t = game.table
+        _settle(game, 1)
+        t.g.me.energy = 9
+        i = next(i for i, k in enumerate(t.g.me.hand) if t.lib[k]["kind"] == "creature"
+                 and not any(e.get("to", "").startswith("chosen") for e in t.lib[k]["effects"]))
+        n = len(t.g.me.hand)
+        t.layout()
+        _spot(game, t.hand_xs[i], t.hand_y, t.mid, t.ys[1])
+        seen["played"] = (len(t.g.me.hand) == n - 1, len(t.g.sides[0].row) >= 1)
+        t.press(t.hand_xs[0], t.hand_y)
+        t.step(0.6)
+        seen["read"] = t.reading == t.g.me.hand[0]
+
+    def won(view, g):
+        game = g["game"]
+        t = game.table
+        t.cancel()
+        t.g.sides[0].row[0].health = 60                     # sure to see the rival's turn out
+        a, b, c, d = t.end_box
+        _spot(game, (a + c) / 2, (b + d) / 2)
+        seen["ended"] = t.g.turn == 2
+        seen["foe went"] = _settle(game, until=t.mine)
+        unit = t.g.sides[0].row[0]
+        unit.ready, unit.words, t.g.sides[1].row = True, [], []
+        t.g.sides[1].health = 1
+        t.layout()
+        _settle(game, 1)
+        _spot(game, *t.where[unit.uid], *t.faces[2])
+        seen["won"] = (t.result, "player" in game.have, game.stars.get("Penny a Card"))
+
+    def deck(view, g):
+        game = g["game"]
+        seen["prize told"] = game.prize_text
+        game.state, game.decking = "stages", True
+        n = sum(game.deck.values())
+        seen["swap"] = (game.swap("player", 1), game.swap("player", 1), sum(game.deck.values()) - n,
+                        game.swap("rat", -1), game.swap("rat", -1))
+
+    def end(view, g):
+        game = g["game"]
+        seen["kept"] = game.slot.read()
+        game.kept(json.loads(json.dumps(game.keep())))
+        seen["deck kept"] = game.deck.get("player") == 1 and game.prized == ["Penny a Card"]
+        seen["errors"] = list(game.scripts.errors)
+
+    r = harness.run(program("play_table.py", PLAYSTAGES % {
+        "work": WORK, "name": "lanternhook", "mod": "table_play", "cls": "Tables"}), frames=80, size=(960, 540),
+        save={18: shot("maker_table_board.png"), 45: shot("maker_table_track.png"),
+              56: shot("maker_table_duel.png"), 72: shot("maker_table_deck.png")},
+        script={4: [title, go(0)], 8: [draughts], 20: [resumed], 24: [patience], 32: [go(1)], 36: [track],
+                48: [go(4)], 52: [duel], 60: [won], 66: [deck], 76: [end]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen, r.error)
+    check("table play: it opens on its title, with one table open", seen.get("title") == "title"
+          and seen["locked"] == [True, False, False], seen)
+    check("table play: a piece is tapped, then where it goes, and the rival answers", seen.get("chosen")
+          and seen.get("moved") and seen.get("answered"), seen)
+    check("table play: a piece can be dragged", seen.get("dragged"), seen)
+    check("table play: undo goes back to your last move, and hints are moves", seen.get("undone", (0, 0, 0))[1:]
+          == (seen.get("undone", (9,))[0] - 2, 1) and seen.get("hint") and seen.get("still"), seen)
+    check("table play: patience is dealt so it can be won", seen.get("fair") and seen["patience"][0][0], seen)
+    check("table play: a card is dragged to a free space, and taken back", seen.get("celled")
+          and seen.get("back"), seen)
+    check("table play: the race runs to its end", seen.get("threw") and seen.get("raced")
+          and seen.get("turns") == [1, 2, 3] and seen.get("tokens"), seen)
+    check("table play: a card is dragged on to the table, and one is read", seen.get("played") == (True, True)
+          and seen.get("read"), seen)
+    check("table play: the turn passes and comes back", seen.get("ended") and seen.get("foe went"), seen)
+    check("table play: an attack wins, and the prize is yours", seen.get("won", (0,))[0] and seen["won"][0][0]
+          and seen["won"][1:] == (True, 3) and "Accordionist" in seen.get("prize told", ""), seen)
+    check("table play: the deck changes within what you have", seen.get("swap", ())[:4] == (True, False, 1, True)
+          and seen["swap"][4] is False and seen.get("deck kept"), seen)
+    check("table play: the scripts ran without errors", seen.get("errors") == [], seen)
+    for name in ("board", "track", "duel", "deck"):
+        check(f"table play: {name} is drawn", busy(shot(f"maker_table_{name}.png")) > 10)
+
+
+def test_table_saved():
+    """A table left halfway is there again: each kind goes through its saved state and plays on."""
+    seen = {}
+
+    def run(view, g):
+        game = g["game"]
+        game.st["unlock"] = False
+        for k in (0, 1, 2, 4):
+            game.go(k)
+            _stage_ready(game)
+            t = game.table
+            _settle(game, 1)
+            if k == 0:
+                t.play(t.g.moves()[0])
+                _settle(game, until=lambda: t.mine() and not t.going)
+            elif k == 1:
+                t.go()
+                _settle(game, 3)
+            elif k == 2:
+                m = t.g.moves()[0]
+                t.do(*m)
+            else:
+                t.do(("end",))
+                _settle(game, until=t.mine)
+            was = json.loads(json.dumps(game.snapshot()))
+            fits = game.fits(k, was)
+            new = type(t)(game, t.spec, game.made, was)
+            now = json.loads(json.dumps(dict(new.snapshot(), seed=was["seed"], key=was["key"])))
+            seen[k] = (fits, now == was)
+            spec = game.list()[k]
+            kept = dict(spec)
+            spec[spec["kind"]] = dict(spec[spec["kind"]], changed=1)
+            seen[k] += (not game.fits(k, was),)
+            spec.update(kept)
+
+    harness.run(program("saved_table.py", PLAYSTAGES.replace("_play", "_saved", 1) % {
+        "work": WORK, "name": "lanternhook", "mod": "table_play", "cls": "Tables"}), frames=10, size=(640, 400),
+        script={4: [run]})
+    for k, kind in ((0, "board"), (1, "track"), (2, "patience"), (4, "duel")):
+        check(f"table saved: a {kind} is there again, unless its rules changed", seen.get(k) == (True, True, True),
+              seen)
+
+
+def test_editor_table():
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("lanternhook", "lanternhook")
+
+    def choose(name):
+        def run(view, g):
+            ed = g["app"].editor
+            d = ed.map_side
+            ed.tab = d.TAB
+            d.sel = [m["name"] for m in d.list].index(name)
+            d.chosen()
+        return run
+
+    def paint(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        spec = d.spec
+        seen["was"] = spec["board"]["game"]
+        d.brush, d.letter, d.player = "piece", list(table_letters(spec))[0], 1
+        _drag(ed, (2.5, 3.5), (3.5, 3.5), (4.5, 3.5))
+        seen["row"] = spec["board"]["setup"][3][2:5]
+        d.brush = "clear"
+        _drag(ed, (3.5, 3.5))
+        d.brush = "hole"
+        _drag(ed, (7.5, 4.5))
+        d.brush = "mark"
+        _drag(ed, (0.5, 0.5))
+        b = spec["board"]
+        seen["by hand"] = (b["game"], b["setup"][3][2:5], b["holes"], b["marks"], b["goal"])
+
+    def table_letters(spec):
+        from andopy_gui.maker import table
+        return table.board_rules(spec)["pieces"]
+
+    def look(view, g):
+        ed = g["app"].editor
+        ed.map_side.brush = "look"
+        _drag(ed, (2.5, 5.5))
+        seen["looked"] = ed.map_side.looked
+
+    def lay(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        path = d.spec["track"]["path"]
+        _drag(ed, (path[4][0] + 0.5, path[4][1] + 0.5))
+        seen["space"] = d.space
+        d.laying = True
+        d.spec["track"].update(path=[], spaces={})
+        for c, r in ((0, 0), (1, 0), (2, 0), (5, 5), (2, 1), (2, 2), (1, 2), (0, 2), (0, 1), (0, 1)):
+            _drag(ed, (c + 0.5, r + 0.5))
+        seen["path"] = d.spec["track"]["path"]
+
+    def cards(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        n = len(d.st["cards"])
+        _drag(ed, (1.12 + 0.5, 0.7))
+        seen["card"] = d.card
+        d.new_card(d.card)
+        k = d.card
+        d.card_dict(k)["attack"] = 7
+        d.spec["duel"]["foe_deck"][k] = 2
+        d.remove_card("rat")
+        foe, called = d.spec["duel"]["foe_deck"], [e for c in d.st["cards"] for e in c["effects"]
+                                                   if e.get("card") == "rat"]
+        seen["cards"] = (len(d.st["cards"]) - n, k in foe, "rat" in foe, "rat" in d.st["deck"], called)
+        d.card = k
+
+    def drawn(view, g):
+        d = g["app"].editor.map_side
+        seen["drawn"] = (d.undrawn, d.error)
+
+    def fair(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        d.spec["seed"] = 1
+        d.asked = 2
+
+    def found(view, g):
+        import time
+        d = g["app"].editor.map_side
+        end = time.time() + 60
+        while (d.deals.thread is None or d.deals.thread.is_alive()) and time.time() < end:
+            time.sleep(0.05)
+
+    def after(view, g):
+        d = g["app"].editor.map_side
+        seen["fair"] = (d.asked, d.spec["seed"])
+
+    def play(view, g):
+        g["app"].editor.play(0, here=True)
+
+    def playing(view, g):
+        game = g["app"].editor.game
+        _stage_ready(game)
+        seen["here"] = (game.index, game.slot, game.table.spec["kind"])
+
+    def stop(view, g):
+        g["app"].editor.game.keys.tapped.add("escape")
+
+    def back(view, g):
+        ed = g["app"].editor
+        seen["back"], seen["valid"] = ed.game is None and ed.region.enabled, proj.validate(ed.project.data)
+
+    r = harness.run(program("edit_table.py", EDIT % {"games": os.path.join(WORK, "games_table")}), frames=150,
+                    size=(1100, 620),
+                    save={36: shot("maker_table_edit.png"), 56: shot("maker_table_edit2.png"),
+                          84: shot("maker_table_edit3.png")},
+                    script={5: [start], 15: [choose("The Snug")], 20: [paint], 28: [look],
+                            40: [choose("The Coast Road")], 46: [lay], 60: [choose("Penny a Card")], 66: [cards],
+                            88: [drawn], 90: [choose("Rainy Afternoon")],
+                            96: [fair], 100: [found], 104: [after], 110: [play], 114: [playing], 122: [stop],
+                            130: [back]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen, r.error)
+    check("editor table: painting makes a game your own", seen.get("was") == "draughts" and seen.get("by hand", "")[0]
+          == "own" and seen.get("row") == "MMM", seen)
+    check("editor table: pieces are cleared; holes and goals put down", seen.get("by hand", ())[1:]
+          == ("M.M", [[7, 4]], [[0, 0]], "reach"), seen)
+    check("editor table: a piece can be looked at", seen.get("looked") == (2, 5), seen)
+    check("editor table: a space is chosen, and a path laid beside its end", seen.get("space") == 4 and seen.get("path")
+          == [[0, 0], [1, 0], [2, 0], [2, 1], [2, 2], [1, 2], [0, 2]], seen)
+    check("editor table: cards are chosen, copied, and taken out of every deck", seen.get("card") == "moth"
+          and seen.get("cards") == (0, True, False, False, []), seen)
+    check("editor table: every card is drawn, with nothing wrong", seen.get("drawn") == ("", ""), seen)
+    check("editor table: a deal that comes out is found", seen.get("fair", (1, 0))[0] is None and seen["fair"][1] > 1,
+          seen)
+    check("editor table: play here plays the chosen table", seen.get("here") == (2, None, "patience"), seen)
+    check("editor table: Escape goes back to a valid project", seen.get("back") and seen.get("valid") == [], seen)
+    for name in ("maker_table_edit.png", "maker_table_edit2.png", "maker_table_edit3.png"):
+        check(f"editor table: {name} is drawn", busy(shot(name)) > 10)
+
+
 def main():
     for t in (test_project, test_world, test_crypt, test_village, test_contact, test_skirmish, test_frozen,
               test_ice_walk, test_ice_route, test_ice_foes, test_block_ice, test_frontier, test_homestead, test_delve,
@@ -4676,7 +5104,8 @@ def main():
               test_tower_mouse,
               test_saves_tower, test_editor_tower, test_racing_rules, test_racing_play, test_saves_racing,
               test_editor_racing, test_platformer_rules, test_platformer_play, test_saves_platformer,
-              test_editor_platformer, test_gamepad_walk, test_gamepad_stages,
+              test_editor_platformer, test_table, test_table_play, test_table_saved, test_editor_table,
+              test_gamepad_walk, test_gamepad_stages,
               test_gamepad_space, test_awards):
         print("--", t.__name__)
         try:

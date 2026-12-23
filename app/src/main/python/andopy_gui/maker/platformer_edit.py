@@ -8,7 +8,6 @@ Play here starts on the chosen level.
 
 import copy
 import math
-import threading
 
 from andopy_gui import imgui
 from andopy_gui.maker import platformer, stages_edit
@@ -24,31 +23,6 @@ NAMES = dict([("look", "Look")] + TILES + THINGS)
 IN_THE_AIR = ("coin", "gem")                    # placed by the middle; the rest by the feet
 FOE_COLOURS = {"walker": (0.8, 0.45, 0.2), "hopper": (0.4, 0.75, 0.3), "flyer": (0.6, 0.5, 0.95),
                "shooter": (0.9, 0.3, 0.3), "spiker": (0.55, 0.55, 0.6)}
-
-
-class Worker:
-    """Slow work done off the window's thread, one piece at a time: ask(key, fn) returns the result once it's
-    there, else None (error: why it failed)."""
-
-    def __init__(self):
-        self.done, self.thread, self.error = {}, None, ""
-
-    def ask(self, key, fn):
-        if key in self.done:
-            out, self.error = self.done[key]
-            return out
-        if self.thread is None or not self.thread.is_alive():
-            def run():
-                try:
-                    out = fn(), ""
-                except Exception as e:  # noqa: BLE001  shown in the editor
-                    out = None, str(e)
-                while len(self.done) > 30:
-                    self.done.pop(next(iter(self.done)))
-                self.done[key] = out
-            self.thread = threading.Thread(target=run, daemon=True)
-            self.thread.start()
-        return None
 
 
 class Designer(stages_edit.Canvas):
@@ -77,7 +51,7 @@ def on_stomp(game, foe):
         super().__init__(editor)
         self.brush, self.foe, self.decor, self.up_down = "look", "walker", None, False
         self.pick = None                             # the place in "things" of the one picked
-        self.worker, self.tester = Worker(), Worker()
+        self.worker, self.tester = stages_edit.Worker(), stages_edit.Worker()
         self.level_, self.names, self.key = None, [], None
         self.atlas, self.atlas_key = None, None
         self.since, self.grab = 0.0, None            # when the level last changed; where a thing was grabbed
