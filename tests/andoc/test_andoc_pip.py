@@ -254,6 +254,68 @@ def test_c23(work, andoc, res):
     check("C23 extension works", r.returncode == 0, r.stderr)
 
 
+NUMBERS = r"""
+#include <Python.h>
+#include <complex.h>
+#if !CYTHON_CCOMPLEX
+#error Cython would do without complex numbers
+#endif
+int asm_add(int a, int b);                 /* in numbers_asm.S */
+static PyObject *root(PyObject *s, PyObject *a) {
+    Py_complex v;
+    if (!PyArg_ParseTuple(a, "D", &v)) return NULL;
+    double _Complex r = csqrt(CMPLX(v.real, v.imag)) * 2.0;
+    return PyComplex_FromDoubles(creal(r), cimag(r));
+}
+static PyObject *add(PyObject *s, PyObject *a) {
+    int x, y;
+    if (!PyArg_ParseTuple(a, "ii", &x, &y)) return NULL;
+    x = asm_add(x, y);
+#if defined __x86_64__
+    __asm__("incl %0" : "+r"(x) : : "cc");
+#else
+    __asm__("add %w0, %w0, 1" : "+r"(x));
+#endif
+    return PyLong_FromLong(x);
+}
+static PyMethodDef methods[] = {{"root", root, METH_VARARGS, ""}, {"add", add, METH_VARARGS, ""}, {NULL}};
+static struct PyModuleDef module = {PyModuleDef_HEAD_INIT, "numbers_ext", NULL, -1, methods};
+PyMODINIT_FUNC PyInit_numbers_ext(void) { return PyModule_Create(&module); }
+"""
+
+NUMBERS_ASM = """
+    .text
+    .globl asm_add
+    .hidden asm_add
+    .type asm_add, %function
+asm_add:
+#ifdef __x86_64__
+    leal (%rdi, %rsi), %eax
+#else
+    add w0, w0, w1
+#endif
+    ret
+    .size asm_add, . - asm_add
+"""
+
+
+def test_complex_and_asm(work, andoc, res):
+    """An extension with complex numbers, an asm statement and an assembly file."""
+    env = dict(os.environ, **compile_env(andoc, res))
+    out = os.path.join(work, "numbers_ext.so")
+    srcs = [os.path.join(work, "numbers_ext.c"), os.path.join(work, "numbers_asm.S")]
+    for path, text in zip(srcs, (NUMBERS, NUMBERS_ASM)):
+        with open(path, "w") as f:
+            f.write(text)
+    r = subprocess.run([andoc, "-O2", "-shared", "-fPIC", *env["CFLAGS"].split(), "-o", out, *srcs, "-lm"],
+                       env=env, capture_output=True, text=True)
+    check("extension with complex numbers and assembly builds", r.returncode == 0, r.stderr)
+    r = subprocess.run([sys.executable, "-c", "import numbers_ext as n; assert n.root(-4) == 4j, n.root(-4); "
+                        "assert n.add(20, 21) == 42, n.add(20, 21)"],
+                       env=dict(os.environ, PYTHONPATH=work), capture_output=True, text=True)
+    check("extension with complex numbers and assembly works", r.returncode == 0, r.stderr)
+
+
 def test_real_sdist(work, andoc, res):
     dl = os.path.join(work, "dl")
     r = subprocess.run([sys.executable, "-m", "pip", "download", "--quiet", "--no-binary", ":all:", "--no-deps",
@@ -294,6 +356,7 @@ def main():
         res = test_resources(work, resource_files(rt))
         test_pip_build(work, andoc, res)
         test_c23(work, andoc, res)
+        test_complex_and_asm(work, andoc, res)
         test_real_sdist(work, andoc, res)
     finally:
         shutil.rmtree(work, ignore_errors=True)
