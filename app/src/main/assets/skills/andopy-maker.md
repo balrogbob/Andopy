@@ -1,6 +1,6 @@
 ---
 name: andopy-maker
-summary: Andopy's game maker (andopy_gui.maker): 3D, 2D RPG, space, tower defence, racing and platform games as a folder with game.json (play mode, player, generated levels, placed things) and Python scripts that subclass maker.Prop, Npc, Enemy, Exit, Rock, Plot, Animal, Station, Machine (mining, farming, crafting, factories)... Read before writing or changing a maker game's scripts or game.json, or when asked to make a game with the game maker.
+summary: Andopy's game maker (andopy_gui.maker): 3D, 2D RPG, space, tower defence, racing, platform, card and board, titan, and planes-and-boats games as a folder with game.json (play mode, player, levels, placed things) and Python scripts that subclass maker.Prop, Npc, Enemy, Exit, Machine... Read before writing or changing a maker game, or when asked to make a game with the game maker.
 ---
 # The game maker: `andopy_gui.maker`
 
@@ -13,7 +13,8 @@ camera, HUD or level loader: the maker has them. Write scripts and edit `game.js
 from andopy_gui.maker import project
 p = project.new("games/mine", preset="crypt")     # presets: crypt, village, skirmish, contact, frontier,
                                                   # whiteout, homestead, delve, works, claim, bramble,
-                                                  # hollowstar, farhaul, starling, larkspur, thistledown, lanternhook
+                                                  # hollowstar, farhaul, starling, larkspur, thistledown, lanternhook,
+                                                  # stonewake, tamarisk
 p = project.load("games/mine")
 lv = p.levels[0]
 p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
@@ -305,16 +306,16 @@ A place on a wall or door moves to the nearest free tile. Scripts get `on_start(
 `game.win_game(text)`. Bramblereach (`bramble`) is the preset; `rpg2d.build_world(st)` gives the world with
 the places on it, without a window.
 
-## Titans
+## Aboard a titan
 
-`andopy_gui.maker.titan_play` walks the decks of a kaiju-class titan and pilots it. `Command(view, ui,
-titan="warden", seed=0, start="aboard")` (titan: bastion, paladin, warden, seraph, ark or drake; run it with
-`gl.run(view, cmd.frame)`). Aboard is a maker project (`aboard_project(titan, seed)`): one third-person level
-per deck of procibattle's `walkable/titan` (bridge, war room, weapons control, mess hall, quarters, medbay, head,
-engineering), a `lift` in each lift car, crew at their posts and a `seat` on the command chair. USE on the
-chair hands over to the pilot: the titan on open hills, a chase view or the view from the cockpit in its head
-(V); W/S walk, A/D turn, Space or FIRE fires at waves of walkers, F or STAND gets up again, by the chair on the bridge.
-Example: `ironvale_watch.py`.
+(For a game of titan missions see "Titan games" below.) `andopy_gui.maker.titan_play` walks the decks of a
+kaiju-class titan and pilots it. `Command(view, ui, titan="warden", seed=0, start="aboard")` (titan: bastion,
+paladin, warden, seraph, ark or drake; run it with `gl.run(view, cmd.frame)`). Aboard is a maker project
+(`aboard_project(titan, seed)`): one third-person level per deck of procibattle's `walkable/titan` (bridge, war
+room, weapons control, mess hall, quarters, medbay, head, engineering), a `lift` in each lift car, crew at their
+posts and a `seat` on the command chair. USE on the chair hands over to the pilot: the titan on open hills, a
+chase view or the view from the cockpit in its head (V); W/S walk, A/D turn, Space or FIRE fires at waves of
+walkers, F or STAND gets up again, by the chair on the bridge. Example: `ironvale_watch.py`.
 
 ## Space games
 
@@ -516,11 +517,71 @@ Scripts get `on_start(game)`, `on_table(game, table)`, `on_turn(game, player)`, 
 `on_update(game, dt)`, `on_won(game)` (every table won), and `on_save`/`on_load`. `game.table.g` is the rules' own
 game: a `BoardGame`, `TrackGame`, `Patience` or `Duel`.
 
+## Titan games
+
+Mode `"titan"` (`andopy_gui.maker.titan_war.TitanWar`; the rules, without a window, are `andopy_gui.maker.titan`),
+kept in `"titan"`:
+
+```python
+from andopy_gui.maker import project, titan
+p = project.new("games/march", preset="stonewake")
+st = p.data["titan"]                       # project.titan_settings(p.data) fills in what's missing
+st["titan"]                                # the game's own: warden, bastion, paladin, seraph, ark or drake
+st["missions"].append(dict(project.DEFAULTS_TITAN_MISSION, name="The Ford", land="plains", seed=9, goal="defend",
+                           place="depot", wave_list=[{"tank": 4}, {"striker": 2, "bomber": 1}], lives=2))
+b = titan.Battle(titan.mission(st, 0))     # a mission without a window: b.step(1/30, ahead=1, turn=0, fire=True)
+while not b.over:
+    b.step(1 / 30, **b.helper())           # or let the computer fight it: "won" or "lost"
+```
+
+- `goal`: `"waves"` (beat them all), `"defend"` (`place`: fort, works, power, depot), `"reach"` (walk to `count` marks)
+  or `"destroy"` (`count` bunkers). `land`: hills, plains, mountains, canyon, dunes, tundra, swamp.
+- `waves` is how many come, made from the seed; `wave_list` sets them by hand: striker, assault, raptor, spider, crab,
+  siege, tank, bomber, rival (another titan).
+- `start` ([x, z, heading]), `base` and `marks` ([[x, z], ...]) put things by hand, in metres (up to about 2250).
+- `lives`: how often the crew can get it up again; `hull` and `toughness`: 1 is usual; `decks`: start on foot aboard.
+
+Scripts get `on_start(game)`, `on_mission(game, mission)`, `on_wave(game, number)`, `on_clear(game, number)`,
+`on_kill(game, foe)` (`foe.kind`), `on_hurt(game, damage)`, `on_down(game)`, `on_mark(game, number)`,
+`on_mission_won(game, stars)`, `on_lost(game)`, `on_update(game, dt)`, `on_won(game)`, and `on_save`/`on_load`.
+`game.battle` is the fight: `hull`, `heat`, `foes`, `wave`, `spawn(kind)`.
+
+## Planes and boats
+
+Mode `"voyage"` (`andopy_gui.maker.voyage_play.Voyages`; the rules, without a window, are `andopy_gui.maker.voyage`,
+on procibattle's `craft`), kept in `"voyage"`:
+
+```python
+from andopy_gui.maker import project, voyage
+p = project.new("games/mail", preset="tamarisk")
+st = p.data["voyage"]                      # project.voyage_settings(p.data) fills in what's missing
+voyage.crafts(), voyage.goals_for("highwing")      # every craft; what one can be asked to do
+st["trips"].append(dict(project.DEFAULTS_VOYAGE_TRIP, name="Round the Head", craft="catamaran", goal="course",
+                        count=10, rivals=3, pace="hard", sea=3, wind=[240, 8], seed=5))
+t = voyage.Trip(project.voyage_settings(p.data), 0)        # a trip without a window
+while not t.over:
+    t.step(1 / 30, t.helper())             # the computer makes it; t.levers(dt, stick, pedal, power) are a player's
+```
+
+- `goal`: `"deliver"` (`count` loads, each to its island), `"course"` (`count` rings or pairs of buoys, `rivals` 0 to 5)
+  or `"rescue"` (`count` people adrift, then home). Jets, airliners and freighters fly courses only; planes on wheels
+  don't rescue.
+- `sea` 0 (glassy) to 5 (very rough); `wind`: [the bearing it comes from, metres a second] or None (by the sea).
+  Small boats are swamped in a sea too rough for them, and sailing boats can't go straight at the wind.
+- `islands` from the seed, or `places` ([[x, z], ...]) and `gates` ([[x, z, height], ...]) by hand, in metres.
+- `time`: seconds allowed (0: any). `st["steady"]`: planes level themselves and won't stall; `st["autopilot"]`: AUTO.
+- Headings are degrees, 0 along +z and 90 along +x, which is to the *left* of +z on the screen.
+
+Scripts get `on_start(game)`, `on_trip(game, trip)`, `on_delivered(game, load, island)`, `on_aboard(game, left)`,
+`on_gate(game, number)`, `on_missed(game, number)`, `on_place(game, place)`, `on_takeoff(game)`, `on_landing(game)`,
+`on_wreck(game, how)`, `on_trip_won(game, stars)`, `on_lost(game)`, `on_update(game, dt)`, `on_won(game)`, and
+`on_save`/`on_load`. `game.trip` is the trip: `me` (the craft), `islands`, `gates`, `people`, `rivals`, `clock`.
+
 ## game.json
 
 - `mode`: `"first_person"`, `"third_person"`, `"commander"` (top-down; you order units about),
-  `"rpg2d"` (a 2D RPG), `"space"` (a space game), `"tower"` (tower defence), `"racing"`, `"platformer"`
-  or `"table"` (cards and board games): see above.
+  `"rpg2d"` (a 2D RPG), `"space"` (a space game), `"tower"` (tower defence), `"racing"`, `"platformer"`,
+  `"table"` (cards and board games), `"titan"` (titan missions) or `"voyage"` (planes and boats): see above.
 - `player`: `{"model": {asset, variant, seed}, "health", "speed", "attack": {"kind": "bolt"|"melee",
   "damage", "rate", "range"}, "viewmodel", "ward"}`. `ward` (first and third person, optional):
   `{"capacity": 45, "duration": 8.0, "cooldown": 12.0}`, a shield spell cast with G, the middle mouse

@@ -29,8 +29,10 @@ Play here starts on the map shown.
 A game in stages has the tabs Game, one for its stages, and Scripts, beside the chosen stage: a tower defence map
 from above, whose path and ground are drawn with brushes (mode "tower", maker/tower_edit.py); a race track from
 above, whose corners can be dragged (mode "racing", maker/racing_edit.py); a platformer's level from the side,
-painted tile by tile (mode "platformer", maker/platformer_edit.py); or a card or board game's table, its board
-painted, its track laid out or its cards made (mode "table", maker/table_edit.py).
+painted tile by tile (mode "platformer", maker/platformer_edit.py); a card or board game's table, its board
+painted, its track laid out or its cards made (mode "table", maker/table_edit.py); or a titan's ground, or a plane's or
+boat's islands and course, from above to move things about on (modes "titan" and "voyage", maker/titan_edit.py and
+maker/voyage_edit.py).
 """
 
 import copy
@@ -49,8 +51,10 @@ from andopy_gui.maker import export, history, presets, runtime, world
 from andopy_gui.maker import project as proj
 from procibattle import icons
 
-STAGED = {"tower": "Defence", "racing": "Racing", "platformer": "Platformer",
-          "table": "Tables"}                    # modes in stages: their class
+STAGED = {"tower": ("tower_play", "Defence"), "racing": ("racing_play", "Racing"),
+          "platformer": ("platformer_play", "Platformer"), "table": ("table_play", "Tables"),
+          "titan": ("titan_war", "TitanWar"),
+          "voyage": ("voyage_play", "Voyages")}         # modes in stages: the module and class that plays them
 MARKER_COLOURS = {"enemy": (1.0, 0.25, 0.2), "loot": (1.0, 0.8, 0.2), "key": (1.0, 1.0, 0.3),
                   "lock": (0.6, 0.6, 0.7), "objective": (0.8, 0.4, 1.0), "start": (0.3, 1.0, 0.4),
                   "hazard": (1.0, 0.5, 0.1)}
@@ -1299,8 +1303,8 @@ class Editor:
             return
         if self.stager is not None:
             self.stager.fingers.clear()
-            game = getattr(importlib.import_module(f"andopy_gui.maker.{self.project.mode}_play"),
-                           STAGED[self.project.mode])
+            module, name = STAGED[self.project.mode]
+            game = getattr(importlib.import_module(f"andopy_gui.maker.{module}"), name)
             self.game = game(self.project, self.view, self.ui, editor=True, start=self.stager.start_here())
             return
         prepared = {i: lv for i, lv in self.built.items() if lv.key == world.level_key(self.project.levels[i])}

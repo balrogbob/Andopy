@@ -119,9 +119,13 @@ class Asset:
                 clips = self._clips(variant or self.variants[0], seed, **self.values(params))
             else:
                 clips = self._clips(variant or self.variants[0], seed)
+            done = {}                       # the frames of a rigid clip share their meshes: tidied once is enough
             for c in clips.values():
                 for m in c["models"]:
-                    _tidy(m, self.layout)
+                    meshes = {id(p.mesh): p.mesh for p in getattr(m, "parts", {}).values()}
+                    if not meshes or not c.get("rigid", True) or not meshes.keys() <= done.keys():
+                        _tidy(m, self.layout)
+                        done.update(meshes)
                     m.meta.setdefault("atlas", self.layout)
             return clips
         return {"idle": {"models": [self.build(variant, seed, **params)], "fps": 1, "loop": True, "rigid": True}}

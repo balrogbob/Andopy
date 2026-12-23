@@ -55,6 +55,13 @@
                by hand, patience, a board game of its own with leaping rabbits, king's table, and three duels
                with cards of its own, each won duel adding cards to the deck. Its script is the innkeeper.
 
+    stonewake  Stonewake March (titan): five missions at the controls of a giant walking machine (maker.titan),
+               from walking the bounds to a rival titan at the gates; the first starts aboard, on the bridge.
+
+    tamarisk   Tamarisk Mail (planes and boats): six trips among the Tamarisk isles (maker.voyage): a buoy course in
+               a rigid inflatable, the post by floatplane, a dinghy race, a rescue by helicopter in rough weather, a
+               night's flying from strip to strip, and an air race.
+
     p = presets.make("village")          # a Project (not saved)
     presets.scripts("village")           # {file name: Python source} for its scripts folder
 """
@@ -66,7 +73,7 @@ NAMES = {"crypt": "Crypt Crawler", "village": "Village Quest", "skirmish": "Skir
          "works": "Brasswick Works", "claim": "Greyvein Claim", "bramble": "Bramblereach",
          "hollowstar": "Hollowstar Run", "farhaul": "Farhaul Traders", "starling": "Starling Gate",
          "larkspur": "Larkspur Cup", "thistledown": "Thistledown Trail",
-         "lanternhook": "Lanternhook Inn"}
+         "lanternhook": "Lanternhook Inn", "stonewake": "Stonewake March", "tamarisk": "Tamarisk Mail"}
 ABOUT = {
     "crypt": "First person: down through a crypt, a cave and a tomb. Foes, loot and keys are placed for you.",
     "village": "Third person: a valley village, a captain's quest, wolves in the hills and a crypt below.",
@@ -94,6 +101,10 @@ ABOUT = {
                    "the ropes. Every gem and coin counts towards the stars.",
     "lanternhook": "Cards and board games: eight tables at an old inn, from draughts and a race up the coast road to "
                    "a game with rabbits and duels with a deck of cards you win and choose yourself.",
+    "stonewake": "Titans: five missions in a walking machine as tall as a hill, from a stroll round the bounds to a "
+                 "rival titan at the gates. Guns, missiles, and very large feet.",
+    "tamarisk": "Planes and boats: six trips among the Tamarisk isles. Deliver the post by floatplane, race dinghies, "
+                "fly a rescue in rough weather and land on strips no longer than they need to be.",
     "works": "Third person: a copper works half built. Link the coal drill to the furnace with belt, build "
              "more drills and furnaces, and fill the crate with bars.",
 }
@@ -1195,6 +1206,113 @@ def lanternhook():
     return d
 
 
+STONEWAKE_SCRIPT = '''"""Stonewake March's script: the crew keep count, and the Hollow King's fall is marked."""
+
+
+def on_mission(game, mission):
+    game.flags["felled"] = 0
+
+
+def on_wave(game, number):
+    if game.battle.goal == "waves" and number == 2:
+        game.say("Two waves deep. The guns run hot: let them cool, and use your feet.")
+
+
+def on_kill(game, foe):
+    game.flags["felled"] = game.flags.get("felled", 0) + 1
+    if foe.kind == "rival":
+        game.say("The Hollow King is down! They'll hear that in the next valley.")
+    elif game.flags["felled"] == 20:
+        game.say("Twenty down. The crew are chalking them up on the bulkhead.")
+
+
+def on_mark(game, number):
+    if number == 1:
+        game.say("First marker reached. Follow the arrow at the top to the next.")
+'''
+SCRIPTS["stonewake"] = {"stonewake.py": STONEWAKE_SCRIPT}
+
+
+def stonewake():
+    d = proj.default_data("titan", NAMES["stonewake"])
+    d["about"] = ABOUT["stonewake"]
+    st = proj.titan_settings(d)
+    st.update(missions=[], titan="warden", seed=6,
+              won_text="Stonewake stands. The valley sends its thanks, and a bill for the footprints.")
+
+    def mission(name, goal, **kw):
+        proj.new_stage(st["missions"], proj.DEFAULTS_TITAN_MISSION, name, goal=goal, **kw)
+    mission("Walking the Bounds", "reach", land="hills", seed=3, count=3, wave_list=[{"tank": 3}], decks=True, lives=3,
+            intro="Take the chair when you're ready. Once round the markers, and mind the farms.")
+    mission("The Lights of Stonewake", "defend", land="plains", seed=5, place="power", sky="dusk", lives=2,
+            wave_list=[{"tank": 4}, {"striker": 3, "tank": 2}, {"crab": 2, "assault": 2}],
+            intro="They want the power station. Stand in front of it.")
+    mission("Quiet the Canyon", "destroy", land="canyon", seed=4, count=4, titan="paladin", lives=2,
+            wave_list=[{"raptor": 3}, {"bomber": 2}],
+            intro="Four bunkers in the canyon. The Paladin is quick on its feet: get close, and stamp.")
+    mission("The Winter Road", "waves", land="tundra", seed=8, titan="seraph", weather="snow", lives=2,
+            wave_list=[{"spider": 4}, {"striker": 3, "bomber": 2}, {"siege": 1, "tank": 5}],
+            intro="Snow on the road, and something's moving in it. The Seraph turns fast: use that.")
+    mission("The Hollow King", "waves", land="mountains", seed=2, titan="bastion", sky="storm", lives=2,
+            wave_list=[{"assault": 3, "tank": 3}, {"siege": 2, "bomber": 2}, {"rival": 1, "raptor": 3}],
+            intro="Their own titan is coming down the pass. So is ours: this time you have the Bastion.")
+    d["scripts"] = ["scripts/stonewake.py"]
+    return d
+
+
+TAMARISK_SCRIPT = '''"""Tamarisk Mail's script: Postmistress Odile's remarks on the way."""
+
+
+def on_trip(game, trip):
+    if trip["craft"] == "dinghy" and not game.flags.get("sailed"):
+        game.flags["sailed"] = True
+        game.say("Odile: No engine in this one. If the sail goes slack, turn away from the wind.")
+
+
+def on_delivered(game, load, island):
+    n = game.flags["delivered"] = game.flags.get("delivered", 0) + 1
+    if n == 3:
+        game.say("Odile: Three delivered! You'll be wanting a cap and a bicycle next.")
+
+
+def on_aboard(game, left):
+    if left == 1:
+        game.say("Odile: Just one more out there. Don't lose sight of the smoke.")
+
+
+def on_wreck(game, how):
+    n = game.flags["wrecks"] = game.flags.get("wrecks", 0) + 1
+    if n in (1, 5):
+        game.say("Odile: You're all right, and that's what counts. The post can dry out."
+                 if n == 1 else "Odile: Five now. We're running short of boats, dear.")
+'''
+SCRIPTS["tamarisk"] = {"tamarisk.py": TAMARISK_SCRIPT}
+
+
+def tamarisk():
+    d = proj.default_data("voyage", NAMES["tamarisk"])
+    d["about"] = ABOUT["tamarisk"]
+    st = proj.voyage_settings(d)
+    st.update(trips=[], seed=3, won_text="Every letter delivered, every buoy still where it was. The isles thank you.")
+
+    def trip(name, craft, goal, **kw):
+        proj.new_stage(st["trips"], proj.DEFAULTS_VOYAGE_TRIP, name, craft=craft, goal=goal, **kw)
+    trip("Harbour Test", "rib", "course", seed=4, count=8, sea=1, islands=4,
+         intro="Round the buoys, red and green to either side. It's how everyone starts.")
+    trip("The Morning Post", "floatplane", "deliver", seed=2, count=3, sea=1, islands=5, sky="dawn",
+         intro="Full throttle, then ease the stick back. Come down on the water by each jetty.")
+    trip("Regatta Day", "dinghy", "course", seed=7, count=8, sea=2, islands=4, rivals=4, pace="easy",
+         intro="A dinghy won't sail straight at the wind. Watch the sail, and steer for where it fills.")
+    trip("Mayday", "light_heli", "rescue", seed=5, count=4, sea=4, islands=4, weather="rain", sky="storm",
+         intro="Four people in the water and more weather coming. Hover low over the smoke until they're aboard.")
+    trip("Strip to Strip", "highwing", "deliver", seed=4, count=3, sea=2, islands=5, sky="dusk",
+         intro="Wheels this time. Line up early, come in slowly, and let her settle.")
+    trip("The Tamarisk Cup", "fighter", "course", seed=6, count=12, sea=2, islands=5, rivals=4,
+         intro="The last race of the summer, through the rings. Bank hard and don't look down.")
+    d["scripts"] = ["scripts/tamarisk.py"]
+    return d
+
+
 # achievements: (id, title, about, icon, when, goal, what)
 _FIRST = ("first", "First of Many", "Bring down a foe", "attack", "kill", 1, "")
 AWARDS = {
@@ -1258,14 +1376,24 @@ AWARDS = {
                     ("cards", "Card Sharp", "Play 100 cards in duels", "book", "item", 100, "card"),
                     ("stars", "House Rules", "Win every star", "favourite", "stars", "all", ""),
                     ("won", "One of the Regulars", "Win at every table", "trophy", "won", 1, "")],
+    "stonewake": [("mission", "Big Shoes", "Win a mission", "shield", "level", 1, ""),
+                  ("kills", "Giant Strides", "Destroy 50 of the enemy", "attack", "kill", 50, ""),
+                  ("king", "King of the Hill", "Bring down the Hollow King", "danger", "boss", 1, "rival"),
+                  ("stars", "Not a Scratch on It", "Win every star", "favourite", "stars", "all", ""),
+                  ("won", "Stonewake Stands", "Win every mission", "trophy", "won", 1, "")],
+    "tamarisk": [("post", "Signed For", "Deliver a load", "quest", "quest", 1, "delivered"),
+                 ("saved", "Warm Blankets", "Pick up four people", "health", "quest", 4, "rescued"),
+                 ("gates", "Slalom", "Go through 50 gates", "speed", "quest", 50, "gate"),
+                 ("stars", "First Class", "Win every star", "favourite", "stars", "all", ""),
+                 ("won", "Last Collection", "Make every trip", "trophy", "won", 1, "")],
 }
 
 
 def awards_of(name, data):
     """A preset's achievements, as game.json has them."""
     stages = data.get(data["mode"], {})
-    stages = 3 * len(next((stages[k] for k in ("maps", "tracks", "levels", "tables") if isinstance(stages, dict)
-                           and stages.get(k)), ()))
+    stages = 3 * len(next((stages[k] for k in ("maps", "tracks", "levels", "tables", "missions", "trips")
+                           if isinstance(stages, dict) and stages.get(k)), ()))
     return [{"id": i, "title": title, "about": about, "icon": icon, "when": when, "what": what, "secret": False,
              "goal": stages if goal == "all" else goal}
             for i, title, about, icon, when, goal, what in AWARDS.get(name, ())]
@@ -1280,7 +1408,7 @@ def make(name):
                          "delve": delve, "works": works, "claim": claim, "bramble": bramble,
                          "hollowstar": hollowstar, "farhaul": farhaul, "starling": starling,
                          "larkspur": larkspur, "thistledown": thistledown,
-                         "lanternhook": lanternhook}[name]()
+                         "lanternhook": lanternhook, "stonewake": stonewake, "tamarisk": tamarisk}[name]()
     data["awards"] = awards_of(name, data)
     return proj.Project(data)
 

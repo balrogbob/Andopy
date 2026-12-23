@@ -6,7 +6,9 @@ procibattle.craft (AIRCRAFT, Flight).
 - aircraft/plane: highwing, lowwing, biplane, floatplane, flying_boat, glider, fighter, airliner, cargo.
 - aircraft/helicopter: light_heli, utility_heli, tandem_heli, gyrocopter, vtol.
 - aircraft/lighter: airship, balloon.
-- aircraft/airfield: runway, taxiway, helipad, hangar, tower, windsock, fuel_pump, beacon, apron_light.
+- aircraft/airfield: runway, taxiway, helipad, hangar, tower, windsock, fuel_pump, beacon, apron_light;
+  strip (a runway on a bank of its own, y = 0 its top, to stand in shallow water) and ring (a course's
+  gate, to hang in the air: y = 0 its middle, flown through along z).
 
 The nose points along +z and y = 0 is the ground under the wheels (the water line, for floats and hulls,
 is meta["waterline"]). Moving parts are parts of their own, with joints: propellers prop_0... spin about
@@ -30,7 +32,8 @@ LAYOUT = "ship"
 PLANES = ["highwing", "lowwing", "biplane", "floatplane", "flying_boat", "glider", "fighter", "airliner", "cargo"]
 ROTORCRAFT = ["light_heli", "utility_heli", "tandem_heli", "gyrocopter", "vtol"]
 LIGHTER = ["airship", "balloon"]
-AIRFIELD = ["runway", "taxiway", "helipad", "hangar", "tower", "windsock", "fuel_pump", "beacon", "apron_light"]
+AIRFIELD = ["runway", "taxiway", "helipad", "hangar", "tower", "windsock", "fuel_pump", "beacon", "apron_light",
+            "strip", "ring"]
 PAINTS = ["air_white", "paint_red", "paint_yellow", "plastic_blue", "hull_navy", "hull_green", "paint_orange",
           "air_skin", "hull_red"]
 TAU = 2 * math.pi
@@ -465,13 +468,59 @@ def lighter(variant="balloon", seed=0, paint="auto", spin=0.0, burn=False):
 
 # --------------------------------------------------------------------------- the airfield
 
-def airfield(variant="runway", seed=0, length=600.0):
-    """A piece of an airfield (see the module doc). length: the runway's or taxiway's, in metres."""
+def _strip_bank(b, length, width, deep=8.0):
+    """The bank a runway at sea stands on: a flat top a little wider than the runway, sloping sides."""
+    x, z, out = width / 2 + 5.0, length / 2 + 8.0, deep * 1.4
+    top = [(-x, 0.0, -z), (x, 0.0, -z), (x, 0.0, z), (-x, 0.0, z)]
+    foot = [(-x - out, -deep, -z - out), (x + out, -deep, -z - out), (x + out, -deep, z + out),
+            (-x - out, -deep, z + out)]
+    n = max(1, int(length / 24))
+    for k in range(n):                          # in slabs, so that the concrete isn't stretched
+        z0, z1 = -z + 2 * z * k / n, -z + 2 * z * (k + 1) / n
+        b.poly([(-x, 0.0, z0), (x, 0.0, z0), (x, 0.0, z1), (-x, 0.0, z1)], "concrete", outward=(0.0, -1e6, 0.0))
+    for i in range(4):
+        a, c = i, (i + 1) % 4
+        cut = n if i % 2 else 2
+
+        def at(pts, t, a=a, c=c):
+            return tuple(p + (q - p) * t for p, q in zip(pts[a], pts[c]))
+        for k in range(cut):
+            t0, t1 = k / cut, (k + 1) / cut
+            b.poly([at(top, t0), at(top, t1), at(foot, t1), at(foot, t0)], "concrete", outward=(0.0, -deep, 0.0))
+
+
+def _course_ring(b, size):
+    """A ring to fly through, banded in two colours with lamps round it."""
+    n, r0, w, d = 24, size / 2, 0.055 * size, 0.05 * size
+    rim = [(math.cos(TAU * k / n), math.sin(TAU * k / n)) for k in range(n)]
+    for k in range(n):
+        (cx, cy), (ex, ey) = rim[k], rim[(k + 1) % n]
+        mat = "paint_orange" if (k // 3) % 2 == 0 else "white_paint"
+        rows = [(r0, -d / 2), (r0 + w, -d / 2), (r0 + w, d / 2), (r0, d / 2)]
+        for (ra, za), (rb, zb) in zip(rows, rows[1:] + rows[:1]):
+            mid = ((cx + ex) / 2 * (r0 + w / 2), (cy + ey) / 2 * (r0 + w / 2), 0.0)
+            b.poly([(cx * ra, cy * ra, za), (ex * ra, ey * ra, za), (ex * rb, ey * rb, zb), (cx * rb, cy * rb, zb)],
+                   mat, outward=mid)
+    lamp = 0.03 * size
+    for k in range(8):
+        a = TAU * (k + 0.5) / 8
+        b.merge(box(lamp, lamp, d * 1.5, "lamp_amber", center=((r0 + w * 0.5) * math.cos(a),
+                                                               (r0 + w * 0.5) * math.sin(a), 0.0)))
+
+
+def airfield(variant="runway", seed=0, length=600.0, size=24.0):
+    """A piece of an airfield (see the module doc). length: the runway's, strip's or taxiway's, in metres;
+    size: how wide a ring is inside."""
     m = H.model(f"aircraft_{variant}_{seed}", "airfield", LAYOUT, variant=variant)
     b = Mesh()
     m.add("body", b)
-    if variant in ("runway", "taxiway"):
-        w = 30.0 if variant == "runway" else 15.0
+    if variant == "ring":
+        _course_ring(b, size)
+        m.meta["size"] = size
+    elif variant in ("runway", "taxiway", "strip"):
+        w = 15.0 if variant == "taxiway" else 30.0
+        if variant == "strip":
+            _strip_bank(b, length, w)
         step = 30.0
         n = max(1, int(length / step))
         for k in range(n):
@@ -479,12 +528,12 @@ def airfield(variant="runway", seed=0, length=600.0):
             b.poly([(-w / 2, 0.02, z0), (-w / 2, 0.02, z0 + step), (w / 2, 0.02, z0 + step), (w / 2, 0.02, z0)], "runway",
                    outward=(0.0, -1e6, 0.0), uvs=[(0.0, 1.0), (0.0, 0.0), (1.0, 0.0), (1.0, 1.0)])
         for sx in (-1, 1):  # edge lines and lights
-            b.merge(box(0.6, 0.01, length, "white_paint" if variant == "runway" else "paint_yellow",
+            b.merge(box(0.6, 0.01, length, "paint_yellow" if variant == "taxiway" else "white_paint",
                         center=(sx * (w / 2 - 1.0), 0.03, 0.0)))
             for k in range(int(length / 60) + 1):
-                b.merge(box(0.3, 0.3, 0.3, "lamp_white" if variant == "runway" else "lamp_green",
+                b.merge(box(0.3, 0.3, 0.3, "lamp_green" if variant == "taxiway" else "lamp_white",
                             center=(sx * (w / 2 + 1.0), 0.15, -length / 2 + k * 60)))
-        if variant == "runway":  # threshold bars at each end
+        if variant != "taxiway":  # threshold bars at each end
             for end in (-1, 1):
                 for k in range(8):
                     x = -w / 2 + 3.0 + k * (w - 6.0) / 7
@@ -594,4 +643,5 @@ register("aircraft", "helicopter", helicopter, ROTORCRAFT, ("vehicle", "aircraft
 register("aircraft", "lighter", lighter, LIGHTER, ("vehicle", "aircraft", "air"), LAYOUT, clips=_balloon_clips,
          params=dict(_PAINT, burn=Param(False, doc="the balloon's burner lit")))
 register("aircraft", "airfield", airfield, AIRFIELD, ("airfield", "prop", "building"), LAYOUT,
-         params={"length": Param(600.0, 60.0, 3000.0, doc="runway or taxiway length (m)")})
+         params={"length": Param(600.0, 60.0, 3000.0, doc="runway, strip or taxiway length (m)"),
+                 "size": Param(24.0, 6.0, 80.0, doc="how wide a ring is inside (m)")})

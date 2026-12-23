@@ -487,10 +487,10 @@ class Boat:
     None: water) lets a boat run aground (and a hovercraft cross onto the land).
 
     step(dt, throttle, rudder, dive) with throttle -0.5..1 (paddles, oars and motors; sails trim
-    themselves), rudder -1..1 (right is +), dive -1..1 (a submarine's planes). Read x, z, y (the deck's
-    height at the middle), heading, speed, pitch, roll, depth (submarines), state ("afloat", "foiling",
-    "hovering", "submerged", "aground", "swamped") and events ("aground", "swamped", "dive", "surface",
-    "foiling")."""
+    themselves, and a throttle below 0 lets them fly, to slow and back off), rudder -1..1 (right is +), dive
+    -1..1 (a submarine's planes). Read x, z, y (the deck's height at the middle), heading, speed, pitch,
+    roll, depth (submarines), state ("afloat", "foiling", "hovering", "submerged", "aground", "swamped")
+    and events ("aground", "swamped", "dive", "surface", "foiling")."""
 
     def __init__(self, kind, sea=None, pos=(0.0, 0.0), heading=0.0, land=None):
         self.spec = s = BOATS[kind]
@@ -528,8 +528,11 @@ class Boat:
         drive = s["drive"]
         if drive == "sail":
             want = sail_speed(self._wind_angle(), sea.wind_speed, s["top"])
+            if self.throttle < 0:                       # the sheets let go: the sail flaps, and she slows
+                want = 0.0
             self.sail = 0.0 if want <= 0 else _clamp(want / max(s["top"], 1) * 1.4, 0.2, 1.0)
-            want = max(want, self.throttle * min(1.5, s["top"] * 0.25))  # oars or a little motor
+            oars = self.throttle * min(1.5, s["top"] * 0.25)  # or a little motor: astern too, off a sandbank
+            want = max(want, oars) if self.throttle >= 0 else oars
         else:
             want = self.throttle * s["top"]
             self.sail = 0.0

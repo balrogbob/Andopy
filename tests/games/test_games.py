@@ -2143,6 +2143,117 @@ def test_lanternhook_inn():
     check("lanternhook: the frame is drawn", busy(shot("lanternhook_inn.png")) > 10)
 
 
+
+def test_stonewake_march():
+    """Stonewake March: the titan example saves its maker project, starts aboard, and is where it was the next time."""
+    import tempfile
+    os.environ["ANDOPY_WORKSPACE"] = ws = tempfile.mkdtemp(prefix="andopy-titan-")
+    seen = {}
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"], seen["locked"] = game.state, [game.unlocked(k) for k in range(3)]
+        game.go(0)
+
+    def sit(view, g):
+        game = g["game"]
+        while game.state == "loading" and not game.loader.run():
+            pass
+        if game.state == "loading":
+            game._enter(game.loader.result)
+        seen["aboard"] = game.aboard
+        game.sit()
+        game.keys.held.add("w")
+
+    def after(view, g):
+        game = g["game"]
+        seen["ahead"], seen["errors"] = game.battle.ahead, list(game.scripts.errors)
+        seen["at"] = game.battle.snapshot()["at"]
+
+    r = harness.run("stonewake_march.py", frames=120, size=(960, 540), save={116: shot("stonewake_march.png")},
+                    script={4: [go], 8: [sit], 118: [after]})
+    folder = os.path.join(ws, "games", "stonewake_march")
+    check("stonewake ran", r.frames == 120)
+    check("stonewake: saved as a maker project", os.path.exists(os.path.join(folder, "game.json"))
+          and os.path.exists(os.path.join(folder, "scripts", "stonewake.py")))
+    check("stonewake: the first mission is open, the rest wait", seen.get("title") == "title"
+          and seen.get("locked") == [True, False, False], seen)
+    check("stonewake: aboard, then in the chair and walking", seen.get("aboard") and seen.get("ahead", 0) > 0, seen)
+    check("stonewake: no script errors", seen.get("errors") == [], seen)
+
+    def again(view, g):
+        game = g["game"]
+        seen["had"] = game.load()
+
+    def there(view, g):
+        game = g["game"]
+        while game.state == "loading" and not game.loader.run():
+            pass
+        if game.state == "loading":
+            game._enter(game.loader.result)
+        seen["back"] = game.battle.snapshot()["at"]
+
+    harness.run("stonewake_march.py", frames=12, size=(960, 540), script={4: [again], 8: [there]}, keep_saves=True)
+    os.environ.pop("ANDOPY_WORKSPACE")
+    check("stonewake: the titan is where it stood", seen.get("had")
+          and math.dist(seen["back"][:2], seen["at"][:2]) < 40, seen)
+    check("stonewake: the frame is drawn", busy(shot("stonewake_march.png")) > 10)
+
+
+def test_tamarisk_mail():
+    """Tamarisk Mail: the planes and boats example saves its maker project; a boat gets under way from the start, and
+    what's been done is there the next time."""
+    import tempfile
+    os.environ["ANDOPY_WORKSPACE"] = ws = tempfile.mkdtemp(prefix="andopy-voyage-")
+    seen = {}
+
+    def ready(game):
+        while game.state == "loading" and not game.loader.run():
+            pass
+        if game.state == "loading":
+            game._enter(game.loader.result)
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"], seen["locked"] = game.state, [game.unlocked(k) for k in range(3)]
+        game.go(0)
+
+    def off(view, g):
+        game = g["game"]
+        ready(game)
+        game.count = 0.01
+        game.keys.held.add("w")
+
+    def after(view, g):
+        game = g["game"]
+        seen["speed"], seen["errors"] = game.trip.me.speed, list(game.scripts.errors)
+        game.trip.gate = 2                                          # two gates done
+
+    r = harness.run("tamarisk_mail.py", frames=120, size=(960, 540), save={116: shot("tamarisk_mail.png")},
+                    script={4: [go], 8: [off], 118: [after]})
+    folder = os.path.join(ws, "games", "tamarisk_mail")
+    check("tamarisk ran", r.frames == 120)
+    check("tamarisk: saved as a maker project", os.path.exists(os.path.join(folder, "game.json"))
+          and os.path.exists(os.path.join(folder, "scripts", "tamarisk.py")))
+    check("tamarisk: the first trip is open, the rest wait", seen.get("title") == "title"
+          and seen.get("locked") == [True, False, False], seen)
+    check("tamarisk: W gets the boat under way", seen.get("speed", 0) > 3, seen)
+    check("tamarisk: no script errors", seen.get("errors") == [], seen)
+
+    def again(view, g):
+        seen["had"] = g["game"].load()
+
+    def there(view, g):
+        game = g["game"]
+        ready(game)
+        seen["gate"] = game.trip.gate
+
+    harness.run("tamarisk_mail.py", frames=12, size=(960, 540), script={4: [again], 8: [there]}, keep_saves=True)
+    os.environ.pop("ANDOPY_WORKSPACE")
+    check("tamarisk: the course is carried on", seen.get("had") and seen.get("gate") == 2, seen)
+    check("tamarisk: the frame is drawn", busy(shot("tamarisk_mail.png")) > 10)
+
+
 def test_ironvale_watch():
     """Ironvale Watch: the titan example starts on the bridge, takes the chair to pilot, and gets up again."""
     seen = {}

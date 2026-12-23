@@ -1,5 +1,6 @@
 """What the maker's games in stages share: tower defence maps (maker/tower_play.py), race tracks
-(maker/racing_play.py) and platformer levels (maker/platformer_play.py). A game is a list of stages, each opened by
+(maker/racing_play.py), platformer levels (maker/platformer_play.py), tables (maker/table_play.py), titan missions
+(maker/titan_war.py) and trips by plane and boat (maker/voyage_play.py). A game is a list of stages, each opened by
 the one before and worth up to three stars. Stages has the title, the choice of stages, loading, the saved game,
 the menu, the words on the screen and the script hooks; a game says how a stage is built, stepped and drawn.
 
@@ -38,7 +39,7 @@ def clock(t, places=2):
     if t is None:
         return "--:--.--"
     m, s = divmod(max(0.0, t), 60.0)
-    return f"{int(m)}:{s:0{3 + places}.{places}f}"
+    return f"{int(m)}:{s:0{3 + places if places else 2}.{places}f}"
 
 
 class Stages(awards.Host):

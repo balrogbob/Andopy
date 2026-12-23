@@ -1,6 +1,6 @@
 """What the editor's sides for games in stages share (maker/tower_edit.py, maker/racing_edit.py,
-maker/platformer_edit.py and maker/table_edit.py): the list of stages, slow work done off to the side, and a view of
-the chosen one to pan, zoom and draw on.
+maker/platformer_edit.py, maker/table_edit.py, maker/titan_edit.py and maker/voyage_edit.py): the list of
+stages, slow work done off to the side, and a view of the chosen one to pan, zoom and draw on.
 
 A designer says what it's of (PART, STAGES, DEFAULTS, KIND, TAB, SCRIPT), and has draw(f) and overlay(f) for the
 view, game_fields() for the Game tab and stage_fields(spec) for its own.
@@ -50,6 +50,19 @@ class Worker:
             self.thread = threading.Thread(target=run, daemon=True)
             self.thread.start()
         return None
+
+
+def from_above(land, px=4):
+    """A picture (h, w, 3 of uint8, for scene.Texture) of a procibattle Landscape from above, its water too."""
+    import numpy as np
+    out = land.texture(px=px, tile=32).astype(float)
+    if land.water is not None:
+        g = (np.arange(out.shape[0]) + 0.5) / px * land.cell - land.half
+        deep = land.water - land.height_at(g[None, :], g[:, None])
+        k = np.where(deep > 0, np.clip(0.35 + deep / (0.3 * float(np.ptp(land.heights)) + 1e-6), 0.0, 0.9), 0.0)
+        k = k[..., None]
+        out = out * (1 - k) + np.array([40.0, 92.0, 138.0]) * k
+    return out.astype(np.uint8)
 
 
 class Designer:
