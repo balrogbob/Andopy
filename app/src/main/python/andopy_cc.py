@@ -94,6 +94,9 @@ def compiler_env(andoc_path, res_dir, native_lib_dir, python_include):
     ``LDSHARED`` links extensions as shared objects; the library folder holds libpython3.13.so, which
     Chaquopy's native libraries live next to. Paths are quoted because setuptools splits these
     variables with shlex.
+
+    CYTHON_CCOMPLEX: Cython turns C's complex numbers off below Android 8 (API 26), where the C library lacks
+    some of their functions. AndoC brings those itself.
     """
     q = shlex.quote
     return {
@@ -101,7 +104,7 @@ def compiler_env(andoc_path, res_dir, native_lib_dir, python_include):
         "LDSHARED": "%s -shared -L%s" % (q(andoc_path), q(native_lib_dir)),
         "CXX": NO_CXX,
         "LDCXXSHARED": NO_CXX,
-        "CFLAGS": "-I%s" % q(python_include),
+        "CFLAGS": "-I%s -DCYTHON_CCOMPLEX=1" % q(python_include),
         "ANDOC_RESOURCE_DIR": res_dir,
     }
 
