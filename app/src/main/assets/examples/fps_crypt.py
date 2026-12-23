@@ -13,7 +13,7 @@ import math
 import random
 
 import numpy as np
-from andopy_gui import controls, gl, imgui, procgen, scene, touch
+from andopy_gui import awards, controls, gl, imgui, procgen, rumble, scene, touch
 from andopy_gui import hud as hudkit
 import andopy_texel as tx
 from procibattle import adaptive, shields
@@ -36,6 +36,15 @@ LIGHTS = {"candles": ((1.0, 0.75, 0.4), 5.0), "brazier": ((1.4, 0.8, 0.35), 10.0
           "sconce": ((1.2, 0.7, 0.35), 8.0), "crystals": ((0.4, 0.6, 1.3), 6.0), "glowshrooms": ((0.3, 1.0, 1.0), 5.0),
           "rune": ((0.7, 0.4, 1.4), 6.0), "altar": ((1.0, 0.8, 0.5), 6.0), "lantern": ((1.1, 0.9, 0.5), 7.0),
           "support": ((1.1, 0.9, 0.5), 7.0)}
+CUPS = awards.Awards("fps_crypt", [
+    awards.Award("down", "Deeper", "Find the stairs down", icon="dungeon"),
+    awards.Award("five", "Five Floors Under", "Reach depth 5", icon="down"),
+    awards.Award("ten", "Where the Torches End", "Reach depth 10", icon="danger"),
+    awards.Award("whole", "Ghost of the Halls", "Clear a floor without a scratch", icon="health"),
+    awards.Award("sweep", "Nobody Left", "Fell every foe on a floor", icon="sword"),
+    awards.Award("chests", "Lid Lifter", "Open 25 chests", icon="chest", goal=25),
+    awards.Award("gold", "Heavy Pockets", "Carry 500 gold out of one descent", icon="gold", goal=500),
+    awards.Award("kills", "Crypt Keeper", "Fell 200 foes", icon="attack", goal=200)])
 DYNAMIC = {"chest", "gold", "spikes"}  # props the game moves or takes away; doors too
 
 view = gl.window("Crypt Crawler")
@@ -194,7 +203,8 @@ def new_level(variant, seed, depth):
                 pos=np.array([(sx + ax + 0.5) * C, 0.0, (sy + ay + 0.5) * C]),
                 yaw=math.degrees(math.atan2(-ax, -ay)), pitch=0.0, bob=0.0,
                 seen=set(), flow={}, flow_from=None, hurt=0.0, cool=0.0, msg="", msg_t=0.0, time=0.0,
-                fx=procgen.Effects(), step_t=0.0, numbers=hudkit.DamageNumbers(seed=seed), arcs=hudkit.DamageArcs(),
+                fx=procgen.Effects(), step_t=0.0, scratched=False,
+                numbers=hudkit.DamageNumbers(seed=seed), arcs=hudkit.DamageArcs(),
                 spread=hudkit.Spread(rest=6, most=26), hit_t=0.0, kill=False)
     game.setdefault("hp", 100)
     game.setdefault("ward", shields.Shield.spell(45, duration=8.0, cooldown=12.0, radii=(0.8, 1.1, 0.8),
@@ -202,6 +212,10 @@ def new_level(variant, seed, depth):
     game["ghost"] = hudkit.GhostBar(game["hp"], 100)
     game.setdefault("gold", 0)
     say(f"Depth {depth}: {variant}. Find the stairs down.")
+    if depth >= 5:
+        CUPS.unlock("five")
+    if depth >= 10:
+        CUPS.unlock("ten")
 
 
 def drop(items, item):
@@ -309,6 +323,7 @@ def step(dt):
         s["spread"].kick()
         gpu["staff"].play("cast")
         procgen.play("magic_bolt", 0.7, random.uniform(0.95, 1.08))
+        rumble.play("shot", 0.8)
     for b in list(s["bolts"]):
         b["pos"] = b["pos"] + b["vel"] * dt
         b["life"] -= dt
@@ -341,6 +356,9 @@ def step(dt):
                 if hit["hp"] <= 0:
                     hit["state"], hit["t"] = "dead", 0.0
                     s["gold"] += 5
+                    CUPS.add("kills")
+                    if len(s["foes"]) >= 4 and all(foe["state"] == "dead" for foe in s["foes"]):
+                        CUPS.unlock("sweep")
                     voice(hit, "die")
                     s["fx"].spawn("smoke", hit["pos"] + (0, 0.6, 0), 1.6, color=(0.6, 0.6, 0.65, 0.8))
                     say(f"The {FOES[hit['kind']][1].replace('_', ' ')} falls. +5 gold")
@@ -446,6 +464,7 @@ def step(dt):
         found = random.randint(15, 40)
         s["gold"] += found
         procgen.play("chest_open", 0.8)
+        CUPS.add("chests")
         procgen.play("coin", 0.7, 0.9)
         say(f"The chest holds {found} gold")
     s["hurt"] = max(0.0, s["hurt"] - dt)
@@ -458,19 +477,27 @@ def step(dt):
     if math.hypot(s["pos"][0] - (ex + 0.5) * C, s["pos"][2] - (ey + 0.5) * C) < 0.9:
         s["state"] = "down"
         procgen.play("level_up", 0.8)
+        CUPS.unlock("down")
+        CUPS.best("gold", s["gold"])
+        if not s.get("scratched"):
+            CUPS.unlock("whole")
     if s["hp"] <= 0:
         s["state"] = "dead"
         procgen.play("death_cry", 0.9, 0.8)
+        rumble.play("fail")
 
 
 def hurt(amount, text, source=None):
     if game["ward"].up and source is not None:   # the ward takes the blow on the side it came from
         amount = gpu["bubbles"].strike(game["ward"], scene.translate(*game["pos"]), amount, source)
+        rumble.play("block")
         if amount <= 0:
             return
     game["hp"] -= amount
+    game["scratched"] = True
     if amount >= 1 or game["hurt"] <= 0:
         procgen.play("hurt", 0.7, random.uniform(0.95, 1.05))
+        rumble.play("hurt")
     game["hurt"] = 0.35
     if amount >= 1:
         say(text)
@@ -673,6 +700,7 @@ def draw(f):
         imgui.text_wrapped("Left thumb moves, right thumb looks. FIRE, USE and WARD are on the right." if not ctl.mouse
                            else "WASD moves, the mouse looks. Left button fires, right button (or F) uses, "
                            "middle button (or R) raises a ward. Esc frees the mouse.")
+        CUPS.menu()
         go = imgui.button("Descend", (-1, 48))
         imgui.set_item_default_focus()        # (what a gamepad's A presses first)
         if go:

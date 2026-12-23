@@ -5,11 +5,13 @@ its frames and state are checked.
 Run: python tests/games/test_games.py  (exits nonzero on failure; needs numpy, g++, libegl-dev, Mesa)
 Saves the frames it checks in $ANDOPY_TEST_SHOTS if set (handy to look at).
 """
+import ast
 import math
 import os
 import shutil
 import sys
 import tempfile
+import time
 import traceback
 
 import numpy as np
@@ -519,7 +521,7 @@ def test_fps():
     # the Descend button, by touch, through Dear ImGui
     r = harness.run("fps_crypt.py", frames=90, save={4: shot("fps_menu.png"), 60: shot("fps_play.png"),
                                                        90: shot("fps_after.png")},
-                    script={5: [("down", 480, 368)], 7: [("up", 480, 368)], 9: [started],
+                    script={5: [("down", 480, 412)], 7: [("up", 480, 412)], 9: [started],
                             20: [("keydown", "w")], 60: [("keyup", "w"), ("keydown", "space")],
                             70: [brawl]})
     s = r.globals["game"]
@@ -561,7 +563,7 @@ def test_fps_ward():
         seen["hits"] = len(s["ward"].hits)
 
     r = harness.run("fps_crypt.py", frames=95, save={80: shot("fps_ward.png")},
-                    script={5: [("down", 480, 368)], 7: [("up", 480, 368)], 40: [("keydown", "r")],
+                    script={5: [("down", 480, 412)], 7: [("up", 480, 412)], 40: [("keydown", "r")],
                             42: [("keyup", "r")], 50: [brawl], 80: [struck]})
     s = r.globals["game"]
     check("fps ward: R raises the ward", seen.get("cast"))
@@ -593,7 +595,7 @@ def test_fps_texel():
         seen["marks_in"] = len(lk.scene.items) == seen["objects"]       # marks replaced, not stacked up
         seen["same_id"] = len(set(lk.scene._ids.values())) == 1         # the marks are the level's object
 
-    harness.run("fps_crypt.py", frames=70, script={3: [pick], 5: [("down", 480, 368)], 7: [("up", 480, 368)],
+    harness.run("fps_crypt.py", frames=70, script={3: [pick], 5: [("down", 480, 412)], 7: [("up", 480, 412)],
                                                    50: [playing], 60: [marked]},
                 save={49: shot("fps_texel.png"), 70: shot("fps_texel_foe.png")})
     check("fps texel: the menu's look gives the level a texel look", seen.get("look") and seen.get("splats"))
@@ -633,7 +635,7 @@ def test_fps_mouse():
         seen["relocked"] = view.pointer_locked
 
     harness.run("fps_crypt.py", frames=64, script={
-        3: [pick], 5: [("down", 480, 368)], 7: [("up", 480, 368)], 40: [playing],
+        3: [pick], 5: [("down", 480, 412)], 7: [("up", 480, 412)], 40: [playing],
         41: [("mouse", "motion", {"dx": 60.0, "dy": 25.0})], 43: [looked],
         44: [("mouse", "press", {"b": 1})], 50: [("mouse", "release", {"b": 1}), fired],
         52: [("key", "Escape")], 54: [escaped], 56: [("mouse", "press", {"b": 1})],
@@ -4424,6 +4426,176 @@ def test_gamepad_layer():
         if old is not None:
             os.environ["ANDOPY_WORKSPACE"] = old
         gamepad._settings.clear()
+
+
+def test_rumble():
+    """Vibration: where it goes, what the app is sent, what cuts in on what, and the player's choice."""
+    from andopy_gui import rumble
+    old = os.environ.get("ANDOPY_WORKSPACE")
+    os.environ["ANDOPY_WORKSPACE"] = tempfile.mkdtemp()
+    rumble._settings.clear()
+    path = os.path.join(os.environ["ANDOPY_WORKSPACE"], "buzz.py")
+    with open(path, "w") as f:
+        f.write("from andopy_gui import controls, gl, imgui, scene\n"
+                "view = gl.window('Buzz')\nui = imgui.Renderer(view)\nctl = controls.Controls(view)\n"
+                "def draw(f):\n    ctl.update(playing=False)\n    scene.clear((0, 0, 0, 1))\n"
+                "    ui.new_frame(f)\n    imgui.begin('w')\n    controls.option(ctl)\n    imgui.end()\n"
+                "    ui.render()\n    ctl.end_frame()\ngl.run(view, draw)\n")
+    seen, sent = {}, lambda: [c for c in harness.bridge.commands if c.get("op") == "rumble"]
+
+    def play(view, g, p):
+        ctl = g["ctl"]
+        ctl.set_mode("touch")
+        yield
+        harness.bridge.commands.clear()
+        seen["phone"] = rumble.play("hurt")
+        view._app.conn.flush()
+        seen["phone sent"] = sent()
+        seen["faint"] = rumble.play("tick")                     # the blow is still going
+        seen["hard"] = rumble.play("explosion")
+        yield from (None for _ in range(40))
+        seen["later"] = rumble.play("tick")
+        seen["steady phone"] = rumble.steady(0.5)
+        ctl.set_mode("mouse")
+        yield from (None for _ in range(10))
+        seen["mouse"] = rumble.play("explosion")
+        yield from p.wake()
+        harness.bridge.commands.clear()
+        seen["pad"] = rumble.pulse(0.2, 0.5, 1.0)
+        view._app.conn.flush()
+        seen["pad sent"] = sent()
+        yield from (None for _ in range(12))
+        seen["steady"] = [rumble.steady(0.4, 0.1), rumble.steady(0.4, 0.1), rumble.play("tap")]
+        yield from (None for _ in range(12))
+        rumble.settings().update(on=False)
+        seen["off"] = rumble.play("explosion")
+        rumble.settings().update(on=True, strength=0.5)
+        harness.bridge.commands.clear()
+        rumble.play("explosion")
+        view._app.conn.flush()
+        seen["half"] = max(sent()[0]["strong"])
+        rumble.save_settings()
+        rumble._settings.clear()
+        seen["kept"] = dict(rumble.settings())
+
+    try:
+        harness.pad_run(path, play)
+    finally:
+        shutil.rmtree(os.environ.pop("ANDOPY_WORKSPACE"))
+        if old is not None:
+            os.environ["ANDOPY_WORKSPACE"] = old
+        rumble._settings.clear()
+        rumble.set_sink(None)
+    one = seen["phone sent"][0]
+    check("rumble: the phone shakes for touch", seen["phone"] and "dev" not in one and one["ms"] == [140, 80]
+          and one["strong"][0] == 204, seen)
+    check("rumble: a tick doesn't cut a blow short, a blast does", not seen["faint"] and seen["hard"]
+          and seen["later"], seen)
+    check("rumble: nothing for a keyboard and mouse", not seen["mouse"] and not seen["steady phone"], seen)
+    check("rumble: the gamepad shakes while it's used", seen["pad"] and seen["pad sent"][0]["dev"] == 7
+          and seen["pad sent"][0]["weak"] == [255], seen)
+    check("rumble: a steady shake is sent as needed, and gives way", seen["steady"] == [True, False, True], seen)
+    check("rumble: off, half and remembered", not seen["off"] and seen["half"] == 128
+          and seen["kept"] == {"on": True, "strength": 0.5}, seen)
+
+    # a PC's gamepad: the parts go to the motors in turn, and end in silence
+    m, out, clock = rumble._Motors(), [], {"t": 5.0}
+    real, rumble._open = rumble._open, lambda name: lambda *a: out.append(a)
+    perf, time.perf_counter = time.perf_counter, lambda: clock["t"]
+    try:
+        m.start(rumble.EFFECTS["hurt"], "Test pad")
+        for _ in range(30):
+            clock["t"] += 0.02
+            m.frame()
+    finally:
+        rumble._open, time.perf_counter = real, perf
+    check("rumble: a PC's motors get each part, then stop", out == [(0.8, 0.5, 0.14), (0.35, 0.1, 0.08), (0.0,) * 3],
+          out)
+
+
+def test_awards():
+    """Achievements: reached once, counted, kept apart from the saved game, announced and listed."""
+    from andopy_gui import awards, saves
+    shutil.rmtree(os.environ["ANDOPY_SAVES"], ignore_errors=True)
+    awards._queue.clear()
+
+    def cups(**kw):
+        return awards.Awards("tester", [
+            awards.Award("boss", "Giant Slayer", "Bring down the giant of the northern hills", icon="boss"),
+            awards.Award("gems", "Magpie", "Pick up 10 gems", icon="gem", goal=10),
+            awards.Award("moon", "Moonstruck", "Dance at midnight", secret=True, icon="nonsense")], **kw)
+    c = cups()
+    check("awards: reached once", c.unlock("boss") and not c.unlock("boss") and c.has("boss") and c.got == 1)
+    check("awards: counted", not c.add("gems", 3) and not c.add("gems") and c.count("gems") == 4
+          and not c.best("gems", 2) and c.count("gems") == 4)
+    c.write()
+    saves.Slot("tester").clear()                                # a new game: they stay
+    c = cups()
+    check("awards: kept", c.has("boss") and c.count("gems") == 4 and len(awards._queue) == 1)
+    check("awards: the goal", c.add("gems", 8) and c.has("gems") and c.count("gems") == 10 and not c.add("gems"))
+    check("awards: only announced when trying a game out", cups(keep=False).got == 0
+          and cups(keep=False).unlock("moon") and cups().got == 2)
+    try:
+        awards.Awards("x", [awards.Award("a", "A"), awards.Award("a", "B")])
+        check("awards: ids are different", False)
+    except ValueError:
+        pass
+    awards._queue[1:] = []
+
+    path = os.path.join(tempfile.mkdtemp(), "cups.py")
+    with open(path, "w") as f:
+        f.write("from andopy_gui import gl, imgui, scene\nview = gl.window('Cups')\nui = imgui.Renderer(view)\n"
+                "def draw(f):\n    scene.clear((0, 0, 0, 1))\n"
+                "    ui.new_frame(f)\n    imgui.set_next_window_pos((0, 200))\n"
+                "    imgui.set_next_window_size((300, 200))\n    imgui.begin('w')\n    cups.menu()\n    imgui.end()\n"
+                "    ui.render()\ngl.run(view, draw)\n".replace("def draw", "cups = None\ndef draw"))
+    shots = {n: os.path.join(SHOTS, f"awards_{n}.png") for n in (30, 230)}
+
+    def play(view, g):
+        g["cups"] = cups()
+        g["cups"].best("moon", 0)
+        for n in range(1, 260):
+            if n == 180:
+                seen["over"] = not awards._queue
+                harness.touch(view, "down", 100, 235)
+            if n == 182:
+                harness.touch(view, "up", 100, 235)
+            yield
+    seen = {}
+    harness.run(path, 400, size=(480, 640), save=shots, drive=play, keep_saves=True)
+    toast, rows = pngio.read_png(shots[30])[:200], pngio.read_png(shots[230])
+    gold = (toast[..., 0] > 200) & (toast[..., 1] > 150) & (toast[..., 2] < 140)
+    check("awards: announced at the top, then gone", gold.sum() > 100 and seen["over"], (gold.sum(), seen))
+    gold = (rows[..., 0] > 200) & (rows[..., 1] > 150) & (rows[..., 2] < 140)
+    check("awards: the list opens over the window", gold[:200].sum() > 100, gold.sum())
+
+
+def test_awards_of_examples():
+    """Every example's achievements: pictures that exist, words that fit, ids of their own, all of them earnable."""
+    import re
+
+    from procibattle import icons
+    folder = os.path.join(harness.ROOT, "app", "src", "main", "assets", "examples")
+    files = [os.path.join(folder, n) for n in sorted(os.listdir(folder)) if n.endswith(".py")]
+    files.append(os.path.join(harness.ROOT, "app", "src", "main", "python", "andopy_gui", "maker", "titan_play.py"))
+    found = 0
+    for path in files:
+        with open(path) as f:
+            text = f.read()
+        rows = [c for c in ast.walk(ast.parse(text)) if isinstance(c, ast.Call) and c.args
+                and (getattr(c.func, "attr", "") == "Award" or getattr(c.func, "id", "") == "A")]
+        name = os.path.basename(path)
+        ids = [c.args[0].value for c in rows]
+        found += bool(ids)
+        check(f"awards: {name}: ids of their own", len(set(ids)) == len(ids), ids)
+        for c in rows:
+            k, (title, about) = c.args[0].value, [a.value for a in c.args[1:3]]
+            icon = next((w.value.value for w in c.keywords if w.arg == "icon"), "trophy")
+            check(f"awards: {name}: {k}", icon in icons.ICONS and about and len(title) <= 32 and len(about) <= 90,
+                  (icon, title, about))
+            told = len(re.findall(f"[\"']{re.escape(k)}[\"']", text)) > 1       # named again where it's given
+            check(f"awards: {name}: {k} can be earned", told or re.search(r"CUPS[.][a-z]+[(](?![\"'])", text))
+    check("awards: in the example games", found >= 15, found)
 
 
 def main():

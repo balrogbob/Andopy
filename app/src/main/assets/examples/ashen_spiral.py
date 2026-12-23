@@ -27,7 +27,7 @@ import os
 import random
 
 import numpy as np
-from andopy_gui import controls, gl, imgui, procgen, scene, talk, touch
+from andopy_gui import awards, controls, gl, imgui, procgen, rumble, scene, talk, touch
 import andopy_texel as tx
 from procibattle import dungeon as layouts
 from procibattle import gear, shields, voices
@@ -61,6 +61,17 @@ DYNAMIC = {"chest", "gold", "spikes"}
 ROLES = ["pistol", "rifle", "shotgun", "smg", "sniper", "launcher", "melee"]
 RARITIES = gear.RARITIES
 
+CUPS = awards.Awards("ashen_spiral", [
+    awards.Award("ember", "First Ember", "Come back to the Sanctum with embers", icon="torch"),
+    awards.Award("boss", "Guardian Down", "Fell a floor's guardian", icon="boss"),
+    awards.Award("bosses", "All Four", "Fell each of the spiral's four guardians", icon="trophy", goal=4),
+    awards.Award("ten", "Ten Turns Down", "Reach floor 10", icon="down"),
+    awards.Award("legend", "The Good Stuff", "Take up a legendary weapon", icon="treasure"),
+    awards.Award("whole", "Smoke and Air", "Clear a floor without a scratch", icon="health"),
+    awards.Award("dry", "Not Thirsty", "Reach floor 5 and never drink a flask", icon="potion"),
+    awards.Award("level", "Eight Perks", "Reach level 9 in one run", icon="xp", goal=9),
+    awards.Award("ranks", "Well Prepared", "Buy 20 ranks in the Sanctum", icon="level_up", goal=20),
+    awards.Award("kills", "Ash to Ash", "Fell 1,000 foes", icon="attack", goal=1000)])
 BOSS_VOICES = {"troll": "giant", "stone": "robot", "ogre": "giant", "drake": "beast"}
 HERO = {  # what you say ({name} filled in)
     "level": ["I feel stronger.", "Power rises in me.", "Yes! I can do this."],
@@ -191,6 +202,7 @@ def buy(u):
     sanctum["ranks"][u] = rank(u) + 1
     save_sanctum()
     procgen.play("skill_up", 0.7)
+    CUPS.best("ranks", sum(sanctum["ranks"].values()))
     speak("The Keeper", "upgrade", True)
     return True
 
@@ -239,6 +251,8 @@ def start_run():
 def end_run():
     """Death: the run's embers go to the Sanctum."""
     got = int(run["embers"])
+    if got:
+        CUPS.unlock("ember")
     sanctum["embers"] += got
     sanctum["earned"] += got
     sanctum["best"] = max(sanctum["best"], run["depth"])
@@ -259,6 +273,7 @@ def gain_xp(n):
         run["offer"] = rng.sample(sorted(PERKS), 3)
         procgen.play("level_up", 0.8)
         speak("You", "level", True)
+        CUPS.best("level", run["level"])
 
 
 def take_perk(p):
@@ -463,7 +478,8 @@ def new_floor(variant, seed, depth):
                 flasks=flasks, loot=[], bolts=[], flashes=[], boss_floor=boss,
                 pos=np.array([(sx + ax + 0.5) * C, 0.0, (sy + ay + 0.5) * C]),
                 yaw=math.degrees(math.atan2(-ax, -ay)), pitch=0.0, bob=0.0, seen=set(), flow={}, flow_from=None,
-                hurt=0.0, cool=0.0, msg="", msg_t=0.0, time=0.0, fx=procgen.Effects(), step_t=0.0, near=None)
+                hurt=0.0, cool=0.0, msg="", msg_t=0.0, time=0.0, fx=procgen.Effects(), step_t=0.0, near=None,
+                scratched=False)
     run["depth"] = depth
     say(f"Floor {depth}: {variant}." + (" Something huge waits by the stairs." if boss else " Find the stairs down."))
     speak("You", "floor")
@@ -566,6 +582,7 @@ def attack():
                 dmg, crit = roll_damage(w)
                 strike(foe, dmg, w, crit)
                 procgen.play("sword_hit", 0.7, random.uniform(0.9, 1.1), at=foe["pos"], camera=cam)
+                rumble.play("strike")
         return
     if st["magazine"] and run["ammo"] <= 0:
         reload()
@@ -588,6 +605,7 @@ def attack():
     shot = st["projectile"]
     procgen.play({"arrow": "bow_shot", "bolt": "bow_shot", "plasma": "magic_bolt"}.get(shot, "gunshot")
                  if w["role"] != "launcher" else "fireball", 0.65, random.uniform(0.92, 1.08))
+    rumble.play("shot", {"launcher": 1.0, "shotgun": 1.0, "sniper": 1.0}.get(w["role"], 0.6))
     if st["magazine"] and run["ammo"] <= 0:
         reload()
 
@@ -638,11 +656,15 @@ def killed(foe):
     voice(foe, "die")
     s["fx"].spawn("smoke", foe["pos"] + (0, 0.6, 0), 1.6 * foe["scale"], color=(0.6, 0.6, 0.65, 0.8))
     run["kills"] += 1
+    CUPS.add("kills")
     gold = int(random.randint(2, 6) * mult("gold"))
     run["gold"] += gold
     rng = random.Random(run["seed"] * 13 + run["kills"])
     if foe["boss"]:
         run["bosses"] += 1
+        CUPS.unlock("boss")
+        CUPS.collect("bosses", foe["name"])
+        rumble.play("explosion", 0.8)
         speak(foe["name"], "dying", True)
         earn(25 + 5 * run["depth"], f"{upper(foe['name'])} falls")
         s["loot"].append({"w": roll_weapon(rng, boss=True), "pos": foe["pos"].copy()})
@@ -659,14 +681,17 @@ def hurt(amount, text, source=None):
     ward = run["ward"]
     if ward.up and source is not None:   # the ward takes the blow on the side it came from
         amount = bubbles.strike(ward, scene.translate(*game["pos"]), amount, source)
+        rumble.play("block")
         if amount <= 0:
             return
     before = run["hp"]
     run["hp"] -= amount
+    game["scratched"] = True
     if run["hp"] > 0 and run["hp"] < max_hp() * 0.3 <= before:
         speak("You", "low", rest=15.0)
     if amount >= 1 or game["hurt"] <= 0:
         procgen.play("hurt", 0.7, random.uniform(0.95, 1.05))
+        rumble.play("hurt")
     game["hurt"] = 0.35
     if amount >= 1:
         say(text)
@@ -675,6 +700,7 @@ def hurt(amount, text, source=None):
 def drink():
     if run["flasks"] > 0 and run["hp"] < max_hp():
         run["flasks"] -= 1
+        run["drank"] = True
         run["hp"] = min(max_hp(), run["hp"] + 45)
         procgen.play("potion_drink", 0.8)
         say("A healing flask: +45")
@@ -763,6 +789,7 @@ def step(dt):
             run["revived"] = True
             run["hp"] = max_hp() / 2
             procgen.play("magic_explosion", 0.8)
+            rumble.play("explosion")
             say("Second Wind: you rise again!")
             speak("You", "revive", True)
             for f in s["foes"]:
@@ -771,6 +798,7 @@ def step(dt):
         else:
             s["state"] = "dead"
             procgen.play("death_cry", 0.9, 0.8)
+            rumble.play("fail")
             speak("You", "death", True)
             end_run()
 
@@ -794,6 +822,7 @@ def bolts(dt):
             if b["splash"]:
                 s["fx"].spawn("explosion", at, b["splash"])
                 procgen.play("small_explosion", 0.6, at=at, camera=cam)
+                rumble.play("explosion", max(0.0, 0.8 - float(np.linalg.norm(at - s["pos"])) / 12.0))
                 for foe in s["foes"]:
                     if foe is not hit and foe["state"] != "dead" and np.linalg.norm(foe["pos"] - at) < b["splash"]:
                         strike(foe, b["damage"] * 0.6, run["weapon"])
@@ -924,6 +953,8 @@ def use(what, thing):
         s["loot"].append({"w": old, "pos": s["pos"].copy()})
         procgen.play("pickup", 0.8)
         say(f"You take the {thing['w']['name']}")
+        if thing["w"]["rarity"] == "legendary":
+            CUPS.unlock("legend")
         if thing["w"]["rarity"] in ("epic", "legendary"):
             speak("You", "loot", name=thing["w"]["name"])
 
@@ -932,6 +963,8 @@ def down():
     s = game
     s["state"] = "down"
     earn(4 * run["depth"], f"Floor {run['depth']} cleared")
+    if not s.get("scratched"):
+        CUPS.unlock("whole")
     procgen.play("level_up", 0.8)
     speak("Shrine keeper", "welcome", True)
 
@@ -1155,6 +1188,7 @@ def sanctum_window(f):
         if imgui.radio_button(f"{name}##talk", talk_mode[0] == name):
             talk_mode[0], speech.mode = name, mode
     controls.option(ctl)
+    CUPS.menu()
     imgui.set_next_item_width(220)
     _, looks["pick"] = imgui.combo("look", looks["pick"], LOOKS)
     if looks["pick"]:
@@ -1206,6 +1240,10 @@ def shrine(act, price):
 def deeper():
     speak("Shrine keeper", "deeper", True)
     game.pop("loader", None)
+    if run["depth"] + 1 >= 5 and not run.get("drank"):
+        CUPS.unlock("dry")
+    if run["depth"] + 1 >= 10:
+        CUPS.unlock("ten")
     game["state"] = "loading"
     game["loading"] = (random.choice(layouts.VARIANTS), run["seed"] + run["depth"], run["depth"] + 1)
 

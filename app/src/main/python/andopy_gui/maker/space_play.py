@@ -49,7 +49,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import controls, imgui, procgen, saves, scene, talk
+from andopy_gui import awards, controls, imgui, procgen, rumble, saves, scene, talk
 from procibattle import shields
 from andopy_gui.maker import runtime, saving
 from andopy_gui.maker import ships as ships_mod
@@ -198,6 +198,9 @@ class Craft:
             amount -= took
             if took > 0:
                 self.flight.shield_hit(self, took, by)
+        mine = self is self.flight.craft
+        if mine:
+            self.flight.rumble("block" if amount <= 0 else "hurt")
         self.hull -= amount
         if self.hull <= 0:
             self.hull = 0.0
@@ -312,7 +315,7 @@ PAD = {"rt": ("@fire", "Fire"), "a": ("@use", "Use"), "lt": ("@cruise", "Cruise"
        "start": ("Escape", "")}       # a gamepad's buttons in flight (andopy_gui.gamepad)
 
 
-class Flight:
+class Flight(awards.Host):
     """A space game (see the module doc): frame(f) each frame, False once it stops."""
 
     def __init__(self, project, view, ui, editor=False, start=None):
@@ -358,6 +361,7 @@ class Flight:
         self.trade = space_trade.Trade(self) if (self.st.get("trade") or {}).get("on") else None
         self.slot = None if editor else saving.slot_for(project)     # Continue, and autosaves
         self.auto, self._saved = saves.Auto(), None
+        self.cups = saving.awards_for(project, editor)
         if self.slot is not None and self.slot.exists():
             self.state = "title"
         else:
@@ -659,6 +663,9 @@ class Flight:
         self.fx.spawn("explosion", ship.pos, size=ship.radius * 2.5)
         self.fx.spawn("debris", ship.pos, size=ship.radius * 2.0)
         self.play("explosion" if ship.radius > 12 else "small_explosion", 0.9, at=ship.pos)
+        near = _dist(ship.pos, self.craft.pos)
+        if near < 260.0:
+            self.rumble("explosion", 1.0 - 0.8 * near / 260.0)
         if ship is self.craft:
             self.state = "dead"
             self.result = f"{ship.name} is lost."
@@ -667,6 +674,9 @@ class Flight:
             self.target = None
         if ship.team == "pirate" and by is self.craft:
             self.hail(ship.name, "pirate", "dying", rest=5.0)
+            self.happened("kill", [ship.name, "pirate"])
+            if ship.boss:
+                self.happened("boss", ship.name)
         if self.trade is not None:
             self.trade.destroyed(ship, by)
             if ship.team != "pirate" or by is not self.craft:     # only your own kills of pirates pay
@@ -702,6 +712,7 @@ class Flight:
         if self.state in ("won", "dead"):
             return
         self.state, self.result = "won", text
+        self.happened("won")
         self.play("ui_confirm")
         self.scripts.call("on_won", self)
         if self.slot is not None:
@@ -962,6 +973,7 @@ class Flight:
         self.fx.step(dt)
         if self.st.get("goal") == "credits" and self.player.gold >= int(self.st.get("goal_credits", 0) or 0):
             self.win(self.st.get("won_text") or f"You have {self.player.gold} credits. You're rich.")
+        self.cups.watch(gold=self.player.gold, flags=self.flags)
         self.scripts.call("on_update", self, dt)
 
     def _ship_calls(self, c):
@@ -1086,6 +1098,7 @@ class Flight:
         c.cargo += took
         if took:
             self.play("pickup", 0.6)
+            self.happened("item", "ore", took)
             self.say(f"+{took} t of ore ({c.cargo}/{c.capacity} t)", 2.5)
         elif c.capacity == 0:
             self.say("Your ship has no cargo hold to carry ore.", 2.5)
@@ -1305,6 +1318,8 @@ class Flight:
             dl.add_text((x + 7 * s, y - 7 * s), imgui.color_u32(*col), sysd["name"])
         imgui.dummy((size, size))
         imgui.text_disabled("Gates follow the lanes. Green: you are here.")
+        rumble.option()
+        self.cups.menu()
         if imgui.button("Close (M)", (-1, 0)):
             self.map_open = False
         imgui.end()
@@ -1402,6 +1417,8 @@ class Flight:
         self._centred(f, self.project.title)
         if self.project.data.get("about"):
             imgui.text_wrapped(self.project.data["about"])
+        rumble.option()
+        self.cups.menu()
         pick = saves.menu(self.slot)
         imgui.end()
         self.ui.render()

@@ -427,6 +427,9 @@ class Defence(stages.Stages):
         if c["kind"] == "boss":
             self.fx.spawn("explosion", (c["x"], 1.5, c["z"]), 6.0)
             self.shake = 0.6
+            self.rumble("explosion", 0.8)
+            self.happened("boss", tower.CREEP_NAMES["boss"])
+        self.happened("kill", [c["kind"], tower.CREEP_NAMES.get(c["kind"], "")])
         self.scripts.call("on_kill", self, c)
 
     def _on_leak(self, d):
@@ -436,6 +439,7 @@ class Defence(stages.Stages):
         self.floats.append(((gx, 4.5, gz), f"-{c['lives']}", (1.0, 0.35, 0.3), 1.2))
         self.shake = max(self.shake, 0.4)
         self.play("alarm", 0.5, gap=1.0)
+        self.rumble("hurt", 0.8)
         self.scripts.call("on_leak", self, c)
 
     def _on_wave(self, d):

@@ -18,7 +18,7 @@ import math
 import random
 
 import numpy as np
-from andopy_gui import controls, gl, imgui, procgen, scene, talk, touch
+from andopy_gui import awards, controls, gl, imgui, procgen, rumble, scene, talk, touch
 from procibattle import craft, voices
 from procibattle.names import Names
 
@@ -60,6 +60,15 @@ CHATTER = {  # the boats and the mail plane, now and then
     "mail": ["Mail plane, overhead at one-sixty. All quiet up here.", "Mail run, the islands look fine "
              "from up here."],
 }
+CUPS = awards.Awards("saltreach_isles", [
+    awards.Award("first", "Signed For", "Deliver a load", icon="bag"),
+    awards.Award("round", "Regular Run", "Deliver ten loads in one outing", icon="harbour", goal=10),
+    awards.Award("crafts", "Anything That Floats", "Deliver with every craft", icon="trophy", goal=len(CRAFTS)),
+    awards.Award("squall", "Weather Eye", "Deliver in squally weather", icon="danger"),
+    awards.Award("dry", "Bone Dry", "Five deliveries in a row with no crash and no rocks", icon="favourite", goal=5),
+    awards.Award("hands", "Hands On", "Deliver without the autopilot", icon="gloves"),
+    awards.Award("shells", "Shell Collector", "Earn 2,000 shells in all", icon="coin", goal=2000),
+    awards.Award("swim", "Fished Out", "Need rescuing", icon="fish")])
 RADIO_PRIORITY = {"job": 2, "paid": 2, "jetty": 2, "pad": 2, "water": 2, "takeoff": 1, "touchdown": 1,
                   "stall": 4, "mayday": 4, "aground": 4, "swamped": 4, "chatter": 0}
 
@@ -245,6 +254,7 @@ class Game:
         self.delivered, self.earned, self.time = 0, 0, 0.0
         self.job = None
         self.auto = False
+        self.clean, self.helped = 0, False      # deliveries since the last mishap; the autopilot flew this one
         self.voices = {"sea": procgen.play("amb_sea", 0.35, loop=True),
                        "wind": procgen.play("amb_wind", 0.0, loop=True)}
         self.cast()
@@ -397,6 +407,7 @@ class Game:
             self.state = "paused"
             return
         me = self.me
+        self.helped = self.helped or self.auto
         if self.wreck_t is not None:                          # wrecked: a moment, then back at the last island
             self.wreck_t -= dt
             if self.wreck_t <= 0:
@@ -442,22 +453,32 @@ class Game:
             self.call("takeoff")
         elif e == "touchdown":
             self.say("Down safely", 1.5)
+            rumble.play("jolt")
             self.call("touchdown")
         elif e == "stall":
             self.say("STALL! Nose down", 2.0)
+            rumble.play("strike")
             self.call("stall")
         elif e in ("crash", "ditched", "splash") and self.me.state in ("crashed", "ditched"):
             self.say("Crashed! Fishing you out...", 3.0)
             self.call("mayday")
+            rumble.play("crash")
+            self.clean = 0
+            CUPS.unlock("swim")
             procgen.play("small_explosion" if e == "crash" else "splash", 0.8)
             self.fx.spawn("explosion" if e == "crash" else "splash", p + (0, 1, 0), 6.0)
             self.wreck_t, self.auto = 3.0, False
         elif e == "aground":
             self.say("Aground! Back her off (DOWN)", 2.5)
             self.call("aground")
+            rumble.play("crash", 0.7)
+            self.clean = 0
         elif e == "swamped":
             self.say("Swamped! Too rough for her", 3.0)
             self.call("swamped")
+            rumble.play("jolt")
+            self.clean = 0
+            CUPS.unlock("swim")
             procgen.play("splash", 0.8)
             self.wreck_t, self.auto = 3.0, False
         elif e == "foiling":
@@ -476,6 +497,17 @@ class Game:
             j = self.job
             self.delivered += 1
             self.earned += j["pay"]
+            self.clean += 1
+            CUPS.unlock("first")
+            CUPS.best("round", self.delivered)
+            CUPS.collect("crafts", self.kind)
+            CUPS.best("dry", self.clean)
+            CUPS.add("shells", j["pay"])
+            if self.weather == "squally":
+                CUPS.unlock("squall")
+            if not self.helped:
+                CUPS.unlock("hands")
+            self.helped = False
             self.home = j["to"]
             self.auto = False
             procgen.play("ui_confirm", 0.7)
@@ -691,6 +723,7 @@ class Game:
         imgui.text_wrapped("Left thumb: stick or wheel. UP and DOWN: throttle (a helicopter's collective). "
                            "AUTO heads for the next island. Keys: arrows, W/S, A/D, T, C, P.")
         controls.option(ctl)
+        CUPS.menu()
         go = imgui.button("Set off", (-1, 48))
         imgui.set_item_default_focus()        # (what a gamepad's A presses first)
         if go:

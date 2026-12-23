@@ -4,7 +4,7 @@ fonts) and the OpenGL ES renderer."""
 import os
 from ctypes import c_char_p, c_float, c_int, c_void_p
 
-from andopy_gui import gl, touch
+from andopy_gui import awards, gl, touch
 from andopy_gui.gl import gles
 
 from . import _bindings as b
@@ -223,6 +223,7 @@ class Renderer:
         pads = getattr(self.view, "_gamepad", None)
         if pads is not None:
             pads.draw()         # the pointer a gamepad moves
+        awards.announce(self.io.delta_time)
         b.render()
         lib.aim_renderer_draw()
         self._check()

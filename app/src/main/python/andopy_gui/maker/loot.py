@@ -221,12 +221,14 @@ def attack(game):
                 dmg, crit = _roll_damage(w)
                 hit(game, e, dmg, w, crit)
                 game.play("sword_hit", 0.7, random.uniform(0.9, 1.1), at=e.pos)
+                game.rumble("strike")
         return True
     if s["magazine"] and p.ammo <= 0:
         reload(game)
         return True
     if not (w["effect"] == "endless" and random.random() < 1 / 3):
         p.ammo -= 1
+    game.rumble("shot", 0.6 if s["pellets"] < 3 else 1.0)
     aim = np.array((math.sin(yaw) * math.cos(pitch), math.sin(pitch), math.cos(yaw) * math.cos(pitch)),
                    dtype=np.float32)
     right = np.array((-math.cos(yaw), 0, math.sin(yaw)), dtype=np.float32)

@@ -200,6 +200,25 @@ ctl.pads.bind({"rt": ("@fire", "Fire"),      # the touch button named "fire"
 ctl.prompt("f", "F")                          # what to press: "X" on a gamepad, "F" on a keyboard
 ```
 
+### Vibration and achievements
+
+The example games and game maker games shake the gamepad, or the phone when you play by touch, for blows, shots,
+crashes and explosions. A game's controls menu turns it off or down, for every game at once. On a PC it works with
+gamepads on Windows (XInput) and Linux (where your user may write to the gamepad's `/dev/input` device).
+
+They also have achievements, listed from the title screen and announced as you earn them. They are kept apart from
+the saved game, so starting over doesn't lose them. In the game maker, the Game tab's Achievements says what brings
+each one: foes felled, gold held, levels won, a flag, or a script. For a game of your own:
+
+```python
+from andopy_gui import awards, rumble
+
+rumble.play("explosion", 0.8)                 # or tap, shot, strike, hurt, crash, heartbeat...
+cups = awards.Awards("my_game", [awards.Award("gems", "Magpie", "Pick up 100 gems", icon="gem", goal=100)])
+cups.add("gems")                              # announced, with a chime, at the hundredth
+cups.menu()                                   # in a Dear ImGui window: the button that lists them
+```
+
 ### Generated 3D assets and example games
 
 Andopy bundles [procibattle](https://github.com/balrogbob/Procibattle) (under its own license, see [below](#procibattles-license)), a generator of low-poly textured models: tanks, soldiers and RTS buildings, fantasy, western, modern and cyber characters with animation clips, weapons and items, medieval villages, castles, modern offices and flats with lifts, hundred-storey cyber megablocks built a few storeys at a time, forests, towns and whole dungeon levels. Every model comes from an id, a variant and a seed, so a game needs no asset files. `andopy_gui.procgen` draws them with OpenGL ES: `Static` merges a model (or a whole placed level) into a few meshes, `Rig` keeps the parts separate so clips play, doors open and turrets turn, and its renderer lights them with a sun, up to 8 point lights and fog. It also has picking helpers (`screen_ray`, `ray_plane`, `project`).

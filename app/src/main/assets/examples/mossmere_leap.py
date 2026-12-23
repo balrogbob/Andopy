@@ -12,7 +12,7 @@ II pauses. Keys: arrows or A/D to run, W/S or up/down to climb, space, Z or K to
 import math
 import random
 
-from andopy_gui import controls, gl, imgui, procgen, scene, touch
+from andopy_gui import awards, controls, gl, imgui, procgen, rumble, scene, touch
 from andopy_gui.jrpg2d import _cached
 from procibattle import platformer as P
 from procibattle.names import Names
@@ -27,6 +27,15 @@ TILE = 32               # sheet pixels a tile
 VIEW_ROWS = 12.5        # tiles that fit the screen's height
 HERO = "knight"
 HEARTS = 3
+CUPS = awards.Awards("mossmere_leap", [
+    awards.Award("goal", "Over the Hills", "Reach the end of a stage", icon="quest"),
+    awards.Award("gems", "Every Last Gem", "Find all of a stage's gems", icon="gem"),
+    awards.Award("coins", "Magpie", "Pick up 500 coins", icon="coin", goal=500),
+    awards.Award("stomp", "Flat Foot", "Stomp on 50 foes", icon="boots", goal=50),
+    awards.Award("whole", "Light Step", "Finish a stage without being hurt", icon="health"),
+    awards.Award("gentle", "Live and Let Live", "Finish a stage without a stomp", icon="favourite"),
+    awards.Award("places", "All Five Lands", "Finish a stage in each of the five lands", icon="map", goal=5),
+    awards.Award("far", "A Long Way from Home", "Reach stage 10", icon="home")])
 
 view = gl.window("Mossmere Leap")
 ui = imgui.Renderer(view)
@@ -191,6 +200,7 @@ class Game:
         self.total = {"coins": len(self.coins) + sum(1 for v in lv.blocks.values() if v == "coin"),
                       "gems": len(self.gems)}
         self.level_t, self.acc = 0.0, 0.0
+        self.whole, self.has_foes = True, bool(self.foes)       # not hurt yet: for the achievements
         self.spawn()
         self.state = "play"
         self.say(f"Stage {self.stage + 1}: {self.name}")
@@ -294,6 +304,7 @@ class Game:
         elif kind == "spring":
             self.sprung[id(e[1])] = 0.25
             self.sound("spring", 0.6)
+            rumble.play("tap")
         elif kind == "bump":
             got = lv.hit_block(e[1], e[2])
             if got is None:
@@ -303,6 +314,7 @@ class Game:
             self.score += 10
             if what == "break":
                 self.sound("rock_break", 0.5, 1.3)
+                rumble.play("tap")
                 for k in range(4):
                     self.debris.append({"x": c + 0.25 + 0.5 * (k % 2), "y": r + 0.25 + 0.5 * (k // 2),
                                         "vx": (-3 if k % 2 == 0 else 3) * random.uniform(0.6, 1.2),
@@ -311,6 +323,7 @@ class Game:
                 self.got["coins"] += 1
                 self.score += 100
                 self.sound("coin", 0.5)
+                self.reward("coins")
                 self.sparks.append({"kind": "coin", "x": c + 0.5, "y": r - 0.5})
             else:
                 self.sound("bump", 0.4)
@@ -331,6 +344,7 @@ class Game:
                 self.got["coins"] += 1
                 self.score += 100
                 self.sound("coin", 0.4)
+                self.reward("coins")
                 self.sparks.append({"kind": "coin", "x": c["x"], "y": c["y"]})
         for g in list(self.gems):
             if abs(g["x"] - cx) < 0.8 and abs(g["y"] - cy) < 1.0:
@@ -367,6 +381,8 @@ class Game:
                 self.score += 200
                 b.bounce(13.0 if self.held[1] else 9.0)
                 self.sound("stomp", 0.7)
+                rumble.play("strike")
+                self.reward("stomp")
             elif touch == "hurt":
                 self.hurt(f.type)
         for f in self.foes:
@@ -383,9 +399,12 @@ class Game:
         if self.shield:
             self.shield = False
             self.sound("shield_block", 0.6)
+            rumble.play("block")
         else:
             self.hearts -= 1
+            self.whole = False
             self.sound("hurt", 0.6)
+            rumble.play("hurt")
             if self.hearts <= 0:
                 self.die()
                 return
@@ -401,6 +420,8 @@ class Game:
         if self.dying > 0:
             return
         self.sound("death_cry", 0.6, 1.2)
+        self.whole = False
+        rumble.play("crash")
         self.dying, self.body.vy = 1.2, -14.0
 
     def lose_life(self):
@@ -418,7 +439,27 @@ class Game:
         bonus = max(0, int(300 - self.level_t)) * 10
         self.time_bonus = bonus
         self.score += bonus + 500
+        if not self.autoplay:
+            self.trophies()
         self.sound("level_up", 0.7)
+
+    def reward(self, what, n=1):
+        """Counts towards an achievement (not while the planner plays)."""
+        if not self.autoplay:
+            CUPS.add(what, n)
+
+    def trophies(self):
+        """The achievements a finished stage can bring."""
+        CUPS.unlock("goal")
+        CUPS.collect("places", self.theme)
+        if self.got["gems"] == self.total["gems"] > 0:
+            CUPS.unlock("gems")
+        if self.whole:
+            CUPS.unlock("whole")
+        if self.got["foes"] == 0 and self.has_foes:
+            CUPS.unlock("gentle")
+        if self.stage >= 9:
+            CUPS.unlock("far")
 
     # ----------------------------------------------------------------- drawing
     def camera(self, f, dt):
@@ -613,6 +654,7 @@ class Game:
         imgui.text_wrapped("Arrows or A/D run, W/S climb, space jumps (hold it to go higher), P pauses. "
                            "On a phone: the arrows on the left, JUMP on the right.")
         controls.option(ctl)
+        CUPS.menu()
         go = imgui.button("Play", (-1, 48))
         imgui.set_item_default_focus()        # (what a gamepad's A presses first)
         if go:

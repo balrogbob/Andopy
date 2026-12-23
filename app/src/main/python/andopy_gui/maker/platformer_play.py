@@ -243,9 +243,11 @@ class Platformer(stages.Stages):
     def _on_spring(self, d):
         self.sprung[id(d["thing"])] = 0.25
         self.play("spring", 0.6)
+        self.rumble("tap")
 
     def _on_bump(self, d):
         self.play("bump", 0.4)
+        self.rumble("tap")
 
     def _on_break(self, d):
         c, r = d["at"]
@@ -258,11 +260,13 @@ class Platformer(stages.Stages):
     def _on_coin(self, d):
         self.play("coin", 0.4)
         self._spark("coin", d["at"])
+        self.happened("item", "coin")
         self.scripts.call("on_coin", self, self.run.got["coins"])
 
     def _on_gem(self, d):
         self.play("gem", 0.6)
         self._spark("gem", d["at"])
+        self.happened("item", "gem")
         self.say(f"A gem! {self.run.got['gems']} of {self.run.total['gems']}", 1.5)
         self.scripts.call("on_gem", self, self.run.got["gems"])
 
@@ -275,13 +279,17 @@ class Platformer(stages.Stages):
 
     def _on_blocked(self, d):
         self.play("shield_block", 0.6)
+        self.rumble("block")
 
     def _on_hurt(self, d):
         self.play("hurt", 0.6)
+        self.rumble("hurt")
         self.scripts.call("on_hurt", self, d["by"])
 
     def _on_stomp(self, d):
         self.play("stomp", 0.7)
+        self.rumble("strike")
+        self.happened("kill", d["foe"]["kind"] if isinstance(d["foe"], dict) else str(d["foe"]))
         self.scripts.call("on_stomp", self, d["foe"])
 
     def _on_shot(self, d):
@@ -292,6 +300,7 @@ class Platformer(stages.Stages):
 
     def _on_die(self, d):
         self.play("death_cry", 0.6, 1.2)
+        self.rumble("fail")
         self.scripts.call("on_die", self, d["by"])
 
     def _on_back(self, d):

@@ -137,6 +137,33 @@ imgui.text(f"{ctl.prompt('space', 'Space', 'Jump')} to jump")    # A, Space or J
   `pads.active` (used last), `pads.state.axes["lx"]`. Tests: `gamepad.set_source(lambda: gamepad.State({"lx": 1.0},
   {"a"}))` is a made-up gamepad.
 
+## Vibration: `andopy_gui.rumble`
+`rumble.play("hurt")` shakes whatever the player holds: the gamepad while it's in use, else the phone, else nothing.
+Effects, light to heavy: tick, tap, shot, strike, block, jolt, hurt, crash, explosion, heavy; and heartbeat,
+success, fail. `play(effect, strength)` scales one, `pulse(seconds, strong, weak)` makes your own, and
+`steady(strong, weak)`, called each frame, hums a gamepad only (an engine, a rough road).
+- Use it for what the player's body would feel: a blow taken, their own gun, a landing, a blast close by (weaker
+  with distance). Not for every coin, nor for what happens to others far off.
+- `controls.option(ctl)` already shows the player's switch and strength. Without it, call `rumble.option()` in a menu.
+- Tests: `rumble.set_sink(func)` hears each effect in place of the hardware (`None` puts it back).
+
+## Achievements: `andopy_gui.awards`
+```python
+cups = awards.Awards("my_game", [
+    awards.Award("boss", "Giant Slayer", "Bring down the hill giant", icon="boss"),
+    awards.Award("gems", "Magpie", "Pick up 100 gems", icon="gem", goal=100),
+    awards.Award("moon", "Moonstruck", "Dance at midnight", secret=True)])     # hidden until it's done
+cups.unlock("boss")              # call it freely: only the first time counts
+cups.add("gems", 3)              # counted; cups.best("gems", n) for a record, cups.collect("ends", "sea") for
+                                 # different things that each count once
+cups.menu()                      # in the title window: a button with the count, and the list it opens
+```
+- A new one announces itself (a badge, a chime, a buzz) in any view drawn with `imgui.Renderer`. They are kept
+  apart from the saved game, so a new game doesn't lose them.
+- `icon` is one of `procibattle.icons.ICONS`; any other becomes the trophy.
+- `awards.Rules(name, dicts)` gives them by itself from `event("kill", "wolf")` and `watch(gold=..., flags=...)`:
+  the game maker and `jrpg2d.Game(awards=...)` use it (`awards.WHEN` lists what can bring one).
+
 ## Shaders
 - `prog = gl.program(vertex_src, fragment_src)` compiles and links; errors raise `gl.GLError` with
   the compiler log. `gl.compile_shader(kind, src)` and `gl.link_program(*shaders)` are the parts.

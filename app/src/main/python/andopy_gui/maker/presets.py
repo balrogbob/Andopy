@@ -1072,15 +1072,88 @@ def thistledown():
     return d
 
 
+# achievements: (id, title, about, icon, when, goal, what)
+_FIRST = ("first", "First of Many", "Bring down a foe", "attack", "kill", 1, "")
+AWARDS = {
+    "crypt": [("in", "Down the Steps", "Clear a level", "down", "level", 1, ""), _FIRST,
+              ("kills", "Rest, All of You", "Lay 30 of the dead to rest", "sword", "kill", 30, ""),
+              ("gold", "Grave Goods", "Hold 200 gold", "gold", "gold", 200, ""),
+              ("won", "Fresh Air", "Get out again", "trophy", "won", 1, "")],
+    "village": [_FIRST, ("quest", "Asked and Answered", "Meet an objective", "quest", "quest", 1, ""),
+                ("gold", "Full Purse", "Hold 100 gold", "gold", "gold", 100, ""),
+                ("won", "Village Hero", "See it through", "trophy", "won", 1, "")],
+    "skirmish": [_FIRST, ("kills", "Hold the Line", "Destroy 50 of the enemy", "shield", "kill", 50, ""),
+                 ("won", "Field Commander", "Win the battle", "trophy", "won", 1, "")],
+    "contact": [_FIRST, ("kills", "Hostile Fauna", "Bring down 20 creatures", "danger", "kill", 20, ""),
+                ("gold", "Local Currency", "Hold 100 gold", "gold", "gold", 100, ""),
+                ("won", "First Contact", "See it through", "trophy", "won", 1, "")],
+    "frontier": [_FIRST, ("kills", "Long Way from Home", "Bring down 20 foes", "danger", "kill", 20, ""),
+                 ("won", "Flight Clearance", "See it through", "trophy", "won", 1, "")],
+    "whiteout": [_FIRST, ("kills", "Teeth in the Snow", "Bring down 10 foes", "danger", "kill", 10, ""),
+                 ("won", "Out of the Cold", "Come through the storm", "trophy", "won", 1, "")],
+    "homestead": [("gold", "Market Day", "Hold 50 gold", "gold", "gold", 50, ""),
+                  ("rich", "Good Harvest", "Hold 300 gold", "shop", "gold", 300, ""),
+                  ("won", "Put Down Roots", "Meet the homestead's goal", "home", "won", 1, "")],
+    "delve": [_FIRST, ("gold", "Pay Dirt", "Hold 100 gold", "gold", "gold", 100, ""),
+              ("won", "Deep Pockets", "Finish the delve", "pickaxe", "won", 1, "")],
+    "works": [("gold", "Running Costs", "Hold 100 gold", "gold", "gold", 100, ""),
+              ("won", "Clockwork", "Meet the works' order", "hammer", "won", 1, "")],
+    "claim": [("gold", "Stake", "Hold 100 gold", "gold", "gold", 100, ""),
+              ("won", "Claim Proved", "Meet the claim's goal", "pickaxe", "won", 1, "")],
+    "bramble": [("battle", "Baptism of Fire", "Win a battle", "attack", "battle", 1, ""),
+                ("battles", "Seasoned", "Win 25 battles", "sword", "battle", 25, ""),
+                ("quest", "A Favour Done", "Finish a quest", "quest", "quest", 1, ""),
+                ("boss", "Head of the Table", "Beat a boss", "boss", "boss", 1, ""),
+                ("won", "All's Well", "See the story through", "trophy", "won", 1, "")],
+    "hollowstar": [("kill", "Clear Lanes", "Destroy a pirate", "attack", "kill", 1, ""),
+                   ("kills", "Pirate Hunter", "Destroy 25 pirates", "bomb", "kill", 25, ""),
+                   ("ore", "Rock Breaker", "Mine 100 tonnes of ore", "pickaxe", "item", 100, "ore"),
+                   ("gold", "In Credit", "Hold 5,000 credits", "gold", "gold", 5000, ""),
+                   ("won", "The Lanes Are Safe", "Destroy the pirate flagship", "trophy", "won", 1, "")],
+    "farhaul": [("mission", "Signed For", "Finish a mission", "quest", "quest", 1, ""),
+                ("missions", "Regular Run", "Finish 20 missions", "cart", "quest", 20, ""),
+                ("kill", "Escort of One", "Destroy a pirate", "attack", "kill", 1, ""),
+                ("gold", "In the Black", "Hold 10,000 credits", "gold", "gold", 10000, ""),
+                ("rich", "Captain of Industry", "Hold 100,000 credits", "treasure", "gold", 100000, ""),
+                ("ore", "Rock Breaker", "Mine 100 tonnes of ore", "pickaxe", "item", 100, "ore")],
+    "starling": [("map", "Gatekeeper", "Hold a map", "shield", "level", 1, ""),
+                 ("kills", "Thinning the Flock", "Fell 500 of them", "bow", "kill", 500, ""),
+                 ("boss", "Bigger They Come", "Fell a boss", "boss", "boss", 1, ""),
+                 ("stars", "Not One Got By", "Win every star", "favourite", "stars", "all", ""),
+                 ("won", "The Gate Stands", "Hold every map", "trophy", "won", 1, "")],
+    "larkspur": [("win", "Chequered", "Win a race", "speed", "quest", 1, "first place"),
+                 ("wins", "Making a Habit of It", "Win 10 races", "favourite", "quest", 10, "first place"),
+                 ("stars", "Full Marks", "Win every star", "favourite", "stars", "all", ""),
+                 ("won", "Season's End", "Qualify on every track", "trophy", "won", 1, "")],
+    "thistledown": [("stomp", "Mind Your Head", "Land on a foe", "down", "kill", 1, ""),
+                    ("coins", "Loose Change", "Pick up 200 coins", "coin", "item", 200, "coin"),
+                    ("gems", "Magpie", "Find 10 gems", "gem", "item", 10, "gem"),
+                    ("stars", "Not a Thing Missed", "Win every star", "favourite", "stars", "all", ""),
+                    ("won", "Home Again", "Finish every level", "trophy", "won", 1, "")],
+}
+
+
+def awards_of(name, data):
+    """A preset's achievements, as game.json has them."""
+    stages = data.get(data["mode"], {})
+    stages = 3 * len(next((stages[k] for k in ("maps", "tracks", "levels") if isinstance(stages, dict)
+                           and stages.get(k)), ()))
+    return [{"id": i, "title": title, "about": about, "icon": icon, "when": when, "what": what, "secret": False,
+             "goal": stages if goal == "all" else goal}
+            for i, title, about, icon, when, goal, what in AWARDS.get(name, ())]
+
+
 def make(name):
     """A Project from a preset (not saved: project.new(folder, preset=name) saves one)."""
     if name not in NAMES:
         raise ValueError(f"unknown preset {name!r}: use one of {sorted(NAMES)}")
-    return proj.Project({"crypt": crypt, "village": village, "skirmish": skirmish, "contact": contact,
+    data = {"crypt": crypt, "village": village, "skirmish": skirmish, "contact": contact,
                          "frontier": frontier, "whiteout": whiteout, "homestead": homestead,
                          "delve": delve, "works": works, "claim": claim, "bramble": bramble,
                          "hollowstar": hollowstar, "farhaul": farhaul, "starling": starling,
-                         "larkspur": larkspur, "thistledown": thistledown}[name]())
+                         "larkspur": larkspur, "thistledown": thistledown}[name]()
+    data["awards"] = awards_of(name, data)
+    return proj.Project(data)
 
 
 def scripts(name):

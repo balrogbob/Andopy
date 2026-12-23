@@ -42,6 +42,10 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
                           "player": the design the player starts with, "era", "max_tier", "unlocked": None
                           (every part) or the part ids and families the player starts with}; shipyards
                           (entity kind "shipyard") refit the player's ship and sell designs
+    awards                the game's achievements (andopy_gui.awards.Rules): [{"id", "title", "about",
+                          "icon" (procibattle.icons), "goal": how many it takes, "secret", "when": what
+                          brings it (awards.WHEN: "kill", "gold", "level", "won", "script"...), "what":
+                          which one ("" for any)}, ...]
     levels                [level, ...] played in order; a level is
         name
         generator         {"asset", "variant", "seed", "params"}: any level asset (LEVEL_ASSETS)
@@ -71,6 +75,8 @@ import copy
 import json
 import os
 import re
+
+from andopy_gui import awards
 
 FORMAT = "andopy.game/1"
 MODES = ("first_person", "third_person", "commander", "rpg2d", "space", "tower", "racing", "platformer")
@@ -521,6 +527,7 @@ def default_data(mode="first_person", title="My game"):
         "factory": {"build": False, "free": False, "pieces": [], "speed": 1.0, "view": "3d"},
         "ships": copy.deepcopy(SHIPS_DEFAULTS),
         "look": dict(LOOK_DEFAULTS),
+        "awards": [],         # achievements (andopy_gui.awards.Rules)
         "levels": [new_level("Level 1")],
         "scripts": [],
         "saves": True,        # the game saves itself, and its title screen offers Continue (maker.saving)
@@ -680,6 +687,7 @@ def validate(data):
         out += validate_racing(data.get("racing") or {})
     if data.get("mode") == "platformer":
         out += validate_platformer(data.get("platformer") or {})
+    out += awards.problems(data.get("awards") or [])
     if data.get("ships"):
         out += validate_ships(data["ships"])
     look = data.get("look") or {}

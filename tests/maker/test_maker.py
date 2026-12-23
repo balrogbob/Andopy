@@ -8,6 +8,7 @@ Saves the frames it checks in $ANDOPY_TEST_SHOTS if set.
 import json
 import math
 import os
+import shutil
 import sys
 import tempfile
 import traceback
@@ -4529,6 +4530,140 @@ def test_gamepad_space():
           and seen["stood"] == "aboard", seen)
 
 
+def test_awards():
+    """Achievements: the rules, a project's own, every preset's, and that they come in play and are kept."""
+    from andopy_gui import awards, rumble, saves
+    from andopy_gui.maker import presets, saving
+    rows = [{"id": "wolf", "title": "Wolf", "when": "kill", "what": "Grey_Wolf", "goal": 2},
+            {"id": "any", "title": "Any", "when": "kill", "goal": 3}, {"id": "say", "title": "Say", "goal": 2},
+            {"id": "all", "title": "All", "when": "level", "goal": 2}, {"id": "one", "title": "One", "when": "level",
+                                                                      "what": "Two"},
+            {"id": "lamp", "title": "Lamp", "when": "flag", "what": "lamp"},
+            {"id": "rich", "title": "Rich", "when": "gold", "goal": 50}]
+    c = awards.Rules("x", rows, keep=False)
+    c.event("kill", ["Old Snarl", "grey wolf"])
+    c.event("kill", "rat")
+    check("awards: a kill of the right kind", c.count("wolf") == 1 and c.count("any") == 2 and not c.got)
+    c.event("kill", "grey_wolf")
+    c.event("level", "One")
+    c.event("level", "One")
+    check("awards: levels count once each", c.has("wolf") and c.has("any") and not c.has("all") and not c.has("one"))
+    c.event("level", "two")
+    c.watch(gold=49, flags={"lamp": False})
+    check("awards: not yet", c.has("all") and c.has("one") and not c.has("rich") and not c.has("lamp"))
+    c.watch(gold=50, flags={"lamp": 1})
+    check("awards: gold and flags", c.has("rich") and c.has("lamp") and not c.has("say"))
+    check("awards: what's wrong is named", not awards.problems(rows) and len(awards.problems([
+        {"id": "a"}, {"id": "b", "title": "B", "when": "later"}, {"id": "b", "title": "B", "icon": "zzz"},
+        {"id": "f", "title": "F", "when": "flag"}, {"id": "g", "title": "G", "goal": 0}])) == 6)
+    for name in presets.NAMES:
+        data = presets.make(name).data
+        check(f"awards: {name} has some, and they're sound", len(data["awards"]) >= 2 and not proj.validate(data),
+              proj.validate(data))
+        whens = {a["when"] for a in data["awards"]}
+        check(f"awards: {name}'s words", all(a["about"] and len(a["title"]) < 32 for a in data["awards"]) and whens)
+    old = proj.default_data("racing")
+    del old["awards"]
+    proj.fill_defaults(old)
+    check("awards: a project from before has none", old["awards"] == [])
+
+    shutil.rmtree(os.environ["ANDOPY_SAVES"], ignore_errors=True)
+    awards._queue.clear()
+    seen, felt = {}, []
+
+    def begin(view, g):
+        rumble.set_sink(lambda *a: felt.append(a))
+        seen["title"] = g["game"].state
+        g["game"].start_level(0)
+
+    def fight(view, g):
+        game = g["game"]
+        foe = next(e for e in game.entities if e.kind == "enemy" and e.alive)
+        n = len(felt)
+        game.player.hurt(5, foe)
+        seen["felt"] = len(felt) > n
+        foe.hurt(9999, game.player)
+        seen["first"] = game.cups.has("first") and game.cups.count("kills") == 1
+        game.player.gold = 250
+        seen["script"] = game.award("nothing") is False
+
+    def richer(view, g):
+        game = g["game"]
+        seen["gold"] = game.cups.has("gold")
+        game.exit_to("next") if game.spec["goal"] != "objectives" else game.happened("level", game.spec["name"])
+        seen["level"] = game.cups.has("in")
+        game.win()
+        game.win()
+        seen["won"] = game.cups.has("won")
+        seen["shown"] = len(awards._queue)
+        rumble.set_sink(None)
+        folder = game.project.folder
+        game.cups.write()
+        seen["kept"] = saving.awards_for(proj.load(folder)).got
+        seen["editor"] = saving.awards_for(proj.load(folder), editor=True).got
+
+    prog = program("awards_play.py", SAVED % {"work": WORK, "name": "crypt"})
+    r = harness.run(prog, frames=80, size=(800, 500), script={3: [begin], 40: [fight], 44: [richer]},
+                    save={2: shot("awards_title.png"), 60: shot("awards_toast.png")})
+    game = r.globals["game"]
+    check("awards: they come in play", seen.get("first") and seen.get("gold") and seen.get("level")
+          and seen.get("won") and seen.get("shown") == 4 and seen.get("script"), seen)
+    check("awards: a blow is felt", seen.get("felt"), seen)
+    check("awards: kept with the project, not from the editor", seen.get("kept") == 4 and seen.get("editor") == 0, seen)
+    check("awards: no script errors", not game.scripts.errors, game.scripts.errors)
+    check("awards: drawn", busy(shot("awards_title.png")) > 5 and busy(shot("awards_toast.png")) > 5)
+
+    stages = {}
+
+    def stage(view, g):
+        game = g["game"]
+        stages["title"] = game.state
+        game.go(0)
+
+    def cleared(view, g):
+        game = g["game"]
+        for k in range(len(game.list())):
+            game.index = k
+            game.won(3)
+        stages["got"] = sorted(a.id for a in game.cups if game.cups.has(a.id))
+
+    prog = program("awards_stages.py", SAVED % {"work": WORK, "name": "starling"})
+    harness.run(prog, frames=30, size=(800, 500), script={3: [stage], 20: [cleared]},
+                save={2: shot("awards_stages.png")})
+    check("awards: every map, every star and the end", stages.get("got") == ["map", "stars", "won"], stages)
+    awards._queue.clear()
+
+    def open_it(view, g):
+        g["app"].open("larkspur_cups", "larkspur")
+
+    def header(view, g):
+        g["app"].editor.tab = "Game"
+
+    def add(view, g):
+        ed = g["app"].editor
+        rows = ed.project.data["awards"]
+        seen["editor_rows"] = len(rows)
+        old, opened = imgui.collapsing_header, imgui.tree_node
+        imgui.collapsing_header = lambda label, *a, **k: True if "###awards" in label else old(label, *a, **k)
+        imgui.button, seen["button"] = (lambda label, *a, **k: label == "Add an achievement"
+                                        or seen["button"](label, *a, **k)), imgui.button
+        seen["undo"] = (old, opened)
+
+    def added(view, g):
+        imgui.collapsing_header = seen["undo"][0]
+        imgui.button = seen["button"]
+        rows = g["app"].editor.project.data["awards"]
+        seen["added"] = len(rows) - seen["editor_rows"]
+        seen["sound"] = awards.problems(rows)
+
+    from andopy_gui import imgui
+    harness.run(program("awards_editor.py", EDIT % {"games": os.path.join(WORK, "games_awards")}), frames=70,
+                size=(1000, 640), script={2: [open_it], 30: [header], 40: [add], 42: [added]}, save={41: shot("awards_editor.png")})
+    check("awards: the editor adds one", seen.get("added", 0) >= 1 and seen.get("sound") == [],
+          {k: seen.get(k) for k in ("added", "sound", "editor_rows")})
+    check("awards: no save is touched", saves.Slot("x").read() is None)
+
+
 def main():
     for t in (test_project, test_world, test_crypt, test_village, test_contact, test_skirmish, test_frozen,
               test_ice_walk, test_ice_route, test_ice_foes, test_block_ice, test_frontier, test_homestead, test_delve,
@@ -4541,7 +4676,7 @@ def main():
               test_saves_tower, test_editor_tower, test_racing_rules, test_racing_play, test_saves_racing,
               test_editor_racing, test_platformer_rules, test_platformer_play, test_saves_platformer,
               test_editor_platformer, test_gamepad_walk, test_gamepad_stages,
-              test_gamepad_space):
+              test_gamepad_space, test_awards):
         print("--", t.__name__)
         try:
             t()

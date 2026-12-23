@@ -21,7 +21,7 @@ won, on_save(game) and on_load(game, data).
 import math
 import random
 
-from andopy_gui import imgui, procgen, saves, scene, touch
+from andopy_gui import awards, imgui, procgen, rumble, saves, scene, touch
 from andopy_gui.maker import runtime, saving
 
 
@@ -41,7 +41,7 @@ def clock(t, places=2):
     return f"{int(m)}:{s:0{3 + places}.{places}f}"
 
 
-class Stages:
+class Stages(awards.Host):
     """A game in stages (see the module doc): frame(f) each frame, False once it stops. start: the stage to go
     straight to (the editor's Play here)."""
 
@@ -64,12 +64,13 @@ class Stages:
         self.loader, self._resumed, self.frame_, self._top = None, None, None, 0.0
         self._mine = []                         # what this game put on the touch layer
         self.slot = None if editor else saving.slot_for(project)
+        self.cups = saving.awards_for(project, editor)
         self.auto = saves.Auto()
         self.state = "title"
         self.setup()
         if editor:
             self.go(int(start or 0))
-        elif self.slot is None and len(self.list()) == 1 and not project.data.get("about"):
+        elif self.slot is None and len(self.list()) == 1 and not project.data.get("about") and not len(self.cups):
             self.go(0)
 
     # ------------------------------------------------------------------ what a game says
@@ -211,7 +212,10 @@ class Stages:
         first = not all(n in self.stars for n in names)
         name = names[self.index]
         self.stars[name] = max(self.stars.get(name, 0), int(stars))
+        self.happened("level", name)
+        self.cups.watch(stars=sum(self.stars.values()))
         if first and self.all_won:
+            self.happened("won")
             self.scripts.call("on_won", self)
 
     @property
@@ -336,6 +340,8 @@ class Stages:
         if self.state == "title":
             if self.project.data.get("about"):
                 imgui.text_wrapped(self.project.data["about"])
+            rumble.option()
+            self.cups.menu(40 * self.pad.scale)
             pick = saves.menu(self.slot)
             if pick == "new" or pick == "continue" and not self.load():
                 self.stars = {}
@@ -387,6 +393,7 @@ class Stages:
         if not self.menu_open and not self.over:
             self.controls(dt)
         self.step(dt)
+        self.cups.watch(flags=self.flags)
         if self.slot is not None and not self.over and self.auto.due(dt):
             self.save()
         self.draw_world(f)

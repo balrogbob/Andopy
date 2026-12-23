@@ -18,7 +18,7 @@ import random
 import time
 
 import numpy as np
-from andopy_gui import controls, gl, hud, imgui, procgen, saves, scene, talk, touch
+from andopy_gui import awards, controls, gl, hud, imgui, procgen, rumble, saves, scene, talk, touch
 from procibattle import golf as G
 from procibattle import voices
 
@@ -46,6 +46,18 @@ CADDIE = {
     "bogey": ["We'll get it back on the next.", "Never mind. It's a long round."],
     "lip": ["Oh! Round the lip!", "So close!"]}
 MOODS = {"water": "sad", "out": "sad", "birdie": "happy", "eagle": "happy", "ace": "happy", "good": "happy"}
+CUPS = awards.Awards("larkmoor_links", [
+    awards.Award("par", "Steady as You Like", "Make par on a golf hole", icon="confirm"),
+    awards.Award("birdie", "Lark", "Make a birdie", icon="up"),
+    awards.Award("eagle", "Bigger Bird", "Make an eagle or better", icon="level_up"),
+    awards.Award("ace", "In One", "Hole in one at golf", icon="trophy"),
+    awards.Award("aces", "Windmill Whisperer", "Ten holes in one at minigolf", icon="refresh", goal=10),
+    awards.Award("sand", "Beach Day", "Hole out from a bunker", icon="treasure"),
+    awards.Award("round", "Nineteenth Hole", "Finish an 18-hole round", icon="inn"),
+    awards.Award("under", "In the Red", "Finish nine holes or more under par", icon="time"),
+    awards.Award("themes", "Four Seasons Ticket", "Finish a round on all four kinds of course", icon="map", goal=4),
+    awards.Award("sharp", "Giant Killer", "Beat a sharp rival over nine holes or more", icon="attack"),
+    awards.Award("wet", "For the Fish", "Put ten balls in the water", icon="fish", goal=10)])
 PRIORITY = {"ace": 5, "eagle": 5, "birdie": 4, "par": 3, "bogey": 3, "water": 3, "out": 3, "sand": 2, "green": 2,
             "lip": 2, "tree": 2, "good": 1, "tee": 1}
 
@@ -594,6 +606,9 @@ class Game:
         name = "putter" if club == "putter" else "sand" if lie == "bunker" else \
             "driver" if G.CLUBS[club][1] < 15 else "iron"
         self.sounds.play(name, 0.25 + 0.6 * power)
+        self.lie = lie
+        if r.players[self.was_turn].skill is None:
+            rumble.play("tap" if club == "putter" else "strike", 0.35 + 0.65 * power)
         if club != "putter":
             what, colour = ("dust", (0.95, 0.88, 0.65, 0.9)) if lie == "bunker" else ("dust", (0.45, 0.55, 0.3, 0.6))
             self.fx.spawn(what, p, 1.6 if lie == "bunker" else 0.8, color=colour, speed=1.5)
@@ -616,6 +631,8 @@ class Game:
         elif kind == "splash":
             procgen.play("splash", 0.6)
             self.fx.spawn("splash", (b.x, b.y + 0.4, b.z), 2.5)
+            if self.round.players[self.was_turn].skill is None:
+                CUPS.add("wet")
         elif kind == "drop":
             self.say(("In the water" if e[1] == "water" else "Out of bounds") + ": a stroke and a drop", 3.0)
             self.talk(e[1])
@@ -631,6 +648,16 @@ class Game:
             self.say(f"{who}picked up at {n}", 3.0)
             return self.talk("bogey")
         self.sounds.play("cup", 0.8)
+        r = self.round
+        if r.players[self.was_turn].skill is None:
+            rumble.play("success" if n < r.par or n == 1 else "tap")
+            if r.mini:
+                CUPS.add("aces", n == 1)
+            else:
+                for name, got in (("par", n <= r.par), ("birdie", n < r.par), ("eagle", n < r.par - 1),
+                                  ("ace", n == 1), ("sand", self.lie == "bunker")):
+                    if got:
+                        CUPS.unlock(name)
         self.say(f"{who}{G.score_name(n, self.round.par)}!", 3.0)
         under = self.round.par - n
         self.talk("ace" if n == 1 else "eagle" if under > 1 else "birdie" if under == 1 else
@@ -676,6 +703,7 @@ class Game:
         self.place = None
         for i, p in enumerate(r.players):
             if p.skill is None:
+                self.trophies(r, i)
                 table = self.records.setdefault(key, [])
                 entry = [r.to_par(i), p.name, r.course.seed]
                 table.append(entry)
@@ -687,6 +715,18 @@ class Game:
         if self.place:
             procgen.play("crowd_cheer", 0.6)
         self.state = "end"
+
+    def trophies(self, r, i):
+        """The achievements a finished round can bring player i."""
+        n = len(r.course)
+        if n >= 18:
+            CUPS.unlock("round")
+        if n >= 9 and r.to_par(i) < 0:
+            CUPS.unlock("under")
+        if not r.mini:
+            CUPS.collect("themes", r.course.theme)
+        if n >= 9 and any(p.skill == "sharp" and r.to_par(k) > r.to_par(i) for k, p in enumerate(r.players)):
+            CUPS.unlock("sharp")
 
     # -- the camera
 
@@ -1134,6 +1174,7 @@ class Game:
         if imgui.button("Best rounds", (-1, 40)):
             self.state = "records"
         self.options()
+        CUPS.menu()
         imgui.end()
 
     def setup(self, f):

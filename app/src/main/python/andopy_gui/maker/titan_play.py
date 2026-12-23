@@ -18,7 +18,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import imgui, procgen, scene, touch
+from andopy_gui import awards, imgui, procgen, rumble, scene, touch
 from andopy_gui.maker import project as proj
 from andopy_gui.maker import runtime
 
@@ -169,6 +169,7 @@ class Pilot:
         self.hull = self.max_hull = 100.0
         self.down_t = 0.0            # how long the titan has been down
         self.kills, self.wave = 0, 0
+        self.unhurt = True                     # this wave
         self.foes = []
         self.fx = procgen.Effects()
         self.eye = None
@@ -206,6 +207,8 @@ class Pilot:
 
     def next_wave(self):
         self.wave += 1
+        self.cmd.cups.best("wave", self.wave)
+        self.cmd.cups.best("waves", self.wave)
         n = 2 + self.wave
         half = self.land.extent * 0.5 - 200.0
         for k in range(n):
@@ -234,6 +237,7 @@ class Pilot:
         muzzles = [p for n, p in sockets.items() if n.startswith("muzzle")] or \
             [np.array([self.x, self.ground(self.x, self.z) + self.height * 0.6, self.z])]
         procgen.play("cannon", 0.9)
+        rumble.play("heavy")
         f = self.forward()
         best, bd = None, None
         for e in self.foes:
@@ -260,8 +264,11 @@ class Pilot:
             if best.health <= 0 and best.alive:
                 best.alive, best.dead_t = False, 0.0
                 self.kills += 1
+                self.cmd.cups.unlock("kill")
+                self.cmd.cups.add("kills")
                 self.fx.spawn("fire", aim, size=14.0, hold=6.0)
                 procgen.play("explosion", 0.8)
+                rumble.play("explosion", 0.5)
 
     def step(self, dt):
         keys = self.cmd.keys
@@ -274,6 +281,7 @@ class Pilot:
                 self.down_t, self.hull = 0.0, self.max_hull
                 self.clip, self.clip_t = "idle", 0.0
                 self.say("Back on its feet. Hull mended.")
+                self.cmd.cups.unlock("rise")
         else:
             sx, sy = self.stick.value
             ahead = keys.axis(("s", "down"), ("w", "up")) - sy
@@ -294,6 +302,7 @@ class Pilot:
                     if self.step_t > self.rig.clip_length("walk") / 2:
                         self.step_t = 0.0
                         procgen.play("stomp", 0.7, pitch=0.6)
+                        rumble.play("jolt", 0.7)
                 else:
                     self.clip_t += dt
             else:
@@ -325,12 +334,18 @@ class Pilot:
                 procgen.play("small_explosion", 0.35)
                 if self.down_t <= 0:
                     self.hull -= 4.0
+                    self.unhurt = False
+                    rumble.play("hurt", 0.8)
                     if self.hull <= 0:
                         self.hull, self.down_t = 0.0, 0.01
+                        rumble.play("crash")
                         self.clip, self.clip_t = "die", 0.0
                         self.say("The titan is down! The crew are getting it up.")
         self.foes = [e for e in self.foes if e.alive or e.dead_t < 6.0]
         if live == 0 and self.down_t <= 0:
+            if self.wave and self.unhurt:
+                self.cmd.cups.unlock("clean")
+            self.unhurt = True
             self.next_wave()
         self.fx.step(dt)
 
@@ -453,11 +468,26 @@ class Pilot:
 
 # --------------------------------------------------------------------------- the two together
 
+def _awards(titan, keep):
+    """The titan game's achievements."""
+    A = awards.Award
+    return awards.Awards("titan_command", [
+        A("chair", "Hands on the Levers", "Take the pilot's chair", icon="up"),
+        A("kill", "First Shot of the Day", "Bring down a walker", icon="attack"),
+        A("kills", "Scrap Field", "Bring down 100 walkers", icon="bomb", goal=100),
+        A("wave", "Nobody Sleeps", "Reach wave 5", icon="danger", goal=5),
+        A("waves", "Watch Without End", "Reach wave 12", icon="shield", goal=12),
+        A("clean", "Not a Scratch", "Clear a wave with the hull untouched", icon="armour"),
+        A("rise", "Back on Its Feet", "Go down, and have the crew get you up again", icon="health"),
+        A("decks", "The Grand Tour", "Set foot on every deck", icon="map", goal=len(titan))], keep=keep)
+
+
 class Command:
     """Walking aboard a titan and piloting it, in one view (see the module doc). titan: a titan/colossus
-    variant; start: "aboard" (on the bridge by the chair) or "pilot" (in the chair)."""
+    variant; start: "aboard" (on the bridge by the chair) or "pilot" (in the chair); keep: whether its
+    achievements (cups) are kept."""
 
-    def __init__(self, view, ui, titan="warden", seed=0, start="aboard"):
+    def __init__(self, view, ui, titan="warden", seed=0, start="aboard", keep=True):
         if titan not in TITANS:
             raise ValueError(f"titan must be one of {TITANS}, not {titan!r}")
         self.view, self.ui, self.titan, self.seed = view, ui, titan, int(seed)
@@ -465,6 +495,7 @@ class Command:
         self.project = aboard_project(titan, seed)
         self.decks = [lv["name"] for lv in self.project.levels]
         self.bridge = 0
+        self.cups = _awards(self.decks, keep)
         self.prepared = {}
         self.game = None
         self.pilot = Pilot(self)
@@ -497,10 +528,13 @@ class Command:
         else:
             self.state = "pilot"
             self.pilot.enter()
+        self.cups.unlock("chair")
 
     def frame(self, f):
         if self.state == "aboard":
             g = self.game
+            if g.state == "play":
+                self.cups.collect("decks", self.decks[g.index])
             keep = g.frame(f)
             if not keep:                     # Esc on the decks: the pause menu
                 self.deck = g.index
@@ -534,6 +568,8 @@ class Command:
             self.board(self.deck)
         if imgui.button("Take the controls", (-1, 40)):
             self.take_controls()
+        self.cups.menu()
+        rumble.option()
         imgui.end()
         self.ui.render()
         self.keys.end_frame()

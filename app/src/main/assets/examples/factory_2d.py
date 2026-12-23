@@ -11,7 +11,7 @@ procgen.Sheet2D.
 """
 import math
 
-from andopy_gui import controls, gl, imgui, procgen, scene, touch
+from andopy_gui import awards, controls, gl, imgui, procgen, rumble, scene, touch
 from procibattle import factory as F
 from procibattle import work
 
@@ -30,6 +30,12 @@ SHEETS = {  # name: (asset, variant, rows (None: all), directions (None: the fou
     "coal_seam": ("work/rock", "coal_seam", ["idle"], None),
 }
 TOOLS = ["belt", "fast_belt", "drill", "furnace", "crate", "splitter", "rail", "cart"]
+CUPS = awards.Awards("factory_2d", [
+    awards.Award("bar", "First Bar", "Smelt a bar of copper", icon="torch"),
+    awards.Award("hundred", "Going Concern", "Make a hundred things in one works", icon="hammer", goal=100),
+    awards.Award("big", "Tinmarsh and Sons", "Have a hundred pieces standing", icon="town", goal=100),
+    awards.Award("carts", "Light Railway", "Run four carts at once", icon="cart", goal=4),
+    awards.Award("furnaces", "Hot Work", "Run five furnaces at once", icon="level_up", goal=5)])
 ARROWS = ("down", "right", "up", "left")   # the way each direction points on screen (north is +z: down)
 
 view = gl.window("Tinmarsh Works")
@@ -192,6 +198,8 @@ def tap(px, py):
     if game["tool"] == "cart":
         if p is not None and p.kind == "rail" and fw.cart_at(x, z) is None:
             fw.add_cart(x, z, game["dir"])
+            rumble.play("tap")
+            CUPS.best("carts", len(fw.carts))
             game["note"] = "A cart on the rails"
         else:
             game["note"] = "Carts go on rails"
@@ -206,6 +214,9 @@ def tap(px, py):
         game["note"] = "Something's in the way"
         return
     game["note"] = f"{F.PIECES[game['tool']][0]} built"
+    rumble.play("tap")
+    CUPS.best("big", len(fw.pieces))
+    CUPS.best("furnaces", sum(1 for q in fw.pieces if q.kind == "furnace"))
     game["picked"] = None
 
 
@@ -267,6 +278,7 @@ def panels(f):
     if imgui.button(" - "):
         zoom(1 / 1.2)
     controls.option(ctl)
+    CUPS.menu(28 * s)
     if ctl.mouse:
         imgui.text_disabled("Wheel: zoom. Right click: turn. WASD: scroll.")
     tool = game["tool"]
@@ -318,6 +330,10 @@ def draw(f):
     dt = min(f.dt, 0.05)
     game["t"] += dt
     game["works"].step(dt)
+    made = sum(game["works"].made.values())
+    if made:
+        CUPS.unlock("bar")
+        CUPS.best("hundred", made)
     pan = 8 * dt / game["zoom"]
     game["scroll"][0] += (("d" in keys or "right" in keys) - ("a" in keys or "left" in keys)) * pan
     game["scroll"][1] += (("s" in keys or "down" in keys) - ("w" in keys or "up" in keys)) * pan

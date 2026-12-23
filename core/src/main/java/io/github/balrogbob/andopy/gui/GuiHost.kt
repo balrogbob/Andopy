@@ -103,6 +103,7 @@ class GuiHost(val context: Context, private val pane: FrameLayout, private val l
     private var openPopup: PopupMenu? = null
     private var errors = 0
     private val gamepads = Gamepads(this)
+    private val rumble by lazy { Rumble(context) }
 
     /** The window shown on top, if any isn't withdrawn. */
     val visibleWindow: TkWindow? get() = windows.lastOrNull { !it.withdrawn }
@@ -238,6 +239,7 @@ class GuiHost(val context: Context, private val pane: FrameLayout, private val l
             }
             "toast" -> Toast.makeText(context, c.optString("text"), Toast.LENGTH_SHORT).show()
             "bell" -> pane.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            "rumble" -> rumble.play(c)
             else -> report("unknown command ${c.optString("op")}")
         }
     }

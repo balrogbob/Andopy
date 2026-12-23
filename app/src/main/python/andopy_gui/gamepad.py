@@ -40,7 +40,10 @@ import sys
 import time
 import types
 
-__all__ = ["State", "Gamepad", "BUTTONS", "NAMES", "layer", "read", "set_source", "settings", "save_settings"]
+from andopy_gui import rumble
+
+__all__ = ["State", "Gamepad", "BUTTONS", "NAMES", "layer", "current", "read", "set_source", "settings",
+           "save_settings"]
 
 BUTTONS = ("a", "b", "x", "y", "lb", "rb", "lt", "rt", "select", "start", "ls", "rs", "up", "down", "left", "right")
 NAMES = {"a": "A", "b": "B", "x": "X", "y": "Y", "lb": "LB", "rb": "RB", "lt": "LT", "rt": "RT", "select": "Select",
@@ -61,15 +64,15 @@ _ARROWS = {"up": "Up", "down": "Down", "left": "Left", "right": "Right", "a": "R
 
 class State:
     """A gamepad at one moment. axes: lx, ly, rx, ry (-1..1, right and down positive), lt, rt (0..1);
-    buttons: the names held (BUTTONS)."""
+    buttons: the names held (BUTTONS); dev: Android's number for it."""
 
-    __slots__ = ("axes", "buttons", "name")
+    __slots__ = ("axes", "buttons", "name", "dev")
 
-    def __init__(self, axes=None, buttons=(), name="Gamepad"):
+    def __init__(self, axes=None, buttons=(), name="Gamepad", dev=None):
         self.axes = dict.fromkeys(AXES, 0.0)
         self.axes.update(axes or {})
         self.buttons = set(buttons)
-        self.name = name
+        self.name, self.dev = name, dev
 
     def stick(self, side):
         """(x, y) of the "l" or "r" stick, its dead zone taken off and never past 1."""
@@ -102,7 +105,8 @@ def read(view=None):
         return _source()
     app = getattr(view, "_app", None)
     if app is not None:                                # Android: the app's events keep these (tkinter)
-        pads = [State(p["axes"], p["buttons"], p.get("name") or "Gamepad") for p in getattr(app, "pads", {}).values()]
+        pads = [State(p["axes"], p["buttons"], p.get("name") or "Gamepad", dev)
+                for dev, p in getattr(app, "pads", {}).items()]
     else:
         pads = _glfw()
     return max(pads, key=_busy) if pads else None
@@ -249,6 +253,9 @@ class Gamepad:
 
     def frame(self, dt=None):
         """Reads the gamepad and passes on what changed (the view does this at the start of each frame)."""
+        global _current
+        _current = self
+        rumble.frame()
         now = time.perf_counter()
         dt = min(0.1, max(0.0, now - self._t)) if self._t is not None else 1 / 60
         self._t = now
@@ -526,6 +533,14 @@ class Gamepad:
             from andopy_gui import touch
             touch.layer(self.view)._up(self._event())
         self._hide()
+
+
+_current = None             # the Gamepad of the view drawn last
+
+
+def current():
+    """The Gamepad of the view being played in, or None before any has drawn."""
+    return _current
 
 
 def layer(view):

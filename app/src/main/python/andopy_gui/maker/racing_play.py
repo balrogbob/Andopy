@@ -336,6 +336,7 @@ class Racing(stages.Stages):
         self.play("car_crash", min(1.0, d["speed"] / 18.0), at=r.pos, camera=self.cam, reach=90.0, gap=0.1)
         self.fx.spawn("sparks", r.pos + (0, 0.6, 0), 0.9)
         if d["mine"]:
+            self.rumble("crash", min(1.0, 0.3 + d["speed"] / 18.0))
             if d["speed"] > 8.0:
                 self.pit("hit", rest=10.0)
             self.scripts.call("on_hit", self, d["speed"])
@@ -351,6 +352,8 @@ class Racing(stages.Stages):
         self.say(f"Finished P{d['place']}!", 5.0)
         self.pit("win" if d["place"] == 1 else "finish", True, place=d["place"])
         self.play("crowd_cheer", 0.8)
+        if d["place"] == 1:
+            self.happened("quest", "first place")
         self.scripts.call("on_finish", self, d["place"])
 
     def _ended(self):

@@ -33,6 +33,20 @@ left stick walks and the right one looks (first and third person), or the left s
 label)}) and `pad_pointer` says whether the left stick is a pointer. In a script, name what to press with
 `game.keys.prompt("f", "F")`, never a fixed key, so that it is right for whatever the player holds.
 
+Achievements: `"awards"` in game.json (the Game tab's Achievements; every preset has some), in any play mode:
+```python
+p.data["awards"] = [{"id": "wolves", "title": "Shepherd", "about": "Drive off 10 wolves", "icon": "sword",
+                     "when": "kill", "what": "wolf", "goal": 10, "secret": False}]
+```
+`when` is what brings it (`andopy_gui.awards.WHEN`): kill, boss, item, quest (objectives, missions, races won as
+"first place"), level, battle, won, gold (held at once), stars (in all), flag (`what`: a key of `game.flags`), or
+script: only `game.award("wolves")` gives it. `what` narrows it to one name, model variant or kind; "" is any.
+`icon` is one of `procibattle.icons.ICONS`. The title screen lists them. They outlast the saved game; plays from
+the editor announce them without keeping them.
+
+Vibration: the runtimes shake the gamepad or phone for blows, shots, crashes and blasts. A script adds its own with
+`game.rumble("explosion", 0.8)` (`andopy_gui.rumble.EFFECTS`).
+
 The `contact` preset (First Contact, third person) is set on an alien world: its first level's
 generator is `region/alien` (variant: the race, furrian, horror, cybernetic, robotic or humanoid; params
 `era` tribal/modern/scifi/space, `world`, `size`), a chunk of that race's village built their way. Its

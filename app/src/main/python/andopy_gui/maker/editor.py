@@ -43,9 +43,10 @@ import traceback
 
 import numpy as np
 
-from andopy_gui import controls, imgui, procgen, scene
+from andopy_gui import awards, controls, imgui, procgen, scene
 from andopy_gui.maker import export, history, presets, runtime, world
 from andopy_gui.maker import project as proj
+from procibattle import icons
 
 STAGED = {"tower": "Defence", "racing": "Racing", "platformer": "Platformer"}      # modes in stages: their class
 MARKER_COLOURS = {"enemy": (1.0, 0.25, 0.2), "loot": (1.0, 0.8, 0.2), "key": (1.0, 1.0, 0.3),
@@ -599,6 +600,7 @@ class Editor:
         _, d["saves"] = imgui.checkbox("Players' games are saved", bool(d.get("saves", True)))
         if self.map_side is not None:
             self.map_side.game_fields()
+            self.award_fields()
             self.export_fields(("andopy",), ["Andopy game (runs on its own)"])
             return
         imgui.separator_text("Player")
@@ -657,6 +659,7 @@ class Editor:
                                     ["3D (M shows the 2D map)", "2D map of sprites (M shows 3D)"])
         if d["mode"] in ("first_person", "third_person"):
             self.look_fields(d)
+        self.award_fields()
         self.export_fields(("andopy",) + export.ENGINES,
                            ["Andopy game (runs on its own)", "glTF + JSON", "Godot", "Unity", "Web page"])
 
@@ -687,6 +690,40 @@ class Editor:
             imgui.progress_bar(self.exporting.fraction, (-1, 0), self.exporting.label)
         elif imgui.button("Export"):
             self.export()
+
+    def award_fields(self):
+        """The game's achievements."""
+        rows = self.project.data.setdefault("awards", [])
+        if not imgui.collapsing_header(f"Achievements ({len(rows)})###awards"):
+            return
+        whens = list(awards.WHEN)
+        for i, a in enumerate(list(rows)):
+            imgui.push_id(f"award{i}")
+            if imgui.tree_node(f"{a.get('title') or a.get('id')}###a"):
+                _, a["title"] = imgui.input_text("Name", a.get("title", ""))
+                _, a["about"] = imgui.input_text("What it's for", a.get("about", ""))
+                _, a["icon"] = _combo("Picture", a.get("icon", "trophy"), sorted(icons.ICONS))
+                _, a["when"] = _combo("Comes when", a.get("when", "script"), whens, [awards.WHEN[w] for w in whens])
+                if a["when"] in ("kill", "item", "level", "quest", "flag", "boss"):
+                    _, a["what"] = imgui.input_text("Which (empty: any)" if a["when"] != "flag" else "Flag",
+                                                    a.get("what", ""))
+                if a["when"] == "script":
+                    _, a["id"] = imgui.input_text("Id", a["id"])
+                    imgui.text_disabled(f'game.award("{a["id"]}")')
+                if a["when"] not in ("won", "flag"):
+                    _, goal = imgui.input_int("How many", int(a.get("goal", 1)))
+                    a["goal"] = max(1, goal)
+                _, a["secret"] = imgui.checkbox("Secret until it's done", bool(a.get("secret")))
+                if imgui.button("Remove"):
+                    rows.remove(a)
+                imgui.tree_pop()
+            imgui.pop_id()
+        if imgui.button("Add an achievement"):
+            k = next(n for n in range(1, len(rows) + 2) if all(a.get("id") != f"award_{n}" for a in rows))
+            rows.append({"id": f"award_{k}", "title": f"Achievement {k}", "about": "", "icon": "trophy", "goal": 1,
+                         "secret": False, "when": "won", "what": ""})
+        for problem in awards.problems(rows):
+            imgui.text_colored((1, 0.6, 0.4, 1), problem)
 
     def model_fields(self, label, holder, key):
         """Editors for holder[key], a model spec {asset, variant, seed} (or None: no model)."""

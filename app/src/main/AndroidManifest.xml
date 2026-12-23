@@ -4,6 +4,9 @@
     <!-- Scripts may use the network, and pip downloads packages. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Games that vibrate (andopy_gui.rumble). Needs no prompt. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
     <!-- The optional MCP server runs as a foreground service with a notification. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />

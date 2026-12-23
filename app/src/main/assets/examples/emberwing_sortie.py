@@ -18,7 +18,7 @@ import math
 import random
 
 import numpy as np
-from andopy_gui import controls, gl, hud, imgui, procgen, saves, scene, talk, touch
+from andopy_gui import awards, controls, gl, hud, imgui, procgen, rumble, saves, scene, talk, touch
 from procibattle import shooter as S
 from procibattle import voices
 
@@ -48,6 +48,17 @@ CONTROL = {  # the voice on the radio
     "extend": ["Another ship is yours. You earned it."]}
 MOODS = {"boss": "scared", "lost": "scared", "won": "happy", "clear": "happy", "over": "sad", "extend": "happy"}
 PRIORITY = {"launch": 1, "boss": 4, "lost": 3, "phase": 2, "clear": 4, "won": 5, "over": 5, "extend": 1}
+CUPS = awards.Awards("emberwing_sortie", [
+    awards.Award("sea", "Through the Gate", "Clear a stage", icon="quest"),
+    awards.Award("whole", "Not a Feather Singed", "Clear a stage without losing a ship", icon="defence"),
+    awards.Award("frugal", "Saved for Later", "Clear a stage without a bomb", icon="bomb"),
+    awards.Award("home", "Home Again", "Finish the campaign", icon="home"),
+    awards.Award("hard", "Ember in the Dark", "Finish the campaign on hard", icon="danger"),
+    awards.Award("hangar", "Whole Hangar", "Clear a stage in each of the four ships", icon="favourite", goal=4),
+    awards.Award("graze", "Close Enough to Touch", "50 near misses in one run", icon="speed", goal=50),
+    awards.Award("bosses", "The Bigger They Are", "Bring down 10 bosses", icon="boss", goal=10),
+    awards.Award("kills", "Clear Skies", "Bring down 1,000 foes", icon="attack", goal=1000),
+    awards.Award("around", "Once More Around", "Go through the stages twice in an endless run", icon="refresh")])
 KEYS_HELP = "Arrows or WASD fly, Space fires, B bombs, Shift goes slowly, P pauses."
 
 view = gl.window("Emberwing Sortie")
@@ -210,6 +221,7 @@ class Game:
         self.fx = procgen.Effects()
         self.pops, self.msg, self.msg_t = [], "", 0.0
         self.shake, self.flash, self.wait, self.tally = 0.0, 0.0, 0.0, []
+        self.whole, self.bombed = True, False       # no ship lost, no bomb dropped: for the achievements
         self.state = "play"
         self.slot.write(run.save(), f"{S.STAGE_NAMES[run.theme]}, {run.score:,} points")
         if self.tune is None:
@@ -333,6 +345,7 @@ class Game:
             fx.spawn("impact" if kind == "hit" else "sparks", at(*e[1:3]), 1.0 if kind == "hit" else 1.8, speed=1.8)
             self.zaps.play("hit", 0.1 if kind == "hit" else 0.2, now, 0.09)
         elif kind == "graze":
+            CUPS.best("graze", self.run.grazes)
             self.zaps.play("graze", 0.1, now, 0.1)
         elif kind == "kill":
             big = {"bomber": 5.0, "carrier": 9.0, "saucer": 3.6, "turret_pod": 3.6}.get(e[1], 2.8)
@@ -341,6 +354,9 @@ class Game:
             fx.spawn("explosion", pos, big, speed=1.3, seed=random.randrange(3))
             self.sound("explosion" if big > 4 else "small_explosion", 0.4 if big > 4 else 0.28)
             self.shake = max(self.shake, 0.06 * big)
+            CUPS.add("kills")
+            if big > 4:
+                rumble.play("explosion", 0.5)
         elif kind == "gun":
             fx.spawn("explosion", at(*e[1:]), 4.0)
             self.sound("explosion", 0.4)
@@ -359,12 +375,15 @@ class Game:
         elif kind == "shield":
             fx.spawn("shield_flare", at(*e[1:]), 5.0)
             self.sound("shield_hit", 0.6)
+            rumble.play("block")
             self.shake = 0.3
         elif kind == "lost":
             fx.spawn("explosion", at(*e[1:]), 6.0)
             fx.spawn("debris", at(*e[1:]), 4.0)
             self.sound("explosion", 0.7)
             self.shake, self.flash = 0.8, 0.5
+            self.whole = False
+            rumble.play("crash")
             if self.run.lives > 0:
                 self.talk("lost")
         elif kind == "bomb":
@@ -374,6 +393,8 @@ class Game:
                          speed=random.uniform(0.7, 1.5), seed=k % 3)
             self.sound("magic_explosion", 0.7)
             self.shake, self.flash = 1.0, 0.8
+            self.bombed = True
+            rumble.play("explosion", 0.9)
         elif kind == "boss":
             self.say(S.BOSS_NAMES[e[1]], 3.5)
             self.sound("alarm", 0.4)
@@ -384,6 +405,7 @@ class Game:
             for _ in range(5):
                 fx.spawn("explosion", at(e[2] + random.uniform(-3, 3), e[3] + random.uniform(-4, 4)), 4.5)
             self.shake = 0.6
+            rumble.play("explosion", 0.5)
             self.talk("phase")
         elif kind == "bossdown":
             for k in range(16):
@@ -392,8 +414,11 @@ class Game:
             fx.spawn("firework_ring", at(e[2], e[3]), 24.0)
             self.sound("explosion", 0.9)
             self.shake, self.flash = 1.6, 1.0
+            rumble.play("explosion")
+            CUPS.add("bosses")
         elif kind in ("clear", "won"):
             run = self.run
+            self.trophies(run, kind)
             self.tally = [f"Bombs left  {run.bombs} x 5,000", f"Ships left  {run.lives} x 10,000",
                           f"Near misses  {run.grazes}", f"Score  {run.score:,}"]
             self.say("Stage clear!" if kind == "clear" else "The High Dark is quiet", 4.5)
@@ -408,6 +433,21 @@ class Game:
             self.talk("over")
             self.tune.stinger("defeat")
             self.tune.set(0.0)
+
+    def trophies(self, run, kind):
+        """The achievements a finished stage can bring."""
+        CUPS.unlock("sea")
+        CUPS.collect("hangar", run.ship)
+        if self.whole:
+            CUPS.unlock("whole")
+        if not self.bombed:
+            CUPS.unlock("frugal")
+        if kind == "won":
+            CUPS.unlock("home")
+            if run.level == "hard":
+                CUPS.unlock("hard")
+        if run.loop >= 1 and run.stage + 1 == len(S.STAGES):
+            CUPS.unlock("around")
 
     def sound(self, name, volume, pitch=1.0):
         procgen.play(name, volume, pitch * random.uniform(0.94, 1.06))
@@ -643,6 +683,7 @@ class Game:
                 self.start(S.Run.load(data))
         elif pick == "new":
             self.state = "hangar"
+        CUPS.menu()
         if imgui.button("Best scores", (-1, 40)):
             self.state = "scores"
         _, self.auto = imgui.checkbox("fire by itself", self.auto)

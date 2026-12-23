@@ -25,7 +25,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import andopy_voxel as vx
-from andopy_gui import controls, gl, imgui, procgen, saves, scene, touch
+from andopy_gui import awards, controls, gl, imgui, procgen, rumble, saves, scene, touch
 from andopy_gui.gl import gles as g
 from andopy_gui.maker import digging
 from procibattle import work
@@ -166,6 +166,19 @@ keys, tapped = ctl.held, ctl.tapped
 menu = {"seed": random.randrange(10000)}
 gpu = {"models": {}, "mobs": {}, "icons": {}}
 game = {"state": "menu"}
+CUPS = awards.Awards("blockhaven", [
+    awards.Award("table", "Somewhere to Work", "Make a crafting table", icon="hammer"),
+    awards.Award("iron", "Hot Metal", "Smelt an iron ingot", icon="smith"),
+    awards.Award("gold", "Yellow Seam", "Find gold ore", icon="gold"),
+    awards.Award("deep", "Bedrock and Bother", "Dig down to the bottom of the world", icon="down"),
+    awards.Award("night", "Until Morning", "Live through a night", icon="danger"),
+    awards.Award("week", "Settled In", "Live through seven nights", icon="home", goal=7),
+    awards.Award("dog", "Good Dog", "Win over the stray", icon="favourite"),
+    awards.Award("trade", "Fair Exchange", "Trade with a villager", icon="shop"),
+    awards.Award("build", "Master Builder", "Place 1,000 blocks", icon="town", goal=1000),
+    awards.Award("mine", "Mole", "Dig out 2,000 blocks", icon="pickaxe", goal=2000),
+    awards.Award("hunt", "Things in the Dark", "Fell 50 of the night's creatures", icon="sword", goal=50)])
+PRIZES = {"crafting_table": "table", "iron_ingot": "iron", "gold_ore": "gold"}      # getting one of these
 slot, auto = saves.Slot("blockhaven"), saves.Auto(60.0)  # the saved game, and when to save it again
 KEPT = ("seed", "centre", "spawn", "clock", "time", "mobs", "drops", "inv", "sel", "pos", "vel", "yaw", "pitch", "hp",
         "food", "tired", "air", "top")                    # what it keeps of game as it is
@@ -333,6 +346,8 @@ def respawn(first=False):
 def give(name, n=1):
     """Puts n of an item in the inventory (hotbar first); returns what didn't fit."""
     inv, stack = game["inv"], ITEMS[name]["stack"]
+    if name in PRIZES:
+        CUPS.unlock(PRIZES[name])
     for i, slot in enumerate(inv):
         if n and slot and slot[0] == name and slot[1] < stack:
             add = min(n, stack - slot[1])
@@ -405,12 +420,14 @@ def hurt(amount, why):
     s["hurt"] = 0.4
     s["tired"] += 0.1
     sound("hurt", 0.7)
+    rumble.play("hurt")
     if s["hp"] <= 0:
         s["hp"] = 0
         s["state"] = "dead"
         s["why"] = why
         s["bag"], s["trade"] = False, None
         sound("death_cry", 0.9, 0.9)
+        rumble.play("fail")
         for i, slot in enumerate(s["inv"]):
             if slot:
                 drop(slot[0], slot[1], s["pos"] + (0, 1, 0), 3.0)
@@ -632,6 +649,10 @@ def act(dt):
                     drop(name, n, np.array(hit.block, np.float32) + 0.5, 1.0)
                 trained(block, got)
                 w.set(*hit.block, block.props.get("thaws", "air"))  # broken ice leaves water
+                rumble.play("tap")
+                CUPS.add("mine")
+                if hit.block[1] <= 2:
+                    CUPS.unlock("deep")
                 s["tired"] += 0.025
                 sound("footstep_stone", 0.6, 0.8)
                 s["mine"] = None
@@ -671,6 +692,8 @@ def place(hit):
                 return
     w.set(x, y, z, block.name)
     take(name, 1)
+    CUPS.add("build")
+    rumble.play("tick")
     s["swing"] = 1.0
     sound("ui_click", 0.5, 0.7)
 
@@ -728,6 +751,7 @@ def befriend(m, name):
         m["hp"] = MOBS["dog"]["hp"]
         say("The dog wolfs it down." if m["tame"] else "The stray wolfs it down, and decides you'll do. It's yours.")
         m["tame"] = True
+        CUPS.unlock("dog")
     elif not m["tame"]:
         say("The stray sniffs at you, hungry. Raw meat might win it over.", 3)
         return sound("whine", 0.6, 0.85, at=m["pos"])
@@ -741,6 +765,7 @@ def strike(m, damage, d):
     m["vel"] += np.array([d[0] * 6, 4.0, d[2] * 6], np.float32)
     spec = MOBS[m["kind"]]
     sound("sword_hit", 0.6, at=m["pos"])
+    rumble.play("strike")
     if spec.get("charges"):
         m["angry"] = 12.0
         sound(spec["noise"], 0.8, at=m["pos"])
@@ -750,6 +775,8 @@ def strike(m, damage, d):
         m["flee"] = 3.0
     if m["hp"] <= 0:
         m["state"], m["t"] = "die", 0.0
+        if spec["kind"] == "hostile":
+            CUPS.add("hunt")
         sound("death_cry", 0.6, 1.3 if spec["kind"] == "passive" else 0.8, at=m["pos"])
         if "drop" in spec:
             what, lo, hi = spec["drop"]
@@ -1036,7 +1063,10 @@ def settle_snow(dt):
 def step(dt):
     s = game
     s["time"] += dt
-    s["clock"] = (s["clock"] + dt / DAY) % 1.0
+    clock, s["clock"] = s["clock"], (s["clock"] + dt / DAY) % 1.0
+    if s["clock"] < clock and s["state"] == "play":            # morning, and still here
+        CUPS.unlock("night")
+        CUPS.add("week")
     SKY.step(dt)
     weather_sounds(dt)
     settle_snow(dt)
@@ -1331,6 +1361,7 @@ def trade():
             if left:
                 drop(out, left, s["pos"] + (0, 1, 0))
             sound("coin", 0.7)
+            CUPS.unlock("trade")
         if not ok:
             imgui.end_disabled()
         imgui.same_line()
@@ -1380,6 +1411,7 @@ def draw(f):
                            "Craft tools, smelt ore, keep fed, and keep out of the dark at night.")
         _, menu["seed"] = imgui.input_int("world seed", menu["seed"])
         controls.option(ctl)
+        CUPS.menu()
         imgui.text_wrapped("Left thumb moves, right thumb looks; JUMP, MINE, PLACE, USE and BAG are on the right. "
                            "Keys: WASD, arrows, space, F mine, R place, T use, E bag, 1-9." if not ctl.mouse else
                            "WASD moves, the mouse looks, space jumps. Left button mines, right places, middle (or "

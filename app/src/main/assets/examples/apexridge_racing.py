@@ -15,7 +15,7 @@ import math
 import random
 
 import numpy as np
-from andopy_gui import controls, gl, imgui, procgen, scene, talk, touch
+from andopy_gui import awards, controls, gl, imgui, procgen, rumble, scene, talk, touch
 from procibattle import cutscene
 from procibattle import racetrack as RT
 from procibattle import voices
@@ -46,6 +46,15 @@ PIT_MOODS = {"go": "happy", "gain": "happy", "lose": "sad", "lead": "happy", "be
              "wrong": "angry", "win": "happy"}
 PIT_PRIORITY = {"go": 3, "gain": 1, "lose": 1, "lead": 2, "lap": 2, "final": 3, "best": 3, "hit": 2, "wrong": 3,
                 "finish": 5, "win": 5}
+CUPS = awards.Awards("apexridge_racing", [
+    awards.Award("flag", "Chequered Flag", "Finish a race", icon="quest"),
+    awards.Award("win", "Top Step", "Win against three rivals or more"),
+    awards.Award("hard", "Pace Setter", "Win against three hard rivals or more", icon="speed"),
+    awards.Award("lap", "Quickest of All", "Set the fastest lap of a race", icon="time"),
+    awards.Award("clean", "Not a Scratch", "Win without hitting anything hard", icon="defence"),
+    awards.Award("alone", "My Own Two Feet", "Win with the braking help off", icon="boots"),
+    awards.Award("tracks", "Any Road", "Win on all five kinds of track", icon="map", goal=5),
+    awards.Award("laps", "Hundred Laps", "Drive a hundred laps", icon="refresh", goal=100)])
 RADIO_MODES = {"voices": "speak", "subtitles": "text", "off": "off"}
 
 view = gl.window("Apexridge Racing")
@@ -202,6 +211,7 @@ class Game:
         self.cam_eye = None
         self.steer = 0.0
         self.finish_t = None
+        self.dented, self.quickest = False, None                # hit something hard, the fastest lap's driver
         self.map_pts = [self.track.map_xy(p, 200) for p in self.track.xz[::max(1, self.track.n // 160)]]
         title = f"{STYLE_NAMES[self.style]}: {self.track.length / 1000:.2f} km, {plural(self.laps, 'lap')}"
         self.intro = procgen.Cutscene(cutscene.track_intro(self.track, self.seed, title), sounds=False)
@@ -348,8 +358,11 @@ class Game:
 
     def event(self, e):
         me, kind = self.player, e[0]
+        if kind == "best":
+            self.quickest = e[1]
         if kind == "lap" and e[1] is me:
             lap, time = e[2], e[3]
+            CUPS.add("laps")
             if lap < self.laps:
                 self.say(f"Lap {lap}: {clock(time)}" + ("   Final lap!" if lap == self.laps - 1 else ""))
                 if lap == self.laps - 1:
@@ -365,15 +378,34 @@ class Game:
             self.say(f"Finished P{e[2]}!", 5.0)
             self.pit("win" if e[2] == 1 else "finish", True, place=e[2])
             self.play("crowd_cheer", 0.8)
+            self.trophies(e[2] == 1)
         elif kind == "hit":
             r, speed = e[1], e[2]
             self.play("car_crash", min(1.0, speed / 18.0), at=r.pos)
             if r is me and speed > 8.0:
                 self.pit("hit", rest=10.0)
+            if r is me and speed > 2.0:
+                rumble.play("crash", speed / 16.0)
+                self.dented = self.dented or speed > 5.0
             self.fx.spawn("sparks", r.pos + (0, 0.6, 0), 0.9)
         elif kind == "wrong_way" and e[1] is me:
             self.say("Wrong way! (RESET puts you back)")
             self.pit("wrong", rest=8.0)
+
+    def trophies(self, won):
+        """The achievements a finished race can bring."""
+        CUPS.unlock("flag")
+        if self.quickest is self.player:
+            CUPS.unlock("lap")
+        if won and len(self.drivers) >= 3:
+            CUPS.unlock("win")
+            CUPS.collect("tracks", self.style)
+            if self.level == "hard":
+                CUPS.unlock("hard")
+            if not self.dented:
+                CUPS.unlock("clean")
+            if not self.assist:
+                CUPS.unlock("alone")
 
     def play(self, name, volume, at=None):
         if at is None:
@@ -566,6 +598,7 @@ class Game:
         imgui.text_wrapped("Left thumb steers; GAS and BRAKE on the right. Keys: arrows or WASD, C camera, "
                            "R reset, P pause.")
         controls.option(ctl)
+        CUPS.menu()
         go = imgui.button("Race", (-1, 48))
         imgui.set_item_default_focus()        # (what a gamepad's A presses first)
         if go:

@@ -17,6 +17,8 @@ What scripts can use (the game is self.game in a behaviour, and the argument of 
     game.play(sound)     a generated sound          game.effect(name, pos, size=1.0)
     game.spawn(kind, pos, **props)                  a new entity (an enemy, a pickup...)
     game.spawn_unit(name, team, near=None, count=1) commander mode: a unit from the army
+    game.award(id, n=1)  gives one of the project's achievements, or n towards its goal (andopy_gui.awards)
+    game.rumble("explosion", strength=1.0)  shakes the gamepad or the phone (andopy_gui.rumble.EFFECTS)
     game.next_level() / game.exit_to(name) / game.win(text) / game.lose(text)
 """
 
@@ -30,7 +32,7 @@ import traceback
 
 import numpy as np
 
-from andopy_gui import controls, imgui, procgen, saves, scene
+from andopy_gui import awards, controls, imgui, procgen, saves, scene
 from procibattle import shields
 from andopy_gui.maker import activities as work
 from andopy_gui.maker import climate as clim
@@ -143,7 +145,9 @@ class Player:
             amount = self.game.bubbles.strike(self.ward, scene.translate(*self.pos), amount,
                                               np.asarray(by.pos, dtype=np.float32) + (0, 1.0, 0))
             if amount <= 0:
+                self.game.rumble("block")
                 return
+        self.game.rumble("hurt", min(1.0, 0.5 + 2.0 * amount / max(1.0, self.max_health)))
         self.health -= amount
         self.hurt_t = 0.35
         self.game.play("hurt", 0.7, random.uniform(0.95, 1.05))
@@ -210,7 +214,7 @@ class Scripts:
 
 # --------------------------------------------------------------------------- the game
 
-class Game:
+class Game(awards.Host):
     """One play of a project in view (see the module's doc). level: the level to start at; editor: started
     from the editor (no title screen; Stop returns to it)."""
 
@@ -255,6 +259,7 @@ class Game:
         self._flow = {}
         self.started = False
         self._texel = None                   # (level, look, maker.texel.TexelView) while the look is texel
+        self.cups = saving.awards_for(project, editor)   # the achievements
         self.saved = saving.Keeper(self)     # maker.saving: autosaves, and Continue on the title screen
 
     # ------------------------------------------------------------------ level flow
@@ -492,6 +497,8 @@ class Game:
             p.keys.add(key)
         if item:
             p.items.append(item)
+            self.happened("item", [str(item.get(k) or "") for k in ("name", "variant", "asset")]
+                          if isinstance(item, dict) else str(item))
 
     def play(self, name, volume=0.8, pitch=1.0, at=None):
         try:
@@ -545,6 +552,7 @@ class Game:
             self.say("There's still something to do here.", 2.0)
             return
         if to == "win":
+            self.happened("level", self.spec["name"])
             self.win()
             return
         names = [lv["name"] for lv in self.project.levels]
@@ -553,6 +561,7 @@ class Game:
         else:
             self._next = self.index + 1
         self.play("level_up")
+        self.happened("level", self.spec["name"])
         if self._next >= len(self.project.levels):
             self.win()
         else:
@@ -575,6 +584,8 @@ class Game:
         self.start_level(int(to))
 
     def win(self, text="You win!"):
+        if self.state != "won":
+            self.happened("won")
         self.state, self.result = "won", text
         self.play("quest_complete")
         self.scripts.call("on_won", self)
@@ -583,13 +594,24 @@ class Game:
     def lose(self, text="You died."):
         self.state, self.result = "dead", text
         self.play("death_cry", 0.9, 0.8)
+        self.rumble("fail")
         self.saved.save(self.index)            # Continue starts the level again, as Try again does
 
     def on_death(self, thing):
         self.effect("smoke", thing.pos + _np((0, 0.6, 0)), 1.6, color=(0.6, 0.6, 0.65, 0.8))
+        if thing.kind == "enemy" or getattr(thing, "team", self.player_team) != self.player_team:
+            model = thing.spec.get("model") or {}
+            self.happened("kill", [thing.name, str(model.get("variant") or ""), thing.kind])
+        self._boom_near(thing.pos, 0.8 if getattr(thing, "tank", False) or thing.kind == "base" else 0.0)
         if getattr(thing, "tank", False):
             self.effect("explosion", thing.pos + _np((0, 1, 0)), 4.0)
             self.play("explosion", at=thing.pos)
+
+    def _boom_near(self, pos, strength):
+        """An explosion shakes a player who's close by."""
+        d = self.player.distance(pos)
+        if strength > 0 and d < 30.0 and self.project.mode != "commander":
+            self.rumble("explosion", strength * (1.0 - d / 30.0))
 
     def target_for(self, foe):
         """Who a foe goes for: the player, or in commander mode the nearest of the other team's things."""
@@ -770,6 +792,7 @@ class Game:
             self.music.update()
         self._objectives()
         self.scripts.call("on_update", self, dt)
+        self.cups.watch(gold=self.player.gold, flags=self.flags)
         self._goal()
 
     def _touches(self):
@@ -869,6 +892,10 @@ class Game:
                 o["done"] = True
             elif o["kind"] == "reach" and self.objectives_done() and self.player.distance(_np(o["pos"])) < 1.8:
                 o["done"] = True
+            if o["done"]:
+                self.happened("quest", [o["kind"], str(o.get("target") or o.get("name") or "")])
+                if o["kind"] == "slay":
+                    self.happened("boss", str(o.get("target") or ""))
 
     def _goal(self):
         if self.state != "play":
@@ -908,6 +935,7 @@ class Game:
             self.bolts.append({"pos": self.player.pos + _np((0, 1.45, 0)) + right * 0.15 + aim * 0.9,
                                "vel": aim * 18.0, "life": 2.0, "damage": dmg})
             self.play("magic_bolt", 0.7, random.uniform(0.95, 1.08))
+            self.rumble("tap")
             return
         self.play("sword_swing", 0.7, random.uniform(0.9, 1.1))
         reach = float(a.get("range", 1.8))
@@ -921,6 +949,7 @@ class Game:
             if d < reach + 0.4 * e.scale and (d < 0.6 or float(v[0] * fwd[0] + v[2] * fwd[2]) / d > 0.35):
                 self._safe(e.hurt, dmg, self.player)
                 self.play("sword_hit", 0.7, random.uniform(0.9, 1.1), at=e.pos)
+                self.rumble("strike")
 
     def usable_near(self):
         best, bd = None, None
@@ -1293,6 +1322,7 @@ class Game:
                 imgui.text_wrapped(self.project.data["about"])
             imgui.text_wrapped(self.mode.mouse_help if self.keys.mouse and self.mode.mouse_help else self.mode.help)
             controls.option(self.keys)
+            self.cups.menu()
             pick = saves.menu(self.saved.slot)
             if pick == "new" or pick == "continue" and not self.saved.load():
                 self.start_level(0)
