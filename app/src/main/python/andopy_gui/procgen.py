@@ -348,7 +348,7 @@ void main() {
 _FS = """#version 300 es
 precision mediump float;
 in vec3 v_normal;
-in vec3 v_world;
+in highp vec3 v_world;   // highp: distances past 256 m overflow mediump when squared (fog)
 in vec2 v_uv;
 in float v_lit;
 uniform sampler2D tex;
@@ -356,7 +356,7 @@ uniform vec4 tint;
 uniform vec3 light_dir;
 uniform vec3 light_color;
 uniform vec3 ambient;
-uniform vec3 eye;
+uniform highp vec3 eye;
 uniform int n_points;
 uniform vec3 point_pos[8];
 uniform vec3 point_color[8];
@@ -565,9 +565,9 @@ _SPRITE_FS = """#version 300 es
 precision mediump float;
 in vec2 v_uv;
 in vec4 v_color;
-in vec3 v_world;
+in highp vec3 v_world;   // highp: distances past 256 m overflow mediump when squared (fog)
 uniform sampler2D tex;
-uniform vec3 eye;
+uniform highp vec3 eye;
 uniform vec3 fog_color;
 uniform float fog_near;
 uniform float fog_far;
@@ -1457,11 +1457,11 @@ void main() {
 _SHIELD_FS = """#version 300 es
 precision mediump float;
 in vec3 v_local;
-in vec3 v_world;
+in highp vec3 v_world;   // highp: distances past 256 m overflow mediump when squared (fog)
 in vec3 v_normal;
 in vec2 v_cell;
 uniform vec3 colour;
-uniform vec3 eye;
+uniform highp vec3 eye;
 uniform float fog_near;
 uniform float fog_far;
 uniform float idle;

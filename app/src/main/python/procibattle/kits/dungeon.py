@@ -232,7 +232,7 @@ def floor_asset(variant="flagstone", seed=0):
         floor_cell(m, 0.0, 0.0, mat, mat, [(d, 0.0) for d in gen.DIRS])
     else:
         floor_cell(m, 0.0, 0.0, mat)
-        m.merge(box(C, 0.2, C, "stone", center=(0.0, -0.101, 0.0)))
+        m.merge(box(C, 0.2, C, "stone", center=(0.0, -0.106, 0.0)))
     out = H.one(f"floor_{variant}_{seed}", m, "floor", LAYOUT)
     asm.add_socket(out, "top", (0.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), "body", 1.0)
     return out

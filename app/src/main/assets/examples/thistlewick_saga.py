@@ -9,13 +9,13 @@ so the first start takes a minute and later ones are quick. Change SEED for anot
 Arrow keys or WASD walk; space talks to whoever you face (or opens a chest). Or tap where to go: tap a
 person to walk up and talk, tap a door to go in. Monsters jump out in the wilds: pick each hero's move
 from the battle menu, and tap a foe to aim it. The Party button shows levels, skills and gear. Beat the
-boss at the bottom of every dungeon to win.
+boss at the bottom of every dungeon to win. The game saves itself as you go; next time, Continue.
 """
 from andopy_gui import jrpg2d
 
 SEED = 3
 
 game = jrpg2d.Game("Thistlewick Saga", view="topdown", seed=SEED, party=("knight", "mage", "cleric"),
-                   towns=2, dungeons=2, floors=2, style="temperate",
+                   towns=2, dungeons=2, floors=2, style="temperate", save=True,
                    intro="Three heroes, one road, and old trouble in the hills. Talk to the townsfolk.")
 game.run()

@@ -14,6 +14,7 @@ n x n x 3 float image (u right, v down). Words on signs are made up or plain
 import numpy as np
 
 from . import atlas
+from .lettering import made_up_name
 from .noise import fbm, mix, palette, rgb, shade, speckle, value_noise_aniso, worley
 from .sitetex import _rand
 from .urbantex import _SYL, _cov, _fill, _grain, _paint, _text, _xy
@@ -269,7 +270,7 @@ def floor_sign(n, rng):
     _text(out, str(int(rng.integers(1, 10))), (240, 240, 236), 0.22, 0.5, 0.3, 0.6)
     for k in range(3):
         cy = 0.25 + 0.25 * k
-        word = "".join(_SYL[int(i)] for i in rng.integers(0, len(_SYL), 2))
+        word = made_up_name(rng, 2, 7, pool=_SYL)
         _text(out, word, (220, 224, 228), 0.68, cy, 0.5, 0.12)
     return out
 
@@ -279,7 +280,7 @@ def logo_wall(n, rng):
     x, y = _xy(n)
     out = shade(_base(n, "logo_wall"), 0.9 + 0.12 * value_noise_aniso(n, 3, 40, rng))
     out[((x * 4) % 1) < 0.01] *= 0.7
-    word = "".join(_SYL[int(i)] for i in rng.integers(0, len(_SYL), 2))
+    word = made_up_name(rng, 2, 7, pool=_SYL)
     _text(out, word, (214, 190, 130), 0.5, 0.45, 0.8, 0.22)
     out[_rect(x, y, 0.2, 0.6, 0.8, 0.615)] = rgb((214, 190, 130))[0, 0]
     return out

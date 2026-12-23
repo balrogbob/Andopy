@@ -9,8 +9,10 @@ saved as PNG.
 Builds Andopy's GL, Dear ImGui and voxel libraries once into $ANDOPY_TEST_BUILD (default: a temp folder).
 Needs g++, libegl-dev, libgles-dev and Mesa.
 """
+import atexit
 import os
 import random
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -69,6 +71,8 @@ os.environ["ANDOPY_GL_LIB"] = GL_LIB
 os.environ["ANDOPY_IMGUI_LIB"] = IMGUI_LIB
 os.environ["ANDOPY_VOXEL_LIB"] = VOXEL_LIB
 os.environ.setdefault("EGL_PLATFORM", "surfaceless")
+os.environ["ANDOPY_SAVES"] = tempfile.mkdtemp(prefix="andopy-saves-")    # never the player's own
+atexit.register(shutil.rmtree, os.environ["ANDOPY_SAVES"], True)
 os.environ.setdefault("ANDOPY_PROCGEN_CACHE", os.path.join(OUT, "procgen-cache"))
 sys.path.insert(0, os.path.join(ROOT, "tests", "gui"))
 os.chdir(OUT)  # Dear ImGui saves imgui.ini in the working folder: keep it out of the repository
@@ -118,14 +122,16 @@ class Result:
         self.seconds = 0.0
 
 
-def run(example, frames=60, size=(960, 540), save=None, script=None, dt=1 / 30):
+def run(example, frames=60, size=(960, 540), save=None, script=None, dt=1 / 30, keep_saves=False):
     """Runs an example (a file in the examples folder, or a path) for `frames` frames.
 
     save: {frame number: png path}; script: {frame number: [("down"|"move"|"up", x, y[, finger]) or
     ("key", keysym) or ("keydown"/"keyup", keysym) or ("mouse", action, {x, y, b, d, dx, dy}) or a
     callable(view, globals)]}. Frame time is faked to
     dt per frame and random is seeded, so runs are repeatable. Returns a Result (frames drawn, saved paths,
-    the program's globals)."""
+    the program's globals). Saved games are forgotten first, unless keep_saves."""
+    if not keep_saves:
+        shutil.rmtree(os.environ["ANDOPY_SAVES"], ignore_errors=True)
     path = example if os.path.isabs(example) else os.path.join(EXAMPLES, example)
     res = Result()
     save, script = save or {}, script or {}

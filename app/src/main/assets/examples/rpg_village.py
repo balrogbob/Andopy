@@ -26,12 +26,20 @@ There's honest work too (procibattle.work): the old quarry west of the square ha
 mine with a pickaxe from the smith, who buys what you dig, and redleaf grows by the pond for the merchant's
 potions. TALK by a rock or a patch works it, stroke by stroke; Mining and Herbalism level up as you go
 (fewer strokes, more yield), and the bag shows them.
+
+Sella the beastkeeper has her yard by the barn. Adopt one of her animals (a terrier, a shepherd dog, a cat, a
+rabbit or a parrot) and it keeps at your heel: it sits when you stop, swims after you, follows you indoors, and
+the dogs go for whatever comes for you. Hire her strider, a saddled dinosaur, to cover the ground faster. She has
+lost a calf in the western hills, where the raptors hunt; bigger, gentler beasts graze the west meadow. The pond
+is deep enough to swim in, and the lookout beside it has a ladder up and a long dive down.
+TALK does it all: climb, dive, get on and off the strider, coax the calf, and make a fuss of your companion.
+On the ladder, push forward to climb and back to come down.
 """
 import math
 import random
 
 import numpy as np
-from andopy_gui import controls, gl, imgui, procgen, scene, talk, touch
+from andopy_gui import companion, controls, gl, imgui, procgen, saves, scene, talk, touch
 import andopy_texel as tx
 from procibattle import encounters, rpg, shields, story, voices, work
 
@@ -43,7 +51,8 @@ CLASSES = {  # archetype, hit points, damage, seconds between swings, about
 CAMP = np.array([62.0, 0.0, -58.0])
 STRONGBOX = CAMP + (0.0, 0.0, 3.0)
 POND = np.array([-40.0, 0.0, 46.0])
-POND_LEVEL = -0.45
+POND_LEVEL, POND_DEPTH = -0.45, 3.4
+SWIM_DEPTH = 1.2        # metres of water you swim in instead of wading
 TAVERN_DOOR = np.array([0.0, 0.0, -14.0])  # just outside the tavern's door
 CRYPT_GATE = np.array([24.0, 0.0, 38.0])  # the crypt's entrance, its mouth toward the village
 CRYPT_MOUTH = CRYPT_GATE + (0.0, 0.0, -4.8)  # where you stand to go down
@@ -64,8 +73,31 @@ FIRES = [((-4.0, 1.45, -12.0), 0.8), ((4.0, 1.45, -12.0), 0.8), ((CAMP[0], 0.05,
 NPCS = [  # name, archetype, where, clip
     ("Guard Hal", "guard", (4.0, 3.5), "idle"), ("Mira the merchant", "merchant", (8.5, -3.5), "wave"),
     ("Bram the smith", "blacksmith", (-14.0, 4.0), "work"), ("Father Olin", "cleric", (2.0, 16.0), "idle"),
-    ("Tam", "peasant", (-6.0, -6.0), "walk"),
+    ("Tam", "peasant", (-6.0, -6.0), "walk"), ("Sella the beastkeeper", "archer", (30.0, 6.0), "idle"),
 ]
+YARD = np.array([33.0, 0.0, 0.0])                         # the beastkeeper's yard, by the barn
+PETS = {  # kind: name, seed, where in the yard, about
+    "terrier": ("Pip", 2, (30.0, -3.0), "small, loud and afraid of nothing"),
+    "shepherd": ("Bracken", 1, (32.5, -5.0), "a big, steady dog that bites hard"),
+    "cat_longhair": ("Smudge", 3, (35.0, -5.5), "goes where you go, if it suits"),
+    "rabbit": ("Clover", 1, (29.0, 1.0), "quick, and good company"),
+    "parrot": ("Quill", 2, (37.0, -2.5), "keeps to the air by your shoulder"),
+}
+PET_COST, STRIDER_COST = 10, 25
+STRIDER = np.array([36.0, 0.0, 2.0])                      # where the strider stands
+CALF = np.array([-82.0, 0.0, 6.0])                        # the lost calf, up in the western hills
+RAPTORS = [(-77.0, 1.0), (-79.0, 13.0)]
+MEADOW = np.array([-46.0, 0.0, 14.0])                     # the grazers' meadow, west of the village
+COMPIES = np.array([31.0, 0.0, -33.0])                    # a flock of tiny dinosaurs by the signpost
+LOOKOUT = np.array([-27.5, 0.0, 46.0])                    # the tower by the pond, its ladder on the village side
+DECK = 4.58                                               # its deck's height
+LADDER = LOOKOUT + (1.95, 0.0, 0.0)                       # where you stand on the ladder
+CLIMB, DIVE_TIME = 1.1, 1.25                              # metres a second up it; seconds the dive takes
+MOVES = ("swim", "tread", "dive", "ladder_up", "ladder_down", "ladder_idle", "mantle", "ride", "ride_fast")
+BEASTS = {"wolf": ("Wolves!", "The wolf falls still."), "raptor": ("Raptors!", "The raptor goes down.")}
+BEAST_WORDS = {"calf": "COAX", "ride": "RIDE", "dismount": "GET DOWN", "climb": "CLIMB", "climb_down": "DOWN",
+               "dive": "DIVE", "pat": "PAT"}              # what TALK says beside a beast, the ladder and the edge
+CLEAR = [(LOOKOUT, 5.0), (MEADOW, 13.0), (CALF, 6.0)]     # no trees or rocks this close
 QUARRY = [("copper_vein", -36.0, -30.0), ("copper_vein", -30.5, -35.0), ("coal_seam", -39.5, -35.5),
           ("boulder", -33.0, -26.5)]                      # work.SOURCES rocks, x, z: the old quarry
 HERBS = [("redleaf_patch", -31.0, 40.0), ("redleaf_patch", -47.0, 35.0), ("redleaf_patch", -31.0, 52.0)]
@@ -81,10 +113,12 @@ LOOK_SIZES = [0, 96, 128, 192, 256]  # the menu's look: smooth, or texel splats 
 VOICES = ["speak", "blip", "off"]  # the menu's choice: whole lines in Thornbury's tongue, chirps, or quiet
 TONGUE = voices.Language(11, style="round")  # how Thornbury talks: the same words every visit
 CAST = {"Guard Hal": ("man", "calm"), "Father Olin": ("elder", "calm"), "Mira": ("woman", "happy"),
-        "Bram": ("man", "angry"), "Tam": ("man", "calm")}  # speaker: kind of voice, and mood
+        "Bram": ("man", "angry"), "Tam": ("man", "calm"),
+        "Sella": ("woman", "calm")}  # speaker: kind of voice, and mood
 SMALL_TALK = ["Fine day for it. Mind the woods to the north-east.", "The mill's been quiet since the bandits came.",
               "Mira's potions taste of turnip, but they work.", "Bram says a sharp blade beats a strong arm.",
-              "Wolves in the hills again. Stay on the trail."]
+              "Wolves in the hills again. Stay on the trail.", "Sella's strider ate my hat. It was a good hat.",
+              "There's a fine view from the lookout by the pond, and a quick way down."]
 # The talk of the people with something to say, as story.parse() reads it: lines ([if ...] only when the
 # conditions hold, the first that does), options (> [if ...] [do ...] text -> next node) and effects; {boss}
 # and {item} are filled in from the crypt's placement (State.vars). The quests themselves are in quests().
@@ -155,6 +189,26 @@ I can put a better edge on that. | Bram's the name. Iron's the trade.
 There's copper and coal in the old quarry west of here, if you've the arms for it. I'll buy what you dig.
 -> start
 """
+SELLA_TALK = """
+@start
+[if quest:calf=ready] There she is! Look at the size of her. I'd given her up.
+[if quest:calf=available] Mind the parrot. You haven't seen a calf about? Three little horns, about so high?
+[if quest:calf=active] She went west, up into the hills past the meadow. Go gently, she's shy.
+Fed, brushed and bored, the lot of them. Take one for a walk.
+> [if quest:calf=ready] [do done:calf] She followed me home -> home
+> [if quest:calf=available] A calf with horns? -> calf
+> [do shop] Let me see the animals
+> Goodbye -> END
+@calf
+A young ceratopsian. She slipped the gate, and there are raptors in the western hills. Bring her home and
+you'll ride my strider for nothing, and 60 gold besides.
+> [do start:calf] I'll find her -> thanks
+> Not today -> END
+@thanks
+Bless you. Walk up slowly and coax her. She'll follow a kind face anywhere.
+@home
+60 gold, and the strider's yours to ride whenever you like. He likes his neck scratched.
+"""
 
 view = gl.window("Thornbury")
 ui = imgui.Renderer(view)
@@ -171,6 +225,7 @@ gpu = {}
 bubbles = procgen.Shields()  # draws the ward (its GL parts are made the first time it's drawn)
 game = {"state": "menu", "choice": 0, "voices": 0, "look": 0, "blocky": False, "time": 0.0, "npcs": [], "bandits": [],
         "wolves": [], "carrying": False, "inside": None}  # inside: None (the village), "tavern" or "crypt"
+slot, auto = saves.Slot("thornbury"), saves.Auto()  # the saved game, and when to save it again
 sounds = {}  # looping sounds playing now: the air, the weather
 
 
@@ -195,7 +250,7 @@ def make_land():
     xs = np.arange(land.n + 1) * land.cell - land.half
     x, z = np.meshgrid(xs, xs)  # heights[j, i] is at (xs[i], xs[j])
     h = (land.heights - land.heights.min()) * smooth(clearing(x, z) / 26.0)
-    h -= 2.0 * np.sqrt(np.clip(1 - np.hypot(x - POND[0], z - POND[2]) / 11.0, 0, 1))
+    h -= POND_DEPTH * np.sqrt(np.clip(1 - np.hypot(x - POND[0], z - POND[2]) / 11.0, 0, 1))
     return type(land)(h, land.cell, None, None, land.palette, land.seed, land.style)
 
 
@@ -245,6 +300,11 @@ def collider(model, x, z, yaw, inset=0.0):
     return (x, z, math.radians(yaw), lo[0] + inset, lo[2] + inset, hi[0] - inset, hi[2] - inset)
 
 
+def kept_clear(x, z):
+    """Whether (x, z) is too near the lookout, the meadow or the lost calf for a tree or a rock."""
+    return any(math.hypot(x - c[0], z - c[2]) < r for c, r in CLEAR)
+
+
 def build_world():
     """Builds everything a step at a time: a generator for procgen.Loader, yielding (progress, what's next)."""
     rng = random.Random(11)
@@ -281,6 +341,13 @@ def build_world():
         placed.append((m, procgen.yaw_matrix(x, 0, z, yaw)))
         if kind == "tent":
             boxes.append(collider(m, x, z, yaw))
+    tower = procgen.build("grassland/camp", "lookout", seed=1)
+    placed.append((tower, procgen.yaw_matrix(*LOOKOUT, 90)))
+    boxes.append(collider(tower, LOOKOUT[0], LOOKOUT[2], 90, inset=0.2))
+    for kind, x, z, yaw in (("kennel", 34.0, -8.0, 0), ("water_bowl", 32.0, -2.5, 0), ("food_bowl", 32.6, -2.5, 0),
+                            ("perch", 37.6, -3.4, 250), ("ball", 30.8, -1.6, 0)):
+        placed.append((procgen.build("pets/gear", kind, seed=1), procgen.yaw_matrix(x, 0.04, z, yaw)))
+    circles.append((34.0, -8.0, 0.8))
     trees = []
     for k in range(700):  # the forest: everywhere but the village, the trail, the camp and the pond
         if k % 100 == 0:
@@ -296,8 +363,10 @@ def build_world():
         key = (asset, kind, rng.randrange(2))
         if key not in gpu:
             gpu[key] = procgen.build(asset, kind, seed=key[2])
-        trees.append((gpu[key], procgen.yaw_matrix(x, height(x, z) - 0.1, z, rng.uniform(0, 360),
-                                                   rng.uniform(0.8, 1.25))))
+        placing = procgen.yaw_matrix(x, height(x, z) - 0.1, z, rng.uniform(0, 360), rng.uniform(0.8, 1.25))
+        if kept_clear(x, z):
+            continue
+        trees.append((gpu[key], placing))
         if asset == "forest/tree":
             circles.append((x, z, 0.6))
     yield 0.66, "Scattering rocks"
@@ -306,8 +375,10 @@ def build_world():
             x, z = rng.uniform(-110, 110), rng.uniform(-110, 110)
             if math.hypot(x, z) > 40 and math.hypot(x - CAMP[0], z - CAMP[2]) > 12 \
                     and math.hypot(x - POND[0], z - POND[2]) > 12:
-                rock = procgen.build("forest/rock", kind, seed=1)
-                trees.append((rock, procgen.yaw_matrix(x, height(x, z) - 0.2, z, rng.uniform(0, 360))))
+                placing = procgen.yaw_matrix(x, height(x, z) - 0.2, z, rng.uniform(0, 360))
+                if kept_clear(x, z):
+                    continue
+                trees.append((procgen.build("forest/rock", kind, seed=1), placing))
                 circles.append((x, z, 1.4))
     yield 0.69, "Opening the quarry"
     for src, x, z in QUARRY + HERBS:
@@ -327,6 +398,15 @@ def build_world():
     gpu["icons"] = icons()
     yield 0.84, "Waking the wolves"
     gpu["wolf"] = procgen.Rig(procgen.build("creatures/beast", "wolf", seed=4))
+    yield 0.85, "Leading out the dinosaurs"
+    gpu["raptor"] = procgen.Rig(procgen.build("dinosaurs/dino", "raptor", seed=1))
+    gpu["strider"] = procgen.Rig(procgen.build("dinosaurs/dino", "ornithomimid", seed=1, saddle=True))
+    gpu["calf"] = procgen.Rig(procgen.build("dinosaurs/dino", "ceratopsian", seed=1, age="juvenile"))
+    gpu["grazer"] = procgen.Rig(procgen.build("dinosaurs/dino", "hadrosaur", seed=1))
+    gpu["compy"] = procgen.Rig(procgen.build("dinosaurs/dino", "compy", seed=1))
+    for kind, (name, seed, _, _) in PETS.items():
+        yield 0.86, f"Feeding {name}"
+        gpu["pet", kind] = procgen.Rig(procgen.build("pets/pet", kind, seed=seed))
     yield 0.87, "Painting the skies and the weather"
     gpu["weather"] = {w: procgen.Weather(w, 5, box=(40.0, 20.0, 40.0), limit=1200) for w in WEATHERS}
     gpu["skies"] = {p: procgen.Sky(p, 5, 512) for p in {gpu["weather"][w].preset["sky"] for w in WEATHERS}}
@@ -431,7 +511,7 @@ def stock_crypt():
 
 def character(kind, seed=1, extra=()):
     if kind in CLASSES:
-        extra = (*extra, "mine", "plant")    # the hero works the quarry and the herb patches
+        extra = (*extra, "mine", "plant", *MOVES)    # the hero works, swims, climbs, dives and rides
     key = ("char", kind, seed)
     if key not in gpu:
         model = procgen.build("characters/fantasy", kind, seed=seed, style="stylized")
@@ -496,6 +576,15 @@ def new_game(cls):
         game["wolves"].append({"kind": "wolf", "pos": home.copy(), "home": home, "yaw": rng.uniform(0, 360),
                                "hp": 30, "state": "idle", "t": rng.random(), "struck": False, "hit": 0.0,
                                "cool": 0.0, "rig": gpu["wolf"], "speed": 5.6, "dmg": 6, "sight": 13, "reach": 2.0})
+    for x, z in RAPTORS:
+        home = np.array([x, height(x, z), z])
+        game["wolves"].append({"kind": "raptor", "pos": home.copy(), "home": home, "yaw": rng.uniform(0, 360),
+                               "hp": 45, "state": "idle", "t": rng.random(), "struck": False, "hit": 0.0,
+                               "cool": 0.0, "rig": gpu["raptor"], "speed": 5.8, "dmg": 8, "sight": 14, "reach": 2.6,
+                               "size": 0.75})
+    for b in game["bandits"] + game["wolves"]:
+        b["max_hp"] = b["hp"]
+    stock_yard()
     game["npcs"] = [{"name": n, "kind": k, "pos": np.array([x, 0.0, z]), "yaw": 0.0, "clip": c, "t": 0.0,
                      "home": np.array([x, 0.0, z])} for n, k, (x, z), c in NPCS]
     for npc in game["npcs"]:
@@ -510,8 +599,80 @@ def new_game(cls):
         "Guard Hal": story.parse(GUARD_TALK, "guard", "Guard Hal"),
         "Father Olin": story.parse(PRIEST_TALK, "priest", "Father Olin"),
         "Mira the merchant": story.parse(MERCHANT_TALK, "merchant", "Mira"),
-        "Bram the smith": story.parse(SMITH_TALK, "smith", "Bram")})
+        "Bram the smith": story.parse(SMITH_TALK, "smith", "Bram"),
+        "Sella the beastkeeper": story.parse(SELLA_TALK, "beastkeeper", "Sella")})
     say("Thornbury. The guard by the well looks worried.")
+
+
+KEPT = ("cls", "hp", "max_hp", "dmg", "swing", "gold", "potions", "level", "carrying", "yaw", "cam_yaw", "cam_pitch",
+        "kills", "finds", "pack", "pickaxe", "opened", "keys", "awake", "relic", "boss_dead", "calf_state", "hired",
+        "pet", "weather", "inside")  # what a saved game keeps of game as it is
+FOES = ("bandits", "wolves", "crypt_foes")
+
+
+def save_game():
+    """Saves the game, unless it's a bad moment (hurt to death, in the air, or up the tower)."""
+    s = game
+    if s["state"] != "play" or s["hp"] <= 0 or s["mode"] not in (None, "swim"):
+        return
+    auto.t = 0.0
+    slot.write({**{k: s[k] for k in KEPT}, "pos": s["pos"], "skills": s["skills"].xp, "story": s["st"].to_dict(),
+                "foes": {k: [saves.plain(b) for b in s[k]] for k in FOES}, "down": [w["down"] for w in s["works"]],
+                "calf": s["calf"].pos, "strider": saves.plain(s["strider"])},
+               f"{s['cls'].title()}, level {s['level']}")
+
+
+def load_game():
+    """Continues the saved game: a new one with what was kept laid over it. False if it can't be read."""
+    s, d = game, slot.read()
+    if d is None or d.get("cls") not in CLASSES:
+        return False
+    new_game(d["cls"])
+    s.update({k: d[k] for k in KEPT if k != "inside"}, skills=work.Skills(d["skills"]),
+             st=story.State.from_dict(d["story"]))
+    s["st"].journal.take_news()
+    for k in FOES:
+        for b, was in zip(s[k], d["foes"][k]):
+            b.update(was)
+    for w, down in zip(s["works"], d["down"]):
+        w["down"] = down
+    s["calf"].place(d["calf"])
+    s["calf"].staying = s["calf_state"] != "found"
+    s["strider"].update(d["strider"])
+    if s["pet"]:
+        s["pets"][s["pet"]].staying = False
+    set_weather(WEATHERS.index(s["weather"]))
+    if d["inside"]:
+        go_inside(d["inside"])
+    s["pos"], s["yaw"], s["cam_yaw"] = d["pos"], d["yaw"], d["cam_yaw"]
+    if s["pet"]:
+        s["pets"][s["pet"]].place(s["pos"], s["yaw"])
+    say("Welcome back to Thornbury.")
+    return True
+
+
+def stock_yard():
+    """The beastkeeper's animals, the lost calf, the grazers and the little flock, for a new game. mode is how
+    you're getting about: None (on foot), "swim", "ladder", "mantle", "deck", "dive" or "ride"."""
+    s, rng = game, random.Random(12)
+    s.update(mode=None, mode_t=0.0, rate=1.0, pet=None, hired=False, calf_state="lost",
+             strider={"pos": STRIDER.copy(), "yaw": 250.0, "clip": "idle", "t": 0.0})
+    s["pets"] = {}
+    for kind, (name, seed, (x, z), _) in PETS.items():
+        c = companion.Companion("pets/pet", kind, seed, name, (x, 0.0, z), rig=gpu["pet", kind])
+        c.staying, c.yaw = True, rng.uniform(0, 360)
+        s["pets"][kind] = c
+    s["calf"] = companion.Companion("dinosaurs/dino", "ceratopsian", 1, "the calf",
+                                    (CALF[0], height(CALF[0], CALF[2]), CALF[2]), rig=gpu["calf"])
+    s["calf"].staying = True
+    s["herd"] = [{"rig": gpu["grazer"], "size": size, "home": MEADOW, "roam": 6.0, "shy": 0.0, "wide": 1.7 * size,
+                  "pos": MEADOW + (x, 0, z), "yaw": rng.uniform(0, 360), "clip": "eat", "t": rng.uniform(0, 3),
+                  "wait": rng.uniform(2, 8), "goal": None, "near": False}
+                 for size, x, z in ((1.0, -3.0, -4.0), (0.9, 4.0, 3.0), (0.5, 5.0, -3.0))]
+    s["herd"] += [{"rig": gpu["compy"], "size": 1.2, "home": COMPIES, "roam": 4.0, "shy": 6.0, "wide": 0.0,
+                   "pos": COMPIES + (rng.uniform(-3, 3), 0, rng.uniform(-3, 3)), "yaw": rng.uniform(0, 360),
+                   "clip": "idle", "t": rng.uniform(0, 3), "wait": rng.uniform(1, 4), "goal": None, "near": False}
+                  for _ in range(6)]
 
 
 def voice_cast():
@@ -534,7 +695,10 @@ def quests():
              "objectives": [{"type": "find", "target": "strongbox", "label": "Recover the strongbox (north-east)"}]},
             {"id": "crypt", "title": "The restless dead", "giver": "Father Olin", "rewards": {"gold": 150},
              "objectives": [{"type": "kill", "target": "boss", "label": f"Lay {boss} to rest"},
-                            {"type": "find", "target": "relic", "label": f"Find the {item}"}]}]
+                            {"type": "find", "target": "relic", "label": f"Find the {item}"}]},
+            {"id": "calf", "title": "The lost calf", "giver": "Sella", "rewards": {"gold": 60},
+             "objectives": [{"type": "find", "target": "calf", "label": "Coax the calf out of the western hills"},
+                            {"type": "reach", "target": "yard", "label": "Lead her home to Sella's yard"}]}]
 
 
 def quest(qid):
@@ -553,6 +717,12 @@ def catch_up():
         j.notify("kill", "boss")
     if s["relic"]:
         j.notify("find", "relic")
+    if s["calf_state"] != "lost":
+        j.notify("find", "calf")
+    if s["calf_state"] == "home":
+        j.notify("reach", "yard")
+    if quest("calf") == "done":
+        s["hired"] = True
 
 
 def say(text):
@@ -594,7 +764,8 @@ def set_weather(k):
 
 # --------------------------------------------------------------------------- moving about
 
-def push_out(p, radius):
+def push_out(p, radius, pond=True):
+    """p moved out of the walls, trees and rocks; and out of the pond, for those who don't swim."""
     for cx, cz, angle, x0, z0, x1, z1 in game["boxes"]:
         c, s = math.cos(angle), math.sin(angle)
         wx, wz = p[0] - cx, p[2] - cz
@@ -613,6 +784,8 @@ def push_out(p, radius):
         p[0] += mx * c + mz * s  # the correction, back into the world
         p[2] += -mx * s + mz * c
     for x, z, r in game["circles"]:
+        if not pond and x == POND[0] and z == POND[2]:
+            continue
         dx, dz = p[0] - x, p[2] - z
         d = math.hypot(dx, dz)
         if 1e-6 < d < r + radius:
@@ -623,11 +796,25 @@ def push_out(p, radius):
     return p
 
 
-def walk_outside(p, v, radius):
-    """p moved by v, kept out of walls and on the ground."""
-    p = push_out(p + v, radius)
+def walk_outside(p, v, radius, pond=True):
+    """p moved by v, kept out of walls and on the ground (and out of the pond, unless told otherwise)."""
+    p = push_out(p + v, radius, pond)
     p[1] = height(p[0], p[2])
     return p
+
+
+def deep(p, depth=SWIM_DEPTH):
+    """The pond's level where it's deeper than depth at p, else None (somewhere to stand)."""
+    if game["inside"] or math.hypot(p[0] - POND[0], p[2] - POND[2]) > 12:
+        return None
+    return POND_LEVEL if height(p[0], p[2]) < POND_LEVEL - depth else None
+
+
+def follow_step(p, v):
+    """How your companion gets about: the ground and the pond outside, the walkable floor indoors."""
+    if game["inside"]:
+        return walk_inside(p, v, gpu["crypt_nav"] if game["inside"] == "crypt" else None)
+    return walk_outside(p, v, 0.25, pond=False)
 
 
 def walk_inside(p, v, grid=None):
@@ -769,6 +956,8 @@ def go_inside(place):
         s["pos"][1] = height(out[0], out[2])
         set_weather(WEATHERS.index(s["weather"]))
         switch_music("village")
+    if s["pet"]:                                     # your companion comes in and out with you
+        s["pets"][s["pet"]].place(s["pos"], s["yaw"])
 
 
 def switch_music(mood):
@@ -779,7 +968,7 @@ def switch_music(mood):
 
 
 def strike(foe, damage):
-    """The hero's blow lands on a bandit, a wolf or one of the crypt's foes."""
+    """A blow (the hero's, or a dog's bite) lands on a bandit, a wolf, a raptor or one of the crypt's foes."""
     s = game
     foe["hp"] -= damage
     foe["hit"], foe["state"] = 0.25, "chase"
@@ -800,8 +989,8 @@ def strike(foe, damage):
         decals.add("blood_pool", foe["pos"][0], foe["pos"][2], foe["pos"][1] + 0.05)
     if "enc" in foe:
         fallen(foe)
-    elif foe["kind"] == "wolf":
-        say("The wolf falls still.")
+    elif foe["kind"] in BEASTS:
+        say(BEASTS[foe["kind"]][1])
     else:
         sound("death_cry", foe["pos"])
         loot = random.randint(8, 18)
@@ -897,9 +1086,9 @@ def step_foes(dt):
         d = flat(to)
         if b["state"] == "idle" and not crypt and d < b["sight"]:
             b["state"] = "chase"
-            if b["kind"] == "wolf":
+            if b["kind"] in BEASTS:
                 voice(b, "alert")
-                say("Wolves!")
+                say(BEASTS[b["kind"]][0])
             else:
                 sound("grunt", b["pos"])
                 say("Bandits!")
@@ -916,7 +1105,7 @@ def step_foes(dt):
             if flat(v) < 1.0 or b.get("homing", 0.0) > 10:  # back, or stuck on the way
                 b["state"], b["homing"] = "idle", 0.0
                 if not crypt:
-                    b["hp"] = max(b["hp"], 40 if b["kind"] != "wolf" else 30)
+                    b["hp"] = max(b["hp"], b["max_hp"])
             else:
                 b["pos"] = walk(b, scene.normalize(v * (1, 0, 1)) * 3.5 * dt)
                 b["yaw"], b["homing"] = heading(v), b.get("homing", 0.0) + dt
@@ -927,7 +1116,7 @@ def step_foes(dt):
                 b["pos"] = walk(b, way * (1, 0, 1) / max(flat(way), 1e-6) * b["speed"] * dt)
             elif b["cool"] <= 0:
                 b["state"], b["t"], b["struck"] = "attack", 0.0, False
-                if b["kind"] == "wolf":
+                if b["kind"] in BEASTS:
                     voice(b, "attack")
                 else:
                     sound("sword_swing", b["pos"], 0.6)
@@ -935,7 +1124,7 @@ def step_foes(dt):
             length = b["rig"].clip_length("attack")
             if b["t"] > length * 0.5 and not b["struck"]:
                 b["struck"] = True
-                if d < b["reach"]:
+                if d < b["reach"] and abs(to[1]) < 1.9:      # out of reach up the lookout
                     dmg = b["dmg"]
                     if s["ward"].up:  # the ward takes it on the side the blow came from
                         dmg = bubbles.strike(s["ward"], scene.translate(*s["pos"]), dmg, b["pos"] + (0, 1.0, 0))
@@ -945,6 +1134,221 @@ def step_foes(dt):
                         sound("hurt", volume=0.7)
             if b["t"] >= length:
                 b["state"], b["cool"] = "chase", 0.8
+
+
+# --------------------------------------------------------------------------- beasts, water and the lookout
+
+def set_mode(mode):
+    game["mode"], game["mode_t"] = mode, 0.0
+
+
+def splash(at):
+    for k in range(3):
+        sound("footstep_water", at, 0.9, 0.6 + 0.15 * k)
+
+
+def step_animals(dt):
+    """Your companion, the calf, the yard's other animals, the grazers and the little flock."""
+    s = game
+    fighting = [b for b in foes() if b["state"] in ("chase", "attack")]
+    for kind, c in s["pets"].items():
+        mine = kind == s["pet"]
+        if not mine and s["inside"]:
+            continue
+        up = s["mode"] in ("ladder", "mantle", "deck", "dive")       # it waits for you at the foot of the tower
+        lead = np.array([LADDER[0], 0.0, LADDER[2]]) if mine and up else s["pos"]
+        for event, what in c.step(dt, lead, follow_step, fighting if mine else (), lambda p: deep(p, 0.4)):
+            if event == "bite":
+                strike(what, c.damage)
+            else:
+                sound(what[0], c.pos, 0.7, what[1])
+    if s["inside"]:
+        return
+    calf = s["calf"]
+    for _, what in calf.step(dt, s["pos"], lambda p, v: walk_outside(p, v, 0.6)):
+        sound(what[0], calf.pos, 0.7, what[1])
+    if s["calf_state"] == "found" and flat(calf.pos - YARD) < 9:
+        s["calf_state"], calf.staying = "home", True
+        sound(*calf.sounds["alert"][:1], calf.pos, 0.8, calf.sounds["alert"][1])
+        say("The calf trots into the yard as if she'd never left.")
+    for b in s["herd"]:
+        step_grazer(b, dt)
+
+
+def step_grazer(b, dt):
+    """One of the wild herd: eats, ambles about its patch, and (the little ones) scatters when you come near."""
+    s = game
+    b["t"] += dt * b.get("rate", 1.0)
+    b["wait"] -= dt
+    away = b["pos"] - s["pos"]
+    d = flat(away)
+    if b["wide"] and d < 7 and not b["near"]:
+        name, pitch = b["rig"].model.meta["voice"]["alert"]
+        sound(name, b["pos"], 0.6, pitch)
+    b["near"] = d < (9 if b["near"] else 7)
+    speed = 0.0
+    if d < b["shy"]:
+        b["goal"], speed = b["pos"] + away / max(d, 1e-3) * 5.0, 6.5
+        if b["clip"] != "run":
+            name, pitch = b["rig"].model.meta["voice"]["alert"]
+            sound(name, b["pos"], 0.4, pitch)
+    elif b["goal"] is None and b["wait"] <= 0:
+        a = random.uniform(0, math.tau)
+        b["goal"] = b["home"] + np.array([math.cos(a), 0, math.sin(a)]) * random.uniform(0, b["roam"])
+    if b["goal"] is not None:
+        v = b["goal"] - b["pos"]
+        speed = speed or (1.2 if b["wide"] else 1.6)
+        b["pos"] = walk_outside(b["pos"], v / max(flat(v), 1e-3) * (1, 0, 1) * min(speed * dt, flat(v)), 0.3)
+        b["yaw"] = turn_toward(b["yaw"], heading(v), (60 if b["wide"] else 500) * dt)
+        b["wait"] -= dt
+        if flat(v) < 0.4 or b["wait"] < -14:
+            b["goal"], b["wait"] = None, random.uniform(4, 12)
+    clip = "run" if speed > 4 else "walk" if speed else ("eat" if int(b["t"] / 6) % 3 else "idle")
+    pace = b["rig"].model.meta["run_speed" if clip == "run" else "walk_speed"] * b["size"]
+    b["rate"] = max(0.7, min(2.4, speed / pace)) if speed else 1.0
+    b["clip"] = clip
+
+
+def keep_off(p):
+    """p kept out of the big grazers."""
+    for b in game["herd"]:
+        v = p - b["pos"]
+        d, wide = flat(v), b["wide"] + 0.4
+        if b["wide"] and 1e-6 < d < wide:
+            p[0] += v[0] / d * (wide - d)
+            p[2] += v[2] / d * (wide - d)
+    return p
+
+
+def on_the_lookout(dt, ahead, direction):
+    """Up the ladder, over the edge, about on the deck and down in a dive. ahead: the stick, forward (1) to
+    back (-1); direction: which way it points in the world, or None."""
+    s = game
+    s["mode_t"] += dt
+    s["moving"], s["rate"] = 0.0, 1.0
+    if s["mode"] == "ladder":
+        s["yaw"] = 270.0
+        s["rate"] = 2.2 if abs(ahead) > 0.2 else 1.0
+        s["climbing"] = 0 if abs(ahead) <= 0.2 else 1 if ahead > 0 else -1
+        s["pos"] = LADDER + (0.0, s["pos"][1] + CLIMB * dt * s["climbing"], 0.0)
+        s["step_t"] -= dt * abs(s["climbing"])
+        if s["step_t"] <= 0:
+            s["step_t"] = 0.4
+            sound("footstep_wood", volume=0.3)
+        if s["pos"][1] > DECK - 1.95:
+            s["pos"] = LOOKOUT + (1.3, DECK, 0.0)
+            set_mode("mantle")
+        elif s["pos"][1] < 0.0:
+            s["pos"][1] = height(s["pos"][0], s["pos"][2])
+            set_mode(None)
+    elif s["mode"] == "mantle":
+        if s["mode_t"] >= character(s["cls"]).clip_length("mantle"):
+            s["pos"] = LOOKOUT + (0.75, DECK, 0.0)
+            set_mode("deck")
+    elif s["mode"] == "deck":
+        if direction is not None:
+            off = s["pos"] + direction * 2.0 * dt - LOOKOUT
+            s["pos"] = LOOKOUT + (max(-0.75, min(0.75, off[0])), DECK, max(-0.75, min(0.75, off[2])))
+            s["yaw"], s["moving"] = turn_toward(s["yaw"], heading(direction), 600 * dt), 2.0
+    elif s["mode_t"] >= DIVE_TIME:                       # the dive ends in the water
+        s["pos"] = np.array([LOOKOUT[0] - 6.2, POND_LEVEL, LOOKOUT[2]])
+        set_mode("swim")
+        splash(s["pos"])
+        say("Cold!")
+
+
+def hero_pose():
+    """(clip, time, matrix or None) for how you're getting about: the matrix when it isn't just where you are."""
+    s, t = game, game["mode_t"]
+    if s["mode"] == "ladder":
+        clip = {1: "ladder_up", -1: "ladder_down", 0: "ladder_idle"}[s.get("climbing", 0)]
+        return clip, s["clip_t"], None
+    if s["mode"] == "mantle":
+        return "mantle", t, None
+    if s["mode"] == "dive":       # the clip springs out and tips over; the rest of the way down is falling
+        u = min(1.0, t / DIVE_TIME)
+        fall = max(0.0, (u - 0.45) / 0.55)
+        at = s["pos"] + (-3.0 * fall, -4.7 * fall * fall, 0.0)
+        return "dive", u * character(s["cls"]).clip_length("dive") * 0.999, procgen.yaw_matrix(*at, s["yaw"])
+    if s["mode"] == "swim":
+        return ("swim" if s["moving"] else "tread"), s["clip_t"], None
+    if s["mode"] == "ride":       # in the saddle, moving with the strider's back
+        rig, st = gpu["strider"], s["strider"]
+        seat = rig.model.meta["sockets"]["rider"]
+        back = rig.matrices(rig.frame(st["clip"], st["t"]))[seat["part"]]
+        return ("ride_fast" if s["moving"] > 5 else "ride"), s["clip_t"], \
+            procgen.yaw_matrix(*s["pos"], s["yaw"]) @ back @ scene.translate(*seat["pos"])
+    return None
+
+
+def near_beasts():
+    """What TALK does out here with the beasts, the ladder and the deck: (what, which), or None."""
+    s = game
+    if s["mode"] == "ride":
+        return ("dismount", None)
+    if s["mode"] == "deck":
+        return ("dive", None) if s["pos"][0] < LOOKOUT[0] else ("climb_down", None)
+    if s["mode"] is not None:
+        return None
+    if s["calf_state"] == "lost" and flat(s["calf"].pos - s["pos"]) < 3.4:
+        return ("calf", None)
+    if flat(s["strider"]["pos"] - s["pos"]) < 2.4:
+        return ("ride", None)
+    if flat(LADDER - s["pos"]) < 1.5:
+        return ("climb", None)
+    return None
+
+
+def near_pet():
+    """Your companion, when you're both standing still beside each other."""
+    s = game
+    c = s["pets"].get(s["pet"])
+    if c is None or s["moving"] or c.speed or s["mode"] not in (None, "deck"):
+        return None
+    return ("pat", None) if flat(c.pos - s["pos"]) < c.follow + 0.9 else None
+
+
+def handle(what):
+    """TALK on a beast, the ladder or the deck's edge."""
+    s, st = game, game["strider"]
+    if what == "pat":
+        c = s["pets"][s["pet"]]
+        for _, (name, pitch) in c.pat():
+            sound(name, c.pos, 0.8, pitch)
+        s["yaw"] = heading(c.pos - s["pos"])
+        say(f"You make a fuss of {c.name}.")
+    elif what == "calf":
+        s["calf_state"], s["calf"].staying = "found", False
+        for _, (name, pitch) in s["calf"].pat():
+            sound(name, s["calf"].pos, 0.8, pitch)
+        say("She sniffs your hand, and decides she's yours. Lead her home.")
+    elif what == "ride":
+        if not s["hired"]:
+            say(f"Sella hires the strider out for {STRIDER_COST} gold. Ask her.")
+            return
+        s["pos"], s["yaw"] = st["pos"].copy(), st["yaw"]
+        set_mode("ride")
+        sound("grunt", st["pos"], 0.5, 1.4)
+    elif what == "dismount":
+        dismount()
+    elif what == "climb":
+        s["pos"], s["climbing"] = LADDER.copy(), 0
+        set_mode("ladder")
+    elif what == "climb_down":
+        s["pos"], s["climbing"] = LADDER + (0.0, DECK - 2.0, 0.0), 0
+        set_mode("ladder")
+    elif what == "dive":
+        s["pos"], s["yaw"] = LOOKOUT + (-1.25, DECK, 0.0), 270.0
+        set_mode("dive")
+
+
+def dismount():
+    """Off the strider, to its left; it waits where you leave it."""
+    s = game
+    a = math.radians(s["yaw"])
+    s["strider"].update(pos=s["pos"].copy(), yaw=s["yaw"], clip="idle")
+    set_mode(None)
+    s["pos"] = walk_outside(s["pos"], np.array([math.cos(a), 0.0, -math.sin(a)]) * 1.3, 0.45, pond=False)
 
 
 def step(dt):
@@ -968,25 +1372,49 @@ def step(dt):
     my += ("s" in keys) - ("w" in keys)
     push = min(1.0, math.hypot(mx, my))
     talking = s["talking"] is not None or s["bag"]
-    if push > 0.1 and s["attack"] is None and not talking:
+    walking = push > 0.1 and s["attack"] is None and not talking
+    direction = None
+    if walking:
         s["job"] = None                                   # walking off stops work
         yc = math.radians(s["cam_yaw"])
         fwd, right = np.array([-math.sin(yc), 0, -math.cos(yc)]), np.array([math.cos(yc), 0, -math.sin(yc)])
         direction = scene.normalize(fwd * -my + right * mx)
+    s["rate"] = 1.0
+    if s["mode"] in ("ladder", "mantle", "deck", "dive"):
+        on_the_lookout(dt, -my if walking else 0.0, direction)
+    elif walking:
         speed = {None: 6.5, "tavern": 3.2, "crypt": 5.0}[s["inside"]] if push > 0.75 else 2.6
+        riding, swimming = s["mode"] == "ride", s["mode"] == "swim"
+        speed = (11.0 if push > 0.75 else 4.0) if riding else 2.2 if swimming else speed
         v = direction * speed * push * dt
         if s["inside"]:
             s["pos"] = walk_inside(s["pos"], v, gpu["crypt_nav"] if s["inside"] == "crypt" else None)
         else:
-            s["pos"] = walk_outside(s["pos"], v, 0.45)
-        s["yaw"] = turn_toward(s["yaw"], heading(direction), 600 * dt)
+            s["pos"] = keep_off(walk_outside(s["pos"], v, 0.8 if riding else 0.45, pond=riding))
+        s["yaw"] = turn_toward(s["yaw"], heading(direction), (260 if riding else 600) * dt)
         s["moving"] = speed * push
-        s["step_t"] -= dt * speed / 2.6
+        s["rate"] = 1.7 if swimming else 1.0
+        s["step_t"] -= dt * (0.7 if swimming else min(speed, 7.0) / 2.6)
         if s["step_t"] <= 0:
             s["step_t"] = 0.5
-            sound(f"footstep_{ground_kind(s['pos'])}", volume=0.35)
+            wet = swimming or (not s["inside"] and s["pos"][1] < POND_LEVEL)
+            sound("footstep_water" if wet else f"footstep_{ground_kind(s['pos'])}", volume=0.35)
     else:
         s["moving"] = 0.0
+    if s["mode"] in (None, "swim") and not s["inside"]:   # out of your depth, or back in it
+        level = deep(s["pos"])
+        if (level is not None) != (s["mode"] == "swim"):
+            set_mode("swim" if level is not None else None)
+        s["pos"][1] = height(s["pos"][0], s["pos"][2]) if level is None else level
+    s["clip_t"] = s.get("clip_t", 0.0) + dt * s["rate"]
+    if s["mode"] == "ride":
+        st = s["strider"]
+        clip = "run" if s["moving"] > 5 else "walk" if s["moving"] else "idle"
+        pace = gpu["strider"].model.meta["run_speed" if clip == "run" else "walk_speed"]
+        st.update(pos=s["pos"], yaw=s["yaw"], clip=clip)
+        st["t"] += dt * (max(0.8, min(2.4, s["moving"] / pace)) if s["moving"] else 1.0)
+    else:
+        s["strider"]["t"] += dt
     # the ward
     ward = s["ward"]
     if (ward_btn.pressed or ctl.tap(2, "r")) and not talking and s["inside"] != "tavern" and not ward.cast():
@@ -997,7 +1425,9 @@ def step(dt):
     # attacking
     rig = character(s["cls"])
     swing = attack_btn.pressed or ctl.down(1) or "space" in keys or "space" in tapped
-    if swing and s["attack"] is None and not talking and s["inside"] != "tavern":
+    if swing and s["mode"] == "ride" and not talking:
+        dismount()                                       # you fight on foot
+    if swing and s["attack"] is None and not talking and s["inside"] != "tavern" and s["mode"] is None:
         s["attack"], s["struck"] = 0.0, False
         sound("sword_swing", volume=0.6)
         close = [(flat(b["pos"] - s["pos"]), b) for b in foes() if b["hp"] > 0]
@@ -1017,6 +1447,7 @@ def step(dt):
         if s["attack"] >= length:
             s["attack"] = None
     step_foes(dt)
+    step_animals(dt)
     # villagers: the peasant strolls; everyone faces you when you're near
     for npc in people():
         npc["t"] += dt
@@ -1039,6 +1470,8 @@ def step(dt):
         s["near"] = "out"
     elif s["inside"] == "crypt":
         s["near"] = near_in_crypt()
+    elif not s["inside"] and s["mode"] is not None:
+        s["near"] = near_beasts()
     elif not s["inside"] and flat(TAVERN_DOOR - s["pos"]) < 2.2:
         s["near"] = "in"
     elif not s["inside"] and flat(CRYPT_MOUTH - s["pos"]) < 2.2:
@@ -1048,8 +1481,12 @@ def step(dt):
         s["near"] = "chest"
     elif not s["inside"] and near_work() is not None:
         s["near"] = ("work", near_work())
+    elif not s["inside"] and near_beasts() is not None:
+        s["near"] = near_beasts()
     elif nearest_npc() is not None:
         s["near"] = nearest_npc()["name"]
+    if s["near"] is None:
+        s["near"] = near_pet()
     step_work(dt)
     if (talk_btn.pressed or ctl.tap(3, "f")) and s["near"] and s["talking"] is None:
         if s["near"][0] == "work":
@@ -1060,6 +1497,8 @@ def step(dt):
             say("You heave the strongbox onto your back.")
         elif s["near"] in ("in", "out", "down"):
             go_inside({"in": "tavern", "down": "crypt", "out": None}[s["near"]])
+        elif s["near"][0] in BEAST_WORDS:
+            handle(s["near"][0])
         elif isinstance(s["near"], tuple):
             use(s["near"])
         else:
@@ -1075,6 +1514,9 @@ def step(dt):
         sound("death_cry")
         if s["inside"]:
             go_inside(None)
+        if s["mode"] == "ride":
+            dismount()
+        set_mode(None)
         s.update(hp=s["max_hp"] // 2, gold=s["gold"] - lost, pos=np.array([2.0, 0.0, 14.0]), attack=None)
         say(f"You wake in the chapel. Father Olin found you, but {lost} gold didn't make it.")
         for b in s["bandits"] + s["wolves"] + s["crypt_foes"]:
@@ -1301,9 +1743,24 @@ def talk_box(f, dt):
             say(f"Quest complete: {detail}. +{st.journal.quests[qid]['rewards']['gold']} gold.")
 
 
+def adopt(kind):
+    """Takes one of Sella's animals along (None: nobody); whoever was with you goes back to the yard."""
+    s = game
+    if s["pet"]:
+        old, (x, z) = s["pets"][s["pet"]], PETS[s["pet"]][2]
+        old.place((x, 0.0, z))
+        old.staying = True
+    s["pet"] = kind
+    if kind:
+        c = s["pets"][kind]
+        c.staying = False
+        for _, (name, pitch) in c.pat():
+            sound(name, c.pos, 0.8, pitch)
+
+
 def shop(f):
     """Trading with whoever handed you their shop from the talk: Mira's potions and buying, Bram's edge,
-    pickaxe and buying, or the innkeeper's kitchen."""
+    pickaxe and buying, Sella's animals, or the innkeeper's kitchen."""
     s = game
     npc = next(n for n in people() if n["name"] == s["talking"])
     imgui.set_next_window_pos((f.width / 2, f.height - 20), imgui.Cond_.always, (0.5, 1.0))
@@ -1341,6 +1798,20 @@ def shop(f):
         dug = worth_of(("ore", "fuel", "stone"))
         if dug and imgui.button(f"Sell your ore, coal and stone ({dug} gold)", (-1, 40)):
             sell(("ore", "fuel", "stone"), "Bram")
+    elif npc["name"].startswith("Sella"):
+        for k, (name, _, _, about) in PETS.items():
+            if k == s["pet"]:
+                imgui.text(f"{name} is with you.")
+            elif imgui.button(f"{name}, {k.split('_')[0]}: {about} ({PET_COST} gold)", (-1, 40)) \
+                    and pay(PET_COST, f"{name} looks you over, and falls in at your heel."):
+                adopt(k)
+        if s["pet"] and imgui.button(f"Leave {PETS[s['pet']][0]} here for now", (-1, 36)):
+            adopt(None)
+        if s["hired"]:
+            imgui.text("The strider is yours to ride: he's by the barn.")
+        elif imgui.button(f"Hire the strider ({STRIDER_COST} gold)", (-1, 40)) \
+                and pay(STRIDER_COST, "Sella hands you the reins. The strider's by the barn."):
+            s["hired"] = True
     elif kind == "innkeeper":
         for item in npc["info"]["shop"][:5]:
             heal = item["stats"].get("amount", 0)
@@ -1452,10 +1923,32 @@ def draw_people(r, crowd):
                                                       clip=npc["clip"], time=npc["t"])
 
 
+def draw_animals(r):
+    """The beasts out of doors: the yard's, the calf, the strider and the wild ones near enough to see."""
+    s = game
+    if "pets" not in s:                      # behind the menu, before a game has begun
+        return
+    for c in [*s["pets"].values(), s["calf"]]:
+        if flat(c.pos - s["pos"]) < 70:
+            c.draw(r)
+    st = s["strider"]
+    gpu["strider"].draw(r, procgen.yaw_matrix(*st["pos"], st["yaw"]), clip=st["clip"], time=st["t"])
+    for b in s["herd"]:
+        if flat(b["pos"] - s["pos"]) < 80:
+            b["rig"].draw(r, procgen.yaw_matrix(*b["pos"], b["yaw"], b["size"]), clip=b["clip"], time=b["t"])
+
+
+def draw_pet(r):
+    """Your companion indoors."""
+    if game.get("pet"):
+        game["pets"][game["pet"]].draw(r)
+
+
 def draw_hero(r, hero):
-    cls, pos, yaw, clip, t, carrying = hero
-    m = procgen.yaw_matrix(*pos, yaw)
-    character(cls).draw(r, m, clip=clip, time=t)
+    cls, pos, yaw, clip, t, carrying = hero[:6]
+    m = hero[6] if len(hero) > 6 and hero[6] is not None else procgen.yaw_matrix(*pos, yaw)
+    stowed = ("hand_r/", "hand_l/", "arm_l/") if clip in MOVES[:7] else ()    # both hands free to swim and climb
+    character(cls).draw(r, m, clip=clip, time=t, hide=stowed)
     if carrying:
         gpu["chest"].draw(r, m @ scene.translate(0, 1.05, -0.35) @ scene.scale(1.6))
 
@@ -1476,7 +1969,7 @@ def draw_tavern(f, hero):
         scene.clear((0.06, 0.045, 0.035, 1))
         r.begin(cam, f)
         gpu["room"].draw(r)
-    characters(lk, r, lambda r: (draw_people(r, gpu["patrons"]), draw_hero(r, hero)))
+    characters(lk, r, lambda r: (draw_people(r, gpu["patrons"]), draw_pet(r), draw_hero(r, hero)))
     gpu["hearth_fx"].draw(r)
     r.end()
 
@@ -1515,7 +2008,7 @@ def draw_crypt(f, hero):
     if not s["relic"]:
         x, y, z = relic()["pos"]
         gpu["relic"].draw(r, procgen.yaw_matrix(x, y + 0.8 + 0.08 * math.sin(s["time"] * 2), z, s["time"] * 50, 1.6))
-    characters(lk, r, lambda r: (draw_foes(r, s["crypt_foes"]), draw_hero(r, hero)))
+    characters(lk, r, lambda r: (draw_foes(r, s["crypt_foes"]), draw_pet(r), draw_hero(r, hero)))
     bubbles.draw(r, s["ward"], scene.translate(*s["pos"]))
     gpu["fx"].draw(r)
     r.end()
@@ -1558,7 +2051,7 @@ def draw_world(f, hero):
     if quest("strongbox") != "done" and not s["carrying"]:
         gpu["chest"].draw(r, procgen.yaw_matrix(*STRONGBOX, 200, 2.2))
     characters(lk, r, lambda r: (draw_people(r, s["npcs"]), draw_foes(r, s["bandits"] + s["wolves"]),
-                                 draw_hero(r, hero)))
+                                 draw_animals(r), draw_hero(r, hero)))
     if s["state"] != "menu":
         bubbles.draw(r, s["ward"], scene.translate(*s["pos"]))
     gpu["fx"].draw(r)
@@ -1573,10 +2066,11 @@ def hud(f):
         dl.add_rect_filled((0, 0), (f.width, f.height), imgui.color_u32(0.8, 0, 0, s["hurt"]))
     near = s["near"][0] if isinstance(s["near"], tuple) else s["near"]
     talk = {"chest": "TAKE", "in": "ENTER", "down": "DESCEND", "out": "LEAVE", "loot": "OPEN", "relic": "TAKE",
-            "door": "LOCKED"}.get(near, "TALK")
+            "door": "LOCKED", **BEAST_WORDS}.get(near, "TALK")
     ward = s["ward"]
     ward_label = "WARD" if ward.ready else ("UP" if ward.up else f"{ward.cooldown_left:.0f}s")
-    for btn, label, show in ((attack_btn, "ATTACK", s["inside"] != "tavern"), (talk_btn, talk, near is not None),
+    for btn, label, show in ((attack_btn, "ATTACK", s["inside"] != "tavern" and s["mode"] in (None, "ride")),
+                             (talk_btn, talk, near is not None),
                              (ward_btn, ward_label, s["inside"] != "tavern")):
         if show and not ctl.touch and btn is talk_btn:      # no buttons on the screen: say what the right one does
             dl.add_text((f.width / 2 - 70, f.height * 0.8), imgui.color_u32(1, 1, 1, 0.9), f"Right click: {label}")
@@ -1596,6 +2090,10 @@ def hud(f):
         if quest("crypt") != "available":
             dl.add_circle_filled((cx + CRYPT_MOUTH[0] * k, cy + CRYPT_MOUTH[2] * k), 6 * k,
                                  imgui.color_u32(0.7, 0.5, 1, 1))
+        dl.add_circle_filled((cx + YARD[0] * k, cy + YARD[2] * k), 5 * k, imgui.color_u32(1, 0.75, 0.3, 1))
+        if s["calf_state"] != "home" and quest("calf") == "active":
+            at = s["calf"].pos
+            dl.add_circle_filled((cx + at[0] * k, cy + at[2] * k), 6 * k, imgui.color_u32(0.5, 1, 0.5, 1))
         px, pz = cx + s["pos"][0] * k, cy + s["pos"][2] * k
         a = math.radians(s["yaw"])
         dl.add_circle_filled((px, pz), 4 * pad.scale, imgui.color_u32(1, 1, 1))
@@ -1657,9 +2155,11 @@ def menu(f):
     _, s["look"] = imgui.combo("look", s["look"], LOOKS)
     if s["look"]:
         _, s["blocky"] = imgui.checkbox("blocky people and beasts", s["blocky"])
-    if imgui.button("Begin", (-1, 48)):
+    pick = saves.menu(slot, "Begin")
+    if pick:
         sound("ui_confirm", volume=0.6)
-        new_game(cls)
+        if pick == "new" or not load_game():
+            new_game(cls)
     imgui.end()
 
 
@@ -1683,13 +2183,17 @@ def draw(f):
         draw_world(f, (list(CLASSES)[s["choice"]], (0.0, 0.0, 6.0), 0.0, "idle", s["time"], False))
     else:
         step(dt)
+        if auto.due(dt):
+            save_game()
         if s["attack"] is not None:
             clip, t = "attack", s["attack"]
         elif s["job"] is not None:                       # at work: the mining or picking clip
             clip, t = s["job"]["clip"], s["t"]
         else:
             clip, t = ("run" if s["moving"] > 4 else "walk" if s["moving"] else "idle"), s["t"]
-        hero = (s["cls"], s["pos"], s["yaw"], clip, t, s["carrying"])
+        pose = hero_pose()
+        clip, t, at = pose or (clip, t, None)
+        hero = (s["cls"], s["pos"], s["yaw"], clip, t, s["carrying"], at)
         if s["inside"] == "crypt":
             place_camera(s["pos"] + (0, 1.2, 0), s["cam_yaw"], max(40.0, s["cam_pitch"] + 25), 8.0)
             draw_crypt(f, hero)
@@ -1699,7 +2203,10 @@ def draw(f):
             draw_tavern(f, hero)
         else:
             gpu["weather"][s["weather"]].step(dt, cam.position)
-            place_camera(s["pos"] + (0, 1.6, 0), s["cam_yaw"], s["cam_pitch"], 6.5)
+            up = {"ride": 2.6, "swim": 1.6 - SWIM_DEPTH}.get(s["mode"], 1.6)      # the camera rides up with you
+            if s["mode"] == "dive":              # and follows the dive down to the water
+                up -= (DECK - POND_LEVEL) * min(1.0, s["mode_t"] / DIVE_TIME) ** 2
+            place_camera(s["pos"] + (0, up, 0), s["cam_yaw"], s["cam_pitch"], 8.0 if s["mode"] == "ride" else 6.5)
             draw_world(f, hero)
     ui.new_frame(f)
     if game["state"] == "menu":
@@ -1719,4 +2226,7 @@ def draw(f):
     ctl.end_frame()  # taps and clicks are for the frame they came in
 
 
-gl.run(view, draw)
+try:
+    gl.run(view, draw)
+finally:
+    save_game()  # the window closed

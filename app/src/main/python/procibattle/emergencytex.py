@@ -20,7 +20,8 @@ n x n x 3 float image (u right, v down), or n x n x 4 for cut-outs.
 import numpy as np
 
 from . import atlas
-from .malltex import SYLLABLES, _rgba
+from .lettering import made_up_name
+from .malltex import _rgba
 from .noise import fbm, rgb, shade, speckle
 from .urbantex import _fill, _text, _xy
 
@@ -29,8 +30,8 @@ HOSPITAL_BANDS = [(0.0, i / 4, 1.0, (i + 1) / 4) for i in range(4)]
 STATION_BANDS = HOSPITAL_BANDS
 EMBLEM_QUADS = [(0.0, 0.0, 0.5, 0.5), (0.5, 0.0, 1.0, 0.5), (0.0, 0.5, 0.5, 1.0), (0.5, 0.5, 1.0, 1.0)]
 LIVERY_BANDS = [(0.0, i / 6, 1.0, (i + 1) / 6) for i in range(6)]
-HOSPITAL_WORDS = ["CLINIC", "HOSPITAL", "MEDICAL CENTER", "EMERGENCY"]
-STATION_WORDS = ["FIRE STATION", "AMBULANCE", "POLICE", "FIRE HEADQUARTERS"]
+HOSPITAL_WORDS = ["CLINIC", "HOSPITAL", "INFIRMARY", "EMERGENCY"]
+STATION_WORDS = ["FIRE STATION", "AMBULANCE", "POLICE", "FIREHOUSE"]
 # medical, fire, police, rescue: (ground, mark)
 SERVICE_COLOURS = [((30, 130, 90), (250, 250, 250)), ((170, 26, 30), (250, 200, 50)), ((24, 50, 120), (240, 200, 80)),
                    ((230, 120, 20), (250, 250, 250))]
@@ -46,7 +47,7 @@ def _rect(x, y, x0, y0, x1, y1):
 
 def place_name(rng):
     """An invented place name of two syllables (for the signs)."""
-    return "".join(SYLLABLES[int(rng.integers(len(SYLLABLES)))] for _ in range(2))[:7]
+    return made_up_name(rng, 2, 7)
 
 
 def _mark(x, y, kind, cx, cy, r):
@@ -190,15 +191,16 @@ def _boards(n, rng, words, colours, marks, numbered=()):
             continue
         name = place_name(rng)
         if i in numbered:
-            name = f"No {int(rng.integers(1, 40))}"
-        _text(out, name, fg, 0.58, cy - 0.045, 0.74, 0.11)
-        _text(out, words[i], fg, 0.58, cy + 0.07, 0.74, 0.07)
+            name = f"NO {int(rng.integers(1, 40))}"
+        # two lines in a 16 px band at 64 px: a pixel of clear ground above, between and below
+        _text(out, name, fg, 0.58, cy - 0.047, 0.76, 0.095)
+        _text(out, words[i], fg, 0.58, cy + 0.055, 0.8, 0.08)
     return out
 
 
 def hospital_sign(n, rng):
     """Four hospital name boards, one per band (HOSPITAL_BANDS): an invented
-    place name over CLINIC, HOSPITAL and MEDICAL CENTER, and a red
+    place name over CLINIC, HOSPITAL and INFIRMARY, and a red
     EMERGENCY board; the medical badge at the left."""
     colours = [((250, 250, 248), (30, 110, 80)), ((30, 110, 80), (250, 250, 250)), ((24, 60, 110), (250, 250, 250)),
                ((190, 24, 30), (255, 255, 255))]
@@ -296,16 +298,16 @@ def cell_bars(n, rng):
 
 
 def height_chart(n, rng):
-    """A line-up wall: pale, a line every 10 cm with the bold ones numbered,
-    a slot for the number board at the bottom."""
+    """A line-up wall: pale, a line every 10 cm (short ticks at the right) with the bold ones numbered
+    in a gap at their left end."""
     x, y = _xy(n)
     out = shade(_base(n, "height_chart"), 0.97 + 0.04 * fbm(n, rng, 3, 3))
     for k in range(1, 20):
         v = k / 20
         bold = k % 2 == 0
-        out[(np.abs(y - v) < (0.004 if not bold else 0.007)) & (x < (1.0 if bold else 0.15))] = (40, 40, 44)
-        if bold:
-            _text(out, str(200 - k * 5), (40, 40, 44), 0.07, v - 0.022, 0.1, 0.03)
+        out[(np.abs(y - v) < (0.004 if not bold else 0.007)) & ((x > 0.85) if not bold else (x > 0.3))] = (40, 40, 44)
+        if bold:      # the figure sits on its line, in the gap left at the line's start
+            _text(out, str(200 - k * 5), (40, 40, 44), 0.145, v, 0.24, 0.08)
     return out
 
 

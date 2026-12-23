@@ -916,7 +916,8 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
                         hi = (max(ex + abs(dz), ex + dx * T / 2), y + inner_h, max(ez + abs(dx), ez + dz * T / 2))
                         asm.box_collider(out, pre + "walls", lo, hi)
         for px, pz in posts:
-            walls.merge(box(T, inner_h, T, st.get("frame", "dark_wood"), center=(px, y + inner_h / 2, pz)))
+            # a touch proud of the partitions, so its faces never lie in theirs
+            walls.merge(box(T + 0.012, inner_h, T + 0.012, st.get("frame", "dark_wood"), center=(px, y + inner_h / 2, pz)))
 
         out.add(pre + "walls", walls)
         # rails round the holes (not across the way off the stairs)
@@ -965,8 +966,13 @@ def build(plan, style="medieval", seed=0, floors=None, furnished=True, roof=True
                     ceil.merge(box(0.12, 0.04, C, lamp, center=(cx, yc - 0.02, cz)) if c[0] % 2 else
                                box(C, 0.04, 0.12, lamp, center=(cx, yc - 0.02, cz)))
                 if deck and not (hull and plan.room_at(f + 1, c) is not None):
-                    lid.merge(box(C + 0.02, 0.25, C + 0.02, st.get("roof_slab", "roof_tar"),
-                                  center=(cx, y + h + 0.125 - SLAB, cz)))
+                    # one slab per cell, overhanging only the outer edges (neighbours meet
+                    # edge to edge) and clear of the ceiling under it
+                    ex = [0.0 if (c[0] + dx, c[1]) in r.cells else 0.01 for dx in (-1, 1)]
+                    ez = [0.0 if (c[0], c[1] + dz) in r.cells else 0.01 for dz in (-1, 1)]
+                    lo, hi = yc + 0.006, y + h + 0.13
+                    lid.merge(box(C + ex[0] + ex[1], hi - lo, C + ez[0] + ez[1], st.get("roof_slab", "roof_tar"),
+                                  center=(cx + (ex[1] - ex[0]) / 2, (lo + hi) / 2, cz + (ez[1] - ez[0]) / 2)))
             if light == "pendant" and r.cells:
                 i0, j0, i1, j1 = r.rect
                 cx, cz = (plan.x(i0) + plan.x(i1 - 1)) / 2, (plan.z(j0) + plan.z(j1 - 1)) / 2

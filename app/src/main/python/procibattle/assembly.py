@@ -108,6 +108,9 @@ def attach(base, base_socket, other, other_socket, spin=0.0, prefix=None):
     if other_socket not in sockets(other):
         raise ValueError(f"{other.name} has no socket {other_socket!r}: {sorted(sockets(other))}")
     prefix = prefix if prefix is not None else _unique_prefix(base, other.name)
+    lay = base.meta.get("atlas")
+    if lay and other.meta.get("atlas") not in (None, lay):  # from another atlas: use this one's materials
+        other = retarget(other, lay)
     sa = sockets(base)[base_socket]
     parent = sa["part"]
     a_local = socket_matrix(base, base_socket, world=False)  # in the parent part's space
@@ -336,6 +339,28 @@ FALLBACK = {
     "padding": ["plastic_blue", "cloth_blue"], "stadium_sign": ["school_sign", "billboard", "poster"],
     "beach_sand": ["sand"], "gym_floor": ["laminate", "wood_light"], "track_red": ["brick", "paint_red"],
     "scoreboard": ["screen", "glow"],
+    "race_red": ["car_red", "paint_red", "cloth_red"], "race_blue": ["car_blue", "paint_blue", "cloth_blue"],
+    "race_green": ["car_green", "paint_green", "cloth_green"], "race_orange": ["orange", "cloth_orange"],
+    "race_purple": ["cloth_purple", "paint_purple"], "race_silver": ["chrome", "silver", "metal"],
+    # sports equipment (kits/sportsgear.py) in other atlases
+    "ball_orange": ["cloth_orange", "orange", "leather"], "ball_leather": ["leather", "leather_dark", "suede"],
+    "ball_white": ["cloth_white", "paint_white", "white_paint"], "felt_yellow": ["cloth_yellow", "paint_yellow"],
+    "bowling_swirl": ["gem_blue", "plastic_blue", "cloth_blue"], "rubber_black": ["rubber", "tyre", "paint_black"],
+    "grip_tape": ["rubber_black", "rubber", "paint_black"], "foam_mat": ["padding", "plastic_blue", "cloth_blue"],
+    "string_bed": ["net_white", "netting", "chainlink"],
+    "netting": ["net_white", "chainlink", "rope"], "plastic_blue": ["paint_blue", "cloth_blue"],
+    # instruments and the tabletop layout's woods and plastics (kits/instruments.py) in other atlases
+    "spruce_top": ["wood_light", "pine", "plank", "cloth_tan"], "maple": ["wood_light", "pine", "plank"],
+    "rosewood": ["dark_wood", "wood_dark", "leather_dark"], "mahogany": ["dark_wood", "wood_dark", "leather_red"],
+    "walnut": ["dark_wood", "wood_dark", "wood"], "ebony": ["paint_black", "cloth_black", "dark_wood"],
+    "sunburst": ["leather_red", "dark_wood", "wood"], "ivory": ["bone", "paint_white", "cloth_white"],
+    "piano_keys": ["paint_white", "bone", "cloth_white"], "piano_black": ["paint_black", "cloth_black", "gunmetal"],
+    "drum_head": ["cloth_white", "paint_white", "linen"], "drum_shell": ["paint_red", "cloth_red", "leather_red"],
+    "cymbal": ["brass", "gold", "bronze"], "nickel": ["steel", "chrome", "silver", "metal"],
+    "speaker_cloth": ["cloth_black", "paint_black", "grille"], "bellows_pleat": ["cloth_maroon", "leather_red"],
+    "plastic_black": ["paint_black", "rubber", "cloth_black"], "plastic_white": ["paint_white", "cloth_white"],
+    "plastic_red": ["paint_red", "cloth_red"], "plastic_yellow": ["paint_yellow", "cloth_yellow"],
+    "felt_red": ["cloth_red", "carpet_red"], "felt_blue": ["cloth_blue", "carpet_blue"],
     # hospitals and emergency stations (the "emergency" layout) in other atlases
     "hospital_floor": ["floor_tile", "terrazzo", "plaster"], "privacy_curtain": ["fabric_teal", "cloth_blue", "canvas"],
     "lightbox": ["screen", "glow"], "vitals_screen": ["monitor", "screen", "glow"],

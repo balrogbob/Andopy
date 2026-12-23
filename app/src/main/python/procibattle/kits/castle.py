@@ -275,7 +275,9 @@ def curtain(site, walk, out, seed):
         zs = [site.z(c[1]) for c in run]
         lo = (min(xs) - C / 2, -0.3, min(zs) - C / 2)
         hi = (max(xs) + C / 2, WALK, max(zs) + C / 2)
-        m.merge(box(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2], {"top": "flagstone", "default": STONE},
+        # the masonry sits 3 cm inside its cells, so towers and halls built
+        # against it show their own faces rather than fighting it
+        m.merge(box(hi[0] - lo[0] - 0.06, hi[1] - lo[1], hi[2] - lo[2] - 0.06, {"top": "flagstone", "default": STONE},
                     center=((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2)))
         asm.box_collider(out, "walls", lo, hi)
         inner = P.OPPOSITE[side]
@@ -532,6 +534,9 @@ def build(lay, furnished=True, cutaway_floor=99):
                 _gate_works(m, p, seed)
         else:
             m = W.medieval(comp["kind"], comp["seed"], furnished=furnished)
+            # a hand's breadth off the curtain it backs onto, so the faces don't fight
+            cx += 0.03 * ((i0 == 1) - (i0 + w == site.cols - 1))
+            cz += 0.03 * ((j0 == 1) - (j0 + d == site.rows - 1))
         for fl in m.meta["floors"]:
             floors.setdefault(fl["level"], fl["prefix"])
         asm.place(out, m, (cx, 0.0, cz), comp["turn"], comp["name"])

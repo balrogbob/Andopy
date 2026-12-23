@@ -26,6 +26,7 @@ as hooks(event, *args) on "start", "map" (a map entered), "update" (dt), "talk" 
 thing with a "place"), "battle" (the result, the foes) and "won". frame(f) returns False once the game
 has stopped (stop(), or Esc in editor mode).
 """
+import copy
 import hashlib
 import json
 import math
@@ -34,7 +35,7 @@ import random
 import threading
 import time
 
-from andopy_gui import gl, imgui, procgen, scene, touch
+from andopy_gui import gl, imgui, procgen, saves, scene, touch
 from procibattle import battle as B
 from procibattle import jrpg, rpg, tiles
 
@@ -188,7 +189,7 @@ class Game:
 
     def __init__(self, title, view="topdown", seed=0, party=("knight", "mage", "cleric"), towns=2, dungeons=2,
                  floors=2, size=56, style="temperate", intro="", zoom=None, gold=60, level=1, items=None,
-                 goal="bosses", world=None, window=None, ui=None, hooks=None, editor=False, start=None):
+                 goal="bosses", world=None, window=None, ui=None, hooks=None, editor=False, start=None, save=None):
         self.title, self.view, self.seed, self.intro = title, view, seed, intro
         self.classes, self.shape = list(party), dict(towns=towns, dungeons=dungeons, floors=floors, size=size,
                                                      style=style)
@@ -213,6 +214,11 @@ class Game:
         self.keys, self.fingers = set(), {}
         self.loader = None
         self.won_shown, self.won_text = False, None
+        # save: True (under the game's title), a name or a saves.Slot: it saves itself and offers Continue
+        self.slot = save if isinstance(save, saves.Slot) or not save else saves.Slot(title if save is True else save)
+        self.auto, self.saved, self._was, self._cast = saves.Auto(), None, "map", {}
+        self.keeps = None                       # (what else to save, what to do with it): two functions
+        self.choosing = self.slot is not None and self.saved_here() is not None
         self.encounters = True          # random fights in the wilds and dungeons
         self.touch = self.pad.on_touch(down=self._down, move=self._drag, up=self._up, name="jrpg",
                                        claim=lambda f: self.running)
@@ -224,7 +230,10 @@ class Game:
             pass
 
     def run(self):
-        gl.run(self.win, self.frame)
+        try:
+            gl.run(self.win, self.frame)
+        finally:
+            self.save()
 
     def stop(self):
         """Ends the game: frame() returns False from now on, and it lets go of touches and keys."""
@@ -250,9 +259,14 @@ class Game:
         w = self.given_world
         self.world = (w() if callable(w) else w) or jrpg.world(self.seed, **self.shape)
         self.party = B.party(self.classes, self.start_level, self.seed)
+        self._cast = {k: [n["id"] for n in m.npcs] for k, m in self.world.maps.items()}
         yield 0.3, "Drawing the map"
         mid, x, y = self.start or (self.world.start_map, *self.world.maps[self.world.start_map].start)
-        self.enter(self.world.maps[mid], x, y, "s")
+        facing, d = "s", self.saved
+        if d is not None and d["map"] in self.world.maps:
+            self._resume(d)
+            mid, (x, y), facing = d["map"], d["pos"], d["facing"]
+        self.enter(self.world.maps[mid], x, y, facing)
         while self.art.ground(self.map) is None:
             yield 0.3 + 0.3 * (1 - len(self.art._queue) / max(1, len(self.art._jobs))), "Drawing the map"
             time.sleep(0.02)
@@ -264,6 +278,81 @@ class Game:
             self.art.battler(hero_model(h, i), "party")
         self.say(self.intro or f"Welcome to {self.map.name}.")
         self.hook("start")
+        if d is not None:                       # over what a script's start did
+            self._resume(d)
+            if self.keeps:
+                self.keeps[1](d.get("extra"))
+            self.say(f"Welcome back. {self.map.name}.")
+
+    # ---- saved games
+    def _world_id(self):
+        return [self.seed, dict(self.shape)]
+
+    def saved_here(self):
+        """The slot's saved game if it's from this world (the same seed and shape), else None."""
+        d = self.slot.read()
+        return d if isinstance(d, dict) and d.get("world") == self._world_id() else None
+
+    def capture(self):
+        """The game as plain data (see andopy_gui.saves)."""
+        maps = {}
+        for k, m in self.world.maps.items():
+            here = {n["id"] for n in m.npcs}
+            maps[k] = {"opened": [i for i, o in enumerate(m.objects) if o.get("opened")],
+                       "gone": [i for i in self._cast.get(k, []) if i not in here],
+                       "given": [n["id"] for n in m.npcs if n.get("given")]}
+        return {"world": self._world_id(), "map": self.map.id, "pos": list(self.pos), "facing": self.facing,
+                "party": self.party, "gold": self.gold, "gear": self.gear, "bag": self.bag, "journal": self.journal,
+                "kills": self.kills, "bosses": self.bosses, "flags": saves.plain(self.flags),
+                "last_town": self.last_town, "won": self.won_shown, "maps": maps,
+                "extra": self.keeps[0]() if self.keeps else None}
+
+    def save(self):
+        """Saves the game now, if it can be: walking about, not in a fight or a talk."""
+        if self.slot is None or self.map is None or self.mode != "map":
+            return False
+        self.auto.t = 0.0
+        return self.slot.write(self.capture(), self.map.name)
+
+    def _resume(self, d):
+        d = copy.deepcopy(d)
+        for k in ("party", "gold", "gear", "bag", "journal", "kills", "bosses", "last_town"):
+            setattr(self, k, d[k])
+        self.flags.clear()
+        self.flags.update(d["flags"])
+        self.won_shown = d["won"]
+        for k, was in d["maps"].items():
+            m = self.world.maps.get(k)
+            if m is None:
+                continue
+            for i in was["opened"]:
+                if i < len(m.objects):
+                    m.objects[i]["opened"] = True
+            m.npcs[:] = [n for n in m.npcs if n["id"] not in was["gone"]]
+            for n in m.npcs:
+                if n["id"] in was["given"]:
+                    n["given"] = True
+
+    def _keep(self, dt):
+        """Autosaves: every half minute of walking about, and after a fight, a talk, a shop or a new map."""
+        if self.slot is None or self.mode != "map" or self.move is not None:
+            return
+        now = ("map", self.map.id)
+        if self._was != now or self.auto.due(dt):
+            self._was = now
+            self.save()
+
+    def choose_game(self, f):
+        """Continue or a new game: only while there's a saved one."""
+        scene.clear((0.08, 0.09, 0.1, 1))
+        self.ui.new_frame(f)
+        self._box(f, f"{self.title}###title", 380)
+        pick = saves.menu(self.slot)
+        imgui.end()
+        self.ui.render()
+        if pick:
+            self.choosing = False
+            self.saved = self.saved_here() if pick == "continue" else None
 
     def enter(self, m, x, y, facing="s"):
         """Puts the party on a map (and asks for everything on it to be drawn)."""
@@ -803,6 +892,9 @@ class Game:
         if not self.running:
             return False
         self.frame_info = f
+        if self.choosing:
+            self.choose_game(f)
+            return True
         if self.loader is None:
             self.loader = procgen.Loader(self._setup(), self.title)
         if not self.loader.run():
@@ -812,6 +904,9 @@ class Game:
         self.t += dt
         self.note_t -= dt
         self.hook("update", dt)
+        if self.mode != "map":
+            self._was = self.mode
+        self._keep(dt)
         if self.mode == "map":
             self.step_map(dt)
         elif self.mode == "battle":

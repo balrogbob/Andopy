@@ -247,7 +247,7 @@ def decal_marks(n, rng):
     out = _base(n, rng, C["decal_marks"], 0.05)
     _seam(out, [(0.0, 0.0, 1.0, 1.0)])
     code = f"{rng.choice(list('ABCDEFHKMRX'))}{rng.integers(1, 99):02d}"
-    _text(out, code, (238, 238, 232), 0.34, 0.28, 0.5, 0.26)
+    _text(out, code, (26, 26, 30), 0.34, 0.28, 0.5, 0.26)       # stencilled black: it shows on grey
     x, y = _xy(n)
     stripe = (np.abs(y - 0.72) < 0.1) & (((x - y) * 6) % 1.0 < 0.5)  # hazard band
     out[stripe] = rgb((230, 186, 30))[0, 0]

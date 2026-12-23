@@ -28,7 +28,7 @@ Needs numpy.
 import numpy as np
 
 from . import atlas
-from .malltex import SYLLABLES
+from .lettering import fine_text, made_up_name, unblocked
 from .noise import fbm, rgb, shade, speckle
 from .urbantex import _fill, _text, _xy
 
@@ -43,10 +43,9 @@ def _base(n, name):
     return _fill(n, S[name])
 
 
-def ship_name(rng):
+def ship_name(rng, limit=9):
     """An invented ship's name: two or three syllables."""
-    k = int(rng.integers(2, 4))
-    return "".join(SYLLABLES[int(rng.integers(len(SYLLABLES)))] for _ in range(k))[:9]
+    return made_up_name(rng, None, limit)
 
 
 # ---------------------------------------------------------------------------- sea
@@ -171,8 +170,8 @@ def ship_names(n, rng):
         region = (y >= v0) & (y < v1)
         out[region] = bg
         cy = (v0 + v1) / 2
-        _text(out, ship_name(rng).upper(), fg, 0.5, cy - 0.03, 0.9, 0.13)
-        _text(out, ship_name(rng).upper()[:7], fg, 0.5, cy + 0.075, 0.5, 0.05)
+        _text(out, ship_name(rng).upper(), fg, 0.5, cy - 0.04, 0.9, 0.13)
+        _text(out, ship_name(rng, 7).upper(), fg, 0.5, cy + 0.075, 0.7, 0.085)       # her home port
     return out
 
 
@@ -234,7 +233,7 @@ def sea_chart(n, rng):
     for _ in range(30):
         px, py = rng.random(), rng.random()
         if not land[int(py * n) % n, int(px * n) % n]:
-            _text(out, str(int(rng.integers(2, 40))), (60, 60, 70), px, py, 0.06, 0.03)
+            fine_text(out, str(int(rng.integers(2, 40))), (60, 60, 70), px, py, 0.06, 0.03, rng)
     return np.clip(out, 0, 255)
 
 
@@ -259,7 +258,7 @@ def hull_plate(n, rng):
     """Light hull plating: panels in slightly different greys, panel lines,
     fasteners at their corners, a stencilled number and a warning band."""
     out, x, y = _panels(n, rng, S["hull_plate"], (120, 124, 130))
-    _text(out, f"{int(rng.integers(10, 99))}-{int(rng.integers(100, 999))}", (90, 94, 104), 0.37, 0.12, 0.2, 0.04)
+    _text(out, f"{int(rng.integers(10, 99))}-{int(rng.integers(100, 999))}", (70, 74, 84), 0.37, 0.12, 0.42, 0.085)
     band = (y > 0.76) & (y < 0.8) & (x > 0.5)
     out[band & (((x - y) * 20) % 1 < 0.5)] = (220, 170, 40)
     out[band & (((x - y) * 20) % 1 >= 0.5)] = (40, 40, 44)
@@ -470,7 +469,8 @@ def space_decal(n, rng):
         sub = out.copy()
         _registry_mark(sub, x, y, k, 0.12, cy, 0.09, fg)
         out[region] = sub[region]
-        code = "".join(chr(65 + int(rng.integers(26))) for _ in range(2)) + f"-{int(rng.integers(100, 9999))}"
+        code = unblocked(lambda r: "".join(chr(65 + int(r.integers(26))) for _ in range(2))
+                         + f"-{int(r.integers(100, 9999))}", rng)
         _text(out, code, fg, 0.6, cy, 0.7, 0.13)
     return out
 
@@ -512,9 +512,12 @@ def doped_fabric(n, rng):
 def tail_code(rng):
     """An invented registration: two letters, a dash, three letters or digits."""
     letters = "ABCDEFGHJKLMNPRSTUVWXYZ"
-    head = "".join(letters[int(rng.integers(len(letters)))] for _ in range(2))
-    tail = "".join((letters + "0123456789")[int(rng.integers(33))] for _ in range(3))
-    return f"{head}-{tail}"
+
+    def make(rng):
+        head = "".join(letters[int(rng.integers(len(letters)))] for _ in range(2))
+        tail = "".join((letters + "0123456789")[int(rng.integers(33))] for _ in range(3))
+        return f"{head}-{tail}"
+    return unblocked(make, rng)
 
 
 def tail_codes(n, rng):

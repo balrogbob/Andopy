@@ -204,7 +204,7 @@ class Play:
     """A project's 2D RPG in a view (the editor's Play), or a window: frame(f) is False once it stops."""
 
     def __init__(self, project, view, ui, editor=False, start=None):
-        from andopy_gui.maker import runtime
+        from andopy_gui.maker import runtime, saving
         self.project = project
         st = self.st = settings(project)
         self.scripts = runtime.Scripts(project)
@@ -213,9 +213,12 @@ class Play:
                                 intro=st["intro"], gold=int(st["gold"]), level=int(st["level"]),
                                 items=st["items"], goal="bosses" if st["goal"] == "bosses" else "none",
                                 world=lambda: build_world(st), window=view, ui=ui, hooks=self._hook,
+                                save=None if editor else saving.slot_for(project),
                                 editor=editor, start=start, **{k: st["world"][k] for k in
                                                                ("towns", "dungeons", "floors", "size", "style")})
         self.game.foes = foes
+        self.game.keeps = (lambda: saving.script_state(self.scripts, self.game),
+                           lambda state: saving.scripts_loaded(self.scripts, self.game, state))
 
     @property
     def running(self):
@@ -255,7 +258,10 @@ def play(project, title=None):
     view = gl.window(title or project.title)
     ui = imgui.Renderer(view)
     game = Play(project, view, ui)
-    gl.run(view, game.frame)
+    try:
+        gl.run(view, game.frame)
+    finally:
+        game.game.save()
 
 
 # --------------------------------------------------------------------------- the editor

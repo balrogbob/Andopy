@@ -1045,9 +1045,15 @@ SPORTS_SLOTS = [
     # the racing kit's (sportstex.py)
     "race_kerb", "chequer", "armco", "tyre_wall", "carbon", "track_dirt", "race_numbers",
     "race_red", "race_blue", "race_green", "race_orange", "race_purple", "race_silver",
+    # sports equipment (kits/sportsgear.py)
+    "ball_orange", "ball_leather", "ball_white", "felt_yellow", "bowling_swirl", "rubber_black", "grip_tape",
+    "foam_mat", "string_bed",
 ]
 
 SPORTS_COLOURS = {
+    "ball_orange": (214, 104, 40), "ball_leather": (120, 66, 36), "ball_white": (238, 234, 224),
+    "felt_yellow": (206, 222, 70), "bowling_swirl": (40, 60, 140), "rubber_black": (32, 32, 34),
+    "grip_tape": (28, 28, 30), "foam_mat": (40, 90, 160), "string_bed": (236, 236, 228),
     "turf": (70, 140, 60), "infield_dirt": (176, 120, 80), "clay_court": (196, 100, 60), "rink_ice": (226, 236, 242),
     "court_blue": (50, 100, 160), "court_green": (60, 130, 90), "pool_water": (70, 170, 210),
     "pool_lining": (150, 210, 226), "stadium_seats": (40, 80, 150), "crowd": (120, 100, 90), "jumbotron": (20, 22, 30),
@@ -1080,7 +1086,7 @@ SPORTS = register_layout(Layout(
              "gym_floor", "lockers", "pennant", "turf", "stadium_seats", "crowd", "jumbotron", "ad_board",
              "team_crest", "rink_boards", "yard_numbers", "stadium_sign", "lane_lines", "pool_lining",
              "race_kerb", "chequer", "armco", "tyre_wall", "carbon", "race_numbers"},
-    cutout={"chainlink", "netting", "net_white", "crowd", "yard_numbers"}))
+    cutout={"chainlink", "netting", "net_white", "crowd", "yard_numbers", "string_bed"}))
 
 
 # --------------------------------------------------------------------------- hospitals and emergency stations
@@ -1383,6 +1389,12 @@ ALIEN_SLOTS = [
     # settlements of the intelligent races (procibattle.settlement): building materials
     "logs", "thatch", "door_plank", "fieldstone", "plaster", "roof_tile", "house_window", "hab_door", "concrete",
     "roof_metal", "ashlar",
+    # dinosaurs and companion pets (pettex.py): dinosaur skins and fossil bone, pet furs and feathers, a
+    # tortoise's shell, and the bedding, food and toys of pet gear
+    "dino_mottle", "dino_stripe", "dino_dusk", "dino_crest", "fossil", "fur_golden", "fur_merle", "fur_calico",
+    "fur_chocolate", "fur_points", "fur_silver", "feathers_green", "feathers_yellow", "feathers_blue",
+    "feathers_grey", "tortoise_shell", "pet_fleece", "kibble", "sawdust", "carpet_post", "plastic_teal",
+    "gravel_tank",
 ]
 
 ALIEN_COLOURS = {
@@ -1454,6 +1466,13 @@ ALIEN_COLOURS.update({
     "logs": (128, 92, 60), "thatch": (172, 140, 84), "door_plank": (110, 76, 48), "fieldstone": (140, 134, 122),
     "plaster": (206, 196, 176), "roof_tile": (160, 80, 56), "house_window": (120, 150, 170),
     "hab_door": (120, 126, 132), "concrete": (150, 148, 142), "roof_metal": (120, 126, 130), "ashlar": (156, 150, 140),
+    "dino_mottle": (92, 110, 62), "dino_stripe": (168, 136, 84), "dino_dusk": (78, 88, 104),
+    "dino_crest": (190, 60, 44), "fossil": (150, 118, 82), "fur_golden": (214, 162, 82), "fur_merle": (130, 136, 146),
+    "fur_calico": (224, 214, 196), "fur_chocolate": (92, 58, 40), "fur_points": (214, 196, 166),
+    "fur_silver": (176, 178, 182), "feathers_green": (60, 160, 70), "feathers_yellow": (232, 200, 60),
+    "feathers_blue": (60, 120, 200), "feathers_grey": (150, 152, 160), "tortoise_shell": (120, 96, 56),
+    "pet_fleece": (90, 130, 170), "kibble": (150, 96, 52), "sawdust": (214, 190, 140), "carpet_post": (170, 150, 120),
+    "plastic_teal": (40, 160, 160), "gravel_tank": (120, 140, 150),
 })
 HUMANOID_FACES = ["face_almond", "face_slit", "face_tri", "face_wide", "face_marked", "face_four"]
 
@@ -1464,7 +1483,8 @@ ALIEN = register_layout(Layout(
     graphic={"banded_green", "banded_orange", "banded_blue", "spotted_tan", "spotted_grey", "striped_dark",
              "eye_compound", "cloth_woven", "beads", "fur_tabby", "fur_spotted", "fur_patched", "camo_cloth",
              "panel_tech", "screen", "eye_cluster", "teeth", "solar_panel", "window_lights",
-             "circuit", "optic", "skin_freckled", "skin_marked", "petals", "stone_carved"} | set(HUMANOID_FACES),
+             "circuit", "optic", "skin_freckled", "skin_marked", "petals", "stone_carved", "dino_stripe",
+             "fur_merle", "fur_calico", "tortoise_shell", "pet_fleece", "kibble", "gravel_tank"} | set(HUMANOID_FACES),
     cutout=set(HUMANOID_FACES)))
 
 
@@ -1489,6 +1509,10 @@ TABLETOP_COLOURS = {
     "hex_mountain": (130, 126, 120), "hex_field": (220, 190, 90), "hex_desert": (226, 200, 140),
     "hex_water": (50, 110, 180), "hex_snow": (236, 240, 244),
     "stone_white": (236, 234, 226), "stone_black": (30, 30, 34), "leather": (110, 60, 36), "paper": (240, 236, 222),
+    # instruments (procibattle.kits.instruments)
+    "spruce_top": (226, 196, 140), "rosewood": (84, 40, 30), "sunburst": (150, 80, 30), "piano_keys": (236, 232, 220),
+    "piano_black": (20, 20, 24), "drum_head": (234, 228, 212), "drum_shell": (160, 30, 40), "cymbal": (200, 160, 80),
+    "nickel": (200, 202, 206), "speaker_cloth": (40, 40, 44), "bellows_pleat": (120, 30, 40),
 }
 TABLETOP_SLOTS = list(TABLETOP_COLOURS)
 
@@ -1496,4 +1520,1028 @@ TABLETOP = register_layout(Layout(
     "tabletop", TABLETOP_SLOTS, 8, 8, TABLETOP_COLOURS,
     graphic={"chess_board", "draughts_board", "go_board", "track_board", "hex_board", "pips_ivory", "pips_red",
              "numbers_ivory", "numbers_blue", "card_face", "card_back", "chip_red", "chip_blue", "chip_green",
-             "chip_black", "paper"}))
+             "chip_black", "paper", "piano_keys", "bellows_pleat", "sunburst", "cymbal"}))
+
+
+# --------------------------------------------------------------------------- coast: sea life, reefs, beaches
+
+# shared with the other atlases (painted the same way)
+COAST_SHARED = [
+    "metal", "iron", "rust", "glow", "fire", "planks", "dark_wood", "weathered", "oak", "canvas", "rope",
+    "cloth_red", "cloth_blue", "stripes_red", "stripes_blue", "crate", "barrel", "sacks", "thatch", "stone",
+    "ashlar", "sandstone", "moss_stone", "terracotta", "plaster", "white_paint", "glass", "gold", "bone", "char",
+    "rock", "dirt", "grass", "sand", "mud", "water", "gravel", "dry_grass", "reeds", "palm", "palm_trunk", "dune",
+    "logs", "log_end",
+]
+
+# the coast's own (seatex.py)
+COAST_COLOURS = {
+    # reefs: corals, sponges, anemones, weed
+    "coral_red": (200, 70, 60), "coral_pink": (236, 140, 160), "coral_orange": (236, 140, 60),
+    "coral_purple": (130, 70, 150), "coral_yellow": (226, 200, 80), "coral_bleached": (232, 228, 216),
+    "brain_coral": (186, 170, 110), "sponge": (220, 170, 60), "anemone": (210, 110, 150), "kelp": (100, 110, 40),
+    "seagrass": (70, 130, 70), "seaweed_red": (140, 50, 60),
+    # the seabed and the shore
+    "seabed": (170, 160, 130), "wet_sand": (170, 150, 110), "pebbles": (140, 136, 128), "barnacle": (150, 146, 136),
+    "driftwood": (176, 166, 150), "shell": (236, 222, 200), "pearl": (238, 236, 240), "starfish": (230, 120, 60),
+    "crab_shell": (200, 70, 40), "urchin": (60, 40, 70), "sea_foam": (240, 246, 248),
+    # fish and sea animals
+    "scales_silver": (176, 188, 200), "scales_blue": (60, 110, 180), "scales_gold": (226, 180, 60),
+    "scales_green": (90, 140, 90), "scales_red": (200, 70, 60), "clown_stripes": (236, 120, 40),
+    "reef_stripes": (230, 210, 60), "fish_belly": (230, 232, 230), "fin": (150, 160, 170), "fish_eye": (30, 30, 34),
+    "shark_skin": (110, 124, 136), "ray_skin": (120, 110, 96), "whale_skin": (60, 70, 86),
+    "dolphin_skin": (130, 146, 160), "turtle_shell": (110, 100, 60), "turtle_skin": (120, 130, 90),
+    "seal_fur": (110, 104, 96), "octopus": (190, 90, 70), "eel_skin": (90, 90, 60), "jelly": (200, 180, 230),
+    "jelly_glow": (170, 200, 255),
+    # beach things
+    "lifebuoy": (226, 60, 50), "lighthouse_paint": (230, 60, 50), "beach_towel": (60, 150, 200),
+    "umbrella_stripes": (240, 200, 60), "net": (140, 120, 90),
+}
+COAST_SLOTS = COAST_SHARED + list(COAST_COLOURS)
+
+
+def _coast_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in COAST_SHARED and k not in out})
+    out.update(COAST_COLOURS)
+    return out
+
+
+COAST = register_layout(Layout(
+    "coast", COAST_SLOTS, 8, 16, _coast_colours(),
+    unlit={"glow", "fire", "jelly_glow"},
+    graphic={"crate", "barrel", "thatch", "logs", "log_end", "stripes_red", "stripes_blue", "ashlar", "brain_coral",
+             "starfish", "clown_stripes", "reef_stripes", "fish_eye", "turtle_shell", "lifebuoy",
+             "lighthouse_paint", "beach_towel", "umbrella_stripes", "net", "shell"}))
+
+
+# --------------------------------------------------------------------------- frost: snow, ice and the Norse
+
+FROST_SHARED = [
+    "metal", "iron", "rust", "glow", "fire", "planks", "dark_wood", "oak", "logs", "log_end", "weathered", "canvas",
+    "rope", "leather", "fur", "cloth_red", "cloth_blue", "crate", "barrel", "sacks", "thatch", "hay", "stone",
+    "ashlar", "carved", "moss_stone", "bone", "gold", "char", "bark", "bark_birch", "bark_dark", "pine", "pine_dark",
+    "rock", "dirt", "grass", "mud", "water", "gravel", "snow", "ice", "moss", "lichen", "needles", "ash", "dry_grass",
+    "reeds", "berries", "trail", "glass",
+]
+
+# the frost layout's own (frosttex.py)
+FROST_COLOURS = {
+    # snow and ice
+    "packed_snow": (228, 234, 242), "snow_drift": (240, 244, 250), "slush": (170, 176, 180), "blue_ice": (150, 200, 236),
+    "glacier": (182, 214, 236), "icicle": (214, 236, 250), "frost": (220, 232, 240), "frozen_lake": (120, 160, 190),
+    "snow_rock": (170, 174, 180), "permafrost": (120, 110, 100), "snow_pine": (70, 100, 80),
+    "snow_block": (236, 240, 246), "tundra_scrub": (130, 120, 90),
+    # camp hides
+    "hide": (150, 116, 84), "fur_rug": (200, 190, 170),
+    # the Norse
+    "sod": (90, 110, 60), "wattle": (130, 100, 70), "daub": (184, 164, 134), "knotwork": (140, 100, 60),
+    "tarred": (52, 42, 36), "smoke_timber": (74, 58, 48), "studded_door": (110, 80, 50), "runestone": (132, 132, 126),
+    "shield_red": (190, 50, 40), "shield_blue": (50, 80, 150), "shield_yellow": (220, 180, 60),
+    "wool_red": (160, 50, 40), "wool_blue": (60, 80, 130), "wool_natural": (210, 200, 180), "wool_check": (150, 100, 70),
+    "sail_stripes": (200, 60, 50), "hearth": (110, 100, 90), "bronze": (180, 130, 60), "fish_dried": (190, 160, 110),
+}
+FROST_SLOTS = FROST_SHARED + list(FROST_COLOURS)
+
+
+def _frost_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in FROST_SHARED and k not in out})
+    out.update(FROST_COLOURS)
+    return out
+
+
+FROST = register_layout(Layout(
+    "frost", FROST_SLOTS, 8, 16, _frost_colours(),
+    unlit={"glow", "fire"},
+    graphic={"crate", "barrel", "thatch", "logs", "log_end", "ashlar", "knotwork", "studded_door", "runestone",
+             "wool_check", "sail_stripes", "snow_block"}))
+
+
+# --------------------------------------------------------------------------- railway: track, trains and stations
+
+RAILWAY_SHARED = [
+    "metal", "gunmetal", "rubber", "glass", "glow", "grille", "concrete", "brick", "plaster", "stone", "planks",
+    "window", "door", "hazard", "canvas", "rust", "crate", "drum", "rock", "bark", "leaves", "pine", "grass", "dirt",
+    "gravel", "water", "white_paint", "lamp_red", "lamp_amber", "lamp_green", "lamp_white", "roof_metal", "roof_tile",
+    "slate", "iron", "brass", "chrome", "copper", "steel", "dark_wood", "oak", "sand", "mud", "sacks", "barrel",
+    "logs", "log_end", "rope", "fire", "char", "asphalt", "paving", "kerb", "road_white", "clock", "poster",
+    "galvanised", "chainlink", "coal", "paint_black", "paint_red", "paint_yellow", "paint_white", "hedge", "lawn",
+    "flowers", "cobble", "ashlar", "weathered", "plate_bolted", "tread_plate", "vent", "louvre", "cable", "leather",
+    "container_red", "container_blue", "container_green",
+]
+
+# the railway layout's own (railtex.py)
+RAILWAY_COLOURS = {
+    # the permanent way
+    "ballast": (128, 122, 114), "sleeper": (70, 56, 44), "concrete_sleeper": (168, 166, 160), "rail_steel": (190, 192, 196),
+    "rail_rust": (120, 76, 50), "cinders": (70, 66, 64), "girder": (90, 104, 96), "tunnel_dark": (20, 18, 18),
+    # locomotives
+    "loco_green": (30, 90, 50), "loco_red": (150, 30, 30), "loco_maroon": (110, 30, 40), "loco_black": (34, 34, 36),
+    "loco_blue": (40, 70, 130), "smokebox": (40, 40, 42), "boiler_lagging": (60, 110, 70), "diesel_yellow": (230, 190, 40),
+    "diesel_blue": (40, 90, 160), "diesel_red": (180, 50, 40), "electric_white": (226, 228, 226),
+    "electric_red": (200, 40, 50), "steam": (226, 226, 224),
+    # carriages and wagons
+    "coach_green": (40, 96, 70), "coach_maroon": (120, 40, 44), "coach_cream": (232, 220, 186), "coach_teak": (150, 96, 50),
+    "train_window": (60, 80, 96), "moquette": (110, 50, 70), "freight_brown": (120, 70, 44), "freight_red": (150, 60, 40),
+    "freight_grey": (130, 132, 130), "tank_black": (40, 40, 42), "tank_silver": (190, 194, 196),
+    # stations and signals
+    "platform_paving": (176, 170, 160), "platform_edge": (220, 200, 80), "name_board": (236, 236, 230),
+    "timetable": (240, 236, 220), "canopy_valance": (120, 70, 40), "signal_arm": (200, 40, 40),
+    "crossing_boom": (220, 60, 50), "crossbuck": (240, 240, 236),
+}
+RAILWAY_SLOTS = RAILWAY_SHARED + list(RAILWAY_COLOURS)
+
+
+def _railway_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in RAILWAY_SHARED and k not in out})
+    out.update(RAILWAY_COLOURS)
+    return out
+
+
+RAILWAY = register_layout(Layout(
+    "railway", RAILWAY_SLOTS, 8, 16, _railway_colours(),
+    unlit={"glow", "fire", "lamp_red", "lamp_amber", "lamp_green", "lamp_white"},
+    graphic={"crate", "barrel", "logs", "log_end", "clock", "poster", "timetable", "name_board", "signal_arm",
+             "crossing_boom", "crossbuck", "platform_edge", "canopy_valance", "container_red", "container_blue",
+             "container_green", "brick", "ashlar"}))
+
+
+# --------------------------------------------------------------------------- jungle: rainforest, ruins and swamp
+
+JUNGLE_SHARED = [
+    "metal", "iron", "rust", "glow", "fire", "planks", "dark_wood", "oak", "logs", "log_end", "weathered", "canvas",
+    "rope", "leather", "cloth_red", "cloth_blue", "crate", "barrel", "sacks", "thatch", "hay", "stone", "ashlar",
+    "carved", "moss_stone", "sandstone", "terracotta", "obsidian", "bone", "gold", "char", "bark", "bark_dark",
+    "bark_red", "leaves", "leaves_dark", "leaves_light", "willow", "palm_trunk", "rock", "dirt", "grass", "sand",
+    "mud", "water", "gravel", "moss", "fern", "lichen", "reeds", "lily_pad", "berries", "trail", "forest_floor",
+    "mushroom_red", "mushroom_brown", "fungus", "flowers", "bloom", "twigs", "rug", "copper", "brass", "glass",
+    "drum", "galvanised", "paint_red", "paint_yellow", "paint_black", "paint_white", "turtle_shell", "turtle_skin",
+    "fish_eye",
+]
+
+# the jungle layout's own (jungletex.py)
+JUNGLE_COLOURS = {
+    # rainforest trees and plants
+    "kapok_bark": (150, 146, 130), "strangler": (120, 104, 84), "liana": (96, 84, 56), "jungle_leaf": (30, 96, 46),
+    "monstera": (36, 110, 50), "banana_leaf": (110, 170, 60), "palm_frond": (70, 130, 50), "heliconia": (210, 50, 40),
+    "bromeliad": (200, 60, 90), "orchid": (200, 120, 200), "bamboo": (120, 160, 60), "bamboo_dry": (190, 170, 100),
+    "tree_fern": (60, 120, 50), "cycad": (50, 100, 50), "pitcher": (120, 140, 50), "rafflesia": (160, 40, 30),
+    "fruit": (230, 170, 40),
+    # jungle ground and ruins
+    "jungle_floor": (70, 56, 36), "leaf_litter": (120, 80, 44), "laterite": (160, 80, 50), "river_mud": (100, 84, 60),
+    "temple_stone": (130, 128, 112), "temple_carved": (120, 118, 100), "temple_moss": (90, 110, 70), "jade": (60, 150, 110),
+    # camp
+    "hammock": (190, 160, 110), "mosquito_net": (220, 222, 210),
+    # swamp
+    "cypress_bark": (120, 96, 80), "spanish_moss": (140, 150, 126), "mangrove_bark": (96, 80, 66),
+    "swamp_water": (60, 70, 44), "duckweed": (84, 122, 42), "peat": (56, 40, 30), "bog": (80, 70, 50),
+    "sawgrass": (150, 150, 80), "cattail": (110, 70, 40), "hyacinth": (150, 110, 200), "algae": (90, 120, 50),
+    "shelf_fungus": (200, 160, 100), "rotten_wood": (90, 76, 60), "shack_boards": (140, 130, 116),
+    "corrugated_rust": (140, 90, 60), "wisp": (170, 240, 230),
+    # small animals
+    "snake_green": (70, 140, 60), "snake_banded": (200, 60, 40), "frog_green": (90, 170, 60),
+    "frog_poison": (40, 120, 220), "dragonfly_wing": (190, 220, 230), "butterfly_wing": (60, 120, 220),
+}
+JUNGLE_SLOTS = JUNGLE_SHARED + list(JUNGLE_COLOURS)
+
+
+def _jungle_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in JUNGLE_SHARED and k not in out})
+    out.update(JUNGLE_COLOURS)
+    return out
+
+
+JUNGLE = register_layout(Layout(
+    "jungle", JUNGLE_SLOTS, 8, 16, _jungle_colours(),
+    unlit={"glow", "fire", "wisp"},
+    graphic={"crate", "barrel", "thatch", "logs", "log_end", "ashlar", "carved", "temple_carved", "rug",
+             "heliconia", "bromeliad", "orchid", "rafflesia", "snake_banded", "frog_poison", "butterfly_wing",
+             "hyacinth", "shelf_fungus", "bamboo", "corrugated_rust"}))
+
+
+# --------------------------------------------------------------------------- upland: grassland, savanna and mountains
+
+UPLAND_SHARED = [
+    "rock", "stone", "gravel", "dirt", "grass", "sand", "mud", "water", "moss", "lichen", "snow", "ice", "planks",
+    "logs", "log_end", "oak", "dark_wood", "weathered", "thatch", "hay", "rope", "canvas", "leather", "cloth_red",
+    "cloth_blue", "iron", "metal", "rust", "galvanised", "crate", "barrel", "sacks", "bark", "bark_dark", "leaves",
+    "leaves_dark", "leaves_light", "pine_dark", "needles", "flowers", "bloom", "twigs", "dry_grass", "cracked_earth",
+    "trail", "bone", "char", "fire", "glow", "paint_black", "paint_white", "paint_red", "paint_yellow", "glass",
+    "ashlar", "brass",
+    # what the beast rigs are made of
+    "fur_grey", "fur_black", "fur_white", "fur_tawny", "fur_dark", "fur_sand", "fur_brown", "fur_cream",
+    "fur_spotted", "hide", "hide_grey", "horn", "claw", "maw", "membrane", "eye_yellow", "eye_red", "feathers",
+]
+
+# the upland layout's own (uplandtex.py)
+UPLAND_COLOURS = {
+    # grassland and savanna
+    "savanna_grass": (196, 168, 96), "prairie_grass": (150, 160, 80), "red_earth": (164, 90, 56),
+    "termite_clay": (178, 110, 70), "acacia_bark": (110, 96, 78), "acacia_leaf": (96, 128, 56),
+    "baobab_bark": (150, 130, 112), "euphorbia": (80, 120, 70), "thorn_scrub": (120, 104, 70),
+    "seed_heads": (210, 190, 130), "wildflower_mix": (140, 150, 70), "aloe": (110, 140, 100),
+    "thistle": (150, 110, 170), "waterhole": (84, 86, 62), "daub": (196, 160, 120), "kraal_thorn": (110, 90, 66),
+    # grassland animals
+    "coat_zebra": (230, 228, 220), "coat_giraffe": (210, 170, 110), "coat_wildebeest": (100, 96, 92),
+    "coat_antelope": (190, 130, 76), "hide_elephant": (130, 126, 120), "coat_bison": (86, 60, 40),
+    "mane_lion": (150, 96, 50), "coat_hyena": (170, 150, 110),
+    # mountains
+    "granite": (150, 148, 144), "granite_dark": (96, 96, 98), "limestone": (196, 190, 176), "strata": (150, 136, 120),
+    "scree": (134, 130, 124), "slate": (84, 88, 96), "alpine_turf": (100, 130, 66), "firn": (226, 232, 238),
+    "glacier": (170, 210, 230), "pine_bark": (110, 76, 56), "larch_needles": (150, 160, 60), "juniper": (60, 90, 70),
+    "alpine_flowers": (110, 140, 70), "gentian": (40, 70, 200), "star_flower": (230, 230, 220),
+    "heather": (150, 80, 130), "cushion_plant": (200, 120, 160), "tussock": (170, 160, 100),
+    "shingles": (120, 96, 72), "hut_timber": (90, 70, 54), "drystone": (140, 136, 128),
+    "trail_marker": (200, 60, 50),
+    # mountain animals
+    "coat_goat": (230, 226, 214), "coat_yak": (60, 46, 38), "coat_ibex": (150, 120, 86),
+    "coat_marmot": (150, 116, 80), "coat_snow_leopard": (200, 200, 196), "feather_eagle": (90, 64, 44),
+}
+UPLAND_SLOTS = UPLAND_SHARED + list(UPLAND_COLOURS)
+
+
+def _upland_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in UPLAND_SHARED and k not in out})
+    out.update(UPLAND_COLOURS)
+    return out
+
+
+UPLAND = register_layout(Layout(
+    "upland", UPLAND_SLOTS, 8, 16, _upland_colours(),
+    unlit={"glow", "fire"},
+    graphic={"crate", "barrel", "thatch", "logs", "log_end", "ashlar", "coat_zebra", "coat_giraffe", "coat_hyena",
+             "coat_snow_leopard", "gentian", "thistle", "star_flower", "trail_marker", "shingles", "drystone"}))
+
+
+# --------------------------------------------------------------------------- ember (volcanic, step-pyramid city)
+
+# shared with the other layouts (painted the same way)
+EMBER_SHARED = [
+    "rock", "stone", "gravel", "dirt", "grass", "sand", "mud", "water", "moss", "lichen", "planks", "logs",
+    "log_end", "dark_wood", "weathered", "thatch", "rope", "canvas", "leather", "cloth_red", "cloth_white",
+    "cloth_yellow", "cloth_teal", "iron", "metal", "rust", "galvanised", "concrete", "crate", "barrel", "sacks",
+    "bark", "bark_dark", "leaves", "leaves_dark", "leaves_light", "palm_frond", "palm_trunk", "twigs", "dry_grass",
+    "bone", "char", "fire", "glow", "paint_black", "paint_white", "paint_red", "paint_yellow", "glass", "brass",
+    "gold_leaf", "jade", "lava", "lava_crust", "ash", "ash_cloud", "steam", "obsidian", "basalt", "sulfur",
+    "temple_stone", "temple_moss", "temple_carved", "limestone_blocks", "ochre_plaster", "adobe", "terracotta",
+    "clay", "feathers", "wool_red", "cloth_woven", "fieldstone", "flagstone", "reeds",
+]
+
+# the ember layout's own (embertex.py)
+EMBER_COLOURS = {
+    # volcanic
+    "magma": (240, 120, 30), "pahoehoe": (58, 54, 58), "aa_lava": (70, 60, 58), "scoria": (130, 60, 46),
+    "pumice": (196, 190, 176), "tuff": (190, 176, 150), "cinder": (44, 40, 40), "sulfur_crust": (226, 210, 70),
+    "fumarole_clay": (226, 214, 190), "hot_spring": (110, 190, 196), "sinter": (220, 206, 176),
+    "charred_wood": (40, 34, 32), "fireweed": (210, 70, 150), "ash_grass": (110, 120, 96),
+    "silver_rosette": (176, 186, 184), "pioneer_fern": (90, 150, 70), "hazard_stripe": (230, 190, 40),
+    "steel_grate": (120, 122, 126), "observatory_white": (226, 228, 230),
+    # the step-pyramid city
+    "stucco_red": (170, 54, 40), "stucco_white": (228, 222, 206), "stucco_teal": (60, 140, 130),
+    "stucco_ochre": (200, 150, 70), "step_fret": (160, 60, 44), "serpent_scales": (80, 130, 90),
+    "plaza_plaster": (216, 204, 180), "causeway": (222, 216, 200), "stair_stone": (190, 180, 160),
+    "roof_comb": (200, 190, 170), "maize_leaf": (100, 150, 60), "milpa_soil": (90, 66, 48),
+    "cacao_pod": (196, 90, 40), "ceiba_bark": (130, 140, 120), "squash": (226, 130, 40),
+    "agave_leaf": (100, 140, 130), "quetzal_feather": (30, 140, 90), "woven_mat": (190, 160, 110),
+    "pottery_painted": (160, 80, 50), "maize_cob": (230, 190, 60),
+}
+EMBER_SLOTS = EMBER_SHARED + list(EMBER_COLOURS)
+
+
+def _ember_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in EMBER_SHARED and k not in out})
+    out.update(EMBER_COLOURS)
+    return out
+
+
+EMBER = register_layout(Layout(
+    "ember", EMBER_SLOTS, 8, 16, _ember_colours(),
+    unlit={"glow", "fire", "lava", "magma"},
+    graphic={"crate", "barrel", "thatch", "logs", "log_end", "hazard_stripe", "steel_grate", "step_fret",
+             "serpent_scales", "roof_comb", "woven_mat", "pottery_painted", "temple_carved"}))
+
+
+# --------------------------------------------------------------------------- caves
+
+# shared with the other layouts (painted the same way)
+CAVE_SHARED = [
+    "metal", "iron", "rust", "glow", "fire", "brass", "gold", "silver", "copper", "steel", "stone", "rock",
+    "rubble", "dirt", "mud", "gravel", "sand", "water", "ice", "planks", "dark_wood", "oak", "logs", "log_end",
+    "weathered", "rope", "leather", "canvas", "cloth_red", "cloth_blue", "crate", "barrel", "sacks", "bone",
+    "crystal", "ore", "gem_red", "gem_blue", "gem_green", "coin", "gold_pile", "moss", "lichen", "fungus",
+    "mushroom_red", "mushroom_brown", "glowshroom", "cave_wall", "cave_floor", "mine_wall", "wet_stone", "lava",
+    "lava_crust", "cobweb", "char", "ash", "obsidian", "candle_wax", "glass", "slime", "paint_red", "paint_yellow",
+    "paint_black", "galvanised", "parchment", "hay", "basalt", "slate", "marble", "sleeper", "rail_rust",
+    "rail_steel", "coal", "limestone", "quartz", "salt", "sulfur", "blue_ice", "permafrost", "crystal_glow",
+    "bio_glow", "skin_pale", "chitin_black", "pearl", "fish_eye",
+]
+
+# the cave layout's own (cavetex.py)
+CAVE_COLOURS = {
+    # rock and dripstone
+    "flowstone": (196, 150, 104), "dripstone": (176, 150, 120), "calcite": (226, 220, 206), "shale": (70, 70, 74),
+    "cave_mud": (84, 66, 50), "guano": (120, 110, 96), "cave_sand": (170, 150, 120), "rimstone": (210, 196, 170),
+    "cave_paint": (150, 120, 96), "chalk_mark": (110, 104, 98),
+    # water and fire
+    "cave_lake": (24, 70, 84), "cave_pool": (60, 150, 160), "waterfall": (200, 220, 226), "magma": (255, 150, 40),
+    # glowing life (unlit)
+    "glowcap_green": (130, 240, 110), "glowcap_violet": (190, 120, 250), "glow_moss": (90, 210, 170),
+    "glowworm": (120, 200, 255),
+    # crystals and ore
+    "amethyst": (140, 80, 190), "citrine": (230, 180, 60), "geode_rind": (130, 120, 108), "vein_iron": (110, 80, 66),
+    "vein_copper": (90, 130, 110), "vein_gold": (120, 104, 80), "vein_silver": (110, 110, 116),
+    # mines
+    "mine_timber": (120, 90, 60), "dynamite": (180, 40, 30),
+    # cave animals
+    "olm_skin": (230, 196, 190), "cavefish": (220, 214, 206), "cricket": (150, 120, 84), "spider_cave": (70, 56, 44),
+    "crayfish": (200, 180, 170),
+}
+CAVE_SLOTS = CAVE_SHARED + list(CAVE_COLOURS)
+
+
+def _cave_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in CAVE_SHARED and k not in out})
+    out.update(CAVE_COLOURS)
+    return out
+
+
+CAVE = register_layout(Layout(
+    "cave", CAVE_SLOTS, 8, 16, _cave_colours(),
+    unlit={"glow", "fire", "lava", "magma", "glowshroom", "crystal_glow", "bio_glow", "glowcap_green",
+           "glowcap_violet", "glow_moss", "glowworm"},
+    graphic={"crate", "barrel", "logs", "log_end", "sleeper", "cave_paint", "chalk_mark", "dynamite", "amethyst",
+             "citrine", "vein_iron", "vein_copper", "vein_gold", "vein_silver", "rimstone", "spider_cave"}))
+
+
+# --------------------------------------------------------------------------- salvage (the wasteland and steampunk kits)
+
+SALVAGE_SHARED = [
+    "metal", "iron", "rust", "rust_dust", "glow", "fire", "brass", "gold", "silver", "copper", "steel", "gunmetal",
+    "chrome", "glass", "broken_glass", "planks", "weathered", "shack_boards", "corrugated_rust", "galvanised", "rope",
+    "leather", "leather_dark", "canvas", "sandbag", "tyre", "rubber", "concrete", "rebar", "chainlink",
+    "cracked_earth", "desert", "dirt", "sand", "gravel", "rubble", "asphalt", "crate", "barrel", "drum", "bone", "char",
+    "ash", "coal", "steam", "hazard", "paint_red", "paint_yellow", "paint_black", "paint_white", "grille", "lamp_amber",
+    "lamp_red", "lamp_white", "dark_wood", "oak", "mahogany", "brick", "cobble", "slate", "plaster", "window_old",
+    "clock", "stained_glass", "boiler_lagging", "smokebox", "pipe_run", "plate_bolted", "girder", "grate",
+    "tread_plate", "oil", "cloth_red", "cloth_brown", "cloth_tan", "sacks", "road_white", "road_yellow", "stone",
+    "porthole", "envelope",
+]
+
+# the salvage layout's own (salvagetex.py)
+SALVAGE_COLOURS = {
+    # scrap and wrecks
+    "scrap_panel": (128, 104, 86), "wreck_red": (140, 70, 56), "wreck_blue": (84, 104, 122),
+    "wreck_cream": (186, 170, 140), "wreck_green": (96, 112, 84), "rust_flake": (130, 66, 34),
+    "barbed_wire": (90, 86, 82), "bullet_plate": (110, 110, 106), "bunker_door": (92, 98, 84),
+    "duct_tape": (150, 150, 146),
+    # wasteland ground and growth
+    "wasteland": (168, 140, 104), "dust_drift": (196, 172, 132), "scorched_earth": (70, 60, 52),
+    "cracked_road": (78, 78, 76), "dead_grass": (160, 140, 92), "dead_wood": (128, 116, 102),
+    # radiation (unlit)
+    "rad_glow": (150, 255, 80), "rad_sludge": (110, 200, 60),
+    # signs and cloth
+    "rad_barrel": (214, 180, 40), "warning_skull": (200, 190, 170), "scrawled_sign": (170, 150, 120),
+    "tattered_cloth": (140, 120, 96), "patched_tarp": (90, 110, 120), "mutant_hide": (170, 130, 120),
+    # steampunk metal and machines
+    "brass_plate": (200, 160, 80), "copper_patina": (100, 170, 140), "gear_brass": (190, 150, 70),
+    "gauge_face": (230, 220, 196), "boiler_iron": (52, 50, 50), "cast_iron": (64, 62, 64),
+    "brass_grille": (170, 136, 66), "copper_coil": (184, 110, 70), "clock_dial": (226, 214, 186),
+    # airships
+    "envelope_tan": (200, 180, 140), "envelope_red": (150, 60, 50), "propeller_wood": (150, 100, 60),
+    # parlours and workshops
+    "leather_quilt": (110, 50, 40), "velvet": (120, 30, 40), "damask": (90, 60, 70), "soot_brick": (100, 70, 60),
+    "blueprint": (40, 80, 150),
+    # steam and sparks (unlit)
+    "furnace_glow": (255, 130, 40), "aether_glow": (100, 240, 220), "tesla_arc": (190, 160, 255),
+}
+SALVAGE_SLOTS = SALVAGE_SHARED + list(SALVAGE_COLOURS)
+
+
+def _salvage_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in SALVAGE_SHARED and k not in out})
+    out.update(SALVAGE_COLOURS)
+    return out
+
+
+SALVAGE = register_layout(Layout(
+    "salvage", SALVAGE_SLOTS, 8, 16, _salvage_colours(),
+    unlit={"glow", "fire", "steam", "lamp_amber", "lamp_red", "lamp_white", "rad_glow", "rad_sludge", "furnace_glow",
+           "aether_glow", "tesla_arc"},
+    graphic={"crate", "barrel", "hazard", "clock", "stained_glass", "porthole", "road_white", "road_yellow",
+             "window_old", "rad_barrel", "warning_skull", "scrawled_sign", "bunker_door", "gauge_face", "gear_brass",
+             "clock_dial", "blueprint", "damask"},
+    cutout={"chainlink", "broken_glass", "barbed_wire"}))
+
+
+# --------------------------------------------------------------------------- heritage (classical and gothic kits)
+
+HERITAGE_SHARED = [
+    "stone", "marble", "marble_white", "marble_black", "alabaster", "terracotta", "frieze", "sandstone",
+    "limestone_blocks", "ashlar", "flagstone", "cobble", "brick", "plaster", "roof_tile", "gold", "gold_leaf",
+    "bronze", "iron", "rust", "iron_bars", "oak", "dark_wood", "planks", "weathered", "hull_planks", "sailcloth",
+    "rope", "canvas", "cloth_red", "cloth_purple", "cloth_white", "linen", "fire", "glow", "lamp_amber", "candle_wax",
+    "bone", "grass", "dirt", "mud", "gravel", "moss", "moss_stone", "lichen", "leaves", "leaves_dark",
+    "leaves_autumn", "bark", "bark_dark", "water", "stained_glass", "church_window", "crypt_wall", "coffin_paint",
+    "cobweb", "slate", "wood_shingle", "soil", "sand", "rubble", "copper_patina", "damask", "velvet", "dead_grass",
+    "dead_wood", "parquet", "tapestry", "rug", "book_red", "book_brown", "book_blue", "feathers", "glass", "wisp",
+    "ecto", "char", "ash", "steam", "crate", "barrel", "sacks", "wool", "fur_rug", "hay",
+]
+
+HERITAGE_COLOURS = {
+    # classical
+    "travertine": (226, 214, 190), "mosaic": (190, 160, 120), "fresco": (200, 90, 70),
+    "inscription": (220, 212, 196), "pottery_figure": (200, 110, 60), "laurel": (70, 100, 50),
+    "olive_leaf": (120, 135, 95), "olive_bark": (110, 100, 85), "stone_pine": (60, 85, 45),
+    "arena_sand": (214, 190, 140), "galley_paint": (40, 60, 90), "porphyry": (110, 40, 60),
+    "grape_vine": (80, 110, 50), "bronze_shield": (180, 130, 60),
+    # gothic
+    "gravestone": (130, 130, 128), "grave_soil": (70, 55, 45), "wrought_iron": (40, 40, 44),
+    "lancet_window": (70, 80, 120), "window_glow": (250, 200, 110), "ivy": (50, 80, 40),
+    "rotted_shingle": (70, 65, 60), "manor_siding": (75, 70, 80), "ghost_glow": (170, 240, 220),
+    "jack_lantern": (255, 190, 60), "pumpkin": (225, 120, 30), "portrait": (60, 45, 35),
+    "cemetery_grass": (70, 90, 55),
+}
+
+HERITAGE_SLOTS = HERITAGE_SHARED + list(HERITAGE_COLOURS)
+
+
+def _heritage_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in HERITAGE_SHARED and k not in out})
+    out.update(HERITAGE_COLOURS)
+    return out
+
+
+HERITAGE = register_layout(Layout(
+    "heritage", HERITAGE_SLOTS, 8, 16, _heritage_colours(),
+    unlit={"fire", "glow", "lamp_amber", "stained_glass", "steam", "wisp", "ecto", "window_glow", "ghost_glow",
+           "jack_lantern"},
+    graphic={"ashlar", "barrel", "book_blue", "book_brown", "book_red", "brick", "church_window", "coffin_paint",
+             "crate", "crypt_wall", "damask", "feathers", "flagstone", "frieze", "hull_planks", "limestone_blocks",
+             "moss_stone", "parquet", "roof_tile", "rope", "rug", "sailcloth", "slate", "stained_glass", "tapestry",
+             "weathered", "wood_shingle", "mosaic", "fresco", "inscription", "pottery_figure", "galley_paint",
+             "bronze_shield", "lancet_window", "window_glow", "jack_lantern", "portrait", "gravestone"},
+    cutout={"cobweb", "iron_bars"}))
+
+
+# --------------------------------------------------------------------------- pennant (age of sail and carnival kits)
+
+PENNANT_SHARED = [
+    "hull_planks", "hull_black", "hull_red", "hull_navy", "hull_white", "deck", "deck_teak", "sailcloth", "tarred",
+    "rope", "net", "canvas", "brass", "copper", "iron", "gunmetal", "gold", "trim_gold", "oak", "dark_wood", "planks",
+    "driftwood", "weathered", "wood_light", "barrel", "crate", "sacks", "sand", "wet_sand", "beach_sand", "water",
+    "palm_trunk", "palm_frond", "grass", "dry_grass", "cobble", "brick", "flagstone", "slate", "thatch",
+    "white_paint", "paint_red", "paint_yellow", "paint_blue", "paint_green", "paint_black", "lighthouse_paint",
+    "shell", "starfish", "crab_shell", "stone", "glass", "lamp_amber", "lamp_white", "lamp_red", "fire", "glow",
+    "steam", "gold_pile", "cloth_red", "cloth_white", "cloth_blue", "cloth_black", "cloth_yellow", "cloth_purple",
+    "stripes_red", "stripes_blue", "umbrella_stripes", "clown_stripes", "neon_pink", "neon_yellow", "neon_cyan",
+    "mirror", "velvet", "chrome", "rubber", "gravel", "dirt", "mud", "plaster", "roof_tile", "wood_shingle",
+    "leather", "bone", "rust", "hay", "tyre", "seagrass", "sea_chart",
+]
+
+PENNANT_COLOURS = {
+    # age of sail
+    "gunport_row": (28, 26, 24), "copper_sheathing": (180, 110, 60), "sail_patched": (226, 214, 186),
+    "black_flag": (22, 22, 24), "ensign": (30, 120, 120), "signal_flags": (200, 40, 40),
+    "tavern_sign": (40, 70, 120), "pitch": (26, 22, 20), "coconut": (110, 75, 45), "fort_stone": (176, 166, 144),
+    "gilded_carving": (196, 156, 60), "stern_windows": (60, 80, 110), "powder_keg": (70, 50, 36),
+    # carnival
+    "big_top": (196, 40, 40), "circus_star": (28, 36, 90), "carousel_paint": (240, 234, 214),
+    "bulb_string": (255, 220, 150), "marquee_lights": (170, 30, 40), "ticket_sign": (245, 205, 60),
+    "popcorn": (248, 238, 200), "candy_floss": (248, 170, 210), "toffee_apple": (170, 30, 30),
+    "sawdust": (200, 160, 100), "midway_paint": (170, 130, 90), "prize_plush": (200, 170, 220),
+    "booth_sign": (240, 230, 200), "ferris_paint": (100, 180, 210), "fortune_glow": (140, 80, 200),
+    "painted_backdrop": (250, 180, 110), "checker": (30, 30, 32), "confetti": (248, 246, 240),
+    "bunting": (220, 50, 60), "harlequin": (200, 40, 50), "target": (200, 40, 40), "candy_stripe": (210, 40, 50),
+}
+
+PENNANT_SLOTS = PENNANT_SHARED + list(PENNANT_COLOURS)
+
+
+def _pennant_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in PENNANT_SHARED and k not in out})
+    out.update(PENNANT_COLOURS)
+    return out
+
+
+PENNANT = register_layout(Layout(
+    "pennant", PENNANT_SLOTS, 8, 16, _pennant_colours(),
+    unlit={"fire", "glow", "lamp_amber", "lamp_red", "lamp_white", "neon_cyan", "neon_pink", "neon_yellow", "steam",
+           "bulb_string", "marquee_lights", "fortune_glow"},
+    graphic={"barrel", "brick", "clown_stripes", "crate", "deck_teak", "flagstone", "gold_pile", "hull_planks",
+             "lighthouse_paint", "net", "palm_trunk", "roof_tile", "rope", "sailcloth", "shell", "slate", "starfish",
+             "stripes_blue", "stripes_red", "thatch", "trim_gold", "tyre", "umbrella_stripes", "weathered",
+             "wood_shingle", "gunport_row", "black_flag", "ensign", "signal_flags", "sea_chart", "tavern_sign",
+             "stern_windows", "powder_keg", "big_top", "circus_star", "carousel_paint", "bulb_string", "marquee_lights",
+             "ticket_sign", "booth_sign", "painted_backdrop", "checker", "bunting", "harlequin", "target",
+             "candy_stripe", "midway_paint"},
+    cutout={"bunting"}))
+
+
+# --------------------------------------------------------------------------- arcade (tower defence and shoot-em-up kits)
+
+ARCADE_SHARED = [
+    "metal", "steel", "gunmetal", "chrome", "brass", "copper", "iron", "rust", "concrete", "stone", "brick", "planks",
+    "oak", "dark_wood", "grass", "dirt", "gravel", "sand", "water", "lava", "ash", "snow", "ice", "glass",
+    "lamp_amber", "lamp_red", "lamp_white", "neon_cyan", "neon_pink", "neon_yellow", "glow", "fire", "steam", "hazard",
+    "rubber", "white_paint", "paint_red", "paint_blue", "paint_green", "paint_yellow", "paint_black", "bone",
+    "crystal", "marble", "gold", "gold_pile", "canvas", "thatch", "roof_tile", "cobble", "flagstone", "moss", "rock",
+    "basalt", "magma", "sandstone", "dry_grass", "asphalt", "roof_tar", "circuit", "panel_tech", "panel_dark",
+    "panel_light", "plate_bolted", "tread_plate", "hull_plate", "hull_plate_dark", "energy_blue", "energy_green",
+    "energy_red", "energy_violet", "thruster", "engine_glow", "armour_red", "armour_blue", "rune_glow", "magic_blue",
+    "magic_purple", "frost", "tesla_arc", "copper_coil", "cable", "grate", "banner_blue", "banner_red", "solar_panel",
+    "screen", "star_white", "cloth_red", "cloth_blue", "visor", "leaves",
+]
+
+ARCADE_COLOURS = {
+    # tower defence
+    "td_path": (170, 140, 100), "build_pad": (150, 146, 136), "spawn_swirl": (150, 60, 200),
+    "range_ring": (120, 220, 255), "crystal_core": (90, 200, 255), "upgrade_star": (240, 200, 60),
+    "arcane_stone": (70, 66, 96),
+    # shoot-em-up
+    "hull_hero": (226, 232, 240), "hull_foe": (170, 40, 46), "hull_boss": (96, 60, 130), "cockpit": (40, 90, 140),
+    "shot_yellow": (255, 230, 90), "shot_pink": (255, 90, 190), "laser_cyan": (110, 240, 255),
+    "plasma_green": (120, 255, 120), "missile_body": (230, 230, 226), "explosion": (255, 160, 40),
+    "power_weapon": (220, 60, 50), "power_shield": (60, 140, 230), "power_speed": (60, 200, 90),
+    "power_bomb": (240, 180, 40), "power_life": (240, 90, 140), "score_gem": (140, 255, 230),
+    "ocean_deep": (24, 70, 120), "canopy_top": (50, 110, 50), "rooftops": (120, 110, 104),
+    "station_deck": (110, 116, 126), "starfield": (8, 8, 20), "nebula": (60, 30, 90), "asteroid": (96, 88, 80),
+    "boss_eye": (255, 60, 60),
+}
+
+ARCADE_SLOTS = ARCADE_SHARED + list(ARCADE_COLOURS)
+
+
+def _arcade_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in ARCADE_SHARED and k not in out})
+    out.update(ARCADE_COLOURS)
+    return out
+
+
+ARCADE = register_layout(Layout(
+    "arcade", ARCADE_SLOTS, 8, 16, _arcade_colours(),
+    unlit={"fire", "glow", "lamp_amber", "lamp_red", "lamp_white", "neon_cyan", "neon_pink", "neon_yellow", "steam",
+           "lava", "magma", "energy_blue", "energy_green", "energy_red", "energy_violet", "engine_glow", "thruster",
+           "rune_glow", "tesla_arc", "spawn_swirl", "crystal_core", "shot_yellow", "shot_pink",
+           "laser_cyan", "plasma_green", "explosion", "score_gem", "starfield", "nebula", "boss_eye"},
+    graphic={"brick", "circuit", "hazard", "panel_tech", "plate_bolted", "tread_plate", "hull_plate", "grate",
+             "banner_blue", "banner_red", "solar_panel", "screen", "roof_tile", "build_pad", "range_ring",
+             "upgrade_star", "hull_hero", "hull_foe", "hull_boss", "missile_body", "power_weapon", "power_shield",
+             "power_speed", "power_bomb", "power_life", "rooftops", "station_deck"},
+    cutout={"range_ring"}))
+
+
+# --------------------------------------------------------------------------- leisure (fishing and golf kits)
+
+LEISURE_SHARED = [
+    "water", "reeds", "lily_pad", "mud", "sand", "wet_sand", "grass", "dry_grass", "moss", "rock", "pebbles", "gravel",
+    "dirt", "planks", "dark_wood", "oak", "weathered", "driftwood", "logs", "bark", "bark_birch", "leaves",
+    "pine", "pine_dark", "rope", "net", "canvas", "rubber", "cork", "brass", "steel", "chrome", "gunmetal",
+    "metal", "iron", "rust", "gold", "white_paint", "paint_red", "paint_blue", "paint_green", "paint_yellow",
+    "paint_black", "hull_white", "hull_red", "hull_green", "leather", "glass", "lamp_amber", "glow",
+    "fire", "flagstone", "brick", "stone", "plaster", "roof_tile", "thatch", "shingle", "wood_shingle", "siding",
+    "siding_blue", "siding_cream", "awning_green", "house_window", "front_door", "ice", "snow", "frozen_lake",
+    "fish_eye", "fin", "fish_belly", "scales_silver", "scales_blue", "scales_gold", "scales_green", "scales_red",
+    "crate", "barrel", "cloth_red", "stripes_red", "plastic_white", "plastic_black", "plastic_red",
+    "plastic_green", "felt_green", "turf", "asphalt", "concrete",
+    "menu_board",
+]
+
+# the fishing and golf kits' own (leisuretex.py)
+LEISURE_COLOURS = {
+    # fish skins
+    "trout_skin": (150, 140, 110), "bass_skin": (100, 124, 64), "pike_skin": (92, 112, 62), "carp_skin": (184, 144, 64),
+    "catfish_skin": (92, 86, 78), "perch_stripes": (176, 166, 72), "koi_skin": (240, 236, 230),
+    "sunfish_skin": (110, 140, 120),
+    # tackle and the water
+    "lure_spoon": (210, 190, 120), "lure_paint": (230, 200, 40), "bobber": (220, 40, 40), "tackle_green": (60, 110, 70),
+    "worm_pink": (200, 120, 120), "pond_water": (60, 92, 72), "river_water": (70, 112, 132), "dock_boards": (140, 130, 116),
+    "life_ring": (230, 96, 40), "bait_sign": (232, 222, 192), "ice_hole": (20, 40, 60),
+    # golf
+    "fairway": (92, 160, 60), "putting_green": (84, 172, 72), "rough": (70, 118, 50), "bunker_sand": (230, 214, 170),
+    "tee_box": (96, 168, 70), "golf_ball": (246, 246, 240), "golf_flag": (222, 40, 40), "hole_cup": (30, 30, 30),
+    "cart_body": (236, 234, 226), "golf_bag": (40, 80, 140), "club_head": (200, 200, 206), "grip_rubber": (40, 40, 40),
+    "scorecard": (240, 236, 220), "yardage_post": (240, 240, 240), "minigolf_felt": (40, 150, 80),
+    "mini_bumper": (220, 180, 40), "windmill_sail": (230, 220, 200), "driving_mat": (60, 124, 60),
+}
+
+LEISURE_SLOTS = LEISURE_SHARED + list(LEISURE_COLOURS)
+
+
+def _leisure_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in LEISURE_SHARED and k not in out})
+    out.update(LEISURE_COLOURS)
+    return out
+
+
+LEISURE = register_layout(Layout(
+    "leisure", LEISURE_SLOTS, 8, 16, _leisure_colours(),
+    unlit={"fire", "glow", "lamp_amber"},
+    graphic={"brick", "roof_tile", "menu_board", "stripes_red", "perch_stripes", "koi_skin", "lure_paint", "bobber",
+             "life_ring", "bait_sign", "golf_flag", "hole_cup", "golf_bag", "scorecard", "yardage_post", "mini_bumper",
+             "windmill_sail", "driving_mat", "fairway", "tee_box"}))
+
+
+# --------------------------------------------------------------------------- pantry (the food kit)
+
+PANTRY_SHARED = [
+    "apple", "bread", "cheese", "meat", "fruit", "popcorn", "pumpkin", "mushroom_brown", "mushroom_red", "egg_shell",
+    "toffee_apple", "candy_floss", "porcelain", "kitchen_tile", "countertop", "cast_iron", "checker", "salt", "sacks",
+    "crate", "steel", "copper", "iron", "chrome", "glass", "oak", "dark_wood", "wood_light", "planks", "marble_white",
+    "granite_dark", "cloth_red", "cloth_blue", "white_paint", "paint_red", "paint_black", "paint_yellow", "paint_green",
+    "paint_blue", "plastic_white", "plastic_red", "leaves", "grass", "thatch", "canvas", "gold", "fire", "glow",
+    "steam", "lamp_amber", "brick", "plaster", "awning_red", "menu_board", "barrel", "char", "coal",
+    "plastic_black", "metal", "wheat", "cloth_white", "water", "paper", "terracotta", "rope", "cork",
+]
+
+# the food kit's own (pantrytex.py)
+PANTRY_COLOURS = {
+    # produce
+    "pear_skin": (196, 200, 90), "orange_peel": (240, 140, 30), "lemon_peel": (246, 220, 70),
+    "banana_peel": (240, 210, 80), "grape_skin": (100, 50, 110), "strawberry_skin": (220, 40, 50),
+    "melon_rind": (60, 120, 50), "melon_flesh": (236, 80, 80), "carrot_skin": (236, 120, 30),
+    "potato_skin": (190, 150, 100), "onion_skin": (200, 140, 80), "tomato_skin": (220, 50, 40),
+    "cabbage_leaf": (140, 190, 100), "corn_kernels": (240, 200, 70), "eggplant_skin": (70, 40, 90),
+    "chili_skin": (200, 30, 30), "broccoli": (60, 120, 50),
+    # baking
+    "bread_crust": (180, 110, 50), "bread_crumb": (236, 214, 170), "cake_sponge": (240, 210, 150),
+    "frosting_pink": (246, 170, 190), "frosting_white": (248, 244, 236), "chocolate": (92, 54, 34),
+    "sprinkles": (246, 200, 210), "pie_lattice": (210, 150, 80), "donut_glaze": (236, 140, 170),
+    "cookie_dough": (214, 170, 110), "pastry_flaky": (226, 170, 90),
+    # meals
+    "burger_bun": (210, 140, 60), "patty": (100, 60, 40), "lettuce": (120, 190, 70), "pizza_top": (230, 180, 90),
+    "rice_grains": (244, 242, 236), "nori": (30, 50, 36), "salmon_flesh": (246, 140, 100), "noodles": (240, 210, 140),
+    "broth": (200, 140, 70), "steak_raw": (180, 50, 60), "steak_seared": (120, 70, 50), "roast_skin": (190, 120, 50),
+    "egg_white": (250, 250, 246), "egg_yolk": (250, 190, 40), "pancake": (220, 160, 80), "maple_syrup": (160, 80, 20),
+    "sausage_skin": (170, 80, 50), "bacon": (200, 90, 80),
+    # drinks
+    "coffee": (60, 36, 24), "tea": (170, 90, 40), "wine_red": (110, 20, 40), "milk": (248, 248, 244),
+    "orange_juice": (250, 160, 40), "soda_label": (200, 30, 40), "bottle_green": (40, 90, 50), "foam": (240, 230, 210),
+    # the kitchen and the market
+    "plate_rim": (240, 240, 236), "gingham": (200, 60, 60), "enamel_red": (200, 40, 40), "stove_top": (40, 40, 44),
+    "oven_window": (40, 30, 30), "fridge_white": (236, 238, 240), "price_tag": (250, 240, 200),
+}
+
+PANTRY_SLOTS = PANTRY_SHARED + list(PANTRY_COLOURS)
+
+
+def _pantry_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in PANTRY_SHARED and k not in out})
+    out.update(PANTRY_COLOURS)
+    return out
+
+
+PANTRY = register_layout(Layout(
+    "pantry", PANTRY_SLOTS, 8, 16, _pantry_colours(),
+    unlit={"fire", "glow", "lamp_amber", "steam"},
+    graphic={"checker", "kitchen_tile", "menu_board", "brick", "sprinkles", "pie_lattice", "pizza_top", "soda_label",
+             "plate_rim", "gingham", "price_tag", "oven_window", "awning_red", "corn_kernels"}))
+
+
+# --------------------------------------------------------------------------- garage (the vehicles kit)
+
+GARAGE_SHARED = [
+    "metal", "gunmetal", "steel", "chrome", "glass", "rubber", "tyre", "tyre_wall", "carbon", "grip_rubber",
+    "gauge_face", "leather", "leather_dark", "leather_quilt", "hazard", "tread_plate", "grate", "grille", "lamp_white",
+    "lamp_red", "lamp_amber", "car_red", "car_blue", "car_white", "car_black", "car_yellow", "car_silver",
+    "car_green", "paint_black", "paint_white", "paint_red", "paint_yellow", "paint_blue", "paint_orange",
+    "white_paint", "plastic_grey", "plastic_black", "canvas", "tarp_blue", "rust", "primer", "planks", "logs",
+    "log_end", "bark", "wood_light", "oak", "corrugated_rust", "tank_silver", "roof_metal", "chainlink", "glow",
+    "brass", "cloth_red", "cloth_blue", "crate", "water", "menu_board", "awning_red", "rope",
+]
+
+# the vehicles kit's own (garagetex.py)
+GARAGE_COLOURS = {
+    "car_orange": (232, 112, 30), "car_teal": (30, 140, 140), "car_purple": (110, 60, 150), "car_cream": (236, 226, 196),
+    "car_maroon": (120, 30, 40), "matte_olive": (92, 100, 64),
+    "tyre_road": (44, 44, 46), "tyre_knobby": (50, 48, 46),
+    "brushed_alu": (196, 198, 202), "exhaust_pipe": (200, 200, 204), "engine_fins": (150, 152, 156),
+    "bike_chain": (150, 150, 148), "disc_brake": (170, 170, 172), "truck_grille": (200, 202, 206),
+    "seat_vinyl": (50, 44, 42), "number_plate": (240, 238, 228), "headlamp": (230, 232, 236), "tail_lamp": (200, 30, 30),
+    "corrugated_alu": (200, 202, 204), "reefer_panel": (236, 238, 240), "tanker_steel": (206, 208, 212),
+    "trailer_deck": (140, 100, 64), "conspicuity_tape": (220, 60, 60), "mud_flap": (36, 36, 38),
+    "dump_yellow": (228, 176, 40), "refuse_green": (60, 110, 60), "camper_white": (240, 240, 236),
+    "livery_freight": (240, 240, 236), "livery_icecream": (250, 236, 240), "livery_food": (230, 90, 50),
+}
+
+GARAGE_SLOTS = GARAGE_SHARED + list(GARAGE_COLOURS)
+
+
+def _garage_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in GARAGE_SHARED and k not in out})
+    out.update(GARAGE_COLOURS)
+    return out
+
+
+GARAGE = register_layout(Layout(
+    "garage", GARAGE_SLOTS, 8, 16, _garage_colours(),
+    unlit={"glow", "lamp_white", "lamp_red", "lamp_amber", "headlamp", "tail_lamp"},
+    graphic={"hazard", "number_plate", "headlamp", "tail_lamp", "disc_brake", "truck_grille", "conspicuity_tape",
+             "mud_flap", "livery_freight", "livery_icecream", "livery_food", "gauge_face", "menu_board", "grille",
+             "awning_red", "bike_chain", "log_end"}))
+
+
+# --------------------------------------------------------------------------- hangar (armour, mech and titan kits)
+
+HANGAR_SHARED = [
+    "metal", "gunmetal", "steel", "chrome", "glass", "rubber", "carbon", "hazard", "grate", "glow", "lamp_white",
+    "lamp_red", "lamp_amber", "lamp_blue", "servo", "cable_bundle", "cable", "panel_dark", "panel_light", "thruster",
+    "tread", "vent", "paint_black", "paint_white", "paint_red", "paint_yellow", "rust", "concrete", "tread_plate",
+    "helmet_glass", "solar_panel", "decal_marks", "plate_bolted", "exhaust_pipe", "screen", "radar_screen",
+    "grate_floor", "hull_plate_dark",
+]
+
+# the mech kits' own (hangartex.py)
+HANGAR_COLOURS = {
+    "mech_white": (220, 222, 224), "mech_grey": (128, 132, 138), "mech_olive": (96, 104, 70),
+    "mech_sand": (188, 168, 126), "mech_navy": (44, 58, 90), "mech_red": (170, 40, 36), "mech_orange": (222, 112, 36),
+    "mech_black": (40, 42, 46), "mech_teal": (40, 130, 128), "mech_yellow": (226, 176, 36), "mech_camo": (118, 128, 110),
+    "mech_snow": (226, 230, 234), "mech_gold": (200, 160, 70),
+    "frame_dark": (56, 58, 62), "hydraulic": (200, 204, 210), "bellows": (40, 40, 42), "heat_sink": (110, 112, 116),
+    "vent_slats": (70, 72, 76), "joint_cap": (150, 152, 158), "barrel_steel": (60, 64, 72), "missile_pod": (80, 84, 80),
+    "cockpit_glass": (60, 80, 100), "visor_glow": (90, 220, 240), "visor_amber": (250, 170, 60),
+    "sensor_eye": (230, 50, 40),
+    "thruster_glow": (150, 200, 255), "reactor_core": (120, 230, 255), "energy_blade": (160, 240, 255),
+    "beam_glow": (240, 90, 220),
+    "unit_marks": (60, 64, 70), "warning_stencil": (70, 72, 76), "squad_emblem": (40, 46, 60),
+    "medic_mark": (30, 150, 140), "kill_tally": (60, 66, 60), "shield_face": (70, 74, 82),
+    "titan_hull": (120, 124, 130), "titan_windows": (40, 44, 52), "titan_hangar": (90, 94, 100),
+    "flight_suit": (96, 104, 92),
+}
+
+HANGAR_SLOTS = HANGAR_SHARED + list(HANGAR_COLOURS)
+
+
+def _hangar_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in HANGAR_SHARED and k not in out})
+    out.update(HANGAR_COLOURS)
+    return out
+
+
+HANGAR = register_layout(Layout(
+    "hangar", HANGAR_SLOTS, 8, 16, _hangar_colours(),
+    unlit={"glow", "lamp_white", "lamp_red", "lamp_amber", "lamp_blue", "thruster", "visor_glow", "visor_amber",
+           "sensor_eye", "thruster_glow", "reactor_core", "energy_blade", "beam_glow", "titan_windows"},
+    graphic={"hazard", "decal_marks", "screen", "radar_screen", "unit_marks", "warning_stencil", "squad_emblem",
+             "medic_mark", "kill_tally", "shield_face", "missile_pod", "titan_windows", "titan_hangar", "vent_slats",
+             "joint_cap", "sensor_eye", "reactor_core", "grate"}))
+
+
+# --------------------------------------------------------------------------- pagoda (East Asian-inspired temples and gardens)
+
+# shared with the other layouts (painted the same way)
+PAGODA_SHARED = [
+    "rock", "stone", "gravel", "dirt", "grass", "sand", "mud", "water", "moss", "lichen", "snow", "planks", "logs",
+    "log_end", "dark_wood", "weathered", "thatch", "rope", "canvas", "cloth_red", "cloth_white", "cloth_blue",
+    "iron", "metal", "brass", "gold_leaf", "crate", "barrel", "sacks", "bark", "bark_dark", "leaves",
+    "leaves_dark", "leaves_light", "pine_dark", "twigs", "dry_grass", "char", "fire", "glow", "paint_black",
+    "paint_white", "paint_red", "glass", "jade", "bamboo", "bamboo_dry", "blossom", "koi_skin", "pond_water",
+    "paper", "reeds", "willow", "pebbles", "granite", "fieldstone", "flagstone", "hay",
+    # what the beast rigs are made of
+    "fur_grey", "fur_white", "fur_dark", "fur_brown", "fur_cream", "hide", "horn", "claw", "maw", "eye_yellow",
+    "feathers",
+]
+
+# the pagoda layout's own (pagodatex.py)
+PAGODA_COLOURS = {
+    # roofs, timber and walls
+    "tile_grey": (96, 100, 106), "tile_green": (60, 130, 100), "tile_ochre": (200, 150, 50),
+    "lacquer_red": (170, 40, 32), "lacquer_black": (30, 26, 26), "cypress_wood": (200, 168, 120),
+    "painted_beam": (50, 120, 110), "paper_screen": (236, 230, 212), "lattice": (120, 70, 40),
+    "plaster_white": (232, 228, 218), "stone_base": (150, 148, 140), "cast_bronze": (90, 110, 90),
+    "lantern_paper": (250, 200, 120), "tatami": (196, 184, 120),
+    # gardens and fields
+    "raked_gravel": (206, 204, 196), "moss_garden": (80, 120, 60), "stepping_stone": (130, 128, 122),
+    "lotus_leaf": (70, 130, 70), "lotus_flower": (240, 170, 190), "maple_red": (200, 50, 36),
+    "maple_gold": (220, 160, 40), "cherry_bark": (90, 60, 56), "cloud_pine": (50, 90, 60),
+    "azalea": (220, 70, 130), "bamboo_leaf": (110, 160, 70), "rice_paddy": (110, 150, 120),
+    "tea_bush": (60, 110, 50), "fallen_petals": (240, 196, 206),
+    # animals
+    "coat_deer": (150, 100, 60), "coat_macaque": (140, 130, 116), "face_pink": (210, 130, 120),
+    "coat_red_panda": (180, 80, 40), "feather_crane": (236, 236, 232),
+}
+PAGODA_SLOTS = PAGODA_SHARED + list(PAGODA_COLOURS)
+
+
+def _pagoda_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in PAGODA_SHARED and k not in out})
+    out.update(PAGODA_COLOURS)
+    return out
+
+
+PAGODA = register_layout(Layout(
+    "pagoda", PAGODA_SLOTS, 8, 16, _pagoda_colours(),
+    unlit={"glow", "fire", "lantern_paper"},
+    graphic={"crate", "barrel", "thatch", "logs", "log_end", "paper_screen", "lattice", "painted_beam", "tatami",
+             "raked_gravel", "tile_grey", "tile_green", "tile_ochre"}))
+
+
+# --------------------------------------------------------------------------- bazaar (walled market city)
+
+# shared with the other layouts (painted the same way)
+BAZAAR_SHARED = [
+    "rock", "stone", "gravel", "dirt", "grass", "sand", "mud", "water", "pond_water", "moss", "planks", "logs",
+    "log_end", "dark_wood", "weathered", "thatch", "rope", "canvas", "leather", "cloth_red", "cloth_white",
+    "cloth_yellow", "cloth_teal", "cloth_blue", "cloth_green", "cloth_woven", "wool_red", "iron", "metal", "brass",
+    "copper", "gold_leaf", "crate", "barrel", "sacks", "bark", "bark_dark", "leaves", "leaves_dark", "leaves_light",
+    "palm_frond", "palm_trunk", "twigs", "dry_grass", "char", "fire", "glow", "paint_black", "paint_white",
+    "paint_red", "paint_yellow", "glass", "awning_red", "awning_blue", "rug", "mosaic", "adobe", "mud_brick", "sandstone",
+    "terracotta", "marble", "limestone_blocks", "flagstone", "clay", "hay",
+    # what the beast rigs are made of
+    "fur_grey", "fur_white", "fur_dark", "fur_brown", "fur_cream", "fur_sand", "fur_tawny", "hide", "horn", "claw",
+    "maw", "eye_yellow", "feathers",
+]
+
+# the bazaar layout's own (bazaartex.py)
+BAZAAR_COLOURS = {
+    # walls, roofs and woodwork
+    "whitewash_wall": (236, 232, 222), "plaster_pink": (220, 150, 140), "plaster_blue": (70, 110, 170),
+    "dome_tile": (50, 160, 170), "zellige": (40, 120, 110), "lattice_screen": (120, 80, 50),
+    "cedar_door": (110, 60, 36), "arch_stone": (220, 200, 160), "cobble_sand": (196, 176, 140),
+    "packed_earth": (170, 130, 90), "roof_plaster": (200, 176, 140),
+    "tent_wool": (40, 36, 34),
+    # goods
+    "spice_red": (190, 50, 30), "spice_yellow": (230, 180, 30), "spice_green": (110, 130, 60),
+    "spice_brown": (140, 80, 40), "dates": (110, 56, 30), "oranges": (240, 140, 30), "pomegranate": (180, 40, 50),
+    "olives": (110, 120, 50), "carpet_star": (150, 30, 36), "kilim": (170, 50, 40), "brass_tray": (200, 160, 70),
+    "lamp_glass": (230, 70, 80), "pottery_blue": (40, 70, 160),
+    # plants
+    "fig_leaf": (80, 130, 60), "orange_leaf": (40, 90, 40), "oleander": (230, 120, 150),
+    "bougainvillea": (200, 40, 140), "prickly_pear": (100, 140, 110),
+    # animals
+    "coat_camel": (190, 150, 100), "coat_donkey": (130, 124, 118), "feather_pigeon": (130, 136, 150),
+}
+BAZAAR_SLOTS = BAZAAR_SHARED + list(BAZAAR_COLOURS)
+
+
+def _bazaar_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in BAZAAR_SHARED and k not in out})
+    out.update(BAZAAR_COLOURS)
+    return out
+
+
+BAZAAR = register_layout(Layout(
+    "bazaar", BAZAAR_SLOTS, 8, 16, _bazaar_colours(),
+    unlit={"glow", "fire", "lamp_glass"},
+    graphic={"crate", "barrel", "thatch", "logs", "log_end", "zellige", "lattice_screen", "cedar_door",
+             "arch_stone", "awning_blue", "awning_red", "carpet_star", "kilim", "rug", "mosaic", "brass_tray",
+             "lamp_glass", "pottery_blue", "dome_tile"}))
+
+
+# --------------------------------------------------------------------------- works (industry, sewers and metro, military base)
+
+# shared with the other layouts (painted the same way)
+WORKS_SHARED = [
+    "rock", "stone", "gravel", "dirt", "grass", "sand", "mud", "water", "planks", "dark_wood", "rope", "canvas",
+    "iron", "metal", "steel", "rust", "crate", "barrel", "sacks", "leaves", "bark", "dry_grass",
+    "char", "fire", "glow", "paint_black", "paint_white", "paint_red", "paint_yellow", "paint_orange",
+    "glass", "rubber", "tyre", "paint_blue", "coal", "container_red", "container_blue", "container_green",
+    # industry
+    "concrete", "cast_concrete", "streaked_concrete", "asphalt", "wet_asphalt", "brick", "soot_brick", "roof_tar",
+    "corrugated_rust", "corrugated_alu", "chainlink", "hazard", "tread_plate", "plate_bolted", "grate", "vent",
+    "pipe_run", "cable_bundle", "tarp_blue", "tank_silver", "barrel_steel", "window_old", "office_glass", "oil",
+    "graffiti", "gunmetal",
+    # sewers and metro
+    "sewer_brick", "wet_stone", "sludge", "slime", "moss", "rail_steel", "sleeper", "ballast", "wall_tile",
+    "floor_tile", "light_panel", "train_window", "platform_edge",
+    # military
+    "sandbag", "camo_net", "matte_olive", "cloth_olive", "radar_screen", "warning_stencil",
+    # what the beast rigs are made of
+    "fur_grey", "fur_dark", "fur_brown", "hide", "claw", "maw", "eye_yellow", "scales_olive",
+    "feather_pigeon",
+]
+
+# the works layout's own (workstex.py)
+WORKS_COLOURS = {
+    # industry
+    "sawtooth_glass": (150, 176, 186), "shutter_door": (150, 154, 156), "dock_bumper": (30, 30, 30),
+    "stack_bands": (200, 70, 50), "cooling_concrete": (176, 172, 164), "lagging": (190, 192, 190),
+    "crane_yellow": (230, 180, 40), "slag": (90, 80, 76), "scrap_metal": (120, 100, 86),
+    "molten": (255, 150, 40), "yard_concrete": (150, 148, 140), "gauge_panel": (70, 90, 80),
+    "conveyor_belt": (40, 40, 42), "cement_dust": (196, 192, 184),
+    # sewers and metro
+    "sewer_water": (80, 84, 60), "outfall_stain": (110, 96, 60), "tunnel_lining": (130, 128, 122),
+    "metro_tile": (226, 220, 200), "metro_car": (180, 184, 188),
+    "metro_seat": (60, 70, 120), "third_rail": (200, 160, 40), "signal_lamp": (90, 220, 120),
+    # military
+    "camo_woodland": (80, 90, 60), "camo_desert": (190, 170, 120), "armour_plate": (76, 82, 60),
+    "track_link": (70, 66, 60), "hesco": (176, 160, 120), "razor_wire": (170, 172, 176),
+    "ammo_box": (80, 88, 56), "target_rings": (230, 226, 210), "tent_khaki": (170, 150, 100),
+    "army_blanket": (100, 100, 96), "locker_green": (90, 104, 80), "parade_ground": (110, 110, 112),
+    "concrete_bunker": (140, 136, 126), "rat_fur": (110, 100, 92),
+}
+WORKS_SLOTS = WORKS_SHARED + list(WORKS_COLOURS)
+
+
+def _works_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in WORKS_SHARED and k not in out})
+    out.update(WORKS_COLOURS)
+    return out
+
+
+WORKS = register_layout(Layout(
+    "works", WORKS_SLOTS, 8, 16, _works_colours(),
+    unlit={"glow", "fire", "molten", "signal_lamp", "light_panel", "radar_screen"},
+    graphic={"crate", "barrel", "hazard", "warning_stencil", "graffiti", "stack_bands", "container_red",
+             "container_blue", "container_green", "dock_bumper", "gauge_panel", "platform_edge", "metro_seat",
+             "target_rings", "shutter_door", "ammo_box", "metro_tile"},
+    cutout={"chainlink", "razor_wire"}))
+
+
+# --------------------------------------------------------------------------- civic buildings
+# (kits/venues.py: prisons, museums, labs, churches, warehouses, office lobbies, taverns)
+
+CIVIC_SHARED = [
+    # common outside and structure
+    "metal", "gunmetal", "steel", "chrome", "glass", "glow",
+    "concrete", "cast_concrete", "brick", "brick_buff", "plaster", "white_paint", "render", "cladding", "spandrel",
+    "paving", "asphalt", "road_white", "gravel", "lawn", "hedge", "flowers", "sand",
+    "roof_tar", "roof_metal", "slate", "panel_dark", "wall_tile", "vent", "chainlink", "lamp_white",
+    "plastic_grey", "leather", "cloth_red", "velvet", "canvas", "rope",
+    "wood_light", "oak", "dark_wood", "water", "leaves", "bark", "screen", "paint_red", "paint_yellow", "crate",
+    "book_red", "book_brown", "tread_plate", "roll_shutter", "lockers", "hazard", "tyre", "rubber",
+    # inside (the modern layout's)
+    "carpet_grey", "carpet_tile", "floor_tile", "tile_dark", "terrazzo", "laminate", "parquet", "lino", "rug",
+    "drywall", "paint_cream", "paint_sage", "paint_slate", "paint_accent", "ceiling_tile", "light_panel",
+    "wood_veneer", "door_flush", "door_glass", "lift_door", "lift_panel", "exit_sign",
+    "fabric_grey", "fabric_blue", "fabric_teal", "monitor", "artwork", "whiteboard", "corkboard",
+    "appliance", "countertop", "kitchen_tile", "bath_tile", "mirror", "porcelain", "linen",
+    # the other layouts' that these buildings want
+    "marble", "stone", "brass", "gold", "stained_glass", "candle_wax", "bone", "felt_green", "barrel",
+    "bottle_green", "server_rack", "cell_bars", "periodic_chart",
+    # cars in the car parks
+    "car_red", "car_blue", "car_white", "car_black", "lamp_amber",
+]
+
+# the civic layout's own (civictex.py)
+CIVIC_COLOURS = {
+    # church
+    "altar_cloth": (236, 230, 214), "organ_pipes": (200, 186, 140), "nave_stone": (196, 186, 166),
+    # museum
+    "painting_land": (110, 130, 90), "painting_abstract": (180, 90, 60),
+    # lab
+    "specimen_jar": (170, 200, 180), "cleanroom_wall": (236, 240, 242),
+    # prison
+    "prison_paint": (180, 186, 170), "prison_floor": (150, 150, 146), "steel_door": (120, 126, 128),
+    # warehouse
+    "racking": (40, 90, 160), "cardboard": (176, 136, 90), "pallet_wrap": (200, 204, 206),
+    "warehouse_floor": (160, 160, 156),
+    # office lobby
+    "wood_slats": (170, 120, 76),
+    # tavern
+    "bottles": (90, 120, 70), "dartboard": (40, 40, 36), "pub_carpet": (120, 40, 44), "bar_wood": (110, 66, 36),
+}
+CIVIC_SLOTS = CIVIC_SHARED + list(CIVIC_COLOURS)
+
+
+def _civic_colours():
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in CIVIC_SHARED and k not in out})
+    out.update(CIVIC_COLOURS)
+    return out
+
+
+CIVIC = register_layout(Layout(
+    "civic", CIVIC_SLOTS, 8, 16, _civic_colours(),
+    unlit={"glow", "lamp_white", "lamp_amber", "light_panel", "exit_sign", "monitor", "screen"},
+    graphic={"brick", "brick_buff", "crate", "wall_tile", "carpet_tile", "floor_tile", "tile_dark", "terrazzo",
+             "laminate", "ceiling_tile", "light_panel", "door_flush", "door_glass", "lift_door", "lift_panel",
+             "exit_sign", "monitor", "artwork", "whiteboard", "corkboard", "kitchen_tile", "bath_tile", "cladding",
+             "tread_plate", "roll_shutter", "lockers", "hazard", "stained_glass", "periodic_chart",
+             "painting_land", "painting_abstract", "racking", "dartboard", "pub_carpet", "bottles", "server_rack"},
+    cutout={"chainlink", "cell_bars"}))

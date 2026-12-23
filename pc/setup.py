@@ -131,7 +131,7 @@ setup(
     package_dir={"": os.path.relpath(STAGE, PC)},
     packages=packages(),
     py_modules=["andopy_audio", "andopy_voxel", "andopy_surface", "andopy_belts", "andopy_texel", "andopy_cc"],
-    package_data={"procibattle": ["VERSION"], "andopy_pc": ["examples/*.py", "lib/*"]},
+    package_data={"procibattle": ["VERSION", "LICENSE"], "andopy_pc": ["examples/*.py", "lib/*"]},
     ext_modules=extensions(),
     cmdclass={"build_ext": BuildExt},
     distclass=PlatformDistribution,

@@ -78,9 +78,12 @@ MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "c
 LEVEL_ASSETS = [
     ("dungeon/dungeon", "Dungeon level"), ("castle/castle", "Castle"), ("castle/keep", "Castle keep"),
     ("tomb/tomb", "Tomb"), ("tomb/pyramid", "Pyramid"), ("walkable/medieval", "Medieval building"),
-    ("walkable/modern", "Modern building"), ("walkable/megablock", "Cyber megablock"),
+    ("walkable/tavern", "Tavern"), ("walkable/church", "Church"), ("walkable/modern", "Modern building"),
+    ("walkable/lobby", "Office lobby"), ("walkable/lab", "Laboratory"), ("walkable/museum", "Museum"),
+    ("walkable/prison", "Prison"), ("walkable/warehouse", "Warehouse"), ("walkable/megablock", "Cyber megablock"),
     ("walkable/mall", "Mall"), ("walkable/school", "School"), ("walkable/hospital", "Hospital"),
     ("walkable/station", "Emergency station"), ("walkable/ship", "Ship"), ("walkable/spaceship", "Spaceship"),
+    ("walkable/orbital", "Orbital habitat"), ("walkable/titan", "Titan decks"),
     ("arena/interior", "RTS arena"), ("interior/room", "Room"), ("region/medieval", "Medieval region"),
     ("region/western", "Western region"), ("region/modern", "Modern region"), ("region/cyber", "Cyber region"),
     ("region/alien", "Alien settlement"), ("landing/site", "Planet landing site"),
@@ -137,6 +140,11 @@ ENTITY_KINDS = {
     "shipyard": ("A shipyard (USE): refits the player's ship with the parts they have unlocked and sells the "
                  "game's ship designs (sells: their names, * for all); dock shows the player's ship",
                  {"refit": True, "sells": ["*"], "max_tier": 0, "dock": True}),
+    # getting about
+    "lift": ("A lift's controls (USE): a menu of stops (levels by name; none: every level), to go there at "
+             "once; labels names them", {"stops": [], "labels": {}, "prompt": "Which deck?"}),
+    "seat": ("A seat to take (USE): to a level's name or \"win\"; a game's script can set game.on_seat to "
+             "take over (a machine's controls)", {"to": "win", "text": ""}),
 }
 DEFAULT_MODELS = {
     "prop": {"asset": "medieval/prop", "variant": None, "seed": 0},
@@ -157,6 +165,7 @@ DEFAULT_MODELS = {
     "rail": {"asset": "factory/rail", "variant": "rail", "seed": 0},
     "cart": {"asset": "factory/cart", "variant": "cart", "seed": 0},
     "shipyard": {"asset": "shipyard/ship", "variant": "fighter", "seed": 0},
+    "lift": None, "seat": None,
 }
 # the prop that says which variant a work kind's model is (the editor keeps them in step)
 WORK_VARIANT = {"rock": "source", "herb": "source", "animal": "animal", "station": "station", "machine": "machine"}
@@ -330,6 +339,7 @@ def default_data(mode="first_person", title="My game"):
         "look": dict(LOOK_DEFAULTS),
         "levels": [new_level("Level 1")],
         "scripts": [],
+        "saves": True,        # the game saves itself, and its title screen offers Continue (maker.saving)
         # the editor's own settings (no effect on the game): keep_height stops a dragged thing
         # jumping more than max_jump metres up or down (onto a table top, off a ledge)
         "editor": {"keep_height": False, "max_jump": 1.5},

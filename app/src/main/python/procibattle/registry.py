@@ -18,7 +18,7 @@ Standard library only.
 import importlib
 import inspect
 
-KIT_MODULES = ["rts", "roads", "city", "kitbash", "construction", "suburbs", "town", "western", "medieval", "forest", "desert", "cyber", "items", "characters", "dungeon", "creatures", "viewmodels", "interiors", "walkable", "castle", "arena", "modern", "megablock", "tomb", "mall", "school", "sports", "emergency", "region", "ship", "spaceship", "orbital", "space", "landing", "alien", "prehistoric", "horror", "cybernetic", "robotic", "humanoid", "settlement", "fleet", "gear", "work", "factory", "shipyard", "racing", "tabletop", "aircraft", "boats"]  # procibattle.kits.<name>; each registers its assets on import
+KIT_MODULES = ["rts", "roads", "city", "kitbash", "construction", "suburbs", "town", "western", "medieval", "forest", "desert", "cyber", "items", "characters", "dungeon", "creatures", "viewmodels", "interiors", "walkable", "castle", "arena", "modern", "megablock", "tomb", "mall", "school", "sports", "emergency", "region", "ship", "spaceship", "orbital", "space", "landing", "alien", "prehistoric", "horror", "cybernetic", "robotic", "humanoid", "settlement", "fleet", "gear", "work", "factory", "shipyard", "racing", "tabletop", "aircraft", "boats", "coast", "frost", "norse", "railway", "jungle", "swamp", "cave", "wasteland", "steampunk", "classical", "gothic", "sail", "carnival", "towerdefence", "shmup", "fishing", "golf", "food", "mounts", "vehicles", "powerarmour", "mechs", "titans", "titandecks", "grassland", "mountain", "volcanic", "stepped", "eastern", "bazaar", "industrial", "underground", "military", "venues", "dinosaurs", "pets", "sportsgear", "instruments"]  # procibattle.kits.<name>; each registers its assets on import
 
 _ASSETS = {}
 _LOADED = False
@@ -83,12 +83,18 @@ class Asset:
         variant = variant or self.variants[0]
         if variant not in self.variants:
             raise ValueError(f"unknown variant {variant!r} of {self.id}: use one of {self.variants}")
-        if self.params:
-            values = self.values(kwargs)
-            model = self.builder(variant, seed, **values)
-            model.meta.setdefault("params", values)
-        else:
-            model = self.builder(variant, seed, **kwargs)
+        global _DEPTH
+        _DEPTH += 1
+        try:
+            if self.params:
+                values = self.values(kwargs)
+                model = self.builder(variant, seed, **values)
+                model.meta.setdefault("params", values)
+            else:
+                model = self.builder(variant, seed, **kwargs)
+        finally:
+            _DEPTH -= 1
+        _tidy(model, self.layout)
         model.meta.setdefault("atlas", self.layout)
         model.meta.setdefault("kit", self.kit)
         model.meta.setdefault("asset", self.name)
@@ -115,6 +121,7 @@ class Asset:
                 clips = self._clips(variant or self.variants[0], seed)
             for c in clips.values():
                 for m in c["models"]:
+                    _tidy(m, self.layout)
                     m.meta.setdefault("atlas", self.layout)
             return clips
         return {"idle": {"models": [self.build(variant, seed, **params)], "fps": 1, "loop": True, "rigid": True}}
@@ -123,6 +130,28 @@ class Asset:
     def clips_take_params(self):
         """Whether clips() follows the parameters (or animates the default build)."""
         return self._clips is None or self._clips_take_params
+
+
+TIDY = True  # set False to skip the anti-flicker pass on builds (quicker, for slow devices)
+RETILE = True  # set False to skip the texture-scale pass on builds (see retile.py)
+_DEPTH = 0     # builds under way: an asset built inside another is retiled with it, as part of the whole
+
+
+def _tidy(model, layout=None):
+    """Drop repeated triangles and move overlapping coplanar patches apart
+    (see audit.resolve), so nothing a kit builds flickers. Then even out the texture
+    scale on big faces (see retile.py); it leaves faces that still lie on others whole."""
+    if TIDY and hasattr(model, "drop_duplicates"):
+        model.drop_duplicates()
+        from . import audit
+        # a patch moved off one face can land on another: go again, but only
+        # once over for the biggest models (a castle, a tower block), for speed
+        for _ in range(4 if model.triangle_count() <= 40000 else 1):
+            if not audit.resolve(model):
+                break
+    if RETILE and _DEPTH == 0 and hasattr(model, "parts"):
+        from . import retile
+        retile.retile(model, layout)
 
 
 def register(kit, name, builder, variants, tags=(), layout="rts", clips=None, doc="", footprint=None, params=None):

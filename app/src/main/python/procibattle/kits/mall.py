@@ -1038,10 +1038,10 @@ def _roof(m, p, st):
             for (u0, v0, u1, v1) in ((a, b, c, b + 0.05), (a, d - 0.05, c, d), (a, b, a + 0.05, d),
                                      (c - 0.05, b, c, d)):
                 roof.merge(box(u1 - u0, 1.0, v1 - v0, "glass", center=((u0 + u1) / 2, y + 0.5, (v0 + v1) / 2)))
-            roof.merge(box(c - a, 0.12, d - b, "glass", center=((a + c) / 2, y - 0.06, (b + d) / 2)))
+            roof.merge(box(c - a, 0.114, d - b, "glass", center=((a + c) / 2, y - 0.057, (b + d) / 2)))
         else:
-            roof.merge(box(c - a, 0.25, d - b, {"top": "roof_tar", "default": "concrete"},
-                           center=((a + c) / 2, y - 0.125 + 0.13, (b + d) / 2)))
+            roof.merge(box(c - a, 0.244, d - b, {"top": "roof_tar", "default": "concrete"},  # clear of the ceiling
+                           center=((a + c) / 2, y + 0.008, (b + d) / 2)))
     for (a, b, c, d) in ((x0 - T, z0 - T, x1 + T, z0), (x0 - T, z1, x1 + T, z1 + T), (x0 - T, z0, x0, z1),
                          (x1, z0, x1 + T, z1)):
         roof.merge(box(c - a, 0.9, d - b, {"top": "metal", "default": st["outer"][0][0] if

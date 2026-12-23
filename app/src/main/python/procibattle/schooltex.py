@@ -15,13 +15,13 @@ syllables; no real schools, crests or logos.
 import numpy as np
 
 from . import atlas
-from .malltex import SYLLABLES
+from .lettering import ink, made_up_name
 from .noise import fbm, mix, palette, rgb, shade, speckle
 from .urbantex import _fill, _text, _xy
 
 S = atlas.SCHOOL_COLOURS
 SIGN_BANDS = [(0.0, i / 4, 1.0, (i + 1) / 4) for i in range(4)]
-LEVEL_WORDS = ["ELEMENTARY", "MIDDLE SCHOOL", "HIGH SCHOOL", "COLLEGE"]
+LEVEL_WORDS = ["ELEMENTARY", "JUNIOR HIGH", "HIGH SCHOOL", "COLLEGE"]
 _CRAYON = [(220, 40, 40), (250, 170, 20), (250, 220, 40), (60, 170, 60), (40, 110, 220), (140, 70, 180),
            (240, 120, 160), (120, 80, 40)]
 
@@ -36,7 +36,7 @@ def _rect(x, y, x0, y0, x1, y1):
 
 def school_name(rng):
     """An invented place name of two syllables (the school is named for it)."""
-    return "".join(SYLLABLES[int(rng.integers(len(SYLLABLES)))] for _ in range(2))[:6]
+    return made_up_name(rng, 2, 6)
 
 
 def chalkboard(n, rng):
@@ -165,11 +165,11 @@ def periodic_chart(n, rng):
     a letter or two, a title bar."""
     x, y = _xy(n)
     out = _fill(n, (244, 242, 236))
-    out[y < 0.1] = (40, 60, 110)
-    _text(out, "ELEMENTS", (250, 250, 250), 0.5, 0.05, 0.6, 0.06)
+    out[y < 0.115] = (40, 60, 110)
+    _text(out, "ELEMENTS", (250, 250, 250), 0.5, 0.06, 0.8, 0.09)
     cols, rows = 9, 6
     groups = [(240, 160, 160), (240, 210, 140), (180, 220, 160), (160, 200, 240), (210, 180, 240), (230, 230, 230)]
-    letters = "ABCDEFGHIKLMNOPRSTUVXZ"
+    letters = "ABCDEFGHIKLOPRSTUVXZ"       # no M, N or W: the 3 x 5 font draws them too wide for a 6 px cell
     for r in range(rows):
         for c in range(cols):
             if r == 0 and 0 < c < cols - 1 or r in (1, 2) and 1 < c < cols - 2:
@@ -178,9 +178,8 @@ def periodic_chart(n, rng):
             cell = _rect(x, y, u0, v0, u0 + 0.095, v0 + 0.13)
             out[cell] = groups[(c + r * 2) % len(groups)]
             out[cell & (((x - u0) < 0.004) | ((y - v0) < 0.004))] = (90, 90, 96)
-            sym = letters[int(rng.integers(len(letters)))] + ("" if rng.random() < 0.5 else
-                                                              letters[int(rng.integers(len(letters)))].lower())
-            _text(out, sym.upper(), (30, 30, 36), u0 + 0.048, v0 + 0.065, 0.07, 0.06)
+            sym = letters[int(rng.integers(len(letters)))]     # one letter: a cell is too narrow for two
+            _text(out, sym, (30, 30, 36), u0 + 0.05, v0 + 0.068, 0.08, 0.09)
     return out
 
 
@@ -197,13 +196,13 @@ def alphabet_strip(n, rng):
         card = _rect(x, y, u0 + 0.005, v0, u0 + 0.98 / per - 0.005, v0 + 0.225)
         out[card] = (255, 255, 255)
         out[card & ((y - v0) < 0.02)] = _CRAYON[k % 8]
-        _text(out, ch, _CRAYON[(k + 3) % 8], u0 + 0.49 / per, v0 + 0.12, 0.09, 0.16)
+        _text(out, ch, ink(_CRAYON[(k + 3) % 8], (255, 255, 255)), u0 + 0.49 / per, v0 + 0.12, 0.09, 0.16)
     return out
 
 
 def school_sign(n, rng):
     """Four school signs, one per band (SIGN_BANDS): an invented name over
-    ELEMENTARY, MIDDLE SCHOOL, HIGH SCHOOL and COLLEGE, each in its own
+    ELEMENTARY, JUNIOR HIGH, HIGH SCHOOL and COLLEGE, each in its own
     colours, with a crest (a shield and a star) at the left."""
     x, y = _xy(n)
     out = _fill(n, (30, 30, 30))
@@ -221,8 +220,8 @@ def school_sign(n, rng):
         ang = np.arctan2(y - cy, x - 0.1)
         star = np.hypot(x - 0.1, y - cy) < 0.025 * (0.6 + 0.4 * np.cos(ang * 5))
         out[star & region] = bg
-        _text(out, school_name(rng), fg, 0.58, cy - 0.045, 0.74, 0.11)
-        _text(out, LEVEL_WORDS[i], fg, 0.58, cy + 0.07, 0.74, 0.08)
+        _text(out, school_name(rng), fg, 0.58, cy - 0.047, 0.74, 0.095)    # clear of the rules and each other
+        _text(out, LEVEL_WORDS[i], fg, 0.58, cy + 0.055, 0.74, 0.08)
     return out
 
 
@@ -258,13 +257,13 @@ def scoreboard(n, rng):
     out = _fill(n, (18, 18, 20))
     out[(x < 0.02) | (x > 0.98) | (y < 0.03) | (y > 0.97)] = (180, 180, 186)
     _text(out, "HOME", (250, 250, 250), 0.2, 0.15, 0.3, 0.1)
-    _text(out, "GUEST", (250, 250, 250), 0.8, 0.15, 0.3, 0.1)
+    _text(out, "GUEST", (250, 250, 250), 0.78, 0.15, 0.36, 0.1)
     h, g = int(rng.integers(10, 80)), int(rng.integers(10, 80))
     _text(out, f"{h:02d}", (250, 50, 40), 0.2, 0.5, 0.3, 0.35)
     _text(out, f"{g:02d}", (250, 50, 40), 0.8, 0.5, 0.3, 0.35)
     _text(out, f"{int(rng.integers(1, 15)):02d}:{int(rng.integers(0, 60)):02d}", (250, 180, 40), 0.5, 0.32,
-          0.3, 0.14)
-    _text(out, "PERIOD", (250, 250, 250), 0.5, 0.75, 0.24, 0.06)
+          0.34, 0.14)
+    _text(out, "PERIOD", (250, 250, 250), 0.5, 0.75, 0.42, 0.09)
     out[np.hypot(x - 0.5, y - 0.86) < 0.04] = (250, 50, 40)
     return out
 

@@ -7,7 +7,9 @@ details (colours, hair, beards, which weapon or hat); parameters fix them.
 Items come from the items kit and hang on the figure's sockets, which stay
 free for more (recipes can hang anything on hand_l, back, hip_r ...).
 Clips: idle, walk, run, attack, hit and die, plus wave, cast or work where
-the archetype suits it.
+the archetype suits it; with moves=True also swim, tread, swim_under, dive,
+ladder_up, ladder_down, ladder_idle, climb_wall, rope, hang, shimmy and
+mantle (figure.MOVE_CLIPS; the moving ones carry their "speed" in m/s).
 """
 
 from .. import atlas, figure
@@ -22,6 +24,10 @@ _EVERYDAY = ["cloth_red", "cloth_blue", "cloth_green", "cloth_white", "cloth_gre
              "cloth_navy", "cloth_maroon", "cloth_orange", "plaid", "knit"]
 _EARTHY = ["cloth_brown", "cloth_tan", "linen", "cloth_olive", "cloth_grey", "suede"]
 _DARK = ["cloth_black", "leather_dark", "cloth_grey", "cloth_navy"]
+
+_ATHLETE = dict(top=["cloth_red", "cloth_blue", "cloth_yellow", "cloth_white"], sleeves=["none", "short"],
+                bottom=["cloth_black", "cloth_navy"], legs="shorts", shoes=["cloth_white", "plastic_grey"],
+                hats=["cap", None], hair=["short", "ponytail", "buzz", "bun"], bodies=["slender", "broad"])
 
 # An archetype: Look fields (a list means "pick one"), plus
 #   extras [(piece, material or list, chance)], hats [headwear or None],
@@ -103,6 +109,10 @@ ARCHETYPES = {
                            beard=0.3, hair=["long", "bun", "short"],
                            tools={"hand_r": ("items/tool", ["mortar", "herb_knife"]),
                                   "hip_l": ("items/gear", ["pouch"])}, clips=["grind", "stir", "plant"]),
+        "bard": dict(top=["cloth_green", "cloth_maroon", "cloth_blue", "cloth_purple"], bottom=_EARTHY, shoes="leather",
+                     boots=0.5, extras=[("cape", ["cloth_red", "cloth_green", "cloth_maroon"], 0.6),
+                                        ("belt", "leather_dark", 1.0)], hats=["hood", None, None],
+                     tools={"front": ("instruments/held", ["lute"])}, clips=["strum", "shake", "wave"]),
         "healer": dict(top=["cloth_white", "linen"], skirt="robe",
                        extras=[("sash", ["cloth_red", "medic_cross"], 0.6), ("belt", "rope", 1.0)],
                        hats=["hood", None], hair=["long", "bun", "short"],
@@ -133,9 +143,45 @@ ARCHETYPES = {
                                                      ("coat", ["cloth_grey", "cloth_black", "cloth_navy"], 0.4)],
                        skirt=[None, "skirt"], skirt_mat=["cloth_grey", "cloth_black"],
                        tools={"hand_l": ("items/magic", ["tome"])}, clips=["wave"]),
-        "athlete": dict(top=["cloth_red", "cloth_blue", "cloth_yellow", "cloth_white"], sleeves=["none", "short"],
-                        bottom=["cloth_black", "cloth_navy"], legs="shorts", shoes=["cloth_white", "plastic_grey"],
-                        hats=["cap", None], hair=["short", "ponytail", "buzz", "bun"], bodies=["slender", "broad"]),
+        "guitarist": dict(top=["cloth_black", "denim", "cloth_grey", "plaid"], sleeves=["short", "none", "long"],
+                          bottom=["denim", "cloth_black"], shoes=["leather_dark", "cloth_white"], hats=[None, "beanie"],
+                          hair=["long", "short", "ponytail"],
+                          tools={"front": ("instruments/held", ["guitar", "electric_guitar", "bass_guitar"])},
+                          clips=["strum"]),
+        "drummer": dict(top=["cloth_black", "cloth_white", "cloth_red"], sleeves=["none", "short"],
+                        bottom=["denim", "cloth_black"], shoes="cloth_white",
+                        tools={"hand_r": ("instruments/held", ["drumstick"]),
+                               "hand_l": ("instruments/held", ["drumstick"])}, clips=["drum"]),
+        "marching_drummer": dict(top=["cloth_red", "cloth_navy", "cloth_white"], sleeves="long",
+                                 bottom=["cloth_black", "cloth_navy", "cloth_white"], shoes="leather_dark",
+                                 extras=[("belt", "cloth_white", 1.0)], hats=["police_cap", None],
+                                 tools={"front": ("instruments/held", ["marching_drum"]),
+                                        "hand_r": ("instruments/held", ["drumstick"]),
+                                        "hand_l": ("instruments/held", ["drumstick"])}, clips=["march_drum"]),
+        "accordionist": dict(top=["cloth_white", "plaid", "knit"], bottom=["cloth_black", "cloth_brown"],
+                             shoes="leather_dark", extras=[("vest", ["cloth_black", "cloth_red"], 0.7)],
+                             hats=["cap", None], tools={"front": ("instruments/held", ["accordion"])},
+                             clips=["squeeze"]),
+        "horn_player": dict(top=["cloth_white", "cloth_navy", "cloth_black"], bottom=["cloth_black", "cloth_navy"],
+                            shoes="leather_dark", extras=[("tie", ["cloth_black", "cloth_red"], 0.6)],
+                            tools={"hand_r": ("instruments/held", ["trumpet"])}, clips=["horn"]),
+        "pianist": dict(top="cloth_white", bottom="cloth_black", shoes="leather_dark",
+                        extras=[("coat", "cloth_black", 0.7), ("tie", ["cloth_black", "cloth_red"], 0.6)],
+                        skirt=[None, "skirt"], skirt_mat=["cloth_black"], clips=["keys_seated", "keys"]),
+        "athlete": dict(_ATHLETE, clips=["kick", "throw", "shoot", "dribble", "lift", "board"]),
+        "batter": dict(_ATHLETE, sleeves=["short", "long"], legs=["knee", "long"], hats=["cap"],
+                       tools={"hand_r": ("sportsgear/held", ["bat"])}, clips=["bat_swing", "throw"]),
+        "tennis_player": dict(_ATHLETE, top=["cloth_white", "cloth_yellow", "cloth_teal"], hats=["cap", None],
+                              tools={"hand_r": ("sportsgear/held", ["racket"])}, clips=["forehand", "throw"]),
+        "hockey_player": dict(_ATHLETE, sleeves=["long"], legs="long", gloves="leather_dark", hats=[None],
+                              tools={"hand_r": ("sportsgear/held", ["hockey_stick"])}, clips=["slapshot"]),
+        "footballer": dict(_ATHLETE, hats=[None], clips=["kick", "throw", "dribble"]),
+        "hooper": dict(_ATHLETE, sleeves=["none"], hats=[None], bodies=["slender"], clips=["dribble", "shoot"]),
+        "skater": dict(_ATHLETE, top=["cloth_grey", "cloth_black", "cloth_teal", "denim"], sleeves=["short", "long"],
+                       legs=["long", "knee"], bottom=["denim", "cloth_black"], hats=["beanie", "cap", None],
+                       clips=["board"]),
+        "lifter": dict(_ATHLETE, sleeves=["none"], bodies=["broad", "heavy"], hair=["buzz", "bald", "short"],
+                       clips=["lift"]),
         "soldier": dict(top="camo_cloth", bottom="camo_cloth", shoes="leather_dark", boots=0.45, gloves="leather_dark",
                         extras=[("belt", "canvas", 1.0), ("vest", "canvas", 0.5), ("knee_pads", "rubber", 0.5)],
                         hats=["cap", "beanie"], tools={"back": ("items/gear", ["backpack", "bedroll"])},
@@ -220,6 +266,7 @@ PARAMS = {
     "hair_colour": Param("random", choices=_CHOICE + list(atlas.HAIRS), doc="hair colour"),
     "face": Param("random", choices=_CHOICE + ["calm", "expressive"], doc="which of the style's faces"),
     "armed": Param(True, doc="carry the archetype's weapons and shield"),
+    "moves": Param(False, doc="also give the swim, ladder, climb and ledge clips (figure.MOVE_CLIPS)"),
 }
 
 
@@ -255,7 +302,7 @@ def look_for(kit, variant, seed=0, style="stylized", skin="random", hair="random
 
 def _builder(kit):
     def build(variant, seed=0, style="stylized", size=1.0, body="random", skin="random", hair="random",
-              hair_colour="random", face="random", armed=True):
+              hair_colour="random", face="random", armed=True, moves=False):
         a = ARCHETYPES[kit][variant]
         if body == "random":
             body = H.rng_for("characters-body", kit, variant, seed).pick(a.get("bodies", figure.BODIES))
@@ -271,14 +318,15 @@ def _builder(kit):
 def _clips(kit):
     build = _builder(kit)
 
-    def clips(variant, seed=0, **params):
+    def clips(variant, seed=0, moves=False, **params):
         m = build(variant, seed, **params)
-        return figure.clips(m, figure.BASE_CLIPS + ARCHETYPES[kit][variant].get("clips", []))
+        extra = figure.MOVE_CLIPS if moves else []
+        return figure.clips(m, figure.BASE_CLIPS + ARCHETYPES[kit][variant].get("clips", []) + extra)
     return clips
 
 
-_DOCS = {"fantasy": "knights, guards, archers, mages, rogues, clerics, barbarians and townsfolk",
-         "modern": "civilians, workers, police, medics, chefs, office staff, athletes and soldiers",
+_DOCS = {"fantasy": "knights, guards, archers, mages, rogues, clerics, barbarians, bards and townsfolk",
+         "modern": "civilians, workers, police, medics, chefs, office staff, musicians, athletes, players and soldiers",
          "western": "cowboys, sheriffs, outlaws, ranchers, prospectors and townsfolk",
          "cyber": "netrunners, street samurai, corpos, punks, medtechs and enforcers",
          "body": "an undressed figure to dress yourself with recipes"}

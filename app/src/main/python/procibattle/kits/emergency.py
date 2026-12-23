@@ -1245,6 +1245,8 @@ def _bay_fronts(m, p, st, meta, dead):
             mesh.merge(box(bx1 - bx0, g - open_h, T, FACES.get(face, face),
                            center=((bx0 + bx1) / 2, open_h + (g - open_h) / 2, zf + s * T / 2)))
             for xp in (bx0, bx1):
+                if k and xp == bx0 and abs(bx0 - (p.x(meta["bays"][k - 1][1] - 1) + C / 2)) < 1e-6:
+                    continue  # the pier between two bays is already up
                 mesh.merge(box(0.6, open_h, T, FACES.get(face, face), center=(xp, open_h / 2, zf + s * T / 2)))
                 asm.box_collider(m, "bay_fronts", (xp - 0.3, 0.0, min(zf, zf + s * T)), (xp + 0.3, open_h,
                                                                                            max(zf, zf + s * T)))

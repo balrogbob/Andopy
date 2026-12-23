@@ -285,6 +285,17 @@ A place on a wall or door moves to the nearest free tile. Scripts get `on_start(
 `game.win_game(text)`. Bramblereach (`bramble`) is the preset; `rpg2d.build_world(st)` gives the world with
 the places on it, without a window.
 
+## Titans
+
+`andopy_gui.maker.titan_play` walks the decks of a kaiju-class titan and pilots it. `Command(view, ui,
+titan="warden", seed=0, start="aboard")` (titan: bastion, paladin, warden, seraph, ark or drake; run it with
+`gl.run(view, cmd.frame)`). Aboard is a maker project (`aboard_project(titan, seed)`): one third-person level
+per deck of procibattle's `walkable/titan` (bridge, war room, weapons control, mess hall, quarters, medbay, head,
+engineering), a `lift` in each lift car, crew at their posts and a `seat` on the command chair. USE on the
+chair hands over to the pilot: the titan on open hills, a chase view or the view from its bridge (V); W/S walk,
+A/D turn, Space or FIRE fires at waves of walkers, F or STAND gets up again, by the chair on the bridge.
+Example: `ironvale_watch.py`.
+
 ## Space games
 
 Mode `"space"` flies a ship between star systems (`andopy_gui.maker.space_play`; the format and galaxy are
@@ -433,6 +444,10 @@ Each kind has these props (`project.ENTITY_KINDS` has the defaults):
   `station`: station, lit, recipes (see Work above)
 - `machine`: machine, recipe; `belt`: length, fast; `rail`: length; `cart`: auto (see Factory above)
 - `shipyard`: refit, sells, max_tier, dock (see Ships above)
+- `lift`: stops (level names; empty for every level), labels ({level: button text}), prompt. USE asks which
+  level and goes there with `game.travel(level)`, keeping the player as they are (a turbolift, a lift)
+- `seat`: to, text. USE calls `game.on_seat(seat)` when the game sets it (titan_play takes the controls);
+  otherwise it exits to `to` (empty: says `text`)
 
 ## Scripts
 
@@ -467,7 +482,17 @@ def on_start(game): game.say("Find the lever.")
 def on_level(game, level): ...        # each level (level.name, level.floor(pos), level.anchor("far"))
 def on_update(game, dt): ...          # every frame
 def on_won(game): ...
+def on_save(game): return {"count": 3}    # plain data to keep in the player's saved game, beside game.flags
+def on_load(game, data): ...              # that data, when they continue
 ```
+
+Games save themselves (every 30 seconds, on a new level and on leaving) and offer Continue on the title
+screen; `"saves": false` in game.json turns it off. The player, foes, chests, drops, doors, objectives,
+`flags`, factories, dug blocks and a behaviour's plain attributes come back by themselves. State a script
+keeps anywhere else (a module's variables) needs `on_save` and `on_load`. In a game of your own use
+`from andopy_gui import saves`: `slot = saves.Slot("mygame")`, `slot.write(data, "Level 3")`, `slot.read()`
+(None without a save), `slot.clear()`, and `saves.menu(slot)` in a title window, which returns "continue",
+"new" or None.
 
 Behaviour hooks: `start()`, `update(dt)`, `use(by)`, `touched(by)`, `hurt(amount, by)`, `died()`. Their
 fields are `game`, `id`, `name`, `kind`, `props` (a copy), `pos` (numpy), `yaw`, `health`, `alive`,
@@ -491,7 +516,8 @@ fields are `game`, `id`, `name`, `kind`, `props` (a copy), `pos` (numpy), `yaw`,
 - `play(sound, volume, pitch, at=pos)`, with procibattle sounds such as coin, door_creak, sword_hit,
   level_up, explosion and amb_*.
 - `effect(name, pos, size)`: explosion, smoke, sparks, fire, impact, dust, debris, splash.
-- `exit_to(level_name or "next" or "win")`, `win(text)` and `lose(text)`.
+- `exit_to(level_name or "next" or "win")`, `travel(level_name or index)` (no screen between), `win(text)`
+  and `lose(text)`.
 - `flags`: a dict kept across levels, for quest state.
 - `player`: health, max_health, gold, keys (a set), items, pos, yaw, alive.
 - `entities`

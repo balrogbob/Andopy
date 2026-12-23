@@ -27,6 +27,10 @@ flute, fiddle, drone, bells, hand drums) and their own pair of layers:
 
     song = music.compose_mood("tavern", seed=2)
     loops = music.render_layers(song)            # {'quiet': ..., 'lively': ...}
+
+One note at a time, for an instrument a character plays (procibattle.kits.instruments names the voice in
+each model's meta["music"]): music.note("piano", 64, 0.5) -> mono samples. VOICES adds piano, guitar,
+an overdriven e_guitar, pluck_bass, organ, clarinet and mallet to the voices above; DRUMS lists the hits.
 """
 
 import math
@@ -598,7 +602,69 @@ def _voice(instrument, pitch, seconds, vel, rng):
         x += 0.4 * np.sin(2 * np.pi * np.cumsum(fr * 1.5) / RATE) * np.exp(-t * 3)
         x += rng.standard_normal(n) * np.exp(-t * 40) * 0.3
         return x * vel * 0.8
+    if instrument == "piano":
+        n = int((seconds + 0.8) * RATE)
+        t = np.arange(n) / RATE
+        # struck strings: bright at first, upper partials (slightly sharp) dying faster; low notes ring longer
+        x = np.zeros(n)
+        ring = 0.8 + 3.0 * 2 ** (-(pitch - 48) / 24)
+        k = 1
+        while k * f < RATE * 0.45 and k <= 14:
+            fk = k * f * math.sqrt(1 + 0.0004 * k * k)
+            x += (1 / k ** 1.3) * np.sin(2 * np.pi * fk * t + rng.random() * 6.283) * np.exp(-t * (1 + k * 0.7) / ring)
+            k += 1
+        x += _fft_lowpass(rng.standard_normal(n), 3000) * np.exp(-t * 80) * 0.15  # the hammer
+        release = np.clip((seconds + 0.8 - t) / 0.3, 0, 1)
+        return x * np.clip(t / 0.002, 0, 1) * release * vel * 0.5
+    if instrument in ("guitar", "e_guitar", "pluck_bass"):
+        n = int((seconds + 0.4) * RATE)
+        if instrument == "pluck_bass":
+            x = _additive(f, n, lambda k: abs(math.sin(math.pi * k * 0.25)) / k ** 1.2, lambda k: 1.5 + k * 2.0)
+            return np.tanh(x * 1.4) * _adsr(n, 0.004, 0.9, 0.35, 0.06) * vel * 0.65
+        x = _additive(f, n, lambda k: abs(math.sin(math.pi * k * 0.13)) / k ** 0.9, lambda k: 1.0 + k * 1.6,
+                      detune=0.0015, rng=rng)
+        if instrument == "e_guitar":  # an overdriven amp
+            x = _fft_lowpass(np.tanh(x * 6.0), 3200) * 0.8
+            return x * _adsr(n, 0.003, 1.5, 0.6, 0.08) * vel * 0.4
+        return x * _adsr(n, 0.002, 1.2, 0.0, 0.1) * vel * 0.55
+    if instrument == "organ":
+        n = int((seconds + 0.08) * RATE)
+        # drawbars: the fundamental with an octave, a twelfth and two octaves up
+        x = _additive(f, n, lambda k: {1: 1.0, 2: 0.6, 3: 0.45, 4: 0.35, 8: 0.15}.get(k, 0.0), vibrato=0.003, rng=rng)
+        return x * _adsr(n, 0.01, 0.1, 1.0, 0.06) * vel * 0.35
+    if instrument == "clarinet":
+        n = int((seconds + 0.12) * RATE)
+        x = _additive(f, n, lambda k: (1 / k) if k % 2 else 0.04 / k, vibrato=0.003, rng=rng)
+        breath = _fft_lowpass(rng.standard_normal(n), min(f * 2, 6000)) * 0.04
+        return (np.tanh(x * 1.3) + breath) * _adsr(n, 0.04, 0.2, 0.85, 0.1) * vel * 0.4
+    if instrument == "mallet":  # a xylophone bar: a short, woody partial at four times the note
+        n = int((seconds + 0.5) * RATE)
+        t = np.arange(n) / RATE
+        x = np.sin(2 * np.pi * f * t) * np.exp(-t * 7) + 0.4 * np.sin(2 * np.pi * f * 3.93 * t) * np.exp(-t * 18)
+        return x * np.clip(t / 0.001, 0, 1) * vel * 0.55
     raise ValueError(instrument)
+
+
+# every melodic voice _voice() plays, and every drum _drum() hits (for note() and the instruments kit)
+VOICES = ["pad", "arp", "bass_soft", "bass_pulse", "bass_drive", "strings", "lead", "stabs", "harp", "lute", "flute",
+          "fiddle", "drone", "bell", "timpani", "piano", "guitar", "e_guitar", "pluck_bass", "organ", "clarinet",
+          "mallet"]
+DRUMS = ["kick", "snare", "hat", "open_hat", "tom_low", "tom_high", "crash", "frame_low", "frame_high", "shaker"]
+
+
+def note(voice, pitch=60, seconds=0.5, velocity=0.8, seed=0):
+    """One note as mono float samples at RATE, for a game to play when a character plays an instrument:
+    a VOICES name with a MIDI pitch (60 = middle C), or a DRUMS name (pitch is ignored). The sound
+    rings on past `seconds` (a plucked or struck note's own decay). Needs numpy."""
+    from .noise import rng_for
+    rng = rng_for("note", voice, pitch, seed)
+    if voice in DRUMS:
+        x = _drum(voice, velocity, rng)
+    elif voice in VOICES:
+        x = _voice(voice, pitch, seconds, velocity, rng)
+    else:
+        raise ValueError(f"unknown voice {voice!r}: use one of {VOICES + DRUMS}")
+    return x.astype("float32")
 
 
 def _drum(name, vel, rng):

@@ -16,8 +16,9 @@ import random
 
 from .. import signs
 from ..mesh import (Mesh, Model, box, compose, cross, cylinder, extrude, flat_poly, normalize, prism, rot_x,
-                    sphere, translate, wall)
+                    scale, sphere, translate, wall)
 from ..props import displace
+from . import vehicles as V
 from ..registry import register
 
 FLOOR_H = 3.2
@@ -367,7 +368,7 @@ def _emergency(model, body, variant, length, width, top, c0, c1, cab_h, paint, p
                                center=(sx * (hw + 0.02), top + locker_h / 2 + 0.05, z)))
         _livery(body, hw + 0.02, top - 0.25, -hl + 0.2, hl - 0.4, 0.3, checks)
         for sx in (-1, 1):     # the crew cab doors' word boards
-            decal(body, (sx * (hw + 0.015), top + 0.4, (c0 + c1) / 2), (0.0, 0.0, -sx), c1 - c0 - 0.3, 0.42,
+            decal(body, (sx * (hw + 0.024), top + 0.4, (c0 + c1) / 2), (0.0, 0.0, -sx), c1 - c0 - 0.3, 0.42,
                   "livery", LIVERY[words])
         if variant == "fire_engine":
             mid = -hl + (hl + c0) * 0.55
@@ -415,6 +416,126 @@ def _emergency(model, body, variant, length, width, top, c0, c1, cab_h, paint, p
     return extra
 
 
+# what the garage kit's wheels and panes are made of, in the urban atlas
+_URBAN_OF = {"tyre_road": "tyre", "tyre_knobby": "tyre", "chrome": "metal", "brushed_alu": "metal",
+             "disc_brake": "gunmetal", "steel": "metal"}
+
+
+def _urban(mesh):
+    mesh.tris = [t[:6] + (_URBAN_OF.get(t[6], t[6]),) for t in mesh.tris]
+    return mesh
+
+
+def _span(prof, z):
+    """(lowest, highest) y of the convex side profile at z."""
+    ys = []
+    for (z0, y0), (z1, y1) in zip(prof, prof[1:] + prof[:1]):
+        if min(z0, z1) - 1e-9 <= z <= max(z0, z1) + 1e-9 and abs(z1 - z0) > 1e-9:
+            ys.append(y0 + (y1 - y0) * (z - z0) / (z1 - z0))
+        elif abs(z1 - z0) <= 1e-9 and abs(z - z0) < 1e-9:
+            ys += [y0, y1]
+    return min(ys), max(ys)
+
+
+def _lower_body(body, prof, width, paint, wheels, panel=0.26):
+    """The body below the windows: a narrower tub down the middle (its sides
+    dark, the inside of the wheel wells) and a side panel each side cut in
+    vertical strips, each strip's bottom lifted over the wheel arches."""
+    hw = width / 2
+    inner = width - 2 * panel
+    body.merge(extrude(prof, inner, {"default": paint, "left": "rubber", "right": "rubber"}))
+    z_lo, z_hi = min(z for z, _ in prof), max(z for z, _ in prof)
+    cuts = {z for z, _ in prof}
+    arches = []
+    for zw, r in wheels:
+        ra = r + 0.07
+        arches.append((zw, ra))
+        for k in range(13):
+            cuts.add(zw - ra + 2 * ra * k / 12)
+    cuts = sorted(z for z in cuts if z_lo - 1e-9 <= z <= z_hi + 1e-9)
+
+    def bottom(z):
+        y = _span(prof, z)[0]
+        for zw, ra in arches:
+            if abs(z - zw) < ra:
+                y = max(y, r_axle + math.sqrt(max(ra * ra - (z - zw) ** 2, 0.0)))
+        return y
+    r_axle = wheels[0][1] if wheels else 0.0
+    for za, zb in zip(cuts, cuts[1:]):
+        if zb - za < 1e-4:
+            continue
+        ya0, ya1 = bottom(za), _span(prof, za)[1]
+        yb0, yb1 = bottom(zb), _span(prof, zb)[1]
+        if ya1 - ya0 < 0.02 or yb1 - yb0 < 0.02:
+            continue
+        strip = [(za, ya0), (zb, yb0), (zb, yb1), (za, ya1)]
+        for sx in (-1, 1):
+            body.merge(extrude(strip, panel, {"default": paint, "bottom": "rubber",
+                                              ("right" if sx > 0 else "left"): "rubber"},
+                               x_center=sx * (hw - panel / 2)))
+
+
+def _slope_pane(a, b, x0, x1, mat, inset=0.06, out=1.0):
+    """A pane on the sloped face from a = (z, y) to b = (z, y), across x0..x1, inset from its edges."""
+    (za, ya), (zb, yb) = a, b
+    L = math.hypot(zb - za, yb - ya)
+    t = inset / L
+    pa = (za + (zb - za) * t, ya + (yb - ya) * t)
+    pb = (zb - (zb - za) * t, yb - (yb - ya) * t)
+    n = (0.0, (zb - za) / L * out, -(yb - ya) / L * out)
+    if n[1] < 0:
+        n = tuple(-c for c in n)
+    pts = [(x0, pa[1], pa[0]), (x1, pa[1], pa[0]), (x1, pb[1], pb[0]), (x0, pb[1], pb[0])]
+    return V._pane(pts, mat, n)
+
+
+def _cabin(body, c0, c1, top, cab_h, w, rake, paint, pillars=1):
+    """The cabin: a painted shell with the windscreen, back light and side
+    windows as panes set on it, divided by `pillars` door pillars."""
+    f_top, b_top = c1 - rake * 0.9, c0 + rake * 0.6
+    cab = [(c0, top), (c1, top), (f_top, top + cab_h), (b_top, top + cab_h)]
+    body.merge(extrude(cab, w, paint))
+    hw = w / 2
+    body.merge(_slope_pane((c1, top + 0.04), (f_top, top + cab_h), -hw + 0.07, hw - 0.07, "glass"))
+    body.merge(_slope_pane((c0, top + 0.04), (b_top, top + cab_h), -hw + 0.08, hw - 0.08, "glass"))
+    y0, y1 = top + 0.07, top + cab_h - 0.06
+    za, zb = c0 + 0.08, c1 - 0.08
+    edges = [za + (zb - za) * k / (pillars + 1) for k in range(pillars + 2)]
+    for sx in (-1, 1):
+        for k, (e0, e1) in enumerate(zip(edges, edges[1:])):
+            g0 = e0 + (0.04 if k else 0.0)
+            g1 = e1 - (0.04 if k < pillars else 0.0)
+            # follow the rake at the two ends
+            lean_b = rake * 0.6 * (y1 - top) / cab_h if k == 0 else 0.0
+            lean_f = rake * 0.9 * (y1 - top) / cab_h if k == pillars else 0.0
+            pts = [(sx * hw, y0, g0), (sx * hw, y0, g1), (sx * hw, y1, g1 - lean_f), (sx * hw, y1, g0 + lean_b)]
+            body.merge(V._pane(pts if sx > 0 else pts[::-1], "glass", (sx, 0.0, 0.0)))
+    for sx in (-1, 1):  # door mirrors
+        body.merge(box(0.05, 0.1, 0.06, paint, center=(sx * (hw + 0.06), top + 0.08, c1 - 0.15)))
+        body.merge(box(0.12, 0.11, 0.1, paint, center=(sx * (hw + 0.14), top + 0.12, c1 - 0.18)))
+
+
+def _front_and_back(body, hl, hw, low, top, nose, tail, variant):
+    """Lamps and grille as panes on the nose and tail, rounded bumpers, door handles."""
+    face_f, face_b = top - nose * 0.6, top - tail * 0.6
+    y_l = min(face_f - 0.14, top - 0.2)
+    for sx in (-1, 1):
+        body.merge(V._front_pane(hl, sx * (hw - 0.42), sx * (hw - 0.1), y_l - 0.08, y_l + 0.06, "lamp_white"))
+        body.merge(V._front_pane(-hl, sx * (hw - 0.4), sx * (hw - 0.1), face_b - 0.2, face_b - 0.05, "lamp_red",
+                                 s=-1))
+        body.merge(V._front_pane(hl, sx * (hw - 0.1), sx * (hw - 0.04), y_l - 0.08, y_l + 0.06, "lamp_amber"))
+    body.merge(V._front_pane(hl, -hw + 0.5, hw - 0.5, y_l - 0.14, y_l + 0.05, "grille"))
+    for z, s in ((hl, 1), (-hl, -1)):  # bumpers: a bar with rounded ends
+        y = low + 0.14
+        body.merge(box(2 * hw - 0.2, 0.17, 0.14, "gunmetal", center=(0.0, y, z + s * 0.05)))
+        for sx in (-1, 1):
+            body.merge(cylinder(0.085, 0.085, 0.158, "gunmetal", 8, "y", (sx * (hw - 0.1), y, z + s * 0.035)))
+    if variant not in ("bus", "school_bus"):
+        for sx in (-1, 1):
+            for z in (0.15, -0.9):
+                body.merge(box(0.03, 0.03, 0.14, "metal", center=(sx * (hw + 0.015), top - 0.12, z)))
+
+
 def car(variant="sedan", seed=0, lights=0):
     """variants: sedan, hatchback, taxi, van, pickup, bus, school_bus, truck (box truck); and the
     emergency ones: ambulance, fire_engine, ladder_truck (its ladder a part), police_car, police_van
@@ -437,14 +558,20 @@ def car(variant="sedan", seed=0, lights=0):
     # lower body: a side profile extruded across the car, with a sloped nose and tail
     nose, tail = (0.35, 0.25) if variant not in ("bus", "school_bus", "van", "truck", "ambulance", "fire_engine",
                                                  "ladder_truck", "police_van") else (0.12, 0.05)
-    prof = [(-hl, floor + 0.1), (-hl + 0.1, floor), (hl - 0.1, floor), (hl, floor + 0.1),
+    low = wr * 0.32  # the sills ride low; the wheels show through arches cut in the side panels
+    prof = [(-hl, low + 0.16), (-hl + 0.12, low), (hl - 0.14, low), (hl, low + 0.18),
             (hl, top - nose * 0.6), (hl - nose, top), (-hl + tail, top), (-hl, top - tail * 0.6)]
-    body.merge(extrude(prof, width, paint))
+    axles = {"f": hl - 2.2, "r": -hl + 2.8} if variant in ("bus", "school_bus") else {"f": base / 2, "r": -base / 2}
+    if variant == "ladder_truck":      # a tandem at the back
+        axles = {"f": base / 2, "r": -base / 2 + 0.65, "t": -base / 2 - 0.65}
+    elif variant == "fire_engine":
+        axles = {"f": hl - 1.55, "r": -base / 2 - 0.4}
+    _lower_body(body, prof, width, paint, [(z, wr) for z in axles.values()])
     if variant in ("bus", "school_bus"):  # a band of windows between painted strips
         mid = (c0 + c1) / 2
         body.merge(box(width - 0.04, cab_h * 0.55, c1 - c0 - 0.2, "glass", center=(0.0, top + cab_h * 0.35, mid)))
-        body.merge(box(width, cab_h * 0.25, c1 - c0, paint, center=(0.0, top + cab_h * 0.06, mid)))
-        body.merge(box(width, cab_h * 0.2, c1 - c0, paint, center=(0.0, top + cab_h * 0.72, mid)))
+        body.merge(box(width + 0.012, cab_h * 0.25, c1 - c0 + 0.012, paint, center=(0.0, top + cab_h * 0.06, mid)))
+        body.merge(box(width + 0.012, cab_h * 0.2, c1 - c0 + 0.012, paint, center=(0.0, top + cab_h * 0.72, mid)))
         if variant == "school_bus":   # black rub rails down the sides, a bonnet in front of the cab
             for y in (floor + 0.35, top - 0.15):
                 body.merge(box(width + 0.04, 0.08, length - 0.3, "car_black", center=(0.0, y, 0.0)))
@@ -454,10 +581,8 @@ def car(variant="sedan", seed=0, lights=0):
                   signs.BILLBOARD_HALVES[rng.randrange(2)])
     else:  # the cabin: a trapezoid profile, glass all round under a painted roof
         rake = 0.35 if variant in ("sedan", "taxi", "hatchback", "pickup", "police_car") else 0.12
-        cab = [(c0, top), (c1, top), (c1 - rake * 0.9, top + cab_h), (c0 + rake * 0.6, top + cab_h)]
-        body.merge(extrude(cab, width - 2 * inset, {"default": "glass", "top": paint}))
-        body.merge(box(width - 2 * inset - 0.02, 0.06, (c1 - c0) - rake * 1.5 - 0.05, paint,
-                       center=(0.0, top + cab_h + 0.03, (c0 + c1) / 2 - rake * 0.15)))
+        _cabin(body, c0, c1, top, cab_h, width - 2 * inset, rake, paint,
+               pillars=2 if variant in ("sedan", "taxi", "police_car") else 1 if variant != "pickup" else 0)
     if variant == "pickup":  # an open bed behind the cab
         for x in (-hw + 0.05, hw - 0.05):
             body.merge(box(0.1, 0.45, hl + c0 - 0.15, paint, center=(x, top + 0.22, (-hl + c0) / 2)))
@@ -474,23 +599,19 @@ def car(variant="sedan", seed=0, lights=0):
         body.merge(box(0.6, 0.18, 0.25, "shop_sign", center=(0.0, top + cab_h + 0.15, (c0 + c1) / 2)))
     extra = _emergency(model, body, variant, length, width, top, c0, c1, cab_h, paint, lights) \
         if variant in SERVICE else []
-    for sx in (-1, 1):  # head and tail lights
-        decal(body, (sx * (hw - 0.3), top - 0.22, hl + 0.01), (1.0, 0.0, 0.0), 0.35, 0.14, "lamp_white")
-        decal(body, (sx * (hw - 0.25), top - 0.2, -hl - 0.01), (-1.0, 0.0, 0.0), 0.3, 0.14, "lamp_red")
-    for z in (hl, -hl):  # bumpers
-        body.merge(box(width + 0.04, 0.18, 0.14, "gunmetal", center=(0.0, floor + 0.12, z)))
+    _front_and_back(body, hl, hw, low, top, nose, tail, variant)
     model.add("body", body)
     for name, mesh, at in extra:
         model.add(name, mesh, at, parent="body")
-    axles = {"f": hl - 2.2, "r": -hl + 2.8} if variant in ("bus", "school_bus") else {"f": base / 2, "r": -base / 2}
-    if variant == "ladder_truck":      # a tandem at the back
-        axles = {"f": base / 2, "r": -base / 2 + 0.65, "t": -base / 2 - 0.65}
-    elif variant == "fire_engine":
-        axles = {"f": hl - 1.55, "r": -base / 2 - 0.4}
+    big = wr >= 0.45
+    tw = 0.3 if big else 0.22
     for side, zs in axles.items():
-        for xs, lr in ((hw - 0.18, "l"), (-hw + 0.18, "r")):
-            wheel = cylinder(wr, wr, 0.24, "rubber", 10, "x", (0.0, 0.0, 0.0), cap_mats=("metal", "metal"))
-            model.add(f"wheel_{side}{lr}", wheel, (xs, wr, zs), parent="body")
+        for xs, lr in ((hw - tw / 2 - 0.03, "l"), (-hw + tw / 2 + 0.03, "r")):
+            w = V.wheel(wr, tw, "truck" if big else "car", "tyre_road", "chrome", dual=big and side != "f")
+            if xs < 0:  # the right-hand wheels are the left's mirror (a twin's inner tyre inboard)
+                w = w.transformed(scale(-1.0, 1.0, 1.0))
+            # 20-sided: its flat bottom face, not its round radius, sits on the road
+            model.add(f"wheel_{side}{lr}", _urban(w), (xs, wr * math.cos(math.pi / 20), zs), parent="body")
     model.meta["wheels"] = [n for n in model.parts if n.startswith("wheel_")]
     return model
 

@@ -10,8 +10,9 @@ talks you in, and the boats and the mail plane chatter as they go. The menu can 
 Touch: the left thumb is the stick (or the wheel, in a boat); UP and DOWN on the right are the throttle
 (a helicopter's collective); the small arrows at the bottom turn (rudder pedals). AUTO steers for the next
 island (touch the stick to take over again). VIEW changes the camera, II pauses.
-Keys: arrows for the stick, W and S for the throttle, A and D for the pedals, T for AUTO, C for the camera,
-P to pause.
+Keys: arrows for the stick (up climbs, down dives, left and right bank and turn), W and S for the throttle,
+A and D for the pedals, T for AUTO, C for the camera, P to pause. A floatplane lifts off with the up arrow
+once it is fast enough; a held stick is eased so it can't stall or roll the plane over.
 """
 import math
 import random
@@ -83,6 +84,23 @@ def took(key):
         tapped.discard(key)
         return True
     return False
+
+
+def guarded(plane, pitch, roll):
+    """A held stick, eased so it can't stall or spin the plane: the nose comes up no further than the
+    airspeed allows (5 degrees at the stall, 18 with half as much again), dives stop at 25 degrees, and the
+    bank holds at about 40 degrees for a steady turn."""
+    if plane.state in ("parked", "rolling", "landed"):
+        return pitch, roll
+    stall = plane.spec["stall"]
+    allowed = 5.0 + 13.0 * max(0.0, min(1.0, (plane.speed - stall) / (0.5 * stall)))
+    if pitch > 0:
+        pitch = min(pitch, max(0.0, (allowed - plane.pitch) / 6.0))
+    elif pitch < 0 and plane.pitch < -25:
+        pitch = 0.0
+    if roll * plane.roll > 0 and abs(plane.roll) > 40:
+        roll = 0.0
+    return pitch, roll
 
 
 def bearing(dx, dz):
@@ -351,17 +369,21 @@ class Game:
                     if me.state in ("parked", "rolling", "landed") and me.spec["lands_on"] == "water":
                         to = bearing(-p[0], -p[2])               # take off across the open lagoon
                     return craft.autopilot(me, 90.0 if me.cls == "heli" else 120.0, to)
+            # craft keeps compass bearings (a right turn adds to them); on screen +x is to the left of +z,
+            # so right on the stick or the pedals is a negative roll and yaw here
             if me.cls == "heli":
                 me.lift = max(0.0, min(1.0, me.lift + more * 0.45 * dt))
-                return {"pitch": -sy, "roll": sx, "yaw": pedal, "lift": me.lift, "throttle": me.lift}
+                return {"pitch": -sy, "roll": -sx, "yaw": -pedal, "lift": me.lift, "throttle": me.lift}
             me.throttle = max(0.0, min(1.0, me.throttle + more * 0.6 * dt))
-            return {"throttle": me.throttle, "pitch": sy, "roll": sx, "yaw": pedal + (sx if me.state != "flying"
-                                                                                       else 0.0)}
+            # stick up (or the up arrow) lifts the nose: climbs, and lifts off at take-off speed
+            pitch, roll = guarded(me, -sy, -sx)
+            return {"throttle": me.throttle, "pitch": pitch, "roll": roll,
+                    "yaw": -(pedal + (sx if me.state != "flying" else 0.0))}
         if self.auto:                                        # full ahead, easing off to stop at the jetty
             me.throttle = 0.0 if dist < near * 0.5 else min(1.0, 0.25 + dist / 100.0)
             return craft.helm(me, to, me.throttle)
         me.throttle = max(-0.5, min(1.0, me.throttle + more * 0.6 * dt))
-        return {"throttle": me.throttle, "rudder": max(-1.0, min(1.0, sx + pedal))}
+        return {"throttle": me.throttle, "rudder": -max(-1.0, min(1.0, sx + pedal))}
 
     def step(self, dt):
         self.msg_t -= dt
@@ -609,7 +631,7 @@ class Game:
         # an arrow at the top pointing to the island, relative to the nose
         rel = math.radians(to - self.heading())
         cx, cy = w * 0.5, h * 0.09
-        tip = (cx + math.sin(rel) * 26, cy - math.cos(rel) * 26)
+        tip = (cx - math.sin(rel) * 26, cy - math.cos(rel) * 26)     # bearings grow to the left on screen
         dl.add_circle_filled((cx, cy), 32, imgui.color_u32(0, 0, 0, 0.35))
         dl.add_line((cx, cy), tip, imgui.color_u32(1, 0.85, 0.3, 1), 5)
         dl.add_circle_filled(tip, 6, imgui.color_u32(1, 0.85, 0.3, 1))
@@ -620,7 +642,7 @@ class Game:
         dl.add_rect_filled((ox, oy), (ox + size, oy + size), imgui.color_u32(0.05, 0.15, 0.25, 0.55), 8)
 
         def at(x, z):
-            return ox + size / 2 + x * k, oy + size / 2 - z * k
+            return ox + size / 2 - x * k, oy + size / 2 - z * k      # as seen from above: +x on the left
         for isl in self.islands:
             col = imgui.color_u32(1, 0.85, 0.3, 1) if isl.k == self.job["to"] else imgui.color_u32(0.45, 0.7, 0.35, 1)
             dl.add_circle_filled(at(isl.ox, isl.oz), max(4.0, 70 * k), col)

@@ -693,6 +693,32 @@ class Model:
             out.merge(part.mesh, self.world_matrix(name))
         return out
 
+    def drop_duplicates(self):
+        """Remove triangles that repeat one already in the same part (the same
+        corners, facing the same way): two copies of a face flicker against
+        each other. Returns how many went."""
+        gone = 0
+        for part in self.parts.values():
+            seen, keep = set(), []
+            tris = part.mesh.tris
+            try:
+                import numpy
+                corners = numpy.round(numpy.array([t[:3] for t in tris], dtype=float), 5).tolist() if tris else []
+            except ImportError:
+                corners = [[[round(c, 5) for c in p] for p in t[:3]] for t in tris]
+            for t, q in zip(tris, corners):
+                k = [tuple(p) for p in q]
+                i = k.index(min(k))
+                key = tuple(k[i:] + k[:i])
+                if key in seen:
+                    gone += 1
+                    continue
+                seen.add(key)
+                keep.append(t)
+            if gone:
+                part.mesh.tris = keep
+        return gone
+
     def triangle_count(self):
         return sum(len(p.mesh) for p in self.parts.values())
 
