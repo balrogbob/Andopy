@@ -309,7 +309,15 @@ def _find_toolchain():
 
     abi = "%s-%s" % (sys.platform, platform.machine().lower())
     cache = os.environ.get("ANDOPY_CC_CACHE") or os.path.join(os.path.expanduser("~"), ".cache", "andopy", "cc")
-    cmd = shlex.split(os.environ["ANDOPY_CC"]) if os.environ.get("ANDOPY_CC") else None
+    cmd = None
+    if os.environ.get("ANDOPY_CC"):
+        # Windows paths keep their backslashes; quotes around a path with spaces are dropped.
+        windows = os.name == "nt"
+        cmd = [a[1:-1] if windows and len(a) > 1 and a[0] == a[-1] == '"' else a
+               for a in shlex.split(os.environ["ANDOPY_CC"], posix=not windows)]
+        if (windows and os.path.basename(cmd[0]).lower().startswith("andoc")
+                and not any(a.startswith("--target") for a in cmd)):
+            cmd.append("--target=x86_64-windows")  # AndoC built for Windows still defaults to Linux output
     if cmd is None:
         # On a PC: the compiler Python's own extensions are built with (MSVC on Windows), through setuptools.
         try:
@@ -516,7 +524,11 @@ def build(*sources, name=None, opt="-O2", flags=(), defines=None, include_dirs=(
         _forget_others(tc.cache, base, tc.abi, os.path.basename(cached))
     if not os.path.isfile(cached):
         tmp = cached + ".build%d" % os.getpid()
-        cmd = tc.cc + ["-shared", "-fPIC"] + before + srcs + ["-o", tmp] + after
+        args = ["-shared", "-fPIC"] + before + srcs + ["-o", tmp] + after
+        if os.name == "nt":
+            # Windows takes / too, and some compilers (AndoC among them) only split paths on /.
+            args = [a.replace("\\", "/") for a in args]
+        cmd = tc.cc + args
         env = dict(os.environ)
         env.update(tc.env)
         if verbose:

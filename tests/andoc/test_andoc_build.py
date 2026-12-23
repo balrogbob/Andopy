@@ -35,9 +35,9 @@ ANDOPY_EXPORT double dot(const double *a, const double *b, int n) {
     for (int i = 0; i < n; i++) s += a[i] * b[i];
     return s;
 }
-int scaled(int x) { return x * SCALE; }
+ANDOPY_EXPORT int scaled(int x) { return x * SCALE; }
 #ifdef EXTRA
-int extra(void) { return EXTRA; }
+ANDOPY_EXPORT int extra(void) { return EXTRA; }
 #endif
 """
 
@@ -135,7 +135,7 @@ def suite(label, cc, work):
     cwd = os.getcwd()
     os.chdir(project)
     try:
-        inline = andopy_cc.build_string("int twice(int x) { return 2 * x; }", name="twice")
+        inline = andopy_cc.build_string("ANDOPY_EXPORT int twice(int x) { return 2 * x; }", name="twice")
         check(label + ": build_string", inline.twice(21) == 42)
     finally:
         os.chdir(cwd)
@@ -155,14 +155,26 @@ def suite(label, cc, work):
 
 
 def main():
-    if sys.platform.startswith("win"):
-        print("SKIP: host test needs a Unix host")
-        return 0
     work = tempfile.mkdtemp(prefix="andoc-build-")
     try:
-        andoc = build_andoc(work)
-        os.environ["ANDOC_RESOURCE_DIR"] = ANDOC_SRC
-        for label, cc in (("andoc", andoc), ("cc", "cc"), ("setuptools", None)):
+        if sys.platform == "win32":
+            # Windows: a prebuilt andoc.exe (with include/ and lib/ beside it) named by ANDOPY_TEST_ANDOC,
+            # and MSVC through setuptools when it is installed.
+            runs = []
+            if os.environ.get("ANDOPY_TEST_ANDOC"):
+                runs.append(("andoc", '"%s"' % os.environ["ANDOPY_TEST_ANDOC"]))
+            try:
+                andopy_cc._setuptools_compiler()
+                runs.append(("setuptools", None))
+            except Exception as e:
+                print("SKIP setuptools: no compiler (%s)" % str(e).splitlines()[0])
+            if not runs:
+                print("SKIP: set ANDOPY_TEST_ANDOC to andoc.exe, or install MSVC")
+                return 0
+        else:
+            os.environ["ANDOC_RESOURCE_DIR"] = ANDOC_SRC
+            runs = [("andoc", build_andoc(work)), ("cc", "cc"), ("setuptools", None)]
+        for label, cc in runs:
             sub = os.path.join(work, "run-" + label)
             os.makedirs(sub)
             suite(label, cc, sub)

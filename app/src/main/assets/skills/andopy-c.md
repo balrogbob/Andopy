@@ -42,8 +42,8 @@ ANDOPY_EXPORT double dot(const double *a, const double *b, int n) {
   compiler and loads that copy, so run the program once in Andopy before exporting. The copy is for
   the phone's CPU type (arm64-v8a on almost all phones); keep the folder in the project and in Git.
 - On a PC (Andopy for PC), `build()` uses the PC's C compiler (gcc or clang; MSVC on Windows, or
-  `ANDOPY_CC`). MSVC only exports functions marked `ANDOPY_EXPORT` (a macro `build()` defines, empty
-  on Android): write `ANDOPY_EXPORT double dot(...)` for each function Python calls, so the same C
+  `ANDOPY_CC`, which can name AndoC's `andoc.exe` on Windows). Windows DLLs only export functions
+  marked `ANDOPY_EXPORT` (a macro `build()` defines, empty on Android): write `ANDOPY_EXPORT double dot(...)` for each function Python calls, so the same C
   runs on the phone and on any PC.
 
 ## When to use it

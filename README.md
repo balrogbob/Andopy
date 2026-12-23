@@ -404,7 +404,7 @@ Without installing, `python pc/andopy.py run GAME.py` runs a program from a chec
 | `ANDOPY_VSYNC=0`, `ANDOPY_MSAA=4` | No vsync; multisampling |
 | `ANDOPY_FRAMES`, `ANDOPY_SCREENSHOT` | Stop after N frames, saving the last as a PNG (tests, CI) |
 
-**C.** `andopy_cc.build("fast.c")` works on a PC too: it compiles with the compiler Python builds extensions with (gcc or clang, MSVC on Windows; `ANDOPY_CC` names another, AndoC included) and keeps the library in `~/.cache/andopy/cc`. MSVC exports only functions marked `ANDOPY_EXPORT` (a macro `build()` defines, empty elsewhere), so mark the functions Python calls in C meant for Windows too. See [C in your own programs](#c-in-your-own-programs).
+**C.** `andopy_cc.build("fast.c")` works on a PC too: it compiles with the compiler Python builds extensions with (gcc or clang, MSVC on Windows; `ANDOPY_CC` names another, AndoC included) and keeps the library in `~/.cache/andopy/cc`. On Windows without Visual Studio, AndoC's prebuilt Windows compiler works instead: set `ANDOPY_CC` to the path of `andoc.exe` (with its `include/` and `lib/` folders beside it). Windows DLLs export only functions marked `ANDOPY_EXPORT` (a macro `build()` defines, empty elsewhere), with MSVC and AndoC alike, so mark the functions Python calls in C meant for Windows too. See [C in your own programs](#c-in-your-own-programs).
 
 Differences from a phone: plain `tkinter` programs use the PC's real Tk; a GL window holds one view, filling it; keys and the mouse wheel arrive as Tk events (`<Key>`, `<MouseWheel>`); `toast()` prints. Shaders are written for OpenGL ES (`#version 300 es`, or GLSL ES 1.00) and translated for desktop OpenGL. `tests/pc/test_pc.py` tests it all on Xvfb.
 
