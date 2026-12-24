@@ -7,7 +7,7 @@ village props; wattle, dry-stone and palisade fences; ground tiles.
 Buildings stand on y = 0 centred on x, their front door facing +z. Hanging
 trade signs show one of signs.MEDIEVAL_SIGNS. The windmill's sails and the
 watermill's wheel turn in a "spin" clip, the gatehouse portcullis rises in
-"open", carts have wheel parts and a "drive" clip. Wall pieces, fences and
+"open", carts have wheel parts and a "drive" clip, the catapult and ram a "fire" one. Wall pieces, fences and
 the gatehouse run along +x from x = 0 with end_a / end_b sockets (their
 outer face is +z). Ground tiles are 8 x 8 m, top surface at y = 0.05.
 Standard library only.
@@ -541,6 +541,99 @@ def cart_clips(variant, seed):
     return H.drive_clips(lambda: cart(variant, seed), TAU / 8)
 
 
+SIEGE = ["catapult", "ballista", "ram"]
+
+
+def siege(variant="catapult", seed=0):
+    """Siege engines on wheels, pointing +z: a catapult (its arm a part, for the fire clip), a ballista with a bolt
+    on the string, and a ram slung under a roof of hides."""
+    rng = _rng("siege", variant, seed)
+    m = H.model(f"siege_{variant}_{seed}", "vehicle", LAYOUT)
+    b = Mesh()
+    m.add("body", b)
+    wood = rng.pick(["oak", "weathered"])
+    with uv_density(1.0):
+        W, L, r = (1.5, 2.8, 0.34) if variant != "ballista" else (1.1, 1.9, 0.42)
+        bed = r + 0.16
+        for sx in (-1, 1):                                                # the frame
+            b.merge(box(0.18, 0.2, L, wood, center=(sx * (W / 2 - 0.09), bed, 0.0)))
+        for z in (-L / 2 + 0.12, 0.0, L / 2 - 0.12):
+            b.merge(box(W - 0.36, 0.16, 0.2, "dark_wood", center=(0.0, bed, z)))
+        axles = (L / 2 - 0.45, -L / 2 + 0.45) if variant != "ballista" else (-0.1,)
+        if variant == "catapult":
+            for sx in (-1, 1):                                            # uprights, braced, and the padded bar
+                b.merge(box(0.18, 1.5, 0.22, wood, center=(sx * (W / 2 - 0.09), bed + 0.85, 0.15)))
+                b.merge(strut((sx * (W / 2 - 0.09), bed + 0.1, 1.15), (sx * (W / 2 - 0.09), bed + 1.35, 0.22), 0.12,
+                              "dark_wood"))
+            b.merge(box(W + 0.1, 0.2, 0.2, "dark_wood", center=(0.0, bed + 1.65, 0.15)))
+            b.merge(cylinder(0.17, 0.17, 0.6, "leather", 8, "x", (0.0, bed + 1.65, 0.15)))
+            b.merge(cylinder(0.17, 0.17, W - 0.4, "rope", 10, "x", (0.0, bed + 0.22, 0.0)))          # the skein
+            b.merge(cylinder(0.09, 0.09, W + 0.3, "logs", 8, "x", (0.0, bed + 0.2, -L / 2 + 0.35),
+                             ("log_end", "log_end")))                                                # the winch
+            for k in range(3):
+                b.merge(sphere(0.17, "fieldstone", 4, 7, (-0.35 + k * 0.34, bed + 0.24, 0.8)))
+            arm = box(0.14, 1.75, 0.14, "oak", center=(0.0, 0.85, 0.0))
+            arm.merge(S.lathe([(0.0, 0.0), (0.24, 0.06), (0.3, 0.2), (0.26, 0.2), (0.0, 0.1)], 8, "dark_wood"),
+                      matmul(translate(0.0, 1.75, 0.02), rot_x(math.pi / 2)))
+            arm.merge(sphere(0.2, "fieldstone", 4, 7, (0.0, 1.75, 0.2)))
+            m.add("arm", arm, offset=(0.0, bed + 0.24, 0.0), rot=(-1.15, 0.0, 0.0), parent="body")
+        elif variant == "ballista":
+            b.merge(box(0.22, 0.95, 0.22, wood, center=(0.0, bed + 0.5, -0.1)))
+            b.merge(strut((0.0, bed + 0.7, -0.2), (0.0, 0.05, -L / 2 - 0.75), 0.14, "dark_wood"))    # the trail
+            y = bed + 1.05
+            b.merge(box(0.22, 0.16, 2.0, "oak", center=(0.0, y, 0.1)))
+            b.merge(box(1.0, 0.12, 0.2, "dark_wood", center=(0.0, y + 0.14, 0.85)))
+            for sx in (-1, 1):
+                b.merge(cylinder(0.09, 0.09, 0.42, "rope", 8, "y", (sx * 0.4, y + 0.1, 0.85)))
+                b.merge(strut((sx * 0.4, y + 0.1, 0.85), (sx * 1.15, y + 0.1, 0.45), 0.09, "oak"))
+                b.merge(strut((sx * 1.13, y + 0.1, 0.46), (0.0, y + 0.12, -0.55), 0.025, "rope"))
+            b.merge(cylinder(0.035, 0.035, 1.7, "logs", 6, "z", (0.0, y + 0.13, 0.35)))
+            b.merge(cylinder(0.075, 0.0, 0.26, "iron", 6, "z", (0.0, y + 0.13, 1.33)))
+        else:
+            for sx in (-1, 1):
+                for z in (-L / 2 + 0.15, L / 2 - 0.15):
+                    b.merge(strut((sx * (W / 2 - 0.09), bed, z), (sx * 0.12, bed + 1.75, z), 0.13, "dark_wood"))
+            b.merge(box(0.16, 0.16, L + 0.3, wood, center=(0.0, bed + 1.75, 0.0)))
+            b.merge(H.gable_roof(Mesh(), -W / 2 - 0.05, -L / 2, W / 2 + 0.05, L / 2, bed + 1.05, 0.85, "leather",
+                                 "dark_wood", ridge="z", overhang=0.12, rake=0.1, trim="dark_wood", thick=0.09,
+                                 under="planks"))
+            log = cylinder(0.2, 0.2, L + 0.7, "logs", 10, "z", (0.0, -0.75, 0.2), ("log_end", "log_end"))
+            log.merge(cylinder(0.25, 0.17, 0.4, "iron", 10, "z", (0.0, -0.75, 0.2 + L / 2 + 0.45)))
+            for z in (-0.8, 0.8):
+                log.merge(cylinder(0.21, 0.21, 0.1, "iron", 10, "z", (0.0, -0.75, z)))
+                for sx in (-1, 1):
+                    log.merge(strut((sx * 0.21, -0.75, z), (sx * 0.05, 0.0, z), 0.035, "rope"))
+            m.add("arm", log, offset=(0.0, bed + 1.6, 0.0), parent="body")
+        wheels = []
+        for i, z in enumerate(axles):
+            b.merge(box(W + 0.3, 0.1, 0.1, "dark_wood", center=(0.0, r, z)))
+            b.merge(box(0.16, bed - r + 0.02, 0.16, "dark_wood", center=(0.0, (bed + r) / 2, z)))
+            for x, side in ((W / 2 + 0.1, "l"), (-W / 2 - 0.1, "r")):
+                name = f"wheel_{'fr'[i] if len(axles) > 1 else 'm'}{side}"
+                m.add(name, H.wheel(r, 0.12, hub="dark_wood", spokes=6, rim="iron"), offset=(x, r, z), parent="body")
+                wheels.append(name)
+    m.meta["wheels"] = wheels
+    return m
+
+
+def siege_clips(variant, seed):
+    """idle, and fire: the catapult's arm flies up and creeps back down; the ram swings."""
+    out = H.idle(lambda: siege(variant, seed))
+    if variant == "ballista":
+        return out
+    frames = []
+    for k in range(16):
+        m = siege(variant, seed)
+        t = k / 16
+        if variant == "catapult":
+            m.parts["arm"].rot = (-1.15 + 1.2 * (min(1.0, t * 6) if t < 0.3 else 1 - (t - 0.3) / 0.7), 0.0, 0.0)
+        else:
+            m.parts["arm"].offset = (0.0, m.parts["arm"].offset[1], 0.45 * math.sin(TAU * t))
+        frames.append(m)
+    out["fire"] = {"models": frames, "fps": 12, "loop": variant == "ram", "rigid": True}
+    return out
+
+
 PROPS = ["well", "market_stall", "barrel", "crates", "woodpile", "haystack", "stocks", "hanging_sign", "trough",
          "signpost", "brazier", "beehives", "banner"]
 
@@ -739,6 +832,8 @@ register("medieval", "building", building, BUILDINGS, ("medieval", "building"), 
 register("medieval", "town_wall", town_wall, WALLS, ("medieval", "wall"), LAYOUT, clips=wall_clips,
          params={"length": Param(0.0, 0.0, 30.0, "straight wall length in metres (0: 8 m)")})
 register("medieval", "cart", cart, CARTS, ("medieval", "vehicle"), LAYOUT, clips=cart_clips)
+register("medieval", "siege", siege, SIEGE, ("medieval", "vehicle"), LAYOUT, clips=siege_clips,
+         doc="a catapult, a ballista and a ram, on wheels; the first and last have a fire clip")
 register("medieval", "prop", prop, PROPS, ("medieval", "prop"), LAYOUT)
 register("medieval", "fence", fence, FENCES, ("medieval", "fence"), LAYOUT, clips=fence_clips, params=_LEN)
 register("medieval", "ground", ground, GROUNDS, ("medieval", "tile"), LAYOUT)
