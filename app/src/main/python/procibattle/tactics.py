@@ -642,8 +642,11 @@ class Effect:
 
 
 class Battle:
-    """One mission being fought. units, field, round (from 1), side (whose turn: 0 yours, 1 theirs), over, won,
-    reason, limit (rounds, when a mission has them) and taken (gold from chests). See the module's doc."""
+    """One mission being fought: a dict with kind, theme, level, gang and seed, as Warband.offers() has them. It can
+    also have "foes" (who's on the field's posts, in order: kinds, or dicts of a kind, level, title, boss and awake),
+    "waves" ([[round, [kind, ...]], ...]: who comes later) and "limit" (the rounds there are).
+    units, field, round (from 1), side (whose turn: 0 yours, 1 theirs), over, won, reason, limit (rounds, when a
+    mission has them) and taken (gold from chests). See the module's doc."""
 
     LEVELS = {"easy": dict(harm=0.7, many=0.8), "normal": dict(harm=0.92, many=1.0), "hard": dict(harm=1.02, many=1.15)}
 
@@ -655,22 +658,47 @@ class Battle:
         self.units, self.round, self.side = [], 1, 0
         self.over = self.won = False
         self.reason, self.taken, self.saved, self.lost = "", 0, 0, 0
-        self.limit = {"hold": 6 + mission.get("level", 1) // 4, "wreck": 0}.get(self.kind, 0)
+        self.limit = int(mission.get("limit") or (6 + mission.get("level", 1) // 4 if self.kind == "hold" else 0))
         self.waves, self._events, self._undo, self._queue, self._next = [], [], {}, [], 0
         for u, c in zip(band, self.field.starts):
             u.at, u.face = c, 0
             self._add(u)
-        if "foes" in mission:                                   # a mission can say just who's there
-            for name, c in zip(mission["foes"], self.field.posts):
-                self._add(Unit(1, name, c, mission.get("level", 1)))
+        self._purse = 0
+        if mission.get("foes") is not None:                     # a mission can say just who's there
+            for who, c in zip(mission["foes"], self.field.posts):
+                self._add(self._named(who, c))
         else:
             self._muster(random.Random(f"foes:{mission['seed']}"))
+        if mission.get("waves") is not None:                    # and who comes after them, and when
+            self.waves = [[int(n), who if isinstance(who, float) else list(who)] for n, who in mission["waves"]]
         self._events.append(("round", 1, 0))
 
     def _add(self, u):
         self._next += 1
         u.id = self._next
         self.units.append(u)
+        return u
+
+    def _named(self, who, c):
+        """One of the others as a mission has them: a kind, or a dict with "kind" and any of "level", "title", "boss",
+        "awake", "skills" and "variant"."""
+        who = {"kind": who} if isinstance(who, str) else who
+        u = Unit(1, who["kind"], c, who.get("level") or self.mission.get("level", 1), who.get("title") or None,
+                 who.get("skills") or None, boss=bool(who.get("boss")), variant=who.get("variant", 0))
+        u.awake = bool(who.get("awake")) or self.kind == "hold"
+        return u
+
+    def join(self, who, c, side=1):
+        """Somebody more, in the middle of a fight: a kind or a dict as in a mission's "foes", at a cell or as near it
+        as there's room. Returns the Unit, or None if there's no room."""
+        where = self.field.spread(c)
+        c = min((q for q in where if self.who(q) is None and not self.field.bars(q)), key=lambda q: where[q][0],
+                default=None)
+        if c is None:
+            return None
+        u = self._add(self._named(who, c))
+        u.side, u.awake, u.acted = side, True, True
+        self._events.append(("wave", [u]))
         return u
 
     def _muster(self, rng):
@@ -1391,11 +1419,15 @@ class Battle:
             spots = [(x, y) for y in (self.field.d - 1, self.field.d - 2) for x in range(self.field.w)]
             where = self.field.spread(self.field.starts[0])
             spots = [c for c in spots if c in where and self.who(c) is None]
+            if not spots:                                       # (walled off: as far away as there is)
+                spots = sorted((c for c in where if self.who(c) is None),
+                               key=lambda c: -apart(c, self.field.starts[0]))[:8]
             rng.shuffle(spots)
-            names = self.hire(GANGS[m["gang"]], self._purse * w[1], m["level"], rng, min(5, len(spots)))
+            names = w[1] if isinstance(w[1], list) else self.hire(
+                GANGS[m["gang"]], self._purse * w[1], m["level"], rng, min(5, len(spots)))
             new = []
             for name, c in zip(names, spots):
-                u = self._add(Unit(1, name, c, m["level"]))
+                u = self._add(self._named(name, c))
                 u.awake = True
                 new.append(u)
             self._events.append(("wave", new))
@@ -1403,6 +1435,8 @@ class Battle:
     def _clock(self):
         if self.limit and self.round > self.limit and self.kind == "hold":
             self._finish(True, "Help has come. The standard still stands.")
+        elif self.limit and self.round > self.limit:
+            self._finish(False, "There's no time left.")
 
     def _goals(self):
         """What the end of your turn settles: the way out, and the seat."""
