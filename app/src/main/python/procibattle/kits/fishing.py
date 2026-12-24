@@ -20,7 +20,7 @@ import math
 from .. import assembly as asm
 from .. import registry, scatter
 from .. import shapes as S
-from ..mesh import Mesh, box, cylinder, flat_poly, rot_x, rot_z, sphere, translate, uv_density
+from ..mesh import Mesh, box, cylinder, flat_poly, normalize, prism, rot_x, rot_z, sphere, translate, uv_density
 from ..registry import Param, register
 from . import houses as H
 from . import nature as N
@@ -242,6 +242,44 @@ def tackle_clips(variant, seed=0):
 BOATS = ["rowboat", "jon_boat", "bass_boat", "float_tube"]
 
 
+def _open_hull(b, edge, y0, y1, side, lining, rim):
+    """An open boat: flaring sides, a rim to walk your hands along, and a lined
+    inside with a floor at y = 0.02. edge: (z, half width) from stern to bow.
+    Returns inside(z0, z1): the outline of the space within, between two z."""
+    def ring_(wide, long, y):
+        left = [(x * wide, y, z * long) for z, x in edge]
+        return left + [(-x, y, z) for x, y, z in reversed(left)]
+    low, top = ring_(0.74, 0.93, y0), ring_(1.0, 1.0, y1)
+    lip, foot = ring_(0.9, 0.965, y1), ring_(0.72, 0.92, 0.02)
+    n = len(top)
+    for i in range(n):
+        j = (i + 1) % n
+        out = normalize((top[i][0] + top[j][0], 0.0, 0.4 * (top[i][2] + top[j][2])))
+        if i == n - 1:
+            out = (0.0, 0.0, -1.0)                                   # the transom
+        elif i == n // 2 - 1:
+            out = (0.0, 0.0, 1.0)
+        for face, material, way in (([low[i], low[j], top[j], top[i]], side, out),
+                                    ([foot[i], foot[j], lip[j], lip[i]], lining, tuple(-v for v in out)),
+                                    ([top[i], top[j], lip[j], lip[i]], rim, (0.0, 1.0, 0.0))):
+            b.poly(face, material, tuple(sum(p[k] for p in face) / 4 - way[k] for k in range(3)))
+    b.merge(flat_poly([(x, z) for x, _, z in foot], 0.02, lining, cell=1.0))
+    b.merge(flat_poly([(x, z) for x, _, z in low], y0, side, cell=1.0, up=False))
+
+    def inside(z0, z1):
+        zs = sorted({max(z0, min(z1, z * 0.94)) for z, _ in edge})
+        at = [(half_at(z) * 0.86, z) for z in zs]
+        return at + [(-x, z) for x, z in reversed(at)]
+
+    def half_at(z):
+        z = max(edge[0][0], min(edge[-1][0], z / 0.94))
+        for (za, a), (zb, c) in zip(edge, edge[1:]):
+            if z <= zb:
+                return a + (c - a) * (z - za) / (zb - za)
+        return edge[-1][1]
+    return inside
+
+
 def boat(variant="rowboat", seed=0):
     """A small fishing boat, bow to +z, its floor at y = 0 and
     meta["waterline"] below it; rod holders are "rod_N" sockets."""
@@ -258,22 +296,15 @@ def boat(variant="rowboat", seed=0):
             hull = {"rowboat": rng.pick(["hull_white", "hull_red", "hull_green"]), "jon_boat": "metal",
                     "bass_boat": rng.pick(["hull_red", "paint_blue"])}[variant]
             bow = 0.15 if variant == "rowboat" else (0.8 if variant == "jon_boat" else 0.05)
-            pts = []
-            for k in range(9):                                       # hull outline, stern at -z
-                t = k / 8
-                z = -L / 2 + t * L
-                half = W / 2 * (1.0 if t < 0.55 else max(bow, math.cos((t - 0.55) / 0.45 * math.pi / 2)))
-                pts.append((half, z))
-            outline = [(x, z) for x, z in pts] + [(-x, z) for x, z in reversed(pts)]
-            from ..mesh import prism
-            shell = prism(outline, wl - 0.05, Hh, hull, cell=1.0, bottom=True)
-            b.merge(shell)
-            inner = [(x * 0.9, z * 0.95) for x, z in outline]
-            b.merge(flat_poly(inner, 0.02, "planks" if variant == "rowboat" else "rubber", cell=1.0))
-            b.merge(flat_poly(outline, Hh + 0.001, "white_paint" if variant != "jon_boat" else "metal", cell=1.0))
+            edge = []                                                # how wide it is, from the stern (-z) to the bow
+            for t in (k / 8 for k in range(9)):
+                taper = 1.0 if t < 0.55 else max(bow, math.cos((t - 0.55) / 0.45 * math.pi / 2))
+                edge.append((-L / 2 + t * L, W / 2 * taper))
+            inside = _open_hull(b, edge, wl - 0.05, Hh, hull, "planks" if variant == "rowboat" else "rubber",
+                                "white_paint" if variant != "jon_boat" else "metal")
             if variant == "rowboat":
                 for z in (-0.9, 0.2, 1.0):
-                    b.merge(box(W * 0.92, 0.05, 0.28, "planks", center=(0.0, Hh * 0.6, z)))
+                    b.merge(box(W * (0.88 if z < 0.5 else 0.62), 0.05, 0.28, "planks", center=(0.0, Hh * 0.6, z)))
                 for side in (-1, 1):
                     oar = Mesh()
                     oar.merge(cylinder(0.025, 0.025, 2.2, "oak", 6, "x", (side * 1.1, 0.0, 0.0)))
@@ -284,9 +315,8 @@ def boat(variant="rowboat", seed=0):
                 clip = "row"
                 rods = [(-W / 2 + 0.1, Hh, -1.4), (W / 2 - 0.1, Hh, -1.4)]
             else:
-                deck_z = L / 2 - 1.0
-                b.merge(box(W * 0.85, 0.12, 1.2, "rubber", center=(0.0, Hh - 0.06, deck_z)))       # casting deck
-                b.merge(box(W * 0.85, 0.12, 0.9, "rubber", center=(0.0, Hh - 0.06, -L / 2 + 0.6)))
+                for z0, z1 in ((L / 2 - 1.6, L / 2), (-L / 2, -L / 2 + 1.0)):                       # casting decks
+                    b.merge(prism(inside(z0, z1), 0.02, Hh - 0.08, "rubber", cell=1.0))
                 for z in (-0.6, 0.4):
                     b.merge(cylinder(0.04, 0.04, 0.5, "chrome", 6, "y", (0.0, 0.25, z)))
                     b.merge(box(0.45, 0.12, 0.45, "leather", center=(0.0, 0.56, z)))

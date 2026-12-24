@@ -8,6 +8,7 @@ Saves the frames it checks in $ANDOPY_TEST_SHOTS if set (handy to look at).
 import ast
 import math
 import os
+import random
 import shutil
 import sys
 import tempfile
@@ -3425,6 +3426,331 @@ def test_larkmoor_links():
           and seen["rolls"] == ("moving", True), seen)
     for name in ("mini", "map"):
         check(f"larkmoor: {name} is drawn", busy(shot(f"larkmoor_{name}.png")) > 10)
+
+
+def _angling(game, kind="pond", stand=0, hour=9.0, lure="worm", rod="willow", rich=False):
+    """Begins at a water: a generator that waits for it to load."""
+    from procibattle import fishing
+    c = fishing.Career(4)
+    c.hour, c.lure, c.rod = hour, lure, rod
+    c.lures[lure] = 9
+    if rod not in c.rods:
+        c.rods.append(rod)
+    if rich:
+        c.waters, c.coins = list(fishing.WATERS), 500
+    game.begin(c, kind, stand)
+    while game.state == "loading":
+        yield
+    game.trip.fish, game.trip.legend = [], None
+
+
+def _tempt(game, species, weight):
+    """One fish, right by what's on the hook, that has already made up its mind."""
+    from procibattle import fishing
+    o = game.trip
+    f = fishing.Fish(species, weight, o.x + 0.2, o.z, random.Random(3))
+    f.y, f.home, f.goal = o.y, (o.x, o.z), (o.x, o.z)
+    o.fish.append(f)
+    f.state, f.patience, o.on = "look", 60.0, f
+    return f
+
+
+def test_willowmere_waters():
+    seen = {}
+
+    def play(view, g):
+        game, F = g["game"], g["F"]
+        at = lambda b: ((b.rect()[0] + b.rect()[2]) / 2, (b.rect()[1] + b.rect()[3]) / 2)  # noqa: E731
+        put = lambda a, xy, n=0: harness.touch(view, a, *xy, n)  # noqa: E731
+        yield
+        yield from _angling(game, rich=True)
+        yield
+        o, reel, strike = game.trip, at(g["cast_btn"]), at(g["strike_btn"])
+        put("down", (300, 200))                                 # look to the left by dragging to it
+        yield
+        put("move", (220, 200))
+        yield
+        put("up", (220, 200))
+        yield
+        seen["looked"] = game.yaw
+        yaw = game.yaw
+        put("down", reel)                                       # draw it back, and let go
+        for _ in range(18):
+            yield
+        charged = game.charge
+        put("up", reel)
+        while o.state != "water":
+            yield
+        far = math.dist((o.x, o.z), o.at[::2])
+        seen["cast"] = (round(charged, 2), round(far, 1), abs(math.atan2(o.x - o.at[0], o.z - o.at[2]) - yaw) < 0.05)
+        f = _tempt(game, "carp", 4.0)
+        deep = o.float_depth
+        put("down", at(g["more_btn"]))
+        yield
+        put("up", at(g["more_btn"]))
+        yield
+        seen["deeper"] = o.float_depth - deep
+        events, step = [], game.event
+
+        def heard(e):
+            events.append(e[0])
+            step(e)
+        game.event = heard
+        while f.state != "bite":
+            yield
+        yield
+        yield "bite.png"
+        put("down", strike)
+        yield
+        put("up", strike)
+        yield
+        seen["on"] = (o.state, "nibble" in events, "hooked" in events)
+        winding, x, n = False, 480.0, 0
+        put("down", (x, 200), 1)
+        while o.state == "fight":                               # wind when it's easy, lean against its run
+            n += 1
+            want = o.tension < 0.75
+            if want != winding:
+                put("down" if want else "up", reel)
+                winding = want
+            to = 480.0 + (170.0 if o.side > 0 else -170.0) * (o.run > 0.5)
+            if abs(to - x) > 1:
+                x += max(-40.0, min(40.0, to - x))
+                put("move", (x, 200), 1)
+            if game.lean * o.side < -0.5 and o.run > 0.5:
+                seen["leant"] = True
+            yield "fight.png" if n == 25 else None
+        put("up", (x, 200), 1)
+        if winding:
+            put("up", reel)
+        seen["landed"] = (game.state, "caught" in events, game.card and game.card.species)
+        for _ in range(22):
+            yield
+        yield "card.png"
+        put("down", (480, 503))                                 # put it back
+        yield
+        yield
+        put("up", (480, 503))
+        yield
+        yield
+        seen["back"] = (game.state, game.career.renown > 0, game.career.coins, game.career.lures["worm"])
+        put("down", at(g["bag_btn"]))
+        yield
+        put("up", at(g["bag_btn"]))
+        yield
+        seen["bag"] = game.state
+        for tab in ("Waters", "Shop", "Wanted", "Journal", "Options"):
+            game.tab = tab
+            for _ in range(3):
+                yield
+            yield tab.lower() + ".png"
+        game.state = "play"
+        c = game.career
+        game.start_match()
+        yield
+        game.match.t = game.match.seconds - 0.05
+        game.match.add(F.Catch(F.Fish("carp", 15.0, 0, 0, random.Random(1)), "pond", "corn", 9))
+        game.match.add(F.Catch(F.Fish("carp", 15.0, 0, 0, random.Random(1)), "pond", "corn", 9))
+        coins = c.coins
+        for _ in range(4):
+            yield
+        yield "result.png"
+        seen["match"] = (game.state, game.result[0], c.coins > coins, c.cups.get("pond"))
+        game.match, game.state = None, "play"
+        day = c.day
+        game.rest(5.5)
+        yield
+        seen["rested"] = (c.day - day, round(game.trip.hour, 1), game.state)
+        seen["saved"] = game.slot.head()["label"]
+        stood = seen["stood"] = []
+        for kind in F.WATERS:                                   # every water, from everywhere you can stand
+            game.visit(kind)
+            while game.state == "loading":
+                yield
+            for n in range(3):
+                game.go(n)
+                stood.append(game.trip.stand == n and game.trip.cast(0.4, 0.0))
+                for _ in range(5):
+                    yield
+                yield f"{kind}{n}.png" if n == {"lake": 2, "sea": 0}.get(kind, 1) else None
+            seen[kind] = game.trip.state
+
+    r = _pictures("willowmere_waters.py", play, "willowmere", frames=6000)
+    check("willowmere: a drag to the left looks left", 0.1 < seen["looked"] < 1.0, seen)
+    charged, far, true = seen["cast"]
+    check("willowmere: held and let go, it casts", 0.3 < charged < 0.7 and 5 < far < 14 and true, seen)
+    check("willowmere: the float is set deeper", 0.2 < seen["deeper"] < 0.3, seen)
+    check("willowmere: it nibbles, bites and is struck", seen["on"] == ("fight", True, True), seen)
+    check("willowmere: played and landed", seen["landed"] == ("card", True, "carp") and seen.get("leant"), seen)
+    check("willowmere: put back for renown", seen["back"] == ("play", True, 500, 8), seen)
+    check("willowmere: the bag, a match and a night's rest", seen["bag"] == "bag" and seen["match"] == (
+        "result", 1, True, 1) and seen["rested"] == (1, 5.5, "play"), seen)
+    check("willowmere: the save says the day and the kinds", seen["saved"] == "day 2, 1 of 14 kinds", seen)
+    check("willowmere: every place to stand", len(seen["stood"]) == 15 and all(seen["stood"]), seen)
+    check("willowmere: all five waters", all(seen[k] in ("cast", "water") for k in ("pond", "river", "lake", "ice",
+                                                                                  "sea")), seen)
+    check("willowmere ran", r.frames > 300)
+
+    def again(view, g):
+        game = g["game"]
+        yield
+        d = game.slot.read()
+        game.begin(g["F"].Career.from_dict(d["career"]), d["kind"], d["stand"])
+        while game.state == "loading":
+            yield
+        seen["again"] = (game.career.day, sorted(game.career.records), game.kind, game.career.rod)
+
+    harness.run("willowmere_waters.py", frames=200, size=(480, 270), drive=again, keep_saves=True)
+    check("willowmere: goes on from the save", seen["again"] == (2, ["carp"], "sea", "willow"), seen)
+
+
+def _pictures(example, play, name, frames, **kw):
+    """harness.run with a driver that yields the name of a picture when it wants one."""
+    want = [None]
+
+    class Saves(dict):
+        def __contains__(self, n):
+            self.now, want[0] = want[0], None
+            return self.now is not None
+
+        def __getitem__(self, n):
+            return shot(f"{name}_{self.now}")
+
+    def drive(view, g):
+        for w in play(view, g):
+            want[0] = w
+            yield
+    return harness.run(example, frames=frames, save=Saves(any=1), drive=drive, **kw)
+
+
+def test_mouse_willowmere():
+    seen = {}
+
+    def play(view, g):
+        game, ctl = g["game"], g["ctl"]
+        yield
+        ctl.set_mode("mouse", save_it=False)
+        yield from _angling(game, hour=11.0)
+        o = game.trip
+        yield
+        m = lambda a, **kw: harness.mouse(view, a, **kw)  # noqa: E731
+        m("press", x=300, y=150, b=1)                           # the first click takes the mouse, and is only that
+        yield
+        m("release", x=300, y=150, b=1)
+        yield
+        yield
+        seen["locked"] = (ctl.locked, o.state)
+        yaw, pitch = game.yaw, game.pitch
+        m("motion", dx=50.0, dy=-20.0)
+        yield
+        yield
+        seen["look"] = (game.yaw < yaw, game.pitch > pitch)     # right is a smaller heading, up is up
+        m("wheel", d=1)
+        yield
+        yield
+        seen["wheel"] = o.float_depth
+        m("press", b=1)
+        for _ in range(16):
+            yield
+        m("release", b=1)
+        while o.state != "water":
+            yield
+        f = _tempt(game, "perch", 0.8)
+        while f.state != "nibble" or not f.t:
+            yield
+        m("press", b=3)                                         # too soon
+        yield
+        m("release", b=3)
+        yield
+        seen["early"] = (f.state, o.state)
+        x, z = o.x, o.z
+        m("press", b=1)
+        for _ in range(12):
+            yield
+        seen["winds"] = math.dist((o.x, o.z), o.at[::2]) < math.dist((x, z), o.at[::2]) - 0.2
+        m("release", b=1)
+        yield
+        harness.key(view, "r")
+        yield
+        yield
+        seen["in"] = o.state
+        harness.key(view, "2")
+        yield
+        yield
+        seen["moved"] = (game.stand, o.stand)
+        harness.key(view, "q")
+        yield
+        yield
+        seen["box"] = (game.state, ctl.locked)
+        harness.key(view, "q")
+        yield
+        yield
+        yield
+        for _ in range(2):                                      # (the first may only free the mouse)
+            if game.state == "play":
+                harness.key(view, "Escape")
+                yield
+                yield
+        seen["bag"] = game.state
+
+    harness.run("willowmere_waters.py", frames=3000, size=(640, 360), drive=play)
+    check("mouse: the first click takes it and doesn't cast", seen["locked"] == (True, "ready"), seen)
+    check("mouse: it looks about", seen["look"] == (True, True), seen)
+    check("mouse: the wheel sets the depth", 0.8 < seen["wheel"] < 1.1 or 1.3 < seen["wheel"] < 1.6, seen)
+    check("mouse: the right button strikes, here too soon", seen["early"] == ("flee", "water"), seen)
+    check("mouse: the left button winds, R brings it in", seen["winds"] and seen["in"] == "ready", seen)
+    check("mouse: keys move along and open the box", seen["moved"] == (1, 1) and seen["box"] == ("tackle", False), seen)
+    check("mouse: Escape opens the bag", seen["bag"] == "bag", seen)
+
+
+def test_gamepad_willowmere():
+    seen = {}
+
+    def play(view, g, p):
+        game = g["game"]
+        yield from p.wake()
+        yield from _angling(game, "lake", 0, 7.0, "spinner", "lake")
+        o = game.trip
+        yield
+        yaw = game.yaw
+        yield from p.hold(10, lx=1.0)
+        seen["right"] = yaw - game.yaw
+        yield from p.tap("y")
+        seen["box"] = game.state
+        yield from p.tap("b")
+        seen["shut"] = game.state
+        harness.pad(view, "down", "a")
+        for _ in range(20):
+            yield
+        harness.pad(view, "up", "a")
+        yield from p.until(lambda: o.state == "water")
+        x, z = o.x, o.z
+        f = _tempt(game, "bass", 2.0)
+        harness.pad(view, "down", "a")                          # wound, a spinner is taken
+        yield from p.until(lambda: f.state == "bite" or o.state != "water")
+        seen["wound"] = math.dist((o.x, o.z), (x, z)) > 0.3
+        harness.pad(view, "up", "a")
+        yield from p.tap("x")
+        seen["on"] = o.state
+        side = o.side
+        yield from p.until(lambda: o.state != "fight" or o.run > 0.5)
+        side = o.side
+        harness.pad(view, "axes", {"lx": 1.0 if side > 0 else -1.0})
+        for _ in range(8):
+            yield
+        seen["lean"] = game.lean * side
+        harness.pad(view, "axes")
+        yield from p.tap("start")
+        seen["bag"] = game.state
+        yield from p.tap("b")
+        seen["resumed"] = game.state
+
+    harness.pad_run("willowmere_waters.py", play, frames=3000)
+    check("gamepad: the stick looks right", 0.1 < seen["right"] < 0.6, seen)
+    check("gamepad: Y opens the tackle box, B shuts it", (seen["box"], seen["shut"]) == ("tackle", "play"), seen)
+    check("gamepad: A casts and winds, X strikes", seen["wound"] and seen["on"] == "fight", seen)
+    check("gamepad: the stick leans the rod against its run", seen["lean"] < -0.5, seen)
+    check("gamepad: Start opens the bag, B shuts it", (seen["bag"], seen["resumed"]) == ("bag", "play"), seen)
 
 
 def test_gamepad_links():

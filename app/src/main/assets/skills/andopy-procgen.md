@@ -633,8 +633,10 @@ world point's pixel (health bars and names with imgui's draw lists).
   on `procibattle.story` and `andopy_gui.talk`), and `saltreach_isles.py` (planes, a helicopter and boats on
   `procibattle.craft` among generated islands), and `emberwing_sortie.py` (a scrolling shooter on
   `procibattle.shooter`: hundreds of shots as one batch of flat quads from a sheet made with numpy, land
-  scrolling below in proper perspective, and a camera that fits the field to any window), and `larkmoor_links.py`
+  scrolling below in proper perspective, and a camera that fits the field to any window), `larkmoor_links.py`
   (golf and minigolf on `procibattle.golf`: a ground shader that paints crisp edges from distance maps, a
-  computer player that plans over many frames, turns on one screen). The games use `procgen.Loader`.
+  computer player that plans over many frames, turns on one screen), and `willowmere_waters.py` (fishing on
+  `procibattle.fishing`: clear water over a heightfield bed with sky and tree reflections, skies that fade as
+  the day goes, a rod that bends and a line drawn as ribbons). The games use `procgen.Loader`.
 - The same code runs on a PC (`andopy run game.py`, see the README's "Andopy for PC"): the mouse is
   finger 0 and keys come as Tk `<Key>` events, so bind keys as well as touch buttons where it helps.
