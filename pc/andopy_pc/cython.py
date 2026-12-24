@@ -134,7 +134,10 @@ def compile_script(script, annotate=False):
         from Cython.Build import cythonize
     except ImportError:
         raise SystemExit("andopy compile needs Cython: pip install cython") from None
-    from setuptools import Extension
+    try:
+        from setuptools import Extension
+    except ImportError:
+        raise SystemExit("andopy compile needs setuptools: pip install setuptools") from None
     from setuptools.command.build_ext import build_ext
     from setuptools.dist import Distribution
 

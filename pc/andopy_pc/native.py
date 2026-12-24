@@ -1,7 +1,8 @@
 """Building Andopy's native libraries for a PC: Dear ImGui (libandopy_imgui), sound (libandopy_audio) and voxels
 (libandopy_voxel),
 from the same C/C++ sources as the Android app (app/src/main/cpp), with the platform's compiler (gcc or
-clang on Linux and macOS, MSVC on Windows) through setuptools.
+clang on Linux and macOS, MSVC on Windows). setuptools finds the compiler where it's installed; without it (new
+virtual environments don't have it, and Python 3.12 dropped distutils) gcc or clang are called directly.
 
 Wheels built by setup.py carry them ready-made; from a checkout they are built on first use into
 ~/.cache/andopy_pc (or $ANDOPY_PC_CACHE), once per change of the sources.
@@ -9,6 +10,9 @@ Wheels built by setup.py carry them ready-made; from a checkout they are built o
 
 import hashlib
 import os
+import shlex
+import shutil
+import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -46,13 +50,59 @@ def source_hash(cpp, name):
     return h.hexdigest()[:16]
 
 
+class _Direct:
+    """gcc or clang called directly, with the few parts of a setuptools compiler that build() uses."""
+
+    compiler_type = "unix"
+
+    def __init__(self):
+        self.compiler = self._program("CC", "cc", "gcc", "clang")
+        self.compiler_cxx = self._program("CXX", "c++", "g++", "clang++")
+
+    @staticmethod
+    def _program(env, *names):
+        return shlex.split(os.environ.get(env, "")) or [next((n for n in names if shutil.which(n)), names[0])]
+
+    def compile(self, sources, output_dir, include_dirs=(), extra_postargs=()):
+        objects = []
+        for src in sources:
+            obj = os.path.join(output_dir, os.path.basename(src) + ".o")
+            cc = self.compiler_cxx if src.endswith(".cpp") else self.compiler
+            subprocess.run([*cc, *("-I" + d for d in include_dirs), "-c", src, "-o", obj, *extra_postargs], check=True)
+            objects.append(obj)
+        return objects
+
+    def link_shared_object(self, objects, out, libraries=(), extra_postargs=(), target_lang="c", build_temp=None):
+        cc = self.compiler_cxx if target_lang == "c++" else self.compiler
+        subprocess.run([*cc, "-shared", *objects, "-o", out, *("-l" + n for n in libraries), *extra_postargs],
+                       check=True)
+
+
 def _compiler():
+    cc = _find_compiler()
+    if cc.compiler_type == "unix":
+        for command in (cc.compiler, cc.compiler_cxx):
+            if not shutil.which(command[0]):
+                how = ("xcode-select --install" if sys.platform == "darwin" else
+                       "on Debian, Ubuntu and ChromeOS: sudo apt install build-essential")
+                raise SystemExit(f"andopy: building the native libraries needs a C and C++ compiler, and "
+                                 f"{command[0]!r} isn't installed ({how})")
+    return cc
+
+
+def _find_compiler():
     try:
         from setuptools._distutils.ccompiler import new_compiler
         from setuptools._distutils.sysconfig import customize_compiler
     except ImportError:  # an older setuptools, or Python <3.12 with distutils
-        from distutils.ccompiler import new_compiler
-        from distutils.sysconfig import customize_compiler
+        try:
+            from distutils.ccompiler import new_compiler
+            from distutils.sysconfig import customize_compiler
+        except ImportError:
+            if sys.platform == "win32":  # where MSVC is takes setuptools to find
+                raise SystemExit("andopy: building the native libraries needs setuptools: "
+                                 f"{sys.executable} -m pip install setuptools") from None
+            return _Direct()
     cc = new_compiler()
     customize_compiler(cc)
     if cc.compiler_type == "msvc" and not getattr(cc, "initialized", True):
