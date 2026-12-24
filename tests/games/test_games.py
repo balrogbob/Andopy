@@ -2283,6 +2283,65 @@ def test_tamarisk_mail():
     check("tamarisk: the frame is drawn", busy(shot("tamarisk_mail.png")) > 10)
 
 
+def test_kettleford_watch():
+    """The Kettleford Watch: the tactics example saves its maker project; one of the band walks, and the battle is there
+    the next time."""
+    import tempfile
+    os.environ["ANDOPY_WORKSPACE"] = ws = tempfile.mkdtemp(prefix="andopy-tactics-")
+    seen = {}
+
+    def ready(game):
+        while game.state == "loading" and not game.loader.run():
+            pass
+        if game.state == "loading":
+            game._enter(game.loader.result)
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"], seen["locked"] = game.state, [game.unlocked(k) for k in range(3)]
+        game.go(0)
+
+    def off(view, g):
+        ready(g["game"])
+        g["game"].scene.clear()
+
+    def walk(view, g):
+        game = g["game"]
+        b = game.battle
+        one = b.heroes()[0]
+        b.move(one, max(b.reach(one), key=lambda c: (c[1], c)))
+        seen["at"] = one.at
+
+    def after(view, g):
+        game = g["game"]
+        seen["errors"], seen["foes"] = list(game.scripts.errors), len(game.battle.foes())
+
+    r = harness.run("kettleford_watch.py", frames=90, size=(960, 540), save={86: shot("kettleford_watch.png")},
+                    script={4: [go], 8: [off], 20: [walk], 88: [after]})
+    folder = os.path.join(ws, "games", "kettleford_watch")
+    check("kettleford ran", r.frames == 90)
+    check("kettleford: saved as a maker project", os.path.exists(os.path.join(folder, "game.json"))
+          and os.path.exists(os.path.join(folder, "scripts", "kettleford.py")))
+    check("kettleford: the first battle is open, the rest wait", seen.get("title") == "title"
+          and seen.get("locked") == [True, False, False], seen)
+    check("kettleford: no script errors, and the goblins are there", seen.get("errors") == []
+          and seen.get("foes") == 4, seen)
+
+    def again(view, g):
+        seen["had"] = g["game"].load()
+
+    def there(view, g):
+        game = g["game"]
+        ready(game)
+        seen["still"] = game.battle.heroes()[0].at
+
+    harness.run("kettleford_watch.py", frames=12, size=(960, 540), script={3: [again], 6: [there]}, keep_saves=True)
+    os.environ.pop("ANDOPY_WORKSPACE")
+    check("kettleford: the battle is carried on where it was left", seen.get("had") and seen.get("still") == seen["at"],
+          seen)
+    check("kettleford is drawn", busy(shot("kettleford_watch.png")) > 10)
+
+
 def test_ironvale_watch():
     """Ironvale Watch: the titan example starts on the bridge, takes the chair to pilot, and gets up again."""
     seen = {}
@@ -4524,10 +4583,10 @@ def _arena(g, rows, heroes, foes, heights=None, kind="rout", theme="meadow", ski
     field = T.Field.parse(rows.split(), heights.split() if heights else None, theme, kind)
     team = [T.Unit(0, k, (0, 0), 3, h["name"], skills=list(skills) or None, hero=h["name"], variant=h["look"])
             for k, h in zip(heroes, band.heroes)]
-    game.b, game.job, game.snow = T.Battle(job, team, field=field), job, None
+    game.b, game.job, game.weather = T.Battle(job, team, field=field), job, None
     for u in game.b.foes(0):                                    # (nobody drops at the first blow)
         u.hp = u.full = 90
-    game.board = g["Board"](field)
+    game.board = g["V"].Board(field)
     for _ in game.board.make():
         pass
     for k in ("day", "overcast"):

@@ -2929,13 +2929,15 @@ import os
 from andopy_gui import gl, imgui
 from andopy_gui.maker import platformer_play, project, racing_play, runtime, rpg2d, space_play, titan_war, tower_play
 from andopy_gui.maker import voyage_play
+from andopy_gui.maker import tactics_play
 folder = os.path.join(%(work)r, "saved_" + %(name)r)
 p = project.load(folder) if os.path.exists(folder) else project.new(folder, preset=%(name)r)
 view = gl.window(p.title)
 ui = imgui.Renderer(view)
 kinds = {"space": space_play.Flight, "rpg2d": rpg2d.Play, "tower": tower_play.Defence,
          "racing": racing_play.Racing, "platformer": platformer_play.Platformer,
-         "titan": titan_war.TitanWar, "voyage": voyage_play.Voyages}
+         "titan": titan_war.TitanWar, "voyage": voyage_play.Voyages,
+         "tactics": tactics_play.Skirmishes}
 play = kinds.get(p.mode, runtime.Game)(p, view, ui)
 game = getattr(play, "game", play)
 had = (game.saved.slot if hasattr(game, "entities") else game.slot).exists()
@@ -4895,6 +4897,340 @@ def test_editor_voyage():
 
 # --------------------------------------------------------------------------- gamepads (andopy_gui.gamepad)
 
+def _tactics(**battle):
+    d = proj.default_data("tactics", "Tactics")
+    d["tactics"] = {"battles": [dict({"name": "One", "seed": 3}, **battle)]}
+    return d, proj.tactics_settings(d)
+
+
+def test_tactics_rules():
+    from andopy_gui.maker import tactics
+    p = presets.make("kettleford")
+    check("tactics: the preset is a valid project", proj.validate(p.data) == [], proj.validate(p.data))
+    st = proj.tactics_settings(p.data)
+    check("tactics: each of its battles can be fought", not any(tactics.check(m) for m in st["battles"]))
+    got = [tactics.trial(st, k) for k in range(len(st["battles"]))]
+    check("tactics: the computer wins them all", all(g["won"] for g in got), got)
+    for kind in ("rout", "hold", "rescue", "seize", "wreck", "hunt"):
+        d, st = _tactics(kind=kind, theme="wood", size=[12, 18], level=2)
+        spec = st["battles"][0]
+        was = tactics.field(spec)
+        foes = sorted((u.kind, u.at) for u in tactics.battle(st, 0, tactics.party(st, 0)).foes())
+        tactics.bake(spec)
+        now = tactics.field(json.loads(json.dumps(spec)))
+        check(f"tactics: {kind} laid out by hand is the ground the seed gave", was.ground == now.ground
+              and was.height == now.height and set(was.things) == set(now.things) and was.starts == now.starts
+              and sorted(was.marks) == now.marks)
+        again = sorted((u.kind, u.at) for u in tactics.battle(st, 0, tactics.party(st, 0)).foes())
+        check(f"tactics: {kind} has the same foes, in the same places", foes == again, (foes, again))
+        check(f"tactics: {kind} by hand is valid", proj.validate(d) == [] and tactics.check(spec) == [],
+              (proj.validate(d), tactics.check(spec)))
+        tactics.resize(spec, 16, 14)
+        check(f"tactics: {kind} takes another size", len(spec["ground"]) == 14 and proj.validate(d) == []
+              and tactics.check(spec) == [], tactics.check(spec))
+    # open ground, and what each kind needs put on it
+    d, st = _tactics(size=[10, 12])
+    spec = st["battles"][0]
+    tactics.blank(spec)
+    for kind in ("hold", "seize", "rescue", "wreck", "hunt", "rout"):
+        spec["kind"] = kind
+        tactics.suit(spec)
+        check(f"tactics: open ground is made to suit {kind}", tactics.check(spec) == [], tactics.check(spec))
+    spec["kind"], spec["things"] = "seize", ["." * 10] * 12
+    tactics.suit(spec)
+    gx, gy = spec["goal"]
+    for x in range(10):
+        for y in range(gy - 1, gy + 2):
+            if [x, y] != spec["goal"]:
+                tactics.put(spec, "things", (x, y), "#")
+    check("tactics: a goal walled in is named", any("goal" in e for e in tactics.check(spec)), tactics.check(spec))
+    spec["kind"], spec["foes"] = "hunt", [tactics.foe("goblin", (0, 11)), tactics.foe("wolf", (0, 11))]
+    bad = tactics.check(spec)
+    check("tactics: no captain, and one on top of another, are named", any("captain" in e for e in bad)
+          and any("stands on" in e for e in bad), bad)
+    # the band
+    st = proj.tactics_settings(presets.make("kettleford").data)
+    band = tactics.Band.start(st)
+    check("tactics: heroes join when they should", len(band.heroes) == 4 and band.join(st, 3) == ["Garrod"]
+          and band.join(st, 3) == [] and band.join(st, 5) == ["Lark"], band.met)
+    for fallen, hurt, left in (("back", 0, 4), ("rest", 1, 4), ("gone", 0, 3)):
+        st["fallen"] = fallen
+        band = tactics.Band.start(st)
+        b = tactics.battle(st, 0, band)
+        one = b.heroes()[0]
+        one.hp, one.down = 0, True
+        b.over, b.won = True, True
+        band.finish(b, st, 1)
+        check(f"tactics: those who fall ({fallen})", (sum(h["hurt"] > 0 for h in band.heroes), len(band.heroes))
+              == (hurt, left), band.heroes)
+        check("tactics: a star less for the fallen", tactics.stars(b, st["battles"][0]) == 2)
+    st["grow"] = False
+    band = tactics.Band.start(st)
+    b = tactics.battle(st, 0, band)
+    b.over, b.won = True, True
+    band.finish(b, st, 1)
+    check("tactics: without growing, nobody gets experience", all(h["xp"] == 0 and h["level"] in (1, 3)
+                                                                  for h in band.heroes), band.heroes)
+    check("tactics: lines said", tactics.spoken(["Maud: Quiet: now.", "", "Night falls."])
+          == [("Maud", "Quiet: now."), ("", "Night falls.")])
+    d, st = _tactics(kind="picnic", theme="moon", size=[5, 99], weather="frogs", level=0)
+    st["heroes"][0].update(cls="baker")
+    st["heroes"][1]["name"] = st["heroes"][2]["name"]
+    bad = proj.validate(d)
+    check("tactics: mistakes are named", all(any(w in e for e in bad) for w in (
+        "kind", "theme", "size", "weather", "level", "cls", "name of their own")), bad)
+    d, st = _tactics(ground=["..", "."], heights=["00"], things=["zz"], starts=[[0, 0]], foes=[], size=[2, 2])
+    check("tactics: a map that's the wrong shape is named", any("heights" in e for e in proj.validate(d)),
+          proj.validate(d))
+
+
+def test_tactics_play():
+    """Kettleford: what's said first, a walk and a blow by touch, help from the script, the battle won, the band."""
+    seen = {}
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"] = game.state
+        game.slot.clear()
+        seen["locked"] = [game.unlocked(k) for k in range(6)]
+        game.go(0)
+
+    def ready(view, g):
+        game = g["game"]
+        _stage_ready(game)
+        seen["said"] = [who for who, _ in game.scene]
+
+    def tap(view, g):
+        harness.touch(view, "down", 480, 300, 1)
+        harness.touch(view, "up", 480, 300, 1)
+
+    def talked(view, g):
+        game = g["game"]
+        seen["left"], seen["playing"] = len(game.scene), game.fight.playing
+        fight = game.fight
+        fight.opt["quick"] = True
+        one = game.battle.heroes()[0]
+        fight.me = one
+        reach = game.battle.reach(one)
+        seen["to"] = max((c for c in reach if c != one.at), key=lambda c: c[1])
+        seen["one"] = one.id
+
+    def walk(view, g):
+        game = g["game"]
+        game.battle.move(game.fight.me, seen["to"])
+
+    def walked(view, g):
+        game = g["game"]
+        seen["at"] = next(u.at for u in game.battle.heroes() if u.id == seen["one"])
+        for n in range(2):                                          # two turns pass
+            game.battle.end_turn()
+            while game.battle.side == 1 and game.battle.foe_step():
+                pass
+            for _ in range(900):
+                game.controls(1 / 30)
+                game.step(1 / 30)
+                if game.scene:
+                    game.go_on()
+
+    def helped(view, g):
+        game = g["game"]
+        seen["wolf"] = any(u.kind == "wolf" for u in game.battle.units)
+        seen["round"] = game.battle.round
+        for u in game.battle.foes():
+            game.battle._hurt(u, 999, game.battle.heroes()[0])
+        game.battle._judge()
+
+    def over(view, g):
+        game = g["game"]
+        for _ in range(1500):
+            if game.ended:
+                break
+            game.controls(1 / 30)
+            game.step(1 / 30)
+        seen["ended"], seen["after"] = game.ended, [who for who, _ in game.scene]
+        game.scene.clear()
+        seen["stars"], seen["next"], seen["xp"] = dict(game.stars), game.unlocked(1), game.band.heroes[0]["xp"]
+        seen["gold"] = game.band.gold
+
+    def camp(view, g):
+        game = g["game"]
+        game.leave()
+        game.to_camp()
+
+    def pages(view, g):
+        game = g["game"]
+        seen["camp"] = game.at_camp
+        game.tab = "Pedlar"
+
+    def fire(view, g):
+        g["game"].tab = "Fire"
+
+    def second(view, g):
+        game = g["game"]
+        game.go(1)
+
+    def trees(view, g):
+        game = g["game"]
+        _stage_ready(game)
+        seen["cages"] = len(game.battle.field.marks)
+        game.scene.clear()
+        seen["errors"] = list(game.scripts.errors)
+
+    harness.run(program("play_tactics.py", PLAYSTAGES % {"work": WORK, "name": "kettleford", "mod": "tactics_play",
+                                                         "cls": "Skirmishes"}), frames=150, size=(960, 540),
+                save={2: shot("maker_tactics_title.png"), 14: shot("maker_tactics_said.png"),
+                      40: shot("maker_tactics_fight.png"), 74: shot("maker_tactics_end.png"),
+                      84: shot("maker_tactics_band.png"), 94: shot("maker_tactics_pedlar.png"),
+                      146: shot("maker_tactics_wood.png")},
+                script={4: [go], 6: [ready], 16: [tap], 20: [tap], 26: [talked], 30: [walk], 42: [walked],
+                        52: [helped], 60: [over], 76: [camp], 86: [pages], 96: [fire], 106: [second], 110: [trees]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("tactics: it opens on its title, the first battle open", seen.get("title") == "title"
+          and seen["locked"] == [True] + [False] * 5, seen)
+    check("tactics: people talk first, a tap at a time", seen.get("said") == ["Wick", "Marrin"]
+          and seen["left"] == 0 and seen["playing"], seen)
+    check("tactics: she walks there", seen.get("at") == seen.get("to"), seen)
+    check("tactics: the script brings a wolf in on round 3", seen.get("wolf") and seen["round"] == 3, seen)
+    check("tactics: the battle won opens the next, with stars, gold and experience", seen.get("ended")
+          and seen["stars"].get("The Ford", 0) >= 2 and seen["next"] and seen["xp"] > 0 and seen["gold"] > 60, seen)
+    check("tactics: and somebody has the last word", seen.get("after") == ["Nessa"], seen)
+    check("tactics: the band's pages", seen.get("camp"), seen)
+    check("tactics: the next battle has its cages", seen.get("cages", 0) >= 1, seen)
+    check("tactics: the scripts ran without errors", seen.get("errors") == [], seen)
+    for name in ("title", "said", "fight", "end", "band", "pedlar", "wood"):
+        check(f"tactics: {name} is drawn", busy(shot(f"maker_tactics_{name}.png")) > 10)
+
+
+def test_saves_tactics():
+    def look(game):
+        b = game.battle
+        return {"stars": dict(game.stars), "round": b.round, "at": [u.at for u in b.units], "index": game.index,
+                "hp": [u.hp for u in b.units], "gold": game.band.gold, "flags": game.flags.get("fallen"),
+                "band": [(h["name"], h["level"], h["skills"]) for h in game.band.heroes]}
+
+    def change(game):
+        game.stars = {"The Ford": 3}
+        game.go(1)
+        _stage_ready(game)
+        b = game.battle
+        one = b.heroes()[0]
+        b.move(one, max(b.reach(one), key=lambda c: (c[1], c)))
+        b.heroes()[1].hp -= 3
+        b.end_turn()
+        while b.side == 1 and b.foe_step():
+            pass
+        game.band.gold, game.flags["fallen"] = 77, 2
+        game.band.heroes[0]["level"] = 3
+        return look(game)
+
+    _saved("kettleford", change, look, first=6, frames=8)
+
+
+def test_editor_tactics():
+    from andopy_gui.maker import tactics
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("kettleford", "kettleford")
+
+    def mid(d, c):
+        return d.spot(c)
+
+    def draw(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        ed.tab = d.TAB
+        d.trying = False
+        seen["left"] = mid(d, (9, 4))[0] < mid(d, (2, 4))[0] and mid(d, (4, 9))[1] < mid(d, (4, 2))[1]
+        d.brush = "wall"
+        _drag(ed, mid(d, (2, 5)), mid(d, (4, 5)))
+        seen["walls"] = [tactics.got(d.spec, "things", (x, 5)) for x in (2, 3, 4)]
+        d.brush = "up"
+        _drag(ed, mid(d, (9, 5)))
+        _drag(ed, mid(d, (9, 5)))
+        seen["high"] = d.field().h((9, 5))
+        d.brush = "sand"
+        _drag(ed, mid(d, (5, 0)))
+        seen["sand"] = d.field().ground[0][5]
+        d.brush, d.foe = "foe", "ogre"
+        _drag(ed, mid(d, (5, 11)))
+        seen["ogre"] = d.pick is not None and d.spec["foes"][d.pick]["kind"]
+        d.brush = "look"
+        _drag(ed, mid(d, (5, 11)), mid(d, (4, 11)))             # (picked as it was put down)
+        seen["moved"] = d.spec["foes"][d.pick]["at"]
+        d.brush = "start"
+        _drag(ed, mid(d, (7, 1)))
+        seen["starts"] = [7, 1] in d.spec["starts"], len(d.spec["starts"])
+        d.brush = "clear"
+        _drag(ed, mid(d, (3, 5)))
+        seen["cleared"] = tactics.got(d.spec, "things", (3, 5))
+        d.brush, d.trying = "look", True
+        d.pick = len(d.spec["foes"]) - 1
+
+    def tried(view, g):
+        d = g["app"].editor.map_side
+        d.since = -9.0
+        for _ in range(400):
+            seen["bot"] = d.tried()
+            if seen["bot"] is not None or d.tester.error:
+                break
+            time.sleep(0.05)
+        seen["error"] = d.tester.error
+
+    def play(view, g):
+        g["app"].editor.play(0, here=True)
+
+    def playing(view, g):
+        game = g["app"].editor.game
+        _stage_ready(game)
+        seen["here"] = (game.index, game.slot, any(u.kind == "ogre" and u.at == (4, 11) for u in game.battle.units))
+
+    def stop(view, g):
+        ed = g["app"].editor
+        ed.game.menu_open = False
+        ed.game.scene.clear()
+        ed.game.fight.me = ed.game.fight.skill = None
+        ed.game.keys.tapped.add("escape")
+
+    def back(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        seen["back"], seen["valid"] = ed.game is None and ed.region.enabled, proj.validate(ed.project.data)
+        d.sel = 1                                                   # one a seed made: painting lays it out by hand
+        d.chosen()
+        seen["seeded"] = not tactics.by_hand(d.spec) and len(d.foes()) >= 3
+        was = [(q["kind"], q["at"]) for q in d.foes()]
+        free = next(c for c in d.field()._cells() if c not in d.field().things and c not in d.field().starts
+                    and d.foe_at(c) is None)
+        d.scale = None
+        d.fit(ed.frame_, -0.5, -0.5, d.field().w + 0.5, d.field().d + 0.5, 0.94)
+        d.brush = "brush"
+        _drag(ed, mid(d, free))
+        seen["by hand"] = tactics.by_hand(d.spec) and was == [(q["kind"], q["at"]) for q in d.spec["foes"]]
+        seen["still"] = proj.validate(ed.project.data) + d.wrong
+
+    harness.run(program("edit_tactics.py", EDIT % {"games": os.path.join(WORK, "games_tactics")}), frames=130,
+                size=(1000, 620), save={48: shot("maker_tactics_edit.png"), 128: shot("maker_tactics_edit2.png")},
+                script={5: [start], 15: [draw], 40: [tried], 60: [play], 64: [playing], 80: [stop], 100: [back]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("editor tactics: the map is the way round it's played", seen.get("left"), seen)
+    check("editor tactics: walls are drawn, one cleared", seen.get("walls") == ["#"] * 3
+          and seen["cleared"] == ".", seen)
+    check("editor tactics: higher ground, and sand", seen.get("high") == 2 and seen["sand"] == "sand", seen)
+    check("editor tactics: a foe is put down, then moved", seen.get("ogre") == "ogre"
+          and seen["moved"] == [4, 11], seen)
+    check("editor tactics: a place to start is taken away", seen.get("starts") == (False, 5), seen)
+    check("editor tactics: the computer tries it", seen.get("bot") and seen["bot"]["rounds"] > 0, seen)
+    check("editor tactics: Play here fights the battle", seen.get("here") == (0, None, True), seen)
+    check("editor tactics: and back, still valid", seen.get("back") and seen.get("valid") == [], seen)
+    check("editor tactics: painting on a seed's field keeps the rest of it", seen.get("seeded") and seen["by hand"]
+          and seen["still"] == [], seen)
+    for name in ("maker_tactics_edit.png", "maker_tactics_edit2.png"):
+        check(f"editor tactics: {name} is drawn", busy(shot(name)) > 10)
+
+
 def test_gamepad_walk():
     """First person, the builder's pieces and the commander's pointer."""
     seen = {}
@@ -5054,6 +5390,27 @@ def test_gamepad_stages():
         p.axes()
         seen["titan"] = (game.battle.heading - was + 180) % 360 - 180
 
+    def march(view, g, p):
+        game = yield from begin(g, p)
+        yield from p.tap("a")
+        yield
+        yield
+        game.scene.clear()
+        yield
+        seen["turn"] = game.battle.round
+        yield from p.tap("y")                                              # the next of them
+        yield
+        yield
+        seen["who"] = game.fight.me is not None
+        yield from p.tap("start")
+        yield
+        yield
+        seen["tactics menu"] = game.menu_open
+        yield from p.tap("b")
+        yield
+        yield
+        seen["tactics back"] = not game.menu_open
+
     def sail(view, g, p):
         game = yield from begin(g, p)
         game.count = 0.0
@@ -5074,9 +5431,13 @@ def test_gamepad_stages():
     harness.pad_run(program("pad_tower.py", PLAYSTAGES % stages), tower, size=(640, 400))
     stages.update(name="stonewake", mod="titan_war", cls="TitanWar")
     harness.pad_run(program("pad_titan.py", PLAYSTAGES % stages), walk, size=(640, 400))
+    stages.update(name="kettleford", mod="tactics_play", cls="Skirmishes")
+    harness.pad_run(program("pad_tactics.py", PLAYSTAGES % stages), march, size=(640, 400))
     stages.update(name="tamarisk", mod="voyage_play", cls="Voyages")
     harness.pad_run(program("pad_voyage.py", PLAYSTAGES % stages), sail, size=(640, 400))
     check("gamepad: into the command chair and turning right", seen.get("titan", 0) < -0.5, seen)
+    check("gamepad: tactics: the next of the band, the menu and back", seen["who"] and seen["tactics menu"]
+          and seen["tactics back"], seen)
     check("gamepad: throttle and helm", seen["boat"]["throttle"] > 0 and seen["boat"]["rudder"] < -0.5, seen)
     check("gamepad: tower defence: a pad picked, let go, the speed", seen["pad"] and seen["let_go"]
           and seen["speed"], seen)
@@ -5693,6 +6054,7 @@ def main():
               test_editor_platformer, test_table, test_table_play, test_table_saved, test_editor_table,
               test_titan_rules, test_titan_play, test_saves_titan, test_editor_titan,
               test_voyage_rules, test_voyage_play, test_saves_voyage, test_editor_voyage,
+              test_tactics_rules, test_tactics_play, test_saves_tactics, test_editor_tactics,
               test_gamepad_walk, test_gamepad_stages,
               test_gamepad_space, test_awards, test_guides):
         print("--", t.__name__)

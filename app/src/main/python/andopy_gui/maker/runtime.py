@@ -1438,6 +1438,10 @@ def play(folder_or_project, title=None):
         from andopy_gui.maker import voyage_play
         voyage_play.play(p, title)
         return
+    if p.mode == "tactics":
+        from andopy_gui.maker import tactics_play
+        tactics_play.play(p, title)
+        return
     view = gl.window(title or p.title)
     ui = imgui.Renderer(view)
     game = Game(p, view, ui)

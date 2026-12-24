@@ -62,9 +62,15 @@
                a rigid inflatable, the post by floatplane, a dinghy race, a rescue by helicopter in rough weather, a
                night's flying from strip to strip, and an air race.
 
+    kettleford  The Kettleford Watch (tactics): six turn-based battles on a grid (maker.tactics): a ford laid out by
+               hand, a rescue in the woods, a mill to hold, siege engines in the snow, a crypt to take, and a robber
+               king with a map and a guard of his own. Its script brings help and trouble in the middle of a fight.
+
     p = presets.make("village")          # a Project (not saved)
     presets.scripts("village")           # {file name: Python source} for its scripts folder
 """
+
+import copy
 
 from andopy_gui.maker import project as proj
 
@@ -73,7 +79,8 @@ NAMES = {"crypt": "Crypt Crawler", "village": "Village Quest", "skirmish": "Skir
          "works": "Brasswick Works", "claim": "Greyvein Claim", "bramble": "Bramblereach",
          "hollowstar": "Hollowstar Run", "farhaul": "Farhaul Traders", "starling": "Starling Gate",
          "larkspur": "Larkspur Cup", "thistledown": "Thistledown Trail",
-         "lanternhook": "Lanternhook Inn", "stonewake": "Stonewake March", "tamarisk": "Tamarisk Mail"}
+         "lanternhook": "Lanternhook Inn", "stonewake": "Stonewake March", "tamarisk": "Tamarisk Mail",
+         "kettleford": "The Kettleford Watch"}
 ABOUT = {
     "crypt": "First person: down through a crypt, a cave and a tomb. Foes, loot and keys are placed for you.",
     "village": "Third person: a valley village, a captain's quest, wolves in the hills and a crypt below.",
@@ -105,6 +112,8 @@ ABOUT = {
                  "rival titan at the gates. Guns, missiles, and very large feet.",
     "tamarisk": "Planes and boats: six trips among the Tamarisk isles. Deliver the post by floatplane, race dinghies, "
                 "fly a rescue in rough weather and land on strips no longer than they need to be.",
+    "kettleford": "Tactics: six turn-based battles for a village watch, from the ford to a robber king's own hall. Use "
+                  "the high ground, burn the brush, shove them in the river, and bring everybody home.",
     "works": "Third person: a copper works half built. Link the coal drill to the furnace with belt, build "
              "more drills and furnaces, and fill the crate with bars.",
 }
@@ -1313,6 +1322,106 @@ def tamarisk():
     return d
 
 
+KETTLEFORD_SCRIPT = '''"""The Kettleford Watch: what happens in the middle of things.
+The game is a maker.tactics_play.Skirmishes: game.battle is the fight, game.bring() adds somebody to it, game.tell() has
+somebody speak."""
+
+
+def on_battle(game, battle):
+    game.flags["shouted"] = False
+
+
+def on_round(game, number):
+    name = game.list()[game.index]["name"]
+    if name == "The Ford" and number == 3:
+        if game.bring("wolf", (1, 9)):
+            game.tell("Wick", "Wolf! Over by the trees, on the far bank.")
+    elif name == "Hold the Mill" and number == 4:
+        friend = game.bring("knight", (game.battle.field.w // 2, 0), side=0, name="The miller")
+        if friend:
+            game.tell("The miller", "Get away from my mill!")
+
+
+def on_kill(game, foe, by):
+    if game.list()[game.index]["kind"] == "hunt" and not foe.boss and not game.flags.get("shouted"):
+        game.flags["shouted"] = True
+        game.tell("The Toll-King", "That one owed me money!")
+
+
+def on_fallen(game, hero):
+    game.flags["fallen"] = game.flags.get("fallen", 0) + 1
+'''
+SCRIPTS["kettleford"] = {"kettleford.py": KETTLEFORD_SCRIPT}
+
+FORD = dict(
+    ground=["...,........", "...,,.......", "....,.......", "....,,......", ".....,......",
+            "~~...,...~~~", "ww~~~=~~~www", "www~w=ww~~~~", ".~~..,....~.", ".....,......", "....,,......",
+            "....,.......", "...,,.......", "...,........"],
+    heights=["221111111222", "211111111122", "110000000112", "100000000011", "000000000000", "000000000000",
+             "000000000000", "000000000000", "000000000000", "100000000001", "110000000011", "110000000011",
+             "100000000001", "000000000000"],
+    things=["T........T.T", "..........T.", "T.R......b..", ".......bb...", "b.......b.R.", "............",
+            "............", "............", "............", "R..c....b...", "...c.....b.T", "T.........TT",
+            "TT.......$..", "T.........T."],
+    starts=[[7, 1], [6, 1], [8, 1], [6, 0], [7, 0], [8, 0]],
+    foes=[dict(kind="goblin", at=[6, 9]), dict(kind="goblin", at=[8, 10]), dict(kind="goblin", at=[3, 9]),
+          dict(kind="goblin_archer", at=[9, 12])], waves=[], size=[12, 14])
+HALL = dict(
+    ground=["____________"] * 3 + ["_____,,_____"] * 2 + [
+            "mm___,,___mm", "mmm__,,__mmm", "~~mm_,,_mm~~", "~~~mm,,mm~~~",
+            "ww~~m==m~~ww", "www~~==~~www", "ww~~m==m~~ww", "~~mm.,,.mm~~", "mm...,,...mm", ".....,,.....",
+            "....,,,,...."],
+    heights=["333333333333", "333333333333", "333322223333", "222222222222", "222211112222", "111111111111",
+             "000000000000", "000000000000", "000000000000", "000000000000", "000000000000", "000000000000",
+             "000000000000", "000000000000", "000000000000", "000000000000"],
+    things=["#..........#", "#.$......$.#", "#..........#", "##..c..c..##", "............", "..o......o..",
+            "............", "............", "............", "............", "............", "............",
+            "............", "b....c......", "T..R....c..T", "T..........T"],
+    starts=[[6, 0], [5, 0], [7, 0], [4, 0], [6, 1], [5, 1]],
+    foes=[dict(kind="raider", at=[6, 14], boss=True, name="The Toll-King", level=5),
+          dict(kind="sergeant", at=[4, 13]), dict(kind="bowman", at=[9, 13]), dict(kind="bowman", at=[2, 12]),
+          dict(kind="outlaw", at=[7, 10]), dict(kind="outlaw", at=[4, 10]), dict(kind="hedge_mage", at=[7, 13])],
+    waves=[], size=[12, 16])
+
+
+def kettleford():
+    d = proj.default_data("tactics", NAMES["kettleford"])
+    d["about"] = ABOUT["kettleford"]
+    d["tactics"] = dict(
+        seed=5, gold=60, won_text="The road is open, the mill is turning, and the watch can go home.",
+        heroes=[dict(name="Marrin", cls="knight", look=2), dict(name="Wick", cls="archer", look=5),
+                dict(name="Nessa", cls="cleric", look=3), dict(name="Fenn", cls="mage", look=4),
+                dict(name="Garrod", cls="barbarian", look=7, level=3, joins=4),
+                dict(name="Lark", cls="rogue", look=6, level=3, joins=5)])
+    st = proj.tactics_settings(d)
+    st["battles"] = []
+
+    def battle(name, kind, theme, **kw):
+        proj.new_stage(st["battles"], proj.DEFAULTS_TACTICS_BATTLE, name, kind=kind, theme=theme, **kw)
+    battle("The Ford", "rout", "meadow", sky="day", weather="none", pay=60, **copy.deepcopy(FORD),
+           lines=["Wick: Goblins, this side of the forest? They'll have the ford by noon.",
+                  "Marrin: Then we'll have it by eleven. Stay close, and mind the river."],
+           after=["Nessa: They were running from something, you know. Not at us."])
+    battle("The Miller's Boys", "rescue", "wood", seed=12, sky="overcast", weather="none", pay=90, gang="outlaws",
+           lines=["Fenn: The miller says they took his boys up the wood road.",
+                  "Marrin: Get to the cages, get them back here. Nobody's a hero today."])
+    battle("Hold the Mill", "hold", "meadow", seed=7, limit=6, level=2, sky="dusk", weather="rain", pay=120,
+           gang="outlaws", waves=[[2, {"outlaw": 2}], [4, {"outlaw": 1, "bowman": 1}]],
+           lines=["Wick: There's lanterns on the hill. A lot of lanterns.",
+                  "Marrin: Six rounds until the village is up and armed. Keep them off that standard."])
+    battle("Engines in the Snow", "wreck", "fell", seed=9, level=3, most=5, pay=160, gang="goblins",
+           lines=["Garrod: You're going up the fell? For the engines? I'm coming. I hate engines."])
+    battle("Under the Old Stones", "seize", "crypt", seed=4, level=4, most=5, pay=200,
+           lines=["Lark: The Toll-King's gold comes through here. I should know. I used to carry it.",
+                  "Nessa: And what else comes through here?", "Lark: ...Best be quick."])
+    battle("The Toll-King", "hunt", "marsh", level=4, most=6, sky="storm", weather="storm", pay=400,
+           **copy.deepcopy(HALL),
+           lines=["The Toll-King: Everybody pays to use my road.", "Marrin: We've come about that."],
+           after=["Wick: So who mends the road now?", "Marrin: We do. Monday."])
+    d["scripts"] = ["scripts/kettleford.py"]
+    return d
+
+
 # achievements: (id, title, about, icon, when, goal, what)
 _FIRST = ("first", "First of Many", "Bring down a foe", "attack", "kill", 1, "")
 AWARDS = {
@@ -1386,14 +1495,21 @@ AWARDS = {
                  ("gates", "Slalom", "Go through 50 gates", "speed", "quest", 50, "gate"),
                  ("stars", "First Class", "Win every star", "favourite", "stars", "all", ""),
                  ("won", "Last Collection", "Make every trip", "trophy", "won", 1, "")],
+    "kettleford": [_FIRST, ("wet", "Mind the Edge", "Shove somebody off something, or into it", "down", "quest", 1,
+                            "shoved"),
+                   ("freed", "Nobody Left Behind", "Free three people", "health", "quest", 3, "freed"),
+                   ("chest", "Finders Keepers", "Open a chest", "gold", "item", 1, "chest"),
+                   ("king", "Toll Paid", "Bring down the Toll-King", "shield", "boss", 1, "The Toll-King"),
+                   ("stars", "By the Book", "Win every star", "favourite", "stars", "all", ""),
+                   ("won", "All's Well", "Win every battle", "trophy", "won", 1, "")],
 }
 
 
 def awards_of(name, data):
     """A preset's achievements, as game.json has them."""
     stages = data.get(data["mode"], {})
-    stages = 3 * len(next((stages[k] for k in ("maps", "tracks", "levels", "tables", "missions", "trips")
-                           if isinstance(stages, dict) and stages.get(k)), ()))
+    stages = 3 * len(next((stages[k] for k in ("maps", "tracks", "levels", "tables", "missions", "trips",
+                                                      "battles") if isinstance(stages, dict) and stages.get(k)), ()))
     return [{"id": i, "title": title, "about": about, "icon": icon, "when": when, "what": what, "secret": False,
              "goal": stages if goal == "all" else goal}
             for i, title, about, icon, when, goal, what in AWARDS.get(name, ())]
@@ -1408,7 +1524,8 @@ def make(name):
                          "delve": delve, "works": works, "claim": claim, "bramble": bramble,
                          "hollowstar": hollowstar, "farhaul": farhaul, "starling": starling,
                          "larkspur": larkspur, "thistledown": thistledown,
-                         "lanternhook": lanternhook, "stonewake": stonewake, "tamarisk": tamarisk}[name]()
+                         "lanternhook": lanternhook, "stonewake": stonewake, "tamarisk": tamarisk,
+                         "kettleford": kettleford}[name]()
     data["awards"] = awards_of(name, data)
     return proj.Project(data)
 
