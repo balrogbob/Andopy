@@ -4089,6 +4089,341 @@ def test_mouse_tansy():
           seen)
 
 
+def _off_to(game, W, kind, theme="moor", chassis="raptor", rank=2):
+    """A company on its feet, straight into one contract (every other yield is a frame)."""
+    co = W.Company(7)
+    co.best["shakedown"], co.wins, co.money, co.renown = 3, 1, 40000, 20
+    co.garage[0] = W.new_mech(chassis)
+    game.begin(co)
+    while game.state == "loading":
+        yield
+    game.take(co._job(kind, theme, rank, random.Random(5)))
+    while game.state == "loading":
+        yield
+    yield
+    game.fade = 0.0
+
+
+def test_brackmoor():
+    """The mech company, by touch: a first job, on foot and back, then each country and kind of work."""
+    seen = {}
+
+    def play(view, g):
+        game, W = g["game"], g["W"]
+        at = lambda b: ((b.rect()[0] + b.rect()[2]) / 2, (b.rect()[1] + b.rect()[3]) / 2)  # noqa: E731
+
+        def tap(b, frames=1):
+            harness.touch(view, "down", *at(b))
+            for _ in range(frames):
+                yield
+            harness.touch(view, "up", *at(b))
+            yield
+
+        def on(limit, until=lambda: False):                     # somebody else at the controls, between two pictures
+            b = game.fight
+            pilot, t = W.Autopilot(b), b.t
+            while not b.over and b.t < t + limit and not until():
+                b.step(0.05, **pilot.drive(0.05))
+                for e in b.pop_events():
+                    game.event(e)
+                game.land.step(0.05)
+                game.fx.step(0.05)
+
+        yield
+        yield "title.png"
+        game.begin(W.Company(7))
+        while game.state == "loading":
+            yield
+        yield
+        game.fade = 0.0
+        yield
+        yield "hangar.png"
+        seen["first"] = [j["kind"] for j in game.jobs]
+        game.take(game.jobs[0])
+        while game.state == "loading":
+            yield
+        b, me = game.fight, game.fight.mech
+        yield
+        yield "down.png"
+        x0, y0, x1, y1 = g["stick"].rect()
+        x, y, start = (x0 + x1) / 2, (y0 + y1) / 2, (me.x, me.z)
+        harness.touch(view, "down", x, y)
+        yield
+        harness.touch(view, "move", x, y - 60)
+        for _ in range(40):
+            yield
+        ahead = W.ahead(game.yaw, 0.0)
+        seen["walks"] = (me.x - start[0]) * ahead[0] + (me.z - start[1]) * ahead[2] > 4
+        harness.touch(view, "up", x, y - 60)
+        yaw, pitch = game.yaw, game.pitch
+        harness.touch(view, "down", 480, 130)
+        yield
+        harness.touch(view, "move", 560, 90)
+        yield
+        harness.touch(view, "up", 560, 90)
+        yield
+        seen["looks"] = (game.yaw < yaw - 0.1, game.pitch > pitch + 0.05)   # to the right, and up
+        right = me.guns["right"]
+        shots, yaw = right.ammo, game.yaw
+        x, y = at(g["right_btn"])
+        harness.touch(view, "down", x, y)
+        for _ in range(20):
+            yield
+        harness.touch(view, "move", x - 60, y)                  # the thumb on the trigger goes on looking
+        yield
+        yield
+        harness.touch(view, "up", x - 60, y)
+        yield
+        seen["fires"] = (right.ammo < shots, game.yaw > yaw + 0.05)
+        yield from tap(g["view_btn"])
+        for _ in range(4):
+            yield
+        yield "cockpit.png"
+        seen["cab"] = game.opt["view"]
+        yield from tap(g["view_btn"])
+        while abs(me.v) > 1:
+            yield
+        yield from tap(g["use_btn"], 60)                        # down the ladder, and up again
+        seen["out"] = b.you is b.pilot and b.pilot is not None
+        yield
+        yield "foot.png"
+        yield from tap(g["use_btn"], 60)
+        seen["in"] = b.you is me and b.pilot is None
+        me.heat = 60.0
+        yield from tap(g["cool_btn"])
+        yield
+        seen["cool"] = (me.heat < 40, b.flushes)
+        yield from tap(g["menu_btn"])
+        yield "pause.png"
+        seen["pause"] = game.state
+        game.state = "play"
+        money = game.co.money
+        on(400)
+        while game.state != "result":
+            yield
+        yield
+        yield "result.png"
+        seen["done"] = (game.result["won"], game.co.money > money, g["BADGES"].has("first"))
+        game.loader, game.then, game.state = g["procgen"].Loader(game.open_up()), game.home, "loading"
+        while game.state != "hangar":
+            yield
+        seen["jobs"] = len(game.jobs)
+        game.co.money = 30000
+        game.co.buy("assault")
+        game.co.get_suit("scout")
+        for tab in ("Contracts", "Mech", "Market", "Crew", "Options"):
+            game.tab = tab
+            yield
+            yield
+            yield tab.lower() + ".png"
+
+        yield from _off_to(game, W, "raid", chassis="striker")
+        b = game.fight
+        stood = dict(game.land.sites)
+        on(300, lambda: sum(q.down for q in b.field.boxes) >= 2)
+        for _ in range(4):
+            yield
+        yield "raid.png"
+        seen["rubble"] = any(game.land.sites[s] is not q for s, q in stood.items())
+        k = next(k for k, t in enumerate(b.field.trees) if t["up"])
+        b.field.trees[k]["up"] = False
+        game.event(("tree", k, 0.5))
+        for _ in range(60):
+            yield
+        seen["tree"] = b.field.trees[k]["lies"] is not None and not game.land.falling
+
+        for u in b.units:
+            u.dead = u.dead or u.side == 1
+        q = b._foe_mech("strider", b.you.x + 30, b.you.z)
+        if b.pilot is None:
+            b._climb_out()
+        q.shut = 60.0                                           # cooked, and yours if you're quick
+        b.pilot.x, b.pilot.z = q.x + q.r + 1.0, q.z
+        b.pilot.y = b.field.ground(b.pilot.x, b.pilot.z)
+        yield
+        seen["prompt"] = (b.hand() or ("",))[0]
+        yield from tap(g["use_btn"], 60)
+        seen["took"] = (b.you is q, g["BADGES"].has("took"))
+        yield
+        yield "taken.png"
+
+        yield from _off_to(game, W, "breach", "canyon", "assault")
+        b = game.fight
+        yield "field.png"
+        seen["field"] = game.field_.up
+        b._climb_out()
+        game.opt["view"] = "cab"
+        yield
+        yield
+        yield "helmet.png"
+        game.opt["view"] = "behind"
+        for q in b.goals:                                       # both switches, thrown
+            q.got = 1.0
+        while game.field_.up:
+            yield
+        seen["open"] = not b.shell.guarded
+        b.hurt(b.mech, 9999.0, "torso")                         # and what losing a mech looks like
+        for _ in range(12):
+            yield
+        yield "lost.png"
+        seen["lost"] = b.mech.dead
+        yield from _off_to(game, W, "hold", "fell", "bombard")
+        on(45)
+        yield
+        yield "hold.png"
+        yield from _off_to(game, W, "hunt", "ash", "crawler")
+        on(30)
+        yield
+        yield "hunt.png"
+        yield from _off_to(game, W, "convoy", "moor", "strider")
+        on(20)
+        yield
+        yield "convoy.png"
+        game.opt["view"] = "cab"
+        game.fight.finish(False, "The lorries are gone.")
+        while game.state != "result":
+            yield
+        seen["failed"] = (game.result["won"], game.result["stars"])
+        yield
+        seen["saved"] = game.slot.head()["label"]
+
+    r = _pictures("brackmoor_company.py", play, "brackmoor", frames=6000)
+    check("brackmoor: the first job is a shakedown", seen["first"] == ["shakedown"], seen)
+    check("brackmoor: the stick walks", seen["walks"], seen)
+    check("brackmoor: a drag looks right and up", seen["looks"] == (True, True), seen)
+    check("brackmoor: a trigger fires, and its thumb goes on looking", seen["fires"] == (True, True), seen)
+    check("brackmoor: the cockpit", seen["cab"] == "cab", seen)
+    check("brackmoor: out on foot, and in again", seen["out"] and seen["in"], seen)
+    check("brackmoor: coolant", seen["cool"] == (True, 2), seen)
+    check("brackmoor: the menu", seen["pause"] == "pause", seen)
+    check("brackmoor: a job done and paid for", seen["done"] == (True, True, True) and seen["jobs"] == 3, seen)
+    check("brackmoor: buildings come down, and trees", seen["rubble"] and seen["tree"], seen)
+    check("brackmoor: takes one of theirs", seen["prompt"] == "take" and seen["took"] == (True, True), seen)
+    check("brackmoor: the field comes down", seen["field"] and seen["open"], seen)
+    check("brackmoor: a mech can be lost, and a job", seen["lost"] and seen["failed"] == (False, 0), seen)
+    check("brackmoor: the save says how it's going", "rank" in seen["saved"] and "crowns" in seen["saved"], seen)
+    check("brackmoor ran", r.frames > 200)
+
+    def again(view, g):
+        game = g["game"]
+        yield
+        game.begin(g["W"].Company.from_dict(game.slot.read()["company"]))
+        while game.state == "loading":
+            yield
+        yield
+        seen["again"] = (game.state, game.co.week, game.co.mech["chassis"])
+
+    harness.run("brackmoor_company.py", frames=400, size=(480, 270), drive=again, keep_saves=True)
+    check("brackmoor: goes on from the save", seen["again"][0] == "hangar" and seen["again"][2] == "strider", seen)
+
+
+def test_brackmoor_upright():
+    """A phone held upright has its own places for the buttons, and none of them overlap."""
+    seen = {}
+
+    def play(view, g):
+        game = g["game"]
+        yield
+        yield from _off_to(game, g["W"], "recover", "fell", "striker")
+        for _ in range(5):
+            yield
+        yield "recover.png"
+        boxes = [b.rect() for b in g["TALL"]]
+        seen["apart"] = all(a[2] <= b[0] + 1 or b[2] <= a[0] + 1 or a[3] <= b[1] + 1 or b[3] <= a[1] + 1
+                            for i, a in enumerate(boxes) for b in boxes[:i])
+        seen["small"] = min(min(b[2] - b[0], b[3] - b[1]) for b in boxes)
+        game.home()
+        game.tab, game.fade = "Mech", 0.0
+        for _ in range(3):
+            yield
+        yield "hangar.png"
+
+    _pictures("brackmoor_company.py", play, "brackmoor_tall", frames=500, size=(400, 760))
+    check("brackmoor: upright, the buttons keep apart", seen["apart"] and seen["small"] >= 50, seen)
+
+
+def test_mouse_brackmoor():
+    seen = {}
+
+    def play(view, g):
+        game, ctl, W = g["game"], g["ctl"], g["W"]
+        yield
+        ctl.set_mode("mouse", save_it=False)
+        yield from _off_to(game, W, "hold", chassis="striker")
+        b, me = game.fight, game.fight.mech
+        m = lambda a, **kw: harness.mouse(view, a, **kw)  # noqa: E731
+        m("press", x=300, y=150, b=1)                           # (the first click only takes the mouse)
+        yield
+        m("release", x=300, y=150, b=1)
+        yield
+        yield
+        yaw, pitch = game.yaw, game.pitch
+        m("motion", dx=80.0, dy=-40.0)
+        yield
+        yield
+        seen["look"] = (ctl.locked, game.yaw < yaw - 0.1, game.pitch > pitch + 0.03)
+        start, way = (me.x, me.z), W.ahead(game.yaw, 0.0)
+        harness.key(view, "w", "down")
+        for _ in range(40):
+            yield
+        harness.key(view, "w", "up")
+        yield
+        seen["walk"] = (me.x - start[0]) * way[0] + (me.z - start[1]) * way[2] > 4
+        guns = me.guns
+        for q in guns.values():
+            q.wait = 0.0
+        left = [guns[s].ready for s in ("right", "left")]
+        for n in (1, 3):
+            m("press", x=300, y=150, b=n)
+            yield
+            yield
+            m("release", x=300, y=150, b=n)
+            yield
+        seen["arms"] = left == [1, 1] and all(guns[s].ready < 1 or guns[s].kick > 0 for s in ("right", "left"))
+        harness.key(view, "space", "down")
+        for _ in range(12):
+            yield
+        seen["jets"] = me.up > 0.5
+        harness.key(view, "space", "up")
+        while me.up > 0:
+            yield
+        m("wheel", d=1)
+        for _ in range(12):
+            yield
+        seen["closer"] = game.zoom > 1.8
+        m("wheel", d=-1)
+        while abs(me.v) > 1:
+            yield
+        harness.key(view, "f", "down")
+        for _ in range(60):
+            yield
+        harness.key(view, "f", "up")
+        yield
+        seen["out"] = b.you is not me
+        harness.key(view, "g")
+        yield
+        yield
+        seen["come"] = me.mind is not None and me.mind.follow is b.pilot
+        harness.key(view, "v")
+        yield
+        yield
+        seen["view"] = game.opt["view"]
+        for _ in range(2):                                      # (the first may only free the mouse)
+            if game.state == "play":
+                harness.key(view, "Escape")
+                yield
+                yield
+        seen["menu"] = game.state
+
+    harness.run("brackmoor_company.py", frames=2500, size=(640, 360), drive=play)
+    check("mouse: it looks about", seen["look"] == (True, True, True), seen)
+    check("mouse: W walks the way you look", seen["walk"], seen)
+    check("mouse: each button fires an arm", seen["arms"], seen)
+    check("mouse: Space is the jets, the wheel looks closer", seen["jets"] and seen["closer"], seen)
+    check("mouse: F climbs out, G calls the mech over", seen["out"] and seen["come"], seen)
+    check("mouse: V changes the view, Escape opens the menu", (seen["view"], seen["menu"]) == ("cab", "pause"), seen)
+
+
 def test_gamepad_tansy():
     seen = {}
 
@@ -4135,6 +4470,45 @@ def test_gamepad_tansy():
     check("gamepad: the stick looks about", seen["look"], seen)
     check("gamepad: B reverses, RB uncouples", seen["back"] and seen["left"] == 1, seen)
     check("gamepad: LB changes the view", seen["view"] == "lineside", seen)
+    check("gamepad: Start opens the menu, B shuts it", (seen["menu"], seen["shut"]) == ("pause", "play"), seen)
+
+
+def test_gamepad_brackmoor():
+    seen = {}
+
+    def play(view, g, p):
+        game, W = g["game"], g["W"]
+        yield from p.wake()
+        yield from _off_to(game, W, "hold", chassis="striker")
+        b, me = game.fight, game.fight.mech
+        yaw = game.yaw
+        yield from p.hold(10, rx=1.0)
+        seen["look"] = game.yaw < yaw - 0.1
+        start, way = (me.x, me.z), W.ahead(game.yaw, 0.0)
+        yield from p.hold(40, ly=-1.0)
+        seen["walk"] = (me.x - start[0]) * way[0] + (me.z - start[1]) * way[2] > 4
+        guns = me.guns
+        for slot, axis in (("right", "rt"), ("left", "lt")):
+            guns[slot].wait, guns[slot].kick = 0.0, 0.0
+            p.axes(**{axis: 1.0})
+            yield from p.until(lambda: guns[slot].kick > 0 or guns[slot].ready < 1)
+            seen[slot] = guns[slot].kick > 0 or guns[slot].ready < 1
+            p.axes()
+            yield
+        me.heat = 60.0
+        yield from p.tap("b")
+        seen["cool"] = b.flushes
+        yield from p.tap("y")
+        seen["view"] = game.opt["view"]
+        yield from p.tap("start")
+        seen["menu"] = game.state
+        yield from p.tap("b")
+        seen["shut"] = game.state
+
+    harness.pad_run("brackmoor_company.py", play, frames=2500)
+    check("gamepad: the sticks walk and look", seen["look"] and seen["walk"], seen)
+    check("gamepad: the triggers are the arms", seen["right"] and seen["left"], seen)
+    check("gamepad: B flushes coolant, Y changes the view", (seen["cool"], seen["view"]) == (2, "cab"), seen)
     check("gamepad: Start opens the menu, B shuts it", (seen["menu"], seen["shut"]) == ("pause", "play"), seen)
 
 
