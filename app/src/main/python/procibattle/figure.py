@@ -782,6 +782,13 @@ def _clip_frames(kind, m, holds):
             bob = 0.02 * H * abs(math.sin(TAU * i / n)) if kind == "run" else 0.0
             out.append((d, _stand(m, d) + bob, 0.0))
         return out, 12, True
+    if kind == "sneak":            # a walk bent low, on quiet feet (stands still as "crouch")
+        low = dict(_legs(-0.95, 1.45, -0.95, 1.45), spine=(0.42, 0.0, 0.0), head=(-0.34, 0.0, 0.0))
+        for i in range(14):
+            d = _gait(i / 14, 0.42, 0.5, 0.22, 0.45, 0.0, holds)
+            d = {b: _plus(low.get(b, (0.0, 0.0, 0.0)), d.get(b, (0.0, 0.0, 0.0))) for b in sorted(set(low) | set(d))}
+            out.append((d, _stand(m, d), 0.0))
+        return out, 12, True
     if kind in ("attack", "cast", "work"):
         keys = _swing_keys(holds if kind != "cast" else dict(holds, r="upright"))
         for i in range(10):
@@ -1505,7 +1512,7 @@ MOVE_SPEED = {"swim": 1.1, "swim_under": 0.8, "ladder_up": 0.5, "ladder_down": 0
 _OWN_ARMS = {"wave", "carry", "push", "fall", "climb", "ride", "ride_fast", "sit"} | set(MOVE_CLIPS)  # own arms
 _OWN_ARMS |= set(SPORT_CLIPS) | set(PLAY_CLIPS)
 
-CLIPS = (["idle", "walk", "run", "attack", "hit", "die", "wave", "cast", "work"] + WORK_CLIPS + PLATFORM_CLIPS
+CLIPS = (["idle", "walk", "run", "sneak", "attack", "hit", "die", "wave", "cast", "work"] + WORK_CLIPS + PLATFORM_CLIPS
          + SEATED_CLIPS + MOVE_CLIPS + SPORT_CLIPS + PLAY_CLIPS)
 BASE_CLIPS = ["idle", "walk", "run", "attack", "hit", "die"]
 

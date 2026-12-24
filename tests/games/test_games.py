@@ -4571,6 +4571,358 @@ def test_gamepad_brackmoor():
     check("gamepad: Start opens the menu, B shuts it", (seen["menu"], seen["shut"]) == ("pause", "play"), seen)
 
 
+def _creep_into(game, key, **kw):
+    """Quietfoot's shop opened, and one of the family's jobs begun (kw: what's different about it)."""
+    S = game.stealth
+    if game.firm is None:
+        game.begin(S.Agency(3))
+        while game.state == "loading":
+            yield
+    k = [q["key"] for q in S.JOBS].index(key)
+    game.take(dict(game.firm._job(S.JOBS[k], 10 + k), **kw))
+    while game.state == "loading":
+        yield
+    yield
+    game.fade = 0.0
+
+
+def test_quietfoot():
+    """The sneaking game, by touch: walking, using, throwing, being caught and going back, and a job done."""
+    seen = {}
+
+    def play(view, g):
+        game, S = g["game"], g["S"]
+        game.stealth = S
+        at = lambda b: ((b.rect()[0] + b.rect()[2]) / 2, (b.rect()[1] + b.rect()[3]) / 2)  # noqa: E731
+
+        def tap(b, frames=1):
+            harness.touch(view, "down", *at(b))
+            for _ in range(frames):
+                yield
+            harness.touch(view, "up", *at(b))
+            yield
+
+        def stand(t):
+            game.m.you.x, game.m.you.z = t.ax, t.az
+            yield
+
+        yield
+        yield "title.png"
+        yield from _creep_into(game, "units", guards=[])
+        m, you = game.m, game.m.you
+        yield "in.png"
+        x0, y0, x1, y1 = g["stick"].rect()
+        x, y, start = (x0 + x1) / 2, (y0 + y1) / 2, (you.x, you.z)
+        a = math.radians(game.yaw)
+        harness.touch(view, "down", x, y)
+        yield
+        harness.touch(view, "move", x, y - 60)
+        for _ in range(30):
+            yield
+        went = (you.x - start[0]) * math.sin(a) + (you.z - start[1]) * math.cos(a)
+        seen["creeps"] = (0.8 < went < 2.2, you.gait)           # up the screen is away from the camera
+        harness.touch(view, "down", *at(g["run_btn"]), 1)
+        yield
+        yield
+        seen["runs"] = you.gait
+        harness.touch(view, "up", *at(g["run_btn"]), 1)
+        harness.touch(view, "up", x, y - 60)
+        yield
+        yaw = game.yaw
+        harness.touch(view, "down", 480, 200)
+        yield
+        harness.touch(view, "move", 560, 200)
+        yield
+        harness.touch(view, "up", 560, 200)
+        yield
+        seen["turns"] = game.yaw < yaw - 5
+        zoom = game.zoom                                        # two fingers apart: closer
+        harness.touch(view, "down", 440, 160, 0)
+        harness.touch(view, "down", 520, 160, 1)
+        yield
+        harness.touch(view, "move", 580, 160, 1)
+        yield
+        yield
+        harness.touch(view, "up", 440, 160, 0)
+        harness.touch(view, "up", 580, 160, 1)
+        yield
+        seen["closer"] = game.zoom > zoom * 1.3
+        yield from tap(g["walk_btn"])
+        seen["upright"] = game.upright
+        yield from tap(g["walk_btn"])
+
+        yield from tap(g["throw_btn"])                          # a penny, by a tap on the floor
+        seen["aims"] = game.aim is not None
+        yield
+        yield "aim.png"
+        yield from tap(g["use_btn"])                            # thinking better of it does nothing else
+        seen["never mind"] = game.aim is None and m.kit["coin"] == 3 and you.busy is None
+        yield from tap(g["throw_btn"])
+        harness.touch(view, "down", 480, 180)
+        yield
+        harness.touch(view, "up", 480, 180)
+        yield
+        yield
+        seen["throws"] = (m.kit["coin"], [q["kind"] for q in m.toys], game.aim)
+        yield from tap(g["next_btn"])
+        seen["next"] = game.hand
+
+        s = m.site
+        yield from stand(s.of("locker")[0])
+        yield from tap(g["use_btn"], 16)
+        seen["hides"] = m.hidden
+        yield
+        yield "locker.png"
+        yield from tap(g["use_btn"], 2)
+        seen["out"] = not m.hidden
+        lamp = next(q for q in s.lamps if q.circuit == s.hall)
+        under = s.nearest(lamp.x, lamp.z, s.main)
+        for name in ("lit.png", "dark.png"):
+            you.x, you.z = under
+            for _ in range(20):
+                yield
+            yield name
+            seen[name] = float(s.light[s.cell(*under)[::-1]])
+            yield from stand(s.of("fuse")[0])
+            yield from tap(g["use_btn"], 60)
+        yield from tap(g["menu_btn"])
+        yield "pause.png"
+        seen["pause"] = game.state
+        game.state = "play"
+
+        yield from _creep_into(game, "gallery", guards=["watch", "captain", "clerk", "dog"])
+        m, you = game.m, game.m.you
+        s = m.site
+        x, z = s.middle(s.hall)
+        for n, q in enumerate(m.guards):                        # all of them, where you can see them
+            q.x, q.z = s.nearest(x - 3 + n * 2.0, z + 1.0, s.main)
+            q.yaw = q.eyes = 90.0 * n
+            q.state, q.path, q.t = "pause", [], 0.0
+        m.level = dict(m.level, sight=0.0)
+        you.x, you.z = s.nearest(x, z - 1.2, s.main)
+        m._sleep(m.guards[0])
+        for _ in range(8):
+            yield
+        yield "people.png"
+        seen["people"] = sorted(game.people[q.id].clip for q in m.guards)
+        for q in m.guards[1:]:                                  # and caught by one
+            q.stowed = True
+            q.state, q.asleep = "sleep", 1e9
+        m.kit.clear()
+        q = m.guards[1]
+        q.stowed, q.asleep, q.state, q.aware, q.t = False, 0.0, "chase", 1.0, 0.0
+        q.x, q.z, q.sees, q.seen, q.since = you.x + 0.4, you.z, True, (you.x, you.z), 0.0
+        m.level = S.LEVELS["normal"]
+        for _ in range(120):
+            if game.state == "caught":
+                break
+            yield
+        yield
+        yield "caught.png"
+        seen["caught"] = game.state
+        game.back()
+        yield
+        seen["back"] = (game.state, m.over, m.tries, (you.x, you.z) != (m.you.x, m.you.z) or m.you is not you)
+
+        yield from _creep_into(game, "hotel", guards=[])        # beams and cameras
+        m = game.m
+        t = m.site.of("beam")[0]
+        m.you.x, m.you.z = m.site.nearest(t.x + 1.4, t.z + 1.4, m.site.main)
+        for n in range(600):                                    # (the camera comes along, and beams go on and off)
+            yield
+            if n > 40 and t.lit:
+                break
+        yield "beam.png"
+        seen["beam"] = t.lit
+
+        yield from _creep_into(game, "pub", guards=[])          # and one done
+        money = game.firm.money
+        game.autopilot = S.Bot(game.m)
+        for _ in range(3000):
+            if game.state == "result":
+                break
+            yield
+        yield
+        yield "result.png"
+        seen["won"] = (game.result["won"], game.result["stars"], game.firm.money > money,
+                       g["BADGES"].has("first"), g["BADGES"].has("ghost"))
+        game.load(game.open_up(), game.home, "Home again")
+        while game.state == "loading":
+            yield
+        game.firm.stars.update({q["key"]: 2 for q in S.JOBS[:7]})
+        game.firm.money = 900
+        game.jobs = game.firm.offers()
+        for tab in ("Letters", "Satchel", "Again", "Options"):
+            game.tab = tab
+            yield
+            yield
+            yield tab.lower() + ".png"
+        seen["saved"] = game.slot.head()["label"]
+
+    r = _pictures("quietfoot_and_daughter.py", play, "quietfoot", frames=9000)
+    check("quietfoot: creeps up the screen, and runs", seen["creeps"] == (True, "sneak")
+          and seen["runs"] == "run", seen)
+    check("quietfoot: a drag turns the view, a pinch comes closer", seen["turns"] and seen["closer"], seen)
+    check("quietfoot: upright and back", seen["upright"], seen)
+    check("quietfoot: aims, and can think better of it", seen["aims"] and seen["never mind"], seen)
+    check("quietfoot: throws a penny at a tap", seen["throws"] == (2, ["coin"], None), seen)
+    check("quietfoot: something else in hand", seen["next"] != "coin", seen)
+    check("quietfoot: into a locker and out", seen["hides"] and seen["out"], seen)
+    check("quietfoot: the fuse box", seen["lit.png"] > 0.6 and seen["dark.png"] < 0.3, seen)
+    check("quietfoot: the menu", seen["pause"] == "pause", seen)
+    check("quietfoot: a sleeper lies down", seen["people"].count("die") == 1, seen)
+    check("quietfoot: caught, and back to a quiet moment", seen["caught"] == "caught"
+          and seen["back"] == ("play", False, 1, True), seen)
+    check("quietfoot: light beams", seen["beam"], seen)
+    check("quietfoot: a job done", seen["won"] == (True, 3, True, True, True), seen)
+    check("quietfoot: saved", "1 of 10" in seen["saved"], seen)
+    red = pngio.read_png(shot("quietfoot_beam.png"))[120:420, 200:600].astype(int)
+    red = ((red[..., 0] > 150) & (red[..., 1] < 90) & (red[..., 2] < 90)).sum()
+    check("quietfoot: light beams can be seen", red > 100, red)
+    lit, dark = pngio.read_png(shot("quietfoot_lit.png")), pngio.read_png(shot("quietfoot_dark.png"))
+    check("quietfoot: pulling the fuse makes it darker", lit[..., :3].mean() > dark[..., :3].mean() + 4,
+          (lit[..., :3].mean(), dark[..., :3].mean()))
+    return r
+
+
+def test_quietfoot_upright():
+    """Held upright, and on a small screen: every button on screen, none over another."""
+    seen = {}
+
+    def play(view, g):
+        game = g["game"]
+        game.stealth = g["S"]
+        yield from _creep_into(game, "office")
+        yield
+        yield "upright.png"
+        seen["rects"] = {b.name: b.rect() for b in g["TALL"]}
+
+    _pictures("quietfoot_and_daughter.py", play, "quietfoot", frames=900, size=(400, 760))
+    rects = list(seen["rects"].items())
+    for n, (a, p) in enumerate(rects):
+        check(f"quietfoot upright: {a} on screen", p[0] >= 0 and p[1] >= 0 and p[2] <= 400 and p[3] <= 760, p)
+        for b, q in rects[n + 1:]:
+            apart = p[2] <= q[0] + 1 or q[2] <= p[0] + 1 or p[3] <= q[1] + 1 or q[3] <= p[1] + 1
+            check(f"quietfoot upright: {a} and {b} apart", apart, (p, q))
+
+
+def test_mouse_quietfoot():
+    seen = {}
+
+    def play(view, g):
+        game, ctl = g["game"], g["ctl"]
+        game.stealth = g["S"]
+        yield
+        ctl.set_mode("mouse", save_it=False)
+        yield from _creep_into(game, "units", guards=[])
+        m, you = game.m, game.m.you
+        yield
+        start, a = (you.x, you.z), math.radians(game.yaw)
+        harness.key(view, "d", "down")
+        for _ in range(20):
+            yield
+        harness.key(view, "d", "up")
+        yield
+        seen["right"] = -(you.x - start[0]) * math.cos(a) + (you.z - start[1]) * math.sin(a)
+        harness.key(view, "Shift_L", "down")
+        harness.key(view, "w", "down")
+        yield
+        yield
+        seen["runs"] = you.gait
+        harness.key(view, "Shift_L", "up")
+        harness.key(view, "w", "up")
+        harness.key(view, "c")
+        yield
+        seen["upright"] = game.upright
+        yaw = game.yaw
+        harness.mouse(view, "press", x=480, y=200, b=1)
+        yield
+        harness.mouse(view, "move", x=560, y=200)
+        yield
+        yield
+        harness.mouse(view, "release", x=560, y=200, b=1)
+        yield
+        seen["turns"] = game.yaw < yaw - 5
+        zoom = game.zoom
+        harness.mouse(view, "wheel", x=560, y=200, d=1)
+        yield
+        yield
+        seen["wheel"] = game.zoom > zoom
+        harness.mouse(view, "move", x=480, y=220)
+        harness.mouse(view, "press", x=480, y=220, b=3)
+        yield
+        harness.mouse(view, "release", x=480, y=220, b=3)
+        yield
+        seen["aims"] = game.aim is not None
+        where = m.lands("coin", game.aim) if game.aim else None
+        harness.mouse(view, "press", x=480, y=220, b=1)
+        yield
+        harness.mouse(view, "release", x=480, y=220, b=1)
+        yield
+        seen["throws"] = (m.kit["coin"], game.aim)
+        q = m.toys[0] if m.toys else None
+        seen["there"] = q is not None and math.hypot(q["x"] - where[0], q["z"] - where[1]) < 1.0
+        t = m.site.of("locker")[0]
+        you.x, you.z = t.ax, t.az
+        harness.key(view, "f", "down")
+        for _ in range(16):
+            yield
+        harness.key(view, "f", "up")
+        yield
+        seen["hides"] = m.hidden
+        harness.key(view, "Escape")
+        yield
+        yield
+        seen["pause"] = game.state
+        harness.key(view, "Escape")
+        yield
+        yield
+        seen["on"] = game.state
+
+    harness.run("quietfoot_and_daughter.py", frames=900, drive=play)
+    check("quietfoot: D goes right on the screen, Shift runs", seen["right"] > 0.4 and seen["runs"] == "run", seen)
+    check("quietfoot: C, a drag and the wheel", seen["upright"] and seen["turns"] and seen["wheel"], seen)
+    check("quietfoot: throws where the mouse points", seen["aims"] and seen["throws"] == (2, None)
+          and seen["there"], seen)
+    check("quietfoot: F uses, Escape stops and goes on", seen["hides"] and seen["pause"] == "pause"
+          and seen["on"] == "play", seen)
+
+
+def test_gamepad_quietfoot():
+    seen = {}
+
+    def play(view, g, p):
+        game = g["game"]
+        game.stealth = g["S"]
+        yield from _creep_into(game, "units", guards=[])
+        m, you = game.m, game.m.you
+        yield from p.wake()
+        start, a = (you.x, you.z), math.radians(game.yaw)
+        yield from p.hold(20, ly=-1.0)
+        seen["walks"] = (you.x - start[0]) * math.sin(a) + (you.z - start[1]) * math.cos(a) > 0.5
+        yaw = game.yaw
+        yield from p.hold(10, rx=1.0)
+        seen["turns"] = game.yaw < yaw - 5
+        yield from p.tap("x")
+        seen["upright"] = game.upright
+        yield from p.tap("b")
+        aim = tuple(game.aim or ())
+        yield from p.hold(10, ry=-1.0)
+        seen["aims"] = len(aim) == 2 and math.dist(aim, game.aim) > 0.3
+        yield from p.tap("b")
+        seen["throws"] = m.kit["coin"]
+        yield from p.tap("y")
+        seen["next"] = game.hand
+        yield from p.tap("start")
+        seen["pause"] = game.state
+
+    harness.pad_run("quietfoot_and_daughter.py", play)
+    check("quietfoot: walks and turns by the sticks", seen["walks"] and seen["turns"], seen)
+    check("quietfoot: X, B to aim and throw, Y", seen["upright"] and seen["aims"] and seen["throws"] == 2
+          and seen["next"] != "coin", seen)
+    check("quietfoot: Start is the menu", seen["pause"] == "pause", seen)
+
+
 def _arena(g, rows, heroes, foes, heights=None, kind="rout", theme="meadow", skills=()):
     """Harrowfen Banner with everybody just where a test wants them (rows as tactics.Field.parse reads them)."""
     game, T = g["game"], g["T"]

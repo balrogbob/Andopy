@@ -644,8 +644,10 @@ world point's pixel (health bars and names with imgui's draw lists).
   sight is drawn, tunnel mouths cut out of the ground in its shader, and cabs to sit in),
   `brackmoor_company.py` (mechs and power armour on `procibattle.mechwar`: machines posed each frame with
   `mechframe.stand`, models for late arrivals built on a thread, buildings and trees that come down, and
-  meshes handed back between contracts), and `harrowfen_banner.py` (turn-based tactics on
+  meshes handed back between contracts), `harrowfen_banner.py` (turn-based tactics on
   `procibattle.tactics`: rules that hand over a list of events, shown one at a time by generators, stepped
-  land with marks laid on it, cells picked with a ray, and a saved battle). The games use `procgen.Loader`.
+  land with marks laid on it, cells picked with a ray, and a saved battle), and `quietfoot_and_daughter.py`
+  (sneaking about on `procibattle.stealth`: a `Renderer` with a shader of its own that cuts the walls down and
+  takes its light, and what you can see, from a map on the floor). The games use `procgen.Loader`.
 - The same code runs on a PC (`andopy run game.py`, see the README's "Andopy for PC"): the mouse is
   finger 0 and keys come as Tk `<Key>` events, so bind keys as well as touch buttons where it helps.
