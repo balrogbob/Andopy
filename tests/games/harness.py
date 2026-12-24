@@ -161,7 +161,8 @@ def run(example, frames=60, size=(960, 540), save=None, script=None, dt=1 / 30, 
         bridge.sizes[view._id] = (w, h)
         view.pack(fill="both", expand=True)
         root.update()
-        gl._native().agl_offscreen(view._gl_id, w, h)
+        if gl._native().agl_offscreen(view._gl_id, w, h) != 0:
+            raise RuntimeError("no room for another view: something isn't closing its own")
         state["view"] = view
         return view
 

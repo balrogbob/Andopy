@@ -2,6 +2,7 @@
 widgets drawn by Andopy's Kotlin side. Offscreen EGL pbuffers too, which the desktop tests use."""
 
 import ctypes
+import gc
 import os
 import time
 
@@ -171,17 +172,25 @@ class GLView(_Drawable, tkinter.Widget):
 
 
 class OffscreenView(_Drawable):
-    """A view drawn into memory: for tests, or rendering pictures without a window."""
+    """A view drawn into memory: for tests, or rendering pictures without a window. There's room for 32 views at
+    once: close() gives its place back, as does letting go of it."""
 
     _next = -1
+    _kept = None                            # the library, while the view has its place there
 
     def __init__(self, width, height):
         OffscreenView._next -= 1
         self._gl_id = OffscreenView._next
         self.width = int(width)
         self.height = int(height)
-        if _native().agl_offscreen(self._gl_id, self.width, self.height) != 0:
-            raise GLError("couldn't make an offscreen view")
+        lib = _native()
+        if self.width <= 0 or self.height <= 0:
+            raise GLError(f"an offscreen view can't be {self.width}x{self.height}")
+        if lib.agl_offscreen(self._gl_id, self.width, self.height) != 0:
+            gc.collect()                    # views let go of, but not collected yet, still have their places
+            if lib.agl_offscreen(self._gl_id, self.width, self.height) != 0:
+                raise GLError("couldn't make an offscreen view: too many are open (close() the ones you're done with)")
+        self._kept = lib
 
     def read_pixels(self):
         """The current frame's pixels as RGBA bytes, top row first. Call between begin() and end()."""
@@ -190,7 +199,15 @@ class OffscreenView(_Drawable):
         return b"".join(raw[r * row:(r + 1) * row] for r in range(self.height - 1, -1, -1))
 
     def close(self):
-        _native().agl_forget(self._gl_id)
+        if self._open:
+            self.end()
+        lib, self._kept = self._kept, None
+        if lib is not None:
+            lib.agl_forget(self._gl_id)
+
+    def __del__(self):
+        if not self._open and self._kept is not None:       # (in the middle of a frame, it's locked)
+            self._kept.agl_forget(self._gl_id)
 
 
 def window(title=None, master=None, **kw):
