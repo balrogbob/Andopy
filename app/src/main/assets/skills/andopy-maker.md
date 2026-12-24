@@ -1,6 +1,6 @@
 ---
 name: andopy-maker
-summary: Andopy's game maker (andopy_gui.maker): 3D, 2D RPG, space, tower defence, racing, platform, card and board, titan, and planes-and-boats games as a folder with game.json (play mode, player, levels, placed things) and Python scripts that subclass maker.Prop, Npc, Enemy, Exit, Machine... Read before writing or changing a maker game, or when asked to make a game with the game maker.
+summary: Andopy's game maker (andopy_gui.maker): 3D, 2D RPG, space, tower defence, racing, platform, card and board, titan, planes-and-boats, and tactics games as a folder with game.json (play mode, player, levels, placed things) and Python scripts that subclass maker.Prop, Npc, Enemy, Exit, Machine... Read before writing or changing a maker game, or when asked to make a game with the game maker.
 ---
 # The game maker: `andopy_gui.maker`
 
@@ -14,7 +14,7 @@ from andopy_gui.maker import project
 p = project.new("games/mine", preset="crypt")     # presets: crypt, village, skirmish, contact, frontier,
                                                   # whiteout, homestead, delve, works, claim, bramble,
                                                   # hollowstar, farhaul, starling, larkspur, thistledown, lanternhook,
-                                                  # stonewake, tamarisk
+                                                  # stonewake, tamarisk, kettleford
 p = project.load("games/mine")
 lv = p.levels[0]
 p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
@@ -577,11 +577,48 @@ Scripts get `on_start(game)`, `on_trip(game, trip)`, `on_delivered(game, load, i
 `on_wreck(game, how)`, `on_trip_won(game, stars)`, `on_lost(game)`, `on_update(game, dt)`, `on_won(game)`, and
 `on_save`/`on_load`. `game.trip` is the trip: `me` (the craft), `islands`, `gates`, `people`, `rivals`, `clock`.
 
+## Turn-based tactics
+
+Mode `"tactics"` (`andopy_gui.maker.tactics_play.Skirmishes`; the rules, without a window, are
+`andopy_gui.maker.tactics`, on `procibattle.tactics`), kept in `"tactics"`:
+
+```python
+from andopy_gui.maker import project, tactics
+p = project.new("games/watch", preset="kettleford")
+st = project.tactics_settings(p.data)      # p.data["tactics"], with what's missing filled in
+st["battles"].append(dict(project.DEFAULTS_TACTICS_BATTLE, name="The Weir", kind="hold", theme="marsh", seed=8,
+                          level=3, limit=6, waves=[[2, {"wolf": 2}], [4, {"orc": 1}]],
+                          lines=["Wick: They're in the reeds."]))
+k = len(st["battles"]) - 1
+tactics.check(st["battles"][k])            # what's wrong with it, in words: always look
+tactics.trial(st, k)                       # the computer plays both sides: won, rounds, fallen, stars
+tactics.bake(st["battles"][k])             # lays it out by hand as the seed had it, to change from there
+```
+
+- `kind`: `"rout"`, `"hold"` (for `limit` rounds), `"rescue"`, `"seize"`, `"wreck"` or `"hunt"` (one foe is the
+  `boss`). `theme`: meadow, wood, fell, marsh or crypt. `size`: [across, deep], 10 to 24 and 10 to 26 cells.
+- From its `seed`, against a `gang` (`many`: how many of them, 1 being usual); or by hand: `ground`, `heights` and
+  `things` are rows of letters, *the furthest from you first*, and `starts`, `goal` and each of `foes` (`{"kind", "at",
+  "level", "boss", "name", "awake"}`) are at cells [x, y]. y grows away from you, and x to the *left* as it's seen.
+  `tactics`'s docstring has the letters. `tactics.blank(spec)` is open ground, `suit(spec)` adds what a kind needs.
+- `heroes`: `{"name", "cls", "level", "look", "skills" ([]: by class), "joins" (the battle they come in at)}`, 8 at
+  most; `most` in a battle is how many can go. `grow`: experience and learning; `shop`: gold, arms, charms and people
+  for hire; `fallen`: `"back"` for the next battle, `"rest"` for one, or `"gone"`.
+- `lines` and `after`: what's said before a battle and once it's won, `"Name: words"`.
+- Stars: for winning, for nobody fallen, and for being done in `par` rounds (0: the kind's own).
+
+Scripts get `on_start(game)`, `on_battle(game, battle)`, `on_round(game, number)`, `on_kill(game, foe, by)`,
+`on_fallen(game, hero)`, `on_freed(game, captive)`, `on_chest(game, gold)`, `on_wave(game, foes)`,
+`on_battle_won(game, stars)`, `on_lost(game)`, `on_update(game, dt)`, `on_won(game)`, and `on_save`/`on_load`.
+`game.battle` is the `procibattle.tactics.Battle`; `game.bring(kind, cell, side=1, name=None)` adds somebody to it
+(side 0: a friend), and `game.tell("Wick", "Behind you!")` has somebody speak while the battle waits.
+
 ## game.json
 
 - `mode`: `"first_person"`, `"third_person"`, `"commander"` (top-down; you order units about),
   `"rpg2d"` (a 2D RPG), `"space"` (a space game), `"tower"` (tower defence), `"racing"`, `"platformer"`,
-  `"table"` (cards and board games), `"titan"` (titan missions) or `"voyage"` (planes and boats): see above.
+  `"table"` (cards and board games), `"titan"` (titan missions), `"voyage"` (planes and boats)
+  or `"tactics"` (turn-based battles): see above.
 - `player`: `{"model": {asset, variant, seed}, "health", "speed", "attack": {"kind": "bolt"|"melee",
   "damage", "rate", "range"}, "viewmodel", "ward"}`. `ward` (first and third person, optional):
   `{"capacity": 45, "duration": 8.0, "cooldown": 12.0}`, a shield spell cast with G, the middle mouse

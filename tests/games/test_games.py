@@ -20,7 +20,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import harness  # noqa: E402  (sets up GL, ImGui and the fake GUI first)
 
-from andopy_gui import gl, procgen, scene  # noqa: E402
+from andopy_gui import gl, hud, procgen, scene  # noqa: E402
 from procibattle import pngio  # noqa: E402
 
 SHOTS = os.environ.get("ANDOPY_TEST_SHOTS") or harness.OUT
@@ -2283,6 +2283,65 @@ def test_tamarisk_mail():
     check("tamarisk: the frame is drawn", busy(shot("tamarisk_mail.png")) > 10)
 
 
+def test_kettleford_watch():
+    """The Kettleford Watch: the tactics example saves its maker project; one of the band walks, and the battle is there
+    the next time."""
+    import tempfile
+    os.environ["ANDOPY_WORKSPACE"] = ws = tempfile.mkdtemp(prefix="andopy-tactics-")
+    seen = {}
+
+    def ready(game):
+        while game.state == "loading" and not game.loader.run():
+            pass
+        if game.state == "loading":
+            game._enter(game.loader.result)
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"], seen["locked"] = game.state, [game.unlocked(k) for k in range(3)]
+        game.go(0)
+
+    def off(view, g):
+        ready(g["game"])
+        g["game"].scene.clear()
+
+    def walk(view, g):
+        game = g["game"]
+        b = game.battle
+        one = b.heroes()[0]
+        b.move(one, max(b.reach(one), key=lambda c: (c[1], c)))
+        seen["at"] = one.at
+
+    def after(view, g):
+        game = g["game"]
+        seen["errors"], seen["foes"] = list(game.scripts.errors), len(game.battle.foes())
+
+    r = harness.run("kettleford_watch.py", frames=90, size=(960, 540), save={86: shot("kettleford_watch.png")},
+                    script={4: [go], 8: [off], 20: [walk], 88: [after]})
+    folder = os.path.join(ws, "games", "kettleford_watch")
+    check("kettleford ran", r.frames == 90)
+    check("kettleford: saved as a maker project", os.path.exists(os.path.join(folder, "game.json"))
+          and os.path.exists(os.path.join(folder, "scripts", "kettleford.py")))
+    check("kettleford: the first battle is open, the rest wait", seen.get("title") == "title"
+          and seen.get("locked") == [True, False, False], seen)
+    check("kettleford: no script errors, and the goblins are there", seen.get("errors") == []
+          and seen.get("foes") == 4, seen)
+
+    def again(view, g):
+        seen["had"] = g["game"].load()
+
+    def there(view, g):
+        game = g["game"]
+        ready(game)
+        seen["still"] = game.battle.heroes()[0].at
+
+    harness.run("kettleford_watch.py", frames=12, size=(960, 540), script={3: [again], 6: [there]}, keep_saves=True)
+    os.environ.pop("ANDOPY_WORKSPACE")
+    check("kettleford: the battle is carried on where it was left", seen.get("had") and seen.get("still") == seen["at"],
+          seen)
+    check("kettleford is drawn", busy(shot("kettleford_watch.png")) > 10)
+
+
 def test_ironvale_watch():
     """Ironvale Watch: the titan example starts on the bridge, takes the chair to pilot, and gets up again."""
     seen = {}
@@ -4510,6 +4569,408 @@ def test_gamepad_brackmoor():
     check("gamepad: the triggers are the arms", seen["right"] and seen["left"], seen)
     check("gamepad: B flushes coolant, Y changes the view", (seen["cool"], seen["view"]) == (2, "cab"), seen)
     check("gamepad: Start opens the menu, B shuts it", (seen["menu"], seen["shut"]) == ("pause", "play"), seen)
+
+
+def _arena(g, rows, heroes, foes, heights=None, kind="rout", theme="meadow", skills=()):
+    """Harrowfen Banner with everybody just where a test wants them (rows as tactics.Field.parse reads them)."""
+    game, T = g["game"], g["T"]
+    band = T.Warband(4)
+    game.band = band
+    game.basics()
+    game.clear_up()
+    job = dict(kind=kind, theme=theme, level=2, gang="goblins", seed=1, pay=100, title="A test", about="A test.",
+               place="Nowhere", foes=list(foes))
+    field = T.Field.parse(rows.split(), heights.split() if heights else None, theme, kind)
+    team = [T.Unit(0, k, (0, 0), 3, h["name"], skills=list(skills) or None, hero=h["name"], variant=h["look"])
+            for k, h in zip(heroes, band.heroes)]
+    game.b, game.job, game.weather = T.Battle(job, team, field=field), job, None
+    for u in game.b.foes(0):                                    # (nobody drops at the first blow)
+        u.hp = u.full = 90
+    game.board = g["V"].Board(field)
+    for _ in game.board.make():
+        pass
+    for k in ("day", "overcast"):
+        game.skies.setdefault(k, g["procgen"].Sky(k, 5))
+    game.begin_fight()
+    game.fade, game.opt["speak"], game.opt["auto_end"] = 0.0, False, False
+    return game.b
+
+
+def _spot(game, c, up=0.0):
+    """Where a cell is on the screen."""
+    x, y, z = game.board.at(c)
+    return tuple(float(v) for v in hud.project(game.cam, game.frame, (x, y + up, z))[0])
+
+
+def _calm(game, limit=900):
+    """Waits until everything has been shown."""
+    yield
+    yield
+    for _ in range(limit):
+        if not game.busy and (game.b is None or game.b.over or game.b.side == 0):
+            break
+        yield
+
+
+def test_harrowfen():
+    """The tactics game, by touch: the camp, a walk and back, a blow as promised, every sort of skill, a save."""
+    seen = {}
+
+    def play(view, g):
+        game, T = g["game"], g["T"]
+
+        def tap(x, y):
+            harness.touch(view, "down", x, y)
+            yield
+            harness.touch(view, "up", x, y)
+            yield
+
+        def press(what):
+            rect = next(r for r, w in game.boxes if w == what)
+            yield from tap((rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2)
+
+        def settled():
+            yield from _calm(game)
+            for _ in range(25):                                 # (and the camera has come to rest)
+                yield
+        yield
+        yield "title.png"
+        game.begin(T.Warband(4))
+        while game.state == "loading":
+            yield
+        game.fade = 0.0
+        for _ in range(4):
+            yield
+        yield "camp.png"
+        seen["camp"] = (game.state, len(game.jobs), game.jobs[0]["kind"])
+        game.set_out(game.jobs[0])
+        while game.state == "loading":
+            yield
+        game.fade = 0.0
+        yield from settled()
+        yield "fight.png"
+        b, me = game.b, game.me
+        seen["me"] = me is b.heroes()[0]
+        was, reach = me.at, game.reach(me)
+        there = max((c for c in reach if all(16 < v < n - 16 for v, n in zip(_spot(game, c), (640, 360)))
+                     and game.box_at(*_spot(game, c)) is None and game.under(*_spot(game, c)) == (c, None)),
+                    key=lambda c: reach[c])
+        yield from tap(*_spot(game, there))
+        yield from settled()
+        seen["walk"] = me.at == there != was and np.allclose(game.fig(me).at, game.board.at(there))
+        yield from press("undo")
+        yield from settled()
+        seen["undo"] = (me.at == was, me.moved)
+        look, far, quarter = game.want.copy(), game.far, game.quarter
+        harness.touch(view, "down", 320, 150)
+        yield
+        harness.touch(view, "move", 380, 190)
+        yield
+        harness.touch(view, "up", 380, 190)
+        yield
+        seen["pan"] = float(np.hypot(*(game.want - look)[[0, 2]])) > 0.5 and me.at == was
+        harness.touch(view, "down", 300, 150, p=0)
+        harness.touch(view, "down", 340, 150, p=1)
+        yield
+        harness.touch(view, "move", 380, 150, p=1)
+        yield
+        harness.touch(view, "up", 380, 150, p=1)
+        harness.touch(view, "up", 300, 150, p=0)
+        yield
+        seen["pinch"] = game.far < far
+        yield from press(("turn", 1))
+        seen["turn"] = game.quarter - quarter
+        game.save(True)                                         # saved in the middle, and taken up again
+        d = game.slot.read()
+        before = b.to_dict()
+        game.begin(T.Warband.from_dict(d["band"]), d["fight"])
+        while game.state == "loading":
+            yield
+        yield
+        seen["resumed"] = game.state == "fight" and game.b is not b and game.b.to_dict() == before
+        # a blow, just as the panel says
+        b = _arena(g, "....... ...x... ....... ...@... .......", ["knight"], ["orc"])
+        yield from settled()
+        me, orc = game.me, b.foes(0)[0]
+        yield from tap(*_spot(game, orc.at, 0.6))
+        seen["lined"] = (game.skill, game.aim == orc.at, game.go is not None, orc.hp == orc.full)
+        hits = {e.unit: e.harm for e in game.preview()}
+        yield
+        yield "preview.png"
+        want = {u: u.hp - n for u, n in hits.items()}
+        yield from press("act")
+        yield from _calm(game)
+        seen["as said"] = len(want) > 0 and all(u.hp == n == game.fig(u).hp for u, n in want.items())
+        # the elements
+        b = _arena(g, "...o... ...x... .www... ....... ...@...", ["mage"], ["goblin"], skills=[
+            "frost", "firebolt", "blink", "gust"])
+        yield from settled()
+        me = game.me
+        yield from press(("skill", "frost"))
+        game.aim = (2, 2)
+        seen["water"] = game.board.kind((2, 2))
+        game.skill, game.aim = "frost", next(iter(game.targets(me, "frost")))
+        game.act()
+        yield from _calm(game)
+        seen["ice"] = game.board.kind((3, 2)) if game.board.ice else "none"
+        me.acted, me.cool = False, {}
+        game.kept.clear()
+        game.pick(me)
+        game.skill, game.aim = "firebolt", game.targets(me, "firebolt")[0]
+        game.act()
+        yield from _calm(game)
+        b._break((3, 4), 9)
+        game.show()
+        yield from _calm(game)
+        seen["fire"] = (bool(game.board.fire), set(game.board.flames) == game.board.fire,
+                        game.board.fire == set(b.field.fire))
+        yield "fire.png"
+        me.acted, me.cool = False, {}
+        me.hp = me.full
+        game.pick(me)
+        game.kept.clear()
+        game.skill, game.aim = "blink", next(c for c in game.targets(me, "blink") if c[1] < 2)
+        to = game.aim
+        game.act()
+        yield from _calm(game)
+        seen["blink"] = me.at == to and np.allclose(game.fig(me).at, game.board.at(to))
+        # a ward: a bubble that takes the blow
+        b = _arena(g, "..... ..x.. ..@.. ..... .....", ["cleric"], ["goblin"], skills=["strike", "ward"])
+        yield from settled()
+        seen["put out"] = not any(e["hold"] > 1 for e in game.fx.live)      # (the last field's fires)
+        me, q = game.me, game.fig(game.me)
+        game.skill, game.aim = "ward", me.at
+        game.act()
+        yield from _calm(game)
+        yield
+        up, full = q.ward == me.ward > 0 and q.bubble is not None and q.bubble.up, me.hp
+        yield "ward.png"
+        b._hurt(me, me.ward, b.foes(0)[0])
+        game.show()
+        yield from settled()
+        seen["ward"] = (up, me.hp == full, q.ward, q.bubble)
+        # over the edge
+        b = _arena(g, "..... ..x.. ..@.@ ..... .....", ["knight", "barbarian"], ["goblin"],
+                   "00000 33333 33333 33333 33333")
+        yield from settled()
+        me, foe = game.me, b.foes(0)[0]
+        yield from press(("skill", "bash"))
+        seen["alone"] = game.aim == foe.at                      # (the only one it could be)
+        yield
+        yield "push.png"
+        yield from tap(*_spot(game, foe.at, 0.5))
+        yield from _calm(game)
+        seen["fell"] = foe.at == (2, 4) and foe.hp < 90 and np.allclose(game.fig(foe).at, game.board.at((2, 4)))
+        seen["turns"] = (b.round, b.side)
+        yield from press("end")
+        yield from _calm(game)
+        seen["their turn"] = (b.round, b.side) == (2, 0)
+        # and let them get on with it
+        game.auto, game.opt["quick"] = True, True
+        for u in b.foes(0):
+            u.hp = 1
+        for _ in range(2500):
+            if game.state == "result":
+                break
+            yield
+        yield
+        yield "result.png"
+        seen["over"] = (game.state, game.result["won"], g["BADGES"].has("first"))
+        w = game.band
+        w.gold, w.stage = 2000, 5
+        for h in w.heroes:
+            h["level"] = 5
+        game.to_camp()
+        while game.state == "loading":
+            yield
+        game.fade = 0.0
+        for page in ("Band", "Fire", "Pedlar", "Options"):
+            game.tab = page
+            yield
+            yield
+            yield f"{page.lower()}.png"
+        seen["home"] = game.state
+
+    _pictures("harrowfen_banner.py", play, "harrowfen", frames=9000, size=(640, 360))
+    check("harrowfen: the band sits at the fire, with a first job", seen["camp"] == ("camp", 1, "rout"), seen)
+    check("harrowfen: a tap walks, UNDO takes it back", seen["me"] and seen["walk"] and seen["undo"] == (True, False),
+          seen)
+    check("harrowfen: a drag looks about, a pinch comes closer, the arrows turn", seen["pan"] and seen["pinch"]
+          and seen["turn"] == 1, seen)
+    check("harrowfen: a battle is saved in the middle", seen["resumed"], seen)
+    check("harrowfen: a tap on a foe lines a blow up", seen["lined"] == ("strike", True, True, True), seen)
+    check("harrowfen: and what it promises is what happens", seen["as said"], seen)
+    check("harrowfen: water freezes, grass burns", (seen["water"], seen["ice"]) == ("deep", "ice")
+          and seen["fire"] == (True, True, True) and seen["put out"], seen)
+    check("harrowfen: blinking", seen["blink"], seen)
+    check("harrowfen: a ward takes the blow, and bursts", seen["ward"] == (True, True, 0, None), seen)
+    check("harrowfen: over the edge", seen["alone"] and seen["fell"], seen)
+    check("harrowfen: the other side has its turn", seen["their turn"], seen)
+    check("harrowfen: they can fight it out", seen["over"] == ("result", True, True) and seen["home"] == "camp", seen)
+
+
+def test_harrowfen_upright():
+    """On a phone held upright, nothing you press lies on anything else."""
+    seen = {}
+
+    def play(view, g):
+        game = g["game"]
+        yield
+        b = _arena(g, "x...x.... ......... ......... ......... ..@@@@@@.", ["mage"] * 4, ["goblin", "wolf"], skills=[
+            "spark", "firebolt", "frost", "shock", "gust"])
+        yield from _calm(game)
+        game.approach(b.foes(0)[0])
+        for _ in range(20):
+            yield
+        yield "fight.png"
+        seen["what"] = {w[0] if isinstance(w, tuple) else w for _, w in game.boxes}
+        for name, size in (("tall", (400, 760)),):
+            r = [q for q, _ in game.boxes]
+            seen[name] = all(a[2] <= b[0] + 1 or b[2] <= a[0] + 1 or a[3] <= b[1] + 1 or b[3] <= a[1] + 1
+                             for i, a in enumerate(r) for b in r[:i])
+            seen["in"] = all(q[0] >= 0 and q[1] >= 0 and q[2] <= size[0] and q[3] <= size[1] for q in r)
+
+    _pictures("harrowfen_banner.py", play, "harrowfen_tall", frames=900, size=(400, 760))
+    check("harrowfen: upright, the buttons keep apart", seen["tall"] and seen["in"], seen)
+    check("harrowfen: and they're all there", {"skill", "hero", "turn", "undo", "wait", "end", "menu"} <= seen["what"],
+          seen)
+
+
+def test_mouse_harrowfen():
+    seen = {}
+
+    def play(view, g):
+        game, ctl = g["game"], g["ctl"]
+        yield
+        ctl.set_mode("mouse", save_it=False)
+        b = _arena(g, "....... ..x.... ....... ....... ..@.@.. .......", ["knight", "archer"], ["orc"])
+        m = lambda a, **kw: harness.mouse(view, a, **kw)  # noqa: E731
+
+        def click(at, b_=1):
+            m("motion", x=at[0], y=at[1])
+            yield
+            m("press", x=at[0], y=at[1], b=b_)
+            yield
+            m("release", x=at[0], y=at[1], b=b_)
+            yield
+        yield from _calm(game)
+        for _ in range(20):
+            yield
+        me, orc = game.me, b.foes(0)[0]
+        at = _spot(game, (2, 2))
+        m("motion", x=at[0], y=at[1])
+        yield
+        yield
+        seen["hover"] = game.hover is not None and game.hover[0] == (2, 2)
+        yield from click(at)
+        yield from _calm(game)
+        seen["walk"] = me.at
+        harness.key(view, "u")
+        yield
+        yield
+        seen["undo"] = me.at
+        harness.key(view, "Tab")
+        yield
+        yield
+        seen["next"] = game.me is b.heroes()[1]
+        harness.key(view, "1")
+        yield
+        yield
+        for _ in range(20):
+            yield
+        at = _spot(game, orc.at, 0.6)
+        m("motion", x=at[0], y=at[1])
+        yield
+        yield
+        seen["one"] = (game.skill, game.aim)
+        yield from click((at[0], at[1]), 3)
+        seen["let go"] = game.skill
+        far, look, q = game.far, game.want.copy(), game.quarter
+        m("wheel", x=at[0], y=at[1], d=1)
+        yield
+        yield
+        seen["wheel"] = game.far < far
+        harness.key(view, "w", "down")
+        for _ in range(6):
+            yield
+        harness.key(view, "w", "up")
+        harness.key(view, "e")
+        yield
+        yield
+        seen["about"] = (game.want[2] > look[2] + 0.2, game.quarter - q)
+        harness.key(view, "t")
+        yield
+        yield
+        seen["danger"] = game.danger
+        hp = orc.hp
+        game.choose("shoot")
+        harness.key(view, "space")
+        yield from _calm(game)
+        seen["space"] = orc.hp < hp or orc.down
+        harness.key(view, "r")
+        yield from _calm(game)
+        seen["round"] = b.round
+        harness.key(view, "Escape")
+        yield
+        yield
+        seen["menu"] = game.state
+
+    harness.run("harrowfen_banner.py", frames=3000, size=(640, 360), drive=play)
+    check("mouse: it points at cells, and a click walks", seen["hover"] and seen["walk"] == (2, 2), seen)
+    check("mouse: U takes it back, Tab is the next", seen["undo"] != (2, 2) and seen["next"], seen)
+    check("mouse: 1 is the first skill, pointing aims it, the right button lets go", seen["one"][0] == "shoot"
+          and seen["one"][1] is not None and seen["let go"] is None, seen)
+    check("mouse: the wheel, W and E look about", seen["wheel"] and seen["about"] == (True, 1) and seen["danger"], seen)
+    check("mouse: Space does it, R ends the turn", seen["space"] and seen["round"] == 2, seen)
+    check("mouse: Escape opens the menu", seen["menu"] == "pause", seen)
+
+
+def test_gamepad_harrowfen():
+    seen = {}
+
+    def play(view, g, p):
+        game = g["game"]
+        yield from p.wake()
+        b = _arena(g, "....... ..x.... ....... ....... ..@.@.. .......", ["knight", "archer"], ["orc"])
+        yield from _calm(game)
+        for _ in range(20):
+            yield
+        me, orc = game.me, b.foes(0)[0]
+        yield from p.hold(4, lx=0.6)
+        at = p.state.pointer
+        yield from p.hold(6, lx=1.0)
+        seen["points"] = at is not None and p.state.pointer[0] > at[0] + 10
+        p.state.pointer = _spot(game, (2, 2))
+        yield
+        yield from p.tap("a")
+        yield from _calm(game)
+        seen["walk"] = me.at
+        yield from p.tap("y")
+        seen["next"] = game.me is b.heroes()[1]
+        game.approach(orc)
+        hp = orc.hp
+        yield from p.tap("x")
+        yield from _calm(game)
+        seen["does"] = orc.hp < hp or orc.down
+        q, far = game.quarter, game.far
+        yield from p.tap("rb")
+        seen["turn"] = game.quarter - q
+        yield from p.hold(8, rt=1.0)
+        seen["closer"] = game.far < far
+        yield from p.tap("select")
+        yield from _calm(game)
+        seen["round"] = b.round
+        yield from p.tap("start")
+        seen["menu"] = game.state
+        yield from p.tap("b")
+        seen["shut"] = game.state
+
+    harness.pad_run("harrowfen_banner.py", play, frames=3000, size=(640, 360))
+    check("gamepad: the stick points and A walks", seen["points"] and seen["walk"] == (2, 2), seen)
+    check("gamepad: Y is the next, X does it", seen["next"] and seen["does"], seen)
+    check("gamepad: RB turns the field, RT comes closer", seen["turn"] == 1 and seen["closer"], seen)
+    check("gamepad: Select ends the turn", seen["round"] == 2, seen)
+    check("gamepad: Start opens the menu, B shuts it", (seen["menu"], seen["shut"]) == ("pause", "fight"), seen)
 
 
 def test_gamepad_links():

@@ -620,7 +620,8 @@ world point's pixel (health bars and names with imgui's draw lists).
   viewmodels, perks, bosses, and upgrades kept in a JSON file between runs), `hollowstar_run.py`
   (a maker space game), `farhaul_traders.py` (a maker space game with trade on), `starling_gate.py` (a maker
   tower defence game), `lanternhook_inn.py` (a maker game of cards and board games),
-  `stonewake_march.py` (a maker titan game), `tamarisk_mail.py` (a maker game of planes and boats) and
+  `stonewake_march.py` (a maker titan game), `tamarisk_mail.py` (a maker game of planes and boats),
+  `kettleford_watch.py` (a maker tactics game) and
   `galactic_dominion.py` (a galactic RTS on `procibattle.dominion`, the rules with no graphics: a
   galaxy, a system and a planet view, four races with their own ships and buildings, AI rivals by
   race and difficulty, shields lit where shots land, research with `world.research(faction, tech)` and
@@ -640,9 +641,11 @@ world point's pixel (health bars and names with imgui's draw lists).
   `procibattle.fishing`: clear water over a heightfield bed with sky and tree reflections, skies that fade as
   the day goes, a rod that bends and a line drawn as ribbons), `tansy_vale_railway.py` (trains on
   `procibattle.railroad`: a long line of track, ground and scenery cut into pieces so that only what's in
-  sight is drawn, tunnel mouths cut out of the ground in its shader, and cabs to sit in), and
+  sight is drawn, tunnel mouths cut out of the ground in its shader, and cabs to sit in),
   `brackmoor_company.py` (mechs and power armour on `procibattle.mechwar`: machines posed each frame with
   `mechframe.stand`, models for late arrivals built on a thread, buildings and trees that come down, and
-  meshes handed back between contracts). The games use `procgen.Loader`.
+  meshes handed back between contracts), and `harrowfen_banner.py` (turn-based tactics on
+  `procibattle.tactics`: rules that hand over a list of events, shown one at a time by generators, stepped
+  land with marks laid on it, cells picked with a ray, and a saved battle). The games use `procgen.Loader`.
 - The same code runs on a PC (`andopy run game.py`, see the README's "Andopy for PC"): the mouse is
   finger 0 and keys come as Tk `<Key>` events, so bind keys as well as touch buttons where it helps.

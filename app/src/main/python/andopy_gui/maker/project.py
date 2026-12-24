@@ -19,9 +19,10 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
                           "racing" (see maker/racing.py; its tracks are in "racing"), "platformer" (a side
                           scroller: see maker/platformer.py; its levels are in "platformer"), "table"
                           (card and board games: see maker/table.py; its tables and cards are in "table"),
-                          "titan" (pilot a giant machine: see maker/titan.py; its missions are in "titan")
-                          or "voyage" (planes and boats among islands: see maker/voyage.py; its trips are in
-                          "voyage"): none of these six use levels
+                          "titan" (pilot a giant machine: see maker/titan.py; its missions are in "titan"),
+                          "voyage" (planes and boats among islands: see maker/voyage.py; its trips are in
+                          "voyage") or "tactics" (turn-based battles on a grid: see maker/tactics.py; its
+                          battles and heroes are in "tactics"): none of these seven use levels
     player                {"model": {asset, variant, seed}, "health", "speed", "attack": {...},
                            "viewmodel": {asset, variant} (first person)}
     army                  commander mode: [{"model", "count", "health", "damage", "range", "speed", "cost"}]
@@ -83,7 +84,7 @@ from andopy_gui import awards
 
 FORMAT = "andopy.game/1"
 MODES = ("first_person", "third_person", "commander", "rpg2d", "space", "tower", "racing", "platformer",
-         "table", "titan", "voyage")
+         "table", "titan", "voyage", "tactics")
 MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "commander": "Commander (RTS)",
               "rpg2d": "2D RPG (top-down or isometric)",
               "space": "Space (fly a ship between star systems)",
@@ -92,7 +93,8 @@ MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "c
               "platformer": "Platformer (run and jump, seen from the side)",
               "table": "Cards and board games (your own rules and cards)",
               "titan": "Titan (pilot a giant walking machine)",
-              "voyage": "Planes and boats (fly and sail among islands)"}
+              "voyage": "Planes and boats (fly and sail among islands)",
+              "tactics": "Tactics (turn-based battles on a grid)"}
 
 # level assets the maker offers, with a label; any other walkable asset id works in game.json too
 LEVEL_ASSETS = [
@@ -388,6 +390,23 @@ DEFAULTS_VOYAGE_TRIP = {
     "pace": "normal", "traffic": True, "time": 0, "intro": "",
 }
 
+# the tactics mode's (maker/tactics.py says how a battle is laid out by hand; maker/tactics_play.py)
+DEFAULTS_TACTICS = {
+    # grow: people get experience, and choose what to learn; shop: gold buys arms, charms and people between battles;
+    # fallen: what becomes of them ("back", "rest" or "gone"); talk: people say things in battle
+    "battles": [], "heroes": [], "unlock": True, "grow": True, "shop": True, "gold": 100, "fallen": "rest",
+    "talk": True, "seed": 1, "intro": "", "won_text": "",
+}
+DEFAULTS_TACTICS_HERO = {"name": "Hero", "cls": "knight", "level": 1, "look": 1, "skills": [], "joins": 1}
+DEFAULTS_TACTICS_BATTLE = {
+    "name": "Battle", "kind": "rout", "theme": "meadow", "seed": 1, "size": [14, 16], "gang": "auto", "level": 1,
+    # many: how many foes there are, 1 being usual; most: how many of the band can go; limit: rounds, or 0 (any; for
+    # "hold", 6 or so); par: rounds for the third star (0: by its kind); lines, after: ["Maud: Quiet, now.", ...]
+    "many": 1.0, "most": 4, "pay": 100, "limit": 0, "par": 0, "sky": "auto", "weather": "auto", "about": "",
+    "ground": None, "heights": None, "things": None, "starts": None, "exits": None, "goal": None, "foes": None,
+    "waves": None, "lines": [], "after": [], "intro": "",
+}
+
 
 def _staged(data, part, defaults, stages, stage_defaults, first):
     """A project's (or game.json dict's) part with a list of stages, anything missing filled in (in place)."""
@@ -510,6 +529,81 @@ def validate_titan(st):
             if not isinstance(w, dict) or not any(w.values()) or not set(w) <= set(titan.COMERS):
                 out.append(f"{at}: wave {k + 1} should say how many of {titan.COMERS} come")
     return out
+
+
+def tactics_settings(data):
+    """A project's (or game.json dict's) "tactics" part, with anything missing filled in (in place)."""
+    st = _staged(data, "tactics", DEFAULTS_TACTICS, "battles", DEFAULTS_TACTICS_BATTLE, "Battle 1")
+    if not st["heroes"]:
+        st["heroes"] += [dict(name=name, cls=cls, look=n + 1) for n, (name, cls) in enumerate(
+            (("Maud", "knight"), ("Corvin", "archer"), ("Isolde", "mage"), ("Bram", "cleric")))]
+    for h in st["heroes"]:
+        for k, v in DEFAULTS_TACTICS_HERO.items():
+            h.setdefault(k, copy.deepcopy(v))
+    for m in st["battles"]:
+        for q in m["foes"] or []:
+            for k, v in (("level", 0), ("boss", False), ("name", ""), ("awake", False)):
+                q.setdefault(k, v)
+    return st
+
+
+def validate_tactics(st):
+    """Problems with a "tactics" dict (a list of strings). Whether each map can be fought over takes longer to say:
+    see tactics.check."""
+    from andopy_gui.maker import tactics
+    from procibattle import tactics as T
+    out = _names("tactics", "battle", st.get("battles"))
+    if st.get("fallen", "rest") not in tactics.FALLEN:
+        out.append(f"tactics: fallen should be one of {tuple(tactics.FALLEN)}")
+    heroes = st.get("heroes") or []
+    if len({h.get("name") for h in heroes}) < len(heroes) or not all(h.get("name") for h in heroes):
+        out.append("tactics: every hero needs a name of their own")
+    if len(heroes) > T.ROSTER:
+        out.append(f"tactics: a band has {T.ROSTER} heroes at most")
+    if heroes and not any(int(h.get("joins", 1)) <= 1 for h in heroes):
+        out.append("tactics: somebody has to be there from the first battle")
+    for h in heroes:
+        cls = T.CLASSES.get(h.get("cls"))
+        if cls is None:
+            out.append(f"tactics: {h.get('name')}'s cls should be one of {tuple(T.CLASSES)}")
+        elif not set(h.get("skills") or []) <= set(T.SKILLS):
+            out.append(f"tactics: {h.get('name')} has a skill there isn't")
+        if not 1 <= int(h.get("level", 1)) <= 15:
+            out.append(f"tactics: {h.get('name')}'s level should be 1 to 15")
+    for i, m in enumerate(st.get("battles") or []):
+        at = f"tactics battle {i + 1}"
+        for key, ok in (("kind", tuple(T.KINDS)), ("theme", tuple(T.THEMES)), ("gang", ("auto",) + tuple(T.GANGS)),
+                        ("sky", SKIES), ("weather", ("auto",) + WEATHERS)):
+            if m.get(key) not in ok:
+                out.append(f"{at}: {key} should be one of {ok}")
+        for key, lo, hi in (("level", 1, 15), ("many", 0.2, 3), ("most", 1, T.ROSTER), ("limit", 0, 60),
+                            ("par", 0, 60), ("pay", 0, 100000)):
+            if not lo <= float(m.get(key, 0) or 0) <= hi:
+                out.append(f"{at}: {key} should be {lo} to {hi}")
+        size = m.get("size") or [0, 0]
+        if len(size) != 2 or not all(lo <= n <= hi for n, (lo, hi) in zip(size, tactics.SIZES)):
+            out.append(f"{at}: size should be [cells across, cells deep], {tactics.SIZES[0]} and {tactics.SIZES[1]}")
+        if m.get("ground") is not None:
+            out += [f"{at}: {p}" for p in _rows(m, T.Field)]
+        for q in m.get("foes") or []:
+            if q.get("kind") not in T.FOES or len(q.get("at") or ()) != 2:
+                out.append(f"{at}: a foe needs a kind, one of {tuple(T.FOES)}, and at, its cell")
+        for w in m.get("waves") or []:
+            if len(w) != 2 or not isinstance(w[1], dict) or not set(w[1]) <= set(T.FOES):
+                out.append(f"{at}: waves should be [[round, {{kind: how many}}], ...]")
+    return out
+
+
+def _rows(m, field):
+    """What's wrong with the rows of a battle laid out by hand."""
+    rows = m["ground"]
+    if not rows or [len(rows[0]), len(rows)] != list(m.get("size") or ()):
+        yield "its ground should be as many rows and letters as its size says"
+        return
+    for key, ok in (("ground", field.LETTERS), ("heights", "0123456789"), ("things", "." + "".join(field.MARKS))):
+        part = m.get(key)
+        if part is None or len(part) != len(rows) or any(len(r) != len(rows[0]) or set(r) - set(ok) for r in part):
+            yield f"{key} should be {len(rows)} rows of {len(rows[0])}, of {''.join(ok)}"
 
 
 def validate_voyage(st):
@@ -776,6 +870,8 @@ def fill_defaults(data):
         titan_settings(data)
     if data.get("mode") == "voyage":
         voyage_settings(data)
+    if data.get("mode") == "tactics":
+        tactics_settings(data)
     for i, lv in enumerate(data["levels"]):
         ref = new_level(f"Level {i + 1}")
         for k, v in ref.items():
@@ -844,6 +940,8 @@ def validate(data):
         out += validate_titan(data.get("titan") or {})
     if data.get("mode") == "voyage":
         out += validate_voyage(data.get("voyage") or {})
+    if data.get("mode") == "tactics":
+        out += validate_tactics(data.get("tactics") or {})
     out += awards.problems(data.get("awards") or [])
     if data.get("ships"):
         out += validate_ships(data["ships"])

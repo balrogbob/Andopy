@@ -32,7 +32,7 @@ above, whose corners can be dragged (mode "racing", maker/racing_edit.py); a pla
 painted tile by tile (mode "platformer", maker/platformer_edit.py); a card or board game's table, its board
 painted, its track laid out or its cards made (mode "table", maker/table_edit.py); or a titan's ground, or a plane's or
 boat's islands and course, from above to move things about on (modes "titan" and "voyage", maker/titan_edit.py and
-maker/voyage_edit.py).
+maker/voyage_edit.py); or a battlefield to paint and put people on (mode "tactics", maker/tactics_edit.py).
 """
 
 import copy
@@ -54,7 +54,8 @@ from procibattle import icons
 STAGED = {"tower": ("tower_play", "Defence"), "racing": ("racing_play", "Racing"),
           "platformer": ("platformer_play", "Platformer"), "table": ("table_play", "Tables"),
           "titan": ("titan_war", "TitanWar"),
-          "voyage": ("voyage_play", "Voyages")}         # modes in stages: the module and class that plays them
+          "voyage": ("voyage_play", "Voyages"),
+          "tactics": ("tactics_play", "Skirmishes")}    # modes in stages: the module and class that plays them
 MARKER_COLOURS = {"enemy": (1.0, 0.25, 0.2), "loot": (1.0, 0.8, 0.2), "key": (1.0, 1.0, 0.3),
                   "lock": (0.6, 0.6, 0.7), "objective": (0.8, 0.4, 1.0), "start": (0.3, 1.0, 0.4),
                   "hazard": (1.0, 0.5, 0.1)}
