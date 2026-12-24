@@ -464,7 +464,7 @@ andopy maker                     # the game maker (andopy maker FOLDER --preset 
 andopy play FOLDER               # play a game made with it
 ```
 
-Without installing, `python pc/andopy.py run GAME.py` runs a program from a checkout: the native libraries are built on first use with the system's C/C++ compiler (gcc or clang, or MSVC on Windows) into `~/.cache/andopy_pc`.
+Without installing, `python pc/andopy.py run GAME.py` runs a program from a checkout: the native libraries are built on first use with the system's C/C++ compiler (gcc or clang, or MSVC on Windows) into `~/.cache/andopy_pc`. It needs `pip install numpy glfw` and, on Debian, Ubuntu or a Chromebook's Linux, `sudo apt install build-essential`; on Windows, `setuptools` too.
 
 **Cython.** A wheel compiles the hot modules (mesh math, LOD, noise, pathfinding, the procgen renderer, touch and the GL bindings) with Cython, untyped so they behave exactly as the Python does; a module that won't compile stays Python. `andopy compile GAME.py` compiles a program too, into `__andopy_build__/` beside it, and `andopy run` then uses it for as long as the source is unchanged (`--source` runs the Python). Cython's [pure Python mode](https://cython.readthedocs.io/en/latest/src/tutorial/pure.html) adds C types in Python syntax (`import cython`, `x: cython.double`, `@cython.cfunc`) where a loop needs more; Andopy bundles Cython's shadow module, so the same file still runs uncompiled on the phone. Typed `.pxd` files for the shared modules go in `pc/cython/`.
 

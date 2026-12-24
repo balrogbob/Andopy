@@ -322,6 +322,27 @@ def test_native():
 
 # ---------------------------------------------------------------- the games and the CLI
 
+def test_bare_build(_out=None):
+    """The libraries build in a Python without setuptools or distutils (a new virtual environment), and with no
+    compiler either it says what to install."""
+    if sys.platform == "win32":
+        return
+    code = ("import os, sys; sys.path.insert(0, %r); sys.modules['setuptools'] = sys.modules['distutils'] = None\n"
+            "import andopy_pc, ctypes; from andopy_pc import native\n"
+            "for name in native.LIBRARIES: ctypes.CDLL(native.ensure(name, andopy_pc.cpp_dir(), quiet=True), "
+            "os.RTLD_NOW)\n"
+            "print(type(native._compiler()).__name__)") % os.path.join(ROOT, "pc")
+    with tempfile.TemporaryDirectory(prefix="andopy-bare-") as cache:
+        env = dict(os.environ, ANDOPY_PC_CACHE=cache)
+        r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=1200)
+        check("bare build: without setuptools", r.returncode == 0 and r.stdout.strip() == "_Direct", r.stderr[-800:])
+        env.update(ANDOPY_PC_CACHE=os.path.join(cache, "none"), PATH=cache)
+        env.pop("CC", None), env.pop("CXX", None)
+        r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60)
+        check("bare build: no compiler is said plainly", r.returncode == 1 and "compiler" in r.stderr
+              and "Traceback" not in r.stderr, r.stderr[-800:])
+
+
 def cli(*args, env=None, timeout=1200):
     e = dict(os.environ)
     e.update(env or {})
@@ -426,7 +447,7 @@ def main():
         failures.append("events/native")
     if not QUICK:
         out = tempfile.mkdtemp(prefix="andopy-pc-")
-        for t in (test_games, test_maker, test_compile):
+        for t in (test_games, test_maker, test_compile, test_bare_build):
             try:
                 t(out)
             except Exception:
