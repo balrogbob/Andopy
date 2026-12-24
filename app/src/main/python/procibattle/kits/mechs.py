@@ -10,6 +10,8 @@ than a spaceship (about 7 to 15 m), their weapons and a hangar gantry
 
 Every walker has a scheme parameter, a "cockpit" socket (where the pilot
 sits) and muzzle sockets on its guns. meta: height, speed, rig, mech_class.
+right, left and back refit those with arms: procibattle.mechwar has the
+rules for what a mech can carry and for fighting with it.
 """
 
 import math
@@ -61,8 +63,27 @@ def _mats(variant, scheme):
                 badge="squad_emblem", decal="unit_marks", blade="energy_blade")
 
 
-def walker(variant="assault", seed=0, scheme="auto"):
+ARMS = ["rifle", "gatling", "cannon", "beam", "blade", "shield", "fist", "claw", "hand"]
+BACKS = ["none", "pods", "cannon"]
+
+
+def fitted(variant, right="auto", left="auto", back="auto"):
+    """A walker's body as described in WALKERS, with other weapons fitted: what's in each hand and on its back."""
     w = WALKERS[variant]
+    if "multi" in w:
+        return w                                                # its guns are part of the hull
+    spec = dict(w["spec"])
+    if right != "auto":
+        spec["right"] = right
+    if left != "auto":
+        spec["left"] = left
+    if back != "auto":
+        spec.update(pods=back == "pods", cannon=back == "cannon")
+    return dict(w, spec=spec)
+
+
+def walker(variant="assault", seed=0, scheme="auto", right="auto", left="auto", back="auto"):
+    w = fitted(variant, right, left, back)
     rng = random.Random(seed * 7919 + 23)
     mats = _mats(variant, scheme)
     name = f"mech_{variant}_{seed}"
@@ -87,8 +108,8 @@ def walker(variant="assault", seed=0, scheme="auto"):
     return m
 
 
-def walker_clips(variant, seed=0, scheme="auto"):
-    m = walker(variant, seed, scheme)
+def walker_clips(variant, seed=0, scheme="auto", right="auto", left="auto", back="auto"):
+    m = walker(variant, seed, scheme, right, left, back)
     return F.walker_clips(m, run=variant not in ("bombard", "loader"))
 
 
@@ -194,7 +215,11 @@ def gantry(variant="bay", seed=0):
 
 
 register("mech", "walker", walker, list(WALKERS), ("mech", "unit", "vehicle"), LAYOUT, clips=walker_clips,
-         params={"scheme": Param("auto", doc="the paint", choices=["auto"] + list(SCHEMES))},
+         params={"scheme": Param("auto", doc="the paint", choices=["auto"] + list(SCHEMES)),
+                 "right": Param("auto", doc="what its right arm carries (not the crab or the spider)",
+                                choices=["auto"] + ARMS),
+                 "left": Param("auto", doc="what its left arm carries", choices=["auto"] + ARMS),
+                 "back": Param("auto", doc="missile pods or a cannon on its back", choices=["auto"] + BACKS)},
          doc="combat mechs, 7 to 15 m: an assault mech, a striker with a blade, a bombard, a reverse-jointed "
              "raptor, a strider, a four-legged crab, a six-legged spider, a crawler on treads and a loader")
 register("mech", "weapon", weapon, WEAPONS, ("mech", "weapon", "prop"), LAYOUT,

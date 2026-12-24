@@ -25,6 +25,7 @@ every clip come from the same solver.
     m = frame model built by a kit
     rest(m)                       # knees bent, feet on the ground
     clips = walker_clips(m)       # idle, walk, run, fire, boost, die
+    stand(m, phase, stride=1.0, twist=0.6, pitch=0.1, aim=(1.0, 0.0))    # or as a game has it this moment
 """
 
 import copy
@@ -221,6 +222,84 @@ def _arm_swing(rig, p, amp, aim=False):
     return out
 
 
+def _fall(rig, t):
+    """pose()'s arguments for a frame going down, t from 0 to 1."""
+    hip = rig["hip_y"]
+    a = _smooth(min(1.0, t * 1.6))
+    b = _smooth(max(0.0, (t - 0.45) / 0.55))
+    if rig["kind"] == "multi":
+        feet = [(leg["rest"][0] * (1 + 0.25 * a), 0.0, leg["rest"][1] * (1 + 0.25 * a)) for leg in rig["legs"]]
+        return dict(pelvis=(0.0, hip * (1 - 0.75 * a), 0.0), pelvis_rot=(0.0, 0.0, 0.18 * b), feet=feet,
+                    torso=(0.2 * b, 0.0, 0.0))
+    if rig["kind"] == "tracked":
+        return dict(torso=(0.7 * b, 0.0, 0.25 * a), arms=[(0.1, 0.4)] * len(rig.get("arms", [])),
+                    head=(0.3 * a, 0.0, 0.3 * a))
+    y = hip * (1 - 0.5 * a) - hip * 0.12 * b
+    arms = [(arm["rest"][0] + 0.6 * b, arm["rest"][1] + 0.3 * a) for arm in rig.get("arms", [])]
+    return dict(pelvis=(0.0, y, 0.25 * hip * b), pelvis_rot=(0.55 * b, 0.0, 0.12 * a), torso=(0.45 * b, 0.0, 0.0),
+                arms=arms, head=(0.3 * b, 0.0, 0.0))
+
+
+def stand(m, phase=0.0, stride=0.0, twist=0.0, pitch=0.0, aim=(), kick=(), crouch=0.0, up=0.0, ground=None,
+          spin=0.0, fall=0.0, sway=0.0):
+    """Pose a frame as a game has it now, where clips would be too stiff: legs going one way, the torso facing
+    another, each arm up or down by itself.
+
+    phase: the walk cycle, 0..1; stride: how far it steps, in its own full strides (negative: backwards; 0 stands
+    still); twist: the torso's turn, radians toward +x (its left); pitch: how far up its guns point; aim: per arm,
+    0 (at rest) to 1 (raised to fire); kick: per arm, 0..1 of recoil; crouch 0..1 (1: down on its haunches to let
+    somebody out); up: 0..1 of a jump, the feet drawn in; ground(x, z): the ground's height under a foot, in the
+    frame's own space (None: flat); spin: wheels turned, radians; fall: 0..1 of going down for good; sway: a lean
+    to its left, radians."""
+    rig = m.meta["rig"]
+    if fall > 0.0:
+        return pose(m, spin=spin, **_fall(rig, fall))
+    hip, kind = rig["hip_y"], rig["kind"]
+    go = min(1.0, abs(stride))
+    feet = []
+    for leg in rig["legs"]:
+        x, y, z = leg["rest"][0], 0.0, leg["rest"][1]
+        if go > 0.01:
+            (x, y, z), = _gait({"legs": [leg]}, phase if stride > 0 else -phase, rig["stride"] * stride,
+                               rig["lift"] * min(1.6, 0.35 + 0.65 * abs(stride)))
+        if ground is not None:
+            y += ground(x, z)
+        if up > 0.0:
+            y += hip * 0.22 * up
+            z -= hip * 0.12 * up
+        feet.append((x, y, z))
+    step = TAU * phase
+    bob = 0.03 * go * (1 + math.cos(step * (2 if kind == "biped" else 4))) * 0.5
+    y = hip * (1.0 - bob - (0.42 if kind != "tracked" else 0.0) * crouch)
+    if ground is not None and feet:
+        low = min(f[1] for f in feet) if up <= 0.0 else 0.0
+        y += max(-0.3 * hip, min(0.3 * hip, low))
+    arms = []
+    for k, arm in enumerate(rig.get("arms", [])):
+        a, r = aim[k] if k < len(aim) else 0.0, kick[k] if k < len(kick) else 0.0
+        u0, f0 = arm["rest"]
+        swing = 0.22 * go * math.sin(step + (0.0 if arm["side"] > 0 else math.pi)) * (1 - a) if arm["fore"] else 0.0
+        if arm["fore"] is None:                                  # a gun on a mount: it points where it's turned
+            u1, f1 = 0.0, 0.0
+        elif arm.get("weapon") in ("blade", "fist", "claw", "drill"):
+            u1, f1 = -1.5, -0.35                                 # drawn back to strike; the kick brings it down
+        else:
+            u1, f1 = -0.35, -math.pi / 2 + 0.35                  # upper arm forward, forearm level
+        if arm["fore"] is None:
+            arms.append((-pitch * a - 0.10 * r, 0.0))
+            continue
+        if arm.get("weapon") in ("blade", "fist", "claw", "drill"):
+            arms.append((u0 + swing + (u1 - u0) * a + 1.5 * r, f0 + (f1 - f0) * a))
+        else:
+            arms.append((u0 + swing + (u1 - u0) * a - pitch * a * 0.5 + 0.10 * r,
+                         f0 + (f1 - f0) * a - pitch * a * 0.5 + 0.14 * r))
+    knock = max(kick, default=0.0)
+    lean = 0.05 * stride if kind == "biped" else 0.0
+    return pose(m, pelvis=(0.0, y, -0.02 * hip * knock), feet=feet, arms=arms, spin=spin,
+                pelvis_rot=(0.0, -0.05 * go * math.sin(step) if kind == "biped" else 0.0, sway),
+                torso=(lean + 0.22 * crouch - 0.05 * knock, twist, 0.0), head=(-pitch * 0.6, 0.0, 0.0))
+
+
 def walker_clips(base, frames=16, run=True, fire=True, boost=None, die=True):
     """Clips for a frame: idle, walk (and run), fire, boost (with jets), die.
     Each is {"models", "fps", "loop", "rigid": True}; meta speed (m/s) on walk and run."""
@@ -288,24 +367,6 @@ def walker_clips(base, frames=16, run=True, fire=True, boost=None, die=True):
                                 arms=_arm_swing(rig, 0.25, 0.4 * (up > 0))))
         out["boost"] = {"models": models, "fps": 12, "loop": False, "rigid": True}
     if die:
-        models = []
-        for k in range(16):
-            t = k / 15
-            a = _smooth(min(1.0, t * 1.6))
-            b = _smooth(max(0.0, (t - 0.45) / 0.55))
-            if kind == "multi":
-                y = hip * (1 - 0.75 * a)
-                feet = [(leg["rest"][0] * (1 + 0.25 * a), 0.0, leg["rest"][1] * (1 + 0.25 * a))
-                        for leg in rig["legs"]]
-                models.append(frame(pelvis=(0.0, y, 0.0), pelvis_rot=(0.0, 0.0, 0.18 * b), feet=feet,
-                                    torso=(0.2 * b, 0.0, 0.0)))
-            elif kind == "tracked":
-                models.append(frame(torso=(0.7 * b, 0.0, 0.25 * a), arms=[(0.1, 0.4)] * len(rig.get("arms", [])),
-                                    head=(0.3 * a, 0.0, 0.3 * a)))
-            else:
-                y = hip * (1 - 0.5 * a) - hip * 0.12 * b
-                arms = [(arm["rest"][0] + 0.6 * b, arm["rest"][1] + 0.3 * a) for arm in rig.get("arms", [])]
-                models.append(frame(pelvis=(0.0, y, 0.25 * hip * b), pelvis_rot=(0.55 * b, 0.0, 0.12 * a),
-                                    torso=(0.45 * b, 0.0, 0.0), arms=arms, head=(0.3 * b, 0.0, 0.0)))
+        models = [frame(**_fall(rig, k / 15)) for k in range(16)]
         out["die"] = {"models": models, "fps": 10, "loop": False, "rigid": True}
     return out
