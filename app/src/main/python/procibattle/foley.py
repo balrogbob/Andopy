@@ -20,11 +20,13 @@ work (picks on rock, chopping, digging, the anvil, quenching, bellows,
 sawing, bubbling, pouring, grinding, snipping, milking, harvesting, crafting chimes)
 and farm animals (moo, baa, cluck, snort), pets (bark, whine, meow, purr,
 chirp, squawk), sports (ball_bounce, ball_kick, bat_crack, racket_hit,
-puck_hit, whistle, net_swish, weights_clank), platformer sounds (jump, stomp,
+puck_hit, whistle, net_swish, weights_clank), trains (chuff,
+steam_whistle, diesel_horn, rail_joint, coupling, rail_squeal,
+steam_hiss, crossing_bell, shovel_coal), platformer sounds (jump, stomp,
 bump, spring, gem), table sounds (card_flip, card_slide, shuffle,
 piece_tap, dice_roll, chips, match_chime), jingles, thunder (a close crack
-and roll, and a far rumble), and ambient loops (dungeon, cave, forest, night, rain, rain on a roof, wind, river, tavern, fire, battle,
-farm, forge, mine, a crowd at a match).
+and roll, and a far rumble), and ambient loops (dungeon, cave, forest, night,
+rain, rain on a roof, wind, river, tavern, fire, battle, farm, forge, mine, a crowd at a match).
 """
 
 import numpy as np
@@ -1362,6 +1364,108 @@ SPORT_SOUNDS = {"ball_bounce": ball_bounce, "ball_kick": ball_kick, "bat_crack":
                 "weights_clank": weights_clank, "amb_crowd": amb_crowd}
 
 
+# --------------------------------------------------------------------------- trains
+
+def chuff(rng, pitch=1.0):
+    """One beat of a steam engine's exhaust: a soft hard-edged puff up the chimney."""
+    p = _vary(rng, pitch, 0.03)
+    d = 0.34
+    t = _t(d)
+    puff = np.clip(t / 0.012, 0, 1) * np.exp(-t / 0.075)
+    air = _sfx.bandpass(noise(d, rng, "pink"), 220 * p, 1900 * p) * puff
+    thump = osc(np.geomspace(120 * p, 58 * p, len(t))) * np.exp(-t / 0.05) * 0.5
+    return normalize(air * 1.6 + thump, 0.85)
+
+
+def steam_whistle(rng, pitch=1.0):
+    """A steam engine's whistle: a chord that breathes in, wavers and falls away."""
+    p = _vary(rng, pitch, 0.02)
+    d = 1.7
+    t = _t(d)
+    shape = np.clip(t / 0.09, 0, 1) * np.clip((d - 0.12 - t) / 0.35, 0, 1)
+    bend = 1 - 0.05 * np.exp(-t / 0.06) - 0.03 * np.clip((t - d + 0.5) / 0.4, 0, 1)
+    waver = 1 + 0.004 * np.sin(2 * np.pi * 6 * t)
+    chord = sum(osc(f * p * bend * waver) * a + osc(2 * f * p * bend * waver) * a * 0.22
+                for f, a in ((523, 1.0), (622, 0.8), (784, 0.7), (932, 0.35)))
+    breath = _sfx.bandpass(noise(d, rng), 900 * p, 5200 * p) * 0.55
+    return normalize(reverb((chord * 0.5 + breath) * shape, rng, 0.5, 0.25, 0.5), 0.85)
+
+
+def diesel_horn(rng, pitch=1.0):
+    """A diesel's two-tone horn, high and then low."""
+    p = _vary(rng, pitch, 0.02)
+    d = 1.5
+    t = _t(d)
+    low = t > 0.62
+    f = np.where(low, 311.0, 370.0) * p
+    shape = np.clip(t / 0.03, 0, 1) * np.clip((d - 0.05 - t) / 0.12, 0, 1) * np.clip(np.abs(t - 0.62) / 0.03, 0.15, 1)
+    x = osc(f, shape="saw") * 0.6 + osc(f * 1.26, shape="saw") * 0.4
+    return normalize(reverb(_sfx.lowpass(x, 2600) * shape, rng, 0.4, 0.2, 0.5), 0.8)
+
+
+def rail_joint(rng, pitch=1.0):
+    """A bogie over a rail joint: clickety-clack."""
+    p = _vary(rng, pitch, 0.05)
+
+    def clack(k):
+        c = ring([190 * p * k, 420 * p * k, 980 * p * k, 1720 * p * k], 0.16, [0.05, 0.035, 0.02, 0.012],
+                 [1.0, 0.7, 0.35, 0.2], rng)
+        return c + _sfx.lowpass(noise(0.16, rng), 1400) * np.exp(-_t(0.16) / 0.012) * 0.6
+    return normalize(place(0.36, (0.0, clack(1.0)), (0.115, clack(0.94) * 0.85)), 0.8)
+
+
+def coupling(rng, pitch=1.0):
+    """Buffers meeting and a coupling dropped over its hook: a heavy clank, and an echo down the wagons."""
+    p = _vary(rng, pitch)
+    d = 0.8
+    clank = ring([165 * p, 412 * p, 905 * p, 1610 * p, 2730 * p], 0.6, [0.18, 0.13, 0.08, 0.05, 0.03],
+                 [1.0, 0.8, 0.5, 0.35, 0.2], rng)
+    link = ring([720 * p, 1540 * p, 2480 * p], 0.3, [0.07, 0.05, 0.03], [0.5, 0.35, 0.2], rng)
+    return normalize(place(d, (0.0, clank), (0.13, clank * 0.35), (0.3, link)), 0.85)
+
+
+def rail_squeal(rng, pitch=1.0):
+    """Brake blocks on steel tyres: a thin, dying squeal over a grind."""
+    p = _vary(rng, pitch)
+    d = 1.3
+    t = _t(d)
+    f = (1850 - 260 * t / d) * p * (1 + 0.012 * np.sin(2 * np.pi * 7 * t))
+    shape = np.sin(np.pi * np.clip(t / d, 0, 1)) ** 0.7
+    grind = _sfx.bandpass(noise(d, rng), 300 * p, 1500 * p) * 0.5
+    return normalize((osc(f) * 0.5 + osc(f * 1.51) * 0.2 + grind) * shape, 0.6)
+
+
+def steam_hiss(rng, pitch=1.0):
+    """Steam let go from the cylinders."""
+    d = 1.4
+    t = _t(d)
+    x = _sfx.highpass(noise(d, rng), 1400 * pitch) * np.clip(t / 0.05, 0, 1) * np.exp(-t / 0.5)
+    return normalize(x, 0.55)
+
+
+def crossing_bell(rng, pitch=1.0):
+    """A level crossing's gong: ding, ding, ding, ding."""
+    def ding(k):
+        return ring([1175 * pitch * k, 2790 * pitch * k, 4310 * pitch * k], 0.45, [0.22, 0.10, 0.05], [1.0, 0.45, 0.2],
+                    rng)
+    return normalize(place(2.0, *((0.5 * k, ding(1.0 if k % 2 == 0 else 0.985)) for k in range(4))), 0.7)
+
+
+def shovel_coal(rng, pitch=1.0):
+    """A shovelful of coal: a scrape, a swing, and a rattle into the fire."""
+    p = _vary(rng, pitch)
+    scrape = _sfx.bandpass(noise(0.3, rng), 900 * p, 4200 * p) * np.sin(np.pi * np.linspace(0, 1, _n(0.3))) ** 2
+    lumps = [(0.42 + rng.uniform(0, 0.22),
+              ring([rng.uniform(300, 900) * p], 0.08, [0.02], [rng.uniform(0.2, 0.7)],
+                                               rng)) for _ in range(12)]
+    return normalize(place(0.8, (0.0, scrape * 0.7), *lumps), 0.7)
+
+
+TRAIN_SOUNDS = {"chuff": chuff, "steam_whistle": steam_whistle, "diesel_horn": diesel_horn, "rail_joint": rail_joint,
+                "coupling": coupling, "rail_squeal": rail_squeal, "steam_hiss": steam_hiss,
+                "crossing_bell": crossing_bell, "shovel_coal": shovel_coal}
+
+
 SOUNDS = {
     "sword_swing": sword_swing, "sword_hit": sword_hit, "blunt_hit": blunt_hit, "flesh_hit": flesh_hit,
     "shield_block": shield_block, "bow_shot": bow_shot, "arrow_hit": arrow_hit, "trap_spikes": trap_spikes,
@@ -1380,7 +1484,7 @@ SOUNDS = {
     "amb_night": amb_night, "amb_rain": amb_rain, "amb_rain_roof": amb_rain_roof, "amb_wind": amb_wind,
     "amb_river": amb_river, "thunder": thunder, "thunder_far": thunder_far,
     "amb_tavern": amb_tavern, "amb_fire": amb_fire, "amb_battle": amb_battle,
-    **WORK_SOUNDS, **PLATFORM_SOUNDS, **TABLE_SOUNDS, **PET_SOUNDS, **SPORT_SOUNDS,
+    **WORK_SOUNDS, **PLATFORM_SOUNDS, **TABLE_SOUNDS, **PET_SOUNDS, **SPORT_SOUNDS, **TRAIN_SOUNDS,
 }
 LOOPING = {name for name in SOUNDS if name.startswith("amb_")}
 

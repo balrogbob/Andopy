@@ -239,19 +239,32 @@ class Static:
     def copies(cls, model, matrices, team="blue", style="textured"):
         """One Static of many copies of a model, each placed by a 4x4 matrix (a wood, a crowd of stones): made
         with numpy, so that hundreds take milliseconds, and drawn in one call."""
+        return cls.many([(model, matrices)], team, style)
+
+    @classmethod
+    def many(cls, groups, team="blue", style="textured"):
+        """One Static of many models and their copies, [(model, matrices), ...]: a village, a wood of mixed trees.
+        Like copies(), it's quick, and it's drawn in one call for each atlas the models use."""
         out = cls(team=team, style=style, _parts={})
-        a = _arrays(model.world_mesh().tris, _layout(model))
-        m = np.asarray(matrices, dtype=np.float32).reshape(-1, 4, 4)
-        if a is None or not len(m):
+        by = {}
+        for model, matrices in groups:
+            m = np.asarray(matrices, dtype=np.float32).reshape(-1, 4, 4)
+            a = _arrays(model.world_mesh().tris, _layout(model)) if len(m) else None
+            if a is None:
+                continue
+            rot = m[:, :3, :3].transpose(0, 2, 1)
+            nrm = (a["normals"] @ rot).reshape(-1, 3)
+            nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12)
+            by.setdefault(_layout(model), []).append((
+                (a["positions"] @ rot + m[:, None, :3, 3]).reshape(-1, 3), nrm,
+                np.tile(a["uvs"], (len(m), 1)), np.tile(a["colors"], (len(m), 1))))
+        if not by:
             return out
-        rot = m[:, :3, :3].transpose(0, 2, 1)
-        pos = (a["positions"] @ rot + m[:, None, :3, 3]).reshape(-1, 3)
-        nrm = (a["normals"] @ rot).reshape(-1, 3)
-        nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12)
-        out.meshes.append((_layout(model), scene.Mesh(pos, nrm, np.tile(a["uvs"], (len(m), 1)),
-                                                      np.tile(a["colors"], (len(m), 1)))))
-        out.bounds = (pos.min(0), pos.max(0))
-        out.triangles = len(pos) // 3
+        for layout, parts in by.items():
+            out.meshes.append((layout, scene.Mesh(*(np.concatenate(q) for q in zip(*parts)))))
+        ends = [mesh.bounds for _, mesh in out.meshes]
+        out.bounds = (np.min([q[0] for q in ends], 0), np.max([q[1] for q in ends], 0))
+        out.triangles = sum(mesh.count for _, mesh in out.meshes) // 3
         return out
 
     def draw(self, r, matrix=None, tint=(1, 1, 1, 1)):

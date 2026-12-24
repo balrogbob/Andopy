@@ -151,6 +151,31 @@ def test_texture_roundtrip():
     view.close()
 
 
+def test_views_give_their_places_back():
+    for k in range(100):                                    # let go of without closing
+        view = gl.OffscreenView(4, 4)
+        view.itself = view                                  # (and only the collector can tell)
+        with view.frame() as f:
+            assert f is not None, k
+    view = None
+    held = []
+    try:
+        for _ in range(100):
+            held.append(gl.OffscreenView(4, 4))
+        raise AssertionError("there's no end to the views")
+    except gl.GLError as e:
+        assert "too many" in str(e), e
+    assert len(held) >= 30, len(held)
+    held.pop().close()
+    view = gl.OffscreenView(4, 4)                           # one closed makes room for one
+    with view.frame() as f:
+        assert f is not None
+    view.close()
+    view.close()                                            # twice does no harm
+    for v in held:
+        v.close()
+
+
 def test_glview_widget_and_loop():
     root = tk.Tk()
     view = gl.GLView(root, width=200, height=120)
