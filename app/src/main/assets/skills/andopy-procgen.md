@@ -149,6 +149,12 @@ gl.run(view, draw)
   `racing/gantry` (`lit=` 0-5 start lights), `grandstand`, `pit_building`, `billboard`, `marshal_post`,
   `light_tower`, `tyre_stack`, `podium`, `venue`. Sounds: loops engine_race, tyre_squeal and
   amb_crowd, plus car_crash, start_beep, start_go and crowd_cheer.
+- Card and board game rules, no window or numpy: `procibattle.tablegames.BoardGame(RULES["chess"])` (chess,
+  draughts, reversi, four in a row..., or a dict of your own: pieces and their steps, setup, what wins) with
+  `moves()`, `play(m)`, `winner()` and `think(g, "steady")` for the computer's move; `TrackGame(rules, seed)` (dice
+  and tokens on a path of spaces); `procibattle.patience.Patience(LAYOUTS["cells"], seed)` with `move`, `draw`,
+  `undo`, `hint`, and `solve`/`fair_seed` for deals that come out; `procibattle.cardduel.Duel(lib, deck, foe_deck)`
+  (creatures, spells and relics you make up with `card(...)`). All have `to_dict`/`from_dict` for saves.
 - 2D platformers: `procibattle.platformer.generate(theme, seed, length, difficulty, movers)` (meadow,
   cavern, castle, frost, desert) gives a `Level`, proven playable by its planner: `grid` rows of tile
   characters (`#` ground, `I` ice, `X` stone, `B` brick, `$` bonus block, `U` used, `=` one-way
@@ -384,6 +390,8 @@ gl.run(view, draw)
 ## Drawing
 - `procgen.Static(model)`: everything in one mesh per atlas. Cheapest: scenery, buildings, levels.
   `procgen.Static.merge([(model, matrix), ...])` bakes many placed models (a forest, a village) into one.
+  `procgen.Static.copies(model, matrices)` does it with numpy for many copies of one model (hundreds of
+  trees in milliseconds); keep one per stretch of ground and leave out those behind the camera (`bounds`).
 - `procgen.Rig(model)`: one mesh per part, so parts move. `rig.draw(r, matrix, clip="walk", time=t)`
   plays a clip; `joints={"leaf": -1.5}` moves parts along the model's joints (door leaves, chest lids,
   spikes); `turn={"turret": radians}` turns a part about its y axis. Share one Rig between many
@@ -482,6 +490,14 @@ quietly do nothing (the conductor still runs). Sounds and atlases are cached on 
 - `staff = procgen.Viewmodel("fps/magic", "staff", seed=2)`: `staff.play("cast")`, `staff.update(dt,
   moving)`, `staff.busy` while a clip plays, `staff.draw(r)` last (over everything, at the camera), and
   `staff.socket(r, "focus")` for where a bolt starts. Use `scene.Camera(near=0.03)`.
+- `cab = procgen.Cockpit(vehicle_model)`: the view from a vehicle's own seat (cars, trucks, planes, helicopters,
+  boats, trains, mechs, titans, spacecraft), or `procgen.Cockpit("cockpit/car", "gt")` by name (car, truck,
+  aircraft, boat, train, mech, spacecraft). Each frame `cab.seat(camera, matrix, turn=0.0)` with the vehicle's
+  matrix, draw the world without the vehicle, then last `cab.draw(r, speed=41.0, rpm=0.6, steer=0.3)`;
+  `cab.leave(camera)` when the view changes. `cab.values` lists what it shows: right and nose up are positive,
+  m/s, metres and radians, the rest 0..1. An Andopy yaw grows to the left, so `heading=-yaw`.
+  `pictures={"map": texture}` puts a `scene.Texture` on a screen (`cab.model.meta["screens"]`). ValueError when
+  nothing goes with the vehicle (a canoe). `apexridge_racing.py` and `saltreach_isles.py` use it.
 - `procgen.Lod(model, ratios=(1, 0.45, 0.2), distances=(40, 90), rig=True)` draws fewer triangles far
   away; build the chain once with `procgen.lod_chain(model)` and pass `chain=` to share it.
 - `procgen.wreck(model, seed)` is a burnt, broken copy for destroyed vehicles and buildings.
@@ -601,7 +617,9 @@ world point's pixel (health bars and names with imgui's draw lists).
   top-down and isometric, on `andopy_gui.jrpg2d`), `ship_designer.py` (`andopy_gui.shipyard`),
   `ashen_spiral.py` (a roguelike on `fps_crypt.py`'s lines: `gear` loot weapons held in `fps/gear`
   viewmodels, perks, bosses, and upgrades kept in a JSON file between runs), `hollowstar_run.py`
-  (a maker space game), `farhaul_traders.py` (a maker space game with trade on) and
+  (a maker space game), `farhaul_traders.py` (a maker space game with trade on), `starling_gate.py` (a maker
+  tower defence game), `lanternhook_inn.py` (a maker game of cards and board games),
+  `stonewake_march.py` (a maker titan game), `tamarisk_mail.py` (a maker game of planes and boats) and
   `galactic_dominion.py` (a galactic RTS on `procibattle.dominion`, the rules with no graphics: a
   galaxy, a system and a planet view, four races with their own ships and buildings, AI rivals by
   race and difficulty, shields lit where shots land, research with `world.research(faction, tech)` and
@@ -613,6 +631,10 @@ world point's pixel (health bars and names with imgui's draw lists).
   items and Sheet2D sprites each frame), and `parlour.py` (patience, gem swap, sudoku, jigsaw and
   draughts on draw lists, with drag and tap on `pad.on_touch`), and `lanternwick_tales.py` (a story game
   on `procibattle.story` and `andopy_gui.talk`), and `saltreach_isles.py` (planes, a helicopter and boats on
-  `procibattle.craft` among generated islands). The games use `procgen.Loader`.
+  `procibattle.craft` among generated islands), and `emberwing_sortie.py` (a scrolling shooter on
+  `procibattle.shooter`: hundreds of shots as one batch of flat quads from a sheet made with numpy, land
+  scrolling below in proper perspective, and a camera that fits the field to any window), and `larkmoor_links.py`
+  (golf and minigolf on `procibattle.golf`: a ground shader that paints crisp edges from distance maps, a
+  computer player that plans over many frames, turns on one screen). The games use `procgen.Loader`.
 - The same code runs on a PC (`andopy run game.py`, see the README's "Andopy for PC"): the mouse is
   finger 0 and keys come as Tk `<Key>` events, so bind keys as well as touch buttons where it helps.

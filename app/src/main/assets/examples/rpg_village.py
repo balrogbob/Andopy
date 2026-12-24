@@ -39,7 +39,7 @@ import math
 import random
 
 import numpy as np
-from andopy_gui import companion, controls, gl, imgui, procgen, saves, scene, talk, touch
+from andopy_gui import awards, companion, controls, gl, imgui, procgen, rumble, saves, scene, talk, touch
 import andopy_texel as tx
 from procibattle import encounters, rpg, shields, story, voices, work
 
@@ -220,11 +220,24 @@ move = pad.stick((0, 0.3, 0.45, 1), radius=70)
 look = pad.drag((0.45, 0.1, 1, 1))
 cam = scene.Camera(fov=60, near=0.2, far=300)
 ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse turns the camera, locked in play)
+ctl.pads.bind({"rt": ("@attack", "Attack"), "x": ("@attack", ""), "a": ("@talk", "Talk"), "b": ("@ward", "Ward"),
+               "y": ("i", "Bag"), "select": ("j", "Journal"), "start": ("i", "")})     # a gamepad's buttons
 keys, tapped = ctl.held, ctl.tapped  # keys held now; keys pressed since the last frame
 gpu = {}
 bubbles = procgen.Shields()  # draws the ward (its GL parts are made the first time it's drawn)
 game = {"state": "menu", "choice": 0, "voices": 0, "look": 0, "blocky": False, "time": 0.0, "npcs": [], "bandits": [],
         "wolves": [], "carrying": False, "inside": None}  # inside: None (the village), "tavern" or "crypt"
+CUPS = awards.Awards("thornbury", [
+    awards.Award("quest", "Willing Hands", "Finish a quest", icon="quest"),
+    awards.Award("quests", "Friend of Thornbury", "Finish ten quests", icon="like", goal=10),
+    awards.Award("bandits", "Road Warden", "Fell 25 bandits", icon="sword", goal=25),
+    awards.Award("boss", "Laid to Rest", "Fell the one who rules the crypt", icon="boss"),
+    awards.Award("relic", "What Lay Below", "Lift the relic from the crypt", icon="amulet"),
+    awards.Award("ride", "In the Saddle", "Ride", icon="speed"),
+    awards.Award("pet", "Company on the Road", "Take one of Sella's animals along", icon="favourite"),
+    awards.Award("edge", "Sharp Enough", "Have Bram sharpen your weapon five times", icon="smith", goal=5),
+    awards.Award("work", "Honest Work", "Reach level 5 in mining or herbalism", icon="pickaxe", goal=5),
+    awards.Award("gold", "Comfortable", "Have 500 gold", icon="gold", goal=500)])
 slot, auto = saves.Slot("thornbury"), saves.Auto()  # the saved game, and when to save it again
 sounds = {}  # looping sounds playing now: the air, the weather
 
@@ -973,6 +986,7 @@ def strike(foe, damage):
     foe["hp"] -= damage
     foe["hit"], foe["state"] = 0.25, "chase"
     sound("sword_hit", foe["pos"], 0.9)
+    rumble.play("strike")
     decals = gpu["crypt_decals"] if s["inside"] == "crypt" else gpu["puddles"]
     bleeds = foe["rig"].model.meta.get("kit") != "creatures" or foe["rig"].model.meta.get("asset") != "undead"
     if bleeds:
@@ -993,6 +1007,7 @@ def strike(foe, damage):
         say(BEASTS[foe["kind"]][1])
     else:
         sound("death_cry", foe["pos"])
+        CUPS.add("bandits")
         loot = random.randint(8, 18)
         s["gold"] += loot
         sound("coin", volume=0.6)
@@ -1010,6 +1025,8 @@ def fallen(foe):
         got.append(f"the {key['name']}")
     if foe["boss"]:
         s["boss_dead"] = True
+        CUPS.unlock("boss")
+        rumble.play("explosion", 0.8)
         sound("quest_complete")
         say(f"{slay_target()} is laid to rest." + (f" You take {', '.join(got)}." if got else ""))
     else:
@@ -1128,10 +1145,12 @@ def step_foes(dt):
                     dmg = b["dmg"]
                     if s["ward"].up:  # the ward takes it on the side the blow came from
                         dmg = bubbles.strike(s["ward"], scene.translate(*s["pos"]), dmg, b["pos"] + (0, 1.0, 0))
+                        rumble.play("block")
                     if dmg > 0:
                         s["hp"] -= dmg
                         s["hurt"] = 0.3
                         sound("hurt", volume=0.7)
+                        rumble.play("hurt")
             if b["t"] >= length:
                 b["state"], b["cool"] = "chase", 0.8
 
@@ -1140,6 +1159,8 @@ def step_foes(dt):
 
 def set_mode(mode):
     game["mode"], game["mode_t"] = mode, 0.0
+    if mode == "ride":
+        CUPS.unlock("ride")
 
 
 def splash(at):
@@ -1503,15 +1524,19 @@ def step(dt):
             use(s["near"])
         else:
             speak(nearest_npc())
+    CUPS.best("gold", s["gold"])
     s["carrying"] = s["st"].items.get("strongbox", 0) > 0  # the talk takes it from you
     catch_up()
     if "i" in tapped:
         s["bag"] = not s["bag"]
     if "j" in tapped:
         s["journal"] = not s["journal"]
+    if "escape" in tapped:
+        s["bag"] = s["journal"] = s["shop"] = False
     if s["hp"] <= 0:  # wake up at the chapel, a little poorer
         lost = s["gold"] // 2
         sound("death_cry")
+        rumble.play("fail")
         if s["inside"]:
             go_inside(None)
         if s["mode"] == "ride":
@@ -1550,6 +1575,7 @@ def use(what):
         say(f"Locked fast. Somewhere down here is the {name}.")
     elif kind == "relic":
         s["relic"] = True
+        CUPS.unlock("relic")
         sound("discovery")
         say(f"You lift the {relic()['item']['name']}. Father Olin will want this.")
     else:
@@ -1622,6 +1648,7 @@ def step_work(dt):
     job["done"] += 1
     w = s["works"][job["k"]]
     sound(job["sound"], at=w["pos"], volume=0.6)
+    rumble.play("tap")
     if job["done"] < job["n"]:
         return
     s["job"] = None
@@ -1636,6 +1663,7 @@ def step_work(dt):
     say(("You mine " if src["kind"] == "rock" else "You pick ")
         + ", ".join(f"{n} {work.label(name).lower()}" for name, n in got.items()) + ".")
     after = s["skills"].level(src["skill"])
+    CUPS.best("work", after)
     if after > before:
         sound("skill_up", volume=0.8)
         say(f"{work.label(src['skill'])} is now level {after}!")
@@ -1740,6 +1768,8 @@ def talk_box(f, dt):
             say_more(f"{todo(qid)}.")
         elif kind == "done":
             sound("quest_complete")
+            CUPS.unlock("quest")
+            CUPS.add("quests")
             say(f"Quest complete: {detail}. +{st.journal.quests[qid]['rewards']['gold']} gold.")
 
 
@@ -1753,6 +1783,7 @@ def adopt(kind):
     s["pet"] = kind
     if kind:
         c = s["pets"][kind]
+        CUPS.unlock("pet")
         c.staying = False
         for _, (name, pitch) in c.pat():
             sound(name, c.pos, 0.8, pitch)
@@ -1791,6 +1822,7 @@ def shop(f):
         imgui.text(f"Sharpened {s['level'] - 1} times.")
         if imgui.button(f"Sharpen my weapon ({cost})", (-1, 40)) and pay(cost, "Your weapon gleams: +4 damage."):
             s["level"] += 1
+            CUPS.best("edge", s["level"] - 1)
             sound("sword_hit", volume=0.5)
         if not s["pickaxe"] and imgui.button(f"Buy a pickaxe ({PICKAXE_COST})", (-1, 40)) \
                 and pay(PICKAXE_COST, "Bram hands you a pickaxe. The quarry's west."):
@@ -2073,7 +2105,8 @@ def hud(f):
                              (talk_btn, talk, near is not None),
                              (ward_btn, ward_label, s["inside"] != "tavern")):
         if show and not ctl.touch and btn is talk_btn:      # no buttons on the screen: say what the right one does
-            dl.add_text((f.width / 2 - 70, f.height * 0.8), imgui.color_u32(1, 1, 1, 0.9), f"Right click: {label}")
+            dl.add_text((f.width / 2 - 70, f.height * 0.8), imgui.color_u32(1, 1, 1, 0.9),
+                        f"{ctl.prompt('@talk', 'Right click')}: {label}")
         elif show and ctl.touch:
             x0, y0, x1, y1 = btn.rect()
             dl.add_circle_filled(((x0 + x1) / 2, (y0 + y1) / 2), min(x1 - x0, y1 - y0) * 0.36,
@@ -2152,6 +2185,7 @@ def menu(f):
         if imgui.radio_button(f"{mode}##v{k}", s["voices"] == k):
             s["voices"] = k
     controls.option(ctl)
+    CUPS.menu(36)
     _, s["look"] = imgui.combo("look", s["look"], LOOKS)
     if s["look"]:
         _, s["blocky"] = imgui.checkbox("blocky people and beasts", s["blocky"])

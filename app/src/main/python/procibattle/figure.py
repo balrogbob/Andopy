@@ -35,7 +35,8 @@ import math
 import random
 
 from . import assembly as asm
-from .mesh import Mesh, Model, apply, box, cylinder, loft, rot_z, sphere, translate
+from .mesh import (Mesh, Model, add, apply, box, compose, cross, cylinder, dot, loft, mul, rot_x, rot_y, rot_z, sphere,
+                   sub, translate)
 from .kits import items
 
 TAU = 2 * math.pi
@@ -1280,6 +1281,8 @@ def _sport_frames(kind, m):
                  "upper_arm_l": (-0.2, 0.0, 1.0 - 0.1 * a), "lower_arm_l": (-0.3, 0.0, 0.0)}
             out.append((d, _stand(m, d) - 0.008 * H * (1 + a), 0.0))
         return out, 10, True
+    if kind.startswith("golf"):
+        return _golf_frames(kind, m)
     keys = _sport_keys(kind)
     for i in range(14):
         d, dy = _keyed(keys, i / 13)
@@ -1289,9 +1292,116 @@ def _sport_frames(kind, m):
     return out, 18, False
 
 
-SPORT_CLIPS = ["bat_swing", "forehand", "kick", "throw", "shoot", "dribble", "slapshot", "lift", "board"]
+GOLF_BALL = 0.43     # how far in front of the feet the ball lies, as a share of the height
+
+
+def _unit(v):
+    n = math.sqrt(dot(v, v)) or 1.0
+    return (v[0] / n, v[1] / n, v[2] / n)
+
+
+def _local(parent, y, z):
+    """The rotation (rx, ry, rz) that turns a bone's own y axis along y (and its z toward z) in the model's space,
+    under a parent placed by the matrix `parent`."""
+    x = _unit(cross(y, z))
+    z = cross(x, y)
+    # the parent's rotation, undone: R = P^T @ [x y z]
+    R = [[sum(parent[k][i] * a[k] for k in range(3)) for a in (x, y, z)] for i in range(3)]
+    return (math.atan2(R[2][1], R[2][2]), -math.asin(max(-1.0, min(1.0, R[2][0]))), math.atan2(R[1][0], R[0][0]))
+
+
+def _golf_pose(m, turn, cock, bend, sink):
+    """Both hands on a club, side on to the ball (which lies ahead of the feet; the hole is to the left, +x):
+    turn: how far round the swing plane the hands are (radians, back is negative), cock: how much further
+    round the club is."""
+    H = m.meta["height"]
+    d = dict(_legs(-0.32 - sink, 0.55 + sink * 1.7, -0.32 - sink, 0.55 + sink * 1.7))
+    through = max(0.0, turn)
+    d["upper_leg_l"], d["upper_leg_r"] = (d["upper_leg_l"][0], 0.0, 0.16), (d["upper_leg_r"][0], 0.0, -0.16)
+    d["foot_l"], d["foot_r"] = (d["foot_l"][0], 0.0, -0.16), (d["foot_r"][0] + 0.12 * min(1.0, through / 2), 0.0, 0.16)
+    body = max(-1.0, min(1.35, turn * 0.5))
+    lean = bend - 0.12 * through
+    d["spine"] = euler_of(compose(rot_x(lean), rot_y(body)))
+    d["head"] = (0.1, -body if turn < 0.6 else -body + (turn - 0.6) * 0.55, 0.0)
+    dy = _stand(m, d)
+    f = _frame(m, d, dy, 0.0)
+    ball = (0.0, 0.0, GOLF_BALL * H)
+    sh = {k: apply(f.world_matrix(f"upper_arm_{k}"), (0.0, 0.0, 0.0)) for k in "lr"}
+    rest = _frame(m, dict(d, spine=(bend, 0.0, 0.0)), dy, 0.0)      # the plane is set by how you stand to the ball
+    top = [apply(rest.world_matrix(f"upper_arm_{k}"), (0.0, 0.0, 0.0)) for k in "lr"]
+    pivot = tuple((a + b) / 2 for a, b in zip(*top))
+    down = _unit(sub(ball, pivot))
+    along = lambda a: tuple(math.cos(a) * down[i] + math.sin(a) * (1.0, 0.0, 0.0)[i] for i in range(3))  # noqa: E731
+    ua, la = -m.parts["lower_arm_r"].offset[1], -m.parts["hand_r"].offset[1]
+    ln = ua + la
+    club = along(turn + cock)
+    hands = add(pivot, mul(along(turn), ln * 0.93))
+    for k, back in (("l", 0.045), ("r", -0.045)):           # the left hand above the right on the grip
+        at = sub(hands, mul(club, back * H * 0.55))
+        way = sub(at, sh[k])
+        far = min(math.sqrt(dot(way, way)), ln * 0.995)
+        way = _unit(way)
+        a = (ua * ua - la * la + far * far) / (2 * far)
+        h = math.sqrt(max(0.0, ua * ua - a * a))
+        pole = (0.35 if k == "l" else -0.35, -1.0, -0.25)
+        pole = _unit(sub(pole, mul(way, dot(pole, way))))
+        elbow = add(sh[k], add(mul(way, a), mul(pole, h)))
+        wrist = add(sh[k], mul(way, far))
+        up, low = _unit(sub(sh[k], elbow)), _unit(sub(elbow, wrist))
+        fold = mul(pole, -1.0)                              # the forearm folds away from where the elbow points
+        d[f"upper_arm_{k}"] = _local(f.world_matrix(f.parts[f"upper_arm_{k}"].parent), up, fold)
+        g = _frame(m, d, dy, 0.0)
+        d[f"lower_arm_{k}"] = _local(g.world_matrix(f"upper_arm_{k}"), low, fold)
+        g = _frame(m, d, dy, 0.0)
+        y = _unit(sub(low, mul(club, dot(low, club) * 0.999)))     # a held thing points along the hand's z
+        d[f"hand_{k}"] = _local(g.world_matrix(f"lower_arm_{k}"), y, club)
+    return d, dy
+
+
+def euler_of(R):
+    """The (rx, ry, rz) that euler() makes a rotation matrix of."""
+    return (math.atan2(R[2][1], R[2][2]), -math.asin(max(-1.0, min(1.0, R[2][0]))), math.atan2(R[1][0], R[0][0]))
+
+
+def _golf_frames(kind, m):
+    out = []
+    if kind == "golf_address":                              # over the ball, a waggle of the club
+        for i in range(16):
+            a = math.sin(TAU * i / 16)
+            d, dy = _golf_pose(m, -0.02 - 0.02 * a, -0.05 - 0.07 * a, 0.42, 0.0)
+            out.append((d, dy, 0.0))
+        return out, 8, True
+    if kind == "golf_putt":
+        for i in range(24):
+            t = i / 23
+            back, through = 7 / 23, 17 / 23
+            a = -0.24 * _ease(t / back) if t < back else -0.24 + 0.5 * _ease((t - back) / (through - back)) \
+                if t < through else 0.26 - 0.1 * _ease((t - through) / (1 - through))
+            d, dy = _golf_pose(m, a, 0.0, 0.56, 0.0)
+            out.append((d, dy, 0.0))
+        return out, 18, False
+    n = 38                                                  # back, held at the top, down fast, and round to the finish
+    top, start, hit, end = 14, 17, SPORT_CONTACT["golf_swing"], 29
+    for i in range(n):
+        if i <= start:
+            k = _ease(i / top)
+            a, c = -2.15 * k, -1.35 * _ease((i - 3) / (top - 3))
+        elif i <= hit:
+            k = (i - start) / (hit - start)
+            a, c = -2.15 * (1 - k ** 1.5), -1.35 * (1 - k ** 3)
+        else:
+            k = 1 - (1 - min(1.0, (i - hit) / (end - hit))) ** 2.2
+            a, c = 2.25 * k, 1.5 * _ease(k * 1.1 - 0.1)
+        d, dy = _golf_pose(m, a, c, 0.42, 0.08 * math.exp(-((i - hit) / 4.0) ** 2))
+        out.append((d, dy, 0.0))
+    return out, 26, False
+
+
+SPORT_CLIPS = ["bat_swing", "forehand", "kick", "throw", "shoot", "dribble", "slapshot", "lift", "board",
+               "golf_address", "golf_swing", "golf_putt"]
 # the frame where a one-shot sport clip strikes or lets go of the ball (a game spawns or hits it there)
-SPORT_CONTACT = {"bat_swing": 7, "forehand": 7, "kick": 7, "throw": 8, "shoot": 8, "slapshot": 8, "dribble": 6}
+SPORT_CONTACT = {"bat_swing": 7, "forehand": 7, "kick": 7, "throw": 8, "shoot": 8, "slapshot": 8, "dribble": 6,
+                 "golf_swing": 21, "golf_putt": 12}
 
 
 # --------------------------------------------------------------------------- playing music (kits/instruments.py)
@@ -1427,4 +1537,6 @@ def clips(m, kinds=BASE_CLIPS):
             out[kind]["speed"] = round(MOVE_SPEED[kind] * m.meta["height"] / 1.75, 3)
         if kind in SPORT_CONTACT:
             out[kind]["contact"] = SPORT_CONTACT[kind]
+        if kind.startswith("golf"):
+            out[kind]["ball"] = [0.0, 0.0, round(GOLF_BALL * m.meta["height"], 3)]
     return out

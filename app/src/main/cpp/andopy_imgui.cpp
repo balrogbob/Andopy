@@ -87,3 +87,22 @@ AIM_API int aim_hit_test(float x, float y) {
     ImGui::FindHoveredWindowEx(ImVec2(x, y), false, &hovered, &under_moving);
     return hovered != NULL;
 }
+
+// Whether the item a gamepad (or the keys) has chosen was on the screen in the last frame: a window whose
+// contents changed (a title giving way to a list of levels) can leave the choice on one that's gone. Ask before
+// NewFrame.
+static ImGuiID nav_was = 0;
+
+AIM_API int aim_nav_alive(void) {
+    ImGuiContext* ctx = ImGui::GetCurrentContext();
+    nav_was = ctx != NULL ? ctx->NavId : 0;
+    return ctx != NULL && ctx->NavId != 0 && ctx->NavIdIsAlive;
+}
+
+// Chooses the front window's first item (as its items come, this frame), unless NewFrame has just chosen one (a
+// window's default). Call after NewFrame, when aim_nav_alive() said 0 before it.
+AIM_API void aim_nav_first(void) {
+    ImGuiContext* ctx = ImGui::GetCurrentContext();
+    if (ctx != NULL && ctx->NavWindow != NULL && ctx->NavId == nav_was && ctx->ActiveId == 0 && !ctx->NavInitRequest)
+        ImGui::NavInitWindow(ctx->NavWindow, true);
+}

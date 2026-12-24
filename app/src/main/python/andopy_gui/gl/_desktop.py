@@ -33,6 +33,7 @@ import os
 import sys
 import time
 
+from andopy_gui import gamepad
 from andopy_gui.gl._frame import Frame
 
 try:
@@ -1261,7 +1262,9 @@ class GLView(_Drawable, _Bindable):
         gles._bind_default_vao()
         gles.glBindFramebuffer(gles.GL_FRAMEBUFFER, 0)
         gles.glViewport(0, 0, w, ht)
-        return self._frame(w, ht)
+        f = self._frame(w, ht)
+        gamepad.layer(self).frame()
+        return f
 
     def end(self):
         """Shows the frame begun with begin()."""

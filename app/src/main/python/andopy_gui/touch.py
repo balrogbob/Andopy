@@ -131,6 +131,7 @@ class Stick(Region):
         super().__init__(layer, area, **kw)
         self.radius = radius
         self.dead_zone = dead_zone
+        self.pad_value = (0.0, 0.0)     # a gamepad's stick (andopy_gui.gamepad), read while no finger is on this one
 
     @property
     def radius_px(self):
@@ -139,7 +140,7 @@ class Stick(Region):
     @property
     def value(self):
         if not self.fingers:
-            return (0.0, 0.0)
+            return self.pad_value
         f = self.fingers[0]
         r = self.radius_px or 1.0
         x, y = f.dx / r, f.dy / r
@@ -162,6 +163,16 @@ class Drag(Region):
     def __init__(self, layer, area, **kw):
         super().__init__(layer, area, **kw)
         self._dx = self._dy = 0.0
+        self._pad = (0.0, 0.0)
+
+    def pad_move(self, dx, dy):
+        """A gamepad's look: as if a finger had moved this far."""
+        self._pad = (self._pad[0] + dx, self._pad[1] + dy)
+
+    def take_pad(self):
+        """(dx, dy) of the gamepad's part, since the last call (take() has it too)."""
+        d, self._pad = self._pad, (0.0, 0.0)
+        return d
 
     def finger_move(self, f):
         self._dx += f.x - f._px
@@ -169,18 +180,40 @@ class Drag(Region):
         super().finger_move(f)
 
     def take(self):
-        d = (self._dx, self._dy)
+        px, py = self.take_pad()
+        d = (self._dx + px, self._dy + py)
         self._dx = self._dy = 0.0
         return d
 
 
 class Button(Region):
-    """An on-screen button area: held while a finger is on it; pressed/released are True once per
-    press/release (reading them clears them)."""
+    """An on-screen button area: held while a finger is on it (or its gamepad button is down);
+    pressed/released are True once per press/release (reading them clears them). amount: how far it is
+    pressed, 0 to 1 (a gamepad's trigger part of the way; a finger all of it)."""
 
     def __init__(self, layer, area, **kw):
         super().__init__(layer, area, **kw)
         self._pressed = self._released = False
+        self._pad_held, self.pad_amount = False, None
+
+    @property
+    def held(self):
+        return bool(self.fingers) or self._pad_held
+
+    @property
+    def amount(self):
+        if self.fingers or not self._pad_held or self.pad_amount is None:
+            return float(self.held)
+        return min(1.0, max(0.0, self.pad_amount))
+
+    def pad_down(self):
+        """Its gamepad button went down."""
+        self._pressed = self._pad_held = True
+
+    def pad_up(self):
+        self._pad_held, self.pad_amount = False, None
+        if not self.fingers:
+            self._released = True
 
     def finger_down(self, f):
         self._pressed = True
@@ -311,6 +344,9 @@ class TouchLayer:
     def _down(self, e):
         if self.suspended:
             return
+        pads = getattr(self.view, "_gamepad", None)
+        if pads is not None and not getattr(e, "from_pad", False):
+            pads.used_other()
         x, y = self._xy(e)
         f = Finger(e.pointer, x, y, self._time(e))
         self.fingers[f.id] = f

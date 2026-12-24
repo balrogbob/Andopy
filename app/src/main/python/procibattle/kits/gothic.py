@@ -22,6 +22,7 @@ from .. import beast, registry, scatter
 from .. import shapes as S
 from ..mesh import Mesh, box, cylinder, rot_x, rot_y, rot_z, sphere, translate, uv_density
 from ..registry import Param, register
+from . import homes
 from . import houses as H
 from . import nature as N
 from .classical import arched, column
@@ -197,7 +198,8 @@ def grave(variant="headstone", seed=0):
 # --------------------------------------------------------------------------- structures
 
 STRUCTURES = ["mausoleum", "chapel", "cemetery_fence", "cemetery_gate", "crypt_entrance", "haunted_manor",
-              "ruined_abbey"]
+              "ruined_abbey", "townhouse", "cottage"]
+HOMES = {"townhouse": homes.gothic_townhouse, "cottage": homes.gothic_cottage}
 
 
 def structure(variant="mausoleum", seed=0, length=0.0):
@@ -421,6 +423,9 @@ def structure(variant="mausoleum", seed=0, length=0.0):
             for sx in (-1, 1):
                 asm.box_collider(m, "body", (sx * W / 2 - 0.45, 0.0, -D / 2), (sx * W / 2 + 0.45, 3.0, D / 2))
             m.meta.update(floor=0.1, walkable=True, ruined=True)
+        elif variant in HOMES:
+            w, h, d = HOMES[variant](m, b, rng)
+            asm.box_collider(m, "body", (-w / 2, 0.0, -d / 2), (w / 2, h, d / 2))
         else:
             raise ValueError(variant)
     if variant != "crypt_entrance":
@@ -947,7 +952,8 @@ register("gothic", "grave", grave, GRAVES, ("gothic", "prop", "grave"), LAYOUT,
          doc="headstones, crosses, an obelisk, a slab, a weeping angel, an open grave and a sunken one")
 register("gothic", "structure", structure, STRUCTURES, ("gothic", "building"), LAYOUT, params=_LEN,
          clips=structure_clips,
-         doc="a mausoleum, a chapel, cemetery railings and gate, a crypt entrance, a haunted manor and a ruined abbey")
+         doc="a mausoleum, a chapel, cemetery railings and gate, a crypt entrance, a haunted manor, a ruined abbey, "
+             "a jettied town house and a cottage")
 register("gothic", "prop", prop, PROPS, ("gothic", "prop"), LAYOUT, clips=prop_clips,
          doc="lantern posts, a coffin, a candelabra, a gargoyle, benches, a cauldron, pumpkins and carved lanterns, a "
              "scarecrow, a well, bones and a ghost")

@@ -7,6 +7,7 @@ import time
 
 import tkinter
 from andopy_gui.gl import gles
+from andopy_gui import gamepad
 from andopy_gui.gl._frame import Frame
 
 GLError = gles.GLError
@@ -90,7 +91,9 @@ class _Drawable:
         self._frames += 1
         gles.glViewport(0, 0, w.value, h.value)
         self.size_px = (w.value, h.value)
-        return Frame(self, w.value, h.value, self._scale(), now - self._started, dt, self._frames)
+        f = Frame(self, w.value, h.value, self._scale(), now - self._started, dt, self._frames)
+        gamepad.layer(self).frame()
+        return f
 
     def end(self):
         """Shows the frame begun with begin()."""

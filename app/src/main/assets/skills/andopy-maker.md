@@ -1,6 +1,6 @@
 ---
 name: andopy-maker
-summary: Andopy's game maker (andopy_gui.maker): 3D games as a folder with game.json (play mode, player, generated levels, placed things) and Python scripts that subclass maker.Prop, Npc, Enemy, Exit, Rock, Plot, Animal, Station, Machine (mining, farming, crafting, factories)... Read before writing or changing a maker game's scripts or game.json, or when asked to make a game with the game maker.
+summary: Andopy's game maker (andopy_gui.maker): 3D, 2D RPG, space, tower defence, racing, platform, card and board, titan, and planes-and-boats games as a folder with game.json (play mode, player, levels, placed things) and Python scripts that subclass maker.Prop, Npc, Enemy, Exit, Machine... Read before writing or changing a maker game, or when asked to make a game with the game maker.
 ---
 # The game maker: `andopy_gui.maker`
 
@@ -13,7 +13,8 @@ camera, HUD or level loader: the maker has them. Write scripts and edit `game.js
 from andopy_gui.maker import project
 p = project.new("games/mine", preset="crypt")     # presets: crypt, village, skirmish, contact, frontier,
                                                   # whiteout, homestead, delve, works, claim, bramble,
-                                                  # hollowstar, farhaul
+                                                  # hollowstar, farhaul, starling, larkspur, thistledown, lanternhook,
+                                                  # stonewake, tamarisk
 p = project.load("games/mine")
 lv = p.levels[0]
 p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
@@ -26,6 +27,26 @@ keyboard and mouse the on-screen thumbs go; first and third person lock the mous
 left button attacks, right button or F uses; Esc frees it); the commander selects with the left button,
 orders with the right and zooms with the wheel; in space the left button fires and the right uses.
 `game.keys` is the view's `controls.Controls` (`keys.any(...)`, `keys.tap(...)`, `keys.mouse`).
+
+A gamepad plays every maker game too (`andopy_gui.gamepad`, see the andopy-gl skill), with no choice to make: the
+left stick walks and the right one looks (first and third person), or the left stick moves a pointer
+(commander, builder's 2D map, tower defence). A play mode's `pad` is its table of buttons ({button: (target,
+label)}) and `pad_pointer` says whether the left stick is a pointer. In a script, name what to press with
+`game.keys.prompt("f", "F")`, never a fixed key, so that it is right for whatever the player holds.
+
+Achievements: `"awards"` in game.json (the Game tab's Achievements; every preset has some), in any play mode:
+```python
+p.data["awards"] = [{"id": "wolves", "title": "Shepherd", "about": "Drive off 10 wolves", "icon": "sword",
+                     "when": "kill", "what": "wolf", "goal": 10, "secret": False}]
+```
+`when` is what brings it (`andopy_gui.awards.WHEN`): kill, boss, item, quest (objectives, missions, races won as
+"first place"), level, battle, won, gold (held at once), stars (in all), flag (`what`: a key of `game.flags`), or
+script: only `game.award("wolves")` gives it. `what` narrows it to one name, model variant or kind; "" is any.
+`icon` is one of `procibattle.icons.ICONS`. The title screen lists them. They outlast the saved game; plays from
+the editor announce them without keeping them.
+
+Vibration: the runtimes shake the gamepad or phone for blows, shots, crashes and blasts. A script adds its own with
+`game.rumble("explosion", 0.8)` (`andopy_gui.rumble.EFFECTS`).
 
 The `contact` preset (First Contact, third person) is set on an alien world: its first level's
 generator is `region/alien` (variant: the race, furrian, horror, cybernetic, robotic or humanoid; params
@@ -40,7 +61,7 @@ another world: `presets.contact(race="robotic", era="space", world=7)` gives the
 Outdoor levels (regions, planet landing sites, sports grounds) have a climate (`game.climate`, from
 `andopy_gui.maker.climate`; None indoors and in voxel worlds, which have `game.block_ice` instead):
 - `environment["temp"]`: the air in C, or `"auto"`: a landing site's biome (an ice moon -16, a desert
-  46, lava fields 58...), a region's style (arctic -12, frozen -20, desert 40...), colder in snow.
+  46, lava fields 58...), a region's style (arctic -12, frozen -20, desert 40, jungle 28...), colder in snow.
 - `environment["surface"]` (`"auto"`: when below 3 C or wet; `"on"`, `"off"`): snow piles up and
   packs down, still water (triangles of a `water` material) freezes, rain freezes to glaze, warm lights
   melt it, all in native code (`andopy_surface`, see the andopy-surface guide). Cold levels start
@@ -285,16 +306,16 @@ A place on a wall or door moves to the nearest free tile. Scripts get `on_start(
 `game.win_game(text)`. Bramblereach (`bramble`) is the preset; `rpg2d.build_world(st)` gives the world with
 the places on it, without a window.
 
-## Titans
+## Aboard a titan
 
-`andopy_gui.maker.titan_play` walks the decks of a kaiju-class titan and pilots it. `Command(view, ui,
-titan="warden", seed=0, start="aboard")` (titan: bastion, paladin, warden, seraph, ark or drake; run it with
-`gl.run(view, cmd.frame)`). Aboard is a maker project (`aboard_project(titan, seed)`): one third-person level
-per deck of procibattle's `walkable/titan` (bridge, war room, weapons control, mess hall, quarters, medbay, head,
-engineering), a `lift` in each lift car, crew at their posts and a `seat` on the command chair. USE on the
-chair hands over to the pilot: the titan on open hills, a chase view or the view from its bridge (V); W/S walk,
-A/D turn, Space or FIRE fires at waves of walkers, F or STAND gets up again, by the chair on the bridge.
-Example: `ironvale_watch.py`.
+(For a game of titan missions see "Titan games" below.) `andopy_gui.maker.titan_play` walks the decks of a
+kaiju-class titan and pilots it. `Command(view, ui, titan="warden", seed=0, start="aboard")` (titan: bastion,
+paladin, warden, seraph, ark or drake; run it with `gl.run(view, cmd.frame)`). Aboard is a maker project
+(`aboard_project(titan, seed)`): one third-person level per deck of procibattle's `walkable/titan` (bridge, war
+room, weapons control, mess hall, quarters, medbay, head, engineering), a `lift` in each lift car, crew at their
+posts and a `seat` on the command chair. USE on the chair hands over to the pilot: the titan on open hills, a
+chase view or the view from the cockpit in its head (V); W/S walk, A/D turn, Space or FIRE fires at waves of
+walkers, F or STAND gets up again, by the chair on the bridge. Example: `ironvale_watch.py`.
 
 ## Space games
 
@@ -365,10 +386,202 @@ whichever ship you fly. `game.carrier`: `.board()`, `.launch(entry)`, `.bay`, `.
 `.launch_drone()`, `.recall()`, `.build_drone()`, `.repair()`, `.crippled`; `game.buy_carrier(design)`,
 `game.walk_aboard()`. Hooks: `on_carrier(game, carrier)`, `on_drone(game, drone)`.
 
+## Tower defence
+
+Mode `"tower"` is tower defence (`andopy_gui.maker.tower_play.Defence`; the rules are `andopy_gui.maker.tower`,
+GL-free). Its levels aren't used; `game.json` keeps it in `"tower"`:
+
+```python
+from andopy_gui.maker import project, tower
+p = project.new("games/gate", preset="starling")
+st = p.data["tower"]                       # project.tower_settings(p.data) fills in what's missing
+# towers: what may be built in the whole game ([]: all); unlock: each map opens the next; intro, won_text
+m = project.new_tower_map(st, "The Ford", theme="frost", size=40, waves=12)      # theme: meadow, desert,
+m["path"] = [[0, 2], [1, 2], [2, 2], [2, 3]]      # frost, volcano. path: cells [column, row], each beside the
+m["ground"] = {"1,1": "pad", "3,2": "water"}      # last, from the portal to the core (None: from the seed);
+m["towers"] = ["arrow", "frost", "spikes"]        # ground: pad, open, rocks, trees, water for other cells
+m["wave_list"] = [{"creeps": {"slime": 8, "bat": 3}, "interval": 1.0, "hp_scale": 1.2}]   # None: by the seed
+m.update(toughness=1.2, gold=0, lives=20, sky="auto", weather="snow", intro="Hold the ford.")   # gold 0: auto
+b = tower.Battle(st, 0)                    # play it without a window: b.build("arrow", b.pads[0]),
+b.next_wave(); b.step(1.0)                 # b.upgrade(t), b.sell(t), b.creeps, b.gold, b.lives, b.over
+```
+
+Cells are 4 m. Towers: arrow, cannon (blast, walkers), mage (ignores armour), frost (slows), tesla (leaps,
+walkers), mortar (far, wide blast, walkers), laser, missile (flyers only), at levels 1 to 3; spikes go on the
+path, a mine (gold after each wave) on a pad. Creeps: slime, runner, brute, bat (flies straight over), beetle
+(armour), swarmer, raptor, boss. `tower.stats(kind, level)` gives the numbers. A small map with one short path
+and few pads is hard; check a map can be won before calling it done (try it with `Battle`).
+
+Scripts get `on_start(game)`, `on_map(game, map)`, `on_wave(game, number)`, `on_kill(game, creep)`,
+`on_leak(game, creep)`, `on_built(game, tower)`, `on_update(game, dt)`, `on_map_won(game, stars)`,
+`on_lost(game)`, `on_won(game)` (every map won), and `on_save`/`on_load`. `game` is the `Defence`:
+`game.say(text)`, `game.flags` (saved), `game.stars`, `game.battle` (`gold`, `lives`, `spawn("runner")`).
+Creeps and towers are dicts (`creep["kind"]`, `["hp"]`). Starling Gate (`starling`) is the preset.
+
+## Racing
+
+Mode `"racing"` (`andopy_gui.maker.racing_play.Racing`; the rules are `andopy_gui.maker.racing`, GL-free), kept in
+`"racing"`:
+
+```python
+from andopy_gui.maker import project, racing
+p = project.new("games/cup", preset="larkspur")
+st = p.data["racing"]                      # project.racing_settings(p.data) fills in what's missing
+st.update(qualify=3, season=True, points=[10, 8, 6, 5, 4, 3, 2, 1], paint="race_blue", number=4, assist=True)
+t = project.new_stage(st["tracks"], project.DEFAULTS_RACING_TRACK, "Millrace", style="kart", seed=9, laps=3)
+t.update(rivals=5, pace="easy", car="auto", weather="rain", sky="auto", length=0, intro="Mind the wet.")
+racing.bake(t)                             # corners by hand, from the seed's: t["corners"] = [[x, z, radius], ...]
+m = racing.Meet(st, 0)                     # race it without a window; m.autoplay = True drives for the player
+m.step(1 / 60, throttle=1.0, brake=0.0, steer=0.0)      # m.events, m.me, m.standings(), m.over: won or lost
+```
+
+Styles: circuit, street, oval, kart, rally. Pace: gentle, easy, normal, hard. Cars: auto, formula, gt, touring,
+stock, kart, rally. Up to 11 rivals. Corners are in metres in driving order, at least 3, with a straight of 100 m
+(45 for karts) for the start; `racing.track(t)` raises ValueError saying what's wrong with a layout.
+
+Scripts get `on_start(game)`, `on_track(game, track)`, `on_go(game)`, `on_lap(game, lap, seconds)`,
+`on_place(game, place, was)`, `on_hit(game, speed)`, `on_finish(game, place)`, `on_update(game, dt)`,
+`on_won(game)` (every track won), and `on_save`/`on_load`. `game.meet` is the `Meet`.
+
+## Platformer
+
+Mode `"platformer"` (`andopy_gui.maker.platformer_play.Platformer`; the rules are `andopy_gui.maker.platformer`,
+GL-free), kept in `"platformer"`:
+
+```python
+from andopy_gui.maker import platformer, project
+p = project.new("games/trail", preset="thistledown")
+st = p.data["platformer"]                  # project.platformer_settings(p.data) fills in what's missing
+st.update(hero="knight", hearts=3, lives=5)               # platformer.heroes() lists the characters
+lv = project.new_stage(st["levels"], project.DEFAULTS_PLATFORMER_LEVEL, "Windy Gap", theme="frost", seed=7)
+lv.update(length=120, difficulty=0.4, movers=True, enemies=True, time=0)      # time: seconds allowed (0: any)
+platformer.bake(lv)                        # by hand from there; platformer.blank(lv, 60) starts from flat ground
+lv["grid"]                                 # rows of tiles, all as long as each other
+lv["things"].append({"kind": "foe", "type": "hopper", "x": 20.5, "y": 14.0})
+lv["blocks"]["31,10"] = "shield"           # what's in the "$" at column 31, row 10: coin, heart or shield
+platformer.check(lv)                       # "" if the goal can be reached, else what's wrong: always check
+run = platformer.Run(st, 0, bot=True)      # play it without a window (bot: the planner plays)
+run.step(1 / 60, move=1, jump=True)        # run.events, run.hearts, run.lives, run.got, run.over
+```
+
+Themes: meadow, cavern, castle, frost, desert. Tiles: `#` ground, `X` block, `B` brick, `$` bonus, `=` one-way
+ledge, `H` ladder, `I` ice, `^` spikes, `w` liquid, `.` nothing. Things are placed in tiles, y down: start, goal,
+checkpoint, spring, foe and decor (`"name"`, by theme) by their feet (`y` is the row of ground they stand on),
+coin and gem by the middle, platform by its top left with `"axis"` x or y, `"a"`, `"b"`, `"w"`, `"speed"`. Foes:
+walker, hopper, flyer, shooter, spiker (can't be stomped). A jump clears 3 tiles up and about 4 across.
+
+Scripts get `on_start(game)`, `on_level(game, level)`, `on_coin(game, count)`, `on_gem(game, count)`,
+`on_stomp(game, foe)`, `on_hurt(game, by)`, `on_die(game, by)`, `on_checkpoint(game)`, `on_level_won(game, stars)`,
+`on_lost(game)`, `on_update(game, dt)`, `on_won(game)` (every level won), and `on_save`/`on_load`. `game.run` is
+the `Run`.
+
+## Cards and board games
+
+Mode `"table"` (`andopy_gui.maker.table_play.Tables`; settings and art in `andopy_gui.maker.table`; the rules are
+procibattle's `tablegames`, `patience` and `cardduel`, all without a window), kept in `"table"`:
+
+```python
+from andopy_gui.maker import project, table
+p = project.new("games/inn", preset="lanternhook")
+st = p.data["table"]                       # project.table_settings(p.data) fills in what's missing
+new = lambda name, **kw: project.new_stage(st["tables"], project.DEFAULTS_TABLE_TABLE, name, **kw)
+new("Chess", kind="board", board={"game": "chess"}, skill="sharp", rival="friend")     # or rival "computer"
+hop = new("Hop", kind="board", board={"game": "own", "cols": 5, "rows": 6, "goal": "reach", "pieces": {
+    "F": {"name": "Ferret", "art": "pets/pet:ferret", "steps": [
+        {"dirs": "forward", "range": 1, "take": "yes"}, {"dirs": [[1, 2], [-1, 2]], "take": "never"}]}},
+    "setup": ["fffff", ".....", ".....", ".....", ".....", "FFFFF"]})     # capitals: the player at the bottom
+new("Road", kind="track", seed=7, track={"shape": "ring", "cols": 10, "rows": 7, "players": 4, "tokens": 2})
+new("Alone", kind="patience", seed=0, patience={"layout": "klondike", "draw": 3, "fair": True})
+st["cards"].append({"id": "imp", "name": "Imp", "cost": 2, "attack": 2, "health": 1, "words": ["swift"],
+                    "art": "creatures/humanoid:goblin@4", "effects": [
+                        {"when": "death", "do": "damage", "n": 1, "to": "foe"}]})
+new("Duel", kind="duel", foe="Nan", duel={"foe_deck": {"imp": 4, "rat": 8}, "prize": ["imp"], "foe_health": 15})
+table.check(st, hop)                       # "" if it can be played, else what's wrong: always check
+table.check_cards(st)                      # the same for the cards: a list
+```
+
+- Boards: `tablegames.RULES` are the ready-made games, `tablegames.DEFAULTS` everything that can be changed (its
+  module doc explains pieces' `steps`). `"rules": "place"` is for games of stones: `line`, `flip`, `gravity`.
+- Tracks: `path` ([[column, row], ...]), `spaces` ({"5": {"do": "to", "n": 12, "text": "A short cut"}}: what they do
+  is `tablegames.SPACES`; `n` for `to` counts from 0) and `cards` lay one out by hand.
+- Patience: `patience.LAYOUTS` and `patience.DEFAULTS`; `patience.fair_seed(rules, seed)` finds a deal that comes out.
+- Duels: `cardduel`'s module doc lists words and effects. `st["deck"]` is the player's first deck, `st["spare"]` more
+  to choose from, `st["build"]` whether they may; a duel's `"deck"` lends one. With no `st["cards"]` there's a
+  starter set (`table.STARTER`); copy it before adding to it.
+- Art for a piece or a card: a name from `table.PIECES`, a model (`"kit/asset:variant@seed"`), `"icon:potion"`.
+
+Scripts get `on_start(game)`, `on_table(game, table)`, `on_turn(game, player)`, `on_move(game, player, move)`,
+`on_take(game, player, piece)`, `on_roll(game, player, total)`, `on_space(game, player, space)`,
+`on_card(game, player, card)`, `on_effect(game, name, card, player, target)` (a card's `"do": "script"`),
+`on_die(game, player, card)`, `on_home(game, count)`, `on_table_won(game, stars)`, `on_lost(game)`,
+`on_update(game, dt)`, `on_won(game)` (every table won), and `on_save`/`on_load`. `game.table.g` is the rules' own
+game: a `BoardGame`, `TrackGame`, `Patience` or `Duel`.
+
+## Titan games
+
+Mode `"titan"` (`andopy_gui.maker.titan_war.TitanWar`; the rules, without a window, are `andopy_gui.maker.titan`),
+kept in `"titan"`:
+
+```python
+from andopy_gui.maker import project, titan
+p = project.new("games/march", preset="stonewake")
+st = p.data["titan"]                       # project.titan_settings(p.data) fills in what's missing
+st["titan"]                                # the game's own: warden, bastion, paladin, seraph, ark or drake
+st["missions"].append(dict(project.DEFAULTS_TITAN_MISSION, name="The Ford", land="plains", seed=9, goal="defend",
+                           place="depot", wave_list=[{"tank": 4}, {"striker": 2, "bomber": 1}], lives=2))
+b = titan.Battle(titan.mission(st, 0))     # a mission without a window: b.step(1/30, ahead=1, turn=0, fire=True)
+while not b.over:
+    b.step(1 / 30, **b.helper())           # or let the computer fight it: "won" or "lost"
+```
+
+- `goal`: `"waves"` (beat them all), `"defend"` (`place`: fort, works, power, depot), `"reach"` (walk to `count` marks)
+  or `"destroy"` (`count` bunkers). `land`: hills, plains, mountains, canyon, dunes, tundra, swamp.
+- `waves` is how many come, made from the seed; `wave_list` sets them by hand: striker, assault, raptor, spider, crab,
+  siege, tank, bomber, rival (another titan).
+- `start` ([x, z, heading]), `base` and `marks` ([[x, z], ...]) put things by hand, in metres (up to about 2250).
+- `lives`: how often the crew can get it up again; `hull` and `toughness`: 1 is usual; `decks`: start on foot aboard.
+
+Scripts get `on_start(game)`, `on_mission(game, mission)`, `on_wave(game, number)`, `on_clear(game, number)`,
+`on_kill(game, foe)` (`foe.kind`), `on_hurt(game, damage)`, `on_down(game)`, `on_mark(game, number)`,
+`on_mission_won(game, stars)`, `on_lost(game)`, `on_update(game, dt)`, `on_won(game)`, and `on_save`/`on_load`.
+`game.battle` is the fight: `hull`, `heat`, `foes`, `wave`, `spawn(kind)`.
+
+## Planes and boats
+
+Mode `"voyage"` (`andopy_gui.maker.voyage_play.Voyages`; the rules, without a window, are `andopy_gui.maker.voyage`,
+on procibattle's `craft`), kept in `"voyage"`:
+
+```python
+from andopy_gui.maker import project, voyage
+p = project.new("games/mail", preset="tamarisk")
+st = p.data["voyage"]                      # project.voyage_settings(p.data) fills in what's missing
+voyage.crafts(), voyage.goals_for("highwing")      # every craft; what one can be asked to do
+st["trips"].append(dict(project.DEFAULTS_VOYAGE_TRIP, name="Round the Head", craft="catamaran", goal="course",
+                        count=10, rivals=3, pace="hard", sea=3, wind=[240, 8], seed=5))
+t = voyage.Trip(project.voyage_settings(p.data), 0)        # a trip without a window
+while not t.over:
+    t.step(1 / 30, t.helper())             # the computer makes it; t.levers(dt, stick, pedal, power) are a player's
+```
+
+- `goal`: `"deliver"` (`count` loads, each to its island), `"course"` (`count` rings or pairs of buoys, `rivals` 0 to 5)
+  or `"rescue"` (`count` people adrift, then home). Jets, airliners and freighters fly courses only; planes on wheels
+  don't rescue.
+- `sea` 0 (glassy) to 5 (very rough); `wind`: [the bearing it comes from, metres a second] or None (by the sea).
+  Small boats are swamped in a sea too rough for them, and sailing boats can't go straight at the wind.
+- `islands` from the seed, or `places` ([[x, z], ...]) and `gates` ([[x, z, height], ...]) by hand, in metres.
+- `time`: seconds allowed (0: any). `st["steady"]`: planes level themselves and won't stall; `st["autopilot"]`: AUTO.
+- Headings are degrees, 0 along +z and 90 along +x, which is to the *left* of +z on the screen.
+
+Scripts get `on_start(game)`, `on_trip(game, trip)`, `on_delivered(game, load, island)`, `on_aboard(game, left)`,
+`on_gate(game, number)`, `on_missed(game, number)`, `on_place(game, place)`, `on_takeoff(game)`, `on_landing(game)`,
+`on_wreck(game, how)`, `on_trip_won(game, stars)`, `on_lost(game)`, `on_update(game, dt)`, `on_won(game)`, and
+`on_save`/`on_load`. `game.trip` is the trip: `me` (the craft), `islands`, `gates`, `people`, `rivals`, `clock`.
+
 ## game.json
 
 - `mode`: `"first_person"`, `"third_person"`, `"commander"` (top-down; you order units about),
-  `"rpg2d"` (a 2D RPG) or `"space"` (a space game): see above.
+  `"rpg2d"` (a 2D RPG), `"space"` (a space game), `"tower"` (tower defence), `"racing"`, `"platformer"`,
+  `"table"` (cards and board games), `"titan"` (titan missions) or `"voyage"` (planes and boats): see above.
 - `player`: `{"model": {asset, variant, seed}, "health", "speed", "attack": {"kind": "bolt"|"melee",
   "damage", "rate", "range"}, "viewmodel", "ward"}`. `ward` (first and third person, optional):
   `{"capacity": 45, "duration": 8.0, "cooldown": 12.0}`, a shield spell cast with G, the middle mouse
@@ -379,7 +592,9 @@ whichever ship you fly. `game.carrier`: `.board()`, `.launch(entry)`, `.bay`, `.
   - `name`
   - `generator`: `{"asset", "variant", "seed", "params"}`, any level asset (`project.LEVEL_ASSETS`:
     dungeon/dungeon, castle/castle, tomb/tomb, walkable/mall, arena/interior, region/medieval,
-    landing/site, voxel/world, ...). `params` are the asset's registry params. `voxel/world` is a world
+    landing/site, voxel/world, ...). Regions come as medieval, western, modern, cyber, norse, classical,
+    eastern, bazaar, steampunk, gothic, wasteland and jungle; the variant is the ground (temperate, arctic,
+    desert, jungle, wasteland...; None is the one that suits the setting). `params` are the asset's registry params. `voxel/world` is a world
     of 1 m blocks (andopy_voxel): variant hills, islands, mountains, plains or forest, params
     `{"size": "small"|"medium"|"large"}`; walkers step up a block at a time, foes and chests go on the
     surface, and the level's `voxels` is the andopy_voxel.World (scripts can `set` blocks in it, then

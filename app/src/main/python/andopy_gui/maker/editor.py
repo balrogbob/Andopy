@@ -25,9 +25,18 @@ generated world's seed, land, towns, dungeons and floors, and its maps) and Plac
 and fights placed on a map by hand), beside the chosen map drawn as the game draws it: tap "+ person" and
 then the map to place one, tap one to pick it, drag it to move it; drag the map to pan, pinch to zoom.
 Play here starts on the map shown.
+
+A game in stages has the tabs Game, one for its stages, and Scripts, beside the chosen stage: a tower defence map
+from above, whose path and ground are drawn with brushes (mode "tower", maker/tower_edit.py); a race track from
+above, whose corners can be dragged (mode "racing", maker/racing_edit.py); a platformer's level from the side,
+painted tile by tile (mode "platformer", maker/platformer_edit.py); a card or board game's table, its board
+painted, its track laid out or its cards made (mode "table", maker/table_edit.py); or a titan's ground, or a plane's or
+boat's islands and course, from above to move things about on (modes "titan" and "voyage", maker/titan_edit.py and
+maker/voyage_edit.py).
 """
 
 import copy
+import importlib
 import math
 import os
 import random
@@ -37,10 +46,15 @@ import traceback
 
 import numpy as np
 
-from andopy_gui import controls, imgui, procgen, scene
+from andopy_gui import awards, controls, imgui, procgen, scene
 from andopy_gui.maker import export, history, presets, runtime, world
 from andopy_gui.maker import project as proj
+from procibattle import icons
 
+STAGED = {"tower": ("tower_play", "Defence"), "racing": ("racing_play", "Racing"),
+          "platformer": ("platformer_play", "Platformer"), "table": ("table_play", "Tables"),
+          "titan": ("titan_war", "TitanWar"),
+          "voyage": ("voyage_play", "Voyages")}         # modes in stages: the module and class that plays them
 MARKER_COLOURS = {"enemy": (1.0, 0.25, 0.2), "loot": (1.0, 0.8, 0.2), "key": (1.0, 1.0, 0.3),
                   "lock": (0.6, 0.6, 0.7), "objective": (0.8, 0.4, 1.0), "start": (0.3, 1.0, 0.4),
                   "hazard": (1.0, 0.5, 0.1)}
@@ -137,6 +151,7 @@ class Editor:
         self.preview = None              # map2d.Preview, made the first time the 2D view is shown
         self._designer = None            # rpg2d.Designer, for a 2D RPG
         self._space = None               # space_edit.Designer, for a space game
+        self._stagers = {}               # the designers of games in stages, by mode
         self.ship_designer = None        # andopy_gui.shipyard.Designer on one of the game's ships, while open
         self.ship_sel, self.new_class, self.new_mode = None, "fighter", "standard"
         self._ship_prices = {}
@@ -168,9 +183,21 @@ class Editor:
         return self._space
 
     @property
+    def stager(self):
+        """The designer of a game in stages (maker.stages_edit.Designer: tower defence, racing or a platformer),
+        else None."""
+        mode = self.project.mode
+        if mode not in STAGED:
+            return None
+        if mode not in self._stagers:
+            self._stagers[mode] = importlib.import_module(f"andopy_gui.maker.{mode}_edit").Designer(self)
+        return self._stagers[mode]
+
+    @property
     def map_side(self):
-        """What has the view instead of a 3D level: the 2D RPG's or the space game's designer, or None."""
-        return self.rpg if self.rpg is not None else self.space
+        """What has the view instead of a 3D level: the 2D RPG's, the space game's or the designer of a game in
+        stages, or None."""
+        return self.rpg or self.space or self.stager
 
     @property
     def spec(self):
@@ -544,6 +571,9 @@ class Editor:
             elif self.space is not None:
                 tabs = (("Game", self.game_tab), ("Galaxy", self.space.galaxy_tab), ("Ships", self.ships_tab),
                         ("Scripts", self.scripts_tab))
+            elif self.stager is not None:
+                tabs = (("Game", self.game_tab), (self.stager.TAB, self.stager.stages_tab),
+                        ("Scripts", self.scripts_tab))
             for name, fn in tabs:
                 flags = imgui.TabItemFlags_.set_selected if self.tab == name and self._jump else 0
                 if imgui.begin_tab_item(name, None, flags):
@@ -570,9 +600,13 @@ class Editor:
             if mode == "space":
                 proj.space_settings(d)
                 self.tab = "Game"
+            if mode in STAGED:
+                getattr(proj, f"{mode}_settings")(d)
+                self.tab = "Game"
         _, d["saves"] = imgui.checkbox("Players' games are saved", bool(d.get("saves", True)))
         if self.map_side is not None:
             self.map_side.game_fields()
+            self.award_fields()
             self.export_fields(("andopy",), ["Andopy game (runs on its own)"])
             return
         imgui.separator_text("Player")
@@ -631,6 +665,7 @@ class Editor:
                                     ["3D (M shows the 2D map)", "2D map of sprites (M shows 3D)"])
         if d["mode"] in ("first_person", "third_person"):
             self.look_fields(d)
+        self.award_fields()
         self.export_fields(("andopy",) + export.ENGINES,
                            ["Andopy game (runs on its own)", "glTF + JSON", "Godot", "Unity", "Web page"])
 
@@ -661,6 +696,40 @@ class Editor:
             imgui.progress_bar(self.exporting.fraction, (-1, 0), self.exporting.label)
         elif imgui.button("Export"):
             self.export()
+
+    def award_fields(self):
+        """The game's achievements."""
+        rows = self.project.data.setdefault("awards", [])
+        if not imgui.collapsing_header(f"Achievements ({len(rows)})###awards"):
+            return
+        whens = list(awards.WHEN)
+        for i, a in enumerate(list(rows)):
+            imgui.push_id(f"award{i}")
+            if imgui.tree_node(f"{a.get('title') or a.get('id')}###a"):
+                _, a["title"] = imgui.input_text("Name", a.get("title", ""))
+                _, a["about"] = imgui.input_text("What it's for", a.get("about", ""))
+                _, a["icon"] = _combo("Picture", a.get("icon", "trophy"), sorted(icons.ICONS))
+                _, a["when"] = _combo("Comes when", a.get("when", "script"), whens, [awards.WHEN[w] for w in whens])
+                if a["when"] in ("kill", "item", "level", "quest", "flag", "boss"):
+                    _, a["what"] = imgui.input_text("Which (empty: any)" if a["when"] != "flag" else "Flag",
+                                                    a.get("what", ""))
+                if a["when"] == "script":
+                    _, a["id"] = imgui.input_text("Id", a["id"])
+                    imgui.text_disabled(f'game.award("{a["id"]}")')
+                if a["when"] not in ("won", "flag"):
+                    _, goal = imgui.input_int("How many", int(a.get("goal", 1)))
+                    a["goal"] = max(1, goal)
+                _, a["secret"] = imgui.checkbox("Secret until it's done", bool(a.get("secret")))
+                if imgui.button("Remove"):
+                    rows.remove(a)
+                imgui.tree_pop()
+            imgui.pop_id()
+        if imgui.button("Add an achievement"):
+            k = next(n for n in range(1, len(rows) + 2) if all(a.get("id") != f"award_{n}" for a in rows))
+            rows.append({"id": f"award_{k}", "title": f"Achievement {k}", "about": "", "icon": "trophy", "goal": 1,
+                         "secret": False, "when": "won", "what": ""})
+        for problem in awards.problems(rows):
+            imgui.text_colored((1, 0.6, 0.4, 1), problem)
 
     def model_fields(self, label, holder, key):
         """Editors for holder[key], a model spec {asset, variant, seed} (or None: no model)."""
@@ -1190,6 +1259,8 @@ class Editor:
                         self.script_text, self.script_dirty = rpg2d.NEW_SCRIPT, True
                     elif self.space is not None:
                         self.script_text, self.script_dirty = SPACE_SCRIPT, True
+                    elif self.stager is not None:
+                        self.script_text, self.script_dirty = self.stager.SCRIPT, True
                     else:
                         self.script_text, self.script_dirty = NEW_SCRIPT, True
                     self.save_script()
@@ -1229,6 +1300,12 @@ class Editor:
             self.space.fingers.clear()
             self.game = space_play.Flight(self.project, self.view, self.ui, editor=True,
                                           start=self.space.start_here() if here else None)
+            return
+        if self.stager is not None:
+            self.stager.fingers.clear()
+            module, name = STAGED[self.project.mode]
+            game = getattr(importlib.import_module(f"andopy_gui.maker.{module}"), name)
+            self.game = game(self.project, self.view, self.ui, editor=True, start=self.stager.start_here())
             return
         prepared = {i: lv for i, lv in self.built.items() if lv.key == world.level_key(self.project.levels[i])}
         self.game = runtime.Game(self.project, self.view, self.ui, level=k, editor=True, prepared=prepared)
@@ -1338,13 +1415,14 @@ class Editor:
 
 
     def _rpg_frame(self, f):
-        """A frame of the editor on a 2D RPG or a space game: its map on the right, the panel on the left."""
+        """A frame of the editor on a 2D RPG, a space game or one in stages: its map on the right, the panel
+        on the left."""
         side = self.map_side
         self._export_step()
         self._shortcuts()
         if self.keys.wheel and not imgui.get_io().want_capture_mouse:
             side.wheel(self.keys.wheel)
-        scene.clear((0.06, 0.07, 0.07, 1) if self.rpg is not None else (0.01, 0.01, 0.03, 1))
+        scene.clear((0.01, 0.01, 0.03, 1) if self.space is not None else (0.06, 0.07, 0.07, 1))
         self.ui.new_frame(f)
         side.draw(f)
         self._jump = self.tab != getattr(self, "_shown_tab", self.tab)

@@ -8,14 +8,15 @@ andopy_gui.talk.Radio), with subtitles: lights out, places won and lost, laps, t
 the flag. The menu turns the radio to voices, subtitles only or off.
 
 Touch: steer with the left thumb; GAS and BRAKE on the right (hold BRAKE when stopped to reverse).
-VIEW changes the camera, RESET puts you back on the track, II pauses.
-Keys: arrows or WASD, C for the camera, R to reset, P to pause.
+VIEW changes the camera (behind, further back, the bumper, or the driver's seat, with the dials and the wheel
+working), RESET puts you back on the track, II pauses.
+Keys: arrows or WASD, C for the camera, Q and E to look aside from the seat, R to reset, P to pause.
 """
 import math
 import random
 
 import numpy as np
-from andopy_gui import controls, gl, imgui, procgen, scene, talk, touch
+from andopy_gui import awards, controls, gl, imgui, procgen, rumble, scene, talk, touch
 from procibattle import cutscene
 from procibattle import racetrack as RT
 from procibattle import voices
@@ -26,7 +27,7 @@ STYLES = list(RT.STYLES)
 STYLE_NAMES = {"circuit": "Grand circuit", "street": "Street track", "oval": "Banked oval", "kart": "Kart track",
                "rally": "Dirt rally"}
 LEVELS = {"easy": (0.78, 0.86), "normal": (0.85, 0.93), "hard": (0.92, 0.99)}
-VIEWS = ["chase", "far", "bumper"]
+VIEWS = ["chase", "far", "bumper", "cockpit"]
 SKY = {"circuit": "day", "street": "dusk", "oval": "dusk", "kart": "day", "rally": "overcast"}
 GEARS = 6
 PIT_WALL = {  # the race engineer on the team radio ({place}, {lap}, {time} and {who} filled in)
@@ -46,6 +47,15 @@ PIT_MOODS = {"go": "happy", "gain": "happy", "lose": "sad", "lead": "happy", "be
              "wrong": "angry", "win": "happy"}
 PIT_PRIORITY = {"go": 3, "gain": 1, "lose": 1, "lead": 2, "lap": 2, "final": 3, "best": 3, "hit": 2, "wrong": 3,
                 "finish": 5, "win": 5}
+CUPS = awards.Awards("apexridge_racing", [
+    awards.Award("flag", "Chequered Flag", "Finish a race", icon="quest"),
+    awards.Award("win", "Top Step", "Win against three rivals or more"),
+    awards.Award("hard", "Pace Setter", "Win against three hard rivals or more", icon="speed"),
+    awards.Award("lap", "Quickest of All", "Set the fastest lap of a race", icon="time"),
+    awards.Award("clean", "Not a Scratch", "Win without hitting anything hard", icon="defence"),
+    awards.Award("alone", "My Own Two Feet", "Win with the braking help off", icon="boots"),
+    awards.Award("tracks", "Any Road", "Win on all five kinds of track", icon="map", goal=5),
+    awards.Award("laps", "Hundred Laps", "Drive a hundred laps", icon="refresh", goal=100)])
 RADIO_MODES = {"voices": "speak", "subtitles": "text", "off": "off"}
 
 view = gl.window("Apexridge Racing")
@@ -60,6 +70,8 @@ steer_stick = pad.stick((0.0, 0.4, 0.45, 1.0), radius=80)
 touched = []                                                    # a tap anywhere skips the track's intro
 pad.on_touch(down=lambda finger: touched.append(finger.id), name="skip")
 ctl = controls.Controls(view, lock=False)      # touch, or keyboard and mouse (the menu's choice)
+ctl.pads.bind({"rt": ("@gas", "Gas"), "lt": ("@brake", "Brake"), "a": ("@gas", ""), "b": ("@brake", ""),
+               "y": ("@view", "View"), "x": ("@reset", "Reset"), "start": ("@pause", "Pause")})   # a gamepad
 keys, tapped = ctl.held, ctl.tapped
 
 
@@ -176,6 +188,8 @@ class Game:
                 drivers.append(RT.Driver(t, r, skill=rng.uniform(lo, hi), seed=seed * 31 + k))
         for d in drivers:
             d.others = racers
+        yield 0.93, "Fitting the cockpit"
+        out["cab"] = procgen.Cockpit(rigs[id(racers[-1])].model)
         out.update(racers=racers, drivers=drivers, rigs=rigs, player=racers[-1])
         yield 0.95, "Finding the racing line"
         t.racing_line(kind)
@@ -191,6 +205,7 @@ class Game:
         """Starts the race made by build(): the grid, the lights, the sounds."""
         self.__dict__.update(out)
         self.race = RT.Race(self.track, self.racers, laps=self.laps)
+        self.revs, self.gear, self.glance = 0.15, 1, 0.0
         for k, r in enumerate(self.racers):                     # places on the grid until the race starts
             r.place = k + 1
         self.state = "countdown"
@@ -200,6 +215,7 @@ class Game:
         self.cam_eye = None
         self.steer = 0.0
         self.finish_t = None
+        self.dented, self.quickest = False, None                # hit something hard, the fastest lap's driver
         self.map_pts = [self.track.map_xy(p, 200) for p in self.track.xz[::max(1, self.track.n // 160)]]
         title = f"{STYLE_NAMES[self.style]}: {self.track.length / 1000:.2f} km, {plural(self.laps, 'lap')}"
         self.intro = procgen.Cutscene(cutscene.track_intro(self.track, self.seed, title), sounds=False)
@@ -237,8 +253,8 @@ class Game:
         """The player's throttle, brake and steering from the thumbs and the keys."""
         up = "up" in keys or "w" in keys
         down = "down" in keys or "s" in keys
-        throttle = 1.0 if (gas_btn.held or up) else 0.0
-        brake = 1.0 if (brake_btn.held or down) else 0.0
+        throttle = 1.0 if up else gas_btn.amount     # (part of the way, with a gamepad's trigger)
+        brake = 1.0 if down else brake_btn.amount
         sx, _ = steer_stick.value
         want = sx + (("right" in keys or "d" in keys) - ("left" in keys or "a" in keys))
         want = max(-1.0, min(1.0, want))
@@ -252,12 +268,14 @@ class Game:
             self.intro.skip()
         if self.intro.done:
             self.state, self.cam.fov = "countdown", 68
+            self.cam.up = np.array((0.0, 1.0, 0.0), np.float32)      # (it may have been leaning)
             self.say(self.intro.timeline.subtitles[0]["text"] if self.intro.timeline.subtitles else "", 3.0)
 
     def step(self, dt):
         self.msg_t -= dt
         if "c" in tapped or view_btn.pressed:
             self.view = (self.view + 1) % len(VIEWS)
+            self.cab.leave(self.cam)
         if "p" in tapped or "escape" in tapped or pause_btn.pressed:
             self.state, self.paused_from = "paused", self.state
             return
@@ -345,8 +363,11 @@ class Game:
 
     def event(self, e):
         me, kind = self.player, e[0]
+        if kind == "best":
+            self.quickest = e[1]
         if kind == "lap" and e[1] is me:
             lap, time = e[2], e[3]
+            CUPS.add("laps")
             if lap < self.laps:
                 self.say(f"Lap {lap}: {clock(time)}" + ("   Final lap!" if lap == self.laps - 1 else ""))
                 if lap == self.laps - 1:
@@ -362,15 +383,34 @@ class Game:
             self.say(f"Finished P{e[2]}!", 5.0)
             self.pit("win" if e[2] == 1 else "finish", True, place=e[2])
             self.play("crowd_cheer", 0.8)
+            self.trophies(e[2] == 1)
         elif kind == "hit":
             r, speed = e[1], e[2]
             self.play("car_crash", min(1.0, speed / 18.0), at=r.pos)
             if r is me and speed > 8.0:
                 self.pit("hit", rest=10.0)
+            if r is me and speed > 2.0:
+                rumble.play("crash", speed / 16.0)
+                self.dented = self.dented or speed > 5.0
             self.fx.spawn("sparks", r.pos + (0, 0.6, 0), 0.9)
         elif kind == "wrong_way" and e[1] is me:
             self.say("Wrong way! (RESET puts you back)")
             self.pit("wrong", rest=8.0)
+
+    def trophies(self, won):
+        """The achievements a finished race can bring."""
+        CUPS.unlock("flag")
+        if self.quickest is self.player:
+            CUPS.unlock("lap")
+        if won and len(self.drivers) >= 3:
+            CUPS.unlock("win")
+            CUPS.collect("tracks", self.style)
+            if self.level == "hard":
+                CUPS.unlock("hard")
+            if not self.dented:
+                CUPS.unlock("clean")
+            if not self.assist:
+                CUPS.unlock("alone")
 
     def play(self, name, volume, at=None):
         if at is None:
@@ -385,6 +425,7 @@ class Game:
         rev = frac * GEARS - gear                      # 0..1 through each gear
         if self.state == "countdown":
             rev, gear = 0.15 + 0.7 * throttle, 0
+        self.revs, self.gear = rev, gear + 1
         if v.get("engine") is not None:
             v["engine"].pitch = 0.55 + rev * 0.75 + gear * 0.06
             v["engine"].volume = 0.25 + 0.3 * throttle
@@ -414,6 +455,12 @@ class Game:
             self.cam.position, self.cam.target = eye, eye + f * 12.0 + (0, -0.6, 0)
             self.cam_eye = None
             return
+        if mode == "cockpit":                                  # Q and E glance to the sides
+            glance = (("e" in keys) - ("q" in keys)) * 1.2
+            self.glance += (glance - self.glance) * min(1.0, dt * 9.0)
+            self.cab.seat(self.cam, self.car_matrix(me), turn=self.glance)
+            self.cam_eye = None
+            return
         back, high = (7.5, 2.6) if mode == "chase" else (13.0, 5.0)
         want = me.pos - f * back + (0, high, 0)
         if self.cam_eye is None:
@@ -428,6 +475,7 @@ class Game:
     def draw_world(self, f, dt):
         r = procgen.renderer()
         wide = self.state == "intro"                           # the flyover sees the whole track
+        inside = VIEWS[self.view] == "cockpit" and not wide
         if wide:
             self.intro.update(self.cam, dt)
         else:
@@ -448,7 +496,7 @@ class Game:
             statics[self.lights if self.state == "countdown" else 0].draw(r, m)
         self.marks.draw(r)
         for car in self.racers:
-            if car is self.player and VIEWS[self.view] == "bumper":
+            if car is self.player and (inside or VIEWS[self.view] == "bumper"):
                 continue
             if float(np.linalg.norm(car.pos - self.cam.position)) > 400:
                 continue
@@ -456,6 +504,11 @@ class Game:
             self.rigs[id(car)].draw(r, self.car_matrix(car), joints=wheels,
                                     turn={"wheel_fl": -car.wheel, "wheel_fr": -car.wheel})
         self.fx.draw(r)
+        if inside:
+            me = self.player
+            self.cab.draw(r, speed=me.speed, rpm=0.12 + 0.85 * self.revs, gear=self.gear, steer=me.steer,
+                          throttle=me.throttle, brake=me.brake, fuel=0.8 - 0.1 * me.laps, temp=0.5, pressure=0.6,
+                          warn=me.wrong > 0.5)
         r.end()
 
     def hud(self, f):
@@ -560,16 +613,19 @@ class Game:
         _, self.number = imgui.slider_int("number", self.number, 1, 9)
         _, self.assist = imgui.checkbox("braking help", self.assist)
         _, self.radio_mode = imgui.combo("team radio", self.radio_mode, list(RADIO_MODES))
-        imgui.text_wrapped("Left thumb steers; GAS and BRAKE on the right. Keys: arrows or WASD, C camera, "
-                           "R reset, P pause.")
+        imgui.text_wrapped("Left thumb steers; GAS and BRAKE on the right. Keys: arrows or WASD, C camera "
+                           "(Q and E look aside in the cockpit), R reset, P pause.")
         controls.option(ctl)
-        if imgui.button("Race", (-1, 48)):
+        CUPS.menu()
+        go = imgui.button("Race", (-1, 48))
+        imgui.set_item_default_focus()        # (what a gamepad's A presses first)
+        if go:
             self.start()
         imgui.end()
 
     def paused(self, f):
         centred_window(f, "Paused", 300)
-        if imgui.button("Resume", (-1, 44)) or "p" in tapped:
+        if imgui.button("Resume", (-1, 44)) or "p" in tapped or "escape" in tapped:
             self.state = self.paused_from
         if imgui.button("Restart", (-1, 44)):
             self.start()
@@ -579,7 +635,7 @@ class Game:
         imgui.end()
 
     def draw(self, f):
-        ctl.update()
+        ctl.update(playing=self.state in ("intro", "countdown", "race"))
         self.frame = f
         dt = min(f.dt, 0.05)
         if self.state == "loading":

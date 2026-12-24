@@ -43,7 +43,7 @@ import math
 import random
 
 import numpy as np
-from andopy_gui import controls, gl, imgui, procgen, scene, shipyard, talk, touch
+from andopy_gui import awards, controls, gl, imgui, procgen, rumble, scene, shipyard, talk, touch
 from andopy_gui.maker.space_play import SpaceSky
 from procibattle import dominion as D
 from procibattle import shields, voices
@@ -157,6 +157,18 @@ def the(f, cap=False):
     return ("The " if cap else "the ") + f.name
 
 
+CUPS = awards.Awards("galactic_dominion", [
+    awards.Award("win", "The Quiet After", "Win the galaxy", icon="trophy"),
+    awards.Award("hard", "Against the Odds", "Win against three rivals on hard", icon="danger"),
+    awards.Award("races", "Four Crowns", "Win as each of the four races", icon="party", goal=4),
+    awards.Award("swift", "Lightning War", "Win in under twenty minutes", icon="time"),
+    awards.Award("base", "Siege Breaker", "Bring down an enemy base", icon="attack"),
+    awards.Award("design", "On the Drawing Board", "Add a ship of your own design to the build list", icon="scroll"),
+    awards.Award("learn", "Every Last Theory", "Research 10 things in one game", icon="book", goal=10),
+    awards.Award("miner", "Rock Eater", "Mine 10,000 alloy in one game", icon="pickaxe", goal=10000),
+    awards.Award("kills", "Wake of Wrecks", "Destroy 300 enemy ships", icon="bomb", goal=300)])
+
+
 def sound(name, volume=0.7):
     try:
         procgen.play(name, volume)
@@ -205,6 +217,8 @@ class Dominion:
         view.master.bind("<KeyPress>", self.key_down)
         view.master.bind("<KeyRelease>", lambda e: self.keys.discard(e.keysym.lower()))
         self.ctl = controls.Controls(view, lock=False)   # touch, or keyboard and mouse (the menu's choice)
+        self.ctl.pads.bind({"x": ("mouse3", "Order"), "y": ("g", "Galaxy"), "select": ("p", "Planet"),
+                            "rb": ("r", "Research")}, pointer=True)       # a gamepad moves a pointer
 
     # ------------------------------------------------------------------ starting
     def start(self, seed=None):
@@ -255,6 +269,7 @@ class Dominion:
         self.zoom = 1500.0
         self.sel, self.pick = [], home
         self.lit, self.yard, self.show_research = {}, None, False
+        self.learnt = 0                         # things researched this game
         self.state = "play"
         self.cast()
         rivals = ", ".join(f"{the(f)} ({f.traits['name'].lower()})" for f in w.factions[1:])
@@ -551,12 +566,20 @@ class Dominion:
                 if self.mode == "planet" and isinstance(thing, D.Building) and thing.planet is self.planet:
                     x, y, z = self.site(self.planet)["plots"][thing.slot]
                     self.fx.spawn("explosion", (x, y + 6.0, z), size=24.0)
+                    rumble.play("explosion", 0.7)
                     sound("explosion", 0.6)
                 elif sys_ == self.sys and self.mode == "system":
                     p = thing.pos
                     self.fx.spawn("explosion", (p[0], 6.0, p[1]), size=getattr(thing, "size", 12) * 2.2)
                     sound("explosion", 0.5)
+                    if isinstance(thing, D.Base):
+                        rumble.play("explosion")
                 by = e[2] if len(e) > 2 else None
+                if by is not None and getattr(by, "owner", None) is me and getattr(thing, "owner", None) is not me:
+                    if isinstance(thing, D.Base):
+                        CUPS.unlock("base")
+                    elif isinstance(thing, D.Unit):
+                        CUPS.add("kills")
                 if getattr(thing, "owner", None) is me:
                     if isinstance(thing, D.Base):
                         self.say(f"Your base at {w.systems[thing.system].name} is destroyed!", 6.0)
@@ -581,6 +604,8 @@ class Dominion:
             elif kind == "researched" and thing is me:
                 what = D.TECHS[e[2]]["label"]
                 self.say(f"Research complete: {what}.", 4.0)
+                self.learnt += 1
+                CUPS.best("learn", self.learnt)
                 self.advise("researched", what=what.lower())
                 sound("ui_confirm", 0.5)
             elif kind == "trained" and thing.owner is me:
@@ -605,11 +630,25 @@ class Dominion:
                     self.advise("out", who=the(thing))
             elif kind == "over":
                 self.advise("win" if thing is me else "lose", True)
+                rumble.play("explosion")
+                CUPS.best("miner", int(me.mined))
+                if thing is me:
+                    self.trophies()
         self.shields_step(dt)
         self.radio_step()
         self.sel = [u for u in self.sel if u.alive]
         if isinstance(self.pick, (D.Base, D.Unit, D.Building)) and not self.pick.alive:
             self.pick = None
+
+    def trophies(self):
+        """The achievements a victory can bring."""
+        w = self.world
+        CUPS.unlock("win")
+        CUPS.collect("races", w.player.race)
+        if self.difficulty == "hard" and self.rivals >= 3:
+            CUPS.unlock("hard")
+        if w.time < 1200:
+            CUPS.unlock("swift")
 
     # ------------------------------------------------------------------ shields
     def model_of(self, t):
@@ -688,7 +727,7 @@ class Dominion:
                 self.bubbles.draw(r, b, self.model_of(t)[1])
 
     def frame_(self, f):
-        self.ctl.update()
+        self.ctl.update(playing=self.state == "play" and self.yard is None)
         try:
             return self.frame_inner(f)
         finally:
@@ -800,7 +839,10 @@ class Dominion:
         if self.ctl.mouse:
             imgui.text_disabled("Left click selects (drag a box round ships), right click orders, the wheel zooms.")
         imgui.separator()
-        if imgui.button("Begin", (-1, 44 * pad.scale)):
+        CUPS.menu(32 * pad.scale)
+        go = imgui.button("Begin", (-1, 44 * pad.scale))
+        imgui.set_item_default_focus()        # (what a gamepad's A presses first)
+        if go:
             self.start()
         imgui.end()
         ui.render()
@@ -1207,6 +1249,7 @@ class Dominion:
             self.say("The design can't be built: " + "; ".join(me.problems(design)), 5.0)
             sound("ui_error", 0.5)
         else:
+            CUPS.unlock("design")
             self.say(f"{name} added to the build list ({D.UNITS[me.designs[name]['kind']]['label'].lower()}).", 4.0)
             sound("ui_confirm", 0.5)
 

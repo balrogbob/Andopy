@@ -113,9 +113,9 @@ class _Ribbon:
                 _quad(mesh, a2, b2, bo2, ao2, top or m, [(0, v0), (1, v0), (1, v1), (0, v1)])
 
 
-def track(variant="circuit", seed=0, length=0):
+def track(variant="circuit", seed=0, length=0, corners=()):
     """A whole race track of a style (see the module doc)."""
-    t = RT.Track(variant, seed, length)
+    t = RT.Track(variant, seed, length, corners)
     rb = _Ribbon(t)
     hw = t.width / 2
     m = _model(f"racing_track_{variant}_{seed}", kind="track", track=t.to_dict(), style=variant,
@@ -208,10 +208,10 @@ def track(variant="circuit", seed=0, length=0):
     return m
 
 
-def ground(variant="circuit", seed=0, length=0, cell=10.0, margin=100.0):
-    """The land round a track (the same variant, seed and length): a heightfield just under the road,
+def ground(variant="circuit", seed=0, length=0, cell=10.0, margin=100.0, corners=()):
+    """The land round a track (the same variant, seed, length and corners): a heightfield just under the road,
     in the style's verge (grass, or concrete for street tracks)."""
-    t = RT.Track(variant, seed, length)
+    t = RT.Track(variant, seed, length, corners)
     tr = t.terrain(cell, margin)
     h, x0, z0, c = tr["heights"], tr["x0"], tr["z0"], tr["cell"]
     m = _model(f"racing_ground_{variant}_{seed}", kind="ground", x0=round(x0, 2), z0=round(z0, 2), cell=c)
@@ -559,15 +559,15 @@ BUILDERS = {"racing/gantry": gantry, "racing/grandstand": grandstand, "racing/pi
             "racing/tyre_stack": tyre_stack, "racing/podium": podium}
 
 
-def venue(variant="circuit", seed=0, length=0, trees=False):
+def venue(variant="circuit", seed=0, length=0, trees=False, corners=()):
     """A track and its scenery as one prefab (trees, from the forest kit, only if trees=True)."""
     from ..registry import build
-    t_model = track(variant, seed, length)
-    t = RT.Track(variant, seed, length)
+    t_model = track(variant, seed, length, corners)
+    t = RT.Track(variant, seed, length, corners)
     scene = asm.scene(f"racing_venue_{variant}_{seed}", LAYOUT, kind="venue", track=t_model.meta["track"],
                       sections=t_model.meta["sections"])
     asm.place(scene, t_model, (0.0, 0.0, 0.0), name="track")
-    asm.place(scene, ground(variant, seed, length), (0.0, 0.0, 0.0), name="ground")
+    asm.place(scene, ground(variant, seed, length, corners=corners), (0.0, 0.0, 0.0), name="ground")
     cache = {}
     for p in t.scenery(seed):
         if p["role"] == "tree" and not trees:
@@ -586,7 +586,8 @@ _STYLES = list(RT.STYLES)
 register("racing", "track", track, _STYLES, ("racing", "track", "road", "terrain"), LAYOUT,
          doc="whole race tracks: circuits, street tracks, banked ovals, kart tracks and dirt rally loops, with "
              "kerbs, run-off, barriers, lines, the start and the pit lane",
-         params={"length": Param(0, 0, 8000, "about how long, in metres (0: the style's own range)")})
+         params={"length": Param(0, 0, 8000, "about how long, in metres (0: the style's own range)"),
+                 "corners": Param((), doc="the layout by hand: corner points (x, z) or (x, z, radius), in metres")})
 register("racing", "car", car, CARS, ("racing", "vehicle", "car"), LAYOUT, clips=car_clips,
          doc="race cars: formula, GT, touring, stock, kart and rally, numbered, with turning wheels",
          params={"paint": Param("auto", doc="auto or one of the race paints",
@@ -609,8 +610,10 @@ register("racing", "ground", ground, _STYLES, ("racing", "terrain", "ground"), L
          doc="the land round a track: a heightfield just under the road, blending between its parts",
          params={"length": Param(0, 0, 8000, "the track's length, as for racing/track"),
                  "cell": Param(10.0, 2.0, 32.0, "metres between the heights"),
-                 "margin": Param(100.0, 0.0, 600.0, "how far the land reaches past the track")})
+                 "margin": Param(100.0, 0.0, 600.0, "how far the land reaches past the track"),
+                 "corners": Param((), doc="the layout by hand: corner points (x, z) or (x, z, radius), in metres")})
 register("racing", "venue", venue, _STYLES, ("racing", "prefab", "venue"), LAYOUT,
          doc="a race track with its grandstands, pits, start gantry, billboards and posts, as one prefab",
          params={"length": Param(0, 0, 8000, "about how long, in metres (0: the style's own range)"),
-                 "trees": Param(False, doc="trees round it, from the forest kit")})
+                 "trees": Param(False, doc="trees round it, from the forest kit"),
+                 "corners": Param((), doc="the layout by hand: corner points (x, z) or (x, z, radius), in metres")})

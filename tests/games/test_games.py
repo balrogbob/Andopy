@@ -5,9 +5,13 @@ its frames and state are checked.
 Run: python tests/games/test_games.py  (exits nonzero on failure; needs numpy, g++, libegl-dev, Mesa)
 Saves the frames it checks in $ANDOPY_TEST_SHOTS if set (handy to look at).
 """
+import ast
 import math
 import os
+import shutil
 import sys
+import tempfile
+import time
 import traceback
 
 import numpy as np
@@ -23,10 +27,10 @@ os.makedirs(SHOTS, exist_ok=True)
 failures = []
 
 
-def check(name, cond):
+def check(name, cond, seen=""):
     if not cond:
         failures.append(name)
-        print("FAIL", name)
+        print("FAIL", name, seen)
 
 
 def shot(name):
@@ -48,6 +52,20 @@ def test_build_and_convert():
     check("uvs inside the atlas", a["uvs"].min() >= 0 and a["uvs"].max() <= 1)
     check("normals are unit length", np.allclose(np.linalg.norm(a["normals"], axis=1), 1, atol=1e-3))
     check("kits lists the generators", "dungeon/dungeon" in procgen.kits() and "rts/tank" in procgen.kits())
+
+
+def test_static_copies():
+    """Static.copies places a model like Static.merge does."""
+    model = procgen.build("golf/gear", "bench", 1)
+    places = [scene.translate(3 * k, 0.5, -k) @ scene.rotate_y(40.0 * k) @ scene.scale(1 + k) for k in range(4)]
+    with gl.OffscreenView(16, 16).frame():
+        a = procgen.Static.copies(model, places)
+        b = procgen.Static.merge([(model, m) for m in places])
+        none = procgen.Static.copies(model, [])
+    check("Static.copies matches Static.merge", a.triangles == b.triangles and np.allclose(
+        a.meshes[0][1].positions, b.meshes[0][1].positions, atol=1e-4))
+    check("its bounds too", np.allclose(a.bounds, b.bounds, atol=1e-4))
+    check("no places, no triangles", none.triangles == 0 and not none.meshes)
 
 
 def test_draw_static_and_rig():
@@ -310,6 +328,54 @@ def test_creatures_viewmodels_lod_and_more():
     check("the tavern's floor leads from the door to the bar", path)
 
 
+def test_cockpits():
+    """Every family of cockpit seen from its seat, far from the origin and leaning; a picture on a screen; the
+    camera's own lens back after."""
+    from procibattle.kits import cockpits
+    seats = [("cockpit/car", "sports", {"steer": 0.7, "speed": 30.0}), ("cockpit/truck", "digger", {}),
+             ("cockpit/aircraft", "tourer", {"roll": 0.4, "altitude": 900.0}), ("cockpit/train", "steam", {}),
+             ("cockpit/boat", "trawler", {"steer": -0.5}), ("cockpit/mech", "titan", {"hull": 0.4}),
+             ("cockpit/spacecraft", "shuttle", {"throttle": 0.8})]
+
+    def inside(r, cab, values):
+        scene.clear((0.0, 1.0, 0.0, 1.0))
+        cab.draw(r, values)
+
+    away = procgen.yaw_matrix(4000.0, 60.0, -3000.0, 130.0) @ scene.rotate_z(12.0)
+    render(scene.Camera(), lambda r: None)                      # a GL context first, as a program's window gives it
+    for name, variant, values in seats:
+        cab = procgen.Cockpit(name, variant)
+        cam = scene.Camera(position=(0, 3, 9), target=(0, 0, 0), fov=61, far=300)
+        images = []
+        for m in (np.eye(4, dtype=np.float32), away):
+            cab.seat(cam, m, at=cab.eye)
+            images.append(render(cam, lambda r: inside(r, cab, values), (192, 108)).astype(int))
+        sky = [((i[..., 1] > 200) & (i[..., 0] < 60) & (i[..., 2] < 60)) for i in images]
+        check(f"{name}: a cab round a way to look out", 0.08 < sky[0].mean() < 0.9, sky[0].mean())
+        check(f"{name}: just as steady kilometres away", (sky[0] != sky[1]).mean() < 0.01, (sky[0] != sky[1]).mean())
+        still = sum(1 for n in cab.rig.parts if n != "still")
+        check(f"{name}: drawn in few pieces", still <= len(cab.model.meta["drives"]) + len(cab.model.meta["screens"]),
+              still)
+        cab.leave(cam)
+        check(f"{name}: the camera's lens is given back", cam.fov == 61 and tuple(cam.up) == (0.0, 1.0, 0.0))
+    cab = procgen.Cockpit("cockpit/mech", "titan")
+    pink = scene.Texture(np.full((8, 8, 4), (255, 0, 255, 255), np.uint8))
+    count = {}
+    for shown in (None, {"radar": pink, "nothing_here": pink}):
+        cab.seat(cam, np.eye(4, dtype=np.float32))
+        i = render(cam, lambda r: cab.draw(r, pictures=shown), (192, 108)).astype(int)
+        count[shown is not None] = int(((i[..., 0] > 180) & (i[..., 1] < 60) & (i[..., 2] > 180)).sum())
+    check("a picture of the game's own on a screen", count[False] == 0 and count[True] > 100, count)
+    check("the cockpit that goes with a car", procgen.Cockpit(procgen.build("racing/car", "kart", 1)).model.meta[
+        "variant"] == "kart")
+    try:
+        procgen.Cockpit("boats/boat", "canoe")
+        refused = False
+    except ValueError:
+        refused = True
+    check("a canoe has none, and says so", refused and cockpits.suits("boats/boat", "canoe") is None)
+
+
 def test_sound_without_audio():
     data = procgen.samples("coin", 1)
     check("sounds are generated as samples", data.ndim >= 1 and len(data) > 1000)
@@ -503,7 +569,7 @@ def test_fps():
     # the Descend button, by touch, through Dear ImGui
     r = harness.run("fps_crypt.py", frames=90, save={4: shot("fps_menu.png"), 60: shot("fps_play.png"),
                                                        90: shot("fps_after.png")},
-                    script={5: [("down", 480, 368)], 7: [("up", 480, 368)], 9: [started],
+                    script={5: [("down", 480, 412)], 7: [("up", 480, 412)], 9: [started],
                             20: [("keydown", "w")], 60: [("keyup", "w"), ("keydown", "space")],
                             70: [brawl]})
     s = r.globals["game"]
@@ -545,7 +611,7 @@ def test_fps_ward():
         seen["hits"] = len(s["ward"].hits)
 
     r = harness.run("fps_crypt.py", frames=95, save={80: shot("fps_ward.png")},
-                    script={5: [("down", 480, 368)], 7: [("up", 480, 368)], 40: [("keydown", "r")],
+                    script={5: [("down", 480, 412)], 7: [("up", 480, 412)], 40: [("keydown", "r")],
                             42: [("keyup", "r")], 50: [brawl], 80: [struck]})
     s = r.globals["game"]
     check("fps ward: R raises the ward", seen.get("cast"))
@@ -577,7 +643,7 @@ def test_fps_texel():
         seen["marks_in"] = len(lk.scene.items) == seen["objects"]       # marks replaced, not stacked up
         seen["same_id"] = len(set(lk.scene._ids.values())) == 1         # the marks are the level's object
 
-    harness.run("fps_crypt.py", frames=70, script={3: [pick], 5: [("down", 480, 368)], 7: [("up", 480, 368)],
+    harness.run("fps_crypt.py", frames=70, script={3: [pick], 5: [("down", 480, 412)], 7: [("up", 480, 412)],
                                                    50: [playing], 60: [marked]},
                 save={49: shot("fps_texel.png"), 70: shot("fps_texel_foe.png")})
     check("fps texel: the menu's look gives the level a texel look", seen.get("look") and seen.get("splats"))
@@ -617,7 +683,7 @@ def test_fps_mouse():
         seen["relocked"] = view.pointer_locked
 
     harness.run("fps_crypt.py", frames=64, script={
-        3: [pick], 5: [("down", 480, 368)], 7: [("up", 480, 368)], 40: [playing],
+        3: [pick], 5: [("down", 480, 412)], 7: [("up", 480, 412)], 40: [playing],
         41: [("mouse", "motion", {"dx": 60.0, "dy": 25.0})], 43: [looked],
         44: [("mouse", "press", {"b": 1})], 50: [("mouse", "release", {"b": 1}), fired],
         52: [("key", "Escape")], 54: [escaped], 56: [("mouse", "press", {"b": 1})],
@@ -1977,6 +2043,217 @@ def test_hollowstar_run():
           any(w == "Tern" and line in comms["computer"]["shields"] for w, line in heard))
 
 
+def test_starling_gate():
+    """Starling Gate: the tower defence example saves its maker project, and a battle is fought and kept."""
+    import tempfile
+    ws = tempfile.mkdtemp(prefix="andopy-tower-")
+    os.environ["ANDOPY_WORKSPACE"] = ws
+    seen = {}
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"], seen["locked"] = game.state, [game.unlocked(k) for k in range(4)]
+        game.go(0)
+
+    def build(view, g):
+        game = g["game"]
+        b = game.battle
+        seen["state"] = game.state
+        b.gold = 2000
+        near = sorted(b.pads, key=lambda p: min(math.dist(p, b.track.at(d)[:2]) for d in range(0, 30)))
+        for i, p in enumerate(near[:9]):
+            b.build(("arrow", "cannon", "frost")[i % 3], p)
+        b.build("spikes", b.path_cells[3])
+        game.speed = 3
+        game.next_wave()
+
+    def after(view, g):
+        game = g["game"]
+        b = game.battle
+        seen["fight"] = (b.kills, b.lives, b.wave, len(b.towers))
+        seen["errors"] = list(game.scripts.errors)
+
+    r = harness.run("starling_gate.py", frames=420, size=(960, 540),
+                    save={3: shot("starling_title.png"), 160: shot("starling_gate.png")},
+                    script={4: [go], 90: [build], 419: [after]})
+    folder = os.path.join(ws, "games", "starling_gate")
+    check("starling ran", r.frames == 420)
+    check("starling: saved as a maker project", os.path.exists(os.path.join(folder, "game.json"))
+          and os.path.exists(os.path.join(folder, "scripts", "starling.py")))
+    check("starling: the first map is open, the rest wait", seen.get("title") == "title"
+          and seen.get("locked") == [True, False, False, False])
+    check("starling: the first wave falls to the towers", seen.get("state") == "play" and seen["fight"][0] >= 6
+          and seen["fight"][1] == 20 and seen["fight"][2] >= 1)
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("starling: no script errors", seen.get("errors") == [])
+    check("starling: the frame is drawn", busy(shot("starling_gate.png")) > 10)
+
+
+def test_lanternhook_inn():
+    """Lanternhook Inn: the card and board game example saves its maker project; a piece is moved by touch, the rival
+    answers, and the table's there again after the window's closed."""
+    import tempfile
+    os.environ["ANDOPY_WORKSPACE"] = ws = tempfile.mkdtemp(prefix="andopy-table-")
+    seen = {}
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"], seen["locked"] = game.state, [game.unlocked(k) for k in range(3)]
+        game.go(0)
+
+    def tap(end):
+        def run(view, g):
+            t = g["game"].table
+            m = t.g.moves()[0]
+            seen.setdefault("cell", m.dst)
+            x, y = t.middle(m.dst if end else m.src)
+            harness.touch(view, "down", x, y)
+            harness.touch(view, "up", x, y)
+        return run
+
+    def after(view, g):
+        game = g["game"]
+        seen["moves"], seen["errors"] = game.table.g.moves_made, list(game.scripts.errors)
+        seen["board"] = list(game.table.g.board)
+
+    r = harness.run("lanternhook_inn.py", frames=230, size=(960, 540),
+                    save={3: shot("lanternhook_title.png"), 225: shot("lanternhook_inn.png")},
+                    script={4: [go], 100: [tap(False)], 106: [tap(True)], 228: [after]})
+    folder = os.path.join(ws, "games", "lanternhook_inn")
+    check("lanternhook ran", r.frames == 230)
+    check("lanternhook: saved as a maker project", os.path.exists(os.path.join(folder, "game.json"))
+          and os.path.exists(os.path.join(folder, "scripts", "lanternhook.py")))
+    check("lanternhook: the first table is open, the rest wait", seen.get("title") == "title"
+          and seen.get("locked") == [True, False, False], seen)
+    check("lanternhook: a move by touch, and the rival's answer", seen.get("moves", 0) == 2, seen)
+    check("lanternhook: no script errors", seen.get("errors") == [], seen)
+
+    def again(view, g):
+        game = g["game"]
+        seen["had"] = game.load()
+
+    def there(view, g):
+        seen["there"] = list(g["game"].table.g.board)
+
+    harness.run("lanternhook_inn.py", frames=100, size=(960, 540), script={4: [again], 98: [there]}, keep_saves=True)
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("lanternhook: the table is there again", seen.get("had") and seen.get("there") == seen.get("board"), seen)
+    check("lanternhook: the frame is drawn", busy(shot("lanternhook_inn.png")) > 10)
+
+
+
+def test_stonewake_march():
+    """Stonewake March: the titan example saves its maker project, starts aboard, and is where it was the next time."""
+    import tempfile
+    os.environ["ANDOPY_WORKSPACE"] = ws = tempfile.mkdtemp(prefix="andopy-titan-")
+    seen = {}
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"], seen["locked"] = game.state, [game.unlocked(k) for k in range(3)]
+        game.go(0)
+
+    def sit(view, g):
+        game = g["game"]
+        while game.state == "loading" and not game.loader.run():
+            pass
+        if game.state == "loading":
+            game._enter(game.loader.result)
+        seen["aboard"] = game.aboard
+        game.sit()
+        game.keys.held.add("w")
+
+    def after(view, g):
+        game = g["game"]
+        seen["ahead"], seen["errors"] = game.battle.ahead, list(game.scripts.errors)
+        seen["at"] = game.battle.snapshot()["at"]
+
+    r = harness.run("stonewake_march.py", frames=120, size=(960, 540), save={116: shot("stonewake_march.png")},
+                    script={4: [go], 8: [sit], 118: [after]})
+    folder = os.path.join(ws, "games", "stonewake_march")
+    check("stonewake ran", r.frames == 120)
+    check("stonewake: saved as a maker project", os.path.exists(os.path.join(folder, "game.json"))
+          and os.path.exists(os.path.join(folder, "scripts", "stonewake.py")))
+    check("stonewake: the first mission is open, the rest wait", seen.get("title") == "title"
+          and seen.get("locked") == [True, False, False], seen)
+    check("stonewake: aboard, then in the chair and walking", seen.get("aboard") and seen.get("ahead", 0) > 0, seen)
+    check("stonewake: no script errors", seen.get("errors") == [], seen)
+
+    def again(view, g):
+        game = g["game"]
+        seen["had"] = game.load()
+
+    def there(view, g):
+        game = g["game"]
+        while game.state == "loading" and not game.loader.run():
+            pass
+        if game.state == "loading":
+            game._enter(game.loader.result)
+        seen["back"] = game.battle.snapshot()["at"]
+
+    harness.run("stonewake_march.py", frames=12, size=(960, 540), script={4: [again], 8: [there]}, keep_saves=True)
+    os.environ.pop("ANDOPY_WORKSPACE")
+    check("stonewake: the titan is where it stood", seen.get("had")
+          and math.dist(seen["back"][:2], seen["at"][:2]) < 40, seen)
+    check("stonewake: the frame is drawn", busy(shot("stonewake_march.png")) > 10)
+
+
+def test_tamarisk_mail():
+    """Tamarisk Mail: the planes and boats example saves its maker project; a boat gets under way from the start, and
+    what's been done is there the next time."""
+    import tempfile
+    os.environ["ANDOPY_WORKSPACE"] = ws = tempfile.mkdtemp(prefix="andopy-voyage-")
+    seen = {}
+
+    def ready(game):
+        while game.state == "loading" and not game.loader.run():
+            pass
+        if game.state == "loading":
+            game._enter(game.loader.result)
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"], seen["locked"] = game.state, [game.unlocked(k) for k in range(3)]
+        game.go(0)
+
+    def off(view, g):
+        game = g["game"]
+        ready(game)
+        game.count = 0.01
+        game.keys.held.add("w")
+
+    def after(view, g):
+        game = g["game"]
+        seen["speed"], seen["errors"] = game.trip.me.speed, list(game.scripts.errors)
+        game.trip.gate = 2                                          # two gates done
+
+    r = harness.run("tamarisk_mail.py", frames=120, size=(960, 540), save={116: shot("tamarisk_mail.png")},
+                    script={4: [go], 8: [off], 118: [after]})
+    folder = os.path.join(ws, "games", "tamarisk_mail")
+    check("tamarisk ran", r.frames == 120)
+    check("tamarisk: saved as a maker project", os.path.exists(os.path.join(folder, "game.json"))
+          and os.path.exists(os.path.join(folder, "scripts", "tamarisk.py")))
+    check("tamarisk: the first trip is open, the rest wait", seen.get("title") == "title"
+          and seen.get("locked") == [True, False, False], seen)
+    check("tamarisk: W gets the boat under way", seen.get("speed", 0) > 3, seen)
+    check("tamarisk: no script errors", seen.get("errors") == [], seen)
+
+    def again(view, g):
+        seen["had"] = g["game"].load()
+
+    def there(view, g):
+        game = g["game"]
+        ready(game)
+        seen["gate"] = game.trip.gate
+
+    harness.run("tamarisk_mail.py", frames=12, size=(960, 540), script={4: [again], 8: [there]}, keep_saves=True)
+    os.environ.pop("ANDOPY_WORKSPACE")
+    check("tamarisk: the course is carried on", seen.get("had") and seen.get("gate") == 2, seen)
+    check("tamarisk: the frame is drawn", busy(shot("tamarisk_mail.png")) > 10)
+
+
 def test_ironvale_watch():
     """Ironvale Watch: the titan example starts on the bridge, takes the chair to pilot, and gets up again."""
     seen = {}
@@ -2702,7 +2979,27 @@ def test_apexridge_racing():
         seen["bumper"] = game.cam.position[1] > game.player.pos[1]
         g["tapped"].add("c")
         game.step(1 / 30)
-        seen["view"] = game.view == 0
+        g["tapped"].discard("c")
+        seen["inside"] = g["VIEWS"][game.view]
+        g["keys"].update({"right", "up"})
+        for _ in range(6):
+            game.step(1 / 30)
+        g["keys"].difference_update({"right", "up"})
+
+    def out(view, g):
+        """Out of the cockpit again, once it has been drawn: the eyes were in the car, the wheel turned."""
+        game, cab = g["game"], g["game"].cab
+        me = game.player
+        eye = game.cam.position - me.pos
+        d = game.cam.target - game.cam.position
+        ahead = float(d[0] * math.sin(me.yaw) + d[2] * math.cos(me.yaw)) / float(np.linalg.norm(d))
+        turned = cab.kit.state(cab.model, steer=1.0)
+        seen["seat"] = (float(np.linalg.norm(eye)) < 1.5, ahead > 0.9, game.cam.fov == cab.model.meta["fov"],
+                        bool(turned) and turned != cab.kit.state(cab.model, steer=-1.0))
+        g["tapped"].add("c")
+        game.step(1 / 30)
+        g["tapped"].discard("c")
+        seen["view"] = (game.view, game.cam.fov, tuple(game.cam.up)) == (0, 68, (0.0, 1.0, 0.0))
 
     def reset(view, g):
         game = g["game"]
@@ -2735,9 +3032,10 @@ def test_apexridge_racing():
 
     r = harness.run("apexridge_racing.py", frames=44, size=(960, 600),
                     save={4: shot("racing_intro.png"), 7: shot("racing_lights.png"), 12: shot("racing_chase.png"),
-                          20: shot("racing_bumper.png"), 42: shot("racing_results.png")},
-                    script={3: [start], 5: [skip], 6: [lights], 8: [go], 14: [steer], 22: [views], 26: [reset],
-                            30: [finish]})
+                          20: shot("racing_bumper.png"), 23: shot("racing_cockpit.png"),
+                          42: shot("racing_results.png")},
+                    script={3: [start], 5: [skip], 6: [lights], 8: [go], 14: [steer], 22: [views], 25: [out],
+                            26: [reset], 30: [finish]})
     if os.environ.get("ANDOPY_TEST_VERBOSE"):
         print(seen)
     check("racing ran", r.frames == 44)
@@ -2752,6 +3050,8 @@ def test_apexridge_racing():
     check("racing: lights out and away", seen.get("go") and seen.get("moving"))
     check("racing: steering right turns right", seen.get("steered"))
     check("racing: the bumper camera and C to change it", seen.get("bumper") and seen.get("view"))
+    check("racing: the cockpit seats you in the car, and C gives the camera its own lens again",
+          seen.get("inside") == "cockpit" and seen.get("seat") == (True, True, True, True), seen.get("seat"))
     check("racing: reset puts you back on the track", seen.get("reset"))
     check("racing: P pauses and resumes", seen.get("paused") and seen.get("resumed"))
     check("racing: everyone finishes, then the results", seen.get("results") == ("results", 4, True)
@@ -2763,8 +3063,414 @@ def test_apexridge_racing():
     check("racing radio: and your place at the flag", any(w == "Pit wall" and line in flag
                                                           for w, line in seen.get("flag", (0, []))[1]))
     for name in ("racing_intro.png", "racing_lights.png", "racing_chase.png", "racing_bumper.png",
-                 "racing_results.png"):
+                 "racing_cockpit.png", "racing_results.png"):
         check(f"racing: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_emberwing_sortie():
+    """Emberwing Sortie: the hangar, dragging the ship, shots and their sounds, a bomb, the boss, the next stage,
+    pausing, a save picked up again, the end and the score table, on a wide window and a tall one."""
+    from procibattle import shooter
+    seen = {}
+
+    def load(game):
+        while not game.loader.run():
+            pass
+
+    def hangar(view, g):
+        game = g["game"]
+        seen["title"] = game.state == "title" and not game.slot.exists()
+        game.state = "hangar"
+
+    def launch(view, g):
+        game = g["game"]
+        game.start(shooter.Run(3, "striker", "normal"))
+        load(game)
+
+    def ready(view, g):
+        game = g["game"]
+        seen["play"] = (game.state, game.wide, game.slot.exists())
+        while game.run.t < 3.2:
+            game.run.step(1 / 30)
+        seen["x"], seen["z"] = game.run.player.x, game.run.player.z
+        harness.touch(view, "down", 400, 300, 1)
+
+    def drag(view, g):
+        harness.touch(view, "move", 440, 260, 1)
+
+    def dragged(view, g):
+        game = g["game"]
+        p = game.run.player
+        seen["dragged"] = (p.x - seen["x"], p.z - seen["z"])        # up is across, right is ahead
+        seen["shots"] = len(game.run.shots)
+        harness.touch(view, "up", 440, 260, 1)
+        game.auto = False
+        game.run._orb(p.x + 6, 8.0, 0.0)
+        seen["bombs"] = game.run.bombs
+        harness.touch(view, "down", 905, 480, 2)
+
+    def bombed(view, g):
+        game = g["game"]
+        harness.touch(view, "up", 905, 480, 2)
+        seen["bomb"] = (game.run.bombs, len(game.run.orbs), game.flash > 0.1)
+        game.run.waves, game.run.boss_at, game.run.next_wave = [], 0.0, 0
+        game.run.foes.clear()
+        while game.run.boss is None or not game.run.boss.ready:
+            game.run.player.safe = 1.0
+            game.run.step(1 / 30, fire=False)
+
+    def boss(view, g):
+        game = g["game"]
+        seen["boss"] = (game.msg, [t for _, t in game.radio.asked][-1] in g["CONTROL"]["boss"])
+        game.run._hurt(game.run.boss, 1e9)
+
+    def cleared(view, g):
+        game = g["game"]
+        seen["cleared"] = (game.run.state, len(game.tally), game.msg)
+        game.wait = 10.0
+
+    def onward(view, g):
+        load(g["game"])
+
+    def second(view, g):
+        game = g["game"]
+        seen["second"] = (game.state, game.run.theme, game.slot.read()["stage"], game.run.score > 0)
+        g["tapped"].add("p")
+
+    def paused(view, g):
+        game = g["game"]
+        seen["paused"] = game.state
+        score = game.run.score
+        game.stop()
+        game.state = "title"
+        game.start(shooter.Run.load(game.slot.read()))
+        load(game)
+        seen["again"] = (game.run.theme, game.run.score == score)
+
+    def lose(view, g):
+        game = g["game"]
+        game.run.lives, game.run.player.safe = 1, 0.0
+        game.run.shield = 0
+        game.run._struck()
+        while game.run.state == "play":
+            game.run.step(1 / 30)
+        game.wait = 10.0
+
+    def ended(view, g):
+        game = g["game"]
+        seen["end"] = (game.state, game.place, game.slot.exists(), len(game.book.read()["campaign normal"]))
+
+    r = harness.run("emberwing_sortie.py", frames=42, size=(960, 540),
+                    save={6: shot("emberwing_hangar.png"), 20: shot("emberwing_bomb.png"),
+                          23: shot("emberwing_boss.png"), 40: shot("emberwing_end.png")},
+                    script={4: [hangar], 7: [launch], 9: [ready], 10: [drag], 18: [dragged], 19: [bombed],
+                            22: [boss], 25: [cleared], 26: [onward], 28: [second], 30: [paused], 33: [lose],
+                            36: [ended]})
+    check("emberwing ran", r.frames == 42)
+    check("emberwing: the title, and no save yet", seen.get("title"), seen)
+    check("emberwing: a wide screen flies right, and the run is saved", seen.get("play") == ("play", True, True), seen)
+    check("emberwing: a drag up and right moves it across and ahead", min(seen["dragged"]) > 1.6
+          and abs(seen["dragged"][0] - seen["dragged"][1]) < 0.01, seen)
+    check("emberwing: it fires by itself", seen["shots"] > 5, seen)
+    check("emberwing: a bomb clears the air", seen["bomb"] == (seen["bombs"] - 1, 0, True), seen)
+    check("emberwing: the boss is announced", seen["boss"] == ("Grey Leviathan", True), seen)
+    check("emberwing: the stage is cleared, and the next begins", seen["cleared"] == ("clear", 4, "Stage clear!")
+          and seen["second"] == ("play", "forest", 1, True), seen)
+    check("emberwing: P pauses, and the save goes on from there", seen["paused"] == "paused"
+          and seen["again"] == ("forest", True), seen)
+    check("emberwing: the end, the score kept and the save gone", seen["end"] == ("end", 1, False, 1), seen)
+    for name in ("hangar", "bomb", "boss", "end"):
+        check(f"emberwing: {name} is drawn", busy(shot(f"emberwing_{name}.png")) > 10)
+
+    def tall(view, g):
+        game = g["game"]
+        game.start(shooter.Run(3, "delta"))
+        load(game)
+
+    def up(view, g):
+        game = g["game"]
+        f = game.metres
+        seen["tall"] = game.wide, f
+        a, b = (procgen.project(game.cam, g["game"].frame, (0, 0, z)) for z in (-5.0, 5.0))
+        seen["ahead"] = b[1] < a[1] and abs(b[0] - a[0]) < 2
+
+    harness.run("emberwing_sortie.py", frames=12, size=(400, 760), save={10: shot("emberwing_tall.png")},
+                script={3: [tall], 9: [up]})
+    check("emberwing: a tall screen flies up", seen["tall"][0] is False and seen["ahead"], seen)
+
+
+def test_gamepad_sortie():
+    seen = {}
+
+    def play(view, g, p):
+        game = g["game"]
+        yield from p.wake()
+        yield from p.tap("a")
+        seen["hangar"] = game.state
+        yield from p.tap("a")
+        yield from p.until(lambda: game.state == "play")
+        game.auto = False
+        yield from p.until(lambda: game.run.t > 3.0)
+        x, z = game.run.player.x, game.run.player.z
+        yield from p.hold(8, lx=0.5, ly=-0.5)
+        seen["moved"] = game.run.player.x - x, game.run.player.z - z
+        yield from p.until(lambda: not game.run.shots)
+        p.axes(rt=1.0, lt=1.0)
+        for _ in range(6):
+            yield
+        seen["fires"], seen["slow"] = len(game.run.shots), "shift_l" in g["keys"]
+        p.axes()
+        bombs = game.run.bombs
+        yield from p.tap("x")
+        seen["bomb"] = bombs - game.run.bombs
+        yield from p.tap("start")
+        seen["paused"] = game.state
+        yield from p.tap("b")
+        seen["resumed"] = game.state
+
+    harness.pad_run("emberwing_sortie.py", play)
+    check("gamepad: A starts and launches", seen["hangar"] == "hangar", seen)
+    check("gamepad: the stick flies, half over at half speed", 0.5 < seen["moved"][0] < 3.5
+          and 0.5 < seen["moved"][1] < 3.5, seen)
+    check("gamepad: the triggers fire and slow, X bombs", seen["fires"] and seen["slow"] and seen["bomb"] == 1, seen)
+    check("gamepad: Start pauses, B resumes", (seen["paused"], seen["resumed"]) == ("paused", "play"), seen)
+
+
+def test_larkmoor_links():
+    """Larkmoor Links: the fly-over, aiming by finger and by key, changing club, the three-press swing, a putt that
+    drops, the card, a rival who plans a shot, a save picked up again, the end and the best rounds; then minigolf on a
+    tall window, with its map."""
+    from procibattle import golf
+    seen = {}
+
+    def load(game):
+        while not game.loader.run():
+            pass
+
+    def setup(view, g):
+        game = g["game"]
+        seen["title"] = game.state == "title" and not game.slot.exists()
+        game.state = "setup"
+
+    def start(view, g):
+        game = g["game"]
+        game.begin(golf.Round(golf.course(5, "parkland", 3), [golf.Player("You"), golf.Player("Wren", "steady", 1)]))
+        load(game)
+
+    def intro(view, g):
+        seen["intro"] = g["game"].state
+        harness.touch(view, "down", 480, 300, 1)
+        harness.touch(view, "up", 480, 300, 1)
+
+    def aim(view, g):
+        game = g["game"]
+        seen["aim"] = (game.state, game.club, game.slot.exists())
+        seen["heading"] = game.aim
+        harness.touch(view, "down", 480, 250, 1)
+        harness.touch(view, "move", 580, 250, 1)
+        harness.touch(view, "up", 580, 250, 1)
+        harness.touch(view, "down", 40, 480, 2)                 # a shorter club
+        harness.touch(view, "up", 40, 480, 2)
+
+    def aimed(view, g):
+        game = g["game"]
+        a = seen["heading"]
+        way = math.sin(game.aim), math.cos(game.aim)
+        seen["right"] = way[0] * -math.cos(a) + way[1] * math.sin(a)        # how far round to the right
+        seen["club"] = game.club
+        game.aim = game.round.bearing()
+        harness.touch(view, "down", 860, 440, 3)
+
+    def power(view, g):
+        game = g["game"]
+        harness.touch(view, "up", 860, 440, 3)
+        seen["meter"] = game.meter
+        game.meter_t = 0.9 / 0.85
+        harness.touch(view, "down", 860, 440, 4)
+
+    def line(view, g):
+        game = g["game"]
+        harness.touch(view, "up", 860, 440, 4)
+        seen["line"] = (game.meter, round(game.power, 1))
+        game.mark = 0.03
+        harness.touch(view, "down", 860, 440, 5)
+
+    def swinging(view, g):
+        harness.touch(view, "up", 860, 440, 5)
+        seen["swing"] = (g["game"].state, abs(g["game"].hit[3]) < 0.2)
+
+    def flying(view, g):
+        game = g["game"]
+        seen["flying"] = (game.state, game.round.ball.state, game.round.ball.y > 1.0)
+
+    def landed(view, g):
+        game = g["game"]
+        while game.round.state == "moving":
+            game.round.step(1 / 30)
+        game.wait, game.msg_t = 5.0, 0.0
+
+    def rival(view, g):
+        game = g["game"]
+        seen["rival"] = (game.state, game.round.player.name, game.brain is not None)
+        while game.shot is None:
+            game.think()
+        game.turned = -9.0
+        game.aim = game.shot["aim"]
+
+    def rival_swings(view, g):
+        game = g["game"]
+        seen["rival swings"] = game.state
+        r = game.round
+        r.state, r.turn, r.done[1] = "aim", 0, True
+        x, z = r.hole.pin
+        r.ball.place(x, z - 0.6)
+        game.my_turn(True)
+
+    def putt(view, g):
+        game = g["game"]
+        seen["putter"] = game.club
+        game.aim = game.round.bearing()
+        game.swing(1.1 / game.round.reach(), 0.0)
+
+    def holed(view, g):
+        game = g["game"]
+        while game.state == "swing":
+            game.swing_t = 9.0
+            game.strike()
+        while game.round.state == "moving":
+            game.round.step(1 / 30)
+        game.wait, game.msg_t = 5.0, 0.0
+
+    def carded(view, g):
+        game = g["game"]
+        seen["card"] = (game.state, len(game.round.players[0].scores))
+        game.next_hole()
+        load(game)
+
+    def second(view, g):
+        game = g["game"]
+        seen["second"] = (game.state, game.round.k)
+        g["tapped"].add("p")
+
+    def paused(view, g):
+        game = g["game"]
+        seen["paused"] = game.state
+        game.my_turn()
+        game.stop()
+        game.begin(golf.Round.load(game.slot.read()))
+        load(game)
+        seen["again"] = (game.round.k, game.round.players[1].name, len(game.round.players[0].scores))
+        for p in game.round.players:
+            p.scores = [4, 4, 4]
+        game.round.k = 2
+        game.next_hole()
+
+    def ended(view, g):
+        game = g["game"]
+        seen["end"] = (game.state, game.place, game.slot.exists(), len(game.book.read()["Parkland, 3 holes"]))
+
+    r = harness.run("larkmoor_links.py", frames=90, size=(960, 540),
+                    save={6: shot("larkmoor_setup.png"), 12: shot("larkmoor_intro.png"),
+                          23: shot("larkmoor_tee.png"), 60: shot("larkmoor_flight.png"),
+                          70: shot("larkmoor_green.png"), 76: shot("larkmoor_card.png"),
+                          88: shot("larkmoor_end.png")},
+                    script={3: [setup], 8: [start], 20: [intro], 22: [aim], 24: [aimed], 26: [power], 28: [line],
+                            30: [swinging], 61: [flying], 62: [landed], 64: [rival], 66: [rival_swings], 71: [putt],
+                            73: [holed], 76: [carded], 79: [second], 81: [paused], 86: [ended]})
+    check("larkmoor ran", r.frames == 90)
+    check("larkmoor: the title, and no save yet", seen.get("title"), seen)
+    check("larkmoor: over the hole, then a tap to the tee, and it's saved", seen["intro"] == "intro"
+          and seen["aim"] == ("aim", "driver", True), seen)
+    check("larkmoor: a drag to the right aims right, and a tap changes club", seen["right"] > 0.05
+          and seen["club"] == "wood3", seen)
+    check("larkmoor: three presses swing", seen["meter"] == "power" and seen["line"] == ("line", 0.9)
+          and seen["swing"] == ("swing", True), seen)
+    check("larkmoor: the swing sends it off", seen["flying"] == ("moving", "air", True), seen)
+    check("larkmoor: a rival plans and plays", seen["rival"] == ("aim", "Wren", True)
+          and seen["rival swings"] in ("swing", "moving"), seen)
+    check("larkmoor: a putt drops, and the card comes out", seen["putter"] == "putter"
+          and seen["card"] == ("card", 1), seen)
+    check("larkmoor: the second hole, a pause, and the save", seen["second"] == ("intro", 1)
+          and seen["paused"] == "paused" and seen["again"] == (1, "Wren", 1), seen)
+    check("larkmoor: the end, the round in the book and the save gone", seen["end"] == ("end", "You", False, 1), seen)
+    for name in ("setup", "intro", "tee", "flight", "green", "card", "end"):
+        check(f"larkmoor: {name} is drawn", busy(shot(f"larkmoor_{name}.png")) > 10)
+
+    def mini(view, g):
+        game = g["game"]
+        c = golf.mini_course(2, 18)
+        k = c.theme.index("windmill")
+        game.begin(golf.Round(c, [golf.Player("You")], k))
+        load(game)
+
+    def look_down(view, g):
+        game = g["game"]
+        seen["mini"] = (game.state, game.club)
+        harness.key(view, "m")
+
+    def from_above(view, g):
+        game = g["game"]
+        seen["map"] = game.map and game.eye[1] > 3
+        harness.key(view, "m")
+        game.swing(0.5, 0.0)
+
+    def rolling(view, g):
+        game = g["game"]
+        seen["rolls"] = (game.state, game.round.ball.z > 0.5)
+
+    harness.run("larkmoor_links.py", frames=46, size=(400, 760),
+                save={10: shot("larkmoor_mini.png"), 30: shot("larkmoor_map.png")},
+                script={3: [mini], 9: [look_down], 32: [from_above], 44: [rolling]})
+    check("larkmoor: minigolf, from above and rolling", seen["mini"] == ("aim", "putter") and seen["map"]
+          and seen["rolls"] == ("moving", True), seen)
+    for name in ("mini", "map"):
+        check(f"larkmoor: {name} is drawn", busy(shot(f"larkmoor_{name}.png")) > 10)
+
+
+def test_gamepad_links():
+    from procibattle import golf
+    seen = {}
+
+    def play(view, g, p):
+        game = g["game"]
+        yield from p.wake()
+        game.begin(golf.Round(golf.course(5, "links", 3), [golf.Player("You")]))
+        yield from p.until(lambda: game.state == "intro")
+        for _ in range(12):
+            yield
+        yield from p.tap("a")
+        yield from p.until(lambda: game.state == "aim")
+        a = game.aim
+        yield from p.hold(8, lx=1.0)
+        seen["right"] = a - game.aim                            # to the right is a smaller heading
+        yield from p.tap("lb")
+        seen["shorter"] = game.club
+        yield from p.tap("rb")
+        seen["longer"] = game.club
+        yield from p.tap("y")
+        seen["map"] = game.map
+        yield from p.tap("a")
+        yield from p.until(lambda: game.power > 0.5)
+        yield from p.tap("b")
+        seen["back"] = game.meter
+        yield from p.tap("a")
+        yield from p.until(lambda: game.power > 0.6)
+        yield from p.tap("a")
+        yield from p.until(lambda: game.mark < 0.05)
+        yield from p.tap("a")
+        yield from p.until(lambda: game.state == "moving")
+        seen["struck"] = game.round.strokes
+        yield from p.tap("start")
+        seen["paused"] = game.state
+        yield from p.tap("b")
+        seen["resumed"] = game.state
+
+    harness.pad_run("larkmoor_links.py", play)
+    check("gamepad: the stick aims right", 0.05 < seen["right"] < 0.5, seen)
+    check("gamepad: LB and RB change club, Y is the map", seen["shorter"] == "wood3" and seen["longer"] == "driver"
+          and seen["map"], seen)
+    check("gamepad: A swings, B takes it back", seen["back"] is None and seen["struck"] == [1], seen)
+    check("gamepad: Start pauses, B resumes", (seen["paused"], seen["resumed"]) == ("paused", "moving"), seen)
 
 
 def test_mossmere_leap():
@@ -3135,8 +3841,12 @@ def test_saltreach_isles():
         seen.setdefault("heard", []).extend(game.radio.asked)
         seen["traffic"] = all(abs(b.speed) > 1.0 for b in game.traffic)
 
+    def helm(view, g):
+        g["game"].view = g["VIEWS"].index("cockpit")
+
     def heli(view, g):
         game = g["game"]
+        game.view = 0
         game.board("light_heli")
         seen["on_pad"] = game.me.state == "parked" and game.me.altitude < 1.0
         g["keys"].add("w")
@@ -3176,6 +3886,8 @@ def test_saltreach_isles():
         for _ in range(int(3 * 30)):
             game.step(1 / 30)
         g["keys"].discard("right")
+        dials, roll = game.dials(), game.cab.kit.state(game.cab.model, game.dials())
+        seen["dials"] = (dials["roll"] > 0.05, dials["roll_stick"] >= 0, dials["altitude"] > 20, len(roll) > 5)
         seen["hand_right"] = (((game.heading() - h0 + 180) % 360) - 180 < -5, game.me.roll < -5)
         h0 = game.heading()
         g["keys"].add("left")
@@ -3184,6 +3896,16 @@ def test_saltreach_isles():
         g["keys"].discard("left")
         g["keys"].discard("w")
         seen["hand_left"] = ((game.heading() - h0 + 180) % 360) - 180 > 5
+        g["keys"].add("right")
+        for _ in range(int(1.5 * 30)):
+            game.step(1 / 30)
+        g["keys"].discard("right")
+        game.view = g["VIEWS"].index("cockpit")
+
+    def aloft(view, g):
+        game = g["game"]
+        up = game.cam.up
+        seen["leaning"] = (game.cam.fov == game.cab.model.meta["fov"], abs(float(up[1])) < 0.9999)
 
     def crash(view, g):
         game = g["game"]
@@ -3210,9 +3932,12 @@ def test_saltreach_isles():
         seen["resumed"] = g["game"].state == "play"
 
     r = harness.run("saltreach_isles.py", frames=30, size=(960, 600),
-                    save={2: shot("saltreach_menu.png"), 6: shot("saltreach_boat.png"), 10: shot("saltreach_heli.png"),
-                          16: shot("saltreach_floatplane.png"), 24: shot("saltreach_paused.png")},
-                    script={3: [start], 5: [sail], 8: [heli], 12: [floatplane], 14: [by_hand], 18: [crash],
+                    save={2: shot("saltreach_menu.png"), 6: shot("saltreach_boat.png"), 7: shot("saltreach_helm.png"),
+                          10: shot("saltreach_heli.png"), 11: shot("saltreach_rotor.png"),
+                          17: shot("saltreach_cockpit.png"),
+                          13: shot("saltreach_floatplane.png"), 24: shot("saltreach_paused.png")},
+                    script={3: [start], 5: [sail], 7: [helm], 8: [heli], 11: [helm], 12: [floatplane], 14: [by_hand],
+                            18: [aloft, crash],
                             26: [resume]})
     if os.environ.get("ANDOPY_TEST_VERBOSE"):
         print(seen)
@@ -3236,7 +3961,11 @@ def test_saltreach_isles():
     check("saltreach: the boats and the mail plane chatter",
           any(who in ("Gull", "Stubborn", "Bluebell", "Mail plane") for who, _ in seen.get("heard", [])))
     check("saltreach: Control calls the take-off and the mayday", seen.get("airborne_heard") and seen.get("mayday"))
+    check("saltreach: the cockpit leans with the plane, and its dials follow",
+          seen.get("leaning") == (True, True) and seen.get("dials") == (True, True, True, True),
+          (seen.get("leaning"), seen.get("dials")))
     for name in ("saltreach_menu.png", "saltreach_boat.png", "saltreach_heli.png", "saltreach_floatplane.png",
+                 "saltreach_helm.png", "saltreach_rotor.png", "saltreach_cockpit.png",
                  "saltreach_paused.png"):
         check(f"saltreach: {name} is drawn", busy(shot(name)) > 10)
     check("saltreach: the up arrow lifts the floatplane off and climbs", seen.get("hand_climb") == ("flying", True))
@@ -3580,6 +4309,551 @@ def press_in_jrpg(label):
             return hit
         imgui.button = button
     return go
+
+
+# --------------------------------------------------------------------------- gamepads
+
+def test_gamepad_crypt():
+    seen = {}
+
+    def play(view, g, p):
+        s, ctl = g["game"], g["ctl"]
+        seen["touch"] = ctl.touch
+        yield from p.wake()                            # the main button is what's chosen to begin with
+        seen["menu"] = p.state.active and not ctl.touch and g["ui"].io.nav_visible
+        yield from p.tap("a")
+        yield from p.until(lambda: s.get("state") == "play")
+        yield
+        at, yaw = np.array(s["pos"]), s["yaw"]
+        yield from p.hold(12, ly=-0.6)
+        step = float(np.linalg.norm(s["pos"] - at))
+        yield from p.hold(12, ly=-1.0)
+        seen["analog"] = 0 < step < 0.8 * float(np.linalg.norm(s["pos"] - at)) or step
+        yield from p.hold(10, rx=1.0)
+        seen["look"] = yaw - s["yaw"]
+        p.axes(rt=1.0)
+        yield
+        yield
+        seen["fire"] = s["cool"] > 0
+        p.axes()
+        yield from p.tap("b")
+        seen["ward"] = s["ward"].up
+        seen["prompt"] = ctl.prompt("@use", "F", "USE")
+        harness.touch(view, "down", 100, 200)
+        yield
+        yield
+        seen["finger"] = ctl.touch, ctl.prompt("@use", "F", "USE")
+        harness.touch(view, "up", 100, 200)
+        yield from p.hold(3, lx=1.0)
+        seen["back"] = ctl.touch
+        harness.pad(view, "gone")
+        yield
+        yield
+        seen["gone"] = p.state.connected, ctl.touch
+
+    harness.pad_run("fps_crypt.py", play)
+    check("gamepad: it works the crypt's menu, and hides the thumbs", seen["touch"] and seen["menu"], seen)
+    check("gamepad: the left stick walks, slower part of the way", seen["analog"] is True, seen)
+    check("gamepad: the right stick looks right", seen["look"] > 20, seen)
+    check("gamepad: RT fires and B raises the ward", seen["fire"] and seen["ward"], seen)
+    check("gamepad: prompts name its button until a finger's down", seen["prompt"] == "A"
+          and seen["finger"] == (True, "USE") and seen["back"] is False, seen)
+    check("gamepad: unplugged, the thumbs are back", seen["gone"] == (False, True), seen)
+
+
+def test_gamepad_mouse_mode():
+    """With keyboard and mouse controls: the gamepad plays beside them, and Start frees nothing that's needed."""
+    seen = {}
+
+    def play(view, g, p):
+        s, ctl = g["game"], g["ctl"]
+        ctl.set_mode("mouse", save_it=False)
+        yield from p.wake()
+        yield from p.tap("a")
+        yield from p.until(lambda: s.get("state") == "play")
+        yield
+        yaw, at = s["yaw"], np.array(s["pos"])
+        yield from p.hold(10, rx=1.0)
+        seen["look"] = yaw - s["yaw"]
+        yield from p.hold(10, ly=-1.0)
+        seen["walk"] = float(np.linalg.norm(s["pos"] - at))
+        harness.key(view, "w", "down")
+        yield
+        yield
+        seen["keys"] = p.state.active
+        harness.key(view, "w", "up")
+        yield
+
+    harness.pad_run("fps_crypt.py", play)
+    check("gamepad: with keyboard and mouse controls it still looks and walks", seen["look"] > 20
+          and seen["walk"] > 0.3 and seen["keys"] is False, seen)
+
+
+def test_gamepad_race():
+    seen = {}
+
+    def play(view, g, p):
+        game = g["game"]
+        yield from p.wake()
+        yield from p.tap("a")
+        yield from p.until(lambda: game.state == "intro")
+        yield
+        yield from p.tap("a")
+        yield from p.until(lambda: game.state == "countdown", 20)
+        p.axes(rt=0.5, lx=0.5)
+        for _ in range(12):
+            yield
+        seen["half"] = game.controls(0.0)
+        p.axes(rt=1.0, lx=-1.0)
+        for _ in range(20):
+            yield
+        seen["full"] = game.controls(0.0)
+        p.axes(lt=1.0)
+        yield
+        yield
+        seen["brake"] = game.controls(0.0)[1]
+        p.axes()
+        yield from p.tap("start")
+        seen["paused"] = game.state
+        yield from p.tap("b")
+        seen["resumed"] = game.state
+
+    harness.pad_run("apexridge_racing.py", play)
+    t, b, steer = seen["half"]
+    check("gamepad: half a trigger is half the throttle, half a stick part of the lock", 0.4 < t < 0.6 and b == 0
+          and 0.2 < steer < 0.6, seen)
+    check("gamepad: all of them is all of it", seen["full"][0] == 1.0 and seen["full"][2] == -1.0
+          and seen["brake"] == 1.0, seen)
+    check("gamepad: Start pauses the race and B goes on", seen["paused"] == "paused"
+          and seen["resumed"] == "countdown", seen)
+
+
+def test_gamepad_leap_and_isles():
+    seen = {}
+
+    def leap(view, g, p):
+        game = g["game"]
+        yield from p.wake()
+        yield from p.tap("a")
+        yield from p.until(lambda: game.state == "play")
+        for _ in range(20):
+            yield
+        x, y = game.body.x, game.body.y
+        p.axes(hx=1.0)
+        for _ in range(12):
+            yield
+        seen["run"] = game.body.x - x
+        p.axes()
+        harness.pad(view, "down", "a")
+        top = y
+        for _ in range(12):
+            yield
+            top = max(top, game.body.y, 2 * y - game.body.y)
+        harness.pad(view, "up", "a")
+        seen["jump"] = top - y
+        yield from p.tap("start")
+        seen["paused"] = game.state
+        yield from p.tap("a")                          # Resume is chosen
+        seen["resumed"] = game.state
+
+    def isles(view, g, p):
+        game = g["game"]
+        yield from p.wake()
+        yield from p.tap("a")
+        yield from p.until(lambda: game.state == "play")
+        p.axes(rt=1.0, lx=0.6)
+        for _ in range(30):
+            yield
+        seen["stick"], seen["up"] = g["stick"].value, g["up_btn"].held
+        p.axes()
+        yield from p.tap("start")
+        seen["isles"] = game.state
+        yield from p.tap("b")
+        seen["isles_on"] = game.state
+
+    harness.pad_run("mossmere_leap.py", leap)
+    harness.pad_run("saltreach_isles.py", isles)
+    check("gamepad: the d-pad runs and A jumps in Mossmere", seen["run"] > 0.3 and seen["jump"] > 0.3, seen)
+    check("gamepad: Start pauses, A resumes", (seen["paused"], seen["resumed"]) == ("paused", "play"), seen)
+    check("gamepad: Saltreach's stick and throttle", 0.3 < seen["stick"][0] < 0.7 and seen["up"]
+          and (seen["isles"], seen["isles_on"]) == ("paused", "play"), seen)
+
+
+def test_gamepad_pointer():
+    """The strategy games: the left stick moves a pointer, A clicks, X orders, the right stick scrolls."""
+    seen = {}
+
+    def rts(view, g, p):
+        w = g["world"]
+        yield from p.wake()
+        yield from p.tap("a")
+        yield from p.until(lambda: w.get("frame") is not None and g["alive"](w["units"]))
+        yield
+        at = p.state.pointer
+        yield from p.hold(6, lx=1.0, ly=-0.5)
+        seen["moved"] = at is not None and p.state.pointer[0] > at[0] + 20 and p.state.pointer[1] < at[1]
+        yield from p.tap("y")
+        seen["army"] = len(w["selected"])
+        p.state.pointer = (300.0, 130.0)
+        yield from p.tap("x")
+        seen["orders"] = sum(1 for u in w["selected"] if u.get("goal") is not None)
+        target, zoom = list(w["target"]), w["zoom"]
+        yield from p.hold(10, rx=1.0)
+        seen["pan"] = w["target"][0] - target[0]
+        yield from p.hold(10, rt=1.0)
+        seen["zoom"] = w["zoom"] / zoom
+        harness.mouse(view, "motion", 10, 10)
+        yield
+
+    def galaxy(view, g, p):
+        game = g["game"]
+        yield from p.wake()
+        yield from p.tap("a")
+        yield from p.until(lambda: game.state == "play")
+        yield
+        yield from p.tap("y")
+        seen["galaxy"] = game.mode
+
+    def works(view, g, p):
+        yield from p.until(lambda: g["game"]["t"] > 0.1)
+        d = g["game"]["dir"]
+        p.state.pointer = (300.0, 200.0)
+        yield from p.hold(3, lx=1.0)
+        n = len(g["game"]["works"].pieces)
+        yield from p.tap("a")
+        yield from p.tap("x")
+        seen["works"] = g["game"]["dir"] != d or n
+
+    harness.pad_run("rts_skirmish.py", rts, size=(640, 360))
+    harness.pad_run("galactic_dominion.py", galaxy, size=(640, 360))
+    harness.pad_run("factory_2d.py", works, size=(640, 360))
+    check("gamepad: a pointer in the skirmish, and Y takes the whole army", seen["moved"] and seen["army"] > 0, seen)
+    check("gamepad: X orders the army off", seen["orders"] > 0, seen)
+    check("gamepad: the right stick scrolls and RT zooms in", seen["pan"] > 0 and seen["zoom"] < 0.95, seen)
+    check("gamepad: Y shows the galaxy", seen["galaxy"] == "galaxy", seen)
+    check("gamepad: X turns the next piece in the works", seen["works"] is True, seen)
+
+
+def test_gamepad_village_and_blocks():
+    seen = {}
+
+    def village(view, g, p):
+        s = g["game"]
+        yield from p.until(lambda: s.get("state") == "menu" and s["loader"].done)
+        yield from p.wake()
+        yield from p.tap("a")
+        yield from p.until(lambda: s["state"] != "menu", 30)
+        s["box"].conv, s["talking"] = None, None
+        yield
+        at = np.array(s["pos"])
+        yield from p.hold(15, ly=-1.0)
+        seen["village"] = float(np.linalg.norm(s["pos"] - at))
+        yield from p.tap("y")
+        seen["bag"] = bool(s["bag"])
+        yield from p.tap("b")
+        seen["bag_shut"] = not s["bag"]
+        yield from p.tap("rt")
+        seen["swing"] = s["attack"] is not None
+
+    def blocks(view, g, p):
+        s = g["game"]
+        yield from p.wake()
+        yield from p.tap("a")
+        yield from p.until(lambda: s["state"] == "play")
+        yield
+        sel = s["sel"]
+        yield from p.tap("rb")
+        seen["hotbar"] = s["sel"] - sel
+        yield from p.tap("y")
+        seen["blocks_bag"] = bool(s["bag"])
+        yield from p.tap("y")
+        seen["blocks_shut"] = not s["bag"]
+        p.axes(rt=1.0)
+        yield
+        yield
+        seen["mine"] = g["mine_btn"].held
+        p.axes()
+        yield
+
+    harness.pad_run("rpg_village.py", village)
+    harness.pad_run("voxel_survival.py", blocks)
+    check("gamepad: Thornbury: walk, the bag and back, a swing", seen["village"] > 0.5 and seen["bag"]
+          and seen["bag_shut"] and seen["swing"], seen)
+    check("gamepad: Blockhaven: RB the next item, Y the bag, RT mines", seen["hotbar"] == 1 and seen["blocks_bag"]
+          and seen["blocks_shut"] and seen["mine"], seen)
+
+
+def test_gamepad_tales():
+    """The tales, the parlour, the saga, the dungeon under the spiral and the vigil."""
+    seen = {}
+
+    def tales(view, g, p):
+        s = g["game"]
+        yield from p.wake()
+        yield from p.tap("a")
+        yield from p.until(lambda: s["state"] == "play", 30)
+        for _ in range(4):
+            yield
+        if s["box"].open_now:
+            s["box"].conv = None
+        yield from p.tap("y")
+        seen["tale_ward"] = s["ward"].up
+
+    def parlour(view, g, p):
+        game = g["game"]
+        yield from p.wake()
+        yield from p.tap("a")
+        yield from p.until(lambda: game.state == "play")
+        yield
+        yield
+        seen["table"] = game.table.name, p.state.pointer is not None
+        yield from p.tap("b")
+        seen["tables"] = game.state
+
+    def saga(view, g, p):
+        game = g["game"]
+        yield from p.until(lambda: game.map is not None and game.mode == "map" and p.state.playing)
+        at = list(game.pos)
+        for ax in ({"lx": 1.0}, {"lx": -1.0}, {"ly": 1.0}, {"ly": -1.0}):
+            yield from p.hold(12, **ax)
+            if list(game.pos) != at:
+                break
+        seen["saga"] = list(game.pos) != at
+        yield from p.tap("y")
+        seen["party"] = game.mode
+        yield from p.tap("b")
+        seen["party_shut"] = game.mode
+
+    def spiral(view, g, p):
+        s = g["game"]
+        yield from p.wake()
+        yield from p.tap("a")
+        yield from p.until(lambda: s["state"] == "play")
+        yield
+        yield from p.tap("rt")
+        seen["spiral"] = g["use_word"]()
+
+    def vigil(view, g, p):
+        s = g["game"]
+        yield from p.wake()
+        yield from p.tap("a")
+        yield from p.until(lambda: s.get("state") == "play")
+        yield
+        yield from p.tap("rt")
+        yield from p.tap("b")
+        seen["vigil"] = s["flare"] > 0, s["ward"].up
+
+    for name, play in (("lanternwick_tales", tales), ("parlour", parlour), ("thistlewick_saga", saga),
+                       ("ashen_spiral", spiral), ("cinderhill_vigil", vigil)):
+        harness.pad_run(name + ".py", play)
+    check("gamepad: Lanternwick's ward is on Y", seen["tale_ward"], seen)
+    check("gamepad: a pointer at the parlour's tables, B leaves one", seen["table"][1]
+          and seen["tables"] == "menu", seen)
+    check("gamepad: Thistlewick: walk, Y the party, B back", seen["saga"] and seen["party"] == "party"
+          and seen["party_shut"] == "map", seen)
+    check("gamepad: the spiral's prompts name the gamepad's button", seen["spiral"] == "A", seen)
+    check("gamepad: the vigil's flare and ward", seen["vigil"] == (True, True), seen)
+
+
+def test_gamepad_layer():
+    """The parts by themselves: dead zones, bindings, saved settings, a made-up source."""
+    from andopy_gui import gamepad
+    st = gamepad.State({"lx": 0.1, "ly": 0.05, "rx": 0.8, "ry": 0.8}, {"a"})
+    x, y = st.stick("r")
+    check("gamepad: a resting stick is at rest", st.stick("l") == (0.0, 0.0))
+    check("gamepad: a stick never goes past 1", 0.99 < math.hypot(x, y) <= 1.0001, (x, y))
+
+    class View:
+        pass
+    g = gamepad.Gamepad(View())
+    try:
+        g.bind({"z": "space"})
+        check("gamepad: an unknown button is an error", False)
+    except ValueError:
+        pass
+    old = os.environ.get("ANDOPY_WORKSPACE")
+    os.environ["ANDOPY_WORKSPACE"] = tempfile.mkdtemp()
+    try:
+        gamepad._settings.clear()
+        gamepad.settings().update(look=1.7, invert=True)
+        gamepad.save_settings()
+        gamepad._settings.clear()
+        check("gamepad: the look's speed is remembered", gamepad.settings() == {"look": 1.7, "invert": True})
+    finally:
+        shutil.rmtree(os.environ.pop("ANDOPY_WORKSPACE"))
+        if old is not None:
+            os.environ["ANDOPY_WORKSPACE"] = old
+        gamepad._settings.clear()
+
+
+def test_rumble():
+    """Vibration: where it goes, what the app is sent, what cuts in on what, and the player's choice."""
+    from andopy_gui import rumble
+    old = os.environ.get("ANDOPY_WORKSPACE")
+    os.environ["ANDOPY_WORKSPACE"] = tempfile.mkdtemp()
+    rumble._settings.clear()
+    path = os.path.join(os.environ["ANDOPY_WORKSPACE"], "buzz.py")
+    with open(path, "w") as f:
+        f.write("from andopy_gui import controls, gl, imgui, scene\n"
+                "view = gl.window('Buzz')\nui = imgui.Renderer(view)\nctl = controls.Controls(view)\n"
+                "def draw(f):\n    ctl.update(playing=False)\n    scene.clear((0, 0, 0, 1))\n"
+                "    ui.new_frame(f)\n    imgui.begin('w')\n    controls.option(ctl)\n    imgui.end()\n"
+                "    ui.render()\n    ctl.end_frame()\ngl.run(view, draw)\n")
+    seen, sent = {}, lambda: [c for c in harness.bridge.commands if c.get("op") == "rumble"]
+
+    def play(view, g, p):
+        ctl = g["ctl"]
+        ctl.set_mode("touch")
+        yield
+        harness.bridge.commands.clear()
+        seen["phone"] = rumble.play("hurt")
+        view._app.conn.flush()
+        seen["phone sent"] = sent()
+        seen["faint"] = rumble.play("tick")                     # the blow is still going
+        seen["hard"] = rumble.play("explosion")
+        yield from (None for _ in range(40))
+        seen["later"] = rumble.play("tick")
+        seen["steady phone"] = rumble.steady(0.5)
+        ctl.set_mode("mouse")
+        yield from (None for _ in range(10))
+        seen["mouse"] = rumble.play("explosion")
+        yield from p.wake()
+        harness.bridge.commands.clear()
+        seen["pad"] = rumble.pulse(0.2, 0.5, 1.0)
+        view._app.conn.flush()
+        seen["pad sent"] = sent()
+        yield from (None for _ in range(12))
+        seen["steady"] = [rumble.steady(0.4, 0.1), rumble.steady(0.4, 0.1), rumble.play("tap")]
+        yield from (None for _ in range(12))
+        rumble.settings().update(on=False)
+        seen["off"] = rumble.play("explosion")
+        rumble.settings().update(on=True, strength=0.5)
+        harness.bridge.commands.clear()
+        rumble.play("explosion")
+        view._app.conn.flush()
+        seen["half"] = max(sent()[0]["strong"])
+        rumble.save_settings()
+        rumble._settings.clear()
+        seen["kept"] = dict(rumble.settings())
+
+    try:
+        harness.pad_run(path, play)
+    finally:
+        shutil.rmtree(os.environ.pop("ANDOPY_WORKSPACE"))
+        if old is not None:
+            os.environ["ANDOPY_WORKSPACE"] = old
+        rumble._settings.clear()
+        rumble.set_sink(None)
+    one = seen["phone sent"][0]
+    check("rumble: the phone shakes for touch", seen["phone"] and "dev" not in one and one["ms"] == [140, 80]
+          and one["strong"][0] == 204, seen)
+    check("rumble: a tick doesn't cut a blow short, a blast does", not seen["faint"] and seen["hard"]
+          and seen["later"], seen)
+    check("rumble: nothing for a keyboard and mouse", not seen["mouse"] and not seen["steady phone"], seen)
+    check("rumble: the gamepad shakes while it's used", seen["pad"] and seen["pad sent"][0]["dev"] == 7
+          and seen["pad sent"][0]["weak"] == [255], seen)
+    check("rumble: a steady shake is sent as needed, and gives way", seen["steady"] == [True, False, True], seen)
+    check("rumble: off, half and remembered", not seen["off"] and seen["half"] == 128
+          and seen["kept"] == {"on": True, "strength": 0.5}, seen)
+
+    # a PC's gamepad: the parts go to the motors in turn, and end in silence
+    m, out, clock = rumble._Motors(), [], {"t": 5.0}
+    real, rumble._open = rumble._open, lambda name: lambda *a: out.append(a)
+    perf, time.perf_counter = time.perf_counter, lambda: clock["t"]
+    try:
+        m.start(rumble.EFFECTS["hurt"], "Test pad")
+        for _ in range(30):
+            clock["t"] += 0.02
+            m.frame()
+    finally:
+        rumble._open, time.perf_counter = real, perf
+    check("rumble: a PC's motors get each part, then stop", out == [(0.8, 0.5, 0.14), (0.35, 0.1, 0.08), (0.0,) * 3],
+          out)
+
+
+def test_awards():
+    """Achievements: reached once, counted, kept apart from the saved game, announced and listed."""
+    from andopy_gui import awards, saves
+    shutil.rmtree(os.environ["ANDOPY_SAVES"], ignore_errors=True)
+    awards._queue.clear()
+
+    def cups(**kw):
+        return awards.Awards("tester", [
+            awards.Award("boss", "Giant Slayer", "Bring down the giant of the northern hills", icon="boss"),
+            awards.Award("gems", "Magpie", "Pick up 10 gems", icon="gem", goal=10),
+            awards.Award("moon", "Moonstruck", "Dance at midnight", secret=True, icon="nonsense")], **kw)
+    c = cups()
+    check("awards: reached once", c.unlock("boss") and not c.unlock("boss") and c.has("boss") and c.got == 1)
+    check("awards: counted", not c.add("gems", 3) and not c.add("gems") and c.count("gems") == 4
+          and not c.best("gems", 2) and c.count("gems") == 4)
+    c.write()
+    saves.Slot("tester").clear()                                # a new game: they stay
+    c = cups()
+    check("awards: kept", c.has("boss") and c.count("gems") == 4 and len(awards._queue) == 1)
+    check("awards: the goal", c.add("gems", 8) and c.has("gems") and c.count("gems") == 10 and not c.add("gems"))
+    check("awards: only announced when trying a game out", cups(keep=False).got == 0
+          and cups(keep=False).unlock("moon") and cups().got == 2)
+    try:
+        awards.Awards("x", [awards.Award("a", "A"), awards.Award("a", "B")])
+        check("awards: ids are different", False)
+    except ValueError:
+        pass
+    awards._queue[1:] = []
+
+    path = os.path.join(tempfile.mkdtemp(), "cups.py")
+    with open(path, "w") as f:
+        f.write("from andopy_gui import gl, imgui, scene\nview = gl.window('Cups')\nui = imgui.Renderer(view)\n"
+                "def draw(f):\n    scene.clear((0, 0, 0, 1))\n"
+                "    ui.new_frame(f)\n    imgui.set_next_window_pos((0, 200))\n"
+                "    imgui.set_next_window_size((300, 200))\n    imgui.begin('w')\n    cups.menu()\n    imgui.end()\n"
+                "    ui.render()\ngl.run(view, draw)\n".replace("def draw", "cups = None\ndef draw"))
+    shots = {n: os.path.join(SHOTS, f"awards_{n}.png") for n in (30, 230)}
+
+    def play(view, g):
+        g["cups"] = cups()
+        g["cups"].best("moon", 0)
+        for n in range(1, 260):
+            if n == 180:
+                seen["over"] = not awards._queue
+                harness.touch(view, "down", 100, 235)
+            if n == 182:
+                harness.touch(view, "up", 100, 235)
+            yield
+    seen = {}
+    harness.run(path, 400, size=(480, 640), save=shots, drive=play, keep_saves=True)
+    toast, rows = pngio.read_png(shots[30])[:200], pngio.read_png(shots[230])
+    gold = (toast[..., 0] > 200) & (toast[..., 1] > 150) & (toast[..., 2] < 140)
+    check("awards: announced at the top, then gone", gold.sum() > 100 and seen["over"], (gold.sum(), seen))
+    gold = (rows[..., 0] > 200) & (rows[..., 1] > 150) & (rows[..., 2] < 140)
+    check("awards: the list opens over the window", gold[:200].sum() > 100, gold.sum())
+
+
+def test_awards_of_examples():
+    """Every example's achievements: pictures that exist, words that fit, ids of their own, all of them earnable."""
+    import re
+
+    from procibattle import icons
+    folder = os.path.join(harness.ROOT, "app", "src", "main", "assets", "examples")
+    files = [os.path.join(folder, n) for n in sorted(os.listdir(folder)) if n.endswith(".py")]
+    files.append(os.path.join(harness.ROOT, "app", "src", "main", "python", "andopy_gui", "maker", "titan_play.py"))
+    found = 0
+    for path in files:
+        with open(path) as f:
+            text = f.read()
+        rows = [c for c in ast.walk(ast.parse(text)) if isinstance(c, ast.Call) and c.args
+                and (getattr(c.func, "attr", "") == "Award" or getattr(c.func, "id", "") == "A")]
+        name = os.path.basename(path)
+        ids = [c.args[0].value for c in rows]
+        found += bool(ids)
+        check(f"awards: {name}: ids of their own", len(set(ids)) == len(ids), ids)
+        for c in rows:
+            k, (title, about) = c.args[0].value, [a.value for a in c.args[1:3]]
+            icon = next((w.value.value for w in c.keywords if w.arg == "icon"), "trophy")
+            check(f"awards: {name}: {k}", icon in icons.ICONS and about and len(title) <= 32 and len(about) <= 90,
+                  (icon, title, about))
+            told = len(re.findall(f"[\"']{re.escape(k)}[\"']", text)) > 1       # named again where it's given
+            check(f"awards: {name}: {k} can be earned", told or re.search(r"CUPS[.][a-z]+[(](?![\"'])", text))
+    check("awards: in the example games", found >= 15, found)
 
 
 def main():

@@ -38,9 +38,28 @@ def slot_for(project):
     """The project's save slot, or None (it says no saves, or it was never kept in a folder)."""
     if not project.folder or not project.data.get("saves", True):
         return None
+    return saves.Slot(_name(project))
+
+
+def _name(project):
     from andopy_gui.maker.project import slug
     where = hashlib.sha1(os.path.realpath(project.folder).encode()).hexdigest()[:8]
-    return saves.Slot(f"{slug(project.title) or 'game'}-{where}")
+    return f"{slug(project.title) or 'game'}-{where}"
+
+
+def awards_for(project, editor=False):
+    """The project's achievements ("awards" in its data). They stay when its save goes; the editor's plays and
+    a project without a folder only announce them."""
+    from andopy_gui import awards
+    specs = project.data.get("awards") or []
+    for problem in awards.problems(specs):      # (a broken one is left out, not the game)
+        print(f"{project.title}: {problem}")
+    good, seen = [], set()
+    for s in specs if isinstance(specs, list) else []:
+        if not awards.problems([s]) and s["id"] not in seen:
+            seen.add(s["id"])
+            good.append(s)
+    return awards.Rules(_name(project) if project.folder else "game", good, keep=bool(project.folder) and not editor)
 
 
 def script_state(scripts, game):

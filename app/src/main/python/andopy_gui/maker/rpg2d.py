@@ -214,6 +214,7 @@ class Play:
                                 items=st["items"], goal="bosses" if st["goal"] == "bosses" else "none",
                                 world=lambda: build_world(st), window=view, ui=ui, hooks=self._hook,
                                 save=None if editor else saving.slot_for(project),
+                                awards=saving.awards_for(project, editor),
                                 editor=editor, start=start, **{k: st["world"][k] for k in
                                                                ("towns", "dungeons", "floors", "size", "style")})
         self.game.foes = foes

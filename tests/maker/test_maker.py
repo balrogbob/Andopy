@@ -8,9 +8,12 @@ Saves the frames it checks in $ANDOPY_TEST_SHOTS if set.
 import json
 import math
 import os
+import shutil
 import sys
 import tempfile
+import time
 import traceback
+import types
 
 import numpy as np
 
@@ -60,6 +63,20 @@ def busy_view(path, left):
 
 
 # --------------------------------------------------------------------------- the format
+
+def test_guides():
+    """The guides in the app are as its own unit test wants them (SkillsTest.kt), which only runs with the Android
+    build: named after the file, with a summary of 40 to 400 characters."""
+    folder = os.path.join(os.path.dirname(harness.EXAMPLES), "skills")
+    names = sorted(n[:-3] for n in os.listdir(folder) if n.endswith(".md"))
+    check("guides: they're there", len(names) >= 4, names)
+    for name in names:
+        with open(os.path.join(folder, name + ".md"), encoding="utf-8") as f:
+            lines = f.read().split("\n")
+        summary = lines[2].removeprefix("summary: ")
+        check(f"guides: {name}", lines[0] == lines[3] == "---" and lines[1] == "name: " + name
+              and lines[2] != summary and 40 <= len(summary) <= 400, (lines[:2], len(summary)))
+
 
 def test_project():
     for name in presets.NAMES:
@@ -2910,12 +2927,16 @@ def test_editor_space():
 SAVED = """
 import os
 from andopy_gui import gl, imgui
-from andopy_gui.maker import project, runtime, rpg2d, space_play
+from andopy_gui.maker import platformer_play, project, racing_play, runtime, rpg2d, space_play, titan_war, tower_play
+from andopy_gui.maker import voyage_play
 folder = os.path.join(%(work)r, "saved_" + %(name)r)
 p = project.load(folder) if os.path.exists(folder) else project.new(folder, preset=%(name)r)
 view = gl.window(p.title)
 ui = imgui.Renderer(view)
-play = {"space": space_play.Flight, "rpg2d": rpg2d.Play}.get(p.mode, runtime.Game)(p, view, ui)
+kinds = {"space": space_play.Flight, "rpg2d": rpg2d.Play, "tower": tower_play.Defence,
+         "racing": racing_play.Racing, "platformer": platformer_play.Platformer,
+         "titan": titan_war.TitanWar, "voyage": voyage_play.Voyages}
+play = kinds.get(p.mode, runtime.Game)(p, view, ui)
 game = getattr(play, "game", play)
 had = (game.saved.slot if hasattr(game, "entities") else game.slot).exists()
 gl.run(view, play.frame)
@@ -2935,6 +2956,10 @@ def _saved(name, change, look, first=30, script=None, frames=40):
                 pass
         elif hasattr(game, "salvaged"):             # space
             _space_ready(game)
+        elif hasattr(game, "stars"):                # a game in stages
+            if game.state != "stages":
+                game.go(game.index, game._resumed)
+            _tower_ready(game)
         elif game.state == "title":
             game.start_level(0)
 
@@ -2954,7 +2979,7 @@ def _saved(name, change, look, first=30, script=None, frames=40):
             game.saved = game.saved_here()
             ready(game)
             out["found"] = look(game)
-        elif hasattr(game, "salvaged"):
+        elif hasattr(game, "salvaged") or hasattr(game, "stars"):
             out["offered"] = game.state == "title"
             game.load()
             ready(game)
@@ -3306,6 +3331,55 @@ def test_undo():
     check("undo: the space designer sees it", side.get("undone"), side)
 
 
+SETTING = '''
+import os
+from andopy_gui import gl, imgui
+from andopy_gui.maker import project, runtime
+p = project.new(os.path.join(%(work)r, "settings"), title="Settings")
+p.data["levels"] = [project.new_level(e, "region/" + e, None, 3, {"size": 128}) for e in %(eras)r]
+view = gl.window(p.title)
+ui = imgui.Renderer(view)
+game = runtime.Game(p, view, ui, editor=True)
+gl.run(view, game.frame)
+'''
+
+
+def test_settings():
+    """Region levels of the newer settings: offered, playable, and with foes, weapons and air to suit."""
+    from procibattle import encounters, gear, region, regioneras, rpg
+    from andopy_gui.maker import climate, loot
+    offered = {a for a, _ in proj.LEVEL_ASSETS}
+    check("settings: every region setting is a choice", {f"region/{e}" for e in region.ERAS} <= offered)
+    check("settings: every ground has its temperature", set(region.STYLES) <= set(climate.STYLE_TEMP))
+    eras = list(regioneras.ERAS)
+    check("settings: weapons are given on purpose", all(e in gear.ERA_ALIASES for e in eras))
+    seen = {}
+
+    def look(view, g):
+        game = g["game"]
+        era = game.spec["name"]
+        if game.state != "play" or era in seen:
+            return
+        foes = [e for e in game.entities if e.kind == "enemy"]
+        seen[era] = dict(state=game.state, foes=len(foes), gear=loot.era_for(game),
+                         names=sorted({e.model["variant"] for e in foes if e.model}),
+                         temp=climate.level_temp(game.level, game.spec["environment"]),
+                         errors=list(game.scripts.errors))
+        if len(seen) < len(eras):
+            game.start_level(len(seen))
+
+    frames = 40 * len(eras)
+    harness.run(program("play_settings.py", SETTING % {"work": WORK, "eras": eras}), frames=frames,
+                size=(480, 300), script={k: [look] for k in range(5, frames)})
+    for era in eras:
+        s = seen.get(era, {})
+        check(f"settings: {era} plays", s.get("state") == "play" and s.get("foes", 0) > 0 and not s.get("errors"), s)
+        check(f"settings: {era} has its own foes and arms",
+              bool(s.get("names")) and s.get("gear") == gear.era_of(era)
+              and set(s["names"]) <= {rpg.enemy(v)["model"]["variant"] for v in encounters.POOLS[era]}, s)
+    check("settings: the jungle is hot", (seen.get("jungle", {}).get("temp") or 0) > 24, seen.get("jungle"))
+
+
 def test_venues():
     """The newer buildings as levels: all are real assets, and a prison has foes inside and an exit past them."""
     from procibattle import registry
@@ -3335,6 +3409,2276 @@ def test_venues():
     check("levels: you start facing its door", seen.get("way_in") == 180, seen)
 
 
+# --------------------------------------------------------------------------- tower defence
+
+def _battle(**spec):
+    from andopy_gui.maker import tower
+    st = proj.tower_settings({"tower": {"maps": [dict({"theme": "desert", "seed": 1}, **spec)]}})
+    return tower.Battle(st, 0)
+
+
+def test_tower_rules():
+    from andopy_gui.maker import tower
+    p = presets.make("starling")
+    check("tower: the preset's maps all lay out", len(p.data["tower"]["maps"]) == 4 and not proj.validate(p.data))
+    bad = {"maps": [{"name": "A", "theme": "swamp"}, {"name": "A", "path": [[0, 0], [2, 0], [3, 0]]},
+                    {"name": "B", "towers": ["trebuchet"], "wave_list": [{"creeps": {"dragon": 1}}]}]}
+    probs = " ".join(proj.validate_tower(proj.tower_settings({"tower": bad})))
+    check("tower: validate finds what's wrong", all(w in probs for w in ("theme", "two maps", "touch", "trebuchet",
+                                                                         "wave 1")), probs)
+    b = _battle()
+    pad = b.pads[0]
+    check("tower: spikes go on the path and towers on pads", b.build("spikes", pad) is None
+          and b.build("arrow", b.path_cells[0]) is None and b.build("arrow", (999.0, 0.0)) is None)
+    b.gold = 60
+    t = b.build("arrow", pad)
+    check("tower: a tower costs its price, once a pad", t is not None and b.gold == 0 and b.build("arrow", pad) is None)
+    check("tower: no gold, no upgrade", not b.upgrade(t) and t["level"] == 1)
+    b.gold = 500
+    check("tower: two upgrades and no more", b.upgrade(t) and b.upgrade(t) and not b.upgrade(t) and t["level"] == 3)
+    gold, spent = b.gold, t["spent"]
+    b.sell(t)
+    check("tower: selling gives back part", b.gold == gold + int(spent * tower.SELL) and not b.towers)
+
+    b = _battle()                                        # nothing built: they walk in
+    b.next_wave()
+    c = b.spawn("slime")
+    b.step(1.0)
+    check("tower: creeps walk the path at their pace", abs(c["d"] - 1.6) < 0.05, c)
+    c["slow"], c["slow_t"] = 0.5, 9.0
+    d = c["d"]
+    b.step(1.0)
+    check("tower: frost slows them", abs(c["d"] - d - 0.8) < 0.05, c)
+    while not b.over and b.time < 400:
+        b.step(1.0)
+    kinds = [e[0] for e in b.events]
+    check("tower: undefended, the core falls", b.over == "lost" and b.lives == 0 and "leak" in kinds
+          and kinds[-1] == "lost" and b.stars() == 0)
+
+    b = _battle()
+    hit = {}
+    for kind in ("cannon", "missile", "mage", "tesla", "frost", "laser", "mortar"):
+        b.gold, b.towers, b.creeps, b.shots = 999, [], [], []
+        t = b.build(kind, min(b.pads, key=lambda p: min(math.dist(p, q) for q in b.path_cells)))
+        d = min(range(int(b.track.length)), key=lambda d: math.dist(b.track.at(d)[:2], t["pos"]))
+        walker, flyer = b.spawn("beetle", 50, d=d - 2), b.spawn("bat", 50)
+        flyer["d"] = min(range(int(b.air.length)), key=lambda d: math.dist(b.air.at(d)[:2], t["pos"])) - 1
+        near = b.spawn("beetle", 50, d=d - 1)
+        for _ in range(40):
+            b.step(0.1)
+        hit[kind] = (walker["hp"] < walker["max"] or near["hp"] < near["max"], flyer["hp"] < flyer["max"],
+                     walker["slow"] > 0 or near["slow"] > 0)
+    check("tower: ground towers miss flyers, missiles only hit them", hit["cannon"][:2] == (True, False)
+          and hit["missile"][:2] == (False, True) and hit["tesla"][:2] == (True, False)
+          and hit["mortar"][:2] == (True, False), hit)
+    check("tower: mages, lasers and frost hit, and frost slows", hit["mage"][0] and hit["laser"][0] and hit["frost"][2]
+          and not hit["cannon"][2], hit)
+
+    b = _battle(waves=2)                                 # a good defence wins, with gold for the waves
+    b.gold = 9000
+    for i, p in enumerate(b.pads):
+        t = b.build(("arrow", "frost", "mage", "laser", "mine")[i % 5], p)
+        while b.upgrade(t):
+            pass
+    gold = b.gold
+    b.next_wave()
+    check("tower: the next wave can't be called while one is still coming", not b.next_wave() and b.queue)
+    while b.queue:
+        b.step(0.5)
+    b.next_wave()
+    check("tower: calling early pays", any(e[0] == "wave" and e[1]["bonus"] == 20 for e in b.events))
+    state = b.state()
+    while not b.over and b.time < 300:
+        b.step(0.5)
+    mines = sum(t["kind"] == "mine" for t in b.towers)
+    pays = [e[1]["pay"] for e in b.events if e[0] == "cleared"]
+    check("tower: a good defence wins three stars", b.over == "won" and b.stars() == 3 and b.lives == 20)
+    check("tower: waves and mines pay", len(pays) == 2 and pays[0] == 24 + mines * tower.stats("mine", 3)["pays"]
+          and b.gold > gold, pays)
+    from andopy_gui import saves
+    again = _battle(waves=2)
+    check("tower: a battle saves and loads", again.load(saves.decode(json.loads(json.dumps(saves.encode(state)))))
+          and again.state() == state and not _battle(waves=3).load(state))
+
+
+PLAYTOWER = PLAYSPACE.replace("hollowstar", "%(name)s").replace("space_play", "tower_play").replace("Flight", "Defence")
+
+
+def _tower_ready(game):
+    if game.state == "loading":
+        while not game.loader.run():
+            pass
+        game._enter(game.loader.result)
+
+
+def _at(game, x, z):
+    """The pixel of a point on the ground."""
+    return tuple(float(v) for v in procgen.project(game.cam, game.frame_, (x, 0.2, z)))
+
+
+def test_tower_play():
+    seen = {}
+
+    def start(view, g):
+        g["game"].go(0)
+        _tower_ready(g["game"])
+
+    def pads(game):
+        """Two pads in plain view."""
+        f = game.frame_
+        ok = [p for p in game.battle.pads if 100 < _at(game, *p)[1] < f.height - 130 and _at(game, *p)[0] < 700]
+        return ok[0], ok[-1]
+
+    def tap(which, key):
+        def go(view, g):
+            game = g["game"]
+            at = _at(game, *(pads(game)[which] if isinstance(which, int) else which(game)))
+            harness.touch(view, "down", *at)
+            harness.touch(view, "up", *at)
+            seen[key] = at
+        return go
+
+    def chosen(view, g):
+        game = g["game"]
+        seen["pad"] = game.spot == pads(game)[0]
+        game.choose("arrow")
+        seen["shown"] = game.pick == "arrow" and not game.battle.towers
+        game.choose("arrow")
+        seen["built"] = [t["kind"] for t in game.battle.towers] == ["arrow"] and game.pick is None
+        game.choose("cannon")                      # now the other way about: the tower, then the pad
+
+    def placed(view, g):
+        game = g["game"]
+        seen["placed"] = [(t["kind"], t["pos"]) for t in game.battle.towers][1:] == [("cannon", pads(game)[1])]
+
+    def picked(view, g):
+        game = g["game"]
+        seen["sel"] = game.sel is game.battle.towers[0]
+        game.battle.gold = 400
+        game.upgrade()
+        seen["level"] = game.battle.towers[0]["level"]
+        game.sel = None
+        game.next_wave()
+        track, at = game.battle.track, game.battle.towers[0]["pos"]
+        near = min(range(int(track.length)), key=lambda d: math.dist(track.at(d)[:2], at))
+        game.battle.spawn("boss", d=near)["hp"] = 1.0
+        seen["gold"] = game.battle.gold
+        seen["target"], seen["dist"] = list(game.target), game.dist
+
+    def fought(view, g):
+        game = g["game"]
+        seen["kills"], seen["said"] = game.battle.kills, game.flags.get("seen")
+        seen["paid"] = game.battle.gold - seen["gold"]
+        seen["errors"] = list(game.scripts.errors)
+
+    def drag(view, g):
+        harness.touch(view, "down", 480, 250)
+        for i in range(1, 6):
+            harness.touch(view, "move", 480 - i * 20, 250)
+        harness.touch(view, "up", 380, 250)
+
+    def dragged(view, g):
+        game = g["game"]
+        seen["panned"] = game.target[0] - seen["target"][0]
+        game.battle.lives = 1
+        game.battle.towers, c = [], game.battle.spawn("slime")
+        c["d"] = game.battle.track.length - 0.1
+
+    def lost(view, g):
+        game = g["game"]
+        seen["over"] = game.battle.over
+        game.go(0)
+        _tower_ready(game)
+        game.battle.over = None
+        game.battle.wave, game.battle.open_waves = len(game.battle.waves), []
+        game.step(0.05)
+        seen["won"], seen["stars"] = game.battle.over, dict(game.stars)
+
+    r = harness.run(program("play_tower.py", PLAYTOWER % {"work": WORK, "name": "starling"}), frames=150,
+                    size=(960, 540), save={3: shot("maker_tower_title.png"), 40: shot("maker_tower.png"),
+                                           146: shot("maker_tower_end.png")},
+                    script={4: [start], 8: [tap(0, "a")], 12: [chosen], 16: [tap(1, "b")], 20: [placed],
+                            24: [tap(lambda game: game.battle.towers[0]["pos"], "c")], 28: [picked],
+                            110: [fought, drag], 116: [dragged], 126: [lost]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("tower play: it runs", r.frames == 150)
+    check("tower play: tap a pad, see a tower's reach, build it", seen.get("pad") and seen.get("shown")
+          and seen.get("built"), seen)
+    check("tower play: or choose one and tap where it goes", seen.get("placed"), seen)
+    check("tower play: tap a tower to upgrade it", seen.get("sel") and seen.get("level") == 2, seen)
+    check("tower play: the towers fight, and kills pay", seen.get("kills", 0) >= 1 and seen.get("paid", 0) >= 120, seen)
+    check("tower play: no script errors", seen.get("errors") == [], seen)
+    check("tower play: a drag looks round", seen.get("panned", 0) > 1, seen)
+    check("tower play: lost, played again and won", seen.get("over") == "lost" and seen.get("won") == "won"
+          and seen.get("stars") == {"The Gate Road": 3}, seen)
+    for name in ("maker_tower.png", "maker_tower_end.png"):
+        check(f"tower play: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_tower_mouse():
+    seen = {}
+
+    def start(view, g):
+        game = g["game"]
+        game.go(3)
+        _tower_ready(game)
+        game.keys.set_mode("mouse", save_it=False)
+        game.battle.gold = 900
+
+    def click(b=1):
+        def go(view, g):
+            game = g["game"]
+            x, y = seen["at"] = _at(game, *max(game.battle.pads, key=lambda p: -abs(p[0]) - abs(p[1])))
+            harness.mouse(view, "press", x, y, b=b)
+            harness.mouse(view, "release", x, y, b=b)
+        return go
+
+    def built(view, g):
+        game = g["game"]
+        seen["built"], seen["dist"] = [t["kind"] for t in game.battle.towers], game.dist
+        seen["held"] = game.pick
+        harness.mouse(view, "press", 480, 270, b=3)
+        harness.mouse(view, "release", 480, 270, b=3)
+        harness.mouse(view, "wheel", 480, 270, d=2)
+
+    def after(view, g):
+        game = g["game"]
+        seen["let_go"], seen["closer"], seen["wave"] = game.pick is None, game.dist < seen["dist"], game.battle.wave
+        seen["speed"], seen["x"] = game.speed, game.target[0]
+
+    def ended(view, g):
+        seen["moved"], seen["paused"] = g["game"].target[0] - seen["x"], g["game"].paused
+
+    harness.run(program("mouse_tower.py", PLAYTOWER % {"work": WORK, "name": "starling"}), frames=60, size=(960, 540),
+                save={58: shot("maker_tower_mouse.png")},
+                script={4: [start], 8: [("key", "3")], 12: [click()], 18: [built], 22: [("key", "space"), ("key", "f")],
+                        26: [after, ("keydown", "d")], 40: [("keyup", "d"), ("key", "p")], 44: [ended]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("tower mouse: 3 and a click build a mage, still in hand", seen.get("built") == ["mage"]
+          and seen.get("held") == "mage", seen)
+    check("tower mouse: right click lets go, the wheel zooms", seen.get("let_go") and seen.get("closer"), seen)
+    check("tower mouse: Space calls the wave, F is faster", seen.get("wave") == 1 and seen.get("speed") == 2, seen)
+    check("tower mouse: D looks right, P pauses", seen.get("moved", 0) > 1 and seen.get("paused"), seen)
+
+
+def test_saves_tower():
+    def look(game):
+        b = game.battle
+        return {"map": b.spec["name"], "gold": b.gold, "wave": b.wave, "lives": b.lives, "creeps": len(b.creeps),
+                "towers": [(t["kind"], t["level"], tuple(t["pos"]), t["mode"]) for t in b.towers],
+                "stars": dict(game.stars), "seen": game.flags["seen"]}
+
+    def change(game):
+        game.stars = {"The Gate Road": 2}
+        game.go(1)
+        _tower_ready(game)
+        b = game.battle
+        b.gold = 500
+        b.build("mage", b.pads[2])["mode"] = "strong"
+        b.build("spikes", b.path_cells[1])
+        b.next_wave()
+        b.step(4.0)
+        b.lives = 13
+        game.flags["seen"] = ["slime"]
+        return look(game)
+
+    _saved("starling", change, look, first=6, frames=8)
+
+
+def test_editor_tower():
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("starling", "starling")
+
+    def finger(ed, *cells):
+        """A finger over cells of the map, one after another."""
+        from andopy_gui import touch
+        d = ed.map_side
+        x0, y0, k = d._box(ed.frame_, d.plan()["n"])
+        pts = [(x0 + (c + 0.5) * k, y0 + (r + 0.5) * k) for c, r in cells]
+        t = touch.Finger(5, *pts[0], 0.0)
+        ed._down(t)
+        for t.x, t.y in pts[1:]:
+            ed._move(t)
+        t.down = False
+        ed._up(t)
+
+    def draw(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        seen["designer"] = d is not None and ed.map_side is d
+        ed.tab = "Maps"
+        d.sel = 1
+        d.plan()
+        d.brush = "path"
+        finger(ed, (0, 0), (0, 4), (6, 4), (3, 4), (3, 6))       # back three cells, then on
+        seen["path"] = d.spec["path"]
+        finger(ed, (3, 6), (3, 8))                                 # carried on from its end
+        seen["longer"] = d.spec["path"][-1] == [3, 8] and d.spec["path"][0] == [0, 0]
+        d.brush = "pad"
+        finger(ed, (5, 5), (6, 5), (0, 2))                         # (the last is the path: left alone)
+        k = d.plan()["kinds"]
+        seen["pads"] = (k[5][5], k[5][6], k[2][0], sorted(d.spec["ground"]))
+        d.spec["wave_list"] = [{"creeps": {"bat": 3}, "interval": 1.0, "hp_scale": 1.0}]
+
+    def undo(view, g):
+        ed = g["app"].editor
+        ed.map_side.spec["name"] = "Elsewhere"
+
+    def undone(view, g):
+        ed = g["app"].editor
+        ed.undo()
+        seen["undone"] = ed.map_side.spec["name"] == "Saltpan Crossing"
+
+    def play(view, g):
+        g["app"].editor.play(0, here=True)
+
+    def playing(view, g):
+        game = g["app"].editor.game
+        _tower_ready(game)
+        b = game.battle
+        seen["here"] = (game.index, b.waves, b.track.points[-1] == (-4.0, 16.0), game.slot)
+
+    def stop(view, g):
+        g["app"].editor.game.keys.tapped.add("escape")
+
+    def back(view, g):
+        ed = g["app"].editor
+        seen["back"] = ed.game is None and ed.region.enabled
+        seen["valid"] = proj.validate(ed.project.data)
+
+    harness.run(program("edit_tower.py", EDIT % {"games": os.path.join(WORK, "games_tower")}), frames=84,
+                size=(1000, 620),
+                save={28: shot("maker_tower_edit.png"), 60: shot("maker_tower_edit_play.png")},
+                script={5: [start], 15: [draw], 32: [undo], 44: [undone], 48: [play], 52: [playing], 64: [stop],
+                        72: [back]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("editor tower: it opens in its designer", seen.get("designer"), seen)
+    check("editor tower: a path is drawn, and shortened by going back",
+          seen.get("path") == [[0, r] for r in range(5)] + [[1, 4], [2, 4], [3, 4], [3, 5], [3, 6]], seen)
+    check("editor tower: and carried on from its end", seen.get("longer"), seen)
+    check("editor tower: pads are painted, but not over the path", seen.get("pads", ())[:3] == ("pad", "pad", "path")
+          and "0,2" not in seen["pads"][3], seen)
+    check("editor tower: undo", seen.get("undone"), seen)
+    check("editor tower: play here plays the drawn map, unsaved", seen.get("here") ==
+          (1, [{"creeps": {"bat": 3}, "interval": 1.0, "hp_scale": 1.0}], True, None), seen)
+    check("editor tower: Esc comes back to the editor", seen.get("back") and seen.get("valid") == [], seen)
+    for name in ("maker_tower_edit.png", "maker_tower_edit_play.png"):
+        check(f"editor tower: {name} is drawn", busy(shot(name)) > 10)
+
+
+# --------------------------------------------------------------------------- racing
+
+def _racing(**track):
+    d = proj.default_data("racing", "Race")
+    d["racing"] = {"tracks": [dict({"name": "One", "style": "kart", "seed": 3, "laps": 1}, **track)]}
+    return d, proj.racing_settings(d)
+
+
+def _meet(st, index=0, limit=400):
+    """A race the computer drives for the player, and how often each thing happened."""
+    from andopy_gui.maker import racing
+    m, seen = racing.Meet(st, index), {}
+    m.autoplay = True
+    while not m.over and m.time < limit:
+        m.step(1 / 60)
+        for what, _ in m.events:
+            seen[what] = seen.get(what, 0) + 1
+        m.events = []
+    return m, seen
+
+
+def test_racing_rules():
+    from andopy_gui.maker import racing
+    p = presets.make("larkspur")
+    check("racing: the preset is a valid project", proj.validate(p.data) == [], proj.validate(p.data))
+    d, st = _racing()
+    m, seen = _meet(st)
+    check("racing: five lights, the start, a lap and the flag", seen.get("lamp") == 5 and seen.get("go") == 1
+          and seen.get("lap") == 1 and seen.get("finish") == 1, seen)
+    check("racing: everybody finishes, and it's won or lost by place", m.over == ("won" if m.me.place <= 3 else "lost")
+          and all(r.finished for r in m.racers), [(r.name, r.finished) for r in m.racers])
+    pts = m.points()
+    check("racing: points by place", [pts[r.name] for r in m.standings()] == [10, 8, 6, 5, 4, 3], pts)
+    table = racing.season_table({"One": {"You": 6, "Ann": 10}, "Two": {"You": 10, "Ann": 6}, "Three": {"Bo": 1}})
+    check("racing: a season adds up, you first in a tie", table == [("You", 16), ("Ann", 16), ("Bo", 1)], table)
+    _, wet = _racing(weather="snow")
+    slow, _ = _meet(wet)
+    check("racing: snow makes a race slower", slow.standings()[0].finished > m.standings()[0].finished * 1.1,
+          (slow.standings()[0].finished, m.standings()[0].finished))
+    names = [[r["name"] for r in racing.rivals(st, st["tracks"][0], s)] for s in (0, 1)]
+    check("racing: the same rivals at every race", names[0] == names[1] and len(set(names[0])) == 5, names)
+
+    # by hand: the corners a seed gave make the same track, moved ones another, and bad ones say why
+    spec = st["tracks"][0]
+    was = racing.track(spec).length
+    racing.bake(spec)
+    check("racing: a track's corners make it again", abs(racing.track(spec).length - was) < was * 0.02,
+          (was, racing.track(spec).length))
+    check("racing: laid out by hand it's still valid", proj.validate(d) == [], proj.validate(d))
+    spec["corners"] = [[0, 0, 10], [100, 0, 10]]
+    check("racing: a bad layout says why", any("at least 3 corners" in e for e in proj.validate(d)), proj.validate(d))
+    spec.update(corners=None, style="motorway", pace="mad", laps=0)
+    bad = proj.validate(d)
+    check("racing: other mistakes are named", all(any(w in e for e in bad) for w in ("style", "pace", "laps")), bad)
+
+
+def _stage_ready(game):
+    if game.state == "loading":
+        while not game.loader.run():
+            pass
+        game._enter(game.loader.result)
+
+
+PLAYSTAGES = """
+import os
+from andopy_gui import gl, imgui
+from andopy_gui.maker import project, %(mod)s
+p = project.new(os.path.join(%(work)r, "%(name)s_play"), preset="%(name)s")
+view = gl.window(p.title)
+ui = imgui.Renderer(view)
+game = %(mod)s.%(cls)s(p, view, ui)
+gl.run(view, game.frame)
+"""
+
+
+def test_racing_play():
+    """Larkspur Cup: the title, the flyover skipped, driven by thumb and by keys, a win, and the next round open."""
+    seen = {}
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"] = game.state
+        game.slot.clear()
+        seen["locked"] = [game.unlocked(k) for k in range(4)]
+        game.go(0)
+
+    def ready(view, g):
+        game = g["game"]
+        _stage_ready(game)
+        seen["intro"] = game.intro is not None and not game.meet.started
+
+    def tap(view, g):
+        harness.touch(view, "down", 480, 200, 1)
+
+    def tapped(view, g):
+        harness.touch(view, "up", 480, 200, 1)
+
+    def lights(view, g):
+        game = g["game"]
+        seen["skipped"] = game.intro is None and tuple(game.cam.up) == (0.0, 1.0, 0.0)
+        for _ in range(600):
+            if not game.meet.started:
+                game.step(1 / 60)
+        harness.touch(view, "down", 860, 420, 2)                        # GAS
+
+    def drive(view, g):
+        game = g["game"]
+        for _ in range(90):
+            game.step(1 / 60)
+        seen["speed"], seen["pedals"] = game.meet.me.speed, game.pedals
+        game.view_k = 3                                                 # from the driver's seat
+        harness.touch(view, "up", 860, 420, 2)
+        game.keys.held.add("s")
+
+    def brake(view, g):
+        game = g["game"]
+        me = game.meet.me
+        seen["seat"] = (float(np.linalg.norm(game.cam.position - me.pos)) < 2.0, game.cam.fov)
+        game.keys.tapped.add("c")
+        game.controls(0.0)
+        seen["out"] = (game.view_k, game.cam.fov)
+        seen["brake"] = game.pedals[:2]
+        game.keys.held.discard("s")
+        seen["marks"] = sorted(game.scripts.errors)
+        game.meet.reset()
+        seen["reset"] = (game.meet.me.speed, abs(game.meet.me.lateral) < 0.5)
+        game.meet.autoplay = True
+
+    def finish(view, g):
+        game = g["game"]
+        me = game.meet.me
+        me.spec = dict(me.spec, vmax=me.spec["vmax"] * 1.3, accel=me.spec["accel"] * 2, grip=me.spec["grip"] * 1.6)
+        game.meet.helper = type(game.meet.helper)(game.meet.track, me, skill=2.5)
+        for _ in range(60 * 200):
+            if not game.over:
+                game.step(1 / 60)
+
+    def end(view, g):
+        game = g["game"]
+        seen["over"], seen["place"] = game.meet.over, game.meet.me.place
+        seen["stars"], seen["unlocked"] = dict(game.stars), game.unlocked(1)
+        seen["season"], seen["flags"] = game.table()[0], dict(game.flags)
+        seen["errors"] = list(game.scripts.errors)
+
+    r = harness.run(program("play_racing.py", PLAYSTAGES % {"work": WORK, "name": "larkspur", "mod": "racing_play",
+                                                            "cls": "Racing"}), frames=70, size=(960, 540),
+                    save={24: shot("maker_racing.png"), 32: shot("maker_racing_cockpit.png"),
+                          66: shot("maker_racing_end.png")},
+                    script={4: [go], 6: [ready], 12: [tap], 14: [tapped], 20: [lights], 26: [drive], 34: [brake],
+                            40: [finish], 60: [end]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen, r.error)
+    check("racing: it opens on its title, the first track open", seen.get("title") == "title"
+          and seen.get("locked") == [True, False, False, False], seen)
+    check("racing: a flight round the track, skipped with a tap, the camera level after",
+          seen.get("intro") and seen.get("skipped"), seen)
+    check("racing: GAS drives", seen.get("speed", 0) > 5 and seen["pedals"][0] == 1.0, seen)
+    check("racing: S brakes", seen.get("brake") == (0.0, 1.0), seen)
+    check("racing: reset stands on the track", seen.get("reset") == (0.0, True), seen)
+    check("racing: a win is worth three stars and opens the next", seen.get("over") == "won" and seen["place"] == 1
+          and seen["stars"] == {"Pocket Kartway": 3} and seen["unlocked"], seen)
+    check("racing: and leads the season", seen.get("season") == ("You", 10), seen)
+    check("racing: the scripts ran without errors", seen.get("errors") == [], seen)
+    check("racing: C steps from the driver's seat back to the chase view", seen.get("seat", (0,))[0]
+          and seen["seat"][1] == 70.0 and seen.get("out") == (0, 68), seen)
+    for name in ("maker_racing.png", "maker_racing_cockpit.png", "maker_racing_end.png"):
+        check(f"racing: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_saves_racing():
+    def look(game):
+        return {"stars": dict(game.stars), "table": game.table(), "races": game.races, "flags": dict(game.flags)}
+
+    def change(game):
+        game.stars = {"Pocket Kartway": 2}
+        game.season, game.races = {"Pocket Kartway": {"You": 8, "Thianae": 10}}, 3
+        game.flags["clean_laps"] = 4
+        return look(game)
+
+    _saved("larkspur", change, look, first=6, frames=8)
+
+
+def _drag(ed, *pts, up=True):
+    """A finger over the plane of an editor's canvas (maker.stages_edit.Canvas), one point after another."""
+    from andopy_gui import touch
+    d = ed.map_side
+    pts = [d.px(ed.frame_, *p) for p in pts]
+    t = touch.Finger(5, *pts[0], 0.0)
+    ed._down(t)
+    for t.x, t.y in pts[1:]:
+        ed._move(t)
+    t.down = False
+    ed._up(t)
+
+
+def test_editor_racing():
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("larkspur", "larkspur")
+
+    def draw(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        ed.tab = d.TAB
+        c = d.corners()[4][:2]
+        seen["seeded"] = d.spec["corners"] is None
+        _drag(ed, c, (c[0] + 4, c[1] + 3))
+        seen["moved"] = [round(b - a) for a, b in zip(c, d.spec["corners"][4][:2])]
+        seen["chosen"], n = d.corner, len(d.spec["corners"])
+        good = [list(c) for c in d.spec["corners"]]
+        _drag(ed, d.corners()[4][:2], d.corners()[0][:2])           # onto another corner: refused
+        seen["refused"] = d.spec["corners"] == good and "Not kept" in ed.msg
+        d.add_corner()
+        seen["added"] = (len(d.spec["corners"]) - n, d.corner)
+        d.remove_corner()
+        seen["removed"] = len(d.spec["corners"]) == n and d.corner is None
+        x, y = d.centre
+        _drag(ed, (x + 1, y + 1), (x + 21, y + 1))                    # nothing there: the view moves
+        seen["panned"] = round(d.centre[0] - x)
+        s = d.scale
+        d.wheel(2)
+        seen["zoomed"] = d.scale > s
+        d.corner = 4
+
+    def undo(view, g):
+        ed = g["app"].editor
+        ed.map_side.spec["laps"] = 9
+
+    def undone(view, g):
+        ed = g["app"].editor
+        ed.undo()
+        seen["undone"] = ed.map_side.spec["laps"] == 3 and ed.map_side.spec["corners"] is not None
+
+    def play(view, g):
+        g["app"].editor.play(0, here=True)
+
+    def playing(view, g):
+        game = g["app"].editor.game
+        _stage_ready(game)
+        spec = g["app"].editor.map_side.spec
+        seen["here"] = (game.index, game.intro, game.slot, game.meet.track.by_hand, len(game.meet.racers))
+        seen["same"] = game.meet.track.corners[4][:2] == spec["corners"][4][:2]
+
+    def stop(view, g):
+        g["app"].editor.game.keys.tapped.add("escape")
+
+    def back(view, g):
+        ed = g["app"].editor
+        seen["back"], seen["valid"] = ed.game is None and ed.region.enabled, proj.validate(ed.project.data)
+
+    harness.run(program("edit_racing.py", EDIT % {"games": os.path.join(WORK, "games_racing")}), frames=76,
+                size=(1000, 620), save={28: shot("maker_racing_edit.png")},
+                script={5: [start], 15: [draw], 32: [undo], 44: [undone], 48: [play], 52: [playing], 60: [stop],
+                        68: [back]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("editor racing: dragging a corner lays the track out by hand", seen.get("seeded")
+          and seen.get("moved") == [4, 3] and seen["chosen"] == 4, seen)
+    check("editor racing: a layout that can't be raced on isn't kept", seen.get("refused"), seen)
+    check("editor racing: corners are added and taken out", seen.get("added") == (1, 5) and seen["removed"], seen)
+    check("editor racing: the view pans and zooms", seen.get("panned") == -20 and seen["zoomed"], seen)
+    check("editor racing: a change can be undone", seen.get("undone"), seen)
+    check("editor racing: Play here races on it", seen.get("here") == (0, None, None, True, 6) and seen["same"], seen)
+    check("editor racing: and back, still valid", seen.get("back") and seen.get("valid") == [], seen)
+    check("editor racing: it's drawn", busy(shot("maker_racing_edit.png")) > 10)
+
+
+# --------------------------------------------------------------------------- platformer
+
+def _flat(width=30, **kw):
+    """A platformer project with one level of flat ground, and its settings."""
+    from andopy_gui.maker import platformer
+    d = proj.default_data("platformer", "Run")
+    d["platformer"] = {"levels": [dict({"name": "One"}, **kw)]}
+    st = proj.platformer_settings(d)
+    platformer.blank(st["levels"][0], width, 20)
+    return d, st, st["levels"][0]
+
+
+def _cell(spec, c, r, tile, inside=None):
+    spec["grid"][r] = spec["grid"][r][:c] + tile + spec["grid"][r][c + 1:]
+    if inside:
+        spec["blocks"][f"{c},{r}"] = inside
+
+
+def _run(st, seconds=1.0, until="", run=None, **held):
+    """A run (a new one, or on from run) with keys held: (run, the names of what happened)."""
+    from andopy_gui.maker import platformer
+    run = run or platformer.Run(st, 0)
+    seen = []
+    for _ in range(int(seconds * 60)):
+        run.step(1 / 60, **held)
+        seen += [e[0] for e in run.events]
+        run.events = []
+        if run.over or until and until in seen:
+            break
+    return run, seen
+
+
+def test_platformer_rules():
+    from andopy_gui.maker import platformer
+    p = presets.make("thistledown")
+    check("platformer: the preset is a valid project", proj.validate(p.data) == [], proj.validate(p.data))
+    levels = p.data["platformer"]["levels"]
+    check("platformer: its level by hand can be won", platformer.check(levels[0]) == "", platformer.check(levels[0]))
+    st = proj.platformer_settings(p.data)
+    won = {}
+    for k in (0, 1):
+        run = platformer.Run(st, k, bot=True)
+        run, seen = _run(st, 120, run=run)
+        won[k] = (run.over, run.stars(), "checkpoint" in seen)
+    check("platformer: the planner plays them to the goal", all(w[0] == "won" and w[1] >= 1 and w[2]
+                                                               for w in won.values()), won)
+    spec = levels[1]
+    before = platformer.level(spec)
+    platformer.bake(spec)
+    after = platformer.level(spec)
+    check("platformer: laid out by hand a level stays as it was", before.grid == after.grid
+          and before.blocks == after.blocks and len(before.entities) == len(after.entities))
+
+    # what's met on flat ground (ground at row 16): coins, blocks, foes, spikes, water, falling, the time
+    d, st, spec = _flat()
+    spec["things"] += [{"kind": "coin", "x": 5.5, "y": 15.5}, {"kind": "gem", "x": 6.5, "y": 15.5}]
+    run, seen = _run(st, 6, move=1)
+    check("platformer: coins, a gem and the goal", run.over == "won" and run.got["coins"] == 1 and run.stars() == 3
+          and seen == ["coin", "gem", "won"], (seen, run.got))
+    _cell(spec, 2, 12, "$", "shield")
+    run, seen = _run(st, 1.2, jump=True)
+    check("platformer: a bonus block gives a shield", "bump" in seen and run.items, seen)
+    run.body.y = 12.0                                         # (on top of the block, where it hangs)
+    run, seen = _run(st, 0.1, run=run)
+    check("platformer: which is picked up", run.shield and "item" in seen, seen)
+    run.safe = 0.0
+    run.hurt("test")
+    check("platformer: and takes a hit", not run.shield and run.hearts == 3 and run.safe > 1)
+    spec["things"].append({"kind": "foe", "type": "walker", "x": 9.5, "y": 16.0})
+    run = platformer.Run(st, 0)
+    run.safe = 0.0                                             # (the first second is safe)
+    run, seen = _run(st, 4, "hurt", run=run, move=1)
+    check("platformer: walking into a foe hurts", "hurt" in seen and run.hearts == 2, seen)
+    run = platformer.Run(st, 0)
+    run.body.x, run.body.y, run.body.vy, run.body.on_ground = run.foes[0].x, 13.0, 5.0, False
+    run, seen = _run(st, 1, "stomp", run=run)
+    check("platformer: landing on one beats it", "stomp" in seen and run.got["foes"] == 1 and run.hearts == 3, seen)
+    st["lives"] = 2
+    for r in range(16, 20):
+        for c in range(12, 18):
+            _cell(spec, c, r, "w" if r else ".")
+    spec["things"] = [e for e in spec["things"] if e["kind"] != "foe"]
+    spec["things"].append({"kind": "checkpoint", "x": 9.5, "y": 16.0})
+    run, seen = _run(st, 5, "back", move=1)
+    check("platformer: water costs a life, and back to the checkpoint", run.lives == 1 and "splash" in seen
+          and run.respawn == (9.5, 16.0) and abs(run.body.x - 9.5) < 1, (seen, run.lives, run.respawn))
+    keep = json.loads(json.dumps(run.state()))
+    again = platformer.Run(st, 0)
+    check("platformer: a run carries on from its state", again.load(keep) and again.lives == 1
+          and again.respawn == (9.5, 16.0) and again.state() == run.state(), keep)
+    run, seen = _run(st, 5, run=run, move=1)
+    check("platformer: the last life ends it", run.over == "lost" and run.stars() == 0, seen)
+    check("platformer: a pool too wide to jump can't be won", "can't be reached" in platformer.check(spec),
+          platformer.check(spec))
+    spec["time"] = 2
+    run, seen = _run(st, 5)
+    check("platformer: out of time", run.over == "lost" and run.time < 2.1, run.time)
+    check("platformer: a changed level isn't carried on", not again.load(dict(keep, key="other")))
+
+    platformer.resize(spec, 40)
+    goal = [e for e in spec["things"] if e["kind"] == "goal"][0]
+    check("platformer: made longer, the goal goes with the end", len(spec["grid"][0]) == 40 and goal["x"] == 37.5)
+    spec["things"] = [e for e in spec["things"] if e["kind"] != "goal"] + [{"kind": "decor", "x": 3.5, "y": 16.0,
+                                                                          "name": "lamp"}]
+    check("platformer: mistakes are named", any("no decor 'lamp'" in e for e in proj.validate(d)), proj.validate(d))
+    spec["things"].pop()
+    check("platformer: a goal is needed", any("needs one goal" in e for e in proj.validate(d)), proj.validate(d))
+
+
+def test_platformer_play():
+    """Thistledown Trail: run by touch and by keys, hearts and pauses, a win by the planner, and the next open."""
+    seen = {}
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"] = game.state
+        game.slot.clear()
+        game.go(0)
+
+    def ready(view, g):
+        game = g["game"]
+        _stage_ready(game)
+        seen["x"] = game.run.body.x
+        harness.touch(view, "down", 170, 460, 1)                        # right
+
+    def ran(view, g):
+        game = g["game"]
+        for _ in range(20):
+            game.step(1 / 60)
+        seen["ran"] = game.run.body.x
+        harness.touch(view, "up", 170, 460, 1)
+        harness.touch(view, "down", 860, 440, 2)                        # JUMP
+
+    def jumped(view, g):
+        game = g["game"]
+        seen["jumped"] = game.want[1] and game.run.body.y
+        harness.touch(view, "up", 860, 440, 2)
+        game.keys.held.add("a")
+
+    def back(view, g):
+        game = g["game"]
+        seen["left"] = game.want[0]
+        game.keys.held.discard("a")
+        game.keys.tapped.add("p")
+
+    def paused(view, g):
+        game = g["game"]
+        seen["paused"] = game.paused
+        t = game.run.time
+        game.step(0.1)
+        seen["still"] = game.run.time == t
+        game.paused = False
+        game.run.safe = 0.0
+        game.run.hurt("test")
+
+    def watch(view, g):
+        game = g["game"]
+        seen["hearts"] = game.run.hearts
+        game.watch = True
+        game.go(0)
+        _stage_ready(game)
+        game.step(0.05)
+        for _ in range(60 * 60):
+            if not game.over:
+                game.step(1 / 60)
+
+    def end(view, g):
+        game = g["game"]
+        seen["over"], seen["stars"], seen["open"] = game.run.over, dict(game.stars), game.unlocked(1)
+        seen["saved"] = game.slot.read()["stars"]
+        seen["told"], seen["errors"] = game.flags.get("told"), list(game.scripts.errors)
+
+    r = harness.run(program("play_platformer.py", PLAYSTAGES % {
+        "work": WORK, "name": "thistledown", "mod": "platformer_play", "cls": "Platformer"}), frames=66,
+        size=(960, 540), save={18: shot("maker_platformer.png"), 62: shot("maker_platformer_end.png")},
+        script={4: [go], 6: [ready], 12: [ran], 16: [jumped], 22: [back], 28: [paused], 34: [watch], 56: [end]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen, r.error)
+    check("platformer: it opens on its title", seen.get("title") == "title", seen)
+    check("platformer: the right button runs", seen.get("ran", 0) > seen.get("x", 99) + 1, seen)
+    check("platformer: JUMP jumps", seen.get("jumped") and seen["jumped"] < 16, seen)
+    check("platformer: A runs left", seen.get("left") == -1, seen)
+    check("platformer: P pauses", seen.get("paused") and seen.get("still"), seen)
+    check("platformer: a knock costs a heart", seen.get("hearts") == 2, seen)
+    check("platformer: the goal opens the next, and is saved", seen.get("over") == "won" and seen["open"]
+          and seen["saved"] == seen["stars"] == {"First Steps": seen["stars"].get("First Steps", 0)}, seen)
+    check("platformer: the scripts ran without errors", seen.get("told") and seen.get("errors") == [], seen)
+    for name in ("maker_platformer.png", "maker_platformer_end.png"):
+        check(f"platformer: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_saves_platformer():
+    def look(game):
+        run = game.run
+        return {"level": run.spec["name"], "lives": run.lives, "respawn": tuple(run.respawn), "got": dict(run.got),
+                "coins": len(run.coins), "bricks": sum(r.count("B") for r in run.level.grid),
+                "stars": dict(game.stars), "told": game.flags.get("told")}
+
+    def change(game):
+        run = game.run
+        run.lives, run.got["coins"] = 3, 2
+        run.coins = run.coins[2:]
+        run.level.hit_block(27, 12)
+        cp = run.checkpoints[0]
+        cp["reached"], run.respawn = True, (cp["x"], cp["y"])
+        game.stars, game.flags["told"] = {"Hollow Way": 1}, True
+        return look(game)
+
+    _saved("thistledown", change, look, first=6, frames=8)
+
+
+def test_editor_platformer():
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("thistledown", "thistledown")
+
+    def draw(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        ed.tab = d.TAB
+        spec = d.spec
+        d.brush = "X"
+        _drag(ed, (4.5, 12.5), (5.5, 12.5), (6.5, 12.5))
+        seen["row"] = spec["grid"][12][3:8]
+        d.brush = "$"
+        _drag(ed, (9.5, 12.5))
+        seen["bonus"] = spec["blocks"].get("9,12")
+        d.brush = "."
+        _drag(ed, (9.5, 12.5), (8.5, 15.5))                          # the bonus block, then a coin
+        seen["cleared"] = ("9,12" not in spec["blocks"] and spec["grid"][12][9] == "."
+                           and not any(e["kind"] == "coin" and e["x"] == 8.5 for e in spec["things"]))
+        d.brush, d.foe = "foe", "hopper"
+        _drag(ed, (24.5, 15.5))
+        foe = spec["things"][d.pick]
+        seen["foe"] = (foe["type"], foe["x"], foe["y"])
+        d.brush = "look"
+        _drag(ed, (24.5, 15.5), (25.5, 15.5))                        # the picked one moves
+        seen["foe moved"] = foe["x"]
+        d.brush = "goal"
+        _drag(ed, (76.5, 15.5))
+        seen["goals"] = [e["x"] for e in spec["things"] if e["kind"] == "goal"]
+        d.brush = "look"
+        x = d.centre[0]
+        d.pick = None
+        _drag(ed, (30.5, 5.5), (25.5, 5.5))
+        seen["panned"] = round(d.centre[0] - x)
+
+    def wait(view, g):
+        """The level is tried off to the side: given time, it says there's a way."""
+        import time
+        d = g["app"].editor.map_side
+        g["app"].editor.t += 5
+        end = time.time() + 40
+        while d.way() is None and time.time() < end:
+            time.sleep(0.05)
+        seen["way"] = len(d.way() or [])
+
+    def second(view, g):
+        """A level still from its seed is laid out by hand by painting on it."""
+        import time
+        d = g["app"].editor.map_side
+        d.sel = 1
+        d.chosen()
+        end = time.time() + 40
+        while not d.ready and time.time() < end:
+            time.sleep(0.05)
+
+    def painted(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        seen["seeded"] = d.spec["grid"] is None
+        d.brush = "="
+        _drag(ed, (20.5, 4.5))
+        seen["by hand"] = d.spec["grid"] is not None and d.spec["grid"][4][20] == "="
+
+    def undone(view, g):
+        ed = g["app"].editor
+        ed.undo()
+        seen["undone"] = ed.map_side.spec["grid"] is None
+        ed.map_side.sel = 0
+
+    def play(view, g):
+        g["app"].editor.play(0, here=True)
+
+    def playing(view, g):
+        game = g["app"].editor.game
+        _stage_ready(game)
+        seen["here"] = (game.index, game.slot, "".join(game.run.level.grid[12][3:8]), len(game.run.foes))
+
+    def stop(view, g):
+        g["app"].editor.game.keys.tapped.add("escape")
+
+    def back(view, g):
+        ed = g["app"].editor
+        seen["back"], seen["valid"] = ed.game is None and ed.region.enabled, proj.validate(ed.project.data)
+
+    harness.run(program("edit_platformer.py", EDIT % {"games": os.path.join(WORK, "games_platformer")}), frames=110,
+                size=(1100, 620),
+                save={34: shot("maker_platformer_edit.png"), 52: shot("maker_platformer_edit2.png")},
+                script={5: [start], 15: [draw], 24: [wait], 38: [second], 44: [painted], 74: [undone], 80: [play],
+                        84: [playing], 92: [stop], 100: [back]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("editor platformer: tiles are painted along a drag", seen.get("row") == ".XXX.", seen)
+    check("editor platformer: a bonus block holds a coin; Clear takes blocks and things", seen.get("bonus") == "coin"
+          and seen.get("cleared"), seen)
+    check("editor platformer: a foe is put down and dragged", seen.get("foe") == ("hopper", 24.5, 16.0)
+          and seen["foe moved"] == 25.5, seen)
+    check("editor platformer: there's one goal, and it moves", seen.get("goals") == [76.5], seen)
+    check("editor platformer: the view pans", seen.get("panned") == 5, seen)
+    check("editor platformer: the level is tried, and a way found", seen.get("way", 0) > 5, seen)
+    check("editor platformer: painting lays a seed's level out by hand", seen.get("seeded")
+          and seen.get("by hand"), seen)
+    check("editor platformer: which can be undone", seen.get("undone"), seen)
+    check("editor platformer: Play here plays it", seen.get("here", ())[:3] == (0, None, ".XXX."), seen)
+    check("editor platformer: and back, still valid", seen.get("back") and seen.get("valid") == [], seen)
+    for name in ("maker_platformer_edit.png", "maker_platformer_edit2.png"):
+        check(f"editor platformer: {name} is drawn", busy(shot(name)) > 10)
+
+
+# --------------------------------------------------------------------------- titans
+
+def _pictured(ask):
+    """Waits for a picture an editor makes off to the side."""
+    until = time.time() + 60
+    while ask() is None and time.time() < until:
+        time.sleep(0.02)
+
+
+def _titan(**mission):
+    d = proj.default_data("titan", "Titan")
+    d["titan"] = {"missions": [dict({"name": "One", "seed": 3}, **mission)]}
+    return d, proj.titan_settings(d)
+
+
+def _fight(st, limit=600):
+    """A mission fought by the computer: (the battle, how often each thing happened)."""
+    from andopy_gui.maker import titan
+    b, seen = titan.Battle(titan.mission(st, 0)), {}
+    while not b.over and b.time < limit:
+        b.step(1 / 30, **b.helper())
+        for what, _ in b.events:
+            seen[what] = seen.get(what, 0) + 1
+        b.events.clear()
+    return b, seen
+
+
+def test_titan_rules():
+    from andopy_gui.maker import titan
+    p = presets.make("stonewake")
+    check("titans: the preset is a valid project", proj.validate(p.data) == [], proj.validate(p.data))
+    d, st = _titan(waves=2)
+    b, seen = _fight(st)
+    check("titans: the computer beats two waves", b.over == "won" and seen.get("wave") == 2 and seen.get("clear") == 2
+          and seen.get("kill") == b.kills, (b.over, seen))
+    _, st = _titan(goal="reach", count=2, waves=0)
+    b, seen = _fight(st)
+    check("titans: it walks to every mark", b.over == "won" and seen.get("mark") == 2, (b.over, seen))
+    _, st = _titan(goal="destroy", count=2, waves=0)
+    b, seen = _fight(st)
+    check("titans: it destroys the bunkers", b.over == "won" and b.kills == 2 and not b.alive("bunker"), (b.over, seen))
+    _, st = _titan(goal="defend", waves=1)
+    b = titan.Battle(titan.mission(st, 0))
+    while not b.over and b.time < 1500:
+        b.step(1 / 15)
+        b.events.clear()
+    check("titans: left alone, it's lost", b.over == "lost", (b.over, b.time, b.base_health, b.hull))
+
+    # the player's right is the way +x goes when facing -z
+    b = titan.Battle(titan.mission(_titan(waves=1)[1], 0))
+    was = b.heading
+    for _ in range(60):
+        b.step(1 / 30, turn=1.0)
+    check("titans: right turns right", -60 < (b.heading - was + 180) % 360 - 180 < -5, (was, b.heading))
+    x, z, (fx, fz) = b.x, b.z, b.forward()
+    for _ in range(60):
+        b.step(1 / 30, ahead=1.0)
+    check("titans: forward goes forward", (b.x - x) * fx + (b.z - z) * fz > 10, (x, z, b.x, b.z))
+
+    # by hand, and mistakes
+    d, st = _titan(goal="reach", marks=[[300, 0], [300, 400]], start=[0, 0, 90], wave_list=[{"tank": 2}])
+    b = titan.Battle(titan.mission(st, 0))
+    check("titans: places and waves by hand", b.marks == [(300, 0), (300, 400)] and (b.x, b.z, b.heading) == (0, 0, 90)
+          and b.waves == [{"tank": 2}] and proj.validate(d) == [], (b.marks, b.waves, proj.validate(d)))
+    s = json.loads(json.dumps(b.snapshot()))
+    check("titans: a fight is only carried on in its own mission", s["key"] == titan.key(titan.mission(st, 0)), s)
+    d["titan"]["missions"][0].update(titan="colossus", land="the moon", goal="sleep", wave_list=[{"duck": 1}])
+    bad = proj.validate(d)
+    check("titans: mistakes are named", all(any(w in e for e in bad) for w in ("titan", "land", "goal", "wave")), bad)
+
+
+def test_titan_play():
+    """Stonewake March: aboard first, then the chair; turning by thumb, firing by key, the bridge; and a win."""
+    seen = {}
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"] = game.state
+        game.slot.clear()
+        seen["locked"] = [game.unlocked(k) for k in range(5)]
+        game.go(0)
+
+    def ready(view, g):
+        _stage_ready(g["game"])
+
+    def aboard(view, g):
+        game = g["game"]
+        seen["aboard"] = (game.aboard, game.battle.time)
+        game.deck_game.on_seat(None)
+
+    def turn(view, g):
+        game = g["game"]
+        seen["seated"], seen["heading"] = not game.aboard, game.battle.heading
+        harness.touch(view, "down", 150, 420, 1)
+        harness.touch(view, "move", 215, 420, 1)                    # the thumb to the right
+
+    def fire(view, g):
+        game = g["game"]
+        seen["turned"] = (game.battle.heading - seen["heading"] + 180) % 360 - 180
+        harness.touch(view, "up", 215, 420, 1)
+        e = game.battle.spawn("tank", *(p + 400 * d for p, d in zip((game.battle.x, game.battle.z),
+                                                                    game.battle.forward())))
+        e.health = 0.5
+        game.keys.held.add("space")
+
+    def bridge(view, g):
+        game = g["game"]
+        for _ in range(120):
+            game.step(1 / 60)
+        game.keys.held.discard("space")
+        seen["kills"], seen["flags"] = game.battle.kills, dict(game.flags)
+        game.keys.tapped.add("v")
+
+    def finish(view, g):
+        game = g["game"]
+        seen["view"] = game.field.view_k
+        b = game.battle
+        for _ in range(30 * 400):
+            if b.over:
+                break
+            b.step(1 / 30, **b.helper())
+            b.events.clear()
+
+    def end(view, g):
+        game = g["game"]
+        seen["over"], seen["stars"], seen["next"] = game.battle.over, dict(game.stars), game.unlocked(1)
+        seen["errors"] = list(game.scripts.errors)
+
+    r = harness.run(program("play_titan.py", PLAYSTAGES % {"work": WORK, "name": "stonewake", "mod": "titan_war",
+                                                           "cls": "TitanWar"}), frames=130, size=(960, 540),
+                    save={2: shot("maker_titanwar_title.png"), 26: shot("maker_titanwar_decks.png"),
+                          52: shot("maker_titanwar.png"), 90: shot("maker_titanwar_bridge.png"),
+                          128: shot("maker_titanwar_end.png")},
+                    script={4: [go], 6: [ready], 28: [aboard], 34: [turn], 54: [fire], 78: [bridge], 92: [finish],
+                            120: [end]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen, r.error)
+    check("titans: it opens on its title, the first mission open", seen.get("title") == "title"
+          and seen.get("locked") == [True] + [False] * 4, seen)
+    check("titans: the first mission starts aboard, and waits", seen.get("aboard") == (True, 0.0), seen)
+    check("titans: the chair gives you the titan", seen.get("seated"), seen)
+    check("titans: the thumb to the right turns it right", seen.get("turned", 0) < -0.5, seen)
+    check("titans: Space fires, and the script counts", seen.get("kills") == 1 and seen["flags"].get("felled") == 1,
+          seen)
+    check("titans: V is the view from the bridge", seen.get("view") == 1, seen)
+    check("titans: a win gives stars and opens the next", seen.get("over") == "won"
+          and seen["stars"].get("Walking the Bounds", 0) >= 1 and seen["next"], seen)
+    check("titans: the scripts ran without errors", seen.get("errors") == [], seen)
+    for name in ("maker_titanwar_decks.png", "maker_titanwar.png", "maker_titanwar_bridge.png",
+                 "maker_titanwar_end.png"):
+        check(f"titans: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_saves_titan():
+    def look(game):
+        b = game.battle
+        return {"stars": dict(game.stars), "wave": b.wave, "kills": b.kills, "hull": b.hull,
+                "at": (round(b.x), round(b.z)), "index": game.index}
+
+    def change(game):
+        game.stars = {"Walking the Bounds": 3, "The Lights of Stonewake": 2}
+        game.go(3)
+        _stage_ready(game)
+        b = game.battle
+        b.wave, b.kills, b.hull, b.x, b.z, b.foes = 1, 4, 61.0, 120.0, -80.0, []
+        return look(game)
+
+    _saved("stonewake", change, look, first=6, frames=8)
+
+
+def test_editor_titan():
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("stonewake", "stonewake")
+
+    def draw(view, g):
+        from andopy_gui.maker import titan
+        ed = g["app"].editor
+        d = ed.map_side
+        ed.tab = d.TAB
+        _pictured(d.ground)
+        d._set_count(d.spec, 4)
+        was = d.places()
+        mark = was["marks"][1]
+        spot = (mark[0] * 0.8, mark[1] * 0.8)
+        _drag(ed, mark, spot)
+        seen["mark"] = [round(a - b) for a, b in zip(d.spec["marks"][1], spot)]
+        at = d.places()["start"]
+        _drag(ed, d._nose(at), (at[0] - 400, at[1]))
+        seen["turned"] = d.spec["start"][2]
+        _drag(ed, at[:2], (at[0] + 200, at[1] + 100))
+        seen["start"] = [a - b for a, b in zip(d.spec["start"], at)][:2]
+        seen["others"] = d.places()["marks"][0] == was["marks"][0]
+        d.spec["wave_list"].append({"bomber": 2})
+        seen["battle"] = len(titan.Battle(titan.mission(d.st, 0)).marks)
+
+    def play(view, g):
+        g["app"].editor.play(0, here=True)
+
+    def playing(view, g):
+        game = g["app"].editor.game
+        _stage_ready(game)
+        seen["here"] = (game.index, len(game.battle.marks), len(game.battle.waves), game.slot)
+
+    def stop(view, g):
+        game = g["app"].editor.game
+        if game.aboard:
+            game.sit()
+        game.keys.tapped.add("escape")
+
+    def back(view, g):
+        ed = g["app"].editor
+        seen["back"], seen["valid"] = ed.game is None and ed.region.enabled, proj.validate(ed.project.data)
+        ed.map_side.sel = 1
+        ed.map_side.chosen()
+        _pictured(ed.map_side.ground)
+
+    harness.run(program("edit_titan.py", EDIT % {"games": os.path.join(WORK, "games_titan")}), frames=120,
+                size=(1000, 620), save={48: shot("maker_titan_edit.png"), 118: shot("maker_titan_edit2.png")},
+                script={5: [start], 15: [draw], 50: [play], 54: [playing], 66: [stop], 76: [back]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("editor titan: a mark is dragged", seen.get("mark") == [0, 0], seen)
+    check("editor titan: the titan's turned and moved, the marks stay", seen.get("turned") == 270
+          and seen["start"] == [200, 100] and seen["others"], seen)
+    check("editor titan: Play here plays it", seen.get("here") == (0, 4, 2, None) and seen["battle"] == 4, seen)
+    check("editor titan: and back, still valid", seen.get("back") and seen.get("valid") == [], seen)
+    for name in ("maker_titan_edit.png", "maker_titan_edit2.png"):
+        check(f"editor titan: {name} is drawn", busy(shot(name)) > 10)
+
+
+# --------------------------------------------------------------------------- planes and boats
+
+def _voyage(**trip):
+    d = proj.default_data("voyage", "Voyage")
+    d["voyage"] = {"trips": [dict({"name": "One", "seed": 2, "sea": 1}, **trip)]}
+    return d, proj.voyage_settings(d)
+
+
+def _go(st, limit=900):
+    """A trip made by the computer: (the trip, how often each thing happened)."""
+    from andopy_gui.maker import voyage
+    t, seen = voyage.Trip(st, 0), {}
+    while not t.over and t.time < limit:
+        t.step(1 / 30, t.helper())
+        for what, _ in t.events:
+            seen[what] = seen.get(what, 0) + 1
+        t.events.clear()
+    return t, seen
+
+
+def test_voyage_rules():
+    from andopy_gui.maker import voyage
+    p = presets.make("tamarisk")
+    check("voyage: the preset is a valid project", proj.validate(p.data) == [], proj.validate(p.data))
+    for kind, goal, what, n in (("rib", "deliver", "delivered", 2), ("floatplane", "deliver", "delivered", 2),
+                                ("highwing", "deliver", "delivered", 2), ("light_heli", "rescue", "aboard", 2),
+                                ("dinghy", "course", "gate", 6), ("fighter", "course", "gate", 8)):
+        d, st = _voyage(craft=kind, goal=goal, count=n)
+        t, seen = _go(st)
+        check(f"voyage: a {kind} makes its trip ({goal})", t.over == "won" and t.missed < 2
+              and seen.get(what, 0) + t.missed == n and t.mishaps == 0 and proj.validate(d) == [],
+              (t.over, seen, proj.validate(d)))
+        if kind in ("floatplane", "highwing"):
+            check(f"voyage: a {kind} takes off and lands each time", seen.get("takeoff") == 2
+                  and seen.get("touchdown", 0) >= 2, seen)
+    _, st = _voyage(craft="jetski", goal="course", count=5, rivals=3, pace="hard")
+    t = voyage.Trip(st, 0)
+    while t.time < 200 and not all(r.done for r in t.rivals):
+        t.step(1 / 30)                                              # you stay at the start
+    check("voyage: the rivals get round without you", all(r.done for r in t.rivals) and t.standing == 4,
+          [r.done for r in t.rivals])
+    _, st = _voyage(craft="rib", goal="deliver", time=20)
+    t = voyage.Trip(st, 0)
+    while t.time < 60 and not t.over:
+        t.step(1 / 30)
+    check("voyage: out of time is lost", t.over == "lost", (t.over, t.time))
+
+    # which way the controls go: + is the player's right, headings grow to the left
+    for kind in ("rib", "fighter", "light_heli"):
+        _, st = _voyage(craft=kind, goal="course", count=5)
+        t = voyage.Trip(st, 0)
+        for _ in range(150):                                        # under way first
+            t.step(1 / 30, t.helper())
+        out = t.levers(1 / 30, stick=(1.0, 0.0))
+        way = [out.get(k, 0.0) for k in (("rudder",) if kind == "rib" else ("roll",))]
+        was = t.heading()
+        for _ in range(45 if kind != "light_heli" else 1):
+            t.step(1 / 30, t.levers(1 / 30, stick=(1.0, 0.0)))
+        turned = (t.heading() - was + 180) % 360 - 180
+        check(f"voyage: a {kind}'s stick to the right goes right", way[0] < 0 and (kind == "light_heli" or turned < -3),
+              (way, turned))
+    _, st = _voyage(craft="fighter", goal="course", count=5)
+    t = voyage.Trip(st, 0)
+    high = t.me.pos[1]
+    for _ in range(60):
+        t.step(1 / 30, t.levers(1 / 30, stick=(0.0, 1.0), power=1.0))
+    check("voyage: stick up climbs", t.me.pos[1] > high + 5, (high, t.me.pos[1]))
+
+    # by hand, saved and mistaken
+    d, st = _voyage(craft="rib", goal="course", places=[[400, 0]], gates=[[0, 0, 0], [0, 90, 0], [-60, 160, 0]])
+    t = voyage.Trip(st, 0)
+    check("voyage: islands and gates by hand", len(t.islands) == 1 and len(t.gates) == 3 and t.begin[1] < 0
+          and proj.validate(d) == [], (t.gates, t.begin, proj.validate(d)))
+    a, b = _voyage(craft="rib", goal="deliver", count=3)[1], None
+    t, seen = _go(a, limit=1)
+    while t.done < 1:
+        t.step(1 / 30, t.helper())
+    b = voyage.Trip(a, 0)
+    b.restore(json.loads(json.dumps(t.snapshot())))
+    check("voyage: a trip is carried on from its last island", (b.done, b.home) == (1, t.jobs[0]["to"])
+          and math.dist(b.pos(), t.pos()) < 60, (b.done, b.home, b.pos(), t.pos()))
+    d["voyage"]["trips"][0].update(craft="bathtub", sea=9, gates=[[0, 0]], pace="mad")
+    bad = proj.validate(d)
+    check("voyage: mistakes are named", all(any(w in e for e in bad) for w in ("craft", "sea", "gates", "pace")), bad)
+    d["voyage"]["trips"][0].update(craft="airliner", goal="rescue")
+    check("voyage: an airliner can't pick people up", any("goal" in e for e in proj.validate(d)), proj.validate(d))
+
+
+def test_voyage_play():
+    """Tamarisk Mail: the count-in, a boat by thumb and keys, its views; the course won; then AUTO in the floatplane."""
+    seen = {}
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"] = game.state
+        game.slot.clear()
+        seen["locked"] = [game.unlocked(k) for k in range(6)]
+        game.go(0)
+
+    def ready(view, g):
+        game = g["game"]
+        _stage_ready(game)
+        seen["count"] = game.count
+
+    def off(view, g):
+        game = g["game"]
+        seen["waits"] = game.trip.time
+        game.count = 0.01
+        game.keys.held.add("w")
+
+    def steer(view, g):
+        game = g["game"]
+        for _ in range(90):
+            game.step(1 / 60)
+        seen["speed"], seen["heading"] = game.trip.me.speed, game.trip.heading()
+        seen["auto"] = game.can_auto
+        harness.touch(view, "down", 150, 420, 1)
+        harness.touch(view, "move", 215, 420, 1)                    # the thumb to the right
+
+    def steered(view, g):
+        game = g["game"]
+        seen["turned"] = (game.trip.heading() - seen["heading"] + 180) % 360 - 180
+        harness.touch(view, "up", 215, 420, 1)
+        game.keys.held.discard("w")
+        for _ in range(3):
+            game.world.next_view()                                  # from the seat
+
+    def home(view, g):
+        game = g["game"]
+        t = game.trip
+        seen["inside"] = game.world.inside
+        game.levers = lambda dt: t.helper()                         # the computer steers for you
+        for _ in range(60 * 200):
+            if game.ended:
+                break
+            game.step(1 / 60)
+        seen["over"], seen["stars"], seen["next"] = t.over, dict(game.stars), game.unlocked(1)
+        del game.levers
+
+    def fly(view, g):
+        game = g["game"]
+        game.go(1)
+
+    def flying(view, g):
+        game = g["game"]
+        _stage_ready(game)
+        seen["job"] = game.goal_words()
+        game.keys.tapped.add("t")
+
+    def lifted(view, g):
+        game = g["game"]
+        t = game.trip
+        seen["on auto"] = t.auto
+        for _ in range(60 * 200):
+            if not t.auto:                                          # it hands back close by, low and slow
+                break
+            game.step(1 / 60)
+        seen["handed"] = (t.me.pos[1], t.me.speed / t.about["stall"], math.dist(t.pos()[::2], t.bound_for().berth))
+        game.levers = lambda dt: t.helper()
+        for _ in range(60 * 200):
+            if t.done:
+                break
+            game.step(1 / 60)
+        del game.levers
+        game.keys.tapped.add("t")
+        game.controls(0.0)
+        seen["done"], seen["flags"] = game.trip.done, dict(game.flags)
+        for _ in range(60 * 45):
+            game.step(1 / 60)
+
+    def hands(view, g):
+        game = g["game"]
+        seen["high"] = game.trip.me.pos[1]
+        game.keys.held.add("right")
+
+    def end(view, g):
+        game = g["game"]
+        seen["hands"], seen["roll"] = not game.trip.auto, game.trip.me.roll
+        seen["errors"] = list(game.scripts.errors)
+
+    r = harness.run(program("play_voyage.py", PLAYSTAGES % {"work": WORK, "name": "tamarisk", "mod": "voyage_play",
+                                                            "cls": "Voyages"}), frames=130, size=(960, 540),
+                    save={2: shot("maker_voyage_title.png"), 14: shot("maker_voyage_start.png"),
+                          44: shot("maker_voyage_seat.png"), 58: shot("maker_voyage_end.png"),
+                          106: shot("maker_voyage_air.png")},
+                    script={4: [go], 6: [ready], 18: [off], 22: [steer], 38: [steered], 46: [home], 60: [fly],
+                            64: [flying], 72: [lifted], 108: [hands], 126: [end]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen, r.error)
+    check("voyage: it opens on its title, the first trip open", seen.get("title") == "title"
+          and seen.get("locked") == [True] + [False] * 5, seen)
+    check("voyage: a course is counted in", seen.get("count", 0) > 2 and seen.get("waits") == 0.0, seen)
+    check("voyage: W opens the throttle, the thumb to the right turns right", seen.get("speed", 0) > 2
+          and seen.get("turned", 0) < -2, seen)
+    check("voyage: no AUTO on a course", seen.get("auto") is False, seen)
+    check("voyage: V as far as her own seat", seen.get("inside"), seen)
+    check("voyage: the course won opens the next", seen.get("over") == "won"
+          and seen["stars"].get("Harbour Test", 0) >= 1 and seen["next"], seen)
+    check("voyage: AUTO hands back near the island, low and slow", seen.get("on auto") and seen["handed"][0] < 90
+          and seen["handed"][1] < 2.0 and seen["handed"][2] < 500, seen)
+    check("voyage: the post is flown there", seen.get("done") == 1
+          and seen["flags"].get("delivered") == 1 and seen.get("high", 0) > 5, seen)
+    check("voyage: the stick takes over from AUTO, and right banks right", seen.get("hands")
+          and seen["roll"] < -2, seen)
+    check("voyage: the scripts ran without errors", seen.get("errors") == [], seen)
+    for name in ("maker_voyage_start.png", "maker_voyage_seat.png", "maker_voyage_end.png", "maker_voyage_air.png"):
+        check(f"voyage: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_saves_voyage():
+    def look(game):
+        t = game.trip
+        return {"stars": dict(game.stars), "done": t.done, "home": t.home, "time": round(t.time), "index": game.index,
+                "wrecks": game.flags.get("wrecks")}
+
+    def change(game):
+        game.stars = {"Harbour Test": 3}
+        game.go(1)
+        _stage_ready(game)
+        t = game.trip
+        t.done, t.home, t.time = 1, t.jobs[0]["to"], 100.0
+        game.flags["wrecks"] = 2
+        return look(game)
+
+    _saved("tamarisk", change, look, first=6, frames=8)
+
+
+def test_editor_voyage():
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("tamarisk", "tamarisk")
+
+    def draw(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        ed.tab = d.TAB
+        was = d.places()
+        gate = was["gates"][2]
+        _drag(ed, gate[:2], (gate[0] + 20, gate[1] - 15))
+        seen["gate"] = [round(a - b) for a, b in zip(d.spec["gates"][2][:2], gate)]
+        x, z = d.spec["gates"][2][:2]
+        _drag(ed, (x, z))
+        seen["picked"] = d.picked
+        isle = was["places"][1]
+        _drag(ed, isle, (isle[0] * 1.1, isle[1] * 1.1))
+        seen["isle"] = [round(a - 1.1 * b) for a, b in zip(d.spec["places"][1], isle)]
+        seen["course"] = d.places()["gates"][0] == was["gates"][0]
+        at = d.places()["start"]
+        _drag(ed, at, (at[0] + 30, at[1] + 30))
+        seen["all"] = [round(a - b) for a, b in zip(d.places()["gates"][0], was["gates"][0])]
+        d.picked = ("gate", 2)
+        for k in range(4):
+            _pictured(lambda: d.ground(k))  # noqa: B023  (called at once)
+
+    def play(view, g):
+        g["app"].editor.play(0, here=True)
+
+    def playing(view, g):
+        game = g["app"].editor.game
+        _stage_ready(game)
+        spec = g["app"].editor.map_side.spec
+        seen["here"] = (game.index, game.slot, [list(q) for q in game.trip.gates] == spec["gates"])
+
+    def stop(view, g):
+        g["app"].editor.game.keys.tapped.add("escape")
+
+    def back(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        seen["back"], seen["valid"] = ed.game is None and ed.region.enabled, proj.validate(ed.project.data)
+        d._set_craft(d.spec, "airliner")                            # each craft gets a goal it can have
+        seen["high"] = all(q[2] > 20 for q in d.spec["gates"])
+        d.sel = 3
+        d.chosen()
+        d._set_craft(d.spec, "highwing")
+        seen["goal"] = d.spec["goal"]
+        d._set_islands(d.spec, 3)
+        d.sel = 4
+        d.chosen()
+        seen["still"] = proj.validate(ed.project.data)
+        for k in range(5):
+            _pictured(lambda: d.ground(k))  # noqa: B023  (called at once)
+
+    harness.run(program("edit_voyage.py", EDIT % {"games": os.path.join(WORK, "games_voyage")}), frames=120,
+                size=(1000, 620), save={48: shot("maker_voyage_edit.png"), 118: shot("maker_voyage_edit2.png")},
+                script={5: [start], 15: [draw], 50: [play], 54: [playing], 62: [stop], 72: [back]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("editor voyage: a gate is dragged, and tapped to choose it", seen.get("gate") == [20, -15]
+          and seen["picked"] == ("gate", 2), seen)
+    check("editor voyage: an island moves, the course stays", seen.get("isle") == [0, 0] and seen["course"], seen)
+    check("editor voyage: the arrow moves the course as one", seen.get("all") == [30, 30, 0], seen)
+    check("editor voyage: Play here makes the trip", seen.get("here") == (0, None, True), seen)
+    check("editor voyage: and back, still valid", seen.get("back") and seen.get("valid") == [], seen)
+    check("editor voyage: another craft gets heights and a goal that suit it", seen.get("high")
+          and seen["goal"] == "deliver" and seen["still"] == [], seen)
+    for name in ("maker_voyage_edit.png", "maker_voyage_edit2.png"):
+        check(f"editor voyage: {name} is drawn", busy(shot(name)) > 10)
+
+
+# --------------------------------------------------------------------------- gamepads (andopy_gui.gamepad)
+
+def test_gamepad_walk():
+    """First person, the builder's pieces and the commander's pointer."""
+    seen = {}
+
+    def ready(game, p):
+        yield from p.until(lambda: game.state == "play" and game.talking is None)
+        yield
+
+    def crypt(view, g, p):
+        game = g["game"]
+        yield from ready(game, p)
+        yield from p.wake()
+        at, yaw = game.player.pos.copy(), game.player.yaw
+        yield from p.hold(12, ly=-1.0)
+        seen["walk"] = float(np.linalg.norm(game.player.pos - at))
+        yield from p.hold(8, rx=1.0)
+        seen["look"] = yaw - game.player.yaw
+        yield from p.tap("rt")
+        seen["attack"] = game.mode.cool > 0
+        seen["prompt"] = game.keys.prompt("@use", "F")
+        yield from p.tap("y")
+        seen["bag"] = game.bag_open
+        yield from p.tap("b")
+        seen["bag_shut"] = not game.bag_open and game.running
+        game.dialogue(types.SimpleNamespace(name="Tester"), "An offer.",
+                      [("First", lambda: seen.update(picked=1)), ("Second", lambda: seen.update(picked=2))])
+        yield
+        yield
+        yield
+        yield from p.tap("down")
+        yield from p.tap("a")
+        seen["talked"] = game.talking is None
+        seen["game"] = game
+        yield from p.tap("start")
+
+    def works(view, g, p):
+        game = g["game"]
+        yield from ready(game, p)
+        yield from p.wake()
+        on = game.works.building
+        yield from p.tap("down")
+        seen["build"] = game.works.building != on
+        if not game.works.building:
+            game.works.building = True
+        first = game.works.choice
+        yield from p.tap("rb")
+        seen["piece"] = game.works.pieces().index(game.works.choice) - game.works.pieces().index(first)
+        turn = game.works.turn
+        yield from p.tap("left")
+        seen["turn"] = (game.works.turn - turn) % 4
+
+    def skirmish(view, g, p):
+        game = g["game"]
+        yield from ready(game, p)
+        yield from p.hold(4, lx=0.6)
+        seen["pointer"] = p.state.pointer is not None
+        yield from p.tap("y")
+        seen["units"] = len(game.mode.selected)
+        p.state.pointer = (300.0, 200.0)
+        yield from p.tap("x")
+        seen["orders"] = sum(1 for u in game.mode.selected if u.order is not None or u.target is not None)
+        dist = game.mode.dist
+        yield from p.hold(8, lt=1.0)
+        seen["zoom"] = game.mode.dist > dist
+
+    for name, play_ in (("crypt", crypt), ("works", works), ("skirmish", skirmish)):
+        harness.pad_run(program(f"pad_{name}.py", PLAY % {"work": WORK, "name": name}), play_, size=(640, 400))
+    check("gamepad: the first person walks, looks, attacks", seen["walk"] > 0.3 and seen["look"] > 15
+          and seen["attack"] and seen["prompt"] == "A", seen)
+    check("gamepad: Y is the bag and B shuts it", seen["bag"] and seen["bag_shut"], seen)
+    check("gamepad: a talk's answers by the d-pad and A", seen.get("picked") == 2 and seen["talked"], seen)
+    check("gamepad: Start goes back to the editor", not seen["game"].running, seen)
+    check("gamepad: builder mode's pieces and turns", seen["build"] and seen["piece"] == 1 and seen["turn"] == 1, seen)
+    check("gamepad: the commander's pointer selects, orders and zooms", seen["pointer"] and seen["units"] > 0
+          and seen["orders"] > 0 and seen["zoom"], seen)
+
+
+def test_gamepad_stages():
+    """The staged modes: their buttons, and their menus."""
+    seen = {}
+
+    def begin(g, p):
+        """The title's Play and the first stage, with nothing but the gamepad."""
+        game = g["game"]
+        yield from p.wake()
+        if game.state == "title":
+            yield from p.tap("a")
+        if game.state == "stages":
+            yield from p.tap("a")
+        yield from p.until(lambda: game.state == "play")
+        yield
+        yield
+        return game
+
+    def tower(view, g, p):
+        game = yield from begin(g, p)
+        yield from p.hold(3, lx=0.6)
+        x, z = next(q for q in game.battle.pads if 100 < _at(game, *q)[1] < 330 and 40 < _at(game, *q)[0] < 560)
+        p.state.pointer = tuple(float(v) for v in _at(game, x, z))
+        yield from p.tap("a")
+        seen["pad"] = game.spot is not None
+        yield from p.tap("b")
+        seen["let_go"] = game.spot is None
+        speed = game.speed
+        yield from p.tap("rb")
+        seen["speed"] = game.speed != speed
+        yield from p.tap("start")
+        seen["menu"] = game.menu_open
+        yield from p.tap("b")
+        seen["menu_shut"] = not game.menu_open and game.running
+
+    def race(view, g, p):
+        game = yield from begin(g, p)
+        if game.intro is not None:
+            yield from p.tap("a")
+        yield from p.until(lambda: game.intro is None, 30)
+        p.axes(rt=0.5, lx=1.0)
+        for _ in range(12):
+            yield
+        seen["pedals"] = game.pedals
+        p.axes()
+        yield from p.tap("start")
+        seen["race_menu"] = game.menu_open
+
+    def leap(view, g, p):
+        game = yield from begin(g, p)
+        p.axes(lx=1.0)
+        harness.pad(view, "down", "a")
+        yield
+        yield
+        seen["leap"] = game.want
+        harness.pad(view, "up", "a")
+        p.axes()
+        yield
+
+    def board(view, g, p):
+        game = yield from begin(g, p)
+        t = game.table
+        m = t.g.moves()[0]
+        for c in (m.src, m.dst):
+            p.state.pointer = tuple(float(v) for v in t.middle(c))
+            yield from p.tap("a")
+            yield
+        yield from p.until(lambda: t.g.moves_made == 2 and t.mine() and not t.going)
+        seen["board"] = t.g.moves_made
+        yield from p.tap("x")
+        seen["board undone"] = t.g.moves_made
+
+    def walk(view, g, p):
+        game = yield from begin(g, p)
+        yield from p.tap("a")                       # by the command chair: USE
+        yield from p.until(lambda: not game.aboard)
+        was = game.battle.heading
+        p.axes(lx=1.0, ly=0.0)
+        for _ in range(20):
+            yield
+        p.axes()
+        seen["titan"] = (game.battle.heading - was + 180) % 360 - 180
+
+    def sail(view, g, p):
+        game = yield from begin(g, p)
+        game.count = 0.0
+        p.axes(lx=0.8, rt=1.0)
+        for _ in range(20):
+            yield
+        seen["boat"] = game.world.controls
+        p.axes()
+        yield
+
+    stages = {"work": WORK, "name": "lanternhook", "mod": "table_play", "cls": "Tables"}
+    harness.pad_run(program("pad_table.py", PLAYSTAGES % stages), board, size=(640, 400))
+    stages.update(name="larkspur", mod="racing_play", cls="Racing")
+    harness.pad_run(program("pad_race.py", PLAYSTAGES % stages), race, size=(640, 400))
+    stages.update(name="thistledown", mod="platformer_play", cls="Platformer")
+    harness.pad_run(program("pad_leap.py", PLAYSTAGES % stages), leap, size=(640, 400))
+    stages.update(name="starling", mod="tower_play", cls="Defence")
+    harness.pad_run(program("pad_tower.py", PLAYSTAGES % stages), tower, size=(640, 400))
+    stages.update(name="stonewake", mod="titan_war", cls="TitanWar")
+    harness.pad_run(program("pad_titan.py", PLAYSTAGES % stages), walk, size=(640, 400))
+    stages.update(name="tamarisk", mod="voyage_play", cls="Voyages")
+    harness.pad_run(program("pad_voyage.py", PLAYSTAGES % stages), sail, size=(640, 400))
+    check("gamepad: into the command chair and turning right", seen.get("titan", 0) < -0.5, seen)
+    check("gamepad: throttle and helm", seen["boat"]["throttle"] > 0 and seen["boat"]["rudder"] < -0.5, seen)
+    check("gamepad: tower defence: a pad picked, let go, the speed", seen["pad"] and seen["let_go"]
+          and seen["speed"], seen)
+    check("gamepad: Start is the menu, B back out", seen["menu"] and seen["menu_shut"] and seen["race_menu"], seen)
+    check("gamepad: half the throttle and all the wheel", 0.4 < seen["pedals"][0] < 0.6 and seen["pedals"][2] == 1.0,
+          seen)
+    check("gamepad: a piece moved with the pointer, and taken back", seen["board"] == 2
+          and seen["board undone"] == 0, seen)
+    check("gamepad: run and jump", seen["leap"][:2] == (1, True), seen)
+
+
+def test_gamepad_space():
+    """A ship, and the titan's controls."""
+    seen = {}
+
+    def space(view, g, p):
+        game = g["game"]
+        yield from p.wake()
+        yield from p.until(lambda: game.state == "play")
+        yield
+        throttle = game._throttle
+        yield from p.hold(10, ly=-1.0)
+        seen["throttle"] = game._throttle > throttle
+        yield from p.tap("select")
+        seen["map"] = game.map_open
+        yield from p.tap("b")
+        seen["map_shut"] = not game.map_open and game.running
+        p.axes(rt=1.0)
+        yield
+        yield
+        seen["guns"] = game.fire_btn.held
+        p.axes()
+        yield
+
+    def titan(view, g, p):
+        cmd = g["game"]
+        yield from p.until(lambda: cmd.game is not None and cmd.game.state == "play")
+        cmd.take_controls()
+        yield from p.until(lambda: cmd.state == "pilot")
+        yield
+        x, z = cmd.pilot.x, cmd.pilot.z
+        yield from p.hold(10, ly=-1.0)
+        seen["titan"] = math.hypot(cmd.pilot.x - x, cmd.pilot.z - z)
+        yield from p.tap("y")
+        seen["view"] = cmd.pilot.view_k
+        yield from p.tap("b")
+        seen["stood"] = cmd.state
+
+    harness.pad_run(program("pad_space.py", PLAYSPACE % {"work": WORK}), space, size=(640, 400))
+    harness.pad_run("ironvale_watch.py", titan, size=(480, 300))
+    check("gamepad: a ship's throttle, map and guns", seen["throttle"] and seen["map"] and seen["map_shut"]
+          and seen["guns"], seen)
+    check("gamepad: the titan walks, shows another view, and B stands up", seen["titan"] > 1 and seen["view"] == 1
+          and seen["stood"] == "aboard", seen)
+
+
+def test_awards():
+    """Achievements: the rules, a project's own, every preset's, and that they come in play and are kept."""
+    from andopy_gui import awards, rumble, saves
+    from andopy_gui.maker import presets, saving
+    rows = [{"id": "wolf", "title": "Wolf", "when": "kill", "what": "Grey_Wolf", "goal": 2},
+            {"id": "any", "title": "Any", "when": "kill", "goal": 3}, {"id": "say", "title": "Say", "goal": 2},
+            {"id": "all", "title": "All", "when": "level", "goal": 2}, {"id": "one", "title": "One", "when": "level",
+                                                                      "what": "Two"},
+            {"id": "lamp", "title": "Lamp", "when": "flag", "what": "lamp"},
+            {"id": "rich", "title": "Rich", "when": "gold", "goal": 50}]
+    c = awards.Rules("x", rows, keep=False)
+    c.event("kill", ["Old Snarl", "grey wolf"])
+    c.event("kill", "rat")
+    check("awards: a kill of the right kind", c.count("wolf") == 1 and c.count("any") == 2 and not c.got)
+    c.event("kill", "grey_wolf")
+    c.event("level", "One")
+    c.event("level", "One")
+    check("awards: levels count once each", c.has("wolf") and c.has("any") and not c.has("all") and not c.has("one"))
+    c.event("level", "two")
+    c.watch(gold=49, flags={"lamp": False})
+    check("awards: not yet", c.has("all") and c.has("one") and not c.has("rich") and not c.has("lamp"))
+    c.watch(gold=50, flags={"lamp": 1})
+    check("awards: gold and flags", c.has("rich") and c.has("lamp") and not c.has("say"))
+    check("awards: what's wrong is named", not awards.problems(rows) and len(awards.problems([
+        {"id": "a"}, {"id": "b", "title": "B", "when": "later"}, {"id": "b", "title": "B", "icon": "zzz"},
+        {"id": "f", "title": "F", "when": "flag"}, {"id": "g", "title": "G", "goal": 0}])) == 6)
+    for name in presets.NAMES:
+        data = presets.make(name).data
+        check(f"awards: {name} has some, and they're sound", len(data["awards"]) >= 2 and not proj.validate(data),
+              proj.validate(data))
+        whens = {a["when"] for a in data["awards"]}
+        check(f"awards: {name}'s words", all(a["about"] and len(a["title"]) < 32 for a in data["awards"]) and whens)
+    old = proj.default_data("racing")
+    del old["awards"]
+    proj.fill_defaults(old)
+    check("awards: a project from before has none", old["awards"] == [])
+
+    shutil.rmtree(os.environ["ANDOPY_SAVES"], ignore_errors=True)
+    awards._queue.clear()
+    seen, felt = {}, []
+
+    def begin(view, g):
+        rumble.set_sink(lambda *a: felt.append(a))
+        seen["title"] = g["game"].state
+        g["game"].start_level(0)
+
+    def fight(view, g):
+        game = g["game"]
+        foe = next(e for e in game.entities if e.kind == "enemy" and e.alive)
+        n = len(felt)
+        game.player.hurt(5, foe)
+        seen["felt"] = len(felt) > n
+        foe.hurt(9999, game.player)
+        seen["first"] = game.cups.has("first") and game.cups.count("kills") == 1
+        game.player.gold = 250
+        seen["script"] = game.award("nothing") is False
+
+    def richer(view, g):
+        game = g["game"]
+        seen["gold"] = game.cups.has("gold")
+        game.exit_to("next") if game.spec["goal"] != "objectives" else game.happened("level", game.spec["name"])
+        seen["level"] = game.cups.has("in")
+        game.win()
+        game.win()
+        seen["won"] = game.cups.has("won")
+        seen["shown"] = len(awards._queue)
+        rumble.set_sink(None)
+        folder = game.project.folder
+        game.cups.write()
+        seen["kept"] = saving.awards_for(proj.load(folder)).got
+        seen["editor"] = saving.awards_for(proj.load(folder), editor=True).got
+
+    prog = program("awards_play.py", SAVED % {"work": WORK, "name": "crypt"})
+    r = harness.run(prog, frames=80, size=(800, 500), script={3: [begin], 40: [fight], 44: [richer]},
+                    save={2: shot("awards_title.png"), 60: shot("awards_toast.png")})
+    game = r.globals["game"]
+    check("awards: they come in play", seen.get("first") and seen.get("gold") and seen.get("level")
+          and seen.get("won") and seen.get("shown") == 4 and seen.get("script"), seen)
+    check("awards: a blow is felt", seen.get("felt"), seen)
+    check("awards: kept with the project, not from the editor", seen.get("kept") == 4 and seen.get("editor") == 0, seen)
+    check("awards: no script errors", not game.scripts.errors, game.scripts.errors)
+    check("awards: drawn", busy(shot("awards_title.png")) > 5 and busy(shot("awards_toast.png")) > 5)
+
+    stages = {}
+
+    def stage(view, g):
+        game = g["game"]
+        stages["title"] = game.state
+        game.go(0)
+
+    def cleared(view, g):
+        game = g["game"]
+        for k in range(len(game.list())):
+            game.index = k
+            game.won(3)
+        stages["got"] = sorted(a.id for a in game.cups if game.cups.has(a.id))
+
+    prog = program("awards_stages.py", SAVED % {"work": WORK, "name": "starling"})
+    harness.run(prog, frames=30, size=(800, 500), script={3: [stage], 20: [cleared]},
+                save={2: shot("awards_stages.png")})
+    check("awards: every map, every star and the end", stages.get("got") == ["map", "stars", "won"], stages)
+    awards._queue.clear()
+
+    def open_it(view, g):
+        g["app"].open("larkspur_cups", "larkspur")
+
+    def header(view, g):
+        g["app"].editor.tab = "Game"
+
+    def add(view, g):
+        ed = g["app"].editor
+        rows = ed.project.data["awards"]
+        seen["editor_rows"] = len(rows)
+        old, opened = imgui.collapsing_header, imgui.tree_node
+        imgui.collapsing_header = lambda label, *a, **k: True if "###awards" in label else old(label, *a, **k)
+        imgui.button, seen["button"] = (lambda label, *a, **k: label == "Add an achievement"
+                                        or seen["button"](label, *a, **k)), imgui.button
+        seen["undo"] = (old, opened)
+
+    def added(view, g):
+        imgui.collapsing_header = seen["undo"][0]
+        imgui.button = seen["button"]
+        rows = g["app"].editor.project.data["awards"]
+        seen["added"] = len(rows) - seen["editor_rows"]
+        seen["sound"] = awards.problems(rows)
+
+    from andopy_gui import imgui
+    harness.run(program("awards_editor.py", EDIT % {"games": os.path.join(WORK, "games_awards")}), frames=70,
+                size=(1000, 640), script={2: [open_it], 30: [header], 40: [add], 42: [added]},
+                save={41: shot("awards_editor.png")})
+    check("awards: the editor adds one", seen.get("added", 0) >= 1 and seen.get("sound") == [],
+          {k: seen.get(k) for k in ("added", "sound", "editor_rows")})
+    check("awards: no save is touched", saves.Slot("x").read() is None)
+
+
+def test_table():
+    """The card and board games' rules without a window: what a table plays by, writing it out by hand, and checks."""
+    from andopy_gui.maker import table
+    from procibattle import cardduel, tablegames
+    d = proj.default_data("table", "Tables")
+    st = proj.table_settings(d)
+    check("table: a new game has a table, and is valid", len(st["tables"]) == 1 and not proj.validate(d),
+          proj.validate(d))
+    spec = st["tables"][0]
+    for game in tablegames.RULES:
+        spec["board"] = {"game": game}
+        before = table.board_rules(spec)
+        part = table.own_board(spec)
+        check(f"table: {game} is the same by hand", part["game"] == "own" and table.board_rules(spec) == before
+              and not table.check(st, spec), table.check(st, spec))
+    for name in tablegames.CHESS_PIECES:            # changing your own pieces leaves the ready-made ones be
+        spec["board"] = {"game": "chess"}
+        table.own_board(spec)["pieces"][name]["steps"][0]["range"] = 5
+    check("table: the ready-made games aren't changed", tablegames.CHESS_PIECES["K"]["steps"][0]["range"] == 1)
+    spec["kind"] = "track"
+    wrong = []
+    for seed in range(1, 40):
+        for shape in table.SHAPES:
+            spec.update(seed=seed, track={"shape": shape, "cols": 4 + seed % 11, "rows": 3 + seed % 7})
+            why = table.check(st, spec)
+            if why:
+                wrong.append((seed, shape, why))
+    check("table: every seed's track can be raced on", not wrong, wrong[:3])
+    kept = table.track_rules(spec)
+    check("table: a track by hand is the seed's", table.own_track(spec)["path"] == kept["path"]
+          and table.track_rules(spec)["spaces"] == kept["spaces"])
+    for change, word in (({"kind": "board", "board": {"game": "own", "setup": []}}, ""),
+                         ({"kind": "board", "board": {"game": "ludicrous"}}, "ludicrous"),
+                         ({"kind": "board", "board": {"game": "breakthrough", "pieces": {
+                             "P": {"art": "pets/pet:gryphon", "steps": [{"dirs": "all"}]}}}}, "gryphon"),
+                         ({"kind": "track", "track": {"path": [[0, 0], [1, 0]]}}, "six"),
+                         ({"kind": "patience", "patience": {"layout": "nap"}}, "nap"),
+                         ({"kind": "duel", "duel": {"foe_deck": {"nobody": 9}}}, "nobody"),
+                         ({"kind": "duel", "duel": {"prize": ["nothing"]}}, "nothing")):
+        why = table.check(st, dict(proj.DEFAULTS_TABLE_TABLE, **change))
+        check(f"table: check says what's wrong with {change}", why and word in why, why)
+    st["cards"] = [cardduel.card(id="a", name="A", art="creatures/beast:unheard_of"), cardduel.card(id="a", name="B")]
+    probs = proj.validate_table(st)
+    check("table: validate finds a card's bad art and a repeated id", any("unheard_of" in p for p in probs)
+          and any("two cards" in p for p in probs), probs)
+
+
+def _spot(game, x, y, x1=None, y1=None):
+    """A touch on a table at a point, or from one to another, through the game's own touch handling."""
+    from andopy_gui import touch
+    f = touch.Finger(5, x, y, 0.0)
+    game._down(f)
+    if x1 is not None:
+        for k in range(1, 5):
+            f.x, f.y = x + (x1 - x) * k / 4, y + (y1 - y) * k / 4
+            game._move(f)
+    f.down = False
+    game._up(f)
+
+
+def _settle(game, seconds=0.0, until=None, most=3000):
+    """Lets a table run: so many seconds, or until something's so. The computer is given time to think."""
+    n = 0
+    while n < most and (until is not None and not until() or until is None and n < seconds * 30):
+        mind = getattr(game.table, "mind", None)
+        if mind is not None:
+            mind.join()
+        game.step(1 / 30)
+        n += 1
+    return until is None or until()
+
+
+def test_table_play():
+    """Lanternhook Inn: draughts by touch, taken back, saved and gone on with; the track; patience; a duel won for its
+    prize; the deck screen."""
+    seen = {}
+
+    def go(k):
+        def run(view, g):
+            g["game"].st["unlock"] = False
+            g["game"].go(k)
+        return run
+
+    def title(view, g):
+        game = g["game"]
+        seen["title"] = game.state
+        game.slot.clear()
+        seen["locked"] = [game.unlocked(k) for k in range(3)]
+
+    def draughts(view, g):
+        game = g["game"]
+        _stage_ready(game)
+        t = game.table
+        m = t.g.moves()[0]
+        _spot(game, *t.middle(m.src))
+        seen["chosen"] = t.chosen == m.src
+        _spot(game, *t.middle(m.dst))
+        seen["moved"] = t.g.moves_made == 1 and t.g.board[m.dst] != 0
+        seen["answered"] = _settle(game, until=lambda: t.mine() and not t.going) and t.g.moves_made == 2
+        m = t.g.moves()[-1]
+        _spot(game, *t.middle(m.src), *t.middle(m.dst))
+        seen["dragged"] = t.g.moves_made == 3
+        _settle(game, until=lambda: t.mine() and not t.going)
+        now = t.g.moves_made
+        t.undo()
+        seen["undone"] = (now, t.g.moves_made, t.undos)
+        t.hint()
+        seen["hint"] = t.told in t.g.moves()
+        _spot(game, 5, view.winfo_height() - 5)            # nowhere: nothing moves
+        seen["still"] = t.g.moves_made == now - 2
+        seen["board"] = list(t.g.board)
+
+    def resumed(view, g):
+        game = g["game"]
+        game.save()
+        seen["slot"] = (game.slot.read() or {}).get("state", {}).get("kind")
+        game.go(2)
+
+    def patience(view, g):
+        game = g["game"]
+        _stage_ready(game)
+        t = game.table
+        way = t.g.way(3000)
+        seen["fair"] = bool(way)
+        t.layout()
+        a = next(i for i, p in enumerate(t.g.piles) if len(p))
+        x, y = t.xs[a] + t.cw / 2, t.pile_ys(a)[-1] + 8
+        cx, cy = t.top[("cell", 0)]
+        _spot(game, x, y, cx + t.cw / 2, cy + t.ch / 2)
+        seen["celled"] = t.g.cells[0] is not None
+        t.undo()
+        seen["back"] = t.g.cells[0] is None
+        for m in way or []:
+            t.do(*m)
+        seen["patience"] = (t.result, game.stars.get("Rainy Afternoon"))
+
+    def track(view, g):
+        game = g["game"]
+        _stage_ready(game)
+        t = game.table
+        _settle(game, 1)
+        t.layout()
+        _spot(game, *t.tray)
+        seen["threw"] = t.g.dice is not None
+        turns = set()
+
+        def on():
+            turns.add(t.g.turn)
+            t.go()
+            return t.result is not None
+        seen["raced"] = _settle(game, until=on, most=20000)
+        seen["turns"], seen["tokens"] = sorted(turns), t.shown == [list(a) for a in t.g.at]
+
+    def duel(view, g):
+        game = g["game"]
+        _stage_ready(game)
+        t = game.table
+        _settle(game, 1)
+        t.g.me.energy = 9
+        i = next(i for i, k in enumerate(t.g.me.hand) if t.lib[k]["kind"] == "creature"
+                 and not any(e.get("to", "").startswith("chosen") for e in t.lib[k]["effects"]))
+        n = len(t.g.me.hand)
+        t.layout()
+        _spot(game, t.hand_xs[i], t.hand_y, t.mid, t.ys[1])
+        seen["played"] = (len(t.g.me.hand) == n - 1, len(t.g.sides[0].row) >= 1)
+        t.press(t.hand_xs[0], t.hand_y)
+        t.step(0.6)
+        seen["read"] = t.reading == t.g.me.hand[0]
+
+    def won(view, g):
+        game = g["game"]
+        t = game.table
+        t.cancel()
+        t.g.sides[0].row[0].health = 60                     # sure to see the rival's turn out
+        a, b, c, d = t.end_box
+        _spot(game, (a + c) / 2, (b + d) / 2)
+        seen["ended"] = t.g.turn == 2
+        seen["foe went"] = _settle(game, until=t.mine)
+        unit = t.g.sides[0].row[0]
+        unit.ready, unit.words, t.g.sides[1].row = True, [], []
+        t.g.sides[1].health = 1
+        t.layout()
+        _settle(game, 1)
+        _spot(game, *t.where[unit.uid], *t.faces[2])
+        seen["won"] = (t.result, "player" in game.have, game.stars.get("Penny a Card"))
+
+    def deck(view, g):
+        game = g["game"]
+        seen["prize told"] = game.prize_text
+        game.state, game.decking = "stages", True
+        n = sum(game.deck.values())
+        seen["swap"] = (game.swap("player", 1), game.swap("player", 1), sum(game.deck.values()) - n,
+                        game.swap("rat", -1), game.swap("rat", -1))
+
+    def end(view, g):
+        game = g["game"]
+        seen["kept"] = game.slot.read()
+        game.kept(json.loads(json.dumps(game.keep())))
+        seen["deck kept"] = game.deck.get("player") == 1 and game.prized == ["Penny a Card"]
+        seen["errors"] = list(game.scripts.errors)
+
+    r = harness.run(program("play_table.py", PLAYSTAGES % {
+        "work": WORK, "name": "lanternhook", "mod": "table_play", "cls": "Tables"}), frames=80, size=(960, 540),
+        save={18: shot("maker_table_board.png"), 45: shot("maker_table_track.png"),
+              56: shot("maker_table_duel.png"), 72: shot("maker_table_deck.png")},
+        script={4: [title, go(0)], 8: [draughts], 20: [resumed], 24: [patience], 32: [go(1)], 36: [track],
+                48: [go(4)], 52: [duel], 60: [won], 66: [deck], 76: [end]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen, r.error)
+    check("table play: it opens on its title, with one table open", seen.get("title") == "title"
+          and seen["locked"] == [True, False, False], seen)
+    check("table play: a piece is tapped, then where it goes, and the rival answers", seen.get("chosen")
+          and seen.get("moved") and seen.get("answered"), seen)
+    check("table play: a piece can be dragged", seen.get("dragged"), seen)
+    check("table play: undo goes back to your last move, and hints are moves", seen.get("undone", (0, 0, 0))[1:]
+          == (seen.get("undone", (9,))[0] - 2, 1) and seen.get("hint") and seen.get("still"), seen)
+    check("table play: patience is dealt so it can be won", seen.get("fair") and seen["patience"][0][0], seen)
+    check("table play: a card is dragged to a free space, and taken back", seen.get("celled")
+          and seen.get("back"), seen)
+    check("table play: the race runs to its end", seen.get("threw") and seen.get("raced")
+          and seen.get("turns") == [1, 2, 3] and seen.get("tokens"), seen)
+    check("table play: a card is dragged on to the table, and one is read", seen.get("played") == (True, True)
+          and seen.get("read"), seen)
+    check("table play: the turn passes and comes back", seen.get("ended") and seen.get("foe went"), seen)
+    check("table play: an attack wins, and the prize is yours", seen.get("won", (0,))[0] and seen["won"][0][0]
+          and seen["won"][1:] == (True, 3) and "Accordionist" in seen.get("prize told", ""), seen)
+    check("table play: the deck changes within what you have", seen.get("swap", ())[:4] == (True, False, 1, True)
+          and seen["swap"][4] is False and seen.get("deck kept"), seen)
+    check("table play: the scripts ran without errors", seen.get("errors") == [], seen)
+    for name in ("board", "track", "duel", "deck"):
+        check(f"table play: {name} is drawn", busy(shot(f"maker_table_{name}.png")) > 10)
+
+
+def test_table_saved():
+    """A table left halfway is there again: each kind goes through its saved state and plays on."""
+    seen = {}
+
+    def run(view, g):
+        game = g["game"]
+        game.st["unlock"] = False
+        for k in (0, 1, 2, 4):
+            game.go(k)
+            _stage_ready(game)
+            t = game.table
+            _settle(game, 1)
+            if k == 0:
+                t.play(t.g.moves()[0])
+                _settle(game, until=lambda: t.mine() and not t.going)
+            elif k == 1:
+                t.go()
+                _settle(game, 3)
+            elif k == 2:
+                m = t.g.moves()[0]
+                t.do(*m)
+            else:
+                t.do(("end",))
+                _settle(game, until=t.mine)
+            was = json.loads(json.dumps(game.snapshot()))
+            fits = game.fits(k, was)
+            new = type(t)(game, t.spec, game.made, was)
+            now = json.loads(json.dumps(dict(new.snapshot(), seed=was["seed"], key=was["key"])))
+            seen[k] = (fits, now == was)
+            spec = game.list()[k]
+            kept = dict(spec)
+            spec[spec["kind"]] = dict(spec[spec["kind"]], changed=1)
+            seen[k] += (not game.fits(k, was),)
+            spec.update(kept)
+
+    harness.run(program("saved_table.py", PLAYSTAGES.replace("_play", "_saved", 1) % {
+        "work": WORK, "name": "lanternhook", "mod": "table_play", "cls": "Tables"}), frames=10, size=(640, 400),
+        script={4: [run]})
+    for k, kind in ((0, "board"), (1, "track"), (2, "patience"), (4, "duel")):
+        check(f"table saved: a {kind} is there again, unless its rules changed", seen.get(k) == (True, True, True),
+              seen)
+
+
+def test_editor_table():
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("lanternhook", "lanternhook")
+
+    def choose(name):
+        def run(view, g):
+            ed = g["app"].editor
+            d = ed.map_side
+            ed.tab = d.TAB
+            d.sel = [m["name"] for m in d.list].index(name)
+            d.chosen()
+        return run
+
+    def paint(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        spec = d.spec
+        seen["was"] = spec["board"]["game"]
+        d.brush, d.letter, d.player = "piece", list(table_letters(spec))[0], 1
+        _drag(ed, (2.5, 3.5), (3.5, 3.5), (4.5, 3.5))
+        seen["row"] = spec["board"]["setup"][3][2:5]
+        d.brush = "clear"
+        _drag(ed, (3.5, 3.5))
+        d.brush = "hole"
+        _drag(ed, (7.5, 4.5))
+        d.brush = "mark"
+        _drag(ed, (0.5, 0.5))
+        b = spec["board"]
+        seen["by hand"] = (b["game"], b["setup"][3][2:5], b["holes"], b["marks"], b["goal"])
+
+    def table_letters(spec):
+        from andopy_gui.maker import table
+        return table.board_rules(spec)["pieces"]
+
+    def look(view, g):
+        ed = g["app"].editor
+        ed.map_side.brush = "look"
+        _drag(ed, (2.5, 5.5))
+        seen["looked"] = ed.map_side.looked
+
+    def lay(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        path = d.spec["track"]["path"]
+        _drag(ed, (path[4][0] + 0.5, path[4][1] + 0.5))
+        seen["space"] = d.space
+        d.laying = True
+        d.spec["track"].update(path=[], spaces={})
+        for c, r in ((0, 0), (1, 0), (2, 0), (5, 5), (2, 1), (2, 2), (1, 2), (0, 2), (0, 1), (0, 1)):
+            _drag(ed, (c + 0.5, r + 0.5))
+        seen["path"] = d.spec["track"]["path"]
+
+    def cards(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        n = len(d.st["cards"])
+        _drag(ed, (1.12 + 0.5, 0.7))
+        seen["card"] = d.card
+        d.new_card(d.card)
+        k = d.card
+        d.card_dict(k)["attack"] = 7
+        d.spec["duel"]["foe_deck"][k] = 2
+        d.remove_card("rat")
+        foe, called = d.spec["duel"]["foe_deck"], [e for c in d.st["cards"] for e in c["effects"]
+                                                   if e.get("card") == "rat"]
+        seen["cards"] = (len(d.st["cards"]) - n, k in foe, "rat" in foe, "rat" in d.st["deck"], called)
+        d.card = k
+
+    def drawn(view, g):
+        d = g["app"].editor.map_side
+        seen["drawn"] = (d.undrawn, d.error)
+
+    def fair(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        d.spec["seed"] = 1
+        d.asked = 2
+
+    def found(view, g):
+        import time
+        d = g["app"].editor.map_side
+        end = time.time() + 60
+        while (d.deals.thread is None or d.deals.thread.is_alive()) and time.time() < end:
+            time.sleep(0.05)
+
+    def after(view, g):
+        d = g["app"].editor.map_side
+        seen["fair"] = (d.asked, d.spec["seed"])
+
+    def play(view, g):
+        g["app"].editor.play(0, here=True)
+
+    def playing(view, g):
+        game = g["app"].editor.game
+        _stage_ready(game)
+        seen["here"] = (game.index, game.slot, game.table.spec["kind"])
+
+    def stop(view, g):
+        g["app"].editor.game.keys.tapped.add("escape")
+
+    def back(view, g):
+        ed = g["app"].editor
+        seen["back"], seen["valid"] = ed.game is None and ed.region.enabled, proj.validate(ed.project.data)
+
+    r = harness.run(program("edit_table.py", EDIT % {"games": os.path.join(WORK, "games_table")}), frames=150,
+                    size=(1100, 620),
+                    save={36: shot("maker_table_edit.png"), 56: shot("maker_table_edit2.png"),
+                          84: shot("maker_table_edit3.png")},
+                    script={5: [start], 15: [choose("The Snug")], 20: [paint], 28: [look],
+                            40: [choose("The Coast Road")], 46: [lay], 60: [choose("Penny a Card")], 66: [cards],
+                            88: [drawn], 90: [choose("Rainy Afternoon")],
+                            96: [fair], 100: [found], 104: [after], 110: [play], 114: [playing], 122: [stop],
+                            130: [back]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen, r.error)
+    check("editor table: painting makes a game your own", seen.get("was") == "draughts" and seen.get("by hand", "")[0]
+          == "own" and seen.get("row") == "MMM", seen)
+    check("editor table: pieces are cleared; holes and goals put down", seen.get("by hand", ())[1:]
+          == ("M.M", [[7, 4]], [[0, 0]], "reach"), seen)
+    check("editor table: a piece can be looked at", seen.get("looked") == (2, 5), seen)
+    check("editor table: a space is chosen, and a path laid beside its end", seen.get("space") == 4 and seen.get("path")
+          == [[0, 0], [1, 0], [2, 0], [2, 1], [2, 2], [1, 2], [0, 2]], seen)
+    check("editor table: cards are chosen, copied, and taken out of every deck", seen.get("card") == "moth"
+          and seen.get("cards") == (0, True, False, False, []), seen)
+    check("editor table: every card is drawn, with nothing wrong", seen.get("drawn") == ("", ""), seen)
+    check("editor table: a deal that comes out is found", seen.get("fair", (1, 0))[0] is None and seen["fair"][1] > 1,
+          seen)
+    check("editor table: play here plays the chosen table", seen.get("here") == (2, None, "patience"), seen)
+    check("editor table: Escape goes back to a valid project", seen.get("back") and seen.get("valid") == [], seen)
+    for name in ("maker_table_edit.png", "maker_table_edit2.png", "maker_table_edit3.png"):
+        check(f"editor table: {name} is drawn", busy(shot(name)) > 10)
+
+
 def main():
     for t in (test_project, test_world, test_crypt, test_village, test_contact, test_skirmish, test_frozen,
               test_ice_walk, test_ice_route, test_ice_foes, test_block_ice, test_frontier, test_homestead, test_delve,
@@ -3342,7 +5686,15 @@ def main():
               test_rpg2d, test_editor_rpg2d, test_space, test_space_trade, test_space_carrier, test_titan,
               test_editor_space, test_export, test_example,
               test_saves, test_saves_3d, test_saves_blocks, test_saves_command, test_saves_rpg2d,
-              test_saves_space, test_undo, test_venues):
+              test_saves_space, test_undo, test_venues, test_settings, test_tower_rules, test_tower_play,
+              test_tower_mouse,
+              test_saves_tower, test_editor_tower, test_racing_rules, test_racing_play, test_saves_racing,
+              test_editor_racing, test_platformer_rules, test_platformer_play, test_saves_platformer,
+              test_editor_platformer, test_table, test_table_play, test_table_saved, test_editor_table,
+              test_titan_rules, test_titan_play, test_saves_titan, test_editor_titan,
+              test_voyage_rules, test_voyage_play, test_saves_voyage, test_editor_voyage,
+              test_gamepad_walk, test_gamepad_stages,
+              test_gamepad_space, test_awards, test_guides):
         print("--", t.__name__)
         try:
             t()

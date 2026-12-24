@@ -502,6 +502,7 @@ class _App:
         self.last_click = {}  # pointer number -> (time, x, y, widget, click count)
         self.touch_enabled = False
         self.pointer_lock = None    # the widget that asked for the mouse to be locked (GLView.pointer_lock)
+        self.pads = {}              # gamepads, by Android's device id: {"name", "axes", "buttons"} (andopy_gui.gamepad)
         self.mouse_buttons = set()  # mouse buttons down (Andopy: a mouse's buttons 2 and 3, and 1 while locked)
         self.quit_requested = False
         self.afters = {}            # "after#n" -> timer id
@@ -634,6 +635,8 @@ class _App:
             self._mouse(w, ev)
         elif kind == "key":
             self._key(w, ev)
+        elif kind == "pad":
+            self._gamepad(w, ev)
         elif w is None:
             return
         elif kind == "conf":
@@ -743,6 +746,30 @@ class _App:
             event = Event(type=EventType.MouseWheel, delta=int(round(float(ev.get("d", 0.0)) * 120)),
                           state=state, **common)
             self.fire(w, "MouseWheel", None, event, state)
+
+    def _gamepad(self, w, ev):
+        # A gamepad: its buttons ("down", "up"), its sticks and triggers ("axes": all six), "gone" once unplugged.
+        # GL views read self.pads each frame; other windows get the d-pad and A and B as keys.
+        dev, action = ev.get("dev", 0), ev.get("a")
+        if action == "gone":
+            self.pads.pop(dev, None)
+            return
+        p = self.pads.setdefault(dev, {"name": "", "axes": {}, "buttons": set()})
+        p["name"] = ev.get("name") or p["name"]
+        if action == "axes":
+            p["axes"] = {k: float(ev.get(k, 0.0)) for k in ("lx", "ly", "rx", "ry", "lt", "rt")}
+            hat = {"left": ev.get("hx", 0) < -0.5, "right": ev.get("hx", 0) > 0.5, "up": ev.get("hy", 0) < -0.5,
+                   "down": ev.get("hy", 0) > 0.5}
+            was, p["hat"] = p.get("hat", {}), hat
+            moved = [(b, on) for b, on in hat.items() if on != was.get(b, False)]
+        else:
+            moved = [(ev.get("b"), action == "down")]
+        gl_view = any(getattr(x, "_kind", "") == "glview" for x in self.widgets.values())
+        for b, on in moved:
+            (p["buttons"].add if on else p["buttons"].discard)(b)
+            sym = {"left": "Left", "right": "Right", "up": "Up", "down": "Down", "a": "Return", "b": "Escape"}.get(b)
+            if sym and not gl_view:
+                self._key(w, {"a": "down" if on else "up", "sym": sym})
 
     def _key(self, w, ev):
         target = self.focus if (self.focus is not None and self.focus._alive) else None

@@ -102,6 +102,8 @@ class GuiHost(val context: Context, private val pane: FrameLayout, private val l
     private var openDialog: AlertDialog? = null
     private var openPopup: PopupMenu? = null
     private var errors = 0
+    private val gamepads = Gamepads(this)
+    private val rumble by lazy { Rumble(context) }
 
     /** The window shown on top, if any isn't withdrawn. */
     val visibleWindow: TkWindow? get() = windows.lastOrNull { !it.withdrawn }
@@ -237,6 +239,7 @@ class GuiHost(val context: Context, private val pane: FrameLayout, private val l
             }
             "toast" -> Toast.makeText(context, c.optString("text"), Toast.LENGTH_SHORT).show()
             "bell" -> pane.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            "rumble" -> rumble.play(c)
             else -> report("unknown command ${c.optString("op")}")
         }
     }
@@ -950,6 +953,7 @@ class GuiHost(val context: Context, private val pane: FrameLayout, private val l
     fun onKeyEvent(event: KeyEvent): Boolean {
         val focused = (context as? android.app.Activity)?.currentFocus
         if (focused is EditText && focused.isAttachedToWindow) return false
+        if (gamepads.onKey(event)) return true
         when (event.keyCode) {
             KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN,
             KeyEvent.KEYCODE_VOLUME_MUTE, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_HOME,
@@ -972,6 +976,9 @@ class GuiHost(val context: Context, private val pane: FrameLayout, private val l
         return true
     }
 
+    /** A gamepad's sticks and triggers. Returns true if it was sent to Python. */
+    fun onGamepadMotion(event: MotionEvent): Boolean = gamepads.onMotion(event)
+
     private fun focusedId(): Int = visibleWindow?.id ?: 0
 
     fun showKeyboard() {
@@ -993,6 +1000,7 @@ class GuiHost(val context: Context, private val pane: FrameLayout, private val l
     /** The program ended: stop reporting events and close menus and dialogs. */
     fun shutdown() {
         bridge.active = false
+        gamepads.close()
         openDialog?.dismiss()
         openPopup?.dismiss()
         arrowPadVisible = false

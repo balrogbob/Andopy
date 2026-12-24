@@ -18,7 +18,7 @@ Standard library only.
 import importlib
 import inspect
 
-KIT_MODULES = ["rts", "roads", "city", "kitbash", "construction", "suburbs", "town", "western", "medieval", "forest", "desert", "cyber", "items", "characters", "dungeon", "creatures", "viewmodels", "interiors", "walkable", "castle", "arena", "modern", "megablock", "tomb", "mall", "school", "sports", "emergency", "region", "ship", "spaceship", "orbital", "space", "landing", "alien", "prehistoric", "horror", "cybernetic", "robotic", "humanoid", "settlement", "fleet", "gear", "work", "factory", "shipyard", "racing", "tabletop", "aircraft", "boats", "coast", "frost", "norse", "railway", "jungle", "swamp", "cave", "wasteland", "steampunk", "classical", "gothic", "sail", "carnival", "towerdefence", "shmup", "fishing", "golf", "food", "mounts", "vehicles", "powerarmour", "mechs", "titans", "titandecks", "grassland", "mountain", "volcanic", "stepped", "eastern", "bazaar", "industrial", "underground", "military", "venues", "dinosaurs", "pets", "sportsgear", "instruments"]  # procibattle.kits.<name>; each registers its assets on import
+KIT_MODULES = ["rts", "roads", "city", "kitbash", "construction", "suburbs", "town", "western", "medieval", "forest", "desert", "cyber", "items", "characters", "dungeon", "creatures", "viewmodels", "interiors", "walkable", "castle", "arena", "modern", "megablock", "tomb", "mall", "school", "sports", "emergency", "region", "ship", "spaceship", "orbital", "space", "landing", "alien", "prehistoric", "horror", "cybernetic", "robotic", "humanoid", "settlement", "fleet", "gear", "work", "factory", "shipyard", "racing", "tabletop", "aircraft", "boats", "coast", "frost", "norse", "railway", "jungle", "swamp", "cave", "wasteland", "steampunk", "classical", "gothic", "sail", "carnival", "towerdefence", "shmup", "fishing", "golf", "food", "mounts", "vehicles", "powerarmour", "mechs", "titans", "titandecks", "grassland", "mountain", "volcanic", "stepped", "eastern", "bazaar", "industrial", "underground", "military", "venues", "dinosaurs", "pets", "sportsgear", "instruments", "cockpits"]  # procibattle.kits.<name>; each registers its assets on import
 
 _ASSETS = {}
 _LOADED = False
@@ -119,9 +119,13 @@ class Asset:
                 clips = self._clips(variant or self.variants[0], seed, **self.values(params))
             else:
                 clips = self._clips(variant or self.variants[0], seed)
+            done = {}                       # the frames of a rigid clip share their meshes: tidied once is enough
             for c in clips.values():
                 for m in c["models"]:
-                    _tidy(m, self.layout)
+                    meshes = {id(p.mesh): p.mesh for p in getattr(m, "parts", {}).values()}
+                    if not meshes or not c.get("rigid", True) or not meshes.keys() <= done.keys():
+                        _tidy(m, self.layout)
+                        done.update(meshes)
                     m.meta.setdefault("atlas", self.layout)
             return clips
         return {"idle": {"models": [self.build(variant, seed, **params)], "fps": 1, "loop": True, "rigid": True}}

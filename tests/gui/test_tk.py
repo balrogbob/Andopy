@@ -136,6 +136,18 @@ def test_canvas_and_bindings():
     root.update()
     check("item click " + repr(hits), hits[:1] == [("item", 50, 20)] and ("drag", 30, 30) in hits)
     check("keys " + repr(keys), keys == ["a", "UP!"])
+    keys.clear()                       # a gamepad in a window with no GL view: the d-pad, A and B are keys
+    pad = {"t": "pad", "id": root._id, "dev": 3}
+    for ev in ({"a": "axes", "hx": 1.0}, {"a": "axes", "hx": 0.0, "lx": 0.5}, {"a": "down", "b": "a"},
+               {"a": "up", "b": "a"}, {"a": "down", "b": "b"}, {"a": "down", "b": "x"}):
+        bridge.events.put(dict(pad, **ev))
+    root.update()
+    check("gamepad keys " + repr(keys), keys == ["Right", "Return", "Escape"])
+    state = root._app.pads[3]
+    check("gamepad state " + repr(state), state["axes"]["lx"] == 0.5 and state["buttons"] == {"b", "x"})
+    bridge.events.put(dict(pad, a="gone"))
+    root.update()
+    check("gamepad gone", not root._app.pads)
     c.tag_raise(r)
     check("raise order", c.find_all()[-1] == r)
     c.delete("all")

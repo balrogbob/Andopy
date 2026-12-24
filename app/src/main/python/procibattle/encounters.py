@@ -36,6 +36,8 @@ are too few, and the boss's hoard. Contents are rolled with rpg.loot and
 get better with danger. One door into the boss's room is locked, its key
 carried by the strongest foe that can be reached without going through it
 (or left lying about); the best chest is locked too, its key on the boss.
+Open country (the region kit's levels) is parted into squares of land, some
+with a group in them; the ones by the way in stay quiet.
 Traps already in the level (pyramids and tombs) come back as "hazards" with
 damage for the level.
 
@@ -47,8 +49,10 @@ import math
 import random
 
 from . import rpg
+from .regioneras import ERAS as NEW_ERAS
 
 FORMAT = "procibattle.encounters/1"
+LAND = 32.0         # metres: a square of open country, which holds an encounter or not
 DIFFICULTY = {"easy": 0.6, "normal": 1.0, "hard": 1.45, "deadly": 2.0}
 
 POOLS = {
@@ -72,10 +76,20 @@ POOLS = {
     "dead_hospital": ["zombie", "ghost", "slime", "giant_rat", "spider", "thug"],
     "cyber": ["ganger", "netrunner", "street_samurai", "corp_security", "giant_rat"],
     "ship": ["bandit", "bandit_archer", "brigand", "cultist", "giant_rat", "skeleton"],
+    # the open country of a region's setting (procibattle.regioneras)
+    "norse": ["wolf", "dire_wolf", "bear", "boar", "bandit", "brigand", "troll", "ice"],
+    "classical": ["bandit", "bandit_archer", "brigand", "boar", "wolf", "great_cat", "stone"],
+    "eastern": ["bandit", "bandit_archer", "brigand", "boar", "wolf", "bear", "ghost", "mossy"],
+    "bazaar": ["bandit", "bandit_archer", "brigand", "scorpion", "lizard", "beetle", "great_cat"],
+    "steampunk": ["outlaw", "desperado", "gunslinger", "giant_rat", "crow", "wolf"],
+    "gothic": ["skeleton", "skeleton_warrior", "zombie", "ghost", "wolf", "dire_wolf", "bat", "crow", "cultist"],
+    "wasteland": ["thug", "gunman", "enforcer", "giant_rat", "scorpion", "lizard", "slime"],
+    "jungle": ["great_cat", "lizard", "giant_spider", "spider", "boar", "beetle", "giant_bat", "mossy"],
     "derelict": ["slime", "slime_purple", "ooze", "giant_spider", "zombie", "ghost"],
 }
 SETTING = {"western": "western", "modern": "modern", "cyber": "cyber", "dead_mall": "modern",
-           "dead_school": "modern", "dead_hospital": "modern", "derelict": "cyber"}   # else fantasy
+           "dead_school": "modern", "dead_hospital": "modern", "derelict": "cyber",
+           "steampunk": "western", "wasteland": "modern"}   # else fantasy
 SAFE = {"entrance", "stairwell", "stairs", "lift", "shaft", "utility", "lobby", "well", "stairway"}
 PASSAGES = {"corridor", "passage", "walkway", "tunnel", "gallery", "landing", "hall", "street"}
 BOSS_ROOMS = ("burial", "throne", "great_hall", "solar", "keep", "penthouse", "boss")
@@ -164,6 +178,11 @@ def _grid_field(model, cell):
         for r in meta.get("rooms", []):
             if r.get("kind") in ("stairwell", "stairs", "lift", "lobby", "entrance"):
                 sources += [i for i, p in enumerate(pts) if _in_rect(p, r)]
+    if not sources and _open_country(meta):     # no way in marked: from where levelpack stands the player
+        from . import levelpack
+        n = g.nearest(*levelpack.start_of(model, g)[:3], radius=3.0)
+        if n in index:
+            sources.append(index[n])
     if not sources and pts:
         lo = min(p[1] for p in pts)
         zmax = max(p[2] for p in pts if p[1] < lo + 0.5)
@@ -173,7 +192,8 @@ def _grid_field(model, cell):
 
 def _in_rect(p, r, dy=1.2):
     x0, z0, x1, z1 = r["rect"]
-    return x0 - 1e-6 <= p[0] <= x1 + 1e-6 and z0 - 1e-6 <= p[2] <= z1 + 1e-6 and abs(p[1] - r.get("y", 0.0)) < dy
+    return x0 - 1e-6 <= p[0] <= x1 + 1e-6 and z0 - 1e-6 <= p[2] <= z1 + 1e-6 and \
+        abs(p[1] - r.get("y", 0.0)) < r.get("tall", dy)
 
 
 def _map_field(mp, origin):
@@ -213,6 +233,35 @@ def _areas_from_rooms(field, rooms):
                 a["nodes"].append(k)
                 owner[k] = a["id"]
                 break
+    return out, owner
+
+
+def _open_country(meta):
+    """Whether a level is a region's chunk: a town and the land round it, with no rooms of its own."""
+    return meta.get("kit") == "region" and "region" in meta and not meta.get("rooms") and \
+        meta["region"].get("era") == meta.get("asset", "").split("/")[-1]
+
+
+def _areas_outdoors(field, model):
+    """Open country in squares of LAND metres; the ones round the way in are the "entrance"."""
+    lo, hi = model.world_mesh().bounds()
+    nx, nz = (max(1, round((hi[k] - lo[k]) / LAND)) for k in (0, 2))
+    sx, sz = (hi[0] - lo[0]) / nx, (hi[2] - lo[2]) / nz
+    squares, owner = {}, [None] * len(field.pts)
+    for k, p in enumerate(field.pts):
+        if field.dist[k] < math.inf:
+            squares.setdefault((min(nx - 1, int((p[0] - lo[0]) / sx)), min(nz - 1, int((p[2] - lo[2]) / sz))),
+                               []).append(k)
+    out = []
+    for (i, j), nodes in sorted(squares.items()):
+        ys = [field.pts[k][1] for k in nodes]
+        y = (min(ys) + max(ys)) / 2
+        for k in nodes:
+            owner[k] = len(out)
+        out.append({"id": len(out), "room": None, "floor": 0, "y": round(y, 3), "tall": max(ys) - y + 1.2,
+                    "kind": "entrance" if min(field.dist[k] for k in nodes) < LAND / 3 else "land", "nodes": nodes,
+                    "rect": [round(v, 3) for v in (lo[0] + i * sx, lo[2] + j * sz,
+                                                   lo[0] + (i + 1) * sx, lo[2] + (j + 1) * sz)]})
     return out, owner
 
 
@@ -362,6 +411,8 @@ def _theme(meta):
     kit, variant = meta.get("kit"), meta.get("variant")
     if kit == "dungeon" or "map" in meta:
         return variant if variant in POOLS else "dungeon"
+    if kit == "region" and meta.get("region", {}).get("era") in NEW_ERAS:
+        return meta["region"]["era"]
     if kit == "tomb":
         return "tomb"
     if kit == "castle":
@@ -425,7 +476,8 @@ def place(level_or_map, level=1, seed=0, difficulty="normal", density=0.6, sprea
         step = mp["cell"]
     else:
         field, _ = _grid_field(level_or_map, cell)
-        areas, owner = _areas_from_rooms(field, meta.get("rooms", []))
+        areas, owner = _areas_outdoors(field, level_or_map) if _open_country(meta) else \
+            _areas_from_rooms(field, meta.get("rooms", []))
         step = cell
     _finish_areas(field, areas, step, level, spread)
     live = [a for a in areas if a["reachable"]]
@@ -502,7 +554,7 @@ def place(level_or_map, level=1, seed=0, difficulty="normal", density=0.6, sprea
         guards = [s for s in guard_spots if _in_rect(s, a)]
         beh_kind = "patrol" if passage and a["size"] >= 12 else "ambush" if a["id"] in trap_areas or passage else \
             "guard" if guards else "group"
-        group = _group(ra, pool, a["level"], a["size"], beh_kind, mult)
+        group = _group(ra, pool, a["level"], min(a["size"], 45.0) if "tall" in a else a["size"], beh_kind, mult)
         if beh_kind == "ambush" or _stats(group[0][0])[7] == "ambush":
             beh_kind = "ambush"
             pts = _spread(ra, field, a["nodes"], len(group), far_from=a["entry"])

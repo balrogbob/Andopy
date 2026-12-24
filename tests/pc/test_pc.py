@@ -217,6 +217,54 @@ def test_events():
     v.event_generate("<Button-1>", x=5, y=6)
     check("events: event_generate", ("press", 1, 5, 6) in got, got)
 
+    # a gamepad, as GLFW reports one: the left stick's keys and a bound button, and the menus' while not playing
+    from types import SimpleNamespace
+    from andopy_gui import gamepad
+    buttons = [0] * 15
+    axes = [0.0, -1.0, 0.0, 0.0, -1.0, 1.0]
+    real = {n: getattr(glfw, n) for n in ("joystick_present", "joystick_is_gamepad", "get_gamepad_state",
+                                          "get_gamepad_name")}
+    glfw.joystick_present = glfw.joystick_is_gamepad = lambda j: j == 2
+    glfw.get_gamepad_state = lambda j: SimpleNamespace(buttons=buttons, axes=axes)
+    glfw.get_gamepad_name = lambda j: b"Test pad"
+    gamepad._seen["at"] = -9.0
+    try:
+        got.clear()
+        pads = gamepad.layer(v)
+        pads.bind({"a": "space", "rt": "f"})
+        pads.playing = True
+        axes[1], axes[5] = 0.0, -1.0
+        buttons[glfw.GAMEPAD_BUTTON_A] = 1
+        v.begin()
+        v.end()
+        check("gamepad: a button held since the menu does nothing", not got, got)
+        buttons[glfw.GAMEPAD_BUTTON_A] = 0
+        v.begin()
+        v.end()
+        axes[1], axes[5] = -1.0, 1.0
+        buttons[glfw.GAMEPAD_BUTTON_A] = 1
+        v.begin()
+        v.end()
+        check("gamepad: its stick and buttons are keys", {e[1] for e in got if e[0] == "key"} == {"w", "space", "f"},
+              got)
+        check("gamepad: its name and trigger", pads.state.name == "Test pad" and pads.state.axes["rt"] == 1.0
+              and pads.active, pads.state)
+        pads.playing = False
+        buttons[glfw.GAMEPAD_BUTTON_A] = 0
+        axes[1], axes[5] = 0.0, -1.0
+        v.begin()
+        v.end()
+        check("gamepad: letting go lets go", {e[1] for e in got if e[0] == "up"} == {"w", "space", "f"}, got)
+        glfw.joystick_present = lambda j: False
+        gamepad._seen["at"] = -9.0
+        v.begin()
+        v.end()
+        check("gamepad: unplugged", not pads.connected and not pads.active)
+    finally:
+        for n, func in real.items():
+            setattr(glfw, n, func)
+        gamepad._seen.update(at=-9.0, ids=[])
+
     # timers
     fired = []
     w.after(1, lambda: fired.append(1))

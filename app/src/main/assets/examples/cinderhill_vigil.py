@@ -25,7 +25,7 @@ import random
 import numpy as np
 
 import andopy_texel as tx
-from andopy_gui import controls, gl, imgui, procgen, scene, touch
+from andopy_gui import awards, controls, gl, imgui, procgen, rumble, scene, touch
 from procibattle import shields
 from andopy_gui import hud as hudkit
 
@@ -42,6 +42,14 @@ DUSK = {"sun_dir": (-0.85, -0.22, -0.35), "sun": (1.0, 0.6, 0.36), "ambient": (0
 DAWN = {"sun_dir": (0.7, -0.45, 0.3), "sun": (1.0, 0.92, 0.75), "ambient": (0.42, 0.44, 0.5),
         "sky": ((0.42, 0.62, 0.9), (1.0, 0.86, 0.66)), "fog": (0.8, 0.78, 0.74)}
 SIZES = [96, 128, 192, 256, 384]
+CUPS = awards.Awards("cinderhill_vigil", [
+    awards.Award("spark", "First Light", "Kindle a beacon", icon="torch"),
+    awards.Award("dawn", "Dawn over Cinderhill", "Kindle all six in one night", icon="level_up"),
+    awards.Award("embers", "Untouched", "See the dawn with every ember still lit", icon="health"),
+    awards.Award("dark", "Without a Flare", "See the dawn and never use the flare", icon="danger"),
+    awards.Award("three", "Scatter", "Drive off three wisps with one flare", icon="attack"),
+    awards.Award("ward", "Moth to a Lamp", "Have 10 wisps break on your ward", icon="defence", goal=10),
+    awards.Award("vigils", "Keeper of the Hill", "Keep the vigil to dawn five times", icon="favourite", goal=5)])
 PIXEL = ["smooth", "2x", "3x", "4x"]
 
 view = gl.window("Cinderhill Vigil")
@@ -53,6 +61,7 @@ move = pad.stick((0, 0.3, 0.45, 1), radius=70)
 look = pad.drag((0.45, 0.12, 1, 1))
 cam = scene.Camera(fov=72, near=0.05, far=80)
 ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse looks, locked to the view in play)
+ctl.pads.bind({"rt": ("@flare", "Flare"), "a": ("@flare", ""), "b": ("@ward", "Ward")})     # a gamepad's buttons
 keys, tapped = ctl.held, ctl.tapped
 
 settings = {"size": 1, "outlines": True, "eye": True, "pixel": 2, "seed": random.randrange(1000)}
@@ -165,9 +174,17 @@ def kindle(b):
     s.lights.points = lit_lights()
     lit = sum(x["lit"] for x in game["beacons"])
     procgen.play("fireball", 0.7, 0.8, at=b["pos"], camera=cam)
+    rumble.play("strike")
+    CUPS.unlock("spark")
     if lit == BEACONS:
         game["state"], game["dawn"] = "dawn", 0.0
         procgen.play("level_up", 0.8)
+        CUPS.unlock("dawn")
+        CUPS.add("vigils")
+        if game["embers"] == EMBERS:
+            CUPS.unlock("embers")
+        if not game.get("flares"):
+            CUPS.unlock("dark")
         say("The last beacon catches. Dawn breaks over Cinderhill.", 6)
     else:
         say(f"A beacon burns: {lit} of {BEACONS}")
@@ -181,6 +198,10 @@ def flare():
     game["wisps"] = [w for w in game["wisps"] if not any(w is n for n in near)]
     game["flare"], game["flash"] = FLARE_COOL, 0.3
     procgen.play("spell_cast", 0.8, 1.2)
+    game["flares"] = game.get("flares", 0) + 1
+    rumble.play("shot")
+    if len(near) >= 3:
+        CUPS.unlock("three")
     say(f"Your flare scatters {len(near)} wisp{'s' if len(near) != 1 else ''}" if near else "A flare into the dark")
     return len(near)
 
@@ -299,6 +320,8 @@ def step(dt):
             w["pos"][1] = max(w["pos"][1], floor + 0.3)
         if ward.up and dist < 1.25:      # it breaks on the ward; what the ward can't hold gets through
             s["wisps"] = [x for x in s["wisps"] if x is not w]
+            CUPS.add("ward")
+            rumble.play("block")
             if bubbles.strike(ward, scene.translate(*s["pos"]), WISP_BLOW, w["pos"]) <= 0:
                 say("A wisp breaks on your ward" if ward.up else "A wisp breaks your ward")
                 continue
@@ -308,10 +331,12 @@ def step(dt):
             s["embers"] -= 1
             s["hurt"] = 0.6
             procgen.play("hurt", 0.8, 0.8)
+            rumble.play("hurt")
             say("A wisp's touch: an ember goes out" if s["embers"] > 0 else "Your last ember goes out")
     if s["embers"] <= 0:
         s["state"] = "lost"
         procgen.play("death_cry", 0.8, 0.7)
+        rumble.play("fail")
 
 
 def step_dawn(dt):
@@ -412,7 +437,7 @@ def hud(f):
     if ward.up:
         imgui.text(f"Ward {int(ward.value)}   {ward.left:.0f} s")
     else:
-        imgui.text("Ward ready" + ("" if ctl.touch else " (R)") if ward.ready
+        imgui.text("Ward ready" + ("" if ctl.touch else f" ({ctl.prompt('@ward', 'R')})") if ward.ready
                    else f"Ward in {ward.cooldown_left:.0f} s")
     for b in s["beacons"]:
         if not b["lit"] and b["kindle"] > 0:
@@ -480,7 +505,10 @@ def draw(f):
         imgui.text_wrapped("Drawn with texel splatting: the pixels belong to the world, not the screen.")
         options()
         _, settings["seed"] = imgui.input_int("seed", settings["seed"])
-        if imgui.button("Begin the vigil", (-1, 48)):
+        CUPS.menu()
+        go = imgui.button("Begin the vigil", (-1, 48))
+        imgui.set_item_default_focus()        # (what a gamepad's A presses first)
+        if go:
             begin()
         imgui.end()
     elif state in ("won", "lost"):

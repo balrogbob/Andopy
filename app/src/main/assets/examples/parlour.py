@@ -14,7 +14,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import imgui, procgen, scene, touch, gl
+from andopy_gui import awards, gamepad, gl, imgui, procgen, rumble, scene, touch
 from andopy_gui.jrpg2d import _cached
 from procibattle import boardgames as B
 from procibattle import cards as K
@@ -30,6 +30,17 @@ BLURB = {"patience": "Build the four suits up from the aces. Klondike, one card 
          "draughts": "Take every piece the computer has, or leave it no move."}
 SOUNDS = ("card_flip", "card_slide", "shuffle", "piece_tap", "match_chime", "coin", "gem", "level_up", "fail",
           "page_turn", "pickup")
+CUPS = awards.Awards("parlour", [
+    awards.Award("patience", "All Four Home", "Finish a game of patience", icon="favourite"),
+    awards.Award("three", "Real Patience", "Finish patience turning three at a time", icon="time"),
+    awards.Award("undo", "No Second Thoughts", "Finish patience without undo or a hint", icon="confirm"),
+    awards.Award("cascade", "Chain Reaction", "Set off a cascade of five in Gem Swap", icon="gem", goal=5),
+    awards.Award("gems", "Glittering", "Clear level 5 of Gem Swap", icon="treasure", goal=5),
+    awards.Award("sudoku", "Eighty-one Squares", "Solve a sudoku", icon="book"),
+    awards.Award("pure", "In Ink", "Solve a sudoku with no hints and no mistakes", icon="scroll"),
+    awards.Award("jigsaw", "The Last Piece", "Finish a jigsaw", icon="map"),
+    awards.Award("draughts", "Crowned", "Beat the computer at draughts", icon="trophy"),
+    awards.Award("all", "House Favourite", "Win at all five tables", icon="home", goal=5)])
 CARD_W = 78                      # pixels a card on the deck sheet
 GEM = 64
 FELT = (0.09, 0.27, 0.16, 1.0)
@@ -46,6 +57,8 @@ def key_down(e):
 
 
 view.master.bind("<KeyPress>", key_down)
+pads = gamepad.layer(view)
+pads.bind({"b": ("Escape", "Tables"), "start": ("Escape", "")}, pointer=True)     # a gamepad moves a pointer
 view.master.bind("<KeyRelease>", lambda e: keys.discard(e.keysym.lower()))
 
 
@@ -55,6 +68,13 @@ def col(r, g, b, a=1.0):
 
 def sound(name, vol=0.6, pitch=1.0):
     procgen.play(name, vol, pitch)
+
+
+def win(table, own=True):
+    """A table won: its achievement (own), and one of the five."""
+    if own:
+        CUPS.unlock(table)
+    CUPS.collect("all", table)
 
 
 def big_text(dl, pos, colour, text, size):
@@ -93,6 +113,7 @@ class Patience:
     def __init__(self, app, seed, three=False):
         self.app, self.seed, self.three = app, seed, three
         self.g = K.Klondike(seed, 3 if three else 1)
+        self.helped = False
         self.drag = None                 # {"src", "cards", "x", "y", "dx", "dy"}
         self.auto, self.auto_t, self.stuck = False, 0.0, 0
         self.done = False
@@ -232,15 +253,22 @@ class Patience:
         if self.g.won():
             self.done = True
             self.app.say("All four suits home!")
+            win("patience")
+            if self.three:
+                CUPS.unlock("three")
+            if not self.helped:
+                CUPS.unlock("undo")
             sound("level_up", 0.7)
         return True
 
     def undo(self):
         if self.g.undo():
+            self.helped = True
             sound("card_flip", 0.4, 0.9)
 
     def hint(self):
         h = self.g.hint()
+        self.helped = True
         if h == "draw":
             self.app.say("Turn a card from the stock")
         elif h:
@@ -423,11 +451,15 @@ class Gems:
                 self.off[r][c] = -float(n)
         for k in range(min(len(steps), 4)):
             sound("match_chime", 0.5, 1.0 + 0.15 * k)
+        CUPS.best("cascade", len(steps))
+        rumble.play("tap", min(1.0, 0.4 + 0.2 * len(steps)))
         if len(steps) >= 3:
             self.app.say(f"Cascade x{len(steps)}!")
         if self.m.score >= self.target:
             self.done = "won"
             self.app.say(f"Level {self.level} cleared!")
+            win("gems", False)
+            CUPS.best("gems", self.level)
             sound("level_up", 0.7)
         elif self.moves <= 0:
             self.done = "lost"
@@ -572,6 +604,9 @@ class Sudoku:
         if self.p.solved(self.grid):
             self.done = True
             self.app.say("Solved!")
+            win("sudoku")
+            if not self.hints and not self.mistakes:
+                CUPS.unlock("pure")
             sound("level_up", 0.7)
 
     def hint(self):
@@ -728,9 +763,11 @@ class Jigsaw:
             self.order.remove(i)
             self.order.insert(0, i)
             sound("piece_tap", 0.6)
+            rumble.play("tick")
             if all(self.placed):
                 self.done = True
                 self.app.say("Complete!")
+                win("jigsaw")
                 sound("level_up", 0.7)
         else:
             sound("card_slide", 0.25, 1.4)
@@ -848,6 +885,8 @@ class Draughts:
         if w is not None:
             self.done = True
             self.app.say({1: "You win!", 2: "The computer wins", 0: "A draw"}[w])
+            if w == 1:
+                win("draughts")
             sound("level_up" if w == 1 else "fail", 0.7)
 
     def update(self, dt):
@@ -1002,6 +1041,8 @@ class Parlour:
         imgui.separator()
         _, self.three = imgui.checkbox("patience: turn three cards at a time", self.three)
         _, self.seed = imgui.input_int("seed", self.seed)
+        rumble.option()
+        CUPS.menu()
         imgui.end()
 
     def toolbar(self, f):
@@ -1021,6 +1062,7 @@ class Parlour:
     def draw(self, f):
         dt = min(f.dt, 0.05)
         self.t += dt
+        pads.playing = self.state == "play"
         if self.state == "loading":
             if not self.loader.run():
                 self.loader.screen(f, ui, (0.06, 0.12, 0.08, 1), "Setting up the parlour")

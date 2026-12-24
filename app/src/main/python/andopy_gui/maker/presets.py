@@ -47,6 +47,21 @@
                blocks themselves; copper, tin and coal seams crop out near the start: build drills on them,
                belt the ore and coal to a furnace and fill the assay office's order of bars.
 
+    starling   Starling Gate (tower defence): four maps on the road to the old gate, from the meadows to a
+               volcano (maker.tower). Build towers beside the path to keep the creeps from the Starling Stone;
+               each map brings new towers, and its script explains what's new as it comes.
+
+    lanternhook  Lanternhook Inn (cards and board games): eight tables (maker.table): draughts, a track laid out
+               by hand, patience, a board game of its own with leaping rabbits, king's table, and three duels
+               with cards of its own, each won duel adding cards to the deck. Its script is the innkeeper.
+
+    stonewake  Stonewake March (titan): five missions at the controls of a giant walking machine (maker.titan),
+               from walking the bounds to a rival titan at the gates; the first starts aboard, on the bridge.
+
+    tamarisk   Tamarisk Mail (planes and boats): six trips among the Tamarisk isles (maker.voyage): a buoy course in
+               a rigid inflatable, the post by floatplane, a dinghy race, a rescue by helicopter in rough weather, a
+               night's flying from strip to strip, and an air race.
+
     p = presets.make("village")          # a Project (not saved)
     presets.scripts("village")           # {file name: Python source} for its scripts folder
 """
@@ -56,7 +71,9 @@ from andopy_gui.maker import project as proj
 NAMES = {"crypt": "Crypt Crawler", "village": "Village Quest", "skirmish": "Skirmish", "contact": "First Contact",
          "frontier": "Block Frontier", "whiteout": "Whiteout", "homestead": "Hollowfield Farm", "delve": "Copperdeep",
          "works": "Brasswick Works", "claim": "Greyvein Claim", "bramble": "Bramblereach",
-         "hollowstar": "Hollowstar Run", "farhaul": "Farhaul Traders"}
+         "hollowstar": "Hollowstar Run", "farhaul": "Farhaul Traders", "starling": "Starling Gate",
+         "larkspur": "Larkspur Cup", "thistledown": "Thistledown Trail",
+         "lanternhook": "Lanternhook Inn", "stonewake": "Stonewake March", "tamarisk": "Tamarisk Mail"}
 ABOUT = {
     "crypt": "First person: down through a crypt, a cave and a tomb. Foes, loot and keys are placed for you.",
     "village": "Third person: a valley village, a captain's quest, wolves in the hills and a crypt below.",
@@ -76,6 +93,18 @@ ABOUT = {
                   "stations, and hunt down the raiders' flagship in the furthest system.",
     "farhaul": "Space trading: three systems of markets and mission boards. Haul cargo, run parcels, hunt "
                "pirates or become one, buy a battleboat, and own a superfreighter on the way to a fortune.",
+    "starling": "Tower defence: four maps on the road to the old gate. Build and upgrade towers beside the path, "
+                "lay spikes on it, dig for gold, and keep the creeps from the Starling Stone.",
+    "larkspur": "Racing: a season of four rounds, from a kart track to a grand circuit drawn by hand, against the "
+                "same rivals, with an engineer on the radio.",
+    "thistledown": "Platformer: five levels of running, jumping and stomping, the first laid out by hand to teach "
+                   "the ropes. Every gem and coin counts towards the stars.",
+    "lanternhook": "Cards and board games: eight tables at an old inn, from draughts and a race up the coast road to "
+                   "a game with rabbits and duels with a deck of cards you win and choose yourself.",
+    "stonewake": "Titans: five missions in a walking machine as tall as a hill, from a stroll round the bounds to a "
+                 "rival titan at the gates. Guns, missiles, and very large feet.",
+    "tamarisk": "Planes and boats: six trips among the Tamarisk isles. Deliver the post by floatplane, race dinghies, "
+                "fly a rescue in rough weather and land on strips no longer than they need to be.",
     "works": "Third person: a copper works half built. Link the coal drill to the furnace with belt, build "
              "more drills and furnaces, and fill the crate with bars.",
 }
@@ -855,14 +884,533 @@ def farhaul():
     return d
 
 
+STARLING_SCRIPT = '''"""Starling Gate's scripts: old Warden Hesper says what's new the first time it matters."""
+
+FIRST = {
+    "bat": "Hesper: Bats! They fly straight over, whatever the path does. Cannons can't reach them, arrows can.",
+    "beetle": "Hesper: Beetles. Their shells shrug off small hits: use cannons, or a mage, whose bolts go through.",
+    "swarmer": "Hesper: Swarmers come by the dozen. Something with a blast, or frost, will hold them.",
+    "brute": "Hesper: Brutes are slow and take two lives each. Set a tower to aim at the strongest.",
+    "boss": "Hesper: That's the big one. Ten lives if it gets through! Slow it and hit it with all you have.",
+}
+
+
+def on_wave(game, number):
+    seen = game.flags.setdefault("seen", [])
+    for kind in game.battle.waves[number - 1]["creeps"]:
+        if kind in FIRST and kind not in seen:
+            seen.append(kind)
+            game.say(FIRST[kind], 8.0)
+            return
+
+
+def on_leak(game, creep):
+    if not game.flags.get("leaked"):
+        game.flags["leaked"] = True
+        game.say("Hesper: One got through! The Stone can only take so many.", 5.0)
+
+
+def on_kill(game, creep):
+    if creep["kind"] == "boss":
+        game.battle.gold += 40
+        game.say("Hesper: It had 40 gold in its belly. I won't ask.")
+'''
+SCRIPTS["starling"] = {"starling.py": STARLING_SCRIPT}
+
+
+LARKSPUR_SCRIPT = '''"""Larkspur Cup's script: clean laps are counted, and the season ends with a word."""
+
+
+def on_track(game, track):
+    game.clean = True
+
+
+def on_hit(game, speed):
+    if speed > 5:
+        game.clean = False
+
+
+def on_lap(game, lap, seconds):
+    if getattr(game, "clean", False):
+        game.flags["clean_laps"] = game.flags.get("clean_laps", 0) + 1
+        game.say(f"A clean lap! That's {game.flags['clean_laps']} this season.")
+    game.clean = True
+
+
+def on_won(game):
+    game.say("Every round won or placed. Winter can wait.")
+'''
+THISTLEDOWN_SCRIPT = '''"""Thistledown Trail's script: a heart for every 25 coins, and a word about the first gem."""
+
+
+def on_coin(game, count):
+    run = game.run
+    if count % 25 == 0 and run.hearts < run.max_hearts:
+        run.hearts += 1
+        game.say("Twenty-five coins: a heart back!")
+
+
+def on_gem(game, count):
+    if not game.flags.get("told"):
+        game.flags["told"] = True
+        game.say("A gem! Find every one in a level for another star.")
+'''
+SCRIPTS["larkspur"] = {"larkspur.py": LARKSPUR_SCRIPT}
+SCRIPTS["thistledown"] = {"thistledown.py": THISTLEDOWN_SCRIPT}
+
+
+def _cells(*turns):
+    """A path's cells from its two ends and the turns between."""
+    out = [list(turns[0])]
+    for c, r in turns[1:]:
+        while out[-1] != [c, r]:
+            c0, r0 = out[-1]
+            out.append([c0 + (c > c0) - (c < c0), r0 + (r > r0) - (r < r0)])
+    return out
+
+
+def starling():
+    d = proj.default_data("tower", NAMES["starling"])
+    d["about"] = ABOUT["starling"]
+    st = proj.tower_settings(d)
+    st.update(maps=[],
+              won_text="The gate shuts behind the last of them, and the Starling Stone sings. The road is safe.")
+    early = ["arrow", "cannon", "frost", "spikes"]
+    later = early + ["mage", "mortar", "mine"]
+
+    def wave(interval, hp, **creeps):
+        return {"creeps": creeps, "interval": interval, "hp_scale": hp}
+    proj.new_tower_map(st, "The Gate Road", theme="meadow", towers=early, toughness=0.8)
+    st["maps"][0].update(
+        seed=4, size=36, waves=8, path=_cells((0, 1), (4, 1), (4, 4), (1, 4), (1, 7), (6, 7), (6, 3), (8, 3)),
+        ground={"3,2": "pad", "3,3": "pad", "2,5": "pad", "2,6": "pad", "5,6": "pad", "5,2": "pad", "7,4": "pad"},
+        wave_list=[wave(1.4, 1.0, slime=6), wave(1.1, 1.0, slime=10), wave(1.0, 1.1, runner=6, slime=5),
+                   wave(0.9, 1.2, bat=6, slime=6), wave(1.0, 1.3, beetle=6, runner=5), wave(0.35, 1.4, swarmer=24),
+                   wave(0.9, 1.5, brute=3, slime=10), wave(1.0, 1.0, boss=1, runner=8)],
+        intro="Hesper: Tap a pad beside the road and build. An arrow tower or two will do for the first of them.")
+    proj.new_tower_map(st, "Saltpan Crossing", theme="desert", towers=later)
+    st["maps"][1].update(seed=2, size=36, waves=10,
+                         intro="Hesper: Mortars reach far, mages pierce armour, and a gold mine pays after every wave.")
+    proj.new_tower_map(st, "Rimewater", theme="frost", towers=later + ["missile"], toughness=1.1)
+    st["maps"][2].update(seed=2, size=40, waves=12, weather="snow",
+                         intro="Hesper: More wings than legs up here. Missiles reach a long way, and only hit flyers.")
+    proj.new_tower_map(st, "The Ember Stair", theme="volcano", toughness=1.25)
+    st["maps"][3].update(seed=1, size=40, waves=14, weather="embers", sky="dusk",
+                         intro="Hesper: The last climb. The old tesla coils and lasers still work: use everything.")
+    d["scripts"] = ["scripts/starling.py"]
+    return d
+
+
+def larkspur():
+    d = proj.default_data("racing", NAMES["larkspur"])
+    d["about"] = ABOUT["larkspur"]
+    st = proj.racing_settings(d)
+    st.update(tracks=[], paint="race_blue", number=4, seed=8,
+              won_text="The Larkspur Cup is yours, dents and all. Same time next year?")
+
+    def track(name, **kw):
+        proj.new_stage(st["tracks"], proj.DEFAULTS_RACING_TRACK, name, **kw)
+    track("Pocket Kartway", style="kart", seed=5, laps=3, rivals=5, pace="easy",
+          intro="Round one. Karts are light: brake late, and let the kerbs do the steering.")
+    track("Lanternside", style="street", seed=3, laps=2, rivals=5, sky="dusk",
+          intro="Round two, in the streets. The walls don't move, so you'll have to.")
+    track("Sallow Wood", style="rally", seed=2, laps=1, rivals=5, weather="rain",
+          intro="Round three: dirt, and it's raining. Turn in early and let it slide.")
+    track("Larkspur Ring", style="circuit", seed=4, laps=3, rivals=7, pace="hard", corners=[
+        [-250, -140, 45], [150, -140, 60], [260, -30, 40], [130, 40, 35], [180, 150, 45], [40, 200, 50],
+        [-60, 90, 40], [-180, 170, 45], [-320, 40, 60]],
+        intro="The last round, on the grand circuit. Everything you've learned, three times round.")
+    d["scripts"] = ["scripts/larkspur.py"]
+    return d
+
+
+def _first_steps():
+    """Thistledown Trail's first level, laid out by hand: (rows of tiles, things, what's in the blocks)."""
+    width, ground = 84, 16
+    grid = [["."] * width for _ in range(ground)] + [["#"] * width for _ in range(4)]
+    things, blocks = [], {}
+
+    def fill(c0, c1, r0, r1, tile):
+        for r in range(r0, r1):
+            for c in range(c0, c1):
+                grid[r][c] = tile
+
+    def add(kind, x, y, **kw):
+        things.append(dict({"kind": kind, "x": x, "y": float(y)}, **kw))
+    add("start", 3.5, ground)
+    for x in (8.5, 9.5, 10.5):                              # a run of coins, then a step up and over a gap
+        add("coin", x, ground - 0.5)
+    fill(13, 18, ground - 2, ground, "#")
+    add("coin", 15.5, ground - 2.5)
+    fill(20, 22, ground, ground + 4, ".")
+    add("coin", 21.0, ground - 2.5)
+    for c, what in ((26, "coin"), (28, "heart"), (30, "coin")):      # blocks to bump, bricks to break
+        grid[ground - 4][c] = "$"
+        blocks[f"{c},{ground - 4}"] = what
+    grid[ground - 4][27] = grid[ground - 4][29] = "B"
+    add("foe", 34.5, ground, type="walker", range=[31.5, 38.5])
+    add("checkpoint", 41.5, ground)
+    fill(45, 48, ground - 3, ground - 2, "=")                # ledges up to the first gem
+    fill(49, 52, ground - 6, ground - 5, "=")
+    add("gem", 50.5, ground - 7.0)
+    fill(55, 62, ground + 1, ground + 4, "w")                # a pond with a way over
+    fill(55, 62, ground, ground + 1, ".")
+    fill(57, 60, ground - 2, ground - 1, "=")
+    for x in (57.5, 58.5, 59.5):
+        add("coin", x, ground - 2.5)
+    add("spring", 66.5, ground)                              # and a spring to the second
+    fill(68, 71, ground - 7, ground - 6, "=")
+    add("gem", 69.5, ground - 8.0)
+    for x in (73.5, 74.5, 75.5):
+        add("coin", x, ground - 0.5)
+    for x, name in ((6.5, "bush"), (24.5, "flower"), (43.5, "rock"), (64.5, "fern"), (78.5, "flower")):
+        add("decor", x, ground, name=name)
+    add("goal", 80.5, ground)
+    return ["".join(row) for row in grid], things, blocks
+
+
+def thistledown():
+    d = proj.default_data("platformer", NAMES["thistledown"])
+    d["about"] = ABOUT["thistledown"]
+    st = proj.platformer_settings(d)
+    st.update(levels=[], hero="rogue", hearts=3, lives=5,
+              won_text="The trail ends where it began, at a kettle and a warm step. Every light on it is lit.")
+
+    def level(name, **kw):
+        proj.new_stage(st["levels"], proj.DEFAULTS_PLATFORMER_LEVEL, name, **kw)
+    grid, things, blocks = _first_steps()
+    level("First Steps", theme="meadow", seed=1, grid=grid, things=things, blocks=blocks,
+          intro="Run right, jump the gaps, bump the bonus blocks from below, and land on foes from above.")
+    level("Hollow Way", theme="cavern", seed=5, length=110, difficulty=0.25)
+    level("Dune Stair", theme="desert", seed=4, length=130, difficulty=0.4)
+    level("Rime Ridge", theme="frost", seed=6, length=140, difficulty=0.5, intro="Ice: start stopping early.")
+    level("Bramble Keep", theme="castle", seed=2, length=160, difficulty=0.65,
+          intro="The last keep on the trail. Its archers don't sleep.")
+    d["scripts"] = ["scripts/thistledown.py"]
+    return d
+
+
+LANTERNHOOK_SCRIPT = '''"""Lanternhook Inn's script: the innkeeper's remarks, and what a rowdy card does."""
+
+
+def on_take(game, player, piece):
+    if player == 1:
+        n = game.flags["taken"] = game.flags.get("taken", 0) + 1
+        if n in (10, 25, 50):
+            game.say(f"Maren: That's {n} pieces you've had off my regulars.")
+
+
+def on_space(game, player, space):
+    if space["do"] == "start" and player == 1:
+        game.say("Maren: Everyone goes in that ditch once.")
+
+
+def on_effect(game, name, card, player, target):
+    """The Accordionist's own effect: every creature on the table heals by one."""
+    if name == "a merry tune":
+        for side in game.table.g.sides:
+            for unit in side.row:
+                if unit.kind == "creature":
+                    unit.health = min(unit.most, unit.health + 1)
+        game.say("The whole table hums along: everyone feels a little better.")
+
+
+def on_lost(game):
+    game.flags["lost"] = game.flags.get("lost", 0) + 1
+    if game.flags["lost"] == 3:
+        game.say("Maren: Third time unlucky. The soup's on the house.")
+'''
+SCRIPTS["lanternhook"] = {"lanternhook.py": LANTERNHOOK_SCRIPT}
+
+
+def _inn_cards():
+    """Lanternhook's cards: the starter set with the inn's own people among them."""
+    from andopy_gui.maker import table
+    c = table._c
+    own = [
+        c("cat", "Cellar Cat", 1, 2, 1, "pets/pet:cat_shorthair", words=["swift"]),
+        c("hound", "Yard Hound", 2, 2, 3, "pets/pet:shepherd"),
+        c("cook", "Maren's Cook", 3, 2, 3, "characters/fantasy:blacksmith",
+          effects=[{"do": "buff", "n": 1, "m": 1, "to": "chosen_friend"}]),
+        c("player", "Accordionist", 3, 2, 4, "characters/fantasy:bard", rarity="uncommon",
+          effects=[{"when": "turn", "do": "script", "name": "a merry tune"}]),
+        c("smuggler", "Smuggler", 4, 4, 2, "characters/fantasy:rogue", rarity="uncommon",
+          effects=[{"when": "attack", "do": "draw", "n": 1}]),
+        c("wreck", "Wreck Ghost", 5, 4, 4, "creatures/undead:ghost", words=["drain"], rarity="rare",
+          effects=[{"when": "death", "do": "summon", "n": 2, "card": "rat"}]),
+        c("fog", "Sea Fog", 3, kind="spell", art="icon:portal", rarity="rare",
+          effects=[{"do": "freeze", "to": "all_foes"}]),
+        c("drake", "Harbour Drake", 7, 6, 7, "creatures/beast:drake", words=["ward"], rarity="legend",
+          effects=[{"do": "damage", "n": 3, "to": "chosen_foe"}]),
+    ]
+    return [dict(x) for x in table.STARTER] + own
+
+
+def lanternhook():
+    d = proj.default_data("table", NAMES["lanternhook"])
+    d["about"] = ABOUT["lanternhook"]
+    st = proj.table_settings(d)
+    st.update(tables=[], cards=_inn_cards(), suits="fable", back=8, deck_size=20,
+              deck={"rat": 2, "goblin": 2, "wolf": 2, "guard": 2, "healer": 2, "scribe": 1, "bear": 2, "spark": 2,
+                    "cat": 2, "hound": 2, "draught": 1},
+              spare={"moth": 1, "spider": 1, "scribe": 1},
+              won_text="Maren hangs your name by the fire, under the fish. You're a regular now.")
+
+    def table(name, kind, **kw):
+        proj.new_stage(st["tables"], proj.DEFAULTS_TABLE_TABLE, name, kind=kind, **kw)
+    table("The Snug", "board", board={"game": "draughts"}, skill="easy", foe="Old Tam", seed=1,
+          intro="Old Tam's table. Draughts: if you can take, you must.")
+    path = ([[c, 5] for c in range(8)] + [[8, 5], [8, 4], [8, 3]] + [[c, 3] for c in range(7, 1, -1)]
+            + [[1, 3], [1, 2], [1, 1]] + [[c, 1] for c in range(2, 9)] + [[9, 1], [9, 0], [8, 0], [7, 0], [6, 0]])
+    table("The Coast Road", "track", foe="Pim", look="sand", seed=3, track={
+        "path": path, "players": 3, "tokens": 1, "exact": False, "spaces": {
+            "3": {"do": "on", "n": 3, "text": "A lift on the milk cart"}, "5": {"do": "card"},
+            "8": {"do": "miss", "text": "You stop to look at the boats"}, "11": {"do": "card"},
+            "13": {"do": "to", "n": 20, "text": "The smugglers' tunnel!"}, "15": {"do": "back", "n": 4,
+                                                                               "text": "Wrong turning"},
+            "17": {"do": "safe"}, "19": {"do": "again", "text": "Downhill all the way"}, "22": {"do": "card"},
+            "24": {"do": "start", "text": "Into the ditch, and back to the start"}, "27": {"do": "swap"},
+            "29": {"do": "back", "n": 3, "text": "The gate's shut"}},
+        "cards": [{"text": "A tail wind", "do": "on", "n": 2}, {"text": "A loose bootlace", "do": "back", "n": 1},
+                  {"text": "Somebody's left soup out", "do": "miss"},
+                  {"text": "You know a short cut", "do": "on", "n": 4},
+                  {"text": "Gulls take your lunch", "do": "back", "n": 3},
+                  {"text": "The sun comes out", "do": "again"}]},
+          intro="A race up the coast road to the inn. Tap to throw the dice.")
+    table("Rainy Afternoon", "patience", seed=0, look="felt", patience={"layout": "cells", "fair": True},
+          intro="Four spaces to park a card in. Build down by turns of light and dark, and send every suit home.")
+    table("Warren", "board", foe="Nell", seed=4, look="felt", board={
+        "game": "own", "cols": 7, "rows": 8, "goal": "reach", "holes": [[1, 3], [5, 4]],
+        "pieces": {
+            "R": {"name": "Rabbit", "art": "pets/pet:rabbit@3",
+                  "steps": [{"dirs": "forward", "range": 1, "take": "never"},
+                            {"dirs": [[1, 2], [-1, 2]], "take": "yes"}]},
+            "B": {"name": "Boar", "art": "creatures/beast:boar", "steps": [{"dirs": "straight", "range": 2}]}},
+        "setup": ["rrrrrrr", "..b.b..", ".......", ".......", ".......", ".......", "..B.B..", "RRRRRRR"]},
+          intro="Nell made this one up. Rabbits hop on, or leap like a knight; boars charge two. First across wins.")
+    table("Penny a Card", "duel", foe="Pim", seed=5, skill="easy", duel={
+        "foe_health": 16, "foe_deck": {"rat": 4, "goblin": 4, "wolf": 4, "hound": 3, "bear": 2, "spark": 2,
+                                       "guard": 2}, "prize": ["player", "cook", "golem"]},
+          intro="Drag a card on to the table to play it, and a creature on to what it attacks. Hold a card to read it.")
+    table("King's Table", "board", foe="Old Tam", seed=6, look="sand", board={"game": "kings_table"},
+          intro="Get your king to a corner. He's taken only when he's hemmed in on every side.")
+    table("The Back Room", "duel", foe="The Smugglers", seed=7, look="slate", duel={
+        "foe_deck": {"cat": 3, "smuggler": 3, "spider": 2, "moth": 3, "scribe": 2, "orc": 2, "fog": 1, "spark": 3,
+                     "goblin": 3}, "prize": ["smuggler", "fog", "orc", "drake"]},
+          intro="They play fast. New cards you've won wait in your deck: choose from it before you sit down.")
+    table("Last Orders", "duel", foe="Maren", seed=8, skill="sharp", look="wood", duel={
+        "foe_health": 25, "foe_deck": {"cook": 2, "player": 2, "guard": 3, "golem": 2, "wreck": 2, "ogre": 2,
+                                       "healer": 2, "bear": 2, "draught": 2, "hail": 1, "lantern": 1, "hound": 3},
+        "prize": ["wreck", "lantern"]}, intro="Maren turns the sign to Closed and pulls up a chair.")
+    d["scripts"] = ["scripts/lanternhook.py"]
+    return d
+
+
+STONEWAKE_SCRIPT = '''"""Stonewake March's script: the crew keep count, and the Hollow King's fall is marked."""
+
+
+def on_mission(game, mission):
+    game.flags["felled"] = 0
+
+
+def on_wave(game, number):
+    if game.battle.goal == "waves" and number == 2:
+        game.say("Two waves deep. The guns run hot: let them cool, and use your feet.")
+
+
+def on_kill(game, foe):
+    game.flags["felled"] = game.flags.get("felled", 0) + 1
+    if foe.kind == "rival":
+        game.say("The Hollow King is down! They'll hear that in the next valley.")
+    elif game.flags["felled"] == 20:
+        game.say("Twenty down. The crew are chalking them up on the bulkhead.")
+
+
+def on_mark(game, number):
+    if number == 1:
+        game.say("First marker reached. Follow the arrow at the top to the next.")
+'''
+SCRIPTS["stonewake"] = {"stonewake.py": STONEWAKE_SCRIPT}
+
+
+def stonewake():
+    d = proj.default_data("titan", NAMES["stonewake"])
+    d["about"] = ABOUT["stonewake"]
+    st = proj.titan_settings(d)
+    st.update(missions=[], titan="warden", seed=6,
+              won_text="Stonewake stands. The valley sends its thanks, and a bill for the footprints.")
+
+    def mission(name, goal, **kw):
+        proj.new_stage(st["missions"], proj.DEFAULTS_TITAN_MISSION, name, goal=goal, **kw)
+    mission("Walking the Bounds", "reach", land="hills", seed=3, count=3, wave_list=[{"tank": 3}], decks=True, lives=3,
+            intro="Take the chair when you're ready. Once round the markers, and mind the farms.")
+    mission("The Lights of Stonewake", "defend", land="plains", seed=5, place="power", sky="dusk", lives=2,
+            wave_list=[{"tank": 4}, {"striker": 3, "tank": 2}, {"crab": 2, "assault": 2}],
+            intro="They want the power station. Stand in front of it.")
+    mission("Quiet the Canyon", "destroy", land="canyon", seed=4, count=4, titan="paladin", lives=2,
+            wave_list=[{"raptor": 3}, {"bomber": 2}],
+            intro="Four bunkers in the canyon. The Paladin is quick on its feet: get close, and stamp.")
+    mission("The Winter Road", "waves", land="tundra", seed=8, titan="seraph", weather="snow", lives=2,
+            wave_list=[{"spider": 4}, {"striker": 3, "bomber": 2}, {"siege": 1, "tank": 5}],
+            intro="Snow on the road, and something's moving in it. The Seraph turns fast: use that.")
+    mission("The Hollow King", "waves", land="mountains", seed=2, titan="bastion", sky="storm", lives=2,
+            wave_list=[{"assault": 3, "tank": 3}, {"siege": 2, "bomber": 2}, {"rival": 1, "raptor": 3}],
+            intro="Their own titan is coming down the pass. So is ours: this time you have the Bastion.")
+    d["scripts"] = ["scripts/stonewake.py"]
+    return d
+
+
+TAMARISK_SCRIPT = '''"""Tamarisk Mail's script: Postmistress Odile's remarks on the way."""
+
+
+def on_trip(game, trip):
+    if trip["craft"] == "dinghy" and not game.flags.get("sailed"):
+        game.flags["sailed"] = True
+        game.say("Odile: No engine in this one. If the sail goes slack, turn away from the wind.")
+
+
+def on_delivered(game, load, island):
+    n = game.flags["delivered"] = game.flags.get("delivered", 0) + 1
+    if n == 3:
+        game.say("Odile: Three delivered! You'll be wanting a cap and a bicycle next.")
+
+
+def on_aboard(game, left):
+    if left == 1:
+        game.say("Odile: Just one more out there. Don't lose sight of the smoke.")
+
+
+def on_wreck(game, how):
+    n = game.flags["wrecks"] = game.flags.get("wrecks", 0) + 1
+    if n in (1, 5):
+        game.say("Odile: You're all right, and that's what counts. The post can dry out."
+                 if n == 1 else "Odile: Five now. We're running short of boats, dear.")
+'''
+SCRIPTS["tamarisk"] = {"tamarisk.py": TAMARISK_SCRIPT}
+
+
+def tamarisk():
+    d = proj.default_data("voyage", NAMES["tamarisk"])
+    d["about"] = ABOUT["tamarisk"]
+    st = proj.voyage_settings(d)
+    st.update(trips=[], seed=3, won_text="Every letter delivered, every buoy still where it was. The isles thank you.")
+
+    def trip(name, craft, goal, **kw):
+        proj.new_stage(st["trips"], proj.DEFAULTS_VOYAGE_TRIP, name, craft=craft, goal=goal, **kw)
+    trip("Harbour Test", "rib", "course", seed=4, count=8, sea=1, islands=4,
+         intro="Round the buoys, red and green to either side. It's how everyone starts.")
+    trip("The Morning Post", "floatplane", "deliver", seed=2, count=3, sea=1, islands=5, sky="dawn",
+         intro="Full throttle, then ease the stick back. Come down on the water by each jetty.")
+    trip("Regatta Day", "dinghy", "course", seed=7, count=8, sea=2, islands=4, rivals=4, pace="easy",
+         intro="A dinghy won't sail straight at the wind. Watch the sail, and steer for where it fills.")
+    trip("Mayday", "light_heli", "rescue", seed=5, count=4, sea=4, islands=4, weather="rain", sky="storm",
+         intro="Four people in the water and more weather coming. Hover low over the smoke until they're aboard.")
+    trip("Strip to Strip", "highwing", "deliver", seed=4, count=3, sea=2, islands=5, sky="dusk",
+         intro="Wheels this time. Line up early, come in slowly, and let her settle.")
+    trip("The Tamarisk Cup", "fighter", "course", seed=6, count=12, sea=2, islands=5, rivals=4,
+         intro="The last race of the summer, through the rings. Bank hard and don't look down.")
+    d["scripts"] = ["scripts/tamarisk.py"]
+    return d
+
+
+# achievements: (id, title, about, icon, when, goal, what)
+_FIRST = ("first", "First of Many", "Bring down a foe", "attack", "kill", 1, "")
+AWARDS = {
+    "crypt": [("in", "Down the Steps", "Clear a level", "down", "level", 1, ""), _FIRST,
+              ("kills", "Rest, All of You", "Lay 30 of the dead to rest", "sword", "kill", 30, ""),
+              ("gold", "Grave Goods", "Hold 200 gold", "gold", "gold", 200, ""),
+              ("won", "Fresh Air", "Get out again", "trophy", "won", 1, "")],
+    "village": [_FIRST, ("quest", "Asked and Answered", "Meet an objective", "quest", "quest", 1, ""),
+                ("gold", "Full Purse", "Hold 100 gold", "gold", "gold", 100, ""),
+                ("won", "Village Hero", "See it through", "trophy", "won", 1, "")],
+    "skirmish": [_FIRST, ("kills", "Hold the Line", "Destroy 50 of the enemy", "shield", "kill", 50, ""),
+                 ("won", "Field Commander", "Win the battle", "trophy", "won", 1, "")],
+    "contact": [_FIRST, ("kills", "Hostile Fauna", "Bring down 20 creatures", "danger", "kill", 20, ""),
+                ("gold", "Local Currency", "Hold 100 gold", "gold", "gold", 100, ""),
+                ("won", "First Contact", "See it through", "trophy", "won", 1, "")],
+    "frontier": [_FIRST, ("kills", "Long Way from Home", "Bring down 20 foes", "danger", "kill", 20, ""),
+                 ("won", "Flight Clearance", "See it through", "trophy", "won", 1, "")],
+    "whiteout": [_FIRST, ("kills", "Teeth in the Snow", "Bring down 10 foes", "danger", "kill", 10, ""),
+                 ("won", "Out of the Cold", "Come through the storm", "trophy", "won", 1, "")],
+    "homestead": [("gold", "Market Day", "Hold 50 gold", "gold", "gold", 50, ""),
+                  ("rich", "Good Harvest", "Hold 300 gold", "shop", "gold", 300, ""),
+                  ("won", "Put Down Roots", "Meet the homestead's goal", "home", "won", 1, "")],
+    "delve": [_FIRST, ("gold", "Pay Dirt", "Hold 100 gold", "gold", "gold", 100, ""),
+              ("won", "Deep Pockets", "Finish the delve", "pickaxe", "won", 1, "")],
+    "works": [("gold", "Running Costs", "Hold 100 gold", "gold", "gold", 100, ""),
+              ("won", "Clockwork", "Meet the works' order", "hammer", "won", 1, "")],
+    "claim": [("gold", "Stake", "Hold 100 gold", "gold", "gold", 100, ""),
+              ("won", "Claim Proved", "Meet the claim's goal", "pickaxe", "won", 1, "")],
+    "bramble": [("battle", "Baptism of Fire", "Win a battle", "attack", "battle", 1, ""),
+                ("battles", "Seasoned", "Win 25 battles", "sword", "battle", 25, ""),
+                ("quest", "A Favour Done", "Finish a quest", "quest", "quest", 1, ""),
+                ("boss", "Head of the Table", "Beat a boss", "boss", "boss", 1, ""),
+                ("won", "All's Well", "See the story through", "trophy", "won", 1, "")],
+    "hollowstar": [("kill", "Clear Lanes", "Destroy a pirate", "attack", "kill", 1, ""),
+                   ("kills", "Pirate Hunter", "Destroy 25 pirates", "bomb", "kill", 25, ""),
+                   ("ore", "Rock Breaker", "Mine 100 tonnes of ore", "pickaxe", "item", 100, "ore"),
+                   ("gold", "In Credit", "Hold 5,000 credits", "gold", "gold", 5000, ""),
+                   ("won", "The Lanes Are Safe", "Destroy the pirate flagship", "trophy", "won", 1, "")],
+    "farhaul": [("mission", "Signed For", "Finish a mission", "quest", "quest", 1, ""),
+                ("missions", "Regular Run", "Finish 20 missions", "cart", "quest", 20, ""),
+                ("kill", "Escort of One", "Destroy a pirate", "attack", "kill", 1, ""),
+                ("gold", "In the Black", "Hold 10,000 credits", "gold", "gold", 10000, ""),
+                ("rich", "Captain of Industry", "Hold 100,000 credits", "treasure", "gold", 100000, ""),
+                ("ore", "Rock Breaker", "Mine 100 tonnes of ore", "pickaxe", "item", 100, "ore")],
+    "starling": [("map", "Gatekeeper", "Hold a map", "shield", "level", 1, ""),
+                 ("kills", "Thinning the Flock", "Fell 500 of them", "bow", "kill", 500, ""),
+                 ("boss", "Bigger They Come", "Fell a boss", "boss", "boss", 1, ""),
+                 ("stars", "Not One Got By", "Win every star", "favourite", "stars", "all", ""),
+                 ("won", "The Gate Stands", "Hold every map", "trophy", "won", 1, "")],
+    "larkspur": [("win", "Chequered", "Win a race", "speed", "quest", 1, "first place"),
+                 ("wins", "Making a Habit of It", "Win 10 races", "favourite", "quest", 10, "first place"),
+                 ("stars", "Full Marks", "Win every star", "favourite", "stars", "all", ""),
+                 ("won", "Season's End", "Qualify on every track", "trophy", "won", 1, "")],
+    "thistledown": [("stomp", "Mind Your Head", "Land on a foe", "down", "kill", 1, ""),
+                    ("coins", "Loose Change", "Pick up 200 coins", "coin", "item", 200, "coin"),
+                    ("gems", "Magpie", "Find 10 gems", "gem", "item", 10, "gem"),
+                    ("stars", "Not a Thing Missed", "Win every star", "favourite", "stars", "all", ""),
+                    ("won", "Home Again", "Finish every level", "trophy", "won", 1, "")],
+    "lanternhook": [("table", "Pull Up a Chair", "Win at a table", "inn", "level", 1, ""),
+                    ("taken", "Light Fingers", "Take 50 pieces or creatures", "attack", "kill", 50, ""),
+                    ("cards", "Card Sharp", "Play 100 cards in duels", "book", "item", 100, "card"),
+                    ("stars", "House Rules", "Win every star", "favourite", "stars", "all", ""),
+                    ("won", "One of the Regulars", "Win at every table", "trophy", "won", 1, "")],
+    "stonewake": [("mission", "Big Shoes", "Win a mission", "shield", "level", 1, ""),
+                  ("kills", "Giant Strides", "Destroy 50 of the enemy", "attack", "kill", 50, ""),
+                  ("king", "King of the Hill", "Bring down the Hollow King", "danger", "boss", 1, "rival"),
+                  ("stars", "Not a Scratch on It", "Win every star", "favourite", "stars", "all", ""),
+                  ("won", "Stonewake Stands", "Win every mission", "trophy", "won", 1, "")],
+    "tamarisk": [("post", "Signed For", "Deliver a load", "quest", "quest", 1, "delivered"),
+                 ("saved", "Warm Blankets", "Pick up four people", "health", "quest", 4, "rescued"),
+                 ("gates", "Slalom", "Go through 50 gates", "speed", "quest", 50, "gate"),
+                 ("stars", "First Class", "Win every star", "favourite", "stars", "all", ""),
+                 ("won", "Last Collection", "Make every trip", "trophy", "won", 1, "")],
+}
+
+
+def awards_of(name, data):
+    """A preset's achievements, as game.json has them."""
+    stages = data.get(data["mode"], {})
+    stages = 3 * len(next((stages[k] for k in ("maps", "tracks", "levels", "tables", "missions", "trips")
+                           if isinstance(stages, dict) and stages.get(k)), ()))
+    return [{"id": i, "title": title, "about": about, "icon": icon, "when": when, "what": what, "secret": False,
+             "goal": stages if goal == "all" else goal}
+            for i, title, about, icon, when, goal, what in AWARDS.get(name, ())]
+
+
 def make(name):
     """A Project from a preset (not saved: project.new(folder, preset=name) saves one)."""
     if name not in NAMES:
         raise ValueError(f"unknown preset {name!r}: use one of {sorted(NAMES)}")
-    return proj.Project({"crypt": crypt, "village": village, "skirmish": skirmish, "contact": contact,
+    data = {"crypt": crypt, "village": village, "skirmish": skirmish, "contact": contact,
                          "frontier": frontier, "whiteout": whiteout, "homestead": homestead,
                          "delve": delve, "works": works, "claim": claim, "bramble": bramble,
-                         "hollowstar": hollowstar, "farhaul": farhaul}[name]())
+                         "hollowstar": hollowstar, "farhaul": farhaul, "starling": starling,
+                         "larkspur": larkspur, "thistledown": thistledown,
+                         "lanternhook": lanternhook, "stonewake": stonewake, "tamarisk": tamarisk}[name]()
+    data["awards"] = awards_of(name, data)
+    return proj.Project(data)
 
 
 def scripts(name):

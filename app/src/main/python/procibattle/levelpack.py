@@ -222,8 +222,17 @@ def lights(model, image=None):
             acc["sum"] += centre * area
             acc["col"] += np.array(col) * area
             acc["area"] += area
+    whole = []                          # a lamp across the edge between two bins is still one lamp
+    for acc in sorted(bins.values(), key=lambda x: -x["area"]):
+        at = acc["sum"] / acc["area"]
+        same = next((o for o in whole if np.linalg.norm(o["sum"] / o["area"] - at) < LIGHT_BIN * 0.4), None)
+        if same is None:
+            whole.append(acc)
+        else:
+            for k in ("sum", "col", "area"):
+                same[k] = same[k] + acc[k]
     out = []
-    for acc in bins.values():
+    for acc in whole:
         if acc["area"] < 0.004:
             continue
         pos = acc["sum"] / acc["area"]

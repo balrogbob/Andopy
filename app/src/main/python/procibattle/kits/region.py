@@ -1,7 +1,7 @@
 """Region kit: one chunk (128 m square) of a generated region as an asset, for
-browsing regions in the GUI and the kit exporters. One asset per era, each in
-its era's atlas (region/modern: urban, region/western and region/medieval:
-rustic, region/cyber: neon); the variant is the terrain style. region/alien
+browsing regions in the GUI and the kit exporters. One asset per era (modern,
+western, medieval, cyber, norse, classical, eastern, bazaar, steampunk,
+gothic, wasteland, jungle), each in its era's atlas (region.LAYOUTS); the variant is the terrain style. region/alien
 is a chunk of an intelligent race's land (the variant is the race; params
 era, style, world), its town built their way, in the alien atlas. Needs numpy.
 
@@ -42,8 +42,27 @@ def _chunk_builder(era):
                 if s.rect[0] < a0 + R.CHUNK and s.rect[2] > a0 and s.rect[1] < b0 + R.CHUNK and s.rect[3] > b0]
         m.meta["region"] = {"name": r.name, "style": variant, "era": era, "seed": seed, "size": r.size,
                             "chunk": [ci, cj], "chunks": n, "at": list(r.at), "settlements": here}
+        if era in R.NEW:
+            way = _way_in(r, ci, cj)
+            if way:
+                m.meta.setdefault("spots", {})["entrance"] = [way]
         return m
     return build
+
+
+def _way_in(r, ci, cj):
+    """[x, y, z, yaw]: where a road comes into a chunk, facing its middle (None: no road does)."""
+    n, mid = R.CHUNK, (R.CHUNK - 1) / 2
+    cells = [(i, j) for i, j in r.roads if i // n == ci and j // n == cj and (i, j) not in r.bridges]
+    if not cells:
+        return None
+
+    def out(c):
+        return abs(c[0] - ci * n - mid), abs(c[1] - cj * n - mid)
+    i, j = max(cells, key=lambda c: (max(out(c)), -min(out(c)), c))     # by the edge, then nearest its middle
+    x, z = r.cell_xz(i, j)
+    cx, cz = r.cell_xz(ci * n + mid, cj * n + mid)
+    return [x, r.roads[i, j]["h"], z, math.atan2(cx - x, cz - z)]
 
 
 @lru_cache(maxsize=4)
@@ -114,7 +133,9 @@ PARAMS = {
     "nature": Param(True, doc="trees, bushes and rocks"),
 }
 for _era in R.ERAS:
-    register("region", _era, _chunk_builder(_era), list(R.STYLES), ("region", "terrain", "prefab", _era),
+    # the ground that suits a setting comes first (its default), then every other
+    _styles = sorted(R.STYLES, key=lambda k, own=R.NEW.get(_era, {}).get("style"): k != own)
+    register("region", _era, _chunk_builder(_era), _styles, ("region", "terrain", "prefab", _era),
              R.LAYOUTS[_era], params=PARAMS)
 
 register("region", "alien", alien, ["furrian", "horror", "cybernetic", "robotic", "humanoid"],

@@ -189,6 +189,17 @@ ICE_TOP = 0.03   # how far above the water a walker stands on ice
 SWIM = 0.5       # how far below it a swimmer's feet are
 
 
+def _uncrowded(lights, most=2.2):
+    """Lamps close together turned down, so a room full of them isn't washed out: each keeps its share of `most`,
+    what a few make together where it hangs. One on its own is left as it is."""
+    out = []
+    for pos, colour, reach in lights:
+        near = sum(max(c) * max(0.0, 1.0 - float(np.linalg.norm(p - pos)) / r) for p, c, r in lights)
+        k = min(1.0, most / max(near, 1e-6))
+        out.append((pos, tuple(c * k for c in colour), reach))
+    return out
+
+
 class Level:
     """A built level: spec (the project's level dict), model, data (levelpack's dict), grid (procibattle's
     NavGrid), static (the level drawn as a few merged meshes), movers (doors and lids), lights
@@ -208,9 +219,9 @@ class Level:
         self.movers = Movers(model)
         self.static = procgen.Static(without_parts(model, sorted(self.movers.parts)) if self.movers.parts else model,
                                      team=team)
-        self.lights = [(np.array(li["pos"], dtype=np.float32),
-                        tuple(min(2.0, c * (0.6 + 0.6 * li.get("energy", 1.0))) for c in li["color"]),
-                        float(li.get("range", 6.0))) for li in data.get("lights", [])]
+        self.lights = _uncrowded([(np.array(li["pos"], dtype=np.float32),
+                                   tuple(min(2.0, c * (0.6 + 0.6 * li.get("energy", 1.0))) for c in li["color"]),
+                                   float(li.get("range", 6.0))) for li in data.get("lights", [])])
         lo, hi = data["bounds"]
         self.bounds = (np.array(lo, dtype=np.float32), np.array(hi, dtype=np.float32))
         self.centre = (self.bounds[0] + self.bounds[1]) / 2

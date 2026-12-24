@@ -111,6 +111,59 @@ ctl.end_frame()                          # taps, clicks and the wheel belong to 
   (`e.num` 1-3), `<ButtonRelease>`, `<MouseWheel>` (`e.delta`, 120 a notch). `$ANDOPY_CONTROLS`
   (touch or mouse) overrides the saved choice.
 
+## Gamepads: `andopy_gui.gamepad`
+Every GL view reads a connected gamepad by itself (GLFW on a PC, USB or Bluetooth on Android), beside touch and
+keys. Dear ImGui menus work with no code: d-pad or left stick to move, A to press, B or Start for Escape, the
+right stick for a pointer that RT clicks. Tell it what the buttons do in play:
+```python
+fire = pad.button((0.8, 0.6, 1, 1), name="fire")       # the name is what "@fire" means
+ctl.pads.bind({"rt": ("@fire", "Fire"), "a": ("space", "Jump"), "x": ("@use|f", "Use"),
+               "start": ("Escape", "Menu")})           # {button: (target, label)}
+ctl.update(playing=state == "play")      # each frame. False: the gamepad works the menus
+imgui.text(f"{ctl.prompt('space', 'Space', 'Jump')} to jump")    # A, Space or Jump: whatever is in use
+```
+- Buttons go by place: a (bottom), b (right), x (left), y (top), lb, rb, lt, rt, select, start, ls, rs, up,
+  down, left, right. Targets: "@name" (a touch button, held or pressed as by a finger), a keysym, "@name|key"
+  (the key when there is no such button), mouse2, mouse3, wheel_up, wheel_down.
+- The left stick is the view's touch stick (`move.value`), or else W, A, S and D; the right one is its look
+  area, so `ctl.look(look)` has it already. `button.amount` is how far a trigger is pulled (0 to 1).
+- `bind(..., pointer=True)` for strategy and board games: the left stick moves a pointer, A clicks or drags
+  through the touch layer, X is a right click, the right stick holds W, A, S and D to pan, LT and RT turn the
+  wheel. `menus={"y": ("w", "Ward")}` gives keys to buttons the menus leave free.
+- `bind` with the same table again does nothing, so call it each frame with the table for what is happening.
+- Give the first button of a menu the focus: `imgui.set_item_default_focus()` after it. Have Escape close every
+  panel and menu, since that is what B and Start do.
+- Without `controls.Controls`, use `pads = gamepad.layer(view)`: `pads.bind(...)`, `pads.playing = True`,
+  `pads.active` (used last), `pads.state.axes["lx"]`. Tests: `gamepad.set_source(lambda: gamepad.State({"lx": 1.0},
+  {"a"}))` is a made-up gamepad.
+
+## Vibration: `andopy_gui.rumble`
+`rumble.play("hurt")` shakes whatever the player holds: the gamepad while it's in use, else the phone, else nothing.
+Effects, light to heavy: tick, tap, shot, strike, block, jolt, hurt, crash, explosion, heavy; and heartbeat,
+success, fail. `play(effect, strength)` scales one, `pulse(seconds, strong, weak)` makes your own, and
+`steady(strong, weak)`, called each frame, hums a gamepad only (an engine, a rough road).
+- Use it for what the player's body would feel: a blow taken, their own gun, a landing, a blast close by (weaker
+  with distance). Not for every coin, nor for what happens to others far off.
+- `controls.option(ctl)` already shows the player's switch and strength. Without it, call `rumble.option()` in a menu.
+- Tests: `rumble.set_sink(func)` hears each effect in place of the hardware (`None` puts it back).
+
+## Achievements: `andopy_gui.awards`
+```python
+cups = awards.Awards("my_game", [
+    awards.Award("boss", "Giant Slayer", "Bring down the hill giant", icon="boss"),
+    awards.Award("gems", "Magpie", "Pick up 100 gems", icon="gem", goal=100),
+    awards.Award("moon", "Moonstruck", "Dance at midnight", secret=True)])     # hidden until it's done
+cups.unlock("boss")              # call it freely: only the first time counts
+cups.add("gems", 3)              # counted; cups.best("gems", n) for a record, cups.collect("ends", "sea") for
+                                 # different things that each count once
+cups.menu()                      # in the title window: a button with the count, and the list it opens
+```
+- A new one announces itself (a badge, a chime, a buzz) in any view drawn with `imgui.Renderer`. They are kept
+  apart from the saved game, so a new game doesn't lose them.
+- `icon` is one of `procibattle.icons.ICONS`; any other becomes the trophy.
+- `awards.Rules(name, dicts)` gives them by itself from `event("kill", "wolf")` and `watch(gold=..., flags=...)`:
+  the game maker and `jrpg2d.Game(awards=...)` use it (`awards.WHEN` lists what can bring one).
+
 ## Shaders
 - `prog = gl.program(vertex_src, fragment_src)` compiles and links; errors raise `gl.GLError` with
   the compiler log. `gl.compile_shader(kind, src)` and `gl.link_program(*shaders)` are the parts.

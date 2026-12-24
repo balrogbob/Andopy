@@ -16,7 +16,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import gl, hud, imgui, procgen, scene, talk
+from andopy_gui import awards, gamepad, gl, hud, imgui, procgen, rumble, scene, talk
 from procibattle import puzzles, shields, story, voices
 
 CALLINGS = {  # hit points, might (fights), charm (persuading), gold, about
@@ -33,6 +33,14 @@ ABOUT = {"town": "Lamplight in the windows, and talk in the square.", "wilds": "
 SOUNDS = ("page_turn", "quest_complete", "coin", "sword_hit", "hurt", "level_up", "door_creak", "pickup", "fail")
 REST = 10
 WARD, WARD_TIME, WARD_COOL = 18, 90.0, 30.0   # what the ward soaks, how long it holds, and its rest (seconds)
+CUPS = awards.Awards("lanternwick_tales", [
+    awards.Award("end", "The End", "See a tale through", icon="book"),
+    awards.Award("arcs", "Teller of Tales", "Finish a tale of all four kinds", icon="scroll", goal=4),
+    awards.Award("callings", "Many Lives", "Finish a tale in every calling", icon="party", goal=len(CALLINGS)),
+    awards.Award("endings", "Another Way Round", "Find six different endings", icon="quest", goal=6),
+    awards.Award("ward", "Borrowed Skin", "Let your ward take 50 damage in one tale", icon="defence", goal=50),
+    awards.Award("peace", "Hardly a Scuffle", "Finish a tale with no more than two fights", icon="favourite"),
+    awards.Award("quests", "Good Neighbour", "Finish 40 quests", icon="like", goal=40)])
 VOICES = ["speak", "blip", "off"]
 
 view = gl.window("Lanternwick Tales")
@@ -48,6 +56,7 @@ def key_down(e):
 
 
 view.master.bind("<KeyPress>", key_down)
+gamepad.layer(view).bind(menus={"y": ("w", "Ward")})     # a gamepad works the windows by itself; Y is the ward
 view.master.bind("<KeyRelease>", lambda e: keys.discard(e.keysym.lower()))
 
 
@@ -185,6 +194,8 @@ def hurt(amount, why):
         amount -= soaked
         s["warded"] += soaked
         s["ward_hit"] = s["time"]
+        CUPS.best("ward", int(s["warded"]))
+        rumble.play("block")
         if amount <= 0:
             s["feed"].add("Your ward takes the blow." if ward.up else "Your ward takes the blow, and breaks.",
                           (150, 200, 255))
@@ -193,6 +204,7 @@ def hurt(amount, why):
     s["hp"] -= amount
     s["ghost"].set(max(0, s["hp"]))
     sound("hurt", 0.6)
+    rumble.play("hurt")
     if s["hp"] <= 0:
         lost = s["st"].gold // 2
         s["st"].gold -= lost
@@ -212,11 +224,13 @@ def chore(kind, o):
         if s["state"] == "play":
             st.journal.notify("kill", o["target"])
             sound("sword_hit", 0.6, r.uniform(0.9, 1.1))
+            rumble.play("strike")
     elif kind == "boss":
         s["fights"] += 1
         if r.random() < 0.4 + 0.12 * s["might"]:
             st.journal.notify("kill", o["elite"])
             sound("sword_hit", 0.8, 0.8)
+            rumble.play("explosion", 0.7)
             s["feed"].add(f"{o['elite']} falls.", (250, 205, 90))
         else:
             hurt(r.randint(14, 26) - 2 * s["might"], f"{o['elite']} beat you.")
@@ -262,12 +276,19 @@ def step(dt):
     for kind, _qid, _detail in talk.news(s["st"].journal, s["feed"]):
         if kind == "done":
             sound("quest_complete", 0.7)
+            CUPS.add("quests")
         elif kind == "started":
             sound("page_turn", 0.5)
     if s["ending"] is None and not s["box"].open_now:
         s["ending"] = story.ending(s["ch"], s["st"])
         if s["ending"]:
             s["state"] = "ending"
+            CUPS.unlock("end")
+            CUPS.collect("arcs", s["ch"]["arc"])
+            CUPS.collect("callings", s["calling"])
+            CUPS.collect("endings", s["ending"]["title"])
+            if s["fights"] <= 2:
+                CUPS.unlock("peace")
             sound("level_up", 0.7)
 
 
@@ -387,7 +408,11 @@ def draw_menu(f):
     imgui.same_line()
     if imgui.button("New seed"):
         s["seed"] = random.randrange(1000)
-    if imgui.button("Begin", (-1, 44)) or "return" in tapped:
+    rumble.option()
+    CUPS.menu()
+    go = imgui.button("Begin", (-1, 44)) or "return" in tapped
+    imgui.set_item_default_focus()        # (what a gamepad's A presses first)
+    if go:
         begin()
     imgui.end()
 

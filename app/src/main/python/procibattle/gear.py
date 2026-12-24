@@ -36,6 +36,9 @@ ERA_ALIASES = {
     "construction": "modern", "interiors": "modern", "walkable": "modern", "rts": "modern", "kitbash": "modern",
     "megablock": "cyber", "space": "scifi", "ship": "scifi", "spaceship": "scifi", "orbital": "scifi",
     "fleet": "scifi", "landing": "scifi", "alien": "scifi",
+    # the settings of procibattle.regioneras
+    "norse": "fantasy", "classical": "fantasy", "eastern": "fantasy", "bazaar": "fantasy", "gothic": "fantasy",
+    "jungle": "tribal", "steampunk": "western", "wasteland": "modern",
 }
 
 

@@ -235,6 +235,25 @@ class Static:
             groups.setdefault(_layout(model), []).extend(m.tris)
         return cls(team=team, style=style, _parts=groups)
 
+    @classmethod
+    def copies(cls, model, matrices, team="blue", style="textured"):
+        """One Static of many copies of a model, each placed by a 4x4 matrix (a wood, a crowd of stones): made
+        with numpy, so that hundreds take milliseconds, and drawn in one call."""
+        out = cls(team=team, style=style, _parts={})
+        a = _arrays(model.world_mesh().tris, _layout(model))
+        m = np.asarray(matrices, dtype=np.float32).reshape(-1, 4, 4)
+        if a is None or not len(m):
+            return out
+        rot = m[:, :3, :3].transpose(0, 2, 1)
+        pos = (a["positions"] @ rot + m[:, None, :3, 3]).reshape(-1, 3)
+        nrm = (a["normals"] @ rot).reshape(-1, 3)
+        nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12)
+        out.meshes.append((_layout(model), scene.Mesh(pos, nrm, np.tile(a["uvs"], (len(m), 1)),
+                                                      np.tile(a["colors"], (len(m), 1)))))
+        out.bounds = (pos.min(0), pos.max(0))
+        out.triangles = len(pos) // 3
+        return out
+
     def draw(self, r, matrix=None, tint=(1, 1, 1, 1)):
         for layout, mesh in self.meshes:
             r.draw(mesh, matrix, texture(layout, style=self.style, team=self.team), tint)
@@ -1794,6 +1813,124 @@ class Viewmodel:
             return None
         mats = self.rig.matrices(self.rig.frame(self.clip, self.t))
         return (self._base(r) @ mats[s["part"]] @ np.array([*s["pos"], 1.0], dtype=np.float32))[:3]
+
+
+class Cockpit:
+    """The view from a vehicle's own seat: a cab round the camera (procibattle's "cockpit/..." kit) whose
+    wheel, sticks, needles and lamps follow the game.
+
+        cab = procgen.Cockpit(car_model)            # the one that goes with a vehicle, in its paint
+        cab = procgen.Cockpit("cockpit/car", "gt")  # or one by name
+        cab.seat(camera, matrix)                    # each frame: the camera to the driver's eyes
+        ...draw the world, without the vehicle itself...
+        cab.draw(r, speed=41.0, steer=0.3)          # last, before r.end(): over all else
+        cab.leave(camera)                           # when the view changes: the camera's own lens again
+
+    matrix is the vehicle's, standing on the ground (or the water) and facing +z, as its model is drawn.
+    The values are procibattle.kits.cockpits' (cab.values lists what this one shows); a cab passes over
+    those it has no use for. pictures={"map": texture} puts a scene.Texture on one of its screens."""
+
+    def __init__(self, vehicle, variant=None, seed=0, team="blue", **params):
+        from procibattle.kits import cockpits
+        name = vehicle if isinstance(vehicle, str) else ""
+        if not name.startswith("cockpit/"):
+            found = cockpits.suits(vehicle, variant)
+            if found is None:
+                raise ValueError(f"no cockpit goes with {name or vehicle.name}")
+            name, variant, own = found
+            params = {**own, **params}
+        self.kit, self.model = cockpits, build(name, variant, seed, **params)
+        meta = self.model.meta
+        self.values = cockpits.values(self.model)
+        self.scales = cockpits.scales(self.model)
+        self.eye = np.array(meta["eye"], dtype=np.float32)
+        self.height = float(meta["eye_height"])
+        self.rig = Rig(self._still_as_one(), team=team, clips={})
+        self._screens = {}
+        self._lens = None
+        self._turn = np.eye(3, dtype=np.float32)
+
+    def _still_as_one(self):
+        """The model with everything that never moves joined into one part, to draw it at one go."""
+        from procibattle.mesh import Mesh, Model
+        m = self.model
+        moving = {d["part"] for d in m.meta["drives"]}
+
+        def still(name):
+            while name is not None:
+                if name in moving:
+                    return False
+                name = m.parts[name].parent
+            return True
+        keep = {s["part"] for s in m.meta["screens"].values()}
+        out, whole = Model(m.name, m.meta), Mesh()
+        for name, p in m.parts.items():
+            fixed = still(name) and name not in keep
+            if fixed and p.mesh is not None and len(p.mesh):
+                whole.merge(p.mesh, m.world_matrix(name))
+            out.add(name, Mesh() if fixed else p.mesh, p.offset, p.rot, p.parent)
+        out.add("still", whole)
+        return out
+
+    def seat(self, camera, matrix, height=None, at=None, turn=0.0, nod=0.0):
+        """Puts the camera at the driver's eyes, looking ahead, leaning as the vehicle does. height: of the
+        eyes above the vehicle's origin (default: the real thing's); at: their place in the vehicle's space
+        instead; turn and nod: looking round, radians to the right and up."""
+        m = np.asarray(matrix, dtype=np.float32)
+        axes = m[:3, :3] / np.maximum(np.linalg.norm(m[:3, :3], axis=0), 1e-9)
+        place = (self.eye[0], self.height if height is None else height, 0.0) if at is None else at
+        eye = (m @ np.array([*place[:3], 1.0], dtype=np.float32))[:3]
+        if self._lens is None:
+            self._lens = (camera.fov, np.array(camera.up, dtype=np.float32))
+        nod = max(-1.4, min(1.4, nod + self.model.meta["look"]))
+        ahead = np.array([-math.sin(turn) * math.cos(nod), math.sin(nod), math.cos(turn) * math.cos(nod)], np.float32)
+        camera.position = eye
+        camera.target = eye + axes @ ahead * 10.0
+        camera.up = axes[:, 1].copy()
+        camera.fov = self.model.meta["fov"]
+        self._turn = axes
+
+    def leave(self, camera):
+        """Gives the camera back the lens it had before seat(); does nothing if it was not in the seat."""
+        if self._lens is not None:
+            camera.fov, camera.up = self._lens
+            self._lens = None
+
+    def _screen(self, name):
+        if name not in self._screens:
+            s = self.model.meta["screens"][name]
+            a, b, c, d = [np.array(p, dtype=np.float32) for p in s["corners"]]
+            pos = np.stack([d, c, b, d, b, a])
+            n = np.cross(c - d, b - d)
+            uv = np.array([(0, 0), (1, 0), (1, 1), (0, 0), (1, 1), (0, 1)], dtype=np.float32)
+            col = np.tile(np.array([1, 1, 1, 0], dtype=np.float32), (6, 1))    # it shines
+            self._screens[name] = scene.Mesh(pos, np.tile(n / np.linalg.norm(n), (6, 1)), uv, col), s["part"]
+        return self._screens[name]
+
+    def draw(self, r, values=None, tint=(1, 1, 1, 1), pictures=None, **more):
+        """Draws the cab over what is on the screen, its parts moved by the values."""
+        g.glClear(g.GL_DEPTH_BUFFER_BIT)
+        joints = self.kit.state(self.model, values, **more)
+        cam, s = r.camera, r.shader.use()
+        # drawn round the origin rather than out in the world, so a cab a kilometre away does not tremble
+        view = np.array(r._view, dtype=np.float32)
+        view[:3, 3] = 0.0
+        s.set("view", view)
+        s.set("projection", scene.perspective(cam.fov, r.aspect, self.model.meta["near"], 60.0))
+        s.set("eye", (0.0, 0.0, 0.0))
+        s.set("n_points", 0)
+        base = np.eye(4, dtype=np.float32)
+        base[:3, :3] = self._turn
+        base[:3, 3] = -self._turn @ self.eye
+        shown = {n: t for n, t in (pictures or {}).items() if n in self.model.meta["screens"]}
+        hide = [self.model.meta["screens"][n]["part"] for n in shown]
+        self.rig.draw(r, base, joints=joints, tint=tint, hide=hide)
+        if shown:
+            mats = self.rig.matrices(joints=joints)
+            for n, tex in shown.items():
+                mesh, part = self._screen(n)
+                r.draw(mesh, base @ mats[part], tex)
+        r.resume()
 
 
 class Lod:

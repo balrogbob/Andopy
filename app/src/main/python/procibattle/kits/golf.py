@@ -4,8 +4,10 @@ its tee at the origin up +z: rough, a mown fairway along a centre line, a
 raised tee box with its markers, bunkers, water, trees and a putting green
 with the cup and a flag that flutters in "wind". meta holds the par, the
 length, the tee and pin, the centre line and each hazard. Minigolf holes are
-felt lanes with bumper rails (straight, an L, a zigzag, a windmill whose
-sails turn, a ramp up to a second level and a castle with a tunnel). Gear
+felt lanes with bumper rails, from procibattle.golf's own holes: straight, an
+L, a zigzag, a windmill whose sails turn, a ramp up to a second level, a
+castle with a tunnel, posts, humps, a chicane, a hairpin, a roundabout, a
+board to bank off and a block that slides across. Gear
 is a ball, a tee, the clubs (a driver, an iron, a wedge and a putter, each
 with a "grip" socket and the face along +z), a bag, a flagstick, a ball
 washer, tee markers, a yardage post, a bunker rake, a bench and a bucket
@@ -19,6 +21,7 @@ On the "leisure" atlas, shared with the fishing kit.
 import math
 
 from .. import assembly as asm
+from .. import golf as rules
 from .. import registry
 from .. import shapes as S
 from ..mesh import Mesh, box, cylinder, flat_poly, rot_x, rot_z, sphere, translate, uv_density
@@ -206,78 +209,127 @@ def hole_clips(variant, seed=0, **params):
 
 # --------------------------------------------------------------------------- minigolf
 
-MINIGOLF = ["straight", "l_bend", "zigzag", "windmill", "ramp", "castle"]
+MINIGOLF = rules.MINI
 
 
-def _lane(m, cells, w=1.2):
-    """Felt and rails for a lane through 1.5 m cells [(i, j)], joined in order."""
-    C = 1.5
-    occupied = set(cells)
-    for (i, j) in cells:
-        x, z = i * C, j * C
-        m.merge(box(C, 0.08, C, {"default": "planks", "top": "minigolf_felt"}, center=(x, 0.04, z)))
-        for di, dj, side in ((1, 0, "e"), (-1, 0, "w"), (0, 1, "s"), (0, -1, "n")):
-            if (i + di, j + dj) in occupied:
-                continue
-            if side in "ew":
-                m.merge(box(0.12, 0.14, C, "mini_bumper", center=(x + di * (C / 2 - 0.06), 0.15, z)))
-            else:
-                m.merge(box(C, 0.14, 0.12, "mini_bumper", center=(x, 0.15, z + dj * (C / 2 - 0.06))))
+def _wedge(m, x0, z0, x1, z1, foot, near, far, top, side, sides="nfew"):
+    """A block over (x0, z0)-(x1, z1) from the height `foot` to a top that goes from `near` (at z0) to `far` (at z1);
+    the sides to draw: n(ear), f(ar), e(ast, +x), w(est)."""
+    m.poly([(x0, near, z0), (x0, far, z1), (x1, far, z1), (x1, near, z0)], top)
+    if "n" in sides:
+        m.poly([(x0, foot, z0), (x0, near, z0), (x1, near, z0), (x1, foot, z0)], side)
+    if "f" in sides:
+        m.poly([(x1, foot, z1), (x1, far, z1), (x0, far, z1), (x0, foot, z1)], side)
+    if "e" in sides:
+        m.poly([(x1, foot, z0), (x1, near, z0), (x1, far, z1), (x1, foot, z1)], side)
+    if "w" in sides:
+        m.poly([(x0, foot, z1), (x0, far, z1), (x0, near, z0), (x0, foot, z0)], side)
+    return m
+
+
+def _lane(m, hole):
+    """The felt on its planks (over the humps too) and the rails."""
+    h = rules.LANE / 2
+    cells = hole.cells
+    for (i, j), (a, b) in cells.items():
+        x, z = i * rules.LANE, j * rules.LANE
+        near, far = rules.FELT + a, rules.FELT + b
+        open_ = "".join(s for s, c in (("n", (i, j - 1)), ("f", (i, j + 1)), ("e", (i + 1, j)), ("w", (i - 1, j)))
+                        if c not in cells or cells[c] != (a, b))
+        if any(abs(z - hz) < rz + h for _, hz, _, rz, _ in hole.humps):         # strips over the hump
+            n = 10
+            for k in range(n):
+                z0, z1 = z - h + k * 2 * h / n, z - h + (k + 1) * 2 * h / n
+                _wedge(m, x - h, z0, x + h, z1, 0.0, hole.height(x, z0 + 1e-4), hole.height(x, z1 - 1e-4),
+                       "minigolf_felt", "planks", "ew")
+        else:
+            _wedge(m, x - h, z - h, x + h, z + h, 0.0, near, far, "minigolf_felt", "planks", open_)
+    for x0, z0, x1, z1, (i, j), side in hole.rails():
+        a, b = cells[i, j]
+        if side == "n":
+            b = a
+        elif side == "f":
+            a = b
+        if side in "nf":                                    # between the side rails where there are any
+            x0 += rules.RAIL * ((i - 1, j) not in cells)
+            x1 -= rules.RAIL * ((i + 1, j) not in cells)
+        y = rules.FELT
+        rise = 0.32 if hole.humps and side in "ew" else 0.14
+        _wedge(m, x0, z0, x1, z1, y + min(a, b) if a == b else y, y + a + rise, y + b + rise, "mini_bumper",
+               "mini_bumper")
 
 
 def minigolf(variant="straight", seed=0):
-    """A minigolf hole on 1.5 m cells, felt at y = 0.08; the tee is at the
-    origin. The windmill's sails turn in "run"."""
+    """A minigolf hole on 1.5 m cells, felt at y = 0.08; the tee is at the origin. A seed other than 0 may mirror or
+    lengthen it. The windmill's sails and the shuttle's block move in "run". It is made from
+    procibattle.golf's mini_hole(variant, seed), which has the walls and slopes to roll a ball over."""
+    hole = rules.mini_hole(variant, seed)
     m = _model(f"golf_mini_{variant}_{seed}", "hole", minigolf=variant)
     b = Mesh()
     m.add("body", b)
-    cells = {"straight": [(0, j) for j in range(7)],
-             "l_bend": [(0, j) for j in range(5)] + [(i, 4) for i in range(1, 4)],
-             "zigzag": [(0, 0), (0, 1), (0, 2), (1, 2), (2, 2), (2, 3), (2, 4), (1, 4), (0, 4), (0, 5), (0, 6)],
-             "windmill": [(0, j) for j in range(7)],
-             "ramp": [(0, j) for j in range(8)],
-             "castle": [(0, j) for j in range(6)] + [(1, 5), (2, 5)]}[variant]
-    par = {"straight": 2, "l_bend": 3, "zigzag": 3, "windmill": 3, "ramp": 3, "castle": 3}[variant]
     clip = None
+    felt = rules.FELT
     with uv_density(1.0):
-        _lane(b, cells)
-        tx, tz = cells[0][0] * 1.5, cells[0][1] * 1.5
-        ex, ez = cells[-1][0] * 1.5, cells[-1][1] * 1.5
-        b.merge(box(0.25, 0.005, 0.25, "plastic_black", center=(tx, 0.082, tz - 0.3)))
-        b.merge(cylinder(0.06, 0.06, 0.003, "hole_cup", 10, "y", (ex, 0.081, ez + 0.2)))
-        b.merge(cylinder(0.008, 0.008, 0.8, "plastic_white", 6, "y", (ex, 0.48, ez + 0.2)))
-        b.merge(fin(Mesh(), [(ex, 0.88, ez + 0.2), (ex, 0.88, ez + 0.45), (ex, 0.7, ez + 0.45), (ex, 0.7, ez + 0.2)],
-                    "golf_flag"))
+        _lane(b, hole)
+        tx, tz = hole.tee
+        ex, ez = hole.pin
+        ey = hole.height(ex, ez)
+        b.merge(box(0.25, 0.005, 0.25, "plastic_black", center=(tx, 0.082, tz)))
+        b.merge(cylinder(0.06, 0.06, 0.003, "hole_cup", 10, "y", (ex, ey + 0.001, ez)))
+        b.merge(cylinder(0.008, 0.008, 0.8, "plastic_white", 6, "y", (ex, ey + 0.4, ez)))
+        b.merge(fin(Mesh(), [(ex, ey + 0.8, ez), (ex, ey + 0.8, ez + 0.25), (ex, ey + 0.62, ez + 0.25),
+                            (ex, ey + 0.62, ez)], "golf_flag"))
         if variant == "windmill":
             z = 4.5
-            b.merge(box(1.6, 2.0, 1.2, "plaster", center=(0.0, 1.08, z), top=(0.7, 0.7)))
-            b.merge(box(0.5, 0.45, 1.3, "dark_wood", center=(0.0, 0.3, z)))           # the gap the ball goes through
-            b.merge(box(1.3, 0.6, 1.0, "roof_tile", center=(0.0, 2.3, z), top=(0.05, 1.0)))
+            for x0, z0, x1, z1 in hole.blocks:              # either side of the way through, and the tower over it
+                b.merge(box(x1 - x0, 0.45, z1 - z0, "plaster", center=((x0 + x1) / 2, felt + 0.225, z)))
+            b.merge(box(1.6, 1.55, 1.2, "plaster", center=(0.0, felt + 1.225, z), top=(0.7, 0.7)))
+            for sx in (-1, 1):
+                b.merge(box(0.05, 0.45, 1.24, "dark_wood", center=(sx * 0.27, felt + 0.225, z)))
+            b.merge(box(0.6, 0.06, 1.26, "dark_wood", center=(0.0, felt + 0.48, z)))
+            b.merge(box(1.3, 0.6, 1.0, "roof_tile", center=(0.0, 2.38, z), top=(0.05, 1.0)))
             sails = Mesh()
             for k in range(4):
-                sail = box(0.3, 1.2, 0.03, "windmill_sail", center=(0.0, 0.7, 0.0))
+                sail = box(0.3, 1.15, 0.03, "windmill_sail", center=(0.0, 0.7, 0.0))
                 sails.merge(sail.transformed(rot_z(k * TAU / 4)))
             sails.merge(cylinder(0.08, 0.08, 0.1, "dark_wood", 8, "z"))
-            m.add("sails", sails, (0.0, 1.6, z - 0.66), parent="body")
+            m.add("sails", sails, (0.0, felt + 1.31, hole.movers[0]["z"]), parent="body")
             H.joint(m, "sails", "z", 0.0, TAU, spin=TAU / 4)
             clip = "run"
-        elif variant == "ramp":
-            for j in range(4, 8):                                   # the upper level
-                b.merge(box(1.5, 0.4, 1.5, {"default": "planks", "top": "minigolf_felt"}, center=(0.0, 0.28, j * 1.5)))
-            ramp = box(1.2, 0.02, 1.6, "minigolf_felt", center=(0.0, 0.0, 0.0)).transformed(rot_x(-0.25))
-            b.merge(ramp, translate(0.0, 0.29, 3.9))
-            m.meta["upper"] = 0.48
         elif variant == "castle":
             cz = 3.0
-            for sx in (-1, 1):
-                b.merge(box(0.6, 1.4, 1.2, "stone", center=(sx * 0.9, 0.78, cz)))
-                b.merge(cylinder(0.4, 0.4, 1.9, "stone", 8, "y", (sx * 1.1, 1.0, cz)))
-                b.merge(S.lathe([(0.48, 0.0), (0.0, 0.8)], 8, "roof_tile"), translate(sx * 1.1, 1.95, cz))
-            b.merge(box(1.2, 0.8, 1.2, "stone", center=(0.0, 1.2, cz)))
-            b.merge(box(0.6, 0.6, 0.04, "cloth_red", center=(0.0, 1.2, cz - 0.62)))
-    asm.add_socket(m, "tee", (tx, 0.08, tz - 0.3), (0.0, 0.0, 1.0), part="body", kind="spawn")
-    asm.add_socket(m, "cup", (ex, 0.08, ez + 0.2), (0.0, 1.0, 0.0), part="body", kind="goal")
-    m.meta.update(par=par, cells=[list(c) for c in cells], cell=1.5, clip=clip)
+            for x0, z0, x1, z1 in hole.blocks:
+                s = 1 if x0 > 0 else -1
+                b.merge(box(x1 - x0, 1.4, z1 - z0, "stone", center=((x0 + x1) / 2, felt + 0.7, cz)))
+                b.merge(cylinder(0.4, 0.4, 1.9, "stone", 8, "y", (s * 1.1, 1.0, cz)))
+                b.merge(S.lathe([(0.48, 0.0), (0.0, 0.8)], 8, "roof_tile"), translate(s * 1.1, 1.95, cz))
+            b.merge(box(0.6, 0.8, 1.18, "stone", center=(0.0, 1.08, cz)))
+            for k in range(-2, 3):
+                b.merge(box(0.14, 0.16, 1.16, "stone", center=(k * 0.28, 1.56, cz)))
+            b.merge(box(0.5, 0.5, 0.04, "cloth_red", center=(0.0, 1.14, cz - 0.62)))
+        elif variant == "chicane":
+            for x0, z0, x1, z1 in hole.blocks:
+                b.merge(box(x1 - x0, 0.22, z1 - z0, "brick", center=((x0 + x1) / 2, felt + 0.11, (z0 + z1) / 2)))
+        for x, z, r in hole.posts:
+            b.merge(cylinder(r, r, 0.3, "paint_red", 10, "y", (x, felt + 0.15, z)))
+            b.merge(cylinder(r * 1.25, r * 1.25, 0.06, "plastic_white", 10, "y", (x, felt + 0.32, z)))
+        for ax, az, bx, bz in hole.boards:                  # the corner behind the board, filled in
+            cx, cz = (ax, bz) if abs(ax) > abs(bx) else (bx, az)
+            y = felt + 0.14
+            b.poly([(ax, y, az), (cx, y, cz), (bx, y, bz)], "mini_bumper", outward=(cx, 0.0, cz))
+            b.poly([(ax, felt, az), (bx, felt, bz), (bx, y, bz), (ax, y, az)], "mini_bumper", outward=(cx, y, cz))
+        for mv in hole.movers:
+            if mv["kind"] == "slider":
+                block = box(mv["half"] * 2, 0.24, mv["deep"] * 2, "paint_red", center=(0.0, 0.13, 0.0))
+                block.merge(box(mv["half"] * 1.6, 0.06, mv["deep"] * 1.4, "plastic_white", center=(0.0, 0.28, 0.0)))
+                m.add("slider", block, (0.0, felt, mv["z"]), parent="body")
+                H.joint(m, "slider", "x", -mv["swing"], mv["swing"], kind="slide")
+                clip = "run"
+    if variant == "ramp":
+        m.meta["upper"] = 0.48
+    asm.add_socket(m, "tee", (tx, felt, tz), (0.0, 0.0, 1.0), part="body", kind="spawn")
+    asm.add_socket(m, "cup", (ex, ey, ez), (0.0, 1.0, 0.0), part="body", kind="goal")
+    m.meta.update(par=hole.par, cells=[list(c) for c in hole.path], cell=rules.LANE, clip=clip)
     return meta_size(m)
 
 
@@ -526,7 +578,8 @@ register("golf", "hole", hole, HOLES, ("golf", "level", "sports"), LAYOUT, clips
          params={"length": Param(0.0, 0.0, 600.0, "tee to pin in metres (0: one for the par)")},
          doc="a par 3, 4 or 5, a dogleg either way and an island green, from tee to flag")
 register("golf", "minigolf", minigolf, MINIGOLF, ("golf", "level", "minigolf"), LAYOUT, clips=minigolf_clips,
-         doc="minigolf holes: straight, an L, a zigzag, a windmill, a ramp and a castle")
+         doc="minigolf holes: straight, an L, a zigzag, a windmill, a ramp, a castle, posts, humps, a chicane, a "
+             "hairpin, a roundabout, a bank shot and a shuttle")
 register("golf", "gear", gear, GEAR, ("golf", "item", "prop"), LAYOUT, clips=gear_clips,
          doc="a ball, a tee, clubs, a bag, a flagstick, a ball washer, markers, a rake, a bench and range balls")
 register("golf", "vehicle", vehicle, VEHICLES, ("golf", "vehicle"), LAYOUT, clips=vehicle_clips,

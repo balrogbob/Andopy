@@ -19,7 +19,7 @@ import math
 import random
 
 import numpy as np
-from andopy_gui import controls, gl, imgui, procgen, scene, talk, touch
+from andopy_gui import awards, controls, gl, imgui, procgen, rumble, scene, talk, touch
 from procibattle import adaptive, voices
 from procibattle import arena as arenas
 from procibattle import ui as hud_art
@@ -64,6 +64,15 @@ ADVISER = {  # the base's voice, on the radio: news of the battle ({what} filled
 }
 ADVISER_MOODS = {"base": "angry", "lost": "sad", "razed": "angry", "destroyed": "happy", "wave": "angry",
                  "win": "happy", "lose": "sad"}
+CUPS = awards.Awards("rts_skirmish", [
+    awards.Award("win", "Field Promotion", "Win a battle", icon="level_up"),
+    awards.Award("maps", "Every Front", "Win on every battlefield", icon="map", goal=len(MAPS)),
+    awards.Award("fast", "Before Tea", "Win in under eight minutes", icon="time"),
+    awards.Award("whole", "Not One Brick", "Win without losing a building", icon="home"),
+    awards.Award("waves", "Hold the Line", "Stand up to five waves in one battle", icon="defence", goal=5),
+    awards.Award("rich", "War Chest", "Have 5,000 credits in hand", icon="gold", goal=5000),
+    awards.Award("column", "Armoured Column", "Have six tanks in the field at once", icon="armour", goal=6),
+    awards.Award("kills", "Seasoned", "Destroy 200 enemy units", icon="attack", goal=200)])
 RADIO_MODES = {"voices": "speak", "subtitles": "text", "off": "off"}
 
 view = gl.window("Skirmish")
@@ -493,6 +502,7 @@ def step(dt):
                     u = spawn(team, kind, x, z)
                     if team == "blue":
                         procgen.play("build_complete", 0.6)
+                        CUPS.best("column", sum(1 for v in alive(w["units"]) if v["team"] == "blue" and v.get("tank")))
                         bark(u, "ready")
                     u["goal"], u["hunt"] = np.array([w["rally"][team][0], 0, w["rally"][team][1]]), True
     for u in alive(w["units"]):
@@ -561,6 +571,14 @@ def step(dt):
     for team in HOMES:
         if not any(b["kind"] == "hq" for b in alive(w["buildings"]) if b["team"] == team) and not w["over"]:
             w["over"] = "won" if team == "red" else "lost"
+            rumble.play("explosion")
+            if team == "red":
+                CUPS.unlock("win")
+                CUPS.collect("maps", w["map"])
+                if w["time"] < 480:
+                    CUPS.unlock("fast")
+                if not w.get("razed"):
+                    CUPS.unlock("whole")
             advise("win" if w["over"] == "won" else "lose", answer=True)
 
 
@@ -580,6 +598,8 @@ def hit(thing, dmg, by):
             w["fx"].spawn("explosion", thing["pos"] + (0, 2, 0), size)
             w["fx"].spawn("debris", thing["pos"] + (0, 1, 0), size * 0.8)
             w["marks"].add("scorch", thing["pos"][0], thing["pos"][2], 0.0, thing["radius"] * 2.2)
+            near = math.hypot(thing["pos"][0] - w["target"][0], thing["pos"][2] - w["target"][1])
+            rumble.play("explosion", (1.0 if thing["building"] else 0.6) * max(0.0, 1.0 - near / (w["zoom"] * 1.2)))
             sound("explosion", thing["pos"], 1.0)
             # the wreck stays, smoking for a while
             w["wrecks"].append({"kind": thing["kind"], "team": thing["team"], "pos": thing["pos"].copy(),
@@ -589,7 +609,10 @@ def hit(thing, dmg, by):
                 if thing.get(k) is not None:
                     w["fx"].stop(thing[k])
         what = thing["kind"].replace("_", " ") if thing["building"] else UNITS[thing["kind"]]["label"].lower()
+        if thing["team"] == "red" and not thing["building"]:
+            CUPS.add("kills")
         if thing["building"]:
+            w["razed"] = w.get("razed", 0) + (thing["team"] == "blue")
             say(f"{'Our' if thing['team'] == 'blue' else 'An enemy'} {what} is destroyed")
             advise("razed" if thing["team"] == "blue" else "destroyed", rest=4.0, what=what)
         elif thing["team"] == "blue":
@@ -624,6 +647,8 @@ def enemy_ai(dt):
             for u in idle:
                 u["goal"], u["hunt"] = goal["pos"].copy(), True
             w["wave"] += 1
+            CUPS.best("waves", w["wave"] - 1)                # those before this one are beaten off
+            CUPS.best("rich", int(w["credits"]["blue"]))
             say(f"Enemy attack wave {w['wave']} incoming!")
             advise("wave", answer=True)
 
@@ -810,6 +835,7 @@ def boxing():
 
 pad.on_touch(down=finger_down, move=finger_move, up=finger_up, name="map")
 ctl = controls.Controls(view, lock=False)   # with a mouse: left selects (drag a box), right orders, wheel zooms
+ctl.pads.bind({"x": ("mouse3", "Order"), "y": ("space", "Whole army")}, pointer=True)   # a gamepad's pointer
 keys = ctl.held
 
 
@@ -956,7 +982,7 @@ def hud(f):
         imgui.progress_bar(1 - q[0]["left"] / UNITS[q[0]["kind"]]["build"], (size[0] * 1.5, 0),
                            f"{UNITS[q[0]['kind']]['label']} (+{len(q) - 1})")
         imgui.same_line()
-    if imgui.button("Army"):
+    if imgui.button("Army") or ctl.tap("space"):
         w["selected"] = [u for u in alive(w["units"]) if u["team"] == "blue"]
         if w["selected"]:
             bark(w["selected"][0], "select", answer=True)
@@ -1012,6 +1038,7 @@ def map_menu(f):
         if imgui.radio_button(f"{name}##r{k}", radio_mode[0] == name):
             radio_mode[0] = name
     controls.option(ctl)
+    CUPS.menu(44 * pad.scale)
     if ctl.mouse:
         imgui.text_disabled("Left click selects (drag a box), right click orders,\n"
                             "the wheel zooms and WASD or the arrows scroll.")
@@ -1020,7 +1047,7 @@ def map_menu(f):
 
 
 def draw(f):
-    ctl.update()
+    ctl.update(playing="loader" in gpu and not world.get("over"))
     try:
         frame(f)
     finally:

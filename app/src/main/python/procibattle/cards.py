@@ -416,6 +416,8 @@ def game_card(title, text="", cost=None, stats=None, art=None, kind="creature", 
     bs = max(1, int(w / 160))
     cols = int((w - 2 * m - 8) / (6 * bs))
     for i, line in enumerate(_wrap(text, cols)[:int((by1 - by0 - 6) / (9 * bs))]):
+        if not line:
+            continue                            # a card with nothing to say
         g = ui.text(line, bs, (34, 30, 26), outline=None)
         _paste(img, g, m + 5, by0 + 4 + i * 9 * bs)
     # cost and stats

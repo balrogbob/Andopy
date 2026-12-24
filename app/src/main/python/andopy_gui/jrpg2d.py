@@ -35,7 +35,8 @@ import random
 import threading
 import time
 
-from andopy_gui import gl, imgui, procgen, saves, scene, touch
+from andopy_gui import awards as _awards
+from andopy_gui import gamepad, gl, imgui, procgen, rumble, saves, scene, touch
 from procibattle import battle as B
 from procibattle import jrpg, rpg, tiles
 
@@ -183,13 +184,29 @@ def hero_model(h, i):
     return {"asset": "characters/fantasy", "variant": h["class"], "params": {"style": "chibi"}, "seed": i + 1}
 
 
-class Game:
+class Game(_awards.Host):
     """See the module docstring. view: "topdown" or "iso"; party: hero classes; the world's shape:
     towns, dungeons, floors, size, style (see procibattle.jrpg.world)."""
 
+    # the achievements of a game that isn't given its own (awards=...): see andopy_gui.awards.Rules
+    AWARDS = [
+        {"id": "first", "title": "Baptism of Fire", "about": "Win a battle", "icon": "attack", "when": "battle"},
+        {"id": "battles", "title": "Seasoned", "about": "Win 50 battles", "icon": "sword", "goal": 50,
+         "when": "battle"},
+        {"id": "boss", "title": "Lord of Nothing Now", "about": "Beat the master of a dungeon", "icon": "boss",
+         "when": "boss"},
+        {"id": "quest", "title": "A Favour Done", "about": "Finish a quest", "icon": "quest", "when": "quest"},
+        {"id": "quests", "title": "Everybody's Friend", "about": "Finish five quests", "icon": "like", "goal": 5,
+         "when": "quest"},
+        {"id": "gold", "title": "Well Heeled", "about": "Have 1,000 gold", "icon": "gold", "goal": 1000,
+         "when": "gold"},
+        {"id": "won", "title": "Peace Returns", "about": "Beat every dungeon's master", "icon": "trophy",
+         "when": "won"}]
+
     def __init__(self, title, view="topdown", seed=0, party=("knight", "mage", "cleric"), towns=2, dungeons=2,
                  floors=2, size=56, style="temperate", intro="", zoom=None, gold=60, level=1, items=None,
-                 goal="bosses", world=None, window=None, ui=None, hooks=None, editor=False, start=None, save=None):
+                 goal="bosses", world=None, window=None, ui=None, hooks=None, editor=False, start=None, save=None,
+                 awards=None):
         self.title, self.view, self.seed, self.intro = title, view, seed, intro
         self.classes, self.shape = list(party), dict(towns=towns, dungeons=dungeons, floors=floors, size=size,
                                                      style=style)
@@ -217,11 +234,16 @@ class Game:
         # save: True (under the game's title), a name or a saves.Slot: it saves itself and offers Continue
         self.slot = save if isinstance(save, saves.Slot) or not save else saves.Slot(title if save is True else save)
         self.auto, self.saved, self._was, self._cast = saves.Auto(), None, "map", {}
+        if awards is None:                      # an awards.Rules, or the usual ones
+            awards = _awards.Rules(self.slot.name if self.slot is not None else title,
+                                   self.AWARDS, keep=self.slot is not None)
+        self.cups = awards
         self.keeps = None                       # (what else to save, what to do with it): two functions
         self.choosing = self.slot is not None and self.saved_here() is not None
         self.encounters = True          # random fights in the wilds and dungeons
         self.touch = self.pad.on_touch(down=self._down, move=self._drag, up=self._up, name="jrpg",
                                        claim=lambda f: self.running)
+        self.pads = gamepad.layer(self.win)     # a gamepad walks (the stick or d-pad), A uses, Start is the party
         self.win.master.bind("<KeyPress>", self._key_down, add="+")
         self.win.master.bind("<KeyRelease>", lambda e: self.keys.discard(e.keysym.lower()), add="+")
         try:                                    # a mouse's wheel zooms (a view without one has no such event)
@@ -240,7 +262,8 @@ class Game:
         if self.touch is not None:
             self.pad.remove(self.touch)
             self.touch = None
-        self.running = False
+        self.running = self.pads.playing = False
+        self.pads.bind(None)
         self.keys.clear()
 
     def hook(self, event, *args):
@@ -251,6 +274,7 @@ class Game:
         """The game is won (scripts can call this): the closing screen, with text if given."""
         if not self.won_shown:
             self.mode, self.won_shown, self.won_text = "won", True, text
+            self.happened("won")
             self.hook("won")
 
     # ---- setting up
@@ -347,6 +371,8 @@ class Game:
         scene.clear((0.08, 0.09, 0.1, 1))
         self.ui.new_frame(f)
         self._box(f, f"{self.title}###title", 380)
+        rumble.option()
+        self.cups.menu()
         pick = saves.menu(self.slot)
         imgui.end()
         self.ui.render()
@@ -416,6 +442,10 @@ class Game:
             self.interact(*self.map.facing_tile(*self.pos, self.facing))
         elif k == "escape" and self.mode in ("talk", "shop", "service", "party"):
             self.close()
+        elif k == "escape" and self.mode == "battle" and self.fight["phase"] == "target":
+            self.fight["phase"] = "choose"
+        elif k == "p" and self.mode in ("map", "party"):
+            self.mode = "map" if self.mode == "party" else "party"
         elif k in ("plus", "equal"):
             self.zoom = min(3.0, self.zoom * 1.15)
         elif k == "minus":
@@ -628,6 +658,7 @@ class Game:
             self.bag[item["variant"]] = self.bag.get(item["variant"], 0) + 1
         else:
             self.gear.append(item)
+        self.happened("item", [item["variant"], item.get("name", "")])
 
     # ---- people, shops, services
     def talk(self, n):
@@ -639,6 +670,7 @@ class Game:
         if q and self.journal.get(q["id"]) == "done":
             self.node = "complete"
             self.journal[q["id"]] = "rewarded"
+            self.happened("quest", [q["title"], q["type"]])
             r = q["rewards"]
             self.gold += r.get("gold", 0)
             for h in self.party:
@@ -758,6 +790,11 @@ class Game:
             F["spoils"] = b.finish(self.rng.randrange(10 ** 6))
             if b.result == "won":
                 self._count_kills(F["foes"], F["boss"])
+                self.happened("battle")
+                for foe in F["foes"]:
+                    self.happened("kill", [foe["variant"], foe.get("name", "")])
+                if F["boss"] is not None:
+                    self.happened("boss", F["boss"]["name"])
                 self.gold += F["spoils"]["gold"]
                 for it in F["spoils"]["items"]:
                     self.take(it)
@@ -791,6 +828,10 @@ class Game:
         if t == "turn" and e["action"] not in ("guard", "run") and not e["action"].startswith("item:"):
             F["anim"][e["actor"]] = ("attack", F["t"])
         elif t == "damage":
+            if b.get(e["target"]).side != "foe":
+                self.rumble("block" if e.get("warded") else "hurt")
+            elif e.get("crit"):
+                self.rumble("strike")
             F["anim"][e["target"]] = ("hit", F["t"])
             x, y = self._spot(b.get(e["target"]))
             if e.get("warded"):   # the blow bursts on the ward in blue flame
@@ -867,6 +908,7 @@ class Game:
         self.fight = None
         if result == "lost":
             self.mode = "over"
+            self.rumble("fail")
             return
         self.mode = "map"
         if F["boss"] is not None:
@@ -892,6 +934,10 @@ class Game:
         if not self.running:
             return False
         self.frame_info = f
+        self.pads.bind({"a": ("space", "Use"), "b": ("space", ""), "x": ("space", ""), "y": ("p", "Party"),
+                        "start": ("p", ""), "lb": ("minus", "Zoom out"), "rb": ("plus", "Zoom in"),
+                        "select": ("escape" if self.editor else "p", "")})
+        self.pads.playing = not self.choosing and self.loader is not None and self.mode == "map"
         if self.choosing:
             self.choose_game(f)
             return True
@@ -904,6 +950,7 @@ class Game:
         self.t += dt
         self.note_t -= dt
         self.hook("update", dt)
+        self.cups.watch(gold=self.gold, flags=self.flags)
         if self.mode != "map":
             self._was = self.mode
         self._keep(dt)
@@ -1106,6 +1153,7 @@ class Game:
                     self.equip(h, it)
         if not self.gear:
             imgui.text_disabled("Nothing spare.")
+        self.cups.menu()
         imgui.separator_text("Quests")
         for t in self.world.maps.values():
             if t.kind == "town":

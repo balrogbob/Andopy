@@ -9,16 +9,18 @@ talks you in, and the boats and the mail plane chatter as they go. The menu can 
 
 Touch: the left thumb is the stick (or the wheel, in a boat); UP and DOWN on the right are the throttle
 (a helicopter's collective); the small arrows at the bottom turn (rudder pedals). AUTO steers for the next
-island (touch the stick to take over again). VIEW changes the camera, II pauses.
+island (touch the stick to take over again). VIEW changes the camera (the last one is from the craft's own
+seat, its instruments and controls working), II pauses.
 Keys: arrows for the stick (up climbs, down dives, left and right bank and turn), W and S for the throttle,
-A and D for the pedals, T for AUTO, C for the camera, P to pause. A floatplane lifts off with the up arrow
-once it is fast enough; a held stick is eased so it can't stall or roll the plane over.
+A and D for the pedals, T for AUTO, C for the camera, Q and E to look aside from the seat, P to pause.
+A floatplane lifts off with the up arrow once it is fast enough; a held stick is eased so it can't stall
+or roll the plane over.
 """
 import math
 import random
 
 import numpy as np
-from andopy_gui import controls, gl, imgui, procgen, scene, talk, touch
+from andopy_gui import awards, controls, gl, imgui, procgen, rumble, scene, talk, touch
 from procibattle import craft, voices
 from procibattle.names import Names
 
@@ -26,7 +28,7 @@ CRAFTS = ["floatplane", "light_heli", "rib", "catamaran", "hydrofoil"]
 CRAFT_NAMES = {"floatplane": "Floatplane", "light_heli": "Helicopter", "rib": "Rigid inflatable",
                "catamaran": "Sailing catamaran", "hydrofoil": "Hydrofoil"}
 WEATHER = {"calm": (1, 4.0, "day"), "breezy": (2, 8.0, "day"), "squally": (4, 13.0, "overcast")}
-VIEWS = ["chase", "far", "high"]
+VIEWS = ["chase", "far", "high", "cockpit"]
 ISLANDS = 5
 SEA = 1700.0                         # half the width of the sea drawn
 GOODS = ["the post", "medicine", "fresh bread", "lamp oil", "fishing nets", "a wedding cake", "seed potatoes",
@@ -60,6 +62,15 @@ CHATTER = {  # the boats and the mail plane, now and then
     "mail": ["Mail plane, overhead at one-sixty. All quiet up here.", "Mail run, the islands look fine "
              "from up here."],
 }
+CUPS = awards.Awards("saltreach_isles", [
+    awards.Award("first", "Signed For", "Deliver a load", icon="bag"),
+    awards.Award("round", "Regular Run", "Deliver ten loads in one outing", icon="harbour", goal=10),
+    awards.Award("crafts", "Anything That Floats", "Deliver with every craft", icon="trophy", goal=len(CRAFTS)),
+    awards.Award("squall", "Weather Eye", "Deliver in squally weather", icon="danger"),
+    awards.Award("dry", "Bone Dry", "Five deliveries in a row with no crash and no rocks", icon="favourite", goal=5),
+    awards.Award("hands", "Hands On", "Deliver without the autopilot", icon="gloves"),
+    awards.Award("shells", "Shell Collector", "Earn 2,000 shells in all", icon="coin", goal=2000),
+    awards.Award("swim", "Fished Out", "Need rescuing", icon="fish")])
 RADIO_PRIORITY = {"job": 2, "paid": 2, "jetty": 2, "pad": 2, "water": 2, "takeoff": 1, "touchdown": 1,
                   "stall": 4, "mayday": 4, "aground": 4, "swamped": 4, "chatter": 0}
 
@@ -75,6 +86,9 @@ view_btn = pad.button((0.76, 0.02, 0.87, 0.13), name="view")
 pause_btn = pad.button((0.64, 0.02, 0.75, 0.13), name="pause")
 stick = pad.stick((0.0, 0.4, 0.45, 1.0), radius=80)
 ctl = controls.Controls(view, lock=False)      # touch, or keyboard and mouse (the menu's choice)
+ctl.pads.bind({"rt": ("@up", "Throttle up"), "lt": ("@down", "Throttle down"), "lb": ("@left", "Left pedal"),
+               "rb": ("@right", "Right pedal"), "x": ("@auto", "Autopilot"), "y": ("@view", "View"),
+               "start": ("@pause", "Pause")})        # a gamepad: its left stick is the stick
 keys, tapped = ctl.held, ctl.tapped
 
 
@@ -138,6 +152,7 @@ class Game:
         self.radio_mode = "voices"
         self.radio = talk.Radio(gap=8.0, priority=RADIO_PRIORITY)
         self.cam = scene.Camera(fov=65, near=0.3, far=3200)
+        self.cab = None                      # the craft's cockpit
         self.loader = None
         self.voices = {}
         self.msg, self.msg_t = "", 0.0
@@ -242,6 +257,7 @@ class Game:
         self.delivered, self.earned, self.time = 0, 0, 0.0
         self.job = None
         self.auto = False
+        self.clean, self.helped = 0, False      # deliveries since the last mishap; the autopilot flew this one
         self.voices = {"sea": procgen.play("amb_sea", 0.35, loop=True),
                        "wind": procgen.play("amb_wind", 0.0, loop=True)}
         self.cast()
@@ -303,6 +319,9 @@ class Game:
             self.me = craft.Boat(kind, self.sea, pos=isl.berth, heading=yaw, land=self.land_height)
             model = procgen.build("boats/boat", kind, 1)
         self.rig = procgen.Rig(model)
+        if self.cab is not None:
+            self.cab.leave(self.cam)
+        self.cab, self.ctl, self.glance = procgen.Cockpit(model), {}, 0.0
         self.spin, self.cam_eye, self.wreck_t = 0.0, None, None
         engine = (craft.AIRCRAFT.get(kind) or craft.BOATS[kind])["sound"]
         old = self.voices.pop("engine", None)
@@ -390,10 +409,12 @@ class Game:
         self.time += dt
         if took("c") or view_btn.pressed:
             self.view = (self.view + 1) % len(VIEWS)
+            self.cam_eye = None
         if took("p") or took("escape") or pause_btn.pressed:
             self.state = "paused"
             return
         me = self.me
+        self.helped = self.helped or self.auto
         if self.wreck_t is not None:                          # wrecked: a moment, then back at the last island
             self.wreck_t -= dt
             if self.wreck_t <= 0:
@@ -401,7 +422,8 @@ class Game:
                 self.say(f"Back at {self.islands[self.home].name}", 2.5)
             self.fx.step(dt)
             return
-        events = me.step(dt, **self.controls(dt))
+        self.ctl = self.controls(dt)
+        events = me.step(dt, **self.ctl)
         if (isinstance(me, craft.Flight) and me.spec["lands_on"] == "water" and me.state in ("rolling", "landed")
                 and not self.ground(me.pos[0], me.pos[2])[1]):
             me.state = "crashed"                             # floats on the rocks
@@ -439,22 +461,32 @@ class Game:
             self.call("takeoff")
         elif e == "touchdown":
             self.say("Down safely", 1.5)
+            rumble.play("jolt")
             self.call("touchdown")
         elif e == "stall":
             self.say("STALL! Nose down", 2.0)
+            rumble.play("strike")
             self.call("stall")
         elif e in ("crash", "ditched", "splash") and self.me.state in ("crashed", "ditched"):
             self.say("Crashed! Fishing you out...", 3.0)
             self.call("mayday")
+            rumble.play("crash")
+            self.clean = 0
+            CUPS.unlock("swim")
             procgen.play("small_explosion" if e == "crash" else "splash", 0.8)
             self.fx.spawn("explosion" if e == "crash" else "splash", p + (0, 1, 0), 6.0)
             self.wreck_t, self.auto = 3.0, False
         elif e == "aground":
             self.say("Aground! Back her off (DOWN)", 2.5)
             self.call("aground")
+            rumble.play("crash", 0.7)
+            self.clean = 0
         elif e == "swamped":
             self.say("Swamped! Too rough for her", 3.0)
             self.call("swamped")
+            rumble.play("jolt")
+            self.clean = 0
+            CUPS.unlock("swim")
             procgen.play("splash", 0.8)
             self.wreck_t, self.auto = 3.0, False
         elif e == "foiling":
@@ -473,6 +505,17 @@ class Game:
             j = self.job
             self.delivered += 1
             self.earned += j["pay"]
+            self.clean += 1
+            CUPS.unlock("first")
+            CUPS.best("round", self.delivered)
+            CUPS.collect("crafts", self.kind)
+            CUPS.best("dry", self.clean)
+            CUPS.add("shells", j["pay"])
+            if self.weather == "squally":
+                CUPS.unlock("squall")
+            if not self.helped:
+                CUPS.unlock("hands")
+            self.helped = False
             self.home = j["to"]
             self.auto = False
             procgen.play("ui_confirm", 0.7)
@@ -555,12 +598,41 @@ class Game:
             j["elevator"] = -controls.get("pitch", 0.0) * 0.3
         return j
 
+    def inside(self):
+        """Seen from the craft's own seat (until it's a wreck)."""
+        return VIEWS[self.view] == "cockpit" and self.wreck_t is None
+
+    def dials(self):
+        """What the cockpit shows. The compass counts right turns up; headings here count left ones."""
+        me, c = self.me, self.ctl
+        v = {"speed": abs(me.speed), "heading": -math.radians(self.heading()), "fuel": 0.7, "temp": 0.5,
+             "pressure": 0.6, "spin": self.spin}
+        if isinstance(me, craft.Flight):
+            power = me.lift if me.cls == "heli" else me.throttle
+            v.update(altitude=me.altitude, climb=float(me.vel[1]), pitch=math.radians(me.pitch),
+                     roll=-math.radians(me.roll), roll_stick=-c.get("roll", 0.0), pitch_stick=c.get("pitch", 0.0),
+                     pedals=-c.get("yaw", 0.0), throttle=power, collective=power, rpm=0.2 + 0.7 * power,
+                     warn=me.state == "stalled")
+        else:
+            v.update(steer=-me.rudder, throttle=me.throttle, rpm=0.12 + 0.8 * abs(me.throttle), sail=me.sail,
+                     wind=-math.radians(me._wind_angle()), warn=me.state == "aground")
+        return v
+
     def camera(self, dt):
+        if self.inside():                                      # Q and E look to the sides
+            glance = (("e" in keys) - ("q" in keys)) * 1.2
+            self.glance += (glance - self.glance) * min(1.0, dt * 6.0)
+            model = self.rig.model
+            high = self.cab.height + (model.meta.get("waterline", 0.0) if isinstance(self.me, craft.Boat) else 0.0)
+            self.cab.seat(self.cam, self.craft_matrix(self.me, model), height=high, turn=self.glance)
+            self.cam_eye = None
+            return
+        self.cab.leave(self.cam)
         p = self.pos()
         yaw = math.radians(self.heading())
         f = np.array([math.sin(yaw), 0.0, math.cos(yaw)])
         size = max(6.0, self.rig.model.meta.get("craft", {}).get("length", 8.0))
-        back, high = {"chase": (2.2, 0.7), "far": (4.5, 1.6), "high": (3.0, 4.0)}[VIEWS[self.view]]
+        back, high = {"chase": (2.2, 0.7), "far": (4.5, 1.6), "high": (3.0, 4.0)}.get(VIEWS[self.view], (2.2, 0.7))
         want = p - f * size * back + np.array([0.0, size * high + 2.0, 0.0])
         if self.cam_eye is None or float(np.linalg.norm(want - self.cam_eye)) > 150.0:
             self.cam_eye = want
@@ -593,9 +665,12 @@ class Game:
         if self.wreck_t is None:
             power = getattr(self.me, "lift", 0.0) if getattr(self.me, "cls", "") == "heli" else self.me.throttle
             self.spin = (self.spin + dt * (6.0 + 50.0 * abs(power))) % (2 * math.pi)
-            self.rig.draw(r, self.craft_matrix(self.me, self.rig.model),
-                          joints=self.joints(self.me, self.rig, self.spin))
+            if not self.inside():
+                self.rig.draw(r, self.craft_matrix(self.me, self.rig.model),
+                              joints=self.joints(self.me, self.rig, self.spin))
         self.fx.draw(r)
+        if self.inside():
+            self.cab.draw(r, self.dials())
         r.end()
 
     def hud(self, f):
@@ -686,16 +761,20 @@ class Game:
         self.radio_mode = names[j]
         _, self.seed = imgui.input_int("seed", self.seed)
         imgui.text_wrapped("Left thumb: stick or wheel. UP and DOWN: throttle (a helicopter's collective). "
-                           "AUTO heads for the next island. Keys: arrows, W/S, A/D, T, C, P.")
+                           "AUTO heads for the next island. Keys: arrows, W/S, A/D, T, C, P, "
+                           "and Q/E to look aside in the cockpit.")
         controls.option(ctl)
-        if imgui.button("Set off", (-1, 48)):
+        CUPS.menu()
+        go = imgui.button("Set off", (-1, 48))
+        imgui.set_item_default_focus()        # (what a gamepad's A presses first)
+        if go:
             self.start()
         imgui.end()
 
     def paused(self, f):
         centred_window(f, "Paused", 320)
         imgui.text(f"Delivered {self.delivered}, {self.earned} shells")
-        if imgui.button("Resume", (-1, 44)) or took("p"):
+        if imgui.button("Resume", (-1, 44)) or took("p") or took("escape"):
             self.state = "play"
         imgui.text("Change craft (at the last island):")
         for c in CRAFTS:
@@ -708,7 +787,7 @@ class Game:
         imgui.end()
 
     def draw(self, f):
-        ctl.update()
+        ctl.update(playing=self.state == "play")
         dt = min(f.dt, 0.05)
         if self.state == "loading":
             if not self.loader.run():

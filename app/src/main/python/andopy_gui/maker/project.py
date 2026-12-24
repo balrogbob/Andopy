@@ -12,9 +12,16 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
     title, about          the game's name and a line about it
     mode                  "first_person", "third_person", "commander" (top-down: you command units) or
                           "rpg2d" (a 2D role-playing game, top-down or isometric: see maker/rpg2d.py; its
-                          world, party and hand-placed things are in "rpg2d", and levels aren't used) or
+                          world, party and hand-placed things are in "rpg2d", and levels aren't used),
                           "space" (fly the player's ship through a generated galaxy: see maker/space.py; its
-                          galaxy, pirates and goal are in "space", and levels aren't used)
+                          galaxy, pirates and goal are in "space", and levels aren't used),
+                          "tower" (tower defence: see maker/tower.py; its maps and waves are in "tower"),
+                          "racing" (see maker/racing.py; its tracks are in "racing"), "platformer" (a side
+                          scroller: see maker/platformer.py; its levels are in "platformer"), "table"
+                          (card and board games: see maker/table.py; its tables and cards are in "table"),
+                          "titan" (pilot a giant machine: see maker/titan.py; its missions are in "titan")
+                          or "voyage" (planes and boats among islands: see maker/voyage.py; its trips are in
+                          "voyage"): none of these six use levels
     player                {"model": {asset, variant, seed}, "health", "speed", "attack": {...},
                            "viewmodel": {asset, variant} (first person)}
     army                  commander mode: [{"model", "count", "health", "damage", "range", "speed", "cost"}]
@@ -38,6 +45,10 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
                           "player": the design the player starts with, "era", "max_tier", "unlocked": None
                           (every part) or the part ids and families the player starts with}; shipyards
                           (entity kind "shipyard") refit the player's ship and sell designs
+    awards                the game's achievements (andopy_gui.awards.Rules): [{"id", "title", "about",
+                          "icon" (procibattle.icons), "goal": how many it takes, "secret", "when": what
+                          brings it (awards.WHEN: "kill", "gold", "level", "won", "script"...), "what":
+                          which one ("" for any)}, ...]
     levels                [level, ...] played in order; a level is
         name
         generator         {"asset", "variant", "seed", "params"}: any level asset (LEVEL_ASSETS)
@@ -68,11 +79,20 @@ import json
 import os
 import re
 
+from andopy_gui import awards
+
 FORMAT = "andopy.game/1"
-MODES = ("first_person", "third_person", "commander", "rpg2d", "space")
+MODES = ("first_person", "third_person", "commander", "rpg2d", "space", "tower", "racing", "platformer",
+         "table", "titan", "voyage")
 MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "commander": "Commander (RTS)",
               "rpg2d": "2D RPG (top-down or isometric)",
-              "space": "Space (fly a ship between star systems)"}
+              "space": "Space (fly a ship between star systems)",
+              "tower": "Tower defence (build towers along a path)",
+              "racing": "Racing (cars on generated or drawn tracks)",
+              "platformer": "Platformer (run and jump, seen from the side)",
+              "table": "Cards and board games (your own rules and cards)",
+              "titan": "Titan (pilot a giant walking machine)",
+              "voyage": "Planes and boats (fly and sail among islands)"}
 
 # level assets the maker offers, with a label; any other walkable asset id works in game.json too
 LEVEL_ASSETS = [
@@ -86,6 +106,9 @@ LEVEL_ASSETS = [
     ("walkable/orbital", "Orbital habitat"), ("walkable/titan", "Titan decks"),
     ("arena/interior", "RTS arena"), ("interior/room", "Room"), ("region/medieval", "Medieval region"),
     ("region/western", "Western region"), ("region/modern", "Modern region"), ("region/cyber", "Cyber region"),
+    ("region/norse", "Norse region"), ("region/classical", "Classical region"), ("region/eastern", "Eastern region"),
+    ("region/bazaar", "Bazaar region"), ("region/steampunk", "Steampunk region"), ("region/gothic", "Gothic region"),
+    ("region/wasteland", "Wasteland region"), ("region/jungle", "Jungle region"),
     ("region/alien", "Alien settlement"), ("landing/site", "Planet landing site"),
     ("voxel/world", "Voxel world (blocks)"),
 ]
@@ -250,6 +273,318 @@ def validate_space(st):
     return out
 
 
+# the tower defence mode's settings (maker/tower.py has the rules, maker/tower_play.py plays them)
+TOWER_THEMES = ("meadow", "desert", "frost", "volcano")
+DEFAULTS_TOWER = {
+    "maps": [], "towers": [], "unlock": True, "intro": "", "won_text": "",      # towers: [] allows every kind
+}
+DEFAULTS_TOWER_MAP = {
+    "name": "Map", "theme": "meadow", "seed": 1, "size": 36, "waves": 10,
+    # wave_list: waves by hand ([{"creeps": {"slime": 8}, "interval": 1.0, "hp_scale": 1.0}, ...]) or None (made
+    # from the seed); path: the creeps' cells by hand ([[column, row], ...] from the north-west) or None;
+    # ground: other cells by hand ({"column,row": "pad", "open", "rocks", "trees" or "water"})
+    "wave_list": None, "path": None, "ground": {}, "toughness": 1.0,
+    "gold": 0, "lives": 20, "towers": [], "sky": "auto", "weather": "none", "intro": "",   # gold 0: by the map
+}
+
+
+def tower_settings(data):
+    """A project's (or game.json dict's) "tower" part, with anything missing filled in (in place)."""
+    return _staged(data, "tower", DEFAULTS_TOWER, "maps", DEFAULTS_TOWER_MAP, "Map 1")
+
+
+def new_tower_map(st, name=None, **kw):
+    """A new map at the end of a "tower" dict's maps."""
+    return new_stage(st["maps"], DEFAULTS_TOWER_MAP, name, **kw)
+
+
+def validate_tower(st):
+    """Problems with a "tower" dict (a list of strings)."""
+    from andopy_gui.maker import tower
+    out, kinds, creeps, names = [], tower.buildable(), tower.creeps(), set()
+    if not st.get("maps"):
+        out.append("tower: a game needs at least one map")
+    for where, ours in [("tower", st)] + [(f"tower map {i + 1}", m) for i, m in enumerate(st.get("maps") or [])]:
+        for t in ours.get("towers") or []:
+            if t not in kinds:
+                out.append(f"{where}: towers should be some of {kinds}, not {t!r}")
+    for i, m in enumerate(st.get("maps") or []):
+        at = f"tower map {i + 1}"
+        if m.get("name") in names:
+            out.append(f"{at}: two maps are called {m.get('name')!r}")
+        names.add(m.get("name"))
+        if m.get("theme") not in TOWER_THEMES:
+            out.append(f"{at}: theme should be one of {TOWER_THEMES}")
+            continue
+        if m.get("sky") not in SKIES or m.get("weather") not in WEATHERS:
+            out.append(f"{at}: sky should be one of {SKIES} and weather one of {WEATHERS}")
+        if not 20 <= float(m.get("size", 0) or 0) <= 96 or not 1 <= int(m.get("waves", 0) or 0) <= 60:
+            out.append(f"{at}: size should be 20 to 96 metres, and waves 1 to 60")
+            continue
+        try:
+            tower.plan(m)
+        except (ValueError, TypeError, KeyError) as e:
+            out.append(f"{at}: {e}")
+        for k, w in enumerate(m.get("wave_list") or []):
+            if not w.get("creeps") or any(c not in creeps or int(n) < 1 for c, n in w["creeps"].items()):
+                out.append(f"{at}: wave {k + 1} needs creeps, some of {creeps} and how many of each")
+    return out
+
+
+# the racing mode's settings (maker/racing.py has the rules, maker/racing_play.py plays them)
+DEFAULTS_RACING = {
+    "tracks": [], "unlock": True, "qualify": 3,             # the place needed to open the next track
+    "season": True, "points": [10, 8, 6, 5, 4, 3, 2, 1],    # points by place, added up over the tracks
+    "paint": "race_red", "number": 7, "seed": 1,            # the player's car; seed: who the rivals are
+    "assist": True, "engineer": True, "intro": "", "won_text": "",
+}
+DEFAULTS_RACING_TRACK = {
+    "name": "Track", "style": "circuit", "seed": 1, "length": 0,        # length 0: the style's own range
+    "corners": None,                                        # by hand: [[x, z, radius], ...] in driving order
+    "car": "auto", "laps": 3, "rivals": 5, "pace": "normal", "sky": "auto", "weather": "none", "intro": "",
+}
+# the platformer mode's (maker/platformer.py, maker/platformer_play.py)
+DEFAULTS_PLATFORMER = {
+    "levels": [], "hero": "knight", "hearts": 3, "lives": 5, "unlock": True, "intro": "", "won_text": "",
+}
+DEFAULTS_PLATFORMER_LEVEL = {
+    "name": "Level", "theme": "meadow", "seed": 1, "length": 0, "difficulty": 0.3, "movers": True, "enemies": True,
+    "grid": None, "things": [], "blocks": {},               # by hand (see maker/platformer.py's module doc)
+    "time": 0, "intro": "",                                 # time: seconds to reach the goal in (0: no limit)
+}
+# the card and board games' (maker/table.py says what's in a table; maker/table_play.py)
+DEFAULTS_TABLE = {
+    "tables": [], "unlock": True, "suits": "classic", "back": 3, "cards": [], "deck": {}, "spare": {},
+    "deck_size": 15, "build": True, "intro": "", "won_text": "",
+}
+DEFAULTS_TABLE_TABLE = {
+    "name": "Table", "kind": "board", "seed": 1, "skill": "steady", "rival": "computer", "foe": "", "first": True,
+    "look": "wood", "undo": True, "board": {}, "track": {}, "patience": {}, "duel": {}, "intro": "",
+}
+
+# the titan mode's (maker/titan.py, maker/titan_war.py)
+DEFAULTS_TITAN = {
+    "missions": [], "titan": "warden", "unlock": True, "radio": True, "seed": 1, "intro": "", "won_text": "",
+}
+DEFAULTS_TITAN_MISSION = {
+    "name": "Mission", "titan": "auto", "seed": 1, "land": "hills", "sky": "auto", "weather": "none", "goal": "waves",
+    # waves: how many come; wave_list: them by hand ([{"tank": 4, "bomber": 1}, ...]) or None (from the seed);
+    # start ([x, z, heading]), base ([x, z]: "defend") and marks ([[x, z], ...]: "reach", "destroy") by hand, or None
+    # (from the seed, count of them); lives: how often the crew can get it up again; hull and toughness: 1 is usual
+    "waves": 3, "wave_list": None, "start": None, "base": None, "place": "fort", "marks": None, "count": 3,
+    "lives": 1, "hull": 1.0, "toughness": 1.0, "decks": False, "intro": "",
+}
+# the planes and boats mode's (maker/voyage.py, maker/voyage_play.py)
+DEFAULTS_VOYAGE = {
+    "trips": [], "unlock": True, "steady": True, "autopilot": True, "radio": True, "seed": 1, "intro": "",
+    "won_text": "",
+}
+DEFAULTS_VOYAGE_TRIP = {
+    "name": "Trip", "craft": "floatplane", "seed": 1, "goal": "deliver", "count": 3, "sky": "auto",
+    # sea: 0 (glassy) to 5 (rough); wind: [the bearing it comes from, metres a second] or None (by the sea and the
+    # seed); places: the islands by hand ([[x, z], ...]) or None (islands of them, from the seed); gates: a course's
+    # by hand ([[x, z, height], ...]) or None (count of them, from the seed); time: seconds, or 0 (no limit)
+    "weather": "none", "sea": 2, "wind": None, "islands": 5, "places": None, "gates": None, "rivals": 0,
+    "pace": "normal", "traffic": True, "time": 0, "intro": "",
+}
+
+
+def _staged(data, part, defaults, stages, stage_defaults, first):
+    """A project's (or game.json dict's) part with a list of stages, anything missing filled in (in place)."""
+    st = getattr(data, "data", data).setdefault(part, {})
+    for k, v in defaults.items():
+        st.setdefault(k, copy.deepcopy(v))
+    if not st[stages]:
+        st[stages].append({"name": first})
+    for m in st[stages]:
+        for k, v in stage_defaults.items():
+            m.setdefault(k, copy.deepcopy(v))
+    return st
+
+
+def new_stage(stages, defaults, name=None, **kw):
+    """A new stage (a map, a track, a level) at the end of a list of them, its name and seed not yet used."""
+    used = {m["name"] for m in stages}
+    k = len(used) + 1
+    while name is None or name in used:
+        name, k = f"{defaults['name']} {k}", k + 1
+    m = dict(copy.deepcopy(defaults), **dict({"name": name, "seed": k}, **kw))
+    stages.append(m)
+    return m
+
+
+def racing_settings(data):
+    """A project's (or game.json dict's) "racing" part, with anything missing filled in (in place)."""
+    return _staged(data, "racing", DEFAULTS_RACING, "tracks", DEFAULTS_RACING_TRACK, "Track 1")
+
+
+def platformer_settings(data):
+    """A project's (or game.json dict's) "platformer" part, with anything missing filled in (in place)."""
+    return _staged(data, "platformer", DEFAULTS_PLATFORMER, "levels", DEFAULTS_PLATFORMER_LEVEL, "Level 1")
+
+
+def table_settings(data):
+    """A project's (or game.json dict's) "table" part, with anything missing filled in (in place)."""
+    return _staged(data, "table", DEFAULTS_TABLE, "tables", DEFAULTS_TABLE_TABLE, "Table 1")
+
+
+def titan_settings(data):
+    """A project's (or game.json dict's) "titan" part, with anything missing filled in (in place)."""
+    return _staged(data, "titan", DEFAULTS_TITAN, "missions", DEFAULTS_TITAN_MISSION, "Mission 1")
+
+
+def voyage_settings(data):
+    """A project's (or game.json dict's) "voyage" part, with anything missing filled in (in place)."""
+    return _staged(data, "voyage", DEFAULTS_VOYAGE, "trips", DEFAULTS_VOYAGE_TRIP, "Trip 1")
+
+
+def _names(part, what, stages):
+    """Problems with a list of stages' names."""
+    out, names = [], set()
+    if not stages:
+        out.append(f"{part}: a game needs at least one {what}")
+    for i, m in enumerate(stages or []):
+        if not m.get("name") or m["name"] in names:
+            out.append(f"{part} {what} {i + 1}: needs a name of its own, not {m.get('name')!r}")
+        names.add(m.get("name"))
+    return out
+
+
+def validate_racing(st):
+    """Problems with a "racing" dict (a list of strings)."""
+    from andopy_gui.maker import racing
+    out = _names("racing", "track", st.get("tracks"))
+    if st.get("paint") not in racing.PAINTS:
+        out.append(f"racing: paint should be one of {racing.PAINTS}")
+    if not 1 <= int(st.get("number", 0) or 0) <= 9 or int(st.get("qualify", 0) or 0) < 1:
+        out.append("racing: number should be 1 to 9, and qualify a place (1 or more)")
+    for i, m in enumerate(st.get("tracks") or []):
+        at = f"racing track {i + 1}"
+        for key, ok in (("style", racing.STYLES), ("car", ("auto",) + racing.CLASSES), ("pace", tuple(racing.PACES)),
+                        ("sky", SKIES), ("weather", WEATHERS)):
+            if m.get(key) not in ok:
+                out.append(f"{at}: {key} should be one of {ok}")
+        if not 1 <= int(m.get("laps", 0) or 0) <= 50 or not 0 <= int(m.get("rivals", 0) or 0) <= racing.MAX_RIVALS:
+            out.append(f"{at}: laps should be 1 to 50, and rivals 0 to {racing.MAX_RIVALS}")
+        if m.get("corners") and m.get("style") in racing.STYLES:
+            try:
+                racing.track(m)
+            except (ValueError, TypeError, IndexError) as e:
+                out.append(f"{at}: {e}")
+    return out
+
+
+def _spots(at, what, places, n, most):
+    """Problems with a list of places by hand (None is fine: they come from the seed), n numbers each."""
+    if places is None:
+        return []
+    if not isinstance(places, list) or not places or not all(
+            isinstance(p, (list, tuple)) and len(p) == n and all(
+                isinstance(v, (int, float)) for v in p) for p in places):
+        return [f"{at}: {what} should be None or a list of places, {n} numbers each"]
+    if any(max(abs(p[0]), abs(p[1])) > most for p in places):
+        return [f"{at}: {what} should be within {most:.0f} m of the middle"]
+    return []
+
+
+def validate_titan(st):
+    """Problems with a "titan" dict (a list of strings)."""
+    from andopy_gui.maker import titan
+    out = _names("titan", "mission", st.get("missions"))
+    if st.get("titan") not in titan.TITANS:
+        out.append(f"titan: titan should be one of {tuple(titan.TITANS)}")
+    for i, m in enumerate(st.get("missions") or []):
+        at = f"titan mission {i + 1}"
+        for key, ok in (("titan", ("auto",) + tuple(titan.TITANS)), ("land", tuple(titan.LANDS)), ("goal", titan.GOALS),
+                        ("place", titan.BASES), ("sky", SKIES), ("weather", WEATHERS)):
+            if m.get(key) not in ok:
+                out.append(f"{at}: {key} should be one of {ok}")
+        for key, lo, hi in (("waves", 0 if m.get("goal") in ("reach", "destroy") else 1, 20), ("count", 1, 9),
+                            ("lives", 0, 9), ("hull", 0.2, 5), ("toughness", 0.2, 5)):
+            if not lo <= float(m.get(key, 0) or 0) <= hi:
+                out.append(f"{at}: {key} should be {lo} to {hi}")
+        out += _spots(at, "start", None if m.get("start") is None else [m["start"]], 3, titan.EDGE)
+        out += _spots(at, "base", None if m.get("base") is None else [m["base"]], 2, titan.EDGE)
+        out += _spots(at, "marks", m.get("marks"), 2, titan.EDGE)
+        for k, w in enumerate(m.get("wave_list") or []):
+            if not isinstance(w, dict) or not any(w.values()) or not set(w) <= set(titan.COMERS):
+                out.append(f"{at}: wave {k + 1} should say how many of {titan.COMERS} come")
+    return out
+
+
+def validate_voyage(st):
+    """Problems with a "voyage" dict (a list of strings)."""
+    from andopy_gui.maker import voyage
+    out = _names("voyage", "trip", st.get("trips"))
+    crafts = voyage.crafts()
+    for i, m in enumerate(st.get("trips") or []):
+        at = f"voyage trip {i + 1}"
+        kind = m.get("craft")
+        if kind not in crafts:
+            out.append(f"{at}: craft should be one of {tuple(crafts)}")
+        elif m.get("goal") not in voyage.goals_for(kind):
+            out.append(f"{at}: a {kind}'s goal should be one of {voyage.goals_for(kind)}")
+        for key, ok in (("pace", tuple(voyage.PACES)), ("sky", SKIES), ("weather", WEATHERS)):
+            if m.get(key) not in ok:
+                out.append(f"{at}: {key} should be one of {ok}")
+        least = 2 if m.get("goal") == "deliver" else 1
+        for key, lo, hi in (("count", 1, voyage.MOST_COUNT), ("sea", 0, voyage.MOST_SEA),
+                            ("islands", least, voyage.MOST_ISLANDS), ("rivals", 0, voyage.MOST_RIVALS),
+                            ("time", 0, 36000)):
+            if not lo <= float(m.get(key, 0) or 0) <= hi:
+                out.append(f"{at}: {key} should be {lo} to {hi}")
+        w = m.get("wind")
+        if w is not None and not (isinstance(w, (list, tuple)) and len(w) == 2 and 0 <= float(w[1]) <= 25):
+            out.append(f"{at}: wind should be None or [the bearing it comes from, metres a second (up to 25)]")
+        out += _spots(at, "places", m.get("places"), 2, voyage.EDGE)
+        out += _spots(at, "gates", m.get("gates"), 3, voyage.EDGE)
+        if m.get("places") is not None and not least <= len(m["places"]) <= voyage.MOST_ISLANDS:
+            out.append(f"{at}: it needs {least} to {voyage.MOST_ISLANDS} islands")
+    return out
+
+
+def validate_platformer(st):
+    """Problems with a "platformer" dict (a list of strings). Whether each goal can be reached takes longer to
+    say: see platformer.check."""
+    from andopy_gui.maker import platformer
+    out = _names("platformer", "level", st.get("levels"))
+    if st.get("hero") not in platformer.heroes():
+        out.append(f"platformer: hero should be one of {platformer.heroes()}")
+    if not 1 <= int(st.get("hearts", 0) or 0) <= 9 or not 1 <= int(st.get("lives", 0) or 0) <= 99:
+        out.append("platformer: hearts should be 1 to 9, and lives 1 to 99")
+    for i, m in enumerate(st.get("levels") or []):
+        at = f"platformer level {i + 1}"
+        if m.get("theme") not in platformer.THEMES:
+            out.append(f"{at}: theme should be one of {platformer.THEMES}")
+        elif m.get("grid"):
+            try:
+                platformer.level(m)
+            except (ValueError, TypeError, KeyError) as e:
+                out.append(f"{at}: {e}")
+        elif int(m.get("length", 0) or 0) and not 60 <= int(m["length"]) <= 400:
+            out.append(f"{at}: length should be 60 to 400 tiles, or 0")
+    return out
+
+
+def validate_table(st):
+    """Problems with a "table" dict (a list of strings)."""
+    from andopy_gui.maker import table
+    out = _names("table", "table", st.get("tables"))
+    if st.get("suits") not in ("classic", "fable"):
+        out.append("table: suits should be classic or fable")
+    out += [f"table cards: {why}" for why in table.check_cards(st)]
+    for i, m in enumerate(st.get("tables") or []):
+        at = f"table {i + 1}"
+        for key, ok in (("kind", table.KINDS), ("skill", table.SKILLS), ("rival", table.RIVALS),
+                        ("look", table.LOOKS)):
+            if m.get(key) not in ok:
+                out.append(f"{at}: {key} should be one of {ok}")
+        why = table.check(st, m) if m.get("kind") in table.KINDS else ""
+        if why:
+            out.append(f"{at}: {why}")
+    return out
+
+
 def rpg2d_settings(data):
     """A game.json dict's "rpg2d" part, with anything missing filled in (in place)."""
     st = data.setdefault("rpg2d", {})
@@ -337,6 +672,7 @@ def default_data(mode="first_person", title="My game"):
         "factory": {"build": False, "free": False, "pieces": [], "speed": 1.0, "view": "3d"},
         "ships": copy.deepcopy(SHIPS_DEFAULTS),
         "look": dict(LOOK_DEFAULTS),
+        "awards": [],         # achievements (andopy_gui.awards.Rules)
         "levels": [new_level("Level 1")],
         "scripts": [],
         "saves": True,        # the game saves itself, and its title screen offers Continue (maker.saving)
@@ -428,6 +764,18 @@ def fill_defaults(data):
         rpg2d_settings(data)
     if data.get("mode") == "space":
         space_settings(data)
+    if data.get("mode") == "tower":
+        tower_settings(data)
+    if data.get("mode") == "racing":
+        racing_settings(data)
+    if data.get("mode") == "platformer":
+        platformer_settings(data)
+    if data.get("mode") == "table":
+        table_settings(data)
+    if data.get("mode") == "titan":
+        titan_settings(data)
+    if data.get("mode") == "voyage":
+        voyage_settings(data)
     for i, lv in enumerate(data["levels"]):
         ref = new_level(f"Level {i + 1}")
         for k, v in ref.items():
@@ -484,6 +832,19 @@ def validate(data):
         out += validate_rpg2d(data.get("rpg2d") or {})
     if data.get("mode") == "space":
         out += validate_space(data.get("space") or {})
+    if data.get("mode") == "tower":
+        out += validate_tower(data.get("tower") or {})
+    if data.get("mode") == "racing":
+        out += validate_racing(data.get("racing") or {})
+    if data.get("mode") == "platformer":
+        out += validate_platformer(data.get("platformer") or {})
+    if data.get("mode") == "table":
+        out += validate_table(data.get("table") or {})
+    if data.get("mode") == "titan":
+        out += validate_titan(data.get("titan") or {})
+    if data.get("mode") == "voyage":
+        out += validate_voyage(data.get("voyage") or {})
+    out += awards.problems(data.get("awards") or [])
     if data.get("ships"):
         out += validate_ships(data["ships"])
     look = data.get("look") or {}

@@ -233,6 +233,7 @@ class Trade:
         self.done += 1
         self.f.say(f"Mission done: {m['text']}. +{m['reward']} credits", 4.0)
         self.f.play("ui_confirm")
+        self.f.happened("quest", m["kind"])
         self.f.scripts.call("on_mission", self.f, m)
 
     def docked_at(self, place):

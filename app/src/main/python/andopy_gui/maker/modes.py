@@ -39,6 +39,8 @@ def right_of(heading):
 
 class Mode:
     help = ""
+    pad = {}                 # what a gamepad's buttons do (andopy_gui.gamepad), beside its sticks
+    pad_pointer = False      # a gamepad moves a pointer
     mouse_help = ""          # the title screen's help with keyboard and mouse controls ("" for help)
     locks_mouse = False      # keyboard and mouse: the mouse is locked while playing, and is the look
 
@@ -105,6 +107,10 @@ class Walker(Mode):
     WASD, the locked mouse, the left button and the right)."""
     camera_relative = False
     locks_mouse = True
+    pad = {"rt": ("@fire", "Attack"), "a": ("@use", "Use"), "x": ("r", "Reload"), "b": ("@ward|g", "Ward"),
+           "y": ("b", "Bag"), "lb": ("wheel_up", ""), "rb": ("wheel_down", ""), "select": ("m", "Map"),
+           "start": ("Escape", ""), "up": ("i", "Skills"), "down": ("g", "Build"), "left": ("t", ""),
+           "right": ("x", "")}
 
     def __init__(self, game):
         super().__init__(game)
@@ -337,6 +343,8 @@ class ThirdPerson(Walker):
 
 
 class Commander(Mode):
+    pad = {"y": ("space", "All units"), "x": ("mouse3", "Order"), "start": ("Escape", "")}
+    pad_pointer = True
     help = ("Tap (click) your units to select them, then the ground to move or a foe to attack. Drag to scroll, "
             "pinch or the mouse wheel to zoom. ALL selects every unit; train more at your base for gold. "
             "Keys: WASD scroll, space selects all.")

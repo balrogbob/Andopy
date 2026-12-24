@@ -244,11 +244,38 @@ def contact_sheet(images, columns, background=(46, 50, 56), labels=None):
     return out.astype(np.uint8)
 
 
+def _cut_near(v, uv, glow, plane):
+    """Triangles cut at z = plane, keeping what lies beyond it (smaller z): (positions, uvs, glow)."""
+    beyond = v[:, :, 2] < plane
+    whole, part = beyond.all(1), beyond.any(1) & ~beyond.all(1)
+    P, U, G = [v[whole]], [uv[whole]], [glow[whole]]
+    for i in np.nonzero(part)[0]:
+        pts = []
+        for k in range(3):
+            a, b = (v[i, k], uv[i, k]), (v[i, (k + 1) % 3], uv[i, (k + 1) % 3])
+            if beyond[i, k]:
+                pts.append(a)
+            if beyond[i, k] != beyond[i, (k + 1) % 3]:
+                t = (plane - a[0][2]) / (b[0][2] - a[0][2])
+                pts.append((a[0] + (b[0] - a[0]) * t - np.array([0.0, 0.0, 1e-9]), a[1] + (b[1] - a[1]) * t))
+        for k in range(1, len(pts) - 1):
+            P.append(np.array([[pts[0][0], pts[k][0], pts[k + 1][0]]]))
+            U.append(np.array([[pts[0][1], pts[k][1], pts[k + 1][1]]]))
+            G.append(glow[i:i + 1])
+    return np.concatenate(P), np.concatenate(U), np.concatenate(G)
+
+
 def first_person(model, atlas_image, width=480, height=270, fov=65.0, supersample=2, light=(-0.35, 0.8, 0.5),
-                 ambient=0.5, background=(46, 50, 56)):
+                 ambient=0.5, background=(46, 50, 56), clip=0.0):
     """What a camera at the origin looking down -Z (+Y up) sees of a model in view
-    space, such as a first-person weapon: an RGB uint8 image. fov is vertical, in degrees."""
+    space, such as a first-person weapon: an RGB uint8 image. fov is vertical, in degrees.
+    clip: a near plane (metres) that triangles are cut at, with textures in true perspective,
+    for a model that is all round the camera (a cockpit); 0 leaves out what crosses it."""
     pos, uv, glow = model_arrays(model) if not isinstance(model, tuple) else model
+    if clip:
+        pos, uv, glow = _cut_near(np.asarray(pos, float).reshape(-1, 3, 3), np.asarray(uv, float).reshape(-1, 3, 2),
+                                  np.asarray(glow).reshape(-1), -clip)
+        uv = uv.reshape(-1, 3, 2)
     tex = np.asarray(atlas_image)[:, :, :3].astype(float)
     th, tw = tex.shape[:2]
     W, H = width * supersample, height * supersample
@@ -274,7 +301,12 @@ def first_person(model, atlas_image, width=480, height=270, fov=65.0, supersampl
         if cov is None:
             continue
         x0, y0, x1, y1, w0, w1, w2, inside = cov
-        depth = w0 * z[i, 0] + w1 * z[i, 1] + w2 * z[i, 2]
+        if clip:
+            w0, w1, w2 = w0 / z[i, 0], w1 / z[i, 1], w2 / z[i, 2]
+            depth = 1.0 / np.where(np.abs(w0 + w1 + w2) < 1e-12, -1e-12, w0 + w1 + w2)
+            w0, w1, w2 = w0 * depth, w1 * depth, w2 * depth
+        else:
+            depth = w0 * z[i, 0] + w1 * z[i, 1] + w2 * z[i, 2]
         zb = zbuf[y0:y1 + 1, x0:x1 + 1]
         draw = inside & (depth > zb)
         if not draw.any():

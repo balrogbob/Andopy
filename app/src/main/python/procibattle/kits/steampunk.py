@@ -19,6 +19,7 @@ from .. import registry, scatter
 from .. import shapes as S
 from ..mesh import Mesh, box, cylinder, rot_x, rot_y, rot_z, sphere, translate, uv_density
 from ..registry import Param, register
+from . import homes
 from . import houses as H
 from . import nature as N
 from .frost import fin, floor, meta_size
@@ -448,7 +449,9 @@ def machine_clips(variant, seed=0):
 
 # --------------------------------------------------------------------------- structures
 
-STRUCTURES = ["workshop", "clock_tower", "mooring_mast", "gas_holder", "chimney_stack", "airship_dock"]
+STRUCTURES = ["workshop", "clock_tower", "mooring_mast", "gas_holder", "chimney_stack", "airship_dock",
+              "terrace", "shop", "factory"]
+HOMES = {"terrace": homes.steampunk_terrace, "shop": homes.steampunk_shop, "factory": homes.steampunk_factory}
 
 
 def structure(variant="workshop", seed=0):
@@ -571,6 +574,9 @@ def structure(variant="workshop", seed=0):
             asm.add_socket(m, "stairs", (-w / 2 - 0.8, 0.0, L / 2 + 0.3), (0.0, 0.0, 1.0), part="body", kind="path")
             asm.add_socket(m, "deck", (0.0, y, 0.0), (0.0, 1.0, 0.0), part="body", kind="spawn")
             m.meta.update(deck=y, walkable=True)
+        elif variant in HOMES:
+            w, h, d = HOMES[variant](m, b, rng)
+            asm.box_collider(m, "body", (-w / 2, 0.0, -d / 2), (w / 2, h, d / 2))
         else:
             raise ValueError(variant)
     meta_size(m)
@@ -912,7 +918,8 @@ register("steampunk", "machine", machine, MACHINES, ("steampunk", "machine", "pr
          doc="a boiler, a beam engine, a spark coil, a calculating engine, a steam hammer, a furnace, a telescope, "
              "an orrery and a clockwork automaton")
 register("steampunk", "structure", structure, STRUCTURES, ("steampunk", "building"), LAYOUT, clips=structure_clips,
-         doc="a workshop, a clock tower, a mooring mast, a gas holder, a chimney stack and an airship dock")
+         doc="a workshop, a clock tower, a mooring mast, a gas holder, a chimney stack, an airship dock, a town "
+             "house, a shop and a factory")
 register("steampunk", "prop", prop, PROPS, ("steampunk", "prop"), LAYOUT, clips=prop_clips,
          doc="gas lamps, pipes, a steam vent, gears, luggage, a workbench, an armchair, a gramophone, a long-case "
              "clock, a drafting table, a pressure tank and a coal scuttle")
