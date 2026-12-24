@@ -67,6 +67,34 @@ def test_static_copies():
         a.meshes[0][1].positions, b.meshes[0][1].positions, atol=1e-4))
     check("its bounds too", np.allclose(a.bounds, b.bounds, atol=1e-4))
     check("no places, no triangles", none.triangles == 0 and not none.meshes)
+    other = procgen.build("golf/gear", "flagstick", 1)
+    with gl.OffscreenView(16, 16).frame():
+        a = procgen.Static.many([(model, places), (other, places[:2]), (other, [])])
+        b = procgen.Static.merge([(model, m) for m in places] + [(other, m) for m in places[:2]])
+    check("Static.many matches Static.merge", a.triangles == b.triangles and np.allclose(a.bounds, b.bounds, atol=1e-4))
+    check("one mesh for each atlas", len(a.meshes) == len(b.meshes) == 1, len(a.meshes))
+
+
+def test_shader_arrays():
+    """An array of uniforms is set an element at a time."""
+    view = gl.OffscreenView(8, 8)
+    with view.frame():
+        sh = scene.Shader("""#version 300 es
+layout(location = 0) in vec3 position;
+void main() { gl_Position = vec4(position, 1.0); }
+""", """#version 300 es
+precision mediump float;
+uniform vec4 lamps[3];
+out vec4 frag;
+void main() { frag = lamps[0] + lamps[1] + lamps[2]; }
+""")
+        sh.use()
+        for k in range(3):
+            sh.set(f"lamps[{k}]", tuple(float(i == k) for i in range(3)) + (0.0,))
+        scene.clear((0, 0, 0, 0))
+        scene.Mesh(np.array([(-1, -1, 0), (3, -1, 0), (-1, 3, 0)], np.float32)).draw()
+        got = view.read_pixels()[:4]
+    check("each element of a uniform array is set", got[:3] == bytes((255, 255, 255)), tuple(got))
 
 
 def test_draw_static_and_rig():
@@ -3751,6 +3779,363 @@ def test_gamepad_willowmere():
     check("gamepad: A casts and winds, X strikes", seen["wound"] and seen["on"] == "fight", seen)
     check("gamepad: the stick leans the rod against its run", seen["lean"] < -0.5, seen)
     check("gamepad: Start opens the bag, B shuts it", (seen["bag"], seen["resumed"]) == ("bag", "play"), seen)
+
+
+def _on_duty(game, R, kind, engine="tank", theme="vale", **duty):
+    """A rested driver with every engine and line, on a duty."""
+    c = R.Career(3)
+    c.lines, c.engines, c.engine, c.coins = list(R.THEMES), list(R.ENGINES), engine, 300
+    game.begin(c, theme)
+    while game.state == "loading":
+        yield
+    d = dict(game.offers)[kind]
+    for k, v in duty.items():
+        setattr(d, k, v)
+    game.start(kind, d)
+    while game.state == "loading":
+        yield
+    game.radio.gap = 0.0
+
+
+def test_tansy_vale():
+    seen = {}
+
+    def play(view, g):
+        game, R = g["game"], g["R"]
+        at = lambda b: ((b.rect()[0] + b.rect()[2]) / 2, (b.rect()[1] + b.rect()[3]) / 2)  # noqa: E731
+
+        def tap(b):
+            harness.touch(view, "down", *at(b))
+            yield
+            harness.touch(view, "up", *at(b))
+            yield
+
+        def on(limit, until=lambda: False):                     # the inspector's hands, between two pictures
+            s = game.shift
+            d, t = R.Driver(s), s.t
+            while not s.over and s.t < t + limit and not until():
+                s.step(0.05, **d.play(0.05))
+            for e in s.pop_events():
+                game.event(e)
+
+        yield
+        yield "title.png"
+        yield from _on_duty(game, R, "local")
+        s = game.shift
+        yield
+        yield "station.png"
+        seen["look"] = (game.view, s.next_stop is not None)
+        x, y0, y1 = at(g["lever_btn"])[0], g["lever_btn"].rect()[1], g["lever_btn"].rect()[3]
+        harness.touch(view, "down", x, (y0 + y1) / 2)           # push the lever up
+        yield
+        harness.touch(view, "move", x, y0 + 30)
+        for _ in range(50):
+            yield
+        seen["away"] = (game.lever > 0.7, s.you.v > 0.5)
+        harness.touch(view, "move", x, y1 - 12)
+        while s.you.v > 0:
+            yield
+        harness.touch(view, "up", x, y1 - 12)
+        yield
+        seen["stops"] = game.lever < -0.7                       # it stays where it's left
+        yaw = game.yaw
+        harness.touch(view, "down", 300, 200)
+        yield
+        harness.touch(view, "move", 200, 200)
+        yield
+        harness.touch(view, "up", 200, 200)
+        yield
+        seen["turned"] = game.yaw < yaw - 0.1
+        views = [game.view]
+        for _ in range(4):
+            yield from tap(g["view_btn"])
+            for _ in range(4):
+                yield
+            yield f"view_{game.view}.png"
+            views.append(game.view)
+        seen["views"] = views
+        on(300, lambda: s.at_platform() == s.next_stop and s.next_stop != 0 and s.you.v == 0)
+        yield
+        game.lever = -1.0
+        yield from tap(g["doors_btn"])
+        seen["doors"] = s.open
+        n = 0
+        while s.boarding > 0:
+            n += 1
+            yield "boarding.png" if n == 30 else None
+        yield from tap(g["doors_btn"])
+        seen["called"] = (s.open, len(s.calls))
+        r0, s0, _ = game.line.walk(s.you.pos, 90)[0]
+        s.beasts = dict(road=r0, s=s0, gone=0.0, n=4)
+        yield
+        yield "beasts.png"
+        yield from tap(g["whistle_btn"])
+        seen["shoo"] = s.beasts is None or s.beasts["gone"] > 0
+        yield from tap(g["menu_btn"])
+        yield "pause.png"
+        seen["pause"] = game.state
+        game.state, game.helper, game.helped = "play", R.Driver(s), True
+        harness.touch(view, "down", *at(g["fast_btn"]))         # the inspector drives, and time goes four times over
+        t = s.t
+        for _ in range(20):
+            yield
+        seen["fast"] = s.t - t > 2.0
+        harness.touch(view, "up", *at(g["fast_btn"]))
+        on(900)
+        coins = game.career.coins
+        while game.state != "result":
+            yield
+        yield
+        yield "result.png"
+        seen["done"] = (not s.failed, game.career.coins > coins, game.career.day,
+                        "half pay" in game.result["notes"][-1])
+        game.arrive()
+        for tab in ("Duties", "Engines", "Lines", "Options"):
+            game.tab = tab
+            yield
+            yield
+            yield tab.lower() + ".png"
+
+        kind, d = "sort", dict(game.offers)["sort"]             # the yard: over the points, on, off again
+        game.start(kind, d)
+        while game.state == "loading":
+            yield
+        s = game.shift
+        yield
+        yield "yard.png"
+        seen["yard"] = game.view
+        way = s.way
+        yield from tap(g["back_btn"])
+        seen["reverser"] = s.way == -way
+        yield from tap(g["points_btn"])
+        for _ in range(3):
+            yield
+        seen["points"] = any(p.set for p in s.line.points.values())
+        on(200, lambda: game.behind() >= 2 and s.you.v == 0)
+        yield
+        n = game.behind()
+        yield from tap(g["more_btn"])
+        seen["count"] = game.count
+        yield from tap(g["leave_btn"])
+        seen["left"] = n - game.behind()
+        game.arrive()
+        game.start("sort", dict(game.offers)["sort"])
+        while game.state == "loading":
+            yield
+        s = game.shift
+        on(900)
+        while game.state != "result":
+            yield
+        yield
+        yield "sorted.png"
+        seen["sorted"] = (s.order(s.line.yard["roads"][0]) == list(s.duty.want), game.result["stars"])
+
+        seen["themes"] = {}
+        for theme, kind, engine in (("shore", "express", "express"), ("canyon", "goods", "diesel"),
+                                    ("fell", "free", "tank")):
+            game.opt["fireman"] = theme != "fell"
+            yield from _on_duty(game, R, kind, engine, theme, hour=21.5 if theme == "shore" else 12.0,
+                                weather="snow" if theme == "fell" else "clear")
+            s, L = game.shift, game.line
+            on(20)
+            yield f"{theme}.png"
+            for what, where in (("tunnel", L.tunnels[0][0] + 40), ("bridge", L.bridges[0]["s0"] + 10)):
+                for r in L.roads.values():                      # in the tunnel, and out on a bridge
+                    if r.kind in ("main", "station") and L._to(r.s0, where) < r.length:
+                        s.you.pos = (r.name, L._to(r.s0, where), 1)
+                        break
+                game.turn_view("cab" if what == "tunnel" else "beside")
+                for _ in range(3):
+                    yield
+                yield f"{theme}_{what}.png"
+                if what == "tunnel":
+                    seen["themes"][theme] = game.dark < 0.4
+        s.fire = 0.4
+        yield from tap(g["coal_btn"])
+        seen["coal"] = 0.45 < s.fire < 0.6
+        game.arrive()
+        yield
+        seen["saved"] = game.slot.head()["label"]
+
+    r = _pictures("tansy_vale_railway.py", play, "tansy", frames=6000)
+    check("tansy: it starts beside the train with a stop to make", seen["look"] == ("beside", True), seen)
+    check("tansy: the lever pulls away and stops", seen["away"] == (True, True) and seen["stops"], seen)
+    check("tansy: a drag looks about", seen["turned"], seen)
+    check("tansy: the four views", seen["views"] == ["beside", "lineside", "above", "cab", "beside"], seen)
+    check("tansy: doors open, people board, doors shut", seen["doors"] and seen["called"] == (False, 1), seen)
+    check("tansy: a whistle clears the line", seen["shoo"], seen)
+    check("tansy: the menu, and time passing faster", seen["pause"] == "pause" and seen["fast"], seen)
+    check("tansy: a duty done, for half pay with the inspector", seen["done"] == (True, True, 2, True), seen)
+    check("tansy: the yard is seen from above", seen["yard"] == "above", seen)
+    check("tansy: reverser and points", seen["reverser"] and seen["points"], seen)
+    check("tansy: leaves as many wagons as it's told", seen["count"] == 2 and seen["left"] == 2, seen)
+    check("tansy: the yard sorted", seen["sorted"][0] and seen["sorted"][1] >= 2, seen)
+    check("tansy: three more lines, with dark tunnels", seen["themes"] == dict(
+        shore=True, canyon=True, fell=True), seen)
+    check("tansy: a shovelful of coal", seen["coal"], seen)
+    check("tansy: the save says how it's going", seen["saved"].startswith("day 1, 300 coins"), seen)
+    check("tansy ran", r.frames > 200)
+
+    def again(view, g):
+        game = g["game"]
+        yield
+        d = game.slot.read()
+        game.begin(g["R"].Career.from_dict(d["career"]), d["theme"])
+        while game.state == "loading":
+            yield
+        seen["again"] = (game.state, game.line.theme, len(game.career.engines))
+
+    harness.run("tansy_vale_railway.py", frames=400, size=(480, 270), drive=again, keep_saves=True)
+    check("tansy: goes on from the save", seen["again"] == ("board", "fell", 4), seen)
+
+
+def test_tansy_upright():
+    """A phone held upright has its own places for the buttons, and none of them overlap."""
+    seen = {}
+
+    def play(view, g):
+        game = g["game"]
+        yield
+        yield from _on_duty(game, g["R"], "goods")
+        yield
+        yield "goods.png"
+        boxes = [b.rect() for b in g["TALL"]]
+        seen["apart"] = all(a[2] <= b[0] + 1 or b[2] <= a[0] + 1 or a[3] <= b[1] + 1 or b[3] <= a[1] + 1
+                            for i, a in enumerate(boxes) for b in boxes[:i])
+        seen["small"] = min(min(b[2] - b[0], b[3] - b[1]) for b in boxes)
+
+    _pictures("tansy_vale_railway.py", play, "tansy_tall", frames=400, size=(400, 760))
+    check("tansy: upright, the buttons keep apart", seen["apart"] and seen["small"] >= 50, seen)
+
+
+def test_mouse_tansy():
+    seen = {}
+
+    def play(view, g):
+        game, ctl = g["game"], g["ctl"]
+        yield
+        ctl.set_mode("mouse", save_it=False)
+        yield from _on_duty(game, g["R"], "free", "diesel")
+        s = game.shift
+        yield
+        harness.key(view, "w", "down")
+        while game.lever < 0.6 or s.you.v < 0.4:
+            yield
+        harness.key(view, "w", "up")
+        yield
+        kept = game.lever
+        for _ in range(20):
+            yield
+        seen["power"] = (kept > 0.5, game.lever == kept, s.you.v > 0.3)
+        harness.key(view, "s", "down")
+        while game.lever > 0:
+            yield
+        for _ in range(8):
+            yield
+        seen["catch"] = game.lever                              # it catches in the middle until it's let go
+        harness.key(view, "s", "up")
+        yield
+        harness.key(view, "s", "down")
+        while s.you.v > 0 or game.lever > -0.3:
+            yield
+        harness.key(view, "s", "up")
+        yield
+        seen["brake"] = game.lever < -0.2
+        way = s.way
+        harness.key(view, "r")
+        yield
+        yield
+        seen["back"] = s.way == -way
+        n = game.behind()
+        harness.key(view, "2")
+        yield
+        yield
+        harness.key(view, "u")
+        yield
+        yield
+        seen["left"] = (n, n - game.behind())
+        m = lambda a, **kw: harness.mouse(view, a, **kw)  # noqa: E731
+        m("press", x=300, y=150, b=1)
+        yield
+        m("release", x=300, y=150, b=1)
+        yield
+        yield
+        yaw, far = game.yaw, game.far
+        m("motion", dx=60.0, dy=0.0)
+        yield
+        yield
+        m("wheel", d=1)
+        yield
+        yield
+        seen["look"] = (ctl.locked, abs(game.yaw - yaw) > 0.05, game.far < far)
+        harness.key(view, "c")
+        yield
+        yield
+        seen["view"] = game.view
+        for _ in range(2):                                      # (the first may only free the mouse)
+            if game.state == "play":
+                harness.key(view, "Escape")
+                yield
+                yield
+        seen["menu"] = game.state
+
+    harness.run("tansy_vale_railway.py", frames=2500, size=(640, 360), drive=play)
+    check("mouse: W gives power, and it stays", seen["power"] == (True, True, True), seen)
+    check("mouse: S comes back to the middle, then brakes", seen["catch"] == 0 and seen["brake"], seen)
+    check("mouse: R reverses at a stand", seen["back"], seen)
+    check("mouse: 2 and U leave two behind", seen["left"] == (2, 2), seen)
+    check("mouse: it looks about and the wheel comes nearer", seen["look"] == (True, True, True), seen)
+    check("mouse: C changes the view, Escape opens the menu", (seen["view"], seen["menu"]) == ("lineside", "pause"),
+          seen)
+
+
+def test_gamepad_tansy():
+    seen = {}
+
+    def play(view, g, p):
+        game = g["game"]
+        yield from p.wake()
+        yield from _on_duty(game, g["R"], "free")
+        s = game.shift
+        yield
+        def lever(until, **axes):                               # the lever moves by the clock, not the frame
+            p.axes(**axes)
+            yield from p.until(until)
+            p.axes()
+            yield
+            yield
+
+        yield from lever(lambda: game.lever > 0.5 and s.you.v > 0, rt=1.0)
+        kept = game.lever
+        yield
+        seen["power"] = (kept > 0.4, game.lever == kept)
+        yield from p.tap("a")
+        yaw = game.yaw
+        yield from p.hold(10, rx=1.0)
+        seen["look"] = abs(game.yaw - yaw) > 0.1
+        yield from lever(lambda: game.lever == 0, lt=1.0)
+        yield from lever(lambda: game.lever < -0.5, lt=1.0)
+        yield from p.until(lambda: s.you.v == 0)
+        seen["brake"] = game.lever < -0.3
+        way = s.way
+        yield from p.tap("b")
+        seen["back"] = s.way == -way
+        yield from p.tap("rb")
+        seen["left"] = game.behind()
+        yield from p.tap("lb")
+        seen["view"] = game.view
+        yield from p.tap("start")
+        seen["menu"] = game.state
+        yield from p.tap("b")
+        seen["shut"] = game.state
+
+    harness.pad_run("tansy_vale_railway.py", play, frames=2500)
+    check("gamepad: the right trigger gives power", seen["power"] == (True, True), seen)
+    check("gamepad: the left one brakes", seen["brake"], seen)
+    check("gamepad: the stick looks about", seen["look"], seen)
+    check("gamepad: B reverses, RB uncouples", seen["back"] and seen["left"] == 1, seen)
+    check("gamepad: LB changes the view", seen["view"] == "lineside", seen)
+    check("gamepad: Start opens the menu, B shuts it", (seen["menu"], seen["shut"]) == ("pause", "play"), seen)
 
 
 def test_gamepad_links():

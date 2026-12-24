@@ -157,7 +157,8 @@ _SETTERS = {
 
 
 class Shader:
-    """A compiled program. set(name, value) works out the uniform's type (matrices are numpy row-major).
+    """A compiled program. set(name, value) works out the uniform's type (matrices are numpy row-major); an array
+    of uniforms is set an element at a time, set("lamps[2]", value).
 
     Attribute locations used by Mesh: 0 position, 1 normal, 2 uv, 3 color."""
 
@@ -176,6 +177,8 @@ class Shader:
             if n.endswith("[0]"):
                 n = n[:-3]
             self.uniforms[n] = (g.glGetUniformLocation(self.program, n), utype.value)
+            for k in range(size.value if size.value > 1 else 0):    # an array's elements: "lamps[2]"
+                self.uniforms[f"{n}[{k}]"] = (g.glGetUniformLocation(self.program, f"{n}[{k}]"), utype.value)
 
     def use(self):
         g.glUseProgram(self.program)

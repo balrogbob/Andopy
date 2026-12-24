@@ -141,10 +141,13 @@ TRACK = ["straight", "curve", "switch", "diamond", "buffer_stop", "level_crossin
 
 
 def track(variant="straight", seed=0, length=0.0, radius=40.0, angle=22.5, hand="left", gauge=GAUGE,
-          concrete=False):
+          concrete=False, bare=False, height=10.0):
     """A piece of track (see the module doc). length: straights, bridges and
     viaducts (0: the piece's own); radius and angle (degrees): curves; hand:
-    which way a curve or switch bends; concrete: concrete sleepers."""
+    which way a curve or switch bends; concrete: concrete sleepers; bare:
+    buffer stops, crossings, bridges and portals without their own track, to
+    go with one of yours (a bare portal is a hole a train can run through);
+    height: how tall a viaduct's piers are."""
     rng = _rng("track", variant, seed)
     sl = "concrete_sleeper" if concrete else "sleeper"
     turn = 1 if hand == "left" else -1
@@ -196,7 +199,8 @@ def track(variant="straight", seed=0, length=0.0, radius=40.0, angle=22.5, hand=
         elif variant == "buffer_stop":
             L = 6.0
             path = _line(L)
-            b.merge(track_mesh(path, gauge, sl))
+            if not bare:
+                b.merge(track_mesh(path, gauge, sl))
             z = L - 0.6
             for s in (-1, 1):                                         # rails bent up into a frame
                 b.merge(N.limb([(s * gauge / 2, RAIL_TOP, z - 1.6), (s * gauge / 2, 1.2, z - 0.2),
@@ -213,7 +217,8 @@ def track(variant="straight", seed=0, length=0.0, radius=40.0, angle=22.5, hand=
         elif variant == "level_crossing":
             L, road = 10.0, 6.0
             path = _line(L)
-            b.merge(track_mesh(path, gauge, sl))
+            if not bare:
+                b.merge(track_mesh(path, gauge, sl))
             z0, z1 = L / 2 - road / 2, L / 2 + road / 2
             # the road deck between and beside the rails, flush with them
             for x0, x1 in ((-5.0, -gauge / 2 - 0.08), (-gauge / 2 + 0.08, gauge / 2 - 0.08), (gauge / 2 + 0.08, 5.0)):
@@ -246,7 +251,8 @@ def track(variant="straight", seed=0, length=0.0, radius=40.0, angle=22.5, hand=
             L = length or 20.0
             path = _line(L)
             depth = 6.0
-            b.merge(track_mesh(path, gauge, sl, ballast=False))
+            if not bare:
+                b.merge(track_mesh(path, gauge, sl, ballast=False))
             b.merge(box(3.4, 0.25, L, "girder", center=(0.0, 0.08, L / 2)))                # the deck
             for s in (-1, 1):
                 x = s * 2.4
@@ -271,11 +277,11 @@ def track(variant="straight", seed=0, length=0.0, radius=40.0, angle=22.5, hand=
             m.meta["length"] = L
         elif variant == "viaduct":
             L = length or 30.0
-            height = 10.0
             spans = max(1, round(L / 10.0))
             sp = L / spans
             path = _line(L)
-            b.merge(track_mesh(path, gauge, sl))
+            if not bare:
+                b.merge(track_mesh(path, gauge, sl))
             b.merge(box(5.0, 1.0, L, {"default": "ashlar", "top": "ballast"}, center=(0.0, -0.5, L / 2)))
             for s in (-1, 1):                                         # parapets
                 b.merge(box(0.4, 1.0, L, "ashlar", center=(s * 2.3, 0.5, L / 2)))
@@ -292,7 +298,7 @@ def track(variant="straight", seed=0, length=0.0, radius=40.0, angle=22.5, hand=
                     am = (a0 + a1) / 2
                     p = (zc - math.cos(am) * (r + 0.25), yc + math.sin(am) * (r + 0.25))
                     seg = box(4.6, 0.5, math.pi * r / n + 0.06, "ashlar", center=(0.0, 0.0, 0.0))
-                    b.merge(seg.transformed(translate(0.0, p[1], p[0]), rot_x(-(am - math.pi / 2))))
+                    b.merge(seg.transformed(translate(0.0, p[1], p[0]), rot_x(am - math.pi / 2)))
                     top = -1.0
                     bottom = yc + math.sin(am) * (r + 0.5)
                     if top - bottom > 0.05:
@@ -303,7 +309,8 @@ def track(variant="straight", seed=0, length=0.0, radius=40.0, angle=22.5, hand=
         elif variant == "tunnel_portal":
             L, face = 8.0, 6.0
             path = _line(face + 0.4)
-            b.merge(track_mesh(path, gauge, sl))
+            if not bare:
+                b.merge(track_mesh(path, gauge, sl))
             w, h, ow, oh = 14.0, 8.0, 5.4, 5.6
             # the face round an arched opening
             b.merge(box((w - ow) / 2, h, 1.2, "ashlar", center=(-(w + ow) / 4, h / 2, face + 0.6)))
@@ -317,15 +324,17 @@ def track(variant="straight", seed=0, length=0.0, radius=40.0, angle=22.5, hand=
                 y = spring + math.sin(am) * ow / 2
                 b.merge(box(math.pi * ow / 2 / n + 0.05, h - y, 1.2, "ashlar", center=(x, (h + y) / 2, face + 0.6)))
                 b.merge(box(math.pi * ow / 2 / n + 0.05, 0.4, 1.3, "brick", center=(0.0, 0.0, 0.0)).transformed(
-                    translate(x, y + 0.15, face + 0.6), rot_z(am - math.pi / 2)))
+                    translate(x, y + 0.15, face + 0.6), rot_z(math.pi / 2 - am)))
             b.merge(box(w + 0.6, 0.5, 1.5, "ashlar", center=(0.0, h + 0.25, face + 0.6)))   # the coping
-            b.merge(box(ow, oh, 0.1, "tunnel_dark", center=(0.0, oh / 2, face + 1.4)))      # the dark inside
+            if not bare:
+                b.merge(box(ow, oh, 0.1, "tunnel_dark", center=(0.0, oh / 2, face + 1.4)))  # the dark inside
             for s in (-1, 1):                                         # wing walls stepping down
                 for k in range(3):
                     hh = h * (1 - 0.28 * (k + 1))
                     b.merge(box(1.0, hh, 1.0, "ashlar", center=(s * (w / 2 + 0.5 + k), hh / 2, face + 0.2 - k * 0.6)))
             hill = sphere(9.0, "grass", 4, 10, (0.0, 0.0, face + 9.0), (1.0, 0.95, 0.8), hemisphere=True)
-            b.merge(hill)
+            if not bare:
+                b.merge(hill)
             for _ in range(rng.randrange(3, 6)):
                 b.merge(N.tuft(rng, 8, 0.4, 0.4, "leaves", 0.04, 0.4,
                                c=(rng.uniform(-6, 6), face + rng.uniform(4, 12))))
@@ -1489,6 +1498,8 @@ _TRACK_PARAMS = {
     "hand": Param("left", choices=["left", "right"], doc="which way curves and switches bend"),
     "gauge": Param(GAUGE, 0.6, 1.7, "between the rails, metres"),
     "concrete": Param(False, doc="concrete sleepers instead of timber"),
+    "bare": Param(False, doc="buffer stops, crossings, bridges and portals: without their own track"),
+    "height": Param(10.0, 2.0, 40.0, "viaducts: how tall the piers are"),
 }
 register("railway", "track", track, TRACK, ("railway", "track", "rail"), LAYOUT, clips=track_clips,
          params=_TRACK_PARAMS,

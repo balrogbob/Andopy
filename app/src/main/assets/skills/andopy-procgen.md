@@ -392,6 +392,7 @@ gl.run(view, draw)
   `procgen.Static.merge([(model, matrix), ...])` bakes many placed models (a forest, a village) into one.
   `procgen.Static.copies(model, matrices)` does it with numpy for many copies of one model (hundreds of
   trees in milliseconds); keep one per stretch of ground and leave out those behind the camera (`bounds`).
+  `procgen.Static.many([(model, matrices), ...])` is for many copies of several, still one mesh per atlas.
 - `procgen.Rig(model)`: one mesh per part, so parts move. `rig.draw(r, matrix, clip="walk", time=t)`
   plays a clip; `joints={"leaf": -1.5}` moves parts along the model's joints (door leaves, chest lids,
   spikes); `turn={"turret": radians}` turns a part about its y axis. Share one Rig between many
@@ -635,8 +636,10 @@ world point's pixel (health bars and names with imgui's draw lists).
   `procibattle.shooter`: hundreds of shots as one batch of flat quads from a sheet made with numpy, land
   scrolling below in proper perspective, and a camera that fits the field to any window), `larkmoor_links.py`
   (golf and minigolf on `procibattle.golf`: a ground shader that paints crisp edges from distance maps, a
-  computer player that plans over many frames, turns on one screen), and `willowmere_waters.py` (fishing on
+  computer player that plans over many frames, turns on one screen), `willowmere_waters.py` (fishing on
   `procibattle.fishing`: clear water over a heightfield bed with sky and tree reflections, skies that fade as
-  the day goes, a rod that bends and a line drawn as ribbons). The games use `procgen.Loader`.
+  the day goes, a rod that bends and a line drawn as ribbons), and `tansy_vale_railway.py` (trains on
+  `procibattle.railroad`: a long line of track, ground and scenery cut into pieces so that only what's in
+  sight is drawn, tunnel mouths cut out of the ground in its shader, and cabs to sit in). The games use `procgen.Loader`.
 - The same code runs on a PC (`andopy run game.py`, see the README's "Andopy for PC"): the mouse is
   finger 0 and keys come as Tk `<Key>` events, so bind keys as well as touch buttons where it helps.
