@@ -17,6 +17,7 @@ A gamepad: RT and LT move the lever, A whistles, X doors, B reverser, Y points, 
 coal, left and right choose how many, down is held to pass the time, the right stick looks.
 """
 import functools
+import json
 import math
 import random
 import textwrap
@@ -25,8 +26,9 @@ import threading
 import numpy as np
 from andopy_gui import awards, controls, gl, hud, imgui, procgen, rumble, saves, scene, talk, touch
 from andopy_gui.gl import gles as g
-from procibattle import fonts, voices
+from procibattle import fonts, people, texgen, voices
 from procibattle import railroad as R
+from procibattle.kits import farming
 
 RAIL = R.RAIL_TOP
 # the water's edge, the land, its second colour, bare rock, the bed, deep water; how fast it darkens; the sea or not
@@ -44,6 +46,7 @@ AMBIENT = {"vale": "amb_forest", "shore": "amb_sea", "canyon": "amb_wind", "fell
 SIGHT = {"clear": (260.0, 1250.0), "cloud": (170.0, 950.0), "rain": (60.0, 560.0), "snow": (40.0, 420.0)}
 WEATHER_NAMES = {"clear": "clear", "cloud": "cloudy", "rain": "rain", "snow": "snow"}
 BEASTS = {"vale": "sheep", "shore": "cattle", "canyon": "goats", "fell": "goats"}
+CROWD = 18                                                  # different people about the stations
 SEATS = {"steam_tank": -2.7, "steam_express": -4.2, "diesel_shunter": -1.6, "diesel_mainline": 6.9}
 LIVERY_NAMES = {"loco_green": "Green", "loco_black": "Black", "loco_red": "Red", "loco_blue": "Blue",
                 "loco_maroon": "Maroon"}
@@ -316,6 +319,10 @@ def gloom(depth):
 PALETTE = ((0.25, 0.19, 0.14), (0.29, 0.22, 0.16), (0.22, 0.17, 0.13), (0.33, 0.27, 0.21), (0.54, 0.55, 0.58),
            (0.34, 0.22, 0.16), (0.24, 0.24, 0.25), (0.85, 0.85, 0.82))
 WOOD, SHINE, RUST, TAR, PAINT = 0, 4, 5, 6, 7
+# how a field looks at each stage of its work: (its top, its sides, how high it stands)
+CROPS = {"wheat": ("wheat_top", "wheat_side", 0.8), "stubble": ("stubble", "stubble", 0.1),
+         "ploughed": ("soil_ploughed", "soil_ploughed", 0.13), "windrows": ("stubble", "stubble", 0.1),
+         "ley": ("ley_grass", "ley_grass", 0.08), "drilled": ("soil_drilled", "soil_drilled", 0.1)}
 
 
 def sky_name(hour, weather):
@@ -440,6 +447,37 @@ def ribbon(P, yaw, profile, uv, low=0.0):
     return np.concatenate(pos), np.concatenate(nor), np.concatenate(tex), np.concatenate(tri)
 
 
+def soil_picture(name, n=128):
+    """The ground of a field: one of the farm atlas's tiles, on its own."""
+    return np.clip(np.asarray(texgen.painter_for(name)(n, np.random.default_rng(5)), np.float32) / 255, 0, 1)
+
+
+def drape(L, f, a, b, up, lines=2.0):
+    """The part of a field f from a to b across its rows, laid over the ground and standing up above it, with sides.
+    Returns its (top, sides), each (positions, normals, uvs, tris)."""
+    us = np.linspace(a, b, max(2, math.ceil((b - a) / 3.5) + 1))
+    vs = np.linspace(-f["l"] / 2, f["l"] / 2, math.ceil(f["l"] / 3.5) + 1)
+    U, V = np.meshgrid(us, vs)
+    c, s = math.cos(f["turn"]), math.sin(f["turn"])
+    X, Z = f["x"] + U * c + V * s, f["z"] - U * s + V * c
+    P = np.stack([X, L.height(X, Z) + up, Z], -1)
+    h, w = U.shape
+    k = (np.arange(h - 1)[:, None] * w + np.arange(w - 1)[None, :]).ravel()
+    N = np.tile((0.0, 1.0, 0.0), (h * w, 1))
+    top = (P.reshape(-1, 3), N, np.stack([V, U], -1).reshape(-1, 2) / lines,      # (the rows run along u)
+           np.concatenate([np.stack([k, k + w, k + w + 1], 1), np.stack([k, k + w + 1, k + 1], 1)]))
+    rim = np.concatenate([P[0], P[1:, -1], P[-1, ::-1][1:], P[::-1, 0][1:]])      # once round the edge
+    n, way = len(rim), np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(rim, axis=0), axis=1))])
+    out = rim - rim.mean(0)
+    out[:, 1] = 0
+    out /= np.linalg.norm(out, axis=1, keepdims=True)
+    i, tall = np.arange(n - 1), up + 0.8
+    sides = (np.concatenate([rim, rim - (0.0, tall, 0.0)]), np.concatenate([out, out]),
+             np.concatenate([np.stack([way, np.zeros(n)], 1), np.stack([way, np.full(n, tall)], 1)]),
+             np.concatenate([np.stack([i, i + 1, i + n], 1), np.stack([i + n, i + 1, i + n + 1], 1)]))
+    return top, sides
+
+
 def join(parts):
     """Several (positions, normals, uvs, tris) as one scene.Mesh."""
     at, tris = 0, []
@@ -508,6 +546,11 @@ def board_mesh(w, h):
     return scene.Mesh(p, [(0, 0, 1)] * 4, [(0, 0), (1, 0), (1, 1), (0, 1)], indices=[0, 1, 2, 0, 2, 3])
 
 
+def person_key(p):
+    """What a person's model is kept under."""
+    return json.dumps([p["asset"], p["variant"], p["seed"], p["params"]], sort_keys=True)
+
+
 class Country:
     """A line as it's drawn: the land, the water, the track, its works, and what's beside it."""
 
@@ -516,13 +559,14 @@ class Country:
     def __init__(self, line):
         self.line, self.look = line, LOOKS[line.theme]
         self.land, self.water, self.track, self.sleepers = Seen(), Seen(), Seen(), Seen()
-        self.things, self.signs, self.bores = Seen(), Seen(), []
+        self.things, self.signs, self.bores, self.farm = Seen(), Seen(), [], Seen()
         if Country.ground is None:
             Country.ground = scene.Shader(LAND_VS, GROUND_FS)
             Country.surface = scene.Shader(LAND_VS, WATER_FS)
             Country.noise = scene.Texture(noise_picture())
             Country.gravel = scene.Texture(gravel_picture())
             Country.brick = scene.Texture(brick_picture(), repeat=False)
+            Country.soil = {}
             Country.palette = scene.Texture(np.array(PALETTE, np.float32)[None], smooth=False, mipmaps=False)
 
     def dark(self, s):
@@ -575,7 +619,9 @@ class Country:
                 yield 0.66 + 0.26 * n / len(every), "Planting trees"
             s = procgen.Static.many([(build(*key), ms) for key, ms in group.items()])
             self.things.add(s, s.bounds, reach)
-        yield 0.92, "Painting the signs"
+        yield 0.92, "Out in the fields"
+        self.make_farms(S["fields"])
+        yield 0.96, "Painting the signs"
         self.make_signs()
 
     def make_land(self):
@@ -731,6 +777,24 @@ class Country:
         uv = lambda k, p: np.stack([deep, np.full(len(p), way[k] / way[-1])], 1)  # noqa: E731
         self.bores.append(join([ribbon(at[:, :3], at[:, 3], prof, uv), floor]))
 
+    def make_farms(self, fields):
+        """The fields beside the line, partly worked, with the machines at work in them."""
+        for f in fields:
+            half, edge = f["w"] / 2, (f["worked"] - 0.5) * f["w"]
+            for crop, a, b in zip(R.FARMING[f["work"]], (edge, -half), (half, edge)):
+                *looks, up = CROPS[crop]
+                for look, part in zip(looks, drape(self.line, f, a, b, up)):
+                    if look not in Country.soil:
+                        Country.soil[look] = scene.Texture(soil_picture(look))
+                    mesh = join([part])
+                    self.farm.add((mesh, look), mesh.bounds, 1400.0)
+            put = {}
+            for what, x, y, z, turn in f["gear"]:
+                put.setdefault(what, []).append(procgen.yaw_matrix(x, y + 0.1, z, math.degrees(turn)))
+            s = procgen.Static.many([(procgen.build(*what, 1) if "/" in what[0]
+                                      else farming.rig(*what, seed=f["seed"]), ms) for what, ms in put.items()])
+            self.things.add(s, s.bounds, 520.0)
+
     def make_signs(self):
         """Names on the platforms, speed boards, and boards that say to whistle."""
         L = self.line
@@ -806,6 +870,8 @@ class Country:
             r.draw(rails, None, self.palette, tint)
         for mesh, k in self.sleepers.pick(r):
             r.draw(mesh, None, self.palette, (k, k, k, 1))
+        for mesh, look in self.farm.pick(r):
+            r.draw(mesh, None, self.soil[look])
         for mesh in self.bores:
             r.draw(mesh, None, self.brick)
         for s in self.things.pick(r):
@@ -868,6 +934,7 @@ class Game:
         self.centred, self.count = True, 1
         self.msg, self.msg_t, self.fade, self.shake = "", 0.0, 0.0, 0.0
         self.models, self.still = {}, {}
+        self.crowd, self.dressed = [], {}
         self.puffs, self.beat, self.joint_at, self.bell, self.squeal, self.wet = [], 0.0, 0.0, 0.0, 0.0, 0.0
         self.loops, self.tune, self.cabs = {}, None, {}
         self.anchor = self.eye = None
@@ -906,8 +973,8 @@ class Game:
         self.heavens = Heavens("day")
         self.arm = self.rig("railway/prop", "semaphore", 1)
         yield 0.84, "Waking the passengers"
-        for k, v in enumerate(("civilian", "office", "worker", "chef", "civilian", "athlete")):
-            self.rig("characters/modern", v, k)
+        for part in self.gather("clear"):
+            yield 0.84 + 0.1 * part, "Waking the passengers"
         for asset, v, _ in (R.SCENES[theme]["beast"],):
             self.rig(asset, v, 1)
         yield 0.94, "Turning out the herds"
@@ -930,6 +997,27 @@ class Game:
         if k not in self.models:
             self.models[k] = procgen.Rig(procgen.build(asset, variant, seed, **kw))
         return self.models[k]
+
+    def gather(self, weather):
+        """The people at the stations, dressed for the weather (yields the share of them done)."""
+        weather = weather if weather in people.WEATHERS else "clear"
+        self.crowd = people.crowd(CROWD, self.career.day, "station", weather)
+        old, self.dressed = self.dressed, {}
+        for k, p in enumerate(self.crowd):
+            key = person_key(p)
+            if key in old:
+                self.dressed[key] = old[key]
+            self.passenger(k)
+            yield (k + 1) / CROWD
+
+    def passenger(self, k):
+        """(who, their moving model) of one of the crowd."""
+        p = self.crowd[k % len(self.crowd)]
+        key = person_key(p)
+        if key not in self.dressed:
+            m = people.build(p)
+            self.dressed[key] = procgen.Rig(m, clips=procgen.clips(m, ["idle", "walk", p["clip"]]))
+        return p, self.dressed[key]
 
     def arrive(self):
         """At the duty board."""
@@ -955,6 +1043,8 @@ class Game:
         for n, q in enumerate(cars):
             yield n / (len(cars) + 1), "Coupling up"
             self.model(q)
+        for part in self.gather(self.shift.weather):
+            yield 0.9, "Calling the passengers"
         E = self.shift.engine
         if E.name not in self.cabs:
             yield 0.95, "Polishing the brass"
@@ -1502,11 +1592,11 @@ class Game:
     def draw_folk(self, r, eye):
         """People on the platforms: they get on when the doors are open."""
         s = self.shift
-        kinds = ("civilian", "office", "worker", "chef", "civilian", "athlete")
         for n, (x, y, z, turn, number) in enumerate(self.land.folk):
             if math.dist((x, z), (eye[0], eye[2])) > 130:
                 continue
-            clip, go = "idle", 0.0
+            who, rig = self.passenger(n)
+            clip, go = who["clip"], 0.0
             if s is not None and s.calls and any(q["station"] == number and q["off"] < 90 for q in s.calls):
                 here = s.open and s.calls[-1]["station"] == number
                 if not here:
@@ -1522,7 +1612,6 @@ class Game:
                 o = (x - self.line.beside(st["s"])[0]) * math.cos(h) - (z - self.line.beside(st["s"])[2]) * math.sin(h)
                 by = go * (-1.5 - o)
                 x, z, turn, clip = x + math.cos(h) * by, z - math.sin(h) * by, h + math.pi / 2, "walk"
-            rig = self.rig("characters/modern", kinds[n % 6], n % 6)
             rig.draw(r, procgen.yaw_matrix(x, y, z, math.degrees(turn)), clip=clip, time=self.t + n * 0.7)
 
     def draw_world(self, f, dt):

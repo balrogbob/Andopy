@@ -19,7 +19,7 @@ import math
 import numpy as np
 
 from . import atlas as atlas_mod
-from . import ui
+from . import peopletex, ui
 from .folktex import BROW, LINE, LIP, MOUTH, WHITE, _Decal
 
 MOODS = ["neutral", "happy", "angry", "sad", "surprised", "worried", "smug", "thinking"]
@@ -27,6 +27,12 @@ MOODS = ["neutral", "happy", "angry", "sad", "surprised", "worried", "smug", "th
 # the face slots of each style on the folk atlas
 STYLE_SLOTS = {"realistic": ("face_real", "face_real_stern"), "stylized": ("face_stylized", "face_stylized_smile"),
                "chibi": ("face_chibi", "face_chibi_happy")}
+# ... and of children and elders, whose faces are their own (a chibi child wears the grown-up chibi face)
+AGE_SLOTS = {("realistic", "child"): ("face_child", "face_child_smile"),
+             ("stylized", "child"): ("face_child_stylized", "face_child_stylized_smile"),
+             ("realistic", "elder"): ("face_elder", "face_elder_smile"),
+             ("stylized", "elder"): ("face_elder_stylized", "face_elder_stylized_smile"),
+             ("chibi", "elder"): ("face_elder_chibi", "face_elder_chibi_happy")}
 
 # backdrop tints, so a mood reads at a glance even when the portrait is small
 MOOD_TINT = {"neutral": (70, 80, 96), "happy": (96, 110, 70), "angry": (120, 52, 44), "sad": (52, 66, 110),
@@ -103,12 +109,47 @@ def _mouth(d, mood, cx, y, w, lw, lips=True):
             d.ellipse(cx, y + 0.035, w * 0.5, w * 0.13, LIP)
 
 
-def mood_face(style, mood):
-    """A painter (n, rng) -> RGBA face tile for a style (realistic, stylized or chibi) wearing a mood."""
+def _aged_face(style, mood, age):
+    """A child's face (big low eyes, pink cheeks) or an elder's (grey brows, lines) wearing a mood."""
+    def paint(n, rng):
+        d = _Decal(n)
+        if age == "child":
+            cy, rx, ry, ir = (0.5, 0.092, 0.062, 0.05) if style == "realistic" else (0.53, 0.112, 0.108, 0.078)
+            iris = (92, 64, 40) if style == "realistic" else (70, 120, 90)
+            for s in (-1, 1):
+                cx = 0.5 + s * 0.195
+                d.ellipse(cx + s * 0.03, cy + 0.17, 0.065, 0.034, peopletex.BLUSH)
+                _eye(d, mood, cx, cy, rx, ry, iris, ir, 0.015, s)
+                _brows(d, mood, cx, s, cy - ry - 0.055, 0.075, 0.015)
+            if style == "realistic":
+                d.line([(0.475, 0.665), (0.5, 0.675), (0.525, 0.665)], 0.011, LINE)
+            _mouth(d, mood, 0.5, 0.775, 0.09, 0.015, lips=False)
+            return d.tile()
+        cy, rx, ry, ir, ex, y, lw = {"realistic": (0.46, 0.082, 0.036, 0.031, 0.19, 0.35, 0.016),
+                                     "stylized": (0.5, 0.1, 0.07, 0.054, 0.2, 0.355, 0.018),
+                                     "chibi": (0.58, 0.1, 0.1, 0.07, 0.22, 0.4, 0.018)}[style]
+        mouth = 0.79
+        peopletex._wrinkles(d, ex, cy, rx, mouth)
+        for s in (-1, 1):
+            cx = 0.5 + s * ex
+            _eye(d, mood, cx, cy, rx, ry, (104, 116, 124), ir, lw, s)
+            _brows(d, mood, cx, s, y, 0.1, 0.024, peopletex.GREY_BROW)
+        if style == "realistic":
+            d.line([(0.465, 0.66), (0.5, 0.678), (0.535, 0.66)], 0.012, LINE)
+        _mouth(d, mood, 0.5, mouth, 0.075 if style == "chibi" else 0.12, lw, lips=style == "realistic")
+        return d.tile()
+    return paint
+
+
+def mood_face(style, mood, age="adult"):
+    """A painter (n, rng) -> RGBA face tile for a style (realistic, stylized or chibi) wearing a mood;
+    age: "adult", "child" or "elder"."""
     if style not in STYLE_SLOTS:
         raise ValueError(f"style must be one of {sorted(STYLE_SLOTS)}")
     if mood not in MOODS:
         raise ValueError(f"mood must be one of {MOODS}")
+    if (style, age) in AGE_SLOTS:
+        return _aged_face(style, mood, age)
 
     def paint(n, rng):
         d = _Decal(n)
@@ -154,8 +195,10 @@ def mood_atlas(atlas_image, mood, layout="folk", seed=0):
     img = np.array(atlas_image, copy=True)
     w, _ = lay.image_size(1)
     tile = img.shape[1] // w
-    for style, slots in STYLE_SLOTS.items():
-        face = mood_face(style, mood)(tile, np.random.default_rng(seed))
+    faces = [(style, "adult", slots) for style, slots in STYLE_SLOTS.items()]
+    faces += [(style, age, slots) for (style, age), slots in AGE_SLOTS.items()]
+    for style, age, slots in faces:
+        face = mood_face(style, mood, age)(tile, np.random.default_rng(seed))
         for slot in slots:
             if slot not in lay:
                 continue
