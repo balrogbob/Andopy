@@ -18,7 +18,9 @@ import traceback
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import harness  # noqa: E402  (sets up GL, ImGui and the fake GUI first)
+import parts  # noqa: E402
 
 from andopy_gui import gl, hud, procgen, scene  # noqa: E402
 from procibattle import pngio  # noqa: E402
@@ -3542,6 +3544,183 @@ def _tempt(game, species, weight):
     return f
 
 
+def _to_the_right(game, yaw):
+    """How far a farm machine that headed yaw has turned towards the right of the picture as it then was, 0 to 1."""
+    ahead, to = (math.sin(yaw), math.cos(yaw)), (math.sin(game.me.yaw), math.cos(game.me.yaw))
+    right = np.cross((ahead[0], 0.0, ahead[1]), (0.0, 1.0, 0.0))
+    return float(right[0] * to[0] + right[2] * to[1])
+
+
+def test_bramblecombe_farm():
+    seen = {}
+
+    def play(view, g):
+        game, F = g["game"], g["F"]
+        at = lambda b: ((b.rect()[0] + b.rect()[2]) / 2, (b.rect()[1] + b.rect()[3]) / 2)  # noqa: E731
+        put = lambda a, xy, n=0: harness.touch(view, a, *xy, n)  # noqa: E731
+
+        def tap(b):
+            put("down", at(g[b]))
+            yield
+            put("up", at(g[b]))
+            yield
+            yield
+        yield
+        game.begin(F.Farm(3))
+        while game.state == "loading":
+            yield
+        farm, u = game.farm, game.me
+        for _ in range(8):
+            yield
+        yield "yard.png"
+        x0, x1, y0, y1 = g["stick"].rect()[0], g["stick"].rect()[2], g["stick"].rect()[1], g["stick"].rect()[3]
+        mid, yaw = ((x0 + x1) / 2, (y0 + y1) / 2), u.yaw
+        put("down", at(g["go_btn"]))
+        put("down", mid, 1)
+        yield
+        put("move", (x1 - 10, mid[1]), 1)
+        for _ in range(40):
+            yield
+        put("up", (x1 - 10, mid[1]), 1)
+        seen["right"] = (_to_the_right(game, yaw), u.v)
+        put("up", at(g["go_btn"]))
+        for _ in range(80):
+            yield
+        x, z = u.x, u.z
+        a = u.yaw
+        put("down", at(g["back_btn"]))
+        for _ in range(40):
+            yield
+        put("up", at(g["back_btn"]))
+        seen["back"] = (u.x - x) * math.sin(a) + (u.z - z) * math.cos(a)
+        f = farm.fields[0]                                      # plough a strip by hand
+        farm.bring(u, f)
+        u.x, u.z, u.yaw, u.v = *f.world(0.0, -f.l / 2 + 4), f.turn, 0.0
+        farm._follow(u)
+        yield from tap("work_btn")
+        put("down", at(g["go_btn"]))
+        for _ in range(110):
+            yield
+        put("up", at(g["go_btn"]))
+        seen["furrow"] = int((f.soil == F.PLOUGHED).sum())
+        yield "furrow.png"
+        yield from tap("work_btn")
+        yield from tap("hand_btn")                              # and leave the rest to a hand
+        seen["hand"] = u.hand is not None
+        put("down", at(g["fast_btn"]))
+        for _ in range(100):
+            yield
+        put("up", at(g["fast_btn"]))
+        seen["hand did"] = int((f.soil == F.PLOUGHED).sum()) - seen["furrow"]
+        yield from tap("hand_btn")
+        seen["took over"] = u.hand is None
+        yield from tap("hitch_btn")
+        seen["dropped"] = u.towing
+        yield from tap("hitch_btn")
+        seen["hitched"] = u.towing and farm.units[u.towing].name
+        farm.fetch(farm.find("drill"))
+        yield
+        yield from tap("seed_btn")
+        seen["seed"] = farm.find("drill").seed
+        for n in range(4):
+            yield from tap("view_btn")
+            yield f"view{n}.png"
+        yield from tap("menu_btn")
+        seen["menu"] = game.state
+        farm.coins = 30000
+        for tab in ("Fields", "Machines", "Shop", "Market", "Options"):
+            game.tab = tab
+            for _ in range(3):
+                yield
+            yield tab.lower() + ".png"
+        game.state = "play"
+        c = farm.buy("combine")                                 # a harvest: cut, emptied into the trailer, and tipped
+        f.soil[:], f.crop[:], f.grown[:], farm.hour = F.SOWN, F.IDS.index("wheat"), 1.0, 9.0
+        f.version += 1
+        farm.fetch(farm.find("trailer"))
+        t = farm.units[u.towing]
+        farm.bring(u, f)
+        farm.bring(c, f)
+        c.load, c.crop = 6.0, "wheat"
+        farm.hire(c, f)
+        farm.hire(u, f)
+        yield from tap("next_btn")
+        seen["next"] = game.me is c
+        for n in range(4000):                                   # (most of it without drawing)
+            farm.step(0.05)
+            if n % 100 == 0:
+                yield
+            if t.load > 3:
+                break
+        for _ in range(12):
+            yield
+        yield "harvest.png"
+        seen["poured"] = (t.crop, t.load > 3, c.load < 6)
+        farm.dismiss(c)
+        farm.dismiss(u)
+        farm.at = u.id
+        farm.bring(u, "merchant")
+        farm.pop_events()
+        game.eye, coins = None, farm.coins
+        yield
+        yield from tap("work_btn")
+        for _ in range(400):
+            if not u.on:
+                break
+            yield "tip.png" if t.load < 2 and "tip" not in seen else None
+            seen["tip"] = seen.get("tip") or t.load < 2
+        yield
+        seen["sold"] = (farm.coins > coins + 200, game.kinds)
+        farm.at, day = u.id, farm.day
+        game.sleep()
+        while game.state == "night":
+            yield
+        seen["slept"] = (farm.day - day, farm.hour)
+        for day, name in ((7, "autumn"), (10, "winter")):       # the look of the year
+            farm.day, farm.hour, game.snow = day, 10.0, float(name == "winter")
+            farm.bring(u, farm.fields[1])
+            game.eye = None
+            for _ in range(4):
+                yield
+            yield name + ".png"
+        farm.hour = 21.5
+        game.heavens.cut("night")
+        for _ in range(3):
+            yield
+        yield "night.png"
+        game.save()
+        seen["saved"] = game.slot.head()["label"]
+
+    r = _pictures("bramblecombe_farm.py", play, "bramblecombe", frames=6000)
+    turn, v = seen["right"]
+    check("bramblecombe: GO drives and the stick to the right turns right", turn > 0.2 and v > 0.5, seen)
+    check("bramblecombe: BACK backs", seen["back"] < -0.5, seen)
+    check("bramblecombe: WORK ploughs a furrow", seen["furrow"] > 10, seen)
+    check("bramblecombe: a hand does the rest, and hands back", seen["hand"] and seen["hand did"] > 60 and seen[
+        "took over"], seen)
+    check("bramblecombe: HITCH lets go and takes hold", not seen["dropped"] and seen["hitched"] == "plough", seen)
+    check("bramblecombe: SEED changes the seed, FARM opens the farm", seen["seed"] == "rape" and seen["menu"] == "menu",
+          seen)
+    check("bramblecombe: a harvest is cut, carted and sold", seen["next"] and seen["poured"] == ("wheat", True, True)
+          and seen["sold"] == (True, {"wheat"}), seen)
+    check("bramblecombe: a night goes by", seen["slept"] == (1, 6.0), seen)
+    check("bramblecombe: the save says when", seen["saved"].startswith("winter 2, year 1, "), seen)
+    check("bramblecombe ran", r.frames > 400)
+
+    def again(view, g):
+        game = g["game"]
+        yield
+        d = game.slot.read()
+        game.begin(g["F"].Farm.from_dict(d["farm"]), d["kinds"])
+        while game.state == "loading":
+            yield
+        yield
+        seen["again"] = (game.farm.day, game.farm.find("combine") is not None, sorted(game.kinds))
+
+    harness.run("bramblecombe_farm.py", frames=300, size=(480, 270), drive=again, keep_saves=True)
+    check("bramblecombe: goes on from the save", seen["again"] == (10, True, ["wheat"]), seen)
+
+
 def test_willowmere_waters():
     seen = {}
 
@@ -3710,6 +3889,73 @@ def _pictures(example, play, name, frames, **kw):
     return harness.run(example, frames=frames, save=Saves(any=1), drive=drive, **kw)
 
 
+def test_mouse_bramblecombe():
+    seen = {}
+
+    def play(view, g):
+        game, F, ctl = g["game"], g["F"], g["ctl"]
+        yield
+        ctl.set_mode("mouse", save_it=False)
+        game.begin(F.Farm(5))
+        while game.state == "loading":
+            yield
+        farm, u = game.farm, game.me
+        yield
+        harness.mouse(view, "press", x=300, y=150, b=1)         # the first click takes the mouse
+        yield
+        harness.mouse(view, "release", x=300, y=150, b=1)
+        yield
+        yield
+        yaw = game.yaw
+        harness.mouse(view, "motion", dx=60.0, dy=0.0)
+        yield
+        yield
+        seen["look"] = game.yaw < yaw
+
+        def press(k, n=2):
+            harness.key(view, k, "down")
+            for _ in range(n):
+                yield
+            harness.key(view, k, "up")
+            yield
+        x, z, a = u.x, u.z, u.yaw
+        yield from press("w", 30)
+        seen["w"] = (u.x - x) * math.sin(a) + (u.z - z) * math.cos(a)
+        harness.key(view, "w", "down")
+        a = u.yaw
+        yield from press("a", 30)
+        seen["a"] = _to_the_right(game, a)
+        a = u.yaw
+        yield from press("d", 45)
+        seen["d"] = _to_the_right(game, a)
+        harness.key(view, "w", "up")
+        yield from press("space")
+        seen["on"] = u.on
+        yield from press("space")
+        u.v = 0.0
+        yield from press("f")
+        seen["dropped"] = u.towing
+        yield from press("v")
+        seen["view"] = game.view
+        t = farm.hour
+        yield from press("t", 20)
+        seen["fast"] = farm.hour - t
+        yield from press("Escape")                              # which lets the mouse go, and is only that
+        seen["free"] = (game.state, ctl.locked)
+        yield from press("Escape")
+        seen["menu"] = game.state
+        yield from press("Escape")
+        seen["shut"] = game.state
+
+    harness.run("bramblecombe_farm.py", frames=600, drive=play)
+    check("mouse, bramblecombe: right looks right, W drives", seen["look"] and seen["w"] > 0.3, seen)
+    check("mouse, bramblecombe: A steers left and D right", seen["a"] < -0.03 and seen["d"] > 0.03, seen)
+    check("mouse, bramblecombe: Space works, F lets go, V looks from elsewhere", seen["on"] and not seen["dropped"]
+          and seen["view"] == 1, seen)
+    check("mouse, bramblecombe: T hurries, Escape opens and shuts the farm", seen["fast"] > 0.03 and seen["free"] == (
+        "play", False) and seen["menu"] == "menu" and seen["shut"] == "play", seen)
+
+
 def test_mouse_willowmere():
     seen = {}
 
@@ -3788,6 +4034,51 @@ def test_mouse_willowmere():
     check("mouse: the left button winds, R brings it in", seen["winds"] and seen["in"] == "ready", seen)
     check("mouse: keys move along and open the box", seen["moved"] == (1, 1) and seen["box"] == ("tackle", False), seen)
     check("mouse: Escape opens the bag", seen["bag"] == "bag", seen)
+
+
+def test_gamepad_bramblecombe():
+    seen = {}
+
+    def play(view, g, p):
+        game, F = g["game"], g["F"]
+        yield from p.wake()
+        game.begin(F.Farm(5))
+        while game.state == "loading":
+            yield
+        farm, u = game.farm, game.me
+        yield
+        x, z, a = u.x, u.z, u.yaw
+        yield from p.hold(30, rt=1.0)
+        seen["rt"] = (u.x - x) * math.sin(a) + (u.z - z) * math.cos(a)
+        a = u.yaw
+        yield from p.hold(40, rt=1.0, lx=1.0)
+        seen["right"] = _to_the_right(game, a)
+        yield from p.hold(50, lt=1.0)
+        seen["lt"] = u.v
+        yield from p.tap("a")
+        seen["a"] = u.on
+        yield from p.tap("a")
+        yield from p.tap("lb")
+        seen["lb"] = game.view
+        farm.bring(u, farm.fields[0])
+        yield
+        yield from p.tap("y")
+        seen["y"] = u.hand is not None
+        yield from p.tap("y")
+        yield from p.tap("x")
+        seen["x"] = u.towing
+        yield from p.tap("start")
+        seen["menu"] = game.state
+        yield from p.tap("b")
+        seen["shut"] = game.state
+
+    harness.pad_run("bramblecombe_farm.py", play, frames=1500)
+    check("gamepad, bramblecombe: RT drives, right is right, LT backs", seen["rt"] > 0.3 and seen["right"] > 0.05
+          and seen["lt"] < 0, seen)
+    check("gamepad, bramblecombe: A works, LB looks from elsewhere", seen["a"] and seen["lb"] == 1, seen)
+    check("gamepad, bramblecombe: Y is a hand, X lets go", seen["y"] and not seen["x"], seen)
+    check("gamepad, bramblecombe: Start opens the farm and B shuts it", seen["menu"] == "menu"
+          and seen["shut"] == "play", seen)
 
 
 def test_gamepad_willowmere():
@@ -7527,18 +7818,19 @@ def test_awards_of_examples():
 
 
 def main():
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    tests = parts.chosen([v for k, v in sorted(globals().items()) if k.startswith("test_")])
     for t in tests:
+        began = time.time()
         try:
             t()
-            print("ok", t.__name__)
+            print(f"ok {t.__name__} {time.time() - began:.0f}s", flush=True)
         except Exception:
             failures.append(t.__name__)
             traceback.print_exc()
     if failures:
-        print(f"{len(failures)} failure(s)")
+        print(f"{len(failures)} failure(s): " + ", ".join(failures))
         sys.exit(1)
-    print("all game tests passed")
+    print(f"all {len(tests)} game tests passed")
 
 
 if __name__ == "__main__":

@@ -18,7 +18,9 @@ import types
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "games"))
+sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import harness  # noqa: E402  (sets up GL, ImGui and the fake GUI first)
+import parts  # noqa: E402
 
 from andopy_gui import procgen  # noqa: E402
 from andopy_gui.maker import export, presets, space_carrier, world  # noqa: E402
@@ -2011,7 +2013,7 @@ def test_editor_rpg2d():
     check("editor rpg2d: draws the game", busy(shot("maker_rpg2d_play.png")) > 10)
 
 def test_export():
-    p = proj.load(os.path.join(WORK, "games", "crypt"))
+    p = proj.new(os.path.join(WORK, "exported"), preset="crypt")
     out = os.path.join(WORK, "export_game")
     export.standalone(p, out)
     check("export: a standalone game", sorted(os.listdir(out)) == ["game.json", "main.py", "scripts"]
@@ -6095,30 +6097,17 @@ def test_editor_table():
 
 
 def main():
-    for t in (test_project, test_world, test_crypt, test_village, test_contact, test_lowlight, test_skirmish,
-              test_frozen,
-              test_ice_walk, test_ice_route, test_ice_foes, test_block_ice, test_frontier, test_homestead, test_delve,
-              test_works, test_works_map, test_claim, test_editor, test_editor_map, test_shipyard, test_editor_ships,
-              test_rpg2d, test_editor_rpg2d, test_space, test_space_trade, test_space_carrier, test_titan,
-              test_editor_space, test_export, test_example,
-              test_saves, test_saves_3d, test_saves_blocks, test_saves_command, test_saves_rpg2d,
-              test_saves_space, test_undo, test_venues, test_settings, test_tower_rules, test_tower_play,
-              test_tower_mouse,
-              test_saves_tower, test_editor_tower, test_racing_rules, test_racing_play, test_saves_racing,
-              test_editor_racing, test_platformer_rules, test_platformer_play, test_saves_platformer,
-              test_editor_platformer, test_table, test_table_play, test_table_saved, test_editor_table,
-              test_titan_rules, test_titan_play, test_saves_titan, test_editor_titan,
-              test_voyage_rules, test_voyage_play, test_saves_voyage, test_editor_voyage,
-              test_tactics_rules, test_tactics_play, test_saves_tactics, test_editor_tactics,
-              test_gamepad_walk, test_gamepad_stages,
-              test_gamepad_space, test_awards, test_guides):
-        print("--", t.__name__)
+    tests = parts.chosen([v for k, v in list(globals().items()) if k.startswith("test_")])
+    for t in tests:
+        print("--", t.__name__, flush=True)
+        began = time.time()
         try:
             t()
         except Exception:
             traceback.print_exc()
             failures.append(t.__name__)
-    print("FAILED: " + ", ".join(failures) if failures else "all maker tests passed")
+        print(f"   {time.time() - began:.0f}s", flush=True)
+    print("FAILED: " + ", ".join(failures) if failures else f"all {len(tests)} maker tests passed")
     sys.exit(1 if failures else 0)
 
 
