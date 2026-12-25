@@ -1090,10 +1090,15 @@ class Round:
     bounds and water cost a stroke and a drop. A hole is given up at twice its par and two (7 at minigolf).
 
     Events: the ball's, and ("strike", club, power), ("drop", why), ("turn", player number), ("holed", strokes),
-    ("gave_up", strokes), ("hole", number), ("over",)."""
+    ("gave_up", strokes), ("hole", number), ("over",).
+
+    For a round over a network: fell is how the last shot ended, (how, x, z); with hold set before a strike, the
+    ball's coming to rest only makes the state "held", until settle(how, x, z) says how it really ended (as the
+    program of whoever played it saw it)."""
 
     def __init__(self, course, players, hole=0):
         self.course, self.players, self.mini = course, players, course.mini
+        self.hold, self.fell = False, None
         self.events, self.t = [], 0.0
         self.k = hole
         self._tee_off()
@@ -1222,16 +1227,34 @@ class Round:
                 b.t = self.t
 
     def _stopped(self, b):
-        i = self.turn
         if b.state == "holed":
             self.events.pop()                               # the ball's own word for it
+        if self.hold:
+            self.state = "held"
+        else:
+            self.settle(*self.outcome())
+
+    def outcome(self):
+        """How the shot just played has ended: ("rest", "holed", "water" or "out", x, z), with x and z where the
+        next is played from."""
+        b, how = self.ball, self.ball.state
+        if how in ("water", "out"):
+            self._drop(b)
+        return how, b.x, b.z
+
+    def settle(self, how, x, z):
+        """The shot is over: its strokes, and whose turn it is now."""
+        i, b = self.turn, self.ball
+        self.fell = (how, x, z)
+        b.place(x, z)
+        if how == "holed":
+            b.state = "holed"
             self.done[i] = True
             self.events.append(("holed", self.strokes[i]))
         else:
-            if b.state in ("water", "out"):
+            if how in ("water", "out"):
                 self.strokes[i] += 1
-                self.events.append(("drop", b.state))
-                self._drop(b)
+                self.events.append(("drop", how))
             if self.strokes[i] >= self.limit:
                 self.strokes[i] = self.limit
                 self.done[i] = True

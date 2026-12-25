@@ -4436,6 +4436,215 @@ def test_brackmoor_weapons():
         check(f"brackmoor: another {slot} weapon is fitted", seen.get((slot, "fitted")), seen)
 
 
+def _golf_unseen(game):
+    """Golf without drawing the course, which is most of the time a test takes. Undone by what it returns."""
+    real = game.draw_world
+    game.draw_world = lambda f, dt: None
+
+    def seen():
+        game.draw_world = real
+        game.eye, game.at = game.behind()
+    return seen
+
+
+def _golf_bot(g, seen, shots):
+    """Plays whatever is this program's to play in Larkmoor Links, and goes on after each card, until the end."""
+    game = g["game"]
+    while game.state != "end":
+        r = game.round
+        if os.environ.get("ANDOPY_TEST_VERBOSE") and (game.state, r and r.shots) != seen.get("at"):
+            seen["at"] = game.state, r and r.shots
+            print(f"{time.monotonic() % 1000:.1f}", *seen["at"], r and (r.k, r.turn, r.state, round(r.t, 1)),
+                  file=sys.stderr, flush=True)
+        if game.state == "card" and game.room.hosting:
+            game.next_hole()
+        elif game.state == "intro":
+            game.fly_t = 99.0
+        elif game.state == "aim" and game.company.mine(r.turn) and game.meter is None:
+            if r.shots not in shots:
+                shots[r.shots] = _done(g["G"].think(r))
+            q = shots[r.shots]
+            game.club, game.aim = q["club"], q["aim"]
+            game.swing(q["power"], q.get("error", 0.0) if not r.mini else 0.0, q["aim"])
+        elif game.state == "lobby" and "in" in seen:
+            seen["thrown out"] = game.lobby.error or "?"
+            return
+        time.sleep(0.001)
+        yield
+
+
+def _done(steps):
+    """What a generator returns."""
+    while True:
+        try:
+            next(steps)
+        except StopIteration as e:
+            return e.value
+
+
+def golf_guest(k, address):
+    """The other end of test_golf_room, in a program of its own: joins, plays, and prints the card."""
+    import json
+    net, seen = _online(int(k)), {}
+    net._settings["name"] = "Ada"
+
+    def play(view, g):
+        game = g["game"]
+        game.lobby.open(net.join("larkmoor/1", "Ada", address))
+        game.state = "lobby"
+        yield from _until(lambda: game.round is not None and game.state in ("intro", "aim"), 60)
+        seen["in"] = True
+        _golf_unseen(game)
+        yield from _golf_bot(g, seen, {})
+        seen["card"] = [q.scores for q in game.round.players]
+        yield
+        game.leave_room()
+
+    harness.run("larkmoor_links.py", frames=60000, size=(480, 270), drive=play)
+    print(json.dumps(seen))
+
+
+def _golf_room(kind, theme, holes, k, name):
+    """A round between two programs and a computer: both ends have the same card."""
+    import json
+    import subprocess
+    net, seen = _online(k), {}
+    other = []
+
+    def play(view, g):
+        game = g["game"]
+        game.state = "lobby"
+        yield
+        game.lobby.open(net.host("larkmoor/1", "Wren", seats=4))
+        yield from _until(lambda: game.room.state == "open")
+        env = dict(os.environ, ANDOPY_SAVES=os.path.join(SHOTS, f"saves{k}"))
+        other.append(subprocess.Popen(
+            [sys.executable, os.path.abspath(__file__), "golf_guest", str(k), _here(game.room)], env=env,
+            stdout=subprocess.PIPE, stderr=open(os.path.join(SHOTS, f"golf_guest{k}.log"), "w"), text=True))
+        yield from _until(lambda: len(game.room.people) == 2, 60)
+        game.kind, game.theme, game.holes, game.seed = kind, theme, holes, 7
+        game.computers, game.skill = 1, "steady"
+        yield f"{name}_lobby.png"
+        undo = _press(g["imgui"], "Start")
+        yield
+        undo()
+        seen["players"] = [q.name for q in game.round.players][:2]
+        yield from _until(lambda: game.state in ("intro", "aim"), 60)
+        show, shown = _golf_unseen(game), 0
+        for _ in _golf_bot(g, seen, {}):
+            if game.state == "moving" and game.round.turn == 1 and shown < 9:
+                shown += 1
+                if shown == 1:
+                    show()
+                if shown == 9:
+                    yield f"{name}_theirs.png"
+                    _golf_unseen(game)
+            yield
+        seen["card"] = [q.scores for q in game.round.players]
+        yield
+        yield f"{name}_end.png"
+        yield from _until(lambda: len(game.room.people) == 1, 30)
+
+    _pictures("larkmoor_links.py", play, "golf_room", 60000)
+    try:
+        out, _ = other[0].communicate(timeout=60)
+    finally:
+        other[0].kill()
+    theirs = json.loads(out.strip().splitlines()[-1]) if out.strip() else {"error": "see its log"}
+    check(f"golf room {kind}: who's playing", seen.get("players") == ["Wren", "Ada"], seen)
+    check(f"golf room {kind}: played to the end", len(seen.get("card", [[]])[0]) == holes, seen)
+    check(f"golf room {kind}: the same card at both ends", theirs.get("card") == seen.get("card"), (seen, theirs))
+
+
+def test_golf_room():
+    """Larkmoor Links with friends: three holes of golf between two programs, and a computer."""
+    _golf_room("golf", "links", 3, 3, "golf")
+
+
+def test_golf_room_mini():
+    """The same at minigolf, windmills and all."""
+    _golf_room("minigolf", "parkland", 9, 4, "mini")
+
+
+def test_golf_room_trouble():
+    """What can go wrong in a shared round: shots out of turn and nonsense, a ball nobody says the end of, a player
+    who drops out and comes back, and one who leaves."""
+    net, seen = _online(5), {}
+    friends = []
+
+    def play(view, g):
+        game = g["game"]
+        game.lobby.open(net.host("larkmoor/1", "Wren", seats=4))
+        game.state = "lobby"
+        yield from _until(lambda: game.room.state == "open")
+        for name in ("Ada", "Bo"):
+            friends.append(_Friend(net.join("larkmoor/1", name, _here(game.room))))
+            yield from _until(lambda: len(game.room.people) == len(friends) + 1)
+        ada, bo = friends
+        game.kind, game.holes, game.seed = "minigolf", 9, 7
+        game.company.begin(0, "steady")
+        yield from _until(lambda: game.state == "aim", 60)
+        r, show = game.round, _golf_unseen(game)
+        yield from _until(lambda: bo.hears(lambda q: "round" in q))
+        seen["sent"] = g["sent_round"](bo.hears(lambda q: "round" in q)["round"]).save() == r.save()
+        for bad in ({"shot": ["putter", 1, 0, 0, 0], "n": 0}, {"fell": ["holed", 0, 1], "n": 1}, {"next": 0},
+                    {"round": 5}, {"lobby": True}, {"own": [1], "players": ["x"], "skills": [None]}, [], 4):
+            ada.room.send(bad)
+        yield from _until(lambda: False, 0.4)
+        seen["out of turn"] = r is game.round and r.shots == 0 and game.state == "aim" and r.k == 0
+        while r.turn == 0:                                      # Wren gives up on this one
+            if game.state == "aim":
+                game.swing(0.03, 0.0, 3.0)
+            yield
+        yield from _until(lambda: game.state == "aim")
+        n = r.shots
+        for bad in (["driver", 0.5, 0, 0, 0], ["putter", 9, 0, 0, 0], ["putter", 0.5, "x", 0, 0], ["putter"], 3, None):
+            ada.room.send({"shot": bad, "n": n})
+        bo.room.send({"shot": ["putter", 0.5, 0, 0, 1], "n": n})
+        yield from _until(lambda: False, 0.4)
+        seen["bad shots"] = r.shots == n and game.state == "aim"
+        ada.room.send({"aim": [0.4, "putter", r.t], "n": n}, key="aim")
+        yield from _until(lambda: abs(game.aim - 0.4) < 0.01)
+        seen["aim"] = abs(game.aim - 0.4) < 0.01
+        ada.room.send({"shot": ["putter", 0.1, 0.0, 0.0, r.t], "n": n})
+        yield from _until(lambda: r.state == "held")
+        x = r.ball.x + 0.1
+        ada.room.send({"fell": ["rest", x, r.ball.z], "n": n + 1})
+        yield from _until(lambda: game.state == "aim")
+        seen["fell"] = r.balls[1].x == x and r.shots == n + 1 and r.strokes[1] == 1
+        ada.room.send({"shot": ["putter", 0.1, 0.0, 0.0, r.t], "n": n + 1})     # and says no more
+        yield from _until(lambda: game.state == "moving")
+        yield from _until(lambda: game.state == "aim")
+        seen["silence"] = r.shots == n + 2 and r.strokes[1] == 2
+        got = len(ada.got)
+        yield from _until(lambda: ada.hears(lambda q: "round" in q and q["round"]["shots"] == n + 2))
+        seen["put right"] = any("round" in q for q in ada.got[got:]) or got
+        ada.room.close(0.2)
+        yield from _until(lambda: len(game.room.people) == 2)
+        yield
+        seen["stand in"] = r.players[1].skill == "steady" and game.company.own == [0, -1, 2]
+        yield from _until(lambda: r.turn == 2 and game.state == "aim", 60)
+        seen["computer"] = r.done[1] and r.turn == 2
+        show()
+        yield
+        yield "trouble.png"
+        game.asked = True
+        yield
+        yield "asked.png"
+        game.leave_room()
+        yield from _until(lambda: bo.hears(lambda q: "lobby" in q))
+        seen["lobby"] = game.state == "lobby" and not game.asked
+        game.lobby.leave()
+        yield
+
+    _pictures("larkmoor_links.py", play, "golf_room", 40000)
+    for q in friends:
+        q.room.close(0)
+    for name in ("sent", "out of turn", "bad shots", "aim", "fell", "silence", "put right", "stand in", "computer",
+                 "lobby"):
+        check(f"golf room: {name}", seen.get(name), seen)
+
+
 def test_brackmoor_upright():
     """A phone held upright has its own places for the buttons, and none of them overlap."""
     seen = {}
@@ -5793,7 +6002,7 @@ class _Friend:
 
     def hears(self, test=lambda m: True):
         """The latest message that passes test(message), or None."""
-        self.got += [q[2] for q in self.room.events() if q[0] == "msg"]
+        self.got += [q[2] for q in self.room.events() if q[0] == "msg" and isinstance(q[2], dict)]
         return next((m for m in reversed(self.got) if test(m)), None)
 
 
@@ -7093,4 +7302,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:2] == ["golf_guest"]:
+        golf_guest(*sys.argv[2:])
+    else:
+        main()
