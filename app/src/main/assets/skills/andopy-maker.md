@@ -23,6 +23,11 @@ p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
 p.save()                                          # validates first (project.validate(data) lists problems)
 ```
 
+Somebody new to it: "Make your first game" on the editor's first screen starts an empty game with a guide beside it
+(`maker/guide.py`): a card with one step at a time (a place, foes, a try, a person and their words, a second level, a
+title), which outlines what the step is about, notices when it's done and can do it for them. "Show me how" on the Game
+tab starts one on any game. `project.data["editor"]["guide"]` is true while a new game's guide is still open.
+
 Controls: every maker game offers touch or keyboard and mouse (`andopy_gui.controls`; the title screen,
 the editor's "Play with" and the space HUD's Controls button switch it, saved for every game). With
 keyboard and mouse the on-screen thumbs go; first and third person lock the mouse while playing (it looks;

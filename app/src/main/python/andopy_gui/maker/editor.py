@@ -20,6 +20,9 @@ The view: drag to turn around, two fingers (or shift-drag) to move, pinch (or th
 tap a thing to select it, drag a selected thing to move it over the floor. Keys: WASD move, Q/E turn.
 A level is rebuilt by itself a moment after its generator or encounters change.
 
+"Make your first game" on the first screen starts an empty game with a guide beside it (maker/guide.py), and "Show me
+how" on the Game tab starts one on any game.
+
 A 2D RPG (mode "rpg2d", maker/rpg2d.py) has its own tabs: Game (the party, gold, bag, goal), World (the
 generated world's seed, land, towns, dungeons and floors, and its maps) and Places (people, chests, signs
 and fights placed on a map by hand), beside the chosen map drawn as the game draws it: tap "+ person" and
@@ -42,6 +45,7 @@ in it (mode "stealth", maker/stealth_edit.py).
 
 import copy
 import importlib
+import json
 import math
 import os
 import random
@@ -52,7 +56,7 @@ import traceback
 import numpy as np
 
 from andopy_gui import awards, controls, imgui, procgen, scene
-from andopy_gui.maker import export, history, presets, runtime, together, world
+from andopy_gui.maker import export, guide, history, presets, runtime, together, world
 from andopy_gui.maker import project as proj
 from procibattle import icons
 
@@ -157,6 +161,9 @@ class Editor:
         self.ship_designer = None        # andopy_gui.shipyard.Designer on one of the game's ships, while open
         self.ship_sel, self.new_class, self.new_mode = None, "fighter", "standard"
         self._ship_prices = {}
+        self.guide = None                # a guide.Guide, while there's one
+        if project.data["editor"].get("guide"):
+            self.guide = guide.Guide(self, new=True)
         self.history, self._settle_t = history.History(project.data), 0.0     # undo and redo
         self.region = self.pad.region(lambda x, y, w, h: x > self.panel_w, name="maker-view",
                                       on_down=self._down, on_move=self._move, on_up=self._up)
@@ -164,6 +171,20 @@ class Editor:
             self.open_script(project.data["scripts"][0])
 
     # ------------------------------------------------------------------ helpers
+    def mark(self, name):
+        """After a widget: the guide outlines it, if it's what the step is about."""
+        if self.guide is not None:
+            self.guide.mark(name)
+
+    def guided(self, on):
+        """Remembers whether the game is being made with the guide (which isn't something to undo)."""
+        self.history.settle(self.project.data)
+        if on:
+            self.project.data["editor"]["guide"] = True
+        else:
+            self.project.data["editor"].pop("guide", None)
+        self.history.now = json.dumps(self.project.data)
+
     @property
     def rpg(self):
         """The 2D RPG designer (maker.rpg2d.Designer) when the game is a 2D RPG, else None."""
@@ -555,9 +576,11 @@ class Editor:
         imgui.same_line()
         if imgui.button("Play here" if self.map_side is not None else "Play level"):
             self.play(self.k, here=True)
+        self.mark("play level")
         imgui.same_line()
         if imgui.button("Play game"):
             self.play(0)
+        self.mark("play game")
         controls.option(self.keys, "Play with")      # touch, or keyboard and mouse (saved for every game)
         if self.msg_t > 0:
             imgui.text_wrapped(self.msg)
@@ -576,7 +599,9 @@ class Editor:
                         ("Scripts", self.scripts_tab))
             for name, fn in tabs:
                 flags = imgui.TabItemFlags_.set_selected if self.tab == name and self._jump else 0
-                if imgui.begin_tab_item(name, None, flags):
+                shown = imgui.begin_tab_item(name, None, flags)
+                self.mark("tab:" + name)
+                if shown:
                     if not self._jump:
                         self.tab = name
                     fn()
@@ -587,7 +612,10 @@ class Editor:
 
     def game_tab(self):
         d, p = self.project.data, self.project.player
+        if self.guide is None and imgui.button("Show me how"):
+            self.guide = guide.Guide(self)
         _, d["title"] = imgui.input_text("Title", d["title"])
+        self.mark("title")
         _, d["about"] = imgui.input_text_multiline("About", d.get("about", ""), (-1, 60 * self.pad.scale))
         changed, mode = _combo("Play mode", d["mode"], proj.MODES, [proj.MODE_NAMES[m] for m in proj.MODES])
         if changed:
@@ -690,6 +718,7 @@ class Editor:
     def export_fields(self, engines, names):
         imgui.separator_text("Export")
         _, self.export_engine = _combo("Engine", self.export_engine, engines, names)
+        self.mark("export")
         if not self.export_dir:
             self.export_dir = os.path.join(os.path.dirname(self.project.folder or "."),
                                            proj.slug(self.project.title) + "_export")
@@ -786,6 +815,7 @@ class Editor:
                 n += 1
             levels.append(proj.new_level(f"Level {n}", seed=random.randint(0, 9999)))
             self.select_level(len(levels) - 1)
+        self.mark("new level")
         imgui.same_line()
         if imgui.button("Up") and self.k > 0:
             self._swap(self.k, self.k - 1)
@@ -804,6 +834,7 @@ class Editor:
         gen = spec["generator"]
         ids = [a for a, _ in proj.LEVEL_ASSETS]
         changed, asset = _combo("Kind", gen["asset"], ids, [lbl for _, lbl in proj.LEVEL_ASSETS])
+        self.mark("kind")
         if changed:
             gen["asset"], gen["variant"], gen["params"] = asset, None, {}
             self.edited()
@@ -843,6 +874,7 @@ class Editor:
             self.edited()
         if enc.get("on", True):
             changed, enc["level"] = imgui.slider_int("Their level", int(enc.get("level", 1)), 1, 20)
+            self.mark("foes")
             changed2, enc["difficulty"] = _combo("Difficulty", enc.get("difficulty", "normal"), proj.DIFFICULTIES)
             changed3, enc["density"] = imgui.slider_float("How many", float(enc.get("density", 0.6)), 0.1, 1.0, "%.2f")
             if changed or changed2 or changed3:
@@ -937,6 +969,7 @@ class Editor:
         imgui.same_line()
         if imgui.button("Add"):
             self.add_entity(self.add_kind)
+        self.mark("add")
         if self.sel is not None and self.sel < len(ents):
             imgui.same_line()
             if imgui.button("Copy"):
@@ -1061,6 +1094,7 @@ class Editor:
             imgui.text(label + " (one a line):")
             changed, text = imgui.input_text_multiline(f"##{key}", "\n".join(str(x) for x in v),
                                                       (-1, 70 * self.pad.scale))
+            self.mark(key)
             if changed:
                 props[key] = [line for line in text.split("\n") if line.strip()]
         elif isinstance(v, str) or v is None:
@@ -1317,6 +1351,8 @@ class Editor:
         for i, lv in g.prepared.items():
             self.built[i] = lv
         self.game = None
+        if self.guide is not None:
+            self.guide.played()
         self.region.enabled = True
         self.models = runtime.Models() if len(self.models._gpu) > 200 else self.models
         if self.errors:
@@ -1403,6 +1439,8 @@ class Editor:
         self.panel(f)
         self._shown_tab = self.tab
         self._view_switch(f, lv)
+        if self.guide is not None:
+            self.guide.draw(f)
         if lv is not None and self.level is None and self.loader is None:
             imgui.set_next_window_pos((self.panel_w + 10, 10), imgui.Cond_.always)
             imgui.begin("##stale", None, imgui.WindowFlags_.no_decoration | imgui.WindowFlags_.always_auto_resize
@@ -1430,6 +1468,8 @@ class Editor:
         self.panel(f)
         self._shown_tab = self.tab
         side.overlay(f)
+        if self.guide is not None:
+            self.guide.draw(f)
         self._settle()
         self.ui.render()
         self.keys.end_frame()
@@ -1512,6 +1552,16 @@ class Chooser:
             return
         self.editor = Editor(p, self.view, self.ui)
 
+    def first(self):
+        """An empty game with the guide beside it."""
+        name, k = "first_game", 2
+        while os.path.exists(os.path.join(self.folder, name)):
+            name, k = f"first_game_{k}", k + 1
+        self.open(name)
+        if self.editor is not None:
+            self.editor.guide = guide.Guide(self.editor, new=True)
+            self.editor.guided(True)
+
     def frame(self, f):
         if self.editor is not None:
             return self.editor.frame(f)
@@ -1525,11 +1575,19 @@ class Chooser:
         imgui.text_wrapped("Make 3D games from generated levels, placed things and Python scripts.")
         imgui.text_disabled(self.folder)
         mine = self.projects()
-        if mine:
+        if not mine:
+            imgui.separator_text("New here?")
+            if imgui.button("Make your first game", (-1, 44 * max(1.0, f.height / 900.0))):
+                self.first()
+            imgui.text_wrapped("Step by step, from an empty game to one you can play: it takes a few minutes, and "
+                               "shows you where everything is.")
+        else:
             imgui.separator_text("Your games")
             for n in mine:
                 if imgui.button(f"{n}##open", (-1, 0)):
                     self.open(n)
+            if imgui.button("A new one, step by step"):
+                self.first()
         imgui.separator_text("Start a game from a preset")
         for key, title in presets.NAMES.items():
             if imgui.button(f"{title}##{key}", (-1, 0)):

@@ -949,6 +949,142 @@ def test_editor():
     check("editor: draws it after play", busy_view(shot("maker_editor2.png"), 400) > 20)
 
 
+def test_guide():
+    """The first-run guide: from the first screen to a game that's been played, each step done and seen to be."""
+    games, seen = os.path.join(WORK, "guided"), {"steps": [], "marks": {}, "tabs": {}}
+
+    def start(view, g):
+        g["app"].first()
+
+    def go(view, g):
+        ed = g["app"].editor
+        gd = ed.guide
+        if ed.game is not None:                                 # a try of the game: a moment of it, then back
+            seen["tries"] = seen.get("tries", 0) + 1
+            if seen["tries"] % 6 == 0:
+                ed.game.running = False
+            return
+        if gd is None:
+            seen.setdefault("over", True)
+            return
+        if gd.steps is None or gd.t > 0 or ed.level is None:
+            return
+        title = gd.step.title
+        if title not in seen["steps"]:
+            seen["steps"].append(title)
+            if gd.step.mark == "lines":
+                ed.sel = None
+                gd.show()
+            seen["wait"] = 3
+            seen["early"] = seen.get("early") or gd.done()      # nothing counts as done before it is
+        elif seen["wait"]:
+            seen["wait"] -= 1
+            seen["marks"][title] = seen["marks"].get(title) or gd.seen
+            seen["tabs"][title] = ed.tab
+        elif gd.step.do is not None:
+            gd.step.do(ed)
+            seen["game"] = seen.get("game") or ed.game is not None
+        elif gd.k == len(gd.steps) - 1:
+            seen["data"] = json.loads(json.dumps(ed.project.data))
+            seen["kept"] = proj.load(ed.project.folder).data["editor"].get("guide")
+            steps = len(ed.history.back)
+            gd.finish()
+            seen["undo"] = (steps, len(ed.history.back))
+            ed.save()
+
+    r = harness.run(program("guide.py", EDIT % {"games": games}), frames=1000, size=(1100, 660),
+                    save={3: shot("maker_first.png"), 60: shot("maker_guide1.png")},
+                    script={5: [start], **{n: [go] for n in range(8, 990, 3)}})
+    from andopy_gui.maker import guide
+    check("guide: every step in turn", seen["steps"] == [s.title for s in guide.LEVELS], seen["steps"])
+    check("guide: none is done before it's done", not seen.get("early"), seen)
+    check("guide: it's shown where", all(seen["marks"].get(s.title) for s in guide.LEVELS if s.mark), seen["marks"])
+    check("guide: on the right tab", all(seen["tabs"].get(s.title) == s.tab for s in guide.LEVELS if s.tab),
+          seen["tabs"])
+    check("guide: over, and forgotten", seen.get("over") and seen.get("kept") is True
+          and "guide" not in proj.load(os.path.join(games, "first_game")).data["editor"], seen)
+    d = seen.get("data") or proj.default_data()
+    folk = [e for lv in d["levels"] for e in lv["entities"] if e["kind"] == "npc"]
+    check("guide: leaves a game", len(d["levels"]) == 2 and d["title"] != "first_game" and len(folk) == 1
+          and folk[0]["props"]["lines"] == [guide.HELLO] and not proj.validate(d), d)
+    check("guide: ran", r is not None)
+
+
+def test_guide_wanders():
+    """Somebody who runs ahead, stops half way or makes another sort of game isn't lost."""
+    games, seen = os.path.join(WORK, "wander"), {}
+
+    def start(view, g):
+        g["app"].first()
+
+    def ahead(view, g):                                         # the last things first
+        ed = g["app"].editor
+        ed.add_entity("npc")
+        ed.project.data["title"] = "Out of Order"
+        ed.guide.next()                                         # looking round, skipped
+        ed.spec["generator"]["seed"] = 5
+        ed.edited()
+
+    def later(view, g):
+        ed = g["app"].editor
+        seen["step"] = ed.guide.step.title
+        ed.guide.next()
+        ed.guide.played()
+
+    def jumped(view, g):
+        ed = g["app"].editor
+        seen["jumped"] = ed.guide.step.title
+        ed.save()
+        g["app"].editor = None
+        g["app"].open("first_game")
+
+    def again(view, g):
+        ed = g["app"].editor
+        seen["again"] = ed.guide is not None and ed.guide.step.title
+        ed.guide.finish()
+        ed.save()
+        g["app"].editor = None
+        g["app"].open("first_game")
+        seen["gone"] = g["app"].editor.guide is None
+        g["app"].open("rookery", "rookery")
+        from andopy_gui.maker import guide
+        g["app"].editor.guide = guide.Guide(g["app"].editor)
+
+    def other(view, g):
+        ed = g["app"].editor
+        seen["other"] = (ed.guide.tab, len(ed.guide.steps), ed.guide.words(ed.guide.step.words))
+        ed.guide.show()
+
+    def change(view, g):
+        ed = g["app"].editor
+        seen["shown"] = (ed.tab, ed.guide.step.title)
+        ed.project.data[ed.project.mode]["outings" if ed.project.mode == "fishing" else "farms"][0]["about"] = "New."
+
+    def turn(view, g):
+        ed = g["app"].editor
+        seen["changed"] = ed.guide.step.title
+        ed.project.data["mode"] = "third_person"
+
+    def turned(view, g):
+        seen["turned"] = len(g["app"].editor.guide.steps)
+
+    harness.run(program("wander.py", EDIT % {"games": games}), frames=430, size=(700, 560),
+                save={250: shot("maker_guide2.png")},
+                script={5: [start], 40: [ahead], 130: [later], 180: [jumped], 210: [again], 230: [other],
+                        275: [change], 325: [turn], 420: [turned]})
+    from andopy_gui.maker import guide
+    names = [s.title for s in guide.LEVELS]
+    check("guide: goes on when a thing's done", seen.get("step") == names[2], seen)
+    check("guide: passes what's been done already", seen.get("jumped") == names[5], seen)
+    check("guide: takes up where it was left", seen.get("again") == names[5], seen)
+    check("guide: closed, it stays closed", seen.get("gone") is True, seen)
+    check("guide: another sort of game has its own", seen.get("other", [0, 0, ""])[1] == len(guide.OTHERS)
+          and "{" not in seen["other"][2], seen)
+    check("guide: and its own tab", seen.get("shown") == (seen["other"][0], guide.OTHERS[1].title), seen)
+    check("guide: a change is seen", seen.get("changed") == guide.OTHERS[2].title, seen)
+    check("guide: a change of mode begins again", seen.get("turned") == len(guide.LEVELS), seen)
+
+
 def test_editor_map():
     games = os.path.join(WORK, "games2d")
     seen = {}
