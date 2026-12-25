@@ -5699,6 +5699,269 @@ def test_parlour():
         check(f"parlour: {name} is drawn", busy(shot(name)) > 10)
 
 
+def _until(cond, seconds=15.0):
+    """Frames of a driver (yield from this) until cond() holds, in real time: for what comes over the network."""
+    end = time.monotonic() + seconds
+    while not cond():
+        if time.monotonic() > end:
+            return False
+        time.sleep(0.01)
+        yield
+    return True
+
+
+def _online(k):
+    """andopy_gui.net with its settings and its finding kept to this test. k: a number of the test's own."""
+    from andopy_gui import net
+    net._path = lambda: os.path.join(SHOTS, f"net{k}.json")
+    net.FIND = 21000 + (os.getpid() * 7 + k) % 20000
+    net._settings.clear()
+    net._settings.update(name="Wren", relay="", password="", address="")
+    return net
+
+
+def _here(room):
+    """The address of a room this program hosts."""
+    return "127.0.0.1:" + (room.addresses[0].split(":") + ["47611"])[1]
+
+
+class _Friend:
+    """Somebody else in the room: a plain net.Room, and everything it has heard."""
+
+    def __init__(self, room):
+        self.room, self.got = room, []
+
+    def hears(self, test=lambda m: True):
+        """The latest message that passes test(message), or None."""
+        self.got += [q[2] for q in self.room.events() if q[0] == "msg"]
+        return next((m for m in reversed(self.got) if test(m)), None)
+
+
+def _press(module, label):
+    """Presses the button of that name in the next frame's menu. Undone by the function it returns."""
+    real = module.button
+
+    def button(text, *a, **kw):
+        real(text, *a, **kw)
+        return str(text).split("##")[0] == label
+    module.button = button
+    return lambda: setattr(module, "button", real)
+
+
+def test_parlour_boards():
+    """Lamplight Parlour's reversi and four in a row: against the computer to the end, and two people at one
+    screen, with nobody able to play somewhere the rules forbid."""
+    seen = {}
+
+    def tap(game, s):
+        t = game.table
+        x, y = t.corner(*s)
+        game.tap(x + t.sq / 2, y + t.sq / 2)
+
+    def play(view, g):
+        game = g["game"]
+        yield
+        for name in ("reversi", "four"):
+            game.start(name)
+            while game.state != "play":
+                yield
+            yield
+            t = game.table
+            before = len(t.g.history)
+            bad = (0, 0) if name == "reversi" else None
+            if bad:
+                tap(game, bad)
+            seen[name, "refused"] = len(t.g.history) == before
+            for n in range(1500):
+                if t.done:
+                    break
+                if t.mine() and t.g.moves() != [None]:
+                    m = t.g.moves()[0]
+                    tap(game, m if name == "reversi" else (0, m))
+                yield
+                if n == 30:
+                    yield f"{name}.png"
+            seen[name, "over"] = t.done and t.g.winner() is not None
+            yield
+        for name in ("draughts", "reversi", "four"):            # two at one screen: both sides are played here
+            t = game.table = g["MAKERS"][name](game, 5, g["FRIEND"])
+            yield
+            for n in range(4):
+                m = t.g.moves()[-1]
+                if name == "draughts":
+                    tap(game, m[0])
+                    tap(game, m[-1])
+                else:
+                    tap(game, m if name == "reversi" else (0, m))
+                yield
+            seen[name, "two"] = (len(t.g.history), t.status())
+        yield "two.png"
+
+    _pictures("parlour.py", play, "parlour", 4000)
+    for name in ("reversi", "four"):
+        check(f"parlour: {name} refuses a bad move", seen.get((name, "refused")), seen)
+        check(f"parlour: {name} is played to its end", seen.get((name, "over")), seen)
+    for name in ("draughts", "reversi", "four"):
+        check(f"parlour: two play {name} at one screen", seen.get((name, "two"), (0,))[0] == 4, seen)
+    for name in ("parlour_reversi.png", "parlour_four.png", "parlour_two.png"):
+        check(f"parlour: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_parlour_room():
+    """Lamplight Parlour with friends, as the host: the lobby, a board game with somebody over the network whose
+    moves are checked, one who comes in late, sudoku and a jigsaw together."""
+    net, seen = _online(1), {}
+    friends = []
+
+    def play(view, g):
+        game = g["game"]
+        rules = g["B"]
+        game.state = "lobby"
+        yield
+        yield "lobby.png"
+        undo = _press(g["imgui"], "Host a game here")
+        yield
+        undo()
+        room = game.room
+        yield from _until(lambda: room.state == "open")
+        at = _here(room)
+        ada = _Friend(net.join("parlour/1", "Ada", at))
+        friends.append(ada)
+        yield from _until(lambda: len(room.people) == 2)
+        game.choice["table"] = "reversi"
+        yield "room.png"
+        undo = _press(g["imgui"], "Start")
+        yield
+        undo()
+        yield from _until(lambda: game.state == "play")
+        yield from _until(lambda: ada.hears(lambda m: "table" in m))
+        deal = ada.hears(lambda m: "table" in m)
+        seen["dealt"] = deal and (deal["table"], deal["sides"])
+        t = game.table
+        no = {"no": deal["no"]}
+        ada.room.send(dict(no, do={"move": [2, 3], "n": 0}))       # not Ada's turn
+        yield from _until(lambda: False, 0.4)
+        seen["turn"] = len(t.g.history) == 0
+        m = t.g.moves()[0]
+        x, y = t.corner(*m)
+        game.tap(x + t.sq / 2, y + t.sq / 2)
+        yield from _until(lambda: ada.hears(lambda q: "do" in q))
+        seen["told"] = ada.hears(lambda q: "do" in q) == dict(no, do={"move": list(m), "n": 0})
+        for bad in ({"move": [0, 0], "n": 1}, {"move": None, "n": 1}, {"move": [[[]]], "n": 1}, {"move": "x"}, 7, None,
+                    [], {"move": list(t.g.moves()[0]), "n": 5}, {"move": {"a": 1}, "n": 1}, {"move": [3], "n": True}):
+            ada.room.send(dict(no, do=bad))
+        for bad in (3, [], "hello", {"table": "chess"}, {"do": 1}, {"look": 5, "no": 1}, {"lobby": True}):
+            ada.room.send(bad)
+        yield from _until(lambda: False, 0.5)
+        seen["cheats"] = len(t.g.history) == 1 and game.table is t and game.state == "play"
+        ada.room.send(dict(no, do={"move": list(t.g.moves()[0]), "n": 1}))
+        yield from _until(lambda: len(t.g.history) == 2)
+        seen["answered"] = len(t.g.history) == 2 and t.mine()
+        bo = _Friend(net.join("parlour/1", "Bo", at))           # one who comes to watch
+        friends.append(bo)
+        yield from _until(lambda: bo.hears(lambda q: "table" in q))
+        story = (bo.hears(lambda q: "table" in q) or {}).get("story") or []
+        again = rules.Reversi()
+        for q in story:
+            again.play(tuple(q))
+        seen["late"] = again.board == t.g.board
+        yield "room_play.png"
+        game.choice.update(table="sudoku", level="gentle")
+        game.lay()
+        yield
+        t, no = game.table, {"no": game.game_no}
+        r, c = next((r, c) for r in range(9) for c in range(9) if not t.grid[r][c])
+        given = next((r, c) for r in range(9) for c in range(9) if t.grid[r][c])
+        ada.room.send(dict(no, do=["put", r, c, t.p.solution[r][c]]))
+        ada.room.send({"look": [r, c]}, key="look")
+        yield from _until(lambda: t.grid[r][c] and 1 in t.eyes)
+        seen["sudoku"] = t.grid[r][c] == t.p.solution[r][c] and t.eyes.get(1) == [r, c]
+        was = [row[:] for row in t.grid]
+        for bad in (["put", *given, 1], ["put", 9, 0, 1], ["put", -1, 0, 1], ["put", r, c, 11], ["put", 0.5, 0, 1]):
+            ada.room.send(dict(no, do=bad))
+        yield from _until(lambda: False, 0.4)
+        seen["sudoku bad"] = t.grid == was
+        yield "room_sudoku.png"
+        game.choice.update(table="jigsaw", size="12 pieces")
+        game.lay()
+        yield
+        yield
+        t, no = game.table, {"no": game.game_no}
+        for i in list(range(12)) + [3, 99, -1]:
+            ada.room.send(dict(no, do=["home", i]))
+        yield from _until(lambda: t.done)
+        seen["jigsaw"] = t.done and "company" in g["CUPS"].done
+        yield
+        yield "room_jigsaw.png"
+        game.leave_table()
+        yield from _until(lambda: ada.hears(lambda q: "lobby" in q))
+        seen["lobby"] = game.state == "lobby" and ada.hears(lambda q: "lobby" in q)
+        game.lobby.leave()
+        yield
+
+    _pictures("parlour.py", play, "parlour", 9000)
+    for q in friends:
+        q.room.close(0)
+    check("parlour room: the table is laid for both", seen.get("dealt") == ("reversi", [0, 1]), seen)
+    for name in ("turn", "told", "cheats", "answered", "late", "sudoku", "sudoku bad", "jigsaw", "lobby"):
+        check(f"parlour room: {name}", seen.get(name), seen)
+    for name in ("parlour_lobby.png", "parlour_room.png", "parlour_room_play.png", "parlour_room_sudoku.png"):
+        check(f"parlour room: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_parlour_guest():
+    """Lamplight Parlour with friends, as a guest: the board from the other side, a move that only counts once the
+    host has said so, nonsense from the host, and the host leaving."""
+    net, seen = _online(2), {}
+    host = _Friend(net.host("parlour/1", "Ada", seats=4))
+
+    def play(view, g):
+        game = g["game"]
+        yield from _until(lambda: host.room.state == "open")
+        net.settings()["address"] = _here(host.room)
+        game.lobby.open(net.join("parlour/1", "Wren", net.settings()["address"]))
+        game.state = "lobby"
+        yield from _until(lambda: game.room.state == "open")
+        yield "guest_lobby.png"
+        deal = {"table": "draughts", "seed": 4, "no": 1, "sides": [0, 1], "with": "friend"}
+        host.room.send(deal)
+        yield from _until(lambda: game.state == "play")
+        t = game.table
+        yield
+        seen["side"] = t.side == 2 and t.flip and t.square_at(t.bx + 2, t.by + 2) == (7, 7)
+        host.room.send({"no": 1, "do": {"move": [list(q) for q in t.g.moves()[0]], "n": 0}})
+        yield from _until(lambda: t.g.turn == 2)
+        m = t.g.moves()[0]
+        for s in (m[0], m[-1]):
+            x, y = t.corner(*s)
+            game.tap(x + t.sq / 2, y + t.sq / 2)
+        yield from _until(lambda: host.hears(lambda q: "do" in q))
+        said = host.hears(lambda q: "do" in q)
+        seen["asks"] = said == {"no": 1, "do": {"move": [list(q) for q in m], "n": 1}} and len(t.g.history) == 1
+        host.room.send(said)
+        yield from _until(lambda: len(t.g.history) == 2)
+        seen["done"] = len(t.g.history) == 2
+        yield "guest.png"
+        for bad in ({"table": "sudoku", "seed": 1, "no": 2, "sides": [0, 1], "with": "nope"}, {"table": 4},
+                    {"table": "four", "seed": "x", "no": 2, "sides": [0, 1]}, {"no": 1, "do": {"move": 3, "n": 2}},
+                    {"table": "four", "seed": 1, "no": 2, "sides": 4, "with": 0}, [1], None):
+            host.room.send(bad)
+        yield from _until(lambda: False, 0.4)
+        seen["nonsense"] = game.table is t and len(t.g.history) == 2
+        host.room.close(0.2)
+        yield from _until(lambda: game.state == "lobby")
+        yield
+        seen["over"] = game.state == "lobby" and game.room is None and game.lobby.error
+        yield "guest_over.png"
+
+    _pictures("parlour.py", play, "parlour", 6000, size=(400, 760))
+    host.room.close(0)
+    for name in ("side", "asks", "done", "nonsense", "over"):
+        check(f"parlour guest: {name}", seen.get(name), seen)
+    for name in ("parlour_guest_lobby.png", "parlour_guest.png", "parlour_guest_over.png"):
+        check(f"parlour guest: {name} is drawn", busy(shot(name)) > 10)
+
+
 def test_saltreach_isles():
     """Saltreach Isles: the menu, five generated islands with jetties and pads, a boat steered by AUTO to the
     next island's jetty (a delivery), a helicopter lifting off its pad on the collective, the floatplane
