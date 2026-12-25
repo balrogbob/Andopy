@@ -14,6 +14,7 @@ import json
 import random
 
 from procibattle import racetrack as RT
+from andopy_gui.maker.together import number
 from procibattle.sportstex import RACE_PAINTS
 
 STYLES = tuple(RT.STYLES)
@@ -101,30 +102,55 @@ def rivals(st, spec, seed):
 class Meet:
     """A race of the game: the grid (you start at the back), the five lights, then the race. step(dt, throttle,
     brake, steer), then read events ([(what, details)]): lamp, go, lap, best, sector, place, hit, wrong_way,
-    finish, rival_finish. me is the player's racetrack.Racer, racers every car, standings() the order."""
+    finish, rival_finish. me is the player's racetrack.Racer, racers every car, standings() the order.
 
-    def __init__(self, st, index, seed=0):
+    With friends (maker/together.py) people is [(id, name)], mine my id and hosting whether this program drives the
+    computers' cars. owner[k] is then who drives racers[k], and cars of others are racetrack.FarRacers: report() is
+    what to tell them about ours, heard(who, cars, time) what they say of theirs, and take_over(who) for a leaver."""
+
+    def __init__(self, st, index, seed=0, people=None, mine=0, hosting=True):
         self.st, self.spec = st, st["tracks"][index]
         self.track = t = track(self.spec)
         self.kind, self.laps = car_class(self.spec), int(self.spec["laps"])
         self.grip = GRIP.get(self.spec["weather"], 1.0)
         rng = random.Random(f"meet-{seed}-{index}")
         field = rivals(st, self.spec, seed)
-        n = len(field) + 1
-        self.racers, self.drivers, self.info = [], [], {}
+        you = {"name": "You", "paint": st["paint"], "number": int(st["number"])}
+        self.owner = [0] * len(field) + [mine]
+        if people is not None:
+            field = field[:max(0, len(field) + 1 - len(people))]
+            people = list(people)
+            rng.shuffle(people)
+            seats, names = sorted(who for who, _ in people), {d["name"] for d in field} | {"You"}
+            self.owner = [0] * len(field)
+            for who, name in people:
+                k = seats.index(who)
+                while name in names:                            # (two of a name)
+                    name += "'"
+                names.add(name)
+                d = {"name": name, "paint": PAINTS[(PAINTS.index(you["paint"]) + k) % len(PAINTS)], "number": 1 + k}
+                if who == mine:
+                    you = dict(d, name="You")
+                field.append(you if who == mine else d)
+                self.owner.append(who)
+            field.remove(you)
+        n = len(self.owner)
+        seat = n - 1 if people is None else [w for w, _ in people].index(mine) + n - len(people)
+        field.insert(seat, you)
+        self.racers, self.drivers, self.info, self.friends = [], [], {}, people is not None
         for k, (x, y, z, yaw) in enumerate(t.grid(n)):
-            mine = k == n - 1
-            d = {"name": "You", "paint": st["paint"], "number": int(st["number"])} if mine else field[k]
-            r = RT.Racer(t, self.kind, x, y, z, yaw, name=d["name"])
+            mine, d = k == seat, field[k]
+            far = self.friends and not mine and ("skill" not in d or not hosting)
+            r = (RT.FarRacer if far else RT.Racer)(t, self.kind, x, y, z, yaw, name=d["name"])
             r.spec = dict(r.spec, grip=r.spec["grip"] * self.grip)
             r.place = k + 1
             self.racers.append(r)
             self.info[id(r)] = d
-            if not mine:
+            if not mine and not far:
                 self.drivers.append(RT.Driver(t, r, skill=self._skill(d["skill"]), seed=seed * 31 + k))
         for d in self.drivers:
             d.others = self.racers
-        self.me = self.racers[-1]
+        self.me = self.racers[seat]
         self.helper = RT.Driver(t, self.me, skill=self._skill(1.0), seed=seed)
         self.race = RT.Race(t, self.racers, laps=self.laps)
         self.time, self.lights, self.started, self.finished, self.over = 0.0, 0, False, None, None
@@ -163,6 +189,9 @@ class Meet:
         me.control(throttle, brake, steer)
         for d in self.drivers:
             d.car.control(*d.drive())
+        for r in self.racers:
+            if r.far:                                           # (a pause here, or there, doesn't put it out)
+                r.clock = self.race.time
         self.race.step(dt)
         for e in self.race.pop_events():
             self._race_event(e)
@@ -172,8 +201,54 @@ class Meet:
             self.place = me.place
         if self.finished is not None:
             self.finished += dt
-            if self.race.over or self.finished > 20.0:
+            people = [r for r in self.racers if "skill" not in self.info[id(r)]]
+            if self.race.over or (all(r.finished is not None for r in people) if self.friends
+                                  else self.finished > 20.0):
                 self.end()
+        elif self.friends and self.race.over:                   # everybody else has been home a good while
+            self.end()
+
+    # ---- with friends
+    def report(self):
+        """The cars this program drives, for the others."""
+        return [[k] + r.state() for k, r in enumerate(self.racers) if not r.far]
+
+    def heard(self, who, cars, time):
+        """What somebody says of the cars they drive. Raises for nonsense."""
+        time = min(float(number(time, 0, 36000)), self.race.time + 1.0)
+        for k, *state in cars[:len(self.racers)]:
+            car = self.racers[number(k, 0, len(self.racers) - 1, True)]
+            if not car.far or who not in (0, self.owner[k]) or len(state) != 13:
+                continue
+            for v in state[:8]:
+                number(v, -5000, 5000)
+            number(state[8], 0, self.laps, True)
+            number(state[9], 0, 2, True)
+            for v in state[10:]:
+                if v is not None:
+                    number(v, 0, 36000)
+            car.tell(time, state)
+
+    def take_over(self, who, hosting):
+        """Somebody has left: the host's computer drives their car home. Returns the cars that have changed."""
+        out = []
+        for k, old in enumerate(self.racers):
+            if self.owner[k] != who or old is self.me:
+                continue
+            self.owner[k] = 0
+            self.info[id(old)].setdefault("skill", 0.8)
+            if hosting and old.far:
+                car = self.racers[k] = RT.take_over(old)
+                car.spec = old.spec
+                self.info[id(car)] = self.info[id(old)]
+                self.race.racers = [car if r is old else r for r in self.race.racers]
+                self.race.finished = [car if r is old else r for r in self.race.finished]
+                d = RT.Driver(self.track, car, skill=self._skill(0.8), seed=k)
+                self.drivers.append(d)
+                out.append((old, car))
+        for d in self.drivers:
+            d.others = self.racers
+        return out
 
     def _race_event(self, e):
         what, r = e[0], e[1]

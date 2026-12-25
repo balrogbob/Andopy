@@ -22,7 +22,7 @@ import random
 
 from andopy_gui import imgui, procgen, scene
 from andopy_gui.jrpg2d import _cached
-from andopy_gui.maker import platformer, stages
+from andopy_gui.maker import platformer, stages, together
 from procibattle import platformer as P
 
 AMBIENT = {"meadow": "amb_forest", "cavern": "amb_cave", "castle": "amb_dungeon", "frost": "amb_wind",
@@ -105,6 +105,9 @@ def draw_backdrop(dl, layers, x0, y0, w, h, shift):
             x += wide
 
 
+HERO_ROWS = ("idle", "run", "jump", "fall", "climb", "crouch", "hit", "die")
+
+
 class Platformer(stages.Stages):
     """A platformer game (see the module doc): frame(f) each frame, False once it stops."""
 
@@ -136,7 +139,11 @@ class Platformer(stages.Stages):
         theme, seed = spec["theme"], int(spec["seed"])
         out = {}
         yield 0.0, "Laying out the level and trying every jump"
-        run = platformer.Run(self.st, self.index, bot=self.watch)
+        if self.together:                               # (a life more for each friend)
+            run = platformer.Run(self.st, self.index, self.watch, self._share, self.deal["way"] == "race",
+                                 len(self.party.names) - 1)
+        else:
+            run = platformer.Run(self.st, self.index, bot=self.watch)
         out["run"], lv = run, run.level
         yield 0.3, "Painting the tiles"
         out["atlas"] = Atlas(theme, seed)
@@ -168,6 +175,7 @@ class Platformer(stages.Stages):
             self.run.load(state)
         self.dynamic = [(c, r) for r in range(lv.height) for c in range(lv.width) if lv.grid[r][c] in "$B~U"]
         self.sparks, self.debris, self.sprung = [], [], {}
+        self.others, self.sent, self.last_home = {}, -1.0, None
         self.cam = None
         try:
             self.voices = {"amb": procgen.play(AMBIENT[lv.theme], 0.25, loop=True)}
@@ -201,6 +209,91 @@ class Platformer(stages.Stages):
             return f"{r.spec['name']}, {r.lives} " + ("life" if r.lives == 1 else "lives")
         return f"{len(self.stars)} of {len(self.list())} levels won"
 
+    # ------------------------------------------------------------------ with friends
+    party_turns = True
+    WAYS = {"together": "Together: coins, gems and lives are shared", "race": "A race: first to the goal wins"}
+    REST = 30.0                                         # seconds the rest have once the first is home
+
+    def party_more(self, im, choice, hosting):
+        ways = list(self.WAYS)
+        if choice.get("way") not in ways:
+            choice["way"] = "together"
+        im.set_next_item_width(-90 * self.pad.scale)
+        got, k = im.combo("Play", ways.index(choice["way"]), list(self.WAYS.values()))
+        if got:
+            choice["way"] = ways[k]
+
+    def party_set(self, choice, who):
+        return {"way": choice["way"]}
+
+    def party_check(self, deal):
+        if deal["way"] not in self.WAYS:
+            raise ValueError("no such way to play")
+
+    def _share(self, *what):
+        self.party.order(what)
+
+    def party_heard(self, who, msg):
+        """Where somebody's hero is: [x, y, vx, vy, facing, animation, its time, shield]."""
+        x, y, vx, vy, facing, row, k, shield = msg["at"]
+        for v in (x, y, vx, vy, k):
+            together.number(v, -10000, 10000)
+        if self.run is None or row not in HERO_ROWS or facing not in (1, -1):
+            return
+        o = self.others.setdefault(who, {"x": x, "y": y})
+        o.update(to=[x, y], v=[vx, vy], facing=facing, row=row, k=k, shield=bool(shield), t=0.0)
+
+    def party_left(self, who):
+        super().party_left(who)
+        self.others.pop(who, None)
+
+    def _party(self, dt):
+        """The run's time, with friends: the party's clock, however fast the frames come."""
+        run, p = self.run, self.party
+        got = p.take()
+        while got is not None:
+            who, cmd = got
+            try:
+                run.shared(who, *cmd, mine=who == p.me)
+            except together.NONSENSE:
+                pass
+            got = p.take()
+        behind = p.time() - run.time
+        if behind > 0.5:                                # (the program stood still for a while)
+            run.time += behind - 0.1
+            behind = 0.1
+        want = (0, False, 0) if self.menu_open else self.want
+        run.step(max(0.0, behind - run._acc), *want)
+        if run.time - self.sent > 1 / 15 and not run.over:
+            self.sent, b = run.time, run.body
+            row, k = self._pose()
+            p.say({"at": [round(v, 3) for v in (b.x, b.y, b.vx, b.vy)] + [1 if b.facing > 0 else -1, row,
+                  round(k, 2), bool(run.shield)]}, key="at")
+        for o in self.others.values():
+            o["t"] += dt
+            o["k"] += dt
+            late = min(0.25, o["t"])
+            for i, axis in enumerate("xy"):
+                to = o["to"][i] + o["v"][i] * late * (1.0 if axis == "x" else 0.5)
+                o[axis] += (to - o[axis]) * (1.0 if abs(to - o[axis]) > 4 else min(1.0, dt * 14))
+        if run.home and not run.over:
+            left = self.REST - (run.time - min(run.home.values()))
+            if left <= 0 or all(w in run.home for w in p.here):
+                run.finish()
+            self.last_home = left
+
+    def _on_home(self, d):
+        who = d["who"]
+        self.play("level_up", 0.5)
+        if who == self.party.me:
+            self.say("You're home!" if len(self.run.home) > 1 or len(self.party.here) < 2 else
+                     "You're home first! Waiting for the rest.", 4.0)
+        else:
+            self.say(f"{self.party.names.get(who, 'Somebody')} is home", 3.0)
+
+    def _on_fell(self, d):
+        self.say(f"{self.party.names.get(d['who'], 'Somebody')} fell. {max(0, d['lives'])} left", 2.0)
+
     # ------------------------------------------------------------------ playing
     def controls(self, dt):
         k = self.keys
@@ -216,7 +309,10 @@ class Platformer(stages.Stages):
         run = self.run
         if self.held:
             return
-        run.step(dt, *self.want)
+        if self.together:
+            self._party(dt)
+        else:
+            run.step(dt, *self.want)
         events, run.events = run.events, []
         for what, d in events:
             getattr(self, "_on_" + what)(d)
@@ -260,13 +356,15 @@ class Platformer(stages.Stages):
     def _on_coin(self, d):
         self.play("coin", 0.4)
         self._spark("coin", d["at"])
-        self.happened("item", "coin")
+        if d["mine"]:
+            self.happened("item", "coin")
         self.scripts.call("on_coin", self, self.run.got["coins"])
 
     def _on_gem(self, d):
         self.play("gem", 0.6)
         self._spark("gem", d["at"])
-        self.happened("item", "gem")
+        if d["mine"]:
+            self.happened("item", "gem")
         self.say(f"A gem! {self.run.got['gems']} of {self.run.total['gems']}", 1.5)
         self.scripts.call("on_gem", self, self.run.got["gems"])
 
@@ -304,7 +402,8 @@ class Platformer(stages.Stages):
         self.scripts.call("on_die", self, d["by"])
 
     def _on_back(self, d):
-        self.say(f"{d['lives']} " + ("life" if d["lives"] == 1 else "lives") + " left", 2.0)
+        if not self.run.race:
+            self.say(f"{d['lives']} " + ("life" if d["lives"] == 1 else "lives") + " left", 2.0)
         self.cam = None
         self.save()
 
@@ -412,7 +511,34 @@ class Platformer(stages.Stages):
         for foe in run.foes:
             if (foe.died or 0.0) < 1.0 and c0 - 4 <= foe.x <= c1 + 4:
                 self._foe(dl, foe, at, ts, s)
+        for who, o in self.others.items():
+            x, y = at(o["x"], o["y"])
+            if -ts < x < f.width + ts:
+                tint = [0.55 + 0.45 * v for v in self.party.colour(who)]
+                sheet = self.hero
+                sheet.draw(dl, o["row"], x, y, s, 0 if o["facing"] > 0 else 1, sheet.frame_at(o["row"], o["k"]),
+                           tint=_col(*tint))
+                if o["shield"]:
+                    dl.add_circle((x, y - 0.8 * ts), ts, _col(0.5, 0.75, 1, 0.5), 0, 3)
+            together.name_tag(dl, (min(max(x, 40), f.width - 40), y - 2.0 * ts), self.party.names[who],
+                              self.party.colour(who), 14 * self.pad.scale)
         self._hero(dl, at, ts, s)
+
+    def _pose(self):
+        """The hero's animation, and how far on it is."""
+        run = self.run
+        b, k = run.body, run.time
+        if run.dying > 0:
+            return "die", 1.2 - run.dying
+        if run.hit > 0:
+            return "hit", k
+        if b.climbing:
+            return "climb", b.y * 1.2
+        if not b.on_ground:
+            return ("jump", min(0.3, 0.3 - b.vy / P.PHYS["jump"] * 0.3)) if b.vy < 0 else ("fall", k)
+        if abs(b.vx) > 0.6:
+            return "run", k * abs(b.vx) / 5
+        return "crouch" if run.held[2] > 0 else "idle", k
 
     def _foe(self, dl, foe, at, ts, s):
         t = self.run.time
@@ -433,21 +559,7 @@ class Platformer(stages.Stages):
 
     def _hero(self, dl, at, ts, s):
         run, sheet = self.run, self.hero
-        b, k = run.body, run.time
-        if run.dying > 0:
-            row, k = "die", 1.2 - run.dying
-        elif run.hit > 0:
-            row = "hit"
-        elif b.climbing:
-            row, k = "climb", b.y * 1.2
-        elif not b.on_ground:
-            row = "jump" if b.vy < 0 else "fall"
-            if row == "jump":
-                k = min(0.3, 0.3 - b.vy / P.PHYS["jump"] * 0.3)
-        elif abs(b.vx) > 0.6:
-            row, k = "run", k * abs(b.vx) / 5
-        else:
-            row = "crouch" if run.held[2] > 0 else "idle"
+        b, (row, k) = run.body, self._pose()
         x, y = at(b.x, b.y)
         blink = run.safe > 0 and int(run.time * 12) % 2 == 0 and not run.autoplay
         sheet.draw(dl, row, x, y, s, 0 if b.facing > 0 else 1, sheet.frame_at(row, k),
@@ -476,7 +588,7 @@ class Platformer(stages.Stages):
         a.draw(dl, "gem_0", x, y, icon)
         stages.big_text(dl, (x + icon + 2, y + 2), white, f"{run.got['gems']}/{run.total['gems']}", 20 * k)
         x += icon + 56 * k
-        stages.big_text(dl, (x, y + 2), white, f"x{max(0, run.lives)}", 20 * k)
+        stages.big_text(dl, (x, y + 2), white, "" if run.race else f"x{max(0, run.lives)}", 20 * k)
         limit = float(run.spec.get("time", 0) or 0)
         clock = stages.clock(limit - run.time if limit else run.time, 1)
         stages.big_text(dl, (10 * k, y + icon + 4), white, f"{run.spec['name']}   {clock}   {run.score:,}", 16 * k)
@@ -496,7 +608,13 @@ class Platformer(stages.Stages):
         run = self.run
         won = run.over == "won"
         self.centred(f, ("Level clear!" if won else "Game over") + "###end", 360)
-        if won:
+        if run.home:                                        # with friends: who came home when
+            for n, (who, t) in enumerate(sorted(run.home.items(), key=lambda q: q[1]), 1):
+                imgui.text_colored((*self.party.colour(who), 1.0), f"{n}. {self.party.name(who)}  {stages.clock(t, 1)}")
+            for who in self.party.here:
+                if who not in run.home:
+                    imgui.text_colored((*self.party.colour(who), 1.0), f"-  {self.party.name(who)}")
+        if won and not run.race:
             stages.star_row(run.stars())
         elif run.spec.get("time") and run.time >= float(run.spec["time"]):
             imgui.text("Out of time.")

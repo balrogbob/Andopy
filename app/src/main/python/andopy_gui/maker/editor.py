@@ -47,7 +47,7 @@ import traceback
 import numpy as np
 
 from andopy_gui import awards, controls, imgui, procgen, scene
-from andopy_gui.maker import export, history, presets, runtime, world
+from andopy_gui.maker import export, history, presets, runtime, together, world
 from andopy_gui.maker import project as proj
 from procibattle import icons
 
@@ -605,6 +605,8 @@ class Editor:
                 getattr(proj, f"{mode}_settings")(d)
                 self.tab = "Game"
         _, d["saves"] = imgui.checkbox("Players' games are saved", bool(d.get("saves", True)))
+        if d["mode"] in together.MODES:
+            _, d["friends"] = imgui.checkbox("Friends can play it together", bool(d.get("friends", True)))
         if self.map_side is not None:
             self.map_side.game_fields()
             self.award_fields()

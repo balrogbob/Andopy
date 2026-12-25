@@ -20,7 +20,7 @@ say something in the middle of it, game.say(text) puts up a line, and game.flags
 import textwrap
 
 from andopy_gui import hud, imgui, procgen, scene
-from andopy_gui.maker import stages, tactics
+from andopy_gui.maker import stages, tactics, together
 from andopy_gui.maker import tactics_view as V
 from procibattle import tactics as T
 
@@ -40,6 +40,73 @@ class Screen(V.Fight):
     @property
     def teach(self):
         return self.game.index == 0 and not self.game.stars
+
+    # with friends: everybody has some of the band, and orders go round (see maker/together.py)
+    sent = 0.0
+
+    @property
+    def asked(self):
+        """Whether an order of mine has yet to come back (if it was lost on the way, not for ever)."""
+        return self.game.together and self.sent > self.t - 5.0
+
+    def commander(self, u):
+        """The id of whoever commands one of the band."""
+        p = self.game.party
+        who = p.order_of[[q.id for q in self.b.units if q.side == 0].index(u.id) % len(p.order_of)]
+        return who if who in p.here else p.order_of[0]
+
+    def mine(self, u):
+        return not self.game.together or self.commander(u) == self.game.party.me
+
+    def owner(self, u):
+        return tuple(int(v * 255) for v in self.game.party.colour(self.commander(u))) if self.game.together else None
+
+    def order(self, *cmd):
+        if not self.game.together:
+            self.obey(cmd)
+            return
+        if cmd == ("end",):                                     # (mine are done: the turn ends when everybody's are)
+            cmd = ("done",)
+        self.sent = self.t
+        self.game.party.order(cmd)
+
+    def follow(self):
+        """Does the next thing somebody has ordered. Whether there was one."""
+        got = self.game.party.take()
+        if got is None:
+            return False
+        who, cmd = got
+        if who == self.game.party.me:
+            self.sent = 0.0
+        try:
+            if cmd[0] == "over":
+                if who == 0:
+                    self.obey(("end",))
+            elif cmd[0] == "done":
+                for u in [u for u in self.b.heroes() if self.commander(u) == who]:
+                    self.obey(("rest", u.id))
+            elif cmd[0] in ("act", "walk", "undo", "rest"):
+                if any(u.id == cmd[1] and self.commander(u) == who for u in self.b.heroes()):
+                    self.obey(cmd)
+        except together.NONSENSE:
+            pass
+        return True
+
+    def after(self):
+        g, b = self.game, self.b
+        if not g.together:
+            super().after()
+            return
+        if b.over or b.side != 0:
+            return
+        if self.follow():
+            return
+        if all(u.done for u in b.heroes()):
+            if g.party.hosting and not self.asked:
+                self.sent = self.t
+                g.party.order(("over",))
+        elif not self.asked and (self.me is None or self.me.done or not self.me.here or not self.mine(self.me)):
+            self.next_one()
 
     def company(self):
         return [(h["cls"], h["look"]) for h in self.game.band.heroes]
@@ -135,7 +202,7 @@ class Skirmishes(stages.Stages, V.Camp):
     def build(self):
         spec, kept = self.list()[self.index], self._resumed and self._resumed["state"]
         yield 0.0, "On the road"
-        if self.editor:                                         # (somebody trying battle five has fought four)
+        if self.editor or self.together:                        # (somebody trying battle five has fought four)
             self.band = tactics.party(self.st, self.index)
         joined = self.band.join(self.st, self.index)
         b = T.Battle.from_dict(kept["battle"]) if kept else tactics.battle(
@@ -225,6 +292,32 @@ class Skirmishes(stages.Stages, V.Camp):
             self.band = tactics.Band.from_dict(d["band"])
         self.fight.opt.update(d.get("opt") or {})
 
+    # ------------------------------------------------------------------ with friends
+    party_turns = True
+
+    def party_more(self, im, choice, hosting):
+        names = list(self.LEVELS)
+        if choice.get("level") not in names:
+            choice["level"] = "normal"
+        im.set_next_item_width(-90 * self.pad.scale)
+        got, k = im.combo("The foes", names.index(choice["level"]), list(self.LEVELS.values()))
+        if got:
+            choice["level"] = names[k]
+
+    def party_set(self, choice, who):
+        return {"level": choice["level"]}
+
+    def party_check(self, deal):
+        if deal["level"] not in self.LEVELS:
+            raise ValueError("no such level")
+        self.kept_level = getattr(self, "kept_level", None) or self.fight.opt["level"]
+        self.fight.opt["level"] = deal["level"]
+
+    def party_out(self, why):
+        super().party_out(why)
+        self.fight.opt["level"], self.kept_level = getattr(self, "kept_level", None) or "normal", None
+        self.new_game()
+
     # ------------------------------------------------------------------ for scripts
     def say(self, text, seconds=4.0):
         super().say(text, seconds)
@@ -283,6 +376,8 @@ class Skirmishes(stages.Stages, V.Camp):
         if self.ended and self.scene and self.keys.tap("space", "return", "x"):
             self.go_on()
         self.fight.step(dt)
+        if self.together and self.menu_open and not self.scene and not self.ended:
+            self.fight.play(self.frame_, dt)                    # (the others don't wait for a menu)
         self.scripts.call("on_update", self, dt)
 
     def draw_world(self, f):
@@ -332,7 +427,8 @@ class Skirmishes(stages.Stages, V.Camp):
 
     def options(self):
         opt, fight = self.fight.opt, self.fight
-        self._level()
+        if not self.together:
+            self._level()
         for name, words in (("quick", "Quick about it"), ("auto_end", "End the turn when everybody's done"),
                             ("speak", "People say things")):
             _, opt[name] = imgui.checkbox(words, opt[name])
@@ -353,14 +449,17 @@ class Skirmishes(stages.Stages, V.Camp):
             imgui.text_disabled("Stars: win, with nobody fallen, " + tactics.third_star(self.list()[self.index]))
         if imgui.button("Back to it", tall):
             self.menu_open = False
-        if not self.ended and imgui.button("Let them fight it out", tall):
+        if not self.ended and not self.together and imgui.button("Let them fight it out", tall):
             self.fight.auto, self.menu_open = True, False
             self.fight.skill = self.fight.aim = self.fight.go = None
         self.options()
-        if imgui.button("Start this battle again", tall):
-            self.go(self.index)
-        if imgui.button("Back to the editor" if self.editor else "Choose a battle", tall):
-            self.leave()
+        if self.together:
+            self.party_buttons(tall)
+        else:
+            if imgui.button("Start this battle again", tall):
+                self.go(self.index)
+            if imgui.button("Back to the editor" if self.editor else "Choose a battle", tall):
+                self.leave()
         imgui.end()
 
     def ending(self, f):
@@ -384,7 +483,8 @@ class Skirmishes(stages.Stages, V.Camp):
             imgui.bullet_text(f"{name} has to rest a while")
         for name in q["fallen"]:
             imgui.bullet_text(f"{name} isn't coming back")
-        if not self.editor and self.camp_open and imgui.button("See to the band", (-1, 40 * self.pad.scale)):
+        if not self.editor and not self.together and self.camp_open and \
+                imgui.button("See to the band", (-1, 40 * self.pad.scale)):
             self.leave()
             self.to_camp()
         self.end_buttons(q["won"])
