@@ -25,9 +25,10 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
                           battles and heroes are in "tactics"), "farm" (fields, machines and seasons: see
                           maker/farm.py; its farms are in "farm"), "dive" (a submarine, wrecks and bases: see
                           maker/dive.py; its dives are in "dive"), "fishing" (a rod, five sorts of water and what
-                          lives in them: see maker/fishing.py; its outings are in "fishing") or
+                          lives in them: see maker/fishing.py; its outings are in "fishing"),
                           "railway" (trains, a timetable and a line: see maker/railway.py; its runs are in
-                          "railway"): none of these eleven use levels
+                          "railway") or "stealth" (creeping about at night: see maker/stealth.py; its jobs are in
+                          "stealth"): none of these twelve use levels
     player                {"model": {asset, variant, seed}, "health", "speed", "attack": {...},
                            "viewmodel": {asset, variant} (first person)}
     army                  commander mode: [{"model", "count", "health", "damage", "range", "speed", "cost"}]
@@ -89,7 +90,8 @@ from andopy_gui import awards
 
 FORMAT = "andopy.game/1"
 MODES = ("first_person", "third_person", "commander", "rpg2d", "space", "tower", "racing", "platformer",
-         "table", "titan", "voyage", "tactics", "farm", "dive", "fishing", "railway")
+         "table", "titan", "voyage", "tactics", "farm", "dive", "fishing", "railway",
+         "stealth")
 MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "commander": "Commander (RTS)",
               "rpg2d": "2D RPG (top-down or isometric)",
               "space": "Space (fly a ship between star systems)",
@@ -103,7 +105,8 @@ MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "c
               "farm": "Farming (fields, machines and seasons)",
               "dive": "Submarine (wrecks, sonar and salvage)",
               "fishing": "Fishing (ponds, rivers, ice and the sea)",
-              "railway": "Railway (trains, timetables and shunting)"}
+              "railway": "Railway (trains, timetables and shunting)",
+              "stealth": "Stealth (creeping about at night)"}
 STAGED = MODES[5:]                      # the ones that are a list of stages: each has a part of its own by its name
 
 # level assets the maker offers, with a label; any other walkable asset id works in game.json too
@@ -464,6 +467,24 @@ DEFAULTS_RAILWAY_RUN = {
     "engine": "tank", "livery": "", "fireman": True, "ease": 1.15, "limit": 0, "least": 1, "hour": 10.0,
     "weather": "clear", "traffic": 1, "crossing": True, "herds": True, "intro": "",
 }
+# the stealth mode's (maker/stealth.py says what they mean; maker/stealth_play.py)
+DEFAULTS_STEALTH = {
+    # who: your name; voice: "woman" or "man"; hero: how you're dressed (maker.night_view.FOLK)
+    "jobs": [], "unlock": True, "talk": True, "who": "You", "voice": "woman", "hero": "hood", "seed": 1, "intro": "",
+    "won_text": "",
+}
+DEFAULTS_STEALTH_JOB = {
+    # place: one of maker.stealth.PLACES, made from the number house; door, lamps ({"room": lit}): None and {} are as
+    # it comes. tasks: do is "take", "crack" or "copy"; friend: somebody to bring out ("" for nobody), looking like pal
+    "name": "Job", "seed": 1, "place": "pub", "house": 1, "called": "",
+    "tasks": [{"do": "take", "label": "the cup", "item": "cup", "room": None}], "friend": "", "pal": "papa",
+    # guards: watch, captain, clerk or dog, with a round of [[x, z], ...] or None; cameras: how many, or a list of rooms
+    "guards": [{"kind": "watch", "round": None}], "cameras": 0, "beams": 0, "locks": 1, "cards": 0, "vents": 1,
+    "lockers": 2, "side_doors": 0.6, "dark": 0.15, "door": None, "lamps": {}, "loot": ["watch"],
+    # kit, skills: of procibattle's stealth GADGETS and UPGRADES; level: "" (the player's), easy, normal or hard;
+    # limit: minutes (0: any); ghost: being seen loses it; second: caught, you can go back to the last quiet moment
+    "kit": {"coin": 3, "smoke": 1}, "skills": [], "level": "", "limit": 0, "ghost": False, "second": True, "intro": "",
+}
 
 # the tactics mode's (maker/tactics.py says how a battle is laid out by hand; maker/tactics_play.py)
 DEFAULTS_TACTICS = {
@@ -765,6 +786,20 @@ def validate_railway(st):
     out = _names("railway", "run", st.get("runs"))
     for i, m in enumerate(st.get("runs") or []):
         out += [f"run {i + 1}: {p}" for p in railway.problems(dict(DEFAULTS_RAILWAY_RUN, **m))]
+    return out
+
+
+def stealth_settings(data):
+    """A project's (or game.json dict's) "stealth" part, with anything missing filled in (in place)."""
+    return _staged(data, "stealth", DEFAULTS_STEALTH, "jobs", DEFAULTS_STEALTH_JOB, "Job 1")
+
+
+def validate_stealth(st):
+    """Problems with a "stealth" dict (a list of strings)."""
+    from andopy_gui.maker import stealth
+    out = _names("stealth", "job", st.get("jobs"))
+    for i, m in enumerate(st.get("jobs") or []):
+        out += [f"job {i + 1}: {p}" for p in stealth.problems(dict(DEFAULTS_STEALTH_JOB, **m))]
     return out
 
 

@@ -2447,6 +2447,59 @@ def test_marlwick_line():
     check("marlwick: the frame is drawn", busy(shot("marlwick_line.png")) > 10)
 
 
+def test_lost_property():
+    """Lost Property: the stealth example saves its maker project; W creeps in, and the night's there the next time."""
+    import tempfile
+    os.environ["ANDOPY_WORKSPACE"] = ws = tempfile.mkdtemp(prefix="andopy-lost-")
+    seen = {}
+
+    def ready(game):
+        while game.state == "loading" and not game.loader.run():
+            pass
+        if game.state == "loading":
+            game._enter(game.loader.result)
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"], seen["locked"] = game.state, [game.unlocked(k) for k in range(3)]
+        game.go(0)
+
+    def creep(view, g):
+        ready(g["game"])
+        g["game"].keys.held.add("w")
+        seen["from"] = g["game"].night.you.x, g["game"].night.you.z
+
+    def after(view, g):
+        game = g["game"]
+        y = game.night.you
+        seen["in"] = math.dist((y.x, y.z), seen["from"]) > 0.5
+        seen["errors"] = list(game.scripts.errors)
+        game.took = 77.0
+
+    r = harness.run("lost_property.py", frames=80, size=(960, 540), save={76: shot("lost_property.png")},
+                    script={4: [go], 8: [creep], 78: [after]})
+    folder = os.path.join(ws, "games", "lost_property")
+    check("lost property ran", r.frames == 80)
+    check("lost property: saved as a maker project", os.path.exists(os.path.join(folder, "game.json"))
+          and os.path.exists(os.path.join(folder, "scripts", "lostproperty.py")))
+    check("lost property: the first job is open, the rest wait", seen.get("title") == "title"
+          and seen.get("locked") == [True, False, False], seen)
+    check("lost property: W creeps in", seen.get("in"), seen)
+    check("lost property: no script errors", seen.get("errors") == [], seen)
+
+    def again(view, g):
+        seen["had"] = g["game"].load()
+
+    def there(view, g):
+        ready(g["game"])
+        seen["t"] = g["game"].took
+
+    harness.run("lost_property.py", frames=12, size=(960, 540), script={4: [again], 8: [there]}, keep_saves=True)
+    os.environ["ANDOPY_WORKSPACE"] = harness.WORKSPACE
+    check("lost property: the night is carried on", seen.get("had") and 77 <= seen.get("t", 0) < 80, seen)
+    check("lost property: the frame is drawn", busy(shot("lost_property.png")) > 10)
+
+
 def test_cuttlewick_sound():
     """Cuttlewick Sound: the submarine example saves its maker project; the boat puts to sea and drives, and the dive's
     there the next time."""
@@ -5970,7 +6023,7 @@ def test_quietfoot():
         yield from _creep_into(game, "units", guards=[])
         m, you = game.m, game.m.you
         yield "in.png"
-        x0, y0, x1, y1 = g["stick"].rect()
+        x0, y0, x1, y1 = game.stick.rect()
         x, y, start = (x0 + x1) / 2, (y0 + y1) / 2, (you.x, you.z)
         a = math.radians(game.yaw)
         harness.touch(view, "down", x, y)
@@ -5980,11 +6033,11 @@ def test_quietfoot():
             yield
         went = (you.x - start[0]) * math.sin(a) + (you.z - start[1]) * math.cos(a)
         seen["creeps"] = (0.8 < went < 2.2, you.gait)           # up the screen is away from the camera
-        harness.touch(view, "down", *at(g["run_btn"]), 1)
+        harness.touch(view, "down", *at(game.btn["run"]), 1)
         yield
         yield
         seen["runs"] = you.gait
-        harness.touch(view, "up", *at(g["run_btn"]), 1)
+        harness.touch(view, "up", *at(game.btn["run"]), 1)
         harness.touch(view, "up", x, y - 60)
         yield
         yaw = game.yaw
@@ -6006,33 +6059,33 @@ def test_quietfoot():
         harness.touch(view, "up", 580, 160, 1)
         yield
         seen["closer"] = game.zoom > zoom * 1.3
-        yield from tap(g["walk_btn"])
+        yield from tap(game.btn["walk"])
         seen["upright"] = game.upright
-        yield from tap(g["walk_btn"])
+        yield from tap(game.btn["walk"])
 
-        yield from tap(g["throw_btn"])                          # a penny, by a tap on the floor
+        yield from tap(game.btn["throw"])                          # a penny, by a tap on the floor
         seen["aims"] = game.aim is not None
         yield
         yield "aim.png"
-        yield from tap(g["use_btn"])                            # thinking better of it does nothing else
+        yield from tap(game.btn["use"])                            # thinking better of it does nothing else
         seen["never mind"] = game.aim is None and m.kit["coin"] == 3 and you.busy is None
-        yield from tap(g["throw_btn"])
+        yield from tap(game.btn["throw"])
         harness.touch(view, "down", 480, 180)
         yield
         harness.touch(view, "up", 480, 180)
         yield
         yield
         seen["throws"] = (m.kit["coin"], [q["kind"] for q in m.toys], game.aim)
-        yield from tap(g["next_btn"])
+        yield from tap(game.btn["next"])
         seen["next"] = game.hand
 
         s = m.site
         yield from stand(s.of("locker")[0])
-        yield from tap(g["use_btn"], 16)
+        yield from tap(game.btn["use"], 16)
         seen["hides"] = m.hidden
         yield
         yield "locker.png"
-        yield from tap(g["use_btn"], 2)
+        yield from tap(game.btn["use"], 2)
         seen["out"] = not m.hidden
         lamp = next(q for q in s.lamps if q.circuit == s.hall)
         under = s.nearest(lamp.x, lamp.z, s.main)
@@ -6043,8 +6096,8 @@ def test_quietfoot():
             yield name
             seen[name] = float(s.light[s.cell(*under)[::-1]])
             yield from stand(s.of("fuse")[0])
-            yield from tap(g["use_btn"], 60)
-        yield from tap(g["menu_btn"])
+            yield from tap(game.btn["use"], 60)
+        yield from tap(game.btn["menu"])
         yield "pause.png"
         seen["pause"] = game.state
         game.state = "play"
@@ -6154,7 +6207,7 @@ def test_quietfoot_upright():
         yield from _creep_into(game, "office")
         yield
         yield "upright.png"
-        seen["rects"] = {b.name: b.rect() for b in g["TALL"]}
+        seen["rects"] = {b.name: b.rect() for b in game.btn.values()}
 
     _pictures("quietfoot_and_daughter.py", play, "quietfoot", frames=900, size=(400, 760))
     rects = list(seen["rects"].items())

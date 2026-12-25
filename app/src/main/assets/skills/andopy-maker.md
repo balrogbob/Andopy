@@ -1,6 +1,6 @@
 ---
 name: andopy-maker
-summary: Andopy's game maker (andopy_gui.maker): 3D, 2D RPG, space, tower defence, racing, platform, card and board, titan, planes-and-boats, tactics, farming, submarine, fishing and railway games as a folder with game.json (play mode, player, levels, placed things) and Python scripts that subclass maker.Prop, Npc, Enemy, Exit... Read before making or changing one.
+summary: Andopy's game maker (andopy_gui.maker): 3D, 2D RPG, space, tower defence, racing, platform, card and board, titan, planes-and-boats, tactics, farming, submarine, fishing, railway and stealth games as a folder with game.json (play mode, player, levels, placed things) and Python scripts that subclass maker.Prop, Npc, Enemy, Exit... Read before making or changing one.
 ---
 # The game maker: `andopy_gui.maker`
 
@@ -15,7 +15,8 @@ p = project.new("games/mine", preset="crypt")     # presets: crypt, village, ski
                                                   # whiteout, homestead, delve, works, claim, bramble,
                                                   # hollowstar, farhaul, starling, larkspur, thistledown, lanternhook,
                                                   # stonewake, tamarisk, kettleford, lowlight,
-                                                  # rookery, cuttlewick, pennywort, marlwick
+                                                  # rookery, cuttlewick, pennywort, marlwick,
+                                                  # lostproperty
 p = project.load("games/mine")
 lv = p.levels[0]
 p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
@@ -783,13 +784,56 @@ line, and `game.km` how far you've driven.
 To put a railway on the screen in a game of your own, subclass `andopy_gui.maker.cab_view.CabView`, as
 `tansy_vale_railway.py` does.
 
+## Stealth
+
+Mode `"stealth"` (`andopy_gui.maker.stealth_play.Nights`; the rules, without a window, are `andopy_gui.maker.stealth`, on
+`procibattle.stealth`), kept in `"stealth"`:
+
+```python
+from andopy_gui.maker import project, stealth
+p = project.new("games/nights", preset="lostproperty")
+st = project.stealth_settings(p.data)      # p.data["stealth"], with what's missing filled in
+spec = dict(project.DEFAULTS_STEALTH_JOB, name="The Wrong Coat", place="hotel", house=7, called="The Bellweather",
+            tasks=[{"do": "take", "label": "the right purse", "item": "purse", "room": None},
+                   {"do": "copy", "label": "the guest book", "room": None}],
+            guards=[{"kind": "watch", "round": None}, {"kind": "clerk", "round": None}],
+            kit={"coin": 3, "mouse": 1}, cameras=1, seed=4)
+stealth.check(spec)                        # what's wrong with it, or would stop it being done, in words: always look
+st["jobs"].append(spec)
+m = stealth.mission(spec)                  # a procibattle.stealth.Mission: site, you, guards, tasks, loot
+{k: r["kind"] for k, r in m.site.rooms.items()}            # the rooms' numbers, for room, lamps and cameras
+```
+
+- `place`: pub, inn, parish, chapel, storage, distribution, office, hotel, gallery, history, research, biolab, jail or
+  prison, made from its number `house`; `called` is its name. `seed` is who goes where in it.
+- `tasks` (up to 4): `do` is `"take"` (off a stand), `"crack"` (a safe) or `"copy"` (at a desk), with a `label`, what
+  it looks like (`item`, of `maker.stealth.ITEMS`) and the `room` it's in (None: wherever it fits). `friend`: somebody
+  to find and bring out (`""` for nobody), looking like `pal` (`maker.night_view.FOLK`).
+- `guards` (up to 9): `kind` (`watch`, `captain`, `clerk`, who runs for help, or `dog`) and `round` ([[x, z], ...], or
+  None to have them find their own).
+- `cameras` (how many, or a list of rooms), `beams`, `locks`, `cards` (1: the last door wants a card, which somebody
+  has), `vents`, `lockers`, `loot` (little things: watch, ring, purse, letters), `side_doors` and `dark` (how likely a
+  room is to have another door, or no light, 0 to 1), `lamps` ({"room": lit}) and `door` (the id of the way in).
+- `kit` ({gadget: how many}: coin, mouse, dart, smoke, jammer, biscuit), `skills` (shoes, coat, fingers, ears, legs,
+  powder), `level` (`""` for the player's choice, easy, normal, hard), `limit` (minutes, 0: any), `ghost` (being seen
+  loses it) and `second` (False: caught is lost). A star for getting out, one for nobody ever knowing, and one for
+  every little thing.
+
+Scripts get `on_start(game)`, `on_job(game, spec)`, `on_task(game, label, left)`, `on_found(game, label)`,
+`on_huh(game, why)`, `on_seen(game, who)`, `on_alarm(game)`, `on_asleep(game, who)`, `on_caught(game, why)`,
+`on_job_won(game, stars)`, `on_lost(game)`, `on_update(game, dt)`, `on_won(game)`, and `on_save`/`on_load`. `game.night`
+is the mission, and `game.took` how many seconds it's been.
+
+To put a building at night on the screen in a game of your own, subclass `andopy_gui.maker.night_view.NightView`, as
+`quietfoot_and_daughter.py` does.
+
 ## game.json
 
 - `mode`: `"first_person"`, `"third_person"`, `"commander"` (top-down; you order units about),
   `"rpg2d"` (a 2D RPG), `"space"` (a space game), `"tower"` (tower defence), `"racing"`, `"platformer"`,
   `"table"` (cards and board games), `"titan"` (titan missions), `"voyage"` (planes and boats),
-  `"tactics"` (turn-based battles), `"farm"` (farming), `"dive"` (submarines), `"fishing"` or
-  `"railway"`: see above.
+  `"tactics"` (turn-based battles), `"farm"` (farming), `"dive"` (submarines), `"fishing"`,
+  `"railway"` or `"stealth"`: see above.
 - `player`: `{"model": {asset, variant, seed}, "health", "speed", "attack": {"kind": "bolt"|"melee",
   "damage", "rate", "range"}, "viewmodel", "ward"}`. `ward` (first and third person, optional):
   `{"capacity": 45, "duration": 8.0, "cooldown": 12.0}`, a shield spell cast with G, the middle mouse

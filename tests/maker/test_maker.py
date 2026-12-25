@@ -6147,6 +6147,290 @@ def test_editor_railway():
         check(f"editor railway: {name} is drawn", busy(shot(name)) > 10)
 
 
+def test_stealth_rules():
+    """maker.stealth: every building, what's wrong with a job, and one done by the bot."""
+    from andopy_gui.maker import presets, stealth
+    from procibattle import stealth as S
+    p = presets.make("lostproperty")
+    check("stealth: the preset's valid", proj.validate(p.data) == [], proj.validate(p.data))
+    base = proj.DEFAULTS_STEALTH_JOB
+    for place in stealth.PLACES:
+        spec = dict(base, name="A job", place=place)
+        check(f"stealth: {place} can be done as it comes", stealth.check(spec) == [], stealth.check(spec))
+    task = base["tasks"][0]
+    for word, change in (("place should", {"place": "moon"}), ("nothing to do", {"tasks": []}),
+                         ("do should", {"tasks": [dict(task, do="eat")]}), ("item", {"tasks": [dict(task, item="x")]}),
+                         ("no such guard", {"guards": [{"kind": "ogre"}]}), ("loot should", {"loot": ["moon"]}),
+                         ("kit should", {"kit": {"cannon": 1}}), ("skills should", {"skills": ["flying"]}),
+                         ("wants a card", {"cards": 1, "guards": [{"kind": "dog"}]}), ("dark should", {"dark": 2}),
+                         ("level should", {"level": "cosy"}), ("cameras should", {"cameras": 12}),
+                         ("a round should", {"guards": [{"kind": "watch", "round": [[0, 0]] * 9}]})):
+        got = stealth.problems(dict(base, **change))
+        check(f"stealth: it says {word!r}", any(word in q for q in got), got)
+    inn = dict(base, place="hotel")
+    lift = next(k for k, r in stealth.mission(inn).site.rooms.items() if r["kind"] == "lift")
+    got = stealth.check(dict(inn, tasks=[dict(task, room=lift)]))
+    check("stealth: there's no room for it there", any("no room" in q for q in got), got)
+    got = stealth.check(dict(base, door=99))
+    check("stealth: nor that door", any("that door" in q for q in got), got)
+    spec = proj.stealth_settings(p.data)["jobs"][0]
+    m = stealth.mission(spec)
+    b = S.Bot(m)
+    for _ in range(30 * 200):
+        if m.over:
+            break
+        b.step(1 / 30)
+    check("stealth: the bot can do the first job", m.won and stealth.stars(m) >= 2, (m.reason, stealth.stars(m)))
+    check("stealth: in words", stealth.words(spec) == "Take the darts cup, and get out", stealth.words(spec))
+
+
+def test_stealth_play():
+    """Lost Property: the title, creeping by thumb, the menu, being caught and going back, a win, and being seen."""
+    from procibattle import stealth as S
+    seen = {}
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"] = game.state
+        game.slot.clear()
+        seen["locked"] = [game.unlocked(k) for k in range(7)]
+        game.go(0)
+
+    def ready(view, g):
+        game = g["game"]
+        _stage_ready(game)
+        game.night.level = dict(game.night.level, sight=0.0)        # (nobody sees anything, for now)
+        seen["from"] = game.night.you.x, game.night.you.z
+
+    def push(view, g):
+        x0, y0, x1, y1 = g["game"].dark.stick.rect()
+        x, y = (x0 + x1) / 2, (y0 + y1) / 2
+        harness.touch(view, "down", x, y, 1)
+        harness.touch(view, "move", x, y - 60, 1)
+
+    def crept(view, g):
+        game, (x, z) = g["game"], seen["from"]
+        x0, y0, x1, y1 = game.dark.stick.rect()
+        harness.touch(view, "up", (x0 + x1) / 2, (y0 + y1) / 2, 1)
+        y = game.night.you
+        seen["crept"] = math.hypot(y.x - x, y.z - z) > 0.5, y.gait
+        game.keys.tapped.add("p")
+
+    def menu(view, g):
+        game = g["game"]
+        seen["menu"], seen["took"] = game.dark.state, game.took
+        game.keys.tapped.add("escape")
+
+    def catch(view, g):
+        game = g["game"]
+        m = game.night
+        seen["shut"] = game.dark.state, game.menu_open, game.took - seen["took"] < 0.3
+        m.site.of("loot")[0].done = True
+        m._finish(False, "Caught red-handed.")
+        game.dark.after = 1.5
+
+    def caught(view, g):
+        game = g["game"]
+        seen["caught"] = game.dark.state, game.ended
+        game.dark.back()
+
+    def take(view, g):                                              # hold USE by the cup
+        game = g["game"]
+        m = game.night
+        m.level = dict(m.level, sight=0.0)
+        seen["back"] = game.dark.state, m.over, m.tries
+        for q in m.guards:
+            q.stowed, q.asleep, q.state = True, 1e9, "sleep"
+        t = m.tasks[0]
+        m.you.x, m.you.z = t.ax, t.az
+        x0, y0, x1, y1 = game.dark.btn["use"].rect()
+        harness.touch(view, "down", (x0 + x1) / 2, (y0 + y1) / 2, 2)
+
+    def out(view, g):
+        game = g["game"]
+        x0, y0, x1, y1 = game.dark.btn["use"].rect()
+        harness.touch(view, "up", (x0 + x1) / 2, (y0 + y1) / 2, 2)
+        m = game.night
+        seen["done"] = m.ready, game.flags.get("ledger")
+        m._finish(True, "Out.")
+        game.dark.after = 1.2
+
+    def won(view, g):
+        game = g["game"]
+        seen["won"], seen["stars"], seen["next"] = game.ended, dict(game.stars), game.unlocked(1)
+        seen["errors"] = list(game.scripts.errors)
+        game.stars.update({q["name"]: 1 for q in game.list()[1:4]})
+        game.go(4)
+
+    def spot(view, g):                                              # the job where nobody may see you
+        game = g["game"]
+        _stage_ready(game)
+        m = game.night
+        seen["watch"] = m.level_name, game.dark.levels
+        m.guards[0].seen = m.you.x, m.you.z
+        m._spot(m.guards[0])
+
+    def lost(view, g):
+        game = g["game"]
+        seen["lost"] = game.ended, game.why, "Not a Soul" in game.stars, list(game.scripts.errors)
+        game.go(5)
+
+    def friend(view, g):
+        game = g["game"]
+        _stage_ready(game)
+        seen["friend"] = [t.label for t in game.night.tasks], game.dark.people["friend"].who
+
+    game = PLAYSTAGES % {"work": WORK, "name": "lostproperty", "mod": "stealth_play", "cls": "Nights"}
+    r = harness.run(program("play_stealth.py", game), frames=190, size=(960, 540),
+                    save={2: shot("maker_stealth_title.png"), 12: shot("maker_stealth_start.png"),
+                          60: shot("maker_stealth_menu.png"), 86: shot("maker_stealth_caught.png"),
+                          160: shot("maker_stealth_end.png"), 176: shot("maker_stealth_lost.png"),
+                          188: shot("maker_stealth_jail.png")},
+                    script={4: [go], 6: [ready], 14: [push], 54: [crept], 62: [menu], 68: [catch], 88: [caught],
+                            92: [take], 150: [out], 162: [won], 166: [spot], 178: [lost], 180: [friend]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen, r.error)
+    check("stealth: it opens on its title, the first job open", seen.get("title") == "title"
+          and seen.get("locked") == [True] + [False] * 6, seen)
+    check("stealth: the thumb creeps", seen.get("crept") == (True, "sneak"), seen)
+    check("stealth: P is the job's menu, and the clock stands still", seen.get("menu") == "pause" and seen["shut"]
+          == ("play", False, True), seen)
+    check("stealth: caught, and back to a quiet moment", seen.get("caught") == ("caught", None)
+          and seen["back"] == ("play", False, 1), seen)
+    check("stealth: USE takes it, and the script writes it down", seen.get("done") == (True, 1), seen)
+    check("stealth: getting out wins it, and opens the next", seen.get("won") == "won" and seen["next"]
+          and seen["stars"].get("The Darts Cup") == 1, seen)
+    check("stealth: a job may say how sharp the watch is", seen.get("watch") == ("easy", False), seen)
+    check("stealth: being seen loses that one", seen.get("lost", ())[:3] == ("lost", "You were seen", False), seen)
+    check("stealth: somebody to bring out", seen.get("friend") == (["Mr Abernethy"], "professor"), seen)
+    check("stealth: the scripts ran without errors", seen.get("errors") == [] and seen["lost"][3] == [], seen)
+    check("stealth: the people of the levels are the rules' own", set(S.PEOPLE) == {"watch", "captain", "clerk", "dog"})
+    for name in ("start", "menu", "caught", "end", "lost", "jail"):
+        check(f"stealth: maker_stealth_{name}.png is drawn", busy(shot(f"maker_stealth_{name}.png")) > 10)
+
+
+def test_saves_stealth():
+    def look(game):
+        m = game.night
+        return {"stars": dict(game.stars), "index": game.index, "at": [round(m.you.x, 1), round(m.you.z, 1)],
+                "done": [t.done for t in m.tasks], "found": m.found, "kit": dict(m.kit), "took": round(game.took),
+                "ledger": game.flags.get("ledger"), "up": [q.up for q in m.guards], "seen": m.spotted}
+
+    def change(game):
+        game.stars = {"The Darts Cup": 3, "Slightly Scratched": 1, "Hymn Forty-One": 1}
+        game.go(3)
+        _stage_ready(game)
+        m = game.night
+        m.level = dict(m.level, sight=0.0)
+        t = m.tasks[0]
+        m.you.x, m.you.z = t.ax, t.az
+        t.done, m.loot[0].done, m.found, m.spotted, game.took = True, True, 1, 1, 300.0
+        m.kit["coin"], game.flags["ledger"] = 1, 9
+        m._sleep(m.guards[0])
+        m.pop_events()
+        return look(game)
+
+    _saved("lostproperty", change, look, first=6, frames=8)
+
+
+def test_editor_stealth():
+    from andopy_gui.maker import stealth
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("lostproperty", "lostproperty")
+
+    def made(d):
+        while d.made() is None or d.worker.thread.is_alive():
+            d.worker.thread.join()
+        d.made()
+
+    def show(view, g):
+        ed = g["app"].editor
+        ed.tab = ed.map_side.TAB
+        ed.map_side.sel = 4
+        ed.map_side.chosen()
+        made(ed.map_side)
+
+    def draw(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        s = d.m.site
+        x, z = d.round(0)[0]
+        seen["own"] = d.spec["guards"][0]["round"]
+        k = next(r["id"] for r in s.usable() if r["id"] != d.room_at(x, z))
+        to = s.middle(k)
+        _drag(ed, (x, z), to)                                       # the guard, to another room
+        a = d.spec["guards"][0]["round"][0]
+        seen["guard"] = math.hypot(a[0] - to[0], a[1] - to[1]) < 1.0, d.picked
+        _drag(ed, a, (s.x0 - 40, s.z0 - 40))                        # and off the map: it stays inside
+        seen["stays"] = d.room_at(*d.spec["guards"][0]["round"][0]) is not None
+        made(d)
+        g0 = d.m.guards[0]
+        a = d.spec["guards"][0]["round"][0]
+        seen["there"] = math.hypot(g0.x - a[0], g0.z - a[1]) < 1.0
+        out = next(q for q in d.m.site.doors if q.way_out and q is not d.m.site.way_in)
+        d.release(out.x, out.z, True)
+        seen["door"] = d.picked
+        d.spec["door"] = out.id
+        made(d)
+        seen["way in"] = d.m.site.way_in.id == out.id
+        x0, z0, x1, z1 = s.rooms[k]["rect"]
+        for at in ((x0 + 1, z0 + 1), (x1 - 1, z0 + 1), (x0 + 1, z1 - 1), (x1 - 1, z1 - 1), s.middle(k)):
+            d.held = False
+            d.release(*at, True)
+            if d.picked == ("room", k):
+                break
+        seen["room"] = d.picked == ("room", k)
+        d.spec["lamps"][str(k)] = False
+        d.spec["cameras"] = [k]
+        made(d)
+        seen["dark"] = d.m.site.on[k], [t.room for t in d.m.site.of("camera")] == [k]
+        seen["valid"] = proj.validate(ed.project.data)
+
+    def play(view, g):
+        g["app"].editor.play(1, here=True)
+
+    def playing(view, g):
+        game = g["app"].editor.game
+        _stage_ready(game)
+        seen["here"] = game.index, game.slot, len(game.night.site.of("camera"))
+
+    def stop(view, g):
+        g["app"].editor.game.keys.tapped.add("escape")
+
+    def back(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        seen["back"] = ed.game is None and ed.region.enabled
+        bad = {}
+        for place in ("pub", "jail", "history"):
+            d._set_place(d.spec, place)
+            made(d)
+            bad[place] = proj.validate(ed.project.data), d.wrong, d.m.site.variant
+        seen["places"] = bad
+        d.picked = "guard", 0, 0
+
+    harness.run(program("edit_stealth.py", EDIT % {"games": os.path.join(WORK, "games_stealth")}), frames=110,
+                size=(1000, 620), save={20: shot("maker_stealth_edit.png"), 40: shot("maker_stealth_edit2.png"),
+                                        106: shot("maker_stealth_edit3.png")},
+                script={5: [start], 10: [show], 22: [draw], 44: [play], 48: [playing], 60: [stop], 70: [back]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("editor stealth: a guard's dragged, and the round's laid out by hand", seen.get("own", 1) is None
+          and seen["guard"] == (True, ("guard", 0, 0)) and seen["stays"] and seen["there"], seen)
+    check("editor stealth: in by another door", seen.get("door", ("",))[0] == "door" and seen["way in"], seen)
+    check("editor stealth: a tap chooses a room, to darken and to watch", seen.get("room")
+          and seen["dark"] == (False, True), seen)
+    check("editor stealth: still valid", seen.get("valid") == [], seen)
+    check("editor stealth: Play here breaks in", seen.get("here") == (4, None, 1), seen)
+    check("editor stealth: and back", seen.get("back"), seen)
+    check("editor stealth: other buildings", all(v == ([], [], k) for k, v in seen["places"].items()), seen)
+    check("editor stealth: every place has a name", len(stealth.PLACES) == 14)
+    for name in ("maker_stealth_edit.png", "maker_stealth_edit2.png", "maker_stealth_edit3.png"):
+        check(f"editor stealth: {name} is drawn", busy(shot(name)) > 10)
+
+
 # --------------------------------------------------------------------------- gamepads (andopy_gui.gamepad)
 
 def _tactics(**battle):

@@ -86,6 +86,11 @@
                yard to put in order, a wet day without a fireman, a boat train, coal down from the snow, and the last
                train home. Its script is Buffer, the station cat, who goes where the fish is.
 
+    lostproperty  Lost Property (stealth): seven jobs (maker.stealth) for the night clerk of a lost property office: a
+               darts cup, a violin, a hymn book, a tortoise with a dog on his door, a gallery where nobody may see you,
+               somebody to bring out of a lock-up, and the auction house that sells what it finds. Its script is the
+               office's ledger.
+
     p = presets.make("village")          # a Project (not saved)
     presets.scripts("village")           # {file name: Python source} for its scripts folder
 """
@@ -102,7 +107,8 @@ NAMES = {"crypt": "Crypt Crawler", "village": "Village Quest", "skirmish": "Skir
          "lanternhook": "Lanternhook Inn", "stonewake": "Stonewake March", "tamarisk": "Tamarisk Mail",
          "kettleford": "The Kettleford Watch", "lowlight": "Lowlight Deep",
          "rookery": "Rookery Lane", "cuttlewick": "Cuttlewick Sound",
-         "pennywort": "Pennywort Waters", "marlwick": "The Marlwick Line"}
+         "pennywort": "Pennywort Waters", "marlwick": "The Marlwick Line",
+         "lostproperty": "Lost Property"}
 ABOUT = {
     "crypt": "First person: down through a crypt, a cave and a tomb. Foes, loot and keys are placed for you.",
     "village": "Third person: a valley village, a captain's quest, wolves in the hills and a crypt below.",
@@ -146,6 +152,8 @@ ABOUT = {
                  "Meet the Duchess, win the match at the fete, fish through the ice, and catch the abbey's supper.",
     "marlwick": "Railway: seven runs on the lines round Marlwick, from the first stopping train of the day to the last "
                 "one home. Fetch the milk, sort the yard, shovel your own coal, and mind the station cat.",
+    "lostproperty": "Stealth: seven nights with the clerk of a lost property office, who fetches things back for the "
+                    "people who lost them. Creep, hide, throw a penny, and put everything in the ledger.",
     "works": "Third person: a copper works half built. Link the coal drill to the furnace with belt, build "
              "more drills and furnaces, and fill the crate with bars.",
 }
@@ -1832,8 +1840,8 @@ def marlwick():
     d["about"] = ABOUT["marlwick"]
     st = proj.railway_settings(d)
     st.update(runs=[], guard="Guard Osk",
-              won_text="They've painted your name on the lamp-room door, under Buffer's. The kettle's on, the signals are "
-                       "all at danger, and nobody wants a train until morning.")
+              won_text="They've painted your name on the lamp-room door, under Buffer's. The kettle's on, the signals "
+                       "are all at danger, and nobody wants a train until morning.")
     home = [{"kind": "station", "name": "Marlwick"}, {"kind": "works", "works": "farm", "name": "Cobb's Dairy"},
             {"kind": "station", "name": "Little Hedge"}, {"kind": "yard", "name": "Marlwick Yard"},
             {"kind": "station", "name": "Tern Halt"}, {"kind": "works", "works": "cannery", "name": "Tern Cannery"}]
@@ -1863,6 +1871,85 @@ def marlwick():
         weather="cloud", ease=1.25, least=2, **line,
         intro="Everybody's asleep but the owls. Bring them all home, and don't wake them: two stars or better.")
     d["scripts"] = ["scripts/marlwick.py"]
+    return d
+
+
+LOSTPROPERTY_SCRIPT = '''"""Lost Property's script: the office's ledger, where whatever comes home is written down."""
+
+SEEN = ("Somebody saw you. Walk away as if you'd meant to.", "That's going in the ledger under Regrets.",
+        "Head down, round a corner, and count to twenty.")
+
+
+def on_start(game):
+    game.flags.setdefault("ledger", 0)
+
+
+def on_task(game, label, left):
+    game.flags["ledger"] += 1
+    if left:
+        game.say(f"In the ledger: {label}, found. {left} to go.")
+    else:
+        game.say(f"In the ledger: {label}, found. Now home, by any way out.")
+
+
+def on_found(game, label):
+    game.flags["ledger"] += 1
+    game.say(f"In the ledger: {label}. Somebody's been in about that.")
+
+
+def on_seen(game, who):
+    n = game.flags["seen"] = game.flags.get("seen", 0) + 1
+    game.say(SEEN[n % len(SEEN)])
+
+
+def on_won(game):
+    game.flags["finished"] = True
+'''
+SCRIPTS["lostproperty"] = {"lostproperty.py": LOSTPROPERTY_SCRIPT}
+
+
+def lostproperty():
+    d = proj.default_data("stealth", NAMES["lostproperty"])
+    d["about"] = ABOUT["lostproperty"]
+    st = proj.stealth_settings(d)
+    st.update(jobs=[], who="Bettany Moth", hero="coat",
+              won_text="Every shelf in the office is empty, and there's a queue at the door with cake. The ledger's "
+                       "full. You'd better start another.")
+
+    def thing(label, item="cup", do="take", room=None):
+        return {"do": do, "label": label, "item": item, "room": room}
+
+    def job(name, place, house, tasks, guards, **kw):
+        proj.new_stage(st["jobs"], proj.DEFAULTS_STEALTH_JOB, name, place=place, house=house, tasks=tasks,
+                       guards=[{"kind": q, "round": None} for q in guards], **kw)
+    job("The Darts Cup", "pub", 3, [thing("the darts cup")], ["watch"], called="The Drowsy Goose", locks=0,
+        intro="It was only lent. Keep out of the yellow light, keep low, and hold USE to take it.")
+    job("Slightly Scratched", "storage", 4, [thing("the violin", "violin")], ["watch", "watch"], locks=4, vents=2,
+        called="Hoard & Daughters", loot=["watch", "letters"],
+        intro="It's behind one of these doors. A lock takes patience; an air vent only takes elbows.")
+    job("Hymn Forty-One", "parish", 2, [thing("the old hymn book", "book", "crack")], ["watch", "clerk"],
+        called="St Wilfa's", vents=1, loot=["ring", "watch"],
+        intro="The late worker won't catch you, but will fetch somebody who does. A penny makes a good noise.")
+    job("A Tortoise Named Admiral", "biolab", 3, [thing("Admiral", "tortoise"), thing("their notes on him", do="copy")],
+        ["watch", "watch", "dog"], called="Pellworth Laboratories", seed=5, locks=2, vents=2, lockers=3, cameras=1,
+        kit={"coin": 3, "smoke": 1, "biscuit": 2}, loot=["watch", "purse"],
+        intro="Forty years in the same garden, until Tuesday. There's a dog on his door. You've brought biscuits.")
+    job("Not a Soul", "gallery", 5, [thing("the little gold figure", "idol")], ["watch", "watch"], ghost=True, dark=0.6,
+        called="The Hartnell Rooms", locks=1, vents=2, lockers=3, cameras=1, level="easy",
+        kit={"coin": 4, "mouse": 1, "jammer": 1}, loot=["ring"],
+        intro="If anybody sees you tonight, it's all been for nothing. The fuse box is a friend.")
+    job("Mr Abernethy", "jail", 2, [], ["watch", "watch", "watch"], called="The Harbour Lock-up", seed=7, locks=2,
+        vents=2, friend="Mr Abernethy", pal="professor", lockers=3, cameras=1, kit={"coin": 3, "smoke": 2, "mouse": 1},
+        loot=["watch", "purse"], intro="They found him with his own umbrella and wouldn't believe it. He walks where "
+                                       "you walk, so walk softly.")
+    job("Going, Going", "hotel", 3, [thing("the auction ledger", "book", "crack"),
+                                      thing("the list of buyers", do="copy")],
+        ["watch", "watch", "captain"], called="Skarrow's Auction Rooms", locks=2, cards=1, vents=3, lockers=4,
+        cameras=2, kit={"coin": 4, "smoke": 2, "dart": 1, "jammer": 1}, skills=["shoes"], limit=12,
+        loot=["watch", "ring", "purse", "letters"],
+        intro="Everything anybody ever lost, with a number on it. The sale's at dawn: twelve minutes. Take the book "
+              "that says where it all came from.")
+    d["scripts"] = ["scripts/lostproperty.py"]
     return d
 
 
@@ -1974,13 +2061,21 @@ AWARDS = {
                  ("tiger", "Mind the Sheep", "Whistle beasts off the line five times", "like", "quest", 5, "sheep"),
                  ("stars", "By the Book", "Win every star", "favourite", "stars", "all", ""),
                  ("won", "Name on the Door", "Finish every run", "trophy", "won", 1, "")],
+    "lostproperty": [("first", "Finders, Keepers", "Bring something home", "home", "quest", 1, "done"),
+                     ("ghost", "Nobody Here", "Finish a job without anybody ever knowing", "shield", "quest", 1,
+                      "ghost"),
+                     ("coin", "Penny Wise", "Send people to look at ten pennies", "coin", "quest", 10, "coin"),
+                     ("dog", "Who's a Good Boy", "Make friends with a guard dog", "favourite", "quest", 1, "dog"),
+                     ("found", "Every Little Thing", "Find ten little things", "bag", "quest", 10, "found"),
+                     ("stars", "A Tidy Office", "Win every star", "trophy", "stars", "all", ""),
+                     ("won", "Closing Time", "Finish every job", "book", "won", 1, "")],
 }
 
 
 def awards_of(name, data):
     """A preset's achievements, as game.json has them."""
     part, lists = data.get(data["mode"], {}), ("maps", "tracks", "levels", "tables", "missions", "trips", "battles",
-                                               "farms", "dives", "outings", "runs")
+                                               "farms", "dives", "outings", "runs", "jobs")
     stages = 3 * len(next((part[k] for k in lists if isinstance(part, dict) and part.get(k)), ()))
     return [{"id": i, "title": title, "about": about, "icon": icon, "when": when, "what": what, "secret": False,
              "goal": stages if goal == "all" else goal}
@@ -1999,7 +2094,7 @@ def make(name):
                          "lanternhook": lanternhook, "stonewake": stonewake, "tamarisk": tamarisk,
                          "kettleford": kettleford, "lowlight": lowlight,
                          "rookery": rookery, "cuttlewick": cuttlewick, "pennywort": pennywort,
-                         "marlwick": marlwick}[name]()
+                         "marlwick": marlwick, "lostproperty": lostproperty}[name]()
     data["awards"] = awards_of(name, data)
     return proj.Project(data)
 
