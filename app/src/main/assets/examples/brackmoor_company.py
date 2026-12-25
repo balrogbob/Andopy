@@ -223,8 +223,7 @@ def frustum(r):
 def scrap(what):
     """Gives a Static's or a Rig's meshes back to the graphics card: every contract makes a country of its own."""
     if what is not None:
-        for m in what.parts.values() if isinstance(what, procgen.Rig) else [m for _, m in what.meshes]:
-            m.delete()
+        what.delete()
 
 
 class Country:

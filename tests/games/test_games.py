@@ -385,7 +385,7 @@ def test_cockpits():
         sky = [((i[..., 1] > 200) & (i[..., 0] < 60) & (i[..., 2] < 60)) for i in images]
         check(f"{name}: a cab round a way to look out", 0.08 < sky[0].mean() < 0.9, sky[0].mean())
         check(f"{name}: just as steady kilometres away", (sky[0] != sky[1]).mean() < 0.01, (sky[0] != sky[1]).mean())
-        still = sum(1 for n in cab.rig.parts if n != "still")
+        still = sum(1 for n in cab.rig.names if n != "still")
         check(f"{name}: drawn in few pieces", still <= len(cab.model.meta["drives"]) + len(cab.model.meta["screens"]),
               still)
         cab.leave(cam)
@@ -8582,6 +8582,59 @@ def test_rigs_out_of_view():
             a[0] is b[0] and np.allclose(a[1], b[1]) for a, b in zip(drawn[:half], drawn[half:]))
         r.draw = real
         r.end()
+        #  in one go, or a part at a time (as a renderer with a draw of its own has it): the same picture
+        tank = procgen.Rig(procgen.build("rts/tank", "heavy", seed=3))
+        many = procgen.Rig(crowd(procgen.build("rts/tank", "heavy", seed=3), 24))
+        joint = next((j["part"] for j in rig.model.meta.get("joints", [])), None)
+        first = next(iter(tank.names))
+        cases = {"clip": lambda: rig.draw(r, procgen.yaw_matrix(0, 0, 1, 30.0), clip="walk", time=0.3),
+                 "as built": lambda: rig.draw(r, tint=(1.0, 0.5, 0.5, 1)),
+                 "hidden": lambda: rig.draw(r, clip="idle", hide=(rig.names[0], rig.names[-1])),
+                 "joint": lambda: rig.draw(r, clip="walk", time=0.5, joints={joint: 0.5} if joint else None),
+                 "turned": lambda: tank.draw(r, turn={n: 0.8 for n in tank.names if n != first}),
+                 "sixty and more": lambda: many.draw(r, scene.translate(0, 0, -8))}
+        seen["parts"], seen["alike"], seen["calls"] = len(many.names), {}, {}
+        glow = sum(q.count for q, _, _ in many._whole) // 3
+        seen["triangles"] = glow == sum(len(p.mesh.tris) for p in many.model.parts.values() if p.mesh is not None)
+        for name, what in cases.items():
+            pictures = []
+            for one in (False, True):
+                n = []
+                if one:
+                    r.draw = lambda *a, **kw: (n.append(1), real(*a, **kw))
+                else:
+                    r.draw_parts = lambda *a, q=r.draw_parts: (n.append(1), q(*a))
+                pictures.append(render(cam, lambda _: what(), (160, 90)).astype(int))
+                seen["calls"].setdefault(name, []).append(len(n))
+                for k in ("draw", "draw_parts"):
+                    r.__dict__.pop(k, None)
+            a, b = pictures
+            seen["alike"][name] = float((np.abs(a - b).max(-1) > 24).mean()), float((a != a[0, 0]).any(-1).mean())
+
+    def render(cam, draw, size):
+        target = scene.RenderTarget(*size)
+        with target:
+            scene.clear((0.0, 1.0, 0.0, 1.0))
+            r = procgen.renderer()
+            r.begin(cam, types.SimpleNamespace(aspect=size[0] / size[1]))
+            draw(r)
+            r.end()
+            return np.asarray(target.read_pixels())[..., :3].copy()
+
+    def crowd(model, n):
+        """n of a model as one, side by side, every part its own."""
+        import copy
+        out = copy.copy(model)
+        out.parts = {}
+        for k in range(n):
+            for name, p in model.parts.items():
+                q = copy.copy(p)
+                if p.parent is None:
+                    q.offset = (p.offset[0] + (k % 6 - 2.5) * 4.0, p.offset[1], p.offset[2] - k // 6 * 5.0)
+                else:
+                    q.parent = f"{p.parent}_{k}"
+                out.parts[f"{name}_{k}"] = q
+        return out
     path = os.path.join(harness.OUT, "rigs.py")
     with open(path, "w") as f:
         f.write("from andopy_gui import gl\nview = gl.window('Rigs')\ngl.run(view, lambda f: None)\n")
@@ -8590,6 +8643,11 @@ def test_rigs_out_of_view():
         seen[k] for k in ("ahead", "edge", "here", "giant aside")), seen)
     check("rigs: not drawn out of view", not any(seen[k] for k in ("behind", "aside", "far")), seen)
     check("rigs: a clip's kept matrices are those of its frame", seen["same"])
+    check("rigs: more parts than fit in one go", seen["parts"] > procgen.PLACES and seen["triangles"], seen)
+    check("rigs: one draw a figure", all(v[0] == 1 for k, v in seen["calls"].items() if k != "sixty and more")
+          and seen["calls"]["sixty and more"][0] == 2 and all(v[1] > 2 for v in seen["calls"].values()), seen)
+    check("rigs: in one go they look as they do a part at a time", all(
+        a < 0.004 and b > 0.005 for a, b in seen["alike"].values()), seen["alike"])
 
 
 def test_pack():

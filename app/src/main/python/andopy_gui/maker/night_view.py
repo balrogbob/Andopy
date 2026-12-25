@@ -224,8 +224,7 @@ class House:
     def close(self):
         for q in (self.still, self.doors):
             if q is not None:
-                for mesh in q.parts.values() if isinstance(q, procgen.Rig) else [x for _, x in q.meshes]:
-                    mesh.delete()
+                q.delete()
 
     def look(self, k):
         """Brings the maps of what's lit and what's seen up to date (k: how much of the way, 0..1)."""

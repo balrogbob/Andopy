@@ -161,15 +161,17 @@ layout(location = 0) in vec3 position;
 layout(location = 1) in vec3 normal;
 layout(location = 2) in vec2 uv;
 layout(location = 3) in vec4 color;
-uniform mat4 model, view, projection;
+""" + procgen.PLACED + """
+uniform mat4 view, projection;
 out vec3 v_normal;
 out highp vec3 v_world;
 out vec2 v_uv;
 out float v_lit;
 void main() {
-    vec4 world = model * vec4(position, 1.0);
+    mat4 at = placed();
+    vec4 world = at * vec4(position, 1.0);
     v_world = world.xyz;
-    v_normal = mat3(model) * normal;
+    v_normal = mat3(at) * normal;
     v_uv = uv;
     v_lit = color.a;
     gl_Position = projection * view * world;
@@ -826,7 +828,7 @@ class Hall:
 
     def step(self, dt, at):
         for d in self.meta["doors"]:
-            if d["part"] not in self.rig.parts:
+            if d["part"] not in self.rig.names:
                 continue
             x, y, z = d["pos"]
             near = [at] if at is not None else []

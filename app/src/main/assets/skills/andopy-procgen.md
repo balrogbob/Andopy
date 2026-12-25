@@ -413,7 +413,7 @@ gl.run(view, draw)
   `procgen.Static.copies(model, matrices)` does it with numpy for many copies of one model (hundreds of
   trees in milliseconds); keep one per stretch of ground and leave out those behind the camera (`bounds`).
   `procgen.Static.many([(model, matrices), ...])` is for many copies of several, still one mesh per atlas.
-- `procgen.Rig(model)`: one mesh per part, so parts move. `rig.draw(r, matrix, clip="walk", time=t)`
+- `procgen.Rig(model)`: parts that move, all drawn in one go. `rig.draw(r, matrix, clip="walk", time=t)`
   plays a clip; `joints={"leaf": -1.5}` moves parts along the model's joints (door leaves, chest lids,
   spikes); `turn={"turret": radians}` turns a part about its y axis. Share one Rig between many
   characters of the same look and draw it at each one's matrix.

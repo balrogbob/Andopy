@@ -630,8 +630,7 @@ class Fight:
         self.figures.clear()
         ours = {looks_like(*who) for who in self.company()}
         for k in [k for k in RIGS if k not in ours]:
-            for m in RIGS.pop(k).parts.values():
-                m.delete()
+            RIGS.pop(k).delete()
 
     def lay_out(self, b, sky="auto", weather="auto"):
         """Makes everything a battle needs, a piece at a time: yields (how far, what)."""
