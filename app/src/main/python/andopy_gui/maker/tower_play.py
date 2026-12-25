@@ -220,7 +220,8 @@ class Defence(stages.Stages):
                     p.order(["sum", self._sum(), self.speed])
         waiting = self.due + sum(o[1][1] for o in p.orders if o[0] == 0 and isinstance(o[1], list) and o[1][0] == "t")
         self.run += dt * self.speed / self.TICK * (1.0 if waiting < 8 * self.speed else 1.4)
-        self._follow(int(self.run))
+        behind = waiting - int(45 * self.speed)              # a device too slow to keep up skips ahead, and stays close
+        self._follow(max(int(self.run), behind // 3))
         self.run %= 1.0
 
     def _follow(self, ticks=None):

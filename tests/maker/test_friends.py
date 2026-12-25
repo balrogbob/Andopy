@@ -182,7 +182,8 @@ def play_tower(game, seen, me):
     yield from until(lambda: b.wave >= 1 and len(b.creeps) > 1, 20)
     if me:
         b.gold += 500                                       # astray: it's put right from the host's
-        yield from until(lambda: b.gold < 500, 10)
+        slow = lambda: time.sleep(0.4) or b.gold < 500      # (and it's a slow device, at two frames a second)
+        yield from until(slow, 40)
         seen["mended"] = b.gold
     t = next(t for t in b.towers if t["pos"] == tuple(pads[0]))
     game.sel = t
@@ -262,9 +263,14 @@ def play_trouble(game, seen, me):
         game.party.to_lobby()
         return
     yield from until(lambda: party.here == [0], 40)
+    if game.state in ("cleared", "dead"):                   # (nonsense can come out as "I've walked out of the exit",
+        seen["after"] = game.state                          # which ends a level: the host presses the button under it)
+        game.company.order("begin", game._next if game.state == "cleared" else game.index)
+        yield from until(lambda: game.state == "play", 60)
     seen["alone"], was = [game.together, list(party.here)], moved(game)
     yield from until(lambda: False, 2.0)
     seen["on"] = moved(game) > was
+    seen["state"] = getattr(game, "state", None)
 
 
 def tell(game, word):
