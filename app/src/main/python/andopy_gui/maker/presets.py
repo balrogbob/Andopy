@@ -66,6 +66,10 @@
                hand, a rescue in the woods, a mill to hold, siege engines in the snow, a crypt to take, and a robber
                king with a map and a guard of his own. Its script brings help and trouble in the middle of a fight.
 
+    lowlight   Lowlight Deep (third person): a research base on the sea floor (walkable/seabase), glass tunnels and
+               all, whose lamps have gone out. Reset its three breakers for the commander, then take the
+               submarine at the dock to a colony that has stopped answering. The sea outside is maker.seafloor.
+
     p = presets.make("village")          # a Project (not saved)
     presets.scripts("village")           # {file name: Python source} for its scripts folder
 """
@@ -80,7 +84,7 @@ NAMES = {"crypt": "Crypt Crawler", "village": "Village Quest", "skirmish": "Skir
          "hollowstar": "Hollowstar Run", "farhaul": "Farhaul Traders", "starling": "Starling Gate",
          "larkspur": "Larkspur Cup", "thistledown": "Thistledown Trail",
          "lanternhook": "Lanternhook Inn", "stonewake": "Stonewake March", "tamarisk": "Tamarisk Mail",
-         "kettleford": "The Kettleford Watch"}
+         "kettleford": "The Kettleford Watch", "lowlight": "Lowlight Deep"}
 ABOUT = {
     "crypt": "First person: down through a crypt, a cave and a tomb. Foes, loot and keys are placed for you.",
     "village": "Third person: a valley village, a captain's quest, wolves in the hills and a crypt below.",
@@ -114,6 +118,8 @@ ABOUT = {
                 "fly a rescue in rough weather and land on strips no longer than they need to be.",
     "kettleford": "Tactics: six turn-based battles for a village watch, from the ford to a robber king's own hall. Use "
                   "the high ground, burn the brush, shove them in the river, and bring everybody home.",
+    "lowlight": "Third person: a base on the sea floor with its power out. Reset the breakers, meet the crew, and "
+                "take the submarine to a colony that has stopped answering.",
     "works": "Third person: a copper works half built. Link the coal drill to the furnace with belt, build "
              "more drills and furnaces, and fill the crate with bars.",
 }
@@ -181,6 +187,15 @@ def village():
        props={"role": "villager", "generated": False,
               "lines": ["Mind the hills, stranger. The wolves come down at dusk.",
                         "The captain's by the road. He'll want a word."]})
+    _e(vale, "npc", (-4.5, 0, 6.5), "start", name="Village child", yaw=150,
+       model={"asset": "characters/children", "variant": "village", "seed": 3},
+       props={"role": "child", "generated": False,
+              "lines": ["Are you a real knight? Really real?", "I'm not allowed near the crypt. Nobody is."]})
+    _e(vale, "npc", (-5.5, 0, 5.0), "start", name="Village elder", yaw=120,
+       model={"asset": "characters/elders", "variant": "village_elder", "seed": 2},
+       props={"role": "elder", "generated": False,
+              "lines": ["Wolves, a crypt and now a knight. It's like when I was young.",
+                        "The steps down are past the well. Take a light."]})
     _e(vale, "npc", (5.5, 0, -3.5), "start", name="Smith", yaw=230,
        model={"asset": "characters/fantasy", "variant": "blacksmith", "seed": 5},
        props={"role": "blacksmith", "generated": True, "shop": True})
@@ -344,6 +359,48 @@ def contact(race=None, era=None, world=None):
     return d
 
 
+def lowlight():
+    d = proj.default_data("third_person", NAMES["lowlight"])
+    d["about"] = ABOUT["lowlight"]
+    d["player"]["model"] = {"asset": "characters/undersea", "variant": "engineer", "seed": 4}
+    d["player"].update(health=110, speed=4.2)
+    d["player"]["attack"].update(kind="bolt", damage=14, rate=0.45, range=24.0)
+    d["player"]["viewmodel"] = None
+    d["loot"].update(era="scifi", drop_chance=0.3, start={"role": "pistol", "era": "scifi", "rarity": "common"})
+    base = proj.new_level("Lowlight Station", "walkable/seabase", "research", 1, {"hull": "orange"})
+    base["encounters"]["on"] = False
+    base["goal"] = "exit"
+
+    def crew(name, variant, seed, anchor, pos, yaw, script="", **props):
+        _e(base, "npc", pos, anchor, script, name=name, yaw=yaw,
+           model={"asset": "characters/undersea", "variant": variant, "seed": seed},
+           props={"role": variant, "generated": False, **props})
+    crew("Commander Marrow", "commander", 3, "start", (-3.0, 0, 0.0), 90, "lowlight.py:Commander")
+    crew("Pell, marine scientist", "marine_scientist", 2, "spot:moon_pool:0", (2.4, 0, 0.5), 200,
+         lines=["Mind the edge. The pool's the only door down here that's always open.",
+                "Palewater's lamps went out a week ago. Then ours did. I don't believe in that sort of luck."])
+    crew("Osk, diver", "research_diver", 5, "spot:moon_pool:0", (-2.6, 0, 1.0), 150,
+         lines=["I've been out along the pipeline. Nothing wrong with it. It's the breakers in here that tripped.",
+                "One's in the laboratory, one's down by the generators, and one's here by the pool."])
+    crew("Dorrit, cook", "cook", 1, "spot:entrance:0", (-14.0, 0, 0.5), 0,
+         lines=["No power, no stove. It's cold kelp for everybody until somebody sees to it.",
+                "They grow the best tomatoes in the sea at Palewater. Grew."])
+    for k, (anchor, pos) in enumerate((("spot:work:0", (0.8, 0, 0.0)), ("spot:work:2", (0.8, 0, 0.0)),
+                                       ("spot:moon_pool:0", (0.0, 0, 5.6)))):
+        _e(base, "prop", pos, anchor, "lowlight.py:Breaker", name="Breaker",
+           model={"asset": "undersea/equipment", "variant": "battery", "seed": k})
+        _e(base, "light", (pos[0], 1.6, pos[2]), anchor, name=f"Breaker light {k + 1}", model=None,
+           props={"color": [1.2, 0.5, 0.3], "range": 5.0})
+    _e(base, "exit", (0.0, 0, 0.0), "spot:hatch:1", "lowlight.py:Submarine", name="Submarine hatch", model=None,
+       props={"to": "next"})
+    dead = proj.new_level("Palewater Colony", "walkable/seabase", "derelict", 3)
+    dead["encounters"].update(level=2, density=0.55)
+    dead["goal"] = "objectives"
+    d["levels"] = [base, dead]
+    d["scripts"] = ["scripts/lowlight.py"]
+    return d
+
+
 SCRIPTS = {
     "crypt": {"crypt.py": '''"""Crypt Crawler's scripts: a healing shrine, and a word at the start of each level.
 
@@ -490,6 +547,75 @@ def on_start(game):
 def on_level(game, level):
     if level.name == "The dead station":
         game.say("The station is dark and cold. Something here still sings.")
+'''},
+    "lowlight": {"lowlight.py": '''"""Lowlight Deep's scripts: the commander's job, the three breakers, and the submarine.
+
+game.level.outside (maker.seafloor) is the sea you can see through the glass: its shoals, its weed and its light.
+"""
+from andopy_gui import maker
+
+BREAKERS = 3
+
+
+def done(game):
+    return game.flags.get("breakers", 0)
+
+
+class Commander(maker.Npc):
+    """Asks for the breakers to be reset, then opens the submarine's hatch."""
+
+    def use(self, by):
+        flags = self.game.flags
+        if done(self.game) < BREAKERS:
+            flags["asked"] = True
+            left = BREAKERS - done(self.game)
+            self.talk(f"We're on lamps and good manners down here. {left} breaker{'s' * (left != 1)} to reset: they're "
+                      "the ones with the red lights. Then we can charge the submarine.")
+        elif not flags.get("sub"):
+            flags["sub"] = True
+            self.game.give(gold=40)
+            self.game.play("level_up")
+            self.talk("There she goes. Listen to those pumps! The submarine's charged, at the dock on the far side. "
+                      "Go and see why Palewater doesn't answer. Take that pistol with you.")
+        else:
+            self.talk("The dock's straight through the hub and out the other side. Come back in one piece.")
+
+
+class Breaker(maker.Prop):
+    """Resets with USE, once."""
+
+    def start(self):
+        self.set = False
+
+    def use(self, by):
+        if self.set:
+            self.say("It's humming nicely.")
+            return
+        self.set = True
+        n = self.game.flags["breakers"] = done(self.game) + 1
+        self.game.play("ui_confirm")
+        self.game.effect("sparks", self.pos + (0, 1.0, 0), size=1.0, color=(0.6, 0.9, 1.0, 1.0))
+        self.say(f"The breaker thumps home. {n} of {BREAKERS}." if n < BREAKERS else
+                 "The last one! The lamps come up. Tell the commander, by the airlock.")
+
+
+class Submarine(maker.Exit):
+    """Leaves once the commander has said so."""
+
+    def touched(self, by):
+        if self.game.flags.get("sub"):
+            super().touched(by)
+        elif done(self.game) < BREAKERS:
+            self.say("The submarine's batteries are flat. The breakers have to be reset first.", every=4.0)
+        else:
+            self.say("It's charging. The commander has the key.", every=4.0)
+
+
+def on_level(game, level):
+    if level.name == "Palewater Colony":
+        game.say("The hull ticks. The tunnels are green with weed, and something is moving in them.")
+    else:
+        game.say("Lowlight Station, and the lamps are out. Talk to the commander (USE / F).")
 '''},
     "whiteout": {"whiteout.py": '''"""Whiteout's scripts: the relay beacon, and what the cold says.
 
@@ -1437,6 +1563,9 @@ AWARDS = {
     "contact": [_FIRST, ("kills", "Hostile Fauna", "Bring down 20 creatures", "danger", "kill", 20, ""),
                 ("gold", "Local Currency", "Hold 100 gold", "gold", "gold", 100, ""),
                 ("won", "First Contact", "See it through", "trophy", "won", 1, "")],
+    "lowlight": [("lamps", "Let There Be Lamps", "Reset the breakers", "torch", "flag", 1, "sub"),
+                 ("kills", "Something in the Tunnels", "Bring down 15 foes", "danger", "kill", 15, ""),
+                 ("won", "Up for Air", "See it through", "trophy", "won", 1, "")],
     "frontier": [_FIRST, ("kills", "Long Way from Home", "Bring down 20 foes", "danger", "kill", 20, ""),
                  ("won", "Flight Clearance", "See it through", "trophy", "won", 1, "")],
     "whiteout": [_FIRST, ("kills", "Teeth in the Snow", "Bring down 10 foes", "danger", "kill", 10, ""),
@@ -1525,7 +1654,7 @@ def make(name):
                          "hollowstar": hollowstar, "farhaul": farhaul, "starling": starling,
                          "larkspur": larkspur, "thistledown": thistledown,
                          "lanternhook": lanternhook, "stonewake": stonewake, "tamarisk": tamarisk,
-                         "kettleford": kettleford}[name]()
+                         "kettleford": kettleford, "lowlight": lowlight}[name]()
     data["awards"] = awards_of(name, data)
     return proj.Project(data)
 

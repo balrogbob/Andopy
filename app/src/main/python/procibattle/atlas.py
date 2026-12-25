@@ -635,6 +635,37 @@ BEAST_SLOTS = [
     "rock", "moss", "ice",  # shared: golems
 ]
 FOLK_SLOTS += BEAST_SLOTS
+
+# people of every age, their everyday clothes and hero suits (peopletex.py)
+AGE_FACES = ["face_child", "face_child_smile", "face_child_stylized", "face_child_stylized_smile",
+             "face_elder", "face_elder_smile", "face_elder_stylized", "face_elder_stylized_smile",
+             "face_elder_chibi", "face_elder_chibi_happy"]
+EMBLEMS = ["emblem_wave", "emblem_sunrise", "emblem_comet", "emblem_leaf", "emblem_peak", "emblem_hive",
+           "emblem_orbit", "emblem_flame"]
+PRINTS = ["print_rocket", "print_flower", "print_dino", "print_rainbow"]
+PEOPLE_SLOTS = AGE_FACES + EMBLEMS + PRINTS + [
+    "cloth_pink", "cloth_lilac", "cloth_mint", "jersey_navy", "jersey_red", "polka", "floral", "cloth_check",
+    "denim_light", "denim_black", "puffer", "oilskin", "fleece", "sequins", "leather_tan",
+    "hero_red", "hero_blue", "hero_green", "hero_gold", "hero_purple", "hero_black", "hero_white", "hero_orange",
+    "hero_teal", "hero_silver", "hero_scale",
+]
+FOLK_SLOTS += PEOPLE_SLOTS
+PEOPLE_COLOURS = {
+    "emblem_wave": (90, 200, 230), "emblem_sunrise": (250, 190, 60), "emblem_comet": (240, 240, 250),
+    "emblem_leaf": (120, 210, 90), "emblem_peak": (230, 230, 236), "emblem_hive": (240, 180, 40),
+    "emblem_orbit": (230, 150, 240), "emblem_flame": (250, 120, 40),
+    "print_rocket": (220, 70, 60), "print_flower": (250, 200, 70), "print_dino": (80, 170, 90),
+    "print_rainbow": (230, 110, 90),
+    "cloth_pink": (226, 140, 164), "cloth_lilac": (172, 150, 206), "cloth_mint": (150, 208, 180),
+    "jersey_navy": (140, 146, 166), "jersey_red": (206, 140, 134), "polka": (70, 90, 150),
+    "floral": (232, 214, 200), "cloth_check": (150, 180, 210), "denim_light": (120, 152, 192),
+    "denim_black": (46, 48, 56), "puffer": (190, 70, 50), "oilskin": (240, 196, 40), "fleece": (120, 142, 150),
+    "sequins": (170, 60, 110), "leather_tan": (166, 112, 66),
+    "hero_red": (190, 34, 44), "hero_blue": (36, 74, 176), "hero_green": (30, 130, 80), "hero_gold": (226, 172, 44),
+    "hero_purple": (100, 50, 150), "hero_black": (34, 36, 44), "hero_white": (226, 228, 234),
+    "hero_orange": (224, 104, 34), "hero_teal": (24, 140, 150), "hero_silver": (160, 168, 180),
+    "hero_scale": (60, 70, 96),
+}
 BEAST_COLOURS = {
     "fur_grey": (128, 124, 118), "fur_black": (40, 36, 34), "fur_white": (226, 222, 212),
     "fur_tawny": (180, 132, 76), "fur_dark": (82, 60, 44), "hide": (120, 96, 80), "hide_grey": (110, 112, 108),
@@ -649,7 +680,9 @@ BEAST_COLOURS = {
 SKINS = ["skin_pale", "skin_light", "skin_tan", "skin_olive", "skin_brown", "skin_deep"]
 HAIRS = ["hair_black", "hair_brown", "hair_auburn", "hair_blonde", "hair_red", "hair_grey", "hair_white",
          "hair_blue", "hair_pink"]
-FACES = ["face_real", "face_real_stern", "face_stylized", "face_stylized_smile", "face_chibi", "face_chibi_happy"]
+FACES = ["face_real", "face_real_stern", "face_stylized", "face_stylized_smile", "face_chibi",
+         "face_chibi_happy"] + AGE_FACES
+PEOPLE_COLOURS.update({k: (58, 42, 34) for k in AGE_FACES})
 
 FOLK_COLOURS = {
     "skin_pale": (240, 206, 186), "skin_light": (226, 180, 146), "skin_tan": (200, 150, 110),
@@ -686,20 +719,22 @@ FOLK_COLOURS = {
 def _folk_colours():
     out = {}
     for src in (FIXED_COLOURS, URBAN_COLOURS, KITBASH_COLOURS, RUSTIC_COLOURS, WILDS_COLOURS, NEON_COLOURS,
-                FOLK_COLOURS, BEAST_COLOURS):
+                FOLK_COLOURS, BEAST_COLOURS, PEOPLE_COLOURS):
         out.update({k: v for k, v in src.items() if k in FOLK_SLOTS})
     return out
 
 
 FOLK = register_layout(Layout(
-    "folk", FOLK_SLOTS, 8, 20, _folk_colours(),
+    "folk", FOLK_SLOTS, 8, 26, _folk_colours(),
     unlit={"glow", "fire", "rune_glow", "neon_cyan", "neon_pink", "light_strip", "screen", "blade_glow",
            "magic_blue", "magic_purple", "magic_green", "visor", "eye_glow", "ecto"},
     graphic={"screen", "plaid", "pinstripe", "camo_cloth", "hi_vis", "tech_suit", "trim_gold", "trim_silver",
              "chainmail", "blade", "pages", "book_red", "book_blue", "book_brown", "coin", "crest_red", "crest_blue",
              "badge", "star_badge", "medic_cross", "parchment", "panel_dark", "scales_green", "scales_red",
-             "scales_black", "scales_gold", "chitin_red", "feathers", "eye_red", "eye_yellow"} | set(FACES),
-    cutout=set(FACES)))
+             "scales_black", "scales_gold", "chitin_red", "feathers", "eye_red", "eye_yellow", "jersey_navy",
+             "jersey_red", "polka",
+             "floral", "cloth_check", "puffer", "sequins", "hero_scale"} | set(FACES + EMBLEMS + PRINTS),
+    cutout=set(FACES + EMBLEMS + PRINTS)))
 
 
 # --------------------------------------------------------------------------- dungeons
@@ -2316,6 +2351,105 @@ HANGAR = register_layout(Layout(
              "joint_cap", "sensor_eye", "reactor_core", "grate"}))
 
 
+# --------------------------------------------------------------------------- farm (the farming kit)
+
+FARM_SHARED = [
+    "metal", "gunmetal", "steel", "chrome", "glass", "rubber", "hydraulic", "hazard", "tread_plate", "grate", "grille",
+    "gauge_face", "headlamp", "tail_lamp", "lamp_white", "lamp_red", "lamp_amber", "brushed_alu", "exhaust_pipe",
+    "seat_vinyl", "leather", "grip_rubber", "paint_black", "paint_yellow", "white_paint", "plastic_black",
+    "plastic_grey",
+    "plastic_blue", "rust", "iron", "brass", "galvanised", "corrugated_alu", "corrugated_rust", "tank_silver", "planks",
+    "oak", "dark_wood", "canvas", "tarp_blue", "rope", "chainlink", "concrete", "grass", "dirt", "leaves", "water",
+    "crate", "sacks", "screen", "mud_flap",
+]
+
+# the farming kit's own (farmtex.py)
+FARM_COLOURS = {
+    "farm_green": (42, 112, 52), "farm_red": (176, 34, 30), "farm_blue": (38, 84, 156), "farm_yellow": (232, 182, 34),
+    "farm_cream": (228, 218, 190), "farm_grey": (126, 132, 134),
+    "cab_glass": (92, 116, 126), "slow_triangle": (220, 80, 34), "tyre_lug": (48, 47, 46), "track_belt": (44, 44, 44),
+    "disc_steel": (168, 170, 172), "share_steel": (176, 178, 180), "tine_steel": (78, 74, 72),
+    "auger_flight": (130, 132, 130), "sieve_plate": (170, 172, 172),
+    "bin_ribbed": (196, 200, 202), "milk_steel": (212, 216, 218), "poly_film": (220, 230, 224),
+    "bale_wrap": (166, 200, 168), "shade_net": (48, 92, 62),
+    "straw_side": (214, 182, 108), "straw_end": (212, 180, 106), "grain_heap": (214, 166, 88),
+    "maize_heap": (240, 184, 56), "root_heap": (168, 126, 98), "silage": (134, 130, 66), "slurry": (70, 58, 42),
+    "wheat_top": (218, 182, 92), "wheat_side": (204, 168, 84), "green_corn": (96, 142, 58),
+    "corn_blade": (78, 128, 52), "corn_kernels_row": (242, 192, 62), "sunflower": (246, 190, 30),
+    "rape_bloom": (238, 212, 40), "beet_leaf": (62, 114, 54), "cabbage_crop": (112, 156, 132),
+    "vine_leaf": (84, 126, 50),
+    "soil_ploughed": (104, 76, 54), "soil_ridged": (118, 88, 62), "soil_drilled": (134, 104, 74),
+    "stubble": (206, 176, 108), "ley_grass": (104, 146, 62), "yard_mud": (104, 88, 68), "straw_bed": (214, 184, 114),
+    "slat_floor": (150, 146, 138), "cow_mat": (50, 50, 52), "puddle": (96, 100, 98),
+}
+
+FARM_SLOTS = FARM_SHARED + list(FARM_COLOURS)
+
+
+def _shared_colours(shared, own):
+    out = {}
+    for lay in LAYOUTS.values():
+        out.update({k: v for k, v in lay.colours.items() if k in shared and k not in out})
+    out.update(own)
+    return out
+
+
+FARM = register_layout(Layout(
+    "farm", FARM_SLOTS, 8, 13, _shared_colours(FARM_SHARED, FARM_COLOURS),
+    unlit={"lamp_white", "lamp_red", "lamp_amber", "headlamp", "tail_lamp", "screen"},
+    graphic={"hazard", "slow_triangle", "headlamp", "tail_lamp", "gauge_face", "grille", "cab_glass", "sunflower",
+             "straw_end", "disc_steel", "mud_flap", "corn_kernels_row"},
+    cutout={"chainlink"}))
+
+
+# --------------------------------------------------------------------------- undersea (the undersea kit)
+
+UNDERSEA_SHARED = [
+    "metal", "gunmetal", "steel", "chrome", "brass", "glass", "rubber", "hydraulic", "hazard", "tread_plate",
+    "grate_floor", "rust", "galvanised", "concrete", "white_paint", "paint_yellow", "paint_orange", "paint_red",
+    "paint_black", "plastic_black", "plastic_grey", "plastic_blue", "tank_silver", "cable", "rope", "canvas",
+    "tarp_blue", "crate", "container_blue", "container_red", "container_green", "bone", "iron", "seat_vinyl",
+    "lamp_white", "lamp_red", "lamp_green", "lamp_amber", "light_panel", "glow", "screen", "space_console",
+    "radar_screen", "reactor_glow", "pipe_run", "bulkhead", "bulkhead_dark", "space_floor", "airlock_door",
+    "hull_plate", "hull_plate_dark", "porthole", "leaves", "dirt", "grass", "water",
+    # the coast's, so that its reefs, weed and fish can live here
+    "rock", "sand", "seabed", "pebbles", "barnacle", "shell", "pearl", "starfish", "urchin", "octopus", "char",
+    "coral_red", "coral_pink", "coral_orange", "coral_purple", "coral_yellow", "brain_coral", "sponge", "anemone",
+    "kelp", "seagrass", "seaweed_red", "scales_silver", "scales_blue", "scales_gold", "scales_green", "scales_red",
+    "clown_stripes", "reef_stripes", "fish_belly", "fin", "fish_eye", "jelly", "jelly_glow",
+]
+
+# the undersea kit's own (undertex.py)
+UNDERSEA_COLOURS = {
+    "base_white": (224, 230, 230), "base_orange": (226, 116, 44), "base_yellow": (236, 190, 52),
+    "base_teal": (52, 122, 128), "base_dark": (64, 74, 82), "base_overgrown": (130, 142, 126),
+    "dome_pane": (206, 214, 214), "tunnel_glass": (198, 208, 210), "acrylic": (70, 138, 156),
+    "hull_window": (200, 190, 160), "lit_window": (240, 200, 130), "wheel_hatch": (168, 178, 182),
+    "moon_pool": (60, 190, 196), "buoyancy_foam": (238, 180, 48), "ballast_block": (128, 130, 120),
+    "zinc": (160, 164, 166),
+    "neoprene": (38, 42, 46), "blade_white": (222, 226, 224), "growth_lamp": (220, 100, 190),
+    "flood_lamp": (255, 250, 228), "sonar_face": (60, 62, 64),
+    "abyss_silt": (118, 112, 100), "nodule_bed": (84, 78, 72), "pillow_basalt": (74, 76, 80), "cut_ore": (112, 98, 82),
+    "vent_chimney": (92, 80, 72), "vent_mat": (226, 180, 110), "worm_plume": (206, 44, 48),
+    "worm_tube": (226, 220, 204),
+    "black_smoke": (56, 56, 60),
+    "fish_net": (92, 128, 110), "oyster_tray": (150, 146, 136), "kelp_line": (108, 114, 42),
+}
+
+UNDERSEA_SLOTS = UNDERSEA_SHARED + list(UNDERSEA_COLOURS)
+
+UNDERSEA = register_layout(Layout(
+    "undersea", UNDERSEA_SLOTS, 8, 17, _shared_colours(UNDERSEA_SHARED, UNDERSEA_COLOURS),
+    unlit={"lamp_white", "lamp_red", "lamp_green", "lamp_amber", "light_panel", "glow", "screen", "space_console",
+           "radar_screen", "reactor_glow", "jelly_glow", "lit_window", "moon_pool", "growth_lamp", "flood_lamp"},
+    graphic={"hazard", "tread_plate", "grate_floor", "container_blue", "container_red", "container_green", "crate",
+             "bulkhead", "bulkhead_dark", "pipe_run", "airlock_door", "space_floor", "hull_plate", "porthole",
+             "space_console", "radar_screen", "light_panel", "brain_coral", "starfish", "clown_stripes",
+             "reef_stripes", "fish_eye", "shell", "wheel_hatch", "lit_window", "hull_window", "acrylic",
+             "dome_pane", "tunnel_glass", "worm_plume"},
+    cutout={"dome_pane", "tunnel_glass", "fish_net"}))
+
+
 # --------------------------------------------------------------------------- pagoda (East Asian-inspired temples and gardens)
 
 # shared with the other layouts (painted the same way)
@@ -2609,3 +2743,23 @@ COCKPIT = register_layout(Layout(
              "dash_vent", "lens_red", "lens_green", "lens_amber", "lens_blue", "screen_map", "screen_engine",
              "screen_target", "screen_status", "screen_sounder", "screen_flight", "radar_screen", "chart_screen",
              "sea_chart", "star_chart"}))
+
+
+# --------------------------------------------------------------------------- seabase (walkable undersea bases)
+
+# the ship atlas's rooms and furniture without what only ships carry outside, and the undersea kit's hulls
+_SEABASE_LESS = {"ship_names", "space_decal", "tail_codes", "envelope", "runway", "sailcloth", "hull_planks",
+                 "deck_teak", "insignia"}
+SEABASE_NEW = ["base_white", "base_orange", "base_yellow", "base_teal", "base_dark", "base_overgrown", "tunnel_glass",
+               "dome_pane", "acrylic", "moon_pool", "ballast_block", "abyss_silt", "wheel_hatch", "neoprene",
+               "flood_lamp",
+               "growth_lamp", "tank_silver"]
+SEABASE_SLOTS = [s for s in SHIP_SLOTS if s not in _SEABASE_LESS and s not in SEABASE_NEW] + SEABASE_NEW
+
+SEABASE = register_layout(Layout(
+    "seabase", SEABASE_SLOTS, 8, 17,
+    dict({k: v for k, v in SHIP.colours.items() if k in SEABASE_SLOTS},
+         **{k: UNDERSEA.colours[k] for k in SEABASE_NEW}),
+    unlit=(set(SHIP.unlit) | {"moon_pool", "flood_lamp", "growth_lamp"}) & set(SEABASE_SLOTS),
+    graphic=(set(SHIP.graphic) | {k for k in SEABASE_NEW if k in UNDERSEA.graphic}) & set(SEABASE_SLOTS),
+    cutout={"broken_glass", "tunnel_glass", "dome_pane"}))

@@ -21,6 +21,7 @@ import numpy as np
 
 from andopy_gui import procgen
 from andopy_gui.maker import project as proj
+from andopy_gui.maker import seafloor
 
 FINE = 0.25         # metres: the walk grid's cells (a big level's are twice that)
 BIG = 80.0          # metres: a level wider than this gets a coarser walk grid (faster to make)
@@ -206,6 +207,7 @@ class Level:
     [(pos, colour, range)], outdoor, dark, start (position as a numpy array, heading in degrees).
 
     Headings, here and on entities, are degrees about y with 0 facing +z (models face +z as built)."""
+    outside = None   # maker.seafloor's sea floor, round an underwater base
     liquid = None    # maker.climate's liquid(x, z): None, or ("ice" | "thin" | "water", level)
 
     step_up = STEP_UP   # metres a walker steps up or down in one move
@@ -468,5 +470,8 @@ def build(spec, team="blue"):
     data, grid = pack(model, spec)
     yield 0.8, "Making the meshes"
     level = Level(spec, model, data, grid, team)
+    if seafloor.wanted(gen["asset"]):
+        yield 0.92, "Letting the sea in, outside"
+        level.outside = seafloor.Seafloor(model, gen.get("seed", 0))
     yield 1.0, "Ready"
     return level

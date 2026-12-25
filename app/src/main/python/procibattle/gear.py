@@ -35,7 +35,8 @@ ERA_ALIASES = {
     "roads": "modern", "mall": "modern", "school": "modern", "sports": "modern", "emergency": "modern",
     "construction": "modern", "interiors": "modern", "walkable": "modern", "rts": "modern", "kitbash": "modern",
     "megablock": "cyber", "space": "scifi", "ship": "scifi", "spaceship": "scifi", "orbital": "scifi",
-    "fleet": "scifi", "landing": "scifi", "alien": "scifi",
+    "fleet": "scifi", "landing": "scifi", "alien": "scifi", "undersea": "scifi", "seabase": "scifi",
+    "farming": "modern",
     # the settings of procibattle.regioneras
     "norse": "fantasy", "classical": "fantasy", "eastern": "fantasy", "bazaar": "fantasy", "gothic": "fantasy",
     "jungle": "tribal", "steampunk": "western", "wasteland": "modern",

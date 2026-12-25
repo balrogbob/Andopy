@@ -61,7 +61,7 @@ WALKABLE_SOUNDS = {"medieval": ("amb_tavern", "village"), "modern": ("amb_wind",
                    "school": ("amb_tavern", "exploration"), "hospital": ("amb_wind", "exploration"),
                    "station": ("amb_tavern", "exploration"), "ship": ("amb_river", "exploration"),
                    "spaceship": ("amb_wind", "exploration"), "orbital": ("amb_wind", "exploration"),
-                   "titan": ("amb_wind", "exploration")}
+                   "seabase": ("amb_cave", "exploration"), "titan": ("amb_wind", "exploration")}
 
 
 # ------------------------------------------------------------------ navmesh
@@ -362,7 +362,7 @@ def pack(model, level=1, seed=0, difficulty="normal", density=0.6, encounters=Tr
     if kit == "region" and asset == "alien":   # a race's town: wind, and the music of a strange land
         ambient, mood = "amb_wind", "exploration"
     if max(model.meta.get(k, {}).get("decay", 0) for k in ("mall", "school", "hospital", "station",
-                                                           "spaceship", "orbital")) >= 0.5:
+                                                           "spaceship", "orbital", "seabase")) >= 0.5:
         # a dead mall, school, hospital or derelict: wind through it
         ambient, mood = "amb_wind", "dungeon"
     lo, hi = model.world_mesh().bounds()

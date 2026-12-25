@@ -226,14 +226,15 @@ def atlas_tiles(scheme="woodland", team="blue", tile=128, seed=0, skin=None, cam
 
 def painter_for(name):
     """The painter (n, rng) -> n x n x 3 float tile of a material of the non-rts layouts, or None."""
-    from . import beasttex, cybertex, dungeontex, folktex, kittex, moderntex, naturetex, sitetex, towntex
+    from . import beasttex, cybertex, dungeontex, folktex, kittex, moderntex, naturetex, peopletex, sitetex, towntex
     from . import alientex, emergencytex, malltex, megatex, schooltex, shiptex, spacetex, sportstex, tombtex, urbantex
     from . import (arcadetex, cavetex, frosttex, garagetex, hangartex, heritagetex, jungletex, leisuretex,
                    pantrytex, pennanttex, railtex, salvagetex, seatex, tabletex, uplandtex, embertex, pagodatex,
-                   bazaartex, workstex, civictex, pettex, cockpittex)
+                   bazaartex, workstex, civictex, pettex, cockpittex, farmtex, undertex)
     painter = (kittex.PAINTERS.get(name) or urbantex.PAINTERS.get(name) or sitetex.PAINTERS.get(name)
                or towntex.PAINTERS.get(name) or naturetex.PAINTERS.get(name) or cybertex.PAINTERS.get(name)
                or folktex.PAINTERS.get(name) or dungeontex.PAINTERS.get(name) or beasttex.PAINTERS.get(name)
+               or peopletex.PAINTERS.get(name)
                or moderntex.PAINTERS.get(name) or megatex.PAINTERS.get(name)
                or tombtex.PAINTERS.get(name) or malltex.PAINTERS.get(name)
                or schooltex.PAINTERS.get(name) or sportstex.PAINTERS.get(name)
@@ -249,7 +250,8 @@ def painter_for(name):
                or embertex.PAINTERS.get(name) or pagodatex.PAINTERS.get(name)
                or bazaartex.PAINTERS.get(name) or workstex.PAINTERS.get(name)
                or civictex.PAINTERS.get(name) or pettex.PAINTERS.get(name)
-               or cockpittex.PAINTERS.get(name))
+               or cockpittex.PAINTERS.get(name) or farmtex.PAINTERS.get(name)
+               or undertex.PAINTERS.get(name))
     return painter
 
 

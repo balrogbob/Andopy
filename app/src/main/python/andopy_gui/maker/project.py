@@ -105,7 +105,7 @@ LEVEL_ASSETS = [
     ("walkable/prison", "Prison"), ("walkable/warehouse", "Warehouse"), ("walkable/megablock", "Cyber megablock"),
     ("walkable/mall", "Mall"), ("walkable/school", "School"), ("walkable/hospital", "Hospital"),
     ("walkable/station", "Emergency station"), ("walkable/ship", "Ship"), ("walkable/spaceship", "Spaceship"),
-    ("walkable/orbital", "Orbital habitat"), ("walkable/titan", "Titan decks"),
+    ("walkable/orbital", "Orbital habitat"), ("walkable/seabase", "Underwater base"), ("walkable/titan", "Titan decks"),
     ("arena/interior", "RTS arena"), ("interior/room", "Room"), ("region/medieval", "Medieval region"),
     ("region/western", "Western region"), ("region/modern", "Modern region"), ("region/cyber", "Cyber region"),
     ("region/norse", "Norse region"), ("region/classical", "Classical region"), ("region/eastern", "Eastern region"),

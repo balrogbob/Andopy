@@ -428,6 +428,20 @@ class Npc(Behaviour):
             self.yaw += (self.home_yaw - self.yaw) * min(1.0, dt * 2)
 
 
+def grown(model):
+    """A fighter's model spec: whoever fights is grown up, whatever age the model was picked at."""
+    if model and str(model.get("asset", "")).startswith("characters/"):
+        from procibattle import figure
+        from procibattle.kits import characters
+        kit = model["asset"].split("/")[1]
+        params = model.get("params") or {}
+        variant = model.get("variant") or next(iter(characters.ARCHETYPES.get(kit, {})), None)
+        if variant in characters.ARCHETYPES.get(kit, {}) and characters.age_of(
+                kit, variant, int(model.get("seed", 0) or 0), params.get("age", "default")) in figure.YOUNG:
+            return dict(model, params=dict(params, age="adult"))
+    return model
+
+
 class Fighter(Behaviour):
     """What enemies and units share: health, a target, attacks in range, dying."""
     animated = True
@@ -435,6 +449,7 @@ class Fighter(Behaviour):
 
     def __init__(self, game, spec, pos):
         super().__init__(game, spec, pos)
+        self.model = grown(self.model)
         p = self.props
         self.damage = p.get("damage", 6)
         self.attack_range = float(p.get("range", 1.6))
