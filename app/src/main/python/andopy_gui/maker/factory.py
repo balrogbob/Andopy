@@ -623,7 +623,7 @@ class Works:
                 r = W.recipe(n)
                 outs = ", ".join(f"{v} {W.label(o).lower()}" for o, v in r["outputs"].items())
                 ins = ", ".join(f"{v} {W.label(i).lower()}" for i, v in r["inputs"].items())
-                if imgui.selectable(f"{outs}  <-  {ins}##r{k}", n == p.recipe)[0]:
+                if imgui.selectable(f"{outs}  <-  {ins}##r{k}", n == p.recipe):
                     p.recipe = n
             imgui.end_child()
         held = dict(p.inbox)

@@ -1968,7 +1968,7 @@ class Camp:
         imgui.set_next_item_width(-70)
         if imgui.begin_combo("Charm", T.CHARMS[h["charm"]]["title"] if h["charm"] else "none"):
             for c in [None] + sorted(set(w.charms)):
-                if imgui.selectable(f"{T.CHARMS[c]['title'] if c else 'none'}##charm", h["charm"] == c)[0]:
+                if imgui.selectable(f"{T.CHARMS[c]['title'] if c else 'none'}##charm", h["charm"] == c):
                     w.wear(h, c)
                     self.save()
             imgui.end_combo()

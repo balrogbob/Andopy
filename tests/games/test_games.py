@@ -4376,6 +4376,66 @@ def test_brackmoor():
     check("brackmoor: goes on from the save", seen["again"][0] == "hangar" and seen["again"][2] == "strider", seen)
 
 
+def test_brackmoor_weapons():
+    """Changing a weapon in the hangar, by touch: each drop-down opens, and choosing in it fits what's chosen."""
+    seen, rects = {}, {}
+
+    def play(view, g):
+        game, W, im = g["game"], g["W"], g["imgui"]
+        real = im.begin_combo, im.selectable
+
+        def spy(kind, make):
+            def go(label, *a, **kw):
+                out = make(label, *a, **kw)
+                lo, hi = im.get_item_rect_min(), im.get_item_rect_max()
+                rects[kind, label.split("##")[1]] = ((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2)
+                return out
+            return go
+
+        def tap(at):
+            harness.touch(view, "down", *at)
+            yield
+            harness.touch(view, "up", *at)
+            for _ in range(3):
+                yield
+        game.begin(W.Company(7))
+        while game.state != "hangar":
+            yield
+        game.co.money = 500000
+        game.fade, game.tab = 0.0, "Mech"
+        im.selectable = spy("choice", real[1])
+        try:
+            for slot in ("right", "left", "back"):
+                shown = {}
+
+                def combo(label, *a, shown=shown):
+                    shown[label.split("##")[1]] = im.get_cursor_screen_pos()
+                    return real[0](label, *a)
+                im.begin_combo = combo
+                while slot not in shown:
+                    yield
+                rects.clear()
+                x, y = shown[slot]
+                yield from tap((x + 40, y + 12))
+                if slot == "right":
+                    yield "weapons.png"
+                was = game.co.mech[slot]
+                may = [n for k, n in rects if k == "choice" and n != "none" and game.co.can_fit(slot, n) == ""]
+                seen[slot, "open"] = sum(k == "choice" for k, n in rects)
+                if may:                                         # (the lightest, to leave room for the next)
+                    pick = min(may, key=lambda n: (W.BACKS if slot == "back" else W.WEAPONS)[n]["tons"])
+                    yield from tap(rects["choice", pick])
+                    seen[slot, "fitted"] = game.co.mech[slot] == pick != was
+        finally:
+            im.begin_combo, im.selectable = real
+        yield
+
+    _pictures("brackmoor_company.py", play, "brackmoor", 900)
+    for slot in ("right", "left", "back"):
+        check(f"brackmoor: the {slot} weapons drop down", seen.get((slot, "open"), 0) > 2, seen)
+        check(f"brackmoor: another {slot} weapon is fitted", seen.get((slot, "fitted")), seen)
+
+
 def test_brackmoor_upright():
     """A phone held upright has its own places for the buttons, and none of them overlap."""
     seen = {}
