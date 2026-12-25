@@ -176,7 +176,7 @@ abstract class PackAndocResources : DefaultTask() {
     @get:InputDirectory
     abstract val andocInclude: DirectoryProperty
 
-    /** AndoC's archives per CPU type (<arch>/libandoc_rt.a, libandoc_c23.a), when tools/build_andoc_rt.py has run. */
+    /** AndoC's archives per CPU type (<arch>/libandoc_rt.a and the others), when tools/build_andoc_rt.py has run. */
     @get:Optional
     @get:InputDirectory
     abstract val andocLib: DirectoryProperty
@@ -242,9 +242,11 @@ abstract class PackAndocResources : DefaultTask() {
                 .firstOrNull { it.isFile }
                 ?: throw GradleException("The NDK has no helper library for $arch")
             rt.copyPlaced(stage.resolve("lib/$arch/libandoc_rt.a"))
-            // The C23 library functions that Android's C library lacks.
-            andocLib.orNull?.asFile?.resolve("$arch/libandoc_c23.a")?.takeIf { it.isFile }
-                ?.copyPlaced(stage.resolve("lib/$arch/libandoc_c23.a"))
+            // The C23 library functions that Android's C library lacks, and the C++ runtime and library.
+            for (f in PackAndocResources.ARCHIVES) {
+                andocLib.orNull?.asFile?.resolve("$arch/$f")?.takeIf { it.isFile }
+                    ?.copyPlaced(stage.resolve("lib/$arch/$f"))
+            }
 
             // Python's headers, from Chaquopy's target for this CPU type.
             val target = pythonTargets.files.singleOrNull { it.name.contains(abi) }
@@ -295,6 +297,7 @@ abstract class PackAndocResources : DefaultTask() {
         val ABI_ARCH: Map<String, String> = linkedMapOf("arm64-v8a" to "aarch64", "x86_64" to "x86_64")
         /** Folders of AndoC's include/ that only its Windows targets use. */
         val WINDOWS_HEADERS = listOf("windows", "posix")
+        val ARCHIVES = listOf("libandoc_c23.a", "libandocxx.a", "libandocstd.a")
         val START_FILES = listOf("crtbegin_dynamic.o", "crtend_android.o", "crtbegin_so.o", "crtend_so.o")
     }
 }

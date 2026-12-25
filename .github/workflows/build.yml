@@ -97,7 +97,7 @@ jobs:
       - name: Build debug APK
         run: ./gradlew --no-daemon assembleDebug
 
-      # pip builds C extensions on the device with AndoC: its compiler and resources must be in the APK.
+      # pip builds C and C++ extensions on the device with AndoC: its compiler and resources must be in the APK.
       - name: Check the debug APK carries AndoC
         run: |
           APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
@@ -108,8 +108,8 @@ jobs:
           for abi in arm64-v8a:aarch64 x86_64:x86_64; do
             unzip -p "$APK" "assets/andoc/res-${abi%%:*}.zip" > res.zip
             unzip -l res.zip > res-list.txt
-            for f in libandoc_rt.a libandoc_c23.a; do
-              grep -q " lib/${abi##*:}/$f\$" res-list.txt || { echo "missing $f in AndoC's resources"; exit 1; }
+            for f in lib/${abi##*:}/lib{andoc_rt,andoc_c23,andocxx,andocstd}.a include/c++/vector; do
+              grep -qF " $f" res-list.txt || { echo "missing $f in AndoC's resources"; exit 1; }
             done
           done
 
