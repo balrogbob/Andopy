@@ -14,11 +14,15 @@ Keys and mouse: W and S or the up and down arrows drive, A and D or left and rig
 hand, Q changes the seed, Tab is the next machine, V the view, hold T for time to go faster, B the horn, Escape or M
 the farm. A gamepad: the left stick steers, RT drives and LT backs, A works, X hitches, Y is a hand, RB the next
 machine, LB the view, B the horn, the pad's down changes the seed and its up hurries time along, Start the farm.
+
+With friends, up to four of you work one farm, each on your own phone or PC, on the same Wi-Fi or over the internet
+(andopy_gui.net, andopy_gui.maker.farm_together): the host's own farm, or a new one. Friends may come and go while you
+farm. There's one purse, everybody drives something of their own, and it's night when all of you want to sleep.
 """
 import random
 
-from andopy_gui import awards, controls, gl, imgui, procgen, saves, scene
-from andopy_gui.maker import farm_view as V
+from andopy_gui import awards, controls, gl, imgui, net, procgen, saves, scene
+from andopy_gui.maker import farm_together, farm_view as V
 from procibattle import farmland as F
 
 BADGES = awards.Awards("bramblecombe_farm", [
@@ -33,7 +37,8 @@ BADGES = awards.Awards("bramblecombe_farm", [
     awards.Award("hands", "Many Hands", "Have three people at work at once", icon="party", goal=3),
     awards.Award("tonnes", "Bread for the Valley", "Sell two hundred tonnes", icon="weight", goal=200),
     awards.Award("rich", "In the Black", "Have ten thousand coins", icon="coin", goal=10000),
-    awards.Award("years", "Four Seasons", "Farm for a whole year", icon="refresh")])
+    awards.Award("years", "Four Seasons", "Farm for a whole year", icon="refresh"),
+    awards.Award("together", "Good Neighbours", "See a new day in with friends on the farm", icon="party")])
 
 view = gl.window("Bramblecombe Farm")
 ui = imgui.Renderer(view)
@@ -44,9 +49,16 @@ ctl.pads.bind(V.PADS)
 class Game(V.FarmView):
     def __init__(self):
         super().__init__(view, ctl)
-        self.state = "title"            # title, loading, play, menu, night
+        self.state = "title"            # title, lobby, loading, play, menu, night
         self.slot = saves.Slot("bramblecombe_farm")
         self.loader = None
+        self.lobby = net.Lobby("bramblecombe/1", "Bramblecombe Farm", 4, self.which_farm, least=1)
+        self.said, self.anew, self.sorry = [], False, ""
+
+    @property
+    def visiting(self):
+        """Whether it's somebody else's farm."""
+        return self.lobby.room is not None and not self.lobby.room.hosting
 
     def begin(self, farm, kinds=()):
         self.kinds = set(kinds)
@@ -61,16 +73,63 @@ class Game(V.FarmView):
         else:
             BADGES.best(what, n)
 
+    def happened(self, e):
+        if e[0] == "day" and self.shared is not None and len(self.shared.room.people) > 1:
+            BADGES.unlock("together")
+
     def save(self):
+        if self.visiting:               # (the farm's kept where it is)
+            return
         f = self.farm
         self.slot.write(dict(farm=f.to_dict(), kinds=sorted(self.kinds)), f"{f.date()}, {V.money(f.coins)} coins")
 
     def leaving(self):
-        imgui.text_wrapped("The farm is saved every morning, and whenever you buy or sell.")
-        if imgui.button("Quit to the title", (-1, 40)):
-            self.save()
-            self.stop_sounds()
+        imgui.text_wrapped("The farm is the host's, and kept on their device." if self.visiting else
+                           "The farm is saved every morning, and whenever you buy or sell.")
+        if imgui.button("Go home" if self.visiting else "Quit to the title", (-1, 40)):
+            self.go_home()
+
+    def go_home(self, sorry=""):
+        """Back to the title. sorry: why."""
+        self.save()
+        if self.shared is not None:
+            self.shared.leave()
+        self.lobby.leave()
+        self.stop_sounds()
+        self.state, self.sorry, self.said = "title", sorry, []
+
+    # -- with friends
+
+    def which_farm(self, room):
+        """What the lobby's host chooses."""
+        if not room.hosting:
+            return
+        if self.slot.exists():
+            for text, new in (("My farm", False), ("A new one", True)):
+                if imgui.radio_button(text, self.anew == new):
+                    self.anew = new
+                imgui.same_line()
+            imgui.new_line()
+            if self.anew:
+                imgui.text_wrapped("(it takes the place of the one you have)")
+        imgui.text_disabled("Friends may join later, too.")
+
+    def waiting(self, f):
+        """The lobby: a host starts, and a guest waits for the farm to come."""
+        got, room = self.lobby.draw(f), self.lobby.room
+        if got == "back":
             self.state = "title"
+        elif got == "start":
+            d = self.slot.read() if self.slot.exists() and not self.anew else None
+            if d:
+                self.begin(F.Farm.from_dict(d["farm"]), d["kinds"])
+            else:
+                self.begin(F.Farm(random.randrange(1, 10000)))
+        elif room is not None and not room.hosting:
+            self.said += room.events()
+            farm = farm_together.joining(self, self.said)
+            if farm is not None:
+                self.begin(farm)
 
     # -- each frame
 
@@ -84,6 +143,10 @@ class Game(V.FarmView):
                 self.begin(F.Farm.from_dict(d["farm"]), d["kinds"])
         elif pick == "new":
             self.begin(F.Farm(random.randrange(1, 10000)))
+        if imgui.button("With friends", (-1, 40)):
+            self.state, self.sorry = "lobby", ""
+        if self.sorry:
+            imgui.text_wrapped(self.sorry)
         self.options()
         BADGES.menu()
         imgui.end()
@@ -98,6 +161,12 @@ class Game(V.FarmView):
                 return
             self.arrive()
             self.save()
+            if self.lobby.room is not None:
+                self.shared = farm_together.Shared(self, self.lobby.room)
+        if self.shared is not None:
+            said, self.said = self.said + self.shared.room.events(), []
+            if not self.shared.listen(said):
+                self.go_home(self.shared.over)
         was = self.state
         if was == "play":
             if "escape" in ctl.tapped:
@@ -105,6 +174,8 @@ class Game(V.FarmView):
             else:
                 self.play(dt)
         self.tick(dt)
+        if self.shared is not None:
+            self.shared.step(dt)
         out = self.state in ("play", "menu", "night")
         if out:
             self.fx.step(dt)
@@ -117,7 +188,7 @@ class Game(V.FarmView):
                 self.hud(f)
             self.curtain(f)
         if was == self.state:                                       # (a key opens or shuts one menu)
-            {"title": self.title, "menu": self.menu}.get(self.state, lambda f: None)(f)
+            {"title": self.title, "menu": self.menu, "lobby": self.waiting}.get(self.state, lambda f: None)(f)
         ui.render()
         ctl.end_frame()
 

@@ -15,6 +15,8 @@ which stand, sway and fall as they're cut), and takes fingers, keys, the mouse a
     yard.tick(dt); yard.fx.step(dt); yard.draw_world(f, dt)
     yard.hud(f); yard.curtain(f); yard.menu(f)              # in an ImGui frame: the menu only in state "menu"
     yard.stop_sounds()
+
+With friends on the same farm, each on their own device, there's yard.shared: see maker/farm_together.py.
 """
 import math
 import random
@@ -691,6 +693,7 @@ class FarmView:
         self.stick = own(pad.stick((0.0, 0.42, 0.34, 1.0)))
         self.look = own(pad.drag((0.0, 0.0, 1.0, 1.0)))
         self.hiring = self.shop = True          # whether there are hands to hire, and machines and land to buy
+        self.shared, self.live = None, False    # a farm_together.Shared; and whether it goes on under the menu
         self.goal = ""                          # a line under the date: what it's all for
         self.farm = self.country = self.wilf = None
         self.radio = talk.Radio(gap=22.0, priority=PRIORITY)
@@ -850,7 +853,7 @@ class FarmView:
             if abs(go) + abs(turn) > 0.5:
                 self.say("Somebody else is driving: take over with HAND" if self.ctl.touch else
                          f"Somebody else is driving: {self.ctl.prompt('h', 'H')} to take over", 1.5)
-        self.fast = "t" in self.ctl.held or self.btn["fast"].held
+        self.fast = ("t" in self.ctl.held or self.btn["fast"].held) and not self.live
         if "space" in self.ctl.tapped or self.btn["work"].pressed:
             self.work()
         if "f" in self.ctl.tapped or self.btn["hitch"].pressed:
@@ -936,14 +939,24 @@ class FarmView:
         self.say(c.title + now, 1.8)
 
     def next_machine(self):
-        ids = [u.id for u in self.farm.units.values() if u.drives]
+        taken = self.farm.others.values()
+        ids = [u.id for u in self.farm.units.values() if u.drives and u.id not in taken]
         self.take(ids[(ids.index(self.farm.at) + 1) % len(ids)] if self.farm.at in ids else ids[0])
 
     def take(self, uid):
         """Into another machine."""
-        if uid != self.farm.at:
-            self.farm.at, self.eye, self.yaw, self.fade = uid, None, 0.0, 0.7
-            procgen.play("door_slam", 0.3)
+        if uid == self.farm.at:
+            return self.say(self.me.kind.title, 1.8)
+        got = self.farm.board(uid)
+        if got:
+            self.sat_down()
+        elif got is False:
+            self.say("Somebody's in that one", 1.8)
+
+    def sat_down(self):
+        """We're in another machine now."""
+        self.eye, self.yaw, self.fade = None, 0.0, 0.7
+        procgen.play("door_slam", 0.3)
         self.say(self.me.kind.title, 1.8)
 
     def ground(self, x, z):
@@ -1015,7 +1028,7 @@ class FarmView:
                     self.note(f"{u.kind.title}: full", False)
                     self.talk("full")
             elif kind == "bump":
-                rumble.play("thud", min(1.0, e[2] / 8))
+                rumble.play("jolt", min(1.0, e[2] / 8))
                 procgen.play("bump", 0.4)
                 if e[2] > 5:
                     self.talk("bump")
@@ -1024,6 +1037,8 @@ class FarmView:
                     self.warn(kind, e)
             if kind == "season" and e[1] in C:
                 self.warn("season_no", e)
+            if self.shared is not None:
+                self.shared.happened(e)
             self.happened(e)
 
     def warn(self, kind, e):
@@ -1065,7 +1080,14 @@ class FarmView:
             self.say("It's late: sleep till morning, from the FARM menu", 3.0)
 
     def sleep(self, days=1):
-        self.state, self.sleeping, self.until = "night", self.farm.night(days), days
+        if self.shared is not None:
+            self.shared.sleep(days)
+        else:
+            self.turn_in(days)
+
+    def turn_in(self, days=1, until=None):
+        """It's night. until: a generator to wait for, that gives False while it's dark, in place of the farm's own."""
+        self.state, self.sleeping = "night", self.farm.night(days) if until is None else until
         self.throttle = self.steer = 0.0
         self.t_night = 0.0
 
@@ -1076,8 +1098,10 @@ class FarmView:
         self.fade = min(1.0, self.t_night * 1.8)
         end = time.monotonic() + 0.02
         for n in range(400):
-            if next(self.sleeping, True):
+            got = next(self.sleeping, True)
+            if got:
                 self.sleeping = None
+            if got is not None:
                 break
             if time.monotonic() > end:
                 break
@@ -1212,7 +1236,8 @@ class FarmView:
                 x, up = ((-0.57, 0.0), (0.57, 0.0), (0.0, 1.0))[k]
                 bale.draw(r, m @ scene.translate(x, 1.05 + up, -2.6 - row * 2.1) @ scene.rotate_y(90),
                           tint=(0.88, 1.0, 0.72, 1) if u.crop == "hay" else (1, 1, 1, 1))
-        if u.drives and (u.hand is not None or u.id == farm.at) and not (u.id == farm.at and not VIEWS[self.view][1]):
+        if u.drives and (u.hand is not None or u.id in farm.driven) \
+                and (u.id != farm.at or VIEWS[self.view][1]):
             seat = meta["sockets"]["rider"]["pos"]
             who = self.helper if u.hand is not None else self.driver
             who.draw(r, m @ scene.translate(seat[0], seat[1] - 0.48, seat[2]), clip="sit", time=0.0)
@@ -1416,6 +1441,8 @@ class FarmView:
             size *= min(1.0, (w - 40) / max(1.0, tw))
             hud.text(dl, (w / 2, h * 0.36), (255, 242, 180), self.msg, size, centre=True,
                      alpha=min(1.0, self.msg_t * 2))
+        if self.shared is not None:
+            self.shared.tags(dl, f, self.cam, k)
         self.radio.draw(f, (w * 0.5, 48 * k if w > h else h * 0.27), min(w * 0.42, 400) if w > h else w * 0.9)
         if self.fast:
             hud.text(dl, (w / 2, h * 0.42), (200, 230, 255), "time flies", 16 * k, centre=True)
@@ -1462,9 +1489,11 @@ class FarmView:
                 dl.add_quad(*q, hud.col((250, 246, 220), 0.9), 1.0)
         for n, (x, z, _) in farm.land.spots.items():
             dl.add_circle_filled(to(x, z), 2.6, hud.col((255, 206, 80)))
+        dots = self.shared.dots() if self.shared is not None else {}
         for q in farm.units.values():
             if q.drives and q is not u:
-                dl.add_circle_filled(to(q.x, q.z), 2.4, hud.col((120, 220, 255) if q.hand else (230, 230, 230)))
+                dl.add_circle_filled(to(q.x, q.z), 3.6 if q.id in dots else 2.4, dots.get(q.id) or hud.col(
+                    (120, 220, 255) if q.hand else (230, 230, 230)))
         cx, cy = to(u.x, u.z)
         a = u.yaw
         fwd, side = (-math.sin(a), -math.cos(a)), (-math.cos(a), math.sin(a))
@@ -1538,7 +1567,7 @@ class FarmView:
                   u.kind.kind == "tractor" and u.hand is None),
                  (self.btn["hand"], "TAKE OVER" if u.hand else "HAND", (40, 84, 110), self.hiring),
                  (self.btn["seed"], "SEED", ink, self.seeds() is not None), (self.btn["next"], "NEXT", ink, True),
-                 (self.btn["view"], "VIEW", ink, True), (self.btn["fast"], ">>", ink, True),
+                 (self.btn["view"], "VIEW", ink, True), (self.btn["fast"], ">>", ink, not self.live),
                  (self.btn["menu"], "FARM", (120, 60, 30), True)]
         for btn, label, col, on in shown:
             if on:
@@ -1575,8 +1604,10 @@ class FarmView:
             self.look.take()
         pages = [("Fields", self.page_fields), ("Machines", self.page_machines), ("Shop", self.page_shop),
                  ("Market", self.page_market), ("Options", self.page_options)]
+        if self.shared is not None:
+            pages.insert(1, ("Friends", lambda f: self.shared.page(imgui)))
         if imgui.begin_tab_bar("farm"):
-            for name, page in pages if self.shop else pages[:2] + pages[3:]:
+            for name, page in [q for q in pages if self.shop or q[0] != "Shop"]:
                 flags = imgui.TabItemFlags_.set_selected if self.tab == name else 0
                 if imgui.begin_tab_item(name, None, flags):
                     imgui.begin_child("page", (0, max(120, min(360, f.height - 190))))
@@ -1606,6 +1637,8 @@ class FarmView:
         text, fld = self.advice
         text = f"{fld.title}: {text[0].lower()}{text[1:]}" if fld is not None and text else text or "nothing pressing"
         imgui.text_wrapped(f"Next: {text}. Tomorrow: {day}.")
+        if self.shared is not None and self.shared.room.me in self.shared.beds:
+            imgui.text_wrapped("You're in bed. It's night when everybody is. (Press again to get up.)")
         if imgui.button("Sleep till morning", (190, 38)):
             self.sleep()
         imgui.same_line()
@@ -1652,10 +1685,14 @@ class FarmView:
         towed = [q for q in farm.units.values() if not q.drives]
         imgui.separator_text("To drive")
         for q in driving:
-            if imgui.button(f"{'You are here' if q is u else 'Drive it'}##{q.id}", (112, 32)) and q is not u:
+            taken = q.id in farm.others.values()
+            imgui.begin_disabled(taken)
+            if imgui.button(f"{'You are here' if q is u else 'Taken' if taken else 'Drive it'}##{q.id}", (112, 32)) \
+                    and q is not u:
                 self.take(q.id)
                 self.back()
-            if q is not u:
+            imgui.end_disabled()
+            if q is not u and not taken and not q.guest:
                 self.sell_button(q)
             imgui.same_line()
             job = f" At work in {q.hand.field.title}." if q.hand else ""
@@ -1797,6 +1834,8 @@ class FarmView:
         if self.state == "night":
             self.night(dt)
         else:
+            if self.live and self.state == "menu":          # (the others are still at it)
+                self.step(dt)
             self.fade = max(0.0, self.fade - dt * 1.6)
         self.radio.update(dt)
         self.msg_t -= dt

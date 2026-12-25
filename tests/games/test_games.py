@@ -6,6 +6,7 @@ Run: python tests/games/test_games.py  (exits nonzero on failure; needs numpy, g
 Saves the frames it checks in $ANDOPY_TEST_SHOTS if set (handy to look at).
 """
 import ast
+import json
 import math
 import os
 import random
@@ -13,6 +14,7 @@ import shutil
 import sys
 import tempfile
 import time
+import zlib
 import traceback
 import types
 
@@ -1881,7 +1883,6 @@ def test_jrpg_iso():
 
 def test_ship_designer():
     """Ship Designer: fitting slots, tapping the ship, voxel tools and the cap, converting, saving, game rules."""
-    import json
     import tempfile
     from andopy_gui import touch
     ws = tempfile.mkdtemp(prefix="andopy-ships-")
@@ -3138,7 +3139,6 @@ def test_ashen_mouse():
 
 def test_ashen_spiral():
     """Ashen Spiral: the Sanctum's upgrades, a run's weapon, kills, perks, loot, a boss floor, death and embers."""
-    import json
     import tempfile
     ws = tempfile.mkdtemp(prefix="andopy-ashen-")
     os.environ["ANDOPY_WORKSPACE"] = ws
@@ -4360,6 +4360,553 @@ def _pictures(example, play, name, frames, **kw):
     return harness.run(example, frames=frames, save=Saves(any=1), drive=drive, **kw)
 
 
+def _soil(farm):
+    return zlib.crc32(b"".join(f.soil.tobytes() + f.crop.tobytes() + f.lying.tobytes() for f in farm.fields))
+
+
+def farm_guest(k, address):
+    """The other end of test_farm_room, in a program of its own: comes to the farm, ploughs a furrow, sleeps, leaves."""
+    net, seen = _online(int(k)), {}
+    net._settings["name"] = "Ada"
+
+    def play(view, g):
+        game = g["game"]
+        game.lobby.open(net.join("bramblecombe/1", "Ada", address))
+        game.state = "lobby"
+        yield from _until(lambda: game.state == "play" and game.shared is not None and game.farm.n >= 0, 60)
+        farm, F = game.farm, g["F"]
+        seen["in"], seen["host"] = game.me.name, len(farm.others)
+        yield from _until(lambda: farm.find("plough").by is None, 30)
+        farm.fetch(farm.find("plough"))
+        yield from _until(lambda: game.me.towing == farm.find("plough").id)
+        seen["fetched"] = game.me.towing is not None
+        farm.bring(game.me, farm.fields[0])
+        yield from _until(lambda: farm.field_at(game.me.x, game.me.z, 14) is farm.fields[0])
+
+        def drive(dt):                                              # round into the field, and on across it
+            u, f = game.me, farm.fields[0]
+            off = g["F"].turned(math.atan2(f.x - u.x, f.z - u.z) - u.yaw)
+            near = math.hypot(f.x - u.x, f.z - u.z) < 5
+            game.throttle, game.steer = 1.0, 0.0 if near else max(-1.0, min(1.0, -2.0 * off))
+        hands, game.hands = game.hands, drive
+        yield from _until(lambda: farm.field_at(game.me.x, game.me.z, -5) is not None, 30)
+        game.work()
+        yield from _until(lambda: (farm.fields[0].soil == F.PLOUGHED).sum() > 20, 25)
+        seen["on"] = bool(game.me.on)
+        yield "theirs.png"
+        game.hands = hands
+        game.work()
+        yield from _until(lambda: False, 0.6)
+        seen["ploughed"] = int((farm.fields[0].soil == F.PLOUGHED).sum())
+        coins = farm.coins
+        farm.buy_cow()
+        yield from _until(lambda: farm.herd == 1)
+        seen["cow"] = farm.herd, round(coins - farm.coins)
+        yield from _until(lambda: False, 1.0)
+        seen["soil"] = _soil(farm)
+        yield from _until(lambda: game.shared.beds, 30)             # the host's in bed: so are we
+        game.sleep()
+        yield from _until(lambda: game.state == "night")
+        seen["night"] = game.state
+        yield from _until(lambda: game.state == "play" and farm.n >= 0 and farm.days == 1, 60)
+        seen["morning"] = farm.days, round(farm.hour), game.state
+        seen["grown"] = [round(float(f.grown.sum()), 2) for f in farm.fields]
+        game.shared.room.send(["do", "seed", "moon"], to=0)
+        game.save()
+        seen["kept"] = game.slot.exists()
+        yield from _until(lambda: False, 0.5)
+        game.go_home()
+        yield
+        seen["home"] = game.state
+
+    _pictures("bramblecombe_farm.py", play, "farm_guest", 60000, size=(640, 360))
+    print(json.dumps(seen))
+
+
+def _tactician(game, T, seconds=150.0):
+    """Plays whatever is ours to play in Harrowfen Banner's battle, as somebody would: one line-up and DO IT each, then
+    the end of the turn. A generator, until the battle's over."""
+    end = time.monotonic() + seconds
+    while game.b is not None and not game.b.over and time.monotonic() < end:
+        yield
+        if game.busy or game.asked or game.state != "fight" or game.b.side != game.our or game.b.over:
+            continue
+        u = next((u for u in game.b.heroes(game.our) if not u.done and game.mine(u)), None)
+        if u is None:
+            continue
+        game.pick(u)
+        cell, skill, c = T.Bot(game.b).plan(u) or (u.at, None, None)
+        if skill is not None:
+            game.skill, game.aim, game.go = skill, c, cell if cell != u.at else None
+            game.act()
+        elif cell != u.at and not u.moved:
+            game.order("walk", u.id, cell)
+        else:
+            game.rest()
+
+
+def _battle_mark(game):
+    """What must be the same at both ends."""
+    return zlib.crc32(json.dumps(game.b.to_dict(), sort_keys=True).encode())
+
+
+def _brisk(game):
+    """Everything's shown as fast as it can be."""
+    type(game).pace = 10.0
+
+
+def _frail(game):
+    """Everybody can take one good blow, so that a test's battle is a short one (at both ends alike)."""
+    _brisk(game)
+    for u in game.b.units:
+        u.hp, game.figures[u.id].hp = min(u.hp, 9), min(u.hp, 9)
+
+
+def banner_guest(k, address):
+    """The other end of test_banner_room, in a program of its own."""
+    net, seen = _online(int(k)), {}
+    net._settings["name"] = "Ada"
+
+    def play(view, g):
+        game, T = g["game"], g["T"]
+        game.party.lobby.open(net.join("harrowfen/1", "Ada", address))
+        game.state = "lobby"
+        yield from _until(lambda: game.state == "muster", 60)
+        seen["bring"] = len(game.picks)
+        game.picks[0].update(cls="rogue", skills=["dash"])
+        undo = _press(g["imgui"], "These")
+        yield
+        undo()
+        yield from _until(lambda: game.state == "fight", 60)
+        _frail(game)
+        seen["ours"] = [u.kind for u in game.b.heroes(game.our)]
+        seen["began"], seen["side"] = _battle_mark(game), game.our
+        first = next(u for u in game.b.heroes(1 - game.our))
+        seen["not ours"] = game.mine(first)
+        yield from _tactician(game, T)
+        yield from _until(lambda: game.state == "after", 20)
+        seen["over"], seen["won"], seen["rounds"] = _battle_mark(game), game.won, game.b.round
+        yield
+        yield "after.png"
+        yield from _until(lambda: game.state == "lobby", 60)            # the host goes round again: side by side now
+        yield from _until(lambda: game.state == "muster", 60)
+        seen["way"] = game.deal["way"], len(game.picks)
+        game.bring()
+        yield from _until(lambda: game.state == "fight", 60)
+        _brisk(game)
+        game.menu()                                                     # (it goes on behind a menu)
+        yield
+        yield "menu.png"
+        yield from _until(lambda: False, 0.5)
+        game.state = "fight"
+        turn = game.b.round
+        for _ in _tactician(game, T):
+            yield
+            if game.b.round > turn:
+                break
+        yield from _until(lambda: not game.busy, 20)
+        seen["together"], seen["round"] = _battle_mark(game), game.b.round
+        seen["half"] = [game.mine(u) for u in game.b.units if u.side == 0]
+        game.leave_friends()
+        yield
+        seen["home"] = game.state
+
+    _pictures("harrowfen_banner.py", play, "banner_guest", 60000, size=(480, 270))
+    print(json.dumps(seen))
+
+
+def test_banner_room():
+    """Harrowfen Banner with a friend, between two programs: a battle against each other to the end, the same at both,
+    then one side by side that goes on when the friend has gone."""
+    import subprocess
+    net, seen, other = _online(8), {}, []
+
+    def play(view, g):
+        game, T = g["game"], g["T"]
+        yield
+        game.state = "lobby"
+        game.party.lobby.open(net.host("harrowfen/1", "Wren", seats=2))
+        yield from _until(lambda: game.party.room.state == "open")
+        env = dict(os.environ, ANDOPY_SAVES=os.path.join(SHOTS, "saves8"))
+        other.append(subprocess.Popen(
+            [sys.executable, os.path.abspath(__file__), "banner_guest", "8", _here(game.party.room)], env=env,
+            stdout=subprocess.PIPE, stderr=open(os.path.join(SHOTS, "banner_guest8.log"), "w"), text=True))
+        yield from _until(lambda: len(game.party.room.people) == 2, 60)
+        yield
+        yield "lobby.png"
+        undo = _press(g["imgui"], "Start")
+        yield
+        undo()
+        yield from _until(lambda: game.state == "muster", 30)
+        yield
+        yield "muster.png"
+        game.bring()
+        yield
+        seen["waits"] = game.state
+        yield from _until(lambda: game.state == "fight", 60)
+        _frail(game)
+        seen["began"], seen["side"] = _battle_mark(game), game.our
+        yield from _until(lambda: False, 1.0)                           # (it fades in)
+        yield "fight.png"
+        seen["kinds"] = [u.kind for u in game.b.heroes(1 - game.our)]
+        yield from _tactician(game, T)
+        yield from _until(lambda: game.state == "after", 20)
+        seen["over"], seen["won"], seen["rounds"] = _battle_mark(game), game.won, game.b.round
+        yield from _until(lambda: False, 1.0)
+        game.party.choice["way"] = "beside"
+        game.party.choice["foes"] = "easy"
+        undo = _press(g["imgui"], "Another battle")
+        yield
+        undo()
+        seen["again"] = game.state
+        yield from _until(lambda: False, 0.5)
+        game.party.deal()
+        yield from _until(lambda: game.state == "muster", 30)
+        game.bring()
+        yield from _until(lambda: game.state == "fight", 60)
+        _brisk(game)
+        seen["half"] = [game.mine(u) for u in game.b.units if u.side == 0]
+        turn = game.b.round
+        for _ in _tactician(game, T):
+            yield
+            if game.b.round > turn:
+                break
+        yield from _until(lambda: not game.busy, 20)
+        seen["together"] = _battle_mark(game)
+        yield from _until(lambda: len(game.party.here) == 1, 60)
+        seen["all ours"] = all(game.mine(u) for u in game.b.units if u.side == 0)
+        game.leave_friends()
+        yield
+        seen["home"], seen["kept"] = game.state, game.slot.exists()
+
+    _pictures("harrowfen_banner.py", play, "banner_room", 60000, size=(800, 450))
+    try:
+        out, _ = other[0].communicate(timeout=60)
+    finally:
+        other[0].kill()
+    theirs = json.loads(out.strip().splitlines()[-1]) if out.strip() else {"error": "see its log"}
+    both = seen, theirs
+    check("banner room: they choose, and wait for each other", seen.get("waits") == "muster"
+          and theirs.get("bring") == 4 and theirs["ours"][0] == "rogue" and seen["kinds"] == theirs["ours"], both)
+    check("banner room: a side each, of the same battle", {seen.get("side"), theirs.get("side")} == {0, 1}
+          and seen["began"] == theirs["began"] and theirs["not ours"] is False, both)
+    check("banner room: it ends the same way at both ends", seen.get("over") == theirs.get("over") is not None
+          and seen["won"] != theirs["won"] and seen["rounds"] == theirs["rounds"], both)
+    check("banner room: another, side by side", seen.get("again") == "lobby"
+          and theirs.get("way") == ["beside", 3], both)
+    check("banner room: half the band each", seen.get("half") == [True, False] * 3
+          and theirs.get("half") == [False, True] * 3, both)
+    check("banner room: a round together comes out the same", theirs.get("round") == 2
+          and theirs["together"] == seen["together"], both)
+    check("banner room: who stays has them all", seen.get("all ours"), both)
+    check("banner room: and nothing of the band's own is touched", seen.get("home") == theirs.get("home") == "title"
+          and not seen["kept"], both)
+    for name in ("banner_room_lobby.png", "banner_room_muster.png", "banner_room_fight.png", "banner_guest_after.png",
+                 "banner_guest_menu.png"):
+        check(f"banner room: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_banner_trouble():
+    """Harrowfen Banner for two: nonsense from a friend, moves that aren't theirs to make, giving up, somebody who goes
+    before the battle or in it; and two on one device."""
+    net, seen = _online(9), {}
+
+    def play(view, g):
+        game, T = g["game"], g["T"]
+        yield
+        game.state = "lobby"
+        game.party.lobby.open(net.host("harrowfen/1", "Wren", seats=2))
+        yield from _until(lambda: game.party.room.state == "open")
+        party = game.party
+
+        def friend():
+            return _Friend(net.join("harrowfen/1", "Ada", _here(party.room)))
+
+        def begins(ada, picks):
+            yield from _until(lambda: len(party.room.people) == 2)
+            yield
+            party.deal()
+            yield from _until(lambda: ada.hears(lambda m: "play" in m))
+            ada.room.send({"ready": party.no}, to=0)
+            yield from _until(lambda: game.state == "muster")
+            for bad in (picks[:2], "everybody", [{"cls": "drake"}] * 4, [{"cls": "mage", "skills": ["guard"]}] * 4,
+                        None):
+                ada.room.send({"ask": ["band", bad], "no": party.no}, to=0)
+            yield from _until(lambda: False, 0.4)
+            seen["bad bands"] = seen.get("bad bands", True) and game.state == "muster" and not any(game.bands.values())
+
+        ada = friend()
+        picks = [{"cls": "knight"}] * 4
+        yield from begins(ada, picks)
+        ada.room.send({"ask": ["band", picks], "no": party.no}, to=0)
+        game.bring()
+        yield from _until(lambda: game.state == "fight", 30)
+        b, me = game.b, party.me
+        yield from _until(lambda: not game.busy and not game.b.waiting)
+        was = _battle_mark(game)
+        ours = b.heroes(game.our)[0]
+        for bad in (["end"] if b.side == game.our else ["over"], ["walk", ours.id, [3, 3]], ["act", 1], ["act", ours.id,
+                    None, "strike", None], [], {"end": 1}, "end" * 9, ["over"], ["done"], 5, None):
+            ada.room.send({"ask": bad, "no": party.no}, to=0)
+        yield from _until(lambda: False, 0.6)
+        seen["nonsense"] = _battle_mark(game) == was and not b.over
+        ada.room.send({"ask": ["give"], "no": party.no}, to=0)
+        yield from _until(lambda: game.state == "after")
+        seen["gives up"] = b.over and game.won
+        yield
+        yield "after.png"
+        party.to_lobby()
+        yield
+        seen["lobby"] = game.state
+        yield from begins(ada, picks)                                   # goes while they're choosing
+        ada.room.close(0)
+        yield from _until(lambda: game.party_words, 40)
+        seen["gone"] = game.state, bool(game.party_words)
+        undo = _press(g["imgui"], "Back to the lobby")
+        yield
+        undo()
+        seen["back"] = game.state
+        ada = friend()
+        yield from begins(ada, picks)                                   # and in the middle of it
+        ada.room.send({"ask": ["band", picks], "no": party.no}, to=0)
+        game.bring()
+        yield from _until(lambda: game.state == "fight", 30)
+        ada.room.close(0)
+        yield from _until(lambda: game.state == "after", 60)
+        seen["left in it"] = game.won, me
+        game.leave_friends()
+        yield
+        seen["home"] = game.state
+        # two on one device
+        for label, state in (("Two on this device", "here"), ("Choose the bands", "muster")):
+            undo = _press(g["imgui"], label)
+            yield
+            undo()
+            seen[label] = game.state == state
+        yield
+        yield "bands.png"
+        game.bring()
+        yield
+        seen["second"] = game.state, len(game.bands)
+        game.bring()
+        yield from _until(lambda: game.state == "fight", 60)
+        _frail(game)
+        sides = set()
+        for _ in _tactician(game, T):
+            sides.add((game.our, game.quarter % 4))
+            yield
+            if len(sides) == 2 and "turned" not in seen and game.our == 1 and not game.busy:
+                seen["turned"] = True
+                yield "turned.png"
+        yield from _until(lambda: game.state == "after", 20)
+        seen["sides"] = sorted(sides)
+        yield
+        yield "one_device.png"
+
+    _pictures("harrowfen_banner.py", play, "banner", 60000, size=(960, 540))
+    check("banner: bands there can't be aren't taken", seen.get("bad bands"), seen)
+    check("banner: nonsense and other people's moves do nothing", seen.get("nonsense"), seen)
+    check("banner: a side can give up", seen.get("gives up") and seen["lobby"] == "lobby", seen)
+    check("banner: somebody who goes before the battle", seen.get("gone") == ("muster", True)
+          and seen["back"] == "lobby", seen)
+    check("banner: and in it, leaves the field", seen.get("left in it", (0,))[0] is True
+          and seen["home"] == "title", seen)
+    check("banner: two on one device choose in turn", seen.get("Two on this device") and seen["Choose the bands"]
+          and seen["second"] == ("muster", 1), seen)
+    check("banner: and the field turns to whose turn it is", [q[0] for q in seen.get("sides", ())] == [0, 1]
+          and seen["sides"][0][1] != seen["sides"][1][1], seen)
+    for name in ("banner_after.png", "banner_bands.png", "banner_turned.png", "banner_one_device.png"):
+        check(f"banner: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_farm_room():
+    """Bramblecombe Farm with a friend, between two programs: she comes with a tractor, ploughs with the host's plough,
+    buys a cow with the host's money, sees the new day in, and takes her tractor home."""
+    import subprocess
+    net, seen = _online(6), {}
+    other = []
+
+    def play(view, g):
+        game, F = g["game"], g["F"]
+        game.state = "lobby"
+        yield
+        game.lobby.open(net.host("bramblecombe/1", "Wren", seats=4))
+        yield from _until(lambda: game.lobby.room.state == "open")
+        yield "lobby.png"
+        undo = _press(g["imgui"], "Start")
+        yield
+        undo()
+        yield from _until(lambda: game.state == "play", 60)
+        farm = game.farm
+        farm.coins = 2000
+        seen["alone"] = len(farm.units), farm.driven == {farm.at}
+        env = dict(os.environ, ANDOPY_SAVES=os.path.join(SHOTS, "saves6"))
+        other.append(subprocess.Popen(
+            [sys.executable, os.path.abspath(__file__), "farm_guest", "6", _here(game.lobby.room)], env=env,
+            stdout=subprocess.PIPE, stderr=open(os.path.join(SHOTS, "farm_guest6.log"), "w"), text=True))
+        yield from _until(lambda: farm.others, 60)
+        seen["came"] = [farm.units[u].guest for u in farm.others.values()]
+        farm.unhitch()
+        ada = farm.units[farm.others[1]]
+        yield from _until(lambda: ada.towing, 60)
+        farm.bring(game.me, farm.fields[0])
+        yield from _until(lambda: farm.herd == 1, 60)
+        yield "both.png"
+        f = farm.fields[0]
+        seen["ploughed"] = int((f.soil == F.PLOUGHED).sum())
+        seen["straight"] = ada.on
+        yield from _until(lambda: False, 0.5)
+        seen["soil"] = _soil(farm)
+        game.open()
+        game.tab = "Friends"
+        yield
+        yield "friends.png"
+        yield from _until(lambda: False, 1.5)
+        hour = farm.hour
+        yield
+        seen["goes on"] = farm.hour > hour and game.state == "menu"
+        game.sleep()
+        seen["beds"] = dict(game.shared.beds), game.state
+        yield from _until(lambda: farm.days == 1 and game.state == "play", 60)
+        seen["grown"] = [round(float(f.grown.sum()), 2) for f in farm.fields]
+        yield from _until(lambda: not farm.others, 60)
+        seen["gone"] = len(farm.units), farm.find("plough").by
+        game.go_home()
+        seen["home"] = game.state, game.slot.read()["farm"]["herd"]
+
+    _pictures("bramblecombe_farm.py", play, "farm_room", 60000, size=(960, 540))
+    try:
+        out, _ = other[0].communicate(timeout=60)
+    finally:
+        other[0].kill()
+    theirs = json.loads(out.strip().splitlines()[-1]) if out.strip() else {"error": "see its log"}
+    both = seen, theirs
+    check("farm room: the host may begin alone", seen.get("alone", ("", False))[1], both)
+    check("farm room: she comes on a tractor of her own", seen.get("came") == [True] and theirs.get("in") == "classic"
+          and theirs["host"] == 1, both)
+    check("farm room: she fetches the plough and ploughs", theirs.get("fetched") and theirs["on"]
+          and seen["ploughed"] > 12, both)
+    check("farm room: the land's the same at both ends", theirs.get("soil") == seen.get("soil"), both)
+    check("farm room: one purse", theirs.get("cow") == [1, 420], both)
+    check("farm room: the farm goes on under the menu", seen.get("goes on"), both)
+    check("farm room: it's night when both would sleep", seen.get("beds") == ({0: 1}, "menu") and theirs["night"]
+          == "night" and theirs["morning"] == [1, 6, "play"], both)
+    check("farm room: and the same morning", len(theirs.get("grown", ())) == 7 and np.allclose(
+        theirs["grown"], seen["grown"], rtol=0.01, atol=0.5), both)
+    check("farm room: her tractor goes home with her", seen.get("gone") == (seen["alone"][0], None), both)
+    check("farm room: it's the host's farm that's kept", not theirs.get("kept") and seen["home"] == ("title", 1)
+          and theirs["home"] == "title", both)
+    for name in ("farm_room_lobby.png", "farm_room_both.png", "farm_room_friends.png", "farm_guest_theirs.png"):
+        check(f"farm room: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_farm_room_trouble():
+    """What can go wrong on a shared farm: nonsense from a guest and from a host, machines that are taken, places that
+    can't be, somebody who drops out, and a host who shuts up shop."""
+    import random
+    from andopy_gui.maker import farm_together as T
+    net, seen = _online(7), {}
+    friends = []
+
+    def play(view, g):
+        game, F = g["game"], g["F"]
+        game.lobby.open(net.host("bramblecombe/1", "Wren", seats=4))
+        yield from _until(lambda: game.lobby.room.state == "open")
+        for name in ("Ada", "Bo"):
+            friends.append(net.join("bramblecombe/1", name, _here(game.lobby.room)))
+            yield from _until(lambda: len(game.lobby.room.people) == len(friends) + 1)
+        ada, bo = friends
+        farm = F.Farm(3)
+        spare = farm.deliver("utility")
+        game.begin(farm)
+        yield from _until(lambda: game.state == "play" and game.shared, 60)
+        shared = game.shared
+        seen["seats"] = farm.others[1] == spare.id and farm.units[farm.others[2]].guest
+        got = []
+
+        def heard(room, kind):
+            got.extend(q[2] for q in room.events() if q[0] == "msg")
+            return next((m for m in reversed(got) if m[0] == kind), None)
+        yield from _until(lambda: heard(ada, "units"))
+        n = heard(ada, "units")[3]
+        ada.send(["me", spare.id, n, spare.x + 3, spare.z, 0.0, 1.0, 0.0], to=0)
+        yield from _until(lambda: 1 in farm.led)
+        yield
+        seen["led"] = 1 in farm.led
+        ada.send(["me", spare.id, n, 300.0, 300.0, 0.0, 1.0, 0.0], to=0)     # nobody drives that fast
+        yield from _until(lambda: shared.count[1] > n)
+        seen["far"] = math.hypot(spare.x, spare.z) < 100 and 1 not in farm.led
+        ada.send(["me", spare.id, n, spare.x + 1, spare.z, 0.0, 1.0, 0.0], to=0)     # said before they knew
+        at, coins, owned = farm.at, farm.coins, len(farm.units)
+        rng = random.Random(4)
+        odd = (None, 1e99, -3, "moon", [], {}, [[]], True, farm.at, "home", "classic", 0.5, "\0")
+        for what in ("on", "hitch", "unhitch", "fetch", "bring", "hire", "dismiss", "take", "seed", "sleep", "collect",
+                     "sell", "buy", "field", "cow", "explode", None):
+            for _ in range(6):
+                bo.send(["do", what, *(rng.choice(odd) for _ in range(rng.randrange(3)))], to=0)
+        for bad in (["me"], ["me", 1, 2, 3], ["me", *[float(1e300)] * 7], [], 7, {"x": 1}, "me", ["do"], None):
+            bo.send(bad, to=0)
+        yield from _until(lambda: False, 1.0)
+        seen["sound"] = game.state in ("play", "night") and farm.at == at and farm.coins <= coins + 1 and \
+            len(farm.units) >= owned - 1 and all(math.isfinite(u.x + u.z + u.yaw) for u in farm.units.values())
+        shared.beds.clear()
+        ada.send(["do", "take", farm.at], to=0)
+        ada.send(["do", "sell", farm.at], to=0)
+        yield from _until(lambda: False, 0.4)
+        seen["mine"] = farm.others[1] == spare.id and farm.at in farm.units
+        spare.on = False
+        ada.send(["do", "on", True], to=0)                              # there's nothing behind it
+        yield from _until(lambda: False, 0.3)
+        seen["nothing on"] = not spare.on
+        bo.close(0.2)
+        yield from _until(lambda: 2 not in farm.others, 20)
+        seen["left"] = 2 not in farm.others and not any(u.guest for u in farm.units.values())
+
+        #  and a guest whose host talks nonsense
+        parts, m = {}, T.Mirror.from_dict(farm.to_dict(True))
+        room = types.SimpleNamespace(hosting=False, me=1, people={}, send=lambda *a, **k: None, state="open",
+                                     events=lambda: [], close=lambda w: None, why="")
+        yard = types.SimpleNamespace(farm=m, note=lambda *a: None, state="play", eye=None, sat_down=lambda: None,
+                                     turn_in=lambda *a: None)
+        theirs = T.Shared(yard, room)
+        kinds = ("units", "cells", "state", "bales", "event", "note", "beds", "night", "field", "whole", "x", None)
+        good = [q for q in got if q and q[0] in ("units", "cells", "state")]
+        for _ in range(3000):
+            msg = [rng.choice(kinds), *(rng.choice(odd) for _ in range(rng.randrange(5)))]
+            if rng.random() < 0.4 and good:                             # nearly right
+                msg = json.loads(json.dumps(rng.choice(good)))
+                where = msg
+                while isinstance(where, (list, dict)) and where and rng.random() < 0.75:
+                    keys = list(range(len(where)) if isinstance(where, list) else where)
+                    k = rng.choice(keys)
+                    if not isinstance(where[k], (list, dict)) or rng.random() < 0.3:
+                        where[k] = rng.choice(odd)
+                        break
+                    where = where[k]
+            theirs.listen([("msg", 0, msg)])
+            m.step(0.02, 1.0, 0.1)
+        theirs.listen([("msg", 0, good[-1])])
+        parts["sound"] = m.at in m.units and all(math.isfinite(u.x + u.z) for u in m.units.values())
+        seen["nonsense from a host"] = parts["sound"]
+        yield
+        game.go_home()
+        yield from _until(lambda: ada.state == "closed")
+        seen["shut"] = ada.state, ada.why
+
+    try:
+        _pictures("bramblecombe_farm.py", play, "farm_trouble", 60000)
+    finally:
+        for r in friends:
+            r.close(0)
+    check("farm trouble: a seat for everybody", seen.get("seats"), seen)
+    check("farm trouble: a guest's driving is believed, within reason", seen.get("led") and seen["far"], seen)
+    check("farm trouble: nonsense from a guest does nothing", seen.get("sound"), seen)
+    check("farm trouble: nobody takes what the host's in", seen.get("mine") and seen["nothing on"], seen)
+    check("farm trouble: who leaves is gone", seen.get("left"), seen)
+    check("farm trouble: nonsense from a host does no harm", seen.get("nonsense from a host"), seen)
+    check("farm trouble: the host goes home, and so does everybody", seen.get("shut", ("",))[0] == "closed", seen)
+
+
 def test_mouse_bramblecombe():
     seen = {}
 
@@ -5390,7 +5937,6 @@ def _done(steps):
 
 def golf_guest(k, address):
     """The other end of test_golf_room, in a program of its own: joins, plays, and prints the card."""
-    import json
     net, seen = _online(int(k)), {}
     net._settings["name"] = "Ada"
 
@@ -5412,7 +5958,6 @@ def golf_guest(k, address):
 
 def _golf_room(kind, theme, holes, k, name):
     """A round between two programs and a computer: both ends have the same card."""
-    import json
     import subprocess
     net, seen = _online(k), {}
     other = []
@@ -5651,7 +6196,6 @@ def _race_bot(g, seen):
 
 def race_guest(k, address):
     """The other end of test_racing_room, in a program of its own."""
-    import json
     net, seen = _online(int(k)), {}
 
     def play(view, g):
@@ -5673,7 +6217,6 @@ def race_guest(k, address):
 
 def test_racing_room():
     """A race between two programs with a computer's car in it: both ends see the same order and times."""
-    import json
     import subprocess
     net, seen, other = _online(6), {}, []
 
@@ -8652,7 +9195,6 @@ def test_rigs_out_of_view():
 
 def test_pack():
     """saves.pack: a web of objects comes back as one, goes on as the first would have, and only from named modules."""
-    import json
     from andopy_gui import saves
     from procibattle import dominion as D
     w = D.new_game(3, ["human", "horror"], player=0)
@@ -8868,7 +9410,7 @@ def test_awards_of_examples():
         rows = [c for c in ast.walk(ast.parse(text)) if isinstance(c, ast.Call) and c.args
                 and (getattr(c.func, "attr", "") == "Award" or getattr(c.func, "id", "") == "A")]
         name = os.path.basename(path)
-        for view in re.findall(r"^from andopy_gui[.]maker import (\w+_view)\b", text, re.M):       # (what gives them)
+        for view in re.findall(r"^from andopy_gui[.]maker import .*?(\w+_view)\b", text, re.M):     # (what gives them)
             with open(os.path.join(os.path.dirname(files[-1]), view + ".py")) as f:
                 text += f.read()
         ids = [c.args[0].value for c in rows]
@@ -8882,6 +9424,30 @@ def test_awards_of_examples():
             told = len(re.findall(f"[\"']{re.escape(k)}[\"']", text)) > 1       # named again where it's given
             check(f"awards: {name}: {k} can be earned", told or re.search(r"CUPS[.][a-z]+[(](?![\"'])", text))
     check("awards: in the example games", found >= 15, found)
+
+
+def test_vibrations_there_are():
+    """Every vibration a game asks for by name is one there is (asking for another is an error)."""
+    from andopy_gui import rumble
+    files = [os.path.join(harness.EXAMPLES, n) for n in sorted(os.listdir(harness.EXAMPLES)) if n.endswith(".py")]
+    maker = os.path.join(harness.ROOT, "app", "src", "main", "python", "andopy_gui", "maker")
+    files += [os.path.join(maker, n) for n in sorted(os.listdir(maker)) if n.endswith(".py")]
+    asked = 0
+
+    def given(node):
+        """The strings a first argument may come to."""
+        if isinstance(node, ast.IfExp):
+            return given(node.body) + given(node.orelse)
+        return [node.value] if isinstance(node, ast.Constant) and isinstance(node.value, str) else []
+    for path in files:
+        with open(path) as f:
+            tree = ast.parse(f.read())
+        for c in ast.walk(tree):
+            if isinstance(c, ast.Call) and ast.unparse(c.func) == "rumble.play" and c.args:
+                asked += 1
+                for name in given(c.args[0]):
+                    check(f"vibrations: {os.path.basename(path)}:{c.lineno}: {name}", name in rumble.EFFECTS)
+    check("vibrations: the games ask for some", asked > 40, asked)
 
 
 def main():
@@ -8901,7 +9467,7 @@ def main():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] in (["golf_guest"], ["race_guest"]):      # (the other end of a game between two programs)
-        {"golf_guest": golf_guest, "race_guest": race_guest}[sys.argv[1]](*sys.argv[2:])
+    if sys.argv[1:] and sys.argv[1].endswith("_guest"):         # (the other end of a game between two)
+        globals()[sys.argv[1]](*sys.argv[2:])
     else:
         main()

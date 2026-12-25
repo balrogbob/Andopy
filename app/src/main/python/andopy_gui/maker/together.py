@@ -71,12 +71,13 @@ def number(v, lo, hi, whole=False):
 
 class Party:
     """See the module doc. on: whether something's being played together. names: {id: name} of those who began it,
-    here: the ids of those still in it, in the order they sit. seat(who): 0, 1, 2..."""
+    here: the ids of those still in it, in the order they sit. seat(who): 0, 1, 2...
+    A game that isn't a project gives room, its ("name/version", "Title"), and seats."""
 
-    def __init__(self, game, project, seats=None):
+    def __init__(self, game, project, seats=None, room=None):
         self.game = game
-        self.lobby = net.Lobby(f"maker{SPEAKS}/{mark(project)}", project.title, seats or MODES[project.mode],
-                               self._options, self._why)
+        name, title = room or (f"maker{SPEAKS}/{mark(project)}", project.title)
+        self.lobby = net.Lobby(name, title, seats or MODES[project.mode], self._options, self._why)
         self.choice, self.on = {}, False
         self.no, self.names, self.here = 0, {}, []
         self._reset()

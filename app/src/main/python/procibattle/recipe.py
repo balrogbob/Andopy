@@ -61,6 +61,7 @@ import math
 import os
 import random
 import sys
+import threading
 
 from . import assembly as asm
 from . import atlas
@@ -197,7 +198,14 @@ def _scale(v):
 
 # --------------------------------------------------------------------------- building
 
-_BUILDING = []  # recipe names being built, to catch a recipe that uses itself
+class _Building(threading.local):
+    """names: the recipes being built on this thread, to catch one that uses itself."""
+
+    def __init__(self):
+        self.names = []
+
+
+_BUILDING = _Building()
 
 
 def build(recipe, seed=None, variant=None, placements=None, reuse=False, base_model=None, **params):
@@ -208,9 +216,9 @@ def build(recipe, seed=None, variant=None, placements=None, reuse=False, base_mo
     from . import registry
 
     validate(recipe)
-    if recipe["name"] in _BUILDING:
+    if recipe["name"] in _BUILDING.names:
         raise RecipeError(f"recipe {recipe['name']!r} uses itself")
-    _BUILDING.append(recipe["name"])
+    _BUILDING.names.append(recipe["name"])
     try:
         seed = recipe.get("seed", 0) if seed is None else seed
         values = _values(recipe, variant, params)
@@ -246,7 +254,7 @@ def build(recipe, seed=None, variant=None, placements=None, reuse=False, base_mo
             model.meta["height"] = round(hi[1], 2)
         return model
     finally:
-        _BUILDING.pop()
+        _BUILDING.names.pop()
 
 
 def _pick_variant(asset, variant, seed, key):
