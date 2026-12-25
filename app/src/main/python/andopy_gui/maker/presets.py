@@ -78,6 +78,10 @@
                photograph before the light goes, odd jobs, a brass band's trumpets with an octopus sitting on them, and
                a fortune to make. Its script is Aunt Dot, who runs the tender and collects teapots.
 
+    pennywort  Pennywort Waters (fishing): seven outings (maker.fishing): a first pond, a great koi before breakfast, a
+               river's kinds, a match at the fete, ice, suppers to be caught at the pier, and a rod to save up for. Its
+               script is Great-uncle Wick, who has always caught a bigger one.
+
     p = presets.make("village")          # a Project (not saved)
     presets.scripts("village")           # {file name: Python source} for its scripts folder
 """
@@ -93,7 +97,8 @@ NAMES = {"crypt": "Crypt Crawler", "village": "Village Quest", "skirmish": "Skir
          "larkspur": "Larkspur Cup", "thistledown": "Thistledown Trail",
          "lanternhook": "Lanternhook Inn", "stonewake": "Stonewake March", "tamarisk": "Tamarisk Mail",
          "kettleford": "The Kettleford Watch", "lowlight": "Lowlight Deep",
-         "rookery": "Rookery Lane", "cuttlewick": "Cuttlewick Sound"}
+         "rookery": "Rookery Lane", "cuttlewick": "Cuttlewick Sound",
+         "pennywort": "Pennywort Waters"}
 ABOUT = {
     "crypt": "First person: down through a crypt, a cave and a tomb. Foes, loot and keys are placed for you.",
     "village": "Third person: a valley village, a captain's quest, wolves in the hills and a crypt below.",
@@ -133,6 +138,8 @@ ABOUT = {
                "your promises, and turn one poor field into the whole lane.",
     "cuttlewick": "Submarines: five dives in a small round boat. Find the lost post, photograph the locals, do odd "
                   "jobs, rescue a brass band's trumpets from an octopus, and make your fortune.",
+    "pennywort": "Fishing: seven outings with your great-uncle, from a pond behind the church to the end of the pier. "
+                 "Meet the Duchess, win the match at the fete, fish through the ice, and catch the abbey's supper.",
     "works": "Third person: a copper works half built. Link the coal drill to the furnace with belt, build "
              "more drills and furnaces, and fill the crate with bars.",
 }
@@ -1713,6 +1720,73 @@ def cuttlewick():
     return d
 
 
+PENNYWORT_SCRIPT = '''"""Pennywort Waters' script: Great-uncle Wick, who has always caught a bigger one."""
+
+TALES = ("Mine was so big it had moss on it.", "I had one that size once. I used it for bait.",
+         "I knew its grandfather.", "In my day they jumped into the hat.")
+
+
+def on_caught(game, catch):
+    n = game.flags["caught"] = game.flags.get("caught", 0) + 1
+    if catch.name:
+        game.say(f"Wick: Well, I'll be. {catch.name}. I've nothing to say. Write down the date.")
+    elif n % 3 == 1:
+        game.say("Wick: " + TALES[n // 3 % len(TALES)])
+
+
+def on_lost_fish(game, how):
+    lost = game.flags["lost"] = game.flags.get("lost", 0) + 1
+    if how == "snap":
+        game.say("Wick: Let it run when it wants to run. You'd want to, too.")
+    elif lost % 3 == 0:
+        game.career.coins += 5
+        game.say("Wick: Here, five coins for a bun. We'll say no more about it.")
+
+
+def on_match(game, place):
+    game.say("Wick: I told everyone at the tea tent." if place == 1 else "Wick: It was the sun in your eyes.")
+'''
+SCRIPTS["pennywort"] = {"pennywort.py": PENNYWORT_SCRIPT}
+
+
+def pennywort():
+    d = proj.default_data("fishing", NAMES["pennywort"])
+    d["about"] = ABOUT["pennywort"]
+    st = proj.fishing_settings(d)
+    st.update(outings=[], mate="Great-uncle Wick",
+              won_text="Great-uncle Wick has given you his peg by the door, and hung his hat on the nail. The whole of "
+                       "Pennywort says yours was the bigger fish.")
+
+    def outing(name, goal, count, water, **kw):
+        proj.new_stage(st["outings"], proj.DEFAULTS_FISHING_OUTING, name, goal=goal, count=count, water=water, **kw)
+    outing("Behind the Church", "catch", 4, "pond", title="Church Pond", seed=3, weather="clear", legend=False, par=8,
+           stock={"sunfish": 6, "perch": 4}, fish=24,
+           intro="Hold CAST, or Space, to draw the rod back, and let go. When the float goes right under: STRIKE.")
+    outing("The Duchess", "legend", 1, "pond", title="Dovecote Water", seed=8, hour=5.0, weather="cloud", limit=30,
+           par=9, stock={"sunfish": 5, "carp": 1, "koi": 1}, fish=9, rods=["lake"], lures={"bread": 30, "corn": 20},
+           weeds=[[-13, 2, 3.5]], lilies=[[6, 0, 3], [10, 4, 2.5], [2, 5, 2]], snags=[], holes=[[7, 2, 6]],
+           stands=[{"name": "The dovecote steps", "kind": "dock", "at": [5, -14]},
+                   {"name": "The far reeds", "kind": "bank", "at": [-9, 0]}],
+           legend={"name": "The Duchess", "species": "koi", "weight": 12.5, "hours": [5, 11]},
+           intro="She's under the lilies until eleven, and she likes bread. Don't splash.")
+    outing("Four Sorts of Trouble", "kinds", 4, "river", title="The Penny Brook", seed=5, hour=7.0, par=14, coins=60,
+           stock={"trout": 4, "perch": 4, "bass": 2, "catfish": 2, "salmon": 1}, rods=["brook"],
+           lures={"worm": 30, "fly": 1, "spinner": 1},
+           intro="The trout like a fly, and the perch like anything. Q is the tackle box.")
+    outing("The Fete", "match", 2, "lake", title="Hollin Mere", seed=2, hour=8.0, weather="cloud", rods=["brook"],
+           lures={"worm": 30, "minnow": 12, "spinner": 1, "crank": 1}, seconds=300, rivals=4, skill=0.2,
+           intro="Your best three fish go on the scales. Five minutes, and tea after.")
+    outing("Under the Ice", "weight", 8, "ice", title="Coldharbour Pool", seed=4, hour=9.0, par=9,
+           rods=["lake", "brook"], lures={"worm": 30, "minnow": 16, "spoon": 1}, coins=50,
+           intro="Let it down, then little lifts. The sounder shows what's looking at it.")
+    outing("Supper for Forty", "ask", 2, "sea", title="Pennywort Pier", seed=6, hour=6.0, par=16, coins=80,
+           stock={"bream": 6, "cod": 4, "flatfish": 4}, deep=18, fish=60, rods=["lake"], legend=False,
+           lures={"worm": 30, "strip": 30}, intro="Look in the BAG to see who wants what. They all want it today.")
+    outing("A Rod of Your Own", "coins", 300, "lake", title="Hollin Mere", seed=2, hour=6.0, par=25, coins=0,
+           lures={"worm": 30, "bread": 10}, intro="Wick's old rod, a tin of worms, and a shop with a better rod in it.")
+    d["scripts"] = ["scripts/pennywort.py"]
+    return d
+
 
 # achievements: (id, title, about, icon, when, goal, what)
 _FIRST = ("first", "First of Many", "Bring down a foe", "attack", "kill", 1, "")
@@ -1810,13 +1884,19 @@ AWARDS = {
                    ("gold", "Safe Harbour, Full Purse", "Have 2,500 coins", "gold", "gold", 2500, ""),
                    ("stars", "The Whole Sound", "Win every star", "favourite", "stars", "all", ""),
                    ("won", "Home for Tea", "Finish every dive", "trophy", "won", 1, "")],
+    "pennywort": [("first", "Wet Boots", "Land a fish", "fish", "quest", 1, "fish"),
+                  ("back", "Another Day", "Put five fish back", "health", "quest", 5, "back"),
+                  ("duchess", "Your Grace", "Meet the Duchess", "gem", "quest", 1, "legend"),
+                  ("match", "Best in Fete", "Win the match", "weight", "quest", 1, "match"),
+                  ("stars", "The Whole Creel", "Win every star", "favourite", "stars", "all", ""),
+                  ("won", "One That Got Away With It", "Finish every outing", "trophy", "won", 1, "")],
 }
 
 
 def awards_of(name, data):
     """A preset's achievements, as game.json has them."""
     part, lists = data.get(data["mode"], {}), ("maps", "tracks", "levels", "tables", "missions", "trips", "battles",
-                                               "farms", "dives")
+                                               "farms", "dives", "outings")
     stages = 3 * len(next((part[k] for k in lists if isinstance(part, dict) and part.get(k)), ()))
     return [{"id": i, "title": title, "about": about, "icon": icon, "when": when, "what": what, "secret": False,
              "goal": stages if goal == "all" else goal}
@@ -1834,7 +1914,7 @@ def make(name):
                          "larkspur": larkspur, "thistledown": thistledown,
                          "lanternhook": lanternhook, "stonewake": stonewake, "tamarisk": tamarisk,
                          "kettleford": kettleford, "lowlight": lowlight,
-                         "rookery": rookery, "cuttlewick": cuttlewick}[name]()
+                         "rookery": rookery, "cuttlewick": cuttlewick, "pennywort": pennywort}[name]()
     data["awards"] = awards_of(name, data)
     return proj.Project(data)
 

@@ -1,9 +1,9 @@
 """What the maker's games in stages share: tower defence maps (maker/tower_play.py), race tracks
 (maker/racing_play.py), platformer levels (maker/platformer_play.py), tables (maker/table_play.py), titan missions
 (maker/titan_war.py), trips by plane and boat (maker/voyage_play.py), battles (maker/tactics_play.py), farms
-(maker/farm_play.py) and dives (maker/dive_play.py). A game is a list of stages, each opened by the one before and worth
-up to three stars. Stages has the title, the choice of stages, loading, the saved game, the menu, the words on the
-screen and the script hooks; a game says how a stage is built, stepped and drawn.
+(maker/farm_play.py), dives (maker/dive_play.py) and outings (maker/fishing_play.py). A game is a list of stages, each
+opened by the one before and worth up to three stars. Stages has the title, the choice of stages, loading, the saved
+game, the menu, the words on the screen and the script hooks; a game says how a stage is built, stepped and drawn.
 
     class Defence(stages.Stages):
         KIND = "map"
@@ -171,6 +171,10 @@ class Stages(awards.Host):
 
     def say(self, text, seconds=4.0):
         self.msg, self.msg_t = str(text), seconds
+
+    @property
+    def _choose(self):
+        return f"Choose {'an' if self.KIND[0] in 'aeiou' else 'a'} {self.KIND}"
 
     def button(self, area, name):
         """A button on the touch layer, taken off again when the game ends."""
@@ -422,7 +426,7 @@ class Stages(awards.Host):
             else:
                 if imgui.button(f"Start this {self.KIND} again", tall):
                     self.go(self.index)
-                if imgui.button("Back to the editor" if self.editor else f"Choose a {self.KIND}", tall):
+                if imgui.button("Back to the editor" if self.editor else self._choose, tall):
                     self.leave()
             imgui.end()
         elif self.over:
@@ -457,7 +461,7 @@ class Stages(awards.Host):
                 self.go(self.index + 1)
         if imgui.button(again if won else "Try again", tall):
             self.go(self.index)
-        if imgui.button("Back to the editor" if self.editor else f"Choose a {self.KIND}", tall):
+        if imgui.button("Back to the editor" if self.editor else self._choose, tall):
             self.leave()
         if won and self.all_won and self.st.get("won_text"):
             imgui.text_wrapped(self.st["won_text"])

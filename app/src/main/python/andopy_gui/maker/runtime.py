@@ -1570,7 +1570,7 @@ STAGED = {"tower": ("tower_play", "Defence"), "racing": ("racing_play", "Racing"
           "platformer": ("platformer_play", "Platformer"), "table": ("table_play", "Tables"),
           "titan": ("titan_war", "TitanWar"), "voyage": ("voyage_play", "Voyages"),
           "tactics": ("tactics_play", "Skirmishes"), "farm": ("farm_play", "Farms"),
-          "dive": ("dive_play", "Dives")}
+          "dive": ("dive_play", "Dives"), "fishing": ("fishing_play", "Outings")}
 
 
 def play(folder_or_project, title=None):

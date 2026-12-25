@@ -104,9 +104,8 @@ def problems(spec):
             out.append(f"{name} should be one of {ok}")
     if out:
         return out
-    for name, lo, hi in (("count", 0 if spec["goal"] == "fields" else 1, max(1, MOST[spec["goal"]])),
-                         ("par", 0, MOST_DAYS), ("limit", 0, MOST_DAYS)):
-        if not lo <= int(spec[name] or 0) <= hi:
+    for name, lo, hi in (("count", 1, MOST[spec["goal"]]), ("par", 0, MOST_DAYS), ("limit", 0, MOST_DAYS)):
+        if hi and not lo <= int(spec[name] or 0) <= hi:
             out.append(f"{name} should be {lo} to {hi}")
     out += F.problems(plan(spec))
     what, crops = spec["what"], spec["crops"]

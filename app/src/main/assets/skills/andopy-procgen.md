@@ -640,8 +640,9 @@ world point's pixel (health bars and names with imgui's draw lists).
   viewmodels, perks, bosses, and upgrades kept in a JSON file between runs), `hollowstar_run.py`
   (a maker space game), `farhaul_traders.py` (a maker space game with trade on), `starling_gate.py` (a maker
   tower defence game), `lanternhook_inn.py` (a maker game of cards and board games),
-  `stonewake_march.py` (a maker titan game), `tamarisk_mail.py` (a maker game of planes and boats), 
+  `stonewake_march.py` (a maker titan game), `tamarisk_mail.py` (a maker game of planes and boats),
   `rookery_lane.py` (a maker farming game), `cuttlewick_sound.py` (a maker submarine game),
+  `pennywort_waters.py` (a maker fishing game),
   `kettleford_watch.py` (a maker tactics game) and
   `galactic_dominion.py` (a galactic RTS on `procibattle.dominion`, the rules with no graphics: a
   galaxy, a system and a planet view, four races with their own ships and buildings, AI rivals by

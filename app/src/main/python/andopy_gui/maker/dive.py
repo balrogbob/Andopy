@@ -135,9 +135,8 @@ def problems(spec):
     if spec.get("goal") not in GOALS:
         return [f"goal should be one of {tuple(GOALS)}"]
     out, goal = [], spec["goal"]
-    for name, lo, hi in (("count", min(1, MOST[goal]), max(1, MOST[goal])), ("par", 0, MOST_TIME),
-                         ("limit", 0, MOST_TIME)):
-        if not lo <= int(spec[name] or 0) <= hi:
+    for name, lo, hi in (("count", 1, MOST[goal]), ("par", 0, MOST_TIME), ("limit", 0, MOST_TIME)):
+        if hi and not lo <= int(spec[name] or 0) <= hi:
             out.append(f"{name} should be {lo} to {hi}")
     out += F.problems(plan(spec))
     wrecks = spec["wrecks"]

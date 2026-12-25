@@ -11,7 +11,8 @@
                                      homestead, delve, works, claim, bramble, hollowstar,
                                      farhaul, starling, larkspur,
                                      thistledown, lanternhook, stonewake, tamarisk,
-                                     kettleford, lowlight, rookery, cuttlewick)
+                                     kettleford, lowlight, rookery, cuttlewick,
+                                     pennywort)
     andopy play FOLDER               play a game made with the game maker
     andopy relay [--port N] [--password WORD] [--cert PEM --key PEM]
                                      a relay, for playing together over the internet (andopy_gui.relay)

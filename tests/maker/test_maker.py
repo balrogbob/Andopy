@@ -5114,6 +5114,7 @@ def test_farm_rules():
     for f in lane.fields:
         lane.buy_field(f)
     check("farm: fields bought count", farm.progress(lane, st["farms"][4]) == (5, 5))
+    check("farm: buying them all doesn't mind the count", farm.problems(dict(st["farms"][4], count=5000)) == [])
     check("farm: stars by the days", [farm.stars(st["farms"][0], d) for d in (1, 2, 3, 4)] == [3, 3, 2, 1])
     # a combine and a trailer, with a hand on each, bring the corn home in a day
     spec = st["farms"][1]
@@ -5369,6 +5370,8 @@ def test_dive_rules():
           == [(s.x, s.z) for s in b.sites])
     low = dict(dives[3], shop=False, gear={}, goal="strip")
     check("dive: what can't be done is said", any("torch" in w for w in dive.check(low)), dive.check(low))
+    check("dive: a goal with nothing to count doesn't mind the count", dive.problems(dict(dives[0], count=1500)) == []
+          and dive.problems(dict(dives[3], count=0)) == [])
     d = proj.default_data("dive", "Dive")
     d["dive"] = {"dives": [{"name": "One", "goal": "letters", "limit": -1, "boats": ["canoe"]},
                            {"name": "One", "goal": "win"}, {"name": "Three", "goal": "strip", "what": "The Moon"}]}
@@ -5580,6 +5583,314 @@ def test_editor_dive():
           and seen["hand"] == (11, ("wreck", 0), 3, []), seen)
     for name in ("maker_dive_edit.png", "maker_dive_edit2.png"):
         check(f"editor dive: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_fishing_rules():
+    import random
+    from andopy_gui.maker import fishing as fish
+    from procibattle import fishing as F
+    p = presets.make("pennywort")
+    check("fishing: the preset is a valid project", proj.validate(p.data) == [], proj.validate(p.data))
+    outings = proj.fishing_settings(p.data)["outings"]
+    check("fishing: each can be done, and is still to do", all(
+        fish.check(s) == [] and fish.progress(fish.make(s), s)[0] < fish.progress(fish.make(s), s)[1] for s in outings),
+        [fish.check(s) for s in outings])
+    church, duchess, sorts, fete, ice, supper, rod = outings
+
+    def land(career, species, weight, name=None):
+        c = F.Catch(F.Fish(species, weight, 0, 0, random.Random(1), name), "pond", "worm", 8.0)
+        career.note(c)
+        return c
+    c = fish.make(church)
+    land(c, "perch", 0.4)
+    check("fishing: fish are counted", fish.short(c, church) == "1 of 4 fish", fish.short(c, church))
+    perch = dict(church, what="perch", count=2, limit=10)
+    land(c, "sunfish", 0.2)
+    check("fishing: or only one kind", fish.short(c, perch, 3.5) == "1 of 2 perch, 7 min left",
+          fish.short(c, perch, 3.5))
+    check("fishing: kinds, kilograms and the biggest", fish.progress(c, sorts) == (2, 4)
+          and fish.progress(c, ice) == (0.6, 8) and fish.progress(c, dict(church, goal="big")) == (0.4, 4))
+    d = fish.make(duchess)
+    land(d, "koi", 8.0)
+    check("fishing: a koi isn't the Duchess", fish.progress(d, duchess) == (0, 1)
+          and fish.words(duchess) == "Catch The Duchess")
+    land(d, "koi", 12.5, "The Duchess")
+    check("fishing: she is", fish.progress(d, duchess) == (1, 1))
+    asked = fish.make(supper)
+    a = asked.asked[0]
+    for _ in range(a["n"]):
+        asked.keep(land(asked, a["species"], F.SPECIES[a["species"]].weight[1]))
+    check("fishing: somebody's supper", fish.progress(asked, supper) == (1, 2) and set(asked.stock) == set(
+        supper["stock"]), asked.tally)
+    m = fish.match(fete)
+    check("fishing: a match's stars are for the place", len(m.board()) == 5 and m.left == 300
+          and [fish.stars(fete, 5, k) for k in (1, 2, 3)] == [3, 2, 1])
+    check("fishing: the rest by the minutes", [fish.stars(church, t) for t in (1, 8, 12, 13)] == [3, 3, 2, 1])
+    for spec, word in ((dict(duchess, rods=["willow"], shop=False), "hold"), (dict(sorts, count=9), "only 5 kinds"),
+                       (dict(church, what="tuna"), "no tuna"), (dict(church, goal="legend"), "no great fish"),
+                       (dict(church, goal="big", count=9), "so big"), (dict(fete, count=5), "can't be lost"),
+                       (dict(duchess, legend=dict(duchess["legend"], hours=[20, 23]), limit=5, rest=False), "until 20"),
+                       (dict(church, lures={"spoon": 1}, shop=False), "land anything")):
+        wrong = fish.check(spec)
+        check(f"fishing: what can't be done is said ({word})", any(word in w for w in wrong), wrong)
+    usual = dict(proj.DEFAULTS_FISHING_OUTING, water="lake", seed=5)
+    was = fish.water(usual)
+    hand = dict(usual, **{k: fish.layout(was, k) for k in (*fish.SPOTS, "stands")})
+    now = fish.water(hand)
+    check("fishing: a water can be laid out by hand", fish.check(hand, now) == [], fish.check(hand, now))
+    check("fishing: and it's all where it was", all(
+        a["name"] == b["name"] and math.dist((a["x"], a["z"]), (b["x"], b["z"])) < 0.6
+        for a, b in zip(was.stands, now.stands)) and abs(was.H - now.H).max() < 0.2,
+        [(a, b) for a, b in zip(was.stands, now.stands)])
+    d = proj.default_data("fishing", "Fish")
+    d["fishing"] = {"outings": [{"name": "One", "goal": "catch", "count": 0, "limit": -1},
+                                {"name": "One", "goal": "win"}, {"name": "Three", "rods": ["pole"]},
+                                {"name": "Four", "water": "bath"}]}
+    bad = proj.validate(d)
+    check("fishing: mistakes are named", all(any(w in e for e in bad) for w in (
+        "count", "limit", "goal", "rods", "water")), bad)
+
+
+def test_fishing_play():
+    """Pennywort Waters: the title, a cast by thumb, a fish struck and kept, the bag, a win, and the match."""
+    import random
+
+    from procibattle import fishing as F
+    seen = {}
+
+    def at(game, name):
+        x0, y0, x1, y1 = game.bank.btn[name].rect()
+        return (x0 + x1) / 2, (y0 + y1) / 2
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"] = game.state
+        game.slot.clear()
+        seen["locked"] = [game.unlocked(k) for k in range(7)]
+        game.go(0)
+
+    def ready(view, g):
+        _stage_ready(g["game"])
+
+    def draw_back(view, g):
+        harness.touch(view, "down", *at(g["game"], "cast"), 1)
+
+    def cast(view, g):
+        harness.touch(view, "up", *at(g["game"], "cast"), 1)
+
+    def bite(view, g):
+        game = g["game"]
+        o = game.trip
+        seen["cast"] = o.state
+        while o.state == "cast":
+            o.step(1 / 30)
+        f = F.Fish("perch", 0.3, o.x, o.z, random.Random(3))
+        f.y, f.home = o.y, (o.x, o.z)
+        o.fish = [f]
+        f.state, f.t, f.window, o.on = "bite", 0.0, 9.0, f
+        o.events.append(("bite", f))
+
+    def strike(view, g):
+        harness.touch(view, "down", *at(g["game"], "strike"), 2)
+
+    def struck(view, g):
+        game = g["game"]
+        harness.touch(view, "up", *at(game, "strike"), 2)
+        seen["on"] = game.trip.state
+        game.bank.lean, game.trip.on.stamina, game.trip.line = 0.0, 0.0, 1.0
+
+    def card(view, g):
+        game = g["game"]
+        seen["card"] = game.bank.state, game.ended, game.flags.get("caught"), game.career.tally["fish"]
+        game.bank.put_by(True)
+
+    def bag(view, g):
+        game = g["game"]
+        seen["kept"] = game.career.coins, game.bank.goal
+        game.keys.tapped.add("p")
+
+    def shut(view, g):
+        game = g["game"]
+        seen["bag"], seen["took"] = game.bank.state, game.took
+        game.keys.tapped.add("escape")
+
+    def rest(view, g):
+        game = g["game"]
+        seen["shut"] = game.bank.state, game.menu_open, game.took - seen["took"] < 0.3
+        game.career.records["perch"]["count"] = 4
+
+    def won(view, g):
+        game = g["game"]
+        seen["ended"], seen["stars"], seen["next"] = game.ended, dict(game.stars), game.unlocked(1)
+        seen["errors"] = list(game.scripts.errors)
+        game.stars.update({"The Duchess": 1, "Four Sorts of Trouble": 1})
+        game.go(3)
+
+    def match(view, g):
+        game = g["game"]
+        _stage_ready(game)
+        seen["match"] = game.bank.match is not None and len(game.bank.match.rivals)
+
+    def over(view, g):
+        game = g["game"]
+        m = game.bank.match
+        m.mine += [30.0, 30.0]
+        m.t = m.seconds - 0.01
+
+    def result(view, g):
+        game = g["game"]
+        seen["result"] = game.bank.state, game.bank.place
+        game.bank.match, game.bank.state = None, "play"
+
+    def first(view, g):
+        game = g["game"]
+        seen["first"] = game.ended, game.stars.get("The Fete"), list(game.scripts.errors)
+        game.ended, game.staying, game.bank.place = None, True, None
+        seen["stay"] = game.snapshot()["staying"]
+
+    r = harness.run(program("play_fish.py", PLAYSTAGES % {"work": WORK, "name": "pennywort", "mod": "fishing_play",
+                                                          "cls": "Outings"}), frames=170, size=(960, 540),
+                    save={2: shot("maker_fish_title.png"), 12: shot("maker_fish_start.png"),
+                          54: shot("maker_fish_bite.png"), 66: shot("maker_fish_card.png"),
+                          80: shot("maker_fish_bag.png"), 108: shot("maker_fish_end.png"),
+                          130: shot("maker_fish_match.png"), 144: shot("maker_fish_result.png")},
+                    script={4: [go], 6: [ready], 14: [draw_back], 34: [cast], 50: [bite], 55: [strike], 57: [struck],
+                            70: [card], 74: [bag], 84: [shut], 90: [rest], 110: [won], 114: [match], 134: [over],
+                            148: [result], 156: [first]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen, r.error)
+    check("fishing: it opens on its title, the first outing open", seen.get("title") == "title"
+          and seen.get("locked") == [True] + [False] * 6, seen)
+    check("fishing: held and let go, it casts", seen.get("cast") in ("cast", "water"), seen)
+    check("fishing: STRIKE hooks it", seen.get("on") == "fight", seen)
+    check("fishing: landed, it's on the card and in the script's count", seen.get("card") == ("card", None, 1, 1), seen)
+    check("fishing: kept, it's worth something and counts", seen.get("kept", (0,))[0] > 20
+          and seen["kept"][1] == "1 of 4 fish", seen)
+    check("fishing: P opens the bag, and the clock stands still", seen.get("bag") == "bag" and seen["shut"]
+          == ("play", False, True), seen)
+    check("fishing: four fish win it, and open the next", seen.get("ended") == "won"
+          and seen["stars"].get("Behind the Church") == 3 and seen["next"], seen)
+    check("fishing: the match is on from the start", seen.get("match") == 4, seen)
+    check("fishing: the heaviest wins it, for three stars", seen.get("result") == ("result", 1)
+          and seen["first"][:2] == ("won", 3) and seen["stay"], seen)
+    check("fishing: the scripts ran without errors", seen.get("errors") == [] and seen["first"][2] == [], seen)
+    for name in ("start", "bite", "card", "bag", "end", "match", "result"):
+        check(f"fishing: maker_fish_{name}.png is drawn", busy(shot(f"maker_fish_{name}.png")) > 10)
+
+
+def test_saves_fishing():
+    def look(game):
+        c, m = game.career, game.bank.match
+        return {"stars": dict(game.stars), "coins": c.coins, "index": game.index, "records": dict(c.records),
+                "lures": dict(c.lures), "stand": game.bank.stand, "caught": game.flags.get("caught"),
+                "match": m and [m.mine, round(m.left)]}
+
+    def change(game):
+        game.stars = {"Behind the Church": 3, "The Duchess": 1, "Four Sorts of Trouble": 2}
+        game.go(3)
+        _stage_ready(game)
+        game.career.coins, game.flags["caught"] = 150, 7
+        game.career.records["perch"] = dict(count=2, weight=1.0, length=0.3)
+        game.bank.match.mine.append(1.5)
+        game.bank.match.t = 120.0
+        game.bank.go(1)
+        return look(game)
+
+    _saved("pennywort", change, look, first=6, frames=8)
+
+
+def test_editor_fishing():
+    from procibattle import fishing as F
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("pennywort", "pennywort")
+
+    def made(d):
+        while d.made() is None or d.worker.thread.is_alive():
+            d.worker.thread.join()
+
+    def show(view, g):
+        ed = g["app"].editor
+        ed.tab = ed.map_side.TAB
+        ed.map_side.sel = 1
+        ed.map_side.chosen()
+        made(ed.map_side)
+
+    def draw(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        x, z = d.spec["weeds"][0][:2]
+        _drag(ed, (-x, -z), (-x - 3, -z - 2))                       # the weeds (x goes left, and z up)
+        seen["weeds"] = [d.spec["weeds"][0][0] - x, d.spec["weeds"][0][1] - z], d.picked
+        a, b = d.spec["stands"][0]["at"]
+        _drag(ed, (-a, -b), (-a - 2, -b - 1))
+        seen["dock"] = [d.spec["stands"][0]["at"][0] - a, d.spec["stands"][0]["at"][1] - b], d.picked
+        _drag(ed, (-a - 2, -b - 1), (-300, -b))                     # a mile away: it stays where it was
+        seen["stays"] = d.spec["stands"][0]["at"][0] - a
+        more = [d.another(s) for s in ("snags", "stands")]
+        seen["more"] = more, len(d.spec["stands"]), proj.validate(ed.project.data)
+
+    def play(view, g):
+        ed = g["app"].editor
+        seen["there"] = ed.map_side.spec["weeds"][0]
+        ed.play(1, here=True)
+
+    def playing(view, g):
+        game = g["app"].editor.game
+        _stage_ready(game)
+        seen["here"] = game.index, game.slot, list(game.trip.water.weeds[0]), len(game.trip.water.stands)
+
+    def stop(view, g):
+        g["app"].editor.game.keys.tapped.add("escape")
+
+    def back(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        seen["back"], seen["valid"] = ed.game is None and ed.region.enabled, proj.validate(ed.project.data)
+        d.sel = 6
+        d.chosen()
+        made(d)
+
+    def touched(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        seen["usual"] = d.spec["weeds"] is None
+        s = d.water.stands[1]
+        d.press(-s["x"], -s["z"])
+        seen["hand"] = d.picked, len(d.spec["stands"]), d.spec["weeds"]
+        bad = {}
+        for kind in F.WATERS:                                       # every kind of water, laid out by hand
+            d._set_water(d.spec, kind)
+            d.worker.thread.join()
+            made(d)
+            for sort in ("stands", "weeds", "holes"):
+                d.by_hand(sort)
+            bad[kind] = proj.validate(ed.project.data)
+        seen["waters"] = bad
+        d._set_goal(d.spec, "match")
+        seen["goal"] = d.spec["count"], proj.validate(ed.project.data)
+
+    harness.run(program("edit_fish.py", EDIT % {"games": os.path.join(WORK, "games_fish")}), frames=120,
+                size=(1000, 620), save={40: shot("maker_fish_edit.png"), 116: shot("maker_fish_edit2.png")},
+                script={5: [start], 10: [show], 22: [draw], 44: [play], 48: [playing], 60: [stop], 70: [back],
+                        90: [touched]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    near = lambda a, b: all(abs(p - q) < 0.15 for p, q in zip(a, b))  # noqa: E731
+    check("editor fishing: weeds are dragged about", near(seen["weeds"][0], (3, 2)) and seen["weeds"][1]
+          == ("weeds", 0), seen)
+    check("editor fishing: a dock too, but not off the map", near(seen["dock"][0], (2, 1)) and seen["dock"][1]
+          == ("stands", 0) and near([seen["stays"]], [2]), seen)
+    check("editor fishing: there's room for more", seen.get("more") == ([True, True], 3, []), seen)
+    check("editor fishing: Play here fishes it", seen.get("here") == (1, None, seen["there"], 3), seen)
+    check("editor fishing: and back, still valid", seen.get("back") and seen.get("valid") == [], seen)
+    check("editor fishing: what the seed gave is laid out by hand when touched", seen.get("usual")
+          and seen["hand"] == (("stands", 1), 3, None), seen)
+    check("editor fishing: in every water", all(v == [] for v in seen["waters"].values()) and seen["goal"] == (1, []),
+          seen)
+    for name in ("maker_fish_edit.png", "maker_fish_edit2.png"):
+        check(f"editor fishing: {name} is drawn", busy(shot(name)) > 10)
 
 
 # --------------------------------------------------------------------------- gamepads (andopy_gui.gamepad)

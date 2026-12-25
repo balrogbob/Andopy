@@ -1,6 +1,6 @@
 ---
 name: andopy-maker
-summary: Andopy's game maker (andopy_gui.maker): 3D, 2D RPG, space, tower defence, racing, platform, card and board, titan, planes-and-boats, tactics, farming and submarine games as a folder with game.json (play mode, player, levels, placed things) and Python scripts that subclass maker.Prop, Npc, Enemy, Exit... Read before writing or changing a maker game, or when asked to make one.
+summary: Andopy's game maker (andopy_gui.maker): 3D, 2D RPG, space, tower defence, racing, platform, card and board, titan, planes-and-boats, tactics, farming, submarine and fishing games as a folder with game.json (play mode, player, levels, placed things) and Python scripts that subclass maker.Prop, Npc, Enemy, Exit... Read before writing or changing a maker game, or when asked to make one.
 ---
 # The game maker: `andopy_gui.maker`
 
@@ -15,7 +15,7 @@ p = project.new("games/mine", preset="crypt")     # presets: crypt, village, ski
                                                   # whiteout, homestead, delve, works, claim, bramble,
                                                   # hollowstar, farhaul, starling, larkspur, thistledown, lanternhook,
                                                   # stonewake, tamarisk, kettleford, lowlight,
-                                                  # rookery, cuttlewick
+                                                  # rookery, cuttlewick, pennywort
 p = project.load("games/mine")
 lv = p.levels[0]
 p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
@@ -700,12 +700,52 @@ Scripts get `on_start(game)`, `on_dive(game, dive)`, `on_found(game, kind)`, `on
 To put a sea on the screen in a game of your own, subclass `andopy_gui.maker.sea_view.SeaView`, as
 `brinehollow_salvage.py` does.
 
+## Fishing
+
+Mode `"fishing"` (`andopy_gui.maker.fishing_play.Outings`; the rules, without a window, are `andopy_gui.maker.fishing`,
+on `procibattle.fishing`), kept in `"fishing"`:
+
+```python
+from andopy_gui.maker import fishing, project
+p = project.new("games/ponds", preset="pennywort")
+st = project.fishing_settings(p.data)      # p.data["fishing"], with what's missing filled in
+spec = dict(project.DEFAULTS_FISHING_OUTING, name="Dog Kennel Pond", goal="big", what="carp", count=6, water="pond",
+            stock={"carp": 3, "sunfish": 5}, rods=["lake"], lures={"corn": 20}, hour=18, limit=20, seed=4,
+            legend={"name": "Old Biscuit", "species": "carp", "weight": 19, "hours": [18, 23]})
+fishing.check(spec)                        # what's wrong with it, or would stop it being won, in words: always look
+st["outings"].append(spec)
+career = fishing.make(spec)                # a procibattle.fishing.Career: coins, rods, lures, records, tally
+fishing.progress(career, spec), fishing.words(spec)        # (so far, wanted), "Catch a carp of 6 kg or more"
+```
+
+- `goal`: `"catch"` (`count` of the kind `what`, or `""` for any), `"weight"` (`count` kg in all), `"big"` (one of `count`
+  kg or more, of `what` or any), `"kinds"`, `"legend"` (the great fish), `"match"` (come `count`-th or better), `"coins"`
+  or `"ask"` (bring `count` people what they've asked for). `limit`: minutes there are for it (0: any). `par`: minutes
+  for three stars, half as long again for two (0: by the goal); a match's stars are for the place.
+- `water`: `pond`, `river`, `lake`, `ice` or `sea`, from `seed`. For any of these, None is as it comes: `title`, `stock`
+  ({species: how common}; `procibattle.fishing.SPECIES`: sunfish, perch, bass, trout, carp, koi, catfish, pike, salmon,
+  bream, cod, flatfish, tuna, swordfish), `fish` (how many), `deep` (metres), `weeds`, `lilies`, `snags`, `holes`
+  ([[x, z, radius], ...]), `stands` (places to fish from: `name`, `at` [x, z] and `kind`, one of `bank`, `dock` and
+  `boat`, or `hole` in the ice) and `legend` (False for none). You fish from the near bank, at -z, toward +z.
+- `rods` (the first in hand: `willow` holds 3 kg, `brook` 5.5, `lake` 11, `deep` 32), `lures` ({name: how many}: bread,
+  worm, corn, strip, minnow, spinner, spoon, crank, popper, fly), `coins`, `shop`, `hour`, `weather` (`clear`, `cloud`,
+  `rain`, or `""` for whatever comes), `rest` (you can wait for another hour), and a match's `seconds`, `rivals` and
+  `skill` (0 to 1).
+
+Scripts get `on_start(game)`, `on_outing(game, spec)`, `on_bite(game, kind)`, `on_caught(game, catch)`,
+`on_kept(game, catch, coins)` (coins None: put back), `on_lost_fish(game, how)`, `on_match(game, place)`,
+`on_outing_won(game, stars)`, `on_lost(game)`, `on_update(game, dt)`, `on_won(game)`, and `on_save`/`on_load`.
+`game.career` is the angler, and `game.trip` the `procibattle.fishing.Outing`: `fish`, `hour`, `weather`, `state`.
+
+To put a water on the screen in a game of your own, subclass `andopy_gui.maker.bank_view.BankView`, as
+`willowmere_waters.py` does.
+
 ## game.json
 
 - `mode`: `"first_person"`, `"third_person"`, `"commander"` (top-down; you order units about),
   `"rpg2d"` (a 2D RPG), `"space"` (a space game), `"tower"` (tower defence), `"racing"`, `"platformer"`,
   `"table"` (cards and board games), `"titan"` (titan missions), `"voyage"` (planes and boats),
-  `"tactics"` (turn-based battles), `"farm"` (farming) or `"dive"` (submarines): see above.
+  `"tactics"` (turn-based battles), `"farm"` (farming), `"dive"` (submarines) or `"fishing"`: see above.
 - `player`: `{"model": {asset, variant, seed}, "health", "speed", "attack": {"kind": "bolt"|"melee",
   "damage", "rate", "range"}, "viewmodel", "ward"}`. `ward` (first and third person, optional):
   `{"capacity": 45, "duration": 8.0, "cooldown": 12.0}`, a shield spell cast with G, the middle mouse

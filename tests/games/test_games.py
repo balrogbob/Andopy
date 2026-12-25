@@ -2341,6 +2341,61 @@ def test_rookery_lane():
     check("rookery: the frame is drawn", busy(shot("rookery_lane.png")) > 10)
 
 
+def test_pennywort_waters():
+    """Pennywort Waters: the fishing example saves its maker project; a cast is made, and the outing's there the next
+    time."""
+    import tempfile
+    os.environ["ANDOPY_WORKSPACE"] = ws = tempfile.mkdtemp(prefix="andopy-fish-")
+    seen = {}
+
+    def ready(game):
+        while game.state == "loading" and not game.loader.run():
+            pass
+        if game.state == "loading":
+            game._enter(game.loader.result)
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"], seen["locked"] = game.state, [game.unlocked(k) for k in range(3)]
+        game.go(0)
+
+    def cast(view, g):
+        ready(g["game"])
+        g["game"].keys.held.add("space")
+        g["game"].keys.tapped.add("space")
+
+    def let_go(view, g):
+        g["game"].keys.held.discard("space")
+
+    def after(view, g):
+        game = g["game"]
+        seen["trip"], seen["errors"] = game.trip.state, list(game.scripts.errors)
+        game.career.coins = 77
+
+    r = harness.run("pennywort_waters.py", frames=80, size=(960, 540), save={76: shot("pennywort_waters.png")},
+                    script={4: [go], 8: [cast], 28: [let_go], 78: [after]})
+    folder = os.path.join(ws, "games", "pennywort_waters")
+    check("pennywort ran", r.frames == 80)
+    check("pennywort: saved as a maker project", os.path.exists(os.path.join(folder, "game.json"))
+          and os.path.exists(os.path.join(folder, "scripts", "pennywort.py")))
+    check("pennywort: the first outing is open, the rest wait", seen.get("title") == "title"
+          and seen.get("locked") == [True, False, False], seen)
+    check("pennywort: Space casts", seen.get("trip") in ("cast", "water"), seen)
+    check("pennywort: no script errors", seen.get("errors") == [], seen)
+
+    def again(view, g):
+        seen["had"] = g["game"].load()
+
+    def there(view, g):
+        ready(g["game"])
+        seen["coins"] = g["game"].career.coins
+
+    harness.run("pennywort_waters.py", frames=12, size=(960, 540), script={4: [again], 8: [there]}, keep_saves=True)
+    os.environ["ANDOPY_WORKSPACE"] = harness.WORKSPACE
+    check("pennywort: the outing is carried on", seen.get("had") and seen.get("coins") == 77, seen)
+    check("pennywort: the frame is drawn", busy(shot("pennywort_waters.png")) > 10)
+
+
 def test_cuttlewick_sound():
     """Cuttlewick Sound: the submarine example saves its maker project; the boat puts to sea and drives, and the dive's
     there the next time."""
@@ -4043,7 +4098,7 @@ def test_willowmere_waters():
         yield
         yield from _angling(game, rich=True)
         yield
-        o, reel, strike = game.trip, at(g["cast_btn"]), at(g["strike_btn"])
+        o, reel, strike = game.trip, at(game.btn["cast"]), at(game.btn["strike"])
         put("down", (300, 200))                                 # look to the left by dragging to it
         yield
         put("move", (220, 200))
@@ -4063,9 +4118,9 @@ def test_willowmere_waters():
         seen["cast"] = (round(charged, 2), round(far, 1), abs(math.atan2(o.x - o.at[0], o.z - o.at[2]) - yaw) < 0.05)
         f = _tempt(game, "carp", 4.0)
         deep = o.float_depth
-        put("down", at(g["more_btn"]))
+        put("down", at(game.btn["more"]))
         yield
-        put("up", at(g["more_btn"]))
+        put("up", at(game.btn["more"]))
         yield
         seen["deeper"] = o.float_depth - deep
         events, step = [], game.event
@@ -4112,9 +4167,9 @@ def test_willowmere_waters():
         yield
         yield
         seen["back"] = (game.state, game.career.renown > 0, game.career.coins, game.career.lures["worm"])
-        put("down", at(g["bag_btn"]))
+        put("down", at(game.btn["bag"]))
         yield
-        put("up", at(g["bag_btn"]))
+        put("up", at(game.btn["bag"]))
         yield
         seen["bag"] = game.state
         for tab in ("Waters", "Shop", "Wanted", "Journal", "Options"):
@@ -8651,6 +8706,9 @@ def test_awards_of_examples():
         rows = [c for c in ast.walk(ast.parse(text)) if isinstance(c, ast.Call) and c.args
                 and (getattr(c.func, "attr", "") == "Award" or getattr(c.func, "id", "") == "A")]
         name = os.path.basename(path)
+        for view in re.findall(r"^from andopy_gui[.]maker import (\w+_view)\b", text, re.M):       # (what gives them)
+            with open(os.path.join(os.path.dirname(files[-1]), view + ".py")) as f:
+                text += f.read()
         ids = [c.args[0].value for c in rows]
         found += bool(ids)
         check(f"awards: {name}: ids of their own", len(set(ids)) == len(ids), ids)

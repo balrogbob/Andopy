@@ -23,8 +23,10 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
                           "voyage" (planes and boats among islands: see maker/voyage.py; its trips are in
                           "voyage"), "tactics" (turn-based battles on a grid: see maker/tactics.py; its
                           battles and heroes are in "tactics"), "farm" (fields, machines and seasons: see
-                          maker/farm.py; its farms are in "farm") or "dive" (a submarine, wrecks and bases: see
-                          maker/dive.py; its dives are in "dive"): none of these nine use levels
+                          maker/farm.py; its farms are in "farm"), "dive" (a submarine, wrecks and bases: see
+                          maker/dive.py; its dives are in "dive") or "fishing" (a rod, five sorts of water and what
+                          lives in them: see maker/fishing.py; its outings are in "fishing"): none of these ten use
+                          levels
     player                {"model": {asset, variant, seed}, "health", "speed", "attack": {...},
                            "viewmodel": {asset, variant} (first person)}
     army                  commander mode: [{"model", "count", "health", "damage", "range", "speed", "cost"}]
@@ -86,7 +88,7 @@ from andopy_gui import awards
 
 FORMAT = "andopy.game/1"
 MODES = ("first_person", "third_person", "commander", "rpg2d", "space", "tower", "racing", "platformer",
-         "table", "titan", "voyage", "tactics", "farm", "dive")
+         "table", "titan", "voyage", "tactics", "farm", "dive", "fishing")
 MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "commander": "Commander (RTS)",
               "rpg2d": "2D RPG (top-down or isometric)",
               "space": "Space (fly a ship between star systems)",
@@ -98,7 +100,8 @@ MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "c
               "voyage": "Planes and boats (fly and sail among islands)",
               "tactics": "Tactics (turn-based battles on a grid)",
               "farm": "Farming (fields, machines and seasons)",
-              "dive": "Submarine (wrecks, sonar and salvage)"}
+              "dive": "Submarine (wrecks, sonar and salvage)",
+              "fishing": "Fishing (ponds, rivers, ice and the sea)"}
 STAGED = MODES[5:]                      # the ones that are a list of stages: each has a part of its own by its name
 
 # level assets the maker offers, with a label; any other walkable asset id works in game.json too
@@ -424,6 +427,24 @@ DEFAULTS_DIVE_DIVE = {
     "intro": "",
 }
 
+# the fishing mode's (maker/fishing.py says what they mean; maker/fishing_play.py)
+DEFAULTS_FISHING = {
+    # mate: who's beside you; talk: whether they say anything
+    "outings": [], "unlock": True, "talk": True, "mate": "Nan Withy", "seed": 1, "intro": "", "won_text": "",
+}
+DEFAULTS_FISHING_OUTING = {
+    # goal, count, what: "catch" (so many of the kind what, "" for any), "weight", "big" (one of count kg), "kinds",
+    # "legend", "match" (come count-th or better), "coins" or "ask"; limit, par: minutes (0: any; by the goal)
+    "name": "Outing", "seed": 1, "goal": "catch", "count": 5, "what": "", "limit": 0, "par": 0,
+    # the water: a kind of procibattle's fishing.WATERS, and its PLAN's parts (None: as the kind has it, or the seed)
+    "water": "pond", "title": None, "stock": None, "fish": None, "deep": None, "weeds": None, "lilies": None,
+    "snags": None, "holes": None, "stands": None, "legend": None,
+    # rods, lures ({name: how many}): the first are in hand; weather: "" for whatever comes; rest: you can wait for
+    # another hour; seconds, rivals, skill (0 to 1): a match's
+    "rods": ["willow"], "lures": {"worm": 20, "bread": 10}, "coins": 20, "shop": True, "hour": 8.0, "weather": "",
+    "rest": True, "seconds": 240, "rivals": 4, "skill": 0.5, "intro": "",
+}
+
 # the tactics mode's (maker/tactics.py says how a battle is laid out by hand; maker/tactics_play.py)
 DEFAULTS_TACTICS = {
     # grow: people get experience, and choose what to learn; shop: gold buys arms, charms and people between battles;
@@ -499,6 +520,11 @@ def farm_settings(data):
 def dive_settings(data):
     """A project's (or game.json dict's) "dive" part, with anything missing filled in (in place)."""
     return _staged(data, "dive", DEFAULTS_DIVE, "dives", DEFAULTS_DIVE_DIVE, "Dive 1")
+
+
+def fishing_settings(data):
+    """A project's (or game.json dict's) "fishing" part, with anything missing filled in (in place)."""
+    return _staged(data, "fishing", DEFAULTS_FISHING, "outings", DEFAULTS_FISHING_OUTING, "Outing 1")
 
 
 def _names(part, what, stages):
@@ -696,6 +722,15 @@ def validate_dive(st):
     out = _names("dive", "dive", st.get("dives"))
     for i, m in enumerate(st.get("dives") or []):
         out += [f"dive {i + 1}: {p}" for p in dive.problems(dict(DEFAULTS_DIVE_DIVE, **m))]
+    return out
+
+
+def validate_fishing(st):
+    """Problems with a "fishing" dict (a list of strings)."""
+    from andopy_gui.maker import fishing as fish
+    out = _names("fishing", "outing", st.get("outings"))
+    for i, m in enumerate(st.get("outings") or []):
+        out += [f"outing {i + 1}: {p}" for p in fish.problems(dict(DEFAULTS_FISHING_OUTING, **m))]
     return out
 
 
