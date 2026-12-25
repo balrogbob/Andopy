@@ -21,6 +21,8 @@ health, team. Override any of:
     update(dt)               every frame
     use(by)                  the player pressed USE (F) within reach (by: the player)
     touched(by)              the player (or a unit) came within its radius
+    shared(changes, who)     with friends: one of them did something to it on their device, which changed these of its
+                             plain attributes ({name: value}, set here already): show it (maker.company)
     hurt(amount, by)         it was hit; the default takes the health off and calls died() at 0
     died()                   its health ran out
     draw(r)                  draws it (the default draws its model, playing its clip)
@@ -65,6 +67,8 @@ class Behaviour:
         self.flash = 0.0
         self._said = {}
         self._inside = False
+        self.key = None        # its name among friends (maker.company)
+        self.own = False       # each player's own: what's done to it isn't done for the others
 
     # ------------------------------------------------------------------ hooks (override these)
     def start(self):
@@ -79,20 +83,31 @@ class Behaviour:
     def touched(self, by):
         pass
 
+    def shared(self, changes, who):
+        pass
+
     def hurt(self, amount, by=None):
         if not self.alive or self.max_health <= 0:
+            return
+        if self.puppet:                      # another device looks after it: the blow goes there
+            self.game.company.hit(self, amount)
             return
         self.health -= amount
         self.flash = 0.2
         if self.health <= 0:
             self.health = 0
             self.alive = False
-            self.died()
+            self.game.company.down(self, by)
 
     def died(self):
         self.remove()
 
     # ------------------------------------------------------------------ helpers
+    @property
+    def puppet(self):
+        """Whether a friend's device (the host's) moves it, and this one only shows it."""
+        return self.kind in ("enemy", "unit", "animal") and self.game.company.guest
+
     @property
     def usable(self):
         """Whether USE does something here (the HUD offers it)."""
@@ -221,6 +236,9 @@ class Pickup(Behaviour):
         if self.props.get("weapon"):
             from andopy_gui.maker import loot
             loot.placed(self.game, self)
+        p = self.props                       # a weapon found, or healing: each player's own
+        self.own = self.own or bool((p.get("gear") and not p.get("handed")) or p.get("heal")
+                                    and not any(p.get(k) for k in ("gold", "key", "item", "part")))
 
     def touched(self, by):
         if by is not self.game.player:
@@ -234,7 +252,7 @@ class Pickup(Behaviour):
             self.game.give(gold=int(p["gold"]))
             bits.append(f"+{int(p['gold'])} gold")
         if p.get("heal"):
-            self.game.give(heal=float(p["heal"]))
+            self.game._give(heal=float(p["heal"]))
             bits.append(f"+{int(p['heal'])} health")
         if p.get("key"):
             self.game.give(key=p["key"])
@@ -247,7 +265,7 @@ class Pickup(Behaviour):
             bits.append(f"the blueprint for {_part_name(p['part'])}")
         if p.get("gear"):
             from andopy_gui.maker import loot
-            if loot.take(self.game, p["gear"]):
+            if loot.take(self.game, p["gear"], alone=True):
                 self.remove()
             return
         self.game.play("coin" if p.get("gold") else "potion_drink" if p.get("heal") else "pickup")
@@ -313,16 +331,26 @@ class Chest(Behaviour):
         w = loot.chest_weapon(self.game, self)
         if w is not None:
             bits.append(f"{w['name']} ({w['rarity']})")
-            if not loot.take(self.game, w):
+            if not loot.take(self.game, w, alone=True):
                 loot.spawn(self.game, self.pos.copy(), w)
         self.game.play("chest_open")
         if gold:
             self.game.play("coin", 0.7)
         self.say(("Inside: " + ", ".join(bits)) if bits else "Empty, but for dust.")
 
+    def shared(self, changes, who):
+        if changes.get("opened"):            # a friend opened it: its weapon is there for each of us
+            self.game.play("chest_open", at=self.pos)
+            from andopy_gui.maker import loot
+            w = loot.chest_weapon(self.game, self)
+            if w is not None:
+                loot.spawn(self.game, self.pos.copy(), w)
+
     def update(self, dt):
         if self.opened:
             self.lid = min(1.0, self.lid + dt * 1.5)
+            if self.mover is not None:
+                self.mover["target"] = 1.0
 
     def draw(self, r):
         if not self.visible or not self.model or self.mover is not None:

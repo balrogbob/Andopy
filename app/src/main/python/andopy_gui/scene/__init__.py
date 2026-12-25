@@ -571,6 +571,45 @@ def _viewport():
 # --------------------------------------------------------------------------- cameras
 
 
+class Pane:
+    """A part of the frame drawn as if it were all of it, for two players at one screen:
+
+        for cam, pane in zip(cams, (scene.Pane(f, 0, 0, f.width / 2, f.height), ...)):
+            with pane:                      # clears and draws land in it alone
+                scene.clear()
+                renderer.begin(cam, pane)
+
+    x, y: its top left, in the frame's pixels. What's asked of a frame (width, height, aspect, dt, view) it has too,
+    so project(camera, pane, point) counts from its own corner."""
+
+    def __init__(self, frame, x, y, width, height):
+        self.frame, self.x, self.y = frame, int(x), int(y)
+        self.width, self.height = max(1, int(width)), max(1, int(height))
+
+    def __getattr__(self, name):
+        if name == "frame":
+            raise AttributeError(name)
+        return getattr(self.frame, name)
+
+    @property
+    def aspect(self):
+        return self.width / self.height
+
+    def __enter__(self):
+        self._saved = _viewport()
+        x, y, _, high = self._saved
+        box = x + self.x, y + high - self.y - self.height, self.width, self.height
+        g.glViewport(*box)
+        g.glScissor(*box)
+        g.glEnable(g.GL_SCISSOR_TEST)
+        return self
+
+    def __exit__(self, *exc):
+        g.glDisable(g.GL_SCISSOR_TEST)
+        g.glViewport(*self._saved)
+        return False
+
+
 class Camera:
     """A perspective camera: position, target, up, fov (degrees), near, far."""
 

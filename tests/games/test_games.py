@@ -4376,6 +4376,512 @@ def test_brackmoor():
     check("brackmoor: goes on from the save", seen["again"][0] == "hangar" and seen["again"][2] == "strider", seen)
 
 
+def test_brackmoor_weapons():
+    """Changing a weapon in the hangar, by touch: each drop-down opens, and choosing in it fits what's chosen."""
+    seen, rects = {}, {}
+
+    def play(view, g):
+        game, W, im = g["game"], g["W"], g["imgui"]
+        real = im.begin_combo, im.selectable
+
+        def spy(kind, make):
+            def go(label, *a, **kw):
+                out = make(label, *a, **kw)
+                lo, hi = im.get_item_rect_min(), im.get_item_rect_max()
+                rects[kind, label.split("##")[1]] = ((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2)
+                return out
+            return go
+
+        def tap(at):
+            harness.touch(view, "down", *at)
+            yield
+            harness.touch(view, "up", *at)
+            for _ in range(3):
+                yield
+        game.begin(W.Company(7))
+        while game.state != "hangar":
+            yield
+        game.co.money = 500000
+        game.fade, game.tab = 0.0, "Mech"
+        im.selectable = spy("choice", real[1])
+        try:
+            for slot in ("right", "left", "back"):
+                shown = {}
+
+                def combo(label, *a, shown=shown):
+                    shown[label.split("##")[1]] = im.get_cursor_screen_pos()
+                    return real[0](label, *a)
+                im.begin_combo = combo
+                while slot not in shown:
+                    yield
+                rects.clear()
+                x, y = shown[slot]
+                yield from tap((x + 40, y + 12))
+                if slot == "right":
+                    yield "weapons.png"
+                was = game.co.mech[slot]
+                may = [n for k, n in rects if k == "choice" and n != "none" and game.co.can_fit(slot, n) == ""]
+                seen[slot, "open"] = sum(k == "choice" for k, n in rects)
+                if may:                                         # (the lightest, to leave room for the next)
+                    pick = min(may, key=lambda n: (W.BACKS if slot == "back" else W.WEAPONS)[n]["tons"])
+                    yield from tap(rects["choice", pick])
+                    seen[slot, "fitted"] = game.co.mech[slot] == pick != was
+        finally:
+            im.begin_combo, im.selectable = real
+        yield
+
+    _pictures("brackmoor_company.py", play, "brackmoor", 900)
+    for slot in ("right", "left", "back"):
+        check(f"brackmoor: the {slot} weapons drop down", seen.get((slot, "open"), 0) > 2, seen)
+        check(f"brackmoor: another {slot} weapon is fitted", seen.get((slot, "fitted")), seen)
+
+
+def _golf_unseen(game):
+    """Golf without drawing the course, which is most of the time a test takes. Undone by what it returns."""
+    real = game.draw_world
+    game.draw_world = lambda f, dt: None
+
+    def seen():
+        game.draw_world = real
+        game.eye, game.at = game.behind()
+    return seen
+
+
+def _golf_bot(g, seen, shots):
+    """Plays whatever is this program's to play in Larkmoor Links, and goes on after each card, until the end."""
+    game = g["game"]
+    while game.state != "end":
+        r = game.round
+        if os.environ.get("ANDOPY_TEST_VERBOSE") and (game.state, r and r.shots) != seen.get("at"):
+            seen["at"] = game.state, r and r.shots
+            print(f"{time.monotonic() % 1000:.1f}", *seen["at"], r and (r.k, r.turn, r.state, round(r.t, 1)),
+                  file=sys.stderr, flush=True)
+        if game.state == "card" and game.room.hosting:
+            game.next_hole()
+        elif game.state == "intro":
+            game.fly_t = 99.0
+        elif game.state == "aim" and game.company.mine(r.turn) and game.meter is None:
+            if r.shots not in shots:
+                shots[r.shots] = _done(g["G"].think(r))
+            q = shots[r.shots]
+            game.club, game.aim = q["club"], q["aim"]
+            game.swing(q["power"], q.get("error", 0.0) if not r.mini else 0.0, q["aim"])
+        elif game.state == "lobby" and "in" in seen:
+            seen["thrown out"] = game.lobby.error or "?"
+            return
+        time.sleep(0.001)
+        yield
+
+
+def _done(steps):
+    """What a generator returns."""
+    while True:
+        try:
+            next(steps)
+        except StopIteration as e:
+            return e.value
+
+
+def golf_guest(k, address):
+    """The other end of test_golf_room, in a program of its own: joins, plays, and prints the card."""
+    import json
+    net, seen = _online(int(k)), {}
+    net._settings["name"] = "Ada"
+
+    def play(view, g):
+        game = g["game"]
+        game.lobby.open(net.join("larkmoor/1", "Ada", address))
+        game.state = "lobby"
+        yield from _until(lambda: game.round is not None and game.state in ("intro", "aim"), 60)
+        seen["in"] = True
+        _golf_unseen(game)
+        yield from _golf_bot(g, seen, {})
+        seen["card"] = [q.scores for q in game.round.players]
+        yield
+        game.leave_room()
+
+    harness.run("larkmoor_links.py", frames=60000, size=(480, 270), drive=play)
+    print(json.dumps(seen))
+
+
+def _golf_room(kind, theme, holes, k, name):
+    """A round between two programs and a computer: both ends have the same card."""
+    import json
+    import subprocess
+    net, seen = _online(k), {}
+    other = []
+
+    def play(view, g):
+        game = g["game"]
+        game.state = "lobby"
+        yield
+        game.lobby.open(net.host("larkmoor/1", "Wren", seats=4))
+        yield from _until(lambda: game.room.state == "open")
+        env = dict(os.environ, ANDOPY_SAVES=os.path.join(SHOTS, f"saves{k}"))
+        other.append(subprocess.Popen(
+            [sys.executable, os.path.abspath(__file__), "golf_guest", str(k), _here(game.room)], env=env,
+            stdout=subprocess.PIPE, stderr=open(os.path.join(SHOTS, f"golf_guest{k}.log"), "w"), text=True))
+        yield from _until(lambda: len(game.room.people) == 2, 60)
+        game.kind, game.theme, game.holes, game.seed = kind, theme, holes, 7
+        game.computers, game.skill = 1, "steady"
+        yield f"{name}_lobby.png"
+        undo = _press(g["imgui"], "Start")
+        yield
+        undo()
+        seen["players"] = [q.name for q in game.round.players][:2]
+        yield from _until(lambda: game.state in ("intro", "aim"), 60)
+        show, shown = _golf_unseen(game), 0
+        for _ in _golf_bot(g, seen, {}):
+            if game.state == "moving" and game.round.turn == 1 and shown < 9:
+                shown += 1
+                if shown == 1:
+                    show()
+                if shown == 9:
+                    yield f"{name}_theirs.png"
+                    _golf_unseen(game)
+            yield
+        seen["card"] = [q.scores for q in game.round.players]
+        yield
+        yield f"{name}_end.png"
+        yield from _until(lambda: len(game.room.people) == 1, 30)
+
+    _pictures("larkmoor_links.py", play, "golf_room", 60000)
+    try:
+        out, _ = other[0].communicate(timeout=60)
+    finally:
+        other[0].kill()
+    theirs = json.loads(out.strip().splitlines()[-1]) if out.strip() else {"error": "see its log"}
+    check(f"golf room {kind}: who's playing", seen.get("players") == ["Wren", "Ada"], seen)
+    check(f"golf room {kind}: played to the end", len(seen.get("card", [[]])[0]) == holes, seen)
+    check(f"golf room {kind}: the same card at both ends", theirs.get("card") == seen.get("card"), (seen, theirs))
+
+
+def test_golf_room():
+    """Larkmoor Links with friends: three holes of golf between two programs, and a computer."""
+    _golf_room("golf", "links", 3, 3, "golf")
+
+
+def test_golf_room_mini():
+    """The same at minigolf, windmills and all."""
+    _golf_room("minigolf", "parkland", 9, 4, "mini")
+
+
+def test_golf_room_trouble():
+    """What can go wrong in a shared round: shots out of turn and nonsense, a ball nobody says the end of, a player
+    who drops out and comes back, and one who leaves."""
+    net, seen = _online(5), {}
+    friends = []
+
+    def play(view, g):
+        game = g["game"]
+        game.lobby.open(net.host("larkmoor/1", "Wren", seats=4))
+        game.state = "lobby"
+        yield from _until(lambda: game.room.state == "open")
+        for name in ("Ada", "Bo"):
+            friends.append(_Friend(net.join("larkmoor/1", name, _here(game.room))))
+            yield from _until(lambda: len(game.room.people) == len(friends) + 1)
+        ada, bo = friends
+        game.kind, game.holes, game.seed = "minigolf", 9, 7
+        game.company.begin(0, "steady")
+        yield from _until(lambda: game.state == "aim", 60)
+        r, show = game.round, _golf_unseen(game)
+        yield from _until(lambda: bo.hears(lambda q: "round" in q))
+        seen["sent"] = g["sent_round"](bo.hears(lambda q: "round" in q)["round"]).save() == r.save()
+        for bad in ({"shot": ["putter", 1, 0, 0, 0], "n": 0}, {"fell": ["holed", 0, 1], "n": 1}, {"next": 0},
+                    {"round": 5}, {"lobby": True}, {"own": [1], "players": ["x"], "skills": [None]}, [], 4):
+            ada.room.send(bad)
+        yield from _until(lambda: False, 0.4)
+        seen["out of turn"] = r is game.round and r.shots == 0 and game.state == "aim" and r.k == 0
+        while r.turn == 0:                                      # Wren gives up on this one
+            if game.state == "aim":
+                game.swing(0.03, 0.0, 3.0)
+            yield
+        yield from _until(lambda: game.state == "aim")
+        n = r.shots
+        for bad in (["driver", 0.5, 0, 0, 0], ["putter", 9, 0, 0, 0], ["putter", 0.5, "x", 0, 0], ["putter"], 3, None):
+            ada.room.send({"shot": bad, "n": n})
+        bo.room.send({"shot": ["putter", 0.5, 0, 0, 1], "n": n})
+        yield from _until(lambda: False, 0.4)
+        seen["bad shots"] = r.shots == n and game.state == "aim"
+        ada.room.send({"aim": [0.4, "putter", r.t], "n": n}, key="aim")
+        yield from _until(lambda: abs(game.aim - 0.4) < 0.01)
+        seen["aim"] = abs(game.aim - 0.4) < 0.01
+        ada.room.send({"shot": ["putter", 0.1, 0.0, 0.0, r.t], "n": n})
+        yield from _until(lambda: r.state == "held")
+        x = r.ball.x + 0.1
+        ada.room.send({"fell": ["rest", x, r.ball.z], "n": n + 1})
+        yield from _until(lambda: game.state == "aim")
+        seen["fell"] = r.balls[1].x == x and r.shots == n + 1 and r.strokes[1] == 1
+        ada.room.send({"shot": ["putter", 0.1, 0.0, 0.0, r.t], "n": n + 1})     # and says no more
+        yield from _until(lambda: game.state == "moving")
+        yield from _until(lambda: game.state == "aim")
+        seen["silence"] = r.shots == n + 2 and r.strokes[1] == 2
+        got = len(ada.got)
+        yield from _until(lambda: ada.hears(lambda q: "round" in q and q["round"]["shots"] == n + 2))
+        seen["put right"] = any("round" in q for q in ada.got[got:]) or got
+        ada.room.close(0.2)
+        yield from _until(lambda: len(game.room.people) == 2)
+        yield
+        seen["stand in"] = r.players[1].skill == "steady" and game.company.own == [0, -1, 2]
+        yield from _until(lambda: r.turn == 2 and game.state == "aim", 60)
+        seen["computer"] = r.done[1] and r.turn == 2
+        show()
+        yield
+        yield "trouble.png"
+        game.asked = True
+        yield
+        yield "asked.png"
+        game.leave_room()
+        yield from _until(lambda: bo.hears(lambda q: "lobby" in q))
+        seen["lobby"] = game.state == "lobby" and not game.asked
+        game.lobby.leave()
+        yield
+
+    _pictures("larkmoor_links.py", play, "golf_room", 40000)
+    for q in friends:
+        q.room.close(0)
+    for name in ("sent", "out of turn", "bad shots", "aim", "fell", "silence", "put right", "stand in", "computer",
+                 "lobby"):
+        check(f"golf room: {name}", seen.get(name), seen)
+
+
+def test_racing_two():
+    """Two at one screen: a gamepad each, then the keyboard's two sides, then a thumb each on an upright phone."""
+    seen = {}
+
+    def play(view, g):
+        game = g["game"]
+        harness.pad(view, "gone")                               # whatever an earlier run left connected
+        yield
+        game.two, game.style, game.laps, game.rivals = True, "kart", 1, 1
+        game.start(seed=2)
+        yield from _until(lambda: game.state == "intro", 60)
+        yield
+        game.intro.skip()
+        yield from _until(lambda: game.state == "countdown")
+        game.count_t, game.go_at = 6.0, 6.0
+        yield
+        a, b = game.mine
+        seen["two"] = game.state == "race" and [r.name for r in game.mine] == ["Player 1", "Player 2"]
+        wide = game.frame.width > game.frame.height
+        if wide:
+            harness.pad(view, "axes", {"rt": 1.0, "lx": 0.9}, dev=1)
+            harness.pad(view, "axes", {"rt": 0.5}, dev=2)
+            for _ in range(20):
+                yield
+            seen["pads"] = a.speed > b.speed > 1 and a.steer > 0.5 and b.steer == 0
+            harness.pad(view, "down", "y", dev=2)
+            yield
+            yield
+            harness.pad(view, "up", "y", dev=2)
+            yield
+            seen["view"] = (game.view, game.seats[1]["view"])
+            yield "two.png"
+            harness.pad(view, "down", "start", dev=2)
+            yield
+            yield
+            seen["pause"] = game.state == "paused"
+            harness.pad(view, "gone", dev=1)
+            harness.pad(view, "gone", dev=2)
+            yield
+            game.state = "race"
+            yield
+            harness.key(view, "Up", "down")
+            harness.key(view, "s", "down")
+            harness.key(view, "a", "down")
+            yield
+            yield
+            seen["keys"] = a.throttle == 1 and a.brake == 0 and b.brake == 1 and b.steer < 0 and a.steer >= 0
+            for k in ("Up", "s", "a"):
+                harness.key(view, k, "up")
+        else:
+            for _ in range(5):
+                yield
+            seen["gas"] = a.throttle == b.throttle == 1
+            both = g["halves"][False]
+            mid = lambda q: ((q.rect()[0] + q.rect()[2]) / 2, (q.rect()[1] + q.rect()[3]) / 2)  # noqa: E731
+            harness.touch(view, "down", *mid(both[0][1]), 1)
+            harness.touch(view, "down", *mid(both[1][2]), 2)
+            for _ in range(5):
+                yield
+            seen["thumbs"] = a.steer > 0 and a.brake == 0 and b.brake == 1 and b.steer == 0
+            yield "two_tall.png"
+            harness.touch(view, "up", *mid(both[0][1]), 1)
+            harness.touch(view, "up", *mid(both[1][2]), 2)
+        yield
+        game.controls = lambda dt: game.helper.drive()
+        game.draw_worlds = lambda f, dt: None
+        for _ in range(6000):
+            if game.state == "results":
+                break
+            yield
+        seen["home"] = game.state == "results" and all(r.finished for r in game.mine) and game.seat == 0
+        game.leave()
+        game.two = False
+        yield
+        seen["after"] = g["gas_btn"].enabled and not both[0][0].enabled if not wide else True
+
+    _pictures("apexridge_racing.py", play, "racing", 7000)
+    check("racing: two cars at one screen", seen.pop("two", False), seen)
+    check("racing: the second player's own view", seen.pop("view", None) == (0, 1), seen)
+    for name in ("pads", "pause", "keys", "home"):
+        check(f"racing for two: {name}", seen.get(name), seen)
+    _pictures("apexridge_racing.py", play, "racing", 7000, size=(400, 760))
+    for name in ("gas", "thumbs", "home", "after"):
+        check(f"racing for two, upright: {name}", seen.get(name), seen)
+
+
+def _race_bot(g, seen):
+    """Drives this program's car to the flag, and waits for everybody else's."""
+    game = g["game"]
+    game.controls = lambda dt: game.helper.drive()
+    game.assist = False
+    yield from _until(lambda: game.state == "race", 90)
+    yield from _until(lambda: game.race.over and all(r.finished for r in game.racers), 170)
+    r = game.race
+    seen["order"] = [q.name for q in r.standings()]
+    seen["times"] = {q.name: round(q.finished or 0, 2) for q in game.racers}
+
+
+def race_guest(k, address):
+    """The other end of test_racing_room, in a program of its own."""
+    import json
+    net, seen = _online(int(k)), {}
+
+    def play(view, g):
+        game = g["game"]
+        game.paint, game.number = 2, 8
+        game.lobby.open(net.join("apexridge/1", "Ada", address))
+        game.state = "lobby"
+        yield from _until(lambda: game.state in ("intro", "countdown"), 90)
+        game.draw_worlds = lambda f, dt: None
+        yield from _race_bot(g, seen)
+        seen["car"] = [(q["paint"], q["number"]) for q in game.field if q["name"] == "Ada"]
+        yield from _until(lambda: False, 1.0)
+        game.leave()
+        yield
+
+    harness.run("apexridge_racing.py", frames=90000, size=(480, 270), drive=play)
+    print(json.dumps(seen))
+
+
+def test_racing_room():
+    """A race between two programs with a computer's car in it: both ends see the same order and times."""
+    import json
+    import subprocess
+    net, seen, other = _online(6), {}, []
+
+    def play(view, g):
+        game = g["game"]
+        game.state = "lobby"
+        yield
+        game.lobby.open(net.host("apexridge/1", "Wren", seats=6))
+        yield from _until(lambda: game.room.state == "open")
+        env = dict(os.environ, ANDOPY_SAVES=os.path.join(SHOTS, "saves6"))
+        with open(os.path.join(SHOTS, "race_guest.log"), "w") as log:
+            other.append(subprocess.Popen([sys.executable, os.path.abspath(__file__), "race_guest", "6",
+                                           _here(game.room)], env=env, stdout=subprocess.PIPE, stderr=log, text=True))
+        yield from _until(lambda: 1 in game.paddock.liveries, 60)
+        game.style, game.laps, game.rivals, game.seed = "kart", 1, 1, 2
+        yield "room_lobby.png"
+        undo = _press(g["imgui"], "Start")
+        yield
+        undo()
+        yield from _until(lambda: game.state == "countdown", 90)
+        yield "room_lights.png"
+        yield from _until(lambda: game.state == "race", 90)
+        yield from _until(lambda: game.race.time > 3)
+        ada = next(r for r in game.racers if r.name == "Ada")
+        seen["moves"] = ada.far and ada.speed > 3 and not ada.lost
+        yield "room.png"
+        game.draw_worlds = lambda f, dt: None
+        yield from _race_bot(g, seen)
+        yield from _until(lambda: game.state == "results", 40)
+        yield "room_results.png"
+        yield from _until(lambda: len(game.room.people) == 1, 30)
+
+    _pictures("apexridge_racing.py", play, "racing", 90000)
+    try:
+        out, _ = other[0].communicate(timeout=60)
+    finally:
+        other[0].kill()
+    theirs = json.loads(out.strip().splitlines()[-1]) if out.strip() else {}
+    check("racing room: the other car moves here", seen.get("moves"), seen)
+    check("racing room: everybody's home", len(seen.get("order", [])) == 3, seen)
+    check("racing room: the same order at both ends", theirs.get("order") == seen.get("order"), (seen, theirs))
+    check("racing room: the same times", all(abs(t - theirs.get("times", {}).get(n, -9)) < 0.05
+                                             for n, t in seen.get("times", {"": 0}).items()), (seen, theirs))
+    check("racing room: Ada's own colours", theirs.get("car") == [[2, 8]], theirs)
+
+
+def test_racing_room_trouble():
+    """What can go wrong in a shared race: nonsense, somebody else's car, one who leaves, and the host's lobby."""
+    net, seen, friends = _online(7), {}, []
+
+    def play(view, g):
+        game = g["game"]
+        game.lobby.open(net.host("apexridge/1", "Wren", seats=6))
+        game.state = "lobby"
+        yield from _until(lambda: game.room.state == "open")
+        for name in ("Ada", "Bo"):
+            friends.append(_Friend(net.join("apexridge/1", name, _here(game.room))))
+            yield from _until(lambda: len(game.room.people) == len(friends) + 1)
+        ada, bo = friends
+        for bad in ({"livery": [99, 1]}, {"livery": 3}, {"livery": ["a", "b"]}):
+            ada.room.send(bad)
+        game.draw_worlds = lambda f, dt: None
+        game.style, game.laps, game.rivals, game.seed = "kart", 1, 0, 2
+        game.paddock.deal()
+        yield from _until(lambda: game.state == "intro", 60)
+        yield from _until(lambda: False, 0.3)
+        seen["waits"] = game.paddock.t0 is None
+        no = game.paddock.no
+        ada.room.send({"ready": no})
+        bo.room.send({"ready": no})
+        yield from _until(lambda: game.state == "race", 20)
+        k, j = ([q["who"] for q in game.field].index(n) for n in (1, 2))
+        car, me = game.racers[k], game.player
+        x, _, z, yaw = game.track.grid(3)[0]
+        good = [x, z, yaw, 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0, None, None, None]
+        for bad in ([k] + good[:-1], [k, "x"] + good[1:], [99] + good, [-1] + good,
+                    [k, 1e9] + good[1:], [k] + good[:8] + [7, 0, None, None, None], [game.racers.index(me)] + good,
+                    [j] + good, 5, []):
+            ada.room.send({"cars": [bad], "t": 0.5, "no": no})
+        for bad in ({"cars": 4, "t": 1, "no": no}, {"start": 0, "go": 5, "no": no}, {"lobby": 1}, {"race": 1}, 7, []):
+            ada.room.send(bad)
+        yield from _until(lambda: False, 0.5)
+        seen["nonsense"] = car.said is None and game.racers[j].said is None and game.state == "race" \
+            and game.paddock.no == no
+        ada.room.send({"cars": [[k] + good], "t": round(game.race.time, 2), "no": no})
+        yield from _until(lambda: car.said is not None)
+        off = lambda: math.hypot(car.pos[0] - x, car.pos[2] - z)  # noqa: E731
+        yield from _until(lambda: off() < 0.5)
+        seen["told"] = car.said is not None and off() < 0.5
+        g["tapped"].add("p")
+        yield
+        yield
+        seen["asked"] = game.asked and game.state == "race"
+        t = game.race.time
+        yield from _until(lambda: game.race.time > t + 0.3)
+        game.asked = False
+        ada.room.close(0.2)
+        yield from _until(lambda: not game.racers[k].far)
+        yield from _until(lambda: game.racers[k].speed > 3)
+        seen["stand in"] = game.racers[k].speed > 3 and len(game.drivers) == 1 and game.racers[k] in game.race.racers
+        game.leave("lobby")
+        yield from _until(lambda: bo.hears(lambda q: "lobby" in q))
+        yield
+        seen["lobby"] = game.state == "lobby" and bool(bo.hears(lambda q: "lobby" in q))
+        game.lobby.leave()
+        yield
+
+    _pictures("apexridge_racing.py", play, "racing", 60000, size=(480, 270))
+    for q in friends:
+        q.room.close(0)
+    for name in ("waits", "nonsense", "told", "asked", "stand in", "lobby"):
+        check(f"racing room: {name}", seen.get(name), seen)
+
+
 def test_brackmoor_upright():
     """A phone held upright has its own places for the buttons, and none of them overlap."""
     seen = {}
@@ -4569,6 +5075,358 @@ def test_gamepad_brackmoor():
     check("gamepad: the triggers are the arms", seen["right"] and seen["left"], seen)
     check("gamepad: B flushes coolant, Y changes the view", (seen["cool"], seen["view"]) == (2, "cab"), seen)
     check("gamepad: Start opens the menu, B shuts it", (seen["menu"], seen["shut"]) == ("pause", "play"), seen)
+
+
+def _creep_into(game, key, **kw):
+    """Quietfoot's shop opened, and one of the family's jobs begun (kw: what's different about it)."""
+    S = game.stealth
+    if game.firm is None:
+        game.begin(S.Agency(3))
+        while game.state == "loading":
+            yield
+    k = [q["key"] for q in S.JOBS].index(key)
+    game.take(dict(game.firm._job(S.JOBS[k], 10 + k), **kw))
+    while game.state == "loading":
+        yield
+    yield
+    game.fade = 0.0
+
+
+def test_quietfoot():
+    """The sneaking game, by touch: walking, using, throwing, being caught and going back, and a job done."""
+    seen = {}
+
+    def play(view, g):
+        game, S = g["game"], g["S"]
+        game.stealth = S
+        at = lambda b: ((b.rect()[0] + b.rect()[2]) / 2, (b.rect()[1] + b.rect()[3]) / 2)  # noqa: E731
+
+        def tap(b, frames=1):
+            harness.touch(view, "down", *at(b))
+            for _ in range(frames):
+                yield
+            harness.touch(view, "up", *at(b))
+            yield
+
+        def stand(t):
+            game.m.you.x, game.m.you.z = t.ax, t.az
+            yield
+
+        yield
+        yield "title.png"
+        yield from _creep_into(game, "units", guards=[])
+        m, you = game.m, game.m.you
+        yield "in.png"
+        x0, y0, x1, y1 = g["stick"].rect()
+        x, y, start = (x0 + x1) / 2, (y0 + y1) / 2, (you.x, you.z)
+        a = math.radians(game.yaw)
+        harness.touch(view, "down", x, y)
+        yield
+        harness.touch(view, "move", x, y - 60)
+        for _ in range(30):
+            yield
+        went = (you.x - start[0]) * math.sin(a) + (you.z - start[1]) * math.cos(a)
+        seen["creeps"] = (0.8 < went < 2.2, you.gait)           # up the screen is away from the camera
+        harness.touch(view, "down", *at(g["run_btn"]), 1)
+        yield
+        yield
+        seen["runs"] = you.gait
+        harness.touch(view, "up", *at(g["run_btn"]), 1)
+        harness.touch(view, "up", x, y - 60)
+        yield
+        yaw = game.yaw
+        harness.touch(view, "down", 480, 200)
+        yield
+        harness.touch(view, "move", 560, 200)
+        yield
+        harness.touch(view, "up", 560, 200)
+        yield
+        seen["turns"] = game.yaw < yaw - 5
+        zoom = game.zoom                                        # two fingers apart: closer
+        harness.touch(view, "down", 440, 160, 0)
+        harness.touch(view, "down", 520, 160, 1)
+        yield
+        harness.touch(view, "move", 580, 160, 1)
+        yield
+        yield
+        harness.touch(view, "up", 440, 160, 0)
+        harness.touch(view, "up", 580, 160, 1)
+        yield
+        seen["closer"] = game.zoom > zoom * 1.3
+        yield from tap(g["walk_btn"])
+        seen["upright"] = game.upright
+        yield from tap(g["walk_btn"])
+
+        yield from tap(g["throw_btn"])                          # a penny, by a tap on the floor
+        seen["aims"] = game.aim is not None
+        yield
+        yield "aim.png"
+        yield from tap(g["use_btn"])                            # thinking better of it does nothing else
+        seen["never mind"] = game.aim is None and m.kit["coin"] == 3 and you.busy is None
+        yield from tap(g["throw_btn"])
+        harness.touch(view, "down", 480, 180)
+        yield
+        harness.touch(view, "up", 480, 180)
+        yield
+        yield
+        seen["throws"] = (m.kit["coin"], [q["kind"] for q in m.toys], game.aim)
+        yield from tap(g["next_btn"])
+        seen["next"] = game.hand
+
+        s = m.site
+        yield from stand(s.of("locker")[0])
+        yield from tap(g["use_btn"], 16)
+        seen["hides"] = m.hidden
+        yield
+        yield "locker.png"
+        yield from tap(g["use_btn"], 2)
+        seen["out"] = not m.hidden
+        lamp = next(q for q in s.lamps if q.circuit == s.hall)
+        under = s.nearest(lamp.x, lamp.z, s.main)
+        for name in ("lit.png", "dark.png"):
+            you.x, you.z = under
+            for _ in range(20):
+                yield
+            yield name
+            seen[name] = float(s.light[s.cell(*under)[::-1]])
+            yield from stand(s.of("fuse")[0])
+            yield from tap(g["use_btn"], 60)
+        yield from tap(g["menu_btn"])
+        yield "pause.png"
+        seen["pause"] = game.state
+        game.state = "play"
+
+        yield from _creep_into(game, "gallery", guards=["watch", "captain", "clerk", "dog"])
+        m, you = game.m, game.m.you
+        s = m.site
+        x, z = s.middle(s.hall)
+        for n, q in enumerate(m.guards):                        # all of them, where you can see them
+            q.x, q.z = s.nearest(x - 3 + n * 2.0, z + 1.0, s.main)
+            q.yaw = q.eyes = 90.0 * n
+            q.state, q.path, q.t = "pause", [], 0.0
+        m.level = dict(m.level, sight=0.0)
+        you.x, you.z = s.nearest(x, z - 1.2, s.main)
+        m._sleep(m.guards[0])
+        for _ in range(8):
+            yield
+        yield "people.png"
+        seen["people"] = sorted(game.people[q.id].clip for q in m.guards)
+        for q in m.guards[1:]:                                  # and caught by one
+            q.stowed = True
+            q.state, q.asleep = "sleep", 1e9
+        m.kit.clear()
+        q = m.guards[1]
+        q.stowed, q.asleep, q.state, q.aware, q.t = False, 0.0, "chase", 1.0, 0.0
+        q.x, q.z, q.sees, q.seen, q.since = you.x + 0.4, you.z, True, (you.x, you.z), 0.0
+        m.level = S.LEVELS["normal"]
+        for _ in range(120):
+            if game.state == "caught":
+                break
+            yield
+        yield
+        yield "caught.png"
+        seen["caught"] = game.state
+        game.back()
+        yield
+        seen["back"] = (game.state, m.over, m.tries, (you.x, you.z) != (m.you.x, m.you.z) or m.you is not you)
+
+        yield from _creep_into(game, "hotel", guards=[])        # beams and cameras
+        m = game.m
+        t = m.site.of("beam")[0]
+        m.you.x, m.you.z = m.site.nearest(t.x + 1.4, t.z + 1.4, m.site.main)
+        for n in range(600):                                    # (the camera comes along, and beams go on and off)
+            yield
+            if n > 40 and t.lit:
+                break
+        yield "beam.png"
+        seen["beam"] = t.lit
+
+        yield from _creep_into(game, "pub", guards=[])          # and one done
+        money = game.firm.money
+        game.autopilot = S.Bot(game.m)
+        for _ in range(3000):
+            if game.state == "result":
+                break
+            yield
+        yield
+        yield "result.png"
+        seen["won"] = (game.result["won"], game.result["stars"], game.firm.money > money,
+                       g["BADGES"].has("first"), g["BADGES"].has("ghost"))
+        game.load(game.open_up(), game.home, "Home again")
+        while game.state == "loading":
+            yield
+        game.firm.stars.update({q["key"]: 2 for q in S.JOBS[:7]})
+        game.firm.money = 900
+        game.jobs = game.firm.offers()
+        for tab in ("Letters", "Satchel", "Again", "Options"):
+            game.tab = tab
+            yield
+            yield
+            yield tab.lower() + ".png"
+        seen["saved"] = game.slot.head()["label"]
+
+    r = _pictures("quietfoot_and_daughter.py", play, "quietfoot", frames=9000)
+    check("quietfoot: creeps up the screen, and runs", seen["creeps"] == (True, "sneak")
+          and seen["runs"] == "run", seen)
+    check("quietfoot: a drag turns the view, a pinch comes closer", seen["turns"] and seen["closer"], seen)
+    check("quietfoot: upright and back", seen["upright"], seen)
+    check("quietfoot: aims, and can think better of it", seen["aims"] and seen["never mind"], seen)
+    check("quietfoot: throws a penny at a tap", seen["throws"] == (2, ["coin"], None), seen)
+    check("quietfoot: something else in hand", seen["next"] != "coin", seen)
+    check("quietfoot: into a locker and out", seen["hides"] and seen["out"], seen)
+    check("quietfoot: the fuse box", seen["lit.png"] > 0.6 and seen["dark.png"] < 0.3, seen)
+    check("quietfoot: the menu", seen["pause"] == "pause", seen)
+    check("quietfoot: a sleeper lies down", seen["people"].count("die") == 1, seen)
+    check("quietfoot: caught, and back to a quiet moment", seen["caught"] == "caught"
+          and seen["back"] == ("play", False, 1, True), seen)
+    check("quietfoot: light beams", seen["beam"], seen)
+    check("quietfoot: a job done", seen["won"] == (True, 3, True, True, True), seen)
+    check("quietfoot: saved", "1 of 10" in seen["saved"], seen)
+    red = pngio.read_png(shot("quietfoot_beam.png"))[120:420, 200:600].astype(int)
+    red = ((red[..., 0] > 150) & (red[..., 1] < 90) & (red[..., 2] < 90)).sum()
+    check("quietfoot: light beams can be seen", red > 100, red)
+    lit, dark = pngio.read_png(shot("quietfoot_lit.png")), pngio.read_png(shot("quietfoot_dark.png"))
+    check("quietfoot: pulling the fuse makes it darker", lit[..., :3].mean() > dark[..., :3].mean() + 4,
+          (lit[..., :3].mean(), dark[..., :3].mean()))
+    return r
+
+
+def test_quietfoot_upright():
+    """Held upright, and on a small screen: every button on screen, none over another."""
+    seen = {}
+
+    def play(view, g):
+        game = g["game"]
+        game.stealth = g["S"]
+        yield from _creep_into(game, "office")
+        yield
+        yield "upright.png"
+        seen["rects"] = {b.name: b.rect() for b in g["TALL"]}
+
+    _pictures("quietfoot_and_daughter.py", play, "quietfoot", frames=900, size=(400, 760))
+    rects = list(seen["rects"].items())
+    for n, (a, p) in enumerate(rects):
+        check(f"quietfoot upright: {a} on screen", p[0] >= 0 and p[1] >= 0 and p[2] <= 400 and p[3] <= 760, p)
+        for b, q in rects[n + 1:]:
+            apart = p[2] <= q[0] + 1 or q[2] <= p[0] + 1 or p[3] <= q[1] + 1 or q[3] <= p[1] + 1
+            check(f"quietfoot upright: {a} and {b} apart", apart, (p, q))
+
+
+def test_mouse_quietfoot():
+    seen = {}
+
+    def play(view, g):
+        game, ctl = g["game"], g["ctl"]
+        game.stealth = g["S"]
+        yield
+        ctl.set_mode("mouse", save_it=False)
+        yield from _creep_into(game, "units", guards=[])
+        m, you = game.m, game.m.you
+        yield
+        start, a = (you.x, you.z), math.radians(game.yaw)
+        harness.key(view, "d", "down")
+        for _ in range(20):
+            yield
+        harness.key(view, "d", "up")
+        yield
+        seen["right"] = -(you.x - start[0]) * math.cos(a) + (you.z - start[1]) * math.sin(a)
+        harness.key(view, "Shift_L", "down")
+        harness.key(view, "w", "down")
+        yield
+        yield
+        seen["runs"] = you.gait
+        harness.key(view, "Shift_L", "up")
+        harness.key(view, "w", "up")
+        harness.key(view, "c")
+        yield
+        seen["upright"] = game.upright
+        yaw = game.yaw
+        harness.mouse(view, "press", x=480, y=200, b=1)
+        yield
+        harness.mouse(view, "move", x=560, y=200)
+        yield
+        yield
+        harness.mouse(view, "release", x=560, y=200, b=1)
+        yield
+        seen["turns"] = game.yaw < yaw - 5
+        zoom = game.zoom
+        harness.mouse(view, "wheel", x=560, y=200, d=1)
+        yield
+        yield
+        seen["wheel"] = game.zoom > zoom
+        harness.mouse(view, "move", x=480, y=220)
+        harness.mouse(view, "press", x=480, y=220, b=3)
+        yield
+        harness.mouse(view, "release", x=480, y=220, b=3)
+        yield
+        seen["aims"] = game.aim is not None
+        where = m.lands("coin", game.aim) if game.aim else None
+        harness.mouse(view, "press", x=480, y=220, b=1)
+        yield
+        harness.mouse(view, "release", x=480, y=220, b=1)
+        yield
+        seen["throws"] = (m.kit["coin"], game.aim)
+        q = m.toys[0] if m.toys else None
+        seen["there"] = q is not None and math.hypot(q["x"] - where[0], q["z"] - where[1]) < 1.0
+        t = m.site.of("locker")[0]
+        you.x, you.z = t.ax, t.az
+        harness.key(view, "f", "down")
+        for _ in range(16):
+            yield
+        harness.key(view, "f", "up")
+        yield
+        seen["hides"] = m.hidden
+        harness.key(view, "Escape")
+        yield
+        yield
+        seen["pause"] = game.state
+        harness.key(view, "Escape")
+        yield
+        yield
+        seen["on"] = game.state
+
+    harness.run("quietfoot_and_daughter.py", frames=900, drive=play)
+    check("quietfoot: D goes right on the screen, Shift runs", seen["right"] > 0.4 and seen["runs"] == "run", seen)
+    check("quietfoot: C, a drag and the wheel", seen["upright"] and seen["turns"] and seen["wheel"], seen)
+    check("quietfoot: throws where the mouse points", seen["aims"] and seen["throws"] == (2, None)
+          and seen["there"], seen)
+    check("quietfoot: F uses, Escape stops and goes on", seen["hides"] and seen["pause"] == "pause"
+          and seen["on"] == "play", seen)
+
+
+def test_gamepad_quietfoot():
+    seen = {}
+
+    def play(view, g, p):
+        game = g["game"]
+        game.stealth = g["S"]
+        yield from _creep_into(game, "units", guards=[])
+        m, you = game.m, game.m.you
+        yield from p.wake()
+        start, a = (you.x, you.z), math.radians(game.yaw)
+        yield from p.hold(20, ly=-1.0)
+        seen["walks"] = (you.x - start[0]) * math.sin(a) + (you.z - start[1]) * math.cos(a) > 0.5
+        yaw = game.yaw
+        yield from p.hold(10, rx=1.0)
+        seen["turns"] = game.yaw < yaw - 5
+        yield from p.tap("x")
+        seen["upright"] = game.upright
+        yield from p.tap("b")
+        aim = tuple(game.aim or ())
+        yield from p.hold(10, ry=-1.0)
+        seen["aims"] = len(aim) == 2 and math.dist(aim, game.aim) > 0.3
+        yield from p.tap("b")
+        seen["throws"] = m.kit["coin"]
+        yield from p.tap("y")
+        seen["next"] = game.hand
+        yield from p.tap("start")
+        seen["pause"] = game.state
+
+    harness.pad_run("quietfoot_and_daughter.py", play)
+    check("quietfoot: walks and turns by the sticks", seen["walks"] and seen["turns"], seen)
+    check("quietfoot: X, B to aim and throw, Y", seen["upright"] and seen["aims"] and seen["throws"] == 2
+          and seen["next"] != "coin", seen)
+    check("quietfoot: Start is the menu", seen["pause"] == "pause", seen)
 
 
 def _arena(g, rows, heroes, foes, heights=None, kind="rout", theme="meadow", skills=()):
@@ -5345,6 +6203,269 @@ def test_parlour():
     for name in ("parlour_menu.png", "parlour_patience.png", "parlour_gems.png", "parlour_sudoku.png",
                  "parlour_jigsaw.png", "parlour_draughts.png"):
         check(f"parlour: {name} is drawn", busy(shot(name)) > 10)
+
+
+def _until(cond, seconds=15.0):
+    """Frames of a driver (yield from this) until cond() holds, in real time: for what comes over the network."""
+    end = time.monotonic() + seconds
+    while not cond():
+        if time.monotonic() > end:
+            return False
+        time.sleep(0.01)
+        yield
+    return True
+
+
+def _online(k):
+    """andopy_gui.net with its settings and its finding kept to this test. k: a number of the test's own."""
+    from andopy_gui import net
+    net._path = lambda: os.path.join(SHOTS, f"net{k}.json")
+    net.FIND = 21000 + (os.getpid() * 7 + k) % 20000
+    net._settings.clear()
+    net._settings.update(name="Wren", relay="", password="", address="")
+    return net
+
+
+def _here(room):
+    """The address of a room this program hosts."""
+    return "127.0.0.1:" + (room.addresses[0].split(":") + ["47611"])[1]
+
+
+class _Friend:
+    """Somebody else in the room: a plain net.Room, and everything it has heard."""
+
+    def __init__(self, room):
+        self.room, self.got = room, []
+
+    def hears(self, test=lambda m: True):
+        """The latest message that passes test(message), or None."""
+        self.got += [q[2] for q in self.room.events() if q[0] == "msg" and isinstance(q[2], dict)]
+        return next((m for m in reversed(self.got) if test(m)), None)
+
+
+def _press(module, label):
+    """Presses the button of that name in the next frame's menu. Undone by the function it returns."""
+    real = module.button
+
+    def button(text, *a, **kw):
+        real(text, *a, **kw)
+        return str(text).split("##")[0] == label
+    module.button = button
+    return lambda: setattr(module, "button", real)
+
+
+def test_parlour_boards():
+    """Lamplight Parlour's reversi and four in a row: against the computer to the end, and two people at one
+    screen, with nobody able to play somewhere the rules forbid."""
+    seen = {}
+
+    def tap(game, s):
+        t = game.table
+        x, y = t.corner(*s)
+        game.tap(x + t.sq / 2, y + t.sq / 2)
+
+    def play(view, g):
+        game = g["game"]
+        yield
+        for name in ("reversi", "four"):
+            game.start(name)
+            while game.state != "play":
+                yield
+            yield
+            t = game.table
+            before = len(t.g.history)
+            bad = (0, 0) if name == "reversi" else None
+            if bad:
+                tap(game, bad)
+            seen[name, "refused"] = len(t.g.history) == before
+            for n in range(1500):
+                if t.done:
+                    break
+                if t.mine() and t.g.moves() != [None]:
+                    m = t.g.moves()[0]
+                    tap(game, m if name == "reversi" else (0, m))
+                yield
+                if n == 30:
+                    yield f"{name}.png"
+            seen[name, "over"] = t.done and t.g.winner() is not None
+            yield
+        for name in ("draughts", "reversi", "four"):            # two at one screen: both sides are played here
+            t = game.table = g["MAKERS"][name](game, 5, g["FRIEND"])
+            yield
+            for n in range(4):
+                m = t.g.moves()[-1]
+                if name == "draughts":
+                    tap(game, m[0])
+                    tap(game, m[-1])
+                else:
+                    tap(game, m if name == "reversi" else (0, m))
+                yield
+            seen[name, "two"] = (len(t.g.history), t.status())
+        yield "two.png"
+
+    _pictures("parlour.py", play, "parlour", 4000)
+    for name in ("reversi", "four"):
+        check(f"parlour: {name} refuses a bad move", seen.get((name, "refused")), seen)
+        check(f"parlour: {name} is played to its end", seen.get((name, "over")), seen)
+    for name in ("draughts", "reversi", "four"):
+        check(f"parlour: two play {name} at one screen", seen.get((name, "two"), (0,))[0] == 4, seen)
+    for name in ("parlour_reversi.png", "parlour_four.png", "parlour_two.png"):
+        check(f"parlour: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_parlour_room():
+    """Lamplight Parlour with friends, as the host: the lobby, a board game with somebody over the network whose
+    moves are checked, one who comes in late, sudoku and a jigsaw together."""
+    net, seen = _online(1), {}
+    friends = []
+
+    def play(view, g):
+        game = g["game"]
+        rules = g["B"]
+        game.state = "lobby"
+        yield
+        yield "lobby.png"
+        undo = _press(g["imgui"], "Host a game here")
+        yield
+        undo()
+        room = game.room
+        yield from _until(lambda: room.state == "open")
+        at = _here(room)
+        ada = _Friend(net.join("parlour/1", "Ada", at))
+        friends.append(ada)
+        yield from _until(lambda: len(room.people) == 2)
+        game.choice["table"] = "reversi"
+        yield "room.png"
+        undo = _press(g["imgui"], "Start")
+        yield
+        undo()
+        yield from _until(lambda: game.state == "play")
+        yield from _until(lambda: ada.hears(lambda m: "table" in m))
+        deal = ada.hears(lambda m: "table" in m)
+        seen["dealt"] = deal and (deal["table"], deal["sides"])
+        t = game.table
+        no = {"no": deal["no"]}
+        ada.room.send(dict(no, do={"move": [2, 3], "n": 0}))       # not Ada's turn
+        yield from _until(lambda: False, 0.4)
+        seen["turn"] = len(t.g.history) == 0
+        m = t.g.moves()[0]
+        x, y = t.corner(*m)
+        game.tap(x + t.sq / 2, y + t.sq / 2)
+        yield from _until(lambda: ada.hears(lambda q: "do" in q))
+        seen["told"] = ada.hears(lambda q: "do" in q) == dict(no, do={"move": list(m), "n": 0})
+        for bad in ({"move": [0, 0], "n": 1}, {"move": None, "n": 1}, {"move": [[[]]], "n": 1}, {"move": "x"}, 7, None,
+                    [], {"move": list(t.g.moves()[0]), "n": 5}, {"move": {"a": 1}, "n": 1}, {"move": [3], "n": True}):
+            ada.room.send(dict(no, do=bad))
+        for bad in (3, [], "hello", {"table": "chess"}, {"do": 1}, {"look": 5, "no": 1}, {"lobby": True}):
+            ada.room.send(bad)
+        yield from _until(lambda: False, 0.5)
+        seen["cheats"] = len(t.g.history) == 1 and game.table is t and game.state == "play"
+        ada.room.send(dict(no, do={"move": list(t.g.moves()[0]), "n": 1}))
+        yield from _until(lambda: len(t.g.history) == 2)
+        seen["answered"] = len(t.g.history) == 2 and t.mine()
+        bo = _Friend(net.join("parlour/1", "Bo", at))           # one who comes to watch
+        friends.append(bo)
+        yield from _until(lambda: bo.hears(lambda q: "table" in q))
+        story = (bo.hears(lambda q: "table" in q) or {}).get("story") or []
+        again = rules.Reversi()
+        for q in story:
+            again.play(tuple(q))
+        seen["late"] = again.board == t.g.board
+        yield "room_play.png"
+        game.choice.update(table="sudoku", level="gentle")
+        game.lay()
+        yield
+        t, no = game.table, {"no": game.game_no}
+        r, c = next((r, c) for r in range(9) for c in range(9) if not t.grid[r][c])
+        given = next((r, c) for r in range(9) for c in range(9) if t.grid[r][c])
+        ada.room.send(dict(no, do=["put", r, c, t.p.solution[r][c]]))
+        ada.room.send({"look": [r, c]}, key="look")
+        yield from _until(lambda: t.grid[r][c] and 1 in t.eyes)
+        seen["sudoku"] = t.grid[r][c] == t.p.solution[r][c] and t.eyes.get(1) == [r, c]
+        was = [row[:] for row in t.grid]
+        for bad in (["put", *given, 1], ["put", 9, 0, 1], ["put", -1, 0, 1], ["put", r, c, 11], ["put", 0.5, 0, 1]):
+            ada.room.send(dict(no, do=bad))
+        yield from _until(lambda: False, 0.4)
+        seen["sudoku bad"] = t.grid == was
+        yield "room_sudoku.png"
+        game.choice.update(table="jigsaw", size="12 pieces")
+        game.lay()
+        yield
+        yield
+        t, no = game.table, {"no": game.game_no}
+        for i in list(range(12)) + [3, 99, -1]:
+            ada.room.send(dict(no, do=["home", i]))
+        yield from _until(lambda: t.done)
+        seen["jigsaw"] = t.done and "company" in g["CUPS"].done
+        yield
+        yield "room_jigsaw.png"
+        game.leave_table()
+        yield from _until(lambda: ada.hears(lambda q: "lobby" in q))
+        seen["lobby"] = game.state == "lobby" and ada.hears(lambda q: "lobby" in q)
+        game.lobby.leave()
+        yield
+
+    _pictures("parlour.py", play, "parlour", 9000)
+    for q in friends:
+        q.room.close(0)
+    check("parlour room: the table is laid for both", seen.get("dealt") == ("reversi", [0, 1]), seen)
+    for name in ("turn", "told", "cheats", "answered", "late", "sudoku", "sudoku bad", "jigsaw", "lobby"):
+        check(f"parlour room: {name}", seen.get(name), seen)
+    for name in ("parlour_lobby.png", "parlour_room.png", "parlour_room_play.png", "parlour_room_sudoku.png"):
+        check(f"parlour room: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_parlour_guest():
+    """Lamplight Parlour with friends, as a guest: the board from the other side, a move that only counts once the
+    host has said so, nonsense from the host, and the host leaving."""
+    net, seen = _online(2), {}
+    host = _Friend(net.host("parlour/1", "Ada", seats=4))
+
+    def play(view, g):
+        game = g["game"]
+        yield from _until(lambda: host.room.state == "open")
+        net.settings()["address"] = _here(host.room)
+        game.lobby.open(net.join("parlour/1", "Wren", net.settings()["address"]))
+        game.state = "lobby"
+        yield from _until(lambda: game.room.state == "open")
+        yield "guest_lobby.png"
+        deal = {"table": "draughts", "seed": 4, "no": 1, "sides": [0, 1], "with": "friend"}
+        host.room.send(deal)
+        yield from _until(lambda: game.state == "play")
+        t = game.table
+        yield
+        seen["side"] = t.side == 2 and t.flip and t.square_at(t.bx + 2, t.by + 2) == (7, 7)
+        host.room.send({"no": 1, "do": {"move": [list(q) for q in t.g.moves()[0]], "n": 0}})
+        yield from _until(lambda: t.g.turn == 2)
+        m = t.g.moves()[0]
+        for s in (m[0], m[-1]):
+            x, y = t.corner(*s)
+            game.tap(x + t.sq / 2, y + t.sq / 2)
+        yield from _until(lambda: host.hears(lambda q: "do" in q))
+        said = host.hears(lambda q: "do" in q)
+        seen["asks"] = said == {"no": 1, "do": {"move": [list(q) for q in m], "n": 1}} and len(t.g.history) == 1
+        host.room.send(said)
+        yield from _until(lambda: len(t.g.history) == 2)
+        seen["done"] = len(t.g.history) == 2
+        yield "guest.png"
+        for bad in ({"table": "sudoku", "seed": 1, "no": 2, "sides": [0, 1], "with": "nope"}, {"table": 4},
+                    {"table": "four", "seed": "x", "no": 2, "sides": [0, 1]}, {"no": 1, "do": {"move": 3, "n": 2}},
+                    {"table": "four", "seed": 1, "no": 2, "sides": 4, "with": 0}, [1], None):
+            host.room.send(bad)
+        yield from _until(lambda: False, 0.4)
+        seen["nonsense"] = game.table is t and len(t.g.history) == 2
+        host.room.close(0.2)
+        yield from _until(lambda: game.state == "lobby")
+        yield
+        seen["over"] = game.state == "lobby" and game.room is None and game.lobby.error
+        yield "guest_over.png"
+
+    _pictures("parlour.py", play, "parlour", 6000, size=(400, 760))
+    host.room.close(0)
+    for name in ("side", "asks", "done", "nonsense", "over"):
+        check(f"parlour guest: {name}", seen.get(name), seen)
+    for name in ("parlour_guest_lobby.png", "parlour_guest.png", "parlour_guest_over.png"):
+        check(f"parlour guest: {name} is drawn", busy(shot(name)) > 10)
 
 
 def test_saltreach_isles():
@@ -6418,4 +7539,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:2] in (["golf_guest"], ["race_guest"]):      # (the other end of a game between two programs)
+        {"golf_guest": golf_guest, "race_guest": race_guest}[sys.argv[1]](*sys.argv[2:])
+    else:
+        main()

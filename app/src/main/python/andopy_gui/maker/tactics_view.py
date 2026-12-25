@@ -553,6 +553,58 @@ class Fight:
         """Whose models to keep from battle to battle: [(kind, variant)]."""
         return []
 
+    # -- giving orders: what a player does to the battle goes through here (a game with friends sends it round)
+
+    asked = False                                               # whether an order of mine has yet to be heard
+
+    def mine(self, u):
+        """Whether u is the player's to command."""
+        return True
+
+    def owner(self, u):
+        """The colour of whoever commands u, if there are several of them, or None."""
+        return None
+
+    def order(self, *cmd):
+        self.obey(cmd)
+
+    def obey(self, cmd):
+        """Does what was ordered: ("act", id, cell to go to first or None, skill, target), ("walk", id, cell),
+        ("undo", id), ("rest", id), ("auto", id) for the computer's choice, or ("end",)."""
+        b, what = self.b, cmd[0]
+        if what == "end":
+            for u in b.heroes():
+                self.face_up(u)
+            b.end_turn()
+            self.show()
+            return
+        u = next((q for q in b.heroes() if q.id == cmd[1]), None)
+        if u is None:
+            return
+        self.kept.clear()
+        if what == "act":
+            go, skill, aim = cmd[2] and tuple(cmd[2]), cmd[3], tuple(cmd[4])
+            if skill not in b.skills(u):
+                return
+            if go is not None and not (b.move(u, go) and u.at == go and u.here):
+                pass                                            # (somebody was watching)
+            elif b.use(u, skill, aim) and T.SKILLS[skill]["power"] > 0:
+                self.speak(u, "hit")
+            self.show()
+        elif what == "walk":
+            if b.move(u, tuple(cmd[2])):
+                self.show()
+        elif what == "undo":
+            if b.undo(u):
+                self.show()
+        elif what == "rest" and not u.done:
+            self.face_up(u)
+            b.wait(u)
+        elif what == "auto" and not u.done:
+            T.Bot(b).play(u)
+            b.wait(u)
+            self.show()
+
     # -- making one
 
     def basics(self):
@@ -660,9 +712,9 @@ class Fight:
         air = self.board.look["sound"]
         self.air = procgen.play(air, 0.25, loop=True)
         self.say(self.job["about"], 6.0)
-        first = b.heroes()[0]
+        first = next((u for u in b.heroes() if self.mine(u)), b.heroes()[0])
         self.speak(first, "go")
-        if b.side == 0:
+        if b.side == 0 and self.mine(first):
             self.pick(first, pan=False)
 
     def say(self, text, seconds=3.0):
@@ -1075,7 +1127,7 @@ class Fight:
         procgen.play("ui_click", 0.25)
 
     def next_one(self):
-        ours = self.b.heroes()
+        ours = [u for u in self.b.heroes() if self.mine(u)]
         if not ours:
             return
         k = ours.index(self.me) + 1 if self.me in ours else 0
@@ -1167,12 +1219,7 @@ class Fight:
         skill, aim, go = self.skill, self.aim, self.go
         self.skill = self.aim = self.go = None
         self.tried = max(self.tried, 2)
-        if go is not None and not (b.move(u, go) and u.at == go and u.here):
-            self.show()                                         # (somebody was watching)
-            return
-        if b.use(u, skill, aim) and T.SKILLS[skill]["power"] > 0:
-            self.speak(u, "hit")
-        self.show()
+        self.order("act", u.id, go, skill, aim)
 
     def tap(self, c, u):
         """A tap or a click on a cell, or on somebody."""
@@ -1193,7 +1240,9 @@ class Fight:
                     return None
                 self.skill = self.aim = None
         if u is not None and u.side == 0:
-            if u is not me:
+            if not self.mine(u):
+                self.eyed = u
+            elif u is not me:
                 self.pick(u, False)
                 self.speak(u, "me", True)
             return None
@@ -1204,9 +1253,8 @@ class Fight:
             return None
         self.eyed = None
         if me is not None and not me.moved and c is not None and c != me.at and c in self.reach(me):
-            if b.move(me, c):
-                self.tried = max(self.tried, 1)
-                self.show()
+            self.tried = max(self.tried, 1)
+            self.order("walk", me.id, c)
             return None
         if c is not None and c in b.field.things and me is not None and "open" in b.skills(me) and \
                 c in self.targets(me, "open"):
@@ -1215,17 +1263,16 @@ class Fight:
         return None
 
     def undo(self):
-        if self.me is not None and self.b.undo(self.me):
+        if self.me is not None and self.b.may_undo(self.me):
             self.skill = self.aim = self.go = None
             procgen.play("ui_click", 0.3, 0.8)
-            self.show()
+            self.order("undo", self.me.id)
 
     def rest(self):
         if self.me is not None and not self.me.done:
-            self.face_up(self.me)
-            self.b.wait(self.me)
-            self.kept.clear()
-            self.after()
+            self.order("rest", self.me.id)
+            if not self.asked:
+                self.after()
 
     def face_up(self, u):
         """Turns somebody to the nearest of the others: nobody waits with their back to them."""
@@ -1238,11 +1285,8 @@ class Fight:
     def end_turn(self):
         if self.busy or self.b.side != 0 or self.b.over:
             return
-        for u in self.b.heroes():
-            self.face_up(u)
         self.let_go()
-        self.b.end_turn()
-        self.show()
+        self.order("end")
 
     def after(self):
         """What comes next, when everything's been shown and it's your turn."""
@@ -1252,13 +1296,14 @@ class Fight:
         if all(u.done for u in b.heroes()):
             if self.opt["auto_end"] or self.auto:
                 self.end_turn()
-        elif self.me is None or self.me.done:
+        elif self.me is None or self.me.done or not self.me.here:
             self.next_one()
 
     def do(self, what):
         """A button on the screen."""
         kind, arg = what if isinstance(what, tuple) else (what, None)
-        {"skill": self.choose, "hero": self.pick, "turn": self.swing}.get(kind, lambda a: {
+        {"skill": self.choose, "hero": lambda u: self.pick(u) if self.mine(u) else self.tap(u.at, u),
+         "turn": self.swing}.get(kind, lambda a: {
             "act": self.act, "undo": self.undo, "wait": self.rest, "end": self.end_turn, "menu": self.menu,
             "danger": self.toggle, "stop": self.stop_auto}[kind]())(arg)
 
@@ -1373,7 +1418,7 @@ class Fight:
         else:
             self.idle()
         self.hover = None
-        if self.busy or b.side != 0 or b.over or not self.playing or self.auto:
+        if self.busy or self.asked or b.side != 0 or b.over or not self.playing or self.auto:
             return
         if tapped & {"tab"}:
             self.next_one()
@@ -1416,9 +1461,7 @@ class Fight:
             ours = [u for u in b.heroes() if not u.done]
             if ours:
                 self.me = ours[0]
-                T.Bot(b).play(ours[0])
-                b.wait(ours[0])
-                self.show()
+                self.order("auto", ours[0].id)
             else:
                 self.end_turn()
         else:
@@ -1782,6 +1825,9 @@ class Fight:
             colour = (100, 200, 115) if share > 0.5 else (235, 190, 75) if share > 0.25 else (235, 85, 60)
             dl.add_rect_filled((x + 3, yy + high - 5 * k), (x + 3 + (wide - 6) * share, yy + high - 2 * k),
                                hud.col(colour), 1)
+            whose = self.owner(u)
+            if whose is not None:
+                dl.add_rect_filled((x, yy), (x + 4 * k, yy + high), hud.col(whose), 2)
             name = u.title if not u.down else f"{u.title}, down"
             hud.text(dl, (x + 6 * k, yy + 2.5 * k), (120, 122, 125) if done or u.down else WHITE, name,
                      min(13 * k, (wide - 10) * 1.9 / len(name)))
@@ -1968,7 +2014,7 @@ class Camp:
         imgui.set_next_item_width(-70)
         if imgui.begin_combo("Charm", T.CHARMS[h["charm"]]["title"] if h["charm"] else "none"):
             for c in [None] + sorted(set(w.charms)):
-                if imgui.selectable(f"{T.CHARMS[c]['title'] if c else 'none'}##charm", h["charm"] == c)[0]:
+                if imgui.selectable(f"{T.CHARMS[c]['title'] if c else 'none'}##charm", h["charm"] == c):
                     w.wear(h, c)
                     self.save()
             imgui.end_combo()

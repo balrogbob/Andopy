@@ -23,7 +23,7 @@ import random
 import numpy as np
 
 from andopy_gui import imgui, procgen, scene
-from andopy_gui.maker import runtime, stages, tower
+from andopy_gui.maker import runtime, stages, together, tower
 
 SKY = {"meadow": "day", "desert": "day", "frost": "overcast", "volcano": "dusk"}       # for "auto"
 FAR = {"meadow": (0.36, 0.5, 0.2), "desert": (0.82, 0.7, 0.51), "frost": (0.82, 0.87, 0.93),
@@ -111,7 +111,7 @@ class Defence(stages.Stages):
         self.fx, self.corpses, self.beams, self.floats = procgen.Effects(), [], [], []
         self.sky = self.weather = self.level = self.music = None
         self.pick, self.spot, self.sel = None, None, None       # a kind to build, a pad chosen, a tower chosen
-        self.speed = 1
+        self.speed, self.mended = 1, -9.0
         self.target, self.dist, self.shake = [0.0, 0.0], 50.0, 0.0
         self._icons = {}
         self._ring = self._ring_tex = self._ground = None
@@ -169,6 +169,7 @@ class Defence(stages.Stages):
         self.target, self.dist = [0.0, 0.0], 0.0             # 0: fitted to the window when it's drawn
         if self.music is None:
             self.music = procgen.AdaptiveMusic("battle", 5, volume=0.25)
+        self.owed, self.ticks, self.due, self.run = 0.0, 0, 0, 0.0
         if state is not None:
             b.load(state)
 
@@ -196,6 +197,105 @@ class Defence(stages.Stages):
         b = self.battle
         on = b is not None and not b.over
         return f"{b.spec['name']}, wave {b.wave}" if on else f"{len(self.stars)} maps won"
+
+    # ------------------------------------------------------------------ with friends
+    # Everybody's battle is stepped by the same orders: the host's ["t", n] is n ticks more, and what anybody builds
+    # comes in its place among them. Now and then the host says how its battle stands ("sum"); if somebody's has come
+    # out otherwise (another kind of machine, a script with luck of its own) they ask, and get all of it ("state").
+    party_turns = True
+    TICK = 1 / 30
+
+    def _drive(self, dt):
+        p = self.party
+        if p.hosting and not self.over:
+            self.owed += min(dt, 0.25) * self.speed
+            n = int(self.owed / self.TICK)
+            if n and self.owed >= 0.09:
+                self.owed -= n * self.TICK
+                p.order(["t", n])
+                self.ticks += n
+                if self.ticks >= 90:
+                    self.ticks = 0
+                    self._follow()
+                    p.order(["sum", self._sum(), self.speed])
+        waiting = self.due + sum(o[1][1] for o in p.orders if o[0] == 0 and isinstance(o[1], list) and o[1][0] == "t")
+        self.run += dt * self.speed / self.TICK * (1.0 if waiting < 8 * self.speed else 1.4)
+        behind = waiting - int(45 * self.speed)              # a device too slow to keep up skips ahead, and stays close
+        self._follow(max(int(self.run), behind // 3))
+        self.run %= 1.0
+
+    def _follow(self, ticks=None):
+        """Carries on by so many ticks, if the host has given as many, or by all there are; and does what else has
+        been ordered on the way."""
+        while True:
+            while self.due and (ticks is None or ticks > 0):
+                self.due, ticks = self.due - 1, None if ticks is None else ticks - 1
+                self.battle.step(self.TICK)
+                self.scripts.call("on_update", self, self.TICK)
+                self._happen()
+            got = self.party.take() if not self.due else None
+            if got is None:
+                return
+            try:
+                self._obey(got[0], *got[1])
+            except together.NONSENSE:
+                pass
+
+    def _sum(self):
+        b = self.battle
+        return [b.gold, b.lives, b.wave, len(b.towers), len(b.creeps), round(sum(c["d"] + c["hp"] for c in b.creeps))]
+
+    def _obey(self, who, what, *args):
+        b = self.battle
+        if what == "t" and who == 0:
+            self.due += together.number(args[0], 1, 600, True)
+        elif what == "sum" and who == 0:
+            self.speed = args[1] if args[1] in SPEEDS else 1
+            mine = self._sum()
+            if mine[:5] != args[0][:5] or abs(mine[5] - args[0][5]) > 2:
+                self.party.say({"astray": True}, to=0, key="astray")
+        elif what == "state" and who == 0:
+            sel = self.sel and self.sel["id"]
+            b.load(dict(args[0], key=b.key))
+            for t in b.towers:
+                t["pos"] = tuple(t["pos"])
+            b.rng.seed(args[1])
+            self.sel = next((t for t in b.towers if t["id"] == sel), None)
+        elif what == "build":
+            kind, spot = args[0], tuple(args[1])
+            why = b.can_build(kind, spot)
+            if not why:
+                t = b.build(kind, spot)
+                if who != self.party.me:
+                    self.floats.append(((spot[0], 5.0, spot[1]), self.party.names[who], self.party.colour(who), 1.6))
+                return t
+            if who == self.party.me:
+                self.say(why, 2.0)
+        elif what == "call":
+            b.next_wave()
+        elif what in ("upgrade", "sell", "aim"):
+            t = next(t for t in b.towers if t["id"] == args[0])
+            if what == "upgrade":
+                b.upgrade(t)
+            elif what == "sell":
+                b.sell(t)
+                self.sel = None if self.sel is t else self.sel
+            elif args[1] in tower.AIMS:
+                t["mode"] = args[1]
+
+    def party_heard(self, who, msg):
+        if "astray" in msg and self.party.hosting and self.battle is not None and self.state == "play" \
+                and self.time - self.mended > 4.0:
+            self.mended = self.time
+            self._follow()
+            self.party.order(["state", {k: v for k, v in self.battle.state().items() if k != "key"},
+                              random.randrange(10 ** 6)])
+
+    def _aim(self, t, mode):
+        if self.together:
+            self.party.order(["aim", t["id"], mode])
+        else:
+            t["mode"] = mode
 
     # ------------------------------------------------------------------ models
     def rig(self, kind, level):
@@ -312,6 +412,10 @@ class Defence(stages.Stages):
             self.say(why, 2.0)
             self.play("ui_error", 0.5)
             return None
+        if self.together:
+            self.party.order(["build", kind, list(spot)])
+            self.spot = self.pick = None
+            return None
         t = self.battle.build(kind, spot)
         self.spot = None
         if self.battle.gold < tower.stats(kind)["cost"]:
@@ -334,6 +438,9 @@ class Defence(stages.Stages):
         self.play("ui_click", 0.4)
 
     def upgrade(self):
+        if self.sel is not None and self.together:
+            self.party.order(["upgrade", self.sel["id"]])
+            return
         if self.sel is not None and not self.battle.upgrade(self.sel):
             if tower.stats(self.sel["kind"], self.sel["level"])["upgrade"] is not None:
                 self.say("Not enough gold", 2.0)
@@ -341,11 +448,25 @@ class Defence(stages.Stages):
 
     def sell(self):
         if self.sel is not None:
-            self.battle.sell(self.sel)
+            if self.together:
+                self.party.order(["sell", self.sel["id"]])
+            else:
+                self.battle.sell(self.sel)
             self.sel = None
 
     def next_wave(self):
+        if self.together:
+            if self.battle.can_call():
+                self.party.order(["call"])
+            return True
         return self.battle.next_wave()
+
+    def faster(self):
+        """The next speed (with friends it's the host's to choose)."""
+        if not self.together or self.party.hosting:
+            self.speed = SPEEDS[(SPEEDS.index(self.speed) + 1) % len(SPEEDS)]
+        else:
+            self.say("The host sets the speed", 2.0)
 
     def controls(self, dt):
         k, b = self.keys, self.battle
@@ -364,7 +485,7 @@ class Defence(stages.Stages):
         if k.tap("p"):
             self.paused = not self.paused
         if k.tap("f"):
-            self.speed = SPEEDS[(SPEEDS.index(self.speed) + 1) % len(SPEEDS)]
+            self.faster()
         if k.tap("u"):
             self.upgrade()
         if k.tap("x"):
@@ -376,8 +497,11 @@ class Defence(stages.Stages):
     def step(self, dt):
         b = self.battle
         if not self.held:
-            b.step(dt * self.speed)
-            self.scripts.call("on_update", self, dt * self.speed)
+            if self.together:
+                self._drive(dt)
+            else:
+                b.step(dt * self.speed)
+                self.scripts.call("on_update", self, dt * self.speed)
             self.fx.step(dt * self.speed)
             for c in self.corpses:
                 c["dead"] += dt * self.speed
@@ -385,9 +509,7 @@ class Defence(stages.Stages):
         self.beams = [(what, pts, t - dt) for what, pts, t in self.beams if t > dt]
         self.floats = [(p, text, col, t - dt) for p, text, col, t in self.floats if t > dt]
         self.shake = max(0.0, self.shake - dt * 2.0)
-        events, b.events = b.events, []
-        for what, d in events:
-            getattr(self, "_on_" + what)(d)
+        self._happen()
         if self.weather is not None:
             self.weather.step(dt, _np((self.target[0], 12.0, self.target[1])))
         if self.music is not None:
@@ -395,6 +517,11 @@ class Defence(stages.Stages):
             boss = any(c["kind"] == "boss" for c in b.creeps)
             self.music.set(0.95 if boss else 0.35 + min(0.45, busy * 0.03) if busy else 0.12)
             self.music.update(dt)
+
+    def _happen(self):
+        events, self.battle.events = self.battle.events, []
+        for what, d in events:
+            getattr(self, "_on_" + what)(d)
 
     def _on_shot(self, d):
         self.play(*SOUNDS[d["tower"]["kind"]], gap=0.12)
@@ -673,11 +800,12 @@ class Defence(stages.Stages):
         if f.width > 620 * k:                                  # else (a phone held upright) on a row of their own
             imgui.same_line(f.width - 176 * k)
         if imgui.button(f"x{self.speed}###speed", (44 * k, tall[1])):
-            self.speed = SPEEDS[(SPEEDS.index(self.speed) + 1) % len(SPEEDS)]
+            self.faster()
         imgui.same_line()
-        if imgui.button("Go###pause" if self.paused else "Hold###pause", (52 * k, tall[1])):
-            self.paused = not self.paused
-        imgui.same_line()
+        if not self.together:
+            if imgui.button("Go###pause" if self.paused else "Hold###pause", (52 * k, tall[1])):
+                self.paused = not self.paused
+            imgui.same_line()
         if imgui.button("Menu", (56 * k, tall[1])):
             self.menu_open = True
         self._top = imgui.get_window_height()
@@ -739,7 +867,7 @@ class Defence(stages.Stages):
         if t["kind"] not in tower.EXTRAS:
             i = tower.AIMS.index(t["mode"])
             if imgui.button(f"Aim: {tower.AIM_NAMES[i].lower()}###aim", wide):
-                t["mode"] = tower.AIMS[(i + 1) % len(tower.AIMS)]
+                self._aim(t, tower.AIMS[(i + 1) % len(tower.AIMS)])
         if imgui.button(f"Sell (+{b.worth(t)})", wide):
             self.sell()
         imgui.end()

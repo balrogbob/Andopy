@@ -271,6 +271,7 @@ class Digging:
         w.set(x, y, z, 0)
         w.step(None)
         self.dug += 1
+        self.game.company.order("dug", [int(x), int(y), int(z)])
         self.changed([(x, z)])
         centre = np.array([x + 0.5, y + 0.5, z + 0.5], dtype=np.float32)
         g.effect("debris" if source_of(b.name) else "dust", centre, 1.0)

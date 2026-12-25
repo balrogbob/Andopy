@@ -1,4 +1,4 @@
-"""Lamplight Parlour: five table games on generated art (procibattle's cards, puzzles and boardgames modules).
+"""Lamplight Parlour: seven table games on generated art (procibattle's cards, puzzles and boardgames modules).
 
 - Patience: Klondike with a deck drawn from scratch (portraits on the court cards). Drag cards, or tap one
   to send it where it can go; tap the stock to turn cards. Undo, a hint, or let the computer play it out.
@@ -7,27 +7,37 @@
 - Sudoku: always one answer; three difficulties. Tap a square, then a number. Clashes show in red.
 - Jigsaw: a landscape painted from the seed, cut into pieces with knobs and holes. Drag them into the frame;
   a piece snaps home when it's near its place.
-- Draughts: against the computer (it thinks a few moves ahead). Captures are forced and carry on.
+- Draughts, Reversi and Four in a Row: against the computer (it thinks a few moves ahead), or a friend on the
+  other side of the same screen. In draughts captures are forced, and carry on.
+
+"Play with friends" does it over the same Wi-Fi, or the internet (andopy_gui.net): the board games against each
+other, with up to two more watching, and jigsaws and sudokus together.
 """
+import json
 import math
 import random
 
 import numpy as np
 
-from andopy_gui import awards, gamepad, gl, imgui, procgen, rumble, scene, touch
+from andopy_gui import awards, gamepad, gl, imgui, net, procgen, rumble, scene, touch
 from andopy_gui.jrpg2d import _cached
 from procibattle import boardgames as B
 from procibattle import cards as K
 from procibattle import puzzles as Z
 
-TABLES = ["patience", "gems", "sudoku", "jigsaw", "draughts"]
+TABLES = ["patience", "gems", "sudoku", "jigsaw", "draughts", "reversi", "four"]
+BOARDS = ["draughts", "reversi", "four"]
+TOGETHER = BOARDS + ["jigsaw", "sudoku"]        # what can be played with others in a room
+GAME = "parlour/1"
 TITLES = {"patience": "Patience", "gems": "Gem Swap", "sudoku": "Sudoku", "jigsaw": "Jigsaw",
-          "draughts": "Draughts"}
+          "draughts": "Draughts", "reversi": "Reversi", "four": "Four in a Row"}
 BLURB = {"patience": "Build the four suits up from the aces. Klondike, one card or three at a time.",
          "gems": "Line up three or more. Reach the target score before the moves run out.",
          "sudoku": "Every row, column and box holds 1 to 9. Always exactly one answer.",
          "jigsaw": "Drag the pieces into the frame. They snap home when they're close.",
-         "draughts": "Take every piece the computer has, or leave it no move."}
+         "draughts": "Take every piece the other side has, or leave it no move.",
+         "reversi": "Shut a line of theirs between two of yours and it turns over. Most discs wins.",
+         "four": "Drop your discs until four of them make a line, any way at all."}
 SOUNDS = ("card_flip", "card_slide", "shuffle", "piece_tap", "match_chime", "coin", "gem", "level_up", "fail",
           "page_turn", "pickup")
 CUPS = awards.Awards("parlour", [
@@ -40,7 +50,10 @@ CUPS = awards.Awards("parlour", [
     awards.Award("pure", "In Ink", "Solve a sudoku with no hints and no mistakes", icon="scroll"),
     awards.Award("jigsaw", "The Last Piece", "Finish a jigsaw", icon="map"),
     awards.Award("draughts", "Crowned", "Beat the computer at draughts", icon="trophy"),
-    awards.Award("all", "House Favourite", "Win at all five tables", icon="home", goal=5)])
+    awards.Award("reversi", "Turncoats", "Beat the computer at reversi", icon="refresh"),
+    awards.Award("four", "All in a Line", "Beat the computer at four in a row", icon="confirm"),
+    awards.Award("company", "Good Company", "Finish a game with friends in a room", icon="party"),
+    awards.Award("all", "House Favourite", "Win at five different tables", icon="home", goal=5)])
 CARD_W = 78                      # pixels a card on the deck sheet
 GEM = 64
 FELT = (0.09, 0.27, 0.16, 1.0)
@@ -68,6 +81,17 @@ def col(r, g, b, a=1.0):
 
 def sound(name, vol=0.6, pitch=1.0):
     procgen.play(name, vol, pitch)
+
+
+def fixed(m):
+    """A move as it comes over the network, its lists as tuples (whether it's allowed is for the rules to say)."""
+    return tuple(fixed(q) for q in m) if isinstance(m, (list, tuple)) else m
+
+
+def ints(xs, *tops):
+    """Whether xs is a list of whole numbers, each from 0 to below its top."""
+    return isinstance(xs, list) and len(xs) == len(tops) and all(type(x) is int and 0 <= x < t
+                                                                 for x, t in zip(xs, tops))
 
 
 def win(table, own=True):
@@ -103,6 +127,36 @@ class Tex:
 
 def inside(x, y, x0, y0, x1, y1):
     return x0 <= x <= x1 and y0 <= y <= y1
+
+
+class Shared:
+    """A table several can sit at. What anybody does goes through act(): alone it just happens; in a room the
+    host's copy decides whether it may and in what order, and everybody then does the same."""
+
+    def act(self, do):
+        room = self.app.room
+        if room is not None and not room.hosting:
+            self.app.tell(do)                                   # (the host tells us, too, once it's done)
+        elif self.apply(do, 0) and room is not None:
+            self.app.tell(do)
+
+    def told(self, who, do):
+        """Somebody in the room did something."""
+        if not self.app.room.hosting:
+            self.apply(do, None)
+        elif self.apply(do, who):
+            self.app.tell(do)
+
+    def apply(self, do, who):
+        """Does it, if it's allowed (False if not). who: who asks, for the host to check; None: the host said so."""
+        raise NotImplementedError
+
+    def story(self):
+        """Everything done so far, for somebody who has just come: replay(story) catches a new table up."""
+        raise NotImplementedError
+
+    def replay(self, story):
+        raise NotImplementedError
 
 
 # --------------------------------------------------------------------------- patience
@@ -533,9 +587,10 @@ class Gems:
 # --------------------------------------------------------------------------- sudoku
 
 LEVELS = {"gentle": 38, "tricky": 31, "fiendish": 26}
+COATS = [(0.9, 0.6, 0.1), (0.8, 0.2, 0.5), (0.1, 0.6, 0.5), (0.5, 0.3, 0.8)]   # whose square is whose
 
 
-class Sudoku:
+class Sudoku(Shared):
     name = "sudoku"
 
     def __init__(self, app, seed, level="gentle"):
@@ -546,6 +601,7 @@ class Sudoku:
         self.mistakes, self.hints = 0, 0
         self.done = False
         self.t = 0.0
+        self.eyes, self.shown = {}, None  # in a room: the squares the others have chosen, and mine as they know it
 
     def status(self):
         filled = sum(1 for row in self.grid for v in row if v)
@@ -597,6 +653,14 @@ class Sudoku:
         r, c = self.sel
         if self.p.grid[r][c]:
             return
+        self.act(["put", r, c, v])
+
+    def apply(self, do, who):
+        if self.done or not (isinstance(do, list) and do[:1] == ["put"] and ints(do[1:], 9, 9, 10)):
+            return False
+        r, c, v = do[1:]
+        if self.p.grid[r][c]:
+            return False
         self.grid[r][c] = v
         if v and v != self.p.solution[r][c]:
             self.mistakes += 1
@@ -605,9 +669,25 @@ class Sudoku:
             self.done = True
             self.app.say("Solved!")
             win("sudoku")
-            if not self.hints and not self.mistakes:
+            if not self.hints and not self.mistakes and self.app.room is None:
                 CUPS.unlock("pure")
             sound("level_up", 0.7)
+            self.app.finished()
+        return True
+
+    def story(self):
+        return self.grid
+
+    def replay(self, story):
+        for r, row in enumerate(story[:9]):
+            for c, v in enumerate(row[:9]):
+                if v != self.grid[r][c]:
+                    self.apply(["put", r, c, v], None)
+
+    def look(self, who, at):
+        """Somebody else's chosen square."""
+        if ints(at, 9, 9):
+            self.eyes[who] = at
 
     def hint(self):
         h = self.p.hint(self.grid, random.Random(self.hints))
@@ -620,6 +700,9 @@ class Sudoku:
     def update(self, dt):
         if not self.done:
             self.t += dt
+        if self.app.room is not None and self.sel != self.shown:
+            self.shown = self.sel
+            self.app.room.send({"look": list(self.sel)}, key="look")
         for k, v in (("1", 1), ("2", 2), ("3", 3), ("4", 4), ("5", 5), ("6", 6), ("7", 7), ("8", 8), ("9", 9),
                      ("0", 0), ("backspace", 0), ("delete", 0)):
             if k in tapped:
@@ -654,6 +737,10 @@ class Sudoku:
                 ink = col(0.85, 0.15, 0.15) if (r, c) in bad else (col(0.1, 0.1, 0.12) if given
                                                                      else col(0.15, 0.3, 0.75))
                 big_text(dl, (x + cs * 0.32, y + cs * 0.14), ink, str(v), cs * 0.72)
+        for who, (r, c) in self.eyes.items():
+            if self.app.room is not None and who in self.app.room.people:
+                x, y = bx + c * cs, by + r * cs
+                dl.add_rect((x + 2, y + 2), (x + cs - 2, y + cs - 2), col(*COATS[who % len(COATS)]), 4, thickness=3.0)
         for i in range(10):
             w = 3 if i % 3 == 0 else 1
             dl.add_line((bx + i * cs, by), (bx + i * cs, by + size), col(0.2, 0.2, 0.25), w)
@@ -670,6 +757,8 @@ class Sudoku:
         if imgui.button("Hint"):
             self.hint()
         imgui.same_line()
+        if self.app.room is not None:
+            return self.app.again()
         for name in LEVELS:
             if imgui.button(name.capitalize()):
                 self.app.table = Sudoku(self.app, self.seed + 1, name)
@@ -679,7 +768,10 @@ class Sudoku:
 
 # --------------------------------------------------------------------------- jigsaw
 
-class Jigsaw:
+SIZES = {"12 pieces": (4, 3), "20 pieces": (5, 4), "35 pieces": (7, 5)}
+
+
+class Jigsaw(Shared):
     name = "jigsaw"
 
     def __init__(self, app, seed, cols=5, rows=4):
@@ -759,18 +851,35 @@ class Jigsaw:
         hx, hy = self.home(i)
         if math.hypot(self.pos[i][0] - hx, self.pos[i][1] - hy) <= 16 * max(1.0, pad.scale):
             self.pos[i] = [hx, hy]
-            self.placed[i] = True
-            self.order.remove(i)
-            self.order.insert(0, i)
-            sound("piece_tap", 0.6)
             rumble.play("tick")
-            if all(self.placed):
-                self.done = True
-                self.app.say("Complete!")
-                win("jigsaw")
-                sound("level_up", 0.7)
+            self.act(["home", i])
         else:
             sound("card_slide", 0.25, 1.4)
+
+    def apply(self, do, who):
+        if not (isinstance(do, list) and do[:1] == ["home"] and ints(do[1:], len(self.placed))) or self.placed[do[1]]:
+            return False
+        i = do[1]
+        if self.drag and self.drag[0] == i:                     # (somebody else was quicker)
+            self.drag = None
+        self.placed[i] = True
+        self.order.remove(i)
+        self.order.insert(0, i)
+        sound("piece_tap", 0.6)
+        if all(self.placed):
+            self.done = True
+            self.app.say("Complete!")
+            win("jigsaw")
+            sound("level_up", 0.7)
+            self.app.finished()
+        return True
+
+    def story(self):
+        return [i for i, home in enumerate(self.placed) if home]
+
+    def replay(self, story):
+        for i in story:
+            self.apply(["home", i], None)
 
     def update(self, dt):
         self.peek = max(0.0, self.peek - dt)
@@ -787,6 +896,7 @@ class Jigsaw:
         dl.push_clip_rect((x0, y0), (x1, y1), True)
         for i in self.order:
             if self.placed[i]:
+                self.pos[i] = list(self.home(i))
                 self.draw_piece(dl, i)
         dl.pop_clip_rect()
         for i in self.order:
@@ -805,45 +915,92 @@ class Jigsaw:
         if imgui.button("Peek"):
             self.peek = 1.5
         imgui.same_line()
-        for label, (c, r) in (("12 pieces", (4, 3)), ("20 pieces", (5, 4)), ("35 pieces", (7, 5))):
+        if self.app.room is not None:
+            return self.app.again()
+        for label, (c, r) in SIZES.items():
             if imgui.button(label):
                 self.app.table = Jigsaw(self.app, self.seed + 1, c, r)
             imgui.same_line()
         imgui.new_line()
 
 
-# --------------------------------------------------------------------------- draughts
+# --------------------------------------------------------------------------- board games for two
 
-SKILL = {"easy": (1, 0.35), "steady": (3, 0.05), "sharp": (5, 0.0)}
+FRIEND = "friend"
 
 
-class Draughts:
-    name = "draughts"
+class Board(Shared):
+    """A board game for two: against the computer (foe is a skill), a friend here (FRIEND), or in a room."""
+    name = rules = None
+    SKILL = {"easy": (1, 0.35), "steady": (3, 0.05), "sharp": (5, 0.0)}    # moves it looks ahead, how often it slips
+    NAMES = ("Light", "Dark")
+    ROWS = COLS = 8
 
-    def __init__(self, app, seed, skill="steady"):
-        self.app, self.seed, self.skill = app, seed, skill
-        self.g = B.Draughts()
-        self.sel = None
-        self.ai_wait = 0.0
-        self.last = None
+    def __init__(self, app, seed, foe="steady"):
+        self.app, self.seed, self.foe = app, seed, foe
+        self.g = self.rules()
+        self.sel, self.last = None, None
+        self.wait, self.asked = 0.0, -1
         self.done = False
+        self.t = 9.0                                            # since the last move
+        app.msg_t = 0.0                                         # (whatever was said was of the last table)
+
+    # -- whose move it is
+
+    @property
+    def side(self):
+        """The side I play, as a number (0: I'm watching)."""
+        if self.app.room is None:
+            return self.g.turn if self.foe == FRIEND else 1
+        return self.app.sides.index(self.app.room.me) + 1 if self.app.room.me in self.app.sides else 0
+
+    @property
+    def flip(self):
+        """In a room, the second player sits on the far side of the board."""
+        return self.app.room is not None and self.side == 2
+
+    def mine(self):
+        return not self.done and self.g.turn == self.side and self.asked != len(self.g.history)
+
+    def who(self, side):
+        if self.app.room is not None:
+            p = self.app.room.people.get(self.app.sides[side - 1])
+            return p.name if p else "Nobody"
+        return self.NAMES[side - 1] if self.foe == FRIEND else ("You", "Computer")[side - 1]
+
+    def count(self, side):
+        """What a side has on the board, or None if it doesn't matter."""
+        return None
 
     def status(self):
-        g = self.g
-        mine = sum(1 for row in g.board for v in row if v in (1, 3))
-        theirs = sum(1 for row in g.board for v in row if v in (2, 4))
-        turn = "your move" if g.turn == 1 else "thinking..."
-        return f"{self.skill}   you {mine}   computer {theirs}   {turn}"
+        n = [self.count(k) for k in (1, 2)]
+        score = "   ".join(self.who(k) + (f" {n[k - 1]}" if n[0] is not None else "") for k in (1, 2))
+        if self.done:
+            return score
+        turn = "your move" if self.app.room is None and self.foe != FRIEND and self.g.turn == 1 or \
+            self.app.room is not None and self.g.turn == self.side else \
+            "thinking..." if self.app.room is None and self.foe != FRIEND else f"{self.who(self.g.turn)}'s move"
+        return f"{score}   {turn}"
+
+    # -- where things are
 
     def layout(self, f):
         top = self.app.top
-        self.size = min(f.width - 30, f.height - top - 30)
-        self.sq = self.size / 8
-        self.bx, self.by = (f.width - self.size) / 2, top + (f.height - top - self.size) / 2
+        self.sq = min((f.width - 30) / self.COLS, (f.height - top - 30) / self.ROWS)
+        self.size, self.high = self.sq * self.COLS, self.sq * self.ROWS
+        self.bx, self.by = (f.width - self.size) / 2, top + (f.height - top - self.high) / 2
 
     def square_at(self, x, y):
         c, r = int((x - self.bx) // self.sq), int((y - self.by) // self.sq)
-        return (r, c) if 0 <= r < 8 and 0 <= c < 8 else None
+        if not (0 <= r < self.ROWS and 0 <= c < self.COLS):
+            return None
+        return (self.ROWS - 1 - r, self.COLS - 1 - c) if self.flip else (r, c)
+
+    def corner(self, r, c):
+        """A square's top left on the screen."""
+        if self.flip:
+            r, c = self.ROWS - 1 - r, self.COLS - 1 - c
+        return self.bx + c * self.sq, self.by + r * self.sq
 
     def press(self, x, y):
         pass
@@ -852,11 +1009,111 @@ class Draughts:
         pass
 
     def release(self, x, y, moved):
-        if self.done or self.g.turn != 1:
-            return
         s = self.square_at(x, y)
-        if s is None:
+        if s is not None and self.mine():
+            self.choose(s)
+
+    def choose(self, s):
+        raise NotImplementedError
+
+    # -- moves
+
+    def play(self, m):
+        """Our move: straight away here, by way of the host in a room."""
+        self.sel = None
+        if self.app.room is not None and not self.app.room.hosting:
+            self.asked = len(self.g.history)                    # (one answer to one position)
+        self.act({"move": m, "n": len(self.g.history)})
+
+    def apply(self, do, who):
+        g = self.g
+        if self.done or not isinstance(do, dict) or type(do.get("n")) is not int or do["n"] != len(g.history):
+            return False
+        if self.app.room is not None and who is not None and who != self.app.sides[g.turn - 1]:
+            return False                                        # (it isn't their turn, or they're only watching)
+        m = next((q for q in g.moves() if fixed(q) == fixed(do.get("move"))), "no")
+        if m == "no":
+            return False
+        by, out = g.turn, g.play(m)
+        self.last, self.sel, self.t, self.wait = m, None, 0.0, 0.7
+        self.noise(m, out)
+        if m is None:
+            self.app.say(f"{self.who(by)}: no move, and a pass")
+        self.check()
+        return True
+
+    def noise(self, m, out):
+        sound("piece_tap", 0.6, 1.0 if self.g.turn == 2 else 0.9)
+
+    def story(self):
+        return [q[0] if isinstance(q, tuple) and self.name != "four" else q[1] for q in self.g.history]
+
+    def replay(self, story):
+        for n, m in enumerate(story):
+            self.apply({"move": m, "n": n}, None)
+        self.t = 9.0
+
+    def check(self):
+        w = self.g.winner()
+        if w is None:
             return
+        self.done = True
+        two = self.app.room is not None or self.foe == FRIEND
+        ours = w == self.side if self.app.room is not None else w == 1 or two
+        if w == 0:
+            self.app.say("A draw")
+        elif self.app.room is not None and ours or not two and w == 1:
+            self.app.say("You win!")
+        else:
+            self.app.say(f"{self.who(w)} wins" if two else "The computer wins")
+        if w == 1 and not two:
+            win(self.name)
+        sound("level_up" if w and ours else "fail", 0.7)
+        self.app.finished()
+
+    def update(self, dt):
+        self.t += dt
+        if self.done:
+            return
+        self.wait -= dt
+        if self.wait > 0:
+            return
+        stuck = self.g.moves() == [None]
+        if self.app.room is None and self.foe != FRIEND and self.g.turn == 2:
+            depth, blunder = self.SKILL[self.foe]
+            self.play(None if stuck else
+                      B.best(self.g, depth, seed=len(self.g.history) + self.seed, blunder=blunder))
+        elif stuck and self.mine():
+            self.play(None)
+
+    # -- on the screen
+
+    def disc(self, dl, x, y, k, light, edge=None, size=0.4):
+        """A piece with its middle at (x, y)."""
+        body = col(0.93, 0.87, 0.72) if light else col(0.45, 0.12, 0.1)
+        edge = edge or (col(0.6, 0.5, 0.35) if light else col(0.25, 0.05, 0.04))
+        dl.add_circle_filled((x + 2, y + 4), k * size, col(0, 0, 0, 0.35))
+        dl.add_circle_filled((x, y), k * size, edge)
+        dl.add_circle_filled((x, y - 2), k * size * 0.9, body)
+        dl.add_circle((x, y - 2), k * size * 0.6, edge, 0, 2)
+
+    def toolbar(self):
+        if self.app.room is not None:
+            return self.app.again()
+        for name in list(self.SKILL) + [FRIEND]:
+            if imgui.button("Two of us" if name == FRIEND else name.capitalize()):
+                self.app.table = type(self)(self.app, self.seed + 1, name)
+            imgui.same_line()
+        imgui.new_line()
+
+
+class Draughts(Board):
+    name, rules = "draughts", B.Draughts
+
+    def count(self, side):
+        return sum(1 for row in self.g.board for v in row if v and self.g.owner(v) == side)
+
+    def choose(self, s):
         moves = self.g.moves()
         if self.sel:
             for m in moves:
@@ -866,58 +1123,27 @@ class Draughts:
         if any(tuple(m[0]) == s for m in moves):
             self.sel = s
             sound("pickup", 0.2, 1.4)
-        elif self.g.owner(self.g.board[s[0]][s[1]]) == 1:
+        elif self.g.owner(self.g.board[s[0]][s[1]]) == self.g.turn:
             self.app.say("That piece can't move" + (": you must capture" if any(len(m) > 2 or abs(m[0][0] -
                                                                               m[1][0]) == 2 for m in moves) else ""))
             sound("fail", 0.2, 1.5)
 
-    def play(self, m):
-        taken = self.g.play(m)
-        self.last, self.sel = m, None
+    def noise(self, m, taken):
         sound("piece_tap", 0.6, 1.0 if not taken else 0.8)
         if taken:
             sound("chips", 0.3)
-        self.ai_wait = 0.6
-        self.check()
-
-    def check(self):
-        w = self.g.winner()
-        if w is not None:
-            self.done = True
-            self.app.say({1: "You win!", 2: "The computer wins", 0: "A draw"}[w])
-            if w == 1:
-                win("draughts")
-            sound("level_up" if w == 1 else "fail", 0.7)
-
-    def update(self, dt):
-        if self.done or self.g.turn != 2:
-            return
-        self.ai_wait -= dt
-        if self.ai_wait > 0:
-            return
-        depth, blunder = SKILL[self.skill]
-        m = B.best(self.g, depth, seed=len(self.g.history) + self.seed, blunder=blunder)
-        if m is None:
-            self.check()
-            return
-        taken = self.g.play(m)
-        self.last = m
-        sound("piece_tap", 0.6, 0.9)
-        if taken:
-            sound("chips", 0.3)
-        self.check()
 
     def draw(self, dl, f, dt):
         self.layout(f)
         bx, by, sq = self.bx, self.by, self.sq
         dl.add_rect_filled((bx - 10, by - 10), (bx + self.size + 10, by + self.size + 10), col(0.3, 0.18, 0.1), 6)
-        moves = self.g.moves() if self.g.turn == 1 and not self.done else []
+        moves = self.g.moves() if self.mine() else []
         targets = {tuple(m[-1]) for m in moves if self.sel and tuple(m[0]) == self.sel}
         movers = {tuple(m[0]) for m in moves}
         lastset = {tuple(p) for p in self.last} if self.last else set()
         for r in range(8):
             for c in range(8):
-                x, y = bx + c * sq, by + r * sq
+                x, y = self.corner(r, c)
                 dark = (r + c) % 2 == 1
                 dl.add_rect_filled((x, y), (x + sq, y + sq), col(0.25, 0.45, 0.28) if dark else col(0.92, 0.88, 0.76))
                 if (r, c) in lastset:
@@ -928,13 +1154,7 @@ class Draughts:
                 if not v:
                     continue
                 cx, cy = x + sq / 2, y + sq / 2
-                light = v in (1, 3)
-                body = col(0.93, 0.87, 0.72) if light else col(0.45, 0.12, 0.1)
-                edge = col(0.6, 0.5, 0.35) if light else col(0.25, 0.05, 0.04)
-                dl.add_circle_filled((cx + 2, cy + 4), sq * 0.4, col(0, 0, 0, 0.35))
-                dl.add_circle_filled((cx, cy), sq * 0.4, edge)
-                dl.add_circle_filled((cx, cy - 2), sq * 0.36, body)
-                dl.add_circle((cx, cy - 2), sq * 0.24, edge, 0, 2)
+                self.disc(dl, cx, cy, sq, v in (1, 3))
                 if v > 2:
                     dl.add_circle_filled((cx, cy - 2), sq * 0.13, col(0.95, 0.78, 0.25))
                 if (r, c) == self.sel:
@@ -942,17 +1162,96 @@ class Draughts:
                 elif (r, c) in movers and not self.sel:
                     dl.add_circle((cx, cy - 2), sq * 0.43, col(1, 1, 1, 0.35), 0, 2)
 
-    def toolbar(self):
-        for name in SKILL:
-            if imgui.button(name.capitalize()):
-                self.app.table = Draughts(self.app, self.seed + 1, name)
-            imgui.same_line()
-        imgui.new_line()
+
+class Reversi(Board):
+    name, rules = "reversi", B.Reversi
+    SKILL = {"easy": (1, 0.4), "steady": (2, 0.08), "sharp": (3, 0.0)}
+
+    def count(self, side):
+        return self.g.count(side)
+
+    def choose(self, s):
+        if s in self.g.moves():
+            self.play(s)
+        elif not self.g.board[s[0]][s[1]]:
+            self.app.say("That turns nothing over")
+            sound("fail", 0.2, 1.5)
+
+    def noise(self, m, turned):
+        for k in range(min(4, len(turned) + 1)):
+            sound("card_flip" if k else "piece_tap", 0.5, 1.0 + 0.12 * k)
+
+    def draw(self, dl, f, dt):
+        self.layout(f)
+        bx, by, sq = self.bx, self.by, self.sq
+        dl.add_rect_filled((bx - 10, by - 10), (bx + self.size + 10, by + self.size + 10), col(0.3, 0.18, 0.1), 6)
+        dl.add_rect_filled((bx, by), (bx + self.size, by + self.size), col(0.14, 0.42, 0.26))
+        for i in range(9):
+            dl.add_line((bx + i * sq, by), (bx + i * sq, by + self.size), col(0.05, 0.2, 0.12), 2)
+            dl.add_line((bx, by + i * sq), (bx + self.size, by + i * sq), col(0.05, 0.2, 0.12), 2)
+        turned = set(self.g.history[-1][1]) if self.g.history else set()
+        may = self.g.moves() if self.mine() else []
+        for r in range(8):
+            for c in range(8):
+                x, y = self.corner(r, c)
+                x, y, v = x + sq / 2, y + sq / 2, self.g.board[r][c]
+                if (r, c) in may:
+                    dl.add_circle_filled((x, y), sq * 0.1, col(1, 1, 1, 0.35))
+                if not v:
+                    continue
+                k = min(1.0, self.t / 0.35) if (r, c) in turned else 1.0
+                if k < 1.0:                                     # turning over: thin, then the other colour
+                    wide = max(0.06, abs(math.cos(math.pi * k)))
+                    light = (v == 1) == (k > 0.5)
+                    dl.add_rect_filled((x - sq * 0.38 * wide, y - sq * 0.38), (x + sq * 0.38 * wide, y + sq * 0.38),
+                                       col(0.93, 0.87, 0.72) if light else col(0.45, 0.12, 0.1), sq * 0.38 * wide)
+                else:
+                    self.disc(dl, x, y, sq, v == 1)
+                if (r, c) == self.last:
+                    dl.add_circle_filled((x, y - 2), sq * 0.07, col(1, 0.85, 0.3))
+
+
+class Four(Board):
+    name, rules = "four", B.FourRow
+    SKILL = {"easy": (2, 0.3), "steady": (4, 0.05), "sharp": (5, 0.0)}
+    ROWS, COLS = 6, 7
+    flip = False                                                # (it stands up: both see it the same way round)
+
+    def choose(self, s):
+        if s[1] in self.g.moves():
+            self.play(s[1])
+        else:
+            self.app.say("That column is full")
+            sound("fail", 0.2, 1.5)
+
+    def draw(self, dl, f, dt):
+        self.layout(f)
+        bx, by, sq = self.bx, self.by, self.sq
+        dl.add_rect_filled((bx - 10, by - 10), (bx + self.size + 10, by + self.high + 10), col(0.2, 0.24, 0.42), 10)
+        line = set(self.g.winning()) if self.done else set()
+        last = self.g.last
+        for r in range(6):
+            for c in range(7):
+                x, y = self.corner(r, c)
+                x, y = x + sq / 2, y + sq / 2
+                dl.add_circle_filled((x, y), sq * 0.42, col(0.07, 0.09, 0.17))
+                v = self.g.board[r][c]
+                if v and (r, c) != last:
+                    self.disc(dl, x, y, sq, v == 1)
+                if (r, c) in line:
+                    dl.add_circle((x, y), sq * 0.44, col(1, 0.9, 0.3), 0, 4)
+        if last:                                                # the last one falls to its place
+            x, y = self.corner(*last)
+            y = min(y, by - sq + 0.5 * 5200 * (sq / 80) * self.t ** 2)
+            dl.push_clip_rect((bx - 10, by - 10), (bx + self.size + 10, by + self.high + 10), True)
+            self.disc(dl, x + sq / 2, y + sq / 2, sq, self.g.board[last[0]][last[1]] == 1)
+            dl.pop_clip_rect()
 
 
 # --------------------------------------------------------------------------- the parlour
 
-MAKERS = {"patience": Patience, "gems": Gems, "sudoku": Sudoku, "jigsaw": Jigsaw, "draughts": Draughts}
+MAKERS = {"patience": Patience, "gems": Gems, "sudoku": Sudoku, "jigsaw": Jigsaw, "draughts": Draughts,
+          "reversi": Reversi, "four": Four}
 
 
 class Parlour:
@@ -968,6 +1267,10 @@ class Parlour:
         self.t = 0.0
         self.top = 60
         self.fingers = {}
+        self.lobby = net.Lobby(GAME, "Lamplight Parlour", 4, self.house_rules)
+        self.choice = {"table": "draughts", "level": "gentle", "size": "20 pieces"}
+        self.sides, self.game_no = [0, 1], 0                    # in a room: who plays, and which game this is
+        self.dealt = None                                       # what the host said to lay
         pad.on_touch(down=self.finger_down, move=self.finger_move, up=self.finger_up, name="table")
 
     def build(self):
@@ -984,12 +1287,17 @@ class Parlour:
         yield 1.0, "Ready"
         return True
 
-    def start(self, which):
-        """Opens a table (loading the art the first time)."""
-        self.want = which
+    def ready(self):
+        """Whether the art is there (if not, it's on its way)."""
         if self.deck is None:
             self.loader = procgen.Loader(self.build(), "Setting up the parlour")
             self.state = "loading"
+        return self.deck is not None
+
+    def start(self, which):
+        """Opens a table (loading the art the first time)."""
+        self.want = which
+        if not self.ready():
             return
         self.seed += 1
         self.table = MAKERS[which](self, self.seed, *((self.three,) if which == "patience" else ()))
@@ -998,19 +1306,132 @@ class Parlour:
     def say(self, text):
         self.msg, self.msg_t = text, 2.5
 
+    # in a room with friends
+    @property
+    def room(self):
+        return self.lobby.room
+
+    def house_rules(self, room):
+        """What the lobby's host chooses."""
+        if not room.hosting:
+            return
+        k = self.choice
+        _, i = imgui.combo("game", TOGETHER.index(k["table"]), [TITLES[t] for t in TOGETHER])
+        k["table"] = TOGETHER[i]
+        for table, what, names in (("sudoku", "level", list(LEVELS)), ("jigsaw", "size", list(SIZES))):
+            if k["table"] == table:
+                _, i = imgui.combo(what, names.index(k[what]), names)
+                k[what] = names[i]
+        if k["table"] in BOARDS and len(room.people) > 2:
+            imgui.text_wrapped("Two play, the others watch. The places change each game.")
+
+    def lay(self):
+        """The host lays a table for everybody."""
+        self.game_no += 1
+        here = [p.id for p in self.room.people.values() if not p.away] or [0]
+        n = self.game_no - 1
+        sides = [here[n % len(here)], here[(n + 1) % len(here)]]
+        k = self.choice
+        self.room.lock(False)
+        msg = {"table": k["table"], "seed": random.randrange(1, 100000), "no": self.game_no, "sides": sides,
+               "with": k["level"] if k["table"] == "sudoku" else k["size"] if k["table"] == "jigsaw" else FRIEND}
+        self.room.send(msg)
+        self.sit(msg)
+
+    def sit(self, msg):
+        """Takes a place at the table the host has laid."""
+        self.dealt = msg
+        if not self.ready():
+            self.want = None
+            return
+        table, extra = msg["table"], msg["with"]
+        self.sides, self.game_no = list(msg["sides"]), msg["no"]
+        made = {"sudoku": (extra,), "jigsaw": SIZES.get(extra, (5, 4))}.get(table, (FRIEND,))
+        self.table = MAKERS[table](self, msg["seed"], *made)
+        self.table.replay(msg.get("story") or [])
+        self.state = "play"
+
+    def tell(self, do):
+        """What was done at this table, to the others (a guest: to the host)."""
+        self.room.send({"do": do, "no": self.game_no}, to=None if self.room.hosting else 0)
+
+    def finished(self):
+        if self.room is not None and len(self.room.people) > 1:
+            CUPS.unlock("company")
+
+    def again(self):
+        """The buttons of a table in a room."""
+        if self.room.hosting:
+            if imgui.button("Another game"):
+                self.lay()
+        else:
+            imgui.text_disabled("The host lays the next table.")
+
+    def listen(self):
+        """What the others say."""
+        room = self.room
+        if room is None:
+            return
+        for what, who, msg in room.events():
+            name = room.people[who].name if who in room.people else "Somebody"
+            if what == "msg":
+                try:
+                    self.heard(who, msg)
+                except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+                    pass                                        # (nonsense: nothing we have to believe)
+            elif what in ("came", "back") and room.hosting:
+                self.say(f"{name} is {'here' if what == 'came' else 'back'}")
+                if self.state == "play" and self.dealt:
+                    room.send(dict(self.dealt, story=json.loads(json.dumps(self.table.story()))), to=who)
+            elif what == "away":
+                self.say("The connection dropped. Trying again..." if who == room.me else f"{name} has dropped out")
+            elif what == "left":
+                self.say("Somebody has left")
+                if self.state == "play" and self.table.name in BOARDS and who in self.sides:
+                    self.table.done = True
+            elif what == "closed" and self.state != "menu":
+                self.state = "lobby"                            # (it shows why)
+
+    def heard(self, who, msg):
+        if who == 0 and "table" in msg:
+            if msg["table"] in TOGETHER and type(msg["seed"]) is int and type(msg["no"]) is int \
+                    and len(msg["sides"]) == 2:
+                self.sit(msg)
+        elif who == 0 and "lobby" in msg:
+            self.state = "lobby"
+        elif self.state == "play" and "look" in msg and self.table.name == "sudoku":
+            self.table.look(who, msg["look"])
+        elif self.state == "play" and "do" in msg and msg["no"] == self.game_no:
+            self.table.told(who, msg["do"])
+
+    def leave_table(self):
+        """Back to the tables; a host takes everybody along to the lobby."""
+        if self.room is None:
+            self.state = "menu"
+        elif self.room.hosting:
+            self.room.send({"lobby": True})
+            self.state = "lobby"
+        else:
+            self.lobby.leave()
+            self.state = "menu"
+
     # touch and mouse
     def finger_down(self, f):
         self.fingers[f.id] = f
         if self.state == "play" and self.table and not imgui.get_io().want_capture_mouse and len(self.fingers) == 1:
+            self.held = self.table
             self.table.press(f.x, f.y)
 
+    held = None                                                 # the table a finger came down on
+
     def finger_move(self, f):
-        if self.state == "play" and self.table and len(self.fingers) == 1:
+        if self.state == "play" and self.table is self.held and self.table and len(self.fingers) == 1:
             self.table.move_to(f.x, f.y)
 
     def finger_up(self, f):
         self.fingers.pop(f.id, None)
-        if self.state == "play" and self.table and not imgui.get_io().want_capture_mouse:
+        if self.state == "play" and self.table and self.table is self.held \
+                and not imgui.get_io().want_capture_mouse:
             self.table.release(f.x, f.y, math.hypot(f.dx, f.dy) > 10 * max(1.0, pad.scale))
 
     def tap(self, x, y):
@@ -1030,7 +1451,7 @@ class Parlour:
         imgui.set_next_window_size((min(f.width - 20, 520 * k), 0))
         imgui.begin("Lamplight Parlour", None, imgui.WindowFlags_.no_collapse | imgui.WindowFlags_.no_move
                     | imgui.WindowFlags_.no_resize)
-        imgui.text_wrapped("Five table games. The cards, gems, puzzles and pictures are all generated: no two "
+        imgui.text_wrapped("Seven table games. The cards, gems, puzzles and pictures are all generated: no two "
                            "deals or pictures alike.")
         imgui.separator()
         for name in TABLES:
@@ -1038,6 +1459,8 @@ class Parlour:
                 self.start(name)
             imgui.same_line()
             imgui.text_wrapped(BLURB[name])
+        if imgui.button("Play with friends", (-1, 40 * k)):
+            self.state = "lobby"
         imgui.separator()
         _, self.three = imgui.checkbox("patience: turn three cards at a time", self.three)
         _, self.seed = imgui.input_int("seed", self.seed)
@@ -1051,8 +1474,8 @@ class Parlour:
         imgui.set_next_window_size((f.width, 0))
         imgui.begin("##bar", None, imgui.WindowFlags_.no_title_bar | imgui.WindowFlags_.no_move
                     | imgui.WindowFlags_.no_resize | imgui.WindowFlags_.no_scrollbar)
-        if imgui.button("< Tables"):
-            self.state = "menu"
+        if imgui.button("< Tables" if self.room is None else "< Lobby" if self.room.hosting else "< Leave"):
+            self.leave_table()
         imgui.same_line()
         imgui.text(f"{TITLES[self.table.name]}   {self.table.status()}")
         self.table.toolbar()
@@ -1069,7 +1492,11 @@ class Parlour:
                 tapped.clear()
                 return
             self.state = "menu"
-            self.start(self.want)
+            if self.want is None:
+                self.sit(self.dealt)
+            else:
+                self.start(self.want)
+        self.listen()
         scene.clear(FELT)
         ui.new_frame(f)
         dl = imgui.get_background_draw_list()
@@ -1078,7 +1505,7 @@ class Parlour:
             self.toolbar(f)
             self.table.draw(dl, f, dt)
             if "escape" in tapped:
-                self.state = "menu"
+                self.leave_table()
             if self.msg_t > 0:
                 self.msg_t -= dt
                 k = max(1.0, pad.scale)
@@ -1088,6 +1515,12 @@ class Parlour:
                                    f.height - 24 * k), col(0, 0, 0, 0.6 * min(1.0, self.msg_t)), 8)
                 big_text(fg, (f.width / 2 - w / 2, f.height - 58 * k), col(1, 1, 1, min(1.0, self.msg_t)),
                          self.msg, 24 * k)
+        elif self.state == "lobby":
+            got = self.lobby.draw(f)
+            if got == "start":
+                self.lay()
+            elif got == "back":
+                self.state = "menu"
         else:
             self.menu(f)
         ui.render()

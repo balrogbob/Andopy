@@ -113,10 +113,10 @@ def mouse(view, action, x=0.0, y=0.0, b=0, d=0.0, dx=0.0, dy=0.0):
     bridge.events.put(e)
 
 
-def pad(view, action, what=None):
+def pad(view, action, what=None, dev=7):
     """A gamepad's event as Android reports one: "down", "up" or "tap" of a button (its name in
-    andopy_gui.gamepad), "axes" with {"lx": 1.0, ...} (those left out are at rest), or "gone"."""
-    e = {"t": "pad", "id": view.master._id, "dev": 7, "name": "Test pad"}
+    andopy_gui.gamepad), "axes" with {"lx": 1.0, ...} (those left out are at rest), or "gone". dev: which of several."""
+    e = {"t": "pad", "id": view.master._id, "dev": dev, "name": "Test pad"}
     if action == "axes":
         bridge.events.put(dict(e, a=action, **(what or {})))
     elif action == "gone":

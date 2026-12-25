@@ -18,13 +18,16 @@ stepped and drawn.
 
 Hooks scripts may have in every such game: on_start(game), on_update(game, dt), on_won(game) once every stage is
 won, on_save(game) and on_load(game, data).
+
+Friends can play a stage together (maker/together.py, whose Party is self.party) in the types that say how: together is
+true while they do. Nothing is saved then, there's no pause, and the host chooses the stages.
 """
 
 import math
 import random
 
 from andopy_gui import awards, imgui, procgen, rumble, saves, scene, touch
-from andopy_gui.maker import runtime, saving
+from andopy_gui.maker import runtime, saving, together
 
 
 def big_text(dl, pos, colour, text, size):
@@ -64,11 +67,13 @@ class Stages(awards.Host):
         self.msg, self.msg_t, self.running = "", 0.0, True
         self.time, self.started, self._quiet = 0.0, False, {}
         self.loader, self._resumed, self.frame_, self._top = None, None, None, 0.0
+        self.luck = random.Random()             # for scripts: with friends, everybody has the same luck
         self._mine = []                         # what this game put on the touch layer
         self.slot = None if editor else saving.slot_for(project)
         self.cups = saving.awards_for(project, editor)
         self.auto = saves.Auto()
         self.state = "title"
+        self.party = None if editor or not together.wanted(project) else together.Party(self, project)
         self.setup()
         if editor:
             self.go(int(start or 0))
@@ -138,8 +143,15 @@ class Stages(awards.Host):
 
     # ------------------------------------------------------------------ words, sounds, buttons
     @property
+    def together(self):
+        """Whether friends are playing this stage together."""
+        return self.party is not None and self.party.on
+
+    @property
     def held(self):
-        """Whether play stands still: paused, or the menu is open."""
+        """Whether play stands still: paused, or the menu is open. With friends, only until all are ready."""
+        if self.together:
+            return self.party.waiting
         return self.paused or self.menu_open
 
     def play(self, name, volume=0.8, pitch=1.0, gap=0.05, **kw):
@@ -192,6 +204,8 @@ class Stages(awards.Host):
         if not self.started:
             self.started = True
             self.scripts.call("on_start", self)
+        if self.together:
+            self.party.built()
         if kept is not None:
             self.flags.clear()
             self.flags.update(kept["flags"])
@@ -225,7 +239,10 @@ class Stages(awards.Host):
         return all(s["name"] in self.stars for s in self.list())
 
     def leave(self):
-        """Back to the choice of stages (or the editor)."""
+        """Back to the choice of stages (or the editor, or the lobby)."""
+        if self.together:
+            self.party.to_lobby()
+            return
         if self.editor:
             self.running = False
             return
@@ -236,7 +253,7 @@ class Stages(awards.Host):
     # ------------------------------------------------------------------ saved games
     def save(self):
         """Saves now: the stars won, and the stage as it stands."""
-        if self.slot is None or not self.started:
+        if self.slot is None or not self.started or self.together:
             return False
         self.auto.t = 0.0
         state = self.snapshot() if self.state in ("play", "stages") else None
@@ -265,6 +282,93 @@ class Stages(awards.Host):
             self.flags.update(d["flags"])
             self.state = "stages"
         return True
+
+    # ------------------------------------------------------------------ with friends (see maker/together.py)
+    def party_stages(self):
+        """The stages that can be played together: their numbers."""
+        return list(range(len(self.list())))
+
+    def party_options(self, im, choice, hosting):
+        ks = self.party_stages()
+        if choice.get("stage") not in ks:
+            if not hosting:
+                return
+            choice["stage"] = ks[0]
+        im.set_next_item_width(-90 * self.pad.scale)
+        got, k = im.combo(self.KIND.capitalize(), ks.index(choice["stage"]), [self.list()[i]["name"] for i in ks])
+        if got:
+            choice["stage"] = ks[k]
+        self.party_more(im, choice, hosting)
+
+    def party_more(self, im, choice, hosting):
+        """More for the host to choose."""
+
+    def party_why(self, choice, people):
+        return None if choice.get("stage") in self.party_stages() else "Nothing chosen"
+
+    def party_deal(self, choice, who):
+        return dict({"stage": choice["stage"], "seed": random.randrange(1, 10 ** 6)}, **self.party_set(choice, who))
+
+    def party_set(self, choice, who):
+        """More of what the host settles before a stage: plain data."""
+        return {}
+
+    def party_take(self, deal):
+        k = deal["stage"]
+        if k not in self.party_stages() or type(k) is not int:
+            raise ValueError("no such stage")
+        together.number(deal["seed"], 0, 10 ** 6, True)
+        self.party_check(deal)
+        self.stopped()
+        self.deal, self.stars = deal, {}
+        self.luck = random.Random(deal["seed"])
+        self.flags.clear()
+        self.go(k)
+
+    def party_check(self, deal):
+        """Raises if party_set's part of a deal is nonsense."""
+
+    def party_go(self):
+        pass
+
+    def party_heard(self, who, msg):
+        pass
+
+    def party_left(self, who):
+        self.say(f"{self.party.names[who]} has left", 4.0)
+
+    def party_back(self, who):
+        pass
+
+    def party_out(self, why):
+        self.stopped()
+        self.loader, self.state = None, "lobby"
+        self.menu_open = self.paused = self.started = False
+
+    def party_next(self, k):
+        """The host goes on to stage k with everybody."""
+        self.party.choice["stage"] = k
+        self.party.deal()
+
+    def tag(self, f, pos, who):
+        """Somebody's name over a place in the world, if it can be seen."""
+        at = procgen.project(self.cam, f, pos)
+        if at:
+            far = math.dist(pos, self.cam.position)
+            if far < 160:
+                together.name_tag(imgui.get_background_draw_list(), at, self.party.names[who], self.party.colour(who),
+                                  max(9.0, min(16.0, 220 / max(1.0, far))) * self.pad.scale)
+
+    def party_words(self, f):
+        """What everybody's waiting for, over the picture."""
+        if self.together and self.party.waiting:
+            p = self.party
+            late = [p.names[i] for i in p.here if i not in p.ready and i != p.me] if p.hosting else []
+            text = "Waiting for " + (", ".join(late) if late else "the others")
+            size, dl = imgui.calc_text_size(text), imgui.get_foreground_draw_list()
+            x, y = (f.width - size[0]) / 2, f.height * 0.46
+            dl.add_rect_filled((x - 14, y - 9), (x + size[0] + 14, y + size[1] + 9), imgui.color_u32(0, 0, 0, 0.7), 6.0)
+            dl.add_text((x, y), imgui.color_u32(1, 1, 1, 1), text)
 
     # ------------------------------------------------------------------ screens
     def centred(self, f, title, width=400):
@@ -308,18 +412,41 @@ class Stages(awards.Host):
             self.centred(f, f"{self.list()[self.index]['name']}###menu", 300)
             if imgui.button("Back to it", tall):
                 self.menu_open = False
-            if imgui.button(f"Start this {self.KIND} again", tall):
-                self.go(self.index)
-            if imgui.button("Back to the editor" if self.editor else f"Choose a {self.KIND}", tall):
-                self.leave()
+            if self.together:
+                self.party_buttons(tall)
+            else:
+                if imgui.button(f"Start this {self.KIND} again", tall):
+                    self.go(self.index)
+                if imgui.button("Back to the editor" if self.editor else f"Choose a {self.KIND}", tall):
+                    self.leave()
             imgui.end()
         elif self.over:
             self.ending(f)
+
+    def party_buttons(self, tall):
+        """The menu's way out, with friends: the host takes everybody along."""
+        if self.party.hosting:
+            if imgui.button(f"Start this {self.KIND} again", tall):
+                self.party_next(self.index)
+            if imgui.button("Back to the lobby", tall):
+                self.leave()
+        elif imgui.button("Leave the game", tall):
+            self.leave()
 
     def end_buttons(self, won, again="Play it again"):
         """The buttons under a stage's end: the next stage, this one again, or back."""
         tall = (-1, 40 * self.pad.scale)
         stages = self.list()
+        if self.together:
+            after = [k for k in self.party_stages() if k > self.index]
+            if self.party.hosting:
+                if after and imgui.button(f"On to {stages[after[0]]['name']}", tall):
+                    self.party_next(after[0])
+                    return
+            else:
+                imgui.text_disabled("The host chooses what's next.")
+            self.party_buttons(tall)
+            return
         if won and self.index + 1 < len(stages) and not self.editor:
             if imgui.button(f"On to {stages[self.index + 1]['name']}", tall):
                 self.go(self.index + 1)
@@ -355,6 +482,9 @@ class Stages(awards.Host):
                     self.go(0)
                 else:
                     self.state = "stages"
+            if self.party is not None and self.party_stages() and imgui.button("Play with friends",
+                                                                               (-1, 40 * self.pad.scale)):
+                self.state = "lobby"
         else:
             for i, m in enumerate(stages):
                 n = self.stars.get(m["name"])
@@ -381,6 +511,17 @@ class Stages(awards.Host):
         self.keys.update(playing=self.state == "play" and not self.menu_open and not self.over)
         for region in self._mine:
             region.enabled = self.state == "play" and not self.menu_open and not self.over
+        if self.party is not None:
+            self.party.listen()
+            self.paused = self.paused and not self.together
+        if self.state == "lobby":
+            scene.clear(self.BACK)
+            self.ui.new_frame(f)
+            if self.party.draw(f) == "back":
+                self.stars, self.state = {}, "title"
+            self.ui.render()
+            self.keys.end_frame()
+            return self.running
         if self.state in ("title", "stages"):
             self.title_screen(f)
             self.keys.end_frame()
@@ -401,6 +542,7 @@ class Stages(awards.Host):
         self.draw_world(f)
         self.ui.new_frame(f)
         self.hud(f)
+        self.party_words(f)
         self.screens(f)
         self.ui.render()
         if self.keys.tap("escape") and not self.let_go():
@@ -421,6 +563,8 @@ class Stages(awards.Host):
         self.keys.pads.bind(None)
         self.keys.update(playing=False)
         self.stopped()
+        if self.party is not None:
+            self.party.leave()
         self.running = False
 
 
@@ -434,6 +578,8 @@ def play(game, project, title=None):
         gl.run(view, run.frame)
     finally:
         run.save()                             # the window closed in mid-play
+        if run.party is not None:
+            run.party.leave()
 
 
 def star_row(got, of=3, size=14):

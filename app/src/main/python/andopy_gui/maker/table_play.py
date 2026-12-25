@@ -18,13 +18,14 @@ on_update(game, dt), on_won(game) once every table is won, and on_save(game) and
 puts up a line, game.flags is a dict of the script's own that's saved.
 """
 
+import json
 import math
 import random
 import threading
 
 from andopy_gui import imgui, procgen, scene
 from andopy_gui.jrpg2d import _cached
-from andopy_gui.maker import stages, table
+from andopy_gui.maker import stages, table, together
 from procibattle import cardduel as D
 from procibattle import patience as P
 from procibattle import tablegames as T
@@ -83,6 +84,11 @@ class Table:
         self.result = None                      # None, then (won, stars, words)
         self.t, self.wait = 0.0, 0.0
         self.friend = spec["rival"] == "friend" and spec["kind"] in ("board", "track")
+        self.party, self.seats, self.asked = None, {}, None
+        if game.together:                       # who sits where: {player: somebody's id, or None for the computer}
+            self.party, self.hints, self.friend = game.party, False, False
+            self.spec = spec = dict(spec, undo=False)
+            self.seats = {p: who for p, who in enumerate(game.deal["seats"], 1)}
         self.area = (0, 0, 960, 540)
         self.finger = None                      # (x, y) while one is down
         self.start(state)
@@ -103,7 +109,49 @@ class Table:
         """How it stands, for the top of the screen."""
         return ""
 
+    # ---- with friends
+    @property
+    def seat(self):
+        """The player I am, or 0 for somebody who's watching."""
+        return next((p for p, who in self.seats.items() if who == self.party.me), 0)
+
+    def runs(self, player):
+        """Whether this program moves a player: mine, or (the host) the computer's."""
+        who = self.seats.get(player)
+        return who == self.party.me or who is None and self.party.hosting
+
+    def ask(self, *cmd):
+        """Asks for a move, once (and again if it's been lost on the way)."""
+        if self.asked is None or self.asked[0] != cmd or self.t - self.asked[1] > 4.0:
+            self.asked = cmd, self.t
+            self.party.order(cmd)
+
+    def follow(self):
+        """Does the next thing that was ordered, if the table's ready for it."""
+        got = self.party.take() if self.party is not None and self.result is None and self.settled() else None
+        if got is not None:
+            who, cmd = got
+            try:
+                self.obey(lambda p: self.seats[p] == who or self.seats[p] is None and who == 0, *cmd)
+            except together.NONSENSE:
+                pass
+
+    def settled(self):
+        """Whether what's been done has been seen."""
+        return True
+
+    def obey(self, may, what, *args):
+        """Does what somebody has ordered, if they may: may(player) says whether they move for a player."""
+
+    def beaten(self, w):
+        """The end of a game with friends: w has won."""
+        name = self.who(w)
+        self.end(self.seat in (0, w), 3, "You win!" if name == "You" else f"{name} wins!")
+
     def who(self, player):
+        if self.party is not None:
+            who = self.seats.get(player)
+            return self.party.name(who) if who is not None else "The computer"
         if self.friend:
             return f"Player {player}"
         return "You" if player == self.player else self.spec.get("foe") or "The computer"
@@ -151,6 +199,8 @@ class Board(Table):
         self.rules, self.img, self.margin, self.art = (self.made[k] for k in ("rules", "board", "margin", "art"))
         self.g = T.BoardGame(self.rules) if state is None else T.BoardGame.from_dict(self.rules, state["game"])
         self.player = 1 if self.spec.get("first", True) or self.friend else 2
+        if self.party is not None:
+            self.player = self.seat or 1
         self.chosen, self.held, self.told = None, None, None
         self.past = [T.BoardGame(self.rules).to_dict()] if state is None else list(state["past"])
         self.going, self.fading, self.mind, self.check = [], [], None, False
@@ -162,6 +212,8 @@ class Board(Table):
 
     def mine(self):
         """Whether whoever is at the screen has the move."""
+        if self.party is not None:
+            return self.result is None and self.seats[self.g.turn] == self.party.me and self.asked is None
         return self.result is None and (self.friend or self.g.turn == self.player)
 
     def note(self):
@@ -235,13 +287,13 @@ class Board(Table):
                     c = next((m.dst for m in self.g.moves() if m.dst % self.g.cols == c % self.g.cols), None)
                 m = next((m for m in self.g.moves() if m.dst == c), None)
                 if m is not None:
-                    self.play(m)
+                    self.choose(m)
             return
         if self.chosen is None or c is None:
             return
         m = self.to(self.chosen).get(c)
         if m is not None:
-            self.play(m, dropped=(x, y) if held is not None and not tap else None)
+            self.choose(m, dropped=(x, y) if held is not None and not tap else None)
         elif held is None or tap and held[3]:
             if not any(m.src == c for m in self.g.moves()) or held is not None:
                 self.chosen = None
@@ -256,6 +308,29 @@ class Board(Table):
             self.game.say("Taking is compulsory: another piece has something to take", 3.0)
         elif self.g.in_check():
             self.game.say("Check: that doesn't help", 2.0)
+
+    @staticmethod
+    def _plain(m):
+        return json.loads(json.dumps([m.src, m.dst, list(m.taken), m.extra]))
+
+    def choose(self, m, dropped=None):
+        """The player's move (or the computer's): made at once, or with friends when all have heard of it."""
+        if self.party is None:
+            self.play(m, dropped)
+            return
+        self.chosen = None
+        self.ask("move", len(self.past), self._plain(m))
+
+    def settled(self):
+        return not self.going
+
+    def obey(self, may, what, *args):
+        n, move = args
+        if what == "move" and n == len(self.past) and may(self.g.turn):
+            m = next((m for m in self.g.moves() if self._plain(m) == move), None)
+            if m is not None:
+                self.mind = self.asked = None
+                self.play(m)
 
     def play(self, m, dropped=None):
         """Makes a move: the rules at once, and the pieces glide after."""
@@ -309,6 +384,8 @@ class Board(Table):
             return
         if w == 0:
             self.end(True, 1, "A draw. Honours even.")
+        elif self.party is not None:
+            self.beaten(w)
         elif self.friend:
             self.end(True, 3, f"Player {w} wins!")
         elif w == self.player:
@@ -334,21 +411,28 @@ class Board(Table):
         for a in self.fading:
             a[2] += dt
         self.fading = [a for a in self.fading if a[2] < 0.35]
+        self.follow()
         if self.result is not None or self.going:
             return
         if self.mine():
             if self.g.moves() == [T.PASS]:
                 self.wait -= dt
                 if self.wait <= 0:
-                    self.play(T.PASS)
+                    self.choose(T.PASS)
+            return
+        if self.asked is not None and self.t - self.asked[1] > 5.0:
+            self.asked = None                   # (lost on the way: choose again)
+        if self.party is not None and (self.seats[self.g.turn] is not None or not self.party.hosting):
             return
         self.wait -= dt
         if self.mind is None:
             self.mind = Mind(self.g.copy(), self.spec["skill"], int(self.made["seed"]))
         if self.mind.done and self.wait <= 0:
-            m, self.mind = self.mind.move, None
+            m = self.mind.move
+            if self.party is None:
+                self.mind = None
             if m is not None:
-                self.play(m)
+                self.choose(m)
 
     def undo(self):
         """Back to before the player's last move (a friend's: before the last move of all)."""
@@ -580,9 +664,13 @@ class Track(Table):
         return {"game": self.g.to_dict()}
 
     def mine(self):
+        if self.party is not None:
+            return self.seats[self.g.turn] == self.party.me
         return self.friend or self.g.turn == 1
 
     def who(self, player):
+        if self.party is not None:
+            return super().who(player) if self.seats[player] is not None else table.COLOURS[player - 1].capitalize()
         if self.friend:
             return f"Player {player}"
         if player == 1:
@@ -621,9 +709,36 @@ class Track(Table):
 
     def can(self):
         """Whether the player at the screen may throw, or choose, now."""
-        return self.result is None and self.mine() and not self.queue and self.now is None and self.rolling <= 0
+        return self.result is None and self.mine() and self.settled()
+
+    def settled(self):
+        return not self.queue and self.now is None and self.rolling <= 0
+
+    def obey(self, may, what, *args):
+        g = self.g
+        if args[0] != g.turns or not may(g.turn):
+            return
+        if what == "roll" and g.dice is None:
+            self.asked = None
+            self.throw()
+        elif what == "pick" and g.dice is not None and args[1] in g.moves():
+            self.asked = None
+            self.move(args[1])
 
     def roll(self):
+        """Throws (with friends: asks to)."""
+        if self.party is None:
+            self.throw()
+        elif self.g.dice is None and self.result is None:
+            self.ask("roll", self.g.turns)
+
+    def pick(self, token):
+        if self.party is None:
+            self.move(token)
+        else:
+            self.ask("pick", self.g.turns, token)
+
+    def throw(self):
         g, me = self.g, self.g.turn
         if self.result is not None or g.dice is not None or self.queue or self.now is not None or self.rolling > 0:
             return
@@ -634,7 +749,7 @@ class Track(Table):
         self.game.call("on_roll", me, sum(self.dice))
         self._gather()
 
-    def pick(self, token):
+    def move(self, token):
         me = self.g.turn
         self.g.play(token)
         self.game.call("on_move", me, token)
@@ -681,10 +796,15 @@ class Track(Table):
         if self.g.winner() is not None:
             self._finish()
             return
+        self.follow()
+        if not self.settled():
+            return
         self.wait -= dt
         if self.wait > 0 or self.result is not None:
             return
         if not self.mine():
+            if self.party is not None and not self.runs(self.g.turn):
+                return
             if self.g.dice is None:
                 self.roll()
             elif self.g.moves():
@@ -709,8 +829,9 @@ class Track(Table):
             if what == "knock":
                 self.game.say(f"{name}: sent back to the start!", 2.0)
                 self.game.play("hurt", 0.4)
-                self.game.rumble("hurt" if player == 1 and not self.friend else "strike")
-                if player != 1 and not self.friend:
+                me = self.seat if self.party is not None else 0 if self.friend else 1
+                self.game.rumble("hurt" if player == me else "strike")
+                if me and player != me:
                     self.game.happened("kill", "token")
             else:
                 self.game.play("piece_tap", 0.5)
@@ -718,7 +839,7 @@ class Track(Table):
             _, _, _, do, n, text = e
             words = space_label({"do": do, "n": n, "text": text}, True)
             if do == "card":
-                words = "Takes a card" if player != 1 or self.friend else "You take a card"
+                words = "You take a card" if name == "You" else f"{name} takes a card"
             self.game.say(f"{name}: {words}" if do != "card" else words, 2.2)
             self.game.play("pickup", 0.4)
             self.wait = 0.9
@@ -732,7 +853,9 @@ class Track(Table):
 
     def _finish(self):
         w = self.g.winner()
-        if self.friend:
+        if self.party is not None:
+            self.beaten(w)
+        elif self.friend:
             self.end(True, 3, f"Player {w} is home first!")
         elif w == 1:
             near = max(self.g.progress(p) for p in range(2, self.g.players + 1))
@@ -1066,12 +1189,18 @@ class Duel(Table):
         self.lib, self.art, self.back = m["lib"], m["art"], m["back"]
         self.names = table.names(self.lib)
         self.rules = table.duel_rules(self.spec)
+        if self.party is not None:              # (as strong as each other)
+            self.rules["foe_health"] = self.rules["health"]
         if state is None:
             self.g = D.Duel(self.lib, D.deck_list(m["deck"]), D.deck_list(m["foe_deck"]), self.rules, m["seed"])
             self.game.play("shuffle", 0.5)
         else:
             self.g = D.Duel.from_dict(self.lib, self.rules, state["game"])
-        self.g.events = []
+        self.g.events, self.done = [], 0
+        self.turned = self.party is not None and self.seat == 2
+        if self.turned:                         # you always sit at the bottom: the table turned round
+            d = self.g.to_dict()
+            self.g = D.Duel.from_dict(self.lib, self.rules, dict(d, turn=3 - d["turn"], sides=d["sides"][::-1]))
         self.held, self.reading, self.rest = None, None, 0.0
         self.pops, self.shake, self.lunge = [], {}, {}      # numbers that float up; units hit; units attacking
         self.ghosts, self.where = [], {}                    # the dead, fading; where each unit was last drawn
@@ -1082,7 +1211,51 @@ class Duel(Table):
         return {"game": self.g.to_dict()}
 
     def mine(self):
+        if self.party is not None and (self.asked is not None or self.seats[self.of(1)] != self.party.me):
+            return False
         return self.result is None and self.g.turn == 1
+
+    # ---- with friends: sides as they are here, and as they're said
+    def of(self, side):
+        """The player on a side of this screen (1 the bottom)."""
+        return 3 - side if self.turned else side
+
+    def who(self, player):
+        return super().who(player if self.party is None else self.of(player))
+
+    def _said(self, action):
+        """An action the other way round, for somebody who sits at the top (its targets 0 and -1 are the players)."""
+        a = list(action)
+        if self.turned and len(a) > 2 and a[2] in (0, -1):
+            a[2] = -1 - a[2]
+        return a
+
+    def choose(self, action):
+        """The player's action (or the computer's): done at once, or with friends when all have heard of it."""
+        if self.party is None:
+            self.do(action)
+        else:
+            self.ask("do", self.done, self._said(action))
+
+    def settled(self):
+        return not self.busy()
+
+    def obey(self, may, what, *args):
+        n, action = args
+        g, a = self.g, tuple(self._said(action))
+        if what != "do" or n != self.done or not may(self.of(g.turn)):
+            return
+        if a[0] == "play":
+            fine = together.number(a[1], 0, len(g.me.hand) - 1, True) >= 0 and g.may_play(a[1]) and \
+                a[2] in g.targets(self.lib[g.me.hand[a[1]]])
+        elif a[0] == "attack":
+            u = g.unit(a[1])
+            fine = u is not None and g.owner(a[1]) == g.turn and a[2] in g.prey(u)
+        else:
+            fine = a == ("end",)
+        if fine:
+            self.done, self.asked = self.done + 1, None
+            self.do(a)
 
     def note(self):
         return f"{len(self.g.sides[0].deck)} cards left in your deck"
@@ -1214,7 +1387,7 @@ class Duel(Table):
         g = self.g
         if what[0] == "card":
             if what[1] < len(g.me.hand) and g.may_play(what[1]) and t in g.targets(self.lib[g.me.hand[what[1]]]):
-                self.do(("play", what[1], t))
+                self.choose(("play", what[1], t))
                 return True
             return False
         u = g.unit(what[1])
@@ -1222,7 +1395,7 @@ class Duel(Table):
             return False
         prey = g.prey(u)
         if t in prey:
-            self.do(("attack", u.uid, t))
+            self.choose(("attack", u.uid, t))
             return True
         if t is not None and g.owner(t) != 1 and prey and t != D.Duel.FACE[1]:
             self.game.say("A guard stands in the way", 1.8)
@@ -1232,7 +1405,7 @@ class Duel(Table):
 
     def end_turn(self):
         if self.mine() and not self.busy():
-            self.do(("end",))
+            self.choose(("end",))
 
     def go(self):
         self.end_turn()
@@ -1252,7 +1425,9 @@ class Duel(Table):
         if w is not None:
             me = g.sides[0]
             part = me.health / max(1, me.most)
-            if w == 1:
+            if self.party is not None:
+                self.end(True, 1, "Both fall. Nobody wins.") if w == 0 else self.beaten(w)
+            elif w == 1:
                 self.end(True, 3 if part >= 0.6 else 2 if part >= 0.3 else 1, "You win the duel!")
             else:
                 self.end(False, 0, "Both fall. Nobody wins." if w == 0 else f"{self.who(2)} wins the duel.")
@@ -1333,16 +1508,20 @@ class Duel(Table):
         self.ghosts = [g for g in self.ghosts if g[2] < 0.5]
         if self.held is not None and not self.held["moved"]:
             self.rest += dt
-            if self.rest > HOLD:
-                w = self.held["what"]
+            w = self.held["what"]
+            if self.rest > HOLD and (w[0] == "unit" or self.party is None or self.seat):
                 hand = self.g.sides[0].hand
                 u = self.g.unit(w[1]) if w[0] == "unit" else None
                 self.reading = hand[w[1]] if w[0] == "card" and w[1] < len(hand) else u.id if u is not None else None
-        if self.result is not None or self.g.turn == 1:
+        self.follow()
+        if self.asked is not None and self.t - self.asked[1] > 5.0:
+            self.asked = None                   # (lost on the way: choose again)
+        if self.result is not None or self.g.turn == 1 and (self.party is None or self.asked is not None) or \
+                self.party is not None and (not self.party.hosting or self.seats[self.of(self.g.turn)] is not None):
             return
         self.wait -= dt
         if self.wait <= 0 and not self.busy():
-            self.do(D.think(self.g, self.spec["skill"], int(self.made["seed"])))
+            self.choose(D.think(self.g, self.spec["skill"], int(self.made["seed"])))
 
     # ---- drawing
     def draw(self, dl, f):
@@ -1383,6 +1562,10 @@ class Duel(Table):
         for i, card in enumerate(hand):
             if self.held is not None and self.held["moved"] and self.held["what"] == ("card", i):
                 continue
+            if self.party is not None and not self.seat:            # (watching: nobody's cards are shown)
+                x, y, w2, h2 = self.hand_xs[i], self.hand_y, self.hw / 2, self.hh / 2
+                back.draw(dl, (x - w2, y - h2), (x + w2, y + h2))
+                continue
             can = self.mine() and g.may_play(i)
             up = self.hh * 0.12 if self.chosen == ("card", i) else 0
             self._card(dl, card, self.hand_xs[i], self.hand_y - up, self.hw, can)
@@ -1403,7 +1586,8 @@ class Duel(Table):
             _text(dl, x, y - 40 * k * p["t"], p["text"], (26 if p["text"][0] in "+-" else 18) * k,
                   _col(*p["colour"], min(1.0, 2.2 - 2 * p["t"])))
         if self.banner > 0 and self.result is None:
-            _text(dl, self.mid, mid, "Your turn" if g.turn == 1 else f"{self.who(2)}'s turn", 30 * k,
+            _text(dl, self.mid, mid, "Your turn" if self.who(g.turn) == "You" else
+                  f"{self.who(g.turn)}'s turn", 30 * k,
                   _col(1, 0.92, 0.6, min(1.0, self.banner * 2)))
         if self.reading is not None:
             self._read(f)
@@ -1665,6 +1849,8 @@ class Tables(stages.Stages):
         state = (self._resumed or {}).get("state")
         if state is not None:
             out["seed"] = int(state.get("seed", out["seed"]))
+        if self.together:
+            out["seed"] = int(self.deal["seed"])
         why = table.check(self.st, spec)
         if why:
             raise ValueError(f"{spec['name']}: {why}")
@@ -1718,7 +1904,8 @@ class Tables(stages.Stages):
     def _make_duel(self, spec, out, state):
         part = spec.get("duel") or {}
         out["lib"], out["art"] = self.lib, {}
-        out["deck"], out["foe_deck"] = dict(part.get("deck") or self.deck), table.foe_deck(self.st, spec)
+        own = table.start_deck(self.st) if self.together else self.deck
+        out["deck"], out["foe_deck"] = dict(part.get("deck") or own), table.foe_deck(self.st, spec)
         need = self._needed(list(out["deck"]) + list(out["foe_deck"]))
         for i, k in enumerate(need):
             yield 0.05 + 0.85 * i / len(need), f"Painting {self.lib[k]['name']} (only the first time)"
@@ -1776,7 +1963,8 @@ class Tables(stages.Stages):
         if won:
             self.play("level_up", 0.7)
             self.rumble("success")
-            self._prize(self.table.spec)
+            if not self.together:
+                self._prize(self.table.spec)
             self.scripts.call("on_table_won", self, stars)
             self.won(stars)
         else:
@@ -1802,6 +1990,38 @@ class Tables(stages.Stages):
         if self.table is not None and self.table.result is None and self.state == "play":
             return self.list()[self.index]["name"]
         return f"{len(self.stars)} of {len(self.list())} tables won"
+
+    # ------------------------------------------------------------------ with friends
+    party_turns = True
+
+    def party_stages(self):
+        return [k for k, m in enumerate(self.list()) if m["kind"] != "patience"]
+
+    def party_set(self, choice, who):
+        """Who sits where: the next one begins each time, and whoever there's no room for watches."""
+        spec = self.list()[choice["stage"]]
+        n = int(table.track_rules(spec)["players"]) if spec["kind"] == "track" else 2
+        first = self.party.no % len(who)
+        sit = (who[first:] + who[:first])[:n]
+        return {"seats": sit + [None] * (n - len(sit))}
+
+    def party_check(self, deal):
+        spec = self.list()[deal["stage"]]
+        n = int(table.track_rules(spec)["players"]) if spec["kind"] == "track" else 2
+        if len(deal["seats"]) != n or any(w is not None and type(w) is not int for w in deal["seats"]):
+            raise ValueError("nobody can sit like that")
+
+    def party_left(self, who):
+        super().party_left(who)
+        t = self.table
+        if t is not None:
+            for p in [p for p, w in t.seats.items() if w == who]:
+                t.seats[p] = None
+                self.say(f"{self.party.names[who]} has left. The computer plays on.", 4.0)
+
+    def party_back(self, who):
+        if self.table is not None and who == self.party.me:
+            self.table.asked = None
 
     # ------------------------------------------------------------------ playing
     def _down(self, f):
@@ -1887,7 +2107,8 @@ class Tables(stages.Stages):
         text = t.spec["name"] + (f"   {note}" if note else "")
         if t.spec["kind"] == "board" and t.result is None:
             whose = t.who(t.g.turn)
-            text += "   " + ("Your move" if whose == "You" else f"{whose} is thinking" if not t.mine()
+            text += "   " + ("Your move" if whose == "You" else f"{whose} is thinking" if not t.mine() and
+                             (t.party is None or t.seats[t.g.turn] is None)
                              else f"{whose} to move")
         imgui.same_line()
         imgui.align_text_to_frame_padding()

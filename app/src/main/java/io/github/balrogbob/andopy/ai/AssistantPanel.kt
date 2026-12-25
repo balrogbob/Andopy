@@ -1225,6 +1225,7 @@ class AssistantPanel(
             - Keyboard and mouse: andopy_gui.controls gives a game touch or keyboard-and-mouse controls (a menu option, saved for every game), hides the touch sticks in mouse mode and locks the mouse for a look; read andopy-gl.
             - Shields and force fields: procgen.Shields draws procibattle.shields Shields (spell wards and ship shields) as blue hex-grid ovals that light up where they're struck, with flares and sounds; read andopy-procgen.
             - Snow and ice in other 3D games: the built-in andopy_surface module keeps snow depth, ice on water, glaze and grip over procgen landscapes or maker levels in native code and draws it over the ground; read the andopy-surface guide first.
+            - Multiplayer games: andopy_gui.net has rooms on the same Wi-Fi or over the internet through a relay (andopy_gui.relay), a lobby window, reconnection and a shared clock; read the andopy-net guide first.
             - Game maker: andopy_gui.maker makes whole 3D games from game.json (play mode, generated levels, placed things) plus Python scripts that subclass maker.Prop/Npc/Enemy/Exit (the game_maker.py example is its editor); read the andopy-maker guide before writing or changing a maker game.
             - The user can install packages with the app's pip screen. Pure-Python packages always work; packages with native code work only if an Android build exists (numpy, pandas and pillow do).
             - Files the script opens are relative to the script's own folder.

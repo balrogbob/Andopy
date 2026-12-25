@@ -189,6 +189,7 @@ class Ice(climate.Exposure):
                 self.top[i, k] = y + 0.9
                 changed = True
         if changed:
+            self.game.company.order("ice", [float(x), 0.0, float(z)], radius)
             w.step(None)
             self._stamp = None
             self._cells.clear()
@@ -198,7 +199,7 @@ class Ice(climate.Exposure):
         """Each frame: thin luck for foes on the ice, and anyone left standing over open water drops in."""
         g = self.game
         for e in g.entities:
-            if not e.alive or e.kind not in ("enemy", "unit"):
+            if not e.alive or e.kind not in ("enemy", "unit") or e.puppet:
                 continue
             w = self.liquid(float(e.pos[0]), float(e.pos[2]))
             t0 = getattr(e, "_thin_t", 0.0)

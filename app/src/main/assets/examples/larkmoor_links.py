@@ -6,19 +6,22 @@ Golf: 3, 9 or 18 holes over parkland, links, desert or highland. Read the wind, 
 three presses: one starts the meter, one sets the power, one as the marker comes back to the line keeps it
 straight (or choose the easy swing: two presses). On the green, dots run downhill to show the slope.
 Minigolf: thirteen kinds of hole, with windmills, ramps, a castle, corners to bank off and a block that slides across.
-Play alone, with up to three friends taking turns on one screen, or against players who plan their own shots.
+Play alone, with up to three friends taking turns on one screen, or against players who plan their own shots; or
+with friends on the same Wi-Fi or over the internet (andopy_gui.net). Everyone sees every shot: a player's own program
+says how it ended, and the host's keeps the round going.
 
 Touch: drag sideways to aim, the arrows change club, SWING plays, MAP looks down from above.
 Keys: left and right aim (Shift for a little), up and down change club, Space swings, M is the map, Escape pauses.
 The mouse drags to aim and its wheel changes club. A gamepad: left stick aims, LB and RB change club, A swings, Y is the
 map.
 """
+import collections
 import math
 import random
 import time
 
 import numpy as np
-from andopy_gui import awards, controls, gl, hud, imgui, procgen, rumble, saves, scene, talk, touch
+from andopy_gui import awards, controls, gl, hud, imgui, net, procgen, rumble, saves, scene, talk, touch
 from procibattle import golf as G
 from procibattle import voices
 
@@ -30,6 +33,7 @@ COLOURS = {  # rough, fairway, green, sand, waste
     "desert": ((0.36, 0.47, 0.18), (0.36, 0.58, 0.22), (0.43, 0.70, 0.32), (0.96, 0.92, 0.80), (0.78, 0.60, 0.40)),
     "highland": ((0.24, 0.38, 0.16), (0.33, 0.53, 0.22), (0.41, 0.66, 0.31), (0.86, 0.82, 0.70), (0.5, 0.45, 0.3))}
 RIVALS = ["Wren", "Ode", "Tam", "Isolde", "Fenn", "Marlo", "Pip", "Greta"]
+LENGTHS = {"golf": [3, 9, 18], "minigolf": [9, 18]}
 KINDS = ["nobody", "person", "casual", "steady", "sharp"]
 CADDIE = {
     "tee": ["Nice and easy off the tee.", "Pick your spot and swing through it.", "Mind the wind on this one."],
@@ -57,7 +61,8 @@ CUPS = awards.Awards("larkmoor_links", [
     awards.Award("under", "In the Red", "Finish nine holes or more under par", icon="time"),
     awards.Award("themes", "Four Seasons Ticket", "Finish a round on all four kinds of course", icon="map", goal=4),
     awards.Award("sharp", "Giant Killer", "Beat a sharp rival over nine holes or more", icon="attack"),
-    awards.Award("wet", "For the Fish", "Put ten balls in the water", icon="fish", goal=10)])
+    awards.Award("wet", "For the Fish", "Put ten balls in the water", icon="fish", goal=10),
+    awards.Award("company", "Good Company", "Finish a round with friends in a room", icon="party")])
 PRIORITY = {"ace": 5, "eagle": 5, "birdie": 4, "par": 3, "bogey": 3, "water": 3, "out": 3, "sand": 2, "green": 2,
             "lip": 2, "tree": 2, "good": 1, "tee": 1}
 
@@ -315,6 +320,239 @@ class Sounds:
             s.play(volume=max(0.0, min(1.0, volume)))
 
 
+# --------------------------------------------------------------------------- a round over the network
+
+def numbers(xs, n, most=5000.0):
+    """Whether xs is a list of n numbers, none of them silly."""
+    return isinstance(xs, list) and len(xs) == n and all(
+        type(x) in (int, float) and -most < x < most for x in xs)               # (a NaN is no number here either)
+
+
+def sent_round(d):
+    """The Round a host has sent, or None if it isn't one."""
+    n = len(d["players"])
+    if not (1 <= n <= 4 and d["holes"] in LENGTHS["minigolf" if d["mini"] else "golf"] and type(d["seed"]) is int
+            and 0 < d["seed"] < 10000 and (d["mini"] or d["theme"] in G.THEMES) and type(d["k"]) is int
+            and 0 <= d["k"] < d["holes"] and d["turn"] in range(n) and sorted(d["order"]) == list(range(n))
+            and type(d["shots"]) is int and len(d["done"]) == len(d["balls"]) == n
+            and all(numbers(b, 2) for b in d["balls"]) and numbers(d["strokes"], n)):
+        return None
+    for q in d["players"]:
+        q[0] = net.clean(q[0])
+        if not (q[1] is None or q[1] in G.SKILLS) or q[2] not in range(4) or \
+                not numbers(q[3], d["k"] + bool(d["card"])):
+            return None
+    return G.Round.load(d)
+
+
+class Company:
+    """The others in a round over the network (game.room says there are any). own: who plays each player, by their
+    number in the room; the host plays the computer's.
+
+    What's said: the host's {"round", "own", "t"} starts one, or catches somebody up; {"next": hole}; {"own",
+    "players"} when a computer takes over from somebody who has left; {"lobby"}. Whoever's turn it is:
+    {"aim": [aim, club, time], "n": shots so far}, {"shot": [club, power, aim, error, time], "n"}, and once
+    the ball's at rest {"fell": [how, x, z], "n"}."""
+
+    def __init__(self, game):
+        self.game = game
+        self.own, self.mail = [], collections.deque(maxlen=300)
+        self.fell, self.asked_t, self.aimed, self.held = None, 0.0, None, 0.0
+        self.behind = set()                                     # who has to be sent the whole round (by the host)
+        self.goal = None                                        # the aim of whoever we're watching
+
+    def mine(self, i):
+        """Whether player i is somebody here."""
+        room = self.game.room
+        if room is None:
+            return self.game.round.players[i].skill is None
+        return i < len(self.own) and self.own[i] == room.me
+
+    def drives(self, i):
+        """Whether this program plays player i's shots."""
+        room = self.game.room
+        return room is None or self.mine(i) or room.hosting and self.game.round.players[i].skill is not None
+
+    # -- the host
+
+    def begin(self, computers, skill):
+        """The host starts a round for everybody in the room."""
+        g, room = self.game, self.game.room
+        people = [p for p in room.people.values() if not p.away][:4]
+        names = iter(random.Random(g.seed).sample(RIVALS, len(RIVALS)))
+        players = [G.Player(p.name, None, n) for n, p in enumerate(people)]
+        while len(players) < 4 and computers > 0:
+            players.append(G.Player(next(names), skill, len(players)))
+            computers -= 1
+        self.own = [p.id for p in people] + [-1] * (len(players) - len(people))
+        room.lock()
+        self.mail.clear()
+        r = G.Round(g.make_course(), players)
+        self.tell_all(None, r)
+        g.begin(r)
+
+    def tell_all(self, to=None, r=None):
+        r = r or self.game.round
+        self.game.room.send({"round": r.save(), "own": self.own, "t": r.t}, to=to)
+
+    def catch_up(self):
+        """Between shots, whoever has missed something gets it all again."""
+        for who in self.behind:
+            if who in self.game.room.people:
+                self.tell_all(who)
+        self.behind.clear()
+
+    # -- whose shot it is
+
+    def show_aim(self):
+        """The others see where we're aiming."""
+        g = self.game
+        what = [round(g.aim, 4), g.club]
+        if g.room is not None and (g.t > self.asked_t + 1.5 or what != self.aimed and g.t > self.asked_t + 0.08):
+            self.asked_t, self.aimed = g.t, what
+            g.room.send({"aim": what + [round(g.round.t, 3)], "n": g.round.shots}, key="aim")
+
+    def watch(self, dt):
+        """Somebody else is choosing a shot."""
+        g = self.game
+        look.take()
+        if self.goal is not None:
+            turn = (self.goal - g.aim + math.pi) % math.tau - math.pi
+            g.aim += turn * min(1.0, dt * 8)
+
+    def rested(self, dt):
+        """The ball of somebody else's shot has stopped here: how did it end for them?"""
+        g, r = self.game, self.game.round
+        if self.fell is not None and self.fell[0] == r.shots:
+            r.settle(*self.fell[1])
+            self.fell = None
+            return
+        self.held += dt
+        who = self.own[r.turn]
+        p = g.room.people.get(who) if g.room is not None else None
+        if g.room is None or g.room.hosting and (p is None or p.away or self.held > 6.0):
+            r.settle(*r.outcome())                              # (they can't say: it's as we saw it)
+            if g.room is not None:
+                g.room.send({"fell": list(r.fell), "n": r.shots})
+                self.behind.add(who)
+
+    # -- what the others say
+
+    def listen(self):
+        g = self.game
+        room = g.room
+        if room is None:
+            return
+        for what, who, msg in room.events():
+            name = room.people[who].name if who in room.people else "Somebody"
+            if what == "msg" and isinstance(msg, dict):
+                if who == 0 and "round" in msg:
+                    self.mail.clear()                           # (whatever came before is in it)
+                if "aim" in msg:
+                    self.see_aim(who, msg)
+                else:
+                    self.mail.append((who, msg))
+            elif what == "back" and room.hosting:
+                g.say(f"{name} is back")
+                self.behind.add(who)
+                if g.state in ("intro", "aim", "card"):         # (or else between shots)
+                    self.catch_up()
+            elif what == "away":
+                g.say("The connection dropped. Trying again..." if who == room.me else f"{name} has dropped out", 4.0)
+            elif what == "left" and room.hosting:
+                self.stand_in(who)
+            elif what == "closed" and g.state != "title":
+                g.stop()
+                g.state = "lobby"                               # (it says why)
+                self.mail.clear()
+                return
+        while self.mail:
+            try:
+                if not self.take(*self.mail[0]):
+                    return                                      # (its time hasn't come)
+            except (KeyError, TypeError, ValueError, IndexError, AttributeError, OverflowError):
+                pass                                            # (nonsense)
+            if self.mail:
+                self.mail.popleft()
+
+    def see_aim(self, who, msg):
+        r = self.game.round
+        if self.game.state in ("aim", "intro") and r and who in (0, self.own[r.turn]) and not self.drives(r.turn) \
+                and msg.get("n") == r.shots and isinstance(msg["aim"], list) and len(msg["aim"]) == 3:
+            aim, club, t = msg["aim"]
+            if numbers([aim, t], 2, 1e6) and club in G.CLUBS:
+                self.goal, self.game.club = aim, club if club in r.clubs() else self.game.club
+                if abs(r.t - t) > 0.15:                         # (the windmill stands as they see it)
+                    r.t = float(t)
+
+    def take(self, who, msg):
+        """Does what somebody said. False if it's too soon for it."""
+        g, r = self.game, self.game.round
+        if "round" in msg:
+            new = sent_round(msg["round"]) if who == 0 and not g.room.hosting else None
+            own = msg["own"]
+            if new is not None and len(own) == len(new.players) and all(type(k) is int for k in own):
+                self.own, self.fell, self.goal = own, None, None
+                new.t = float(msg["t"]) if numbers([msg["t"]], 1, 1e6) else 0.0
+                g.begin(new)
+            return True
+        if who == 0 and "lobby" in msg:
+            g.stop()
+            g.state = "lobby"
+            return True
+        if r is None or g.state in ("loading", "lobby", "title", "end"):
+            return g.state != "loading"
+        if who == 0 and "players" in msg:
+            for k, (i, name, skill) in enumerate(zip(msg["own"], msg["players"], msg["skills"])):
+                if type(i) is int and (skill is None or skill in G.SKILLS) and k < len(r.players):
+                    self.own[k], r.players[k].name, r.players[k].skill = i, net.clean(name), skill
+            return True
+        if who == 0 and "next" in msg:
+            if g.state != "card":
+                return msg["next"] != r.k
+            if msg["next"] == r.k:
+                g.next_hole()
+            return True
+        if "n" not in msg or type(msg["n"]) is not int or not 0 <= msg["n"] - r.shots <= 2:
+            return True                                         # (that's past, or never was)
+        if "shot" in msg:
+            if g.state == "intro" and msg["n"] == r.shots:
+                g.my_turn()
+            if g.state != "aim" or msg["n"] != r.shots:
+                return False
+            club, power, aim, error, t = msg["shot"]
+            if who in (0, self.own[r.turn]) and not self.drives(r.turn) and club in r.clubs() \
+                    and numbers([power, aim, error, t], 4, 1e6) and 0 <= power <= 1.1 and abs(error) <= 1:
+                r.t, g.club, self.goal, self.held = float(t), club, None, 0.0
+                g.swing(power, error, aim)
+            return True
+        if "fell" in msg:
+            if g.state == "aim" and msg["n"] <= r.shots:
+                return True
+            if msg["n"] != r.shots + (g.state == "swing"):
+                return False
+            how, x, z = msg["fell"]
+            x0, z0, x1, z1 = r.hole.bounds
+            if who in (0, self.own[g.was_turn if g.state == "moving" else r.turn]) and numbers([x, z], 2) and \
+                    how in ("rest", "holed", "water", "out") and x0 - 60 < x < x1 + 60 and z0 - 60 < z < z1 + 60:
+                self.fell = (msg["n"], (how, float(x), float(z)))
+            return True
+        return True
+
+    def stand_in(self, who):
+        """Somebody has left for good: a computer plays on for them."""
+        g, r = self.game, self.game.round
+        if r is None or who not in self.own or g.state in ("title", "lobby", "end"):
+            return
+        k = self.own.index(who)
+        g.say(f"{r.players[k].name} has left. A computer plays on.", 4.0)
+        self.own[k] = -1
+        r.players[k].skill = "steady"
+        g.room.send({"own": self.own, "players": [p.name for p in r.players], "skills": [p.skill for p in r.players]})
+        if g.state == "aim" and r.turn == k:
+            g.my_turn()
+
+
 # --------------------------------------------------------------------------- the game
 
 class Game:
@@ -339,11 +577,23 @@ class Game:
         self.brain = self.shot = None
         self.was_turn = 0
         self.resume_to = "aim"
+        self.lobby = net.Lobby("larkmoor/1", "Larkmoor Links", 4, self.house_rules)
+        self.company = Company(self)
+        self.computers, self.skill, self.asked = 0, "steady", False     # asked: the menu is up over a shared round
+        self.laid = None                                        # which hole the scenery is of
+
+    @property
+    def room(self):
+        return self.lobby.room
+
+    def make_course(self):
+        return G.mini_course(self.seed, self.holes) if self.kind == "minigolf" else \
+            G.course(self.seed, self.theme, self.holes)
 
     # -- starting
 
     def begin(self, r):
-        self.round = r
+        self.round, self.asked = r, False
         if self.caddie is None:
             self.caddie = voices.Barks(voices.voice("man", 11), voices.Language(11, style="soft"), CADDIE,
                                        False, MOODS, 11)
@@ -358,12 +608,14 @@ class Game:
                 players.append(G.Player(f"Player {people}" if self.who.count("person") > 1 else "You", None, n))
             elif k != "nobody":
                 players.append(G.Player(next(names), k, n))
-        c = G.mini_course(self.seed, self.holes) if self.kind == "minigolf" else \
-            G.course(self.seed, self.theme, self.holes)
-        self.begin(G.Round(c, players or [G.Player("You")]))
+        self.begin(G.Round(self.make_course(), players or [G.Player("You")]))
 
     def load(self):
         r = self.round
+        this = (r.mini, r.course.seed, "" if r.mini else r.course.theme, r.k)
+        if this == self.laid:                                   # (caught up with the others on the same hole)
+            return self.arrive()
+        self.laid = None
         what = G.MINI_NAMES[r.course.theme[r.k]] if r.mini else G.THEME_NAMES[r.course.theme]
         self.loader = procgen.Loader(self.build(), f"Hole {r.k + 1}: {what}")
         self.state = "loading"
@@ -423,6 +675,7 @@ class Game:
                 yield 0.95, "Finding the players"
         for name in ("splash", "crowd_cheer", "ui_click", "rock_break"):
             procgen.sound(name)
+        self.laid = (r.mini, r.course.seed, "" if r.mini else r.course.theme, r.k)
         yield 1.0, "Ready"
 
     def garden(self, hole):
@@ -478,14 +731,22 @@ class Game:
         elif r.mini and len(r.hole.path) > 1 and r.strokes[r.turn] == 0:
             self.aim = 0.0
         self.trail, self.turned = [], self.t
-        self.brain = G.think(r) if r.player.skill else None
-        self.shot = None
-        self.slot.write(r.save(), f"hole {r.k + 1} of {len(r.course)}")
+        self.brain = G.think(r) if r.player.skill and self.company.drives(r.turn) else None
+        self.shot = self.company.goal = self.company.aimed = None
+        self.keep()
         if len(r.players) > 1:
             self.say(f"{r.player.name}: stroke {r.strokes[r.turn] + 1}", 2.2)
         look.take()
         if cut:
             self.eye, self.at = self.behind()
+
+    def keep(self):
+        """The round is saved between shots; one with others in a room is brought up to date instead."""
+        r = self.round
+        if self.room is None:
+            self.slot.write(r.save(), f"hole {r.k + 1} of {len(r.course)}")
+        elif self.room.hosting:
+            self.company.catch_up()
 
     def say(self, text, seconds=2.5):
         self.msg, self.msg_t = text, seconds
@@ -515,8 +776,14 @@ class Game:
 
     def play_aim(self, f, dt):
         r = self.round
+        if not self.company.drives(r.turn):
+            return self.company.watch(dt)
+        self.company.show_aim()
         if r.player.skill:
             return self.think()
+        if self.asked:
+            look.take()
+            return
         press = "space" in tapped or "return" in tapped or swing_btn.pressed
         if self.meter is None:
             dx, _ = look.take()
@@ -585,7 +852,10 @@ class Game:
 
     def swing(self, power, error, aim=None):
         self.hit = (self.club, power, self.aim if aim is None else aim, error)
+        if self.room is not None and self.company.drives(self.round.turn):
+            self.room.send({"shot": list(self.hit) + [self.round.t], "n": self.round.shots})
         self.aim = self.hit[2]
+        self.stood = _Spot(self.round.ball.x, self.round.ball.y, self.round.ball.z)
         self.meter, self.state, self.swing_t = None, "swing", 0.0
         if self.round.mini:
             self.strike()
@@ -601,13 +871,14 @@ class Game:
         club, power, aim, error = self.hit
         self.was_turn = r.turn
         lie, p = r.lie(), (r.ball.x, r.ball.y, r.ball.z)
+        r.hold, r.fell = not self.company.drives(r.turn), None
         r.strike(club, power, aim, error)
         self.state, self.trail, self.from_d = "moving", [p], r.distance()
         name = "putter" if club == "putter" else "sand" if lie == "bunker" else \
             "driver" if G.CLUBS[club][1] < 15 else "iron"
         self.sounds.play(name, 0.25 + 0.6 * power)
         self.lie = lie
-        if r.players[self.was_turn].skill is None:
+        if self.company.mine(self.was_turn):
             rumble.play("tap" if club == "putter" else "strike", 0.35 + 0.65 * power)
         if club != "putter":
             what, colour = ("dust", (0.95, 0.88, 0.65, 0.9)) if lie == "bunker" else ("dust", (0.45, 0.55, 0.3, 0.6))
@@ -631,7 +902,7 @@ class Game:
         elif kind == "splash":
             procgen.play("splash", 0.6)
             self.fx.spawn("splash", (b.x, b.y + 0.4, b.z), 2.5)
-            if self.round.players[self.was_turn].skill is None:
+            if self.company.mine(self.was_turn):
                 CUPS.add("wet")
         elif kind == "drop":
             self.say(("In the water" if e[1] == "water" else "Out of bounds") + ": a stroke and a drop", 3.0)
@@ -649,7 +920,7 @@ class Game:
             return self.talk("bogey")
         self.sounds.play("cup", 0.8)
         r = self.round
-        if r.players[self.was_turn].skill is None:
+        if self.company.mine(self.was_turn):
             rumble.play("success" if n < r.par or n == 1 else "tap")
             if r.mini:
                 CUPS.add("aces", n == 1)
@@ -673,7 +944,11 @@ class Game:
             for _ in range(3 if quick and not r.mini and self.t - self.turned > 1.0 and ball.air > 1.0 else 1):
                 r.step(dt)
             self.trail.append((ball.x, ball.y, ball.z))
-        self.wait = 0.0 if r.state == "moving" else self.wait + dt
+            if r.fell is not None and self.room is not None:    # our own ball, at rest
+                self.room.send({"fell": list(r.fell), "n": r.shots})
+        if r.state == "held":
+            self.company.rested(dt)
+        self.wait = 0.0 if r.state in ("moving", "held") else self.wait + dt
         for e in r.pop_events():
             if e[0] not in ("strike", "turn", "hole", "over"):
                 self.event(e)
@@ -682,12 +957,15 @@ class Game:
                 self.talk("green" if ball.lie == "green" else "good")
             if r.state == "card":
                 self.state = "card"
-                self.slot.write(r.save(), f"hole {r.k + 1} of {len(r.course)}")
+                self.keep()
             else:
                 self.my_turn()
 
     def next_hole(self):
         r = self.round
+        if self.room is not None and self.room.hosting:
+            self.company.catch_up()
+            self.room.send({"next": r.k})
         r.next_hole()
         if r.state == "over":
             self.finish()
@@ -697,12 +975,15 @@ class Game:
     def finish(self):
         """The round is over: the best of the people here goes in the book."""
         r = self.round
-        self.slot.clear()
+        if self.room is None:
+            self.slot.clear()
+        elif len(self.room.people) > 1:
+            CUPS.unlock("company")
         self.stop()
         key = f"{'minigolf' if r.mini else G.THEME_NAMES[r.course.theme]}, {len(r.course)} holes"
         self.place = None
         for i, p in enumerate(r.players):
-            if p.skill is None:
+            if self.company.mine(i):
                 self.trophies(r, i)
                 table = self.records.setdefault(key, [])
                 entry = [r.to_par(i), p.name, r.course.seed]
@@ -857,7 +1138,7 @@ class Game:
     def plan_marks(self, r):
         """The shot as it would go: a line for a putt, and where a full shot would come down."""
         R = self.round
-        if R.player.skill or self.state != "aim":
+        if not self.company.mine(R.turn) or self.state != "aim":
             return
         power = self.power if self.meter == "power" else 1.0
         if self.meter == "line":
@@ -984,7 +1265,7 @@ class Game:
                                               @ scene.scale(size, max(1.0, size * 0.75), size),
                                               joints={"flag": 0.25 * math.sin(self.t * 5)})
         if self.state in ("aim", "swing", "moving", "paused") and self.club == "putter" and not R.mini \
-                and not R.player.skill:
+                and self.company.mine(R.turn):
             self.slopes(r)
         if self.state != "intro":
             self.plan_marks(r)
@@ -1031,10 +1312,11 @@ class Game:
                     text += f"  {'up' if rise > 0 else 'down'} {abs(rise):.0f} m" if d > 30 else \
                         f"  {'up' if rise > 0 else 'down'} {abs(rise) * 100:.0f} cm"
                 self.label(dl, (at[0], at[1] - 20 * k), text, 15 * k)
-        if self.state in ("aim", "swing") and not R.player.skill:
+        if self.state in ("aim", "swing") and self.company.mine(R.turn):
             self.meter_bar(dl, w, h, k)
         elif self.state == "aim":
-            hud.text(dl, (w / 2, h * 0.9), dim, f"{R.player.name} is thinking" + "." * (int(self.t * 3) % 4), 16 * k,
+            does = "is thinking" if R.player.skill else "is choosing a shot"
+            hud.text(dl, (w / 2, h * 0.9), dim, f"{R.player.name} {does}" + "." * (int(self.t * 3) % 4), 16 * k,
                      centre=True)
         if self.map and self.state == "aim":
             self.map_marks(f, dl, k)
@@ -1074,7 +1356,7 @@ class Game:
         dl.add_triangle_filled((x, y - 20 * k), (x + 13 * k, y - 15 * k), (x, y - 10 * k), hud.col((230, 60, 50)))
 
     def buttons(self, dl, k):
-        mine = self.state == "aim" and not self.round.player.skill
+        mine = self.state == "aim" and self.company.mine(self.round.turn)
         shown = [(pause_btn, "II", True)]
         if ctl.touch:
             shown.append((swing_btn, "SWING" if self.meter is None else "NOW", mine))
@@ -1171,14 +1453,16 @@ class Game:
                 self.begin(G.Round.load(data))
         elif pick == "new":
             self.state = "setup"
+        if imgui.button("Play with friends", (-1, 40)):
+            self.state = "lobby"
         if imgui.button("Best rounds", (-1, 40)):
             self.state = "records"
         self.options()
         CUPS.menu()
         imgui.end()
 
-    def setup(self, f):
-        self.window(f, "A new round")
+    def course_menu(self):
+        """What kind of round."""
         for k in ("golf", "minigolf"):
             if imgui.radio_button(k, self.kind == k):
                 self.kind = k
@@ -1189,12 +1473,40 @@ class Game:
             names = list(G.THEMES)
             _, i = imgui.combo("course", names.index(self.theme), [G.THEME_NAMES[t] for t in names])
             self.theme = names[i]
-        lengths = [3, 9, 18] if self.kind == "golf" else [9, 18]
+        lengths = LENGTHS[self.kind]
         i = lengths.index(self.holes) if self.holes in lengths else 0
         _, i = imgui.combo("holes", i, [str(n) for n in lengths])
         self.holes = lengths[i]
         _, n = imgui.input_int("layout number", self.seed)
         self.seed = max(1, min(9999, n))
+
+    def house_rules(self, room):
+        """What the lobby's host chooses."""
+        if not room.hosting:
+            return
+        self.course_menu()
+        spare = 4 - len(room.people)
+        if spare:
+            _, self.computers = imgui.combo("computers", min(spare, self.computers), [str(n) for n in range(spare + 1)])
+            if self.computers:
+                _, i = imgui.combo("they play", KINDS[2:].index(self.skill), KINDS[2:])
+                self.skill = KINDS[2 + i]
+
+    def leave_room(self):
+        """Out of a shared round: a host takes everybody back to the lobby."""
+        self.stop()
+        self.asked = False
+        if self.room is not None and self.room.hosting:
+            self.room.send({"lobby": True})
+            self.room.lock(False)
+            self.state = "lobby"
+        else:
+            self.lobby.leave()
+            self.state = "title"
+
+    def setup(self, f):
+        self.window(f, "A new round")
+        self.course_menu()
         imgui.separator_text("Who's playing")
         for k in range(4):
             options = KINDS[1:] if k == 0 else KINDS
@@ -1207,6 +1519,13 @@ class Game:
         if imgui.button("Back", (-1, 36)) or "escape" in tapped:
             self.state = "title"
         imgui.end()
+
+    def wait_lobby(self, f):
+        got = self.lobby.draw(f)
+        if got == "start":
+            self.company.begin(self.computers, self.skill)
+        elif got == "back":
+            self.state = "title"
 
     def record_window(self, f):
         self.window(f, "Best rounds")
@@ -1251,19 +1570,32 @@ class Game:
         for i in R.leaders():
             imgui.text(f"{R.players[i].name}: {_par(R.to_par(i))}")
         last = R.k + 1 >= len(R.course)
-        go = imgui.button("Finish the round" if last else "Next hole", (-1, 48))
-        imgui.set_item_default_focus()
+        if self.room is not None and not self.room.hosting:
+            go = False
+            imgui.text_disabled("The host goes on when everybody's ready.")
+            if imgui.button("Leave", (-1, 36)):
+                self.leave_room()
+        else:
+            go = imgui.button("Finish the round" if last else "Next hole", (-1, 48))
+            imgui.set_item_default_focus()
         imgui.end()
         if go:
             self.next_hole()
 
     def paused(self, f):
-        self.window(f, "Paused", 360)
+        self.window(f, "Paused" if self.room is None else "Still playing", 360)
         go = imgui.button("Resume", (-1, 44))
         imgui.set_item_default_focus()
         if go or "p" in tapped or "escape" in tapped:
-            self.state = self.resume_to
+            self.asked = False
+            if self.room is None:
+                self.state = self.resume_to
         self.options()
+        if self.room is not None:
+            if imgui.button("Everybody to the lobby" if self.room.hosting else "Leave the round", (-1, 40)):
+                self.leave_room()
+            imgui.end()
+            return
         imgui.text_wrapped("The round is saved before each shot.")
         if imgui.button("Quit to the title", (-1, 40)):
             self.stop()
@@ -1279,6 +1611,11 @@ class Game:
             imgui.text(f"{n + 1}.  {R.players[i].name}   {R.total(i)}   ({_par(R.to_par(i))})")
         if self.place:
             imgui.text_colored((1, 0.85, 0.35, 1), f"{self.place}: the best round yet!")
+        if self.room is not None:
+            if imgui.button("Back to the lobby" if self.room.hosting else "Leave", (-1, 48)):
+                self.leave_room()
+            imgui.end()
+            return
         again = imgui.button("Another round", (-1, 48))
         imgui.set_item_default_focus()
         if again:
@@ -1302,8 +1639,13 @@ class Game:
                 ctl.end_frame()
                 return
             self.arrive()
-        was = self.state
-        if playing and ("escape" in tapped or "p" in tapped or pause_btn.pressed):
+        self.company.listen()
+        was, asked = self.state, self.asked
+        playing = self.state in ("intro", "aim", "swing", "moving")
+        if playing and self.room is not None and ("escape" in tapped or "p" in tapped or pause_btn.pressed) \
+                and not self.asked:
+            self.asked = True                                   # (it goes on without us)
+        if playing and self.room is None and ("escape" in tapped or "p" in tapped or pause_btn.pressed):
             self.resume_to, self.state = self.state, "paused"
         elif self.state == "intro":
             self.fly_t += dt
@@ -1337,7 +1679,9 @@ class Game:
             self.hud(f)
         if was == self.state:                                   # (a key opens or shuts one menu)
             {"title": self.title, "setup": self.setup, "records": self.record_window, "paused": self.paused,
-             "card": self.card, "end": self.end}.get(self.state, lambda f: None)(f)
+             "card": self.card, "end": self.end, "lobby": self.wait_lobby}.get(self.state, lambda f: None)(f)
+            if asked and self.asked and self.state in ("intro", "aim", "swing", "moving"):
+                self.paused(f)
         ui.render()
         ctl.end_frame()
         touched.clear()

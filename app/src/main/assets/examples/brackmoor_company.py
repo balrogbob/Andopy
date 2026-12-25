@@ -1586,7 +1586,7 @@ class Game:
                     words = f"{w['title']}   {w['tons']} t   {'fitted' if why == 'fitted' else price}" + (
                         f"   {why}" if why not in ("", "fitted") else "")
                     if imgui.selectable(f"{words}##{name}", why == "fitted",
-                                        imgui.SelectableFlags_.disabled if why not in ("", "fitted") else 0)[0]:
+                                        imgui.SelectableFlags_.disabled if why not in ("", "fitted") else 0):
                         if c.fit(slot, name):
                             procgen.play("equip", 0.5)
                             self.save()

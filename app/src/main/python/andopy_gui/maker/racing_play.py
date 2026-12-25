@@ -116,7 +116,11 @@ class Racing(stages.Stages):
             out["gantry"] = ([procgen.Static(procgen.build("racing/gantry", "lights", 0, span=start[0], lit=k))
                               for k in range(6)], start[1])
         yield 0.88, "Building the cars"
-        meet = racing.Meet(st, self.index, seed=self.races * 7 + int(spec["seed"]))
+        if self.together:
+            p = self.party
+            meet = racing.Meet(st, self.index, self.deal["seed"], list(p.names.items()), p.me, p.hosting)
+        else:
+            meet = racing.Meet(st, self.index, seed=self.races * 7 + int(spec["seed"]))
         rigs = []
         for r in meet.racers:
             d = meet.info[id(r)]
@@ -154,7 +158,8 @@ class Racing(stages.Stages):
         self.intro = None
         laps = f"{meet.laps} lap" + ("" if meet.laps == 1 else "s")
         self.about = f"{spec['name']}: {t.length / 1000:.2f} km, {laps}"
-        if not self.editor:                                     # the flyover first, then the lights
+        self.sent = -1.0
+        if not self.editor and not self.together:               # the flyover first, then the lights
             self.intro = procgen.Cutscene(cutscene.track_intro(t, int(spec["seed"]), self.about), sounds=False)
         self.voices = {"engine": self._loop("engine_race", 0.6), "squeal": self._loop("tyre_squeal", 1.0),
                        "rival": self._loop("engine_race", 0.7, seed=1)}
@@ -190,7 +195,39 @@ class Racing(stages.Stages):
 
     @property
     def held(self):
-        return self.paused or self.menu_open or self.intro is not None
+        return super().held or self.intro is not None
+
+    # ------------------------------------------------------------------ with friends
+    def party_go(self):
+        self.play("start_beep", 0.5)
+
+    def party_out(self, why):
+        super().party_out(why)
+        self.new_game()
+
+    def party_heard(self, who, msg):
+        if self.state == "play" and "cars" in msg:
+            self.meet.heard(who, msg["cars"], msg["t"])
+
+    def party_left(self, who):
+        for old, car in self.meet.take_over(who, self.party.hosting) if self.meet is not None else ():
+            car.spin, car.smoke_t = old.spin, 0.0
+        self.say(f"{self.party.names[who]} has left" + (". A computer drives on." if not self.over else ""), 4.0)
+
+    def _drive(self, dt):
+        """The meeting's time, with friends: the party's clock, however fast the frames come."""
+        m, pedals = self.meet, (0.0, 0.0, self.wheel) if self.menu_open else self.pedals
+        behind = self.party.time() - m.time
+        if behind > 1.0:                                        # (the program stood still for a while)
+            m.time += behind - 1.0
+            m.race.time += (behind - 1.0) if m.started else 0.0
+            behind = 1.0
+        while behind > 0.0 and not m.over:
+            m.step(min(behind, 1 / 30), *pedals)
+            behind -= 1 / 30
+        if m.started and m.race.time - self.sent > 1 / 15:
+            self.sent = m.race.time
+            self.party.say({"cars": m.report(), "t": round(self.sent, 3)}, key="cars")
 
     # ------------------------------------------------------------------ the season, saved
     def note(self):
@@ -246,7 +283,10 @@ class Racing(stages.Stages):
             self.touched = False
         m = self.meet
         if not self.held:
-            m.step(dt, *self.pedals)
+            if self.together:
+                self._drive(dt)
+            else:
+                m.step(dt, *self.pedals)
             for r, rig in zip(m.racers, self.rigs):
                 r.spin = (r.spin + float(r.forward @ r.vel) / max(0.25, rig.model.meta["wheel_radius"]) * dt) % math.tau
                 self._tyres(r, dt)
@@ -482,6 +522,10 @@ class Racing(stages.Stages):
         imgui.end()
         stages.big_text(dl, (w * 0.5 - 60 * k, h - 74 * k), white, f"{me.speed * 3.6:3.0f}", 48 * k)
         dl.add_text((w * 0.5 + 34 * k, h - 44 * k), white, "km/h")
+        if self.together:                                               # who's who
+            for r, who in zip(m.racers, m.owner):
+                if r.far and "skill" not in m.info[id(r)]:
+                    self.tag(f, r.pos + (0, 2.2, 0), who)
         self.radio.draw(f, (w * 0.5, 12), min(w * 0.42, 480 * k))        # the team radio, with its subtitle
         if not m.started:                                               # the start lights
             for i in range(5):

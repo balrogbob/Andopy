@@ -770,6 +770,7 @@ def default_data(mode="first_person", title="My game"):
         "levels": [new_level("Level 1")],
         "scripts": [],
         "saves": True,        # the game saves itself, and its title screen offers Continue (maker.saving)
+        "friends": True,      # they can play it together, where its type can be (maker.together)
         # the editor's own settings (no effect on the game): keep_height stops a dragged thing
         # jumping more than max_jump metres up or down (onto a table top, off a ledge)
         "editor": {"keep_height": False, "max_jump": 1.5},
