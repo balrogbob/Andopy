@@ -32,8 +32,8 @@ above, whose corners can be dragged (mode "racing", maker/racing_edit.py); a pla
 painted tile by tile (mode "platformer", maker/platformer_edit.py); a card or board game's table, its board
 painted, its track laid out or its cards made (mode "table", maker/table_edit.py); or a titan's ground, or a plane's or
 boat's islands and course, from above to move things about on (modes "titan" and "voyage", maker/titan_edit.py and
-maker/voyage_edit.py); a battlefield to paint and put people on (mode "tactics", maker/tactics_edit.py); or a farm's
-fields along its lane (mode "farm", maker/farm_edit.py).
+maker/voyage_edit.py); a battlefield to paint and put people on (mode "tactics", maker/tactics_edit.py); a farm's
+fields along its lane (mode "farm", maker/farm_edit.py); or a sea's wrecks and bases (mode "dive", maker/dive_edit.py).
 """
 
 import copy

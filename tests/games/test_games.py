@@ -2341,6 +2341,58 @@ def test_rookery_lane():
     check("rookery: the frame is drawn", busy(shot("rookery_lane.png")) > 10)
 
 
+def test_cuttlewick_sound():
+    """Cuttlewick Sound: the submarine example saves its maker project; the boat puts to sea and drives, and the dive's
+    there the next time."""
+    import tempfile
+    os.environ["ANDOPY_WORKSPACE"] = ws = tempfile.mkdtemp(prefix="andopy-dive-")
+    seen = {}
+
+    def ready(game):
+        while game.state == "loading" and not game.loader.run():
+            pass
+        if game.state == "loading":
+            game._enter(game.loader.result)
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"], seen["locked"] = game.state, [game.unlocked(k) for k in range(3)]
+        game.go(0)
+
+    def off(view, g):
+        ready(g["game"])
+        g["game"].helm.cast_off()
+        g["game"].keys.held.add("w")
+
+    def after(view, g):
+        game = g["game"]
+        seen["speed"], seen["errors"] = game.sea.v, list(game.scripts.errors)
+        game.sea.coins = 777
+
+    r = harness.run("cuttlewick_sound.py", frames=80, size=(960, 540), save={76: shot("cuttlewick_sound.png")},
+                    script={4: [go], 8: [off], 78: [after]})
+    folder = os.path.join(ws, "games", "cuttlewick_sound")
+    check("cuttlewick ran", r.frames == 80)
+    check("cuttlewick: saved as a maker project", os.path.exists(os.path.join(folder, "game.json"))
+          and os.path.exists(os.path.join(folder, "scripts", "cuttlewick.py")))
+    check("cuttlewick: the first dive is open, the rest wait", seen.get("title") == "title"
+          and seen.get("locked") == [True, False, False], seen)
+    check("cuttlewick: W gets the boat going", seen.get("speed", 0) > 1, seen)
+    check("cuttlewick: no script errors", seen.get("errors") == [], seen)
+
+    def again(view, g):
+        seen["had"] = g["game"].load()
+
+    def there(view, g):
+        ready(g["game"])
+        seen["coins"] = round(g["game"].sea.coins)
+
+    harness.run("cuttlewick_sound.py", frames=12, size=(960, 540), script={4: [again], 8: [there]}, keep_saves=True)
+    os.environ["ANDOPY_WORKSPACE"] = harness.WORKSPACE
+    check("cuttlewick: the dive is carried on", seen.get("had") and seen.get("coins") == 777, seen)
+    check("cuttlewick: the frame is drawn", busy(shot("cuttlewick_sound.png")) > 10)
+
+
 def test_kettleford_watch():
     """The Kettleford Watch: the tactics example saves its maker project; one of the band walks, and the battle is there
     the next time."""
@@ -3787,10 +3839,10 @@ def test_brinehollow_salvage():
         put = lambda a, xy, n=0: harness.touch(view, a, *xy, n)  # noqa: E731
 
         def press(b, frames=1):
-            put("down", at(g[b]))
+            put("down", at(game.btn[b]))
             for _ in range(frames):
                 yield
-            put("up", at(g[b]))
+            put("up", at(game.btn[b]))
             yield
             yield
 
@@ -3806,7 +3858,7 @@ def test_brinehollow_salvage():
         for _ in range(4):
             yield
         yield "dock.png"
-        x0, y0, x1, y1 = g["stick"].rect()
+        x0, y0, x1, y1 = game.stick.rect()
         mid = ((x0 + x1) / 2, (y0 + y1) / 2)
         who = hall.folk[0]                                      # walk up to somebody and have a word
         n = hall.grid.nearest(who.x - 3, who.y, who.z, 2)
@@ -3822,7 +3874,7 @@ def test_brinehollow_salvage():
         put("up", (mid[0], y0 + 10))
         yield
         seen["walked"] = round(math.hypot(who.x - game.me[0], who.z - game.me[2]), 1)
-        yield from press("dock_btn")
+        yield from press("dock")
         seen["trade"] = (game.state, who.talks > 0)
         yield "hold.png"
         for tab in ("Work", "Yard", "Chart", "Guide", "Logs", "Options"):
@@ -3838,7 +3890,7 @@ def test_brinehollow_salvage():
                 yield
             yield room + ".png"
         game.me = list(hall.grid.centre(hall.grid.nearest(hall.hatch[0], hall.hatch[1], hall.hatch[2], 3)))
-        yield from press("dock_btn")                            # aboard
+        yield from press("dock")                            # aboard
         seen["off"] = (sea.at, game.inside)
         yield "off.png"
         m = sea.moor("reach")
@@ -3852,23 +3904,23 @@ def test_brinehollow_salvage():
         put("up", (x1 - 10, y0 + 10))
         seen["right"] = (_to_the_right(game, yaw), sea.v, game.lean)
         y = sea.y
-        yield from press("up_btn", 30)
+        yield from press("up", 30)
         seen["up"], y = sea.y - y, sea.y
-        yield from press("down_btn", 60)
+        yield from press("down", 60)
         seen["down"] = sea.y - y
-        yield from press("ping_btn")
+        yield from press("ping")
         seen["ping"] = len(sea.contacts)
         yield
         yield "ping.png"
         lamps = sea.lamps
-        yield from press("lamp_btn")
+        yield from press("lamps")
         seen["lamps"] = sea.lamps != lamps
         goose = next(s for s in sea.sites if s.wreck.finds and s.name.endswith("Goose"))
         to(goose.x - 40, goose.y + 12, goose.z)
         game.advice = "The Goose", (goose.x, goose.y + 3, goose.z)
         game.mark = None
         far = math.hypot(goose.x - sea.x, goose.z - sea.z)
-        yield from press("auto_btn")
+        yield from press("auto")
         seen["auto"] = game.auto is not None
         for _ in range(100):
             yield
@@ -3885,12 +3937,12 @@ def test_brinehollow_salvage():
         log = next(q for q in goose.finds if q.log)
         for q in (arm, log):
             to(q.x - sea.kind.radius - 0.8, q.y + 1.2, q.z)
-            put("down", at(g["arms_btn"]))
+            put("down", at(game.btn["arms"]))
             for n in range(260):
                 yield "arms.png" if n == 20 and q is arm else None
                 if q.got:
                     break
-            put("up", at(g["arms_btn"]))
+            put("up", at(game.btn["arms"]))
             for _ in range(3):
                 yield
         seen["took"] = (arm.got, log.got, len(sea.hold), game.state, len(sea.logs))
@@ -3902,17 +3954,17 @@ def test_brinehollow_salvage():
         x, y, z, _ = sea.animals(shoal)[0]
         to(x - 8, y - 1, z)
         yield
-        yield from press("photo_btn")
+        yield from press("photo")
         for _ in range(3):
             yield
         seen["photo"] = dict(sea.photos)
         yield "turtle.png"
         for n in range(2):
-            yield from press("view_btn")
+            yield from press("view")
             for _ in range(3):
                 yield
             yield f"view{n}.png"
-        yield from press("view_btn")
+        yield from press("view")
         sea.gear["hull"] = 3
         deep = min(sea.sites, key=lambda s: s.y)
         to(deep.x - 24, deep.y + 8, deep.z)
@@ -3926,7 +3978,7 @@ def test_brinehollow_salvage():
             yield
         yield "green.png"
         coins = sea.coins
-        yield from press("dock_btn")
+        yield from press("dock")
         seen["green"] = (sea.at, game.inside.name, sea.hull)
         for _ in range(4):
             yield
@@ -3938,12 +3990,12 @@ def test_brinehollow_salvage():
         m = sea.moor("harrow")
         to(m[0], m[1] + 0.5, m[2], F.OUT)
         yield
-        yield from press("dock_btn")
-        for n, room in enumerate(g["WRITINGS"]):
+        yield from press("dock")
+        for n, room in enumerate(g["V"].WRITINGS):
             x, y, z, _ = game.inside.stand(room, 1)
             game.me, game.eye = [x, y, z], None
             yield
-            yield from press("dock_btn")
+            yield from press("dock")
             yield f"harrow{n}.png" if n == 1 else None
             game.state, game.page = "play", None
         seen["harrow"] = sorted(sea.harrow)

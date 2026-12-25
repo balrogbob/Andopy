@@ -1,6 +1,6 @@
 ---
 name: andopy-maker
-summary: Andopy's game maker (andopy_gui.maker): 3D, 2D RPG, space, tower defence, racing, platform, card and board, titan, planes-and-boats, tactics and farming games as a folder with game.json (play mode, player, levels, placed things) and Python scripts that subclass maker.Prop, Npc, Enemy, Exit, Machine... Read before writing or changing a maker game, or when asked to make a game with the game maker.
+summary: Andopy's game maker (andopy_gui.maker): 3D, 2D RPG, space, tower defence, racing, platform, card and board, titan, planes-and-boats, tactics, farming and submarine games as a folder with game.json (play mode, player, levels, placed things) and Python scripts that subclass maker.Prop, Npc, Enemy, Exit... Read before writing or changing a maker game, or when asked to make one.
 ---
 # The game maker: `andopy_gui.maker`
 
@@ -15,7 +15,7 @@ p = project.new("games/mine", preset="crypt")     # presets: crypt, village, ski
                                                   # whiteout, homestead, delve, works, claim, bramble,
                                                   # hollowstar, farhaul, starling, larkspur, thistledown, lanternhook,
                                                   # stonewake, tamarisk, kettleford, lowlight,
-                                                  # rookery
+                                                  # rookery, cuttlewick
 p = project.load("games/mine")
 lv = p.levels[0]
 p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
@@ -658,12 +658,54 @@ Scripts get `on_start(game)`, `on_farm(game, farm)`, `on_day(game, day)`, `on_se
 To put a farm on the screen in a game of your own, subclass `andopy_gui.maker.farm_view.FarmView`, as
 `bramblecombe_farm.py` does.
 
+## Submarines
+
+Mode `"dive"` (`andopy_gui.maker.dive_play.Dives`; the rules, without a window, are `andopy_gui.maker.dive`, on
+`procibattle.fathoms`), kept in `"dive"`:
+
+```python
+from andopy_gui.maker import dive, project
+p = project.new("games/sound", preset="cuttlewick")
+st = project.dive_settings(p.data)         # p.data["dive"], with what's missing filled in
+spec = dict(project.DEFAULTS_DIVE_DIVE, name="The Tin Bath", goal="strip", what="Tin Bath", limit=20, seed=4,
+            boats=["whelk"], gear={"torch": 1}, bags=3,
+            wrecks=[{"title": "Tin Bath", "kind": "trawler", "at": [90, -330], "known": True,
+                     "letter": "Gone for a swim. Back soon."}])
+dive.check(spec)                           # what's wrong with it, or would stop it being won, in words: always look
+st["dives"].append(spec)
+sea = dive.make(spec)                      # a fathoms.Sea: undock(), step(dt, throttle, steer, rise, work), ping(), dock()
+dive.progress(sea, spec), dive.words(spec)         # (so far, wanted), "Bring up everything from the Tin Bath"
+```
+
+- `goal`: `"coins"` (have `count`), `"strip"` (empty the wreck `what`, or `""` for every one), `"letters"` (read all
+  there are), `"jobs"` (`count` for the bases) or `"photos"` (`count` kinds of animal). `limit`: minutes there are for it
+  (0: any). `par`: minutes for three stars, half as long again for two (0: by the goal).
+- `wrecks`: None for the usual eleven, or a list of `fathoms.WRECK`s: `title`, `kind` (`fathoms.WRECKS`: yacht, trawler,
+  longship, flying_boat, jar_ship, merchantman, tug, airship, ferry, brig, heron), `at` [x, z] in metres from the middle
+  (within 550), `letter` (what's in a canister there), `guard` (a big octopus) and `known` (on the chart from the start).
+  At least 88 m apart, and 134 m from a base. It gets deeper toward +z: about 40 m at -480 to 440 m at 550, and the
+  depth there is `-sea.ground.at(x, z)`.
+- `bases` ({`reach`, `green` or `pit`: [x, z]}, for any to be moved), `start` (one of them), `boats` (the first is the one
+  you're in: `whelk` to 130 m, `skipjack` 200 with no arms, `drayhorse` 240, `plummet` 400), `gear` (steps fitted of
+  `hull`, a quarter deeper each, `battery`, `lamps`, `sonar`, and `torch` for strongboxes), `bags` (lift bags, for heavy
+  things), `coins`, `hour`, `work` (sorts of job: `carry`, `photo`, `sample`, `mend`, `survey`, `probe`), `shop`, and
+  `story` (the usual wrecks have the Patient Heron's canisters in, and Harrow Deep is there).
+
+Scripts get `on_start(game)`, `on_dive(game, dive)`, `on_found(game, kind)`, `on_letter(game, title)`,
+`on_wreck(game, title)`, `on_emptied(game, title)`, `on_photo(game, kind, first)`, `on_job(game, job)`,
+`on_dock(game, base)`, `on_rescued(game, why)`, `on_sold(game, coins)`, `on_dive_won(game, stars)`, `on_lost(game)`,
+`on_update(game, dt)`, `on_won(game)`, and `on_save`/`on_load`. `game.sea` is the sea: `coins`, `hold`, `sites`, `boats`,
+`gear`, `depth`, `photos`, `at` (the base you're tied up at); and `game.tell(text)` puts a line in the news.
+
+To put a sea on the screen in a game of your own, subclass `andopy_gui.maker.sea_view.SeaView`, as
+`brinehollow_salvage.py` does.
+
 ## game.json
 
 - `mode`: `"first_person"`, `"third_person"`, `"commander"` (top-down; you order units about),
   `"rpg2d"` (a 2D RPG), `"space"` (a space game), `"tower"` (tower defence), `"racing"`, `"platformer"`,
   `"table"` (cards and board games), `"titan"` (titan missions), `"voyage"` (planes and boats),
-  `"tactics"` (turn-based battles) or `"farm"` (farming): see above.
+  `"tactics"` (turn-based battles), `"farm"` (farming) or `"dive"` (submarines): see above.
 - `player`: `{"model": {asset, variant, seed}, "health", "speed", "attack": {"kind": "bolt"|"melee",
   "damage", "rate", "range"}, "viewmodel", "ward"}`. `ward` (first and third person, optional):
   `{"capacity": 45, "duration": 8.0, "cooldown": 12.0}`, a shield spell cast with G, the middle mouse

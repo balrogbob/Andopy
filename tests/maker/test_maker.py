@@ -5108,7 +5108,8 @@ def test_farm_rules():
     hay, corn, herd, orders, lane = lands
     hay.sell("hay", 5)
     check("farm: bales sold count", farm.progress(hay, st["farms"][0]) == (5, 12)
-          and "5 of 12 bales of hay sold, 6 days left" == farm.short(hay, st["farms"][0]), farm.short(hay, st["farms"][0]))
+          and "5 of 12 bales of hay sold, 6 days left" == farm.short(hay, st["farms"][0]),
+          farm.short(hay, st["farms"][0]))
     lane.coins = 9999
     for f in lane.fields:
         lane.buy_field(f)
@@ -5330,6 +5331,255 @@ def test_editor_farm():
           and seen["named"] == ("Rushy Bottom", 5000, []), seen)
     for name in ("maker_farm_edit.png", "maker_farm_edit2.png"):
         check(f"editor farm: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_dive_rules():
+    from andopy_gui.maker import dive
+    p = presets.make("cuttlewick")
+    check("dive: the preset is a valid project", proj.validate(p.data) == [], proj.validate(p.data))
+    dives = proj.dive_settings(p.data)["dives"]
+    seas = [dive.make(spec) for spec in dives]
+    check("dive: each can be done, and is still to do", all(
+        dive.check(spec, sea) == [] and dive.progress(sea, spec)[0] < dive.progress(sea, spec)[1]
+        for spec, sea in zip(dives, seas)))
+    post, snaps, jobs, band, _ = seas
+    post.undock()
+    check("dive: the marker's at a wreck with a letter", "Penny Stamp" in dive.advice(post, dives[0])[0]
+          and dive.advice(post, dives[0])[1] is not None, dive.advice(post, dives[0]))
+    post.logs += [1, 2]
+    check("dive: with the known ones read, there's the sonar", dive.progress(post, dives[0]) == (2, 3)
+          and "Ping" in dive.advice(post, dives[0])[0], dive.advice(post, dives[0]))
+    snaps.photos.update(reef=2, crab=1)
+    snaps.t += 60
+    check("dive: photographs count by the kind", dive.short(snaps, dives[1]) == "2 of 6 kinds, 13 min left",
+          dive.short(snaps, dives[1]))
+    jobs.undock()
+    check("dive: with no work yet, it's off to a board", "what work" in dive.advice(jobs, dives[2])[0])
+    for f in band.sites[0].finds:
+        f.got = True
+    check("dive: a wreck stripped is a goal reached, whatever else there is", dive.progress(band, dives[3]) == (10, 10)
+          and band.sites[1].left > 0)
+    check("dive: stars by the minutes", [dive.stars(dives[0], m) for m in (1, 7, 9, 12)] == [3, 3, 2, 1])
+    wrecks, bases = dive.layout(dive.make(dives[4]))
+    hand = dict(dives[4], wrecks=wrecks, bases=bases)
+    check("dive: the usual sea can be laid out by hand", len(wrecks) == 11 and dive.problems(hand) == [],
+          dive.problems(hand))
+    a, b = dive.make(dives[4]), dive.make(hand)
+    check("dive: and it's all where it was", [(round(s.x), round(s.z)) for s in a.sites]
+          == [(s.x, s.z) for s in b.sites])
+    low = dict(dives[3], shop=False, gear={}, goal="strip")
+    check("dive: what can't be done is said", any("torch" in w for w in dive.check(low)), dive.check(low))
+    d = proj.default_data("dive", "Dive")
+    d["dive"] = {"dives": [{"name": "One", "goal": "letters", "limit": -1, "boats": ["canoe"]},
+                           {"name": "One", "goal": "win"}, {"name": "Three", "goal": "strip", "what": "The Moon"}]}
+    bad = proj.validate(d)
+    check("dive: mistakes are named", all(any(w in e for e in bad) for w in ("read", "limit", "boats", "goal", "Moon")),
+          bad)
+
+
+def test_dive_play():
+    """Cuttlewick Sound: the title, a base, out to sea by keys and by thumb, the boat's pages, a letter, and staying."""
+    seen = {}
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"] = game.state
+        game.slot.clear()
+        seen["locked"] = [game.unlocked(k) for k in range(5)]
+        game.go(0)
+
+    def ready(view, g):
+        game = g["game"]
+        _stage_ready(game)
+        seen["inside"] = game.sea.at, game.helm.inside is not None
+
+    def off(view, g):
+        game = g["game"]
+        game.helm.cast_off()
+        seen["at"] = (game.sea.x, game.sea.z)
+        game.keys.held.add("w")
+
+    def driven(view, g):
+        game = g["game"]
+        seen["far"] = math.dist(seen["at"], (game.sea.x, game.sea.z))
+        game.keys.held.discard("w")
+        harness.touch(view, "down", 150, 420, 1)
+        harness.touch(view, "move", 215, 400, 1)
+        up = game.helm.btn["up"].rect()
+        harness.touch(view, "down", (up[0] + up[2]) / 2, (up[1] + up[3]) / 2, 2)
+        seen["yaw"], seen["y"] = game.sea.heading, game.sea.y
+
+    def steered(view, g):
+        game = g["game"]
+        seen["turned"] = (game.sea.heading - seen["yaw"] + math.pi) % math.tau - math.pi
+        seen["rose"] = game.sea.y - seen["y"]
+        harness.touch(view, "up", 215, 400, 1)
+        up = game.helm.btn["up"].rect()
+        harness.touch(view, "up", (up[0] + up[2]) / 2, (up[1] + up[3]) / 2, 2)
+        game.keys.tapped.add("m")
+
+    def pages(view, g):
+        game = g["game"]
+        seen["menu"], seen["stands"] = game.helm.state, game.sea.t
+        game.helm.tab = "Chart"
+
+    def shut(view, g):
+        game = g["game"]
+        seen["stood"] = game.sea.t == seen["stands"]
+        game.keys.tapped.add("escape")
+
+    def letter(view, g):
+        game = g["game"]
+        sea = game.sea
+        seen["shut"] = game.helm.state, game.menu_open
+        s = sea.sites[0]
+        sea.x, sea.z = s.x + 25, s.z                                # beside the first wreck, its canister in the arms
+        sea.y, sea.v = sea.ground.at(sea.x, sea.z) + 4, 0.0
+        sea.logs.append(1)
+        sea.events.append(("log", 1))
+
+    def reading(view, g):
+        game = g["game"]
+        seen["page"] = game.helm.state, game.helm.page[0]
+        game.keys.tapped.add("escape")
+
+    def rest(view, g):
+        game = g["game"]
+        seen["read"] = game.helm.state, game.menu_open
+        game.sea.logs += [2, 3]
+
+    def won(view, g):
+        game = g["game"]
+        seen["ended"], seen["stars"], seen["next"] = game.ended, dict(game.stars), game.unlocked(1)
+
+    def stay(view, g):
+        game = g["game"]
+        game.menu_open, game.ended, game.staying = False, None, True
+        game.save()
+
+    def stayed(view, g):
+        game = g["game"]
+        seen["stayed"] = game.ended, game.helm.goal, game.snapshot()["staying"]
+        seen["errors"], seen["flags"] = list(game.scripts.errors), dict(game.flags)
+
+    r = harness.run(program("play_dive.py", PLAYSTAGES % {"work": WORK, "name": "cuttlewick", "mod": "dive_play",
+                                                          "cls": "Dives"}), frames=150, size=(960, 540),
+                    save={2: shot("maker_dive_title.png"), 9: shot("maker_dive_base.png"),
+                          20: shot("maker_dive_start.png"), 66: shot("maker_dive_pages.png"),
+                          88: shot("maker_dive_letter.png"), 112: shot("maker_dive_end.png"),
+                          146: shot("maker_dive_stay.png")},
+                    script={4: [go], 6: [ready], 10: [off], 34: [driven], 56: [steered], 60: [pages], 72: [shut],
+                            76: [letter], 90: [reading], 96: [rest], 110: [won], 116: [stay], 148: [stayed]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen, r.error)
+    check("dive: it opens on its title, the first dive open", seen.get("title") == "title"
+          and seen.get("locked") == [True] + [False] * 4, seen)
+    check("dive: it begins in a base", seen.get("inside") == ("reach", True), seen)
+    check("dive: W drives", seen.get("far", 0) > 0.3, seen)
+    check("dive: the thumb to the right turns her right, and UP rises", seen.get("turned", 0) < -0.01
+          and seen.get("rose", 0) > 0.05, seen)
+    check("dive: M opens the boat's pages, and time stands still", seen.get("menu") == "menu" and seen["stood"], seen)
+    check("dive: Esc shuts them, and not into the menu", seen.get("shut") == ("play", False), seen)
+    check("dive: a letter is read out", seen.get("page") == ("read", "The Penny Stamp") and seen["read"]
+          == ("play", False), seen)
+    check("dive: the last letter wins it, and opens the next", seen.get("ended") == "won"
+          and seen["stars"].get("Second Post") == 3 and seen["next"], seen)
+    check("dive: you can stay down afterwards", seen.get("stayed") == (None, "", True), seen)
+    check("dive: the scripts ran without errors", seen.get("errors") == [] and seen["flags"].get("dives") == 1, seen)
+    for name in ("base", "start", "pages", "letter", "end", "stay"):
+        check(f"dive: maker_dive_{name}.png is drawn", busy(shot(f"maker_dive_{name}.png")) > 10)
+
+
+def test_saves_dive():
+    def look(game):
+        sea = game.sea
+        return {"stars": dict(game.stars), "coins": sea.coins, "index": game.index, "at": sea.at, "boat": sea.boat,
+                "photos": dict(sea.photos), "jobs": [j.text for j in sea.jobs], "found": game.flags.get("found")}
+
+    def change(game):
+        game.stars = {"Second Post": 3, "Say Cheese": 1}
+        game.go(2)
+        _stage_ready(game)
+        game.sea.coins, game.flags["found"] = 1500, 7
+        game.sea.photos["crab"] = 2
+        game.sea.accept(next(j for j in game.sea.offers["reach"] if game.sea.weight() + j.kg <= game.sea.kind.hold))
+        return look(game)
+
+    _saved("cuttlewick", change, look, first=6, frames=8)
+
+
+def test_editor_dive():
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("cuttlewick", "cuttlewick")
+
+    def made(d):
+        while d.made() is None or d.worker.thread.is_alive():
+            d.worker.thread.join()
+
+    def draw(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        ed.tab = d.TAB
+        made(d)
+        _drag(ed, (-90, 330), (-150, 300))                          # the trawler (x goes left, and z up)
+        seen["moved"], seen["picked"] = d.spec["wrecks"][0]["at"], d.picked
+        _drag(ed, (-150, 300), (190, 330))                          # onto the yacht: it stops beside it
+        a, b = (w["at"] for w in d.spec["wrecks"][:2])
+        seen["beside"] = math.dist(a, b)
+        x, _, z = d.sea.bases["reach"]
+        _drag(ed, (-x, -z), (-x - 40, -z))
+        seen["base"] = d.spec["bases"]["reach"][0] - round(x), d.picked, proj.validate(ed.project.data)
+        seen["more"] = d.another(), len(d.spec["wrecks"]), proj.validate(ed.project.data)
+
+    def play(view, g):
+        ed = g["app"].editor
+        seen["there"] = ed.map_side.spec["wrecks"][0]["at"]
+        ed.play(0, here=True)
+
+    def playing(view, g):
+        game = g["app"].editor.game
+        _stage_ready(game)
+        s = game.sea.sites[0]
+        seen["here"] = game.index, game.slot, [s.x, s.z]
+
+    def stop(view, g):
+        g["app"].editor.game.keys.tapped.add("escape")
+
+    def back(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        seen["back"], seen["valid"] = ed.game is None and ed.region.enabled, proj.validate(ed.project.data)
+        d.sel = 4
+        d.chosen()
+        made(d)
+        seen["usual"] = d.spec["wrecks"] is None and len(d.things()) == 14
+
+    def touched(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        s = d.sea.sites[0]
+        d.press(-s.x, -s.z)
+        d._set_goal(d.spec, "jobs")
+        seen["hand"] = len(d.spec["wrecks"]), d.picked, d.spec["count"], proj.validate(ed.project.data)
+
+    harness.run(program("edit_dive.py", EDIT % {"games": os.path.join(WORK, "games_dive")}), frames=110,
+                size=(1000, 620), save={40: shot("maker_dive_edit.png"), 106: shot("maker_dive_edit2.png")},
+                script={5: [start], 15: [draw], 44: [play], 48: [playing], 60: [stop], 70: [back], 80: [touched]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("editor dive: a wreck is dragged over the bottom", seen.get("moved") == [150, -300]
+          and seen["picked"] == ("wreck", 0), seen)
+    check("editor dive: but not onto another", seen.get("beside", 0) >= 88, seen)
+    check("editor dive: a base moves too", seen.get("base") == (40, ("base", "reach"), []), seen)
+    check("editor dive: there's room for another wreck", seen.get("more") == (True, 4, []), seen)
+    check("editor dive: Play here dives it", seen.get("here") == (0, None, seen["there"]), seen)
+    check("editor dive: and back, still valid", seen.get("back") and seen.get("valid") == [], seen)
+    check("editor dive: the usual sea is laid out by hand when touched", seen.get("usual")
+          and seen["hand"] == (11, ("wreck", 0), 3, []), seen)
+    for name in ("maker_dive_edit.png", "maker_dive_edit2.png"):
+        check(f"editor dive: {name} is drawn", busy(shot(name)) > 10)
 
 
 # --------------------------------------------------------------------------- gamepads (andopy_gui.gamepad)

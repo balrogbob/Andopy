@@ -22,8 +22,9 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
                           "titan" (pilot a giant machine: see maker/titan.py; its missions are in "titan"),
                           "voyage" (planes and boats among islands: see maker/voyage.py; its trips are in
                           "voyage"), "tactics" (turn-based battles on a grid: see maker/tactics.py; its
-                          battles and heroes are in "tactics") or "farm" (fields, machines and seasons: see
-                          maker/farm.py; its farms are in "farm"): none of these eight use levels
+                          battles and heroes are in "tactics"), "farm" (fields, machines and seasons: see
+                          maker/farm.py; its farms are in "farm") or "dive" (a submarine, wrecks and bases: see
+                          maker/dive.py; its dives are in "dive"): none of these nine use levels
     player                {"model": {asset, variant, seed}, "health", "speed", "attack": {...},
                            "viewmodel": {asset, variant} (first person)}
     army                  commander mode: [{"model", "count", "health", "damage", "range", "speed", "cost"}]
@@ -85,7 +86,7 @@ from andopy_gui import awards
 
 FORMAT = "andopy.game/1"
 MODES = ("first_person", "third_person", "commander", "rpg2d", "space", "tower", "racing", "platformer",
-         "table", "titan", "voyage", "tactics", "farm")
+         "table", "titan", "voyage", "tactics", "farm", "dive")
 MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "commander": "Commander (RTS)",
               "rpg2d": "2D RPG (top-down or isometric)",
               "space": "Space (fly a ship between star systems)",
@@ -96,7 +97,8 @@ MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "c
               "titan": "Titan (pilot a giant walking machine)",
               "voyage": "Planes and boats (fly and sail among islands)",
               "tactics": "Tactics (turn-based battles on a grid)",
-              "farm": "Farming (fields, machines and seasons)"}
+              "farm": "Farming (fields, machines and seasons)",
+              "dive": "Submarine (wrecks, sonar and salvage)"}
 STAGED = MODES[5:]                      # the ones that are a list of stages: each has a part of its own by its name
 
 # level assets the maker offers, with a label; any other walkable asset id works in game.json too
@@ -406,6 +408,22 @@ DEFAULTS_FARM_FARM = {
     "herd": 0, "season": "spring", "weather": "usual", "pace": "usual", "hands": True, "shop": True, "intro": "",
 }
 
+# the submarine mode's (maker/dive.py says what they mean; maker/dive_play.py)
+DEFAULTS_DIVE = {
+    # tender: whose voice is on the radio; talk: whether they say anything
+    "dives": [], "unlock": True, "talk": True, "tender": "Nettie Crake, topside", "seed": 1, "intro": "",
+    "won_text": "",
+}
+DEFAULTS_DIVE_DIVE = {
+    # goal, count, what: "coins", "strip" (the wreck what, "" for all of them), "letters", "jobs" or "photos"; limit,
+    # par: minutes (0: any; by the goal)
+    "name": "Dive", "seed": 1, "goal": "coins", "count": 1500, "what": "", "limit": 0, "par": 0,
+    # the rest are procibattle's fathoms.PLAN's. wrecks: fathoms.WRECK's by hand, or None for the usual eleven
+    "wrecks": None, "story": False, "bases": {}, "start": "reach", "boats": ["whelk"], "gear": {}, "bags": 2,
+    "coins": 250, "hour": 8.0, "work": ["carry", "photo", "sample", "mend", "survey", "probe"], "shop": True,
+    "intro": "",
+}
+
 # the tactics mode's (maker/tactics.py says how a battle is laid out by hand; maker/tactics_play.py)
 DEFAULTS_TACTICS = {
     # grow: people get experience, and choose what to learn; shop: gold buys arms, charms and people between battles;
@@ -476,6 +494,11 @@ def voyage_settings(data):
 def farm_settings(data):
     """A project's (or game.json dict's) "farm" part, with anything missing filled in (in place)."""
     return _staged(data, "farm", DEFAULTS_FARM, "farms", DEFAULTS_FARM_FARM, "Farm 1")
+
+
+def dive_settings(data):
+    """A project's (or game.json dict's) "dive" part, with anything missing filled in (in place)."""
+    return _staged(data, "dive", DEFAULTS_DIVE, "dives", DEFAULTS_DIVE_DIVE, "Dive 1")
 
 
 def _names(part, what, stages):
@@ -664,6 +687,15 @@ def validate_farm(st):
     out = _names("farm", "farm", st.get("farms"))
     for i, m in enumerate(st.get("farms") or []):
         out += [f"farm {i + 1}: {p}" for p in farm.problems(dict(DEFAULTS_FARM_FARM, **m))]
+    return out
+
+
+def validate_dive(st):
+    """Problems with a "dive" dict (a list of strings)."""
+    from andopy_gui.maker import dive
+    out = _names("dive", "dive", st.get("dives"))
+    for i, m in enumerate(st.get("dives") or []):
+        out += [f"dive {i + 1}: {p}" for p in dive.problems(dict(DEFAULTS_DIVE_DIVE, **m))]
     return out
 
 

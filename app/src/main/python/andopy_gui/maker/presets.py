@@ -74,6 +74,10 @@
                ripe corn to get in, a herd to build up, promises to keep, and a farm from almost nothing, with its
                land to buy field by field. Its script is the neighbour, and what the rooks get up to.
 
+    cuttlewick Cuttlewick Sound (submarine): five dives (maker.dive): letters to find in three old wrecks, animals to
+               photograph before the light goes, odd jobs, a brass band's trumpets with an octopus sitting on them, and
+               a fortune to make. Its script is Aunt Dot, who runs the tender and collects teapots.
+
     p = presets.make("village")          # a Project (not saved)
     presets.scripts("village")           # {file name: Python source} for its scripts folder
 """
@@ -89,7 +93,7 @@ NAMES = {"crypt": "Crypt Crawler", "village": "Village Quest", "skirmish": "Skir
          "larkspur": "Larkspur Cup", "thistledown": "Thistledown Trail",
          "lanternhook": "Lanternhook Inn", "stonewake": "Stonewake March", "tamarisk": "Tamarisk Mail",
          "kettleford": "The Kettleford Watch", "lowlight": "Lowlight Deep",
-         "rookery": "Rookery Lane"}
+         "rookery": "Rookery Lane", "cuttlewick": "Cuttlewick Sound"}
 ABOUT = {
     "crypt": "First person: down through a crypt, a cave and a tomb. Foes, loot and keys are placed for you.",
     "village": "Third person: a valley village, a captain's quest, wolves in the hills and a crypt below.",
@@ -127,6 +131,8 @@ ABOUT = {
                 "take the submarine to a colony that has stopped answering.",
     "rookery": "Farming: five farms along one lane. Make hay while it's dry, get the harvest in, build up a herd, keep "
                "your promises, and turn one poor field into the whole lane.",
+    "cuttlewick": "Submarines: five dives in a small round boat. Find the lost post, photograph the locals, do odd "
+                  "jobs, rescue a brass band's trumpets from an octopus, and make your fortune.",
     "works": "Third person: a copper works half built. Link the coal drill to the furnace with belt, build "
              "more drills and furnaces, and fill the crate with bars.",
 }
@@ -1567,7 +1573,8 @@ def on_worked(game, field, job):
     if job in jobs:
         return
     jobs.append(job)
-    words = {"ploughed": "Straight as a die. Well, nearly.", "sown": "That's the hard part done. Now it's up to the sky.",
+    words = {"ploughed": "Straight as a die. Well, nearly.",
+             "sown": "That's the hard part done. Now it's up to the sky.",
              "mown": "Smell that! Turn it, and let it dry before you bale.", "harvested": "Every last ear. Good work."}
     if job in words:
         game.say("Marjorie: " + words[job])
@@ -1629,6 +1636,80 @@ def rookery():
          seed=2, par=24, coins=1200, machines=["classic", "plough", "harrow", "drill", "trailer"],
          intro="Not much to look at, is it? But it's yours, and so could all the rest of it be.")
     d["scripts"] = ["scripts/rookery.py"]
+    return d
+
+
+CUTTLEWICK_SCRIPT = '''"""Cuttlewick Sound's script: Aunt Dot on the tender, who collects teapots."""
+
+ODD = ("a teapot", "another teapot", "one boot", "half a trombone", "a teapot with a crab in it", "a very wet hat")
+
+
+def on_dive(game, dive):
+    game.flags["dives"] = game.flags.get("dives", 0) + 1
+
+
+def on_found(game, kind):
+    n = game.flags["found"] = game.flags.get("found", 0) + 1
+    if n % 5 == 0:
+        what = ODD[(n // 5 - 1) % len(ODD)]
+        game.sea.coins += 25
+        game.tell(f"There was {what} with it. Aunt Dot gave you 25 coins")
+
+
+def on_letter(game, title):
+    game.say(f"Aunt Dot: Read me the one from the {title.replace('The ', '')} again?")
+
+
+def on_job(game, job):
+    game.say("Aunt Dot: I told them you were the one to ask.")
+
+
+def on_rescued(game, why):
+    game.tell("Aunt Dot has put a blanket round you", True)
+'''
+SCRIPTS["cuttlewick"] = {"cuttlewick.py": CUTTLEWICK_SCRIPT}
+
+
+def cuttlewick():
+    d = proj.default_data("dive", NAMES["cuttlewick"])
+    d["about"] = ABOUT["cuttlewick"]
+    st = proj.dive_settings(d)
+    st.update(dives=[], tender="Aunt Dot, topside",
+              won_text="Aunt Dot has put the kettle on, there are eleven teapots to choose from, and the whole Sound "
+                       "knows your boat by its paint.")
+
+    def dive(name, goal, count, wrecks=None, **kw):
+        if wrecks is not None:
+            wrecks = [dict(title=t, kind=k, at=at, **more) for t, k, at, more in wrecks]
+        proj.new_stage(st["dives"], proj.DEFAULTS_DIVE_DIVE, name, goal=goal, count=count, wrecks=wrecks, **kw)
+    dive("Second Post", "letters", 0, [
+        ("The Penny Stamp", "trawler", [90, -330], {"known": True, "letter":
+         "To whoever finds the post: sorry it's late. The engine stopped, then the pumps, then the kettle. We've all "
+         "gone off in the raft with the parcels. The letters are heavy, so we've left them where they'll keep. Some "
+         "are aboard the Marigold, out past the weed. Yours damply, the Postmaster."}),
+        ("Marigold", "yacht", [-190, -330], {"known": True, "letter":
+         "Dear Hal, I said I'd write every week and I have, but the boat that carries them seems to have a hole in it. "
+         "The answer is yes, by the way. It was yes in March as well. Come to tea. Dot."}),
+        ("Old Grumbler", "longship", [-60, -170], {"letter":
+         "Dear Dot, I've had no answer, so I'm coming to ask you in person. If this boat's as slow as it is old, put "
+         "the kettle on around Tuesday. Hal. (Underneath, in pencil: it sank, but only up to my hat. I walked.)"})],
+         seed=4, par=7, work=[], coins=60,
+         intro="Aunt Dot's lost post is down there somewhere. Two of the wrecks are on the chart: T takes you there.")
+    dive("Say Cheese", "photos", 6, seed=6, boats=["skipjack"], limit=14, par=6, work=[], shop=False, hour=9,
+         gear={"lamps": 1}, intro="Six kinds of animal for the guide book. Get close, and have them in front of you.")
+    dive("Odd Jobs", "jobs", 3, seed=9, par=14, coins=150,
+         intro="The bases have boards with work on them. Talk to whoever's by it.")
+    dive("The Brass Band", "strip", 0, [
+        ("The Silver Cornet", "merchantman", [40, 40], {"known": True, "guard": True, "letter":
+         "The Cuttlewick Silver Band, on tour. If found, please return the big trumpets, and tell the octopus that he "
+         "can't have the tuba back."}),
+        ("The Second Violin", "tug", [-260, -120], {})],
+         what="The Silver Cornet", seed=12, start="green", boats=["drayhorse"], bags=4,
+         gear={"hull": 1, "torch": 1, "lamps": 1}, coins=120, limit=30, par=12, work=[],
+         intro="Everything that's down there, please. If he takes hold of you: lamps out, motors off, and wait.")
+    dive("A Boat of Your Own", "coins", 2500, seed=3, par=30,
+         intro="A small boat, a little money, and a sea with eleven wrecks in it. The rest's up to you.")
+    d["scripts"] = ["scripts/cuttlewick.py"]
     return d
 
 
@@ -1723,14 +1804,20 @@ AWARDS = {
                 ("gold", "Under the Mattress", "Have 10,000 coins", "gold", "gold", 10000, ""),
                 ("stars", "Best in Show", "Win every star", "favourite", "stars", "all", ""),
                 ("won", "The Lane Is Yours", "Make every farm pay", "trophy", "won", 1, "")],
+    "cuttlewick": [("post", "Better Late Than Never", "Read three letters", "scroll", "quest", 3, "letter"),
+                   ("snaps", "Smile, Please", "Photograph ten kinds of animal", "fish", "quest", 10, "photo"),
+                   ("brass", "Heavy Metal", "Send up two cannons", "up", "item", 2, "cannon"),
+                   ("gold", "Safe Harbour, Full Purse", "Have 2,500 coins", "gold", "gold", 2500, ""),
+                   ("stars", "The Whole Sound", "Win every star", "favourite", "stars", "all", ""),
+                   ("won", "Home for Tea", "Finish every dive", "trophy", "won", 1, "")],
 }
 
 
 def awards_of(name, data):
     """A preset's achievements, as game.json has them."""
-    stages = data.get(data["mode"], {})
-    stages = 3 * len(next((stages[k] for k in ("maps", "tracks", "levels", "tables", "missions", "trips",
-                                                      "battles", "farms") if isinstance(stages, dict) and stages.get(k)), ()))
+    part, lists = data.get(data["mode"], {}), ("maps", "tracks", "levels", "tables", "missions", "trips", "battles",
+                                               "farms", "dives")
+    stages = 3 * len(next((part[k] for k in lists if isinstance(part, dict) and part.get(k)), ()))
     return [{"id": i, "title": title, "about": about, "icon": icon, "when": when, "what": what, "secret": False,
              "goal": stages if goal == "all" else goal}
             for i, title, about, icon, when, goal, what in AWARDS.get(name, ())]
@@ -1747,7 +1834,7 @@ def make(name):
                          "larkspur": larkspur, "thistledown": thistledown,
                          "lanternhook": lanternhook, "stonewake": stonewake, "tamarisk": tamarisk,
                          "kettleford": kettleford, "lowlight": lowlight,
-                         "rookery": rookery}[name]()
+                         "rookery": rookery, "cuttlewick": cuttlewick}[name]()
     data["awards"] = awards_of(name, data)
     return proj.Project(data)
 

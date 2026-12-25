@@ -22,10 +22,10 @@ ready-made games), world (levels from procibattle's generators), entities (the b
 (mining, farming, husbandry and crafting), factory (belts, machines and building), ships (ship designs,
 shipyards and blueprints), modes (controls and cameras), runtime (the game), rpg2d (2D role-playing games),
 space, space_play and space_edit (space games: the format, the game and the editor's designer),
-stages and stages_edit (what games in stages share), tower, racing, platformer, table, voyage, tactics and farm (the
-rules of the tower defence, racing, platform, card and board, planes-and-boats, tactics and farming games, each with its
-game in _play and its designer in _edit; tactics_view draws a battle, and farm_view a farm), titan (a titan's fight, with titan_view, titan_war,
-titan_edit, and titan_play for its decks),
+stages and stages_edit (what games in stages share), tower, racing, platformer, table, voyage, tactics, farm and dive
+(the rules of the tower defence, racing, platform, card and board, planes-and-boats, tactics, farming and submarine
+games, each with its game in _play and its designer in _edit; tactics_view draws a battle, farm_view a farm and sea_view
+the bottom of the sea), titan (a titan's fight, with titan_view, titan_war, titan_edit, and titan_play for its decks),
 editor (the editor), export (a standalone game, and levels for engines).
 """
 

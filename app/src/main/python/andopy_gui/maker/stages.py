@@ -1,9 +1,9 @@
 """What the maker's games in stages share: tower defence maps (maker/tower_play.py), race tracks
 (maker/racing_play.py), platformer levels (maker/platformer_play.py), tables (maker/table_play.py), titan missions
-(maker/titan_war.py), trips by plane and boat (maker/voyage_play.py), battles (maker/tactics_play.py) and farms
-(maker/farm_play.py). A game is a list of stages, each opened by the one before and worth up to three stars. Stages
-has the title, the choice of stages, loading, the saved game, the menu, the words on the screen and the script hooks; a
-game says how a stage is built, stepped and drawn.
+(maker/titan_war.py), trips by plane and boat (maker/voyage_play.py), battles (maker/tactics_play.py), farms
+(maker/farm_play.py) and dives (maker/dive_play.py). A game is a list of stages, each opened by the one before and worth
+up to three stars. Stages has the title, the choice of stages, loading, the saved game, the menu, the words on the
+screen and the script hooks; a game says how a stage is built, stepped and drawn.
 
     class Defence(stages.Stages):
         KIND = "map"
@@ -382,16 +382,16 @@ class Stages(awards.Host):
         imgui.begin(title, None, imgui.WindowFlags_.no_collapse | imgui.WindowFlags_.no_move
                     | imgui.WindowFlags_.no_resize | imgui.WindowFlags_.no_saved_settings)
 
-    def words(self, f, y=None):
-        """The line said last, in the middle near the top."""
+    def words(self, f, y=None, wide=0.7):
+        """The line said last, in the middle near the top (wide: how much of the width it may have)."""
         if self.msg_t <= 0 or not self.msg:
             return
         dl = imgui.get_background_draw_list()
-        size = imgui.calc_text_size(self.msg, wrap_width=f.width * 0.7)
+        size = imgui.calc_text_size(self.msg, wrap_width=f.width * wide)
         x, y = (f.width - size[0]) / 2, self._top + 10 if y is None else y
         dl.add_rect_filled((x - 12, y - 6), (x + size[0] + 12, y + size[1] + 6), imgui.color_u32(0, 0, 0, 0.6), 6.0)
         imgui.set_next_window_pos((x, y), imgui.Cond_.always)
-        imgui.set_next_window_size((f.width * 0.7 + 8, 0))
+        imgui.set_next_window_size((f.width * wide + 8, 0))
         imgui.push_style_var(imgui.StyleVar_.window_padding, (0, 0))
         imgui.begin("##words", None, imgui.WindowFlags_.no_decoration | imgui.WindowFlags_.no_background
                     | imgui.WindowFlags_.no_inputs | imgui.WindowFlags_.no_saved_settings)

@@ -20,6 +20,13 @@ along +z and more turns toward +x (the left, looking that way). It gets deeper t
 Every boat has a depth it was built for. Below that its hull suffers, more the deeper it goes. The motors, the lamps
 and the sonar all use the battery, and the air goes with time; a dock or the surface puts both right. Nobody drowns:
 a boat in trouble blows its tanks and a tender tows it home, for a fee.
+
+A sea can also be to a plan of your own, with any of PLAN's parts:
+
+    plan = {"wrecks": [{"title": "Old Tin Whistle", "kind": "tug", "at": [-60, -200], "letter": "Gone to lunch."}],
+            "boats": ["drayhorse"], "coins": 400}
+    fathoms.problems(plan)                                 # what's wrong with it: a list of lines
+    sea = fathoms.Sea(3, plan)
 """
 
 import base64
@@ -243,6 +250,62 @@ BERTH = 1.1                          # and its dock's middle, above that floor
 OUT = -math.pi / 2                   # a boat at a dock looks out to sea: every dock is on the -x side
 
 
+WORK = ("carry", "photo", "sample", "mend", "survey", "probe")
+PLAN = {
+    # wrecks: a list of WRECK's, or None for the usual eleven, with the Heron's canisters if story is on (and Harrow
+    # Deep, and who sings there). bases: {name: [x, z]} for any that aren't where the seed has them. start: which of
+    # LIVE you begin at. boats: the first is the one you're in. gear: how many steps of each of GEAR are fitted. hour: of the
+    # day. work: what sorts of job there are. shop: whether anything's for sale
+    "wrecks": None, "story": True, "bases": {}, "start": "reach", "boats": ["whelk"], "gear": {}, "bags": 2,
+    "coins": 250, "hour": 8.0, "work": list(WORK), "shop": True}
+WRECK = {
+    # at: [x, z], metres from the middle, deeper toward +z. guard: a big octopus lives there. known: it's on the chart
+    # already. letter: what's written in a canister lying there, if there's one
+    "title": "Wreck", "kind": "trawler", "at": [0, 0], "guard": False, "known": False, "letter": ""}
+SHORE = 90.0                         # how near the edge of the sea a wreck or a base can be
+BERTHS, HULKS = 90.0, 44.0           # the room a base takes, and a wreck
+MOST_WRECKS = 16
+
+
+def problems(plan):
+    """What's wrong with a plan: a list of lines, empty if nothing is."""
+    plan, out = dict(PLAN, **plan), []
+    if plan["start"] not in LIVE:
+        out.append(f"start should be one of {LIVE}")
+    if not plan["boats"] or set(plan["boats"]) - set(BOATS):
+        out.append(f"boats should be some of {tuple(BOATS)}")
+    gear = plan["gear"]
+    if set(gear) - set(GEAR) or any(not 0 <= gear.get(k, 0) <= len(g[1]) for k, g in GEAR.items()):
+        out.append("gear should be steps of " + ", ".join(f"{k} (0 to {len(g[1])})" for k, g in GEAR.items()))
+    for key, lo, hi in (("coins", 0, 10 ** 6), ("hour", 0, 24), ("bags", 0, 8)):
+        if not lo <= plan[key] <= hi:
+            out.append(f"{key} should be {lo} to {hi}")
+    if set(plan["work"]) - set(WORK):
+        out.append(f"work should be some of {WORK}")
+    spots = []
+    for name, at in plan["bases"].items():
+        if name not in BASES:
+            out.append(f"there's no base {name}: bases should be some of {tuple(BASES)}")
+        else:
+            spots.append((BASES[name].title, at, BERTHS))
+    if plan["wrecks"] is not None:
+        wrecks = [dict(WRECK, **w) for w in plan["wrecks"]]
+        if len(wrecks) > MOST_WRECKS:
+            out.append(f"there should be {MOST_WRECKS} wrecks at the most")
+        if len({w["title"] for w in wrecks}) < len(wrecks):
+            out.append("each wreck needs a name of its own")
+        for w in wrecks:
+            if w["kind"] not in WRECKS:
+                out.append(f"{w['title']}: kind should be one of {tuple(WRECKS)}")
+            spots.append((w["title"], w["at"], HULKS))
+    for i, (name, (x, z), room) in enumerate(spots):
+        if max(abs(x), abs(z)) > HALF - SHORE:
+            out.append(f"{name} is too near the edge: it should be within {HALF - SHORE:.0f} m of the middle each way")
+        out += [f"{name} is too near {other}" for other, (a, b), more in spots[:i]
+                if math.hypot(x - a, z - b) < room + more]
+    return out
+
+
 def turned(a):
     """An angle as the nearest way round, -pi to pi."""
     return (a + math.pi) % TAU - math.pi
@@ -270,6 +333,7 @@ class Site:
         self.n, self.name, self.kind, self.x, self.y, self.z, self.yaw = n, name, kind, x, y, z, yaw
         self.log, self.guard = log, guard
         self.known = self.seen = False          # on the chart; and been to
+        self.named = False                      # what it is was known from the start
         self.finds = []
 
     def at(self, across, along):
@@ -383,20 +447,28 @@ class Ground:
 class Sea:
     """The whole game: the place, your boat, what you've found and who's paying."""
 
-    def __init__(self, seed=1):
-        self.seed, self.t, self.coins = seed, 300.0, 250
+    def __init__(self, seed=1, plan=None):
+        """plan: PLAN's parts, those that aren't as usual."""
+        self.plan, full = plan, dict(PLAN, **(plan or {}))
+        self.seed, self.began, self.coins = seed, full["hour"] / 24 * DAY, full["coins"]
+        self.t, self.work, self.shop = self.began, list(full["work"]), full["shop"]
+        self.wanted, self.placed = full["wrecks"], full["bases"]
+        self.story = bool(full["story"] and self.wanted is None)
+        self.letters = dict(LOGS) if self.story else {}     # what's in each canister: (title, words)
         self.ground = Ground(seed)
         self._settle(random.Random(f"fathoms {seed}"))
-        self.boats, self.boat, self.gear, self.bags = ["whelk"], "whelk", {k: 0 for k in GEAR}, 2
+        self.boats, self.boat = list(full["boats"]), full["boats"][0]
+        self.gear = {k: int(full["gear"].get(k, 0)) for k in GEAR}
+        self.bags = min(full["bags"], self.kind.bags)
         self.hold, self.photos, self.logs, self.harrow = [], {}, [], []
         self.jobs, self.offers, self.asked = [], {}, 0
         self.chart = np.zeros((CHART, CHART), bool)
         self.known = {"reach", "green", "pit"}
-        self.at, self.last = "reach", "reach"               # the base we're docked at (or ""), and the last one
+        self.at = self.last = full["start"]                 # the base we're docked at (or ""), and the last one
         self.hull, self.charge, self.air = 1.0, 1.0, 1.0
         self.lamps = True
         self.v = self.vy = self.turn = 0.0
-        self.x, self.y, self.z, self.heading = self.moor("reach")
+        self.x, self.y, self.z, self.heading = self.moor(self.at)
         self.cool, self.contacts, self.busy, self.job_t = 0.0, [], None, 0.0
         self.blowing, self.warned, self.tally = False, {}, {"found": 0, "lifted": 0, "jobs": 0, "earned": 0, "deep": 0}
         self.events = []
@@ -409,11 +481,21 @@ class Sea:
         G, taken = self.ground, []
         self.bases = {}
         for name, B in BASES.items():
-            x, z = G.find(rng, B.depth, taken, B.x, 120.0)
+            if name == "harrow" and not self.story:
+                continue
+            x, z = self.placed.get(name) or G.find(rng, B.depth, taken, B.x, 120.0)
             taken.append((x, z, 90.0))
             self.bases[name] = [x, 0.0, z]
-        spots, near = [], self.bases["reach"][0]
-        for name, kind, depth, log, guard in SITES:
+        spots, near, wrecks = [], self.bases["reach"][0], []
+        for w in self.wanted or ():
+            w = dict(WRECK, **w)
+            log = len(self.letters) + 1 if w["letter"] else 0
+            if log:
+                self.letters[log] = w["title"], w["letter"]
+            wrecks.append((w["title"], w["kind"], 0, log, w["guard"], w["known"]))
+            spots.append(tuple(w["at"]))
+            taken.append((*w["at"], 44.0))
+        for name, kind, depth, log, guard in SITES if self.wanted is None else ():
             about = None
             if log:                                            # the Heron's trail doesn't cross the whole sea each time
                 about = max(-HALF + 190, min(HALF - 190, near + rng.choice((-1, 1)) * rng.uniform(120, 260)))
@@ -421,13 +503,15 @@ class Sea:
             near = x if log else near
             taken.append((x, z, 44.0))
             spots.append((x, z))
+            wrecks.append((name, kind, depth, log if self.story else 0, guard, False))
         for name, (x, _, z) in self.bases.items():
             self.bases[name][1] = G.level(x - 8, z, 46.0, 88.0) + STAND
         self.sites = []
-        for n, ((x, z), (name, kind, depth, log, guard)) in enumerate(zip(spots, SITES)):
+        for n, ((x, z), (name, kind, depth, log, guard, known)) in enumerate(zip(spots, wrecks)):
             W = WRECKS[kind]
             y = G.level(x, z, max(W.half) + 7, max(W.half) + 34)
             s = Site(n, name, kind, x, y, z, rng.uniform(0, TAU), log, guard)
+            s.known = s.named = known
             self._strew(s, rng)
             self.sites.append(s)
         self.solids = [(x + a, y - STAND, z + b, w / 2 + 0.7, d / 2 + 0.7, h + STAND, 0.0)
@@ -472,7 +556,7 @@ class Sea:
                 x, z = where[0] - 40 - 9 * k, where[2] + rng.uniform(-26, 26)
                 y = G.at(x, z) + (0 if SPECIES[kind].low else 5 + 2 * k)
                 self.shoals.append(Shoal(kind, x, y, z, 6.0 + 2 * k, 1, rng.randrange(1 << 30)))
-        x, y, z = self.bases["harrow"]
+        x, y, z = self.bases["harrow"] if self.story else (0.0, -400.0, 0.0)
         self.lady = Shoal("lady", x - 10, y + 26, z + 34, 34.0, 1, 5)
         self.guards = [Guard(s) for s in self.sites if s.guard]
 
@@ -698,7 +782,7 @@ class Sea:
             nxt = next((s for s in self.sites if s.log == it.log + 1), None)
             if nxt is not None:
                 nxt.known = True
-            else:
+            elif self.story:
                 self.known.add("harrow")
             self.events.append(("log", it.log))
         elif T.how == "lift":
@@ -877,7 +961,7 @@ class Sea:
             if not s.seen and math.hypot(s.x - self.x, s.z - self.z) < 34 and self.y - s.y < 30:
                 s.known = s.seen = True
                 self.events.append(("wreck", s))
-        if "harrow" not in self.known:
+        if self.story and "harrow" not in self.known:
             x, y, z = self.bases["harrow"]
             if math.hypot(x - self.x, z - self.z) < 60 and self.y - y < 40:
                 self.known.add("harrow")
@@ -1025,7 +1109,7 @@ class Sea:
 
     def buy(self, what):
         """A boat, a step of gear or a lift bag. Says whether it was to be had."""
-        if self.at not in LIVE:
+        if self.at not in LIVE or not self.shop and what != "bag":
             return False
         if what == "bag":
             if self.coins < BAG or self.bags >= self.kind.bags:
@@ -1077,7 +1161,7 @@ class Sea:
         rng = random.Random(f"{self.seed} jobs {self.asked}")
         self.asked += 1
         here, deep = self.bases[base], self.limit
-        kinds = ["carry", "photo", "sample", "mend", "survey", "probe"]
+        kinds = [k for k in WORK if k in self.work]
         rng.shuffle(kinds)
         out = []
         for kind in kinds:
@@ -1162,7 +1246,7 @@ class Sea:
         """What's most worth doing next, and where: (text, (x, y, z) or None)."""
         dock = lambda b: (self.moor(b)[0] - 4, self.moor(b)[1] + 2, self.moor(b)[2])  # noqa: E731
         home = min((b for b in LIVE if -self.bases[b][1] < self.limit),
-                   key=lambda b: math.hypot(self.bases[b][0] - self.x, self.bases[b][2] - self.z))
+                   key=lambda b: math.hypot(self.bases[b][0] - self.x, self.bases[b][2] - self.z), default=self.last)
         if self.at:
             if self.at == "harrow" and len(self.harrow) < len(HARROW):
                 return "Look round Harrow Deep for anything they wrote", None
@@ -1187,16 +1271,27 @@ class Sea:
                 near = [s for s in self.shoals if s.kind == j.what]
                 s = min(near, key=lambda s: math.hypot(s.x - self.x, s.z - self.z))
                 return f"{j.text}: they've been seen here", (s.x, s.y, s.z)
-        if self.trail < 7:
+        if self.trail < 7 and self.story:
             s = next(s for s in self.sites if s.log == self.trail + 1)
             if -s.y > self.limit:
                 return f"The next canister is {-s.y:.0f} m down: you need a deeper boat, or thicker plating", None
             return f"Find a canister at the {s.name.replace('The ', '')}", (s.x, s.y + 3, s.z)
-        if len(self.harrow) < len(HARROW):
+        if self.story and len(self.harrow) < len(HARROW):
             if -self.bases["harrow"][1] > self.limit:
                 return "Harrow Deep is too far down for this hull: thicker plating would do it", None
             return "Dock at Harrow Deep", dock("harrow")
+        if not self.story:
+            return self.next_wreck()
         return "", None
+
+    def next_wreck(self):
+        """The nearest wreck that has something left and isn't too deep: (text, place), as advice() has it."""
+        left = [s for s in self.sites if s.left and s.known and -s.y < self.limit]
+        if not left:
+            more = any(s.left and not s.known for s in self.sites)
+            return ("Ping the sonar, and follow the echoes" if more else ""), None
+        s = min(left, key=lambda s: math.hypot(s.x - self.x, s.z - self.z))
+        return f"See what's left at the {s.name.replace('The ', '')}", (s.x, s.y + 3, s.z)
 
     def pop_events(self):
         out, self.events = self.events, []
@@ -1217,11 +1312,12 @@ class Sea:
                     chart=base64.b64encode(zlib.compress(np.packbits(self.chart).tobytes())).decode(),
                     known=sorted(self.known), sites=[[s.known, s.seen] for s in self.sites], at=self.at,
                     last=self.last, hull=self.hull, charge=self.charge, air=self.air, lamps=self.lamps,
-                    where=[self.x, self.y, self.z, self.heading], singing="singing" in self.warned, tally=self.tally)
+                    where=[self.x, self.y, self.z, self.heading], singing="singing" in self.warned, tally=self.tally,
+                    **({} if self.plan is None else {"plan": self.plan}))
 
     @classmethod
     def from_dict(cls, d):
-        sea = cls(d["seed"])
+        sea = cls(d["seed"], d.get("plan"))
         finds = [f for s in sea.sites for f in s.finds] + sea.wild
         for n in d["got"]:
             finds[n].got = True
