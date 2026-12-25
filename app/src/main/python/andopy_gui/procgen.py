@@ -289,6 +289,9 @@ class Rig:
         self._clips = clips
         lo, hi = model.world_mesh().bounds()
         self.bounds = (np.array(lo), np.array(hi))
+        self._reach = float(np.linalg.norm(self.bounds[1] - self.bounds[0]))   # twice what it fills as built, for
+        self._middle = np.array([*(self.bounds[0] + self.bounds[1]) / 2, 1.0], np.float32)    # a clip's stretches
+        self._still = {}                      # {id of a clip's frame: (the frame, its parts' names and matrices)}
 
     @property
     def clips(self):
@@ -344,15 +347,36 @@ class Rig:
     def draw(self, r, matrix=None, pose=None, clip=None, time=0.0, tint=(1, 1, 1, 1), hide=(), joints=None,
              turn=None):
         """Draws the model placed by matrix: as built, in a pose, at a time of a clip, with parts moved
-        along joints or turned (see matrices); parts whose names start with an entry of hide are left out."""
+        along joints or turned (see matrices); parts whose names start with an entry of hide are left out.
+        Nothing is drawn of a model that's out of the renderer's view."""
+        base = scene.identity() if matrix is None else np.asarray(matrix, dtype=np.float32)
+        sees = getattr(r, "sees", None)
+        if sees is not None:
+            size = float(np.sqrt((base[:3, :3] ** 2).sum(axis=0).max()))
+            if not sees((base @ self._middle)[:3].tolist(), self._reach * size):
+                return
         if clip is not None:
             pose = self.frame(clip, time)
-        base = scene.identity() if matrix is None else np.asarray(matrix, dtype=np.float32)
-        tex = texture(self.layout, style=self.style, team=self.team)
-        for name, m in self.matrices(pose, joints, turn).items():
-            mesh = self.parts.get(name)
-            if mesh is not None and not any(name.startswith(h) for h in hide):
-                r.draw(mesh, base @ m, tex, tint)
+        if clip is not None and not joints and not turn:
+            names, mats = self._posed(pose)
+        else:
+            placed = self.matrices(pose, joints, turn)
+            names = [n for n in placed if n in self.parts]
+            mats = np.array([placed[n] for n in names], np.float32).reshape(-1, 4, 4)
+        tex, hide = texture(self.layout, style=self.style, team=self.team), tuple(hide)
+        for name, m in zip(names, base @ mats):
+            if not hide or not name.startswith(hide):
+                r.draw(self.parts[name], m, tex, tint)
+
+    def _posed(self, frame):
+        """The names and matrices of the parts with something to draw in a clip's frame, worked out once."""
+        got = self._still.get(id(frame))
+        if got is None:
+            placed = self.matrices(frame)
+            names = [n for n in placed if n in self.parts]
+            got = self._still[id(frame)] = (frame, names, np.array([placed[n] for n in names],
+                                                                   np.float32).reshape(-1, 4, 4))
+        return got[1:]
 
 
 # --------------------------------------------------------------------------- drawing
@@ -455,12 +479,24 @@ class Renderer:
         self._L, self._cull = lights or self.lights, cull
         return self.resume()
 
+    def look(self, view, projection):
+        """Draws through these matrices from here on, until the next begin() or resume()."""
+        self.shader.set("view", view)
+        self.shader.set("projection", projection)
+        clip = np.asarray(projection) @ np.asarray(view)          # the view's six sides, as planes facing in
+        sides = np.concatenate([clip[3] + clip[:3], clip[3] - clip[:3]])
+        self._sides = (sides / np.maximum(np.linalg.norm(sides[:, :3], axis=1, keepdims=True), 1e-9)).tolist()
+
+    def sees(self, centre, radius):
+        """Whether any of a ball in the world could be in view: what isn't needn't be drawn."""
+        x, y, z = centre
+        return all(a * x + b * y + c * z + d >= -radius for a, b, c, d in self._sides)
+
     def resume(self):
         """Sets the renderer's shader and state up again (after drawing with another shader)."""
         s = self.shader.use()
         camera, L, cull = self.camera, self._L, self._cull
-        s.set("view", self._view)
-        s.set("projection", self._proj)
+        self.look(self._view, self._proj)
         s.set("light_dir", L.sun_dir)
         s.set("light_color", L.sun)
         s.set("ambient", L.ambient)
@@ -1928,8 +1964,7 @@ class Cockpit:
         # drawn round the origin rather than out in the world, so a cab a kilometre away does not tremble
         view = np.array(r._view, dtype=np.float32)
         view[:3, 3] = 0.0
-        s.set("view", view)
-        s.set("projection", scene.perspective(cam.fov, r.aspect, self.model.meta["near"], 60.0))
+        r.look(view, scene.perspective(cam.fov, r.aspect, self.model.meta["near"], 60.0))
         s.set("eye", (0.0, 0.0, 0.0))
         s.set("n_points", 0)
         base = np.eye(4, dtype=np.float32)

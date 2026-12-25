@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import traceback
+import types
 
 import numpy as np
 
@@ -674,7 +675,11 @@ def test_fps_texel():
         seen["marks_in"] = len(lk.scene.items) == seen["objects"]       # marks replaced, not stacked up
         seen["same_id"] = len(set(lk.scene._ids.values())) == 1         # the marks are the level's object
 
-    harness.run("fps_crypt.py", frames=70, script={3: [pick], 5: [("down", 480, 412)], 7: [("up", 480, 412)],
+    def begin(view, g):
+        from andopy_gui import imgui
+        seen["undo"] = _press(imgui, "Descend")
+
+    harness.run("fps_crypt.py", frames=70, script={3: [pick], 5: [begin], 6: [lambda view, g: seen["undo"]()],
                                                    50: [playing], 60: [marked]},
                 save={49: shot("fps_texel.png"), 70: shot("fps_texel_foe.png")})
     check("fps texel: the menu's look gives the level a texel look", seen.get("look") and seen.get("splats"))
@@ -708,23 +713,23 @@ def test_fps_mouse():
         seen["fired"] = len(s["bolts"]) + len(s["flashes"]) > seen["bolts"] or s["cool"] > 0
 
     def escaped(view, g):
-        seen["freed"] = not view.pointer_locked and not g["pad"].suspended
+        seen["freed"] = not view.pointer_locked and not g["pad"].suspended and g["pause"].on
 
     def relocked(view, g):
-        seen["relocked"] = view.pointer_locked
+        seen["relocked"] = view.pointer_locked and not g["pause"].on
 
     harness.run("fps_crypt.py", frames=64, script={
         3: [pick], 5: [("down", 480, 412)], 7: [("up", 480, 412)], 40: [playing],
         41: [("mouse", "motion", {"dx": 60.0, "dy": 25.0})], 43: [looked],
         44: [("mouse", "press", {"b": 1})], 50: [("mouse", "release", {"b": 1}), fired],
-        52: [("key", "Escape")], 54: [escaped], 56: [("mouse", "press", {"b": 1})],
-        57: [("mouse", "release", {"b": 1})], 60: [relocked]},
+        52: [("key", "Escape")], 54: [escaped], 56: [("key", "Escape")], 60: [relocked]},
         save={39: shot("fps_mouse_menu.png"), 48: shot("fps_mouse.png")})
     check("fps mouse: the mouse locks in play; the touch regions are off", seen.get("locked")
           and seen.get("regions_off"))
     check("fps mouse: moving the mouse looks around", seen.get("turned"))
     check("fps mouse: the left button fires", seen.get("fired"))
-    check("fps mouse: Esc frees the mouse and a click locks it again", seen.get("freed") and seen.get("relocked"))
+    check("fps mouse: Esc frees the mouse and pauses, and going on locks it again", seen.get("freed")
+          and seen.get("relocked"))
 
 
 def test_voxel_mouse():
@@ -917,7 +922,7 @@ def test_rts_radio():
         for u in g["alive"](w["units"]):
             if u["team"] == "red":
                 u["goal"], u["target"] = None, None
-        w["wave"], w["ai_t"] = 0, 0.0
+        w["wave"], w["ai_t"], w["time"] = 0, 0.0, 200.0
         for k in range(8):
             g["spawn"]("red", "rifle", 120.0 + k, 40.0)
         g["enemy_ai"](0.1)
@@ -2225,7 +2230,7 @@ def test_stonewake_march():
         seen["back"] = game.battle.snapshot()["at"]
 
     harness.run("stonewake_march.py", frames=12, size=(960, 540), script={4: [again], 8: [there]}, keep_saves=True)
-    os.environ.pop("ANDOPY_WORKSPACE")
+    os.environ["ANDOPY_WORKSPACE"] = harness.WORKSPACE
     check("stonewake: the titan is where it stood", seen.get("had")
           and math.dist(seen["back"][:2], seen["at"][:2]) < 40, seen)
     check("stonewake: the frame is drawn", busy(shot("stonewake_march.png")) > 10)
@@ -2280,7 +2285,7 @@ def test_tamarisk_mail():
         seen["gate"] = game.trip.gate
 
     harness.run("tamarisk_mail.py", frames=12, size=(960, 540), script={4: [again], 8: [there]}, keep_saves=True)
-    os.environ.pop("ANDOPY_WORKSPACE")
+    os.environ["ANDOPY_WORKSPACE"] = harness.WORKSPACE
     check("tamarisk: the course is carried on", seen.get("had") and seen.get("gate") == 2, seen)
     check("tamarisk: the frame is drawn", busy(shot("tamarisk_mail.png")) > 10)
 
@@ -2338,7 +2343,7 @@ def test_kettleford_watch():
         seen["still"] = game.battle.heroes()[0].at
 
     harness.run("kettleford_watch.py", frames=12, size=(960, 540), script={3: [again], 6: [there]}, keep_saves=True)
-    os.environ.pop("ANDOPY_WORKSPACE")
+    os.environ["ANDOPY_WORKSPACE"] = harness.WORKSPACE
     check("kettleford: the battle is carried on where it was left", seen.get("had") and seen.get("still") == seen["at"],
           seen)
     check("kettleford is drawn", busy(shot("kettleford_watch.png")) > 10)
@@ -7990,6 +7995,400 @@ def test_gamepad_layer():
         if old is not None:
             os.environ["ANDOPY_WORKSPACE"] = old
         gamepad._settings.clear()
+
+
+def _pausing(example, start, clock, leave, playing, lost=False, on=None, before=None, kept=None, size=(480, 270)):
+    """Plays an example into its pause and out again by every way there is (P, Esc, a gamepad's Start and the II
+    button), checks that nothing moves on meanwhile, then leaves, and goes on with what was kept if it keeps anything.
+    start, leave, on: the names of the buttons that begin, leave and go on; clock(g): something that runs as play
+    does; playing(g): whether it's in play; before(g): done before leaving; kept(g): what should come back."""
+    from andopy_gui import imgui
+    name, seen = example.split(".")[0], {}
+
+    def drive(view, g):
+        from andopy_gui import gamepad
+
+        def wait(cond, n=900):
+            for _ in range(n):
+                if cond():
+                    return
+                yield
+            raise TimeoutError(f"{example}: waited {n} frames")
+
+        def click(label):
+            undo = _press(imgui, label)
+            yield
+            undo()
+            yield
+
+        def frames(n):
+            for _ in range(n):
+                yield
+
+        def still():
+            was = clock(g)
+            yield from frames(4)
+            return pause.on and clock(g) == was
+
+        yield from frames(3)
+        ctl = gamepad.layer(view).controls
+        pause = g["pause"] if "pause" in g else g["game"].pause
+        ctl.set_mode("mouse", save_it=False)
+        yield from click(start)
+        yield from wait(lambda: playing(g))
+        yield from frames(4)
+        was = clock(g)
+        yield from frames(4)
+        seen["runs"] = clock(g) != was
+        for key in ("p", "Escape") if pause.keys else ():
+            harness.key(view, key)
+            yield from frames(2)
+            seen[key] = yield from still()
+            harness.key(view, key)
+            yield from frames(3)
+            seen[key] = seen[key] and not pause.on
+        ctl.set_mode("touch", save_it=False)
+        yield from frames(2)
+        x0, y0, x1, y1 = pause.button.rect()
+        harness.touch(view, "down", (x0 + x1) / 2, (y0 + y1) / 2)
+        yield
+        harness.touch(view, "up", (x0 + x1) / 2, (y0 + y1) / 2)
+        yield
+        seen["II"] = yield from still()
+        yield from click("Resume")
+        seen["II"] = seen["II"] and not pause.on
+        if not ctl.lock_wanted:                 # the mouse can click it too
+            ctl.set_mode("mouse", save_it=False)
+            for kind, b in (("motion", 0), ("press", 1), ("release", 1)):
+                harness.mouse(view, kind, (x0 + x1) / 2, (y0 + y1) / 2, b=b)
+                yield from frames(2)
+            seen["II by mouse"] = yield from still()
+            pause.close()
+        if not ctl.pads.menu_binds:
+            harness.pad(view, "axes", {"lx": 0.45})
+            yield from frames(3)
+            harness.pad(view, "axes", {})
+            yield from frames(3)
+            for held in ("down", "up"):
+                harness.pad(view, held, "start")
+                yield from frames(3)
+            seen["Start"] = yield from still()
+            harness.pad(view, "gone")
+            yield from frames(2)
+        if before is not None:
+            pause.close()
+            yield from frames(2)
+            before(g)
+            yield from frames(3)
+        want = kept(g) if kept is not None else None
+        pause.open()
+        yield from frames(2)
+        yield from click(leave)
+        if lost:
+            seen["asks"] = pause.asking and playing(g)
+            yield from click(leave)
+        yield from frames(3)
+        seen["left"] = not pause.on and not playing(g)
+        if on is not None:
+            yield from click(on)
+            yield from wait(lambda: playing(g))
+            yield from frames(2)
+            seen["back"] = kept(g) == want
+            seen["kept"] = (want, kept(g))
+    harness.run(example, frames=4000, size=size, drive=drive)
+    bad = {k: v for k, v in seen.items() if v is False}
+    check(f"{name}: pauses, stands still, and lets you leave" + (" and come back" if on else ""), not bad, seen)
+
+
+def test_pause_dungeons():
+    """The first-person games' pause, and the runs they keep."""
+    _pausing("fps_crypt.py", "Descend", lambda g: g["game"]["time"], "Leave the crypt",
+             lambda g: g["game"]["state"] == "play", lost=True, on="Continue",
+             kept=lambda g: [g["game"][k] for k in ("seed", "variant", "depth", "hard")])
+    _pausing("ashen_spiral.py", "Descend", lambda g: g["game"]["time"], "Leave for the Sanctum",
+             lambda g: g["game"]["state"] == "play", lost=True, on="Go on with the run",
+             kept=lambda g: (g["run"]["seed"], g["run"]["weapon"]["name"], g["run"]["flasks"], g["game"]["variant"]))
+    _pausing("cinderhill_vigil.py", "Begin the vigil", lambda g: g["game"]["time"], "Leave the hill",
+             lambda g: g["game"]["state"] == "play", lost=True)
+
+
+def test_pause_village():
+    """Thornbury's pause, and leaving it for the menu and coming back."""
+    def rich(g):
+        g["game"]["gold"] = 77
+    _pausing("rpg_village.py", "Begin", lambda g: g["game"]["weather_t"], "Leave Thornbury",
+             lambda g: g["game"]["state"] == "play", on="Continue", before=rich, kept=lambda g: g["game"]["gold"])
+
+
+def test_pause_blocks():
+    """Blockhaven's pause, and leaving the world and coming back."""
+    def dig(g):
+        g["game"]["world"].set(3, 40, 3, "planks")
+    _pausing("voxel_survival.py", "Start", lambda g: g["game"]["time"], "Leave the world",
+             lambda g: g["game"]["state"] == "play", on="Continue", before=dig,
+             kept=lambda g: (g["game"]["seed"], g["game"]["world"].get(3, 40, 3)))
+
+
+def test_pause_commanders():
+    """The strategy games' pause; Galactic Dominion keeps its whole war."""
+    _pausing("rts_skirmish.py", "Open field", lambda g: g["world"].get("time"), "Leave the battle",
+             lambda g: "loader" in g["gpu"] and g["gpu"]["loader"].done, lost=True)
+
+    def richer(g):
+        g["game"].world.player.alloy = 4321.0
+        g["game"].world.time = 104.0
+
+    def state(g):
+        w = g["game"].world
+        return int(w.time) // 10, len(w.player.units()), int(w.player.alloy) // 100, [f.name for f in w.factions]
+    _pausing("galactic_dominion.py", "Begin", lambda g: g["game"].world and g["game"].world.time, "Leave the galaxy",
+             lambda g: g["game"].state == "play", on="Continue", before=richer, kept=state)
+
+
+def test_pause_tale():
+    """Lanternwick Tales' pause, a tale left and taken up again, and another begun after one ends."""
+    from andopy_gui import imgui
+
+    def go(g):
+        g["travel"]("wilds" if "wilds" in g["PLACES"] else list(g["PLACES"])[1])
+        g["game"]["st"].gold = 55
+        g["raise_ward"]()
+
+    def clock(g):
+        if not g["game"]["ward"].up:
+            g["game"]["ward"].charge = 0
+            g["game"]["ward"].cast()
+        return g["game"]["ward"].left
+    _pausing("lanternwick_tales.py", "Begin", clock, "Leave the tale", lambda g: g["game"]["state"] == "play",
+             on="Continue", before=go,
+             kept=lambda g: (g["game"]["at"], g["game"]["st"].gold, g["game"]["ch"]["title"], g["game"]["calling"]))
+    seen = {}
+
+    def drive(view, g):
+        yield
+        g["begin"]()
+        yield
+        g["game"].update(state="ending", ending={"title": "Home", "text": "The end."})
+        yield
+        for label in ("Another tale", "Begin"):
+            undo = _press(imgui, label)
+            yield
+            undo()
+            yield
+        seen["state"] = g["game"]["state"]
+    harness.run("lanternwick_tales.py", frames=60, size=(480, 270), drive=drive)
+    check("lanternwick: another tale begins after an ending", seen["state"] == "play", seen)
+
+
+def test_pause_keys():
+    """P and Esc stop the games with a pause of their own, and the same key goes on: it isn't one press for both."""
+    for example in ("mossmere_leap.py", "saltreach_isles.py", "apexridge_racing.py"):
+        seen = []
+
+        def drive(view, g):
+            game = g["game"]
+            yield
+            g["ctl"].set_mode("mouse", save_it=False)
+            game.start()
+            while game.state not in ("play", "race", "countdown"):
+                if game.state == "intro":
+                    game.intro.skip()
+                yield
+            yield
+            for k in ("p", "p", "Escape", "Escape"):
+                harness.key(view, k)
+                yield
+                yield
+                seen.append(game.state == "paused")
+        harness.run(example, frames=3000, size=(480, 270), drive=drive)
+        check(f"{example}: P and Esc pause and go on", seen == [True, False, True, False], seen)
+
+
+def test_pause_golf():
+    """Larkmoor Links paused in the flight over a hole, before the first stroke, in a swing and as the ball flies:
+    the world is drawn as it was, and the round goes on from there."""
+    seen = {}
+
+    def drive(view, g):
+        game = g["game"]
+        yield
+        g["ctl"].set_mode("mouse", save_it=False)
+        game.new_round()
+
+        def pause(what):
+            harness.key(view, "p")
+            for _ in range(3):
+                yield
+            seen[what] = game.state == "paused" and game.resume_to == what
+            harness.key(view, "p")
+            for _ in range(2):
+                yield
+            seen[what] = seen[what] and game.state != "paused"
+        while game.state != "intro":
+            yield
+        yield from pause("intro")
+        game.my_turn()
+        yield
+        yield from pause("aim")
+        game.swing(0.6, 0.0)
+        yield
+        yield from pause("swing")
+        while game.state != "moving":
+            yield
+        yield from pause("moving")
+    harness.run("larkmoor_links.py", frames=3000, size=(480, 270), drive=drive)
+    check("larkmoor: pauses at any time", len(seen) == 4 and all(seen.values()), seen)
+
+
+def test_journeys_kept():
+    """Mossmere Leap's journey, Saltreach Isles' outing and Tinmarsh Works' factory are there next time."""
+    from andopy_gui import imgui
+    seen = {}
+
+    def moss(view, g):
+        game = g["game"]
+        yield
+        if "moss" not in seen:
+            game.seed, game.lives, game.score = 5, 2, 340
+            game.start(3)
+        else:
+            undo = _press(imgui, "Continue")
+            yield
+            undo()
+        while game.state != "play":
+            yield
+        seen.setdefault("moss", []).append((game.seed, game.stage, game.lives, game.score))
+
+    def salt(view, g):
+        game = g["game"]
+        yield
+        if "salt" not in seen:
+            game.kind, game.seed = "tug" if "tug" in g["CRAFTS"] else g["CRAFTS"][-1], 9
+            game.start()
+        else:
+            undo = _press(imgui, "Continue")
+            yield
+            undo()
+        while game.state != "play":
+            yield
+        if "salt" not in seen:
+            game.home, game.delivered, game.earned = 2, 4, 210
+            game.new_job()
+        seen.setdefault("salt", []).append((game.kind, game.seed, game.home, game.delivered, game.earned,
+                                            game.job["to"]))
+
+    def works(view, g):
+        while "works" not in g["game"]:
+            yield
+        fw = g["game"]["works"]
+        if "works" not in seen:
+            fw.place("crate", 20, 3, 0)
+            fw.made["copper_bar"] = 42
+        yield
+        seen.setdefault("works", []).append((len(fw.pieces), fw.made.get("copper_bar", 0) >= 42, fw.at(20, 3).kind))
+    for example, drive in (("mossmere_leap.py", moss), ("saltreach_isles.py", salt), ("factory_2d.py", works)):
+        for again in (False, True):
+            harness.run(example, frames=3000, size=(480, 270), drive=drive, keep_saves=again)
+    for k, v in seen.items():
+        check(f"kept: {k}", v[0] == v[1], v)
+
+
+def test_rigs_out_of_view():
+    """A figure out of the camera's view costs no drawing; one in view, at the edge of it or round the camera does."""
+    seen = {}
+
+    def frame(view, g):
+        rig, r = procgen.Rig(procgen.build("characters/fantasy", "knight", seed=1)), procgen.renderer()
+        f = types.SimpleNamespace(aspect=16 / 9)
+        cam = scene.Camera(position=(0.0, 1.0, 5.0), target=(0.0, 1.0, 0.0), fov=60, near=0.1, far=50)
+        r.begin(cam, f)
+        real, drawn = r.draw, []
+        r.draw = lambda *a, **kw: drawn.append(a)
+        side = 5.0 * math.tan(math.radians(30)) * f.aspect          # the edge of the view, where the figure stands
+        for name, at, size in (("ahead", (0, 0, 0), 1.0), ("edge", (side + 0.2, 0, 0), 1.0), ("here", (0, 0, 5), 1.0),
+                               ("behind", (0, 0, 12), 1.0), ("aside", (side + 6, 0, 0), 1.0),
+                               ("far", (0, 0, -60), 1.0), ("giant aside", (side + 6, 0, 0), 8.0)):
+            drawn.clear()
+            rig.draw(r, procgen.yaw_matrix(*at, 30.0, size), clip="walk", time=0.3)
+            seen[name] = len(drawn)
+        placed = rig.matrices(rig.frame("walk", 0.3))
+        drawn.clear()
+        rig.draw(r, clip="walk", time=0.3)
+        rig.draw(r, pose=rig.frame("walk", 0.3))
+        half = len(drawn) // 2
+        seen["same"] = half == len([n for n in placed if n in rig.parts]) and all(
+            a[0] is b[0] and np.allclose(a[1], b[1]) for a, b in zip(drawn[:half], drawn[half:]))
+        r.draw = real
+        r.end()
+    path = os.path.join(harness.OUT, "rigs.py")
+    with open(path, "w") as f:
+        f.write("from andopy_gui import gl\nview = gl.window('Rigs')\ngl.run(view, lambda f: None)\n")
+    harness.run(path, frames=4, script={2: [frame]})
+    check("rigs: drawn in view, at its edge and round the camera", all(
+        seen[k] for k in ("ahead", "edge", "here", "giant aside")), seen)
+    check("rigs: not drawn out of view", not any(seen[k] for k in ("behind", "aside", "far")), seen)
+    check("rigs: a clip's kept matrices are those of its frame", seen["same"])
+
+
+def test_pack():
+    """saves.pack: a web of objects comes back as one, goes on as the first would have, and only from named modules."""
+    import json
+    from andopy_gui import saves
+    from procibattle import dominion as D
+    w = D.new_game(3, ["human", "horror"], player=0)
+    for _ in range(300):
+        w.step(0.1)
+    d = json.loads(json.dumps(saves.encode(saves.pack(w, "procibattle.dominion"))))
+    v = saves.unpack(saves.decode(d), "procibattle.dominion")
+    check("pack: what's shared is shared still", v.player is v.factions[0] and v.factions[1].bases()[0].owner
+          is v.factions[1])
+    for x in (w, v):
+        for _ in range(300):
+            x.step(0.1)
+    check("pack: it goes on the same", *(lambda a, b: (a == b, (a, b)))(*(
+        [(f.alloy, f.energy, [tuple(u.pos) for u in f.units()]) for f in x.factions] for x in (w, v))))
+    for what, job in (("an object of another module", lambda: saves.pack([harness.Result()], "procibattle.dominion")),
+                      ("a class not asked for", lambda: saves.unpack(saves.decode(d), "procibattle.farmland"))):
+        try:
+            job()
+            check(f"pack: refuses {what}", False)
+        except (saves.Unsaveable, ValueError):
+            pass
+
+
+def test_forgotten_presses():
+    """A button pressed while nobody asks about it doesn't go off later, and one that is asked about does."""
+    path = os.path.join(tempfile.mkdtemp(), "press.py")
+    with open(path, "w") as f:
+        f.write("from andopy_gui import controls, gl, scene, touch\nview = gl.window('Press')\n"
+                "ctl = controls.Controls(view, mode='touch')\n"
+                "btn = touch.layer(view).button((0.5, 0.5, 1.0, 1.0))\nseen, asking = [], [False]\n"
+                "def draw(f):\n    ctl.update(playing=True)\n    scene.clear((0, 0, 0, 1))\n"
+                "    if asking[0]:\n        seen.append((btn.pressed, btn.released))\n    ctl.end_frame()\n"
+                "gl.run(view, draw)\n")
+
+    def drive(view, g):
+        def tap():
+            harness.touch(view, "down", 700, 400)
+            yield
+            harness.touch(view, "up", 700, 400)
+            yield
+        yield
+        yield from tap()
+        g["asking"][0] = True
+        yield
+        yield
+        check("presses: one nobody asked about is forgotten", g["seen"] and not any(p or r for p, r in g["seen"]),
+              g["seen"])
+        del g["seen"][:]
+        yield from tap()
+        yield
+        check("presses: one asked about counts once", [sum(p for p, r in g["seen"]), sum(r for p, r in g["seen"])]
+              == [1, 1], g["seen"])
+    try:
+        harness.run(path, frames=60, drive=drive)
+    finally:
+        shutil.rmtree(os.path.dirname(path))
 
 
 def test_rumble():

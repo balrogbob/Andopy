@@ -30,7 +30,7 @@ from procibattle.hud import (CROSSHAIRS, STATUS, Cooldown, DamageArcs, DamageNum
 __all__ = ["crosshair", "hit_marker", "compass", "radar", "gauge", "bar", "damage_arcs", "marker", "project",
            "damage_numbers", "cooldown", "feed", "keycap", "status_icons", "text", "DamageNumbers", "GhostBar",
            "DamageArcs", "Spread", "Feed", "Cooldown", "compass_marks", "radar_blips", "edge_marker",
-           "heading_name", "CROSSHAIRS", "STATUS"]
+           "heading_name", "wrapped", "flow", "CROSSHAIRS", "STATUS"]
 
 _INK = (14, 16, 20)
 
@@ -306,10 +306,34 @@ def cooldown(dl, rect, fraction, ready_flash=0.0):
         dl.add_rect((x0, y0), (x1, y1), col((255, 240, 180), ready_flash), 6.0, thickness=3.0)
 
 
-def feed(dl, pos, lines, size=16.0, align="right", gap=4.0):
-    """A Feed's lines stacked down from pos (its top-right corner with align="right"), fading out."""
+def wrapped(s, width, size=None):
+    """s in lines no wider than width at a text size (a word too long for it has a line to itself)."""
+    im = _imgui()
+    k = (size or im.get_font_size()) / max(1.0, im.get_font_size())
+    out = []
+    for word in s.split(" "):
+        if out and im.calc_text_size(f"{out[-1]} {word}")[0] * k <= width:
+            out[-1] += f" {word}"
+        else:
+            out.append(word)
+    return out
+
+
+def flow(width):
+    """Before each button of a row after the first: keeps to the row if one this wide still fits in the window,
+    or starts another, so that a row of buttons is all there on a narrow screen too."""
+    im = _imgui()
+    end = im.get_item_rect_max()[0] + im.get_style().item_spacing[0] + width
+    if end <= im.get_window_pos()[0] + im.get_window_width() - im.get_style().window_padding[0]:
+        im.same_line()
+
+
+def feed(dl, pos, lines, size=16.0, align="right", gap=4.0, width=None):
+    """A Feed's lines stacked down from pos (its top-right corner with align="right"), fading out; those wider
+    than width (if given) go on to another line."""
     x, y = pos
-    for s, c, _icon, alpha, slide in lines.view():
+    shown = [(part, *rest) for s, *rest in lines.view() for part in (wrapped(s, width, size) if width else [s])]
+    for s, c, _icon, alpha, slide in shown:
         im = _imgui()
         w = im.calc_text_size(s)[0] * size / max(1.0, im.get_font_size())
         off = (1 - slide) * 40

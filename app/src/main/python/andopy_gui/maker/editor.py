@@ -547,12 +547,10 @@ class Editor:
             self.save()
         for name, ready, fn in (("Undo", self.history.back, self.undo), ("Redo", self.history.ahead, self.redo)):
             imgui.same_line()
-            if not ready:
-                imgui.begin_disabled()
+            imgui.begin_disabled(not ready)          # (the history itself: undoing its last step empties it)
             if imgui.button(name):
                 fn()
-            if not ready:
-                imgui.end_disabled()
+            imgui.end_disabled()
         imgui.same_line()
         if imgui.button("Play here" if self.map_side is not None else "Play level"):
             self.play(self.k, here=True)
@@ -857,9 +855,8 @@ class Editor:
         changed, fixed = imgui.checkbox("Set the temperature", not auto_t)
         if changed:
             env["temp"] = 0.0 if fixed else "auto"
-        if not auto_t or (changed and fixed):
-            _, t = imgui.slider_float("Air (C)", float(env.get("temp") or 0.0), -60.0, 70.0, "%.0f")
-            env["temp"] = t
+        if fixed:
+            _, env["temp"] = imgui.slider_float("Air (C)", float(env["temp"]), -60.0, 70.0, "%.0f")
         _, env["surface"] = _combo("Snow and ice", env.get("surface", "auto"), CLIMATE,
                                    ["Auto (when cold or wet)", "Always", "Never"])
         _, env["hazards"] = _combo("Cold and heat", env.get("hazards", "auto"), CLIMATE,

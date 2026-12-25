@@ -3110,6 +3110,140 @@ def test_saves():
     check("history: a new change ends redo", not h.redo(d) and d["title"] == "c")
 
 
+def test_editor_climate():
+    """The level's air temperature set by hand, and let go again: ticking the box on, then off."""
+    from andopy_gui import imgui
+    seen = {}
+
+    def tick(want):
+        def go(view, g):
+            ed, real = g["app"].editor, imgui.checkbox
+
+            def checkbox(label, on, *a):
+                real(label, on, *a)
+                return (label == "Set the temperature" and on != want, want if "temperature" in label else on)
+            imgui.checkbox = checkbox
+            try:
+                ed.ui.new_frame(types.SimpleNamespace(width=1000, height=620, dt=0.03, time=0.0, scale=1.0))
+                imgui.begin("Level again")
+                ed.level_tab()
+                imgui.end()
+                ed.ui.render()
+            finally:
+                imgui.checkbox = real
+            seen[want] = ed.spec["environment"]["temp"]
+        return go
+    harness.run(program("climate.py", EDIT % {"games": os.path.join(WORK, "climate")}), frames=130, size=(1000, 620),
+                script={5: [lambda view, g: g["app"].open("climate", "crypt")], 100: [tick(True)], 110: [tick(False)]})
+    check("editor: the temperature is set, and goes back to auto", seen == {True: 0.0, False: "auto"}, seen)
+
+
+def press(view, label):
+    """Presses the ImGui button of that name in the next frame that has one."""
+    from andopy_gui import imgui
+    real = imgui.button
+
+    def button(text, *a, **kw):
+        real(text, *a, **kw)
+        if str(text).split("##")[0] != label:
+            return False
+        imgui.button = real
+        return True
+    imgui.button = button
+
+
+def test_pause_3d():
+    """A 3D or space game of its own pauses on Esc, the II button and a gamepad's Start, stands still, goes on the
+    same way, and is left for its title screen, where Continue goes on from there. The editor's plays stop on Esc."""
+    for name in ("crypt", "skirmish", "hollowstar"):
+        seen = {}
+
+        def play(view, g):
+            game = g["game"]
+
+            def wait(n):
+                for _ in range(n):
+                    yield
+
+            def into(game):
+                for _ in range(600):
+                    if game.state == "play":
+                        return
+                    yield
+                raise TimeoutError(name)
+
+            def still():
+                t = game.time
+                yield from wait(3)
+                return game.pause.on and game.time == t
+            if name == "hollowstar":
+                yield from into(game)
+            else:
+                game.start_level(0)
+                yield from into(game)
+            ctl = game.keys
+            ctl.set_mode("mouse", save_it=False)
+            t = game.time
+            yield from wait(4)
+            seen["runs"] = game.time > t
+            harness.key(view, "Escape")
+            yield from wait(2)
+            seen["Esc"] = yield from still()
+            harness.key(view, "Escape")
+            yield from wait(3)
+            seen["Esc"] = seen["Esc"] and not game.pause.on
+            ctl.set_mode("touch", save_it=False)
+            yield from wait(2)
+            x0, y0, x1, y1 = game.pause.button.rect()
+            harness.touch(view, "down", (x0 + x1) / 2, (y0 + y1) / 2)
+            yield
+            harness.touch(view, "up", (x0 + x1) / 2, (y0 + y1) / 2)
+            yield
+            seen["II"] = yield from still()
+            yield "paused.png"
+            press(view, "Resume")
+            yield from wait(2)
+            seen["II"] = seen["II"] and not game.pause.on
+            yield "play.png"
+            harness.pad(view, "axes", {"lx": 0.45})
+            yield from wait(3)
+            harness.pad(view, "axes", {})
+            yield from wait(2)
+            for a in ("down", "up"):
+                harness.pad(view, a, "start")
+                yield from wait(3)
+            seen["Start"] = yield from still()
+            harness.pad(view, "gone")
+            game.player.gold = 77
+            press(view, "Leave the game")
+            yield from wait(4)
+            seen["left"] = game.state == "title" and not game.pause.on
+            press(view, "Continue")
+            yield from wait(2)
+            yield from into(game)
+            seen["back"] = game.player.gold == 77
+            seen["buttons"] = sum(getattr(o, "name", "") == "pause" for lst in (
+                game.pad._first, game.pad._regions, game.pad._last) for o in lst) == 1
+        want = [None]
+
+        class Shots(dict):
+            def __contains__(self, n):
+                self.now, want[0] = want[0], None
+                return self.now is not None
+
+            def __getitem__(self, n):
+                return shot(f"maker_{name}_{self.now}")
+
+        def drive(view, g):
+            for w in play(view, g):
+                want[0] = w
+                yield
+        os.makedirs(os.path.join(WORK, "pause"), exist_ok=True)
+        harness.run(program(f"pause_{name}.py", SAVED % {"work": os.path.join(WORK, "pause"), "name": name}),
+                    frames=2500, size=(960, 540), drive=drive, save=Shots(any=1))
+        check(f"{name}: pauses, goes on, leaves and comes back", len(seen) == 7 and all(seen.values()), seen)
+
+
 def test_saves_3d():
     """The first-person crypt, saved in mid-level: the player, foes, chests, doors, drops and what a script keeps."""
     folder = os.path.join(WORK, "saved_crypt")
@@ -3357,17 +3491,28 @@ def test_undo():
         seen["redone"] = len(ed.spec["entities"]) == seen["n"] + 1 and list(ed.spec["entities"][-1]["pos"]) == \
             seen["at"]
 
+    def last(view, g):                      # its last step, by the button: which empties the history as it's drawn
+        ed = g["app"].editor
+        seen["steps"] = len(ed.history.back)
+        press(view, "Undo")
+
+    def lasted(view, g):
+        ed = g["app"].editor
+        seen["last"] = seen["steps"] == 1 and not ed.history.back and len(ed.spec["entities"]) == seen["n"]
+
     z = [("keydown", "Control_L"), ("keydown", "z")], [("keyup", "z"), ("keyup", "Control_L")]
     y = [("keydown", "Control_L"), ("keydown", "y")], [("keyup", "y"), ("keyup", "Control_L")]
     harness.run(program("undo.py", EDIT % {"games": os.path.join(WORK, "undo")}), frames=230, size=(1000, 620),
                 script={5: [start], 100: [edit], 120: [move], 140: [level], 160: [back], 170: z[0], 172: z[1],
-                        176: [keys], 180: z[0], 182: z[1], 200: [twice], 204: y[0], 206: y[1], 212: [redone]},
+                        176: [keys], 180: z[0], 182: z[1], 200: [twice], 204: y[0], 206: y[1], 212: [redone],
+                        214: [last], 218: [lasted]},
                 save={225: shot("maker_undo.png")})
     check("undo: opening a game is no step", seen.get("none"), seen)
     check("undo: each change is a step", (seen.get("added"), seen.get("moved"), seen.get("level")) == (1, 2, 3), seen)
     check("undo: a level added goes, and the one before shows", seen.get("shown"), seen)
     check("undo: Ctrl+Z puts back a move, then an added thing", seen.get("back") and seen.get("gone"), seen)
     check("undo: Ctrl+Y does it again", seen.get("redone"), seen)
+    check("undo: the button takes the last step back", seen.get("last"), seen)
 
     side = {}
 

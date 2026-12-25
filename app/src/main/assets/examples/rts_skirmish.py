@@ -14,12 +14,13 @@ Drag the map to scroll, pinch (or the +/- buttons, or the mouse wheel's keys + a
 Tap a unit to select it, tap the ground to move there and an enemy to attack it. "Box" lets the next
 drag select everything inside it; "Army" selects every unit you have. Train units from the panel, and
 build refineries (more income) and gun turrets near your base. Destroy the enemy HQ to win.
+II (P or Esc; Start on a gamepad) pauses, and the first screen says how rich and how bold the enemy is.
 """
 import math
 import random
 
 import numpy as np
-from andopy_gui import awards, controls, gl, imgui, procgen, rumble, scene, talk, touch
+from andopy_gui import awards, controls, gl, hud as hudkit, imgui, pausing, procgen, rumble, scene, talk, touch
 from procibattle import adaptive, voices
 from procibattle import arena as arenas
 from procibattle import ui as hud_art
@@ -47,6 +48,9 @@ BUILDINGS = {
     "refinery": dict(hp=550, radius=8.0, income=5.0, cost=600, label="Refinery"),
     "gun_turret": dict(hp=420, radius=3.0, range=24, dmg=20, cool=1.3, cost=450, label="Gun turret"),
 }
+HARD = {  # their income against yours; how many units their first attack waits for, and how many more each after it;
+          # the seconds before the first, and between them (0: whenever they're ready, with all they have)
+    "Easy": (0.65, 4, 2, 100, 60), "Normal": (1.0, 5, 2, 40, 0), "Hard": (1.35, 5, 1, 0, 0)}
 LAYOUT = {"hq": (0, 0), "barracks": (16, -14), "factory": (-18, -4), "refinery": (2, 20),
           "gun_turret": (24, 4)}  # where each starts, from the home corner toward the middle
 WEATHERS = ["clear", "clear", "drizzle", "rain", "snow", "fog", "autumn"]
@@ -84,6 +88,7 @@ fingers = {}
 world = {}
 radio = talk.Radio(gap=6.0, priority={"wave": 4, "razed": 4, "destroyed": 2, "credits": 1})
 radio_mode = ["voices"]
+hard = ["Normal"]
 
 
 # --------------------------------------------------------------------------- the world
@@ -161,7 +166,7 @@ def new_game(seed, kind="field"):
                                                                "red": toward_middle("red", 14, 14)},
                  target=list(toward_middle("blue", 10, 10)), zoom=80.0, weather=weather, fx=procgen.Effects(),
                  marks=procgen.Decals(["scorch", "tyre_tracks", "crack", "dirt"], seed, limit=250), wrecks=[],
-                 arena=arena, map=kind)
+                 arena=arena, map=kind, hard=hard[0])
     obstacles = []
     if arena is None:
         gpu["ground_tex"] = scene.Texture(ground_texture(np.random.default_rng(seed)), mipmaps=True, repeat=False)
@@ -488,8 +493,9 @@ def step(dt):
     w["time"] += dt
     w["msg_t"] -= dt
     for team in HOMES:  # income, and the training queues
-        w["credits"][team] += dt * sum(BUILDINGS[b["kind"]].get("income", 0) for b in alive(w["buildings"])
-                                       if b["team"] == team)
+        rich = HARD[w["hard"]][0] if team == "red" else 1.0
+        w["credits"][team] += dt * rich * sum(BUILDINGS[b["kind"]].get("income", 0) for b in alive(w["buildings"])
+                                              if b["team"] == team)
         q = w["queue"][team]
         if q:
             q[0]["left"] -= dt
@@ -639,12 +645,14 @@ def enemy_ai(dt):
     if w["credits"]["red"] >= UNITS[choice]["cost"] and len(w["queue"]["red"]) < 3:
         train("red", choice)
     idle = [u for u in alive(w["units"]) if u["team"] == "red" and u["goal"] is None and u["target"] is None]
-    if len(idle) >= 5 + 2 * w["wave"]:  # attack, aiming at whatever of ours is nearest their HQ
+    _, first, more, grace, rest = HARD[w["hard"]]
+    size = first + more * w["wave"]
+    if len(idle) >= size and w["time"] >= grace + rest * w["wave"]:     # attack whatever of ours is nearest their HQ
         mine = alive([b for b in w["buildings"] if b["team"] == "blue"])
         if mine:
             hx, hz = HOMES["red"]
             goal = min(mine, key=lambda b: math.hypot(b["pos"][0] - hx, b["pos"][2] - hz))
-            for u in idle:
+            for u in idle[:size] if rest else idle:
                 u["goal"], u["hunt"] = goal["pos"].copy(), True
             w["wave"] += 1
             CUPS.best("waves", w["wave"] - 1)                # those before this one are beaten off
@@ -835,8 +843,20 @@ def boxing():
 
 pad.on_touch(down=finger_down, move=finger_move, up=finger_up, name="map")
 ctl = controls.Controls(view, lock=False)   # with a mouse: left selects (drag a box), right orders, wheel zooms
-ctl.pads.bind({"x": ("mouse3", "Order"), "y": ("space", "Whole army")}, pointer=True)   # a gamepad's pointer
+ctl.pads.bind({"x": ("mouse3", "Order"), "y": ("space", "Whole army"),
+               "start": ("@pause", "Pause")}, pointer=True)   # a gamepad's pointer
 keys = ctl.held
+
+
+def how_to_play():
+    return ("Left click selects (drag a box), right click orders, the wheel zooms and WASD or the arrows scroll. Space "
+            "picks the whole army, P or Esc pauses." if ctl.mouse else
+            "Drag to scroll, pinch to zoom. Tap a unit to pick it, then the ground to move there or an enemy to "
+            "attack. \"Box\" lets the next drag pick everything inside it.")
+
+
+pause = pausing.Pause(ctl, area=(0.93, 0.36, 1.0, 0.46), how=how_to_play, leave="Leave the battle", awards=CUPS,
+                      lost="This battle will be over.")
 
 
 # --------------------------------------------------------------------------- drawing
@@ -918,7 +938,7 @@ def minimap_rect():
 
 def hud(f):
     w = world
-    dl = imgui.get_foreground_draw_list()
+    dl = pause.draw_list()
     for t in alive(w["units"]) + alive(w["buildings"]):  # health bars over anything damaged or selected
         if t["hp"] < t["max"] or any(t is s for s in w["selected"]):
             top = t["pos"] + (0, 2.6 if not t["building"] else 8.0, 0)
@@ -958,17 +978,17 @@ def hud(f):
     imgui.set_next_window_bg_alpha(0.7)
     imgui.begin("Command", None, imgui.WindowFlags_.no_decoration | imgui.WindowFlags_.no_move
                 | imgui.WindowFlags_.always_auto_resize)
-    size = (min(120.0, f.width / 7.6), 40 * pad.scale)
+    size = (max(84.0, min(120.0, f.width / 7.6)), 40 * pad.scale)
     for k, (kind, spec) in enumerate(UNITS.items()):
         if k:
-            imgui.same_line()
+            hudkit.flow(size[0])
         if imgui.button(f"{spec['label']}\n{spec['cost']}", size) and not train("blue", kind):
             say("Not enough credits" if w["credits"]["blue"] < spec["cost"] else f"You need a {spec['at']}")
             if w["credits"]["blue"] < spec["cost"]:
                 advise("credits", answer=True)
     for kind in ("refinery", "gun_turret"):
         spec = BUILDINGS[kind]
-        imgui.same_line()
+        hudkit.flow(size[0])
         if imgui.button(f"{spec['label']}\n{spec['cost']}", size):
             w["placing"] = None if w["placing"] == kind else kind
             if w["placing"]:
@@ -994,9 +1014,10 @@ def hud(f):
     imgui.same_line()
     if imgui.button(" - "):
         w["zoom"] = min(160.0, w["zoom"] * 1.25)
-    imgui.same_line()
-    note = f"{len(w['selected'])} selected   " if w["selected"] else ""
-    imgui.text(note + (w["msg"] if w["msg_t"] > 0 else ""))
+    note = (f"{len(w['selected'])} selected   " if w["selected"] else "") + (w["msg"] if w["msg_t"] > 0 else "")
+    if note:
+        hudkit.flow(imgui.calc_text_size(note)[0])
+        imgui.text_wrapped(note)
     imgui.end()
     radio.draw(f, (f.width / 2, 12), min(f.width * 0.5, 520))  # who's talking on the radio, and what
     if w["over"]:
@@ -1032,6 +1053,11 @@ def map_menu(f):
             start_battle(kind)
     if imgui.button("Surprise me", size):
         start_battle("random")
+    imgui.text("The enemy:")
+    for name in HARD:
+        imgui.same_line()
+        if imgui.radio_button(name, hard[0] == name):
+            hard[0] = name
     imgui.text("Radio:")
     for k, name in enumerate(RADIO_MODES):
         imgui.same_line()
@@ -1039,15 +1065,15 @@ def map_menu(f):
             radio_mode[0] = name
     controls.option(ctl)
     CUPS.menu(44 * pad.scale)
-    if ctl.mouse:
-        imgui.text_disabled("Left click selects (drag a box), right click orders,\n"
-                            "the wheel zooms and WASD or the arrows scroll.")
+    imgui.push_text_wrap_pos(size[0] * 1.6)
+    imgui.text_disabled(how_to_play())
+    imgui.pop_text_wrap_pos()
     imgui.end()
     ui.render()
 
 
 def draw(f):
-    ctl.update(playing="loader" in gpu and not world.get("over"))
+    ctl.update(playing="loader" in gpu and not world.get("over") and not pause.on)
     try:
         frame(f)
     finally:
@@ -1074,13 +1100,16 @@ def frame(f):
     world["zoom"] = min(160.0, max(30.0, world["zoom"] * (1 + zoom * dt)))
     if ctl.wheel and not ui.wants_mouse:                # the wheel zooms; a right click orders
         world["zoom"] = min(160.0, max(30.0, world["zoom"] / 1.15 ** ctl.wheel))
-    if ctl.tap(3) and not ui.wants_mouse and not world["over"]:
+    paused = not world["over"] and pause.step()
+    if ctl.tap(3) and not ui.wants_mouse and not world["over"] and not paused:
         tap(*ctl.pointer, order=True)
-    if not world["over"]:
+    if not world["over"] and not paused:
         step(dt)
     draw_world(f)
     ui.new_frame(f)
     hud(f)
+    if not world["over"] and pause.window(f) == "leave":
+        gpu.pop("loader", None)
     ui.render()
 
 

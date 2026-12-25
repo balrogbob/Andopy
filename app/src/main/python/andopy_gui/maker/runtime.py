@@ -32,7 +32,7 @@ import traceback
 
 import numpy as np
 
-from andopy_gui import awards, controls, imgui, procgen, saves, scene
+from andopy_gui import awards, controls, imgui, pausing, procgen, saves, scene
 from procibattle import shields
 from andopy_gui.maker import activities as work
 from andopy_gui.maker import climate as clim
@@ -276,6 +276,36 @@ class Game(awards.Host):
         self._texel = None                   # (level, look, maker.texel.TexelView) while the look is texel
         self.cups = saving.awards_for(project, editor)   # the achievements
         self.saved = saving.Keeper(self)     # maker.saving: autosaves, and Continue on the title screen
+        if getattr(self, "pause", None) is not None:
+            self.pause.release()
+        self.pause = None                    # andopy_gui.pausing: a game of its own can be paused (Esc, II, Start);
+        if not editor:                       # in the editor and aboard ships, Esc stops it instead
+            self.pause = pausing.Pause(
+                self.keys, keys=("escape",), how=self._how, leave="Leave the game", awards=self.cups,
+                lost=lambda: "" if self.saved.slot is not None else "It isn't saved: you'd start from the beginning.")
+
+    def _how(self):
+        return self.mode.mouse_help if self.keys.mouse and self.mode.mouse_help else self.mode.help
+
+    @property
+    def busy(self):
+        """Whether a window has the player: talk, a shop, the bag, the map, a shipyard."""
+        return (self.talking is not None or self.shop is not None or self.bag_open or self.map2d.on
+                or self.ships.yard is not None or self.ships.designer is not None)
+
+    @property
+    def halted(self):
+        """Whether play stands still: paused (friends playing together don't wait)."""
+        return self.pause is not None and self.pause.on and not self.company.on
+
+    def _pause_window(self, f):
+        if self.pause is None or self.state != "play" or self.busy or not self.player.alive:
+            return
+        if self.pause.window(f) == "leave":
+            self.saved.save()
+            if self.company.party is not None:
+                self.company.party.leave()
+            self.again()
 
     @property
     def party(self):
@@ -1193,7 +1223,7 @@ class Game(awards.Host):
         p = self.player
         if self.map2d.on:
             self._safe(self.map2d.draw, f)
-        dl = imgui.get_foreground_draw_list()
+        dl = self.pause.draw_list() if self.pause is not None else imgui.get_foreground_draw_list()
         air = self.climate or self.block_ice
         if air is not None and self.project.mode != "commander":
             air.overlay(f, dl, imgui, p)
@@ -1424,7 +1454,7 @@ class Game(awards.Host):
             self._centred(f, self.project.title)
             if self.project.data.get("about"):
                 imgui.text_wrapped(self.project.data["about"])
-            imgui.text_wrapped(self.mode.mouse_help if self.keys.mouse and self.mode.mouse_help else self.mode.help)
+            imgui.text_wrapped(self._how())
             controls.option(self.keys)
             self.cups.menu()
             pick = saves.menu(self.saved.slot)
@@ -1466,9 +1496,12 @@ class Game(awards.Host):
             return False
         self.company.listen()
         self.keys.pads.bind(self.mode.pad, pointer=self.mode.pad_pointer)
-        self.keys.update(playing=self.state == "play" and self.player.alive and self.talking is None
-                         and self.shop is None and not self.bag_open and not self.map2d.on and self.ships.yard is None
-                         and self.ships.designer is None)
+        playing = self.state == "play" and self.player.alive
+        if self.pause is not None and self.pause.on and not playing:
+            self.pause.close()                 # (a level's end, or a blow, while friends play on)
+        self.keys.update(playing=playing and not self.busy and not (self.pause is not None and self.pause.on))
+        if self.pause is not None and playing:
+            self.pause.step(not self.busy)
         if self.map2d.on and self.state == "play" and self.talking is None and self.shop is None and not self.bag_open:
             self.keys.pads.playing = True      # walking the 2D map (which leaves the mouse free)
         if self.state == "lobby":
@@ -1489,7 +1522,7 @@ class Game(awards.Host):
                 self.keys.end_frame()
                 return True
         dt = min(f.dt, 0.05)
-        if self.state == "play" and not self.company.waiting:
+        if self.state == "play" and not self.company.waiting and not self.halted:
             self.step(dt)
             self.saved.step(dt)
         if self.state == "title":
@@ -1502,6 +1535,7 @@ class Game(awards.Host):
         if self.level is not None and self.state in ("play", "cleared", "dead", "won"):
             self.hud(f)
         self._screens(f)
+        self._pause_window(f)
         self.keys.hint(f)
         self.ui.render()
         if self.ships.yard is not None and self.keys.tap("escape"):
@@ -1522,6 +1556,8 @@ class Game(awards.Host):
         self.stop_sounds()
         if self.company.party is not None:
             self.company.party.leave()
+        if self.pause is not None:
+            self.pause.release()
         self.keys.pads.bind(None)
         self.keys.update(playing=False)        # frees a locked mouse (back to the editor)
         self.keys.lock_wanted = False

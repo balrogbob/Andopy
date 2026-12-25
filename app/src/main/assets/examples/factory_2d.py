@@ -11,7 +11,7 @@ procgen.Sheet2D.
 """
 import math
 
-from andopy_gui import awards, controls, gl, imgui, procgen, rumble, scene, touch
+from andopy_gui import awards, controls, gl, imgui, procgen, rumble, saves, scene, touch
 from procibattle import factory as F
 from procibattle import work
 
@@ -43,7 +43,8 @@ ui = imgui.Renderer(view)
 pad = touch.layer(view)
 gpu = {}
 game = {"zoom": 1.25, "scroll": [-5.5, -1.0], "tool": "belt", "dir": F.EAST, "picked": None, "hover": None,
-        "t": 0.0, "note": ""}
+        "t": 0.0, "note": "", "afresh": False}
+slot, auto = saves.Slot("factory_2d"), saves.Auto(20.0)     # the works, kept as you build
 
 
 # --------------------------------------------------------------------------- the works
@@ -81,7 +82,8 @@ def sheet_steps():
     yield len(names) / (len(names) + 1), "Drawing the icons"
     icons, where = work.icon_sheet(24)
     gpu["icons"] = (procgen.image_texture(icons), where, icons.shape[1], icons.shape[0])
-    game["works"] = new_works()
+    old = slot.read()
+    game["works"] = F.Factory.from_dict(old) if old else new_works()
 
 
 # --------------------------------------------------------------------------- the map on screen
@@ -285,6 +287,17 @@ def panels(f):
     imgui.text_wrapped(F.PIECES[tool][3] if tool in F.PIECES else "rides the rails, loading and unloading at the ends")
     if game["note"]:
         imgui.text_disabled(game["note"])
+    if not game["afresh"]:
+        game["afresh"] = imgui.button("Start afresh")
+    else:
+        imgui.text("Clear all this away?")
+        if imgui.button("Keep it"):
+            game["afresh"] = False
+        imgui.same_line()
+        if imgui.button("Clear it"):
+            slot.clear()
+            game.update(works=new_works(), picked=None, afresh=False, note="A new works")
+            fw = game["works"]
     imgui.separator()
     made = ", ".join(f"{n} {k.replace('_', ' ')}" for k, n in sorted(fw.made.items())) or "nothing yet"
     imgui.text_wrapped(f"Made: {made}")
@@ -330,6 +343,8 @@ def draw(f):
     dt = min(f.dt, 0.05)
     game["t"] += dt
     game["works"].step(dt)
+    if auto.due(dt):
+        slot.write(game["works"].to_dict())
     made = sum(game["works"].made.values())
     if made:
         CUPS.unlock("bar")
@@ -357,4 +372,8 @@ def draw(f):
     ctl.end_frame()
 
 
-gl.run(view, draw)
+try:
+    gl.run(view, draw)
+finally:
+    if "works" in game:             # the window closed
+        slot.write(game["works"].to_dict())

@@ -752,6 +752,10 @@ keeps anywhere else (a module's variables) needs `on_save` and `on_load`. In a g
 (None without a save), `slot.clear()`, and `saves.menu(slot)` in a title window, which returns "continue",
 "new" or None.
 
+Run on its own, a 3D or space game pauses on Esc, the II button or a gamepad's Start (`game.pause`,
+`andopy_gui.pausing`; None in the editor, where Esc stops the play). Scripts' `update` isn't called while it's
+paused; friends playing together don't wait.
+
 Behaviour hooks: `start()`, `update(dt)`, `use(by)`, `touched(by)`, `hurt(amount, by)`, `died()`. Their
 fields are `game`, `id`, `name`, `kind`, `props` (a copy), `pos` (numpy), `yaw`, `health`, `alive`,
 `visible`, `clip` and `team`. Their helpers are:

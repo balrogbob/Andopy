@@ -11,7 +11,7 @@ force that takes the blows (they burst on it in blue flame) until it breaks or f
 come back. The bag opens your inventory. Keys: WASD to walk, Q/E to turn the camera, space to attack, F to
 talk, R for the ward, I for the bag, J for the journal. With keyboard and mouse (on the menu: Chromebooks and
 PCs) the mouse turns the camera, the left button attacks, the right button talks and the middle one casts the
-ward; Esc frees the mouse.
+ward. II (P or Esc; Start on a gamepad) pauses.
 
 Talk to the guard by the well for the quest; the merchant sells potions, the smith sharpens your weapon,
 the priest heals you (and has a task of his own, down in the crypt), and the innkeeper of the tavern north of
@@ -39,7 +39,7 @@ import math
 import random
 
 import numpy as np
-from andopy_gui import awards, companion, controls, gl, imgui, procgen, rumble, saves, scene, talk, touch
+from andopy_gui import awards, companion, controls, gl, imgui, pausing, procgen, rumble, saves, scene, talk, touch
 import andopy_texel as tx
 from procibattle import encounters, rpg, shields, story, voices, work
 
@@ -231,8 +231,15 @@ look = pad.drag((0.45, 0.1, 1, 1))
 cam = scene.Camera(fov=60, near=0.2, far=300)
 ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse turns the camera, locked in play)
 ctl.pads.bind({"rt": ("@attack", "Attack"), "x": ("@attack", ""), "a": ("@talk", "Talk"), "b": ("@ward", "Ward"),
-               "y": ("i", "Bag"), "select": ("j", "Journal"), "start": ("i", "")})     # a gamepad's buttons
+               "y": ("i", "Bag"), "select": ("j", "Journal"), "start": ("@pause", "Pause")})     # a gamepad's buttons
 keys, tapped = ctl.held, ctl.tapped  # keys held now; keys pressed since the last frame
+pause = pausing.Pause(
+    ctl, area=(0.91, 0.27, 1.0, 0.37), leave="Leave Thornbury",
+    how=lambda: ("WASD moves, the mouse looks. Left button (or space) attacks, right button (or F) talks and uses, "
+                 "middle button (or R) raises a ward. I opens the bag, J the journal, P or Esc pauses."
+                 if ctl.mouse else
+                 "Left thumb moves, right thumb looks. ATTACK, TALK and WARD are on the right; Bag and Journal are "
+                 "at the top, II pauses.") + " The game is saved as you go.")
 gpu = {}
 bubbles = procgen.Shields()  # draws the ward (its GL parts are made the first time it's drawn)
 game = {"state": "menu", "choice": 0, "voices": 0, "look": 0, "blocky": False, "time": 0.0, "npcs": [], "bandits": [],
@@ -2106,7 +2113,7 @@ def draw_world(f, hero):
 
 def hud(f):
     s = game
-    dl = imgui.get_foreground_draw_list()
+    dl = pause.draw_list()
     if s["hurt"] > 0:
         dl.add_rect_filled((0, 0), (f.width, f.height), imgui.color_u32(0.8, 0, 0, s["hurt"]))
     near = s["near"][0] if isinstance(s["near"], tuple) else s["near"]
@@ -2180,7 +2187,7 @@ def menu(f):
     names = list(CLASSES)
     cls = names[s["choice"]]
     imgui.set_next_window_pos((20, f.height / 2), imgui.Cond_.always, (0, 0.5))
-    imgui.set_next_window_size((min(360.0, f.width * 0.45), 0))
+    imgui.set_next_window_size((min(360.0, f.width * (0.45 if f.width > f.height else 0.9)), 0))
     imgui.begin("Thornbury", None, imgui.WindowFlags_.no_collapse | imgui.WindowFlags_.no_resize
                 | imgui.WindowFlags_.no_move)
     imgui.text_wrapped("Bandits have robbed the village of Thornbury. Who will help?")
@@ -2220,8 +2227,9 @@ def draw(f):
     dt = min(f.dt, 0.05)
     game["time"] += dt
     s = game
-    ctl.update(playing=s["state"] != "menu" and s.get("talking") is None and not s.get("shop") and not s.get("bag")
-               and not s.get("journal") and not s["box"].open_now)
+    free = (s["state"] != "menu" and s.get("talking") is None and not s.get("shop") and not s.get("bag")
+            and not s.get("journal") and not s["box"].open_now)
+    ctl.update(playing=free and not pause.on)
     gpu["music"].update()
     gpu["fx"].step(dt)
     s = game
@@ -2229,7 +2237,8 @@ def draw(f):
         place_camera(np.array([-1.2, 1.1, 6.0]), 20 + math.sin(s["time"] * 0.3) * 25, 8, 4.5)
         draw_world(f, (list(CLASSES)[s["choice"]], (0.0, 0.0, 6.0), 0.0, "idle", s["time"], False))
     else:
-        step(dt)
+        if not pause.step(free):
+            step(dt)
         if auto.due(dt):
             save_game()
         if s["attack"] is not None:
@@ -2260,7 +2269,7 @@ def draw(f):
         menu(f)
     else:
         hud(f)
-        talk_box(f, dt)
+        talk_box(f, 0.0 if pause.on else dt)
         if game["shop"]:
             shop(f)
         if game["journal"]:  # the quests under way and done, objectives ticked off (andopy_gui.talk)
@@ -2268,6 +2277,11 @@ def draw(f):
             talk.journal(game["st"].journal, (f.width - w - 10, min(f.width, f.height) * 0.27 + 20), w, done=True)
         if game["bag"]:
             bag(f)
+        if free and pause.window(f) == "leave":
+            save_game()
+            if s["inside"]:
+                go_inside(None)
+            s["state"] = "menu"
     ctl.hint(f)
     ui.render()
     ctl.end_frame()  # taps and clicks are for the frame they came in

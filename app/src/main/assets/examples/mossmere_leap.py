@@ -12,7 +12,7 @@ II pauses. Keys: arrows or A/D to run, W/S or up/down to climb, space, Z or K to
 import math
 import random
 
-from andopy_gui import awards, controls, gl, imgui, procgen, rumble, scene, touch
+from andopy_gui import awards, controls, gl, imgui, procgen, rumble, saves, scene, touch
 from andopy_gui.jrpg2d import _cached
 from procibattle import platformer as P
 from procibattle.names import Names
@@ -128,6 +128,7 @@ class Game:
         self.movers = True
         self.autoplay = False               # the planner plays (the menu's Watch, and tests)
         self.lives, self.score = 3, 0
+        self.slot = saves.Slot("mossmere_leap")         # the journey: how far, and with what
         self.loader = None
         self.voices = {}
         self.msg, self.msg_t = "", 0.0
@@ -182,6 +183,19 @@ class Game:
         yield 1.0, "Ready"
         return out
 
+    def keep(self, stage, lives, score):
+        """Saves how far the journey has got (watching a run isn't one)."""
+        if not self.autoplay:
+            self.slot.write({"seed": self.seed, "movers": self.movers, "stage": stage, "lives": lives, "score": score},
+                            f"Stage {stage + 1}: {PLACE[THEMES[stage % len(THEMES)]]}, score {score:,}")
+
+    def go_on(self):
+        """Takes up the saved journey."""
+        d = self.slot.read()
+        if d:
+            self.seed, self.movers, self.lives, self.score = d["seed"], d["movers"], d["lives"], d["score"]
+        self.start(d["stage"] if d else 0)
+
     def begin(self, out):
         """Starts the level build() made."""
         self.__dict__.update(out)
@@ -204,6 +218,7 @@ class Game:
         self.spawn()
         self.state = "play"
         self.say(f"Stage {self.stage + 1}: {self.name}")
+        self.keep(self.stage, self.lives, self.score)
         self.voices = {"amb": procgen.play(AMBIENT[self.theme], 0.25, loop=True)}
 
     def spawn(self):
@@ -242,7 +257,7 @@ class Game:
 
     def step(self, dt):
         """Moves the level on dt seconds, in fixed ticks of the physics."""
-        if "p" in tapped or pause_btn.pressed:
+        if "p" in tapped or "escape" in tapped or pause_btn.pressed:
             self.paused_from, self.state = self.state, "paused"
             return
         self.msg_t -= dt
@@ -428,6 +443,7 @@ class Game:
         self.lives -= 1
         if self.lives < 0:
             self.state = "over"
+            self.keep(self.stage, 3, 0)          # the journey may go on from here, the score may not
             self.stop_sounds()
             self.sound("fail", 0.7)
             return
@@ -439,6 +455,7 @@ class Game:
         bonus = max(0, int(300 - self.level_t)) * 10
         self.time_bonus = bonus
         self.score += bonus + 500
+        self.keep(self.stage + 1, self.lives, self.score)
         if not self.autoplay:
             self.trophies()
         self.sound("level_up", 0.7)
@@ -652,14 +669,13 @@ class Game:
         _, self.stage = imgui.combo("start at stage", min(self.stage, 9), names)
         _, self.movers = imgui.checkbox("moving platforms", self.movers)
         imgui.text_wrapped("Arrows or A/D run, W/S climb, space jumps (hold it to go higher), P pauses. "
-                           "On a phone: the arrows on the left, JUMP on the right.")
+                           "On a phone: the arrows on the left, JUMP on the right. The journey is kept as you go.")
         controls.option(ctl)
         CUPS.menu()
-        go = imgui.button("Play", (-1, 48))
-        imgui.set_item_default_focus()        # (what a gamepad's A presses first)
-        if go:
+        pick = saves.menu(self.slot, "Play")
+        if pick:
             self.lives, self.score, self.autoplay = 3, 0, False
-            self.start()
+            self.go_on() if pick == "continue" else self.start()
         if imgui.button("Watch a run", (-1, 36)):
             self.lives, self.score, self.autoplay = 3, 0, True
             self.start()
@@ -705,7 +721,7 @@ class Game:
 
     def draw(self, f):
         ctl.update(playing=self.state == "play")
-        self.frame = f
+        self.frame, was = f, self.state
         dt = min(f.dt, 0.05)
         if self.state == "loading":
             if not self.loader.run():
@@ -722,8 +738,9 @@ class Game:
         if playing:
             self.draw_world(f, dt if self.state == "play" else 0.0)
             self.hud(f)
-        {"menu": self.menu, "paused": self.paused, "clear": self.cleared, "over": self.game_over}.get(
-            self.state, lambda f: None)(f)
+        if self.state == was:                   # (the key that opens a window doesn't shut it too)
+            {"menu": self.menu, "paused": self.paused, "clear": self.cleared, "over": self.game_over}.get(
+                self.state, lambda f: None)(f)
         ui.render()
         ctl.end_frame()
 

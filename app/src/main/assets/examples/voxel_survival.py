@@ -16,7 +16,8 @@ Left thumb: move. Right thumb: look. Buttons on the right: JUMP, MINE (hold), PL
 pour a pail, trade with a villager), BAG (your bag and crafting). Tap the hotbar to pick what you hold.
 Keyboard: WASD to move, arrows to look, space to jump, F to mine, R to place, T to use, E for the bag,
 1-9 for the hotbar. With keyboard and mouse (on the menu: Chromebooks and PCs) the mouse looks, the left button
-mines, the right places, the middle uses and the wheel picks from the hotbar; Esc frees the mouse.
+mines, the right places, the middle uses and the wheel picks from the hotbar. II (P or Esc; Start on a gamepad)
+pauses.
 """
 import io
 import math
@@ -25,7 +26,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import andopy_voxel as vx
-from andopy_gui import awards, controls, gl, imgui, procgen, rumble, saves, scene, touch
+from andopy_gui import awards, controls, gl, imgui, pausing, procgen, rumble, saves, scene, touch
 from andopy_gui.gl import gles as g
 from andopy_gui.maker import digging
 from procibattle import work
@@ -159,10 +160,21 @@ look = pad.drag((0.3, 0.12, 0.86, 0.84))
 cam = scene.Camera(fov=70, near=0.05, far=90)
 ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse looks, locked to the view in play)
 ctl.pads.bind({"rt": ("@mine", "Mine"), "lt": ("@place", "Place"), "a": ("@jump", "Jump"), "x": ("@use", "Use"),
-               "y": ("@bag", "Bag"), "lb": ("wheel_up", ""), "rb": ("wheel_down", "Next item")},
+               "y": ("@bag", "Bag"), "lb": ("wheel_up", ""), "rb": ("wheel_down", "Next item"),
+               "start": ("@pause", "Pause")},
               menus={"y": "e"})         # a gamepad: the sticks move and look
 keys, tapped = ctl.held, ctl.tapped
 
+
+def how_to_play():
+    return ("Left thumb moves, right thumb looks; JUMP, MINE, PLACE, USE and BAG are on the right, II pauses. "
+            "Keys: WASD, arrows, space, F mine, R place, T use, E bag, 1-9, P pause." if not ctl.mouse else
+            "WASD moves, the mouse looks, space jumps. Left button mines, right places, middle (or "
+            "T) uses, the wheel or 1-9 picks; E opens the bag, P or Esc pauses.")
+
+
+pause = pausing.Pause(ctl, area=(0.90, 0.15, 1.0, 0.25), how=how_to_play, leave="Leave the world",
+                      more=lambda: imgui.text_wrapped("The world is saved as you go, and as you leave."))
 menu = {"seed": random.randrange(10000)}
 gpu = {"models": {}, "mobs": {}, "icons": {}}
 game = {"state": "menu"}
@@ -1221,7 +1233,7 @@ def slot_button(i, size=44):
 def hud(f):
     s = game
     w, h = f.width, f.height
-    dl = imgui.get_foreground_draw_list()
+    dl = pause.draw_list()
     if s["hurt"] > 0:
         dl.add_rect_filled((0, 0), (w, h), imgui.color_u32(0.8, 0, 0, s["hurt"] * 0.8))
     if game["world"].block(*(int(math.floor(c)) for c in eye())).fluid == "water":
@@ -1376,7 +1388,8 @@ def draw(f):
     gpu["frame"] = f
     dt = min(f.dt, 0.05)
     state = game["state"]
-    ctl.update(playing=state == "play" and not game.get("bag") and game.get("trade") is None)
+    free = not game.get("bag") and game.get("trade") is None
+    ctl.update(playing=state == "play" and free and not pause.on)
     if state == "loading":
         loader = game["loader"]   # held here: the world's build replaces game's contents (loader too)
         if not loader.run() and game["state"] == "loading":
@@ -1385,7 +1398,8 @@ def draw(f):
             return
         state = game["state"]
     if state in ("play", "dead"):
-        step(dt)
+        if state == "dead" or not pause.step(free):
+            step(dt)
         if auto.due(dt):
             save_game()
         draw_world(f)
@@ -1398,6 +1412,9 @@ def draw(f):
             bag()
         elif game["trade"] is not None:
             trade()
+        elif free and pause.window(f) == "leave":      # (a bag shut this frame: the pause waits for the next)
+            save_game()
+            game["state"] = "menu"
     elif state == "dead":
         window("You died", 420)
         imgui.text_wrapped(game.get("why", ""))
@@ -1412,10 +1429,7 @@ def draw(f):
         _, menu["seed"] = imgui.input_int("world seed", menu["seed"])
         controls.option(ctl)
         CUPS.menu()
-        imgui.text_wrapped("Left thumb moves, right thumb looks; JUMP, MINE, PLACE, USE and BAG are on the right. "
-                           "Keys: WASD, arrows, space, F mine, R place, T use, E bag, 1-9." if not ctl.mouse else
-                           "WASD moves, the mouse looks, space jumps. Left button mines, right places, middle (or "
-                           "T) uses, the wheel or 1-9 picks; E opens the bag, Esc frees the mouse.")
+        imgui.text_wrapped(how_to_play())
         pick = saves.menu(slot, "Start")
         if pick:
             saved = slot.read() if pick == "continue" else None

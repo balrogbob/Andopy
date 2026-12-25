@@ -43,7 +43,8 @@ import math
 import random
 
 import numpy as np
-from andopy_gui import awards, controls, gl, imgui, procgen, rumble, scene, shipyard, talk, touch
+from andopy_gui import awards, controls, gl, hud, imgui, pausing, procgen, rumble, saves, scene, shipyard, talk
+from andopy_gui import touch
 from andopy_gui.maker.space_play import SpaceSky
 from procibattle import dominion as D
 from procibattle import shields, voices
@@ -218,18 +219,45 @@ class Dominion:
         view.master.bind("<KeyRelease>", lambda e: self.keys.discard(e.keysym.lower()))
         self.ctl = controls.Controls(view, lock=False)   # touch, or keyboard and mouse (the menu's choice)
         self.ctl.pads.bind({"x": ("mouse3", "Order"), "y": ("g", "Galaxy"), "select": ("p", "Planet"),
-                            "rb": ("r", "Research")}, pointer=True)       # a gamepad moves a pointer
+                            "rb": ("r", "Research"), "start": ("@pause", "Pause")},
+                           pointer=True)       # a gamepad moves a pointer
+        self.pause = pausing.Pause(self.ctl, area=(0.92, 0.0, 1.0, 0.1), keys=(), leave="Leave the galaxy",
+                                   awards=CUPS, how=self.how_to_play)
+        self.slot, self.saving = saves.Slot("galactic_dominion"), saves.Auto(30.0)
+
+    def how_to_play(self):
+        return (("Left click selects (drag a box round ships), right click orders, the wheel zooms." if self.ctl.mouse
+                 else "Tap a ship or a base to pick it, then where it should go. Drag to scroll, pinch to zoom.")
+                + " G shows the galaxy, R your research, P a planet up close. The game is saved as you go.")
 
     # ------------------------------------------------------------------ starting
+    def save(self):
+        """Saves the whole war, unless it's over."""
+        w = self.world
+        if w is not None and not w.over and self.state == "play":
+            self.slot.write({"world": saves.pack(w, "procibattle.dominion"), "race": self.race, "seed": self.seed},
+                            f"{the(w.player)}, {int(w.time) // 60} minutes")
+
+    def go_on(self):
+        """Takes up the saved war."""
+        d = self.slot.read()
+        if not d:
+            self.start()
+            return
+        self.race, self.seed = d["race"], d["seed"]
+        self.loader = procgen.Loader(self._load(None, saves.unpack(d["world"], "procibattle.dominion")),
+                                     "Galactic Dominion")
+        self.state = "loading"
+
     def start(self, seed=None):
         self.seed = random.randrange(1000) if seed is None else seed
         races = [self.race] + self.rival_races[:self.rivals]
         self.loader = procgen.Loader(self._load(races), "Galactic Dominion")
         self.state = "loading"
 
-    def _load(self, races):
+    def _load(self, races, w=None):
         yield 0.02, "Charting the four systems"
-        w = D.new_game(self.seed, races, player=0, difficulty=self.difficulty)
+        w = w or D.new_game(self.seed, races, player=0, difficulty=self.difficulty)
         yield 0.15, "The night sky"
         self.sky = SpaceSky("deep", self.seed % 7, 1024)
         steps = len(w.systems) * 2 + len(w.factions)
@@ -247,22 +275,20 @@ class Dominion:
                 self.models.get("space/warp_gate", "ring", g.seed % 4)
         for f in w.factions:
             k += 1
-            yield 0.2 + 0.7 * k / steps, f"The fleets of {the(f)}"
-            for spec in D.UNITS.values():
-                self.models.ref(f.look["ships"][spec["ship"]])
-            self.models.ref(f.look["orbitals"][D.BASE["orbital"]])
-            for b in D.BUILDINGS.values():
-                self.models.ref(f.look["orbitals"][b["orbital"]])
-            for kind in f.building_kinds():         # the planet view's buildings, in the race's style
-                for k in range(D.SLOTS):
-                    self.models.ref(D.surface_ref(f.race, kind, k))
+            refs = [f.look["ships"][spec["ship"]] for spec in D.UNITS.values()]
+            refs += [f.look["orbitals"][o] for o in [D.BASE["orbital"]] + [b["orbital"] for b in D.BUILDINGS.values()]]
+            refs += [D.surface_ref(f.race, kind, n) for kind in f.building_kinds()      # the planet view's buildings,
+                     for n in range(D.SLOTS)]                                           # in the race's style
+            for n, ref in enumerate(refs):
+                yield 0.2 + 0.7 * (k + n / len(refs)) / steps, f"The fleets of {the(f)}"
+                self.models.ref(ref)
         yield 1.0, "Ready"
         return w
 
     def begin(self, w):
         self.world = w
         me = w.player
-        home = me.bases()[0]
+        home = (me.bases() or me.bases(built=False) or w.systems[0].planets)[0]
         self.mode, self.sys = "system", home.system
         self.planet, self.plot, self.sites = None, None, {}
         self.centre = [home.pos[0] * 0.6, home.pos[1] * 0.6]
@@ -350,6 +376,10 @@ class Dominion:
         elif k in ("1", "2", "3", "4"):
             self.look_at(int(k) - 1)
         elif k == "escape":
+            if self.pause.on or not (self.sel or self.pick or self.plot or self.mode == "planet"):
+                if not self.pause.on and self.ctl.playing:      # nothing left to let go of
+                    self.pause.open()
+                return
             if self.mode == "planet" and self.plot is None:
                 self.mode = "system"
             self.sel, self.pick, self.plot = [], self.pick if self.mode == "planet" else None, None
@@ -558,6 +588,8 @@ class Dominion:
             return
         if not w.over:
             w.step(dt * self.speed)
+        elif self.slot.exists():
+            self.slot.clear()
         me = w.player
         for e in w.pop_events():
             kind, thing = e[0], e[1] if len(e) > 1 else None
@@ -727,7 +759,7 @@ class Dominion:
                 self.bubbles.draw(r, b, self.model_of(t)[1])
 
     def frame_(self, f):
-        self.ctl.update(playing=self.state == "play" and self.yard is None)
+        self.ctl.update(playing=self.state == "play" and self.yard is None and not self.pause.on)
         try:
             return self.frame_inner(f)
         finally:
@@ -765,17 +797,24 @@ class Dominion:
             if not self.yard.frame(f):
                 self.yard = None
             return True
-        self.mouse_step()
-        self.step(dt)
+        if self.world.over or not self.pause.step():
+            self.mouse_step()
+            self.step(dt)
+            self.fx.step(dt)
+            self.msg_t -= dt
+            if self.saving.due(dt):
+                self.save()
         self.radio.update(dt)
-        self.fx.step(dt)
-        self.msg_t -= dt
         if self.mode == "planet" and (self.planet is None or not self.world):
             self.mode = "system"
         {"galaxy": self.draw_galaxy, "planet": self.draw_planet}.get(self.mode, self.draw_system)(f)
         ui.new_frame(f)
         {"galaxy": self.galaxy_labels, "planet": self.planet_labels}.get(self.mode, self.system_labels)(f)
         self.hud(f)
+        if not self.world.over and self.pause.window(f) == "leave":
+            self.save()
+            self.radio.stop()
+            self.state, self.world = "menu", None
         ui.render()
         return True
 
@@ -840,10 +879,9 @@ class Dominion:
             imgui.text_disabled("Left click selects (drag a box round ships), right click orders, the wheel zooms.")
         imgui.separator()
         CUPS.menu(32 * pad.scale)
-        go = imgui.button("Begin", (-1, 44 * pad.scale))
-        imgui.set_item_default_focus()        # (what a gamepad's A presses first)
-        if go:
-            self.start()
+        pick = saves.menu(self.slot, "Begin", 44 * pad.scale)
+        if pick:
+            self.go_on() if pick == "continue" else self.start()
         imgui.end()
         ui.render()
 
@@ -1352,7 +1390,7 @@ class Dominion:
         imgui.set_next_window_bg_alpha(0.7)
         imgui.begin("##command", None, imgui.WindowFlags_.no_decoration | imgui.WindowFlags_.no_move
                     | imgui.WindowFlags_.always_auto_resize)
-        bsize = (min(150.0 * sc, f.width / 7.8), 40 * sc)
+        bsize = (max(96.0, min(150.0 * sc, f.width / 7.8)), 40 * sc)
         pick, sel = self.pick, [u for u in self.sel if u.alive]
         if self.mode == "planet":
             self.plot_panel(bsize)
@@ -1447,8 +1485,8 @@ class Dominion:
                 self.world.cancel(b)
         for k, kind in enumerate(me.unit_kinds() + list(me.designs)):
             spec = me.spec(kind)
-            if k % 7:
-                imgui.same_line()
+            if k:
+                hud.flow(bsize[0])
             a, e = me.cost(*spec["cost"])
             imgui.begin_disabled(not me.can_pay((a, e)) or len(b.queue) >= D.BASE["queue"])
             if imgui.button(f"{me.label_of(kind)}\n{a}a {e}e##train{kind}", bsize):
@@ -1461,7 +1499,7 @@ class Dominion:
                                   f"hull {int(spec['hp'] * me.traits['hp'])}, damage {spec['dps']:.0f}/s, "
                                   f"range {spec['range']:.0f}, speed {spec['speed']:.0f}, "
                                   f"{spec['time']:.0f} s to build")
-        imgui.same_line()
+        hud.flow(bsize[0])
         if imgui.button("Shipyard...", bsize):
             self.open_yard()
         if imgui.is_item_hovered():
@@ -1494,7 +1532,7 @@ class Dominion:
         for k, kind in enumerate(me.building_kinds()):
             spec = D.BUILDINGS[kind]
             if k:
-                imgui.same_line()
+                hud.flow(bsize[0])
             a, e = me.cost(*spec["cost"])
             imgui.begin_disabled(not me.can_pay((a, e)))
             if imgui.button(f"{spec['label']}\n{a}a {e}e##bld{kind}", bsize):
@@ -1527,4 +1565,7 @@ class Dominion:
 
 
 game = Dominion()
-gl.run(view, game.frame_)
+try:
+    gl.run(view, game.frame_)
+finally:
+    game.save()             # the window closed
