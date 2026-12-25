@@ -433,6 +433,11 @@ def test_village():
         seen["down"] = g["game"].state
         seen["errors"] = g["game"].scripts.errors
 
+    from andopy_gui.maker import entities
+    kid = {"asset": "characters/children", "variant": "village", "seed": 3}
+    check("village: whoever fights is grown up", entities.grown(kid).get("params") == {"age": "adult"})
+    guard = {"asset": "characters/fantasy", "variant": "guard", "seed": 3}
+    check("village: and grown-ups stay as they are", entities.grown(guard) is guard)
     play("village", 90, {20: [talk], 24: [gate], 28: [down]}, {80: shot("maker_village.png")})
     check("village: the captain gives the quest", seen.get("quest"), seen)
     check("village: the steps are barred until paid", seen.get("gated") == "play", seen)

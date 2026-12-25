@@ -74,7 +74,10 @@ NPCS = [  # name, archetype, where, clip
     ("Guard Hal", "guard", (4.0, 3.5), "idle"), ("Mira the merchant", "merchant", (8.5, -3.5), "wave"),
     ("Bram the smith", "blacksmith", (-14.0, 4.0), "work"), ("Father Olin", "cleric", (2.0, 16.0), "idle"),
     ("Tam", "peasant", (-6.0, -6.0), "walk"), ("Sella the beastkeeper", "archer", (30.0, 6.0), "idle"),
+    ("Wren", "child", (-13.0, 12.0), "skip"), ("Old Marrit", "elder", (-9.0, 10.0), "idle"),
 ]
+FOLK = {"child": ("characters/children", "village"), "elder": ("characters/elders", "village_elder")}
+STROLL = {"peasant": ("walk", 0.15, 1.4), "child": ("skip", 0.3, 2.4)}    # their clip, turns a second, metres a second
 YARD = np.array([33.0, 0.0, 0.0])                         # the beastkeeper's yard, by the barn
 PETS = {  # kind: name, seed, where in the yard, about
     "terrier": ("Pip", 2, (30.0, -3.0), "small, loud and afraid of nothing"),
@@ -114,11 +117,18 @@ VOICES = ["speak", "blip", "off"]  # the menu's choice: whole lines in Thornbury
 TONGUE = voices.Language(11, style="round")  # how Thornbury talks: the same words every visit
 CAST = {"Guard Hal": ("man", "calm"), "Father Olin": ("elder", "calm"), "Mira": ("woman", "happy"),
         "Bram": ("man", "angry"), "Tam": ("man", "calm"),
-        "Sella": ("woman", "calm")}  # speaker: kind of voice, and mood
+        "Sella": ("woman", "calm"), "Wren": ("child", "happy"),
+        "Old Marrit": ("elder", "calm")}  # speaker: kind of voice, and mood
 SMALL_TALK = ["Fine day for it. Mind the woods to the north-east.", "The mill's been quiet since the bandits came.",
               "Mira's potions taste of turnip, but they work.", "Bram says a sharp blade beats a strong arm.",
               "Wolves in the hills again. Stay on the trail.", "Sella's strider ate my hat. It was a good hat.",
               "There's a fine view from the lookout by the pond, and a quick way down."]
+CHATTER = {"child": ["Bet you can't catch me!", "I counted the ducks. There are nine. Or six.",
+                     "Pip can bark the whole alphabet, nearly.", "I'm going to climb the lookout when I'm bigger."],
+           "elder": ["I helped lay the first stones of that mill, you know.",
+                     "My knees say rain. They're right more often than the sky is.",
+                     "That child has run past me forty times today. I've been counting.",
+                     "The crypt was shut for good reason. Mind who you tell."]}
 # The talk of the people with something to say, as story.parse() reads it: lines ([if ...] only when the
 # conditions hold, the first that does), options (> [if ...] [do ...] text -> next node) and effects; {boss}
 # and {item} are filled in from the crypt's placement (State.vars). The quests themselves are in quests().
@@ -527,7 +537,8 @@ def character(kind, seed=1, extra=()):
         extra = (*extra, "mine", "plant", *MOVES)    # the hero works, swims, climbs, dives and rides
     key = ("char", kind, seed)
     if key not in gpu:
-        model = procgen.build("characters/fantasy", kind, seed=seed, style="stylized")
+        asset, variant = FOLK.get(kind, ("characters/fantasy", kind))
+        model = procgen.build(asset, variant, seed=seed, style="stylized")
         gpu[key] = procgen.Rig(model, clips=procgen.clips(model, ["idle", "walk", "run", "attack", "hit", "die",
                                                                   *extra]))
     return gpu[key]
@@ -601,7 +612,7 @@ def new_game(cls):
     game["npcs"] = [{"name": n, "kind": k, "pos": np.array([x, 0.0, z]), "yaw": 0.0, "clip": c, "t": 0.0,
                      "home": np.array([x, 0.0, z])} for n, k, (x, z), c in NPCS]
     for npc in game["npcs"]:
-        character(npc["kind"], 3, ["wave", "work"])
+        character(npc["kind"], 3, ["wave", "skip" if npc["kind"] == "child" else "work"])
     set_weather(0)
     st = story.State(story.Journal(quests()), gold=game["gold"], player=cls)
     st.vars.update(boss=slay_target(), item=relic()["item"]["name"])  # for {boss} and {item} in the talk
@@ -1469,20 +1480,21 @@ def step(dt):
             s["attack"] = None
     step_foes(dt)
     step_animals(dt)
-    # villagers: the peasant strolls; everyone faces you when you're near
+    # villagers: Tam strolls and Wren skips about; everyone faces you when you're near
     for npc in people():
         npc["t"] += dt
         v = s["pos"] - npc["pos"]
-        if npc["kind"] == "peasant" and flat(v) > 4:
-            a = npc["t"] * 0.15
+        if npc["kind"] in STROLL and flat(v) > 4:
+            clip, turn, pace = STROLL[npc["kind"]]
+            a = npc["t"] * turn
             goal = npc["home"] + (math.cos(a) * 7, 0, math.sin(a) * 4)
             w = goal - npc["pos"]
             if flat(w) > 0.1:
-                npc["pos"] = push_out(npc["pos"] + w / flat(w) * min(flat(w), 1.4 * dt), 0.4)
-                npc["yaw"], npc["clip"] = heading(w), "walk"
+                npc["pos"] = push_out(npc["pos"] + w / flat(w) * min(flat(w), pace * dt), 0.4)
+                npc["yaw"], npc["clip"] = heading(w), clip
         elif flat(v) < 6 and npc["kind"] != "patron":
             npc["yaw"] = turn_toward(npc["yaw"], heading(v), 200 * dt)
-            if npc["kind"] == "peasant":
+            if npc["kind"] in STROLL:
                 npc["clip"] = "idle"
     # doors and steps, the strongbox, the crypt's loot, then talking
     s["near"] = None
@@ -1712,7 +1724,8 @@ def talk_for(npc):
                          **({"do": ["shop"]} if o.get("action") == "open_shop" else {})) for o in node["options"]]
             nodes[nid] = dict({"text": node["text"]}, **({"options": opts} if opts else {}))
         return {"id": "innkeeper", "speaker": npc["name"], "start": "start", "nodes": nodes}
-    lines = npc["info"]["lines"]["rumours"] + npc["info"]["lines"]["idle"] if npc.get("info") else SMALL_TALK
+    lines = npc["info"]["lines"]["rumours"] + npc["info"]["lines"]["idle"] if npc.get("info") else \
+        CHATTER.get(npc["kind"], SMALL_TALK)
     return {"id": npc["name"], "speaker": npc["name"], "start": "start", "nodes": {"start": {"text": list(lines)}}}
 
 

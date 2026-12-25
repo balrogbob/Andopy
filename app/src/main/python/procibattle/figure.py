@@ -12,6 +12,11 @@ Styles (heights at size 1):
   stylized   5.5 heads, 1.7 m: a bigger head, big hands and feet, chunky limbs
   chibi      2.4 heads, 1.0 m: a huge head with big low eyes, a small body
 
+Ages (Spec(age=...)): adult, elder (a little shorter, stooped, a short careful
+step), teen, child (about 8) and toddler (about 3), each with the proportions
+of its age: a child's head is nearly as big as a grown-up's on a much smaller
+body. The young (YOUNG) are not given fighting clips (see clips_for).
+
 The rig (bones are parts; "_l" is the figure's left, +X; it faces +Z):
 
   hips > spine > chest > neck > head
@@ -72,6 +77,52 @@ PROPORTIONS = {
         foot=0.15, foot_w=0.085, ankle_y=0.05, mitt=True, item=0.6),
 }
 
+# Ages scale a style's proportions: the height, how big the head is on it (by style), how much of the
+# height is leg and arm, and how round the body and limbs are.
+AGES = ["toddler", "child", "teen", "adult", "elder"]
+YOUNG = ("toddler", "child", "teen")
+AGE_SCALE = {
+    "toddler": dict(height=0.55, head=(1.52, 1.4, 1.1), hip=0.84, arm=0.86, shoulders=0.95, waist=1.3, hips=1.06,
+                    limb=1.16, item=0.75),
+    "child": dict(height=0.73, head=(1.27, 1.21, 1.06), hip=0.95, arm=0.94, shoulders=0.93, waist=1.05, hips=0.93,
+                  limb=0.97, item=0.87),
+    "teen": dict(height=0.92, head=(1.08, 1.06, 1.02), hip=1.0, arm=0.99, shoulders=0.95, waist=0.94, hips=0.95,
+                 limb=0.93, item=0.97),
+    "elder": dict(height=0.965, head=(1.0, 1.0, 1.0), hip=0.985, arm=1.0, shoulders=0.96, waist=1.08, hips=1.02,
+                  limb=0.95, item=1.0),
+}
+STOOP = 0.26        # how far an elder's back bends forward (radians)
+
+
+def proportions(style, age="adult"):
+    """The style's PROPORTIONS at an age."""
+    p = dict(PROPORTIONS[style])
+    if age == "adult":
+        return p
+    a = AGE_SCALE[age]
+    k = a["head"][STYLES.index(style)]
+    p["height"] *= a["height"]
+    p["item"] *= a["item"]
+    chin = 1.0 - (items.CROWN + p["chin"]) * p["head_w"]
+    p["head_w"] *= k
+    # the shoulders keep their distance below the chin; hips by the leg's share; the rest in between as before
+    shoulder = 1.0 - (items.CROWN + p["chin"]) * p["head_w"] - (chin - p["shoulder_y"]) * 0.92
+    hip = p["hip_y"] * a["hip"]
+    was = p["shoulder_y"] - p["hip_y"]
+    for key in ("chest_y", "waist_y"):
+        p[key] = hip + (p[key] - p["hip_y"]) / was * (shoulder - hip)
+    p["crotch_y"] = hip - (p["hip_y"] - p["crotch_y"])
+    leg = (hip - p["ankle_y"]) / (p["hip_y"] - p["ankle_y"])
+    p["upper_leg"], p["lower_leg"] = p["upper_leg"] * leg, p["lower_leg"] * leg
+    p["hip_y"], p["shoulder_y"] = hip, shoulder
+    for keys, by in ((("upper_arm", "lower_arm"), "arm"), (("shoulder_x", "chest_w"), "shoulders"),
+                     (("waist_w", "waist_d"), "waist"), (("pelvis_w", "pelvis_d", "hip_x"), "hips"),
+                     (("r_s", "r_u", "r_e", "r_f", "r_w", "r_h", "r_k", "r_c", "r_a"), "limb")):
+        for key in keys:
+            p[key] *= a[by]
+    return p
+
+
 # body shapes scale widths and radii
 _ARM = ("r_s", "r_u", "r_e", "r_f", "r_w")
 _LEG = ("r_h", "r_k", "r_c", "r_a")
@@ -103,22 +154,31 @@ BONES = [  # bone, parent, Mixamo, Unity humanoid
     ("foot_r", "lower_leg_r", "RightFoot", "RightFoot"),
 ]
 
-HAIR_STYLES = ["bald", "buzz", "short", "spiky", "long", "ponytail", "bun", "bob", "mohawk"]
-_UNDER_HATS = {"spiky": "short", "mohawk": "buzz", "bun": "short"}  # what hair stays under a hat
+HAIR_STYLES = ["bald", "buzz", "short", "spiky", "long", "ponytail", "bun", "bob", "mohawk",
+               "fringe", "swept", "curly", "afro", "wavy", "braids", "pigtails", "dreads", "cornrows", "undercut",
+               "balding"]
+_UNDER_HATS = {"spiky": "short", "mohawk": "buzz", "bun": "short", "swept": "short", "curly": "short",
+               "afro": "short", "cornrows": "buzz", "undercut": "buzz", "fringe": "short"}  # what stays under a hat
 
 
 class Spec:
     """Dimensions (metres) of one figure: a style, a size (1 = the style's
-    usual height), a body shape and small seeded variations."""
+    usual height at that age), a body shape, an age and small seeded
+    variations. (The young have children's bodies: no curvy ones, and no
+    broad ones before the teens.)"""
 
-    def __init__(self, style="realistic", size=1.0, body="average", seed=0):
+    def __init__(self, style="realistic", size=1.0, body="average", seed=0, age="adult"):
         if style not in PROPORTIONS:
             raise ValueError(f"unknown style {style!r}: use one of {STYLES}")
         if body not in BODY_SCALE:
             raise ValueError(f"unknown body {body!r}: use one of {BODIES}")
-        self.style, self.body, self.size, self.seed = style, body, size, seed
-        p = PROPORTIONS[style]
-        rng = random.Random(f"figure-{style}-{body}-{seed}")
+        if age not in AGES:
+            raise ValueError(f"unknown age {age!r}: use one of {AGES}")
+        if age in YOUNG and (body == "curvy" or body == "broad" and age != "teen"):
+            body = "average"
+        self.style, self.body, self.size, self.seed, self.age = style, body, size, seed, age
+        p = proportions(style, age)
+        rng = random.Random(f"figure-{style}-{body}-{seed}" + ("" if age == "adult" else f"-{age}"))
         self.H = p["height"] * size
         self.mitt = p["mitt"]
         self.item_scale = p["item"] * size
@@ -153,23 +213,33 @@ class Look:
     top (shirt or jacket), sleeves ("none", "short", "elbow" or "long"),
     bottom (trousers), legs ("long", "knee" or "shorts"), shoes, boots
     (0 = shoes .. 1 = to the knee), gloves;
-    skirt (None, "skirt", "robe" or "kilt") and skirt_mat;
+    socks (None, or (material, how far up the shin 0..1)), sole (a trainer's
+    white sole, say) and sandals (straps over the bare foot);
+    skirt (None, "skirt", "robe", "kilt", "dress", "long_skirt" or "gown")
+    and skirt_mat (robes, dresses and gowns are cut from the top);
     extras: a list of (piece, material) from EXTRAS;
     headwear: an items.HEADWEAR variant; carry: {socket: (asset, variant)}
     for held and worn items (hand_r, hand_l, arm_l, back, hip_l, hip_r);
+    eyewear: glasses and such, worn along with a hat; mask: (kind, material)
+    from MASKS (a domino mask, a cowl or a full mask, with blank white eyes);
+    emblem: a cut-out tile (atlas.EMBLEMS or PRINTS) on the chest;
+    prosthetics: limbs ("leg_l", "arm_r" ...) replaced below the knee or elbow;
     nose, ears: False leaves them off (procibattle.humanoid's aliens).
     """
 
     def __init__(self, skin="skin_light", face="face_real", hair="short", hair_mat="hair_brown", beard=None,
                  top="cloth_white", sleeves="long", bottom="cloth_brown", legs="long", shoes="leather_dark",
                  boots=0.0, gloves=None, skirt=None, skirt_mat=None, extras=(), headwear=None, carry=None, seed=0,
-                 nose=True, ears=True):
+                 nose=True, ears=True, eyewear=None, mask=None, emblem=None, socks=None, sole=None, sandals=None,
+                 prosthetics=()):
         self.skin, self.face, self.hair, self.hair_mat, self.beard = skin, face, hair, hair_mat, beard
         self.nose, self.ears = nose, ears
         self.top, self.sleeves, self.bottom, self.legs = top or skin, sleeves, bottom or skin, legs
         self.shoes, self.boots, self.gloves = shoes or skin, boots, gloves
         self.skirt = skirt
-        self.skirt_mat = skirt_mat or (self.top if skirt == "robe" else self.bottom)
+        self.skirt_mat = skirt_mat or (self.top if skirt in ("robe", "dress", "gown") else self.bottom)
+        self.eyewear, self.mask, self.emblem = eyewear, mask, emblem
+        self.socks, self.sole, self.sandals, self.prosthetics = socks, sole, sandals, tuple(prosthetics)
         self.extras = list(extras)
         self.headwear = headwear
         self.carry = dict(carry or {})
@@ -177,7 +247,12 @@ class Look:
 
 
 EXTRAS = ["belt", "cape", "tabard", "coat", "vest", "apron", "breastplate", "pauldrons", "collar", "tie", "scarf",
-          "shoulder_pads", "backplate", "knee_pads", "bracers", "sash", "badge"]
+          "shoulder_pads", "backplate", "knee_pads", "bracers", "sash", "badge",
+          "jacket", "lapels", "hoodie", "puffer", "dungarees", "trunks", "gauntlets", "boot_cuffs", "utility_belt",
+          "high_collar", "necklace", "lanyard", "watch"]
+MASKS = ["domino", "cowl", "full"]
+_JACKETS = ("vest", "breastplate", "coat", "jacket", "hoodie", "puffer")     # what covers the shirt
+_SLEEVED = ("coat", "jacket", "hoodie", "puffer")
 
 
 # --------------------------------------------------------------------------- mesh helpers
@@ -243,14 +318,16 @@ def _head(spec, look):
     sides = 12
     specs = _head_rings(spec)
     rings = [_oval(y, rx, rz, cz, sides) for y, rx, rz, cz in specs]
-    m = loft(rings, look.skin)
+    whole = look.mask is not None and look.mask[0] == "full"
+    cover = look.mask[1] if whole else look.skin
+    m = loft(rings, cover)
     # the face: the front quads again, lifted off the skin, mapped onto the face tile
     top = spec.face_top * w
     height = spec.face_h * w
     fw = spec.face_w * w
     lift = max(w * 0.02, 0.004)  # clear of the skin, so the two never flicker
     centre = (0.0, 0.0, 0.0)
-    for j in range(len(rings) - 1 if look.face else 0):
+    for j in range(len(rings) - 1 if look.face and not whole else 0):
         if specs[j][0] > top:
             break
         for k in range(sides):
@@ -264,14 +341,74 @@ def _head(spec, look):
             # clamped to the tile: its border is transparent, so the edge quads stretch nothing visible
             uvs = [(min(max(0.5 + p[0] / fw, 0.0), 1.0), min(max((top - p[1]) / height, 0.0), 1.0)) for p in pts]
             m.poly(pts, look.face, outward=centre, uvs=uvs)
-    if spec.style != "chibi" and look.nose:  # a nose and ears
+    if spec.style != "chibi" and look.nose and not whole:  # a nose and ears
         nose_y = -spec.chin * w * 0.5
         front = next(rz + cz for y, rx, rz, cz in specs if y >= nose_y)
         m.merge(box(w * 0.1, w * 0.2, w * 0.12, look.skin, center=(0.0, nose_y + w * 0.04, front + w * 0.03),
                     top=(0.5, 0.3), shift=(0.0, -w * 0.04)))
-    for s in (-1, 1) if look.ears else ():
+    if look.mask:
+        m.merge(_mask(spec, *look.mask))
+    for s in (-1, 1) if look.ears and not (look.mask and look.mask[0] != "domino") else ():
         r = w * (0.09 if spec.style != "chibi" else 0.07)
         m.merge(sphere(r, look.skin, 3, 6, center=(s * w * 0.49, -w * 0.22, -w * 0.02), stretch=(0.45, 1.3, 0.9)))
+    return m
+
+
+EYES = {"realistic": (0.19, 0.46, 0.085, 0.05), "stylized": (0.2, 0.5, 0.1, 0.08),
+        "chibi": (0.22, 0.57, 0.11, 0.12)}      # on the face tile: how far out, how far down, half width and height
+
+
+def _on_face(spec, u, v, lift):
+    """The point of the head's front under the face tile's (u, v), lifted by `lift` (in head widths)."""
+    w = spec.head_w
+    x, y = (u - 0.5) * spec.face_w * w, (spec.face_top - v * spec.face_h) * w
+    rings = _head_rings(spec)
+    for (y0, rx0, rz0, cz0), (y1, rx1, rz1, cz1) in zip(rings, rings[1:]):
+        if y0 <= y <= y1:
+            t = (y - y0) / (y1 - y0)
+            rx, rz, cz = rx0 + (rx1 - rx0) * t, rz0 + (rz1 - rz0) * t, cz0 + (cz1 - cz0) * t
+            break
+    else:
+        _, rx, rz, cz = rings[0] if y < rings[0][0] else rings[-1]
+    a = math.asin(min(max(x / rx, -0.97), 0.97))
+    return (math.sin(a) * (rx + lift * w), y, cz + math.cos(a) * (rz + lift * w))
+
+
+def _mask(spec, kind, mat):
+    """A mask on the head, in head space: a domino round the eyes, a cowl that leaves the mouth and chin
+    free, or (full) nothing more than the eyes, the head itself being covered. The eyes are blank."""
+    w = spec.head_w
+    ex, ey, rx, ry = EYES[spec.style]
+    m = Mesh()
+    lift = 0.045
+    if kind == "domino":
+        n = 12
+        half = ex + rx * 1.75
+        rows = []
+        for i in range(n + 1):
+            u = 0.5 + half * (2 * i / n - 1)
+            off = abs(u - 0.5)
+            t = min(off / half, 1.0)
+            up = ry * 1.45 * (0.72 + 0.4 * t) if t < 0.94 else ry * 1.5     # winged out at the temples
+            down = ry * 1.5 * (0.35 + 0.65 * math.sin(min(t * 1.35, 1.0) * math.pi / 2)) * (1.0 if t < 0.8 else 0.45)
+            rows.append([_on_face(spec, u, ey - up, lift), _on_face(spec, u, ey, lift),
+                         _on_face(spec, u, ey + down, lift)])
+        for a, b in zip(rows, rows[1:]):
+            for j in range(2):
+                m.poly([a[j], b[j], b[j + 1], a[j + 1]], mat, outward=(0.0, 0.0, 0.0))
+    elif kind == "cowl":
+        m.merge(items._shell(w, 1.1, -spec.chin * w * 0.98, mat, open_front=0.8,
+                             open_below=(spec.face_top - (ey + ry * 1.7) * spec.face_h) * w))
+        lift = 0.1 if spec.style != "chibi" else 0.09
+    for s in (-1, 1):
+        c = (0.5 + s * ex, ey)
+        ring = []
+        for k in range(8):
+            a = k * TAU / 8
+            x, y = math.cos(a) * rx * 1.05, math.sin(a) * ry * (0.85 if math.sin(a) < 0 else 0.75)
+            y += s * x * -0.35                                               # slanted up at the outer ends
+            ring.append(_on_face(spec, c[0] + x, c[1] + y, lift + 0.03))
+        m.poly(ring, "paint_white", outward=(0.0, 0.0, 0.0))
     return m
 
 
@@ -303,6 +440,21 @@ def _hair(spec, look, hatted):
         m.merge(_cap(w, 1.1, -spec.chin * w * 0.85, mat, hairline, open_side=1.25))
     elif style == "long":
         m.merge(_cap(w, 1.1, -spec.chin * w * 1.6, mat, hairline, open_side=1.2))
+    elif style in ("fringe", "swept", "curly", "braids", "pigtails"):
+        m.merge(_cap(w, 1.06, -0.38 * w, mat, 0.03 * w if style == "fringe" else hairline))
+    elif style in ("undercut", "cornrows"):
+        m.merge(_cap(w, 1.03, -0.3 * w, mat, hairline))
+    elif style == "wavy":
+        m.merge(_cap(w, 1.09, -spec.chin * w * 1.1, mat, hairline, open_side=1.2))
+    elif style == "dreads":
+        m.merge(_cap(w, 1.05, -0.3 * w, mat, hairline))
+    elif style == "afro":
+        m.merge(sphere(w * 0.76, mat, 7, 12, center=(0.0, w * 0.2, -w * 0.24), stretch=(1.0, 0.98, 1.0)))
+    elif style == "balding":            # a horseshoe round the back and sides
+        rings = [[(math.sin(a) * w * 0.5 * k, y * w, math.cos(a) * w * 0.5 * items.DEPTH * k)
+                  for a in (1.15 + (TAU - 2.3) * i / 10 for i in range(11))]
+                 for y, k in ((-0.38, 1.0), (-0.34, 1.07), (0.0, 1.09), (0.16, 1.05), (0.2, 0.93))]
+        m.merge(_sheet(rings, mat))
     if style == "spiky":
         rng = random.Random(f"spikes-{look.seed}")
         for k in range(9):
@@ -320,6 +472,58 @@ def _hair(spec, look, hatted):
                            [w * 0.1, w * 0.09, w * 0.03], mat, 6))
     elif style == "bun":
         m.merge(sphere(w * 0.2, mat, 4, 6, center=(0.0, w * 0.45, -w * 0.45)))
+    elif style == "swept":  # a wave of hair up and over from the front
+        for k, x in enumerate((-0.24, -0.08, 0.08, 0.24)):
+            m.merge(items.tube([(x * w, 0.27 * w, 0.44 * w), (x * w * 1.1 + 0.05 * w, 0.56 * w, 0.4 * w),
+                                (x * w + 0.1 * w, 0.66 * w, 0.05 * w), (x * w + 0.06 * w, 0.52 * w, -0.3 * w)],
+                               [w * 0.08, w * 0.13, w * 0.12, w * 0.04], mat, 6))
+    elif style == "curly":
+        rng = random.Random(f"curls-{look.seed}")
+        for k in range(26):
+            a = rng.uniform(-math.pi, math.pi)
+            el = rng.uniform(0.05, 1.45) if abs(a) > 1.0 else rng.uniform(0.62, 1.45)
+            r = w * rng.uniform(0.11, 0.16)
+            m.merge(sphere(r, mat, 3, 6, center=(math.sin(a) * math.cos(el) * w * 0.5,
+                                                 math.sin(el) * items.CROWN * w * 0.98,
+                                                 math.cos(a) * math.cos(el) * w * 0.55)))
+        for k in range(7):
+            a = 1.25 + k * (TAU - 2.5) / 6
+            m.merge(sphere(w * 0.13, mat, 3, 6, center=(math.sin(a) * w * 0.5, -w * 0.25, math.cos(a) * w * 0.55)))
+    elif style == "wavy":
+        for k in range(9):
+            a = 1.3 + k * (TAU - 2.6) / 8
+            x, z = math.sin(a) * w * 0.53, math.cos(a) * w * 0.58
+            low = -spec.chin * w * 1.55
+            m.merge(items.tube([(x, -w * 0.05, z), (x * 1.14, low * 0.45, z * 1.12), (x * 0.98, low * 0.75, z),
+                                (x * 1.12, low, z * 1.1)], [w * 0.12, w * 0.13, w * 0.11, w * 0.03], mat, 6))
+    elif style in ("braids", "pigtails"):
+        for s in (-1, 1):
+            if style == "pigtails":     # tied out at the sides
+                m.merge(sphere(w * 0.085, "cloth_red", 3, 6, center=(s * w * 0.56, w * 0.05, -w * 0.12)))
+                m.merge(items.tube([(s * w * 0.55, w * 0.05, -w * 0.12), (s * w * 0.78, -w * 0.02, -w * 0.14),
+                                    (s * w * 0.8, -w * 0.4, -w * 0.12)], [w * 0.07, w * 0.14, w * 0.03], mat, 6))
+            else:                       # plaits down over the shoulders
+                pts = [(s * w * 0.5, -w * 0.3 - k * w * 0.13, w * (0.05 + 0.05 * k) - w * 0.1) for k in range(7)]
+                m.merge(items.tube(pts, [w * (0.1 if k % 2 else 0.075) for k in range(7)], mat, 6))
+                m.merge(sphere(w * 0.07, "cloth_red", 3, 6, center=pts[-1]))
+    elif style == "dreads":
+        rng = random.Random(f"dreads-{look.seed}")
+        for k in range(17):
+            a = 1.05 + k * (TAU - 2.1) / 16
+            x, z = math.sin(a) * w * 0.5, math.cos(a) * w * 0.55
+            low = -spec.chin * w * rng.uniform(1.15, 1.5)
+            m.merge(items.tube([(x * 0.75, w * 0.36, z * 0.75), (x * 1.1, w * 0.05, z * 1.1),
+                                (x * 1.16, low * 0.5, z * 1.14), (x * 1.1, low, z * 1.12)],
+                               [w * 0.06, w * 0.065, w * 0.06, w * 0.035], mat, 5))
+    elif style == "cornrows":
+        for k in range(7):
+            x = (k - 3) * 0.13
+            reach = math.sqrt(max(0.0, 1.0 - (x / 0.52) ** 2))
+            pts = [(x * w, math.sin(t) * items.CROWN * w * 1.03 * reach, math.cos(t) * w * 0.575 * reach)
+                   for t in (0.5 + i * (math.pi - 0.4) / 7 for i in range(8))]
+            m.merge(items.tube(pts, w * 0.04, mat, 5))
+    elif style == "undercut":
+        m.merge(sphere(w * 0.42, mat, 4, 10, center=(0.0, w * 0.36, w * 0.03), stretch=(1.0, 0.75, 1.3)))
     if look.beard == "beard":
         m.merge(sphere(w * 0.36, mat, 4, 8, center=(0.0, -spec.chin * w * 0.85, w * 0.2), stretch=(1.2, 0.8, 1.0)))
     elif look.beard == "moustache":
@@ -365,6 +569,17 @@ def _foot(spec, mat):
     return loft(rings, mat)
 
 
+def _sole(spec, mat):
+    """A shoe's sole, a little wider than the shoe, down to the ground."""
+    a, f, w = spec.ankle_y, spec.foot, spec.foot_w
+    rings = []
+    for z, wf in ((-0.27, 0.74), (0.1, 1.02), (0.5, 1.07), (0.77, 0.84)):
+        hw = w / 2 * wf
+        rings.append([(-hw, -a - 0.0015, z * f), (hw, -a - 0.0015, z * f), (hw, -a * 0.76, z * f),
+                      (-hw, -a * 0.76, z * f)])
+    return loft(rings, mat)
+
+
 def _hand(spec, side, mat, fist):
     """A hand hanging from the wrist, palm in, thumb forward; returns (mesh, grip point)."""
     L, W, T = spec.hand, spec.hand_w, spec.hand_t
@@ -398,13 +613,15 @@ def build(spec, look, name="figure", held=None, fists=()):
 
     H = spec.H
     w = spec.head_w
-    m = Model(name, {"atlas": "folk", "kind": "character", "style": spec.style, "body": spec.body,
+    m = Model(name, {"atlas": "folk", "kind": "character", "style": spec.style, "body": spec.body, "age": spec.age,
                      "height": round(H, 4)})
+    if spec.age == "elder":
+        m.meta["stoop"] = STOOP
     torso_top = look.top
     for piece, mat in look.extras:
-        if piece in ("vest", "breastplate", "coat"):
+        if piece in _JACKETS:
             torso_top = mat
-    sleeve_mat = next((mat for piece, mat in look.extras if piece == "coat"), look.top)
+    sleeve_mat = next((mat for piece, mat in look.extras if piece in _SLEEVED), look.top)
 
     # ---- torso: hips > spine > chest, each ring a little inside the one below a joint
     hip_y, waist_y, chest_y, sh_y = spec.hip_y, spec.waist_y, spec.chest_y, spec.shoulder_y
@@ -416,7 +633,7 @@ def build(spec, look, name="figure", held=None, fists=()):
 
     def ring(y, rx, rz, cz=0.0, k=1.0):
         return _oval(y, rx * k, rz * k, cz)
-    bottom = look.skirt_mat if look.skirt == "robe" else look.bottom
+    bottom = look.skirt_mat if look.skirt in ("robe", "dress", "gown") else look.bottom
     hips = loft([ring(spec.crotch_y - hip_y, spec.pelvis_w * 0.62, spec.pelvis_d * 0.85),
                  ring(hip_top - hip_y, spec.pelvis_w, spec.pelvis_d),
                  ring(waist_y - hip_y, spec.waist_w, spec.waist_d)], bottom)
@@ -436,7 +653,9 @@ def build(spec, look, name="figure", held=None, fists=()):
           parent="chest")
 
     # ---- head: the skull and face, hair, headwear
-    head = _head(spec, look).merge(_hair(spec, look, look.headwear is not None))
+    head = _head(spec, look)
+    if not (look.mask and look.mask[0] != "domino"):
+        head.merge(_hair(spec, look, look.headwear is not None))
     m.add("head", head.transformed(translate(0.0, spec.pivot * w, 0.0)), (0.0, neck_len, 0.0), parent="neck")
     eye_y = (spec.face_top - spec.eyes_v * spec.face_h) * w
     asm.add_socket(m, "head", (0.0, spec.pivot * w, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), "head", w / 2,
@@ -459,13 +678,17 @@ def build(spec, look, name="figure", held=None, fists=()):
         if bracer:  # from mid-forearm to the wrist, over whatever is under it
             lower_spans += [(0.45, skin, 1.0), (1.0, bracer, 1.2)]
         lower_spans.append((1.0, skin, 1.0))
+        metal_arm = f"arm_{side}" in look.prosthetics
+        if metal_arm:       # a carbon forearm and a metal hand below the elbow
+            lower_spans = [(sleeve_end, sleeve_mat, 1.08), (0.82, "carbon", 1.0), (1.0, "chrome", 0.95)]
         upper = _limb([(0.0, spec.r_s), (-0.3 * ua, spec.r_u * 1.05), (-0.75 * ua, spec.r_u), (-ua, spec.r_e)],
                       _cover(ua, [(min(reach, 1.0), sleeve_mat, 1.08), (1.0, skin, 1.0)]))
         upper.merge(sphere(spec.r_s * (1.02 if reach > 0 else 0.97), sleeve_mat if reach > 0 else skin, 4, 8))
         lower = _limb([(0.0, spec.r_e), (-0.25 * la, spec.r_f), (-la, spec.r_w)], _cover(la, lower_spans))
         lower.merge(sphere(spec.r_e * (1.08 if reach > 1.0 else 1.0), sleeve_mat if reach > 1.0 else skin, 3, 8))
         item = carry.get(f"hand_{side}")
-        hand, grip_at = _hand(spec, side, look.gloves or skin, item is not None or side in fists)
+        hand, grip_at = _hand(spec, side, look.gloves or ("gunmetal" if metal_arm else skin),
+                              item is not None or side in fists)
         m.add(f"upper_arm_{side}", upper, (s * spec.shoulder_x, sh_y - chest_y, 0.0), parent="chest")
         m.add(f"lower_arm_{side}", lower, (0.0, -ua, 0.0), parent=f"upper_arm_{side}")
         m.add(f"hand_{side}", hand, (0.0, -la, 0.0), parent=f"lower_arm_{side}")
@@ -485,16 +708,35 @@ def build(spec, look, name="figure", held=None, fists=()):
         boot_top = 1.0 - look.boots * 0.92
         spans = [(min(max(reach - 1.0, 0.0), boot_top), trouser, 1.04), (boot_top, skin, 1.0),
                  (1.0, look.shoes, 1.14)]  # spans already covered are skipped
+        if look.socks and look.boots < look.socks[1]:
+            spans[1:] = [(1.0 - look.socks[1], skin, 1.0), (max(boot_top, 1.0 - look.socks[1]), look.socks[0], 1.07),
+                         (0.97, look.socks[0], 1.07), (1.0, look.shoes, 1.14)]
+        elif look.sandals:
+            spans[1:] = [(1.0, skin, 1.0)]
         pads = next((mat for p, mat in look.extras if p == "knee_pads"), None)
         lower = _limb([(0.0, spec.r_k), (-0.28 * ll, spec.r_c), (-0.85 * ll, spec.r_a * 1.1), (-ll, spec.r_a)],
                       _cover(ll, spans))
         lower.merge(sphere(spec.r_k * 1.04, trouser if reach > 1.0 else skin, 3, 8))
+        if f"leg_{side}" in look.prosthetics:   # a carbon cup under the knee, a steel shin into the shoe
+            covered = min(max(reach - 1.0, 0.0), 0.96)
+            lower = _limb([(0.0, spec.r_k), (-0.3 * ll, spec.r_c * 0.95), (-ll, spec.r_a)],
+                          _cover(ll, [(covered, trouser, 1.04), (max(covered, 0.34), "carbon", 1.05)]))
+            lower.merge(sphere(spec.r_k * 1.04, trouser if reach > 1.0 else "carbon", 3, 8))
+            lower.merge(cylinder(spec.r_a * 0.55, spec.r_a * 0.55, ll * 0.72, "chrome", 8, "y", (0.0, -ll * 0.64, 0.0)))
         if pads:
             lower.merge(box(spec.r_k * 2.0, spec.r_k * 2.2, spec.r_k * 0.8, pads,
                             center=(0.0, -0.05 * ll, spec.r_k * 1.0)))
         m.add(f"upper_leg_{side}", upper, (s * spec.hip_x, 0.0, 0.0), parent="hips")
         m.add(f"lower_leg_{side}", lower, (0.0, -ul, 0.0), parent=f"upper_leg_{side}")
-        m.add(f"foot_{side}", _foot(spec, look.shoes), (0.0, -ll, 0.0), parent=f"lower_leg_{side}")
+        foot = _foot(spec, look.skin if look.sandals else look.shoes)
+        if look.sole or look.sandals:
+            foot.merge(_sole(spec, look.sole or look.sandals))
+        if look.sandals:
+            for z in (0.3, 0.02):
+                k = 1.0 - 0.45 * z / 0.5
+                foot.merge(box(spec.foot_w * 1.08, spec.ankle_y * k * 0.95, spec.foot * 0.09, look.sandals,
+                               center=(0.0, spec.ankle_y * (k * 0.5 - 1.0) + 0.002, spec.foot * z), top=(0.72, 1.0)))
+        m.add(f"foot_{side}", foot, (0.0, -ll, 0.0), parent=f"lower_leg_{side}")
 
     # ---- skirts and extra pieces
     _dress(m, spec, look)
@@ -538,6 +780,8 @@ def build(spec, look, name="figure", held=None, fists=()):
                            (0.0, math.cos(tilt), -math.sin(tilt)), (0.0, math.sin(tilt), math.cos(tilt)), "head",
                            w / 2, kind="head")
         asm.attach(m, sock, items.headwear(look.headwear, look.seed, size=w), sock, prefix="headwear/")
+    if look.eyewear:
+        asm.attach(m, "eyes", items.headwear(look.eyewear, look.seed, size=w), "eyes", prefix="eyewear/")
     for sock, item in things:
         kind = asm.sockets(m)[sock].get("kind")
         asm.attach(m, sock, item, kind if kind in asm.sockets(item) else "grip", prefix=f"{sock}/")
@@ -560,6 +804,48 @@ def _clear_ground(m, sock, gap):
             part.offset = (part.offset[0], part.offset[1], part.offset[2] + lift)
 
 
+def _ring_at(spec, y):
+    """The torso's outline (rx, rz, cz) at height y above the ground."""
+    bust = 0.012 * spec.H if spec.body == "curvy" else 0.0
+    rows = [(spec.hip_y + (spec.waist_y - spec.hip_y) * 0.3, spec.pelvis_w, spec.pelvis_d, 0.0),
+            (spec.waist_y, spec.waist_w, spec.waist_d, 0.0),
+            (spec.chest_y, spec.chest_w * 0.95, spec.chest_d * 0.95, 0.0),
+            (spec.chest_y + (spec.shoulder_y - spec.chest_y) * 0.7, spec.chest_w, spec.chest_d, bust),
+            (spec.shoulder_y + 0.008 * spec.H, spec.shoulder_x * 0.85, spec.chest_d * 0.72, 0.0)]
+    y = min(max(y, rows[0][0]), rows[-1][0])
+    for a, b in zip(rows, rows[1:]):
+        if y <= b[0]:
+            t = (y - a[0]) / (b[0] - a[0])
+            return tuple(a[i] + (b[i] - a[i]) * t for i in (1, 2, 3))
+
+
+def _patch(m, spec, y0, y1, half, mat, lift=1.035, centre=0.0, decal=False):
+    """A piece of cloth lying on the torso's front from height y0 to y1 (above the ground), `half` metres
+    to each side of `centre` (one width all the way, or (at y0, at y1)): on the chest, and on the spine
+    below it. decal: the material's whole tile, once."""
+    lo, hi = half if isinstance(half, tuple) else (half, half)
+    levels = sorted({y0, y1} | {y for y in (spec.waist_y, spec.chest_y, spec.chest_y
+                                            + (spec.shoulder_y - spec.chest_y) * 0.7) if y0 < y < y1})
+    rows = []
+    for y in levels:
+        rx, rz, cz = _ring_at(spec, y)
+        h = lo + (hi - lo) * (y - y0) / (y1 - y0)
+        row = []
+        for k in range(5):
+            x = centre + h * (k / 2 - 1)
+            row.append((x, y, cz + rz * lift * math.sqrt(max(0.05, 1.0 - (x / (rx * lift)) ** 2))))
+        rows.append(row)
+    for a, b in zip(rows, rows[1:]):
+        part, base = (("chest", spec.chest_y) if (a[0][1] + b[0][1]) / 2 >= spec.chest_y else
+                      ("spine", spec.waist_y) if (a[0][1] + b[0][1]) / 2 >= spec.waist_y else ("hips", spec.hip_y))
+        for k in range(4):
+            quad = [a[k], a[k + 1], b[k + 1], b[k]]
+            uvs = [((p[0] - centre) / (2 * max(lo, hi)) + 0.5, (y1 - p[1]) / (y1 - y0)) for p in quad]
+            m.parts[part].mesh.poly([(p[0], p[1] - base, p[2]) for p in quad], mat, outward=(0.0, quad[0][1] - base,
+                                                                                             0.0),
+                                    **({"uvs": uvs} if decal else {}))
+
+
 def _dress(m, spec, look):
     """Skirts and the extra pieces of a look, merged into the body's parts."""
     H = spec.H
@@ -574,6 +860,8 @@ def _dress(m, spec, look):
     if look.skirt:
         mat = look.skirt_mat
         hem, flare = {"skirt": (knee * 0.7, 1.3), "kilt": (knee * 0.8, 1.2),
+                      "dress": (knee * 0.95, 1.4), "long_skirt": (knee - spec.lower_leg * 0.6, 1.45),
+                      "gown": (spec.ankle_y * 1.3 - hip_y, 1.7),
                       "robe": (spec.ankle_y * 1.3 - hip_y, 1.75)}[look.skirt]
         hips.merge(loft([_oval(waist, spec.waist_w * 1.07, spec.waist_d * 1.07),
                          _oval(hip_top, spec.pelvis_w * 1.08, spec.pelvis_d * 1.1),
@@ -630,14 +918,132 @@ def _dress(m, spec, look):
         elif piece == "badge":
             chest.merge(box(0.03 * H, 0.035 * H, 0.006 * H, mat,
                             center=(spec.chest_w * 0.45, top, spec.chest_d * 0.98)))
+        elif piece in ("jacket", "hoodie", "puffer"):   # the body and sleeves are its cloth already
+            sheets = [(waist, spec.waist_w * 1.1, spec.waist_d * 1.12),
+                      (hip_top * 0.9, spec.pelvis_w * 1.09, spec.pelvis_d * 1.12)]
+            gap = 0.3 if piece == "jacket" else 0.0
+            hips.merge(_sheet([_arc(y, rx, rz, gap, TAU - gap, 12) for y, rx, rz in sheets], mat))
+            if piece == "jacket":       # worn open over the shirt
+                _patch(m, spec, spec.waist_y - 0.005 * H, spec.shoulder_y + 0.006 * H,
+                       (spec.waist_w * 0.3, spec.neck_r * 0.95), look.top)
+            elif piece == "hoodie":     # the hood down the back of the neck, a pocket and two cords
+                r = spec.neck_r * 2.0
+                chest.merge(sphere(r, mat, 4, 10, center=(0.0, sh + 0.004 * H, -spec.chest_d * 0.62),
+                                   stretch=(1.15, 0.62, 0.8)))
+                chest.merge(loft([_oval(sh - 0.012 * H, spec.neck_r * 1.75, spec.neck_r * 1.7),
+                                  _oval(sh + 0.026 * H, spec.neck_r * 1.35, spec.neck_r * 1.35)], mat))
+                _patch(m, spec, spec.waist_y + 0.004 * H, spec.waist_y + (spec.chest_y - spec.waist_y) * 0.95,
+                       (spec.waist_w * 0.72, spec.waist_w * 0.42), mat, 1.09)
+                for s in (-1, 1):
+                    _patch(m, spec, spec.chest_y + sh * 0.45, spec.chest_y + sh * 0.98, 0.0035 * H, "cloth_white",
+                           1.07, centre=s * spec.neck_r * 0.6)
+            else:                       # quilted rolls round the body and the arms
+                spine = m.parts["spine"].mesh
+                up = spec.chest_y - spec.waist_y
+                for part, base, y, step in ((spine, spec.waist_y, up * 0.1, up * 0.8), (chest, spec.chest_y, 0.0,
+                                                                                        sh * 0.34),
+                                            (chest, spec.chest_y, sh * 0.35, sh * 0.34)):
+                    rx, rz, cz = _ring_at(spec, base + y + step / 2)
+                    part.merge(loft([_oval(y + step * t, rx * k, rz * k * 1.05, cz) for t, k in
+                                     ((0.0, 0.98), (0.25, 1.13), (0.75, 1.13), (1.0, 0.98))], mat))
+                for side in ("l", "r"):
+                    for bone, length, r0, r1 in (("upper_arm", spec.upper_arm, spec.r_s, spec.r_e),
+                                                 ("lower_arm", spec.lower_arm, spec.r_f, spec.r_w * 1.3)):
+                        for t in (0.1, 0.5):
+                            r = (r0 + (r1 - r0) * t) * 1.32
+                            m.parts[f"{bone}_{side}"].mesh.merge(
+                                loft([_oval(-length * (t + q), r * k, r * k, sides=8) for q, k in
+                                      ((0.0, 0.82), (0.1, 1.0), (0.28, 1.0), (0.38, 0.8))], mat))
+        elif piece == "lapels":         # turned back beside the opening of a jacket or coat
+            for s in (-1, 1):
+                a = (s * spec.waist_w * 0.24, 0.0)
+                pts = [a, (s * spec.chest_w * 0.5, sh * 0.62), (s * spec.neck_r * 1.35, sh * 1.0),
+                       (s * spec.neck_r * 0.8, sh * 1.0)]
+                quad = []
+                for x, y in pts:
+                    rx, rz, cz = _ring_at(spec, spec.chest_y + y)
+                    quad.append((x, y, cz + rz * 1.075 * math.sqrt(max(0.05, 1.0 - (x / (rx * 1.075)) ** 2))))
+                chest.poly(quad, mat, outward=(0.0, sh * 0.5, 0.0))
+        elif piece == "dungarees":      # the trousers' bib and straps over the shirt
+            _patch(m, spec, spec.waist_y - 0.01 * H, spec.chest_y + sh * 0.55, (spec.waist_w * 0.8, spec.chest_w * 0.5),
+                   mat, 1.06)
+            for s in (-1, 1):
+                x = s * spec.chest_w * 0.42
+                _patch(m, spec, spec.chest_y + sh * 0.5, spec.shoulder_y + 0.007 * H, 0.011 * H, mat, 1.08, centre=x)
+                back = [(x * 0.4 + x * 0.6 * t, y, -rz * 1.07 * math.sqrt(1.0 - (x * 0.7 / rx) ** 2))
+                        for t, y, (rx, rz, _) in ((t, sh * t + (1 - t) * 0.02 * H,
+                                                   _ring_at(spec, spec.chest_y + sh * t)) for t in (0.0, 0.7, 1.0))]
+                chest.merge(items.tube(back + [(x, sh + 0.012 * H, 0.0)], 0.009 * H, mat, 4))
+                chest.merge(box(0.02 * H, 0.02 * H, 0.008 * H, "brass",
+                                center=(x, sh * 0.5, _ring_at(spec, spec.chest_y + sh * 0.5)[1] * 1.0)))
+        elif piece == "trunks":
+            hips.merge(loft([_oval(spec.crotch_y - hip_y - 0.004 * H, spec.pelvis_w * 0.66, spec.pelvis_d * 0.93),
+                             _oval(hip_top, spec.pelvis_w * 1.05, spec.pelvis_d * 1.06),
+                             _oval(waist * 0.8, spec.waist_w * 1.08, spec.waist_d * 1.08)], mat))
+            for side in ("l", "r"):
+                ul = spec.upper_leg
+                m.parts[f"upper_leg_{side}"].mesh.merge(
+                    loft([_oval(0.12 * spec.r_h, spec.r_h * 1.09, spec.r_h * 1.09, sides=8),
+                          _oval(-0.2 * ul, spec.r_h * 1.07, spec.r_h * 1.07, sides=8)], mat))
+        elif piece in ("gauntlets", "boot_cuffs"):      # flared towards the elbow or the knee
+            for side in ("l", "r"):
+                if piece == "gauntlets":
+                    part, ln, r0, r1 = f"lower_arm_{side}", spec.lower_arm, spec.r_f, spec.r_w
+                    spans = ((-0.42, 1.55), (-0.5, 1.5), (-1.0, 1.2))
+                else:
+                    part, ln, r0, r1 = f"lower_leg_{side}", spec.lower_leg, spec.r_c, spec.r_a
+                    top_ = -(1.0 - look.boots * 0.92)
+                    spans = ((top_ + 0.03, 1.42), (top_ - 0.03, 1.38), (top_ - 0.12, 1.12))
+                m.parts[part].mesh.merge(loft([_oval(ln * t, (r0 + (r1 - r0) * -t) * k, (r0 + (r1 - r0) * -t) * k,
+                                                     sides=8)
+                                               for t, k in spans], mat))
+        elif piece == "utility_belt":
+            y = (waist + hip_top) / 2
+            rx, rz = (spec.waist_w + spec.pelvis_w) / 2 * 1.1, (spec.waist_d + spec.pelvis_d) / 2 * 1.12
+            hips.merge(loft([_oval(y - 0.014 * H, rx, rz), _oval(y + 0.014 * H, rx, rz)], mat))
+            for a in (0.0, 0.55, -0.55, 1.1, -1.1, 2.1, -2.1):
+                wide = 0.034 * H if a == 0.0 else 0.024 * H
+                pouch = box(wide, 0.032 * H, 0.016 * H, "hero_silver" if a == 0.0 else mat)
+                hips.merge(pouch.transformed(translate(math.sin(a) * rx * 1.04, y, math.cos(a) * rz * 1.04),
+                                             rot_y(math.atan2(math.sin(a) / rx, math.cos(a) / rz))))
+        elif piece == "high_collar":    # standing up behind the neck, open at the front
+            r = spec.neck_r
+            chest.merge(_sheet([_arc(sh - 0.012 * H, r * 2.1, r * 2.0, 0.75, TAU - 0.75, 10),
+                                _arc(sh + 0.05 * H, max(r * 2.5, spec.head_w * 0.62),
+                                     max(r * 2.3, spec.head_w * 0.68), 0.95, TAU - 0.95, 10, -0.008 * H)], mat))
+        elif piece in ("necklace", "lanyard"):
+            low = sh * (0.68 if piece == "necklace" else 0.25)
+            pts = []
+            for k in range(9):
+                t = abs(k - 4) / 4
+                x = (k - 4) / 4 * spec.neck_r * 1.25
+                y = low + (sh * 1.0 - low) * t ** 1.3
+                rx, rz, cz = _ring_at(spec, spec.chest_y + y)
+                pts.append((x, y, cz + rz * 1.05 * math.sqrt(max(0.05, 1.0 - (x / rx) ** 2))))
+            chest.merge(items.tube(pts, 0.0032 * H, mat, 4))
+            if piece == "necklace":
+                chest.merge(sphere(0.008 * H, mat, 3, 6, center=(0.0, low - 0.004 * H, pts[4][2] + 0.003 * H)))
+            else:                       # a plain pass on a strap
+                chest.merge(box(0.034 * H, 0.046 * H, 0.004 * H, "paint_white",
+                                center=(0.0, low - 0.026 * H, pts[4][2] + 0.004 * H)))
+        elif piece == "watch":
+            la, r = spec.lower_arm, spec.r_w
+            arm = m.parts["lower_arm_l"].mesh
+            arm.merge(cylinder(r * 1.25, r * 1.25, 0.012 * H, mat, 8, "y", (0.0, -la * 0.93, 0.0)))
+            arm.merge(cylinder(0.009 * H, 0.009 * H, 0.004 * H, "paint_black", 8, "x", (r * 1.3, -la * 0.93, 0.0)))
         # vest, breastplate, bracers and knee_pads are drawn with the body
+    if look.emblem:
+        printed = look.emblem.startswith("print_")
+        h = sh * (0.4 if printed else 0.33)
+        mid = spec.chest_y + sh * (0.36 if printed else 0.5)
+        _patch(m, spec, mid - h, mid + h, h, look.emblem, 1.05, decal=True)
 
 
 # --------------------------------------------------------------------------- poses
 
 HOLDS = {"one_hand": "ready", "two_hand": "two_hand", "staff": "upright", "torch": "upright", "lantern": "upright",
          "bow": "upright", "item": "upright", "book": "upright", "orb": "upright", "aim": "aim", "rifle": "rifle",
-         "shield": "guard"}
+         "shield": "guard", "cane": "cane", "walker": "walker", "phone": "upright", "bag": "carry_low"}
 
 # (upper arm, lower arm, hand) rotations of the right arm in each hold; the left mirrors them
 ARM_POSES = {
@@ -648,6 +1054,9 @@ ARM_POSES = {
     "aim": ((-0.5, 0.0, 0.0), (-0.5, 0.0, 0.0), (0.0, 0.0, 0.0)),  # a gun points along the fingers
     "rifle": ((-0.4, 0.0, -0.1), (-1.15, 0.0, 0.0), (0.0, 0.0, 0.0)),
     "guard": ((-0.35, 0.0, -0.05), (-1.5, 1.2, 0.0), (0.0, 0.0, 0.0)),
+    "cane": ((-0.25, 0.0, -0.06), (-0.5, 0.0, 0.0), (-0.82, 0.0, 0.0)),    # its tip on the ground beside the foot
+    "walker": ((-0.55, 0.0, 0.0), (-0.75, 0.0, 0.0), (-0.27, 0.0, 0.0)),   # a frame in front, both hands on it
+    "carry_low": ((0.0, 0.0, -0.05), (-0.1, 0.0, 0.0), (-1.47, 0.0, 0.0)),  # a bag hanging from the fingers
     "reach": ((-1.35, 0.0, 0.12), (-0.15, 0.0, 0.0), (0.2, 0.0, 0.0)),  # both arms out in front (the undead)
 }
 SPREAD = {"realistic": 0.1, "stylized": 0.14, "chibi": 0.3}  # the rest pose's arms, away from the body
@@ -676,6 +1085,11 @@ def hold_pose(style, holds):
 def set_pose(m, rots, dy=0.0, dz=0.0, hips_rot=None):
     """Set every bone's rotation (missing bones go straight) and the hips' place:
     dy, dz from where they stand at rest."""
+    stoop = m.meta.get("stoop", 0.0)
+    if stoop and abs(rots.get("hips", (0.0, 0.0, 0.0))[0]) < 0.8:   # a bent back, the head still up
+        rots = dict(rots)
+        for bone, k in (("spine", 0.55), ("chest", 0.45), ("neck", -0.8), ("upper_arm_l", -0.9), ("upper_arm_r", -0.9)):
+            rots[bone] = _plus(rots.get(bone, (0.0, 0.0, 0.0)), (stoop * k, 0.0, 0.0))
     for bone, _, _, _ in BONES:
         m.parts[bone].rot = tuple(rots.get(bone, (0.0, 0.0, 0.0)))
     legs = m.meta["legs"]
@@ -777,6 +1191,8 @@ def _clip_frames(kind, m, holds):
     if kind in ("walk", "run"):
         n = 12 if kind == "walk" else 8
         args = (0.42, 0.75, 0.38, 0.25, 0.04) if kind == "walk" else (0.8, 1.4, 0.7, 1.2, 0.2)
+        if m.meta.get("age") == "elder":        # short, careful steps; a run is a hurried walk
+            args = (0.25, 0.42, 0.22, 0.3, 0.02) if kind == "walk" else (0.45, 0.85, 0.42, 0.8, 0.08)
         for i in range(n):
             d = _gait(i / n, *args, holds)
             bob = 0.02 * H * abs(math.sin(TAU * i / n)) if kind == "run" else 0.0
@@ -834,6 +1250,10 @@ def _clip_frames(kind, m, holds):
         return _sport_frames(kind, m)
     if kind in PLAY_CLIPS:
         return _play_frames(kind, m)
+    if kind in PEOPLE_CLIPS:
+        return _people_frames(kind, m, holds)
+    if kind in HERO_CLIPS:
+        return _hero_frames(kind, m)
     raise ValueError(f"unknown clip {kind!r}: use one of {CLIPS}")
 
 
@@ -883,7 +1303,7 @@ def _move_frames(kind, m):
     on the ledge (its top at y = 0), a little way in along +Z."""
     H = m.meta["height"]
     hip = _hip_y(m)
-    P = PROPORTIONS[m.meta["style"]]
+    P = proportions(m.meta["style"], m.meta.get("age", "adult"))
     out = []
     if kind == "swim":  # front crawl at the surface: arms windmill, a flutter kick, a roll to breathe
         for i in range(12):
@@ -1499,6 +1919,214 @@ PLAY_CLIPS = ["strum", "squeeze", "march_drum", "fiddle", "flute", "horn", "shak
               "mallets", "cello", "harp"]
 
 
+# --------------------------------------------------------------------------- everyday life
+
+def _people_frames(kind, m, holds):
+    """[(rotations, dy, dz)], fps, loop for what people do all day."""
+    H = m.meta["height"]
+    seat = m.meta["legs"][3] * 0.55 - _hip_y(m)
+    big = {"realistic": 0.0, "stylized": 0.3, "chibi": 0.75}[m.meta["style"]]    # hands clear a bigger head
+    out = []
+    for i in range(12):
+        a, b, c = math.sin(TAU * i / 12), math.sin(TAU * 2 * i / 12), math.cos(TAU * i / 12)
+        dy = 0.0
+        if kind in ("talk", "sit_talk"):    # both hands making the point, in turn
+            d = {"upper_arm_r": (-0.35 - 0.12 * a, 0.0, -0.12), "lower_arm_r": (-1.15 - 0.3 * b, 0.25, 0.0),
+                 "upper_arm_l": (-0.3 + 0.1 * a, 0.0, 0.1), "lower_arm_l": (-0.95 + 0.25 * c, -0.25, 0.0),
+                 "head": (0.05 * b, 0.12 * a, 0.03 * c), "chest": (0.01 * a, 0.04 * a, 0.0)}
+        elif kind == "phone":               # a call: the phone at the ear, a little pacing of the weight
+            d = {"upper_arm_r": (-0.75 - 0.3 * big, 0.0, -0.35 - 0.55 * big), "lower_arm_r": (-2.25 + 0.3 * big, 0.0,
+                                                                                              0.0),
+                 "hand_r": (0.0, 0.0, 0.0), "lower_arm_l": (-0.4 - 0.15 * a, 0.0, 0.0),
+                 "head": (0.05 + 0.03 * b, 0.1 * a, -0.08), "spine": (0.0, 0.05 * a, 0.0)}
+        elif kind == "read":                # looking down at a phone, a book or a map
+            d = {"upper_arm_r": (-0.45, 0.0, 0.1), "lower_arm_r": (-1.55 - 0.04 * b, 0.0, 0.0),
+                 "upper_arm_l": (-0.4, 0.0, -0.1), "lower_arm_l": (-1.5, 0.0, 0.0),
+                 "head": (0.32 + 0.02 * a, 0.04 * a, 0.0)}
+        elif kind == "cheer":               # both arms up, hopping
+            hop = abs(a)
+            d = dict(_legs(-0.35 * (1 - hop), 0.65 * (1 - hop), -0.35 * (1 - hop), 0.65 * (1 - hop)),
+                     upper_arm_r=(-2.75, 0.0, -0.35 - 0.12 * b), lower_arm_r=(-0.35, 0.0, 0.0),
+                     upper_arm_l=(-2.75, 0.0, 0.35 + 0.12 * b), lower_arm_l=(-0.35, 0.0, 0.0), head=(-0.18, 0.0, 0.0))
+            dy = _stand(m, d) + 0.06 * H * max(0.0, hop - 0.35)
+        elif kind == "clap":
+            w = 0.5 + 0.5 * math.cos(TAU * 3 * i / 12)
+            d = {"upper_arm_r": (-0.75, 0.0, 0.12 - 0.22 * w), "lower_arm_r": (-1.05, 0.55 - 0.35 * w, 0.0),
+                 "upper_arm_l": (-0.75, 0.0, -0.12 + 0.22 * w), "lower_arm_l": (-1.05, -0.55 + 0.35 * w, 0.0),
+                 "head": (0.03 * b, 0.0, 0.0)}
+        elif kind == "point":               # look, over there
+            d = {"upper_arm_r": (-1.5 + 0.03 * b, 0.0, -0.1), "lower_arm_r": (-0.05, 0.0, 0.0),
+                 "head": (-0.02, -0.06 + 0.12 * a, 0.0), "spine": (0.0, 0.08, 0.0)}
+        elif kind == "shrug":
+            k = _ease(1.4 * math.sin(math.pi * i / 11)) if i else 0.0
+            d = {"upper_arm_r": (-0.15 * k, 0.0, -0.32 * k), "lower_arm_r": (-1.25 * k, -0.85 * k, 0.0),
+                 "upper_arm_l": (-0.15 * k, 0.0, 0.32 * k), "lower_arm_l": (-1.25 * k, 0.85 * k, 0.0),
+                 "hand_r": (0.0, 0.0, -0.4 * k), "hand_l": (0.0, 0.0, 0.4 * k), "head": (0.04 * k, 0.0, 0.16 * k)}
+        elif kind == "think":               # a hand to the chin, the other arm folded under it
+            d = {"upper_arm_r": (-0.7 - 0.2 * big, 0.0, 0.22 - 0.3 * big), "lower_arm_r": (-2.05 + 0.25 * big, 0.25,
+                                                                                           0.0),
+                 "upper_arm_l": (-0.35, 0.0, -0.05), "lower_arm_l": (-1.45, -1.0, 0.0),
+                 "head": (0.08 + 0.02 * a, 0.14 * a, 0.07)}
+        elif kind == "dance":               # weight from foot to foot, the hips and shoulders going with it
+            d = {"hips": (0.0, 0.14 * a, 0.05 * a), "spine": (0.03, -0.2 * a, -0.09 * a),
+                 "head": (0.06 * b, 0.0, -0.06 * a),
+                 "upper_arm_r": (-0.55 - 0.25 * a, 0.0, -0.4), "lower_arm_r": (-1.45 + 0.35 * b, 0.0, 0.0),
+                 "upper_arm_l": (-0.55 + 0.25 * a, 0.0, 0.4), "lower_arm_l": (-1.45 - 0.35 * b, 0.0, 0.0)}
+            lift = (max(0.0, a), max(0.0, -a))
+            for side, k in zip(("l", "r"), lift):
+                s = 1 if side == "l" else -1
+                d.update({f"upper_leg_{side}": (-0.15 - 0.4 * k, 0.0, s * 0.12),
+                          f"lower_leg_{side}": (0.3 + 0.65 * k, 0.0, 0.0),
+                          f"foot_{side}": (-0.15 - 0.25 * k, 0.0, -s * 0.12)})
+            dy = _stand(m, d)
+        elif kind == "skip":                # a step and a hop on each foot
+            d = _gait(i / 12, 0.55, 1.35, 0.85, 0.35, 0.03, holds)
+            dy = _stand(m, d) + 0.075 * H * abs(b)
+        else:
+            raise ValueError(kind)
+        if kind == "sit_talk":
+            d.update(_seated_legs())
+            dy = seat
+        out.append((d, dy, 0.0))
+    return out, 12, kind != "shrug"
+
+
+# --------------------------------------------------------------------------- heroes
+
+def _hero_frames(kind, m):
+    """[(rotations, dy, dz)], fps, loop for people with powers. fly has the hips on the origin (like
+    swim_under: put it anywhere in the air); hover floats a little above the ground at the origin."""
+    H = m.meta["height"]
+    hip = _hip_y(m)
+    out = []
+    if kind == "hero_pose":     # fists on the hips, chest out, looking to the horizon
+        for i in range(12):
+            a = math.sin(TAU * i / 12)
+            d = {"upper_arm_r": (0.15, 0.0, -0.85), "lower_arm_r": (-0.35, 0.0, 1.65), "hand_r": (0.0, 0.0, 0.3),
+                 "upper_arm_l": (0.15, 0.0, 0.85), "lower_arm_l": (-0.35, 0.0, -1.65), "hand_l": (0.0, 0.0, -0.3),
+                 "chest": (-0.09 + 0.015 * a, 0.0, 0.0), "head": (0.02, 0.22 + 0.05 * a, 0.0),
+                 "upper_leg_l": (0.0, 0.0, 0.16), "upper_leg_r": (0.0, 0.0, -0.16),
+                 "foot_l": (0.0, 0.0, -0.16), "foot_r": (0.0, 0.0, 0.16)}
+            out.append((d, (math.cos(0.16) - 1.0) * (hip - m.meta["legs"][2]), 0.0))
+        return out, 8, True
+    if kind == "hover":
+        for i in range(16):
+            a, c = math.sin(TAU * i / 16), math.cos(TAU * i / 16)
+            d = {"upper_leg_l": (-0.5 - 0.05 * a, 0.0, 0.04), "lower_leg_l": (0.95 + 0.06 * a, 0.0, 0.0),
+                 "upper_leg_r": (0.05, 0.0, -0.05), "lower_leg_r": (0.2 + 0.04 * c, 0.0, 0.0),
+                 "foot_l": (0.6, 0.0, 0.0), "foot_r": (0.6, 0.0, 0.0),
+                 "upper_arm_r": (0.12 + 0.03 * c, 0.0, -0.42 - 0.04 * a), "lower_arm_r": (-0.4, 0.0, 0.0),
+                 "upper_arm_l": (0.12 + 0.03 * c, 0.0, 0.42 + 0.04 * a), "lower_arm_l": (-0.4, 0.0, 0.0),
+                 "chest": (-0.05, 0.0, 0.0), "head": (0.12, 0.05 * a, 0.0)}
+            out.append((d, (0.16 + 0.025 * a) * H, 0.0))
+        return out, 12, True
+    if kind == "fly":           # stretched out flat, one fist ahead, the other arm along the side
+        for i in range(12):
+            a, b = math.sin(TAU * i / 12), math.sin(TAU * 2 * i / 12)
+            d = {"hips": (1.38 + 0.02 * a, 0.05 * a, 0.0), "chest": (-0.12, 0.0, 0.0), "neck": (-0.45, 0.0, 0.0),
+                 "head": (-0.5, 0.0, 0.0), "upper_arm_r": (-2.95, 0.0, -0.05), "lower_arm_r": (-0.08, 0.0, 0.0),
+                 "upper_arm_l": (0.12 + 0.03 * b, 0.0, 0.1), "lower_arm_l": (-0.15, 0.0, 0.0),
+                 "upper_leg_l": (0.1 + 0.02 * b, 0.0, 0.02), "lower_leg_l": (0.12, 0.0, 0.0),
+                 "upper_leg_r": (-0.12 - 0.02 * b, 0.0, -0.02), "lower_leg_r": (0.5, 0.0, 0.0),
+                 "foot_l": (0.95, 0.0, 0.0), "foot_r": (0.95, 0.0, 0.0)}
+            out.append((d, -hip + 0.01 * H * a, 0.0))
+        return out, 12, True
+    if kind == "dash":          # a run bent far forward, arms swept back, twice as quick
+        for i in range(8):
+            d = _gait(i / 8, 1.0, 1.7, 0.0, 0.1, 0.62, {})
+            d.update(upper_arm_l=(0.95, 0.0, 0.3), upper_arm_r=(0.95, 0.0, -0.3), lower_arm_l=(-0.05, 0.0, 0.0),
+                     lower_arm_r=(-0.05, 0.0, 0.0), head=(-0.5, 0.0, 0.0))
+            out.append((d, _stand(m, d) + 0.03 * H * abs(math.sin(TAU * i / 8)), 0.0))
+        return out, 24, True
+    if kind == "landing":       # down out of the sky onto one knee and a fist, then up
+        air = {"upper_leg_l": (-0.7, 0.0, 0.1), "lower_leg_l": (1.2, 0.0, 0.0), "upper_leg_r": (0.1, 0.0, -0.05),
+               "lower_leg_r": (0.5, 0.0, 0.0), "upper_arm_r": (-2.4, 0.0, -0.3), "upper_arm_l": (0.3, 0.0, 0.9),
+               "foot_l": (0.4, 0.0, 0.0), "foot_r": (0.6, 0.0, 0.0)}
+        down = dict(_CROUCH, **{"upper_leg_l": (-1.75, 0.0, 0.25), "lower_leg_l": (2.05, 0.0, 0.0),
+                                "foot_l": (-0.75, 0.0, 0.0), "upper_leg_r": (-0.35, 0.0, -0.2),
+                                "lower_leg_r": (1.9, 0.0, 0.0), "foot_r": (1.15, 0.0, 0.0),
+                                "spine": (0.6, 0.0, 0.0), "chest": (0.3, 0.0, 0.0), "head": (-0.55, 0.0, 0.0),
+                                "upper_arm_r": (-1.25, 0.0, -0.05), "lower_arm_r": (-0.1, 0.0, 0.0),
+                                "upper_arm_l": (0.95, 0.0, 0.7), "lower_arm_l": (-0.2, 0.0, 0.0)})
+        low = _stand(m, down)
+        for t, (d, dy) in [(i / 13, _keyed([(0.0, air, 0.9 * H), (0.3, down, low), (0.62, down, low), (1.0, {}, 0.0)],
+                                           i / 13)) for i in range(14)]:
+            out.append((d, max(dy, _stand(m, d)) if t > 0.3 else dy, 0.0))
+        return out, 14, False
+    if kind == "blast":         # both palms thrust out: power leaves the hands at the contact frame
+        draw = {"upper_arm_r": (0.35, 0.0, -0.15), "lower_arm_r": (-2.0, 0.0, 0.0), "upper_arm_l": (0.35, 0.0, 0.15),
+                "lower_arm_l": (-2.0, 0.0, 0.0), "spine": (-0.12, 0.0, 0.0), **_legs(-0.3, 0.45, 0.05, 0.25)}
+        out_ = {"upper_arm_r": (-1.5, 0.0, 0.1), "lower_arm_r": (-0.05, 0.0, 0.0), "hand_r": (-1.2, 0.0, 0.0),
+                "upper_arm_l": (-1.5, 0.0, -0.1), "lower_arm_l": (-0.05, 0.0, 0.0), "hand_l": (-1.2, 0.0, 0.0),
+                "spine": (0.16, 0.0, 0.0), "head": (-0.1, 0.0, 0.0), **_legs(-0.55, 0.7, 0.3, 0.2)}
+        keys = [(0.0, {}, 0.0), (0.35, draw, 0.0), (0.5, out_, 0.0), (0.8, out_, 0.0), (1.0, {}, 0.0)]
+    else:                       # "slam": both fists from over the head to the ground
+        up = {"upper_arm_r": (-2.9, 0.0, 0.1), "lower_arm_r": (-0.5, 0.0, 0.0), "upper_arm_l": (-2.9, 0.0, -0.1),
+              "lower_arm_l": (-0.5, 0.0, 0.0), "spine": (-0.2, 0.0, 0.0), **_legs(0.0, 0.1, 0.0, 0.1)}
+        hit = {"upper_arm_r": (-1.35, 0.0, 0.05), "lower_arm_r": (-0.1, 0.0, 0.0), "upper_arm_l": (-1.35, 0.0, -0.05),
+               "lower_arm_l": (-0.1, 0.0, 0.0), "spine": (0.75, 0.0, 0.0), "chest": (0.35, 0.0, 0.0),
+               "head": (-0.5, 0.0, 0.0), **_both(-1.35, 1.9)}
+        keys = [(0.0, {}, 0.0), (0.4, up, 0.0), (0.55, hit, 0.0), (0.8, hit, 0.0), (1.0, {}, 0.0)]
+    for i in range(12):
+        d, _ = _keyed(keys, i / 11)
+        out.append((d, _stand(m, d), 0.0))
+    return out, 14, False
+
+
+# --------------------------------------------------------------------------- in a wheelchair
+
+def seat_in(m, chair):
+    """Sit figure m in a wheelchair (items/mobility): the chair becomes part of it, and every clip of
+    figure.clips then plays seated, walk and run pushing the wheels round."""
+    seat = asm.socket_matrix(chair, "seat")[1][3]
+    high = seat + m.meta["legs"][3] * 0.55
+    for name, part in chair.parts.items():
+        part = copy.copy(part)
+        if part.parent is None:
+            part.parent = "hips"
+            part.offset = (part.offset[0], part.offset[1] - high, part.offset[2])
+        else:
+            part.parent = "chair/" + part.parent
+        m.parts["chair/" + name] = part
+    m.meta["seated"] = round(high, 4)
+    m.meta["wheel_radius"] = chair.meta["wheel_radius"]
+    asm.sockets(m)["base"]["pos"] = [0.0, round(-high, 5), 0.0]     # the ground under the chair
+    rots = dict(hold_pose(m.meta["style"], m.meta["hold"]), **_seated_legs())
+    return set_pose(m, rots, high - _hip_y(m))
+
+
+_WHEEL_TURN = math.radians(240)     # each push turns the wheels this far (their spokes stand 30 degrees apart)
+
+
+def _seated_frames(kind, m, holds):
+    """A clip as it goes in a wheelchair: the arms, back and head do what they do standing."""
+    dy = m.meta["seated"] - _hip_y(m)
+    legs = _seated_legs()
+    out = []
+    if kind in ("walk", "run"):
+        lean = 0.1 if kind == "walk" else 0.24
+        for i in range(12):
+            t = i / 12
+            push = _ease(t / 0.55) if t < 0.55 else 1.0 - _ease((t - 0.55) / 0.45)  # forward on the rim, back over it
+            lift = 0.0 if t < 0.55 else math.sin(math.pi * (t - 0.55) / 0.45)
+            x, e = 0.45 - 1.0 * push, -1.15 + 0.55 * push - 0.25 * lift
+            d = dict(legs, spine=(lean * (0.4 + 0.6 * push), 0.0, 0.0), head=(-lean * 0.6, 0.0, 0.0),
+                     upper_arm_l=(x, 0.0, 0.2 + 0.1 * lift), lower_arm_l=(e, 0.0, 0.0),
+                     upper_arm_r=(x, 0.0, -0.2 - 0.1 * lift), lower_arm_r=(e, 0.0, 0.0))
+            out.append((d, dy, 0.0))
+        return out, 12 if kind == "walk" else 20, True
+    if kind == "die":           # slumped forward
+        end = dict(legs, spine=(0.55, 0.0, 0.0), chest=(0.35, 0.0, 0.0), neck=(0.3, 0.0, 0.0), head=(0.3, 0.0, 0.1),
+                   upper_arm_l=(-0.7, 0.0, 0.1), upper_arm_r=(-0.7, 0.0, -0.1))
+        return [(_keyed([(0.0, legs, 0.0), (0.7, end, 0.0), (1.0, end, 0.0)], i / 11)[0], dy, 0.0)
+                for i in range(12)], 12, False
+    frames, fps, loop = _clip_frames(kind, m, holds)
+    for d, _, _ in frames:
+        d = {b: r for b, r in d.items() if b != "hips" and not b.startswith(("upper_leg", "lower_leg", "foot"))}
+        out.append((dict(d, **legs), dy, 0.0))
+    return out, fps, loop
+
+
 WORK_CLIPS = ["mine", "hoe", "hammer", "plant", "tend", "milk", "shear", "water", "grind", "stir", "carry", "push"]
 PLATFORM_CLIPS = ["jump", "fall", "climb", "crouch"]    # for side-scrollers (procibattle.platformer)
 SEATED_CLIPS = ["ride", "ride_fast", "sit"]              # the origin at the seat: drop it on a "seat" socket
@@ -1511,39 +2139,67 @@ MOVE_SPEED = {"swim": 1.1, "swim_under": 0.8, "ladder_up": 0.5, "ladder_down": 0
               "shimmy": 0.35}
 _OWN_ARMS = {"wave", "carry", "push", "fall", "climb", "ride", "ride_fast", "sit"} | set(MOVE_CLIPS)  # own arms
 _OWN_ARMS |= set(SPORT_CLIPS) | set(PLAY_CLIPS)
+PEOPLE_CLIPS = ["talk", "sit_talk", "phone", "read", "cheer", "clap", "point", "shrug", "think", "dance", "skip"]
+HERO_CLIPS = ["hero_pose", "hover", "fly", "dash", "landing", "blast", "slam"]
+HERO_CONTACT = {"landing": 4, "blast": 6, "slam": 6}    # when the power leaves the hands, or the ground shakes
+TRAVEL_SPEED = dict(MOVE_SPEED, skip=1.9, dash=11.0, fly=16.0)
+_OWN_ARMS |= (set(PEOPLE_CLIPS) - {"skip"}) | set(HERO_CLIPS)
+FIGHT_CLIPS = {"attack", "hit", "die", "cast"} | set(HERO_CLIPS)
 
 CLIPS = (["idle", "walk", "run", "sneak", "attack", "hit", "die", "wave", "cast", "work"] + WORK_CLIPS + PLATFORM_CLIPS
-         + SEATED_CLIPS + MOVE_CLIPS + SPORT_CLIPS + PLAY_CLIPS)
+         + SEATED_CLIPS + MOVE_CLIPS + SPORT_CLIPS + PLAY_CLIPS + PEOPLE_CLIPS + HERO_CLIPS)
 BASE_CLIPS = ["idle", "walk", "run", "attack", "hit", "die"]
 
 
+def clips_for(age, kinds):
+    """The clips of `kinds` that suit an age: the YOUNG don't fight, get hurt or die; they wave, cheer,
+    skip and sit instead."""
+    if age not in YOUNG:
+        return list(dict.fromkeys(kinds))
+    return list(dict.fromkeys([k for k in kinds if k not in FIGHT_CLIPS] + ["wave", "cheer", "skip", "sit"]))
+
+
 def clips(m, kinds=BASE_CLIPS):
-    """Animation clips of a built figure: rigid frames that share its meshes."""
+    """Animation clips of a built figure: rigid frames that share its meshes. The YOUNG get none of the
+    FIGHT_CLIPS, asked for or not."""
+    if m.meta.get("age") in YOUNG:
+        kinds = [k for k in kinds if k not in FIGHT_CLIPS]
     holds = m.meta["hold"]
     base = hold_pose(m.meta["style"], holds)
     out = {}
     for kind in kinds:
-        frames, fps, loop = _clip_frames(kind, m, holds)
+        seated = "seated" in m.meta
+        frames, fps, loop = (_seated_frames if seated else _clip_frames)(kind, m, holds)
         models = []
         for d, dy, dz in frames:
-            if kind in _OWN_ARMS:  # the waving (carrying, pushing) arms let go of their hold
+            if kind in _OWN_ARMS or seated and kind in ("walk", "run"):  # waving, carrying, pushing arms let go
                 rots = dict(base, **d)
             else:
                 rots = dict(base)
                 for bone, r in d.items():
                     rots[bone] = _plus(rots.get(bone, (0.0, 0.0, 0.0)), r)
             models.append(_frame(m, rots, dy, dz))
-        if kind == "die":  # lift the fall so the head (or a hat) ends on the ground, not under it
+        if seated and kind in ("walk", "run"):
+            for i, f in enumerate(models):
+                for wheel in ("chair/wheel_l", "chair/wheel_r"):
+                    f.parts[wheel].rot = (_WHEEL_TURN * i / len(models), 0.0, 0.0)
+        elif kind == "die" and not seated:  # lift the fall so the head (or a hat) ends on the ground, not under it
             low = models[-1].world_mesh().bounds()[0][1]
             for f in models:
                 fall = -f.parts["hips"].rot[0] / (math.pi / 2)
                 x, y, z = f.parts["hips"].offset
                 f.parts["hips"].offset = (x, y - low * fall, z)
+        elif kind == "landing":             # kneeling on whatever is lowest
+            for f in models:
+                x, y, z = f.parts["hips"].offset
+                f.parts["hips"].offset = (x, y - min(0.0, f.world_mesh().bounds()[0][1]), z)
         out[kind] = {"models": models, "fps": fps, "loop": loop, "rigid": True}
-        if kind in MOVE_SPEED:
-            out[kind]["speed"] = round(MOVE_SPEED[kind] * m.meta["height"] / 1.75, 3)
-        if kind in SPORT_CONTACT:
-            out[kind]["contact"] = SPORT_CONTACT[kind]
+        if kind in TRAVEL_SPEED:
+            out[kind]["speed"] = round(TRAVEL_SPEED[kind] * m.meta["height"] / 1.75, 3)
+        if seated and kind in ("walk", "run"):
+            out[kind]["speed"] = round(_WHEEL_TURN * m.meta["wheel_radius"] * fps / len(models), 3)
+        if kind in SPORT_CONTACT or kind in HERO_CONTACT:
+            out[kind]["contact"] = SPORT_CONTACT.get(kind) or HERO_CONTACT[kind]
         if kind.startswith("golf"):
             out[kind]["ball"] = [0.0, 0.0, round(GOLF_BALL * m.meta["height"], 3)]
     return out

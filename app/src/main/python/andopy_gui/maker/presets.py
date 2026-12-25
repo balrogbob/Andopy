@@ -181,6 +181,15 @@ def village():
        props={"role": "villager", "generated": False,
               "lines": ["Mind the hills, stranger. The wolves come down at dusk.",
                         "The captain's by the road. He'll want a word."]})
+    _e(vale, "npc", (-4.5, 0, 6.5), "start", name="Village child", yaw=150,
+       model={"asset": "characters/children", "variant": "village", "seed": 3},
+       props={"role": "child", "generated": False,
+              "lines": ["Are you a real knight? Really real?", "I'm not allowed near the crypt. Nobody is."]})
+    _e(vale, "npc", (-5.5, 0, 5.0), "start", name="Village elder", yaw=120,
+       model={"asset": "characters/elders", "variant": "village_elder", "seed": 2},
+       props={"role": "elder", "generated": False,
+              "lines": ["Wolves, a crypt and now a knight. It's like when I was young.",
+                        "The steps down are past the well. Take a light."]})
     _e(vale, "npc", (5.5, 0, -3.5), "start", name="Smith", yaw=230,
        model={"asset": "characters/fantasy", "variant": "blacksmith", "seed": 5},
        props={"role": "blacksmith", "generated": True, "shop": True})

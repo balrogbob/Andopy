@@ -44,6 +44,15 @@ gl.run(view, draw)
   `characters/modern`, `characters/cyber`. Pass `style="stylized"` to build. Clips: idle, walk, run,
   attack, hit, die (and wave, cast, work if you ask: `procgen.clips(model, ["idle", "walk", "wave"])`),
   and work clips mine, hoe, hammer, plant, tend, milk, shear, water, grind, stir, carry, push. They face +z.
+- People of today and of every age: `characters/everyday` (tshirt, hoodie, suit, summer_dress, raincoat,
+  gym, commuter, teacher, wheelchair...), `characters/children`, `characters/elders`, and
+  `characters/heroes` (caped, masked, speedster, flyer, mastermind, henchperson...). `age="elder"` (toddler,
+  child, teen, adult) works on any character; those under age have no weapons and no attack, hit or die
+  clips. More clips to ask for: talk, sit_talk, phone, read, cheer, clap, point, shrug, think, dance, skip;
+  heroes hover, fly, dash, landing, blast, slam. `items/everyday` and `items/mobility` are what they hold.
+- Crowds: `from procibattle import people`; `people.crowd(12, seed, "town", "rain")` gives dicts
+  (`clip`, `age`, `group`, `walks`...), `people.build(p)` the model. Settings: town, station, office,
+  park, beach, school, gym, festival, party, garden, village, frontier, neon; weather: clear, hot, rain, snow.
 - Creatures: `creatures/beast` (wolf, dire_wolf, fox, boar, bear, great_cat, giant_rat, lizard, drake),
   `creatures/humanoid` (goblin, orc, troll, ogre...), `creatures/undead` (skeleton, zombie, ghost...),
   `creatures/bug` (giant_spider, scorpion...), `creatures/slime`, `creatures/flyer`, `creatures/golem`.

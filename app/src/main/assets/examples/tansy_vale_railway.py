@@ -17,6 +17,7 @@ A gamepad: RT and LT move the lever, A whistles, X doors, B reverser, Y points, 
 coal, left and right choose how many, down is held to pass the time, the right stick looks.
 """
 import functools
+import json
 import math
 import random
 import textwrap
@@ -25,7 +26,7 @@ import threading
 import numpy as np
 from andopy_gui import awards, controls, gl, hud, imgui, procgen, rumble, saves, scene, talk, touch
 from andopy_gui.gl import gles as g
-from procibattle import fonts, voices
+from procibattle import fonts, people, voices
 from procibattle import railroad as R
 
 RAIL = R.RAIL_TOP
@@ -44,6 +45,7 @@ AMBIENT = {"vale": "amb_forest", "shore": "amb_sea", "canyon": "amb_wind", "fell
 SIGHT = {"clear": (260.0, 1250.0), "cloud": (170.0, 950.0), "rain": (60.0, 560.0), "snow": (40.0, 420.0)}
 WEATHER_NAMES = {"clear": "clear", "cloud": "cloudy", "rain": "rain", "snow": "snow"}
 BEASTS = {"vale": "sheep", "shore": "cattle", "canyon": "goats", "fell": "goats"}
+CROWD = 18                                                  # different people about the stations
 SEATS = {"steam_tank": -2.7, "steam_express": -4.2, "diesel_shunter": -1.6, "diesel_mainline": 6.9}
 LIVERY_NAMES = {"loco_green": "Green", "loco_black": "Black", "loco_red": "Red", "loco_blue": "Blue",
                 "loco_maroon": "Maroon"}
@@ -508,6 +510,11 @@ def board_mesh(w, h):
     return scene.Mesh(p, [(0, 0, 1)] * 4, [(0, 0), (1, 0), (1, 1), (0, 1)], indices=[0, 1, 2, 0, 2, 3])
 
 
+def person_key(p):
+    """What a person's model is kept under."""
+    return json.dumps([p["asset"], p["variant"], p["seed"], p["params"]], sort_keys=True)
+
+
 class Country:
     """A line as it's drawn: the land, the water, the track, its works, and what's beside it."""
 
@@ -868,6 +875,7 @@ class Game:
         self.centred, self.count = True, 1
         self.msg, self.msg_t, self.fade, self.shake = "", 0.0, 0.0, 0.0
         self.models, self.still = {}, {}
+        self.crowd, self.dressed = [], {}
         self.puffs, self.beat, self.joint_at, self.bell, self.squeal, self.wet = [], 0.0, 0.0, 0.0, 0.0, 0.0
         self.loops, self.tune, self.cabs = {}, None, {}
         self.anchor = self.eye = None
@@ -906,8 +914,8 @@ class Game:
         self.heavens = Heavens("day")
         self.arm = self.rig("railway/prop", "semaphore", 1)
         yield 0.84, "Waking the passengers"
-        for k, v in enumerate(("civilian", "office", "worker", "chef", "civilian", "athlete")):
-            self.rig("characters/modern", v, k)
+        for part in self.gather("clear"):
+            yield 0.84 + 0.1 * part, "Waking the passengers"
         for asset, v, _ in (R.SCENES[theme]["beast"],):
             self.rig(asset, v, 1)
         yield 0.94, "Turning out the herds"
@@ -930,6 +938,27 @@ class Game:
         if k not in self.models:
             self.models[k] = procgen.Rig(procgen.build(asset, variant, seed, **kw))
         return self.models[k]
+
+    def gather(self, weather):
+        """The people at the stations, dressed for the weather (yields the share of them done)."""
+        weather = weather if weather in people.WEATHERS else "clear"
+        self.crowd = people.crowd(CROWD, self.career.day, "station", weather)
+        old, self.dressed = self.dressed, {}
+        for k, p in enumerate(self.crowd):
+            key = person_key(p)
+            if key in old:
+                self.dressed[key] = old[key]
+            self.passenger(k)
+            yield (k + 1) / CROWD
+
+    def passenger(self, k):
+        """(who, their moving model) of one of the crowd."""
+        p = self.crowd[k % len(self.crowd)]
+        key = person_key(p)
+        if key not in self.dressed:
+            m = people.build(p)
+            self.dressed[key] = procgen.Rig(m, clips=procgen.clips(m, ["idle", "walk", p["clip"]]))
+        return p, self.dressed[key]
 
     def arrive(self):
         """At the duty board."""
@@ -955,6 +984,8 @@ class Game:
         for n, q in enumerate(cars):
             yield n / (len(cars) + 1), "Coupling up"
             self.model(q)
+        for part in self.gather(self.shift.weather):
+            yield 0.9, "Calling the passengers"
         E = self.shift.engine
         if E.name not in self.cabs:
             yield 0.95, "Polishing the brass"
@@ -1502,11 +1533,11 @@ class Game:
     def draw_folk(self, r, eye):
         """People on the platforms: they get on when the doors are open."""
         s = self.shift
-        kinds = ("civilian", "office", "worker", "chef", "civilian", "athlete")
         for n, (x, y, z, turn, number) in enumerate(self.land.folk):
             if math.dist((x, z), (eye[0], eye[2])) > 130:
                 continue
-            clip, go = "idle", 0.0
+            who, rig = self.passenger(n)
+            clip, go = who["clip"], 0.0
             if s is not None and s.calls and any(q["station"] == number and q["off"] < 90 for q in s.calls):
                 here = s.open and s.calls[-1]["station"] == number
                 if not here:
@@ -1522,7 +1553,6 @@ class Game:
                 o = (x - self.line.beside(st["s"])[0]) * math.cos(h) - (z - self.line.beside(st["s"])[2]) * math.sin(h)
                 by = go * (-1.5 - o)
                 x, z, turn, clip = x + math.cos(h) * by, z - math.sin(h) * by, h + math.pi / 2, "walk"
-            rig = self.rig("characters/modern", kinds[n % 6], n % 6)
             rig.draw(r, procgen.yaw_matrix(x, y, z, math.degrees(turn)), clip=clip, time=self.t + n * 0.7)
 
     def draw_world(self, f, dt):

@@ -635,6 +635,37 @@ BEAST_SLOTS = [
     "rock", "moss", "ice",  # shared: golems
 ]
 FOLK_SLOTS += BEAST_SLOTS
+
+# people of every age, their everyday clothes and hero suits (peopletex.py)
+AGE_FACES = ["face_child", "face_child_smile", "face_child_stylized", "face_child_stylized_smile",
+             "face_elder", "face_elder_smile", "face_elder_stylized", "face_elder_stylized_smile",
+             "face_elder_chibi", "face_elder_chibi_happy"]
+EMBLEMS = ["emblem_wave", "emblem_sunrise", "emblem_comet", "emblem_leaf", "emblem_peak", "emblem_hive",
+           "emblem_orbit", "emblem_flame"]
+PRINTS = ["print_rocket", "print_flower", "print_dino", "print_rainbow"]
+PEOPLE_SLOTS = AGE_FACES + EMBLEMS + PRINTS + [
+    "cloth_pink", "cloth_lilac", "cloth_mint", "jersey_navy", "jersey_red", "polka", "floral", "cloth_check",
+    "denim_light", "denim_black", "puffer", "oilskin", "fleece", "sequins", "leather_tan",
+    "hero_red", "hero_blue", "hero_green", "hero_gold", "hero_purple", "hero_black", "hero_white", "hero_orange",
+    "hero_teal", "hero_silver", "hero_scale",
+]
+FOLK_SLOTS += PEOPLE_SLOTS
+PEOPLE_COLOURS = {
+    "emblem_wave": (90, 200, 230), "emblem_sunrise": (250, 190, 60), "emblem_comet": (240, 240, 250),
+    "emblem_leaf": (120, 210, 90), "emblem_peak": (230, 230, 236), "emblem_hive": (240, 180, 40),
+    "emblem_orbit": (230, 150, 240), "emblem_flame": (250, 120, 40),
+    "print_rocket": (220, 70, 60), "print_flower": (250, 200, 70), "print_dino": (80, 170, 90),
+    "print_rainbow": (230, 110, 90),
+    "cloth_pink": (226, 140, 164), "cloth_lilac": (172, 150, 206), "cloth_mint": (150, 208, 180),
+    "jersey_navy": (140, 146, 166), "jersey_red": (206, 140, 134), "polka": (70, 90, 150),
+    "floral": (232, 214, 200), "cloth_check": (150, 180, 210), "denim_light": (120, 152, 192),
+    "denim_black": (46, 48, 56), "puffer": (190, 70, 50), "oilskin": (240, 196, 40), "fleece": (120, 142, 150),
+    "sequins": (170, 60, 110), "leather_tan": (166, 112, 66),
+    "hero_red": (190, 34, 44), "hero_blue": (36, 74, 176), "hero_green": (30, 130, 80), "hero_gold": (226, 172, 44),
+    "hero_purple": (100, 50, 150), "hero_black": (34, 36, 44), "hero_white": (226, 228, 234),
+    "hero_orange": (224, 104, 34), "hero_teal": (24, 140, 150), "hero_silver": (160, 168, 180),
+    "hero_scale": (60, 70, 96),
+}
 BEAST_COLOURS = {
     "fur_grey": (128, 124, 118), "fur_black": (40, 36, 34), "fur_white": (226, 222, 212),
     "fur_tawny": (180, 132, 76), "fur_dark": (82, 60, 44), "hide": (120, 96, 80), "hide_grey": (110, 112, 108),
@@ -649,7 +680,9 @@ BEAST_COLOURS = {
 SKINS = ["skin_pale", "skin_light", "skin_tan", "skin_olive", "skin_brown", "skin_deep"]
 HAIRS = ["hair_black", "hair_brown", "hair_auburn", "hair_blonde", "hair_red", "hair_grey", "hair_white",
          "hair_blue", "hair_pink"]
-FACES = ["face_real", "face_real_stern", "face_stylized", "face_stylized_smile", "face_chibi", "face_chibi_happy"]
+FACES = ["face_real", "face_real_stern", "face_stylized", "face_stylized_smile", "face_chibi",
+         "face_chibi_happy"] + AGE_FACES
+PEOPLE_COLOURS.update({k: (58, 42, 34) for k in AGE_FACES})
 
 FOLK_COLOURS = {
     "skin_pale": (240, 206, 186), "skin_light": (226, 180, 146), "skin_tan": (200, 150, 110),
@@ -686,20 +719,22 @@ FOLK_COLOURS = {
 def _folk_colours():
     out = {}
     for src in (FIXED_COLOURS, URBAN_COLOURS, KITBASH_COLOURS, RUSTIC_COLOURS, WILDS_COLOURS, NEON_COLOURS,
-                FOLK_COLOURS, BEAST_COLOURS):
+                FOLK_COLOURS, BEAST_COLOURS, PEOPLE_COLOURS):
         out.update({k: v for k, v in src.items() if k in FOLK_SLOTS})
     return out
 
 
 FOLK = register_layout(Layout(
-    "folk", FOLK_SLOTS, 8, 20, _folk_colours(),
+    "folk", FOLK_SLOTS, 8, 26, _folk_colours(),
     unlit={"glow", "fire", "rune_glow", "neon_cyan", "neon_pink", "light_strip", "screen", "blade_glow",
            "magic_blue", "magic_purple", "magic_green", "visor", "eye_glow", "ecto"},
     graphic={"screen", "plaid", "pinstripe", "camo_cloth", "hi_vis", "tech_suit", "trim_gold", "trim_silver",
              "chainmail", "blade", "pages", "book_red", "book_blue", "book_brown", "coin", "crest_red", "crest_blue",
              "badge", "star_badge", "medic_cross", "parchment", "panel_dark", "scales_green", "scales_red",
-             "scales_black", "scales_gold", "chitin_red", "feathers", "eye_red", "eye_yellow"} | set(FACES),
-    cutout=set(FACES)))
+             "scales_black", "scales_gold", "chitin_red", "feathers", "eye_red", "eye_yellow", "jersey_navy",
+             "jersey_red", "polka",
+             "floral", "cloth_check", "puffer", "sequins", "hero_scale"} | set(FACES + EMBLEMS + PRINTS),
+    cutout=set(FACES + EMBLEMS + PRINTS)))
 
 
 # --------------------------------------------------------------------------- dungeons
