@@ -3545,8 +3545,9 @@ def _tempt(game, species, weight):
 
 
 def _to_the_right(game, yaw):
-    """How far a farm machine that headed yaw has turned towards the right of the picture as it then was, 0 to 1."""
-    ahead, to = (math.sin(yaw), math.cos(yaw)), (math.sin(game.me.yaw), math.cos(game.me.yaw))
+    """How far a farm machine or a boat that headed yaw has turned to the right of the picture as it was, 0 to 1."""
+    now = game.sea.heading if hasattr(game, "sea") else game.me.yaw
+    ahead, to = (math.sin(yaw), math.cos(yaw)), (math.sin(now), math.cos(now))
     right = np.cross((ahead[0], 0.0, ahead[1]), (0.0, 1.0, 0.0))
     return float(right[0] * to[0] + right[2] * to[1])
 
@@ -3719,6 +3720,209 @@ def test_bramblecombe_farm():
 
     harness.run("bramblecombe_farm.py", frames=300, size=(480, 270), drive=again, keep_saves=True)
     check("bramblecombe: goes on from the save", seen["again"] == (10, True, ["wheat"]), seen)
+
+
+def test_brinehollow_salvage():
+    seen = {}
+
+    def play(view, g):
+        game, F = g["game"], g["F"]
+        at = lambda b: ((b.rect()[0] + b.rect()[2]) / 2, (b.rect()[1] + b.rect()[3]) / 2)  # noqa: E731
+        put = lambda a, xy, n=0: harness.touch(view, a, *xy, n)  # noqa: E731
+
+        def press(b, frames=1):
+            put("down", at(g[b]))
+            for _ in range(frames):
+                yield
+            put("up", at(g[b]))
+            yield
+            yield
+
+        def to(x, y, z, heading=math.pi / 2):
+            sea.x, sea.y, sea.z, sea.heading, sea.v, sea.vy, game.eye = x, y, z, heading, 0.0, 0.0, None
+            sea.hull = sea.charge = sea.air = 1.0
+            game.bottom.tend(x, z, most=20)
+        yield
+        game.begin(F.Sea(7))
+        while game.state == "loading":
+            yield
+        sea, hall = game.sea, game.inside
+        for _ in range(4):
+            yield
+        yield "dock.png"
+        x0, y0, x1, y1 = g["stick"].rect()
+        mid = ((x0 + x1) / 2, (y0 + y1) / 2)
+        who = hall.folk[0]                                      # walk up to somebody and have a word
+        n = hall.grid.nearest(who.x - 3, who.y, who.z, 2)
+        game.me = list(hall.grid.centre(n))
+        game.yaw = math.atan2(who.x - game.me[0], who.z - game.me[2])
+        put("down", mid)
+        yield
+        put("move", (mid[0], y0 + 10))
+        for _ in range(60):
+            if math.hypot(who.x - game.me[0], who.z - game.me[2]) < 1.4:
+                break
+            yield
+        put("up", (mid[0], y0 + 10))
+        yield
+        seen["walked"] = round(math.hypot(who.x - game.me[0], who.z - game.me[2]), 1)
+        yield from press("dock_btn")
+        seen["trade"] = (game.state, who.talks > 0)
+        yield "hold.png"
+        for tab in ("Work", "Yard", "Chart", "Guide", "Logs", "Options"):
+            game.tab = tab
+            for _ in range(3):
+                yield
+            yield tab.lower() + ".png"
+        game.state = "play"
+        for room in ("concourse", "observation"):
+            game.me = list(hall.stand(room, 3)[:3])
+            game.eye = None
+            for _ in range(3):
+                yield
+            yield room + ".png"
+        game.me = list(hall.grid.centre(hall.grid.nearest(hall.hatch[0], hall.hatch[1], hall.hatch[2], 3)))
+        yield from press("dock_btn")                            # aboard
+        seen["off"] = (sea.at, game.inside)
+        yield "off.png"
+        m = sea.moor("reach")
+        to(m[0] - 40, m[1] + 12, m[2], -math.pi / 2)
+        yaw = sea.heading
+        put("down", mid)
+        yield
+        put("move", (x1 - 10, y0 + 10))
+        for _ in range(40):
+            yield
+        put("up", (x1 - 10, y0 + 10))
+        seen["right"] = (_to_the_right(game, yaw), sea.v, game.lean)
+        y = sea.y
+        yield from press("up_btn", 30)
+        seen["up"], y = sea.y - y, sea.y
+        yield from press("down_btn", 60)
+        seen["down"] = sea.y - y
+        yield from press("ping_btn")
+        seen["ping"] = len(sea.contacts)
+        yield
+        yield "ping.png"
+        lamps = sea.lamps
+        yield from press("lamp_btn")
+        seen["lamps"] = sea.lamps != lamps
+        goose = next(s for s in sea.sites if s.wreck.finds and s.name.endswith("Goose"))
+        to(goose.x - 40, goose.y + 12, goose.z)
+        game.advice = "The Goose", (goose.x, goose.y + 3, goose.z)
+        game.mark = None
+        far = math.hypot(goose.x - sea.x, goose.z - sea.z)
+        yield from press("auto_btn")
+        seen["auto"] = game.auto is not None
+        for _ in range(100):
+            yield
+        seen["went"] = far - math.hypot(goose.x - sea.x, goose.z - sea.z)
+        put("down", mid)
+        yield
+        put("move", (mid[0], y0 + 10))
+        yield
+        yield
+        seen["took over"] = game.auto is None
+        put("up", (mid[0], y0 + 10))
+        yield "goose.png"
+        arm = next(q for q in goose.finds if q.thing.how == "arm" and not q.log)
+        log = next(q for q in goose.finds if q.log)
+        for q in (arm, log):
+            to(q.x - sea.kind.radius - 0.8, q.y + 1.2, q.z)
+            put("down", at(g["arms_btn"]))
+            for n in range(260):
+                yield "arms.png" if n == 20 and q is arm else None
+                if q.got:
+                    break
+            put("up", at(g["arms_btn"]))
+            for _ in range(3):
+                yield
+        seen["took"] = (arm.got, log.got, len(sea.hold), game.state, len(sea.logs))
+        yield "canister.png"
+        put("down", (480, 330))
+        game.state, game.page = "play", None                    # (its button is wherever the text ends)
+        put("up", (480, 330))
+        shoal = next(s for s in sea.shoals if s.kind == "turtle")
+        x, y, z, _ = sea.animals(shoal)[0]
+        to(x - 8, y - 1, z)
+        yield
+        yield from press("photo_btn")
+        for _ in range(3):
+            yield
+        seen["photo"] = dict(sea.photos)
+        yield "turtle.png"
+        for n in range(2):
+            yield from press("view_btn")
+            for _ in range(3):
+                yield
+            yield f"view{n}.png"
+        yield from press("view_btn")
+        sea.gear["hull"] = 3
+        deep = min(sea.sites, key=lambda s: s.y)
+        to(deep.x - 24, deep.y + 8, deep.z)
+        sea.lamps = True
+        for _ in range(12):
+            yield
+        yield "deep.png"
+        m = sea.moor("green")
+        to(m[0] - 2, m[1] + 0.6, m[2], F.OUT)
+        for _ in range(3):
+            yield
+        yield "green.png"
+        coins = sea.coins
+        yield from press("dock_btn")
+        seen["green"] = (sea.at, game.inside.name, sea.hull)
+        for _ in range(4):
+            yield
+        yield "colony.png"
+        game.sold(sea.sell())
+        seen["sold"] = sea.coins - coins
+        game.cast_off()
+        sea.gear["hull"] = 3
+        m = sea.moor("harrow")
+        to(m[0], m[1] + 0.5, m[2], F.OUT)
+        yield
+        yield from press("dock_btn")
+        for n, room in enumerate(g["WRITINGS"]):
+            x, y, z, _ = game.inside.stand(room, 1)
+            game.me, game.eye = [x, y, z], None
+            yield
+            yield from press("dock_btn")
+            yield f"harrow{n}.png" if n == 1 else None
+            game.state, game.page = "play", None
+        seen["harrow"] = sorted(sea.harrow)
+        game.save()
+        seen["saved"] = game.slot.head()["label"]
+
+    r = _pictures("brinehollow_salvage.py", play, "brinehollow", frames=6000)
+    turn, v, lean = seen["right"]
+    check("brinehollow: the stick walks you up to people, USE talks and trades", seen["walked"] < 2.2
+          and seen["trade"] == ("menu", True), seen)
+    check("brinehollow: USE at the hatch puts to sea", seen["off"] == ("", None) or seen["off"] == (None, None), seen)
+    check("brinehollow: the stick drives, and to the right turns right", turn > 0.15 and v > 1, seen)
+    check("brinehollow: UP goes up and DOWN down", seen["up"] > 0.3 and seen["down"] < -0.3, seen)
+    check("brinehollow: PING hears things, LAMPS switches", seen["ping"] > 0 and seen["lamps"], seen)
+    check("brinehollow: AUTO goes there, and the stick takes over", seen["auto"] and seen["went"] > 3
+          and seen["took over"], seen)
+    check("brinehollow: ARMS takes a thing, and a canister to read", seen["took"] == (True, True, 1, "read", 1), seen)
+    check("brinehollow: PHOTO takes its picture", seen["photo"] == {"turtle": 1}, seen)
+    check("brinehollow: DOCK ties up, and things sell", seen["green"] == ("green", "green", 1.0) and seen["sold"] > 0,
+          seen)
+    check("brinehollow: what's written in Harrow Deep", seen["harrow"] == [0, 1, 2], seen)
+    check("brinehollow: the save says where", "Harrow Deep" in seen["saved"], seen)
+    check("brinehollow ran", r.frames > 300)
+
+    def again(view, g):
+        game = g["game"]
+        yield
+        game.begin(g["F"].Sea.from_dict(game.slot.read()))
+        while game.state == "loading":
+            yield
+        yield
+        seen["again"] = (game.sea.at, len(game.sea.logs), sorted(game.sea.harrow), game.inside.name)
+
+    harness.run("brinehollow_salvage.py", frames=3000, size=(480, 270), drive=again, keep_saves=True)
+    check("brinehollow: goes on from the save", seen["again"] == ("harrow", 1, [0, 1, 2], "harrow"), seen)
 
 
 def test_willowmere_waters():
@@ -3956,6 +4160,95 @@ def test_mouse_bramblecombe():
         "play", False) and seen["menu"] == "menu" and seen["shut"] == "play", seen)
 
 
+def test_mouse_brinehollow():
+    seen = {}
+
+    def play(view, g):
+        game, F, ctl = g["game"], g["F"], g["ctl"]
+        yield
+        ctl.set_mode("mouse", save_it=False)
+        game.begin(F.Sea(5))
+        while game.state == "loading":
+            yield
+        sea = game.sea
+        yield
+        while not ctl.locked:                                   # (it's taken as play begins)
+            yield
+        yaw = game.yaw
+        harness.mouse(view, "motion", dx=60.0, dy=0.0)
+        yield
+        yield
+        seen["look"] = game.yaw < yaw
+
+        def press(k, n=2):
+            harness.key(view, k, "down")
+            for _ in range(n):
+                yield
+            harness.key(view, k, "up")
+            yield
+        hall = game.inside
+        for room in hall.meta["rooms"]:                         # somewhere with room to walk to both sides
+            game.me = list(hall.stand(room["kind"], 3)[:3])
+            game.yaw = 0.0
+            x, y, z = game.me
+            if all(hall.grid.is_walkable(x + a, y, z + b) for a in (-1.5, -0.7, 0.7) for b in (0, 0.7, 1.5)):
+                break
+        yield from press("w", 12)
+        seen["walk"] = game.me[2] - z
+        x = game.me[0]
+        yield from press("d", 12)
+        seen["side"] = x - game.me[0]                           # (facing +z, right is -x)
+        hx, hy, hz, way = hall.hatch
+        game.me = list(hall.grid.centre(hall.grid.nearest(hx, hy, hz, 3)))
+        yield from press("e")
+        seen["off"] = game.inside is None
+        m = sea.moor("reach")
+        sea.x, sea.y, sea.z, game.eye = m[0] - 40, m[1] + 12, m[2], None
+        x, z, a = sea.x, sea.z, sea.heading
+        yield from press("w", 30)
+        seen["w"] = (sea.x - x) * math.sin(a) + (sea.z - z) * math.cos(a)
+        a = sea.heading
+        harness.key(view, "w", "down")
+        yield from press("a", 30)
+        seen["a"] = _to_the_right(game, a)
+        for _ in range(20):
+            yield
+        a = sea.heading
+        yield from press("d", 40)
+        seen["d"] = _to_the_right(game, a)
+        harness.key(view, "w", "up")
+        yield from press("space", 30)
+        seen["space"] = sea.vy
+        yield from press("c", 50)
+        seen["c"] = sea.vy
+        yield from press("q")
+        seen["q"] = len(sea.contacts)
+        yield from press("v")
+        seen["v"] = game.view
+        yield from press("b")
+        seen["b"] = sea.blowing
+        yield from press("b")
+        yield from press("t")
+        seen["t"] = game.auto is not None
+        yield from press("Escape")                              # which lets the mouse go, and is only that
+        seen["free"] = (game.state, ctl.locked)
+        yield from press("Escape")
+        seen["menu"] = game.state
+        yield from press("Escape")
+        seen["shut"] = game.state
+
+    harness.run("brinehollow_salvage.py", frames=3000, size=(640, 360), drive=play)
+    check("mouse, brinehollow: right looks right, W walks on and D to the right", seen["look"] and seen["walk"] > 0.3
+          and seen["side"] > 0.3, seen)
+    check("mouse, brinehollow: E at the hatch puts to sea, W drives", seen["off"] and seen["w"] > 0.5, seen)
+    check("mouse, brinehollow: A steers left and D right", seen["a"] < -0.03 and seen["d"] > 0.03, seen)
+    check("mouse, brinehollow: Space goes up and C down", seen["space"] > 0.2 and seen["c"] < -0.2, seen)
+    check("mouse, brinehollow: Q pings, V changes the view, B blows, T goes there", seen["q"] and seen["v"] == 1
+          and seen["b"] and seen["t"], seen)
+    check("mouse, brinehollow: Escape opens and shuts the menu", seen["free"] == ("play", False)
+          and seen["menu"] == "menu" and seen["shut"] == "play", seen)
+
+
 def test_mouse_willowmere():
     seen = {}
 
@@ -4079,6 +4372,58 @@ def test_gamepad_bramblecombe():
     check("gamepad, bramblecombe: Y is a hand, X lets go", seen["y"] and not seen["x"], seen)
     check("gamepad, bramblecombe: Start opens the farm and B shuts it", seen["menu"] == "menu"
           and seen["shut"] == "play", seen)
+
+
+def test_gamepad_brinehollow():
+    seen = {}
+
+    def play(view, g, p):
+        game, F = g["game"], g["F"]
+        yield from p.wake()
+        game.begin(F.Sea(5))
+        while game.state == "loading":
+            yield
+        sea, hall = game.sea, game.inside
+        game.me = list(hall.grid.centre(hall.grid.nearest(*hall.hatch[:3], 3)))
+        for _ in range(3):
+            yield
+        yield from p.tap("a")
+        seen["off"] = game.inside is None
+        m = sea.moor("reach")
+        sea.x, sea.y, sea.z, game.eye = m[0] - 40, m[1] + 12, m[2], None
+        a = sea.heading
+        yield from p.hold(40, ly=-1.0, lx=0.8)
+        seen["right"], seen["v"] = _to_the_right(game, a), sea.v
+        yield from p.hold(30, rt=1.0)
+        seen["rt"] = sea.vy
+        yield from p.hold(50, lt=1.0)
+        seen["lt"] = sea.vy
+        yield from p.tap("rb")
+        seen["rb"] = len(sea.contacts)
+        lamps = sea.lamps
+        yield from p.tap("b")
+        seen["b"] = sea.lamps != lamps
+        yield from p.tap("lb")
+        seen["lb"] = game.view
+        yield from p.tap("up")
+        seen["up"] = game.auto is not None
+        sea.x, sea.y, sea.z, sea.v, game.auto = m[0], m[1] + 0.5, m[2], 0.0, None
+        yield
+        yield from p.tap("x")
+        seen["x"] = sea.at
+        yield from p.tap("start")
+        seen["menu"] = game.state
+        yield from p.tap("b")
+        seen["shut"] = game.state
+
+    harness.pad_run("brinehollow_salvage.py", play, frames=3000)
+    check("gamepad, brinehollow: A at the hatch, and the stick drives and steers right", seen["off"]
+          and seen["right"] > 0.1 and seen["v"] > 0.5, seen)
+    check("gamepad, brinehollow: RT goes up, LT down", seen["rt"] > 0.2 and seen["lt"] < -0.2, seen)
+    check("gamepad, brinehollow: RB pings, B lamps, LB view, up goes there", seen["rb"] and seen["b"]
+          and seen["lb"] == 1 and seen["up"], seen)
+    check("gamepad, brinehollow: X ties up, Start opens the menu and B shuts it", seen["x"] == "reach"
+          and seen["menu"] == "menu" and seen["shut"] == "play", seen)
 
 
 def test_gamepad_willowmere():

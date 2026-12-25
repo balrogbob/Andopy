@@ -661,7 +661,10 @@ world point's pixel (health bars and names with imgui's draw lists).
   `procibattle.fishing`: clear water over a heightfield bed with sky and tree reflections, skies that fade as
   the day goes, a rod that bends and a line drawn as ribbons), `bramblecombe_farm.py` (a farm on
   `procibattle.farmland`: each field one mesh whose shader reads its cells' crop and height from a small texture,
-  so cutting a swath is one texture update, and a night of growing spread over many frames), `tansy_vale_railway.py` (trains on
+  so cutting a swath is one texture update, and a night of growing spread over many frames), `brinehollow_salvage.py` (a submarine on
+  `procibattle.fathoms`: a `Renderer` whose shader is the sea, with colour lost by distance, light on the bottom and
+  lamps, weed baked near the camera and swayed in the vertex shader, and bases from `walkable/seabase` built on a thread,
+  seen from outside and walked about in with `nav`), `tansy_vale_railway.py` (trains on
   `procibattle.railroad`: a long line of track, ground and scenery cut into pieces so that only what's in
   sight is drawn, tunnel mouths cut out of the ground in its shader, and cabs to sit in),
   `brackmoor_company.py` (mechs and power armour on `procibattle.mechwar`: machines posed each frame with
