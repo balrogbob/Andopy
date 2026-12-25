@@ -40,6 +40,7 @@ from andopy_gui.maker import factory as works_mod
 from andopy_gui.maker import entities as ent
 from andopy_gui.maker import loot
 from andopy_gui.maker import project as proj
+from andopy_gui.maker import seafloor
 from andopy_gui.maker import ships as ships_mod
 from andopy_gui.maker import texel as texel_mod
 from andopy_gui.maker import world
@@ -1071,6 +1072,8 @@ class Game(awards.Host):
         else:
             L.sun_dir, L.sun, L.ambient = (-0.3, -1.0, -0.4), (0.55, 0.53, 0.5), (0.42, 0.42, 0.45)
             L.fog, L.fog_near, L.fog_far = (0.08, 0.08, 0.1), 30.0, 90.0
+            if lv.outside is not None:           # under the sea
+                lv.outside.light(L)
         if self.project.mode == "commander":
             # seen from high above: brighter, and the fog pushed back past the camera's height
             if self.sky is None:
@@ -1111,6 +1114,8 @@ class Game(awards.Host):
     def clear_colour(self):
         if self.sky is not None:
             return self.sky.clear_colour
+        if self.level.outside is not None and not self.level.dark:
+            return (*seafloor.BLUE, 1)
         return (0.02, 0.02, 0.03, 1) if self.level.dark else (0.08, 0.08, 0.1, 1)
 
     def draw_world(self, f):
@@ -1143,6 +1148,8 @@ class Game(awards.Host):
             if self.sky is not None:
                 self.sky.draw(r)
             self.level.draw(r, TEAM)
+        if self.level.outside is not None:
+            self.level.outside.draw(r, self.time)
         if self.climate is not None:
             self.climate.draw(r)
         for e in shown:

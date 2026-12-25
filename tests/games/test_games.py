@@ -3881,6 +3881,8 @@ def test_tansy_vale():
         yield "title.png"
         yield from _on_duty(game, R, "local")
         s = game.shift
+        fields = game.line.scenery()["fields"]                 # each half of a field: its top and its sides
+        seen["farm"] = (len(fields), len(game.land.farm.items))
         yield
         yield "station.png"
         seen["look"] = (game.view, s.next_stop is not None)
@@ -4018,6 +4020,7 @@ def test_tansy_vale():
 
     r = _pictures("tansy_vale_railway.py", play, "tansy", frames=6000)
     check("tansy: it starts beside the train with a stop to make", seen["look"] == ("beside", True), seen)
+    check("tansy: fields beside the line", seen["farm"][0] > 3 and seen["farm"][1] == 4 * seen["farm"][0], seen)
     check("tansy: the lever pulls away and stops", seen["away"] == (True, True) and seen["stops"], seen)
     check("tansy: a drag looks about", seen["turned"], seen)
     check("tansy: the four views", seen["views"] == ["beside", "lineside", "above", "cab", "beside"], seen)

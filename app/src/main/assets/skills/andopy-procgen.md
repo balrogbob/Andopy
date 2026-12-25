@@ -292,6 +292,17 @@ gl.run(view, draw)
   `approach`, `entrance`, `pad_N`, `dock_N`, `hatch`. Part `bay_field` marks where to draw a force
   field. A station's large pad fits a `walkable/spaceship` shuttle. `fleet.faction(...)["interiors"]`
   gives refs in the faction's look. Also `orbital/furniture` (grow_rack, market_stall, ...).
+- Underwater bases: `walkable/seabase` (outpost, research, mine, colony, derelict; params `furnished`, `decay`,
+  `hull`) has rooms on legs joined by glass tunnels, a command deck and a moon pool; `meta["seabase"]` has `ground`
+  (the sea floor's height) and `hatches`. `andopy_gui.maker.seafloor.Seafloor(model)` draws the sea outside one.
+  From outside: `undersea/base`, `undersea/module` (15, snapping together at their "tunnel" sockets), `undersea/sub`
+  (bubble, deep_diver, glider, crawler, tug, scooter, rov, bell), `undersea/equipment`, `undersea/vent`,
+  `undersea/ground` and `undersea/patch`. The crew and divers are `characters/undersea`, their gear `items/diving`.
+- Farm machinery: `farming/tractor` (classic, compact, utility, loader, row_crop, articulated, crawler,
+  traction_engine), `farming/harvester`, `farming/handler`, `farming/implement` (plough, seed_drill, round_baler, ...),
+  `farming/trailer`, `farming/horse`, `farming/equipment`, `farming/produce`, `farming/field` (8 m tiles) and
+  `farming/patch`. `procibattle.kits.farming.rig("utility", "farming/implement:plough", seed=1)` hitches one up. The
+  workers are `characters/farm`. `tansy_vale_railway.py` has them at work in the fields beside its line.
 - Settlements of the intelligent races (`procibattle.settlement`, atlas `alien`):
   `settlement/building` (dwelling, hall, workshop, granary, shrine, tower, market, temple, landmark,
   port: a landing pad and control tower, scifi and space) and `settlement/prop` (lamp, well, totem,

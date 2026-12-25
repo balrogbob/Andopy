@@ -99,6 +99,10 @@ YARDS = {
                ("mountain/rock", "crag", 16, 17, 0.9), ("mountain/rock", "scree", -6, 11, 0.0)),
     "pithead": (("industrial/building", "workshop", -4, 12, 0.5), ("industrial/structure", "conveyor", -30, 24, -0.5),
                 ("industrial/prop", "coal_heap", -48, 8, 0.0), ("industrial/prop", "coal_heap", 14, 8, 0.0))}
+FARMED = ("vale", "shore")                    # the lines with fields beside them
+FARMING = {  # what's being done in a field: (how it was, how it is after)
+    "harvest": ("wheat", "stubble"), "plough": ("stubble", "ploughed"), "hay": ("windrows", "ley"),
+    "drill": ("ploughed", "drilled")}
 FIRST = ("Withy", "Bram", "Pipkin", "Sallow", "Nettle", "Thrush", "Marl", "Hob", "Quill", "Otter", "Tansy", "Dimble",
          "Larch", "Crabapple", "Fiddle", "Gorse", "Puddle", "Rook", "Tumble", "Wicket")
 LAST = ("combe", "stead", "wick", "holt", "mere", "ditch", "ley", "thorpe", "bottom", "end", "green", "cross")
@@ -697,7 +701,7 @@ class Line:
     def scenery(self, trees=1500):
         """What's to be seen from the train. places [(asset, variant, seed, x, y, z, turn, parameters)]: stations,
         works, villages and the yard; plants {(asset, variant, seed): [(x, y, z, turn, scale)]}; poles, beasts and
-        folk [(x, y, z, turn)] (folk are on the platforms, with their station's number after)."""
+        folk [(x, y, z, turn)] (folk are on the platforms, with their station's number after); fields (see _fields)."""
         rng = random.Random(f"scenery {self.seed} {self.theme}")
         look, places, taken = SCENES[self.theme], [], []
 
@@ -779,7 +783,64 @@ class Line:
                     key = (*kind, rng.randrange(2))
                     plants.setdefault(key, []).append((x, y - 0.15, z, rng.uniform(0, TAU), rng.uniform(0.8, 1.35)))
                     made += 1
-        return dict(places=places, plants=plants, poles=poles, beasts=beasts, folk=folk)
+        fields = self._fields(taken, busy)
+        clear = lambda x, z: not any(self._on_field(f, x, z, 5.0) for f in fields)  # noqa: E731
+        plants = {k: q for k, q in ((k, [p for p in v if clear(p[0], p[2])]) for k, v in plants.items()) if q}
+        beasts = [p for p in beasts if clear(p[0], p[2])]
+        return dict(places=places, plants=plants, poles=poles, beasts=beasts, folk=folk, fields=fields)
+
+    @staticmethod
+    def _on_field(f, x, z, edge=0.0):
+        """Whether a place is in a field, or within edge metres of it."""
+        c, s = math.cos(f["turn"]), math.sin(f["turn"])
+        dx, dz = x - f["x"], z - f["z"]
+        return abs(dx * c - dz * s) < f["w"] / 2 + edge and abs(dx * s + dz * c) < f["l"] / 2 + edge
+
+    def _fields(self, taken, busy, most=9):
+        """The farmland beside the line, where the ground is gentle: [{"x", "z", "turn", "w" (across the rows), "l"
+        (along them), "work" (one of FARMING), "worked" (the share of its width that's done), "seed", "gear" [(what,
+        x, y, z, turn)]}]. what is an asset's (id, variant), or a tractor and what it pulls. With its own dice."""
+        rng = random.Random(f"fields {self.seed} {self.theme}")
+        out, tries = [], 0
+        while len(out) < most and tries < 1600 and self.theme in FARMED:
+            tries += 1
+            w, l = rng.uniform(44, 64), rng.uniform(60, 92)  # noqa: E741
+            q, side = rng.uniform(0, self.length), rng.choice((-1, 1))
+            x, _, z, h = self.beside(q, side * (w / 2 + rng.uniform(15, 40)))
+            if any(self._to(a, q) < self._to(a, b) for a, b in busy):
+                continue
+            f = {"x": x, "z": z, "turn": h, "w": w, "l": l, "seed": rng.randrange(1000)}
+            c, sn = math.cos(h), math.sin(h)
+            spots = [(x + u * w * c + v * l * sn, z - u * w * sn + v * l * c)
+                     for u in (-0.5, -0.25, 0, 0.25, 0.5) for v in (-0.5, -0.25, 0, 0.25, 0.5)]
+            tall = [self.height(*p) for p in spots]
+            if min(tall) < 1.2 or max(tall) - min(tall) > 0.11 * max(w, l) or \
+                    any(self.clearance(*p) < 11 or self._in_town(*p) for p in spots) or \
+                    any(self._on_field(f, a, b, r) for a, b, r in taken) or \
+                    any(math.dist((x, z), (g["x"], g["z"])) < (l + g["l"]) * 0.62 for g in out):
+                continue
+            f["work"] = tuple(FARMING)[(len(out) + self.seed) % len(FARMING)]
+            f["worked"] = rng.uniform(0.3, 0.7)
+            f["gear"] = []
+
+            def put(what, u, v, turn=0.0):
+                a, b = x + u * c + v * sn, z - u * sn + v * c
+                f["gear"].append((what, a, self.height(a, b), b, h + turn))
+            edge, v = (f["worked"] - 0.5) * w, rng.uniform(-0.25, 0.2) * l
+            if f["work"] == "harvest":                              # the combine's just inside what's standing
+                put(("farming/harvester", "combine"), edge - 1.6, v)
+                put((rng.choice(("utility", "row_crop")), "farming/trailer:chaser_bin"), edge - 8.5, v + 1.0)
+            elif f["work"] == "plough":
+                put((rng.choice(("articulated", "crawler")), "farming/implement:plough"), edge - 1.2, v)
+            elif f["work"] == "hay":
+                put((rng.choice(("utility", "loader")), "farming/implement:round_baler"), edge - 2.0, v)
+                for k in range(11):
+                    put(("farming/produce", "round_bale"), -w / 2 + 5 + (k % 3) * max(6.0, edge + w / 2 - 14) / 2,
+                        -l / 2 + 7 + (k // 3) * l / 4.4 + rng.uniform(-2, 2), rng.uniform(-0.3, 0.3))
+            else:
+                put(("classic", "farming/implement:seed_drill"), edge - 1.8, v)
+            out.append(f)
+        return out
 
     def clearance(self, x, z):
         """About how far a place is from the nearest track (60 m or more: a long way)."""

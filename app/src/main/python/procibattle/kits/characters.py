@@ -1,7 +1,8 @@
 """Characters: dressed, armed figures in four settings (fantasy, modern,
 western, cyber), people of every age in everyday clothes (everyday, children,
-elders), heroes and villains with powers (heroes) and a plain mannequin, in
-the "folk" atlas.
+elders), heroes and villains with powers (heroes), farm workers (farm), divers
+and the crew of an underwater base (undersea) and a plain mannequin, in the
+"folk" atlas.
 
 Every archetype is built by procibattle.figure in one of three styles
 (realistic, stylized, chibi) and five body shapes. The seed picks the
@@ -96,6 +97,14 @@ _VILLAIN = dict(_SUIT, schemes=[("hero_purple", "hero_black", "hero_silver", "em
 #   hair [styles], beard (chance), beards [kinds], bodies [shapes], clips [extra clip names],
 #   ages [the ages it comes in], schemes [(main, second, trim, emblem)] for "@0" "@1" "@2", chair [wheelchairs],
 #   held {side: hold}, match (trousers like the top), suits (jacket and lapels like the trousers)
+_DIVE = dict(top=["cloth_navy", "cloth_teal", "cloth_orange", "rubber"], sleeves="long", bottom="rubber",
+             shoes="rubber", boots=0.4, gloves="rubber", hair=["short", "buzz"], beard=0.0, hats=["dive_hood"],
+             eyewear=["dive_mask"],
+             clips=["swim_under", "swim", "tread", "point"])
+_CREW = dict(top=["cloth_teal", "cloth_navy", "cloth_orange"], bottom=None, match=True, shoes="rubber", boots=0.3,
+             extras=[("belt", "polymer", 1.0), ("collar", "cloth_white", 0.7), ("lanyard", "cloth_yellow", 0.4)],
+             clips=["talk", "phone", "carry", "wave"])
+
 ARCHETYPES = {
     "fantasy": {
         "knight": dict(top=["plate", "plate_dark"], bottom="chainmail", shoes="plate", boots=1.0,
@@ -619,6 +628,80 @@ ARCHETYPES = {
                             gloves="polymer", emblem=[None], arms={"hand_r": ("items/melee", ["baton"])},
                             clips=["shrug", "point", "sneak"]),
     },
+    "farm": {
+        "farmer": dict(top=["plaid", "cloth_check", "cloth_olive"], sleeves=["long", "elbow"],
+                       bottom=["denim", "denim_light"],
+                       shoes=["cloth_green", "rubber"], boots=0.75, extras=[("dungarees", None, 0.6)],
+                       hats=["flat_cap", "cap", "straw_hat"], beard=0.35, gloves=["leather", None],
+                       tools={"hand_r": ("items/tool", ["pitchfork", "shovel"])},
+                       clips=["work", "hoe", "wave", "point"]),
+        "driver": dict(top=["cloth_navy", "cloth_green", "cloth_red"], bottom=None, match=True, shoes="leather",
+                       boots=0.3,
+                       extras=[("collar", "cloth_grey", 1.0), ("belt", "leather_dark", 0.5)],
+                       hats=["cap", "beanie", None],
+                       eyewear=["sunglasses", None, None], clips=["sit", "wave", "point", "talk"]),
+        "farm_mechanic": dict(top=["cloth_blue", "cloth_grey", "cloth_navy"], bottom=None, match=True,
+                              shoes="leather_dark", boots=0.35, gloves="leather_dark",
+                              extras=[("utility_belt", "leather", 1.0)], hats=["cap", None],
+                              tools={"hand_r": ("items/tool", ["wrench", "hammer"])},
+                              clips=["hammer", "work", "think"]),
+        "dairy_worker": dict(top=["cloth_white", "cloth_teal"], sleeves="short", bottom=["cloth_white", "cloth_navy"],
+                             shoes="cloth_white", boots=0.8, gloves="cloth_blue",
+                             extras=[("apron", ["cloth_teal", "cloth_navy"], 1.0)], hats=["beanie", "cap", None],
+                             clips=["milk", "carry", "push"]),
+        "shepherd": dict(top=["knit", "cloth_olive"], bottom=["cloth_brown", "cloth_tan"], shoes="cloth_green",
+                         boots=0.8,
+                         extras=[("jacket", ["oilskin", "cloth_olive"], 0.8), ("scarf", "plaid", 0.4)],
+                         hats=["flat_cap", "bobble_hat"], beard=0.4,
+                         tools={"hand_r": ("items/mobility", ["walking_stick"])}, clips=["shear", "point", "wave"]),
+        "picker": dict(top=["cloth_check", "linen", "cloth_mint"], sleeves=["long", "short"],
+                       bottom=["cloth_tan", "denim"],
+                       shoes="leather", gloves=["cloth_tan", None], hats=["sun_hat", "straw_hat", "headscarf"],
+                       extras=[("apron", "canvas", 0.5)], tools={"back": ("items/gear", ["backpack"])},
+                       clips=["plant", "tend", "carry"]),
+        "agronomist": dict(top=["cloth_white", "cloth_blue"], bottom="cloth_tan", shoes="cloth_green", boots=0.7,
+                           extras=[("vest", ["cloth_olive", "fleece"], 1.0), ("lanyard", "cloth_green", 1.0)],
+                           eyewear=["glasses", None], tools={"hand_l": ("items/everyday", ["phone"])},
+                           clips=["phone", "think", "point", "tend"]),
+        "beekeeper": dict(top="cloth_white", bottom="cloth_white", shoes="cloth_white", boots=0.7, gloves="cloth_tan",
+                          extras=[("collar", "canvas", 1.0)], hats=["sun_hat"], mask=[("full", "cloth_grey")],
+                          clips=["tend", "carry"]),
+    },
+    "undersea": {
+        "diver": dict(_DIVE, extras=[("belt", "rubber", 1.0), ("fins", ["rubber", "cloth_yellow", "cloth_teal"], 1.0)],
+                      tools={"back": ("items/diving", ["air_tank", "twin_tanks"])}),
+        "research_diver": dict(_DIVE, top="cloth_teal", bottom="rubber",
+                               extras=[("utility_belt", "rubber", 1.0), ("fins", "cloth_yellow", 1.0)],
+                               tools={"back": ("items/diving", ["rebreather"]),
+                                      "hand_l": ("items/diving", ["sample_case"]),
+                                      "hand_r": ("items/diving", ["dive_torch"])}),
+        "helmet_diver": dict(top=["cloth_tan", "cloth_orange"], bottom=None, match=True, shoes="gunmetal", boots=0.35,
+                             gloves="leather", hair=["short", "buzz"], hats=["dive_helmet"], beard=0.0,
+                             extras=[("belt", "gunmetal", 1.0), ("collar", "gunmetal", 1.0)],
+                             tools={"back": ("items/diving", ["twin_tanks"]), "hand_r": ("items/tool", ["wrench"])},
+                             clips=["work", "tread", "carry", "point"]),
+        "harvester": dict(_DIVE, extras=[("belt", "rubber", 1.0), ("fins", "rubber", 1.0)],
+                          tools={"back": ("items/diving", ["air_tank"]), "hand_l": ("items/diving", ["catch_bag"])}),
+        "sub_pilot": dict(_CREW, top=["cloth_navy", "cloth_orange"], hats=["headset"],
+                          tools={}, clips=["sit", "talk", "point", "wave"]),
+        "crew": dict(_CREW, hats=["cap", "beanie", None, None]),
+        "engineer": dict(_CREW, top="cloth_orange", extras=[("utility_belt", "leather_dark", 1.0),
+                                                            ("knee_pads", "rubber", 0.7)],
+                         gloves="leather_dark", hats=["hard_hat", None], tools={"hand_r": ("items/tool", ["wrench"])},
+                         clips=["work", "hammer", "think"]),
+        "marine_scientist": dict(_CREW, top=["cloth_teal", "cloth_navy"], match=False,
+                                 bottom=["cloth_grey", "cloth_navy"],
+                                 extras=[("coat", "cloth_white", 1.0), ("lanyard", "cloth_teal", 1.0)],
+                                 eyewear=["glasses", "round_glasses", None],
+                                 tools={"hand_l": ("items/diving", ["sample_case"])}, clips=["think", "talk", "point"]),
+        "commander": dict(_CREW, top="cloth_navy", extras=[("collar", "cloth_white", 1.0), ("belt", "leather_dark",
+                                                                                            1.0),
+                                                           ("watch", "polymer", 1.0)],
+                          hats=["beanie", None], clips=["talk", "point", "think"]),
+        "cook": dict(top="cloth_white", bottom=["cloth_navy", "plaid"], shoes="rubber",
+                     extras=[("apron", ["cloth_teal", "cloth_white"], 1.0)], hats=["chef_hat", "headscarf"],
+                     tools={"hand_r": ("items/tool", ["frying_pan"])}, clips=["stir", "work", "talk"]),
+    },
     "body": {
         "mannequin": dict(top=None, bottom=None, shoes=None, hair=["bald"], face=None, skin="plastic_grey"),
         "underwear": dict(top=["cloth_white", "cloth_grey"], sleeves="none", bottom=["cloth_white", "cloth_grey"],
@@ -780,6 +863,8 @@ _DOCS = {"fantasy": "knights, guards, archers, mages, rogues, clerics, barbarian
          "children": "toddlers to teenagers at school, at play, in the rain and snow, and in other settings",
          "elders": "older people: cardigans, overcoats, walking sticks and frames, gardeners and village elders",
          "heroes": "people with powers in original suits, emblems and masks, and the villains they face",
+         "farm": "farmers, drivers, mechanics, dairy workers, shepherds, pickers and beekeepers of today",
+         "undersea": "divers in wetsuits and hard helmets, submarine pilots, scientists and an underwater base's crew",
          "body": "an undressed figure to dress yourself with recipes"}
 for _kit, _types in ARCHETYPES.items():
     register("characters", _kit, _builder(_kit), list(_types), ("character", _kit), LAYOUT, clips=_clips(_kit),

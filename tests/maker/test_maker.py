@@ -699,6 +699,55 @@ def runtime_key(model):
     return runtime.Models.key(model)
 
 
+def test_lowlight():
+    seen = {}
+
+    def stand(game, e, dx=0.9):
+        game.player.pos = e.pos + np.array([dx, 0, 0], dtype=np.float32)
+
+    def work(view, g):
+        game = g["game"]
+        by = {e.name: e for e in game.entities if e.kind != "prop"}
+        out = game.level.outside
+        a, b = out.fish(0.0), out.fish(2.0)
+        seen["sea"] = (out.count, len(a), max(float(np.linalg.norm(p[1][:3, 3] - q[1][:3, 3])) for p, q in zip(a, b)))
+        rooms = [r["rect"] for r in game.level.model.meta["rooms"]]
+        seen["dry"] = not any(x0 < m[0, 3] < x1 and z0 < m[2, 3] < z1 for t in range(0, 90, 5)
+                              for _, m, _ in out.fish(float(t)) for x0, z0, x1, z1 in rooms )
+        seen["crew"] = sum(1 for e in game.entities if e.kind == "npc" and e.model["asset"] == "characters/undersea")
+        stand(game, by["Submarine hatch"], 0.0)
+
+    def breakers(view, g):
+        game = g["game"]
+        seen["flat"] = game.state
+        for e in [e for e in game.entities if e.name == "Breaker"]:
+            seen.setdefault("reached", []).append(game.level.path(game.level.start[0], e.pos + (0.9, 0, 0)) is not None)
+            e.use(game.player)
+            e.use(game.player)
+        seen["set"] = game.flags.get("breakers")
+        stand(game, next(e for e in game.entities if e.name == "Commander Marrow"))
+        game.use()
+        seen["asked"] = game.talking is not None and game.flags.get("sub")
+        game.talking = None
+        stand(game, next(e for e in game.entities if e.name == "Submarine hatch"), 0.0)
+
+    def up(view, g):
+        seen["up"] = g["game"].state
+        seen["errors"] = g["game"].scripts.errors
+
+    play("lowlight", 60, {20: [work], 24: [breakers], 28: [up]}, {16: shot("maker_lowlight.png")})
+    check("lowlight: things grow outside, and the fish move", seen["sea"][0] > 60 and seen["sea"][1] > 12
+          and seen["sea"][2] > 0.1, seen)
+    check("lowlight: the fish keep out of the rooms", seen["dry"], seen)
+    check("lowlight: the crew are there", seen["crew"] == 4, seen)
+    check("lowlight: the submarine waits for the breakers", seen["flat"] == "play", seen)
+    check("lowlight: each breaker can be reached, and counts once", seen["reached"] == [True] * 3 and seen["set"] == 3,
+          seen)
+    check("lowlight: the commander opens the hatch", seen["asked"] and seen["up"] == "cleared", seen)
+    check("lowlight: no script errors", not seen["errors"], seen)
+    check("lowlight: draws", busy(shot("maker_lowlight.png")) > 8)
+
+
 def test_skirmish():
     seen = {}
 
@@ -6046,7 +6095,8 @@ def test_editor_table():
 
 
 def main():
-    for t in (test_project, test_world, test_crypt, test_village, test_contact, test_skirmish, test_frozen,
+    for t in (test_project, test_world, test_crypt, test_village, test_contact, test_lowlight, test_skirmish,
+              test_frozen,
               test_ice_walk, test_ice_route, test_ice_foes, test_block_ice, test_frontier, test_homestead, test_delve,
               test_works, test_works_map, test_claim, test_editor, test_editor_map, test_shipyard, test_editor_ships,
               test_rpg2d, test_editor_rpg2d, test_space, test_space_trade, test_space_carrier, test_titan,

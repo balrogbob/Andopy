@@ -249,7 +249,7 @@ class Look:
 EXTRAS = ["belt", "cape", "tabard", "coat", "vest", "apron", "breastplate", "pauldrons", "collar", "tie", "scarf",
           "shoulder_pads", "backplate", "knee_pads", "bracers", "sash", "badge",
           "jacket", "lapels", "hoodie", "puffer", "dungarees", "trunks", "gauntlets", "boot_cuffs", "utility_belt",
-          "high_collar", "necklace", "lanyard", "watch"]
+          "high_collar", "necklace", "lanyard", "watch", "fins"]
 MASKS = ["domino", "cowl", "full"]
 _JACKETS = ("vest", "breastplate", "coat", "jacket", "hoodie", "puffer")     # what covers the shirt
 _SLEEVED = ("coat", "jacket", "hoodie", "puffer")
@@ -997,6 +997,18 @@ def _dress(m, spec, look):
                 m.parts[part].mesh.merge(loft([_oval(ln * t, (r0 + (r1 - r0) * -t) * k, (r0 + (r1 - r0) * -t) * k,
                                                      sides=8)
                                                for t, k in spans], mat))
+        elif piece == "fins":          # blades out past the toes
+            for side in ("l", "r"):
+                y, L = -spec.ankle_y + 0.012 * H, spec.foot * 1.25
+                blade = box(spec.foot_w * 1.9, 0.012 * H, L, mat, center=(0.0, 0.0, L / 2))
+                for x in (-0.85, 0.0, 0.85):
+                    blade.merge(box(spec.foot_w * 0.14, 0.02 * H, L * 0.95, mat,
+                                    center=(x * spec.foot_w, 0.004 * H, L / 2)))
+                at = translate(0.0, y, spec.foot * 0.55)
+                m.parts[f"foot_{side}"].mesh.merge(blade.transformed(at))
+                m.parts[f"foot_{side}"].mesh.merge(box(spec.foot_w * 1.2, spec.ankle_y * 0.75, spec.foot * 0.55, mat,
+                                                       center=(0.0, -spec.ankle_y * 0.55, spec.foot * 0.36),
+                                                       top=(0.8, 0.8)))
         elif piece == "utility_belt":
             y = (waist + hip_top) / 2
             rx, rz = (spec.waist_w + spec.pelvis_w) / 2 * 1.1, (spec.waist_d + spec.pelvis_d) / 2 * 1.12

@@ -68,6 +68,11 @@ SETTINGS = {
                ["children/raincoat", "children/dungarees", "children/toddler"],
                ["elders/gardener", "elders/gardener"] + _OLD,
                0.2, 0.4),
+    "farm": (["farm/farmer", "farm/farmer", "farm/driver", "farm/farm_mechanic", "farm/dairy_worker", "farm/shepherd",
+              "farm/picker", "farm/agronomist", "farm/beekeeper"], ["children/dungarees", "children/raincoat"],
+             ["elders/gardener", "elders/walking_stick"], 0.08, 0.12),
+    "undersea": (["undersea/crew", "undersea/crew", "undersea/engineer", "undersea/marine_scientist",
+                  "undersea/sub_pilot", "undersea/commander", "undersea/cook", "undersea/diver"], [], [], 0.0, 0.0),
     "village": (["fantasy/peasant", "fantasy/peasant", "fantasy/merchant", "fantasy/farmer", "fantasy/blacksmith"],
                 ["children/village"], ["elders/village_elder"], 0.25, 0.18),
     "frontier": (["western/townsfolk", "western/townsfolk", "western/rancher"], ["children/frontier"],
@@ -87,7 +92,7 @@ _DRESSED = {
              ["elders/overcoat"]),
     "snow": (["everyday/winter_coat", "everyday/puffer_jacket"], ["children/snow_day"], ["elders/overcoat"]),
 }
-_INDOORS = {"office", "gym", "party"}       # the weather stays outside
+_INDOORS = {"office", "gym", "party", "undersea"}       # the weather stays outside
 _CHATTY = ["talk", "talk", "wave", "clap", "shrug", "think", "point", "cheer"]
 _ALONE = ["idle", "idle", "read", "phone", "think", "idle"]
 _YOUNG = ["skip", "cheer", "wave", "dance", "idle", "clap"]

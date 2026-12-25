@@ -1112,6 +1112,68 @@ def everyday(variant="phone", seed=0):
     return m
 
 
+# =========================================================================== diving
+
+DIVING = ["air_tank", "twin_tanks", "rebreather", "dive_torch", "sample_case", "catch_bag", "surface_buoy"]
+
+
+def diving(variant="air_tank", seed=0):
+    """What divers carry: cylinders and a rebreather for the "back" socket (behind it, along -Z), a torch
+    to hold, a case and a net bag that hang from the hand, a marker buoy."""
+    rng = rng_for("diving", variant, seed)
+    b = Mesh()
+    if variant in ("air_tank", "twin_tanks"):
+        paint = rng.pick(["paint_yellow", "steel", "cloth_orange"])
+        for x in ((0.0,) if variant == "air_tank" else (-0.095, 0.095)):
+            r = 0.095 if variant == "air_tank" else 0.082
+            b.merge(cylinder(r, r, 0.46, paint, 12, "y", (x, -0.14, -0.13)))
+            b.merge(sphere(r, paint, 4, 12, center=(x, 0.09, -0.13), stretch=(1.0, 0.7, 1.0)))
+            b.merge(cylinder(r * 1.04, r * 1.04, 0.05, "rubber", 12, "y", (x, -0.35, -0.13)))
+            b.merge(rod(0.022, 0.022, 0.13, 0.21, "chrome", 8, x=x, z=-0.13))
+        for y in (0.0, -0.22):
+            b.merge(box(0.3 if variant == "twin_tanks" else 0.21, 0.04, 0.22, "rubber", center=(0.0, y, -0.13)))
+        b.merge(box(0.24, 0.4, 0.03, "polymer", center=(0.0, -0.12, -0.015)))
+    elif variant == "rebreather":
+        b.merge(box(0.36, 0.48, 0.17, rng.pick(["paint_white", "paint_yellow", "polymer"]), center=(0.0, -0.12, -0.11),
+                    top=(0.8, 0.8)))
+        b.merge(box(0.2, 0.12, 0.02, "panel_dark", center=(0.0, -0.05, -0.198)))
+        b.merge(box(0.12, 0.03, 0.01, "neon_cyan", center=(0.0, -0.04, -0.212)))
+        for s in (-1, 1):
+            b.merge(cylinder(0.05, 0.05, 0.36, "steel", 10, "y", (s * 0.2, -0.16, -0.1)))
+    elif variant == "dive_torch":
+        b.merge(cylinder(0.022, 0.022, 0.16, "paint_yellow", 10, "z", (0.0, 0.0, 0.02)))
+        b.merge(cylinder(0.026, 0.042, 0.07, "gunmetal", 12, "z", (0.0, 0.0, 0.13)))
+        b.merge(cylinder(0.036, 0.036, 0.008, "glow", 12, "z", (0.0, 0.0, 0.168)))
+    elif variant == "sample_case":
+        b.merge(tube([(0.0, -0.05, -0.05), (0.0, 0.0, -0.045), (0.0, 0.0, 0.045), (0.0, -0.05, 0.05)], 0.012,
+                     "polymer", 6))
+        b.merge(box(0.18, 0.2, 0.32, "paint_white", center=(0.0, -0.15, 0.0)))
+        b.merge(box(0.185, 0.04, 0.325, rng.pick(["paint_yellow", "cloth_teal", "cloth_orange"]),
+                    center=(0.0, -0.1, 0.0)))
+    elif variant == "catch_bag":
+        b.merge(hoop(0.12, 0.01, "steel", -0.06, 12, "y"))
+        b.merge(tube([(0.0, -0.06, -0.12), (0.0, 0.0, 0.0), (0.0, -0.06, 0.12)], 0.01, "steel", 6))
+        b.merge(cylinder(0.13, 0.12, 0.3, "knit", 10, "y", (0.0, -0.22, 0.0)))
+        for k in range(4):
+            a = TAU * k / 4
+            b.merge(sphere(0.045, "clay", 3, 6, center=(0.06 * math.cos(a), -0.06, 0.06 * math.sin(a))))
+    else:
+        b.merge(cylinder(0.05, 0.05, 0.9, "cloth_orange", 8, "y", (0.0, 0.5, 0.0)))
+        b.merge(sphere(0.05, "cloth_orange", 3, 8, center=(0.0, 0.95, 0.0)))
+        b.merge(rod(0.006, 0.006, -0.1, 0.06, "rope", 5))
+        b.merge(cylinder(0.05, 0.05, 0.05, "polymer", 10, "x", (0.0, -0.1, 0.0)))
+    lo, _ = b.bounds()
+    worn = variant in ("air_tank", "twin_tanks", "rebreather")
+    hold = {} if worn else {"hold": "bag" if variant in ("sample_case", "catch_bag") else "item"}
+    m = one(f"diving_{variant}_{seed}", b, "diving", **hold)
+    if worn:
+        asm.add_socket(m, "back", (0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.0, 1.0, 0.0), "body", 0.15, kind="back")
+    else:
+        grip(m)
+    base_flat(m, lo[1])
+    return m
+
+
 MOBILITY = ["walking_stick", "white_cane", "crutch", "walking_frame", "wheelchair", "sports_wheelchair", "pushchair"]
 
 
@@ -1263,8 +1325,10 @@ HEADWEAR = ["wizard_hat", "hood", "cowboy_hat", "straw_hat", "top_hat", "cap", "
             # everyday, party and hero wear
             "sun_hat", "bucket_hat", "bobble_hat", "flat_cap", "headscarf", "turban", "rain_hood", "party_hat",
             "hair_bow", "headphones", "earmuffs", "bike_helmet", "crest_helm", "visor_helm", "horned_cowl",
-            "glasses", "round_glasses", "sunglasses"]
-EYEWEAR = {"visor", "goggles", "glasses", "round_glasses", "sunglasses"}
+            "glasses", "round_glasses", "sunglasses",
+            # under water
+            "dive_mask", "dive_hood", "dive_helmet"]
+EYEWEAR = {"visor", "goggles", "glasses", "round_glasses", "sunglasses", "dive_mask"}
 
 # A head as hats see it (`size` is its width w): a cranium rising 0.55 w above
 # the brow line, 1.12 times as deep as it is wide; the chin about 0.75 w below
@@ -1501,6 +1565,27 @@ def headwear(variant="wizard_hat", seed=0, size=0.16):
             for s in (-1, 1):
                 b.merge(tube([(s * w * 0.36, w * 0.4, w * 0.12), (s * w * 0.62, w * 0.72, w * 0.16),
                               (s * w * 0.52, w * 1.15, w * 0.05)], [w * 0.11, w * 0.08, w * 0.01], "bone", 6))
+    elif variant == "dive_mask":        # a rubber skirt round the lens, a strap, a breather with its hoses
+        sock = "eyes"
+        b.merge(box(w * 0.86, w * 0.42, w * 0.2, "rubber", center=(0.0, w * 0.02, w * 0.56), top=(0.92, 0.85)))
+        b.merge(box(w * 0.74, w * 0.3, w * 0.04, "glass", center=(0.0, w * 0.03, w * 0.67), top=(0.92, 1.0)))
+        b.merge(hoop(w * 0.57, w * 0.035, "rubber", w * 0.05, 14, "y", squash=DEPTH))
+        b.merge(cylinder(w * 0.15, w * 0.13, w * 0.14, "gunmetal", 10, "z", (0.0, -w * 0.4, w * 0.66)))
+        for s in (-1, 1):
+            b.merge(tube([(s * w * 0.12, -w * 0.4, w * 0.66), (s * w * 0.5, -w * 0.48, w * 0.5),
+                          (s * w * 0.62, -w * 0.62, 0.0), (s * w * 0.4, -w * 0.75, -w * 0.55)], w * 0.045, "rubber", 6))
+    elif variant == "dive_hood":
+        b.merge(_shell(w, 1.09, -w * 0.82, "rubber", open_front=0.95, open_below=w * 0.2, top=CROWN * 1.04))
+    elif variant == "dive_helmet":      # a hard helmet with a wide port, bolted to a collar
+        shell = rng.pick(["paint_yellow", "brass", "paint_white", "cloth_orange"])
+        b.merge(_shell(w, 1.42, -w * 0.72, shell, top=CROWN * 1.0))
+        b.merge(cylinder(w * 0.86, w * 0.78, w * 0.16, "gunmetal", 14, "y", (0.0, -w * 0.78, 0.0)))
+        b.merge(cylinder(w * 0.5, w * 0.46, w * 0.18, "gunmetal", 16, "z", (0.0, -w * 0.12, w * 0.8)))
+        b.merge(cylinder(w * 0.41, w * 0.41, w * 0.03, "glass", 16, "z", (0.0, -w * 0.12, w * 0.905)))
+        for s in (-1, 1):
+            b.merge(cylinder(w * 0.17, w * 0.17, w * 0.12, "gunmetal", 10, "x", (s * w * 0.74, -w * 0.12, 0.0)))
+            b.merge(cylinder(w * 0.1, w * 0.12, w * 0.24, "gunmetal", 10, "z", (s * w * 0.5, w * 0.52, w * 0.42)))
+            b.merge(cylinder(w * 0.09, w * 0.09, w * 0.02, "glow", 10, "z", (s * w * 0.5, w * 0.52, w * 0.55)))
     elif variant in ("glasses", "round_glasses", "sunglasses"):
         sock = "eyes"
         frame_ = rng.pick(["polymer", "leather_dark", "cloth_maroon", "brass"]) if variant != "round_glasses" else \
@@ -1566,5 +1651,6 @@ register("items", "treasure", treasure, TREASURE, _T + ("treasure", "loot"), LAY
 register("items", "gear", gear, GEAR, _T + ("gear", "wearable"), LAYOUT)
 register("items", "everyday", everyday, EVERYDAY, _T + ("everyday", "modern"), LAYOUT)
 register("items", "mobility", mobility, MOBILITY, _T + ("mobility", "modern"), LAYOUT, clips=mobility_clips)
+register("items", "diving", diving, DIVING, _T + ("diving", "undersea"), LAYOUT)
 register("items", "headwear", headwear, HEADWEAR, _T + ("headwear", "wearable"), LAYOUT,
          params={"size": Param(0.16, 0.08, 0.6, "the head's width, metres")})

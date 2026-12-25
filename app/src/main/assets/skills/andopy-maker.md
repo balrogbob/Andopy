@@ -14,7 +14,7 @@ from andopy_gui.maker import project
 p = project.new("games/mine", preset="crypt")     # presets: crypt, village, skirmish, contact, frontier,
                                                   # whiteout, homestead, delve, works, claim, bramble,
                                                   # hollowstar, farhaul, starling, larkspur, thistledown, lanternhook,
-                                                  # stonewake, tamarisk, kettleford
+                                                  # stonewake, tamarisk, kettleford, lowlight
 p = project.load("games/mine")
 lv = p.levels[0]
 p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
@@ -56,6 +56,12 @@ landmark, port) place the elder, trader and folk, whose models are `alien/specie
 (`procibattle.alien.model_ref(sp, world, caste=...)`); the beasts are the world's hunters. To set it on
 another world: `presets.contact(race="robotic", era="space", world=7)` gives the game.json dict. Its trader
 (`props` race, era, people) talks like one of the race and sells their goods and weapons of their era.
+
+The `lowlight` preset (Lowlight Deep, third person) is set in underwater bases: generator `walkable/seabase`, variants
+outpost, research, mine, colony and derelict, param `hull` (white, orange, yellow or teal). Such a level has the sea
+round it, `game.level.outside` (`andopy_gui.maker.seafloor`): the sea floor, weed, coral, a submarine at the dock and
+shoals of fish, seen through the glass. Its spots are `spot:entrance:0`, `spot:hatch:k`, `spot:moon_pool:0`,
+`spot:work:k` and `spot:beds:k`; the people are `characters/undersea`.
 
 ## Climate: snow, ice and the cold
 Outdoor levels (regions, planet landing sites, sports grounds) have a climate (`game.climate`, from
