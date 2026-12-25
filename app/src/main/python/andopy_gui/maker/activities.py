@@ -179,13 +179,15 @@ def _step_job(game, dt):
     if getattr(game.mode, "hands", None) is not None:     # first person: the hands swing with it
         game.mode.attacked()
     if job["stroke"] is not None:
-        game._safe(job["stroke"], job["k"], job["strokes"])
+        with game.company.acting(t):
+            game._safe(job["stroke"], job["k"], job["strokes"])
     if job["k"] >= job["strokes"]:
         p.job = None
         if job["done_sound"]:
             game.play(job["done_sound"], 0.8, at=getattr(t, "pos", None))
         if job["done"] is not None:
-            game._safe(job["done"])
+            with game.company.acting(t):
+                game._safe(job["done"])
 
 
 def worker_rig(game, spec):
@@ -809,6 +811,8 @@ class Animal(Behaviour):
             self.call_t = random.uniform(12.0, 30.0)
             if g.player.distance(self) < 18:
                 self.call()
+        if self.puppet:              # with friends: the host's device walks it about
+            return
         job = getattr(g.player, "job", None)
         if job is not None and job["target"] is self:
             self.clip, self.goal = "idle", None
@@ -946,7 +950,7 @@ class Station(Behaviour):
 
         def done():
             if take(g, "bandage"):
-                g.give(heal=35 + 3 * skill(g, "healing"))
+                g._give(heal=35 + 3 * skill(g, "healing"))
                 xp(g, "healing", 8)
                 self.say("You bind your wounds and rest.")
         start_job(g, self, W.activity("treat"), 3, 1.0, done=done, what="Resting")

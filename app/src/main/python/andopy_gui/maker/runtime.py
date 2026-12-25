@@ -154,7 +154,10 @@ class Player:
         if self.health <= 0:
             self.health = 0
             self.alive = False
-            self.game.lose(f"{getattr(by, 'name', 'Something')} killed you.")
+            if self.game.company.on:            # friends are still standing, perhaps
+                self.game.company.fell(f"{getattr(by, 'name', 'Something')} got you.")
+            else:
+                self.game.lose(f"{getattr(by, 'name', 'Something')} killed you.")
 
     def distance(self, other):
         p = other.pos if hasattr(other, "pos") else other
@@ -198,6 +201,12 @@ class Scripts:
             self.errors.append(f"{ref}: no such class")
         return c
 
+    def known(self, ref):
+        """Whether ref names one of the scripts' own classes of things."""
+        fname, _, cname = ref.partition(":")
+        c = getattr(self.modules.get(os.path.basename(fname)), cname, None)
+        return isinstance(c, type) and issubclass(c, ent.Behaviour)
+
     def call(self, hook, *args):
         for name, mod in self.modules.items():
             if callable(getattr(mod, hook, None)):
@@ -220,11 +229,16 @@ class Game(awards.Host):
 
     def __init__(self, project, view, ui, level=0, editor=False, prepared=None):
         from andopy_gui import touch
-        from andopy_gui.maker import map2d, modes, saving
-        old = getattr(self, "map2d", None)
-        if old is not None:                  # played again: the last play's map lets go of its touches
-            old.leave()
+        from andopy_gui.maker import company, map2d, modes, saving
         self.project, self.view, self.ui, self.editor = project, view, ui, editor
+        if hasattr(self, "map2d"):           # played again: the last play's touches, sounds and splats go
+            self.map2d.leave()
+            self.mode.leave()
+            self.stop_sounds()
+            if self._texel is not None:
+                self._texel[2].delete()
+        else:
+            self.company = company.Company(self, alone=editor)      # friends playing together (maker.company)
         self.pad = touch.layer(view)
         self.keys = keys_for(view)
         self.cam = scene.Camera(fov=70, near=0.05, far=300)
@@ -261,6 +275,23 @@ class Game(awards.Host):
         self._texel = None                   # (level, look, maker.texel.TexelView) while the look is texel
         self.cups = saving.awards_for(project, editor)   # the achievements
         self.saved = saving.Keeper(self)     # maker.saving: autosaves, and Continue on the title screen
+
+    @property
+    def party(self):
+        return self.company.party
+
+    @property
+    def together(self):
+        """Whether friends are playing this together (maker.company); people() says who's up."""
+        return self.company.on
+
+    def people(self):
+        """The players who are up: each has a name, pos, health and distance(thing)."""
+        return self.company.people()
+
+    def again(self):
+        """Back to how it was before the first level."""
+        self.__init__(self.project, self.view, self.ui, editor=self.editor, prepared=self.prepared)
 
     # ------------------------------------------------------------------ level flow
     @property
@@ -341,8 +372,10 @@ class Game(awards.Host):
         self.player.job = None
         self.work_menu = None
         self.mode.enter_level()
-        for e in self.entities:
-            self._safe(e.start)
+        self.company.enter()
+        for e in list(self.entities):
+            with self.company.within(e):
+                self._safe(e.start)
         self.map2d.enter_level()
         if self.map2d.available():
             self.map2d.preload()
@@ -352,6 +385,7 @@ class Game(awards.Host):
         self.scripts.call("on_level", self, lv)
         self.state = "play"
         self.saved.entered()
+        self.company.ready()
 
     def _sounds(self, env):
         mood = env.get("music", "auto")
@@ -486,12 +520,17 @@ class Game(awards.Host):
         return name if name.lower().startswith(("the ", "a ")) else "the " + name
 
     def give(self, gold=0, heal=0, key=None, item=None, part=None):
-        """Gives the player gold, health, a key, an item, or a ship part's blueprint (a part id or family)."""
+        """Gives the player gold, health, a key, an item, or a ship part's blueprint (a part id or family).
+        With friends, what one of them is given for something they did is given to all."""
+        self.company.gave(gold=max(0, gold), heal=heal, key=key, item=item, part=part)
+        self._give(gold, heal, key, item, part)
+
+    def _give(self, gold=0, heal=0, key=None, item=None, part=None):
         p = self.player
         if part:
             self.ships.unlock(part)
         p.gold += int(gold)
-        if heal:
+        if heal and p.alive:
             p.health = min(p.max_health, p.health + float(heal))
         if key:
             p.keys.add(key)
@@ -513,9 +552,15 @@ class Game(awards.Host):
     def spawn(self, kind, pos, script="", **kw):
         spec = proj.new_entity(kind, pos, entity_id=f"spawned_{len(self.entities)}", **kw)
         spec["script"] = script
+        return self._spawned(spec)
+
+    def _spawned(self, spec):
         e = self._make(spec)
+        e.own = bool(e.props.pop("own", False))
         self.entities.append(e)
-        self._safe(e.start)
+        self.company.spawned(e, spec)
+        with self.company.within(e):
+            self._safe(e.start)
         return e
 
     def spawn_unit(self, name, team, near=None, count=1):
@@ -535,9 +580,7 @@ class Game(awards.Host):
                                    team=team, health=kind.get("health", 40), damage=kind.get("damage", 6),
                                    range=kind.get("range", 8.0), speed=kind.get("speed", 3.0))
             spec["props"]["rate"] = kind.get("rate", 1.0)
-            u = self._make(spec)
-            self.entities.append(u)
-            out.append(u)
+            out.append(self._spawned(spec))
         return out
 
     def drop_pickup(self, pos, name="Loot", **props):
@@ -551,6 +594,12 @@ class Game(awards.Host):
         if self.project.data["levels"][self.index]["goal"] == "objectives" and not self.objectives_done():
             self.say("There's still something to do here.", 2.0)
             return
+        if self.company.on:                  # everybody goes, as soon as they've heard
+            self.company.once("exit", to)
+        else:
+            self._exit(to)
+
+    def _exit(self, to):
         if to == "win":
             self.happened("level", self.spec["name"])
             self.win()
@@ -580,10 +629,19 @@ class Game(awards.Host):
                 return
             to = names.index(to)
         self.talking = None
+        if self.company.on:
+            self.company.once("travel", int(to))
+            return
         self.play("ui_confirm")
         self.start_level(int(to))
 
     def win(self, text="You win!"):
+        if self.company.on:
+            self.company.once("win", text)
+        else:
+            self._win(text)
+
+    def _win(self, text="You win!"):
         if self.state != "won":
             self.happened("won")
         self.state, self.result = "won", text
@@ -592,6 +650,12 @@ class Game(awards.Host):
         self.saved.over()
 
     def lose(self, text="You died."):
+        if self.company.on:
+            self.company.once("lose", text)
+        else:
+            self._lose(text)
+
+    def _lose(self, text):
         self.state, self.result = "dead", text
         self.play("death_cry", 0.9, 0.8)
         self.rumble("fail")
@@ -614,7 +678,10 @@ class Game(awards.Host):
             self.rumble("explosion", strength * (1.0 - d / 30.0))
 
     def target_for(self, foe):
-        """Who a foe goes for: the player, or in commander mode the nearest of the other team's things."""
+        """Who a foe goes for: the player (with friends, the nearest of them), or in commander mode the nearest of
+        the other team's things."""
+        if self.company.on:
+            return self.company.nearest(foe)
         if self.project.mode != "commander":
             return self.player if self.player.alive else None
         return self.nearest_foe(foe, 1e9)
@@ -733,11 +800,19 @@ class Game(awards.Host):
                 self.scripts.errors.append(err)
             return None
 
+    def harm(self, thing, amount, by=None):
+        """A blow on a foe: it lands where the foe is looked after (with friends, on the host's device)."""
+        if thing.puppet:
+            self.company.hit(thing, amount)
+        else:
+            self._safe(thing.hurt, amount, by)
+
     # ------------------------------------------------------------------ one step
     def step(self, dt):
         self.time += dt
         self.msg_t -= dt
         p = self.player
+        self.company.step(dt)
         p.hurt_t = max(0.0, p.hurt_t - dt)
         busy = self.ships.busy               # a shipyard's menu is open: the game waits
         if self.talking is None and not busy and self.keys.tap("m") and self.map2d.available():
@@ -745,12 +820,15 @@ class Game(awards.Host):
         if self.talking is None and self.shop is None and not busy:
             if self.map2d.on:
                 self.map2d.step(dt)
-            else:
+            elif p.alive:
                 self.mode.step(dt)
         for e in list(self.entities):
             e._tick(dt)
-            if e.alive or e.kind in ("enemy", "unit"):
-                self._safe(e.update, dt)
+            if (e.alive or e.kind in ("enemy", "unit")) and (not e.puppet or e.kind == "animal"):
+                with self.company.within(e):
+                    self._safe(e.update, dt)
+            if self.company.guest:
+                self.company.follow(e, dt)
         self._touches()
         if self.talking is None and self.shop is None and not busy:
             if self.keys.tap("r"):
@@ -777,7 +855,8 @@ class Game(awards.Host):
         self.thunder.update(dt)
         if self.climate is not None:
             self.climate.step(dt)
-            self.climate.foes_on_ice(self.entities, dt)
+            if not self.company.guest:
+                self.climate.foes_on_ice(self.entities, dt)
             if self.project.mode != "commander":
                 self.climate.ice_under(p, dt)
                 self.climate.expose(p, dt)
@@ -791,7 +870,8 @@ class Game(awards.Host):
         if self.music is not None:
             self.music.update()
         self._objectives()
-        self.scripts.call("on_update", self, dt)
+        with self.company.within("on_update"):
+            self.scripts.call("on_update", self, dt)
         self.cups.watch(gold=self.player.gold, flags=self.flags)
         self._goal()
 
@@ -804,15 +884,17 @@ class Game(awards.Host):
             if not e.alive:
                 continue
             inside = any(e.distance(m) < e.radius + 0.3 for m in movers)
-            if inside:
-                self._safe(e.touched, movers[0] if self.project.mode != "commander" else
-                           min(movers, key=e.distance))
+            if inside and type(e).touched is not ent.Behaviour.touched:
+                with self.company.acting(e):
+                    self._safe(e.touched, movers[0] if self.project.mode != "commander" else
+                               min(movers, key=e.distance))
             e._inside = inside
 
     def _doors(self):
-        walkers = [self.player.pos] + [e.pos for e in self.entities if e.alive and e.kind in ("enemy", "unit", "npc")]
+        walkers = [p.pos for p in self.company.people()] + [
+            e.pos for e in self.entities if e.alive and e.kind in ("enemy", "unit", "npc")]
         p = self.player
-        for it in self.level.movers.items:
+        for k, it in enumerate(self.level.movers.items):
             if it["kind"] != "door":
                 continue
             if it["locked"]:
@@ -821,6 +903,7 @@ class Game(awards.Host):
                     if it["locked"] in p.keys:
                         self.say(f"You unlock the door with {self.key_name(it['locked'])}.")
                         it["locked"] = False
+                        self.company.order("door", k)
                     elif self.msg_t <= 0:
                         self.play("gate_rattle", 0.6)
                         self.say(f"Locked. It needs {self.key_name(it['locked'])}.", 2.0)
@@ -851,13 +934,15 @@ class Game(awards.Host):
                 at = b["pos"] - b["vel"] * dt
                 self.flashes.append({"pos": at, "t": 0.25})
                 self.effect("sparks", at, 0.9, color=(0.6, 0.8, 1.0, 1.0))
+                if b.get("ghost"):           # a friend's: what it does is done on their device
+                    continue
                 if b.get("weapon") is not None:
                     self._safe(loot.bolt_hit, self, b, hit, at)
                     if hit is None:
                         self.play("ricochet" if b["weapon"]["stats"]["projectile"] in ("bullet", "slug")
                                   else "arrow_hit", 0.3, random.uniform(0.9, 1.3), at=at)
                 elif hit is not None:
-                    self._safe(hit.hurt, b["damage"], self.player)
+                    self.harm(hit, b["damage"], self.player)
                 else:
                     self.play("arrow_hit", 0.4, 1.4, at=at)
         for fl in list(self.flashes):
@@ -908,7 +993,7 @@ class Game(awards.Host):
         elif goal == "work":
             if work.goal_met(self):
                 self.exit_to("next")
-        elif goal == "all_foes":
+        elif goal == "all_foes" and not self.company.guest:
             foes = [e for e in self.entities if e.alive and (e.kind == "enemy" or (
                 e.kind in ("unit", "base") and e.team != TEAM))]
             if not foes:
@@ -924,6 +1009,11 @@ class Game(awards.Host):
     def attack(self):
         """The player's attack (first and third person): their loot weapon's (maker.loot), else the
         project's: a bolt, or a swing at what's in front."""
+        n = len(self.bolts)
+        self._attack()
+        self.company.shot(self.bolts[n:])
+
+    def _attack(self):
         if loot.attack(self):
             return
         a = self.project.player["attack"]
@@ -947,7 +1037,7 @@ class Game(awards.Host):
             v = e.pos - self.player.pos
             d = float(math.hypot(v[0], v[2]))
             if d < reach + 0.4 * e.scale and (d < 0.6 or float(v[0] * fwd[0] + v[2] * fwd[2]) / d > 0.35):
-                self._safe(e.hurt, dmg, self.player)
+                self.harm(e, dmg, self.player)
                 self.play("sword_hit", 0.7, random.uniform(0.9, 1.1), at=e.pos)
                 self.rumble("strike")
 
@@ -963,7 +1053,8 @@ class Game(awards.Host):
     def use(self):
         e = self.usable_near()
         if e is not None:
-            self._safe(e.use, self.player)
+            with self.company.acting(e):
+                self._safe(e.use, self.player)
         elif self.digging is not None:       # a block world: work the block in front (maker.digging)
             self._safe(self.digging.use)
 
@@ -1057,6 +1148,7 @@ class Game(awards.Host):
         for e in shown:
             self._safe(e.draw, r)
         self._safe(self.works.draw, r)
+        self._safe(self.company.draw, r, self.cam.position, far)
         if not (tv is not None and blocky is not None and self.project.mode == "third_person"):
             self.mode.draw(r)
         if not hasattr(self, "_ball"):
@@ -1157,10 +1249,12 @@ class Game(awards.Host):
         near = self.usable_near() if self.project.mode != "commander" else None
         if near is not None and self.talking is None:
             imgui.text(f"USE ({self.keys.prompt('@use', 'F, right click' if self.keys.mouse else 'F')}): {near.name}")
+        leave = self.company.status()
         if self.editor:
             if imgui.button("Stop (Esc)"):
                 self.running = False
         imgui.end()
+        self.company.tags(f)
         self.mode.hud(f, dl)
         self._bag_window(f)
         work.hud(self, f)
@@ -1168,6 +1262,8 @@ class Game(awards.Host):
         self._talk_window(f)
         self.ships.window(f)
         self._errors_window(f)
+        if leave:
+            self.company.party.to_lobby()
 
     def _errors_window(self, f):
         if not self.scripts.errors:
@@ -1215,7 +1311,8 @@ class Game(awards.Host):
                 if imgui.button(f"{label}##o{k}", (-1, 0)):
                     close = True
                     if fn is not None:
-                        self._safe(fn)
+                        with self.company.acting(who):
+                            self._safe(fn)
             if not t["options"] and imgui.button("OK", (-1, 0)):
                 close = True
         if self.keys.tap("escape"):
@@ -1326,16 +1423,24 @@ class Game(awards.Host):
             pick = saves.menu(self.saved.slot)
             if pick == "new" or pick == "continue" and not self.saved.load():
                 self.start_level(0)
+            if self.company.party is not None and imgui.button("Play with friends", (-1, 40 * self.pad.scale)):
+                self.state = "lobby"
             imgui.end()
         elif st == "cleared":
             self._centred(f, "Level complete")
             imgui.text(f"{self.spec['name']} cleared. Gold: {self.player.gold}")
-            if imgui.button("Go on", (-1, 48)):
+            if self.company.on:
+                self.company.after(st)
+            elif imgui.button("Go on", (-1, 48)):
                 self.start_level(self._next)
             imgui.end()
         elif st in ("dead", "won"):
             self._centred(f, "You win!" if st == "won" else "Game over")
             imgui.text_wrapped(self.result)
+            if self.company.on:
+                self.company.after(st)
+                imgui.end()
+                return
             if st == "dead" and imgui.button("Try again", (-1, 48)):
                 self.player.health = self.player.max_health
                 self.player.alive = True
@@ -1344,7 +1449,7 @@ class Game(awards.Host):
                 if self.editor:
                     self.running = False
                 else:
-                    self.__init__(self.project, self.view, self.ui, prepared=self.prepared)
+                    self.again()
             imgui.end()
 
     # ------------------------------------------------------------------ a frame
@@ -1352,20 +1457,32 @@ class Game(awards.Host):
         """Steps and draws one frame. False once the game should stop (Stop or Esc from the editor)."""
         if not self.running:
             return False
+        self.company.listen()
         self.keys.pads.bind(self.mode.pad, pointer=self.mode.pad_pointer)
-        self.keys.update(playing=self.state == "play" and self.talking is None and self.shop is None
-                         and not self.bag_open and not self.map2d.on and self.ships.yard is None
+        self.keys.update(playing=self.state == "play" and self.player.alive and self.talking is None
+                         and self.shop is None and not self.bag_open and not self.map2d.on and self.ships.yard is None
                          and self.ships.designer is None)
         if self.map2d.on and self.state == "play" and self.talking is None and self.shop is None and not self.bag_open:
             self.keys.pads.playing = True      # walking the 2D map (which leaves the mouse free)
+        if self.state == "lobby":
+            scene.clear((0.05, 0.05, 0.06, 1))
+            self.ui.new_frame(f)
+            if self.company.party.draw(f) == "back":
+                self.company.party.leave()
+                self.state = "title"
+            self.ui.render()
+            self.keys.end_frame()
+            return True
         if self.ships.designer is not None:  # a refit: the designer has the whole view until it's done
+            if self.company.on and self.state == "play":        # (friends don't wait)
+                self.step(min(f.dt, 0.05))
             return self.ships.frame(f)
         if self.state == "loading":
             if not self._load_step(f):
                 self.keys.end_frame()
                 return True
         dt = min(f.dt, 0.05)
-        if self.state == "play":
+        if self.state == "play" and not self.company.waiting:
             self.step(dt)
             self.saved.step(dt)
         if self.state == "title":
@@ -1396,6 +1513,8 @@ class Game(awards.Host):
         self.mode.leave()
         self.map2d.leave()
         self.stop_sounds()
+        if self.company.party is not None:
+            self.company.party.leave()
         self.keys.pads.bind(None)
         self.keys.update(playing=False)        # frees a locked mouse (back to the editor)
         self.keys.lock_wanted = False
@@ -1449,3 +1568,5 @@ def play(folder_or_project, title=None):
         gl.run(view, game.frame)
     finally:
         game.saved.save()                      # the window closed in mid-play
+        if game.company.party is not None:
+            game.company.party.leave()

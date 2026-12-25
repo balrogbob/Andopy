@@ -773,6 +773,26 @@ fields are `game`, `id`, `name`, `kind`, `props` (a copy), `pos` (numpy), `yaw`,
 - `flags`: a dict kept across levels, for quest state.
 - `player`: health, max_health, gold, keys (a set), items, pos, yaw, alive.
 - `entities`
+- `people()`: the players who are up (one, but with friends), and `target_for(foe)`: whom a foe goes for.
+- `together`: whether friends are playing.
+
+## Playing with friends
+
+First and third person, table, tactics, racing, platformer and tower games have *Play with friends* on their title
+screen (`"friends": false` in game.json takes it away). Nothing needs writing for it, but scripts should know this:
+
+- Everybody runs their own copy of the game and its scripts. Only identical copies meet.
+- **First and third person.** `use()`, `touched()` and what a `talk()` option calls run on the device of the player who
+  did it. The thing's plain attributes and `game.flags` that change in there change for everybody, and `give()` gives
+  to everybody. So write `self.used = True` and `flags["paid"] = True` as above, and it works for all.
+- `start()`, `update()`, `died()`, `on_level()` and `on_update()` run on every device, each with its own
+  `game.player`: `give()` there gives only to that one, so a reward in `died()` reaches everybody once.
+- A foe's `update()` runs on the host's device alone. In it use `self.game.target_for(self)`, not `game.player`, and
+  `self.strike(target)` or `target.hurt(n, self)`: the blow finds its way to the right device.
+- `shared(changes, who)` is called when a friend's doing changed a thing: play its sound or start its animation there.
+- **Games in stages** (table, tactics, tower): every device plays the same moves and must come to the same thing. Hooks
+  run on all of them, so use `game.luck` (a `random.Random` that's the same for everybody), never `random`, the clock
+  or which device it is.
 - `level`, with floor, walk, path, anchor, can_stand, clear_line and bounds.
 - `objectives`
 - `time`

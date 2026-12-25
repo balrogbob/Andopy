@@ -83,9 +83,12 @@ def equip(game, w):
     game._safe(game.mode.weapon_changed)
 
 
-def take(game, w):
-    """The player picks up w: into their hands if empty, else the bag. False if there's no room."""
+def take(game, w, alone=False):
+    """The player picks up w: into their hands if empty, else the bag. False if there's no room. With friends,
+    each of them gets one too, unless alone."""
     p = game.player
+    if not alone:
+        game.company.gave(gear=game.company.recipe(w))
     if p.weapon is None:
         equip(game, w)
         game.say(f"You take up the {w['name']} ({w['rarity']}).")
@@ -105,13 +108,16 @@ def drop_from_bag(game, w):
     p = game.player
     if w in p.bag:
         p.bag.remove(w)
-        spawn(game, p.pos + np.array([math.sin(math.radians(p.yaw)), 0, math.cos(math.radians(p.yaw))],
-                                     dtype=np.float32) * 1.5, w)
+        with game.company.acting():          # (a friend may have it)
+            spawn(game, p.pos + np.array([math.sin(math.radians(p.yaw)), 0, math.cos(math.radians(p.yaw))],
+                                         dtype=np.float32) * 1.5, w, handed=True)
 
 
-def spawn(game, pos, w):
-    """A weapon lying on the ground (a pickup with its model and a beacon of its rarity's colour)."""
-    return game.spawn("pickup", pos, name=w["name"], model=dict(w["model"]), gold=0, gear=w)
+def spawn(game, pos, w, handed=False):
+    """A weapon lying on the ground (a pickup with its model and a beacon of its rarity's colour). With friends it's
+    this player's own, unless it's handed over: then whoever takes it has it."""
+    return game.spawn("pickup", pos, name=w["name"], model=dict(w["model"]), gold=0, gear=w,
+                      **({"handed": True} if handed else {"own": True}))
 
 
 def roll(game, seed, rarity=None, boss=False, roles=None):
@@ -291,7 +297,9 @@ def hit(game, target, dmg, w, crit=False, chain=True):
     if st and st.get("acid", {}).get("t", 0) > 0:
         dmg *= 1.0 + st["acid"].get("weaken", 0.0)
     was = target.alive
-    game._safe(target.hurt, dmg, game.player)
+    if target.puppet:                        # its fall comes from the host's device: then killed()
+        target._struck = (dmg, w)
+    game.harm(target, dmg, game.player)
     if crit:
         game.effect("sparks", target.pos + np.array((0, 1.2 * target.scale, 0), dtype=np.float32), 1.2,
                     color=(1.0, 0.9, 0.3, 1.0))
@@ -319,6 +327,9 @@ def _element(game, target, dmg, w, el):
     if kind == "void":
         hit(game, target, dmg * el.get("echo", 0.5), w, False, chain=False)
         return
+    if target.puppet:                        # it burns on the host's device
+        game.company.burn(target, kind, el["seconds"], el["damage"] / max(0.1, el["seconds"]), el.get("slow", 0.0))
+        el = dict(el, damage=0.0, slow=0.0)
     st = target.__dict__.setdefault("loot_status", {})
     st[kind] = {"t": el["seconds"], "dps": el["damage"] / max(0.1, el["seconds"]), "slow": el.get("slow", 0.0),
                 "weaken": el.get("weaken", 0.0), "weapon": w}
@@ -361,7 +372,7 @@ def tick(game, dt):
             slow = max(slow, s["slow"])
             if s["dps"] > 0:
                 was = e.alive
-                game._safe(e.hurt, s["dps"] * dt, game.player)
+                game.harm(e, s["dps"] * dt, s.get("by", game.player))
                 if was and not e.alive:
                     killed(game, e, s["dps"], s["weapon"])
         if hasattr(e, "speed"):

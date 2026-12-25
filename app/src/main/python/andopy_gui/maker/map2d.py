@@ -470,6 +470,7 @@ class Map2D:
         pt.paint(dl, g.level, float(g.player.pos[1]), works.factory, g.entities, works.time, flash)
         t = pt.tile_px()
         k = t / PPM
+        self._friends(dl, t)
         self._player(dl, t)
         if works.building:
             self._ghost(dl, k)
@@ -477,6 +478,14 @@ class Map2D:
             gx, gy = self.to_screen(*self.goal)
             dl.add_circle((gx, gy), 0.3 * t, imgui.color_u32(1, 1, 1, 0.6), 16, 2.0)
         pt.progress_note(dl, f.height)
+
+    def _friends(self, dl, t):
+        c = self.game.company
+        for o in c.friends.values():
+            if c.on and o.here:
+                at = self.to_screen(float(o.pos[0]), float(o.pos[2]))
+                dl.add_circle_filled(at, 0.34 * t, imgui.color_u32(*c.party.colour(o.who), 1.0 if o.standing else 0.4))
+                dl.add_circle(at, 0.34 * t, imgui.color_u32(0, 0, 0, 0.8), 16, 1.5)
 
     def _player(self, dl, t):
         p = self.game.player

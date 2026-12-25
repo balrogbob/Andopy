@@ -82,6 +82,9 @@ jobs:
       - name: Game maker test (Python, plays the presets and drives the editor offscreen on Mesa)
         run: python tests/maker/test_maker.py
 
+      - name: Games with friends test (Python, plays maker games between two programs)
+        run: python tests/maker/test_friends.py
+
       - name: AndoC pip build test (Python, builds andoc with cc)
         run: python tests/andoc/test_andoc_pip.py
 

@@ -38,6 +38,8 @@ window: `net.host(game, name, seats)`, `net.join(game, name, "192.168.1.20")`, `
 - Events: `"msg"`, `"came"`, `"back"`, `"away"`, `"left"`, `"closed"` (then `room.why`). `room.people[who].name`.
 - `room.me` (0 is the host), `room.hosting`, `room.state`, `room.now()` (one clock for everybody), `room.close()`.
 
+Games made with `andopy_gui.maker` have all this already: read "Playing with friends" in the andopy-maker guide.
+
 ## Never trust a message
 
 Anything can come from somebody else's program. Check the type, the range, and whose turn it is, in a `try` that drops

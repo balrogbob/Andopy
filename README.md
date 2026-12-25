@@ -202,9 +202,12 @@ ctl.prompt("f", "F")                          # what to press: "X" on a gamepad,
 
 ### Playing together
 
-Three of the example games can be played with others, on phones and PCs alike: Lamplight Parlour (board games
-against each other, sudoku and jigsaws together), Larkmoor Links (up to four in a round) and Apexridge Racing (up to
-six drivers at once, with computer drivers in the other places).
+Six of the example games can be played with others, on phones and PCs alike: Lamplight Parlour (board games
+against each other, sudoku and jigsaws together), Larkmoor Links (up to four in a round), Apexridge Racing (up to
+six drivers at once, with computer drivers in the other places), Lanternhook Inn (cards and board games), The
+Kettleford Watch (tactics, the band shared out among you) and Starling Gate (defending it together).
+
+So can the games you make with the Game Maker, in seven of its modes; see [Game maker](#game-maker).
 
 - **On one device.** The Parlour's board games and golf take turns. Apexridge splits the screen for two: a gamepad
   each, two sides of a keyboard, or a thumb each on a touch screen.
@@ -492,7 +495,18 @@ A **tactics game** (play mode *Tactics*, `andopy_gui.maker.tactics_play`; rules 
 
 In all seven, each stage is worth up to three stars and opens the next, and the game is saved as it's played.
 
-The modules are `andopy_gui.maker.project` (the format), `presets`, `world` (levels from the generators), `entities` (the built-in behaviours), `activities` (mining, farming, husbandry and crafting), `factory` (belts, machines and building), `ships` (ship designs, shipyards and blueprints), `space`, `space_play` and `space_edit` (space games), `tower`, `racing`, `platformer`, `table`, `titan`, `voyage` and `tactics` (the rules of the games in stages, each with its game in `_play`, or `titan_war`, and its editor's designer in `_edit`, on `stages` and `stages_edit`), `tactics_view` (how a battle is drawn and played, which Harrowfen Banner uses too), `titan_play` (a titan's decks and its controls), `modes` (controls and cameras), `loot` (weapons), `climate` (snow, ice and exposure), `runtime` (the game), `editor` and `export`. `tests/maker/test_maker.py` plays each preset and drives the editor offscreen.
+**Friends** can play a game you've made together, on the same Wi-Fi or [over the internet](#playing-together), with nothing to write (`andopy_gui.maker.together`). Its title screen has *Play with friends*; the Game tab's *Friends can play it together* takes that away. Everybody needs the same copy of the game: only identical copies find each other, and no level, rule or script is ever sent.
+
+- *First person* and *third person* (up to 4, `andopy_gui.maker.company`): through the levels together. Foes go for whoever's nearest; keys, gold, chests, quests, digging and building are shared; weapons and healing lying about are each player's own. Whoever falls is up again beside a friend in a few seconds, and if nobody's standing the level begins again.
+- *Cards and board games* (up to 4): against each other, with the computer in the empty seats. Patience stays a game for one.
+- *Tactics* (up to 4): the band is shared out, and each commands their own.
+- *Racing* (up to 6): one track, with computer drivers in the other places.
+- *Platformer* (up to 4): together, or a race to the flag.
+- *Tower defence* (up to 4): one battle, one purse, everybody builds.
+
+A game with friends isn't saved. The other modes (commander, 2D RPG, space, titans, planes and boats) are for one player.
+
+The modules are `andopy_gui.maker.project` (the format), `presets`, `world` (levels from the generators), `entities` (the built-in behaviours), `activities` (mining, farming, husbandry and crafting), `factory` (belts, machines and building), `ships` (ship designs, shipyards and blueprints), `space`, `space_play` and `space_edit` (space games), `tower`, `racing`, `platformer`, `table`, `titan`, `voyage` and `tactics` (the rules of the games in stages, each with its game in `_play`, or `titan_war`, and its editor's designer in `_edit`, on `stages` and `stages_edit`), `tactics_view` (how a battle is drawn and played, which Harrowfen Banner uses too), `titan_play` (a titan's decks and its controls), `modes` (controls and cameras), `loot` (weapons), `climate` (snow, ice and exposure), `runtime` (the game), `together` and `company` (playing with friends), `editor` and `export`. `tests/maker/test_maker.py` plays each preset and drives the editor offscreen; `tests/maker/test_friends.py` plays games between two programs.
 
 ## Andopy for PC
 

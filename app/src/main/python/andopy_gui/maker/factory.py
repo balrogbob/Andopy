@@ -300,6 +300,7 @@ class Works:
             if p is None:
                 g.say("A cart goes on a rail with no cart on it.", 1.5)
                 return None
+            g.company.order("works", "place", x, z, CART, d)
             if not settings(g.project).get("free"):
                 for k, n in cost(CART).items():
                     g.player.pack.take(k, n)
@@ -312,6 +313,7 @@ class Works:
         if p is None:
             g.say("Something's in the way.", 1.5)
             return None
+        g.company.order("works", "place", x, z, self.choice, d)
         if not settings(g.project).get("free"):
             for k, n in F.cost(self.choice).items():
                 g.player.pack.take(k, n)
@@ -339,6 +341,7 @@ class Works:
             p = self.factory.at(x, z)
         cart = self.factory.cart_at(x, z) if p is not None and p.kind == "rail" else None
         if cart is not None:                       # the cart on it first
+            g.company.order("works", "uncart", x, z)
             ent = next((e for e in g.entities if e.kind == "cart" and e.cart is cart), None)
             back = self.remove_cart(ent) if ent is not None else self.factory.remove_cart(cart)
             if not settings(g.project).get("free"):
@@ -353,6 +356,7 @@ class Works:
             g.say("Nothing to take away there.", 1.2)
             return None
         kind = p.kind
+        g.company.order("works", "remove", p.x, p.z)
         back = self.remove(p.x, p.z) or {}
         if not settings(g.project).get("free"):
             for k, n in F.cost(kind).items():
@@ -415,6 +419,7 @@ class Works:
         g = self.game
         self.riding = cart
         cart.cart.rider = True
+        g.company.order("works", "ride", 0, 0, self.factory.carts.index(cart.cart), True)
         self.building = False
         g.player.vel[:] = 0
         if not cart.cart.moving and not cart.cart.push():
@@ -427,6 +432,8 @@ class Works:
         if cart is None or cart.cart is None:
             return
         cart.cart.rider = False
+        if cart.cart in self.factory.carts:
+            g.company.order("works", "ride", 0, 0, self.factory.carts.index(cart.cart), False)
         x, z, yaw = cart.cart.position()
         a = math.radians(yaw + 90)
         for side in (1, -1):         # beside the track
@@ -442,6 +449,8 @@ class Works:
         if (mode.fire.pressed or k.tap("space")) and self.riding is not None and self.riding.cart is not None:
             if not self.riding.cart.moving and not self.riding.cart.push():
                 self.game.say("The line ends here.", 1.2)
+            else:
+                self.game.company.order("works", "ride", 0, 0, self.factory.carts.index(self.riding.cart), True)
 
     def _ride(self):
         g, e = self.game, self.riding
@@ -625,6 +634,7 @@ class Works:
                 ins = ", ".join(f"{v} {W.label(i).lower()}" for i, v in r["inputs"].items())
                 if imgui.selectable(f"{outs}  <-  {ins}##r{k}", n == p.recipe):
                     p.recipe = n
+                    g.company.order("works", "recipe", p.x, p.z, n)
             imgui.end_child()
         held = dict(p.inbox)
         for name in p.outbox:
@@ -660,6 +670,8 @@ def take_all(game, piece):
         if n:
             got[name] = got.get(name, 0) + n
     if got:
+        if not piece.outbox and not piece.store:
+            game.company.order("works", "take", piece.x, piece.z)
         game.play("pickup", 0.6)
         game.say("You take " + ", ".join(f"{n} {W.label(k).lower()}" for k, n in got.items()) + ".")
     return got
@@ -685,6 +697,7 @@ def put_in(game, piece):
             game.player.pack.take(name, 1)
             put[name] = put.get(name, 0) + 1
     if put:
+        game.company.order("works", "put", piece.x, piece.z, put)
         game.play("pickup", 0.5, 0.9)
         game.say("You put in " + ", ".join(f"{n} {W.label(k).lower()}" for k, n in put.items()) + ".")
     return put

@@ -199,6 +199,20 @@ class Walker(Mode):
     def attacked(self):
         pass
 
+    def pose(self):
+        """(clip, time) of the player's figure."""
+        from andopy_gui.maker import activities
+        job = activities.job_clip(self.game)
+        if not self.game.player.alive:
+            return "die", 3.0
+        if job is not None:       # at work: mining, hoeing, milking... (the figure's work clips)
+            return job
+        if self.swing > 0:
+            return "attack", 0.5 - self.swing
+        if self.moving > 0:
+            return ("run" if self.moving > 3.5 else "walk"), self.bob / 2.2
+        return "idle", self.game.time
+
     def hud(self, f, dl):
         w = self.game.player.weapon
         shoots = w["role"] != "melee" if w is not None else self.game.project.player["attack"].get("kind") == "bolt"
@@ -326,18 +340,13 @@ class ThirdPerson(Walker):
         model = g.project.player.get("model")
         if not model:
             return
+        if g.company.on:
+            model = g.company.look()
+        clip, t = self.pose()
         rig = g.models.get(model, "blue", True)
-        from andopy_gui.maker import activities
-        job = activities.job_clip(g)
-        if job is not None:       # at work: mining, hoeing, milking... (the figure's work clips)
+        if clip not in rig.clips:
+            from andopy_gui.maker import activities
             rig = activities.worker_rig(g, model)
-            clip, t = job
-        elif self.swing > 0:
-            clip, t = "attack", 0.5 - self.swing
-        elif self.moving > 0:
-            clip, t = ("run" if self.moving > 3.5 else "walk"), self.bob / 2.2
-        else:
-            clip, t = "idle", self.t
         tint = (1.0, 0.5, 0.5, 1.0) if p.hurt_t > 0 else (1, 1, 1, 1)
         rig.draw(r, procgen.yaw_matrix(*p.pos, p.yaw), clip=clip, time=t, tint=tint)
 

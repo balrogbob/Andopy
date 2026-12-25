@@ -2,6 +2,7 @@
 and a guest, and both must come to the same thing; and what can go wrong in a game with friends.
 
 Run: python tests/maker/test_friends.py [test names]  (exits nonzero on failure; needs what test_maker.py does)
+Without names it runs them all, each in a program of its own, a few at a time.
 """
 import json
 import os
@@ -10,8 +11,9 @@ import subprocess
 import sys
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 
-from test_maker import WORK, busy, check, failures, harness, program, shot
+from test_maker import EDIT, WORK, busy, check, failures, harness, program, shot
 
 STAGED = """
 import os
@@ -25,7 +27,8 @@ gl.run(view, game.frame)
 """
 KINDS = {"lanternhook": ("table_play", "Tables"), "kettleford": ("tactics_play", "Skirmishes"),
          "larkspur": ("racing_play", "Racing"), "thistledown": ("platformer_play", "Platformer"),
-         "starling": ("tower_play", "Defence")}
+         "starling": ("tower_play", "Defence"), "village": ("runtime", "Game"), "claim": ("runtime", "Game"),
+         "crypt": ("runtime", "Game")}
 
 
 def online(k):
@@ -195,7 +198,195 @@ def play_tower(game, seen, me):
     seen["log"] = len(game.party.log)
 
 
-PLAYS = {"table": play_table, "tactics": play_tactics, "racing": play_racing, "platformer": play_platformer,
+def spoil(rng, v):
+    """v, a message as a game sends it, with something in it put wrong."""
+    odd = [None, True, -1, 0, 1, 1e300, -7.5, "", "nonsense", "\u202e" * 50, [], {}, [[]], {"a": []}, 10 ** 30, "0", 3]
+    if isinstance(v, (list, tuple, dict)) and v and rng.random() < 0.85:
+        keys = list(v) if isinstance(v, dict) else range(len(v))
+        k, out = rng.choice(list(keys)), dict(v) if isinstance(v, dict) else list(v)
+        if rng.random() < 0.15:
+            del out[k]
+        else:
+            out[k] = spoil(rng, v[k])
+        return out
+    return rng.choice(odd)
+
+
+def moved(game):
+    """How far a game has come, in whatever it counts."""
+    for a, b in (("battle", "time"), ("run", "time"), ("meet", "clock")):
+        if hasattr(getattr(game, a, None), b):
+            return getattr(getattr(game, a), b)
+    return game.time
+
+
+def play_trouble(game, seen, me):
+    """The guest talks nonsense, drops out, comes back, and leaves; the host talks nonsense too, and plays on."""
+    import socket
+    rng, party = random.Random(me), game.party
+    said, asked, say, order = [], [], party.say, party.order
+    party.say = lambda m, to=None, key=None: (said.append(m), say(m, to, key))
+    party.order = lambda m: (asked.append(m), order(m))
+    if hasattr(game, "meet"):
+        game.meet.autoplay = True
+    if getattr(game, "scene", None):                        # (what's said before a battle waits to be read)
+        game.scene.clear()
+    more = [["set", 1, "e1", {"alive": False, "line": 3}], ["give", 1, {"gold": 5, "item": "rope"}],
+            ["flags", 1, {}, []],
+            ["spawn", 1, "z/1", {"kind": "enemy", "pos": [1, 2, 3], "props": {}, "model": None}], ["door", 1, 0],
+            ["exit", 0, "next"], ["ice", 1, [0, 0, 0], 2], ["dug", 1, [3, 4, 5]], ["fell", 1, "e1", 0],
+            ["works", 1, "place", 3, 4, "belt", 0], ["build", "bow", [2, 3]], ["sell", 1], ["aim", 1, "last"],
+            ["t", 3], ["act", 1, [2, 3], "strike", [4, 5]], ["walk", 1, [2, 3]], ["end"], {"left": 0}, ["coin", 1]]
+    if party.hosting:                                       # (the host's orders are everybody's: only what it says)
+        more = []
+    yield from until(lambda: False, 2.0)
+    party.say, party.order = say, order
+    for k in range(240):
+        if said:
+            say(spoil(rng, rng.choice(said)))
+        if more:
+            order(spoil(rng, rng.choice(asked[-40:] + more)))
+        if k % 6 == 0:
+            yield
+    yield from until(lambda: False, 2.0)
+    seen["well"] = [game.together, game.state != "loading", len(party.here)]
+    if me == 0:
+        party.order(["mark"])
+    yield from until(lambda: any(c == ["mark"] for w, c in party.log if w == 0), 30)
+    if me:
+        party.room._wire.sock.shutdown(socket.SHUT_RDWR)
+        yield from until(lambda: party.room.people[0].away or party.room.state != "open", 5)
+        yield from until(lambda: party.room.state == "open", 20)
+        yield from until(lambda: False, 2.0)
+        seen["back"] = [game.together, len(party.here)]
+        game.party.to_lobby()
+        return
+    yield from until(lambda: party.here == [0], 40)
+    seen["alone"], was = [game.together, list(party.here)], moved(game)
+    yield from until(lambda: False, 2.0)
+    seen["on"] = moved(game) > was
+
+
+def tell(game, word):
+    """Says a word to the other end, and waits until it has said it too."""
+    game.company.order("flags", {f"{word}{game.party.me}": 1}, [])
+    yield from until(lambda: game.flags.get(f"{word}{1 - game.party.me}"), 40)
+
+
+def beside(game, thing, off=1.0):
+    game.player.pos = game.level.walk(thing.pos.copy(), (off, 0, 0))
+
+
+def play_quest(game, seen, me):
+    """Village Quest: each does some of it, and all of it is everybody's."""
+    p, co = game.player, game.company
+    other = next(iter(co.friends.values()))
+    captain = next(e for e in game.entities if e.name == "Captain Hale")
+    wolves = [e for e in game.entities if e.name == "Wolf"]
+    yield from until(lambda: other.here, 20)
+    if me:                                                  # the guest takes the quest
+        beside(game, captain)
+        game.use()
+        seen["told"] = game.talking is not None
+        game.talking = None
+    yield from until(lambda: game.flags.get("quest"), 10)
+    seen["quest"] = game.flags.get("quest")
+    yield from tell(game, "quest")
+    if me:                                                  # the wolves go for the guest, on the host's device
+        beside(game, wolves[0], 5.0)
+    p.health = p.max_health = 30.0
+    yield from until(lambda: not (other if me == 0 else p).alive, 40)
+    seen["down"] = [p.alive, other.alive]
+    yield
+    yield from until(lambda: p.alive and other.alive, 25)
+    seen["up"] = [p.alive, other.alive, round(p.distance(other), 1) < 6.0]
+    p.health = p.max_health = 5000.0
+    yield from tell(game, "up")
+    seen["wolves"] = [[round(float(v)) for v in e.pos[[0, 2]]] for e in wolves]
+    gold = p.gold
+    for k, e in enumerate(wolves):                          # two each
+        if k % 2 == me:
+            beside(game, e)
+            while e.alive:
+                game.harm(e, 15.0, p)
+                yield from until(lambda: False, 0.05)
+    yield from until(lambda: not any(e.alive for e in wolves), 20)
+    seen["bounty"], gold = p.gold - gold, p.gold
+    yield from tell(game, "wolves")
+    seen["drops"] = sorted(e.key for e in game.entities if e.kind == "pickup")
+    if me == 0:
+        beside(game, captain)
+        game.use()
+        game.talking = None
+    yield from until(lambda: game.flags.get("paid") and p.gold > gold, 10)
+    held = [w for w in [p.weapon] + p.bag if w is not None and w["role"] == "melee" and w["rarity"] == "rare"]
+    seen["pay"], seen["blade"] = p.gold - gold, [[w["name"], round(w["dps"], 1)] for w in held]
+    yield from tell(game, "paid")
+    if me:                                                  # and the guest leads the way down
+        steps = next(e for e in game.entities if e.kind == "exit")
+        p.pos = steps.pos.copy()
+    yield from until(lambda: game.state == "cleared", 10)
+    seen["cleared"] = game.state
+    yield from until(lambda: False, 0.5)
+    if me == 0:
+        co.order("begin", game._next)
+    yield from until(lambda: game.index == 1 and game.state == "play" and other.here, 60)
+    seen["things"] = sorted(co.things)
+    yield from tell(game, "crypt")
+    chest = next(e for e in game.entities if e.kind == "chest")
+    if me:
+        chest.props["key"], gold = "", p.gold
+        beside(game, chest)
+        with co.acting(chest):
+            chest.use(p)
+    yield from until(lambda: chest.opened, 10)
+    yield from tell(game, "chest")
+    seen["purse"], seen["items"] = p.gold, len(p.items)
+    lost = p.health = 0.0
+    p.alive = False
+    co.fell("The test got you.")
+    yield from until(lambda: game.state == "dead", 15)
+    seen["lost"] = [game.state, lost]
+    yield from until(lambda: False, 0.5)
+    if me == 0:
+        co.order("begin", game.index)
+    yield from until(lambda: game.state == "play" and p.alive, 60)
+    seen["again"] = [game.state, p.alive, p.health]
+
+
+def play_claim(game, seen, me):
+    """A block world: what's dug, built and put in the machines by one is so for both."""
+    from procibattle import factory as F
+    p, co, w = game.player, game.company, game.works
+    other = next(iter(co.friends.values()))
+    yield from until(lambda: other.here, 30)
+    x, z = (int(v) for v in p.pos[[0, 2]])
+    grid = game.level.voxels
+    for k in range(3):
+        bx, bz = x + (4 + k if me else -4 - k), z + 3
+        game.digging.dig(bx, grid.top(bx, bz) - 1, bz)
+        yield
+    yield from tell(game, "dug")
+    game.project.data["factory"]["free"] = True
+    p.yaw, w.choice = 0.0 if me else 180.0, "furnace" if me else "belt"
+    seen["built"] = w.build() is not None
+    yield from tell(game, "built")
+    piece = next((q for q in w.factory.pieces if q.kind == "furnace"), None)
+    if me == 0 and piece is not None:
+        p.pack.add("coal", 3)
+        from andopy_gui.maker import factory
+        seen["put"] = factory.put_in(game, piece)
+    yield from tell(game, "put")
+    seen["coal"] = piece is not None and dict(piece.inbox)
+    seen["pieces"] = sorted([q.kind, q.x, q.z, q.dir] for q in w.factory.pieces)
+    seen["blocks"], seen["kinds"] = int(grid.ids.astype("int64").sum()), len(F.PIECES)
+    yield from until(lambda: False, 2.0)
+    foes = [e for e in game.entities if e.kind == "enemy"]
+    seen["foes"] = [[e.key, e.alive] for e in foes]
+
+
+PLAYS = {"trouble": play_trouble, "quest": play_quest, "claim": play_claim, "table": play_table,
+         "tactics": play_tactics, "racing": play_racing, "platformer": play_platformer,
          "tower": play_tower}
 
 
@@ -355,14 +546,132 @@ def test_friends_tower():
     check("friends tower: a battle gone astray is put right", b.get("mended", 999) < 500, b)
 
 
-TESTS = [test_friends_board, test_friends_track, test_friends_duel, test_friends_tactics, test_friends_racing,
-         test_friends_platformer, test_friends_platformer_race, test_friends_tower]
+def test_friends_quest():
+    a, b = pair(9, "village", "quest", {"level": 0}, shot("friends_quest.png"))
+    same("quest", a, b, "quest", "up", "bounty", "drops", "pay", "blade", "cleared", "things",
+         "lost", "again")
+    check("friends quest: the guest is told of it", b.get("told") and a.get("quest") is True, (a, b))
+    check("friends quest: the wolves catch the guest, who gets up again", a.get("down") == [True, False]
+          and b.get("down") == [False, True] and a.get("up") == [True, True, True], (a, b))
+    off = [abs(p - q) for x, y in zip(a.get("wolves", []), b.get("wolves", [])) for p, q in zip(x, y)]
+    check("friends quest: the wolves are in the same places", off and max(off) <= 4, off)
+    check("friends quest: both are paid for all of it", a.get("bounty") == 16 and a.get("pay") == 50 and a["blade"],
+          (a, b))
+    check("friends quest: a chest is opened for both", a.get("purse") == b.get("purse") and a.get("items") == b.get(
+        "items"), (a, b))
+    check("friends quest: with nobody up it's lost, and begun again", a.get("lost", [0])[0] == "dead"
+          and a.get("again", [0, 0])[1] is True, (a, b))
+    check("friends quest: it's drawn", busy(shot("friends_quest.png")) > 10)
+
+
+def test_friends_claim():
+    a, b = pair(10, "claim", "claim", {"level": 0})
+    same("claim", a, b, "built", "pieces", "coal", "blocks", "foes")
+    check("friends claim: a belt and a furnace, with the coal in it", len(a.get("pieces", [])) == 2
+          and a.get("coal") == {"coal": 3}, (a, b))
+
+
+def trouble(k, name, choice):
+    a, b = pair(k, name, "trouble", choice)
+    check(f"friends trouble {name}: nonsense changes nothing", a.get("well") == b.get("well") == [True, True, 2],
+          (a, b))
+    check(f"friends trouble {name}: the guest comes back after a dropped connection", b.get("back") == [True, 2], b)
+    check(f"friends trouble {name}: the host plays on alone", a.get("alone") == [True, [0]] and a.get("on"), a)
+
+
+def test_friends_trouble_table():
+    trouble(11, "lanternhook", {"stage": 0})
+
+
+def test_friends_trouble_tactics():
+    trouble(12, "kettleford", {"stage": 0, "level": "normal"})
+
+
+def test_friends_trouble_racing():
+    trouble(13, "larkspur", {"stage": 0})
+
+
+def test_friends_trouble_platformer():
+    trouble(14, "thistledown", {"stage": 0, "way": "together"})
+
+
+def test_friends_trouble_tower():
+    trouble(15, "starling", {"stage": 0})
+
+
+def test_friends_trouble_crypt():
+    trouble(16, "crypt", {"level": 0})
+
+
+def test_friends_setting():
+    """The editor's switch, and which games can be played with friends."""
+    from andopy_gui import imgui
+    from andopy_gui.maker import company, presets, together
+    seen, real = {}, imgui.checkbox
+
+    def checkbox(label, on, *a):
+        out = real(label, on, *a)
+        if label.startswith("Friends"):
+            seen["asked"] = seen.get("asked", 0) + 1
+            return True, False
+        return out
+
+    def start(view, g):
+        g["app"].open("crypt", "crypt")
+
+    def look(view, g):
+        g["app"].editor.tab = "Game"
+        seen["before"] = together.wanted(g["app"].editor.project)
+        imgui.checkbox = checkbox
+
+    def looked(view, g):
+        imgui.checkbox = real
+        seen["after"] = together.wanted(g["app"].editor.project)
+
+    try:
+        harness.run(program("edit_friends.py", EDIT % {"games": os.path.join(WORK, "games_friends")}), frames=30,
+                    size=(1000, 620), script={5: [start], 20: [look], 24: [looked]})
+    finally:
+        imgui.checkbox = real
+    check("friends setting: the editor switches it off", seen.get("asked") and seen.get("before") is True
+          and seen.get("after") is False, seen)
+    can = {name: together.wanted(presets.make(name)) for name in ("crypt", "village", "claim", "skirmish", "bramble",
+                                                                  "starling", "lanternhook", "stonewake", "tamarisk")}
+    check("friends setting: the modes that can be played together", can == dict(
+        dict.fromkeys(can, True), skirmish=False, bramble=False, stonewake=False, tamarisk=False), can)
+    for name in ("crypt", "claim"):
+        p = presets.make(name)
+        was = together.mark(p)
+        p.data["editor"]["max_jump"] = 3.0
+        same_ = together.mark(p) == was
+        p.data["player"]["health"] = 1e6
+        check(f"friends setting: only the same {name} finds the same {name}", same_ and together.mark(p) != was)
+    from procibattle import gear
+    w = gear.roll("sniper", "fantasy", 3, "legendary", seed=11)
+    again = company.Company.weapon(json.loads(json.dumps(company.Company.recipe(w))))
+    check("friends setting: a weapon arrives as it was", all(again[k] == w[k] for k in ("stats", "name", "model")))
+
+
+TESTS = [test_friends_setting, test_friends_board, test_friends_track, test_friends_duel, test_friends_tactics,
+         test_friends_racing, test_friends_platformer, test_friends_platformer_race, test_friends_tower,
+         test_friends_quest, test_friends_claim, test_friends_trouble_table, test_friends_trouble_tactics, test_friends_trouble_racing, test_friends_trouble_platformer, test_friends_trouble_tower,
+         test_friends_trouble_crypt]
 
 
 def main():
     if sys.argv[1:2] == ["guest"]:
         guest(*sys.argv[2:])
         return
+    if len(sys.argv) < 2:                       # (the libraries are built by now, by harness)
+        def alone(t):
+            r = subprocess.run([sys.executable, os.path.abspath(__file__), t.__name__], stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, text=True)
+            print(r.stdout, flush=True)
+            return r.returncode and t.__name__
+        with ThreadPoolExecutor(max(1, (os.cpu_count() or 2) * 3 // 4)) as pool:
+            bad = [name for name in pool.map(alone, TESTS) if name]
+        print("FAILED: " + ", ".join(bad) if bad else "all friends tests passed")
+        sys.exit(1 if bad else 0)
     for t in [t for t in TESTS if len(sys.argv) < 2 or t.__name__ in sys.argv[1:]]:
         print("--", t.__name__, flush=True)
         try:

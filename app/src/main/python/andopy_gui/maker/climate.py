@@ -351,6 +351,7 @@ class Climate(Exposure):
         s = self.surface
         if s is None:
             return
+        self.game.company.order("ice", [float(v) for v in pos], float(radius))
         d, w = s.ground.shape
         X = s.origin[0] + np.arange(w) * s.cell
         Z = s.origin[1] + np.arange(d) * s.cell
