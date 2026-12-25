@@ -249,7 +249,7 @@ def run_pip(args, bridge, site_dir, home_dir, cache_dir):
     import andopy_cc
 
     # Building from source runs the build in this process (andopy_cc.inprocess_hooks), with AndoC
-    # as the C compiler. Without AndoC (or outside Android), install only wheels: pip then picks the
+    # as the C and C++ compiler. Without AndoC (or outside Android), install only wheels: pip then picks the
     # newest version that has a usable wheel, instead of trying to build the newest release.
     compiler = andopy_cc.android_setup()
     installing = bool(args) and args[0] in ("install", "download", "wheel")
@@ -336,8 +336,8 @@ def _ensure_build_tools(site_dir):
 
 _PIP_HINT = """
 Note: Andopy installs ready-built packages (wheels) and, on Android, builds
-packages written in C from source with AndoC (see the README, "Building C
-extensions"). Pure Python packages work. C++, Rust and Fortran code still need a
+packages written in C or C++ from source with AndoC (see the README, "Building C
+and C++ extensions"). Pure Python packages work. Rust and Fortran code still need a
 ready-built wheel: Chaquopy's package index has many popular ones (numpy, pandas,
 pillow, ...), but not always for the latest version or for Python 3.13.
 tkinter and Kivy cannot be installed: they need a desktop windowing system or

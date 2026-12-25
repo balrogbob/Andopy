@@ -1,4 +1,4 @@
-"""Lets pip build C extensions on the device, with AndoC as the C compiler.
+"""Lets pip build C and C++ extensions on the device, with AndoC as the compiler.
 
 Andopy's APK carries AndoC (libandoc.so, the compiler driver, in the app's native library folder) and
 its resources (headers, the NDK's C library stubs and start files, Python's headers): assets/andoc/
@@ -22,7 +22,7 @@ import zipfile
 ASSET_DIR = "assets/andoc/"  # inside the APK
 RESOURCE_MARKER = "ok"  # written last into an extracted resource folder
 COMPILER_LIB = "libandoc.so"  # the AndoC driver, packaged as a native library (see CMakeLists.txt)
-NO_CXX = "/system/bin/false"  # C++ is not supported: a C++ build fails at once instead of hanging
+CXX_MODE = "--driver-mode=g++"  # makes the driver andoc++: the app carries it under one name only
 
 # os.uname().machine on Android -> Chaquopy/Android ABI name
 _ABI_OF_MACHINE = {"aarch64": "arm64-v8a", "x86_64": "x86_64"}
@@ -91,7 +91,8 @@ def _prune(base, keep, res_dir):
 def compiler_env(andoc_path, res_dir, native_lib_dir, python_include):
     """Environment variables that make setuptools/distutils compile with AndoC.
 
-    ``LDSHARED`` links extensions as shared objects; the library folder holds libpython3.13.so, which
+    ``CXX`` is the same program as ``CC``, as the C++ compiler (andoc++). ``LDSHARED`` and ``LDCXXSHARED`` link
+    extensions as shared objects; the library folder holds libpython3.13.so, which
     Chaquopy's native libraries live next to. Paths are quoted because setuptools splits these
     variables with shlex.
 
@@ -99,11 +100,14 @@ def compiler_env(andoc_path, res_dir, native_lib_dir, python_include):
     some of their functions. AndoC brings those itself.
     """
     q = shlex.quote
+    cc = q(andoc_path)
+    cxx = "%s %s" % (cc, CXX_MODE)
+    link = " -shared -L" + q(native_lib_dir)
     return {
-        "CC": q(andoc_path),
-        "LDSHARED": "%s -shared -L%s" % (q(andoc_path), q(native_lib_dir)),
-        "CXX": NO_CXX,
-        "LDCXXSHARED": NO_CXX,
+        "CC": cc,
+        "LDSHARED": cc + link,
+        "CXX": cxx,
+        "LDCXXSHARED": cxx + link,
         "CFLAGS": "-I%s -DCYTHON_CCOMPLEX=1" % q(python_include),
         "ANDOC_RESOURCE_DIR": res_dir,
     }

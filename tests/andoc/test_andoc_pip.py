@@ -1,4 +1,4 @@
-"""Tests building C extensions with pip, AndoC as the C compiler, the way the device does it.
+"""Tests building C and C++ extensions with pip, AndoC as the compiler, the way the device does it.
 
 * AndoC is built from app/src/main/cpp/andoc with cc, out of tree (the submodule is not written to).
 * The resources are extracted from a fake APK (assets/andoc/VERSION and res-<abi>.zip), by the same
@@ -316,6 +316,72 @@ def test_complex_and_asm(work, andoc, res):
     check("extension with complex numbers and assembly works", r.returncode == 0, r.stderr)
 
 
+CXX = r"""
+#include <pybind11/pybind11.h>
+#include <pybind11/stl.h>
+#include <algorithm>
+#include <map>
+#include <stdexcept>
+#include <string>
+#include <vector>
+struct Tally {
+    std::map<std::string, int> counts;
+    void add(const std::string &word) { ++counts[word]; }
+    std::vector<std::string> top(size_t n) const {
+        if (n > counts.size()) throw std::out_of_range("only " + std::to_string(counts.size()));
+        std::vector<std::string> words;
+        for (auto &[word, count] : counts) words.push_back(word);
+        std::stable_sort(words.begin(), words.end(), [&](auto &a, auto &b) { return counts.at(a) > counts.at(b); });
+        words.resize(n);
+        return words;
+    }
+};
+PYBIND11_MODULE(tally, m) {
+    pybind11::class_<Tally>(m, "Tally").def(pybind11::init<>()).def("add", &Tally::add).def("top", &Tally::top);
+}
+"""
+
+CXX_CHECK = """
+import tally
+t = tally.Tally()
+for w in "b a c a b a".split(): t.add(w)
+assert t.top(2) == ["a", "b"], t.top(2)
+try:
+    t.top(9)
+except IndexError as e:
+    assert str(e) == "only 3", e
+else:
+    raise AssertionError("no exception")
+"""
+
+
+def test_cxx(work, andoc, res):
+    """A C++ extension made with pybind11 (templates, the standard library, an exception), through pip."""
+    r = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--target", os.path.join(work, "tools"),
+                        "pybind11==3.1.0"], capture_output=True, text=True)
+    if r.returncode != 0:
+        print("SKIP the C++ extension (no pybind11: %s)" % (r.stderr.strip().splitlines() or ["?"])[-1])
+        return
+    importlib.invalidate_caches()
+    proj, wheels = os.path.join(work, "tally"), os.path.join(work, "wheels-cxx")
+    os.makedirs(proj)
+    for name, text in (
+            ("pyproject.toml", '[build-system]\nrequires = ["setuptools", "pybind11"]\nbuild-backend = '
+                               '"setuptools.build_meta"\n[project]\nname = "tally"\nversion = "1"\n'),
+            ("setup.py", "import pybind11\nfrom setuptools import Extension, setup\nsetup(ext_modules=[Extension("
+                         "'tally', ['tally.cpp'], include_dirs=[pybind11.get_include()], language='c++')])\n"),
+            ("tally.cpp", CXX)):
+        with open(os.path.join(proj, name), "w") as f:
+            f.write(text)
+    with Guard(andoc) as guard:
+        rc = pip_wheel(["-w", wheels, proj], compile_env(andoc, res))
+    check("C++ extension builds with AndoC", rc == 0 and guard.andoc_runs > 1, "exit %d" % rc)
+    check("no build hook started Python as a subprocess", guard.python_runs == 0)
+    if rc == 0:
+        ok, out = import_check(os.path.join(wheels, os.listdir(wheels)[0]), CXX_CHECK, work)
+        check("C++ extension works", ok, out)
+
+
 def test_real_sdist(work, andoc, res):
     dl = os.path.join(work, "dl")
     r = subprocess.run([sys.executable, "-m", "pip", "download", "--quiet", "--no-binary", ":all:", "--no-deps",
@@ -352,11 +418,12 @@ def main():
         rt = build_andoc_rt.build(os.path.join(work, "rt"), gnu=True, exe=andoc)
         for arch in build_andoc_rt.ARCHES:
             check("runtime archives for " + arch, all(os.path.getsize(os.path.join(rt, "lib", arch, f)) > 10000
-                                                      for f in ("libandoc_rt.a", "libandoc_c23.a")))
+                                                      for f in ("libandoc_rt.a", "libandoc_c23.a", "libandocxx.a")))
         res = test_resources(work, resource_files(rt))
         test_pip_build(work, andoc, res)
         test_c23(work, andoc, res)
         test_complex_and_asm(work, andoc, res)
+        test_cxx(work, andoc, res)
         test_real_sdist(work, andoc, res)
     finally:
         shutil.rmtree(work, ignore_errors=True)
