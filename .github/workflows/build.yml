@@ -41,6 +41,9 @@ jobs:
       - name: Native library loader test (Python, needs gcc)
         run: python tests/native/test_native.py
 
+      - name: Playing-together tests (Python; rooms and the relay, over real sockets)
+        run: python tests/net/test_net.py
+
       - name: Audio library test (Python, builds it with gcc, plays into a null device)
         run: |
           python -m pip install --quiet numpy

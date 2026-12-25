@@ -13,6 +13,8 @@
                                      thistledown, lanternhook, stonewake, tamarisk,
                                      kettleford)
     andopy play FOLDER               play a game made with the game maker
+    andopy relay [--port N] [--password WORD] [--cert PEM --key PEM]
+                                     a relay, for playing together over the internet (andopy_gui.relay)
 """
 
 import argparse
@@ -125,6 +127,12 @@ def cmd_play(args):
     maker.play(folder)
 
 
+def cmd_relay(args):
+    _setup()
+    from andopy_gui import relay
+    relay.main(args.args)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="andopy", description="Run Andopy programs on a PC.")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -146,6 +154,10 @@ def main(argv=None):
     m.add_argument("folder", nargs="?", help="a game's folder (made if it's new)")
     m.add_argument("--preset", help="start a new game from a preset (see andopy maker --help)")
     m.set_defaults(fn=cmd_maker)
+    q = sub.add_parser("relay", help="a relay, for playing together over the internet", add_help=False,
+                       prefix_chars="\0")
+    q.add_argument("args", nargs="*")
+    q.set_defaults(fn=cmd_relay)
     pl = sub.add_parser("play", help="play a game made with the game maker")
     pl.add_argument("folder")
     pl.set_defaults(fn=cmd_play)
