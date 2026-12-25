@@ -728,6 +728,15 @@ class Racer:
         self.sector, self.finished, self.place = 0, None, 0
         self.wrong = 0.0
 
+    far = False                             # whether another program drives it (FarRacer)
+
+    def state(self):
+        """What a FarRacer needs to know of this car: plain numbers (and None)."""
+        n = [round(float(v), 3) for v in (self.pos[0], self.pos[2], self.yaw, *self.vel, self.steer, self.throttle,
+                                          self.brake)]
+        times = [t if t is None else round(float(t), 3) for t in (self.finished, self.best_lap, self.last_lap)]
+        return n + [self.laps, self.sector] + times
+
     @property
     def speed(self):
         return float(np.hypot(*self.vel))
@@ -809,6 +818,71 @@ class Racer:
         return -math.atan(grade * along), math.atan(cant * along)
 
 
+class FarRacer(Racer):
+    """A car that another program drives, in a race over a network: tell() what that program last said of it, and
+    step(dt) moves it on from there, smoothly. racer.state() is what to send, about 15 times a second; time is on
+    a clock all of them share."""
+
+    far = True
+    LOST = 1.0                              # seconds without a word before it's no longer really there
+
+    def __init__(self, *args, **kw):
+        super().__init__(*args, **kw)
+        self.clock, self.said, self._turn = 0.0, None, 0.0
+
+    @property
+    def lost(self):
+        return self.said is None or self.clock - self.said[0] > self.LOST
+
+    def tell(self, time, state):
+        """What its driver's program says: state() there, at a time on the shared clock."""
+        x, z, yaw, vx, vz, self.steer, self.throttle, self.brake, self.laps, self.sector, self.finished, \
+            self.best_lap, self.last_lap = state
+        if self.said is not None and time > self.said[0]:
+            turn = _wrap(yaw - self.said[1][2]) / max(0.02, time - self.said[0])
+            self._turn = max(-3.0, min(3.0, turn))
+        self.said = (time, (x, z, yaw, vx, vz))
+
+    def step(self, dt):
+        self.clock += dt
+        self.hit = 0.0
+        if self.said is None:
+            return
+        t, (x, z, yaw, vx, vz) = self.said
+        late = max(0.0, min(0.5, self.clock - t))
+        turned = self._turn * late                          # where it must be by now: on round the bend it was in
+        c, s = math.cos(turned / 2), math.sin(turned / 2)
+        x, z = x + (vx * c + vz * s) * late, z + (vz * c - vx * s) * late
+        c, s = math.cos(turned), math.sin(turned)
+        still = max(0.0, 1.0 - max(0.0, self.clock - t - 0.5) * 2)
+        self.vel = np.array([vx * c + vz * s, vz * c - vx * s]) * still
+        self.pos[0] += self.vel[0] * dt
+        self.pos[2] += self.vel[1] * dt
+        dx, dz = x - self.pos[0], z - self.pos[2]
+        k = 1.0 if math.hypot(dx, dz) > 12.0 else min(1.0, dt * 9.0)
+        self.pos[0] += dx * k
+        self.pos[2] += dz * k
+        self.yaw += _wrap(yaw + turned - self.yaw) * min(1.0, dt * 12.0)
+        right = np.array([math.cos(self.yaw), -math.sin(self.yaw)])
+        self.slip = abs(float(self.vel @ right))
+        self.wheel = self.steer * 0.55 / (1.0 + self.speed / 18.0)
+        self.index, self.s, self.lateral = self.track.locate((self.pos[0], self.pos[2]), self.index)
+        self.on = self.track.under(self.s, self.lateral, self.index)
+        if self.on == "wall":
+            self.on = "asphalt"
+        self.pos[1] = self.track.point(self.s, self.lateral)[1]
+
+
+def take_over(far):
+    """The Racer a FarRacer becomes when this program has to drive it from now on, with a Driver of its own."""
+    r = Racer(far.track, far.kind, *far.pos, far.yaw, name=far.name, colour=far.colour)
+    r.vel[:] = far.vel
+    r.laps, r.sector, r.finished, r.place = far.laps, far.sector, far.finished, far.place
+    r.best_lap, r.last_lap = far.best_lap, far.last_lap
+    r._last_s = r.s
+    return r
+
+
 class Driver:
     """Drives a Racer along the racing line. skill 0..1: how close to the line's speeds it goes (0.5 a
     beginner, 1.0 flat out); drive() gives (throttle, brake, steer)."""
@@ -864,7 +938,9 @@ class Driver:
 class Race:
     """Laps, sectors and places for racers on a track. step(dt) moves every car (and keeps them apart);
     events: ("sector", racer, k, time), ("lap", racer, lap, lap_time), ("best", racer, lap_time),
-    ("finish", racer, place), ("hit", racer, speed), ("wrong_way", racer)."""
+    ("finish", racer, place), ("hit", racer, speed), ("wrong_way", racer).
+
+    FarRacers among them say themselves what laps they've done; they push the others, and aren't pushed."""
 
     def __init__(self, track, racers, laps=3):
         self.track, self.racers, self.laps = track, list(racers), int(laps)
@@ -888,6 +964,9 @@ class Race:
             if r.finished is not None:
                 r.control(0.0, 0.6, 0.0)
             r.step(dt)
+            if r.far:
+                self._follow(r)
+                continue
             if r.hit > 4.0:
                 self.events.append(("hit", r, r.hit))
             if r.wrong > 2.0 and r.wrong - dt <= 2.0:
@@ -908,9 +987,8 @@ class Race:
                     self.best = lap
                     self.events.append(("best", r, lap))
                 if r.laps >= self.laps and r.finished is None:
-                    self.finished.append(r)
                     r.finished = self.time
-                    self.events.append(("finish", r, len(self.finished)))
+                    self._home(r)
             elif last < 60 and now > t.length - 60 and r.sector == 0 and r.laps == 0:
                 pass                                                    # rolling back over the line at the start
         self._apart()
@@ -921,9 +999,24 @@ class Race:
                               or self.time - self.finished[0].finished > 60.0):
             self.over = True
 
+    def _home(self, r):
+        self.finished.append(r)
+        self.finished.sort(key=lambda q: q.finished)
+        self.events.append(("finish", r, self.finished.index(r) + 1))
+
+    def _follow(self, r):
+        """What a far car's own program says it has done."""
+        if r.best_lap is not None and (self.best is None or r.best_lap < self.best):
+            self.best = r.best_lap
+            self.events.append(("best", r, r.best_lap))
+        if r.finished is not None and r not in self.finished:
+            self._home(r)
+
     def progress(self, r):
         """Metres raced: laps done, then the distance into this lap."""
         s = r.s if not (r.sector == 0 and r.s > self.track.length * 0.66) else r.s - self.track.length
+        if r.far and r.sector == 2 and r.s < self.track.length * 0.2:       # over the line, before word of it
+            s += self.track.length
         return r.laps * self.track.length + s
 
     def standings(self):
@@ -934,22 +1027,28 @@ class Race:
         for a in range(len(rs)):
             for b in range(a + 1, len(rs)):
                 p, q = rs[a], rs[b]
+                if (p.far and (q.far or p.lost)) or (q.far and q.lost):
+                    continue
                 d = np.array([q.pos[0] - p.pos[0], q.pos[2] - p.pos[2]])
                 dist = float(np.hypot(*d))
                 need = p.spec["half_w"] + q.spec["half_w"] + 0.9
                 if 1e-6 < dist < need:
                     n = d / dist
                     push = (need - dist) / 2
-                    p.pos[0] -= n[0] * push
-                    p.pos[2] -= n[1] * push
-                    q.pos[0] += n[0] * push
-                    q.pos[2] += n[1] * push
+                    if not p.far:
+                        p.pos[0] -= n[0] * push
+                        p.pos[2] -= n[1] * push
+                    if not q.far:
+                        q.pos[0] += n[0] * push
+                        q.pos[2] += n[1] * push
                     rel = float((q.vel - p.vel) @ n)
                     if rel < 0:
-                        p.vel += n * rel * 0.5
-                        q.vel -= n * rel * 0.5
+                        if not p.far:
+                            p.vel += n * rel * 0.5
+                        if not q.far:
+                            q.vel -= n * rel * 0.5
                         if -rel > 4.0:
-                            self.events.append(("hit", p, -rel))
+                            self.events.append(("hit", q if p.far else p, -rel))
 
 
 def race_field(track, n=8, kind=None, player=True, seed=0):

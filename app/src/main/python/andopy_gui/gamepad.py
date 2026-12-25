@@ -30,6 +30,7 @@ select, start; ls, rs (the sticks pressed in); up, down, left, right (the d-pad)
     pads.connected, pads.active            # one is plugged in; it is what the player used last
     pads.state.axes["lx"], pads.state.buttons
     pads.prompt("@fire", "Space")          # "RT" while the gamepad is in use, "Space" otherwise
+    gamepad.every(view)                    # a State for each of them: several players at one screen
     gamepad.set_source(lambda: gamepad.State({"lx": 1.0}, {"a"}))      # tests and replays: a made-up gamepad
 """
 
@@ -42,7 +43,7 @@ import types
 
 from andopy_gui import rumble
 
-__all__ = ["State", "Gamepad", "BUTTONS", "NAMES", "layer", "current", "read", "set_source", "settings",
+__all__ = ["State", "Gamepad", "BUTTONS", "NAMES", "layer", "current", "read", "every", "set_source", "settings",
            "save_settings"]
 
 BUTTONS = ("a", "b", "x", "y", "lb", "rb", "lt", "rt", "select", "start", "ls", "rs", "up", "down", "left", "right")
@@ -103,13 +104,19 @@ def read(view=None):
     """The gamepad's State now, or None with none connected (of several, the one in use)."""
     if _source is not None:
         return _source()
+    pads = every(view)
+    return max(pads, key=_busy) if pads else None
+
+
+def every(view=None):
+    """The State of each gamepad that's connected, always in the same order: a player for each."""
+    if _source is not None:
+        return [s for s in (_source(),) if s is not None]
     app = getattr(view, "_app", None)
     if app is not None:                                # Android: the app's events keep these (tkinter)
-        pads = [State(p["axes"], p["buttons"], p.get("name") or "Gamepad", dev)
+        return [State(p["axes"], p["buttons"], p.get("name") or "Gamepad", dev)
                 for dev, p in getattr(app, "pads", {}).items()]
-    else:
-        pads = _glfw()
-    return max(pads, key=_busy) if pads else None
+    return _glfw()
 
 
 def _busy(s):

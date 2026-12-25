@@ -4645,6 +4645,242 @@ def test_golf_room_trouble():
         check(f"golf room: {name}", seen.get(name), seen)
 
 
+def test_racing_two():
+    """Two at one screen: a gamepad each, then the keyboard's two sides, then a thumb each on an upright phone."""
+    seen = {}
+
+    def play(view, g):
+        game = g["game"]
+        yield
+        game.two, game.style, game.laps, game.rivals = True, "kart", 1, 1
+        game.start(seed=2)
+        yield from _until(lambda: game.state == "intro", 60)
+        yield
+        game.intro.skip()
+        yield from _until(lambda: game.state == "countdown")
+        game.count_t, game.go_at = 6.0, 6.0
+        yield
+        a, b = game.mine
+        seen["two"] = game.state == "race" and [r.name for r in game.mine] == ["Player 1", "Player 2"]
+        wide = game.frame.width > game.frame.height
+        if wide:
+            harness.pad(view, "axes", {"rt": 1.0, "lx": 0.9}, dev=1)
+            harness.pad(view, "axes", {"rt": 0.5}, dev=2)
+            for _ in range(20):
+                yield
+            seen["pads"] = a.speed > b.speed > 1 and a.steer > 0.5 and b.steer == 0
+            harness.pad(view, "down", "y", dev=2)
+            yield
+            yield
+            harness.pad(view, "up", "y", dev=2)
+            yield
+            seen["view"] = (game.view, game.seats[1]["view"])
+            yield "two.png"
+            harness.pad(view, "down", "start", dev=2)
+            yield
+            yield
+            seen["pause"] = game.state == "paused"
+            harness.pad(view, "gone", dev=1)
+            harness.pad(view, "gone", dev=2)
+            yield
+            game.state = "race"
+            yield
+            harness.key(view, "Up", "down")
+            harness.key(view, "s", "down")
+            harness.key(view, "a", "down")
+            yield
+            yield
+            seen["keys"] = a.throttle == 1 and a.brake == 0 and b.brake == 1 and b.steer < 0 and a.steer >= 0
+            for k in ("Up", "s", "a"):
+                harness.key(view, k, "up")
+        else:
+            for _ in range(5):
+                yield
+            seen["gas"] = a.throttle == b.throttle == 1
+            both = g["halves"][False]
+            mid = lambda q: ((q.rect()[0] + q.rect()[2]) / 2, (q.rect()[1] + q.rect()[3]) / 2)  # noqa: E731
+            harness.touch(view, "down", *mid(both[0][1]), 1)
+            harness.touch(view, "down", *mid(both[1][2]), 2)
+            for _ in range(5):
+                yield
+            seen["thumbs"] = a.steer > 0 and a.brake == 0 and b.brake == 1 and b.steer == 0
+            yield "two_tall.png"
+            harness.touch(view, "up", *mid(both[0][1]), 1)
+            harness.touch(view, "up", *mid(both[1][2]), 2)
+        yield
+        game.controls = lambda dt: game.helper.drive()
+        game.draw_worlds = lambda f, dt: None
+        for _ in range(6000):
+            if game.state == "results":
+                break
+            yield
+        seen["home"] = game.state == "results" and all(r.finished for r in game.mine) and game.seat == 0
+        game.leave()
+        game.two = False
+        yield
+        seen["after"] = g["gas_btn"].enabled and not both[0][0].enabled if not wide else True
+
+    _pictures("apexridge_racing.py", play, "racing", 7000)
+    check("racing: two cars at one screen", seen.pop("two", False), seen)
+    check("racing: the second player's own view", seen.pop("view", None) == (0, 1), seen)
+    for name in ("pads", "pause", "keys", "home"):
+        check(f"racing for two: {name}", seen.get(name), seen)
+    _pictures("apexridge_racing.py", play, "racing", 7000, size=(400, 760))
+    for name in ("gas", "thumbs", "home", "after"):
+        check(f"racing for two, upright: {name}", seen.get(name), seen)
+
+
+def _race_bot(g, seen):
+    """Drives this program's car to the flag, and waits for everybody else's."""
+    game = g["game"]
+    game.controls = lambda dt: game.helper.drive()
+    game.assist = False
+    yield from _until(lambda: game.state == "race", 90)
+    yield from _until(lambda: game.race.over and all(r.finished for r in game.racers), 170)
+    r = game.race
+    seen["order"] = [q.name for q in r.standings()]
+    seen["times"] = {q.name: round(q.finished or 0, 2) for q in game.racers}
+
+
+def race_guest(k, address):
+    """The other end of test_racing_room, in a program of its own."""
+    import json
+    net, seen = _online(int(k)), {}
+
+    def play(view, g):
+        game = g["game"]
+        game.paint, game.number = 2, 8
+        game.lobby.open(net.join("apexridge/1", "Ada", address))
+        game.state = "lobby"
+        yield from _until(lambda: game.state in ("intro", "countdown"), 90)
+        game.draw_worlds = lambda f, dt: None
+        yield from _race_bot(g, seen)
+        seen["car"] = [(q["paint"], q["number"]) for q in game.field if q["name"] == "Ada"]
+        yield from _until(lambda: False, 1.0)
+        game.leave()
+        yield
+
+    harness.run("apexridge_racing.py", frames=90000, size=(480, 270), drive=play)
+    print(json.dumps(seen))
+
+
+def test_racing_room():
+    """A race between two programs with a computer's car in it: both ends see the same order and times."""
+    import json
+    import subprocess
+    net, seen, other = _online(6), {}, []
+
+    def play(view, g):
+        game = g["game"]
+        game.state = "lobby"
+        yield
+        game.lobby.open(net.host("apexridge/1", "Wren", seats=6))
+        yield from _until(lambda: game.room.state == "open")
+        env = dict(os.environ, ANDOPY_SAVES=os.path.join(SHOTS, "saves6"))
+        with open(os.path.join(SHOTS, "race_guest.log"), "w") as log:
+            other.append(subprocess.Popen([sys.executable, os.path.abspath(__file__), "race_guest", "6",
+                                           _here(game.room)], env=env, stdout=subprocess.PIPE, stderr=log, text=True))
+        yield from _until(lambda: 1 in game.paddock.liveries, 60)
+        game.style, game.laps, game.rivals, game.seed = "kart", 1, 1, 2
+        yield "room_lobby.png"
+        undo = _press(g["imgui"], "Start")
+        yield
+        undo()
+        yield from _until(lambda: game.state == "countdown", 90)
+        yield "room_lights.png"
+        yield from _until(lambda: game.state == "race", 90)
+        yield from _until(lambda: game.race.time > 3)
+        ada = next(r for r in game.racers if r.name == "Ada")
+        seen["moves"] = ada.far and ada.speed > 3 and not ada.lost
+        yield "room.png"
+        game.draw_worlds = lambda f, dt: None
+        yield from _race_bot(g, seen)
+        yield from _until(lambda: game.state == "results", 40)
+        yield "room_results.png"
+        yield from _until(lambda: len(game.room.people) == 1, 30)
+
+    _pictures("apexridge_racing.py", play, "racing", 90000)
+    try:
+        out, _ = other[0].communicate(timeout=60)
+    finally:
+        other[0].kill()
+    theirs = json.loads(out.strip().splitlines()[-1]) if out.strip() else {}
+    check("racing room: the other car moves here", seen.get("moves"), seen)
+    check("racing room: everybody's home", len(seen.get("order", [])) == 3, seen)
+    check("racing room: the same order at both ends", theirs.get("order") == seen.get("order"), (seen, theirs))
+    check("racing room: the same times", all(abs(t - theirs.get("times", {}).get(n, -9)) < 0.05
+                                             for n, t in seen.get("times", {"": 0}).items()), (seen, theirs))
+    check("racing room: Ada's own colours", theirs.get("car") == [[2, 8]], theirs)
+
+
+def test_racing_room_trouble():
+    """What can go wrong in a shared race: nonsense, somebody else's car, one who leaves, and the host's lobby."""
+    net, seen, friends = _online(7), {}, []
+
+    def play(view, g):
+        game = g["game"]
+        game.lobby.open(net.host("apexridge/1", "Wren", seats=6))
+        game.state = "lobby"
+        yield from _until(lambda: game.room.state == "open")
+        for name in ("Ada", "Bo"):
+            friends.append(_Friend(net.join("apexridge/1", name, _here(game.room))))
+            yield from _until(lambda: len(game.room.people) == len(friends) + 1)
+        ada, bo = friends
+        for bad in ({"livery": [99, 1]}, {"livery": 3}, {"livery": ["a", "b"]}):
+            ada.room.send(bad)
+        game.draw_worlds = lambda f, dt: None
+        game.style, game.laps, game.rivals, game.seed = "kart", 1, 0, 2
+        game.paddock.deal()
+        yield from _until(lambda: game.state == "intro", 60)
+        yield from _until(lambda: False, 0.3)
+        seen["waits"] = game.paddock.t0 is None
+        no = game.paddock.no
+        ada.room.send({"ready": no})
+        bo.room.send({"ready": no})
+        yield from _until(lambda: game.state == "race", 20)
+        k, j = ([q["who"] for q in game.field].index(n) for n in (1, 2))
+        car, me = game.racers[k], game.player
+        x, _, z, yaw = game.track.grid(3)[0]
+        good = [x, z, yaw, 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0, None, None, None]
+        for bad in ([k] + good[:-1], [k, "x"] + good[1:], [99] + good, [-1] + good,
+                    [k, 1e9] + good[1:], [k] + good[:8] + [7, 0, None, None, None], [game.racers.index(me)] + good,
+                    [j] + good, 5, []):
+            ada.room.send({"cars": [bad], "t": 0.5, "no": no})
+        for bad in ({"cars": 4, "t": 1, "no": no}, {"start": 0, "go": 5, "no": no}, {"lobby": 1}, {"race": 1}, 7, []):
+            ada.room.send(bad)
+        yield from _until(lambda: False, 0.5)
+        seen["nonsense"] = car.said is None and game.racers[j].said is None and game.state == "race" \
+            and game.paddock.no == no
+        ada.room.send({"cars": [[k] + good], "t": round(game.race.time, 2), "no": no})
+        yield from _until(lambda: car.said is not None)
+        off = lambda: math.hypot(car.pos[0] - x, car.pos[2] - z)  # noqa: E731
+        yield from _until(lambda: off() < 0.5)
+        seen["told"] = car.said is not None and off() < 0.5
+        g["tapped"].add("p")
+        yield
+        yield
+        seen["asked"] = game.asked and game.state == "race"
+        t = game.race.time
+        yield from _until(lambda: game.race.time > t + 0.3)
+        game.asked = False
+        ada.room.close(0.2)
+        yield from _until(lambda: not game.racers[k].far)
+        yield from _until(lambda: game.racers[k].speed > 3)
+        seen["stand in"] = game.racers[k].speed > 3 and len(game.drivers) == 1 and game.racers[k] in game.race.racers
+        game.leave("lobby")
+        yield from _until(lambda: bo.hears(lambda q: "lobby" in q))
+        yield
+        seen["lobby"] = game.state == "lobby" and bool(bo.hears(lambda q: "lobby" in q))
+        game.lobby.leave()
+        yield
+
+    _pictures("apexridge_racing.py", play, "racing", 60000, size=(480, 270))
+    for q in friends:
+        q.room.close(0)
+    for name in ("waits", "nonsense", "told", "asked", "stand in", "lobby"):
+        check(f"racing room: {name}", seen.get(name), seen)
+
+
 def test_brackmoor_upright():
     """A phone held upright has its own places for the buttons, and none of them overlap."""
     seen = {}
@@ -7302,7 +7538,7 @@ def main():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["golf_guest"]:
-        golf_guest(*sys.argv[2:])
+    if sys.argv[1:2] in (["golf_guest"], ["race_guest"]):      # (the other end of a game between two programs)
+        {"golf_guest": golf_guest, "race_guest": race_guest}[sys.argv[1]](*sys.argv[2:])
     else:
         main()
