@@ -4651,6 +4651,7 @@ def test_racing_two():
 
     def play(view, g):
         game = g["game"]
+        harness.pad(view, "gone")                               # whatever an earlier run left connected
         yield
         game.two, game.style, game.laps, game.rivals = True, "kart", 1, 1
         game.start(seed=2)
