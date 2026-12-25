@@ -18,7 +18,9 @@ import traceback
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import harness  # noqa: E402  (sets up GL, ImGui and the fake GUI first)
+import parts  # noqa: E402
 
 from andopy_gui import gl, hud, procgen, scene  # noqa: E402
 from procibattle import pngio  # noqa: E402
@@ -7527,18 +7529,19 @@ def test_awards_of_examples():
 
 
 def main():
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    tests = parts.chosen([v for k, v in sorted(globals().items()) if k.startswith("test_")])
     for t in tests:
+        began = time.time()
         try:
             t()
-            print("ok", t.__name__)
+            print(f"ok {t.__name__} {time.time() - began:.0f}s", flush=True)
         except Exception:
             failures.append(t.__name__)
             traceback.print_exc()
     if failures:
-        print(f"{len(failures)} failure(s)")
+        print(f"{len(failures)} failure(s): " + ", ".join(failures))
         sys.exit(1)
-    print("all game tests passed")
+    print(f"all {len(tests)} game tests passed")
 
 
 if __name__ == "__main__":

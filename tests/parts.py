@@ -1,0 +1,44 @@
+"""Splits a long list of tests into parts that run side by side, as the pull request checks do:
+
+    python tests/games/test_games.py --part 2/4        # the second of four parts
+    python tests/games/test_games.py test_golf_room    # or only these
+
+Every test is in exactly one part, whatever SECONDS says: that only keeps the parts about as long as each other.
+"""
+import sys
+
+# The tests that take much longer than the rest (seconds, roughly; the others are taken as USUAL).
+SECONDS = {"test_editor_rpg2d": 283, "test_rpg2d": 247, "test_jrpg_iso": 199, "test_saves_rpg2d": 104,
+           "test_tansy_vale": 94, "test_settings": 86, "test_works_map": 64, "test_golf_room": 59,
+           "test_jrpg_topdown": 59, "test_example_saves": 57, "test_racing_room": 51, "test_saves_blocks": 51,
+           "test_gamepad_village_and_blocks": 46, "test_venues": 46, "test_saves_3d": 44, "test_factory_mouse": 43,
+           "test_2d_mouse": 42, "test_golf_room_mini": 42}
+USUAL = 10
+
+
+def split(names, count):
+    """names in `count` parts, each in the order given: the longest first, each to the part with least to do."""
+    parts, load = [[] for _ in range(count)], [0] * count
+    for name in sorted(names, key=lambda n: -SECONDS.get(n, USUAL)):
+        k = load.index(min(load))
+        parts[k].append(name)
+        load[k] += SECONDS.get(name, USUAL)
+    return [sorted(p, key=names.index) for p in parts]
+
+
+def chosen(tests, args=None):
+    """The tests (functions) the command line asks for: all of them, "--part 2/4" of them, or those named."""
+    args = sys.argv[1:] if args is None else args
+    by_name = {t.__name__: t for t in tests}
+    if not args:
+        return list(tests)
+    if args[0] == "--part":
+        k, _, count = args[1].partition("/")
+        k, count = int(k), int(count)
+        if len(args) != 2 or not 1 <= k <= count:
+            sys.exit(f"--part takes k/n, with k from 1 to n, not {' '.join(args[1:])}")
+        return [by_name[n] for n in split(list(by_name), count)[k - 1]]
+    unknown = [a for a in args if a not in by_name]
+    if unknown:
+        sys.exit(f"no such test: {', '.join(unknown)}")
+    return [by_name[a] for a in args]
