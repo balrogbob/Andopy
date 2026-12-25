@@ -24,9 +24,10 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
                           "voyage"), "tactics" (turn-based battles on a grid: see maker/tactics.py; its
                           battles and heroes are in "tactics"), "farm" (fields, machines and seasons: see
                           maker/farm.py; its farms are in "farm"), "dive" (a submarine, wrecks and bases: see
-                          maker/dive.py; its dives are in "dive") or "fishing" (a rod, five sorts of water and what
-                          lives in them: see maker/fishing.py; its outings are in "fishing"): none of these ten use
-                          levels
+                          maker/dive.py; its dives are in "dive"), "fishing" (a rod, five sorts of water and what
+                          lives in them: see maker/fishing.py; its outings are in "fishing") or
+                          "railway" (trains, a timetable and a line: see maker/railway.py; its runs are in
+                          "railway"): none of these eleven use levels
     player                {"model": {asset, variant, seed}, "health", "speed", "attack": {...},
                            "viewmodel": {asset, variant} (first person)}
     army                  commander mode: [{"model", "count", "health", "damage", "range", "speed", "cost"}]
@@ -88,7 +89,7 @@ from andopy_gui import awards
 
 FORMAT = "andopy.game/1"
 MODES = ("first_person", "third_person", "commander", "rpg2d", "space", "tower", "racing", "platformer",
-         "table", "titan", "voyage", "tactics", "farm", "dive", "fishing")
+         "table", "titan", "voyage", "tactics", "farm", "dive", "fishing", "railway")
 MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "commander": "Commander (RTS)",
               "rpg2d": "2D RPG (top-down or isometric)",
               "space": "Space (fly a ship between star systems)",
@@ -101,7 +102,8 @@ MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "c
               "tactics": "Tactics (turn-based battles on a grid)",
               "farm": "Farming (fields, machines and seasons)",
               "dive": "Submarine (wrecks, sonar and salvage)",
-              "fishing": "Fishing (ponds, rivers, ice and the sea)"}
+              "fishing": "Fishing (ponds, rivers, ice and the sea)",
+              "railway": "Railway (trains, timetables and shunting)"}
 STAGED = MODES[5:]                      # the ones that are a list of stages: each has a part of its own by its name
 
 # level assets the maker offers, with a label; any other walkable asset id works in game.json too
@@ -444,6 +446,24 @@ DEFAULTS_FISHING_OUTING = {
     "rods": ["willow"], "lures": {"worm": 20, "bread": 10}, "coins": 20, "shop": True, "hour": 8.0, "weather": "",
     "rest": True, "seconds": 240, "rivals": 4, "skill": 0.5, "intro": "",
 }
+# the railway mode's (maker/railway.py says what they mean; maker/railway_play.py)
+DEFAULTS_RAILWAY = {
+    # guard: who rides at the back; talk: whether they say anything
+    "runs": [], "unlock": True, "talk": True, "guard": "Guard Thimble", "seed": 1, "intro": "", "won_text": "",
+}
+DEFAULTS_RAILWAY_RUN = {
+    # goal: "call" (stops, from start: stations' numbers round the line; cars: coaches), "goods" (wagons from the works
+    # fetch to the works leave), "sort" (sides: the yard's three roads, each its wagons' numbers from the points inward;
+    # want: the first road, as it's to be) or "drive" (count kilometres)
+    "name": "Run", "seed": 1, "goal": "call", "start": 0, "stops": [1, 2, 3], "cars": 2, "fetch": 0, "leave": 1,
+    "wagons": 4, "sides": [[2, 1], [4, 3], []], "want": [1, 2, 3], "count": 5.0,
+    # the line: one of procibattle's railroad.THEMES, and its PLAN's parts (None: as the theme or the seed has it)
+    "theme": "vale", "title": None, "sites": None, "features": None, "hills": None, "speed": None,
+    # ease: how much longer than a brisk run the timetable allows; limit: minutes (0: any); least: the stars it takes
+    # to have won. traffic: other trains; crossing: you may have to wait for one; herds: beasts on the line
+    "engine": "tank", "livery": "", "fireman": True, "ease": 1.15, "limit": 0, "least": 1, "hour": 10.0,
+    "weather": "clear", "traffic": 1, "crossing": True, "herds": True, "intro": "",
+}
 
 # the tactics mode's (maker/tactics.py says how a battle is laid out by hand; maker/tactics_play.py)
 DEFAULTS_TACTICS = {
@@ -731,6 +751,20 @@ def validate_fishing(st):
     out = _names("fishing", "outing", st.get("outings"))
     for i, m in enumerate(st.get("outings") or []):
         out += [f"outing {i + 1}: {p}" for p in fish.problems(dict(DEFAULTS_FISHING_OUTING, **m))]
+    return out
+
+
+def railway_settings(data):
+    """A project's (or game.json dict's) "railway" part, with anything missing filled in (in place)."""
+    return _staged(data, "railway", DEFAULTS_RAILWAY, "runs", DEFAULTS_RAILWAY_RUN, "Run 1")
+
+
+def validate_railway(st):
+    """Problems with a "railway" dict (a list of strings)."""
+    from andopy_gui.maker import railway
+    out = _names("railway", "run", st.get("runs"))
+    for i, m in enumerate(st.get("runs") or []):
+        out += [f"run {i + 1}: {p}" for p in railway.problems(dict(DEFAULTS_RAILWAY_RUN, **m))]
     return out
 
 

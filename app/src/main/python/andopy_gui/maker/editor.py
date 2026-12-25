@@ -34,8 +34,8 @@ painted, its track laid out or its cards made (mode "table", maker/table_edit.py
 boat's islands and course, from above to move things about on (modes "titan" and "voyage", maker/titan_edit.py and
 maker/voyage_edit.py); a battlefield to paint and put people on (mode "tactics", maker/tactics_edit.py); a farm's
 fields along its lane (mode "farm", maker/farm_edit.py);
-a sea's wrecks and bases (mode "dive", maker/dive_edit.py); or a pond's or a river's weeds, holes and places to fish
-from (mode "fishing", maker/fishing_edit.py).
+a sea's wrecks and bases (mode "dive", maker/dive_edit.py); a pond's or a river's weeds, holes and places to fish from
+(mode "fishing", maker/fishing_edit.py); or a railway's stations and works (mode "railway", maker/railway_edit.py).
 """
 
 import copy

@@ -2396,6 +2396,57 @@ def test_pennywort_waters():
     check("pennywort: the frame is drawn", busy(shot("pennywort_waters.png")) > 10)
 
 
+def test_marlwick_line():
+    """The Marlwick Line: the railway example saves its maker project; W pulls away, and the run's there the next
+    time."""
+    import tempfile
+    os.environ["ANDOPY_WORKSPACE"] = ws = tempfile.mkdtemp(prefix="andopy-rail-")
+    seen = {}
+
+    def ready(game):
+        while game.state == "loading" and not game.loader.run():
+            pass
+        if game.state == "loading":
+            game._enter(game.loader.result)
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"], seen["locked"] = game.state, [game.unlocked(k) for k in range(3)]
+        game.go(0)
+
+    def power(view, g):
+        ready(g["game"])
+        g["game"].keys.held.add("w")
+
+    def after(view, g):
+        game = g["game"]
+        seen["away"], seen["errors"] = (game.cab.lever > 0, game.shift.you.v > 0), list(game.scripts.errors)
+        game.shift.t = 77.0
+
+    r = harness.run("marlwick_line.py", frames=80, size=(960, 540), save={76: shot("marlwick_line.png")},
+                    script={4: [go], 8: [power], 78: [after]})
+    folder = os.path.join(ws, "games", "marlwick_line")
+    check("marlwick ran", r.frames == 80)
+    check("marlwick: saved as a maker project", os.path.exists(os.path.join(folder, "game.json"))
+          and os.path.exists(os.path.join(folder, "scripts", "marlwick.py")))
+    check("marlwick: the first run is open, the rest wait", seen.get("title") == "title"
+          and seen.get("locked") == [True, False, False], seen)
+    check("marlwick: W pulls away", seen.get("away") == (True, True), seen)
+    check("marlwick: no script errors", seen.get("errors") == [], seen)
+
+    def again(view, g):
+        seen["had"] = g["game"].load()
+
+    def there(view, g):
+        ready(g["game"])
+        seen["t"] = g["game"].shift.t
+
+    harness.run("marlwick_line.py", frames=12, size=(960, 540), script={4: [again], 8: [there]}, keep_saves=True)
+    os.environ["ANDOPY_WORKSPACE"] = harness.WORKSPACE
+    check("marlwick: the run is carried on", seen.get("had") and 77 <= seen.get("t", 0) < 80, seen)
+    check("marlwick: the frame is drawn", busy(shot("marlwick_line.png")) > 10)
+
+
 def test_cuttlewick_sound():
     """Cuttlewick Sound: the submarine example saves its maker project; the boat puts to sea and drives, and the dive's
     there the next time."""
@@ -4685,7 +4736,7 @@ def test_tansy_vale():
         yield
         yield "station.png"
         seen["look"] = (game.view, s.next_stop is not None)
-        x, y0, y1 = at(g["lever_btn"])[0], g["lever_btn"].rect()[1], g["lever_btn"].rect()[3]
+        x, y0, y1 = at(game.btn["lever"])[0], game.btn["lever"].rect()[1], game.btn["lever"].rect()[3]
         harness.touch(view, "down", x, (y0 + y1) / 2)           # push the lever up
         yield
         harness.touch(view, "move", x, y0 + 30)
@@ -4708,7 +4759,7 @@ def test_tansy_vale():
         seen["turned"] = game.yaw < yaw - 0.1
         views = [game.view]
         for _ in range(4):
-            yield from tap(g["view_btn"])
+            yield from tap(game.btn["view"])
             for _ in range(4):
                 yield
             yield f"view_{game.view}.png"
@@ -4717,30 +4768,30 @@ def test_tansy_vale():
         on(300, lambda: s.at_platform() == s.next_stop and s.next_stop != 0 and s.you.v == 0)
         yield
         game.lever = -1.0
-        yield from tap(g["doors_btn"])
+        yield from tap(game.btn["doors"])
         seen["doors"] = s.open
         n = 0
         while s.boarding > 0:
             n += 1
             yield "boarding.png" if n == 30 else None
-        yield from tap(g["doors_btn"])
+        yield from tap(game.btn["doors"])
         seen["called"] = (s.open, len(s.calls))
         r0, s0, _ = game.line.walk(s.you.pos, 90)[0]
         s.beasts = dict(road=r0, s=s0, gone=0.0, n=4)
         yield
         yield "beasts.png"
-        yield from tap(g["whistle_btn"])
+        yield from tap(game.btn["whistle"])
         seen["shoo"] = s.beasts is None or s.beasts["gone"] > 0
-        yield from tap(g["menu_btn"])
+        yield from tap(game.btn["menu"])
         yield "pause.png"
         seen["pause"] = game.state
         game.state, game.helper, game.helped = "play", R.Driver(s), True
-        harness.touch(view, "down", *at(g["fast_btn"]))         # the inspector drives, and time goes four times over
+        harness.touch(view, "down", *at(game.btn["fast"]))         # the inspector drives, and time goes four times over
         t = s.t
         for _ in range(20):
             yield
         seen["fast"] = s.t - t > 2.0
-        harness.touch(view, "up", *at(g["fast_btn"]))
+        harness.touch(view, "up", *at(game.btn["fast"]))
         on(900)
         coins = game.career.coins
         while game.state != "result":
@@ -4765,18 +4816,18 @@ def test_tansy_vale():
         yield "yard.png"
         seen["yard"] = game.view
         way = s.way
-        yield from tap(g["back_btn"])
+        yield from tap(game.btn["reverser"])
         seen["reverser"] = s.way == -way
-        yield from tap(g["points_btn"])
+        yield from tap(game.btn["points"])
         for _ in range(3):
             yield
         seen["points"] = any(p.set for p in s.line.points.values())
         on(200, lambda: game.behind() >= 2 and s.you.v == 0)
         yield
         n = game.behind()
-        yield from tap(g["more_btn"])
+        yield from tap(game.btn["more"])
         seen["count"] = game.count
-        yield from tap(g["leave_btn"])
+        yield from tap(game.btn["uncouple"])
         seen["left"] = n - game.behind()
         game.arrive()
         game.start("sort", dict(game.offers)["sort"])
@@ -4811,7 +4862,7 @@ def test_tansy_vale():
                 if what == "tunnel":
                     seen["themes"][theme] = game.dark < 0.4
         s.fire = 0.4
-        yield from tap(g["coal_btn"])
+        yield from tap(game.btn["coal"])
         seen["coal"] = 0.45 < s.fire < 0.6
         game.arrive()
         yield
@@ -4860,7 +4911,7 @@ def test_tansy_upright():
         yield from _on_duty(game, g["R"], "goods")
         yield
         yield "goods.png"
-        boxes = [b.rect() for b in g["TALL"]]
+        boxes = [b.rect() for b in game.btn.values()]
         seen["apart"] = all(a[2] <= b[0] + 1 or b[2] <= a[0] + 1 or a[3] <= b[1] + 1 or b[3] <= a[1] + 1
                             for i, a in enumerate(boxes) for b in boxes[:i])
         seen["small"] = min(min(b[2] - b[0], b[3] - b[1]) for b in boxes)

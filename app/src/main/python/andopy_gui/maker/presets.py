@@ -82,6 +82,10 @@
                river's kinds, a match at the fete, ice, suppers to be caught at the pier, and a rod to save up for. Its
                script is Great-uncle Wick, who has always caught a bigger one.
 
+    marlwick   The Marlwick Line (railway): seven runs (maker.railway): a first stopping train, the milk to fetch, a
+               yard to put in order, a wet day without a fireman, a boat train, coal down from the snow, and the last
+               train home. Its script is Buffer, the station cat, who goes where the fish is.
+
     p = presets.make("village")          # a Project (not saved)
     presets.scripts("village")           # {file name: Python source} for its scripts folder
 """
@@ -98,7 +102,7 @@ NAMES = {"crypt": "Crypt Crawler", "village": "Village Quest", "skirmish": "Skir
          "lanternhook": "Lanternhook Inn", "stonewake": "Stonewake March", "tamarisk": "Tamarisk Mail",
          "kettleford": "The Kettleford Watch", "lowlight": "Lowlight Deep",
          "rookery": "Rookery Lane", "cuttlewick": "Cuttlewick Sound",
-         "pennywort": "Pennywort Waters"}
+         "pennywort": "Pennywort Waters", "marlwick": "The Marlwick Line"}
 ABOUT = {
     "crypt": "First person: down through a crypt, a cave and a tomb. Foes, loot and keys are placed for you.",
     "village": "Third person: a valley village, a captain's quest, wolves in the hills and a crypt below.",
@@ -140,6 +144,8 @@ ABOUT = {
                   "jobs, rescue a brass band's trumpets from an octopus, and make your fortune.",
     "pennywort": "Fishing: seven outings with your great-uncle, from a pond behind the church to the end of the pier. "
                  "Meet the Duchess, win the match at the fete, fish through the ice, and catch the abbey's supper.",
+    "marlwick": "Railway: seven runs on the lines round Marlwick, from the first stopping train of the day to the last "
+                "one home. Fetch the milk, sort the yard, shovel your own coal, and mind the station cat.",
     "works": "Third person: a copper works half built. Link the coal drill to the furnace with belt, build "
              "more drills and furnaces, and fill the crate with bars.",
 }
@@ -1788,6 +1794,78 @@ def pennywort():
     return d
 
 
+MARLWICK_SCRIPT = '''"""The Marlwick Line's script: Buffer, the station cat, who rides wherever there might be fish."""
+
+NAPS = ("Buffer has gone to sleep on the coal.", "Buffer is watching the pressure gauge. It might be a mouse.",
+        "Buffer has got on, and is being told she's a good girl.", "Buffer has got off. She'll be back for the fish.")
+
+
+def on_called(game, station, off, late):
+    n = game.flags["calls"] = game.flags.get("calls", 0) + 1
+    if off < 0.5:
+        game.say(f"{station}, right on the mark! Buffer hardly opened an eye.")
+    elif off > 5:
+        game.say("Buffer slid the length of the footplate, and says so.")
+    elif n % 3 == 0:
+        game.say(NAPS[n // 3 % len(NAPS)])
+
+
+def on_beasts(game):
+    game.say("Buffer is on the front step, being a tiger at them. You'd better whistle.")
+
+
+def on_uncoupled(game, wagons):
+    if not game.flags.get("wagons"):
+        game.flags["wagons"] = True
+        game.say("Buffer has inspected the wagon. There's no fish in it.")
+
+
+def on_run_won(game, stars):
+    if stars == 3:
+        game.flags["fish"] = game.flags.get("fish", 0) + 1
+'''
+SCRIPTS["marlwick"] = {"marlwick.py": MARLWICK_SCRIPT}
+
+
+def marlwick():
+    d = proj.default_data("railway", NAMES["marlwick"])
+    d["about"] = ABOUT["marlwick"]
+    st = proj.railway_settings(d)
+    st.update(runs=[], guard="Guard Osk",
+              won_text="They've painted your name on the lamp-room door, under Buffer's. The kettle's on, the signals are "
+                       "all at danger, and nobody wants a train until morning.")
+    home = [{"kind": "station", "name": "Marlwick"}, {"kind": "works", "works": "farm", "name": "Cobb's Dairy"},
+            {"kind": "station", "name": "Little Hedge"}, {"kind": "yard", "name": "Marlwick Yard"},
+            {"kind": "station", "name": "Tern Halt"}, {"kind": "works", "works": "cannery", "name": "Tern Cannery"}]
+    line = dict(theme="vale", title="The Marlwick Line", seed=3, sites=home)
+
+    def run(name, goal, **kw):
+        proj.new_stage(st["runs"], proj.DEFAULTS_RAILWAY_RUN, name, goal=goal, **kw)
+    run("The First Train", "call", stops=[1, 2], cars=2, traffic=0, herds=False, ease=1.5, hour=6.5, **line,
+        intro="Push the lever up to go, and pull it down to stop. Stop with the engine at the mark, then DOORS.")
+    run("The Milk", "goods", fetch=0, leave=1, wagons=2, traffic=0, ease=1.5, hour=7.5, **line,
+        intro="Go past the points at the dairy, set them, and back in at a walk until you feel the wagons.")
+    run("Buffer's Puzzle", "sort", sides=[[3, 1], [2], []], want=[1, 2, 3], hour=9.0, **line,
+        intro="Stand them 1, 2, 3 on the first road, from the points in. LEAVE lets go as many as you say.")
+    run("No Fireman", "call", start=1, stops=[2, 0], cars=2, fireman=False, weather="rain", hour=12.0, ease=1.3,
+        **line,
+        intro="He's got a cold. COAL is a shovelful: little and often, and more before the hill.")
+    run("The Boat Train", "call", theme="shore", title="Tern Bay", seed=5, engine="express", livery="loco_blue", cars=3,
+        stops=[1, 3], hour=17.8, ease=1.1, intro="It'll not wait, and the tide won't either. Tall wheels want a light "
+                                                 "hand on wet rails.")
+    run("Coal from Cold Tor", "goods", theme="fell", title="The Cold Tor Branch", seed=2, engine="diesel", fetch=1,
+        leave=0, wagons=5, weather="snow", hour=14.5, ease=1.3, sites=[
+            {"kind": "station", "name": "Cold Tor"}, {"kind": "works", "works": "quarry", "name": "Tor Wharf"},
+            {"kind": "station", "name": "Hob's Rest"}, {"kind": "station", "name": "Lambing Bridge"},
+            {"kind": "works", "works": "pithead", "name": "Cold Tor Pit"}],
+        intro="Snow on the rails, five full wagons, and it's all downhill. Brake before you think you need to.")
+    run("The Last Train Home", "call", start=2, stops=[0, 1, 2, 0], cars=2, livery="loco_maroon", hour=22.0,
+        weather="cloud", ease=1.25, least=2, **line,
+        intro="Everybody's asleep but the owls. Bring them all home, and don't wake them: two stars or better.")
+    d["scripts"] = ["scripts/marlwick.py"]
+    return d
+
+
 # achievements: (id, title, about, icon, when, goal, what)
 _FIRST = ("first", "First of Many", "Bring down a foe", "attack", "kill", 1, "")
 AWARDS = {
@@ -1890,13 +1968,19 @@ AWARDS = {
                   ("match", "Best in Fete", "Win the match", "weight", "quest", 1, "match"),
                   ("stars", "The Whole Creel", "Win every star", "favourite", "stars", "all", ""),
                   ("won", "One That Got Away With It", "Finish every outing", "trophy", "won", 1, "")],
+    "marlwick": [("first", "Right Away", "Bring a train in", "cart", "quest", 1, "called"),
+                 ("mark", "Not a Whisker Out", "Stop within half a metre of the mark", "confirm", "quest", 1, "mark"),
+                 ("yard", "Buffer's Puzzle", "Put the yard in order", "quest", "quest", 1, "yard"),
+                 ("tiger", "Mind the Sheep", "Whistle beasts off the line five times", "like", "quest", 5, "sheep"),
+                 ("stars", "By the Book", "Win every star", "favourite", "stars", "all", ""),
+                 ("won", "Name on the Door", "Finish every run", "trophy", "won", 1, "")],
 }
 
 
 def awards_of(name, data):
     """A preset's achievements, as game.json has them."""
     part, lists = data.get(data["mode"], {}), ("maps", "tracks", "levels", "tables", "missions", "trips", "battles",
-                                               "farms", "dives", "outings")
+                                               "farms", "dives", "outings", "runs")
     stages = 3 * len(next((part[k] for k in lists if isinstance(part, dict) and part.get(k)), ()))
     return [{"id": i, "title": title, "about": about, "icon": icon, "when": when, "what": what, "secret": False,
              "goal": stages if goal == "all" else goal}
@@ -1914,7 +1998,8 @@ def make(name):
                          "larkspur": larkspur, "thistledown": thistledown,
                          "lanternhook": lanternhook, "stonewake": stonewake, "tamarisk": tamarisk,
                          "kettleford": kettleford, "lowlight": lowlight,
-                         "rookery": rookery, "cuttlewick": cuttlewick, "pennywort": pennywort}[name]()
+                         "rookery": rookery, "cuttlewick": cuttlewick, "pennywort": pennywort,
+                         "marlwick": marlwick}[name]()
     data["awards"] = awards_of(name, data)
     return proj.Project(data)
 

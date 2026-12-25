@@ -1,9 +1,10 @@
 """What the maker's games in stages share: tower defence maps (maker/tower_play.py), race tracks
 (maker/racing_play.py), platformer levels (maker/platformer_play.py), tables (maker/table_play.py), titan missions
 (maker/titan_war.py), trips by plane and boat (maker/voyage_play.py), battles (maker/tactics_play.py), farms
-(maker/farm_play.py), dives (maker/dive_play.py) and outings (maker/fishing_play.py). A game is a list of stages, each
-opened by the one before and worth up to three stars. Stages has the title, the choice of stages, loading, the saved
-game, the menu, the words on the screen and the script hooks; a game says how a stage is built, stepped and drawn.
+(maker/farm_play.py), dives (maker/dive_play.py), outings (maker/fishing_play.py) and runs (maker/railway_play.py). A
+game is a list of stages, each opened by the one before and worth up to three stars. Stages has the title, the choice
+of stages, loading, the saved game, the menu, the words on the screen and the script hooks; a game says how a stage is
+built, stepped and drawn.
 
     class Defence(stages.Stages):
         KIND = "map"

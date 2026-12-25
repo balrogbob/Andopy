@@ -5893,6 +5893,260 @@ def test_editor_fishing():
         check(f"editor fishing: {name} is drawn", busy(shot(name)) > 10)
 
 
+def test_railway_rules():
+    """maker.railway: every goal, what's wrong with a run, and one driven to its end."""
+    from andopy_gui.maker import presets, railway
+    from procibattle import railroad as R
+    p = presets.make("marlwick")
+    check("railway: the preset's valid", proj.validate(p.data) == [], proj.validate(p.data))
+    base = proj.DEFAULTS_RAILWAY_RUN
+    for goal in railway.GOALS:
+        spec = dict(base, goal=goal, name="A run")
+        line = railway.line(spec)
+        check(f"railway: {goal} can be won as it comes", railway.check(spec, line) == [], railway.check(spec, line))
+        shift = railway.shift(spec, line)
+        check(f"railway: {goal} has words", railway.words(spec, line) and shift.duty.title == "A run")
+    three = [{"kind": "station"}, {"kind": "station"}, {"kind": "works", "works": "farm"}]
+    for word, change in (("somewhere other", {"stops": [1, 1]}), ("station's number", {"start": 9}),
+                         ("stations' numbers", {"stops": []}), ("two works", {"goal": "goods", "sites": three,
+                                                                              "stops": [1]}),
+                         ("works' numbers", {"goal": "goods", "leave": 0}), ("no yard", {"goal": "sort",
+                                                                                         "sites": three}),
+                         ("number of its own", {"goal": "sort", "sides": [[1, 1], [], []], "want": [1]}),
+                         ("already", {"goal": "sort", "sides": [[1, 2], [3], []], "want": [1, 2]}),
+                         ("room at a platform", {"cars": 9}), ("engine", {"engine": "kettle"}),
+                         ("roads hold", {"goal": "sort", "sides": [[], [1, 2, 3, 4], []], "want": [1]}),
+                         ("more trains", {"sites": three, "stops": [1], "traffic": 2}), ("least", {"least": 4}),
+                         ("two stations", {"sites": three[1:] + three[2:]}), ("hills", {"hills": 99})):
+        got = railway.problems(dict(base, **change))
+        check(f"railway: it says {word!r}", any(word in q for q in got), got)
+    got = railway.check(dict(base, limit=2))
+    check("railway: there isn't time", any("isn't time" in q for q in got), got)
+    got = railway.check(dict(base, goal="goods", wagons=40))
+    check("railway: nor room", any("room in the sidings" in q for q in got), got)
+    spec = proj.railway_settings(p.data)["runs"][0]
+    shift = railway.shift(spec, railway.line(spec))
+    d = R.Driver(shift)
+    while not shift.over and shift.t < 900:
+        shift.step(0.05, **d.play(0.05))
+    check("railway: the inspector can do the first run", shift.over and railway.stars(spec, shift) >= 2, shift.result())
+    check("railway: with his help it's one star", railway.stars(spec, shift, True) == 1)
+
+
+def test_railway_play():
+    """The Marlwick Line: the title, the lever by thumb, doors, the run's menu, a win, goods, and a crash."""
+    seen = {}
+
+    def at(game, name):
+        x0, y0, x1, y1 = game.cab.btn[name].rect()
+        return (x0 + x1) / 2, (y0 + y1) / 2
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"] = game.state
+        game.slot.clear()
+        seen["locked"] = [game.unlocked(k) for k in range(7)]
+        game.go(0)
+
+    def ready(view, g):
+        _stage_ready(g["game"])
+
+    def push(view, g):
+        game = g["game"]
+        x0, y0, x1, y1 = game.cab.btn["lever"].rect()
+        harness.touch(view, "down", (x0 + x1) / 2, (y0 + y1) / 2, 1)
+        harness.touch(view, "move", (x0 + x1) / 2, y0 + 20, 1)
+
+    def rolling(view, g):
+        game = g["game"]
+        harness.touch(view, "up", *at(game, "lever"), 1)
+        seen["rolls"] = game.cab.lever, game.shift.you.v > 0
+        game.keys.tapped.add("p")
+
+    def menu(view, g):
+        game = g["game"]
+        seen["menu"], seen["t"] = game.cab.state, game.shift.t
+        game.keys.tapped.add("escape")
+
+    def drive(view, g):                                     # the inspector's hands, to the last stop but its doors
+        from procibattle import railroad as R
+        game = g["game"]
+        s = game.shift
+        seen["shut"] = game.cab.state, game.menu_open, s.t - seen["t"] < 0.3
+        d = R.Driver(s)
+        while not (s.stage == len(s.duty.stops) - 1 and s.at_platform() == s.next_stop and s.you.v == 0):
+            s.step(0.05, **d.play(0.05))
+            for e in s.pop_events():
+                game.cab.event(e)
+        game.cab.lever = -1.0
+
+    def doors(view, g):
+        harness.touch(view, "down", *at(g["game"], "doors"), 2)
+
+    def board(view, g):
+        game = g["game"]
+        harness.touch(view, "up", *at(game, "doors"), 2)
+        seen["calls"], seen["ended"] = game.flags.get("calls"), game.ended
+        game.shift.boarding, game.cab.after = 0.01, 3.0
+
+    def won(view, g):
+        game = g["game"]
+        seen["won"], seen["stars"], seen["next"] = game.ended, dict(game.stars), game.unlocked(1)
+        seen["errors"] = list(game.scripts.errors)
+        game.stars.update({"The Milk": 1})
+        game.go(2)
+
+    def yard(view, g):
+        game = g["game"]
+        _stage_ready(game)
+        seen["yard"] = game.cab.view, game.shift.duty.want, game.line is game.cab.line
+
+    def crash(view, g):
+        game = g["game"]
+        game.shift._fail("You hit the buffers.")
+        game.cab.after = 3.4
+
+    def lost(view, g):
+        game = g["game"]
+        seen["lost"] = game.ended, game.why, "Buffer's Puzzle" in game.stars, list(game.scripts.errors)
+
+    r = harness.run(program("play_rail.py", PLAYSTAGES % {"work": WORK, "name": "marlwick", "mod": "railway_play",
+                                                          "cls": "Runs"}), frames=160, size=(960, 540),
+                    save={2: shot("maker_rail_title.png"), 12: shot("maker_rail_start.png"),
+                          60: shot("maker_rail_menu.png"), 78: shot("maker_rail_doors.png"),
+                          94: shot("maker_rail_end.png"), 112: shot("maker_rail_yard.png"),
+                          150: shot("maker_rail_lost.png")},
+                    script={4: [go], 6: [ready], 14: [push], 54: [rolling], 62: [menu], 68: [drive], 72: [doors],
+                            74: [board], 98: [won], 102: [yard], 120: [crash], 154: [lost]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen, r.error)
+    check("railway: it opens on its title, the first run open", seen.get("title") == "title"
+          and seen.get("locked") == [True] + [False] * 6, seen)
+    check("railway: the lever pulls away", seen.get("rolls", (0,))[0] > 0.6 and seen["rolls"][1], seen)
+    check("railway: P is the run's menu, and the clock stands still", seen.get("menu") == "pause" and seen["shut"]
+          == ("play", False, True), seen)
+    check("railway: the doors open, and the script counts", seen.get("calls") == 2 and seen["ended"] is None, seen)
+    check("railway: the last call wins it, and opens the next", seen.get("won") == "won" and seen["next"]
+          and seen["stars"].get("The First Train", 0) >= 1, seen)
+    check("railway: the yard's from above", seen.get("yard") == ("above", [1, 2, 3], True), seen)
+    check("railway: a crash loses it", seen.get("lost", ())[:3] == ("lost", "You hit the buffers.", False), seen)
+    check("railway: the scripts ran without errors", seen.get("errors") == [] and seen["lost"][3] == [], seen)
+    for name in ("start", "menu", "doors", "end", "yard", "lost"):
+        check(f"railway: maker_rail_{name}.png is drawn", busy(shot(f"maker_rail_{name}.png")) > 10)
+
+
+def test_saves_railway():
+    def look(game):
+        s = game.shift
+        return {"stars": dict(game.stars), "index": game.index, "at": [round(q, 1) if type(q) is float else q
+                                                                       for q in s.you.pos], "stage": s.stage,
+                "cars": len(s.you.cars), "calls": game.flags.get("calls"), "km": round(game.km, 2),
+                "helped": game.cab.helped}
+
+    def change(game):
+        from procibattle import railroad as R
+        game.stars = {"The First Train": 3}
+        game.go(1)
+        _stage_ready(game)
+        s = game.shift
+        d = R.Driver(s)
+        while s.stage < 3:                                  # the wagons are on, and out on the line again
+            s.step(0.05, **d.play(0.05))
+        s.pop_events()
+        s.you.v, s.power, s.handle = 0.0, 0.0, -1.0
+        game.cab.lever, game.cab.driven, game.cab.helped, game.flags["calls"] = -1.0, 2500.0, True, 7
+        return look(game)
+
+    _saved("marlwick", change, look, first=6, frames=8)
+
+
+def test_editor_railway():
+    from procibattle import railroad as R
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("marlwick", "marlwick")
+
+    def made(d):
+        while d.made() is None or d.worker.thread.is_alive():
+            d.worker.thread.join()
+        d.made()
+
+    def show(view, g):
+        ed = g["app"].editor
+        ed.tab = ed.map_side.TAB
+        ed.map_side.sel = 4
+        ed.map_side.chosen()
+        made(ed.map_side)
+
+    def tap(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        sites = d.sites()
+        n = next(i for i, q in enumerate(sites) if q[0] == "station" and q[1] == 2)
+        d.release(-sites[n][3], -sites[n][4], True)
+        seen["picked"] = d.picked == n
+        names = [q[2] for q in sites]
+        seen["usual"] = d.spec["sites"] is None
+        d.rearrange(lambda q: q.insert(0, {"kind": "station", "name": "Up Along"}))
+        made(d)
+        seen["more"] = [q[2] for q in d.sites()] == ["Up Along"] + names, d.spec["stops"], d.spec["start"]
+        d.rearrange(lambda q: q.pop(0))
+        made(d)
+        seen["less"] = [q[2] for q in d.sites()] == names, d.spec["stops"], d.spec["start"]
+        seen["valid"] = proj.validate(ed.project.data)
+        d.picked = n
+
+    def play(view, g):
+        g["app"].editor.play(1, here=True)
+
+    def playing(view, g):
+        game = g["app"].editor.game
+        _stage_ready(game)
+        seen["here"] = game.index, game.slot, len(game.line.stations), game.shift.next_stop
+
+    def stop(view, g):
+        g["app"].editor.game.keys.tapped.add("escape")
+
+    def back(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        seen["back"] = ed.game is None and ed.region.enabled
+        d.sel = 2                                           # the yard, and its table
+        d.chosen()
+        made(d)
+        d.wagon = 3
+
+    def goals(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        bad = {}
+        for theme in R.THEMES:
+            for goal in ("call", "goods", "sort", "drive"):
+                d.spec.update(theme=theme, goal=goal, sites=None, stops=[1])
+                made(d)
+                bad[theme, goal] = proj.validate(ed.project.data), d.wrong, d.line.theme
+        seen["goals"] = {k: v for k, v in bad.items() if v != ([], [], k[0])}
+        d.spec["goal"] = "drive"
+
+    harness.run(program("edit_rail.py", EDIT % {"games": os.path.join(WORK, "games_rail")}), frames=120,
+                size=(1000, 620), save={40: shot("maker_rail_edit.png"), 86: shot("maker_rail_edit2.png"),
+                                        116: shot("maker_rail_edit3.png")},
+                script={5: [start], 10: [show], 22: [tap], 44: [play], 48: [playing], 60: [stop], 70: [back],
+                        90: [goals]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("editor railway: a tap chooses a station", seen.get("picked") and seen.get("usual"), seen)
+    check("editor railway: another station, and the timetable keeps its places", seen.get("more")
+          == (True, [2, 4], 1), seen)
+    check("editor railway: and out again", seen.get("less") == (True, [1, 3], 0) and seen["valid"] == [], seen)
+    check("editor railway: Play here drives it", seen.get("here") == (4, None, 4, 1), seen)
+    check("editor railway: and back", seen.get("back"), seen)
+    check("editor railway: every goal in every country", seen.get("goals") == {}, seen)
+    for name in ("maker_rail_edit.png", "maker_rail_edit2.png", "maker_rail_edit3.png"):
+        check(f"editor railway: {name} is drawn", busy(shot(name)) > 10)
+
+
 # --------------------------------------------------------------------------- gamepads (andopy_gui.gamepad)
 
 def _tactics(**battle):
