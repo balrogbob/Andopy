@@ -22,6 +22,7 @@ What scripts can use (the game is self.game in a behaviour, and the argument of 
     game.next_level() / game.exit_to(name) / game.win(text) / game.lose(text)
 """
 
+import importlib
 import importlib.util
 import json
 import math
@@ -1564,6 +1565,13 @@ class Game(awards.Host):
         self.running = False
 
 
+# modes in stages: the module and class that plays each
+STAGED = {"tower": ("tower_play", "Defence"), "racing": ("racing_play", "Racing"),
+          "platformer": ("platformer_play", "Platformer"), "table": ("table_play", "Tables"),
+          "titan": ("titan_war", "TitanWar"), "voyage": ("voyage_play", "Voyages"),
+          "tactics": ("tactics_play", "Skirmishes"), "farm": ("farm_play", "Farms")}
+
+
 def play(folder_or_project, title=None):
     """Runs a project (a folder, a game.json, or a Project) in a window until it closes."""
     from andopy_gui import gl
@@ -1576,33 +1584,8 @@ def play(folder_or_project, title=None):
         from andopy_gui.maker import space_play
         space_play.play(p, title)
         return
-    if p.mode == "tower":
-        from andopy_gui.maker import tower_play
-        tower_play.play(p, title)
-        return
-    if p.mode == "racing":
-        from andopy_gui.maker import racing_play
-        racing_play.play(p, title)
-        return
-    if p.mode == "platformer":
-        from andopy_gui.maker import platformer_play
-        platformer_play.play(p, title)
-        return
-    if p.mode == "table":
-        from andopy_gui.maker import table_play
-        table_play.play(p, title)
-        return
-    if p.mode == "titan":
-        from andopy_gui.maker import titan_war
-        titan_war.play(p, title)
-        return
-    if p.mode == "voyage":
-        from andopy_gui.maker import voyage_play
-        voyage_play.play(p, title)
-        return
-    if p.mode == "tactics":
-        from andopy_gui.maker import tactics_play
-        tactics_play.play(p, title)
+    if p.mode in STAGED:
+        importlib.import_module(f"andopy_gui.maker.{STAGED[p.mode][0]}").play(p, title)
         return
     view = gl.window(title or p.title)
     ui = imgui.Renderer(view)

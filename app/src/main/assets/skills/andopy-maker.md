@@ -1,6 +1,6 @@
 ---
 name: andopy-maker
-summary: Andopy's game maker (andopy_gui.maker): 3D, 2D RPG, space, tower defence, racing, platform, card and board, titan, planes-and-boats, and tactics games as a folder with game.json (play mode, player, levels, placed things) and Python scripts that subclass maker.Prop, Npc, Enemy, Exit, Machine... Read before writing or changing a maker game, or when asked to make a game with the game maker.
+summary: Andopy's game maker (andopy_gui.maker): 3D, 2D RPG, space, tower defence, racing, platform, card and board, titan, planes-and-boats, tactics and farming games as a folder with game.json (play mode, player, levels, placed things) and Python scripts that subclass maker.Prop, Npc, Enemy, Exit, Machine... Read before writing or changing a maker game, or when asked to make a game with the game maker.
 ---
 # The game maker: `andopy_gui.maker`
 
@@ -14,7 +14,8 @@ from andopy_gui.maker import project
 p = project.new("games/mine", preset="crypt")     # presets: crypt, village, skirmish, contact, frontier,
                                                   # whiteout, homestead, delve, works, claim, bramble,
                                                   # hollowstar, farhaul, starling, larkspur, thistledown, lanternhook,
-                                                  # stonewake, tamarisk, kettleford, lowlight
+                                                  # stonewake, tamarisk, kettleford, lowlight,
+                                                  # rookery
 p = project.load("games/mine")
 lv = p.levels[0]
 p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
@@ -619,12 +620,50 @@ Scripts get `on_start(game)`, `on_battle(game, battle)`, `on_round(game, number)
 `game.battle` is the `procibattle.tactics.Battle`; `game.bring(kind, cell, side=1, name=None)` adds somebody to it
 (side 0: a friend), and `game.tell("Wick", "Behind you!")` has somebody speak while the battle waits.
 
+## Farming
+
+Mode `"farm"` (`andopy_gui.maker.farm_play.Farms`; the rules, without a window, are `andopy_gui.maker.farm`, on
+`procibattle.farmland`), kept in `"farm"`:
+
+```python
+from andopy_gui.maker import farm, project
+p = project.new("games/lane", preset="rookery")
+st = project.farm_settings(p.data)         # p.data["farm"], with what's missing filled in
+spec = dict(project.DEFAULTS_FARM_FARM, name="Beet and Bales", goal="sell", what="beet", count=60, limit=12,
+            machines=["utility", "cultivator", "planter", "beet_harvester", "trailer"], coins=2500, seed=4,
+            fields=[{"title": "Low Field", "side": "far", "at": 0, "across": 40, "along": 50, "price": 0,
+                     "start": "beet", "grown": 0.6}])
+farm.problems(spec)                        # what's wrong with it, in words: always look
+st["farms"].append(spec)
+land = farm.make(spec)                     # a farmland.Farm: step(dt, throttle, steer), hire(unit, field), sleep()
+farm.progress(land, spec), farm.words(spec)        # (so far, wanted), "Sell 60 tonnes of sugar beet"
+```
+
+- `goal`: `"coins"`, `"sell"` (`count` tonnes, or bales, of `what`), `"fields"` (every one there is), `"orders"`
+  (`count` times) or `"herd"` (`count` cows). `limit`: days there are for it (0: any). `par`: days for three stars, half
+  as long again for two (0: by the goal).
+- `fields`: None for the usual seven, or a list of `farmland.FIELD`s: `side` of the lane (`"yard"` or `"far"`), `at` its
+  middle up (+) or down (-) the lane, `across` 14 to 100 and `along` 16 to 110 metres, `price` (0: yours already),
+  `start` (`stubble`, `ploughed`, `seedbed`, or what's growing) and `grown` (1 is ripe). At least 17 m apart, and on the
+  yard's side not between -42 and 47. `farm.room(fields, k, side, at, along)` finds the nearest place that will do.
+- `machines` (`farmland.MACHINES`, the first to drive is yours to begin with), `crops` (None: all six), `coins`,
+  `season`, `herd`, `weather` (`usual`, `dry`, `wet`), `pace` (`unhurried`, `usual`, `brisk`), `hands` to hire, `shop`.
+
+Scripts get `on_start(game)`, `on_farm(game, farm)`, `on_day(game, day)`, `on_season(game, season)`,
+`on_worked(game, field, job)` (`"ploughed"`, `"sown"`, `"mown"`, `"baled"`, `"harvested"`...), `on_sold(game, what)`,
+`on_order(game, order)`, `on_farm_won(game, stars)`, `on_lost(game)`, `on_update(game, dt)`, `on_won(game)`, and
+`on_save`/`on_load`. `game.farm` is the farm: `coins`, `store`, `fields`, `units`, `herd`, `season`, `days`; and
+`game.tell(text)` puts a line in the news.
+
+To put a farm on the screen in a game of your own, subclass `andopy_gui.maker.farm_view.FarmView`, as
+`bramblecombe_farm.py` does.
+
 ## game.json
 
 - `mode`: `"first_person"`, `"third_person"`, `"commander"` (top-down; you order units about),
   `"rpg2d"` (a 2D RPG), `"space"` (a space game), `"tower"` (tower defence), `"racing"`, `"platformer"`,
-  `"table"` (cards and board games), `"titan"` (titan missions), `"voyage"` (planes and boats)
-  or `"tactics"` (turn-based battles): see above.
+  `"table"` (cards and board games), `"titan"` (titan missions), `"voyage"` (planes and boats),
+  `"tactics"` (turn-based battles) or `"farm"` (farming): see above.
 - `player`: `{"model": {asset, variant, seed}, "health", "speed", "attack": {"kind": "bolt"|"melee",
   "damage", "rate", "range"}, "viewmodel", "ward"}`. `ward` (first and third person, optional):
   `{"capacity": 45, "duration": 8.0, "cooldown": 12.0}`, a shield spell cast with G, the middle mouse

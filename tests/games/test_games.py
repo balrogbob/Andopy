@@ -2290,6 +2290,57 @@ def test_tamarisk_mail():
     check("tamarisk: the frame is drawn", busy(shot("tamarisk_mail.png")) > 10)
 
 
+def test_rookery_lane():
+    """Rookery Lane: the farming example saves its maker project; the tractor drives, and the farm's there the next
+    time."""
+    import tempfile
+    os.environ["ANDOPY_WORKSPACE"] = ws = tempfile.mkdtemp(prefix="andopy-farm-")
+    seen = {}
+
+    def ready(game):
+        while game.state == "loading" and not game.loader.run():
+            pass
+        if game.state == "loading":
+            game._enter(game.loader.result)
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"], seen["locked"] = game.state, [game.unlocked(k) for k in range(3)]
+        game.go(0)
+
+    def off(view, g):
+        ready(g["game"])
+        g["game"].keys.held.add("w")
+
+    def after(view, g):
+        game = g["game"]
+        seen["speed"], seen["errors"] = game.yard.me.v, list(game.scripts.errors)
+        game.farm.coins = 777
+
+    r = harness.run("rookery_lane.py", frames=80, size=(960, 540), save={76: shot("rookery_lane.png")},
+                    script={4: [go], 8: [off], 78: [after]})
+    folder = os.path.join(ws, "games", "rookery_lane")
+    check("rookery ran", r.frames == 80)
+    check("rookery: saved as a maker project", os.path.exists(os.path.join(folder, "game.json"))
+          and os.path.exists(os.path.join(folder, "scripts", "rookery.py")))
+    check("rookery: the first farm is open, the rest wait", seen.get("title") == "title"
+          and seen.get("locked") == [True, False, False], seen)
+    check("rookery: W gets the tractor going", seen.get("speed", 0) > 1, seen)
+    check("rookery: no script errors", seen.get("errors") == [], seen)
+
+    def again(view, g):
+        seen["had"] = g["game"].load()
+
+    def there(view, g):
+        ready(g["game"])
+        seen["coins"] = round(g["game"].farm.coins)
+
+    harness.run("rookery_lane.py", frames=12, size=(960, 540), script={4: [again], 8: [there]}, keep_saves=True)
+    os.environ["ANDOPY_WORKSPACE"] = harness.WORKSPACE
+    check("rookery: the farm is carried on", seen.get("had") and seen.get("coins") == 777, seen)
+    check("rookery: the frame is drawn", busy(shot("rookery_lane.png")) > 10)
+
+
 def test_kettleford_watch():
     """The Kettleford Watch: the tactics example saves its maker project; one of the band walks, and the battle is there
     the next time."""
@@ -3566,9 +3617,9 @@ def test_bramblecombe_farm():
         put = lambda a, xy, n=0: harness.touch(view, a, *xy, n)  # noqa: E731
 
         def tap(b):
-            put("down", at(g[b]))
+            put("down", at(game.btn[b]))
             yield
-            put("up", at(g[b]))
+            put("up", at(game.btn[b]))
             yield
             yield
         yield
@@ -3579,9 +3630,9 @@ def test_bramblecombe_farm():
         for _ in range(8):
             yield
         yield "yard.png"
-        x0, x1, y0, y1 = g["stick"].rect()[0], g["stick"].rect()[2], g["stick"].rect()[1], g["stick"].rect()[3]
+        x0, x1, y0, y1 = game.stick.rect()[0], game.stick.rect()[2], game.stick.rect()[1], game.stick.rect()[3]
         mid, yaw = ((x0 + x1) / 2, (y0 + y1) / 2), u.yaw
-        put("down", at(g["go_btn"]))
+        put("down", at(game.btn["go"]))
         put("down", mid, 1)
         yield
         put("move", (x1 - 10, mid[1]), 1)
@@ -3589,49 +3640,49 @@ def test_bramblecombe_farm():
             yield
         put("up", (x1 - 10, mid[1]), 1)
         seen["right"] = (_to_the_right(game, yaw), u.v)
-        put("up", at(g["go_btn"]))
+        put("up", at(game.btn["go"]))
         for _ in range(80):
             yield
         x, z = u.x, u.z
         a = u.yaw
-        put("down", at(g["back_btn"]))
+        put("down", at(game.btn["back"]))
         for _ in range(40):
             yield
-        put("up", at(g["back_btn"]))
+        put("up", at(game.btn["back"]))
         seen["back"] = (u.x - x) * math.sin(a) + (u.z - z) * math.cos(a)
         f = farm.fields[0]                                      # plough a strip by hand
         farm.bring(u, f)
         u.x, u.z, u.yaw, u.v = *f.world(0.0, -f.l / 2 + 4), f.turn, 0.0
         farm._follow(u)
-        yield from tap("work_btn")
-        put("down", at(g["go_btn"]))
+        yield from tap("work")
+        put("down", at(game.btn["go"]))
         for _ in range(110):
             yield
-        put("up", at(g["go_btn"]))
+        put("up", at(game.btn["go"]))
         seen["furrow"] = int((f.soil == F.PLOUGHED).sum())
         yield "furrow.png"
-        yield from tap("work_btn")
-        yield from tap("hand_btn")                              # and leave the rest to a hand
+        yield from tap("work")
+        yield from tap("hand")                              # and leave the rest to a hand
         seen["hand"] = u.hand is not None
-        put("down", at(g["fast_btn"]))
+        put("down", at(game.btn["fast"]))
         for _ in range(100):
             yield
-        put("up", at(g["fast_btn"]))
+        put("up", at(game.btn["fast"]))
         seen["hand did"] = int((f.soil == F.PLOUGHED).sum()) - seen["furrow"]
-        yield from tap("hand_btn")
+        yield from tap("hand")
         seen["took over"] = u.hand is None
-        yield from tap("hitch_btn")
+        yield from tap("hitch")
         seen["dropped"] = u.towing
-        yield from tap("hitch_btn")
+        yield from tap("hitch")
         seen["hitched"] = u.towing and farm.units[u.towing].name
         farm.fetch(farm.find("drill"))
         yield
-        yield from tap("seed_btn")
+        yield from tap("seed")
         seen["seed"] = farm.find("drill").seed
         for n in range(4):
-            yield from tap("view_btn")
+            yield from tap("view")
             yield f"view{n}.png"
-        yield from tap("menu_btn")
+        yield from tap("menu")
         seen["menu"] = game.state
         farm.coins = 30000
         for tab in ("Fields", "Machines", "Shop", "Market", "Options"):
@@ -3650,7 +3701,7 @@ def test_bramblecombe_farm():
         c.load, c.crop = 6.0, "wheat"
         farm.hire(c, f)
         farm.hire(u, f)
-        yield from tap("next_btn")
+        yield from tap("next")
         seen["next"] = game.me is c
         for n in range(4000):                                   # (most of it without drawing)
             farm.step(0.05)
@@ -3669,7 +3720,7 @@ def test_bramblecombe_farm():
         farm.pop_events()
         game.eye, coins = None, farm.coins
         yield
-        yield from tap("work_btn")
+        yield from tap("work")
         for _ in range(400):
             if not u.on:
                 break

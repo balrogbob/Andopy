@@ -70,6 +70,10 @@
                all, whose lamps have gone out. Reset its three breakers for the commander, then take the
                submarine at the dock to a colony that has stopped answering. The sea outside is maker.seafloor.
 
+    rookery    Rookery Lane (farming): five farms along the same lane (maker.farm): hay to make while the sun shines,
+               ripe corn to get in, a herd to build up, promises to keep, and a farm from almost nothing, with its
+               land to buy field by field. Its script is the neighbour, and what the rooks get up to.
+
     p = presets.make("village")          # a Project (not saved)
     presets.scripts("village")           # {file name: Python source} for its scripts folder
 """
@@ -84,7 +88,8 @@ NAMES = {"crypt": "Crypt Crawler", "village": "Village Quest", "skirmish": "Skir
          "hollowstar": "Hollowstar Run", "farhaul": "Farhaul Traders", "starling": "Starling Gate",
          "larkspur": "Larkspur Cup", "thistledown": "Thistledown Trail",
          "lanternhook": "Lanternhook Inn", "stonewake": "Stonewake March", "tamarisk": "Tamarisk Mail",
-         "kettleford": "The Kettleford Watch", "lowlight": "Lowlight Deep"}
+         "kettleford": "The Kettleford Watch", "lowlight": "Lowlight Deep",
+         "rookery": "Rookery Lane"}
 ABOUT = {
     "crypt": "First person: down through a crypt, a cave and a tomb. Foes, loot and keys are placed for you.",
     "village": "Third person: a valley village, a captain's quest, wolves in the hills and a crypt below.",
@@ -120,6 +125,8 @@ ABOUT = {
                   "the high ground, burn the brush, shove them in the river, and bring everybody home.",
     "lowlight": "Third person: a base on the sea floor with its power out. Reset the breakers, meet the crew, and "
                 "take the submarine to a colony that has stopped answering.",
+    "rookery": "Farming: five farms along one lane. Make hay while it's dry, get the harvest in, build up a herd, keep "
+               "your promises, and turn one poor field into the whole lane.",
     "works": "Third person: a copper works half built. Link the coal drill to the furnace with belt, build "
              "more drills and furnaces, and fill the crate with bars.",
 }
@@ -1548,6 +1555,84 @@ def kettleford():
     return d
 
 
+ROOKERY_SCRIPT = '''"""Rookery Lane's script: Marjorie next door, and the rooks."""
+
+
+def on_farm(game, farm):
+    game.flags["farms"] = game.flags.get("farms", 0) + 1
+
+
+def on_worked(game, field, job):
+    jobs = game.flags.setdefault("jobs", [])
+    if job in jobs:
+        return
+    jobs.append(job)
+    words = {"ploughed": "Straight as a die. Well, nearly.", "sown": "That's the hard part done. Now it's up to the sky.",
+             "mown": "Smell that! Turn it, and let it dry before you bale.", "harvested": "Every last ear. Good work."}
+    if job in words:
+        game.say("Marjorie: " + words[job])
+
+
+def on_day(game, day):
+    if day == 2:
+        game.farm.store["hay"] = game.farm.store.get("hay", 0) + 1
+        game.tell("Marjorie left you a bale of hay in the barn")
+    elif day == 5:
+        lost = min(20, max(0, int(game.farm.coins)))
+        game.farm.coins -= lost
+        game.tell("The rooks have been at the seed: 20 coins' worth gone", False)
+
+
+def on_order(game, order):
+    game.say(f"Marjorie: They're saying in {order['who']} that you keep your word.")
+'''
+SCRIPTS["rookery"] = {"rookery.py": ROOKERY_SCRIPT}
+
+
+def rookery():
+    d = proj.default_data("farm", NAMES["rookery"])
+    d["about"] = ABOUT["rookery"]
+    st = proj.farm_settings(d)
+    st.update(farms=[], neighbour="Marjorie Fettle",
+              won_text="From the merchant's to the top of the hill, they all know whose lane it is. The kettle's on.")
+
+    def farm(name, goal, count, fields=None, **kw):
+        if fields is not None:
+            keys = ("title", "side", "at", "across", "along", "price", "start", "grown")
+            fields = [dict(zip(keys, f)) for f in fields]
+        proj.new_stage(st["farms"], proj.DEFAULTS_FARM_FARM, name, goal=goal, count=count, fields=fields, **kw)
+    farm("Hay While It Shines", "sell", 12, [("Rookery Meadow", "far", 6, 34, 40, 0, "grass", 1.0),
+                                             ("Church Strip", "yard", 70, 20, 36, 0, "grass", 1.0)],
+         what="hay", seed=3, limit=6, par=2, season="summer", weather="dry", shop=False, herd=0, coins=300,
+         machines=["utility", "mower", "classic", "tedder", "baler", "bale_trailer"],
+         intro="Mow it, turn it, let it dry, then bale it and take it down the lane. A hand can do any of it for you.")
+    farm("Harvest Home", "sell", 24, [("Long Acre", "far", 40, 40, 52, 0, "wheat", 1.1),
+                                      ("Barn Field", "yard", 76, 26, 40, 0, "wheat", 0.9),
+                                      ("Brook Piece", "far", -44, 30, 44, 0, "rape", 1.0)],
+         what="wheat", seed=5, limit=5, par=1, season="summer", shop=False, coins=600,
+         machines=["combine", "utility", "trailer", "classic", "baler"],
+         intro="It's ripe, and it won't wait. Put a hand on the combine, and keep the trailer beside it.")
+    farm("The Herd", "herd", 8, [("Home Field", "yard", 66, 24, 34, 0, "stubble"),
+                                 ("Church Meadow", "far", 2, 36, 40, 0, "grass", 1.0),
+                                 ("Brook Meadow", "far", -62, 40, 40, 1400, "grass", 1.0)],
+         seed=8, limit=16, par=8, coins=1200, herd=2,
+         machines=["classic", "plough", "harrow", "drill", "trailer", "mower", "tedder"],
+         intro="Cows give milk by the hay they get, and milk buys more cows.")
+    farm("As Promised", "orders", 4, seed=11, limit=24, par=15, coins=4000, season="autumn",
+         machines=["utility", "cultivator", "drill", "trailer", "classic", "mower", "bale_trailer"],
+         intro="People along the valley want things, and by a day. See what they're after in the Market.")
+    farm("The Whole Lane", "fields", 0, [("Garden Field", "yard", 62, 20, 26, 0, "stubble"),
+                                         ("Church Meadow", "far", 0, 28, 32, 0, "grass"),
+                                         ("Rookery Bank", "far", 62, 40, 50, 1100, "stubble"),
+                                         ("Miller's Corner", "yard", -72, 36, 44, 1500, "stubble"),
+                                         ("Hill Top", "yard", 124, 54, 50, 2600, "wheat", 0.4)],
+         seed=2, par=24, coins=1200, machines=["classic", "plough", "harrow", "drill", "trailer"],
+         intro="Not much to look at, is it? But it's yours, and so could all the rest of it be.")
+    d["scripts"] = ["scripts/rookery.py"]
+    return d
+
+
+
 # achievements: (id, title, about, icon, when, goal, what)
 _FIRST = ("first", "First of Many", "Bring down a foe", "attack", "kill", 1, "")
 AWARDS = {
@@ -1631,6 +1716,13 @@ AWARDS = {
                    ("king", "Toll Paid", "Bring down the Toll-King", "shield", "boss", 1, "The Toll-King"),
                    ("stars", "By the Book", "Win every star", "favourite", "stars", "all", ""),
                    ("won", "All's Well", "Win every battle", "trophy", "won", 1, "")],
+    "rookery": [("field", "Straight as a Die", "Plough a whole field", "down", "quest", 1, "ploughed"),
+                ("hay", "Dry as a Bone", "Bale 25 bales of hay", "time", "item", 25, "hay"),
+                ("orders", "Good as Your Word", "Bring people what they asked for five times", "quest", "quest", 5,
+                 "order"),
+                ("gold", "Under the Mattress", "Have 10,000 coins", "gold", "gold", 10000, ""),
+                ("stars", "Best in Show", "Win every star", "favourite", "stars", "all", ""),
+                ("won", "The Lane Is Yours", "Make every farm pay", "trophy", "won", 1, "")],
 }
 
 
@@ -1638,7 +1730,7 @@ def awards_of(name, data):
     """A preset's achievements, as game.json has them."""
     stages = data.get(data["mode"], {})
     stages = 3 * len(next((stages[k] for k in ("maps", "tracks", "levels", "tables", "missions", "trips",
-                                                      "battles") if isinstance(stages, dict) and stages.get(k)), ()))
+                                                      "battles", "farms") if isinstance(stages, dict) and stages.get(k)), ()))
     return [{"id": i, "title": title, "about": about, "icon": icon, "when": when, "what": what, "secret": False,
              "goal": stages if goal == "all" else goal}
             for i, title, about, icon, when, goal, what in AWARDS.get(name, ())]
@@ -1654,7 +1746,8 @@ def make(name):
                          "hollowstar": hollowstar, "farhaul": farhaul, "starling": starling,
                          "larkspur": larkspur, "thistledown": thistledown,
                          "lanternhook": lanternhook, "stonewake": stonewake, "tamarisk": tamarisk,
-                         "kettleford": kettleford, "lowlight": lowlight}[name]()
+                         "kettleford": kettleford, "lowlight": lowlight,
+                         "rookery": rookery}[name]()
     data["awards"] = awards_of(name, data)
     return proj.Project(data)
 

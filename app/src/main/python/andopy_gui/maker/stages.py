@@ -1,9 +1,9 @@
 """What the maker's games in stages share: tower defence maps (maker/tower_play.py), race tracks
 (maker/racing_play.py), platformer levels (maker/platformer_play.py), tables (maker/table_play.py), titan missions
-(maker/titan_war.py), trips by plane and boat (maker/voyage_play.py) and battles (maker/tactics_play.py). A game is a
-list of stages, each opened by the one before and worth up to three stars. Stages has the title, the choice of stages,
-loading, the saved game, the menu, the words on the screen and the script hooks; a game says how a stage is built,
-stepped and drawn.
+(maker/titan_war.py), trips by plane and boat (maker/voyage_play.py), battles (maker/tactics_play.py) and farms
+(maker/farm_play.py). A game is a list of stages, each opened by the one before and worth up to three stars. Stages
+has the title, the choice of stages, loading, the saved game, the menu, the words on the screen and the script hooks; a
+game says how a stage is built, stepped and drawn.
 
     class Defence(stages.Stages):
         KIND = "map"
@@ -111,6 +111,11 @@ class Stages(awards.Host):
     @property
     def over(self):
         """Whether the stage has ended."""
+        return False
+
+    @property
+    def windowed(self):
+        """Whether a window of the game's own is open over play: the mouse is let go for it."""
         return False
 
     def look(self, f):
@@ -508,9 +513,10 @@ class Stages(awards.Host):
         self.msg_t -= dt
         self.frame_ = f
         self.keys.pads.bind(self.PAD, pointer=self.PAD_POINTER)
-        self.keys.update(playing=self.state == "play" and not self.menu_open and not self.over)
+        playing = self.state == "play" and not self.menu_open and not self.over
+        self.keys.update(playing=playing and not self.windowed)
         for region in self._mine:
-            region.enabled = self.state == "play" and not self.menu_open and not self.over
+            region.enabled = playing
         if self.party is not None:
             self.party.listen()
             self.paused = self.paused and not self.together

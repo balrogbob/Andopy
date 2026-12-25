@@ -2981,19 +2981,20 @@ def test_editor_space():
 # --------------------------------------------------------------------------- saved games, undo, level choices
 
 SAVED = """
+import importlib
 import os
 from andopy_gui import gl, imgui
-from andopy_gui.maker import platformer_play, project, racing_play, runtime, rpg2d, space_play, titan_war, tower_play
-from andopy_gui.maker import voyage_play
-from andopy_gui.maker import tactics_play
+from andopy_gui.maker import project, rpg2d, runtime, space_play
+from andopy_gui.maker import project, rpg2d, runtime, space_play
+from andopy_gui.maker import project, rpg2d, runtime, space_play
 folder = os.path.join(%(work)r, "saved_" + %(name)r)
 p = project.load(folder) if os.path.exists(folder) else project.new(folder, preset=%(name)r)
 view = gl.window(p.title)
 ui = imgui.Renderer(view)
-kinds = {"space": space_play.Flight, "rpg2d": rpg2d.Play, "tower": tower_play.Defence,
-         "racing": racing_play.Racing, "platformer": platformer_play.Platformer,
-         "titan": titan_war.TitanWar, "voyage": voyage_play.Voyages,
-         "tactics": tactics_play.Skirmishes}
+kinds = {"space": space_play.Flight, "rpg2d": rpg2d.Play}
+if p.mode in runtime.STAGED:
+    mod, name = runtime.STAGED[p.mode]
+    kinds[p.mode] = getattr(importlib.import_module("andopy_gui.maker." + mod), name)
 play = kinds.get(p.mode, runtime.Game)(p, view, ui)
 game = getattr(play, "game", play)
 had = (game.saved.slot if hasattr(game, "entities") else game.slot).exists()
@@ -5094,6 +5095,241 @@ def test_editor_voyage():
           and seen["goal"] == "deliver" and seen["still"] == [], seen)
     for name in ("maker_voyage_edit.png", "maker_voyage_edit2.png"):
         check(f"editor voyage: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_farm_rules():
+    from andopy_gui.maker import farm
+    from procibattle import farmland as F
+    p = presets.make("rookery")
+    check("farm: the preset is a valid project", proj.validate(p.data) == [], proj.validate(p.data))
+    st = proj.farm_settings(p.data)
+    lands = [farm.make(spec) for spec in st["farms"]]
+    check("farm: each begins with its goal still to do", all(a < b for a, b in map(farm.progress, lands, st["farms"])))
+    hay, corn, herd, orders, lane = lands
+    hay.sell("hay", 5)
+    check("farm: bales sold count", farm.progress(hay, st["farms"][0]) == (5, 12)
+          and "5 of 12 bales of hay sold, 6 days left" == farm.short(hay, st["farms"][0]), farm.short(hay, st["farms"][0]))
+    lane.coins = 9999
+    for f in lane.fields:
+        lane.buy_field(f)
+    check("farm: fields bought count", farm.progress(lane, st["farms"][4]) == (5, 5))
+    check("farm: stars by the days", [farm.stars(st["farms"][0], d) for d in (1, 2, 3, 4)] == [3, 3, 2, 1])
+    # a combine and a trailer, with a hand on each, bring the corn home in a day
+    spec = st["farms"][1]
+    comb, cart = corn.find("combine"), corn.find("utility")
+    corn.at = cart.id
+    corn.fetch(corn.find("trailer"))
+    for u in (cart, comb):
+        corn.bring(u, corn.fields[0])
+    corn.at = 0
+    corn.hire(comb, corn.fields[0])
+    corn.hire(cart, corn.fields[0])
+    while (comb.hand or cart.hand) and corn.hour < 21:
+        corn.step(1 / 15)
+    corn.collect("wheat")
+    got, n = farm.progress(corn, spec)
+    check("farm: the harvest is home in a day", got >= n, (got, n, corn.hour))
+    # where fields can go
+    every = farm.fields(dict(spec, fields=None))
+    check("farm: the usual seven, as fields to move", len(every) == 7
+          and F.problems({"fields": every}) == [], F.problems({"fields": every}))
+    at = farm.room(every, 0, "yard", 10, 30)
+    trial = [dict(f) for f in every]
+    trial[0]["at"] = at
+    check("farm: a field dragged onto the yard goes beside it", at is not None and F.problems({"fields": trial}) == [],
+          at)
+    three = [dict(F.FIELD, title=f"F{i}", side="far", at=a, along=60) for i, a in enumerate((-70, 20, 120))]
+    check("farm: no room is no room", farm.room(three, None, "far", 0, 60) is None
+          and farm.another(three)["side"] == "yard", farm.another(three))
+    d = proj.default_data("farm", "Farm")
+    d["farm"] = {"farms": [{"name": "One", "goal": "sell", "what": "beet", "crops": ["wheat"], "limit": -1,
+                            "machines": ["classic", "plough"], "season": "monsoon"}, {"name": "One", "goal": "win"}]}
+    bad = proj.validate(d)
+    check("farm: mistakes are named", all(any(w in e for e in bad) for w in ("sugar beet", "limit", "season", "goal")),
+          bad)
+
+
+def test_farm_play():
+    """Rookery Lane: the title, driving by keys and by thumb, the farm's pages, a night, the hay sold, and staying."""
+    seen = {}
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"] = game.state
+        game.slot.clear()
+        seen["locked"] = [game.unlocked(k) for k in range(5)]
+        game.go(0)
+
+    def ready(view, g):
+        game = g["game"]
+        _stage_ready(game)
+        me = game.yard.me
+        seen["at"] = (me.x, me.z)
+        game.keys.held.add("w")
+
+    def driven(view, g):
+        game = g["game"]
+        me = game.yard.me
+        seen["far"] = math.dist(seen["at"], (me.x, me.z))
+        game.keys.held.discard("w")
+        harness.touch(view, "down", 150, 420, 1)
+        harness.touch(view, "move", 215, 420, 1)
+        go_btn = game.yard.btn["go"].rect()
+        harness.touch(view, "down", (go_btn[0] + go_btn[2]) / 2, (go_btn[1] + go_btn[3]) / 2, 2)
+        seen["yaw"] = me.yaw
+
+    def steered(view, g):
+        game = g["game"]
+        me = game.yard.me
+        seen["turned"] = (me.yaw - seen["yaw"] + math.pi) % math.tau - math.pi
+        harness.touch(view, "up", 215, 420, 1)
+        harness.touch(view, "up", 900, 340, 2)
+        game.keys.tapped.add("m")
+
+    def pages(view, g):
+        game = g["game"]
+        seen["menu"], seen["stands"] = game.yard.state, game.farm.hour
+        game.yard.tab = "Machines"
+
+    def shut(view, g):
+        game = g["game"]
+        seen["stood"] = game.farm.hour == seen["stands"]
+        game.keys.tapped.add("escape")
+
+    def sleep(view, g):
+        game = g["game"]
+        seen["shut"] = game.yard.state, game.menu_open
+        game.yard.sleep()
+
+    def morning(view, g):
+        game = g["game"]
+        for _ in range(60 * 12):
+            if game.yard.state == "play":
+                break
+            game.step(1 / 60)
+        seen["day"] = game.farm.days
+        game.farm.store["hay"] = 12
+        game.farm.collect("hay")
+
+    def won(view, g):
+        game = g["game"]
+        seen["ended"], seen["stars"], seen["next"] = game.ended, dict(game.stars), game.unlocked(1)
+
+    def stay(view, g):
+        game = g["game"]
+        game.menu_open, game.ended, game.staying = False, None, True
+        game.save()
+
+    def stayed(view, g):
+        game = g["game"]
+        seen["stayed"] = game.ended, game.yard.goal, game.snapshot()["staying"]
+        seen["errors"] = list(game.scripts.errors)
+
+    r = harness.run(program("play_farm.py", PLAYSTAGES % {"work": WORK, "name": "rookery", "mod": "farm_play",
+                                                          "cls": "Farms"}), frames=150, size=(960, 540),
+                    save={2: shot("maker_farm_title.png"), 20: shot("maker_farm_start.png"),
+                          66: shot("maker_farm_pages.png"), 112: shot("maker_farm_end.png"),
+                          146: shot("maker_farm_stay.png")},
+                    script={4: [go], 6: [ready], 34: [driven], 56: [steered], 60: [pages], 72: [shut], 76: [sleep],
+                            84: [morning], 110: [won], 116: [stay], 148: [stayed]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen, r.error)
+    check("farm: it opens on its title, the first farm open", seen.get("title") == "title"
+          and seen.get("locked") == [True] + [False] * 4, seen)
+    check("farm: W drives", seen.get("far", 0) > 0.5, seen)
+    check("farm: GO and the thumb to the right turn her right", seen.get("turned", 0) < -0.02, seen)
+    check("farm: M opens the farm's pages, and time stands still", seen.get("menu") == "menu" and seen["stood"], seen)
+    check("farm: Esc shuts them, and not into the menu", seen.get("shut") == ("play", False), seen)
+    check("farm: a night goes by", seen.get("day") == 1, seen)
+    check("farm: the hay sold wins it, and opens the next", seen.get("ended") == "won"
+          and seen["stars"].get("Hay While It Shines") == 3 and seen["next"], seen)
+    check("farm: you can stay on afterwards", seen.get("stayed") == (None, "", True), seen)
+    check("farm: the scripts ran without errors", seen.get("errors") == [], seen)
+    for name in ("maker_farm_start.png", "maker_farm_pages.png", "maker_farm_end.png", "maker_farm_stay.png"):
+        check(f"farm: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_saves_farm():
+    def look(game):
+        farm = game.farm
+        return {"stars": dict(game.stars), "coins": round(farm.coins), "days": farm.days, "index": game.index,
+                "herd": farm.herd, "titles": [f.title for f in farm.fields if f.owned], "jobs": game.flags.get("jobs")}
+
+    def change(game):
+        game.stars = {"Hay While It Shines": 3, "Harvest Home": 2}
+        game.go(2)
+        _stage_ready(game)
+        game.farm.coins, game.farm.herd = 1500, 5
+        game.farm.buy_field(game.farm.fields[2])
+        game.farm.sleep()
+        game.flags["jobs"] = ["sown"]
+        return look(game)
+
+    _saved("rookery", change, look, first=6, frames=8)
+
+
+def test_editor_farm():
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("rookery", "rookery")
+
+    def draw(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        ed.tab = d.TAB
+        _drag(ed, (30, -6), (30, 34))                               # down the lane
+        seen["down"] = d.spec["fields"][0]["at"]
+        seen["picked"] = d.picked
+        fld = d.spec["fields"][0]
+        a, top, b, low = d.box(fld)
+        _drag(ed, (b, (top + low) / 2), (b + 12, (top + low) / 2))
+        seen["wide"] = d.spec["fields"][0]["across"]
+        _drag(ed, ((a + b) / 2, top), ((a + b) / 2, top - 10))
+        f = d.spec["fields"][0]
+        seen["long"] = f["along"], f["at"] - f["along"] / 2 - (seen["down"] - 20)
+        _drag(ed, (30, 34), (-30, -30))                             # over the lane, where the yard is in the way
+        f = d.spec["fields"][0]
+        seen["over"], seen["fits"] = f["side"], proj.validate(ed.project.data)
+
+    def play(view, g):
+        g["app"].editor.play(0, here=True)
+
+    def playing(view, g):
+        game = g["app"].editor.game
+        _stage_ready(game)
+        seen["here"] = (game.index, game.slot, game.farm.fields[0].w)
+
+    def stop(view, g):
+        g["app"].editor.game.keys.tapped.add("escape")
+
+    def back(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        seen["back"], seen["valid"] = ed.game is None and ed.region.enabled, proj.validate(ed.project.data)
+        d.sel = 3
+        d.chosen()
+        seen["usual"] = d.spec["fields"] is None and len(d.fields()) == 7
+        d.picked = 2
+        d.change(2, title="Rushy Bottom", start="maize", grown=1.0)
+        d._set_goal(d.spec, "coins")
+        seen["named"] = d.spec["fields"][2]["title"], d.spec["count"], proj.validate(ed.project.data)
+
+    harness.run(program("edit_farm.py", EDIT % {"games": os.path.join(WORK, "games_farm")}), frames=110,
+                size=(1000, 620), save={40: shot("maker_farm_edit.png"), 106: shot("maker_farm_edit2.png")},
+                script={5: [start], 15: [draw], 44: [play], 48: [playing], 60: [stop], 70: [back]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("editor farm: a field is dragged down the lane", seen.get("down") == -34 and seen["picked"] == 0, seen)
+    check("editor farm: its edges make it wider and longer", seen.get("wide") == 46 and seen["long"] == (50, 0), seen)
+    check("editor farm: over the lane, it goes where there's room", seen.get("over") == "yard" and seen["fits"] == [],
+          seen)
+    check("editor farm: Play here farms it", seen.get("here") == (0, None, 46), seen)
+    check("editor farm: and back, still valid", seen.get("back") and seen.get("valid") == [], seen)
+    check("editor farm: the usual fields can be changed too", seen.get("usual")
+          and seen["named"] == ("Rushy Bottom", 5000, []), seen)
+    for name in ("maker_farm_edit.png", "maker_farm_edit2.png"):
+        check(f"editor farm: {name} is drawn", busy(shot(name)) > 10)
 
 
 # --------------------------------------------------------------------------- gamepads (andopy_gui.gamepad)
