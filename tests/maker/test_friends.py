@@ -654,7 +654,8 @@ def test_friends_setting():
 
 TESTS = [test_friends_setting, test_friends_board, test_friends_track, test_friends_duel, test_friends_tactics,
          test_friends_racing, test_friends_platformer, test_friends_platformer_race, test_friends_tower,
-         test_friends_quest, test_friends_claim, test_friends_trouble_table, test_friends_trouble_tactics, test_friends_trouble_racing, test_friends_trouble_platformer, test_friends_trouble_tower,
+         test_friends_quest, test_friends_claim, test_friends_trouble_table, test_friends_trouble_tactics,
+         test_friends_trouble_racing, test_friends_trouble_platformer, test_friends_trouble_tower,
          test_friends_trouble_crypt]
 
 
