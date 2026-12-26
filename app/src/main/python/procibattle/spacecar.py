@@ -5,8 +5,8 @@ a ship as well, as small as they come, with a jump drive, shields and one laser 
     land.walk_on(c); land.walk_off()                  # where it has landed: you're driving it; and it's a ship again
 
 There's one in each galaxy, adrift (procibattle.genomeships.Lineage.strays), and like all that Genome Corp made it can't
-be destroyed, bought or copied. On the ground it's a machine as mechs are (procibattle.mechs, kind "car"): where it looks
-it goes; held up, it climbs, and a little way off the ground it flies on as a ship. Standard library only.
+be destroyed, bought or copied. On the ground it's a machine as mechs are (procibattle.mechs, kind "car"): where it
+looks it goes; held up, it climbs, and a little way off the ground it flies on as a ship. Standard library only.
 """
 import math
 

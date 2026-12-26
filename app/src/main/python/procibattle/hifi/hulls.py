@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .. import deepspace, genomeships, prototypes
+from .. import deepspace, genomeships, prototypes, workships
 from ..noise import rng_for
 from .forms import FORMS
 from .geo import Loft, Solid, place, pointing, skin
@@ -1167,8 +1167,9 @@ def _drone(s):
     L, k, b, t = s.long, s.kind.split()[0], s.body, s.of
     cell = L * 0.11
     s.macro = 0.0
-    fat = {"cargo": 0.13, "combat": 0.10, "freight": 0.10, "construction": 0.13}[k]
-    ends = {"cargo": (-0.34, 0.22), "combat": (-0.40, 0.42), "freight": (-0.46, 0.46), "construction": (-0.40, 0.24)}[k]
+    fat = {"cargo": 0.13, "combat": 0.10, "freight": 0.10, "construction": 0.13, "salvage": 0.15}[k]
+    ends = {"cargo": (-0.34, 0.22), "combat": (-0.40, 0.42), "freight": (-0.46, 0.46), "construction": (-0.40, 0.24),
+            "salvage": (-0.40, 0.18)}[k]
     a, z = ends
     f = s.loft([(a, fat * 0.75, fat * 0.7, fat * 0.7), (a + 0.05, fat, fat * 0.95, fat * 0.9),
                 (z - 0.12, fat, fat * 0.95, fat * 0.9), (z, fat * 0.55, fat * 0.55, fat * 0.5)])
@@ -1228,6 +1229,25 @@ def _drone(s):
         for x in (-1, 1):
             b.box((fat * L * 0.8, L * 0.035, L * 0.12), t("second"), L * 0.008,
                   (x * fat * L * 1.1, fat * L * 0.35, a * L * 0.72))
+    elif k == "salvage":  # a saw out ahead, a claw either side of it, and a bin behind
+        s.nozzle((fat * L * 1.15, fat * L * 0.2, a * L * 0.74), L * 0.056)
+        b.box((fat * L * 2.7, L * 0.05, L * 0.15), t("second"), L * 0.01, (0.0, fat * L * 0.2, a * L * 0.52))
+        b.tube([(0.0, y * 0.5, z * L * 0.6), (0.0, y * 0.9, L * 0.40)], L * 0.022, t("mark"), 12)
+        m = place((0.0, y * 0.9, L * 0.40), roll=90)
+        b.lathe([(0, -L * 0.010), (L * 0.088, -L * 0.006), (L * 0.096, 0.0), (L * 0.088, L * 0.006), (0, L * 0.010)],
+                t("metal"), 32, m)
+        b.boxes([(L * 0.098 * math.cos(q), 0.0, L * 0.098 * math.sin(q)) for q in np.linspace(0, 6.02, 24)],
+                [(L * 0.012, L * 0.008, L * 0.012)] * 24, t("dark", "metal"), 0.0, matrix=m)
+        for x in (-1, 1):
+            arm((x * fat * L * 0.95, y * 0.3, L * 0.08), (x * L * 0.29, y * 0.3, L * 0.27),
+                (x * L * 0.15, y * 0.5, L * 0.42), L * 0.019)
+            tip = np.array([x * L * 0.15, y * 0.5, L * 0.42])
+            for e in (-1, 1):
+                b.tube([tip, tip + (e * L * 0.035, 0.0, L * 0.04), tip + (e * L * 0.010, 0.0, L * 0.085)], L * 0.010,
+                       t("metal"), 8)
+        b.box((fat * L * 1.7, fat * L * 0.9, L * 0.30), t("main", "plating"), L * 0.008,
+              (0.0, y - fat * L * 0.4, -L * 0.17))
+        b.box((fat * L * 1.74, fat * L * 0.16, L * 0.31), t("mark"), L * 0.004, (0.0, y - fat * L * 0.5, -L * 0.17))
     else:
         s.nozzle((fat * L * 1.2, fat * L * 0.3, a * L * 0.72), L * 0.05)
         for x in (-1, 1):
@@ -1353,6 +1373,13 @@ def make(kind, style="league", seed=0, detail=1.0):
         if kind in GIANT:
             from . import giants
             (giants.bearer if kind == "bearer" else giants.walker)(s)
+            _made[key] = s
+            return s
+        if kind in workships.ALL:
+            from . import working
+            working.build(s)
+            if style == "patched" and size != "S" and kind != workships.POCKET:
+                s.lash()
             _made[key] = s
             return s
         if "~" in kind:  # (somebody's own)

@@ -10993,6 +10993,97 @@ def test_endless_sea_genome_ships():
         check(f"endless sea: genome {name} drawn", a.std() > 6.0, a.std())
 
 
+def test_endless_sea_working_ships():
+    """Upon the Endless Sea: a wreck taken into a salvager's dock and rebuilt, a pocket carrier with ships in her clamps,
+    and the police: an offer, a crime and a fine."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import deepspace as ds, drones, workships
+        game = g["game"]
+        yield
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        u, sc = game.u, game.sc
+        game._leave()
+        for s in u.systems:
+            s.danger = 0.0
+        c = u._craft("salvager", "league", "Magpie")
+        taxi = u._craft(workships.POCKET, "league", "Taxi", order="follow")
+        some = [u._craft(k, "league", k, order="follow") for k in ("fighter", "interceptor")]
+        seen["clamped"] = [u.stow(o, taxi) for o in some]
+        u.you.ship, u.you.place, c.place = c.id, "", ""
+        p = next(p for p in u.spots() if p.dock)
+        sc.enter(u.you.system, at=ds.add(p.at, (0.0, 70000.0, 0.0)), ahead=(1.0, 0.0, 0.0))
+        game.pic.arrive(sc)
+        game._moved()
+        game.parked, game.mode, game.view = False, "fly", "chase"
+        sc.trouble = 1.0e9
+
+        def off(way):
+            return sc.space.move(sc.ship.at, ds.qturn(sc.ship.q, way))
+
+        h = drones.Hulk(sc.next, off((0.0, -30.0, 170.0)), sc.ship.vel, "corvette", "patched", 7, 30.0)
+        sc.next += 1
+        sc.hulks.append(h)
+        a = next(a for a in u.agents.values() if a.job == "police" and a.faction == u.system.owner)
+        a.plan["held"] = "bomber"
+        m = sc._mover(workships.POCKET, a.faction, off((-110.0, 30.0, 250.0)), sc.ship.ahead, a.name, agent=a.id,
+                      mode="park")
+        m.goal = m.ship.at
+        sc._rack_up(m, a)
+        u.live.add(a.id)
+        yield
+        yield from _made(game, 1500)
+        yield "work_wreck"
+        seen["words"] = game._toil_use(True)
+        game._ask()
+        seen["in"] = c.dock.get("kind"), list(sc.hulks)
+        game.open("Dock")
+        yield
+        yield "work_page"
+        game.shut()
+        c.cargo.update({k: n + 1 for k, n in u.dock_needs(c).items()})
+        seen["works"] = u.dock_work(c, "rebuild")
+        c.dock["done"] = 0.3
+        sc.target = m.id
+        seen["police"] = game._toil_use(True)
+        yield from _made(game, 900)
+        yield "work_dock"
+        game._ask()
+        yield
+        yield "work_police"
+        sc.rng.random = lambda: 0.999
+        u.you.money = 1.0e6
+        seen["bribe"] = sc.bribe(m, 1.0)
+        game.shut()
+        game.frame_begin(1 / 30)
+        seen["wanted"] = [n for n, _ in game._toil_pages()], game._toil_lines()[0][1]
+        del sc.rng.random
+        seen["paid"] = sc.settle(a.faction), sc._foe(m)
+        did, game.did = game.did, lambda what, n=None: (seen.setdefault("did", []).append(what), did(what, n))
+        c.dock["done"] = 0.9999
+        for _ in range(400):
+            game.frame_begin(1 / 30)
+            if "rebuilt" in seen.get("did", ()):
+                break
+        game.did = did
+        o = u.you.ships[-1]
+        seen["raised"] = o.kind, o.worn, any(m.craft == o.id for m in sc.movers.values())
+    _pictures("upon_the_endless_sea.py", play, "endless_sea", 6000, size=(640, 360))
+    check("endless sea: a wreck goes into the dock", seen["words"].startswith("take the wreck") and
+          seen["in"] == ("corvette", []) and seen["works"] == "", seen)
+    check("endless sea: small ships in a pocket carrier's clamps", seen["clamped"] == [True, True], seen)
+    check("endless sea: the police can be called about what they've caught", "bomber" in seen["police"], seen)
+    check("endless sea: a bribe that isn't taken", seen["bribe"] == "" and seen["wanted"] == (["Dock", "Police"], "red"),
+          seen)
+    check("endless sea: a fine", seen["paid"] == (True, False), seen)
+    check("endless sea: rebuilt", seen["raised"] == ("corvette", 0.8, True) and "rebuilt" in seen["did"], seen)
+    for name in ("wreck", "page", "dock", "police"):
+        a = pngio.read_png(_endless_sea(f"work_{name}"))[:, :, :3].astype(float)
+        check(f"endless sea: work {name} drawn", a.std() > 6.0, a.std())
+
+
 def main():
     tests = parts.chosen([v for k, v in sorted(globals().items()) if k.startswith("test_")])
     for t in tests:

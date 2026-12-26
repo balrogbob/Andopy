@@ -22,7 +22,7 @@ import random
 from dataclasses import dataclass, field
 
 from . import bailing, boarding, colossus, crew, deepspace as ds, drones, fleets, founding, genome, genomeships
-from . import holdings, prototypes, storming
+from . import holdings, prototypes, storming, workships
 from .universe import DRONES, FACTIONS, GOODS, SHIPS
 
 add, sub, mul, dot, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.unit, ds.size
@@ -167,6 +167,9 @@ class Mover:
     out: float = 0.0  # and seconds till they run again
     style: str = ""  # how it's built, if not as its side builds
     drones: int = -1  # how many it can still send out (-1: it hasn't thought about it)
+    rack: list = field(default_factory=list)  # what's in its clamps: (class, style, seed), or None for an empty one
+    berth: int = -1  # the clamp it came out of
+    law: bool = False  # it's the police
     ghost: float = 0.0  # it's only the image of one, for so many seconds (procibattle.prototypes)
 
     @property
@@ -194,7 +197,8 @@ class Mover:
 
 
 class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, founding.Sites, prototypes.Gifts,
-            storming.Stormers, holdings.Outworks, colossus.Strides, genomeships.Suits):
+            storming.Stormers, holdings.Outworks, colossus.Strides, genomeships.Suits,
+            workships.Workings):
     """See the module doc."""
 
     def __init__(self, u, seed=0):
@@ -422,7 +426,11 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
                         -gap * ((i + 1) // 2)) if i else ZERO
                 w = at if lead is None else self.space.move(at, ds.qturn(lead.ship.q, slot))
                 m = self._mover(k, "you" if a.own else a.faction, w, ahead, a.name if not i else f"{a.name}'s {k}",
-                                agent=a.id, part=i, slot=slot)
+                                agent=a.id, part=i, slot=slot, changes=self._worn(k, a))
+                if k == workships.POCKET and not a.own:
+                    self._rack_up(m, a)
+                elif a.plan.get("has") and workships.salvages(k):
+                    m.rack = [(a.plan["has"], self.style_of(m)[0], a.id)]
                 m.hull *= max(0.1, a.hull)
                 if lead is None:
                     lead = m
@@ -441,7 +449,15 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
                 self._let_go(m)
         self._hangars()
         self._their_wings()
+        self._work_step()
         self._locals()
+
+    @staticmethod
+    def _worn(kind, a):
+        """What's different about somebody's ship that's been rebuilt."""
+        k = a.plan.get("worn")
+        s = ds.spec_of(kind)
+        return dict(hull=s["hull"] * k, shield=s["shield"] * k, fast=s["fast"] * k) if k else None
 
     def _let_go(self, m):
         a = self.u.agents.get(m.agent)
@@ -721,7 +737,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
     # ------------------------------------------------------------------ who's whose foe
     def _foe(self, m):
         """Whether somebody would shoot at you."""
-        return m.side != "you" and not m.empty and (m.angry or m.quarry == 0 or self.u.hostile("you", m.side))
+        return m.side != "you" and not m.empty and (m.angry or m.quarry == 0 or self.u.hostile("you", m.side)
+                                                     or m.law and self.u.wanted(m.side))
 
     def _foes(self, a, b):
         if a.side == b.side or a.empty or b.empty:
@@ -894,8 +911,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             return self._wingman(m, far)
         u = self.u
         a = u.agents.get(m.agent)
-        armed = m.armed and not (a is not None and
-                                                                 a.job in ("trade", "mine")) and m.name != "Tender"
+        armed = m.armed and not (a is not None and a.job in ("trade", "mine", "salvage")) and m.name != "Tender"
         if m.mode == "fight":
             q = self.movers.get(m.quarry)
             if m.quarry != 0 and (q is None or size(self.space.look(m.ship.at, q.ship.at))
@@ -988,7 +1004,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
                 return dict(pace=lead.vel)
             v = add(lead.vel, to, min(1.2, 260.0 / max(1.0, d)))
             return pl.go(v, pl.aim(lead.ahead if d < 900 else to, lead.top))
-        if m.mode in ("hold", "land"):
+        if m.mode in ("hold", "land", "salvage"):
             return self._wing_fly(m, dt)
         if m.mode == "flee":
             p0 = next((p for p in self.near if p.dock), None)
@@ -1229,6 +1245,9 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             self.target = None
         if m.fort:
             return self._ruined(m, side)
+        if self._caught(m, side):
+            return
+        self._spills(m)
         if m.host >= 0:
             _, c = self._host(m)
             self.events.append(("pop", self.rel(m.ship.at), m.long))
@@ -1246,6 +1265,9 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             self._wreck(m, c.style if c is not None else m.style or None)
         if m.empty:
             return
+        a = u.agents.get(m.agent)
+        if a is not None and len(a.wing) > 1:
+            u._was_lost(a, m.kind)
         a = self._struck_off(m, side)
         if c is not None:
             n, home = u.cast_off(c, u.you.system)
@@ -1335,7 +1357,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
                 best = along - h.long * 0.3, h
         skim = next((p for p in self.near if p.kind == "belt" and p.body >= 0 and size(self.rel(p.at)) < 4.0e5), None)
         rate = {"S": 0.10, "M": 0.35, "L": 1.2, "XL": 2.0, "XXL": 2.0
-                }[s.spec["size"]] * (5.0 if ds.base(self.u.ship.kind) == "miner" else 1.0)
+                }[s.spec["size"]] * workships.digs(self.u.ship.kind)
         rate *= 4.0 if self._is(0, "foundry") else 1.0
         if best is not None:
             k = best[1]

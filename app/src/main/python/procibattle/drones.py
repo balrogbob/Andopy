@@ -31,14 +31,14 @@ JOBS = {
 CAN = {
     "cargo drone": ("collect", "scrap", "repair", "guard", "intercept", "missiles", "bomb", "scout"),
     "combat drone": ("guard", "intercept", "missiles", "bomb", "scout"), "freight drone": ("trade", ),
-    "construction drone": ("repair", "scrap")
+    "construction drone": ("repair", "scrap"), "salvage drone": ("scrap", "collect")
 }
 GUARD = 15000.0  # how far off a guard goes for somebody
 REACH = 30000.0  # how far the signal carries
 POINT, ZAP, EVERY = 2000.0, 4.0, 0.35  # the combat drone's turret: how far, what it does to a hull, how often
 RAM = 4.0  # times the hull it has left
 MENDS = {"cargo drone": 2.0, "construction drone": 8.0}  # points of hull a second, with supplies
-CUTS = {"cargo drone": 0.25, "construction drone": 0.6}  # tonnes of a wreck a second
+CUTS = {"cargo drone": 0.25, "construction drone": 0.6, "salvage drone": 2.4}  # tonnes of a wreck a second
 MOST = {"S": 0, "M": 4, "L": 8, "XL": 12, "XXL": 16}  # out at once
 THEIRS = {"S": 0, "M": 2, "L": 3, "XL": 6, "XXL": 8}  # what others' warships send out
 ALL = 36  # of others' drones, about you
@@ -169,7 +169,7 @@ class Drones:
             if m.side == "you" or m.host >= 0 or not THEIRS[m.spec["size"]] or not m.armed:
                 continue
             mine = self.out_drones(m.id)
-            most = THEIRS[m.spec["size"]] * (2 if "carrier" in m.kind else 1)
+            most = THEIRS[m.spec["size"]] * (2 if ds.base(m.kind) in ("carrier", "supercarrier") else 1)
             if m.mode == "fight" and m.drones < 0:
                 m.drones = most
             if m.mode == "fight" and len(mine) < m.drones and many < ALL and size(m.last) < 25000:

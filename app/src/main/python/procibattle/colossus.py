@@ -17,13 +17,13 @@ import random
 from types import SimpleNamespace
 
 from . import deepspace as ds
-from . import genome, genomeships, spacecar
+from . import genome, genomeships, spacecar, workships
 
 add, sub, mul, dot, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.unit, ds.size
 ZERO = (0.0, 0.0, 0.0)
 WALKERS = ("colossus", "chimera")
 # what's held outside a hull: what (a class, or a size), and how many
-CLAMPS = {"bearer": ("colossus", 1), "chimera": ("S", 1)}
+CLAMPS = {"bearer": ("colossus", 1), "chimera": ("S", 1), workships.POCKET: ("S", 4)}
 NAMES = {"league": "Atlas Frame", "patched": "Iron Mother", "aumbrel": "Seraph", "grown": "Elderwood",
          "cut": "Monolith", "engine": "Unit Zero"}
 TRAITS = {  # each people's: (times the usual hull, shield, speed, blow, guns), and in words
@@ -39,7 +39,8 @@ ENDS = 600.0, 1200.0  # seconds it stands up to a planet's pull
 AIMS = {"hostiles": "Whoever's hostile", "target": "Your target", "missiles": "Missiles"}
 ARM = (52000.0, 60.0, 16000.0, 7000.0)  # the Chimera's cannon: damage, seconds, reach, how fast
 TAKE_OFF = 220.0  # metres up, and it's a ship again
-BOTH = {"chimera": "giant", spacecar.KIND: "car"}  # ships that are machines on the ground, and which (procibattle.mechs)
+# ships that are machines on the ground, and which (procibattle.mechs)
+BOTH = {"chimera": "giant", spacecar.KIND: "car"}
 
 
 def stands(kind):
@@ -272,6 +273,8 @@ def hold_of(kind, i=0):
         return (0.0, -68.0, 26.0), ds.qabout((1.0, 0.0, 0.0), math.pi / 2)
     if kind == "chimera":
         return (0.0, 26.0, -26.0), ds.qabout((1.0, 0.0, 0.0), -math.pi / 2)
+    if kind == workships.POCKET:
+        return workships.hold_of(i)
     if genomeships.is_one(kind):
         return genomeships.hold_of(kind, i)
     return ZERO, (1.0, 0.0, 0.0, 0.0)
@@ -282,7 +285,7 @@ def clear_of(kind, i=0):
     p = hold_of(kind, i)[0]
     if genomeships.suit(kind):
         return (p[0], p[1] * 4.5, p[2])
-    if genomeships.is_one(kind):
+    if genomeships.is_one(kind) or kind == workships.POCKET:
         return (p[0] + math.copysign(28.0, p[0]), p[1], p[2])
     return (p[0], p[1] - 210.0, p[2]) if kind == "bearer" else (p[0], p[1] + 30.0, p[2] - 60.0)
 
@@ -395,5 +398,6 @@ class Treads:
         return c, high
 
 
-__all__ = ["AIMS", "ARM", "BLOWS", "BOTH", "CLAMPS", "ENDS", "NAMES", "TRAITS", "WALKERS", "Giants", "Strides", "Treads",
+__all__ = ["AIMS", "ARM", "BLOWS", "BOTH", "CLAMPS", "ENDS", "NAMES", "TRAITS", "WALKERS", "Giants", "Strides",
+           "Treads",
            "clear_of", "hold_of", "lain", "spec_with", "stands", "trait"]

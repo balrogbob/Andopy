@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .. import deepspace
+from .. import deepspace, workships
 from ..noise import rng_for
 from .geo import Solid, place
 from .hulls import STYLES
@@ -30,6 +30,7 @@ OPEN = {
     "hall": ("hall", (18.0, 26.0, 7.0), "office")
 }
 KINDS = (*OPEN, "tower", "dome", "silo", "mast", "power", "pad", "wall")
+HOLDS = ("courier", "shuttle", *workships.FREIGHT, *workships.MINERS, *workships.SALVAGERS)  # more hold than cabin
 DEPTH = 5.0
 # how square their walls stand (a superellipse's power)
 ROUND = {"league": 9.0, "aumbrel": 2.8, "grown": 2.3, "cut": 2.3, "engine": 12.0, "patched": 9.0}
@@ -383,7 +384,7 @@ def _aboard(ship):
         inn.door(live, eng, 1.0)
         out = 0.0, (live.z0 + live.z1) / 2
     else:
-        hold = deepspace.base(ship.kind) in ("freighter", "hauler", "courier", "shuttle", "miner")
+        hold = deepspace.base(ship.kind) in HOLDS
         live = inn.room("quarters", -w / 2, z, w / 2, z + rest * (0.28 if hold else 0.42), h)
         inn.door(cock, live, 1.2)
         mid = inn.room("cargo", -w / 2, live.z1 + 0.4, w / 2, live.z1 + 0.4 + rest * (0.42 if hold else 0.28),

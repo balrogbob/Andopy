@@ -24,6 +24,7 @@ from andopy_gui.maker import cosmos_art, hifi_view, planet_view, texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix, turn_y
 from andopy_gui.maker.cosmos_giant import Giantry
 from andopy_gui.maker.cosmos_mech import Machinery
+from andopy_gui.maker.cosmos_work import Racks
 from procibattle import deepspace as ds
 from procibattle import bailing, colossus, genomeships, holdings, outland, skirmish, space, underground
 from procibattle.hifi.geo import place, pointing
@@ -129,7 +130,7 @@ class Sparks:
         return out
 
 
-class Picture(Machinery, Giantry):
+class Picture(Machinery, Giantry, Racks):
     """See the module doc. detail: 1 for a PC, less for something slower."""
 
     def __init__(self, detail=1.0, store=None):
@@ -598,6 +599,7 @@ class Picture(Machinery, Giantry):
         self.ship_at(c.kind, c.style, c.paint, M, far, power, gear=not flying or low, aim=aim, burn=burn, own=True,
                      swing=sc.swings.get(0))
         self._in_clamps(game, c, M, far)
+        self._in_dock(c, M, far)
 
     def shudder(self, m):
         """Something's gone off inside a ship or a station (its Mover): she shakes, and sheds sparks."""
@@ -660,6 +662,10 @@ class Picture(Machinery, Giantry):
                              burn=burn, swing=sc.swings.get(m.id))
                 if m.craft and (ds.base(m.kind) in colossus.CLAMPS or genomeships.is_one(m.kind)):
                     self._in_clamps(game, game.u.craft(m.craft), matrix(m.ship.q, p), far)
+                if m.rack:
+                    self._racked(m, matrix(m.ship.q, p), far)
+                elif m.craft and (c := game.u.craft(m.craft)) is not None and c.dock:
+                    self._in_dock(c, matrix(m.ship.q, p), far)
                 if m.out and random.random() < 0.25:  # (something's loose in her engine room)
                     back = add(sc.rel(m.ship.at), m.ship.ahead, -0.42 * m.long)
                     self.sparks.one(back, m.ship.vel, (0.6, 0.8, 1.0), m.long * 0.012 + 0.4, 0.7, 1.0)

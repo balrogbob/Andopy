@@ -972,6 +972,12 @@ puts a ship of the same class in its arms, and it has the use of her guns, thrus
 small ships outside. Kind `"spacecar"` is their hover car, a small ship with a jump drive: landed, `land.walk_on(ship)`
 has the player driving it (`land.mech["kind"] == "car"`). The same `"on": False` leaves them all out.
 
+Working ships (`procibattle.workships`): each people's own miner, freighter and salvager (`workships.kind_of(people,
+"mine")`, small to very large), and the `"pocket carrier"`, with four small ships in open clamps. A salvager's dock takes
+wrecks: `sc.take_in(sc.salvage())`, then `u.dock_work(ship, "scrap")` or `"rebuild"` (80% of what she was). Police carriers
+come for whoever's wanted (`u.crime(people, fine)`, `u.wanted(people)`, `sc.settle(people)`), and one with a pirate's ship
+in her clamps can be bribed: `sc.bribe(sc.police(), share)`.
+
 Prototypes (`procibattle.prototypes`): one of each class for each people, a kind such as `"cruiser!league"`, and the
 Reavers' colony `prototypes.COLONY`. `PROTOTYPES[kind]` has her name and gift, `GIFTS[gift]` its title and what it does;
 `game.u.grant(kind)` gives you one (None if somebody has her, or she's lost and not yet built again), `game.trick()` uses her gift.

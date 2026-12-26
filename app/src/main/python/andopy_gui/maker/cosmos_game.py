@@ -25,7 +25,7 @@ import numpy as np
 
 from andopy_gui import awards, controls, hud, imgui, procgen, rumble, scene, talk, touch
 from andopy_gui.maker import cosmos_giant, cosmos_mech, cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view
-from andopy_gui.maker import texel_screen
+from andopy_gui.maker import cosmos_work, texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix
 from procibattle import deepspace as ds
 from procibattle import outland as O
@@ -115,7 +115,8 @@ def far_words(m):
     return f"{m / 1.0e6:.1f} Mm" if m < 1.0e9 else f"{m / 1.0e9:.2f} Gm"
 
 
-class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosmos_menu.Pages):
+class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosmos_work.Toil,
+             cosmos_menu.Pages):
     """See the module doc. goal: what's to be done, for a corner of the screen."""
     goal = ""
 
@@ -1081,6 +1082,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             self.sound("missile_launch", 0.4, 0.7)
             self.did("raid")
             return
+        if self._toil_use():
+            return
         p = sc.ruin_near()
         if p is not None and p.id != self.u.ship.builds:
             return self.rebuild(p)
@@ -1690,6 +1693,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 self.did("clue")
             elif k == "launch":
                 self.sound("warp_in", max(0.12, 0.3 - size(e[1]) / 3000), 1.4, self._pan(e[1]))
+            elif self._toil_event(e):
+                pass
             elif k == "landed-on":
                 self.note(f"The {e[1]} is aboard the {e[2]}")
             elif k == "pop":
@@ -2265,6 +2270,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             lines.append((f"{p.name}: {p.built * 100:.0f}%" + {
                 "far": ", go back to it", "short": ", out of supplies", "on": ""}[sc.building], 13 * k,
                 GREEN if sc.building == "on" else GOLD))
+        for words, c_ in self._toil_lines():
+            lines.append((words, 13 * k, {"red": RED, "gold": GOLD, "green": GREEN}[c_]))
         if s.stride or self.stride:
             lines.append(("Stride drive", 13 * k, BLUE))
         elif not s.assist:
@@ -2321,6 +2328,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         elif sc.boardable(sc.movers.get(sc.target)) == "":
             self.prompt(dl, f"{self.press('f', 'F', 'USE')}: send the marines over ({len(sc.marines())})      "
                         f"{self.along_key()}: go with them", k)
+        elif words := self._toil_use(True):
+            self.prompt(dl, f"{self.press('f', 'F', 'USE')}: {words}", k)
         elif (p := sc.ruin_near()) is not None and p.id != self.u.ship.builds:
             what = "build up the ruins of" if p.kind == "ruin" else "go on with"
             self.prompt(dl, f"{self.press('f', 'F', 'USE')}: {what} {p.name}", k)

@@ -32,7 +32,7 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 
 from . import (bailing, boarding, colossus, crew, deepspace as ds, designing, fleets, founding, genome, genomeships,
-               holdings, mechs, prototypes, realm)
+               holdings, mechs, prototypes, realm, workships)
 from .names import Names
 
 # what's bought and sold: name, usual price a tonne, and what sort of thing it is
@@ -75,6 +75,7 @@ for _g, _n in (("water", 14), ("biomass", 20), ("food", 12), ("metal", 10), ("fu
     LINES["line_" + _g] = ({"energy": max(1, round(_v * 0.10 / 30)), "manufacture": max(1, round(_v * 0.48 / 110))},
                            {_g: _n}, 45 + round(_v / 25))
 WORKS.update(LINES)
+ARMED = ("raid", "fleet", "patrol", "police", "mark")  # those that are out for a fight, or ready for one
 MOST_LINES = 4  # to a factory
 FITS_OUT = ("plates", "arms", "circuits", "construction", "manufacture")  # what yards and citadels want
 WORK_PRICE.update({k: 120000 + 40 * round(sum(n * GOODS[g][1] for g, n in v[1].items())) for k, v in LINES.items()})
@@ -130,7 +131,11 @@ SHIPS = {
 # (and hulls of your own, and what there's only one of)
 SHIPS = ds.Rows(SHIPS, lambda k: (prototypes if "!" in k else designing).row(k), {
     "marauder": (60, 1450000, 4, 2), "colossus": (0, 24000000, 6, 6), "bearer": (400, 17000000, 0, 14),
-    "chimera": (60, 90000000, 0, 6), "spacecar": (2, 60000000, 1, 0)
+    "chimera": (60, 90000000, 0, 6), "spacecar": (2, 60000000, 1, 0),
+    "prospector": (46, 98000, 1, 0), "ore barge": (2600, 5200000, 0, 4), "strip miner": (9500, 21000000, 0, 10),
+    "lighter": (74, 72000, 1, 0), "bulk hauler": (17000, 19000000, 0, 8), "wrecker": (30, 128000, 1, 0),
+    "salvager": (260, 680000, 1, 2), "breaker": (1700, 8600000, 0, 6), "reclaimer": (4400, 27000000, 0, 14),
+    "pocket carrier": (70, 1150000, 2, 3)
 })
 NOTHING = (0, 0, 0, 0)  # (somebody in a suit)
 BERTHS = {"carrier": 12, "supercarrier": 30}  # how many small ships travel aboard
@@ -138,7 +143,8 @@ BERTHS = {"carrier": 12, "supercarrier": 30}  # how many small ships travel aboa
 # how many a ship has bays for
 DRONES = {
     "cargo drone": (4, 2600, 1, "collect"), "combat drone": (0, 4800, 2, "guard"),
-    "freight drone": (30, 9500, 0, "trade"), "construction drone": (10, 8200, 0, "repair")
+    "freight drone": (30, 9500, 0, "trade"), "construction drone": (10, 8200, 0, "repair"),
+    "salvage drone": (16, 9800, 0, "scrap")
 }
 BAYS = {"S": 0, "M": 4, "L": 12, "XL": 24, "XXL": 40}
 # what can be fitted: each step up costs more of what the ship is worth
@@ -489,6 +495,8 @@ class Craft:
     builds: str = ""  # a construction ship's: the site she's at work on
     habit: str = ""  # what she does when she's nothing else to do (procibattle.holdings)
     base: str = ""  # the station of yours she belongs to
+    worn: float = 1.0  # what's left of everything she could do when she was new (procibattle.workships)
+    dock: dict = field(default_factory=dict)  # what a salvager has in hers
     lent: bool = False  # the harbour's: a scout with no guns, that can't be sold, for whoever has nothing left
 
     def step(self, what):
@@ -502,12 +510,13 @@ class Craft:
 
     @property
     def room(self):
-        return SHIPS.get(self.kind, NOTHING)[0] * (1 + 0.25 * self.step("hold"))
+        return SHIPS.get(self.kind, NOTHING)[0] * (1 + 0.25 * self.step("hold")) * self.worn
 
     @property
     def bays(self):
         """How many drones she can carry."""
-        n = BAYS[ds.spec_of(self.kind)["size"]] * (3 if "carrier" in self.kind else 1)
+        n = BAYS[ds.spec_of(self.kind)["size"]] * (
+            3 if ds.base(self.kind) in BERTHS else 1)
         return prototypes.bays(self.kind, n) if "!" in self.kind else designing.bays(self.kind, n)
 
     @property
@@ -517,12 +526,13 @@ class Craft:
     def spec(self):
         """What its deepspace.Ship is made with."""
         s, hands = ds.spec_of(self.kind), self.skill("pilot")
-        e = (1 + 0.12 * self.step("engine")) * (1 + 0.08 * hands)
+        e, w = (1 + 0.12 * self.step("engine")) * (1 + 0.08 * hands) * self.worn, self.worn
         return genomeships.with_held(self, colossus.spec_with(
             self.kind, self.style, dict(push=tuple(p * e for p in s["push"]), fast=s["fast"] * e,
-                    agile=s["agile"] * (1 + 0.06 * self.step("engine")) * (1 + 0.2 * hands),
-                    stride=s["stride"] * (1 + 0.3 * self.step("drive")), hull=s["hull"] * (1 + 0.2 * self.step("hull")),
-                    shield=s["shield"] * (1 + 0.25 * self.step("shield")))))
+                    agile=s["agile"] * w * (1 + 0.06 * self.step("engine")) * (1 + 0.2 * hands),
+                    stride=s["stride"] * (1 + 0.3 * self.step("drive")) * w,
+                    hull=s["hull"] * (1 + 0.2 * self.step("hull")) * w,
+                    shield=s["shield"] * (1 + 0.25 * self.step("shield")) * w)))
 
     @property
     def yours(self):
@@ -533,7 +543,8 @@ class Craft:
         if not self.yours:
             return 0.0
         fitted = 1 + sum(FITTINGS[f][1] * n * (n + 1) / 2 for f, n in self.fit.items())
-        return SHIPS.get(self.kind, NOTHING)[1] * fitted + sum(DRONES[k][1] * n for k, n in self.drones.items())
+        return SHIPS.get(self.kind, NOTHING)[1] * fitted * self.worn + sum(
+            DRONES[k][1] * n for k, n in self.drones.items())
 
     def skill(self, job):
         """How well her crew do a job, 0 to 1."""
@@ -542,7 +553,8 @@ class Craft:
     @property
     def hurts(self):
         """How many times what her guns would do bare."""
-        return (1 + 0.18 * self.step("guns")) * (1 + 0.4 * self.skill("gunner")) * prototypes.hurts(self.kind) * (
+        by_hand = (1 + 0.18 * self.step("guns")) * (1 + 0.4 * self.skill("gunner"))
+        return self.worn * by_hand * prototypes.hurts(self.kind) * (
             colossus.trait(self.style)[4] if self.kind == "colossus" else 1.0)
 
 
@@ -570,7 +582,7 @@ class You:
 
 class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                designing.Designers, prototypes.Provers, realm.Realms, holdings.Holdings, mechs.Machines,
-               genomeships.Lineage):
+               genomeships.Lineage, workships.Workers):
     """See the module doc. size: how many systems."""
     _watched = 0.0
 
@@ -1094,6 +1106,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                 self._fleet_watch(self._watched)
                 self._prove(self._watched)
                 self._holdings_step(self._watched)
+                self._docks_step(self._watched)
                 self._regrow()
                 self._watched = 0.0
             for j in [j for j in self.you.jobs if j.get("until") and self.time > j["until"]]:
@@ -1154,7 +1167,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         word = Names(r.randrange(1 << 30), FACTIONS[faction]["names"]).word()
         a = Agent(i, job, faction, list(wing), more.pop("name", word), self.places[here].system, here,
                   seed=r.randrange(1, 9999), **more)
-        a.hold = sum(SHIPS[k][0] for k in wing)
+        a.hold = min(sum(SHIPS[k][0] for k in wing), workships.MOST_HOLD.get(job, 1e9))
         self.agents[i] = a
         return a
 
@@ -1173,17 +1186,19 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
             home, was = {"home": s.id}, len(self.agents)
             if self._builders(s, jobs, at):
                 pass
+            elif self._police(s, jobs, at):
+                pass
             elif jobs.count("trade") < round(3 + 2 * rich + 2 * capital):
-                self._new("trade", s.owner,
-                          [r.choice(["freighter", "freighter", "courier", "hauler" if capital else "courier"])], at,
-                          plan=home)
+                self._new("trade", s.owner, self._work_wing(s, "trade"), at, plan=home)
             elif jobs.count("mine") < 2 + capital:
-                self._new("mine", s.owner, ["miner"], at, plan=home)
+                self._new("mine", s.owner, self._work_wing(s, "mine"), at, plan=home)
             elif jobs.count("patrol") < 1 + round(2 * capital + FACTIONS[s.owner]["warlike"]):
                 self._new(
                     "patrol", s.owner,
                     r.choice([["corvette", "fighter", "fighter"], ["fighter", "fighter", "interceptor"],
                               ["gunship", "interceptor", "interceptor"], ["frigate", "fighter"]]), at, plan=home)
+            elif self._workers(s, jobs, at):
+                pass
             elif capital and jobs.count("fleet") < most:
                 yard = next((p for p in marks if p.kind == "yard"), marks[0])
                 if s.owner == "you" and (yard.kind != "yard" or self.you.money < realm.FLEET):
@@ -1214,7 +1229,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                 self._new(
                     "raid", "reavers",
                     r.choice([["interceptor", "interceptor"], ["fighter", "interceptor"], ["corvette", "fighter"],
-                              ["fighter", "fighter", "bomber"], ["gunship", "fighter", "fighter"]]),
+                              ["fighter", "fighter", "bomber"], ["gunship", "fighter", "fighter"]] +
+                             [[workships.POCKET]] * (s.danger > 0.5)),
                     r.choice(spots).id, plan={"home": s.id})
 
     def _send(self, a, place):
@@ -1479,10 +1495,9 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                 at.setdefault(a.to if a.to and self.time > a.t1 - 30 else a.here if not a.to else "", []).append(a)
         at.pop("", None)
         for spot, who in at.items():
-            if len(who) < 2 and self.places[spot].owner == "" or not any(b.job in ("raid", "fleet", "patrol", "mark")
-                                                                         for b in who):
+            if len(who) < 2 and self.places[spot].owner == "" or not any(b.job in ARMED for b in who):
                 continue
-            armed = {a.id: a.strength() * (1.0 if a.job in ("raid", "fleet", "patrol", "mark") else 0.12) for a in who}
+            armed = {a.id: a.strength() * (1.0 if a.job in ARMED else 0.12) for a in who}
             for a in who:
                 foes = [b for b in who if self.hostile("you" if a.own else a.faction, "you" if b.own else b.faction)]
                 if foes:
@@ -1511,6 +1526,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         if a is None:
             return
         self.live.discard(a.id)
+        self._was_lost(a)
         if a.own:
             c = self.craft(a.own)
             if c is not None:
@@ -1646,6 +1662,10 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         only = [("marauder", SHIPS["marauder"][1])] if self.marauder_at() is p else []
         if p.kind == "yard" and v >= 0.3 and p.owner in PEOPLES:  # (each people sells its own)
             only += [(k, SHIPS[k][1] * (1.0 - 0.08 * v)) for k in ("bearer", "colossus")]
+        if p.kind == "yard":  # (and what it works with)
+            theirs = workships.WORKS.get(p.owner, ())
+            only += [(k, SHIPS[k][1] * (1.0 - 0.08 * max(0.0, v))) for k in dict.fromkeys((*theirs, workships.POCKET))
+                     if k not in list(SHIPS) and v >= need[ds.CLASSES[k]["size"]] - 0.1]
         return only + ([rare] if rare else []) + [
             (k, SHIPS[k][1] * (1.0 - 0.08 * max(0.0, v)) * (designing.EXTRA if k in yours else 1.0)) for k in sells
             if v >= low.get(k, need[ds.CLASSES[k]["size"]])]
@@ -1742,7 +1762,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         """A drone for a ship docked where you are (yours, or another of yours), if she has a bay for it."""
         c = c or self.ship
         if not self.sells_drones(self.places.get(self.you.place)) or c.place != self.you.place or \
-                sum(c.drones.values()) >= c.bays or self.you.money < DRONES[kind][1]:
+                sum(c.drones.values()) >= c.bays or self.you.money < DRONES[kind][1] or \
+                kind == workships.DRONE and not workships.salvages(c.kind):
             return False
         self.you.money -= DRONES[kind][1]
         self._new_drone(c, kind)
@@ -2178,6 +2199,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                 self.liked(s.owner, 0.006 * size)
             self.you.money += 250 * size
         else:
+            if not self.at_war("you", faction):
+                self.crime(faction, workships.FINES[ds.CLASSES[kind]["size"]])
             self.liked(faction, -0.04 * size)
             for f in PEOPLES:
                 if self.at_war(f, faction):

@@ -330,7 +330,11 @@ class Bails:
     def abandon(self, m, quiet=False):
         """A ship's people leave her (quiet: they aren't there to do it)."""
         u = self.u
+        if m.agent in u.agents:
+            u.agents[m.agent].plan["taken"] = True  # (there's no wreck to fetch)
         a = self._struck_off(m, "you")
+        if a is not None:
+            a.plan.pop("taken")
         if a is not None and not a.wing[1:]:
             m.hold = dict(a.cargo)
         for o in self.movers.values():

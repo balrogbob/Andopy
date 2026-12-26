@@ -386,7 +386,28 @@ UNIQUE = {
                     stride=3.2e6, lands=True, hull=48000, shield=36000),
     # and a car (procibattle.spacecar)
     "spacecar": dict(size="S", mass=2.6, long=6.4, push=(60, 42, 38), agile=4.0, turn=2.0, fast=500, boost=2.8,
-                     stride=7.0e6, lands=True, hull=1700, shield=3600)
+                     stride=7.0e6, lands=True, hull=1700, shield=3600),
+    # those that work for a living, in every size (procibattle.workships)
+    "prospector": dict(size="S", mass=62, long=25, push=(30, 24, 21), agile=1.9, turn=1.1, fast=250, boost=1.8,
+                       stride=2.1e6, lands=True, hull=620, shield=300),
+    "ore barge": dict(size="L", mass=8.0e4, long=300, push=(7, 5, 4.5), agile=0.10, turn=0.12, fast=140, boost=1.3,
+                      stride=1.9e6, lands=False, hull=34000, shield=9000),
+    "strip miner": dict(size="XL", mass=4.4e5, long=760, push=(4.4, 3, 2.8), agile=0.045, turn=0.07, fast=115,
+                        boost=1.2, stride=1.7e6, lands=False, hull=130000, shield=42000),
+    "lighter": dict(size="S", mass=55, long=26, push=(28, 22, 20), agile=1.8, turn=1.1, fast=250, boost=1.7,
+                    stride=2.2e6, lands=True, hull=480, shield=260),
+    "bulk hauler": dict(size="XL", mass=7.0e5, long=980, push=(3.8, 2.6, 2.4), agile=0.03, turn=0.05, fast=110,
+                        boost=1.2, stride=1.8e6, lands=False, hull=95000, shield=30000),
+    "wrecker": dict(size="S", mass=70, long=27, push=(32, 28, 24), agile=2.0, turn=1.2, fast=250, boost=1.9,
+                    stride=2.1e6, lands=True, hull=780, shield=340),
+    "salvager": dict(size="M", mass=980, long=82, push=(20, 17, 16), agile=0.65, turn=0.45, fast=210, boost=1.7,
+                     stride=2.2e6, lands=True, hull=4200, shield=1900),
+    "breaker": dict(size="L", mass=7.0e4, long=340, push=(8, 6, 5.5), agile=0.12, turn=0.14, fast=150, boost=1.4,
+                    stride=2.0e6, lands=False, hull=46000, shield=14000),
+    "reclaimer": dict(size="XL", mass=4.8e5, long=820, push=(4.8, 3.4, 3.2), agile=0.045, turn=0.07, fast=120,
+                      boost=1.3, stride=1.8e6, lands=False, hull=150000, shield=52000),
+    "pocket carrier": dict(size="M", mass=640, long=92, push=(27, 20, 18), agile=0.85, turn=0.6, fast=250, boost=1.9,
+                           stride=2.6e6, lands=False, hull=3400, shield=3000)
 }
 CLASSES = Rows(CLASSES, _own, UNIQUE)
 
@@ -411,7 +432,9 @@ DRONES = {  # what ships carry (procibattle.drones): the same words
     "freight drone": dict(size="S", mass=9, long=11, push=(36, 28, 24), agile=3.0, turn=1.6, fast=260, boost=1.4,
                           stride=2.0e5, lands=False, hull=180, shield=60),
     "construction drone": dict(size="S", mass=4, long=8, push=(44, 34, 32), agile=4.0, turn=2.0, fast=260, boost=1.4,
-                               stride=2.0e5, lands=False, hull=160, shield=60)
+                               stride=2.0e5, lands=False, hull=160, shield=60),
+    "salvage drone": dict(size="S", mass=6, long=9, push=(40, 32, 30), agile=3.6, turn=1.9, fast=260, boost=1.4,
+                          stride=2.0e5, lands=False, hull=240, shield=60)
 }
 
 

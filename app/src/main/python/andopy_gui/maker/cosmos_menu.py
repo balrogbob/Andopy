@@ -16,6 +16,7 @@ from procibattle import genomeships as GS
 from procibattle import outland as O
 from procibattle import prototypes as PR
 from procibattle import taming
+from procibattle import workships as WS
 from procibattle.universe import DRONES, FACTIONS, FITTINGS, GOODS, SHIPS, TOP, WORKS, work_name
 
 ORDERS = {
@@ -23,7 +24,8 @@ ORDERS = {
     "scout": "Scout", "explore": "Explore", "build": "Build"
 }
 ANSWERS = {
-    "follow": "Falling in", "hold": "Holding here", "dock": "Going in", "attack": "Going for your target",
+    "follow": "Falling in", "hold": "Holding here", "dock": "Going in", "salvage": "Seeing what there is",
+    "attack": "Going for your target",
     "land": "Coming home", "protect": "Staying close to you", "intercept": "Going out to meet them",
     "screen": "Keeping their fighters off you", "missiles": "Watching for missiles", "hunt": "Going after all of them",
     "scout": "Having a look round", "explore": "Off to see what's out there"
@@ -130,6 +132,7 @@ class Pages(Reign, Drafts, Assets):
         if u.realm or not u.may_declare():
             pages.append(("Realm", self.page_realm))
         pages.append(("Mechs", self.page_mechs))
+        pages += self._toil_pages()
         pages += [("Assets", self.page_assets), ("Fleet", self.page_fleet), ("Map", self.page_map),
                   ("Pack", self.page_pack), ("Log", self.page_log),
                   ("Options", self.page_options)]
@@ -639,7 +642,7 @@ class Pages(Reign, Drafts, Assets):
                 "out at once")
             for kind, (hold, price, guns, _) in DRONES.items():
                 have = c.drones.get(kind, 0)
-                if not have and not (shop and c.place == u.you.place):
+                if not have and not (shop and c.place == u.you.place and (kind != WS.DRONE or WS.salvages(c.kind))):
                     continue
                 imgui.push_id(kind)
                 q = ds.DRONES[kind]
@@ -893,7 +896,7 @@ class Pages(Reign, Drafts, Assets):
         wide, x = imgui.get_content_region_avail()[0], 0.0
         for task, (words, does, _) in FL.TASKS.items():
             can = sum(u.can(c, task) for c in some)
-            if task == "land" and not can:
+            if task in ("land", "salvage") and not can:
                 continue
             w = imgui.calc_text_size(words)[0] + 24
             if x and x + w < wide:

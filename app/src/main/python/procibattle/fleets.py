@@ -18,7 +18,7 @@ keeps to its task, picks its targets with the rest of its wing, dodges, and aims
 import math
 import random
 
-from . import colossus, crew, deepspace as ds, genome, genomeships, prototypes
+from . import colossus, crew, deepspace as ds, genome, genomeships, prototypes, workships
 from .names import Names
 
 add, sub, mul, dot, size, unit = ds.add, ds.sub, ds.mul, ds.dot, ds.size, ds.unit
@@ -28,6 +28,7 @@ TASKS = {
     "hold": ("Hold here", "Stay where they are", False),
     "dock": ("Dock", "Go into the nearest harbour, or the one you've marked", False),
     "attack": ("Attack my target", "Until it's gone", False),
+    "salvage": ("Salvage", "Take what's dead out here into her dock: to rebuild, or else for scrap", False),
     "land": ("Back aboard", "Return to the ship they fly from", False),
     "protect": ("Protect me", "Go for whoever's after you, and stay close", True),
     "intercept": ("Intercept", "Meet whoever comes, up to 30 km out", True),
@@ -94,6 +95,8 @@ class Wings:
         """Whether a ship could do a thing: its autopilot only knows the simple ones."""
         if task == "land":
             return (h := self.craft(c.home)) is not None and self.fits(c, h)
+        if task == "salvage" and not workships.salvages(c.kind):
+            return False
         if task == "attack" and not sum(c.guns):
             return False
         if task in ("protect", "intercept", "screen", "missiles", "hunt") and not sum(c.guns):
@@ -374,7 +377,7 @@ class Fleets:
         task = c.task or "follow"
         if not u.can(c, task):
             task = c.task = "follow"
-        rest = {"hold": "hold", "land": "land", "dock": "go"}.get(task, "follow")
+        rest = {"hold": "hold", "land": "land", "dock": "go", "salvage": "salvage"}.get(task, "follow")
         pick = None
         if task == "attack":
             pick = self.movers.get(c.to)
@@ -435,6 +438,8 @@ class Fleets:
     def _wing_fly(self, m, dt):
         """The ways of flying that only yours have: holding a place, and coming home to a carrier."""
         c, pl = self.u.craft(m.craft), m.pilot
+        if m.mode == "salvage":
+            return self._salvage_fly(m, dt)
         if m.mode == "hold":
             to = tuple(c.to) if c is not None and c.to and len(c.to) == 3 else m.ship.at
             return pl.fly_to(to, 80.0) if size(self.space.look(m.ship.at, to)) > 300 else pl.hold()

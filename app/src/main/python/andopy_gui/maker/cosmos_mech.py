@@ -972,7 +972,8 @@ class Drivers:
         if u.stray_known(i) >= 2 and system != u.you.system:
             if imgui.button(f"Set a course for {u.systems[system].name}"):
                 self.set_course(("body", system, body))
-        elif u.stray_known(i) >= genomeships.CLUES and imgui.button(f"Set a course for the {'car' if kind == genomeships.CAR else ds.base(kind)}"):
+        elif u.stray_known(i) >= genomeships.CLUES and \
+                imgui.button(f"Set a course for the {'car' if kind == genomeships.CAR else ds.base(kind)}"):
             self.set_course(("find", f"genome-{i}"))
         imgui.pop_id()
 

@@ -23,7 +23,7 @@ Founders is what a Universe has of it, and Sites what a Scene has. Standard libr
 import math
 import random
 
-from . import deepspace as ds, holdings
+from . import deepspace as ds, holdings, workships
 from .deepspace import add, size
 from .names import Names
 
@@ -44,7 +44,7 @@ HIGH = 1.0e6  # and how high over a world (m, on the chart)
 MOST = 10  # stations to a system
 WELCOME = 0.1  # what a people has to think of you before you may build in its space
 FEW = {"capital": 4, "taken": 3, "": 2}  # with fewer stations than this in a system, its people build another
-HAULERS = ("courier", "freighter", "hauler")  # they can make a drone
+HAULERS = ("courier", *workships.FREIGHT, *workships.SALVAGERS)  # they can make a drone
 HOUR = 3600.0  # seconds, but no more than one in this time
 HURRY = 0.5, 0.04, 0.6  # quicker by: the best engineers, each construction drone, and drones at most
 
@@ -127,11 +127,12 @@ class Founders:
     def can_make(self, c):
         """The classes, and drones, a ship has the room and the tools to build."""
         from .universe import DRONES
-        size, carrier = ds.spec_of(c.kind)["size"], "carrier" in c.kind
+        size, carrier = ds.spec_of(c.kind)["size"], ds.base(c.kind) in ("carrier", "supercarrier")
         sizes = "SM" if c.kind == BUILDER else "S" if carrier else ""
         ships = [d["kind"] for d in self.you.designs if ds.CLASSES[d["kind"]]["size"] in sizes] if sizes else []
         ships = sorted(set(ships), key=lambda k: ds.CLASSES[k]["mass"])
-        return ships + (list(DRONES) if size in ("XL", "XXL") or ds.base(c.kind) in HAULERS else [])
+        some = [k for k in DRONES if k != workships.DRONE or workships.salvages(c.kind)]
+        return ships + (some if size in ("XL", "XXL") or ds.base(c.kind) in HAULERS else [])
 
     def wait_to_make(self, c):
         """Seconds until a ship can build another drone."""
