@@ -31,7 +31,8 @@ import random
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 
-from . import bailing, boarding, crew, deepspace as ds, designing, fleets, founding, holdings, mechs, prototypes, realm
+from . import (bailing, boarding, colossus, crew, deepspace as ds, designing, fleets, founding, genome, holdings, mechs,
+               prototypes, realm)
 from .names import Names
 
 # what's bought and sold: name, usual price a tonne, and what sort of thing it is
@@ -127,7 +128,10 @@ SHIPS = {
     "constructor": (5200, 14000000, 0, 10)
 }
 # (and hulls of your own, and what there's only one of)
-SHIPS = ds.Rows(SHIPS, lambda k: (prototypes if "!" in k else designing).row(k), {"marauder": (60, 1450000, 4, 2)})
+SHIPS = ds.Rows(SHIPS, lambda k: (prototypes if "!" in k else designing).row(k), {
+    "marauder": (60, 1450000, 4, 2), "colossus": (0, 24000000, 6, 6), "bearer": (400, 17000000, 0, 14),
+    "chimera": (60, 90000000, 0, 6)
+})
 NOTHING = (0, 0, 0, 0)  # (somebody in a suit)
 BERTHS = {"carrier": 12, "supercarrier": 30}  # how many small ships travel aboard
 # drones (procibattle.drones): what each holds (tonnes) and costs, its guns, and the job it's given to begin with; and
@@ -479,6 +483,8 @@ class Craft:
     left: list = field(default_factory=list)  # what was aboard her when you left her
     made: float = -1e9  # when she last built a drone
     know = {}  # what research has found out (You.tech: the universe sees to it)
+    hurt_at: float = 0.0  # when one of Genome Corp's was last hurt, and what its hull was (procibattle.colossus)
+    seen: float = 1.0
     builds: str = ""  # a construction ship's: the site she's at work on
     habit: str = ""  # what she does when she's nothing else to do (procibattle.holdings)
     base: str = ""  # the station of yours she belongs to
@@ -511,10 +517,11 @@ class Craft:
         """What its deepspace.Ship is made with."""
         s, hands = ds.spec_of(self.kind), self.skill("pilot")
         e = (1 + 0.12 * self.step("engine")) * (1 + 0.08 * hands)
-        return dict(push=tuple(p * e for p in s["push"]), fast=s["fast"] * e,
+        return colossus.spec_with(
+            self.kind, self.style, dict(push=tuple(p * e for p in s["push"]), fast=s["fast"] * e,
                     agile=s["agile"] * (1 + 0.06 * self.step("engine")) * (1 + 0.2 * hands),
                     stride=s["stride"] * (1 + 0.3 * self.step("drive")), hull=s["hull"] * (1 + 0.2 * self.step("hull")),
-                    shield=s["shield"] * (1 + 0.25 * self.step("shield")))
+                    shield=s["shield"] * (1 + 0.25 * self.step("shield"))))
 
     @property
     def yours(self):
@@ -534,7 +541,8 @@ class Craft:
     @property
     def hurts(self):
         """How many times what her guns would do bare."""
-        return (1 + 0.18 * self.step("guns")) * (1 + 0.4 * self.skill("gunner")) * prototypes.hurts(self.kind)
+        return (1 + 0.18 * self.step("guns")) * (1 + 0.4 * self.skill("gunner")) * prototypes.hurts(self.kind) * (
+            colossus.trait(self.style)[4] if self.kind == "colossus" else 1.0)
 
 
 @dataclass
@@ -1084,6 +1092,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                 self._fleet_watch(self._watched)
                 self._prove(self._watched)
                 self._holdings_step(self._watched)
+                self._regrow()
                 self._watched = 0.0
             for j in [j for j in self.you.jobs if j.get("until") and self.time > j["until"]]:
                 self.drop(j, "Too late")
@@ -1097,7 +1106,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                 if any(p.stock.get(g, 0) < n
                        for g, n in takes.items()) or all(p.stock.get(g, 0) >= p.room[g] for g in gives):
                     continue
-                w[1] += dt
+                w[1] += dt * min(1.0, 0.5 + 0.6 * p.hull)
                 while w[1] >= long and all(p.stock.get(g, 0) >= n for g, n in takes.items()):
                     w[1] -= long
                     gain = sum(n * p.price(g) for g, n in gives.items()) - sum(n * p.price(g) for g, n in takes.items())
@@ -1116,9 +1125,25 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                 if p.owner == "you":  # (what your places have was made there, or brought)
                     break
                 p.stock[g] += (level * room - p.stock[g]) * min(1.0, dt / 2400.0)
-            p.hull = min(1.0, p.hull + dt / 1800.0)
+            p.hull = min(1.0, p.hull + dt / 1800.0 * self.peace(p))
             if p.slips:
                 self._slips(p, dt)
+
+    def fought(self, p, n):
+        """There's fighting by a place (n of 1 is a fierce battle): it's slow to build and to mend for some time."""
+        some = self.you.more.setdefault("fought", {})
+        some[p.id] = [min(1.0, self.trouble(p) + n), self.time]
+        if len(some) > 60:
+            del some[min(some, key=lambda k: some[k][1])]
+
+    def trouble(self, p):
+        """How bad it has been there of late, 0 to 1."""
+        n, t = self.you.more.get("fought", {}).get(p.id, (0.0, 0.0))
+        return n * math.exp((t - self.time) / 900.0)
+
+    def peace(self, p):
+        """How fast a place is built and mended, for what it would be in peace."""
+        return 1.0 - 0.8 * self.trouble(p)
 
     # ------------------------------------------------------------------ what flies
     def _new(self, job, faction, wing, here, **more):
@@ -1172,7 +1197,9 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                         r.choice([["cruiser", "destroyer", "frigate", "fighter", "fighter", "fighter"],
                                   ["carrier", "frigate", "frigate"] + ["fighter"] * 4 + ["bomber"] * 2,
                                   ["destroyer", "destroyer", "frigate", "corvette", "corvette"],
-                                  ["dreadnought", "destroyer", "frigate", "frigate", "gunship"]]), yard.id, plan=home)
+                                  ["dreadnought", "destroyer", "frigate", "frigate", "gunship"]] +
+                                 [["bearer", "colossus", "destroyer", "frigate", "fighter", "fighter"]] *
+                                 (2 if any(self.at_war(s.owner, f) for f in PEOPLES) else 1)), yard.id, plan=home)
             if len(self.agents) > was:  # (built somewhere, out of something)
                 yard = next((p for p in self.places.values() if p.kind == "yard" and p.owner == s.owner), None)
                 for g, n in build_cost(next(reversed(self.agents.values())).kind).items() if yard else ():
@@ -1469,6 +1496,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                             b.strength() / max(0.05, b.hull)) / 240.0
                         b.plan["hit"] = p.owner
                         p.hull = max(0.2, p.hull - dt * b.strength() / 60000.0)
+                        self.fought(p, dt / 1500.0)
                 if p.dock and p.hull <= 0.3:
                     self._shelled(p, who, dt)
             for a in who:
@@ -1614,6 +1642,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         low = {"constructor": 0.3}  # (it isn't a warship)
         rare = self.prototype_for_sale(p)
         only = [("marauder", SHIPS["marauder"][1])] if self.marauder_at() is p else []
+        if p.kind == "yard" and v >= 0.3 and p.owner in PEOPLES:  # (each people sells its own)
+            only += [(k, SHIPS[k][1] * (1.0 - 0.08 * v)) for k in ("bearer", "colossus")]
         return only + ([rare] if rare else []) + [
             (k, SHIPS[k][1] * (1.0 - 0.08 * max(0.0, v)) * (designing.EXTRA if k in yours else 1.0)) for k in sells
             if v >= low.get(k, need[ds.CLASSES[k]["size"]])]
@@ -1674,7 +1704,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
 
     def sell_ship(self, c):
         """A ship of yours that's docked with you, and isn't the one you came in."""
-        if c.id == self.you.ship or c.place != self.you.place or not c.place or c.agent or not c.yours:
+        if c.id == self.you.ship or c.place != self.you.place or not c.place or c.agent or not c.yours or \
+                genome.is_ship(c.kind):
             return 0.0
         for o in self.aboard(c):
             self.unstow(o)
@@ -1733,7 +1764,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
 
     def mend(self, c):
         """What repairs and new missiles cost; pay() does it."""
-        return (1 - c.hull) * SHIPS.get(c.kind, NOTHING)[1] * 0.12 + (self.missiles(c) - c.missiles) * 90
+        whole = 0.0 if genome.is_ship(c.kind) else 1 - c.hull  # (those mend themselves, and nobody else can)
+        return whole * SHIPS.get(c.kind, NOTHING)[1] * 0.12 + (self.missiles(c) - c.missiles) * 90
 
     @staticmethod
     def missiles(c):
@@ -1747,7 +1779,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         if cost > self.you.money:
             return False
         self.you.money -= cost
-        c.hull, c.missiles = 1.0, self.missiles(c)
+        c.hull, c.missiles = c.hull if genome.is_ship(c.kind) else 1.0, self.missiles(c)
         return True
 
     def patch(self, c, most=1e9):
@@ -1763,7 +1795,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
 
     def take(self, c):
         """Fly another of your ships: it must be docked where you are."""
-        if c.place and c.place == self.you.place and not c.hired:
+        if c.place and c.place == self.you.place and not c.hired and not genome.laid(c):
             c.aboard = c.home = 0
             self.recall(c)
             old, self.you.ship = self.ship, c.id
@@ -1911,7 +1943,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
     def wake(self):
         """You come to in a harbour, with the nearest of your ships or one that's lent: gives the place."""
         far = {}
-        mine = [o for o in self.you.ships if not o.hired]
+        mine = [o for o in self.you.ships if not o.hired and not genome.laid(o)]
         for o in mine:
             a = self.agents.get(o.agent)
             far[o.id] = len(self.route(self.you.system, a.system if a else o.system) or range(99)), not o.place, o.id

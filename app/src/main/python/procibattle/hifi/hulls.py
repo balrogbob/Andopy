@@ -1326,6 +1326,7 @@ def _pod(s):
     s.foot = -0.17 * L
 
 
+GIANT = ("colossus", "chimera", "bearer")
 ODD = {"suit": _suit, "boarding pod": _pod}
 
 
@@ -1341,6 +1342,11 @@ def make(kind, style="league", seed=0, detail=1.0):
         size = deepspace.spec_of(kind)["size"]
         if kind in DRONES or kind in ODD:
             ODD.get(kind, _drone)(s)
+            _made[key] = s
+            return s
+        if kind in GIANT:
+            from . import giants
+            (giants.bearer if kind == "bearer" else giants.walker)(s)
             _made[key] = s
             return s
         if "~" in kind:  # (somebody's own)

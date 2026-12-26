@@ -21,7 +21,8 @@ import math
 import random
 from dataclasses import dataclass, field
 
-from . import bailing, boarding, crew, deepspace as ds, drones, fleets, founding, holdings, prototypes, storming
+from . import bailing, boarding, colossus, crew, deepspace as ds, drones, fleets, founding, holdings, prototypes
+from . import storming
 from .universe import DRONES, FACTIONS, GOODS, SHIPS
 
 add, sub, mul, dot, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.unit, ds.size
@@ -193,7 +194,7 @@ class Mover:
 
 
 class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, founding.Sites, prototypes.Gifts,
-            storming.Stormers, holdings.Outworks):
+            storming.Stormers, holdings.Outworks, colossus.Strides):
     """See the module doc."""
 
     def __init__(self, u, seed=0):
@@ -227,6 +228,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         for m in list(self.movers.values()):
             self._let_go(m)
         self.movers, self.shots, self.pods, self.rocks, self.hulks, self.orders = {}, [], [], [], [], []
+        self._giants_start()
         self.floats, self.raid, self.storm, self.clamped, self.stormed = [], None, None, None, ""
         self.target, self.near = None, []
         self.finds = finds(u, system)
@@ -548,6 +550,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         self._flak_step(dt)
         self._tubes(dt)
         self._gifts(dt)
+        self._giants_step(dt, fire)
         self._fly_shots(dt, moved)
         self._pods(dt)
         self._drifting(dt)
@@ -730,8 +733,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         if m.fort:
             return self._in_fort(m, q or p)
         c = self.rel(m.ship.at)
-        a = ds.qback(m.ship.q, sub(p, c))
-        b = ds.qback(m.ship.q, sub(q, c)) if q else a
+        a = colossus.lain(ds.qback(m.ship.q, sub(p, c)), m.kind)
+        b = colossus.lain(ds.qback(m.ship.q, sub(q, c)), m.kind) if q else a
         return egg(a, b, m.long, WIDE[m.spec["size"]], r)
 
     # ------------------------------------------------------------------ your guns
@@ -776,6 +779,11 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
                      MISSILE[0] * c.hurts * (2.2 if ds.base(c.kind) == "bomber" else 1.0), "you", 0, 1.0,
                      t.id, MISSILE[1]))
             self.events.append(("missile", ZERO, 0))
+        if s.kind == "chimera":
+            if (beam or fire and not self.fist(0)) and not self.docked:
+                self._arm()
+            self._shoulders(dt)
+            return
         if beam and not s.stride:
             self._dig(dt)
         if c.guns[1]:
@@ -956,7 +964,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
                 sway = math.sin(u.time * 1.3 + m.seed) * (0.6 if d < 2500 else 0.15)
                 return dict(thrust=(sway, 0.5 * math.cos(u.time * 0.9 + m.seed), ahead), turn=pl.aim(aim),
                             boost=d > 5000 and big == "S", stride=False)
-            stand = TURRET[big][3] * 0.6
+            stand = TURRET[big][3] * 0.6 if not colossus.stands(m.kind) else long * 0.3 + s.spec["long"] * 0.5
             v = add(v, unit(q), max(-1.0, min(1.0, (d - stand) / 1500.0)) * s.spec["fast"])
             return pl.go(v, pl.aim(aim, (0.0, 1.0, 0.0)))
         if m.mode == "follow":
@@ -964,6 +972,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             lead = o.ship if o is not None else self.ship if m.craft else None
             if lead is None:
                 return pl.hold()
+            if self._held(m, o):
+                return dict(pace=o.ship.vel)
             to = add(self.space.look(s.at, lead.at), ds.qturn(lead.q, m.slot))
             d = size(to)
             if d > 25000 or lead.stride and d < 25000:  # it keeps up, however fast that is
@@ -1089,7 +1099,9 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             elif b.side != "you" or b.by:
                 if b.by and not self.docked:
                     s = self.ship
-                    if (b.side != "you") and egg(ds.qback(s.q, a), ds.qback(s.q, q), s.spec["long"],
+                    if (b.side != "you") and egg(
+                            colossus.lain(ds.qback(s.q, a), s.kind), colossus.lain(ds.qback(s.q, q), s.kind),
+                            s.spec["long"],
                                                  WIDE[s.spec["size"]], b.big):
                         hit = self
             if hit is None:

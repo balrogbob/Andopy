@@ -10738,6 +10738,117 @@ def test_endless_sea_mechs():
         check(f"endless sea: mech {name} drawn", a.std() > 6.0, a.std())
 
 
+def test_endless_sea_giants():
+    """Upon the Endless Sea: a colossus out of its bearer's arms and down on a planet, and a Chimera that's a ship as
+    well as a mech."""
+    seen, held = {}, set()
+
+    def play(view, g):
+        from procibattle import deepspace as ds, genome
+        game = g["game"]
+        yield
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        u, sc = game.u, game.sc
+        game._shoots = lambda name, *keys: name in held
+        game._leave()
+        host, a = u._craft("bearer", "league", "Long Arm"), u._craft("colossus", "grown", "Old Oak")
+        seen["stowed"] = u.stow(a, host)
+        town = next(p for p in u.spots() if p.kind == "town")
+        b = sc.space.bodies[town.body + 1]
+        up = ds.unit(ds.add(b.outside(town.way), (0.02, 0.01, 0.0)))
+        for c in (host, a):
+            c.system, c.place = u.you.system, ""
+        u.you.ship, u.you.place = host.id, ""
+        sc.enter(u.you.system, at=b.above(up, 1.5e5), ahead=ds.unit(ds.cross(up, (0.0, 1.0, 0.1))))
+        game._moved()
+        game.parked, game.mode, game.view = False, "fly", "chase"
+        yield from _made(game, 600)
+        yield "giant_bearer"
+        seen["may"] = game.droppable() == [a]
+        seen["taken"] = game.switch_to(a), u.ship is a
+        sc.movers = {i: m for i, m in sc.movers.items() if m.craft == host.id}
+        yield from _made(game, 600)
+        yield "giant_colossus"
+        foe = sc._mover("cruiser", "reavers", ds.add(sc.ship.at, ds.mul(sc.ship.ahead, 190.0)),
+                        ds.cross(sc.ship.ahead, sc.ship.top), "Prey")
+        foe.mode, was = "hold", (foe.hull, foe.shield)
+        held.add("a")
+        for _ in range(60):
+            game.frame_begin(1 / 30)
+        held.clear()
+        seen["fist"] = (foe.hull, foe.shield) != was
+        sc.movers.pop(foe.id, None)
+        seen["fell"] = game.let_fall(a), game.mode, u.ship is host
+        land = game.land
+        for _ in range(1500):
+            game.frame_begin(1 / 30)
+            if not land.dropping:
+                break
+        q = land.mech
+        seen["hole"] = len(land._craters()), q is not None and 300 < q["ends"] - u.time < 1210
+        game.view = "chase"
+        yield from _made(game, 300)
+        yield "giant_down"
+        q["ends"] = u.time
+        for _ in range(3):
+            game.frame_begin(1 / 30)
+        seen["broken"] = land.mech is None and not u.mechs
+        yield
+        # the one that's a ship too
+        c = u._craft("chimera", "engine", "Chimera")
+        c.system = u.you.system
+        u.you.more.pop("orbit", None)
+        way = tuple(map(float, land.put_flat(land.up, 400.0, 0.0)))
+        u.you.ship = c.id
+        sc.enter(u.you.system, at=b.above(up, 1.5e5))
+        u.you.more["ship_way"] = [u.you.system, town.body, *way]
+        sc.set_down(town.body, way, max(land.high(way), 0.0), game._tall())
+        game._board()
+        game._moved()
+        game._park()
+        yield from _made(game, 1500)
+        seen["still"] = game.pic.pv.ready, game.pic.pv.body is sc.ship.body
+        yield "giant_parked"
+        seen["feet"] = abs(sc.ship.height - game.under() - 54.5) < 1.0
+        game._walk_on()
+        land = game.land
+        seen["walks"] = game.mode, land.mech and land.mech["kind"], land.arm_in()
+        held.add("b")
+        for _ in range(6):
+            game.frame_begin(1 / 30)
+        held.clear()
+        seen["arm"] = land.arm_in()
+        yield from _made(game, 1500)
+        yield "giant_walks"
+        kept = game.to_dict()
+        seen["kept"] = kept["you"]["ship"] == c.id if "you" in kept else True
+        for _ in range(900):
+            land.step(1 / 30, jump=True)
+            game.frame_begin(1 / 30)
+            if game.mode == "fly":
+                break
+        seen["flies"] = game.mode, u.ship is c, not [q for q in u.mechs if q["kind"] == "giant"]
+        yield "giant_flies"
+        c.hull = 0.0
+        seen["lives"] = genome.is_ship("chimera") and u.craft(c.id) is c
+    _pictures("upon_the_endless_sea.py", play, "endless_sea", 6000, size=(640, 360))
+    check("endless sea: a colossus in its bearer's arms", seen["stowed"] and seen["may"], seen)
+    check("endless sea: into the colossus, and it punches", seen["taken"] == (True, True) and seen["fist"], seen)
+    check("endless sea: a colossus falls, and leaves a hole", seen["fell"] == (True, "foot", True) and
+          seen["hole"] == (1, True), seen)
+    check("endless sea: and gives way in time", seen["broken"], seen)
+    check("endless sea: the ground stays put under another ship of yours", seen["still"][0] > 0.97 and
+          seen["still"][1], seen["still"])
+    check("endless sea: the Chimera stands on its feet, and walks", seen["feet"] and
+          seen["walks"][:2] == ("foot", "giant"), seen)
+    check("endless sea: her arm's a cannon, once a minute", seen["arm"] > 55, seen["arm"])
+    check("endless sea: she takes off again", seen["flies"] == ("fly", True, True), seen["flies"])
+    for name in ("bearer", "colossus", "down", "parked", "walks", "flies"):
+        a = pngio.read_png(_endless_sea(f"giant_{name}"))[:, :, :3].astype(float)
+        check(f"endless sea: giant {name} drawn", a.std() > 6.0, a.std())
+
+
 def main():
     tests = parts.chosen([v for k, v in sorted(globals().items()) if k.startswith("test_")])
     for t in tests:

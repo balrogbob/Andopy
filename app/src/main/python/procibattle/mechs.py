@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 
 from . import deepspace as ds
+from . import colossus, genome
 
 add, sub, mul, dot, cross, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.cross, ds.unit, ds.size
 ZERO = (0.0, 0.0, 0.0)
@@ -46,6 +47,18 @@ BASE = {
                  mounts={"turret": "cannon", "roof": "repeater"}),
     "builder": dict(health=4200, speed=(2.4, 3.8), turn=0.8, grip=1.6, tall=8.4, price=120000, bulk=2, mounts={})
 }
+OURS = {  # Genome Corp's (procibattle.genome)
+    "light": dict(health=3200, speed=(9.0, 20.0), turn=4.2, grip=5.0, tall=7.7, bulk=1, gift="flight",
+                  mounts={"shoulder.l": "lance", "shoulder.r": "missiles"}),
+    "heavy": dict(health=15000, speed=(5.0, 9.5), turn=1.5, grip=2.4, tall=12.6, bulk=2, gift="leap",
+                  mounts={"hand.l": "lance", "hand.r": "cannon"}),
+    "giant": dict(health=90000, speed=(16.0, 34.0), turn=0.9, grip=1.6, tall=109.0, bulk=99, gift="ship",
+                  mounts={"shoulder.l": "naval missiles", "shoulder.r": "naval lance", "hand.r": "naval lance"})
+}
+COLOSSUS = dict(health=160000, speed=(11.0, 19.0), turn=0.35, grip=0.9, tall=262.0, bulk=99,
+                mounts={"shoulder.l": "naval missiles", "shoulder.r": "naval gun", "chest": "naval lance",
+                        "hand.r": "naval gun"})  # (procibattle.colossus)
+MIGHT = {"colossus": 9.0, "giant": 6.0}  # how many times harder their weapons hit
 # title, damage, shots a second, reach, spread, how fast it flies (0: at once), how wide it bursts, price; and who may
 # carry it: "s" on small mounts, "h" a heavy's hand and chest, "S" a heavy's shoulders
 WEAPONS = {
@@ -80,16 +93,21 @@ TANKS = {"league": "Badger", "combine": "Packhorse", "aumbrel": "Glider", "grown
          "engine": "Unit Two", "reavers": "Crusher"}
 BUILDERS = {"league": "Mason", "combine": "Hod", "aumbrel": "Potter", "grown": "Mender", "cut": "Lapidary",
             "engine": "Unit Six", "reavers": "Scaffold"}
+STYLE_OF = {"league": "league", "combine": "patched", "aumbrel": "aumbrel", "grown": "grown", "cut": "cut",
+            "engine": "engine", "reavers": "patched"}
 ROOM = {"S": 0, "M": 2, "L": 8, "XL": 16, "XXL": 32}  # how much of their bulk a ship has room for
 SMALL = {"shuttle": 1, "bomber": 0}
-BLOW = {"light": (90, 5.0), "heavy": (520, 8.0), "builder": (260, 9.0), "tank": (0, 0)}  # with its hand: damage, reach
+BLOW = {"light": (90, 5.0), "heavy": (520, 8.0), "builder": (260, 9.0), "tank": (0, 0),
+        "colossus": (9000, 170.0), "giant": (5200, 75.0)}  # with its hand: damage, reach
 SELL = 0.6
 STOLEN = 0.35  # what one that wasn't bought brings
 EMPTY = 0.24  # with less of its health than this left, a pilot thinks of getting out
 BURN, FILL, FILL_UP = 26.0, 45.0, 75.0  # seconds of jets, and to fill the capacitor again standing, and in the air
 FALL = 170.0  # metres a second, from orbit
-SAFE = {"light": 24.0, "heavy": 12.0, "tank": 11.0, "builder": 11.0}  # how fast it can land and be none the worse
-SEES = {"light": 420.0, "heavy": 520.0, "tank": 460.0, "builder": 0.0}
+SAFE = {"light": 24.0, "heavy": 12.0, "tank": 11.0, "builder": 11.0, "colossus": 30.0,
+        "giant": 60.0}  # how fast it can land and be none the worse
+SEES = {"light": 420.0, "heavy": 520.0, "tank": 460.0, "builder": 0.0, "colossus": 1600.0,
+        "giant": 1200.0}
 ARMOUR = {  # power armour: what it costs, and does
     "price": 24000, "plate": 220.0, "run": 1.5, "jump": 2.2, "jet": 2.6, "gun": 1.4, "suit": 0.3, "mend": 14.0
 }
@@ -128,8 +146,18 @@ class Spec:
 @lru_cache(None)
 def spec(kind, who="league"):
     """A Spec: what one people's mech of a kind is like."""
-    if kind not in KINDS:
+    if kind not in KINDS and kind not in MIGHT:
         raise ValueError(f"unknown mech {kind!r}: use one of {', '.join(KINDS)}")
+    if who == "genome" and kind in genome.KINDS:
+        b = dict(OURS[kind], mounts=dict(OURS[kind]["mounts"]))
+        return Spec(kind, who, genome.NAMES[kind], price=0.0, about=genome.ABOUT[kind], **b)
+    if kind == "colossus" and who in PEOPLES:
+        style = STYLE_OF[who]
+        k = colossus.trait(style)
+        b = dict(COLOSSUS, mounts=dict(COLOSSUS["mounts"]))
+        b["health"], b["speed"] = b["health"] * k[0] * (0.5 + 0.5 * k[1]), tuple(v * k[2] for v in b["speed"])
+        return Spec(kind, who, colossus.NAMES[style], price=0.0, gift="mends" if style == "grown" else "",
+                    about=colossus.TRAITS[style][1] + ". A planet's pull will break it before long", **b)
     if who not in PEOPLES:
         raise ValueError(f"unknown people {who!r}: use one of {', '.join(PEOPLES)}")
     b = dict(BASE[kind])
@@ -164,6 +192,10 @@ def fits(kind, who, mount):
     s = spec(kind, who)
     if mount not in s.mounts:
         return []
+    if who == "genome" and kind == "heavy":
+        return list(WEAPONS)
+    if kind in MIGHT:
+        return [w for w in WEAPONS if "naval" in w]
     tag = "s" if kind in ("light", "tank") else "S" if mount.startswith("shoulder") else "h"
     return [w for w, v in WEAPONS.items() if tag in v[8]]
 
@@ -181,7 +213,7 @@ def room_in(kind):
 
 
 # ------------------------------------------------------------------------------------------------- owning them
-class Machines:
+class Machines(genome.Vaulted, colossus.Giants):
     """What a Universe has of them."""
 
     @property
@@ -252,7 +284,7 @@ class Machines:
     def sell_mech(self, m, p=None):
         """What it brought."""
         p = p or self.places.get(self.you.place)
-        if p is None or not self.mechs_for_sale(p):
+        if p is None or not self.mechs_for_sale(p) or m["who"] == "genome" or m["kind"] in MIGHT:
             return 0.0
         got = worth(m) * (STOLEN if m["stolen"] else SELL) * (0.3 + 0.7 * m["health"])
         self.mechs.remove(m)
@@ -273,6 +305,8 @@ class Machines:
 
     def mend_mech(self, m, pay=True):
         """What mending costs; and it's done, if pay and you've the money."""
+        if m["who"] == "genome":  # (nobody knows how: it does it itself)
+            return 0.0
         cost = (1 - m["health"]) * spec(m["kind"], m["who"]).price * 0.18
         if pay and cost <= self.you.money:
             self.you.money -= cost
@@ -301,7 +335,7 @@ class Shell:
     heavy: float = 0.0  # how much it falls
 
 
-class Pilots:
+class Pilots(genome.Unbroken, colossus.Treads):
     """What an Outland has of them."""
 
     mech = None  # the one you're in: one of u.mechs
@@ -311,6 +345,7 @@ class Pilots:
         self.mech, self.shells, self.loads, self.cool, self.kicks = None, [], {}, {}, {}
         self.capacitor, self.dropping, self.shield_up, self.hips, self.gliding = 1.0, False, False, None, False
         self.stepped, self.swing, self.burnt, self.twist, self.raising = 0.0, 0.0, 0.0, 0.0, None
+        self.gun, self.flying, self.guarded = 0.0, False, 0.0
 
     @property
     def works(self):
@@ -323,16 +358,26 @@ class Pilots:
     # ------------------------------------------------------------------ yours that stand about
     def _mechs_about(self):
         """For _around: those you left on this planet stand where they were left, as mobs."""
+        self._treads_about()
         there = {m.look["own"]: m for m in self.mobs.values() if m.look.get("own")}
         for q in self.u.mechs:
             m = there.pop(q["id"], None)
             here = self.cave is None and q["at"][:2] == [self.system, self.body] and q is not self.mech
-            if here and m is None and math.dist(q["at"][2:], self.up) * self.R < 900 and q["health"] > 0:
+            if m is not None and q["who"] == "genome":
+                m.down = min(m.down, 5.0)  # (it stays)
+                if m.mode == "down" and q["health"] > 0:  # (it's whole again)
+                    del self.mobs[m.id]
+                    m = None
+            if here and m is None and math.dist(q["at"][2:], self.up) * self.R < 900 and (q["health"] > 0 or
+                                                                                          q["who"] == "genome"):
                 d = tuple(q["at"][2:])
                 s = spec(q["kind"], q["who"])
                 m = self._mob("mech", mul(d, self.R + self.high(d)), 1, s.health, size=s.tall, name=q["name"],
-                              look=self.mech_look(q["kind"], q["who"], q["arms"], "you", own=q["id"]))
+                              look=self.mech_look(q["kind"], q["who"], q["arms"], "you", own=q["id"],
+                                                  lost=q.setdefault("lost", [])))
                 m.health = s.health * q["health"]
+                if m.health <= 0:
+                    m.mode, m.clip, m.down = "down", "down", 5.0
                 if q["way"]:
                     m.way = tuple(q["way"])
             elif m is not None and here:
@@ -358,6 +403,12 @@ class Pilots:
         if self.riding or self.cave is not None:
             return out
         for m in self.mobs.values():
+            if m.kind == "mech" and m.mode == "down" and m.look["who"] == "genome" and m.look.get("own"):
+                if math.dist(m.p, self.p) < 6.0 + m.size * 0.45:
+                    left = genome.back_in(self.u, self.u.mech(m.look["own"])) / ds.HOUR
+                    out.append(Thing(f"mech{m.id}", "mech", m.p, f"leave the {m.name} be: whole again in {left:.0f} "
+                                     f"hours", None, 1, 12.0, dict(mob=m.id)))
+                continue
             if m.kind != "mech" or m.mode == "down" or not (m.look.get("own") or m.look.get("empty")):
                 continue
             far = 3.0 + m.size * 0.45
@@ -372,11 +423,20 @@ class Pilots:
         if m is None or m.mode == "down":
             return ""
         q = self.u.mech(m.look.get("own"))
+        if q is None and m.look["mech"] == "giant":
+            self._take_giant(m)
+            return "mech"
         if q is None:  # somebody else's
             side = m.look["side"]
             q = self.u.new_mech(m.look["mech"], m.look["who"], m.look["arms"], stolen=True, health=m.health / m.most)
             q["at"], q["way"] = [self.system, self.body, *unit(m.p)], list(m.way)
             m.look.update(own=q["id"], side="you", empty=False)
+            if q["kind"] == "colossus":
+                q["ends"] = m.look.pop("ends", self.u.time + colossus.ENDS[0])
+            if q["who"] == "genome":
+                q["stolen"] = False
+                self._took_vault()
+                m.look["lost"] = q.setdefault("lost", [])
             self.events.append(("stolen", q, side))
             self.u.note("steal", q["kind"])
             if side in self.u.you.likes and not m.look.get("spoils"):
@@ -405,6 +465,7 @@ class Pilots:
         self.p = mul(self.up, self.R + self.high(self.up))
         self.ahead = self.hips = self._flat(tuple(q["way"]) if q["way"] else self.ahead)
         self.capacitor, self.dropping, self.pitch, self.stepped = 1.0, False, 0.0, 0.0
+        self.gun, self.flying = 0.0, False
         self.loads, self.cool, self.kicks = {}, {}, {}
         q["order"] = "hold"
         return True
@@ -443,7 +504,7 @@ class Pilots:
     def drop(self, q, d=None):
         """From orbit, with you inside: it falls, and comes down on its feet. A heavy one's jets last it just as far as
         the ground; the others would break. Whether it can."""
-        if q["kind"] != "heavy" or q["health"] <= 0:
+        if q["kind"] not in ("heavy", "colossus") or q["health"] <= 0:
             return False
         q["ship"] = 0
         self.go_to(d or self.up)
@@ -488,9 +549,26 @@ class Pilots:
         if deep > s.tall * 0.25:
             top *= 0.5
         light, high = q["kind"] == "light", off > 0.6
+        ours = q["who"] == "genome"
+        if ours:
+            self._guard_step(q, dt)
+            if any(p.startswith("leg") for p in q.get("lost", ())):
+                top *= 0.3
         jet = light and jump and self.capacitor > 0.01 and not self.dropping
+        leap = s.gift == "leap" and jump and self.capacitor > 0.01 and not self.dropping
+        if s.gift in ("flight", "ship"):
+            self.flying = not self.dropping and (jump or self.flying and off > 0.6)
         edge, drag = self.edge(), 18.0 if self.info["air"] else 4.0
-        if jet:
+        if self.flying:
+            jet = True
+        elif leap:  # so many metres, up and along together
+            jet = True
+            self.burnt += dt
+            rise = min(42.0, rise + (self.gravity + 60.0) * dt)
+            self.capacitor = max(0.0, self.capacitor - size(self.vel) * dt / genome.LEAP)
+        elif s.gift == "leap":
+            self.burnt, self.capacitor = 0.0, min(1.0, self.capacitor + dt / genome.AGAIN)
+        elif jet:
             self.burnt += dt  # (it pushes harder the longer it's held)
             climb = min(700.0, math.sqrt(2.0 * (self.gravity + drag) * max(0.0, edge - off)))
             rise += max(-(self.gravity + drag) * dt, min((14.0 + 2.5 * self.burnt) * dt,
@@ -507,8 +585,14 @@ class Pilots:
             grip = 0.5
             if light:
                 want, grip = mul(want, 2.4), 0.9 if jet else 0.35
+            elif s.gift == "leap":
+                want, grip = mul(want, 5.5 if jet else 3.0), 1.4 if jet else 0.5
         self.gliding = bool(s.gift == "wings" and high and not jet and rise < 2.0 and off > 3.0)
         rise -= self.gravity * dt
+        if self.flying:
+            want, up_ = self._fly_genome(dt, x, z, run, jump, off)
+            grip = 2.2
+            rise += (up_ - rise) * min(1.0, dt * 3.0)
         if high and not jet and not self.dropping:  # (there's air to hold it back)
             rise = max(0.0, rise - drag * dt) if rise > 0 else rise + min(0.0, rise + 140.0) * -min(1.0, dt * 0.8)
         if self.gliding:  # height for distance, wherever it looks
@@ -517,9 +601,9 @@ class Pilots:
             rise = max(rise, -3.0 - 34.0 * max(0.0, -self.pitch))
         if self.dropping:
             want, grip = add(mul(self.right(), x * 40.0), self.ahead, z * 40.0), 1.0
-            left = off - 14.0
+            left = off - 14.0 * max(1.0, s.tall / 40.0)
             rise = -min(FALL, max(9.0, math.sqrt(max(0.0, 2 * 85.0 * left)) + 9.0))
-        elif light and high and rise < -SAFE["light"] * 0.7 and not jet and self.capacitor > 0.004:
+        elif light and not ours and high and rise < -SAFE["light"] * 0.7 and not jet and self.capacitor > 0.004:
             stop = rise * rise / 50.0
             if off < stop + 6.0:  # it lands itself, while there's anything to do it with
                 rise += (self.gravity + 30.0) * dt
@@ -530,8 +614,10 @@ class Pilots:
             v = self.slope(self.up, 3.0)
             k = dot(unit(flat, self.ahead), sub(v, mul(self.up, dot(v, self.up)))) if size(flat) > 0.2 else 0.0
             flat = mul(flat, 1.0 + max(-0.6, min(0.1, k * 1.3)) * min(1.0, dt * 6))
-        step = self._clear(self.p, mul(flat, dt), 0.9 + s.tall * 0.12)
-        step = self._works_clear(self.p, step, 0.9 + s.tall * 0.12)
+        step = mul(flat, dt)
+        if s.kind not in MIGHT:  # (those go straight through whatever's there)
+            step = self._clear(self.p, step, 0.9 + s.tall * 0.12)
+            step = self._works_clear(self.p, step, 0.9 + s.tall * 0.12)
         if self.sea:  # (no deeper than its chest)
             d = unit(add(self.p, step))
             if self.high(d) < -s.tall * 0.6 and self.high(d) < self.high(self.up) and not high:
@@ -545,6 +631,13 @@ class Pilots:
         if h <= ground + (0.5 if rise <= 0.01 and off < 0.6 else 0.0):
             if self.dropping:
                 self._crater(s)
+                ground = self.R + self.high(self.up)
+            elif ours:
+                if rise < -24.0 and q["kind"] == "heavy":  # whatever it comes down on
+                    self.events.append(("stomp", self.p, s.tall * 1.6))
+                    self.burst(self.p, 420.0, 16.0, "you", 0, self_too=False)
+                elif rise < -7.0:
+                    self.events.append(("stomp", self.p, s.tall))
             elif -rise > SAFE[q["kind"]]:
                 self.hurt((-rise - SAFE[q["kind"]]) * s.health * 0.012, "fall")
             elif rise < -7.0:
@@ -558,20 +651,24 @@ class Pilots:
             if int(self.stepped * 2) != int(before * 2) and self.speed > 0.5 and s.gift != "tracks":
                 self.events.append(("tread", self.p, s.tall))
                 for m in list(self.mobs.values()):  # (small things ought to get out of the way)
-                    if m.mode != "down" and m.kind in ("beast", "raider", "warden") and not m.pet and m.size < 3 and \
+                    if m.mode != "down" and m.kind in ("beast", "raider", "warden") and not m.pet and \
+                            m.size < max(3.0, s.tall * 0.1) and \
                             math.dist(m.p, self.p) < s.tall * 0.16 + 0.6 and s.kind != "light":
-                        self.strike(m, 400.0)
+                        self.strike(m, 400.0 * MIGHT.get(s.kind, 1.0))
         self.clip = "sit"
         if self.mech is not None:
             q["at"], q["way"] = [self.system, self.body, *self.up], list(self.hips)
         self.f["at"] = [self.system, self.body, *self.up]
+        self._treads_step(q)
 
     def _crater(self, s):
         """It's down, from orbit, and whatever stood there knows it."""
         self.dropping = False
         self.vel = ZERO
-        self.events.append(("crater", self.p, 18.0))
-        self.burst(self.p, 900.0, 24.0, "you", 0, self_too=False)
+        k = 1.0 if s.tall < 40 else 4.0
+        hole = self.crater(self.up, 12.0, 3.0) if s.tall < 40 else self.crater(self.up, s.tall * 0.36, s.tall * 0.085)
+        self.events.append(("crater", self.p, 18.0 * k, hole))
+        self.burst(self.p, 900.0 * k * k, 24.0 * k, "you", 0, self_too=False, digs=False)
         self.pitch = 0.0
 
     # ------------------------------------------------------------------ what it does
@@ -588,15 +685,21 @@ class Pilots:
         if self.shield_up:
             self.capacitor = max(0.0, self.capacitor - dt / 16.0 - dt / FILL)
         if self.swing:
-            before, self.swing = self.swing, self.swing + dt / (0.9 if q["kind"] == "light" else 1.3)
+            before, self.swing = self.swing, self.swing + dt / {"light": 0.9, "giant": 1.6,
+                                                                "colossus": 2.6}.get(q["kind"], 1.3)
             if before < 0.42 <= self.swing:
                 self._lands_blow(s)
             if self.swing >= 1.0:
                 self.swing = 0.0
+        if s.gift == "leap":
+            self._great_gun(q, dt, dig)
         if self.dropping:
             return
         if q["kind"] == "builder":
             self._dig_big(dt, fire or dig)
+            return
+        if q["kind"] == "giant":
+            self._giant_guns(q, s, dt, fire, dig)
             return
         eye, aim = self.eye(), self.aim()
         m, d = self.ray(eye, aim, 2400.0)
@@ -604,6 +707,10 @@ class Pilots:
         fired = False
         for mount, w in q["arms"].items():
             second = mount.startswith("shoulder") or mount == "roof"
+            if s.gift == "flight":  # (it has nothing in its hands)
+                second = mount == "shoulder.r"
+            if genome.HOLDS.get(mount) in q.get("lost", ()):
+                continue
             if w and (dig if second else fire) and self.cool.get(mount, 0.0) <= 0:
                 self._fires(mount, w, s, self.mech_mount(mount), goal, m)
                 fired = True
@@ -619,7 +726,8 @@ class Pilots:
             p = add(p, up, m.lift)
         right = cross(ahead, up)
         high, out, on = {"shoulder.l": (0.95, -0.22, 0.25), "shoulder.r": (0.95, 0.22, 0.25), "chest": (0.6, 0.0, 0.3),
-                         "arm.r": (0.55, 0.3, 0.35), "hand.r": (0.5, 0.36, 0.35), "turret": (0.7, 0.0, 1.1),
+                         "arm.r": (0.55, 0.3, 0.35), "hand.r": (0.5, 0.36, 0.35), "hand.l": (0.5, -0.36, 0.35),
+                         "beam": (0.86, 0.06, 0.45), "turret": (0.7, 0.0, 1.1),
                          "roof": (1.05, 0.12, 0.3)}[mount]
         return add(add(add(p, up, tall * high), right, tall * out), ahead, tall * on)
 
@@ -650,7 +758,8 @@ class Pilots:
         (self.kicks if by is None else by.look["kick"])[mount] = 1.0
         way = unit(add(unit(sub(goal, a), self.ahead), (r.gauss(0, 1), r.gauss(0, 1), r.gauss(0, 1)), spread))
         side, who = ("you", 0) if by is None else (by.look["side"], by.id)
-        damage *= more * (1.25 if by is None and self.f.get("mech_guns") else 1.0)
+        burst *= 2.5 if s.kind in MIGHT else 1.0
+        damage *= MIGHT.get(s.kind, 1.0) * more * (1.25 if by is None and self.f.get("mech_guns") else 1.0)
         if fast:
             v = mul(way, fast)
             self.shells.append(Shell(a, v, w, damage, burst, side, who, far / fast, goal if "miss" in w else ()))
@@ -718,7 +827,7 @@ class Pilots:
             self.hurt(hurt * (0.1 if self.mech is None else 1.0), by.name)
 
     def _heal(self, q, s, dt):
-        rate = {"skin": 1 / 160.0, "heals": 1 / 200.0}.get(s.gift, 0.0)
+        rate = {"skin": 1 / 160.0, "heals": 1 / 200.0, "mends": 1 / 240.0}.get(s.gift, 0.0)
         for w in self.works_here():
             if w["kind"] == "bay" and w["done"] >= 1 and math.dist(self.work_at(w), self.p) < 14:
                 rate += 1 / 40.0
@@ -729,6 +838,9 @@ class Pilots:
         """For hurt(): it's taken by the mech, not by you."""
         q = self.mech
         s = spec(q["kind"], q["who"])
+        if q["who"] == "genome":
+            self._hurt_genome(q, n * (0.2 if self.dropping else 1.0), by)
+            return
         if self.shield_up:
             n *= 0.08
         if s.gift == "facets":
@@ -800,8 +912,11 @@ class Pilots:
             out.append(s)
         self.shells = out
 
-    def burst(self, at, damage, wide, side, by, self_too=True):
-        """Whatever's near is hurt, by how near it is, whoever's side it's on (but a mob's own)."""
+    def burst(self, at, damage, wide, side, by, self_too=True, digs=True):
+        """Whatever's near is hurt, by how near it is, whoever's side it's on (but a mob's own). On the ground it
+        leaves a hole (digs)."""
+        if digs:
+            self.ploughed(at, damage, wide)
         for m in list(self.mobs.values()):
             if m.mode == "down" or m.id == by or m.pet:
                 continue
@@ -842,7 +957,7 @@ class Pilots:
     def add_mech(self, kind, who, d, site="", side=None, empty=False, **more):
         """Somebody's, on the ground: a mob of kind "mech"."""
         side = side or who
-        who = who if who in PEOPLES else "league"
+        who = who if who in PEOPLES or who == "genome" else "league"
         s = spec(kind, who)
         m = self._mob("mech", mul(d, self.R + self.high(d)), self.rng.randrange(1, 7), s.health, size=s.tall,
                       name=s.name,
@@ -898,7 +1013,7 @@ class Pilots:
             o.p, o.size)
         far = math.dist(goal, m.p)
         # somewhere to stand: about so far off, and never still for long
-        hold = {"light": 90.0, "heavy": 130.0, "tank": 170.0}.get(k["mech"], 80.0)
+        hold = {"light": 90.0, "heavy": 130.0, "tank": 170.0, "colossus": 300.0}.get(k["mech"], 80.0)
         if s.gift == "claw":
             hold = 6.0
         if m.t <= 0:
@@ -1018,6 +1133,10 @@ class Pilots:
                 if o.kind == "mech" and o.look.get("side") == k["side"] and k["side"] != "you":
                     o.look["angry"] = True
         m.health -= n
+        own = self.u.mech(k.get("own")) if k["who"] == "genome" else None
+        if own is not None:
+            own["health"], own["hurt_at"] = max(0.0, m.health / m.most), self.u.time
+            genome.loose(own)
         if m.health <= 0:
             return
         if m.health < m.most * EMPTY and not k.get("own") and not k.get("empty") and not k.get("brave"):
@@ -1040,6 +1159,11 @@ class Pilots:
         r = random.Random(f"front-{site.seed}-{side}-{int(self.u.time // 7200)}")
         a = (site.seed % 628) / 100 + (math.pi if home else 0.0)
         some = ["light"] * r.randrange(1, 3) + ["tank"] * r.randrange(1, 3) + ["heavy"] * (r.random() < 0.6)
+        if r.random() < 0.25:  # (one of the great ones has been dropped on it, and hasn't long)
+            d = self.put_flat(site.d, math.sin(a) * 520.0, math.cos(a) * 520.0)
+            if not self.sea or self.high(d) > 0.5:
+                m = self.add_mech("colossus", side, d, site.key, ends=self.u.time + r.uniform(300.0, 1200.0))
+                m.way, m.home = self._flat(sub(site.p, m.p), unit(m.p)), add(site.p, sub(m.p, site.p), 0.4)
         for i, kind in enumerate([*some, r.choice(("light", "tank"))]):
             far, off = r.uniform(110, 170), (i - len(some) / 2) * 26.0 + r.uniform(-6, 6)
             d = self.put_flat(site.d, math.sin(a) * far + math.cos(a) * off, math.cos(a) * far - math.sin(a) * off)
@@ -1087,6 +1211,12 @@ class Pilots:
                     self.u.you.money += 4000
         self.events.append(("boom", add(m.p, unit(m.p), m.size * 0.4), m.size * 0.8, "mech"))
         own = self.u.mech(k.get("own"))
+        if own is not None and own["who"] == "genome":
+            own["health"], own["hurt_at"], own["order"] = 0.0, self.u.time, "hold"
+            genome.loose(own)
+            k["lost"] = own["lost"]
+            self.events.append(("disabled", own, ""))
+            return
         if own is not None:
             self.u.mechs.remove(own)
             self.events.append(("say", f"The {m.name} is lost"))
@@ -1188,12 +1318,14 @@ class Pilots:
                 n = sum(math.dist(p, b) < WORK_NEAR for b in builders)
                 if n:
                     self.raising = w
-                    w["done"] = min(1.0, w["done"] + dt * n / WORKS[w["kind"]][2])
+                    w["done"] = min(1.0, w["done"] + dt * n / WORKS[w["kind"]][2] * self.peace(p))
                     if w["done"] >= 1.0:
                         w["t"] = self.u.time
                         self.events.append(("raised", w))
                         self.u.note("raised", w["kind"])
                 continue
+            if w.get("hurt"):  # (it's put right, a little at a time)
+                w["hurt"] = max(0.0, w["hurt"] - dt / 900.0 * self.peace(self.work_at(w)))
             if w["kind"] == "tower":
                 w["wait"] = w.get("wait", 0.0) - dt
                 if w["wait"] <= 0:

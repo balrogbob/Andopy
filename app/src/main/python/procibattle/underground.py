@@ -24,6 +24,8 @@ add, sub, mul, dot, cross, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.cross
 CELL, SPAN, HIGH = 0.8, (152, 48, 152), 15.0  # metres; cells across, up and along; metres from the way in to the roof
 CHUNK = 19  # cells a side of what's drawn at once (up, the whole of it)
 CELL_CAVE = 1700.0  # metres: there's a cave in about half of the squares so big
+CRATERS = 80  # as many are kept of each planet
+COOLS = 900.0  # seconds till a battlefield's a third as bad (six hours of the game's)
 PIT, DEEP = 0.55, 5.0  # what one bite of the cutter takes off the ground, and how deep before it's a way down
 PITS, DUG = 260, 1400  # how many are kept, a planet and a cave
 NAMES = ["Hollow", "Drip", "Long Dark", "Gullet", "Sink", "Quiet Hall", "Crooked Stair", "Cold Mouth", "Echo", "Warren"]
@@ -307,8 +309,80 @@ class Delver:
     def _dig_all(self):
         """The ground's as you left it. (A Ground that's been kept has them already.)"""
         if not getattr(self.ground, "digs", None):
+            for x, y, z, deep, wide in self._craters():
+                self.ground.dig((x, y, z), deep, wide)
             for x, y, z, deep in self._pits():
                 self.ground.dig((x, y, z), deep)
+
+    def _craters(self):
+        """What's been knocked into this planet: [[x, y, z, deep, wide]]."""
+        return self.f.setdefault("craters", {}).setdefault(self.key, [])
+
+    def crater(self, d, wide, deep):
+        """Something heavy has come down there, or gone off: a bowl with a rim, for good (or till there are CRATERS
+        newer ones). Whether there is one: not in a town, nor in your base, over a cave or in water."""
+        d = unit(d)
+        if self.cave is not None or self.built(d, wide * 1.4) or self.sea and self.high(d) < deep * 0.5 or \
+                any(s.kind == "cave" and math.dist(s.d, d) * self.R < wide * 1.5 + 7 for s in self.sites.values()):
+            return False
+        some = self._craters()
+        for q in list(some):
+            far = math.dist(q[:3], d) * self.R
+            if far < q[4] * 0.6 and wide < q[4] * 0.5:  # (it's lost in a bigger one)
+                return True
+            if far < wide * 0.5 and q[4] <= wide * 1.3:  # (a hole in the very same place is the one hole)
+                self._smooth_out(q)
+        if len(some) >= CRATERS:  # (of the older half the smallest has been blown away)
+            self._smooth_out(min(some[:len(some) // 2], key=lambda q: q[4]))
+        some.append([*map(float, d), round(deep, 2), round(wide, 2)])
+        self.ground.dig(d, *some[-1][3:])
+        self._redig(d, wide * 1.6)
+        return True
+
+    def _smooth_out(self, q):
+        self._craters().remove(q)
+        self.ground.undig(q[:3])
+        self._redig(tuple(q[:3]), q[4] * 1.6)
+
+    def _redig(self, d, r):
+        """What's been dug near there is another matter now. (The ground's own heights are as they were.)"""
+        for k in [k for k in self.tiles if math.dist(self._in(k, 0.5, 0.5), d) * self.R < r + 60]:
+            self.tiles[k] = self.tiles[k][0], self._digs_by(k)
+        self.changed = (d, r)
+
+    def ploughed(self, at, damage, wide):
+        """Something's burst: the hole it leaves, if it was on the ground, and what's near is fought over."""
+        d = unit(at)
+        if self.cave is None and size(at) - self.R - self.high(d) < wide * 0.4 and wide * 0.42 > 1.6:
+            self.crater(d, wide * 0.42, wide * 0.42 * 0.27)
+        self._heats(at, damage * max(2.0, wide) / 4.0e5)
+
+    # ------------------------------------------------------------------ where there's been fighting
+    def _heats(self, at, n):
+        """A battle's gone on there: for some time nobody builds or mends much round it."""
+        some, now = self.f.setdefault("fought", {}).setdefault(self.key, []), self.u.time
+        d = unit(at)
+        q = min(some, key=lambda q: math.dist(q[:3], d), default=None)
+        if q is None or math.dist(q[:3], d) * self.R > 150.0:
+            q = [*map(float, d), 0.0, now]
+            some.append(q)
+            del some[:-24]
+        q[3], q[4] = min(1.0, q[3] * math.exp((q[4] - now) / COOLS) + n), now
+        for p in self.towns:
+            if math.dist(p.way, d) * self.R < 500.0:
+                self.u.fought(p, n)
+                if math.dist(p.way, d) * self.R < 190.0:
+                    p.hull = max(0.2, p.hull - n * 0.5)
+
+    def fought(self, p, far=400.0):
+        """How much of a battlefield a place is: 0 to 1."""
+        d, now = unit(p), self.u.time
+        return min(1.0, sum(q[3] * math.exp((q[4] - now) / COOLS) for q in self.f.get("fought", {}).get(self.key, ())
+                            if math.dist(q[:3], d) * self.R < far))
+
+    def peace(self, p):
+        """How fast things are built and mended there, for what it would be in peace."""
+        return 1.0 - 0.8 * self.fought(p)
 
     def pit_at(self, d):
         """(which of your pits a direction is in, or None; how deep it is there)."""

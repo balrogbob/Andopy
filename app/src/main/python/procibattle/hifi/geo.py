@@ -278,8 +278,9 @@ class Solid:
         self.grid(np.array(rings), look, nor=np.array(nors), flip=True)
         return self
 
-    def ball(self, radius, look, at=(0.0, 0.0, 0.0), rows=12, sides=20, squash=(1.0, 1.0, 1.0), top=0.0, bottom=180.0):
-        """An ellipsoid, or the part of it between two angles from its top (degrees)."""
+    def ball(self, radius, look, at=(0.0, 0.0, 0.0), rows=12, sides=20, squash=(1.0, 1.0, 1.0), top=0.0, bottom=180.0,
+             matrix=None):
+        """An ellipsoid, or the part of it between two angles from its top (degrees). matrix: 4x4, for it all."""
         t = np.radians(np.linspace(bottom, top, rows + 1))
         a = np.linspace(0, 2 * math.pi, sides + 1)
         n = np.stack([
@@ -288,7 +289,10 @@ class Solid:
             np.sin(t)[:, None] * np.cos(a)
         ], -1)
         q = np.asarray(squash, float)
-        return self.grid(n * q * radius + np.asarray(at, float), look, nor=_unit(n / q))
+        pos, nor = n * q * radius + np.asarray(at, float), _unit(n / q)
+        if matrix is not None:
+            pos, nor = pos @ matrix[:3, :3].T + matrix[:3, 3], nor @ matrix[:3, :3].T
+        return self.grid(pos, look, nor=nor)
 
     def disc(self, radius, look, at=(0.0, 0.0, 0.0), way=(0.0, 1.0, 0.0), sides=24, hole=0.0, open_=1.0):
         m = pointing(at, way)

@@ -22,7 +22,7 @@ from .wild import rock
 
 PIECES = ("floor", "wall", "window", "doorway", "roof", "stair", "lamp", "crate", "bench", "bed", "extractor",
           "planter", "beacon", "turret", "pad", "fire")
-SITES = ("ruin", "camp", "stone", "bones", "lost", "wreck", "nest", "cave", "front")
+SITES = ("ruin", "camp", "stone", "bones", "lost", "wreck", "nest", "cave", "front", "vault")
 BIG = ("big_wall", "big_tower", "big_bay", "big_drill", "big_dome", "big_uplink")
 SMALL = ("crater", "skiff", "relic", "tablet", "clutch", "pod", "probe", "missile", "lifeboat")
 OUT = ("satellite", "mine", "platform")
@@ -465,6 +465,47 @@ def _front(s, k, r):
             matrix=m)
     s.box((2.0, 0.8, 2.4), burnt, 0.14, (0.5, 1.8, -0.3), (0.72, 0.8), matrix=m @ place((0, 0, 0), yaw=24, roll=8))
     s.tube([(m @ (0.9, 1.9, 0.8, 1))[:3], (m @ (1.6, 1.4, 3.6, 1))[:3]], 0.12, burnt, 12)
+
+
+def _vault(s, k, r):
+    """A hall sunk in the ground with its roof gone, a cradle in the middle, and a ramp down."""
+    wall, dark = ("concrete", (0.30, 0.31, 0.33)), ("plating", (0.075, 0.08, 0.10))
+    bone, red = ("paint", (0.66, 0.64, 0.60)), ("lit", (1.0, 0.28, 0.48), 1.6)
+    s.lathe([(0, 0.06), (19.5, 0.06), (20.0, 0.0)], ("plating", (0.17, 0.18, 0.20)), 12, None, 5.0)
+    for i in range(12):
+        if i == 0:  # (the way in)
+            continue
+        m = place(yaw=i * 30)
+        high = r.uniform(5.5, 11.0) if i % 3 else 13.0
+        s.box((10.0, high, 1.6), wall, 0.2, (0, high / 2 - 0.5, 20.4), (1, 0.7), (0, 0.3), m)
+        s.box((8.2, 0.5, 0.4), dark, 0.08, (0, 2.6, 19.45), matrix=m)
+        s.box((7.6, 0.07, 0.1), red, 0, (0, 2.6, 19.22), matrix=m)
+        s.box((1.5, high + 2.4, 2.6), dark, 0.18, (5.4, high / 2 + 0.6, 20.0), (0.8, 0.6), (0, 0.5), matrix=m)
+        for _ in range(2):  # what's come down
+            a, q = math.radians(i * 30 + r.uniform(-14, 14)), r.uniform(13, 18)
+            _stone_of(s, r, r.uniform(0.5, 1.4), (math.sin(a) * q, 0.2, math.cos(a) * q))
+    for i in range(3):  # rings in the floor
+        w = 6.0 + 3.6 * i
+        s.lathe([(w, 0.05), (w + 0.1, 0.13), (w + 0.45, 0.13), (w + 0.55, 0.05)], bone if i % 2 else dark, 48)
+    s.lathe([(5.6, 0.10), (5.7, 0.14), (5.8, 0.10)], red, 48)
+    for i in range(4):  # the cradle's four arms, open now
+        m = place(yaw=45 + i * 90)
+        s.tube([(m @ (0, 0, 9.4, 1))[:3], (m @ (0, 6.5, 9.0, 1))[:3], (m @ (0, 11.5, 7.0, 1))[:3],
+                (m @ (0, 13.6, 4.6, 1))[:3]], [0.75, 0.62, 0.46, 0.2], dark, 14)
+        for y, z in ((3.0, 9.25), (6.5, 9.0), (10.0, 7.7)):
+            s.ball(0.72, bone, (m @ (0, y, z, 1))[:3], 10, 14)
+        s.tube([(m @ (0.5, 0.3, 9.6, 1))[:3], (m @ (1.0, 5.0, 9.6, 1))[:3], (m @ (0.3, 11.0, 7.5, 1))[:3]], 0.12,
+               ("rubber", (0.20, 0.055, 0.075)), 8)
+        s.box((1.9, 1.0, 1.9), wall, 0.12, (0, 0.4, 9.4), (0.8, 0.8), matrix=m)
+    for i in range(5):  # what they grew them in: some whole, one with somebody's work still lit
+        a = math.radians(70 + i * 50)
+        at = (math.sin(a) * 14.6, 0, math.cos(a) * 14.6)
+        s.lathe([(1.25, 0), (1.35, 0.1), (1.35, 0.7), (1.05, 0.95), (0, 0.95)], dark, 24, place(at))
+        if i != 2:
+            s.lathe([(0.98, 0.9), (0.98, 3.4)], ("glass", (0.30, 0.12, 0.17)), 24, place(at))
+        s.lathe([(1.2, 3.3), (1.3, 3.4), (1.2, 4.0), (0, 4.1)] if i != 2 else [(0.7, 0.94), (0.72, 1.0), (0, 1.02)],
+                bone, 24, place(at))
+        s.tube([(at[0], 1.0, at[2]), (at[0], 3.2 if i != 2 else 1.3, at[2])], 0.10, red, 8)
 
 
 def _crater(s, k, r):

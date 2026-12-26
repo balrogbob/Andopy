@@ -120,6 +120,7 @@ def facing(ahead, up=(0.0, 1.0, 0.0)):
 
 # ------------------------------------------------------------------------------------------------- worlds
 
+HOUR, DAY = 150.0, 3600.0  # seconds: an hour and a day of a ship's clock, wherever she is
 SHRINK = 12.0  # how many times too small a planet is on the chart
 LO, HI = 18000.0, 3.4e7  # under LO a planet has its true size, over HI the chart's
 STATIONS = 9.0e5  # no station's lower than this over a planet (m)
@@ -375,7 +376,14 @@ def _own(kind):
 # ships there's only one of: nobody builds them, and they've no prototypes (the Marauder: procibattle.storming)
 UNIQUE = {
     "marauder": dict(size="M", mass=330, long=56, push=(30, 21, 18), agile=1.15, turn=0.75, fast=270, boost=2.0,
-                     stride=2.6e6, lands=True, hull=3400, shield=2400)
+                     stride=2.6e6, lands=True, hull=3400, shield=2400),
+    # mechs as long as ships, from their feet up, and what carries them (procibattle.colossus)
+    "colossus": dict(size="L", mass=5.2e4, long=262, push=(24, 20, 18), agile=0.5, turn=0.55, fast=210, boost=1.8,
+                     stride=1.0, lands=False, hull=56000, shield=18000),
+    "bearer": dict(size="XL", mass=2.2e5, long=640, push=(8, 5, 4.5), agile=0.08, turn=0.11, fast=170, boost=1.5,
+                   stride=2.2e6, lands=False, hull=70000, shield=52000),
+    "chimera": dict(size="M", mass=6200, long=109, push=(56, 44, 40), agile=1.5, turn=1.0, fast=360, boost=2.3,
+                    stride=3.2e6, lands=True, hull=48000, shield=36000)
 }
 CLASSES = Rows(CLASSES, _own, UNIQUE)
 

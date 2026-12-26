@@ -45,7 +45,8 @@ HABITS = {
     "scout": "Scout"
 }
 WAR = ("interceptor", "fighter", "bomber", "corvette", "gunship", "frigate", "destroyer", "cruiser", "battleship",
-       "dreadnought", "carrier", "supercarrier", "marauder")
+       "dreadnought", "carrier", "supercarrier", "marauder",
+       "colossus", "chimera")
 
 
 @dataclass
@@ -135,6 +136,20 @@ class Holdings:
             return sorted(out, key=key)
 
         return sift(list(spots.values()) + top)
+
+    def machines(self, system=None, text=""):
+        """[(a mech of yours, which system it's in, where in a few words)], by name."""
+        out = []
+        for q in self.mechs:
+            c = self.craft(q["ship"]) if q["ship"] else None
+            if q["kind"] == "giant" or c is None and not q["at"]:  # (that one's a ship)
+                continue
+            s = self.system_of(c) if c is not None else q["at"][0]
+            where = f"aboard the {c.name}" if c is not None else f"on {self.systems[s].bodies[q['at'][1]]['name']}"
+            if system in (None, s) and text.strip().lower() in f"{q['name']} {q['kind']} {where} " \
+                    f"{self.systems[s].name}".lower():
+                out.append((q, s, where))
+        return sorted(out, key=lambda o: o[0]["name"])
 
     def doing(self, c):
         """What a ship of yours is about, in a few words."""
@@ -559,7 +574,7 @@ class Holdings:
                 self._spent(p)
                 self.say(f"{p.name} is used up." if p.was == "mines" else f"{p.name} has been destroyed.")
             elif p.kind == "platform":
-                p.hull = min(1.0, p.hull + dt / 900.0)
+                p.hull = min(1.0, p.hull + dt / 900.0 * self.peace(p))
 
     @staticmethod
     def _spent(p):

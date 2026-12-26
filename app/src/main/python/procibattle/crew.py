@@ -38,7 +38,8 @@ PATIENCE = 3  # paydays missed before they walk off
 # berths for crew (yours is one of them) and bunks for marines
 BERTHS = {
     "scout": (1, 0), "interceptor": (1, 0), "shuttle": (2, 2), "fighter": (1, 0), "bomber": (2, 0), "courier": (3, 2),
-    "corvette": (8, 6), "gunship": (12, 12), "marauder": (10, 30), "freighter": (8, 4), "miner": (8, 4),
+    "corvette": (8, 6), "gunship": (12, 12), "marauder": (10, 30), "colossus": (6, 0),
+    "chimera": (4, 0), "bearer": (90, 20), "freighter": (8, 4), "miner": (8, 4),
     "frigate": (40, 30),
     "destroyer": (90, 60), "hauler": (30, 10), "cruiser": (180, 120), "carrier": (260, 160),
     "constructor": (140, 30), "supercarrier": (420, 300), "dreadnought": (500, 240)

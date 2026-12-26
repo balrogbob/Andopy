@@ -15,7 +15,7 @@ import random
 from . import deepspace as ds
 from .mechs import Shell
 
-add, sub, mul, unit = ds.add, ds.sub, ds.mul, ds.unit
+add, sub, mul, dot, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.unit, ds.size
 SHIPS = {  # by size: shells in a salvo, what each does, how wide it bursts, how far they stray, seconds to the next
     "S": (2, 160.0, 7.0, 7.0, 9.0),
     "M": (3, 420.0, 12.0, 13.0, 12.0),
@@ -44,6 +44,33 @@ def over(sc, body):
                 m.craft or sc.u.hostile("you", m.side) and m.ship.spec["size"] not in "SM"):
             out.append(dict(id=m.id, name=m.name, side="you" if m.craft else m.side, size=m.ship.spec["size"]))
     return out
+
+
+def where(sc, land, at):
+    """Where something on a Scene's chart is for somebody on the ground: a place in the planet's own axes."""
+    b = sc.space.bodies[land.body + 1]
+    n, h = b.up(at)
+    return mul(b.inside(n), land.R + h)
+
+
+def skyward(sc, land, a, way, kills=True):
+    """What a shot from the ground straight up at `way` meets: a mover of the Scene, "you" (your own ship), or None.
+    kills: and it's the end of it, whatever it was."""
+    best, hit = 4.0e5, None
+    some = [("you", sc.ship)] if not (sc.docked or sc.ship.landed) else []
+    for m, ship in some + [(m, m.ship) for m in sc.movers.values() if m.host < 0]:
+        v = sub(where(sc, land, ship.at), a)
+        d = size(v)
+        if d < best and dot(v, way) > 0:
+            off = size(sub(v, mul(way, dot(v, way))))
+            if off < max(ship.spec["long"] * 0.42, d * 0.0035):
+                best, hit = d, m
+    if hit is not None and kills:
+        if hit == "you":
+            sc.hurt_you(1.0e9)
+        else:
+            sc.hurt(hit, 1.0e9)
+    return hit
 
 
 class Barrage:

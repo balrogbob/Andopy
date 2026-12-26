@@ -15,6 +15,7 @@ from andopy_gui import hud, imgui, rumble
 from andopy_gui.maker import cosmos_menu
 from procibattle import barrage as B
 from procibattle import deepspace as ds
+from procibattle import genome
 from procibattle import mechs as R
 from procibattle import outland as O
 from procibattle.hifi.geo import place
@@ -28,15 +29,16 @@ LIGHT = {  # what a weapon's fire looks like: its colour, and how thick
     "repeater": ((1.0, 0.75, 0.35), 0.05), "cannon": ((1.0, 0.7, 0.35), 0.16), "lance": ((0.45, 0.8, 1.3), 0.10),
     "missiles": ((1.0, 0.65, 0.3), 0.14), "thrower": ((1.2, 0.5, 0.12), 0.10), "naval gun": ((1.0, 0.8, 0.45), 0.34),
     "naval lance": ((0.6, 0.9, 1.6), 0.28), "naval missiles": ((1.0, 0.7, 0.35), 0.26),
-    "orbital": ((1.3, 0.85, 0.45), 0.9)
+    "orbital": ((1.3, 0.85, 0.45), 0.9), "great beam": ((1.5, 0.45, 0.75), 1.5)
 }
 HEARD = {"repeater": ("mg_burst", 0.30, 1.25), "cannon": ("cannon", 0.5, 1.25), "lance": ("ray", 0.4, 1.1),
          "missiles": ("missile_launch", 0.35, 1.2), "thrower": ("steam_hiss", 0.16, 0.7),
          "naval gun": ("cannon", 0.7, 0.75),
          "naval lance": ("ray", 0.6, 0.7), "naval missiles": ("missile_launch", 0.5, 0.8)}
 MOUNTS = {"shoulder.l": "Left shoulder", "shoulder.r": "Right shoulder", "chest": "Chest", "arm.r": "Arm",
-          "hand.r": "Hand", "turret": "Turret", "roof": "Roof"}
-KIND = {"light": "Light mech", "heavy": "Heavy mech", "tank": "Tank", "builder": "Builder"}
+          "hand.r": "Right hand", "hand.l": "Left hand", "turret": "Turret", "roof": "Roof"}
+KIND = {"light": "Light mech", "heavy": "Heavy mech", "tank": "Tank", "builder": "Builder",
+        "colossus": "Colossus", "giant": "Space mech"}
 BUILD = list(R.WORKS)
 SCARS = 60  # how many holes are kept
 
@@ -77,7 +79,7 @@ class Machinery:
 
     # ------------------------------------------------------------------ one of them
     def mech_model(self, kind, who, much):
-        return self.store.best(("mech", kind, who, 1), much, 3.0)
+        return self.store.best(("mech", "colossus" if kind == "giant" else kind, who, 1), much, 3.0)
 
     @staticmethod
     def _under_foot(land, M, made, p, up):
@@ -93,16 +95,20 @@ class Machinery:
         """(phase, stride) for so many of the rules' steps: its feet don't slide."""
         return step, min(1.25, s.tall * 0.55 / made.gait * made.scale) * min(1.0, abs(speed) / 0.8)
 
-    def _armed(self, made, M, pose, arms, kick, who, light, far, seen=None):
+    def _armed(self, made, M, pose, arms, kick, who, light, far, seen=None, lost=()):
         """What's on its mounts."""
         for mount, w in arms.items():
-            if mount not in made.mounts or not w or far > 420:
+            if genome.HOLDS.get(mount) in lost:
+                continue
+            if mount not in made.mounts or not w or far > 420 * made.scale:
                 continue
             small = light and mount != "turret"
             m = self.store.get(("mech gun", w, who, small), 3.5)
             if m is None or "body" not in m.things:
                 continue
             G = M @ made.at(pose, mount)
+            if made.scale > 1.5:
+                G = G @ np.diag([made.scale, made.scale, made.scale, 1.0])
             self.outs.append((m.things["body"], G @ place((0, 0, -0.22 * kick.get(mount, 0.0)))))
             if seen is not None:
                 seen[mount] = (G @ np.array([0, 0.1, 1.5 if small else 2.8, 1.0]))[:3]
@@ -122,6 +128,7 @@ class Machinery:
     def _flames(self, made, M, pose, hard=1.0):
         """Out of its jets."""
         for bone, at, way, r in made.jets:
+            r = r * made.scale
             a = (M @ np.array([*made.spot(pose, made.names[bone], at), 1.0]))[:3]
             w = unit(tuple(M[:3, :3] @ pose[bone][:, :3] @ np.asarray(way, float)))
             k = hard * (0.9 + 0.1 * math.sin(self.time * 50 + at[0]))
@@ -139,7 +146,7 @@ class Machinery:
 
     def _mech_mob(self, land, m, stand, eye, far):
         """Somebody's (or one of yours that you're not in)."""
-        if far > 1500:
+        if far > max(1500, m.size * 40):
             return
         k = m.look
         s = R.spec(k["mech"], k["who"])
@@ -152,6 +159,7 @@ class Machinery:
         M = stand(add(m.p, up, m.lift), m.way, d)
         phase, stride = self._gait(made, s, k["step"], 0.0 if down else m.speed)
         rest = bool(k.get("empty")) or down
+        lost = k.get("lost", ())
         ground = None
         if far < 90 and not m.lift and made.spec["legs"] not in ("tracks", "four"):
             side = unit(cross(up, m.way))
@@ -162,11 +170,16 @@ class Machinery:
                          min(1.0, m.lift / 2.0), min(1.0, m.down / 1.5) if down else 0.0,
                          0.0 if rest else 1.0 if m.mode == "fight" else 0.4, k["kick"], k.get("blow") or 0.0,
                          ground=ground,
-                         time=self.time + m.seed)
+                         time=self.time + m.seed, lost=lost)
         burn = (1.0, 0.85, 0.6, 0.55) if self.quiet.get(("mob", m.id), 0) > self.time else None
         row = q.things["body"], M, pose
         self.outs.append(row + ({"burn": burn}, ) if burn else row)
-        self._armed(made, M, pose, k["arms"], k["kick"], k["who"], k["mech"] != "heavy", far)
+        self._armed(made, M, pose, k["arms"], k["kick"], k["who"], k["mech"] in ("light", "tank"), far, lost=lost)
+        if k["who"] == "genome" and down:
+            if random.random() < 0.2:
+                self.dirt.one(add(m.p, up, m.size * 0.2), add(mul(up, 1.2), [random.gauss(0, 0.8) for _ in range(3)]),
+                              (1.2, 0.35, 0.6), 0.08, 1.4, 0.2)
+            return
         if s.gift == "domes":
             self._domes(made, M, pose, not down and land.u.time < k.get("up", -99.0) + 6.0, k["mech"])
         if m.lift > 0.3 and not down:
@@ -211,7 +224,7 @@ class Machinery:
                          max(game.sunk, 0.6 * (land.dropping and off < 40)),
                          high, 0.0, 1.0, land.kicks, land.swing, 1.0 if land.gliding else 0.0, lean,
                          1.0 if game.acts.get("dig") and q["kind"] == "builder" or land.raising else 0.0, ground,
-                         self.time)
+                         self.time, min(1.0, land.gun * 2.0), q.get("lost", ()))
         self.driven = (self.time, land.p, land.pitch, id(land.mech)), m, pose, P
         return m, pose, P
 
@@ -237,7 +250,7 @@ class Machinery:
         M[:3, 3] = T[:3, :3] @ (P[:3, 3] - eye) * scale
         burn = (1.0, 0.8, 0.6, 0.4) if self.quiet.get("mech", 0) > self.time else None
         if land.dropping:
-            burn = (1.0, 0.45, 0.15, 0.75)
+            burn = (1.0, 0.45, 0.15, 0.75 if made.scale < 5 else 0.3)
         shown = pose
         if game.view == "eyes" and q["kind"] != "tank":  # (you're in its chest: that and its head would be in the way)
             shown = pose.copy()
@@ -250,8 +263,21 @@ class Machinery:
         row = m.things["body"], M, shown
         self.outs.append(row + (more, ) if more else row)
         self.muzzles = {}
-        light = q["kind"] != "heavy"
-        self._armed(made, M, pose, q["arms"], land.kicks, q["who"], light, 0.0, self.muzzles)
+        light = q["kind"] in ("light", "tank")
+        self._armed(made, M, pose, q["arms"], land.kicks, q["who"], light, 0.0, self.muzzles, q.get("lost", ()))
+        if "beam" in made.mounts and "beam" not in q.get("lost", ()):
+            a = (M @ made.at(pose, "beam") @ np.array([0, 0, 0.6, 1.0]))[:3]
+            self.muzzles["beam"] = a
+            if land.gun > 0.25:  # filling
+                k = land.gun
+                flicker = 0.8 + 0.2 * math.sin(self.time * 60)
+                self.glow.dot(tuple(a), 0.5 + 2.2 * k, mul((1.5, 0.45, 0.75), k * flicker))
+                for _ in range(3):
+                    v = [random.gauss(0, 2.2) for _ in range(3)]
+                    self.glow.streak(add(tuple(a), v), add(tuple(a), v, 0.6), 0.05, mul((1.5, 0.45, 0.75), k))
+        if land.guarded > 0:
+            self._globe((M @ np.array([0, made.height * 0.5, 0, 1.0]))[:3], made.height * 0.66,
+                        mul((1.0, 0.3, 0.55), 0.55 * land.guarded), 7)
         back = T[:3, :3].T / scale
         self.muzzles = {k: tuple(map(float, back @ p + eye)) for k, p in self.muzzles.items()}
         if s.gift == "domes":
@@ -367,7 +393,9 @@ class Drivers:
     def can_mech(self, what):
         """Whether the mech you're in has a use for a key: what HELP says it does."""
         s, L = R.spec(self.mech_on()["kind"], self.mech_on()["who"]), self.land
-        return {"jets": s.kind == "light", "arms": bool(s.mounts), "shoulders": bool(s.mounts),
+        return {"jets": s.kind in ("light", "giant") or s.gift == "leap", "arms": bool(s.mounts),
+                "shoulders": bool(s.mounts) and s.gift not in ("leap", "ship"),
+                "great beam": s.gift == "leap", "arm cannon": s.gift == "ship",
                 "strike": s.kind != "tank",
                 "build": s.kind == "builder", "your ship fires": bool(L.yours_over())}.get(what, True)
 
@@ -415,7 +443,9 @@ class Drivers:
                  dig=second, scan=c.tap("q") or "e" in self.hits)
         self.near = None
         if c.tap("e", "f") or "i" in self.hits:
-            if L.on and L.speed < 6:
+            if L.on and q["kind"] == "giant" and L.speed < 6:
+                self._dim(lambda: self._walk_off(True))
+            elif L.on and L.speed < 6:
                 L.get_off()
                 self.raise_kind = None
                 self.sound("lever", 0.35, 0.8)
@@ -446,12 +476,55 @@ class Drivers:
     def _mech_event(self, e):
         """For _foot_events: whether it was one of these."""
         L, u, pic, k = self.land, self.u, self.pic, e[0]
+        if self._giant_event(e):
+            return True
+        if k == "beam" and e[3] == "great beam":
+            a = pic.muzzles.get("beam", e[1])
+            c, r = LIGHT["great beam"]
+            pic.beam(a, e[2], "great beam", 1.1)
+            pic.beams.append([a, a, mul(c, 1.5), 7.0, 0.3, 0.3])
+            self.shake, self.kick = 1.6, 1.0
+            self.sound("thunder", 0.8, 0.7)
+            self.sound("ray", 0.7, 0.4)
+            rumble.pulse(0.8, 1.0)
+            return True
+        if k == "great beam":
+            hit = B.skyward(self.sc, L, e[1], e[2])
+            if hit is None:
+                self.note("Nothing up there was in the way of that", False)
+                return True
+            ship = self.sc.ship if hit == "you" else hit.ship
+            p = B.where(self.sc, L, ship.at)
+            r = max(ship.spec["long"], math.dist(p, L.p) * 0.012)
+            pic.beams += [[p, p, (1.6, 0.8, 0.9), r * 1.6, 2.4, 2.4], [p, p, (1.4, 0.7, 0.3), r * 3.0, 0.8, 0.8]]
+            self.sound("thunder_far", 0.7, 0.6)
+            if hit == "you":
+                self.note(f"That was the {u.ship.name}. She's hardly holding together", False)
+            else:
+                self.note(f"The {hit.name} is gone")
+                self.kill = 1.0
+                self.did("skyshot")
+            return True
+        if k == "part":
+            p = e[2]
+            pic.blast(p, 3.0, L.up, "dome")
+            pic.dirt.burst(p, 12, 7.0, (0.10, 0.10, 0.12), 0.35, 1.8, mul(L.up, 5.0))
+            self.shake = max(self.shake, 0.7)
+            self.sound("explosion", 0.4, 1.2)
+            return True
+        if k == "disabled":
+            if e[2]:
+                self.view, self.shake = "eyes" if self.view == "eyes" else "chase", 1.4
+            self.note(f"The {e[1]['name']} is down, not gone. Leave it be for a day, and it's whole again", False)
+            self.sound("unit_lost", 0.5)
+            return True
         if k in ("beam", "shot", "fired"):
             what = e[3]
             if what not in R.WEAPONS:
                 return False
             a, b = e[1], e[2]
-            mine = L.mech is not None and math.dist(a, L.p) < 14 and (
+            mine = L.mech is not None and math.dist(a, L.p) < 14 + R.spec(L.mech["kind"],
+                                                                          L.mech["who"]).tall * 1.3 and (
                 k == "fired" and e[4] == 0 or k != "fired" and L.kicks and max(L.kicks.values()) > 0.98)
             if mine:
                 mount = next((i for i, w in L.mech["arms"].items() if w == what and L.kicks.get(i, 0) > 0.98), None)
@@ -498,7 +571,7 @@ class Drivers:
             rumble.pulse(0.1, min(1.0, 0.2 + e[2] * 6))
         elif k in ("tread", "stomp"):
             p, tall = e[1], e[2]
-            self.sound("stomp", (0.16 if k == "tread" else 0.5) * tall / 8, 1.5 - tall * 0.06)
+            self.sound("stomp", min(0.7, (0.16 if k == "tread" else 0.5) * tall / 8), max(0.5, 1.5 - tall * 0.06))
             if tall > 7 or k == "stomp":
                 self.shake = max(self.shake, 0.10 if k == "tread" else 0.5)
                 pic.dirt.burst(p, 8 if k == "tread" else 24, tall * 0.6, (0.17, 0.15, 0.12), tall * 0.06, 1.0,
@@ -507,11 +580,15 @@ class Drivers:
                 self.sunk = 0.9
         elif k == "crater":
             self.sunk, self.shake = 1.0, 1.6
-            pic.blast(e[1], 16.0, L.up)
-            pic.scar(L, L.up, e[2] * 0.36)
+            pic.blast(e[1], 16.0 if e[2] < 40 else 60.0, L.up)
+            if not e[3]:  # (or else there's a real one)
+                pic.scar(L, L.up, e[2] * 0.36)
             self.sound("explosion", 0.8, 0.6)
             rumble.pulse(0.6, 1.0)
             self.did("drop")
+        elif k == "burnt":
+            if not e[3]:
+                pic.scar(L, unit(e[1]), e[2] * 0.36)
         elif k == "drop":
             self.sound("thunder", 0.5, 0.8)
             self.say(f"The {e[1]['name']} is away: hold on", 3.0)
@@ -521,6 +598,12 @@ class Drivers:
             self.shake = max(self.shake, 0.3 if math.dist(e[1], L.p) < 30 else 0.0)
         elif k == "stolen":
             _, q, side = e
+            if q["who"] == "genome":
+                self.note(f"The {q['name']}. Genome Corp never made another, and nobody's ever destroyed one")
+                self.sound("quest_complete", 0.5, 0.9)
+                self.did("genome")
+                self.did("mech")
+                return True
             self.note(f"The {q['name']} is yours now. {FACTIONS[side]['name'] if side in FACTIONS
                                                        else 'Somebody'} won't like it")
             self.sound("level_up", 0.35, 0.8)
@@ -580,14 +663,23 @@ class Drivers:
         w, h, L = f.width, f.height, self.land
         q = L.mech
         s = R.spec(q["kind"], q["who"])
-        y = h - 78 * k if not self.ctl.touch else 6 * k
+        ours = q["who"] == "genome"
+        y = h - (78 if not ours or q["kind"] == "light" else 93) * k if not self.ctl.touch else 6 * k
         x = 16 * k if not self.ctl.touch else w * 0.38
         hud.text(dl, (x, y - 18 * k if not self.ctl.touch else y + 46 * k), GOLD,
                  f"{q['name']}, {KIND[q['kind']].lower()}", 13 * k)
         rows = [("Armour", q["health"], GREEN if q["health"] > 0.35 else RED),
                 ("Power", L.capacitor, (230, 170, 255) if L.capacitor > 0.2 or self.t % 0.5 < 0.3 else RED),
                 ("You", L.f["health"] / 100, (120, 230, 170))]
-        if q["kind"] in ("tank", "builder") or s.kind == "heavy" and s.gift != "domes":
+        if q["who"] == "genome":
+            rows[1] = ("Jets", L.capacitor, (255, 130, 190))
+            if q["kind"] == "light":
+                del rows[1]
+            else:
+                rows.insert(1, ("Shields", q.get("guard", 1.0), BLUE))
+            if q["kind"] == "giant":
+                del rows[2]
+        elif q["kind"] in ("tank", "builder", "colossus") or s.kind == "heavy" and s.gift != "domes":
             del rows[1]
         for label, v, c in rows:
             self.bar(dl, x, y, 130 * k, v, c, label, k)
@@ -608,7 +700,21 @@ class Drivers:
             if what in R.AGAIN:
                 text += f"  {L.loads.get(mount, R.AGAIN[what][0])}"
             long = wait > 1.2 / R.WEAPONS[what][2]
+            if genome.HOLDS.get(mount) in q.get("lost", ()):
+                line(f"{R.WEAPONS[what][0]}: shot off", RED, yy - i * 16 * k)
+                continue
             line(f"{text}   {wait:.0f} s" if long else text, DIM if long else WHITE, yy - i * 16 * k)
+        self._hud_giant(q, line, yy - len(q["arms"]) * 16 * k, k)
+        if s.gift == "leap":
+            t, hue = genome.gun_in(self.u, q), (255, 130, 190)
+            line("Great beam: shot off" if "beam" in q.get("lost", ()) else
+                 f"Great beam   {t / ds.HOUR:.0f} h" if t else "Great beam: hold to charge", DIM if t else hue,
+                 yy - len(q["arms"]) * 16 * k)
+            if L.gun > 0:
+                x0, r = w / 2, 60 * k
+                dl.add_rect_filled((x0 - r, h / 2 + 34 * k), (x0 + r, h / 2 + 39 * k), hud.col((0, 0, 0), 0.5), 3)
+                dl.add_rect_filled((x0 - r, h / 2 + 34 * k), (x0 - r + 2 * r * L.gun, h / 2 + 39 * k), hud.col(hue), 3)
+            self._hud_overhead(dl, f, k)
         if q["kind"] == "builder":
             kind = self.raise_kind
             if kind:
@@ -621,11 +727,13 @@ class Drivers:
             elif L.raising:
                 r = L.raising
                 line(f"{R.WORKS[r['kind']][0]}: {r['done'] * 100:.0f}%", GOLD, yy)
+                if L.peace(L.work_at(r)) < 0.85:
+                    line("Slow going, so soon after a battle here", RED, yy - 16 * k)
         off = size(L.p) - L.R - L.high(L.up)
         if off > 12:
             up = dot(L.vel, L.up)
             line(f"{off:,.0f} m up   {up:+.0f} m/s".replace(",", " "), RED if up < -30 and off < -up * 4 else BLUE,
-                 yy - (len(q["arms"]) + 0.6) * 16 * k)
+                 yy - (len(q["arms"]) + 0.6 + (s.gift == "leap") + 2 * (q["kind"] in R.MIGHT)) * 16 * k)
             if q["kind"] == "light" and off > L.edge() * 0.85:
                 self.did("edge")
         # which way its legs go
@@ -643,6 +751,32 @@ class Drivers:
         elif L.on and L.speed < 1.0 and L.calm > 6:
             self.prompt(dl, f"{self.press('e', 'E', 'USE')}: climb out" + (
                 f"      {self.press('b', 'B', 'BUILD')}: what to build" if q["kind"] == "builder" else ""), k, DIM)
+
+    def _hud_overhead(self, dl, f, k):
+        """The ships that are up there, for something that can reach them."""
+        L, on = self.land, self.pic.on
+        if on is None or L.pitch < 0.12 or L.cave is not None:
+            return
+        T, eye, _ = on
+        some = [("you", self.sc.ship, self.u.ship.name, GREEN)] if not (self.sc.docked or self.sc.ship.landed) else []
+        for m in self.sc.movers.values():
+            if m.host < 0 and m.ship.kind in ds.CLASSES and m.ship.spec["size"] not in "SM" or m.craft and m.host < 0:
+                some.append((m, m.ship, m.name, GREEN if m.craft else RED if self.u.hostile("you", m.side) else DIM))
+        hit = B.skyward(self.sc, L, L.eye(), L.aim(), kills=False)
+        for m, ship, name, c in some:
+            p = B.where(self.sc, L, ship.at)
+            v = sub(p, L.p)
+            far = size(v)
+            if far > 4.0e5 or dot(v, L.up) < 0.05 * far:
+                continue
+            q = tuple(map(float, T[:3, :3] @ (np.asarray(p) - eye)))
+            x, y, ok = self.spot(f, q)
+            if not ok or not (0 < x < f.width and 0 < y < f.height):
+                continue
+            r = max(3.0, 5.0 if m is hit else 0) * k
+            dl.add_circle((x, y), r, hud.col(GOLD if m is hit else c), 0, 2.0)
+            hud.text(dl, (x, y + r + 9 * k), GOLD if m is hit else c, f"{name}  {far / 1000:.0f} km", 12 * k,
+                     centre=True)
 
     def _hud_support(self, dl, f, k):
         """What's over you."""
@@ -714,7 +848,7 @@ class Drivers:
         self.view = "eyes" if self.view in ("cockpit", "eyes") else "chase"
         L.go_to(way)
         L.vel, L.pitch = ZERO, 0.0
-        if q is not None and q["kind"] == "heavy":
+        if q is not None and q["kind"] in ("heavy", "colossus"):
             L.drop(q, way)
         elif q is not None:
             L.set_down_mech(q, way)
@@ -775,11 +909,20 @@ class Drivers:
                     L.fire_at_will(on)
                     self.sound("ui_confirm", 0.3)
                 imgui.text_disabled("Her shells don't know you from anybody else.")
+        self._page_giants()
         self._armour_line()
+        told = u.vault_lines()
+        if told:
+            cosmos_menu.big("What's said about Genome Corp")
+            for text in told:
+                imgui.text_wrapped(text + ".")
+            v = u.vault_at()
+            if len(told) >= genome.CLUES and v[1] == u.you.system and imgui.button("Set a course for the vault"):
+                self.set_course(("way", v[1], v[2], v[3]), "the Genome Corp vault")
         cosmos_menu.big("Yours")
         if not u.mechs:
             imgui.text_disabled("None. They're sold in towns, and at yards; or take one somebody's left standing.")
-        for q in list(u.mechs):
+        for q in [q for q in u.mechs if q["kind"] != "giant"]:
             imgui.push_id(q["id"])
             self._mech_line(q, L, i)
             imgui.pop_id()
@@ -832,6 +975,10 @@ class Drivers:
         imgui.same_line()
         imgui.text_disabled(f"plates {a['plate'] * 100:.0f}%")
 
+    @staticmethod
+    def _mech_kind(q):
+        return KIND[q["kind"]].lower()
+
     def _mech_line(self, q, L, i):
         u = self.u
         s = R.spec(q["kind"], q["who"])
@@ -847,6 +994,13 @@ class Drivers:
         imgui.same_line()
         imgui.text_disabled(where)
         imgui.text_disabled(s.about + ("" if not q["stolen"] else ". Stolen"))
+        ours = q["who"] == "genome"
+        if q.get("ends"):
+            t = max(0, int(q["ends"] - u.time))
+            imgui.text_disabled(f"It holds for {t // 60}:{t % 60:02} more")
+        if ours and (q["health"] < 1.0 or q.get("lost")):
+            imgui.text_disabled(f"Left alone, it's whole again in {genome.back_in(u, q) / ds.HOUR:.0f} hours. "
+                                "Nobody can mend it.")
         # sending it about
         ship = u.ship
         if c is ship and L is None and i is not None:
@@ -886,7 +1040,8 @@ class Drivers:
         bay = here and any(w["kind"] == "bay" and w["done"] >= 1 and math.dist(L.work_at(w),
                                                                                mul(tuple(q["at"][2:]), L.R)) < 60
                            for w in L.works_here())
-        if q["health"] < 0.995 and (shop or bay or c is not None):
+        ours = ours or q["kind"] == "colossus"  # (nor is that one)
+        if q["health"] < 0.995 and not ours and (shop or bay or c is not None):
             cost = u.mend_mech(q, False)
             cosmos_menu.off(cost <= u.you.money)
             if imgui.small_button(f"Mend it: {cosmos_menu.credits(cost)}"):
@@ -897,7 +1052,7 @@ class Drivers:
                 self.sound("anvil", 0.35)
             imgui.end_disabled()
             imgui.same_line()
-        if shop and not driving and imgui.small_button("Sell it"):
+        if shop and not driving and not ours and imgui.small_button("Sell it"):
             got = u.sell_mech(q, p)
             if L is not None:
                 L._mechs_about()

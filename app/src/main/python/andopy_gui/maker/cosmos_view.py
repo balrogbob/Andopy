@@ -22,9 +22,10 @@ from andopy_gui import gl
 from andopy_gui.gl import gles as g
 from andopy_gui.maker import cosmos_art, hifi_view, planet_view, texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix, turn_y
+from andopy_gui.maker.cosmos_giant import Giantry
 from andopy_gui.maker.cosmos_mech import Machinery
 from procibattle import deepspace as ds
-from procibattle import bailing, holdings, outland, skirmish, space, underground
+from procibattle import bailing, colossus, holdings, outland, skirmish, space, underground
 from procibattle.hifi.geo import place, pointing
 from procibattle.deepspace import spec_of
 from procibattle.universe import FACTIONS, STAR_COLOURS
@@ -128,7 +129,7 @@ class Sparks:
         return out
 
 
-class Picture(Machinery):
+class Picture(Machinery, Giantry):
     """See the module doc. detail: 1 for a PC, less for something slower."""
 
     def __init__(self, detail=1.0, store=None):
@@ -309,6 +310,8 @@ class Picture(Machinery):
     def _draw(self, f, game):
         sc, self.game = game.sc, game
         self._space = sc.space
+        for i, v in *self.lands.items(), *((i, b) for i, (_, b) in self.balls.items()):
+            v.body = self.body(i)  # (the same system entered again, in another ship, has a space of its own)
         E, ahead, top, fov = game.eye()
         self.E = E = tuple(map(float, E))
         at = game.eye_at
@@ -516,11 +519,14 @@ class Picture(Machinery):
         return i, pv
 
     # ------------------------------------------------------------------ out in the open
-    def ship_at(self, kind, style, seed, M, far, power=0.0, gear=False, aim=None, burn=None, glow=True, own=False):
+    def ship_at(self, kind, style, seed, M, far, power=0.0, gear=False, aim=None, burn=None, glow=True, own=False,
+                swing=None):
         """Puts a ship in the picture: its matrix, how far off it is, and how hard it's pushing (0 to 1)."""
         spec = spec_of(kind)
         if far > spec["long"] * 1600:
             return None
+        if colossus.stands(kind) and (own or self.much(spec["long"], far) > 0.02):
+            return self._walker(kind, style, M, far, power, gear, swing, burn, own)
         m = self.store.ship(kind, style, seed, 1.0 if own else self.much(spec["long"], far))
         if m is None or "body" not in m.things:
             return None
@@ -571,6 +577,8 @@ class Picture(Machinery):
         s = sc.ship
         if game.mode == "raid" and not sc.stormed:
             return  # (your pod's in the wall)
+        if game.mode == "foot" and game.land.mech is not None and game.land.mech["kind"] == "giant":
+            return  # (she's what you're walking in)
         far = float(np.linalg.norm(M[:3, 3]))
         flying = game.mode in ("fly", "aboard") and not sc.docked and not s.landed
         if game.mode == "aboard" or game.mode == "fly" and game.view == "cockpit" and in_a_room(c):
@@ -587,7 +595,9 @@ class Picture(Machinery):
             burn = (0.5, 0.3, 1.0, 0.8)
         low = s.body is not None and s.height < 6000 and self.pv is not None and \
             s.height - game.under() < 120 and size(s.vel) < 90
-        self.ship_at(c.kind, c.style, c.paint, M, far, power, gear=not flying or low, aim=aim, burn=burn, own=True)
+        self.ship_at(c.kind, c.style, c.paint, M, far, power, gear=not flying or low, aim=aim, burn=burn, own=True,
+                     swing=sc.swings.get(0))
+        self._in_clamps(game, c, M, far)
 
     def shudder(self, m):
         """Something's gone off inside a ship or a station (its Mover): she shakes, and sheds sparks."""
@@ -647,7 +657,9 @@ class Picture(Machinery):
                     continue
                 self.ship_at(m.kind, style[0], style[1], self._shaking(m.id, m.long, matrix(m.ship.q, p)), far,
                              0.0 if m.out else 0.25 + 0.6 * abs(q[2]) + (0.4 if m.ship.stride else 0.0), aim=aim,
-                             burn=burn)
+                             burn=burn, swing=sc.swings.get(m.id))
+                if m.craft and ds.base(m.kind) in colossus.CLAMPS:
+                    self._in_clamps(game, game.u.craft(m.craft), matrix(m.ship.q, p), far)
                 if m.out and random.random() < 0.25:  # (something's loose in her engine room)
                     back = add(sc.rel(m.ship.at), m.ship.ahead, -0.42 * m.long)
                     self.sparks.one(back, m.ship.vel, (0.6, 0.8, 1.0), m.long * 0.012 + 0.4, 0.7, 1.0)

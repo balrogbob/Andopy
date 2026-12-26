@@ -24,12 +24,12 @@ import time
 import numpy as np
 
 from andopy_gui import awards, controls, hud, imgui, procgen, rumble, scene, talk, touch
-from andopy_gui.maker import cosmos_mech, cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view
+from andopy_gui.maker import cosmos_giant, cosmos_mech, cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view
 from andopy_gui.maker import texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix
 from procibattle import deepspace as ds
 from procibattle import outland as O
-from procibattle import mechs, prototypes, skirmish, voices
+from procibattle import colossus, mechs, prototypes, skirmish, voices
 from procibattle.hifi.geo import place
 from procibattle.universe import FACTIONS, GOODS
 
@@ -91,7 +91,8 @@ HELP = {
     "foot": (("W A S D", "walk"), ("Space", "jump, jets"), ("Right button", "cut, dig"), ("Q", "scan"), ("E", "use"),
              ("B", "build"), ("T", "your ship fires"), ("Tab", "pack")),
     "mech": (("W A S D", "walk"), ("Space", "jets"), ("Left button", "arms"), ("Right button", "shoulders"),
-             ("R", "strike"), ("B", "build"), ("T", "your ship fires"), ("E", "climb out"), ("Tab", "pages")),
+             ("Right button", "great beam"), ("Right button", "arm cannon"), ("R", "strike"), ("B", "build"),
+             ("T", "your ship fires"), ("E", "climb out"), ("Tab", "pages")),
     "deck": (("W A S D", "walk"), ("E", "use"), ("Tab", "pages")),
     "suit": (("W A S D R C", "jets"), ("Mouse", "turn"), ("F", "go aboard, or call for help"))
 }
@@ -112,7 +113,7 @@ def far_words(m):
     return f"{m / 1.0e6:.1f} Mm" if m < 1.0e9 else f"{m / 1.0e9:.2f} Gm"
 
 
-class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_menu.Pages):
+class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosmos_menu.Pages):
     """See the module doc. goal: what's to be done, for a corner of the screen."""
     goal = ""
 
@@ -351,7 +352,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_menu.Pages):
 
     def _tall(self):
         made, s = self.hull_of(), self.sc.ship
-        if made is not None and made.foot:
+        if colossus.stands(s.kind):  # (on its feet, and its hull may never be asked for)
+            s.tall = s.spec["long"] * 0.5
+        elif made is not None and made.foot:
             s.tall = -float(made.foot) + 0.02
         return getattr(s, "tall", s.spec["long"] * 0.13 + 0.8)
 
@@ -871,6 +874,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_menu.Pages):
             self.free[0] = math.remainder(self.free[0] + dx, 2 * math.pi)
             self.free[1] = max(-1.2, min(1.2, self.free[1] - dy))
             self.near = None
+            if self._great_ones(dt, z):
+                return
             if rise > 0 or c.tap("space"):
                 self._dim(self._leave)
             elif c.tap("f", "u", "e") or "i" in self.hits:
@@ -1622,6 +1627,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_menu.Pages):
         """What to save."""
         L = self.land
         mode = "foot" if self.mode == "foot" or self.house else "fly"
+        if self.mode == "foot" and L.mech is not None and L.mech["kind"] == "giant":  # (she's where you are)
+            self.u.you.more["ship_way"] = [L.system, L.body, *map(float, L.up)]
+            self.u.ship.hull = max(0.02, L.mech["health"])
         self.u.you.more["game"] = {
             "mode": mode, "landed": bool(self.sc.ship.landed),
             "way": list(L.surface_way()) if mode == "foot" and L is not None else None
@@ -1650,6 +1658,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_menu.Pages):
         sc, u, pic = self.sc, self.u, self.pic
         for e in sc.take():
             k = e[0]
+            if self._giant_event(e):
+                continue
             if k == "fire":
                 m = sc.movers.get(e[3])
                 pic.muzzle(e[1], {"S": 0.3, "M": 0.6}.get(e[2], 1.0), m.side if m else "you")
@@ -1989,6 +1999,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_menu.Pages):
                 u.note("lore", e[1])
                 self._pin()
                 self.did("lore")
+            elif k == "clue":
+                self.reading[1] += f"\n\n{e[1]}."
+                self.did("clue")
             elif k == "rescued":
                 self.said(e[1], "I'd stopped expecting anybody. Thank you.")
                 self.note(f"+{credits(e[2])} credits")
@@ -2216,6 +2229,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_menu.Pages):
         if mine:
             busy = sum(m.mode == "fight" for m in mine)
             lines.append((f"{len(mine)} with you" + f", {busy} fighting" * bool(busy), 12 * k, GREEN))
+        lines += [(text, big * k, colour) for text, big, colour in self._lines_giant()]
         if sc.low:
             lines.append(("Aiming for engines", 12 * k, GOLD))
         wait = sc.gift_wait()
@@ -2249,6 +2263,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_menu.Pages):
             big = p is not None and p.dock
             self.prompt(
                 dl, f"{go}: {'cast off' if big else 'take off'}      {out}: get out      "
+                f"{self._ahead_words()}"
                 f"{self.press('tab', 'Tab', 'MENU')}: {'the market, jobs and yard' if p else 'pages'}", k)
             return
         self._places(dl, f, k)
@@ -2466,6 +2481,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_menu.Pages):
         elif t is not None:
             verb = {"door": "go in", "folk": "talk to", "ship": "board", "bed": "sleep", "skiff": "ride",
                     "mouth": "go down into"}
+            if t != "ship" and t.kind == "mech" and t.name.startswith("leave"):
+                self.prompt(dl, t.name[0].upper() + t.name[1:], k, DIM)
+                return
             text = f"board the {self.u.ship.name}" if t == "ship" else f"{verb.get(t.kind, '')} {t.name}".strip()
             self.prompt(dl, f"{self.press('e', 'E', 'USE')}: {text}", k)
 
@@ -2506,7 +2524,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_menu.Pages):
                 continue
             if kind == "mech":
                 what = self.land.mech["kind"]
-                if n == "f" and what != "builder" or n == "c" and what != "light" or n == "g" and what == "tank":
+                if n == "f" and what != "builder" or n == "c" and not self.can_mech("jets") or \
+                        n == "g" and what == "tank":
                     continue
                 if n == "g" and what == "builder":
                     label = "NEXT"

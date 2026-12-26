@@ -177,6 +177,10 @@ class Pages(Reign, Drafts, Assets):
             big(f"By drone: {len(self.sc.orders)} loads waiting to go" if self.sc.orders else
                 "By drone: you needn't dock, only stay within reach")
         imgui.text(f"{p.name}: {KINDS[p.kind].lower()} of {FACTIONS[p.owner]['name']}. You're {u.standing(p.owner)}.")
+        if p.hull < 0.9:
+            imgui.text_colored((1.0, 0.6, 0.45, 1.0), f"It's been hit: {p.hull *
+                                                                        100:.0f}% is standing, and less is made." +
+                               (" With the fighting so near, mending is slow." if u.trouble(p) > 0.15 else ""))
         imgui.text(f"The {c.name}'s hold: {c.load + u.held():.0f} of {c.room:.0f} t")
         self._amounts()
         makes = [w for w in p.works if w[0].startswith("line_")]

@@ -199,7 +199,7 @@ class Founders:
         """Some seconds' work on a site, out of a hold: whether there was anything to do it with."""
         if p.kind != "site":
             return False
-        k = min(dt / self.plan_of(p.was)[3] * quick, 1.0 - p.built)
+        k = min(dt / self.plan_of(p.was)[3] * quick * self.peace(p), 1.0 - p.built)
         need = needs(p.was)
         most = min(cargo.get(g, 0.0) / n for g, n in need.items())
         if most < k and most < 1e-4:
@@ -437,7 +437,11 @@ class Sites:
         return p if far < 3 * NEAR else None
 
     def _sites(self, dt):
-        """You're building, if it's a construction ship you fly."""
+        """You're building, if it's a construction ship you fly. (And what's by a battle suffers for it.)"""
+        if self.combat > 5.0:
+            for p in self.near:
+                if (p.dock or p.kind in ("site", "town")) and size(self.rel(p.at)) < 4.0e4:
+                    self.u.fought(p, dt / 90.0)
         c = self.u.ship
         p = self.u.places.get(c.builds) if c.builds else None
         self.building = ""

@@ -96,6 +96,9 @@ def details(size=256, seed=0):
     return np.clip(out, 0, 255).astype(np.uint8)
 
 
+RIM = 0.17  # how wide a crater's rim is, for the size of the crater
+
+
 class Ground(L.Surface):
     """See the module doc. finest: the size of the smallest patches (metres); n: cells along a patch's side."""
 
@@ -107,7 +110,7 @@ class Ground(L.Surface):
         self.hills = HILLS.get(planet.kind, HILLS["barren"]) if hills is None else hills
         self._turns = L._rotations(OCTAVES + 3, planet.seed * 17 + 3)
         self.flats = []  # [(direction, radius, blend, height)]
-        self.digs = []  # [(direction, how deep)]: pits
+        self.digs = []  # [(direction, how deep, where its bottom ends, and its sides, how high its rim is)]: pits
         self.changes = []  # [(direction, radius, height)]: where it's been changed, for whoever draws it
         self._tri = self._skirt = None
 
@@ -125,10 +128,12 @@ class Ground(L.Surface):
         if dug and self.digs:
             mid = d.reshape(-1, 3)[d.size // 6]
             wide = np.linalg.norm(d.reshape(-1, 3) - mid, axis=-1).max() * self.R + 9.0
-            for at, deep in self.digs:
-                if np.linalg.norm(at - mid) * self.R < wide:
+            for at, deep, a, b, lip in self.digs:
+                if np.linalg.norm(at - mid) * self.R < wide + b * 1.5:
                     far = np.linalg.norm(d - at, axis=-1) * self.R
-                    h = h - deep * (1.0 - L._smooth(*self.brim(deep), far))
+                    h = h - deep * (1.0 - L._smooth(a, b, far))
+                    if lip:
+                        h = h + lip * np.exp(-((far / b - 1.0) / RIM) ** 2)
         return h
 
     @staticmethod
@@ -136,22 +141,25 @@ class Ground(L.Surface):
         """How far from its middle a pit's bottom ends, and its sides."""
         return 0.7, 2.2 + 0.45 * deep
 
-    def dig(self, d, deep):
-        """A pit there, so deep. One that's there already (at the very same place) is that deep from now on."""
+    def dig(self, d, deep, wide=0.0):
+        """A pit there, so deep. One that's there already (at the very same place) is that deep from now on.
+        wide: it's a crater, whose bowl is so many metres from its middle to its rim."""
         self.undig(d)
-        self.digs.append((np.asarray(d, float), float(deep)))
-        self._changed(d)
+        a, b = self.brim(deep) if not wide else (wide * 0.22, float(wide))
+        self.digs.append((np.asarray(d, float), float(deep), a, b, deep * 0.22 if wide else 0.0))
+        self._changed(d, b)
 
-    def _changed(self, d):
+    def _changed(self, d, wide=0.0):
         d = np.asarray(d, float)
-        self.changes.append((d, 8.0, float(self.elevation(d[None], dug=False)[0])))
+        self.changes.append((d, max(8.0, wide * 1.5), float(self.elevation(d[None], dug=False)[0])))
 
     def undig(self, d):
         """Filled in."""
         some = [q for q in self.digs if np.linalg.norm(q[0] - d) * self.R > 0.3]
         if len(some) < len(self.digs):
+            wide = max(q[3] for q in self.digs if np.linalg.norm(q[0] - d) * self.R <= 0.3)
             self.digs = some
-            self._changed(d)
+            self._changed(d, wide)
 
     def _close(self, d, h):
         """The hills: what's added to the planet's own heights h."""
@@ -257,7 +265,18 @@ class Ground(L.Surface):
         steep = L._smooth(0.90, 0.72, up + rough[2:-2, 2:-2] * 0.05)[..., None]
         mix = mix + (np.array([0.0, 0.0, 1.0, 0.0]) - mix) * steep
         rock = np.array(colours["bare_rock"], float) / 255.0 * 0.8 + col * 0.2
-        return col + (rock - col) * steep * 0.85, mix, glow
+        col = col + (rock - col) * steep * 0.85
+        mid = d[d.shape[0] // 2, d.shape[1] // 2]
+        wide = np.linalg.norm(d[0, 0] - mid) * self.R
+        for at, _, a, b, lip in self.digs:  # (whatever was thrown out of a crater lies round it, burnt)
+            if lip and cell < b and np.linalg.norm(at - mid) * self.R < wide + b * 1.9:
+                far = np.linalg.norm(d[2:-2, 2:-2] - at, axis=-1) * self.R / b
+                if far.min() < 1.9:
+                    torn = far + rough[2:-2, 2:-2] * 0.2 + nz.noise(d[2:-2, 2:-2] * (self.R / b * 3.0)) * 0.35
+                    burnt = L._smooth(1.75, 0.95, torn)[..., None]
+                    col = col + (np.array([0.085, 0.072, 0.062]) + col * 0.13 - col) * burnt * 0.9
+                    mix = mix + (np.array([0.0, 0.0, 1.0, 0.0]) - mix) * burnt * 0.8
+        return col, mix, glow
 
     # ------------------------------------------------------------------ places
     def along(self, d, east_m=0.0, north_m=0.0):

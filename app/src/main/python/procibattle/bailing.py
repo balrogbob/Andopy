@@ -14,7 +14,7 @@ import math
 import random
 from dataclasses import asdict, dataclass
 
-from . import crew, deepspace as ds, prototypes
+from . import crew, deepspace as ds, genome, prototypes
 from .deepspace import add, mul, size, unit
 
 AIR = 600.0  # seconds, in a suit
@@ -121,7 +121,7 @@ class Lifeboats:
         self.you.more.pop("air", None)
         if p is None:
             return
-        mine = [c for c in self.you.ships if not c.hired]
+        mine = [c for c in self.you.ships if not c.hired and not genome.laid(c)]
         c = min(mine, key=lambda c: (c.place != p.id, bool(c.agent), c.system != p.system, c.id), default=None)
         if c is None:
             c = self.lend(p)
@@ -190,6 +190,10 @@ class Bails:
             for j in [j for j in u.you.jobs if j["goal"]["type"] == "escort" or j.get("cargo")]:
                 u.drop(j, "Lost")
             self.events.append(("boom", self.rel(was[0]), long))
+        elif genome.is_ship(old.kind):  # (she's fetched, and waits for you)
+            hull = old.hull
+            u.lay_up(old)
+            old.hull = max(hull, genome.CORE)
         else:
             u.you.ships.remove(old)
             for o in u.aboard(old):  # (they stay in her)

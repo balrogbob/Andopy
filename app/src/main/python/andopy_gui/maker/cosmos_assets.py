@@ -14,7 +14,7 @@ from procibattle import holdings as H
 from procibattle.universe import GOODS, WORKS, work_name
 
 ALL = {"": "Everything", "war": "Warships", "work": "Working ships", "stations": "Stations", "sites": "Being built",
-       "outworks": "Satellites, mines, platforms"}
+       "outworks": "Satellites, mines, platforms", "mechs": "Mechs"}
 SORTS = {"name": "Name", "class": "Size", "far": "How near", "hull": "Damage", "doing": "What they do"}
 THEN = {"stay": "Wait there", "patrol": "Patrol there", "trade": "Trade from there", "mine": "Mine there"}
 OUT, IN = 2.8, 3.0  # seconds of the pod's way that are seen
@@ -54,9 +54,14 @@ class Assets:
                 count(o.under)
 
         count(every)
+        machines = u.machines()
+        most |= {s for _, s, _ in machines}
+        if machines:
+            n.append(f"{len(machines)} mech{'s' * (len(machines) != 1)}, ")
         coming = u.coming()
         more = f" {len(coming)} on their way by pod." if coming else ""
-        imgui.text(f"{n[0]} ships, {n[1]} stations and works, in {len(most)} system{'s' * (len(most) != 1)}. "
+        imgui.text(f"{n[0]} ships, {''.join(n[2:])}{n[1]} stations and works, in {len(most)} system{'s' *
+                                                                                                    (len(most) != 1)}. "
                    f"{credits(u.payroll())} credits a payday.{more}")
         imgui.push_item_width(150 * k)
         self.which = pick("##which", self.which, ALL)
@@ -68,14 +73,23 @@ class Assets:
         imgui.same_line()
         _, self.words = imgui.input_text("Find", self.words)
         imgui.pop_item_width()
-        some = u.holdings(self.whose, self.which, self.words, self.sorted_by)
+        some = u.holdings(self.whose, self.which, self.words, self.sorted_by) if self.which != "mechs" else []
+        walk = u.machines(self.whose, self.words) if self.which in ("", "mechs") else []
         wide, high = imgui.get_content_region_avail()
         beside = wide > 620 * k
         imgui.begin_child("tree", (wide * 0.46, max(high - 4, 160 * k)) if beside else (0, max(high * 0.45, 120 * k)))
-        if not some:
+        if not some and not walk:
             imgui.text_disabled("Nothing of yours is like that.")
         for o in some:
             self._own(o)
+        if walk and some:
+            imgui.separator()
+        for q, s, where in walk:
+            me = "mech", q["id"]
+            if imgui.selectable(f"{q['name']}, {self._mech_kind(q)}###mech{q['id']}", self.asset == me):
+                self.asset = me
+            imgui.text_disabled(f"  {where[0].upper()}{where[1:]}. {u.systems[s].name}" +
+                                (f". {q['health'] * 100:.0f}%" if q["health"] < 0.95 else ""))
         imgui.end_child()
         if beside:
             imgui.same_line()
@@ -137,6 +151,12 @@ class Assets:
         """What's chosen, and what can be done about it."""
         u = self.u
         what, i = self.asset or ("ship", u.you.ship)
+        q = u.mech(i) if what == "mech" else None
+        if q is not None:
+            imgui.push_id(f"mech{i}")
+            self._mech_line(q, self.land if self.mode == "foot" else None, self.may_go_down())
+            imgui.pop_id()
+            return
         it = u.craft(i) if what == "ship" else u.places.get(i)
         if it is None or what == "place" and it.owner != "you":
             self.asset = None
@@ -323,6 +343,8 @@ class Assets:
         imgui.text_colored((1.0, 0.85, 0.5, 1.0), f"{p.name}, {self._kind(p)}")
         s = u.systems[p.system]
         imgui.text(f"{s.name}. Hull {p.hull * 100:.0f}%")
+        if u.trouble(p) > 0.15:
+            imgui.text_colored((1.0, 0.6, 0.45, 1.0), "There's been fighting here: building and mending are slow.")
         if imgui.small_button("Set a course"):
             self.set_course(("place", p.id))
         if p.kind == "site":

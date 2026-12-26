@@ -30,6 +30,7 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 
 from . import deepspace as ds
+from . import genome
 from . import landing as L
 from . import mechs
 from . import space as S
@@ -117,6 +118,7 @@ SITES = {  # what's come upon out there: names, how likely, how far round it's l
     "nest": (["Nest", "Den"], 1.3, 0), "stone": (["Standing stone",
                                                   "Black slab"], 0.8, 8), "lost": (["Distress call"], 1.0, 0),
     "vein": (["Crystal field", "Rich vein"], 1.0, 0), "bones": (["Great bones", "Giant's ribs"], 0.7, 0),
+    "vault": (["Genome Corp vault"], 0.0, 46),  # (one in each game, or none: procibattle.genome)
     "front": (["Front line", "Torn ground"], 0.0, 0)  # (where two peoples fight: it's in place of something else)
 }
 CELL_NODE, CELL_HERD, CELL_SITE = 110.0, 420.0, 2400.0
@@ -409,15 +411,18 @@ class Outland(Delver, Tamer, Pilots, Barrage):
             a, b = (i + x) * 2 / n - 1, (j + x) * 2 / n - 1
             d = N + a[None, :, None] * U + b[:, None, None] * V
             d = d / np.linalg.norm(d, axis=-1, keepdims=True)
-            mid = tuple(d[8, 8].tolist())
-            pits = [(tuple(at.tolist()), deep, *self.ground.brim(deep)) for at, deep in self.ground.digs
-                    if math.dist(at, mid) * self.R < 45]
-            t = self.ground.elevation(d, dug=False).tolist(), pits  # (pits are finer than this: they're added after)
+            # (pits are finer than this: they're added after)
+            t = self.ground.elevation(d, dug=False).tolist(), self._digs_by(key)
             if len(self.tiles) > 900:
                 for k in list(self.tiles)[:300]:
                     del self.tiles[k]
             self.tiles[key] = t
         return t
+
+    def _digs_by(self, key):
+        mid = self._in(key, 0.5, 0.5)
+        return [(tuple(at.tolist()), *q) for at, *q in self.ground.digs if math.dist(at, mid) * self.R < 45 + q[2] *
+                1.5]
 
     def high(self, d):
         """The ground's height at a direction (quick: from tiles), or the floor's of the cave you're in."""
@@ -429,8 +434,11 @@ class Outland(Delver, Tamer, Pilots, Barrage):
         i, j = min(n - 1, max(0, int(x))), min(n - 1, max(0, int(y)))
         t, pits = self._tile((f, i, j, n))
         low = 0.0
-        for at, deep, a, b in pits:
-            v = (math.dist(at, d) * self.R - a) / (b - a)
+        for at, deep, a, b, lip in pits:
+            far = math.dist(at, d) * self.R
+            v = (far - a) / (b - a)
+            if lip:
+                low -= lip * math.exp(-((far / b - 1.0) / worldground.RIM) ** 2)
             if v < 1.0:
                 v = max(0.0, v)
                 low += deep * (1.0 - v * v * (3 - 2 * v))
@@ -521,6 +529,7 @@ class Outland(Delver, Tamer, Pilots, Barrage):
                 del self.mobs[m.id]
             return
         self._mechs_about()
+        self._find_vault()
         self._find_caves(keep)
         for k in self._keys(CELL_SITE):
             keep.add(("s", *k))
@@ -676,6 +685,8 @@ class Outland(Delver, Tamer, Pilots, Barrage):
             t, q = r.uniform(0, 2 * math.pi), r.uniform(a, b)
             return math.sin(t) * q, math.cos(t) * q
 
+        if s.kind == "vault":
+            self._open_vault(s)
         if s.kind == "camp" and not gone:
             for _ in range(r.randrange(3, 7)):
                 self._mob("raider", self.put(s.d, *ring(4, 16)), r.randrange(1, 7), 70.0, site=s.key, name="Reaver",
@@ -1318,8 +1329,12 @@ class Outland(Delver, Tamer, Pilots, Barrage):
             if q is not self.mech and q["at"][:2] == [self.system, self.body]:
                 out.append(("mech", q["name"], mul(tuple(q["at"][2:]), self.R + self.high(tuple(q["at"][2:])))))
         ship = self.u.you.more.get("ship_way")
-        if ship and ship[0] == self.system and ship[1] == self.body:
+        if ship and ship[0] == self.system and ship[1] == self.body and \
+                not (self.mech is not None and self.mech["kind"] == "giant"):  # (you're in her)
             out.append(("ship", self.u.ship.name, mul(tuple(ship[2:]), self.R + self.high(tuple(ship[2:])))))
+        v = self.u.vault_at() if self.u.vault_known() >= genome.CLUES else None
+        if v and v[1:3] == (self.system, self.body):
+            out.append(("job", "Genome Corp vault", mul(v[3], self.R + self.high(v[3]))))
         for j in self.u.you.jobs:
             m = j.get("mark")
             if m and m["on"] == self.key:
@@ -1396,6 +1411,8 @@ class Outland(Delver, Tamer, Pilots, Barrage):
             u.you.money += money
             u.you.found.append(t.key)
             self.events.append(("lore", t.kind, r.choice(LORE[t.kind]), money))
+            if random.Random(f"clue-{u.seed}-{t.key}").random() < 0.35 and (told := u.vault_clue()):
+                self.events.append(("clue", told))
         elif t.kind == "lost":
             if not (spend(u, {"medkit": 1}) or spend(u, {"meal": 1})):
                 self.events.append(("say", "They need a medkit, or a meal at least."))
@@ -2377,6 +2394,8 @@ CHAT = {
 def chat(u, who, faction, rng=random):
     """Something somebody says: about themselves, a price, a war or the news."""
     k, here = rng.random(), u.systems[u.you.system]
+    if rng.random() < 0.05 and u.vault_known() < 3 and (told := u.vault_clue()):  # (what's exact is on the stones)
+        return f"You'll laugh. {told}."
     if k < 0.25 and (wars := [f for f in FACTIONS if f not in (faction, "you") and u.at_war(faction, f)]):
         return f"We're at war with {FACTIONS[rng.choice(wars)]['name'].replace('The ', 'the ')}, or hadn't you heard?"
     if k < 0.5:

@@ -956,6 +956,15 @@ On foot, `game.land` (a `procibattle.outland.Outland`, or None): `land.caves_nea
 `land.come_up()`, `land.cave` (None outside), `land.pit(direction)` digs a bite of ground, `land.delve(p)` of a cave's
 wall; `land.pets`, `land.feed(mob)`, `land.tell(pet, "follow" | "stay" | "rest")`, `land.free(pet)`, `land.mount`.
 
+Mechs (`procibattle.mechs`): `game.u.mechs` are the player's own, dicts; `game.u.new_mech("heavy", "league")` gives one
+(light, heavy, tank or builder), `land.set_down_mech(q)` stands it by the player, `land.climb(q)`, `land.mech` is the one
+they're in, `land.add_mech("tank", "reavers", direction)` puts somebody else's there and `land.buy_armour()` is power
+armour. `land.call_fire(place)` has their ship in orbit fire. `land.crater(direction, wide, deep)` digs a crater and
+`land.burst(place, damage, wide, "you", 0)` is an explosion that digs its own; `land.fought(place)` and
+`game.u.trouble(place)` (0 to 1) say how much fighting there's been, which slows building and mending. Ship-sized ones are
+ships, kinds `"colossus"` and its carrier `"bearer"`; `game.helm.let_fall(ship)` drops the player in one. Genome Corp's
+hidden mech: `game.u.vault_at()`, `game.u.vault_lines()`; `game.u.you.more["genome"] = {"on": False}` leaves it out.
+
 Prototypes (`procibattle.prototypes`): one of each class for each people, a kind such as `"cruiser!league"`, and the
 Reavers' colony `prototypes.COLONY`. `PROTOTYPES[kind]` has her name and gift, `GIFTS[gift]` its title and what it does;
 `game.u.grant(kind)` gives you one (None if somebody has her, or she's lost and not yet built again), `game.trick()` uses her gift.

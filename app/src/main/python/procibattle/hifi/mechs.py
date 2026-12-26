@@ -24,12 +24,18 @@ from .hulls import STYLES, Ship
 KINDS = ("light", "heavy", "tank", "builder", "colossus")
 WHO = {  # whose style each people's are in
     "league": "league", "combine": "patched", "aumbrel": "aumbrel", "grown": "grown", "cut": "cut",
-    "engine": "engine", "reavers": "patched"
+    "engine": "engine", "reavers": "patched", "genome": "genome"
 }
+# Genome Corp's: dark plates over muscle, with what keeps them whole glowing in their chests
+GENOME = dict(STYLES["aumbrel"], n=(2.7, 2.3), main=(0.115, 0.125, 0.155), second=(0.70, 0.68, 0.64),
+              mark=(0.95, 0.24, 0.42), dark=(0.045, 0.045, 0.055), metal=(0.46, 0.47, 0.52), glow=(1.0, 0.28, 0.48),
+              plates=1.5, high=0.7, bits=0.12, windows=False)
+FIBRE = ("rubber", (0.20, 0.055, 0.075))
 PAINT = {  # what's their own, where two peoples build in one style
     "combine": dict(main=(0.62, 0.50, 0.26), second=(0.26, 0.29, 0.31), mark=(0.86, 0.66, 0.12)),
     "reavers": dict(main=(0.30, 0.25, 0.22), second=(0.44, 0.13, 0.09), mark=(0.80, 0.74, 0.62), glow=(1.0, 0.35, 0.12))
 }
+OURS = ("light", "heavy", "colossus")  # what there is of Genome Corp's
 BUILDER = dict(mark=(0.92, 0.66, 0.08))
 # (metres) hip: how far out and how high; thigh, shin; foot: high, long, wide; limb: half as thick as a thigh; torso:
 # wide, high, deep; arm: upper, fore; legs: "fore" (knees ahead), "back", "tracks" or "four"
@@ -61,6 +67,10 @@ SPECS = {
                            torso=(4.4, 3.7, 3.2), arm=(2.0, 2.3), legs="fore", back="shards"),
     ("heavy", "engine"): dict(hip=(1.55, 3.9), leg=(2.3, 3.1), foot=(0.55, 1.5, 1.2), limb=0.50,
                               torso=(4.6, 2.9, 4.0), arm=(1.9, 2.1), legs="four", back="stacks"),
+    ("light", "genome"): dict(hip=(0.62, 3.9), leg=(1.9, 2.0), foot=(0.36, 1.35, 0.50), limb=0.27,
+                              torso=(2.0, 2.0, 1.6), arm=(1.3, 1.45), legs="fore", back="vanes"),
+    ("heavy", "genome"): dict(hip=(1.30, 5.8), leg=(2.8, 2.8), foot=(0.70, 2.7, 1.25), limb=0.60,
+                              torso=(4.5, 3.9, 3.2), arm=(2.4, 2.6), legs="fore", back="beam"),
     ("heavy", "reavers"): dict(hip=(1.45, 4.7), leg=(2.25, 2.3), foot=(0.75, 2.4, 1.5), limb=0.58,
                                torso=(4.4, 3.2, 3.4), arm=(2.1, 2.3), legs="fore", back="stacks", spikes=True)
 }
@@ -77,6 +87,9 @@ def _spec(kind, who):
                     arm=(1.0, 1.0), legs="tracks", back="", track=(1.45, 6.2, 0.80))
     if kind == "colossus":  # the heavy's cousin, drawn out: it stands on nothing
         s = dict(SPECS["heavy", who])
+        if who == "genome":  # (half as tall as the others' are)
+            s.update(back="clamps", big=9.0)
+            return s
         w, h, d = s["torso"]
         s.update(hip=(1.15, 6.2), leg=(3.0, 3.1), foot=(0.8, 2.0, 1.05), limb=0.50,
                  torso=(w * 0.98, h * 1.12, d * 0.92),
@@ -93,7 +106,7 @@ class Mech(Ship):
         style = WHO[who]
         self.scale = spec.get("big", 1.0)
         self.kind, self.who, self.style, self.seed, self.detail, self.spec = kind, who, style, seed, detail, spec
-        self.long, self.look = 1.0, dict(STYLES[style], **PAINT.get(who, {}))
+        self.long, self.look = 1.0, dict(STYLES.get(style, GENOME), **PAINT.get(who, {}))
         if kind == "builder":
             self.look = dict(self.look, **BUILDER)
         if kind == "colossus" and style != "grown":
@@ -108,7 +121,7 @@ class Mech(Ship):
         self.legs_, self.wheels = [], []
         self.cell = (0.42 if kind == "light" else 0.80) * (0.75 if kind == "colossus" else 0.8 if kind == "tank"
                                                            else 1.0)
-        self.round = style in ("aumbrel", "grown")
+        self.round = style in ("aumbrel", "grown", "genome")
 
     # ------------------------------------------------------------------ gathering its parts
     def bone(self, name, at, parent=None):
@@ -121,7 +134,10 @@ class Mech(Ship):
         return self.body
 
     def down(self, rows, n=None, cell=None, at=(0.0, 0.0, 0.0), bits=0.5, **kw):
-        """Plates round a limb: rows of (how far down, half width, ahead, behind[, forward by])."""
+        """Plates round a limb: rows of (how far down, half width, ahead, behind[, forward by]). Less than nothing
+        ahead or behind: a plate that's only on the other side of it."""
+        rows = [r if r[2] >= 0 and r[3] >= 0 else (r[0], r[1], (r[2] + r[3]) / 2, (r[2] + r[3]) / 2, (r[2] - r[3]) / 2)
+                for r in rows]
         m = np.array([[1.0, 0, 0, at[0]], [0, 0, -1.0, at[1]], [0, 1.0, 0, at[2]], [0, 0, 0, 1.0]])
         f = self.loft([(r[0], r[1], r[2], r[3], r[4] if len(r) > 4 else 0.0) for r in rows], m, n=n)
         self.clad(f, cell or self.cell * 0.62, bits=bits, mirror=True, **kw)
@@ -178,7 +194,8 @@ class Mech(Ship):
         flat = 5.0 if n < 10 else 30.0
         b = self.body
         b.lathe([(r * 0.97, -r * 0.1), (r * 1.15, -r * 0.1), (r * 1.15, r * 0.25), (r * 0.8, r * 0.7),
-                 (r * 0.95, r), (r * 0.95, long * 0.85), (r * 0.6, long), (0, long)], self.of("second"), n, m, flat)
+                 (r * 0.95, r), (r * 0.95, long * 0.85), (r * 0.6, long), (0, long)],
+                self.of("second" if self.style != "genome" else "main"), n, m, flat)
         b.lathe([(r * 1.17, 0), (r * 1.22, r * 0.05), (r * 1.22, r * 0.2), (r * 1.17, r * 0.25)], self.of("metal"), n,
                 m, flat)
         w = m[:3, :3] @ (0.0, -1.0, 0.0)
@@ -229,13 +246,15 @@ class Mech(Ship):
         return (a + b) * (1.05 if self.spec["legs"] != "four" else 0.8) * self.scale
 
     def pose(self, phase=0.0, stride=0.0, way=(0.0, 1.0), twist=0.0, pitch=0.0, crouch=0.0, air=0.0, fall=0.0,
-             arms=1.0, kick=(), swing=0.0, spread=0.0, lean=(0.0, 0.0), work=0.0, ground=None, time=0.0):
+             arms=1.0, kick=(), swing=0.0, spread=0.0, lean=(0.0, 0.0), work=0.0, ground=None, time=0.0,
+             charge=0.0, lost=()):
         """Matrices (bones, 3, 4). stride: 0 (standing) to 1 or so; way: the way it walks, to its own right and ahead;
         twist: how far it's turned over its hips (left is more), pitch: how far up it aims (radians); crouch: 0 to 1;
         air: 1 with its legs hanging; fall: 1 when it's down for good; arms: 1 aiming, 0 at its sides; kick: {mount: 0
         to 1} just after a shot; swing: a blow with its left hand, 0 to 1 through it; spread: its wings; lean: ahead and
         to the right, for flying (radians); work: a builder's arms at it, 0 to 1; ground: how far the ground is under
-        each foot from level, or None."""
+        each foot from level, or None; charge: 1 with its great gun over its shoulder; lost: limbs that aren't there
+        any more ("arm.l", "leg.r", "head", "mount.r")."""
         S, T = math.sin, 2 * math.pi
         k, J = self.scale, self.joints
         spec, ix = self.spec, self.index
@@ -288,6 +307,8 @@ class Mech(Ship):
             child("barrel", pit(max(-0.14, min(0.6, left))), (0, 0, -0.30 * kick.get("turret", 0.0)))
         if "head" in ix:
             child("head", pit(left * 0.7) @ place(yaw=8.0 * S(time * 0.6) * (1 - walk) * (1 - fall)))
+        if "beam" in ix:
+            child("beam", pit((left - 1.75) * charge + 1.75))
         for side in ("l", "r"):
             if "mount." + side in ix:
                 back = kick.get("shoulder." + side, 0.0)
@@ -302,9 +323,10 @@ class Mech(Ship):
             up, fore, out_, yaw = -0.10, 0.45, 0.10, 0.0
             up += swingy * e
             ready = arms if side == "r" or legs != "four" else arms * 0.4
-            back = kick.get("hand.r" if self.kind != "light" else "arm.r", 0.0) if side == "r" else 0.0
-            up = up + (0.35 + 0.05 * back - up) * ready * (1.0 if side == "r" else 0.25)
-            fore = fore + (math.pi / 2 - 0.35 + left - fore) * ready * (1.0 if side == "r" else 0.45)
+            gun = side == "r" or "hand.l" in self.mounts
+            back = kick.get("hand." + side if self.kind != "light" else "arm.r", 0.0) if gun else 0.0
+            up = up + (0.35 + 0.05 * back - up) * ready * (1.0 if gun else 0.25)
+            fore = fore + (math.pi / 2 - 0.35 + left - fore) * ready * (1.0 if gun else 0.45)
             if self.kind == "builder" and work > 0:
                 w = S(time * 1.3 + e) * 0.2
                 up, fore, out_ = up + (0.9 + w - up) * work, fore + (0.5 - w - fore) * work, 0.05 - 0.25 * work * e * e
@@ -361,6 +383,13 @@ class Mech(Ship):
                 m = np.eye(4)
             m[:3, 3] = end
             out[i[2]] = m
+        for part in lost:  # (drawn as nothing at all, where it was joined on)
+            for i, n in enumerate(self.names):
+                up = i
+                while up >= 0 and self.names[up] != part.replace("leg.", "thigh."):
+                    up = self.parent[up]
+                if up >= 0:
+                    out[i][:3, :3], out[i][:3, 3] = 0.0, out[up][:3, 3]
         # from each bone's own axes to the whole's
         m = out[:, :3].copy()
         m[:, :, 3] -= np.einsum("nij,nj->ni", m[:, :, :3], J)
@@ -457,11 +486,32 @@ def _legs(s):
     del t
 
 
+def _sinew(s, l, r, n=8, start=0.0, swell=0.35):
+    """Muscle down a limb: strands that swell and narrow, with light between some of them."""
+    b = s.body
+    k = np.linspace(0, 1, 9 if s.detail > 0.5 else 6)
+    for i in range(n):
+        a = 2 * math.pi * (i + 0.5) / n
+        wide = r * (0.55 + swell * np.sin(k * math.pi)) * (1.0 + 0.10 * (i % 2))
+        turn = a + 0.5 * (k - 0.5)
+        b.tube(np.stack([np.sin(turn) * wide, -start - k * (l - start), np.cos(turn) * wide], 1),
+               list(r * (0.10 + 0.20 * np.sin(np.clip(k, 0.04, 0.96) * math.pi))), FIBRE, 8)
+        if i % 2 and s.detail > 0.4:
+            turn = turn + math.pi / n
+            b.tube(np.stack([np.sin(turn) * wide * 1.04, -start - k * (l - start), np.cos(turn) * wide * 1.04], 1),
+                   r * 0.028, s.shine, 5)
+
+
 def _thigh(s, l, r, e, back):
     b, t, st = s.body, s.of, s.style
     b.tube([(0, 0, 0), (0, -l, 0)], r * 0.52, t("dark", "metal"), 12)
     s.drum(r * 1.05, r * 2.3)
-    if st == "cut":
+    if st == "genome":
+        _sinew(s, l, r * 1.08)
+        s.down([(-l * 0.03, r * 0.35, r * 1.0, -r * 0.5), (l * 0.20, r * 1.12, r * 1.50, -r * 0.1),
+                (l * 0.62, r * 0.95, r * 1.32, -r * 0.1), (l * 0.90, r * 0.30, r * 0.95, -r * 0.55)])
+        b.box((r * 0.20, l * 0.44, r * 0.9), t("second"), r * 0.08, (e * r * 1.18, -l * 0.40, 0), (1, 0.6))
+    elif st == "cut":
         s.down([(l * 0.02, r * 0.55, r * 0.7, r * 0.6), (l * 0.30, r * 1.25, r * 1.5, r * 1.0),
                 (l * 0.88, r * 0.55, r * 0.6, r * 0.5)])
     elif st == "grown":
@@ -487,7 +537,14 @@ def _shin(s, l, r, e, back, four):
     k = -1.0 if back else 1.0  # which way the knee looks
     b.tube([(0, 0, 0), (0, -l, 0)], r * 0.46, t("dark", "metal"), 12)
     s.drum(r * 0.92, r * 2.1)
-    if st == "cut":
+    if st == "genome":
+        _sinew(s, l, r * 0.92)
+        s.down([(-l * 0.13, r * 0.15, r * 1.15, -r * 0.75), (l * 0.05, r * 0.85, r * 1.42, -r * 0.35),
+                (l * 0.34, r * 1.02, r * 1.30, -r * 0.10), (l * 0.94, r * 0.42, r * 0.80, -r * 0.20)])
+        s.down([(l * 0.16, r * 0.30, -r * 0.6, r * 1.0), (l * 0.32, r * 0.74, -r * 0.35, r * 1.35),
+                (l * 0.66, r * 0.22, -r * 0.45, r * 0.95)], main="second", bits=0.0)
+        b.tube([(0, l * 0.02, r * 1.40), (0, -l * 0.30, r * 1.36), (0, -l * 0.80, r * 0.98)], r * 0.06, s.shine, 6)
+    elif st == "cut":
         s.down([(-l * 0.10, r * 0.2, r * 0.9, 0.02), (l * 0.14, r * 1.0, r * 1.35, r * 0.7),
                 (l * 0.5, r * 0.85, r * 0.95, r * 0.7), (l * 0.97, r * 0.3, r * 0.3, r * 0.3)])
     elif st == "grown":
@@ -532,6 +589,16 @@ def _foot(s, h, l, w, r, back, four):
         b.ball(1.0, look, (0, -h * 0.25, 0), 10, 16, (w * 0.42, h * 0.42, w * 0.46))
         if st != "grown":
             b.box((w * 1.0, h * 0.4, l * 0.42), t("main"), h * 0.08, (0, -h * 0.12, l * 0.12), (0.7, 0.7))
+        return
+    if st == "genome":  # two toes ahead, one behind
+        for a, k in ((-13, 1.0), (13, 1.0), (180, 0.55)):
+            m = place(yaw=a)
+            f = [(m @ (*q, 1.0))[:3] for q in ((0, -h * 0.05, 0), (0, -h * 0.45, l * 0.26 * k),
+                                               (0, -h * 0.72, l * 0.48 * k), (0, -h * 0.96, l * 0.70 * k))]
+            b.tube(f, [w * 0.24, w * 0.25, w * 0.20, w * 0.04], t("main"), 14)
+            b.box((w * 0.30, h * 0.18, l * 0.34 * k), t("second"), h * 0.05, (0, -h * 0.34, l * 0.33 * k), (0.7, 0.7),
+                  matrix=m @ place(pitch=22))
+        b.ball(1.0, t("dark", "metal"), (0, -h * 0.25, 0), 10, 16, (w * 0.42, h * 0.40, w * 0.46))
         return
     if st == "cut":
         for a, k in ((0, 1.0), (180, 0.5)):
@@ -702,6 +769,12 @@ def _pelvis(s):
     x = max(LEAST, hx - r * 1.1)
     s.up([(-r * 1.6, x * 0.35, r * 0.7, r * 0.7), (-r * 0.7, x * 0.92, r * 1.25, r * 1.15),
           (r * 0.7, x * 1.02, r * 1.4, r * 1.3), (r * 1.5, x * 0.8, r * 1.05, r * 1.05)], bits=0.4)
+    if s.style == "genome":
+        for e in (-1, 1):
+            m = place((e * hx * 0.98, r * 0.9, 0), roll=e * 14)
+            b.ball(1.0, t("main"), (e * r * 0.5, -r * 0.9, 0), 14, 22, (r * 1.0, r * 2.1, r * 1.7), 0, 108, matrix=m)
+        s.down([(-r * 0.6, x * 0.40, r * 1.9, -r * 1.0), (r * 0.6, x * 0.36, r * 1.95, -r * 1.2),
+                (r * 2.4, x * 0.08, r * 1.5, -r * 1.2)], main="second", bits=0.0)
     if s.style in ("league", "patched", "engine", "aumbrel"):  # plates hung before the hips
         m = place((0, r * 0.4, r * 1.45), pitch=10)
         b.box((x * 0.95, r * 2.6, r * 0.24), t("main"), r * 0.08, (0, -r * 1.2, 0), (1.35, 1), matrix=m)
@@ -727,6 +800,11 @@ def _torso(s):
     c = s.cell
     x, z = w / 2, d / 2
     s.glass = None
+    if st != "genome" and sp["legs"] != "tracks":  # what it bends on, over the hips
+        r = sp["limb"]
+        b.tube([(0, -r * 0.2, 0), (0, h * 0.34, 0)], min(x, z) * 0.44, t("dark", "metal"), 18)
+        for i in range(3):
+            b.tube([(0, r * (0.05 + 0.5 * i), 0), (0, r * (0.30 + 0.5 * i), 0)], min(x, z) * 0.50, t("second"), 18)
     if st in ("league", "patched"):
         if s.kind == "light" and sp["legs"] == "back":  # a cabin slung ahead of its hips
             f = s.loft([(-z * 0.9, x * 0.55, h * 0.30, h * 0.30, h * 0.52), (-z * 0.5, x * 0.8, h * 0.44, h * 0.42,
@@ -774,6 +852,8 @@ def _torso(s):
                 p, n = f.spot(z * (0.98 - 0.16 * i), 0.5 - e * (0.085 + 0.022 * i))
                 b.ball(x * (0.095 - 0.018 * i), s.shine, p, 8, 12)
                 del n
+    elif st == "genome":
+        _genome_chest(s, x, h, z)
     elif st == "cut":
         s.up([(0.0, x * 0.26, z * 0.40, z * 0.36), (h * 0.34, x * 0.50, z * 0.95, z * 0.62),
               (h * 0.72, x * 0.98, z * 1.0, z * 0.80), (h * 1.05, x * 0.34, z * 0.30, z * 0.44)])
@@ -809,10 +889,114 @@ def _torso(s):
     _back(s, x, h, z)
 
 
+def _genome_chest(s, x, h, z):
+    """A cage of dark plates round a heart that's all light; strands from it to everything else."""
+    b, t, c = s.body, s.of, s.cell
+    b.tube([(0, 0, 0), (0, h * 0.40, -z * 0.10)], x * 0.22, t("dark", "metal"), 14)
+    for i in range(10):  # its waist
+        a = 2 * math.pi * i / 10
+        k = np.linspace(0, 1, 7)
+        wide = x * (0.42 - 0.12 * np.sin(k * math.pi) + 0.10 * k)
+        b.tube(np.stack([np.sin(a) * wide, h * (0.02 + 0.42 * k), np.cos(a) * wide * z / x * 1.1], 1), x * 0.085,
+               FIBRE, 8)
+    s.up([(h * 0.30, x * 0.40, z * 0.50, z * 0.55), (h * 0.46, x * 0.74, z * 0.62, z * 0.80),
+          (h * 0.74, x * 0.98, z * 0.70, z * 0.92), (h * 0.95, x * 0.72, z * 0.42, z * 0.70),
+          (h * 1.04, x * 0.30, z * 0.20, z * 0.34)])
+    heart = (0, h * 0.56, z * 0.74)
+    b.ball(x * 0.21, ("lit", s.look["glow"], 2.6), heart, 16, 24)
+    for a in range(0, 360, 60):
+        m = place(heart, roll=a + 30)
+        b.tube([(m @ (0, x * 0.44, -x * 0.05, 1))[:3], (m @ (0, x * 0.34, x * 0.15, 1))[:3],
+                (m @ (0, x * 0.13, x * 0.20, 1))[:3]], [x * 0.06, x * 0.05, x * 0.02], t("metal"), 8)
+    b.lathe([(x * 0.27, 0), (x * 0.36, x * 0.02), (x * 0.36, x * 0.10), (x * 0.27, x * 0.12)], t("second"), 36,
+            place(heart, pitch=90))
+    for e in (-1, 1):  # the breast, in two plates a side, and a line of light between
+        m = place((e * x * 0.58, h * 0.80, z * 0.70), yaw=e * 20, pitch=-24, roll=e * 8)
+        b.box((x * 0.74, h * 0.34, z * 0.24), t("main"), c * 0.07, (0, 0, 0), (0.86, 0.6), matrix=m)
+        b.box((x * 0.46, h * 0.12, z * 0.10), t("second"), c * 0.04, (e * x * 0.06, h * 0.06, z * 0.12), (0.8, 0.8),
+              matrix=m)
+        for i in range(3):  # ribs under it, each further in
+            m = place((e * x * (0.52 - 0.05 * i), h * (0.545 - 0.085 * i), z * (0.70 - 0.05 * i)), yaw=e * 30,
+                      pitch=14, roll=-e * 10)
+            b.box((x * (0.50 - 0.07 * i), h * 0.055, z * 0.16), t("second" if i == 1 else "main"), c * 0.03,
+                  (0, 0, 0), (0.9, 0.6), matrix=m)
+        b.tube([(e * x * 0.24, h * 0.64, z * 0.98), (e * x * 0.55, h * 0.655, z * 0.97),
+                (e * x * 0.88, h * 0.70, z * 0.70)],
+               x * 0.018, s.shine, 6)
+        b.tube([(e * x * 0.16, h * 1.00, -z * 0.1), (e * x * 0.42, h * 1.08, z * 0.05), (e * x * 0.66, h * 0.98, 0)],
+               [x * 0.10, x * 0.09, x * 0.05], FIBRE, 10)
+    for i in range(6):  # its spine, down its back
+        y = h * (0.98 - 0.13 * i)
+        b.box((x * 0.20, h * 0.10, z * 0.34), t("second"), c * 0.06, (0, y, -z * (0.80 + 0.10 * math.sin(i * 0.6))),
+              (0.6, 0.6), (0, -z * 0.05))
+
+
+def _vane(s, at, l, wide, roll, pitch, e):
+    """A long blade with a jet's light along its edge."""
+    m = place(at, roll=roll, pitch=pitch)
+    s.body.lathe([(0, 0), (wide, l * 0.16), (wide * 0.72, l * 0.62), (0, l)], s.of("main"), 4, m, 5.0,
+                 squash=(0.26, 1.0))
+    s.body.tube([(m @ (0, l * 0.14, -wide * 0.98, 1))[:3], (m @ (0, l * 0.62, -wide * 0.72, 1))[:3],
+                 (m @ (0, l * 0.98, 0, 1))[:3]], [wide * 0.09, wide * 0.07, wide * 0.02], s.shine, 6)
+    del e
+
+
+def _genome_back(s, x, h, z):
+    b, t, c, kind = s.body, s.of, s.cell, s.spec["back"]
+    r = x * (0.25 if kind == "vanes" else 0.21)
+    for e in (-1, 1):
+        s.jet((e * x * 0.40, h * 0.30, -z * 1.16), r, h * 0.52, -16)
+        if kind != "beam":
+            s.jet((e * x * 0.78, h * 0.46, -z * 0.92), r * 0.72, h * 0.42, -16)
+    if kind == "vanes":
+        for e in (-1, 1):
+            for i, (a, k) in enumerate(((34, 1.15), (66, 1.0), (104, 0.80))):
+                _vane(s, (e * x * 0.34, h * (0.86 - 0.14 * i), -z * 0.86), h * 1.05 * k, h * 0.15, -e * a, -26, e)
+    if kind == "clamps":  # a cradle, that a small ship lies in
+        b.box((x * 0.9, h * 0.52, z * 0.36), t("second"), c * 0.12, (0, h * 0.62, -z * 1.10), (0.8, 0.8))
+        for y in (0.30, 0.92):
+            b.tube([(0, h * y, -z * 1.1), (0, h * y, -z * 1.42)], x * 0.12, t("dark", "metal"), 12)
+            for e in (-1, 1):
+                b.tube([(0, h * y, -z * 1.40), (e * x * 0.46, h * y, -z * 1.50), (e * x * 0.62, h * y, -z * 1.95),
+                        (e * x * 0.44, h * y, -z * 2.30)], [x * 0.09, x * 0.08, x * 0.065, x * 0.03], t("metal"), 10)
+                b.ball(x * 0.10, t("mark"), (e * x * 0.46, h * y, -z * 1.50), 10, 14)
+        s.mounts["dock"] = ("torso", np.array([0.0, h * 0.61, -z * 1.84]))
+        for e in (-1, 1):
+            _vane(s, (e * x * 0.62, h * 0.88, -z * 0.84), h * 0.95, h * 0.13, -e * 52, -20, e)
+
+
+def _great_gun(s):
+    """What it can fire once a day: longer than it's tall, stood up its back till it's wanted."""
+    w, h, d = s.spec["torso"]
+    top = s.spec["hip"][1] + _waist(s) + h * 0.98
+    b, t = s.bone("beam", (-w * 0.20, top, -d * 0.62), "torso"), s.of
+    b.ball(w * 0.10, t("metal"), (0, 0, 0), 12, 18)
+    q = place((0, h * 0.10, 0), pitch=90)
+    k = h * 0.075
+    b.lathe([(0, -h * 0.62), (k * 1.7, -h * 0.58), (k * 2.2, -h * 0.30), (k * 2.2, h * 0.10), (k * 1.2, h * 0.24),
+             (k * 1.0, h * 1.10), (k * 1.25, h * 1.16), (k * 1.25, h * 1.30), (k * 0.7, h * 1.30), (0, h * 1.22)],
+            t("main"), 8, q, 5.0)
+    b.lathe([(k * 0.6, 0), (0, h * 0.01)], ("lit", s.look["glow"], 2.4), 12, q @ place((0, h * 1.24, 0)))
+    for i in range(7):
+        b.lathe([(k * 1.05, 0), (k * 1.5, h * 0.01), (k * 1.5, h * 0.035), (k * 1.05, h * 0.045)],
+                t("second" if i % 2 else "metal"), 8, q @ place((0, h * (0.30 + 0.115 * i), 0)), 5.0)
+        if i < 6:
+            b.lathe([(k * 1.04, h * 0.05), (k * 1.08, h * 0.06), (k * 1.08, h * 0.10), (k * 1.04, h * 0.11)], s.shine,
+                    8, q @ place((0, h * (0.30 + 0.115 * i), 0)), 5.0)
+    for e in (-1, 1):
+        b.box((k * 0.5, k * 2.6, h * 0.55), t("second"), k * 0.14, (e * k * 2.2, h * 0.10, -h * 0.14), (1, 0.7))
+        b.tube([(e * k * 1.8, h * 0.06, h * 0.02), (e * k * 1.6, h * 0.0, h * 0.55), (e * k * 1.2, h * 0.08, h * 0.86)],
+               k * 0.30, FIBRE, 8)
+    s.mounts["beam"] = ("beam", np.array([0.0, h * 0.10, h * 1.32]))
+
+
 def _back(s, x, h, z):
     sp, t, b, c = s.spec, s.of, s.body, s.cell
     kind = sp["back"]
     small = s.kind == "light"
+    if s.style == "genome":
+        _genome_back(s, x, h, z)
+        return
     if small or s.kind == "colossus":  # its jets
         r = x * (0.24 if small else 0.22)
         if s.style in ("league", "patched", "engine"):
@@ -912,7 +1096,16 @@ def _head(s):
     base = s.spec["hip"][1] + _waist(s) + h * 1.0
     b = s.bone("head", (0, base, -d * 0.02), "torso")
     b.lathe([(r * 0.6, -r * 0.5), (r * 0.6, r * 0.3), (0, r * 0.3)], t("dark", "metal"), 20)
-    if st == "aumbrel":
+    if st == "genome":  # a long face, a brow, and a slit of light
+        b.ball(1.0, t("main"), (0, r * 1.15, -r * 0.05), 18, 28, (r * 0.78, r * 1.05, r * 1.15))
+        b.ball(1.0, t("second"), (0, r * 1.35, -r * 0.10), 16, 26, (r * 0.84, r * 0.95, r * 1.15), 0, 80)
+        b.box((r * 1.15, r * 0.13, r * 0.25), s.shine, r * 0.04, (0, r * 1.12, r * 0.94), (0.8, 1.0))
+        b.box((r * 0.42, r * 0.80, r * 0.4), t("second"), r * 0.10, (0, r * 0.52, r * 0.86), (1.3, 0.8))
+        for e in (-1, 1):
+            m = place((e * r * 0.72, r * 1.25, -r * 0.1), pitch=-58, roll=-e * 20)
+            b.lathe([(0, 0), (r * 0.30, r * 0.5), (0, r * (3.0 if s.kind == "light" else 2.2))], t("mark"), 4, m, 5.0,
+                    squash=(0.4, 1.0))
+    elif st == "aumbrel":
         b.ball(1.0, t("main"), (0, r * 1.2, 0), 18, 28, (r * 0.80, r * 1.25, r * 1.0))
         b.ball(1.0, s.shine, (0, r * 1.2, r * 0.32), 12, 20, (r * 0.58, r * 0.16, r * 0.74))
         for e in (-1, 1):
@@ -948,22 +1141,21 @@ def _arms(s):
     z = 0.0 if st != "grown" else d * 0.16
     if s.kind == "light" and sp["legs"] == "back":
         x, y = w * 0.40 + r * 0.95, y - h * 0.26
-    if s.kind != "light" or st in ("league", "patched", "engine", "aumbrel", "cut", "grown"):
-        for tag, e in (("l", 1), ("r", -1)):
-            top = np.array([e * x, y, z])
-            b = s.bone("arm." + tag, top, "torso")
-            b.tube([(-e * r * 1.6, 0, 0), (0, 0, 0)], r * 0.62, t("dark", "metal"), 14)
-            b.tube([(0, 0, 0), (0, -a, 0)], r * 0.5, t("dark", "metal"), 12)
-            s.drum(r * 0.98, r * 1.9)
-            _pauldron(s, r, e, h)
-            _sleeve(s, a, r, e)
-            s.bone("fore." + tag, top - (0, a, 0), "arm." + tag)
-            _fore(s, f, r, e)
-            s.bone("hand." + tag, top - (0, a + f, 0), "fore." + tag)
-            if e > 0 or s.kind == "colossus" or s.kind == "builder":
-                _hand(s, r * (1.0 if s.kind != "builder" else 1.25), e)
-            else:  # what a weapon is held by
-                s.body.box((r * 1.1, r * 0.7, r * 1.1), t("dark", "metal"), r * 0.12, (0, -r * 0.2, 0))
+    for tag, e in (("l", 1), ("r", -1)):
+        top = np.array([e * x, y, z])
+        b = s.bone("arm." + tag, top, "torso")
+        b.tube([(-e * r * 1.6, 0, 0), (0, 0, 0)], r * 0.62, t("dark", "metal"), 14)
+        b.tube([(0, 0, 0), (0, -a, 0)], r * 0.5, t("dark", "metal"), 12)
+        s.drum(r * 0.98, r * 1.9)
+        _pauldron(s, r, e, h)
+        _sleeve(s, a, r, e)
+        s.bone("fore." + tag, top - (0, a, 0), "arm." + tag)
+        _fore(s, f, r, e)
+        s.bone("hand." + tag, top - (0, a + f, 0), "fore." + tag)
+        if e > 0 or s.kind == "colossus" or s.kind == "builder" or st == "genome":
+            _hand(s, r * (1.0 if s.kind != "builder" else 1.25), e)
+        else:  # what a weapon is held by
+            s.body.box((r * 1.1, r * 0.7, r * 1.1), t("dark", "metal"), r * 0.12, (0, -r * 0.2, 0))
     # shoulder mounts: on top, clear of the arms
     top = sp["hip"][1] + _waist(s) + h * (0.97 if st not in ("grown", ) else 1.02)
     if s.kind == "light":
@@ -973,13 +1165,22 @@ def _arms(s):
         _stand(s, r)
         s.mounts["shoulder.r"] = ("mount.r", np.array([0.0, r * 1.15, 0.0]))
         s.mounts["arm.r"] = ("fore.r", np.array([0.0, -f * 1.02, r * 0.2]))
+        if st == "genome":  # both hands free, and a mount on each shoulder
+            s.mounts.pop("arm.r")
+            s.bone("mount.l", (w * 0.36, top, -d * 0.12), "torso")
+            _stand(s, r)
+            s.mounts["shoulder.l"] = ("mount.l", np.array([0.0, r * 1.15, 0.0]))
     elif s.kind != "builder":
-        for tag, e in (("l", 1), ("r", -1)):
+        for tag, e in (("l", 1), ("r", -1)) if st != "genome" or s.kind == "colossus" else ():
             s.bone("mount." + tag, (e * w * 0.42, top, -d * 0.10), "torso")
             _stand(s, r)
             s.mounts["shoulder." + tag] = ("mount." + tag, np.array([0.0, r * 1.1, 0.0]))
         s.mounts["hand.r"] = ("fore.r", np.array([0.0, -f * 1.04, r * 0.2]))
-        if s.kind == "colossus":
+        if st == "genome" and s.kind == "heavy":
+            s.mounts["hand.l"] = ("fore.l", np.array([0.0, -f * 1.04, r * 0.2]))
+            s.mounts.pop("chest", None)
+            _great_gun(s)
+        elif s.kind == "colossus" and st != "genome":
             s.mounts["blade.l"] = ("fore.l", np.array([0.0, -f * 1.04, r * 0.2]))
     if s.kind == "light" or s.kind == "builder":
         s.mounts.pop("chest", None)
@@ -998,7 +1199,14 @@ def _stand(s, r):
 
 def _pauldron(s, r, e, h):
     b, t, st, c = s.body, s.of, s.style, s.cell
-    if st == "aumbrel":
+    if st == "genome":
+        for i in range(3):
+            m = place((e * r * (0.35 + 0.20 * i), r * (0.55 - 0.55 * i), 0), roll=-e * (12 + 16 * i))
+            b.ball(1.0, t("second" if i == 1 else "main"), (0, 0, 0), 14, 24,
+                   (r * (1.45 - 0.12 * i), r * 1.0, r * (1.75 - 0.2 * i)), 0, 92, matrix=m)
+        b.tube([(e * r * 1.45, r * 0.35, -r * 1.0), (e * r * 1.80, r * 0.25, 0), (e * r * 1.45, r * 0.35, r * 1.0)],
+               r * 0.05, s.shine, 6)
+    elif st == "aumbrel":
         b.ball(1.0, t("main"), (e * r * 0.25, r * 0.10, 0), 18, 28, (r * 1.55, r * 1.55, r * 1.75), 0, 104)
         b.lathe([(r * 1.50, 0), (r * 1.60, r * 0.06), (r * 1.50, r * 0.14)], t("metal"), 36,
                 place((e * r * 0.25, -r * 0.24, 0)), squash=(1.0, 1.13))
@@ -1037,7 +1245,11 @@ def _pauldron(s, r, e, h):
 
 def _sleeve(s, a, r, e):
     st = s.style
-    if st == "cut":
+    if st == "genome":
+        _sinew(s, a, r * 1.0, 7)
+        s.down([(a * 0.42, r * 0.25, -r * 0.55, r * 1.05), (a * 0.62, r * 0.75, -r * 0.35, r * 1.25),
+                (a * 1.04, r * 0.30, -r * 0.55, r * 1.05)], bits=0)
+    elif st == "cut":
         s.down([(a * 0.2, r * 0.5, r * 0.6, r * 0.6), (a * 0.5, r * 0.8, r * 0.9, r * 0.9), (a * 0.9, r * 0.4, r * 0.4,
                                                                                             r * 0.4)], bits=0)
     elif s.round:
@@ -1055,7 +1267,13 @@ def _fore(s, f, r, e):
     b, t, st = s.body, s.of, s.style
     b.tube([(0, 0, 0), (0, -f, 0)], r * 0.46, t("dark", "metal"), 12)
     s.drum(r * 0.86, r * 1.9)
-    if st == "cut":
+    if st == "genome":
+        _sinew(s, f, r * 0.95, 7)
+        s.down([(-f * 0.08, r * 0.30, -r * 0.4, r * 1.30), (f * 0.18, r * 1.06, -r * 0.05, r * 1.42),
+                (f * 0.62, r * 0.98, -r * 0.05, r * 1.24), (f * 0.96, r * 0.50, -r * 0.25, r * 0.85)])
+        b.box((r * 0.20, f * 0.50, r * 1.0), t("second"), r * 0.08, (e * r * 1.12, -f * 0.45, -r * 0.1), (1, 0.6))
+        b.tube([(e * r * 1.24, -f * 0.24, -r * 0.1), (e * r * 1.24, -f * 0.66, -r * 0.1)], r * 0.06, s.shine, 6)
+    elif st == "cut":
         s.down([(-f * 0.12, r * 0.15, r * 0.2, r * 0.9), (f * 0.25, r * 0.95, r * 1.0, r * 1.2),
                 (f * 0.97, r * 0.45, r * 0.5, r * 0.5)], bits=0)
     elif st == "grown":
@@ -1327,6 +1545,8 @@ def make(kind, who="league", seed=0, detail=1.0):
         raise ValueError(f"unknown mech {kind!r}: use one of {KINDS}")
     if who not in WHO:
         raise ValueError(f"unknown people {who!r}: use one of {list(WHO)}")
+    if who == "genome" and kind not in OURS:
+        raise ValueError(f"Genome Corp never made a {kind}")
     key = kind, who, seed, round(detail, 2)
     if key not in _made:
         s = Mech(kind, who, seed, detail)

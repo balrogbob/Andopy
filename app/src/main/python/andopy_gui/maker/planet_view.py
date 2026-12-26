@@ -615,7 +615,8 @@ class PlanetView:
         self.stale |= {k for k, p in self.patches.items() if self._touched(p, new)}
 
     def _touched(self, p, flats):
-        return any(float(np.linalg.norm(p.origin - np.asarray(at, float) * (self.ground.R + high)))
+        cell = p.radius * 1.4 / self.ground.n  # (what's smaller than that doesn't show in it)
+        return any(cell < r * 2.0 and float(np.linalg.norm(p.origin - np.asarray(at, float) * (self.ground.R + high)))
                    < p.radius + r + 60.0 for at, r, high in flats)
 
     def take(self, most=None):
