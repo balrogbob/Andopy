@@ -969,7 +969,8 @@ Genome Corp's ships (`procibattle.genomeships`): one of each class that fights, 
 them adrift in each galaxy. `game.u.strays()` is where, `game.u.stray_lines(i)` what the player's been told, and
 `game.u.claim("fighter!genome", "aumbrel")` gives one. The scout, interceptor and fighter are suits: `game.u.stow(ship, suit)`
 puts a ship of the same class in its arms, and it has the use of her guns, thrusters and shields. The others take four
-small ships outside. The same `"on": False` leaves them out.
+small ships outside. Kind `"spacecar"` is their hover car, a small ship with a jump drive: landed, `land.walk_on(ship)`
+has the player driving it (`land.mech["kind"] == "car"`). The same `"on": False` leaves them all out.
 
 Prototypes (`procibattle.prototypes`): one of each class for each people, a kind such as `"cruiser!league"`, and the
 Reavers' colony `prototypes.COLONY`. `PROTOTYPES[kind]` has her name and gift, `GIFTS[gift]` its title and what it does;

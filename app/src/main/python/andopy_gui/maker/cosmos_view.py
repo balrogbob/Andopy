@@ -577,8 +577,8 @@ class Picture(Machinery, Giantry):
         s = sc.ship
         if game.mode == "raid" and not sc.stormed:
             return  # (your pod's in the wall)
-        if game.mode == "foot" and game.land.mech is not None and game.land.mech["kind"] == "giant":
-            return  # (she's what you're walking in)
+        if game.mode == "foot" and game.land.mech is not None and game.land.mech.get("craft"):
+            return  # (she's what you're walking in, or driving)
         far = float(np.linalg.norm(M[:3, 3]))
         flying = game.mode in ("fly", "aboard") and not sc.docked and not s.landed
         if game.mode == "aboard" or game.mode == "fly" and game.view == "cockpit" and in_a_room(c):

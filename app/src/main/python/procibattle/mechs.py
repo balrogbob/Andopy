@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 
 from . import deepspace as ds
-from . import colossus, genome
+from . import colossus, genome, spacecar
 
 add, sub, mul, dot, cross, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.cross, ds.unit, ds.size
 ZERO = (0.0, 0.0, 0.0)
@@ -53,7 +53,9 @@ OURS = {  # Genome Corp's (procibattle.genome)
     "heavy": dict(health=15000, speed=(5.0, 9.5), turn=1.5, grip=2.4, tall=12.6, bulk=2, gift="leap",
                   mounts={"hand.l": "lance", "hand.r": "cannon"}),
     "giant": dict(health=90000, speed=(16.0, 34.0), turn=0.9, grip=1.6, tall=109.0, bulk=99, gift="ship",
-                  mounts={"shoulder.l": "naval missiles", "shoulder.r": "naval lance", "hand.r": "naval lance"})
+                  mounts={"shoulder.l": "naval missiles", "shoulder.r": "naval lance", "hand.r": "naval lance"}),
+    "car": dict(health=4200, speed=(26.0, 74.0), turn=2.6, grip=1.8, tall=1.6, bulk=99, gift="hover",
+                mounts={"nose": "lance"})  # (procibattle.spacecar)
 }
 COLOSSUS = dict(health=160000, speed=(11.0, 19.0), turn=0.35, grip=0.9, tall=262.0, bulk=99,
                 mounts={"shoulder.l": "naval missiles", "shoulder.r": "naval gun", "chest": "naval lance",
@@ -97,7 +99,7 @@ STYLE_OF = {"league": "league", "combine": "patched", "aumbrel": "aumbrel", "gro
             "engine": "engine", "reavers": "patched"}
 ROOM = {"S": 0, "M": 2, "L": 8, "XL": 16, "XXL": 32}  # how much of their bulk a ship has room for
 SMALL = {"shuttle": 1, "bomber": 0}
-BLOW = {"light": (90, 5.0), "heavy": (520, 8.0), "builder": (260, 9.0), "tank": (0, 0),
+BLOW = {"light": (90, 5.0), "heavy": (520, 8.0), "builder": (260, 9.0), "tank": (0, 0), "car": (0, 0),
         "colossus": (9000, 170.0), "giant": (5200, 75.0)}  # with its hand: damage, reach
 SELL = 0.6
 STOLEN = 0.35  # what one that wasn't bought brings
@@ -105,9 +107,9 @@ EMPTY = 0.24  # with less of its health than this left, a pilot thinks of gettin
 BURN, FILL, FILL_UP = 26.0, 45.0, 75.0  # seconds of jets, and to fill the capacitor again standing, and in the air
 FALL = 170.0  # metres a second, from orbit
 SAFE = {"light": 24.0, "heavy": 12.0, "tank": 11.0, "builder": 11.0, "colossus": 30.0,
-        "giant": 60.0}  # how fast it can land and be none the worse
+        "giant": 60.0, "car": 60.0}  # how fast it can land and be none the worse
 SEES = {"light": 420.0, "heavy": 520.0, "tank": 460.0, "builder": 0.0, "colossus": 1600.0,
-        "giant": 1200.0}
+        "giant": 1200.0, "car": 400.0}
 ARMOUR = {  # power armour: what it costs, and does
     "price": 24000, "plate": 220.0, "run": 1.5, "jump": 2.2, "jet": 2.6, "gun": 1.4, "suit": 0.3, "mend": 14.0
 }
@@ -146,9 +148,9 @@ class Spec:
 @lru_cache(None)
 def spec(kind, who="league"):
     """A Spec: what one people's mech of a kind is like."""
-    if kind not in KINDS and kind not in MIGHT:
+    if kind not in KINDS and kind not in MIGHT and kind not in OURS:
         raise ValueError(f"unknown mech {kind!r}: use one of {', '.join(KINDS)}")
-    if who == "genome" and kind in genome.KINDS:
+    if who == "genome" and kind in OURS:
         b = dict(OURS[kind], mounts=dict(OURS[kind]["mounts"]))
         return Spec(kind, who, genome.NAMES[kind], price=0.0, about=genome.ABOUT[kind], **b)
     if kind == "colossus" and who in PEOPLES:
@@ -335,7 +337,7 @@ class Shell:
     heavy: float = 0.0  # how much it falls
 
 
-class Pilots(genome.Unbroken, colossus.Treads):
+class Pilots(genome.Unbroken, colossus.Treads, spacecar.Hover):
     """What an Outland has of them."""
 
     mech = None  # the one you're in: one of u.mechs
@@ -523,6 +525,8 @@ class Pilots(genome.Unbroken, colossus.Treads):
         """For _go: your mech's way of getting about."""
         q = self.mech
         s = spec(q["kind"], q["who"])
+        if s.gift == "hover":
+            return self._go_car(q, s, dt, move, run, jump)
         self.up = unit(self.p)
         self.ahead = self._flat(self.ahead)
         self.hips = self._flat(self.hips or self.ahead)
@@ -702,6 +706,8 @@ class Pilots(genome.Unbroken, colossus.Treads):
             self._giant_guns(q, s, dt, fire, dig)
             return
         eye, aim = self.eye(), self.aim()
+        if s.gift == "hover" and dot(aim, self.hips) < 0.86:  # (it's fixed in the nose)
+            return
         m, d = self.ray(eye, aim, 2400.0)
         goal = add(eye, aim, d)
         fired = False
@@ -727,7 +733,7 @@ class Pilots(genome.Unbroken, colossus.Treads):
         right = cross(ahead, up)
         high, out, on = {"shoulder.l": (0.95, -0.22, 0.25), "shoulder.r": (0.95, 0.22, 0.25), "chest": (0.6, 0.0, 0.3),
                          "arm.r": (0.55, 0.3, 0.35), "hand.r": (0.5, 0.36, 0.35), "hand.l": (0.5, -0.36, 0.35),
-                         "beam": (0.86, 0.06, 0.45), "turret": (0.7, 0.0, 1.1),
+                         "beam": (0.86, 0.06, 0.45), "nose": (0.30, 0.0, 1.95), "turret": (0.7, 0.0, 1.1),
                          "roof": (1.05, 0.12, 0.3)}[mount]
         return add(add(add(p, up, tall * high), right, tall * out), ahead, tall * on)
 

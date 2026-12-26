@@ -57,6 +57,7 @@ BADGES = awards.Awards("saltstar_meridian", [
     awards.Award("raise", "Site Foreman", "Put up a building with a builder", icon="torch"),
     awards.Award("clue", "It Says Here", "Learn what Genome Corp left behind", icon="scroll"),
     awards.Award("genome", "Nobody Made Another", "Find what Genome Corp lost", icon="shield"),
+    awards.Award("drive", "Off the Road", "Drive the car that came from space", icon="luck"),
     awards.Award("skyshot", "Hard Shot", "Shoot a ship out of the sky from the ground", icon="luck"),
     awards.Award("titan", "Tall Order", "Fall out of orbit inside a colossus", icon="down"),
     awards.Award("fist", "Bare Hands", "Punch a ship with a mech", icon="sword"),

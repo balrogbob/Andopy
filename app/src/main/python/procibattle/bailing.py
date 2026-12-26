@@ -103,9 +103,9 @@ class Lifeboats:
         """A ship nobody's in becomes yours."""
         have = {c.name for c in self.you.ships}
         r = random.Random(f"prize-{self.seed}-{self.next}")
-        if genomeships.is_one(kind):
+        if genomeships.theirs(kind):
             self._found_stray(kind)
-        name = genomeships.NAMES[ds.base(kind)] if genomeships.is_one(kind) else \
+        name = genomeships.name_of(kind) if genomeships.theirs(kind) else \
             prototypes.PROTOTYPES[kind]["name"] if prototypes.is_one(kind) else r.choice(
             [n for n in PRIZES if n not in have] or PRIZES)
         c = self._craft(kind, style, name, paint=seed, prize=True,

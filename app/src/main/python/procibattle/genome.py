@@ -20,15 +20,16 @@ from . import deepspace as ds
 
 add, sub, mul, dot, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.unit, ds.size
 KINDS = ("light", "heavy", "giant")
-NAMES = {"light": "Helix", "heavy": "Telomere", "giant": "Chimera"}
+NAMES = {"light": "Helix", "heavy": "Telomere", "giant": "Chimera", "car": "Exon"}
 ABOUT = {
     "light": "It flies for as long as you like. It can't be destroyed: left alone for a day, it's whole again",
     "heavy": "It leaps, it has shields, and once a day it can shoot a ship out of the sky. It can't be destroyed",
-    "giant": "A ship that walks, with arms of its own. It can't be destroyed"
+    "giant": "A ship that walks, with arms of its own. It can't be destroyed",
+    "car": "A car that's a ship, or the other way about. It can't be destroyed"
 }
 LOOSE = {  # what's shot off, in this order, as its health goes below LEVELS
     "light": ("mount.l", "arm.l", "mount.r", "arm.r"), "heavy": ("arm.l", "head", "beam", "arm.r"),
-    "giant": ("arm.l", "mount.l", "mount.r", "arm.r")
+    "giant": ("arm.l", "mount.l", "mount.r", "arm.r"), "car": ()
 }
 LEVELS = (0.72, 0.48, 0.28, 0.12)
 HOLDS = {"shoulder.l": "mount.l", "shoulder.r": "mount.r", "hand.l": "arm.l", "hand.r": "arm.r", "beam": "beam"}
@@ -37,7 +38,7 @@ GUARD, GUARD_WAIT, GUARD_FILL = 5200.0, 5.0, 16.0  # what the shields take; seco
 CHARGE = 2.2  # seconds
 REACH = 2400.0  # as far along the ground as the beam matters
 CLUES = 4
-SHIPS = ("chimera", )  # which of their classes of ship there are, besides procibattle.genomeships'
+SHIPS = ("chimera", "spacecar")  # their classes of ship, besides those of procibattle.genomeships
 MARK = "!genome"
 CORE = 0.02  # what's left of a hull that can't be destroyed
 
@@ -207,7 +208,7 @@ class Unbroken:
 
     def _down_genome(self, q, by):
         """It's a body with no arms or legs; you're out of it."""
-        if q["kind"] == "giant":  # (it's a ship of yours: a tug takes it, and brings you another)
+        if q.get("craft"):  # (it's a ship of yours: a tug takes it, and brings you another)
             self.walk_off()
             self.p = add(self.p, self.right(), 24.0)
             self.up = unit(self.p)

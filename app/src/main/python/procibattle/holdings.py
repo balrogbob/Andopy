@@ -142,7 +142,7 @@ class Holdings:
         out = []
         for q in self.mechs:
             c = self.craft(q["ship"]) if q["ship"] else None
-            if q["kind"] == "giant" or c is None and not q["at"]:  # (that one's a ship)
+            if q.get("craft") or c is None and not q["at"]:  # (that one's a ship)
                 continue
             s = self.system_of(c) if c is not None else q["at"][0]
             where = f"aboard the {c.name}" if c is not None else f"on {self.systems[s].bodies[q['at'][1]]['name']}"

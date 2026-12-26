@@ -383,7 +383,10 @@ UNIQUE = {
     "bearer": dict(size="XL", mass=2.2e5, long=640, push=(8, 5, 4.5), agile=0.08, turn=0.11, fast=170, boost=1.5,
                    stride=2.2e6, lands=False, hull=70000, shield=52000),
     "chimera": dict(size="M", mass=6200, long=109, push=(56, 44, 40), agile=1.5, turn=1.0, fast=360, boost=2.3,
-                    stride=3.2e6, lands=True, hull=48000, shield=36000)
+                    stride=3.2e6, lands=True, hull=48000, shield=36000),
+    # and a car (procibattle.spacecar)
+    "spacecar": dict(size="S", mass=2.6, long=6.4, push=(60, 42, 38), agile=4.0, turn=2.0, fast=500, boost=2.8,
+                     stride=7.0e6, lands=True, hull=1700, shield=3600)
 }
 CLASSES = Rows(CLASSES, _own, UNIQUE)
 

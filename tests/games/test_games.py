@@ -10855,7 +10855,7 @@ def test_endless_sea_genome_ships():
     seen, held = {}, set()
 
     def play(view, g):
-        from procibattle import deepspace as ds, genomeships
+        from procibattle import deepspace as ds, genomeships, outland
         game = g["game"]
         yield
         yield from _set_out(g, "pilot")
@@ -10923,6 +10923,50 @@ def test_endless_sea_genome_ships():
         game.view = "cockpit"
         yield from _made(game, 900)
         yield "genome_bridge"
+        # the car: down on a planet, and driven
+        t = next(p for p in u.places.values() if p.kind == "town")
+        car = u.claim(genomeships.CAR, genomeships.STYLE)
+        u.you.system = car.system = t.system
+        u.you.ship, u.you.place, car.place = car.id, "", ""
+        land = outland.Outland(u, t.body, t.way)
+        way = land.put_flat(t.way, 500.0, 300.0)
+        sc.enter(t.system)
+        b = sc.space.bodies[t.body + 1]
+        sc.enter(t.system, at=b.above(b.outside(way), 5000.0))
+        game.pic.arrive(sc)
+        sc.set_down(t.body, way, land.high(way), game._tall())
+        u.you.more["ship_way"] = [t.system, t.body, *map(float, way)]
+        game._moved()
+        game.parked, game.mode, game.view = True, "fly", "chase"
+        yield from _made(game, 1500)
+        seen["words"] = "drive" in game._ahead_words()
+        game._great_ones(0.1, 1.0)
+        for _ in range(60):
+            yield
+            if game.mode == "foot":
+                break
+        L = game.land
+        seen["car"] = L.mech["kind"], game.can_mech("strike"), game.can_mech("jets")
+        game._moves = lambda: (0.0, 1.0)
+        for _ in range(60):
+            game.frame_begin(1 / 30)
+        seen["fast"] = L.speed
+        yield from _made(game, 1500)
+        yield "genome_car"
+        game.view = "eyes"
+        yield
+        yield "genome_wheel"
+        seen["way"] = game.to_dict()["you"]["more"]["ship_way"][2:] == list(L.up)
+        step = L.step
+        L.step = lambda dt, move, run, jump, *more: step(dt, move, run, True, *more)
+        for _ in range(300):
+            game.frame_begin(1 / 30)
+            if game.mode != "foot":
+                break
+        seen["up"] = game.mode, sc.ship.landed, u.ship is car, len(u.mechs)
+        del game._moves
+        game.view = "cockpit"
+        yield
         # another system entered, and the picture not told yet
         other = max(u.systems, key=lambda o: len(o.bodies))
         u.you.system = u.ship.system = other.id
@@ -10934,10 +10978,13 @@ def test_endless_sea_genome_ships():
         game._near_ground()
         seen["jumped"] = sc.ship.body is sc.space.bodies[last]
     _pictures("upon_the_endless_sea.py", play, "endless_sea", 6000, size=(640, 360))
+    check("endless sea: the car can be driven", seen["words"] and seen["car"] == ("car", False, True) and
+          20 < seen["fast"] < 80 and seen["way"], seen)
+    check("endless sea: and up it goes, a ship", seen["up"] == ("fly", False, True, 0), seen)
     check("endless sea: a jump to the last planet of a big system", seen["jumped"], seen)
     check("endless sea: a lost ship of Genome Corp's, guarded, with nobody aboard", seen["guards"] == 3 and
           seen["there"], seen)
-    check("endless sea: it's yours", seen["claimed"] == (True, 1) and "genome" in seen["did"], seen)
+    check("endless sea: it's yours", seen["claimed"] == (True, 2) and "genome" in seen["did"], seen)
     check("endless sea: a suit has its arms round a fighter", seen["held"] == (True, True, True) and seen["spec"], seen)
     check("endless sea: and its beams hurt", seen["hurt"], seen)
     check("endless sea: four small ships outside a frigate", seen["four"] == ([True] * 4, True), seen)

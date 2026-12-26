@@ -17,7 +17,7 @@ import random
 from types import SimpleNamespace
 
 from . import deepspace as ds
-from . import genome, genomeships
+from . import genome, genomeships, spacecar
 
 add, sub, mul, dot, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.unit, ds.size
 ZERO = (0.0, 0.0, 0.0)
@@ -39,6 +39,7 @@ ENDS = 600.0, 1200.0  # seconds it stands up to a planet's pull
 AIMS = {"hostiles": "Whoever's hostile", "target": "Your target", "missiles": "Missiles"}
 ARM = (52000.0, 60.0, 16000.0, 7000.0)  # the Chimera's cannon: damage, seconds, reach, how fast
 TAKE_OFF = 220.0  # metres up, and it's a ship again
+BOTH = {"chimera": "giant", spacecar.KIND: "car"}  # ships that are machines on the ground, and which (procibattle.mechs)
 
 
 def stands(kind):
@@ -293,8 +294,9 @@ class Treads:
         """For _go_mech. A colossus gives way in the end; the Chimera's a ship again when it's high enough."""
         if q.get("ends") and self.u.time >= q["ends"] and not self.dropping:
             self._lose_mech("its own weight")
-        elif q["kind"] == "giant" and self.flying and not self.on:
-            if size(self.p) - self.R - self.high(self.up) > TAKE_OFF:
+        elif q.get("craft") and self.flying and not self.on:
+            if size(self.p) - self.R - (max(0.0, self.high(self.up)) if self.sea else self.high(self.up)) > (
+                    spacecar.TAKE_OFF if q["kind"] == "car" else TAKE_OFF):
                 self.events.append(("lifts", q))
 
     def _treads_about(self):
@@ -302,7 +304,7 @@ class Treads:
         for q in list(self.u.mechs):
             if q is self.mech:
                 continue
-            if q["kind"] == "giant":  # (it's a ship of yours that stands somewhere, and is in the save only as that)
+            if q.get("craft"):  # (it's a ship of yours that stands somewhere, and is in the save only as that)
                 self.u.mechs.remove(q)
             elif q.get("ends") and self.u.time >= q["ends"]:
                 self.u.mechs.remove(q)
@@ -367,13 +369,14 @@ class Treads:
         return max(0.0, self.u.you.more.get("arm_at", -ARM[1]) + ARM[1] - self.u.time)
 
     def walk_on(self, c):
-        """The Chimera that stands here has its feet under it: you're walking. Gives the mech."""
+        """The Chimera that stands here has its feet under it: you're walking (or it's their car, and you're driving).
+        Gives the mech."""
         way = self.u.you.more.get("ship_way")
-        if c.kind != "chimera" or not way or way[:2] != [self.system, self.body] or genome.laid(c):
+        if c.kind not in BOTH or not way or way[:2] != [self.system, self.body] or genome.laid(c):
             return None
         if self.riding:
             self.get_off()
-        q = self.u.new_mech("giant", "genome", name=c.name, health=c.hull)
+        q = self.u.new_mech(BOTH[c.kind], "genome", name=c.name, health=c.hull)
         q["craft"], q["guard"] = c.id, 1.0
         q["at"], q["way"] = [self.system, self.body, *way[2:]], list(self.ahead)
         self.climb(q)
@@ -383,7 +386,7 @@ class Treads:
         """And it's a ship that stands here, or flies: (the Craft, how high)."""
         q = self.mech
         c = self.u.craft(q["craft"])
-        high = size(self.p) - self.R - self.high(self.up)
+        high = size(self.p) - self.R - (max(0.0, self.high(self.up)) if self.sea else self.high(self.up))
         self.mech, self.riding, self.flying, self.jetting = None, False, False, False
         self.u.mechs.remove(q)
         if c is not None:
@@ -392,5 +395,5 @@ class Treads:
         return c, high
 
 
-__all__ = ["AIMS", "ARM", "BLOWS", "CLAMPS", "ENDS", "NAMES", "TRAITS", "WALKERS", "Giants", "Strides", "Treads",
+__all__ = ["AIMS", "ARM", "BLOWS", "BOTH", "CLAMPS", "ENDS", "NAMES", "TRAITS", "WALKERS", "Giants", "Strides", "Treads",
            "clear_of", "hold_of", "lain", "spec_with", "stands", "trait"]

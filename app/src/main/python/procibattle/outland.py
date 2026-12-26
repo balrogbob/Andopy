@@ -1330,7 +1330,7 @@ class Outland(Delver, Tamer, Pilots, Barrage):
                 out.append(("mech", q["name"], mul(tuple(q["at"][2:]), self.R + self.high(tuple(q["at"][2:])))))
         ship = self.u.you.more.get("ship_way")
         if ship and ship[0] == self.system and ship[1] == self.body and \
-                not (self.mech is not None and self.mech["kind"] == "giant"):  # (you're in her)
+                not (self.mech is not None and self.mech.get("craft")):  # (you're in her)
             out.append(("ship", self.u.ship.name, mul(tuple(ship[2:]), self.R + self.high(tuple(ship[2:])))))
         v = self.u.vault_at() if self.u.vault_known() >= genome.CLUES else None
         if v and v[1:3] == (self.system, self.body):

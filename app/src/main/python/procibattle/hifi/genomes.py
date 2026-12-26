@@ -2,6 +2,7 @@
 
     paint(s)         # dark plates with a red light in every seam, before the hull is built
     dress(s)         # and after it: a double helix along the spine, and four docks for small ships, out on arms
+    car(s)           # and the car, whole
     suit(s)          # a scout's, an interceptor's or a fighter's, whole: a cockpit, beams, engines and four long arms
 """
 import math
@@ -9,7 +10,7 @@ import math
 import numpy as np
 
 from .. import genomeships
-from .geo import place
+from .geo import Solid, place
 from .strange import _Skin
 
 FIBRE = ("rubber", (0.20, 0.055, 0.075))
@@ -89,6 +90,63 @@ def suit(s):
     s.light((0.0, 0.085 * L, -0.26 * L), s.look["glow"], 1.1, r=0.012 * L)
     s.airlock((0.0, -0.050 * L, -0.02 * L), (0.0, -1.0, 0.0), 0.022 * L)
     s.legs([(0.055 * L, -0.03 * L, 0.16 * L), (0.055 * L, -0.03 * L, -0.20 * L)], -0.25 * L, 0.009 * L)
+
+
+def car(s):
+    """The car: low, long in the nose, glass from door to door, and a pod that hovers at each corner."""
+    L, b = s.long, s.body
+    s.macro = 0.0
+    f = s.loft([(-0.485, 0.090, 0.020, 0.014, 0.020), (-0.44, 0.128, 0.044, 0.034, 0.012),
+                (-0.20, 0.140, 0.056, 0.046, 0.004), (0.10, 0.134, 0.046, 0.046, 0.0),
+                (0.34, 0.112, 0.030, 0.038, -0.006), (0.45, 0.080, 0.018, 0.026, -0.012),
+                (0.495, 0.040, 0.008, 0.012, -0.018)], n=(3.0, 2.6))
+    s.clad(f, L * 0.09, bits=0.0)
+    s.canopy(-0.03 * L, 0.036 * L, 0.225 * L, 0.090 * L, 0.46 * L, 2)
+    for e in (-1, 1):
+        # arches over the pods, one long blade from nose to tail between them
+        for z, r in ((0.27, 0.070), (-0.29, 0.080)):
+            m = place((e * 0.148 * L, -0.030 * L, z * L))
+            b.lathe([(r * 0.62 * L, -0.026 * L), (r * L, -0.020 * L), (r * 1.04 * L, 0.002 * L),
+                     (r * 0.86 * L, 0.026 * L),
+                     (r * 0.30 * L, 0.038 * L), (0, 0.040 * L)], s.of("main", "composite"), 32, m)
+            b.lathe([(0, -0.012 * L), (r * 0.60 * L, -0.014 * L), (r * 0.62 * L, -0.026 * L)], s.of("dark", "metal"),
+                    32, m)
+            b.lathe([(r * 0.34 * L, -0.0165 * L), (r * 0.42 * L, -0.0165 * L), (r * 0.42 * L, -0.0135 * L)], s.shine,
+                    32, m)
+            b.lathe([(r * 0.70 * L, 0.0315 * L), (r * 0.76 * L, 0.0320 * L), (r * 0.80 * L, 0.0290 * L)], s.shine, 32,
+                    m)
+            for i in range(9):
+                a = 2 * math.pi * i / 9
+                b.box((r * 0.05 * L, 0.004 * L, r * 0.50 * L), s.of("metal"), 0, matrix=m @ place(
+                    (0, -0.019 * L, 0), yaw=math.degrees(a)) @ place((0, 0, r * 0.33 * L)))
+            s.lights.append(((e * 0.148 * L, -0.065 * L, z * L), s.look["glow"], 0.0))
+        b.box((0.012 * L, 0.030 * L, 0.36 * L), s.of("second", "composite"), 0.004 * L,
+              (e * 0.150 * L, -0.020 * L, -0.01 * L),
+              (1.0, 0.92))
+        b.box((0.004 * L, 0.004 * L, 0.34 * L), s.shine, 0.001 * L, (e * 0.1572 * L, -0.014 * L, -0.01 * L))
+        # lamps: a line ahead, a line behind
+        b.tube([(e * 0.036 * L, 0.000 * L, 0.478 * L), (e * 0.078 * L, 0.005 * L, 0.448 * L),
+                (e * 0.108 * L, 0.012 * L, 0.385 * L)], 0.0045 * L, ("lit", (1.0, 0.97, 0.92), 3.0), 8)
+        s.lights.append(((e * 0.08 * L, 0.004 * L, 0.46 * L), (1.0, 0.97, 0.92), 0.0))
+        b.box((0.075 * L, 0.006 * L, 0.006 * L), ("lit", (1.0, 0.06, 0.10), 3.0), 0.001 * L,
+              (e * 0.068 * L, 0.052 * L, -0.462 * L))
+        # a fin each side of the tail
+        b.box((0.008 * L, 0.075 * L, 0.115 * L), s.of("main", "composite"), 0.003 * L,
+              (e * 0.110 * L, 0.082 * L, -0.42 * L),
+              (0.7, 0.45), (0.0, -0.030 * L))
+        b.box((0.003 * L, 0.004 * L, 0.060 * L), s.shine, 0, (e * 0.110 * L, 0.1215 * L, -0.45 * L))
+        for i in range(3):  # louvres behind the glass
+            b.box((0.050 * L, 0.004 * L, 0.014 * L), s.of("dark", "metal"), 0.001 * L,
+                  (e * 0.050 * L, (0.061 - 0.003 * i) * L, (-0.315 - 0.028 * i) * L))
+    b.box((0.232 * L, 0.006 * L, 0.036 * L), s.of("second", "composite"), 0.002 * L, (0, 0.122 * L, -0.462 * L))
+    s.nozzle((0.056 * L, 0.018 * L, -0.462 * L), 0.026 * L)
+    # the laser: in the nose, where a badge would be
+    b.lathe([(0.016 * L, -0.05 * L), (0.016 * L, 0.004 * L), (0.011 * L, 0.010 * L), (0.008 * L, 0.010 * L),
+             (0.007 * L, -0.004 * L), (0, -0.004 * L)], s.of("metal"), 20, place((0, -0.020 * L, 0.485 * L), pitch=90))
+    b.ball(0.0065 * L, s.shine, (0, -0.020 * L, 0.484 * L), 8, 12)
+    s.guns.append((0.0, -0.020 * L, 0.50 * L))
+    s.docks.append(((-0.16 * L, 0.0, -0.02 * L), (-1.0, 0.0, 0.0)))
+    s.parts["gear"], s.foot = Solid(), -0.150 * L  # (it doesn't touch the ground)
 
 
 def _helix(s, f, z0, z1, r, off=0.0):

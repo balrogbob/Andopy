@@ -93,6 +93,8 @@ HELP = {
     "mech": (("W A S D", "walk"), ("Space", "jets"), ("Left button", "arms"), ("Right button", "shoulders"),
              ("Right button", "great beam"), ("Right button", "arm cannon"), ("R", "strike"), ("B", "build"),
              ("T", "your ship fires"), ("E", "climb out"), ("Tab", "pages")),
+    "car": (("W A S D", "drive"), ("Shift", "faster"), ("Space", "up, and away"), ("Left button", "laser"),
+            ("E", "climb out"), ("V", "view"), ("Tab", "pages")),
     "deck": (("W A S D", "walk"), ("E", "use"), ("Tab", "pages")),
     "suit": (("W A S D R C", "jets"), ("Mouse", "turn"), ("F", "go aboard, or call for help"))
 }
@@ -499,7 +501,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
     def _hull_wall(self, p, r):
         """Whether your own parked ship is in the way, on foot."""
         kept, L = self.u.you.more.get("ship_way"), self.land
-        if not kept or kept[1] != L.body:
+        if not kept or kept[1] != L.body or L.mech is not None and L.mech.get("craft"):
             return False
         d = tuple(kept[2:])
         v = sub(p, mul(d, size(p)))
@@ -648,6 +650,10 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 tall = mechs.spec(L.mech["kind"], L.mech["who"]).tall
                 if self.view == "eyes":
                     eye = self.pic.mech_eye(self) or eye
+                elif L.mech["kind"] == "car":
+                    p = add(add(L.p, up, 2.9), aim, -8.5 - 2.0 * min(1.0, L.speed / 70))
+                    k = L.R + L._under_car(unit(p)) + 0.6
+                    eye = mul(unit(p), k) if size(p) < k else p
                 else:
                     p = add(add(add(L.p, up, tall * (0.95 if tall > 5 else 1.35)), aim, -tall * 1.7 - 2.0), L.right(),
                             tall * 0.28)
@@ -1512,6 +1518,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             L.step(dt, a.get("move", (0.0, 0.0)), a.get("run", False), a.get("jump", False), a.get("look", (0.0, 0.0)),
                    a.get("fire", False), a.get("dig", False), a.get("scan", False))
             self._foot_events()
+            if self.mode != "foot":  # (it's a ship again, and flying)
+                return
             k = min(1.0, L.speed / 3.4) if L.on and not L.riding else 0.0
             self.bob += (k - self.bob) * min(1.0, dt * 8)
             self._footsteps(dt, L.speed if L.on and not L.riding else 0.0,
@@ -1627,7 +1635,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         """What to save."""
         L = self.land
         mode = "foot" if self.mode == "foot" or self.house else "fly"
-        if self.mode == "foot" and L.mech is not None and L.mech["kind"] == "giant":  # (she's where you are)
+        if self.mode == "foot" and L.mech is not None and L.mech.get("craft"):  # (she's where you are)
             self.u.you.more["ship_way"] = [L.system, L.body, *map(float, L.up)]
             self.u.ship.hull = max(0.02, L.mech["health"])
         self.u.you.more["game"] = {
@@ -1820,7 +1828,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 self.sound("ui_confirm", 0.35)
             elif k == "claimed":
                 self.note(f"The {e[1]}, {ds.called(e[2])}, is yours")
-                if genomeships.is_one(u.ship.kind) or any(genomeships.is_one(c.kind) and c.name == e[1]
+                if genomeships.theirs(u.ship.kind) or any(genomeships.theirs(c.kind) and c.name == e[1]
                                                           for c in u.you.ships):
                     self.sound("quest_complete", 0.5, 0.9)
                     self.did("genome")
@@ -2196,7 +2204,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             kind = "deck" if self.mode in ("deck", "aboard") else self.mode
             if kind == "fly" and (self.sc.suited or self.sc.podded):
                 kind = "suit" if self.sc.suited else "pod"
-            kind = "mech" if self.mech_on() is not None else kind
+            if self.mech_on() is not None:
+                kind = "car" if self.mech_on()["kind"] == "car" else "mech"
             tips = "   ".join(f"{b}: {what}" for b, what in HELP[kind]
                               if kind != "mech" or self.can_mech(what))
             if self.ctl.pads.active:

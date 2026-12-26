@@ -25,7 +25,7 @@ import math
 import random
 from functools import lru_cache
 
-from . import crew, genomeships
+from . import crew, genomeships, spacecar
 from . import deepspace as ds
 from .deepspace import add, dot, mul, size, sub, unit
 
@@ -137,7 +137,7 @@ def is_one(kind):
 
 def gift(kind):
     """What a kind of ship can do, "" if it's no prototype."""
-    return PROTOTYPES[kind]["gift"] if kind in PROTOTYPES else ""
+    return PROTOTYPES[kind]["gift"] if kind in PROTOTYPES else "jump" if kind == spacecar.KIND else ""
 
 
 def has(kind, what):
@@ -685,7 +685,7 @@ class Gifts:
             m.ghost -= dt
             if m.ghost <= 0:
                 self._vanish(m)
-        mine = [0] if is_one(self.u.ship.kind) and not self.suited else []
+        mine = [0] if gift(self.u.ship.kind) and not self.suited else []
         some = mine + [m.id for m in self.movers.values() if is_one(m.kind) and not m.empty and not m.ghost]
         for i in [i for i in self.gifts if i not in some]:
             del self.gifts[i]

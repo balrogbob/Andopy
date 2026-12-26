@@ -3,6 +3,7 @@
 Giantry is a part of cosmos_view.Picture, Strider of cosmos_game.Voyage. The rules are procibattle.colossus.
 """
 import math
+import random
 
 import numpy as np
 
@@ -12,10 +13,11 @@ from andopy_gui.maker.cosmos_art import matrix
 from procibattle import colossus as C
 from procibattle import deepspace as ds
 from procibattle import genome, genomeships
+from procibattle import mechs as R
 from procibattle.hifi import giants
 from procibattle.hifi.geo import place
 
-add, sub, mul, dot, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.unit, ds.size
+add, cross, sub, mul, dot, unit, size = ds.add, ds.cross, ds.sub, ds.mul, ds.dot, ds.unit, ds.size
 ZERO = (0.0, 0.0, 0.0)
 OURS = (255, 130, 190)
 WEARS = {"shoulder.l": "naval missiles", "shoulder.r": "naval gun", "chest": "naval lance", "hand.r": "naval gun"}
@@ -61,6 +63,63 @@ class Giantry:
                 self.glow.streak(a, add(tuple(a), w, r * (1.0 + 4.0 * k)), r * 0.4, mul((1.0, 1.0, 1.1), k))
         return m
 
+    # ------------------------------------------------------------------ and a car
+    def _car(self, game):
+        """(Model, where it is and how it's turned on the planet's axes: a 4x4 matrix) of the car you drive, or None."""
+        land, q = game.land, game.land.mech
+        c = game.u.craft(q["craft"])
+        m = self.store.ship(c.kind, c.style, c.paint, 1.0) if c is not None else None
+        if m is None or "body" not in m.things:
+            return None
+        up, s = land.up, R.spec(q["kind"], q["who"])
+        off = size(land.p) - land.R - land._under_car(up)
+        low = max(0.0, 1.0 - off / 4.0)
+        d = up
+        if low > 0 and not (land.sea and land.high(up) < 0):
+            d = unit(add(mul(up, 1.0 - low), land.slope(up, 3.5), low))
+        z = unit(sub(land.hips, mul(d, dot(land.hips, d))))
+        P = np.eye(4)
+        P[:3, 0], P[:3, 1], P[:3, 2] = cross(d, z), d, z
+        rise = dot(land.vel, up)
+        P = P @ place(pitch=-max(-14.0, min(24.0, rise * 1.1)) + 1.2 * math.sin(self.time * 1.3) * low,
+                      roll=max(-24.0, min(24.0, math.degrees(getattr(land, "tilt", 0.0)) * min(1.0, land.speed / 30))))
+        P[:3, 3] = add(land.p, up, -m.made.foot + 0.03 * math.sin(self.time * 2.1))
+        return m, P, min(1.0, 0.1 + land.speed / s.speed[1]), low
+
+    def _car_seen(self, P):
+        T, eye, scale = self.on
+        M = np.eye(4)
+        M[:3, :3], M[:3, 3] = T[:3, :3] @ P[:3, :3] * scale, T[:3, :3] @ (P[:3, 3] - eye) * scale
+        return M
+
+    def _car_cab(self, game):
+        got = self._car(game)
+        if got is None or self.on is None or "tub" not in got[0].things:
+            return None
+        M = self._car_seen(got[1])
+        return M, [(got[0].things["tub"], M)], None
+
+    def _your_car(self, game, land):
+        """For _your_mech: it's a ship, and drawn as one."""
+        got = self._car(game)
+        if got is None:
+            return
+        m, P, power, low = got
+        M, c = self._car_seen(P), game.u.craft(land.mech["craft"])
+        burn = (1.0, 0.8, 0.6, 0.4) if self.quiet.get("mech", 0) > self.time else None
+        self.ship_at(c.kind, c.style, c.paint, M, float(np.linalg.norm(M[:3, 3])), power, burn=burn, own=True)
+        nose = m.made.guns[0] if m.made.guns else (0.0, 0.0, m.made.long * 0.5)
+        self.muzzles = {"nose": tuple(map(float, (P @ np.array([*nose, 1.0]))[:3]))}
+        if land.guarded > 0:
+            self._globe(tuple(M[:3, 3]), m.made.long * 0.62, mul((1.0, 0.3, 0.55), 0.55 * land.guarded), 7)
+        if low > 0.2 and land.speed > 8 and random.random() < 0.7:  # what it blows out from under itself
+            wet = land.sea and land.high(land.up) < 0
+            a = add(land.p, land.hips, -2.0)
+            for e in (-1, 1):
+                self.dirt.one(add(a, cross(land.hips, land.up), e * 1.2),
+                              add(mul(land.up, 1.6), [random.gauss(0, 0.8) for _ in range(3)]),
+                              (0.55, 0.62, 0.68) if wet else (0.30, 0.26, 0.21), 0.35, 1.1, 0.5)
+
     def _in_clamps(self, game, c, M, far):
         """The ships that hang outside one of yours."""
         for i, o in enumerate(game.u.clamped_on(c)):
@@ -72,18 +131,20 @@ class Strider:
     """What a Voyage has of them."""
 
     def _great_ones(self, dt, z):
-        """For _fly, parked: the Chimera walks off as soon as it's told to go ahead. Whether it did."""
+        """For _fly, parked: the Chimera walks off as soon as it's told to go ahead (and their car drives). Whether it
+        did."""
         sc, c = self.sc, self.u.ship
-        if c.kind != "chimera" or z < 0.5 or not sc.ship.landed or not self.u.you.more.get("ship_way"):
+        if c.kind not in C.BOTH or z < 0.5 or not sc.ship.landed or not self.u.you.more.get("ship_way"):
             return False
         self._dim(self._walk_on)
         return True
 
     def _ahead_words(self):
         """For the prompt of a parked ship."""
-        if self.u.ship.kind != "chimera" or not self.sc.ship.landed or not self.u.you.more.get("ship_way"):
+        if self.u.ship.kind not in C.BOTH or not self.sc.ship.landed or not self.u.you.more.get("ship_way"):
             return ""
-        return f"{self.press('w', 'W', 'stick')}: walk      "
+        word = "walk" if self.u.ship.kind == "chimera" else "drive"
+        return f"{self.press('w', 'W', 'stick')}: {word}      "
 
     def _walk_on(self):
         c = self.u.ship
@@ -95,9 +156,11 @@ class Strider:
         L.ahead, L.vel, L.pitch = L._flat(self.sc.space.bodies[kept[1] + 1].inside(self.sc.ship.ahead)), ZERO, 0.0
         if L.walk_on(c) is None:
             return True
+        if c.kind == genomeships.CAR:
+            self.did("drive")
         self.view = "eyes" if self.view in ("cockpit", "eyes") else "chase"
         self.mode, self.deck, self.house, self.near, self.parked = "foot", None, None, None, False
-        self.sound("lever", 0.4, 0.5)
+        self.sound("lever", 0.4, 0.5 if c.kind == "chimera" else 1.0)
         return True
 
     def _walk_off(self, out=False):
@@ -247,6 +310,8 @@ class Strider:
         if q.get("ends"):
             t = max(0, int(q["ends"] - self.u.time))
             line(f"It holds for {t // 60}:{t % 60:02}", (255, 110, 84) if t < 60 else (255, 214, 120), y)
+        elif q["kind"] == "car":
+            line("Hold up: it flies", OURS, y)
         elif q["kind"] == "giant":
             t = self.land.arm_in()
             line(f"Arm cannon   {t:.0f} s" if t else "Arm cannon: ready", (160, 182, 196) if t else OURS, y)

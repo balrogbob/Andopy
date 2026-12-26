@@ -1,5 +1,5 @@
 """Genome Corp's ships, for procibattle.universe and procibattle.skirmish: one of each class that fights. Two of them
-are left in any one galaxy (its seed says which), adrift where nobody goes.
+are left in any one galaxy (its seed says which), adrift where nobody goes, and so is a car (procibattle.spacecar).
 
     u.strays()                                   # [(kind, system, body, place)] of those nobody has found yet
     u.genome_clue(r)                             # somebody lets something slip: a line, or ""
@@ -22,7 +22,7 @@ import random
 from functools import lru_cache
 
 from . import deepspace as ds
-from . import genome
+from . import genome, spacecar
 
 add, sub, mul, dot, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.unit, ds.size
 ZERO = (0.0, 0.0, 0.0)
@@ -34,6 +34,7 @@ NAMES = {
     "carrier": "Phylum", "supercarrier": "Kingdom", "dreadnought": "Apoptosis"
 }
 KINDS = tuple(k + MARK for k in NAMES)
+CAR = spacecar.KIND  # and a car, which is a ship as well: there's one everywhere, besides those two
 WORN = ("scout", "interceptor", "fighter")  # those that are suits
 FEW = 2  # how many there are in a galaxy
 OUTSIDE = 4  # docks on the hull of the others
@@ -52,6 +53,20 @@ GUARDS = {  # what's still there to look after one
 
 def is_one(kind):
     return isinstance(kind, str) and kind.endswith(MARK)
+
+
+def theirs(kind):
+    """Whether it's one of these, or their car."""
+    return kind == CAR or is_one(kind)
+
+
+def name_of(kind):
+    return spacecar.NAME if kind == CAR else NAMES[ds.base(kind)]
+
+
+def beams(kind):
+    """The beams it has that fire ahead: where they are (x and z, in lengths of the hull), and how hard for a suit's."""
+    return ((-0.085, 0.085), 0.30, 1.0) if suit(kind) else ((0.0, ), 0.47, 2.0) if kind == CAR else ((), 0.0, 0.0)
 
 
 def suit(kind):
@@ -109,19 +124,20 @@ class Lineage:
         """[kind, system, body, x, y, z, how much you've been told] of each; kind "": it's been found."""
         more = self.you.more
         got = more.get("strays")
-        if got is None:
-            got = more["strays"] = []
+        if got is None or len(got) <= FEW:  # (none yet, or a save from before there was a car)
+            old, got = got or [], []
             r = random.Random(f"genome-ships-{self.seed}")
             v = self.vault_at()
             some = [s.id for s in self.systems if s.bodies]
             far = [i for i in some if i and self.systems[i].danger > 0.2 and (v is None or i != v[1])]
             far = far or some[1:] or some
             r.shuffle(far)
-            for i, k in enumerate(r.sample(KINDS, FEW) if far else ()):
+            for i, k in enumerate((*r.sample(KINDS, FEW), CAR) if far else ()):
                 s = self.systems[far[i % len(far)]]
                 n = r.randrange(len(s.bodies))
                 way = unit((r.uniform(-1, 1), r.uniform(-0.7, 0.7), r.uniform(-1, 1)))
                 got.append([k, s.id, n, *mul(way, s.bodies[n]["true"] / ds.SHRINK + r.uniform(1.1e7, 2.2e7)), 0])
+            more["strays"] = got = old + got[len(old):]
         return got
 
     def _stray_on(self):
@@ -143,6 +159,12 @@ class Lineage:
         if not k:
             return []
         s, what = self.systems[s], ds.base(k)
+        if k == CAR:
+            return ["Genome Corp built a car, for the only customer who ever asked. It hovers, and it also flies to "
+                    "the stars",
+                    f"Its owner drove it to {s.name}, got out to look at the view, and was never seen again",
+                    f"It's still up there, a long way out from {s.bodies[b]['name']}, with its lights off",
+                    f"Just where it drifts, near {s.bodies[b]['name']}: it's marked for you now"][:n]
         a = "an" if what[0] in "aeiou" else "a"
         return [f"Genome Corp built {a} {what} of its own. It was never sold, and it was never scrapped",
                 f"It was heard from for the last time in {s.name}, and nobody went to look",
@@ -228,7 +250,7 @@ class Suits:
                     m.shield *= m.spec["shield"] / was
 
     def _suit_beams(self, dt, fire):
-        """Your suit's own two beams, straight ahead: they hit what's there at once."""
+        """The beams a suit has of its own (or their car), straight ahead: they hit what's there at once."""
         self._beam_wait -= dt
         s = self.ship
         hurt, every, far, takes = BEAM
@@ -241,8 +263,9 @@ class Suits:
             p = self.rel(t.ship.at)
             if size(p) < far * 1.1 and dot(unit(p), aim) > math.cos(math.radians(6.0)):
                 aim = unit(p)
-        for x in (-1, 1):
-            a = ds.qturn(s.q, (x * 0.085 * long, 0.0, 0.30 * long))
+        some, z, k_ = beams(self.u.ship.kind)
+        for x in some:
+            a = ds.qturn(s.q, (x * long, 0.0, z * long))
             hit, d = None, far
             for m in self.movers.values():
                 if m.side == "you":
@@ -255,7 +278,7 @@ class Suits:
                         hit, d = m, k
             self.events.append(("beams", a, add(a, aim, d), hit is not None))
             if hit is not None:
-                self.hurt(hit, hurt * self.u.ship.hurts, "you", 0)
+                self.hurt(hit, hurt * k_ * self.u.ship.hurts, "you", 0)
 
     def stray_near(self, f):
         """You've come on one: there it is, with nobody aboard, and what still guards it wakes."""
@@ -283,4 +306,5 @@ def _with(c):
 
 
 __all__ = ["BEAM", "CLUES", "FEW", "GUARDS", "KINDS", "MARK", "NAMES", "OUTSIDE", "STYLE", "WORN", "Lineage", "Suits",
-           "hold_of", "is_one", "reach", "row", "spec", "suit", "with_held"]
+           "beams", "hold_of", "is_one", "name_of", "reach", "row",
+           "spec", "suit", "theirs", "with_held"]

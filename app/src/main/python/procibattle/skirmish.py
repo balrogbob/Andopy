@@ -744,7 +744,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
     def _mine_guns(self, dt, fire, missile, beam):
         s, c = self.ship, self.u.ship
         n, k = c.guns[0], c.hurts
-        if genomeships.suit(c.kind):  # (two beams of its own, and the guns of what it holds)
+        if genomeships.beams(c.kind)[0]:  # (two beams of its own, and the guns of what it holds)
             self._suit_beams(dt, fire and not self.stunned)
             n, k = (c.held.guns[0], c.held.hurts) if c.held else (0, 1.0)
         self.wait -= dt

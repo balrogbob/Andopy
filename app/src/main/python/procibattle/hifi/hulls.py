@@ -1344,6 +1344,12 @@ def make(kind, style="league", seed=0, detail=1.0):
             ODD.get(kind, _drone)(s)
             _made[key] = s
             return s
+        if kind == genomeships.CAR:
+            from . import genomes
+            genomes.paint(s)
+            genomes.car(s)
+            _made[key] = s
+            return s
         if kind in GIANT:
             from . import giants
             (giants.bearer if kind == "bearer" else giants.walker)(s)

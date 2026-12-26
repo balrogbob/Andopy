@@ -130,7 +130,7 @@ SHIPS = {
 # (and hulls of your own, and what there's only one of)
 SHIPS = ds.Rows(SHIPS, lambda k: (prototypes if "!" in k else designing).row(k), {
     "marauder": (60, 1450000, 4, 2), "colossus": (0, 24000000, 6, 6), "bearer": (400, 17000000, 0, 14),
-    "chimera": (60, 90000000, 0, 6)
+    "chimera": (60, 90000000, 0, 6), "spacecar": (2, 60000000, 1, 0)
 })
 NOTHING = (0, 0, 0, 0)  # (somebody in a suit)
 BERTHS = {"carrier": 12, "supercarrier": 30}  # how many small ships travel aboard
