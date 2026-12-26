@@ -682,3 +682,30 @@ world point's pixel (health bars and names with imgui's draw lists).
   takes its light, and what you can see, from a map on the floor). The games use `procgen.Loader`.
 - The same code runs on a PC (`andopy run game.py`, see the README's "Andopy for PC"): the mouse is
   finger 0 and keys come as Tk `<Key>` events, so bind keys as well as touch buttons where it helps.
+
+## Whole planets, from space to the ground
+
+`procibattle.deepspace` flies ships with real momentum among worlds that grow, unseen, to their true size as they are
+approached; `procibattle.worldground` is the ground of such a world; `andopy_gui.maker.planet_view` draws it, with its
+sea, clouds, air and sun, and its night side's lights.
+
+```python
+from andopy_gui.maker import planet_view as V
+from procibattle import deepspace, space, worldground
+planet = space.planet("terran", seed=4)
+ground = worldground.Ground(planet)
+body = deepspace.Body("Home", true=ground.R, air=8000.0)     # on the system's chart
+land, ball, sky = V.PlanetView(planet, body, ground), V.Ball(planet, body), V.Sky(space.sky(seed=3))
+
+def frame(f):                                                 # camera: a scene.Camera at (0, 0, 0)
+    look = V.Look(camera, f, ship.at, sun=(0.4, 0.5, 0.75), time=t)
+    land.follow(look)                                         # patches are made on a thread; land.ready is 0 to 1
+    sky.draw(look, land)                                      # first: it clears the picture
+    land.scene(look, things, ball=ball)                       # things(near, far) draws ships and people, twice
+```
+
+- Everything is drawn from the eye, at (0, 0, 0): give things their place less the ship's (`Space.look(at, to)`).
+- Other planets are a `Ball` each: `ball.draw(look)` after the sky, the furthest first. Gas giants are only that.
+- `land.lights(look, renderer.lights)` lights what stands on the ground as the ground is.
+- After `ground.flat(...)` clears a place, call `land.cleared()`. `land.close()` ends its thread.
+- `andopy_noise.use()` makes procibattle's planets and skies several times as quickly (planet_view does it itself).

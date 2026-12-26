@@ -31,7 +31,9 @@ from .noise import rng_for
 
 class Noise3:
     """Gradient (Perlin) noise in three dimensions, vectorised. noise() is about
-    -1..1; fbm() and ridged() add octaves."""
+    -1..1; fbm() and ridged() add octaves. Noise3.native: a quicker way to work out the same (perm, grad, p as
+    float64, (..., 3)) -> values, or None to have it done here (Andopy has one: andopy_noise)."""
+    native = None
 
     def __init__(self, seed=0):
         rng = rng_for("noise3", seed)
@@ -41,6 +43,8 @@ class Noise3:
 
     def noise(self, p):
         p = np.asarray(p, dtype=float)
+        if Noise3.native is not None:
+            return Noise3.native(self.perm, self.grad, p)
         x, y, z = p[..., 0], p[..., 1], p[..., 2]
         xi, yi, zi = np.floor(x).astype(np.int64), np.floor(y).astype(np.int64), np.floor(z).astype(np.int64)
         xf, yf, zf = x - xi, y - yi, z - zi
@@ -540,9 +544,10 @@ class Planet:
     def _rank(self, h):
         return np.searchsorted(self._ranks, h) / len(self._ranks)
 
-    def fields(self, d):
+    def fields(self, d, dry=None):
         """Per direction: "rank" (0..1 height, the share of the surface lower), "biome"
-        (index into BIOMES), "colour" (float RGB), "glow" (float RGB: lava, city lights)."""
+        (index into BIOMES), "colour" (float RGB), "glow" (float RGB: lava, city lights).
+        dry: where it's land (bool), for whoever knows better than the rank; it leaves out the shore."""
         d = _unit(d)
         if self.gas:
             return self._gas_fields(d)
@@ -558,6 +563,8 @@ class Planet:
         B = BIOMES.index
         kind = self.kind
         water = rank < sea if sea else np.zeros_like(rank, dtype=bool)
+        if dry is not None:
+            water, land = ~dry & bool(sea), np.where(dry, np.maximum(land, 0.03), land)
         if kind in ("terran", "ocean", "jungle", "tundra", "city"):
             b = np.where(moist + fine * 0.6 > 0.55, B("forest"), B("grassland"))
             b = np.where((temp > 0.55) & (moist + fine * 0.5 > 0.6), B("jungle"), b)

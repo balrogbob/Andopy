@@ -6526,6 +6526,79 @@ def test_strategy_rules():
     strategy.adjust(None)
 
 
+PLANET = """
+import numpy as np
+from andopy_gui import gl, scene
+from andopy_gui.maker import planet_view as V
+from procibattle import deepspace, space, worldground
+V._SHARED.clear()
+planet = space.planet("terran", seed=4)
+ground = worldground.Ground(planet)
+body = deepspace.Body("Home", true=ground.R, air=8000.0)
+view = gl.window("planet")
+land, ball = V.PlanetView(planet, body, ground), V.Ball(planet, body, 512)
+stars = V.Sky(space.sky(seed=3), 256)
+d = ground.dry(space.direction(25, 40))
+high = ground.stand(d)[0]
+e, n = worldground.east(d), worldground.north(d)
+sun = worldground.unit(d + 0.5 * e)
+steps = [2.0e7, 4.0e6, 2.2e6, 1.4e6, 9.0e5, 40000.0, 400.0, 1.7]
+seen = []
+
+
+def frame(f):
+    h = steps[min(len(seen), len(steps) - 1)]
+    at = tuple(np.asarray(body.above(d, high + h)))
+    down = h > 1e5
+    cam = scene.Camera((0, 0, 0), tuple(-d if down else n - 0.1 * d), tuple(n if down else d), 60.0)
+    look = V.Look(cam, f, at, sun=sun)
+    land.follow(look)
+    for _ in range(3000):
+        if land.ready >= 1.0:
+            break
+        V.threading.Event().wait(0.01)
+        land.take(200)
+        land.follow(look)
+    asked = []
+    stars.draw(look, land)
+    land.scene(look, lambda near, far: asked.append((near, far)), ball=ball)
+    seen.append((h, body.sight(at)["angle"], land.ready, len(land.shown), ball.over(look), asked,
+                 land.daylight(look)[0].tolist()))
+"""
+
+
+def test_planet_view():
+    """From far off to standing on it: the planet is as big on the screen as it should be all the way, lit by day, with
+    no holes in the ground and no black where the sky is."""
+    n, shots = 8, {k: os.path.join(SHOTS, f"planet{k}.png") for k in range(1, 9)}
+    ran = harness.run(program("planet.py", PLANET + "\n\ngl.run(view, frame)\n"), frames=n, size=(320, 240), save=shots)
+    ran.globals["land"].close()
+    seen = {"all": ran.globals["seen"]}
+    check("planet: it all came", len(seen["all"]) == n and all(s[2] >= 1.0 for s in seen["all"]), seen)
+    px = 120 / math.tan(math.radians(30))
+    was = 0.0
+    for k, (h, angle, _, patches, over, asked, sun) in enumerate(seen["all"]):
+        a = np.asarray(pngio.read_png(shots[k + 1]), float)[:, :, :3]
+        check(f"planet {h:g}: far and near", [round(v[1]) for v in asked] == [4000000, 3000], asked)
+        if h > 1e6:                                    # a ball in the middle: as wide as its angle says
+            want = px * math.tan(angle)
+            r = np.hypot(*np.meshgrid(np.arange(320) - 159.5, np.arange(240) - 119.5))
+            lit = a.sum(2) > 60
+            if want < 110:
+                check(f"planet {h:g}: as big as it should be", lit[r < want - 3].mean() > 0.99
+                      and lit[(r > want + 6) & (r < want + 25)].mean() < 0.25, (want, lit[r < want - 3].mean()))
+            check(f"planet {h:g}: bigger", want > was, (want, was))
+            was = want
+        elif h < 1e5:
+            check(f"planet {h:g}: ground below", a[200:].min() > 8 and a[200:].std() > 1, a[200:].min())
+        if h < 1000:
+            check(f"planet {h:g}: a sky, brighter than nothing", a[:60].sum(2).min() > 60, a[:60].sum(2).min())
+            check(f"planet {h:g}: daylight", min(sun) > 0.2, sun)
+    check("planet: the ball gives way to the ground", [s[4] for s in seen["all"]][0] == 1.0
+          and [s[4] for s in seen["all"]][5] == 0.0 and any(0 < s[4] < 1 for s in seen["all"]),
+          [s[4] for s in seen["all"]])
+
+
 def test_strategy_play():
     """Wintergate: the title, a barracks bought by touch, the menu, a win and its stars, a loss, and the ice road."""
     seen = {}

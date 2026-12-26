@@ -1,0 +1,900 @@
+"""A whole planet on the screen, from a ball among the stars to the grass at your feet, without a break: its ground (a
+procibattle worldground.Ground, in patches that split as they come near), its sea, its air, its clouds and its sun.
+
+    view = planet_view.PlanetView(space.planet("terran", seed=4), body)      # body: a deepspace.Body
+    sky = planet_view.Sky(system_sky)                                        # a space.SpaceSky, behind everything
+    # each frame, with the camera at the middle of its own world (0, 0, 0) and the chart's axes:
+    look = planet_view.Look(camera, frame, at, sun=(the way to the sun), colour=(1, 1, 1), time=t)
+    view.follow(look)                      # which patches are wanted; what isn't there yet is made on a thread
+    sky.draw(look, view)                   # the stars, the sun and the air
+    other.draw(look)                       # planets further off: a Ball each, the furthest first
+    view.scene(look, ships)                # the ground, the sea and the clouds, with whatever ships(near, far) draws
+    view.lights(look, renderer.lights)     # so that what stands there is lit as the ground is
+
+Everything is drawn from where the eye is: the ground's places are worked out in doubles, taken from the eye's, and only
+then handed over, so nothing shakes however big the planet is. The planet itself is drawn at the size deepspace.Body
+says it has from there; its air goes with it.
+"""
+import math
+import queue
+import threading
+
+import andopy_noise
+import numpy as np
+
+from andopy_gui import scene
+from andopy_gui.gl import gles as g
+from procibattle import worldground
+
+AIR = {  # how blue, how hazy and how thick each kind's air is: (what it scatters, r g b per km), haze, height (m)
+    "terran": ((0.0058, 0.0135, 0.0331), 0.004, 8500.0), "ocean": ((0.0050, 0.0140, 0.0340), 0.006, 9000.0),
+    "jungle": ((0.0070, 0.0150, 0.0280), 0.010, 9000.0), "city": ((0.0085, 0.0130, 0.0250), 0.016, 8500.0),
+    "desert": ((0.0140, 0.0150, 0.0170), 0.014, 9000.0), "arid": ((0.0085, 0.0055, 0.0035), 0.010, 11000.0),
+    "ice": ((0.0045, 0.0100, 0.0220), 0.003, 7000.0), "tundra": ((0.0055, 0.0125, 0.0290), 0.005, 8000.0),
+    "lava": ((0.0170, 0.0080, 0.0045), 0.030, 9000.0), "toxic": ((0.0100, 0.0160, 0.0050), 0.030, 10000.0),
+}
+
+_AIR = """
+uniform highp vec3 middle;        // of the planet, from the eye (the true planet's metres)
+uniform highp float ground;       // its radius
+uniform vec4 air;                 // what the air scatters (r g b, per metre at the ground), and its haze
+uniform highp float thin;         // the height over which it thins (0: none)
+uniform vec3 sun;                 // the way to it
+uniform vec3 sunlight;
+
+// how much air a ray from p goes through, up to its end
+highp float depth_up(highp float r, float mu) {
+    highp float h = max(r - ground, 0.0);
+    highp float k = r / thin;
+    float c = sqrt(1.5708 * k);                             // (Chapman's function, roughly)
+    float up = c / ((c - 1.0) * abs(mu) + 1.0);
+    if (mu >= 0.0) return thin * exp(-h / thin) * up;
+    highp float low = r * sqrt(max(0.0, 1.0 - mu * mu));     // the lowest it comes
+    if (low < ground) return 1e9;
+    float c0 = sqrt(1.5708 * low / thin);
+    return thin * (2.0 * c0 * exp(-(low - ground) / thin) - exp(-h / thin) * up);
+}
+
+// the light the air sends along a way, over so many metres, and in `through` how much comes past it
+vec3 breathe(vec3 way, highp float from, highp float far, out vec3 through, const int steps) {
+    through = vec3(1.0);
+    if (thin <= 0.0 || far <= from) return vec3(0.0);
+    vec3 beta = air.rgb;
+    float haze = air.w, mu = dot(way, sun);
+    float ray = 0.0597 * (1.0 + mu * mu);
+    float gg = 0.76 * 0.76;
+    float mie = 0.0796 * (1.0 - gg) / pow(1.0 + gg - 1.52 * mu, 1.5);
+    vec3 sum = vec3(0.0);
+    highp float gone = 0.0, t = from;
+    for (int i = 0; i < steps; i++) {
+        float a = float(i + 1) / float(steps);
+        highp float t2 = from + (far - from) * a * a;        // (finer near the eye)
+        highp float m = 0.5 * (t + t2), dt = t2 - t;
+        highp vec3 p = way * m - middle;
+        highp float r = length(p);
+        highp float here = exp(-max(r - ground, 0.0) / thin) * dt;
+        gone += here * 0.5;
+        highp float to_sun = depth_up(r, dot(p, sun) / r);
+        vec3 lost = exp(-(beta + haze * 1.1) * min(gone + to_sun, 1e8));
+        sum += here * lost;
+        gone += here * 0.5;
+        t = t2;
+    }
+    through = exp(-(beta + haze * 1.1) * min(gone, 1e8));
+    return sunlight * sum * (beta * ray + haze * mie) * 7.0;
+}
+
+// what's left of the sun's light at a place (from the eye)
+vec3 sun_at(highp vec3 p) {
+    highp vec3 q = p - middle;
+    highp float r = length(q);
+    float mu = dot(q, sun) / r;
+    float low = -sqrt(max(0.0, 1.0 - (ground / r) * (ground / r)));
+    float up = smoothstep(low - 0.012, low + 0.012, mu);
+    if (thin <= 0.0) return sunlight * up;
+    highp float d = depth_up(max(r, ground + 1.0), max(mu, low + 0.002));
+    return sunlight * up * exp(-(air.rgb + air.w * 1.1) * min(d, 1e8));
+}
+vec3 sky_light(highp vec3 p, float up) {
+    float day = smoothstep(-0.18, 0.35, dot(normalize(p - middle), sun));
+    vec3 blue = thin > 0.0 ? mix(vec3(0.5), air.rgb / max(air.b, max(air.r, air.g)), 0.55) * 0.42 : vec3(0.03);
+    return (sunlight * blue * day + vec3(0.012, 0.014, 0.02)) * (0.72 + 0.28 * up);
+}
+vec3 film(vec3 c) {
+    c = max(c, 0.0) * 0.5;
+    return pow(c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14), vec3(0.4545));
+}
+vec3 linear(vec3 c) { return pow(max(c, 0.0), vec3(2.2)); }
+"""
+
+_GROUND_VS = """#version 300 es
+precision highp float;
+layout(location = 0) in vec3 position;
+layout(location = 1) in vec3 normal;
+layout(location = 3) in vec4 color;      // rgb, and how much grass
+layout(location = 4) in vec3 slide;
+layout(location = 5) in vec3 normal2;
+layout(location = 6) in vec3 color2;
+layout(location = 7) in vec3 mixed;      // sand, rock, snow
+layout(location = 8) in vec3 glow;
+uniform mat4 view, projection;
+uniform mat4 turned;
+uniform vec3 offset;                     // of the patch's origin from the eye (the planet's axes and metres)
+uniform vec3 tiles;                      // where the origin is among the tiles
+uniform vec2 sliding;
+uniform float size;
+out vec3 v_at, v_tile, v_normal, v_own, v_color, v_glow;
+out vec4 v_mix;
+void main() {
+    float k = smoothstep(sliding.x, sliding.y, length(position + offset));
+    vec3 p = position + slide * k;
+    v_tile = p + tiles;
+    v_own = normalize(mix(normal, normal2, k));
+    v_normal = mat3(turned) * v_own;
+    v_color = mix(color.rgb, color2, k);
+    v_mix = vec4(color.a, mixed);
+    v_glow = glow;
+    v_at = mat3(turned) * (p + offset);
+    gl_Position = projection * view * vec4(v_at * size, 1.0);
+}
+"""
+
+_GROUND_FS = """#version 300 es
+precision highp float;
+precision mediump sampler2D;
+in vec3 v_at, v_tile, v_normal, v_own, v_color, v_glow;
+in vec4 v_mix;
+uniform sampler2D grass, sand, rock, snow;
+uniform float wet;                       // the sea's level counts
+uniform vec3 deep;
+out vec4 frag;
+""" + _AIR + """
+vec4 three(sampler2D t, vec3 p, vec3 w) {
+    return texture(t, p.zy) * w.x + texture(t, p.xz) * w.y + texture(t, p.xy) * w.z;
+}
+vec4 ground_like(vec3 p, vec3 w) {
+    vec4 a = vec4(0.0);
+    if (v_mix.x > 0.02) a += three(grass, p, w) * v_mix.x;
+    if (v_mix.y > 0.02) a += three(sand, p, w) * v_mix.y;
+    if (v_mix.z > 0.02) a += three(rock, p, w) * v_mix.z;
+    if (v_mix.w > 0.02) a += three(snow, p, w) * v_mix.w;
+    return a / max(dot(v_mix, vec4(1.0)), 0.05);
+}
+void main() {
+    float far = length(v_at);
+    vec3 way = v_at / far;
+    vec3 n = normalize(v_normal);
+    vec3 w = pow(abs(normalize(v_own)), vec3(4.0));
+    w /= w.x + w.y + w.z;
+    float close = 1.0 - smoothstep(25.0, 140.0, far), near = 1.0 - smoothstep(300.0, 2600.0, far);
+    float some = 1.0 - smoothstep(6000.0, 40000.0, far);
+    vec3 d = vec3(1.0);
+    float high = 0.5;
+    if (close > 0.0) {
+        vec4 a = ground_like(v_tile / 3.0, w);
+        d *= mix(vec3(1.0), a.rgb * 2.0, close);
+        high = mix(0.5, a.a, close);
+    }
+    if (near > 0.0) d *= mix(vec3(1.0), ground_like(v_tile / 32.0, w).rgb * 2.0, near * 0.8);
+    if (some > 0.0) d *= mix(vec3(1.0), ground_like(v_tile / 512.0, w).rgb * 2.0, some * 0.8);
+    vec3 c = linear(clamp(v_color, 0.0, 1.0)) * d * d;
+    vec3 dx = dFdx(v_at), dy = dFdy(v_at);               // (the bumps, from how high the picture is)
+    float hx = dFdx(high), hy = dFdy(high);
+    vec3 bump = (cross(dy, n) * hx + cross(n, dx) * hy) / max(dot(dx, cross(dy, n)), 1e-9);
+    if (close > 0.0) n = normalize(n - clamp(bump * 0.05, -0.5, 0.5) * close);
+    vec3 up = normalize(v_at - middle);
+    float lit = max(dot(n, sun), 0.0);
+    vec3 light = sun_at(v_at) * lit * 1.25 + sky_light(v_at, dot(n, up));
+    vec3 out_ = c * light + linear(v_glow) * (1.0 - 0.85 * smoothstep(-0.1, 0.15, dot(up, sun))) * 1.3;
+    vec3 through;
+    vec3 haze = breathe(way, 0.0, far, through, 6);
+    frag = vec4(film(out_ * through + haze), 1.0);
+}
+"""
+
+_SEA_FS = """#version 300 es
+precision highp float;
+in vec3 v_at, v_tile, v_normal, v_own, v_color, v_glow;
+in vec4 v_mix;
+uniform float time;
+uniform vec3 deep;                       // its colour
+uniform float burning;                   // it's lava
+out vec4 frag;
+""" + _AIR + """
+vec3 waves(vec2 p, float t) {
+    vec3 n = vec3(0.0);
+    float a = 0.0;
+    for (int i = 0; i < 6; i++) {
+        a += 2.1;
+        float k = 0.11 * pow(1.72, float(i));
+        vec2 dir = vec2(cos(a), sin(a));
+        float ph = dot(p, dir) * k + t * sqrt(9.8 * k) + sin(dot(p, dir.yx) * k * 0.37 + a);
+        n.xy += dir * cos(ph) * 0.055;
+    }
+    return n;
+}
+void main() {
+    float far = length(v_at);
+    vec3 way = v_at / far;
+    vec3 up = normalize(v_at - middle);
+    vec3 e = normalize(cross(vec3(0.31, 0.95, 0.11), up)), o = cross(up, e);
+    vec2 p = abs(v_own.y) > 0.6 ? v_tile.xz : abs(v_own.x) > 0.6 ? v_tile.zy : v_tile.xy;
+    float calm = 1.0 / (1.0 + far / 450.0);
+    vec3 s = waves(p, time) * calm;
+    vec3 n = normalize(up + e * s.x + o * s.y);
+    float see = max(dot(n, -way), 0.0);
+    float mirror = 0.02 + 0.98 * pow(1.0 - see, 5.0);
+    vec3 sunny = sun_at(v_at), dome = sky_light(v_at, 1.0) * 2.0;
+    vec3 body = linear(deep) * (dome * 0.8 + sunny * max(dot(n, sun), 0.0) * 0.6);
+    vec3 half_ = normalize(sun - way);
+    float shine = pow(max(dot(n, half_), 0.0), mix(60.0, 420.0, calm)) * mix(0.8, 6.0, calm);
+    vec3 c = mix(body, dome, mirror * 0.75) + sunny * shine * 0.6;
+    float a = mix(0.74, 0.97, clamp(mirror * 2.0 + far / 3000.0, 0.0, 1.0));
+    if (burning > 0.5) {
+        float crust = sin(p.x * 0.13 + s.x * 9.0 + time * 0.1) * sin(p.y * 0.11 - s.y * 9.0) * 0.5 + 0.5;
+        c = mix(linear(deep) * 2.2, vec3(0.03, 0.01, 0.01), smoothstep(0.35, 0.8, crust) * 0.8);
+        a = 1.0;
+    }
+    vec3 through;
+    vec3 haze = breathe(way, 0.0, far, through, 6);
+    frag = vec4(film(c * through + haze), a);
+}
+"""
+
+_ALL_VS = """#version 300 es
+precision highp float;
+layout(location = 0) in vec3 position;
+uniform mat4 back;                       // from the screen to the ways into the world
+out vec3 v_way;
+void main() {
+    vec4 p = back * vec4(position.xy, 1.0, 1.0);
+    v_way = p.xyz / p.w;
+    gl_Position = vec4(position.xy, 1.0, 1.0);
+}
+"""
+
+_SKY_FS = """#version 300 es
+precision highp float;
+in vec3 v_way;
+uniform sampler2D stars;
+uniform float disc;                      // how wide the sun is (the cosine of half its angle)
+uniform float shown;                     // whether there's a planet here
+out vec4 frag;
+""" + _AIR + """
+void main() {
+    vec3 way = normalize(v_way);
+    vec2 uv = vec2(atan(way.x, way.z) / 6.2831853 + 0.5, asin(clamp(way.y, -1.0, 1.0)) / 3.14159265 + 0.5);
+    vec3 c = linear(textureLod(stars, uv, 0.0).rgb) * 2.2;
+    float mu = dot(way, sun);
+    float edge = smoothstep(disc - (1.0 - disc) * 0.12, disc, mu);
+    float wide = acos(clamp(mu, -1.0, 1.0)) / max(acos(disc), 1e-4);
+    c += sunlight * (edge * 30.0 + 0.9 / (1.0 + wide * wide * 0.6) + 0.04 / (1.0 + wide * 0.4));
+    vec3 through = vec3(1.0), glow = vec3(0.0);
+    if (shown > 0.5 && thin > 0.0) {
+        highp float b = dot(way, middle), cc = dot(middle, middle);
+        highp float top = ground + thin * 9.0;
+        highp float dd = cc - b * b;                          // how near the ray comes, squared
+        if (dd < top * top) {
+            highp float half_ = sqrt(top * top - dd);
+            highp float from = max(0.0, b - half_), to = b + half_;
+            if (to > 0.0) {
+                if (dd < ground * ground && b > 0.0) to = max(from + 1.0, min(to, b - sqrt(ground * ground - dd)));
+                glow = breathe(way, from, to, through, 20);
+            }
+        }
+    }
+    c *= mix(1.0, clamp(edge, 0.0, 1.0), smoothstep(0.004, 0.10, dot(glow, vec3(0.33))));  // (no stars by day)
+    frag = vec4(film(c * through + glow), 1.0);
+}
+"""
+
+_CLOUD_FS = """#version 300 es
+precision highp float;
+in vec3 v_way;
+uniform sampler2D cover;                 // where they are, all round the planet
+uniform sampler2D tufts;
+uniform mat4 turned;                     // from the chart's axes to the planet's
+uniform highp float high;                // over the sea
+uniform float time;
+out vec4 frag;
+""" + _AIR + """
+void main() {
+    vec3 way = normalize(v_way);
+    highp float r = ground + high;
+    highp float b = dot(way, middle), cc = dot(middle, middle), q = r * r - (cc - b * b);
+    if (q < 0.0) discard;
+    q = sqrt(q);
+    highp float t = b - q;
+    if (t < 0.0) t = b + q;                                  // (from below)
+    if (t < 0.0) discard;
+    highp vec3 p = way * t - middle;
+    vec3 up = normalize(p);
+    bool below = cc < r * r;
+    if (below && dot(up, way) < 0.0) discard;
+    vec3 d = mat3(turned) * up;
+    vec2 uv = vec2(atan(d.x, d.z) / 6.2831853 + 0.5 + time * 3e-6, asin(clamp(d.y, -1.0, 1.0)) / 3.14159265 + 0.5);
+    float c = textureLod(cover, uv, 0.0).a;
+    vec3 w = pow(abs(d), vec3(6.0));
+    w /= w.x + w.y + w.z;
+    highp vec3 m = d * ground;
+    float fine = 0.0;
+    float near = 1.0 - smoothstep(6e4, 9e5, t);
+    for (int i = 0; i < 3; i++) {
+        highp float s = 1.0 / (90000.0 / pow(4.1, float(i)));
+        vec2 go = vec2(time * 6.0, 0.0);
+        fine += (dot(w, vec3(texture(tufts, (m.zy + go) * s).a, texture(tufts, (m.xz + go) * s).a,
+                             texture(tufts, (m.xy + go) * s).a)) - 0.5) * pow(0.62, float(i));
+    }
+    float a = clamp(c * 1.12 + fine * (0.55 + 0.9 * near) * smoothstep(0.02, 0.4, c) - 0.12, 0.0, 1.0);
+    a = smoothstep(0.08, 0.75, a);
+    vec3 sunny = sun_at(p + middle);
+    float thick = 0.62 + 0.38 * (1.0 - a);
+    vec3 light = sunny * (below ? 0.55 * thick + 0.5 * pow(max(dot(way, sun), 0.0), 8.0) * (1.0 - a) : 0.95)
+                 + sky_light(p + middle, 1.0) * 1.3;
+    light *= 0.86 + clamp(fine, -0.5, 0.5) * 0.75;
+    vec3 through;
+    vec3 haze = breathe(way, max(0.0, below ? 0.0 : t - thin * 8.0), t, through, 5);
+    float fade = below ? smoothstep(0.02, 0.10, dot(up, way) + 0.03) : 1.0;
+    frag = vec4(film(vec3(0.92) * light * through + haze), a * 0.94 * fade);
+}
+"""
+
+
+_BALL_FS = """#version 300 es
+precision highp float;
+in vec3 v_way;
+uniform sampler2D skin, night, cover;
+uniform float cloudy;                    // whether its clouds are part of it
+uniform mat4 turned;                     // from the chart's axes to the planet's
+uniform float solid;                     // how much of the ball itself is drawn
+uniform float limb;                      // whether its air is
+uniform vec4 ring;                       // inner and outer radius, seed, and whether there is one
+uniform vec3 ringed;                     // its colour
+out vec4 frag;
+""" + _AIR + """
+float bands(float r) {
+    float s = 0.0;
+    for (int i = 0; i < 5; i++) {
+        float k = 9.0 * pow(1.9, float(i));
+        s += sin(r * k + ring.z * float(i + 1)) * pow(0.72, float(i));
+    }
+    return clamp(0.52 + 0.24 * s, 0.03, 1.0);
+}
+void main() {
+    vec3 way = normalize(v_way);
+    highp vec3 m = middle / ground;                          // (its radius is 1 from here)
+    highp float b = dot(way, m), cc = dot(m, m);
+    highp vec3 closest = way * b - m;                        // (this way it stays exact far off)
+    highp float dd = dot(closest, closest);
+    float pixel = length(fwidth(way)), wide = fwidth(dd);
+    vec4 ball = vec4(0.0);
+    highp float hit = 1e12;
+    float edge = 1.0;
+    if (dd < 1.0 && b > 0.0) {
+        highp float q = sqrt(1.0 - dd);
+        hit = b - q;
+        vec3 n = normalize(closest - way * q), d = mat3(turned) * n;
+        edge = 1.0 - smoothstep(1.0 - wide * 1.5, 1.0, dd);
+        vec2 uv = vec2(atan(d.x, d.z) / 6.2831853 + 0.5, asin(clamp(d.y, -1.0, 1.0)) / 3.14159265 + 0.5);
+        float lod = log2(max(1.0, hit * pixel * float(textureSize(skin, 0).x) * 0.13));
+        vec3 c = linear(textureLod(skin, uv, lod).rgb), dark = linear(textureLod(night, uv, lod).rgb);
+        c = mix(c, vec3(0.86), textureLod(cover, uv, lod).a * cloudy);
+        vec3 p = way * hit * ground;
+        float day = max(dot(n, sun), 0.0);
+        vec3 light = sun_at(p) * day * 1.25 + sky_light(p, 1.0);
+        if (ring.w > 0.5) {                                  // the ring's shadow
+            vec3 s = mat3(turned) * sun;
+            float t = -d.y / (abs(s.y) < 1e-4 ? 1e-4 : s.y);
+            float r = length(d + s * t);
+            if (t > 0.0 && r > ring.x && r < ring.y) light *= 1.0 - 0.6 * bands(r);
+        }
+        c = c * light + dark * (1.0 - 0.85 * smoothstep(-0.1, 0.15, dot(n, sun))) * 1.3;
+        vec3 through;
+        vec3 haze = breathe(way, max(0.0, (hit - 0.02) * ground), hit * ground, through, 4);
+        ball = vec4(film(c * through + haze), edge) * solid;
+        ball.rgb = film(c * through + haze) * ball.a;
+    }
+    if (limb > 0.5 && thin > 0.0 && b > 0.0 && ball.a < solid + 0.001) {
+        highp float top = 1.0 + 9.0 * thin / ground;
+        if (dd < top * top && dd >= 1.0 - wide * 1.5) {
+            highp float half_ = sqrt(top * top - dd);
+            vec3 through;
+            vec3 glow = film(breathe(way, max(0.0, b - half_) * ground, (b + half_) * ground, through, 8));
+            ball += vec4(glow, 1.0 - through.g) * (1.0 - ball.a);
+        }
+    }
+    if (ring.w > 0.5) {
+        vec3 e = mat3(turned) * -m, w = mat3(turned) * way;
+        float t = -e.y / (abs(w.y) < 1e-6 ? 1e-6 : w.y);
+        highp vec3 p = e + w * t;
+        float r = length(p);
+        if (t > 0.0 && r > ring.x && r < ring.y) {
+            vec3 s = mat3(turned) * sun;
+            float dense = bands(r) * smoothstep(ring.x, ring.x + 0.04, r) * smoothstep(ring.y, ring.y - 0.06, r);
+            float along = dot(p, s);
+            float shade = along < 0.0 && length(p - s * along) < 1.0 ? 0.04 : 1.0;
+            bool sunny = s.y * e.y > 0.0;
+            vec3 c = linear(ringed) * sunlight * shade * (sunny ? 0.75 : 0.35) * (0.75 + 0.5 * dense);
+            float a = dense * 0.92;
+            vec4 it = vec4(film(c) * a, a);
+            ball = t < hit ? it + ball * (1.0 - a) : ball + it * (1.0 - max(ball.a, edge * step(hit, 1e11)));
+        }
+    }
+    if (ball.a < 0.002 && dot(ball.rgb, vec3(1.0)) < 0.002) discard;
+    frag = ball;
+}
+"""
+
+
+class Look:
+    """Where the eye is, and what it's lit by, for one frame. camera: at (0, 0, 0), looking along the chart's axes; at:
+    where that is on the chart; sun: the way to the sun."""
+
+    def __init__(self, camera, frame, at, sun=(0.4, 0.5, 0.75), colour=(1.0, 0.96, 0.9), time=0.0, disc=0.0093):
+        self.camera, self.frame, self.at, self.time, self.disc = camera, frame, at, time, disc
+        self.sun = np.asarray(sun, float) / np.linalg.norm(sun)
+        self.colour = colour
+        self.view = np.asarray(camera.view_matrix(), np.float64)
+        self.fov, self.aspect = camera.fov, frame.aspect
+        rect = np.zeros(4, np.int32)
+        g.glGetIntegerv(g.GL_VIEWPORT, rect)
+        self.rect = tuple(int(v) for v in rect)
+
+    def projection(self, near, far):
+        return scene.perspective(self.fov, self.aspect, near, far)
+
+    def back(self):
+        v = self.view.copy()
+        v[:3, 3] = 0
+        return np.linalg.inv(np.asarray(self.projection(0.5, 10.0), np.float64) @ v).astype(np.float32)
+
+    def sides(self):
+        """The view's four sides and what's behind it, as planes facing in: (5, 3) normals through the eye."""
+        m = np.asarray(self.projection(0.5, 10.0), np.float64) @ self.view
+        s = np.stack([m[3] + m[0], m[3] - m[0], m[3] + m[1], m[3] - m[1], m[3]])[:, :3]
+        return s / np.linalg.norm(s, axis=1, keepdims=True)
+
+
+def _turning(body, back=False):
+    """The matrix from a planet's own axes to the chart's (back: the other way)."""
+    m, way = np.eye(4), body.inside if back else body.outside
+    m[:3, 0], m[:3, 1], m[:3, 2] = way((1.0, 0.0, 0.0)), way((0.0, 1.0, 0.0)), way((0.0, 0.0, 1.0))
+    return m.astype(np.float32)
+
+
+class _Patch:
+    """A patch on the GPU."""
+
+    def __init__(self, a):
+        mix = a["mix"]
+        self.mesh = m = scene.Mesh(a["pos"], a["nor"], None, np.concatenate([a["col"], mix[:, :1]], 1), a["idx"])
+        for loc, data in ((4, a["slide"]), (5, a["nor2"]), (6, a["col2"]), (7, mix[:, 1:]), (8, a["glow"])):
+            m.attribute(loc, data, 3)
+        self.sea = None
+        if a["sea"] is not None:
+            pos, slide = a["sea"]
+            n = len(pos)
+            up = pos + a["origin"]
+            up = (up / np.linalg.norm(up, axis=1, keepdims=True)).astype(np.float32)
+            idx = a["idx"][(a["idx"] < n).all(1)]
+            self.sea = scene.Mesh(pos, up, None, None, idx)
+            for loc, data in ((4, slide), (5, up)):
+                self.sea.attribute(loc, data, 3)
+        self.origin, self.size, self.radius = a["origin"], a["size"], a["radius"]
+        self.tiles = {}
+        self.used = 0
+
+    def delete(self):
+        self.mesh.delete()
+        if self.sea is not None:
+            self.sea.delete()
+
+
+_SHARED = {}
+
+
+def _shared(name, make):
+    """What every planet uses: shaders and pictures."""
+    if name not in _SHARED:
+        _SHARED[name] = make()
+    return _SHARED[name]
+
+
+def _screen():
+    return _shared("screen", lambda: scene.Mesh([(-1, -1, 0), (3, -1, 0), (-1, 3, 0)]))
+
+
+def _pictures():
+    return [scene.Texture(p, smooth=True, repeat=True) for p in worldground.details()]
+
+
+class PlanetView:
+    """One planet (see the module doc)."""
+
+    MOST = 1500  # patches kept
+    A_FRAME = 10  # handed to the GPU at once
+
+    def __init__(self, planet, body, ground=None):
+        andopy_noise.use()
+        self.planet, self.body = planet, body
+        self.ground = ground or worldground.Ground(planet)
+        beta, haze, thin = AIR.get(planet.kind, ((0, 0, 0), 0.0, 0.0))
+        self.air, self.thin = tuple(b * 1e-3 for b in beta) + (haze * 1e-3,), thin if body.air else 0.0
+        self.patches, self.made, self.asked = {}, queue.Queue(), set()
+        self.wanted, self.want, self.tick, self.stop = [], threading.Condition(), 0, False
+        self.leaves, self.shown, self.eye = set(), [], None
+        self.cover = None
+        self.thread = threading.Thread(target=self._make, daemon=True)
+        self.thread.start()
+        liquid = self.ground.liquid
+        from procibattle import landing
+        self.deep = tuple(c / 255.0 for c in landing.LIQUID_COLOURS.get(liquid, (20, 60, 100)))
+        self.burning = liquid == "lava"
+
+    # ------------------------------------------------------------------ making patches
+    def _make(self):
+        while True:
+            with self.want:
+                while not self.wanted and not self.stop:
+                    self.want.wait()
+                if self.stop:
+                    return
+                key = self.wanted.pop(0)
+            self.made.put((key, self.ground.arrays(key)))
+
+    def close(self):
+        with self.want:
+            self.stop = True
+            self.want.notify()
+
+    def cleared(self):
+        """The ground has changed (Ground.flat): it's made afresh."""
+        for p in self.patches.values():
+            p.delete()
+        self.patches.clear()
+        self.asked.clear()
+
+    def take(self, most=None):
+        """What the thread has made goes to the GPU."""
+        for _ in range(most or self.A_FRAME):
+            try:
+                key, a = self.made.get_nowait()
+            except queue.Empty:
+                return
+            self.asked.discard(key)
+            self.patches[key] = _Patch(a)
+
+    def sight(self, look):
+        return self.body.sight(look.at)
+
+    def follow(self, look):
+        """Finds what's to be seen from here, and asks for what isn't there yet."""
+        self.tick += 1
+        s = self.sight(look)
+        self.eye, self.scale, self.middle = np.asarray(s["eye"]), s["scale"], np.asarray(s["middle"])
+        self.angle, self.seen = s["angle"], s["seen"]
+        self.take()
+        moved = 0.02 * max(20.0, self.seen)
+        if self.leaves and np.linalg.norm(self.eye - self._from) < moved:
+            leaves = self.leaves
+        else:
+            leaves = self.leaves = set(self.ground.select(self.eye))
+            self._from = self.eye
+            self.inner = set()  # what splits
+            for f, lv, i, j in leaves:
+                while lv:
+                    f, lv, i, j = f, lv - 1, i >> 1, j >> 1
+                    if (f, lv, i, j) in self.inner:
+                        break
+                    self.inner.add((f, lv, i, j))
+        self.shown, missing = [], []
+        for f in range(6):
+            self._show((f, 0, 0, 0), missing)
+        for key in self.shown:
+            self.patches[key].used = self.tick
+        missing.sort(key=lambda k: k[1])
+        with self.want:
+            self.wanted = [k for k in missing if k not in self.asked or k in self.wanted][:400]
+            self.asked = set(self.wanted) | {k for k in self.asked if k not in self.patches and k not in missing}
+            self.want.notify()
+        if len(self.patches) > self.MOST:
+            old = sorted((k for k in self.patches if k[1] > 1), key=lambda k: self.patches[k].used)
+            for k in old[:len(self.patches) - self.MOST]:
+                if self.patches[k].used < self.tick:
+                    self.patches.pop(k).delete()
+
+    @property
+    def ready(self):
+        """How much of what's wanted is there, 0 to 1."""
+        have = sum(k in self.patches for k in self.leaves)
+        return have / max(1, len(self.leaves))
+
+    def _whole(self, key, missing):
+        """Whether all that's wanted under a patch is there."""
+        if key in self.leaves:
+            if key in self.patches:
+                return True
+            missing.append(key)
+            return False
+        if key not in self.inner:
+            return True  # (past the horizon)
+        f, lv, i, j = key
+        out = True
+        for a in (0, 1):
+            for b in (0, 1):
+                out = self._whole((f, lv + 1, 2 * i + a, 2 * j + b), missing) and out
+        return out
+
+    def _show(self, key, missing):
+        """Puts together what's drawn: the patches wanted, or the coarser one they are a part of until all are there."""
+        if key in self.leaves:
+            if key in self.patches:
+                self.shown.append(key)
+            else:
+                missing.append(key)
+            return
+        if key not in self.inner:
+            return
+        f, lv, i, j = key
+        kids = [(f, lv + 1, 2 * i + a, 2 * j + b) for a in (0, 1) for b in (0, 1)]
+        kids = [k for k in kids if k in self.leaves or k in self.inner]
+        there = all(k in self.patches for k in kids)
+        if not there and key in self.patches:
+            self.shown.append(key)
+            missing.extend(k for k in kids if k not in self.patches)
+            return
+        if not there and lv < 2:
+            missing.append(key)
+        for k in kids:
+            if k in self.inner and k not in self.patches:
+                missing.append(k)
+            self._show(k, missing)
+
+    # ------------------------------------------------------------------ drawing
+    def _air(self, s, look):
+        s.set("middle", self.middle / self.scale)
+        s.set("ground", self.ground.R)
+        s.set("air", self.air)
+        s.set("thin", self.thin)
+        s.set("sun", look.sun)
+        s.set("sunlight", tuple(c * 2.6 for c in look.colour))
+
+    def draw(self, look, near=0.3, far=1e12):
+        """The ground and the sea between two distances from the eye (metres as they're drawn), with a depth range of
+        their own: draw the far part first, clear the depth, then the near part, and what stands on it."""
+        turned = _turning(self.body)
+        sides = look.sides() @ turned[:3, :3]                   # (in the planet's axes)
+        todo, t = [], math.tan(math.radians(look.fov / 2))
+        corner = math.sqrt(1.0 + t * t * (1.0 + look.aspect ** 2))  # (depth is ahead; distance, to the corners too)
+        for key in self.shown:
+            p = self.patches[key]
+            off = p.origin - self.eye
+            d, r = float(np.linalg.norm(off)), p.radius
+            if (d - r) * self.scale > far * corner or (d + r) * self.scale < near or (sides @ off < -r).any():
+                continue
+            todo.append((d, p, off))
+        if not todo:
+            return 0
+        todo.sort(key=lambda t: t[0])
+        proj = look.projection(near, min(far, (todo[-1][0] + todo[-1][1].radius) * self.scale * 1.05 + near * 2))
+        pics = _shared("pictures", _pictures)
+        for which in ("ground", "sea"):
+            some = todo if which == "ground" else [t for t in todo if t[1].sea is not None]
+            if not some:
+                continue
+            fs = _GROUND_FS if which == "ground" else _SEA_FS
+            s = _shared(which, lambda: scene.Shader(_GROUND_VS, fs)).use()
+            self._air(s, look)
+            s.set("view", look.view)
+            s.set("projection", proj)
+            s.set("turned", turned)
+            s.set("size", self.scale)
+            g.glEnable(g.GL_DEPTH_TEST)
+            g.glEnable(g.GL_CULL_FACE)
+            g.glCullFace(g.GL_BACK)
+            if which == "ground":
+                for k, name in enumerate(("grass", "sand", "rock", "snow")):
+                    pics[k].bind(k)
+                    s.set(name, k)
+            else:
+                s.set("deep", self.deep)
+                s.set("burning", 1.0 if self.burning else 0.0)
+                s.set("time", look.time % 3600.0)
+                g.glEnable(g.GL_BLEND)
+                g.glBlendFunc(g.GL_SRC_ALPHA, g.GL_ONE_MINUS_SRC_ALPHA)
+            for _, p, off in some:
+                s.set("offset", off)
+                s.set("tiles", np.mod(p.origin, 1536.0))
+                s.set("sliding", self.ground.morph(p.size))
+                (p.mesh if which == "ground" else p.sea).draw()
+        g.glDisable(g.GL_BLEND)
+        g.glDisable(g.GL_CULL_FACE)
+        g.glActiveTexture(g.GL_TEXTURE0)
+        return len(todo)
+
+    SPLIT = 3000.0  # where the far part of a scene ends and the near part begins (metres)
+
+    def scene(self, look, things=None, near=0.15, ball=None):
+        """All of it, in two parts, far and near, each with the whole of the depth range to itself. things(near, far)
+        draws whatever else is there, with those as the camera's; ball: the planet's Ball, to fade over it from afar."""
+        low = self.under_clouds
+        if low:
+            self.clouds(look)
+        self.draw(look, self.SPLIT, 1e12)
+        over = ball.over(look) if ball is not None else 0.0
+        if over > 0.0:
+            ball.draw(look, over, limb=False)
+        if not low:
+            self.clouds(look)
+        if things is not None:
+            things(self.SPLIT * 0.98, 4.0e6)
+        g.glClear(g.GL_DEPTH_BUFFER_BIT)
+        self.draw(look, near, self.SPLIT * 1.02)
+        if things is not None:
+            things(near, self.SPLIT)
+
+    def clouds(self, look):
+        """The clouds, over the ground seen from above or behind it from below (draw them before it then)."""
+        k = self.planet.cloud_cover
+        if not k or not self.thin:
+            return
+        if self.cover is None:
+            self.cover = scene.Texture(self.planet.cloud_texture(1024), smooth=True, repeat=True, mipmaps=False)
+        s = _shared("clouds", lambda: scene.Shader(_ALL_VS, _CLOUD_FS)).use()
+        self._air(s, look)
+        s.set("back", look.back())
+        s.set("turned", _turning(self.body, True))
+        s.set("high", 5200.0)
+        s.set("time", look.time)
+        self.cover.bind(0)
+        _shared("pictures", _pictures)[3].bind(1)
+        s.set("cover", 0)
+        s.set("tufts", 1)
+        g.glDisable(g.GL_DEPTH_TEST)
+        g.glDepthMask(False)
+        g.glEnable(g.GL_BLEND)
+        g.glBlendFunc(g.GL_SRC_ALPHA, g.GL_ONE_MINUS_SRC_ALPHA)
+        _screen().draw()
+        g.glDisable(g.GL_BLEND)
+        g.glDepthMask(True)
+        g.glEnable(g.GL_DEPTH_TEST)
+        g.glActiveTexture(g.GL_TEXTURE0)
+
+    @property
+    def under_clouds(self):
+        return self.seen < 5200.0
+
+    def daylight(self, look):
+        """(the sun's light at the eye, the sky's), RGB, as the ground there is lit."""
+        n = -self.middle / np.linalg.norm(self.middle)
+        r, mu = self.ground.R + max(0.0, self.seen), float(n @ look.sun)
+        low = -math.sqrt(max(0.0, 1 - (self.ground.R / r) ** 2))
+        up = min(1.0, max(0.0, (mu - low + 0.012) / 0.024))
+        sun = np.asarray(look.colour, float) * up
+        if self.thin:
+            c = math.sqrt(1.5708 * r / self.thin)
+            d = self.thin * math.exp(-max(0.0, self.seen) / self.thin) * c / ((c - 1) * max(mu, 0.0) + 1)
+            sun = sun * np.exp(-(np.array(self.air[:3]) + self.air[3] * 1.1) * d)
+        day = min(1.0, max(0.0, (mu + 0.18) / 0.53))
+        day = day * day * (3 - 2 * day)
+        thick = math.exp(-max(0.0, self.seen) / self.thin) if self.thin else 0.0
+        blue = np.array(self.air[:3]) / max(max(self.air[:3]), 1e-12) * 0.45 + 0.4 if self.thin else np.zeros(3)
+        return sun, blue * day * thick * 0.55 + 0.05
+
+    def lights(self, look, lights):
+        """Sets a procgen Renderer's lights to what they are here."""
+        sun, sky = self.daylight(look)
+        lights.sun_dir = tuple(-look.sun)
+        lights.sun, lights.ambient = tuple(sun * 0.95), tuple(sky)
+        lights.fog_far = 0.0
+        return lights
+
+
+class Ball:
+    """A planet from far off: a picture of it, with its rings and its air. Gas giants are only ever this. A PlanetView's
+    ground takes over from it bit by bit as it's neared (over), so there's no moment when it changes."""
+
+    def __init__(self, planet, body, width=1024):
+        self.planet, self.body = planet, body
+        beta, haze, thin = AIR.get(planet.kind, ((0.004, 0.009, 0.016), 0.004, 60000.0) if planet.gas
+                                   else ((0, 0, 0), 0.0, 0.0))
+        k = 0.12 if planet.gas else 1.0
+        self.air, self.thin = tuple(b * 1e-3 * k for b in beta) + (haze * 1e-3 * k,), thin if body.air else 0.0
+        night, cover = planet.glow_texture(width // 2), planet.cloud_texture(width // 2)
+        self.pixels = (planet.texture(width), np.zeros((2, 2, 3), np.uint8) if night is None else night,
+                       np.zeros((2, 2, 4), np.uint8) if cover is None else cover)
+        self.tex = None
+        r = planet.rings
+        self.ring = (r["inner"], r["outer"], r["seed"] % 97 / 9.0, 1.0) if r else (0.0, 0.0, 0.0, 0.0)
+        self.ringed = tuple(c / 255.0 for c in r["colour"]) if r else (1.0, 1.0, 1.0)
+
+    def over(self, look):
+        """How much of the ball shows over the ground: 1 far off, 0 near."""
+        if self.planet.gas:
+            return 1.0
+        x = (self.body.sight(look.at)["seen"] / self.body.true - 0.8) / 2.7
+        x = min(1.0, max(0.0, x))
+        return x * x * (3 - 2 * x)
+
+    def draw(self, look, solid=None, limb=True):
+        """solid: how much of it shows (over(look) with a PlanetView's ground under it; None: all, with its clouds).
+        limb: draw its air too (not when Sky does)."""
+        s = self.body.sight(look.at)
+        middle, size = np.asarray(s["middle"]) / s["scale"], self.body.true
+        far = float(np.linalg.norm(middle))
+        wide = size * max(1.05 + 9 * self.thin / size, self.ring[1])
+        c = look.view[:3, :3] @ middle
+        if far > wide and -c[2] < -wide:
+            return False
+        if self.tex is None:
+            self.tex = [scene.Texture(p, smooth=True, repeat=True) for p in self.pixels]
+        sh = _shared("ball", lambda: scene.Shader(_ALL_VS, _BALL_FS)).use()
+        for name, v in (("middle", middle), ("ground", size), ("air", self.air), ("thin", self.thin),
+                        ("sun", look.sun), ("sunlight", tuple(c * 2.6 for c in look.colour)), ("back", look.back()),
+                        ("turned", _turning(self.body, True)), ("solid", 1.0 if solid is None else solid),
+                        ("limb", 1.0 if limb else 0.0), ("ring", self.ring), ("ringed", self.ringed),
+                        ("skin", 0), ("night", 1), ("cover", 2),
+                        ("cloudy", 1.0 if solid is None else 0.0)):
+            sh.set(name, v)
+        for k in (2, 1, 0):
+            self.tex[k].bind(k)
+        box = self._box(look, c, wide)
+        if box:
+            g.glEnable(g.GL_SCISSOR_TEST)
+            g.glScissor(*box)
+        g.glDisable(g.GL_DEPTH_TEST)
+        g.glDepthMask(False)
+        g.glEnable(g.GL_BLEND)
+        g.glBlendFunc(g.GL_ONE, g.GL_ONE_MINUS_SRC_ALPHA)
+        _screen().draw()
+        g.glDisable(g.GL_BLEND)
+        g.glDepthMask(True)
+        g.glEnable(g.GL_DEPTH_TEST)
+        if box:
+            g.glDisable(g.GL_SCISSOR_TEST)
+        return True
+
+    @staticmethod
+    def _box(look, c, wide):
+        """The part of the screen it can be in, or None for all of it."""
+        z = -c[2]
+        if z < wide * 1.5:
+            return None
+        t = 1.0 / math.tan(math.radians(look.fov) / 2)
+        x, y, w, h = look.rect
+        r = wide / (z - wide) * t * 0.5 * h + 3
+        px, py = x + w / 2 + c[0] / z * t * h / 2, y + h / 2 + c[1] / z * t * h / 2
+        a, b = max(x, int(px - r)), max(y, int(py - r))
+        return a, b, max(0, min(x + w, int(px + r)) - a), max(0, min(y + h, int(py + r)) - b)
+
+
+class Sky:
+    """The stars behind everything, the sun, and the air of the planet one's near."""
+
+    def __init__(self, sky, width=2048):
+        self.pixels = sky.panorama(width)
+        self.stars = None
+
+    def draw(self, look, planet=None):
+        """Goes first: it covers the whole picture."""
+        g.glDepthMask(True)
+        g.glClear(g.GL_COLOR_BUFFER_BIT | g.GL_DEPTH_BUFFER_BIT)
+        if self.stars is None:
+            self.stars = scene.Texture(self.pixels, smooth=True, repeat=True, mipmaps=False)
+        s = _shared("sky", lambda: scene.Shader(_ALL_VS, _SKY_FS)).use()
+        s.set("back", look.back())
+        s.set("disc", math.cos(look.disc))
+        s.set("shown", 1.0 if planet is not None else 0.0)
+        if planet is not None:
+            planet._air(s, look)
+        else:
+            s.set("thin", 0.0)
+            s.set("sun", look.sun)
+            s.set("sunlight", tuple(c * 2.6 for c in look.colour))
+        self.stars.bind(0)
+        s.set("stars", 0)
+        g.glDisable(g.GL_DEPTH_TEST)
+        g.glDepthMask(False)
+        _screen().draw()
+        g.glDepthMask(True)
+        g.glEnable(g.GL_DEPTH_TEST)

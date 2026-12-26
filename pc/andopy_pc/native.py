@@ -22,7 +22,7 @@ IMGUI_SOURCES = ["andopy_imgui.cpp", "cimgui/cimgui.cpp", "imgui/imgui.cpp", "im
                  "imgui/backends/imgui_impl_opengl3.cpp"]
 AUDIO_SOURCES = ["andopy_audio.c"]
 VOXEL_SOURCES = ["andopy_voxel.c", "andopy_voxel_model.c", "andopy_draw.c", "andopy_surface.c", "andopy_belts.c",
-                 "andopy_texel.c"]
+                 "andopy_texel.c", "andopy_noise.c"]
 LIBRARIES = {"andopy_imgui": IMGUI_SOURCES, "andopy_audio": AUDIO_SOURCES, "andopy_voxel": VOXEL_SOURCES}
 # what each source pulls in, for telling when a build is out of date
 _DEPENDS = {"andopy_imgui": ["andopy_imconfig.h", "andopy_imgui_layout.inc", "imgui/imgui.h",
