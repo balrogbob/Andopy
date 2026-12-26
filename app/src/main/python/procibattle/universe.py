@@ -31,7 +31,7 @@ import random
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 
-from . import bailing, boarding, crew, deepspace as ds, designing, fleets, founding, prototypes
+from . import bailing, boarding, crew, deepspace as ds, designing, fleets, founding, prototypes, realm
 from .names import Names
 
 # what's bought and sold: name, usual price a tonne, and what sort of thing it is
@@ -178,6 +178,7 @@ SYSTEM = {
 WORLD = {"name": "", "kind": "terran", "moons": [], "towns": []}  # moons: their kinds; towns: their names ("": any)
 STATION = {"name": "", "kind": "port", "world": 0, "makes": []}  # world: which it goes round; makes: a factory's goods
 WERE = deepcopy(FACTIONS)  # (as they are without adjust)
+YOURS = deepcopy(FACTIONS["you"])  # (and yours, before you've named them: procibattle.realm)
 CAN_CHANGE = {"name": str, "about": str, "colour": tuple, "warlike": float, "trade": float}
 
 
@@ -557,7 +558,7 @@ class You:
 
 
 class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
-               designing.Designers, prototypes.Provers):
+               designing.Designers, prototypes.Provers, realm.Realms):
     """See the module doc. size: how many systems."""
     _watched = 0.0
 
@@ -588,6 +589,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         port = next((p.id for test in (lambda p: p.kind == "port", lambda p: p.dock, lambda p: p.kind == "town")
                      for p in home if test(p)))
         self.you = You(name=name, place=port, likes={f: 0.0 for f in sides})
+        self._wear()
         self.you.likes.update({start: 0.15, "reavers": -1.0, "engine": -0.2 if start != "engine" else 0.15})
         for k, v in plan["likes"].items():
             self.you.likes[k] = float(v)
@@ -930,7 +932,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
     def _shift(self, a, b, d):
         if a != b and "reavers" not in (a, b) and a in FACTIONS and b in FACTIONS:
             k = f"{min(a, b)}|{max(a, b)}"
-            self.feel[k] = clamp(self.feel[k] + d, -1.0, 1.0)
+            if k in self.feel:
+                self.feel[k] = clamp(self.feel[k] + d, -1.0, 1.0)
 
     def at_war(self, a, b):
         return "|".join(sorted((a, b))) in self.wars
@@ -940,7 +943,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         if a == b:
             return False
         if "you" in (a, b):
-            return self.you.likes.get(b if a == "you" else a, 0.0) < FOE
+            return self.you.likes.get(b if a == "you" else a, 0.0) < FOE or self.at_war(a, b)
         return "reavers" in (a, b) or self.at_war(a, b)
 
     def regard(self, f):
@@ -1070,6 +1073,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                 due["crew"] = 0.0
             if due["politics"] >= 60.0:
                 self._politics()
+                self._rule(due["politics"])
                 due["politics"] = 0.0
             self._watched += d
             if self._watched >= 5.0:
@@ -1133,6 +1137,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
             jobs = [a.job for a in here]
             rich = FACTIONS[s.owner]["trade"]
             capital = self.capital.get(s.owner) == s.id
+            most = self.realm["fleets"] if s.owner == "you" else 1 + round(2 * FACTIONS[s.owner]["warlike"])
             at = r.choice(marks).id
             home, was = {"home": s.id}, len(self.agents)
             if self._builders(s, jobs, at):
@@ -1148,9 +1153,14 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                     "patrol", s.owner,
                     r.choice([["corvette", "fighter", "fighter"], ["fighter", "fighter", "interceptor"],
                               ["gunship", "interceptor", "interceptor"], ["frigate", "fighter"]]), at, plan=home)
-            elif capital and jobs.count("fleet") < 1 + round(2 * FACTIONS[s.owner]["warlike"]):
+            elif capital and jobs.count("fleet") < most:
                 yard = next((p for p in marks if p.kind == "yard"), marks[0])
-                if yard.stock.get("plates", 0) > 30 and yard.stock.get("arms", 0) > 12:
+                if s.owner == "you" and (yard.kind != "yard" or self.you.money < realm.FLEET):
+                    pass
+                elif yard.stock.get("plates", 0) > 30 and yard.stock.get("arms", 0) > 12:
+                    if s.owner == "you":
+                        self.you.money -= realm.FLEET
+                        self.say(f"A fleet of yours has left {yard.name}.")
                     yard.stock["plates"] -= 30
                     yard.stock["arms"] -= 12
                     self._new(
@@ -1398,7 +1408,17 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
 
     def _job_fleet(self, a):
         foes = [f for f in PEOPLES if self.at_war(f, a.faction)]
+        if a.faction != "you" and self.at_war("you", a.faction):
+            foes.append("you")
         a.hull = min(1.0, a.hull + 0.08)
+        spot = self._fleet_goal(a) if a.hull > 0.5 else None
+        if spot is not None:
+            if a.here != spot.id:
+                self._send(a, spot.id)
+                return self._wait(a, 20.0)
+            return self._wait(a, 40.0)
+        if a.faction == "you":  # (they go where they're sent, and nowhere else)
+            foes = []
         if foes and a.hull > 0.5:
             goals = [s for s in self.systems if s.owner in foes and s.id not in self.capital.values()]
             mine = [s for s in self.systems if s.owner == a.faction and s.by and s.by != a.faction]
@@ -1463,7 +1483,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                 self._gone(c)
         elif a.job == "fleet" and by:
             who = "you" if by == "you" else FACTIONS[by]["name"] if by in FACTIONS else by
-            self.say(f"A {FACTIONS[a.faction]['name']} fleet is destroyed in {self.systems[a.system].name}, by {who}.")
+            whose = FACTIONS[a.faction]["name"]
+            self.say(f"A fleet of {whose} is destroyed in {self.systems[a.system].name}, by {who}.")
         elif by == "reavers" and a.system == self.you.system:
             self.say(f"Reavers have taken the {a.name}, near {self.places[a.here].name}.")
         if by in PEOPLES and a.faction in PEOPLES:
@@ -1484,7 +1505,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
             d = r.gauss(0, 0.024) + (start - self.feel[k]) * 0.03 - (0.012 * heat
                                                                      if touch else 0.0) + (0.014 if at_war else 0.0)
             self.feel[k] = clamp(self.feel[k] + d, -1.0, 1.0)
-            if not at_war and self.feel[k] < WAR and (touch or r.random() < 0.3) and len(self.wars) < 3:
+            if not at_war and self.feel[k] < WAR and (touch or r.random() < 0.3) and \
+                    sum("you" not in w.split("|") for w in self.wars) < 3:
                 self.wars.append(k)
                 self.feel[k] = min(self.feel[k], -0.7)
                 self.say(f"War: {FACTIONS[a]['name']} and {FACTIONS[b]['name']}.")
@@ -1496,7 +1518,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
             fleets = [a for a in self.agents.values() if a.system == s.id and a.job == "fleet"]
             sides = {a.faction for a in fleets}
             foes = {f for f in sides if s.owner and self.at_war(f, s.owner)}
-            if foes and not (s.owner in sides) and s.id not in self.capital.values():
+            safe = s.owner in sides or s.id in self.capital.values() or s.owner == "you" and self._yours_there(s)
+            if foes and not safe:
                 f = sorted(foes)[0]
                 s.held = s.held + 60.0 if s.by == f else 60.0
                 s.by = f
@@ -1504,10 +1527,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                     self.say(f"{FACTIONS[f]['name']} fleets have entered {s.name}.")
                 if s.held >= 900.0:
                     self.say(f"{s.name} has fallen to {FACTIONS[f]['name']}.")
-                    old, s.owner, s.held, s.by, s.taken = s.owner, f, 0.0, "", True
-                    for p in self.spots(s.id):
-                        if p.owner == old:
-                            p.style, p.owner = p.looks, f
+                    self._falls(s, f)
+                    self.note("annex" if f == "you" else "fell", str(s.id))
             else:
                 s.held, s.by = max(0.0, s.held - 60.0), s.by if s.held > 60 else ""
         for f, v in self.you.likes.items():  # old quarrels fade, down to a shrug
@@ -2141,6 +2162,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         for c in y["ships"]:
             c.crew = [crew.Hand(**h) for h in c.crew]
         u.you = back(You, y, "at")
+        u._wear()
         if not u.you.designs:  # (from before there were any)
             u.you.designs = u.first_designs(u.you.ships[0].style if u.you.ships else "league")
         if d.get("v", 1) < 2:

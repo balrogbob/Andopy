@@ -939,6 +939,11 @@ Designs (`procibattle.designing`): `game.u.you.designs`, `game.u.buy_plans(kind)
 `game.u.lay_down(yard, kind)`; a hull of one's own is a kind, `designing.code("frigate", {"wings": 2}, "Long Night")`, kept
 with `game.u.keep(kind, "league")`. Research: `game.u.you.lore`, `game.u.you.tech`, `game.u.begin("engine")`.
 
+A people of one's own (`procibattle.realm`), once there's a station of yours: `game.u.declare("Tern Hollow", colour,
+"cut")`, `game.u.annex(system_id)`, `game.u.realm` (`"tax"` 0 to 3, `"fleets"`, `"mood"`), `game.u.aim(system_id)`,
+`game.u.start_war("engine")`, `game.u.make_peace("engine")`, `game.u.ally("league")`; `may_declare()` and
+`may_annex(i)` say why not, `""` if you can.
+
 Prototypes (`procibattle.prototypes`): one of each class for each people, a kind such as `"cruiser!league"`, and the
 Reavers' colony `prototypes.COLONY`. `PROTOTYPES[kind]` has her name and gift, `GIFTS[gift]` its title and what it does;
 `game.u.grant(kind)` gives you one (None if somebody has her, or she's lost and not yet built again), `game.trick()` uses her gift.

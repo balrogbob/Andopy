@@ -10256,11 +10256,26 @@ def test_endless_sea_in_space():
         yield
         yield "turret"
         seen["gun"] = was, 0.85 < turned < 0.96, game.trick(), sc.manned, game.view
-        m = fly("fighter!aumbrel")
+        fly("fighter!aumbrel")
         yield from _made(game, 300)
         seen["dome"] = game.trick(), 0 in sc.safe or game.frame_begin(0.02) or 0 in sc.safe
         yield
         yield "dome"
+        there = next(q for q in u.systems if q.owner not in ("", "you") and q.id not in u.capital.values())
+        for p in [p for p in u.spots(there.id) if p.dock]:
+            u.seize(p)
+        game.open("Realm")
+        yield
+        yield
+        game.banner.update(name="Tern Hollow", colour=(0.25, 0.75, 0.95))
+        yield
+        seen["realm"] = game.declare(), game.annex(there), there.owner, universe.FACTIONS["you"]["name"]
+        yield
+        yield "realm"
+        game.whole, game.picked = True, ("system", there.id)
+        game.open("Map")
+        yield
+        game.shut()
         fly("courier!league")
         sc.movers.clear()
         game.course = None
@@ -10295,11 +10310,13 @@ def test_endless_sea_in_space():
     check("endless sea: about the ship", seen["aboard"] == ("aboard", 0.0), seen["aboard"])
     check("endless sea: a turret manned, turned and left", seen["gun"] == ((True, True), True, True, False, "cockpit"),
           seen["gun"])
+    check("endless sea: a people, and a system of its own", seen["realm"] == (True, True, "you", "Tern Hollow"),
+          seen["realm"])
     check("endless sea: a dome", seen["dome"] == (True, True), seen["dome"])
     check("endless sea: a jump asks where to", seen["jump"] == (False, "menu", True), seen["jump"])
     check("endless sea: and goes there, and not again yet", seen["jumped"] == (True, True, False), seen["jumped"])
-    for name in ("turret", "dome", "title", "docked", "trade", "drones", "crew", "fleet", "suit", "raid", "draft", "build",
-                 "site", "map", "pack", "fight", "rock", "beyond", "aboard"):
+    for name in ("turret", "dome", "title", "docked", "trade", "drones", "crew", "fleet", "suit", "raid", "draft",
+                 "build", "realm", "site", "map", "pack", "fight", "rock", "beyond", "aboard"):
         a = pngio.read_png(_endless_sea(name))[:, :, :3].astype(float)
         check(f"endless sea: {name} drawn", a.std() > 6.0, a.std())
 

@@ -309,7 +309,8 @@ class Designers:
                 for g, n in build_cost(kind).items():
                     if g in p.room:
                         p.stock[g] = min(p.room[g], p.stock.get(g, 0.0) + n * 0.4)
-                self.say(f"The yard at {p.name} knows how to build a {ds.base(kind) if "!" in kind else ds.called(kind)} now.")
+                name = ds.base(kind) if "!" in kind else ds.called(kind)
+                self.say(f"The yard at {p.name} knows how to build a {name} now.")
             else:
                 i, self.next = self.next, self.next + 1
                 word = Names(self.rng.randrange(1 << 30), "grand").word()

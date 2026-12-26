@@ -5,6 +5,7 @@ import random
 
 from andopy_gui import hud, imgui
 from andopy_gui.maker.cosmos_draft import Drafts
+from andopy_gui.maker.cosmos_reign import Reign
 from procibattle import deepspace as ds
 from procibattle import crew as C
 from procibattle import drones as D
@@ -58,7 +59,7 @@ def off(on):
     imgui.begin_disabled(not on)
 
 
-class Pages(Drafts):
+class Pages(Reign, Drafts):
     """What maker/cosmos_game.Voyage shows when its menu's open."""
 
     giver = at_bench = None
@@ -122,6 +123,8 @@ class Pages(Drafts):
         if self._builders():
             pages.append(("Build", self.page_build))
         pages += [("Designs", self.page_designs), ("Research", self.page_research)]
+        if u.realm or not u.may_declare():
+            pages.append(("Realm", self.page_realm))
         pages += [("Fleet", self.page_fleet), ("Map", self.page_map), ("Pack", self.page_pack), ("Log", self.page_log),
                   ("Options", self.page_options)]
         if imgui.begin_tab_bar("cosmos"):
@@ -1101,6 +1104,7 @@ class Pages(Drafts):
             imgui.text(f"{s.name}: {FACTIONS[s.owner]['name'] if s.owner else 'nobody owns it'}. " +
                        (f"{len(way) - 1} jumps. " if way and len(way) > 1 else "") +
                        ("Dangerous." if s.danger > 0.35 else "Watch yourself." if s.danger > 0.15 else "Quiet."))
+            self.held(s)
             if way and len(way) > 1:
                 p = next((q for q in u.spots(s.id) if q.dock), None) or u.spots(s.id)[0]
                 go = "place", p.id

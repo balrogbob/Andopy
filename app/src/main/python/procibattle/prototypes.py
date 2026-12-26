@@ -330,7 +330,7 @@ class Provers:
                      "XL": ["frigate", "corvette", "fighter"], "XXL": ["destroyer", "frigate"]}[ds.CLASSES[k]["size"]]
             a = self._new("trial", f, [k, *guard], p.id, name=PROTOTYPES[k]["name"],
                           plan={"home": p.system, "ends": self.time + TRIAL})
-            self.say(f"The {FACTIONS[f]['name']} are trying out something new in {self.systems[p.system].name}: the "
+            self.say(f"{FACTIONS[f]['name']} is trying out something new in {self.systems[p.system].name}: the "
                      f"{a.name}, a {ds.base(k)} nobody else has the like of.")
             return a
         return None

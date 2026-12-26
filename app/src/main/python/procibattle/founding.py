@@ -243,6 +243,10 @@ class Founders:
         """A fleet's at a station whose guns are silent."""
         f = next((a.faction for a in who if a.job == "fleet" and self.hostile(p.owner, a.faction)), None)
         s = self.systems[p.system]
+        if f and p.owner == "you" and s.owner == f:  # (it was theirs: they'd sooner have it back)
+            if self.you.place != p.id and self.rng.random() < dt / 300.0:
+                self._taken_back(p, f)
+            return
         if f and s.id != self.you.system and s.id not in self.capital.values() and \
                 sum(q.dock for q in self.spots(s.id)) > 1 and self.rng.random() < dt / 300.0:
             self.ruin(p, f)
@@ -264,7 +268,7 @@ class Founders:
                 for p in self.spots(s.id, kind):
                     if p.id not in busy and (kind == "ruin" or p.owner == a.faction):
                         return p
-        if not self.politics or self.rng.random() > 0.25:
+        if not self.politics or a.faction == "you" or self.rng.random() > 0.25:  # (yours are built where you say)
             return None
         for s in mine:
             n = sum(p.dock or p.kind == "site" for p in self.spots(s.id))
