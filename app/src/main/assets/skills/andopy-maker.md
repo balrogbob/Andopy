@@ -932,6 +932,7 @@ Ships that follow (`procibattle.fleets`) are told what to do with `game.order_al
 `game.sc.command("attack", wing, mover.id)`; `game.u.put(ship, 1)` and `game.u.form(1, "line")` make up wings.
 A lost ship leaves you in a suit (`game.sc.suited`) or, from a big one, in a fighter; `game.sc.bail()` does it on purpose,
 `game.sc.abandon(mover)` has somebody else leave theirs, and an empty ship (`mover.empty`) can be claimed.
+Marines take ships and stations: `game.sc.besiege(place)`, `game.sc.board(mover)`, `game.u.seize(place)`.
 
 To put such a galaxy in a game of your own, use `andopy_gui.maker.cosmos_game.Voyage`, as `saltstar_meridian.py` does.
 

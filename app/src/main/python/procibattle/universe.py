@@ -31,7 +31,7 @@ import random
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 
-from . import bailing, crew, deepspace as ds, fleets
+from . import bailing, boarding, crew, deepspace as ds, fleets
 from .names import Names
 
 # what's bought and sold: name, usual price a tonne, and what sort of thing it is
@@ -98,10 +98,12 @@ FACTIONS = {
     "engine": dict(name="The Ordinate", style="engine", people="engine", names="hard", colour=(1.0, 0.35, 0.25),
                    warlike=0.8, trade=0.4,
                    about="Machines still carrying out the last order they were given: make room."),
+    "you": dict(name="Your Own", style="league", people="human", names="grand", colour=(0.55, 0.95, 0.66), warlike=0.0,
+                trade=1.0, about="Whoever has thrown in their lot with you."),
     "reavers": dict(name="Reavers", style="patched", people="patched", names="hard", colour=(0.85, 0.3, 0.2),
                     warlike=1.0, trade=0.0, about="Whoever has a gun, a hold to fill and no harbour that wants them.")
 }
-PEOPLES = [f for f in FACTIONS if f != "reavers"]
+PEOPLES = [f for f in FACTIONS if f not in ("you", "reavers")]
 # how they start out with each other
 FEELINGS = {("league", "combine"): 0.45, ("league", "aumbrel"): 0.35, ("league", "grown"): -0.15,
             ("league", "cut"): 0.05, ("league", "engine"): -0.55, ("combine", "aumbrel"): 0.2,
@@ -348,6 +350,12 @@ class Place:
     wants: list = field(default_factory=list)
     hull: float = 1.0
     known: bool = False
+    style: str = ""  # how it's built, if whoever has it didn't build it
+
+    @property
+    def looks(self):
+        """How it's built (hifi.hulls.STYLES)."""
+        return self.style or FACTIONS.get(self.owner, FACTIONS["league"])["style"]
 
     @property
     def market(self):
@@ -540,8 +548,9 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats):
         self.systems, self.places, self.agents = [], {}, {}
         self.next, self.boards, self.wars = 1, {}, []
         self.feel = {}
-        for a in FACTIONS:
-            for b in FACTIONS:
+        sides = [f for f in FACTIONS if f != "you"]
+        for a in sides:
+            for b in sides:
                 if a < b:
                     v = -1.0 if "reavers" in (a, b) else FEELINGS.get((a, b), FEELINGS.get((b, a), 0.0))
                     self.feel[f"{a}|{b}"] = v
@@ -558,7 +567,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats):
         home = [self.places[p] for p in self.systems[0].places]
         port = next((p.id for test in (lambda p: p.kind == "port", lambda p: p.dock, lambda p: p.kind == "town")
                      for p in home if test(p)))
-        self.you = You(name=name, place=port, likes={f: 0.0 for f in FACTIONS})
+        self.you = You(name=name, place=port, likes={f: 0.0 for f in sides})
         self.you.likes.update({start: 0.15, "reavers": -1.0, "engine": -0.2 if start != "engine" else 0.15})
         for k, v in plan["likes"].items():
             self.you.likes[k] = float(v)
@@ -916,8 +925,25 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats):
             return self.you.likes.get(b if a == "you" else a, 0.0) < FOE
         return "reavers" in (a, b) or self.at_war(a, b)
 
+    def regard(self, f):
+        """What a people thinks of you, -1 to 1 (your own think the world of you)."""
+        return 1.0 if f == "you" else self.you.likes.get(f, 0.0)
+
+    def seize(self, p):
+        """A station is yours, by force."""
+        old = p.owner
+        if old == "you":
+            return
+        p.style, p.owner, p.known, p.hull = p.looks, "you", True, max(0.1, p.hull)
+        self.liked(old, -0.25)
+        self.boards.pop(p.id, None)
+        self.say(f"{p.name} is yours.")
+        self.note("seize", p.kind)
+
     def standing(self, f):
         """What a people calls you."""
+        if f == "you":
+            return "in charge"
         v = self.you.likes.get(f, 0.0)
         return [name for low, name in RANKS if v >= low][-1]
 
@@ -1204,6 +1230,9 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats):
                 self.learn(c, "purser", min(20.0, got / 2000))
                 c.earned += got
                 self.you.money += got
+        elif got and p.owner == "you":  # (and they pay you for the use of it)
+            self.you.money += got * boarding.DUES
+            self.you.tally["dues"] = self.you.tally.get("dues", 0) + got * boarding.DUES
         elif got and p.owner in self.purse:
             self.purse[p.owner] += got * 0.02
         return got
@@ -1447,7 +1476,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats):
                     old, s.owner, s.held, s.by = s.owner, f, 0.0, ""
                     for p in self.spots(s.id):
                         if p.owner == old:
-                            p.owner = f
+                            p.style, p.owner = p.looks, f
             else:
                 s.held, s.by = max(0.0, s.held - 60.0), s.by if s.held > 60 else ""
         for f, v in self.you.likes.items():  # old quarrels fade, down to a shrug
@@ -1485,7 +1514,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats):
     def hand_over(self, p, g, n):
         """Goods sold to a place by whoever brings them: (tonnes, credits)."""
         n = min(n, max(0, p.room.get(g, 0) - p.stock.get(g, 0)))
-        got = p.quote(g, n, "sell") * (1 + self.haggle) if n > 0 else 0.0
+        got = p.quote(g, n, "sell") * (1 + self.haggle) if n > 0 and p.owner != "you" else 0.0  # (it's your store)
         self.learn(self.ship, "purser", min(20.0, got / 2000))
         if n > 0:
             p.stock[g] += n
@@ -1497,7 +1526,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats):
     def take_on(self, p, g, n):
         """Goods bought from a place, as far as they and your money go: (tonnes, credits)."""
         n = min(n, p.stock.get(g, 0))
-        less = 1 - self.haggle
+        less = 1 - self.haggle if p.owner != "you" else 0.0
         while n > 0 and p.quote(g, n, "buy") * less > self.you.money:
             n -= max(1, n // 12)
         n = int(max(0, n))
@@ -1518,7 +1547,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats):
     # ------------------------------------------------------------------ you: ships and works
     def for_sale(self, p):
         """[(class, price)] at a yard, a port or a town with one: what's sold to somebody they know that well."""
-        v = self.you.likes.get(p.owner, 0.0)
+        v = self.regard(p.owner)
         if v < -0.1:
             return []
         sells = {"yard": list(SHIPS), "citadel": ["corvette", "gunship", "frigate", "destroyer"]
@@ -1594,7 +1623,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats):
 
     def sells_drones(self, p):
         """Whether drones can be bought and sold at a place."""
-        return p is not None and p.dock and self.you.likes.get(p.owner, 0.0) >= -0.1
+        return p is not None and p.dock and self.regard(p.owner) >= -0.1
 
     def buy_drone(self, kind, c=None):
         """A drone for a ship docked where you are (yours, or another of yours), if she has a bay for it."""
@@ -1661,7 +1690,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats):
         """[(work, price)] that could be built at a place by somebody its people trust."""
         most = MOST_LINES if p.kind == "factory" else 6
         yours = sum(w[2] == "you" for w in p.works)
-        if not p.market or self.you.likes.get(p.owner, 0) < 0.1 or yours >= 2 or len(p.works) >= most:
+        if not p.market or self.regard(p.owner) < 0.1 or yours >= 2 or len(p.works) >= most:
             return []
         have = {w[0] for w in p.works}
         kinds = [k for k in WORKS if k not in have and (k != "farm" or p.kind == "town")
@@ -1811,6 +1840,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats):
     # ------------------------------------------------------------------ work
     def board(self, p):
         """The jobs to be had at a place: new ones every few minutes."""
+        if p.owner == "you":
+            return []
         turn = int((self.time + p.seed) // 600)
         old = self.boards.get(p.id)
         if old is None or old["turn"] != turn:
@@ -1895,7 +1926,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats):
         else:
             return None
         j["pay"] = max(300.0, j["pay"])
-        j["pay"] = float(round(j["pay"] * (1 + 0.25 * max(0, self.you.likes.get(p.owner, 0))) / 10) * 10)
+        j["pay"] = float(round(j["pay"] * (1 + 0.25 * max(0, self.regard(p.owner))) / 10) * 10)
         return j
 
     @staticmethod

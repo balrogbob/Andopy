@@ -33,6 +33,7 @@ BADGES = awards.Awards("saltstar_meridian", [
     awards.Award("systems", "Long Way Round", "See ten systems", icon="up", goal=10),
     awards.Award("ship", "A Small Fleet", "Own five ships", icon="chest", goal=5),
     awards.Award("crew", "All Hands", "Have fifty people in your crews", icon="chest", goal=50),
+    awards.Award("seize", "Under New Management", "Take a station with your marines", icon="chest"),
     awards.Award("claim", "Finders Keepers", "Claim a ship nobody's in", icon="chest"),
     awards.Award("work", "Industry", "Own a factory", icon="torch"),
     awards.Award("money", "A Million", "Have a million credits", icon="gold", goal=1000000),

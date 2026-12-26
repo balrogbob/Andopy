@@ -425,6 +425,17 @@ class Pages:
         hit, on = imgui.checkbox("Promote them as they earn it", bool(more.get("promote")))
         if hit:
             more["promote"] = on
+        if any(h.job == "marine" for c in u.you.ships for h in c.crew):
+            hit, on = imgui.checkbox("Aim for engines, for the marines to take ships whole", self.sc.low)
+            if hit:
+                self.sc.low = on
+            imgui.text_disabled("Shields down, engines out, then the pods. With a station its shields will do.")
+        if self.sc.raid is not None:
+            r = self.sc.raid
+            imgui.text(f"Boarding {r.name}: {len(r.men)} of yours, about {len(r.foes)} of theirs")
+            imgui.same_line()
+            if imgui.small_button("Call them back"):
+                self.sc.recall_marines("Pulling out. Coming home.")
         there = u.recruits(p) if p is not None else []
         ships = [u.ship] + [c for c in u.you.ships if c is not u.ship and not c.hired]
         for c in ships:
@@ -623,6 +634,13 @@ class Pages:
                 imgui.separator()
                 imgui.pop_id()
         self._for_hire()
+        own = [p for p in u.places.values() if p.owner == "you"]
+        if own:
+            big("Your stations")
+            for p in own:
+                imgui.text(f"{p.name}, {KINDS[p.kind].lower()}, {u.systems[p.system].name}. Hull {p.hull * 100:.0f}%")
+            imgui.text_disabled(f"Traders have paid you {credits(u.you.tally.get('dues', 0))} in dues. "
+                                "What's in their stores is yours.")
         big("Your works")
         any_ = False
         for p in u.places.values():
@@ -690,7 +708,8 @@ class Pages:
         h = next((h for h in c.crew if h.job == "pilot"), None)
         rest = f", and {len(got) - 1} more" if len(got) > 1 else ""
         if h:
-            self.said(h.name, f"{random.choice(('Understood', 'Aye, Captain', 'Right you are'))}. {ANSWERS[task]}{rest}.")
+            aye = random.choice(("Understood", "Aye, Captain", "Right you are"))
+            self.said(h.name, f"{aye}. {ANSWERS[task]}{rest}.")
         else:
             self.said(f"The {c.name}'s autopilot", f"Order taken: {words}{rest}.")
         self.sound("ui_confirm", 0.35)
@@ -1069,6 +1088,8 @@ class Pages:
             imgui.spacing()
         big("Who thinks what of you")
         for p, d in FACTIONS.items():
+            if p == "you":
+                continue
             if p not in u.capital:
                 continue
             wars = [FACTIONS[o]["name"] for o in FACTIONS if o not in (p, "reavers") and u.at_war(p, o)]

@@ -236,7 +236,7 @@ def _step_wrong(s):
             return out + ["foes should be [[ships], what they're called, whose they are]"]
         if bad or not 1 <= len(wing) <= 8:
             out.append(f"there are no ships called {bad[0]}" if bad else "it should send 1 to 8 ships")
-        if side not in U.FACTIONS or not name:
+        if side not in U.FACTIONS or side == "you" or not name:
             out.append("who it sends need a name, and to be somebody's")
         if len(wing) < n:
             out.append(f"it asks for {n} to be seen off, and sends {len(wing)}")

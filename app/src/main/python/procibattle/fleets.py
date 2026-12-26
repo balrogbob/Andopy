@@ -375,7 +375,7 @@ class Fleets:
         here = tuple(c.to) if task == "hold" and c.to else None
         best = None
         for o in self.movers.values():
-            if o is m or not self._foes(m, o) or o.mode == "drift":
+            if o is m or not self._foes(m, o) or o.mode == "drift" or self._spared(o):
                 continue
             away = size(sub(o.last, m.last))  # from her, and from you
             you = size(o.last)

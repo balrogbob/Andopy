@@ -169,9 +169,9 @@ class Picture:
         here = u.places.get(u.you.place)
         keys.append(("ship", "suit", c.style, 0, 1.0 if self.detail > 0.8 else 0.5))
         for p in near:
-            keys.append(("station", p.kind, FACTIONS[p.owner]["style"], p.seed % 3, 0.2))
+            keys.append(("station", p.kind, p.looks, p.seed % 3, 0.2))
         if here is not None and here.kind != "town":
-            keys.append(("station", here.kind, FACTIONS[here.owner]["style"], here.seed % 3, 1.0))
+            keys.append(("station", here.kind, here.looks, here.seed % 3, 1.0))
         if game.deck is not None and game.mode == "deck":
             keys += [("person", f.people, f.role, f.seed % 9, 0.2) for f in game.deck.folk]
         if game.mode == "foot" or here is not None and here.kind == "town":
@@ -184,7 +184,7 @@ class Picture:
             return keys
         for p in land.towns:
             if math.dist(p.way, land.up) * land.R < 1500:
-                keys += [("house", b.kind, FACTIONS[p.owner]["style"], b.seed, 1.0) for b in land.layout(p).places]
+                keys += [("house", b.kind, p.looks, b.seed, 1.0) for b in land.layout(p).places]
         keys += [("person", m.look["people"], m.look["role"], m.seed % 9, 0.2) for m in land.mobs.values() if m.look]
         return keys
 
@@ -423,6 +423,8 @@ class Picture:
             self._station(sc, p, game)
         if flying or game.mode == "foot":
             for m in sc.movers.values():
+                if m.fort:
+                    continue
                 p = sub(sc.rel(m.ship.at), E)
                 far = size(p)
                 q = m.ship.push
@@ -440,7 +442,11 @@ class Picture:
                     self.ship_at(m.kind, style[0], style[1], matrix(m.ship.q, p), far, glow=False)
                     continue
                 self.ship_at(m.kind, style[0], style[1], matrix(m.ship.q, p), far,
-                             0.25 + 0.6 * abs(q[2]) + (0.4 if m.ship.stride else 0.0), aim=aim, burn=burn)
+                             0.0 if m.out else 0.25 + 0.6 * abs(q[2]) + (0.4 if m.ship.stride else 0.0), aim=aim,
+                             burn=burn)
+                if m.out and random.random() < 0.25:  # (something's loose in her engine room)
+                    back = add(sc.rel(m.ship.at), m.ship.ahead, -0.42 * m.long)
+                    self.sparks.one(back, m.ship.vel, (0.6, 0.8, 1.0), m.long * 0.012 + 0.4, 0.7, 1.0)
         if flying and game.mode != "foot":
             self._adrift(sc)
             self._motes(sc)
@@ -486,7 +492,7 @@ class Picture:
                     self.glow.streak(add(add(q, x, c), y, s), add(add(q, x, e), y, t), 9 + r * 0.05,
                                      mul((0.22, 0.42, 0.75), 0.35 + 0.25 * math.sin(self.time * 2 + i)))
             return
-        style = FACTIONS[p.owner]["style"]
+        style = p.looks
         near = game.mode == "deck" and game.house is None and game.u.you.place == p.id or \
             sc.docked == p.id or far < wide * 6 and sc.asked == p.id
         m = self.store.station(p.kind, style, p.seed, 1.0 if near else self.much(wide, far))
@@ -546,11 +552,19 @@ class Picture:
             self._char(n)
             if k.time > 860 and random.random() < 0.3:
                 self.sparks.one(add(p, E), k.vel, (1.0, 0.5, 0.15), k.long * 0.02 + 0.3, 1.5, 1.0)
+        for at in sc.raid.pods if sc.raid is not None and sc.raid.state == "away" else ():  # marines going over
+            p = sub(sc.rel(at), E)
+            t = sc.movers.get(sc.raid.id)
+            to = sc.space.look(at, t.ship.at) if t is not None else (0.0, 0.0, 1.0)
+            M = matrix(ds.facing(unit(to), (0.0, 1.0, 0.1)), p)
+            self.ship_at("freight drone", sc.u.ship.style, 0, M, size(p), 0.9)
         for k in sc.floats:  # people in suits, and escape pods
             p = sub(sc.rel(k.at), E)
             suit = k.kind == "suit"
             way = unit(k.vel)
-            q = ds.qabout(unit((0.3, 1.0, 0.2 + k.seed % 3)), self.time * 0.25 + k.seed) if suit else ds.facing(way, (0.0, 1.0, 0.1))
+            q = ds.facing(way, (0.0, 1.0, 0.1))
+            if suit:
+                q = ds.qabout(unit((0.3, 1.0, 0.2 + k.seed % 3)), self.time * 0.25 + k.seed)
             self.ship_at(k.kind, k.style, 0 if suit else k.seed, matrix(q, p), size(p), 0.0 if suit else 0.9)
         for k in sc.finds:
             p = sub(sc.rel(k.at), E)
@@ -766,7 +780,7 @@ class Picture:
         return w * reach * 0.6, reach
 
     def _town(self, game, p, P, dark):
-        land, style = game.land, FACTIONS[p.owner]["style"]
+        land, style = game.land, p.looks
         far = float(np.linalg.norm(P[:3, 3]))
         for i, b in enumerate(land.layout(p).places):
             m = self.store.house(b.kind, style, b.seed)

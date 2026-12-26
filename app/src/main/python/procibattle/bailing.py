@@ -2,9 +2,9 @@
 
 When yours is shot to pieces you're not in her: out of a small or middling one you go in a **suit**, with little jets,
 some air and nothing to shoot with, and from a big one in the **captain's yacht**, a fighter, while her crew take to
-escape pods and make for the nearest harbour, where they'll sign on again for nothing. In a suit you can go aboard any ship of
-yours that's near, or one that nobody's in, reach a harbour, or call to be picked up. You can also leave a ship on
-purpose: she stays where she is, empty, for you (or nobody) to come back to.
+escape pods and make for the nearest harbour, where they'll sign on again for nothing. In a suit you can go aboard any
+ship of yours that's near, or one that nobody's in, reach a harbour, or call to be picked up. You can also leave a
+ship on purpose: she stays where she is, empty, for you (or nobody) to come back to.
 
 Those you fight sometimes do the same, though the bigger the ship the seldomer, and what they leave is yours to claim.
 Now and then there's one adrift that nobody has seen for years.
@@ -234,10 +234,10 @@ class Bails:
         c = self.u.craft(m.craft)
         return c is None or bool(c.hired)
 
-    def claim(self, m):
+    def claim(self, m, anywhere=False):
         """An empty ship is yours: in a suit you go aboard, and otherwise she comes along on her autopilot. Gives the
         Craft."""
-        if not m.empty or size(m.last) > self.landing(m):
+        if not m.empty or size(m.last) > self.landing(m) and not anywhere:
             return None
         u = self.u
         if m.whole is not None:
@@ -311,8 +311,8 @@ class Bails:
         self.abandon(m)
         return True
 
-    def abandon(self, m):
-        """A ship's people leave her."""
+    def abandon(self, m, quiet=False):
+        """A ship's people leave her (quiet: they aren't there to do it)."""
         u = self.u
         a = self._struck_off(m, "you")
         if a is not None and not a.wing[1:]:
@@ -326,6 +326,8 @@ class Bails:
             u.live.discard(a.id)
         m.agent, m.lead, m.shield = 0, 0, 0.0
         m.empty, m.mode, m.quarry, m.angry = ADRIFT, "empty", -1, False
+        if quiet:
+            return
         style, big = self.style_of(m)[0], m.spec["size"] not in "SM"
         for i in range({"S": 1, "M": 2}.get(m.spec["size"], 5)):
             way = ds.qturn(m.ship.q, unit((1.0 if i % 2 else -1.0, 0.6, 0.4 - 0.3 * i)))

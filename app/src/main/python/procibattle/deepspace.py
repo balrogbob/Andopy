@@ -353,9 +353,18 @@ SUIT = dict(size="S", mass=0.2, long=2.2, push=(9, 9, 9), agile=2.4, turn=1.3, f
             lands=False, hull=80, shield=10)  # somebody out in the dark (procibattle.bailing)
 
 
+FORTS = {  # stations, when they're fought (procibattle.boarding): how long, their hull, their shield
+    k: dict(size=z, mass=1e8, long=long, push=(0, 0, 0), agile=0.01, turn=0.01, fast=1, boost=1.0, stride=1.0,
+            lands=False, hull=hull, shield=shield)
+    for k, z, long, hull, shield in (("outpost", "L", 260, 26000, 10000), ("refinery", "L", 720, 60000, 22000),
+                                     ("factory", "L", 1000, 70000, 25000), ("port", "XL", 900, 110000, 45000),
+                                     ("yard", "XL", 1400, 130000, 50000), ("citadel", "XXL", 2200, 320000, 150000))
+}
+
+
 def spec_of(kind):
-    """What a class of ship, or a drone, or somebody in a suit, is like."""
-    return CLASSES.get(kind) or DRONES.get(kind) or (SUIT if kind == "suit" else CLASSES[kind])
+    """What a class of ship, a drone, a station or somebody in a suit is like."""
+    return CLASSES.get(kind) or DRONES.get(kind) or FORTS.get(kind) or (SUIT if kind == "suit" else CLASSES[kind])
 
 
 SPOOL = 3.0  # seconds before the stride drive carries

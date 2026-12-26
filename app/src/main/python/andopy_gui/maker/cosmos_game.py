@@ -67,7 +67,8 @@ PADS = {
 }
 HELP = {
     "fly": (("W S", "ahead, back"), ("A D", "aside"), ("R C", "up, down"), ("Mouse", "steer"), ("Q E", "roll"),
-            ("J", "stride drive"), ("N", "autopilot"), ("F", "dock"), ("B", "drones"), ("O", "orders"), ("K K", "leave her")),
+            ("J", "stride drive"), ("N", "autopilot"), ("F", "dock"), ("B", "drones"), ("O", "orders"),
+            ("Z", "aim for engines"), ("K K", "leave her")),
     "foot": (("W A S D", "walk"), ("Space", "jump, jets"), ("Right button", "cut"), ("Q", "scan"), ("E", "use"),
              ("B", "build"), ("Tab", "pack")), "deck": (("W A S D", "walk"), ("E", "use"), ("Tab", "pages")),
     "suit": (("W A S D R C", "jets"), ("Mouse", "turn"), ("F", "go aboard, or call for help"))
@@ -289,7 +290,7 @@ class Voyage(cosmos_menu.Pages):
         return high, self.land.slope(way, 3.0)
 
     def _solid(self, p, q):
-        m = self.pic.store.station(p.kind, FACTIONS[p.owner]["style"], p.seed, 1.0)
+        m = self.pic.store.station(p.kind, p.looks, p.seed, 1.0)
         return m is not None and bool(m.made.holds(np.array([q], float), 2.0)[0])
 
     def under(self):
@@ -450,9 +451,9 @@ class Voyage(cosmos_menu.Pages):
         self.free, self.talking = [0.0, 0.0], None
 
     def _station_model(self, p):
-        m = self.pic.store.models.get(("station", p.kind, FACTIONS[p.owner]["style"], p.seed % 3, 1.0))
+        m = self.pic.store.models.get(("station", p.kind, p.looks, p.seed % 3, 1.0))
         if m is None:
-            self.pic.store.ask(("station", p.kind, FACTIONS[p.owner]["style"], p.seed % 3, 1.0), 0.0)
+            self.pic.store.ask(("station", p.kind, p.looks, p.seed % 3, 1.0), 0.0)
         return m
 
     def _indoors(self, thing):
@@ -460,7 +461,7 @@ class Voyage(cosmos_menu.Pages):
         p = self.u.places[thing.more["town"]]
         i = thing.more["index"]
         b = self.land.layout(p).places[i]
-        m = self.pic.store.house(b.kind, FACTIONS[p.owner]["style"], b.seed)
+        m = self.pic.store.house(b.kind, p.looks, b.seed)
         if m is None or m.interior is None:
             return
         self.house, self.mode = (p, i), "deck"
@@ -532,7 +533,7 @@ class Voyage(cosmos_menu.Pages):
         if self.house:
             p, i = self.house
             b = self.land.layout(p).places[i]
-            m = store.house(b.kind, FACTIONS[p.owner]["style"], b.seed)
+            m = store.house(b.kind, p.looks, b.seed)
             if m is None or self.pic.on is None:
                 return None
             return m, self.pic.plot(tuple(p.way)) @ place((b.at[0], 0.0, b.at[1]), yaw=b.yaw) @ m.made.frame
@@ -592,7 +593,7 @@ class Voyage(cosmos_menu.Pages):
                 p, i = self.house
                 L = self.land
                 b = L.layout(p).places[i]
-                m = self.pic.store.house(b.kind, FACTIONS[p.owner]["style"], b.seed)
+                m = self.pic.store.house(b.kind, p.looks, b.seed)
                 w = tuple(p.way)
                 e = unit((w[2], 0.0, -w[0]), (1.0, 0.0, 0.0))
                 W = frame(e, w, mul(cross(w, e), -1.0), mul(w, L.R + L.high(w))) @ place(
@@ -803,8 +804,16 @@ class Voyage(cosmos_menu.Pages):
             self.call_drones()
         if c.tap("o"):
             self.open("Fleet")
+        if c.tap("z"):
+            self.aim_low()
         if c.tap("u"):
             self._aboard()
+
+    def aim_low(self):
+        """Whether your guns are for the engines."""
+        self.sc.low = not self.sc.low
+        self.say("Aiming for the engines: she's to be taken" if self.sc.low else "Aiming to destroy")
+        self.sound("ui_click", 0.3)
 
     def _floating(self):
         """In a suit: what your keys do."""
@@ -856,6 +865,10 @@ class Voyage(cosmos_menu.Pages):
         """The next target: whoever's ahead, then foes, nearest first."""
         sc = self.sc
         got = sc.ahead_of_you()
+        if got in (None, sc.target) and (p := sc.station_ahead()) is not None and sc.besiege(p).id != got:
+            self.note(f"{p.name}: it's a quarrel once you shoot at it")
+            self.sound("ui_click", 0.3, 1.3)
+            return
         if got is None or got == sc.target:
             foes = sorted((size(sc.rel(m.ship.at)), m.id) for m in sc.movers.values() if sc._foe(m))
             ids = [i for _, i in foes]
@@ -869,6 +882,11 @@ class Voyage(cosmos_menu.Pages):
         m = sc.boards()
         if m is not None:
             self._claim(m)
+            return
+        t = sc.movers.get(sc.target)
+        if sc.boardable(t) == "" and sc.board(t):
+            self.sound("missile_launch", 0.4, 0.7)
+            self.did("raid")
             return
         big = sc.lands_on()
         if big is not None:
@@ -1460,6 +1478,21 @@ class Voyage(cosmos_menu.Pages):
             elif k == "bump":
                 self.shake = 1.0
                 self.sound("bump", 0.5, 0.7)
+            elif k == "engines":
+                t = sc.movers.get(e[1])
+                if e[1] == sc.target or t is not None and t.quarry == 0:
+                    self.note(f"{e[2]}'s engines are out" + (": the marines can go" if sc.marines() else ""))
+                self.sound("shield_down", 0.4, 0.7)
+            elif k == "raid":
+                if e[1] in ("breach", "fight"):
+                    self.sound("arc_weld" if e[1] == "breach" else "door_slam", 0.3, 0.8)
+                elif e[1] == "lost":
+                    self.sound("alarm", 0.3, 0.7)
+            elif k == "seized":
+                self.say(f"{e[1]} is yours", 4.0)
+                self.sound("level_up", 0.45)
+                self.did("seize")
+                self.save()
             elif k == "bailed":
                 self._bailed(e)
             elif k == "abandoned":
@@ -1847,6 +1880,8 @@ class Voyage(cosmos_menu.Pages):
         if mine:
             busy = sum(m.mode == "fight" for m in mine)
             lines.append((f"{len(mine)} with you" + f", {busy} fighting" * bool(busy), 12 * k, GREEN))
+        if sc.low:
+            lines.append(("Aiming for engines", 12 * k, GOLD))
         if s.stride or self.stride:
             lines.append(("Stride drive", 13 * k, BLUE))
         elif not s.assist:
@@ -1897,6 +1932,8 @@ class Voyage(cosmos_menu.Pages):
         if m is not None:
             what = f"claim the {m.kind}" if m.empty and not sc.suited else f"go aboard the {m.kind}"
             self.prompt(dl, f"{self.press('f', 'F', 'USE')}: {what}", k)
+        elif sc.boardable(sc.movers.get(sc.target)) == "":
+            self.prompt(dl, f"{self.press('f', 'F', 'USE')}: send the marines over ({len(sc.marines())})", k)
         elif sc.suited and (near is None or size(sc.rel(near.at)) > 6000 or not near.dock):
             self.prompt(dl, f"{self.press('f', 'F', 'USE')}: call to be picked up", k)
         elif carrier is not None:
@@ -1904,6 +1941,22 @@ class Voyage(cosmos_menu.Pages):
         elif near is not None and not sc.combat and not s.stride and not sc.auto:
             what = "land at" if near.kind == "town" else "be brought in to" if sc.asked == near.id else "ask to dock at"
             self.prompt(dl, f"{self.press('f', 'F', 'USE')}: {what} {near.name}", k)
+
+    def _takeable(self, dl, m, x, y, k):
+        """Under a big target: her engines, and what keeps your marines from going, or how they're doing."""
+        sc, r = self.sc, self.sc.raid
+        why = sc.boardable(m)
+        if why is None:
+            return
+        if not m.fort:
+            hud.bar(dl, (x - 30 * k, y + 28 * k, x + 30 * k, y + 31 * k), 0.0 if m.out else m.engine,
+                    colour=(255, 200, 90), rounding=1)
+        if r is not None and r.id == m.id:
+            why = {"away": "Pods on their way", "breach": f"Cutting in: {max(0.0, r.left):.0f} s"}.get(
+                r.state, f"Aboard: {len(r.men)} of yours, {len(r.foes)} of theirs")
+        elif not (sc.low or m.fort) or not sc.marines():
+            return
+        hud.text(dl, (x, y + 40 * k), GOLD, why or "Ready to board", 12 * k, centre=True)
 
     def _places(self, dl, f, k):
         """What's about, in flight: harbours, gates, worlds, ships and where you're going."""
@@ -1951,6 +2004,7 @@ class Voyage(cosmos_menu.Pages):
                             m.shield / max(1.0, m.spec["shield"]), colour=(110, 180, 255), rounding=1)
                     hud.bar(dl, (x - 30 * k, y + r + 23 * k, x + 30 * k, y + r + 26 * k), m.hull / m.spec["hull"],
                             colour=(120, 230, 190), rounding=1)
+                    self._takeable(dl, m, x, y + r, k)
                     if foe and far < 6000:  # where to shoot, to hit it
                         gun = skirmish.GUNS[sc.ship.spec["size"]]
                         x, y, ok = self.spot(f, sub(sc.lead(t, gun[2]), E))

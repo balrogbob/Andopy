@@ -21,7 +21,7 @@ import math
 import random
 from dataclasses import dataclass, field
 
-from . import bailing, crew, deepspace as ds, drones, fleets
+from . import bailing, boarding, crew, deepspace as ds, drones, fleets
 from .universe import DRONES, FACTIONS, GOODS, SHIPS
 
 add, sub, mul, dot, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.unit, ds.size
@@ -49,6 +49,7 @@ PORTS = {
     "port": (900.0, (190.0, 52.0, 120.0)), "yard": (1400.0, (170.0, 48.0, 110.0)),
     "citadel": (2200.0, (230.0, 64.0, 140.0)), "factory": (1000.0, (150.0, 44.0, 110.0))
 }
+TURRETS = {"outpost": 6, "refinery": 8, "factory": 8, "port": 18, "yard": 20, "citadel": 56}
 GATE = 420.0  # half as wide as a gate's hole
 
 
@@ -160,6 +161,9 @@ class Mover:
     empty: float = 0.0  # nobody's in it, and won't be for so many seconds (procibattle.bailing)
     nerve: bool = False  # its people have thought about getting out
     whole: object = None  # the Craft it was, if it was yours
+    fort: str = ""  # the station it is (procibattle.boarding)
+    engine: float = 1.0  # what its engines can still take,
+    out: float = 0.0  # and seconds till they run again
     style: str = ""  # how it's built, if not as its side builds
     drones: int = -1  # how many it can still send out (-1: it hasn't thought about it)
 
@@ -170,6 +174,8 @@ class Mover:
     @property
     def guns(self):
         """How many fixed guns and turrets."""
+        if self.fort:
+            return 0, TURRETS[self.kind]
         return (DRONES[self.kind][2], 0) if self.kind in DRONES else SHIPS[self.kind][2:4]
 
     @property
@@ -185,7 +191,7 @@ class Mover:
         return self.ship.spec["long"]
 
 
-class Scene(drones.Drones, fleets.Fleets, bailing.Bails):
+class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids):
     """See the module doc."""
 
     def __init__(self, u, seed=0):
@@ -201,6 +207,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails):
         self._start_drones()
         self._start_fleet()
         self._start_bailing()
+        self._start_raids()
         self.enter(u.you.system)
 
     # ------------------------------------------------------------------ where
@@ -215,7 +222,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails):
         for m in list(self.movers.values()):
             self._let_go(m)
         self.movers, self.shots, self.pods, self.rocks, self.hulks, self.orders = {}, [], [], [], [], []
-        self.floats = []
+        self.floats, self.raid = [], None
         self.target, self.near = None, []
         self.finds = finds(u, system)
         c = u.ship
@@ -333,6 +340,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails):
 
     def _arrive(self, p):
         self.docked, self.auto, self.asked = p.id, None, None
+        self.recall_marines()
         self.ship.vel, self.ship.spin, self.ship.stride = ZERO, ZERO, 0.0
         self.u.ship.hull = self.hull
         self.shots = [s for s in self.shots if s.aim != 0]
@@ -524,6 +532,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails):
         self._fly_shots(dt, moved)
         self._pods(dt)
         self._drifting(dt)
+        self._raids(dt)
         if self.docked:
             return
         self.calm += dt
@@ -625,7 +634,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails):
                 self._knock(k.at, max(0.0, dot(s.vel, unit(v))), unit(v))
         for m in self.movers.values():
             v = self.rel(m.ship.at)
-            if size(v) < (m.long + s.spec["long"]) and self._in_hull(m, ZERO, r):
+            if not m.fort and size(v) < (m.long + s.spec["long"]) and self._in_hull(m, ZERO, r):
                 self._knock(m.ship.at, max(0.0, dot(sub(s.vel, m.ship.vel), unit(v))), unit(v))
         s.below = None
         if s.body is not None and s.height < 150000 and self.ground is not None and not s.body.star:
@@ -690,6 +699,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails):
 
     def _in_hull(self, m, p, r=0.0, q=None):
         """Whether the way from p to q (from you; q None: just p) meets a ship's hull, as an egg round it."""
+        if m.fort:
+            return self._in_fort(m, q or p)
         c = self.rel(m.ship.at)
         a = ds.qback(m.ship.q, sub(p, c))
         b = ds.qback(m.ship.q, sub(q, c)) if q else a
@@ -736,7 +747,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails):
             if self.turrets <= 0:
                 foes = [
                     m for m in self.movers.values()
-                    if self._foe(m) and (m.angry or m.quarry == 0 or m.id == self.target or m.side == "reavers")
+                    if self._foe(m) and not self._spared(m) and
+                    (m.angry or m.quarry == 0 or m.id == self.target or m.side == "reavers")
                 ]
                 self.turrets = self._turret(s, c.guns[1], foes, "you", 0, ZERO, c.hurts)
 
@@ -792,8 +804,13 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails):
             d, m.keep = m.keep, 0.0
             m.calm += d
             m.talk -= d
-            if m.calm > 6 and not m.empty and m.shield < m.spec["shield"]:
+            if m.out:
+                self._dark(m, d)
+            if m.calm > (6 if not m.fort else 15) and not m.empty and not m.out and m.shield < m.spec["shield"]:
                 m.shield = min(m.spec["shield"], m.shield + d * m.spec["shield"] / 18 * m.crewed)
+            if m.fort:
+                self._fort(m, d, far)
+                continue
             if m.crewed > 1 and m.hull < m.spec["hull"]:
                 m.hull = min(m.spec["hull"], m.hull + d * crew.MENDING * (m.crewed - 1) * m.spec["hull"])
             m.think -= d
@@ -876,7 +893,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails):
     def _fly(self, m, dt, p, far):
         s, u = m.ship, self.u
         pl = m.pilot
-        if m.empty:
+        if m.empty or m.out:
             return {}
         if m.mode == "fight":
             if m.quarry == 0:
@@ -1002,7 +1019,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails):
                      paint=m.side, mine=True))
             self.events.append(("mine", p, m.id))
         if spec[3] and m.turrets <= 0:
-            foes = [x for x in self.movers.values() if self._foes(m, x)]
+            foes = [x for x in self.movers.values() if self._foes(m, x) and not (m.side == "you" and self._spared(x))]
             if m.side != "you" and self._foe(m) and not self.suited:
                 foes.append(self)
             m.turrets = self._turret(s, spec[3], foes, m.side, m.id, p, 1.2 * m.hurts)
@@ -1098,8 +1115,10 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails):
         m.calm = 0.0
         t = min(n, max(0.0, m.shield))
         m.shield -= t
-        m.hull -= n - t
         yours = side == "you"
+        rest = self._engines(m, n - t) if n > t else 0.0
+        floor = 0.02 if m.fort else boarding.HELD if yours and self._raided(m) else 0.0
+        m.hull = max(m.hull - rest, min(m.hull, floor * m.spec["hull"])) if floor else m.hull - rest
         if yours and not self._foe(m) and m.side != "you" and not m.empty:
             if self.scold.get(m.id, 0) < self.u.time:
                 self.scold[m.id] = self.u.time + 8.0
@@ -1111,11 +1130,13 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails):
                         if o.side == m.side:
                             o.angry = True
                     self.say(m.name, "You'll answer for that.")
+                    if m.fort:
+                        self.u.liked(m.side, -0.35)
                 else:
                     self.say(m.name, "Watch where you're shooting!")
         if yours and 0 < m.hull and self._nerve(m):
             return
-        if m.empty:
+        if m.empty or m.fort:
             pass
         elif m.mode != "fight" and m.host < 0 and m.hull > 0 and (by in self.movers or by == 0 and m.angry):
             m.struck = by

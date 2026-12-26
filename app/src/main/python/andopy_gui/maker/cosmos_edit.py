@@ -24,6 +24,7 @@ WORLDS = {
     "gas_giant": (0.9, 0.7, 0.5), "ice_giant": (0.5, 0.75, 0.9)
 }  # a dot's colour for each kind
 ANYONE = ["", *U.PEOPLES]
+OTHERS = [f for f in U.FACTIONS if f != "you"]
 
 
 def small(label):
@@ -547,5 +548,5 @@ def on_system(game, name):
             wing = list(cosmos.WINGS[k])
             s["goal"][2] = len(wing)
         _, name = imgui.input_text("They're called", name)
-        _, side = combo("They're of", side, list(U.FACTIONS), [f["name"] for f in U.FACTIONS.values()])
+        _, side = combo("They're of", side, OTHERS, [U.FACTIONS[f]["name"] for f in OTHERS])
         s["foes"] = [wing, name or "Stranger", side]

@@ -698,7 +698,7 @@ class Outland:
         """A town's hifi.habitat.Town, the same as is drawn."""
         if p.id not in self.town_layouts:
             from .hifi import habitat
-            self.town_layouts[p.id] = habitat.town(FACTIONS[p.owner]["style"], p.seed, p.size)
+            self.town_layouts[p.id] = habitat.town(p.looks, p.seed, p.size)
         return self.town_layouts[p.id]
 
     def _people_of(self, p):
@@ -724,7 +724,7 @@ class Outland:
                                  z + r.uniform(-3, 3)), r.randrange(1, 9), 80.0, site=p.id, name=names.word(),
                 look=dict(people=FACTIONS[p.owner]["people"],
                           role=r.choice(["civilian", "civilian", "engineer", "trader", "guard",
-                                         "crew"]), style=FACTIONS[p.owner]["style"]))
+                                         "crew"]), style=p.looks))
             m.look["doors"] = doors
             m.look["town"] = p.id
             ids.append(m.id)
@@ -2185,6 +2185,9 @@ CHAT = {
     ], "engine": [
         "ROOM IS BEING MADE. YOU ARE STANDING IN IT.", "THIS UNIT IS PERMITTED TO CONVERSE.",
         "STATE PURPOSE. PURPOSE NOTED."
+    ], "you": [
+        "Good to see you about, Captain.", "Better than the last lot, if you ask me.",
+        "Is it true we're getting new water filters?", "My wages came on time. I wrote it down."
     ], "reavers": ["You're new. That's a bad thing to be.", "Hands where I can count them."]
 }
 
@@ -2192,7 +2195,7 @@ CHAT = {
 def chat(u, who, faction, rng=random):
     """Something somebody says: about themselves, a price, a war or the news."""
     k, here = rng.random(), u.systems[u.you.system]
-    if k < 0.25 and (wars := [f for f in FACTIONS if f != faction and u.at_war(faction, f)]):
+    if k < 0.25 and (wars := [f for f in FACTIONS if f not in (faction, "you") and u.at_war(faction, f)]):
         return f"We're at war with {FACTIONS[rng.choice(wars)]['name'].replace('The ', 'the ')}, or hadn't you heard?"
     if k < 0.5:
         out = [(p, g) for p in u.markets(here.id, 1) for g in p.room if p.fill(g) < 0.15]
