@@ -709,3 +709,24 @@ def frame(f):                                                 # camera: a scene.
 - `land.lights(look, renderer.lights)` lights what stands on the ground as the ground is.
 - After `ground.flat(...)` clears a place, call `land.cleared()`. `land.close()` ends its thread.
 - `andopy_noise.use()` makes procibattle's planets and skies several times as quickly (planet_view does it itself).
+
+### High-detail ships, stations, towns and people
+
+`procibattle.hifi` makes models of tens to hundreds of thousands of triangles for PCs (`detail` 1.0; 0.3 suits a phone);
+`andopy_gui.maker.hifi_view` draws them.
+
+```python
+from andopy_gui.maker import hifi_view as W
+from procibattle.hifi import geo, hulls, people, stations
+view = W.View()
+ship, who = hulls.make("corvette", "league"), people.make("human", "engineer", seed=7)
+hull, body = W.Thing(ship.body.arrays()), W.Thing(who.arrays)  # once; they're slow to make
+
+def draw(look):                                                # a planet_view.Look; everything from the eye
+    things = [(hull, geo.place((0, 0, -60), yaw=30), {"macro": ship.macro}),
+              (body, geo.place((2, -1.7, -4)), who.pose("walk", look.time))]
+    view.begin(look)                                           # indoors: sky=inn.sky, ground=inn.ground, outside=0
+    view.shadows(things, (0, 0, -40), 60)
+    view.lamps([((0, 3, -5), (2, 1.9, 1.7), 12.0)])            # (place, colour, reach): the 16 that matter most
+    view.draw(things, 0.1, 4000)
+```

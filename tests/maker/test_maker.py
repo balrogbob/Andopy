@@ -6599,6 +6599,54 @@ def test_planet_view():
           [s[4] for s in seen["all"]])
 
 
+HIFI = """
+import numpy as np
+from andopy_gui import gl, scene
+from andopy_gui.gl import gles as g
+from andopy_gui.maker import hifi_view as W, planet_view as V
+from procibattle.hifi import geo, hulls, people, rooms
+win = gl.window("hifi")
+ship, who = hulls.make("fighter", "league", 1, 0.3), people.make("human", "crew", 1, 0.25)
+inn = rooms.Interior("league", 1, 0.5)
+inn.room("office", -4, -4, 4, 4, 3.0)
+inn.build()
+kept, counted = {}, []
+
+
+def frame(f):
+    if not kept:
+        kept.update(view=W.View(0.5), ship=W.Thing(ship.body.arrays()),
+                    who=W.Thing(who.arrays), inn=W.Thing(inn.solid.arrays()))
+    n, view = len(counted), kept["view"]
+    look = V.Look(scene.Camera((0, 0, 0), (0, 0, -1), (0, 1, 0), 50.0), f, (0, 0, 0), sun=(0.5, 0.6, 0.6))
+    g.glClear(g.GL_COLOR_BUFFER_BIT | g.GL_DEPTH_BUFFER_BIT)
+    if n == 0:
+        things = [(kept["ship"], geo.place((0, 0, -24), yaw=30, pitch=20), {"macro": ship.macro})]
+        view.begin(look)
+        view.shadows(things, (0, 0, -24), 12)
+    else:
+        things = [(kept["inn"], geo.place((0, -1.6, -3.5))),
+                  (kept["who"], geo.place((0, -1.6, -3)), who.pose("walk" if n == 1 else "wave", 0.4))]
+        view.begin(look, sky=inn.sky, ground=inn.ground, outside=0.0)
+        view.lamps([(np.add(a, (0, -1.6, -3.5)), c, r) for a, c, r in inn.lamps])
+    view.draw(things, 0.1, 500.0)
+    counted.append((view.counted, g.glGetError()))
+"""
+
+
+def test_hifi_view():
+    """The high-detail ships, rooms and people: drawn whole, lit, and moving."""
+    shots = {k: os.path.join(SHOTS, f"hifi{k}.png") for k in (1, 2, 3)}
+    ran = harness.run(program("hifi.py", HIFI + "\n\ngl.run(win, frame)\n"), frames=3, size=(320, 240), save=shots)
+    counted = ran.globals["counted"]
+    check("hifi: drawn without a fault", len(counted) == 3 and all(n > 1000 and not e for n, e in counted), counted)
+    a, b, c = (np.asarray(pngio.read_png(shots[k]), float)[:, :, :3] for k in (1, 2, 3))
+    lit = a.sum(2) > 40
+    check("hifi: a ship against the dark", 0.02 < lit.mean() < 0.6 and not lit[:20].any(), lit.mean())
+    check("hifi: a room lit all through", np.median(b.sum(2)) > 90, np.median(b.sum(2)))
+    check("hifi: someone in it, moving", (np.abs(b - c).sum(2) > 30).mean() > 0.002, np.abs(b - c).mean())
+
+
 def test_strategy_play():
     """Wintergate: the title, a barracks bought by touch, the menu, a win and its stars, a loss, and the ice road."""
     seen = {}

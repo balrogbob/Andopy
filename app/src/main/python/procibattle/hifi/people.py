@@ -1,0 +1,1078 @@
+"""People in high detail, and the peoples of other worlds: smooth bodies in proper clothes, made afresh from a number,
+with a skeleton and ways of moving that suit them all.
+
+    who = people.make("human", role="engineer", seed=4)          # detail=1.0; 0.5 and 0.2 from further off
+    who.arrays                                                   # for hifi_view.Thing: bones and weights too
+    who.bones, who.height, who.eye, who.name
+    pose = who.pose("walk", t, speed=1.4, look=(0.3, 0.1))       # (bones, 3, 4) matrices, from how it's made
+    who.hand(pose, "r")                                          # a matrix for what's held in its right hand
+
+PEOPLES: human; aumbrel (tall and pale, long skulls, robes); grown (shelled, four arms); cut (crystal, facets, a head
+that floats); engine (machines) and patched (people again, masked, in whatever they've found). ROLES: crew, engineer,
+officer, guard, trader, pilot, civilian, suit (for no air). CLIPS: see `pose`. They stand on y 0 and face +Z.
+"""
+import math
+
+import numpy as np
+
+from ..noise import rng_for
+from . import surfaces
+from .geo import Solid, place
+from .sculpt import Field
+
+PEOPLES = ("human", "aumbrel", "grown", "cut", "engine", "patched")
+ROLES = ("crew", "engineer", "officer", "guard", "trader", "pilot", "civilian", "suit")
+CLIPS = ("idle", "walk", "run", "talk", "work", "sit", "fly", "fall", "aim", "wave", "hurt", "down", "cheer", "dig")
+BONES = ("hips", "spine", "chest", "neck", "head", "arm.l", "fore.l", "hand.l", "arm.r", "fore.r", "hand.r", "thigh.l",
+         "shin.l", "foot.l", "thigh.r", "shin.r", "foot.r", "arm2.l", "fore2.l", "arm2.r", "fore2.r")
+AT = {n: i for i, n in enumerate(BONES)}
+PARENT = np.array([-1, 0, 1, 2, 3, 2, 5, 6, 2, 8, 9, 0, 11, 12, 0, 14, 15, 1, 17, 1, 19])
+SKINS = [(0.93, 0.76, 0.66), (0.85, 0.65, 0.52), (0.72, 0.51, 0.38), (0.56, 0.38, 0.27), (0.41, 0.27, 0.19),
+         (0.30, 0.20, 0.15)]
+HAIRS = [(0.07, 0.06, 0.06), (0.16, 0.10, 0.07), (0.32, 0.20, 0.11), (0.55, 0.38, 0.18), (0.72, 0.60, 0.40),
+         (0.42, 0.16, 0.08), (0.62, 0.62, 0.64)]
+CLOTH = {
+    "crew": ((0.24, 0.31, 0.42), (0.75, 0.46, 0.14)), "engineer": ((0.52, 0.33, 0.12), (0.20, 0.21, 0.24)),
+    "officer": ((0.13, 0.16, 0.25), (0.78, 0.66, 0.36)), "guard": ((0.20, 0.22, 0.25), (0.45, 0.48, 0.52)),
+    "trader": ((0.36, 0.18, 0.14), (0.68, 0.56, 0.36)), "pilot": ((0.26, 0.30, 0.26), (0.80, 0.34, 0.10)),
+    "civilian": ((0.50, 0.50, 0.52), (0.26, 0.34, 0.38)), "suit": ((0.82, 0.83, 0.84), (0.86, 0.42, 0.10))
+}
+
+
+class Person:
+    """What make() gives (see the module doc)."""
+    index = AT  # its bones by name
+
+    def __init__(self, people, role, seed, detail):
+        self.people, self.role, self.seed, self.detail = people, role, seed, detail
+        self.rng = rng_for("hifi-person", people, role, seed)
+        self.pieces, self.height, self.joints = [], 1.8, np.zeros((len(BONES), 3))
+        self.step = 0.012 / max(0.18, detail)
+
+    # ------------------------------------------------------------------ gathering its parts
+    def add(self, m, look, tint=None, uv=None):
+        """A sculpted mesh, in a look; tint: colours of its own (n, 3)."""
+        if m is None or not len(m["idx"]):
+            return
+        pos, nor, idx = m["pos"], m["nor"], m["idx"]
+        mat, colour, glow = look if len(look) > 2 else (*look, 0.0)
+        face = np.abs(nor[idx].sum(1)).argmax(1)  # its pictures are laid on from three ways
+        for ax in range(3):
+            tri = idx[face == ax]
+            if not len(tri):
+                continue
+            use, back = np.unique(tri, return_inverse=True)
+            p = pos[use]
+            n = len(p)
+            uv_ = p[:, [(2, 1), (0, 2), (0, 1)][ax]]
+            c = np.broadcast_to(np.asarray(colour, float), (n, 3)) if tint is None else tint[use]
+            self.pieces.append(
+                dict(pos=p, nor=nor[use], uv=uv_, col=np.concatenate([c, m["open"][use, None]], 1), mat=np.broadcast_to(
+                    (float(surfaces.INDEX[mat]), glow), (n, 2)), bones=m["bones"][use], weights=m["weights"][use],
+                     idx=back.reshape(-1, 3)))
+
+    def fix(self, solid, bone):
+        """A hard thing (a geo.Solid) that goes with one bone."""
+        if not len(solid):
+            return
+        a = solid.arrays()
+        n = len(a["pos"])
+        b, w = np.zeros((n, 4)), np.zeros((n, 4))
+        b[:, 0], w[:, 0] = self.index[bone], 1.0
+        self.pieces.append(dict(a, bones=b, weights=w))
+
+    def done(self):
+        out, n = {}, 0
+        for k in ("pos", "nor", "uv", "col", "mat", "bones", "weights"):
+            out[k] = np.concatenate([p[k] for p in self.pieces]).astype(np.float32)
+        idx = []
+        for p in self.pieces:
+            idx.append(np.asarray(p["idx"]) + n)
+            n += len(p["pos"])
+        out["idx"] = np.concatenate(idx).astype(np.uint32)
+        self.arrays, self.pieces = out, []
+        self.bones = BONES
+        self.eye = tuple(self.joints[AT["head"]] + (0, 0.10 * self.height / 1.8, 0.09))
+        return self
+
+    # ------------------------------------------------------------------ moving
+    def pose(self, clip, t=0.0, speed=None, look=(0.0, 0.0), lean=0.0, phase=0.0, held=None):
+        """Matrices (bones, 3, 4) for a moment t (seconds) of a clip: idle, walk, run (speed: metres a second), talk,
+        work (at a desk or a panel), sit, fly (floating), fall, aim, wave, hurt, down, cheer, dig. look: how far its
+        head turns (left, up; radians); lean: into a turn; held: "gun" or "tool" keeps the arms ready as it moves."""
+        return _pose(self, clip, t + phase, speed, look, lean, held)
+
+    def joint(self, pose, bone):
+        """Where a bone's joint is in a pose."""
+        m = pose[AT[bone]]
+        return m[:, :3] @ self.joints[AT[bone]] + m[:, 3]
+
+    def hand(self, pose, side="r"):
+        """A 4x4 matrix for what's in its hand: +Z ahead along the fingers, +Y up over the thumb."""
+        i = AT["hand." + side]
+        m = np.eye(4)
+        m[:3] = pose[i]
+        return m @ self.grip[side]
+
+
+def _turn(axis, a):
+    c, s = math.cos(a), math.sin(a)
+    if axis == 0:
+        return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
+    if axis == 1:
+        return np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
+    return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+
+
+def _pose(who, clip, t, speed, look, lean, held):
+    S, T = math.sin, 2 * math.pi
+    lift, sway = 0.0, 0.0
+    spine = [0.0, 0.0, 0.0]  # (forward, turned, to the side)
+    # an arm: (swing ahead, out from the side, elbow, twist); a leg: (ahead, out, knee, foot)
+    la, ra, ll, rl = [0.05, 0.12, 0.22, 0.0], [0.05, 0.12, 0.22, 0.0], [0.0, 0.03, 0.03, 0.0], [0.0, 0.03, 0.03, 0.0]
+    tilt = [0.0, 0.0, 0.0]
+    slow = S(t * 1.5)
+    if clip == "walk" or clip == "run":
+        v = speed if speed is not None else (1.4 if clip == "walk" else 4.2)
+        run = min(1.0, max(0.0, (v - 1.8) / 2.6)) if clip == "walk" else 1.0
+        stride = (0.75 + 0.42 * min(v, 1.8) + 0.55 * run) * who.height / 1.8
+        p = t * v / max(stride, 0.1) * T * 0.5 * (1.0 if v >= 0 else -1.0)
+        a = min(1.0, abs(v) / 1.2) * (0.42 + 0.36 * run)
+        for leg, q in ((ll, p), (rl, p + math.pi)):
+            leg[0] = a * S(q) + 0.12 * run
+            leg[2] = max(0.0, S(q + 1.25 + 0.25 * run))**1.4 * (0.62 + 0.95 * run) * min(1.0, abs(v)) + 0.06 + 0.1 * run
+            leg[3] = -0.35 * max(0.0, -S(q + 0.3)) * a + 0.18 * max(0.0, S(q))
+        for arm, q in ((la, p + math.pi), (ra, p)):
+            arm[0] = a * (0.75 + 0.25 * run) * S(q) + 0.05
+            arm[2] = 0.3 + 1.15 * run + 0.18 * S(q)
+        lift = (0.022 + 0.02 * run) * abs(S(p)) - 0.02 - 0.045 * run
+        spine = [0.03 + 0.2 * run, 0.10 * S(p) * a * 2, 0.0]
+        sway = 0.012 * S(p)
+    elif clip == "sit":
+        ll[:], rl[:] = [1.50, 0.10, 1.48, 0.0], [1.50, 0.10, 1.48, 0.0]
+        la[:], ra[:] = [0.42, 0.10, 0.95 + 0.02 * slow, 0.0], [0.42, 0.10, 0.95 - 0.02 * slow, 0.0]
+        lift = -(who.joints[AT["hips"]][1] - 0.50 * who.height / 1.8)
+        spine[0] = 0.02 * slow
+    elif clip == "talk":
+        g = S(t * 2.3) + 0.6 * S(t * 3.7 + 1)
+        h = S(t * 1.9 + 2) + 0.5 * S(t * 4.1)
+        ra[:] = [0.35 + 0.18 * g, 0.18, 1.15 + 0.25 * h, 0.0]
+        la[:] = [0.2 + 0.12 * h, 0.16, 0.8 + 0.22 * g, 0.0]
+        spine = [0.02 + 0.015 * g, 0.05 * h, 0.01 * g]
+        look = (look[0] + 0.05 * h, look[1] + 0.05 * g)
+    elif clip == "work":
+        k = S(t * 7.0)
+        ra[:] = [0.75 + 0.03 * k, 0.05 + 0.05 * S(t * 1.3), 0.95 + 0.05 * S(t * 9), 0.0]
+        la[:] = [0.75 - 0.03 * k, 0.05 + 0.05 * S(t * 1.1 + 1), 0.95 + 0.05 * S(t * 8 + 2), 0.0]
+        spine = [0.13, 0.04 * S(t * 0.7), 0.0]
+        look = (look[0], look[1] - 0.22)
+    elif clip == "dig":
+        k = S(t * 3.2)
+        ra[:], la[:] = [0.9 + 0.55 * k, 0.05, 0.7 - 0.25 * k, 0.0], [0.75 + 0.5 * k, 0.0, 0.85 - 0.2 * k, 0.0]
+        spine = [0.3 - 0.18 * k, 0.12, 0.0]
+        ll[:], rl[:] = [0.35, 0.1, 0.35, 0.0], [-0.2, 0.1, 0.25, 0.0]
+        lift = -0.05
+    elif clip == "fly":
+        ll[:], rl[:] = [0.22 + 0.06 * slow, 0.10, 0.45, 0.45], [0.02 - 0.06 * slow, 0.12, 0.62, 0.45]
+        la[:], ra[:] = [0.30 + 0.08 * slow, 0.55, 0.60, 0.0], [0.24 - 0.08 * slow, 0.60, 0.55, 0.0]
+        lift, spine[0] = 0.03 * S(t * 0.9), 0.08
+    elif clip == "fall":
+        k = S(t * 9)
+        ll[:], rl[:] = [0.45, 0.14, 0.75, 0.3], [0.05, 0.14, 0.5, 0.3]
+        la[:], ra[:] = [0.1 + 0.1 * k, 1.15, 0.45, 0.0], [0.1 - 0.1 * k, 1.15, 0.45, 0.0]
+    elif clip == "wave":
+        ra[:] = [0.0, 2.45, 0.55 + 0.35 * S(t * 8), 0.0]
+    elif clip == "cheer":
+        k = abs(S(t * 5))
+        la[:], ra[:] = [0.1, 2.5 + 0.2 * k, 0.3, 0.0], [0.1, 2.5 + 0.2 * k, 0.3, 0.0]
+        lift, ll[2], rl[2] = 0.07 * k, 0.1 * (1 - k), 0.1 * (1 - k)
+    elif clip == "hurt":
+        k = max(0.0, 1.0 - t * 2.5)
+        spine = [0.35 * k, 0.2 * k, 0.0]
+        la[2] = ra[2] = 0.3 + k
+    elif clip == "down":
+        k = min(1.0, t * 1.8)**2
+        tilt[0] = -1.5 * k
+        lift = -(who.joints[AT["hips"]][1] - 0.13) * k
+        la[:], ra[:] = [0.1, 0.12 + 0.9 * k, 0.3, 0.0], [0.1, 0.12 + 0.6 * k, 0.5, 0.0]
+        ll[:], rl[:] = [0.1 * k, 0.12, 0.25 * k, 0.4 * k], [0.3 * k, 0.16, 0.6 * k, 0.4 * k]
+    if clip == "aim" or held == "gun":
+        ra[:] = [1.02, -0.05, 0.62, 0.0] if clip == "aim" else [0.42, 0.10, 1.15, 0.0]
+        la[:] = [1.28, -0.42, 0.52, 0.0] if clip == "aim" else [0.62, -0.32, 1.10, 0.0]
+        if clip == "aim":
+            ll[:], rl[:] = [0.22, 0.08, 0.16, 0.0], [-0.18, 0.08, 0.10, 0.0]
+            spine[0], ra[0], la[0] = 0.05, 1.02 + look[1] * 0.8, 1.28 + look[1] * 0.8
+    elif held == "tool" and clip in ("idle", "walk", "run"):
+        ra[0], ra[2] = 0.3, 1.0
+    if clip in ("idle", "talk", "work", "aim"):
+        sway = 0.006 * S(t * 0.7)
+        spine[0] += 0.012 * slow
+        ll[1], rl[1] = max(ll[1], 0.05), max(rl[1], 0.05)
+    R = [np.eye(3)] * len(BONES)
+    R[0] = _turn(0, tilt[0]) @ _turn(2, -lean * 0.6)
+    each = _turn(1, spine[1] / 2) @ _turn(0, spine[0] / 2) @ _turn(2, spine[2] / 2 - lean * 0.2)
+    R[1], R[2] = each, each
+    R[3] = _turn(1, look[0] * 0.4) @ _turn(0, -look[1] * 0.4 - spine[0] * 0.4)
+    R[4] = _turn(1, look[0] * 0.6 - spine[1] * 0.8) @ _turn(0, -look[1] * 0.6 - spine[0] * 0.5)
+    for side, arm, s in ((".l", la, 1.0), (".r", ra, -1.0)):
+        rest = who.droop * s  # they're made with their arms held out
+        down = _turn(2, -rest)
+        R[AT["arm" + side]] = _turn(0, -arm[0]) @ _turn(2, arm[1] * s) @ down
+        R[AT["fore" + side]] = down.T @ _turn(0, -arm[2]) @ down
+        R[AT["hand" + side]] = down.T @ _turn(1, -0.25 * s) @ down
+        if who.people == "grown":
+            q = S(t * 1.7 + s)
+            d2 = _turn(2, -rest * 0.7)
+            R[AT["arm2" + side]] = _turn(0, -0.55 - arm[0] * 0.4 - 0.05 * q) @ _turn(2, 0.1 * s) @ d2
+            R[AT["fore2" + side]] = d2.T @ _turn(0, -1.25 + 0.12 * q) @ d2
+    for side, leg, s in ((".l", ll, 1.0), (".r", rl, -1.0)):
+        R[AT["thigh" + side]] = _turn(0, -leg[0]) @ _turn(2, leg[1] * s)
+        R[AT["shin" + side]] = _turn(0, leg[2])
+        R[AT["foot" + side]] = _turn(
+            0, leg[0] * 0.6 - leg[2] * 0.6 + leg[3] if clip in ("walk", "run") else leg[3] +
+            (leg[0] - leg[2] if clip in ("idle", "aim", "talk", "work", "dig") else 0.0))
+    J = who.joints
+    G = np.zeros((len(BONES), 3, 4))
+    for i, p in enumerate(PARENT):
+        r = R[i]
+        if p < 0:
+            G[i, :, :3] = r
+            G[i, :, 3] = J[i] - r @ J[i] + (sway, lift, 0.0)
+        else:
+            G[i, :, :3] = G[p, :, :3] @ r
+            G[i, :, 3] = G[p, :, :3] @ (J[i] - r @ J[i]) + G[p, :, 3]
+    return G
+
+
+# --------------------------------------------------------------------------- how they're made
+
+
+def _skeleton(who, tall, legs=1.0, wide=1.0, arms=1.0, neck=1.0):
+    k = tall / 1.8
+    J = who.joints
+    hip = 0.95 * legs
+
+    def put(name, x, y, z):
+        J[AT[name]] = (x * k, y * k, z * k)
+
+    put("hips", 0, hip + 0.03, 0)
+    put("spine", 0, hip + 0.15, -0.005)
+    put("chest", 0, hip + 0.34, -0.012)
+    sh = hip + 0.49
+    put("neck", 0, sh + 0.05, -0.022)
+    put("head", 0, sh + 0.05 + 0.078 * neck, -0.002)
+    who.droop = 0.72
+    c, s = math.sin(0.72), -math.cos(0.72)  # arms out from its sides
+    for side, m in ((".l", 1), (".r", -1)):
+        x = 0.182 * wide
+        put("arm" + side, m * x, sh, -0.02)
+        put("fore" + side, m * (x + 0.285 * arms * c), sh + 0.285 * arms * s, -0.02)
+        put("hand" + side, m * (x + 0.545 * arms * c), sh + 0.545 * arms * s, -0.005)
+        put("thigh" + side, m * 0.092, hip, 0)
+        put("shin" + side, m * 0.105, hip * 0.535, 0.012)
+        put("foot" + side, m * 0.112, 0.085, -0.02)
+        put("arm2" + side, m * x * 0.8, hip + 0.24, 0.02)
+        put("fore2" + side, m * (x * 0.8 + 0.2 * 0.6), hip + 0.24 - 0.18, 0.03)
+    who.height = tall
+    who.grip = {}
+    for side, m in (("l", 1), ("r", -1)):
+        h = J[AT["hand." + side]]
+        way = np.array([m * c, s, 0.0])  # along the fingers
+        g = np.eye(4)
+        out = np.array([0.0, 0.0, 1.0])  # the thumb's side
+        g[:3, 2], g[:3, 1], g[:3, 0] = way, out, np.cross(out, way)
+        g[:3, 3] = h + way * 0.075 * k + np.array([-m * 0.02, -0.02, 0.0]) * k
+        who.grip[side] = g
+    return k
+
+
+def _body(who, k, bulk=1.0, chest=1.0, waist=1.0, hips=1.0, soft=True):
+    """The body under the clothes: a Field."""
+    J, f, b = who.joints, Field(), bulk
+    q = {n: J[i] for n, i in AT.items()}
+    v = np.array
+
+    def e(x, y, z):
+        return v([x, y, z], float) * k
+
+    f.cone(q["hips"] + e(-0.055 * hips, -0.02, 0), q["hips"] + e(0.055 * hips, -0.02, 0), 0.105 * k * b, None, 0,
+           0.05 * k, (1, 1.0, 0.98))
+    f.cone(q["hips"] + e(0, 0.03, 0), q["spine"] + e(0, 0.06, 0.004), 0.118 * k * b * waist, 0.118 * k * b * waist, 1,
+           0.07 * k, (1.10, 1, 0.84))
+    f.cone(q["spine"] + e(0, 0.08, 0.006), q["chest"] + e(0, 0.04, 0.004), 0.120 * k * b * waist, 0.138 * k * b * chest,
+           2, 0.07 * k, (1.14, 1, 0.80))
+    for m in (1, -1):
+        if soft:
+            f.ball(q["chest"] + e(m * 0.062, 0.035, 0.068),
+                   e(0.074, 0.062, 0.044) * chest * (0.8 + 0.2 * b), 2, 0.05 * k)
+        f.ball(q["chest"] + e(m * 0.085, 0.03, -0.055), e(0.072, 0.105, 0.045) * (0.7 + 0.3 * b), 2, 0.05 * k)
+        f.cone(q["neck"] + e(m * 0.03, 0.0, -0.01), q["arm.l" if m > 0 else "arm.r"] + e(-m * 0.03, 0.012, 0),
+               0.050 * k * b, 0.052 * k * b, 2, 0.05 * k)
+        f.ball(q["hips"] + e(m * 0.060, -0.03, -0.055), e(0.078, 0.080, 0.070) * hips * (0.8 + 0.2 * b), 0, 0.05 * k)
+    f.cone(q["neck"] + e(0, -0.03, 0), q["head"] + e(0, 0.03, 0), 0.056 * k * (0.75 + 0.25 * b), 0.052 * k, 3, 0.03 * k)
+    for s in (".l", ".r"):
+        a, d, h = q["arm" + s], q["fore" + s], q["hand" + s]
+        f.ball(a, 0.062 * k * b, AT["arm" + s], 0.045 * k)
+        f.cone(a, d, 0.050 * k * b, 0.040 * k * (0.5 + 0.5 * b), AT["arm" + s], 0.035 * k)
+        f.ball(a + (d - a) * 0.45 + e(0, 0, 0.012), e(0.045, 0.06, 0.045) * b, AT["arm" + s], 0.03 * k)
+        f.cone(d, h, 0.041 * k * (0.5 + 0.5 * b), 0.027 * k, AT["fore" + s], 0.02 * k)
+        f.ball(d + (h - d) * 0.25 + e(0, 0, 0.004), 0.043 * k * (0.4 + 0.6 * b), AT["fore" + s], 0.03 * k)
+        a, d, h = q["thigh" + s], q["shin" + s], q["foot" + s]
+        f.cone(a + e(0, -0.01, 0), d, 0.088 * k * b, 0.056 * k * (0.5 + 0.5 * b), AT["thigh" + s], 0.04 * k,
+               (1, 1, 1.05))
+        f.cone(d, h, 0.054 * k * (0.5 + 0.5 * b), 0.037 * k, AT["shin" + s], 0.02 * k)
+        f.ball(d + (h - d) * 0.28 + e(0, 0, -0.022), e(0.048, 0.10, 0.048) * (0.6 + 0.4 * b), AT["shin" + s], 0.03 * k)
+        f.ball(d + e(0, 0, 0.012), 0.050 * k * (0.5 + 0.5 * b), AT["shin" + s], 0.02 * k)
+    return f
+
+
+def _hand(who, k, s, fingers=4, fat=1.0):
+    """A hand: its own Field, finer than the rest."""
+    f, m = Field(), who.grip["l" if s == ".l" else "r"]
+    h, bone = who.joints[AT["hand" + s]], AT["hand" + s]
+    way, thumb, back = m[:3, 2], m[:3, 1], m[:3, 0]
+    back = back if back[1] > 0 else -back  # out over its knuckles
+    w = 0.018 * (4 / max(fingers, 1))**0.5
+    f.cone(who.joints[AT["fore" + s]] * 0.12 + h * 0.88, h, 0.027 * k * fat, 0.026 * k * fat, bone, 0.01)
+    f.cone(h + way * 0.03 * k - thumb * 0.012 * k, h + way * 0.075 * k - thumb * 0.012 * k, 0.026 * k * fat,
+           0.024 * k * fat, bone, 0.02 * k)
+    f.cone(h + way * 0.03 * k + thumb * 0.014 * k, h + way * 0.078 * k + thumb * 0.016 * k, 0.023 * k * fat,
+           0.022 * k * fat, bone, 0.02 * k)
+    for i in range(fingers):
+        o = (i - (fingers - 1) / 2) * w * 1.18 * k
+        a = h + way * 0.088 * k + thumb * o
+        long = (1.0 - 0.10 * abs(i - (fingers - 1) / 2 - 0.4)) * k
+        b = a + (way * 0.034 - back * 0.010) * long
+        c = b + (way * 0.022 - back * 0.018) * long
+        d = c + (way * 0.008 - back * 0.018) * long
+        r = 0.0098 * k * fat * (4 / fingers)**0.4
+        f.cone(a, b, r * 1.08, r, bone, 0.006 * k).cone(b, c, r, r * 0.94, bone,
+                                                        0.004 * k).cone(c, d, r * 0.94, r * 0.8, bone, 0.004 * k)
+    a = h + way * 0.030 * k + thumb * 0.022 * k
+    b = a + (way * 0.026 + thumb * 0.026 - back * 0.008) * k
+    f.cone(a, b, 0.015 * k * fat, 0.0125 * k * fat, bone, 0.012 * k)
+    f.cone(b, b + (way * 0.030 + thumb * 0.008 - back * 0.008) * k, 0.012 * k * fat, 0.0095 * k * fat, bone, 0.004 * k)
+    return f
+
+
+def _foot(who, k, s, big=1.0):
+    """A boot's Field."""
+    f, bone = Field(), AT["foot" + s]
+    h, m = who.joints[AT["foot" + s]], 1 if s == ".l" else -1
+    o = np.array
+    f.cone(who.joints[AT["shin" + s]] * 0.6 + h * 0.4, h, 0.052 * k * big, 0.045 * k * big, AT["shin" + s], 0.02 * k)
+    f.ball(h + o([0, -0.032, -0.022]) * k, o([0.040, 0.046, 0.045]) * k * big, bone, 0.03 * k)
+    f.cone(h + o([0, -0.02, 0.01]) * k, h + o([m * 0.012, -0.045, 0.115]) * k, 0.046 * k * big, 0.036 * k * big, bone,
+           0.03 * k)
+    f.ball(h + o([m * 0.012, -0.046, 0.125]) * k, o([0.046, 0.034, 0.055]) * k * big, bone, 0.03 * k)
+    return f
+
+
+def _face(who, k, kind):
+    """A head's Field, and what to colour: (field, middle of the head)."""
+    rng, f, b = who.rng, Field(), AT["head"]
+    c = who.joints[b] + np.array([0.0, 0.110, 0.012]) * k
+    r = rng.uniform(-1, 1, 12)
+
+    def e(x, y, z):
+        return c + np.array([x, y, z]) * k
+
+    def s(x, y, z):
+        return np.array([x, y, z]) * k
+
+    f.cone(who.joints[AT["neck"]], who.joints[b] + s(0, 0.03, -0.004), 0.056 * k * who.neck, 0.052 * k * who.neck,
+           AT["neck"], 0.02 * k)
+    f.ball(e(0, 0.022, -0.014), s(0.076 + 0.002 * r[0], 0.090, 0.095), b, 0.03 * k)
+    f.ball(e(0, -0.022, 0.026), s(0.064 + 0.003 * r[1], 0.078, 0.062), b, 0.03 * k)
+    jaw = who.jaw
+    f.cone(e(-0.030 * jaw, -0.072, 0.030), e(0.030 * jaw, -0.072, 0.030), 0.030 * k, None, b, 0.030 * k)
+    f.ball(e(0, -0.094 - 0.002 * r[2], 0.060), s(0.020 * jaw, 0.016, 0.018), b, 0.024 * k)
+    for m in (1, -1):
+        f.ball(e(m * 0.044, -0.020 + 0.003 * r[3], 0.056), s(0.022, 0.018, 0.020), b, 0.024 * k)
+        f.cone(e(m * 0.010, 0.028, 0.083), e(m * 0.044, 0.030, 0.068), 0.0085 * k * who.brow, 0.007 * k, b, 0.014 * k)
+        f.cut_ball(e(m * 0.031, 0.006, 0.097), s(0.017, 0.0115, 0.018), 0.012 * k)
+        f.ball(e(m * 0.031, 0.006, 0.0705), 0.0172 * k, b, 0.006 * k)
+        f.cut_ball(e(m * 0.0312, 0.0050, 0.093), s(0.0128, 0.0043 + 0.0006 * r[4], 0.020), 0.0016 * k)
+        a = math.radians(14) * m
+        turn = np.array([[math.cos(a), 0, math.sin(a)], [0, 1, 0], [-math.sin(a), 0, math.cos(a)]])
+        f.ball(e(m * 0.080, 0.000, -0.012), s(0.0085, 0.031, 0.019), b, 0.006 * k, turn)
+        f.cut_ball(e(m * 0.0885, 0.002, -0.008), s(0.006, 0.018, 0.010), 0.006 * k, turn)
+    wide = 1.0 + 0.18 * r[5]
+    f.cone(e(0, 0.018, 0.084), e(0, -0.024, 0.103 + 0.004 * r[6]), 0.0085 * k, 0.0125 * k * wide, b, 0.014 * k)
+    for m in (1, -1):
+        f.ball(e(m * 0.0115 * wide, -0.030, 0.095), s(0.0085, 0.0075, 0.010), b, 0.006 * k)
+        f.cut_ball(e(m * 0.0062 * wide, -0.0385, 0.099), 0.0038 * k, 0.003 * k)
+    full = who.lips
+    f.cone(e(-0.025, -0.0610, 0.0780), e(0, -0.0575, 0.0900), 0.0036 * k * full, 0.0052 * k * full, b, 0.007 * k)
+    f.cone(e(0.025, -0.0610, 0.0780), e(0, -0.0575, 0.0900), 0.0036 * k * full, 0.0052 * k * full, b, 0.007 * k)
+    f.cone(e(-0.016, -0.0662, 0.0820), e(0.016, -0.0662, 0.0820), 0.0052 * k * full, None, b, 0.008 * k)
+    f.cut_ball(e(0, -0.0618, 0.0965), s(0.030, 0.0010, 0.012), 0.0020 * k)
+    return f, c
+
+
+def _eyes(who, c, k, colour, size=1.0, spots=None, glow=0.0):
+    s = Solid()
+    for x, y, z in spots or [(m * 0.031, 0.006, 0.0722) for m in (1, -1)]:
+        r = 0.0148 * k * size
+        p = c + np.array([x, y, z]) * k
+        way = np.array([x * 0.6, 0.0, 1.0]) if spots is None else np.array([x * 6, y * 3, 1.0])
+        way /= np.linalg.norm(way)
+        n = 18 if who.detail > 0.6 else 8
+        if spots is not None:
+            s.ball(r, ("glass" if glow == 0 else "lit", colour, glow or 0.02), p, n // 2, n)
+            continue
+        s.ball(r, ("composite", (0.80, 0.78, 0.76)), p, n // 2, n)
+        for rr, col, o in ((0.0076, tuple(0.4 * c for c in colour), 0.0003), (0.0068, colour, 0.0006),
+                           (0.0034, (0.015, 0.015, 0.02), 0.0009)):
+            d = math.sqrt(max(0.0, r * r - (rr * k)**2)) + o * k
+            s.disc(rr * k, ("rubber" if rr < 0.004 else "composite", col), p + way * d, way, n)
+    who.fix(s, "head")
+
+
+def _hair(who, c, k, style, colour):
+    if style == "none":
+        return
+    b, rng = AT["head"], who.rng
+    f = Field()
+    thick = {"buzz": 0.004, "short": 0.011, "swept": 0.016, "long": 0.014, "tail": 0.010, "bun": 0.010,
+             "crest": 0.004}[style]
+
+    def e(x, y, z):
+        return c + np.array([x, y, z]) * k
+
+    def s(x, y, z):
+        return np.array([x, y, z]) * k
+
+    f.ball(e(0, 0.024, -0.016), s(0.0775 + thick, 0.091 + thick, 0.096 + thick), b, 0.02 * k)
+    if style == "swept":
+        f.cone(e(-0.02, 0.105, 0.05), e(0.045, 0.110, -0.01), 0.026 * k, 0.03 * k, b, 0.03 * k)
+        f.cone(e(-0.045, 0.085, 0.045), e(0.01, 0.115, 0.03), 0.018 * k, 0.024 * k, b, 0.03 * k)
+    if style == "long":
+        for x in (-0.058, 0.058):
+            f.cone(e(x, 0.0, -0.035), e(x * 1.05, -0.155, -0.050), 0.034 * k, 0.024 * k, b, 0.04 * k)
+        f.cone(e(0, 0, -0.070), e(0, -0.17, -0.080), 0.050 * k, 0.034 * k, b, 0.04 * k, (1.3, 1, 0.7))
+    if style in ("tail", "bun"):
+        f.ball(e(0, 0.052, -0.115), 0.030 * k, b, 0.012 * k)
+    if style == "tail":
+        f.cone(e(0, 0.045, -0.125), e(0, -0.10, -0.135), 0.024 * k, 0.012 * k, b, 0.02 * k)
+    if style == "crest":
+        for i in range(7):
+            a = math.radians(-30 + i * 24)
+            f.cone(e(0, 0.02 + 0.09 * math.cos(a), -0.015 + 0.095 * math.sin(-a) * -1),
+                   e(0, 0.02 + 0.145 * math.cos(a), -0.02 + 0.14 * math.sin(a)), 0.013 * k, 0.005 * k, b, 0.01 * k)
+    # the face, and round the ears, are clear of it
+    f.cut_ball(e(0, -0.050, 0.108), s(0.074, 0.119 + 0.006 * rng.uniform(-1, 1), 0.075), 0.012 * k)
+    if style != "long":
+        for m in (1, -1):
+            f.cut_ball(e(m * 0.09, -0.028, 0.006), s(0.035, 0.040, 0.034), 0.010 * k)
+        f.cut_ball(e(0, -0.115, -0.03), s(0.12, 0.080, 0.12), 0.012 * k)
+    f.wrinkle(e(0, 0.03, -0.01), 0.3 * k, (0.75, 0.1, 0.65) if style != "swept" else (0.5, 0.2, -0.85), 95.0 / k,
+              0.0016 * k)
+    m = f.mesh(who.step * 0.62, keep=[(e(0, -0.20, 0), (0, 1, 0))])
+    if m:
+        m["bones"][:], m["weights"][:] = 0, 0
+        low = np.clip((c[1] - 0.09 * k - m["pos"][:, 1]) / (0.1 * k), 0, 1) * 0.55  # (what hangs follows its chest)
+        m["bones"][:, 0], m["bones"][:, 1], m["weights"][:, 0], m["weights"][:, 1] = b, AT["chest"], 1 - low, low
+    who.add(m, ("hair", colour))
+
+
+def _wrinkles(f, who, k, deep=0.0022):
+    J = who.joints
+    for s in (".l", ".r"):
+        for n, reach, often, way in (("fore", 0.11, 26, None), ("shin", 0.12, 22, None), ("foot", 0.10, 30, (0, 1, 0)),
+                                     ("arm", 0.11, 22, None), ("thigh", 0.13, 18, (0.4, 1, 0.3))):
+            i = AT[n + s]
+            d = J[i] - J[PARENT[i]] if way is None else np.array(way, float)
+            f.wrinkle(J[i], reach * k, d / np.linalg.norm(d), often / k, deep * k)
+    f.wrinkle(J[1], 0.15 * k, (0.25, 1.0, 0.1), 20 / k, deep * k)
+    return f
+
+
+def _human(who, masked=False):
+    rng, role = who.rng, who.role
+    who.female = bool(rng.random() < 0.5)
+    female = who.female
+    tall = float(rng.normal(1.68 if female else 1.79, 0.055))
+    bulk = float(np.clip(rng.normal(0.93 if female else 1.03, 0.07), 0.82, 1.22)) * (1.06 if role == "guard" else 1.0)
+    k = _skeleton(who, tall, 1.0, 0.92 if female else 1.0)
+    who.jaw, who.brow, who.neck, who.lips = (0.86, 0.8, 0.88, 1.12) if female else (1.08, 1.1, 1.08, 0.95)
+    body = _body(who, k, bulk, 1.0, 0.90 if female else 1.0, 1.07 if female else 0.98)
+    skin = np.array(SKINS[int(rng.integers(len(SKINS)))]) * float(rng.uniform(0.95, 1.05))
+    hair = HAIRS[int(rng.choice(len(HAIRS), p=[0.26, 0.26, 0.16, 0.1, 0.06, 0.06, 0.10]))]
+    main, trim = (np.array(c) for c in CLOTH[role])
+    if role in ("civilian", "trader") or masked:
+        main = np.array([(0.42, 0.20, 0.18), (0.20, 0.32, 0.38), (0.46, 0.42, 0.34), (0.26, 0.24, 0.32),
+                         (0.30, 0.36, 0.24), (0.50, 0.38, 0.22)][int(rng.integers(6))])
+    main = np.clip(main * rng.uniform(0.9, 1.1), 0, 1)
+    dark = tuple(main * 0.55 + 0.02)
+    main, trim = tuple(main), tuple(trim)
+    helmet = role == "suit" or (role == "guard" and rng.random() < 0.6) or (role == "pilot" and rng.random() < 0.45)
+    # head
+    face, c = _face(who, k, "human")
+    m = face.mesh(who.step * (0.44 if who.detail > 0.6 else 0.7),
+                  keep=[(who.joints[AT["neck"]] - (0, 0.01 * k, 0), (0, 1, 0))], soft=0.03)
+    p = (m["pos"] - c) / k
+    tint = np.repeat(skin[None], len(p), 0)
+
+    def spot(at, r):
+        return np.exp(-(((p - at) / r)**2).sum(1))[:, None]
+
+    red = skin * (1.0, 0.72, 0.70)
+    for a in (-1, 1):
+        tint += (red - tint) * spot((a * 0.045, -0.025, 0.07), (0.026, 0.02, 0.05)) * 0.35
+        tint += (red - tint) * spot((a * 0.085, 0.0, -0.01), (0.02, 0.04, 0.03)) * 0.3
+        tint += (np.array(hair) * 0.8 - tint) * np.clip(
+            spot((a * 0.029, 0.0315 - 0.0, 0.085), (0.021, 0.0052, 0.05)) * 1.5, 0, 0.88)
+        tint += (skin * 0.45 - tint) * np.clip(spot((a * 0.031, 0.0125, 0.09), (0.016, 0.0022, 0.03)) * 1.2, 0, 0.6)
+    lip = skin * ((1.0, 0.58, 0.58) if female else (0.95, 0.74, 0.70))
+    tint += (lip - tint) * np.clip(spot((0, -0.0615, 0.092), (0.026, 0.0070, 0.03)) * 1.2, 0, 0.75)
+    beard = not female and rng.random() < 0.45
+    if beard:
+        on = np.clip(spot((0, -0.085, 0.04),
+                          (0.07, 0.035, 0.06)) * 1.6, 0, 1) * (p[:, 1:2] < -0.030) * (p[:, 2:] > -0.03)
+        on *= 1.0 - np.clip(spot((0, -0.0615, 0.092), (0.024, 0.0095, 0.03)) * 1.5, 0, 1)
+        tint += (np.array(hair) - tint) * on * float(rng.uniform(0.25, 0.75))
+    who.add(m, ("skin", tuple(skin)), np.clip(tint, 0, 1))
+    _eyes(who, c, k, [(0.20, 0.11, 0.05), (0.12, 0.25, 0.42), (0.18, 0.32, 0.18),
+                      (0.30, 0.22, 0.10)][int(rng.choice(4, p=[0.5, 0.2, 0.12, 0.18]))])
+    if not (helmet and role == "suit"):
+        style = str(
+            rng.choice(
+                ["long", "tail", "bun", "swept", "short"] if female else ["short", "swept", "buzz", "none", "short"]))
+        if helmet:
+            style = "buzz"
+        _hair(who, c, k, style, hair)
+    _clothes(who, body, k, main, trim, dark, skin, role, helmet, c, bulk)
+    if masked:
+        s = Solid()
+        s.lathe([(0.030, 0), (0.044, 0.006), (0.046, 0.03), (0.030, 0.045)], ("rubber", (0.16, 0.15, 0.14)), 20,
+                place(c + np.array([0, -0.058, 0.062]) * k, pitch=80, size=k))
+        for a in (-1, 1):
+            s.lathe([(0, -0.02), (0.021, -0.02), (0.021, 0.014), (0.017, 0.02), (0, 0.02)],
+                    ("metal", (0.45, 0.40, 0.34)), 16,
+                    place(c + np.array([a * 0.040, -0.075, 0.082]) * k, pitch=70, yaw=a * 38, size=k))
+        who.fix(s, "head")
+
+
+def _clothes(who, body, k, main, trim, dark, skin, role, helmet, c, bulk):
+    """What people wear: shells of the body they're on, and hard things strapped over them."""
+    J, rng, step = who.joints, who.rng, who.step
+    up, down = (0, 1, 0), (0, -1, 0)
+    hip, sh = J[AT["hips"]][1], J[AT["arm.l"]][1]
+    waist = hip + 0.075 * k
+    cloth = "cloth"
+    puff = {"suit": 0.026, "pilot": 0.010, "trader": 0.010, "civilian": 0.008}.get(role, 0.007) * k
+    worn = _wrinkles(body.copy(), who, k, 0.004 if role == "suit" else 0.0026)
+    legs = {AT[n + s] for n in ("thigh", "shin", "foot") for s in (".l", ".r")} | {0, 1}
+    boot = 0.34 * k if role in ("guard", "suit", "crew", "pilot", "engineer") else 0.17 * k
+    tight = 1 if role != "civilian" else 1.6
+    who.add(
+        worn.copy(legs).mesh(step, puff * tight, [((0, boot - 0.03 * k, 0), up), ((0, waist + 0.01, 0), down)]),
+        (cloth, dark if role in ("officer", "guard", "civilian", "trader") else main))
+    # sleeves end where the gloves start (or the bare hands)
+    gloves = role in ("guard", "suit", "pilot") or (role == "engineer" and rng.random() < 0.7)
+    planes = [((0, waist - (0.0 if role != "officer" else 0.13 * k), 0), up),
+              ((0, J[AT["neck"]][1] + 0.028 * k, 0), down)]
+    short = role == "civilian" and rng.random() < 0.45
+    where = 0.35 if short else 0.95
+    trunk = worn.copy({0, 1, 2, 3, *(AT[n + s] for n in ("arm", "fore") for s in (".l", ".r"))})
+    for s, m in ((".l", 1), (".r", -1)):
+        a, b = J[AT[("arm" if short else "fore") + s]], J[AT[("fore" if short else "hand") + s]]
+        cuff = a + (b - a) * (where if not short else 0.75)
+        planes.append((cuff, a - b))
+    top = trunk.mesh(step, puff + 0.002 * k, planes)
+    tint = np.repeat(np.array(main)[None], len(top["pos"]), 0)
+    p = top["pos"]
+    if role in ("crew", "pilot", "suit"):  # a yoke over the shoulders, a stripe down the sleeves
+        far = p[:, 1] - sh + (0.045 if role == "crew" else 0.02) * k
+        far = np.minimum(far, J[AT["arm.l"]][0] * (1.7 if role == "crew" else 1.25) - np.abs(p[:, 0]))
+        tint += (np.array(trim) - tint) * np.clip(far / step + 0.5, 0, 1)[:, None]
+    who.add(top, (cloth, main), tint)
+    if short:  # bare arms
+        for s in (".l", ".r"):
+            a, b = J[AT["arm" + s]], J[AT["hand" + s]]
+            f = body.copy({AT["arm" + s], AT["fore" + s]})
+            who.add(f.mesh(step, 0, [(a + (J[AT["fore" + s]] - a) * 0.6, b - a), (b, a - b)]), ("skin", tuple(skin)))
+    for s in (".l", ".r"):
+        f = _hand(who, k, s, 4, 1.0 if not gloves else 1.22 if role != "suit" else 1.5)
+        who.add(f.mesh(step * 0.52), ("rubber", (0.13, 0.13, 0.14)) if gloves else ("skin", tuple(skin)))
+        big = 1.0 if role != "suit" else 1.22
+        f = _foot(who, k, s, big)
+        leather = (0.12, 0.11, 0.11) if role != "suit" else (0.62, 0.63, 0.65)
+        who.add(f.mesh(step * 0.8, 0.003 * k, [((0, 0.018 * k, 0), up), ((0, boot, 0), down)]), ("rubber", leather))
+        who.add(f.mesh(step * 0.8, 0.007 * k, [((0, 0.0, 0), up), ((0, 0.024 * k, 0), down)]),
+                ("rubber", (0.05, 0.05, 0.05)))
+        if boot > 0.3 * k:
+            who.add(f.mesh(step * 0.8, 0.008 * k, [((0, boot - 0.045 * k, 0), up), ((0, boot - 0.012 * k, 0), down)]),
+                    ("rubber", (0.08, 0.08, 0.08)))
+    # belt, collar
+    band = body.copy({0, 1, 2})
+    who.add(
+        band.mesh(step * 0.8, puff + 0.007 * k, [((0, waist - 0.022 * k, 0), up), ((0, waist + 0.020 * k, 0), down)]),
+        ("rubber", (0.10, 0.09, 0.09)))
+    s = Solid()
+    s.box((0.050, 0.036, 0.012), ("metal", (0.7, 0.68, 0.6)), 0.004, (0, 0, 0), matrix=place(
+        (0, waist, 0.125 * k * bulk), size=k))
+    if role in ("crew", "engineer", "guard", "pilot", "trader"):
+        for x, w in ((0.135, 0.055), (-0.135, 0.055), (-0.10, 0.045)):
+            zz = 0.05 if abs(x) > 0.12 else 0.10
+            s.box((w, 0.07, 0.035), ("cloth", (0.15, 0.14, 0.13)), 0.007, matrix=place(
+                (x * k * bulk, waist - 0.035 * k, zz * k), yaw=math.degrees(math.atan2(x, zz)) * 0.8, size=k))
+    who.fix(s, "hips")
+    if role != "civilian":
+        n = J[AT["neck"]]
+        f = Field().cone(n + (0, -0.05 * k, 0.004), J[AT["head"]] + (0, 0.0, 0.0), 0.080 * k, 0.062 * k, AT["neck"],
+                         0.01)
+        who.add(f.mesh(step * 0.7, 0, [(n + (0, 0.018 * k, 0), (0, 1, 0.25)), (n + (0, 0.052 * k, 0), (0, -1, 0.25))]),
+                (cloth, trim if role != "guard" else dark))
+    chest = Solid()
+    cz = float(p[(np.abs(p[:, 0]) < 0.03) & (np.abs(p[:, 1] - J[2][1]) < 0.05)][:, 2].max()) if len(p) else 0.1
+    if role in ("guard", "engineer", "pilot"):  # a vest, or plates
+        hard = role == "guard"
+        look = ("composite" if hard else "cloth", trim if hard else dark if role == "pilot" else trim)
+        f = body.copy({1, 2})
+        off = (0.026 if hard else 0.018) * k
+        x = J[AT["arm.l"]][0]
+        for a, b in ((0.0, 0.052), (0.058, 0.30)) if hard else ((0.03, 0.30), ):
+            who.add(
+                f.mesh(step, off, [((0, waist + a * k + 0.01, 0), up),
+                                   ((0, min(waist + b * k, sh + 0.02 * k), 0), down), ((x * 0.86, 0, 0), (-1, 0, 0)),
+                                   ((-x * 0.86, 0, 0), (1, 0, 0))]), look)
+        chest.boxes([(x_ * k, J[2][1] + 0.0 * k, cz + 0.020 * k) for x_ in (-0.07, 0.07)],
+                    [(0.075 * k, 0.06 * k, 0.028 * k)] * 2, ("composite" if hard else "cloth", (0.13, 0.13, 0.14)),
+                    0.006 * k)
+        if hard:
+            for s in (".l", ".r"):
+                f = body.copy({AT["arm" + s]})
+                a, b = J[AT["arm" + s]], J[AT["fore" + s]]
+                who.add(
+                    f.mesh(step, 0.022 * k, [(a + (b - a) * 0.52, a - b), (a - (b - a) * 0.12, b - a + (0, 0.1, 0))]),
+                    look)
+                f = body.copy({AT["shin" + s]})
+                kn = J[AT["shin" + s]][1]
+                who.add(
+                    f.mesh(step, 0.017 * k, [((0, kn - 0.07 * k, 0), up), ((0, kn + 0.05 * k, 0), down),
+                                             ((0, 0, J[AT["shin" + s]][2]), (0, 0, 1))]), look)
+                f = body.copy({AT["fore" + s]})
+                a, b = J[AT["fore" + s]], J[AT["hand" + s]]
+                who.add(f.mesh(step, 0.016 * k, [(a + (b - a) * 0.25, b - a), (a + (b - a) * 0.8, a - b)]), look)
+    if role in ("crew", "officer"):
+        chest.box((0.034, 0.014, 0.006), ("lit", (0.4, 0.8, 1.0), 1.0), 0.002,
+                  (-0.075 * k, J[2][1] + 0.055 * k, cz + 0.001))
+        chest.box((0.05, 0.012, 0.006), ("metal", trim), 0.002, (0.075 * k, J[2][1] + 0.055 * k, cz + 0.001))
+    if role == "officer":  # buttons and shoulder boards
+        for i in range(4):
+            chest.ball(0.007 * k, ("metal", trim),
+                       (0.012 * k, J[2][1] + (0.02 - i * 0.055) * k, cz - 0.012 * k + 0.004 * (i < 2)), 5, 10)
+        for a in (1, -1):
+            chest.box((0.075, 0.010, 0.045), ("cloth", trim), 0.003, matrix=place(
+                (a * 0.135 * k, sh + 0.058 * k, -0.02 * k), roll=-a * 18, size=k))
+    if role == "trader":  # a long coat, open at the front
+        f = _wrinkles(body.copy({0, 1, 2, AT["thigh.l"], AT["thigh.r"]}), who, k, 0.004)
+        f.cone((0, hip, -0.01), (0, 0.42 * k, -0.02), 0.14 * k, 0.20 * k, 0, 0.09 * k, (1.15, 1, 0.9))
+        gap = Field().cone((0, 0.2, 0.2 * k), (0, hip + 0.10 * k, 0.2 * k), 0.12 * k, 0.05 * k, 0, 0.01, (0.55, 1, 1.4))
+        m = f.mesh(step * 1.1, 0.016 * k, [((0, 0.44 * k, 0), up), ((0, waist + 0.10 * k, 0), down)], gap)
+        who.add(m, (cloth, tuple(np.array(main) * 0.72)))
+    if role in ("suit", "engineer"):  # what's on its back
+        b = -0.13 * k
+        if role == "suit":
+            chest.box((0.30, 0.40, 0.13), ("composite", (0.75, 0.76, 0.78)), 0.03, matrix=place(
+                (0, J[2][1] - 0.02 * k, b - 0.075 * k), size=k))
+            for a in (1, -1):
+                chest.lathe([(0, -0.17), (0.035, -0.15), (0.045, -0.1), (0.045, 0.1), (0.035, 0.15), (0, 0.17)],
+                            ("metal", trim), 18, place((a * 0.10 * k, J[2][1] - 0.02 * k, b - 0.15 * k), size=k))
+                chest.tube([(a * 0.12 * k, J[2][1] + 0.12 * k, b - 0.05 * k), (a * 0.17 * k, J[2][1] + 0.16 * k, -0.02),
+                            (a * 0.09 * k, J[2][1] + 0.03 * k, cz + 0.02 * k)], 0.012 * k, ("rubber", (0.2, 0.2, 0.22)),
+                           10)
+            chest.box((0.15, 0.10, 0.04), ("composite", (0.25, 0.26, 0.28)), 0.008, matrix=place(
+                (0, J[2][1] + 0.01 * k, cz + 0.02 * k), size=k))
+            chest.boxes([(x_ * k, J[2][1] + 0.025 * k, cz + 0.041 * k) for x_ in (-0.045, -0.015, 0.015)],
+                        [(0.018 * k, 0.012 * k, 0.006 * k)] * 3, ("lit", (0.3, 0.9, 1.0), 1.5), 0.001)
+        else:
+            chest.box((0.22, 0.26, 0.10), ("composite", (0.24, 0.24, 0.26)), 0.02, matrix=place(
+                (0, J[2][1] - 0.03 * k, b - 0.045 * k), size=k))
+            chest.lathe([(0, 0), (0.02, 0), (0.02, 0.22), (0, 0.22)], ("metal", (0.7, 0.7, 0.72)), 12,
+                        place((0.09 * k, J[2][1] - 0.12 * k, b - 0.10 * k), size=k))
+    who.fix(chest, "chest")
+    if helmet:
+        h = Solid()
+        if role == "suit":
+            who.add(
+                Field().ball(c + np.array([0, 0.005, -0.012]) * k,
+                             np.array([0.140, 0.155, 0.150]) * k,
+                             AT["head"]).mesh(step, 0, [(c + np.array([0, 0, 0.035]) * k, (0, 0.25, -1)),
+                                                        (c + np.array([0, -0.135, 0]) * k, up)]),
+                ("composite", (0.85, 0.86, 0.87)))
+            h.ball(0.137 * k, ("glass", (0.55, 0.42, 0.16)), tuple(c + np.array([0, 0.005, -0.010]) * k), 20, 36,
+                   (1, 1.1, 1.07))
+            h.lathe([(0.125, -0.02), (0.15, -0.015), (0.15, 0.012), (0.125, 0.018)], ("metal", (0.72, 0.73, 0.75)), 36,
+                    place(c + np.array([0, -0.135, -0.005]) * k, size=k))
+            for a in (1, -1):
+                h.box((0.03, 0.045, 0.06), ("composite", (0.3, 0.3, 0.33)), 0.008,
+                      matrix=place(c + np.array([a * 0.145, 0.03, 0.0]) * k, size=k))
+                h.disc(0.010 * k, ("lit", (1.0, 0.97, 0.9), 4.0), tuple(c + np.array([a * 0.145, 0.032, 0.0315]) * k),
+                       (0, 0, 1), 12)
+        else:
+            f = Field().ball(c + np.array([0, 0.026, -0.016]) * k,
+                             np.array([0.098, 0.108, 0.117]) * k, AT["head"], 0.02 * k)
+            for a in (1, -1):
+                f.cone(c + np.array([a * 0.088, 0.0, -0.01]) * k, c + np.array([a * 0.078, -0.07, 0.03]) * k, 0.03 * k,
+                       0.018 * k, AT["head"], 0.02 * k)
+            f.cut_ball(c + np.array([0, -0.055, 0.125]) * k, np.array([0.075, 0.105, 0.10]) * k, 0.008 * k)
+            f.cut_ball(c + np.array([0, -0.12, 0.0]) * k, np.array([0.07, 0.10, 0.12]) * k, 0.01 * k)
+            who.add(f.mesh(step * 0.8), ("composite", trim if role == "guard" else (0.80, 0.80, 0.78)))
+            v = Field().ball(c + np.array([0, 0.012, -0.012]) * k, np.array([0.091, 0.085, 0.121]) * k, AT["head"])
+            m = v.mesh(step * 0.8, 0, [(c + np.array([0, 0.048, 0]) * k, down), (c + np.array([0, -0.030, 0]) * k, up),
+                                       (c + np.array([0, 0, 0.030]) * k, (0, 0, 1))])
+            who.add(m, ("glass", (0.10, 0.12, 0.14) if role == "guard" else (0.5, 0.35, 0.1)))
+        who.fix(h, "head")
+
+
+def _aumbrel(who):
+    """Tall and pale, with long skulls and great dark eyes, in robes."""
+    rng = who.rng
+    tall = float(rng.normal(2.12, 0.06))
+    k = _skeleton(who, tall, 1.06, 0.80, 1.12, 1.7)
+    body = _body(who, k, 0.74, 0.86, 0.86, 0.9, False)
+    pale = np.array([(0.80, 0.82, 0.86), (0.72, 0.80, 0.82), (0.86, 0.80, 0.78),
+                     (0.62, 0.66, 0.78)][int(rng.integers(4))])
+    robe = [(0.80, 0.78, 0.72), (0.18, 0.26, 0.38), (0.45, 0.30, 0.42), (0.20, 0.36, 0.34)][int(rng.integers(4))]
+    gold, b, J, step = (0.86, 0.66, 0.30), AT["head"], who.joints, who.step
+    c = J[b] + np.array([0, 0.11, 0.0]) * k
+
+    def e(x, y, z):
+        return c + np.array([x, y, z]) * k
+
+    def s(x, y, z):
+        return np.array([x, y, z]) * k
+
+    f = Field().cone(J[AT["neck"]] - s(0, 0.03, 0), J[b] + s(0, 0.03, 0), 0.040 * k, 0.036 * k, AT["neck"], 0.02)
+    f.ball(e(0, 0.03, -0.015), s(0.066, 0.085, 0.088), b, 0.03 * k)
+    f.cone(e(0, 0.045, -0.03), e(0, 0.125, -0.17), 0.064 * k, 0.026 * k, b, 0.05 * k)
+    f.cone(e(0, -0.015, 0.03), e(0, -0.085, 0.052), 0.046 * k, 0.016 * k, b, 0.03 * k)
+    for m in (1, -1):
+        f.cone(e(m * 0.012, 0.045, 0.078), e(m * 0.056, 0.058, 0.040), 0.008 * k, 0.006 * k, b, 0.014 * k)
+        f.cut_ball(e(m * 0.033, 0.018, 0.078), s(0.026, 0.017, 0.016), 0.01 * k)
+        f.cut_ball(e(m * 0.006, -0.032, 0.074), s(0.0022, 0.006, 0.006), 0.003 * k)
+        f.cone(e(m * 0.052, 0.09, -0.02), e(m * 0.03, 0.135, -0.15), 0.010 * k, 0.005 * k, b, 0.014 * k)
+    f.cone(e(0, 0.03, 0.072), e(0, -0.028, 0.076), 0.006 * k, 0.007 * k, b, 0.012 * k)
+    f.cut_ball(e(0, -0.058, 0.072), s(0.016, 0.0014, 0.01), 0.003 * k)
+    m = f.mesh(step * 0.5, keep=[(J[AT["neck"]] - s(0, 0.02, 0), (0, 1, 0))])
+    p = (m["pos"] - c) / k
+    stripe = np.clip(np.sin(p[:, 2] * 90.0 + np.abs(p[:, 0]) * 40.0) * 2.0, 0, 1) * np.clip((p[:, 1] - 0.05) * 20, 0, 1)
+    tint = pale * (1 - 0.35 * stripe[:, None]) + np.array([0.30, 0.42, 0.60]) * 0.35 * stripe[:, None]
+    who.add(m, ("skin", tuple(pale)), tint)
+    _eyes(who, c, k, (0.03, 0.05, 0.10), 1.45, [(m_ * 0.031, 0.016, 0.055) for m_ in (1, -1)])
+    who.eyes = 2
+    up, down = (0, 1, 0), (0, -1, 0)
+    hip = J[0][1]
+    # a robe to the ankles
+    f = _wrinkles(body.copy({0, 1, 2, 3, *(AT[n + q] for n in ("arm", "fore") for q in (".l", ".r"))}), who, k)
+    planes = [((0, hip, 0), up), ((0, J[AT["neck"]][1] + 0.012 * k, 0), down)]
+    for q in (".l", ".r"):
+        a, h = J[AT["fore" + q]], J[AT["hand" + q]]
+        planes.append((a + (h - a) * 0.86, a - h))
+        f.cone(a, h, 0.040 * k, 0.062 * k, AT["fore" + q], 0.02 * k)  # wide sleeves
+        who.add(_hand(who, k, q, 3, 0.86).mesh(step * 0.5), ("skin", tuple(pale)))
+        who.add(
+            _foot(who, k, q, 0.92).mesh(step, 0, [((0, 0, 0), up), ((0, 0.2, 0), down)]),
+            ("rubber", (0.30, 0.24, 0.18)))
+    who.add(f.mesh(step, 0.010 * k, planes), ("cloth", robe))
+    g = Field()
+    for q, m_ in ((".l", 1), (".r", -1)):
+        g.cone(J[AT["thigh" + q]] + s(0, 0.02, 0), J[AT["shin" + q]], 0.105 * k, 0.110 * k, AT["thigh" + q], 0.10 * k)
+        g.cone(J[AT["shin" + q]], J[AT["foot" + q]] + s(m_ * 0.02, 0, 0), 0.110 * k, 0.130 * k, AT["shin" + q],
+               0.10 * k)
+    g.ball(J[0], s(0.13, 0.1, 0.11), 0, 0.05 * k)
+    g.wrinkle((0, 0.5 * k, 0), 0.7 * k, (1.0, 0.0, 0.35), 9.0 / k, 0.007 * k)
+    who.add(g.mesh(step * 1.1, 0, [((0, 0.075 * k, 0), up), ((0, hip + 0.07 * k, 0), down)], None, 0.05),
+            ("cloth", robe))
+    who.add(g.mesh(step * 1.1, 0.004 * k, [((0, 0.075 * k, 0), up), ((0, 0.12 * k, 0), down)], None, 0.05),
+            ("cloth", gold))
+    band = body.copy({0, 1, 2})
+    who.add(band.mesh(step, 0.032 * k, [((0, hip + 0.04 * k, 0), up), ((0, hip + 0.12 * k, 0), down)]), ("cloth", gold))
+    # a collar that stands up, a chain, and shoulders of gilt
+    o = Solid()
+    for r, y in ((0.088, 0.0), (0.108, -0.022)):
+        a = np.linspace(-150, 150, 40)
+        pts = np.stack([
+            np.sin(np.radians(a)) * r * k, J[AT["neck"]][1] + (y + 0.05 - 0.05 * np.cos(np.radians(a))) * k * 0.9 -
+            0.01 * k, J[AT["neck"]][2] + np.cos(np.radians(a)) * r * k * 0.95
+        ], -1)
+        o.tube(pts, 0.006 * k, ("metal", gold), 8)
+    o.ball(0.018 * k, ("lit", (0.3, 0.95, 0.95), 1.4), (0, J[2][1] + 0.05 * k, 0.118 * k), 10, 16, (1, 1.3, 0.5))
+    who.fix(o, "chest")
+    for q in (".l", ".r"):
+        f = body.copy({AT["arm" + q]})
+        a, h = J[AT["arm" + q]], J[AT["fore" + q]]
+        who.add(f.mesh(step, 0.026 * k, [(a + (h - a) * 0.3, a - h), (a - (h - a) * 0.1, h - a)]), ("metal", gold))
+
+
+def _grown(who):
+    """Shelled, with four arms, four eyes and mandibles."""
+    rng = who.rng
+    tall = float(rng.normal(1.92, 0.07))
+    k = _skeleton(who, tall, 0.96, 1.14, 1.08, 0.8)
+    J, step, b = who.joints, who.step, AT["head"]
+    shell = np.array([(0.22, 0.30, 0.20), (0.34, 0.20, 0.14), (0.24, 0.18, 0.30),
+                      (0.40, 0.33, 0.16)][int(rng.integers(4))])
+    soft, spot = shell * 0.5 + 0.03, tuple(np.clip(shell * 1.7 + 0.08, 0, 1))
+    body = _body(who, k, 0.92, 1.05, 0.70, 0.80, False)
+    for q, m in ((".l", 1), (".r", -1)):  # the lower arms
+        a, e = J[AT["arm2" + q]], J[AT["fore2" + q]]
+        h = e + (e - a) * 1.0
+        body.cone(a, e, 0.036 * k, 0.028 * k, AT["arm2" + q], 0.03 * k)
+        body.cone(e, h, 0.032 * k, 0.018 * k, AT["fore2" + q], 0.012 * k)
+        for i in (-1, 0, 1):
+            t = h + (e - a) * 0.28 + np.array([0, 0, i * 0.022]) * k
+            body.cone(h, t, 0.011 * k, 0.006 * k, AT["fore2" + q], 0.006 * k)
+    who.add(body.mesh(step, 0, [((0, 0.13 * k, 0), (0, 1, 0))]), ("shell", tuple(soft)))
+    # shells over it all
+    look, up, down = ("shell", tuple(shell)), (0, 1, 0), (0, -1, 0)
+    trunk = body.copy({0, 1, 2})
+    hip, top = J[0][1], J[AT["neck"]][1]
+    edges = np.linspace(hip - 0.06 * k, top - 0.02 * k, 7)
+    for i in range(6):
+        off = (0.012 + 0.006 * (i == 5) + 0.004 * (i % 2)) * k
+        who.add(
+            trunk.mesh(step, off, [((0, edges[i], 0), up),
+                                   ((0, edges[i + 1] - 0.006 * k, 0), (0, -1, 0.12 if i < 5 else 0))]), look, None)
+    for q in (".l", ".r"):
+        for n, e, lo, hi, off in (("arm", "fore", -0.15, 0.42, 0.024), ("arm", "fore", 0.48, 0.92, 0.012),
+                                  ("fore", "hand", 0.05, 0.88, 0.014), ("thigh", "shin", 0.10, 0.86,
+                                                                        0.013), ("shin", "foot", -0.12, 0.80, 0.013)):
+            a, h = J[AT[n + q]], J[AT[e + q]]
+            who.add(
+                body.copy({AT[n + q]}).mesh(step, off * k, [(a + (h - a) * lo, h - a), (a + (h - a) * hi, a - h)]),
+                look)
+        o = Solid()  # spikes
+        a = J[AT["arm" + q]]
+        m = 1 if q == ".l" else -1
+        for j, (x, y, z, r) in enumerate(((0.03, 0.05, 0.0, 25), (0.055, 0.03, -0.03, 45), (0.05, 0.035, 0.035, 40))):
+            o.lathe([(0.014, 0), (0.010, 0.035), (0.0, 0.10)], ("shell", spot), 9,
+                    place(a + np.array([m * x, y, z]) * k, roll=-m * r, pitch=(0, -30, 30)[j], size=k))
+        who.fix(o, "arm" + q)
+        who.add(_hand(who, k, q, 3, 1.15).mesh(step * 0.55), ("shell", tuple(soft)))
+        f = _foot(who, k, q, 1.05)
+        for t in (-1, 0, 1):
+            h = J[AT["foot" + q]]
+            f.cone(h + np.array([t * 0.02, -0.055, 0.10]) * k, h + np.array([t * 0.045, -0.068, 0.20]) * k, 0.019 * k,
+                   0.007 * k, AT["foot" + q], 0.012 * k)
+        who.add(f.mesh(step * 0.8, 0, [((0, 0, 0), up), ((0, 0.2 * k, 0), down)]), look)
+    c = J[b] + np.array([0, 0.075, 0.02]) * k
+
+    def e(x, y, z):
+        return c + np.array([x, y, z]) * k
+
+    def s(x, y, z):
+        return np.array([x, y, z]) * k
+
+    f = Field().cone(J[AT["neck"]], J[b] + s(0, 0.02, 0), 0.055 * k, 0.05 * k, AT["neck"], 0.02)
+    f.ball(e(0, 0.03, -0.02), s(0.080, 0.070, 0.105), b, 0.03 * k)
+    f.cone(e(0, 0.055, 0.0), e(0, 0.085, -0.13), 0.055 * k, 0.03 * k, b, 0.03 * k, (1.35, 1, 1))
+    f.ball(e(0, -0.02, 0.055), s(0.050, 0.045, 0.050), b, 0.02 * k)
+    for m in (1, -1):
+        f.cone(e(m * 0.042, -0.035, 0.07), e(m * 0.052, -0.075, 0.115), 0.016 * k, 0.012 * k, b, 0.01 * k)
+        f.cone(e(m * 0.052, -0.075, 0.115), e(m * 0.014, -0.090, 0.145), 0.012 * k, 0.004 * k, b, 0.006 * k)
+        f.cone(e(m * 0.02, 0.055, 0.065), e(m * 0.075, 0.075, 0.02), 0.012 * k, 0.010 * k, b, 0.014 * k)
+        f.cut_ball(e(m * 0.040, 0.028, 0.085), s(0.022, 0.016, 0.014), 0.008 * k)
+    o = Solid()
+    for m in (1, -1):  # feelers
+        o.tube(
+            [e(m * 0.035, 0.075, 0.03),
+             e(m * 0.06, 0.14, 0.04),
+             e(m * 0.078, 0.19, 0.075),
+             e(m * 0.088, 0.215, 0.14)],
+            np.array([0.006, 0.004, 0.003, 0.0015]) * k, look, 8)
+    who.fix(o, "head")
+    m = f.mesh(step * 0.5, keep=[(J[AT["neck"]], (0, 1, 0))])
+    p = (m["pos"] - c) / k
+    on = np.clip((p[:, 1] - 0.045) * 30, 0, 1)[:, None]
+    who.add(m, look, shell * (1 - on * 0.6) + np.array(spot) * on * 0.6)
+    glow = (0.95, 0.70, 0.12) if rng.random() < 0.5 else (0.4, 0.95, 0.3)
+    _eyes(who, c, k, glow, 1.0,
+          [(m_ * 0.038, 0.026, 0.072) for m_ in (1, -1)] + [(m_ * 0.060, 0.044, 0.050) for m_ in (1, -1)], 0.7)
+
+
+def _cut(who):
+    """Crystal: facets, light within, and nothing between one part and the next."""
+    rng, k = who.rng, 1.0
+    tall = float(rng.normal(2.0, 0.08))
+    k = _skeleton(who, tall, 1.0, 1.05, 1.05, 1.3)
+    J = who.joints
+    hue = [(0.46, 0.42, 0.74), (0.34, 0.62, 0.72), (0.74, 0.42, 0.60), (0.42, 0.68, 0.50)][int(rng.integers(4))]
+    glow = tuple(min(1.0, 0.35 + c) for c in hue)
+    step = max(0.030, who.step * 1.4)
+
+    def shard(a, b, ra, rb, bone, fat=1.0, look=None):
+        a, b = np.asarray(a, float), np.asarray(b, float)
+        o = Solid()
+        way = b - a
+        h = float(np.linalg.norm(way))
+        w = way / h
+        side = np.cross(w, (0.0, 0.0, 1.0)) if abs(w[2]) < 0.9 else np.array([1.0, 0, 0])
+        m = np.eye(4)
+        m[:3, 1], m[:3, 0] = w, side / np.linalg.norm(side)
+        m[:3, 2] = np.cross(m[:3, 0], w)
+        m[:3, 3] = a
+        n = int(rng.integers(5, 8))
+        o.lathe([(0, 0), (ra * 0.75 * k, h * 0.10), (ra * k, h * 0.30), (rb * k, h * 0.80), (0, h)], look or
+                ("crystal", tuple(np.clip(np.array(hue) * rng.uniform(0.8, 1.15), 0, 1))), n, m, 2.0, squash=(1.0, fat))
+        who.fix(o, bone)
+
+    for q in (".l", ".r"):
+        m = 1 if q == ".l" else -1
+        for n, e, ra, rb in (("arm", "fore", 0.052, 0.040), ("fore", "hand", 0.044, 0.026),
+                             ("thigh", "shin", 0.075, 0.050), ("shin", "foot", 0.056, 0.030)):
+            a, h = J[AT[n + q]], J[AT[e + q]]
+            shard(a + (h - a) * 0.04, a + (h - a) * 0.96, ra, rb, n + q)
+        a, h = J[AT["fore" + q]], J[AT["hand" + q]]
+        w = (h - a) / np.linalg.norm(h - a)
+        for i in (-1, 0, 1):
+            shard(h + w * 0.02 * k, h + (w * 0.17 + np.array([0, 0, i * 0.04])) * k, 0.016, 0.010, "hand" + q)
+        f = J[AT["foot" + q]]
+        shard(f + np.array([0, -0.03, -0.05]) * k, f + np.array([m * 0.02, -0.06, 0.18]) * k, 0.04, 0.022, "foot" + q)
+        a = J[AT["arm" + q]]
+        shard(a + np.array([-m * 0.03, 0.02, 0]) * k, a + np.array([m * 0.10, 0.17, -0.03]) * k, 0.045, 0.022,
+              "arm" + q)
+    f = Field()
+    f.cone(J[0] + (0, 0.03, 0), J[1] + (0, 0.05, 0), 0.085 * k, 0.075 * k, 1,
+           0.03).ball(J[0],
+                      np.array([0.13, 0.09, 0.09]) * k, 0, 0.04)
+    f.cone(J[1] + (0, 0.1, 0), J[2] + (0, 0.05 * k, 0), 0.09 * k, 0.15 * k, 2, 0.04, (1.2, 1, 0.8))
+    who.add(f.mesh(step * 1.6, facets=True), ("crystal", hue))
+    o = Solid()
+    o.ball(0.035 * k, ("lit", glow, 2.5), tuple(J[2] + np.array([0, 0.02, 0.105]) * k), 4, 6)
+    who.fix(o, "chest")
+    b = J[AT["head"]]  # a head of shards round a light
+    o = Solid()
+    o.ball(0.042 * k, ("lit", glow, 3.0), tuple(b + np.array([0, 0.09, 0.02]) * k), 6, 8)
+    who.fix(o, "head")
+    n = 6
+    for i in range(n):
+        t = math.radians(i * 360 / n + 30)
+        if abs(math.degrees(t) % 360 - 0) < 20:
+            continue
+        x, z = math.sin(t), math.cos(t)
+        up = 0.19 + 0.09 * (z < 0) + float(rng.uniform(-0.02, 0.03))
+        shard(b + np.array([x * 0.050, 0.0, z * 0.055]) * k, b + np.array([x * 0.075, up, z * 0.085 - 0.02]) * k, 0.032,
+              0.026, "head", 0.6)
+    who.eyes = 1
+
+
+def _engine(who):
+    """A machine: plates on joints, one eye."""
+    rng = who.rng
+    tall = float(rng.normal(1.95, 0.08))
+    k = _skeleton(who, tall, 1.0, 1.12, 1.05, 0.7)
+    J = who.joints
+    main = [(0.42, 0.43, 0.46), (0.56, 0.52, 0.44), (0.30, 0.33, 0.36), (0.50, 0.24, 0.16)][int(rng.integers(4))]
+    look, dark, steel = ("paint", main), ("composite", (0.10, 0.10, 0.11)), ("metal", (0.62, 0.63, 0.66))
+    glow = ("lit", (1.0, 0.28, 0.12) if rng.random() < 0.6 else (0.3, 0.85, 1.0), 3.0)
+
+    def limb(a, b, ra, rb, bone, box=True):
+        a, b = np.asarray(a, float), np.asarray(b, float)
+        way = b - a
+        h = float(np.linalg.norm(way))
+        w = way / h
+        z = np.array([0.0, 0.0, 1.0]) - w * w[2]
+        z /= np.linalg.norm(z)
+        m = np.eye(4)
+        m[:3, 1], m[:3, 2], m[:3, 0], m[:3, 3] = w, z, np.cross(w, z), a
+        o = Solid()
+        o.tube([a, b], 0.018 * k, steel, 12)
+        o.tube([a + z * 0.03 * k, b + z * 0.022 * k], 0.008 * k, steel, 8)
+        if box:
+            o.box((ra * 2 * k, h * 0.68, ra * 2.1 * k), look, 0.012 * k, (0, h * 0.50, -0.004), (rb / ra, rb / ra),
+                  matrix=m)
+            o.box((ra * 1.2 * k, h * 0.30, 0.012 * k), dark, 0.003 * k, (0, h * 0.5, ra * 0.95 * k), matrix=m)
+        else:
+            o.lathe([(ra * k, h * 0.16), (ra * 1.05 * k, h * 0.2), (rb * k, h * 0.84), (rb * 0.8 * k, h * 0.88)], look,
+                    24, m)
+        joint = np.eye(4)
+        joint[:3, 1], joint[:3, 0], joint[:3, 2], joint[:3, 3] = m[:3, 0], -w, z, a
+        o.lathe([(0, -0.044), (0.034, -0.044), (0.040, -0.036), (0.040, 0.036), (0.034, 0.044), (0, 0.044)], steel, 20,
+                joint @ np.diag([k, k, k, 1.0]))
+        who.fix(o, bone)
+
+    for q in (".l", ".r"):
+        m = 1 if q == ".l" else -1
+        for n, e, ra, rb in (("arm", "fore", 0.050, 0.042), ("fore", "hand", 0.048, 0.036),
+                             ("thigh", "shin", 0.072, 0.054), ("shin", "foot", 0.056, 0.044)):
+            limb(J[AT[n + q]], J[AT[e + q]], ra, rb, n + q, n != "arm")
+        o = Solid()
+        h, g = J[AT["hand" + q]], who.grip["l" if m > 0 else "r"]
+        w, z = g[:3, 2], g[:3, 1]
+        o.box((0.05, 0.07, 0.07), dark, 0.01, (0, 0, -0.045), matrix=g @ np.diag([k, k, k, 1]))
+        for i in (-1, 0, 1):
+            a = h + (w * 0.07 + z * i * 0.026) * k
+            o.tube([a, a + w * 0.045 * k, a + (w * 0.075 + np.array([-m * 0.02, -0.02, 0])) * k],
+                   [0.012 * k, 0.011 * k, 0.008 * k], steel, 8)
+        o.tube([h + (w * 0.03 + z * 0.03) * k, h + (w * 0.055 + z * 0.06) * k, h + (w * 0.085 + z * 0.055) * k],
+               0.010 * k, steel, 8)
+        who.fix(o, "hand" + q)
+        o = Solid()
+        f = J[AT["foot" + q]]
+        o.box((0.10, 0.06, 0.24), look, 0.015, (0, -0.052, 0.045), (0.8, 0.7), (0, -0.02), matrix=place(f, size=k))
+        o.box((0.105, 0.02, 0.25), ("rubber", (0.06, 0.06, 0.06)), 0.004, (0, -0.075, 0.045), matrix=place(f, size=k))
+        who.fix(o, "foot" + q)
+        o = Solid()
+        a = J[AT["arm" + q]]
+        o.ball(0.085 * k, look, tuple(a + np.array([m * 0.02, 0.015, 0]) * k), 12, 24, (1, 0.95, 1.1), -10, 90)
+        o.box((0.05, 0.008, 0.09), ("paint", (0.80, 0.55, 0.10)), 0.002, (m * 0.03, 0.097, 0), matrix=place(a, size=k))
+        who.fix(o, "arm" + q)
+    o = Solid()
+    o.box((0.25, 0.11, 0.17), look, 0.02, (0, 0.0, 0), (1.0, 0.9), matrix=place(J[0], size=k))
+    who.fix(o, "hips")
+    o = Solid()
+    o.lathe([(0.075 + 0.012 * (i % 2), i * 0.018) for i in range(12)], ("rubber", (0.12, 0.12, 0.13)), 24,
+            place(J[0] + (0, 0.05 * k, 0), size=k), 90.0)
+    who.fix(o, "spine")
+    o = Solid()
+    p = place(J[2], size=k)
+    o.box((0.33, 0.25, 0.22), look, 0.03, (0, 0.035, 0), (1.12, 0.92), matrix=p)
+    o.box((0.20, 0.12, 0.03), dark, 0.008, (0, 0.05, 0.112), matrix=p)
+    o.boxes([(x, 0.05, 0.128) for x in (-0.06, -0.02, 0.02, 0.06)], [(0.018, 0.07, 0.006)] * 4,
+            ("grille", (0.4, 0.4, 0.42)), 0.001, matrix=p)
+    o.box((0.05, 0.012, 0.01), glow, 0.002, (0.09, 0.125, 0.108), matrix=p)
+    o.box((0.24, 0.20, 0.10), dark, 0.02, (0, 0.04, -0.14), matrix=p)
+    for x in (-0.07, 0.07):
+        o.lathe([(0.03, 0), (0.034, 0.01), (0.034, 0.16), (0.028, 0.17), (0.028, 0.14), (0, 0.14)], steel, 16,
+                p @ place((x, 0.03, -0.18)))
+    who.fix(o, "chest")
+    o = Solid()
+    b = place(J[AT["head"]], size=k)
+    o.tube([J[AT["neck"]] - (0, 0.06 * k, 0), J[AT["head"]] + (0, 0.05 * k, 0)], 0.03 * k, steel, 14)
+    if rng.random() < 0.5:
+        o.box((0.16, 0.15, 0.20), look, 0.025, (0, 0.11, 0.0), (0.85, 0.8), matrix=b)
+        o.box((0.125, 0.05, 0.02), dark, 0.006, (0, 0.115, 0.095), matrix=b)
+        o.box((0.10, 0.016, 0.01), glow, 0.003, (0, 0.115, 0.106), matrix=b)
+    else:
+        o.lathe([(0.05, 0.02), (0.085, 0.05), (0.09, 0.11), (0.07, 0.165), (0, 0.185)], look, 28, b)
+        o.lathe([(0.044, 0), (0.044, 0.03), (0.036, 0.04), (0.034, 0.028)], steel, 24, b @ place(
+            (0, 0.10, 0.075), pitch=90))
+        o.ball(0.034, glow, (0, 0.10, 0.092), 10, 18,
+               (1, 1, 0.4)) if False else o.disc(0.032 * k, glow, tuple((b @ (0, 0.10, 0.107, 1))[:3]), (0, 0, 1), 20)
+    o.tube([(b @ (0.075, 0.14, -0.03, 1))[:3], (b @ (0.085, 0.27, -0.05, 1))[:3]], 0.004 * k, steel, 6)
+    who.fix(o, "head")
+    who.eyes = 1
+
+
+_made = {}
+
+
+def make(people="human", role="crew", seed=0, detail=1.0):
+    """A Person (see the module doc); the same one each time for the same words."""
+    if people not in PEOPLES:
+        raise ValueError(f"unknown people {people!r}: use one of {PEOPLES}")
+    if role not in ROLES:
+        raise ValueError(f"unknown role {role!r}: use one of {ROLES}")
+    key = people, role, seed, round(detail, 2)
+    if key not in _made:
+        who = Person(people, role, seed, detail)
+        if people in ("human", "patched"):
+            _human(who, people == "patched")
+        else:
+            {"aumbrel": _aumbrel, "grown": _grown, "cut": _cut, "engine": _engine}[people](who)
+        _made[key] = who.done()
+    return _made[key]
