@@ -1043,7 +1043,8 @@ Prototypes (`procibattle.prototypes`): one of each class for each people, a kind
 Reavers' colony `prototypes.COLONY`. `PROTOTYPES[kind]` has her name and gift, `GIFTS[gift]` its title and what it does;
 `game.u.grant(kind)` gives you one (None if somebody has her, or she's lost and not yet built again), `game.trick()` uses her gift.
 
-To put such a galaxy in a game of your own, use `andopy_gui.maker.cosmos_game.Voyage`, as `upon_the_endless_sea.py` does.
+To put such a galaxy in a game of your own, use `andopy_gui.maker.cosmos_game.Voyage`: its docstring shows
+the calls.
 
 ## game.json
 

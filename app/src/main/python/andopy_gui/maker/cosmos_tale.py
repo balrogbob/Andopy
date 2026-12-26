@@ -1,7 +1,7 @@
 """The story of a space game: stages one after another, each a job that's done by doing something. Data, so that a
 project can have its own.
 
-    tale = cosmos_tale.Tale(MERIDIAN)            # {"starts": {name: {...}}, "stages": [...], "end": {...}}
+    tale = cosmos_tale.Tale(STORY)               # {"starts": {name: {...}}, "stages": [...], "end": {...}}
     tale.begin(game)                             # the first stage's job is put with the others
     tale.step(game)                              # each half second: a stage done brings the next
 
@@ -45,82 +45,6 @@ WHAT = ("leave", "visit", "scan", "kill", "find", "mine", "gather", "lore", "lan
         "built", "mech", "steal", "raised", "race", "won_race", "city", "friend", "augment", "prototype", "genome",
         "rebuilt", "realm", "annex", "ally", "stronghold", "wake", "lance", "warp", "beat_grey", "prometheus",
         "beam")
-
-MERIDIAN = {
-    "starts": {
-        "pilot": {"title": "Pilot", "text": "A ship of your own, a berth in a port, and most of the money gone."},
-        "settler": {
-            "title": "Settler", "text": "A town at the edge of a wide country. There's a ship on the pad, if "
-            "you ever want it: nobody will make you."
-        }
-    }, "voices": {
-        "Ossa Tarrow": ("woman", 21), "Brother Quill": ("elder", 8), "Making Room": ("robot", 4),
-        "Low Measure": ("ghost", 6)
-    }, "stages": [{
-        "title": "First light", "only": "settler", "who": "Ossa Tarrow", "goal": ("gather", "ore", 12), "pay": 300,
-        "text": "Cut twelve ore out of the rocks near town. The cutter's in your hand already.",
-        "say": "Morning. You'll be the new one. Everybody here starts with the rocks. Bring me a dozen ore's worth."
-    }, {
-        "title": "Older than the town", "only": "settler", "who": "Ossa Tarrow", "goal": ("lore", "", 1), "pay": 700,
-        "text": "There are old stones out in the country, and bones, and walls. Find one, and read what's there.",
-        "say": "My grandmother said there's a stone out there that hums. Go and see. Take a filter with you."
-    }, {
-        "title": "Shakedown", "only": "pilot", "who": "Ossa Tarrow", "goal": ("leave", "", 1), "pay": 400,
-        "text": "Take the ship out of her berth. Hold forward and mind the walls.",
-        "say": "She's yours, then. Ossa Tarrow, harbour desk. Take her out gently, and we'll both feel better."
-    }, {
-        "title": "A letter by hand", "who": "Ossa Tarrow", "goal": ("visit", "@near", 1), "pay": 1500,
-        "text": "Some things aren't said over the air. Take Ossa's letter to {place}.",
-        "say": "I've a letter that can't go over the air. Take it by hand, and wait while they read it."
-    }, {
-        "title": "A reading on the ground", "who": "Brother Quill", "goal": ("scan", "@town", 1), "pay": 1200,
-        "text": "Quill's instruments jump whenever {place} comes round. Look at it from above, with the scanner.",
-        "say": "So she still writes. Good. Something under {place} has begun to sing. Look at it for me, from above."
-    }, {
-        "title": "What the stones say", "who": "Brother Quill", "goal": ("lore", "", 2), "pay": 2600,
-        "text": "Land, and read two of the old stones. Quill thinks they're a map, or a warning.",
-        "say": "There. Hear it? They call them saltstars. Go down and read the stones. All of what they say, please."
-    }, {
-        "title": "Interested parties", "who": "Ossa Tarrow", "goal": ("foes", "", 3), "pay": 4200,
-        "text": "Somebody has been listening. They'll come for you once you're out of the lanes.",
-        "say": "I've had visitors asking where you are. I said I'd never heard of you. Keep your shields up.",
-        "foes": (["fighter", "interceptor", "interceptor"], "Listener", "reavers")
-    }, {
-        "title": "People who remember", "who": "Brother Quill", "goal": ("visit", "@people:aumbrel", 1), "pay": 5200,
-        "text": "The Aumbrel were old when the stones were cut. {place} will hear you, if you're patient.",
-        "say": "The Aumbrel were there. Not their grandmothers: some of them. Go to {place}, and don't hurry them."
-    }, {
-        "title": "Three voices in the dark", "who": "Low Measure", "goal": ("find", "", 3), "pay": 7500,
-        "text": "The road was marked with beacons. Sweep for signals, and go to three of them.",
-        "say": "You have walked on it and not known. The Meridian is a road. Its lamps are out. Find where they stood."
-    }, {
-        "title": "Salt for the lamps", "who": "Low Measure", "goal": ("bring", "circuits", 8), "pay": 9000,
-        "text": "The Aumbrel can light a lamp again. They want eight tonnes of circuits for it.",
-        "say": "We will light one. It is not free: nothing that burns is. Bring us eight tonnes of thinking glass."
-    }, {
-        "title": "Further than the charts", "who": "Low Measure", "goal": ("system", "@far", 1), "pay": 6000,
-        "text": "The lamp is lit, and points at {place}. Go and see what it's pointing at.",
-        "say": "It burns. See where the light falls: {place}. Go and stand in it. We are too old to run."
-    }, {
-        "title": "Making Room", "who": "Making Room", "goal": ("foes", "", 3), "pay": 26000,
-        "text": "A ship of the Ordinate stands across the road. It was told to make room, and it's been doing so "
-        "since before there were people to tell it to stop.",
-        "say": "THIS ROAD IS CLOSED. IT HAS BEEN CLOSED FOR ELEVEN THOUSAND YEARS. YOU ARE IN IT.",
-        "foes": (["corvette", "fighter", "fighter"], "Making Room", "engine")
-    }, {
-        "title": "The Meridian", "who": "Low Measure", "goal": ("landmark", "", 1), "pay": 15000,
-        "text": "The road ends on the ground, on some world of this system or the next. Land, and find a landmark "
-        "nobody has written down.",
-        "say": "The last lamp is on the ground. Any ground. That was always the joke of it. Go and find it."
-    }], "end": {
-        "title": "The Meridian is open",
-        "text": "It hums when you put your hand to it, and then, one after another, the others answer. All along the "
-        "road the lamps come up: a line of small stars that were never on any chart. Ossa hears it at her "
-        "desk. Quill, who can't sleep, hears it. Somewhere the Aumbrel stop walking in their gardens.\n\n"
-        "The road's yours to use, and so is everything it goes past. Where now?", "who": "Ossa Tarrow",
-        "say": "Well. You've gone and done it. There's a queue at my desk already. Safe roads!", "money": 100000
-    }
-}
 
 
 class Tale:

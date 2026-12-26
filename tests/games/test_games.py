@@ -9954,11 +9954,6 @@ def test_awards_of_examples():
         for view in re.findall(r"^from andopy_gui[.]maker import .*?(\w+_view)\b", text, re.M):     # (what gives them)
             with open(os.path.join(os.path.dirname(files[-1]), view + ".py")) as f:
                 text += f.read()
-        if re.search(r"^from andopy_gui[.]maker import .*\bcosmos_game\b", text, re.M):            # (or many of them)
-            for q in sorted(os.listdir(os.path.dirname(files[-1]))):
-                if q.startswith("cosmos_") and q.endswith(".py"):
-                    with open(os.path.join(os.path.dirname(files[-1]), q)) as f:
-                        text += f.read()
         ids = [c.args[0].value for c in rows]
         found += bool(ids)
         check(f"awards: {name}: ids of their own", len(set(ids)) == len(ids), ids)
@@ -9996,6 +9991,9 @@ def test_vibrations_there_are():
     check("vibrations: the games ask for some", asked > 40, asked)
 
 
+VOYAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "space_voyage.py")  # a bare game on cosmos_game
+
+
 def _made(game, most=1500):
     """Until everything the picture asked for is there."""
     for i in range(most):
@@ -10008,7 +10006,7 @@ def _made(game, most=1500):
 
 
 def _set_out(g, start, u=None):
-    """Upon the Endless Sea from its title into the game."""
+    """A space game (cosmos_game) from its title into the game."""
     from procibattle import universe
     game = g["game"]
     g["ctl"].set_mode("mouse", False)
@@ -10018,12 +10016,12 @@ def _set_out(g, start, u=None):
         yield
 
 
-def _endless_sea(name):
-    return shot(f"endless_sea_{name}")
+def _voyage(name):
+    return shot(f"voyage_{name}")
 
 
-def test_endless_sea_in_space():
-    """Upon the Endless Sea: out of the harbour, its pages, a fight, rock cut, a gate gone through, about the ship."""
+def test_voyage_in_space():
+    """A space game: out of the harbour, its pages, a fight, rock cut, a gate gone through, about the ship."""
     from procibattle import crew, deepspace as ds, founding, outland as O, universe
     seen, held = {}, {}
 
@@ -10460,60 +10458,60 @@ def test_endless_sea_in_space():
         seen["seat"] += [game.mode, game.sc.auto[0]]
         game.stand()
         seen["seat"].append(game.seat)
-    _pictures("upon_the_endless_sea.py", play, "endless_sea", 6000, size=(640, 360))
-    check("endless sea: it starts in harbour", seen["docked"][0] and seen["docked"][1], seen)
-    check("endless sea: a look that's kept with the save", seen["look"] == ([0, True], None), seen["look"])
-    a, b, c = (pngio.read_png(_endless_sea(n))[150:, :, :3].astype(int) for n in ("docked", "texels640", "texels128"))
+    _pictures(VOYAGE, play, "voyage", 6000, size=(640, 360))
+    check("voyage: it starts in harbour", seen["docked"][0] and seen["docked"][1], seen)
+    check("voyage: a look that's kept with the save", seen["look"] == ([0, True], None), seen["look"])
+    a, b, c = (pngio.read_png(_voyage(n))[150:, :, :3].astype(int) for n in ("docked", "texels640", "texels128"))
     same = [float((abs(np.diff(p, axis=1)).max(2) == 0).mean()) for p in (a, b, c)]
-    check("endless sea: drawn in texels", same[2] > same[0] + 0.1 and abs(b - a).mean() < 12, (same, abs(b - a).mean()))
-    check("endless sea: a crew's hired, and one of them's aboard", seen["crew"] == 6 and seen["hand"], seen)
-    check("endless sea: a fighter launched, and told to hold", seen["wing"][:2] == (0, "hold"), seen["wing"])
-    check("endless sea: out in her, and back aboard", seen["out"] == (True, "fighter", True)
+    check("voyage: drawn in texels", same[2] > same[0] + 0.1 and abs(b - a).mean() < 12, (same, abs(b - a).mean()))
+    check("voyage: a crew's hired, and one of them's aboard", seen["crew"] == 6 and seen["hand"], seen)
+    check("voyage: a fighter launched, and told to hold", seen["wing"][:2] == (0, "hold"), seen["wing"])
+    check("voyage: out in her, and back aboard", seen["out"] == (True, "fighter", True)
           and seen["in"] == (True, 1), (seen["out"], seen["in"]))
-    check("endless sea: out in a suit, and back", seen["suit"] == (True, True) and seen["back"] == (True, False),
+    check("voyage: out in a suit, and back", seen["suit"] == (True, True) and seen["back"] == (True, False),
           (seen["suit"], seen["back"]))
-    check("endless sea: an empty ship claimed", seen["claimed"] == (1, True), seen["claimed"])
-    check("endless sea: a hull of your own", seen["drawn"] == (True, True, None), seen["drawn"])
-    check("endless sea: research", seen["study"] == (True, "engine"), seen["study"])
-    check("endless sea: a station of your own", seen["site"] == ("site", "outpost", "Too near")
+    check("voyage: an empty ship claimed", seen["claimed"] == (1, True), seen["claimed"])
+    check("voyage: a hull of your own", seen["drawn"] == (True, True, None), seen["drawn"])
+    check("voyage: research", seen["study"] == (True, "engine"), seen["study"])
+    check("voyage: a station of your own", seen["site"] == ("site", "outpost", "Too near")
           and seen["open"][:2] == ("outpost", "you"), (seen["site"], seen["open"]))
-    check("endless sea: ships built aboard", seen["made"] == ("follow", True, None), seen["made"])
-    check("endless sea: marines take a frigate", seen["pods"] == ("", None, 4) and seen["taken"] == ("frigate", True),
+    check("voyage: ships built aboard", seen["made"] == ("follow", True, None), seen["made"])
+    check("voyage: marines take a frigate", seen["pods"] == ("", None, 4) and seen["taken"] == ("frigate", True),
           (seen["pods"], seen["taken"]))
-    check("endless sea: trade by drone", seen["afar"], seen)
-    check("endless sea: drones go out", seen["drones"][:2] == ["cargo drone", "combat drone"], seen["drones"])
-    check("endless sea: and come home", seen["home"] == (0, 3), seen["home"])
-    check("endless sea: a fight's won", seen["won"] == (0, 1), seen["won"])
-    check("endless sea: rock's cut", sum(seen["dug"].values()) > 0.2, seen["dug"])
-    check("endless sea: through the gate by itself", seen["through"][0], seen["through"])
-    check("endless sea: and on from there, not back", seen["on"][0] and seen["on"][1], seen["on"])
+    check("voyage: trade by drone", seen["afar"], seen)
+    check("voyage: drones go out", seen["drones"][:2] == ["cargo drone", "combat drone"], seen["drones"])
+    check("voyage: and come home", seen["home"] == (0, 3), seen["home"])
+    check("voyage: a fight's won", seen["won"] == (0, 1), seen["won"])
+    check("voyage: rock's cut", sum(seen["dug"].values()) > 0.2, seen["dug"])
+    check("voyage: through the gate by itself", seen["through"][0], seen["through"])
+    check("voyage: and on from there, not back", seen["on"][0] and seen["on"][1], seen["on"])
     pod = (False, False), True, True, True, "raid", "fight"
-    check("endless sea: over with them in a pod, asked twice", seen["along"] == [pod, pod], seen["along"])
-    check("endless sea: a fight aboard", seen["shot"] == (True, True) and seen["overcome"] == ("won", "helm"), seen)
-    check("endless sea: her helm's yours", seen["helm"] == ("frigate", True, "fly", False), seen["helm"])
-    check("endless sea: falling there is the end, save and all", seen["slain"] == ("slain", False), seen["slain"])
-    check("endless sea: and back by the pod's door", seen["backed"] == (True, "fly", None), seen["backed"])
-    check("endless sea: down the Marauder's ramp into a port",
+    check("voyage: over with them in a pod, asked twice", seen["along"] == [pod, pod], seen["along"])
+    check("voyage: a fight aboard", seen["shot"] == (True, True) and seen["overcome"] == ("won", "helm"), seen)
+    check("voyage: her helm's yours", seen["helm"] == ("frigate", True, "fly", False), seen["helm"])
+    check("voyage: falling there is the end, save and all", seen["slain"] == ("slain", False), seen["slain"])
+    check("voyage: and back by the pod's door", seen["backed"] == (True, "fly", None), seen["backed"])
+    check("voyage: down the Marauder's ramp into a port",
           seen["ramp"] == ((False, True), "raid", True, True, True), seen["ramp"])
-    check("endless sea: and it's yours when whoever commands it falls",
+    check("voyage: and it's yours when whoever commands it falls",
           seen["port"] == ("you", True, "fly", True, False), seen["port"])
-    check("endless sea: about the ship", seen["aboard"] == ("aboard", 0.0), seen["aboard"])
-    check("endless sea: a turret manned, turned and left", seen["gun"] == ((True, True), True, True, False, "cockpit"),
+    check("voyage: about the ship", seen["aboard"] == ("aboard", 0.0), seen["aboard"])
+    check("voyage: a turret manned, turned and left", seen["gun"] == ((True, True), True, True, False, "cockpit"),
           seen["gun"])
-    check("endless sea: a people, and a system of its own", seen["realm"] == (True, True, "you", "Tern Hollow"),
+    check("voyage: a people, and a system of its own", seen["realm"] == (True, True, "you", "Tern Hollow"),
           seen["realm"])
-    check("endless sea: a dome", seen["dome"] == (True, True), seen["dome"])
-    check("endless sea: a jump asks where to", seen["jump"] == (False, "menu", True), seen["jump"])
-    check("endless sea: and goes there, and not again yet", seen["jumped"] == (True, True, False), seen["jumped"])
-    check("endless sea: by pod to another ship, systems away",
+    check("voyage: a dome", seen["dome"] == (True, True), seen["dome"])
+    check("voyage: a jump asks where to", seen["jump"] == (False, "menu", True), seen["jump"])
+    check("voyage: and goes there, and not again yet", seen["jumped"] == (True, True, False), seen["jumped"])
+    check("voyage: by pod to another ship, systems away",
           seen["pod"] == ["", True, "out", "in", True, True, (None, "fly", False)], seen["pod"])
-    check("endless sea: in a free seat, with everything to hand, while your pilot flies her",
+    check("voyage: in a free seat, with everything to hand, while your pilot flies her",
           seen["seat"] == ["menu", True, True, "aboard", "dock", None], seen["seat"])
     for name in ("turret", "dome", "title", "docked", "trade", "drones", "crew", "fleet", "suit", "raid", "pod",
                  "storm", "slain", "ramp", "assets", "podout", "draft", "build", "realm", "site",
                  "map", "pack", "fight", "rock", "beyond", "aboard"):
-        a = pngio.read_png(_endless_sea(name))[:, :, :3].astype(float)
-        check(f"endless sea: {name} drawn", a.std() > 6.0, a.std())
+        a = pngio.read_png(_voyage(name))[:, :, :3].astype(float)
+        check(f"voyage: {name} drawn", a.std() > 6.0, a.std())
 
 
 def _under_ground(game, land, held, seen):
@@ -10581,8 +10579,8 @@ def _under_ground(game, land, held, seen):
     yield
 
 
-def test_endless_sea_on_the_ground():
-    """Upon the Endless Sea: a settler cuts ore, builds, saves and comes back to it, flies up and lands by itself."""
+def test_voyage_on_the_ground():
+    """A space game: a settler cuts ore, builds, saves and comes back to it, flies up and lands by itself."""
     import json
 
     from procibattle import deepspace as ds, universe
@@ -10663,28 +10661,28 @@ def test_endless_sea_on_the_ground():
         seen["landed"] = game.parked, u.you.place == town.id, sc.hull
         yield
         yield "landed"
-    _pictures("upon_the_endless_sea.py", play, "endless_sea", 6000, size=(640, 360))
-    check("endless sea: a settler starts on foot, with a job", seen["start"] == ("foot", "First light"), seen["start"])
-    check("endless sea: in at a door", seen["indoors"] == "deck", seen["indoors"])
-    check("endless sea: ore's cut", seen["ore"] >= 4, seen["ore"])
-    check("endless sea: a base is built", not any(seen["built"][0]) and seen["built"][1] == 6, seen["built"])
-    check("endless sea: and the ground under it made anew", seen["ground"][0] and seen["ground"][1] > 0.95,
+    _pictures(VOYAGE, play, "voyage", 6000, size=(640, 360))
+    check("voyage: a settler starts on foot, with a job", seen["start"] == ("foot", "Rocks"), seen["start"])
+    check("voyage: in at a door", seen["indoors"] == "deck", seen["indoors"])
+    check("voyage: ore's cut", seen["ore"] >= 4, seen["ore"])
+    check("voyage: a base is built", not any(seen["built"][0]) and seen["built"][1] == 6, seen["built"])
+    check("voyage: and the ground under it made anew", seen["ground"][0] and seen["ground"][1] > 0.95,
           seen["ground"])
-    check("endless sea: down into a cave", seen["mouth"] == "mouth" and seen["pieces"] > 1 and all(seen["cave"]),
+    check("voyage: down into a cave", seen["mouth"] == "mouth" and seen["pieces"] > 1 and all(seen["cave"]),
           (seen["mouth"], seen["pieces"], seen["cave"]))
-    check("endless sea: your own arms, legs and shadow", seen["body"] == (1, True, True), seen["body"])
-    check("endless sea: a pit, and a way down", seen["pit"][0] >= 8 and seen["pit"][1] > 4.5, seen["pit"])
-    check("endless sea: a creature of one's own, ridden", seen["ride"] == "ride" and seen["mount"] == (True, True) and
+    check("voyage: your own arms, legs and shadow", seen["body"] == (1, True, True), seen["body"])
+    check("voyage: a pit, and a way down", seen["pit"][0] >= 8 and seen["pit"][1] > 4.5, seen["pit"])
+    check("voyage: a creature of one's own, ridden", seen["ride"] == "ride" and seen["mount"] == (True, True) and
           seen["off"] == (False, None), (seen["ride"], seen["mount"], seen["off"]))
-    check("endless sea: saved, and back in it", seen["again"] == ("foot", 1, 6, seen["ore"]), seen)
-    check("endless sea: she lands by herself, unhurt", seen["landed"] == (True, True, 1.0), seen["landed"])
+    check("voyage: saved, and back in it", seen["again"] == ("foot", 1, 6, seen["ore"]), seen)
+    check("voyage: she lands by herself, unhurt", seen["landed"] == (True, True, 1.0), seen["landed"])
     for name in ("town", "indoors", "ore", "base", "cave", "ride", "touch", "landed"):
-        a = pngio.read_png(_endless_sea(name))[:, :, :3].astype(float)
-        check(f"endless sea: {name} drawn", a.std() > 6.0, a.std())
+        a = pngio.read_png(_voyage(name))[:, :, :3].astype(float)
+        check(f"voyage: {name} drawn", a.std() > 6.0, a.std())
 
 
-def test_endless_sea_mechs():
-    """Upon the Endless Sea: a drop from orbit in a heavy mech, both views of it, shots, blows and what's built."""
+def test_voyage_mechs():
+    """A space game: a drop from orbit in a heavy mech, both views of it, shots, blows and what's built."""
     seen, held = {}, set()
 
     def play(view, g):
@@ -10747,20 +10745,20 @@ def test_endless_sea_mechs():
         yield from _made(game, 300)
         yield "mech_works"
         seen["works"] = land.works[-1]["done"]
-    _pictures("upon_the_endless_sea.py", play, "endless_sea", 6000, size=(640, 360))
-    check("endless sea: mechs go aboard", seen["stowed"] == (True, True), seen["stowed"])
-    check("endless sea: dropped from orbit, on its feet", seen["down"] == ("foot", True, True, 1.0), seen["down"])
-    check("endless sea: a mech fires and strikes", seen["shots"] == (True, True), seen["shots"])
-    check("endless sea: your ship fires from orbit", seen["called"][0] and seen["called"][1] > 3, seen["called"])
-    check("endless sea: fetched up again", seen["up"] == ("fly", True), seen["up"])
-    check("endless sea: a builder puts up a tower", seen["raised"] == (True, "") and seen["works"] >= 1, seen)
+    _pictures(VOYAGE, play, "voyage", 6000, size=(640, 360))
+    check("voyage: mechs go aboard", seen["stowed"] == (True, True), seen["stowed"])
+    check("voyage: dropped from orbit, on its feet", seen["down"] == ("foot", True, True, 1.0), seen["down"])
+    check("voyage: a mech fires and strikes", seen["shots"] == (True, True), seen["shots"])
+    check("voyage: your ship fires from orbit", seen["called"][0] and seen["called"][1] > 3, seen["called"])
+    check("voyage: fetched up again", seen["up"] == ("fly", True), seen["up"])
+    check("voyage: a builder puts up a tower", seen["raised"] == (True, "") and seen["works"] >= 1, seen)
     for name in ("page", "eyes", "chase", "fires", "works"):
-        a = pngio.read_png(_endless_sea(f"mech_{name}"))[:, :, :3].astype(float)
-        check(f"endless sea: mech {name} drawn", a.std() > 6.0, a.std())
+        a = pngio.read_png(_voyage(f"mech_{name}"))[:, :, :3].astype(float)
+        check(f"voyage: mech {name} drawn", a.std() > 6.0, a.std())
 
 
-def test_endless_sea_giants():
-    """Upon the Endless Sea: a colossus out of its bearer's arms and down on a planet, and a Chimera that's a ship as
+def test_voyage_giants():
+    """A space game: a colossus out of its bearer's arms and down on a planet, and a Chimera that's a ship as
     well as a mech."""
     seen, held = {}, set()
 
@@ -10853,25 +10851,25 @@ def test_endless_sea_giants():
         yield "giant_flies"
         c.hull = 0.0
         seen["lives"] = genome.is_ship("chimera") and u.craft(c.id) is c
-    _pictures("upon_the_endless_sea.py", play, "endless_sea", 6000, size=(640, 360))
-    check("endless sea: a colossus in its bearer's arms", seen["stowed"] and seen["may"], seen)
-    check("endless sea: into the colossus, and it punches", seen["taken"] == (True, True) and seen["fist"], seen)
-    check("endless sea: a colossus falls, and leaves a hole", seen["fell"] == (True, "foot", True) and
+    _pictures(VOYAGE, play, "voyage", 6000, size=(640, 360))
+    check("voyage: a colossus in its bearer's arms", seen["stowed"] and seen["may"], seen)
+    check("voyage: into the colossus, and it punches", seen["taken"] == (True, True) and seen["fist"], seen)
+    check("voyage: a colossus falls, and leaves a hole", seen["fell"] == (True, "foot", True) and
           seen["hole"] == (1, True), seen)
-    check("endless sea: and gives way in time", seen["broken"], seen)
-    check("endless sea: the ground stays put under another ship of yours", seen["still"][0] > 0.97 and
+    check("voyage: and gives way in time", seen["broken"], seen)
+    check("voyage: the ground stays put under another ship of yours", seen["still"][0] > 0.97 and
           seen["still"][1], seen["still"])
-    check("endless sea: the Chimera stands on its feet, and walks", seen["feet"] and
+    check("voyage: the Chimera stands on its feet, and walks", seen["feet"] and
           seen["walks"][:2] == ("foot", "giant"), seen)
-    check("endless sea: her arm's a cannon, once a minute", seen["arm"] > 55, seen["arm"])
-    check("endless sea: she takes off again", seen["flies"] == ("fly", True, True), seen["flies"])
+    check("voyage: her arm's a cannon, once a minute", seen["arm"] > 55, seen["arm"])
+    check("voyage: she takes off again", seen["flies"] == ("fly", True, True), seen["flies"])
     for name in ("bearer", "colossus", "down", "parked", "walks", "flies"):
-        a = pngio.read_png(_endless_sea(f"giant_{name}"))[:, :, :3].astype(float)
-        check(f"endless sea: giant {name} drawn", a.std() > 6.0, a.std())
+        a = pngio.read_png(_voyage(f"giant_{name}"))[:, :, :3].astype(float)
+        check(f"voyage: giant {name} drawn", a.std() > 6.0, a.std())
 
 
-def test_endless_sea_genome_ships():
-    """Upon the Endless Sea: a ship of Genome Corp's found adrift and taken, a suit round a fighter, and a frigate of
+def test_voyage_genome_ships():
+    """A space game: a ship of Genome Corp's found adrift and taken, a suit round a fighter, and a frigate of
     theirs with four small ships outside."""
     seen, held = {}, set()
 
@@ -10998,24 +10996,24 @@ def test_endless_sea_genome_ships():
             del game.pic.planets[k]
         game._near_ground()
         seen["jumped"] = sc.ship.body is sc.space.bodies[last]
-    _pictures("upon_the_endless_sea.py", play, "endless_sea", 6000, size=(640, 360))
-    check("endless sea: the car can be driven", seen["words"] and seen["car"] == ("car", False, True) and
+    _pictures(VOYAGE, play, "voyage", 6000, size=(640, 360))
+    check("voyage: the car can be driven", seen["words"] and seen["car"] == ("car", False, True) and
           20 < seen["fast"] < 80 and seen["way"], seen)
-    check("endless sea: and up it goes, a ship", seen["up"] == ("fly", False, True, 0), seen)
-    check("endless sea: a jump to the last planet of a big system", seen["jumped"], seen)
-    check("endless sea: a lost ship of Genome Corp's, guarded, with nobody aboard", seen["guards"] == 3 and
+    check("voyage: and up it goes, a ship", seen["up"] == ("fly", False, True, 0), seen)
+    check("voyage: a jump to the last planet of a big system", seen["jumped"], seen)
+    check("voyage: a lost ship of Genome Corp's, guarded, with nobody aboard", seen["guards"] == 3 and
           seen["there"], seen)
-    check("endless sea: it's yours", seen["claimed"] == (True, 3) and "genome" in seen["did"], seen)
-    check("endless sea: a suit has its arms round a fighter", seen["held"] == (True, True, True) and seen["spec"], seen)
-    check("endless sea: and its beams hurt", seen["hurt"], seen)
-    check("endless sea: four small ships outside a frigate", seen["four"] == ([True] * 4, True), seen)
+    check("voyage: it's yours", seen["claimed"] == (True, 3) and "genome" in seen["did"], seen)
+    check("voyage: a suit has its arms round a fighter", seen["held"] == (True, True, True) and seen["spec"], seen)
+    check("voyage: and its beams hurt", seen["hurt"], seen)
+    check("voyage: four small ships outside a frigate", seen["four"] == ([True] * 4, True), seen)
     for name in ("told", "adrift", "suit", "frigate", "bridge"):
-        a = pngio.read_png(_endless_sea(f"genome_{name}"))[:, :, :3].astype(float)
-        check(f"endless sea: genome {name} drawn", a.std() > 6.0, a.std())
+        a = pngio.read_png(_voyage(f"genome_{name}"))[:, :, :3].astype(float)
+        check(f"voyage: genome {name} drawn", a.std() > 6.0, a.std())
 
 
-def test_endless_sea_working_ships():
-    """Upon the Endless Sea: a wreck taken into a salvager's dock and rebuilt, a pocket carrier with ships in clamps,
+def test_voyage_working_ships():
+    """A space game: a wreck taken into a salvager's dock and rebuilt, a pocket carrier with ships in clamps,
     and the police: an offer, a crime and a fine."""
     seen = {}
 
@@ -11091,23 +11089,23 @@ def test_endless_sea_working_ships():
         game.did = did
         o = u.you.ships[-1]
         seen["raised"] = o.kind, o.worn, any(m.craft == o.id for m in sc.movers.values())
-    _pictures("upon_the_endless_sea.py", play, "endless_sea", 6000, size=(640, 360))
-    check("endless sea: a wreck goes into the dock", seen["words"].startswith("take the wreck") and
+    _pictures(VOYAGE, play, "voyage", 6000, size=(640, 360))
+    check("voyage: a wreck goes into the dock", seen["words"].startswith("take the wreck") and
           seen["in"] == ("corvette", []) and seen["works"] == "", seen)
-    check("endless sea: small ships in a pocket carrier's clamps", seen["clamped"] == [True, True], seen)
-    check("endless sea: the police can be called about what they've caught", "bomber" in seen["police"], seen)
-    check("endless sea: a bribe that isn't taken", seen["bribe"] == "" and
+    check("voyage: small ships in a pocket carrier's clamps", seen["clamped"] == [True, True], seen)
+    check("voyage: the police can be called about what they've caught", "bomber" in seen["police"], seen)
+    check("voyage: a bribe that isn't taken", seen["bribe"] == "" and
           seen["wanted"] == (["Dock", "Police"], "red"),
           seen)
-    check("endless sea: a fine", seen["paid"] == (True, False), seen)
-    check("endless sea: rebuilt", seen["raised"] == ("corvette", 0.8, True) and "rebuilt" in seen["did"], seen)
+    check("voyage: a fine", seen["paid"] == (True, False), seen)
+    check("voyage: rebuilt", seen["raised"] == ("corvette", 0.8, True) and "rebuilt" in seen["did"], seen)
     for name in ("wreck", "page", "dock", "police"):
-        a = pngio.read_png(_endless_sea(f"work_{name}"))[:, :, :3].astype(float)
-        check(f"endless sea: work {name} drawn", a.std() > 6.0, a.std())
+        a = pngio.read_png(_voyage(f"work_{name}"))[:, :, :3].astype(float)
+        check(f"voyage: work {name} drawn", a.std() > 6.0, a.std())
 
 
-def test_endless_sea_genome_station():
-    """Upon the Endless Sea: Genome Corp's station: built onto, walked about in, furnished, and taken elsewhere."""
+def test_voyage_genome_station():
+    """A space game: Genome Corp's station: built onto, walked about in, furnished, and taken elsewhere."""
     seen = {}
 
     def play(view, g):
@@ -11233,23 +11231,23 @@ def test_endless_sea_genome_station():
         seen["kept"] = again.places[p.id].has["home"] == p.has["home"] and \
             again.modules(again.places[p.id]) == u.modules(p)
         yield from _made(game, 900)
-    _pictures("upon_the_endless_sea.py", play, "endless_sea", 20000, size=(640, 360))
-    check("endless sea: a Genome station is built onto", seen["built"] == [True] * 7 + [False], seen)
-    check("endless sea: its modules are solid, and the page knows where more could go",
+    _pictures(VOYAGE, play, "voyage", 20000, size=(640, 360))
+    check("voyage: a Genome station is built onto", seen["built"] == [True] * 7 + [False], seen)
+    check("voyage: its modules are solid, and the page knows where more could go",
           seen["solid"] == (True, False) and
           seen["free"], seen)
-    check("endless sea: one walks out into it", seen["deck"][0] == "deck", seen)
-    check("endless sea: the apartment's furnished", seen["home"] == "home" and seen["put"] == (True, 1, 320) and
+    check("voyage: one walks out into it", seen["deck"][0] == "deck", seen)
+    check("voyage: the apartment's furnished", seen["home"] == "home" and seen["put"] == (True, 1, 320) and
           seen["way"] == 320, seen)
-    check("endless sea: its turbolifts go to other decks", seen["lift"] == "take the turbolift" and
+    check("voyage: its turbolifts go to other decks", seen["lift"] == "take the turbolift" and
           seen["up"] == (1, {"lift", "corridor", "lookout"}), seen)
-    check("endless sea: a deck grows while you're on it", seen["grown"], seen)
-    check("endless sea: the whole station goes to another system", seen["leap"] == ("", True) and seen["there"], seen)
-    check("endless sea: and it's all in the save", seen["kept"], seen)
+    check("voyage: a deck grows while you're on it", seen["grown"], seen)
+    check("voyage: the whole station goes to another system", seen["leap"] == ("", True) and seen["there"], seen)
+    check("voyage: and it's all in the save", seen["kept"], seen)
 
 
-def test_endless_sea_cyber_city():
-    """Upon the Endless Sea: a cyber city landed at, walked, lived in, driven through, worked in and saved in."""
+def test_voyage_cyber_city():
+    """A space game: a cyber city landed at, walked, lived in, driven through, worked in and saved in."""
     seen = {}
 
     def play(view, g):
@@ -11367,26 +11365,26 @@ def test_endless_sea_cyber_city():
             yield
         seen["again"] = game.mode, game.land.city is not None and game.land.city.p.id == p.id
 
-    _pictures("upon_the_endless_sea.py", play, "endless_sea", 9000, size=(640, 360))
-    check("endless sea: a ship lands on a city's pad", seen["down"] == (True, True), seen)
-    check("endless sea: people and cars are about in it", seen["about"] == (True, True), seen)
-    check("endless sea: its shops are gone into", seen["shop"] == ("deck", True, True), seen)
-    check("endless sea: a save in there has you at the door", seen["saved"] == "foot", seen)
-    check("endless sea: and out again", seen["out"] == ("foot", True), seen)
-    check("endless sea: a flat up a megabuilding, rented", seen["flat"] == (True, True, 1), seen)
-    check("endless sea: its lift goes to the roof", seen["roof"] == ("foot", True), seen)
-    check("endless sea: a car drives", seen["drove"] == (True, True), seen)
-    check("endless sea: an office has work", seen["job"] == ("", True), seen)
-    check("endless sea: a crime is minded", seen["wanted"], seen)
-    check("endless sea: you wake in a hospital", seen["woke"] == ("read", True), seen)
-    check("endless sea: a city's things are kept", seen["kept"] == (1, 2) and seen["again"] == ("foot", True), seen)
+    _pictures(VOYAGE, play, "voyage", 9000, size=(640, 360))
+    check("voyage: a ship lands on a city's pad", seen["down"] == (True, True), seen)
+    check("voyage: people and cars are about in it", seen["about"] == (True, True), seen)
+    check("voyage: its shops are gone into", seen["shop"] == ("deck", True, True), seen)
+    check("voyage: a save in there has you at the door", seen["saved"] == "foot", seen)
+    check("voyage: and out again", seen["out"] == ("foot", True), seen)
+    check("voyage: a flat up a megabuilding, rented", seen["flat"] == (True, True, 1), seen)
+    check("voyage: its lift goes to the roof", seen["roof"] == ("foot", True), seen)
+    check("voyage: a car drives", seen["drove"] == (True, True), seen)
+    check("voyage: an office has work", seen["job"] == ("", True), seen)
+    check("voyage: a crime is minded", seen["wanted"], seen)
+    check("voyage: you wake in a hospital", seen["woke"] == ("read", True), seen)
+    check("voyage: a city's things are kept", seen["kept"] == (1, 2) and seen["again"] == ("foot", True), seen)
     for name in ("street", "map", "shop", "flat", "roof", "car"):
-        a = pngio.read_png(_endless_sea(f"city_{name}"))[:, :, :3].astype(float)
-        check(f"endless sea: city {name} drawn", a.std() > 6.0, a.std())
+        a = pngio.read_png(_voyage(f"city_{name}"))[:, :, :3].astype(float)
+        check(f"voyage: city {name} drawn", a.std() > 6.0, a.std())
 
 
-def test_endless_sea_racing():
-    """Upon the Endless Sea: signing on, a race in a tube to its end, a pipe on a planet, a circuit, and giving up."""
+def test_voyage_racing():
+    """A space game: signing on, a race in a tube to its end, a pipe on a planet, a circuit, and giving up."""
     seen = {}
 
     def play(view, g):
@@ -11479,7 +11477,7 @@ def test_endless_sea_racing():
                 yield
             seen[kind + "_back"] = game.race is None, game.mode == mode, game.state
 
-    _pictures("upon_the_endless_sea.py", play, "race", 90000, size=(960, 540))
+    _pictures(VOYAGE, play, "race", 90000, size=(960, 540))
     check("race: a station with a course has a page for it", seen["page"] == ["Racing"], seen["page"])
     check("race: nobody's in the Masters before they've won", seen["shut"] == (False, 5e4), seen["shut"])
     check("race: sixteen on the grid, the fee paid, nothing saved", seen["grid"] == (16, 6, 49500.0, True, True),
@@ -11496,8 +11494,8 @@ def test_endless_sea_racing():
               seen[k + "_back"] == (True, True, "play"), (seen[k + "_pages"], seen[k + "_back"]))
 
 
-def test_endless_sea_cybernetics():
-    """Upon the Endless Sea: a back alley surgeon, a full conversion, a robot gone wrong, and one that's no person."""
+def test_voyage_cybernetics():
+    """A space game: a back alley surgeon, a full conversion, a robot gone wrong, and one that's no person."""
     seen = {}
 
     def play(view, g):
@@ -11610,23 +11608,23 @@ def test_endless_sea_cybernetics():
             yield
         seen["woke"] = game.state, game.mode, u.mutiny, f["health"] > 50
 
-    _pictures("upon_the_endless_sea.py", play, "endless_sea", 6000, size=(640, 360))
-    check("endless sea: a surgeon you have to find", seen["hidden"] and seen["page"] == ("menu", ["Body"], True), seen)
-    check("endless sea: parts fitted", seen["fitted"] == (True, True), seen)
-    check("endless sea: a full conversion runs on energy", seen["borg"] == (
+    _pictures(VOYAGE, play, "voyage", 6000, size=(640, 360))
+    check("voyage: a surgeon you have to find", seen["hidden"] and seen["page"] == ("menu", ["Body"], True), seen)
+    check("voyage: parts fitted", seen["fitted"] == (True, True), seen)
+    check("voyage: a full conversion runs on energy", seen["borg"] == (
         "borg", ["Health", "Shield"], ["Health", "Shield", "Energy"]) and seen["mend"] == (True, 135.0), seen)
-    check("endless sea: something that isn't a person", seen["loose"] == ("raid", "impostor", 20, True) and
+    check("voyage: something that isn't a person", seen["loose"] == ("raid", "impostor", 20, True) and
           seen["stopped"][:3] == ("deck", "", True) and seen["stopped"][3] > 0, seen)
-    check("endless sea: a robot of yours hunted down", seen["hunt"] == (True, "raid", True) and
+    check("voyage: a robot of yours hunted down", seen["hunt"] == (True, "raid", True) and
           seen["over"] == ("aboard", None, False, True), seen)
-    check("endless sea: losing to one costs a while in bed", seen["woke"] == ("read", "aboard", None, True), seen)
+    check("voyage: losing to one costs a while in bed", seen["woke"] == ("read", "aboard", None, True), seen)
     for name in ("page", "borg", "unmasked", "crew", "hunt"):
-        a = pngio.read_png(_endless_sea(f"cyber_{name}"))[:, :, :3].astype(float)
-        check(f"endless sea: cyber {name} drawn", a.std() > 6.0, a.std())
+        a = pngio.read_png(_voyage(f"cyber_{name}"))[:, :, :3].astype(float)
+        check(f"voyage: cyber {name} drawn", a.std() > 6.0, a.std())
 
 
-def test_endless_sea_base_of_a_colossus():
-    """Upon the Endless Sea: a colossus that fell is made into a base, which builds, and has docks for your ships."""
+def test_voyage_base_of_a_colossus():
+    """A space game: a colossus that fell is made into a base, which builds, and has docks for your ships."""
     seen = {}
 
     def play(view, g):
@@ -11704,23 +11702,23 @@ def test_endless_sea_base_of_a_colossus():
         u.you.ship = small.id
         sc.new_ship()
         seen["pads"] = pad != game._pad(land, p) and land.high(game._pad(land, p)) > p.has["high"] + 0.1
-    _pictures("upon_the_endless_sea.py", play, "endless_sea", 6000, size=(640, 360))
-    check("endless sea: a fallen colossus lies there to be used", seen["wreck"] == ("fallen", 1, ""), seen)
-    check("endless sea: a base is made of it", seen["begun"] == (True, [], 20.0), seen)
-    check("endless sea: it builds vehicles and small ships", seen["makes"] == (True, True) and
+    _pictures(VOYAGE, play, "voyage", 6000, size=(640, 360))
+    check("voyage: a fallen colossus lies there to be used", seen["wreck"] == ("fallen", 1, ""), seen)
+    check("voyage: a base is made of it", seen["begun"] == (True, [], 20.0), seen)
+    check("voyage: it builds vehicles and small ships", seen["makes"] == (True, True) and
           seen["made"] == (["tank"], 1), seen)
-    check("endless sea: your ships stand in its docks", seen["berths"] ==
+    check("voyage: your ships stand in its docks", seen["berths"] ==
           [("pad", "shuttle"), ("pad dock", "corvette")],
           seen)
-    check("endless sea: it's on the assets page, and in the save", seen["listed"] and seen["kept"], seen)
-    check("endless sea: a small ship lands on the pad that's free", seen["pads"], seen)
+    check("voyage: it's on the assets page, and in the save", seen["listed"] and seen["kept"], seen)
+    check("voyage: a small ship lands on the pad that's free", seen["pads"], seen)
     for name in ("page", "up", "assets"):
-        a = pngio.read_png(_endless_sea(f"base_{name}"))[:, :, :3].astype(float)
-        check(f"endless sea: base {name} drawn", a.std() > 6.0, a.std())
+        a = pngio.read_png(_voyage(f"base_{name}"))[:, :, :3].astype(float)
+        check(f"voyage: base {name} drawn", a.std() > 6.0, a.std())
 
 
-def test_endless_sea_hollow_world():
-    """Upon the Endless Sea: the world that rings is woken and gone into, built in, its lance fired, and moved."""
+def test_voyage_hollow_world():
+    """A space game: the world that rings is woken and gone into, built in, its lance fired, and moved."""
     seen = {}
 
     def play(view, g):
@@ -11805,26 +11803,26 @@ def test_endless_sea_hollow_world():
         seen["moved"] = w.system == to and u.you.system == u.within_id and u.system.gates == [to]
         again = type(u).from_dict(json.loads(json.dumps(u.to_dict())))
         seen["kept"] = again.hollow == u.hollow and again.systems[u.within_id].inside
-    _pictures("upon_the_endless_sea.py", play, "endless_sea", 6000, size=(640, 360))
-    check("endless sea: the world that rings is a secret at first", seen["hidden"] == ([], False), seen)
-    check("endless sea: its ring says what it lacks", "short of" in seen["asleep"][0] and
+    _pictures(VOYAGE, play, "voyage", 6000, size=(640, 360))
+    check("voyage: the world that rings is a secret at first", seen["hidden"] == ([], False), seen)
+    check("voyage: its ring says what it lacks", "short of" in seen["asleep"][0] and
           seen["asleep"][1] == ["World"],
           seen)
-    check("endless sea: and opens for what it takes", seen["ready"] == "open the ring" and
+    check("voyage: and opens for what it takes", seen["ready"] == "open the ring" and
           seen["woken"] == ("awake", {}), seen)
-    check("endless sea: the lance is built, and fired", seen["arm"] == (True, True) and seen["built"] == 1.0 and
+    check("voyage: the lance is built, and fired", seen["arm"] == (True, True) and seen["built"] == 1.0 and
           seen["fired"] == (True, "ruin", "play") and seen["beam"], seen)
-    check("endless sea: the way in is down the well", seen["in"] == (True, True), seen)
-    check("endless sea: there's ground at the end of it", seen["wall"], seen)
-    check("endless sea: the grey are announced", len(seen["said"]) == 1 and "grey" in seen["said"][0], seen)
-    check("endless sea: the whole world goes elsewhere, you in it", seen["moved"] and seen["kept"], seen)
+    check("voyage: the way in is down the well", seen["in"] == (True, True), seen)
+    check("voyage: there's ground at the end of it", seen["wall"], seen)
+    check("voyage: the grey are announced", len(seen["said"]) == 1 and "grey" in seen["said"][0], seen)
+    check("voyage: the whole world goes elsewhere, you in it", seen["moved"] and seen["kept"], seen)
     for name in ("asleep", "well", "awake", "in"):
-        a = pngio.read_png(_endless_sea(f"hol_{name}"))[:, :, :3].astype(float)
-        check(f"endless sea: hollow {name} drawn", a.std() > 6.0, a.std())
+        a = pngio.read_png(_voyage(f"hol_{name}"))[:, :, :3].astype(float)
+        check(f"voyage: hollow {name} drawn", a.std() > 6.0, a.std())
 
 
-def test_endless_sea_prometheus():
-    """Upon the Endless Sea: beating the grey brings the Prometheus, an end that needn't be one, and all there is to do
+def test_voyage_prometheus():
+    """A space game: beating the grey brings the Prometheus, an end that needn't be one, and all there is to do
     aboard: her deck, her pocket, her guns and her captain's quarters."""
     seen = {}
 
@@ -11912,26 +11910,26 @@ def test_endless_sea_prometheus():
         seen["off"] = u.ship is small, game.mode, u.on_pads(c)[1]
         again = type(u).from_dict(json.loads(json.dumps(u.to_dict())))
         seen["kept"] = again.prometheus().kind == P.KIND and again.you.more["ended"] == u.you.more["ended"]
-    _pictures("upon_the_endless_sea.py", play, "endless_sea", 8000, size=(640, 360))
-    check("endless sea: the Prometheus comes to whoever beat the grey", seen["met"] == ("follow", True, "menu"), seen)
-    check("endless sea: that's an end, but not the end", seen["on"] == ("play", None, True), seen)
-    check("endless sea: ships stand on her deck", seen["over"] == (True, True, ["corvette", "fighter", None]), seen)
-    check("endless sea: and are beamed out of her pocket", seen["pocket"] == ((1, 200), "", (0, 200), 0), seen)
-    check("endless sea: her guns are taken, and left", seen["gun"][0] and seen["gun"][1] and not seen["up"], seen)
-    check("endless sea: or taken on foot, and it's back to the room", seen["seat"][0] == "fly" and seen["seat"][1]
+    _pictures(VOYAGE, play, "voyage", 8000, size=(640, 360))
+    check("voyage: the Prometheus comes to whoever beat the grey", seen["met"] == ("follow", True, "menu"), seen)
+    check("voyage: that's an end, but not the end", seen["on"] == ("play", None, True), seen)
+    check("voyage: ships stand on her deck", seen["over"] == (True, True, ["corvette", "fighter", None]), seen)
+    check("voyage: and are beamed out of her pocket", seen["pocket"] == ((1, 200), "", (0, 200), 0), seen)
+    check("voyage: her guns are taken, and left", seen["gun"][0] and seen["gun"][1] and not seen["up"], seen)
+    check("voyage: or taken on foot, and it's back to the room", seen["seat"][0] == "fly" and seen["seat"][1]
           and seen["back"] == ("aboard", True), seen)
-    check("endless sea: she has a deck, a bar and quarters to walk about in", [seen[k] for k in (
+    check("voyage: she has a deck, a bar and quarters to walk about in", [seen[k] for k in (
         "deck", "bar", "home")] == ["flightdeck", "embers", "home"] and {"gun port", "gun starboard"} <= set(
             seen["spots"]), seen)
-    check("endless sea: a fighter's flown off her deck", seen["off"] == (True, "fly", None), seen)
-    check("endless sea: a save keeps her", seen["kept"], seen)
+    check("voyage: a fighter's flown off her deck", seen["off"] == (True, "fly", None), seen)
+    check("voyage: a save keeps her", seen["kept"], seen)
     for name in ("end", "page", "deck", "bar", "home"):
-        a = pngio.read_png(_endless_sea(f"pro_{name}"))[:, :, :3].astype(float)
-        check(f"endless sea: Prometheus's {name} drawn", a.std() > 6.0, a.std())
+        a = pngio.read_png(_voyage(f"pro_{name}"))[:, :, :3].astype(float)
+        check(f"voyage: Prometheus's {name} drawn", a.std() > 6.0, a.std())
 
 
-def test_endless_sea_radar():
-    """Upon the Endless Sea: the radar, boxes round the ships in the colours of their sides, those out of view along the
+def test_voyage_radar():
+    """A space game: the radar, boxes round the ships in the colours of their sides, those out of view along the
     edge, and arrows to the target and to where you're going."""
     seen = {}
 
@@ -11987,17 +11985,17 @@ def test_endless_sea_radar():
         seen["ping"] = sc.pinged > 50, game._scope_step(0.0)
         yield
         yield "radar_ping"
-    _pictures("upon_the_endless_sea.py", play, "endless_sea", 6000, size=(640, 360))
-    check("endless sea: whose side they're on", seen["stands"] == {
+    _pictures(VOYAGE, play, "voyage", 6000, size=(640, 360))
+    check("voyage: whose side they're on", seen["stands"] == {
         "Ahead": "foe", "Watch": "neutral", "Mine": "yours", "Behind": "foe"}, seen)
-    check("endless sea: what's behind you to the right is marked on the right", seen["kept"], seen)
-    check("endless sea: ships out of view crowd together at the edge", seen["crowd"], seen)
-    check("endless sea: where you're going", seen["goal"], seen)
-    check("endless sea: a tap on the radar scans", seen["ping"] == (True, False), seen)
-    a = pngio.read_png(_endless_sea("radar"))[:, :, :3].astype(int)
+    check("voyage: what's behind you to the right is marked on the right", seen["kept"], seen)
+    check("voyage: ships out of view crowd together at the edge", seen["crowd"], seen)
+    check("voyage: where you're going", seen["goal"], seen)
+    check("voyage: a tap on the radar scans", seen["ping"] == (True, False), seen)
+    a = pngio.read_png(_voyage("radar"))[:, :, :3].astype(int)
     red = (a[:, :, 0] > 200) & (a[:, :, 1] < 130) & (a[:, :, 2] < 120)
     green = (a[:, :, 1] > 200) & (a[:, :, 0] < 150) & (a[:, :, 2] < 180)
-    check("endless sea: red and green boxes", red.sum() > 40 and green.sum() > 15, (red.sum(), green.sum()))
+    check("voyage: red and green boxes", red.sum() > 40 and green.sum() > 15, (red.sum(), green.sum()))
 
 
 def main():

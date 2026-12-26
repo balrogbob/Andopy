@@ -1,13 +1,13 @@
 """A space game to live in, on a view: fly by Newton, trade, fight, dock and get out, land and walk away over the hill.
 The rules are procibattle's universe, skirmish and outland; the pictures cosmos_view's; the pages cosmos_menu's. The
-example Upon the Endless Sea and the Game Maker's space simulations both play it.
+Game Maker's space simulations play it (cosmos_play), and so can a game of your own.
 
     class Mine(cosmos_game.Voyage):
         def did(self, what, n=None): ...         # for achievements
         def save(self): ...                      # something worth saving has happened
         def leaving(self): ...                   # ImGui buttons on the options page: ways out
 
-    v = Mine(view, ctl, tale=cosmos_tale.MERIDIAN)           # ctl: a controls.Controls
+    v = Mine(view, ctl, tale=STORY)                          # STORY: as in cosmos_tale; ctl: a controls.Controls
     for part, words in v.lay_out(u, "pilot"): ...            # u: a universe.Universe (for procgen.Loader)
     v.arrive()
     v.frame_begin(dt)                                        # each frame: the game goes on, unless a page is open
