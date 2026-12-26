@@ -316,6 +316,57 @@ def test_complex_and_asm(work, andoc, res):
     check("extension with complex numbers and assembly works", r.returncode == 0, r.stderr)
 
 
+SIMD = r"""
+#ifdef __aarch64__
+#include <arm_neon.h>
+static float dot(const float *a, const float *b, int n) {
+    float32x4_t s = vdupq_n_f32(0);
+    for (int i = 0; i < n; i += 4) s = vfmaq_f32(s, vld1q_f32(a + i), vld1q_f32(b + i));
+    return vaddvq_f32(s);
+}
+#else
+#include <immintrin.h>
+static float dot(const float *a, const float *b, int n) {
+    __m128 s = _mm_setzero_ps();
+    for (int i = 0; i < n; i += 4) s = _mm_add_ps(s, _mm_mul_ps(_mm_loadu_ps(a + i), _mm_loadu_ps(b + i)));
+    float r[4];
+    _mm_storeu_ps(r, s);
+    return r[0] + r[1] + r[2] + r[3];
+}
+__attribute__((target("avx2"))) __m256i twice(__m256i a) { return _mm256_add_epi32(a, a); }
+#endif
+#ifdef EXTENSION
+#include <Python.h>
+static PyObject *run(PyObject *s, PyObject *a) {
+    float x[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    return PyFloat_FromDouble(dot(x, x, 8));
+}
+static PyMethodDef methods[] = {{"run", run, METH_NOARGS, 0}, {0}};
+static struct PyModuleDef module = {PyModuleDef_HEAD_INIT, "simd_ext", 0, -1, methods};
+PyMODINIT_FUNC PyInit_simd_ext(void) { return PyModule_Create(&module); }
+#else
+float f(const float *a, const float *b) { return dot(a, b, 16); }
+#endif
+"""
+
+
+def test_simd(work, andoc, res):
+    """An extension with vector intrinsics; and its NEON half compiled for arm64 phones."""
+    env = dict(os.environ, **compile_env(andoc, res))
+    src, out = os.path.join(work, "simd_ext.c"), os.path.join(work, "simd_ext.so")
+    with open(src, "w") as f:
+        f.write(SIMD)
+    r = subprocess.run([andoc, "-O2", "-shared", "-fPIC", "-DEXTENSION", *env["CFLAGS"].split(), "-o", out, src],
+                       env=env, capture_output=True, text=True)
+    check("extension with vector intrinsics builds", r.returncode == 0, r.stderr)
+    r = subprocess.run([sys.executable, "-c", "import simd_ext as s; assert s.run() == 204, s.run()"],
+                       env=dict(os.environ, PYTHONPATH=work), capture_output=True, text=True)
+    check("extension with vector intrinsics works", r.returncode == 0, r.stderr)
+    r = subprocess.run([andoc, "--target=aarch64-linux-android%d" % build_andoc_rt.API, "-O2", "-fPIC", "-ffreestanding",
+                        "-c", "-o", os.path.join(work, "simd.o"), src], env=env, capture_output=True, text=True)
+    check("NEON intrinsics compile for arm64 phones", r.returncode == 0, r.stderr)
+
+
 CXX = r"""
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
@@ -423,6 +474,7 @@ def main():
         test_pip_build(work, andoc, res)
         test_c23(work, andoc, res)
         test_complex_and_asm(work, andoc, res)
+        test_simd(work, andoc, res)
         test_cxx(work, andoc, res)
         test_real_sdist(work, andoc, res)
     finally:

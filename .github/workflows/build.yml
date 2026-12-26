@@ -137,7 +137,7 @@ jobs:
           for abi in arm64-v8a:aarch64 x86_64:x86_64; do
             unzip -p "$APK" "assets/andoc/res-${abi%%:*}.zip" > res.zip
             unzip -l res.zip > res-list.txt
-            for f in lib/${abi##*:}/lib{andoc_rt,andoc_c23,andocxx,andocstd}.a include/c++/vector; do
+            for f in lib/${abi##*:}/lib{andoc_rt,andoc_c23,andocxx,andocstd}.a include/c++/vector include/arm_neon.tab include/avx2intrin.tab; do
               grep -qF " $f" res-list.txt || { echo "missing $f in AndoC's resources"; exit 1; }
             done
           done
