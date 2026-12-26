@@ -391,9 +391,22 @@ def play_claim(game, seen, me):
     seen["foes"] = [[e.key, e.alive] for e in foes]
 
 
+def noted(war):
+    """What each hundredth step of a battle comes to, as it's taken: a frame that catches up takes several."""
+    marks, one = {}, war.one
+
+    def step():
+        one()
+        if war.w.t % 100 == 0:
+            marks[war.w.t] = war.w.mark()
+    war.one = step
+    return marks
+
+
 def play_strategy(game, seen, me):
     """Both send their workers for a walk; the guest's battle is put wrong, and must be put right by the host's."""
-    war, w, marks = game.war, game.world, {}
+    war, w = game.war, game.world
+    marks = noted(war)
     seen["me"], seen["names"] = game.me, [s.name for s in w.sides]
     mine = w.of(game.me, "rigger")
     x, y = w.field.starts[game.me]
@@ -404,8 +417,6 @@ def play_strategy(game, seen, me):
     end = time.monotonic() + 80
     while war.w.t < 460 and time.monotonic() < end:
         w = war.w
-        if w.t % 100 == 0 and w.t:
-            marks[w.t] = w.mark()
         if me and w.t >= 120 and not spoilt:
             spoilt = True
             w.sides[0].ore += 500

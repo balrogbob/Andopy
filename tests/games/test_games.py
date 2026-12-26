@@ -4318,11 +4318,15 @@ def test_skarnfall_room():
         yield
         undo()
         yield from _until(lambda: game.state == "play", 60)
-        w, marks = game.w, {}
+        w, marks, one = game.w, {}, game.one
+
+        def noted():                    # (as it's taken: a frame that catches up takes several steps)
+            one()
+            if not game.w.sides[1].ai and game.w.t % 100 == 0:
+                marks[game.w.t] = game.w.mark()
+        game.one = noted
         seen["sides"] = [(s.people, s.team, s.ai) for s in w.sides]
         while not w.sides[1].ai and w.t < 1500:
-            if w.t % 100 == 0 and w.t:
-                marks[w.t] = w.mark()
             time.sleep(0.004)
             yield
         seen["marks"], seen["left"] = marks, (w.sides[1].ai, len(w.minds))
