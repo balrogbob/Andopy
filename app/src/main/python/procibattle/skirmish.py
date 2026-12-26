@@ -177,6 +177,9 @@ class Scene:
         """A system is entered (or a game starts in it)."""
         u = self.u
         self.space = u.systems[system].space()
+        self.space.turn(u.time)
+        self.towns = [p for p in u.spots(system) if p.kind == "town"]
+        self._spin()
         for m in list(self.movers.values()):
             self._let_go(m)
         self.movers, self.shots, self.pods, self.rocks = {}, [], [], []
@@ -193,6 +196,33 @@ class Scene:
         self.pilot = ds.Pilot(self.ship)
         self.hull = c.hull
         self._follow()
+
+    def _spin(self):
+        """Towns go round with their planets."""
+        for p in self.towns:
+            b = self.space.bodies[p.body + 1]
+            p.at = b.above(b.outside(p.way), p.has.get("high", 0.0))
+
+    def rest(self, seconds):
+        """Time goes by while you're docked, landed or asleep."""
+        while seconds > 0:
+            dt = min(5.0, seconds)
+            seconds -= dt
+            self.u.step(dt)
+            self.space.turn(dt)
+            if self.ship.landed or self.docked:
+                self.ship.carry(dt)
+        self._spin()
+
+    def set_down(self, body, way, high, tall):
+        """Your ship stands on the ground of a body (its index in the system), in a direction of its own axes, the
+        ground so high there: it's flown itself to where you called it."""
+        s, b = self.ship, self.space.bodies[body + 1]
+        s.at, s.vel, s.spin, s.stride = b.above(b.outside(way), high + tall), ZERO, ZERO, 0.0
+        s.sense()
+        s.q = ds.facing(ds.unit(ds.cross(s.n, (0.3, 1.0, 0.2))), s.n)
+        s.landed, self.landed, self.docked, self.u.you.place, self.u.ship.place = True, b.name, "", "", ""
+        self.u.you.at = s.at
 
     def new_ship(self):
         """You've taken another of your ships."""
@@ -406,10 +436,17 @@ class Scene:
         """dt seconds (up to a tenth), the universe's too."""
         u = self.u
         u.step(dt)
+        self.space.turn(dt)
+        self._spin()
         self._slow = getattr(self, "_slow", 1.0) + dt
         if self.docked:
             self.calm += dt
+            s = self.ship
+            if u.places[self.docked].kind == "town":
+                s.carry(dt)
             return
+        for s in [self.ship] + [m.ship for m in self.movers.values()]:  # everybody at once, before they look about
+            s.carry(dt)
         if self._slow >= 0.5:
             self._slow = 0.0
             self.near = sorted(u.spots(), key=lambda p: math.dist(p.at, self.ship.at))[:4]
@@ -427,7 +464,7 @@ class Scene:
         foes = [m for m in self.movers.values() if self._foe(m) and size(self.rel(m.ship.at)) < HOLD and m.quarry == 0]
         self.combat = max(0.0, self.combat - dt) if not foes else 6.0
         was = s.at
-        s.step(dt, busy=bool(foes), **want)
+        s.step(dt, busy=bool(foes), carry=False, **want)
         moved = self.space.look(was, s.at)
         self.moved = moved
         self._bumps(dt)
@@ -708,7 +745,14 @@ class Scene:
                 if m.id not in self.movers:
                     continue
             want = self._fly(m, d, p, far)
-            m.ship.step(d, **want)
+            if m.mode != "fight" and m.long < 200 and not self.docked:  # it keeps out of your way
+                v = sub(m.ship.vel, self.ship.vel)
+                t = max(0.0, min(5.0, -dot(p, v) / max(1.0, dot(v, v))))
+                by = add(p, v, t)
+                if size(by) < 60.0 + m.long + self.ship.spec["long"] and size(p) < 2500:
+                    off = unit(ds.qback(m.ship.q, by), (0.0, 1.0, 0.0))
+                    want = dict(want, thrust=(off[0], off[1], 0.0), stride=False)
+            m.ship.step(d, carry=False, **want)
             if m.ship.body is not None and m.ship.height < 60:
                 m.ship.at = m.ship.body.above(m.ship.n, 60.0)
             if m.mode == "fight":
@@ -869,8 +913,7 @@ class Scene:
                 x = s.spec["long"] * 0.2 * (1 if r.random() < 0.5 else -1)
                 self.shots.append(
                     Shot(add(p, ds.qturn(s.q, (x, 0.0, s.spec["long"] * 0.4))), add(mul(w, speed), s.vel), far / speed,
-                         hurt * spec[2] * (0.8 if m.quarry == 0 else 1.0 if m.side == "you" else 0.7), m.side, m.id,
-                         big, paint=m.side))
+                         hurt * spec[2] * k, m.side, m.id, big, paint=m.side))
                 self.events.append(("fire", p, s.spec["size"], m.id))
         if m.missiles > 0 and 1200 < d < 7000 and r.random() < dt * (0.03 if m.kind != "bomber" else 0.12):
             m.missiles -= 1
@@ -1201,9 +1244,10 @@ class Scene:
         if p.kind == "belt" or p.kind == "town" and what != "land":
             return self._near(p, 20000.0 if p.kind == "belt" else 12000.0)
         if p.kind == "town":
-            if s.height > 9000 or size(self.rel(p.at)) > 14000:
-                return pl.fly_to(add(p.at, self.space.near(p.at)[1], 6000.0), 400.0)
-            high = self.ground(s.body, s.body.inside(self.space.near(p.at)[1]))[0] if self.ground else 0.0
+            b, n, high = self.space.bodies[p.body + 1], *self.space.near(p.at)[1:]
+            if s.body is not b or s.height > high + 3500 or size(self.rel(p.at)) > 9000:
+                return pl.fly_to(add(p.at, n, 2200.0), 400.0)
+            high = self.ground(b, b.inside(n))[0] if self.ground else high
             return pl.set_down(self.auto[2] if len(self.auto) > 2 else p.at, high,
                                getattr(s, "tall", s.spec["long"] * 0.09 + 1.5))
         if what != "dock":

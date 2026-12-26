@@ -377,15 +377,18 @@ class Ship:
             return 0.0, "Too low"
         return min(self.spec["stride"], max(2000.0, (self.height - low * 0.9) / LEAN)), ""
 
-    def step(self, dt, thrust=(0.0, 0.0, 0.0), turn=(0.0, 0.0, 0.0), boost=False, stride=False, pace=None, busy=False):
+    def step(self, dt, thrust=(0.0, 0.0, 0.0), turn=(0.0, 0.0, 0.0), boost=False, stride=False, pace=None, busy=False,
+             carry=True):
         """dt seconds go by. thrust: right, up and ahead, -1 to 1: with flight assist what share of its `fast` speed to
         have, without it how hard to push. turn: nose up, right and roll to the right, -1 to 1. pace: (m/s, the chart's
         axes) keep the speed against this instead of standing still (a station, a ship to land on). busy: the
-        stride drive's being held down by somebody."""
+        stride drive's being held down by somebody. carry: False if carry() has turned it with its planet already."""
         s = self.spec
         self.sense()
         b, n, h = self.body, self.n, self.height
-        self._carry(b, h, dt)
+        if carry:
+            self._carry(b, h, dt)
+            n = self.n
         thrust = tuple(max(-1.0, min(1.0, t)) for t in thrust)
         turn = tuple(max(-1.0, min(1.0, t)) for t in turn)
         if self.landed:
@@ -453,6 +456,11 @@ class Ship:
                 self.stride = 0.0
         self.at = self.space.move(self.at, mul(self.moving, dt))
         self.sense()
+
+    def carry(self, dt):
+        """Turn with the planet, as step() does: for a game that turns planets first, then lets everybody look about."""
+        self.sense()
+        self._carry(self.body, self.height, dt)
 
     def _carry(self, b, h, dt):
         """Near the ground everything goes round with the planet."""
