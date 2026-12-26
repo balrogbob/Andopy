@@ -5734,7 +5734,7 @@ def test_cosmos_rules():
             cosmos.check(s, u) == [] and cosmos.progress(u, s)[0] < cosmos.progress(u, s)[1]
             for s, u in zip(st["voyages"], us)), [cosmos.check(s, u) for s, u in zip(st["voyages"], us)])
         check("cosmos: the peoples have the game's names", universe.FACTIONS["engine"]["name"] == "The Sextons")
-        lamps, boots, jobs, war, own = st["voyages"]
+        lamps, boots, jobs, war, cup, own = st["voyages"]
         check("cosmos: words for them", [cosmos.words(s) for s in (lamps, jobs, war, own)]
               == ["A story in 6 steps", "Do 4 jobs", "See off 6 ships", "Live there as you like"])
         us[2].you.tally["jobs"] = 3
@@ -5795,6 +5795,58 @@ def test_cosmos_rules():
         "goal should", "name of its own", "elves", "Bo should")), bad)
 
 
+def test_cosmos_features():
+    """What a voyage leaves out, the steps that need it, a cyber city by hand, and what scripts hear."""
+    from andopy_gui.maker import cosmos, cosmos_play, cosmos_tale
+    from procibattle import features
+    base = proj.cosmos_settings({})["voyages"][0]
+    told = lambda steps=(), **kw: dict(base, story=list(steps) or [cosmos.step("leave")], **kw)  # noqa: E731
+    bare = told(off=list(features.FEATURES), seed=3)
+    u = cosmos.make(bare)
+    check("cosmos: a voyage with none of it can be made", cosmos.check(bare, u) == [] and not u.cities()
+          and not any(u.allows(k) for k in features.FEATURES), cosmos.check(bare, u))
+    needs = {k: v for k, v in cosmos.NEEDS.items() if k in cosmos.STEPS}
+    for what, need in needs.items():
+        got = cosmos.problems(told([cosmos.step(what)], off=[need]))
+        check(f"cosmos: {what} can't be asked for without {need}", any("left out" in q for q in got), got)
+    check("cosmos: nor can a goal", any("left out" in q for q in cosmos.problems(dict(
+        base, goal="races", count=2, off=["racing"]))))
+    for what, spec in {"no feature": told(off=["elves"]), "no setting": told(cyber={"elves": 1})}.items():
+        check(f"cosmos: {what} called that", any(what in q for q in cosmos.problems(spec)), cosmos.problems(spec))
+    town = {"name": "A", "at": [0, 0], "owner": "league", "stations": [{"kind": "port"}], "belts": [],
+            "worlds": [{"kind": "terran", "towns": ["Till"]}]}
+    spec = told([cosmos.step("city"), cosmos.step("visit", goal=["visit", "@city", 1])], systems=[town])
+    got = cosmos.check(spec)
+    check("cosmos: it says there's no city by hand", len(got) == 2, got)
+    town["worlds"][0]["city"] = "Lampblack"
+    u = cosmos.make(spec)
+    check("cosmos: and there is, once it's asked for", cosmos.check(spec, u) == [] and [p.name for p in u.cities()]
+          == ["Lampblack"], cosmos.check(spec, u))
+    check("cosmos: a story knows every step", set(cosmos.STEPS) == set(cosmos_tale.WHAT))
+    check("cosmos: the new goals are counted", [cosmos.progress(u, dict(base, goal=g, count=2)) for g in (
+        "races", "pets", "stations", "territory")] == [(0, 2)] * 4)
+    calls = []
+
+    class Scripts:
+        def call(self, name, *a):
+            calls.append((name, *a[1:]))
+
+    game = cosmos_play.Voyages.__new__(cosmos_play.Voyages)
+    game.u, game.scripts, game.heard = u, Scripts(), []
+    game.happened = lambda *a: None
+    u.heard = lambda what, which, n: game.heard.append((what, which))
+    u.note("tame", "x")
+    u.note("city", u.cities()[0].id)
+    u.note("annex", "0")
+    u.note("sleep")
+    game._noted()
+    check("cosmos: scripts hear of it, by name", [c for c in calls if c[0] != "on_note"] == [
+        ("on_tamed",), ("on_city", "Lampblack"), ("on_annexed", "A")] and calls[-1] == ("on_note", "sleep", "")
+        and game.heard == [], calls)
+    game.allow("racing", False)
+    check("cosmos: and leave things out later", not u.allows("racing"))
+
+
 def _made_there(game, most=1500):
     """Lets the space game's models and ground be made, for so many looks at the most."""
     pic = game.helm.pic
@@ -5813,7 +5865,7 @@ def test_cosmos_play():
         seen["title"] = game.state
         game.slot.clear()
         game.light = True
-        seen["locked"] = [game.unlocked(k) for k in range(5)]
+        seen["locked"] = [game.unlocked(k) for k in range(6)]
         game.go(0)
 
     def ready(view, g):
@@ -5897,7 +5949,7 @@ def test_cosmos_play():
     if os.environ.get("ANDOPY_TEST_VERBOSE"):
         print(seen, r.error)
     check("cosmos: it opens on its title, the first voyage open", seen.get("title") == "title"
-          and seen.get("locked") == [True] + [False] * 4, seen)
+          and seen.get("locked") == [True] + [False] * 5, seen)
     check("cosmos: it begins in the harbour, as the plan has it", seen.get("docked") == (
         "Lamp Harbour", True, "Short Wick", "Cast off"), seen)
     check("cosmos: Tab opens the pages, and Esc shuts them, and not into the menu", seen.get("pages")
@@ -5991,6 +6043,9 @@ def test_editor_cosmos():
             yield
         for spec["goal"] in cosmos.GOALS:
             yield
+        off, spec["off"] = spec["off"], ["cyber", "cities"]
+        yield
+        spec["off"] = off
         spec["goal"], spec["count"], d.at_step, d.picked = "story", 0, 0, 1
         spec["story"][:] = story
         ed.tab = "Game"
@@ -6018,7 +6073,7 @@ def test_editor_cosmos():
         ed = g["app"].editor
         d = ed.map_side
         seen["back"], seen["valid"] = ed.game is None and ed.region.enabled, proj.validate(ed.project.data)
-        d.sel = 4
+        d.sel = 5
         d.chosen()
         made(d)
         seen["made"] = d.spec["systems"] is None and len(d.systems())
@@ -6032,10 +6087,10 @@ def test_editor_cosmos():
         made(d)
         seen["hand"] = len(d.spec["systems"]), d.spec["systems"][2]["name"] == name, d.wrong, cosmos.problems(d.spec)
 
-    script = {5: [start], 15: [draw], 66: [play], 70: [playing], 80: [stop], 90: [back], 100: [touched]}
-    script.update({k: [panel] for k in range(18, 60)})
-    r = harness.run(program("edit_cosmos.py", EDIT % {"games": os.path.join(WORK, "games_cosmos")}), frames=120,
-                    size=(1000, 620), save={63: shot("maker_cosmos_edit.png"), 114: shot("maker_cosmos_edit2.png")},
+    script = {5: [start], 15: [draw], 106: [play], 110: [playing], 120: [stop], 130: [back], 140: [touched]}
+    script.update({k: [panel] for k in range(18, 100)})
+    r = harness.run(program("edit_cosmos.py", EDIT % {"games": os.path.join(WORK, "games_cosmos")}), frames=160,
+                    size=(1000, 620), save={103: shot("maker_cosmos_edit.png"), 154: shot("maker_cosmos_edit2.png")},
                     script=script)
     universe.adjust()
     if os.environ.get("ANDOPY_TEST_VERBOSE"):
@@ -6913,7 +6968,8 @@ def test_planet_view():
     was = 0.0
     for k, (h, angle, _, patches, over, asked, sun) in enumerate(seen["all"]):
         a = np.asarray(pngio.read_png(shots[k + 1]), float)[:, :, :3]
-        check(f"planet {h:g}: far and near", [round(v[1]) for v in asked] == [4000000, 3000, 120], asked)
+        check(f"planet {h:g}: far and near", [round(v[1]) for v in asked] == [400000000, 3060, 122] and all(
+            a[0] < b[1] for a, b in zip(asked, asked[1:])), asked)  # (each laps over the next, or there'd be a gap)
         if h > 1e6:                                    # a ball in the middle: as wide as its angle says
             want = px * math.tan(angle)
             r = np.hypot(*np.meshgrid(np.arange(320) - 159.5, np.arange(240) - 119.5))

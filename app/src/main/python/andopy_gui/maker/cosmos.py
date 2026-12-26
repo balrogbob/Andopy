@@ -11,8 +11,10 @@ its own to live in with a story to it, or something to get done, or nothing at a
 A voyage's goal is one of GOALS: "story" (its steps, one after another: STEPS says what each may ask for), "money",
 "jobs", "kills", "systems", "species", "landmarks", "ships" (so many), or "free" (no end to it). limit is the minutes
 there are (0: as long as it takes) and par the minutes for three stars (0: by the goal), twice as many for two. It
-begins at the "ship"'s controls or on "foot", in the first system. systems is the galaxy laid out by hand (None: made
-from the seed, size systems of it), links the gates in it; see procibattle.universe's PLAN, SYSTEM, WORLD and STATION.
+begins at the "ship"'s controls or on "foot", in the first system. off is what it does without, of
+procibattle.features.FEATURES (cities, racing, mechs...), and cyber changes to procibattle.cybernetics.SETTINGS.
+systems is the galaxy laid out by hand (None: made from the seed, size systems of it), links the gates in it; see
+procibattle.universe's PLAN, SYSTEM, WORLD and STATION.
 
 A step of a story: {"title", "who", "say", "text", "goal": [what, which, how many], "pay", "foes", "gift"}. foes, for a
 goal of "foes": [[ships], what they're called, whose they are]. gift: {"money": 500, "items": {"filter": 1}}, given as
@@ -23,26 +25,30 @@ import json
 
 from andopy_gui.maker import cosmos_tale
 from andopy_gui.maker import project as proj
+from procibattle import crew, cybernetics, designing, features, founding, mechs
 from procibattle import outland as O
+from procibattle import raceways
 from procibattle import universe as U
 from procibattle import voices
 
 GOALS = {
     "story": "Follow a story", "money": "Have so many credits", "jobs": "Do so many jobs",
     "kills": "See off so many ships", "systems": "See so many systems", "species": "Find so many kinds of creature",
-    "landmarks": "Come upon so many landmarks", "ships": "Own so many ships", "free": "Live there: there's no end to it"
+    "landmarks": "Come upon so many landmarks", "ships": "Own so many ships", "races": "Win so many races",
+    "pets": "Tame so many creatures", "stations": "Own so many stations", "territory": "Hold so many systems",
+    "free": "Live there: there's no end to it"
 }
 COUNTS = {
     "story": 0, "money": 25000, "jobs": 5, "kills": 10, "systems": 5, "species": 6, "landmarks": 5, "ships": 3,
-    "free": 0
+    "races": 3, "pets": 3, "stations": 2, "territory": 2, "free": 0
 }  # what a new goal asks for
 MOST = {
     "story": 0, "money": 10**9, "jobs": 200, "kills": 500, "systems": U.MOST_SYSTEMS, "species": 60, "landmarks": 200,
-    "ships": 40, "free": 0
+    "ships": 40, "races": 100, "pets": 60, "stations": 40, "territory": U.MOST_SYSTEMS, "free": 0
 }
 PARS = {
     "story": 45, "money": 40, "jobs": 45, "kills": 30, "systems": 40, "species": 30, "landmarks": 40, "ships": 60,
-    "free": 0
+    "races": 30, "pets": 30, "stations": 90, "territory": 150, "free": 0
 }
 MOST_TIME, MOST_STEPS = 6000, 60  # minutes; steps of a story
 BEGIN = {"ship": "At the controls, in harbour", "foot": "On foot, in a town"}
@@ -52,9 +58,28 @@ STEPS = {
     "find": "Come upon things adrift", "mine": "Cut ore out of asteroids", "foes": "See off who the step sends",
     "kill": "See off ships", "system": "Go to another system", "ship": "Buy a ship", "work": "Buy a factory",
     "bring": "Bring goods to where you were", "gather": "Collect on foot", "lore": "Read old stones",
-    "landmark": "Come upon landmarks", "build": "Put up a base"
+    "landmark": "Come upon landmarks", "build": "Put up a base", "clear": "Clear a camp or a nest out",
+    "craft": "Make something", "tame": "Tame a creature", "cave": "Go down into a cave", "dig": "Dig",
+    "hire": "Hire crew", "research": "Finish some research", "claim": "Take a ship that was somebody's",
+    "seize": "Take a station by storm", "built": "Build a station", "mech": "Have a mech or a tank of your own",
+    "steal": "Drive off in somebody's mech", "raised": "Put up a work with a builder", "race": "Finish a race",
+    "won_race": "Win a race", "city": "See a cyber city", "friend": "See a city person's story through",
+    "augment": "Have a machine put in you", "prototype": "Have a prototype ship",
+    "genome": "Find what Genome Corp lost",
+    "rebuilt": "Make a wreck whole, in a ship's dock", "realm": "Declare a people of your own",
+    "annex": "Take a system for your people", "ally": "Make an alliance", "stronghold": "Make a base of a colossus"
 }
-PLAN = ("systems", "links", "money", "ships", "ship", "fit", "cargo", "pack", "likes", "wars", "politics", "danger")
+NEEDS = {  # the feature a step is about: it can't be done where that's left out
+    "tame": "taming", "cave": "caves", "dig": "caves", "research": "research", "seize": "boarding",
+    "built": "building", "mech": "mechs", "steal": "mechs", "raised": "mechs", "race": "racing", "won_race": "racing",
+    "city": "cities", "friend": "cities", "augment": "cyber", "prototype": "prototypes", "genome": "genome",
+    "rebuilt": "works", "realm": "realm", "annex": "realm", "ally": "realm", "stronghold": "giants", "build": "bases",
+    "stations": "building", "territory": "realm", "pets": "taming", "races": "racing"
+}
+ON_FOOT = ("gather", "lore", "landmark", "build", "clear", "tame", "cave", "dig", "steal", "raised")
+ONCE = ("leave", "visit", "scan", "system", "ship", "work", "realm", "annex")  # these are done once: n is 1
+PLAN = ("systems", "links", "money", "ships", "ship", "fit", "cargo", "pack", "likes", "wars", "politics", "danger",
+        "off", "cyber")
 WINGS = {
     "One pilot": ["interceptor"], "A pair": ["fighter", "interceptor"],
     "Three": ["fighter", "interceptor", "interceptor"], "A gunboat and two": ["corvette", "fighter", "fighter"],
@@ -105,7 +130,9 @@ def progress(u, spec):
     return {
         "money": int(u.you.money), "jobs": t.get("jobs", 0), "kills": t.get("kill", 0),
         "systems": sum(s.seen for s in u.systems), "species": t.get("species", 0), "landmarks": t.get("site", 0),
-        "ships": len(u.you.ships)
+        "ships": len(u.you.ships), "races": t.get("won_race", 0), "pets": t.get("tame", 0),
+        "stations": sum(p.owner == "you" and p.dock for p in u.places.values()),
+        "territory": sum(s.owner == "you" for s in u.systems)
     }[goal], n
 
 
@@ -116,7 +143,9 @@ def words(spec):
         "story": f"A story in {len(spec['story'])} step{'s' * (len(spec['story']) != 1)}",
         "money": f"Have {n:,} credits".replace(",", " "), "jobs": f"Do {n} job{s}", "kills": f"See off {n} ship{s}",
         "systems": f"See {n} system{s}", "species": f"Find {n} kind{s} of creature",
-        "landmarks": f"Come upon {n} landmark{s}", "ships": f"Own {n} ship{s}", "free": "Live there as you like"
+        "landmarks": f"Come upon {n} landmark{s}", "ships": f"Own {n} ship{s}",
+        "races": f"Win {n} race{s}", "pets": f"Tame {n} creature{s}", "stations": f"Own {n} station{s}",
+        "territory": f"Hold {n} system{s}", "free": "Live there as you like"
     }[spec["goal"]]
 
 
@@ -131,7 +160,8 @@ def short(u, spec):
     left = f", {max(0, int(spec['limit'] - minutes(u) + 0.99))} min left" if spec["limit"] else ""
     if spec["goal"] in ("story", "free"):
         return left[2:].capitalize()
-    what = {"money": "credits", "kills": "seen off", "species": "kinds"}.get(spec["goal"], spec["goal"])
+    what = {"money": "credits", "kills": "seen off", "species": "kinds", "races": "races won",
+            "pets": "tamed", "territory": "systems"}.get(spec["goal"], spec["goal"])
     return f"{min(got, n):,} of {n:,} {what}".replace(",", " ") + left
 
 
@@ -150,6 +180,7 @@ def choices(what, u=None):
     people = [(f, U.FACTIONS[f]["name"]) for f in U.PEOPLES if u is None or f in u.capital]
     if what == "visit":
         out = [("@near", "The nearest harbour"), ("@town", "The nearest town")]
+        out += [("@race", "The nearest with racing"), ("@city", "The nearest cyber city")]
         out += [(f"@people:{f}", f"A harbour of {n}") for f, n in people]
         return out + [(p.name, f"{p.name} ({u.systems[p.system].name})") for p in u.places.values()
                       if p.dock or p.kind == "town"] if u else out
@@ -174,7 +205,30 @@ def choices(what, u=None):
         return [("", "Any")] + [(k, U.work_name(k)) for k in U.WORKS]
     if what == "build":
         return [("", "Anything")] + [(k, v[0]) for k, v in O.PIECES.items()]
+    if what in MORE:
+        return MORE[what]()
+    if what == "annex":
+        return [("", "Any")] + [(s.name, s.name) for s in (u.systems if u else ())]
     return [("", "")]
+
+
+MORE = {
+    "craft": lambda: [("", "Anything")] + [(k, O.ITEMS[k][0]) for k in O.RECIPES],
+    "hire": lambda: [("", "Anybody")] + [(k, v[0]) for k, v in crew.JOBS.items()],
+    "research": lambda: [("", "Anything")] + [(k, v[0]) for k, v in designing.TECHS.items()],
+    "claim": lambda: [("", "Any")] + [(k, k.capitalize()) for k in U.SHIPS],
+    "seize": lambda: [("", "Any")] + [(k, k.capitalize()) for k in U.STATIONS],
+    "built": lambda: [("", "Any")] + [(k, k.capitalize()) for k in founding.PLANS if k != "genome"],
+    "mech": lambda: [("", "Any")] + [(k, k.capitalize()) for k in mechs.KINDS],
+    "steal": lambda: [("", "Any")] + [(k, k.capitalize()) for k in ("light", "heavy", "tank")],
+    "raised": lambda: [("", "Any")] + [(k, v[0]) for k, v in mechs.WORKS.items()],
+    "race": lambda: [("", "Any")] + list(raceways.TITLES.items()),
+    "won_race": lambda: [("", "In any league")] + [(str(i), v[0]) for i, v in enumerate(raceways.LEAGUES)],
+    "augment": lambda: [("", "Any")] + [(k, v[0]) for k, v in cybernetics.SLOTS.items()],
+    "genome": lambda: [("", "Any of it"), ("mech", "The mech"), ("ship", "A ship"), ("car", "The car"),
+                       ("station", "The station")],
+    "ally": lambda: [("", "Anybody")] + [(f, U.FACTIONS[f]["name"]) for f in U.PEOPLES if f != "reavers"],
+}
 
 
 GATHER = ("stone", "ore", "silica", "ice", "timber", "fibre", "resin", "crystal", "scrap", "meat", "pelt")
@@ -208,6 +262,11 @@ def problems(spec):
     out += U.problems(plan(spec))
     if goal == "story" and not spec["story"]:
         out.append("the story has no steps yet")
+    off = spec["off"] if isinstance(spec["off"], (list, tuple)) else ()
+    asked = [(f"step {i + 1}", s["goal"][0]) for i, s in enumerate(spec["story"]) if s.get("goal")
+             and goal == "story"] + [("its goal", goal)]
+    out += [f"{who}: {features.FEATURES[NEEDS[what]][0].lower()} {'are' if NEEDS[what][-1] == 's' else 'is'} left out "
+            "of this voyage" for who, what in asked if NEEDS.get(what) in off]
     if len(spec["story"]) > MOST_STEPS:
         out.append(f"a story has at most {MOST_STEPS} steps")
     for i, s in enumerate(spec["story"]):
@@ -226,7 +285,7 @@ def _step_wrong(s):
     out = [] if s["title"] else ["it needs a title"]
     if isinstance(n, bool) or not isinstance(n, (int, float)) or not 1 <= n <= 1000:
         out.append("how many should be 1 to 1000")
-    if what not in ("visit", "scan", "system") and which not in {k for k, _ in choices(what)}:
+    if what not in ("visit", "scan", "system", "annex") and which not in {k for k, _ in choices(what)}:
         out.append(f"there's nothing called {which!r} to {what}")
     if what == "foes":
         try:
@@ -260,25 +319,59 @@ def check(spec, u=None):
     goal, n = spec["goal"], int(spec["count"])
     if goal == "systems" and n > len(u.systems):
         out.append(f"there are only {len(u.systems)} systems")
-    if goal in ("species", "landmarks") and not solid:
+    if goal in ("species", "landmarks", "pets") and not solid:
         out.append("there's no world to walk on")
+    if goal == "races" and not _raced(u):
+        out.append("nobody races anywhere here")
+    if goal == "territory" and n > len(u.systems):
+        out.append(f"there are only {len(u.systems)} systems")
     belts = {g for p in u.places.values() if p.kind == "belt" for g in p.has}
     t = cosmos_tale.Tale(tale(spec))
     for i, s in enumerate(spec["story"] if goal == "story" else ()):
         what, which, _ = s["goal"]
         why = ""
-        if what in ("visit", "scan", "system") and t.find(u, what, which) is None:
-            why = f"there's nowhere to {'go' if what != 'scan' else 'look at'} called {which!r}" if which[:1] != "@" \
-                else "there's nowhere like that"
+        if what in ("visit", "scan", "system") or what == "annex" and which:
+            if t.find(u, "system" if what == "annex" else what, which) is None:
+                why = f"there's nowhere to {'go' if what != 'scan' else 'look at'} called {which!r}" \
+                    if which[:1] != "@" else "there's nowhere like that"
         elif what == "mine" and which not in belts:
             why = f"no belt has any {U.GOODS[which][0].lower()}"
-        elif what in ("gather", "lore", "landmark", "build") and not solid:
+        elif what in ON_FOOT and not solid:
             why = "there's no world to walk on"
         elif what == "kill" and which not in ("", "reavers") and which not in u.capital:
             why = f"nobody of {U.FACTIONS[which]['name']} is about"
+        elif what in ("city", "friend") and not u.cities():
+            why = "there's no cyber city"
+        elif what in ("race", "won_race") and not _raced(u, which if what == "race" else ""):
+            why = "nobody races like that here" if what == "race" and which else "nobody races anywhere here"
+        elif what == "augment" and not (u.cities() or u.alleys):
+            why = "there's nobody to do it"
+        elif what == "genome" and not _lost(u, which):
+            why = "there's nowhere for it to be hidden"
+        elif what == "seize" and not any(p.dock and which in ("", p.kind) and p.owner != "you"
+                                         for p in u.places.values()):
+            why = "there's no such station to take"
+        elif what == "ally" and which and which not in u.capital:
+            why = f"nobody of {U.FACTIONS[which]['name']} is about"
+        elif what in ("mech", "prototype") and not any(p.kind in ("yard", "citadel") or p.kind == "town"
+                                                       and what == "mech" for p in u.places.values()):
+            why = "there's nobody to sell one"
         if why:
             out.append(f"step {i + 1}: {why}")
     return out
+
+
+def _raced(u, kind=""):
+    """Whether there's a race to be had somewhere."""
+    return any(kind in ("", w["kind"]) for p in u.places.values() for w in u.raceways(p))
+
+
+def _lost(u, which):
+    """Whether what Genome Corp lost is there to be found."""
+    adrift = [k for k, *_ in u.strays()]
+    return which in ("", "mech") and u.vault_at() is not None or which in ("", "ship") and any(
+        "!genome" in k for k in adrift) or which in ("", "car") and "spacecar" in adrift or which in (
+            "", "station") and "genome" in adrift
 
 
 def by_hand(spec, u=None):

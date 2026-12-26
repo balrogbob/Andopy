@@ -15,7 +15,7 @@ to take it back, others may start a war of their own, and wars are ended with mo
 Universe has all of it, from Realms. It's kept in you.more["realm"]: name, colour, style, tax, fleets, aim, mood (how
 each system feels about you, 0 to 1), since (when each war began), offers (who'd make peace, and until when), allies.
 """
-from . import deepspace as ds
+from . import deepspace as ds, features
 
 COLOURS = [(0.55, 0.95, 0.66), (0.25, 0.75, 0.95), (0.98, 0.62, 0.70), (0.95, 0.90, 0.40), (0.72, 0.62, 0.98),
            (0.98, 0.55, 0.20), (0.30, 0.85, 0.70), (0.88, 0.88, 0.92)]
@@ -53,6 +53,8 @@ class Realms:
     def may_declare(self):
         if self.realm:
             return "You've a people already"
+        if not self.allows("realm"):
+            return features.SAYS["realm"]
         return "" if self.held_places() else "You need a station of your own first"
 
     def declare(self, name, colour=None, style="league"):

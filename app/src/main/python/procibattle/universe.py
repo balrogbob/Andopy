@@ -34,7 +34,7 @@ from dataclasses import asdict, dataclass, field
 from . import (arcology, bailing, boarding, colossus, crew, deepspace as ds, designing, emporium, fleets, founding,
                genome,
                genomeships, holdings, lodgings, mechs, prototypes, realm, strongholds, workships)
-from . import cybernetics, raceways, robots
+from . import cybernetics, features, raceways, robots
 from .names import Names
 
 # what's bought and sold: name, usual price a tonne, and what sort of thing it is
@@ -178,16 +178,19 @@ BELTS = ("ore", "copper", "nickel", "silica", "ice", "rock")
 MOST_SYSTEMS, MOST_WORLDS, MOST_STATIONS, MOST_TOWNS, MOST_MOONS = 40, 7, 8, 5, 3
 # what a universe may be told of how it begins. A system, world or station by hand has these, and whatever is None or
 # "" is made up. You begin in the first system. A people's capital is a system of theirs that says it is, or else their
-# first. Links are pairs of systems with a gate between them.
+# first. Links are pairs of systems with a gate between them. off: what this game does without (procibattle.features).
+# cyber: changes to cybernetics.SETTINGS.
 PLAN = {
     "systems": None, "links": [], "money": 6000, "ships": ["shuttle"], "ship": "Second Wind", "fit": {}, "cargo": {},
-    "pack": {}, "likes": {}, "wars": [], "politics": True, "danger": 1.0, "cities": True
+    "pack": {}, "likes": {}, "wars": [], "politics": True, "danger": 1.0, "off": [],
+    "cyber": {}
 }
 SYSTEM = {
     "name": "", "at": [0.0, 0.0], "owner": "league", "star": "", "danger": None, "worlds": None, "stations": None,
     "belts": None, "capital": False
 }
-WORLD = {"name": "", "kind": "terran", "moons": [], "towns": []}  # moons: their kinds; towns: their names ("": any)
+WORLD = {"name": "", "kind": "terran", "moons": [], "towns": [], "city": None}  # moons: their kinds; towns: their
+# names ("": any); city: a cyber city's (None: there's none)
 STATION = {"name": "", "kind": "port", "world": 0, "makes": []}  # world: which it goes round; makes: a factory's goods
 WERE = deepcopy(FACTIONS)  # (as they are without adjust)
 YOURS = deepcopy(FACTIONS["you"])  # (and yours, before you've named them: procibattle.realm)
@@ -230,6 +233,7 @@ def problems(plan):
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not a <= v <= b:
             out.append(f"{what} should be {a} to {b}")
 
+    out += features.problems(p["off"]) + cybernetics.problems(p["cyber"])
     number("money", p["money"], 0, 10**10)
     number("danger", p["danger"], 0, 3)
     if not p["ships"]:
@@ -279,8 +283,10 @@ def problems(plan):
                 one_of(f"{at}: a moon", m, tuple(AIR))
             if len(w["moons"]) > MOST_MOONS or len(w["towns"]) > MOST_TOWNS:
                 out.append(f"{at}: a world has at most {MOST_MOONS} moons and {MOST_TOWNS} towns")
-            if w["towns"] and "giant" in w["kind"]:
+            if (w["towns"] or w["city"] is not None) and "giant" in w["kind"]:
                 out.append(f"{at}: there's nothing to build a town on, on a giant")
+            if w["city"] is not None and "cities" in p["off"]:
+                out.append(f"{at}: it has a cyber city, and they're left out of this game")
         for q in s["stations"] or ():
             q = {**STATION, **q}
             one_of(f"{at}: a station", q["kind"], STATIONS)
@@ -322,7 +328,7 @@ def layout(u):
         for i, b in enumerate(s.bodies):
             if b["moon"] < 0:
                 which[i] = len(worlds)
-                worlds.append(dict(name=b["name"], kind=b["kind"], moons=[], towns=[]))
+                worlds.append(dict(name=b["name"], kind=b["kind"], moons=[], towns=[], city=None))
             else:
                 which[i] = which[b["moon"]]
                 worlds[which[i]]["moons"].append(b["kind"])
@@ -333,7 +339,11 @@ def layout(u):
                 if p.kind == "factory":
                     stations[-1]["makes"] = [w[0][5:] for w in p.works]
             elif p.kind == "town" and s.bodies[p.body]["moon"] < 0:
-                worlds[which[p.body]]["towns"].append(p.name)
+                w = worlds[which[p.body]]
+                if p.has.get("city") and w["city"] is None:
+                    w["city"] = p.name
+                elif len(w["towns"]) < MOST_TOWNS:
+                    w["towns"].append(p.name)
             elif p.kind == "belt" and p.body < 0:
                 belts.append(max(p.has, key=p.has.get))
         systems.append(dict(name=s.name, at=[round(v, 3) for v in s.xy], owner=s.owner, star=s.star,
@@ -587,9 +597,10 @@ class You:
 class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                designing.Designers, prototypes.Provers, realm.Realms, holdings.Holdings, mechs.Machines,
                genomeships.Lineage, workships.Workers, strongholds.Founded, arcology.Arcologies, emporium.Emporia,
-               lodgings.Lodgings, cybernetics.Surgeons, robots.Robots, raceways.Racing):
+               lodgings.Lodgings, cybernetics.Surgeons, robots.Robots, raceways.Racing, features.Switches):
     """See the module doc. size: how many systems."""
     _watched = 0.0
+    heard = None  # a game's own: called with whatever's noted, (kind, key, how many)
 
     def __init__(self, seed=0, size=14, name="Captain", start="league", plan=None):
         plan = {**PLAN, **(plan or {})}
@@ -619,6 +630,9 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                      for p in home if test(p)))
         self.you = You(name=name, place=port, likes={f: 0.0 for f in sides})
         self._wear()
+        cybernetics.settings(self).update(plan["cyber"])
+        for what in plan["off"]:
+            self.turn(what, False)
         self.you.likes.update({start: 0.15, "reavers": -1.0, "engine": -0.2 if start != "engine" else 0.15})
         for k, v in plan["likes"].items():
             self.you.likes[k] = float(v)
@@ -640,8 +654,13 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         self._know(0)
         for _ in range(len(self.systems) * 9):
             self._crew()
-        if plan["cities"] and self.grows:
+        if self.allows("cities") and self.grows:
             self._raise_cities()
+        for s, h in zip(self.systems, plan["systems"] or ()):  # (or those you said)
+            tops = [i for i, b in enumerate(s.bodies) if b["moon"] < 0]
+            for i, w in zip(tops, h.get("worlds") or ()):
+                if w.get("city") is not None:
+                    self.raise_city(s, i, name=w["city"])
         for _ in range(30):  # (so that there's traffic about from the start)
             self._agents(20.0)
             self.time += 20.0
@@ -1238,7 +1257,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                                   ["destroyer", "destroyer", "frigate", "corvette", "corvette"],
                                   ["dreadnought", "destroyer", "frigate", "frigate", "gunship"]] +
                                  [["bearer", "colossus", "destroyer", "frigate", "fighter", "fighter"]] *
-                                 (2 if any(self.at_war(s.owner, f) for f in PEOPLES) else 1)), yard.id, plan=home)
+                                 (0 if not self.allows("giants") else
+                                  2 if any(self.at_war(s.owner, f) for f in PEOPLES) else 1)), yard.id, plan=home)
             if len(self.agents) > was:  # (built somewhere, out of something)
                 yard = next((p for p in self.places.values() if p.kind == "yard" and p.owner == s.owner), None)
                 for g, n in build_cost(next(reversed(self.agents.values())).kind).items() if yard else ():
@@ -1252,7 +1272,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                     "raid", "reavers",
                     r.choice([["interceptor", "interceptor"], ["fighter", "interceptor"], ["corvette", "fighter"],
                               ["fighter", "fighter", "bomber"], ["gunship", "fighter", "fighter"]] +
-                             [[workships.POCKET]] * (s.danger > 0.5)),
+                             [[workships.POCKET]] * (s.danger > 0.5 and self.allows("works"))),
                     r.choice(spots).id, plan={"home": s.id})
 
     def _send(self, a, place):
@@ -1683,9 +1703,9 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         low = {"constructor": 0.3}  # (it isn't a warship)
         rare = self.prototype_for_sale(p)
         only = [("marauder", SHIPS["marauder"][1])] if self.marauder_at() is p else []
-        if p.kind == "yard" and v >= 0.3 and p.owner in PEOPLES:  # (each people sells its own)
+        if p.kind == "yard" and v >= 0.3 and p.owner in PEOPLES and self.allows("giants"):  # (each its own)
             only += [(k, SHIPS[k][1] * (1.0 - 0.08 * v)) for k in ("bearer", "colossus")]
-        if p.kind == "yard":  # (and what it works with)
+        if p.kind == "yard" and self.allows("works"):  # (and what it works with)
             theirs = workships.WORKS.get(p.owner, ())
             only += [(k, SHIPS[k][1] * (1.0 - 0.08 * max(0.0, v))) for k in dict.fromkeys((*theirs, workships.POCKET))
                      if k not in list(SHIPS) and v >= need[ds.CLASSES[k]["size"]] - 0.1]
@@ -1696,7 +1716,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
     def marauder_at(self):
         """The port or yard where the Marauder is for sale: her owner's own business, so it's nobody's stock. None while
         she's yours."""
-        if any(c.kind == "marauder" for c in self.you.ships):
+        if any(c.kind == "marauder" for c in self.you.ships) or not self.allows("marauder"):
             return None
         some = [p for p in self.places.values() if p.kind in ("port", "yard") and p.owner not in ("you", "reavers")]
         n = self.you.more.get("marauders", 0)  # (when she's lost, she turns up somewhere else)
@@ -1779,7 +1799,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
 
     def sells_drones(self, p):
         """Whether drones can be bought and sold at a place."""
-        return p is not None and p.dock and self.regard(p.owner) >= -0.1
+        return p is not None and p.dock and self.regard(p.owner) >= -0.1 and self.allows("drones")
 
     def buy_drone(self, kind, c=None):
         """A drone for a ship docked where you are (yours, or another of yours), if she has a bay for it."""
@@ -2159,6 +2179,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         if kind in designing.KNOWING and hasattr(self, "you"):
             self.you.lore += designing.KNOWING[kind]
         t[kind] = t.get(kind, 0) + n
+        if self.heard is not None:
+            self.heard(kind, key, n)
         out = []
         if not hasattr(self, "you"):
             return out
@@ -2274,7 +2296,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
             u.you.designs = u.first_designs(u.you.ships[0].style if u.you.ships else "league")
         if d.get("v", 1) < 2:
             u._more_goods()
-        if "cities" not in u.you.more and u.grows and len(u.systems) >= 4:  # (from before there were any)
+        if "cities" not in u.you.more and u.allows("cities") and u.grows and len(u.systems) >= 4:  # (from before)
             u._raise_cities()
         return u
 

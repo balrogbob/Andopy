@@ -5079,7 +5079,8 @@ def test_banner_room():
         yield "muster.png"
         game.bring()
         yield
-        seen["waits"] = game.state
+        # (it waits, unless the friend, a program of its own, was quicker and has chosen already)
+        seen["waits"] = game.state == ("muster" if sum(map(bool, game.bands.values())) < 2 else "loading")
         yield from _until(lambda: game.state == "fight", 60)
         _frail(game)
         seen["began"], seen["side"] = _battle_mark(game), game.our
@@ -5123,7 +5124,7 @@ def test_banner_room():
         other[0].kill()
     theirs = json.loads(out.strip().splitlines()[-1]) if out.strip() else {"error": "see its log"}
     both = seen, theirs
-    check("banner room: they choose, and wait for each other", seen.get("waits") == "muster"
+    check("banner room: they choose, and wait for each other", seen.get("waits") is True
           and theirs.get("bring") == 4 and theirs["ours"][0] == "rogue" and seen["kinds"] == theirs["ours"], both)
     check("banner room: a side each, of the same battle", {seen.get("side"), theirs.get("side")} == {0, 1}
           and seen["began"] == theirs["began"] and theirs["not ours"] is False, both)
@@ -9917,6 +9918,8 @@ def test_awards():
         g["cups"] = cups()
         g["cups"].best("moon", 0)
         for n in range(1, 260):
+            if n <= 30 and awards._queue:                       # (still up for its picture, however slow the frames are)
+                awards._queue[0][1] = min(awards._queue[0][1], 0.8)
             if n == 180:
                 seen["over"] = not awards._queue
                 harness.touch(view, "down", 100, 235)
@@ -9950,6 +9953,11 @@ def test_awards_of_examples():
         for view in re.findall(r"^from andopy_gui[.]maker import .*?(\w+_view)\b", text, re.M):     # (what gives them)
             with open(os.path.join(os.path.dirname(files[-1]), view + ".py")) as f:
                 text += f.read()
+        if re.search(r"^from andopy_gui[.]maker import .*\bcosmos_game\b", text, re.M):            # (or many of them)
+            for q in sorted(os.listdir(os.path.dirname(files[-1]))):
+                if q.startswith("cosmos_") and q.endswith(".py"):
+                    with open(os.path.join(os.path.dirname(files[-1]), q)) as f:
+                        text += f.read()
         ids = [c.args[0].value for c in rows]
         found += bool(ids)
         check(f"awards: {name}: ids of their own", len(set(ids)) == len(ids), ids)

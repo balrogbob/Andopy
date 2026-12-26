@@ -754,6 +754,8 @@ class Racing:
     def race_done(self, way, league, place, best=None):
         """What your place paid. league None: a trial, for the time alone."""
         q = self.racing()
+        if place:
+            self.note("race", way["kind"])
         if best is not None and best < q["best"].get(way["id"], 1e9):
             q["best"][way["id"]] = round(best, 3)
         if league is None or not place:
@@ -762,6 +764,7 @@ class Racing:
         self.you.money += got
         if place == 1:
             q["wins"][league] += 1
+            self.note("won_race", str(league))
         return got
 
 

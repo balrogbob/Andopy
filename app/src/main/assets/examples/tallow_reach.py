@@ -1,8 +1,8 @@
-"""Tallow Reach: five voyages in a space simulation made with the Game Maker's Space simulation mode. Somebody has to
+"""Tallow Reach: six voyages in a space simulation made with the Game Maker's Space simulation mode. Somebody has to
 light the lamps of three systems; somebody has a plot of bog on a world they never need to leave; there are odd jobs to
-be had, a quarrel with some machines who look after a graveyard, and sixteen systems to do as you like in. Worlds are as
-big as worlds, and grow as you come down to them. Up to three stars a voyage, for the minutes it took. Each opens the
-next.
+be had, a quarrel with some machines who look after a graveyard, a cup to be won, and sixteen systems to do as you like
+in. Worlds are as big as worlds, and grow as you come down to them. Up to three stars a voyage, for the minutes it
+took. Each opens the next.
 
 The controls are Upon the Endless Sea's (upon_the_endless_sea.py): in flight the mouse steers, W A S D and R C push, N
 is the autopilot and F docks; on foot W A S D walks, Space jumps, E uses, the right button cuts and B builds. Tab has

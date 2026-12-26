@@ -901,15 +901,24 @@ cosmos.gate(spec, 0, 5)                    # joins two systems, or parts them; f
 st["voyages"].append(spec)
 ```
 
-- `goal`: `story`, `money`, `jobs`, `kills`, `systems`, `species`, `landmarks`, `ships` (with `count`), or `free`, which
+- `goal`: `story`, `money`, `jobs`, `kills`, `systems`, `species`, `landmarks`, `ships`, `races` (won), `pets`, `stations`
+  (your own) and `territory` (systems you hold), with `count`, or `free`, which
   has no end and holds up nothing after it. `limit` is the minutes there are (0: any), `par` those for three stars.
 - `begin`: `ship` or `foot` (in a town, with a ship on the pad). A story whose steps are all on foot (`gather`, `lore`,
   `landmark`, `build`) never leaves the ground.
 - `story`: steps with `title`, `text`, `who`, `say`, `goal` ([what, which, how many]), `pay`, `gift` ({"money", "items"})
   and `foes` ([ships, name, whose]). `cosmos.STEPS` has what can be asked, `cosmos.choices(what, u)` which of it there
-  is. A place is `"@near"`, `"@town"`, `"@people:league"`, or its name; `{place}` in the words becomes its name.
+  is, and `cosmos.NEEDS` which feature a step is about. A place is `"@near"`, `"@town"`, `"@city"` (a cyber city),
+  `"@race"` (the nearest with racing), `"@people:league"`, or its name; `{place}` in the words becomes its name. Besides
+  flying and gathering there are `tame`, `cave`, `dig`, `clear`, `craft`, `hire`, `research`, `claim`, `seize`, `built`,
+  `mech`, `steal`, `raised`, `race`, `won_race`, `city`, `friend`, `augment`, `prototype`, `genome`, `rebuilt`, `realm`,
+  `annex`, `ally` and `stronghold`.
+- `off`: what the voyage does without, names from `procibattle.features.FEATURES`: `["cities", "racing", "mechs"]`. It's
+  then neither sold, met nor offered. A quiet story on one world wants most of them off; a new voyage has them all.
+  `cyber` changes `procibattle.cybernetics.SETTINGS`: `{"robots": 0.0, "trade": False}`.
 - `systems` (None: made from `seed`, `size` and `people`): rows of `universe.SYSTEM` (`name`, `at`, `owner`, `star`,
-  `danger`, `capital`, `worlds`, `stations`, `belts`), worlds of `universe.WORLD` (`name`, `kind`, `moons`, `towns`),
+  `danger`, `capital`, `worlds`, `stations`, `belts`), worlds of `universe.WORLD` (`name`, `kind`, `moons`, `towns`, and
+  `city`: a cyber city's name, `""` for any, None for none),
   stations of `universe.STATION` (`name`, `kind`, `world`: which it goes round, `makes`: up to four goods of a
   `factory`; with every station said by hand, give what's needed a factory somewhere). What's None is made up. The first
   system is where you begin; `links` are the gates, as pairs, and every system has to be reached.
@@ -921,7 +930,14 @@ st["voyages"].append(spec)
 Scripts get `on_voyage(game, spec)`, `on_step(game, title)`, `on_dock(game, place)`, `on_land(game, world)`,
 `on_system(game, name)`, `on_kill(game)`, `on_job(game)`, `on_found(game)`, `on_landmark(game)`, `on_species(game)`,
 `on_lore(game)`, `on_sold(game, credits)`, `on_bought(game, kind)`, `on_voyage_won(game, stars)`, `on_lost(game)`,
-`on_update(game, dt)`, `on_won(game)`, and `on_save`/`on_load`. `game.u` is the Universe (`game.u.you` the player);
+`on_update(game, dt)`, `on_won(game)`, and `on_save`/`on_load`. Of the rest there are `on_tamed(game)`, `on_cave(game)`,
+`on_dug(game)`, `on_cleared(game)`, `on_crafted(game, item)`, `on_raised(game, work)`, `on_mech(game, kind)`,
+`on_stolen(game, kind)`, `on_claimed(game, kind)`, `on_seized(game, kind)`, `on_built(game, kind)`, `on_hired(game, job)`,
+`on_research(game, tech)`, `on_race(game, kind)`, `on_race_won(game, league)`, `on_city(game, name)`, `on_friend(game)`,
+`on_arrested(game)`, `on_crime(game, people)`, `on_augment(game, slot)`, `on_borg(game, who)`, `on_prototype(game, kind)`,
+`on_genome(game, what)`, `on_realm(game)`, `on_annexed(game, system)`, `on_fell(game, system)`, `on_ally(game, people)`,
+and `on_note(game, what, which)` for whatever the universe notes. `game.allow("racing", False)` leaves a feature out from
+then on. `game.u` is the Universe (`game.u.you` the player);
 `game.speak(who, words)` has somebody speak, `game.tell(text)` puts a line in the news, `game.pay(credits, why)` pays,
 and `game.send(ships, name, whose)` has ships come for you, if you're out in one.
 

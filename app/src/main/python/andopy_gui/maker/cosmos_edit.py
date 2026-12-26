@@ -12,6 +12,7 @@ from andopy_gui import imgui
 from andopy_gui.maker import cosmos, stages_edit
 from andopy_gui.maker import project as proj
 from andopy_gui.maker.stages_edit import col, combo
+from procibattle import cybernetics, features
 from procibattle import outland as O
 from procibattle import universe as U
 
@@ -251,6 +252,14 @@ def on_system(game, name):
                 imgui.same_line()
                 if small("One town less"):
                     w["towns"].pop()
+            if "giant" in w["kind"]:
+                w["city"] = None
+            elif "cities" not in self.spec["off"] or w["city"] is not None:
+                got, on = imgui.checkbox("A cyber city", w["city"] is not None)
+                if got:
+                    w["city"] = "" if on else None
+                if w["city"] is not None:
+                    _, w["city"] = imgui.input_text("City", w["city"])
             if len(s["worlds"]) > 1:
                 if small("No such world"):
                     self._no_world(s, n)
@@ -383,7 +392,7 @@ def on_system(game, name):
             spec["story"] = [cosmos.step()]
 
     def stage_fields(self, spec):
-        goals = list(cosmos.GOALS)
+        goals = [g for g in cosmos.GOALS if g == spec["goal"] or cosmos.NEEDS.get(g) not in spec["off"]]
         changed, goal = combo("Goal", spec["goal"], goals, [cosmos.GOALS[g] for g in goals])
         if changed and goal != spec["goal"]:
             self._set_goal(spec, goal)
@@ -401,6 +410,8 @@ def on_system(game, name):
             self._beginning(spec)
         if imgui.collapsing_header("The galaxy"):
             self._galaxy(spec)
+        if imgui.collapsing_header("What there is in it"):
+            self._features(spec)
 
     def _galaxy(self, spec):
         _, spec["seed"] = imgui.input_int("Seed", int(spec["seed"]))
@@ -428,6 +439,36 @@ def on_system(game, name):
                        ["A war between..."] + [" and ".join(U.FACTIONS[p]["name"] for p in q) for q in pairs])
         if got and w:
             spec["wars"].append(w)
+
+    def _features(self, spec):
+        """A tick for each thing a voyage could do without."""
+        imgui.text_wrapped("Take a tick away, and it isn't sold, met or offered anywhere in this voyage.")
+        if small("All of it"):
+            spec["off"] = []
+        imgui.same_line()
+        if small("None of it"):
+            spec["off"] = list(features.FEATURES)
+        for k, (name, about) in features.FEATURES.items():
+            got, on = imgui.checkbox(f"{name}##off{k}", k not in spec["off"])
+            if imgui.is_item_hovered():
+                imgui.set_tooltip(about)
+            if got:
+                spec["off"] = [q for q in features.FEATURES if (q in spec["off"] if q != k else not on)]
+        if "cyber" in spec["off"]:
+            return
+        imgui.separator_text("Cybernetics and robots")
+        now = {**cybernetics.SETTINGS, **spec["cyber"]}
+        got, now["trade"] = imgui.checkbox("Being a borg has its price", bool(now["trade"]))
+        for k, label, top, shown in (("chance", "Cyborg foes", 1.0, "%.2f"),
+                                     ("robots", "Robot recruits", 10.0, "%.1f times"),
+                                     ("rogue", "Those who may turn", 1.0, "%.2f"),
+                                     ("impostor", "Disguised minds", 1.0, "%.2f"),
+                                     ("loiter", "How long they stay", 20.0, "%.1f times")):
+            moved, v = imgui.slider_float(label, float(now[k]), 0.0, top, shown)
+            if moved:
+                got, now[k] = True, round(v, 2)
+        if got:
+            spec["cyber"] = {k: v for k, v in now.items() if v != cybernetics.SETTINGS[k]}
 
     def _beginning(self, spec):
         ways = list(cosmos.BEGIN)
@@ -511,7 +552,8 @@ def on_system(game, name):
     def _step(self, s):
         what, which, n = s["goal"]
         _, s["title"] = imgui.input_text("Title", s["title"])
-        sorts = list(cosmos.STEPS)
+        off = self.spec["off"]
+        sorts = [q for q in cosmos.STEPS if q == what or cosmos.NEEDS.get(q) not in off]  # (what can be done there)
         got, now = combo("To do", what, sorts, [cosmos.STEPS[q] for q in sorts])
         if got and now != what:
             new = cosmos.step(now)
@@ -522,7 +564,7 @@ def on_system(game, name):
             if which not in [k for k, _ in ways]:
                 ways = [*ways, (which, which)]
             _, which = combo("Which", which, [k for k, _ in ways], [v for _, v in ways])
-        if what not in ("leave", "visit", "scan", "system", "ship", "work"):
+        if what not in cosmos.ONCE:
             _, n = imgui.input_int("How many", int(n))
         s["goal"] = [what, which, min(1000, max(1, n))]
         if what == "foes":

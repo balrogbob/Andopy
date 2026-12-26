@@ -31,6 +31,8 @@ SEEN = 650.0  # how far from you your ships look for something to fire at
 def over(sc, body):
     """The armed ships of a Scene that could fire on a body of its system: [{id, name, side, size}]. Yours is 0."""
     from .universe import SHIPS as SHIPS_OF
+    if not sc.u.allows("bombardment"):
+        return []
     b = sc.space.bodies[body + 1]
     out = []
 

@@ -105,7 +105,7 @@ class Emporia:
                     out.append((("gun", g), o.GUN_NAMES[g], v[6] * k, False,
                                 f"{v[0] * v[5]} a shot, {v[1]:g} a second, {v[2]} m"))
         if group == "gear":
-            if not f.get("armour"):
+            if not f.get("armour") and self.allows("armour"):
                 out.append((("armour",), "Power armour", mechs.ARMOUR["price"] * k, False,
                             "Plate over the suit. You run faster, jump higher and hit harder"))
             for t, (name, about) in o.GEAR.items():
@@ -129,7 +129,7 @@ class Emporia:
                 n = self.missiles(c) - c.missiles
                 if n > 0:
                     out.append((("missiles",), f"Missiles, {n}", n * 90 * k, True, f"Fills {c.name}'s racks"))
-            for d, v in DRONES.items():
+            for d, v in DRONES.items() if self.allows("drones") else ():
                 out.append((("drone", d), f"Drone: {d}", v[1] * k, True, "Goes in any ship with a bay free"))
             for g in ("construction", "manufacture", "energy", "plates"):
                 out.append((("supplies", g, 10), f"{GOODS[g][0] if isinstance(GOODS[g][0], str) else g}, 10 t",

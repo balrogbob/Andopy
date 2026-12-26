@@ -29,7 +29,7 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from . import citylife, citywork, cybercity, cybernetics, robots
+from . import citylife, citywork, cybercity, cybernetics, features, robots
 from . import deepspace as ds
 from . import genome
 from . import landing as L
@@ -723,7 +723,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
                     "raider", self.put(s.d, *ring(4, 16)), r.randrange(1, 7), 70.0, site=s.key, name="Reaver",
                     look=dict(people=r.choice(["patched", "patched", "human"]), role="guard", style="patched")))
             odds = r.random()
-            if odds < 0.45:  # (as often as not, nobody's in it)
+            if odds < 0.45 and self.u.allows("mechs"):  # (as often as not, nobody's in it)
                 who, kind = "reavers", "heavy" if odds < 0.07 else "tank" if odds < 0.2 else "light"
                 self.add_mech(kind, who, self.put_flat(s.d, *ring(24, 34)), s.key, empty=r.random() < 0.55, spoils=True)
         if s.kind == "front" and not gone:
@@ -1911,6 +1911,8 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
 
     def found(self, name=""):
         """Start a base where you stand. Gives it, or why not."""
+        if not self.u.allows("bases"):
+            return features.SAYS["bases"]
         if any(math.dist(p.way, self.up) * self.R < 350 for p in self.towns):
             return "Too near the town"
         if any(math.dist(s.p, self.p) < 120 for s in self.sites.values()):
@@ -2217,7 +2219,7 @@ def site_in(land, k):
             name = r.choice(SITES[kind][0])
             style = FACTIONS[owner]["style"]
             q = random.Random(f"front-{u.seed}-{info['seed']}-{k}")
-            if kind in ("camp", "nest", "bones", "wreck") and q.random() < 0.16:  # a battle's come through here
+            if kind in ("camp", "nest", "bones", "wreck") and q.random() < 0.16 and u.allows("mechs"):  # a battle
                 foes = [f for f in FACTIONS if f not in ("you", "reavers", owner) and u.at_war(owner, f)]
                 kind, name = "front", q.choice(SITES["front"][0])
                 style = q.choice(foes or ["reavers"])  # (the other side)

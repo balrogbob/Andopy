@@ -16,15 +16,30 @@ A stage: {"title", "text", "who", "say", "goal": (what, which, how many), "pay",
     ship   "" or a class     buy one                      work   ""               own a factory
     foes   ""                see off those the stage sends      build  "" or a piece    put up a base
     bring  a good            tonnes of it to where the stage began
+    clear  ""                a camp or nest           craft  an item          make it
+    tame   ""                a wild creature          cave, dig  ""           go under the ground, or make a hole
+    hire   "" or a job       crew                     research  "" or a tech  see it through
+    claim  "" or a class     take a ship              seize, built  "" or a kind     storm a station, or build one
+    mech, steal  "" or a kind    have one, by any means    raised  "" or a kind      put up a work with a builder
+    race   "" or a kind      finish one               won_race  "" or "0", "1", "2"  win one, in a league
+    city, friend  ""         a cyber city, and somebody in one    augment  "" or a slot    have a machine put in you
+    prototype, rebuilt, realm, stronghold  ""         genome  "", "mech", "ship", "car" or "station"
+    annex  "" or a system    take it for your people  ally  "" or a people
 
-A place may be "@near" (the nearest harbour that isn't this one), "@town" (the nearest town), "@people:aumbrel" (that
+(Whatever procibattle.universe notes can be asked for: its Universe.note.)
+
+A place may be "@near" (the nearest harbour that isn't this one), "@town" (the nearest town), "@city" (a cyber city),
+"@race" (the nearest with racing), "@people:aumbrel" (that
 people's, nearest) or "@capital:cut", or be called by its name; a planet
 "@town" (a town's) or "@near"; a system "@far" (three jumps off).
 """
+from procibattle import cybercity
 from procibattle.universe import FACTIONS, GOODS
 
 WHAT = ("leave", "visit", "scan", "kill", "find", "mine", "gather", "lore", "landmark", "system", "ship", "work",
-        "foes", "build", "bring")
+        "foes", "build", "bring", "clear", "craft", "tame", "cave", "dig", "hire", "research", "claim", "seize",
+        "built", "mech", "steal", "raised", "race", "won_race", "city", "friend", "augment", "prototype", "genome",
+        "rebuilt", "realm", "annex", "ally", "stronghold")
 
 MERIDIAN = {
     "starts": {
@@ -186,7 +201,8 @@ class Tale:
             kind, _, who = which.lstrip("@").partition(":")
             tests = {
                 "near": lambda p: p.dock and not u.hostile("you", p.owner), "town": lambda p: p.kind == "town",
-                "people": lambda p: p.dock and p.owner == who,
+                "people": lambda p: p.dock and p.owner == who, "city": cybercity.is_one,
+                "race": lambda p: bool(u.raceways(p)),
                 "capital": lambda p: p.dock and p.system == u.capital.get(who)
             }
             p = self._called(u, which) or near(u, tests.get(kind, tests["near"])) or near(u, tests["near"])
@@ -204,6 +220,8 @@ class Tale:
             far = far or [s.id for s in u.systems if len(u.route(u.you.system, s.id) or ()) == 4]
             far = far or u.system.gates or [u.you.system]
             return str(far[u.seed % len(far)]), u.systems[far[u.seed % len(far)]].name, {}
+        if what == "annex" and which and not which.isdigit():
+            return next((str(s.id) for s in u.systems if s.name == which), ""), which, {}
         return which, "", {}
 
     @staticmethod
@@ -219,7 +237,8 @@ class Tale:
         if what == "visit" and which[:1] == "@":
             kind, _, who = which[1:].partition(":")
             ok = [
-                p for p in u.places.values() if (p.kind == "town" if kind == "town" else p.dock) and
+                p for p in u.places.values() if (p.kind == "town" if kind == "town" else cybercity.is_one(p)
+                                                 if kind == "city" else u.raceways(p) if kind == "race" else p.dock) and
                 (kind not in ("people", "capital") or p.owner == who) and p.id != u.you.place
             ]
             return ok[0].id if ok else None

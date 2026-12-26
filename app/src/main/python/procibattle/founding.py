@@ -23,7 +23,7 @@ Founders is what a Universe has of it, and Sites what a Scene has. Standard libr
 import math
 import random
 
-from . import arcology, deepspace as ds, holdings, workships
+from . import arcology, deepspace as ds, features, holdings, workships
 from .deepspace import add, size
 from .names import Names
 
@@ -74,6 +74,8 @@ class Founders:
 
     def no_room(self, system, kind=None, at=None):
         """Why nothing of yours can be built in a system (at a place on the chart), or ""."""
+        if not self.allows(what := "outworks" if kind in holdings.OUTWORKS else "building"):
+            return features.SAYS[what]
         from .universe import FACTIONS
         s, small = self.systems[system], kind in holdings.OUTWORKS
         if s.owner not in ("", "you") and not self.hostile("you", s.owner) and self.regard(s.owner) < WELCOME:

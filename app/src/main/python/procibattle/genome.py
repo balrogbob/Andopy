@@ -181,6 +181,7 @@ class Unbroken:
     def _took_vault(self):
         """It's yours: there's no other."""
         self.u.you.more["vault"][0] = ""
+        self.u.note("genome", "mech")
 
     # ------------------------------------------------------------------ hurting them
     def _hurt_genome(self, q, n, by):

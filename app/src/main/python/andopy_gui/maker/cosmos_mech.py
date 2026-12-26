@@ -999,7 +999,7 @@ class Drivers:
         g = O.foot(self.u)
         a = g.get("armour")
         if a is None:
-            if self.giver is None or self.mode != "foot":
+            if self.giver is None or self.mode != "foot" or not self.u.allows("armour"):
                 return
             cosmos_menu.big("Power armour")
             imgui.text_disabled("Over your suit: plates that mend, longer legs, better jets, and a steadier gun.")

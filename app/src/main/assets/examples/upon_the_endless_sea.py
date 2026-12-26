@@ -16,6 +16,7 @@ right one cuts and digs (straight down, if you like), Q scans, B builds, X chang
 Touch: the left side moves, a drag looks or steers, and the buttons say what they do. A gamepad works all of it.
 """
 import random
+import zlib
 
 from andopy_gui import awards, controls, gl, imgui, procgen, saves, scene
 from andopy_gui.maker import cosmos_game, cosmos_tale
@@ -100,12 +101,20 @@ ui = imgui.Renderer(view)
 ctl = controls.Controls(view)
 
 
+def numbered(words):
+    """A galaxy's number, of what's been typed: words will do as well."""
+    words = words.strip()
+    if words.isdecimal():
+        return int(words) % 10**9
+    return zlib.crc32(words.encode()) % 10**6 if words else random.randrange(1, 10000)
+
+
 class Game(cosmos_game.Voyage):
 
     def __init__(self):
         super().__init__(view, ctl, cosmos_tale.MERIDIAN)
         self.slot = saves.Slot("saltstar_meridian")
-        self.loader, self.start = None, "pilot"
+        self.loader, self.start, self.seed = None, "pilot", str(random.randrange(1, 10000))
         self.light = False
         self.counts = {}
 
@@ -167,13 +176,19 @@ class Game(cosmos_game.Voyage):
                 imgui.text_disabled("")
             imgui.new_line()
             imgui.text_wrapped(cosmos_tale.MERIDIAN["starts"][self.start]["text"])
+            imgui.set_next_item_width(120)
+            _, self.seed = imgui.input_text("The galaxy's number", self.seed)
+            imgui.same_line()
+            if imgui.small_button("Another"):
+                self.seed = str(random.randrange(1, 10000))
+            imgui.text_disabled("The same number is the same galaxy.")
         pick = saves.menu(self.slot, "Set out")
         if pick == "continue":
             d = self.slot.read()
             if d is not None:
                 self.begin(universe.Universe.from_dict(d))
         elif pick == "new":
-            self.begin(universe.Universe(random.randrange(1, 10000)), self.start)
+            self.begin(universe.Universe(numbered(self.seed)), self.start)
         _, self.light = imgui.checkbox("Lighter picture (for a slower machine)", self.light)
         cosmos_game.options(self)
         BADGES.menu()

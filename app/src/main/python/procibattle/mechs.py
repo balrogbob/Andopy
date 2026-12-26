@@ -259,7 +259,8 @@ class Machines(genome.Vaulted, colossus.Giants, citycars.Dealers):
 
     def mechs_for_sale(self, p):
         """[(kind, people, price)] at a town, a yard or a citadel: the heavy ones only for those they know."""
-        if p is None or p.owner not in PEOPLES or p.owner == "reavers" or self.regard(p.owner) < -0.1:
+        if p is None or p.owner not in PEOPLES or p.owner == "reavers" or self.regard(p.owner) < -0.1 or \
+                not self.allows("mechs"):
             return []
         if not (p.kind == "town" and p.size >= 1 or p.kind in ("yard", "citadel", "port")):
             return []
@@ -1176,7 +1177,7 @@ class Pilots(genome.Unbroken, colossus.Treads, spacecar.Hover):
         r = random.Random(f"front-{site.seed}-{side}-{int(self.u.time // 7200)}")
         a = (site.seed % 628) / 100 + (math.pi if home else 0.0)
         some = ["light"] * r.randrange(1, 3) + ["tank"] * r.randrange(1, 3) + ["heavy"] * (r.random() < 0.6)
-        if r.random() < 0.25:  # (one of the great ones has been dropped on it, and hasn't long)
+        if r.random() < 0.25 and self.u.allows("giants"):  # (a great one's been dropped on it, and hasn't long)
             d = self.put_flat(site.d, math.sin(a) * 520.0, math.cos(a) * 520.0)
             if not self.sea or self.high(d) > 0.5:
                 m = self.add_mech("colossus", side, d, site.key, ends=self.u.time + r.uniform(300.0, 1200.0))
@@ -1193,7 +1194,7 @@ class Pilots(genome.Unbroken, colossus.Treads, spacecar.Hover):
 
     def _garrison(self, p, ids):
         """A town's: they walk its edge."""
-        if p.owner in ("", "you"):
+        if p.owner in ("", "you") or not self.u.allows("mechs"):
             return
         r = random.Random(f"garrison-{p.seed}")
         for kind in (["light"] if p.size >= 2 else []) + (["heavy"] if p.size >= 3 else []) + ["tank"] * (p.size >= 2):
@@ -1438,7 +1439,7 @@ class Pilots(genome.Unbroken, colossus.Treads, spacecar.Hover):
 
     def buy_armour(self):
         """Yours, for ARMOUR["price"]: whether you could."""
-        if self.f.get("armour") or self.u.you.money < ARMOUR["price"]:
+        if self.f.get("armour") or self.u.you.money < ARMOUR["price"] or not self.u.allows("armour"):
             return False
         self.u.you.money -= ARMOUR["price"]
         self.f["armour"] = {"on": True, "plate": 1.0}

@@ -201,11 +201,12 @@ class Workers:
 
     def crime(self, f, fine=4000, long=WANTED):
         """You've done something a people's police will come after you for."""
-        if f in ("you", "reavers") or f not in WORKS:
+        if f in ("you", "reavers") or f not in WORKS or not self.allows("police"):
             return
         w = self.you.more.setdefault("wanted", {})
         was = w[f][1] if self.wanted(f) else 0
         w[f] = [self.time + long, was + fine]
+        self.note("crime", f)
 
     def fine(self, f):
         """What it would take to be left alone."""
@@ -223,6 +224,8 @@ class Workers:
         """What sets out from a system to mine or to trade."""
         r, k, capital = self.rng, kind_of(s.owner, "mine" if what == "mine" else "freight"), \
             self.capital.get(s.owner) == s.id
+        if not self.allows("works"):  # (any yard's)
+            k = "miner" if what == "mine" else "freighter" if capital else "hauler"
         big = ds.spec_of(k)["size"] in ("L", "XL")
         if what != "mine" and r.random() < 0.3:
             return ["courier"]
@@ -234,7 +237,7 @@ class Workers:
 
     def _police(self, s, jobs, at):
         """For _crew: whether a police carrier set out."""
-        if s.owner not in WORKS or "police" in jobs:
+        if s.owner not in WORKS or "police" in jobs or not self.allows("police"):
             return False
         r = self.rng
         held = r.choice(("interceptor", "fighter", "fighter", "bomber")) if r.random() < 0.35 else ""
@@ -243,7 +246,7 @@ class Workers:
 
     def _workers(self, s, jobs, at):
         """And whether somebody went to fetch what was lost."""
-        if s.owner not in WORKS:
+        if s.owner not in WORKS or not self.allows("works"):
             return False
         if self._wrecks(s.owner) and sum(a.job == "salvage" and a.faction == s.owner for a in self.agents.values()) < 2:
             self._new("salvage", s.owner, [kind_of(s.owner, "salvage")], at, plan={"home": s.id})

@@ -100,7 +100,8 @@ class Assets:
         imgui.separator()
         if self.u.lodgings() and imgui.collapsing_header("Homes"):
             self.homes_line()
-        if imgui.collapsing_header("Have something built"):
+        if (self.u.allows("building") or self.u.allows("outworks")) and imgui.collapsing_header(
+                "Have something built"):
             self._commission()
         if imgui.collapsing_header("New ships"):
             now = u.you.more.get("habit", "")
@@ -438,6 +439,11 @@ class Assets:
                       if k != "genome"})
         if u.knows_genome():
             kinds["genome"] = "Genome station"
+        kinds = {k: v for k, v in kinds.items() if u.allows("outworks" if k in H.OUTWORKS else "building")}
+        if not kinds:
+            return
+        if g["what"] not in kinds:
+            g["what"] = next(iter(kinds))
         g["what"] = kind = pick("What", g["what"], kinds)
         imgui.push_item_width(imgui.get_content_region_avail()[0] * 0.45)
         small = kind in H.OUTWORKS

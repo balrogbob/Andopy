@@ -172,7 +172,8 @@ class Wings:
     def mercenaries(self, p):
         """Ships for hire at a place, with a pilot and a crew: dicts of kind, name, level, price. They come along for
         half an hour."""
-        if p.kind not in ("port", "citadel", "outpost") or self.hostile("you", p.owner):
+        if p.kind not in ("port", "citadel", "outpost") or self.hostile("you", p.owner) or \
+                not self.allows("mercenaries"):
             return []
         from .universe import FACTIONS, SHIPS
         when = int(self.time // HIRED)

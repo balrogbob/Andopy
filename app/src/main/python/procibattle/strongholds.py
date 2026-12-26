@@ -12,7 +12,7 @@ that make VEHICLES and small ships out of what's in its stores. What fell stays 
 """
 import math
 
-from . import deepspace as ds
+from . import deepspace as ds, features
 
 COST = {"construction": 40, "manufacture": 20}  # tonnes
 RAISING = 240.0  # seconds
@@ -171,6 +171,8 @@ class Footholds:
         """Why no base can be made here, or ""."""
         from .universe import GOODS
         q = self.mech
+        if not self.u.allows("giants"):
+            return features.SAYS["giants"]
         if q is not None and (q["kind"] != "colossus" or self.dropping):
             return "That takes a colossus that's down"
         f = None if q is not None else self.fallen_near()

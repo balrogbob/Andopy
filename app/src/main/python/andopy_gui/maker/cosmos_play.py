@@ -18,6 +18,15 @@ credits), on_bought(game, kind) for a ship, on_voyage_won(game, stars), on_lost(
 once every voyage is made, and on_save(game) and on_load(game, data). game.say(text) puts up a line, game.tell(text) one
 in the list of news, game.speak(who, words) has somebody say something, game.pay(credits, why) gives you money,
 game.send(ships, name, whose) has ships come for you, and game.flags is a dict that's saved.
+
+And, with what the voyage doesn't leave out: on_tamed(game), on_cave(game), on_dug(game), on_cleared(game) for a camp
+or a nest, on_crafted(game, item), on_raised(game, work), on_mech(game, kind) and on_stolen(game, kind),
+on_claimed(game, kind) for a ship that was somebody's, on_seized(game, kind) and on_built(game, kind) for stations,
+on_hired(game, job), on_research(game, tech), on_race(game, kind) and on_race_won(game, league), on_city(game, name),
+on_friend(game), on_arrested(game), on_crime(game, people), on_augment(game, slot), on_borg(game, who),
+on_prototype(game, kind), on_genome(game, what), on_realm(game), on_annexed(game, system), on_fell(game, system) and
+on_ally(game, people). Whatever else procibattle.universe notes comes to on_note(game, what, which), as all of these
+do. game.allow("racing", False) leaves a feature out from then on, and game.allow("racing") puts it back.
 """
 from andopy_gui import _platform, imgui, rumble
 from andopy_gui.maker import cosmos, cosmos_game, cosmos_tale, stages
@@ -27,7 +36,17 @@ HOOKS = {
     "kill": "on_kill", "job": "on_job", "find": "on_found", "site": "on_landmark", "species": "on_species",
     "lore": "on_lore"
 }  # what's been done: whose hook it is
+NOTES = {
+    "tame": "on_tamed", "cave": "on_cave", "dig": "on_dug", "clear": "on_cleared", "craft": "on_crafted",
+    "raised": "on_raised", "mech": "on_mech", "steal": "on_stolen", "claim": "on_claimed", "seize": "on_seized",
+    "built": "on_built", "hire": "on_hired", "research": "on_research", "race": "on_race", "won_race": "on_race_won",
+    "city": "on_city", "friend": "on_friend", "arrested": "on_arrested", "crime": "on_crime", "augment": "on_augment",
+    "convert": "on_borg", "prototype": "on_prototype", "genome": "on_genome", "realm": "on_realm",
+    "annex": "on_annexed", "fell": "on_fell", "ally": "on_ally"
+}  # what the universe notes: whose hook it is
+PLAIN = {"on_tamed", "on_cave", "on_dug", "on_cleared", "on_friend", "on_arrested", "on_realm"}  # (told no more)
 CUPS = {"job", "find", "site", "species", "lore", "scan", "mine", "work", "tale"}  # for achievements of "quest"
+CUPS_NOTED = set(NOTES)  # (and all of these)
 
 
 class _Helm(cosmos_game.Voyage):
@@ -82,7 +101,7 @@ class Voyages(stages.Stages):
 
     def setup(self):
         self.keys.lock_wanted = True
-        self.u, self.ended, self.staying, self.was = None, None, False, "play"
+        self.u, self.ended, self.staying, self.was, self.heard = None, None, False, "play", []
         self.light = _platform.on_android()
         self.helm = _Helm(self)
         self.helm.speak = bool(self.st["talk"])
@@ -122,6 +141,7 @@ class Voyages(stages.Stages):
 
     def begin(self, made, state):
         self.u, self.ended, self.staying = made, None, bool(state and state["staying"])
+        self.heard, made.heard = [], lambda what, which, n: self.heard.append((what, which))
         self.helm.arrive()
 
     def begun(self, spec):
@@ -175,9 +195,29 @@ class Voyages(stages.Stages):
         helm.bind()
         you = self.u.you
         you.more["played"] = you.more.get("played", 0.0) + dt
+        self._noted()
         self.scripts.call("on_update", self, dt)
         if not self.staying and helm.state == "play" and helm.then is None:
             self._settle()
+
+    def _noted(self):
+        """Tells the scripts what's been noted since the last frame. (Not there and then: the rules are at work.)"""
+        some, self.heard = self.heard[:200], self.heard[200:]
+        u, call = self.u, self.scripts.call
+        for what, which in some:
+            which = str(which)
+            if what in ("annex", "fell"):
+                which = u.systems[int(which)].name if which.isdigit() else which
+            elif which in u.places:
+                which = u.places[which].name
+            hook = NOTES.get(what)
+            if what in CUPS_NOTED:
+                self.happened("quest", what)
+            if hook in PLAIN:
+                call(hook, self)
+            elif hook:
+                call(hook, self, which)
+            call("on_note", self, what, which)
 
     def _settle(self):
         """The goal reached, or out of time?"""
@@ -249,6 +289,10 @@ class Voyages(stages.Stages):
         self.u.you.money = max(0.0, self.u.you.money + credits)
         if why:
             self.tell(f"{why}: {cosmos_game.credits(credits)} credits", credits >= 0)
+
+    def allow(self, what, on=True):
+        """Has a feature (procibattle.features) in the game from now on, or leaves it out."""
+        self.u.turn(what, on)
 
     def send(self, ships, name="Stranger", whose="reavers", says=None, far=7000.0):
         """Ships come for you, if you're out in one: whether they do."""

@@ -201,6 +201,7 @@ class Lineage:
         for q in self._strays():
             if q[0] == kind:
                 q[0] = ""
+                self.note("genome", "ship" if is_one(kind) else "car" if kind == CAR else "station")
 
     # ------------------------------------------------------------------ what they hold
     def outside(self, c):

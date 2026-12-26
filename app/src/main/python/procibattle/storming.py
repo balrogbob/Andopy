@@ -724,7 +724,8 @@ class Stormers:
         that takes the Marauder, and somebody else's station."""
         u = self.u
         p = u.places.get(self.docked)
-        if p is None or not p.dock or p.owner == "you" or ds.base(u.ship.kind) != "marauder" or self.within:
+        if p is None or not p.dock or p.owner == "you" or ds.base(u.ship.kind) != "marauder" or self.within or \
+                not u.allows("boarding"):
             return None
         if not any(h.job == "marine" for h in u.ship.crew):
             return "You've no marines aboard"

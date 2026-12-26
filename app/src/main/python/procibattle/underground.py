@@ -322,8 +322,9 @@ class Delver:
         """Something heavy has come down there, or gone off: a bowl with a rim, for good (or till there are CRATERS
         newer ones). Whether there is one: not in a town, nor in your base, over a cave or in water."""
         d = unit(d)
-        if self.cave is not None or self.built(d, wide * 1.4) or self.sea and self.high(d) < deep * 0.5 or \
-                any(s.kind == "cave" and math.dist(s.d, d) * self.R < wide * 1.5 + 7 for s in self.sites.values()):
+        if not self.u.allows("craters") or self.cave is not None or self.built(d, wide * 1.4) or \
+                self.sea and self.high(d) < deep * 0.5 or any(
+                    s.kind == "cave" and math.dist(s.d, d) * self.R < wide * 1.5 + 7 for s in self.sites.values()):
             return False
         some = self._craters()
         for q in list(some):
@@ -392,7 +393,7 @@ class Delver:
         """One bite of the cutter out of the ground: "dug", "way" (it's gone right through, into diggings of your own,
         and there's a way down), or "" where nobody may, or it's as deep as it goes."""
         d = unit(d)
-        if self.built(d, 3.0) or self.cave is not None or self.sea and self.high(d) < 0.3:
+        if not self.u.allows("caves") or self.built(d, 3.0) or self.cave is not None or self.sea and self.high(d) < 0.3:
             return ""
         if any(s.kind == "cave" and math.dist(s.d, d) * self.R < 7 for s in self.sites.values()):
             return ""
@@ -431,7 +432,7 @@ class Delver:
         memo = self.__dict__.setdefault("_cave_memo", {})
         if k not in memo:
             r, s = random.Random(f"c-{self.u.seed}-{self.info['seed']}-{k}"), None
-            if r.random() < 0.5:
+            if r.random() < 0.5 and self.u.allows("caves"):
                 d = self._in(k, 0.1 + 0.8 * r.random(), 0.1 + 0.8 * r.random())
                 if not (self.sea and self.high(d) < 9.0) and not self.built(d, 40.0) and not any(
                         math.dist(p.way, d) * self.R < 450 for p in self.towns) and dot(self.slope(d, 5.0), d) > 0.72:

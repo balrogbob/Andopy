@@ -72,6 +72,7 @@ WIND = 300.0
 WARY = {"aumbrel": -0.15, "grown": -0.2, "league": -0.05, "engine": 0.2, "cut": 0.1}  # what they think of a borg
 CHANCE = 0.01  # how many of an enemy's crew are cyborgs or borgs
 SETTINGS = dict(on=True, trade=True, chance=CHANCE, robots=1.0, rogue=0.08, impostor=0.06, loiter=1.0)
+TOPS = dict(chance=1.0, robots=10.0, rogue=1.0, impostor=1.0, loiter=20.0)  # the most each may be
 
 
 def settings(u):
@@ -82,6 +83,20 @@ def settings(u):
     for k, v in SETTINGS.items():
         s.setdefault(k, v)
     return s
+
+
+def problems(some):
+    """What's wrong with changes to the settings, in lines."""
+    out = []
+    for k, v in some.items():
+        if k not in SETTINGS:
+            out.append(f"cyber has no setting {k!r}: use {', '.join(SETTINGS)}")
+        elif k not in TOPS:
+            if not isinstance(v, bool):
+                out.append(f"cyber {k} should be true or false")
+        elif isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= TOPS[k]:
+            out.append(f"cyber {k} should be 0 to {TOPS[k]:g}")
+    return out
 
 
 def _foot(u):

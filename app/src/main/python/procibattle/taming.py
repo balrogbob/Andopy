@@ -44,7 +44,8 @@ class Tamer:
     def tempted(self, m):
         """Whether a wild one would sooner see what you've got than run, or bite: you've what it likes, you're quiet."""
         return m.species is not None and m.kind == "beast" and self.speed < 4.0 and not self.riding and \
-            self.calm > 4.0 and not m.site and self.u.you.pack.get(self.likes(m.species), 0) > 0
+            self.calm > 4.0 and not m.site and self.u.allows("taming") and \
+            self.u.you.pack.get(self.likes(m.species), 0) > 0
 
     def feed(self, m):
         """A wild one's given something. Whether it took it."""

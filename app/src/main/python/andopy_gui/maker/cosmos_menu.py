@@ -126,14 +126,18 @@ class Pages(Reign, Drafts, Assets):
         pages.append(("Jobs", self.page_jobs))
         pages.append(("Ships", self.page_ships))
         pages.append(("Crew", self.page_crew))
-        if any(c.bays for c in u.you.ships):
+        if any(c.bays and (u.allows("drones") or c.drones) for c in u.you.ships):
             pages.append(("Drones", self.page_drones))
         if self._builders():
             pages.append(("Build", self.page_build))
-        pages += [("Designs", self.page_designs), ("Research", self.page_research)]
+        if u.allows("research") or u.allows("building"):
+            pages.append(("Designs", self.page_designs))
+        if u.allows("research"):
+            pages.append(("Research", self.page_research))
         if u.realm or not u.may_declare():
             pages.append(("Realm", self.page_realm))
-        pages.append(("Mechs", self.page_mechs))
+        if u.mechs or any(u.allows(k) for k in ("mechs", "giants", "armour", "genome")):
+            pages.append(("Mechs", self.page_mechs))
         pages = self._city_pages() + pages + self._arc_pages() + self._base_pages()
         pages += self._toil_pages()
         pages += self._cyber_pages()
@@ -719,7 +723,7 @@ class Pages(Reign, Drafts, Assets):
                 imgui.text_disabled(f"The {who.name} is at it. " + (
                     "Still to come: " + ", ".join(f"{math.ceil(n)} t {GOODS[g][0].lower()}" for g, n in lack.items())
                     if lack else "She has all it takes."))
-        if c is not None:
+        if c is not None and u.allows("building"):
             self._stations_to_build(c)
         for o in self._builders():
             self._makes(o)
@@ -1392,4 +1396,5 @@ class Pages(Reign, Drafts, Assets):
         from andopy_gui.maker import cosmos_game
         cosmos_game.options(self)
         imgui.separator()
+        imgui.text_disabled(f"This galaxy's number is {self.u.seed}")
         self.leaving()

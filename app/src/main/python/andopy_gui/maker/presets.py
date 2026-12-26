@@ -96,7 +96,7 @@
                ore, three old machines to be put out, and a last battle to be shared with a friend. The town's hands
                have names and numbers of their own ("kinds"), and its script is the town's radio.
 
-    tallow     Tallow Reach (space simulation): five voyages (maker.cosmos): a lamplighter's round through a galaxy laid
+    tallow     Tallow Reach (space simulation): six voyages (maker.cosmos): a lamplighter's round through a galaxy laid
                out by hand, a new home on a world nobody has to leave, odd jobs, a war, and sixteen systems to do as you
                like in. Some of the peoples have other names there, and its script is Aunt Tansy, on the radio.
 
@@ -165,7 +165,7 @@ ABOUT = {
                     "people who lost them. Creep, hide, throw a penny, and put everything in the ledger.",
     "wintergate": "Strategy: six battles for a mining town in the ice. Build a base, gather ore, make an army, see a "
                   "crawler up the ice road, last a very long night, and share the final battle with a friend.",
-    "tallow": "Space simulation: five voyages round Tallow Reach. Light the lamps of three systems, live on one world "
+    "tallow": "Space simulation: six voyages round Tallow Reach. Light the lamps of three systems, live on one world "
               "and never leave it, take what work there is, fight the Sextons, or have a galaxy to yourself.",
     "works": "Third person: a copper works half built. Link the coal drill to the furnace with belt, build "
              "more drills and furnaces, and fill the crate with bars.",
@@ -2141,6 +2141,14 @@ def on_found(game):
     once(game, "on_found")
 
 
+def on_race_won(game, league):
+    game.speak("Pim", "You did it! I had money on somebody else, but you did it!")
+
+
+def on_tamed(game):
+    game.tell("Tansy says it can sleep in the scullery")
+
+
 def on_bought(game, kind):
     game.tell(f"Tansy's knitting something for the {kind}")
 
@@ -2268,6 +2276,25 @@ def tallow():
            ships=["corvette", "fighter"], ship="Bell, Book", money=20000, fit={"guns": 1, "shield": 1},
            intro="The Sextons have decided that Tallow Reach is part of the graveyard. See off six ships, theirs or "
                  "anybody's who's helping.")
+
+    voyage("The Wick & Tallow Cup", seed=17, size=9, par=50, money=6000, ship="Third Wheel", danger=0.4, politics=False,
+           off=["genome", "prototypes", "marauder", "giants", "building", "outworks", "realm", "mercenaries", "police"],
+           cyber={"impostor": 0.0, "rogue": 0.0}, story=[
+               step("Where they keep the noise", "visit", "@city", 1, "Pim", "I've put your name down for the Cup. "
+                    "Don't look like that. It's in {place}, where they keep the noise.",
+                    "Go to {place}. It's a city: land at its harbour, or walk in.", 900),
+               step("Once round, for luck", "race", "", 1, "Pim", "Get round once without hitting anything I'd have to "
+                    "pay for. Nobody's asking you to win. Yet.",
+                    "Run a race, or go round against the clock. The Racing page is where it's done.", 600),
+               step("Something with legs", "tame", "", 1, "Aunt Tansy", "You'll want company after all that. Not a "
+                    "person. Something with legs, that's glad to see you.", "Find out what a wild creature likes, "
+                    "hold still, and feed it till it follows you.", 900,
+                    gift={"money": 0, "items": {"meat": 6, "fibre": 6}}),
+               step("First, for once", "won_race", "", 1, "Pim", "Right. Now I'm asking you to win.",
+                    "Win a race, in any league.", 5000)],
+           end={"title": "The Cup", "text": "It's smaller than it looked in the picture, and it's a candlestick. "
+                                            "There's a name on it already, and it's nearly yours.",
+                "who": "Aunt Tansy", "say": "It'll do for the hall. Wipe its feet, whatever it is.", "money": 4000})
 
     voyage("On Your Own Account", seed=33, goal="free", size=16, people="combine", ships=["shuttle"], money=9000,
            ship="Second Helping",

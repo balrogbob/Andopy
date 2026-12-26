@@ -44,7 +44,10 @@ class Scope:
         if n < 1e-6:
             dx, dy, n = 0.0, 1.0, 1.0
         t = min((w / 2 - m) / max(abs(dx), 1e-6), (h / 2 - m) / max(abs(dy), 1e-6))
-        return w / 2 + dx * t, h / 2 + dy * t, dx / n, dy / n
+        x, y = w / 2 + dx * t, h / 2 + dy * t
+        if not self.ctl.touch:  # (the corners have the radar and the bars, and the speed and the hold)
+            y = min(y, h - (225 if x < 200 * k else 150 if x > w - 230 * k else 0) * k)
+        return x, y, dx / n, dy / n
 
     # ------------------------------------------------------------------ round the ships
     def _box(self, dl, x, y, r, colour, k, wide=1.5, alpha=0.9, corners=False):

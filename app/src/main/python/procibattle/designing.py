@@ -20,7 +20,7 @@ money and time. Each level of most of TECHS is worth a third of a fitting's step
 import functools
 
 
-from . import arcology, deepspace as ds, genome
+from . import arcology, deepspace as ds, features, genome
 
 # name: (what it's called, the least, the most, what's usual, the group it's in, what the ends of it are)
 PARTS = {
@@ -182,6 +182,8 @@ class Designers:
             n = points(kind)
         except KeyError:
             return "That's no hull"
+        if not self.allows("research"):
+            return features.SAYS["research"]
         if ds.base(kind) not in self.bases():
             return f"You've no design of a {ds.base(kind)} to begin from"
         if style not in self.styles():
@@ -214,7 +216,7 @@ class Designers:
     # ------------------------------------------------------------------ had by trade
     def plans_for_sale(self, p):
         """[(kind, price)] of the designs a yard would sell you."""
-        if p is None or p.kind not in ("yard", "citadel") or p.owner == "you":
+        if p is None or p.kind not in ("yard", "citadel") or p.owner == "you" or not self.allows("research"):
             return []
         return [(k, round(price * PLANS, -2)) for k, price in self.for_sale(p)
                 if not is_own(k) and self.design(k, p.looks) is None]
@@ -268,6 +270,8 @@ class Designers:
         """Why a ship can't be taken apart to see how she's made, or ""."""
         if not c.yours or c.agent or c.kind in ("suit", "boarding pod"):
             return "She isn't yours to take apart"
+        if not self.allows("research"):
+            return features.SAYS["research"]
         if why := self._yard(self.places.get(c.place), "study"):
             return why
         if c.id == self.you.ship:
@@ -351,7 +355,7 @@ class Designers:
     def begin(self, tech):
         """Begins to look into something, if nothing's being looked into already."""
         cost, y = self.cost_of(tech), self.you
-        if cost is None or y.study or cost[0] > y.lore or cost[1] > y.money:
+        if cost is None or y.study or not self.allows("research") or cost[0] > y.lore or cost[1] > y.money:
             return False
         y.lore -= cost[0]
         y.money -= cost[1]

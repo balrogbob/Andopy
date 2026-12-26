@@ -2311,11 +2311,19 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 kind = "car" if self.mech_on()["kind"] == "car" else "mech"
                 if self.mech_on()["kind"] in citycars.CARS:
                     kind = "hover" if self.mech_on()["kind"] in citycars.HOVER else "wheels"
-            may = {"mech": self.can_mech, "race": self.can_race}.get(kind, bool)
+            may = {"mech": self.can_mech, "race": self.can_race}.get(kind, self.can_here)
             tips = "   ".join(f"{b}: {what}" for b, what in HELP[kind] if may(what))
             if self.ctl.pads.active:
                 tips = "   ".join(f"{b}: {what.lower()}" for b, what in self.ctl.pads.help()[:7])
             hud.text(dl, (w / 2, h - 14 * k), DIM, tips, 12 * k, centre=True)
+
+    def can_here(self, what):
+        """Whether a key's any use, with what the voyage leaves out and the ship you've got: what HELP says it does."""
+        u = self.u
+        if what == "drones":
+            return bool(u.ship.bays and (u.allows("drones") or u.ship.drones))
+        needs = {"aim for engines": "boarding", "your ship fires": "bombardment"}.get(what)
+        return needs is None or u.allows(needs)
 
     def prompt(self, dl, text, k, colour=WHITE):
         """What a key would do now, along the bottom."""
@@ -2478,7 +2486,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         for j in u.you.jobs[:6]:
             to = self.goal_of(j)
             at = self.course_at(to) if to and to != self.course else None
-            if at is not None:
+            if at is not None and (goal is None or size(sub(sc.rel(at), goal[1])) > 1.0):  # (that's marked already)
                 p = flat(at)
                 mark(p, f"{j['title'][:26]}  {far_words(size(p))}", (255, 180, 90), edge=j.get("tale", False), sizes=6)
         self._marked(dl, f, k, shown)
@@ -2497,6 +2505,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             q = flat(sc.space.bodies[i + 1].at)
             if sc.ship.body is not sc.space.bodies[i + 1] and len(shown) < 18:
                 mark(q, b["name"], (150, 165, 175), edge=False, sizes=3)
+        if not u.allows("radar"):
+            return
         self._boxes(dl, f, k, shown)
         if not sc.suited:
             self._radar(dl, f, k)

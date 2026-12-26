@@ -523,6 +523,8 @@ DEFAULTS_COSMOS_VOYAGE = {
     "story": [DEFAULTS_COSMOS_STEP], "end": {"title": "", "text": "", "who": "", "say": "", "money": 0},
     # the galaxy: made (size systems, begun among people), or laid out by hand
     "size": 14, "people": "league", "systems": None, "links": [], "danger": 1.0, "politics": True, "wars": [],
+    # off: what it does without (procibattle.features.FEATURES); cyber: changes to cybernetics.SETTINGS
+    "off": [], "cyber": {},
     # what you have, and what's thought of you
     "money": 6000, "ships": ["shuttle"], "ship": "Second Wind", "fit": {}, "cargo": {}, "pack": {}, "likes": {},
     "intro": "",
