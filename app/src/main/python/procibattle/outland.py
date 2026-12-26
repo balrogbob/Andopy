@@ -35,6 +35,7 @@ from . import landing as L
 from . import mechs
 from . import space as S
 from . import worldground
+from . import strongholds
 from .barrage import Barrage
 from .mechs import Pilots
 from .names import Names
@@ -356,7 +357,7 @@ def species_of(u, system, body):
     return out
 
 
-class Outland(Delver, Tamer, Pilots, Barrage):
+class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds):
     """See the module doc. at: where you stand: a town, or a direction from the planet's middle (its own axes)."""
 
     def __init__(self, u, body, at=None, ground=None, system=None):
@@ -445,7 +446,17 @@ class Outland(Delver, Tamer, Pilots, Barrage):
         x, y = (x - i) * 16, (y - j) * 16
         i, j = min(16, int(x)), min(16, int(y))
         x, y = x - i, y - j
+        low -= self._on_pad(d)
         return (t[j][i] * (1 - x) + t[j][i + 1] * x) * (1 - y) + (t[j + 1][i] * (1 - x) + t[j + 1][i + 1] * x) * y - low
+
+    def _on_pad(self, d):
+        """How far a town's landing pad stands out of the ground there."""
+        for p in self.towns:
+            if p.id in self.town_layouts and math.dist(p.way, d) * self.R < 400:
+                for b in self.town_layouts[p.id].places:
+                    if b.kind.startswith("pad") and math.dist(self.put_flat(p.way, *b.at), d) * self.R < b.r - 1.5:
+                        return strongholds.PAD
+        return 0.0
 
     def slope(self, d, step=1.2):
         """The way straight off the ground there."""
@@ -529,6 +540,7 @@ class Outland(Delver, Tamer, Pilots, Barrage):
                 del self.mobs[m.id]
             return
         self._mechs_about()
+        self._fallen_about()
         self._find_vault()
         self._find_caves(keep)
         for k in self._keys(CELL_SITE):
@@ -579,6 +591,8 @@ class Outland(Delver, Tamer, Pilots, Barrage):
         for p in self.towns:
             q = mul(p.way, self.R +
                     self.high(p.way)) if math.acos(min(1.0, dot(self.up, p.way))) * self.R < 900 else None
+            if q is not None and strongholds.is_one(p):
+                self.layout(p)
             if q is not None and p.id not in self.town_mobs:
                 self._people_of(p)
             elif q is None and p.id in self.town_mobs:
@@ -753,8 +767,16 @@ class Outland(Delver, Tamer, Pilots, Barrage):
 
     def layout(self, p):
         """A town's hifi.habitat.Town, the same as is drawn."""
-        if p.id not in self.town_layouts:
-            from .hifi import habitat
+        from .hifi import habitat
+        if strongholds.is_one(p):  # (it's going up yet)
+            done = p.built >= 1.0
+            if p.id not in self.town_layouts or self.town_layouts[p.id].done != done:
+                if p.id in self.town_layouts and p.id in self.town_mobs:  # (its people come when there are doors)
+                    for i in self.town_mobs.pop(p.id):
+                        self.mobs.pop(i, None)
+                    self.things = {k: t for k, t in self.things.items() if t.more.get("town") != p.id}
+                self.town_layouts[p.id] = habitat.stronghold(p.looks, p.seed, done)
+        elif p.id not in self.town_layouts:
             self.town_layouts[p.id] = habitat.town(p.looks, p.seed, p.size)
         return self.town_layouts[p.id]
 
@@ -774,7 +796,7 @@ class Outland(Delver, Tamer, Pilots, Barrage):
                 self.things[key] = Thing(key, "door", q, OPEN[b.kind], None, b.seed, 4.0,
                                          dict(town=p.id, index=i, building=b.kind))
         names = Names(p.seed, FACTIONS[p.owner]["names"])
-        for i in range(4 + 5 * p.size):
+        for i in range((4 + 5 * p.size) * bool(doors)):
             x, z = r.choice(doors)
             m = self._mob(
                 "folk", self.put(p.way, x + r.uniform(-3, 3),
@@ -929,7 +951,7 @@ class Outland(Delver, Tamer, Pilots, Barrage):
         for t in self.towns:
             if t.id in self.town_mobs:
                 for b in self.town_layouts[t.id].places:
-                    if b.kind == "pad":
+                    if b.kind.startswith("pad"):
                         continue
                     step, q = self._round(p, step, self.put_flat(t.way, *b.at),
                                           b.r * (0.62 if b.kind in OPEN else 0.7) + r)
@@ -1347,7 +1369,8 @@ class Outland(Delver, Tamer, Pilots, Barrage):
         if self.mech is not None:
             return None
         best, eye, aim = None, self.eye(), self.aim()
-        things = list(self.things.values()) + self._beasts_near() + self._mechs_near() + self._works_near()
+        things = list(self.things.values()) + self._beasts_near() + self._mechs_near() + self._works_near() + \
+            self._fallen_thing()
         k = self.f["skiff"]
         if self.cave is None and k and k["on"] == self.key and not self.riding:
             things.append(
@@ -2165,7 +2188,10 @@ def make_ground(u, system, body):
             if not p.has.get("settled"):
                 p.has["settled"] = 1
                 p.way = tuple(map(float, settle(g, p.way, p.seed)))
-            p.has["high"] = g.flat(np.array(p.way), radius={1: 80, 2: 110, 3: 150, 4: 190}[p.size], blend=160)
+            if strongholds.is_one(p):
+                p.has["high"] = g.flat(np.array(p.way), strongholds.FLAT, strongholds.BLEND, p.has["high"] or None)
+            else:
+                p.has["high"] = g.flat(np.array(p.way), radius={1: 80, 2: 110, 3: 150, 4: 190}[p.size], blend=160)
             p.at = add(b["at"], p.way, b["true"] / ds.SHRINK + p.has["high"])
     return g
 

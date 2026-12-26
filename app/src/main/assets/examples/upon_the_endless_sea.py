@@ -62,6 +62,7 @@ BADGES = awards.Awards("saltstar_meridian", [
     awards.Award("drive", "Off the Road", "Drive the car that came from space", icon="luck"),
     awards.Award("skyshot", "Hard Shot", "Shoot a ship out of the sky from the ground", icon="luck"),
     awards.Award("titan", "Tall Order", "Fall out of orbit inside a colossus", icon="down"),
+    awards.Award("base", "Kneel", "Make a base of a fallen colossus", icon="chest"),
     awards.Award("fist", "Bare Hands", "Punch a ship with a mech", icon="sword"),
     awards.Award("armour", "Dressed for It", "Wear power armour", icon="shield"),
     awards.Award("prototype", "One of One", "Have a ship there's only one of", icon="luck"),

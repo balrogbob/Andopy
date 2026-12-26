@@ -22,7 +22,7 @@ import math
 import random
 from dataclasses import asdict, dataclass, field
 
-from . import crew, deepspace as ds
+from . import crew, deepspace as ds, strongholds
 from .deepspace import add, size
 
 # tonnes of (construction, manufacture, energy), seconds, how wide (m), and what it's called
@@ -74,7 +74,8 @@ class Holdings:
         flown = self.you.ship
         own = {c.id: Own("ship", c, self.system_of(c)) for c in self.you.ships if c.kind != "boarding pod"}
         spots = {p.id: Own("place", p, p.system) for p in self.places.values()
-                 if p.owner == "you" and (p.dock or p.kind == "site" or p.kind in OUTWORKS)}
+                 if p.owner == "you" and (p.dock or p.kind == "site" or p.kind in OUTWORKS or
+                                           strongholds.is_one(p))}
         lead = {}
         for w, ships in self.wings().items():
             if w:
@@ -103,7 +104,7 @@ class Holdings:
             if system is not None and o.system != system:
                 return False
             if o.what == "place":
-                if not {"": True, "stations": it.dock, "sites": it.kind == "site",
+                if not {"": True, "stations": it.dock or strongholds.is_one(it), "sites": it.kind == "site",
                         "outworks": (it.was or it.kind) in OUTWORKS}.get(kind, False):
                     return False
             else:

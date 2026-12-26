@@ -266,6 +266,8 @@ class Strider:
     def _giant_event(self, e):
         """Of space, and of the ground: whether it was one of these."""
         k, pic = e[0], self.pic
+        if self._base_event(e):
+            return True
         if k == "fist":
             _, i, p, kind = e
             r = ds.spec_of(kind)["long"] * 0.10

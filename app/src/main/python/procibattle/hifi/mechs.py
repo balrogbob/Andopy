@@ -247,14 +247,14 @@ class Mech(Ship):
 
     def pose(self, phase=0.0, stride=0.0, way=(0.0, 1.0), twist=0.0, pitch=0.0, crouch=0.0, air=0.0, fall=0.0,
              arms=1.0, kick=(), swing=0.0, spread=0.0, lean=(0.0, 0.0), work=0.0, ground=None, time=0.0,
-             charge=0.0, lost=()):
+             charge=0.0, lost=(), kneel=0.0):
         """Matrices (bones, 3, 4). stride: 0 (standing) to 1 or so; way: the way it walks, to its own right and ahead;
         twist: how far it's turned over its hips (left is more), pitch: how far up it aims (radians); crouch: 0 to 1;
         air: 1 with its legs hanging; fall: 1 when it's down for good; arms: 1 aiming, 0 at its sides; kick: {mount: 0
         to 1} just after a shot; swing: a blow with its left hand, 0 to 1 through it; spread: its wings; lean: ahead and
         to the right, for flying (radians); work: a builder's arms at it, 0 to 1; ground: how far the ground is under
         each foot from level, or None; charge: 1 with its great gun over its shoulder; lost: limbs that aren't there
-        any more ("arm.l", "leg.r", "head", "mount.r")."""
+        any more ("arm.l", "leg.r", "head", "mount.r"); kneel: 1 down on its right knee."""
         S, T = math.sin, 2 * math.pi
         k, J = self.scale, self.joints
         spec, ix = self.spec, self.index
@@ -267,6 +267,7 @@ class Mech(Ship):
         breath = 0.006 * full * S(time * 1.7) * (1 - walk) * (1 - fall)
         # the hips
         drop = full * (0.055 if legs == "fore" else 0.02) + crouch * full * 0.20 + walk * full * 0.02
+        drop += kneel * full * (0.44 if legs != "four" else 0.25)
         bob = -abs(S(T * phase)) * walk * full * 0.030
         sway = S(T * phase) * walk * full * 0.028 if legs != "tracks" else 0.0
         low = 0.0
@@ -363,6 +364,9 @@ class Mech(Ship):
                 foot[1] += ground[q] * (1 - air)
             i = [ix[n] for n in names]
             s = 1 if wide > 0 else -1
+            if kneel > 0 and legs != "four":
+                foot += (0.0, 0.0, 0.0) if s > 0 else (0.0, full * 0.05 * kneel, 0.0)
+                foot[2] += full * kneel * (0.26 if s > 0 else -0.52)
             if air > 0:  # they hang
                 free = P[:3, :3] @ np.array([wide * 0.9, -full * (0.86 if s > 0 else 0.78) - 0.0,
                                              (-0.22 if s > 0 else 0.12) * full + ahead * 0.8]) + P[:3, 3]
@@ -378,7 +382,7 @@ class Mech(Ship):
             a, b, end = _two(start[:3], foot, L1, L2, bend, s if legs == "four" else 0)
             out[i[0]], out[i[1]] = a, b
             m = place(pitch=math.degrees(-0.45 * h * walk * (1 if not back else -0.4) + 0.5 * air + 0.9 * fall *
-                                         (legs != "four")))
+                                         (legs != "four") + 0.95 * kneel * (s < 0 and legs != "four")))
             if legs == "four":
                 m = np.eye(4)
             m[:3, 3] = end

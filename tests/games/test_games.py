@@ -10325,6 +10325,16 @@ def test_endless_sea_in_space():
             if i % 100 == 0:
                 yield
         seen["through"] = u.you.system == gate.to, i
+        for i in range(1500):  # (and on to where the course leads, not back)
+            game.frame_begin(1 / 20)
+            if sc.docked:
+                break
+            if i % 100 == 0:
+                yield
+        seen["on"] = u.you.system == gate.to, sc.docked or sc.auto and sc.auto[0]
+        if sc.docked:
+            game._leave()
+        sc.auto = None
         yield
         yield "beyond"
         for _ in range(600):
@@ -10466,6 +10476,7 @@ def test_endless_sea_in_space():
     check("endless sea: a fight's won", seen["won"] == (0, 1), seen["won"])
     check("endless sea: rock's cut", sum(seen["dug"].values()) > 0.2, seen["dug"])
     check("endless sea: through the gate by itself", seen["through"][0], seen["through"])
+    check("endless sea: and on from there, not back", seen["on"][0] and seen["on"][1], seen["on"])
     pod = (False, False), True, True, True, "raid", "fight"
     check("endless sea: over with them in a pod, asked twice", seen["along"] == [pod, pod], seen["along"])
     check("endless sea: a fight aboard", seen["shot"] == (True, True) and seen["overcome"] == ("won", "helm"), seen)
@@ -11082,6 +11093,99 @@ def test_endless_sea_working_ships():
     for name in ("wreck", "page", "dock", "police"):
         a = pngio.read_png(_endless_sea(f"work_{name}"))[:, :, :3].astype(float)
         check(f"endless sea: work {name} drawn", a.std() > 6.0, a.std())
+
+
+def test_endless_sea_base_of_a_colossus():
+    """Upon the Endless Sea: a colossus that fell is made into a base, which builds, and has docks for your ships."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import deepspace as ds, outland, strongholds
+        game = g["game"]
+        yield
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        u, sc = game.u, game.sc
+        town = next(p for p in u.spots() if p.kind == "town")
+        land = outland.Outland(u, town.body, town.way)
+        for n in range(80):
+            way = land.put_flat(town.way, 1500.0 + 60 * n, 900.0 + 97 * (n % 7))
+            if not land.sea or land.high(way) > 8:
+                break
+        c = u._craft("freighter", "league", "Mule")
+        c.system, c.place, u.you.ship, u.you.place = u.you.system, "", c.id, ""
+        c.cargo.update(construction=60.0, manufacture=40.0)
+        sc.new_ship()
+        game._leave()
+        b, by = sc.space.bodies[town.body + 1], land.put_flat(way, 330.0, 100.0)
+        sc.enter(u.you.system, at=b.above(b.outside(way), 5000.0))
+        sc.set_down(town.body, by, land.high(by), game._tall())
+        u.you.more["ship_way"] = [u.you.system, town.body, *map(float, by)]
+        game._moved()
+        game.parked, game.mode = True, "fly"
+        yield
+        game._out()
+        for _ in range(20):
+            yield
+        land = game.land
+        land.go_to(way)
+        land.sites.clear()
+        q = u.set_foot(u._craft("colossus", "aumbrel", "Old Oak"))
+        q["at"] = [land.system, land.body, *way]
+        land.set_down_mech(q)
+        u.time = q["ends"] + 1
+        land._mechs_about()
+        land.go_to(land.put_flat(way, 0.0, 80.0))
+        for _ in range(3):
+            game.frame_begin(1 / 30)
+        seen["wreck"] = game.near and game.near.kind, len(u.fallen), land.may_settle()
+        game._use(game.near)
+        yield
+        yield "base_page"
+        game.shut()
+        p = game.make_base()
+        seen["begun"] = p is not None and strongholds.is_one(p), u.fallen, c.cargo.get("construction")
+        u.step(strongholds.RAISING + 10)
+        p.stock.update(construction=90.0, manufacture=90.0)
+        o = u._craft("corvette", "aumbrel", "Second")
+        o.system, o.place = p.system, p.id
+        seen["makes"] = game.make_there(p, "tank"), game.make_there(p, "shuttle")
+        ships = len(u.you.ships)
+        u.step(200)
+        seen["made"] = [m["kind"] for m in u.mechs], len(u.you.ships) - ships
+        eye = land.put_flat(way, -60.0, 330.0)
+        land.go_to(eye)
+        land.ahead, land.pitch = land._flat(ds.sub(ds.mul(way, land.R), land.p)), 0.2
+        for _ in range(40):
+            game.frame_begin(1 / 30)
+        seen["berths"] = sorted((s.kind, k.kind) for s, k in land.berths(p))
+        yield from _made(game, 900)
+        yield "base_up"
+        game.asset = ("place", p.id)
+        game.open("Assets")
+        yield
+        yield "base_assets"
+        game.shut()
+        seen["listed"] = any(o.it is p for o in u.holdings())
+        again = type(u).from_dict(json.loads(json.dumps(u.to_dict())))
+        seen["kept"] = [s.name for s in again.strongholds()] == [p.name]
+        pad = game._pad(land, p)
+        small = u._craft("scout", "league", "Third")
+        u.you.ship = small.id
+        sc.new_ship()
+        seen["pads"] = pad != game._pad(land, p) and land.high(game._pad(land, p)) > p.has["high"] + 0.1
+    _pictures("upon_the_endless_sea.py", play, "endless_sea", 6000, size=(640, 360))
+    check("endless sea: a fallen colossus lies there to be used", seen["wreck"] == ("fallen", 1, ""), seen)
+    check("endless sea: a base is made of it", seen["begun"] == (True, [], 20.0), seen)
+    check("endless sea: it builds vehicles and small ships", seen["makes"] == (True, True) and
+          seen["made"] == (["tank"], 1), seen)
+    check("endless sea: your ships stand in its docks", seen["berths"] == [("pad", "shuttle"), ("pad dock", "corvette")],
+          seen)
+    check("endless sea: it's on the assets page, and in the save", seen["listed"] and seen["kept"], seen)
+    check("endless sea: a small ship lands on the pad that's free", seen["pads"], seen)
+    for name in ("page", "up", "assets"):
+        a = pngio.read_png(_endless_sea(f"base_{name}"))[:, :, :3].astype(float)
+        check(f"endless sea: base {name} drawn", a.std() > 6.0, a.std())
 
 
 def test_endless_sea_radar():

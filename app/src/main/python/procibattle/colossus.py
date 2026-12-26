@@ -311,10 +311,11 @@ class Treads:
                 self.u.mechs.remove(q)
             elif q.get("ends") and self.u.time >= q["ends"]:
                 self.u.mechs.remove(q)
-                for m in self.mobs.values():
-                    if m.look.get("own") == q["id"]:
-                        m.look.pop("own")
-                        self._gives_way(m)
+                m = next((m for m in self.mobs.values() if m.look.get("own") == q["id"]), None)
+                self._fell_here(q, m)
+                if m is not None:
+                    m.look.pop("own")
+                    self._gives_way(m)
                 self.events.append(("gave way", q["name"]))
         for m in self.mobs.values():
             if m.look.get("ends", self.u.time) < self.u.time and m.mode != "down":

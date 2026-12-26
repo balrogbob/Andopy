@@ -24,6 +24,7 @@ from andopy_gui.maker import cosmos_art, hifi_view, planet_view, texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix, turn_y
 from andopy_gui.maker.cosmos_giant import Giantry
 from andopy_gui.maker.cosmos_mech import Machinery
+from andopy_gui.maker.cosmos_base import Standing
 from andopy_gui.maker.cosmos_work import Racks
 from procibattle import deepspace as ds
 from procibattle import bailing, colossus, genomeships, holdings, outland, skirmish, space, underground
@@ -130,7 +131,7 @@ class Sparks:
         return out
 
 
-class Picture(Machinery, Giantry, Racks):
+class Picture(Machinery, Giantry, Racks, Standing):
     """See the module doc. detail: 1 for a PC, less for something slower."""
 
     def __init__(self, detail=1.0, store=None):
@@ -1141,6 +1142,7 @@ class Picture(Machinery, Giantry, Racks):
     def _town(self, game, p, P, dark):
         land, style = game.land, p.looks
         far = float(np.linalg.norm(P[:3, 3]))
+        self._berthed(game, p, P, far)
         for i, b in enumerate(land.layout(p).places):
             m = self.store.house(b.kind, style, b.seed)
             if m is None or "body" not in m.things:

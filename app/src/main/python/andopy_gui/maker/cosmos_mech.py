@@ -423,6 +423,9 @@ class Drivers:
         run = c.down("shift_l", "shift_r") or self.running and c.touch
         self.building = None
         fire, second = self._shoots("a", 1), self._shoots("b", 3)
+        if q["kind"] == "colossus" and (c.tap("b") or "f" in self.hits):
+            self.open("Bases")
+            return
         if q["kind"] == "builder":
             if c.tap("b") or "f" in self.hits:
                 self.raise_kind = None if self.raise_kind else BUILD[0]
@@ -757,7 +760,8 @@ class Drivers:
             self.prompt(dl, "Steer for where you'd like to come down", k, DIM)
         elif L.on and L.speed < 1.0 and L.calm > 6:
             self.prompt(dl, f"{self.press('e', 'E', 'USE')}: climb out" + (
-                f"      {self.press('b', 'B', 'BUILD')}: what to build" if q["kind"] == "builder" else ""), k, DIM)
+                f"      {self.press('b', 'B', 'BUILD')}: what to build" if q["kind"] == "builder" else f"      {self.press('b', 'B', 'BUILD')}: make a base of it"
+                if q["kind"] == "colossus" else ""), k, DIM)
 
     def _hud_overhead(self, dl, f, k):
         """The ships that are up there, for something that can reach them."""

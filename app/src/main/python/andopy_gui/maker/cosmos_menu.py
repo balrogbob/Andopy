@@ -132,6 +132,7 @@ class Pages(Reign, Drafts, Assets):
         if u.realm or not u.may_declare():
             pages.append(("Realm", self.page_realm))
         pages.append(("Mechs", self.page_mechs))
+        pages += self._base_pages()
         pages += self._toil_pages()
         pages += [("Assets", self.page_assets), ("Fleet", self.page_fleet), ("Map", self.page_map),
                   ("Pack", self.page_pack), ("Log", self.page_log),

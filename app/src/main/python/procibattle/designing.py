@@ -305,7 +305,9 @@ class Designers:
                 return
             p.slips.pop(0)
             what, kind, style = job[:3]
-            if what == "study":
+            if what == "vehicle":  # (procibattle.strongholds)
+                self._rolls_out(p, kind, style)
+            elif what == "study":
                 self._learn(ds.base(kind) if "!" in kind else kind, style)  # (there's no building another)
                 self.you.lore += LEARNT[ds.spec_of(kind)["size"]] * (3 if "!" in kind else 1)
                 from .universe import build_cost

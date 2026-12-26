@@ -11,6 +11,7 @@ from procibattle import deepspace as ds
 from procibattle import fleets as FL
 from procibattle import founding as F
 from procibattle import holdings as H
+from procibattle import strongholds
 from procibattle.universe import GOODS, WORKS, work_name
 
 ALL = {"": "Everything", "war": "Warships", "work": "Working ships", "stations": "Stations", "sites": "Being built",
@@ -377,6 +378,8 @@ class Assets:
             imgui.text_wrapped("Works: " + ", ".join(work_name(w[0]).lower() for w in p.works))
         if p.kind == "yard" and imgui.collapsing_header("Ships", imgui.TreeNodeFlags_.default_open):
             self._yard_of(p)
+        if strongholds.is_one(p):
+            self._base_works(p)
         if imgui.collapsing_header("People"):
             self._people(p)
 

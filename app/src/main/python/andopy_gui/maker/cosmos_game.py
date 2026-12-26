@@ -25,11 +25,11 @@ import numpy as np
 
 from andopy_gui import awards, controls, hud, imgui, procgen, rumble, scene, talk, touch
 from andopy_gui.maker import cosmos_giant, cosmos_mech, cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view
-from andopy_gui.maker import cosmos_radar, cosmos_work, texel_screen
+from andopy_gui.maker import cosmos_base, cosmos_radar, cosmos_work, texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix
 from procibattle import deepspace as ds
 from procibattle import outland as O
-from procibattle import colossus, genomeships, mechs, prototypes, skirmish, voices
+from procibattle import colossus, genomeships, mechs, prototypes, skirmish, strongholds, voices
 from procibattle.hifi.geo import place
 from procibattle.universe import GOODS
 
@@ -115,7 +115,7 @@ def far_words(m):
     return f"{m / 1.0e6:.1f} Mm" if m < 1.0e9 else f"{m / 1.0e9:.2f} Gm"
 
 
-class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosmos_work.Toil, cosmos_radar.Scope,
+class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosmos_work.Toil, cosmos_base.Footing, cosmos_radar.Scope,
              cosmos_menu.Pages):
     """See the module doc. goal: what's to be done, for a corner of the screen."""
     goal = ""
@@ -366,10 +366,15 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         """Where a town has you land: the way of a pad, from its planet's middle."""
         pads = [b for b in land.layout(p).places if b.kind.startswith("pad")]
         long = self.sc.ship.spec["long"]
-        if long > 120:  # (beside it, on the most level ground there is)
+        if strongholds.is_one(p) and p.built >= 1.0:  # (whichever of its pads is free, and fits)
+            b = land.free_berth(p, self.sc.ship.spec["size"])
+            if b is not None:
+                return land.put_flat(p.way, *b.at)
+            pads = []
+        if long > 120 or strongholds.is_one(p):  # (beside it, on the most level ground there is)
             best = None
             for i in range(36):
-                a, r = i * 2.4, long * 0.55 + 130.0 + 70.0 * p.size + 14.0 * i
+                a, r = i * 2.4, long * 0.55 + 130.0 + 70.0 * p.size + 14.0 * i + 70 * strongholds.is_one(p)
                 way = land.put_flat(p.way, math.cos(a) * r, math.sin(a) * r)
                 k = [land.high(land.put_flat(way, x * long * 0.4, y * long * 0.4)) for x, y in (
                     (0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))]
@@ -1316,6 +1321,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         elif got == "bed":
             L.sleep(t)
             self._dim(self._sleep, "Sleep")
+        elif got == "fallen":
+            self.open("Bases")
         elif got in ("bench", "crate"):
             self.at_bench = t
             self.open("Pack")
@@ -2512,7 +2519,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             self.prompt(dl, f"{self.press('e', 'E', 'USE')}: get off", k, DIM)
         elif t is not None:
             verb = {"door": "go in", "folk": "talk to", "ship": "board", "bed": "sleep", "skiff": "ride",
-                    "mouth": "go down into"}
+                    "mouth": "go down into", "fallen": "make a base of"}
             if t != "ship" and t.kind == "mech" and t.name.startswith("leave"):
                 self.prompt(dl, t.name[0].upper() + t.name[1:], k, DIM)
                 return

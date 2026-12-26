@@ -641,6 +641,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
                     self.enter(to, at=add(g.at, ahead, 1500.0), ahead=ahead)
                     self.shield, self.energy = keep[:2]
                     self.ship.vel = mul(ahead, min(250.0, size(keep[2])))
+                    if self.auto and self.auto[:2] == ("go", p.id):  # (that was as far as it was told: not back again)
+                        self.auto = None
                     self.events.append(("jump", to))
                     return
 

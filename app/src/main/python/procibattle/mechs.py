@@ -871,6 +871,7 @@ class Pilots(genome.Unbroken, colossus.Treads, spacecar.Hover):
         m = self._mob("mech", at, 1, s.health, size=s.tall, name=q["name"],
                       look=self.mech_look(q["kind"], q["who"], q["arms"], "you"))
         m.health, m.mode, m.clip, m.way = 0.0, "down", "down", way
+        self._fell_here(q, m)
         self.vel = add(mul(self.up, 9.0), self.ahead, -4.0)
         self.events.append(("wrecked", q, by))
         self.events.append(("boom", add(at, self.up, s.tall * 0.4), s.tall * 0.8, "mech"))
@@ -1225,6 +1226,7 @@ class Pilots(genome.Unbroken, colossus.Treads, spacecar.Hover):
             return
         if own is not None:
             self.u.mechs.remove(own)
+            self._fell_here(own, m)
             self.events.append(("say", f"The {m.name} is lost"))
             return
         if yours:

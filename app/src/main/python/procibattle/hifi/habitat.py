@@ -3,10 +3,11 @@
     inn = habitat.make("bar", "league", seed=1)                  # a Building: .body, .lights, .size (x, z), .high
     inn.inside()                                                 # its rooms.Interior, built, or None: same axes as it
     town = habitat.town("league", seed=5, size=2)                # size 1 to 4: .places [Place(building, at, yaw)]
+    base = habitat.stronghold("league", seed=5)                  # the same, round a colossus that stays where it fell
     deck = habitat.aboard(hulls.make("freighter", "league"))     # the rooms in a ship; deck.frame: to the ship's axes
 
 KINDS: home, bar, shop, office, clinic, workshop, yard, guard and hall can be walked into: their way in is ahead (+Z),
-and the ground outside it is a room of the Interior too ("out"). tower, dome, silo, mast, power, pad and wall can't.
+and the ground outside it is a room of the Interior too ("out"). tower, dome, silo, mast, power, pad, pad dock, giant and wall can't.
 Buildings stand at y 0 and reach a few metres into the ground, for slopes.
 """
 import math
@@ -16,6 +17,7 @@ import numpy as np
 
 from .. import deepspace, workships
 from ..noise import rng_for
+from ..strongholds import PAD
 from .geo import Solid, place
 from .hulls import STYLES
 from .rooms import Interior
@@ -29,7 +31,7 @@ OPEN = {
     "yard": ("yard", (14.0, 11.0, 5.0), "office"), "guard": ("guard", (9.0, 8.0, 3.2), "quarters"),
     "hall": ("hall", (18.0, 26.0, 7.0), "office")
 }
-KINDS = (*OPEN, "tower", "dome", "silo", "mast", "power", "pad", "wall")
+KINDS = (*OPEN, "tower", "dome", "silo", "mast", "power", "pad", "pad dock", "giant", "wall")
 HOLDS = ("courier", "shuttle", *workships.FREIGHT, *workships.MINERS, *workships.SALVAGERS)  # more hold than cabin
 DEPTH = 5.0
 # how square their walls stand (a superellipse's power)
@@ -231,6 +233,24 @@ def _closed(s):
             b.box((0.05, 0.4, 1.0), ("lit", (0.4, 1.0, 0.5), 1.0), 0, (x * 5.21, 1.8, 0.6))
         s.lamps = [((0, 3.6, 3.0), tuple(3.0 * c for c in s.look["glow"]), 14.0)]
         return
+    if k in ("pad", "pad dock"):
+        _pad(s, n)
+        old, s.body = s.body, Solid()  # (out of the ground a little, to be seen)
+        s.body.merge(old, place((0.0, PAD, 0.0)))
+        s.lights = [((p[0], p[1] + PAD, p[2]), c, v) for p, c, v in s.lights]
+        return
+    if k == "giant":
+        _giant(s)
+        return
+    s.size, s.high = (8.0, 1.4), 3.4  # wall: 8 m of it, along x
+    b.box((8.0, DEPTH + 3.0, 0.7), s.of("main"), 0.06, (0, 3.0 - (DEPTH + 3.0) / 2, 0))
+    b.boxes([(x, 1.2, 0) for x in (-4.0, 4.0)], [(0.8, 4.4 + DEPTH / 2, 1.2)] * 2, s.of("second"), 0.08)
+    b.box((8.0, 0.25, 0.9), s.of("mark"), 0.04, (0, 3.1, 0))
+    b.boxes([(x, 1.6, z * 0.36) for x in (-2, 0, 2) for z in (-1, 1)], [(1.7, 2.2, 0.06)] * 6, s.of("second"), 0.02)
+
+
+def _pad(s, n):
+    k, b, cut = s.kind, s.body, s.style == "cut"
     if k == "pad":  # to land on: its middle is where a ship stands
         r = 26.0
         s.size, s.high, s.pad = (2 * r, 2 * r), 0.0, (0.0, 0.0, 0.0, 2 * r - 6)
@@ -245,12 +265,107 @@ def _closed(s):
             s.light((p[0], 0.34, p[2]), s.look["glow"], 1.0 + 0.1 * (i % 2), r=0.14)
         b.boxes([(math.sin(a) * r * 0.58, 0.02, math.cos(a) * r * 0.58) for a in (0.0, math.pi)],
                 [(0.9, 0.03, r * 0.24)] * 2, s.of("mark"))
-        return
-    s.size, s.high = (8.0, 1.4), 3.4  # wall: 8 m of it, along x
-    b.box((8.0, DEPTH + 3.0, 0.7), s.of("main"), 0.06, (0, 3.0 - (DEPTH + 3.0) / 2, 0))
-    b.boxes([(x, 1.2, 0) for x in (-4.0, 4.0)], [(0.8, 4.4 + DEPTH / 2, 1.2)] * 2, s.of("second"), 0.08)
-    b.box((8.0, 0.25, 0.9), s.of("mark"), 0.04, (0, 3.1, 0))
-    b.boxes([(x, 1.6, z * 0.36) for x in (-2, 0, 2) for z in (-1, 1)], [(1.7, 2.2, 0.06)] * 6, s.of("second"), 0.02)
+    else:  # and a bigger one, that holds what stands on it
+        _dock(s, n)
+
+
+def _dock(s, n):
+    """A pad for a ship of medium size, with arms either side to hold her, and a gantry over her tail."""
+    b, r = s.body, 46.0
+    s.size, s.high, s.pad = (2 * r, 2 * r), 0.0, (0.0, 0.0, 0.0, 2 * r - 6)
+    b.lathe([(0, -DEPTH), (r - 1, -DEPTH), (r, -0.5), (r, 0.0), (0, 0.0)], s.of("dark", "concrete"),
+            n if n < 9 else 8 if s.style == "engine" else 72, None, 5.0)
+    b.disc(r * 0.86, s.of("mark"), (0, 0.02, 0), sides=72, hole=r * 0.83)
+    b.boxes([(0, 0.02, z) for z in np.arange(-30.0, 31.0, 7.5)], [(0.8, 0.03, 4.0)] * 9, s.of("mark"))
+    for x in (-1, 1):
+        for z in (-20.0, 0.0, 20.0):  # what holds her
+            at = x * 21.0
+            b.box((7.0, 3.4, 5.0), s.of("second"), 0.2, (at + x * 4.0, 1.7, z))
+            b.box((5.0, 1.6, 6.2), s.of("main"), 0.2, (at + x * 4.0, 4.0, z))
+            b.tube([(at + x * 3.0, 4.2, z), (at - x * 1.0, 6.4, z), (at - x * 5.0, 5.2, z)], 0.75, s.of("metal"), 14)
+            b.box((1.0, 3.0, 4.6), s.of("dark", "tread"), 0.15, (at - x * 5.4, 4.9, z))
+            b.box((0.16, 0.5, 2.6), ("lit", s.look["glow"], 1.4), 0, (at + x * 7.55, 2.0, z))
+            s.light((at + x * 4.0, 5.1, z), s.look["glow"], 1.2, r=0.25)
+        b.box((4.4, 21.0, 5.5), s.of("main"), 0.25, (x * 27.0, 10.5, -34.0))
+        b.box((3.0, 19.0, 0.3), s.of("second"), 0.05, (x * 27.0, 10.5, -31.2))
+        b.boxes([(x * 27.0, y, -30.98) for y in (5.0, 9.0, 13.0, 17.0)], [(1.8, 0.9, 0.08)] * 4,
+                ("lit", (1.0, 0.86, 0.6), 1.0), 0.02)
+        b.tube([(x * 25.2, 2.0, -31.0), (x * 16.0, 0.6, -24.0), (x * 9.0, 2.6, -20.0)], 0.35, s.of("metal"), 12)
+        s.light((x * 27.0, 24.2, -34.0), (1.0, 0.25, 0.12), 1.3, r=0.35)
+    b.box((60.0, 3.0, 6.4), s.of("second"), 0.3, (0, 22.0, -34.0))
+    b.box((61.0, 0.7, 7.0), s.of("mark"), 0.1, (0, 23.7, -34.0))
+    b.box((6.0, 3.2, 8.0), s.of("main"), 0.3, (7.0, 19.0, -33.0))
+    b.tube([(7.0, 18.0, -33.0), (7.0, 11.0, -33.0)], 0.12, s.of("metal"), 8)
+    b.box((2.2, 0.9, 2.2), s.of("mark"), 0.1, (7.0, 10.6, -33.0))
+    s.lamps = [((x * 14.0, 19.0, -30.0), (3.4, 3.0, 2.4), 46.0) for x in (-1, 1)]
+
+
+def _giant(s):
+    """A people's colossus, down on one knee for good, and what's been built onto it."""
+    from . import giants
+    b, look = s.body, s.look
+    m, _ = giants.mech("colossus", s.style, min(0.8, s.detail))
+    pose = m.pose(kneel=1.0, arms=0.0, pitch=-0.12)
+    a = m.arrays
+    i = a["bones"][:, 0].astype(int)
+    pos = np.einsum("nij,nj->ni", pose[i][:, :, :3], a["pos"]) + pose[i][:, :, 3]
+    nor = np.einsum("nij,nj->ni", pose[i][:, :, :3], a["nor"])
+    pos[:, 1] -= max(0.0, float(np.percentile(pos[:, 1], 0.05)))
+    lo, hi = pos.min(0), pos.max(0)
+    mid = (lo + hi) / 2 * (0.0, 0.0, 1.0)
+    pos -= mid
+    lo, hi = lo - mid, hi - mid
+    b.parts.append((pos, nor, a["uv"], a["col"], a["mat"], a["idx"].astype(np.int64)))
+    b.n = sum(len(q[0]) for q in b.parts)
+    H, w, d = float(hi[1]), float(max(-lo[0], hi[0])), float(hi[2])
+    s.size, s.high, s.macro, s.cell = (2 * w, 2 * d), H, 0.0, 3.6
+    r = max(w, d) * 1.03
+    b.lathe([(0, -DEPTH), (r, -DEPTH), (r, 0.5), (r - 1.2, 1.1), (r - 9.0, 1.1), (r - 9.0, 0.12), (0, 0.12)],
+            s.of("dark", "concrete"), 6 if s.style == "cut" else 8 if s.style == "engine" else 72, None, 6.0)
+    b.disc(r - 2.6, s.of("mark"), (0, 1.13, 0), sides=72, hole=r - 3.6)
+    # two towers of scaffolding up to its shoulders, with decks and lifts
+    top = H * 0.80
+    for x in (-1, 1):
+        cx, cz, q = x * (w + 9.0), -d * 0.10, 6.5
+        for px in (-q, q):
+            for pz in (-q, q):
+                b.tube([(cx + px, -DEPTH, cz + pz), (cx + px, top, cz + pz)], 0.55, s.of("metal"), 10)
+        floors = int(top / 13)
+        for f in range(floors + 1):
+            y = 1.2 + f * (top - 2.0) / floors
+            b.box((2 * q + 2, 0.5, 2 * q + 2), s.of("dark", "tread"), 0.06, (cx, y, cz))
+            if f < floors:
+                y1 = 1.2 + (f + 1) * (top - 2.0) / floors
+                for pz in (-q, q):
+                    e = 1 if f % 2 else -1
+                    b.tube([(cx - q * e, y, cz + pz), (cx + q * e, y1, cz + pz)], 0.26, s.of("metal"), 7)
+                b.box((5.0, (y1 - y) * 0.62, 6.0), s.of("main" if f % 3 else "second"), 0.2,
+                      (cx + x * 1.5, y + (y1 - y) * 0.36, cz))
+                b.boxes([(cx + x * 1.5, y + (y1 - y) * 0.42, cz + e * 3.03) for e in (-1, 1)],
+                        [(3.6, (y1 - y) * 0.20, 0.08)] * 2, ("lit", (1.0, 0.86, 0.6), 1.1), 0.02)
+            if f % 2 == 0 and f:
+                s.light((cx + x * (q + 1), y + 0.8, cz + q), look["glow"], 1.1, r=0.4)
+            if f in (floors // 2, floors):  # a bridge over to it
+                b.box((w * 0.55, 0.6, 4.0), s.of("dark", "tread"), 0.08, (cx - x * (q + w * 0.25), y, cz))
+                for e in (-1, 1):
+                    b.box((w * 0.55, 0.18, 0.18), s.of("mark"), 0.02, (cx - x * (q + w * 0.25), y + 1.5, cz + e * 1.9))
+        b.box((2 * q + 5, 1.6, 4.0), s.of("mark"), 0.2, (cx, top + 1.4, cz))  # and a crane on top
+        b.tube([(cx, top, cz), (cx, top + 16, cz)], 1.1, s.of("second"), 14)
+        b.box((5.0, 4.0, 6.0), s.of("main"), 0.3, (cx, top + 15, cz))
+        b.box((2.2, 2.2, 44.0), s.of("metal"), 0.2, (cx, top + 18, cz + 15.0))
+        b.tube([(cx, top + 17, cz + 33), (cx, top - 26, cz + 33)], 0.16, s.of("metal"), 6)
+        b.box((4.0, 3.0, 4.0), s.of("second"), 0.2, (cx, top - 27, cz + 33))
+        s.light((cx, top + 20.4, cz + 36), (1.0, 0.2, 0.12), 1.6, r=0.6)
+    # houses against its heel, and pipes up into its back
+    for j, (x, z, wide, high) in enumerate(((-0.45, -1.05, 11.0, 34.0), (0.0, -1.18, 14.0, 52.0),
+                                            (0.48, -1.05, 11.0, 27.0))):
+        x, z, n = x * w * 1.5, z * d, ROUND[s.style]
+        s.tall([(-DEPTH, wide, wide), (0, wide, wide), (high, wide * 0.94, wide * 0.94),
+                (high + 3, wide * 0.7, wide * 0.7)], at=(x, 0.0, z), n=(n, n), windows=0.5)
+        b.tube([(x, high + 1, z), (x * 0.8, high + 14, z + 6), (x * 0.4, H * 0.52, z * 0.32)], 1.5, s.of("metal"), 14)
+    s.light((0.0, H + 2.0, 0.0), (1.0, 0.2, 0.12), 2.0, r=0.9)
+    s.lamps = [((0.0, 30.0, d + 16.0), (5.0, 4.4, 3.4), 90.0)] + [
+        ((x * (w + 9.0), 14.0, 14.0), (3.6, 3.2, 2.6), 60.0) for x in (-1, 1)]
 
 
 _made = {}
@@ -285,6 +400,7 @@ class Town:
     size: int
     radius: float
     places: list = field(default_factory=list)
+    done: bool = True
 
     def building(self, p, detail=1.0):
         return make(p.kind, self.style, p.seed, detail)
@@ -335,6 +451,29 @@ def town(style="league", seed=0, size=2):
                 t.places.append(Place(kind, k, (x, z), round(yaw / 90.0) * 90.0 if kind != "pad" else 0.0, r))
                 t.radius = max(t.radius, d + r)
                 break
+    return t
+
+
+def stronghold(style="league", seed=0, done=True):
+    """The same for a base made of a colossus (procibattle.strongholds): the giant in the middle, and before it, when
+    it's done, its works, two shops and what else there is, with a dock on one side and two pads on the other."""
+    t = Town(style, 1, 200.0, done=done)
+    t.places.append(Place("giant", 0, (0.0, 0.0), 0.0, 92.0))
+    t.places.append(Place("power", 0, (-104.0, -84.0), 90.0, 8.4))
+    if not done:
+        return t
+    k = int(seed) % 2
+    for kind, x, z, yaw in (("yard", 0.0, 132.0, 0.0), ("workshop", 31.0, 130.0, 0.0), ("shop", -30.0, 130.0, 0.0),
+                            ("shop", -58.0, 118.0, 0.0), ("bar", 62.0, 118.0, 0.0), ("guard", 110.0, 96.0, 90.0),
+                            ("home", 96.0, -92.0, 180.0), ("home", 78.0, -106.0, 180.0), ("silo", -84.0, -108.0, 0.0),
+                            ("mast", 108.0, -72.0, 0.0)):
+        r = {"home": 6.5, "bar": 13.0, "yard": 13.5, "workshop": 12.5, "silo": 9.5, "mast": 3.6, "shop": 12.0,
+             "guard": 11.0}[kind] * (1.3 if ROUND[style] < 5 and kind in OPEN else 1.05)
+        n = 1 if x == -58.0 else 0
+        t.places.append(Place(kind, (k + n) % 2, (x, z), yaw, r))
+    t.places.append(Place("pad dock", 0, (-158.0, 14.0), 0.0, 48.0))
+    t.places.append(Place("pad", 0, (158.0, -18.0), 0.0, 27.0))
+    t.places.append(Place("pad", 1, (158.0, 44.0), 0.0, 27.0))
     return t
 
 
@@ -406,4 +545,4 @@ def _aboard(ship):
     return inn
 
 
-__all__ = ["KINDS", "OPEN", "Building", "Place", "Town", "aboard", "make", "town"]
+__all__ = ["KINDS", "OPEN", "Building", "Place", "Town", "aboard", "make", "stronghold", "town"]

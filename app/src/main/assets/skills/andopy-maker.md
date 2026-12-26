@@ -962,7 +962,9 @@ they're in, `land.add_mech("tank", "reavers", direction)` puts somebody else's t
 armour. `land.call_fire(place)` has their ship in orbit fire. `land.crater(direction, wide, deep)` digs a crater and
 `land.burst(place, damage, wide, "you", 0)` is an explosion that digs its own; `land.fought(place)` and
 `game.u.trouble(place)` (0 to 1) say how much fighting there's been, which slows building and mending. Ship-sized ones are
-ships, kinds `"colossus"` and its carrier `"bearer"`; `game.helm.let_fall(ship)` drops the player in one. Genome Corp's
+ships, kinds `"colossus"` and its carrier `"bearer"`; `game.helm.let_fall(ship)` drops the player in one, and
+`land.settle_giant()` makes a base of it, or of its wreck (`procibattle.strongholds`; `land.may_settle()` says why not):
+`game.u.strongholds()` are theirs, and `game.u.make_there(p, "tank")` has one build a vehicle or a small ship. Genome Corp's
 hidden mech: `game.u.vault_at()`, `game.u.vault_lines()`; `game.u.you.more["genome"] = {"on": False}` leaves it out.
 
 Genome Corp's ships (`procibattle.genomeships`): one of each class that fights, kinds such as `"cruiser!genome"`, two of

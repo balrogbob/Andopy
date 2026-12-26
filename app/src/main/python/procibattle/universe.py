@@ -32,7 +32,7 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 
 from . import (bailing, boarding, colossus, crew, deepspace as ds, designing, fleets, founding, genome, genomeships,
-               holdings, mechs, prototypes, realm, workships)
+               holdings, mechs, prototypes, realm, strongholds, workships)
 from .names import Names
 
 # what's bought and sold: name, usual price a tonne, and what sort of thing it is
@@ -582,7 +582,7 @@ class You:
 
 class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                designing.Designers, prototypes.Provers, realm.Realms, holdings.Holdings, mechs.Machines,
-               genomeships.Lineage, workships.Workers):
+               genomeships.Lineage, workships.Workers, strongholds.Founded):
     """See the module doc. size: how many systems."""
     _watched = 0.0
 
@@ -1107,6 +1107,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                 self._prove(self._watched)
                 self._holdings_step(self._watched)
                 self._docks_step(self._watched)
+                self._strongholds_step(self._watched)
                 self._regrow()
                 self._watched = 0.0
             for j in [j for j in self.you.jobs if j.get("until") and self.time > j["until"]]:
@@ -1371,7 +1372,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
             near = self.rng.sample(near, 14)
         for g in p.room:
             have = p.stock[g] - (0.25 * p.room[g] if g in p.wants else 0.0)
-            if have < 2:
+            if have < 2 or g in strongholds.COST and strongholds.is_one(p):  # (it builds with those)
                 continue
             for q in near:
                 if g not in q.room:
