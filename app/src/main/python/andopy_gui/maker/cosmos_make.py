@@ -79,7 +79,7 @@ def ball(planet, width=1024):
 def build(key):
     """Makes what a key says: (what, and its own words...)."""
     from procibattle import space
-    from procibattle.hifi import afield, habitat, hulls, people, rooms, stations, wild
+    from procibattle.hifi import afield, habitat, hulls, mechs, people, rooms, stations, wild
     what, a = key[0], key[1:]
     if what == "ball":  # a planet's pictures, from afar
         kind, seed, true, width = a
@@ -115,6 +115,10 @@ def build(key):
     if what == "plant":
         kind, seed, hues, size, detail = a
         return wild.plant(kind, seed, hues, size, detail)
+    if what == "mech":  # (its kind, whose, seed and detail)
+        return mechs.make(*a)
+    if what == "mech gun":  # (which, whose, and whether it's the smaller size)
+        return mechs.weapon(*a)
     if what == "tool":
         return rooms.tool(*a)
     return afield.make(*a)  # ("afield", kind, style, seed)

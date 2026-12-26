@@ -22,6 +22,7 @@ from andopy_gui import gl
 from andopy_gui.gl import gles as g
 from andopy_gui.maker import cosmos_art, hifi_view, planet_view, texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix, turn_y
+from andopy_gui.maker.cosmos_mech import Machinery
 from procibattle import deepspace as ds
 from procibattle import bailing, holdings, outland, skirmish, space, underground
 from procibattle.hifi.geo import place, pointing
@@ -127,7 +128,7 @@ class Sparks:
         return out
 
 
-class Picture:
+class Picture(Machinery):
     """See the module doc. detail: 1 for a PC, less for something slower."""
 
     def __init__(self, detail=1.0, store=None):
@@ -136,6 +137,7 @@ class Picture:
         self.sharp = cosmos_art.Glow()  # what's lit in the rooms you're in
         self.view, self.glow = hifi_view.View(detail), cosmos_art.Glow()
         self.sparks, self.dirt = Sparks(), Sparks()  # round your ship; and on the ground, planet axes
+        self._machines()
         self.system, self.sky, self.sky_key = None, None, None
         self.texels, self.stood = None, None  # (drawn in texels; the matrix of the deck you're on)
         self.walls = None  # (the Cave that's drawn, {chunk: Thing})
@@ -194,7 +196,11 @@ class Picture:
         for p in land.towns:
             if math.dist(p.way, land.up) * land.R < 1500:
                 keys += [("house", b.kind, p.looks, b.seed, 1.0) for b in land.layout(p).places]
-        keys += [("person", m.look["people"], m.look["role"], m.seed % 9, 0.2) for m in land.mobs.values() if m.look]
+        keys += [("person", m.look["people"], m.look["role"], m.seed % 9, 0.2) for m in land.mobs.values()
+                 if m.look and "people" in m.look]
+        keys += [("mech", m.look["mech"], m.look["who"], 1, 0.2) for m in land.mobs.values() if m.kind == "mech"]
+        if land.mech is not None:
+            keys.append(("mech", land.mech["kind"], land.mech["who"], 1, 1.0))
         return keys
 
     def ball(self, i):
@@ -227,6 +233,7 @@ class Picture:
         moved = np.asarray(game.sc.moved if going else (0.0, 0.0, 0.0))
         self.sparks.step(dt, moved)
         self.dirt.step(dt)
+        self._machines_step(dt)
         self.drift = np.mod(self.drift + moved / 120.0 + 1.0, 2.0) - 1.0
         for q in self.flash:
             q[3] -= dt
@@ -331,7 +338,8 @@ class Picture:
             self.on = T, np.asarray(s["eye"], float), s["scale"]
         if cave is not None:
             return self._under(game, look, cave)
-        inside = game.mode in ("deck", "aboard", "raid") or game.mode == "fly" and game.view == "cockpit"
+        inside = game.mode in ("deck", "aboard", "raid") or game.mode == "fly" and game.view == "cockpit" or \
+            game.view == "eyes" and game.mech_on() is not None
         outs, shade = self._outside(game, look)
         ins = self._inside(game) if inside else None
         self.over = game.mode in ("aboard", "fly") or game.mode == "raid" and not game.boards_station()
@@ -1070,7 +1078,7 @@ class Picture:
             elif q.kind == "lost" and near(q.p, 160):
                 self.person(dict(people="human", role="pilot", seed=q.seed), stand(q.p, mul(land.ahead, -1.0)), "sit",
                             t, 30.0)
-        if high < 300:
+        if high < 900:
             for m in land.mobs.values():
                 self._mob(land, m, stand, eye)
         k = land.f["skiff"]
@@ -1078,9 +1086,13 @@ class Picture:
         if m is not None and land.cave is None and (not land.riding or land.mount is not None):
             d = tuple(k["way"])
             self.outs.append((m.things["body"], stand(mul(d, land.R + land.high(d)))))
+        if land.cave is None:
+            self._works_stand(game, land, stand, eye)
         if game.mode == "foot":
             self._you(game, land, stand)
-            if land.beam:  # (the cutter's, from your hand)
+            if game.raise_kind and land.mech is not None:
+                self.work_plan(land, game.raise_kind, not land.may_raise(game.raise_kind))
+            if land.beam and land.mech is None:  # (the cutter's, from your hand)
                 hand = add(add(add(land.p, land.up, 1.25), land.right(), 0.28), land.ahead, 0.55)
                 a, b = (tuple(turn @ (np.asarray(q, float) - eye)) for q in (hand, land.beam))
                 self.glow.streak(a, b, 0.035, (1.0, 0.55, 0.2))
@@ -1141,7 +1153,7 @@ class Picture:
         if q.kind == "cave":
             self._mouth(q, P)
             return
-        m = self.store.afield(q.kind, q.style or "league", q.seed % 4)
+        m = self.store.afield(q.kind, q.style or "league" if q.kind != "front" else "league", q.seed % 4)
         if m is None:
             return
         n = land.slope(q.d, 6.0) if q.kind in ("wreck", "bones", "nest", "lost", "stone") else q.d
@@ -1275,6 +1287,9 @@ class Picture:
 
     def _mob(self, land, m, stand, eye):
         far = float(np.linalg.norm(np.asarray(m.p) - eye))
+        if m.kind == "mech":
+            self._mech_mob(land, m, stand, eye, far)
+            return
         if far > (450 if m.size > 2.5 else 260):
             return
         up = unit(m.p)
@@ -1297,6 +1312,9 @@ class Picture:
 
     def _you(self, game, land, stand):
         """Yourself, or what's in your hands."""
+        if land.mech is not None:
+            self._your_mech(game, land)
+            return
         you = game.looks()
         if land.mount is not None:
             b = land.mount
@@ -1375,6 +1393,8 @@ class Picture:
     # ------------------------------------------------------------------ indoors
     def _inside(self, game):
         """The rooms you're in: (their matrix, what to draw, the Interior), or what the pilot sits in (None for it)."""
+        if game.mode == "foot":
+            return self._mech_cab(game)
         if game.mode == "fly" and not in_a_room(game.u.ship):
             c, M = game.u.ship, game.ship_matrix(self.E)
             m = self.store.ship(c.kind, c.style, c.paint, 1.0)

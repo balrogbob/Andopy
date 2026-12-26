@@ -128,6 +128,7 @@ class Pages(Reign, Drafts, Assets):
         pages += [("Designs", self.page_designs), ("Research", self.page_research)]
         if u.realm or not u.may_declare():
             pages.append(("Realm", self.page_realm))
+        pages.append(("Mechs", self.page_mechs))
         pages += [("Assets", self.page_assets), ("Fleet", self.page_fleet), ("Map", self.page_map),
                   ("Pack", self.page_pack), ("Log", self.page_log),
                   ("Options", self.page_options)]
@@ -1315,6 +1316,8 @@ class Pages(Reign, Drafts, Assets):
             return
         self.sc.set_down(L.body, way, L.high(way), self._tall())
         self.u.you.more["ship_way"] = [L.system, L.body, *map(float, way)]
+        self.u.you.more.pop("orbit", None)
+        self.sc.away = False
         self.sound("engine_jet", 0.5, 0.7)
         self.shut()
 

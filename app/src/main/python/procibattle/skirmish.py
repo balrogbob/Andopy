@@ -1115,6 +1115,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
                 self.hurt(hit, b.hurt, b.side, b.by)
         self.shots = keep[-700:]
 
+    away = False  # (whether you've left her in orbit, and are on the ground)
+
     def hurt_you(self, n, by=0, shield=True):
         """Your ship is hit."""
         if self.docked or n <= 0 or self.within:
@@ -1139,6 +1141,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             for o in self.movers.values():  # yours come to help
                 if o.craft and o.mode == "follow":
                     o.think = 0.0
+        if self.away:  # (with you on the ground, she keeps out of the worst of it)
+            self.hull = max(self.hull, 0.12)
         if self.hull <= 0:
             self.hull = 0.0
             if self.bail(True, m.name if m else ""):

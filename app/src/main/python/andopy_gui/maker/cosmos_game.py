@@ -24,11 +24,12 @@ import time
 import numpy as np
 
 from andopy_gui import awards, controls, hud, imgui, procgen, rumble, scene, talk, touch
-from andopy_gui.maker import cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view, texel_screen
+from andopy_gui.maker import cosmos_mech, cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view
+from andopy_gui.maker import texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix
 from procibattle import deepspace as ds
 from procibattle import outland as O
-from procibattle import prototypes, skirmish, voices
+from procibattle import mechs, prototypes, skirmish, voices
 from procibattle.hifi.geo import place
 from procibattle.universe import FACTIONS, GOODS
 
@@ -48,7 +49,10 @@ NAMES = {
         "i": "USE", "j": "ROCKET", "k": "DRONES", "l": "POWER", "menu": "MENU"
     }, "foot": {
         "a": "FIRE", "b": "DIG", "c": "JUMP", "d": "RUN", "e": "SCAN", "f": "BUILD", "g": "GUN", "h": "VIEW",
-        "i": "USE", "menu": "MENU"
+        "i": "USE", "k": "SHIP", "menu": "MENU"
+    }, "mech": {
+        "a": "FIRE", "b": "SECOND", "c": "JETS", "d": "RUN", "e": "SCAN", "f": "BUILD", "g": "BLOW", "h": "VIEW",
+        "i": "USE", "k": "SHIP", "menu": "MENU"
     }, "deck": {"i": "USE", "h": "VIEW", "d": "RUN", "menu": "MENU"}, "raid": {
         "a": "FIRE", "b": "HEAL", "d": "RUN", "g": "GUN", "h": "VIEW", "i": "USE", "menu": "MENU"
     }
@@ -63,7 +67,12 @@ PADS = {
         "rt": ("@a", "Fire"), "lt": ("@b", "Cut and dig"), "a": ("space", "Jump, jets"), "x": ("e", "Use"),
         "ls": ("shift_l", "Run"), "y": ("q", "Scan"), "b": ("b", "Build"), "rb": ("x", "Next gun"),
         "lb": ("r", "Turn a piece"), "up": ("v", "View"), "down": ("l", "Torch"), "select": ("tab", "Pack"),
-        "start": ("Escape", "Menu")
+        "left": ("t", "Your ship fires there"), "start": ("Escape", "Menu")
+    }, "mech": {
+        "rt": ("@a", "Fire"), "lt": ("@b", "Shoulders"), "a": ("space", "Jets"), "x": ("e", "Climb out"),
+        "ls": ("shift_l", "Run"), "y": ("q", "Scan"), "b": ("b", "What to build"), "rb": ("r", "Strike"),
+        "lb": ("x", "Next to build"), "up": ("v", "View"), "down": ("l", "Lamps"), "select": ("tab", "Pages"),
+        "left": ("t", "Your ship fires there"), "start": ("Escape", "Menu")
     }, "raid": {
         "rt": ("@a", "Fire"), "a": ("e", "Use"), "x": ("e", "Use"), "ls": ("shift_l", "Run"), "rb": ("x", "Next gun"),
         "lb": ("h", "Medkit"), "up": ("v", "View"), "select": ("tab", "Pack"), "start": ("Escape", "Menu")
@@ -80,7 +89,10 @@ HELP = {
              ("E", "use")),
     "pod": (("W A S D R C", "thrust"), ("Mouse", "steer"), ("N", "let it find the way"), ("F", "back aboard")),
     "foot": (("W A S D", "walk"), ("Space", "jump, jets"), ("Right button", "cut, dig"), ("Q", "scan"), ("E", "use"),
-             ("B", "build"), ("Tab", "pack")), "deck": (("W A S D", "walk"), ("E", "use"), ("Tab", "pages")),
+             ("B", "build"), ("T", "your ship fires"), ("Tab", "pack")),
+    "mech": (("W A S D", "walk"), ("Space", "jets"), ("Left button", "arms"), ("Right button", "shoulders"),
+             ("R", "strike"), ("B", "build"), ("T", "your ship fires"), ("E", "climb out"), ("Tab", "pages")),
+    "deck": (("W A S D", "walk"), ("E", "use"), ("Tab", "pages")),
     "suit": (("W A S D R C", "jets"), ("Mouse", "turn"), ("F", "go aboard, or call for help"))
 }
 WHITE, DIM, GOLD, RED, BLUE = (238, 244, 248), (160, 182, 196), (255, 214, 120), (255, 110, 84), (130, 200, 255)
@@ -100,7 +112,7 @@ def far_words(m):
     return f"{m / 1.0e6:.1f} Mm" if m < 1.0e9 else f"{m / 1.0e9:.2f} Gm"
 
 
-class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
+class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_menu.Pages):
     """See the module doc. goal: what's to be done, for a corner of the screen."""
     goal = ""
 
@@ -164,8 +176,15 @@ class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
             yield 0.05, "The harbour" if u.you.place and u.places[u.you.place].dock else "The ground"
             self._park()
         mode = "foot" if start == "settler" else kept.get("mode", "fly")
-        if mode == "foot" and self.sc.ship.landed:
-            self._out()
+        orbit = u.you.more.get("orbit")
+        if mode == "foot" and orbit and orbit[0] == u.you.system and not self.sc.ship.landed and kept.get("way"):
+            self._land_on(orbit[1], tuple(kept["way"])).walls = self._hull_wall
+            self.mode, self.view, self.sc.auto, self.sc.away = "foot", "eyes", ("hold", None), True
+        elif orbit:
+            u.you.more.pop("orbit")
+        if mode == "foot" and (self.sc.ship.landed or orbit):
+            if not self.mode == "foot":
+                self._out()
             if kept.get("way"):
                 self.land.go_to(tuple(kept["way"]))
         self.eye()
@@ -545,6 +564,8 @@ class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
 
     # ------------------------------------------------------------------ where things are, for the picture
     def looks(self):
+        if self.mode == "foot" and self.land is not None and self.land.armoured:
+            return dict(self.u.you.looks, role="armour")
         return self.u.you.looks
 
     def in_hand(self):
@@ -620,6 +641,18 @@ class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
         if self.mode == "foot":
             L = self.land
             eye, aim, up = L.eye(), L.aim(), L.up
+            if L.mech is not None:
+                tall = mechs.spec(L.mech["kind"], L.mech["who"]).tall
+                if self.view == "eyes":
+                    eye = self.pic.mech_eye(self) or eye
+                else:
+                    p = add(add(add(L.p, up, tall * (0.95 if tall > 5 else 1.35)), aim, -tall * 1.7 - 2.0), L.right(),
+                            tall * 0.28)
+                    k = L.R + L.high(unit(p)) + 0.6
+                    eye = mul(unit(p), k) if size(p) < k else p
+                if self.shake > 0:
+                    aim = unit(add(aim, [random.random() - 0.5 for _ in range(3)], 0.022 * self.shake))
+                return (*self._on_foot_eye(eye, aim, up), 74.0 if self.view == "eyes" else 66.0)
             if self.view != "eyes":
                 back = 5.0 if L.riding else 3.1
                 if L.mount is not None:
@@ -774,7 +807,7 @@ class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
         self.pic.step(self, dt)
 
     def bind(self):
-        kind = "deck" if self.mode in ("deck", "aboard") else self.mode
+        kind = "deck" if self.mode in ("deck", "aboard") else "mech" if self.mech_on() is not None else self.mode
         if self.bound != kind:
             self.bound = kind
             self.ctl.pads.bind(PADS[kind])
@@ -1168,6 +1201,10 @@ class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
     # ------------------------------------------------------------------ on foot
     def _walk(self, dt):
         c, L = self.ctl, self.land
+        self._fire_support()
+        if L.mech is not None:
+            self._drive(dt)
+            return
         dx, dy = self._turning()
         x, z = self._moves()
         if "d" in self.hits:
@@ -1256,6 +1293,12 @@ class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
                 self.building = None
         elif got == "skiff":
             self.sound("engine_jet", 0.3, 1.5)
+        elif got == "mech":
+            self.sound("lever", 0.45, 0.7)
+            self.building = None
+            self.did("mech")
+        elif got == "drill":
+            self.sound("pickup", 0.4)
         elif got == "bed":
             L.sleep(t)
             self._dim(self._sleep, "Sleep")
@@ -1468,7 +1511,11 @@ class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
             self.bob += (k - self.bob) * min(1.0, dt * 8)
             self._footsteps(dt, L.speed if L.on and not L.riding else 0.0,
                             "footstep_grass" if L.kind in ("terran", "jungle", "ocean") else "footstep_gravel")
-            if not (sc.docked or sc.ship.landed):
+            self._support_step(dt)
+            if self.orbiting():
+                if not sc.auto:
+                    sc.auto = ("hold", None)
+            elif not (sc.docked or sc.ship.landed):
                 sc.ship.landed = True
         elif self.mode == "raid":
             sc.step(dt)
@@ -1882,6 +1929,8 @@ class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
         L, u, pic = self.land, self.u, self.pic
         for e in L.take():
             k = e[0]
+            if self._mech_event(e):
+                continue
             if k == "shot":
                 a, b, what = e[1], e[2], e[3]
                 mine = what in O.GUNS
@@ -1995,6 +2044,7 @@ class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
         want = {
             "engine": (0.10 + 0.22 * push +
                        (0.12 if ship.stride else 0)) if flying else
+                      (0.10 + 0.22 * L.jetting + 0.12 * (L.speed > 1)) if foot and L.mech is not None else
                       0.12 if foot and L.riding and L.mount is None else 0.0,
             "wind": (0.10 + 0.25 * storm[1]) if foot and L.cave is None else 0.0,
             "rain": 0.3 * storm[1] if storm[0] in ("rain", "acid") else 0.0, "hum": 0.10 if inside or flying else 0.0,
@@ -2006,6 +2056,8 @@ class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
                 s[k].volume = v
         if flying and s.get("engine") is not None:
             s["engine"].pitch = 0.40 + 0.25 * push + (0.35 if ship.stride else 0.0)
+        elif foot and L.mech is not None and s.get("engine") is not None:
+            s["engine"].pitch = 0.9 if L.jetting else 0.35 + 0.012 * L.speed
 
     # ------------------------------------------------------------------ the picture and what's written on it
     def draw_world(self, f):
@@ -2118,7 +2170,9 @@ class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
             kind = "deck" if self.mode in ("deck", "aboard") else self.mode
             if kind == "fly" and (self.sc.suited or self.sc.podded):
                 kind = "suit" if self.sc.suited else "pod"
-            tips = "   ".join(f"{b}: {what}" for b, what in HELP[kind])
+            kind = "mech" if self.mech_on() is not None else kind
+            tips = "   ".join(f"{b}: {what}" for b, what in HELP[kind]
+                              if kind != "mech" or self.can_mech(what))
             if self.ctl.pads.active:
                 tips = "   ".join(f"{b}: {what.lower()}" for b, what in self.ctl.pads.help()[:7])
             hud.text(dl, (w / 2, h - 14 * k), DIM, tips, 12 * k, centre=True)
@@ -2338,14 +2392,19 @@ class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
     def _middle(self, p):
         return self.sc.space.bodies[p.body + 1].at
 
-    def _hud_foot(self, dl, f, k):
+    def _hud_body(self, dl, f, k):
+        """How you are yourself, and what's in your hands."""
         w, h, L = f.width, f.height, self.land
         g = L.f
         y = h - 92 * k if not self.ctl.touch else 6 * k
         x = 16 * k if not self.ctl.touch else w * 0.38
         most = 60.0 + 35.0 * g["gear"].get("suit", 0)
-        for label, v, c in (("Health", g["health"] / 100, (120, 230, 170)), ("Shield", g["shield"] / most, BLUE),
-                            ("Suit", g["suit"], GOLD), ("Jets", g["jet"], (230, 170, 255))):
+        rows = [("Health", g["health"] / 100, (120, 230, 170)), ("Shield", g["shield"] / most, BLUE),
+                ("Suit", g["suit"], GOLD), ("Jets", g["jet"], (230, 170, 255))]
+        if L.armoured:
+            rows.insert(1, ("Plates", g["armour"]["plate"], (200, 214, 224)))
+            y -= 15 * k if not self.ctl.touch else 0
+        for label, v, c in rows:
             self.bar(dl, x, y, 120 * k, v, c, label, k)
             y += 15 * k
         name = "Cutter" if self.acts.get("dig") else g["gun"].capitalize()
@@ -2357,9 +2416,21 @@ class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
         if self.ctl.touch:  # (clear of the buttons)
             right, yy = self.btn["h"].rect()[0] - 10 * k, 14 * k
         hud.text(dl, (right - tw, yy), WHITE, text, 15 * k)
+
+    def _hud_foot(self, dl, f, k):
+        w, h, L = f.width, f.height, self.land
+        self._hud_support(dl, f, k)
+        right, yy = w - 16 * k, h - 40 * k
+        if L.mech is not None:
+            self._hud_mech(dl, f, k)
+            right, yy = w - 16 * k, 14 * k
+        else:
+            self._hud_body(dl, f, k)
+        if self.ctl.touch:  # (clear of the buttons)
+            right, yy = self.btn["h"].rect()[0] - 10 * k, 14 * k
         storm, hard = L.weather()
         note = f"{storm} storm" if hard > 0.3 else ""
-        if L.sheltered:
+        if L.sheltered and L.mech is None:
             note = "sheltered"
         elif L.cave is not None:
             note = "underground"
@@ -2373,7 +2444,7 @@ class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
                 break
             T, eye, _ = self.pic.on
             q = tuple(T[:3, :3] @ (np.asarray(p, float) + np.asarray(L.up) * 2.0 - eye))
-            c = {"ship": GREEN, "job": (255, 180, 90), "town": BLUE, "base": (210, 190, 255),
+            c = {"ship": GREEN, "mech": GREEN, "job": (255, 180, 90), "town": BLUE, "base": (210, 190, 255),
                  "skiff": GREEN}.get(kind, DIM)
             if far > 12 and (far < 9000 or kind in ("job", "ship", "town")):
                 self.pointer(dl, f, q, f"{name[:26]}  {far_words(far)}", c, k, edge=kind in ("job", "ship"), sizes=5)
@@ -2388,6 +2459,8 @@ class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
                 dl, why or f"{self.press('@a', 'Left button', 'FIRE')}: put it here      wheel: another piece      "
                 f"{self.press('r', 'R', 'GUN')}: turn it      {self.press('b', 'B', 'BUILD')}: done", k,
                 WHITE if not why else RED)
+        elif L.mech is not None:
+            pass
         elif L.riding:
             self.prompt(dl, f"{self.press('e', 'E', 'USE')}: get off", k, DIM)
         elif t is not None:
@@ -2427,11 +2500,21 @@ class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
     def _buttons(self, dl, k):
         if not self.ctl.touch or self.state != "play":
             return
-        kind = "deck" if self.mode in ("deck", "aboard") else self.mode
+        kind = "deck" if self.mode in ("deck", "aboard") else "mech" if self.mech_on() is not None else self.mode
         for n, label in NAMES[kind].items():
-            if n == "k" and self.can_go_along():
+            if kind in ("foot", "mech") and n == "k" and not self.land.yours_over():
+                continue
+            if kind == "mech":
+                what = self.land.mech["kind"]
+                if n == "f" and what != "builder" or n == "c" and what != "light" or n == "g" and what == "tank":
+                    continue
+                if n == "g" and what == "builder":
+                    label = "NEXT"
+                elif n == "b" and what == "builder":
+                    continue
+            if kind == "fly" and n == "k" and self.can_go_along():
                 label = "GO TOO"
-            elif n == "k" and not self.u.ship.drones or n == "l" and self.sc.gift_wait() is None:
+            elif kind == "fly" and n == "k" and not self.u.ship.drones or n == "l" and self.sc.gift_wait() is None:
                 continue
             if n == "i" and kind != "fly" and self.near is None and not (kind == "foot" and self.land.riding):
                 continue

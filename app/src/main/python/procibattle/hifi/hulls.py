@@ -350,6 +350,7 @@ class Ship:
         self.body.box((wide * 0.20, high * 0.22, long * 0.06), dark, 0.03, (0, y + high * 0.62, z - long * 0.20))
         s, (ex, ey, ez) = Solid(), (0.0, y + high * 0.72, z - long * 0.05)
         glow, at = np.array(self.look["glow"], float), place((ex, ey, ez))
+        self.sat = float(ex), float(ey), float(ez)
         m = at @ place((0, -0.47, 0.80), pitch=22)  # the panel: facing the pilot, tilted up
         s.box((1.02, 0.36, 0.06), trim, 0.03, matrix=m)
         s.box((1.10, 0.025, 0.24), dark, 0.012, (0, -0.285, 0.84), matrix=at)

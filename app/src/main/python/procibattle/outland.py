@@ -31,8 +31,11 @@ import numpy as np
 
 from . import deepspace as ds
 from . import landing as L
+from . import mechs
 from . import space as S
 from . import worldground
+from .barrage import Barrage
+from .mechs import Pilots
 from .names import Names
 from .taming import Tamer
 from .underground import Delver
@@ -113,7 +116,8 @@ SITES = {  # what's come upon out there: names, how likely, how far round it's l
     "wreck": (["Downed freighter", "Crashed lander", "Old wreck"], 1.6, 0), "homestead": (["Homestead"], 2.2, 34),
     "nest": (["Nest", "Den"], 1.3, 0), "stone": (["Standing stone",
                                                   "Black slab"], 0.8, 8), "lost": (["Distress call"], 1.0, 0),
-    "vein": (["Crystal field", "Rich vein"], 1.0, 0), "bones": (["Great bones", "Giant's ribs"], 0.7, 0)
+    "vein": (["Crystal field", "Rich vein"], 1.0, 0), "bones": (["Great bones", "Giant's ribs"], 0.7, 0),
+    "front": (["Front line", "Torn ground"], 0.0, 0)  # (where two peoples fight: it's in place of something else)
 }
 CELL_NODE, CELL_HERD, CELL_SITE = 110.0, 420.0, 2400.0
 EYE = 1.68
@@ -350,7 +354,7 @@ def species_of(u, system, body):
     return out
 
 
-class Outland(Delver, Tamer):
+class Outland(Delver, Tamer, Pilots, Barrage):
     """See the module doc. at: where you stand: a town, or a direction from the planet's middle (its own axes)."""
 
     def __init__(self, u, body, at=None, ground=None, system=None):
@@ -371,6 +375,8 @@ class Outland(Delver, Tamer):
         self.calm, self.wait, self.kick, self.scan_t, self.dig_t, self.slow = 9.0, 0.0, 0.0, 0.0, 0.0, 0.0
         self.sheltered, self.walls, self.beam, self.clip, self.speed, self.dead = False, None, None, "idle", 0.0, False
         self.town_layouts, self.town_mobs, self.jetting = {}, {}, False
+        self._mech_start()
+        self._barrage_start()
         for b in self.bases():
             self._level(b)
         self._dig_all()
@@ -514,6 +520,7 @@ class Outland(Delver, Tamer):
             for m in [m for m in self.mobs.values() if m.mode == "down" and m.down > 40]:
                 del self.mobs[m.id]
             return
+        self._mechs_about()
         self._find_caves(keep)
         for k in self._keys(CELL_SITE):
             keep.add(("s", *k))
@@ -545,9 +552,9 @@ class Outland(Delver, Tamer):
             if d > CELL_SITE * 3:
                 self._close(s)
                 del self.sites[s.key]
-            elif d < 420 and s.key not in self.marks:
+            elif d < (1000 if s.kind == "front" else 420) and s.key not in self.marks:
                 self._open(s)
-            elif d > 700 and s.key in self.marks:
+            elif d > (1300 if s.kind == "front" else 700) and s.key in self.marks:
                 self._close(s)
             if d < 90 and s.key not in self.f["known"] or d < 90 and self.marks.get(s.key) == 1:
                 if s.key not in self.f["known"]:
@@ -577,7 +584,8 @@ class Outland(Delver, Tamer):
             elif q is None:
                 self.marks.pop(p.id, None)
         for m in list(self.mobs.values()):
-            if m.kind == "beast" and math.dist(m.p, self.p) > 700 and not m.pet or m.mode == "down" and m.down > 40:
+            if m.kind == "beast" and math.dist(m.p, self.p) > 700 and not m.pet or m.mode == "down" and \
+                    m.down > (400 if m.kind == "mech" else 40):
                 del self.mobs[m.id]
         for b in self.bases():
             self._show(b)
@@ -672,6 +680,13 @@ class Outland(Delver, Tamer):
             for _ in range(r.randrange(3, 7)):
                 self._mob("raider", self.put(s.d, *ring(4, 16)), r.randrange(1, 7), 70.0, site=s.key, name="Reaver",
                           look=dict(people=r.choice(["patched", "patched", "human"]), role="guard", style="patched"))
+            odds = r.random()
+            if odds < 0.45:  # (as often as not, nobody's in it)
+                who, kind = "reavers", "heavy" if odds < 0.07 else "tank" if odds < 0.2 else "light"
+                self.add_mech(kind, who, self.put_flat(s.d, *ring(24, 34)), s.key, empty=r.random() < 0.55, spoils=True)
+        if s.kind == "front" and not gone:
+            self._front_of(s, s.owner)
+            self._front_of(s, s.style, True)
         if s.kind == "ruin" and not gone:
             for _ in range(r.randrange(1, 4)):
                 self._mob("warden", self.put(s.d, *ring(5, 14)), r.randrange(1, 5), 150.0, site=s.key, name="Warden",
@@ -761,6 +776,7 @@ class Outland(Delver, Tamer):
             ids.append(m.id)
             key = f"{p.id}/folk{i}"
             self.things[key] = Thing(key, "folk", m.p, m.name, None, m.seed, 2.6, dict(town=p.id, mob=m.id))
+        self._garrison(p, ids)
 
     # ------------------------------------------------------------------ time
     def step(self, dt, move=(0.0, 0.0), run=False, jump=False, look=(0.0, 0.0), fire=False, dig=False, scan=False):
@@ -772,15 +788,22 @@ class Outland(Delver, Tamer):
             self.slow = 0.0
             self._around()
             self._works()
+        self._works_step(dt)
         self._wear(dt)
         self._act(dt, fire, dig, scan)
         self._mobs(dt)
+        self._barrage(dt)
+        if self.shells:
+            self._fly_shells(dt)
 
     def take(self):
         e, self.events = self.events, []
         return e
 
     def eye(self):
+        if self.mech is not None:
+            s = mechs.spec(self.mech["kind"], self.mech["who"])
+            return add(self.p, self.up, s.tall * (0.95 if s.kind == "tank" else 0.72))
         tall = EYE if self.mount is None else 0.55 + self.mount.size * 0.95
         return add(self.p, self.up, tall + (0.35 if self.riding and self.mount is None else 0.0))
 
@@ -799,6 +822,10 @@ class Outland(Delver, Tamer):
 
     def _go(self, dt, move, run, jump):
         f = self.f
+        if self.mech is not None:
+            self._go_mech(dt, move, run, jump)
+            return
+        suit = mechs.ARMOUR if self.armoured else dict(run=1.0, jump=1.0, jet=1.0)
         self.up = unit(self.p)
         self.ahead = self._flat(self.ahead)
         x, z = move
@@ -809,7 +836,7 @@ class Outland(Delver, Tamer):
         off = size(self.p) - ground
         self.water = max(0.0, self.R - size(self.p)) if self.sea and self.cave is None else 0.0
         skiff = self.riding and self.mount is None
-        top = (30.0 if run else 19.0) if skiff else 6.4 if run else 3.4
+        top = (30.0 if run else 19.0) if skiff else (6.4 if run else 3.4) * suit["run"]
         if self.mount is not None:
             top = PLANS[self.mount.species.plan][1] * (2.3 if run else 1.0)
         if self.water > 1.1 and not skiff:
@@ -828,10 +855,10 @@ class Outland(Delver, Tamer):
                 rise = max(rise, 7.0)
         elif jet:
             if self.on:
-                rise = max(rise, 4.2)
+                rise = max(rise, 4.2 * suit["jump"])
             rise += (self.gravity + 9.0) * dt
-            rise = min(rise, 7.5)
-            f["jet"] = max(0.0, f["jet"] - dt / (2.4 + 1.1 * f["gear"].get("jet", 0)))
+            rise = min(rise, 7.5 * suit["jump"])
+            f["jet"] = max(0.0, f["jet"] - dt / (2.4 + 1.1 * f["gear"].get("jet", 0)) / suit["jet"])
         elif self.mount is not None and jump and off < 0.15 and self.on:
             rise = 6.0 if self.gravity < 14 else 7.5
         elif self.water > 1.1:
@@ -862,7 +889,9 @@ class Outland(Delver, Tamer):
         h = size(self.p)
         self.on = False
         if h <= ground + (0.35 if rise <= 0.01 and not skiff and off < 0.4 else 0.0):
-            if rise < -11 and not skiff:
+            if rise < -18 and self.armoured:
+                self.events.append(("stomp", self.p, 2.4))
+            elif rise < -11 and not skiff:
                 self.hurt((-rise - 11) * 7, "fall")
             self.p = mul(self.up, ground)
             self.vel = sub(self.vel, mul(self.up, min(0.0, rise)))
@@ -900,7 +929,7 @@ class Outland(Delver, Tamer):
         for b in self.bases():
             if math.dist(p, self.base_at(b)) < 80:
                 step = self._walls_of(b, p, step, r)
-        return step
+        return self._works_clear(p, step, r) if self.works else step
 
     def put_flat(self, d, east, south):
         e = unit((d[2], 0.0, -d[0]), (1.0, 0.0, 0.0))
@@ -920,13 +949,20 @@ class Outland(Delver, Tamer):
         f = self.f
         self.calm += dt
         most = 60.0 + 35.0 * f["gear"].get("suit", 0)
+        plate = f.get("armour")
+        if plate and plate["on"]:
+            hard = mechs.ARMOUR["suit"]
+            if self.calm > 5.0:
+                plate["plate"] = min(1.0, plate["plate"] + dt * mechs.ARMOUR["mend"] / mechs.ARMOUR["plate"])
+        else:
+            hard = 1.0
         if self.calm > 4.0:
             f["shield"] = min(most, f["shield"] + dt * most / 7.0)
         self.sheltered = self.in_shelter()
         if self.sheltered:
             f["suit"] = min(1.0, f["suit"] + dt / 12.0)
         else:
-            f["suit"] = max(0.0, f["suit"] - dt * self.harsh() / (600.0 * (1 + 0.5 * f["gear"].get("suit", 0))))
+            f["suit"] = max(0.0, f["suit"] - dt * hard * self.harsh() / (600.0 * (1 + 0.5 * f["gear"].get("suit", 0))))
             if f["suit"] <= 0.0 and self.harsh() > 0:
                 f["health"] -= dt * 2.5
                 if f["health"] <= 0:
@@ -937,6 +973,8 @@ class Outland(Delver, Tamer):
     def in_shelter(self):
         if self.cave is not None:
             return False
+        if self.mech is not None:
+            return True
         ship = self.u.you.more.get("ship_way")
         if ship and ship[0] == self.system and ship[1] == self.body and math.dist(ship[2:], self.up) * self.R < 14:
             return True
@@ -963,7 +1001,15 @@ class Outland(Delver, Tamer):
         f = self.f
         if self.dead or n <= 0:
             return
+        if self.mech is not None:
+            self._hurt_mech(n, by)
+            return
         self.calm = 0.0
+        plate = f.get("armour")
+        if plate and plate["on"] and plate["plate"] > 0:
+            t = min(n * 0.8, plate["plate"] * mechs.ARMOUR["plate"])
+            plate["plate"] -= t / mechs.ARMOUR["plate"]
+            n -= t
         if by not in ("fall", ):
             t = min(n, f["shield"])
             f["shield"] -= t
@@ -1002,6 +1048,10 @@ class Outland(Delver, Tamer):
         """You're somewhere else on the planet."""
         d = unit(tuple(map(float, d)))
         self.cave = self.under = self.look_from = None
+        if self.mech is not None:
+            self._leave_mech()
+            self.riding = False
+        self.shells = []
         if self.mount is not None:
             self.riding, self.mount = False, None
         for s in list(self.sites.values()):
@@ -1018,6 +1068,8 @@ class Outland(Delver, Tamer):
         self.wait -= dt
         self.beam = None
         eye, aim = self.eye(), self.aim()
+        if self.mech is not None:
+            self._act_mech(dt, fire, dig)
         if dig and not self.riding:
             best = None
             for n in self.nodes.values():
@@ -1065,7 +1117,7 @@ class Outland(Delver, Tamer):
             else:
                 self.wait = 1.0 / rate
                 spend(u, {"cell": cells})
-                hurt *= 1 + 0.25 * gear.get("gun", 0)
+                hurt *= (1 + 0.25 * gear.get("gun", 0)) * (mechs.ARMOUR["gun"] if self.armoured else 1.0)
                 for _ in range(pellets):
                     r = self.rng
                     way = unit(
@@ -1134,7 +1186,7 @@ class Outland(Delver, Tamer):
             rock = (i * 0.6 for i in range(1, 170) if self.cave.air(*self.in_cave(add(a, way, i * 0.6))) <= 0)
             stop = min(far, next(rock, far))
         for m in self.mobs.values():
-            if m.mode == "down" or m.pet:
+            if m.mode == "down" or m.pet or m.id == self._skip:
                 continue
             tall = m.size * (1.1 if m.kind == "beast" else 1.0)
             c = add(m.p, unit(m.p), m.lift + tall * 0.5)
@@ -1145,14 +1197,24 @@ class Outland(Delver, Tamer):
                 up = unit(m.p)
                 y = dot(off, up)
                 x = math.sqrt(max(0.0, dot(off, off) - y * y))
-                if x < (0.42 if m.kind != "beast" else max(0.4, m.size * 0.45)) and abs(y) < tall * 0.55:
+                if x < (m.size * 0.24 if m.kind == "mech" else 0.42 if m.kind != "beast"
+                        else max(0.4, m.size * 0.45)) and abs(y) < tall * 0.55:
                     stop, best = t, m
         return best, stop
 
-    def strike(self, m, n, pet=False):
-        """You've hit a mob (or a creature of yours has)."""
+    def strike(self, m, n, pet=False, by=None, whose="you"):
+        """You've hit a mob (or a creature of yours has, or by: another mob, or whose: somebody's guns)."""
         u = self.u
         if m.mode == "down" or m.pet:
+            return
+        others = by is not None or whose != "you"
+        pet = pet or others
+        if m.kind == "mech":
+            self._mech_struck(m, n, by, whose)
+            if not pet:
+                self.events.append(("hit", m.id, n))
+            if m.health <= 0:
+                self._falls(m, not others)
             return
         m.health -= n
         if not pet:
@@ -1160,7 +1222,7 @@ class Outland(Delver, Tamer):
         if m.kind == "folk":
             town = u.places.get(m.site)
             owner = town.owner if town else self.sites[m.site].owner if m.site in self.sites else ""
-            if owner:
+            if owner and not others:
                 u.liked(owner, -0.02)
             m.health = max(m.health, 10.0)
             m.mode, m.t = "flee", 8.0
@@ -1173,12 +1235,15 @@ class Outland(Delver, Tamer):
                     o.mode = "fight" if o.kind != "beast" or o.species.bold > 0.45 else "flee"
                     o.t = 9.0
         if m.health <= 0:
-            self._falls(m)
+            self._falls(m, not others)
 
     def _falls(self, m, yours=True):
         u, r = self.u, self.rng
         m.mode, m.clip, m.speed, m.down = "down", "down", 0.0, 0.0
-        self.events.append(("fell", m.id))
+        if m.kind == "mech":
+            self._mech_falls(m, yours)
+        if yours or m.kind != "mech":
+            self.events.append(("fell", m.id))
         if not yours:
             return
         if m.kind == "beast":
@@ -1188,7 +1253,7 @@ class Outland(Delver, Tamer):
             if r.random() < 0.25:
                 self._get("resin", 1)
             u.note("beast", m.species.key)
-        else:
+        elif m.kind != "mech":
             self._get("cell", r.randrange(8, 26))
             if r.random() < 0.6:
                 self._get("scrap", r.randrange(1, 5))
@@ -1197,8 +1262,8 @@ class Outland(Delver, Tamer):
             if m.kind == "raider":
                 u.you.money += 60
                 u.note("raider", self.key)
-        if m.site and m.site in self.sites and not any(o.site == m.site and o.mode != "down"
-                                                       for o in self.mobs.values()):
+        if m.site and self.sites.get(m.site, m).kind not in (m.kind, "front") and not any(
+                o.site == m.site and o.mode != "down" and not o.look.get("empty") for o in self.mobs.values()):
             s = self.sites[m.site]
             self.f["taken"][s.key + "!"] = u.time
             self.events.append(("cleared", s))
@@ -1249,6 +1314,9 @@ class Outland(Delver, Tamer):
         k = f["skiff"]
         if k and k["on"] == self.key and not self.riding:
             out.append(("skiff", "Skiff", mul(tuple(k["way"]), self.R + self.high(tuple(k["way"])))))
+        for q in self.u.mechs:
+            if q is not self.mech and q["at"][:2] == [self.system, self.body]:
+                out.append(("mech", q["name"], mul(tuple(q["at"][2:]), self.R + self.high(tuple(q["at"][2:])))))
         ship = self.u.you.more.get("ship_way")
         if ship and ship[0] == self.system and ship[1] == self.body:
             out.append(("ship", self.u.ship.name, mul(tuple(ship[2:]), self.R + self.high(tuple(ship[2:])))))
@@ -1261,8 +1329,10 @@ class Outland(Delver, Tamer):
     # ------------------------------------------------------------------ using things
     def near(self):
         """The thing in reach, nearest the middle of your view, or None."""
+        if self.mech is not None:
+            return None
         best, eye, aim = None, self.eye(), self.aim()
-        things = list(self.things.values()) + self._beasts_near()
+        things = list(self.things.values()) + self._beasts_near() + self._mechs_near() + self._works_near()
         k = self.f["skiff"]
         if self.cave is None and k and k["on"] == self.key and not self.riding:
             things.append(
@@ -1289,6 +1359,10 @@ class Outland(Delver, Tamer):
             return "skiff"
         if t.kind in ("beast", "pet"):
             return self._use_beast(t)
+        if t.kind == "mech":
+            return self._use_mech(t)
+        if t.kind == "drill":
+            return self._empty_drill(t)
         if t.kind == "mouth":
             self.go_under(t.site)
             return "mouth"
@@ -1340,7 +1414,10 @@ class Outland(Delver, Tamer):
         return t.kind
 
     def get_off(self):
-        """Off the skiff, or your creature."""
+        """Off the skiff, or your creature, or out of your mech."""
+        if self.mech is not None:
+            self._leave_mech()
+            self.riding = False
         if self.riding:
             self.riding, self.mount = False, None
             self.p = add(self.p, self.right(), 1.6)
@@ -1498,18 +1575,20 @@ class Outland(Delver, Tamer):
             if m.mode == "down":
                 m.down += dt
                 continue
-            if d > 260 and m.kind != "folk" or d > 160 and m.kind == "folk":
+            if d > (1000 if m.kind == "mech" else 260) and m.kind != "folk" or d > 160 and m.kind == "folk":
                 m.speed, m.clip = 0.0, "idle"
                 continue
             m.t -= dt
             m.wait -= dt
-            {"beast": self._be_beast, "folk": self._be_folk}.get(m.kind, self._be_foe)(m, dt, d)
+            {"beast": self._be_beast, "folk": self._be_folk, "mech": self._be_mech}.get(m.kind, self._be_foe)(m, dt, d)
         # nobody stands in anybody
-        near = [m for m in self.mobs.values() if m.mode != "down" and math.dist(m.p, self.p) < 40]
+        near = [m for m in self.mobs.values() if m.mode != "down" and
+                math.dist(m.p, self.p) < (300 if m.kind == "mech" else 40)]
         for i, a in enumerate(near):
             for b in near[i + 1:]:
                 v = sub(a.p, b.p)
-                n, r = size(v), 0.35 * (min(a.size, 3) + min(b.size, 3))
+                n, r = size(v), 0.35 * (min(a.size, 9 if a.kind == b.kind == "mech" else 3) +
+                                          min(b.size, 9 if a.kind == b.kind == "mech" else 3))
                 if n < r:
                     push = mul(unit(v, a.way), (r - n) * min(1.0, dt * 4))
                     a.p, b.p = add(a.p, push, 0.5), add(b.p, push, -0.5)
@@ -1660,6 +1739,8 @@ class Outland(Delver, Tamer):
             q = add(a, sub(b, a), i / 6)
             if size(q) < self.R + self.high(unit(q)):
                 return True
+        if self.works and self._walled(a, b):
+            return True
         for base in self.bases():
             if math.dist(self.p, self.base_at(base)) < 90:
                 p, q = self.in_base(base, a), self.in_base(base, b)
@@ -1845,6 +1926,7 @@ class Outland(Delver, Tamer):
     def _works(self):
         """What bases make, and their turrets."""
         now = self.u.time
+        self._drills()
         for b in self.f["bases"]:
             gone = now - b["t"]
             if gone < 20:
@@ -1861,7 +1943,8 @@ class Outland(Delver, Tamer):
             for q in b["pieces"]:
                 if q["kind"] == "turret":
                     p = self.of_base(b, q["x"] * GRID, q["y"] * STOREY + 1.6, q["z"] * GRID)
-                    foes = [m for m in self.mobs.values() if m.mode == "fight" and math.dist(m.p, p) < 55]
+                    foes = [m for m in self.mobs.values() if m.mode == "fight" and math.dist(m.p, p) < 55 and
+                            (m.kind != "mech" or self.against(m, None))]
                     if foes:
                         m = min(foes, key=lambda m: math.dist(m.p, p))
                         m.health -= 14
@@ -2015,9 +2098,15 @@ def site_in(land, k):
             owner = owner or r.choice(["league", "combine"])
             seed = r.randrange(1 << 20)
             name = r.choice(SITES[kind][0])
+            style = FACTIONS[owner]["style"]
+            q = random.Random(f"front-{u.seed}-{info['seed']}-{k}")
+            if kind in ("camp", "nest", "bones", "wreck") and q.random() < 0.16:  # a battle's come through here
+                foes = [f for f in FACTIONS if f not in ("you", "reavers", owner) and u.at_war(owner, f)]
+                kind, name = "front", q.choice(SITES["front"][0])
+                style = q.choice(foes or ["reavers"])  # (the other side)
             if kind == "homestead":
                 name = f"{Names(seed, FACTIONS[owner]['names']).word()}'s Hold"
-            s = Site(key, kind, name, d, seed, owner=owner, style=FACTIONS[owner]["style"])
+            s = Site(key, kind, name, d, seed, owner=owner, style=style)
             s.p = mul(d, land.R + float(land.ground.height(np.array([d]))[0]))
             if kind == "homestead":
                 s.buildings = [("home", r.randrange(4), (0.0, -17.0), 0.0),

@@ -31,7 +31,7 @@ import random
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 
-from . import bailing, boarding, crew, deepspace as ds, designing, fleets, founding, holdings, prototypes, realm
+from . import bailing, boarding, crew, deepspace as ds, designing, fleets, founding, holdings, mechs, prototypes, realm
 from .names import Names
 
 # what's bought and sold: name, usual price a tonne, and what sort of thing it is
@@ -560,7 +560,7 @@ class You:
 
 
 class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
-               designing.Designers, prototypes.Provers, realm.Realms, holdings.Holdings):
+               designing.Designers, prototypes.Provers, realm.Realms, holdings.Holdings, mechs.Machines):
     """See the module doc. size: how many systems."""
     _watched = 0.0
 

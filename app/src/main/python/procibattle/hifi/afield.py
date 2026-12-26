@@ -6,7 +6,8 @@ new, and the big and small things of space that aren't ships: gates, cargo adrif
 
 PIECES stand on a grid of 4 m, 3.2 m a floor, with their floor's top at 0.2 (wall, window and doorway are on the +Z
 edge; turn them for the others): procibattle.outland builds with them. SITES are whole landmarks, middle at (0, 0):
-ruin, camp, stone, bones, lost, wreck, nest, cave (its mouth). SMALL: skiff, relic, tablet, clutch,
+ruin, camp, stone, bones, lost, wreck, nest, cave (its mouth), front (where there's been fighting). BIG: what a
+builder mech puts up (procibattle.mechs.WORKS). SMALL: skiff, relic, tablet, clutch,
 pod, probe, missile, lifeboat. OUT, what guards a system (procibattle.holdings): satellite, mine, platform. And the
 gate, its hole along Z, afield.GATE metres from its middle to its rim.
 """
@@ -21,10 +22,11 @@ from .wild import rock
 
 PIECES = ("floor", "wall", "window", "doorway", "roof", "stair", "lamp", "crate", "bench", "bed", "extractor",
           "planter", "beacon", "turret", "pad", "fire")
-SITES = ("ruin", "camp", "stone", "bones", "lost", "wreck", "nest", "cave")
-SMALL = ("skiff", "relic", "tablet", "clutch", "pod", "probe", "missile", "lifeboat")
+SITES = ("ruin", "camp", "stone", "bones", "lost", "wreck", "nest", "cave", "front")
+BIG = ("big_wall", "big_tower", "big_bay", "big_drill", "big_dome", "big_uplink")
+SMALL = ("crater", "skiff", "relic", "tablet", "clutch", "pod", "probe", "missile", "lifeboat")
 OUT = ("satellite", "mine", "platform")
-KINDS = PIECES + SITES + SMALL + OUT + ("gate", )
+KINDS = PIECES + SITES + BIG + SMALL + OUT + ("gate", )
 GATE = 420.0
 GLOW = {
     "league": (0.35, 0.7, 1.0), "aumbrel": (0.3, 1.0, 0.95), "grown": (0.5, 1.0, 0.35), "cut": (0.8, 0.45, 1.0),
@@ -433,6 +435,187 @@ def _cave(s, k, r):
 
 
 # ---------------------------------------------------------------------- small things
+def _front(s, k, r):
+    """Banks thrown up, traps, a burnt hull, and holes."""
+    burnt = ("metal", (0.13, 0.11, 0.10))
+    earth = ("concrete", (0.24, 0.20, 0.16))
+    for i in range(7):  # banks of earth, curved
+        a, q = i * 0.9 + r.uniform(-0.2, 0.2), r.uniform(16, 34)
+        m = place((math.sin(a) * q, -0.4, math.cos(a) * q), yaw=math.degrees(a) + r.uniform(-25, 25))
+        for j in range(5):
+            s.ball(1.0, earth, (m @ ((j - 2) * 2.0, 0.0, 0.25 * (j - 2)**2 * 0.6, 1.0))[:3], 8, 14,
+                   (1.7, r.uniform(1.1, 1.6), 1.2))
+    for i in range(9):  # traps: three beams crossed
+        a, q = r.uniform(0, 6.28), r.uniform(8, 38)
+        at, yaw = (math.sin(a) * q, 0.62, math.cos(a) * q), r.uniform(0, 180)
+        for t in ((45, 0), (-45, 0), (0, 90)):
+            s.box((0.16, 2.1, 0.16), ("metal", (0.35, 0.27, 0.20)), 0.02,
+                  matrix=place(at, yaw=yaw + t[1]) @ place(roll=t[0], pitch=35 if t[1] else 0))
+    for i in range(6):  # holes, with what came out of them round the edge
+        a, q, w = r.uniform(0, 6.28), r.uniform(6, 40), r.uniform(1.6, 3.6)
+        at = (math.sin(a) * q, 0, math.cos(a) * q)
+        s.lathe([(0, 0.05), (w * 0.62, 0.07), (w * 0.9, 0.34), (w * 1.05, 0.38), (w * 1.6, -0.1)],
+                ("concrete", (0.15, 0.13, 0.11)), 18, place(at), 60.0)
+        for _ in range(6):
+            b = r.uniform(0, 6.28)
+            _stone_of(s, r, r.uniform(0.2, 0.5), (at[0] + math.sin(b) * w * 1.3, 0.15, at[2] + math.cos(b) * w * 1.3))
+    m = place((3.0, -0.1, -2.0), yaw=r.uniform(0, 360), roll=11, pitch=-5)  # what's left of a tank
+    s.box((2.4, 1.0, 5.4), burnt, 0.12, (0, 1.0, 0), (0.8, 0.86), matrix=m)
+    s.boxes([(x, 0.62, 0) for x in (-1.45, 1.45)], [(0.7, 1.1, 5.8)] * 2, ("rubber", (0.07, 0.06, 0.06)), 0.25,
+            matrix=m)
+    s.box((2.0, 0.8, 2.4), burnt, 0.14, (0.5, 1.8, -0.3), (0.72, 0.8), matrix=m @ place((0, 0, 0), yaw=24, roll=8))
+    s.tube([(m @ (0.9, 1.9, 0.8, 1))[:3], (m @ (1.6, 1.4, 3.6, 1))[:3]], 0.12, burnt, 12)
+
+
+def _crater(s, k, r):
+    """A hole a metre across its floor, burnt, with what came out of it thrown up round it. (For any size.)"""
+    burnt, earth = ("concrete", (0.075, 0.065, 0.06)), ("concrete", (0.30, 0.27, 0.235))
+    s.lathe([(0, 0.03), (0.42, 0.035), (0.66, 0.07)], burnt, 26, None, 60.0)
+    s.lathe([(0.66, 0.07), (0.84, 0.13), (0.93, 0.13), (1.06, 0.06), (1.26, -0.05)], earth, 26, None, 60.0)
+    for i in range(22):
+        a, q = r.uniform(0, 6.28), r.uniform(0.8, 1.5)
+        w = r.uniform(0.04, 0.13)
+        s.box((w, w * 0.7, w * 1.2), earth, w * 0.15, matrix=place((math.sin(a) * q, 0.10 if q < 1.1 else 0.01,
+                                                                    math.cos(a) * q),
+                                                                  yaw=r.uniform(0, 360), roll=r.uniform(-30, 30)))
+
+
+def _legs_of(s, k, high, wide, thick=0.45, n=4):
+    """Four raking legs with braces, up to a platform."""
+    top = wide * 0.55
+    feet = [(math.cos(a) * wide, math.sin(a) * wide) for a in np.arange(n) * 2 * math.pi / n + math.pi / n]
+    for i, (x, z) in enumerate(feet):
+        u = top / wide
+        s.box((thick * 3, 0.7, thick * 3), ("concrete", (0.44, 0.43, 0.41)), 0.1, (x, 0.05, z), (0.8, 0.8))
+        s.tube([(x, 0.2, z), (x * u, high, z * u)], [thick * 0.55, thick * 0.42], k.trim, 8, smooth=False)
+        x2, z2 = feet[(i + 1) % n]
+        for a, b in ((0.12, 0.52), (0.52, 0.92)):
+            p = [1 - (1 - u) * q for q in (a, b)]
+            s.tube([(x * p[0], high * a, z * p[0]), (x2 * p[1], high * b, z2 * p[1])], thick * 0.16, STEEL, 8)
+            s.tube([(x2 * p[0], high * a, z2 * p[0]), (x * p[1], high * b, z * p[1])], thick * 0.16, STEEL, 8)
+
+
+def _big_wall(s, k, r):
+    n = 5
+    for i in range(n):
+        x = (i - (n - 1) / 2) * 3.2
+        s.box((3.12, 5.0, 1.5), ("concrete", (0.50, 0.49, 0.47)), 0.12, (x, 2.3, 0), (0.97, 0.52))
+        s.box((2.3, 1.5, 0.2), k.wall, 0.05, (x, 2.6, 0.62), (0.96, 1), matrix=None)
+        s.box((2.3, 1.5, 0.2), k.wall, 0.05, (x, 2.6, -0.62), (0.96, 1))
+        s.box((2.0, 0.07, 0.08), k.soft, 0, (x, 3.75, 0.54))
+        s.boxes([(x + e * 1.25, 4.95, 0) for e in (-1, 1)], [(0.5, 0.5, 0.7)] * 2, k.trim, 0.05)
+    s.boxes([(x, 1.3, e * 1.0) for x in (-6.4, -3.2, 0, 3.2, 6.4) for e in (-1, 1)], [(0.4, 2.6, 1.2)] * 10,
+            ("concrete", (0.42, 0.41, 0.40)), 0.05, (1, 0.25))
+
+
+def _big_tower(s, k, r):
+    _legs_of(s, k, 10.0, 3.1)
+    s.lathe([(0, 9.8), (2.3, 9.8), (2.7, 10.2), (2.7, 10.7), (2.4, 10.9), (0, 10.9)], k.wall, 8, None, 5.0)
+    s.lathe([(2.72, 10.3), (2.78, 10.35), (2.78, 10.5), (2.72, 10.55)], k.glow, 8, None, 5.0)
+    s.lathe([(1.2, 10.9), (1.2, 11.5), (0.8, 11.8), (0, 11.8)], k.trim, 24)
+    s.ball(1.0, k.wall, (0, 12.6, 0), 18, 28, (1.25, 0.95, 1.25))
+    for a in range(4):  # it can fire any way at all
+        m = place((0, 12.6, 0), yaw=90 * a)
+        s.lathe([(0.30, 1.0), (0.24, 1.2), (0.24, 2.3), (0.34, 2.4), (0.34, 2.7), (0.2, 2.7), (0.2, 2.0), (0, 2.0)],
+                STEEL, 18,
+                m @ place(pitch=90))
+        s.disc(0.19, k.glow, (m @ (0, 0, 2.55, 1))[:3], (m @ (0, 0, 1, 0))[:3], 18)
+    s.lathe([(0.3, 13.4), (0.06, 13.9), (0, 15.0)], STEEL, 12)
+    s.ball(0.11, ("lit", (1.0, 0.3, 0.2), 3.0), (0, 15.0, 0), 8, 12)
+    s.boxes([(1.9, 0.4 + 0.45 * i, 0) for i in range(21)], [(0.05, 0.05, 0.5)] * 21, STEEL, 0.01)
+    s.boxes([(1.9, 5.0, z) for z in (-0.27, 0.27)], [(0.06, 9.8, 0.06)] * 2, STEEL, 0.01)
+
+
+def _big_bay(s, k, r):
+    s.box((14.0, 0.5, 14.0), ("concrete", (0.42, 0.42, 0.43)), 0.1, (0, -0.05, 0))
+    s.boxes([(x, 0.22, z) for x in (-3.4, 3.4) for z in (-3.4, 3.4)], [(6.4, 0.06, 6.4)] * 4,
+            ("plating", (0.46, 0.47, 0.49)),
+            0.02)
+    s.lathe([(4.0, 0.25), (4.0, 0.29), (4.3, 0.29), (4.3, 0.25)], ("paint", (0.85, 0.62, 0.1)), 48)
+    for e in (-1, 1):  # two frames, with arms that reach in
+        for z in (-4.6, 4.6):
+            s.box((0.9, 14.0, 0.9), k.trim, 0.08, (e * 6.2, 7.0, z), (0.8, 0.8))
+            s.box((1.5, 1.2, 1.5), ("concrete", (0.44, 0.43, 0.41)), 0.1, (e * 6.2, 0.6, z), (0.8, 0.8))
+        s.box((0.8, 0.9, 9.6), k.wall, 0.08, (e * 6.2, 13.6, 0))
+        for y in (4.6, 8.6):
+            s.box((0.5, 0.35, 9.2), STEEL, 0.04, (e * 6.2, y, 0))
+            s.box((1.7, 0.14, 8.6), ("tread", (0.42, 0.42, 0.44)), 0.02, (e * 5.4, y + 0.24, 0))
+            s.tube([(e * 4.6, y + 1.2, -4.2), (e * 4.6, y + 1.2, 4.2)], 0.035, STEEL, 8)
+            for z in (-2.4, 2.4):
+                s.box((0.6, 0.6, 0.6), k.wall, 0.06, (e * 5.7, y + 1.4, z))
+                s.tube([(e * 5.6, y + 1.4, z), (e * 4.6, y + 2.3, z * 0.8), (e * 3.6, y + 1.2, z * 0.5)], 0.15, k.trim,
+                       10)
+                s.ball(0.24, DARK, (e * 4.6, y + 2.3, z * 0.8), 10, 14)
+                s.lathe([(0.16, 0), (0.05, 0.5), (0, 0.5)], k.glow, 12,
+                        place((e * 3.6, y + 1.2, z * 0.5), roll=e * 115))
+        s.boxes([(e * 5.72, 2.0 + 3.6 * i, z) for i in range(4) for z in (-4.6, 4.6)], [(0.1, 1.4, 0.24)] * 8, k.soft)
+    s.box((13.2, 0.7, 1.0), k.wall, 0.08, (0, 14.2, -4.6))
+    s.box((13.2, 0.7, 1.0), k.wall, 0.08, (0, 14.2, 4.6))
+    s.box((2.2, 0.8, 9.0), k.trim, 0.08, (0, 14.7, 0))
+    s.boxes([(x, 13.8, z) for x in (-4, 0, 4) for z in (-4.6, 4.6)], [(1.6, 0.1, 0.5)] * 6,
+            ("lit", (1.0, 0.95, 0.85), 2.4))
+
+
+def _big_drill(s, k, r):
+    _legs_of(s, k, 13.0, 4.0, 0.5)
+    s.box((4.6, 0.6, 4.6), k.trim, 0.1, (0, 13.0, 0))
+    s.box((2.6, 1.6, 2.2), k.wall, 0.12, (0, 14.0, 0), (0.85, 0.85))
+    s.lathe([(0, -0.6), (0.42, 0.5), (0.36, 0.7), (0.36, 12.8), (0, 12.8)], STEEL, 16)
+    n = 40
+    a = np.linspace(0, 9 * 2 * math.pi, n * 9)
+    p = np.stack([np.cos(a) * 0.52, 0.2 + 5.2 * a / a[-1], np.sin(a) * 0.52], 1)
+    s.tube(p, 0.10, ("metal", (0.48, 0.42, 0.34)), 6)
+    s.lathe([(1.5, -0.1), (2.1, 0.0), (2.1, 0.7), (1.5, 0.8), (1.5, 0.3), (1.0, 0.1)], ("concrete", (0.42, 0.41, 0.4)),
+            28)
+    s.box((2.6, 2.4, 3.0), ("paint", (0.80, 0.58, 0.12)), 0.12, (3.4, 1.3, 0), (1.0, 1.0))  # its box
+    s.box((2.7, 0.2, 3.1), DARK, 0.04, (3.4, 2.55, 0))
+    s.box((1.2, 0.9, 0.1), k.soft, 0, (4.75, 1.6, 0), matrix=None)
+    s.tube([(0.9, 5.4, 0), (2.2, 4.6, 0), (3.2, 2.6, 0)], 0.34, STEEL, 14)
+    for e in (-1, 1):
+        s.lathe([(0.7, 0), (0.7, 2.2), (0.4, 2.5), (0, 2.5)], STEEL, 24, place((-3.2, 0.1, e * 1.3)))
+        s.tube([(-3.2, 2.4, e * 1.3), (-2.4, 3.6, e * 0.9), (-0.8, 2.2, e * 0.3)], 0.12, BLACK, 10)
+    s.ball(0.14, ("lit", (1.0, 0.6, 0.1), 3.0), (0, 15.0, 0), 8, 12)
+
+
+def _big_dome(s, k, r):
+    s.lathe([(0, -0.1), (3.6, -0.1), (3.9, 0.3), (3.4, 0.9), (2.6, 1.1), (0, 1.1)], ("concrete", (0.46, 0.46, 0.47)),
+            12, None, 5.0)
+    s.lathe([(2.3, 1.1), (2.3, 1.7), (1.6, 2.4), (1.2, 3.0), (0, 3.0)], k.wall, 32)
+    s.lathe([(2.31, 1.3), (2.36, 1.34), (2.36, 1.52), (2.31, 1.56)], k.glow, 32)
+    for i in range(3):
+        a = i * 2 * math.pi / 3
+        x, z = math.cos(a), math.sin(a)
+        s.tube([(x * 2.9, 0.8, z * 2.9), (x * 3.1, 3.6, z * 3.1), (x * 2.2, 6.4, z * 2.2), (x * 1.0, 7.4, z * 1.0)],
+               [0.34, 0.28, 0.2, 0.1], k.trim, 12)
+        s.ball(0.26, k.glow, (x * 1.0, 7.4, z * 1.0), 10, 14)
+    s.lathe([(0.5, 3.0), (0.35, 3.6), (0.35, 4.3), (0, 4.3)], STEEL, 20)
+    s.ball(1.15, ("lit", tuple(k.glow[1]), 1.6), (0, 5.4, 0), 22, 32)
+    for y, t in ((5.4, 12), (5.4, -34)):
+        s.lathe([(1.5, -0.05), (1.62, 0), (1.5, 0.05), (1.42, 0)], STEEL, 48, place((0, y, 0), roll=t, pitch=t * 0.6))
+
+
+def _big_uplink(s, k, r):
+    s.lathe([(0, -0.1), (2.8, -0.1), (2.8, 0.5), (2.4, 0.8), (0, 0.8)], ("concrete", (0.46, 0.46, 0.47)), 8, None, 5.0)
+    s.lathe([(1.1, 0.8), (0.8, 1.4), (0.7, 5.2), (1.0, 5.6), (1.0, 6.2), (0, 6.2)], k.trim, 20)
+    m = place((0, 7.0, 0), pitch=-38)
+    a = np.linspace(0, 1, 10)
+    rim = 3.9
+    s.lathe([(rim * q, 1.5 * q * q) for q in a] + [(rim, 1.58)] + [(rim * q, 1.5 * q * q - 0.14) for q in a[::-1]],
+            k.wall, 48,
+            m @ place(pitch=90), 60.0)
+    s.lathe([(rim * 0.98, 1.5), (rim * 1.03, 1.55), (rim * 0.98, 1.62)], k.soft, 48, m @ place(pitch=90))
+    for i in range(3):
+        b = i * 2 * math.pi / 3
+        s.tube([(m @ (math.cos(b) * rim * 0.9, math.sin(b) * rim * 0.9, 1.3, 1))[:3], (m @ (0, 0, 3.6, 1))[:3]], 0.06,
+               STEEL, 8)
+    s.lathe([(0.3, 3.3), (0.42, 3.6), (0.2, 4.0), (0, 4.0)], k.glow, 16, m @ place(pitch=90))
+    s.box((1.6, 1.4, 1.2), k.wall, 0.1, (0, 6.7, -0.5))
+    for x in (-3.3, 3.3):
+        s.box((1.5, 2.0, 2.0), k.wall, 0.1, (x, 0.9, 0), (0.95, 0.9))
+        s.box((1.0, 0.1, 0.08), k.glow, 0, (x, 1.4, 1.0))
+        s.tube([(x * 0.75, 0.6, 0), (x * 0.4, 0.95, 0)], 0.12, BLACK, 10)
+
+
 def _relic(s, k, r):
     c = ("foil", (0.80, 0.66, 0.34))
     s.lathe([(0.0, 0.0), (0.16, 0.0), (0.05, 0.10), (0.05, 0.16), (0.0, 0.2)], c, 24)

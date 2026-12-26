@@ -11,7 +11,8 @@ with a skeleton and ways of moving that suit them all.
 
 PEOPLES: human; aumbrel (tall and pale, long skulls, robes); grown (shelled, four arms); cut (crystal, facets, a head
 that floats); engine (machines) and patched (people again, masked, in whatever they've found). ROLES: crew, engineer,
-officer, guard, trader, pilot, civilian, suit (for no air). CLIPS: see `pose`. They stand on y 0 and face +Z.
+officer, guard, trader, pilot, civilian, suit (for no air), armour (power armour over
+one). CLIPS: see `pose`. They stand on y 0 and face +Z.
 """
 import math
 
@@ -23,7 +24,7 @@ from .geo import Solid, place
 from .sculpt import Field
 
 PEOPLES = ("human", "aumbrel", "grown", "cut", "engine", "patched")
-ROLES = ("crew", "engineer", "officer", "guard", "trader", "pilot", "civilian", "suit")
+ROLES = ("crew", "engineer", "officer", "guard", "trader", "pilot", "civilian", "suit", "armour")
 CLIPS = ("idle", "walk", "run", "talk", "work", "sit", "fly", "fall", "aim", "wave", "hurt", "down", "cheer", "dig")
 BONES = ("hips", "spine", "chest", "neck", "head", "arm.l", "fore.l", "hand.l", "arm.r", "fore.r", "hand.r", "thigh.l",
          "shin.l", "foot.l", "thigh.r", "shin.r", "foot.r", "arm2.l", "fore2.l", "arm2.r", "fore2.r")
@@ -37,7 +38,8 @@ CLOTH = {
     "crew": ((0.24, 0.31, 0.42), (0.75, 0.46, 0.14)), "engineer": ((0.52, 0.33, 0.12), (0.20, 0.21, 0.24)),
     "officer": ((0.13, 0.16, 0.25), (0.78, 0.66, 0.36)), "guard": ((0.20, 0.22, 0.25), (0.45, 0.48, 0.52)),
     "trader": ((0.36, 0.18, 0.14), (0.68, 0.56, 0.36)), "pilot": ((0.26, 0.30, 0.26), (0.80, 0.34, 0.10)),
-    "civilian": ((0.50, 0.50, 0.52), (0.26, 0.34, 0.38)), "suit": ((0.82, 0.83, 0.84), (0.86, 0.42, 0.10))
+    "civilian": ((0.50, 0.50, 0.52), (0.26, 0.34, 0.38)), "suit": ((0.82, 0.83, 0.84), (0.86, 0.42, 0.10)),
+    "armour": ((0.16, 0.17, 0.19), (0.20, 0.21, 0.24))
 }
 
 
@@ -590,7 +592,7 @@ def _human(who, masked=False):
     who.add(m, ("skin", tuple(skin)), np.clip(tint, 0, 1))
     _eyes(who, c, k, [(0.20, 0.11, 0.05), (0.12, 0.25, 0.42), (0.18, 0.32, 0.18),
                       (0.30, 0.22, 0.10)][int(rng.choice(4, p=[0.5, 0.2, 0.12, 0.18]))])
-    if not (helmet and role == "suit"):
+    if role not in ("suit", "armour"):  # (those have it all covered)
         style = str(
             rng.choice(
                 ["long", "tail", "bun", "swept", "short"] if female else ["short", "swept", "buzz", "none", "short"]))
@@ -625,7 +627,7 @@ def _clothes(who, body, k, main, trim, dark, skin, role, helmet, c, bulk):
         worn.copy(legs).mesh(step, puff * tight, [((0, boot - 0.03 * k, 0), up), ((0, waist + 0.01, 0), down)]),
         (cloth, dark if role in ("officer", "guard", "civilian", "trader") else main))
     # sleeves end where the gloves start (or the bare hands)
-    gloves = role in ("guard", "suit", "pilot") or (role == "engineer" and rng.random() < 0.7)
+    gloves = role in ("guard", "suit", "pilot", "armour") or (role == "engineer" and rng.random() < 0.7)
     planes = [((0, waist - (0.0 if role != "officer" else 0.13 * k), 0), up),
               ((0, J[AT["neck"]][1] + 0.028 * k, 0), down)]
     short = role == "civilian" and rng.random() < 0.45
@@ -1116,6 +1118,137 @@ def _engine(who):
 _made = {}
 
 
+ARMOUR = {  # power armour's plates, what's under and on them, and its lamps
+    "human": ((0.62, 0.66, 0.70), (0.86, 0.42, 0.10), (0.35, 0.75, 1.0)),
+    "patched": ((0.46, 0.38, 0.27), (0.60, 0.16, 0.10), (1.0, 0.55, 0.2)),
+    "aumbrel": ((0.88, 0.87, 0.82), (0.72, 0.56, 0.24), (0.35, 1.0, 0.95)),
+    "grown": ((0.20, 0.34, 0.20), (0.42, 0.16, 0.36), (0.6, 1.0, 0.35)),
+    "cut": ((0.42, 0.40, 0.72), (0.22, 0.24, 0.50), (0.85, 0.5, 1.0)),
+    "engine": ((0.26, 0.27, 0.29), (0.70, 0.10, 0.08), (1.0, 0.3, 0.15))
+}
+
+
+def _armour(who):
+    """Plates over what it's wearing, each with its bone, and a pack with two jets."""
+    plate, mark, lamp = ARMOUR[who.people]
+    J, k = who.joints, who.height / 1.8
+    main, trim, dark, lit = ("plating", plate), ("paint", mark), ("composite", (0.09, 0.09, 0.10)), ("lit", lamp, 2.6)
+    steel, fat = ("metal", (0.52, 0.53, 0.56)), 0.022 * k
+
+    def at(bone, p=(0.0, 0.0, 0.0)):
+        return tuple(J[AT[bone]] + np.asarray(p, float) * k)
+
+    def on(bone, go):
+        s = Solid()
+        go(s)
+        who.fix(s, bone)
+
+    def limb(s, a, b, ra, rb, share=(0.14, 0.90), look=main):  # a sleeve of plate from joint to joint
+        a, b = np.asarray(a, float), np.asarray(b, float)
+        v = b - a
+        n = np.linalg.norm(v)
+        z = v / n
+        x = np.cross(z, (0.0, 0.0, 1.0))
+        x = x / np.linalg.norm(x)
+        m = np.eye(4)
+        m[:3, 0], m[:3, 1], m[:3, 2], m[:3, 3] = x, z, np.cross(x, z), a
+        p, q = n * share[0], n * share[1]
+        s.lathe([(ra * 0.86, p), (ra, p + 0.01), (ra * 1.04, p + (q - p) * 0.3), (rb, q - 0.01), (rb * 0.86, q)], look,
+                14, m,
+                40.0)
+        s.lathe([(ra * 1.05, p + (q - p) * 0.18), (ra * 1.09, p + (q - p) * 0.20), (ra * 1.09, p + (q - p) * 0.27),
+                 (ra * 1.05, p + (q - p) * 0.29)], trim, 14, m, 40.0)
+        return m
+
+    wide = abs(J[AT["arm.l"]][0])
+    high = J[AT["neck"]][1] - J[AT["spine"]][1]
+
+    def chest(s):
+        c = J[AT["chest"]]
+        y = J[AT["neck"]][1] - high * 0.36
+        s.box((wide * 1.75, high * 0.60, 0.13 * k), main, fat, (0, y, c[2] + 0.135 * k), (0.88, 0.62), (0, -0.05 * k))
+        s.boxes([(e * wide * 0.46, y + high * 0.06, c[2] + 0.205 * k) for e in (-1, 1)],
+                [(wide * 0.70, high * 0.30, 0.03 * k)] * 2, main, 0.012 * k, (0.9, 0.7), (0, -0.018 * k))
+        s.box((wide * 0.26, high * 0.12, 0.03 * k), lit, 0.004, (0, y - high * 0.05, c[2] + 0.205 * k))
+        s.box((wide * 1.2, high * 0.14, 0.12 * k), trim, fat * 0.6, (0, y - high * 0.38, c[2] + 0.125 * k), (1.1, 1.0))
+        s.lathe([(0.115 * k, 0), (0.15 * k, 0.0), (0.155 * k, 0.05 * k), (0.12 * k, 0.07 * k)], main, 22,
+                place((0, J[AT["neck"]][1] - 0.035 * k, J[AT["neck"]][2] + 0.01 * k)), 40.0)
+        z = c[2] - 0.20 * k  # what drives it, on its back
+        s.box((wide * 1.35, high * 0.95, 0.17 * k), main, fat, (0, y - high * 0.05, z), (0.8, 0.8))
+        s.box((wide * 0.6, high * 0.5, 0.05 * k), dark, 0.01, (0, y, z - 0.09 * k))
+        s.boxes([(0, y + high * 0.12 * (i - 1), z - 0.115 * k) for i in range(3)], [(wide * 0.5, high * 0.03, 0.02)] *
+                3, lit)
+        for e in (-1, 1):
+            m = place((e * wide * 0.62, y - high * 0.42, z - 0.03 * k), pitch=-12)
+            s.lathe([(0.045 * k, 0), (0.062 * k, 0), (0.05 * k, 0.07 * k), (0.066 * k, 0.12 * k), (0.066 * k, 0.32 * k),
+                     (0.03 * k, 0.37 * k), (0, 0.37 * k)], steel, 18, m)
+            s.disc(0.046 * k, dark, (m @ (0, 0.012 * k, 0, 1))[:3], (0, -1, 0), 18)
+
+    on("chest", chest)
+    on("spine", lambda s: s.boxes([(0, J[AT["spine"]][1] + 0.05 * k * i, J[AT["spine"]][2] + 0.115 * k)
+                                   for i in range(3)],
+                                  [(wide * (0.85 + 0.12 * i), 0.042 * k, 0.05 * k) for i in range(3)],
+                                  main if who.people != "cut" else trim, 0.008 * k))
+
+    def hips(s):
+        h = J[AT["hips"]]
+        s.box((wide * 0.55, 0.15 * k, 0.05 * k), main, 0.012 * k, (0, h[1] - 0.03 * k, h[2] + 0.135 * k), (1.35, 1))
+        for e in (-1, 1):
+            s.box((0.06 * k, 0.17 * k, 0.17 * k), main, 0.015 * k, (e * wide * 0.98, h[1] - 0.02 * k, h[2]), (1, 0.9))
+        s.box((wide * 1.7, 0.05 * k, 0.24 * k), trim, 0.012 * k, (0, h[1] + 0.075 * k, h[2]))
+
+    on("hips", hips)
+    for side, e in (("l", 1 if J[AT["arm.l"]][0] > 0 else -1), ("r", 1 if J[AT["arm.r"]][0] > 0 else -1)):
+        a, f, h = (J[AT[b + side]] for b in ("arm.", "fore.", "hand."))
+
+        def shoulder(s, a=a, f=f, e=e):
+            s.ball(1.0, main, a + np.array([e * 0.035, 0.028, 0]) * k, 14, 22, (0.125 * k, 0.115 * k, 0.13 * k), 0, 112)
+            s.lathe([(0.118 * k, 0), (0.132 * k, 0.004), (0.132 * k, 0.026 * k), (0.118 * k, 0.03 * k)], trim, 22,
+                    place(a + np.array([e * 0.035, -0.02, 0]) * k), 40.0)
+            limb(s, a, f, 0.078 * k, 0.068 * k, (0.42, 0.90))
+
+        def fore(s, f=f, h=h):
+            s.ball(0.066 * k, trim, f, 10, 14)
+            limb(s, f, h, 0.074 * k, 0.060 * k, (0.16, 0.96))
+
+        on("arm." + side, shoulder)
+        on("fore." + side, fore)
+        t, n, b = (J[AT[q + side]] for q in ("thigh.", "shin.", "foot."))
+
+        def thigh(s, t=t, n=n):
+            limb(s, t, n, 0.112 * k, 0.088 * k, (0.24, 0.86))
+
+        def shin(s, n=n, b=b):
+            s.box((0.13 * k, 0.13 * k, 0.07 * k), trim, 0.02 * k, (n[0], n[1] + 0.01 * k, n[2] + 0.075 * k), (0.8, 0.8))
+            limb(s, n, b, 0.086 * k, 0.082 * k, (0.14, 0.92))
+            s.box((0.10 * k, abs(n[1] - b[1]) * 0.6, 0.05 * k), main, 0.012 * k,
+                  (n[0], n[1] * 0.45 + b[1] * 0.55, n[2] + 0.082 * k), (0.8, 1))
+
+        def foot(s, b=b):
+            s.box((0.135 * k, b[1] * 0.95, 0.30 * k), main, 0.02 * k, (b[0], b[1] * 0.52, b[2] + 0.055 * k),
+                  (0.82, 0.72),
+                  (0, -0.03 * k))
+            s.box((0.15 * k, 0.035 * k, 0.32 * k), dark, 0.01 * k, (b[0], 0.018 * k, b[2] + 0.055 * k))
+
+        on("thigh." + side, thigh)
+        on("shin." + side, shin)
+        on("foot." + side, foot)
+
+    def head(s):
+        c = J[AT["head"]] + np.array([0, 0.10, 0.015]) * k
+        r = 0.148 * k
+        s.ball(1.0, main, c + (0, 0.012 * k, -0.012 * k), 18, 26, (r, r * 1.10, r * 1.08))
+        s.box((r * 1.55, r * 0.42, r * 0.7), dark, 0.02 * k, c + (0, 0.02 * k, r * 0.72), (0.9, 0.9))
+        s.box((r * 1.30, r * 0.17, r * 0.7), lit, 0.004 * k, c + (0, 0.025 * k, r * 0.76))
+        s.box((r * 0.95, r * 0.62, r * 0.5), main, 0.018 * k, c + (0, -0.62 * r, r * 0.72), (1.2, 0.9))
+        s.box((r * 0.2, r * 0.5, r * 1.5), trim, 0.01 * k, c + (0, r * 1.02, -r * 0.1), (0.7, 0.8))
+        for e in (-1, 1):
+            s.lathe([(r * 0.42, 0), (r * 0.44, r * 0.12), (r * 0.26, r * 0.2), (0, r * 0.2)], trim, 18,
+                    place(c + (e * r * 0.93, 0, 0), roll=-90 * e), 40.0)
+
+    on("head", head)
+
+
 def make(people="human", role="crew", seed=0, detail=1.0):
     """A Person (see the module doc); the same one each time for the same words."""
     if people not in PEOPLES:
@@ -1129,5 +1262,7 @@ def make(people="human", role="crew", seed=0, detail=1.0):
             _human(who, people == "patched")
         else:
             {"aumbrel": _aumbrel, "grown": _grown, "cut": _cut, "engine": _engine}[people](who)
+        if role == "armour":
+            _armour(who)
         _made[key] = who.done()
     return _made[key]

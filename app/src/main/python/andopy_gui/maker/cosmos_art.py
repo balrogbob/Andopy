@@ -78,6 +78,8 @@ class Model:
                 self.todo["body"] = made
             elif isinstance(a, dict):
                 self.todo["body"] = a
+                if isinstance(getattr(made, "tub", None), Packed):  # (what a mech's driver has round them)
+                    self.todo["tub"] = made.tub
             else:
                 self.todo["body"] = made.body
                 self.todo.update({k: v for k, v in made.parts.items() if isinstance(v, Packed)})
