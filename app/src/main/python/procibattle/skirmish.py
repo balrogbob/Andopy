@@ -21,7 +21,7 @@ import math
 import random
 from dataclasses import dataclass, field
 
-from . import crew, deepspace as ds, drones, fleets
+from . import bailing, crew, deepspace as ds, drones, fleets
 from .universe import DRONES, FACTIONS, GOODS, SHIPS
 
 add, sub, mul, dot, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.unit, ds.size
@@ -157,6 +157,10 @@ class Mover:
     struck: int = -1  # who hit it last
     watch: float = 0.0  # till it shoots at missiles again
     sent: int = 0  # fighters a carrier has launched
+    empty: float = 0.0  # nobody's in it, and won't be for so many seconds (procibattle.bailing)
+    nerve: bool = False  # its people have thought about getting out
+    whole: object = None  # the Craft it was, if it was yours
+    style: str = ""  # how it's built, if not as its side builds
     drones: int = -1  # how many it can still send out (-1: it hasn't thought about it)
 
     @property
@@ -181,7 +185,7 @@ class Mover:
         return self.ship.spec["long"]
 
 
-class Scene(drones.Drones, fleets.Fleets):
+class Scene(drones.Drones, fleets.Fleets, bailing.Bails):
     """See the module doc."""
 
     def __init__(self, u, seed=0):
@@ -196,6 +200,7 @@ class Scene(drones.Drones, fleets.Fleets):
         self.mined, self.gone, self.scold, self.beam, self.trouble = {}, set(), {}, None, 240.0
         self._start_drones()
         self._start_fleet()
+        self._start_bailing()
         self.enter(u.you.system)
 
     # ------------------------------------------------------------------ where
@@ -210,6 +215,7 @@ class Scene(drones.Drones, fleets.Fleets):
         for m in list(self.movers.values()):
             self._let_go(m)
         self.movers, self.shots, self.pods, self.rocks, self.hulks, self.orders = {}, [], [], [], [], []
+        self.floats = []
         self.target, self.near = None, []
         self.finds = finds(u, system)
         c = u.ship
@@ -336,6 +342,8 @@ class Scene(drones.Drones, fleets.Fleets):
             self.movers.pop(m.id)
         self.orders, self.tubes = [], []
         self.u.docked(p.id)
+        if self.u.ship.kind != self.ship.kind:  # (you came in a suit)
+            self.new_ship()
         self.events.append(("docked", p.id))
 
     def _follow(self):
@@ -490,9 +498,14 @@ class Scene(drones.Drones, fleets.Fleets):
             self.auto = None
             self.events.append(("auto", ""))
         s = self.ship
+        if self.suited:
+            stride = False
+            self.auto = self.auto if self.auto and self.auto[0] in ("dock", "match") else None
         want = dict(thrust=thrust, turn=turn, boost=boost, stride=stride)
         if self.auto:
             want = self._autopilot(dt) or want
+        if self.suited:
+            want = dict(want, stride=False)
         foes = [m for m in self.movers.values() if self._foe(m) and size(self.rel(m.ship.at)) < HOLD and m.quarry == 0]
         self.combat = max(0.0, self.combat - dt) if not foes else 6.0
         was = s.at
@@ -510,6 +523,9 @@ class Scene(drones.Drones, fleets.Fleets):
         self._tubes(dt)
         self._fly_shots(dt, moved)
         self._pods(dt)
+        self._drifting(dt)
+        if self.docked:
+            return
         self.calm += dt
         if self.calm > 5.0:
             self.shield = min(1.0, self.shield + dt / 14.0 * (1 + self.u.ship.skill("engineer")))
@@ -532,7 +548,7 @@ class Scene(drones.Drones, fleets.Fleets):
             if not f.done and size(self.rel(f.at)) < 900.0 and size(self.ship.vel) < 400 and not self.ship.stride:
                 self._found(f)
         self.trouble -= 0.5
-        if self.trouble <= 0:  # somebody's lying in wait
+        if self.trouble <= 0 and not self.suited:  # somebody's lying in wait
             self.trouble = self.rng.uniform(260, 700)
             if self.rng.random() < self.u.system.danger and not self.combat and self.ship.height > 3.0e5:
                 self.ambush()
@@ -662,10 +678,10 @@ class Scene(drones.Drones, fleets.Fleets):
     # ------------------------------------------------------------------ who's whose foe
     def _foe(self, m):
         """Whether somebody would shoot at you."""
-        return m.side != "you" and (m.angry or m.quarry == 0 or self.u.hostile("you", m.side))
+        return m.side != "you" and not m.empty and (m.angry or m.quarry == 0 or self.u.hostile("you", m.side))
 
     def _foes(self, a, b):
-        if a.side == b.side:
+        if a.side == b.side or a.empty or b.empty:
             return False
         if "you" in (a.side, b.side):
             o = b if a.side == "you" else a
@@ -776,7 +792,7 @@ class Scene(drones.Drones, fleets.Fleets):
             d, m.keep = m.keep, 0.0
             m.calm += d
             m.talk -= d
-            if m.calm > 6 and m.shield < m.spec["shield"]:
+            if m.calm > 6 and not m.empty and m.shield < m.spec["shield"]:
                 m.shield = min(m.spec["shield"], m.shield + d * m.spec["shield"] / 18 * m.crewed)
             if m.crewed > 1 and m.hull < m.spec["hull"]:
                 m.hull = min(m.spec["hull"], m.hull + d * crew.MENDING * (m.crewed - 1) * m.spec["hull"])
@@ -789,7 +805,8 @@ class Scene(drones.Drones, fleets.Fleets):
             want = self._drone_fly(m, d) if m.host >= 0 and m.mode != "fight" else self._fly(m, d, p, far)
             if m.id not in self.movers:
                 continue
-            if m.mode not in ("fight", "land") and m.host < 0 and m.long < 200 and not self.docked:  # it keeps out of your way
+            if m.mode not in ("fight", "land", "empty") and m.host < 0 and m.long < 200 and not self.docked:
+                # (it keeps out of your way)
                 v = sub(m.ship.vel, self.ship.vel)
                 t = max(0.0, min(5.0, -dot(p, v) / max(1.0, dot(v, v))))
                 by = add(p, v, t)
@@ -804,6 +821,8 @@ class Scene(drones.Drones, fleets.Fleets):
 
     def _mind(self, m, far):
         """What it does next."""
+        if m.empty:
+            return None
         if m.craft:
             return self._wingman(m, far)
         u = self.u
@@ -815,12 +834,11 @@ class Scene(drones.Drones, fleets.Fleets):
             if m.quarry != 0 and (q is None or size(self.space.look(m.ship.at, q.ship.at))
                                   > 30000) or m.quarry == 0 and (far > 32000 or self.docked):
                 m.quarry, m.mode = -1, "follow" if m.lead or m.craft else "go" if m.goal else "loop"
-                if m.mode == "go" and not m.goal:
-                    m.goal = m.ship.at
+                m.goal = m.goal or m.ship.at
         if m.mode != "fight" and armed:
             reach = 14000.0 if m.side != "you" else 9000.0
             best = None
-            if m.side != "you" and self._foe(m) and far < reach:
+            if m.side != "you" and self._foe(m) and far < reach and not self.suited:
                 best = far, 0
             for o in self.movers.values():
                 if o is not m and self._foes(m, o):
@@ -840,7 +858,7 @@ class Scene(drones.Drones, fleets.Fleets):
                          self.rng.choice(["We're under fire! Anyone?", "We've nothing worth this!", "Mayday, mayday."]))
         elif m.mode == "flee" and m.calm > 25:
             m.mode = "go"
-        if m.lead and m.lead not in self.movers:
+        if m.lead and (m.lead not in self.movers or self.movers[m.lead].empty):
             rest = [o for o in self.movers.values() if o.agent == m.agent]
             m.lead = 0
             if a is not None and rest:
@@ -858,6 +876,8 @@ class Scene(drones.Drones, fleets.Fleets):
     def _fly(self, m, dt, p, far):
         s, u = m.ship, self.u
         pl = m.pilot
+        if m.empty:
+            return {}
         if m.mode == "fight":
             if m.quarry == 0:
                 q, v, long = mul(p, -1.0), self.ship.vel, self.ship.spec["long"]
@@ -983,7 +1003,7 @@ class Scene(drones.Drones, fleets.Fleets):
             self.events.append(("mine", p, m.id))
         if spec[3] and m.turrets <= 0:
             foes = [x for x in self.movers.values() if self._foes(m, x)]
-            if m.side != "you" and self._foe(m):
+            if m.side != "you" and self._foe(m) and not self.suited:
                 foes.append(self)
             m.turrets = self._turret(s, spec[3], foes, m.side, m.id, p, 1.2 * m.hurts)
 
@@ -1062,6 +1082,8 @@ class Scene(drones.Drones, fleets.Fleets):
                     o.think = 0.0
         if self.hull <= 0:
             self.hull = 0.0
+            if self.bail(True, m.name if m else ""):
+                return
             self.events.append(("died", m.name if m else ""))
             self.events.append(("boom", ZERO, self.ship.spec["long"]))
             for o in self.out_drones(0):  # (they go with her)
@@ -1078,7 +1100,7 @@ class Scene(drones.Drones, fleets.Fleets):
         m.shield -= t
         m.hull -= n - t
         yours = side == "you"
-        if yours and not self._foe(m) and m.side != "you":
+        if yours and not self._foe(m) and m.side != "you" and not m.empty:
             if self.scold.get(m.id, 0) < self.u.time:
                 self.scold[m.id] = self.u.time + 8.0
                 self.u.shot(m.side, m.kind, died=False)
@@ -1091,7 +1113,11 @@ class Scene(drones.Drones, fleets.Fleets):
                     self.say(m.name, "You'll answer for that.")
                 else:
                     self.say(m.name, "Watch where you're shooting!")
-        if m.mode != "fight" and m.host < 0 and m.hull > 0 and (by in self.movers or by == 0 and m.angry):
+        if yours and 0 < m.hull and self._nerve(m):
+            return
+        if m.empty:
+            pass
+        elif m.mode != "fight" and m.host < 0 and m.hull > 0 and (by in self.movers or by == 0 and m.angry):
             m.struck = by
             if m.armed and (by != 0 or yours) and not m.craft:
                 m.mode, m.quarry = "fight", by
@@ -1123,21 +1149,18 @@ class Scene(drones.Drones, fleets.Fleets):
             o.mode = "drift"
         c = u.craft(m.craft)
         self.events.append(("boom", self.rel(m.ship.at), m.long))
-        self._wreck(m, c.style if c is not None else None)
-        a = u.agents.get(m.agent)
-        if side == "you":
-            for j in u.shot(m.side, m.kind, a):
-                self.events.append(("paid", j["title"], j["pay"]))
-        if m.craft:
-            c = u.craft(m.craft)
-            if c is not None:
-                u._gone(c)
-        if a is not None:
-            if m.kind in a.wing:
-                a.wing.remove(m.kind)
-            if not a.wing:
-                a.wing = [m.kind]
-                u.lost(a, side)
+        self._wreck(m, c.style if c is not None else m.style or None)
+        if m.empty:
+            return
+        a = self._struck_off(m, side)
+        if c is not None:
+            n, home = u.cast_off(c, u.you.system)
+            self.movers[m.id] = m  # (just while they're counted)
+            self._pods_away(c, n, home)
+            self.movers.pop(m.id)
+            if n:
+                self.events.append(("pods", c.name, n, home.name))
+            u._gone(c)
         what = dict(a.cargo) if a is not None and not a.wing[1:] else {}
         for g, n in list(what.items())[:3] or [
             (r.choice(["parts", "metal", "arms", "circuits", "construction", "relics"]),
@@ -1147,6 +1170,21 @@ class Scene(drones.Drones, fleets.Fleets):
                 n = min(n * 0.3 if what else n, 60.0)
                 self.drop(m.ship.at, add(m.ship.vel, (r.uniform(-1, 1), r.uniform(-1, 1), r.uniform(-1, 1)), 12.0), g,
                           max(1, round(n)))
+
+    def _struck_off(self, m, side):
+        """A ship's no longer anybody's: what comes of it for whoever did it. Gives its Agent, if it had one."""
+        u = self.u
+        a = u.agents.get(m.agent)
+        if side == "you":
+            for j in u.shot(m.side, m.kind, a):
+                self.events.append(("paid", j["title"], j["pay"]))
+        if a is not None:
+            if m.kind in a.wing:
+                a.wing.remove(m.kind)
+            if not a.wing:
+                a.wing = [m.kind]
+                u.lost(a, side)
+        return a
 
     # ------------------------------------------------------------------ what's adrift
     def drop(self, at, vel, good, n):
@@ -1274,7 +1312,10 @@ class Scene(drones.Drones, fleets.Fleets):
         u.you.found.append(f.key)
         u.note("find", f.kind)
         text = ""
-        if f.kind == "wreck":
+        if f.kind == "empty":
+            self._derelict(f)
+            text = "Nobody's aboard, and nobody has been for years. Go in close and she's yours."
+        elif f.kind == "wreck":
             for _ in range(r.randint(2, 4)):
                 self.drop(f.at, (r.uniform(-9, 9), r.uniform(-9, 9), r.uniform(-9, 9)),
                           r.choice(["parts", "circuits", "relics", "arms", "luxuries"]), r.randint(1, 5))
@@ -1442,6 +1483,7 @@ def rocks(p, cell, mined=None):
 NAMES = {
     "wreck": ["a dead freighter", "a hulk with its lights on", "half a frigate", "a drifting tug"],
     "beacon": ["a survey beacon", "a lost probe", "a courier's drop"], "lifeboat": ["a lifeboat", "a cold sleep pod"],
+    "empty": ["a ship with nobody in it", "a ship that doesn't answer"],
     "stone": ["a black slab", "a ring that turns by itself", "a cairn, in vacuum", "a door with nothing behind it"]
 }
 
@@ -1461,6 +1503,12 @@ def finds(u, system):
             at = add(p.at, unit((r.uniform(-1, 1), r.uniform(-0.4, 0.4), r.uniform(-1, 1))), r.uniform(2e6, 9e6))
         key = f"find-{system}-{i}"
         out.append(Find(key, kind, r.choice(NAMES[kind]), at, r.randrange(1 << 20), key in u.you.found))
+    if r.random() < 0.5:
+        b = r.choice(s.bodies)
+        at = add(b["at"], unit((r.uniform(-1, 1), r.uniform(-0.6, 0.6), r.uniform(-1, 1))),
+                 b["true"] / ds.SHRINK + r.uniform(1.2e6, 5e6))
+        key = f"find-{system}-empty"
+        out.append(Find(key, "empty", r.choice(NAMES["empty"]), at, r.randrange(1 << 20), key in u.you.found))
     return out
 
 

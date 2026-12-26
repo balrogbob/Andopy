@@ -63,6 +63,7 @@ class Hand:
     seed: int = 1
     knack: float = 1.0  # how quickly they learn
     owed: int = 0  # paydays missed
+    yours: bool = False  # they were in a ship of yours, and got out (procibattle.bailing)
 
     @property
     def wage(self):
@@ -70,7 +71,7 @@ class Hand:
 
     @property
     def fee(self):
-        return self.wage * FEE * self.level
+        return 0 if self.yours else self.wage * FEE * self.level
 
     @property
     def ready(self):
@@ -84,7 +85,7 @@ class Hand:
 
 def wanted(kind, guns=True):
     """How many of each job a ship has work for: {job: number}, her berths all filled."""
-    n, bunks = BERTHS[kind]
+    n, bunks = BERTHS.get(kind, (1, 0))
     out = {"pilot": max(1, round(n * 0.08)), "gunner": 0, "engineer": 0, "purser": 0, "marine": bunks}
     left = n - out["pilot"]
     if left > 1:
@@ -110,7 +111,7 @@ class Crews:
     # ------------------------------------------------------------------ room
     def berths(self, c, job="pilot"):
         """How many more a ship has room for: of her crew, or marines."""
-        crew, bunks = BERTHS[c.kind]
+        crew, bunks = BERTHS.get(c.kind, (1, 0))
         marines = sum(h.job == "marine" for h in c.crew)
         if job == "marine":
             return max(0, bunks - marines)
@@ -119,9 +120,10 @@ class Crews:
     # ------------------------------------------------------------------ looking for work
     def recruits(self, p):
         """Those looking for work at a place: the same few score for half an hour, less whoever you've taken."""
+        old = self.old_hands(p)
         many, marines = SEEKING.get(p.kind, (0, 0.0))
         if not many or self.hostile("you", p.owner):
-            return []
+            return old
         when = int(self.time // STAYS)
         key = p.id, when
         pool = self.__dict__.setdefault("_pool", {})
@@ -141,13 +143,19 @@ class Crews:
                                 round(r.uniform(0.7, 1.4), 2)))
         gone = self.you.more.get("hired", {}).get(p.id, [when])
         gone = set(gone[1:]) if gone[0] == when else ()
-        return [h for h in pool[key] if h.id not in gone]
+        return old + [h for h in pool[key] if h.id not in gone]
 
     def hire(self, h, c=None):
         """Signs somebody on for a ship that's docked with you, for their fee: whether they came."""
         p, c = self.places.get(self.you.place), c or self.ship
         if p is None or c.place != p.id or h.fee > self.you.money or not self.berths(c, h.job):
             return False
+        if h.yours:
+            if not any(h.id == o.id for o in self.old_hands(p)):
+                return False
+            self._back(h)
+            self._sign(h, c)
+            return True
         if not any(h is o for o in self.recruits(p)):
             return False
         when, taken = int(self.time // STAYS), self.you.more.setdefault("hired", {})
@@ -196,7 +204,7 @@ class Crews:
     def _change_over(self, old, new):
         """You go from one ship to another. If there's no berth for you both, her pilot takes the old one."""
         crew = [h for h in new.crew if h.job != "marine"]
-        if len(crew) >= BERTHS[new.kind][0] and self.berths(old):
+        if len(crew) >= BERTHS.get(new.kind, (1, 0))[0] and self.berths(old):
             h = next((h for h in crew if h.job == "pilot"), crew[-1])
             new.crew.remove(h)
             old.crew.append(h)

@@ -1,0 +1,376 @@
+"""Getting out of ships, for procibattle.universe and procibattle.skirmish.
+
+When yours is shot to pieces you're not in her: out of a small or middling one you go in a **suit**, with little jets,
+some air and nothing to shoot with, and from a big one in the **captain's yacht**, a fighter, while her crew take to
+escape pods and make for the nearest harbour, where they'll sign on again for nothing. In a suit you can go aboard any ship of
+yours that's near, or one that nobody's in, reach a harbour, or call to be picked up. You can also leave a ship on
+purpose: she stays where she is, empty, for you (or nobody) to come back to.
+
+Those you fight sometimes do the same, though the bigger the ship the seldomer, and what they leave is yours to claim.
+Now and then there's one adrift that nobody has seen for years.
+
+Lifeboats is what a Universe has of it, Bails a Scene. Standard library only."""
+import math
+import random
+from dataclasses import asdict, dataclass
+
+from . import crew, deepspace as ds
+from .deepspace import add, mul, size, unit
+
+AIR = 600.0  # seconds, in a suit
+SAFE = 15000.0  # nobody comes for you with somebody's guns this near,
+BRAVE = 60.0  # or not for so many seconds
+PICKUP = 400  # what they want for it
+NERVE = 0.35  # the hull left when people think of getting out,
+BAILS = {"S": 0.14, "M": 0.09, "L": 0.02, "XL": 0.008, "XXL": 0.004}  # and how many do
+PRIZE = 0.3  # what's paid for a claimed ship, times what she's worth
+ADRIFT = 1500.0  # seconds an empty ship is about
+WAITS = 7200.0  # and a crew without a ship in harbour
+PODS = 40  # people to an escape pod
+YACHT = "fighter"
+PRIZES = ("Second Chance", "Windfall", "Foundling", "Loose End", "No Questions", "Leftover", "Finders Keepers", "Stray",
+          "Other Foot", "Good As New")
+LEFT = {"scout": 4, "shuttle": 5, "courier": 5, "freighter": 3, "miner": 3, "fighter": 3, "corvette": 2, "gunship": 1}
+
+
+@dataclass
+class Float:
+    """Somebody in a suit, or an escape pod on its way."""
+    id: int
+    at: tuple  # on the chart
+    vel: tuple
+    kind: str  # "suit", or the class of the pod
+    style: str
+    seed: int = 0
+    left: float = 90.0  # seconds
+    goal: tuple = ()
+
+
+class Lifeboats:
+    """For Universe."""
+
+    def refuge(self, system):
+        """The harbour a pod makes for, from a system."""
+        spots = [p for p in self.markets(system, 99, "you") if p.dock or p.kind == "town"]
+        return next((p for p in spots if p.dock), spots[0] if spots else self.places[self.systems[0].places[0]])
+
+    def cast_off(self, c, system=None):
+        """A ship's crew take to the pods: they'll be at the nearest harbour in a few minutes (see recruits). Gives
+        how many they are, and the place."""
+        system = c.system if system is None else system
+        p = self.refuge(system)
+        if not c.crew or c.hired:
+            c.crew = []
+            return 0, p
+        when = self.time + 60.0 + 90.0 * len(self.route(system, p.system) or ())
+        n = len(c.crew)
+        lots = self.you.more.setdefault("adrift", [])
+        lots.append({"place": p.id, "time": when, "crew": [asdict(h) for h in c.crew]})
+        c.crew = []
+        return n, p
+
+    def old_hands(self, p):
+        """Those of yours who got out of a ship and wait here for another: Hands who ask nothing for signing on."""
+        out = []
+        for lot in self.you.more.get("adrift", []):
+            if lot["place"] == p.id and lot["time"] <= self.time < lot["time"] + WAITS:
+                out += [crew.Hand(**dict(h, yours=True)) for h in lot["crew"]]
+        return out
+
+    def _back(self, h):
+        """One of them has signed on again."""
+        lots = self.you.more.get("adrift", [])
+        for lot in lots:
+            lot["crew"] = [o for o in lot["crew"] if o["id"] != h.id]
+        self.you.more["adrift"] = [lot for lot in lots if lot["crew"] and self.time < lot["time"] + WAITS]
+
+    def _craft(self, kind, style, name, **more):
+        from .universe import Craft
+        i, self.next = self.next, self.next + 1
+        c = Craft(i, kind, style, name, self.you.system, missiles=0, **more)
+        self.you.ships.append(c)
+        return c
+
+    def lifeboat(self, c):
+        """What you get out of a ship in: a new Craft."""
+        if ds.spec_of(c.kind)["size"] in "SM":
+            self.you.more["air"] = AIR
+            return self._craft("suit", c.style, "Suit", lent=True)
+        return self._craft(YACHT, c.style, "Captain's Yacht", paint=c.paint)
+
+    def claim(self, kind, style, seed=0, hull=1.0, cargo=None):
+        """A ship nobody's in becomes yours."""
+        have = {c.name for c in self.you.ships}
+        r = random.Random(f"prize-{self.seed}-{self.next}")
+        c = self._craft(kind, style, r.choice([n for n in PRIZES if n not in have] or PRIZES), paint=seed, prize=True,
+                        order="follow")
+        c.hull = max(0.1, min(1.0, hull))
+        for g, n in (cargo or {}).items():
+            if (n := min(n, c.room - c.load)) >= 1:
+                c.cargo[g] = float(int(n))
+        self.note("claim", kind)
+        return c
+
+    def doff(self, p=None):
+        """You're out of your suit, at a place: in a ship of yours that's there, or one that's brought round, or one
+        that's lent."""
+        self.you.ships = [c for c in self.you.ships if c.kind != "suit"]
+        self.you.more.pop("air", None)
+        if p is None:
+            return
+        mine = [c for c in self.you.ships if not c.hired]
+        c = min(mine, key=lambda c: (c.place != p.id, bool(c.agent), c.system != p.system, c.id), default=None)
+        if c is None:
+            c = self.lend(p)
+        elif c.place != p.id:
+            self.recall(c)
+        c.place, c.system, c.order, c.aboard, c.home, c.task = p.id, p.system, "stay", 0, 0, ""
+        self.you.ship = c.id
+
+    def fetched(self):
+        """You're picked up in your suit, for a little: gives the place."""
+        self.you.money -= min(self.you.money, PICKUP)
+        self.doff()
+        return self.wake()
+
+
+def derelict(f):
+    """(class, style, hull, how it lies) of the empty ship at a Find."""
+    from .universe import FACTIONS, PEOPLES
+    r = random.Random(f.seed)
+    kind = r.choices(list(LEFT), list(LEFT.values()))[0]
+    style = FACTIONS[r.choice(PEOPLES)]["style"]
+    return kind, style, r.uniform(0.25, 0.7), ds.qabout(unit((r.uniform(-1, 1), 1.0, r.uniform(-1, 1))),
+                                                        r.uniform(0, 6))
+
+
+class Bails:
+    """For Scene."""
+
+    def _start_bailing(self):
+        self.floats = []
+
+    @property
+    def suited(self):
+        """Whether you're out there in a suit."""
+        return self.ship.kind == "suit"
+
+    @property
+    def air(self):
+        """Seconds of it, in a suit."""
+        return self.u.you.more.get("air", AIR)
+
+    # ------------------------------------------------------------------ yours
+    def bail(self, lost=False, by=""):
+        """You get out of your ship, because you must (lost) or because you'd rather: whether you did."""
+        u, s, old = self.u, self.ship, self.u.ship
+        if self.docked or self.suited or not lost and (s.stride > 2000 or self.landed or s.landed):
+            return False
+        long, was = s.spec["long"], (s.at, s.q, s.vel)
+        n, home = u.cast_off(old, u.you.system)
+        if not old.lent:
+            self._pods_away(old, n, home)
+        out = [o for o in u.aboard(old) if u.piloted(o)]  # those with somebody at the controls get away too
+        for o in out:
+            o.aboard, o.home, o.order, o.task = 0, 0, "follow", "protect"
+        new = u.lifeboat(old)
+        r = self.rng
+        way = ds.qturn(s.q, unit((r.choice((-0.6, 0.6)), 0.5, -0.5)))
+        self._change(old, new, self.space.move(s.at, mul(way, long * 0.75 + 12.0)), add(s.vel, way, 25.0), s.q)
+        self.landed = ""
+        if lost:
+            old.hull = 0.0
+            u._gone(old)
+            for j in [j for j in u.you.jobs if j["goal"]["type"] == "escort" or j.get("cargo")]:
+                u.drop(j, "Lost")
+            self.events.append(("boom", self.rel(was[0]), long))
+        else:
+            u.you.ships.remove(old)
+            for o in u.aboard(old):  # (they stay in her)
+                u.you.ships.remove(o)
+                old.left.append(asdict(o))
+            m = self._empty(old.kind, "league", was[0], old.hull, whole=old)
+            m.ship.q, m.ship.vel = was[1], was[2]
+        for o in out:
+            self._join(o)
+        self._form_up()
+        if self.suited:
+            for m in self.movers.values():  # nobody shoots at somebody in a suit
+                if m.quarry == 0:
+                    m.quarry, m.think = -1, 0.0
+            for b in self.shots:
+                if b.aim == 0:
+                    b.aim = -1
+        self.events.append(("bailed", new.kind, old.name, n, home.name, lost, by))
+        return True
+
+    def _pods_away(self, c, n, home):
+        """The pods, off to a harbour. (Out of a small ship they go in suits.)"""
+        if not n:
+            return
+        at = self.ship.at
+        m = next((m for m in self.movers.values() if m.craft == c.id), None)
+        vel, q, long = (m.ship.vel, m.ship.q, m.long) if m else (self.ship.vel, self.ship.q, self.ship.spec["long"])
+        at = m.ship.at if m else at
+        pods = ds.spec_of(c.kind)["size"] not in "SM"
+        for i in range(min(8, math.ceil(n / PODS)) if pods else min(3, n)):
+            way = ds.qturn(q, unit((1.0 if i % 2 else -1.0, 0.3, 0.5 - 0.3 * i)))
+            self._float(self.space.move(at, mul(way, long * 0.3 + 15)), add(vel, way, 45.0 if pods else 6.0),
+                        "scout" if pods else "suit", c.style, home.at if pods else ())
+
+    def _float(self, at, vel, kind, style, goal=()):
+        self.floats = (self.floats + [Float(self.next, at, vel, kind, style, self.next, goal=goal)])[-16:]
+        self.next += 1
+
+    def boards(self):
+        """The mover you could go aboard of or claim, where you are: one nobody's in, or, in a suit, one of yours."""
+        if self.docked or self.ship.stride > 2000:
+            return None
+        near = [m for m in self.movers.values()
+                if (m.empty or self.suited and m.craft and not self._hired(m)) and size(m.last) < self.landing(m)]
+        return min(near, key=lambda m: size(m.last), default=None)
+
+    def _hired(self, m):
+        c = self.u.craft(m.craft)
+        return c is None or bool(c.hired)
+
+    def claim(self, m):
+        """An empty ship is yours: in a suit you go aboard, and otherwise she comes along on her autopilot. Gives the
+        Craft."""
+        if not m.empty or size(m.last) > self.landing(m):
+            return None
+        u = self.u
+        if m.whole is not None:
+            c = m.whole
+            c.order, c.system, c.place = "follow", u.you.system, ""
+            u.you.ships.append(c)
+            from .universe import Craft
+            u.you.ships += [Craft(**dict(o, crew=[crew.Hand(**h) for h in o["crew"]])) for o in c.left]
+            c.left = []
+        else:
+            style = self.style_of(m)
+            c = u.claim(m.kind, style[0], style[1], m.hull / m.spec["hull"], m.hold)
+        at, q, vel = m.ship.at, m.ship.q, m.ship.vel
+        self.movers.pop(m.id)
+        self.target = None if self.target == m.id else self.target
+        self._join(c, at, q, vel).last = self.rel(at)
+        self._form_up()
+        self.events.append(("claimed", c.name, c.kind))
+        if self.suited:
+            self.over(c)
+        return c
+
+    def style_of(self, m):
+        """(style, seed) of how a mover is built."""
+        from .universe import FACTIONS
+        return m.style or FACTIONS.get(m.side, FACTIONS["league"])["style"], m.seed
+
+    def over(self, c):
+        """You go over to another ship of yours that's near, out here; the one you were in comes along, or if it was
+        only a suit you're out of it."""
+        u, old, s = self.u, self.u.ship, self.ship
+        m = next((m for m in self.movers.values() if m.craft == c.id), None)
+        if m is None or c.hired or self.docked or s.stride > 2000 or size(self.rel(m.ship.at)) > self.landing(m):
+            return False
+        was, suit = (s.at, s.q, s.vel), self.suited
+        self.in_bays(m.id)
+        self.movers.pop(m.id)
+        c.order, c.task = "stay", ""
+        self._change(old, c, m.ship.at, m.ship.vel, m.ship.q)
+        if suit:
+            u.doff()
+        else:
+            old.order, old.task, old.system = "follow", "", c.system
+            self._join(old, *was)
+        self._form_up()
+        self.events.append(("switched", c.name))
+        return True
+
+    def pickup(self):
+        """You call for somebody to come, in a suit: the place they bring you to, or None if nobody will yet."""
+        if not self.suited or self.docked:
+            return None
+        guns = any(m.armed and self._foe(m) and size(self.rel(m.ship.at)) < SAFE for m in self.movers.values())
+        if guns and self.air > AIR - BRAVE:
+            return None
+        p = self.u.fetched()
+        self.auto = None
+        self.enter(p.system)
+        self.hull, self.shield = self.u.ship.hull, 1.0
+        self.events.append(("fetched", p.name))
+        return p
+
+    # ------------------------------------------------------------------ theirs
+    def _nerve(self, m):
+        """Somebody you're winning against thinks of getting out: whether they did."""
+        if m.nerve or m.craft or m.host >= 0 or m.hull > m.spec["hull"] * NERVE:
+            return False
+        m.nerve = True
+        if self.rng.random() >= BAILS[m.spec["size"]]:
+            return False
+        self.abandon(m)
+        return True
+
+    def abandon(self, m):
+        """A ship's people leave her."""
+        u = self.u
+        a = self._struck_off(m, "you")
+        if a is not None and not a.wing[1:]:
+            m.hold = dict(a.cargo)
+        for o in self.movers.values():
+            if o.host == m.id:
+                o.mode = "drift"
+            if o.quarry == m.id:
+                o.quarry, o.think = -1, 0.0
+        if a is not None and not any(o.agent == a.id for o in self.movers.values() if o is not m):
+            u.live.discard(a.id)
+        m.agent, m.lead, m.shield = 0, 0, 0.0
+        m.empty, m.mode, m.quarry, m.angry = ADRIFT, "empty", -1, False
+        style, big = self.style_of(m)[0], m.spec["size"] not in "SM"
+        for i in range({"S": 1, "M": 2}.get(m.spec["size"], 5)):
+            way = ds.qturn(m.ship.q, unit((1.0 if i % 2 else -1.0, 0.6, 0.4 - 0.3 * i)))
+            self._float(self.space.move(m.ship.at, mul(way, m.long * 0.3 + 6)), add(m.ship.vel, way, 40 if big else 5),
+                        "scout" if big else "suit", style, self.space.move(m.ship.at, mul(way, 1e7)) if big else ())
+        self.events.append(("abandoned", m.name, m.kind, m.id))
+
+    def _empty(self, kind, side, at, hull, whole=None, style=""):
+        m = self._mover(kind, side, at, (0.0, 0.0, 1.0), whole.name if whole else "Nobody aboard", mode="empty",
+                        empty=ADRIFT, whole=whole, changes=whole.spec() if whole else None)
+        m.hull, m.shield, m.style = m.spec["hull"] * hull, 0.0, whole.style if whole else style
+        if whole is not None:
+            m.seed = whole.paint
+        return m
+
+    def _derelict(self, f):
+        """An old one, that's come upon."""
+        kind, style, hull, q = derelict(f)
+        m = self._empty(kind, "league", f.at, hull, style=style)
+        m.ship.q, m.seed = q, f.seed % 9999
+        return m
+
+    def _drifting(self, dt):
+        """Suits, pods and empty ships."""
+        for f in list(self.floats):
+            f.left -= dt
+            if f.goal:
+                v = self.space.look(f.at, f.goal)
+                f.vel = add(f.vel, unit(v), 60.0 * dt)
+            f.at = self.space.move(f.at, mul(f.vel, dt))
+            if f.left < 0:
+                self.floats.remove(f)
+        for m in [m for m in self.movers.values() if m.empty]:
+            m.empty = max(0.01, m.empty - dt)
+            if m.empty <= 0.01 or size(m.last) > 9e4:
+                self.movers.pop(m.id)
+                self.target = None if self.target == m.id else self.target
+        if self.suited:
+            was = self.air
+            self.u.you.more["air"] = now = was - dt
+            for t in (300, 120, 30):
+                if now <= t < was:
+                    self.events.append(("air", t))
+            if now <= 0:
+                self.pickup()
+
+
+__all__ = ["AIR", "BAILS", "Bails", "Float", "Lifeboats", "NERVE", "PICKUP", "PRIZE", "YACHT", "derelict"]

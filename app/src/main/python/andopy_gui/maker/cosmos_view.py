@@ -22,9 +22,9 @@ from andopy_gui.gl import gles as g
 from andopy_gui.maker import cosmos_art, hifi_view, planet_view
 from andopy_gui.maker.cosmos_art import frame, matrix, turn_y
 from procibattle import deepspace as ds
-from procibattle import outland, skirmish, space
+from procibattle import bailing, outland, skirmish, space
 from procibattle.hifi.geo import place, pointing
-from procibattle.deepspace import CLASSES, spec_of
+from procibattle.deepspace import spec_of
 from procibattle.universe import FACTIONS, STAR_COLOURS
 
 add, sub, mul, dot, cross, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.cross, ds.unit, ds.size
@@ -77,7 +77,7 @@ def quat_axes(q):
 
 def in_a_room(c):
     """Whether a craft's pilot sits in a room of it (its windows, or screens), and not under the hull's own glass."""
-    return CLASSES[c.kind]["long"] >= 20 or c.style == "engine"
+    return spec_of(c.kind)["long"] >= 20 or c.style == "engine"
 
 
 class Sparks:
@@ -167,6 +167,7 @@ class Picture:
         keys.append(("ship", c.kind, c.style, c.paint % 4, 1.0 if self.detail > 0.8 else 0.5))
         near = sorted((p for p in u.spots() if p.dock and p.kind != "town"), key=lambda p: size(sc.rel(p.at)))[:1]
         here = u.places.get(u.you.place)
+        keys.append(("ship", "suit", c.style, 0, 1.0 if self.detail > 0.8 else 0.5))
         for p in near:
             keys.append(("station", p.kind, FACTIONS[p.owner]["style"], p.seed % 3, 0.2))
         if here is not None and here.kind != "town":
@@ -434,9 +435,10 @@ class Picture:
                 style = self.shapes.get(m.id)
                 if style is None:
                     c = game.u.craft(m.craft) if m.craft else None
-                    side = m.side if m.side in FACTIONS else "league"
-                    style = self.shapes[m.id] = (c.style, c.paint) if c is not None else (FACTIONS[side]["style"],
-                                                                                          m.seed)
+                    style = self.shapes[m.id] = (c.style, c.paint) if c is not None else sc.style_of(m)
+                if m.empty:
+                    self.ship_at(m.kind, style[0], style[1], matrix(m.ship.q, p), far, glow=False)
+                    continue
                 self.ship_at(m.kind, style[0], style[1], matrix(m.ship.q, p), far,
                              0.25 + 0.6 * abs(q[2]) + (0.4 if m.ship.stride else 0.0), aim=aim, burn=burn)
         if flying and game.mode != "foot":
@@ -446,7 +448,7 @@ class Picture:
             shade = self._on_ground(game)
         if game.mode == "foot":
             return self.outs, shade
-        long = CLASSES[game.u.ship.kind]["long"]
+        long = spec_of(game.u.ship.kind)["long"]
         if game.mode == "fly" and game.view != "cockpit":
             M = game.ship_matrix(E)
             if M is not None:
@@ -544,12 +546,21 @@ class Picture:
             self._char(n)
             if k.time > 860 and random.random() < 0.3:
                 self.sparks.one(add(p, E), k.vel, (1.0, 0.5, 0.15), k.long * 0.02 + 0.3, 1.5, 1.0)
+        for k in sc.floats:  # people in suits, and escape pods
+            p = sub(sc.rel(k.at), E)
+            suit = k.kind == "suit"
+            way = unit(k.vel)
+            q = ds.qabout(unit((0.3, 1.0, 0.2 + k.seed % 3)), self.time * 0.25 + k.seed) if suit else ds.facing(way, (0.0, 1.0, 0.1))
+            self.ship_at(k.kind, k.style, 0 if suit else k.seed, matrix(q, p), size(p), 0.0 if suit else 0.9)
         for k in sc.finds:
             p = sub(sc.rel(k.at), E)
             far = size(p)
             if far > 60000 or k.done and k.kind != "wreck":
                 continue
-            if k.kind == "wreck":
+            if k.kind == "empty":
+                kind, style, _, q = bailing.derelict(k)
+                self.ship_at(kind, style, k.seed % 9999, matrix(q, p), far, glow=False)
+            elif k.kind == "wreck":
                 kind = ("freighter", "frigate", "hauler", "corvette")[k.seed % 4]
                 n = len(self.outs)
                 self.ship_at(kind, ("league", "patched", "aumbrel")[k.seed % 3], k.seed,

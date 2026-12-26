@@ -75,7 +75,7 @@ class Wings:
     def wings(self):
         """{wing: its ships}, those with any, not the one you fly."""
         out = {}
-        for c in sorted(self.you.ships, key=lambda c: (c.wing, -ds.CLASSES[c.kind]["long"], c.id)):
+        for c in sorted(self.you.ships, key=lambda c: (c.wing, -ds.spec_of(c.kind)["long"], c.id)):
             if c.id != self.you.ship:
                 out.setdefault(c.wing, []).append(c)
         return out
@@ -93,7 +93,7 @@ class Wings:
     def can(self, c, task):
         """Whether a ship could do a thing: its autopilot only knows the simple ones."""
         if task == "land":
-            return bool(self.craft(c.home)) and ds.CLASSES[c.kind]["size"] == "S"
+            return bool(self.craft(c.home)) and ds.spec_of(c.kind)["size"] == "S"
         if task == "attack" and not sum(c.guns):
             return False
         if task in ("protect", "intercept", "screen", "missiles", "hunt") and not sum(c.guns):
@@ -112,7 +112,7 @@ class Wings:
     def stow(self, c, host):
         """A small ship goes aboard a carrier."""
         n, most = self.hangar(host)
-        if c is host or n >= most or ds.CLASSES[c.kind]["size"] != "S" or c.id == self.you.ship:
+        if c is host or n >= most or ds.spec_of(c.kind)["size"] != "S" or c.id == self.you.ship:
             return False
         if c.agent or host.agent:
             return False
@@ -139,7 +139,8 @@ class Wings:
         for o in [c, *self.aboard(c)]:
             if o in self.you.ships:
                 self.you.ships.remove(o)
-                self.say(f"The {o.name} has been lost.")
+                if o.kind != "suit":
+                    self.say(f"The {o.name} has been lost.")
         for o in self.you.ships:
             if o.home == c.id:
                 o.home = 0
@@ -328,7 +329,7 @@ class Fleets:
 
     def _join(self, c, at=None, q=None, vel=None):
         """One of yours becomes a real ship, beside you or where she is."""
-        side = self.ship.spec["long"] * 0.7 + ds.CLASSES[c.kind]["long"] + 80.0
+        side = self.ship.spec["long"] * 0.7 + ds.spec_of(c.kind)["long"] + 80.0
         at = at or self.space.move(self.ship.at, ds.qturn(self.ship.q, (side, 0.0, -side)))
         m = self._mover(c.kind, "you", at, self.ship.ahead, c.name, craft=c.id, mode="follow", changes=c.spec())
         m.hull, m.hurts, m.crewed = m.spec["hull"] * c.hull, c.hurts, 1 + c.skill("engineer")
@@ -503,7 +504,7 @@ class Fleets:
         """You go, in space, from a carrier to a ship aboard her, or land on a carrier of yours in the small one you
         fly: whether you did."""
         u, old, s = self.u, self.u.ship, self.ship
-        if self.docked or self.landed or c is old or s.stride > 2000:
+        if self.docked or self.landed or c is old or s.stride > 2000 or self.suited:
             return False
         if c.aboard == old.id:
             long = s.spec["long"]
@@ -535,7 +536,7 @@ class Fleets:
 
     def lands_on(self):
         """The Craft of a carrier near enough to land on, in a small ship, or None."""
-        if self.docked or self.ship.spec["size"] != "S":
+        if self.docked or self.ship.spec["size"] != "S" or self.suited:
             return None
         for m in self.movers.values():
             c = self.u.craft(m.craft) if m.craft else None

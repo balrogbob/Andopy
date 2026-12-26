@@ -1160,9 +1160,47 @@ def _drone(s):
     s.foot = float(min(p[0][:, 1].min() for p in b.parts))
 
 
+def _suit(s):
+    """Somebody out in the dark in a suit, as they float there: knees drawn up a little, arms out, a pack with jets."""
+    b, t = s.body, s.of
+    cloth, hard, dark = t("main", "paint"), t("second", "paint"), t("dark", "metal")
+    s.macro = 0.0
+    b.ball(1.0, cloth, (0.0, 0.12, 0.0), 20, 28, (0.25, 0.33, 0.19))  # the body of it
+    b.ball(1.0, cloth, (0.0, -0.16, 0.0), 16, 24, (0.21, 0.17, 0.17))
+    b.lathe([(0.17, -0.03), (0.19, 0.0), (0.17, 0.03)], dark, 28, place((0.0, 0.42, 0.0)))
+    b.ball(0.185, cloth, (0.0, 0.60, 0.0), 20, 28)
+    b.ball(1.0, ("glass", (0.10, 0.12, 0.16), 0.02), (0.0, 0.61, 0.045), 18, 28, (0.145, 0.125, 0.155))
+    b.lathe([(0.225, -0.025), (0.235, 0.0), (0.225, 0.025)], t("mark"), 28, place((0.0, -0.10, 0.0)))
+    b.box((0.20, 0.13, 0.05), hard, 0.015, (0.0, 0.18, 0.185))  # what's on the chest
+    for i, c in enumerate(((0.3, 1.0, 0.5), (1.0, 0.75, 0.3), (0.4, 0.8, 1.0))):
+        b.box((0.03, 0.03, 0.012), ("lit", c, 1.2), 0.004, (-0.06 + 0.06 * i, 0.20, 0.213))
+    b.box((0.42, 0.62, 0.20), hard, 0.05, (0.0, 0.18, -0.25))  # and on the back
+    b.box((0.30, 0.10, 0.06), dark, 0.015, (0.0, 0.36, -0.36))
+    for x in (-1, 1):
+        b.tube([(x * 0.13, -0.08, -0.37), (x * 0.13, 0.30, -0.37)], 0.055, t("metal"), 16)
+        for y, z in ((-0.14, -0.30), (0.46, -0.30)):
+            b.lathe([(0.018, 0.0), (0.035, 0.045)], dark, 14, place((x * 0.23, y, z), yaw=90 * x, pitch=20))
+        limbs = (([(0.24, 0.30, 0.0), (0.44, 0.12, 0.07), (0.50, 0.02, 0.29)], 0.085, 0.07),
+                 ([(0.11, -0.22, 0.02), (0.17, -0.60, 0.17), (0.16, -0.98, -0.02)], 0.105, 0.09))
+        for (p, q, w), r0, r1 in limbs:
+            p, q, w = ((x * a, c, d) for a, c, d in (p, q, w))
+            b.tube([p, q], r0, cloth, 18)
+            b.tube([q, w], r1, cloth, 18)
+            for c, r in ((p, r0 * 1.12), (q, r0 * 1.02), (w, r1)):
+                b.ball(r, cloth, c, 12, 18)
+            m = tuple((q[i] + w[i]) / 2 for i in range(3))
+            b.ball(r1 * 1.12, t("mark"), m, 10, 18)
+        b.ball(1.0, dark, (x * 0.50, 0.0, 0.36), 12, 16, (0.06, 0.05, 0.08))  # hands and feet
+        b.ball(1.0, dark, (x * 0.16, -1.04, 0.05), 12, 18, (0.075, 0.07, 0.15))
+        s.light((x * 0.17, 0.70, 0.09), (1.0, 0.95, 0.8), 0.0, r=0.02)
+        s.engines.append(((x * 0.13, -0.14, -0.37), 0.05))
+    s.light((0.0, 0.56, -0.36), (1.0, 0.3, 0.2), 1.0, r=0.03)
+    s.eye, s.foot = (0.0, 0.62, 0.1), 1.05
+
+
 def make(kind, style="league", seed=0, detail=1.0):
     """A Ship (see the module doc); the same one each time for the same words."""
-    if kind not in KINDS and kind not in DRONES:
+    if kind not in KINDS and kind not in DRONES and kind != "suit":
         raise ValueError(f"unknown class {kind!r}: use one of {KINDS + DRONES}")
     if style not in STYLES:
         raise ValueError(f"unknown style {style!r}: use one of {list(STYLES)}")
@@ -1170,8 +1208,8 @@ def make(kind, style="league", seed=0, detail=1.0):
     if key not in _made:
         s = Ship(kind, style, seed, detail)
         size = deepspace.spec_of(kind)["size"]
-        if kind in DRONES:
-            _drone(s)
+        if kind in DRONES or kind == "suit":
+            (_suit if kind == "suit" else _drone)(s)
             _made[key] = s
             return s
         FORMS.get(style, _small if size == "S" else _medium if size == "M" else _large)(s)

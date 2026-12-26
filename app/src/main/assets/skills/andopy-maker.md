@@ -930,6 +930,8 @@ Ships from a corvette up carry drones (`procibattle.drones`): `game.u.ship.drone
 hired in harbours: `game.u.hire_many("gunner", 5)`, `game.u.ship.crew`, `ship.skill("gunner")`, `game.u.promote(hand)`.
 Ships that follow (`procibattle.fleets`) are told what to do with `game.order_all("protect")` or
 `game.sc.command("attack", wing, mover.id)`; `game.u.put(ship, 1)` and `game.u.form(1, "line")` make up wings.
+A lost ship leaves you in a suit (`game.sc.suited`) or, from a big one, in a fighter; `game.sc.bail()` does it on purpose,
+`game.sc.abandon(mover)` has somebody else leave theirs, and an empty ship (`mover.empty`) can be claimed.
 
 To put such a galaxy in a game of your own, use `andopy_gui.maker.cosmos_game.Voyage`, as `saltstar_meridian.py` does.
 

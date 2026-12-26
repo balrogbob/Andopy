@@ -67,9 +67,10 @@ PADS = {
 }
 HELP = {
     "fly": (("W S", "ahead, back"), ("A D", "aside"), ("R C", "up, down"), ("Mouse", "steer"), ("Q E", "roll"),
-            ("J", "stride drive"), ("N", "autopilot"), ("F", "dock"), ("B", "drones"), ("O", "orders")),
+            ("J", "stride drive"), ("N", "autopilot"), ("F", "dock"), ("B", "drones"), ("O", "orders"), ("K K", "leave her")),
     "foot": (("W A S D", "walk"), ("Space", "jump, jets"), ("Right button", "cut"), ("Q", "scan"), ("E", "use"),
-             ("B", "build"), ("Tab", "pack")), "deck": (("W A S D", "walk"), ("E", "use"), ("Tab", "pages"))
+             ("B", "build"), ("Tab", "pack")), "deck": (("W A S D", "walk"), ("E", "use"), ("Tab", "pages")),
+    "suit": (("W A S D R C", "jets"), ("Mouse", "turn"), ("F", "go aboard, or call for help"))
 }
 WHITE, DIM, GOLD, RED, BLUE = (238, 244, 248), (160, 182, 196), (255, 214, 120), (255, 110, 84), (130, 200, 255)
 GREEN = (140, 240, 170)
@@ -115,7 +116,7 @@ class Voyage(cosmos_menu.Pages):
         self.t, self.msg, self.msg_t, self.news, self.fade, self.black = 0.0, "", 0.0, [], 1.0, 0.0
         self.hits, self.hit, self.kill, self.beam, self.bob, self.kick = set(), 0.0, False, None, 0.0, 0.0
         self.talking, self.line, self.page, self.tab, self.near = None, None, None, None, None
-        self.wing = None
+        self.wing, self.sure = None, 0.0
         self.slow, self.saved, self.steps, self.acts, self.shake = 0.0, 0.0, 0.0, {}, 0.0
         self.eye_at, self.lag, self.wait, self.reading, self.then = ZERO, None, "", None, None
         self.grounds, self.lines, self.heard, self.bound = {}, [], 0, ""
@@ -611,6 +612,8 @@ class Voyage(cosmos_menu.Pages):
         # at the controls
         x, y, z = cosmos_view.quat_axes(s.q)
         yaw, pitch = self.free
+        if sc.suited:
+            self.view = "chase"
         if self.view == "cockpit":
             made = self.hull_of()
             e = made.eye if made is not None else (0.0, 1.0, s.spec["long"] * 0.2)
@@ -625,7 +628,7 @@ class Voyage(cosmos_menu.Pages):
             fov = 72.0
         else:
             long = s.spec["long"]
-            back, high = long * 1.25 + 7.0, long * 0.34 + 1.8
+            back, high = (5.0, 1.1) if sc.suited else (long * 1.25 + 7.0, long * 0.34 + 1.8)
             q = self.lag if self.lag is not None and not self.parked else s.q
             lx, ly, lz = cosmos_view.quat_axes(q)
             c = math.cos(pitch)
@@ -768,6 +771,16 @@ class Voyage(cosmos_menu.Pages):
         if sc.auto and (n > 0.15 or roll):  # (a hand on the stick takes her back)
             sc.auto = None
             self.note("You have the helm")
+        if sc.suited:
+            self.stride = False
+            self._floating()
+            return
+        if c.tap("k"):
+            if self.t < self.sure:
+                self.get_out()
+            else:
+                self.sure = self.t + 3.0
+                self.say("Again, to leave her")
         if c.tap("j") or "e" in self.hits:
             self.stride = not self.stride
             if self.stride:
@@ -793,6 +806,42 @@ class Voyage(cosmos_menu.Pages):
         if c.tap("u"):
             self._aboard()
 
+    def _floating(self):
+        """In a suit: what your keys do."""
+        c, s = self.ctl, self.sc.ship
+        if c.tap("x"):
+            s.assist = not s.assist
+            self.say("Jets hold you" if s.assist else "Jets only when you ask")
+        if c.tap("t") or "f" in self.hits:
+            self._pick()
+        if c.tap("f") or "i" in self.hits:
+            self._ask()
+
+    def get_out(self):
+        """You leave your ship, out here: in a suit, or the captain's yacht."""
+        self.sure = 0.0
+        if self.sc.bail():
+            self.shut()
+            return True
+        self.say("Not while she's striding" if self.sc.ship.stride else "Not here")
+        self.sound("ui_error", 0.3)
+        return False
+
+    def _claim(self, m):
+        """A ship you're beside: aboard her, or she's yours to send for."""
+        sc = self.sc
+        if not m.empty:
+            return self.go_over(self.u.craft(m.craft))
+        c, suit = sc.claim(m), sc.suited
+        if c is not None:
+            self.sound("lever", 0.4, 0.8)
+            self.did("claim", len([o for o in self.u.you.ships if o.prize]))
+            if self.u.ship is c:
+                self._moved()
+            elif not suit:
+                self.said(f"The {c.name}'s autopilot", "No crew aboard. Following you.")
+        return c
+
     def call_drones(self):
         """Out they go, or home."""
         sc, c = self.sc, self.u.ship
@@ -817,12 +866,22 @@ class Voyage(cosmos_menu.Pages):
     def _ask(self):
         """Dock at what's near, or land."""
         sc = self.sc
+        m = sc.boards()
+        if m is not None:
+            self._claim(m)
+            return
         big = sc.lands_on()
         if big is not None:
             if self.switch_to(big):
                 self.say(f"Aboard the {big.name}")
             return
         near = [p for p in sc.near if (p.dock or p.kind == "town") and size(sc.rel(p.at)) < 60000]
+        if sc.suited:
+            near = [p for p in near if p.dock and size(sc.rel(p.at)) < 6000]
+            if not near:
+                if sc.pickup() is None:
+                    self.said("Salvage tug", "We hear you. Nobody's coming in while they're shooting. Sit tight.")
+                return
         if not near:
             self.say("Nowhere to dock within 60 km")
             return
@@ -1401,13 +1460,28 @@ class Voyage(cosmos_menu.Pages):
             elif k == "bump":
                 self.shake = 1.0
                 self.sound("bump", 0.5, 0.7)
+            elif k == "bailed":
+                self._bailed(e)
+            elif k == "abandoned":
+                self.note(f"They've left the {e[2]}: she's anybody's")
+                self.sound("ui_confirm", 0.35)
+            elif k == "claimed":
+                self.note(f"The {e[1]}, {e[2]}, is yours")
+            elif k == "pods":
+                self.note(f"{e[2]} got out of the {e[1]}: they make for {e[3]}")
+            elif k == "air":
+                self.say(f"{e[1] / 60:.0f} minutes of air" if e[1] > 60 else f"{e[1]} seconds of air")
+                self.sound("alarm", 0.3)
+            elif k == "fetched":
+                c = u.ship
+                self.fade = 1.0
+                self._home(f"A salvage tug follows your beacon and brings you to {e[1]}. " + self._what_now(c))
             elif k == "died":
                 self.fade = 1.0
                 c = u.ship
                 self._home(f"The ship's gone, and all she carried. {e[1] or 'The dark'} had the better of you: you're "
                            "picked up, a little poorer. " +
-                           ("The harbour lends you a scout. She has no guns, and she isn't yours to sell." if c.lent
-                            else f"The {c.name} is waiting for you."))
+                           self._what_now(c))
             elif k in ("docked", "landed"):
                 self._park(True)
                 self.sound("lever", 0.4, 0.7)
@@ -1480,6 +1554,34 @@ class Voyage(cosmos_menu.Pages):
             n = self.u.deliver(j)
             if n:
                 self.note(f"Delivered: {n:.0f} t")
+
+    @staticmethod
+    def _what_now(c):
+        return ("The harbour lends you a scout. She has no guns, and she isn't yours to sell." if c.lent else
+                f"The {c.name} is waiting for you.")
+
+    def _moved(self):
+        """You're in another ship than you were."""
+        self.pic.shapes.clear()
+        self.lag, self.stride = None, False
+        self.mode, self.deck, self.house = "fly", None, None
+
+    def _bailed(self, e):
+        _, kind, name, n, home, lost, by = e
+        self._moved()
+        self.fade, self.shake = 0.6 if lost else 0.0, 1.0 if lost else 0.0
+        if self.state == "menu":
+            self.shut()
+        crew = f" {n} of your people make for {home}: they'll sign on again there." if n else ""
+        if kind == "suit":
+            self.say(f"The {name} is gone" if lost else f"Out of the {name}", 3.0)
+            self.note(f"You're in your suit. {self.press('f', 'F', 'USE')}: go aboard a ship that's near, or call for "
+                      f"help.{crew}")
+        else:
+            self.say(f"The {name} is gone. This is your yacht: run" if lost else "Away in the yacht", 4.0)
+            if crew:
+                self.note(crew.strip())
+        self.did("bail")
 
     def _home(self, words):
         """You've lost the ship, and wake in a harbour."""
@@ -1700,7 +1802,7 @@ class Voyage(cosmos_menu.Pages):
                 hud.text(dl, (w / 2, y + 8 * k), WHITE, r, 14 * k, centre=True, alpha=min(1.0, t))
                 y += 18 * k
         if self.t < 60 and not self.ctl.touch and u.time < 1100 and w > 900 * k * 0.8:
-            kind = "deck" if self.mode in ("deck", "aboard") else self.mode
+            kind = "deck" if self.mode in ("deck", "aboard") else "suit" if self.sc.suited else self.mode
             tips = "   ".join(f"{b}: {what}" for b, what in HELP[kind])
             if self.ctl.pads.active:
                 tips = "   ".join(f"{b}: {what.lower()}" for b, what in self.ctl.pads.help()[:7])
@@ -1732,7 +1834,11 @@ class Voyage(cosmos_menu.Pages):
         lines = [(f"{far_words(speed)}/s", 22 * k, WHITE)]
         if s.body is not None and s.height < 5.0e6 or self.parked:
             lines.append((f"{s.body.name}, {far_words(max(0.0, s.height - self.under()))} up", 12 * k, DIM))
-        lines.append((f"Hold {c.load + self.u.held():.0f}/{room:.0f} t    Missiles {c.missiles}", 12 * k, DIM))
+        if sc.suited:
+            t = max(0, int(sc.air))
+            lines.append((f"Air {t // 60}:{t % 60:02}", 16 * k, RED if t < 120 else GREEN))
+        else:
+            lines.append((f"Hold {c.load + self.u.held():.0f}/{room:.0f} t    Missiles {c.missiles}", 12 * k, DIM))
         out = sc.out_drones(0)
         if out or sc.drones_out and c.drones:
             busy = sum(m.mode not in ("near", "home", "back") for m in out)
@@ -1787,8 +1893,13 @@ class Voyage(cosmos_menu.Pages):
                     colour=(90, 200, 255))
             hud.text(dl, (w / 2, h * 0.60 - 12 * k), BLUE, "Scanning", 12 * k, centre=True)
         near = next((p for p in sc.near if (p.dock or p.kind == "town") and size(sc.rel(p.at)) < 60000), None)
-        carrier = sc.lands_on()
-        if carrier is not None:
+        carrier, m = sc.lands_on(), sc.boards()
+        if m is not None:
+            what = f"claim the {m.kind}" if m.empty and not sc.suited else f"go aboard the {m.kind}"
+            self.prompt(dl, f"{self.press('f', 'F', 'USE')}: {what}", k)
+        elif sc.suited and (near is None or size(sc.rel(near.at)) > 6000 or not near.dock):
+            self.prompt(dl, f"{self.press('f', 'F', 'USE')}: call to be picked up", k)
+        elif carrier is not None:
             self.prompt(dl, f"{self.press('f', 'F', 'USE')}: go aboard the {carrier.name}", k)
         elif near is not None and not sc.combat and not s.stride and not sc.auto:
             what = "land at" if near.kind == "town" else "be brought in to" if sc.asked == near.id else "ask to dock at"
@@ -1824,7 +1935,7 @@ class Voyage(cosmos_menu.Pages):
             p = flat(m.ship.at)
             far = size(p)
             foe = sc._foe(m)
-            colour = RED if foe else GREEN if m.side == "you" else BLUE
+            colour = RED if foe else GREEN if m.side == "you" else GOLD if m.empty else BLUE
             if m is t:
                 x, y, ok = self.spot(f, p)
                 if ok:

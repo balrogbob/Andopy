@@ -349,9 +349,13 @@ DRONES = {  # what ships carry (procibattle.drones): the same words
 }
 
 
+SUIT = dict(size="S", mass=0.2, long=2.2, push=(9, 9, 9), agile=2.4, turn=1.3, fast=70, boost=2.0, stride=1.0,
+            lands=False, hull=80, shield=10)  # somebody out in the dark (procibattle.bailing)
+
+
 def spec_of(kind):
-    """What a class of ship, or a drone, is like."""
-    return CLASSES.get(kind) or DRONES[kind]
+    """What a class of ship, or a drone, or somebody in a suit, is like."""
+    return CLASSES.get(kind) or DRONES.get(kind) or (SUIT if kind == "suit" else CLASSES[kind])
 
 
 SPOOL = 3.0  # seconds before the stride drive carries

@@ -31,7 +31,7 @@ import random
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 
-from . import crew, deepspace as ds, fleets
+from . import bailing, crew, deepspace as ds, fleets
 from .names import Names
 
 # what's bought and sold: name, usual price a tonne, and what sort of thing it is
@@ -123,6 +123,7 @@ SHIPS = {
     "hauler": (4200, 6800000, 0, 6), "cruiser": (1500, 38000000, 6, 22), "carrier": (2600, 62000000, 0, 26),
     "supercarrier": (5200, 150000000, 0, 44), "dreadnought": (3200, 190000000, 10, 60)
 }
+NOTHING = (0, 0, 0, 0)  # (somebody in a suit)
 BERTHS = {"carrier": 12, "supercarrier": 30}  # how many small ships travel aboard
 # drones (procibattle.drones): what each holds (tonnes) and costs, its guns, and the job it's given to begin with; and
 # how many a ship has bays for
@@ -455,6 +456,8 @@ class Craft:
     aboard: int = 0  # the carrier she's aboard
     home: int = 0  # and the one she flies from
     hired: float = 0.0  # a mercenary's, till then
+    prize: bool = False  # claimed when nobody was in her: she fetches less
+    left: list = field(default_factory=list)  # what was aboard her when you left her
     lent: bool = False  # the harbour's: a scout with no guns, that can't be sold, for whoever has nothing left
 
     def step(self, what):
@@ -463,16 +466,16 @@ class Craft:
     @property
     def guns(self):
         """How many fixed guns and turrets she has."""
-        return (0, 0) if self.lent else SHIPS[self.kind][2:4]
+        return (0, 0) if self.lent else SHIPS.get(self.kind, NOTHING)[2:4]
 
     @property
     def room(self):
-        return SHIPS[self.kind][0] * (1 + 0.25 * self.step("hold"))
+        return SHIPS.get(self.kind, NOTHING)[0] * (1 + 0.25 * self.step("hold"))
 
     @property
     def bays(self):
         """How many drones she can carry."""
-        return BAYS[ds.CLASSES[self.kind]["size"]] * (3 if "carrier" in self.kind else 1)
+        return BAYS[ds.spec_of(self.kind)["size"]] * (3 if "carrier" in self.kind else 1)
 
     @property
     def load(self):
@@ -480,7 +483,7 @@ class Craft:
 
     def spec(self):
         """What its deepspace.Ship is made with."""
-        s, hands = ds.CLASSES[self.kind], self.skill("pilot")
+        s, hands = ds.spec_of(self.kind), self.skill("pilot")
         e = (1 + 0.12 * self.step("engine")) * (1 + 0.08 * hands)
         return dict(push=tuple(p * e for p in s["push"]), fast=s["fast"] * e,
                     agile=s["agile"] * (1 + 0.06 * self.step("engine")) * (1 + 0.2 * hands),
@@ -496,7 +499,7 @@ class Craft:
         if not self.yours:
             return 0.0
         fitted = 1 + sum(FITTINGS[f][1] * n * (n + 1) / 2 for f, n in self.fit.items())
-        return SHIPS[self.kind][1] * fitted + sum(DRONES[k][1] * n for k, n in self.drones.items())
+        return SHIPS.get(self.kind, NOTHING)[1] * fitted + sum(DRONES[k][1] * n for k, n in self.drones.items())
 
     def skill(self, job):
         """How well her crew do a job, 0 to 1."""
@@ -526,7 +529,7 @@ class You:
     more: dict = field(default_factory=dict)  # anything a game wants kept
 
 
-class Universe(crew.Crews, fleets.Wings):
+class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats):
     """See the module doc. size: how many systems."""
     _watched = 0.0
 
@@ -1566,7 +1569,7 @@ class Universe(crew.Crews, fleets.Wings):
             return 0.0
         for o in self.aboard(c):
             self.unstow(o)
-        got = c.worth() * 0.62 * (0.4 + 0.6 * c.hull)
+        got = c.worth() * (bailing.PRIZE if c.prize else 0.62) * (0.4 + 0.6 * c.hull)
         self.you.ships.remove(c)
         for h in list(c.crew):  # (those there's room for come to yours; the rest are paid off)
             if self.berths(self.ship, h.job):
@@ -1617,12 +1620,12 @@ class Universe(crew.Crews, fleets.Wings):
 
     def mend(self, c):
         """What repairs and new missiles cost; pay() does it."""
-        return (1 - c.hull) * SHIPS[c.kind][1] * 0.12 + (self.missiles(c) - c.missiles) * 90
+        return (1 - c.hull) * SHIPS.get(c.kind, NOTHING)[1] * 0.12 + (self.missiles(c) - c.missiles) * 90
 
     @staticmethod
     def missiles(c):
         return 0 if c.lent else {"S": 8, "M": 24, "L": 60, "XL": 120, "XXL": 200
-                }[ds.CLASSES[c.kind]["size"]] * (2 if c.kind == "bomber" else 1)
+                }[ds.spec_of(c.kind)["size"]] * (2 if c.kind == "bomber" else 1)
 
     def pay_mend(self, c):
         cost = self.mend(c)
@@ -1733,6 +1736,8 @@ class Universe(crew.Crews, fleets.Wings):
     def docked(self, place):
         """You've come in at a station or a town. What had to be brought there has been."""
         p = self.places[place]
+        if self.ship.kind == "suit":
+            self.doff(p)
         self.you.place, p.known = p.id, True
         self.ship.place, self.ship.system = p.id, p.system
         for c in self.followers():
@@ -1766,11 +1771,19 @@ class Universe(crew.Crews, fleets.Wings):
         """Your ship is gone, and what was in her; you're picked up, with less money than you had. You wake where the
         nearest other ship of yours can be had, or are lent a scout if there's none. Gives the place."""
         c = self.ship
-        self.you.money -= min(self.you.money * 0.15, 0.1 * SHIPS[c.kind][1])
+        self.you.money -= min(self.you.money * 0.15, 0.1 * SHIPS.get(c.kind, NOTHING)[1])
         self._gone(c)
         for j in [j for j in self.you.jobs if j["goal"]["type"] == "escort" or j.get("cargo")]:
             self.drop(j, "Lost")
         return self.wake()
+
+    def lend(self, p):
+        """A harbour lends you a scout."""
+        i, self.next = self.next, self.next + 1
+        o = Craft(i, "scout", FACTIONS[p.owner or "league"]["style"], "Borrowed Light", p.system, p.id, missiles=0,
+                  lent=True)
+        self.you.ships.append(o)
+        return o
 
     def wake(self):
         """You come to in a harbour, with the nearest of your ships or one that's lent: gives the place."""
@@ -1780,13 +1793,9 @@ class Universe(crew.Crews, fleets.Wings):
             a = self.agents.get(o.agent)
             far[o.id] = len(self.route(self.you.system, a.system if a else o.system) or range(99)), not o.place, o.id
         o = min(mine, key=lambda o: far[o.id], default=None)
-        spots = [p for p in self.markets(self.you.system, 99, "you") if p.dock or p.kind == "town"]
-        p = next((p for p in spots if p.dock), spots[0] if spots else self.places[self.systems[0].places[0]])
+        p = self.refuge(self.you.system)
         if o is None:
-            i, self.next = self.next, self.next + 1
-            o = Craft(i, "scout", FACTIONS[p.owner or "league"]["style"], "Borrowed Light", p.system, p.id, missiles=0,
-                      lent=True)
-            self.you.ships.append(o)
+            o = self.lend(p)
         else:
             self.recall(o)
             home = self.places.get(o.place)

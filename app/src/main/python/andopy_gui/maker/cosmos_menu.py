@@ -276,7 +276,7 @@ class Pages:
         u = self.u
         p, c = u.places.get(u.you.place), u.ship
         s = c.spec()
-        base = ds.CLASSES[c.kind]
+        base = ds.spec_of(c.kind)
         big(f"The {c.name}, {c.kind}")
         imgui.text(
             f"Hull {c.hull * 100:.0f}%    hold {c.load + u.held():.0f}/{c.room:.0f} t    missiles {c.missiles}    "
@@ -286,6 +286,11 @@ class Pages:
                             ("" if base["lands"] else ", too big to land"))
         if p is None or not (p.dock or p.kind == "town"):
             imgui.text_disabled("Dock somewhere to mend and fit her out.")
+            if not self.parked and self.mode in ("fly", "aboard") and not self.sc.suited:
+                if imgui.button("Leave her" if base["size"] in "SM" else "Leave her in the yacht"):
+                    self.get_out()
+                imgui.text_disabled("You go in a suit" if base["size"] in "SM" else "You go in a fighter, and your "
+                                    "crew in the escape pods")
             self._cargo(c)
             return
         cost = u.mend(c)
@@ -423,7 +428,7 @@ class Pages:
         there = u.recruits(p) if p is not None else []
         ships = [u.ship] + [c for c in u.you.ships if c is not u.ship and not c.hired]
         for c in ships:
-            crew, bunks = C.BERTHS[c.kind]
+            crew, bunks = C.BERTHS.get(c.kind, (1, 0))
             marines = sum(h.job == "marine" for h in c.crew)
             you = int(c is u.ship)
             imgui.push_id(c.id)
@@ -533,7 +538,7 @@ class Pages:
             D.ready(c)
             imgui.push_id(c.id)
             n = sum(c.drones.values())
-            big(f"The {c.name}: {n} of {c.bays} bays, {D.MOST[ds.CLASSES[c.kind]['size']] + 2 * c.step('drones')} "
+            big(f"The {c.name}: {n} of {c.bays} bays, {D.MOST[ds.spec_of(c.kind)['size']] + 2 * c.step('drones')} "
                 "out at once")
             for kind, (hold, price, guns, _) in DRONES.items():
                 have = c.drones.get(kind, 0)
@@ -643,7 +648,7 @@ class Pages:
 
     def _commands(self):
         """Orders to those with you: everybody, or a wing."""
-        u, sc = self.u, self.sc
+        u = self.u
         wings = [w for w, q in u.wings().items() if any(c.order == "follow" and not c.aboard for c in q)]
         if self.wing not in wings:
             self.wing = None
@@ -728,6 +733,9 @@ class Pages:
                 if imgui.small_button("Take her off"):
                     u.unstow(c)
             return
+        near = flying and next((m for m in sc.movers.values() if m.craft == c.id), None)
+        if near and not c.hired and ds.size(near.last) < sc.landing(near) and imgui.small_button("Go over to her"):
+            self.go_over(c)
         first = True
         for what, words in ORDERS.items():
             if what in ("patrol", *FL.AWAY) and not pilot or c.hired and what in ("stay", "trade", "mine"):
@@ -743,7 +751,7 @@ class Pages:
                 if sc and not self.parked:
                     sc._follow()
         for o in u.you.ships:
-            if c.place and o.place == c.place and u.hangar(o)[1] and ds.CLASSES[c.kind]["size"] == "S":
+            if o is not c and c.place and o.place == c.place and u.hangar(o)[1] and ds.spec_of(c.kind)["size"] == "S":
                 if imgui.small_button(f"Put her aboard the {o.name}###in{o.id}") and not u.stow(c, o):
                     self.sound("ui_error", 0.3)
 
@@ -766,6 +774,17 @@ class Pages:
             imgui.same_line()
             imgui.text_disabled(f"for {FL.HIRED / 60:.0f} minutes")
             imgui.pop_id()
+
+    def go_over(self, c):
+        """You take over a ship of yours that's near, out in space."""
+        if c is None or not self.sc.over(c):
+            self.sound("ui_error", 0.3)
+            return False
+        self.shut()
+        self._moved()
+        self.say(f"Aboard the {c.name}")
+        self.sound("lever", 0.4, 0.8)
+        return True
 
     def switch_to(self, c):
         """You leave a ship for another, out in space."""
