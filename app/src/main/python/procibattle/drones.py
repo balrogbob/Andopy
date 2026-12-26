@@ -187,7 +187,7 @@ class Drones:
     def _send(self, i, c):
         ready(c)
         mine = self.out_drones(i)
-        most = MOST[ds.spec_of(c.kind)["size"]] + 2 * c.step("drones")
+        most = MOST[ds.spec_of(c.kind)["size"]] + int(2 * c.step("drones"))
         away = [s for s in self.scouts if s["craft"] == c.id]
         want = dict(c.flights) if self.drones_out else {}
         for k in [k for k in want if k.endswith(":trade")]:

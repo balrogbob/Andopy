@@ -1276,7 +1276,7 @@ def _suit(s):
 
 def make(kind, style="league", seed=0, detail=1.0):
     """A Ship (see the module doc); the same one each time for the same words."""
-    if kind not in KINDS and kind not in DRONES and kind != "suit":
+    if kind not in deepspace.CLASSES and kind not in DRONES and kind != "suit":
         raise ValueError(f"unknown class {kind!r}: use one of {KINDS + DRONES}")
     if style not in STYLES:
         raise ValueError(f"unknown style {style!r}: use one of {list(STYLES)}")
@@ -1286,6 +1286,13 @@ def make(kind, style="league", seed=0, detail=1.0):
         size = deepspace.spec_of(kind)["size"]
         if kind in DRONES or kind == "suit":
             (_suit if kind == "suit" else _drone)(s)
+            _made[key] = s
+            return s
+        if "~" in kind:  # (somebody's own)
+            from .drawn import draw
+            draw(s, _tower, _trench, _ramp)
+            if style == "patched":
+                s.lash()
             _made[key] = s
             return s
         FORMS.get(style, _small if size == "S" else _medium if size == "M" else _large)(s)

@@ -110,24 +110,26 @@ class Founders:
 
     def hurry(self, c):
         """How much quicker a ship of yours builds than one with nobody aboard."""
-        return 1.0 + HURRY[0] * c.skill("engineer") + min(HURRY[2], HURRY[1] * c.drones.get("construction drone", 0))
+        drones = min(HURRY[2], HURRY[1] * c.drones.get("construction drone", 0))
+        return 1.0 + HURRY[0] * c.skill("engineer") + drones + 0.1 * self.you.tech.get("building", 0)
 
     # ------------------------------------------------------------------ what's built aboard
     def can_make(self, c):
         """The classes, and drones, a ship has the room and the tools to build."""
-        from .universe import DRONES, SHIPS
+        from .universe import DRONES
         size, carrier = ds.spec_of(c.kind)["size"], "carrier" in c.kind
         sizes = "SM" if c.kind == BUILDER else "S" if carrier else ""
-        ships = [k for k in SHIPS if ds.CLASSES[k]["size"] in sizes] if sizes else []
-        return ships + (list(DRONES) if size in ("XL", "XXL") or c.kind in HAULERS else [])
+        ships = [d["kind"] for d in self.you.designs if ds.CLASSES[d["kind"]]["size"] in sizes] if sizes else []
+        ships = sorted(set(ships), key=lambda k: ds.CLASSES[k]["mass"])
+        return ships + (list(DRONES) if size in ("XL", "XXL") or ds.base(c.kind) in HAULERS else [])
 
     def wait_to_make(self, c):
         """Seconds until a ship can build another drone."""
-        return max(0.0, c.made + HOUR - self.time) if c.kind in HAULERS else 0.0
+        return max(0.0, c.made + HOUR - self.time) if ds.base(c.kind) in HAULERS else 0.0
 
     def may_make(self, c, kind):
         """Why a ship can't build something just now, or ""."""
-        from .universe import DRONES, GOODS, build_cost
+        from .universe import DRONES, GOODS
         if kind not in self.can_make(c) or c.hired:
             return "She can't build that"
         if c.agent:
@@ -139,17 +141,17 @@ class Founders:
                 return f"Another in {math.ceil(self.wait_to_make(c) / 60)} minutes"
         elif c.kind != BUILDER and self.hangar(c)[0] >= self.hangar(c)[1]:
             return "Her hangar is full"
-        lack = {g: math.ceil(n - c.cargo.get(g, 0.0)) for g, n in build_cost(kind).items()
+        lack = {g: math.ceil(n - c.cargo.get(g, 0.0)) for g, n in self.to_build(kind).items()
                 if n > c.cargo.get(g, 0.0) + 1e-6}
         return "Short of " + " and ".join(f"{n} t {GOODS[g][0].lower()}" for g, n in lack.items()) if lack else ""
 
     def make(self, c, kind):
         """Builds something aboard a ship, out of her hold: the new Craft (in her hangar, or beside her), True for a
         drone, or None."""
-        from .universe import DRONES, Craft, build_cost
+        from .universe import DRONES, Craft
         if self.may_make(c, kind):
             return None
-        for g, n in build_cost(kind).items():
+        for g, n in self.to_build(kind).items():
             c.cargo[g] -= n
             if c.cargo[g] < 0.01:
                 del c.cargo[g]
@@ -159,7 +161,8 @@ class Founders:
             self.note("made", kind)
             return True
         i, self.next = self.next, self.next + 1
-        o = Craft(i, kind, c.style, Names(self.rng.randrange(1 << 30), "grand").word(), c.system, c.place, c.at,
+        d = self.design(kind, c.style) or self.design(kind)
+        o = Craft(i, kind, d["style"], Names(self.rng.randrange(1 << 30), "grand").word(), c.system, c.place, c.at,
                   paint=c.paint, order="stay" if c.place else "follow")
         self.you.ships.append(o)
         if self.hangar(c)[1]:

@@ -339,6 +339,49 @@ CLASSES = {
     "dreadnought": dict(size="XXL", mass=3.1e6, long=2400, push=(3.4, 2, 1.8), agile=0.016, turn=0.032, fast=95,
                         boost=1.2, stride=1.6e6, lands=False, hull=640000, shield=320000),
 }
+
+
+class Rows(dict):
+    """A table of classes that has a line for every hull of anybody's own too (procibattle.designing), though it doesn't
+    list them."""
+
+    def __init__(self, rows, make):
+        super().__init__(rows)
+        self._make = make
+
+    def __missing__(self, kind):
+        if isinstance(kind, str) and "~" in kind:
+            return self._make(kind)
+        raise KeyError(kind)
+
+    def get(self, kind, other=None):
+        try:
+            return self[kind]
+        except KeyError:
+            return other
+
+    def __contains__(self, kind):
+        return super().__contains__(kind) or isinstance(kind, str) and "~" in kind and self.get(kind) is not None
+
+
+def _own(kind):
+    from . import designing
+    return designing.spec(kind)
+
+
+CLASSES = Rows(CLASSES, _own)
+
+
+def base(kind):
+    """The class a kind of ship is, or was drawn from (procibattle.designing)."""
+    return kind.split("~", 1)[0]
+
+
+def called(kind):
+    """What to call it: its class, or the name its designer gave it."""
+    return kind.split("~")[2] if kind.count("~") > 1 else kind
+
+
 DRONES = {  # what ships carry (procibattle.drones): the same words
     "cargo drone": dict(size="S", mass=1.5, long=5, push=(60, 44, 40), agile=6.0, turn=2.6, fast=330, boost=1.7,
                         stride=2.0e5, lands=False, hull=90, shield=40),

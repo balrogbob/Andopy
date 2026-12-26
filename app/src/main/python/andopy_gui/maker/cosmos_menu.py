@@ -4,13 +4,14 @@ import math
 import random
 
 from andopy_gui import hud, imgui
+from andopy_gui.maker.cosmos_draft import Drafts
 from procibattle import deepspace as ds
 from procibattle import crew as C
 from procibattle import drones as D
 from procibattle import fleets as FL
 from procibattle import founding as F
 from procibattle import outland as O
-from procibattle.universe import DRONES, FACTIONS, FITTINGS, GOODS, SHIPS, TOP, WORKS, build_cost, work_name
+from procibattle.universe import DRONES, FACTIONS, FITTINGS, GOODS, SHIPS, TOP, WORKS, work_name
 
 ORDERS = {
     "stay": "Wait in harbour", "follow": "Come along", "trade": "Trade", "mine": "Mine", "patrol": "Patrol",
@@ -56,7 +57,7 @@ def off(on):
     imgui.begin_disabled(not on)
 
 
-class Pages:
+class Pages(Drafts):
     """What maker/cosmos_game.Voyage shows when its menu's open."""
 
     giver = at_bench = None
@@ -68,15 +69,19 @@ class Pages:
         self.sound("ui_click", 0.3)
 
     def shut(self):
-        self.state, self.at_bench = "play", None
+        self.state, self.at_bench, self.sample = "play", None, None
         self.look.take()
         if self.mode != "foot":
             self.giver = None
 
     def window(self, f, title, width=460, where=0.5):
-        k = max(1.0, imgui.get_font_size() / 13.0)
-        imgui.set_next_window_pos((f.width / 2, f.height * where), imgui.Cond_.always, (0.5, where))
-        imgui.set_next_window_size((min(width * k, f.width - 16), 0))
+        k, wide = max(1.0, imgui.get_font_size() / 13.0), f.width - 16
+        if self.sample is not None:  # (with room for a ship beside it)
+            imgui.set_next_window_pos((8, f.height * where), imgui.Cond_.always, (0.0, where))
+            wide = f.width * 0.56
+        else:
+            imgui.set_next_window_pos((f.width / 2, f.height * where), imgui.Cond_.always, (0.5, where))
+        imgui.set_next_window_size((min(width * k, wide), 0))
         imgui.set_next_window_size_constraints((100, 0), (f.width, f.height - 12))
         W = imgui.WindowFlags_
         imgui.begin(title, None, W.no_collapse | W.no_move | W.no_resize)
@@ -115,12 +120,15 @@ class Pages:
             pages.append(("Drones", self.page_drones))
         if self._builders():
             pages.append(("Build", self.page_build))
+        pages += [("Designs", self.page_designs), ("Research", self.page_research)]
         pages += [("Fleet", self.page_fleet), ("Map", self.page_map), ("Pack", self.page_pack), ("Log", self.page_log),
                   ("Options", self.page_options)]
         if imgui.begin_tab_bar("cosmos"):
             for name, page in pages:
                 flags = imgui.TabItemFlags_.set_selected if self.tab == name else 0
                 if imgui.begin_tab_item(name, None, flags):
+                    if name != "Designs":
+                        self.sample = None
                     imgui.begin_child("page", (0, max(140, min(f.height * 0.62, f.height - 150))))
                     page(f)
                     imgui.end_child()
@@ -295,7 +303,7 @@ class Pages:
         p, c = u.places.get(u.you.place), u.ship
         s = c.spec()
         base = ds.spec_of(c.kind)
-        big(f"The {c.name}, {c.kind}")
+        big(f"The {c.name}, {ds.called(c.kind)}")
         imgui.text(
             f"Hull {c.hull * 100:.0f}%    hold {c.load + u.held():.0f}/{c.room:.0f} t    missiles {c.missiles}    "
             f"worth {credits(c.worth())}")
@@ -325,7 +333,7 @@ class Pages:
                 imgui.table_next_column()
                 imgui.text(name)
                 imgui.table_next_column()
-                imgui.text("I" * c.step(what) + "." * (TOP - c.step(what)))
+                imgui.text("I" * c.fit.get(what, 0) + "." * (TOP - c.fit.get(what, 0)))
                 imgui.table_next_column()
                 imgui.text_disabled(does)
                 imgui.table_next_column()
@@ -344,7 +352,7 @@ class Pages:
         mine = [o for o in u.you.ships if o is not c and o.place == p.id]
         for o in mine:
             imgui.push_id(o.id)
-            imgui.text(f"The {o.name}, {o.kind}, is here too")
+            imgui.text(f"The {o.name}, {ds.called(o.kind)}, is here too")
             imgui.same_line()
             off(not o.hired)
             if imgui.small_button("Fly her"):
@@ -375,7 +383,7 @@ class Pages:
                         self.did("ship", len(u.you.ships))
                 imgui.end_disabled()
                 imgui.same_line()
-                imgui.text(f"{kind.capitalize()}: {credits(price)}")
+                imgui.text(f"{ds.called(kind).capitalize()}: {credits(price)}")
                 imgui.same_line()
                 imgui.text_disabled(
                     f"{q['long']:.0f} m, {q['fast']:.0f} m/s, shield {q['shield']:.0f}, hull {q['hull']:.0f}" +
@@ -457,11 +465,11 @@ class Pages:
         there = u.recruits(p) if p is not None else []
         ships = [u.ship] + [c for c in u.you.ships if c is not u.ship and not c.hired]
         for c in ships:
-            crew, bunks = C.BERTHS.get(c.kind, (1, 0))
+            crew, bunks = C.BERTHS.get(ds.base(c.kind), (1, 0))
             marines = sum(h.job == "marine" for h in c.crew)
             you = int(c is u.ship)
             imgui.push_id(c.id)
-            words = f"The {c.name}, {c.kind}: {len(c.crew) - marines + you} of {crew} berths"
+            words = f"The {c.name}, {ds.called(c.kind)}: {len(c.crew) - marines + you} of {crew} berths"
             words += f", {marines} of {bunks} marines" * bool(bunks)
             if imgui.collapsing_header(f"{words}###ship", imgui.TreeNodeFlags_.default_open if you else 0):
                 self._crew_of(c, p, there)
@@ -567,7 +575,7 @@ class Pages:
             D.ready(c)
             imgui.push_id(c.id)
             n = sum(c.drones.values())
-            big(f"The {c.name}: {n} of {c.bays} bays, {D.MOST[ds.spec_of(c.kind)['size']] + 2 * c.step('drones')} "
+            big(f"The {c.name}: {n} of {c.bays} bays, {D.MOST[ds.spec_of(c.kind)['size']] + int(2 * c.step('drones'))} "
                 "out at once")
             for kind, (hold, price, guns, _) in DRONES.items():
                 have = c.drones.get(kind, 0)
@@ -693,7 +701,7 @@ class Pages:
     def _makes(self, c):
         u = self.u
         imgui.push_id(f"makes{c.id}")
-        big(f"Built aboard the {c.name}, {c.kind}")
+        big(f"Built aboard the {c.name}, {ds.called(c.kind)}")
         wait = u.wait_to_make(c)
         if wait > 0:
             imgui.text_disabled(f"Her workshop can put together another drone in {math.ceil(wait / 60)} minutes.")
@@ -705,17 +713,17 @@ class Pages:
                 got = self.sc.make(c, kind)
                 if got:
                     self.sound("build_complete", 0.4)
-                    self.note(f"A new {kind}" if got is True else f"The {got.name}, {kind}, is ready")
+                    self.note(f"A new {kind}" if got is True else f"The {got.name}, {ds.called(kind)}, is ready")
                     self.did("made", u.you.tally.get("made", 0))
             imgui.end_disabled()
             imgui.same_line()
             hold = DRONES[kind][0] if kind in DRONES else SHIPS[kind][0]
-            imgui.text(f"{kind.capitalize()}" + (f", holds {hold} t" if hold else "") +
+            imgui.text(ds.called(kind).capitalize() + (f", holds {hold} t" if hold else "") +
                        (f"   ({c.drones.get(kind, 0)} aboard)" if kind in DRONES else ""))
             if why and not why.startswith("Short") and not wait:
                 imgui.same_line()
                 imgui.text_disabled(why)
-            self._needed(build_cost(kind), c)
+            self._needed(u.to_build(kind), c)
             imgui.pop_id()
         imgui.pop_id()
 
@@ -866,7 +874,7 @@ class Pages:
         host = u.craft(c.aboard) if c.aboard else None
         at = f"aboard the {host.name}" if host else u.places[c.place].name if c.place else "under way"
         pilot = max((h for h in c.crew if h.job == "pilot"), key=lambda h: h.level, default=None)
-        words = f"The {c.name}, {c.kind}: {at}, {u.systems[c.system].name}. Hull {c.hull * 100:.0f}%"
+        words = f"The {c.name}, {ds.called(c.kind)}: {at}, {u.systems[c.system].name}. Hull {c.hull * 100:.0f}%"
         if c.earned:
             words += f", earned {credits(c.earned)}"
         imgui.text_wrapped(words)

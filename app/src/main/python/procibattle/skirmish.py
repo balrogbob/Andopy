@@ -738,7 +738,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             c.missiles -= 1
             self.shots.append(
                 Shot(ds.qturn(s.q, (0.0, -s.spec["long"] * 0.12, 0.0)), add(s.vel, s.ahead, 120.0), 18.0,
-                     MISSILE[0] * c.hurts * (2.2 if c.kind == "bomber" else 1.0), "you", 0, 1.0,
+                     MISSILE[0] * c.hurts * (2.2 if ds.base(c.kind) == "bomber" else 1.0), "you", 0, 1.0,
                      t.id, MISSILE[1]))
             self.events.append(("missile", ZERO, 0))
         if beam and not s.stride:
@@ -1265,7 +1265,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
                 best = along - h.long * 0.3, h
         skim = next((p for p in self.near if p.kind == "belt" and p.body >= 0 and size(self.rel(p.at)) < 4.0e5), None)
         rate = {"S": 0.10, "M": 0.35, "L": 1.2, "XL": 2.0, "XXL": 2.0
-                }[s.spec["size"]] * (5.0 if self.u.ship.kind == "miner" else 1.0)
+                }[s.spec["size"]] * (5.0 if ds.base(self.u.ship.kind) == "miner" else 1.0)
         if best is not None:
             k = best[1]
             self.beam = max(10.0, best[0])

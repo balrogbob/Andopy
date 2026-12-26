@@ -244,6 +244,8 @@ class Picture:
         look = self.look = planet_view.Look(cam, f, at, sun=sun, colour=STAR_COLOURS[self.system.star], time=self.time,
                                             disc=disc)
         g.glViewport(*look.rect)
+        if game.sample is not None and game.state == "menu":
+            return self._sample(f, game)
         near = self._planets(sc, look)
         self._sky(look, near)
         v, planet, far_ball = self.view, None, None
@@ -293,6 +295,33 @@ class Picture:
             for a, b in ((118.0, 3000.0), (0.08, 120.0)):
                 g.glClear(g.GL_DEPTH_BUFFER_BIT)
                 things(a, b)
+        self.glow.dots = []
+        return look
+
+    def _sample(self, f, game):
+        """A ship by itself, turning, beside the page that tells of it (cosmos_draft.Drafts.sample)."""
+        kind, style = game.sample
+        long, wide = spec_of(kind)["long"], f.width / max(1, f.height)
+        far = long * max(1.6, 3.0 / wide)
+        cam = scene.Camera((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.0, 1.0, 0.0), 45.0)
+        look = self.look = planet_view.Look(cam, f, game.eye_at, sun=unit((0.55, 0.62, -0.56)),
+                                            colour=(1.0, 0.97, 0.92), time=self.time, disc=0.004)
+        self.pv, self.on, self.over = None, None, True
+        self.outs, self.lamps, self.glow.dots = [], [], []
+        self._sky(look, None)
+        at = (-0.56 * far * math.tan(math.radians(22.5)) * wide, 0.0, far)
+        M = matrix(ds.qabout((1.0, 0.0, 0.0), -0.34), at) @ matrix(ds.qabout((0.0, 1.0, 0.0), self.time * 0.35))
+        if self.ship_at(kind, style, 0, M, far, 0.4):
+            self.shown = kind, style
+        elif getattr(self, "shown", None):  # (the one before it, till it's made)
+            self.ship_at(*self.shown, 0, M @ np.diag([long / spec_of(self.shown[0])["long"]] * 3 + [1.0]), far, 0.4)
+        g.glClear(g.GL_DEPTH_BUFFER_BIT)
+        v = self.view
+        v.begin(look)
+        if self.outs:
+            v.shadows(self.outs, np.array(at), long * 0.7)
+        v.draw(self.outs, far * 0.05, far * 4.0)
+        self.glow.draw(look, far * 0.05, far * 4.0)
         self.glow.dots = []
         return look
 

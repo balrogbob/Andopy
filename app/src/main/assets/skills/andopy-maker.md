@@ -935,6 +935,9 @@ A lost ship leaves you in a suit (`game.sc.suited`) or, from a big one, in a fig
 Marines take ships and stations: `game.sc.besiege(place)`, `game.sc.board(mover)`, `game.u.seize(place)`.
 Building: `game.sc.build("factory", makes=["food"])` with a construction ship, `game.sc.make(craft, "fighter")` aboard
 one or a carrier, `game.u.ruin(place)`.
+Designs (`procibattle.designing`): `game.u.you.designs`, `game.u.buy_plans(kind)`, `game.u.take_apart(craft)`,
+`game.u.lay_down(yard, kind)`; a hull of one's own is a kind, `designing.code("frigate", {"wings": 2}, "Long Night")`, kept
+with `game.u.keep(kind, "league")`. Research: `game.u.you.lore`, `game.u.you.tech`, `game.u.begin("engine")`.
 
 To put such a galaxy in a game of your own, use `andopy_gui.maker.cosmos_game.Voyage`, as `saltstar_meridian.py` does.
 

@@ -1946,7 +1946,7 @@ class Voyage(cosmos_menu.Pages):
         near = next((p for p in sc.near if (p.dock or p.kind == "town") and size(sc.rel(p.at)) < 60000), None)
         carrier, m = sc.lands_on(), sc.boards()
         if m is not None:
-            what = f"claim the {m.kind}" if m.empty and not sc.suited else f"go aboard the {m.kind}"
+            what = f"{'claim' if m.empty and not sc.suited else 'go aboard'} the {ds.called(m.kind)}"
             self.prompt(dl, f"{self.press('f', 'F', 'USE')}: {what}", k)
         elif sc.boardable(sc.movers.get(sc.target)) == "":
             self.prompt(dl, f"{self.press('f', 'F', 'USE')}: send the marines over ({len(sc.marines())})", k)
@@ -2017,8 +2017,8 @@ class Voyage(cosmos_menu.Pages):
                             q = x + a * r, y + b * r
                             dl.add_line(q, (q[0] - a * 9 * k, q[1]), hud.col(colour), 2.0)
                             dl.add_line(q, (q[0], q[1] - b * 9 * k), hud.col(colour), 2.0)
-                    hud.text(dl, (x, y + r + 10 * k), colour, f"{m.name}, {m.kind}  {far_words(far)}", 12 * k,
-                             centre=True)
+                    hud.text(dl, (x, y + r + 10 * k), colour, f"{m.name}, {ds.called(m.kind)}  {far_words(far)}",
+                             12 * k, centre=True)
                     hud.bar(dl, (x - 30 * k, y + r + 18 * k, x + 30 * k, y + r + 21 * k),
                             m.shield / max(1.0, m.spec["shield"]), colour=(110, 180, 255), rounding=1)
                     hud.bar(dl, (x - 30 * k, y + r + 23 * k, x + 30 * k, y + r + 26 * k), m.hull / m.spec["hull"],

@@ -31,7 +31,7 @@ import random
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 
-from . import bailing, boarding, crew, deepspace as ds, fleets, founding
+from . import bailing, boarding, crew, deepspace as ds, designing, fleets, founding
 from .names import Names
 
 # what's bought and sold: name, usual price a tonne, and what sort of thing it is
@@ -126,6 +126,7 @@ SHIPS = {
     "supercarrier": (5200, 150000000, 0, 44), "dreadnought": (3200, 190000000, 10, 60),
     "constructor": (5200, 14000000, 0, 10)
 }
+SHIPS = ds.Rows(SHIPS, designing.row)  # (and hulls of your own)
 NOTHING = (0, 0, 0, 0)  # (somebody in a suit)
 BERTHS = {"carrier": 12, "supercarrier": 30}  # how many small ships travel aboard
 # drones (procibattle.drones): what each holds (tonnes) and costs, its guns, and the job it's given to begin with; and
@@ -357,6 +358,7 @@ class Place:
     style: str = ""  # how it's built, if whoever has it didn't build it
     was: str = ""  # a ruin's or a site's (procibattle.founding): the kind it was, or is going to be
     built: float = 1.0  # and how much of it there is
+    slips: list = field(default_factory=list)  # your yard's: ["build" or "study", kind, style, seconds left, of, 0]
 
     @property
     def looks(self):
@@ -474,11 +476,13 @@ class Craft:
     prize: bool = False  # claimed when nobody was in her: she fetches less
     left: list = field(default_factory=list)  # what was aboard her when you left her
     made: float = -1e9  # when she last built a drone
+    know = {}  # what research has found out (You.tech: the universe sees to it)
     builds: str = ""  # a construction ship's: the site she's at work on
     lent: bool = False  # the harbour's: a scout with no guns, that can't be sold, for whoever has nothing left
 
     def step(self, what):
-        return self.fit.get(what, 0)
+        """How far a fitting's gone, and what's been learnt of it: three levels of that are worth a step."""
+        return self.fit.get(what, 0) + self.know.get(what, 0) / 3
 
     @property
     def guns(self):
@@ -492,7 +496,7 @@ class Craft:
     @property
     def bays(self):
         """How many drones she can carry."""
-        return BAYS[ds.spec_of(self.kind)["size"]] * (3 if "carrier" in self.kind else 1)
+        return designing.bays(self.kind, BAYS[ds.spec_of(self.kind)["size"]] * (3 if "carrier" in self.kind else 1))
 
     @property
     def load(self):
@@ -544,9 +548,14 @@ class You:
     looks: dict = field(default_factory=lambda: dict(people="human", role="pilot", seed=1))
     at: tuple = ()  # where, in flight
     more: dict = field(default_factory=dict)  # anything a game wants kept
+    designs: list = field(default_factory=list)  # what you can build (procibattle.designing): [{"kind", "style"}]
+    lore: float = 0.0  # know-how, for research
+    tech: dict = field(default_factory=dict)  # designing.TECHS: levels
+    study: list = field(default_factory=list)  # what's being looked into: [tech, seconds left, of how many]
 
 
-class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders):
+class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
+               designing.Designers):
     """See the module doc. size: how many systems."""
     _watched = 0.0
 
@@ -590,6 +599,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders):
             self.you.ships.append(c)
             self.next += 1
         self.you.pack.update(plan["pack"])
+        self.you.designs = self.first_designs(FACTIONS[start]["style"], plan["ships"])
         for a, b in plan["wars"]:
             k = "|".join(sorted((a, b)))
             self.wars.append(k)
@@ -1039,6 +1049,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders):
             d = min(dt, 5.0)
             dt -= d
             self.time += d
+            for c in self.you.ships:
+                c.know = self.you.tech
             due = self._due
             due["think"] += d
             due["make"] += d
@@ -1049,6 +1061,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders):
                 due["think"] = 0.0
             if due["make"] >= 10.0:
                 self._make(due["make"])
+                self._research(due["make"])
                 due["make"] = 0.0
             if due["crew"] >= 6.0:
                 self._crew()
@@ -1093,6 +1106,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders):
                     break
                 p.stock[g] += (level * room - p.stock[g]) * min(1.0, dt / 2400.0)
             p.hull = min(1.0, p.hull + dt / 1800.0)
+            if p.slips:
+                self._slips(p, dt)
 
     # ------------------------------------------------------------------ what flies
     def _new(self, job, faction, wing, here, **more):
@@ -1560,14 +1575,15 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders):
     def for_sale(self, p):
         """[(class, price)] at a yard, a port or a town with one: what's sold to somebody they know that well."""
         v = self.regard(p.owner)
-        if v < -0.1:
+        if v < -0.1 or p.owner == "you":  # (your own yards build: procibattle.designing)
             return []
-        sells = {"yard": list(SHIPS), "citadel": ["corvette", "gunship", "frigate", "destroyer"]
+        yours = [d["kind"] for d in self.you.designs if designing.is_own(d["kind"])] if p.kind == "yard" else []
+        sells = {"yard": list(SHIPS) + yours, "citadel": ["corvette", "gunship", "frigate", "destroyer"]
                  }.get(p.kind, ["scout", "shuttle", "interceptor", "fighter", "courier", "miner", "freighter"]
                        if p.kind == "port" or p.size >= 2 else ["scout", "shuttle"])
         need = {"S": -0.1, "M": 0.05, "L": 0.3, "XL": 0.5, "XXL": 0.7}
         low = {"constructor": 0.3}  # (it isn't a warship)
-        return [(k, SHIPS[k][1] * (1.0 - 0.08 * max(0.0, v))) for k in sells
+        return [(k, SHIPS[k][1] * (1.0 - 0.08 * max(0.0, v)) * (designing.EXTRA if k in yours else 1.0)) for k in sells
                 if v >= low.get(k, need[ds.CLASSES[k]["size"]])]
 
     def short(self, p, what):
@@ -1601,7 +1617,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders):
             self._use(p, build_cost(kind))
         i, self.next = self.next, self.next + 1
         word = name or Names(self.rng.randrange(1 << 30), "grand").word()
-        c = Craft(i, kind, FACTIONS[p.owner]["style"], word, p.system, p.id)
+        own = self.design(kind) if designing.is_own(kind) else None
+        c = Craft(i, kind, own["style"] if own else FACTIONS[p.owner]["style"], word, p.system, p.id)
         self.you.ships.append(c)
         self.note("ship", kind)
         return c
@@ -1622,7 +1639,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders):
 
     def fitting(self, c, what):
         """What the next step of a fitting costs, or None when there's none."""
-        n = c.step(what)
+        n = c.fit.get(what, 0)
         if what == "drones" and not c.bays:
             return None
         return SHIPS[c.kind][1] * FITTINGS[what][1] * (n + 1) if n < TOP else None
@@ -1632,7 +1649,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders):
         if cost is None or cost > self.you.money or not c.place:
             return False
         self.you.money -= cost
-        c.fit[what] = c.step(what) + 1
+        c.fit[what] = c.fit.get(what, 0) + 1
         return True
 
     def sells_drones(self, p):
@@ -1671,8 +1688,10 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders):
 
     @staticmethod
     def missiles(c):
-        return 0 if c.lent else {"S": 8, "M": 24, "L": 60, "XL": 120, "XXL": 200
-                }[ds.spec_of(c.kind)["size"]] * (2 if c.kind == "bomber" else 1)
+        if c.lent:
+            return 0
+        n = {"S": 8, "M": 24, "L": 60, "XL": 120, "XXL": 200}[ds.spec_of(c.kind)["size"]]
+        return designing.racks(c.kind, n * (2 if ds.base(c.kind) == "bomber" else 1))
 
     def pay_mend(self, c):
         cost = self.mend(c)
@@ -2002,6 +2021,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders):
         """Something's been done; the jobs it finishes are paid and given back. Kinds the module notes itself: visit,
         kill, mark, ship, work, system; a game's to note: scan, pass, bring (deliver() does) and its own."""
         t = self.you.tally if hasattr(self, "you") else {}
+        if kind in designing.KNOWING and hasattr(self, "you"):
+            self.you.lore += designing.KNOWING[kind]
         t[kind] = t.get(kind, 0) + n
         out = []
         if not hasattr(self, "you"):
@@ -2111,6 +2132,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders):
         for c in y["ships"]:
             c.crew = [crew.Hand(**h) for h in c.crew]
         u.you = back(You, y, "at")
+        if not u.you.designs:  # (from before there were any)
+            u.you.designs = u.first_designs(u.you.ships[0].style if u.you.ships else "league")
         if d.get("v", 1) < 2:
             u._more_goods()
         return u

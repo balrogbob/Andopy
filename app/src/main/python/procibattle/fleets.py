@@ -104,7 +104,7 @@ class Wings:
     def hangar(self, c):
         """(how many ships a ship carries, how many she can)."""
         from .universe import BERTHS
-        return len(self.aboard(c)), BERTHS.get(c.kind, 0)
+        return len(self.aboard(c)), BERTHS.get(ds.base(c.kind), 0)
 
     def aboard(self, c):
         return [o for o in self.you.ships if o.aboard == c.id]

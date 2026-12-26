@@ -184,14 +184,14 @@ class Raids:
         if m.fort:
             n = GARRISON[m.kind]
         else:
-            n = crew.BERTHS[m.kind][1]
+            n = crew.BERTHS[ds.base(m.kind)][1]
         n = max(2, round(n * r.uniform(0.45, 0.8)))
         foes = r.choices((1, 2, 3, 4, 5), TOUGH.get(m.side, USUAL), k=n)
         pods = math.ceil(len(men) / SEATS)
         at = [self.space.move(self.ship.at, ds.qturn(self.ship.q, ((i % 5 - 2) * 14.0, -20.0 - 9.0 * (i // 5), 0.0)))
               for i in range(min(20, pods))]
         self.raid = Raid(m.id, m.name, men, foes, men[0][1].name, pods=at, was=(len(men), n))
-        self.say(self.raid.lead, f"Pods away. {len(men)} of us, going over to the {m.kind}.")
+        self.say(self.raid.lead, f"Pods away. {len(men)} of us, going over to the {ds.called(m.kind)}.")
         self.events.append(("raid", "away", m.id))
         return self.raid
 
@@ -225,7 +225,7 @@ class Raids:
                 if m.shield > m.spec["shield"] * 0.05:
                     return self.recall_marines("Her shields are back up. We can't get hold. Coming home.")
                 r.state, k = "breach", max(0.0, min(1.0, m.hull / m.spec["hull"]))
-                r.left = BREACH[0] + (BREACH[1] - BREACH[0]) * k
+                r.left = (BREACH[0] + (BREACH[1] - BREACH[0]) * k) * self.u.cutting()
                 self.say(r.lead, f"We've got hold. Cutting in: {r.left:.0f} seconds.")
                 self.events.append(("raid", "breach", m.id))
             return
@@ -246,7 +246,7 @@ class Raids:
             return self._taken(r, m)
         if not r.men:
             self.raid = None
-            self.say("Radio", f"Nothing more from the {m.kind}. The marines are gone.")
+            self.say("Radio", f"Nothing more from the {ds.called(m.kind)}. The marines are gone.")
             self.events.append(("raid", "lost", m.id))
             return
         if r.said > 14:

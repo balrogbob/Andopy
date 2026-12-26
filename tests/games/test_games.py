@@ -10127,6 +10127,25 @@ def test_saltstar_in_space():
         seen["taken"] = u.you.ships[-1].kind, u.you.ships[-1] is not c
         u.you.ships.pop()
         c.crew = [h for h in c.crew if h.job != "marine"]
+        game.new_draft()
+        game.draft["name"] = "Night Heron"
+        game.draft["parts"].update(wings=2, span=15, jets=3, main=11, mark=7, engine=13, hold=7)
+        drawn = game.drawn(), game.draft["style"]
+        game.open("Designs")
+        yield
+        yield
+        for _ in range(400):
+            if getattr(game.pic, "shown", None) == drawn:
+                break
+            time.sleep(0.05)
+            yield
+        yield "draft"
+        seen["drawn"] = game.keep_draft(), u.design(drawn[0]) is not None, game.sample
+        u.you.lore = 50.0
+        seen["study"] = game.look_into("engine"), u.you.study[0]
+        game.open("Research")
+        yield
+        yield
         was, owner, u.system.owner = c.kind, u.system.owner, ""
         c.kind, c.cargo, at = "constructor", {**founding.needs("outpost"), "energy": 200.0}, sc.ship.at
         sc.new_ship()
@@ -10222,6 +10241,8 @@ def test_saltstar_in_space():
     check("saltstar: out in a suit, and back", seen["suit"] == (True, True) and seen["back"] == (True, False),
           (seen["suit"], seen["back"]))
     check("saltstar: an empty ship claimed", seen["claimed"] == (1, True), seen["claimed"])
+    check("saltstar: a hull of your own", seen["drawn"] == (True, True, None), seen["drawn"])
+    check("saltstar: research", seen["study"] == (True, "engine"), seen["study"])
     check("saltstar: a station of your own", seen["site"] == ("site", "outpost", "Too near")
           and seen["open"][:2] == ("outpost", "you"), (seen["site"], seen["open"]))
     check("saltstar: ships built aboard", seen["made"] == ("follow", True, None), seen["made"])
@@ -10234,7 +10255,7 @@ def test_saltstar_in_space():
     check("saltstar: rock's cut", sum(seen["dug"].values()) > 0.2, seen["dug"])
     check("saltstar: through the gate by itself", seen["through"][0], seen["through"])
     check("saltstar: about the ship", seen["aboard"] == ("aboard", 0.0), seen["aboard"])
-    for name in ("title", "docked", "trade", "drones", "crew", "fleet", "suit", "raid", "build", "site", "map",
+    for name in ("title", "docked", "trade", "drones", "crew", "fleet", "suit", "raid", "draft", "build", "site", "map",
                   "pack", "fight", "rock", "beyond", "aboard"):
         a = pngio.read_png(_saltstar(name))[:, :, :3].astype(float)
         check(f"saltstar: {name} drawn", a.std() > 6.0, a.std())
