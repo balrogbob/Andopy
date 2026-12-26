@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .. import deepspace, genomeships, prototypes, workships
+from .. import deepspace, genomeships, prometheus, prototypes, workships
 from ..noise import rng_for
 from .forms import FORMS
 from .geo import Loft, Solid, place, pointing, skin
@@ -1369,6 +1369,16 @@ def make(kind, style="league", seed=0, detail=1.0):
             from . import genomes
             genomes.paint(s)
             genomes.car(s)
+            _made[key] = s
+            return s
+        if kind.startswith("grey"):
+            from . import hollows
+            hollows.grey(s)
+            _made[key] = s
+            return s
+        if kind == prometheus.KIND:
+            from . import flagship
+            flagship.build(s)
             _made[key] = s
             return s
         if kind in GIANT:

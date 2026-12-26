@@ -294,16 +294,7 @@ void main() {
 }
 """
 
-_SKY_FS = """#version 300 es
-precision highp float;
-in vec3 v_way;
-uniform sampler2D stars;
-uniform float disc;                      // how wide the sun is (the cosine of half its angle)
-uniform float shown;                     // whether there's a planet here
-uniform float clock;
-out vec4 frag;
-""" + _AIR + """
-float lump(vec3 p) {
+STAR = """float lump(vec3 p) {
     vec3 i = floor(p), f = fract(p);
     f = f * f * (3.0 - 2.0 * f);
     vec4 k = vec4(0.0, 1.0, 57.0, 58.0) + i.x + i.y * 57.0 + i.z * 113.0;
@@ -327,7 +318,18 @@ vec3 star_near(vec3 way, float mu) {     // the face of a star that fills a good
     vec3 face = sunlight * mix(vec3(0.50, 0.14, 0.03), vec3(1.6, 1.05, 0.55), clamp(heat, 0.0, 1.2));
     return mix(face, c, smoothstep(0.994, 1.004, r));
 }
-void main() {
+"""
+
+_SKY_FS = """#version 300 es
+precision highp float;
+in vec3 v_way;
+uniform sampler2D stars;
+uniform float disc;                      // how wide the sun is (the cosine of half its angle)
+uniform float shown;                     // whether there's a planet here
+uniform float clock;
+out vec4 frag;
+""" + _AIR + """
+""" + STAR + """void main() {
     vec3 way = normalize(v_way);
     vec2 uv = vec2(atan(way.x, way.z) / 6.2831853 + 0.5, asin(clamp(way.y, -1.0, 1.0)) / 3.14159265 + 0.5);
     vec3 c = linear(textureLod(stars, uv, 0.0).rgb) * 2.2;

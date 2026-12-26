@@ -183,7 +183,7 @@ class Realms:
     # ------------------------------------------------------------------ the others
     def foes(self):
         """Who's at war with you."""
-        return [f for f in self.you.likes if f != "reavers" and self.at_war("you", f)]
+        return [f for f in self.you.likes if f not in ("reavers", "grey") and self.at_war("you", f)]
 
     def start_war(self, f, quiet=False, by="you"):
         """War with a people. Whether there wasn't one already."""
@@ -306,7 +306,7 @@ class Realms:
         """Somebody at your borders who can't stand you may do something about it."""
         from .universe import FACTIONS, FOE
         r = self.realm
-        near = {self.systems[g].owner for s in self.domain() for g in s.gates} - {"", "you", "reavers"}
+        near = {self.systems[g].owner for s in self.domain() for g in s.gates} - {"", "you", "reavers", "grey"}
         for f in sorted(near):
             if self.you.likes.get(f, 0.0) < FOE and not self.at_war("you", f) and len(self.foes()) < 2 and \
                     self.time - r["since"].get("peace " + f, -1e9) > WEARY and \

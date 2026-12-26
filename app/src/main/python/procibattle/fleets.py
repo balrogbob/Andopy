@@ -18,7 +18,7 @@ keeps to its task, picks its targets with the rest of its wing, dodges, and aims
 import math
 import random
 
-from . import colossus, crew, deepspace as ds, genome, genomeships, prototypes, workships
+from . import colossus, crew, deepspace as ds, genome, genomeships, prometheus, prototypes, workships
 from .names import Names
 
 add, sub, mul, dot, size, unit = ds.add, ds.sub, ds.mul, ds.dot, ds.size, ds.unit
@@ -44,7 +44,7 @@ WINGS = 6
 NAMES = ("With you", "First wing", "Second wing", "Third wing", "Fourth wing", "Fifth wing", "Sixth wing")
 CLOSE, OUT = 9000.0, 30000.0  # metres: how near an enemy is before it's gone for, and how far an interceptor goes
 FLAK = 3000.0  # how near a missile is shot down
-THEIRS = {"carrier": 4, "supercarrier": 7}  # fighters other people's launch
+THEIRS = {"carrier": 4, "supercarrier": 7, "greyship": 8}  # fighters other people's launch
 HIRED = 1800.0  # seconds a mercenary stays
 
 
@@ -107,6 +107,8 @@ class Wings:
     def hangar(self, c):
         """(how many ships a ship carries, how many she can)."""
         from .universe import BERTHS
+        if c.kind == prometheus.KIND:  # (what's on her deck takes no room in her pocket)
+            return self.pocket(c)
         if ds.base(c.kind) in colossus.CLAMPS or genomeships.suit(c.kind):
             return len(self.aboard(c)), colossus.CLAMPS.get(ds.base(c.kind), ("", 1))[1]
         units = prototypes.UNITS
@@ -116,6 +118,8 @@ class Wings:
     def fits(self, c, host):
         """Whether there's room for a ship aboard another."""
         from .universe import BERTHS
+        if host.kind == prometheus.KIND:
+            return self._held_by_her(c, host)
         if (held := self._clamps(c, host)) is not None:
             return held
         z = ds.spec_of(c.kind)["size"]
@@ -136,6 +140,7 @@ class Wings:
             return False
         if c.system != host.system or c.place != host.place:
             return False
+        c.pad = self.free_pad(host, c) if host.kind == prometheus.KIND else 0
         c.aboard = c.home = host.id
         c.order, c.task = "aboard", ""
         return True
@@ -523,8 +528,7 @@ class Fleets:
         home = self._home_of(c)
         if home is None or home.stride > 2000:
             return
-        held = self.u.clamped_on(self.u.craft(c.aboard))
-        i = held.index(c) if c in held else -1
+        i = self.u.clamp_of(self.u.craft(c.aboard), c)
         c.aboard, c.order, c.task, c.place = 0, "follow", "", ""
         long = home.spec["long"]
         way = 1 if len(self.tubes) % 2 else -1
@@ -533,7 +537,8 @@ class Fleets:
         if i >= 0:  # (let go of, where it's held)
             p, turn = colossus.hold_of(home.kind, i)
             at, q = self.space.move(home.at, ds.qturn(home.q, p)), ds.qmul(home.q, turn)
-            off = (math.copysign(14.0, p[0]), 0.0, 0.0) if p[0] else (0.0, 14.0 if p[1] > 0 else -14.0, 0.0)
+            off = (math.copysign(14.0, p[0]), 0.0, 0.0) if p[0] and home.kind != prometheus.KIND else \
+                (0.0, 14.0 if p[1] > 0 or home.kind == prometheus.KIND else -14.0, 0.0)
         m = self._join(c, at, q, add(home.vel, ds.qturn(home.q, off)))
         self.events.append(("launch", self.rel(m.ship.at), c.name))
         self._form_up()
@@ -545,8 +550,8 @@ class Fleets:
         if self.docked or self.landed or c is old or s.stride > 2000 or self.suited or self.podded:
             return False
         if c.aboard == old.id:
-            long, held = s.spec["long"], u.clamped_on(old)
-            at = self.space.move(s.at, ds.qturn(s.q, colossus.clear_of(s.kind, held.index(c)) if c in held else
+            long, i = s.spec["long"], u.clamp_of(old, c)
+            at = self.space.move(s.at, ds.qturn(s.q, colossus.clear_of(s.kind, i) if i >= 0 else
                                                 (0.0, -long * 0.12 - 12.0, long * 0.1)))
             c.aboard, c.order, c.task, old.order, old.task = 0, "stay", "", "follow", ""
             c.home, was = old.id, (s.at, s.q, s.vel)
@@ -630,6 +635,7 @@ class Fleets:
             m.sent += 1
             flying += 1
             at = self.space.move(m.ship.at, ds.qturn(m.ship.q, (m.long * 0.16 * (-1)**m.sent, -m.long * 0.14, 0.0)))
-            f = self._mover("fighter", m.side, at, m.ship.ahead, f"{m.name}'s fighter", lead=m.id, mode="fight",
+            f = self._mover("greydart" if m.kind == "greyship" else "fighter", m.side, at, m.ship.ahead,
+                            f"{m.name}'s fighter", lead=m.id, mode="fight",
                             slot=((-1)**m.sent * (m.long * 0.5 + 90.0 * m.sent), 60.0, 0.0), angry=m.angry)
             f.quarry, f.ship.vel = m.quarry, m.ship.vel

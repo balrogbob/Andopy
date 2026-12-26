@@ -12,7 +12,7 @@ from andopy_gui import imgui
 from andopy_gui.maker import cosmos, stages_edit
 from andopy_gui.maker import project as proj
 from andopy_gui.maker.stages_edit import col, combo
-from procibattle import cybernetics, features
+from procibattle import cybernetics, features, hollow
 from procibattle import outland as O
 from procibattle import universe as U
 
@@ -260,6 +260,15 @@ def on_system(game, name):
                     w["city"] = "" if on else None
                 if w["city"] is not None:
                     _, w["city"] = imgui.input_text("City", w["city"])
+            if "giant" in w["kind"] or w["moons"]:
+                w["hollow"] = False
+            elif "hollow" not in self.spec["off"] or w["hollow"]:
+                got, w["hollow"] = imgui.checkbox("The hollow world", w["hollow"])
+                if got and w["hollow"]:  # (there's one)
+                    for o in self.spec["systems"]:
+                        for i, v in enumerate(o["worlds"]):
+                            if v is not w and v.get("hollow"):
+                                o["worlds"][i] = {**v, "hollow": False}
             if len(s["worlds"]) > 1:
                 if small("No such world"):
                     self._no_world(s, n)
@@ -454,8 +463,33 @@ def on_system(game, name):
                 imgui.set_tooltip(about)
             if got:
                 spec["off"] = [q for q in features.FEATURES if (q in spec["off"] if q != k else not on)]
-        if "cyber" in spec["off"]:
-            return
+        if "cyber" not in spec["off"]:
+            self._chrome(spec)
+        if "hollow" not in spec["off"]:
+            self._hollow(spec)
+
+    def _hollow(self, spec):
+        imgui.separator_text("The hollow world")
+        now, got = {**hollow.SETTINGS, **spec["hollow"]}, False
+        for k, label, top in (("building", "Days to build its lance", 10.0), ("wait", "Days between its shots", 5.0)):
+            moved, v = imgui.slider_float(label, float(now[k]), 0.0, top, "%.2f")
+            if moved:
+                got, now[k] = True, round(v, 2)
+        if "grey" not in spec["off"]:
+            for k, label, top in (("grace", "Days before the grey come", 30.0), ("gap", "Days between them", 10.0),
+                                  ("spread", "Days between more, if they win", 10.0)):
+                moved, v = imgui.slider_float(label, float(now[k]), 0.0, top, "%.2f")
+                if moved:
+                    got, now[k] = True, round(v, 2)
+            moved, v = imgui.slider_int("How many times they come", int(now["waves"]), 1, 10)
+            if moved:
+                got, now["waves"] = True, v
+        imgui.text_disabled("A day is an hour of playing.")
+        if got:
+            spec["hollow"] = {k: v for k, v in now.items() if v != hollow.SETTINGS[k]}
+
+    @staticmethod
+    def _chrome(spec):
         imgui.separator_text("Cybernetics and robots")
         now = {**cybernetics.SETTINGS, **spec["cyber"]}
         got, now["trade"] = imgui.checkbox("Being a borg has its price", bool(now["trade"]))

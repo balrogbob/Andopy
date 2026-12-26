@@ -692,6 +692,7 @@ class Outworks:
 
 class _Stand:
     """What a platform's guns stand on."""
+    kind = ""
     vel = (0.0, 0.0, 0.0)
 
     def __init__(self, spec, q):

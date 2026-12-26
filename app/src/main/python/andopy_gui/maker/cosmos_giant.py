@@ -15,6 +15,7 @@ from procibattle import colossus as C
 from procibattle import deepspace as ds
 from procibattle import genome, genomeships
 from procibattle import mechs as R
+from procibattle import prometheus
 from procibattle.hifi import giants
 from procibattle.hifi.geo import place
 
@@ -124,6 +125,9 @@ class Giantry:
     def _in_clamps(self, game, c, M, far):
         """The ships that hang outside one of yours."""
         for i, o in enumerate(game.u.clamped_on(c)):
+            if c.kind == prometheus.KIND:
+                self._on_deck(o, M, far)
+                continue
             p, q = C.hold_of(c.kind, i)
             self.ship_at(o.kind, o.style, o.paint, M @ matrix(q, p), far, 0.0, own=False)
 

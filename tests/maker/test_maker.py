@@ -5825,6 +5825,20 @@ def test_cosmos_features():
     check("cosmos: a story knows every step", set(cosmos.STEPS) == set(cosmos_tale.WHAT))
     check("cosmos: the new goals are counted", [cosmos.progress(u, dict(base, goal=g, count=2)) for g in (
         "races", "pets", "stations", "territory")] == [(0, 2)] * 4)
+    world = {"name": "B", "at": [40, 0], "worlds": [{"kind": "city", "name": "The Shut Door"}]}
+    asks = [cosmos.step(w) for w in ("wake", "lance", "warp", "beat_grey", "prometheus", "beam")]
+    spec = told(asks, systems=[town, world], links=[[0, 1]], hollow={"grace": 1.0})
+    got = cosmos.check(spec)
+    check("cosmos: it says there's no hollow world by hand", len(got) == 6 and all("hollow" in q for q in got), got)
+    world["worlds"][0]["hollow"] = True
+    q = cosmos.make(spec)
+    check("cosmos: and there is, once it's asked for, with its settings", cosmos.check(spec, q) == [] and
+          q.hollow_set("grace") == 1.0 and q.well().name == "The Well of The Shut Door", cosmos.check(spec, q))
+    tale = cosmos_tale.Tale(cosmos.tale(spec))
+    check("cosmos: whoever asks for it to be woken says where it is", tale._which(q, "wake", "") == ("", "", {})
+          and q.well().known)
+    check("cosmos: they never come, if there are none", any("never come" in p for p in cosmos.check(told(
+        asks[3:4], systems=[town, world], links=[[0, 1]], hollow={"waves": 0}))))
     calls = []
 
     class Scripts:
@@ -5838,10 +5852,13 @@ def test_cosmos_features():
     u.note("tame", "x")
     u.note("city", u.cities()[0].id)
     u.note("annex", "0")
+    u.note("wake", "0")
+    u.note("warp", "0")
     u.note("sleep")
     game._noted()
     check("cosmos: scripts hear of it, by name", [c for c in calls if c[0] != "on_note"] == [
-        ("on_tamed",), ("on_city", "Lampblack"), ("on_annexed", "A")] and calls[-1] == ("on_note", "sleep", "")
+        ("on_tamed",), ("on_city", "Lampblack"), ("on_annexed", "A"), ("on_woken",), ("on_warp", "A")] and
+          calls[-1] == ("on_note", "sleep", "")
         and game.heard == [], calls)
     game.allow("racing", False)
     check("cosmos: and leave things out later", not u.allows("racing"))
@@ -6874,7 +6891,8 @@ def test_strategy_rules():
                          ("people should", {"sides": [you, dict(foe, people="elves")]}),
                          ("another team", {"sides": [you, dict(foe, team=0)]}),
                          ("no 'cow'", {"units": [dict(unit, kind="cow")]}),
-                         ("to allow", {"sides": [dict(you, allow=["cow"]), foe]}), ("nothing to hunt", {"goal": "hunt"}),
+                         ("to allow", {"sides": [dict(you, allow=["cow"]), foe]}),
+                         ("nothing to hunt", {"goal": "hunt"}),
                          ("no place", {"goal": "reach"}), ("minutes should", {"minutes": 0}),
                          ("waits for nothing", {"events": [{"when": {}, "do": [["win", 0]]}]}),
                          ("does nothing", {"events": [{"when": {"time": 1}, "do": []}]}),

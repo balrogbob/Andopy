@@ -9,7 +9,8 @@ edge; turn them for the others): procibattle.outland builds with them. SITES are
 ruin, camp, stone, bones, lost, wreck, nest, cave (its mouth), front (where there's been fighting). BIG: what a
 builder mech puts up (procibattle.mechs.WORKS). SMALL: skiff, relic, tablet, clutch,
 pod, probe, missile, lifeboat. OUT, what guards a system (procibattle.holdings): satellite, mine, platform. And the
-gate, its hole along Z, afield.GATE metres from its middle to its rim.
+gate, its hole along Z, afield.GATE metres from its middle to its rim; the hollow world's well, open and well_shut,
+as wide; and the lance that's built onto it.
 """
 import math
 
@@ -26,7 +27,7 @@ SITES = ("ruin", "camp", "stone", "bones", "lost", "wreck", "nest", "cave", "fro
 BIG = ("big_wall", "big_tower", "big_bay", "big_drill", "big_dome", "big_uplink")
 SMALL = ("crater", "skiff", "relic", "tablet", "clutch", "pod", "probe", "missile", "lifeboat")
 OUT = ("satellite", "mine", "platform")
-KINDS = PIECES + SITES + BIG + SMALL + OUT + ("gate", )
+KINDS = PIECES + SITES + BIG + SMALL + OUT + ("gate", "well", "well_shut", "lance")
 GATE = 420.0
 GLOW = {
     "league": (0.35, 0.7, 1.0), "aumbrel": (0.3, 1.0, 0.95), "grown": (0.5, 1.0, 0.35), "cut": (0.8, 0.45, 1.0),
@@ -825,6 +826,21 @@ def _skiff(s, k, r):
 
 
 # ---------------------------------------------------------------------- big things
+def _well(s, k, r):
+    from .hollows import well
+    well(s, True, GATE)
+
+
+def _well_shut(s, k, r):
+    from .hollows import well
+    well(s, False, GATE)
+
+
+def _lance(s, k, r):
+    from .hollows import lance
+    lance(s, GATE)
+
+
 def _gate(s, k, r):
     n, R = 24, GATE
     pale, dark = ("plating", (0.52, 0.54, 0.58)), ("composite", (0.13, 0.14, 0.17))

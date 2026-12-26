@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from . import arcology, automata
 from . import citylife, cybercity
 from . import bailing, boarding, colossus, crew, deepspace as ds, drones, fleets, founding, genome, genomeships
-from . import holdings, prototypes, radar, storming, workships
+from . import holdings, hollow, prometheus, prototypes, radar, storming, workships
 from .universe import DRONES, FACTIONS, GOODS, SHIPS
 
 add, sub, mul, dot, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.unit, ds.size
@@ -202,7 +202,7 @@ class Mover:
 
 class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, founding.Sites, prototypes.Gifts,
             storming.Stormers, automata.Rampages, holdings.Outworks, colossus.Strides, genomeships.Suits,
-            workships.Workings, radar.Radar, arcology.Batteries):
+            workships.Workings, radar.Radar, arcology.Batteries, hollow.Insides, prometheus.Pocketry):
     """See the module doc."""
 
     def __init__(self, u, seed=0):
@@ -222,6 +222,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         self._start_storm()
         self._start_rampage()
         self._start_gifts()
+        self._pocket_start()
         self._start_outworks()
         self._start_batteries()
         self.enter(u.you.system)
@@ -299,6 +300,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
 
     def turned(self, p):
         """How a station or a gate is turned (a quaternion)."""
+        if p.was == hollow.WELL:  # (it lies flat over the way in)
+            return ds.facing((0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
         if p.kind == "gate":
             return ds.facing(unit((p.at[0], 0.0, p.at[2])))
         return ds.qabout((0.0, 1.0, 0.0), (p.seed * 0.61803 % 1.0) * 2 * math.pi)
@@ -520,6 +523,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         u.step(dt)
         if went := u.you.more.pop("leapt", None):  # (a station with a drive of its own)
             self._has_leapt(*went)
+        self._hollow_scene()
         self.space.turn(dt)
         self._spin()
         self._slow = getattr(self, "_slow", 1.0) + dt
@@ -561,6 +565,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         was = s.at
         if self.clamped is None:
             s.step(dt, busy=bool(foes), carry=False, **want)
+            if self.space.wall:
+                self._walled()
         moved = self.space.look(was, s.at)
         self.moved = moved
         if self.clamped is None:
@@ -645,7 +651,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
                 if math.hypot(q[0], q[1]) < GATE and (was[2] * q[2] <= 0 or abs(q[2]) < 60) and size(moved) < 5000:
                     to = p.to
                     g = self.u.jump(to)
-                    ahead = unit(mul(g.at, -1.0))
+                    ahead = unit(mul(g.at, -1.0)) if g.was != hollow.WELL else (
+                        0.0, -1.0 if self.u.systems[to].inside else 1.0, 0.0)
                     self.docked = ""
                     keep = self.shield, self.energy, self.ship.vel
                     self.enter(to, at=add(g.at, ahead, 1500.0), ahead=ahead)
@@ -820,7 +827,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         if fire and n or missile:
             self.loud = 8.0
         if fire and n and self.wait <= 0 and self.energy > 0.03 and not s.stride:
-            hurt, rate, speed, far, big = GUNS[s.spec["size"]]
+            hurt, rate, speed, far, big = prometheus.guns_of(s.kind, GUNS[s.spec["size"]])
             self.wait = 1.0 / rate
             self.energy -= 0.035
             aim = s.ahead
@@ -831,6 +838,9 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
                 if dot(unit(p), aim) > math.cos(math.radians(5.0)) and size(p) < far * 1.2:
                     aim = unit(p)
             wide = s.spec["long"] * 0.22
+            if self.seat == "starboard":
+                self.wait, n = prometheus.FLAK[1], 0
+                self._your_flak()
             for i in range(n):
                 x = (i - (n - 1) / 2) * wide / max(1, n - 1) * 2 if n > 1 else 0.0
                 at = ds.qturn(s.q, (x, -s.spec["long"] * 0.03, s.spec["long"] * 0.4))
@@ -876,7 +886,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
 
     def _turret(self, s, n, foes, side, by, at, k=1.0):
         """A ship's turrets: a few of them fire at whoever's nearest. Gives how long till the next."""
-        hurt, rate, speed, far, big = TURRET[s.spec["size"]]
+        hurt, rate, speed, far, big = prometheus.turrets_of(s.kind, TURRET[s.spec["size"]])
         near = []
         for m in foes:
             p = sub(self.rel(m.ship.at) if m is not self else ZERO, at)
@@ -1105,7 +1115,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         q = sub(self.rel(o.ship.at) if o is not self else ZERO, p)
         d = size(q)
         r = self.rng
-        hurt, rate, speed, far, big = GUNS[s.spec["size"]] if m.host < 0 else DRONE
+        hurt, rate, speed, far, big = prometheus.guns_of(m.kind, GUNS[s.spec["size"]]) if m.host < 0 else DRONE
         if spec[2] and m.wait <= 0 and d < far:
             aim = add(q, sub(o.ship.vel, s.vel), d / speed)
             if dot(unit(aim), s.ahead) > (0.985 if s.spec["size"] in "SM" else 0.95):
@@ -1681,6 +1691,8 @@ def finds(u, system):
     """What there is to come upon in a system: [Find], the same ones each time."""
     r = random.Random(f"finds-{u.seed}-{system}")
     s, out = u.systems[system], []
+    if s.inside:
+        return out
     for i in range(r.randrange(4, 8)):
         kind = r.choice(["wreck", "wreck", "beacon", "beacon", "lifeboat", "stone"])
         if r.random() < 0.6:

@@ -9918,7 +9918,8 @@ def test_awards():
         g["cups"] = cups()
         g["cups"].best("moon", 0)
         for n in range(1, 260):
-            if n <= 30 and awards._queue:                       # (still up for its picture, however slow the frames are)
+            # (still up for its picture, however slow the frames are)
+            if n <= 30 and awards._queue:
                 awards._queue[0][1] = min(awards._queue[0][1], 0.8)
             if n == 180:
                 seen["over"] = not awards._queue
@@ -10415,7 +10416,8 @@ def test_endless_sea_in_space():
         sc.auto = ("hold", None)
         other = universe.Craft(990, "freighter", "league", "Long Way", came)
         u.you.ships.append(other)
-        port = next(p for p in u.spots(came) if p.dock and not u.hostile("you", p.owner))
+        port = next(p for p in u.spots(came) if p.dock)
+        u.you.likes[port.owner] = 0.5  # (now and then a people minds that you've begun your own)
         other.at = ds.add(port.at, (0.0, 9000.0, 20000.0))
         game.asset = "ship", other.id
         game.open("Assets")
@@ -11715,6 +11717,217 @@ def test_endless_sea_base_of_a_colossus():
     for name in ("page", "up", "assets"):
         a = pngio.read_png(_endless_sea(f"base_{name}"))[:, :, :3].astype(float)
         check(f"endless sea: base {name} drawn", a.std() > 6.0, a.std())
+
+
+def test_endless_sea_hollow_world():
+    """Upon the Endless Sea: the world that rings is woken and gone into, built in, its lance fired, and moved."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import deepspace as ds, hollow
+        game = g["game"]
+        yield
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        u, sc = game.u, game.sc
+        for s in u.systems:
+            s.danger = 0.0
+        w, h = u.well(), u.hollow
+        seen["hidden"] = [n for n, _ in game._world_pages()], w.known
+        h["told"] = 2
+
+        def go(system, at, to):
+            u.you.system = u.ship.system = system
+            u.you.place = u.ship.place = ""
+            sc.docked = ""
+            sc.enter(system, at=at, ahead=ds.unit(ds.sub(to, at)))
+            game.pic.arrive(sc)
+            game.land, game.parked, game.mode = None, False, "fly"
+
+        go(w.system, ds.add(w.at, (400.0, 4200.0, -5200.0)), w.at)
+        for _ in range(3):
+            yield
+        seen["asleep"] = game._world_use(True), [n for n, _ in game._world_pages()]
+        yield from _made(game, 900)
+        game.open("World")
+        yield
+        yield "hol_asleep"
+        game.shut()
+        u.ship.cargo = {"energy": 300.0, "circuits": 60.0}
+        seen["ready"] = game._world_use(True)
+        game._ask()
+        yield
+        seen["woken"] = h["state"], u.ship.cargo
+        yield from _made(game, 900)
+        yield "hol_well"
+        # what it takes to finish the lance, and something to point it at
+        p = u._place(u.systems[u.within_id], "port", "Halfway Down", (9.0e5, 2.0e5, 1.0e5), "you", -1)
+        u._stores(p)
+        p.has["style"] = "league"
+        p.stock.update(hollow.LANCE)
+        seen["arm"] = u.arm_lance(), h["lance"] > 0
+        u.step(ds.DAY * 1.01)
+        seen["built"] = h["lance"]
+        p.stock["energy"] = hollow.CHARGE
+        o = u._place(u.system, "outpost", "Lantern Hold", ds.add(w.at, (9.0e4, 3.0e4, 5.0e4)), "reavers", -1)
+        u._stores(o)
+        game.open("World")
+        yield
+        game.aimed = "place", o.id
+        yield
+        yield "hol_awake"
+        seen["fired"] = game.fire_lance(("place", o.id)), o.kind, game.state
+        yield
+        seen["beam"] = len(game.pic.rays) > 3
+        # down the well
+        go(w.system, ds.add(w.at, (0.0, 1500.0, 0.0)), w.at)
+        for _ in range(400):
+            sc.ship.vel = (0.0, -500.0, 0.0)
+            game.frame_begin(1 / 30)
+            if u.you.system == u.within_id:
+                break
+        seen["in"] = u.you.system == u.within_id, sc.space.wall == hollow.WALL
+        yield from _made(game, 900)
+        yield "hol_in"
+        # as far as the ground lets you
+        go(u.within_id, (0.0, 0.0, hollow.WALL - 2.0e4), (0.0, 0.0, hollow.WALL))
+        for _ in range(60):
+            sc.ship.vel = (0.0, 0.0, 9.0e4)
+            game.frame_begin(1 / 30)
+        seen["wall"] = ds.size(sc.ship.at) < hollow.WALL
+        k = u._grey_ship(h["system"])
+        seen["said"] = [words for words, _ in game._world_lines()]
+        u.agents.pop(k.id)
+        to = next(s.id for s in u.systems if s.bodies and s.id != h["system"])
+        u._world_leaps(to)
+        for _ in range(3):
+            yield
+        seen["moved"] = w.system == to and u.you.system == u.within_id and u.system.gates == [to]
+        again = type(u).from_dict(json.loads(json.dumps(u.to_dict())))
+        seen["kept"] = again.hollow == u.hollow and again.systems[u.within_id].inside
+    _pictures("upon_the_endless_sea.py", play, "endless_sea", 6000, size=(640, 360))
+    check("endless sea: the world that rings is a secret at first", seen["hidden"] == ([], False), seen)
+    check("endless sea: its ring says what it lacks", "short of" in seen["asleep"][0] and
+          seen["asleep"][1] == ["World"],
+          seen)
+    check("endless sea: and opens for what it takes", seen["ready"] == "open the ring" and
+          seen["woken"] == ("awake", {}), seen)
+    check("endless sea: the lance is built, and fired", seen["arm"] == (True, True) and seen["built"] == 1.0 and
+          seen["fired"] == (True, "ruin", "play") and seen["beam"], seen)
+    check("endless sea: the way in is down the well", seen["in"] == (True, True), seen)
+    check("endless sea: there's ground at the end of it", seen["wall"], seen)
+    check("endless sea: the grey are announced", len(seen["said"]) == 1 and "grey" in seen["said"][0], seen)
+    check("endless sea: the whole world goes elsewhere, you in it", seen["moved"] and seen["kept"], seen)
+    for name in ("asleep", "well", "awake", "in"):
+        a = pngio.read_png(_endless_sea(f"hol_{name}"))[:, :, :3].astype(float)
+        check(f"endless sea: hollow {name} drawn", a.std() > 6.0, a.std())
+
+
+def test_endless_sea_prometheus():
+    """Upon the Endless Sea: beating the grey brings the Prometheus, an end that needn't be one, and all there is to do
+    aboard: her deck, her pocket, her guns and her captain's quarters."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import deepspace as ds, prometheus as P
+        from procibattle.universe import Craft
+        game = g["game"]
+        yield
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        u, sc = game.u, game.sc
+        for s in u.systems:
+            s.danger = 0.0
+        w, h = u.well(), u.hollow
+        u.you.system = u.ship.system = w.system
+        u.you.place = u.ship.place = ""
+        u.ship.cargo = {"energy": 300.0, "circuits": 60.0}
+        u.you.at = u.ship.at = ds.add(w.at, (400.0, 4200.0, -5200.0))
+        u.waken()
+        h["beaten"] = True
+        c = u._prize()
+        for i, kind in enumerate(("corvette", "fighter", "scout")):
+            o = Craft(900 + i, kind, "league", f"Ember {i}", c.system, order="aboard", aboard=c.id, home=c.id)
+            u.you.ships.append(o)
+            if i < 2:
+                seen[kind] = u.to_pad(o)
+        sc.docked = ""
+        sc.enter(w.system, at=ds.add(w.at, (400.0, 9000.0, -12000.0)), ahead=(0.0, 0.0, 1.0))
+        game.pic.arrive(sc)
+        game.land, game.parked, game.mode = None, False, "fly"
+        for _ in range(240):
+            yield
+            if game.finale:
+                break
+        her = next(m for m in sc.movers.values() if m.craft == c.id)
+        seen["met"] = c.order, ds.size(her.last) < 1500, game.state
+        yield from _made(game, 900)
+        yield "pro_end"
+        game._end_finale()
+        yield
+        seen["on"] = game.state, game.finale, bool(u.you.more["ended"])
+        sc.ship.at, sc.ship.vel = sc.space.move(her.ship.at, (0.0, 160.0, 0.0)), her.ship.vel
+        yield
+        yield
+        seen["over"] = game.go_over(c), u.ship is c, [o and o.kind for o in u.on_pads(c)]
+        yield from _made(game, 900)
+        out = next(o for o in u.you.ships if o.kind == "scout")
+        seen["pocket"] = u.pocket(c), sc.beam_out(out), u.pocket(c), out.aboard
+        game.open("Prometheus")
+        yield
+        yield
+        yield "pro_page"
+        game.shut()
+        seen["gun"] = game.man_gun("starboard"), sc.manned, bool(sc.seat)
+        yield
+        yield
+        game.trick()
+        seen["up"] = sc.manned
+        game._aboard()
+        for _ in range(200):
+            yield
+            if game.deck is not None:
+                break
+        yield from _made(game, 900)
+        d = game.deck
+        spots = {s.what: s for s in d.spots}
+        seen["spots"] = sorted(spots)
+        for name, at in (("deck", ((-4, 86), 20)), ("bar", ((-26, 8), 20)), ("home", ((21, 40), 130))):
+            d.at, d.yaw, d.pitch = at[0], math.radians(at[1]), -0.05
+            for _ in range(3):
+                yield
+            yield from _made(game, 900)
+            yield f"pro_{name}"
+            seen[name] = d.inn.where(*d.at).kind
+        game._flag_use(spots["gun port"])
+        yield
+        seen["seat"] = game.mode, sc.manned
+        game.trick()
+        yield
+        seen["back"] = game.mode, game.deck is d
+        small = u.on_pads(c)[1]
+        game.switch_to(small)
+        for _ in range(6):
+            yield
+        seen["off"] = u.ship is small, game.mode, u.on_pads(c)[1]
+        again = type(u).from_dict(json.loads(json.dumps(u.to_dict())))
+        seen["kept"] = again.prometheus().kind == P.KIND and again.you.more["ended"] == u.you.more["ended"]
+    _pictures("upon_the_endless_sea.py", play, "endless_sea", 8000, size=(640, 360))
+    check("endless sea: the Prometheus comes to whoever beat the grey", seen["met"] == ("follow", True, "menu"), seen)
+    check("endless sea: that's an end, but not the end", seen["on"] == ("play", None, True), seen)
+    check("endless sea: ships stand on her deck", seen["over"] == (True, True, ["corvette", "fighter", None]), seen)
+    check("endless sea: and are beamed out of her pocket", seen["pocket"] == ((1, 200), "", (0, 200), 0), seen)
+    check("endless sea: her guns are taken, and left", seen["gun"][0] and seen["gun"][1] and not seen["up"], seen)
+    check("endless sea: or taken on foot, and it's back to the room", seen["seat"][0] == "fly" and seen["seat"][1]
+          and seen["back"] == ("aboard", True), seen)
+    check("endless sea: she has a deck, a bar and quarters to walk about in", [seen[k] for k in (
+        "deck", "bar", "home")] == ["flightdeck", "embers", "home"] and {"gun port", "gun starboard"} <= set(
+            seen["spots"]), seen)
+    check("endless sea: a fighter's flown off her deck", seen["off"] == (True, "fly", None), seen)
+    check("endless sea: a save keeps her", seen["kept"], seen)
+    for name in ("end", "page", "deck", "bar", "home"):
+        a = pngio.read_png(_endless_sea(f"pro_{name}"))[:, :, :3].astype(float)
+        check(f"endless sea: Prometheus's {name} drawn", a.std() > 6.0, a.std())
 
 
 def test_endless_sea_radar():

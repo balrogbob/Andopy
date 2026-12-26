@@ -362,8 +362,8 @@ class Provers:
         return next((a for a in self.agents.values() if COLONY in a.wing), None)
 
     def _found_colony(self):
-        free = [s for s in self.systems if not s.owner] or [s for s in self.systems if s.id not in
-                                                           self.capital.values() and s.id != self.you.system]
+        free = [s for s in self.systems if not s.owner and not s.inside] or [
+            s for s in self.systems if s.id not in self.capital.values() and s.id != self.you.system and not s.inside]
         if not free:
             return None
         s = self.rng.choice(free)
@@ -424,6 +424,7 @@ class Provers:
                                 del c.cargo[g]
                         for g, n in gives.items():
                             c.cargo[g] = c.cargo.get(g, 0.0) + n * k
+        self._forge()
 
 
 class Gifts:
@@ -678,6 +679,7 @@ class Gifts:
 
     # ------------------------------------------------------------------ as time goes by
     def _gifts(self, dt):
+        self._pocket_step(dt)
         self.loud = max(0.0, self.loud - dt)
         self.stunned = max(0.0, self.stunned - dt)
         was, self.safe, self.caught, held = self.held, set(), set(), False
@@ -689,7 +691,7 @@ class Gifts:
         some = mine + [m.id for m in self.movers.values() if is_one(m.kind) and not m.empty and not m.ghost]
         for i in [i for i in self.gifts if i not in some]:
             del self.gifts[i]
-        if not mine or gift(self.u.ship.kind) != "gunner":
+        if not self.seat and (not mine or gift(self.u.ship.kind) != "gunner"):
             self.manned = False
         for i in some:
             if i and i not in self.movers:

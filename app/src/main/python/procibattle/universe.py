@@ -33,8 +33,8 @@ from dataclasses import asdict, dataclass, field
 
 from . import (arcology, bailing, boarding, colossus, crew, deepspace as ds, designing, emporium, fleets, founding,
                genome,
-               genomeships, holdings, lodgings, mechs, prototypes, realm, strongholds, workships)
-from . import cybernetics, features, raceways, robots
+               genomeships, hollow, holdings, lodgings, mechs, prototypes, realm, strongholds, workships)
+from . import cybernetics, features, prometheus, raceways, robots
 from .names import Names
 
 # what's bought and sold: name, usual price a tonne, and what sort of thing it is
@@ -77,7 +77,7 @@ for _g, _n in (("water", 14), ("biomass", 20), ("food", 12), ("metal", 10), ("fu
     LINES["line_" + _g] = ({"energy": max(1, round(_v * 0.10 / 30)), "manufacture": max(1, round(_v * 0.48 / 110))},
                            {_g: _n}, 45 + round(_v / 25))
 WORKS.update(LINES)
-ARMED = ("raid", "fleet", "patrol", "police", "mark")  # those that are out for a fight, or ready for one
+ARMED = ("raid", "fleet", "patrol", "police", "mark", "grey")  # those that are out for a fight, or ready for one
 MOST_LINES = 4  # to a factory
 FITS_OUT = ("plates", "arms", "circuits", "construction", "manufacture")  # what yards and citadels want
 WORK_PRICE.update({k: 120000 + 40 * round(sum(n * GOODS[g][1] for g, n in v[1].items())) for k, v in LINES.items()})
@@ -105,9 +105,12 @@ FACTIONS = {
     "you": dict(name="Your Own", style="league", people="human", names="grand", colour=(0.55, 0.95, 0.66), warlike=0.0,
                 trade=1.0, about="Whoever has thrown in their lot with you."),
     "reavers": dict(name="Reavers", style="patched", people="patched", names="hard", colour=(0.85, 0.3, 0.2),
-                    warlike=1.0, trade=0.0, about="Whoever has a gun, a hold to fill and no harbour that wants them.")
+                    warlike=1.0, trade=0.0, about="Whoever has a gun, a hold to fill and no harbour that wants them."),
+    "grey": dict(name="The Grey", style="engine", people="engine", names="hard", colour=(0.62, 0.66, 0.70),
+                 warlike=1.0, trade=0.0, about="Nobody who's met them has said much about it.")
 }
-PEOPLES = [f for f in FACTIONS if f not in ("you", "reavers")]
+NOBODYS = ("reavers", "grey")  # they've no homes, and no friends
+PEOPLES = [f for f in FACTIONS if f != "you" and f not in NOBODYS]
 # how they start out with each other
 FEELINGS = {("league", "combine"): 0.45, ("league", "aumbrel"): 0.35, ("league", "grown"): -0.15,
             ("league", "cut"): 0.05, ("league", "engine"): -0.55, ("combine", "aumbrel"): 0.2,
@@ -137,7 +140,8 @@ SHIPS = ds.Rows(SHIPS, lambda k: (prototypes if "!" in k else designing).row(k),
     "prospector": (46, 98000, 1, 0), "ore barge": (2600, 5200000, 0, 4), "strip miner": (9500, 21000000, 0, 10),
     "lighter": (74, 72000, 1, 0), "bulk hauler": (17000, 19000000, 0, 8), "wrecker": (30, 128000, 1, 0),
     "salvager": (260, 680000, 1, 2), "breaker": (1700, 8600000, 0, 6), "reclaimer": (4400, 27000000, 0, 14),
-    "pocket carrier": (70, 1150000, 2, 3)
+    "pocket carrier": (70, 1150000, 2, 3), "prometheus": (420, 95000000, 4, 12), "greyship": (1200, 90000000, 4, 16),
+                                                                                  "greydart": (0, 400000, 3, 0),
 })
 NOTHING = (0, 0, 0, 0)  # (somebody in a suit)
 BERTHS = {"carrier": 12, "supercarrier": 30}  # how many small ships travel aboard
@@ -179,18 +183,19 @@ MOST_SYSTEMS, MOST_WORLDS, MOST_STATIONS, MOST_TOWNS, MOST_MOONS = 40, 7, 8, 5, 
 # what a universe may be told of how it begins. A system, world or station by hand has these, and whatever is None or
 # "" is made up. You begin in the first system. A people's capital is a system of theirs that says it is, or else their
 # first. Links are pairs of systems with a gate between them. off: what this game does without (procibattle.features).
-# cyber: changes to cybernetics.SETTINGS.
+# cyber: changes to cybernetics.SETTINGS; hollow: to hollow.SETTINGS.
 PLAN = {
     "systems": None, "links": [], "money": 6000, "ships": ["shuttle"], "ship": "Second Wind", "fit": {}, "cargo": {},
     "pack": {}, "likes": {}, "wars": [], "politics": True, "danger": 1.0, "off": [],
-    "cyber": {}
+    "cyber": {}, "hollow": {}
 }
 SYSTEM = {
     "name": "", "at": [0.0, 0.0], "owner": "league", "star": "", "danger": None, "worlds": None, "stations": None,
     "belts": None, "capital": False
 }
-WORLD = {"name": "", "kind": "terran", "moons": [], "towns": [], "city": None}  # moons: their kinds; towns: their
-# names ("": any); city: a cyber city's (None: there's none)
+# moons: their kinds; towns: their
+WORLD = {"name": "", "kind": "terran", "moons": [], "towns": [], "city": None, "hollow": False}
+# names ("": any); city: a cyber city's (None: there's none); hollow: whether it's that one (procibattle.hollow)
 STATION = {"name": "", "kind": "port", "world": 0, "makes": []}  # world: which it goes round; makes: a factory's goods
 WERE = deepcopy(FACTIONS)  # (as they are without adjust)
 YOURS = deepcopy(FACTIONS["you"])  # (and yours, before you've named them: procibattle.realm)
@@ -233,7 +238,7 @@ def problems(plan):
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not a <= v <= b:
             out.append(f"{what} should be {a} to {b}")
 
-    out += features.problems(p["off"]) + cybernetics.problems(p["cyber"])
+    out += features.problems(p["off"]) + cybernetics.problems(p["cyber"]) + hollow.problems(p["hollow"])
     number("money", p["money"], 0, 10**10)
     number("danger", p["danger"], 0, 3)
     if not p["ships"]:
@@ -260,6 +265,8 @@ def problems(plan):
     n = len(p["systems"])
     if not 1 <= n <= MOST_SYSTEMS:
         return out + [f"there should be 1 to {MOST_SYSTEMS} systems"]
+    if sum(bool(w.get("hollow")) for s in p["systems"] for w in s.get("worlds") or ()) > 1:
+        out.append("only one world can be hollow")
     names = [s.get("name") for s in p["systems"] if s.get("name")]
     if len(set(names)) < len(names):
         out.append("two systems have the same name")
@@ -285,6 +292,10 @@ def problems(plan):
                 out.append(f"{at}: a world has at most {MOST_MOONS} moons and {MOST_TOWNS} towns")
             if (w["towns"] or w["city"] is not None) and "giant" in w["kind"]:
                 out.append(f"{at}: there's nothing to build a town on, on a giant")
+            if w["hollow"] and ("giant" in w["kind"] or w["moons"]):
+                out.append(f"{at}: the hollow world's a world to walk on, without moons")
+            if w["hollow"] and "hollow" in p["off"]:
+                out.append(f"{at}: it has the hollow world, and that's left out of this game")
             if w["city"] is not None and "cities" in p["off"]:
                 out.append(f"{at}: it has a cyber city, and they're left out of this game")
         for q in s["stations"] or ():
@@ -324,11 +335,15 @@ def layout(u):
     """A universe's systems and links, as a plan has them."""
     systems, links = [], set()
     for s in u.systems:
+        if s.inside:  # (it's made when the hollow world wakes)
+            continue
         worlds, which = [], {}
         for i, b in enumerate(s.bodies):
             if b["moon"] < 0:
                 which[i] = len(worlds)
                 worlds.append(dict(name=b["name"], kind=b["kind"], moons=[], towns=[], city=None))
+                if b.get("hollow"):
+                    worlds[-1]["hollow"] = True
             else:
                 which[i] = which[b["moon"]]
                 worlds[which[i]]["moons"].append(b["kind"])
@@ -349,7 +364,7 @@ def layout(u):
         systems.append(dict(name=s.name, at=[round(v, 3) for v in s.xy], owner=s.owner, star=s.star,
                             danger=round(s.danger, 2), worlds=worlds, stations=stations, belts=belts,
                             capital=u.capital.get(s.owner) == s.id))
-        links |= {(min(s.id, g), max(s.id, g)) for g in s.gates}
+        links |= {(min(s.id, g), max(s.id, g)) for g in s.gates if not u.systems[g].inside}
     return systems, [list(e) for e in sorted(links)]
 
 
@@ -431,9 +446,14 @@ class System:
     held: float = 0.0  # how long somebody's fleet has stood here unopposed
     by: str = ""
     taken: bool = False  # in a war
+    inside: bool = False  # it's the inside of a world (procibattle.hollow)
 
     def space(self):
         """Its deepspace.Space, the star first."""
+        if self.inside:
+            space = ds.Space([ds.Body(self.name, true=1.2e5, small=1.2e5, gravity=0.0, star=True)])
+            space.wall = hollow.WALL
+            return space
         out = [ds.Body(self.name, true=2.4e8, gravity=0.0, star=True)]
         for b in self.bodies:
             out.append(
@@ -502,6 +522,7 @@ class Craft:
     prize: bool = False  # claimed when nobody was in her: she fetches less
     left: list = field(default_factory=list)  # what was aboard her when you left her
     made: float = -1e9  # when she last built a drone
+    pad: int = 0  # which of the Prometheus's pads she's on, aboard her; 0: in the pocket (procibattle.prometheus)
     held = None  # the ship a suit of Genome Corp's has in its arms (procibattle.genomeships)
     know = {}  # what research has found out (You.tech: the universe sees to it)
     hurt_at: float = 0.0  # when one of Genome Corp's was last hurt, and what its hull was (procibattle.colossus)
@@ -530,7 +551,7 @@ class Craft:
     def bays(self):
         """How many drones she can carry."""
         n = BAYS[ds.spec_of(self.kind)["size"]] * (
-            3 if ds.base(self.kind) in BERTHS else 1)
+            3 if ds.base(self.kind) in BERTHS else 1) if self.kind != prometheus.KIND else prometheus.BAYS
         return prototypes.bays(self.kind, n) if "!" in self.kind else designing.bays(self.kind, n)
 
     @property
@@ -597,7 +618,8 @@ class You:
 class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                designing.Designers, prototypes.Provers, realm.Realms, holdings.Holdings, mechs.Machines,
                genomeships.Lineage, workships.Workers, strongholds.Founded, arcology.Arcologies, emporium.Emporia,
-               lodgings.Lodgings, cybernetics.Surgeons, robots.Robots, raceways.Racing, features.Switches):
+               lodgings.Lodgings, cybernetics.Surgeons, robots.Robots, raceways.Racing, features.Switches,
+               hollow.Hollows, prometheus.Flagship):
     """See the module doc. size: how many systems."""
     _watched = 0.0
     heard = None  # a game's own: called with whatever's noted, (kind, key, how many)
@@ -613,7 +635,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         for a in sides:
             for b in sides:
                 if a < b:
-                    v = -1.0 if "reavers" in (a, b) else FEELINGS.get((a, b), FEELINGS.get((b, a), 0.0))
+                    v = -1.0 if a in NOBODYS or b in NOBODYS else FEELINGS.get((a, b), FEELINGS.get((b, a), 0.0))
                     self.feel[f"{a}|{b}"] = v
         self._due = {"make": 0.0, "think": 0.0, "politics": 45.0, "crew": 0.0}
         self.purse = {f: 4.0e6 for f in PEOPLES}
@@ -633,7 +655,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         cybernetics.settings(self).update(plan["cyber"])
         for what in plan["off"]:
             self.turn(what, False)
-        self.you.likes.update({start: 0.15, "reavers": -1.0, "engine": -0.2 if start != "engine" else 0.15})
+        self.you.likes.update({start: 0.15, "reavers": -1.0, "grey": -1.0, "engine": -0.2 if start != "engine"
+                               else 0.15})
         for k, v in plan["likes"].items():
             self.you.likes[k] = float(v)
         self.you.money, self.next = float(plan["money"]), 1
@@ -665,6 +688,17 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
             self._agents(20.0)
             self.time += 20.0
             self._make(20.0)
+        if plan["systems"] is None:
+            if len(self.systems) >= 4:
+                self._hide_hollow()
+        else:
+            for s, h in zip(self.systems, plan["systems"]):
+                tops = [i for i, b in enumerate(s.bodies) if b["moon"] < 0]
+                for i, w in zip(tops, h.get("worlds") or ()):
+                    if w.get("hollow"):
+                        self._hide_hollow((s.id, i))
+        if self.hollow:
+            self.hollow["set"].update(plan["hollow"])
         self.news = [(self.time, "You have a ship, a berth and a little money.")]
 
     # ------------------------------------------------------------------ making it
@@ -990,7 +1024,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         return 1.0 if a == b else self.feel.get(f"{min(a, b)}|{max(a, b)}", 0.0)
 
     def _shift(self, a, b, d):
-        if a != b and "reavers" not in (a, b) and a in FACTIONS and b in FACTIONS:
+        if a != b and a in FACTIONS and b in FACTIONS and a not in NOBODYS and b not in NOBODYS:
             k = f"{min(a, b)}|{max(a, b)}"
             if k in self.feel:
                 self.feel[k] = clamp(self.feel[k] + d, -1.0, 1.0)
@@ -1003,8 +1037,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         if a == b:
             return False
         if "you" in (a, b):
-            return self.you.likes.get(b if a == "you" else a, 0.0) < FOE or self.at_war(a, b)
-        return "reavers" in (a, b) or self.at_war(a, b)
+            return self.you.likes.get(b if a == "you" else a, 0.0) < FOE or self.at_war(a, b) or "grey" in (a, b)
+        return a in NOBODYS or b in NOBODYS or self.at_war(a, b)
 
     def regard(self, f):
         """What a people thinks of you, -1 to 1 (your own think the world of you)."""
@@ -1031,7 +1065,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
 
     def liked(self, f, d):
         """A people's opinion of you changes; those they're at odds with see it the other way, a little."""
-        if f not in self.you.likes or f == "reavers":
+        if f not in self.you.likes or f in NOBODYS:
             return
         d *= 1.0 if d < 0 else 1.0 - 0.6 * max(0.0, self.you.likes[f])
         self.you.likes[f] = clamp(self.you.likes[f] + d, -1.0, 1.0)
@@ -1148,6 +1182,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                 self._docks_step(self._watched)
                 self._strongholds_step(self._watched)
                 self._arcology_step(self._watched)
+                self._hollow_step(self._watched)
                 self._regrow()
                 self._watched = 0.0
             for j in [j for j in self.you.jobs if j.get("until") and self.time > j["until"]]:
@@ -1216,6 +1251,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         """New ships, where there are fewer than there should be."""
         r = self.rng
         s = r.choice(self.systems)
+        if s.owner == "grey":
+            return
         here = [a for a in self.agents.values() if a.plan.get("home") == s.id]
         marks = [p for p in self.spots(s.id) if p.market]
         if s.owner and marks:
@@ -1512,7 +1549,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         if a.faction == "you":  # (they go where they're sent, and nowhere else)
             foes = []
         if foes and a.hull > 0.5:
-            goals = [s for s in self.systems if s.owner in foes and s.id not in self.capital.values()]
+            goals = [s for s in self.systems if s.owner in foes and s.id not in self.capital.values() and not s.inside]
             mine = [s for s in self.systems if s.owner == a.faction and s.by and s.by != a.faction]
             goals = mine or goals
             if goals:
@@ -1545,13 +1582,15 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                 foes = [b for b in who if self.hostile("you" if a.own else a.faction, "you" if b.own else b.faction)]
                 if foes:
                     b = min(foes, key=lambda b: b.strength())
-                    b.hull -= dt * armed[a.id] / max(0.3, b.strength() / max(0.05, b.hull)) / 60.0 / 4.0
+                    k = 1.0 if a.own else self.dents(b)
+                    b.hull -= dt * k * armed[a.id] / max(0.3, b.strength() / max(0.05, b.hull)) / 60.0 / 4.0
                     b.plan["hit"] = "you" if a.own else a.faction
             p = self.places[spot]
             if p.dock or p.kind == "town":  # the place's own guns
                 for b in who:
                     if self.hostile(p.owner, "you" if b.own else b.faction) and p.hull > 0.3:
-                        b.hull -= dt * (6.0 if p.kind != "citadel" else 60.0) * self.battery(p) / max(
+                        k = 1.0 if p.owner == "you" else self.dents(b)
+                        b.hull -= dt * k * (6.0 if p.kind != "citadel" else 60.0) * self.battery(p) / max(
                             0.3,
                             b.strength() / max(0.05, b.hull)) / 240.0
                         b.plan["hit"] = p.owner
@@ -1625,7 +1664,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
             else:
                 s.held, s.by = max(0.0, s.held - 60.0), s.by if s.held > 60 else ""
         for f, v in self.you.likes.items():  # old quarrels fade, down to a shrug
-            if f != "reavers" and v < -0.05:
+            if f not in NOBODYS and v < -0.05:
                 self.you.likes[f] = v + 0.002
 
     # ------------------------------------------------------------------ you: trade
@@ -1718,7 +1757,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         she's yours."""
         if any(c.kind == "marauder" for c in self.you.ships) or not self.allows("marauder"):
             return None
-        some = [p for p in self.places.values() if p.kind in ("port", "yard") and p.owner not in ("you", "reavers")]
+        some = [p for p in self.places.values() if p.kind in ("port", "yard") and p.owner not in ("you", *NOBODYS)]
         n = self.you.more.get("marauders", 0)  # (when she's lost, she turns up somewhere else)
         return min(some, key=lambda p: random.Random(f"marauder-{self.seed}-{n}-{p.id}").random(), default=None)
 
@@ -2298,6 +2337,9 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
             u._more_goods()
         if "cities" not in u.you.more and u.allows("cities") and u.grows and len(u.systems) >= 4:  # (from before)
             u._raise_cities()
+        u.you.likes.setdefault("grey", -1.0)
+        if u.grows and len(u.systems) >= 4:
+            u._hide_hollow()
         return u
 
     def _more_goods(self):

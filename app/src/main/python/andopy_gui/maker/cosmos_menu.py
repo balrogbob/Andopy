@@ -34,7 +34,7 @@ ANSWERS = {
 KINDS = {
     "outpost": "Outpost", "refinery": "Refinery", "port": "Port", "yard": "Shipyard", "citadel": "Citadel",
     "factory": "Factory", "town": "Town", "gate": "Gate", "belt": "Asteroids",
-    "site": "Being built", "ruin": "Ruin",
+    "site": "Being built", "ruin": "Ruin", "well": "Sealed ring", "razed": "Nothing left",
     "genome": "Genome station", "satellite": "Survey satellite", "mines": "Minefield", "platform": "Defence platform"
 }
 LARGE = {  # what a station's for, for whoever's building one
@@ -114,6 +114,9 @@ class Pages(Reign, Drafts, Assets):
 
     def menu(self, f):
         """The pages, in state "menu"."""
+        if self.finale is not None:
+            self._finale_page(f)
+            return
         u = self.u
         self.window(f, f"{self.where()}, {u.system.name}:  {credits(u.you.money)} credits###cosmos", 860)
         go = imgui.button("Back", (-1, 36))
@@ -139,7 +142,7 @@ class Pages(Reign, Drafts, Assets):
         if u.mechs or any(u.allows(k) for k in ("mechs", "giants", "armour", "genome")):
             pages.append(("Mechs", self.page_mechs))
         pages = self._city_pages() + pages + self._arc_pages() + self._base_pages()
-        pages += self._toil_pages()
+        pages += self._toil_pages() + self._world_pages() + self._flag_pages()
         pages += self._cyber_pages()
         pages = self._race_pages() if self.mode == "race" else pages + self._race_pages()
         if self.mode != "race":
@@ -1119,7 +1122,7 @@ class Pages(Reign, Drafts, Assets):
                 put(x, y, (3 if b.get("moon") else 5) * k, (150, 160, 170), "" if b.get("moon") else b["name"],
                     ("body", u.you.system, i))
             for p in u.spots():
-                if p.kind == "town":
+                if p.kind in ("town", "razed") or p.kind == "well" and not p.known:
                     continue
                 x, y = flat(p.at)
                 colour = tuple(int(255 * v) for v in FACTIONS[p.owner]["colour"]) if p.owner else (120, 135, 150)
@@ -1141,6 +1144,8 @@ class Pages(Reign, Drafts, Assets):
         if self.whole:
             return
         for p in sorted(u.spots(), key=lambda p: (p.kind == "belt", p.kind == "town", p.name)):
+            if p.kind == "razed" or p.kind == "well" and not p.known:
+                continue
             imgui.push_id("at" + p.id)
             name = f"Gate to {u.systems[p.to].name}" if p.kind == "gate" else p.name
             if imgui.selectable(

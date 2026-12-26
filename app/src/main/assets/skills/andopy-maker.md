@@ -912,13 +912,14 @@ st["voyages"].append(spec)
   `"@race"` (the nearest with racing), `"@people:league"`, or its name; `{place}` in the words becomes its name. Besides
   flying and gathering there are `tame`, `cave`, `dig`, `clear`, `craft`, `hire`, `research`, `claim`, `seize`, `built`,
   `mech`, `steal`, `raised`, `race`, `won_race`, `city`, `friend`, `augment`, `prototype`, `genome`, `rebuilt`, `realm`,
-  `annex`, `ally` and `stronghold`.
+  `annex`, `ally`, `stronghold`; `wake`, `lance`, `warp` and `beat_grey` for the hollow world; `prometheus` and `beam`.
 - `off`: what the voyage does without, names from `procibattle.features.FEATURES`: `["cities", "racing", "mechs"]`. It's
   then neither sold, met nor offered. A quiet story on one world wants most of them off; a new voyage has them all.
-  `cyber` changes `procibattle.cybernetics.SETTINGS`: `{"robots": 0.0, "trade": False}`.
+  `cyber` changes `procibattle.cybernetics.SETTINGS`: `{"robots": 0.0, "trade": False}`; `hollow` changes
+  `procibattle.hollow.SETTINGS`, in days (an hour each) but for `waves`: `{"grace": 1.0, "waves": 2}`.
 - `systems` (None: made from `seed`, `size` and `people`): rows of `universe.SYSTEM` (`name`, `at`, `owner`, `star`,
   `danger`, `capital`, `worlds`, `stations`, `belts`), worlds of `universe.WORLD` (`name`, `kind`, `moons`, `towns`, and
-  `city`: a cyber city's name, `""` for any, None for none),
+  `city`: a cyber city's name, `""` for any, None for none, and `hollow`: whether it's the hollow world, one at most),
   stations of `universe.STATION` (`name`, `kind`, `world`: which it goes round, `makes`: up to four goods of a
   `factory`; with every station said by hand, give what's needed a factory somewhere). What's None is made up. The first
   system is where you begin; `links` are the gates, as pairs, and every system has to be reached.
@@ -936,6 +937,8 @@ Scripts get `on_voyage(game, spec)`, `on_step(game, title)`, `on_dock(game, plac
 `on_research(game, tech)`, `on_race(game, kind)`, `on_race_won(game, league)`, `on_city(game, name)`, `on_friend(game)`,
 `on_arrested(game)`, `on_crime(game, people)`, `on_augment(game, slot)`, `on_borg(game, who)`, `on_prototype(game, kind)`,
 `on_genome(game, what)`, `on_realm(game)`, `on_annexed(game, system)`, `on_fell(game, system)`, `on_ally(game, people)`,
+`on_woken(game)`, `on_lance_built(game)`, `on_lance(game, what)`, `on_warp(game, system)`, `on_grey(game, wave)`,
+`on_world_lost(game)`, `on_world_retaken(game)`, `on_grey_beaten(game)`, `on_prize(game)`, `on_beam(game, kind)`,
 and `on_note(game, what, which)` for whatever the universe notes. `game.allow("racing", False)` leaves a feature out from
 then on. `game.u` is the Universe (`game.u.you` the player);
 `game.speak(who, words)` has somebody speak, `game.tell(text)` puts a line in the news, `game.pay(credits, why)` pays,
@@ -997,6 +1000,19 @@ hand's `make` is `""`, `"robot"`, `"cyborg"` (worth ten marines) or `"borg"` (tw
 turn on its ship, and `game.u.impostor(p)` says whether there's something at a far-off place that isn't a person.
 `game.u.you.more["cyber"]` holds the settings: `on`, `trade` (a borg's price), `chance`, `robots`, `rogue`, `impostor`,
 `loiter`.
+
+The hollow world (`procibattle.hollow`): `game.u.hollow` is what's known of it (`state`: `"asleep"`, `"awake"`, or `"grey"`
+when they've taken it), `game.u.well()` the way in, over its pole, and `game.u.waken()` opens it, with 300 t of energy
+modules and 60 t of circuits in ships that are there. `game.u.within_id` is the system inside it, where stations are built
+as anywhere; `game.u.raise_base(ship, way)` puts a base on its ground, `game.u.arm_lance()` begins the lance out of what
+the stations inside have, `game.u.lance_targets()` and `game.u.fire(what)` use it, and a Genome station inside takes the
+whole world along when it leaps. `game.u.greys()` are the wings that come for it.
+
+The Prometheus (`procibattle.prometheus`) is yours when they're beaten, unless `"prometheus"` is in `off`:
+`game.u.prometheus()` is her Craft or None, `game.u.pocket(c)` how full her pocket is (a small ship takes 1 of 200, a medium
+one 10), `game.u.on_pads(c)` who stands on her deck, `game.u.to_pad(o)` and `game.u.to_pocket(o)` move one between them, and
+`game.u.beam(p, o)` sends a ship from a Genome station `p` with a `"gate"` module into her pocket, wherever she is. An end
+screen says it's over, with a way on.
 
 Racing (`procibattle.raceways`): `game.u.raceways(place)` are the courses raced from there, and
 `game.enter_race(way, league)` takes the player to one (league 0, 1 or 2, or None against the clock) and back afterwards.

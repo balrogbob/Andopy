@@ -25,9 +25,10 @@ MACHINES = ("turret", "factory", "yard", "skunkworks", "drive", "solar", "water"
 SHORT = {"walkway": "", "concourse": "Hall", "turbolift": "Lift", "mall": "Mall", "hab": "Hab", "garden": "Gdn",
          "lounge": "Bar", "clinic": "Med", "gallery": "View", "stores": "Str", "barracks": "Brk", "solar": "Solar",
          "water": "Water", "turret": "Gun", "shield": "Shld", "factory": "Factory", "skunkworks": "Skunkworks",
-         "yard": "Shipyard", "drive": "Drive"}
+         "yard": "Shipyard", "drive": "Drive", "gate": "Gate"}
 HUES = {"solar": (70, 110, 190), "water": (70, 150, 190), "turret": (190, 80, 70), "shield": (120, 110, 220),
         "factory": (180, 130, 60), "skunkworks": (150, 90, 160), "yard": (170, 150, 80), "drive": (210, 80, 140),
+        "gate": (230, 140, 60),
         "garden": (80, 150, 80), "turbolift": (220, 110, 140), "barracks": (140, 90, 80)}
 
 
@@ -202,16 +203,16 @@ class Arcology:
 
     def _arc_home(self, game, B, eye):
         """For _inside: the furniture, and what you're about to put down."""
-        p = game.arc_here()
-        if p is None or game.arc_level or not p.has.get("home"):
+        home, rooms, _ = game._home_at()
+        if home is None or game.home_here() is not None:  # (a city's are _city_home's)
             return
         hues = list(homes.COLOURS.values())
         x, _, z = eye
-        x0, z0 = looks.home_rooms()[0][:2]
+        x0, z0 = rooms[0][:2]
         if math.hypot(x - x0 - 12, z - z0 - 9) > 60:
             return
         carried = game.placing
-        for i, (kind, x, z, turn, hue) in enumerate(p.has["home"]["things"]):
+        for i, (kind, x, z, turn, hue) in enumerate(home["things"]):
             if carried and carried["i"] == i:
                 continue
             m = self.store.get(("furniture", kind, hues[hue % len(hues)]), 2.0)
@@ -268,7 +269,7 @@ class Warden:
         """Each frame on one of its decks: a module's finished, and there's more of it."""
         p = self.arc_here()
         if p is None:
-            self.placing = self.placing if self.home_here() is not None else None
+            self.placing = self.placing if self._home_at()[0] is not None else None
             return
         m, d = self._arc_floor(p, self.arc_level), self.deck
         if m is None or d.inn is m.interior:
@@ -291,6 +292,10 @@ class Warden:
         if self.home_here() is not None:  # (in a city)
             what = self.door.what
             return self.home_here(), cityrooms.home_rooms(what, self.level), cityrooms.home_clear(what, self.level)
+        if self.flag_here():
+            from andopy_gui.maker import cosmos_prometheus
+            from procibattle.hifi import flagship
+            return cosmos_prometheus.quarters(self.u), flagship.home_rooms(), flagship.home_clear()
         p = self.arc_here()
         yours = p is not None and p.owner == "you" and not self.arc_level
         return p.has["home"] if yours else None, looks.home_rooms(), looks.home_clear()
@@ -298,7 +303,7 @@ class Warden:
     def _arc_words(self, t):
         """What's by you, for the prompt, or None if it's none of this."""
         if t == "home":
-            return "see to the apartment"
+            return "see to your quarters" if self.flag_here() else "see to the apartment"
         if self.arc_here() is None:
             return None
         what = getattr(t, "what", "")
@@ -421,7 +426,7 @@ class Warden:
                                                                                       'VIEW')}: never mind", why
 
     def page_home(self, f):
-        self._home_things(self.arc_here().has["home"])
+        self._home_things(self._home_at()[0])
 
     def _home_things(self, home):
         """What there is to do to a home of yours: its paint, and what's in it."""
@@ -487,9 +492,9 @@ class Warden:
     def _arc_pages(self):
         out = [("Station", self.page_station)] if any(ours(p) and p.owner == "you"
                                                       for p in self.u.places.values()) else []
+        if (self.arc_here() is not None or self.flag_here()) and self._arc_near():
+            out.insert(0, ("Home", self.page_home))
         if self.arc_here() is not None:
-            if self._arc_near():
-                out.insert(0, ("Home", self.page_home))
             if getattr(self.near, "what", "") == "lift":
                 out.insert(0, ("Lift", self.page_lift))
         return out
@@ -544,6 +549,9 @@ class Warden:
         self._arc_stock(p)
         if u.has_module(p, "drive"):
             self._arc_drive(p)
+        if u.has_module(p, "gate"):
+            from andopy_gui.maker.cosmos_menu import big, off
+            self._gate_of(p, off, big)
         self._arc_grid(f, p, k)
         if u.most_lines(p) and imgui.collapsing_header("What the factories make", imgui.TreeNodeFlags_.default_open):
             self._lines_of(p)
@@ -776,9 +784,8 @@ class Warden:
             return
         big(f"{p.name}, adrift in {u.systems[p.system].name}")
         imgui.text_wrapped("A construction ship can put her right (Build, when you're by her): she'd do three quarters "
-                           "of what she was made for, and never leave. Or a yard of yours can take her to"
-                            "pieces to see "
-                           "how it's done, and then you can build new ones.")
+                           "of what she was made for, and never leave. Or a yard of yours can take her to "
+                           "pieces to see how it's done, and then you can build new ones.")
         if imgui.button("Set a course###karyon"):
             self.set_course(("place", p.id))
         why = u.may_unravel(p)

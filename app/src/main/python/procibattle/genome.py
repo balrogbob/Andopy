@@ -40,12 +40,13 @@ REACH = 2400.0  # as far along the ground as the beam matters
 CLUES = 4
 SHIPS = ("chimera", "spacecar")  # their classes of ship, besides those of procibattle.genomeships
 MARK = "!genome"
+LASTING = ("prometheus", )  # somebody else's, that can't be either (procibattle.prometheus)
 CORE = 0.02  # what's left of a hull that can't be destroyed
 
 
 def is_ship(kind):
-    """Whether a class of ship is one of theirs."""
-    return kind in SHIPS or isinstance(kind, str) and kind.endswith(MARK)
+    """Whether a class of ship is one of theirs, or can't be destroyed any more than theirs can."""
+    return kind in SHIPS or kind in LASTING or isinstance(kind, str) and kind.endswith(MARK)
 
 
 def laid(c):

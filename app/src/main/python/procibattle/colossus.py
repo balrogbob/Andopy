@@ -17,7 +17,7 @@ import random
 from types import SimpleNamespace
 
 from . import deepspace as ds
-from . import genome, genomeships, spacecar, workships
+from . import genome, genomeships, prometheus, spacecar, workships
 
 add, sub, mul, dot, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.unit, ds.size
 ZERO = (0.0, 0.0, 0.0)
@@ -82,7 +82,14 @@ class Giants:
 
     def clamped_on(self, c):
         """Those of your ships that hang outside another."""
+        if c.kind == prometheus.KIND:
+            return [o for o in self.on_pads(c) if o is not None]
         return self.aboard(c) if ds.base(c.kind) in CLAMPS else self.outside(c)
+
+    def clamp_of(self, c, o):
+        """Which of its places (for hold_of) one of those is in, or -1."""
+        held = self.clamped_on(c)
+        return -1 if o not in held else o.pad - 1 if c.kind == prometheus.KIND else held.index(o)
 
     def _clamps(self, c, host):
         """For fits(): whether a ship can be held by another outside; None: it isn't that sort."""
@@ -277,12 +284,16 @@ def hold_of(kind, i=0):
         return workships.hold_of(i)
     if genomeships.is_one(kind):
         return genomeships.hold_of(kind, i)
+    if kind == prometheus.KIND:
+        return prometheus.hold_of(i)
     return ZERO, (1.0, 0.0, 0.0, 0.0)
 
 
 def clear_of(kind, i=0):
     """And where it is once it's been let go of, and has room to turn."""
     p = hold_of(kind, i)[0]
+    if kind == prometheus.KIND:
+        return (p[0], p[1] + 70.0, p[2])
     if genomeships.suit(kind):
         return (p[0], p[1] * 4.5, p[2])
     if genomeships.is_one(kind) or kind == workships.POCKET:

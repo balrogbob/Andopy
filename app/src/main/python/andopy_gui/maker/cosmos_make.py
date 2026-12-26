@@ -91,6 +91,9 @@ def build(key):
         return hulls.make(*a)
     if what == "aboard":
         return habitat.aboard(hulls.make(*a, 0, 0.2))
+    if what == "cabin":  # (the captain's, aboard the Prometheus: its walls and floor)
+        from procibattle.hifi import flagship
+        return flagship.cabin(*a)
     if what == "station":
         s = stations.make(*a)
         if a[3] >= 1.0:

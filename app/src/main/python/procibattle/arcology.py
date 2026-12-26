@@ -29,7 +29,7 @@ import random
 from dataclasses import dataclass
 
 from . import deepspace as ds
-from . import homes
+from . import hollow, homes
 
 KIND = "genome"
 NAME = "the Karyon"
@@ -82,6 +82,8 @@ _ROWS = {
                    "Takes ships apart to find out how they're made, "
                    "and sends drones to look into capital ships"),
     "yard": (5, 1, 1, 7, False, 420, 240, 90, 140, 1, "Shipyard", "Builds any ship you've a design for"),
+    "gate": (3, 1, 1, 3, False, 160, 240, 130, 90, 1, "Dimension gate",
+             "Sends ships from her docks to the pocket of the Prometheus, wherever she is, and has them back"),
     "drive": (3, 1, 1, 5, False, 380, 420, 220, 180, 1, "Whitehole drive", "Takes the whole station to another system"),
 }
 MODULES = {k: dict(zip(("wide", "down", "up", "long", "walk", "construction", "manufacture", "energy", "time", "most",
@@ -499,7 +501,8 @@ class Arcologies:
     # ------------------------------------------------------------------ the drive
     def leap_cost(self, p, system):
         way = self.route(p.system, system) or range(12)
-        return round(LEAP[0] + LEAP[1] * (len(way) - 1))
+        k = hollow.LEAPS if self.systems[p.system].inside else 1.0  # (a whole world with her)
+        return round(k * (LEAP[0] + LEAP[1] * (len(way) - 1)))
 
     def may_leap(self, p, system):
         """Why the station can't go to another system, or ""."""
@@ -515,7 +518,10 @@ class Arcologies:
             return "Nobody's been there"
         if any(not m.done for m in self.modules(p)):
             return "Not while there's building going on"
-        if why := self.no_room(system):
+        if self.systems[p.system].inside:
+            if why := self.may_leap_world(p, system):
+                return why
+        elif why := self.no_room(system):
             return why
         n = self.leap_cost(p, system)
         return f"It takes {n} t of energy modules" if p.stock.get("energy", 0.0) < n else ""
@@ -535,6 +541,10 @@ class Arcologies:
         if left > 0:
             return
         del p.has["leap"]
+        if self.systems[p.system].inside:
+            if why := self.may_leap_world(p, to):
+                return self.say(f"{p.name}: the drive's run down. {why}.")
+            return self._world_leaps(to)
         old, new = self.systems[p.system], self.systems[to]
         at = self._berth_for(new) if new.bodies else ds.add(self.spots(to)[0].at, (0.0, 3.0e6, 2.0e6))
         if at is None:
@@ -600,6 +610,7 @@ class Batteries:
 
 class _Mount:
     """What a turret stands on."""
+    kind = ""
     vel = (0.0, 0.0, 0.0)
 
     def __init__(self, q, stray):

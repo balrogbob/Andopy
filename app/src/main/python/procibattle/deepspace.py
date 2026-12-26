@@ -224,6 +224,8 @@ class Body:
 class Space:
     """The chart: the bodies, and what a metre is at each place."""
 
+    wall = 0.0  # inside a world: how far from the middle its ground is, all round (procibattle.hollow)
+
     def __init__(self, bodies=()):
         self.bodies, self._asked = list(bodies), (None, None)
         for b in self.bodies:  # none reaches into another's growing
@@ -407,7 +409,15 @@ UNIQUE = {
     "reclaimer": dict(size="XL", mass=4.8e5, long=820, push=(4.8, 3.4, 3.2), agile=0.045, turn=0.07, fast=120,
                       boost=1.3, stride=1.8e6, lands=False, hull=150000, shield=52000),
     "pocket carrier": dict(size="M", mass=640, long=92, push=(27, 20, 18), agile=0.85, turn=0.6, fast=250, boost=1.9,
-                           stride=2.6e6, lands=False, hull=3400, shield=3000)
+                           stride=2.6e6, lands=False, hull=3400, shield=3000),
+    # the one the grey had to be beaten for (procibattle.prometheus): as big as a frigate, and flies like a corvette
+    "prometheus": dict(size="L", mass=1.1e4, long=230, push=(30, 21, 18), agile=1.0, turn=0.62, fast=290, boost=2.0,
+                       stride=3.6e6, lands=False, hull=24000, shield=52000),
+    # and the grey's two (procibattle.hollow)
+    "greyship": dict(size="XL", mass=2.6e5, long=560, push=(11, 7, 6), agile=0.12, turn=0.16, fast=210, boost=1.6,
+                     stride=2.8e6, lands=False, hull=76000, shield=64000),
+    "greydart": dict(size="S", mass=15, long=13, push=(66, 48, 42), agile=5.2, turn=2.2, fast=440, boost=2.3,
+                     stride=2.6e6, lands=False, hull=300, shield=280)
 }
 CLASSES = Rows(CLASSES, _own, UNIQUE)
 
@@ -512,7 +522,11 @@ class Ship:
             return 0.0, "Too low"
         if self.below is not None:  # (it slows as the ground comes up, whatever the ground does)
             return min(self.spec["stride"], max(150.0, (self.height - self.below - LOW * 0.6) / LEAN)), ""
-        return min(self.spec["stride"], max(2000.0, (self.height - low * 0.9) / LEAN)), ""
+        room = self.height - low * 0.9
+        if self.space.wall:
+            out = dot(self.ahead, unit(self.at))
+            room = min(room, self.space.wall - size(self.at)) if out > 0 else room
+        return min(self.spec["stride"], max(2000.0, room / LEAN)), ""
 
     def step(self, dt, thrust=(0.0, 0.0, 0.0), turn=(0.0, 0.0, 0.0), boost=False, stride=False, pace=None, busy=False,
              carry=True):

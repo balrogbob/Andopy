@@ -320,7 +320,8 @@ class Interior:
                 s.boxes([((a + b) / 2, y0, 0.08), ((a + b) / 2, y1, 0.05)], [(b - a, 0.10, 0.34), (b - a, 0.12, 0.22)],
                         k["trim"], 0.02)
                 continue
-            s.quads([[(a, low, 0), (b, low, 0), (b, h, 0), (a, h, 0)]], k["dark"], 0.6)
+            # (a little behind the panels' backs, for whoever looks at it from outside)
+            s.quads([[(a, low, -0.015), (b, low, -0.015), (b, h, -0.015), (a, h, -0.015)]], k["dark"], 0.6)
             n = max(1, round((b - a) / 1.7))
             cell = (b - a) / n
             rows = [(0.16, h * 0.36), (h * 0.36 + 0.05, h * 0.78),

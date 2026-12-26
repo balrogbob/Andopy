@@ -183,7 +183,7 @@ class Raids:
     def boardable(self, m):
         """Why your marines can't go over to a mover yet, "" if they can, or None if there's nothing to be had there."""
         if m is None or m.craft or m.empty or m.host >= 0 or m.side == "you" or m.spec["size"] == "S" or \
-                self.suited or not self.u.allows("boarding"):
+                self.suited or not self.u.allows("boarding") or m.side == "grey":  # (there's no way into theirs)
             return None
         if self.raid is not None:
             return "They're at it already" if self.raid.id == m.id else "The marines are busy elsewhere"

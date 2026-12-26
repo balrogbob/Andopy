@@ -322,6 +322,8 @@ class Bails:
         if m.nerve or m.craft or m.host >= 0 or m.hull > m.spec["hull"] * NERVE:
             return False
         m.nerve = True
+        if m.side == "grey":
+            return False
         if self.rng.random() >= BAILS[m.spec["size"]] * (2.5 if prototypes.is_one(m.kind) else 1.0) or m.ghost:
             return False
         self.abandon(m)

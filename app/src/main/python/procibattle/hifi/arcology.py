@@ -391,6 +391,37 @@ def _shield(s):
         s.light(tuple(o + (0, e * 47, 0)), s.look["glow"], 0.9, r=0.8)
 
 
+def _gate(s):
+    """A ring that ships go into and don't come out of behind: where they've gone is somebody else's pocket."""
+    _neck_in(s)
+    b, o = s.body, np.array([0.0, 0.0, -56.0])
+    a = np.linspace(0, 2 * math.pi, 97)
+    ring = np.stack([np.sin(a), np.cos(a), np.zeros(97)], -1)
+    for r, k, look, dz in ((44.0, 3.4, "main", 0.0), (40.4, 0.7, None, 0.0), (44.0, 1.0, "metal", 4.4),
+                           (44.0, 1.0, "metal", -4.4), (48.2, 0.9, "second", 0.0)):
+        b.tube(ring * r + o + (0, 0, dz), k, s.shine if look is None else s.of(look), 14)
+    for i in range(12):
+        t = 30.0 * i
+        m = place(tuple(o)) @ place(roll=-t)
+        b.box((9.0, 9.0, 11.0), s.of("second" if i % 2 else "main", "composite"), 1.0, (0, 44.4, 0), (0.75, 0.8),
+              matrix=m)
+        b.box((3.4, 0.4, 7.0), s.shine, 0.0, (0, 49.1, 0), matrix=m)
+        b.box((2.2, 3.0, 2.2), s.of("metal"), 0.3, (0, 39.4, 0), (0.4, 0.4), matrix=m)
+    for x in (-1, 1):  # what holds it
+        b.tube([(x * 4, LOW + 1.0, 6), (x * 26, -14, -6), (x * 40, -16, -34), (x * 42, -15, -52)], [2.6, 3.0, 3.0, 3.6],
+               s.of("main"), 18)
+        b.tube([(x * 3, LOW + 5.0, 4), (x * 15, 20, -10), (x * 24, 34, -36), (x * 24, 37.4, -52)], [1.8, 2.2, 2.2, 2.6],
+               s.of("second", "composite"), 16)
+    for i in range(7):  # and what feeds it
+        z = -4.0 - 6.0 * i
+        b.lathe([(3.0 - 0.1 * i, -1.6), (4.0 - 0.1 * i, -0.8), (4.0 - 0.1 * i, 0.8), (3.0 - 0.1 * i, 1.6)],
+                s.of("metal"), 28, place((0, -30, z), pitch=90))
+    b.tube([(0, LOW - 2, 6), (0, -28, 2), (0, -30, -6), (0, -30, -44), (0, -40, -52)], 2.6, s.of("dark", "metal"), 16)
+    for t in (0, 90, 180, 270):
+        c = math.radians(t)
+        s.light(tuple(o + (math.sin(c) * 51, math.cos(c) * 51, 0)), s.look["glow"], 0.9, r=0.8)
+
+
 def _factory(s, look):
     _neck_in(s)
     b, rng = s.body, s.rng
@@ -564,7 +595,7 @@ def _drive(s):
 
 
 _MACHINES = {"solar": _solar, "water": _water, "turret": _turret_module, "shield": _shield, "skunkworks": _skunkworks,
-             "yard": _yard, "drive": _drive}
+             "yard": _yard, "drive": _drive, "gate": _gate}
 _made = {}
 
 

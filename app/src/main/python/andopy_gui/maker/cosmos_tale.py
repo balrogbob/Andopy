@@ -25,6 +25,10 @@ A stage: {"title", "text", "who", "say", "goal": (what, which, how many), "pay",
     city, friend  ""         a cyber city, and somebody in one    augment  "" or a slot    have a machine put in you
     prototype, rebuilt, realm, stronghold  ""         genome  "", "mech", "ship", "car" or "station"
     annex  "" or a system    take it for your people  ally  "" or a people
+    wake, warp  ""           the hollow world, or take it somewhere      lance  "", "ship" or "place"    fire it at one
+    beat_grey  ""            see off all of those who come for it
+    prometheus  ""           be given the ship there is for that
+    beam       "" or a class  beam ships of yours into her, or out
 
 (Whatever procibattle.universe notes can be asked for: its Universe.note.)
 
@@ -39,7 +43,8 @@ from procibattle.universe import FACTIONS, GOODS
 WHAT = ("leave", "visit", "scan", "kill", "find", "mine", "gather", "lore", "landmark", "system", "ship", "work",
         "foes", "build", "bring", "clear", "craft", "tame", "cave", "dig", "hire", "research", "claim", "seize",
         "built", "mech", "steal", "raised", "race", "won_race", "city", "friend", "augment", "prototype", "genome",
-        "rebuilt", "realm", "annex", "ally", "stronghold")
+        "rebuilt", "realm", "annex", "ally", "stronghold", "wake", "lance", "warp", "beat_grey", "prometheus",
+        "beam")
 
 MERIDIAN = {
     "starts": {
@@ -220,6 +225,8 @@ class Tale:
             far = far or [s.id for s in u.systems if len(u.route(u.you.system, s.id) or ()) == 4]
             far = far or u.system.gates or [u.you.system]
             return str(far[u.seed % len(far)]), u.systems[far[u.seed % len(far)]].name, {}
+        if what == "wake" and u.hollow:  # (whoever asks for it says where it is)
+            u.hollow["told"], u.well().known = 3, True
         if what == "annex" and which and not which.isdigit():
             return next((str(s.id) for s in u.systems if s.name == which), ""), which, {}
         return which, "", {}

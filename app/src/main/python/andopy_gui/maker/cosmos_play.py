@@ -25,7 +25,10 @@ on_claimed(game, kind) for a ship that was somebody's, on_seized(game, kind) and
 on_hired(game, job), on_research(game, tech), on_race(game, kind) and on_race_won(game, league), on_city(game, name),
 on_friend(game), on_arrested(game), on_crime(game, people), on_augment(game, slot), on_borg(game, who),
 on_prototype(game, kind), on_genome(game, what), on_realm(game), on_annexed(game, system), on_fell(game, system) and
-on_ally(game, people). Whatever else procibattle.universe notes comes to on_note(game, what, which), as all of these
+on_ally(game, people). Of the hollow world: on_woken(game), on_lance_built(game), on_lance(game, "ship" or "place"),
+on_warp(game, system), on_grey(game, wave) as they come, on_world_lost(game), on_world_retaken(game),
+on_grey_beaten(game), then on_prize(game) as the Prometheus is yours, and on_beam(game, class) as she beams a ship.
+Whatever else procibattle.universe notes comes to on_note(game, what, which), as all of these
 do. game.allow("racing", False) leaves a feature out from then on, and game.allow("racing") puts it back.
 """
 from andopy_gui import _platform, imgui, rumble
@@ -42,9 +45,14 @@ NOTES = {
     "built": "on_built", "hire": "on_hired", "research": "on_research", "race": "on_race", "won_race": "on_race_won",
     "city": "on_city", "friend": "on_friend", "arrested": "on_arrested", "crime": "on_crime", "augment": "on_augment",
     "convert": "on_borg", "prototype": "on_prototype", "genome": "on_genome", "realm": "on_realm",
-    "annex": "on_annexed", "fell": "on_fell", "ally": "on_ally"
+    "annex": "on_annexed", "fell": "on_fell", "ally": "on_ally",
+    "wake": "on_woken", "armed": "on_lance_built", "lance": "on_lance", "warp": "on_warp", "grey_came": "on_grey",
+    "lost_hollow": "on_world_lost", "retook": "on_world_retaken", "beat_grey": "on_grey_beaten",
+    "prometheus": "on_prize", "beam": "on_beam"
 }  # what the universe notes: whose hook it is
-PLAIN = {"on_tamed", "on_cave", "on_dug", "on_cleared", "on_friend", "on_arrested", "on_realm"}  # (told no more)
+PLAIN = {"on_tamed", "on_cave", "on_dug", "on_cleared", "on_friend", "on_arrested", "on_realm",
+         # (told no more)
+         "on_woken", "on_lance_built", "on_world_lost", "on_world_retaken", "on_grey_beaten", "on_prize"}
 CUPS = {"job", "find", "site", "species", "lore", "scan", "mine", "work", "tale"}  # for achievements of "quest"
 CUPS_NOTED = set(NOTES)  # (and all of these)
 
@@ -206,7 +214,7 @@ class Voyages(stages.Stages):
         u, call = self.u, self.scripts.call
         for what, which in some:
             which = str(which)
-            if what in ("annex", "fell"):
+            if what in ("annex", "fell", "warp"):
                 which = u.systems[int(which)].name if which.isdigit() else which
             elif which in u.places:
                 which = u.places[which].name

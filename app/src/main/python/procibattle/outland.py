@@ -349,7 +349,8 @@ def species_of(u, system, body):
     climate = CLIMATE.get(b["kind"])
     if climate is None:
         return []
-    r = random.Random(f"species-{u.seed}-{b['seed']}-{body}")
+    on = "hollow" if b.get("hollow") else body
+    r = random.Random(f"species-{u.seed}-{b['seed']}-{on}")
     names = Names(r.randrange(1 << 30), "frost")
     plans = ["runner", "brute", "hopper", "strider", "crawler", "flyer", "floater"]
     r.shuffle(plans)
@@ -359,7 +360,7 @@ def species_of(u, system, body):
         bold = max(0.0, min(1.0, bold + r.uniform(-0.2, 0.3)))
         herd = {"brute": 2, "strider": 3, "crawler": 5, "floater": 3}.get(plan, 6)
         out.append(
-            Species(f"{system}:{body}:{i}", names.word(), plan, r.randrange(1, 9),
+            Species(f"{system}:{body}:{i}" if on == body else f"hollow:{i}", names.word(), plan, r.randrange(1, 9),
                     round(tall * r.uniform(0.75, 1.4), 2), bold, max(1, herd + r.randrange(-1, 3)), climate,
                     r.random() < 0.3))
     return out
@@ -377,7 +378,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         self.R, self.sea = float(self.ground.R), self.ground.sea
         self.gravity = self.info["gravity"]
         self.f = foot(u)
-        self.key = f"{self.system}:{body}"
+        self.key = f"{self.system}:{body}" if not self.info.get("hollow") else "hollow"  # (it may go elsewhere)
         self.rng = random.Random(f"land-{u.seed}-{self.key}-{u.time}")
         self.species = species_of(u, self.system, body)
         self.tiles, self.mobs, self.nodes, self.things, self.sites = {}, {}, {}, {}, {}
@@ -1494,7 +1495,8 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             u.you.money += money
             u.you.found.append(t.key)
             self.events.append(("lore", t.kind, r.choice(LORE[t.kind]), money))
-            if random.Random(f"clue-{u.seed}-{t.key}").random() < 0.35 and (told := u.genome_clue()):
+            k = random.Random(f"clue-{u.seed}-{t.key}").random()
+            if k < 0.35 and (told := u.genome_clue()) or k > 0.75 and (told := u.hollow_clue()):
                 self.events.append(("clue", told))
         elif t.kind == "lost":
             if not (spend(u, {"medkit": 1}) or spend(u, {"meal": 1})):
@@ -2494,7 +2496,8 @@ CHAT = {
     ], "you": [
         "Good to see you about, Captain.", "Better than the last lot, if you ask me.",
         "Is it true we're getting new water filters?", "My wages came on time. I wrote it down."
-    ], "reavers": ["You're new. That's a bad thing to be.", "Hands where I can count them."]
+    ], "reavers": ["You're new. That's a bad thing to be.", "Hands where I can count them."],
+    "grey": ["It says nothing.", "It turns its head as if you'd said something a long time ago."]
 }
 
 
@@ -2505,6 +2508,8 @@ def chat(u, who, faction, rng=random):
         return f"You didn't hear it from me. {told}."
     if rng.random() < 0.05 and (told := u.genome_clue(rng, 3)):  # (what's exact is on the stones)
         return f"You'll laugh. {told}."
+    if rng.random() < 0.03 and (told := u.hollow_clue()):
+        return f"My mother told me this one. {told}."
     if k < 0.25 and (wars := [f for f in FACTIONS if f not in (faction, "you") and u.at_war(faction, f)]):
         return f"We're at war with {FACTIONS[rng.choice(wars)]['name'].replace('The ', 'the ')}, or hadn't you heard?"
     if k < 0.5:

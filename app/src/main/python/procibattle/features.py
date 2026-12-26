@@ -32,9 +32,14 @@ FEATURES = {  # what: (its name, what goes with it)
     "works": ("Working ships", "Each people's own miners, freighters, salvagers and pocket carriers"),
     "police": ("Police", "Carriers on patrol, crimes and fines"),
     "bases": ("Bases on the ground", "Walls, machines and beds of your own on a planet"),
+    "hollow": ("The hollow "
+               "world", "One world in each galaxy that somebody built: its inside, its lance, and moving it"),
+    "grey": ("The grey", "Who come for the hollow world once it's awake"),
+    "prometheus": ("The Prometheus", "The one ship that's to be had for beating the grey"),
     "radar": ("Radar", "What's about, round your ship and boxed on the glass"),
 }
-FLAGS = {"cyber": "cyber", "racing": "racing", "genome": "genome", "prototypes": "prototypes"}  # (have one of their own)
+# (have one of their own)
+FLAGS = {"cyber": "cyber", "racing": "racing", "genome": "genome", "prototypes": "prototypes"}
 SAYS = {  # why something can't be done, when it's been left out
     "building": "Nobody builds stations here", "outworks": "Nobody makes those here",
     "realm": "The peoples there are will do", "research": "Nobody here would know how",

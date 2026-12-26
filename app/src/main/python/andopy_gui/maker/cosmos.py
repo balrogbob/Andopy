@@ -12,7 +12,8 @@ A voyage's goal is one of GOALS: "story" (its steps, one after another: STEPS sa
 "jobs", "kills", "systems", "species", "landmarks", "ships" (so many), or "free" (no end to it). limit is the minutes
 there are (0: as long as it takes) and par the minutes for three stars (0: by the goal), twice as many for two. It
 begins at the "ship"'s controls or on "foot", in the first system. off is what it does without, of
-procibattle.features.FEATURES (cities, racing, mechs...), and cyber changes to procibattle.cybernetics.SETTINGS.
+procibattle.features.FEATURES (cities, racing, mechs...), cyber changes to procibattle.cybernetics.SETTINGS, and
+hollow to procibattle.hollow.SETTINGS (when the grey come for the hollow world, how many times, how fast they spread).
 systems is the galaxy laid out by hand (None: made from the seed, size systems of it), links the gates in it; see
 procibattle.universe's PLAN, SYSTEM, WORLD and STATION.
 
@@ -67,19 +68,25 @@ STEPS = {
     "augment": "Have a machine put in you", "prototype": "Have a prototype ship",
     "genome": "Find what Genome Corp lost",
     "rebuilt": "Make a wreck whole, in a ship's dock", "realm": "Declare a people of your own",
-    "annex": "Take a system for your people", "ally": "Make an alliance", "stronghold": "Make a base of a colossus"
+    "annex": "Take a system for your people", "ally": "Make an alliance", "stronghold": "Make a base of a colossus",
+    "wake": "Wake the hollow world", "lance": "Fire its lance", "warp": "Take it to another system",
+    "beat_grey": "See the grey off for good", "prometheus": "Be given the Prometheus",
+    "beam": "Beam ships into her pocket, or out of it"
 }
 NEEDS = {  # the feature a step is about: it can't be done where that's left out
     "tame": "taming", "cave": "caves", "dig": "caves", "research": "research", "seize": "boarding",
     "built": "building", "mech": "mechs", "steal": "mechs", "raised": "mechs", "race": "racing", "won_race": "racing",
     "city": "cities", "friend": "cities", "augment": "cyber", "prototype": "prototypes", "genome": "genome",
     "rebuilt": "works", "realm": "realm", "annex": "realm", "ally": "realm", "stronghold": "giants", "build": "bases",
+    "wake": "hollow", "lance": "hollow", "warp": "hollow", "beat_grey": "grey",
+    "prometheus": "prometheus", "beam": "prometheus",
     "stations": "building", "territory": "realm", "pets": "taming", "races": "racing"
 }
 ON_FOOT = ("gather", "lore", "landmark", "build", "clear", "tame", "cave", "dig", "steal", "raised")
-ONCE = ("leave", "visit", "scan", "system", "ship", "work", "realm", "annex")  # these are done once: n is 1
+ONCE = ("leave", "visit", "scan", "system", "ship", "work", "realm", "annex", "wake", "beat_grey",
+        "prometheus")  # these are done once: n is 1
 PLAN = ("systems", "links", "money", "ships", "ship", "fit", "cargo", "pack", "likes", "wars", "politics", "danger",
-        "off", "cyber")
+        "off", "cyber", "hollow")
 WINGS = {
     "One pilot": ["interceptor"], "A pair": ["fighter", "interceptor"],
     "Three": ["fighter", "interceptor", "interceptor"], "A gunboat and two": ["corvette", "fighter", "fighter"],
@@ -227,6 +234,7 @@ MORE = {
     "augment": lambda: [("", "Any")] + [(k, v[0]) for k, v in cybernetics.SLOTS.items()],
     "genome": lambda: [("", "Any of it"), ("mech", "The mech"), ("ship", "A ship"), ("car", "The car"),
                        ("station", "The station")],
+    "lance": lambda: [("", "At anything"), ("ship", "At a ship"), ("place", "At a station or a town")],
     "ally": lambda: [("", "Anybody")] + [(f, U.FACTIONS[f]["name"]) for f in U.PEOPLES if f != "reavers"],
 }
 
@@ -346,6 +354,12 @@ def check(spec, u=None):
             why = "nobody races like that here" if what == "race" and which else "nobody races anywhere here"
         elif what == "augment" and not (u.cities() or u.alleys):
             why = "there's nobody to do it"
+        elif what in ("wake", "lance", "warp", "beat_grey", "prometheus", "beam") and u.hollow is None:
+            why = "there's no hollow world"
+        elif what == "warp" and not (u.allows("genome") and len(u.systems) > 1):
+            why = "there's nothing to move it with" if len(u.systems) > 1 else "there's nowhere to take it"
+        elif what in ("beat_grey", "prometheus", "beam") and not (u.allows("grey") and u.hollow_set("waves")):
+            why = "they never come"
         elif what == "genome" and not _lost(u, which):
             why = "there's nowhere for it to be hidden"
         elif what == "seize" and not any(p.dock and which in ("", p.kind) and p.owner != "you"

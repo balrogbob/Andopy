@@ -7,15 +7,15 @@
     deck = habitat.aboard(hulls.make("freighter", "league"))     # the rooms in a ship; deck.frame: to the ship's axes
 
 KINDS: home, bar, shop, office, clinic, workshop, yard, guard and hall can be walked into: their way in is ahead (+Z),
-and the ground outside it is a room of the Interior too ("out"). tower, dome, silo, mast, power, pad, pad dock, giant and wall can't.
-Buildings stand at y 0 and reach a few metres into the ground, for slopes.
+and the ground outside it is a room of the Interior too ("out"). tower, dome, silo, mast, power, pad, pad dock, giant
+and wall can't. Buildings stand at y 0 and reach a few metres into the ground, for slopes.
 """
 import math
 from dataclasses import dataclass, field
 
 import numpy as np
 
-from .. import deepspace, workships
+from .. import deepspace, prometheus, workships
 from ..noise import rng_for
 from ..strongholds import PAD
 from .geo import Solid, place
@@ -492,6 +492,9 @@ def aboard(ship):
 
 
 def _aboard(ship):
+    if ship.kind == prometheus.KIND:
+        from . import flagship
+        return flagship.rooms(ship)
     lo, hi = ship.body.bounds()
     long, high = float(hi[2] - lo[2]), float(hi[1] - lo[1])
     big, small = long > 180, ship.long < 20

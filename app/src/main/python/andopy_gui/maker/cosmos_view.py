@@ -20,7 +20,8 @@ import numpy as np
 from andopy_gui import scene
 from andopy_gui import gl
 from andopy_gui.gl import gles as g
-from andopy_gui.maker import cosmos_arc, cosmos_art, hifi_view, planet_view, texel_screen
+from andopy_gui.maker import cosmos_arc, cosmos_art, cosmos_hollow, cosmos_prometheus
+from andopy_gui.maker import hifi_view, planet_view, texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix, turn_y
 from andopy_gui.maker.cosmos_city import CITY, Skyline
 from andopy_gui.maker.cosmos_race import Raceway
@@ -29,7 +30,7 @@ from andopy_gui.maker.cosmos_mech import Machinery
 from andopy_gui.maker.cosmos_base import Standing
 from andopy_gui.maker.cosmos_work import Racks
 from procibattle import deepspace as ds
-from procibattle import citycars, cybercity
+from procibattle import citycars, cybercity, hollow, prometheus
 from procibattle import arcology, bailing, colossus, genomeships, holdings, outland, skirmish, space, underground
 from procibattle.hifi import people
 from procibattle.hifi.geo import place, pointing
@@ -40,7 +41,8 @@ add, sub, mul, dot, cross, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.cross
 SKIES = ("deep", "deep", "nebula", "core")
 FIRE = {
     "you": (0.5, 1.0, 0.55), "league": (0.45, 0.7, 1.0), "combine": (1.0, 0.8, 0.3), "aumbrel": (0.4, 1.0, 0.95),
-    "grown": (0.6, 1.0, 0.3), "cut": (0.85, 0.5, 1.0), "engine": (1.0, 0.35, 0.2), "reavers": (1.0, 0.45, 0.15)
+    "grown": (0.6, 1.0, 0.3), "cut": (0.85, 0.5, 1.0), "engine": (1.0, 0.35, 0.2), "reavers": (1.0, 0.45, 0.15),
+    "grey": (0.85, 0.95, 1.0)
 }
 VEIN = {
     "stone": None, "ore": (0.95, 0.50, 0.18), "silica": (0.85, 0.85, 0.70), "copper": (0.35, 0.80, 0.62),
@@ -135,7 +137,8 @@ class Sparks:
         return out
 
 
-class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.Arcology):
+class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.Arcology,
+              cosmos_hollow.Hollow, cosmos_prometheus.Flagship):
     """See the module doc. detail: 1 for a PC, less for something slower."""
 
     def __init__(self, detail=1.0, store=None):
@@ -340,7 +343,9 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             return self._sample(f, game)
         cave = game.land.cave if game.mode == "foot" and game.land is not None else None
         near = self._planets(sc, look)
-        if cave is None:
+        if self.system.inside:
+            self._land_all_round(look)
+        elif cave is None:
             self._sky(look, near)
         v, planet, far_ball = self.view, None, None
         if near is not None:
@@ -380,7 +385,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             self.pv.shade = v if shaded and self.on is not None else None
 
         def things(a, b):
-            v.begin(look, planet=planet if planet is not None and planet.seen < 2.0e5 else None)
+            v.begin(look, planet=planet if planet is not None and planet.seen < 2.0e5 else None,
+                    **(cosmos_hollow.WITHIN if self.system.inside else {}))
             if a < 2000.0:
                 v.dark = shaded
                 v.lamps(self.lamps)
@@ -675,7 +681,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
                 self.ship_at(m.kind, style[0], style[1], self._shaking(m.id, m.long, matrix(m.ship.q, p)), far,
                              0.0 if m.out else 0.25 + 0.6 * abs(q[2]) + (0.4 if m.ship.stride else 0.0), aim=aim,
                              burn=burn, swing=sc.swings.get(m.id))
-                if m.craft and (ds.base(m.kind) in colossus.CLAMPS or genomeships.is_one(m.kind)):
+                if m.craft and (ds.base(m.kind) in colossus.CLAMPS or genomeships.is_one(m.kind) or
+                                m.kind == prometheus.KIND):
                     self._in_clamps(game, game.u.craft(m.craft), matrix(m.ship.q, p), far)
                 if m.rack:
                     self._racked(m, matrix(m.ship.q, p), far)
@@ -703,7 +710,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         return self.outs, shade
 
     def _space_places(self, sc):
-        return [p for p in sc.u.spots() if p.kind not in ("town", "belt")]
+        return [p for p in sc.u.spots() if p.kind not in ("town", "belt", "razed")]
 
     def station_matrix(self, sc, p):
         return matrix(sc.turned(p), sub(sc.rel(p.at), self.E))
@@ -713,8 +720,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         far = size(q)
         if (p.was or p.kind) in holdings.OUTWORKS:
             return self._outwork(sc, p, q, far)
-        wide = 2 * skirmish.GATE if p.kind == "gate" else 2 * arcology.reach_of(p) if arcology.KIND in (
-            p.kind, p.was) else {
+        wide = 5 * skirmish.GATE if p.was == hollow.WELL else 2 * skirmish.GATE if p.kind == "gate" else \
+            2 * arcology.reach_of(p) if arcology.KIND in (p.kind, p.was) else {
                 "outpost": 260, "refinery": 700, "port": 900, "yard": 1400, "citadel": 2200, "factory": 1000
             }[p.was or p.kind]
         if far > 3.5e6 or self.much(wide, far) < 0.002:
@@ -722,6 +729,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         M = matrix(sc.turned(p), q)
         if p.id in self.shaken and game.mode != "raid":
             M = self._shaking(p.id, wide, M)
+        if p.was == hollow.WELL:
+            return self._well(sc, p, M, q, far)
         if p.kind == "gate":
             m = self.store.afield("gate", FACTIONS.get(p.owner, FACTIONS["league"])["style"])
             if m is None:
@@ -1462,9 +1471,11 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         inn, out = m.interior, []
         if "inside" in m.things:
             out.append((m.things["inside"], B))
-        if game.mode == "fly":
-            return B, out, inn
         keep, self.outs = self.outs, out
+        self._flag_rooms(game, m, B)
+        if game.mode == "fly":
+            self.outs = keep
+            return B, out, inn
         eye = np.linalg.inv(B)[:3, 3]
         for i, f in enumerate(game.deck.folk):
             far = math.hypot(f.at[0] - eye[0], f.at[1] - eye[2])

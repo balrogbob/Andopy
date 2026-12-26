@@ -23,7 +23,7 @@ Founders is what a Universe has of it, and Sites what a Scene has. Standard libr
 import math
 import random
 
-from . import arcology, deepspace as ds, features, holdings, workships
+from . import arcology, deepspace as ds, features, holdings, hollow, workships
 from .deepspace import add, size
 from .names import Names
 
@@ -83,7 +83,8 @@ class Founders:
         spots = self.spots(s.id)
         if small and sum((p.was or p.kind) in holdings.OUTWORKS for p in spots) >= holdings.MOST_OUT:
             return "There's enough of that here"
-        if not small and sum(p.dock or p.kind == "site" and p.was in PLANS for p in spots) >= MOST:
+        if not small and sum(p.dock or p.kind == "site" and p.was in PLANS for p in spots) >= (
+                hollow.ROOM if s.inside else MOST):
             return "There are enough stations here"
         for p in spots if at is not None else ():
             if small or (p.was or p.kind) in holdings.OUTWORKS:
