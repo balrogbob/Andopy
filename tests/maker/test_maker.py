@@ -5721,6 +5721,339 @@ def test_editor_dive():
         check(f"editor dive: {name} is drawn", busy(shot(name)) > 10)
 
 
+def test_cosmos_rules():
+    """maker.cosmos: the preset, what's wrong with a voyage and what would stop it, and a galaxy by hand."""
+    from andopy_gui.maker import cosmos, cosmos_tale
+    from procibattle import universe
+    p = presets.make("tallow")
+    check("cosmos: the preset is a valid project", proj.validate(p.data) == [], proj.validate(p.data))
+    st = proj.cosmos_settings(p.data)
+    try:
+        us = [cosmos.make(spec, st["peoples"]) for spec in st["voyages"]]
+        check("cosmos: each can be done, and is still to do", all(
+            cosmos.check(s, u) == [] and cosmos.progress(u, s)[0] < cosmos.progress(u, s)[1]
+            for s, u in zip(st["voyages"], us)), [cosmos.check(s, u) for s, u in zip(st["voyages"], us)])
+        check("cosmos: the peoples have the game's names", universe.FACTIONS["engine"]["name"] == "The Sextons")
+        lamps, boots, jobs, war, own = st["voyages"]
+        check("cosmos: words for them", [cosmos.words(s) for s in (lamps, jobs, war, own)]
+              == ["A story in 6 steps", "Do 4 jobs", "See off 6 ships", "Live there as you like"])
+        us[2].you.tally["jobs"] = 3
+        check("cosmos: jobs are counted", cosmos.short(us[2], dict(jobs, limit=10)) == "3 of 4 jobs, 10 min left",
+              cosmos.short(us[2], dict(jobs, limit=10)))
+        check("cosmos: stars by the minutes", [cosmos.stars(jobs, m) for m in (1, 46, 91)] == [3, 2, 1])
+        tale = cosmos_tale.Tale(cosmos.tale(lamps, st))
+        check("cosmos: a place is found by its name", us[0].places[tale.find(us[0], "visit", "Last Match")].system == 2
+              and tale.find(us[0], "visit", "Nowhere") is None)
+    finally:
+        universe.adjust()
+    base = proj.cosmos_settings({})["voyages"][0]
+
+    def told(story=None, **change):
+        return dict(base, **change, **({"story": story} if story is not None else {}))
+    for word, spec in {
+            "no steps": told([]), "a title": told([cosmos.step(title="")]), "to mine": told([
+                cosmos.step("mine", goal=["mine", "relics", 1])]), "1 to 1000": told([cosmos.step("leave", goal=[
+                    "leave", "", 0])]), "sends 1": told([cosmos.step("foes", foes=[["scout"], "Sid", "reavers"])]),
+            "no ships called raft": told([cosmos.step("foes", foes=[["raft"] * 2, "Sid", "reavers"])]),
+            "count": told(goal="jobs"), "begin should": told(begin="bed"), "a ship should": told(ships=["raft"]),
+            "anvil": told(pack={"anvil": 1}), "to give": told([cosmos.step(gift={"items": {"cake": 1}})])}.items():
+        got = cosmos.problems(spec)
+        check(f"cosmos: it says {word!r}", any(word in q for q in got), got)
+    for what in cosmos.STEPS:
+        check(f"cosmos: a new step ({what}) is a good one", cosmos.check(told([cosmos.step(what)], seed=3)) == [],
+              cosmos.check(told([cosmos.step(what)], seed=3)))
+    rock = dict(universe.SYSTEM, name="Rock", worlds=[dict(universe.WORLD, kind="gas_giant")], belts=["ice"],
+                stations=[dict(universe.STATION)])
+    alone = told([cosmos.step("mine", goal=["mine", "silica", 1]), cosmos.step("landmark"), cosmos.step("system"),
+                  cosmos.step("visit", goal=["visit", "Atlantis", 1])], systems=[rock], begin="foot")
+    got = cosmos.check(alone)
+    check("cosmos: what can't be done there is said", [any(w in q for q in got) for w in (
+        "no town", "walk on", "nowhere like that", "'Atlantis'")] == [True] * 4 and len(got) == 4, got)
+    hand = told(seed=5)
+    cosmos.by_hand(hand)
+    n = len(hand["systems"])
+    check("cosmos: a made galaxy can be laid out by hand", n == 14 and cosmos.check(hand) == [], cosmos.check(hand))
+    was = [s["name"] for s in hand["systems"]]
+    cosmos.first(hand, 3)
+    check("cosmos: and begun elsewhere", hand["systems"][0]["name"] == was[3] and universe.problems(
+        cosmos.plan(hand)) == [], universe.problems(cosmos.plan(hand)))
+    hand["systems"].append(dict(universe.SYSTEM, name="Far Out", at=[9.0, 9.0]))
+    check("cosmos: a system with no gate is told of", any("no gates lead" in q for q in cosmos.problems(hand)),
+          cosmos.problems(hand))
+    joined = cosmos.gate(hand, n, 0)
+    check("cosmos: and a gate puts it right", joined is True and cosmos.problems(hand) == []
+          and cosmos.gate(hand, 0, n) is False, cosmos.problems(hand))
+    cosmos.gate(hand, 0, n)
+    cosmos.take_out(hand, 0)
+    check("cosmos: a system taken out goes with its gates", len(hand["systems"]) == n and all(
+        max(e) < n for e in hand["links"]) and hand["systems"][-1]["name"] == "Far Out", hand["links"])
+    d = proj.default_data("cosmos", "Mine")
+    d["cosmos"] = {"voyages": [{"name": "One", "goal": "win"}, {"name": "One"}], "peoples": {"elves": {}},
+                   "voices": {"Bo": ["trumpet", 1]}}
+    bad = proj.validate(d)
+    check("cosmos: mistakes in a project are named", all(any(w in e for e in bad) for w in (
+        "goal should", "name of its own", "elves", "Bo should")), bad)
+
+
+def _made_there(game, most=1500):
+    """Lets the space game's models and ground be made, for so many looks at the most."""
+    pic = game.helm.pic
+    for _ in range(most):
+        if pic.store.step(0.05) is None and not pic.store.queue and "making" not in pic.store.asked.values():
+            return
+        time.sleep(0.02)
+
+
+def test_cosmos_play():
+    """Tallow Reach: the title, out of the harbour, the pages, the menu, a story carried on to its end, and staying."""
+    seen = {}
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"] = game.state
+        game.slot.clear()
+        game.light = True
+        seen["locked"] = [game.unlocked(k) for k in range(5)]
+        game.go(0)
+
+    def ready(view, g):
+        game = g["game"]
+        _stage_ready(game)
+        game.keys.set_mode("mouse", False)
+        u = game.u
+        seen["docked"] = u.places[u.you.place].name, game.helm.parked, u.ship.name, game.helm.tale.stage(u)["title"]
+        _made_there(game)
+
+    def page(view, g):
+        game = g["game"]
+        seen["played"] = game.u.you.more["played"] > 0
+        game.keys.tapped.add("tab")
+
+    def paged(view, g):
+        game = g["game"]
+        seen["pages"] = game.helm.state, game.menu_open
+        game.keys.tapped.add("escape")
+
+    def menu(view, g):
+        game = g["game"]
+        seen["shut"] = game.helm.state, game.menu_open
+        game.keys.tapped.add("escape")
+
+    def in_menu(view, g):
+        game = g["game"]
+        seen["menu"], seen["time"] = game.menu_open, game.u.time
+        game.keys.tapped.add("escape")
+
+    def leave(view, g):
+        game = g["game"]
+        seen["stood"] = game.u.time - seen["time"] < 0.5
+        game.did("dock")
+        game.helm._leave()
+        game.helm.frame_begin(0.6)
+
+    def left(view, g):
+        game = g["game"]
+        u = game.u
+        seen["step"] = game.helm.tale.stage(u)["title"], game.helm.tale.job(u)["goal"]["key"] and u.places[
+            game.helm.tale.job(u)["goal"]["key"]].name
+        for want in ("Candleford", "Next door", "at the lamps", "The last lamp"):
+            goal = game.helm.tale.job(u)["goal"]
+            u.note(goal["type"], goal["key"], goal["n"])
+            game.helm.tale.step(game.helm)
+            seen.setdefault("steps", []).append(want in game.helm.tale.stage(u)["title"])
+        seen["money"] = u.you.money
+        goal = game.helm.tale.job(u)["goal"]
+        u.note(goal["type"], goal["key"])
+
+    def end(view, g):
+        game = g["game"]
+        seen["read"] = game.helm.state, game.helm.reading and game.helm.reading[0]
+        game.keys.tapped.add("e")
+
+    def won(view, g):
+        game = g["game"]
+        seen["ended"], seen["stars"], seen["next"] = game.ended, dict(game.stars), game.unlocked(1)
+        seen["paid"] = game.u.you.money - seen["money"]
+
+    def stay(view, g):
+        game = g["game"]
+        game.ended, game.staying = None, True
+        game.save()
+
+    def stayed(view, g):
+        game = g["game"]
+        seen["stayed"] = game.ended, game.snapshot()["staying"]
+        seen["sent"] = game.send(["scout"], "Sid"), len(game.sc.movers)
+        seen["errors"], seen["flags"] = list(game.scripts.errors), dict(game.flags)
+
+    r = harness.run(program("play_cosmos.py", PLAYSTAGES % {"work": WORK, "name": "tallow", "mod": "cosmos_play",
+                                                            "cls": "Voyages"}), frames=100, size=(960, 540),
+                    save={2: shot("maker_cosmos_title.png"), 14: shot("maker_cosmos_start.png"),
+                          20: shot("maker_cosmos_pages.png"), 32: shot("maker_cosmos_menu.png"),
+                          62: shot("maker_cosmos_end.png"), 74: shot("maker_cosmos_won.png"),
+                          96: shot("maker_cosmos_stay.png")},
+                    script={4: [go], 6: [ready], 16: [page], 22: [paged], 26: [menu], 34: [in_menu], 38: [leave],
+                            46: [left], 64: [end], 72: [won], 80: [stay], 98: [stayed]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen, r.error)
+    check("cosmos: it opens on its title, the first voyage open", seen.get("title") == "title"
+          and seen.get("locked") == [True] + [False] * 4, seen)
+    check("cosmos: it begins in the harbour, as the plan has it", seen.get("docked") == (
+        "Lamp Harbour", True, "Short Wick", "Cast off"), seen)
+    check("cosmos: Tab opens the pages, and Esc shuts them, and not into the menu", seen.get("pages")
+          == ("menu", False) and seen["shut"] == ("play", False) and seen["played"], seen)
+    check("cosmos: Esc is the menu, and time stands still", seen.get("menu") and seen["stood"], seen)
+    check("cosmos: casting off is the first step", seen.get("step") == ("Oil for the round", "The Tallow Works"), seen)
+    check("cosmos: one step after another", seen.get("steps") == [True] * 4, seen)
+    check("cosmos: the end is told", seen.get("read") == ("read", "All lit"), seen)
+    check("cosmos: and wins it, three stars and a bonus from the script", seen.get("ended") == "won"
+          and seen["stars"].get("The Lamplighter's Round") == 3 and seen["next"] and seen["paid"] == 9000, seen)
+    check("cosmos: you can stay there afterwards", seen.get("stayed") == (None, True), seen)
+    check("cosmos: scripts send ships, and ran without errors", seen.get("sent", (0, 0))[0] and seen["sent"][1] > 0
+          and seen["errors"] == [] and seen["flags"].get("on_dock"), seen)
+    for name in ("title", "start", "pages", "menu", "end", "won", "stay"):
+        check(f"cosmos: maker_cosmos_{name}.png is drawn", busy(shot(f"maker_cosmos_{name}.png")) > 6,
+              busy(shot(f"maker_cosmos_{name}.png")))
+
+
+def test_saves_cosmos():
+    def look(game):
+        u = game.u
+        return {"stars": dict(game.stars), "money": round(u.you.money), "index": game.index, "at": u.you.place,
+                "mode": game.helm.mode, "pack": dict(u.you.pack), "step": u.you.more["tale"]["at"],
+                "light": game.light, "home": game.flags.get("home")}
+
+    def change(game):
+        game.stars, game.light = {"The Lamplighter's Round": 2}, True
+        game.go(1)
+        _stage_ready(game)
+        game.flags["home"], game.u.you.money = 3, 777
+        game.u.you.pack["ore"] = 5
+        goal = game.helm.tale.job(game.u)["goal"]
+        game.u.note(goal["type"], goal["key"], goal["n"])
+        game.helm.tale.step(game.helm)
+        return look(game)
+
+    _saved("tallow", change, look, first=6, frames=8)
+
+
+def test_editor_cosmos():
+    """The space simulation editor: a system dragged and joined, one added, a galaxy from the seed laid out by hand,
+    every field drawn, the story's steps, and Play here."""
+    import copy
+    from andopy_gui import imgui
+    from andopy_gui.maker import cosmos
+    from procibattle import universe
+    seen, opened = {}, []
+
+    def start(view, g):
+        g["app"].open("tallow", "tallow")
+
+    def made(d):
+        for _ in range(3):
+            d.made()
+            if d.worker.thread is not None:
+                d.worker.thread.join()
+        return d.made()
+
+    def draw(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        ed.tab = d.TAB
+        made(d)
+        _drag(ed, (80, 25), (90, 50))
+        seen["moved"], seen["picked"] = d.spec["systems"][1]["at"], d.picked
+        _drag(ed, (90, 50), (2, 2))                                 # onto the first: it stops short of it
+        seen["short"] = math.dist(d.spec["systems"][1]["at"], (0, 0)) * 100
+        d.joining = True
+        d.press(170, -15)
+        d.joining = False
+        seen["joined"] = [1, 4] in d.spec["links"]
+        seen["more"] = d.another(), len(d.spec["systems"]), cosmos.problems(d.spec)
+
+    def panel(view, g):
+        if not opened:
+            opened.append(panels(g["app"].editor))
+        next(opened[0], None)
+
+    def panels(ed):                                             # every setting there is, opened up
+        d = ed.map_side
+        spec, header = d.spec, imgui.collapsing_header
+        story = copy.deepcopy(spec["story"])
+        for d.picked in range(len(spec["systems"])):            # (what they leave out is filled in)
+            yield
+        was = json.dumps(cosmos.settings(ed.project), sort_keys=True)
+        imgui.collapsing_header = lambda *a, **k: True
+        spec["story"][:] = [cosmos.step(k) for k in cosmos.STEPS]
+        for d.at_step in range(len(spec["story"])):
+            yield
+        for d.picked in range(len(spec["systems"])):
+            yield
+        for spec["goal"] in cosmos.GOALS:
+            yield
+        spec["goal"], spec["count"], d.at_step, d.picked = "story", 0, 0, 1
+        spec["story"][:] = story
+        ed.tab = "Game"
+        yield
+        ed.tab = d.TAB
+        yield
+        imgui.collapsing_header = header
+        now = json.dumps(cosmos.settings(ed.project), sort_keys=True)
+        seen["panels"] = [(a, b) for a, b in zip(was.split(", "), now.split(", ")) if a != b][:4]
+
+    def play(view, g):
+        g["app"].editor.play(0, here=True)
+
+    def playing(view, g):
+        game = g["app"].editor.game
+        game.light = True
+        _stage_ready(game)
+        u = game.u
+        seen["here"] = game.index, game.slot, len(u.systems), u.systems[-1].name, [g for g in u.systems[4].gates]
+
+    def stop(view, g):
+        g["app"].editor.game.keys.tapped.add("escape")
+
+    def back(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        seen["back"], seen["valid"] = ed.game is None and ed.region.enabled, proj.validate(ed.project.data)
+        d.sel = 4
+        d.chosen()
+        made(d)
+        seen["made"] = d.spec["systems"] is None and len(d.systems())
+
+    def touched(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        name, x, y, _, _ = d.systems()[2]
+        _drag(ed, (x, y), (x + 5, y + 5))
+        d._set_goal(d.spec, "story")
+        made(d)
+        seen["hand"] = len(d.spec["systems"]), d.spec["systems"][2]["name"] == name, d.wrong, cosmos.problems(d.spec)
+
+    script = {5: [start], 15: [draw], 66: [play], 70: [playing], 80: [stop], 90: [back], 100: [touched]}
+    script.update({k: [panel] for k in range(18, 60)})
+    r = harness.run(program("edit_cosmos.py", EDIT % {"games": os.path.join(WORK, "games_cosmos")}), frames=120,
+                    size=(1000, 620), save={63: shot("maker_cosmos_edit.png"), 114: shot("maker_cosmos_edit2.png")},
+                    script=script)
+    universe.adjust()
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen, r.error)
+    check("editor cosmos: every setting's drawn, and changes nothing by itself", r.error is None
+          and seen.get("panels") == [], (seen, r.error))
+    check("editor cosmos: a system is dragged", seen.get("moved") == [0.9, 0.5] and seen["picked"] == 1, seen)
+    check("editor cosmos: but not onto another", seen.get("short", 0) > 12, seen)
+    check("editor cosmos: a gate joins two", seen.get("joined"), seen)
+    check("editor cosmos: there's room for another system", seen.get("more") == (True, 6, []), seen)
+    check("editor cosmos: Play here flies it", seen.get("here") == (0, None, 6, "New Star", [1, 3]), seen)
+    check("editor cosmos: and back, still valid", seen.get("back") and seen.get("valid") == [], seen)
+    check("editor cosmos: a galaxy from the seed is laid out by hand when touched", seen.get("made") == 16
+          and seen["hand"] == (16, True, [], []), seen)
+    for name in ("maker_cosmos_edit.png", "maker_cosmos_edit2.png"):
+        check(f"editor cosmos: {name} is drawn", busy(shot(name)) > 10)
+
+
 def test_fishing_rules():
     import random
     from andopy_gui.maker import fishing as fish
@@ -6619,6 +6952,7 @@ def frame(f):
                     who=W.Thing(who.arrays), inn=W.Thing(inn.solid.arrays()))
     n, view = len(counted), kept["view"]
     look = V.Look(scene.Camera((0, 0, 0), (0, 0, -1), (0, 1, 0), 50.0), f, (0, 0, 0), sun=(0.5, 0.6, 0.6))
+    g.glClearColor(0, 0, 0, 1)                                  # (whatever was drawn before in this window)
     g.glClear(g.GL_COLOR_BUFFER_BIT | g.GL_DEPTH_BUFFER_BIT)
     if n == 0:
         things = [(kept["ship"], geo.place((0, 0, -24), yaw=30, pitch=20), {"macro": ship.macro})]

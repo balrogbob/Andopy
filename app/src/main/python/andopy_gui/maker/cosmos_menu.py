@@ -658,7 +658,7 @@ class Pages:
             imgui.spacing()
         big("Who thinks what of you")
         for p, d in FACTIONS.items():
-            if p == "reavers":
+            if p not in u.capital:
                 continue
             wars = [FACTIONS[o]["name"] for o in FACTIONS if o not in (p, "reavers") and u.at_war(p, o)]
             c = d["colour"]

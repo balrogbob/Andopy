@@ -2448,6 +2448,77 @@ def test_marlwick_line():
     check("marlwick: the frame is drawn", busy(shot("marlwick_line.png")) > 10)
 
 
+def test_tallow_reach():
+    """Tallow Reach: the space simulation example saves its maker project; a day on foot, and it's there next time."""
+    import tempfile
+    os.environ["ANDOPY_WORKSPACE"] = ws = tempfile.mkdtemp(prefix="andopy-tallow-")
+    seen = {}
+
+    def ready(game):
+        while game.state == "loading" and not game.loader.run():
+            pass
+        if game.state == "loading":
+            game._enter(game.loader.result)
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"], seen["locked"] = game.state, [game.unlocked(k) for k in range(5)]
+        game.light = True
+        game.go(1)
+
+    def there(view, g):
+        game = g["game"]
+        ready(game)
+        game.keys.set_mode("mouse", False)
+        seen["foot"] = game.helm.mode, len(game.u.systems), game.helm.tale.stage(game.u)["title"]
+        seen["at"] = [round(v, 1) for v in game.land.p]
+        game.keys.held.add("w")
+
+    def walked(view, g):
+        game = g["game"]
+        game.keys.held.discard("w")
+        seen["far"] = math.dist(seen["at"], game.land.p)
+        for what in ("gather", "gather", "build"):
+            goal = game.helm.tale.job(game.u)["goal"]
+            seen.setdefault("goals", []).append(goal["type"])
+            game.u.note(goal["type"], goal["key"], goal["n"])
+            game.helm.tale.step(game.helm)
+        seen["next"], seen["stone"] = game.helm.tale.stage(game.u)["title"], game.u.you.pack.get("stone", 0)
+
+    def after(view, g):
+        game = g["game"]
+        seen["errors"] = list(game.scripts.errors)
+
+    r = harness.run("tallow_reach.py", frames=60, size=(960, 540), save={56: shot("tallow_reach.png")},
+                    script={4: [go], 8: [there], 40: [walked], 58: [after]})
+    folder = os.path.join(ws, "games", "tallow_reach")
+    check("tallow ran", r.frames == 60)
+    check("tallow: saved as a maker project", os.path.exists(os.path.join(folder, "game.json"))
+          and os.path.exists(os.path.join(folder, "scripts", "radio.py")))
+    check("tallow: the first voyage is open, the rest wait", seen.get("title") == "title"
+          and seen.get("locked") == [True, False, False, False, False], seen)
+    check("tallow: a voyage that begins on foot, on the only world there is", seen.get("foot") == (
+        "foot", 1, "Something to stand on"), seen)
+    check("tallow: W walks", seen.get("far", 0) > 0.5, seen)
+    check("tallow: a story that stays on the ground", seen.get("goals") == ["gather", "gather", "build"]
+          and seen["next"] == "Who lives here, then" and seen["stone"] >= 40, seen)
+    check("tallow: no script errors", seen.get("errors") == [], seen)
+
+    def again(view, g):
+        seen["had"] = g["game"].load()
+
+    def still(view, g):
+        game = g["game"]
+        ready(game)
+        seen["on"] = game.index, game.helm.tale.stage(game.u)["title"], game.helm.mode
+
+    harness.run("tallow_reach.py", frames=12, size=(960, 540), script={4: [again], 8: [still]}, keep_saves=True)
+    os.environ["ANDOPY_WORKSPACE"] = harness.WORKSPACE
+    check("tallow: the voyage is carried on", seen.get("had") and seen.get("on") == (
+        1, "Who lives here, then", "foot"), seen)
+    check("tallow: the frame is drawn", busy(shot("tallow_reach.png")) > 10)
+
+
 def test_wintergate():
     """Wintergate: the strategy example saves its maker project; a battle's fought, and is there the next time."""
     import tempfile

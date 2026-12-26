@@ -1,6 +1,6 @@
 ---
 name: andopy-maker
-summary: Andopy's game maker (andopy_gui.maker): 3D, 2D RPG, space, tower defence, racing, platform, card and board, titan, planes-and-boats, tactics, farming, submarine, fishing, railway, stealth and strategy games as a folder with game.json (play mode, player, levels, placed things) and Python scripts that subclass maker.Prop, Npc, Enemy, Exit... Read before making or changing one.
+summary: Andopy's game maker (andopy_gui.maker): 3D, 2D RPG, space, space simulation, tower defence, racing, platform, card and board, titan, planes-and-boats, tactics, farming, submarine, fishing, railway, stealth and strategy games as a folder with game.json (play mode, player, levels, things) and Python scripts that subclass maker.Prop, Npc, Enemy... Read before making or changing one.
 ---
 # The game maker: `andopy_gui.maker`
 
@@ -16,7 +16,7 @@ p = project.new("games/mine", preset="crypt")     # presets: crypt, village, ski
                                                   # hollowstar, farhaul, starling, larkspur, thistledown, lanternhook,
                                                   # stonewake, tamarisk, kettleford, lowlight,
                                                   # rookery, cuttlewick, pennywort, marlwick,
-                                                  # lostproperty, wintergate
+                                                  # lostproperty, wintergate, tallow
 p = project.load("games/mine")
 lv = p.levels[0]
 p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
@@ -879,13 +879,60 @@ only in `on_second` and the hooks for what happens in it, never in `on_update`.
 
 To put such a battle on the screen in a game of your own, use `andopy_gui.maker.war_match.Match`, as `skarnfall.py` does.
 
+## Space simulation
+
+Mode `"cosmos"` (`andopy_gui.maker.cosmos_play.Voyages`; the rules, without a window, are `andopy_gui.maker.cosmos`,
+on `procibattle.universe`), kept in `"cosmos"`. (`"space"` is the simpler game: a designed ship, flown between systems.)
+
+```python
+from andopy_gui.maker import cosmos, project
+p = project.new("games/lamps", preset="tallow")
+st = project.cosmos_settings(p.data)       # p.data["cosmos"], with what's missing filled in
+spec = dict(project.DEFAULTS_COSMOS_VOYAGE, name="The Long Way", seed=7, size=12, people="league", ships=["courier"],
+            money=3000, begin="ship", par=30, story=[
+                cosmos.step("visit", title="Tea first", who="Aunt Fen", say="You'll want tea before anything.",
+                            text="Dock at {place}.", goal=["visit", "@near", 1], pay=300),
+                cosmos.step("foes", title="Company", foes=[["fighter", "interceptor"], "Sid's lot", "reavers"])],
+            end={"title": "Home", "text": "The kettle's still warm.", "who": "Aunt Fen", "say": "Well?", "money": 0})
+u = cosmos.make(spec, st["peoples"])       # its procibattle.universe.Universe (peoples' names are changed until adjust())
+cosmos.check(spec, u)                      # what's wrong with it, or couldn't be done there, in words: always look
+cosmos.by_hand(spec, u)                    # its galaxy becomes spec["systems"] and spec["links"], to be changed
+cosmos.gate(spec, 0, 5)                    # joins two systems, or parts them; first(spec, k) begins at another
+st["voyages"].append(spec)
+```
+
+- `goal`: `story`, `money`, `jobs`, `kills`, `systems`, `species`, `landmarks`, `ships` (with `count`), or `free`, which
+  has no end and holds up nothing after it. `limit` is the minutes there are (0: any), `par` those for three stars.
+- `begin`: `ship` or `foot` (in a town, with a ship on the pad). A story whose steps are all on foot (`gather`, `lore`,
+  `landmark`, `build`) never leaves the ground.
+- `story`: steps with `title`, `text`, `who`, `say`, `goal` ([what, which, how many]), `pay`, `gift` ({"money", "items"})
+  and `foes` ([ships, name, whose]). `cosmos.STEPS` has what can be asked, `cosmos.choices(what, u)` which of it there
+  is. A place is `"@near"`, `"@town"`, `"@people:league"`, or its name; `{place}` in the words becomes its name.
+- `systems` (None: made from `seed`, `size` and `people`): rows of `universe.SYSTEM` (`name`, `at`, `owner`, `star`,
+  `danger`, `capital`, `worlds`, `stations`, `belts`), worlds of `universe.WORLD` (`name`, `kind`, `moons`, `towns`),
+  stations of `universe.STATION` (`name`, `kind`, `world`: which it goes round). What's None is made up. The first
+  system is where you begin; `links` are the gates, as pairs, and every system has to be reached.
+- `ships`, `ship` (its name), `money`, `fit`, `cargo`, `pack`, `likes`, `wars`, `politics` (peoples fall out and make up)
+  and `danger` (times as many reavers): how it begins.
+- `st["peoples"]` changes the peoples for the whole game: {"league": {"name": "The Chandlers", "warlike": 0.1}}.
+  `st["voices"]` says who sounds like what: {"Aunt Fen": ["elder", 12]}.
+
+Scripts get `on_voyage(game, spec)`, `on_step(game, title)`, `on_dock(game, place)`, `on_land(game, world)`,
+`on_system(game, name)`, `on_kill(game)`, `on_job(game)`, `on_found(game)`, `on_landmark(game)`, `on_species(game)`,
+`on_lore(game)`, `on_sold(game, credits)`, `on_bought(game, kind)`, `on_voyage_won(game, stars)`, `on_lost(game)`,
+`on_update(game, dt)`, `on_won(game)`, and `on_save`/`on_load`. `game.u` is the Universe (`game.u.you` the player);
+`game.speak(who, words)` has somebody speak, `game.tell(text)` puts a line in the news, `game.pay(credits, why)` pays,
+and `game.send(ships, name, whose)` has ships come for you, if you're out in one.
+
+To put such a galaxy in a game of your own, use `andopy_gui.maker.cosmos_game.Voyage`, as `saltstar_meridian.py` does.
+
 ## game.json
 
 - `mode`: `"first_person"`, `"third_person"`, `"commander"` (top-down; you order units about),
   `"rpg2d"` (a 2D RPG), `"space"` (a space game), `"tower"` (tower defence), `"racing"`, `"platformer"`,
   `"table"` (cards and board games), `"titan"` (titan missions), `"voyage"` (planes and boats),
   `"tactics"` (turn-based battles), `"farm"` (farming), `"dive"` (submarines), `"fishing"`,
-  `"railway"`, `"stealth"` or `"strategy"`: see above.
+  `"railway"`, `"stealth"`, `"strategy"` or `"cosmos"` (a space simulation): see above.
 - `player`: `{"model": {asset, variant, seed}, "health", "speed", "attack": {"kind": "bolt"|"melee",
   "damage", "rate", "range"}, "viewmodel", "ward"}`. `ward` (first and third person, optional):
   `{"capacity": 45, "duration": 8.0, "cooldown": 12.0}`, a shield spell cast with G, the middle mouse

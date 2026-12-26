@@ -17,10 +17,15 @@ You (u.you) own ships (Craft), one of which you fly; the others follow orders: "
 "patrol". Works can be bought, and earn by themselves. Everything that flies is an Agent on its way from place to
 place; those a game has made real are in u.live, and their fights are its own to settle (u.lost).
 
+Universe(seed, plan={...}) begins as you say: PLAN has what a plan may hold (its systems laid out by hand or not, your
+ships, money and goods, who's at war), problems(plan) what's wrong with one in words, layout(u) a universe's systems as
+a plan has them, to go on from, and adjust({"league": {"name": "..."}}) gives the peoples other names and tempers.
+
 Money is credits, cargo tonnes, places on a system's chart metres (procibattle.deepspace), times seconds.
 """
 import math
 import random
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 
 from . import deepspace as ds
@@ -80,6 +85,7 @@ FEELINGS = {("league", "combine"): 0.45, ("league", "aumbrel"): 0.35, ("league",
             ("aumbrel", "cut"): -0.3, ("aumbrel", "engine"): -0.5, ("grown", "cut"): -0.4, ("grown", "engine"): -0.45,
             ("cut", "engine"): -0.1}
 WAR, PEACE = -0.5, -0.2
+ROMAN = ("I", "II", "III", "IV", "V", "VI", "VII")
 FOE = -0.35  # under this standing they shoot at you
 RANKS = [(-1.0, "Hunted"), (-0.65, "Enemy"), (FOE, "Unwelcome"), (-0.1, "Stranger"), (0.1, "Known"), (0.3, "Trusted"),
          (0.55, "Friend"), (0.8, "Honoured")]
@@ -115,6 +121,155 @@ CLIMATE = {
     "terran": "earth", "ocean": "earth", "jungle": "earth", "desert": "desert", "arid": "desert", "ice": "ice",
     "tundra": "ice", "lava": "lava", "toxic": "strange", "barren": None, "crystal": "strange", "city": "earth"
 }
+
+KINDS = (*AIR, "gas_giant", "ice_giant")  # of worlds
+STATIONS = ("port", "outpost", "refinery", "yard", "citadel")
+BELTS = ("ore", "ice", "silica")
+MOST_SYSTEMS, MOST_WORLDS, MOST_STATIONS, MOST_TOWNS, MOST_MOONS = 40, 7, 8, 5, 3
+# what a universe may be told of how it begins. A system, world or station by hand has these, and whatever is None or
+# "" is made up. You begin in the first system. A people's capital is a system of theirs that says it is, or else their
+# first. Links are pairs of systems with a gate between them.
+PLAN = {
+    "systems": None, "links": [], "money": 6000, "ships": ["shuttle"], "ship": "Second Wind", "fit": {}, "cargo": {},
+    "pack": {}, "likes": {}, "wars": [], "politics": True, "danger": 1.0
+}
+SYSTEM = {
+    "name": "", "at": [0.0, 0.0], "owner": "league", "star": "", "danger": None, "worlds": None, "stations": None,
+    "belts": None, "capital": False
+}
+WORLD = {"name": "", "kind": "terran", "moons": [], "towns": []}  # moons: their kinds; towns: their names ("": any)
+STATION = {"name": "", "kind": "port", "world": 0}  # world: which it goes round
+WERE = deepcopy(FACTIONS)  # (as they are without adjust)
+CAN_CHANGE = {"name": str, "about": str, "colour": tuple, "warlike": float, "trade": float}
+
+
+def adjust(changes=None):
+    """Changes what the peoples are called and how they are, for every universe there is: {"league": {"name": "The Tin
+    League", "warlike": 0.1}}, from how they were, so adjust() puts it all back."""
+    for f, was in WERE.items():
+        FACTIONS[f].update(deepcopy(was))
+        for k, v in ((changes or {}).get(f) or {}).items():
+            if k in CAN_CHANGE and v not in (None, ""):
+                FACTIONS[f][k] = tuple(map(float, v)) if k == "colour" else CAN_CHANGE[k](v)
+
+
+def problems(plan):
+    """What's wrong with a plan: a list of lines."""
+    p, out = {**PLAN, **plan}, []
+
+    def one_of(what, v, ok):
+        if v not in ok:
+            out.append(f"{what} should be one of {', '.join(ok)}, not {v!r}")
+
+    def number(what, v, a, b):
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not a <= v <= b:
+            out.append(f"{what} should be {a} to {b}")
+
+    number("money", p["money"], 0, 10**10)
+    number("danger", p["danger"], 0, 3)
+    if not p["ships"]:
+        out.append("you need a ship, if only to sleep in")
+    for k in p["ships"]:
+        one_of("a ship", k, tuple(SHIPS))
+    for k, n in p["fit"].items():
+        one_of("a fitting", k, tuple(FITTINGS))
+        number(k, n, 0, TOP)
+    for k in p["cargo"]:
+        one_of("cargo", k, tuple(GOODS))
+    if not out and sum(p["cargo"].values()) > SHIPS[p["ships"][0]][0] * (1 + 0.25 * p["fit"].get("hold", 0)):
+        out.append(f"there isn't room for the cargo in a {p['ships'][0]}")
+    for k, v in p["likes"].items():
+        one_of("a people", k, tuple(PEOPLES))
+        number(f"what {k} think of you", v, -1, 1)
+    for w in p["wars"]:
+        for k in w:
+            one_of("a side of a war", k, tuple(PEOPLES))
+        if len(set(w)) != 2:
+            out.append("a war is between two")
+    if p["systems"] is None:
+        return out
+    n = len(p["systems"])
+    if not 1 <= n <= MOST_SYSTEMS:
+        return out + [f"there should be 1 to {MOST_SYSTEMS} systems"]
+    names = [s.get("name") for s in p["systems"] if s.get("name")]
+    if len(set(names)) < len(names):
+        out.append("two systems have the same name")
+    for i, s in enumerate(p["systems"]):
+        s = {**SYSTEM, **s}
+        at = s["name"] or f"system {i + 1}"
+        if s["owner"]:
+            one_of(f"{at}: owner", s["owner"], tuple(PEOPLES))
+        if s["star"]:
+            one_of(f"{at}: star", s["star"], tuple(STARS))
+        if s["danger"] is not None:
+            number(f"{at}: danger", s["danger"], 0, 1)
+        worlds = s["worlds"]
+        if worlds is not None and not 1 <= len(worlds) <= MOST_WORLDS:
+            out.append(f"{at}: it should have 1 to {MOST_WORLDS} worlds")
+            continue
+        for w in worlds or ():
+            w = {**WORLD, **w}
+            one_of(f"{at}: a world", w["kind"], KINDS)
+            for m in w["moons"]:
+                one_of(f"{at}: a moon", m, tuple(AIR))
+            if len(w["moons"]) > MOST_MOONS or len(w["towns"]) > MOST_TOWNS:
+                out.append(f"{at}: a world has at most {MOST_MOONS} moons and {MOST_TOWNS} towns")
+            if w["towns"] and "giant" in w["kind"]:
+                out.append(f"{at}: there's nothing to build a town on, on a giant")
+        for q in s["stations"] or ():
+            q = {**STATION, **q}
+            one_of(f"{at}: a station", q["kind"], STATIONS)
+            if worlds is not None and not 0 <= q["world"] < len(worlds):
+                out.append(f"{at}: {q['name'] or 'a station'} goes round a world that isn't there")
+        if len(s["stations"] or ()) > MOST_STATIONS:
+            out.append(f"{at}: at most {MOST_STATIONS} stations")
+        for b in s["belts"] or ():
+            one_of(f"{at}: a belt", b, BELTS)
+        if i == 0 and s["stations"] == [] and worlds is not None and not any(w.get("towns") for w in worlds):
+            out.append(f"{at}: there's nowhere to begin: give it a station or a town")
+    seen, line = {0}, [0]
+    for a, b in p["links"]:
+        if not (0 <= a < n and 0 <= b < n) or a == b:
+            out.append("a gate goes to a system that isn't there")
+            return out
+    for i in line:
+        for e in p["links"]:
+            if i in e:
+                j = e[0] if e[1] == i else e[1]
+                if j not in seen:
+                    seen.add(j)
+                    line.append(j)
+    lost = [i for i in range(n) if i not in seen]
+    if lost:
+        out.append(f"no gates lead to {p['systems'][lost[0]].get('name') or f'system {lost[0] + 1}'}")
+    return out
+
+
+def layout(u):
+    """A universe's systems and links, as a plan has them."""
+    systems, links = [], set()
+    for s in u.systems:
+        worlds, which = [], {}
+        for i, b in enumerate(s.bodies):
+            if b["moon"] < 0:
+                which[i] = len(worlds)
+                worlds.append(dict(name=b["name"], kind=b["kind"], moons=[], towns=[]))
+            else:
+                which[i] = which[b["moon"]]
+                worlds[which[i]]["moons"].append(b["kind"])
+        stations, belts = [], []
+        for p in u.spots(s.id):
+            if p.dock:
+                stations.append(dict(name=p.name, kind=p.kind, world=which[p.body]))
+            elif p.kind == "town" and s.bodies[p.body]["moon"] < 0:
+                worlds[which[p.body]]["towns"].append(p.name)
+            elif p.kind == "belt" and p.body < 0:
+                belts.append(max(p.has, key=p.has.get))
+        systems.append(dict(name=s.name, at=[round(v, 3) for v in s.xy], owner=s.owner, star=s.star,
+                            danger=round(s.danger, 2), worlds=worlds, stations=stations, belts=belts,
+                            capital=u.capital.get(s.owner) == s.id))
+        links |= {(min(s.id, g), max(s.id, g)) for g in s.gates}
+    return systems, [list(e) for e in sorted(links)]
 
 
 def clamp(x, a, b):
@@ -288,7 +443,8 @@ class You:
 class Universe:
     """See the module doc. size: how many systems."""
 
-    def __init__(self, seed=0, size=14, name="Captain", start="league"):
+    def __init__(self, seed=0, size=14, name="Captain", start="league", plan=None):
+        plan = {**PLAN, **(plan or {})}
         self.seed, self.time, self.news, self.live = seed, 0.0, [], set()
         self.rng = random.Random(f"universe-{seed}")
         self.systems, self.places, self.agents = [], {}, {}
@@ -301,13 +457,35 @@ class Universe:
                     self.feel[f"{a}|{b}"] = v
         self._due = {"make": 0.0, "think": 0.0, "politics": 45.0, "crew": 0.0}
         self.purse = {f: 4.0e6 for f in PEOPLES}
-        self._lay_out(max(4, size), start)
-        home = self.systems[0]
-        port = next(p for p in home.places if self.places[p].kind == "port")
+        self.politics = bool(plan["politics"])
+        if plan["systems"] is not None:
+            self._by_hand(plan["systems"], plan["links"])
+            start = self.systems[0].owner or start
+        else:
+            self._lay_out(max(4, size), start)
+        for s in self.systems:
+            s.danger = min(1.0, s.danger * plan["danger"])
+        home = [self.places[p] for p in self.systems[0].places]
+        port = next((p.id for test in (lambda p: p.kind == "port", lambda p: p.dock, lambda p: p.kind == "town")
+                     for p in home if test(p)))
         self.you = You(name=name, place=port, likes={f: 0.0 for f in FACTIONS})
         self.you.likes.update({start: 0.15, "reavers": -1.0, "engine": -0.2 if start != "engine" else 0.15})
-        self.you.ships.append(Craft(1, "shuttle", FACTIONS[start]["style"], "Second Wind", 0, port))
-        self.next = 2
+        for k, v in plan["likes"].items():
+            self.you.likes[k] = float(v)
+        self.you.money, self.next = float(plan["money"]), 1
+        for kind in plan["ships"]:
+            c = Craft(self.next, kind, FACTIONS[start]["style"], plan["ship"], 0, port)
+            if self.next > 1:
+                c.name = Names(self.rng.randrange(1 << 30), "grand").word()
+            else:
+                c.fit, c.cargo = dict(plan["fit"]), {g: float(n) for g, n in plan["cargo"].items()}
+            self.you.ships.append(c)
+            self.next += 1
+        self.you.pack.update(plan["pack"])
+        for a, b in plan["wars"]:
+            k = "|".join(sorted((a, b)))
+            self.wars.append(k)
+            self.feel[k] = -0.8
         self._know(0)
         for _ in range(len(self.systems) * 9):
             self._crew()
@@ -318,7 +496,43 @@ class Universe:
         self.news = [(self.time, "You have a ship, a berth and a little money.")]
 
     # ------------------------------------------------------------------ making it
-    def _lay_out(self, n, start):
+    def _by_hand(self, systems, links):
+        """The systems of a plan."""
+        r, fresh = self.rng, self._namer()
+        self.capital, hands = {}, [{**SYSTEM, **deepcopy(h)} for h in systems]
+        for i, h in sorted(enumerate(hands), key=lambda e: not e[1]["capital"]):  # (or the first there is)
+            if h["owner"]:
+                self.capital.setdefault(h["owner"], i)
+        for i, h in enumerate(hands):
+            owner = h["owner"]
+            danger = (0.05 if i == 0 else 0.15 if self.capital.get(owner) == i else 0.4 if owner else 0.9)
+            s = System(i, h["name"] or fresh(FACTIONS[owner]["names"] if owner else "hard"),
+                       h["star"] or r.choice(STARS), tuple(map(float, h["at"])), owner,
+                       danger if h["danger"] is None else float(h["danger"]))
+            s.gates = sorted({b if a == i else a for a, b in links if i in (a, b)})
+            self.systems.append(s)
+        for s, h in zip(self.systems, hands):
+            self._furnish(s, fresh, self.capital.get(s.owner) == s.id, h)
+        for s in self.systems:
+            for q in s.places:
+                self._fit_out(self.places[q])
+
+    def _worlds(self, s, worlds):
+        """A system's worlds and moons, as a plan has them."""
+        r, turn, far = self.rng, self.rng.uniform(0, 6.28), 6.5e7
+        for i, w in enumerate(worlds):
+            w = {**WORLD, **w}
+            turn += 2.4 + r.uniform(-0.5, 0.5)
+            far = far * (r.uniform(1.18, 1.42) if i else 1.0) + (2.2e7 if "giant" in w["kind"] else 0.0)
+            at = (math.sin(turn) * far, r.uniform(-0.05, 0.05) * far, math.cos(turn) * far)
+            name, k = w["name"] or f"{s.name} {ROMAN[i]}", len(s.bodies)
+            s.bodies.append(self._body(name, w["kind"], at))
+            for m, kind in enumerate(w["moons"]):
+                a, d = r.uniform(0, 6.28), (1.5e7 + 1.1e7 * m) * (2.0 if "giant" in w["kind"] else 1.0)
+                mat = ds.add(at, (math.sin(a) * d, r.uniform(-0.2, 0.2) * d, math.cos(a) * d))
+                s.bodies.append(self._body(f"{name} {'abc'[m]}", kind, mat, k))
+
+    def _namer(self):
         r = self.rng
         names, used = Names(r.randrange(1 << 30), "grand"), set()
 
@@ -332,7 +546,11 @@ class Universe:
             used.add(w := f"{src.word()} {len(used)}")
             return w
 
-        pts = []
+        return fresh
+
+    def _lay_out(self, n, start):
+        r = self.rng
+        fresh, pts = self._namer(), []
         for i in range(n):
             best = None
             for _ in range(60):
@@ -380,12 +598,15 @@ class Universe:
             for q in s.places:
                 self._fit_out(self.places[q])
 
-    def _furnish(self, s, fresh, capital):
-        """A system's planets, moons, belts, stations, towns and gates."""
-        r = self.rng
-        home = s.id == 0
+    def _furnish(self, s, fresh, capital, hand=None):
+        """A system's planets, moons, belts, stations, towns and gates. hand: what a plan says of it."""
+        r, hand = self.rng, hand or SYSTEM
+        home, worlds = s.id == 0, hand["worlds"]
         n = 4 if home else r.randrange(3, 6)
-        roman, far, turn = ("I", "II", "III", "IV", "V", "VI", "VII"), 6.5e7, r.uniform(0, 6.28)
+        roman, far, turn = ROMAN, 6.5e7, r.uniform(0, 6.28)
+        if worlds is not None:
+            self._worlds(s, worlds)
+            n = 0
         inner, outer = ["lava", "desert", "arid", "barren", "toxic",
                         "crystal"], ["ice", "barren", "crystal", "gas_giant", "ice_giant", "tundra"]
         warm = ["terran", "ocean", "jungle", "desert", "tundra", "toxic"]
@@ -415,8 +636,13 @@ class Universe:
         kinds = (["port", "yard", "refinery", "outpost"] + (["citadel"] if s.owner not in ("combine", ) else ["port"])
                  if capital else r.sample(["port", "refinery", "outpost", "outpost", "refinery"], r.randrange(2, 4))
                  if s.owner else ["outpost"] * r.randrange(0, 2))
+        names, mains = [""] * len(kinds), [i for i, b in enumerate(s.bodies) if b["moon"] < 0]
+        if hand["stations"] is not None:
+            stations = [{**STATION, **q} for q in hand["stations"]]
+            kinds, names = [q["kind"] for q in stations], [q["name"] for q in stations]
         for j, kind in enumerate(kinds):
-            i = 1 if home and kind == "port" and j == 0 else r.randrange(len(s.bodies))
+            i = (mains[min(stations[j]["world"], len(mains) - 1)] if hand["stations"] is not None else
+                 min(1, len(s.bodies) - 1) if home and kind == "port" and j == 0 else r.randrange(len(s.bodies)))
             b = s.bodies[i]
             w = ds.unit((r.uniform(-1, 1), r.uniform(-0.3, 0.3), r.uniform(-1, 1)))
             at = ds.add(b["at"], w, b["true"] / ds.SHRINK + r.uniform(1.1e6, 2.4e6) + j * 2.0e5)
@@ -424,25 +650,25 @@ class Universe:
                 "port": "Port", "yard": "Yards", "refinery": "Refinery", "outpost": "Station", "citadel": "Citadel"
             }[kind]
             nm = fresh(FACTIONS[s.owner]["names"] if s.owner else "hard")
-            self._place(s, kind, f"{word} {nm}" if kind == "port" else f"{nm} {word}", at, s.owner or "combine", i)
+            self._place(s, kind, names[j] or (f"{word} {nm}" if kind == "port" else f"{nm} {word}"), at, s.owner or
+                        "combine", i)
         # towns
-        for i in solid:
+        for i, w in zip(mains, worlds or ()):
+            for q, name in enumerate({**WORLD, **w}["towns"]):
+                self._town(s, i, 4 if capital and q == 0 else r.choice([1, 2, 2, 3]), fresh, name)
+        for i in solid if worlds is None else ():
             b = s.bodies[i]
             nice = b["kind"] in SAFE
             m = (3 if home and i == 1 else r.randrange(2, 4) if capital and nice else
                  r.randrange(0, 3) if nice else r.randrange(0, 2)) if (s.owner) else int(r.random() < 0.3)
             for q in range(m):
-                a, y = r.uniform(0, 6.28), r.uniform(-0.55, 0.55)
-                w = (math.sin(a) * math.sqrt(1 - y * y), y, math.cos(a) * math.sqrt(1 - y * y))
-                size = 4 if capital and i == 1 and q == 0 else 3 if home and q == 1 else r.choice([1, 1, 2, 2, 3])
-                at = ds.add(b["at"], w, b["true"] / ds.SHRINK)
-                self._place(s, "town", fresh(FACTIONS[s.owner]["names"] if s.owner else "clipped"), at, s.owner or
-                            "combine", i, way=w, size=size)
+                self._town(s, i, 4 if capital and i == 1 and q == 0 else 3 if home and q == 1 else 0, fresh)
         # belts, and clouds of gas at the giants
         m = 1 + (r.random() < 0.6) if not home else 2
-        for q in range(m):
+        for q in range(m if hand["belts"] is None else len(hand["belts"])):
             a, d = r.uniform(0, 6.28), r.uniform(7.0e7, 1.6e8)
-            main = "ore" if home and q == 0 else r.choice(["ore", "ore", "ice", "silica"])
+            main = (hand["belts"][q] if hand["belts"] is not None else
+                    "ore" if home and q == 0 else r.choice(["ore", "ore", "ice", "silica"]))
             has = {main: 0.6}
             for g in ("ore", "ice", "silica"):
                 if g != main:
@@ -459,6 +685,15 @@ class Universe:
             o = self.systems[g]
             a = math.atan2(o.xy[0] - s.xy[0], o.xy[1] - s.xy[1])
             self._place(s, "gate", f"{o.name} Gate", (math.sin(a) * edge, 0.0, math.cos(a) * edge), "", -1, to=g)
+
+    def _town(self, s, i, size, fresh, name=""):
+        """A town somewhere on a world. size 0: any."""
+        r, b = self.rng, s.bodies[i]
+        a, y = r.uniform(0, 6.28), r.uniform(-0.55, 0.55)
+        w = (math.sin(a) * math.sqrt(1 - y * y), y, math.cos(a) * math.sqrt(1 - y * y))
+        size = size or r.choice([1, 1, 2, 2, 3])
+        self._place(s, "town", name or fresh(FACTIONS[s.owner]["names"] if s.owner else "clipped"),
+                    ds.add(b["at"], w, b["true"] / ds.SHRINK), s.owner or "combine", i, way=w, size=size)
 
     def _body(self, name, kind, at, moon=-1):
         r = self.rng
@@ -930,16 +1165,20 @@ class Universe:
         self._wait(a, 45.0)
         a.hull = min(1.0, a.hull + 0.15)
 
+    def _lurks(self, system):
+        """Where there's somebody to be robbed: belts and gates, or anywhere there is if there's neither."""
+        return self.spots(system, "belt", "gate") or self.spots(system) or list(self.places.values())
+
     def _job_raid(self, a):
         r = self.rng
         prey = [b for b in self.agents.values() if b.system == a.system and b.job in ("trade", "mine", "courier")]
         if prey and r.random() < 0.65:
             b = r.choice(prey)
             self._send(a, b.to or b.here)
-        elif r.random() < 0.12:
-            self._send(a, r.choice(self.spots(r.choice(self.systems[a.system].gates), "belt", "gate")).id)
+        elif r.random() < 0.12:  # (a galaxy of one system has nowhere else to go)
+            self._send(a, r.choice(self._lurks(r.choice(self.systems[a.system].gates or [a.system]))).id)
         else:
-            self._send(a, r.choice(self.spots(a.system, "belt", "gate")).id)
+            self._send(a, r.choice(self._lurks(a.system)).id)
         self._wait(a, 60.0)
 
     def _job_mark(self, a):
@@ -959,16 +1198,16 @@ class Universe:
             if goals:
                 goals.sort(key=lambda s: len(self.route(a.system, s.id) or range(99)))
                 s = goals[0]
-                spot = next((p for p in self.spots(s.id) if p.dock), None) or self.spots(s.id, "gate")[0]
+                spot = next((p for p in self.spots(s.id) if p.dock), None) or self._lurks(s.id)[0]
                 if a.here != spot.id:
                     self._send(a, spot.id)
                     return self._wait(a, 20.0)
                 return self._wait(a, 40.0)
         home = self.capital.get(a.faction, a.system)
         if a.system != home:
-            self._send(a, self.spots(home, "yard", "citadel", "port")[0].id)
+            self._send(a, (self.spots(home, "yard", "citadel", "port") or self.spots(home))[0].id)
         else:
-            self._send(a, self.rng.choice([p for p in self.spots(home) if p.kind != "belt"]).id)
+            self._send(a, self.rng.choice([p for p in self.spots(home) if p.kind != "belt"] or self._lurks(home)).id)
         self._wait(a, 120.0)
 
     # ------------------------------------------------------------------ fights nobody's there to see
@@ -1025,7 +1264,8 @@ class Universe:
     # ------------------------------------------------------------------ peoples
     def _politics(self):
         r = self.rng
-        pairs = [(a, b) for i, a in enumerate(PEOPLES) for b in PEOPLES[i + 1:]]
+        here = [f for f in PEOPLES if f in self.capital]
+        pairs = [(a, b) for i, a in enumerate(here) for b in here[i + 1:]] if self.politics else []
         for a, b in pairs:
             k = f"{min(a, b)}|{max(a, b)}"
             start = FEELINGS.get((a, b), FEELINGS.get((b, a), 0.0))
@@ -1395,8 +1635,8 @@ class Universe:
             j, goal=dict(j["goal"],
                          key=list(j["goal"]["key"]) if isinstance(j["goal"]["key"], list) else j["goal"]["key"]))
         if j["kind"] == "mark":
-            spots = self.spots(self.places[j["from"]].system, "belt") or self.spots(self.places[j["from"]].system,
-                                                                                    "gate")
+            home = self.places[j["from"]].system
+            spots = self.spots(home, "belt") or self._lurks(home)
             a = self._new("mark", "reavers", j["wing"],
                           self.rng.choice(spots).id, name=j["goal"]["key"], plan={"home": -1})
             j["agent"] = a.id
@@ -1505,6 +1745,7 @@ class Universe:
         return {
             "seed": self.seed, "time": self.time, "next": self.next, "news": [list(n)
                                                                               for n in self.news], "feel": self.feel,
+            "politics": self.politics,
             "wars": self.wars, "purse": self.purse, "due": self._due, "capital": self.capital, "boards": self.boards,
             "systems": [asdict(s) for s in self.systems], "places": [asdict(p) for p in self.places.values()],
             "agents": [asdict(a) for a in self.agents.values()], "you": asdict(self.you)
@@ -1516,7 +1757,7 @@ class Universe:
         u.seed, u.time, u.next, u.live = d["seed"], d["time"], d["next"], set()
         u.news, u.feel, u.wars = [tuple(n) for n in d["news"]], dict(d["feel"]), list(d["wars"])
         u.purse, u._due, u.capital, u.boards = dict(d["purse"]), dict(d["due"]), dict(d["capital"]), dict(d["boards"])
-        u.rng = random.Random(f"universe-{u.seed}-{u.time}")
+        u.rng, u.politics = random.Random(f"universe-{u.seed}-{u.time}"), d.get("politics", True)
 
         def back(kind, e, *points):
             e = dict(e)

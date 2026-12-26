@@ -1,8 +1,8 @@
 """What the editor's sides for games in stages share (maker/tower_edit.py, maker/racing_edit.py,
 maker/platformer_edit.py, maker/table_edit.py, maker/titan_edit.py, maker/voyage_edit.py, maker/tactics_edit.py,
-maker/farm_edit.py, maker/dive_edit.py, maker/fishing_edit.py, maker/railway_edit.py, maker/stealth_edit.py and
-maker/strategy_edit.py): the list of stages, slow work done off to the side, and a view of the chosen one to pan, zoom
-and draw on.
+maker/farm_edit.py, maker/dive_edit.py, maker/fishing_edit.py, maker/railway_edit.py, maker/stealth_edit.py,
+maker/strategy_edit.py and maker/cosmos_edit.py): the list of stages, slow work done off to the side,
+and a view of the chosen one to pan, zoom and draw on.
 
 A designer says what it's of (PART, STAGES, DEFAULTS, KIND, TAB, SCRIPT), and has draw(f) and overlay(f) for the
 view, game_fields() for the Game tab and stage_fields(spec) for its own.

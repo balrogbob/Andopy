@@ -18,7 +18,8 @@ A stage: {"title", "text", "who", "say", "goal": (what, which, how many), "pay",
     bring  a good            tonnes of it to where the stage began
 
 A place may be "@near" (the nearest harbour that isn't this one), "@town" (the nearest town), "@people:aumbrel" (that
-people's, nearest) or "@capital:cut"; a planet "@town" (a town's) or "@near"; a system "@far" (three jumps off).
+people's, nearest) or "@capital:cut", or be called by its name; a planet
+"@town" (a town's) or "@near"; a system "@far" (three jumps off).
 """
 from procibattle.universe import FACTIONS, GOODS
 
@@ -188,20 +189,48 @@ class Tale:
                 "people": lambda p: p.dock and p.owner == who,
                 "capital": lambda p: p.dock and p.system == u.capital.get(who)
             }
-            p = u.places.get(which) or near(u, tests.get(kind, tests["near"])) or near(u, tests["near"])
+            p = self._called(u, which) or near(u, tests.get(kind, tests["near"])) or near(u, tests["near"])
+            p = p or next(iter(u.places.values()))
             return p.id, p.name, {}
-        if what == "scan" and which.startswith("@"):
+        if what == "scan" and ":" not in which:
             if which == "@town":
                 p = near(u, lambda p: p.kind == "town") or u.places[u.system.places[0]]
                 s, i = p.system, max(0, p.body)
             else:
-                s, i = u.you.system, 0
+                s, i = self._world(u, which) or (u.you.system, 0)
             return f"{s}:{i}", u.systems[s].bodies[i]["name"], {}
-        if what == "system" and which.startswith("@"):
-            far = [s.id for s in u.systems if s.id != u.you.system and len(u.route(u.you.system, s.id) or ()) == 4]
-            far = far or u.system.gates
+        if what == "system" and not which.isdigit():
+            far = [s.id for s in u.systems if s.name == which]
+            far = far or [s.id for s in u.systems if len(u.route(u.you.system, s.id) or ()) == 4]
+            far = far or u.system.gates or [u.you.system]
             return str(far[u.seed % len(far)]), u.systems[far[u.seed % len(far)]].name, {}
         return which, "", {}
+
+    @staticmethod
+    def _called(u, which):
+        return u.places.get(which) or next((p for p in u.places.values() if p.name == which), None)
+
+    @staticmethod
+    def _world(u, which):
+        return next(((s.id, i) for s in u.systems for i, b in enumerate(s.bodies) if b["name"] == which), None)
+
+    def find(self, u, what, which):
+        """The key of the place, planet or system a stage would send you to, or None if there's nothing of the sort."""
+        if what == "visit" and which[:1] == "@":
+            kind, _, who = which[1:].partition(":")
+            ok = [
+                p for p in u.places.values() if (p.kind == "town" if kind == "town" else p.dock) and
+                (kind not in ("people", "capital") or p.owner == who) and p.id != u.you.place
+            ]
+            return ok[0].id if ok else None
+        if what == "visit":
+            p = self._called(u, which)
+            return p and p.id
+        if what == "scan":
+            if which == "@town":
+                return next((p.id for p in u.places.values() if p.kind == "town"), None)
+            return which if which == "@near" or self._world(u, which) else None
+        return which if (len(u.systems) > 1 if which == "@far" else any(s.name == which for s in u.systems)) else None
 
 
 def describe(goal):

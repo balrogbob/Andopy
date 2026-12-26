@@ -22,7 +22,7 @@ import time
 
 import numpy as np
 
-from andopy_gui import controls, hud, imgui, procgen, rumble, scene, talk, touch
+from andopy_gui import awards, controls, hud, imgui, procgen, rumble, scene, talk, touch
 from andopy_gui.maker import cosmos_menu, cosmos_tale, cosmos_view, planet_view
 from andopy_gui.maker.cosmos_art import frame, matrix
 from procibattle import deepspace as ds
@@ -89,7 +89,8 @@ def far_words(m):
 
 
 class Voyage(cosmos_menu.Pages):
-    """See the module doc."""
+    """See the module doc. goal: what's to be done, for a corner of the screen."""
+    goal = ""
 
     def __init__(self, view, ctl, tale=None, detail=1.0, own=None, picture=None):
         self.gl, self.ctl, own = view, ctl, own or (lambda region: region)
@@ -247,8 +248,9 @@ class Voyage(cosmos_menu.Pages):
 
     def tale_over(self, end):
         self.u.you.money += end.get("money", 0)
-        self.reading = [end.get("title", "The end"), end.get("text", ""), None]
-        self.state = "read"
+        if end.get("text"):
+            self.reading = [end.get("title") or "The end", end["text"], None]
+            self.state = "read"
         self.said(end.get("who", ""), end.get("say", ""))
         self.sound("quest_complete", 0.6)
         self.did("tale")
@@ -1592,6 +1594,9 @@ class Voyage(cosmos_menu.Pages):
         hud.text(dl, (16 * k, 32 * k), DIM, f"{u.system.name}  /  {self.where()}", 12 * k)
         j = self.tale.job(u) or (u.you.jobs[0] if u.you.jobs else None)
         y, said = 54 * k, min(480 * k, w * 0.64) / 2
+        if self.goal:
+            hud.text(dl, (16 * k, y), GOLD, self.goal, 13 * k)
+            y += 20 * k
         if j:
             g = j["goal"]
             hud.text(dl, (16 * k, y), WHITE, j["title"] + (f"  {g['got']:.0f}/{g['n']:.0f}" if g["n"] > 1 else ""),
@@ -1612,6 +1617,7 @@ class Voyage(cosmos_menu.Pages):
             y, wide = (46 if w > 800 * k else 172) * k, said
             if self.ctl.touch:
                 y = max(y, 112 * k)
+            y = max(y, awards.room(h) + 26 * k)
             dl.add_rect_filled((w / 2 - wide, y - 24 * k), (w / 2 + wide, y + len(rows) * 18 * k + 2 * k),
                                hud.col((6, 12, 20), 0.62 * min(1.0, t)), 8)
             hud.text(dl, (w / 2, y - 11 * k), BLUE, who, 13 * k, centre=True, alpha=min(1.0, t))

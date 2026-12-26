@@ -28,8 +28,9 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
                           lives in them: see maker/fishing.py; its outings are in "fishing"),
                           "railway" (trains, a timetable and a line: see maker/railway.py; its runs are in
                           "railway"), "stealth" (creeping about at night: see maker/stealth.py; its jobs are in
-                          "stealth") or "strategy" (bases, armies and fog in two dimensions: see
-                          maker/strategy.py; its battles are in "strategy"): none of these thirteen use levels
+                          "stealth"), "strategy" (bases, armies and fog in two dimensions: see
+                          maker/strategy.py; its battles are in "strategy") or "cosmos" (a galaxy to fly and walk
+                          in: see maker/cosmos.py; its voyages are in "cosmos"): none of these fourteen use levels
     player                {"model": {asset, variant, seed}, "health", "speed", "attack": {...},
                            "viewmodel": {asset, variant} (first person)}
     army                  commander mode: [{"model", "count", "health", "damage", "range", "speed", "cost"}]
@@ -92,7 +93,7 @@ from andopy_gui import awards
 FORMAT = "andopy.game/1"
 MODES = ("first_person", "third_person", "commander", "rpg2d", "space", "tower", "racing", "platformer",
          "table", "titan", "voyage", "tactics", "farm", "dive", "fishing", "railway",
-         "stealth", "strategy")
+         "stealth", "strategy", "cosmos")
 MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "commander": "Commander (RTS)",
               "rpg2d": "2D RPG (top-down or isometric)",
               "space": "Space (fly a ship between star systems)",
@@ -108,7 +109,8 @@ MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "c
               "fishing": "Fishing (ponds, rivers, ice and the sea)",
               "railway": "Railway (trains, timetables and shunting)",
               "stealth": "Stealth (creeping about at night)",
-              "strategy": "Strategy (2D: bases, armies and fog)"}
+              "strategy": "Strategy (2D: bases, armies and fog)",
+              "cosmos": "Space simulation (whole worlds, on foot and in flight)"}
 STAGED = MODES[5:]                      # the ones that are a list of stages: each has a part of its own by its name
 
 # level assets the maker offers, with a label; any other walkable asset id works in game.json too
@@ -505,6 +507,24 @@ DEFAULTS_STRATEGY_BATTLE = {
     "hint": "", "intro": "",
 }
 
+# the space simulation mode's (maker/cosmos.py says what they mean; maker/cosmos_play.py)
+DEFAULTS_COSMOS = {
+    # peoples: changes to them, {"league": {"name": "The Tin League", "warlike": 0.1}} (procibattle.universe.adjust);
+    # voices: who sounds like what in a story, {"Aunt Fen": ["woman", 3]}; talk: whether people are heard
+    "voyages": [], "unlock": True, "talk": True, "peoples": {}, "voices": {}, "seed": 1, "intro": "", "won_text": "",
+}
+DEFAULTS_COSMOS_STEP = {"title": "Go and see", "who": "", "say": "", "text": "", "goal": ["visit", "@near", 1],
+                        "pay": 500, "foes": None, "gift": None}
+DEFAULTS_COSMOS_VOYAGE = {
+    "name": "Voyage", "seed": 1, "goal": "story", "count": 0, "limit": 0, "par": 0, "begin": "ship",
+    "story": [DEFAULTS_COSMOS_STEP], "end": {"title": "", "text": "", "who": "", "say": "", "money": 0},
+    # the galaxy: made (size systems, begun among people), or laid out by hand
+    "size": 14, "people": "league", "systems": None, "links": [], "danger": 1.0, "politics": True, "wars": [],
+    # what you have, and what's thought of you
+    "money": 6000, "ships": ["shuttle"], "ship": "Second Wind", "fit": {}, "cargo": {}, "pack": {}, "likes": {},
+    "intro": "",
+}
+
 # the tactics mode's (maker/tactics.py says how a battle is laid out by hand; maker/tactics_play.py)
 DEFAULTS_TACTICS = {
     # grow: people get experience, and choose what to learn; shop: gold buys arms, charms and people between battles;
@@ -830,6 +850,32 @@ def strategy_settings(data):
             for k, v in DEFAULTS_STRATEGY_SIDE.items():
                 s.setdefault(k, copy.deepcopy(v))
     return st
+
+
+def cosmos_settings(data):
+    """A project's (or game.json dict's) "cosmos" part, with anything missing filled in (in place)."""
+    st = _staged(data, "cosmos", DEFAULTS_COSMOS, "voyages", DEFAULTS_COSMOS_VOYAGE, "Voyage 1")
+    for m in st["voyages"]:
+        for s in m["story"]:
+            for k, v in DEFAULTS_COSMOS_STEP.items():
+                s.setdefault(k, copy.deepcopy(v))
+        for k, v in DEFAULTS_COSMOS_VOYAGE["end"].items():
+            m["end"].setdefault(k, v)
+    return st
+
+
+def validate_cosmos(st):
+    """Problems with a "cosmos" dict (a list of strings)."""
+    from andopy_gui.maker import cosmos
+    from procibattle import universe
+    out = _names("cosmos", "voyage", st.get("voyages"))
+    out += [f"cosmos peoples: there are none called {f!r}" for f in st.get("peoples") or {}
+            if f not in universe.FACTIONS]
+    out += [f"cosmos voices: {who} should have [one of {cosmos.VOICES}, a number]"
+            for who, v in (st.get("voices") or {}).items() if len(v) != 2 or v[0] not in cosmos.VOICES]
+    for i, m in enumerate(st.get("voyages") or []):
+        out += [f"voyage {i + 1}: {p}" for p in cosmos.problems(dict(DEFAULTS_COSMOS_VOYAGE, **m))]
+    return out
 
 
 def validate_strategy(st):
