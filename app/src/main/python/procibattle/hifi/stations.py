@@ -5,7 +5,8 @@
     inn = port.inside()                                          # a rooms.Interior, built: its halls and shops
     port.frame                                                   # the matrix from the Interior's axes to the station's
 
-KINDS: outpost (about 260 m), refinery, port (900 m), yard (1400 m: ships are built there) and citadel (2200 m). Their
+KINDS: outpost (about 260 m), refinery, port (900 m), factory (1000 m: a hall for each of four lines, and what feeds
+them), yard (1400 m: ships are built there) and citadel (2200 m). Their
 hangars open ahead (+Z); past the gate at the back is the hall, with everything else off it. The hangar's own floor is a
 room of the Interior too ("bay"), so one can step out of a ship and walk straight in.
 """
@@ -22,7 +23,7 @@ from .rooms import Interior
 KINDS = {
     "outpost": (260.0, (84.0, 26.0, 70.0), 6.0), "refinery": (720.0, (110.0, 34.0, 90.0), 10.0),
     "port": (900.0, (190.0, 52.0, 120.0), 13.0), "yard": (1400.0, (170.0, 48.0, 110.0), 16.0),
-    "citadel": (2200.0, (230.0, 64.0, 140.0), 24.0)
+    "citadel": (2200.0, (230.0, 64.0, 140.0), 24.0), "factory": (1000.0, (150.0, 44.0, 110.0), 13.0)
 }
 GATE = 6.0, 4.6
 
@@ -242,7 +243,7 @@ def _build(s):
     core = max(w * 0.42, L * 0.085)
     z0 = core * 0.55
     end = _dock_block(s, z0)
-    top = {"outpost": 0.34, "refinery": 0.26, "port": 0.42, "yard": 0.30, "citadel": 0.40}[k] * L
+    top = {"outpost": 0.34, "refinery": 0.26, "port": 0.42, "yard": 0.30, "citadel": 0.40, "factory": 0.24}[k] * L
     low = top * float(rng.uniform(0.7, 0.95))
     style = s.style
     if style == "aumbrel":
@@ -352,6 +353,39 @@ def _build(s):
                             L * 0.004, s.of("metal"), 8)
             s.body.tube([(0, 0, -L * 0.05), (x - side * rr, 0, -L * 0.05)], L * 0.012, s.of("second"), 12)
         s.building = [((side * (core + L * 0.155), 0.0, -L * 0.05), L * 0.075) for side in (-1, 1)]
+    if k == "factory":  # four halls on a cross of girders behind, silos between, and fins to lose the heat by
+        n = s.look["n"] if s.look["n"][0] > 1.5 else (1.6, 1.6)
+        for i, x in enumerate((-1, 1, -1, 1)):
+            y, w1, h1 = (-0.055 if i < 2 else 0.075) * L, L * 0.072, L * 0.042
+            at = np.array([x * L * 0.235, y, -L * 0.06])
+            s.lying([(-L * 0.20, w1 * 0.8, h1 * 0.8), (-L * 0.185, w1, h1), (L * 0.13, w1, h1),
+                     (L * 0.15, w1 * 0.75, h1 * 0.7)], place(at), n, main="main" if i % 3 else "second",
+                    windows=0.12, stripe=(0.84, 0.88))
+            for z in (-0.12, 0.0, 0.09):  # what holds it, and carries things in and out
+                a = at + (0, 0, z * L)
+                s.body.tube([a, (x * core * 0.5, y * 0.5, a[2])], L * 0.011, s.of("second"), 10)
+                s.body.boxes([(x * (core * 0.5 + L * 0.14 * q), y * (0.5 + 0.4 * q), a[2]) for q in (0.3, 0.7)],
+                             [(L * 0.012, L * 0.036, L * 0.036)] * 2, s.of("mark"), L * 0.002)
+            out = at + (0, 0, L * 0.151)  # the door things leave by, lit
+            s.body.box((w1 * 1.0, h1 * 0.8, 1.0), ("lit", s.look["glow"], 0.9), 0, tuple(out))
+            for j in range(5):  # stacks along its back
+                p = at + (0, h1 * (0.9 if y > 0 else -0.9), L * (-0.15 + 0.055 * j))
+                up = 1 if y > 0 else -1
+                s.body.tube([p, p + (0, up * L * 0.035, 0)], L * 0.0085, s.of("metal"), 14)
+                s.light(tuple(p + (0, up * L * 0.037, 0)), (1.0, 0.45, 0.12), 0.0, r=L * 0.0028)
+        for x in (-1, 1):  # silos, one each side
+            for j in range(3):
+                o = np.array([x * L * 0.135, L * 0.012, -L * (0.17 - 0.075 * j)])
+                r = L * 0.028
+                s.body.lathe([(0, -r * 1.9), (r * 0.7, -r * 1.8), (r, -r * 1.4), (r, r * 1.4), (r * 0.7, r * 1.8),
+                              (0, r * 1.9)], s.of("second" if j % 2 else "main"), 32, place(o))
+                s.body.lathe([(r * 1.0, r * 0.5), (r * 1.04, r * 0.54), (r * 1.04, r * 0.8), (r, r * 0.84)],
+                             s.of("mark"), 32, place(o))
+        for j in range(7):
+            z = -L * (0.10 + 0.032 * j)
+            s.body.box((L * 0.20, L * 0.004 + 0.6, L * 0.022), s.of("dark", "grille"), 0.2, (0, top * 0.98, z))
+        s.body.tube([(0, top * 0.5, -L * 0.05), (0, top * 0.98, -L * 0.10), (0, top * 0.98, -L * 0.31)], L * 0.010,
+                    s.of("metal"), 12)
     if k == "refinery":  # tanks, and pipes between them
         for i in range(10):
             a = 2 * math.pi * (i + 0.5) / 10
@@ -429,7 +463,7 @@ def _inside(s):
     inn.room("bay", -w / 2 + 1, -d, w / 2 - 1, -1.5, high=h, name="bay")
     big = {
         "outpost": (16, 22, 5.0), "refinery": (16, 24, 5.0), "port": (24, 46, 8.0), "yard": (22, 40, 7.5),
-        "citadel": (30, 60, 10.0)
+        "citadel": (30, 60, 10.0), "factory": (24, 44, 9.0)
     }[k]
     z1 = -d - 0.6
     hall = inn.room("hall", -big[0] / 2, z1 - big[1], big[0] / 2, z1, high=big[2])
@@ -449,6 +483,13 @@ def _inside(s):
         off("office", 1, n * 0.56, n - 0.5, 7)
         off("bar", -1, 1, n * 0.52, 11)
         off("workshop" if k == "refinery" else "medbay", -1, n * 0.56, n - 0.5, 8)
+    elif k == "factory":
+        off("market", 1, 1, n * 0.40, 16, 5.0)
+        off("office", 1, n * 0.43, n * 0.62, 9)
+        off("engine", 1, n * 0.65, n - 0.5, 12, 6.0)
+        off("workshop", -1, 1, n * 0.30, 14, 4.0)
+        off("cargo", -1, n * 0.33, n * 0.60, 14, 5.0)
+        off("bar", -1, n * 0.63, n - 0.5, 12)
     else:
         off("market", 1, 1, n * 0.40, 20, 5.0)
         off("office", 1, n * 0.43, n * 0.62, 9)

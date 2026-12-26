@@ -341,9 +341,9 @@ def aboard(ship):
     """The rooms of a ship a person can walk about (a rooms.Interior, built). The smallest ships have them too, though
     there's more room in there than there is ship.
 
-    Its cockpit's windows look ahead (or are screens, .screens, where it's deep in the hull or the hull has no glass); .frame is the matrix from its axes to the ship's, .eye where the
-    pilot looks from (the ship's axes), .way_out where the way outside
-    is, on its floor (x, z). The seats are spots: `helm` is the pilot's.
+    Its cockpit's windows look ahead (or are screens, .screens, where it's deep in the hull or the hull has no glass);
+    .frame is the matrix from its axes to the ship's, .eye where the pilot looks from (the ship's axes), .way_out where
+    the way outside is, on its floor (x, z). The seats are spots: `helm` is the pilot's.
     """
     if getattr(ship, "_aboard", None) is None:
         ship._aboard = _aboard(ship)
@@ -398,7 +398,9 @@ def _aboard(ship):
     front = ship.eye[2] + 1.5 if not big else float(lo[2] + hi[2]) / 2 + long_in / 2
     inn.frame = place((0, y, front), yaw=180)
     helm = next(q for q in inn.spots if q.what == "helm").at
-    inn.eye = ship.eye if not big else tuple(float(v) for v in (inn.frame @ (helm[0], helm[1] + 1.42, helm[2], 1.0))[:3])
+    inn.eye = ship.eye
+    if big:
+        inn.eye = tuple(float(v) for v in (inn.frame @ (helm[0], helm[1] + 1.42, helm[2], 1.0))[:3])
     return inn
 
 

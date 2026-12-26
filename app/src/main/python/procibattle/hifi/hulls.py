@@ -3,8 +3,8 @@ building, each made afresh from a number.
 
     ship = hulls.make("corvette", style="league", seed=3)          # detail=1.0 near, 0.5, 0.2 from far off
     ship.body                      # a geo.Solid: the hull and all that's fixed to it, its middle at (0, 0, 0)
-    ship.parts                     # {"turret": Solid, "barrels": Solid, "gear": Solid, "ramp": Solid, "tub": Solid}: what moves,
-                                   # and what the pilot sits in (for the view from .eye: draw it over the hull)
+    ship.parts                     # Solids: "turret", "barrels", "gear", "ramp": what moves; and "tub",
+                                   # what the pilot sits in (for the view from .eye: draw it over the hull)
     ship.engines                   # [(place, radius)] of the nozzles, for their flames
     ship.guns                      # [place] of what fires ahead; ship.turrets: [(place, up, size)]
     ship.docks                     # [(place, the way out)] of its airlocks; ship.bays: hangars (see Bay)
@@ -363,9 +363,10 @@ class Ship:
                           matrix=m @ place((x + w * (i - 2.5) * 0.145, h / 2 - 0.075, -0.043)))
             else:  # and a scope
                 for r in (0.03, 0.065, 0.10):
-                    s.tube([(m @ (r * math.cos(q), r * math.sin(q) + 0.02, -0.043, 1.0))[:3] for q in np.linspace(0, 6.283, 25)],
-                           0.0014, ("lit", tuple(glow), 0.5), 4)
-                s.boxes([(0.03, 0.05, -0.043), (-0.05, 0.01, -0.043), (0.015, -0.03, -0.043)], [(0.009, 0.009, 0.003)] * 3,
+                    s.tube([(m @ (r * math.cos(q), r * math.sin(q) + 0.02, -0.043, 1.0))[:3]
+                            for q in np.linspace(0, 6.283, 25)], 0.0014, ("lit", tuple(glow), 0.5), 4)
+                s.boxes([(0.03, 0.05, -0.043), (-0.05, 0.01, -0.043), (0.015, -0.03, -0.043)],
+                        [(0.009, 0.009, 0.003)] * 3,
                         ("lit", (1.0, 0.55, 0.15), 1.0), 0, matrix=m)
         s.boxes([(-0.45 + 0.1 * i, -0.145, -0.036) for i in range(10)], [(0.045, 0.022, 0.014)] * 10,
                 self.of("second"), 0.004, matrix=m)

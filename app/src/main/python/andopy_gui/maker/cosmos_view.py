@@ -34,7 +34,8 @@ FIRE = {
     "grown": (0.6, 1.0, 0.3), "cut": (0.85, 0.5, 1.0), "engine": (1.0, 0.35, 0.2), "reavers": (1.0, 0.45, 0.15)
 }
 VEIN = {
-    "stone": None, "ore": (0.95, 0.50, 0.18), "silica": (0.85, 0.85, 0.70), "ice": (0.55, 0.80, 1.0),
+    "stone": None, "ore": (0.95, 0.50, 0.18), "silica": (0.85, 0.85, 0.70), "copper": (0.35, 0.80, 0.62),
+    "nickel": (0.80, 0.84, 0.72), "rock": (0.42, 0.39, 0.36), "ice": (0.55, 0.80, 1.0),
     "scrap": (0.55, 0.30, 0.12), "crystal": (0.75, 0.45, 1.0), "metal": (0.95, 0.55, 0.22)
 }
 STONE = {
@@ -75,7 +76,7 @@ def quat_axes(q):
 
 
 def in_a_room(c):
-    """Whether a craft's pilot sits in a room of it (its windows, or its screens), and not under the hull's own glass."""
+    """Whether a craft's pilot sits in a room of it (its windows, or screens), and not under the hull's own glass."""
     return CLASSES[c.kind]["long"] >= 20 or c.style == "engine"
 
 
@@ -458,7 +459,7 @@ class Picture:
         q = sub(sc.rel(p.at), self.E)
         far = size(q)
         wide = 2 * skirmish.GATE if p.kind == "gate" else {
-            "outpost": 260, "refinery": 700, "port": 900, "yard": 1400, "citadel": 2200
+            "outpost": 260, "refinery": 700, "port": 900, "yard": 1400, "citadel": 2200, "factory": 1000
         }[p.kind]
         if far > 3.5e6 or self.much(wide, far) < 0.002:
             return

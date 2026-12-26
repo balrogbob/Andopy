@@ -13,13 +13,16 @@ to make. Standard library only: a game draws it and flies in it (procibattle.ski
     u.news                                       # what's happened, newest last
     d = u.to_dict(); u = universe.Universe.from_dict(d)    # JSON
 
-You (u.you) own ships (Craft), one of which you fly and may lose; the others follow orders: "stay", "follow", "trade", "mine",
-"patrol". Works can be bought, and earn by themselves. Everything that flies is an Agent on its way from place to
-place; those a game has made real are in u.live, and their fights are its own to settle (u.lost).
+You (u.you) own ships (Craft), one of which you fly and may lose; the others follow orders: "stay", "follow", "trade",
+"mine", "patrol". Works can be bought, and earn by themselves. Everything that flies is an Agent on its way from place
+to place; those a game has made real are in u.live, and their fights are its own to settle (u.lost).
 
 Universe(seed, plan={...}) begins as you say: PLAN has what a plan may hold (its systems laid out by hand or not, your
 ships, money and goods, who's at war), problems(plan) what's wrong with one in words, layout(u) a universe's systems as
 a plan has them, to go on from, and adjust({"league": {"name": "..."}}) gives the peoples other names and tempers.
+
+Ores are mined, energy's made of sunlight, and factories make supplies of those and everything else of the supplies
+(LINES); ships and stations are built of them (build_cost).
 
 Money is credits, cargo tonnes, places on a system's chart metres (procibattle.deepspace), times seconds.
 """
@@ -33,14 +36,18 @@ from .names import Names
 
 # what's bought and sold: name, usual price a tonne, and what sort of thing it is
 GOODS = {
-    "ore": ("Ore", 42, "raw"), "ice": ("Ice", 22, "raw"), "gas": ("Gas", 34, "raw"), "silica": ("Silica", 48, "raw"),
+    "ore": ("Iron ore", 42, "raw"), "copper": ("Copper ore", 54, "raw"), "nickel": ("Nickel ore", 58, "raw"),
+    "rock": ("Space rock", 14, "raw"), "silica": ("Silicon", 48, "raw"), "ice": ("Ice", 22, "raw"),
+    "gas": ("Gas", 34, "raw"), "energy": ("Energy modules", 30, "made"),
+    "manufacture": ("Manufacturing supplies", 110, "made"), "construction": ("Construction supplies", 210, "made"),
     "biomass": ("Biomass", 26, "raw"), "water": ("Water", 45,
                                                  "made"), "food": ("Food", 64, "made"), "metal": ("Metal", 104, "made"),
     "fuel": ("Fuel", 82, "made"), "parts": ("Machine parts", 260, "fine"), "circuits": ("Circuits", 310, "fine"),
     "medicine": ("Medicine", 280, "fine"), "plates": ("Hull plates", 540, "fine"), "arms": ("Arms", 720, "fine"),
     "luxuries": ("Luxuries", 460, "fine"), "relics": ("Relics", 1500, "found")
 }
-RAW = {"ore": "ore", "ice": "ice", "gas": "gas", "silica": "silica"}  # what's mined, by what a belt or giant has
+RAW = ("ore", "copper", "nickel", "rock", "silica", "ice", "gas")  # what's mined, from belts and giants
+ORES = ("ore", "copper", "nickel", "rock", "silica")  # what supplies are made of, with energy
 # what works do: takes, gives, and seconds for a run of it
 WORKS = {
     "smelter": ({"ore": 12, "fuel": 2}, {"metal": 10}, 55), "purifier": ({"ice": 12}, {"water": 15}, 45),
@@ -54,7 +61,24 @@ WORK_PRICE = {
     "smelter": 90000, "purifier": 60000, "refinery": 80000, "farm": 65000, "kitchen": 70000, "foundry": 160000,
     "fab": 190000, "lab": 170000, "press": 260000, "armoury": 340000, "atelier": 220000
 }
-EATS = {"food": 1.0, "water": 0.8, "medicine": 0.12, "luxuries": 0.12, "fuel": 0.3}  # a town of size 1, tonnes a minute
+# What factories do. Supplies are made of energy and some of each of the ORES (twice as much for construction as for
+# manufacture), and everything else of energy and manufacturing supplies. A line is a work like any other.
+LINES = {
+    "line_energy": ({}, {"energy": 40}, 50),  # (it's sunlight)
+    "line_manufacture": ({"energy": 6, **{g: 3 for g in ORES}}, {"manufacture": 12}, 60),
+    "line_construction": ({"energy": 12, **{g: 6 for g in ORES}}, {"construction": 12}, 80)
+}
+for _g, _n in (("water", 14), ("biomass", 20), ("food", 12), ("metal", 10), ("fuel", 12), ("parts", 5), ("circuits", 4),
+               ("medicine", 5), ("plates", 3), ("arms", 2), ("luxuries", 3)):
+    _v = _n * GOODS[_g][1]
+    LINES["line_" + _g] = ({"energy": max(1, round(_v * 0.10 / 30)), "manufacture": max(1, round(_v * 0.48 / 110))},
+                           {_g: _n}, 45 + round(_v / 25))
+WORKS.update(LINES)
+MOST_LINES = 4  # to a factory
+FITS_OUT = ("plates", "arms", "circuits", "construction", "manufacture")  # what yards and citadels want
+WORK_PRICE.update({k: 120000 + 40 * round(sum(n * GOODS[g][1] for g, n in v[1].items())) for k, v in LINES.items()})
+# a town of size 1, tonnes a minute
+EATS = {"energy": 0.6, "food": 1.0, "water": 0.8, "medicine": 0.12, "luxuries": 0.12, "fuel": 0.3}
 
 # the peoples: how they build (hifi.hulls.STYLES), who they are (hifi.people.PEOPLES), names, colour, how they behave
 FACTIONS = {
@@ -123,8 +147,8 @@ CLIMATE = {
 }
 
 KINDS = (*AIR, "gas_giant", "ice_giant")  # of worlds
-STATIONS = ("port", "outpost", "refinery", "yard", "citadel")
-BELTS = ("ore", "ice", "silica")
+STATIONS = ("port", "outpost", "refinery", "yard", "citadel", "factory")
+BELTS = ("ore", "copper", "nickel", "silica", "ice", "rock")
 MOST_SYSTEMS, MOST_WORLDS, MOST_STATIONS, MOST_TOWNS, MOST_MOONS = 40, 7, 8, 5, 3
 # what a universe may be told of how it begins. A system, world or station by hand has these, and whatever is None or
 # "" is made up. You begin in the first system. A people's capital is a system of theirs that says it is, or else their
@@ -138,9 +162,20 @@ SYSTEM = {
     "belts": None, "capital": False
 }
 WORLD = {"name": "", "kind": "terran", "moons": [], "towns": []}  # moons: their kinds; towns: their names ("": any)
-STATION = {"name": "", "kind": "port", "world": 0}  # world: which it goes round
+STATION = {"name": "", "kind": "port", "world": 0, "makes": []}  # world: which it goes round; makes: a factory's goods
 WERE = deepcopy(FACTIONS)  # (as they are without adjust)
 CAN_CHANGE = {"name": str, "about": str, "colour": tuple, "warlike": float, "trade": float}
+
+
+def work_name(kind):
+    """What a work's called."""
+    return GOODS[kind[5:]][0] + " line" if kind.startswith("line_") else kind.capitalize()
+
+
+def build_cost(kind):
+    """What a ship is built of: tonnes of {"construction", "manufacture"}."""
+    n = 4.0 * (SHIPS[kind][1] / 10000.0)**0.62
+    return {"construction": max(4, round(n)), "manufacture": max(3, round(n * 0.6))}
 
 
 def adjust(changes=None):
@@ -219,6 +254,10 @@ def problems(plan):
         for q in s["stations"] or ():
             q = {**STATION, **q}
             one_of(f"{at}: a station", q["kind"], STATIONS)
+            for g in q["makes"]:
+                one_of(f"{at}: what a factory makes", g, tuple(k[5:] for k in LINES))
+            if len(q["makes"]) > MOST_LINES:
+                out.append(f"{at}: a factory makes at most {MOST_LINES} things")
             if worlds is not None and not 0 <= q["world"] < len(worlds):
                 out.append(f"{at}: {q['name'] or 'a station'} goes round a world that isn't there")
         if len(s["stations"] or ()) > MOST_STATIONS:
@@ -261,6 +300,8 @@ def layout(u):
         for p in u.spots(s.id):
             if p.dock:
                 stations.append(dict(name=p.name, kind=p.kind, world=which[p.body]))
+                if p.kind == "factory":
+                    stations[-1]["makes"] = [w[0][5:] for w in p.works]
             elif p.kind == "town" and s.bodies[p.body]["moon"] < 0:
                 worlds[which[p.body]]["towns"].append(p.name)
             elif p.kind == "belt" and p.body < 0:
@@ -305,7 +346,7 @@ class Place:
 
     @property
     def dock(self):
-        return self.kind in ("outpost", "refinery", "port", "yard", "citadel")
+        return self.kind in STATIONS
 
     def fill(self, g):
         return clamp(self.stock.get(g, 0) / max(1.0, self.room.get(g, 1.0)), 0.0, 1.0)
@@ -521,6 +562,9 @@ class Universe:
             self.systems.append(s)
         for s, h in zip(self.systems, hands):
             self._furnish(s, fresh, self.capital.get(s.owner) == s.id, h)
+        self._factories([s for s, h in zip(self.systems, hands) if h["stations"] is None], fresh)
+        if any(h["belts"] is None for h in hands):
+            self._sources()
         for s in self.systems:
             for q in s.places:
                 self._fit_out(self.places[q])
@@ -602,9 +646,50 @@ class Universe:
             self.systems.append(s)
         for s in self.systems:
             self._furnish(s, fresh, s.id in caps.values())
+        self._factories(self.systems, fresh)
+        self._sources()
         for s in self.systems:
             for q in s.places:
                 self._fit_out(self.places[q])
+
+    def _factories(self, systems, fresh):
+        """Factories among some systems, so that everything there is to make is made somewhere."""
+        homes = [s for s in systems if s.owner]
+        if not homes:
+            return
+        r, goods = self.rng, [k[5:] for k in LINES]
+        r.shuffle(goods)
+        n = max(math.ceil(len(goods) / MOST_LINES), round(len(homes) * 0.6))
+        order = sorted(homes, key=lambda s: (s.id not in self.capital.values(), r.random()))
+        for i in range(n):
+            q = [goods[(i * MOST_LINES + j) % len(goods)] for j in range(MOST_LINES)]
+            self._station(order[i % len(order)], "factory", fresh, makes=list(dict.fromkeys(q)))
+
+    def _sources(self):
+        """Every ore's in some belt, if there are any belts."""
+        belts = [p for p in self.places.values() if p.kind == "belt" and p.body < 0]
+        for g in (*ORES, "ice") if belts else ():
+            if not any(p.has.get(g, 0) >= 0.1 for p in belts):
+                min(belts, key=lambda p: (p.has.get(g, 0) > 0, len(p.has))).has[g] = 0.2
+
+    def _station(self, s, kind, fresh, name="", i=None, owner=None, at=None, makes=()):
+        """A new station in a system, round one of its bodies (or anywhere: at)."""
+        r = self.rng
+        i = r.randrange(len(s.bodies)) if i is None else i
+        if at is None:
+            b, j = s.bodies[i], sum(self.places[q].dock for q in s.places)
+            w = ds.unit((r.uniform(-1, 1), r.uniform(-0.3, 0.3), r.uniform(-1, 1)))
+            at = ds.add(b["at"], w, b["true"] / ds.SHRINK + r.uniform(1.1e6, 2.4e6) + j * 2.0e5)
+        word = {
+            "port": "Port", "yard": "Yards", "refinery": "Refinery", "outpost": "Station", "citadel": "Citadel",
+            "factory": "Works"
+        }[kind]
+        owner = s.owner or "combine" if owner is None else owner
+        nm = fresh(FACTIONS[owner]["names"] if owner in FACTIONS else "hard")
+        p = self._place(s, kind, name or (f"{word} {nm}" if kind == "port" else f"{nm} {word}"), at, owner, i)
+        if makes:
+            p.works = [["line_" + g, r.uniform(0, 40), ""] for g in makes[:MOST_LINES]]
+        return p
 
     def _furnish(self, s, fresh, capital, hand=None):
         """A system's planets, moons, belts, stations, towns and gates. hand: what a plan says of it."""
@@ -651,15 +736,8 @@ class Universe:
         for j, kind in enumerate(kinds):
             i = (mains[min(stations[j]["world"], len(mains) - 1)] if hand["stations"] is not None else
                  min(1, len(s.bodies) - 1) if home and kind == "port" and j == 0 else r.randrange(len(s.bodies)))
-            b = s.bodies[i]
-            w = ds.unit((r.uniform(-1, 1), r.uniform(-0.3, 0.3), r.uniform(-1, 1)))
-            at = ds.add(b["at"], w, b["true"] / ds.SHRINK + r.uniform(1.1e6, 2.4e6) + j * 2.0e5)
-            word = {
-                "port": "Port", "yard": "Yards", "refinery": "Refinery", "outpost": "Station", "citadel": "Citadel"
-            }[kind]
-            nm = fresh(FACTIONS[s.owner]["names"] if s.owner else "hard")
-            self._place(s, kind, names[j] or (f"{word} {nm}" if kind == "port" else f"{nm} {word}"), at, s.owner or
-                        "combine", i)
+            self._station(s, kind, fresh, names[j], i,
+                          makes=stations[j]["makes"] if hand["stations"] is not None else ())
         # towns
         for i, w in zip(mains, worlds or ()):
             for q, name in enumerate({**WORLD, **w}["towns"]):
@@ -676,12 +754,13 @@ class Universe:
         for q in range(m if hand["belts"] is None else len(hand["belts"])):
             a, d = r.uniform(0, 6.28), r.uniform(7.0e7, 1.6e8)
             main = (hand["belts"][q] if hand["belts"] is not None else
-                    "ore" if home and q == 0 else r.choice(["ore", "ore", "ice", "silica"]))
-            has = {main: 0.6}
-            for g in ("ore", "ice", "silica"):
-                if g != main:
-                    has[g] = r.choice([0.1, 0.2, 0.3])
-            word = {"ore": "Shoals", "ice": "Drift", "silica": "Glitter"}[main]
+                    "ore" if home and q == 0 else r.choice(["ore", "ore", "copper", "nickel", "silica", "ice"]))
+            has = {main: 0.5}
+            for g in r.sample([g for g in BELTS if g not in (main, "rock")], 3):
+                has[g] = r.choice([0.1, 0.15, 0.25])
+            has.setdefault("rock", 0.2)
+            word = {"ore": "Shoals", "ice": "Drift", "silica": "Glitter", "copper": "Embers", "nickel": "Reef",
+                    "rock": "Rubble"}[main]
             self._place(s, "belt", f"{fresh()} {word}", (math.sin(a) * d, r.uniform(-1, 1) * 1.5e7, math.cos(a) * d),
                         "", -1, has=has)
         for i, b in enumerate(s.bodies):
@@ -725,14 +804,17 @@ class Universe:
         """What a place makes, stores and wants."""
         r = self.rng
         kinds = {
-            "outpost": ["purifier", "smelter", "refinery"], "refinery": ["refinery", "smelter", "purifier"],
+            "outpost": ["purifier", "smelter", "line_energy"],
+            "refinery": ["refinery", "smelter", "purifier", "line_energy"],
             "port": ["foundry", "fab", "lab", "kitchen", "atelier"], "yard": ["press", "foundry", "press"],
-            "citadel": ["armoury", "press"], "town": ["farm", "farm", "kitchen", "lab", "atelier", "foundry", "fab"]
+            "citadel": ["armoury", "press"], "factory": list(LINES),
+            "town": ["farm", "farm", "kitchen", "lab", "atelier", "foundry", "fab"]
         }.get(p.kind)
         if kinds is None:
             return
-        n = {"outpost": 1, "refinery": 2, "port": 2, "yard": 2, "citadel": 2, "town": p.size}[p.kind]
-        p.works = [[k, r.uniform(0, 40), ""] for k in r.sample(kinds, min(n, len(kinds)))]
+        n = {"outpost": 1, "refinery": 2, "port": 2, "yard": 2, "citadel": 2, "factory": 3, "town": p.size}[p.kind]
+        if not p.works:
+            p.works = [[k, r.uniform(0, 40), ""] for k in r.sample(kinds, min(n, len(kinds)))]
         if p.kind == "town" and not any(w[0] == "farm" for w in p.works):
             p.works[0][0] = "farm"
         self._stores(p)
@@ -741,7 +823,7 @@ class Universe:
 
     def _stores(self, p):
         big = {"outpost": 260, "refinery": 520, "port": 700, "yard": 700,
-               "citadel": 900}.get(p.kind, 160 + 150 * p.size)
+               "citadel": 900, "factory": 900}.get(p.kind, 160 + 150 * p.size)
         keep = {}
         for k, _, _ in p.works:
             for g in (*WORKS[k][0], *WORKS[k][1]):
@@ -749,14 +831,17 @@ class Universe:
         for g in EATS:
             keep.setdefault(g, big * 0.5)
         if p.kind in ("yard", "citadel"):
-            for g in ("plates", "arms", "circuits"):
-                keep.setdefault(g, big * 0.6)
+            for g in FITS_OUT:
+                keep.setdefault(g, big * (2.2 if g in ("construction", "manufacture") else 0.6))
         if p.kind in ("port", "town"):
             keep.setdefault("relics", 40)
+        if p.kind in ("outpost", "refinery"):  # (whatever miners bring in)
+            for g in ORES:
+                keep.setdefault(g, big * 0.6)
         takes = {g for k, _, _ in p.works for g in WORKS[k][0]}
         gives = {g for k, _, _ in p.works for g in WORKS[k][1]}
         p.wants = sorted((takes | set(EATS)
-                          | ({"plates", "arms", "circuits"} if p.kind in ("yard", "citadel") else set())) - gives)
+                          | (set(FITS_OUT) if p.kind in ("yard", "citadel") else set())) - gives)
         for g, v in keep.items():
             fine = {"raw": 1.4, "made": 1.0, "fine": 0.5, "found": 0.3}[GOODS[g][2]]
             p.room[g] = round(v * fine)
@@ -949,7 +1034,7 @@ class Universe:
             rich = FACTIONS[s.owner]["trade"]
             capital = self.capital.get(s.owner) == s.id
             at = r.choice(marks).id
-            home = {"home": s.id}
+            home, was = {"home": s.id}, len(self.agents)
             if jobs.count("trade") < round(3 + 2 * rich + 2 * capital):
                 self._new("trade", s.owner,
                           [r.choice(["freighter", "freighter", "courier", "hauler" if capital else "courier"])], at,
@@ -972,6 +1057,10 @@ class Universe:
                                   ["carrier", "frigate", "frigate"] + ["fighter"] * 4 + ["bomber"] * 2,
                                   ["destroyer", "destroyer", "frigate", "corvette", "corvette"],
                                   ["dreadnought", "destroyer", "frigate", "frigate", "gunship"]]), yard.id, plan=home)
+            if len(self.agents) > was:  # (built somewhere, out of something)
+                yard = next((p for p in self.places.values() if p.kind == "yard" and p.owner == s.owner), None)
+                for g, n in build_cost(next(reversed(self.agents.values())).kind).items() if yard else ():
+                    yard.stock[g] = max(0.0, yard.stock.get(g, 0.0) - n * 0.4)
         raiders = [a for a in self.agents.values() if a.job == "raid" and a.system == s.id]
         if r.random() < s.danger * 0.8 and len(raiders) < 1 + round(3 * s.danger):
             spots = self.spots(s.id, "belt", "gate")
@@ -1366,13 +1455,35 @@ class Universe:
         need = {"S": -0.1, "M": 0.05, "L": 0.3, "XL": 0.5, "XXL": 0.7}
         return [(k, SHIPS[k][1] * (1.0 - 0.08 * max(0.0, v))) for k in sells if v >= need[ds.CLASSES[k]["size"]]]
 
+    def short(self, p, what):
+        """What a place hasn't enough of to build something (build_cost's names, or tonnes of goods), counting what's in
+        your own hold there: {goods: tonnes}."""
+        need = build_cost(what) if isinstance(what, str) else what
+        mine = self.ship.cargo if self.you.place == p.id else {}
+        lack = {g: n - p.stock.get(g, 0.0) - mine.get(g, 0.0) for g, n in need.items()}
+        return {g: math.ceil(n) for g, n in lack.items() if n > 0}
+
+    def _use(self, p, need):
+        """Takes what's needed from a place's stores, and what they haven't got from your hold."""
+        for g, n in need.items():
+            here = min(n, p.stock.get(g, 0.0))
+            if here:
+                p.stock[g] -= here
+            if n > here:
+                left = self.ship.cargo.get(g, 0.0) - (n - here)
+                self.ship.cargo[g] = left
+                if left < 0.01:
+                    del self.ship.cargo[g]
+
     def buy_ship(self, kind, name=None):
-        """A new ship, waiting at the place you're docked at."""
+        """A new ship, waiting at the place you're docked at, if they've the supplies to build one (see short())."""
         p = self.places.get(self.you.place)
         price = dict(self.for_sale(p)).get(kind) if p else None
-        if price is None or price > self.you.money:
+        if price is None or price > self.you.money or p.kind == "yard" and self.short(p, kind):
             return None
         self.you.money -= price
+        if p.kind == "yard":
+            self._use(p, build_cost(kind))
         i, self.next = self.next, self.next + 1
         word = name or Names(self.rng.randrange(1 << 30), "grand").word()
         c = Craft(i, kind, FACTIONS[p.owner]["style"], word, p.system, p.id)
@@ -1419,6 +1530,17 @@ class Universe:
         c.hull, c.missiles = 1.0, self.missiles(c)
         return True
 
+    def patch(self, c, most=1e9):
+        """Mends a ship with construction supplies from her own hold, up to so many tonnes: what's used."""
+        whole = max(1.0, build_cost(c.kind)["construction"] * 0.5)  # (for a hull that's all but gone)
+        n = min(most, c.cargo.get("construction", 0.0), (1.0 - c.hull) * whole)
+        if n > 0:
+            c.hull = min(1.0, c.hull + n / whole)
+            c.cargo["construction"] -= n
+            if c.cargo["construction"] < 0.01:
+                del c.cargo["construction"]
+        return max(0.0, n)
+
     def take(self, c):
         """Fly another of your ships: it must be docked where you are."""
         if c.place and c.place == self.you.place:
@@ -1430,11 +1552,13 @@ class Universe:
 
     def works_for_sale(self, p):
         """[(work, price)] that could be built at a place by somebody its people trust."""
-        if not p.market or self.you.likes.get(p.owner, 0) < 0.1 or sum(w[2] == "you"
-                                                                       for w in p.works) >= 2 or len(p.works) >= 6:
+        most = MOST_LINES if p.kind == "factory" else 6
+        yours = sum(w[2] == "you" for w in p.works)
+        if not p.market or self.you.likes.get(p.owner, 0) < 0.1 or yours >= 2 or len(p.works) >= most:
             return []
         have = {w[0] for w in p.works}
-        kinds = [k for k in WORKS if k not in have and (k != "farm" or p.kind == "town")]
+        kinds = [k for k in WORKS if k not in have and (k != "farm" or p.kind == "town")
+                 and k.startswith("line_") == (p.kind == "factory")]
         return [(k, WORK_PRICE[k]) for k in kinds]
 
     def buy_work(self, kind):
@@ -1641,6 +1765,7 @@ class Universe:
                      goal=self._goal("kill", f, n), pay=3200 * n, like=0.08)
         else:
             return None
+        j["pay"] = max(300.0, j["pay"])
         j["pay"] = float(round(j["pay"] * (1 + 0.25 * max(0, self.you.likes.get(p.owner, 0))) / 10) * 10)
         return j
 
@@ -1771,7 +1896,7 @@ class Universe:
     # ------------------------------------------------------------------ keeping it
     def to_dict(self):
         return {
-            "seed": self.seed, "time": self.time, "next": self.next, "news": [list(n)
+            "v": 2, "seed": self.seed, "time": self.time, "next": self.next, "news": [list(n)
                                                                               for n in self.news], "feel": self.feel,
             "politics": self.politics,
             "wars": self.wars, "purse": self.purse, "due": self._due, "capital": self.capital, "boards": self.boards,
@@ -1801,4 +1926,23 @@ class Universe:
         y = dict(d["you"])
         y["ships"] = [back(Craft, c, "at") for c in y["ships"]]
         u.you = back(You, y, "at")
+        if d.get("v", 1) < 2:
+            u._more_goods()
         return u
+
+    def _more_goods(self):
+        """A universe from before there were supplies, energy and factories gets them."""
+        for p in self.places.values():
+            if p.kind == "belt" and p.body < 0:
+                for g, w in (("rock", 0.2), ("copper", 0.2), ("nickel", 0.15)):
+                    p.has.setdefault(g, w)
+        if len(self.systems) >= 4:
+            self._factories(self.systems, self._namer())
+        for p in list(self.places.values()):
+            if p.kind == "factory":
+                self._fit_out(p)
+            elif p.room:
+                was = set(p.stock)
+                self._stores(p)
+                for g in set(p.room) - was:
+                    p.stock[g] = p.room[g] * 0.4

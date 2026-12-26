@@ -122,6 +122,7 @@ def facing(ahead, up=(0.0, 1.0, 0.0)):
 
 SHRINK = 12.0  # how many times too small a planet is on the chart
 LO, HI = 18000.0, 3.4e7  # under LO a planet has its true size, over HI the chart's
+STATIONS = 9.0e5  # no station's lower than this over a planet (m)
 
 
 class Body:
@@ -202,10 +203,11 @@ class Body:
             self.turned = (self.turned + dt * 2 * math.pi / self.day) % (2 * math.pi)
 
     def carried(self, h):
-        """How much of its turning is shared at a height: 1 near the ground, 0 from a tenth of hi."""
+        """How much of its turning is shared at a height: 1 near the ground, 0 from a tenth of hi (or from STATIONS, if
+        that's lower: they don't go round with it)."""
         if not self.day:
             return 0.0
-        a, b = math.log(max(self.lo, self.air * 10)), math.log(self.hi / 10)
+        a, b = math.log(max(self.lo, self.air * 10)), math.log(min(self.hi / 10, STATIONS))
         u = min(1.0, max(0.0, (math.log(max(h, 1.0)) - a) / max(1e-6, b - a)))
         return 1.0 - u * u * (3.0 - 2.0 * u)
 

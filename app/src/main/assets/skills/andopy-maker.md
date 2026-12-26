@@ -910,7 +910,8 @@ st["voyages"].append(spec)
   is. A place is `"@near"`, `"@town"`, `"@people:league"`, or its name; `{place}` in the words becomes its name.
 - `systems` (None: made from `seed`, `size` and `people`): rows of `universe.SYSTEM` (`name`, `at`, `owner`, `star`,
   `danger`, `capital`, `worlds`, `stations`, `belts`), worlds of `universe.WORLD` (`name`, `kind`, `moons`, `towns`),
-  stations of `universe.STATION` (`name`, `kind`, `world`: which it goes round). What's None is made up. The first
+  stations of `universe.STATION` (`name`, `kind`, `world`: which it goes round, `makes`: up to four goods of a
+  `factory`; with every station said by hand, give what's needed a factory somewhere). What's None is made up. The first
   system is where you begin; `links` are the gates, as pairs, and every system has to be reached.
 - `ships`, `ship` (its name), `money`, `fit`, `cargo`, `pack`, `likes`, `wars`, `politics` (peoples fall out and make up)
   and `danger` (times as many reavers): how it begins.

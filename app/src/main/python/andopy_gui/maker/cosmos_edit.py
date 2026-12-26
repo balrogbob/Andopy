@@ -280,6 +280,12 @@ def on_system(game, name):
             if worlds:
                 got, at = imgui.combo("Round", min(q["world"], len(worlds) - 1), worlds)
                 q["world"] = at if got else q["world"]
+            if q["kind"] == "factory":
+                names = ["Nothing more" if q["makes"] else "Whatever's needed"]
+                names += [U.GOODS[k[5:]][0] for k in U.LINES]
+                makes = [combo(f"Makes##{m}", g, ["", *(k[5:] for k in U.LINES)], names)[1]
+                         for m, g in enumerate((q["makes"] + [""])[:U.MOST_LINES])]
+                q["makes"] = list(dict.fromkeys(g for g in makes if g))
             if small("No such station"):
                 s["stations"].pop(n)
                 imgui.pop_id()
@@ -295,7 +301,7 @@ def on_system(game, name):
                 s["belts"] = []
             return
         for b in U.BELTS:
-            got, n = imgui.slider_int(f"Belts of {b}", belts.count(b), 0, 3)
+            got, n = imgui.slider_int(f"Belts of {U.GOODS[b][0].lower()}", belts.count(b), 0, 3)
             if got:
                 s["belts"] = [q for q in belts if q != b] + [b] * n
                 break

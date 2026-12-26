@@ -5,12 +5,12 @@ import math
 from andopy_gui import hud, imgui
 from procibattle import deepspace as ds
 from procibattle import outland as O
-from procibattle.universe import FACTIONS, FITTINGS, GOODS, TOP, WORKS
+from procibattle.universe import FACTIONS, FITTINGS, GOODS, TOP, WORKS, work_name
 
 ORDERS = {"stay": "Wait in harbour", "follow": "Come along", "trade": "Trade", "mine": "Mine", "patrol": "Patrol"}
 KINDS = {
     "outpost": "Outpost", "refinery": "Refinery", "port": "Port", "yard": "Shipyard", "citadel": "Citadel",
-    "town": "Town", "gate": "Gate", "belt": "Asteroids"
+    "factory": "Factory", "town": "Town", "gate": "Gate", "belt": "Asteroids"
 }
 WIDE, BOTH = imgui.TableColumnFlags_.width_stretch, imgui.TableFlags_.row_bg | imgui.TableFlags_.borders_inner_v
 
@@ -113,6 +113,10 @@ class Pages:
         imgui.text(f"{p.name}: {KINDS[p.kind].lower()} of {FACTIONS[p.owner]['name']}. You're {u.standing(p.owner)}.")
         imgui.text(f"The {c.name}'s hold: {c.load + u.held():.0f} of {c.room:.0f} t")
         self._amounts()
+        makes = [w for w in p.works if w[0].startswith("line_")]
+        if makes and imgui.collapsing_header("What's made here"):
+            for w in makes:
+                imgui.text_wrapped(self._line(*WORKS[w[0]][:2]))
         goods = sorted(set(p.room) | {g for g in c.cargo if g in p.room}, key=lambda g: (g not in c.cargo, GOODS[g][0]))
         if not goods:
             imgui.text_disabled("Nothing's bought or sold here.")
@@ -302,7 +306,8 @@ class Pages:
             for kind, price in sale:
                 q = ds.CLASSES[kind]
                 imgui.push_id("buy" + kind)
-                off(price <= u.you.money)
+                lack = u.short(p, kind) if p.kind == "yard" else None  # (elsewhere they're built already)
+                off(price <= u.you.money and not lack)
                 if imgui.small_button("Buy"):
                     o = u.buy_ship(kind)
                     if o:
@@ -316,10 +321,25 @@ class Pages:
                 imgui.text_disabled(
                     f"{q['long']:.0f} m, {q['fast']:.0f} m/s, shield {q['shield']:.0f}, hull {q['hull']:.0f}" +
                     ("" if q["lands"] else ", can't land"))
+                if lack:
+                    imgui.text_colored((1.0, 0.7, 0.4, 1.0), "    They need " + " and ".join(
+                        f"{n} t more {GOODS[g][0].lower()}" for g, n in lack.items()) + " to build her")
                 imgui.pop_id()
         self._cargo(c)
 
+    @staticmethod
+    def _line(takes, gives):
+        """What a work makes of what."""
+        a, b = (", ".join(f"{n} {GOODS[g][0].lower()}" for g, n in e.items()) for e in (takes, gives))
+        return f"{a} into {b}" if a else f"{b}, from sunlight"
+
     def _cargo(self, c):
+        if c.cargo.get("construction") and c.hull < 0.995:
+            if imgui.button("Mend her with what's in the hold"):
+                got = self.u.patch(c)
+                self.sc.hull = c.hull
+                self.note(f"Mended, with {got:.1f} t of construction supplies")
+                self.sound("anvil", 0.35)
         if c.cargo:
             imgui.separator()
             big("In the hold")
@@ -375,7 +395,7 @@ class Pages:
                 if w[2] == "you":
                     any_ = True
                     takes, gives, _ = WORKS[w[0]]
-                    imgui.text(f"{w[0].capitalize()} at {p.name}: " + ", ".join(takes) + " into " + ", ".join(gives))
+                    imgui.text_wrapped(f"{work_name(w[0])} at {p.name}: " + self._line(takes, gives))
         if not any_:
             imgui.text_disabled("None. A place whose people trust you will sell you one: it pays for itself in time.")
         p = u.places.get(u.you.place)
@@ -383,8 +403,9 @@ class Pages:
             for kind, price in u.works_for_sale(p):
                 imgui.push_id("work" + kind)
                 off(price <= u.you.money)
-                if imgui.small_button(f"Build {'an' if kind[0] in 'aeiou' else 'a'} {kind} here: {credits(price)}"
-                                      ) and u.buy_work(kind):
+                name = work_name(kind)
+                an = "an" if name[0] in "AEIOU" else "a"
+                if imgui.small_button(f"Build {an} {name.lower()} here: {credits(price)}") and u.buy_work(kind):
                     self.sound("build_complete", 0.5)
                     self.did("work")
                 imgui.end_disabled()

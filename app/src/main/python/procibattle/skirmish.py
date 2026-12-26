@@ -46,7 +46,7 @@ HOLD = 14000.0  # a foe nearer than this holds the stride drive down
 PORTS = {
     "outpost": (260.0, (84.0, 26.0, 70.0)), "refinery": (720.0, (110.0, 34.0, 90.0)),
     "port": (900.0, (190.0, 52.0, 120.0)), "yard": (1400.0, (170.0, 48.0, 110.0)),
-    "citadel": (2200.0, (230.0, 64.0, 140.0))
+    "citadel": (2200.0, (230.0, 64.0, 140.0)), "factory": (1000.0, (150.0, 44.0, 110.0))
 }
 GATE = 420.0  # half as wide as a gate's hole
 
@@ -412,7 +412,7 @@ class Scene:
             if not p.dock:
                 continue
             mine = [m for m in self.movers.values() if m.into == "+" + p.id]
-            want = {"outpost": 2, "refinery": 3, "port": 7, "yard": 6, "citadel": 9}[p.kind]
+            want = {"outpost": 2, "refinery": 3, "port": 7, "yard": 6, "citadel": 9, "factory": 5}[p.kind]
             if size(self.rel(p.at)) < 25000 and len(mine) < want and len(self.movers) < 40:
                 r = self.rng
                 guard = len(mine) < 2
@@ -1068,7 +1068,7 @@ class Scene:
                 u.lost(a, side)
         what = dict(a.cargo) if a is not None and not a.wing[1:] else {}
         for g, n in list(what.items())[:3] or [
-            (r.choice(["parts", "metal", "arms", "circuits", "fuel", "relics"] if r.random() < 0.9 else ["relics"]),
+            (r.choice(["parts", "metal", "arms", "circuits", "construction", "relics"]),
              r.randint(1, 3) * {"S": 1, "M": 3}.get(m.spec["size"], 9))
         ]:
             if what or r.random() < 0.6:

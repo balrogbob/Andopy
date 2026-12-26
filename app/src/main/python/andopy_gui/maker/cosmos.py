@@ -171,7 +171,7 @@ def choices(what, u=None):
     if what == "ship":
         return [("", "Any")] + [(k, k.capitalize()) for k in U.SHIPS]
     if what == "work":
-        return [("", "Any")] + [(k, k.capitalize()) for k in U.WORKS]
+        return [("", "Any")] + [(k, U.work_name(k)) for k in U.WORKS]
     if what == "build":
         return [("", "Anything")] + [(k, v[0]) for k, v in O.PIECES.items()]
     return [("", "")]

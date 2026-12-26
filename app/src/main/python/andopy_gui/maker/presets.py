@@ -2183,6 +2183,9 @@ def tallow():
     def station(name, kind="outpost", at=0):
         return {"name": name, "kind": kind, "world": at}
 
+    def works(name, world, *makes):
+        return dict(station(name, "factory", world), makes=list(makes))
+
     def step(title, what, which, n, who, say, text, pay=500, **kw):
         return dict(proj.DEFAULTS_COSMOS_STEP, title=title, goal=[what, which, n], who=who, say=say, text=text,
                     pay=pay, **kw)
@@ -2191,21 +2194,24 @@ def tallow():
         return proj.new_stage(st["voyages"], proj.DEFAULTS_COSMOS_VOYAGE, name, **kw)
 
     reach = [
-        system("Tallow", [0.0, 0.0], star="yellow", danger=0.0, belts=["ore"],
+        system("Tallow", [0.0, 0.0], star="yellow", danger=0.0, belts=["ore", "copper"],
                worlds=[world("Drip", "arid"), world("Wick", "terran", ["ice"], ["Candleford", "Upper Snuff"]),
                        world("Old Fat", "gas_giant", ["barren"])],
-               stations=[station("Lamp Harbour", "port", 1), station("The Tallow Works", "refinery", 2)]),
+               stations=[station("Lamp Harbour", "port", 1), station("The Tallow Works", "refinery", 2),
+                         works("Bright Idea", 0, "energy", "manufacture", "construction", "fuel")]),
         system("Farthing", [0.8, 0.25], "combine", star="orange", danger=0.15, belts=["silica", "ore"],
                worlds=[world("Ha'penny", "desert", [], ["Till"]), world("Groat", "tundra", ["ice"], ["Small Change"])],
-               stations=[station("Penny's Counter", "port", 0), station("The Back Room", "yard", 1)]),
-        system("Low Candle", [0.35, -0.75], star="red_dwarf", danger=0.35, belts=["ice"],
+               stations=[station("Penny's Counter", "port", 0), station("The Back Room", "yard", 1),
+                         works("Odds and Ends", 1, "parts", "circuits", "metal", "luxuries")]),
+        system("Low Candle", [0.35, -0.75], star="red_dwarf", danger=0.35, belts=["ice", "nickel"],
                worlds=[world("Gloam", "ice", [], ["Dimsdale"]), world("Ember", "lava")],
-               stations=[station("Last Match")]),
-        system("The Gutter", [1.1, -0.65], "", star="red_dwarf", danger=0.9, belts=["ore", "silica"],
+               stations=[station("Last Match"), works("The Warm Kitchen", 0, "water", "biomass", "food", "medicine")]),
+        system("The Gutter", [1.1, -0.65], "", star="red_dwarf", danger=0.9, belts=["ore", "silica", "rock"],
                worlds=[world("Slops", "toxic"), world("Bung", "barren")], stations=[]),
         system("Sexton's Rest", [1.7, -0.15], "engine", star="white_star", danger=0.3, belts=["silica"],
                worlds=[world("The Long Lawn", "crystal", ["barren", "barren"], ["Bedding"]), world("Spade", "barren")],
-               stations=[station("The Gatehouse", "citadel", 0), station("Tool Shed", "yard", 1)])]
+               stations=[station("The Gatehouse", "citadel", 0), station("Tool Shed", "yard", 1),
+                         works("The Quiet Shift", 1, "plates", "arms", "energy", "metal")])]
     gates = [[0, 1], [0, 2], [1, 3], [2, 3], [3, 4]]
 
     voyage("The Lamplighter's Round", seed=4, systems=copy.deepcopy(reach), links=copy.deepcopy(gates), danger=0.6,

@@ -730,7 +730,9 @@ class Interior:
             self.put(self._chair(1.1), (cx + x, r.y, r.z0 + 1.55), 180, (0.3, 0.3))
             self.spot("console" if x <= 0 else "sit", (cx + x, r.y, r.z0 + 1.55), 180, "helm" if x <= 0 else "crew",
                       r.name)
-        self.put(self._console(w * 0.86, max(3, round(w / 1.1) // 2 * 2 + 1)), (cx, r.y - 0.14, r.z0 + 0.62), 0, (w * 0.45, 0.42))
+        self.put(self._console(w * 0.86, max(3,
+                                             round(w / 1.1) // 2 * 2 + 1)), (cx, r.y - 0.14, r.z0 + 0.62), 0,
+                 (w * 0.45, 0.42))
 
     def _engine(self, r):
         cx, cz = r.middle
