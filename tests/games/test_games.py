@@ -10031,6 +10031,12 @@ def test_endless_sea_in_space():
         u, sc, s = game.u, game.sc, game.sc.ship
         seen["docked"] = game.parked, u.you.place
         yield "docked"
+        for n in (640, 128):                        # in texels: they stay put on the stars as the eye turns
+            game.looks_so(n)
+            yield
+            yield f"texels{n}"
+        game.looks_so(0)
+        seen["look"] = u.you.more["look"], game.pic.texels
         for page in ("Trade", "Jobs", "Ships", "Fleet", "Map", "Pack", "Log", "Options"):
             game.open(page)
             yield
@@ -10436,6 +10442,10 @@ def test_endless_sea_in_space():
         seen["seat"].append(game.seat)
     _pictures("upon_the_endless_sea.py", play, "endless_sea", 6000, size=(640, 360))
     check("endless sea: it starts in harbour", seen["docked"][0] and seen["docked"][1], seen)
+    check("endless sea: a look that's kept with the save", seen["look"] == ([0, True], None), seen["look"])
+    a, b, c = (pngio.read_png(_endless_sea(n))[150:, :, :3].astype(int) for n in ("docked", "texels640", "texels128"))
+    same = [float((abs(np.diff(p, axis=1)).max(2) == 0).mean()) for p in (a, b, c)]
+    check("endless sea: drawn in texels", same[2] > same[0] + 0.1 and abs(b - a).mean() < 12, (same, abs(b - a).mean()))
     check("endless sea: a crew's hired, and one of them's aboard", seen["crew"] == 6 and seen["hand"], seen)
     check("endless sea: a fighter launched, and told to hold", seen["wing"][:2] == (0, "hold"), seen["wing"])
     check("endless sea: out in her, and back aboard", seen["out"] == (True, "fighter", True)

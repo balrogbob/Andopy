@@ -146,6 +146,7 @@ _SETTERS = {
     g.GL_INT: lambda loc, v: g.glUniform1i(loc, int(v)),
     g.GL_BOOL: lambda loc, v: g.glUniform1i(loc, int(bool(v))),
     g.GL_SAMPLER_2D: lambda loc, v: g.glUniform1i(loc, int(v)),
+    g.GL_UNSIGNED_INT_SAMPLER_2D: lambda loc, v: g.glUniform1i(loc, int(v)),
     g.GL_SAMPLER_CUBE: lambda loc, v: g.glUniform1i(loc, int(v)),
     g.GL_SAMPLER_2D_ARRAY: lambda loc, v: g.glUniform1i(loc, int(v)),
     g.GL_INT_VEC2: lambda loc, v: g.glUniform2iv(loc, 1, np.asarray(v, dtype=np.int32)),

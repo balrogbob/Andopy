@@ -86,6 +86,9 @@ class Voyages(stages.Stages):
         self.light = _platform.on_android()
         self.helm = _Helm(self)
         self.helm.speak = bool(self.st["talk"])
+        look = self.project.data.get("look") or {}
+        if look.get("style") == "texel":
+            self.helm.texels, self.helm.lined = int(look.get("pixels", 256)), bool(look.get("outlines", True))
 
     sc = property(lambda self: self.helm.sc)
     land = property(lambda self: self.helm.land)

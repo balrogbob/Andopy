@@ -6982,6 +6982,88 @@ def test_hifi_view():
     check("hifi: someone in it, moving", (np.abs(b - c).sum(2) > 30).mean() > 0.002, np.abs(b - c).mean())
 
 
+TEXELS = """
+import math
+import numpy as np
+from andopy_gui import gl, scene
+from andopy_gui.gl import gles as g
+from andopy_gui.maker import planet_view as V, texel_screen as T
+win = gl.window("texels")
+kept, faults = {}, []
+EYES = [((0.0, 0.0, 0.0), 0.0), ((0.4, 0.1, -0.3), 0.12), ((0.4, 0.1, -0.3), 0.12), ((3.0, 0.0, 0.0), 0.0),
+        ((0.4, 0.1, -0.3), 0.12)]
+
+
+def wall():                                             # squares of 10 cm, no two alike, three metres off
+    n, d = 90, 0.10
+    a, b = np.meshgrid(np.arange(n), np.arange(n))
+    at = np.stack([a.ravel(), b.ravel()], 1)[:, None] + [(0, 0), (1, 0), (1, 1), (0, 0), (1, 1), (0, 1)]
+    pos = np.concatenate([(at - n / 2) * d, np.full((n * n, 6, 1), -3.0)], 2).reshape(-1, 3)
+    rgb = np.repeat(np.random.default_rng(2).uniform(0.1, 0.9, (n * n, 3)), 6, 0)
+    return scene.Mesh(pos, None, None, np.concatenate([rgb, np.ones((len(rgb), 1))], 1))
+
+
+def frame(f):
+    if not kept:
+        kept.update(wall=wall(), t=T.Texels(128, False), s=scene.Shader('''#version 300 es
+layout(location = 0) in vec3 position;
+layout(location = 3) in vec4 color;
+uniform mat4 view, projection;
+uniform vec3 eye;
+out vec4 v;
+void main() { v = color; gl_Position = projection * view * vec4(position - eye, 1.0); }''', '''#version 300 es
+precision mediump float;
+in vec4 v;
+out vec4 frag;
+void main() { frag = v; }'''))
+    k = len(faults)
+    eye, yaw = EYES[min(k, 4)]
+    texels = k != 2
+    q = kept["t"].begin(f, 50.0) if texels else f
+    look = V.Look(scene.Camera((0, 0, 0), (math.sin(yaw), 0, -math.cos(yaw)), (0, 1, 0), 50.0), q, eye, time=k * 9.0)
+    g.glClearColor(0, 0, 0, 1)
+    g.glClear(g.GL_COLOR_BUFFER_BIT | g.GL_DEPTH_BUFFER_BIT)
+    g.glEnable(g.GL_DEPTH_TEST)
+    g.glDisable(g.GL_CULL_FACE)
+    s = kept["s"].use()
+    for name, v in (("view", look.view), ("projection", look.projection(0.1, 50.0)), ("eye", eye)):
+        s.set(name, v)
+    kept["wall"].draw()
+    if texels:
+        kept["t"].take(look, 0.1, 50.0)
+        shell = kept["t"].shell("room", np.eye(3), eye, 1.0, now=look.time)
+        kept["t"].finish(look, [shell])
+        kept.setdefault("points", []).append(kept["t"].points["room"][1][1].tolist())
+    faults.append(g.glGetError())
+"""
+
+
+def test_texel_screen():
+    """The texel look over a picture: whole texels, that stay where they are on a wall as you move and turn."""
+    import math
+    shots = {k: os.path.join(SHOTS, f"texels{k}.png") for k in (1, 2, 3, 5)}
+    ran = harness.run(program("texels.py", TEXELS + "\n\ngl.run(win, frame)\n"), frames=5, size=(480, 360), save=shots)
+    check("texels: drawn without a fault", ran.globals["faults"][:5] == [0] * 5, ran.globals["faults"])
+    points = ran.globals["kept"]["points"]
+    check("texels: seen from one point till you're well away from it", points[0] == points[1] == [0, 0, 0]
+          and points[2] == [3, 0, 0], points)
+    a, b, plain, other = (np.asarray(pngio.read_png(shots[k]), int)[:, :, :3] for k in (1, 2, 3, 5))
+    y, x = np.mgrid[0:360, 0:480]                            # where in the first picture what's in the second is
+    t = math.tan(math.radians(25))
+    u, v = ((x + 0.5) / 240 - 1) * t * 4 / 3, (1 - (y + 0.5) / 180) * t
+    c, s = math.cos(0.12), math.sin(0.12)
+    way = np.stack([u * c + s, v, u * s - c], -1)
+    p = np.array((0.4, 0.1, -0.3)) + way * (-2.7 / way[..., 2])[..., None]
+    x0 = np.floor((p[..., 0] / 3 / t / 4 * 3 + 1) * 240).astype(int)
+    y0 = np.floor((1 - p[..., 1] / 3 / t) * 180).astype(int)
+    ok = (x0 >= 0) & (x0 < 480) & (y0 >= 0) & (y0 < 360)
+    # (the last is the same view in texels seen from the eye, that don't)
+    off = [np.abs(a[y0[ok], x0[ok]] - q[ok]).max(-1).mean() for q in (b, other)]
+    check("texels: they stay put", ok.mean() > 0.6 and off[0] < 16 and off[0] < off[1] * 0.55, (ok.mean(), off))
+    runs = [(np.abs(np.diff(q, axis=1)).max(2) > 0).mean() for q in (b, plain)]
+    check("texels: over the picture's own edges", (np.abs(b - plain).max(2) > 30).mean() > 0.1, runs)
+
+
 def test_strategy_play():
     """Wintergate: the title, a barracks bought by touch, the menu, a win and its stars, a loss, and the ice road."""
     seen = {}

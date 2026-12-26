@@ -49,7 +49,9 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
                           "pixels": probe texels a side (96, 128, 192, 256 or 384: smaller is chunkier;
                           the last two for PCs), "outlines",
                           "eye": fill what the probe can't see, "blocky": 0, or 2-4 to draw creatures and
-                          people at that fraction of the resolution}; first and third person only
+                          people at that fraction of the resolution}; first and third person, and
+                          space simulations (maker/texel_screen.py: everything in texels, "pixels" up to
+                          640, no "eye" or "blocky")
     ships                 ship designs (procibattle.shipyard; maker/ships.py): {"designs": [design, ...],
                           "player": the design the player starts with, "era", "max_tier", "unlocked": None
                           (every part) or the part ids and families the player starts with}; shipyards
@@ -217,6 +219,7 @@ WORK_VARIANT = {"rock": "source", "herb": "source", "animal": "animal", "station
 SHIP_ERAS = ("scifi", "space")
 LOOK_STYLES = ("standard", "texel")
 LOOK_PIXELS = (96, 128, 192, 256, 384)
+LOOK_COSMOS = LOOK_PIXELS + (512, 640)                    # space simulations (maker/texel_screen.py)
 LOOK_DEFAULTS = {"style": "standard", "pixels": 128, "outlines": True, "eye": True, "blocky": 0}
 SHIPS_DEFAULTS = {"designs": [], "player": "", "era": "scifi", "max_tier": 2, "unlocked": None}
 
@@ -1179,8 +1182,9 @@ def validate(data):
     look = data.get("look") or {}
     if look.get("style", "standard") not in LOOK_STYLES:
         out.append(f"look.style should be one of {LOOK_STYLES}")
-    if look.get("pixels", 128) not in LOOK_PIXELS:
-        out.append(f"look.pixels should be one of {LOOK_PIXELS}")
+    pixels = LOOK_COSMOS if data.get("mode") == "cosmos" else LOOK_PIXELS
+    if look.get("pixels", 128) not in pixels:
+        out.append(f"look.pixels should be one of {pixels}")
     if look.get("blocky", 0) not in (0, 1, 2, 3, 4):
         out.append("look.blocky should be 0 to 4")
     names = set()

@@ -340,6 +340,7 @@ def on_system(game, name):
         imgui.separator_text("Space simulation")
         _, st["unlock"] = imgui.checkbox("Each voyage opens the next", bool(st["unlock"]))
         _, st["talk"] = imgui.checkbox("People are heard to talk", bool(st["talk"]))
+        self.ed.look_fields(self.ed.project.data)
         self._words()
         if imgui.collapsing_header("The peoples"):
             for p in U.PEOPLES:

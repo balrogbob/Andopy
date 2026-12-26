@@ -24,7 +24,7 @@ import time
 import numpy as np
 
 from andopy_gui import awards, controls, hud, imgui, procgen, rumble, scene, talk, touch
-from andopy_gui.maker import cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view
+from andopy_gui.maker import cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view, texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix
 from procibattle import deepspace as ds
 from procibattle import outland as O
@@ -114,6 +114,7 @@ class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
         self.pic = picture or cosmos_view.Picture(detail)
         self.radio = talk.Radio(gap=5.0)
         self.speak, self.steady = True, 1.0
+        self.texels, self.lined = 0, True  # (drawn in texels, so many a side; with outlines)
         self.u = self.sc = self.land = self.deck = self.house = None
         self.state = "title"
         self.tune, self.loops, self.barks = None, {}, {}
@@ -149,6 +150,9 @@ class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
         """Makes what there must be to begin with. start: how, for a new game."""
         self.clear()
         self.u = u
+        if u.you.more.get("look") and not self.chose:
+            self.texels, self.lined = u.you.more["look"]
+        self.looks_so(self.texels, self.lined)
         yield 0.02, "The stars"
         kept = u.you.more.get("game", {})
         if start == "settler":
@@ -189,6 +193,15 @@ class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
         if p is not None:
             u.you.place, u.ship.place, u.ship.system = p.id, p.id, u.you.system
             p.known = True
+
+    chose = False  # (whether how it looks was picked here, rather than when the game was saved)
+
+    def looks_so(self, texels, lined=True):
+        """Draws it as 3D pixel art, with so many texels along a side (maker.texel_screen.SIZES); 0: as things are."""
+        self.texels, self.lined = texels, lined
+        self.pic.texel(texels, lined)
+        if self.u is not None:
+            self.u.you.more["look"] = [texels, lined]
 
     def arrive(self):
         """The loading's over."""
@@ -2449,4 +2462,15 @@ def options(game):
     """The boxes to tick, for a title or the options page."""
     _, game.speak = imgui.checkbox("People talk aloud", game.speak)
     _, game.steady = imgui.slider_float("Look speed", game.steady, 0.3, 2.5, "%.1f")
+    sizes = (0, *texel_screen.SIZES)
+    names = ["As things are"] + [f"Texels, {n}" + {96: " (chunky)", 640: " (finest)"}.get(n, "") for n in sizes[1:]]
+    k = sizes.index(game.texels) if game.texels in sizes else 0
+    changed, k = imgui.combo("Look", k, names)
+    lined = game.lined
+    if game.texels:
+        also, lined = imgui.checkbox("Outlines", lined)
+        changed = changed or also
+    if changed:
+        game.chose = True
+        game.looks_so(sizes[k], lined)
     controls.option(game.ctl)

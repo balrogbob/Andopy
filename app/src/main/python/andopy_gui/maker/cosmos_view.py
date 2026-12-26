@@ -18,8 +18,9 @@ import random
 import numpy as np
 
 from andopy_gui import scene
+from andopy_gui import gl
 from andopy_gui.gl import gles as g
-from andopy_gui.maker import cosmos_art, hifi_view, planet_view
+from andopy_gui.maker import cosmos_art, hifi_view, planet_view, texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix, turn_y
 from procibattle import deepspace as ds
 from procibattle import bailing, holdings, outland, skirmish, space, underground
@@ -136,6 +137,7 @@ class Picture:
         self.view, self.glow = hifi_view.View(detail), cosmos_art.Glow()
         self.sparks, self.dirt = Sparks(), Sparks()  # round your ship; and on the ground, planet axes
         self.system, self.sky, self.sky_key = None, None, None
+        self.texels, self.stood = None, None  # (drawn in texels; the matrix of the deck you're on)
         self.walls = None  # (the Cave that's drawn, {chunk: Thing})
         self.planets, self.balls, self.lands = {}, {}, {}
         self.time, self.flash, self.look, self.pv, self.on = 0.0, [], None, None, None
@@ -242,8 +244,62 @@ class Picture:
         """How much of the screen's height something so long fills."""
         return long / max(0.1, far) / (2 * math.tan(math.radians(self.look.fov / 2)))
 
+    def texel(self, size, outlines=True):
+        """Draws in texels from now on (maker.texel_screen), so many along a side; 0: as things are."""
+        if not size:
+            if self.texels is not None:
+                self.texels.delete()
+            self.texels = None
+        elif self.texels is None:
+            self.texels = texel_screen.Texels(size, outlines)
+        else:
+            self.texels.size, self.texels.outlines = size, outlines
+
     def draw(self, f, game):
         """Everything, from game.eye()."""
+        t = self.texels
+        if t is not None:
+            try:
+                f = t.begin(f)
+            except gl.GLError as e:  # (it can't be done here)
+                print("texels:", e)
+                self.texels = t = None
+        look = self._draw(f, game)
+        if t is None:
+            return look
+        t.finish(look, self._shells(look, game))
+        return look
+
+    def _take(self, look, a, b):
+        if self.texels is not None:
+            self.texels.take(look, a, b)
+
+    def _shells(self, look, game):
+        """What the texels stay put on: your hands, the ship or house you're in or fly, and the ground, or the stars."""
+        t, now, out = self.texels, look.time, []
+        if game.state == "menu" and game.sample is not None:
+            return [t.shell("sample", np.eye(3), np.zeros(3), 1.0, now=now)]
+        if game.mode != "fly" and game.view == "eyes":
+            out.append(texel_screen.held(0.85))
+        if game.mode in ("deck", "aboard", "raid") and self.stood is not None:
+            B = self.stood[:3, :3]
+            out.append(t.shell("deck", B, -B.T @ self.stood[:3, 3], 1.6, 70.0 if self.over else 400.0,
+                               key=(game.mode, id(game.deck.inn)), now=now))
+        elif game.mode == "fly":
+            c = game.sc.ship
+            B, long = matrix(c.q)[:3, :3], c.spec["long"]
+            out.append(t.shell("ship", B, B.T @ np.asarray(self.E), max(2.0, long * 0.6),
+                               float(np.linalg.norm(self.E)) + long * 0.7, key=game.u.ship.id, now=now))
+        if self.on is not None:
+            T, eye, _ = self.on
+            high = max(0.0, self.pv.seen) if self.pv is not None else 0.0
+            up = game.land.up if game.land is not None else eye
+            out.append(t.shell("ground", T, eye, max(2.0, high * 0.3), up=up, key=id(game.land), now=now))
+        else:
+            out.append(t.shell("stars", np.eye(3), np.zeros(3), 1.0, now=now))
+        return out
+
+    def _draw(self, f, game):
         sc, self.game = game.sc, game
         self._space = sc.space
         E, ahead, top, fov = game.eye()
@@ -308,6 +364,7 @@ class Picture:
                 self.glow.draw(look, a, b)
             else:
                 self._within(look, ins, a, b)
+            self._take(look, a, b)
 
         if near is not None and near[1].leaves:
             near[1].scene(look, things, ball=far_ball, near=0.08 if inside else 0.15)
@@ -363,6 +420,7 @@ class Picture:
             v.lamps(self.lamps)
             v.draw(self.outs, a, b)
             self.glow.draw(look, a, b)
+            self._take(look, a, b)
         self.glow.dots = []
         return look
 
@@ -396,6 +454,7 @@ class Picture:
             v.shadows(self.outs, np.array(at), long * 0.7)
         v.draw(self.outs, far * 0.05, far * 4.0)
         self.glow.draw(look, far * 0.05, far * 4.0)
+        self._take(look, far * 0.05, far * 4.0)
         self.glow.dots = []
         return look
 
@@ -1376,7 +1435,9 @@ class Picture:
         B, out, inn = ins
         v = self.view
         n = v.counted
+        self.stood = B
         if inn is None or self.over:  # (nothing outside comes through a ship's walls)
+            self._take(look, a, b)
             g.glDepthMask(True)
             g.glClear(g.GL_DEPTH_BUFFER_BIT)
         if inn is None:

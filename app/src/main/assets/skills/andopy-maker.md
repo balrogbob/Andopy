@@ -1006,7 +1006,8 @@ To put such a galaxy in a game of your own, use `andopy_gui.maker.cosmos_game.Vo
 - `work`: the pack, starting tools and items, and the speed of growing things (see Work above).
 - `factory`: builder mode and machine speed (see Factory above).
 - `ships`: the game's ship designs, the player's ship and what refits allow (see Ships above).
-- `look` (first and third person): `{"style": "standard"|"texel", "pixels": 96|128|192|256|384, "outlines":
+- `look` (first and third person, and space simulations, where `pixels` goes up to 640, everything's in texels, there's no
+  `eye` or `blocky`, and `game.helm.looks_so(256)` changes it): `{"style": "standard"|"texel", "pixels": 96|128|192|256|384, "outlines":
   true, "eye": true, "blocky": 0}`. `"texel"` draws the level with texel splatting (andopy_texel: 3D pixel art
   from grid-snapped cube probes; `pixels` is the probe size, `eye` fills gaps behind things) lit by the sun,
   the level's placed lights and a lamp in dark levels. Still entities (props, exits, stations: a plain model,
