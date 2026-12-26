@@ -342,7 +342,16 @@ class Realms:
         return any(c.guns) and ds.CLASSES[c.kind]["size"] not in "SM"
 
     def _taken_back(self, p, f):
-        """A station you'd taken is theirs again."""
+        """A station you'd taken is theirs again, unless there are marines to say no."""
+        guard = [h for h in self.you.more.get("posted", {}).get(p.id, ()) if h["job"] == "marine"]
+        if guard:
+            fell = sorted(guard, key=lambda h: h["level"])[:max(1, len(guard) // 3)]
+            self.you.more["posted"][p.id] = [h for h in self.you.more["posted"][p.id] if h not in fell]
+            p.hull = 0.35
+            return self.say(f"{self._called(f)} tried to storm {p.name}. Your marines threw them out, and lost "
+                            f"{len(fell)}.")
+        if left := self.you.more.get("posted", {}).pop(p.id, None):
+            self._strand(left, p.system)
         p.owner, p.hull = f, 0.35
         self.boards.pop(p.id, None)
         for c in self.you.ships:  # (your ships get out in time)

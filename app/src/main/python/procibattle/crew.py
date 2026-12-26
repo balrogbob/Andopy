@@ -38,7 +38,8 @@ PATIENCE = 3  # paydays missed before they walk off
 # berths for crew (yours is one of them) and bunks for marines
 BERTHS = {
     "scout": (1, 0), "interceptor": (1, 0), "shuttle": (2, 2), "fighter": (1, 0), "bomber": (2, 0), "courier": (3, 2),
-    "corvette": (8, 6), "gunship": (12, 12), "marauder": (10, 30), "freighter": (8, 4), "miner": (8, 4), "frigate": (40, 30),
+    "corvette": (8, 6), "gunship": (12, 12), "marauder": (10, 30), "freighter": (8, 4), "miner": (8, 4),
+    "frigate": (40, 30),
     "destroyer": (90, 60), "hauler": (30, 10), "cruiser": (180, 120), "carrier": (260, 160),
     "constructor": (140, 30), "supercarrier": (420, 300), "dreadnought": (500, 240)
 }
@@ -158,12 +159,19 @@ class Crews:
             return True
         if not any(h is o for o in self.recruits(p)):
             return False
+        self._takes(p, h)
+        self._sign(h, c)
+        return True
+
+    def _takes(self, p, h):
+        """Somebody at a place takes your money: whether you had it."""
+        if h.fee > self.you.money:
+            return False
         when, taken = int(self.time // STAYS), self.you.more.setdefault("hired", {})
         if taken.get(p.id, [None])[0] != when:
             taken[p.id] = [when]
         taken[p.id].append(h.id)
         self.you.money -= h.fee
-        self._sign(h, c)
         return True
 
     def _sign(self, h, c):
@@ -235,7 +243,15 @@ class Crews:
 
     def payroll(self, c=None):
         """What a payday comes to, for one ship or all."""
-        return sum(h.wage for o in ([c] if c else self.you.ships) if not o.hired for h in o.crew)
+        more = 0 if c else sum(Hand(**h).wage for h in self._ashore())
+        return more + sum(h.wage for o in ([c] if c else self.you.ships) if not o.hired for h in o.crew)
+
+    def _ashore(self):
+        """Those posted at your stations, and those in pods, as dicts."""
+        for some in self.you.more.get("posted", {}).values():
+            yield from some
+        for q in self.you.more.get("pods", ()):
+            yield from q["hands"]
 
     def _fought(self, kind):
         """A ship of a class is destroyed by you or yours: those who were there have learnt from it."""
@@ -277,6 +293,11 @@ class Crews:
                 else:
                     h.owed += 1
                     short += 1
+        for h in self._ashore():
+            due = Hand(**h).wage
+            if due <= self.you.money:
+                self.you.money -= due
+                paid += due
         if short:
             self.say(f"There's no money for {short} of your crew's wages. They won't wait for ever.")
         elif paid:

@@ -7,7 +7,8 @@ new, and the big and small things of space that aren't ships: gates, cargo adrif
 PIECES stand on a grid of 4 m, 3.2 m a floor, with their floor's top at 0.2 (wall, window and doorway are on the +Z
 edge; turn them for the others): procibattle.outland builds with them. SITES are whole landmarks, middle at (0, 0):
 ruin, camp, stone, bones, lost, wreck, nest, cave (its mouth). SMALL: skiff, relic, tablet, clutch,
-pod, probe, missile, lifeboat. And the gate, its hole along Z, afield.GATE metres from its middle to its rim.
+pod, probe, missile, lifeboat. OUT, what guards a system (procibattle.holdings): satellite, mine, platform. And the
+gate, its hole along Z, afield.GATE metres from its middle to its rim.
 """
 import math
 
@@ -22,7 +23,8 @@ PIECES = ("floor", "wall", "window", "doorway", "roof", "stair", "lamp", "crate"
           "planter", "beacon", "turret", "pad", "fire")
 SITES = ("ruin", "camp", "stone", "bones", "lost", "wreck", "nest", "cave")
 SMALL = ("skiff", "relic", "tablet", "clutch", "pod", "probe", "missile", "lifeboat")
-KINDS = PIECES + SITES + SMALL + ("gate", )
+OUT = ("satellite", "mine", "platform")
+KINDS = PIECES + SITES + SMALL + OUT + ("gate", )
 GATE = 420.0
 GLOW = {
     "league": (0.35, 0.7, 1.0), "aumbrel": (0.3, 1.0, 0.95), "grown": (0.5, 1.0, 0.35), "cut": (0.8, 0.45, 1.0),
@@ -485,6 +487,88 @@ def _missile(s, k, r):
     for i in range(4):
         s.box((0.03, 0.42, 0.55), k.trim, 0.01, matrix=place(roll=90 * i + 45) @ place((0, 0.32, -1.25)))
     s.lathe([(0.12, -1.61), (0.11, -1.68), (0, -1.70)], ("lit", (1.0, 0.75, 0.4), 5.0), 16, m)
+
+
+def _satellite(s, k, r):
+    """Dish ahead, wings of cells to the sides, 16 m from tip to tip."""
+    foil, cells = ("foil", (0.80, 0.68, 0.42)), ("crystal", (0.05, 0.08, 0.20))
+    s.box((1.8, 1.8, 2.6), foil, 0.12)
+    s.boxes([(0, 0, -1.36), (0, 0.98, 0), (0, -0.98, 0)], [(1.5, 1.5, 0.16), (1.3, 0.16, 2.0), (1.3, 0.16, 2.0)],
+            k.wall, 0.03)
+    m = place((0, 0, 1.35), pitch=90)
+    s.lathe([(0, 0.25), (0.6, 0.32), (1.5, 0.78), (2.05, 1.30), (2.10, 1.32), (2.0, 1.22), (1.4, 0.64), (0.5, 0.18),
+             (0, 0.12)], STEEL, 40, m)
+    for i in range(3):
+        a = math.radians(120 * i + 30)
+        s.tube([(1.7 * math.cos(a), 1.7 * math.sin(a), 2.4), (0, 0, 3.5)], 0.035, STEEL, 8)
+    s.lathe([(0, 2.0), (0.16, 2.0), (0.20, 2.3), (0, 2.34)], DARK, 16, m)
+    for x in (-1, 1):
+        s.tube([(x * 0.9, 0, 0), (x * 2.2, 0, 0)], 0.10, STEEL, 12)
+        for i in range(3):
+            at = x * (3.25 + 2.05 * i)
+            s.box((1.92, 0.06, 2.9), cells, 0.01, (at, 0, 0))
+            s.boxes([(at, 0, z) for z in (-1.48, 0, 1.48)] + [(at + q, 0, 0) for q in (-0.98, 0.98)],
+                    [(2.0, 0.10, 0.05)] * 3 + [(0.05, 0.10, 3.0)] * 2, STEEL)
+    s.tube([(0.5, 1.0, -0.6), (0.5, 3.0, -0.8)], 0.03, STEEL, 8)
+    s.tube([(-0.5, -1.0, -0.6), (-0.5, -2.6, -0.8)], 0.03, STEEL, 8)
+    s.ball(0.12, ("lit", (1.0, 0.35, 0.2), 4.0), (0.5, 3.05, -0.8))
+    s.box((1.0, 0.03, 1.2), k.soft, 0.0, (0, 1.07, 0))
+
+
+def _mine(s, k, r):
+    """A shell with a lit seam round its middle, and horns all over it: 5 m."""
+    s.lathe([(0, -1.6), (0.7, -1.5), (1.3, -1.05), (1.62, -0.42), (1.62, -0.14), (1.45, -0.10), (1.45, 0.10),
+             (1.62, 0.14), (1.62, 0.42), (1.3, 1.05), (0.7, 1.5), (0, 1.6)], DARK, 40)
+    s.lathe([(1.47, -0.09), (1.50, 0.0), (1.47, 0.09)], ("lit", (1.0, 0.3, 0.12), 3.0), 40)
+    ways = [(90 * i, 0.0) for i in range(4)] + [(90 * i + 45, e) for i in range(4) for e in (48.0, -48.0)]
+    for turn, up in ways:
+        a, b = math.radians(turn), math.radians(up)
+        d = np.array([math.cos(b) * math.sin(a), math.sin(b), math.cos(b) * math.cos(a)])
+        s.tube([tuple(d * 1.45), tuple(d * 2.0)], 0.17, STEEL, 14)
+        s.tube([tuple(d * 2.0), tuple(d * 2.45)], 0.07, BLACK, 10)
+        s.ball(0.10, k.glow, tuple(d * 2.47))
+    for y in (-1, 1):
+        s.lathe([(0, y * 1.55), (0.34, y * 1.55), (0.30, y * 1.85), (0, y * 1.88)][::y], k.trim, 20)
+
+
+def _platform(s, k, r):
+    """A drum with four arms of guns, its radiators above and below: 74 m across."""
+
+    def rod(m, wide, *ends):
+        s.tube([tuple((m @ np.array([*e, 1.0]))[:3]) for e in ends], wide, STEEL, 10)
+
+    s.lathe([(0, -9), (6, -9), (9, -6.5), (9.6, -2.2), (8.8, -1.8), (8.8, 1.8), (9.6, 2.2), (9, 6.5), (6, 9), (0, 9)],
+            k.wall, 12)
+    s.lathe([(8.9, -1.5), (9.05, 0), (8.9, 1.5)], k.soft, 12)
+    for y in (-1, 1):
+        s.lathe([(3.4, y * 8.9), (3.6, y * 12), (2.2, y * 13.5), (0, y * 13.5)][::y], k.trim, 24)
+        s.tube([(0, y * 13, 0), (0, y * 24, 0)], 0.30, STEEL, 10)
+        s.ball(0.55, ("lit", (1.0, 0.35, 0.2), 4.0), (0, y * 24.2, 0))
+        for i in range(4):  # what the guns' heat goes out by
+            a = 90 * i + 45
+            m = place((0, y * 15.5, 0), yaw=a)
+            s.box((0.35, 7.0, 9.0), DARK, 0.05, matrix=m @ place((0, 0, 6.6)))
+            s.boxes([(0, q, 6.6) for q in (-2.8, -1.4, 0, 1.4, 2.8)], [(0.6, 0.18, 9.1)] * 5, STEEL, matrix=m)
+            rod(m, 0.35, (0, 0, 0), (0, 0, 2.4))
+    for i in range(4):
+        m = place(yaw=90 * i)
+        for x, y in ((-1.8, 1.6), (1.8, 1.6), (-1.8, -1.6), (1.8, -1.6)):  # a truss
+            rod(m, 0.32, (x, y, 8.4), (x * 0.8, y * 0.8, 27))
+        for j in range(5):
+            z = 11 + 3.7 * j
+            rod(m, 0.16, (-1.7, 1.5, z), (1.7, -1.5, z + 1.8))
+            rod(m, 0.16, (1.7, 1.5, z), (-1.7, -1.5, z + 1.8))
+        s.box((5.4, 5.0, 6.4), k.trim, 0.5, matrix=m @ place((0, 0, 28.6)))
+        s.box((5.6, 0.5, 4.4), k.soft, 0.05, matrix=m @ place((0, 0, 28.6)))
+        for y in (-1, 1):  # a turret above, and one below
+            q = m @ place((0, y * 2.4, 29), roll=0 if y > 0 else 180)
+            s.lathe([(0, 0), (2.6, 0), (2.5, 0.6), (2.1, 0.8), (0, 0.8)], DARK, 28, q)
+            s.box((3.2, 1.9, 3.8), k.wall, 0.35, matrix=q @ place((0, 1.7, 0.2)))
+            for x in (-0.85, 0.85):
+                w = q @ place((x, 1.8, 2.0), pitch=90)
+                s.lathe([(0, 0), (0.42, 0), (0.42, 1.2), (0.26, 1.4), (0.26, 5.6), (0.36, 5.7), (0.36, 6.3), (0.2, 6.3),
+                         (0.18, 5.9), (0, 5.9)], STEEL, 18, w)
+        s.boxes([(-2.0, 0, 32.0), (2.0, 0, 32.0)], [(0.5, 0.5, 0.5)] * 2, k.glow, matrix=m)
 
 
 def _lifeboat(s, k, r):

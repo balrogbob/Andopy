@@ -668,7 +668,8 @@ def _medium(s):
     a = float(rng.uniform(0.94, 1.06))
     work = k in ("freighter", "miner")
     w, h = {
-        "courier": (0.095, 0.075), "corvette": (0.095, 0.07), "gunship": (0.115, 0.085), "marauder": (0.118, 0.072), "freighter": (0.085, 0.075),
+        "courier": (0.095, 0.075), "corvette": (0.095, 0.07), "gunship": (0.115, 0.085), "marauder": (0.118, 0.072),
+        "freighter": (0.085, 0.075),
         "miner": (0.10, 0.085)
     }[k]
     w *= a

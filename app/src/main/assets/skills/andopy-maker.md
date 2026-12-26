@@ -941,6 +941,11 @@ one or a carrier, `game.u.ruin(place)`.
 Designs (`procibattle.designing`): `game.u.you.designs`, `game.u.buy_plans(kind)`, `game.u.take_apart(craft)`,
 `game.u.lay_down(yard, kind)`; a hull of one's own is a kind, `designing.code("frigate", {"wings": 2}, "Long Night")`, kept
 with `game.u.keep(kind, "league")`. Research: `game.u.you.lore`, `game.u.you.tech`, `game.u.begin("engine")`.
+All that's the player's, anywhere (`procibattle.holdings`): `game.u.holdings(kind="war")`, `game.u.send(ship, place.id,
+"patrol")`, `ship.habit = "trade"`, `game.u.transfer(hands, ship, station)` by pod, `game.u.hire_from(place, hand, ship)`,
+`game.u.commission("platform", system, by=place.id)` (also "satellite", "mines" and every kind of station),
+`game.u.set_lines(factory, ["food"])`. `game.helm.change_to(ship)` takes the player to another of their ships, shown;
+`game.sc.change(ship)` does it at once.
 
 A people of one's own (`procibattle.realm`), once there's a station of yours: `game.u.declare("Tern Hollow", colour,
 "cut")`, `game.u.annex(system_id)`, `game.u.realm` (`"tax"` 0 to 3, `"fleets"`, `"mood"`), `game.u.aim(system_id)`,

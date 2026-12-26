@@ -293,6 +293,7 @@ class Designers:
         """A yard's work goes on: one thing after another."""
         from .names import Names
         from .universe import Craft
+        dt *= 1.0 + 0.02 * min(25, self.staff(p, "engineer"))  # (whoever's posted there lends a hand)
         while p.slips and dt > 0:
             job = p.slips[0]
             went = min(dt, job[3])
@@ -314,9 +315,11 @@ class Designers:
             else:
                 i, self.next = self.next, self.next + 1
                 word = Names(self.rng.randrange(1 << 30), "grand").word()
-                self.you.ships.append(Craft(i, kind, style, word, p.system, p.id))
+                c = Craft(i, kind, style, word, p.system, p.id, base=p.id)
+                self.you.ships.append(c)
                 self.note("ship", kind)
                 self.say(f"The {word}, {ds.called(kind)}, is ready at {p.name}.")
+                self.settle(c)
 
     # ------------------------------------------------------------------ research
     def cost_of(self, tech):

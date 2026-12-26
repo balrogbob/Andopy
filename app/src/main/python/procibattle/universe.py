@@ -31,7 +31,7 @@ import random
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 
-from . import bailing, boarding, crew, deepspace as ds, designing, fleets, founding, prototypes, realm
+from . import bailing, boarding, crew, deepspace as ds, designing, fleets, founding, holdings, prototypes, realm
 from .names import Names
 
 # what's bought and sold: name, usual price a tonne, and what sort of thing it is
@@ -480,6 +480,8 @@ class Craft:
     made: float = -1e9  # when she last built a drone
     know = {}  # what research has found out (You.tech: the universe sees to it)
     builds: str = ""  # a construction ship's: the site she's at work on
+    habit: str = ""  # what she does when she's nothing else to do (procibattle.holdings)
+    base: str = ""  # the station of yours she belongs to
     lent: bool = False  # the harbour's: a scout with no guns, that can't be sold, for whoever has nothing left
 
     def step(self, what):
@@ -558,7 +560,7 @@ class You:
 
 
 class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
-               designing.Designers, prototypes.Provers, realm.Realms):
+               designing.Designers, prototypes.Provers, realm.Realms, holdings.Holdings):
     """See the module doc. size: how many systems."""
     _watched = 0.0
 
@@ -1081,6 +1083,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                 self._watch(self._watched)
                 self._fleet_watch(self._watched)
                 self._prove(self._watched)
+                self._holdings_step(self._watched)
                 self._watched = 0.0
             for j in [j for j in self.you.jobs if j.get("until") and self.time > j["until"]]:
                 self.drop(j, "Too late")
@@ -1793,7 +1796,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
 
     # ------------------------------------------------------------------ you: orders
     def order(self, c, what):
-        """What a ship you aren't flying does: stay, follow, trade, mine, and, with a pilot, patrol, scout, explore."""
+        """What a ship you aren't flying does: stay, follow, trade, mine, and, with a pilot, patrol, scout, explore.
+        One that's to follow you from another system comes to you first."""
         if c.id == self.you.ship or c.hired and what in ("trade", "mine", "stay"):
             return False
         if what in ("patrol", *fleets.AWAY) and not self.piloted(c):
@@ -1802,13 +1806,16 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
             if not c.place:
                 return False
             self.unstow(c)
+        come = what == "follow" and self.system_of(c) != self.you.system
+        if come and not self.route(self.system_of(c), self.you.system):
+            return False
         c.task, c.to = "", None
         if what in ("trade", "mine") and SHIPS[c.kind][0] < 10:
             return False
         c.order = what
         if what == "build" and not self.places.get(c.builds):
             return False
-        if what in ("trade", "mine", "patrol", "stay", "build", *fleets.AWAY):
+        if come or what in ("trade", "mine", "patrol", "stay", "build", "go", *fleets.AWAY):
             a = self.agents.get(c.agent)
             if what == "stay" and a is None and c.place:
                 return True
@@ -1818,7 +1825,9 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                 a.cargo, c.cargo = c.cargo, {}
                 a.hull, c.agent, c.place = c.hull, a.id, ""
             a.hold = c.room
-            a.job = "wait" if what == "stay" else what
+            a.job = "wait" if what == "stay" else "come" if come else what
+            if a.job == "come":
+                a.goal = ""
             a.plan["until"] = 0.0
             if what == "stay":
                 self._berth(a)

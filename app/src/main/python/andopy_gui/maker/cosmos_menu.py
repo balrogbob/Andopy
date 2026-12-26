@@ -4,6 +4,7 @@ import math
 import random
 
 from andopy_gui import hud, imgui
+from andopy_gui.maker.cosmos_assets import Assets
 from andopy_gui.maker.cosmos_draft import Drafts
 from andopy_gui.maker.cosmos_reign import Reign
 from procibattle import deepspace as ds
@@ -29,7 +30,8 @@ ANSWERS = {
 KINDS = {
     "outpost": "Outpost", "refinery": "Refinery", "port": "Port", "yard": "Shipyard", "citadel": "Citadel",
     "factory": "Factory", "town": "Town", "gate": "Gate", "belt": "Asteroids",
-    "site": "Being built", "ruin": "Ruin"
+    "site": "Being built", "ruin": "Ruin",
+    "satellite": "Survey satellite", "mines": "Minefield", "platform": "Defence platform"
 }
 LARGE = {  # what a station's for, for whoever's building one
     "outpost": "Purifies, smelts or gathers sunlight. A roof over your head",
@@ -60,7 +62,7 @@ def off(on):
     imgui.begin_disabled(not on)
 
 
-class Pages(Reign, Drafts):
+class Pages(Reign, Drafts, Assets):
     """What maker/cosmos_game.Voyage shows when its menu's open."""
 
     giver = at_bench = None
@@ -126,7 +128,8 @@ class Pages(Reign, Drafts):
         pages += [("Designs", self.page_designs), ("Research", self.page_research)]
         if u.realm or not u.may_declare():
             pages.append(("Realm", self.page_realm))
-        pages += [("Fleet", self.page_fleet), ("Map", self.page_map), ("Pack", self.page_pack), ("Log", self.page_log),
+        pages += [("Assets", self.page_assets), ("Fleet", self.page_fleet), ("Map", self.page_map),
+                  ("Pack", self.page_pack), ("Log", self.page_log),
                   ("Options", self.page_options)]
         if imgui.begin_tab_bar("cosmos"):
             for name, page in pages:
@@ -402,7 +405,8 @@ class Pages(Reign, Drafts):
                     ("" if q["lands"] else ", can't land"))
                 self._gift(kind)
                 if kind == "marauder":
-                    imgui.text_disabled("The only one there is. Room for 30 marines, and she boards stations from inside")
+                    imgui.text_disabled("The only one there is. Room for 30 marines, "
+                                        "and she boards stations from inside")
                 if lack:
                     imgui.text_colored((1.0, 0.7, 0.4, 1.0), "    They need " + " and ".join(
                         f"{n} t more {GOODS[g][0].lower()}" for g, n in lack.items()) + " to build her")
@@ -1159,13 +1163,15 @@ class Pages(Reign, Drafts):
             if imgui.button("Set a course"):
                 self.set_course(go)
             imgui.same_line()
-            off(self.mode == "fly" and not self.parked)
-            if imgui.button("And go, on the autopilot"):
+            off(self.mode == "fly" and not self.parked or self.flown())
+            if imgui.button("And go: your pilot has her" if self.flown() else "And go, on the autopilot"):
                 self.set_course(go)
                 self.sc.auto = None
                 self.shut()
                 self.go_there()
             imgui.end_disabled()
+            if self.mode == "aboard" and not self.parked and not self.flown():
+                imgui.text_disabled("With a pilot in the crew she'd go there while you sit back here.")
 
     # ------------------------------------------------------------------ on foot
     def page_pack(self, f):

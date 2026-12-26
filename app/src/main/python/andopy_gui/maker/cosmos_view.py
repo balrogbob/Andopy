@@ -22,7 +22,7 @@ from andopy_gui.gl import gles as g
 from andopy_gui.maker import cosmos_art, hifi_view, planet_view
 from andopy_gui.maker.cosmos_art import frame, matrix, turn_y
 from procibattle import deepspace as ds
-from procibattle import bailing, outland, skirmish, space, underground
+from procibattle import bailing, holdings, outland, skirmish, space, underground
 from procibattle.hifi.geo import place, pointing
 from procibattle.deepspace import spec_of
 from procibattle.universe import FACTIONS, STAR_COLOURS
@@ -607,6 +607,8 @@ class Picture:
     def _station(self, sc, p, game):
         q = sub(sc.rel(p.at), self.E)
         far = size(q)
+        if (p.was or p.kind) in holdings.OUTWORKS:
+            return self._outwork(sc, p, q, far)
         wide = 2 * skirmish.GATE if p.kind == "gate" else {
             "outpost": 260, "refinery": 700, "port": 900, "yard": 1400, "citadel": 2200, "factory": 1000
         }[p.was or p.kind]
@@ -659,6 +661,40 @@ class Picture:
                     for x in (-w, w):
                         self.glow.dot((M @ np.array([x, -s["bay"][1] * 0.42, z, 1.0]))[:3], 3.5,
                                       mul((0.35, 1.0, 0.55), k))
+
+    def _outwork(self, sc, p, q, far):
+        """A satellite, a minefield or a platform: at work, being built, or what's left of one."""
+        kind = p.was or p.kind
+        if far > 60000:
+            return
+        style = FACTIONS.get(p.owner, FACTIONS["league"])["style"]
+        m, n = self.store.afield({"mines": "mine"}.get(kind, kind), style), len(self.outs)
+        if m is None or "body" not in m.things:
+            return
+        T = matrix(sc.turned(p), q)
+        if kind == "mines":
+            blink = self.time % 1.6 < 0.2
+            for i, at in enumerate(sc.mines_of(p)):
+                w = add(q, at)
+                d = size(w)
+                if self.much(5.0, d) > 0.002:
+                    a = ds.qabout(unit((math.sin(i), 1.0, math.cos(i * 1.7))), self.time * 0.15 + i)
+                    self.outs.append((m.things["body"], matrix(a, w)))
+                if blink and d < 6000 and p.kind == "mines":
+                    self.glow.dot(w, 4.0, (1.0, 0.35, 0.15))
+        else:
+            self.outs.append((m.things["body"], T))
+            if self.time % 1.4 < 0.22 and p.kind == kind:
+                for y in (24.2, -24.2) if kind == "platform" else (3.05, ):
+                    self.glow.dot(add(q, (0.0, y, 0.0)), 5.0 if kind == "platform" else 2.0, (1.0, 0.4, 0.25))
+        if p.kind == "ruin":
+            self._char(n)
+        elif p.kind == "site" and random.random() < 0.6:  # (welders)
+            r = 20.0 if kind == "platform" else 4.0
+            w = add(q, [random.uniform(-r, r) for _ in range(3)])
+            self.glow.dot(w, 3.0, mul((0.7, 0.85, 1.3), random.uniform(0.4, 1.4)))
+            if random.random() < 0.2:
+                self.sparks.burst(add(w, self.E), 5, 25.0, (1.0, 0.75, 0.4), 0.5, 0.9)
 
     def _unfinished(self, sc, p, M, q, far, wide):
         """A station that's being built, or what's left of one."""
@@ -721,6 +757,15 @@ class Picture:
             self._char(n)
             if k.time > 860 and random.random() < 0.3:
                 self.sparks.one(add(p, E), k.vel, (1.0, 0.5, 0.15), k.long * 0.02 + 0.3, 1.5, 1.0)
+        got = self.game.pod_at()
+        if got is not None:  # you, on the way to another ship
+            at, way = got
+            p, m = sub(at, E), self.store.afield("lifeboat")
+            if m is not None:
+                self.outs.append((m.things["body"], matrix(ds.facing(way, sc.ship.top), p)))
+                back = add(p, way, -2.3)
+                self.glow.dot(back, 1.6, (0.6, 0.9, 1.4))
+                self.glow.streak(back, add(back, way, -9.0), 0.7, (0.35, 0.6, 1.2))
         for at in sc.raid.pods if sc.raid is not None and sc.raid.state == "away" else ():  # marines going over
             p = sub(sc.rel(at), E)
             t = sc.movers.get(sc.raid.id)
@@ -1222,7 +1267,8 @@ class Picture:
                                   (0.5, 0.7, 1.0), 0.12, 0.3, 0.3)
             return
         clip = game.clip()
-        self.held(game, tool, stand(land.p, land.ahead), clip if clip in ("walk", "run", "fly", "fall", "dig") else "idle",
+        self.held(game, tool, stand(land.p, land.ahead),
+                  clip if clip in ("walk", "run", "fly", "fall", "dig") else "idle",
                   land.speed or None, land.pitch, high=size(sub(land.eye(), land.p)))
 
     def held(self, game, tool, M, clip, speed, pitch, high=1.66):

@@ -23,7 +23,7 @@ Founders is what a Universe has of it, and Sites what a Scene has. Standard libr
 import math
 import random
 
-from . import deepspace as ds
+from . import deepspace as ds, holdings
 from .deepspace import add, size
 from .names import Names
 
@@ -51,7 +51,8 @@ HURRY = 0.5, 0.04, 0.6  # quicker by: the best engineers, each construction dron
 
 def needs(kind, share=1.0):
     """What (a share of) a station takes: tonnes of each."""
-    return {g: n * share for g, n in zip(("construction", "manufacture", "energy"), PLANS[kind])}
+    return {g: n * share for g, n in zip(("construction", "manufacture", "energy"), PLANS.get(kind) or
+                                         holdings.OUTWORKS[kind])}
 
 
 class Founders:
@@ -60,23 +61,32 @@ class Founders:
     # ------------------------------------------------------------------ yours
     def may_found(self, c, kind=None, at=None):
         """Why a ship can't build a station (at a place on the chart; None: where she is), or "" if she can."""
-        from .universe import FACTIONS
         if c is None or c.kind != BUILDER:
             return "That takes a construction ship"
         if c.place:
             return "She's docked"
-        if kind is not None and kind not in PLANS:
+        if kind is not None and kind not in PLANS and kind not in holdings.OUTWORKS:
             return "Nobody knows how"
-        s, at = self.systems[c.system], at or c.at
+        return self.no_room(c.system, kind, at or c.at)
+
+    def no_room(self, system, kind=None, at=None):
+        """Why nothing of yours can be built in a system (at a place on the chart), or ""."""
+        from .universe import FACTIONS
+        s, small = self.systems[system], kind in holdings.OUTWORKS
         if s.owner not in ("", "you") and not self.hostile("you", s.owner) and self.regard(s.owner) < WELCOME:
             return f"{FACTIONS[s.owner]['name']} won't have strangers building here"
         spots = self.spots(s.id)
-        if sum(p.dock or p.kind == "site" for p in spots) >= MOST:
+        if small and sum((p.was or p.kind) in holdings.OUTWORKS for p in spots) >= holdings.MOST_OUT:
+            return "There's enough of that here"
+        if not small and sum(p.dock or p.kind == "site" and p.was in PLANS for p in spots) >= MOST:
             return "There are enough stations here"
-        for p in spots:
-            if math.dist(p.at, at) < CLEAR * (2.0 if p.kind == "belt" else 1.0):
+        for p in spots if at is not None else ():
+            if small or (p.was or p.kind) in holdings.OUTWORKS:
+                if math.dist(p.at, at) < holdings.APART:
+                    return f"Too near {p.name}"
+            elif math.dist(p.at, at) < CLEAR * (2.0 if p.kind == "belt" else 1.0):
                 return f"Too near {p.name}: {CLEAR * (2.0 if p.kind == 'belt' else 1.0) / 1000:.0f} km at least"
-        for b in s.bodies:
+        for b in s.bodies if at is not None and not small else ():
             if math.dist(b["at"], at) < b["true"] / ds.SHRINK + HIGH:
                 return f"Too low over {b['name']}"
         return ""
@@ -175,7 +185,7 @@ class Founders:
         from .universe import FACTIONS, MOST_LINES
         if not name:
             nm = self._namer()(FACTIONS[owner]["names"])
-            name = f"Port {nm}" if kind == "port" else f"{nm} {WORD[kind]}"
+            name = f"Port {nm}" if kind == "port" else f"{nm} {WORD.get(kind) or holdings.OUTWORKS[kind][5].lower()}"
         i = min(range(len(s.bodies)), key=lambda i: math.dist(s.bodies[i]["at"], at)) if s.bodies else -1
         p = self._place(s, "site", name, at, owner, i, was=kind, built=0.0)
         p.works = [["line_" + g, 0.0, ""] for g in makes[:MOST_LINES]] if kind == "factory" else []
@@ -189,7 +199,7 @@ class Founders:
         """Some seconds' work on a site, out of a hold: whether there was anything to do it with."""
         if p.kind != "site":
             return False
-        k = min(dt / PLANS[p.was][3] * quick, 1.0 - p.built)
+        k = min(dt / self.plan_of(p.was)[3] * quick, 1.0 - p.built)
         need = needs(p.was)
         most = min(cargo.get(g, 0.0) / n for g, n in need.items())
         if most < k and most < 1e-4:
@@ -212,7 +222,8 @@ class Founders:
             for g in p.stock:
                 p.stock[g] = p.room[g] * 0.1 if g in ("energy", "food", "water") else 0.0
             self.note("built", p.kind)
-        self.say(f"{p.name} is open, in {self.systems[p.system].name}.")
+        done = "done" if p.kind in holdings.OUTWORKS else "open"
+        self.say(f"{p.name} is {done}, in {self.systems[p.system].name}.")
 
     def ruin(self, p, by=""):
         """A station's destroyed. by: whose doing it was ("you", a people)."""
@@ -266,7 +277,7 @@ class Founders:
         for kind in ("site", "ruin"):
             for s in mine:
                 for p in self.spots(s.id, kind):
-                    if p.id not in busy and (kind == "ruin" or p.owner == a.faction):
+                    if p.id not in busy and (kind == "ruin" and p.was in PLANS or p.owner == a.faction):
                         return p
         if not self.politics or a.faction == "you" or self.rng.random() > 0.25:  # (yours are built where you say)
             return None
@@ -301,7 +312,12 @@ class Founders:
         p = self.places.get(c.builds if c is not None else a.plan.get("site", ""))
         if p is None or p.kind not in ("site", "ruin") or p.kind == "site" and p.owner != side:
             if c is not None:
-                a.job, c.order, c.builds = "wait", "stay", ""
+                p = self.next_work(c)
+                c.builds = p.id if p is not None else ""
+                if p is None:
+                    a.job, c.order = "wait", "stay"
+                    self._berth(a)
+                    self.settle(c)
                 return self._wait(a, 5.0)
             p = self._next_site(a)
             a.plan["site"] = p.id if p is not None else ""
@@ -362,7 +378,8 @@ class Sites:
 
     def ground_for(self, kind):
         """Where a station would go: ahead of you, clear of everybody."""
-        far = ds.FORTS[kind]["long"] * 0.8 + self.ship.spec["long"] + 400.0
+        long = ds.FORTS[kind]["long"] if kind in ds.FORTS else holdings.OUTWORKS[kind][4]
+        far = long * 0.8 + self.ship.spec["long"] + 400.0
         return self.space.move(self.ship.at, ds.mul(self.ship.ahead, far))
 
     def may_build(self, kind=None):

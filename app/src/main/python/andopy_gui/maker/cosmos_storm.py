@@ -457,7 +457,8 @@ class Storm:
                 if ok and math.dist(o.at, d.at) < 40:
                     dl.add_triangle_filled((x - 4 * k, y - 5 * k), (x + 4 * k, y - 5 * k), (x, y),
                                            hud.col(GREEN, 0.85))
-            self.pointer(dl, f, at(d.door[0], d.y + 1.2, d.door[1]), "Ramp" if self.sc.stormed else "Pod", BLUE, k, edge=bool(d.over), sizes=5)
+            self.pointer(dl, f, at(d.door[0], d.y + 1.2, d.door[1]), "Ramp" if self.sc.stormed else "Pod", BLUE, k,
+                         edge=bool(d.over), sizes=5)
             if d.chief is not None and d.chief.down < 0 and not d.over:
                 o = d.chief
                 self.pointer(dl, f, at(o.at[0], o.y + 1.4, o.at[1]), f"{o.name}, commanding", GOLD, k, edge=True,

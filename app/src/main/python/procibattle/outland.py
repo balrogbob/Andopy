@@ -2224,13 +2224,13 @@ class Deck:
                         path = self.inn.way(f.at, to)
                         f.path = clear_path(self.inn, f.at, path) if path else []
 
-    def near(self, reach=2.7):
-        """Whoever you could talk to, or a spot to use (a console, a bed, the helm), or None."""
+    def near(self, reach=2.7, seats=False):
+        """Whoever you could talk to, or a spot to use (a console, a bed, the helm; any free seat too), or None."""
         best = None
         s, c = math.sin(self.yaw), math.cos(self.yaw)
         spots = [
             q for i, q in enumerate(self.spots)
-            if i not in self.taken and q.kind in ("console", "bed", "sit") and (q.kind != "sit" or q.what)
+            if i not in self.taken and q.kind in ("console", "bed", "sit") and (q.kind != "sit" or q.what or seats)
         ]
         for f in self.folk + spots:
             dx, dz = f.at[0] - self.at[0], f.at[1] - self.at[1]

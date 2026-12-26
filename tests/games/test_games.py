@@ -10376,6 +10376,7 @@ def test_endless_sea_in_space():
         yield
         game.shut()
         fly("courier!league")
+        came = u.you.system
         sc.movers.clear()
         game.course = None
         seen["jump"] = game.trick(), game.state, game.whole
@@ -10384,6 +10385,55 @@ def test_endless_sea_in_space():
         game.shut()
         to = sc.jumps()[-1]
         seen["jumped"] = game.trick(to), u.you.system == to, game.trick(to)
+        yield from _made(game, 300)
+        # everything that's yours, and by pod to another ship, somewhere else
+        sc.movers.clear()
+        sc.auto = ("hold", None)
+        other = universe.Craft(990, "freighter", "league", "Long Way", came)
+        u.you.ships.append(other)
+        port = next(p for p in u.spots(came) if p.dock and not u.hostile("you", p.owner))
+        other.at = ds.add(port.at, (0.0, 9000.0, 20000.0))
+        game.asset = "ship", other.id
+        game.open("Assets")
+        yield
+        yield
+        yield "assets"
+        game.shut()
+        game.view = "chase"
+        seen["pod"] = [u.may_change(other), game.change_to(other), game.trip["stage"]]
+        while game.trip["t"] < 0.5:
+            yield
+        yield "podout"
+        for _ in range(4000):
+            if game.trip is None or game.trip["stage"] == "in":
+                break
+            yield
+        seen["pod"] += [game.trip and game.trip["stage"], u.ship is other, u.you.system == came]
+        for _ in range(4000):
+            if game.trip is None:
+                break
+            yield
+        seen["pod"].append((game.trip, game.mode, game.parked))
+        sc.movers.clear()
+        u.ship.crew[:] = [crew.Hand(901, "Una", "pilot", 1)]
+        game._aboard()
+        for _ in range(400):
+            if game.deck is not None and game.mode == "aboard":
+                break
+            yield
+            game._aboard()
+        free = next(s for i, s in enumerate(game.deck.spots) if s.kind == "sit" and i not in game.deck.taken)
+        game._use_inside(free)
+        yield
+        seen["seat"] = [game.state, game.seat is not None, game.flown()]
+        game.shut()
+        game.set_course(("place", port.id))
+        game.sc.auto = None
+        game.go_there()
+        yield
+        seen["seat"] += [game.mode, game.sc.auto[0]]
+        game.stand()
+        seen["seat"].append(game.seat)
     _pictures("upon_the_endless_sea.py", play, "endless_sea", 6000, size=(640, 360))
     check("endless sea: it starts in harbour", seen["docked"][0] and seen["docked"][1], seen)
     check("endless sea: a crew's hired, and one of them's aboard", seen["crew"] == 6 and seen["hand"], seen)
@@ -10424,8 +10474,13 @@ def test_endless_sea_in_space():
     check("endless sea: a dome", seen["dome"] == (True, True), seen["dome"])
     check("endless sea: a jump asks where to", seen["jump"] == (False, "menu", True), seen["jump"])
     check("endless sea: and goes there, and not again yet", seen["jumped"] == (True, True, False), seen["jumped"])
-    for name in ("turret", "dome", "title", "docked", "trade", "drones", "crew", "fleet", "suit", "raid", "pod", "storm", "slain", "ramp",
-                 "draft", "build", "realm", "site", "map", "pack", "fight", "rock", "beyond", "aboard"):
+    check("endless sea: by pod to another ship, systems away",
+          seen["pod"] == ["", True, "out", "in", True, True, (None, "fly", False)], seen["pod"])
+    check("endless sea: in a free seat, with everything to hand, while your pilot flies her",
+          seen["seat"] == ["menu", True, True, "aboard", "dock", None], seen["seat"])
+    for name in ("turret", "dome", "title", "docked", "trade", "drones", "crew", "fleet", "suit", "raid", "pod",
+                 "storm", "slain", "ramp", "assets", "podout", "draft", "build", "realm", "site",
+                 "map", "pack", "fight", "rock", "beyond", "aboard"):
         a = pngio.read_png(_endless_sea(name))[:, :, :3].astype(float)
         check(f"endless sea: {name} drawn", a.std() > 6.0, a.std())
 

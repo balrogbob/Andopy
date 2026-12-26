@@ -21,7 +21,7 @@ import math
 import random
 from dataclasses import dataclass, field
 
-from . import bailing, boarding, crew, deepspace as ds, drones, fleets, founding, prototypes, storming
+from . import bailing, boarding, crew, deepspace as ds, drones, fleets, founding, holdings, prototypes, storming
 from .universe import DRONES, FACTIONS, GOODS, SHIPS
 
 add, sub, mul, dot, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.unit, ds.size
@@ -193,7 +193,7 @@ class Mover:
 
 
 class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, founding.Sites, prototypes.Gifts,
-            storming.Stormers):
+            storming.Stormers, holdings.Outworks):
     """See the module doc."""
 
     def __init__(self, u, seed=0):
@@ -212,6 +212,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         self._start_raids()
         self._start_storm()
         self._start_gifts()
+        self._start_outworks()
         self.enter(u.you.system)
 
     # ------------------------------------------------------------------ where
@@ -552,6 +553,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         self._drifting(dt)
         self._raids(dt)
         self._sites(dt)
+        self._outworks_step(dt)
         if self.docked:
             return
         self.calm += dt
@@ -1536,7 +1538,8 @@ def egg(a, b, long, wide, r=0.0):
 
 def p_reach(p):
     """How far a station reaches from its middle."""
-    return PORTS[p.kind if p.dock else p.was][0] * 0.42
+    kind = p.kind if p.dock else p.was or p.kind
+    return PORTS[kind][0] * 0.42 if kind in PORTS else holdings.OUTWORKS[kind][4] * 0.5
 
 
 def rocks(p, cell, mined=None):

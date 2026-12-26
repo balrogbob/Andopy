@@ -255,6 +255,8 @@ class Wings:
         if c is not None:
             c.order = "stay"
         self._berth(a)
+        if c is not None:
+            self.settle(c)
 
     def _berth(self, a):
         """An agent of yours off to a harbour, to wait there."""

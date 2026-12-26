@@ -128,6 +128,7 @@ class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
         self.hits, self.hit, self.kill, self.beam, self.bob, self.kick = set(), 0.0, False, None, 0.0, 0.0
         self.talking, self.line, self.page, self.tab, self.near = None, None, None, None, None
         self.wing, self.sure = None, 0.0
+        self.asset, self.seat, self.trip = None, None, None
         self._calm()
         self.slow, self.saved, self.steps, self.acts, self.shake = 0.0, 0.0, 0.0, {}, 0.0
         self.eye_at, self.lag, self.wait, self.reading, self.then = ZERO, None, "", None, None
@@ -628,7 +629,8 @@ class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
             d = self.deck
             c, k = math.cos(d.pitch), math.sin(d.pitch)
             ahead = np.array([math.sin(d.yaw) * c, k, math.cos(d.yaw) * c])
-            eye = np.array([d.at[0], d.y + 1.66 + 0.02 * self.bob * math.sin(self.t * 9.0), d.at[1]])
+            tall = 1.2 if self.seat is not None else 1.66
+            eye = np.array([d.at[0], d.y + tall + 0.02 * self.bob * math.sin(self.t * 9.0), d.at[1]])
             if self.view != "eyes":
                 right = np.array([-math.cos(d.yaw), 0.0, math.sin(d.yaw)])
                 far = 2.6
@@ -662,6 +664,10 @@ class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
             self.eye_at = sc.space.move(s.at, E)
             return E, ds.qturn(q, tuple(map(float, R @ ahead))), ds.qturn(q, tuple(map(float, R @ up))), 70.0
         # at the controls
+        got = self.trip_eye()
+        if got is not None:
+            self.eye_at = sc.space.move(s.at, got[0])
+            return got
         x, y, z = cosmos_view.quat_axes(s.q)
         yaw, pitch = self.free
         if sc.suited:
@@ -764,6 +770,10 @@ class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
     def play(self, dt):
         """The player's hands."""
         self.bind()
+        if self.trip is not None:
+            if self.then is None:
+                self._travel(dt)
+            return
         tap = self.ctl.tapped
         if "escape" in tap:
             return self.open("Log")
@@ -1322,6 +1332,11 @@ class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
         d.yaw = math.remainder(d.yaw - dx, 2 * math.pi)
         d.pitch = max(-1.3, min(1.3, d.pitch - dy))
         run = c.down("shift_l", "shift_r") or self.running and c.touch
+        if self.seat is not None:
+            if x or z or c.tap("e", "f", "space") or "i" in self.hits:
+                self.stand()
+            self.near = None
+            return
         was = d.at
         d.walk((x, z), dt, run)
         if self.mode == "deck" and not self.house and self._in_ship(d.at) and not self._in_ship(was):
@@ -1366,7 +1381,7 @@ class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
 
     def _to_use_inside(self):
         d = self.deck
-        t = d.near()
+        t = d.near(seats=True)
         if t is not None:
             return t
         if self.mode == "aboard":
@@ -1417,6 +1432,8 @@ class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
             self._dim(self._sleep_ship, "Sleep")
         elif t.kind == "console":
             self.open("Map")
+        elif t.kind == "sit":
+            self.sit(t)
 
     def _sleep_ship(self):
         if self.parked:
@@ -1820,6 +1837,7 @@ class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
     def _moved(self):
         """You're in another ship than you were."""
         self.pic.shapes.clear()
+        self.seat = None
         self.lag, self.stride = None, False
         self.mode, self.deck, self.house = "fly", None, None
 
@@ -2030,6 +2048,10 @@ class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
             if self.wait and self.black > 0.5:
                 hud.text(dl, (w / 2, h / 2), WHITE, self.wait, 18 * k, centre=True)
         if self.state != "play":
+            return
+        if self.trip is not None:  # (in a pod: there's only the view)
+            hud.text(dl, (w / 2, h - 26 * k), DIM, f"{self.press('e', 'E', 'USE')}: be there", 13 * k, centre=True)
+            self._hud_words(dl, f, k)
             return
         if self.mode == "fly":
             self._hud_fly(dl, f, k)
@@ -2365,6 +2387,9 @@ class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
         w, h, t = f.width, f.height, self.near
         if self.view == "eyes":
             dl.add_circle_filled((w / 2, h / 2), 2 * k, hud.col(WHITE, 0.6))
+        if self.seat is not None:
+            self.prompt(dl, f"{self.press('e', 'E', 'USE')}: get up", k)
+            return
         if t is None:
             d = self.deck
             r = next((r for r in d.inn.rooms if r.x0 <= d.at[0] <= r.x1 and r.z0 <= d.at[1] <= r.z1), None)
