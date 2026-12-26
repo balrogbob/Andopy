@@ -27,13 +27,13 @@ def _put(old, new):
             old[k] = v
 
 
-def _same(a, b):
+def same(a, b):
     """Whether b is a as far as anyone would say: an editor's fields round their numbers (0.45 to
     0.44999998807907104) and write in the empty values and zeroes they start from."""
     if isinstance(a, dict) and isinstance(b, dict):
-        return all(k in b and _same(v, b[k]) for k, v in a.items()) and not any(b[k] for k in b if k not in a)
+        return all(k in b and same(v, b[k]) for k, v in a.items()) and not any(b[k] for k in b if k not in a)
     if isinstance(a, list) and isinstance(b, list):
-        return len(a) == len(b) and all(map(_same, a, b))
+        return len(a) == len(b) and all(map(same, a, b))
     if type(a) in (int, float) and type(b) in (int, float):
         return abs(a - b) <= 1e-6 * max(1e-3, abs(a), abs(b))
     return a == b
@@ -49,7 +49,7 @@ class History:
         text = json.dumps(data)
         if text == self.now:
             return False
-        if _same(json.loads(self.now), json.loads(text)):
+        if same(json.loads(self.now), json.loads(text)):
             self.now = text
             return False
         self.back.append(self.now)

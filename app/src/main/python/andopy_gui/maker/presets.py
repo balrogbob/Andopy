@@ -70,6 +70,27 @@
                all, whose lamps have gone out. Reset its three breakers for the commander, then take the
                submarine at the dock to a colony that has stopped answering. The sea outside is maker.seafloor.
 
+    rookery    Rookery Lane (farming): five farms along the same lane (maker.farm): hay to make while the sun shines,
+               ripe corn to get in, a herd to build up, promises to keep, and a farm from almost nothing, with its
+               land to buy field by field. Its script is the neighbour, and what the rooks get up to.
+
+    cuttlewick Cuttlewick Sound (submarine): five dives (maker.dive): letters to find in three old wrecks, animals to
+               photograph before the light goes, odd jobs, a brass band's trumpets with an octopus sitting on them, and
+               a fortune to make. Its script is Aunt Dot, who runs the tender and collects teapots.
+
+    pennywort  Pennywort Waters (fishing): seven outings (maker.fishing): a first pond, a great koi before breakfast, a
+               river's kinds, a match at the fete, ice, suppers to be caught at the pier, and a rod to save up for. Its
+               script is Great-uncle Wick, who has always caught a bigger one.
+
+    marlwick   The Marlwick Line (railway): seven runs (maker.railway): a first stopping train, the milk to fetch, a
+               yard to put in order, a wet day without a fireman, a boat train, coal down from the snow, and the last
+               train home. Its script is Buffer, the station cat, who goes where the fish is.
+
+    lostproperty  Lost Property (stealth): seven jobs (maker.stealth) for the night clerk of a lost property office: a
+               darts cup, a violin, a hymn book, a tortoise with a dog on his door, a gallery where nobody may see you,
+               somebody to bring out of a lock-up, and the auction house that sells what it finds. Its script is the
+               office's ledger.
+
     p = presets.make("village")          # a Project (not saved)
     presets.scripts("village")           # {file name: Python source} for its scripts folder
 """
@@ -84,7 +105,10 @@ NAMES = {"crypt": "Crypt Crawler", "village": "Village Quest", "skirmish": "Skir
          "hollowstar": "Hollowstar Run", "farhaul": "Farhaul Traders", "starling": "Starling Gate",
          "larkspur": "Larkspur Cup", "thistledown": "Thistledown Trail",
          "lanternhook": "Lanternhook Inn", "stonewake": "Stonewake March", "tamarisk": "Tamarisk Mail",
-         "kettleford": "The Kettleford Watch", "lowlight": "Lowlight Deep"}
+         "kettleford": "The Kettleford Watch", "lowlight": "Lowlight Deep",
+         "rookery": "Rookery Lane", "cuttlewick": "Cuttlewick Sound",
+         "pennywort": "Pennywort Waters", "marlwick": "The Marlwick Line",
+         "lostproperty": "Lost Property"}
 ABOUT = {
     "crypt": "First person: down through a crypt, a cave and a tomb. Foes, loot and keys are placed for you.",
     "village": "Third person: a valley village, a captain's quest, wolves in the hills and a crypt below.",
@@ -120,6 +144,16 @@ ABOUT = {
                   "the high ground, burn the brush, shove them in the river, and bring everybody home.",
     "lowlight": "Third person: a base on the sea floor with its power out. Reset the breakers, meet the crew, and "
                 "take the submarine to a colony that has stopped answering.",
+    "rookery": "Farming: five farms along one lane. Make hay while it's dry, get the harvest in, build up a herd, keep "
+               "your promises, and turn one poor field into the whole lane.",
+    "cuttlewick": "Submarines: five dives in a small round boat. Find the lost post, photograph the locals, do odd "
+                  "jobs, rescue a brass band's trumpets from an octopus, and make your fortune.",
+    "pennywort": "Fishing: seven outings with your great-uncle, from a pond behind the church to the end of the pier. "
+                 "Meet the Duchess, win the match at the fete, fish through the ice, and catch the abbey's supper.",
+    "marlwick": "Railway: seven runs on the lines round Marlwick, from the first stopping train of the day to the last "
+                "one home. Fetch the milk, sort the yard, shovel your own coal, and mind the station cat.",
+    "lostproperty": "Stealth: seven nights with the clerk of a lost property office, who fetches things back for the "
+                    "people who lost them. Creep, hide, throw a penny, and put everything in the ledger.",
     "works": "Third person: a copper works half built. Link the coal drill to the furnace with belt, build "
              "more drills and furnaces, and fill the crate with bars.",
 }
@@ -1548,6 +1582,377 @@ def kettleford():
     return d
 
 
+ROOKERY_SCRIPT = '''"""Rookery Lane's script: Marjorie next door, and the rooks."""
+
+
+def on_farm(game, farm):
+    game.flags["farms"] = game.flags.get("farms", 0) + 1
+
+
+def on_worked(game, field, job):
+    jobs = game.flags.setdefault("jobs", [])
+    if job in jobs:
+        return
+    jobs.append(job)
+    words = {"ploughed": "Straight as a die. Well, nearly.",
+             "sown": "That's the hard part done. Now it's up to the sky.",
+             "mown": "Smell that! Turn it, and let it dry before you bale.", "harvested": "Every last ear. Good work."}
+    if job in words:
+        game.say("Marjorie: " + words[job])
+
+
+def on_day(game, day):
+    if day == 2:
+        game.farm.store["hay"] = game.farm.store.get("hay", 0) + 1
+        game.tell("Marjorie left you a bale of hay in the barn")
+    elif day == 5:
+        lost = min(20, max(0, int(game.farm.coins)))
+        game.farm.coins -= lost
+        game.tell("The rooks have been at the seed: 20 coins' worth gone", False)
+
+
+def on_order(game, order):
+    game.say(f"Marjorie: They're saying in {order['who']} that you keep your word.")
+'''
+SCRIPTS["rookery"] = {"rookery.py": ROOKERY_SCRIPT}
+
+
+def rookery():
+    d = proj.default_data("farm", NAMES["rookery"])
+    d["about"] = ABOUT["rookery"]
+    st = proj.farm_settings(d)
+    st.update(farms=[], neighbour="Marjorie Fettle",
+              won_text="From the merchant's to the top of the hill, they all know whose lane it is. The kettle's on.")
+
+    def farm(name, goal, count, fields=None, **kw):
+        if fields is not None:
+            keys = ("title", "side", "at", "across", "along", "price", "start", "grown")
+            fields = [dict(zip(keys, f)) for f in fields]
+        proj.new_stage(st["farms"], proj.DEFAULTS_FARM_FARM, name, goal=goal, count=count, fields=fields, **kw)
+    farm("Hay While It Shines", "sell", 12, [("Rookery Meadow", "far", 6, 34, 40, 0, "grass", 1.0),
+                                             ("Church Strip", "yard", 70, 20, 36, 0, "grass", 1.0)],
+         what="hay", seed=3, limit=6, par=2, season="summer", weather="dry", shop=False, herd=0, coins=300,
+         machines=["utility", "mower", "classic", "tedder", "baler", "bale_trailer"],
+         intro="Mow it, turn it, let it dry, then bale it and take it down the lane. A hand can do any of it for you.")
+    farm("Harvest Home", "sell", 24, [("Long Acre", "far", 40, 40, 52, 0, "wheat", 1.1),
+                                      ("Barn Field", "yard", 76, 26, 40, 0, "wheat", 0.9),
+                                      ("Brook Piece", "far", -44, 30, 44, 0, "rape", 1.0)],
+         what="wheat", seed=5, limit=5, par=1, season="summer", shop=False, coins=600,
+         machines=["combine", "utility", "trailer", "classic", "baler"],
+         intro="It's ripe, and it won't wait. Put a hand on the combine, and keep the trailer beside it.")
+    farm("The Herd", "herd", 8, [("Home Field", "yard", 66, 24, 34, 0, "stubble"),
+                                 ("Church Meadow", "far", 2, 36, 40, 0, "grass", 1.0),
+                                 ("Brook Meadow", "far", -62, 40, 40, 1400, "grass", 1.0)],
+         seed=8, limit=16, par=8, coins=1200, herd=2,
+         machines=["classic", "plough", "harrow", "drill", "trailer", "mower", "tedder"],
+         intro="Cows give milk by the hay they get, and milk buys more cows.")
+    farm("As Promised", "orders", 4, seed=11, limit=24, par=15, coins=4000, season="autumn",
+         machines=["utility", "cultivator", "drill", "trailer", "classic", "mower", "bale_trailer"],
+         intro="People along the valley want things, and by a day. See what they're after in the Market.")
+    farm("The Whole Lane", "fields", 0, [("Garden Field", "yard", 62, 20, 26, 0, "stubble"),
+                                         ("Church Meadow", "far", 0, 28, 32, 0, "grass"),
+                                         ("Rookery Bank", "far", 62, 40, 50, 1100, "stubble"),
+                                         ("Miller's Corner", "yard", -72, 36, 44, 1500, "stubble"),
+                                         ("Hill Top", "yard", 124, 54, 50, 2600, "wheat", 0.4)],
+         seed=2, par=24, coins=1200, machines=["classic", "plough", "harrow", "drill", "trailer"],
+         intro="Not much to look at, is it? But it's yours, and so could all the rest of it be.")
+    d["scripts"] = ["scripts/rookery.py"]
+    return d
+
+
+CUTTLEWICK_SCRIPT = '''"""Cuttlewick Sound's script: Aunt Dot on the tender, who collects teapots."""
+
+ODD = ("a teapot", "another teapot", "one boot", "half a trombone", "a teapot with a crab in it", "a very wet hat")
+
+
+def on_dive(game, dive):
+    game.flags["dives"] = game.flags.get("dives", 0) + 1
+
+
+def on_found(game, kind):
+    n = game.flags["found"] = game.flags.get("found", 0) + 1
+    if n % 5 == 0:
+        what = ODD[(n // 5 - 1) % len(ODD)]
+        game.sea.coins += 25
+        game.tell(f"There was {what} with it. Aunt Dot gave you 25 coins")
+
+
+def on_letter(game, title):
+    game.say(f"Aunt Dot: Read me the one from the {title.replace('The ', '')} again?")
+
+
+def on_job(game, job):
+    game.say("Aunt Dot: I told them you were the one to ask.")
+
+
+def on_rescued(game, why):
+    game.tell("Aunt Dot has put a blanket round you", True)
+'''
+SCRIPTS["cuttlewick"] = {"cuttlewick.py": CUTTLEWICK_SCRIPT}
+
+
+def cuttlewick():
+    d = proj.default_data("dive", NAMES["cuttlewick"])
+    d["about"] = ABOUT["cuttlewick"]
+    st = proj.dive_settings(d)
+    st.update(dives=[], tender="Aunt Dot, topside",
+              won_text="Aunt Dot has put the kettle on, there are eleven teapots to choose from, and the whole Sound "
+                       "knows your boat by its paint.")
+
+    def dive(name, goal, count, wrecks=None, **kw):
+        if wrecks is not None:
+            wrecks = [dict(title=t, kind=k, at=at, **more) for t, k, at, more in wrecks]
+        proj.new_stage(st["dives"], proj.DEFAULTS_DIVE_DIVE, name, goal=goal, count=count, wrecks=wrecks, **kw)
+    dive("Second Post", "letters", 0, [
+        ("The Penny Stamp", "trawler", [90, -330], {"known": True, "letter":
+         "To whoever finds the post: sorry it's late. The engine stopped, then the pumps, then the kettle. We've all "
+         "gone off in the raft with the parcels. The letters are heavy, so we've left them where they'll keep. Some "
+         "are aboard the Marigold, out past the weed. Yours damply, the Postmaster."}),
+        ("Marigold", "yacht", [-190, -330], {"known": True, "letter":
+         "Dear Hal, I said I'd write every week and I have, but the boat that carries them seems to have a hole in it. "
+         "The answer is yes, by the way. It was yes in March as well. Come to tea. Dot."}),
+        ("Old Grumbler", "longship", [-60, -170], {"letter":
+         "Dear Dot, I've had no answer, so I'm coming to ask you in person. If this boat's as slow as it is old, put "
+         "the kettle on around Tuesday. Hal. (Underneath, in pencil: it sank, but only up to my hat. I walked.)"})],
+         seed=4, par=7, work=[], coins=60,
+         intro="Aunt Dot's lost post is down there somewhere. Two of the wrecks are on the chart: T takes you there.")
+    dive("Say Cheese", "photos", 6, seed=6, boats=["skipjack"], limit=14, par=6, work=[], shop=False, hour=9,
+         gear={"lamps": 1}, intro="Six kinds of animal for the guide book. Get close, and have them in front of you.")
+    dive("Odd Jobs", "jobs", 3, seed=9, par=14, coins=150,
+         intro="The bases have boards with work on them. Talk to whoever's by it.")
+    dive("The Brass Band", "strip", 0, [
+        ("The Silver Cornet", "merchantman", [40, 40], {"known": True, "guard": True, "letter":
+         "The Cuttlewick Silver Band, on tour. If found, please return the big trumpets, and tell the octopus that he "
+         "can't have the tuba back."}),
+        ("The Second Violin", "tug", [-260, -120], {})],
+         what="The Silver Cornet", seed=12, start="green", boats=["drayhorse"], bags=4,
+         gear={"hull": 1, "torch": 1, "lamps": 1}, coins=120, limit=30, par=12, work=[],
+         intro="Everything that's down there, please. If he takes hold of you: lamps out, motors off, and wait.")
+    dive("A Boat of Your Own", "coins", 2500, seed=3, par=30,
+         intro="A small boat, a little money, and a sea with eleven wrecks in it. The rest's up to you.")
+    d["scripts"] = ["scripts/cuttlewick.py"]
+    return d
+
+
+PENNYWORT_SCRIPT = '''"""Pennywort Waters' script: Great-uncle Wick, who has always caught a bigger one."""
+
+TALES = ("Mine was so big it had moss on it.", "I had one that size once. I used it for bait.",
+         "I knew its grandfather.", "In my day they jumped into the hat.")
+
+
+def on_caught(game, catch):
+    n = game.flags["caught"] = game.flags.get("caught", 0) + 1
+    if catch.name:
+        game.say(f"Wick: Well, I'll be. {catch.name}. I've nothing to say. Write down the date.")
+    elif n % 3 == 1:
+        game.say("Wick: " + TALES[n // 3 % len(TALES)])
+
+
+def on_lost_fish(game, how):
+    lost = game.flags["lost"] = game.flags.get("lost", 0) + 1
+    if how == "snap":
+        game.say("Wick: Let it run when it wants to run. You'd want to, too.")
+    elif lost % 3 == 0:
+        game.career.coins += 5
+        game.say("Wick: Here, five coins for a bun. We'll say no more about it.")
+
+
+def on_match(game, place):
+    game.say("Wick: I told everyone at the tea tent." if place == 1 else "Wick: It was the sun in your eyes.")
+'''
+SCRIPTS["pennywort"] = {"pennywort.py": PENNYWORT_SCRIPT}
+
+
+def pennywort():
+    d = proj.default_data("fishing", NAMES["pennywort"])
+    d["about"] = ABOUT["pennywort"]
+    st = proj.fishing_settings(d)
+    st.update(outings=[], mate="Great-uncle Wick",
+              won_text="Great-uncle Wick has given you his peg by the door, and hung his hat on the nail. The whole of "
+                       "Pennywort says yours was the bigger fish.")
+
+    def outing(name, goal, count, water, **kw):
+        proj.new_stage(st["outings"], proj.DEFAULTS_FISHING_OUTING, name, goal=goal, count=count, water=water, **kw)
+    outing("Behind the Church", "catch", 4, "pond", title="Church Pond", seed=3, weather="clear", legend=False, par=8,
+           stock={"sunfish": 6, "perch": 4}, fish=24,
+           intro="Hold CAST, or Space, to draw the rod back, and let go. When the float goes right under: STRIKE.")
+    outing("The Duchess", "legend", 1, "pond", title="Dovecote Water", seed=8, hour=5.0, weather="cloud", limit=30,
+           par=9, stock={"sunfish": 5, "carp": 1, "koi": 1}, fish=9, rods=["lake"], lures={"bread": 30, "corn": 20},
+           weeds=[[-13, 2, 3.5]], lilies=[[6, 0, 3], [10, 4, 2.5], [2, 5, 2]], snags=[], holes=[[7, 2, 6]],
+           stands=[{"name": "The dovecote steps", "kind": "dock", "at": [5, -14]},
+                   {"name": "The far reeds", "kind": "bank", "at": [-9, 0]}],
+           legend={"name": "The Duchess", "species": "koi", "weight": 12.5, "hours": [5, 11]},
+           intro="She's under the lilies until eleven, and she likes bread. Don't splash.")
+    outing("Four Sorts of Trouble", "kinds", 4, "river", title="The Penny Brook", seed=5, hour=7.0, par=14, coins=60,
+           stock={"trout": 4, "perch": 4, "bass": 2, "catfish": 2, "salmon": 1}, rods=["brook"],
+           lures={"worm": 30, "fly": 1, "spinner": 1},
+           intro="The trout like a fly, and the perch like anything. Q is the tackle box.")
+    outing("The Fete", "match", 2, "lake", title="Hollin Mere", seed=2, hour=8.0, weather="cloud", rods=["brook"],
+           lures={"worm": 30, "minnow": 12, "spinner": 1, "crank": 1}, seconds=300, rivals=4, skill=0.2,
+           intro="Your best three fish go on the scales. Five minutes, and tea after.")
+    outing("Under the Ice", "weight", 8, "ice", title="Coldharbour Pool", seed=4, hour=9.0, par=9,
+           rods=["lake", "brook"], lures={"worm": 30, "minnow": 16, "spoon": 1}, coins=50,
+           intro="Let it down, then little lifts. The sounder shows what's looking at it.")
+    outing("Supper for Forty", "ask", 2, "sea", title="Pennywort Pier", seed=6, hour=6.0, par=16, coins=80,
+           stock={"bream": 6, "cod": 4, "flatfish": 4}, deep=18, fish=60, rods=["lake"], legend=False,
+           lures={"worm": 30, "strip": 30}, intro="Look in the BAG to see who wants what. They all want it today.")
+    outing("A Rod of Your Own", "coins", 300, "lake", title="Hollin Mere", seed=2, hour=6.0, par=25, coins=0,
+           lures={"worm": 30, "bread": 10}, intro="Wick's old rod, a tin of worms, and a shop with a better rod in it.")
+    d["scripts"] = ["scripts/pennywort.py"]
+    return d
+
+
+MARLWICK_SCRIPT = '''"""The Marlwick Line's script: Buffer, the station cat, who rides wherever there might be fish."""
+
+NAPS = ("Buffer has gone to sleep on the coal.", "Buffer is watching the pressure gauge. It might be a mouse.",
+        "Buffer has got on, and is being told she's a good girl.", "Buffer has got off. She'll be back for the fish.")
+
+
+def on_called(game, station, off, late):
+    n = game.flags["calls"] = game.flags.get("calls", 0) + 1
+    if off < 0.5:
+        game.say(f"{station}, right on the mark! Buffer hardly opened an eye.")
+    elif off > 5:
+        game.say("Buffer slid the length of the footplate, and says so.")
+    elif n % 3 == 0:
+        game.say(NAPS[n // 3 % len(NAPS)])
+
+
+def on_beasts(game):
+    game.say("Buffer is on the front step, being a tiger at them. You'd better whistle.")
+
+
+def on_uncoupled(game, wagons):
+    if not game.flags.get("wagons"):
+        game.flags["wagons"] = True
+        game.say("Buffer has inspected the wagon. There's no fish in it.")
+
+
+def on_run_won(game, stars):
+    if stars == 3:
+        game.flags["fish"] = game.flags.get("fish", 0) + 1
+'''
+SCRIPTS["marlwick"] = {"marlwick.py": MARLWICK_SCRIPT}
+
+
+def marlwick():
+    d = proj.default_data("railway", NAMES["marlwick"])
+    d["about"] = ABOUT["marlwick"]
+    st = proj.railway_settings(d)
+    st.update(runs=[], guard="Guard Osk",
+              won_text="They've painted your name on the lamp-room door, under Buffer's. The kettle's on, the signals "
+                       "are all at danger, and nobody wants a train until morning.")
+    home = [{"kind": "station", "name": "Marlwick"}, {"kind": "works", "works": "farm", "name": "Cobb's Dairy"},
+            {"kind": "station", "name": "Little Hedge"}, {"kind": "yard", "name": "Marlwick Yard"},
+            {"kind": "station", "name": "Tern Halt"}, {"kind": "works", "works": "cannery", "name": "Tern Cannery"}]
+    line = dict(theme="vale", title="The Marlwick Line", seed=3, sites=home)
+
+    def run(name, goal, **kw):
+        proj.new_stage(st["runs"], proj.DEFAULTS_RAILWAY_RUN, name, goal=goal, **kw)
+    run("The First Train", "call", stops=[1, 2], cars=2, traffic=0, herds=False, ease=1.5, hour=6.5, **line,
+        intro="Push the lever up to go, and pull it down to stop. Stop with the engine at the mark, then DOORS.")
+    run("The Milk", "goods", fetch=0, leave=1, wagons=2, traffic=0, ease=1.5, hour=7.5, **line,
+        intro="Go past the points at the dairy, set them, and back in at a walk until you feel the wagons.")
+    run("Buffer's Puzzle", "sort", sides=[[3, 1], [2], []], want=[1, 2, 3], hour=9.0, **line,
+        intro="Stand them 1, 2, 3 on the first road, from the points in. LEAVE lets go as many as you say.")
+    run("No Fireman", "call", start=1, stops=[2, 0], cars=2, fireman=False, weather="rain", hour=12.0, ease=1.3,
+        **line,
+        intro="He's got a cold. COAL is a shovelful: little and often, and more before the hill.")
+    run("The Boat Train", "call", theme="shore", title="Tern Bay", seed=5, engine="express", livery="loco_blue", cars=3,
+        stops=[1, 3], hour=17.8, ease=1.1, intro="It'll not wait, and the tide won't either. Tall wheels want a light "
+                                                 "hand on wet rails.")
+    run("Coal from Cold Tor", "goods", theme="fell", title="The Cold Tor Branch", seed=2, engine="diesel", fetch=1,
+        leave=0, wagons=5, weather="snow", hour=14.5, ease=1.3, sites=[
+            {"kind": "station", "name": "Cold Tor"}, {"kind": "works", "works": "quarry", "name": "Tor Wharf"},
+            {"kind": "station", "name": "Hob's Rest"}, {"kind": "station", "name": "Lambing Bridge"},
+            {"kind": "works", "works": "pithead", "name": "Cold Tor Pit"}],
+        intro="Snow on the rails, five full wagons, and it's all downhill. Brake before you think you need to.")
+    run("The Last Train Home", "call", start=2, stops=[0, 1, 2, 0], cars=2, livery="loco_maroon", hour=22.0,
+        weather="cloud", ease=1.25, least=2, **line,
+        intro="Everybody's asleep but the owls. Bring them all home, and don't wake them: two stars or better.")
+    d["scripts"] = ["scripts/marlwick.py"]
+    return d
+
+
+LOSTPROPERTY_SCRIPT = '''"""Lost Property's script: the office's ledger, where whatever comes home is written down."""
+
+SEEN = ("Somebody saw you. Walk away as if you'd meant to.", "That's going in the ledger under Regrets.",
+        "Head down, round a corner, and count to twenty.")
+
+
+def on_start(game):
+    game.flags.setdefault("ledger", 0)
+
+
+def on_task(game, label, left):
+    game.flags["ledger"] += 1
+    if left:
+        game.say(f"In the ledger: {label}, found. {left} to go.")
+    else:
+        game.say(f"In the ledger: {label}, found. Now home, by any way out.")
+
+
+def on_found(game, label):
+    game.flags["ledger"] += 1
+    game.say(f"In the ledger: {label}. Somebody's been in about that.")
+
+
+def on_seen(game, who):
+    n = game.flags["seen"] = game.flags.get("seen", 0) + 1
+    game.say(SEEN[n % len(SEEN)])
+
+
+def on_won(game):
+    game.flags["finished"] = True
+'''
+SCRIPTS["lostproperty"] = {"lostproperty.py": LOSTPROPERTY_SCRIPT}
+
+
+def lostproperty():
+    d = proj.default_data("stealth", NAMES["lostproperty"])
+    d["about"] = ABOUT["lostproperty"]
+    st = proj.stealth_settings(d)
+    st.update(jobs=[], who="Bettany Moth", hero="coat",
+              won_text="Every shelf in the office is empty, and there's a queue at the door with cake. The ledger's "
+                       "full. You'd better start another.")
+
+    def thing(label, item="cup", do="take", room=None):
+        return {"do": do, "label": label, "item": item, "room": room}
+
+    def job(name, place, house, tasks, guards, **kw):
+        proj.new_stage(st["jobs"], proj.DEFAULTS_STEALTH_JOB, name, place=place, house=house, tasks=tasks,
+                       guards=[{"kind": q, "round": None} for q in guards], **kw)
+    job("The Darts Cup", "pub", 3, [thing("the darts cup")], ["watch"], called="The Drowsy Goose", locks=0,
+        intro="It was only lent. Keep out of the yellow light, keep low, and hold USE to take it.")
+    job("Slightly Scratched", "storage", 4, [thing("the violin", "violin")], ["watch", "watch"], locks=4, vents=2,
+        called="Hoard & Daughters", loot=["watch", "letters"],
+        intro="It's behind one of these doors. A lock takes patience; an air vent only takes elbows.")
+    job("Hymn Forty-One", "parish", 2, [thing("the old hymn book", "book", "crack")], ["watch", "clerk"],
+        called="St Wilfa's", vents=1, loot=["ring", "watch"],
+        intro="The late worker won't catch you, but will fetch somebody who does. A penny makes a good noise.")
+    job("A Tortoise Named Admiral", "biolab", 3, [thing("Admiral", "tortoise"), thing("their notes on him", do="copy")],
+        ["watch", "watch", "dog"], called="Pellworth Laboratories", seed=5, locks=2, vents=2, lockers=3, cameras=1,
+        kit={"coin": 3, "smoke": 1, "biscuit": 2}, loot=["watch", "purse"],
+        intro="Forty years in the same garden, until Tuesday. There's a dog on his door. You've brought biscuits.")
+    job("Not a Soul", "gallery", 5, [thing("the little gold figure", "idol")], ["watch", "watch"], ghost=True, dark=0.6,
+        called="The Hartnell Rooms", locks=1, vents=2, lockers=3, cameras=1, level="easy",
+        kit={"coin": 4, "mouse": 1, "jammer": 1}, loot=["ring"],
+        intro="If anybody sees you tonight, it's all been for nothing. The fuse box is a friend.")
+    job("Mr Abernethy", "jail", 2, [], ["watch", "watch", "watch"], called="The Harbour Lock-up", seed=7, locks=2,
+        vents=2, friend="Mr Abernethy", pal="professor", lockers=3, cameras=1, kit={"coin": 3, "smoke": 2, "mouse": 1},
+        loot=["watch", "purse"], intro="They found him with his own umbrella and wouldn't believe it. He walks where "
+                                       "you walk, so walk softly.")
+    job("Going, Going", "hotel", 3, [thing("the auction ledger", "book", "crack"),
+                                      thing("the list of buyers", do="copy")],
+        ["watch", "watch", "captain"], called="Skarrow's Auction Rooms", locks=2, cards=1, vents=3, lockers=4,
+        cameras=2, kit={"coin": 4, "smoke": 2, "dart": 1, "jammer": 1}, skills=["shoes"], limit=12,
+        loot=["watch", "ring", "purse", "letters"],
+        intro="Everything anybody ever lost, with a number on it. The sale's at dawn: twelve minutes. Take the book "
+              "that says where it all came from.")
+    d["scripts"] = ["scripts/lostproperty.py"]
+    return d
+
+
 # achievements: (id, title, about, icon, when, goal, what)
 _FIRST = ("first", "First of Many", "Bring down a foe", "attack", "kill", 1, "")
 AWARDS = {
@@ -1631,14 +2036,47 @@ AWARDS = {
                    ("king", "Toll Paid", "Bring down the Toll-King", "shield", "boss", 1, "The Toll-King"),
                    ("stars", "By the Book", "Win every star", "favourite", "stars", "all", ""),
                    ("won", "All's Well", "Win every battle", "trophy", "won", 1, "")],
+    "rookery": [("field", "Straight as a Die", "Plough a whole field", "down", "quest", 1, "ploughed"),
+                ("hay", "Dry as a Bone", "Bale 25 bales of hay", "time", "item", 25, "hay"),
+                ("orders", "Good as Your Word", "Bring people what they asked for five times", "quest", "quest", 5,
+                 "order"),
+                ("gold", "Under the Mattress", "Have 10,000 coins", "gold", "gold", 10000, ""),
+                ("stars", "Best in Show", "Win every star", "favourite", "stars", "all", ""),
+                ("won", "The Lane Is Yours", "Make every farm pay", "trophy", "won", 1, "")],
+    "cuttlewick": [("post", "Better Late Than Never", "Read three letters", "scroll", "quest", 3, "letter"),
+                   ("snaps", "Smile, Please", "Photograph ten kinds of animal", "fish", "quest", 10, "photo"),
+                   ("brass", "Heavy Metal", "Send up two cannons", "up", "item", 2, "cannon"),
+                   ("gold", "Safe Harbour, Full Purse", "Have 2,500 coins", "gold", "gold", 2500, ""),
+                   ("stars", "The Whole Sound", "Win every star", "favourite", "stars", "all", ""),
+                   ("won", "Home for Tea", "Finish every dive", "trophy", "won", 1, "")],
+    "pennywort": [("first", "Wet Boots", "Land a fish", "fish", "quest", 1, "fish"),
+                  ("back", "Another Day", "Put five fish back", "health", "quest", 5, "back"),
+                  ("duchess", "Your Grace", "Meet the Duchess", "gem", "quest", 1, "legend"),
+                  ("match", "Best in Fete", "Win the match", "weight", "quest", 1, "match"),
+                  ("stars", "The Whole Creel", "Win every star", "favourite", "stars", "all", ""),
+                  ("won", "One That Got Away With It", "Finish every outing", "trophy", "won", 1, "")],
+    "marlwick": [("first", "Right Away", "Bring a train in", "cart", "quest", 1, "called"),
+                 ("mark", "Not a Whisker Out", "Stop within half a metre of the mark", "confirm", "quest", 1, "mark"),
+                 ("yard", "Buffer's Puzzle", "Put the yard in order", "quest", "quest", 1, "yard"),
+                 ("tiger", "Mind the Sheep", "Whistle beasts off the line five times", "like", "quest", 5, "sheep"),
+                 ("stars", "By the Book", "Win every star", "favourite", "stars", "all", ""),
+                 ("won", "Name on the Door", "Finish every run", "trophy", "won", 1, "")],
+    "lostproperty": [("first", "Finders, Keepers", "Bring something home", "home", "quest", 1, "done"),
+                     ("ghost", "Nobody Here", "Finish a job without anybody ever knowing", "shield", "quest", 1,
+                      "ghost"),
+                     ("coin", "Penny Wise", "Send people to look at ten pennies", "coin", "quest", 10, "coin"),
+                     ("dog", "Who's a Good Boy", "Make friends with a guard dog", "favourite", "quest", 1, "dog"),
+                     ("found", "Every Little Thing", "Find ten little things", "bag", "quest", 10, "found"),
+                     ("stars", "A Tidy Office", "Win every star", "trophy", "stars", "all", ""),
+                     ("won", "Closing Time", "Finish every job", "book", "won", 1, "")],
 }
 
 
 def awards_of(name, data):
     """A preset's achievements, as game.json has them."""
-    stages = data.get(data["mode"], {})
-    stages = 3 * len(next((stages[k] for k in ("maps", "tracks", "levels", "tables", "missions", "trips",
-                                                      "battles") if isinstance(stages, dict) and stages.get(k)), ()))
+    part, lists = data.get(data["mode"], {}), ("maps", "tracks", "levels", "tables", "missions", "trips", "battles",
+                                               "farms", "dives", "outings", "runs", "jobs")
+    stages = 3 * len(next((part[k] for k in lists if isinstance(part, dict) and part.get(k)), ()))
     return [{"id": i, "title": title, "about": about, "icon": icon, "when": when, "what": what, "secret": False,
              "goal": stages if goal == "all" else goal}
             for i, title, about, icon, when, goal, what in AWARDS.get(name, ())]
@@ -1654,7 +2092,9 @@ def make(name):
                          "hollowstar": hollowstar, "farhaul": farhaul, "starling": starling,
                          "larkspur": larkspur, "thistledown": thistledown,
                          "lanternhook": lanternhook, "stonewake": stonewake, "tamarisk": tamarisk,
-                         "kettleford": kettleford, "lowlight": lowlight}[name]()
+                         "kettleford": kettleford, "lowlight": lowlight,
+                         "rookery": rookery, "cuttlewick": cuttlewick, "pennywort": pennywort,
+                         "marlwick": marlwick, "lostproperty": lostproperty}[name]()
     data["awards"] = awards_of(name, data)
     return proj.Project(data)
 

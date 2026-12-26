@@ -17,12 +17,17 @@ turn, W A S D look about, Q and E turn the field, the wheel comes closer, T show
 menu.
 A gamepad: the left stick points and A is a tap, B lets go, X does what's shown, Y is the next of yours, LB and RB turn
 the field, the right stick looks about and the triggers come closer, Select ends the turn.
+
+With a friend, on the same Wi-Fi or over the internet (andopy_gui.net, andopy_gui.maker.tactics_together), there are
+battles apart from the road: each other's bands, on ground that's as good from either end, or side by side with half the
+band each. Both choose who comes and what they've learned. Two can have it out on one device, too, turn and turn about.
 """
 import math
 import random
 
 import numpy as np
 from andopy_gui import awards, controls, gl, hud, imgui, procgen, saves, scene, touch
+from andopy_gui.maker import tactics_together, together
 from andopy_gui.maker import tactics_view as V
 from procibattle import tactics as T
 
@@ -37,6 +42,7 @@ BADGES = awards.Awards("harrowfen_banner", [
     awards.Award("folk", "Everybody Home", "Bring ten captives out", icon="key", goal=10),
     awards.Award("master", "Old Hand", "Have somebody reach level eight", icon="level_up"),
     awards.Award("hard", "The Hard Way", "Win a captain's hunt on hard", icon="favourite"),
+    awards.Award("friends", "Two Banners", "See a battle through with a friend", icon="party"),
     awards.Award("crown", "Harrowfen's Banner", "Bring down the Harrow Drake", icon="boss")])
 
 view = gl.window("Harrowfen Banner")
@@ -49,10 +55,14 @@ tapped = ctl.tapped
 
 # --------------------------------------------------------------------------- the game
 
-class Game(V.Fight, V.Camp):
+class Game(tactics_together.Orders, V.Fight, V.Camp):
+    party_turns = True                                          # (orders are taken one at a time: see together.Party)
+
     def __init__(self):
         super().__init__(ctl)
-        self.state = "title"                                    # title, loading, camp, fight, pause, result
+        self.state = "title"                    # title, loading, camp, fight, pause, result; lobby, muster, after
+        self.party = together.Party(self, None, 2, room=("harrowfen/1", "Harrowfen Banner"))
+        self.deal, self.bands, self.picks, self.local = None, {}, [], False
         self.slot = saves.Slot("harrowfen_banner")
         self.band = self.loader = self.result = self.tab = self.who = None
         self.opt.update(level="normal", mortal=False)
@@ -64,7 +74,16 @@ class Game(V.Fight, V.Camp):
 
     @property
     def teach(self):
-        return self.band.stage == 0
+        return not self.friendly and self.band.stage == 0
+
+    @property
+    def together(self):
+        return self.party.on
+
+    @property
+    def friendly(self):
+        """Whether it's a battle with somebody else, there or here: nothing of the band's own comes of it."""
+        return self.party.on or self.local
 
     # -- coming and going
 
@@ -119,6 +138,8 @@ class Game(V.Fight, V.Camp):
 
     def save(self, fight=False):
         w = self.band
+        if self.friendly:
+            return
         d = {"band": w.to_dict(), "opt": dict(self.opt)}
         if fight and self.b is not None and not self.b.over:
             d["fight"] = self.b.to_dict()
@@ -126,6 +147,8 @@ class Game(V.Fight, V.Camp):
         self.slot.write(d, f"{where}, {len(w.heroes)} in the band" + (", mid-battle" if "fight" in d else ""))
 
     def company(self):
+        if self.friendly:
+            return []
         return [(h["cls"], h["look"]) for h in self.band.heroes]
 
     def set_out(self, job):
@@ -144,6 +167,173 @@ class Game(V.Fight, V.Camp):
     def begin_fight(self):
         self.state, self.fade = "fight", 1.0
         super().begin_fight()
+        if self.friendly and self.b.rivals:
+            self.say(self.whose(), 4.0)
+
+    # -- with somebody else: each other's bands, or side by side
+
+    MOST = {"against": 4, "beside": 3}                          # how many each brings
+    WAYS = {"against": "Against each other", "beside": "Side by side"}
+
+    def party_options(self, im, choice, hosting):
+        """What the host chooses in the lobby (or whoever has the device, for two on one)."""
+        for key, first, those in (("way", "against", self.WAYS), ("theme", "any", self.GROUNDS),
+                                  ("foes", "normal", dict.fromkeys(T.Battle.LEVELS))):
+            if choice.get(key) not in those:
+                choice[key] = first
+        if type(choice.get("level")) is not int or not 1 <= choice["level"] <= 10:
+            choice["level"] = 4
+        for key, words in self.WAYS.items():
+            if im.radio_button(words, choice["way"] == key):
+                choice["way"] = key
+            im.same_line()
+        im.new_line()
+        im.set_next_item_width(-110)
+        got, k = im.combo("The ground", list(self.GROUNDS).index(choice["theme"]), list(self.GROUNDS.values()))
+        if got:
+            choice["theme"] = list(self.GROUNDS)[k]
+        im.set_next_item_width(-110)
+        _, choice["level"] = im.slider_int("Level", choice["level"], 1, 10)
+        if choice["way"] == "beside":
+            im.text("The other side:")
+            for name in T.Battle.LEVELS:
+                im.same_line()
+                if im.radio_button(name, choice["foes"] == name):
+                    choice["foes"] = name
+
+    GROUNDS = {"any": "Anywhere", **{k: v["title"] for k, v in T.THEMES.items()}}
+
+    def party_why(self, choice, here):
+        return None if here == 2 else "It takes two."
+
+    def party_deal(self, choice, ids):
+        self.party_options_ready(choice)
+        theme = choice["theme"] if choice["theme"] != "any" else random.choice(list(T.THEMES))
+        return dict(way=choice["way"], theme=theme, level=choice["level"], foes=choice["foes"],
+                    kind=random.choice(list(T.KINDS)), gang=random.choice(T.THEMES[theme]["gangs"]),
+                    seed=random.randrange(10 ** 6), first=random.randrange(2))
+
+    @staticmethod
+    def party_options_ready(choice):
+        """Choices nobody has looked at yet."""
+        for key, value in (("way", "against"), ("theme", "any"), ("foes", "normal"), ("level", 4)):
+            choice.setdefault(key, value)
+
+    def party_take(self, d):
+        """What the host has set out, checked."""
+        if d["way"] not in self.WAYS or d["theme"] not in T.THEMES or d["foes"] not in T.Battle.LEVELS or \
+                d["kind"] not in T.KINDS or d["gang"] not in T.GANGS:
+            raise ValueError("no battle like that")
+        together.number(d["level"], 1, 10, True), together.number(d["seed"], 0, 10 ** 6, True)
+        together.number(d["first"], 0, 1, True)
+        self.deal, self.bands = dict(d), {}
+
+    def party_go(self):
+        self.muster()
+
+    def party_left(self, who):
+        if self.state in ("muster", "loading") or self.b is None or self.b.over:
+            self.party_words = f"{self.party.names.get(who, 'Your friend')} has gone."
+        elif self.b.rivals:
+            self.b.give_up(0 if self.captain(0) == who else 1)
+        else:
+            self.say(f"{self.party.names.get(who, 'Your friend')} has gone: they're all yours now.", 4.0)
+
+    def party_back(self, who):
+        pass
+
+    def party_out(self, why):
+        """It's over, for everybody or for us: back to the lobby (which says why, if the room's gone)."""
+        self.away("lobby")
+
+    party_words = ""
+
+    def away(self, state):
+        """Leaves a battle with somebody else."""
+        self.quiet()
+        self.b, self.script, self.local, self.our, self.party_words = None, None, False, 0, ""
+        self.state = state
+
+    def captain(self, side):
+        return self.party.order_of[side ^ self.deal["first"]]
+
+    def whose(self):
+        if not self.friendly or not self.b.rivals:
+            return super().whose()
+        if self.local:
+            return f"The {('blue', 'red')[self.b.side]} banner's turn"
+        who = self.captain(self.b.side)
+        return "Your turn" if who == self.party.me else f"{self.party.names.get(who, 'Somebody')}'s turn"
+
+    def muster(self):
+        """Time to choose who comes."""
+        own = self.slot.read() if self.slot.exists() else None
+        try:
+            w = T.Warband.from_dict(own["band"]) if own else T.Warband(1)
+            cls = [h["cls"] for h in w.going()]
+        except (KeyError, TypeError, ValueError):
+            cls = []
+        cls = (cls + ["knight", "archer", "mage", "cleric"])[:self.MOST[self.deal["way"]]]
+        self.picks, self.state = [{"cls": c, "skills": []} for c in cls], "muster"
+
+    def bring(self):
+        """The band that's been chosen is the one."""
+        if not self.local:
+            self.party.order(("band", self.picks))
+            self.bands.setdefault(self.party.me, None)          # (chosen, and on its way)
+            return
+        self.bands[len(self.bands)] = self.picks
+        if len(self.bands) < 2:
+            self.muster()
+
+    def mustering(self):
+        """Waits for the bands, and sets out when they're all here."""
+        if not self.local:
+            got = self.party.take()
+            if got is not None:
+                who, cmd = got
+                try:
+                    if cmd[0] == "band" and who in self.party.here and not self.bands.get(who):
+                        if len(cmd[1]) != self.MOST[self.deal["way"]]:
+                            raise ValueError("not as many as there should be")
+                        T.company(cmd[1], self.deal["level"])
+                        self.bands[who] = cmd[1]
+                except together.NONSENSE:
+                    pass
+        if sum(bool(p) for p in self.bands.values()) == 2:
+            self.load(self.take_field(), self.begin_fight, self.WAYS[self.deal["way"]])
+
+    def take_field(self):
+        """Makes the battle that's been agreed on."""
+        yield 0.0, "On the road"
+        d, sides = self.deal, (0, 1) if self.local else (self.captain(0), self.captain(1))
+        self.our = 0
+        if d["way"] == "against":
+            a, b = (self.bands[who] for who in sides)
+            band = T.company(a + b, d["level"], d["seed"])
+            self.job = dict(kind="rout", theme=d["theme"], level=d["level"], gang=d["gang"], seed=d["seed"], limit=20,
+                            title="Two banners", place=T.THEMES[d["theme"]]["title"],
+                            about="One field, and room for one banner. Drive the other band off it.")
+            b = T.Battle(self.job, band[:len(a)], field=T.Field.even(d["theme"], d["seed"]), rivals=band[len(a):])
+            self.our = 0 if self.local or self.captain(0) == self.party.me else 1
+        else:
+            who = self.party.order_of                           # (every second one is yours)
+            band = T.company([p for two in zip(self.bands[who[0]], self.bands[who[1]]) for p in two], d["level"],
+                             d["seed"])
+            self.job = dict(kind=d["kind"], theme=d["theme"], level=d["level"], gang=d["gang"], seed=d["seed"],
+                            title=T.KINDS[d["kind"]]["title"], about=T.KINDS[d["kind"]]["about"],
+                            place=T.THEMES[d["theme"]]["title"])
+            b = T.Battle(self.job, band, d["foes"])
+        yield from self.lay_out(b)
+
+    def on_round(self, n, side, after=None):
+        if self.friendly and self.b.rivals and not self.b.over:
+            if self.local:                                      # (hand it over: the field turns to face you)
+                self.our, self.quarter = side, 2 * side
+                self.let_go()
+        yield from super().on_round(n, side, after)
+        if self.friendly and self.b.rivals and (n > 1 or side) and not self.b.over:
+            self.say(self.whose(), 2.0)
 
     def saved_turn(self):
         self.save(True)
@@ -156,6 +346,12 @@ class Game(V.Fight, V.Camp):
 
     def settle(self):
         b, w = self.b, self.band
+        if self.friendly:
+            if self.together:
+                BADGES.unlock("friends")
+            self.state = "after"
+            procgen.play("quest_complete" if self.local or self.won else "ui_error", 0.5)
+            return
         if b.won:
             BADGES.unlock("first")
             BADGES.collect("kinds", b.kind)
@@ -243,8 +439,12 @@ class Game(V.Fight, V.Camp):
                 if self.b is not None and not self.b.over:
                     self.b.level = name
                     self.kept.clear()
+        self.manners((("mortal", "The fallen are gone for good"),))
+
+    def manners(self, more=()):
+        """The options that change nothing about the battle."""
         for key, words in (("quick", "Quick about it"), ("auto_end", "End the turn when everybody's done"),
-                           ("mortal", "The fallen are gone for good"), ("speak", "People say things")):
+                           *more, ("speak", "People say things")):
             _, self.opt[key] = imgui.checkbox(words, self.opt[key])
         was = self.opt["music"]
         _, self.opt["music"] = imgui.checkbox("Music", was)
@@ -265,8 +465,134 @@ class Game(V.Fight, V.Camp):
                 self.begin(T.Warband.from_dict(d["band"]), d.get("fight"))
         elif pick == "new":
             self.begin(T.Warband(random.randrange(1, 100000)))
+        if imgui.button("With a friend", (-1, 40)):
+            self.state = "lobby"
+        if imgui.button("Two on this device", (-1, 40)):
+            self.state, self.choice = "here", {"way": "against"}
         self.options()
         BADGES.menu()
+        imgui.end()
+
+    def lobby(self, f):
+        if self.party.draw(f) == "back":
+            self.state = "title"
+
+    def here(self, f):
+        """Two on one device: what sort of battle."""
+        self.window(f, "Two on this device")
+        self.choice["way"] = "against"
+        imgui.text_wrapped("A band each, and turn and turn about. The field turns round to face whoever's turn it is.")
+        imgui.set_next_item_width(-110)
+        got, k = imgui.combo("The ground", list(self.GROUNDS).index(self.choice.get("theme", "any")),
+                             list(self.GROUNDS.values()))
+        if got:
+            self.choice["theme"] = list(self.GROUNDS)[k]
+        imgui.set_next_item_width(-110)
+        _, self.choice["level"] = imgui.slider_int("Level", self.choice.get("level", 4), 1, 10)
+        if imgui.button("Choose the bands", (-1, 42)):
+            self.party_take(self.party_deal(self.choice, []))
+            self.local = True
+            self.muster()
+        if imgui.button("Back", (-1, 36)):
+            self.state = "title"
+        imgui.end()
+
+    def muster_window(self, f):
+        """Who comes, and what they've learned."""
+        who = f"The {('blue', 'red')[len(self.bands) % 2]} banner" if self.local else "Your band"
+        self.window(f, f"{who}: level {self.deal['level']}###muster", 480)
+        if self.party_words:
+            imgui.text_wrapped(self.party_words)
+            if self.party.hosting and imgui.button("Back to the lobby", (-1, 42)):
+                self.party.to_lobby()
+        elif not self.local and self.party.me in self.bands:
+            imgui.text_wrapped("Your band's ready. Waiting for theirs.")
+        else:
+            most, names = T.due(self.deal["level"]), list(T.CLASSES)
+            words = f", with {most} {'skill' if most == 1 else 'skills'} each to choose" if most else ""
+            imgui.text_wrapped(f"{self.WAYS[self.deal['way']]}, {T.THEMES[self.deal['theme']]['title']}. "
+                               f"Bring {len(self.picks)}{words}.")
+            high = min(f.height - 170, len(self.picks) * (130 if most else 70))
+            imgui.begin_child("who", (0, max(120, high)))
+            for n, p in enumerate(self.picks):
+                imgui.push_id(n)
+                imgui.set_next_item_width(-1)
+                got, k = imgui.combo("##class", names.index(p["cls"]), [T.CLASSES[c]["title"] for c in names])
+                if got and names[k] != p["cls"]:
+                    p.update(cls=names[k], skills=[])
+                self.small(T.CLASSES[p["cls"]]["about"])
+                for i, s in enumerate(T.CLASSES[p["cls"]]["learns"] if most else ()):
+                    if i % 2:
+                        imgui.same_line(imgui.get_window_width() * 0.5)
+                    _, on = imgui.checkbox(T.SKILLS[s]["title"], s in p["skills"])
+                    if imgui.is_item_hovered():
+                        imgui.set_tooltip(T.SKILLS[s]["about"])
+                    if on and s not in p["skills"]:
+                        p["skills"] = (p["skills"] + [s])[-most:]
+                    elif not on and s in p["skills"]:
+                        p["skills"].remove(s)
+                imgui.pop_id()
+            imgui.end_child()
+            if most and any(len(p["skills"]) < min(most, len(T.CLASSES[p["cls"]]["learns"])) for p in self.picks):
+                self.small("What isn't chosen is chosen for them.")
+            if imgui.button("These", (-1, 42)):
+                procgen.play("ui_confirm", 0.4)
+                self.bring()
+        if imgui.button("Leave", (-1, 34)):
+            self.leave_friends()
+        imgui.end()
+
+    def leave_friends(self):
+        self.party.leave()
+        self.party._over("")
+        self.away("title")
+
+    def friends_pause(self, f):
+        """The menu, in a battle with somebody else: it goes on behind it."""
+        self.window(f, self.job["title"] + "###pause")
+        imgui.text_wrapped(self.job["about"])
+        go = imgui.button("Back to it", (-1, 42))
+        imgui.set_item_default_focus()
+        if go or "escape" in tapped:
+            self.state = "fight"
+        self.manners()
+        if self.b.rivals and not self.b.over and imgui.button("Give up the field", (-1, 36)):
+            self.state = "fight"
+            if self.local:
+                self.b.give_up(self.b.side)
+            else:
+                self.party.order(("give",))
+        if imgui.button("Leave", (-1, 36)):
+            self.leave_friends()
+        imgui.end()
+
+    def after_window(self, f):
+        """How a battle with somebody else came out."""
+        b = self.b
+        if not b.rivals:
+            words, good = b.reason, b.won
+        elif self.local:
+            words, good = f"The {'blue' if b.won else 'red'} banner has the field.", True
+        else:
+            words, good = "The field is yours." if self.won else "The field is theirs.", self.won
+        self.window(f, self.job["title"] + "###after")
+        imgui.text_colored((1, 0.85, 0.4, 1) if good else (1, 0.55, 0.4, 1), words)
+        if b.rivals and b.reason != "The field's won.":
+            imgui.text_wrapped(b.reason)
+        imgui.text(f"Rounds: {min(b.round, b.limit or b.round)}")
+        for u in sorted((u for u in b.units if u.hero and u.kills), key=lambda u: -u.kills)[:3]:
+            whose = f" ({('blue', 'red')[u.side]})" if self.local else " (theirs)" if u.side != self.our else ""
+            imgui.bullet_text(f"{u.title}{whose} felled {u.kills}")
+        if self.local or self.party.hosting:
+            if imgui.button("Another battle", (-1, 44)):
+                if self.local:
+                    self.away("here")
+                else:
+                    self.party.to_lobby()
+        else:
+            self.small("The host can start another.")
+        if imgui.button("Leave", (-1, 36)):
+            self.leave_friends()
         imgui.end()
 
     tab_now = "Road"
@@ -326,6 +652,9 @@ class Game(V.Fight, V.Camp):
             self.state = "title"
 
     def pause(self, f):
+        if self.friendly:
+            self.friends_pause(f)
+            return
         self.window(f, self.job["title"] + "###pause")
         imgui.text_wrapped(self.job["about"])
         go = imgui.button("Back to it", (-1, 42))
@@ -381,6 +710,10 @@ class Game(V.Fight, V.Camp):
         dt = min(f.dt, 0.05)
         self.frame = f
         ctl.update(playing=self.state == "fight")
+        if self.party.room is not None:
+            self.party.listen()
+            if self.party.on:
+                self.party.built()                              # (there's nothing to load before the bands are chosen)
         if self.state == "loading":
             if not self.loader.run():
                 self.loader.screen(f, ui, (0.09, 0.08, 0.07, 1))
@@ -394,11 +727,15 @@ class Game(V.Fight, V.Camp):
                 self.menu()
             else:
                 self.play(f, dt)
-        if self.state != "pause":
+        if self.state == "muster":
+            self.mustering()
+        if self.state == "pause" and self.together:             # (they don't wait for a menu)
+            self.play(f, dt)
+        if self.state != "pause" or self.together:
             self.step(dt)
         else:
             self.music(dt)
-        fighting = self.state in ("fight", "pause", "result") and self.b is not None and self.board is not None
+        fighting = self.state in ("fight", "pause", "result", "after") and self.b is not None and self.board is not None
         if fighting:
             self.draw_fight(f, dt if self.state != "pause" else 0.0)
         elif self.state == "camp":
@@ -413,7 +750,8 @@ class Game(V.Fight, V.Camp):
                                                              hud.col((12, 11, 10), self.fade))
         if was == self.state:                                   # (a key opens or shuts one menu)
             {"title": self.title, "camp": self.camp, "pause": self.pause,
-             "result": self.result_window}.get(self.state, lambda f: None)(f)
+             "result": self.result_window, "lobby": self.lobby, "here": self.here, "muster": self.muster_window,
+             "after": self.after_window}.get(self.state, lambda f: None)(f)
         ui.render()
         ctl.end_frame()
 

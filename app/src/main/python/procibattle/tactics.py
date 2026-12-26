@@ -27,7 +27,9 @@ range of it.
 
 Missions (KINDS): rout everybody, hold a standard for some rounds, rescue captives, seize a seat, wreck engines, hunt
 a captain. Grounds (THEMES): meadow, wood, fell, marsh, crypt, made from a seed and checked so that everything that
-matters can be reached. Bot(battle) plays the band's side too, for tests, demos and "take this turn for me".
+matters can be reached. Two bands can fight each other, too: Battle(mission, company(...), field=Field.even(theme,
+seed), rivals=company(...)), each ending its own turns. Bot(battle) plays the band's side too, for tests, demos and
+"take this turn for me".
 """
 
 import math
@@ -248,6 +250,26 @@ class Field:
             self.starts, self.posts, self.exits, self.marks, self._homes = [], [], [], [], None
             if self._make(random.Random(f"{theme}:{kind}:{seed}:{k}")):
                 return
+        raise RuntimeError("no ground could be made")           # (never seen: tests try hundreds)
+
+    @classmethod
+    def even(cls, theme="meadow", seed=0, w=14, d=16):
+        """A field that's as good from either end, for two bands to fight over: the far half is the near half turned
+        about, and posts are where the second band begins."""
+        turn = lambda c: (w - 1 - c[0], d - 1 - c[1])           # noqa: E731
+        for k in range(200):
+            f = cls(theme, "rout", f"{seed}:{k}", w, d)
+            f.things = {c: t for c, t in f.things.items() if c[1] < d // 2 and t["kind"] != "chest"}
+            for c in f._cells():
+                if c[1] >= (d + 1) // 2:
+                    x, y = turn(c)
+                    f.height[c[1]][c[0]], f.ground[c[1]][c[0]] = f.height[y][x], f.ground[y][x]
+            f.things.update({turn(c): dict(t, turn=(t["turn"] + 2) % 4) for c, t in f.things.items()})
+            f.posts, f.exits, f.seed, f._homes = [turn(c) for c in f.starts], list(f.starts), seed, None
+            where = f.spread(f.starts[0])
+            stand = [c for c in f._cells() if not f.bars(c)]
+            if all(c in where for c in f.starts + f.posts) and all(c in where and f._back(c) for c in stand):
+                return f
         raise RuntimeError("no ground could be made")           # (never seen: tests try hundreds)
 
     # -- asking about it
@@ -645,12 +667,14 @@ class Battle:
     """One mission being fought: a dict with kind, theme, level, gang and seed, as Warband.offers() has them. It can
     also have "foes" (who's on the field's posts, in order: kinds, or dicts of a kind, level, title, boss and awake),
     "waves" ([[round, [kind, ...]], ...]: who comes later) and "limit" (the rounds there are).
+    rivals: another band, for a battle between two of them (Field.even makes ground that's fair to both): then nobody
+    calls foe_step, and side says which band's turn it is.
     units, field, round (from 1), side (whose turn: 0 yours, 1 theirs), over, won, reason, limit (rounds, when a
     mission has them) and taken (gold from chests). See the module's doc."""
 
     LEVELS = {"easy": dict(harm=0.7, many=0.8), "normal": dict(harm=0.92, many=1.0), "hard": dict(harm=1.02, many=1.15)}
 
-    def __init__(self, mission, band, level="normal", field=None):
+    def __init__(self, mission, band, level="normal", field=None, rivals=None):
         self.mission, self.level = dict(mission), level
         self.kind = mission["kind"]
         self.field = field or Field(mission["theme"], self.kind, mission["seed"], mission.get("w", 14),
@@ -663,8 +687,12 @@ class Battle:
         for u, c in zip(band, self.field.starts):
             u.at, u.face = c, 0
             self._add(u)
-        self._purse = 0
-        if mission.get("foes") is not None:                     # a mission can say just who's there
+        self._purse, self.rivals = 0, rivals is not None
+        if self.rivals:
+            for u, c in zip(rivals, self.field.posts):
+                u.side, u.at, u.face, u.awake = 1, c, 2, True
+                self._add(u)
+        elif mission.get("foes") is not None:                     # a mission can say just who's there
             for who, c in zip(mission["foes"], self.field.posts):
                 self._add(self._named(who, c))
         else:
@@ -739,9 +767,9 @@ class Battle:
 
     # -- asking
 
-    def heroes(self):
-        """Yours, still on the field."""
-        return [u for u in self.units if u.side == 0 and u.here]
+    def heroes(self, side=0):
+        """Yours, still on the field (or with side=1, the other band's)."""
+        return [u for u in self.units if u.side == side and u.here]
 
     def foes(self, side=0):
         """Those against a side, still on the field."""
@@ -922,7 +950,7 @@ class Battle:
             k *= 1.25
         armour = q.res if s["kind"] == "spell" else q.dfn
         armour += (4 if "guard" in q.status else 0) - (2 if "rage" in q.status else 0)
-        if u.side == 1:
+        if u.side == 1 and not self.rivals:
             k *= self.LEVELS[self.level]["harm"]
         return max(1, int(round(k - armour))), notes
 
@@ -1359,7 +1387,7 @@ class Battle:
                         del u.cool[k]
                 self._suffer(u)
         self._judge()
-        if self.side == 1 and not self.over:
+        if self.side == 1 and not self.over and not self.rivals:
             self._queue = [u.id for u in self.units if u.side == 1 and u.here]
         elif not self.over:
             self._clock()
@@ -1433,7 +1461,10 @@ class Battle:
             self._events.append(("wave", new))
 
     def _clock(self):
-        if self.limit and self.round > self.limit and self.kind == "hold":
+        if self.limit and self.round > self.limit and self.rivals:
+            left = [sum(u.hp / u.full for u in self.heroes(n)) for n in (0, 1)]
+            self._finish(left[0] >= left[1], "Night falls, and one band's in better shape than the other.")
+        elif self.limit and self.round > self.limit and self.kind == "hold":
             self._finish(True, "Help has come. The standard still stands.")
         elif self.limit and self.round > self.limit:
             self._finish(False, "There's no time left.")
@@ -1458,7 +1489,10 @@ class Battle:
         theirs = [u for u in self.units if u.side == 1 and u.here]
         cages = sum(t["kind"] == "cage" for t in self.field.things.values())
         folk = [u for u in self.units if u.kind == "folk"]
-        if not mine:
+        if self.rivals:
+            if not mine or not theirs:                          # (all of them at once: it's whoever's turn it was)
+                self._finish(self.side == 0 if not mine and not theirs else bool(mine), "The field's won.")
+        elif not mine:
             self._finish(False, "Everybody's down.")
         elif self.kind == "rescue":
             if any(u.down for u in folk):
@@ -1479,8 +1513,9 @@ class Battle:
             self.over, self.won, self.reason = True, won, reason
             self._events.append(("over", won, reason))
 
-    def give_up(self):
-        self._finish(False, "You called them back.")
+    def give_up(self, side=0):
+        """A side has had enough."""
+        self._finish(side == 1, "You called them back." if not self.rivals else "One band has left the field.")
 
     def foe_step(self):
         """The next of the others takes its turn. False when they've all been, and it's yours again."""
@@ -1508,7 +1543,7 @@ class Battle:
                     side=self.side, over=self.over, won=self.won, reason=self.reason, taken=self.taken,
                     saved=self.saved, lost=self.lost, limit=self.limit, waves=[list(w) for w in self.waves],
                     queue=list(self._queue), next=self._next,
-                    purse=getattr(self, "_purse", 0),
+                    purse=getattr(self, "_purse", 0), rivals=self.rivals,
                     units=[{k: plain(getattr(u, k)) for k in Unit.KEEPS} for u in self.units])
 
     @classmethod
@@ -1519,6 +1554,7 @@ class Battle:
         b.kind, b.field = d["mission"]["kind"], Field.from_dict(d["field"])
         b.waves, b._queue, b._next = [list(w) for w in d["waves"]], list(d["queue"]), d["next"]
         b._purse, b._events, b._undo, b.units = d["purse"], [], {}, []
+        b.rivals = bool(d.get("rivals"))
         for q in d["units"]:
             u = Unit.__new__(Unit)
             for k in Unit.KEEPS:
@@ -1534,7 +1570,7 @@ class Battle:
 
 class Bot:
     """Plays a unit's turn, for either side: weighs every cell it can walk to and everything it could do from there,
-    by the same preview() you see. turn() plays the whole band's."""
+    by the same preview() you see. turn() plays the whole band's (of two rivals, the one whose turn it is)."""
 
     def __init__(self, battle):
         self.b = battle
@@ -1543,7 +1579,7 @@ class Bot:
         """Yours, all of them, then ends the turn."""
         b = self.b
         for _ in range(3):                                      # (a rally can put somebody back in it)
-            for u in sorted(b.heroes(), key=lambda u: (u.kind in ("cleric", "bard"), u.id)):
+            for u in sorted(b.heroes(b.side if b.rivals else 0), key=lambda u: (u.kind in ("cleric", "bard"), u.id)):
                 if not u.done and not b.over and u.here:
                     self.play(u)
         if not b.over:
@@ -1737,6 +1773,31 @@ FIRST = ["Wren", "Tamsin", "Corvin", "Isolde", "Bram", "Hesper", "Aldous", "Merr
          "Sorrel", "Edda", "Piers", "Rowan", "Maud", "Tobias", "Briony", "Jory", "Agnes"]
 
 
+def due(level):
+    """How many skills somebody of a level has learned."""
+    return min(TAKEN, sum(level >= n for n in (2, 4, 6)))
+
+
+def company(picks, level=4, seed=0):
+    """A band for one battle, as Units: picks says who, [{"cls": "mage", "skills": ["frost"]}, ...], skills being what
+    they've learned (as many as due(level); any left out are chosen for them). ValueError if there's no such thing."""
+    if type(level) is not int or not 1 <= level <= 15 or not isinstance(picks, list) or not 1 <= len(picks) <= 8:
+        raise ValueError("no band like that")
+    rng, out = random.Random(f"company:{seed}"), []
+    names = rng.sample(FIRST, len(picks))
+    for p, name in zip(picks, names):
+        cls, chosen = p["cls"], list(p.get("skills") or [])
+        if not isinstance(cls, str) or cls not in CLASSES or len(set(chosen)) != len(chosen) or \
+                len(chosen) > due(level) or any(k not in CLASSES[cls]["learns"] for k in chosen):
+            raise ValueError("nobody like that")
+        chosen += [k for k in CLASSES[cls]["learns"] if k not in chosen][:due(level) - len(chosen)]
+        u = Unit(0, cls, (0, 0), level, name, CLASSES[cls]["starts"] + chosen, hero=name, variant=rng.randrange(1000))
+        u.atk, u.dfn, u.res = u.atk + 2 * min(4, level // 3), u.dfn + min(4, level // 3), u.res + min(4, level // 3)
+        u.full = u.hp = u.full + 3 * min(4, level // 3)         # (what a band has bought by then)
+        out.append(u)
+    return out
+
+
 class Warband:
     """Who's with you between fights. heroes: dicts with name, cls, level, xp, skills, weapon, armour (0..4), charm,
     hurt (fights to sit out), kills, look (a seed for the model); picks: who goes next, by name; gold, stage (0 ..
@@ -1902,8 +1963,7 @@ class Warband:
 
     def may_learn(self, h):
         """How many skills somebody has yet to choose."""
-        due = sum(h["level"] >= n for n in (2, 4, 6))
-        return max(0, min(due, len(CLASSES[h["cls"]]["learns"]), TAKEN) - (len(h["skills"]) - 2))
+        return max(0, min(due(h["level"]), len(CLASSES[h["cls"]]["learns"])) - (len(h["skills"]) - 2))
 
     def learn(self, h, skill):
         if self.may_learn(h) and skill in CLASSES[h["cls"]]["learns"] and skill not in h["skills"]:

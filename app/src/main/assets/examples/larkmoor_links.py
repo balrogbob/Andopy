@@ -1670,8 +1670,12 @@ class Game:
             self.tune.update()
         out = self.round is not None and self.state in ("intro", "aim", "swing", "moving", "card", "paused")
         if out:
+            now = self.state
+            if now == "paused":                                 # the world as it was, standing still
+                self.state, dt = self.resume_to, 0.0
             self.fx.step(dt)
             self.draw_world(f, dt)
+            self.state = now
         else:
             scene.clear((0.05, 0.12, 0.08, 1))
         ui.new_frame(f)

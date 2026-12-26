@@ -17,7 +17,8 @@ three wisp touches put out your embers.
 Left thumb: move. Right thumb: look. FLARE and WARD are on the right. Keys: WASD or arrows, Q/E to turn, space
 to flare, R for the ward. With keyboard and mouse (on the menu: Chromebooks and PCs) the mouse looks, a click
 flares and the middle button raises the ward; Esc frees it.
-The menu sets the pixel size (probe texels), outlines, the eye probe and blocky wisps.
+The II button (P or Esc; Start on a gamepad) pauses.
+The menu sets how fierce the wisps are, the pixel size (probe texels), outlines, the eye probe and blocky wisps.
 """
 import math
 import random
@@ -25,7 +26,7 @@ import random
 import numpy as np
 
 import andopy_texel as tx
-from andopy_gui import awards, controls, gl, imgui, procgen, rumble, scene, touch
+from andopy_gui import awards, controls, gl, imgui, pausing, procgen, rumble, scene, touch
 from procibattle import shields
 from andopy_gui import hud as hudkit
 
@@ -34,6 +35,8 @@ BEACONS = 6
 KINDLE = 1.6             # seconds by a beacon to light it
 SAFE = 5.0               # a lit beacon keeps wisps this far away
 EMBERS = 3
+HARD = {"Gentle": (5, 0.75, 1.5), "Normal": (EMBERS, 1.0, 1.0),      # embers, the wisps' speed, the gaps between them
+        "Fierce": (EMBERS, 1.3, 0.7)}
 FLARE_RANGE, FLARE_COOL = 4.5, 8.0
 WARD, WISP_BLOW = 45, 20       # the ward's strength, and what a wisp breaking on it takes
 FIRE = (1.7, 0.85, 0.35)
@@ -61,10 +64,20 @@ move = pad.stick((0, 0.3, 0.45, 1), radius=70)
 look = pad.drag((0.45, 0.12, 1, 1))
 cam = scene.Camera(fov=72, near=0.05, far=80)
 ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse looks, locked to the view in play)
-ctl.pads.bind({"rt": ("@flare", "Flare"), "a": ("@flare", ""), "b": ("@ward", "Ward")})     # a gamepad's buttons
+ctl.pads.bind({"rt": ("@flare", "Flare"), "a": ("@flare", ""), "b": ("@ward", "Ward"),
+               "start": ("@pause", "Pause")})     # a gamepad's buttons
 keys, tapped = ctl.held, ctl.tapped
 
-settings = {"size": 1, "outlines": True, "eye": True, "pixel": 2, "seed": random.randrange(1000)}
+
+def how_to_play():
+    return ("WASD moves, the mouse looks. A click flares, the middle button (or R) raises the ward. P or Esc pauses."
+            if ctl.mouse else "Left thumb moves, right thumb looks. FLARE and WARD are on the right, II pauses.")
+
+
+pause = pausing.Pause(ctl, how=how_to_play, leave="Leave the hill", awards=CUPS, lost="This vigil will be over.")
+
+settings = {"size": 1, "outlines": True, "eye": True, "pixel": 2, "seed": random.randrange(1000),
+            "hard": "Normal"}
 game = {"state": "menu"}
 gpu = {}
 bubbles = procgen.Shields()   # the ward's bubble (its GL objects are made on first draw)
@@ -145,7 +158,8 @@ def build(seed):
     start[1] = ground.ground(start[0], start[2]) or 0.0
     game.clear()
     game.update(state="play", scene=s, beacons=beacons, wisps=[], pos=start, yaw=0.0, pitch=-4.0, bob=0.0,
-                embers=EMBERS, flare=0.0, flash=0.0, hurt=0.0, time=0.0, spawn=4.0, dawn=0.0, msg="", msg_t=0.0,
+                embers=HARD[settings["hard"]][0],
+                flare=0.0, flash=0.0, hurt=0.0, time=0.0, spawn=4.0, dawn=0.0, msg="", msg_t=0.0,
                 seed=seed, splatter=new_splatter(s), fx=procgen.Effects(),
                 ward=shields.Shield.spell(WARD, duration=8.0, cooldown=14.0, radii=(0.9, 1.2, 0.9), centre=(0, 1, 0)))
     say("Kindle the six beacons before the gloom comes up the hill")
@@ -181,7 +195,7 @@ def kindle(b):
         procgen.play("level_up", 0.8)
         CUPS.unlock("dawn")
         CUPS.add("vigils")
-        if game["embers"] == EMBERS:
+        if game["embers"] == HARD[settings["hard"]][0]:
             CUPS.unlock("embers")
         if not game.get("flares"):
             CUPS.unlock("dark")
@@ -296,15 +310,16 @@ def step(dt):
             b["kindle"] = max(0.0, b["kindle"] - dt)
     # wisps come up the hill, faster as more beacons burn; lit beacons push them back
     lit = sum(b["lit"] for b in s["beacons"])
+    _, swift, gaps = HARD[settings["hard"]]
     s["spawn"] -= dt
     if s["spawn"] <= 0 and len(s["wisps"]) < 3 + lit:
         spawn_wisp()
-        s["spawn"] = max(2.0, 6.0 - lit * 0.7)
+        s["spawn"] = max(2.0, 6.0 - lit * 0.7) * gaps
     bvh = s["scene"].bvh()
     for w in list(s["wisps"]):
         to = s["pos"] + (0, 1.0, 0) - w["pos"]
         dist = float(np.linalg.norm(to))
-        pace = 1.6 + 0.25 * lit
+        pace = (1.6 + 0.25 * lit) * swift
         w["pos"] = w["pos"] + to / max(dist, 1e-6) * pace * dt
         w["yaw"] = math.degrees(math.atan2(to[0], to[2]))
         for b in s["beacons"]:
@@ -406,7 +421,7 @@ def draw_wisps(r):
 def hud(f):
     s = game
     w, h = f.width, f.height
-    dl = imgui.get_foreground_draw_list()
+    dl = pause.draw_list()
     if s["hurt"] > 0:
         dl.add_rect_filled((0, 0), (w, h), imgui.color_u32(0.35, 0.1, 0.5, s["hurt"] * 0.6))
     if s["flash"] > 0:
@@ -458,6 +473,11 @@ def centred_window(f, title, width=380):
 
 def options():
     controls.option(ctl)
+    for k, name in enumerate(HARD):
+        if k:
+            imgui.same_line()
+        if imgui.radio_button(name, settings["hard"] == name):
+            settings["hard"] = name
     _, settings["size"] = imgui.combo("pixel size", settings["size"], ["large (96)", "medium (128)", "fine (192)",
                                                                     "finer (256, PC)", "finest (384, PC)"])
     _, settings["outlines"] = imgui.checkbox("outlines", settings["outlines"])
@@ -473,10 +493,16 @@ def begin(seed=None):
     game.update(state="loading", seed=settings["seed"] if seed is None else seed)
 
 
+def to_menu():
+    game["splatter"].delete()
+    game.clear()
+    game["state"] = "menu"
+
+
 def draw(f):
     dt = min(f.dt, 0.05)
     state = game["state"]
-    ctl.update(playing=state == "play")
+    ctl.update(playing=state == "play" and not pause.on)
     if state == "loading":
         if "loader" not in game:
             game["loader"] = procgen.Loader(build(game["seed"]), "Climbing Cinderhill")
@@ -486,7 +512,7 @@ def draw(f):
             ctl.end_frame()
             return
         state = game["state"]
-    if state == "play":
+    if state == "play" and not pause.step():
         step(dt)
     elif state == "dawn":
         step_dawn(dt)
@@ -497,7 +523,9 @@ def draw(f):
     ui.new_frame(f)
     if state in ("play", "dawn"):
         hud(f)
-    if state == "menu":
+    if state == "play" and pause.window(f) == "leave":
+        to_menu()
+    elif state == "menu":
         centred_window(f, "Cinderhill Vigil")
         imgui.text_wrapped("Dusk on Cinderhill. Kindle its six old beacons before the gloamwisps reach you: "
                            "stand by one to light it. A lit beacon keeps the wisps away; FLARE scatters the "
@@ -521,9 +549,7 @@ def draw(f):
             settings["seed"] = game["seed"] + (state == "won")
             begin()
         if imgui.button("Menu", (-1, 40)):
-            game["splatter"].delete()
-            game.clear()
-            game["state"] = "menu"
+            to_menu()
         imgui.end()
     ctl.hint(f)
     ui.render()

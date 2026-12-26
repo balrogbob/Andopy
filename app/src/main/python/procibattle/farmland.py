@@ -19,6 +19,10 @@ A field is a grid of cells, each with its own soil, crop, growth and whatever li
 it (or cultivate it, with a tractor strong enough to pull that), then drill or plant in a crop's own season. Growth
 follows the season and the rain. Ripe grain stands a few days and then sheds. Grass is mown, dried and baled, and
 grows again. The machines know their work: they only do what a cell is ready for, and never spoil a growing crop.
+
+A farm can be to a plan of your own (PLAN has every part, and what it is if left out; problems(plan) says what's wrong
+with one): Farm(3, {"fields": [{"title": "Long Acre", "side": "yard", "at": 80, "across": 30, "along": 40}],
+"machines": ["utility", "plough"], "season": "autumn", "crops": ["wheat"]}).
 """
 
 import base64
@@ -149,6 +153,81 @@ WHO = [("the bakery", "bread"), ("the brewery", "a new brew"), ("the stables", "
        ("the mill", "a big order"), ("the oil press", "the shop"), ("the school", "the kitchen"),
        ("the market hall", "the autumn fair"), ("the inn", "a wedding"), ("the next valley", "seed")]
 
+STARTS = ("stubble", "grass", "ploughed", "seedbed", *(c for c in CROPS if c != "grass"))
+WEATHERS = {"usual": 1.0, "dry": 0.35, "wet": 1.7}          # how much oftener it rains than it might
+PLAN = {
+    # fields: None, for the usual seven, or a list of FIELD's. machines: what's in the yard (the first that drives is
+    # what you're in). crops: what can be sown, or None for them all. pace: seconds of play to an hour
+    "fields": None, "coins": 1800, "season": "spring", "machines": ["classic", "plough", "harrow", "drill", "trailer"],
+    "herd": 0, "weather": "usual", "crops": None, "pace": HOUR}
+FIELD = {
+    # side: of the lane, the "yard" side or the "far" one. at: its middle, up the lane (+) or down it (-). across,
+    # along: metres, away from the lane and beside it. price: 0 and it's yours. grown: how far a crop that's there is
+    # (1 is ripe, and None as far as grass usually is)
+    "title": "Field", "side": "yard", "at": 70, "across": 30, "along": 40, "price": 0, "start": "stubble",
+    "grown": None}
+VERGE = 24.0                        # from the middle of the lane to the edge of a field
+APART = 17.0                        # and from one field to the next
+ACROSS, ALONG = (14, 100), (16, 110)                        # the sizes a field can be
+MOST_FIELDS, MOST_CELLS = 9, 30000
+REACH = {"yard": ((-110.0, -42.0), (47.0, 162.0)), "far": ((-110.0, 162.0),)}   # where there's room, up the lane
+
+
+def _plot(n, f):
+    """A FIELD as PLOTS has them."""
+    f = dict(FIELD, **f)
+    x = (VERGE + f["across"] / 2) * (1 if f["side"] == "yard" else -1)
+    return f"f{n}", f["title"], x, f["at"], int(f["across"]), int(f["along"]), f["price"], f["start"]
+
+
+def problems(plan):
+    """What's wrong with a plan: a list of lines, empty if nothing is."""
+    plan, out = dict(PLAN, **plan), []
+    for key, ok in (("season", SEASONS), ("weather", tuple(WEATHERS))):
+        if plan[key] not in ok:
+            out.append(f"{key} should be one of {ok}")
+    for key, lo, hi in (("coins", 0, 10 ** 6), ("herd", 0, 12), ("pace", 5, 240)):
+        if not lo <= plan[key] <= hi:
+            out.append(f"{key} should be {lo} to {hi}")
+    if not plan["machines"] or set(plan["machines"]) - set(MACHINES) or len(plan["machines"]) > 24:
+        out.append(f"machines should be up to 24 of {tuple(MACHINES)}")
+    elif not any(MACHINES[m].kind in ("tractor", "harvester") for m in plan["machines"]):
+        out.append("there should be a machine to drive")
+    if plan["crops"] is not None and (not plan["crops"] or set(plan["crops"]) - set(CROPS)):
+        out.append(f"crops should be some of {tuple(CROPS)}")
+    elif plan["crops"] is not None:
+        idle = [m for m in set(plan["machines"]) & set(MACHINES) if MACHINES[m].job == "sow"
+                and not any(CROPS[c].tool == m for c in plan["crops"])]
+        out += [f"none of the crops can be sown with the {MACHINES[m].title.lower()}" for m in sorted(idle)]
+    fields = plan["fields"]
+    if fields is None:
+        return out
+    fields = [dict(FIELD, **f) for f in fields]
+    if not 1 <= len(fields) <= MOST_FIELDS:
+        return out + [f"there should be 1 to {MOST_FIELDS} fields"]
+    if len({f["title"] for f in fields}) < len(fields):
+        out.append("each field needs a name of its own")
+    if not any(f["price"] == 0 for f in fields):
+        out.append("one field should be yours to begin with (its price 0)")
+    good = []
+    for f in fields:
+        at = f["title"]
+        if f["side"] not in REACH or f["start"] not in STARTS or f["price"] < 0:
+            out.append(f"{at}: side should be one of {tuple(REACH)}, start one of {STARTS}, and price 0 or more")
+        elif not (ACROSS[0] <= f["across"] <= ACROSS[1] and ALONG[0] <= f["along"] <= ALONG[1]):
+            out.append(f"{at}: it should be {ACROSS[0]} to {ACROSS[1]} m across and {ALONG[0]} to {ALONG[1]} along")
+        else:
+            half = f["along"] / 2
+            if not any(a <= f["at"] - half and f["at"] + half <= b for a, b in REACH[f["side"]]):
+                out.append(f"{at}: it's over the edge of the land, or in the way of the yard")
+            for g in good:
+                if g["side"] == f["side"] and abs(g["at"] - f["at"]) < half + g["along"] / 2 + APART:
+                    out.append(f"{at}: it's within {APART:.0f} m of {g['title']}")
+            good.append(f)
+    if sum(f["across"] * f["along"] for f in good) > MOST_CELLS:
+        out.append(f"that's more than {MOST_CELLS} square metres of fields")
+    return out
+
 
 def season(day):
     return SEASONS[(day // SEASON) % 4]
@@ -177,7 +256,14 @@ class Field:
             setattr(self, g, np.zeros((l, w), kind))
         self.rich[:] = 1.0
         if start == "grass":
-            self.soil[:], self.crop[:], self.grown[:] = SOWN, IDS.index("grass"), 0.62
+            self.plant("grass", 0.62)
+
+    def plant(self, start, grown=None):
+        """What's on it to begin with: one of STARTS, a crop grown so far."""
+        if start in CROPS:
+            self.soil[:], self.crop[:], self.grown[:] = SOWN, IDS.index(start), 0.5 if grown is None else grown
+        else:
+            self.soil[:] = {"ploughed": PLOUGHED, "seedbed": SEEDBED}.get(start, STUBBLE)
 
     @property
     def size(self):
@@ -298,11 +384,24 @@ class Field:
         return dict(d, owned=self.owned)
 
     def restore(self, d):
+        """As to_dict() had it. ValueError or the like, and nothing's changed, if it isn't a field of this size."""
+        got = {}
         for g, kind in Field.GRIDS:
-            raw = zlib.decompress(base64.b64decode(d[g]))
-            setattr(self, g, np.frombuffer(raw, kind).reshape(self.l, self.w).copy())
-        self.owned = d["owned"]
+            most = self.size * np.dtype(kind).itemsize
+            raw = zlib.decompressobj().decompress(base64.b64decode(d[g]), most + 1)
+            got[g] = known(g, np.frombuffer(raw, kind)).reshape(self.l, self.w).copy()
+        for g, grid in got.items():
+            setattr(self, g, grid)
+        self.owned = bool(d["owned"])
         self.version += 1
+
+
+def known(grid, values):
+    """A grid's values, if they're all ones there are."""
+    most = {"soil": 4, "crop": len(IDS), "lying": 4}.get(grid)
+    if most and len(values) and values.max() >= most:
+        raise ValueError(f"there's no such {grid}")
+    return values
 
 
 # --------------------------------------------------------------------------- the land
@@ -312,11 +411,17 @@ class Land:
     x, z, degrees, size) to draw. solids: what machines can't go through: (x, z, radius) for a round one, or
     (x, z, half across, half along, radians). hedges: ((x, z), (x, z)) of each run. spots: places to unload."""
 
-    def __init__(self, seed=1):
+    def __init__(self, seed=1, fields=None):
+        """fields: a list of FIELD's, or None for the usual ones."""
         self.seed, rng = seed, random.Random(seed * 7919 + 5)
         self.waves = [(rng.uniform(0.010, 0.034), rng.uniform(0.010, 0.034), rng.uniform(0, TAU),
                        rng.uniform(0.35, 0.9)) for _ in range(5)]
-        self.fields = [Field(*p, turn=rng.uniform(-0.035, 0.035)) for p in PLOTS]
+        self.fields = [Field(*p, turn=rng.uniform(-0.035, 0.035)) for p in
+                       (PLOTS if fields is None else [_plot(n, f) for n, f in enumerate(fields)])]
+        for f, spec in zip(self.fields, fields or ()):
+            if spec.get("start", "stubble") != "stubble" and (spec["start"] != "grass"
+                                                              or spec.get("grown") is not None):
+                f.plant(spec["start"], spec.get("grown"))
         self.props, self.solids, self.hedges = [], [], []
         self.spots = {"store": (28.0, 9.0, 7.0), "barn": (50.0, 6.0, 8.0), "merchant": (13.0, -142.0, 9.0)}
         self.paddock = (94.0, 4.0, 36.0, 52.0)              # middle, across, along
@@ -341,7 +446,9 @@ class Land:
             self.solids.append((x, z, solid) if not isinstance(solid, tuple) else (x, z, *solid, math.radians(turn)))
 
     def _yard(self):
-        put = self._put
+        def put(asset, variant, x, z, turn=0.0, size=1.0, solid=None):
+            if not any(f.inside(x, z, 12.0 if solid else 0.0) for f in self.fields):   # (one may be laid where it was)
+                self._put(asset, variant, x, z, turn, size, solid)
         put("suburbs/house", "farmhouse", 16.0, 26.0, 180, 1.0, (7.0, 6.0))
         put("town/farm", "barn", 50.0, 20.0, 180, 1.0, (7.0, 7.5))
         put("town/farm", "silo", 34.0, 17.0, 0, 1.0, 3.2)
@@ -464,12 +571,13 @@ class Land:
 class Unit:
     """A machine of yours: a tractor or a harvester, or something to go behind one. x, z: where its origin is (for
     what's towed, its hitch). load: tonnes (or bales, or how full the baler is) of crop. on: at work. towing: the id of
-    what's hitched on. seed: what a drill is set to sow. hired: by the day, rather than yours."""
+    what's hitched on. seed: what a drill is set to sow. hired: by the day, rather than yours. guest: a visitor's own,
+    that goes home with them."""
 
     def __init__(self, uid, name, x=0.0, z=0.0, yaw=0.0):
         self.id, self.name, self.x, self.z, self.yaw = uid, name, x, z, yaw
         self.v = self.steer = self.load = 0.0
-        self.crop, self.on, self.towing, self.by, self.hired = "", False, None, None, False
+        self.crop, self.on, self.towing, self.by, self.hired, self.guest = "", False, None, None, False, False
         self.seed = {"drill": "wheat", "planter": "maize"}.get(name, "")
         self.hand = None                                    # who's been hired to drive it
         self.pouring = 0.0                                  # emptying: above 0 for as long as it goes on
@@ -490,7 +598,7 @@ class Unit:
 
     def to_dict(self):
         return {k: getattr(self, k) for k in ("id", "name", "x", "z", "yaw", "load", "crop", "on", "towing", "by",
-                                              "hired", "seed")}
+                                              "hired", "guest", "seed")}
 
     @classmethod
     def from_dict(cls, d):
@@ -770,27 +878,147 @@ class Hand(Driver):
 
 class Farm:
     """The whole of it: the land, what's yours, the day, the weather and the money. step() runs it, with throttle and
-    steer for whatever you're in (`at`)."""
+    steer for whatever you're in (`at`).
 
-    def __init__(self, seed=1):
-        self.seed, self.land = seed, Land(seed)
+    Several people can work it at once. visit(who) finds each something to drive (others: {who: its id}) and leave(who)
+    sends them home; lead(who, x, z, yaw, v, steer) says where theirs has got to, and it's brought there, working as it
+    goes. For showing the same farm somewhere else, set marks to a list: what grows and what's worked is written there
+    (see changes and change)."""
+
+    def __init__(self, seed=1, plan=None):
+        """plan: PLAN's parts, those that aren't as usual."""
+        self.plan, full = plan, dict(PLAN, **(plan or {}))
+        self.seed, self.land = seed, Land(seed, full["fields"])
         self.fields = self.land.fields
-        self.coins, self.day, self.hour = 1800, 0, 7.5
+        self.first = SEASONS.index(full["season"]) * SEASON     # the day it all began
+        self.coins, self.day, self.hour = full["coins"], self.first, 7.5
+        self.wet, self.pace = WEATHERS[full["weather"]], full["pace"]
+        self.crops = [c for c in CROPS if full["crops"] is None or c in full["crops"]]
         self.units, self.next_id = {}, 1
         self.bales = []                                     # [kind, x, z, yaw]
         self.store = {}                                     # tonnes of crops, and bales, in the store and the barn
-        self.herd, self.flood, self.orders = 0, {}, []
-        self.tally = {"tonnes": 0.0, "bales": 0, "orders": 0, "earned": 0, "milk": 0}
+        self.herd, self.flood, self.orders = full["herd"], {}, []
+        self.tally = {"tonnes": 0.0, "bales": 0, "orders": 0, "earned": 0, "milk": 0, "sold": {}}
         self.events, self.raining, self._told, self._due, self.takings = [], False, {}, 0.0, 0.0
-        for name in ("classic", "plough", "harrow", "drill", "trailer"):
+        self.others, self.led, self.marks = {}, {}, None
+        for name in full["machines"]:
             self.deliver(name)
-        t = self.find("classic")
+        t = next(u for u in self.units.values() if u.drives)
         t.x, t.z, t.yaw = 14.0, 1.0, math.pi
-        p = self.find("plough")
-        p.x, p.z = t.point(t.kind.hitch)
-        p.yaw, p.by, t.towing = t.yaw, t.id, p.id
+        p = next((u for u in self.units.values() if not u.drives and u.kind.power <= t.kind.power), None)
+        if p is not None and t.kind.kind == "tractor":
+            p.x, p.z = t.point(t.kind.hitch)
+            p.yaw, p.by, t.towing = t.yaw, t.id, p.id
         self.at = t.id
         self.ask()
+
+    # -- the people
+
+    @property
+    def driven(self):
+        """The ids of what people are in."""
+        return {self.at, *self.others.values()}
+
+    def visit(self, who, name="classic"):
+        """Somebody comes to help: they're in a machine nobody's using, or a tractor of their own. The unit."""
+        if who in self.others and self.others[who] in self.units:
+            return self.units[self.others[who]]
+        free = [u for u in self.units.values() if u.drives and u.id not in self.driven and u.hand is None]
+        u = min(free, key=lambda u: u.kind.kind != "tractor", default=None)
+        if u is None:
+            u = self.deliver(name)
+            u.guest = True
+        self.others[who] = u.id
+        return u
+
+    def take(self, who, unit):
+        """Into another machine with them: not one that somebody's in."""
+        if not unit.drives or unit.id in self.driven:
+            return self.others.get(who) == unit.id
+        old = self.units.get(self.others.get(who))
+        if old is not None and old.hand is None:
+            old.on, old.v = False, 0.0
+        self.others[who] = unit.id
+        self.led.pop(who, None)
+        return True
+
+    def board(self, uid):
+        """Into another machine yourself, if nobody's in it."""
+        if uid in self.others.values():
+            return False
+        self.at = uid
+        return True
+
+    def leave(self, who):
+        """They go home, and their own tractor with them."""
+        u = self.units.get(self.others.pop(who, None))
+        self.led.pop(who, None)
+        if u is None:
+            return
+        if u.hand is None:
+            u.on, u.v = False, 0.0
+        if u.guest and u.id not in self.driven:
+            self.dismiss(u)
+            if u.towing:
+                self.unhitch(u)
+            del self.units[u.id]
+
+    def lead(self, who, x, z, yaw, v, steer):
+        """Where what they're in has got to."""
+        self.led[who] = x, z, yaw, v, steer
+
+    def _led(self, u, who, dt):
+        to = self.led.get(who)
+        if to is None:
+            u.v = 0.0
+            self._behind(u, 0.0, dt)
+            return
+        x, z, yaw, u.v, u.steer = to
+        k = min(1.0, dt * 10.0) if math.hypot(x - u.x, z - u.z) < 8 else 1.0
+        dx, dz, u.yaw = (x - u.x) * k, (z - u.z) * k, turned(u.yaw + turned(yaw - u.yaw) * k)
+        u.x, u.z = u.x + dx, u.z + dz
+        self._behind(u, max(0.0, dx * math.sin(u.yaw) + dz * math.cos(u.yaw)) if k < 1 else 0.0, dt)
+
+    # -- the same farm somewhere else
+
+    def changes(self):
+        """What's grown and what's been worked since the last time, for change() on a copy of this farm: plain data."""
+        marks, self.marks = self.marks or [], []
+        grew = [m[1:] for m in marks if m[0] is None]
+        cells = {}
+        for m in marks:
+            if m[0] is not None:
+                cells.setdefault(m[0].name, [m[0], []])[1].append(m[1])
+        out = {}
+        for name, (f, ks) in cells.items():
+            k = np.unique(np.concatenate(ks)).astype(np.uint16)
+            raw = k.tobytes() + b"".join(getattr(f, g).ravel()[k].tobytes() for g, _ in Field.GRIDS)
+            out[name] = base64.b64encode(zlib.compress(raw, 6)).decode()
+        return [grew, out]
+
+    def change(self, changes):
+        """What changes() says has happened to the original. ValueError or KeyError for nonsense."""
+        grew, cells = changes
+        for hours, when, rain in grew:
+            for f in self.fields:
+                f.grow(float(hours), when, bool(rain))
+        for name, packed in cells.items():
+            f = next((f for f in self.fields if f.name == name), None)
+            if f is None:
+                raise ValueError("no such field")
+            each = 2 + sum(np.dtype(kind).itemsize for _, kind in Field.GRIDS)
+            raw = zlib.decompressobj().decompress(base64.b64decode(packed), f.size * each + 1)
+            n = len(raw) // each
+            k = np.frombuffer(raw, np.uint16, n)
+            if len(raw) != n * each or n and k.max() >= f.size:
+                raise ValueError("cells that aren't there")
+            at, new = 2 * n, {}
+            for g, kind in Field.GRIDS:
+                new[g] = known(g, np.frombuffer(raw, kind, n, at))
+                at += n * np.dtype(kind).itemsize
+            for g, values in new.items():
+                getattr(f, g).ravel()[k] = values
+            f.version += 1
 
     # -- the days
 
@@ -805,14 +1033,32 @@ class Farm:
     def date(self):
         return f"{self.season} {self.day % SEASON + 1}, year {self.year}"
 
+    @property
+    def days(self):
+        """How many days have gone by."""
+        return self.day - self.first
+
+    def sows(self, unit):
+        """The crops a drill or a planter can sow here."""
+        return [c for c in self.crops if CROPS[c].tool == unit.name]
+
+    def offers(self):
+        """The machines there's a use for here, to buy or to hire."""
+        cuts = {CROPS[c].cut for c in self.crops}
+        hay = "grass" in self.crops or any(f.growing() == "grass" for f in self.fields)
+        need = {"drill": any(CROPS[c].tool == "drill" for c in self.crops), "mower": hay, "tedder": hay,
+                "planter": any(CROPS[c].tool == "planter" for c in self.crops), "baler": hay or "wheat" in self.crops,
+                "bale_trailer": hay or "wheat" in self.crops}
+        return [m for m, M in MACHINES.items() if (m in cuts if M.kind == "harvester" else need.get(m, True))]
+
     def weather(self, day=None):
         """A day's weather: (kind, from, to): "clear", "cloud", "rain" or "snow", and the hours it falls."""
         day = self.day if day is None else day
         rng = random.Random(self.seed * 977 + day * 31)
-        if day < 2:
+        if day < self.first + 2:
             return "clear", 0, 0
         k, when = rng.random(), season(day)
-        wet = {"spring": 0.36, "summer": 0.20, "autumn": 0.36, "winter": 0.45}[when]
+        wet = {"spring": 0.36, "summer": 0.20, "autumn": 0.36, "winter": 0.45}[when] * self.wet
         if k < wet:
             start = rng.uniform(4, 15)
             return "snow" if when == "winter" else "rain", start, start + rng.uniform(4, 8)
@@ -830,6 +1076,8 @@ class Farm:
         if self._due >= 0.1 or raining != self.raining:     # (a little at a time, not every frame)
             for f in self.fields:
                 f.grow(self._due, self.season, self.raining)
+            if self.marks is not None:
+                self.marks.append((None, self._due, self.season, self.raining))
             self._due = 0.0
         self.raining = raining
         self.hour += hours
@@ -913,6 +1161,7 @@ class Farm:
         coins += left * self.price(what) * share
         self.flood[what] = self.flood.get(what, 0.0) + left
         self.tally["tonnes" if what in CROPS else "bales"] += much
+        self.tally["sold"][what] = self.tally["sold"].get(what, 0) + much
         self.coins += coins
         self.tally["earned"] += coins
         return coins
@@ -927,8 +1176,9 @@ class Farm:
         while len(self.orders) < 2 + (self.day > 11):
             have = {o["what"] for o in self.orders}
             tools = {u.name for u in self.units.values()}
-            what = [c for c in CROPS if c != "grass" and (CROPS[c].tool in tools or rng.random() < 0.15)]
-            what = [w for w in what + (["hay", "straw"] if "baler" in tools else ["hay"]) if w not in have]
+            what = [c for c in self.crops if c != "grass" and (CROPS[c].tool in tools or rng.random() < 0.15)]
+            bales = ["hay", "straw"] if "baler" in tools else ["hay"]
+            what = [w for w in what + (bales if "grass" in self.crops else []) if w not in have]
             if not what:
                 break
             w = rng.choice(what)
@@ -950,6 +1200,8 @@ class Farm:
                 break
         u = Unit(self.next_id, name, x, z, yaw)
         u.hired = hired
+        if u.seed and u.seed not in self.crops:
+            u.seed = (self.sows(u) or [u.seed])[0]
         self.units[u.id] = u
         self.next_id += 1
         return u
@@ -970,9 +1222,10 @@ class Farm:
         return 0 if unit.hired else round(unit.kind.price * 0.6)
 
     def give_back(self, unit):
-        """Sells a machine for what it's worth, or sends a hired one back. Not the last tractor, or what you're in."""
-        if unit.drives and sum(u.kind.kind == "tractor" for u in self.units.values()) < 2 \
-                and unit.kind.kind == "tractor" or unit.id == self.at:
+        """Sells a machine for what it's worth, or sends a hired one back. Not the last tractor, nor what
+        anybody's in."""
+        if unit.kind.kind == "tractor" and sum(u.kind.kind == "tractor" and not u.guest for u in self.units.values()) \
+                < 2 or unit.guest or unit.id in self.driven or unit.by in self.driven - {self.at}:
             return False
         self.dismiss(unit)
         if unit.towing:
@@ -1034,10 +1287,11 @@ class Farm:
         self.events.append(("dropped", u, tool))
         return tool
 
-    def fetch(self, tool):
+    def fetch(self, tool, unit=None):
         """Has a tool brought to the tractor you're in and hitched on, for ten coins (what was on goes to the yard)."""
-        u = self.units[self.at]
-        if u.kind.kind != "tractor" or tool.drives or tool.by == u.id or not self.can_pay(10, CREDIT):
+        u = unit or self.units[self.at]
+        if u.kind.kind != "tractor" or tool.drives or tool.by == u.id or tool.by in self.driven \
+                or not self.can_pay(10, CREDIT):
             return False
         self.coins -= 10
         if u.towing:
@@ -1120,16 +1374,20 @@ class Farm:
 
     def step(self, dt, throttle=0.0, steer=0.0):
         """A moment of it all: at most a tenth of a second at a time."""
-        self._pass(dt / HOUR)
+        self._pass(dt / self.pace)
         for u in list(self.units.values()):
             u.pouring, u.busy = max(0.0, u.pouring - dt), max(0.0, u.busy - dt)
+        theirs = {uid: who for who, uid in self.others.items()}
         for u in list(self.units.values()):
             if not u.drives:
+                continue
+            if u.id in theirs and u.hand is None:
+                self._led(u, theirs[u.id], dt)
                 continue
             go, turn = (throttle, steer) if u.id == self.at else (0.0, 0.0)
             if u.hand is not None:
                 go, turn = u.hand.drive(dt)
-                self.coins -= WAGE * dt / HOUR
+                self.coins -= WAGE * dt / self.pace
                 if u.hand.done:
                     self.events.append(("done", u, u.hand.field, u.hand.done))
                     self.dismiss(u)
@@ -1179,6 +1437,12 @@ class Farm:
                 if abs(u.v) > 2.5:
                     self.events.append(("bump", u, abs(u.v)))
                 u.v *= max(0.0, 1 - 9 * dt)
+        self._behind(u, max(0.0, u.v) * dt, dt)
+
+    def _behind(self, u, far, dt):
+        """It has moved, far ahead: what's behind follows, and does its work."""
+        M, tool = u.kind, self.units.get(u.towing)
+        working = u if M.job == "reap" else tool
         if tool is not None:
             hx, hz = u.point(M.hitch)
             if tool.kind.wheels:                            # its own wheels follow where the hitch goes
@@ -1190,14 +1454,14 @@ class Farm:
             tool.x, tool.z = hx, hz
             tool.on = u.on
         if u.on and working is not None:
-            self._work(u, working, max(0.0, u.v) * dt)
+            self._work(u, working, far)
 
     # -- work
 
     def tell(self, *event, every=6.0):
         """Something to say, but not over and over."""
         key, now = event[:2], self.day * 24 + self.hour
-        if (now - self._told.get(key, -99)) * HOUR > every or now < self._told.get(key, -99):
+        if (now - self._told.get(key, -99)) * self.pace > every or now < self._told.get(key, -99):
             self._told[key] = now
             self.events.append(event)
 
@@ -1257,6 +1521,8 @@ class Farm:
                 return
         t.busy = u.busy = 0.35
         f.version += 1
+        if self.marks is not None:
+            self.marks.append((f, j * f.w + i))
         if job in ("plough", "harrow", "cultivate"):
             f.soil[j, i] = PLOUGHED if job == "plough" else SEEDBED
             f.crop[j, i], f.grown[j, i], f.lying[j, i] = 0, 0, NOTHING
@@ -1330,7 +1596,7 @@ class Farm:
                     if t.load >= t.kind.hold - 1e-6:
                         self.tell("full", t)
                     continue
-            if who is None or not who.on or abs(who.v) > 1.2 or not (who.hand or who.id == self.at):
+            if who is None or not who.on or abs(who.v) > 1.2 or not (who.hand or who.id in self.driven):
                 continue
             x, z = u.point(0.0 if u.drives else -3.0)
             at = self.spot(x, z)
@@ -1388,7 +1654,8 @@ class Farm:
             for f in mine:
                 n = f.size
                 if (f.soil == SEEDBED).sum() * 3 > n:
-                    now = [c for c, k in CROPS.items() if self.season in k.seasons and k.tool in have and c != "grass"]
+                    now = [c for c in self.crops if self.season in CROPS[c].seasons and CROPS[c].tool in have
+                           and c != "grass"]
                     if now:
                         return f"Sow it: {' or '.join(CROPS[c].title.lower() for c in now)}", f
                     continue
@@ -1419,20 +1686,33 @@ class Farm:
 
     # -- kept
 
-    def to_dict(self):
-        return dict(seed=self.seed, coins=self.coins, day=self.day, hour=self.hour, at=self.at, next_id=self.next_id,
-                    units=[u.to_dict() for u in self.units.values()], bales=self.bales, store=self.store,
+    def to_dict(self, visitors=False):
+        """All of it, as plain data. visitors: with their own tractors, for a copy of it elsewhere; without, to keep."""
+        units = [u.to_dict() for u in self.units.values() if visitors or not u.guest]
+        have = {u["id"] for u in units}
+        for u in units:
+            if u["by"] not in have:
+                u["by"] = None
+        at = self.at if self.at in have else next(u["id"] for u in units if MACHINES[u["name"]].kind == "tractor")
+        return dict(seed=self.seed, plan=self.plan, coins=self.coins, day=self.day, hour=self.hour, at=at,
+                    next_id=self.next_id, units=units, bales=self.bales, store=self.store,
                     herd=self.herd, flood=self.flood, orders=self.orders, tally=self.tally,
                     fields={f.name: f.to_dict() for f in self.fields})
 
     @classmethod
     def from_dict(cls, d):
-        farm = cls(d["seed"])
-        for k in ("coins", "day", "hour", "at", "next_id", "store", "herd", "flood", "orders", "tally"):
-            setattr(farm, k, d[k])
-        farm.bales = [list(b) for b in d["bales"]]
-        farm.units = {u["id"]: Unit.from_dict(u) for u in d["units"]}
-        farm.events, farm._morning = [], farm.day if farm.hour >= MORNING else farm.day - 1
-        for f in farm.fields:
-            f.restore(d["fields"][f.name])
+        farm = cls(d["seed"], d.get("plan"))
+        farm.restore(d)
         return farm
+
+    def restore(self, d):
+        """Everything as to_dict() had it, on the same land."""
+        for k in ("coins", "day", "hour", "at", "next_id", "store", "herd", "flood", "orders", "tally"):
+            setattr(self, k, d[k])
+        self.tally.setdefault("sold", {})
+        self.bales = [list(b) for b in d["bales"]]
+        self.units = {u["id"]: Unit.from_dict(u) for u in d["units"]}
+        self.events, self._morning = [], self.day if self.hour >= MORNING else self.day - 1
+        self.raining = self.falling() == "rain"
+        for f in self.fields:
+            f.restore(d["fields"][f.name])

@@ -320,6 +320,12 @@ class Mesh:
         g.glVertexAttribPointer(loc, size, g.GL_FLOAT, g.GL_FALSE, 0, 0)
         self.buffers.append(vbo)
 
+    def attribute(self, loc, data, size):
+        """Another attribute for each vertex, for a shader of your own: size floats at location loc (4 or more)."""
+        g.glBindVertexArray(self.vao)
+        self._attribute(loc, data, size)
+        g.glBindVertexArray(0)
+
     def draw(self):
         """Draws with whatever shader is in use."""
         g.glBindVertexArray(self.vao)

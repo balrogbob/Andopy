@@ -20,7 +20,7 @@ import math
 import random
 
 import numpy as np
-from andopy_gui import awards, controls, gl, imgui, procgen, rumble, scene, talk, touch
+from andopy_gui import awards, controls, gl, imgui, procgen, rumble, saves, scene, talk, touch
 from procibattle import craft, voices
 from procibattle.names import Names
 
@@ -149,6 +149,8 @@ class Game:
         self.state = "menu"
         self.kind, self.weather, self.seed = "floatplane", "breezy", random.randrange(1000)
         self.view = 0
+        self.slot = saves.Slot("saltreach_isles")    # the outing so far
+        self.resumed = None                  # a saved outing, while its islands are made
         self.radio_mode = "voices"
         self.radio = talk.Radio(gap=8.0, priority=RADIO_PRIORITY)
         self.cam = scene.Camera(fov=65, near=0.3, far=3200)
@@ -260,6 +262,9 @@ class Game:
         self.clean, self.helped = 0, False      # deliveries since the last mishap; the autopilot flew this one
         self.voices = {"sea": procgen.play("amb_sea", 0.35, loop=True),
                        "wind": procgen.play("amb_wind", 0.0, loop=True)}
+        if self.resumed:
+            self.__dict__.update({k: self.resumed[k] for k in ("home", "delivered", "earned", "clean")})
+            self.resumed = None
         self.cast()
         self.board(self.kind)
         self.new_job()
@@ -339,6 +344,20 @@ class Game:
         self.say(f"Take {self.job['what']} to {there.name}", 4.0)
         self.called_in = False
         self.call("job")
+        self.keep()
+
+    def keep(self):
+        """Saves the outing: you'd set off again from the island you were last at."""
+        self.slot.write({k: getattr(self, k) for k in ("seed", "kind", "weather", "home", "delivered", "earned",
+                                                       "clean")},
+                        f"{CRAFT_NAMES[self.kind]}, {self.delivered} delivered, {self.earned} shells")
+
+    def go_on(self):
+        """Takes up the saved outing."""
+        self.resumed = d = self.slot.read()
+        if d:
+            self.seed, self.kind, self.weather = d["seed"], d["kind"], d["weather"]
+        self.start()
 
     def target(self):
         """Where the job ends for this craft: (x, y, z) and how close counts."""
@@ -765,10 +784,9 @@ class Game:
                            "and Q/E to look aside in the cockpit.")
         controls.option(ctl)
         CUPS.menu()
-        go = imgui.button("Set off", (-1, 48))
-        imgui.set_item_default_focus()        # (what a gamepad's A presses first)
-        if go:
-            self.start()
+        pick = saves.menu(self.slot, "Set off")
+        if pick:
+            self.go_on() if pick == "continue" else self.start()
         imgui.end()
 
     def paused(self, f):
@@ -780,6 +798,7 @@ class Game:
         for c in CRAFTS:
             if c != self.kind and imgui.button(CRAFT_NAMES[c], (-1, 34)):
                 self.board(c)
+                self.keep()
                 self.state = "play"
         if imgui.button("Quit to the menu", (-1, 40)):
             self.stop_sounds()

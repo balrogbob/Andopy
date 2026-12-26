@@ -18,6 +18,14 @@ at the stations. Heights are of the ground the track lies on: rail tops are RAIL
 A place on the railway is (road, s, k): so far along a Road, facing its far end (k 1) or its near one (-1). A Rake is
 vehicles coupled together. Points join three roads: from the stem you go the way they're set, and to the stem you may
 come from either (they spring over). Driver plays any duty by itself.
+
+A line can also be to a plan of your own, with any of PLAN's parts (problems(theme, plan) says what's wrong with one),
+and a duty can be told what it's to be:
+
+    plan = {"title": "The Hobwick Loop", "sites": [{"kind": "station", "name": "Hobwick"}, {"kind": "station"},
+            {"kind": "works", "works": "quarry"}, {"kind": "works", "works": "harbour", "name": "Port Marl"}]}
+    line = railroad.Line(3, "vale", plan)
+    work = railroad.duty(line, "goods", fetch=0, leave=1, wagons=4, hour=18.5, weather="rain")
 """
 
 import heapq
@@ -106,6 +114,47 @@ FARMING = {  # what's being done in a field: (how it was, how it is after)
 FIRST = ("Withy", "Bram", "Pipkin", "Sallow", "Nettle", "Thrush", "Marl", "Hob", "Quill", "Otter", "Tansy", "Dimble",
          "Larch", "Crabapple", "Fiddle", "Gorse", "Puddle", "Rook", "Tumble", "Wicket")
 LAST = ("combe", "stead", "wick", "holt", "mere", "ditch", "ley", "thorpe", "bottom", "end", "green", "cross")
+PLAN = {
+    # what isn't as it is in THEMES, or as the seed has it, which is what None means. sites: what there is round the
+    # ring, in order: [{"kind": "station", "works" or "yard", "name": "" for one that's made up, "works": one of GOODS,
+    # for a works}, ...]. features: which of FEATURES the line has to get past. hills: how high they are (metres);
+    # speed: the most it's good for (km/h)
+    "title": None, "sites": None, "features": None, "hills": None, "speed": None}
+FEATURES = ("river", "hill", "gorge")                       # crossed by a bridge, a tunnel and a viaduct
+SITES = ("station", "works", "station", "yard", "station", "works", "station")
+FEWEST_SITES, MOST_SITES = 3, 10
+
+
+def problems(theme, plan):
+    """What's wrong with a plan for a line: a list of lines, empty if nothing is."""
+    if theme not in THEMES:
+        return [f"the line should be one of {tuple(THEMES)}"]
+    plan, out = dict(PLAN, **plan), []
+    if set(plan) - set(PLAN):
+        out.append(f"a plan has only {tuple(PLAN)}")
+    if plan["sites"] is not None:
+        kinds = [q.get("kind") for q in plan["sites"]]
+        if set(kinds) - set(SITES):
+            out.append(f"a site should be one of {tuple(dict.fromkeys(SITES))}")
+        if not FEWEST_SITES <= len(kinds) <= MOST_SITES:
+            out.append(f"there should be {FEWEST_SITES} to {MOST_SITES} sites")
+        if kinds.count("station") < 2:
+            out.append("there should be two stations or more")
+        if kinds.count("yard") > 1:
+            out.append("there's room for one yard")
+        for q in plan["sites"]:
+            if q.get("kind") == "works" and q.get("works") not in GOODS:
+                out.append(f"a works should be one of {tuple(GOODS)}")
+                break
+        names = [q["name"] for q in plan["sites"] if q.get("name")]
+        if len(set(names)) < len(names):
+            out.append("two places have the same name")
+    if plan["features"] is not None and set(plan["features"]) - set(FEATURES):
+        out.append(f"features should be some of {FEATURES}")
+    for name, lo, hi in (("hills", 0, 30), ("speed", 30, 120)):
+        if plan[name] is not None and not lo <= plan[name] <= hi:
+            out.append(f"{name} should be {lo} to {hi}")
+    return out
 
 
 def _smooth(t):
@@ -229,15 +278,16 @@ class Line:
     roads {name: Road}, points {name: Points}; stations [{name, s, main, loop, mark, starter, next}], works [{name,
     kind, siding, points, at}], yard {roads, points}; H, x0, z0, nx, nz: the ground's heights every CELL metres
     (height(x, z) between them), water at y 0; bridges [{s0, s1, kind, floor}] and tunnels [(s0, s1)] in metres
-    round the ring; boards [(s, km/h)] speed boards, crossings [s], and ring: the whole ring as one Road."""
+    round the ring; boards [(s, km/h)] speed boards, crossings [s], and ring: the whole ring as one Road. plan: PLAN's
+    parts, those that aren't as usual; a line may then have no works, or no yard (yard is {})."""
 
-    SITES = ("station", "works", "station", "yard", "station", "works", "station")
-
-    def __init__(self, seed=0, theme="vale"):
+    def __init__(self, seed=0, theme="vale", plan=None):
         rng = self.rng = random.Random(f"railroad {seed} {theme}")
         self.seed, self.theme = seed, theme
-        self.look = THEMES[theme]
+        self.plan = plan = dict(PLAN, **(plan or {}))
+        self.look = dict(THEMES[theme], **{k: plan[k] for k in ("title", "hills", "speed") if plan[k] is not None})
         self.title = self.look["title"]
+        self.kinds = [q["kind"] for q in plan["sites"]] if plan["sites"] is not None else list(SITES)
         self.roads, self.points, self.ends = {}, {}, {}
         self.stations, self.works, self.yard = [], [], {}
         self._ring(rng)
@@ -252,11 +302,11 @@ class Line:
 
     def _ring(self, rng):
         """The ring: a straight for every site, joined by bends."""
-        n = len(self.SITES)
+        n = len(self.kinds)
         turn = rng.uniform(0, TAU)
         half = 232.0
         pts = []
-        self.R = 790.0
+        self.R = 790.0 * max(n, 5) / 7
         for k in range(n):
             a = turn + TAU * k / n + rng.uniform(-0.05, 0.05)
             r = self.R * rng.uniform(0.93, 1.07)
@@ -308,12 +358,15 @@ class Line:
             H -= 22.0 * _smooth((sea - self.R * 1.16) / 150)
         gaps = [((self.sites[k] + self._to(self.sites[k], self.sites[(k + 1) % len(self.sites)]) / 2) % self.length)
                 for k in range(len(self.sites))]
-        first = rng.randrange(7)
-        order = [(first + k) % 7 for k in rng.choice([(0, 2, 4), (0, 2, 5), (0, 3, 5)])]
+        n_gaps, first = len(gaps), rng.randrange(len(gaps))
+        order = rng.choice([(0, 2, 4), (0, 2, 5), (0, 3, 5)]) if n_gaps > 5 else (0, n_gaps // 3, 2 * n_gaps // 3)
+        order = [(first + k) % n_gaps for k in order]
         rng.shuffle(order)
         self.features = {}
         flat = np.zeros(self.m, bool)
-        for what, gap in zip(("river", "hill", "gorge"), order):
+        for what, gap in zip(FEATURES, order):
+            if self.plan["features"] is not None and what not in self.plan["features"]:
+                continue
             s = gaps[gap]
             self.features[what] = s
             i = int(s / self.step) % self.m
@@ -455,23 +508,25 @@ class Line:
             b = next(q for q in last if q[0] != a[-1])
             last.remove(b)
             return a + b
+        sites = self.plan["sites"] or [{}] * len(self.kinds)
         L = self.length
         cuts = []                                                   # (s, what) all round the ring where roads end
-        kinds = list(self.look["works"])
-        for k, (kind, s) in enumerate(zip(self.SITES, self.sites)):
+        kinds = [q["works"] for q in sites if q.get("kind") == "works"] or list(self.look["works"])
+        for k, (kind, s) in enumerate(zip(self.kinds, self.sites)):
+            own = sites[k].get("name")
             if kind == "station":
                 n = len(self.stations)
-                self.stations.append(dict(name=called(), s=s, main=f"st{n}", loop=f"loop{n}",
+                self.stations.append(dict(name=own or called(), s=s, main=f"st{n}", loop=f"loop{n}",
                                           number=n, mark=THROAT + MARK, starter=THROAT + STARTER))
                 cuts += [((s - THROAT) % L, ("in", n)), ((s + THROAT) % L, ("out", n))]
             elif kind == "works":
                 n = len(self.works)
                 goods, what = GOODS[kinds[n]]
-                self.works.append(dict(name=f"{first.pop()} {WORKS[kinds[n]]}", kind=kinds[n], s=s, siding=f"siding{n}",
-                                       points=f"works{n}", car=goods, goods=what, number=n))
+                self.works.append(dict(name=own or f"{first.pop()} {WORKS[kinds[n]]}", kind=kinds[n], s=s,
+                                       siding=f"siding{n}", points=f"works{n}", car=goods, goods=what, number=n))
                 cuts += [((s + 80) % L, ("works", n))]
             else:
-                self.yard = dict(name=f"{first.pop()} Yard", s=s)
+                self.yard = dict(name=own or f"{first.pop()} Yard", s=s)
         cuts.sort()
         names = []
         for k, (s, what) in enumerate(cuts):                        # the road from this cut on to the next
@@ -499,12 +554,14 @@ class Line:
                 via.append(name)
                 name = self._next(name, 1)[0]
             st["via"], st["next"] = via, next(q["number"] for q in self.stations if q["main"] == name)
-        self._yard()
+        if self.yard:
+            self._yard()
         self.ring = Road("ring", "main", np.vstack([np.stack([self.xz[:, 0], self.y, self.xz[:, 1]], 1),
                                                     [[self.xz[0, 0], self.y[0], self.xz[0, 1]]]]),
                          np.append(self.yaw, self.yaw[0] + self._about()),
                          np.append(self.limit, self.limit[0]))
-        self.crossings = [(self.stations[k]["s"] - THROAT - 32) % L for k in (1, 3)]
+        self.crossings = [(self.stations[k]["s"] - THROAT - 32) % L for k in (1, 3)
+                          if k < len(self.stations)]
 
     SHORT = 7.95                                                    # an open wagon
 
@@ -743,14 +800,15 @@ class Line:
                 put(a, v, W["s"] + u, -GAP - 0.6 - off, turn * math.pi, lie=off > 10)
             put("railway/prop", "lamp_post", W["s"] - 40, -9.0)
             put("railway/prop", "sleeper_stack", W["s"] + 40, -9.0)
-        s = self.yard["s"]
-        put("railway/station", "engine_shed", s + 60, -30.0, 0.0, lie=True, length=24.0)
-        put("railway/station", "signal_box", s + 104, -20.0, math.pi / 2)
-        put("railway/station", "water_tower", s + 100, 6.0)
-        for u, what in ((-20, "coal_pile"), (-6, "coal_pile"), (12, "sleeper_stack"), (30, "rail_stack")):
-            put("railway/prop", what, s + u, -25.0, seed=int(u) % 5)
-        for u in (-50, 0, 50, 110):
-            put("railway/prop", "lamp_post", s + u, -5.0)
+        if self.yard:
+            s = self.yard["s"]
+            put("railway/station", "engine_shed", s + 60, -30.0, 0.0, lie=True, length=24.0)
+            put("railway/station", "signal_box", s + 104, -20.0, math.pi / 2)
+            put("railway/station", "water_tower", s + 100, 6.0)
+            for u, what in ((-20, "coal_pile"), (-6, "coal_pile"), (12, "sleeper_stack"), (30, "rail_stack")):
+                put("railway/prop", what, s + u, -25.0, seed=int(u) % 5)
+            for u in (-50, 0, 50, 110):
+                put("railway/prop", "lamp_post", s + u, -5.0)
         busy = [(q - 145, q + 145) for q in self.sites] + \
             [(a - 12, b + 12) for a, b in self.tunnels + [(q["s0"], q["s1"]) for q in self.bridges]]
         free = lambda q: all(self._to(a, q) > self._to(a, b) for a, b in busy)  # noqa: E731
@@ -850,7 +908,7 @@ class Line:
     def _in_town(self, x, z):
         """Whether it's in a station's yard or a works'."""
         for s, out in [(st["s"], 24.0) for st in self.stations] + [(W["s"], 32.0) for W in self.works] + \
-                [(self.yard["s"], 36.0)]:
+                ([(self.yard["s"], 36.0)] if self.yard else []):
             cx, _, cz, h = self.beside(s)
             u = (x - cx) * math.sin(h) + (z - cz) * math.cos(h)
             o = (x - cx) * math.cos(h) - (z - cz) * math.sin(h)
@@ -951,13 +1009,23 @@ def run_time(line, mass, engine, frm, to):
     return float((10.0 / v).sum())
 
 
-def duty(line, kind, seed=0, engine="tank"):
-    """A duty made up for a line."""
+def most_wagons(line, fetch, leave):
+    """How many of a works' wagons there's room for at both ends of a goods train's work."""
+    room = min(line.roads[line.works[k]["siding"]].length for k in (fetch, leave)) - 98.0
+    return max(1, int(room / STOCK[line.works[fetch]["car"]][0]))
+
+
+def duty(line, kind, seed=0, engine="tank", **own):
+    """A duty made up for a line. own: what it's told to be instead, any of start (a station's number), hour, weather,
+    crossing (whether there's to be a train to wait for), cars (how many coaches), stops (stations' numbers) for a
+    train that calls, fetch and leave (works' numbers) and wagons (how many) for goods, and for a sort sides (the three
+    roads, each a list of wagons' numbers from the points inward) and want (the first road, as it's to be)."""
     rng = random.Random(f"duty {line.seed} {line.theme} {kind} {seed}")
     E = ENGINES[engine]
     hours = (6.5, 8.0, 10.0, 12.0, 14.5, 17.0, 18.5, 21.5)
     d = Duty(kind, weather=rng.choice(line.look["weather"]), hour=rng.choice(hours),
              start=rng.randrange(len(line.stations)), crossing=rng.random() < 0.7)
+    d.__dict__.update({k: own[k] for k in ("weather", "hour", "start", "crossing") if own.get(k) is not None})
     n = len(line.stations)
     name = lambda k: line.stations[k]["name"]  # noqa: E731
     mass = sum(c.mass for c in E.cars())
@@ -966,10 +1034,11 @@ def duty(line, kind, seed=0, engine="tank"):
         room = PLATFORM - 14 - sum(c.length for c in E.cars())
         most = int(room / STOCK[look][0])
         cars = min(most, rng.choice((2, 3)) if kind == "local" else rng.choice((3, 4)))
+        cars = min(most, own.get("cars") or cars)
         paint = rng.randrange(50)
         d.cars = [stock(look, seed=paint) for _ in range(cars)]
         order = [(d.start + k) % n for k in range(1, n + 1)]
-        d.stops = order[:3] if kind == "local" else [order[1], order[3]]
+        d.stops = list(own.get("stops") or (order[:3] if kind == "local" else [order[1 % n], order[3 % n]]))
         t, at = 0.0, (line.stations[d.start]["s"] + MARK) % line.length
         mass += sum(c.mass for c in d.cars)
         for k in d.stops:
@@ -978,25 +1047,30 @@ def duty(line, kind, seed=0, engine="tank"):
             d.due.append(round(t))
             t, at = t + 14, to
         d.pay = (46 if kind == "local" else 74) + 6 * cars
-        d.text = f"From {name(d.start)}, calling at " + ", ".join(name(k) for k in d.stops[:-1]) + \
-            f" and {name(d.stops[-1])}. {cars} {look}es." if look == "coach" else \
-            f"From {name(d.start)}, calling at " + ", ".join(name(k) for k in d.stops[:-1]) + \
-            f" and {name(d.stops[-1])}. {cars} carriages."
+        calls = ", ".join(name(k) for k in d.stops[:-1]) + " and " * (len(d.stops) > 1) + name(d.stops[-1])
+        many = f"{cars} {look}{'' if cars == 1 else 'es' if look == 'coach' else 's'}"
+        d.text = f"From {name(d.start)}, calling at {calls}. {many}."
     elif kind == "goods":
         a, b = rng.sample(range(len(line.works)), 2)
+        a = a if own.get("fetch") is None else own["fetch"]
+        b = own["leave"] if own.get("leave") is not None else b if b != a else (a + 1) % len(line.works)
         d.fetch, d.leave = a, b
         W = line.works[a]
         k = max(2, int(rng.choice((36, 46, 54)) / STOCK[W["car"]][0]))
+        k = min(own.get("wagons") or k, most_wagons(line, a, b))
         d.wagons = [stock(W["car"], 0.95, seed=rng.randrange(99)) for _ in range(k)]
         behind = lambda s: line._to(line.stations[s]["s"], W["s"])  # noqa: E731
-        d.start = min(range(n), key=behind)
+        d.start = min(range(n), key=behind) if own.get("start") is None else d.start
         s = lambda w: (line.works[w]["s"] + 80) % line.length  # noqa: E731
         start = line.stations[d.start]["s"] + MARK
         d.due = [round(1.25 * run_time(line, mass, E, start, s(a)) + 75
                        + 1.3 * run_time(line, mass + sum(c.mass for c in d.wagons), E, s(a), s(b)) + 85)]
         d.pay = 60 + 9 * k
-        d.text = f"Fetch {k} wagons of {W['goods']} from {W['name']} and leave them at {line.works[b]['name']}."
+        d.text = f"Fetch {k} wagon{'s' * (k > 1)} of {W['goods']} from {W['name']} and leave " \
+                 f"{'them' if k > 1 else 'it'} at {line.works[b]['name']}."
     elif kind == "sort":
+        if not line.yard:
+            raise ValueError("this line has no yard")
         level = min(2, seed % 3)
         sizes, count, take = ((3, 2, 2), 5, 3), ((4, 2, 2), 6, 4), ((5, 3, 3), 8, 5)
         holds, m, w = (sizes, count, take)[level]
@@ -1007,12 +1081,16 @@ def duty(line, kind, seed=0, engine="tank"):
             if order[:w] != d.want:
                 break
         d.holds, d.sides = holds, (tuple(order[:holds[0]]), tuple(order[holds[0]:]), ())
-        d.wagons = [stock("open_wagon", (0.0, 0.5, 0.95)[t % 3], seed=t, tag=t) for t in range(1, m + 1)]
+        if own.get("sides"):
+            d.holds, d.sides = line.yard["holds"], tuple(tuple(q) for q in own["sides"])
+            d.want, m = list(own["want"]), max(sum(d.sides, ()))
+        d.wagons = [stock("open_wagon", (0.0, 0.5, 0.95)[t % 3], seed=t, tag=t) for t in range(1, m + 1)
+                    if not own.get("sides") or t in sum(d.sides, ())]
         d.head = line.yard["head"]
-        d.pay = (40, 64, 110)[level]
+        d.pay = (40, 64, 110)[level] if not own.get("sides") else 10 * len(d.wagons)
         d.text = f"Stand wagons {', '.join(map(str, d.want))} on the first road, in that order from the points."
     else:
-        d.cars = [stock("coach", seed=seed) for _ in range(2)]
+        d.cars = [stock("coach", seed=seed) for _ in range(2 if own.get("cars") is None else own["cars"])]
         d.text = "Go where you like, for as long as you like."
     return d
 
@@ -1066,7 +1144,10 @@ class Shift:
 
     step(dt, handle) runs it; reverse() changes direction at a stand, doors() opens or shuts them, throw() the points
     ahead, uncouple(n) leaves the last n wagons (or all of them), whistle(), stoke() feeds the fire. pop_events()
-    tells what happened."""
+    tells what happened. herds: whether there may be beasts on the line. to_dict() keeps one that's under way, for
+    restore() on one made the same way."""
+
+    herds = True
 
     def __init__(self, line, duty, engine="tank", livery=None, seed=0, traffic=1, fireman=True):
         self.line, self.duty = line, duty
@@ -1141,6 +1222,60 @@ class Shift:
         r.engine, r.station, r.wait, r.bound, r.think, r.pull = E, at, rng.uniform(4, 16), None, 0.0, 0.0
         self.rakes.append(r)
         self.others.append(r)
+
+    KEPT = ("hour", "weather", "t", "held", "handle", "way", "power", "brake", "slipping", "emergency", "fire", "steam",
+            "open", "boarding", "stage", "calls", "marks", "over_t", "rough_t", "moves", "beasts", "owner")
+
+    def to_dict(self):
+        """All that's changed since the start, as plain lists and dicts."""
+        own = {id(c): k for k, c in enumerate(self.duty.wagons)}
+
+        def car(c):
+            if id(c) in own:
+                return {"own": own[id(c)], "flip": c.flip}
+            return dict(asset=c.asset, variant=c.variant, seed=c.seed, length=c.length, mass=c.mass, flip=c.flip,
+                        engine=c.engine and c.engine.name, tag=c.tag, params=dict(c.params))
+
+        def rake(r):
+            d = dict(cars=[car(c) for c in r.cars], pos=list(r.pos), whose=r.whose, v=r.v, odo=r.odo)
+            if r in self.others:
+                d.update(engine=r.engine.name, station=r.station, wait=r.wait, bound=r.bound,
+                         want=getattr(r, "want", 0))
+            return d
+        return dict({k: getattr(self, k) for k in self.KEPT}, rakes=[rake(r) for r in self.rakes],
+                    points={p.name: p.set for p in self.line.points.values()}, asked=[list(k) for k in self.asked],
+                    blown=[[k, t] for k, t in self.blown.items()])
+
+    def restore(self, d):
+        """Puts a shift just made for the same duty back to where to_dict() had it."""
+        for k in self.KEPT:
+            setattr(self, k, d[k])
+
+        def car(c):
+            if "own" in c:
+                made = self.duty.wagons[c["own"]]
+            else:
+                made = Car(c["asset"], c["variant"], c["seed"], c["length"], c["mass"], ENGINES.get(c["engine"]),
+                           c["tag"], **c["params"])
+            made.flip = c["flip"]
+            return made
+        self.rakes, self.others = [], []
+        for q in d["rakes"]:
+            r = Rake([car(c) for c in q["cars"]], tuple(q["pos"]), q["whose"])
+            r.v, r.odo = q["v"], q["odo"]
+            self.rakes.append(r)
+            if r.whose == "you":
+                self.you = r
+            elif r.whose:
+                r.engine, r.station, r.wait, r.bound = ENGINES[q["engine"]], q["station"], q["wait"], q["bound"]
+                r.think, r.pull, r.want = 0.0, 0.0, q["want"]
+                self.others.append(r)
+        for name, way in d["points"].items():
+            p = self.line.points[name]
+            p.set, p.blades = way, float(way)
+        self.asked = {tuple(k): True for k in d["asked"]}
+        self.blown = {k: t for k, t in d["blown"]}
+        return self
 
     # -- what you do
 
@@ -1304,7 +1439,8 @@ class Shift:
                 "siding":
             return None
         at = self.line.round(self.you.pos)
-        return min(((k, self.line._to(at, s)) for k, s in enumerate(self.line.crossings)), key=lambda q: q[1])
+        return min(((k, self.line._to(at, s)) for k, s in enumerate(self.line.crossings)),
+                   key=lambda q: q[1], default=None)
 
     def closed(self, k):
         """Whether a level crossing's booms should be down: something's near."""
@@ -1670,7 +1806,7 @@ class Shift:
         b, y = self.beasts, self.you
         if b is None:
             r, s, k = y.pos
-            if self.duty.kind != "sort" and y.v > 9 and k > 0 and self.line.roads[r].kind == "main" \
+            if self.herds and self.duty.kind != "sort" and y.v > 9 and k > 0 and self.line.roads[r].kind == "main" \
                     and self.rng.random() < dt * 0.006:
                 pos = self.line.walk(y.pos, 330.0)[0]
                 at = self.line.round(pos)

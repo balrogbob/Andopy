@@ -111,6 +111,21 @@ ctl.end_frame()                          # taps, clicks and the wheel belong to 
   (`e.num` 1-3), `<ButtonRelease>`, `<MouseWheel>` (`e.delta`, 120 a notch). `$ANDOPY_CONTROLS`
   (touch or mouse) overrides the saved choice.
 
+## Pausing: `andopy_gui.pausing`
+```python
+pause = pausing.Pause(ctl, how="Left thumb moves, right thumb looks.", leave="Leave the crypt",
+                      lost="This run ends.", awards=CUPS)      # lost: asked first; area=: the II button's place
+ctl.update(playing=playing and not pause.on)
+if playing and not pause.step(allowed=not bag_open):           # P, Esc, Start, II, or letting go of the mouse
+    step(dt)
+dl = pause.draw_list()                   # for marks and gauges: under the window while it's paused
+if playing and pause.window(f) == "leave":                     # in the ImGui frame, after the HUD
+    state = "menu"
+```
+Bind a gamepad's Start to `("@pause", "Pause")` or Escape. A key that opens a window in `step` is still in
+`ctl.tapped` as that window is drawn: don't shut it with the same press. `hud.flow(width)` before each button
+of a row starts another row where the screen is too narrow (a phone held upright).
+
 ## Gamepads: `andopy_gui.gamepad`
 Every GL view reads a connected gamepad by itself (GLFW on a PC, USB or Bluetooth on Android), beside touch and
 keys. Dear ImGui menus work with no code: d-pad or left stick to move, A to press, B or Start for Escape, the

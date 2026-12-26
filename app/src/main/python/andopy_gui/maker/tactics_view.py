@@ -517,6 +517,7 @@ class Fight:
     """A battle as it's played (see the module doc). ctl: the window's controls.Controls."""
 
     playing = True                                              # whether fingers and keys are the battle's just now
+    our = 0                                                     # which side the player's on (1: of two rivals)
     teach = False                                               # whether to say how it's played, line by line
 
     def __init__(self, ctl):
@@ -536,6 +537,11 @@ class Fight:
         self.numbers, self.skies = H.DamageNumbers(rise=1.4), {}
 
     # -- what a game says
+
+    @property
+    def won(self):
+        """Whether our side won."""
+        return self.b.over and self.b.won == (self.our == 0)
 
     def settle(self):
         """The battle is over, and everybody has seen it."""
@@ -573,12 +579,12 @@ class Fight:
         ("undo", id), ("rest", id), ("auto", id) for the computer's choice, or ("end",)."""
         b, what = self.b, cmd[0]
         if what == "end":
-            for u in b.heroes():
+            for u in b.heroes(b.side):
                 self.face_up(u)
             b.end_turn()
             self.show()
             return
-        u = next((q for q in b.heroes() if q.id == cmd[1]), None)
+        u = next((q for q in b.heroes(b.side) if q.id == cmd[1]), None)
         if u is None:
             return
         self.kept.clear()
@@ -630,8 +636,7 @@ class Fight:
         self.figures.clear()
         ours = {looks_like(*who) for who in self.company()}
         for k in [k for k in RIGS if k not in ours]:
-            for m in RIGS.pop(k).parts.values():
-                m.delete()
+            RIGS.pop(k).delete()
 
     def lay_out(self, b, sky="auto", weather="auto"):
         """Makes everything a battle needs, a piece at a time: yields (how far, what)."""
@@ -679,7 +684,7 @@ class Fight:
     def music(self, dt):
         """Keeps the tune going (while everything else is held, too)."""
         if isinstance(self.tune, procgen.AdaptiveMusic):
-            near = sum(u.awake for u in self.b.foes(0)) if self.b is not None else 0
+            near = sum(u.awake for u in self.b.foes(self.our)) if self.b is not None else 0
             self.tune.set(min(1.0, 0.15 + 0.13 * near))
             self.tune.update(dt)
         elif self.tune is not None:
@@ -703,25 +708,25 @@ class Fight:
             self.flame(c)
         self.numbers = H.DamageNumbers(rise=1.4)
         self.words, self.shots, self.script, self.bubbles = [], [], None, procgen.Shields()
-        self.quarter, self.far, self.caught = 0, 21.0, 0
+        self.quarter, self.far, self.caught = 2 * self.our, 21.0, 0      # (from behind our own)
         self.let_go()
-        self.look = np.array(self.board.at(b.heroes()[0].at), float)
+        self.look = np.array(self.board.at(b.heroes(self.our)[0].at), float)
         self.want = self.look.copy()
         if self.opt["music"]:
             self.tune = procgen.AdaptiveMusic("battle", 33, volume=0.2, intensity=0.15)
         air = self.board.look["sound"]
         self.air = procgen.play(air, 0.25, loop=True)
         self.say(self.job["about"], 6.0)
-        first = next((u for u in b.heroes() if self.mine(u)), b.heroes()[0])
+        first = next((u for u in b.heroes(self.our) if self.mine(u)), b.heroes(self.our)[0])
         self.speak(first, "go")
-        if b.side == 0 and self.mine(first):
+        if b.side == self.our and self.mine(first):
             self.pick(first, pan=False)
 
     def say(self, text, seconds=3.0):
         self.msg, self.msg_t = text, seconds
 
     def speak(self, u, event, answer=False):
-        if not self.opt["speak"] or u is None or u.side != 0:
+        if not self.opt["speak"] or u is None or u.side != self.our:
             return
         if u.id not in self.barks:
             kind = "woman" if u.variant % 2 else "man"
@@ -779,7 +784,7 @@ class Fight:
 
     def on_round(self, n, side, after=None):
         b = self.b
-        if side == 0 and not b.over:
+        if side == self.our and not b.over:
             left = f", {b.limit - n + 1} to " + ("hold" if b.kind == "hold" else "go") if b.limit else ""
             self.say(f"Round {n}{left}" if n > 1 else self.msg, 1.6 if n > 1 else self.msg_t)
             if n > 1:
@@ -829,9 +834,9 @@ class Fight:
     def on_act(self, u, skill, c, watching, after=None):
         s, q = T.SKILLS[skill], self.fig(u)
         there = self.board.at(c)
-        self.see((q.at + there) / 2 if u.side == 0 else there)
+        self.see((q.at + there) / 2 if u.side == self.our else there)
         q.turn_to(there)
-        if u.side == 1 or watching:
+        if u.side != self.our or watching:
             self.words.append([q.at + np.array([0, q.tall + 0.75, 0]), s["title"] + ("!" if watching else ""),
                                (255, 222, 150), 0.0])
             yield from self.wait(0.35)
@@ -899,17 +904,17 @@ class Fight:
             self.fx.spawn("splash" if "drenched" in notes else "impact", at, 1.0)
             self.sound("splash" if "drenched" in notes else "hiss" if burnt else "flesh_hit" if "dead" not in
                        u.traits else "blunt_hit", q.at, 0.5)
-            if u.side == 0:
+            if u.side == self.our:
                 rumble.play("hurt") if self.ctl.pads.active else None
                 self.speak(u, "low" if hp and hp < u.full * 0.3 <= was else "hurt")
         why = next((WHY[n] for n in notes if n in ("behind", "falls", "drenched", "stopped", "weak")), None)
         if why:
             self.words.append([q.at + np.array([0, q.tall + 0.95, 0]), why, (255, 214, 150), 0.0])
-        if u.side == 1 and "behind" in notes:
+        if u.side != self.our and "behind" in notes:
             self.scored("behind")
-        if u.side == 1 and {"falls", "drenched"} & set(notes):
+        if u.side != self.our and {"falls", "drenched"} & set(notes):
             self.scored("shoved")
-        if u.side == 1 and {"fire", "blast"} & set(notes):
+        if u.side != self.our and {"fire", "blast"} & set(notes):
             self.caught += 1
             if self.caught == 3:
                 self.scored("caught")
@@ -923,8 +928,8 @@ class Fight:
         q = self.fig(u)
         q.play("die")
         self.sound("death_cry", q.at, 0.4, 1.0 if "heavy" not in u.traits else 0.6)
-        if u.side == 0:
-            self.speak(next((h for h in self.b.heroes() if h.kind != "folk"), None), "fell")
+        if u.side == self.our:
+            self.speak(next((h for h in self.b.heroes(self.our) if h.kind != "folk"), None), "fell")
             self.say(f"{u.title} is down!", 2.5)
         elif by is not None:
             self.speak(by, "kill")
@@ -1088,7 +1093,7 @@ class Fight:
             self.fx.spawn("dust", q.at + np.array([0, 0.6, 0]), 2.0)
         self.see(self.board.at(units[0].at), True)
         self.say("More of them!", 2.0)
-        self.speak(next(iter(self.b.heroes()), None), "more")
+        self.speak(next(iter(self.b.heroes(self.our)), None), "more")
         yield from self.wait(0.9)
 
     def on_away(self, u, after=None):
@@ -1101,7 +1106,7 @@ class Fight:
     def on_over(self, won, reason, after=None):
         yield from self.wait(0.6)
         self.say(reason, 3.0)
-        self.speak(next(iter(self.b.heroes()), None), "won" if won else "lost")
+        self.speak(next(iter(self.b.heroes(self.our)), None), "won" if won == (self.our == 0) else "lost")
         yield from self.wait(1.8)
         self.settle()
 
@@ -1127,7 +1132,7 @@ class Fight:
         procgen.play("ui_click", 0.25)
 
     def next_one(self):
-        ours = [u for u in self.b.heroes() if self.mine(u)]
+        ours = [u for u in self.b.heroes(self.our) if self.mine(u)]
         if not ours:
             return
         k = ours.index(self.me) + 1 if self.me in ours else 0
@@ -1196,7 +1201,7 @@ class Fight:
                 if T.apart(c, foe.at) > far or foe.at not in b.targets(u, k, c) or c in b.field.fire:
                     continue
                 hits = b.preview(u, k, foe.at, c)
-                v = sum(e.harm * (1 if e.unit is foe else -1.2 if e.unit is not None and e.unit.side == 0 else 0)
+                v = sum(e.harm * (1 if e.unit is foe else -1.2 if e.unit is not None and e.unit.side == self.our else 0)
                         for e in hits) - n * 0.02 + (T.apart(c, foe.at) - 1) * (0.5 if far > 3 else 0)
                 if best is None or v > best[0]:
                     best = v, k, c
@@ -1214,7 +1219,7 @@ class Fight:
     def act(self):
         """Does what's lined up."""
         u, b = self.me, self.b
-        if u is None or self.busy or b.side != 0 or self.skill is None or self.aim is None:
+        if u is None or self.busy or b.side != self.our or self.skill is None or self.aim is None:
             return
         skill, aim, go = self.skill, self.aim, self.go
         self.skill = self.aim = self.go = None
@@ -1239,7 +1244,7 @@ class Fight:
                     procgen.play("ui_click", 0.25)
                     return None
                 self.skill = self.aim = None
-        if u is not None and u.side == 0:
+        if u is not None and u.side == self.our:
             if not self.mine(u):
                 self.eyed = u
             elif u is not me:
@@ -1276,14 +1281,14 @@ class Fight:
 
     def face_up(self, u):
         """Turns somebody to the nearest of the others: nobody waits with their back to them."""
-        foes = self.b.foes(0)
+        foes = self.b.foes(u.side)
         if foes and not u.acted:
             near = min(foes, key=lambda q: T.apart(q.at, u.at))
             self.b.turn(u, T.turned(u.at, near.at))
             self.fig(u).yaw = heading(u.face)
 
     def end_turn(self):
-        if self.busy or self.b.side != 0 or self.b.over:
+        if self.busy or self.b.side != self.our or self.b.over:
             return
         self.let_go()
         self.order("end")
@@ -1291,9 +1296,9 @@ class Fight:
     def after(self):
         """What comes next, when everything's been shown and it's your turn."""
         b = self.b
-        if b.over or b.side != 0:
+        if b.over or b.side != self.our:
             return
-        if all(u.done for u in b.heroes()):
+        if all(u.done for u in b.heroes(self.our)):
             if self.opt["auto_end"] or self.auto:
                 self.end_turn()
         elif self.me is None or self.me.done or not self.me.here:
@@ -1348,7 +1353,7 @@ class Fight:
             always = box in ("menu", "danger", "stop") or box[0] == "turn"
             if self.box_at(f.x, f.y) == box and (always or not self.busy):
                 self.do(box)
-        elif not moved and not self.fingers and not self.busy and self.b.side == 0 and not self.auto:
+        elif not moved and not self.fingers and not self.busy and self.b.side == self.our and not self.auto:
             self.tap(*self.under(f.x, f.y))
 
     def pan(self, dx, dy, k):
@@ -1418,7 +1423,7 @@ class Fight:
         else:
             self.idle()
         self.hover = None
-        if self.busy or self.asked or b.side != 0 or b.over or not self.playing or self.auto:
+        if self.busy or self.asked or b.side != self.our or b.over or not self.playing or self.auto:
             return
         if tapped & {"tab"}:
             self.next_one()
@@ -1452,13 +1457,13 @@ class Fight:
             self.show()
         elif b.over:
             return
-        elif b.side == 1:
+        elif b.side == 1 and not b.rivals:
             b.foe_step()
-            if b.side == 0 and not b.over:
+            if b.side == self.our and not b.over:
                 self.saved_turn()
             self.show()
         elif self.auto:
-            ours = [u for u in b.heroes() if not u.done]
+            ours = [u for u in b.heroes(self.our) if not u.done]
             if ours:
                 self.me = ours[0]
                 self.order("auto", ours[0].id)
@@ -1526,10 +1531,10 @@ class Fight:
             for c in b.field.exits:
                 mark(c, EDGE, (0.4, 0.95, 0.45, 0.6))
         if self.danger and not self.busy:
-            for c in self.kept_("threat", lambda: {c for c in b.threat(1) if not b.field.bars(c)}):
+            for c in self.kept_("threat", lambda: {c for c in b.threat(1 - self.our) if not b.field.bars(c)}):
                 mark(c, CROSS, (1.0, 0.25, 0.15, 0.6), up=0.025)
         me = self.me
-        mine = me is not None and not self.busy and b.side == 0 and not b.over and me.here
+        mine = me is not None and not self.busy and b.side == self.our and not b.over and me.here
         if mine and not self.auto:
             if self.skill is None:
                 for c in self.reach(me):
@@ -1569,8 +1574,8 @@ class Fight:
                 continue
             u = q.unit
             y = q.at[1] + 0.05 if board.kind(u.at) not in ("shallow", "deep") else board.top(u.at) + 0.05
-            colour = (0.35, 0.65, 1.0) if u.side == 0 else (1.0, 0.32, 0.22)
-            dim = 0.45 if u.side == 0 and u.done and b.side == 0 else 1.0
+            colour = (0.35, 0.65, 1.0) if u.side == self.our else (1.0, 0.32, 0.22)
+            dim = 0.45 if u.side == self.our and u.done and b.side == self.our else 1.0
             fade = max(0.0, 1 - q.fade)
             for frame, col, size, turn in ((SOFT, (0, 0, 0, 0.5 * fade), 1.4, 0.0),
                                            (RING, (*colour, 0.85 * dim * fade), 1.15, 0.0),
@@ -1628,8 +1633,8 @@ class Fight:
             if q.gone:
                 continue
             u = q.unit
-            tint = (0.62, 0.62, 0.66, 1) if u.side == 0 and u.done and b.side == 0 and not self.busy and not b.over \
-                else (0.55, 0.55, 0.6, 1) if "hidden" in q.status else (1, 1, 1, 1)
+            spent = u.side == self.our == b.side and u.done and not self.busy and not b.over
+            tint = (0.62, 0.62, 0.66, 1) if spent else (0.55, 0.55, 0.6, 1) if "hidden" in q.status else (1, 1, 1, 1)
             q.draw(r, tint)
         self.draw_shots(r)
         if self.weather is not None:
@@ -1707,13 +1712,13 @@ class Fight:
             e = pts[-1]
             dl.add_triangle_filled((e[0] - 5 * k, e[1] - 1 * k), (e[0] + 5 * k, e[1] - 1 * k), (e[0], e[1] + 6 * k),
                                    hud.col(WHITE, 0.95))
-        mine = b.side == 0 and not b.over
+        mine = b.side == self.our and not b.over
         if self.auto:
             self.button(dl, (w / 2 - 90 * k, h - 54 * k, w / 2 + 90 * k, h - 12), "Take over again", "stop", k)
         elif mine and not self.busy:
             self.controls_(f, dl, w, h, k, tall)
         elif not b.over:
-            words = "Their turn" if b.side == 1 else ""
+            words = self.whose() if b.side != self.our else ""
             hud.text(dl, (w / 2, h - 26 * k), (255, 170, 130), words, 17 * k, centre=True)
         said = h * (0.17 if tall else 0.08) + 14 * k            # where people's words go: anything else is under them
         under = max(h * (0.235 if tall else 0.20), said + 50 * k)
@@ -1728,6 +1733,10 @@ class Fight:
                      TIPS[self.tried if self.tried < 2 else 2 + b.round % 3], min(15 * k, w / 34), centre=True)
         self.radio.draw(f, (w * 0.5, said), w * 0.8 if tall else min(w * 0.36, 440))
 
+    def whose(self):
+        """What to say while it's the other side's turn."""
+        return "Their turn"
+
     def progress(self):
         """How the job's going, in a line or two."""
         b = self.b
@@ -1738,12 +1747,12 @@ class Fight:
 
     def how_far(self):
         b = self.b
-        left = len(b.foes(0))
+        left = len(b.foes(self.our))
         if b.kind == "hold":
             return [f"Round {b.round} of {b.limit}: keep them off the banner", f"Foes about: {left}"]
         if b.kind == "rescue":
             caged = sum(t["kind"] == "cage" for t in b.field.things.values())
-            loose = sum(q.kind == "folk" for q in b.heroes())
+            loose = sum(q.kind == "folk" for q in b.heroes(self.our))
             return [f"Caged {caged}, with you {loose}, safe {b.saved}", f"Round {b.round}, foes {left}"]
         if b.kind == "wreck":
             n = sum(t["kind"] == "engine" for t in b.field.things.values())
@@ -1770,7 +1779,7 @@ class Fight:
                 continue
             half = (26 if u.boss else 19) * k * min(1.25, 21 / self.far)
             thick = 5.5 * k
-            colour = (90, 200, 110) if u.side == 0 else (225, 75, 60)
+            colour = (90, 200, 110) if u.side == self.our else (225, 75, 60)
             dl.add_rect_filled((x - half - 1.5, y - 1.5), (x + half + 1.5, y + thick + 1.5), hud.col((0, 0, 0), 0.7), 2)
             now = max(0.0, q.hp / u.full)
             dl.add_rect_filled((x - half, y), (x - half + 2 * half * now, y + thick), hud.col(colour), 2)
@@ -1790,7 +1799,7 @@ class Fight:
             kinds = [STATUS[s] for s in q.status if s in STATUS]
             if kinds and not n:
                 hud.status_icons(dl, (x - half, y - 17 * k), kinds[:4], 13 * k, gap=2)
-            if u.side == 1 and not u.awake:
+            if u.side != self.our and not u.awake:
                 hud.text(dl, (x, y - 9 * k), (190, 200, 215), "z z", 11 * k, centre=True)
         for c, t in self.board.things.items():
             full = T.THINGS[t["kind"]].get("hp", 0)
@@ -1809,7 +1818,7 @@ class Fight:
 
     def roster(self, dl, w, h, k, tall, y):
         """Everybody of yours, down the side: tap one to take them up. Returns where it ends."""
-        ours = [u for u in self.b.units if u.side == 0 and not u.gone]
+        ours = [u for u in self.b.units if u.side == self.our and not u.gone]
         wide, high, gap = 92 * k, 23 * k, 4 * k
         if tall:
             wide = min(wide, (w - 20 - 3 * gap) / 4)
@@ -1818,7 +1827,7 @@ class Fight:
         for n, u in enumerate(ours):
             x, yy = (10 + (n % 4) * (wide + gap), y + (n // 4) * (high + gap)) if tall else (10, y + n * (high + gap))
             on = u is self.me
-            done = u.done and self.b.side == 0
+            done = u.done and self.b.side == self.our
             dl.add_rect_filled((x, yy), (x + wide, yy + high), hud.col((62, 92, 120) if on else (16, 22, 28),
                                                                       0.85 if on else 0.6), 5)
             share = max(0.0, (self.figures[u.id].hp if u.id in self.figures else u.hp) / u.full)
@@ -1853,7 +1862,7 @@ class Fight:
         can = me is not None and b.may_undo(me)
         self.button(dl, row[0], "Undo", "undo", k, dim=not can)
         self.button(dl, row[1], "Enough", "wait", k, dim=me is None or me.done)
-        left = sum(not u.done for u in b.heroes())
+        left = sum(not u.done for u in b.heroes(self.our))
         self.button(dl, row[2], ["End turn"], "end", k, colour=dark, hint=f"{left} to go" if left and not tall else "")
         if me is None:
             self.panel(f, dl, (10, y1 - 60 * k, w * 0.6 if not tall else w - 10, y1), k, None)
@@ -1900,14 +1909,14 @@ class Fight:
             spec = T.CLASSES.get(u.kind) or T.FOES.get(u.kind) or T.FOLK
             what = spec["title"] if u.title != spec["title"] else ""
             lines.append((f"{u.title}{', ' + what.lower() if what else ''}, level {u.level}",
-                          (255, 226, 140) if u.side == 0 else (255, 160, 130)))
+                          (255, 226, 140) if u.side == self.our else (255, 160, 130)))
             lines.append((f"{u.hp} of {u.full} health" + (f", ward {u.ward}" if u.ward else "")
                           + f"   hits for {u.atk:.0f}", WHITE))
             lines.append((f"armour {u.dfn:.0f}, against spells {u.res:.0f}, walks {u.steps}", (205, 210, 208)))
             state = ", ".join(T.STATUS[s] for s in u.status if s in T.STATUS)
             if state:
                 lines.append((state, (190, 215, 255)))
-            elif u.side == 1:
+            elif u.side != self.our:
                 lines.append(("Can: " + ", ".join(T.SKILLS[s]["title"].lower() for s in u.skills), (205, 210, 208)))
         doing = me is not None and self.skill is not None and self.aim is not None
         size = 13 * k
@@ -1939,7 +1948,7 @@ class Fight:
             text = f"{name} takes {e.harm}" + (" and falls" if e.kills else "") + (f": {why}" if why else "")
             if e.status and not e.kills:
                 text += f" ({T.STATUS[e.status[0]].lower()})"
-            return text, (255, 150, 120) if e.unit.side == 0 else (255, 235, 160)
+            return text, (255, 150, 120) if e.unit.side == self.our else (255, 235, 160)
         if e.harm < 0:
             return f"{name} gets {-e.harm} back", (170, 240, 170)
         if e.ward:

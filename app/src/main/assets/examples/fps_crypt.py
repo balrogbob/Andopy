@@ -4,7 +4,8 @@ the sparks, the blood and cracks on the floor, every sound and the music are gen
 
 Left thumb: move. Right thumb: look. FIRE casts a bolt from your staff, USE opens chests, WARD raises a
 bubble of blue force round you for a few seconds: blows and spikes burst against it in blue flame until it
-breaks, then it needs time to come back.
+breaks, then it needs time to come back. The II button (P or Esc; Start on a gamepad) pauses. Where you've got to is
+kept at the top of each stair, and the menu says how fierce the creatures are.
 Keyboard and mouse (pick it on the menu; Chromebooks and PCs): WASD or arrows to move, the mouse to look,
 left button or space to fire, right button or F to use, middle button or R for the ward; Esc frees the mouse.
 Find the stairs down (the minimap marks them once you've seen them) to go deeper.
@@ -13,7 +14,7 @@ import math
 import random
 
 import numpy as np
-from andopy_gui import awards, controls, gl, imgui, procgen, rumble, scene, touch
+from andopy_gui import awards, controls, gl, imgui, pausing, procgen, rumble, saves, scene, touch
 from andopy_gui import hud as hudkit
 import andopy_texel as tx
 from procibattle import adaptive, shields
@@ -57,10 +58,23 @@ move = pad.stick((0, 0.3, 0.45, 1), radius=70)
 look = pad.drag((0.45, 0.12, 1, 1))
 cam = scene.Camera(fov=72, near=0.03, far=40)
 ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse looks, locked to the view in play)
-ctl.pads.bind({"rt": ("@fire", "Fire"), "a": ("@use", "Use"), "b": ("@ward", "Ward")})  # a gamepad's buttons
+ctl.pads.bind({"rt": ("@fire", "Fire"), "a": ("@use", "Use"), "b": ("@ward", "Ward"),
+               "start": ("@pause", "Pause")})  # a gamepad's buttons
 keys, tapped = ctl.held, ctl.tapped  # keys held now; keys pressed since the last frame
+slot = saves.Slot("fps_crypt")
 
-menu = {"variant": 1, "seed": random.randrange(1000), "look": 0, "blocky": False}
+
+def how_to_play():
+    return ("WASD moves, the mouse looks. Left button fires, right button (or F) uses, middle button (or R) raises a "
+            "ward. P or Esc pauses." if ctl.mouse else
+            "Left thumb moves, right thumb looks. FIRE, USE and WARD are on the right, II pauses.")
+
+
+pause = pausing.Pause(ctl, area=(0.91, 0.25, 1.0, 0.35), how=how_to_play, leave="Leave the crypt", awards=CUPS,
+                      lost="This floor will start again from its stairs when you come back.")
+
+menu = {"variant": 1, "seed": random.randrange(1000), "look": 0, "blocky": False, "hard": 1}
+HARD = {"Gentle": 0.5, "Normal": 1.0, "Fierce": 1.5}      # how hard the creatures and traps hit
 LOOKS = ["Smooth", "Texel splats (96)", "Texel splats (128)", "Texel splats (192)", "Texel splats (256, PC)"]
 LOOK_SIZES = [0, 96, 128, 192, 256]
 gpu = {}        # GL objects, made while GL runs
@@ -212,6 +226,8 @@ def new_level(variant, seed, depth):
     game["ghost"] = hudkit.GhostBar(game["hp"], 100)
     game.setdefault("gold", 0)
     say(f"Depth {depth}: {variant}. Find the stairs down.")
+    slot.write({k: game[k] for k in ("variant", "seed", "depth", "hp", "gold", "hard")},
+               f"Depth {depth}, {game['gold']} gold")
     if depth >= 5:
         CUPS.unlock("five")
     if depth >= 10:
@@ -488,6 +504,7 @@ def step(dt):
 
 
 def hurt(amount, text, source=None):
+    amount *= HARD[list(HARD)[game["hard"]]]
     if game["ward"].up and source is not None:   # the ward takes the blow on the side it came from
         amount = gpu["bubbles"].strike(game["ward"], scene.translate(*game["pos"]), amount, source)
         rumble.play("block")
@@ -587,7 +604,7 @@ def draw_foes(r):
 def hud(f):
     s = game
     w, h = f.width, f.height
-    dl = imgui.get_foreground_draw_list()
+    dl = pause.draw_list()
     if s["hurt"] > 0:
         dl.add_rect_filled((0, 0), (w, h), imgui.color_u32(0.8, 0, 0, s["hurt"]))
     cx, cy = w / 2, h / 2
@@ -604,8 +621,8 @@ def hud(f):
         stairs = [{"pos": spot, "label": "STAIRS", "colour": (90, 240, 120)}]
         far = math.hypot(spot[0] - s["pos"][0], spot[2] - s["pos"][2])
         hudkit.marker(dl, cam, f, spot, "STAIRS", (90, 240, 120), far)
-    half = min(170.0, w * 0.2)
-    hudkit.compass(dl, (cx - half, 8, cx + half, 32), look_yaw, stairs, (s["pos"][0], s["pos"][2]))
+    half, top = (min(170.0, w * 0.2), 8) if w > h else (w * 0.3, 104)      # upright, it's under the gauges
+    hudkit.compass(dl, (cx - half, top, cx + half, top + 24), look_yaw, stairs, (s["pos"][0], s["pos"][2]))
     ward = s["ward"]
     ward_label = "WARD" if ward.ready else ("UP" if ward.up else f"{ward.cooldown_left:.0f}s")
     for btn, label in ((fire_btn, "FIRE"), (use_btn, "USE"), (ward_btn, ward_label)) if ctl.touch else ():
@@ -667,7 +684,7 @@ def draw(f):
     if "tune" in music:
         music["tune"].update(dt if game.get("state") == "play" else 0.0)
     state = game["state"]
-    ctl.update(playing=state == "play")
+    ctl.update(playing=state == "play" and not pause.on)
     if state == "loading":
         if "loader" not in game:
             game["loader"] = procgen.Loader(new_level(*game["loading"]), "Generating the dungeon")
@@ -678,7 +695,8 @@ def draw(f):
             return
         state = game["state"]
     if state == "play":
-        step(dt)
+        if not pause.step():
+            step(dt)
         draw_world(f)
     elif state in ("down", "dead"):
         draw_world(f)
@@ -687,7 +705,10 @@ def draw(f):
     ui.new_frame(f)
     if state in ("play", "down", "dead"):
         hud(f)
-    if state == "menu":
+    if state == "play" and pause.window(f) == "leave":
+        game.clear()
+        game["state"] = "menu"
+    elif state == "menu":
         centred_window(f, "Crypt Crawler")
         imgui.text_wrapped("Every level is generated: rooms, corridors, doors, traps, props and torches. "
                            "Find the stairs down; the deeper you go, the more foes.")
@@ -697,15 +718,22 @@ def draw(f):
         if menu["look"]:
             _, menu["blocky"] = imgui.checkbox("blocky creatures", menu["blocky"])
         controls.option(ctl)
-        imgui.text_wrapped("Left thumb moves, right thumb looks. FIRE, USE and WARD are on the right." if not ctl.mouse
-                           else "WASD moves, the mouse looks. Left button fires, right button (or F) uses, "
-                           "middle button (or R) raises a ward. Esc frees the mouse.")
+        for k, name in enumerate(HARD):
+            if k:
+                imgui.same_line()
+            if imgui.radio_button(name, menu["hard"] == k):
+                menu["hard"] = k
+        imgui.text_wrapped(how_to_play())
         CUPS.menu()
-        go = imgui.button("Descend", (-1, 48))
-        imgui.set_item_default_focus()        # (what a gamepad's A presses first)
-        if go:
+        pick = saves.menu(slot, "Descend")
+        if pick:
+            old = slot.read() if pick == "continue" else None
             game.clear()
-            game.update(state="loading", loading=(layouts.VARIANTS[menu["variant"]], menu["seed"], 1))
+            if old:
+                game.update(hp=old["hp"], gold=old["gold"], hard=old["hard"])
+            game.setdefault("hard", menu["hard"])
+            game.update(state="loading", loading=(old["variant"], old["seed"], old["depth"]) if old else
+                        (layouts.VARIANTS[menu["variant"]], menu["seed"], 1))
         imgui.end()
     elif state == "down":
         centred_window(f, "The stairs")

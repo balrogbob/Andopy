@@ -17,11 +17,13 @@ Standard library only.
 
 import importlib
 import inspect
+import threading
 
 KIT_MODULES = ["rts", "roads", "city", "kitbash", "construction", "suburbs", "town", "western", "medieval", "forest", "desert", "cyber", "items", "characters", "dungeon", "creatures", "viewmodels", "interiors", "walkable", "castle", "arena", "modern", "megablock", "tomb", "mall", "school", "sports", "emergency", "region", "ship", "spaceship", "orbital", "space", "landing", "alien", "prehistoric", "horror", "cybernetic", "robotic", "humanoid", "settlement", "fleet", "gear", "work", "factory", "shipyard", "racing", "tabletop", "aircraft", "boats", "coast", "frost", "norse", "railway", "jungle", "swamp", "cave", "wasteland", "steampunk", "classical", "gothic", "sail", "carnival", "towerdefence", "shmup", "fishing", "golf", "food", "mounts", "vehicles", "powerarmour", "mechs", "titans", "titandecks", "grassland", "mountain", "volcanic", "stepped", "eastern", "bazaar", "industrial", "underground", "military", "venues", "security", "dinosaurs", "pets", "sportsgear", "instruments", "cockpits", "farming", "undersea", "seabase"]  # procibattle.kits.<name>; each registers its assets on import
 
 _ASSETS = {}
-_LOADED = False
+_LOADED = _loading = False
+_LOADING = threading.RLock()
 
 
 class Param:
@@ -83,8 +85,7 @@ class Asset:
         variant = variant or self.variants[0]
         if variant not in self.variants:
             raise ValueError(f"unknown variant {variant!r} of {self.id}: use one of {self.variants}")
-        global _DEPTH
-        _DEPTH += 1
+        _UNDER.way += 1
         try:
             if self.params:
                 values = self.values(kwargs)
@@ -93,7 +94,7 @@ class Asset:
             else:
                 model = self.builder(variant, seed, **kwargs)
         finally:
-            _DEPTH -= 1
+            _UNDER.way -= 1
         _tidy(model, self.layout)
         model.meta.setdefault("atlas", self.layout)
         model.meta.setdefault("kit", self.kit)
@@ -138,7 +139,15 @@ class Asset:
 
 TIDY = True  # set False to skip the anti-flicker pass on builds (quicker, for slow devices)
 RETILE = True  # set False to skip the texture-scale pass on builds (see retile.py)
-_DEPTH = 0     # builds under way: an asset built inside another is retiled with it, as part of the whole
+
+
+class _Under(threading.local):
+    """way: builds under way on this thread. An asset built inside another is retiled with it, as part of the whole."""
+
+    way = 0
+
+
+_UNDER = _Under()
 
 
 def _tidy(model, layout=None):
@@ -153,7 +162,7 @@ def _tidy(model, layout=None):
         for _ in range(4 if model.triangle_count() <= 40000 else 1):
             if not audit.resolve(model):
                 break
-    if RETILE and _DEPTH == 0 and hasattr(model, "parts"):
+    if RETILE and _UNDER.way == 0 and hasattr(model, "parts"):
         from . import retile
         retile.retile(model, layout)
 
@@ -165,13 +174,20 @@ def register(kit, name, builder, variants, tags=(), layout="rts", clips=None, do
 
 
 def _load():
-    global _LOADED
-    if not _LOADED:
-        _LOADED = True
-        for k in KIT_MODULES:
-            importlib.import_module(f"procibattle.kits.{k}")
-        from . import recipe
-        recipe.load_dir()  # recipes/*.json become the "custom" kit
+    global _LOADED, _loading
+    if _LOADED:
+        return
+    with _LOADING:                      # (another thread waits until they're all here; this one may ask as it loads)
+        if not _LOADED and not _loading:
+            _loading = True
+            try:
+                for k in KIT_MODULES:
+                    importlib.import_module(f"procibattle.kits.{k}")
+                from . import recipe
+                recipe.load_dir()       # recipes/*.json become the "custom" kit
+                _LOADED = True
+            finally:
+                _loading = False
 
 
 def kits():

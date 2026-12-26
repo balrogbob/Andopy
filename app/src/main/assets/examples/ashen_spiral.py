@@ -14,7 +14,9 @@ blue flame) until it breaks or fades, then needs a while to come back (the Sanct
 stronger and quicker). Keys: WASD or arrows, Q/E to turn, space to fire, F to use, R to reload, H for a
 flask, G for the ward. With keyboard and mouse (the Sanctum's choice, for Chromebooks and PCs) the mouse
 looks, the left button fires, the right button uses, the middle one casts the ward; Esc frees the mouse.
-Between floors the stairs' shrine sells flasks and healing for gold.
+Between floors the stairs' shrine sells flasks and healing for gold. The II button (P or Esc; Start on a gamepad)
+pauses. A run is kept at the top of each floor: leave it, or close the game, and the Sanctum lets you go on with it
+or give it up for the embers it has earned.
 
 Voices (procibattle.voices barks through andopy_gui.talk.Radio, with subtitles), in the spiral's own made-up
 tongue: you call out when you level up, drink, find a fine weapon, run low or rise again; each boss taunts
@@ -27,7 +29,7 @@ import os
 import random
 
 import numpy as np
-from andopy_gui import awards, controls, gl, imgui, procgen, rumble, scene, talk, touch
+from andopy_gui import awards, controls, gl, imgui, pausing, procgen, rumble, saves, scene, talk, touch
 import andopy_texel as tx
 from procibattle import dungeon as layouts
 from procibattle import gear, shields, voices
@@ -134,8 +136,15 @@ look = pad.drag((0.45, 0.12, 1, 1))
 cam = scene.Camera(fov=72, near=0.03, far=40)
 ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse looks, locked to the view in play)
 ctl.pads.bind({"rt": ("@fire", "Fire"), "a": ("@use", "Use"), "x": ("r", "Reload"), "y": ("@flask", "Flask"),
-               "b": ("@ward", "Ward")})     # a gamepad: the sticks move and look
+               "b": ("@ward", "Ward"), "start": ("@pause", "Pause")})     # a gamepad: the sticks move and look
 keys, tapped = ctl.held, ctl.tapped
+slot = saves.Slot("ashen_spiral_run")
+pause = pausing.Pause(
+    ctl, area=(0.91, 0.235, 1.0, 0.335), leave="Leave for the Sanctum", awards=CUPS,
+    lost="The run is kept: this floor will start again from its stairs when you go on with it.",
+    how=lambda: ("WASD moves, the mouse looks. Left button fires, right button (or F) uses, R reloads, H drinks a "
+                 "flask, middle button (or G) raises a ward. P or Esc pauses." if ctl.mouse else
+                 "Left thumb moves, right thumb looks. FIRE, USE, FLASK and WARD are on the right, II pauses."))
 
 gpu = {}
 bubbles = procgen.Shields()  # draws the ward (its GL parts are made the first time it's drawn)
@@ -230,6 +239,29 @@ def luck():
     return 0.15 * rank("fortune")
 
 
+def new_ward():
+    return shields.Shield.spell(40 * (1 + 0.25 * rank("warding")), duration=8.0, cooldown=14.0 - 1.5 * rank("warding"),
+                                radii=(0.8, 1.1, 0.8), centre=(0.0, 1.0, 0.0))
+
+
+def keep_run():
+    """Saves the run as it is at the top of a floor."""
+    slot.write({"run": saves.plain(run, skip=("ward",)), "floor": game["variant"], "seed": game["seed"]},
+               f"Floor {run['depth']}, level {run['level']}, {int(run['embers'])} embers")
+
+
+def take_up_run():
+    """The saved run in run again; what new_floor() needs for its floor, or None if there's none to be had."""
+    old = slot.read()
+    if not old:
+        slot.clear()
+        return None
+    run.clear()
+    run.update(old["run"], ward=new_ward())
+    gpu.pop("hands", None)
+    return old["floor"], old["seed"], run["depth"]
+
+
 def start_run():
     """A new run, with the Sanctum's upgrades: its weapon, flasks and health."""
     seed = random.randrange(1 << 20)
@@ -238,9 +270,7 @@ def start_run():
     run.update(seed=seed, depth=1, level=1, xp=0, perks={}, gold=0, embers=0.0, kills=0, bosses=0,
                flasks=1 + rank("flasks"), revived=False, offer=None)
     run["hp"] = max_hp()
-    run["ward"] = shields.Shield.spell(40 * (1 + 0.25 * rank("warding")), duration=8.0,
-                                       cooldown=14.0 - 1.5 * rank("warding"), radii=(0.8, 1.1, 0.8),
-                                       centre=(0.0, 1.0, 0.0))
+    run["ward"] = new_ward()
     equip(gear.roll("pistol", ERA, level=1, rarity=rarity, seed=seed))
     sanctum["runs"] += 1
     save_sanctum()
@@ -249,7 +279,8 @@ def start_run():
 
 
 def end_run():
-    """Death: the run's embers go to the Sanctum."""
+    """Death (or giving up): the run's embers go to the Sanctum."""
+    slot.clear()
     got = int(run["embers"])
     if got:
         CUPS.unlock("ember")
@@ -483,6 +514,7 @@ def new_floor(variant, seed, depth):
     run["depth"] = depth
     say(f"Floor {depth}: {variant}." + (" Something huge waits by the stairs." if boss else " Find the stairs down."))
     speak("You", "floor")
+    keep_run()
 
 
 def drop(items, item):
@@ -1068,7 +1100,7 @@ def bar(frac, colour, size, text):
 def hud(f):
     s = game
     w, h = f.width, f.height
-    dl = imgui.get_foreground_draw_list()
+    dl = pause.draw_list()
     if s["hurt"] > 0:
         dl.add_rect_filled((0, 0), (w, h), imgui.color_u32(0.8, 0, 0, s["hurt"]))
     cx, cy = w / 2, h / 2
@@ -1168,11 +1200,13 @@ def sanctum_window(f):
     imgui.same_line()
     imgui.text_disabled(f"   runs {sanctum['runs']}, deepest floor {sanctum['best']}")
     imgui.separator()
+    wide = imgui.get_window_width() > 500                  # held upright, what each does goes under its name
     for u, (name, text, top, _, _) in UPGRADES.items():
         c = cost(u)
         imgui.text(f"{name}  {'#' * rank(u)}{'-' * (top - rank(u))}")
-        imgui.same_line(200)
-        imgui.text_disabled(text)
+        if wide:
+            imgui.same_line(200)
+            imgui.text_disabled(text)
         imgui.same_line(imgui.get_window_width() - 130)
         if c is None:
             imgui.text_disabled("all ranks")
@@ -1181,6 +1215,8 @@ def sanctum_window(f):
             if imgui.button(f"{c} embers##{u}", (110, 0)):
                 buy(u)
             imgui.end_disabled()
+        if not wide:
+            imgui.text_disabled(f"   {text}")
     imgui.separator()
     imgui.text("Voices:")
     for name, mode in TALK_MODES.items():
@@ -1194,10 +1230,22 @@ def sanctum_window(f):
     if looks["pick"]:
         imgui.same_line()
         _, looks["blocky"] = imgui.checkbox("blocky foes", looks["blocky"])
-    go = imgui.button("Descend", (-1, 48))
-    imgui.set_item_default_focus()        # (what a gamepad's A presses first)
-    if go:
-        start_run()
+    if slot.exists():
+        go = imgui.button("Go on with the run", (-1, 48))
+        imgui.set_item_default_focus()        # (what a gamepad's A presses first)
+        imgui.text_wrapped(slot.about())
+        if imgui.button("Give it up, and take its embers", (-1, 36)) and take_up_run():
+            end_run()
+            run.clear()
+        floor = take_up_run() if go else None
+        if floor:
+            game.clear()
+            game.update(state="loading", loading=floor)
+    else:
+        go = imgui.button("Descend", (-1, 48))
+        imgui.set_item_default_focus()
+        if go:
+            start_run()
     imgui.end()
 
 
@@ -1268,7 +1316,7 @@ def draw(f):
     dt = min(f.dt, 0.05)
     speech.update(dt)
     state = game["state"]
-    ctl.update(playing=state == "play" and run.get("offer") is None)
+    ctl.update(playing=state == "play" and run.get("offer") is None and not pause.on)
     if state == "loading":
         if "loader" not in game:
             game["loader"] = procgen.Loader(new_floor(*game["loading"]), "Descending the spiral")
@@ -1278,7 +1326,7 @@ def draw(f):
             ctl.end_frame()
             return
         state = game["state"]
-    if state == "play" and run.get("offer") is None:
+    if state == "play" and not pause.step(run.get("offer") is None) and run.get("offer") is None:
         step(dt)
     if state in ("play", "down", "dead"):
         draw_world(f)
@@ -1291,6 +1339,10 @@ def draw(f):
         sanctum_window(f)
     elif state == "play" and run.get("offer"):
         perk_window(f)
+    elif state == "play":
+        if pause.window(f) == "leave":
+            game.clear()
+            game["state"] = "sanctum"
     elif state == "down":
         stairs_window(f)
     elif state == "dead":

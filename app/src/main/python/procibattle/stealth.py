@@ -25,6 +25,11 @@ Nobody is hurt. From behind, a pinch of drowse powder sends a guard to sleep; th
 somebody finds them, so put them where nobody looks. If you're caught, the job's off; Mission.retry() goes back to the
 last quiet moment (the start, or when you last did what you came for).
 
+A job is a dict (see JOBS), and may say more, to lay a night out by hand: `door`, the id of the door to come in by;
+`rounds`, for each guard None or the points [[x, z], ...] they go round; `lamps`, {room id: whether it's lit}; `dark`
+and `side_doors`, how likely a room is to be unlit, and a side door to be there, 0..1; a list of room ids for `cameras`;
+and a `room` for a task. problems(job) says what's wrong with one, and Mission.to_dict() and restore() keep a night.
+
 Bot(mission) plays, for tests and demos.
 """
 
@@ -80,6 +85,9 @@ UPGRADES = {
     "legs": dict(title="Long legs", about="You run and sneak a sixth faster.", price=280),
     "satchel": dict(title="Deep satchel", about="Room for two more of everything.", price=200),
     "powder": dict(title="Strong powder", about="Those you put to sleep sleep twice as long.", price=240)}
+
+# the most of each a job may have
+MOST = {"guards": 9, "tasks": 4, "loot": 6, "locks": 8, "cards": 1, "vents": 4, "lockers": 6, "cameras": 5, "beams": 3}
 
 # rooms nobody patrols and nothing's put in
 SHUT_ROOMS = ("stairwell", "lift", "utility")
@@ -147,15 +155,16 @@ class Site:
     stops people and sight, `low` what stops people and hides those bent low, `room_of` the room's id or -1."""
 
     def __init__(self, kind, variant, seed=0, side_doors=0.6, locks=2, cards=0, lockers=4, vents=2, dark=0.15,
-                 not_by=()):
+                 not_by=(), door=None, lamps=None):
         self.kind, self.variant, self.seed, self.not_by = kind, variant, seed, not_by
         self.rng = random.Random(f"site:{kind}:{variant}:{seed}")
         self._plan(side_doors)
         self._grid()
         self._doors()
-        self._reach()
+        self._reach(door)
         self.things = []
         self._lamps(dark)
+        self.on.update({k: bool(v) for k, v in (lamps or {}).items() if k in self.on})
         self._fittings(vents, lockers)
         self._locks(locks, cards)
         self.light_up()
@@ -269,12 +278,12 @@ class Site:
             self.tall[gap] = self.low[gap] = False
             self.doors.append(door)
 
-    def _reach(self):
+    def _reach(self, door=None):
         """Where people fit, and what can be walked to from the way in."""
         outs = [d for d in self.doors if d.rooms[1] is None]
         outs = [d for d in outs if self.rooms[d.rooms[0]]["kind"] not in self.not_by] or outs
         ends = [d for d in outs if d.kind == "door"] or outs
-        self.way_in = self.rng.choice(ends)
+        self.way_in = next((d for d in outs if d.id == door), self.rng.choice(ends))
         for d in self.doors:                                    # any way out will do, once it's done
             d.way_out = d.rooms[1] is None
         self._free()
@@ -830,6 +839,8 @@ class Mission:
         for want in job["tasks"]:
             # its own kind of room, or failing that another, or one that has a task already; the furthest first
             fit = sorted(rooms, key=lambda r: (r["id"] in goals, r["kind"] not in want["rooms"], -far(r)))
+            if want.get("room") in s.rooms:                     # (or just where it's said to be)
+                fit = [s.rooms[want["room"]]] + fit
             for r in fit + [r for r in s.usable() if r not in fit]:
                 t = self._goal(want, r["id"])
                 if t is not None:
@@ -872,17 +883,21 @@ class Mission:
         halls = [r for r in s.usable() if (r["rect"][2] - r["rect"][0]) * (r["rect"][3] - r["rect"][1]) >= 40]
         watch = [g for g in goals if g in s.rooms] + [s.hall] * 3 + [r["id"] for r in halls] + [s.hall] * 12
         n = 0
+        many = job.get("cameras", 0)
+        chosen = not isinstance(many, int)
+        if chosen:
+            watch, many = [k for k in many if k in s.rooms], len(many)
         for room in watch:
-            if n >= job.get("cameras", 0):
+            if n >= many:
                 break
             x0, z0, x1, z1 = s.rooms[room]["rect"]
             near = (rng.uniform(x0, x1), rng.uniform(z0, z1)) if n else ((x0 + x1) / 2, z0)
-            if math.hypot(near[0] - sx, near[1] - sz) < 11:
+            if math.hypot(near[0] - sx, near[1] - sz) < 11 and not chosen:
                 near = (x0 + x1 - near[0], near[1])
             t = s.put("camera", room, 0.3, 0.3, deep=False, near=near, rng=rng, asset=("security/prop", "camera", 1),
                       y=1.72, turn=0.0, aware=0.0, off=0.0, sees=False, live=True, half=22.0, reach=8.5,
                       phase=rng.uniform(0, 6), sweep=42.0)
-            if t is not None and math.hypot(t.x - sx, t.z - sz) > 7:
+            if t is not None and (chosen or math.hypot(t.x - sx, t.z - sz) > 7):
                 n += 1
             elif t is not None:
                 s.things.remove(t)
@@ -972,6 +987,7 @@ class Mission:
         hall = s.rooms[s.hall]["rect"]
         wide = hall[2] - hall[0] >= hall[3] - hall[1]
         crew = list(self.job["guards"])
+        rounds = list(self.job.get("rounds") or ())
         for n, kind in enumerate(crew):
             stops = []
             share = (n + 0.5) / len(crew)                       # everybody has their own stretch of the hall
@@ -996,6 +1012,8 @@ class Mission:
                 stops = clear
             start = max(range(len(stops)), key=lambda k: math.hypot(stops[k][0] - sx, stops[k][1] - sz))
             stops = stops[start:] + stops[:start]
+            if n < len(rounds) and rounds[n]:                   # laid out by hand
+                stops = [(*s.nearest(x, z, s.main, 12.0), 2.0, None) for x, z in rounds[n]]
             g = Guard(n, kind, stops, n)
             g.yaw = g.eyes = rng.uniform(0, 360)
             self.guards.append(g)
@@ -1060,6 +1078,45 @@ class Mission:
         s.relight()
         self.tries, self.events = tries, []
         self._solid = s.solid()
+
+    def to_dict(self):
+        """The night as it is, to be gone on with: everybody's back on their round when it is. restore(d) on a Mission
+        of the same job puts it back."""
+        y, s = self.you, self.site
+        num = {k: getattr(self, k) for k in ("t", "spotted", "slept", "alarms", "found", "tries", "cards")}
+        return dict(num, kit=dict(self.kit), cams_off=self.cams_off, beams_off=self.beams_off,
+                    you=[y.x, y.z, y.yaw], on=[[k, bool(v)] for k, v in s.on.items()],
+                    friend=[self.friend.x, self.friend.z] if self.friend else None,
+                    doors=[d.lock for d in s.doors],
+                    things=[[t.done, t.on, getattr(t, "full", None)] for t in s.things],
+                    guards=[dict(at=[g.x, g.z, g.yaw], leg=g.leg, asleep=min(g.asleep, 1e9), stowed=g.stowed,
+                                 friend=g.friend, card=g.card, wary=g.wary) for g in self.guards])
+
+    def restore(self, d):
+        """Puts back what to_dict() kept. Whoever was hiding is standing beside where they hid."""
+        y, s = self.you, self.site
+        for k in ("t", "spotted", "slept", "alarms", "found", "tries", "cards", "cams_off", "beams_off"):
+            setattr(self, k, d[k])
+        self.kit = dict(d["kit"])
+        for q, lock in zip(s.doors, d["doors"]):
+            q.lock = lock
+        for t, (done, on, full) in zip(s.things, d["things"]):
+            t.done, t.on = done, on
+            if t.kind == "locker":
+                t.full = full
+        s.on.update({k: v for k, v in d["on"]})
+        for g, q in zip(self.guards, d["guards"]):
+            (g.x, g.z, g.yaw), g.eyes = q["at"], q["at"][2]
+            g.asleep, g.stowed, g.friend, g.card, g.wary = (q[k] for k in ("asleep", "stowed", "friend", "card",
+                                                                           "wary"))
+            g.leg, g.state, g.t = q["leg"] % len(g.route), "sleep" if g.asleep > 0 else "pause", 0.5
+        (y.x, y.z), y.yaw = s.nearest(*d["you"][:2], s.main), d["you"][2]
+        if d["friend"]:
+            self.friend, self.trail = You(*d["friend"]), [(y.x, y.z)]
+        s.relight()
+        self._solid = s.solid()
+        self._mark()
+        return self
 
     # -- a step
 
@@ -2209,8 +2266,35 @@ def make_site(job):
     """The building a job is in, ready to be broken into."""
     kind, variant, seed = job["venue"]
     return Site(kind, variant, seed, locks=job.get("locks", 2), cards=job.get("cards", 0),
-                lockers=job.get("lockers", 3), vents=job.get("vents", 2), dark=0.15,
+                lockers=job.get("lockers", 3), vents=job.get("vents", 2), dark=job.get("dark", 0.15),
+                side_doors=job.get("side_doors", 0.6), door=job.get("door"), lamps=job.get("lamps"),
                 not_by=[k for t in job["tasks"][:1] for k in t["rooms"][:1]])
+
+
+def problems(job):
+    """What's wrong with a job made by hand: a list of lines. (That it can be built, only building it says.)"""
+    from . import venueplan as VP
+    out = []
+    kind, variant = job["venue"][:2]
+    if variant not in VP.KINDS.get(kind, ()):
+        return [f"no such place: {kind} {variant}"]
+    for name, most in MOST.items():
+        n = job.get(name, 0)
+        n = n if isinstance(n, (int, float)) else len(n)
+        if not 0 <= n <= most:
+            out.append(f"{name} should be 0 to {most}")
+    for g in job["guards"]:
+        if g not in PEOPLE:
+            out.append(f"no such guard: {g} (there are {', '.join(PEOPLE)})")
+    for n, way in enumerate(job.get("rounds") or ()):
+        if way and any(len(q) != 2 for q in way):
+            out.append(f"guard {n + 1}'s round should be points, [[x, z], ...]")
+    if not job["tasks"] and not job.get("friend"):
+        out.append("there's nothing to do there")
+    for t in job["tasks"]:
+        if t["at"] not in ("pedestal", "safe", "desk"):
+            out.append(f"a task is at a pedestal, a safe or a desk, not {t['at']}")
+    return out
 
 
 # --------------------------------------------------------------------------- the agency
