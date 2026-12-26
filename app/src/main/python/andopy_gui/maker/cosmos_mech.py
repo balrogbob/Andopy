@@ -14,6 +14,7 @@ import numpy as np
 from andopy_gui import hud, imgui, rumble
 from andopy_gui.maker import cosmos_menu
 from procibattle import barrage as B
+from procibattle import citycars
 from procibattle import deepspace as ds
 from procibattle import genome, genomeships
 from procibattle import mechs as R
@@ -37,7 +38,8 @@ HEARD = {"repeater": ("mg_burst", 0.30, 1.25), "cannon": ("cannon", 0.5, 1.25), 
          "naval lance": ("ray", 0.6, 0.7), "naval missiles": ("missile_launch", 0.5, 0.8)}
 MOUNTS = {"shoulder.l": "Left shoulder", "shoulder.r": "Right shoulder", "chest": "Chest", "arm.r": "Arm",
           "hand.r": "Right hand", "hand.l": "Left hand", "turret": "Turret", "roof": "Roof", "nose": "Nose"}
-KIND = {"light": "Light mech", "heavy": "Heavy mech", "tank": "Tank", "builder": "Builder",
+KIND = {**{k: v[0] for k, v in citycars.CARS.items()},
+        "light": "Light mech", "heavy": "Heavy mech", "tank": "Tank", "builder": "Builder",
         "colossus": "Colossus", "giant": "Space mech", "car": "Hover car"}
 BUILD = list(R.WORKS)
 SCARS = 60  # how many holes are kept
@@ -149,6 +151,8 @@ class Machinery:
         if far > max(1500, m.size * 40):
             return
         k = m.look
+        if k["mech"] in citycars.CARS:
+            return self._car_mob(land, m, stand, eye, far)
         s = R.spec(k["mech"], k["who"])
         q = self.mech_model(k["mech"], k["who"], self.much(m.size, far))
         if q is None or "body" not in q.things:
@@ -230,6 +234,9 @@ class Machinery:
 
     def mech_eye(self, game):
         """Where the driver's eye is, on the planet's axes; None till it's been made."""
+        if game.land.mech["kind"] in citycars.CARS:
+            got = self._auto(game)
+            return tuple(map(float, (got[1] @ np.array([*self.auto_eye(got[0].made), 1.0]))[:3])) if got else None
         if game.land.mech["kind"] == "car":
             got = self._car(game)
             return tuple(map(float, (got[1] @ np.array([*got[0].made.eye, 1.0]))[:3])) if got is not None else None
@@ -241,6 +248,8 @@ class Machinery:
         return tuple(map(float, p[:3]))
 
     def _your_mech(self, game, land):
+        if land.mech["kind"] in citycars.CARS:
+            return self._your_auto(game, land)
         if land.mech["kind"] == "car":
             return self._your_car(game, land)
         got = self.drive_pose(game)
@@ -305,6 +314,8 @@ class Machinery:
 
     def _mech_cab(self, game):
         """What's round you as you drive, seen from its seat: for Picture._inside."""
+        if game.land.mech["kind"] in citycars.CARS:
+            return None
         if game.land.mech["kind"] == "car":
             return self._car_cab(game)
         got = self.drive_pose(game)
@@ -400,10 +411,11 @@ class Drivers:
     def can_mech(self, what):
         """Whether the mech you're in has a use for a key: what HELP says it does."""
         s, L = R.spec(self.mech_on()["kind"], self.mech_on()["who"]), self.land
-        return {"jets": s.kind in ("light", "giant", "car") or s.gift == "leap", "arms": bool(s.mounts),
+        return {"jets": s.kind in ("light", "giant", "car", *citycars.HOVER) or s.gift == "leap",
+                "arms": bool(s.mounts),
                 "shoulders": bool(s.mounts) and s.gift not in ("leap", "ship", "hover"),
                 "great beam": s.gift == "leap", "arm cannon": s.gift == "ship",
-                "strike": s.kind not in ("tank", "car"),
+                "strike": s.kind not in ("tank", "car", *citycars.CARS),
                 "build": s.kind == "builder", "your ship fires": bool(L.yours_over())}.get(what, True)
 
     def mech_on(self):
@@ -417,7 +429,7 @@ class Drivers:
         dx, dy = self._turning()
         x, z = self._moves()
         q = L.mech
-        k = 1.0 if q["kind"] in ("light", "tank", "car") else 0.7
+        k = 1.0 if q["kind"] in ("light", "tank", "car", *citycars.CARS) else 0.7
         if "d" in self.hits:
             self.running = not self.running
         run = c.down("shift_l", "shift_r") or self.running and c.touch
@@ -677,7 +689,8 @@ class Drivers:
         y = h - (78 if not ours or q["kind"] == "light" else 93) * k if not self.ctl.touch else 6 * k
         x = 16 * k if not self.ctl.touch else w * 0.38
         hud.text(dl, (x, y - 18 * k if not self.ctl.touch else y + 46 * k), GOLD,
-                 f"{q['name']}, {KIND[q['kind']].lower()}", 13 * k)
+                 f"{q['name']}, {KIND[q['kind']].lower()}"
+                  if q["kind"] not in citycars.CARS else KIND[q["kind"]], 13 * k)
         rows = [("Armour", q["health"], GREEN if q["health"] > 0.35 else RED),
                 ("Power", L.capacitor, (230, 170, 255) if L.capacitor > 0.2 or self.t % 0.5 < 0.3 else RED),
                 ("You", L.f["health"] / 100, (120, 230, 170))]
@@ -689,7 +702,7 @@ class Drivers:
                 rows.insert(1, ("Shields", q.get("guard", 1.0), BLUE))
             if q.get("craft"):
                 del rows[2]
-        elif q["kind"] in ("tank", "builder", "colossus") or s.kind == "heavy" and s.gift != "domes":
+        elif q["kind"] in ("tank", "builder", "colossus", *citycars.CARS) or s.kind == "heavy" and s.gift != "domes":
             del rows[1]
         for label, v, c in rows:
             self.bar(dl, x, y, 130 * k, v, c, label, k)
@@ -935,9 +948,9 @@ class Drivers:
         for q in lost:
             self._stray_line(q)
         cosmos_menu.big("Yours")
-        if not u.mechs:
+        if len(u.mechs) == len(u.cars):
             imgui.text_disabled("None. They're sold in towns, and at yards; or take one somebody's left standing.")
-        for q in [q for q in u.mechs if not q.get("craft")]:
+        for q in [q for q in u.mechs if not q.get("craft") and q["kind"] not in citycars.CARS]:
             imgui.push_id(q["id"])
             self._mech_line(q, L, i)
             imgui.pop_id()

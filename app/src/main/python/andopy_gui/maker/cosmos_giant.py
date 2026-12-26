@@ -10,6 +10,7 @@ import numpy as np
 from andopy_gui import imgui, rumble
 from andopy_gui.maker import cosmos_menu
 from andopy_gui.maker.cosmos_art import matrix
+from procibattle import citycars
 from procibattle import colossus as C
 from procibattle import deepspace as ds
 from procibattle import genome, genomeships
@@ -312,6 +313,10 @@ class Strider:
         if q.get("ends"):
             t = max(0, int(q["ends"] - self.u.time))
             line(f"It holds for {t // 60}:{t % 60:02}", (255, 110, 84) if t < 60 else (255, 214, 120), y)
+        elif q["kind"] in citycars.CARS:
+            fly = q["kind"] in citycars.HOVER
+            line(f"{self.land.speed * 3.6:.0f} km/h", (238, 244, 248), y)
+            line("Hold up: it climbs" if fly else "Up: the brake", (160, 182, 196), y - 16 * k)
         elif q["kind"] == "car":
             line("Hold up: it flies", OURS, y)
         elif q["kind"] == "giant":

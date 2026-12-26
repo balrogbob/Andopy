@@ -10995,7 +10995,7 @@ def test_endless_sea_genome_ships():
     check("endless sea: a jump to the last planet of a big system", seen["jumped"], seen)
     check("endless sea: a lost ship of Genome Corp's, guarded, with nobody aboard", seen["guards"] == 3 and
           seen["there"], seen)
-    check("endless sea: it's yours", seen["claimed"] == (True, 2) and "genome" in seen["did"], seen)
+    check("endless sea: it's yours", seen["claimed"] == (True, 3) and "genome" in seen["did"], seen)
     check("endless sea: a suit has its arms round a fighter", seen["held"] == (True, True, True) and seen["spec"], seen)
     check("endless sea: and its beams hurt", seen["hurt"], seen)
     check("endless sea: four small ships outside a frigate", seen["four"] == ([True] * 4, True), seen)
@@ -11005,7 +11005,7 @@ def test_endless_sea_genome_ships():
 
 
 def test_endless_sea_working_ships():
-    """Upon the Endless Sea: a wreck taken into a salvager's dock and rebuilt, a pocket carrier with ships in her clamps,
+    """Upon the Endless Sea: a wreck taken into a salvager's dock and rebuilt, a pocket carrier with ships in clamps,
     and the police: an offer, a crime and a fine."""
     seen = {}
 
@@ -11086,7 +11086,8 @@ def test_endless_sea_working_ships():
           seen["in"] == ("corvette", []) and seen["works"] == "", seen)
     check("endless sea: small ships in a pocket carrier's clamps", seen["clamped"] == [True, True], seen)
     check("endless sea: the police can be called about what they've caught", "bomber" in seen["police"], seen)
-    check("endless sea: a bribe that isn't taken", seen["bribe"] == "" and seen["wanted"] == (["Dock", "Police"], "red"),
+    check("endless sea: a bribe that isn't taken", seen["bribe"] == "" and
+          seen["wanted"] == (["Dock", "Police"], "red"),
           seen)
     check("endless sea: a fine", seen["paid"] == (True, False), seen)
     check("endless sea: rebuilt", seen["raised"] == ("corvette", 0.8, True) and "rebuilt" in seen["did"], seen)
@@ -11224,7 +11225,8 @@ def test_endless_sea_genome_station():
         yield from _made(game, 900)
     _pictures("upon_the_endless_sea.py", play, "endless_sea", 20000, size=(640, 360))
     check("endless sea: a Genome station is built onto", seen["built"] == [True] * 7 + [False], seen)
-    check("endless sea: its modules are solid, and the page knows where more could go", seen["solid"] == (True, False) and
+    check("endless sea: its modules are solid, and the page knows where more could go",
+          seen["solid"] == (True, False) and
           seen["free"], seen)
     check("endless sea: one walks out into it", seen["deck"][0] == "deck", seen)
     check("endless sea: the apartment's furnished", seen["home"] == "home" and seen["put"] == (True, 1, 320) and
@@ -11234,6 +11236,143 @@ def test_endless_sea_genome_station():
     check("endless sea: a deck grows while you're on it", seen["grown"], seen)
     check("endless sea: the whole station goes to another system", seen["leap"] == ("", True) and seen["there"], seen)
     check("endless sea: and it's all in the save", seen["kept"], seen)
+
+
+def test_endless_sea_cyber_city():
+    """Upon the Endless Sea: a cyber city landed at, walked, lived in, driven through, worked in and saved in."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import cybercity, universe
+        game = g["game"]
+        yield
+        u = universe.Universe(3)
+        p = u.cities()[0]
+        u.you.money, u.you.system, u.ship.system, u.you.place, u.ship.place = 5e6, p.system, p.system, p.id, p.id
+        for q in u.systems:
+            q.danger = 0
+        yield from _set_out(g, "pilot", u)
+        yield from _made(game)
+        seen["down"] = game.parked, game.where() == p.name
+        game._out()
+        for _ in range(5):
+            yield
+        L = game.land
+        c, w = L.city.c, L.city
+        seen["about"] = len(L.mobs) > 2, len(L.autos) > 2
+
+        def go(d, off=2.5):
+            a = math.radians(d.yaw)
+            L.go_to(w.way(d.at[0] + math.sin(a) * off, d.at[1] + math.cos(a) * off))
+            L.ahead = L._flat(w.turn(math.radians(d.yaw + 180)))
+            for _ in range(4):
+                game.frame_begin(1 / 30)
+
+        def enter(what):
+            d = next(q for q in c.doors if q.what == what)
+            go(d)
+            t = game.near
+            assert t is not None and t.kind == "door", (what, t)
+            for _ in range(900):
+                if game._indoors(t) is not False:
+                    break
+                yield
+            for _ in range(4):
+                yield
+
+        x, z, yaw = c.near_street(*next(q for q in c.cells.values() if q.kind == "mega").at)
+        L.go_to(w.way(x, z))
+        L.ahead = L._flat(w.turn(math.radians(yaw)))
+        for _ in range(30):
+            game.frame_begin(1 / 30)
+        yield from _made(game, 900)
+        yield "city_street"
+        game.open("City")
+        yield
+        yield "city_map"
+        game.shut()
+        yield from enter("guns")
+        seen["shop"] = game.mode, bool(game.house), any(f.what for f in game.deck.folk)
+        game.open("Shop")
+        yield
+        yield "city_shop"
+        game.shut()
+        kept = json.loads(json.dumps(game.to_dict()))
+        seen["saved"] = kept["you"]["more"]["game"]["mode"]
+        game._outdoors()
+        yield
+        seen["out"] = game.mode, L.city is not None
+        yield from enter("mega")
+        level = next(i for i, q in enumerate(cybercity.STOPS) if q[2] == "homes")
+        game.ride_to(level)
+        for _ in range(900):
+            yield
+            if game.level == level and game.then is None:
+                break
+        q = game.lodging()
+        seen["flat"] = game.level == level, q is not None and u.rent_home(q) == "", len(u.lodgings())
+        yield
+        yield "city_flat"
+        game.open("Assets")
+        yield
+        game.shut()
+        top = len(cybercity.STOPS) - 1
+        game.ride_to(top)
+        for _ in range(900):
+            yield
+            if game.mode == "foot":
+                break
+        seen["roof"] = game.mode, w.inn(L.p)[1] > 150
+        yield
+        yield "city_roof"
+        L.go_to(w.way(x, z))
+        m = u.new_mech("saloon", "city", {})
+        m["at"] = [L.system, L.body, *L.up]
+        L.climb(m)
+        was = L.p
+        for _ in range(60):
+            L.step(1 / 30, move=(0.0, 1.0))
+        seen["drove"] = math.dist(was, L.p) > 15, L.mech is m
+        yield
+        yield "city_car"
+        L.get_off()
+        d = next(q for q in c.doors if q.what == "office")
+        j = L.board(L.desk(d))[0]
+        seen["job"] = L.accept(j), bool(game.goal_of(u.you.jobs[-1]))
+        yield
+        L.crime(1.0, sure=True)
+        yield
+        seen["wanted"] = L.heat > 0
+        L.hurt(1000, "somebody")
+        for _ in range(3):
+            yield
+        seen["woke"] = game.state, L.f["health"] > 0
+        yield
+        game.state = "play"
+        yield
+        again = type(u).from_dict(json.loads(json.dumps(game.to_dict())))
+        seen["kept"] = len(again.lodgings()), len(again.you.jobs)
+        yield from _set_out(g, "pilot", again)
+        for _ in range(5):
+            yield
+        seen["again"] = game.mode, game.land.city is not None and game.land.city.p.id == p.id
+
+    _pictures("upon_the_endless_sea.py", play, "endless_sea", 9000, size=(640, 360))
+    check("endless sea: a ship lands on a city's pad", seen["down"] == (True, True), seen)
+    check("endless sea: people and cars are about in it", seen["about"] == (True, True), seen)
+    check("endless sea: its shops are gone into", seen["shop"] == ("deck", True, True), seen)
+    check("endless sea: a save in there has you at the door", seen["saved"] == "foot", seen)
+    check("endless sea: and out again", seen["out"] == ("foot", True), seen)
+    check("endless sea: a flat up a megabuilding, rented", seen["flat"] == (True, True, 1), seen)
+    check("endless sea: its lift goes to the roof", seen["roof"] == ("foot", True), seen)
+    check("endless sea: a car drives", seen["drove"] == (True, True), seen)
+    check("endless sea: an office has work", seen["job"] == ("", True), seen)
+    check("endless sea: a crime is minded", seen["wanted"], seen)
+    check("endless sea: you wake in a hospital", seen["woke"] == ("read", True), seen)
+    check("endless sea: a city's things are kept", seen["kept"] == (1, 2) and seen["again"] == ("foot", True), seen)
+    for name in ("street", "map", "shop", "flat", "roof", "car"):
+        a = pngio.read_png(_endless_sea(f"city_{name}"))[:, :, :3].astype(float)
+        check(f"endless sea: city {name} drawn", a.std() > 6.0, a.std())
 
 
 def test_endless_sea_base_of_a_colossus():
@@ -11320,7 +11459,8 @@ def test_endless_sea_base_of_a_colossus():
     check("endless sea: a base is made of it", seen["begun"] == (True, [], 20.0), seen)
     check("endless sea: it builds vehicles and small ships", seen["makes"] == (True, True) and
           seen["made"] == (["tank"], 1), seen)
-    check("endless sea: your ships stand in its docks", seen["berths"] == [("pad", "shuttle"), ("pad dock", "corvette")],
+    check("endless sea: your ships stand in its docks", seen["berths"] ==
+          [("pad", "shuttle"), ("pad dock", "corvette")],
           seen)
     check("endless sea: it's on the assets page, and in the save", seen["listed"] and seen["kept"], seen)
     check("endless sea: a small ship lands on the pad that's free", seen["pads"], seen)

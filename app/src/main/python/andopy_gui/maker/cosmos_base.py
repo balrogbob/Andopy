@@ -75,8 +75,10 @@ class Footing:
         fallen = L.fallen_near() if L is not None and q is None else None
         if fallen or q is not None and q["kind"] == "colossus":
             big(f"The {(fallen or q)['name']}: here for good")
-            imgui.text_wrapped("It'll never leave this planet. But it can kneel where it is and be built onto: a dock for "
-                               "a ship of medium size, two pads for small ones, two shops, and works that make vehicles "
+            imgui.text_wrapped("It'll never leave this planet. But it can kneel where it is and be built"
+                               "onto: a dock for "
+                               "a ship of medium size, two pads for small ones, two shops, and works"
+                               "that make vehicles "
                                "and small ships.")
             why = L.may_settle()
             off(not why)

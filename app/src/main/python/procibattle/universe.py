@@ -31,8 +31,9 @@ import random
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 
-from . import (arcology, bailing, boarding, colossus, crew, deepspace as ds, designing, fleets, founding, genome,
-               genomeships, holdings, mechs, prototypes, realm, strongholds, workships)
+from . import (arcology, bailing, boarding, colossus, crew, deepspace as ds, designing, emporium, fleets, founding,
+               genome,
+               genomeships, holdings, lodgings, mechs, prototypes, realm, strongholds, workships)
 from .names import Names
 
 # what's bought and sold: name, usual price a tonne, and what sort of thing it is
@@ -179,7 +180,7 @@ MOST_SYSTEMS, MOST_WORLDS, MOST_STATIONS, MOST_TOWNS, MOST_MOONS = 40, 7, 8, 5, 
 # first. Links are pairs of systems with a gate between them.
 PLAN = {
     "systems": None, "links": [], "money": 6000, "ships": ["shuttle"], "ship": "Second Wind", "fit": {}, "cargo": {},
-    "pack": {}, "likes": {}, "wars": [], "politics": True, "danger": 1.0
+    "pack": {}, "likes": {}, "wars": [], "politics": True, "danger": 1.0, "cities": True
 }
 SYSTEM = {
     "name": "", "at": [0.0, 0.0], "owner": "league", "star": "", "danger": None, "worlds": None, "stations": None,
@@ -584,7 +585,8 @@ class You:
 
 class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                designing.Designers, prototypes.Provers, realm.Realms, holdings.Holdings, mechs.Machines,
-               genomeships.Lineage, workships.Workers, strongholds.Founded, arcology.Arcologies):
+               genomeships.Lineage, workships.Workers, strongholds.Founded, arcology.Arcologies, emporium.Emporia,
+               lodgings.Lodgings):
     """See the module doc. size: how many systems."""
     _watched = 0.0
 
@@ -637,6 +639,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         self._know(0)
         for _ in range(len(self.systems) * 9):
             self._crew()
+        if plan["cities"] and self.grows:
+            self._raise_cities()
         for _ in range(30):  # (so that there's traffic about from the start)
             self._agents(20.0)
             self.time += 20.0
@@ -1117,6 +1121,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                 self._watch(self._watched)
                 self._fleet_watch(self._watched)
                 self._prove(self._watched)
+                self._parcels_step()
+                self._lodgings_step()
                 self._holdings_step(self._watched)
                 self._docks_step(self._watched)
                 self._strongholds_step(self._watched)
@@ -2266,6 +2272,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
             u.you.designs = u.first_designs(u.you.ships[0].style if u.you.ships else "league")
         if d.get("v", 1) < 2:
             u._more_goods()
+        if "cities" not in u.you.more and u.grows and len(u.systems) >= 4:  # (from before there were any)
+            u._raise_cities()
         return u
 
     def _more_goods(self):

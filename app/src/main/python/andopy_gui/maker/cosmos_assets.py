@@ -98,6 +98,8 @@ class Assets:
         imgui.begin_child("one", (0, max(high - 4, 160 * k) if beside else max(high * 0.52, 140 * k)))
         self._one()
         imgui.separator()
+        if self.u.lodgings() and imgui.collapsing_header("Homes"):
+            self.homes_line()
         if imgui.collapsing_header("Have something built"):
             self._commission()
         if imgui.collapsing_header("New ships"):

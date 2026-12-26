@@ -25,11 +25,12 @@ import numpy as np
 
 from andopy_gui import awards, controls, hud, imgui, procgen, rumble, scene, talk, touch
 from andopy_gui.maker import cosmos_giant, cosmos_mech, cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view
-from andopy_gui.maker import cosmos_arc, cosmos_base, cosmos_radar, cosmos_work, texel_screen
+from andopy_gui.maker import cosmos_arc, cosmos_base, cosmos_city, cosmos_radar, cosmos_work, texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix
 from procibattle import deepspace as ds
 from procibattle import outland as O
-from procibattle import colossus, genomeships, mechs, prototypes, skirmish, strongholds, voices
+from procibattle import citycars, citylife, colossus, cybercity, genomeships, mechs, prototypes, skirmish, strongholds
+from procibattle import voices
 from procibattle.hifi.geo import place
 from procibattle.universe import GOODS
 
@@ -95,6 +96,10 @@ HELP = {
              ("T", "your ship fires"), ("E", "climb out"), ("Tab", "pages")),
     "car": (("W A S D", "drive"), ("Shift", "faster"), ("Space", "up, and away"), ("Left button", "laser"),
             ("E", "climb out"), ("V", "view"), ("Tab", "pages")),
+    "wheels": (("W A S D", "drive"), ("Shift", "faster"), ("Space", "brake"), ("E", "get out"), ("V", "view"),
+               ("Tab", "map")),
+    "hover": (("W A S D", "drive"), ("Shift", "faster"), ("Space", "climb"), ("E", "get out"), ("V", "view"),
+              ("Tab", "map")),
     "deck": (("W A S D", "walk"), ("E", "use"), ("Tab", "pages")),
     "suit": (("W A S D R C", "jets"), ("Mouse", "turn"), ("F", "go aboard, or call for help"))
 }
@@ -116,7 +121,7 @@ def far_words(m):
 
 
 class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosmos_work.Toil, cosmos_base.Footing,
-             cosmos_radar.Scope, cosmos_arc.Warden, cosmos_menu.Pages):
+             cosmos_radar.Scope, cosmos_arc.Warden, cosmos_city.Citizen, cosmos_menu.Pages):
     """See the module doc. goal: what's to be done, for a corner of the screen."""
     goal = ""
 
@@ -368,15 +373,17 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         """Where a town has you land: the way of a pad, from its planet's middle."""
         pads = [b for b in land.layout(p).places if b.kind.startswith("pad")]
         long = self.sc.ship.spec["long"]
+        city = citylife.reach(p) if cybercity.is_one(p) else 0.0
         if strongholds.is_one(p) and p.built >= 1.0:  # (whichever of its pads is free, and fits)
             b = land.free_berth(p, self.sc.ship.spec["size"])
             if b is not None:
                 return land.put_flat(p.way, *b.at)
             pads = []
-        if long > 120 or strongholds.is_one(p):  # (beside it, on the most level ground there is)
+        if long > (74 if city else 120) or strongholds.is_one(p):  # (beside it, on the most level ground there is)
             best = None
             for i in range(36):
                 a, r = i * 2.4, long * 0.55 + 130.0 + 70.0 * p.size + 14.0 * i + 70 * strongholds.is_one(p)
+                r = long * 0.6 + city + 14.0 * i if city else r
                 way = land.put_flat(p.way, math.cos(a) * r, math.sin(a) * r)
                 k = [land.high(land.put_flat(way, x * long * 0.4, y * long * 0.4)) for x, y in (
                     (0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))]
@@ -394,6 +401,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
     def _roof(self, land, p, way):
         """Whether a town's building is where your ship would stand."""
         r = self.sc.ship.spec["long"] * 0.3
+        if cybercity.is_one(p):
+            w = citylife.Here(p, land.R)
+            return not w.c.free(*w.xz(way), max(4.0, r))
         return any(
             math.dist(way, land.put_flat(p.way, *b.at)) * land.R < b.r * 0.6 + r for b in land.layout(p).places
             if not b.kind.startswith("pad"))
@@ -538,6 +548,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         """Through a building's door."""
         p = self.u.places[thing.more["town"]]
         i = thing.more["index"]
+        if cybercity.is_one(p):
+            up = 12 if thing.more.get("roof") else 0
+            return self._city_in(p, i, up, bool(up))
         b = self.land.layout(p).places[i]
         m = self.pic.store.house(b.kind, p.looks, b.seed)
         if m is None or m.interior is None:
@@ -557,6 +570,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
 
     def _outdoors(self):
         p, i = self.house
+        if self.door is not None:
+            return self._city_out()
         b = self.land.layout(p).places[i]
         a, off = math.radians(b.yaw), b.r * 0.72 + 2.6
         L = self.land
@@ -593,7 +608,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             return ""
         return "cutter" if self.acts.get("dig") else {
             "pistol": "pistol", "rifle": "rifle", "scatter": "rifle", "lance": "rifle"
-        }[self.land.f["gun"]]
+        }.get(self.land.f["gun"], "rifle")
 
     def clip(self):
         L = self.land
@@ -618,6 +633,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 return None  # (under its own glass)
             m = store.get(("aboard", c.kind, c.style), 0.5)
             return (m, matrix(self.sc.ship.q, mul(E, -1.0)) @ m.interior.frame) if m is not None else None
+        if self.door is not None:
+            m = self._city_model()
+            return (m, self.pic._seen(self._door_frame())) if m is not None and self.pic.on is not None else None
         if self.house:
             p, i = self.house
             b = self.land.layout(p).places[i]
@@ -651,6 +669,16 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         self.eye_at = b.above(b.outside(unit(eye)), size(eye) - self.land.R)
         return self.sc.space.look(self.sc.ship.at, self.eye_at), b.outside(ahead), b.outside(up)
 
+    def _behind(self, at, back):
+        """A camera's place, so far from what it follows: nearer if there's a wall, and never in the ground."""
+        L, far = self.land, size(back)
+        if L.city is not None:
+            k = L._city_hit(at, unit(back), far + 0.4) - 0.4
+            back = mul(back, max(0.12, min(1.0, k / far)))
+        p = add(at, back)
+        k = L.R + L.high(unit(p)) + 0.4
+        return mul(unit(p), k) if size(p) < k else p
+
     def eye(self):
         """(where the eye is in metres from your ship, the way it looks, the way up, the field of view)."""
         s, sc, fov = self.sc.ship, self.sc, 62.0
@@ -661,6 +689,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 tall = mechs.spec(L.mech["kind"], L.mech["who"]).tall
                 if self.view == "eyes":
                     eye = self.pic.mech_eye(self) or eye
+                elif L.mech["kind"] in citycars.CARS:
+                    k = 1.0 + 0.5 * (tall > 2)
+                    eye = self._behind(add(L.p, up, 1.4 * k), add(mul(aim, -6.6 * k - min(1.6, L.speed / 26)), up, 1.2))
                 elif L.mech["kind"] == "car":
                     p = add(add(L.p, up, 2.9), aim, -8.5 - 2.0 * min(1.0, L.speed / 70))
                     k = L.R + L._under_car(unit(p)) + 0.6
@@ -684,6 +715,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                         far += 0.1
                     p = add(a, way, far)
                     k = 0.0
+                elif L.city is not None:  # (nor through a wall)
+                    p, k = self._behind(eye, add(add(mul(aim, -back), up, 0.35), L.right(), 0.55)), 0.0
                 else:
                     p = add(add(add(eye, up, 0.35), aim, -back), L.right(), 0.55)
                     k = L.R + L.high(unit(p)) + 0.35
@@ -704,6 +737,10 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                     far -= 0.3
                 eye = eye - ahead * far + right * 0.35 + np.array([0.0, 0.22, 0.0])
             up = np.array([0.0, 1.0, 0.0])
+            if self.door is not None:
+                W = self._door_frame()
+                R = W[:3, :3]
+                return (*self._on_foot_eye(tuple(R @ eye + W[:3, 3]), tuple(R @ ahead), tuple(R @ up)), 70.0)
             if self.house:
                 p, i = self.house
                 L = self.land
@@ -1136,6 +1173,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         """Where a job wants you: ("place", id), ("body", system, number), ("way", ...) on foot, ("mover", id), or
         None."""
         u, g = self.u, j["goal"]
+        if j.get("legs") and j.get("city") in u.places:
+            return "place", j["city"]
         if j.get("ready"):
             return ("place", j["from"]) if j["from"] in u.places else None
         if j.get("mark"):
@@ -1227,6 +1266,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
     def _walk(self, dt):
         c, L = self.ctl, self.land
         self._fire_support()
+        self._map_key()
         if L.mech is not None:
             self._drive(dt)
             return
@@ -1262,6 +1302,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         a.update(move=(x, z), run=run, jump=c.down("space") or self.btn["c"].held, look=(dx, -dy), scan=c.tap("q") or
                  "e" in self.hits)
         self.near = self._to_use()
+        self._foresee(self.near)
         if (c.tap("e", "f") or "i" in self.hits):
             if L.riding:
                 L.get_off()
@@ -1420,6 +1461,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 self.stand()
             self.near = None
             return
+        self._map_key()
         busy = self._arc_hands()
         was = d.at
         d.walk((x, z), dt, run)
@@ -1473,6 +1515,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         if self.mode == "aboard":
             way = d.inn.way_out
             return "out" if self.parked and math.dist(d.at, way) < 2.2 else None
+        if self.door is not None:
+            return self._to_use_city()
         if self.house:
             r = next((r for r in d.inn.rooms if r.name == "out"), None)
             if r is not None and r.x0 - 0.5 < d.at[0] < r.x1 + 0.5 and r.z0 - 1.6 < d.at[1] < r.z1 + 1:
@@ -1488,7 +1532,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         return "ship" if math.hypot(at[0] - x, at[1] - z) < near else None
 
     def _use_inside(self, t):
-        if t is None or self._arc_use(t):
+        if t is None or self._city_use(t) or self._arc_use(t):
             return
         if t == "ship":
             self._dim(self._board, "Aboard")
@@ -1559,6 +1603,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             sc.step(dt)
             if self.deck is not None:
                 self._deck_goes(dt)
+                self._city_live(dt)
         else:
             hands = {k: a[k] for k in ("thrust", "turn", "boost", "fire", "missile", "beam", "scan") if k in a}
             if self.mode == "aboard":
@@ -1672,7 +1717,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         if self.mode == "foot" or self.house:
             if self.land.under is not None:
                 return self.land.under.name
-            near = next((q for q in self.land.towns if math.dist(q.way, self.land.up) * self.land.R < 600), None)
+            near = next((q for q in self.land.towns if math.dist(q.way, self.land.up) * self.land.R < max(
+                600.0, citylife.reach(q) + 60.0)), None)
             return near.name if near else self.land.info["name"]
         if p is not None:
             return p.name
@@ -1983,7 +2029,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         L, u, pic = self.land, self.u, self.pic
         for e in L.take():
             k = e[0]
-            if self._mech_event(e):
+            if self._city_event(e) or self._mech_event(e):
                 continue
             if k == "shot":
                 a, b, what = e[1], e[2], e[3]
@@ -2000,7 +2046,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                     pic.dirt.one(p, mul(unit(way), 90.0), c, 0.05, 0.09)
                 pic.dirt.burst(b, 6, 3.0, (1.0, 0.8, 0.5), 0.05, 0.35)
                 far = math.dist(a, L.p)
-                self.sound({"scatter": "gunshot", "lance": "plasma_bolt"}.get(what, "laser"), 0.3 / (1 + far / 30),
+                self.sound({"scatter": "gunshot", "lance": "plasma_bolt", "marksman": "gunshot"}.get(what, "laser"),
+                           0.3 / (1 + far / 30),
                            1.2 if what == "pistol" else 1.0)
                 if mine and e[4]:
                     pic.quiet["mob", e[4]] = pic.time + 0.12
@@ -2012,6 +2059,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 self.shake = 0.6
                 self.sound("hurt", 0.4)
                 rumble.pulse(0.15, 0.5)
+            elif k == "died" and L.city is not None:
+                self.building = None
             elif k == "died":
                 self.fade = 1.0
                 self.building = None
@@ -2229,6 +2278,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 kind = "suit" if self.sc.suited else "pod"
             if self.mech_on() is not None:
                 kind = "car" if self.mech_on()["kind"] == "car" else "mech"
+                if self.mech_on()["kind"] in citycars.CARS:
+                    kind = "hover" if self.mech_on()["kind"] in citycars.HOVER else "wheels"
             tips = "   ".join(f"{b}: {what}" for b, what in HELP[kind]
                               if kind != "mech" or self.can_mech(what))
             if self.ctl.pads.active:
@@ -2485,6 +2536,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
     def _hud_foot(self, dl, f, k):
         w, h, L = f.width, f.height, self.land
         self._hud_support(dl, f, k)
+        self._hud_city(dl, f, k)
         right, yy = w - 16 * k, h - 40 * k
         if L.mech is not None:
             self._hud_mech(dl, f, k)
@@ -2495,7 +2547,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             right, yy = self.btn["h"].rect()[0] - 10 * k, 14 * k
         storm, hard = L.weather()
         note = f"{storm} storm" if hard > 0.3 else ""
-        if L.sheltered and L.mech is None:
+        if L.sheltered and L.mech is None and L.city is None:
             note = "sheltered"
         elif L.cave is not None:
             note = "underground"
@@ -2531,6 +2583,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         elif t is not None:
             verb = {"door": "go in", "folk": "talk to", "ship": "board", "bed": "sleep", "skiff": "ride",
                     "mouth": "go down into", "fallen": "make a base of"}
+            if t != "ship" and t.more.get("roof"):
+                verb["door"] = "take"
             if t != "ship" and t.kind == "mech" and t.name.startswith("leave"):
                 self.prompt(dl, t.name[0].upper() + t.name[1:], k, DIM)
                 return
@@ -2558,7 +2612,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             "goods": "goods", "missions": "work", "ships": "ships and fittings", "crafting": "the bench",
             "healing": "the medic", "arms": "arms", "bar": "the bar"
         }
-        words = self._arc_words(t)
+        words = self._city_words(t) or self._arc_words(t)
         if words is not None:
             text = words
         elif t == "ship":

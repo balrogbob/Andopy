@@ -133,7 +133,7 @@ class Pages(Reign, Drafts, Assets):
         if u.realm or not u.may_declare():
             pages.append(("Realm", self.page_realm))
         pages.append(("Mechs", self.page_mechs))
-        pages += self._arc_pages() + self._base_pages()
+        pages = self._city_pages() + pages + self._arc_pages() + self._base_pages()
         pages += self._toil_pages()
         pages += [("Assets", self.page_assets), ("Fleet", self.page_fleet), ("Map", self.page_map),
                   ("Pack", self.page_pack), ("Log", self.page_log),
@@ -270,7 +270,7 @@ class Pages(Reign, Drafts, Assets):
             big(f"To be had at {here.name}")
             jobs = list(u.board(p)) if p is not None else []
             foot = []
-            town = here if getattr(here, "kind", "") in ("town", "homestead") else None
+            town = here if getattr(here, "kind", "") in ("town", "homestead", "desk") else None
             if town is not None and self.land is not None:
                 foot = self.land.board(town)
             if not jobs and not foot:

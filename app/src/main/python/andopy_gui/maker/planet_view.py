@@ -757,7 +757,7 @@ class PlanetView:
         if not todo:
             return 0
         todo.sort(key=lambda t: t[0])
-        proj = look.projection(near, min(far, (todo[-1][0] + todo[-1][1].radius) * self.scale * 1.05 + near * 2))
+        proj = look.projection(near, far)
         pics = _shared("pictures", _pictures)
         for which in ("ground", "sea"):
             some = todo if which == "ground" else [t for t in todo if t[1].sea is not None]
@@ -813,19 +813,20 @@ class PlanetView:
         low = self.under_clouds
         if low:
             self.clouds(look)
-        self.draw(look, self.SPLIT, 1e12)
+        far = self.SPLIT * 0.98, 4.0e8  # (the same for the ground and for what's on it, or they don't meet)
+        self.draw(look, *far)
         over = ball.over(look) if ball is not None else 0.0
         if over > 0.0:
             ball.draw(look, over, limb=False)
         if not low:
             self.clouds(look)
         if things is not None:
-            things(self.SPLIT * 0.98, 4.0e6)
-        for a, b in ((self.CLOSE, self.SPLIT), (near, self.CLOSE)):
+            things(*far)
+        for a, b in ((self.CLOSE * 0.98, self.SPLIT * 1.02), (near, self.CLOSE * 1.02)):
             g.glClear(g.GL_DEPTH_BUFFER_BIT)
-            self.draw(look, a, b * 1.02)
+            self.draw(look, a, b)
             if things is not None:
-                things(a * 0.98 if a == self.CLOSE else a, b)
+                things(a, b)
 
     def clouds(self, look):
         """The clouds, over the ground seen from above or behind it from below (draw them before it then)."""

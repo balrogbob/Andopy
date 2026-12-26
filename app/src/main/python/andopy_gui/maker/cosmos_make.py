@@ -102,6 +102,8 @@ def build(key):
         return stations.site(*a)
     if what.startswith("arc ") or what in ("arc", "furniture"):
         return arc(what, a)
+    if what.startswith("city") or what == "traffic":
+        return city(what, a)
     if what == "house":
         b = habitat.make(*a)
         b.inside()
@@ -124,6 +126,26 @@ def build(key):
     if what == "tool":
         return rooms.tool(*a)
     return afield.make(*a)  # ("afield", kind, style, seed)
+
+
+def city(what, a):
+    """What there is of a cyber city (procibattle.hifi.city, cityrooms and traffic)."""
+    from procibattle import cybercity
+    from procibattle.hifi import city as looks
+    from procibattle.hifi import cityrooms, traffic
+    if what == "traffic":  # (a car: its kind, colour and detail)
+        return traffic.make(*a)
+    if what == "city rooms":  # (what for, whose, seed, which floor, a home's walls and floor)
+        return cityrooms.inside(a[0], a[1], a[2], 1.0, a[3], a[4])
+    if what in ("city", "city without"):  # a block: its kind, variant, and detail or the part that's left out
+        s = looks.block(*a) if what == "city" else looks.block(*a[:2], 0.5, a[2])
+        s.parts = {}
+        return s
+    plan = cybercity.plan(*a[:2])  # what's further off, all in one, and as round as the planet is (its radius)
+    s = Packed(looks.quarter(plan, *a[2:4]) if what == "city far" else looks.avenues(plan))
+    p = s.a["pos"]
+    p[:, 1] -= (p[:, 0]**2 + p[:, 2]**2) / (2.0 * a[-1])
+    return s
 
 
 def arc(what, a):

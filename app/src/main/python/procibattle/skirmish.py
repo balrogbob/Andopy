@@ -22,6 +22,7 @@ import random
 from dataclasses import dataclass, field
 
 from . import arcology
+from . import citylife, cybercity
 from . import bailing, boarding, colossus, crew, deepspace as ds, drones, fleets, founding, genome, genomeships
 from . import holdings, prototypes, radar, storming, workships
 from .universe import DRONES, FACTIONS, GOODS, SHIPS
@@ -700,12 +701,46 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         if s.body is not None and s.height < 150000 and self.ground is not None and not s.body.star:
             s.below, normal = self.ground(s.body, s.body.inside(s.n))
             if s.height < s.below + 4000:
+                self._towers()
                 self._down(s.below, normal)
+            else:
+                self._over = None
         elif s.body is not None and s.height < (s.body.small * 0.15 if s.body.star else 0.0):
             self.hurt_you(dt * s.spec["hull"] * 0.3, shield=False)
             if s.height < 0:
                 s.at = s.body.above(s.n, 10.0)
                 s.vel = mul(s.n, 100.0)
+
+    _over = None  # the city you're flying in, and where in it you were
+
+    def _towers(self):
+        """In a city, buildings are hard: a ship that meets one is thrown back; an autopilot climbs."""
+        s = self.ship
+        p = next((p for p in self.near if cybercity.is_one(p) and self.space.bodies[p.body + 1] is s.body and
+                  size(self.rel(p.at)) < 9000.0), None) if not (s.landed or self.docked) else None
+        if p is None:
+            self._over = None
+            return
+        w = self._over[0] if self._over and self._over[0].p is p else citylife.Here(p, s.body.true)
+        now = w.inn(mul(tuple(map(float, s.body.inside(s.n))), s.body.true + s.height))
+        was = self._over[1] if self._over and self._over[0] is w else None
+        self._over = w, now
+        if was is None or now[1] > cybercity.TALLEST or was == now or not w.c.free(was[0], was[2], 0.1, was[1]):
+            return
+        way, r = unit(sub(now, was)), s.spec["long"] * WIDE[s.spec["size"]]
+        if w.c.hit(was, add(now, way, r)) is None:
+            return
+        self._over = w, was
+        fast = size(s.vel)
+        s.at = s.body.above(s.body.outside(unit(w.out(*was))), was[1] + w.high)
+        s.stride = 0.0
+        if self.auto:
+            s.vel = mul(s.n, 45.0)
+            return
+        s.vel = mul(s.vel, -0.35)
+        if fast > 25:
+            self.hurt_you((fast - 20) * s.spec["mass"]**0.5 * 1.2)
+        self.events.append(("bump", fast))
 
     def _down(self, high, normal):
         """Near the ground: landing, and towns."""

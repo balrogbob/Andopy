@@ -703,11 +703,12 @@ def deck_frame(level=0):
 class Decks(Interior):
     """An Interior whose rooms called "home" are painted as whoever lives there likes."""
     home = None
+    deep = True  # (with no windows of its own)
 
     def _shell(self, r):
         from .. import homes
         # (these are deep inside: they look out by cameras)
-        self.screens = r.name.startswith("home") or r.name == "command"
+        self.screens = self.deep and (r.name.startswith("home") or r.name == "command")
         if r.kind != "home" or not self.home:
             return super()._shell(r)
         keep = self.kit

@@ -967,6 +967,13 @@ ships, kinds `"colossus"` and its carrier `"bearer"`; `game.helm.let_fall(ship)`
 `game.u.strongholds()` are theirs, and `game.u.make_there(p, "tank")` has one build a vehicle or a small ship. Genome Corp's
 hidden mech: `game.u.vault_at()`, `game.u.vault_lines()`; `game.u.you.more["genome"] = {"on": False}` leaves it out.
 
+Cyber cities (`procibattle.cybercity`): `game.u.cities()` are the places that are one. While the player's in one,
+`land.city` says where (`land.city.inn(land.p)` is x, y, z in its streets, `land.go_to(land.city.way(x, z))` takes them
+somewhere) and `land.city.c` is its plan (`.doors`, `.cells`). `game.door` is the door they're behind, or None.
+`land.crime(0.5, sure=True)` sets the police on them, `land.heat` is how much they're wanted, `land.contacts()` and
+`land.talk_to("doctor")` are the people with stories, `game.u.rent_home(game.u.lodging(p, door, level))` gives them a
+home, `game.u.purchase(("fit", "engine"), p)` buys as a shop does and `game.u.parcels` is what's been sent on.
+
 Genome Corp's station (`procibattle.arcology`, kind `"genome"`) is put together on the Station page:
 `game.u.karyon()` is the one that's adrift, once found, `game.u.raise_module(p, "turret", (3, 0, 1), turn=2)` builds onto
 one of yours, `game.u.leap(p, system)` takes it elsewhere, and `game.u.you.more["genome_plans"] = 1` lets the player build

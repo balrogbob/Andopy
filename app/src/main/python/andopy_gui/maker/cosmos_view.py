@@ -22,11 +22,13 @@ from andopy_gui import gl
 from andopy_gui.gl import gles as g
 from andopy_gui.maker import cosmos_arc, cosmos_art, hifi_view, planet_view, texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix, turn_y
+from andopy_gui.maker.cosmos_city import CITY, Skyline
 from andopy_gui.maker.cosmos_giant import Giantry
 from andopy_gui.maker.cosmos_mech import Machinery
 from andopy_gui.maker.cosmos_base import Standing
 from andopy_gui.maker.cosmos_work import Racks
 from procibattle import deepspace as ds
+from procibattle import citycars, cybercity
 from procibattle import arcology, bailing, colossus, genomeships, holdings, outland, skirmish, space, underground
 from procibattle.hifi.geo import place, pointing
 from procibattle.deepspace import spec_of
@@ -131,7 +133,7 @@ class Sparks:
         return out
 
 
-class Picture(Machinery, Giantry, Racks, Standing, cosmos_arc.Arcology):
+class Picture(Machinery, Giantry, Racks, Standing, Skyline, cosmos_arc.Arcology):
     """See the module doc. detail: 1 for a PC, less for something slower."""
 
     def __init__(self, detail=1.0, store=None):
@@ -199,12 +201,18 @@ class Picture(Machinery, Giantry, Racks, Standing, cosmos_arc.Arcology):
         if land is None:
             return keys
         for p in land.towns:
-            if math.dist(p.way, land.up) * land.R < 1500:
+            if cybercity.is_one(p):
+                if math.dist(p.way, land.up) * land.R < CITY:
+                    keys += self._city_keys(land, p)
+            elif math.dist(p.way, land.up) * land.R < 1500:
                 keys += [("house", b.kind, p.looks, b.seed, 1.0) for b in land.layout(p).places]
         keys += [("person", m.look["people"], m.look["role"], m.seed % 9, 0.2) for m in land.mobs.values()
                  if m.look and "people" in m.look]
-        keys += [("mech", m.look["mech"], m.look["who"], 1, 0.2) for m in land.mobs.values() if m.kind == "mech"]
-        if land.mech is not None:
+        keys += [("mech", m.look["mech"], m.look["who"], 1, 0.2) for m in land.mobs.values()
+                 if m.kind == "mech" and m.look["mech"] not in citycars.CARS]
+        if land.mech is not None and land.mech["kind"] in citycars.CARS:
+            keys.append(("traffic", land.mech["kind"], land.mech.get("paint", 0) % 8, 1.0))
+        elif land.mech is not None:
             keys.append(("mech", land.mech["kind"], land.mech["who"], 1, 1.0))
         return keys
 
@@ -1152,6 +1160,8 @@ class Picture(Machinery, Giantry, Racks, Standing, cosmos_arc.Arcology):
 
     def _town(self, game, p, P, dark):
         land, style = game.land, p.looks
+        if cybercity.is_one(p):
+            return self._city(game, p, dark)
         far = float(np.linalg.norm(P[:3, 3]))
         self._berthed(game, p, P, far)
         for i, b in enumerate(land.layout(p).places):
@@ -1344,7 +1354,8 @@ class Picture(Machinery, Giantry, Racks, Standing, cosmos_arc.Arcology):
             M[:3, :3] *= 1.15
         clip = "down" if m.mode == "down" else m.clip
         self.person(look, M, clip, m.down if clip == "down" else self.time + m.seed, far, m.speed or None,
-                    tool="rifle" if m.kind in ("raider", "warden") else None, burn=burn)
+                    tool="rifle" if m.kind in ("raider", "warden") or m.kind in (
+                        "ganger", "police") and m.mode in ("fight", "down") else None, burn=burn)
 
     def _you(self, game, land, stand):
         """Yourself, or what's in your hands."""
@@ -1462,6 +1473,8 @@ class Picture(Machinery, Giantry, Racks, Standing, cosmos_arc.Arcology):
             self.person(dict(people=f.people, role=f.role, seed=f.seed), B @ turn_y(f.yaw, (f.at[0], f.y, f.at[1])),
                         clip, t, far, f.speed or None, look, tool)
         self._arc_home(game, B, eye)
+        if game.house:
+            self._city_home(game, B)
         d = game.deck
         if game.view != "eyes":
             clip = "run" if d.speed > 3.5 else "walk" if d.speed > 0.4 else "idle"

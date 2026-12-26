@@ -29,6 +29,7 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
+from . import citylife, citywork, cybercity
 from . import deepspace as ds
 from . import genome
 from . import landing as L
@@ -69,8 +70,13 @@ GEAR_COST = [(400, {"metal": 4, "fibre": 6}), (1100, {"metal": 8, "circuit": 1})
              (6000, {"metal": 24, "circuit": 6, "relic": 1})]
 GUNS = {  # damage, shots a second, how far, spread, cells a shot, pellets, price
     "pistol": (17, 3.6, 90, 0.010, 1, 1, 0), "rifle": (15, 9.0, 220, 0.013, 1, 1, 1400),
-    "scatter": (11, 1.4, 40, 0.060, 4, 8, 1800), "lance": (130, 0.8, 500, 0.001, 8, 1, 4200)
+    "scatter": (11, 1.4, 40, 0.060, 4, 8, 1800), "lance": (130, 0.8, 500, 0.001, 8, 1, 4200),
+    "needler": (9, 16.0, 110, 0.024, 1, 1, 2600), "marksman": (64, 1.5, 420, 0.002, 3, 1, 3600),
+    "thumper": (90, 0.9, 150, 0.010, 10, 1, 7800)  # (what it throws bursts: BURST metres wide)
 }
+GUN_NAMES = {"pistol": "Pistol", "rifle": "Rifle", "scatter": "Scatter gun", "lance": "Lance", "needler": "Needler",
+             "marksman": "Marksman's rifle", "thumper": "Thumper"}
+BURST = 5.0
 SKIFF = 2600
 PIECES = {  # a base's: name, what it takes. They stand on a grid of 4 m, 3.2 m a floor
     "floor": ("Floor", {"stone": 6}), "wall": ("Wall", {"stone": 5}), "window": ("Window", {"stone": 3, "glass": 1}),
@@ -357,7 +363,7 @@ def species_of(u, system, body):
     return out
 
 
-class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds):
+class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fixers, citylife.Townsfolk):
     """See the module doc. at: where you stand: a town, or a direction from the planet's middle (its own axes)."""
 
     def __init__(self, u, body, at=None, ground=None, system=None):
@@ -378,6 +384,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds):
         self.calm, self.wait, self.kick, self.scan_t, self.dig_t, self.slow = 9.0, 0.0, 0.0, 0.0, 0.0, 0.0
         self.sheltered, self.walls, self.beam, self.clip, self.speed, self.dead = False, None, None, "idle", 0.0, False
         self.town_layouts, self.town_mobs, self.jetting = {}, {}, False
+        self._city_start()
         self._mech_start()
         self._barrage_start()
         for b in self.bases():
@@ -385,6 +392,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds):
         self._dig_all()
         at = getattr(at, "way", None) or (at if at is not None else self._start())
         d = tuple(map(float, worldground.unit(at)))
+        self._find_city(d)
         self.p, self.up = mul(d, self.R + self.high(d)), d
         self.ahead = self._flat(tuple(worldground.north(np.array(d))))
         self._around()
@@ -446,13 +454,13 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds):
         x, y = (x - i) * 16, (y - j) * 16
         i, j = min(16, int(x)), min(16, int(y))
         x, y = x - i, y - j
-        low -= self._on_pad(d)
+        low -= self._on_pad(d) if self.city is None else self._street(d)
         return (t[j][i] * (1 - x) + t[j][i + 1] * x) * (1 - y) + (t[j + 1][i] * (1 - x) + t[j + 1][i + 1] * x) * y - low
 
     def _on_pad(self, d):
         """How far a town's landing pad stands out of the ground there."""
         for p in self.towns:
-            if p.id in self.town_layouts and math.dist(p.way, d) * self.R < 400:
+            if p.id in self.town_layouts and math.dist(p.way, d) * self.R < 400 and not cybercity.is_one(p):
                 for b in self.town_layouts[p.id].places:
                     if b.kind.startswith("pad") and math.dist(self.put_flat(p.way, *b.at), d) * self.R < b.r - 1.5:
                         return strongholds.PAD
@@ -539,6 +547,8 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds):
             for m in [m for m in self.mobs.values() if m.mode == "down" and m.down > 40]:
                 del self.mobs[m.id]
             return
+        self._find_city()
+        self._city_about()
         self._mechs_about()
         self._fallen_about()
         self._find_vault()
@@ -556,7 +566,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds):
             keep.add(c)
             if c not in self.cells:
                 self.cells[c] = self._nodes_of(k)
-        if not self.towns or min(math.acos(min(1.0, dot(self.up, p.way))) for p in self.towns) * self.R > 500:
+        if all(math.acos(min(1.0, dot(self.up, p.way))) * self.R > 460 + 0.5 * citylife.reach(p) for p in self.towns):
             for k in self._keys(CELL_HERD):
                 c = ("h", *k)
                 keep.add(c)
@@ -589,6 +599,9 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds):
                 if s.kind == "homestead":
                     u.note("visit", s.key)
         for p in self.towns:
+            if cybercity.is_one(p):
+                self._visit_city(p)
+                continue
             q = mul(p.way, self.R +
                     self.high(p.way)) if math.acos(min(1.0, dot(self.up, p.way))) * self.R < 900 else None
             if q is not None and strongholds.is_one(p):
@@ -776,6 +789,9 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds):
                         self.mobs.pop(i, None)
                     self.things = {k: t for k, t in self.things.items() if t.more.get("town") != p.id}
                 self.town_layouts[p.id] = habitat.stronghold(p.looks, p.seed, done)
+        elif cybercity.is_one(p):
+            if p.id not in self.town_layouts:
+                self.town_layouts[p.id] = citylife.Layout(cybercity.plan(p.seed, p.has["city"]["km2"]), p.looks)
         elif p.id not in self.town_layouts:
             self.town_layouts[p.id] = habitat.town(p.looks, p.seed, p.size)
         return self.town_layouts[p.id]
@@ -825,6 +841,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds):
         self._wear(dt)
         self._act(dt, fire, dig, scan)
         self._mobs(dt)
+        self._city_step(dt)
         self._barrage(dt)
         if self.shells:
             self._fly_shells(dt)
@@ -947,9 +964,11 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds):
                 if not self.walls(add(p, s), r):
                     return s
             return ZERO
+        if self.city is not None:
+            step = self._city_clear(p, step, r)
         q = add(p, step)
         for t in self.towns:
-            if t.id in self.town_mobs:
+            if t.id in self.town_mobs and not cybercity.is_one(t):
                 for b in self.town_layouts[t.id].places:
                     if b.kind.startswith("pad"):
                         continue
@@ -1012,7 +1031,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds):
         if ship and ship[0] == self.system and ship[1] == self.body and math.dist(ship[2:], self.up) * self.R < 14:
             return True
         for p in self.towns:
-            if math.dist(p.way, self.up) * self.R < 40 + 45 * p.size:
+            if math.dist(p.way, self.up) * self.R < citylife.reach(p):
                 return True
         for s in self.sites.values():
             if s.kind == "homestead" and math.dist(s.p, self.p) < 34:
@@ -1064,8 +1083,10 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds):
             if n:
                 spend(u, {g: n})
         self.events.append(("died", by))
-        bed = f["bed"]
-        if bed and bed[0] == self.system and bed[1] == self.body:
+        bed, woke = f["bed"], self._city_dies(by)
+        if woke is not None:
+            d = woke
+        elif bed and bed[0] == self.system and bed[1] == self.body:
             d = tuple(bed[2:])
         elif self.towns:
             d = min(self.towns, key=lambda p: math.dist(p.way, self.up)).way
@@ -1080,6 +1101,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds):
     def go_to(self, d):
         """You're somewhere else on the planet."""
         d = unit(tuple(map(float, d)))
+        self._find_city(d)
         self.cave = self.under = self.look_from = None
         if self.mech is not None:
             self._leave_mech()
@@ -1150,12 +1172,19 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds):
             else:
                 self.wait = 1.0 / rate
                 spend(u, {"cell": cells})
+                self._startle_city()
                 hurt *= (1 + 0.25 * gear.get("gun", 0)) * (mechs.ARMOUR["gun"] if self.armoured else 1.0)
                 for _ in range(pellets):
                     r = self.rng
                     way = unit(
                         add(aim, (r.gauss(0, 1), r.gauss(0, 1), r.gauss(0, 1)),
                             spread * (1.6 if self.speed > 4 else 1.0)))
+                    if f["gun"] == "thumper":  # (it's thrown, and bursts)
+                        a = add(eye, way, 0.8)
+                        self.shells.append(mechs.Shell(a, mul(way, 75.0), "cannon", hurt, BURST, "you", 0, 4.0,
+                                                       heavy=9.0))
+                        self.events.append(("shot", eye, add(eye, way, 3.0), f["gun"], 0))
+                        continue
                     m, d = self.ray(eye, way, far)
                     self.events.append(("shot", eye, add(eye, way, d), f["gun"], m.id if m else 0))
                     if m is not None:
@@ -1201,6 +1230,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds):
     def over(self, d):
         """You're above a direction, in a ship: what's down there is made real (towns' people, landmarks)."""
         self.up, self.vel = unit(d), ZERO
+        self._find_city(self.up)
         self.p = mul(self.up, self.R + self.high(self.up))
         self.ahead = self._flat(self.ahead)
         self._around()
@@ -1215,6 +1245,8 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds):
             if self.cave is None and size(q) < self.R + self.high(u):
                 stop = d
                 break
+        if self.city is not None and self.cave is None:
+            stop = self._city_hit(a, way, stop)
         if self.cave is not None:
             rock = (i * 0.6 for i in range(1, 170) if self.cave.air(*self.in_cave(add(a, way, i * 0.6))) <= 0)
             stop = min(far, next(rock, far))
@@ -1257,10 +1289,14 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds):
             owner = town.owner if town else self.sites[m.site].owner if m.site in self.sites else ""
             if owner and not others:
                 u.liked(owner, -0.02)
+                if m.look.get("street"):
+                    self.crime(1.0, m.p)
             m.health = max(m.health, 10.0)
             m.mode, m.t = "flee", 8.0
             return
-        if m.kind in ("raider", "warden") and m.mode != "fight":
+        if m.kind == "police" and not others:
+            self.crime(1.2, m.p, True)
+        if m.kind in ("raider", "warden", "ganger") and m.mode != "fight":
             self.events.append(("alarm", m.id))
         for o in self.mobs.values():
             if o is m or o.herd and o.herd == m.herd or m.site and o.site == m.site:
@@ -1292,6 +1328,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds):
                 self._get("scrap", r.randrange(1, 5))
             if r.random() < 0.18 or m.kind == "warden":
                 self._get("circuit", 1)
+            self._city_fell(m)
             if m.kind == "raider":
                 u.you.money += 60
                 u.note("raider", self.key)
@@ -1370,6 +1407,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds):
             return None
         best, eye, aim = None, self.eye(), self.aim()
         things = list(self.things.values()) + self._beasts_near() + self._mechs_near() + self._works_near() + \
+            self._city_near() + \
             self._fallen_thing()
         k = self.f["skiff"]
         if self.cave is None and k and k["on"] == self.key and not self.riding:
@@ -1399,6 +1437,10 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds):
             return self._use_beast(t)
         if t.kind == "mech":
             return self._use_mech(t)
+        if t.kind == "auto":
+            return self._use_auto(t)
+        if t.kind == "leg":
+            return self._use_leg(t)
         if t.kind == "drill":
             return self._empty_drill(t)
         if t.kind == "mouth":
@@ -1476,6 +1518,8 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds):
     def board(self, giver):
         """The errands to be had from a town (its Place) or a homestead (its Site): new ones now and then."""
         u = self.u
+        if isinstance(giver, citywork.Desk):
+            return self._desk_board(giver)
         key = giver.id if hasattr(giver, "id") else giver.key
         owner = giver.owner or "league"
         turn = int(u.time // 900)
@@ -1620,7 +1664,8 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds):
                 continue
             m.t -= dt
             m.wait -= dt
-            {"beast": self._be_beast, "folk": self._be_folk, "mech": self._be_mech}.get(m.kind, self._be_foe)(m, dt, d)
+            {"beast": self._be_beast, "folk": self._be_folk, "mech": self._be_mech, "ganger": self._be_ganger,
+             "police": self._be_police}.get(m.kind, self._be_foe)(m, dt, d)
         # nobody stands in anybody
         near = [m for m in self.mobs.values() if m.mode != "down" and
                 math.dist(m.p, self.p) < (300 if m.kind == "mech" else 40)]
@@ -1656,6 +1701,8 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds):
                 return far
             m.p, m.speed = mul(d, self.R + h), s
             return far
+        if self.city is not None and not m.lift:
+            d = unit(add(m.p, self._city_clear(m.p, mul(m.way, s * dt), 0.35)))
         h = self.high(d)
         if self.sea and h < -0.4 and not m.lift:
             m.speed, m.t = 0.0, 0.0  # (not into the sea)
@@ -1743,22 +1790,22 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds):
         if d > 130:
             m.mode, m.goal = "idle", m.home
             return
-        far = 95.0 if m.kind == "raider" else 60.0
+        far = 95.0 if m.kind != "warden" else 60.0
         if m.t <= 0:  # somewhere else to shoot from
             m.t = r.uniform(1.6, 3.6)
-            a, q = r.uniform(-1.0, 1.0), r.uniform(12, 30) if m.kind == "raider" else r.uniform(4, 12)
+            a, q = r.uniform(-1.0, 1.0), r.uniform(12, 30) if m.kind != "warden" else r.uniform(4, 12)
             up = unit(self.p)
             back = unit(sub(m.p, self.p), self.ahead)
             side = cross(up, back)
             q = add(self.p, add(mul(back, math.cos(a)), side, math.sin(a)), q)
             m.goal = mul(unit(q), self.R + self.high(unit(q)))
-        if self._walk(m, m.goal or m.home, 4.6 if m.kind == "raider" else 3.0, dt) > 1.0:
+        if self._walk(m, m.goal or m.home, 4.6 if m.kind != "warden" else 3.0, dt) > 1.0:
             m.clip = "run"
         else:
             m.clip, m.speed = "aim", 0.0
             self._face_you(m, dt)
         if m.wait <= 0 and d < far:
-            m.wait = r.uniform(0.35, 0.9) if m.kind == "raider" else r.uniform(1.0, 1.7)
+            m.wait = r.uniform(0.35, 0.9) if m.kind != "warden" else r.uniform(1.0, 1.7)
             a, b = add(m.p, unit(m.p), 1.4), add(self.p, self.up, 1.1)
             if self.hidden(a, b):
                 return
@@ -1768,7 +1815,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds):
             self.events.append(("shot", a, b if hit else miss, m.kind, -1 if hit else 0))
             self._face_you(m, 1.0)
             if hit:
-                self.hurt(5.0 if m.kind == "raider" else 15.0, m.name)
+                self.hurt(5.0 if m.kind != "warden" else 15.0, m.name)
 
     def hidden(self, a, b):
         """Whether the ground (or your base's walls) is in the way from a to b."""
@@ -1781,6 +1828,8 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds):
                 return True
         if self.works and self._walled(a, b):
             return True
+        if self.city is not None and self.city.c.hit(self.city.inn(a), self.city.inn(b)) is not None:
+            return True
         for base in self.bases():
             if math.dist(self.p, self.base_at(base)) < 90:
                 p, q = self.in_base(base, a), self.in_base(base, b)
@@ -1790,6 +1839,9 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds):
         return self.walls is not None and any(self.walls(add(a, sub(b, a), i / 16), 0.1) for i in range(1, 16))
 
     def _be_folk(self, m, dt, d):
+        (self._be_citizen if m.look.get("street") else self._stroll)(m, dt, d)
+
+    def _stroll(self, m, dt, d):
         r = self.rng
         if m.mode == "flee":
             if m.t <= 0:
@@ -2017,6 +2069,8 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds):
 
     def _floor(self, p):
         """How high (from the planet's middle) what you stand on in a base is, or None."""
+        if self.city is not None and (h := self._city_floor(p)) is not None:
+            return h
         for b in self.bases():
             x, y, z = self.in_base(b, p)
             if abs(x) > REACH or abs(z) > REACH:
@@ -2132,7 +2186,8 @@ def site_in(land, k):
             wet = land.sea and float(land.ground.height(np.array([d]))[0]) < 4.0
             if not wet:
                 break
-        towns = any(math.dist(p.way, d) * land.R < 600 for p in land.towns)
+        towns = any(math.dist(p.way, d) * land.R < (600 if not cybercity.is_one(p) else citylife.reach(p) + 260)
+                    for p in land.towns)
         if not wet and not towns:
             key = f"{land.key}/s{'.'.join(map(str, k))}"
             owner = owner or r.choice(["league", "combine"])
@@ -2191,7 +2246,8 @@ def make_ground(u, system, body):
             if strongholds.is_one(p):
                 p.has["high"] = g.flat(np.array(p.way), strongholds.FLAT, strongholds.BLEND, p.has["high"] or None)
             else:
-                p.has["high"] = g.flat(np.array(p.way), radius={1: 80, 2: 110, 3: 150, 4: 190}[p.size], blend=160)
+                p.has["high"] = g.flat(np.array(p.way), citylife.reach(p) + 40.0, 600.0) if cybercity.is_one(p) else \
+                    g.flat(np.array(p.way), radius={1: 80, 2: 110, 3: 150, 4: 190}[p.size], blend=160)
             p.at = add(b["at"], p.way, b["true"] / ds.SHRINK + p.has["high"])
     return g
 

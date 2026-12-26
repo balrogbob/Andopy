@@ -14,6 +14,7 @@ from procibattle import arcology as A
 from procibattle import deepspace as ds
 from procibattle import homes
 from procibattle.hifi import arcology as looks
+from procibattle.hifi import cityrooms
 from procibattle.hifi.geo import place, pointing
 from procibattle.hifi.rooms import Spot
 from procibattle.universe import FACTIONS, GOODS
@@ -267,7 +268,7 @@ class Warden:
         """Each frame on one of its decks: a module's finished, and there's more of it."""
         p = self.arc_here()
         if p is None:
-            self.placing = None
+            self.placing = self.placing if self.home_here() is not None else None
             return
         m, d = self._arc_floor(p, self.arc_level), self.deck
         if m is None or d.inn is m.interior:
@@ -281,11 +282,18 @@ class Warden:
     # ------------------------------------------------------------------ what's to be done there
     def _arc_near(self):
         """For _to_use_inside: "home" in your own apartment, or None."""
-        p = self.arc_here()
-        if p is None or p.owner != "you" or self.arc_level:
-            return None
+        home, rooms, _ = self._home_at()
         x, z = self.deck.at
-        return "home" if any(a <= x <= c and b <= z <= e for a, b, c, e in looks.home_rooms()) else None
+        return "home" if home is not None and any(a <= x <= c and b <= z <= e for a, b, c, e in rooms) else None
+
+    def _home_at(self):
+        """(the home that's yours where you are, or None; its rooms; what's to be kept clear there)."""
+        if self.home_here() is not None:  # (in a city)
+            what = self.door.what
+            return self.home_here(), cityrooms.home_rooms(what, self.level), cityrooms.home_clear(what, self.level)
+        p = self.arc_here()
+        yours = p is not None and p.owner == "you" and not self.arc_level
+        return p.has["home"] if yours else None, looks.home_rooms(), looks.home_clear()
 
     def _arc_words(self, t):
         """What's by you, for the prompt, or None if it's none of this."""
@@ -297,7 +305,8 @@ class Warden:
         if what == "lift":
             return "take the turbolift"
         if getattr(t, "kind", "") == "console" and (what in MACHINES or getattr(t, "room", "") == "command"):
-            return f"look at the {A.MODULES[what]['name'].lower()}" if what in MACHINES else "see how the station's doing"
+            return (f"look at the {A.MODULES[what]['name'].lower()}" if what in MACHINES
+                    else "see how the station's doing")
         return None
 
     def _arc_use(self, t):
@@ -340,16 +349,15 @@ class Warden:
     # ------------------------------------------------------------------ furniture
     def arc_aimed(self):
         """((x, z, turn) where what's in your hands would go, why it can't or "")."""
-        d, q, p = self.deck, self.placing, self.arc_here()
+        d, q, (home, rooms, clear) = self.deck, self.placing, self._home_at()
         far = max(0.9, min(6.0, 1.66 / max(0.2, math.tan(max(0.05, -d.pitch))))) if d.pitch < -0.05 else 3.2
         if q["kind"] in homes.HUNG:
             far = 4.5
         at = d.at[0] + math.sin(d.yaw) * far, d.at[1] + math.cos(d.yaw) * far
-        rooms = looks.home_rooms()
         r = next((r for r in rooms if r[0] <= d.at[0] <= r[2] and r[1] <= d.at[1] <= r[3]), rooms[0])
         at = max(r[0] + 0.01, min(r[2] - 0.01, at[0])), max(r[1] + 0.01, min(r[3] - 0.01, at[1]))
         x, z, turn = homes.snap(q["kind"], rooms, at, q["turn"])
-        why = homes.fits(p.has["home"], rooms, q["kind"], (x, z), turn, looks.home_clear(), q["i"])
+        why = homes.fits(home, rooms, q["kind"], (x, z), turn, clear, q["i"])
         if not why and q["kind"] not in homes.FLAT and q["kind"] not in homes.HUNG:
             w, e = homes._sides(q["kind"], turn)
             if abs(d.at[0] - x) < w + 0.3 and abs(d.at[1] - z) < e + 0.3:
@@ -358,15 +366,15 @@ class Warden:
 
     def carry(self, kind, colour=0, i=None):
         """Furniture to be put somewhere: new, or (i) what's there already."""
-        t = self.arc_here().has["home"]["things"][i] if i is not None else None
+        t = self._home_at()[0]["things"][i] if i is not None else None
         self.placing = {"kind": kind, "colour": colour, "i": i, "turn": t[3] if t else 0.0}
         self.shut()
 
     def put_down(self):
         """Where you're looking. Whether it's there."""
-        p, q = self.arc_here(), self.placing
+        q = self.placing
         (x, z, turn), why = self.arc_aimed()
-        home, rooms, clear = p.has["home"], looks.home_rooms(), looks.home_clear()
+        home, rooms, clear = self._home_at()
         price = 0 if q["i"] is not None else homes.price(q["kind"])
         if not why and price > self.u.you.money:
             why = "You can't pay for that"
@@ -413,9 +421,12 @@ class Warden:
                                                                                       'VIEW')}: never mind", why
 
     def page_home(self, f):
+        self._home_things(self.arc_here().has["home"])
+
+    def _home_things(self, home):
+        """What there is to do to a home of yours: its paint, and what's in it."""
         from andopy_gui.maker.cosmos_menu import big, credits, off
-        p = self.arc_here()
-        home, money = p.has["home"], self.u.you.money
+        money = self.u.you.money
         g = self._arc_state()
         for label, key, some in (("Walls", "wall", homes.WALLS), ("Floor", "floor", homes.FLOORS)):
             imgui.set_next_item_width(200 * max(1.0, imgui.get_font_size() / 13.0))
@@ -765,7 +776,8 @@ class Warden:
             return
         big(f"{p.name}, adrift in {u.systems[p.system].name}")
         imgui.text_wrapped("A construction ship can put her right (Build, when you're by her): she'd do three quarters "
-                           "of what she was made for, and never leave. Or a yard of yours can take her to pieces to see "
+                           "of what she was made for, and never leave. Or a yard of yours can take her to"
+                            "pieces to see "
                            "how it's done, and then you can build new ones.")
         if imgui.button("Set a course###karyon"):
             self.set_course(("place", p.id))

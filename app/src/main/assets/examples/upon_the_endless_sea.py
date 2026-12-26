@@ -70,6 +70,14 @@ BADGES = awards.Awards("saltstar_meridian", [
     awards.Award("fist", "Bare Hands", "Punch a ship with a mech", icon="sword"),
     awards.Award("armour", "Dressed for It", "Wear power armour", icon="shield"),
     awards.Award("prototype", "One of One", "Have a ship there's only one of", icon="luck"),
+    awards.Award("city", "Bright Lights", "See three of the great cities", icon="harbour", goal=3),
+    awards.Award("lodging", "Latchkey", "Rent or buy a home in a city", icon="chest"),
+    awards.Award("car", "Sunday Driver", "Buy a car", icon="gold"),
+    awards.Award("joyride", "It Was Open", "Drive off in somebody else's car", icon="luck"),
+    awards.Award("corner", "A Quiet Corner", "See a gang off its corner", icon="sword"),
+    awards.Award("friend", "Somebody to Call", "See one of a city's people through their whole story",
+                 icon="favourite"),
+    awards.Award("shop", "Allow Twelve Hours", "Have something large sent on to a port", icon="quest"),
     awards.Award("work", "Industry", "Own a factory", icon="torch"),
     awards.Award("money", "A Million", "Have a million credits", icon="gold", goal=1000000),
     awards.Award("tale", "The Meridian", "Open the old road", icon="trophy", secret=True)
@@ -95,7 +103,7 @@ class Game(cosmos_game.Voyage):
             self.counts = self.u.you.more.setdefault("counts", {})
             self.counts[what] = self.counts.get(what, 0) + 1
             BADGES.best(COUNTED[what], self.counts[what])
-        elif what in ("systems", "ship", "money", "crew", "module"):
+        elif what in ("systems", "ship", "money", "crew", "module", "city"):
             BADGES.best(what, n)
         elif what in BADGES.by_id:
             BADGES.unlock(what)

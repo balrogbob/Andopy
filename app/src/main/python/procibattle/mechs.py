@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 
 from . import deepspace as ds
-from . import colossus, genome, spacecar
+from . import citycars, colossus, genome, spacecar
 
 add, sub, mul, dot, cross, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.cross, ds.unit, ds.size
 ZERO = (0.0, 0.0, 0.0)
@@ -108,6 +108,8 @@ BURN, FILL, FILL_UP = 26.0, 45.0, 75.0  # seconds of jets, and to fill the capac
 FALL = 170.0  # metres a second, from orbit
 SAFE = {"light": 24.0, "heavy": 12.0, "tank": 11.0, "builder": 11.0, "colossus": 30.0,
         "giant": 60.0, "car": 60.0}  # how fast it can land and be none the worse
+SAFE.update({k: 22.0 for k in citycars.CARS})
+BLOW.update({k: (0, 0) for k in citycars.CARS})
 SEES = {"light": 420.0, "heavy": 520.0, "tank": 460.0, "builder": 0.0, "colossus": 1600.0,
         "giant": 1200.0, "car": 400.0}
 ARMOUR = {  # power armour: what it costs, and does
@@ -125,6 +127,7 @@ WORKS = {
     "uplink": ("Uplink", {"metal": 24, "glass": 10, "circuit": 6}, 34, (9.0, 12.0), "Ships overhead aim by it: they "
                "fire twice as often, and nearer the mark")
 }
+SEES.update({k: 0.0 for k in citycars.CARS})
 WORK_NEAR = 34.0  # metres a builder can be from what it's putting up
 
 
@@ -148,6 +151,11 @@ class Spec:
 @lru_cache(None)
 def spec(kind, who="league"):
     """A Spec: what one people's mech of a kind is like."""
+    if kind in citycars.CARS:
+        name, health, speed, turn, grip, tall, price = citycars.CARS[kind]
+        fly = kind in citycars.HOVER
+        return Spec(kind, "city", name, health, speed, turn, grip, tall, price, 1, {}, "glide" if fly else "wheels",
+                    "It leaves the ground, and most of the traffic with it" if fly else "It goes where the road does")
     if kind not in KINDS and kind not in MIGHT and kind not in OURS:
         raise ValueError(f"unknown mech {kind!r}: use one of {', '.join(KINDS)}")
     if who == "genome" and kind in OURS:
@@ -215,7 +223,7 @@ def room_in(kind):
 
 
 # ------------------------------------------------------------------------------------------------- owning them
-class Machines(genome.Vaulted, colossus.Giants):
+class Machines(genome.Vaulted, colossus.Giants, citycars.Dealers):
     """What a Universe has of them."""
 
     @property
@@ -376,7 +384,7 @@ class Pilots(genome.Unbroken, colossus.Treads, spacecar.Hover):
                 s = spec(q["kind"], q["who"])
                 m = self._mob("mech", mul(d, self.R + self.high(d)), 1, s.health, size=s.tall, name=q["name"],
                               look=self.mech_look(q["kind"], q["who"], q["arms"], "you", own=q["id"],
-                                                  lost=q.setdefault("lost", [])))
+                                                  lost=q.setdefault("lost", []), paint=q.get("paint", 0)))
                 m.health = s.health * q["health"]
                 if m.health <= 0:
                     m.mode, m.clip, m.down = "down", "down", 5.0
@@ -527,6 +535,8 @@ class Pilots(genome.Unbroken, colossus.Treads, spacecar.Hover):
         s = spec(q["kind"], q["who"])
         if s.gift == "hover":
             return self._go_car(q, s, dt, move, run, jump)
+        if s.gift in ("wheels", "glide"):
+            return self._drive(q, s, dt, move, run, jump)
         self.up = unit(self.p)
         self.ahead = self._flat(self.ahead)
         self.hips = self._flat(self.hips or self.ahead)
