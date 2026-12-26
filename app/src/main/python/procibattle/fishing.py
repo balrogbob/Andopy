@@ -22,6 +22,12 @@ let it take line when it pulls, and lean the rod against the way it's going to t
 
 Career keeps what's been caught, the money and good name it brings, the tackle, the waters opened and what people have
 asked for. Angler plays it all by itself.
+
+A water can also be to a plan of your own, with any of PLAN's parts (problems(plan) says what's wrong with one):
+
+    plan = {"title": "Dog Kennel Pond", "stock": {"koi": 1}, "weeds": [[6, 2, 3]],
+            "legend": {"name": "Duchess", "species": "koi", "weight": 14, "hours": [5, 9]}}
+    water = fishing.Water("pond", seed=3, plan=plan)
 """
 
 import math
@@ -183,15 +189,79 @@ WATERS = {  # half its width and length (m), deepest (m), how many fish, what li
                 stock=dict(bream=6, cod=5, flatfish=4, tuna=2.0, swordfish=1.1))}
 
 
+SPOTS = {"weeds": (1.0, 6.0), "lilies": (1.0, 6.0), "snags": (0.8, 3.0), "holes": (3.0, 14.0)}      # how big: radius
+PLACES = {"pond": ("bank", "dock", "boat"), "river": ("bank", "dock"), "lake": ("bank", "dock", "boat"),
+          "ice": ("hole",), "sea": ("bank", "dock", "boat")}
+PLAN = {
+    # what isn't as it is in WATERS, or as the seed has it, which is what None means. stock: {species: how common};
+    # fish: how many; deep: metres at the deepest. weeds, lilies, snags, holes: [[x, z, radius], ...]. stands: places to
+    # fish from: [{"name", "kind" (one of PLACES), "at": [x, z]}, ...]: a bank is where the water's edge is at x, a dock
+    # goes out from there to z. legend: the great fish: {"name", "species", "weight", "hours": [from, to]}, or False
+    "title": None, "stock": None, "fish": None, "deep": None, "weeds": None, "lilies": None, "snags": None,
+    "holes": None, "stands": None, "legend": None}
+MOST_SPOTS, MOST_FISH, MOST_STANDS = 24, 80, 6
+
+
+def problems(kind, plan):
+    """What's wrong with a plan for a kind of water: a list of lines, empty if nothing is."""
+    if kind not in WATERS:
+        return [f"the water should be one of {tuple(WATERS)}"]
+    look, plan, out = WATERS[kind], dict(PLAN, **plan), []
+    if set(plan) - set(PLAN):
+        out.append(f"a plan has only {tuple(PLAN)}")
+    stock = plan["stock"]
+    if stock is not None:
+        if not stock or set(stock) - set(SPECIES) or min(stock.values(), default=1) <= 0:
+            out.append(f"stock should say how common (more than 0) some of these are: {tuple(SPECIES)}")
+    deep = plan["deep"] or look["deep"]
+    if plan["fish"] is not None and not 1 <= plan["fish"] <= MOST_FISH:
+        out.append(f"fish should be 1 to {MOST_FISH}")
+    if not 1.5 <= deep <= 30:
+        out.append("deep should be 1.5 to 30")
+    great = plan["legend"]
+    for name in [*(stock or ()), *([great.get("species")] if great else [])]:
+        if name in SPECIES and Outing._least(SPECIES[name]) > deep * 0.7:
+            out.append(f"it's too shallow for a {name}")
+    if great:
+        a, b = great.get("hours", (0, 24))
+        if great.get("species") not in SPECIES or not great.get("name") or not 0.1 <= great.get("weight", 0) <= 300:
+            out.append("legend should have a name, a species and a weight (0.1 to 300 kg)")
+        if not 0 <= a < b <= 24:
+            out.append("legend's hours should be two of the day's, the earlier first")
+    rx, rz = look["size"]
+    for sort, (lo, hi) in SPOTS.items():
+        spots = plan[sort] or ()
+        if len(spots) > MOST_SPOTS:
+            out.append(f"there should be {MOST_SPOTS} {sort} at the most")
+        for x, z, r in spots:
+            if abs(x) > rx or abs(z) > rz + (8 if kind == "river" else 0) or not lo <= r <= hi:
+                out.append(f"{sort} should be in the water, {lo:.1f} to {hi:.0f} m across the half of them")
+                break
+    if plan["stands"] is not None:
+        if not 1 <= len(plan["stands"]) <= MOST_STANDS:
+            out.append(f"there should be 1 to {MOST_STANDS} places to fish from")
+        for s in plan["stands"]:
+            if s.get("kind") not in PLACES[kind]:
+                out.append(f"{s.get('name', 'a place')}: here a place should be one of {PLACES[kind]}")
+            elif abs(s["at"][0]) > rx * 0.8 or abs(s["at"][1]) > rz + 30:
+                out.append(f"{s.get('name', 'a place')} is too far along")
+    return out
+
+
 class Water:
     """A piece of water made from a seed, and its banks. H: heights on a grid of CELL metres (H[j, i] at x0 + i *
     CELL, z0 + j * CELL). stands: where you can fish from. weeds, lilies, snags, holes: (x, z, radius) of each.
-    plants: what grows on the banks, as kit assets to draw."""
+    plants: what grows on the banks, as kit assets to draw. plan: PLAN's parts, those that aren't as usual."""
 
-    def __init__(self, kind="pond", seed=0):
-        look = WATERS[kind]
-        self.kind, self.seed, self.title = kind, seed, look["title"]
-        self.deep, self.flow_speed = look["deep"], look.get("flow", 0.0)
+    def __init__(self, kind="pond", seed=0, plan=None):
+        look, self.plan = WATERS[kind], dict(PLAN, **(plan or {}))
+        plan = self.plan
+        self.kind, self.seed, self.title = kind, seed, plan["title"] or look["title"]
+        self.deep, self.flow_speed = plan["deep"] or look["deep"], look.get("flow", 0.0)
+        self.stock, self.fish = dict(plan["stock"] or look["stock"]), plan["fish"] or look["fish"]
+        great = plan["legend"]
+        self.legend = LEGENDS[kind] if great is None else (
+            great["name"], great["species"], great["weight"], tuple(great.get("hours", (0, 24)))) if great else None
         self.frozen = kind == "ice"
         rng = random.Random(f"water {kind} {seed}")
         rx, rz = look["size"]
@@ -207,8 +277,13 @@ class Water:
         for _ in range({"pond": 1, "river": 5, "lake": 4, "ice": 3, "sea": 3}[kind]):
             x, z = self._somewhere(rng, 0.35)
             self.holes.append((x, z, rng.uniform(4, 7) * (1 if rx < 60 else 1.6)))
+        if plan["holes"] is not None:
+            self.holes = [tuple(q) for q in plan["holes"]]
         self.H = self._ground(X, Z, rng)
         self._grow(rng)
+        self.weeds, self.lilies, self.snags = (
+            was if new is None else [tuple(q) for q in new]
+            for was, new in zip((self.weeds, self.lilies, self.snags), (plan["weeds"], plan["lilies"], plan["snags"])))
         self.stands = self._stands(rng)
         self.plants = self._plant(rng)
 
@@ -323,13 +398,29 @@ class Water:
         def boat(x, z, name, model):
             return dict(name=name, kind="boat", x=x, z=z, y=0.25, turn=0.0, boat=model)
 
+        def hole(x, z, name):
+            return dict(name=name, kind="hole", x=x, z=z - 2.0, y=0.0, turn=0.0, hole=(x, z))
+
+        if self.plan["stands"] is not None:
+            out, pier = [], self.kind == "sea"
+            for s in self.plan["stands"]:
+                (x, z), name = s["at"], s["name"]
+                if s["kind"] == "dock":
+                    off = z - self._edge(x) + 0.5
+                    out.append(dock(x, float(min(max(off, 14.0 if pier else 3.0), 40.0 if pier else 16.0)), name,
+                                    "fishing_pier" if pier else "dock"))
+                elif s["kind"] == "boat":
+                    out.append(boat(x, z, name, {"pond": "float_tube", "sea": "bass_boat"}.get(self.kind, "rowboat")))
+                else:
+                    out.append(hole(x, z, name) if s["kind"] == "hole" else bank(x, name, 0.4 if pier else 0.7))
+            return out
         if self.kind == "pond":
             return [dock(-3.0, 6.0, "The little dock"), bank(13.0, "Under the willow"),
                     boat(1.0, 3.0, "The float tube", "float_tube")]
         if self.kind == "river":
             return [bank(-24.0, "The bend"), dock(4.0, 4.0, "The landing stage"), bank(30.0, "Below the pool")]
         if self.kind == "lake":
-            x, z, _ = max(self.holes, key=lambda h: self.depth(h[0], h[1]))
+            x, z, _ = max(self.holes, key=lambda h: self.depth(h[0], h[1]), default=(0.0, 0.0, 0.0))
             return [dock(0.0, 12.0, "The long dock"), bank(-27.0, "Reed point"),
                     boat(x * 0.8, z * 0.8 - 5, "The rowing boat", "rowboat")]
         if self.kind == "sea":
@@ -342,7 +433,7 @@ class Water:
                 if self.depth(x, z) > (1.4 if least < 0.2 else 3.5) and all(math.dist((x, z), (s["x"], s["z"])) > 12
                                                                           for s in out):
                     break
-            out.append(dict(name=name, kind="hole", x=x, z=z - 2.0, y=0.0, turn=0.0, hole=(x, z)))
+            out.append(hole(x, z, name))
         return out
 
     def _plant(self, rng):
@@ -472,12 +563,11 @@ class Outing:
         self.fouled, self.tired, self.fight_t = False, False, 0.0
         self.pops = 0.0
         self.go(stand)
-        look = WATERS[water.kind]
-        for _ in range(look["fish"]):
-            self.fish.append(self._spawn(look["stock"]))
+        for _ in range(water.fish):
+            self.fish.append(self._spawn(water.stock))
         self.legend = None
-        if legend:
-            name, species, weight, self.legend_hours = LEGENDS[water.kind]
+        if legend and water.legend is not None:
+            name, species, weight, self.legend_hours = water.legend
             f = self._spawn({species: 1})
             f.weight, f.name = weight, name
             f.length = f.kind.size(weight)
@@ -974,7 +1064,7 @@ class Outing:
             self.catch = Catch(f, w.kind, self.lure.name, self.hour)
             self.state, self.on, self.tension = "caught", None, 0.0
             self.events.append(("caught", self.catch))
-            self.fish.append(self._spawn(WATERS[w.kind]["stock"]))  # another moves in
+            self.fish.append(self._spawn(w.stock))  # another moves in
         elif self.line < NET:                                       # too lively to net: off it goes again
             self.run, self.run_t = 1.0, 1.0
             self.line += 0.4
@@ -994,13 +1084,15 @@ RIVALS = ["Bryony", "Old Hob", "Tamsin", "Corm", "Edda", "Fitch", "Maudlin", "So
 
 class Contest:
     """A match: the heaviest `best` fish in `seconds`, against rivals whose catches come in as the clock runs.
-    board() is the table as it stands: [(name, weight, fish)], the heaviest first."""
+    board() is the table as it stands: [(name, weight, fish)], the heaviest first. stock: what lives there, if it
+    isn't what usually does. to_dict and from_dict keep one that's under way."""
 
-    def __init__(self, kind, seed=0, seconds=240.0, rivals=4, best=3, skill=0.5):
+    def __init__(self, kind, seed=0, seconds=240.0, rivals=4, best=3, skill=0.5, stock=None):
+        self.made = dict(kind=kind, seed=seed, seconds=seconds, rivals=rivals, best=best, skill=skill, stock=stock)
         rng = random.Random(f"contest {kind} {seed}")
         self.kind, self.seed, self.seconds, self.best, self.t = kind, seed, seconds, best, 0.0
         self.mine = []
-        stock = WATERS[kind]["stock"]
+        stock = stock or WATERS[kind]["stock"]
         self.rivals = {}
         for name in rng.sample(RIVALS, rivals):
             s = min(1.0, max(0.1, rng.gauss(skill, 0.18)))
@@ -1011,6 +1103,15 @@ class Contest:
                 got.append((t, kind_.name, round(lo + (hi - lo) * rng.random() ** 2.3 * (0.45 + 0.5 * s), 2)))
                 t += rng.uniform(32, 85) * (1.5 - 0.8 * s)
             self.rivals[name] = got
+
+    def to_dict(self):
+        return dict(self.made, t=self.t, mine=self.mine)
+
+    @classmethod
+    def from_dict(cls, d):
+        c = cls(**{k: v for k, v in d.items() if k not in ("t", "mine")})
+        c.t, c.mine = d["t"], list(d["mine"])
+        return c
 
     @property
     def over(self):
@@ -1055,9 +1156,12 @@ ASKERS = [("Mother Quill", "pie"), ("the innkeeper", "supper"), ("Doctor Hale", 
 
 class Career:
     """What an angler has: coins, renown, rods, lures (name -> how many), the waters opened, the records of each kind
-    (count, heaviest, longest), what people have asked for, and the day. to_dict and from_dict keep it."""
+    (count, heaviest, longest), what people have asked for, and the day. to_dict and from_dict keep it. stock: what
+    they may ask for, if it isn't just what lives in the waters that are open. tally: how many fish and kilograms have
+    been caught, what's been sold for how many coins, how many put back and how many people served."""
 
-    def __init__(self, seed=1):
+    def __init__(self, seed=1, stock=None):
+        self.stock, self.tally = stock, {"fish": 0, "kg": 0.0, "coins": 0, "back": 0, "served": 0}
         self.seed, self.day, self.hour = seed, 1, 6.0
         self.coins, self.renown = 20, 0
         self.rods, self.rod = ["willow"], "willow"
@@ -1082,7 +1186,8 @@ class Career:
         while len(self.asked) < 3:
             rng = random.Random(f"ask {self.seed} {self.served} {len(self.asked)} {self.day}")
             self.served += 1
-            kinds = sorted({s for w in self.waters for s in WATERS[w]["stock"]} - {a["species"] for a in self.asked})
+            here = set(self.stock) if self.stock else {s for w in self.waters for s in WATERS[w]["stock"]}
+            kinds = sorted(here - {a["species"] for a in self.asked})
             if not kinds:
                 break
             kind = SPECIES[rng.choice(kinds)]
@@ -1107,6 +1212,8 @@ class Career:
         elif c.weight > r["weight"]:
             out.append("record")
         r["count"] += 1
+        self.tally["fish"] += 1
+        self.tally["kg"] = round(self.tally["kg"] + c.weight, 2)
         r["weight"], r["length"] = max(r["weight"], c.weight), max(r["length"], c.length)
         if c.name and c.name not in self.legends:
             self.legends.append(c.name)
@@ -1123,12 +1230,15 @@ class Career:
         a = self.wanted(c)
         if a is None:
             self.coins += c.value
+            self.tally["coins"] += c.value
             return c.value, None, False
         a["got"] += 1
         if a["got"] < a["n"]:
             return 0, a, False
         self.asked.remove(a)
         self.coins += a["pay"]
+        self.tally["coins"] += a["pay"]
+        self.tally["served"] += 1
         self.renown += a["renown"]
         self.ask()
         return a["pay"], a, True
@@ -1136,6 +1246,7 @@ class Career:
     def release(self, c):
         """Puts it back: no coins, but people think well of you."""
         self.renown += c.renown
+        self.tally["back"] += 1
         return c.renown
 
     # -- the shop
@@ -1188,7 +1299,7 @@ class Career:
     # -- keeping it
 
     KEEPS = ("seed", "day", "hour", "coins", "renown", "rods", "rod", "lures", "lure", "waters", "records", "legends",
-             "cups", "asked", "served")
+             "cups", "asked", "served", "stock", "tally")
 
     def to_dict(self):
         return {k: getattr(self, k) for k in self.KEEPS}

@@ -293,6 +293,13 @@ class TouchLayer:
         except Exception:
             return (1.0, 1.0)
 
+    def forget_presses(self):
+        """Lets go of the presses and releases of buttons that nobody read (Controls.end_frame does this), so that a
+        button pressed where it does nothing doesn't do it later."""
+        for r in self._regions:
+            if isinstance(r, Button):
+                r._pressed = r._released = False
+
     # -- owners
 
     def region(self, area, **kw):
@@ -311,6 +318,11 @@ class TouchLayer:
     def _add(self, r):
         self._regions.append(r)
         return r
+
+    def bring_forward(self, r):
+        """Region r is asked before the others from now on (they are asked in the order they were made)."""
+        self._regions.remove(r)
+        self._regions.insert(0, r)
 
     def remove(self, owner):
         for lst in (self._first, self._regions, self._last):

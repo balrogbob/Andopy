@@ -51,7 +51,8 @@ as a file name. Seeds, sizes and counts need limits too: a "level of 10**9 rooms
 Everybody has the whole game and applies the same moves in the same order. A guest asks the host; the host checks the
 move against the rules, plays it and tells everybody; guests play only what the host says. Number the moves
 (`{"move": m, "n": len(history)}`), so that a late or doubled one is dropped. On `"came"` and `"back"` the host sends the
-start and all the moves so far. `examples/parlour.py` does this in its class `Shared`.
+start and all the moves so far. `examples/parlour.py` does this in its class `Shared`; `andopy_gui.maker.together.Party`
+does it for any game (`examples/harrowfen_banner.py`: `Party(self, None, 2, room=("name/1", "Title"))`).
 
 Where physics decides (golf), don't rely on two machines getting the same floating-point result: send the shot so all see
 it, then the shooter's own result, and settle on that (`Company` in `examples/larkmoor_links.py`).
@@ -63,6 +64,11 @@ it on from the last word (position plus velocity times its age) and ease towards
 no person plays. Start on a time, not on a message: the host sends `{"start": room.now() + 0.5}`. Send states
 ("laps: 2"), not changes ("another lap"), so that a lost connection does no harm. For cars this is ready-made:
 `procibattle.racetrack.FarRacer` and `take_over` (`Paddock` in `examples/apexridge_racing.py`).
+
+A world that belongs to the host, where friends come and go: the host has the real one and sends what has changed (a
+few cells five times a second, not the whole field); a guest has a copy that only shows it, moves its own machine at
+once and asks for everything else (`andopy_gui/maker/farm_together.py`, for `examples/bramblecombe_farm.py`). When the
+host puts somebody somewhere, count it: what they sent before that is out of date.
 
 While others play on there is no pause: open the menu over the running game. When somebody has `"left"`, let a computer
 player take their place, or end the game kindly.

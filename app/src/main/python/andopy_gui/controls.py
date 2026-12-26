@@ -148,11 +148,13 @@ class Controls:
         self.pad.suspended = self.locked
 
     def end_frame(self):
-        """Call at the end of a frame: taps, clicks and the wheel are for the frame they came in."""
+        """Call at the end of a frame: taps, clicks, presses of on-screen buttons and the wheel are for the frame
+        they came in."""
         self.tapped.clear()
         self.clicked.clear()
         self.released.clear()
         self.wheel = 0.0
+        self.pad.forget_presses()
 
     def lock(self):
         lock = getattr(self.view, "pointer_lock", None)

@@ -413,7 +413,7 @@ gl.run(view, draw)
   `procgen.Static.copies(model, matrices)` does it with numpy for many copies of one model (hundreds of
   trees in milliseconds); keep one per stretch of ground and leave out those behind the camera (`bounds`).
   `procgen.Static.many([(model, matrices), ...])` is for many copies of several, still one mesh per atlas.
-- `procgen.Rig(model)`: one mesh per part, so parts move. `rig.draw(r, matrix, clip="walk", time=t)`
+- `procgen.Rig(model)`: parts that move, all drawn in one go. `rig.draw(r, matrix, clip="walk", time=t)`
   plays a clip; `joints={"leaf": -1.5}` moves parts along the model's joints (door leaves, chest lids,
   spikes); `turn={"turret": radians}` turns a part about its y axis. Share one Rig between many
   characters of the same look and draw it at each one's matrix.
@@ -641,6 +641,9 @@ world point's pixel (health bars and names with imgui's draw lists).
   (a maker space game), `farhaul_traders.py` (a maker space game with trade on), `starling_gate.py` (a maker
   tower defence game), `lanternhook_inn.py` (a maker game of cards and board games),
   `stonewake_march.py` (a maker titan game), `tamarisk_mail.py` (a maker game of planes and boats),
+  `rookery_lane.py` (a maker farming game), `cuttlewick_sound.py` (a maker submarine game),
+  `pennywort_waters.py` (a maker fishing game), `marlwick_line.py` (a maker railway game),
+  `lost_property.py` (a maker stealth game),
   `kettleford_watch.py` (a maker tactics game) and
   `galactic_dominion.py` (a galactic RTS on `procibattle.dominion`, the rules with no graphics: a
   galaxy, a system and a planet view, four races with their own ships and buildings, AI rivals by
@@ -661,7 +664,10 @@ world point's pixel (health bars and names with imgui's draw lists).
   `procibattle.fishing`: clear water over a heightfield bed with sky and tree reflections, skies that fade as
   the day goes, a rod that bends and a line drawn as ribbons), `bramblecombe_farm.py` (a farm on
   `procibattle.farmland`: each field one mesh whose shader reads its cells' crop and height from a small texture,
-  so cutting a swath is one texture update, and a night of growing spread over many frames), `tansy_vale_railway.py` (trains on
+  so cutting a swath is one texture update, and a night of growing spread over many frames), `brinehollow_salvage.py` (a submarine on
+  `procibattle.fathoms`: a `Renderer` whose shader is the sea, with colour lost by distance, light on the bottom and
+  lamps, weed baked near the camera and swayed in the vertex shader, and bases from `walkable/seabase` built on a thread,
+  seen from outside and walked about in with `nav`), `tansy_vale_railway.py` (trains on
   `procibattle.railroad`: a long line of track, ground and scenery cut into pieces so that only what's in
   sight is drawn, tunnel mouths cut out of the ground in its shader, and cabs to sit in),
   `brackmoor_company.py` (mechs and power armour on `procibattle.mechwar`: machines posed each frame with

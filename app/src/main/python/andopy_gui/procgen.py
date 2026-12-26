@@ -26,7 +26,7 @@ disk (`procgen.texture(layout)`).
 
 - `Static(model)` merges every part into one mesh per atlas: the cheapest to draw (levels, scenery,
   buildings). `Static.merge([(model, matrix), ...])` bakes many placed models into one.
-- `Rig(model)` keeps a mesh per part so parts move: turrets turn, doors open, and clips play
+- `Rig(model)` keeps its parts apart so they move: turrets turn, doors open, and clips play
   (`rig.draw(r, matrix, clip="walk", time=t)` with clips from `procgen.clips(model)`).
 - `Renderer` draws them with a shader made for these assets: flat-shaded, a sun, up to 8 point lights,
   distance fog, cut-out materials (bars, leaves, cobwebs) and glowing materials that ignore light.
@@ -271,24 +271,58 @@ class Static:
         for layout, mesh in self.meshes:
             r.draw(mesh, matrix, texture(layout, style=self.style, team=self.team), tint)
 
+    def delete(self):
+        """Gives the meshes back to the graphics card."""
+        for _, mesh in self.meshes:
+            mesh.delete()
+        self.meshes = []
+
 
 class Rig:
-    """A model with one GPU mesh per part, so parts can move. draw(r, matrix) draws the model as built;
+    """A model whose parts can move, all drawn in one go however many it has. draw(r, matrix) draws the model as built;
     draw(r, matrix, pose=frame) takes part positions from another model with the same parts (a clip
     frame, or the model after asm.pose); draw(r, matrix, clip="walk", time=t) plays a clip from
-    clips (procgen.clips(model) by default, made on first use)."""
+    clips (procgen.clips(model) by default, made on first use).
+
+    names are the parts with something to draw, and parts ({name: scene.Mesh}) a mesh of each on its own, made when
+    it's asked for: for drawing one somewhere else."""
 
     def __init__(self, model, team="blue", style="textured", clips=None):
         self.model, self.team, self.style = model, team, style
         self.layout = _layout(model)
-        self.parts = {}
+        made = {}
         for name, part in model.parts.items():
             a = _arrays(part.mesh.tris, self.layout) if part.mesh is not None else None
             if a is not None:
-                self.parts[name] = _gpu(a)
+                made[name] = a
+        self.names = list(made)
+        self._index = {n: k for k, n in enumerate(self.names)}
+        self._parts, self._hidden = None, {}
+        self._whole = []                      # [(a mesh, the first of its parts, the end of them), ...]
+        for k in range(0, len(made), PLACES):
+            some = [made[n] for n in self.names[k:k + PLACES]]
+            mesh = _gpu({q: np.concatenate([a[q] for a in some]) for q in some[0]})
+            mesh.attribute(4, np.repeat(np.arange(len(some), dtype=np.float32), [len(a["positions"]) for a in some]), 1)
+            self._whole.append((mesh, k, k + len(some)))
         self._clips = clips
         lo, hi = model.world_mesh().bounds()
         self.bounds = (np.array(lo), np.array(hi))
+        self._reach = float(np.linalg.norm(self.bounds[1] - self.bounds[0]))   # twice what it fills as built, for
+        self._middle = np.array([*(self.bounds[0] + self.bounds[1]) / 2, 1.0], np.float32)    # a clip's stretches
+        self._still = {}                      # {id of a clip's frame: (the frame, its parts' places)}
+
+    @property
+    def parts(self):
+        if self._parts is None:
+            tris = self.model.parts
+            self._parts = {n: _gpu(_arrays(tris[n].mesh.tris, self.layout)) for n in self.names}
+        return self._parts
+
+    def delete(self):
+        """Gives the meshes back to the graphics card."""
+        for mesh in [q[0] for q in self._whole] + list((self._parts or {}).values()):
+            mesh.delete()
+        self._whole, self._parts = [], None
 
     @property
     def clips(self):
@@ -344,33 +378,89 @@ class Rig:
     def draw(self, r, matrix=None, pose=None, clip=None, time=0.0, tint=(1, 1, 1, 1), hide=(), joints=None,
              turn=None):
         """Draws the model placed by matrix: as built, in a pose, at a time of a clip, with parts moved
-        along joints or turned (see matrices); parts whose names start with an entry of hide are left out."""
+        along joints or turned (see matrices); parts whose names start with an entry of hide are left out.
+        Nothing is drawn of a model that's out of the renderer's view."""
+        base = scene.identity() if matrix is None else np.asarray(matrix, dtype=np.float32)
+        sees = getattr(r, "sees", None)
+        if sees is not None:
+            size = float(np.sqrt((base[:3, :3] ** 2).sum(axis=0).max()))
+            if not sees((base @ self._middle)[:3].tolist(), self._reach * size):
+                return
         if clip is not None:
             pose = self.frame(clip, time)
-        base = scene.identity() if matrix is None else np.asarray(matrix, dtype=np.float32)
+        if clip is not None and not joints and not turn:
+            places = self._posed(pose)
+        else:
+            places = self._places(self.matrices(pose, joints, turn))
+        if hide:
+            hide = tuple(hide)
+            gone = self._hidden.get(hide)
+            if gone is None:
+                gone = self._hidden[hide] = [k for k, n in enumerate(self.names) if n.startswith(hide)]
+            if gone:
+                places = places.copy()
+                places[gone] = 0.0
         tex = texture(self.layout, style=self.style, team=self.team)
-        for name, m in self.matrices(pose, joints, turn).items():
-            mesh = self.parts.get(name)
-            if mesh is not None and not any(name.startswith(h) for h in hide):
-                r.draw(mesh, base @ m, tex, tint)
+        if getattr(r, "whole", False):
+            for mesh, a, b in self._whole:
+                r.draw_parts(mesh, places[a:b], base, tex, tint)
+            return
+        parts = self.parts                    # a renderer that draws its own way: a part at a time
+        for k, name in enumerate(self.names):
+            if places[k].any():
+                m = np.eye(4, dtype=np.float32)
+                m[:3] = places[k]
+                r.draw(parts[name], base @ m, tex, tint)
+
+    def _places(self, placed):
+        """The top three rows of each part's matrix, in the order of names; nothing but 0 for one that isn't there."""
+        out = np.zeros((len(self.names), 3, 4), np.float32)
+        for name, m in placed.items():
+            k = self._index.get(name)
+            if k is not None:
+                out[k] = m[:3]
+        return out
+
+    def _posed(self, frame):
+        """The places of the parts in a clip's frame, worked out once."""
+        got = self._still.get(id(frame))
+        if got is None:
+            got = self._still[id(frame)] = (frame, self._places(self.matrices(frame)))
+        return got[1]
 
 
 # --------------------------------------------------------------------------- drawing
+
+PLACES = 60          # how many parts are drawn in one go: 180 of the 256 vectors every OpenGL ES 3 has
+
+#  For a Renderer's vertex shader: placed() is where to put a vertex, for model alone or for one part of a Rig.
+PLACED = f"""layout(location = 4) in float part;
+uniform mat4 model;
+uniform bool in_parts;
+uniform highp vec4 places[{3 * PLACES}];      // the top three rows of each part's matrix
+mat4 placed() {{
+    if (!in_parts) return model;
+    int k = int(part + 0.5) * 3;
+    return model * transpose(mat4(places[k], places[k + 1], places[k + 2], vec4(0.0, 0.0, 0.0, 1.0)));
+}}
+"""
 
 _VS = """#version 300 es
 layout(location = 0) in vec3 position;
 layout(location = 1) in vec3 normal;
 layout(location = 2) in vec2 uv;
 layout(location = 3) in vec4 color;
-uniform mat4 model, view, projection;
+""" + PLACED + """
+uniform mat4 view, projection;
 out vec3 v_normal;
 out vec3 v_world;
 out vec2 v_uv;
 out float v_lit;
 void main() {
-    vec4 world = model * vec4(position, 1.0);
+    mat4 at = placed();
+    vec4 world = at * vec4(position, 1.0);
     v_world = world.xyz;
-    v_normal = mat3(model) * normal;
+    v_normal = mat3(at) * normal;
     v_uv = uv;
     v_lit = color.a;
     gl_Position = projection * view * world;
@@ -455,12 +545,24 @@ class Renderer:
         self._L, self._cull = lights or self.lights, cull
         return self.resume()
 
+    def look(self, view, projection):
+        """Draws through these matrices from here on, until the next begin() or resume()."""
+        self.shader.set("view", view)
+        self.shader.set("projection", projection)
+        clip = np.asarray(projection) @ np.asarray(view)          # the view's six sides, as planes facing in
+        sides = np.concatenate([clip[3] + clip[:3], clip[3] - clip[:3]])
+        self._sides = (sides / np.maximum(np.linalg.norm(sides[:, :3], axis=1, keepdims=True), 1e-9)).tolist()
+
+    def sees(self, centre, radius):
+        """Whether any of a ball in the world could be in view: what isn't needn't be drawn."""
+        x, y, z = centre
+        return all(a * x + b * y + c * z + d >= -radius for a, b, c, d in self._sides)
+
     def resume(self):
         """Sets the renderer's shader and state up again (after drawing with another shader)."""
         s = self.shader.use()
         camera, L, cull = self.camera, self._L, self._cull
-        s.set("view", self._view)
-        s.set("projection", self._proj)
+        self.look(self._view, self._proj)
         s.set("light_dir", L.sun_dir)
         s.set("light_color", L.sun)
         s.set("ambient", L.ambient)
@@ -499,6 +601,21 @@ class Renderer:
         mesh.draw()
         if glow is not None:
             s.set("glow", 0.0)
+
+    @property
+    def whole(self):
+        """Whether a Rig can be drawn in one go: not by a renderer with a draw() of its own, or a vertex shader that
+        doesn't use PLACED."""
+        return getattr(self.draw, "__func__", None) is Renderer.draw and "places" in self.shader.uniforms
+
+    def draw_parts(self, mesh, places, matrix=None, tex=None, tint=(1, 1, 1, 1)):
+        """Draws a mesh made of parts (each vertex's part is its attribute 4), up to PLACES of them, each put in its
+        place by the top three rows of its matrix: places, (n, 3, 4). Rig.draw uses it."""
+        s = self.shader
+        g.glUniform4fv(s.uniforms["places"][0], 3 * len(places), places)
+        s.set("in_parts", True)
+        self.draw(mesh, matrix, tex, tint)
+        s.set("in_parts", False)
 
     def quads(self, sheet, corners, frames=0, colors=(1, 1, 1, 1)):
         """Draws pictures from a SpriteSheet on quads, blended (sheet.blend) and not hiding what's behind:
@@ -1928,8 +2045,7 @@ class Cockpit:
         # drawn round the origin rather than out in the world, so a cab a kilometre away does not tremble
         view = np.array(r._view, dtype=np.float32)
         view[:3, 3] = 0.0
-        s.set("view", view)
-        s.set("projection", scene.perspective(cam.fov, r.aspect, self.model.meta["near"], 60.0))
+        r.look(view, scene.perspective(cam.fov, r.aspect, self.model.meta["near"], 60.0))
         s.set("eye", (0.0, 0.0, 0.0))
         s.set("n_points", 0)
         base = np.eye(4, dtype=np.float32)

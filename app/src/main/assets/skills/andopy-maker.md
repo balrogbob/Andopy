@@ -1,6 +1,6 @@
 ---
 name: andopy-maker
-summary: Andopy's game maker (andopy_gui.maker): 3D, 2D RPG, space, tower defence, racing, platform, card and board, titan, planes-and-boats, and tactics games as a folder with game.json (play mode, player, levels, placed things) and Python scripts that subclass maker.Prop, Npc, Enemy, Exit, Machine... Read before writing or changing a maker game, or when asked to make a game with the game maker.
+summary: Andopy's game maker (andopy_gui.maker): 3D, 2D RPG, space, tower defence, racing, platform, card and board, titan, planes-and-boats, tactics, farming, submarine, fishing, railway and stealth games as a folder with game.json (play mode, player, levels, placed things) and Python scripts that subclass maker.Prop, Npc, Enemy, Exit... Read before making or changing one.
 ---
 # The game maker: `andopy_gui.maker`
 
@@ -14,12 +14,19 @@ from andopy_gui.maker import project
 p = project.new("games/mine", preset="crypt")     # presets: crypt, village, skirmish, contact, frontier,
                                                   # whiteout, homestead, delve, works, claim, bramble,
                                                   # hollowstar, farhaul, starling, larkspur, thistledown, lanternhook,
-                                                  # stonewake, tamarisk, kettleford, lowlight
+                                                  # stonewake, tamarisk, kettleford, lowlight,
+                                                  # rookery, cuttlewick, pennywort, marlwick,
+                                                  # lostproperty
 p = project.load("games/mine")
 lv = p.levels[0]
 p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
 p.save()                                          # validates first (project.validate(data) lists problems)
 ```
+
+Somebody new to it: "Make your first game" on the editor's first screen starts an empty game with a guide beside it
+(`maker/guide.py`): a card with one step at a time (a place, foes, a try, a person and their words, a second level, a
+title), which outlines what the step is about, notices when it's done and can do it for them. "Show me how" on the Game
+tab starts one on any game. `project.data["editor"]["guide"]` is true while a new game's guide is still open.
 
 Controls: every maker game offers touch or keyboard and mouse (`andopy_gui.controls`; the title screen,
 the editor's "Play with" and the space HUD's Controls button switch it, saved for every game). With
@@ -619,12 +626,219 @@ Scripts get `on_start(game)`, `on_battle(game, battle)`, `on_round(game, number)
 `game.battle` is the `procibattle.tactics.Battle`; `game.bring(kind, cell, side=1, name=None)` adds somebody to it
 (side 0: a friend), and `game.tell("Wick", "Behind you!")` has somebody speak while the battle waits.
 
+## Farming
+
+Mode `"farm"` (`andopy_gui.maker.farm_play.Farms`; the rules, without a window, are `andopy_gui.maker.farm`, on
+`procibattle.farmland`), kept in `"farm"`:
+
+```python
+from andopy_gui.maker import farm, project
+p = project.new("games/lane", preset="rookery")
+st = project.farm_settings(p.data)         # p.data["farm"], with what's missing filled in
+spec = dict(project.DEFAULTS_FARM_FARM, name="Beet and Bales", goal="sell", what="beet", count=60, limit=12,
+            machines=["utility", "cultivator", "planter", "beet_harvester", "trailer"], coins=2500, seed=4,
+            fields=[{"title": "Low Field", "side": "far", "at": 0, "across": 40, "along": 50, "price": 0,
+                     "start": "beet", "grown": 0.6}])
+farm.problems(spec)                        # what's wrong with it, in words: always look
+st["farms"].append(spec)
+land = farm.make(spec)                     # a farmland.Farm: step(dt, throttle, steer), hire(unit, field), sleep()
+farm.progress(land, spec), farm.words(spec)        # (so far, wanted), "Sell 60 tonnes of sugar beet"
+```
+
+- `goal`: `"coins"`, `"sell"` (`count` tonnes, or bales, of `what`), `"fields"` (every one there is), `"orders"`
+  (`count` times) or `"herd"` (`count` cows). `limit`: days there are for it (0: any). `par`: days for three stars, half
+  as long again for two (0: by the goal).
+- `fields`: None for the usual seven, or a list of `farmland.FIELD`s: `side` of the lane (`"yard"` or `"far"`), `at` its
+  middle up (+) or down (-) the lane, `across` 14 to 100 and `along` 16 to 110 metres, `price` (0: yours already),
+  `start` (`stubble`, `ploughed`, `seedbed`, or what's growing) and `grown` (1 is ripe). At least 17 m apart, and on the
+  yard's side not between -42 and 47. `farm.room(fields, k, side, at, along)` finds the nearest place that will do.
+- `machines` (`farmland.MACHINES`, the first to drive is yours to begin with), `crops` (None: all six), `coins`,
+  `season`, `herd`, `weather` (`usual`, `dry`, `wet`), `pace` (`unhurried`, `usual`, `brisk`), `hands` to hire, `shop`.
+
+Scripts get `on_start(game)`, `on_farm(game, farm)`, `on_day(game, day)`, `on_season(game, season)`,
+`on_worked(game, field, job)` (`"ploughed"`, `"sown"`, `"mown"`, `"baled"`, `"harvested"`...), `on_sold(game, what)`,
+`on_order(game, order)`, `on_farm_won(game, stars)`, `on_lost(game)`, `on_update(game, dt)`, `on_won(game)`, and
+`on_save`/`on_load`. `game.farm` is the farm: `coins`, `store`, `fields`, `units`, `herd`, `season`, `days`; and
+`game.tell(text)` puts a line in the news.
+
+To put a farm on the screen in a game of your own, subclass `andopy_gui.maker.farm_view.FarmView`, as
+`bramblecombe_farm.py` does.
+
+## Submarines
+
+Mode `"dive"` (`andopy_gui.maker.dive_play.Dives`; the rules, without a window, are `andopy_gui.maker.dive`, on
+`procibattle.fathoms`), kept in `"dive"`:
+
+```python
+from andopy_gui.maker import dive, project
+p = project.new("games/sound", preset="cuttlewick")
+st = project.dive_settings(p.data)         # p.data["dive"], with what's missing filled in
+spec = dict(project.DEFAULTS_DIVE_DIVE, name="The Tin Bath", goal="strip", what="Tin Bath", limit=20, seed=4,
+            boats=["whelk"], gear={"torch": 1}, bags=3,
+            wrecks=[{"title": "Tin Bath", "kind": "trawler", "at": [90, -330], "known": True,
+                     "letter": "Gone for a swim. Back soon."}])
+dive.check(spec)                           # what's wrong with it, or would stop it being won, in words: always look
+st["dives"].append(spec)
+sea = dive.make(spec)                      # a fathoms.Sea: undock(), step(dt, throttle, steer, rise, work), ping(), dock()
+dive.progress(sea, spec), dive.words(spec)         # (so far, wanted), "Bring up everything from the Tin Bath"
+```
+
+- `goal`: `"coins"` (have `count`), `"strip"` (empty the wreck `what`, or `""` for every one), `"letters"` (read all
+  there are), `"jobs"` (`count` for the bases) or `"photos"` (`count` kinds of animal). `limit`: minutes there are for it
+  (0: any). `par`: minutes for three stars, half as long again for two (0: by the goal).
+- `wrecks`: None for the usual eleven, or a list of `fathoms.WRECK`s: `title`, `kind` (`fathoms.WRECKS`: yacht, trawler,
+  longship, flying_boat, jar_ship, merchantman, tug, airship, ferry, brig, heron), `at` [x, z] in metres from the middle
+  (within 550), `letter` (what's in a canister there), `guard` (a big octopus) and `known` (on the chart from the start).
+  At least 88 m apart, and 134 m from a base. It gets deeper toward +z: about 40 m at -480 to 440 m at 550, and the
+  depth there is `-sea.ground.at(x, z)`.
+- `bases` ({`reach`, `green` or `pit`: [x, z]}, for any to be moved), `start` (one of them), `boats` (the first is the one
+  you're in: `whelk` to 130 m, `skipjack` 200 with no arms, `drayhorse` 240, `plummet` 400), `gear` (steps fitted of
+  `hull`, a quarter deeper each, `battery`, `lamps`, `sonar`, and `torch` for strongboxes), `bags` (lift bags, for heavy
+  things), `coins`, `hour`, `work` (sorts of job: `carry`, `photo`, `sample`, `mend`, `survey`, `probe`), `shop`, and
+  `story` (the usual wrecks have the Patient Heron's canisters in, and Harrow Deep is there).
+
+Scripts get `on_start(game)`, `on_dive(game, dive)`, `on_found(game, kind)`, `on_letter(game, title)`,
+`on_wreck(game, title)`, `on_emptied(game, title)`, `on_photo(game, kind, first)`, `on_job(game, job)`,
+`on_dock(game, base)`, `on_rescued(game, why)`, `on_sold(game, coins)`, `on_dive_won(game, stars)`, `on_lost(game)`,
+`on_update(game, dt)`, `on_won(game)`, and `on_save`/`on_load`. `game.sea` is the sea: `coins`, `hold`, `sites`, `boats`,
+`gear`, `depth`, `photos`, `at` (the base you're tied up at); and `game.tell(text)` puts a line in the news.
+
+To put a sea on the screen in a game of your own, subclass `andopy_gui.maker.sea_view.SeaView`, as
+`brinehollow_salvage.py` does.
+
+## Fishing
+
+Mode `"fishing"` (`andopy_gui.maker.fishing_play.Outings`; the rules, without a window, are `andopy_gui.maker.fishing`,
+on `procibattle.fishing`), kept in `"fishing"`:
+
+```python
+from andopy_gui.maker import fishing, project
+p = project.new("games/ponds", preset="pennywort")
+st = project.fishing_settings(p.data)      # p.data["fishing"], with what's missing filled in
+spec = dict(project.DEFAULTS_FISHING_OUTING, name="Dog Kennel Pond", goal="big", what="carp", count=6, water="pond",
+            stock={"carp": 3, "sunfish": 5}, rods=["lake"], lures={"corn": 20}, hour=18, limit=20, seed=4,
+            legend={"name": "Old Biscuit", "species": "carp", "weight": 19, "hours": [18, 23]})
+fishing.check(spec)                        # what's wrong with it, or would stop it being won, in words: always look
+st["outings"].append(spec)
+career = fishing.make(spec)                # a procibattle.fishing.Career: coins, rods, lures, records, tally
+fishing.progress(career, spec), fishing.words(spec)        # (so far, wanted), "Catch a carp of 6 kg or more"
+```
+
+- `goal`: `"catch"` (`count` of the kind `what`, or `""` for any), `"weight"` (`count` kg in all), `"big"` (one of `count`
+  kg or more, of `what` or any), `"kinds"`, `"legend"` (the great fish), `"match"` (come `count`-th or better), `"coins"`
+  or `"ask"` (bring `count` people what they've asked for). `limit`: minutes there are for it (0: any). `par`: minutes
+  for three stars, half as long again for two (0: by the goal); a match's stars are for the place.
+- `water`: `pond`, `river`, `lake`, `ice` or `sea`, from `seed`. For any of these, None is as it comes: `title`, `stock`
+  ({species: how common}; `procibattle.fishing.SPECIES`: sunfish, perch, bass, trout, carp, koi, catfish, pike, salmon,
+  bream, cod, flatfish, tuna, swordfish), `fish` (how many), `deep` (metres), `weeds`, `lilies`, `snags`, `holes`
+  ([[x, z, radius], ...]), `stands` (places to fish from: `name`, `at` [x, z] and `kind`, one of `bank`, `dock` and
+  `boat`, or `hole` in the ice) and `legend` (False for none). You fish from the near bank, at -z, toward +z.
+- `rods` (the first in hand: `willow` holds 3 kg, `brook` 5.5, `lake` 11, `deep` 32), `lures` ({name: how many}: bread,
+  worm, corn, strip, minnow, spinner, spoon, crank, popper, fly), `coins`, `shop`, `hour`, `weather` (`clear`, `cloud`,
+  `rain`, or `""` for whatever comes), `rest` (you can wait for another hour), and a match's `seconds`, `rivals` and
+  `skill` (0 to 1).
+
+Scripts get `on_start(game)`, `on_outing(game, spec)`, `on_bite(game, kind)`, `on_caught(game, catch)`,
+`on_kept(game, catch, coins)` (coins None: put back), `on_lost_fish(game, how)`, `on_match(game, place)`,
+`on_outing_won(game, stars)`, `on_lost(game)`, `on_update(game, dt)`, `on_won(game)`, and `on_save`/`on_load`.
+`game.career` is the angler, and `game.trip` the `procibattle.fishing.Outing`: `fish`, `hour`, `weather`, `state`.
+
+To put a water on the screen in a game of your own, subclass `andopy_gui.maker.bank_view.BankView`, as
+`willowmere_waters.py` does.
+
+## Railway
+
+Mode `"railway"` (`andopy_gui.maker.railway_play.Runs`; the rules, without a window, are `andopy_gui.maker.railway`, on
+`procibattle.railroad`), kept in `"railway"`:
+
+```python
+from andopy_gui.maker import project, railway
+p = project.new("games/line", preset="marlwick")
+st = project.railway_settings(p.data)      # p.data["railway"], with what's missing filled in
+spec = dict(project.DEFAULTS_RAILWAY_RUN, name="Apples for the Fair", goal="goods", fetch=0, leave=1, wagons=3,
+            engine="tank", hour=9, ease=1.4, theme="vale", seed=8, title="The Orchard Line", sites=[
+                {"kind": "station", "name": "Pippin Cross"}, {"kind": "works", "works": "farm", "name": "Long Orchard"},
+                {"kind": "station", "name": "Fairfield"}, {"kind": "works", "works": "harbour", "name": "Fair Wharf"}])
+railway.check(spec)                        # what's wrong with it, or would stop it being won, in words: always look
+st["runs"].append(spec)
+line = railway.line(spec)                  # a procibattle.railroad.Line: stations, works, yard, length
+railway.words(spec, line)                  # "Take 3 wagons of milk and grain from Long Orchard to Fair Wharf"
+```
+
+- `goal`: `"call"` (from station `start` to each of `stops`, by number, with `cars` coaches), `"goods"` (`wagons` from
+  the works `fetch` to the works `leave`), `"sort"` (`sides`: the yard's three roads, each a list of its wagons' numbers
+  from the points inward, room for 5, 3 and 3; `want`: how the first road is to be) or `"drive"` (`count` km).
+  Stations and works are numbered apart, each from 0, in the order the train comes to them.
+- The line: `theme` (`vale`, `shore`, `fell`) and `seed`. For any of these, None is as it comes: `title`, `sites` (3 to
+  10 of `{"kind": "station" | "works" | "yard", "name"}`, at least two stations and at most one yard; a works has
+  `works`: farm, sawmill, harbour, cannery, mine, stockyard, quarry or pithead), `features` (of river, hill, gorge),
+  `hills` (metres) and `speed` (km/h).
+- `engine` (`tank`, `express`, `diesel`, `shunter`; a yard has its own), `livery` (`procibattle.railroad.LIVERIES`, or
+  `""`), `fireman` (False: you shovel), `hour`, `weather` (`clear`, `cloud`, `rain`, `snow`), `traffic` (0 to 2 other
+  trains), `crossing` (you may have to wait for one) and `herds` (beasts on the line).
+- `ease` stretches the timetable (1.1 brisk, 1.5 kind), `limit` is minutes for all of it (0: any), and `least` the stars
+  it takes to have won. Stars are for time, stopping at the mark, and driving without faults; one at most if the
+  inspector drove.
+
+Scripts get `on_start(game)`, `on_run(game, spec)`, `on_called(game, station, off, late)` (metres from the mark, seconds
+late), `on_coupled(game, wagons)`, `on_uncoupled(game, wagons)`, `on_fault(game, what)` (one of `railway.FAULTS`),
+`on_beasts(game)`, `on_run_won(game, stars)`, `on_lost(game)`, `on_update(game, dt)`, `on_won(game)`, and
+`on_save`/`on_load`. `game.shift` is the `procibattle.railroad.Shift` (`you`, `stage`, `t`, `late()`), `game.line` its
+line, and `game.km` how far you've driven.
+
+To put a railway on the screen in a game of your own, subclass `andopy_gui.maker.cab_view.CabView`, as
+`tansy_vale_railway.py` does.
+
+## Stealth
+
+Mode `"stealth"` (`andopy_gui.maker.stealth_play.Nights`; the rules, without a window, are `andopy_gui.maker.stealth`, on
+`procibattle.stealth`), kept in `"stealth"`:
+
+```python
+from andopy_gui.maker import project, stealth
+p = project.new("games/nights", preset="lostproperty")
+st = project.stealth_settings(p.data)      # p.data["stealth"], with what's missing filled in
+spec = dict(project.DEFAULTS_STEALTH_JOB, name="The Wrong Coat", place="hotel", house=7, called="The Bellweather",
+            tasks=[{"do": "take", "label": "the right purse", "item": "purse", "room": None},
+                   {"do": "copy", "label": "the guest book", "room": None}],
+            guards=[{"kind": "watch", "round": None}, {"kind": "clerk", "round": None}],
+            kit={"coin": 3, "mouse": 1}, cameras=1, seed=4)
+stealth.check(spec)                        # what's wrong with it, or would stop it being done, in words: always look
+st["jobs"].append(spec)
+m = stealth.mission(spec)                  # a procibattle.stealth.Mission: site, you, guards, tasks, loot
+{k: r["kind"] for k, r in m.site.rooms.items()}            # the rooms' numbers, for room, lamps and cameras
+```
+
+- `place`: pub, inn, parish, chapel, storage, distribution, office, hotel, gallery, history, research, biolab, jail or
+  prison, made from its number `house`; `called` is its name. `seed` is who goes where in it.
+- `tasks` (up to 4): `do` is `"take"` (off a stand), `"crack"` (a safe) or `"copy"` (at a desk), with a `label`, what
+  it looks like (`item`, of `maker.stealth.ITEMS`) and the `room` it's in (None: wherever it fits). `friend`: somebody
+  to find and bring out (`""` for nobody), looking like `pal` (`maker.night_view.FOLK`).
+- `guards` (up to 9): `kind` (`watch`, `captain`, `clerk`, who runs for help, or `dog`) and `round` ([[x, z], ...], or
+  None to have them find their own).
+- `cameras` (how many, or a list of rooms), `beams`, `locks`, `cards` (1: the last door wants a card, which somebody
+  has), `vents`, `lockers`, `loot` (little things: watch, ring, purse, letters), `side_doors` and `dark` (how likely a
+  room is to have another door, or no light, 0 to 1), `lamps` ({"room": lit}) and `door` (the id of the way in).
+- `kit` ({gadget: how many}: coin, mouse, dart, smoke, jammer, biscuit), `skills` (shoes, coat, fingers, ears, legs,
+  powder), `level` (`""` for the player's choice, easy, normal, hard), `limit` (minutes, 0: any), `ghost` (being seen
+  loses it) and `second` (False: caught is lost). A star for getting out, one for nobody ever knowing, and one for
+  every little thing.
+
+Scripts get `on_start(game)`, `on_job(game, spec)`, `on_task(game, label, left)`, `on_found(game, label)`,
+`on_huh(game, why)`, `on_seen(game, who)`, `on_alarm(game)`, `on_asleep(game, who)`, `on_caught(game, why)`,
+`on_job_won(game, stars)`, `on_lost(game)`, `on_update(game, dt)`, `on_won(game)`, and `on_save`/`on_load`. `game.night`
+is the mission, and `game.took` how many seconds it's been.
+
+To put a building at night on the screen in a game of your own, subclass `andopy_gui.maker.night_view.NightView`, as
+`quietfoot_and_daughter.py` does.
+
 ## game.json
 
 - `mode`: `"first_person"`, `"third_person"`, `"commander"` (top-down; you order units about),
   `"rpg2d"` (a 2D RPG), `"space"` (a space game), `"tower"` (tower defence), `"racing"`, `"platformer"`,
-  `"table"` (cards and board games), `"titan"` (titan missions), `"voyage"` (planes and boats)
-  or `"tactics"` (turn-based battles): see above.
+  `"table"` (cards and board games), `"titan"` (titan missions), `"voyage"` (planes and boats),
+  `"tactics"` (turn-based battles), `"farm"` (farming), `"dive"` (submarines), `"fishing"`,
+  `"railway"` or `"stealth"`: see above.
 - `player`: `{"model": {asset, variant, seed}, "health", "speed", "attack": {"kind": "bolt"|"melee",
   "damage", "rate", "range"}, "viewmodel", "ward"}`. `ward` (first and third person, optional):
   `{"capacity": 45, "duration": 8.0, "cooldown": 12.0}`, a shield spell cast with G, the middle mouse
@@ -751,6 +965,10 @@ keeps anywhere else (a module's variables) needs `on_save` and `on_load`. In a g
 `from andopy_gui import saves`: `slot = saves.Slot("mygame")`, `slot.write(data, "Level 3")`, `slot.read()`
 (None without a save), `slot.clear()`, and `saves.menu(slot)` in a title window, which returns "continue",
 "new" or None.
+
+Run on its own, a 3D or space game pauses on Esc, the II button or a gamepad's Start (`game.pause`,
+`andopy_gui.pausing`; None in the editor, where Esc stops the play). Scripts' `update` isn't called while it's
+paused; friends playing together don't wait.
 
 Behaviour hooks: `start()`, `update(dt)`, `use(by)`, `touched(by)`, `hurt(amount, by)`, `died()`. Their
 fields are `game`, `id`, `name`, `kind`, `props` (a copy), `pos` (numpy), `yaw`, `health`, `alive`,

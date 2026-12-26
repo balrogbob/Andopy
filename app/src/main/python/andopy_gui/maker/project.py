@@ -21,8 +21,14 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
                           (card and board games: see maker/table.py; its tables and cards are in "table"),
                           "titan" (pilot a giant machine: see maker/titan.py; its missions are in "titan"),
                           "voyage" (planes and boats among islands: see maker/voyage.py; its trips are in
-                          "voyage") or "tactics" (turn-based battles on a grid: see maker/tactics.py; its
-                          battles and heroes are in "tactics"): none of these seven use levels
+                          "voyage"), "tactics" (turn-based battles on a grid: see maker/tactics.py; its
+                          battles and heroes are in "tactics"), "farm" (fields, machines and seasons: see
+                          maker/farm.py; its farms are in "farm"), "dive" (a submarine, wrecks and bases: see
+                          maker/dive.py; its dives are in "dive"), "fishing" (a rod, five sorts of water and what
+                          lives in them: see maker/fishing.py; its outings are in "fishing"),
+                          "railway" (trains, a timetable and a line: see maker/railway.py; its runs are in
+                          "railway") or "stealth" (creeping about at night: see maker/stealth.py; its jobs are in
+                          "stealth"): none of these twelve use levels
     player                {"model": {asset, variant, seed}, "health", "speed", "attack": {...},
                            "viewmodel": {asset, variant} (first person)}
     army                  commander mode: [{"model", "count", "health", "damage", "range", "speed", "cost"}]
@@ -84,7 +90,8 @@ from andopy_gui import awards
 
 FORMAT = "andopy.game/1"
 MODES = ("first_person", "third_person", "commander", "rpg2d", "space", "tower", "racing", "platformer",
-         "table", "titan", "voyage", "tactics")
+         "table", "titan", "voyage", "tactics", "farm", "dive", "fishing", "railway",
+         "stealth")
 MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "commander": "Commander (RTS)",
               "rpg2d": "2D RPG (top-down or isometric)",
               "space": "Space (fly a ship between star systems)",
@@ -94,7 +101,13 @@ MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "c
               "table": "Cards and board games (your own rules and cards)",
               "titan": "Titan (pilot a giant walking machine)",
               "voyage": "Planes and boats (fly and sail among islands)",
-              "tactics": "Tactics (turn-based battles on a grid)"}
+              "tactics": "Tactics (turn-based battles on a grid)",
+              "farm": "Farming (fields, machines and seasons)",
+              "dive": "Submarine (wrecks, sonar and salvage)",
+              "fishing": "Fishing (ponds, rivers, ice and the sea)",
+              "railway": "Railway (trains, timetables and shunting)",
+              "stealth": "Stealth (creeping about at night)"}
+STAGED = MODES[5:]                      # the ones that are a list of stages: each has a part of its own by its name
 
 # level assets the maker offers, with a label; any other walkable asset id works in game.json too
 LEVEL_ASSETS = [
@@ -390,6 +403,89 @@ DEFAULTS_VOYAGE_TRIP = {
     "pace": "normal", "traffic": True, "time": 0, "intro": "",
 }
 
+# the farming mode's (maker/farm.py says what they mean; maker/farm_play.py)
+DEFAULTS_FARM = {
+    # neighbour: whose voice is on the radio; talk: whether they say anything
+    "farms": [], "unlock": True, "talk": True, "neighbour": "Wilf Harrowby", "seed": 1, "intro": "", "won_text": "",
+}
+DEFAULTS_FARM_FARM = {
+    # goal, count, what: "coins", "sell" (of what), "fields", "orders" or "herd"; limit, par: days (0: any; by the goal)
+    "name": "Farm", "seed": 1, "goal": "coins", "count": 5000, "what": "wheat", "limit": 0, "par": 0,
+    # fields: procibattle's farmland.FIELD's by hand, or None for the usual seven; crops: None for every one
+    "fields": None, "machines": ["classic", "plough", "harrow", "drill", "trailer"], "crops": None, "coins": 1800,
+    "herd": 0, "season": "spring", "weather": "usual", "pace": "usual", "hands": True, "shop": True, "intro": "",
+}
+
+# the submarine mode's (maker/dive.py says what they mean; maker/dive_play.py)
+DEFAULTS_DIVE = {
+    # tender: whose voice is on the radio; talk: whether they say anything
+    "dives": [], "unlock": True, "talk": True, "tender": "Nettie Crake, topside", "seed": 1, "intro": "",
+    "won_text": "",
+}
+DEFAULTS_DIVE_DIVE = {
+    # goal, count, what: "coins", "strip" (the wreck what, "" for all of them), "letters", "jobs" or "photos"; limit,
+    # par: minutes (0: any; by the goal)
+    "name": "Dive", "seed": 1, "goal": "coins", "count": 1500, "what": "", "limit": 0, "par": 0,
+    # the rest are procibattle's fathoms.PLAN's. wrecks: fathoms.WRECK's by hand, or None for the usual eleven
+    "wrecks": None, "story": False, "bases": {}, "start": "reach", "boats": ["whelk"], "gear": {}, "bags": 2,
+    "coins": 250, "hour": 8.0, "work": ["carry", "photo", "sample", "mend", "survey", "probe"], "shop": True,
+    "intro": "",
+}
+
+# the fishing mode's (maker/fishing.py says what they mean; maker/fishing_play.py)
+DEFAULTS_FISHING = {
+    # mate: who's beside you; talk: whether they say anything
+    "outings": [], "unlock": True, "talk": True, "mate": "Nan Withy", "seed": 1, "intro": "", "won_text": "",
+}
+DEFAULTS_FISHING_OUTING = {
+    # goal, count, what: "catch" (so many of the kind what, "" for any), "weight", "big" (one of count kg), "kinds",
+    # "legend", "match" (come count-th or better), "coins" or "ask"; limit, par: minutes (0: any; by the goal)
+    "name": "Outing", "seed": 1, "goal": "catch", "count": 5, "what": "", "limit": 0, "par": 0,
+    # the water: a kind of procibattle's fishing.WATERS, and its PLAN's parts (None: as the kind has it, or the seed)
+    "water": "pond", "title": None, "stock": None, "fish": None, "deep": None, "weeds": None, "lilies": None,
+    "snags": None, "holes": None, "stands": None, "legend": None,
+    # rods, lures ({name: how many}): the first are in hand; weather: "" for whatever comes; rest: you can wait for
+    # another hour; seconds, rivals, skill (0 to 1): a match's
+    "rods": ["willow"], "lures": {"worm": 20, "bread": 10}, "coins": 20, "shop": True, "hour": 8.0, "weather": "",
+    "rest": True, "seconds": 240, "rivals": 4, "skill": 0.5, "intro": "",
+}
+# the railway mode's (maker/railway.py says what they mean; maker/railway_play.py)
+DEFAULTS_RAILWAY = {
+    # guard: who rides at the back; talk: whether they say anything
+    "runs": [], "unlock": True, "talk": True, "guard": "Guard Thimble", "seed": 1, "intro": "", "won_text": "",
+}
+DEFAULTS_RAILWAY_RUN = {
+    # goal: "call" (stops, from start: stations' numbers round the line; cars: coaches), "goods" (wagons from the works
+    # fetch to the works leave), "sort" (sides: the yard's three roads, each its wagons' numbers from the points inward;
+    # want: the first road, as it's to be) or "drive" (count kilometres)
+    "name": "Run", "seed": 1, "goal": "call", "start": 0, "stops": [1, 2, 3], "cars": 2, "fetch": 0, "leave": 1,
+    "wagons": 4, "sides": [[2, 1], [4, 3], []], "want": [1, 2, 3], "count": 5.0,
+    # the line: one of procibattle's railroad.THEMES, and its PLAN's parts (None: as the theme or the seed has it)
+    "theme": "vale", "title": None, "sites": None, "features": None, "hills": None, "speed": None,
+    # ease: how much longer than a brisk run the timetable allows; limit: minutes (0: any); least: the stars it takes
+    # to have won. traffic: other trains; crossing: you may have to wait for one; herds: beasts on the line
+    "engine": "tank", "livery": "", "fireman": True, "ease": 1.15, "limit": 0, "least": 1, "hour": 10.0,
+    "weather": "clear", "traffic": 1, "crossing": True, "herds": True, "intro": "",
+}
+# the stealth mode's (maker/stealth.py says what they mean; maker/stealth_play.py)
+DEFAULTS_STEALTH = {
+    # who: your name; voice: "woman" or "man"; hero: how you're dressed (maker.night_view.FOLK)
+    "jobs": [], "unlock": True, "talk": True, "who": "You", "voice": "woman", "hero": "hood", "seed": 1, "intro": "",
+    "won_text": "",
+}
+DEFAULTS_STEALTH_JOB = {
+    # place: one of maker.stealth.PLACES, made from the number house; door, lamps ({"room": lit}): None and {} are as
+    # it comes. tasks: do is "take", "crack" or "copy"; friend: somebody to bring out ("" for nobody), looking like pal
+    "name": "Job", "seed": 1, "place": "pub", "house": 1, "called": "",
+    "tasks": [{"do": "take", "label": "the cup", "item": "cup", "room": None}], "friend": "", "pal": "papa",
+    # guards: watch, captain, clerk or dog, with a round of [[x, z], ...] or None; cameras: how many, or a list of rooms
+    "guards": [{"kind": "watch", "round": None}], "cameras": 0, "beams": 0, "locks": 1, "cards": 0, "vents": 1,
+    "lockers": 2, "side_doors": 0.6, "dark": 0.15, "door": None, "lamps": {}, "loot": ["watch"],
+    # kit, skills: of procibattle's stealth GADGETS and UPGRADES; level: "" (the player's), easy, normal or hard;
+    # limit: minutes (0: any); ghost: being seen loses it; second: caught, you can go back to the last quiet moment
+    "kit": {"coin": 3, "smoke": 1}, "skills": [], "level": "", "limit": 0, "ghost": False, "second": True, "intro": "",
+}
+
 # the tactics mode's (maker/tactics.py says how a battle is laid out by hand; maker/tactics_play.py)
 DEFAULTS_TACTICS = {
     # grow: people get experience, and choose what to learn; shop: gold buys arms, charms and people between battles;
@@ -455,6 +551,21 @@ def titan_settings(data):
 def voyage_settings(data):
     """A project's (or game.json dict's) "voyage" part, with anything missing filled in (in place)."""
     return _staged(data, "voyage", DEFAULTS_VOYAGE, "trips", DEFAULTS_VOYAGE_TRIP, "Trip 1")
+
+
+def farm_settings(data):
+    """A project's (or game.json dict's) "farm" part, with anything missing filled in (in place)."""
+    return _staged(data, "farm", DEFAULTS_FARM, "farms", DEFAULTS_FARM_FARM, "Farm 1")
+
+
+def dive_settings(data):
+    """A project's (or game.json dict's) "dive" part, with anything missing filled in (in place)."""
+    return _staged(data, "dive", DEFAULTS_DIVE, "dives", DEFAULTS_DIVE_DIVE, "Dive 1")
+
+
+def fishing_settings(data):
+    """A project's (or game.json dict's) "fishing" part, with anything missing filled in (in place)."""
+    return _staged(data, "fishing", DEFAULTS_FISHING, "outings", DEFAULTS_FISHING_OUTING, "Outing 1")
 
 
 def _names(part, what, stages):
@@ -634,6 +745,61 @@ def validate_voyage(st):
         out += _spots(at, "gates", m.get("gates"), 3, voyage.EDGE)
         if m.get("places") is not None and not least <= len(m["places"]) <= voyage.MOST_ISLANDS:
             out.append(f"{at}: it needs {least} to {voyage.MOST_ISLANDS} islands")
+    return out
+
+
+def validate_farm(st):
+    """Problems with a "farm" dict (a list of strings)."""
+    from andopy_gui.maker import farm
+    out = _names("farm", "farm", st.get("farms"))
+    for i, m in enumerate(st.get("farms") or []):
+        out += [f"farm {i + 1}: {p}" for p in farm.problems(dict(DEFAULTS_FARM_FARM, **m))]
+    return out
+
+
+def validate_dive(st):
+    """Problems with a "dive" dict (a list of strings)."""
+    from andopy_gui.maker import dive
+    out = _names("dive", "dive", st.get("dives"))
+    for i, m in enumerate(st.get("dives") or []):
+        out += [f"dive {i + 1}: {p}" for p in dive.problems(dict(DEFAULTS_DIVE_DIVE, **m))]
+    return out
+
+
+def validate_fishing(st):
+    """Problems with a "fishing" dict (a list of strings)."""
+    from andopy_gui.maker import fishing as fish
+    out = _names("fishing", "outing", st.get("outings"))
+    for i, m in enumerate(st.get("outings") or []):
+        out += [f"outing {i + 1}: {p}" for p in fish.problems(dict(DEFAULTS_FISHING_OUTING, **m))]
+    return out
+
+
+def railway_settings(data):
+    """A project's (or game.json dict's) "railway" part, with anything missing filled in (in place)."""
+    return _staged(data, "railway", DEFAULTS_RAILWAY, "runs", DEFAULTS_RAILWAY_RUN, "Run 1")
+
+
+def validate_railway(st):
+    """Problems with a "railway" dict (a list of strings)."""
+    from andopy_gui.maker import railway
+    out = _names("railway", "run", st.get("runs"))
+    for i, m in enumerate(st.get("runs") or []):
+        out += [f"run {i + 1}: {p}" for p in railway.problems(dict(DEFAULTS_RAILWAY_RUN, **m))]
+    return out
+
+
+def stealth_settings(data):
+    """A project's (or game.json dict's) "stealth" part, with anything missing filled in (in place)."""
+    return _staged(data, "stealth", DEFAULTS_STEALTH, "jobs", DEFAULTS_STEALTH_JOB, "Job 1")
+
+
+def validate_stealth(st):
+    """Problems with a "stealth" dict (a list of strings)."""
+    from andopy_gui.maker import stealth
+    out = _names("stealth", "job", st.get("jobs"))
+    for i, m in enumerate(st.get("jobs") or []):
+        out += [f"job {i + 1}: {p}" for p in stealth.problems(dict(DEFAULTS_STEALTH_JOB, **m))]
     return out
 
 
@@ -859,20 +1025,8 @@ def fill_defaults(data):
         rpg2d_settings(data)
     if data.get("mode") == "space":
         space_settings(data)
-    if data.get("mode") == "tower":
-        tower_settings(data)
-    if data.get("mode") == "racing":
-        racing_settings(data)
-    if data.get("mode") == "platformer":
-        platformer_settings(data)
-    if data.get("mode") == "table":
-        table_settings(data)
-    if data.get("mode") == "titan":
-        titan_settings(data)
-    if data.get("mode") == "voyage":
-        voyage_settings(data)
-    if data.get("mode") == "tactics":
-        tactics_settings(data)
+    if data.get("mode") in STAGED:
+        globals()[f"{data['mode']}_settings"](data)
     for i, lv in enumerate(data["levels"]):
         ref = new_level(f"Level {i + 1}")
         for k, v in ref.items():
@@ -929,20 +1083,8 @@ def validate(data):
         out += validate_rpg2d(data.get("rpg2d") or {})
     if data.get("mode") == "space":
         out += validate_space(data.get("space") or {})
-    if data.get("mode") == "tower":
-        out += validate_tower(data.get("tower") or {})
-    if data.get("mode") == "racing":
-        out += validate_racing(data.get("racing") or {})
-    if data.get("mode") == "platformer":
-        out += validate_platformer(data.get("platformer") or {})
-    if data.get("mode") == "table":
-        out += validate_table(data.get("table") or {})
-    if data.get("mode") == "titan":
-        out += validate_titan(data.get("titan") or {})
-    if data.get("mode") == "voyage":
-        out += validate_voyage(data.get("voyage") or {})
-    if data.get("mode") == "tactics":
-        out += validate_tactics(data.get("tactics") or {})
+    if data.get("mode") in STAGED:
+        out += globals()[f"validate_{data['mode']}"](data.get(data["mode"]) or {})
     out += awards.problems(data.get("awards") or [])
     if data.get("ships"):
         out += validate_ships(data["ships"])

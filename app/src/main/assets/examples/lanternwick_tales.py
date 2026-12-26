@@ -16,7 +16,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import awards, gamepad, gl, hud, imgui, procgen, rumble, scene, talk
+from andopy_gui import awards, controls, gl, hud, imgui, pausing, procgen, rumble, saves, scene, talk
 from procibattle import puzzles, shields, story, voices
 
 CALLINGS = {  # hit points, might (fights), charm (persuading), gold, about
@@ -45,19 +45,16 @@ VOICES = ["speak", "blip", "off"]
 
 view = gl.window("Lanternwick Tales")
 ui = imgui.Renderer(view)
-keys, tapped = set(), set()
+ctl = controls.Controls(view, lock=False)       # (it's all windows: keys, and a gamepad works them by itself)
+ctl.pads.bind(menus={"y": ("w", "Ward")})       # its Y is the ward
+tapped = ctl.tapped
+slot, auto = saves.Slot("lanternwick_tales"), saves.Auto(5.0)      # the tale so far
+pause = pausing.Pause(ctl, leave="Leave the tale", awards=CUPS,
+                      how="Go from place to place, talk to people, and take on what they ask. The tale is saved as you "
+                          "go. W raises your ward.")
 game = {"state": "menu", "calling": 2, "arc": 0, "voices": 0, "seed": random.randrange(1000), "time": 0.0}
 gpu = {}
-
-
-def key_down(e):
-    keys.add(e.keysym.lower())
-    tapped.add(e.keysym.lower())
-
-
-view.master.bind("<KeyPress>", key_down)
-gamepad.layer(view).bind(menus={"y": ("w", "Ward")})     # a gamepad works the windows by itself; Y is the ward
-view.master.bind("<KeyRelease>", lambda e: keys.discard(e.keysym.lower()))
+KEPT = ("at", "hp", "calling", "tale_seed", "fights", "found", "warded")      # what a saved tale keeps of game
 
 
 def sound(name, vol=0.6, pitch=1.0):
@@ -84,10 +81,11 @@ def backdrop(place, seed):
 # --------------------------------------------------------------------------- a tale
 
 def begin(calling=None, arc=None, seed=None):
-    """Starts a tale: calling (a CALLINGS name), arc (story.ARCS key, or None for any) and seed."""
+    """Starts a tale: calling (a CALLINGS name), arc (story.ARCS key, "any", or None for the menu's) and seed."""
     s = game
     calling = calling or list(CALLINGS)[s["calling"]]
     arc = arc if arc is not None else (None if s["arc"] == 0 else ARCS[s["arc"]])
+    arc = None if arc == "any" else arc
     seed = s["seed"] if seed is None else seed
     hp, might, charm, gold, _ = CALLINGS[calling]
     ch = story.chain(seed, level=2, arc=arc)
@@ -95,7 +93,7 @@ def begin(calling=None, arc=None, seed=None):
     mode = VOICES[s["voices"]]
     tongue = talk.Voices(voices.Language(seed), voices.cast(ch, seed), mode) if mode != "off" else None
     s.update(state="play", ch=ch, st=st, at="town", hp=hp, max_hp=hp, might=might, calling=calling,
-             tale_seed=seed, feed=hud.Feed(life=5.0, limit=5), box=talk.Dialogue(voices=tongue),
+             tale_seed=seed, tale_arc=arc or "any", feed=hud.Feed(life=5.0, limit=5), box=talk.Dialogue(voices=tongue),
              ghost=hud.GhostBar(hp, hp),
              rng=random.Random(seed), ending=None, fights=0, found=[], warded=0, ward_hit=-9.0,
              ward=shields.Shield.spell(WARD, duration=WARD_TIME, cooldown=WARD_COOL))
@@ -104,6 +102,24 @@ def begin(calling=None, arc=None, seed=None):
     if "music" not in gpu:
         gpu["music"] = procgen.Music("exploration", seed % 3)
     sound("page_turn")
+
+
+def save_tale():
+    s = game
+    if s["state"] == "play" and not s["box"].open_now and s["ending"] is None:
+        slot.write({**{k: s[k] for k in KEPT + ("tale_arc",)}, "story": s["st"].to_dict()}, s["ch"]["title"])
+
+
+def go_on():
+    """Takes up the saved tale: the same one begun again, with what was kept laid over it."""
+    s, d = game, slot.read()
+    if not d or d["calling"] not in CALLINGS:
+        begin()
+        return
+    begin(d["calling"], d["tale_arc"], d["tale_seed"])
+    s.update({k: d[k] for k in KEPT}, st=story.State.from_dict(d["story"]))
+    s["ghost"] = hud.GhostBar(s["hp"], s["max_hp"])
+    s["st"].journal.take_news()
 
 
 def place_name(key):
@@ -282,6 +298,7 @@ def step(dt):
     if s["ending"] is None and not s["box"].open_now:
         s["ending"] = story.ending(s["ch"], s["st"])
         if s["ending"]:
+            slot.clear()
             s["state"] = "ending"
             CUPS.unlock("end")
             CUPS.collect("arcs", s["ch"]["arc"])
@@ -294,10 +311,14 @@ def step(dt):
 
 # --------------------------------------------------------------------------- drawing
 
+def panel_width(f):
+    return min(360, f.width * (0.42 if f.width > f.height else 0.57))
+
+
 def panel(f):
     s = game
-    w = min(360, f.width * 0.42)
-    imgui.set_next_window_pos((10, 10), imgui.Cond_.always)
+    w = panel_width(f)
+    imgui.set_next_window_pos((10, 10 if f.width > f.height else 76), imgui.Cond_.always)
     imgui.set_next_window_size((w, 0))
     imgui.set_next_window_bg_alpha(0.78)
     imgui.begin(f"{place_name(s['at'])}###place", None, imgui.WindowFlags_.no_collapse
@@ -341,15 +362,17 @@ def draw_play(f, dt):
     s = game
     w, h = f.width, f.height
     tex = backdrop(s["at"], s["tale_seed"])
-    imgui.get_background_draw_list().add_image(tex.id, (0, 0), (w, h), (0, 1), (1, 0))
-    dl = imgui.get_foreground_draw_list()
-    hud.text(dl, (w / 2, 22), (245, 235, 210), s["ch"]["title"], 22.0, True)
+    u = min(1.0, w / h / 1.6) / 2                             # the middle of the picture, unstretched
+    imgui.get_background_draw_list().add_image(tex.id, (0, 0), (w, h), (0.5 - u, 1), (0.5 + u, 0))
+    dl, wide = pause.draw_list(), w > h
+    hud.text(dl, (w / 2, 22), (245, 235, 210), s["ch"]["title"], 22.0 if wide else 18.0, True)
     hud.bar(dl, (w / 2 - 110, 42, w / 2 + 110, 58), s["ghost"].fraction, s["ghost"].ghost_fraction,
             label=f"{max(0, s['hp'])} / {s['max_hp']}")
     draw_ward(dl, w / 2, 50)
     panel(f)
-    talk.journal(s["st"].journal, (w - min(320, w * 0.36) - 10, 70), min(320, w * 0.36))
-    hud.feed(dl, (w - 12, h * 0.5), s["feed"], 15.0)
+    talk.journal(s["st"].journal, (w - min(320, w * 0.36) - 10, 76), min(320, w * 0.36))
+    hud.feed(dl, (w - 12, h * (0.5 if wide else 0.68)), s["feed"], 15.0,
+             width=w - 48 - (panel_width(f) if wide else 0))
     s["box"].draw(f, dt, tapped)
 
 
@@ -410,11 +433,15 @@ def draw_menu(f):
         s["seed"] = random.randrange(1000)
     rumble.option()
     CUPS.menu()
-    go = imgui.button("Begin", (-1, 44)) or "return" in tapped
-    imgui.set_item_default_focus()        # (what a gamepad's A presses first)
-    if go:
-        begin()
+    pick = saves.menu(slot, "Begin", 44) or ("return" in tapped and ("continue" if slot.exists() else "new"))
+    if pick:
+        go_on() if pick == "continue" else begin()
     imgui.end()
+
+
+def to_menu():
+    game["state"] = "menu"
+    game["calling"] = list(CALLINGS).index(game["calling"])
 
 
 def draw_ending(f):
@@ -434,12 +461,13 @@ def draw_ending(f):
     muted("Another seed tells another tale; the same seed and other choices, another ending.")
     if imgui.button("Another tale", (-1, 40)):
         s["seed"] = random.randrange(1000)
-        s["state"] = "menu"
+        to_menu()
     imgui.end()
 
 
 def draw(f):
     dt = min(f.dt, 0.05)
+    ctl.update(playing=False)
     game["time"] += dt
     if "music" in gpu:
         gpu["music"].update()
@@ -448,12 +476,23 @@ def draw(f):
     if game["state"] == "menu":
         draw_menu(f)
     elif game["state"] == "play":
-        step(dt)
-        draw_play(f, dt)
+        paused = pause.step(not game["box"].open_now)
+        if not paused:
+            step(dt)
+            if auto.due(dt):
+                save_tale()
+        draw_play(f, 0.0 if paused else dt)
+        if game["state"] == "play" and not game["box"].open_now and pause.window(f) == "leave":
+            save_tale()
+            to_menu()
     else:
         draw_ending(f)
     ui.render()
-    tapped.clear()
+    ctl.end_frame()
 
 
-gl.run(view, draw)
+try:
+    gl.run(view, draw)
+finally:
+    if "box" in game:
+        save_tale()             # the window closed

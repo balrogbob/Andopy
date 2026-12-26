@@ -49,7 +49,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import awards, controls, imgui, procgen, rumble, saves, scene, talk
+from andopy_gui import awards, controls, imgui, pausing, procgen, rumble, saves, scene, talk
 from procibattle import shields
 from andopy_gui.maker import runtime, saving
 from andopy_gui.maker import ships as ships_mod
@@ -362,10 +362,23 @@ class Flight(awards.Host):
         self.slot = None if editor else saving.slot_for(project)     # Continue, and autosaves
         self.auto, self._saved = saves.Auto(), None
         self.cups = saving.awards_for(project, editor)
+        self.pause = None                      # andopy_gui.pausing; in the editor, Esc stops the game instead
+        if not editor:
+            self.pause = pausing.Pause(self.keys, area=(0.93, 0.25, 1.0, 0.345), keys=("escape",), how=self._how,
+                                       leave="Leave the game" if self.slot is not None else None, awards=self.cups)
         if self.slot is not None and self.slot.exists():
             self.state = "title"
         else:
             self.goto(self.index)
+
+    def _draw_list(self):
+        return self.pause.draw_list() if self.pause is not None else imgui.get_foreground_draw_list()
+
+    def _how(self):
+        return ("W, S, A and D steer and set the throttle, the mouse looks round. Left click fires, F uses, Tab "
+                "picks a target, shift cruises, M is the map, B the bay." if self.keys.mouse else
+                "Left thumb: steer and throttle. Drag to look round. FIRE shoots, USE docks and jumps, CRUISE goes "
+                "faster. Tap a ship to target it.")
 
     def _buttons(self):
         pad = self.pad
@@ -1223,7 +1236,7 @@ class Flight(awards.Host):
                 self.running = False
         imgui.end()
         self.radar(f)
-        dl = imgui.get_foreground_draw_list()
+        dl = self._draw_list()
         windowed = self.docked is not None or self.bay_open or self.map_open
         for o in self.owners:                   # a window takes the taps: the controls step aside
             o.enabled = not windowed
@@ -1251,7 +1264,7 @@ class Flight(awards.Host):
         s = self.pad.scale
         R = 70 * s
         cx, cy = f.width - R - 12 * s, R + 12 * s
-        dl = imgui.get_foreground_draw_list()
+        dl = self._draw_list()
         dl.add_circle_filled((cx, cy), R, imgui.color_u32(0.02, 0.05, 0.08, 0.6))
         dl.add_circle((cx, cy), R, imgui.color_u32(0.4, 0.7, 0.9, 0.6), 0, 1.5)
         span = 3000.0
@@ -1438,8 +1451,10 @@ class Flight(awards.Host):
                 self.keys.end_frame()
             return self.running
         self.keys.pads.bind(PAD)
-        self.keys.update(playing=self.state == "play" and self.docked is None and not self.bay_open
-                         and not self.map_open and self.ships.designer is None)
+        flying = (self.state == "play" and self.docked is None and not self.bay_open and not self.map_open
+                  and self.ships.designer is None)
+        self.keys.update(playing=flying and not (self.pause is not None and self.pause.on))
+        halted = self.pause is not None and flying and self.pause.step()
         if self.ships.designer is not None:            # a refit: the designer has the view
             return self.ships.frame(f)
         if self.state == "title":
@@ -1451,7 +1466,9 @@ class Flight(awards.Host):
                 return True
             self._enter(self.loader.result)
         dt = min(f.dt, 0.05)
-        if self.state == "play":
+        if halted:
+            pass
+        elif self.state == "play":
             self.step(dt)
             if self.slot is not None and self.auto.due(dt):
                 self.save()
@@ -1464,7 +1481,14 @@ class Flight(awards.Host):
         self.ui.new_frame(f)
         self.hud(f)
         self.screens(f)
+        left = self.pause is not None and flying and self.state == "play" and self.pause.window(f) == "leave"
         self.ui.render()
+        if left:
+            self.save()
+            self.keys.end_frame()
+            self.finish()
+            self.__init__(self.project, self.view, self.ui)
+            return True
         if self.keys.tap("escape"):
             if self.docked is not None:
                 self.undock()
@@ -1488,6 +1512,8 @@ class Flight(awards.Host):
             self.pad.remove(o)
         self.owners = []
         self.comms.stop()
+        if self.pause is not None:
+            self.pause.release()
         self.keys.pads.bind(None)
         self.keys.update(playing=False)
         self.running = False

@@ -6,6 +6,8 @@
     if slot.exists(): state = slot.read()         # what write() was given, or None
     slot.write({"gold": 12, "pos": pos}, label="The old mill")
     slot.clear()                                  # the game's won, or over
+    slot.write(saves.pack(world, "mygame.rules")) # a whole web of objects, of classes in those modules;
+    world = saves.unpack(slot.read(), "mygame.rules")          # what refers to the same thing still does
 
     # on a title screen (inside an ImGui window): Continue and New game while there's a save, else Play
     pick = saves.menu(slot)                       # "continue", "new" or None
@@ -22,15 +24,19 @@ phone that dies halfway through a save loses nothing. The game maker's games sav
 """
 
 import base64
+import collections
 import datetime
 import json
 import os
+import random
 import re
+import sys
 import zlib
 
 import numpy as np
 
-__all__ = ["Auto", "Slot", "Unsaveable", "decode", "encode", "folder", "menu", "plain"]
+__all__ = ["Auto", "Slot", "Unsaveable", "decode", "encode", "folder", "menu", "pack", "plain",
+           "unpack"]
 
 FORMAT = 1
 BIG = 512             # bytes of an array from which it's packed instead of written out as numbers
@@ -122,6 +128,86 @@ def plain(d, skip=()):
             continue
         out[k] = v
     return out
+
+
+# --------------------------------------------------------------------------- a web of objects
+
+def pack(root, *modules):
+    """A whole web of objects as plain data (for Slot.write): root, and all it leads to, of the classes in
+    modules (by name). Objects that refer to each other, or to the same thing, still do after unpack(); lists,
+    dicts, numbers, arrays and random.Random are kept too. Raises Unsaveable for anything else."""
+    things, where = [], {}
+
+    def thing(v):
+        if id(v) not in where:
+            where[id(v)] = len(things)
+            things.append(v)
+        return ("@", where[id(v)])
+
+    def flat(v):
+        kind = type(v)
+        if v is None or isinstance(v, (bool, int, float, str, bytes, np.generic, np.ndarray)):
+            return v
+        if kind in (list, dict, set, collections.deque, random.Random) or kind.__module__ in modules:
+            return thing(v)
+        if kind in (tuple, frozenset):
+            return ("()" if kind is tuple else "{}", [flat(x) for x in v])
+        raise Unsaveable(f"can't pack a {kind.__module__}.{kind.__name__}")
+
+    start, out = flat(root), []
+    for v in things:                    # (it grows as they're looked into)
+        kind = type(v)
+        if kind in (list, set, collections.deque):
+            out.append((kind.__name__, [flat(x) for x in v]))
+        elif kind is dict:
+            out.append(("dict", [[flat(k), flat(x)] for k, x in v.items()]))
+        elif kind is random.Random:
+            out.append(("Random", v.getstate()))
+        else:
+            held = dict(getattr(v, "__dict__", {}))
+            for c in kind.__mro__:
+                held.update({k: getattr(v, k) for k in getattr(c, "__slots__", ()) if hasattr(v, k)})
+            out.append((f"{kind.__module__}:{kind.__qualname__}", {k: flat(x) for k, x in held.items()}))
+    return {"root": start, "things": out}
+
+
+def unpack(d, *modules):
+    """What pack() was given. Only classes of the modules named are made (they must have been imported)."""
+    made = []
+    for kind, _ in d["things"]:
+        if ":" in kind:
+            module, name = kind.split(":")
+            cls = getattr(sys.modules.get(module), name, None) if module in modules else None
+            if not isinstance(cls, type) or cls.__module__ != module:
+                raise ValueError(f"a {kind} isn't one of {', '.join(modules)}")
+            made.append(cls.__new__(cls))
+        else:
+            made.append({"list": list, "dict": dict, "set": set, "deque": collections.deque,
+                         "Random": random.Random}[kind]())
+
+    def whole(v):
+        if not isinstance(v, tuple):
+            return v
+        kind, x = v
+        return made[x] if kind == "@" else (tuple if kind == "()" else frozenset)(whole(y) for y in x)
+
+    late = []                           # sets and dicts of objects: once the objects are whole (they may hash)
+    for v, (kind, held) in zip(made, d["things"]):
+        if kind in ("list", "deque"):
+            v.extend(whole(x) for x in held)
+        elif kind == "Random":
+            v.setstate(held)
+        elif kind in ("set", "dict"):
+            late.append((v, kind, held))
+        else:
+            for k, x in held.items():
+                object.__setattr__(v, k, whole(x))
+    for v, kind, held in late:
+        if kind == "set":
+            v.update(whole(x) for x in held)
+        else:
+            v.update((whole(k), whole(x)) for k, x in held)
+    return whole(d["root"])
 
 
 # --------------------------------------------------------------------------- the files

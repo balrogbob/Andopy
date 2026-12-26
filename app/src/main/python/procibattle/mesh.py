@@ -12,6 +12,7 @@ Standard library only. Conventions:
 import json
 import math
 import struct
+import threading
 from array import array
 
 from . import atlas
@@ -187,7 +188,14 @@ def planar_uv(points, normal):
     return [((u - u0) / extent + du, (v - v0) / extent + dv) for u, v in zip(us, vs)]
 
 
-_UV_CELL = []  # stack of texel-density cell sizes (see uv_density)
+class _Cells(threading.local):
+    """The stack of texel-density cell sizes (see uv_density), one for each thread: models may be built on several."""
+
+    def __init__(self):
+        self.stack = []
+
+
+_UV = _Cells()
 
 
 class uv_density:
@@ -201,11 +209,11 @@ class uv_density:
         self.cell = cell
 
     def __enter__(self):
-        _UV_CELL.append(self.cell)
+        _UV.stack.append(self.cell)
         return self
 
     def __exit__(self, *exc):
-        _UV_CELL.pop()
+        _UV.stack.pop()
         return False
 
 
@@ -254,7 +262,7 @@ class Mesh:
                 uvs = list(reversed(uvs))
             n = mul(n, -1.0)
         if uvs is None:
-            uvs = density_uv(points, normalize(n), _UV_CELL[-1]) if _UV_CELL else planar_uv(points, normalize(n))
+            uvs = density_uv(points, normalize(n), _UV.stack[-1]) if _UV.stack else planar_uv(points, normalize(n))
         for i in range(1, len(points) - 1):
             a, b, c = points[0], points[i], points[i + 1]
             if length(cross(sub(b, a), sub(c, a))) > 1e-10:

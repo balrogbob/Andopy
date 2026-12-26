@@ -71,8 +71,10 @@ os.environ["ANDOPY_GL_LIB"] = GL_LIB
 os.environ["ANDOPY_IMGUI_LIB"] = IMGUI_LIB
 os.environ["ANDOPY_VOXEL_LIB"] = VOXEL_LIB
 os.environ.setdefault("EGL_PLATFORM", "surfaceless")
-os.environ["ANDOPY_SAVES"] = tempfile.mkdtemp(prefix="andopy-saves-")    # never the player's own
-atexit.register(shutil.rmtree, os.environ["ANDOPY_SAVES"], True)
+for _name in ("ANDOPY_SAVES", "ANDOPY_WORKSPACE"):       # never the player's own saved games and settings
+    os.environ[_name] = tempfile.mkdtemp(prefix="andopy-test-")
+    atexit.register(shutil.rmtree, os.environ[_name], True)
+WORKSPACE = os.environ["ANDOPY_WORKSPACE"]
 os.environ.setdefault("ANDOPY_PROCGEN_CACHE", os.path.join(OUT, "procgen-cache"))
 sys.path.insert(0, os.path.join(ROOT, "tests", "gui"))
 os.chdir(OUT)  # Dear ImGui saves imgui.ini in the working folder: keep it out of the repository

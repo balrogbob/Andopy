@@ -1083,7 +1083,7 @@ class Game:
 
     def draw(self, f):
         ctl.update(playing=self.state in ("intro", "countdown", "race") and not self.asked)
-        self.frame = f
+        self.frame, was = f, self.state
         dt = min(f.dt, 0.05)
         if self.state == "loading":
             if not self.loader.run():
@@ -1121,7 +1121,7 @@ class Game:
                 self.paddock.deal()
             elif got == "back":
                 self.state = "menu"
-        elif self.state == "paused":
+        elif self.state == "paused" and was == "paused":        # (the key that opens it doesn't shut it too)
             self.paused(f)
         elif self.state == "results":
             self.results(f)

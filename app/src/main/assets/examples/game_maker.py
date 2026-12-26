@@ -2,7 +2,8 @@
 
 Pick a game to edit, or start one from a preset: Crypt Crawler (first person, down through a crypt, a cave
 and a tomb), Village Quest (third person: a quest from the village captain, a merchant, wolves, and a crypt)
-or Skirmish (commander: train an army and take the enemy HQ). Or start an empty one.
+or Skirmish (commander: train an army and take the enemy HQ). Or start an empty one. If you're new to it, "Make your
+first game" shows you the way, a step at a time.
 
 In the editor:
   Game     title, play mode (first person, third person or commander), the player, export

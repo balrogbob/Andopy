@@ -20,12 +20,12 @@ say something in the middle of it, game.say(text) puts up a line, and game.flags
 import textwrap
 
 from andopy_gui import hud, imgui, procgen, scene
-from andopy_gui.maker import stages, tactics, together
+from andopy_gui.maker import stages, tactics, tactics_together
 from andopy_gui.maker import tactics_view as V
 from procibattle import tactics as T
 
 
-class Screen(V.Fight):
+class Screen(tactics_together.Orders, V.Fight):
     """The battle on the screen, telling the game what happens."""
 
     def __init__(self, game):
@@ -41,72 +41,13 @@ class Screen(V.Fight):
     def teach(self):
         return self.game.index == 0 and not self.game.stars
 
-    # with friends: everybody has some of the band, and orders go round (see maker/together.py)
-    sent = 0.0
+    @property
+    def party(self):
+        return self.game.party
 
     @property
-    def asked(self):
-        """Whether an order of mine has yet to come back (if it was lost on the way, not for ever)."""
-        return self.game.together and self.sent > self.t - 5.0
-
-    def commander(self, u):
-        """The id of whoever commands one of the band."""
-        p = self.game.party
-        who = p.order_of[[q.id for q in self.b.units if q.side == 0].index(u.id) % len(p.order_of)]
-        return who if who in p.here else p.order_of[0]
-
-    def mine(self, u):
-        return not self.game.together or self.commander(u) == self.game.party.me
-
-    def owner(self, u):
-        return tuple(int(v * 255) for v in self.game.party.colour(self.commander(u))) if self.game.together else None
-
-    def order(self, *cmd):
-        if not self.game.together:
-            self.obey(cmd)
-            return
-        if cmd == ("end",):                                     # (mine are done: the turn ends when everybody's are)
-            cmd = ("done",)
-        self.sent = self.t
-        self.game.party.order(cmd)
-
-    def follow(self):
-        """Does the next thing somebody has ordered. Whether there was one."""
-        got = self.game.party.take()
-        if got is None:
-            return False
-        who, cmd = got
-        if who == self.game.party.me:
-            self.sent = 0.0
-        try:
-            if cmd[0] == "over":
-                if who == 0:
-                    self.obey(("end",))
-            elif cmd[0] == "done":
-                for u in [u for u in self.b.heroes() if self.commander(u) == who]:
-                    self.obey(("rest", u.id))
-            elif cmd[0] in ("act", "walk", "undo", "rest"):
-                if any(u.id == cmd[1] and self.commander(u) == who for u in self.b.heroes()):
-                    self.obey(cmd)
-        except together.NONSENSE:
-            pass
-        return True
-
-    def after(self):
-        g, b = self.game, self.b
-        if not g.together:
-            super().after()
-            return
-        if b.over or b.side != 0:
-            return
-        if self.follow():
-            return
-        if all(u.done for u in b.heroes()):
-            if g.party.hosting and not self.asked:
-                self.sent = self.t
-                g.party.order(("over",))
-        elif not self.asked and (self.me is None or self.me.done or not self.me.here or not self.mine(self.me)):
-            self.next_one()
+    def together(self):
+        return self.game.together
 
     def company(self):
         return [(h["cls"], h["look"]) for h in self.game.band.heroes]

@@ -1,9 +1,10 @@
 """What the maker's games in stages share: tower defence maps (maker/tower_play.py), race tracks
 (maker/racing_play.py), platformer levels (maker/platformer_play.py), tables (maker/table_play.py), titan missions
-(maker/titan_war.py), trips by plane and boat (maker/voyage_play.py) and battles (maker/tactics_play.py). A game is a
-list of stages, each opened by the one before and worth up to three stars. Stages has the title, the choice of stages,
-loading, the saved game, the menu, the words on the screen and the script hooks; a game says how a stage is built,
-stepped and drawn.
+(maker/titan_war.py), trips by plane and boat (maker/voyage_play.py), battles (maker/tactics_play.py), farms
+(maker/farm_play.py), dives (maker/dive_play.py), outings (maker/fishing_play.py), runs (maker/railway_play.py) and
+jobs (maker/stealth_play.py). A game is a list of stages, each opened by the one before and worth up to three stars.
+Stages has the title, the choice of stages, loading, the saved game, the menu, the words on the screen and the script
+hooks; a game says how a stage is built, stepped and drawn.
 
     class Defence(stages.Stages):
         KIND = "map"
@@ -113,6 +114,11 @@ class Stages(awards.Host):
         """Whether the stage has ended."""
         return False
 
+    @property
+    def windowed(self):
+        """Whether a window of the game's own is open over play: the mouse is let go for it."""
+        return False
+
     def look(self, f):
         """The camera, before the controls are read."""
 
@@ -166,6 +172,10 @@ class Stages(awards.Host):
 
     def say(self, text, seconds=4.0):
         self.msg, self.msg_t = str(text), seconds
+
+    @property
+    def _choose(self):
+        return f"Choose {'an' if self.KIND[0] in 'aeiou' else 'a'} {self.KIND}"
 
     def button(self, area, name):
         """A button on the touch layer, taken off again when the game ends."""
@@ -377,16 +387,16 @@ class Stages(awards.Host):
         imgui.begin(title, None, imgui.WindowFlags_.no_collapse | imgui.WindowFlags_.no_move
                     | imgui.WindowFlags_.no_resize | imgui.WindowFlags_.no_saved_settings)
 
-    def words(self, f, y=None):
-        """The line said last, in the middle near the top."""
+    def words(self, f, y=None, wide=0.7):
+        """The line said last, in the middle near the top (wide: how much of the width it may have)."""
         if self.msg_t <= 0 or not self.msg:
             return
         dl = imgui.get_background_draw_list()
-        size = imgui.calc_text_size(self.msg, wrap_width=f.width * 0.7)
+        size = imgui.calc_text_size(self.msg, wrap_width=f.width * wide)
         x, y = (f.width - size[0]) / 2, self._top + 10 if y is None else y
         dl.add_rect_filled((x - 12, y - 6), (x + size[0] + 12, y + size[1] + 6), imgui.color_u32(0, 0, 0, 0.6), 6.0)
         imgui.set_next_window_pos((x, y), imgui.Cond_.always)
-        imgui.set_next_window_size((f.width * 0.7 + 8, 0))
+        imgui.set_next_window_size((f.width * wide + 8, 0))
         imgui.push_style_var(imgui.StyleVar_.window_padding, (0, 0))
         imgui.begin("##words", None, imgui.WindowFlags_.no_decoration | imgui.WindowFlags_.no_background
                     | imgui.WindowFlags_.no_inputs | imgui.WindowFlags_.no_saved_settings)
@@ -417,7 +427,7 @@ class Stages(awards.Host):
             else:
                 if imgui.button(f"Start this {self.KIND} again", tall):
                     self.go(self.index)
-                if imgui.button("Back to the editor" if self.editor else f"Choose a {self.KIND}", tall):
+                if imgui.button("Back to the editor" if self.editor else self._choose, tall):
                     self.leave()
             imgui.end()
         elif self.over:
@@ -452,7 +462,7 @@ class Stages(awards.Host):
                 self.go(self.index + 1)
         if imgui.button(again if won else "Try again", tall):
             self.go(self.index)
-        if imgui.button("Back to the editor" if self.editor else f"Choose a {self.KIND}", tall):
+        if imgui.button("Back to the editor" if self.editor else self._choose, tall):
             self.leave()
         if won and self.all_won and self.st.get("won_text"):
             imgui.text_wrapped(self.st["won_text"])
@@ -508,9 +518,10 @@ class Stages(awards.Host):
         self.msg_t -= dt
         self.frame_ = f
         self.keys.pads.bind(self.PAD, pointer=self.PAD_POINTER)
-        self.keys.update(playing=self.state == "play" and not self.menu_open and not self.over)
+        playing = self.state == "play" and not self.menu_open and not self.over
+        self.keys.update(playing=playing and not self.windowed)
         for region in self._mine:
-            region.enabled = self.state == "play" and not self.menu_open and not self.over
+            region.enabled = playing
         if self.party is not None:
             self.party.listen()
             self.paused = self.paused and not self.together
