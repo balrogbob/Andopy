@@ -23,6 +23,7 @@ from andopy_gui.gl import gles as g
 from andopy_gui.maker import cosmos_arc, cosmos_art, hifi_view, planet_view, texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix, turn_y
 from andopy_gui.maker.cosmos_city import CITY, Skyline
+from andopy_gui.maker.cosmos_race import Raceway
 from andopy_gui.maker.cosmos_giant import Giantry
 from andopy_gui.maker.cosmos_mech import Machinery
 from andopy_gui.maker.cosmos_base import Standing
@@ -134,7 +135,7 @@ class Sparks:
         return out
 
 
-class Picture(Machinery, Giantry, Racks, Standing, Skyline, cosmos_arc.Arcology):
+class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.Arcology):
     """See the module doc. detail: 1 for a PC, less for something slower."""
 
     def __init__(self, detail=1.0, store=None):
@@ -330,7 +331,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, cosmos_arc.Arcology)
         at = game.eye_at
         star = sc.space.bodies[0]
         sun = unit(sub(star.at, at), (0.0, 1.0, 0.0))
-        disc = min(0.05, max(0.004, math.asin(min(0.9, star.small * 0.5 / max(1.0, size(sub(star.at, at)))))))
+        disc = min(0.6, max(0.004, math.asin(min(0.9, star.small * 0.5 / max(1.0, size(sub(star.at, at)))))))
         cam = scene.Camera((0.0, 0.0, 0.0), ahead, top, fov)
         look = self.look = planet_view.Look(cam, f, at, sun=sun, colour=STAR_COLOURS[self.system.star], time=self.time,
                                             disc=disc)
@@ -384,6 +385,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, cosmos_arc.Arcology)
                 v.dark = shaded
                 v.lamps(self.lamps)
             v.draw(outs, a, b)
+            if game.mode == "race":
+                self._race_shell(game, look, a, b)
             if a >= 2000.0 or not inside:
                 self.glow.draw(look, a, b)
             else:
@@ -499,7 +502,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, cosmos_arc.Arcology)
         else:
             self.sky[1].draw(look, near[1] if near is not None else None)
         s = look.view[:3, :3] @ look.sun  # the sun's own glare
-        if s[2] < 0:
+        if s[2] < 0 and look.disc < 0.099:  # (nearer than that it has a face)
             self.glow.dot(look.sun * 2.0e6, 2.0e6 * look.disc * 7, tuple(0.5 * c for c in look.colour))
         todo = []
         for i in range(len(self.system.bodies)):
@@ -686,6 +689,10 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, cosmos_arc.Arcology)
             self._motes(sc)
         if self.on is not None:
             shade = self._on_ground(game)
+        if game.mode == "race":
+            self._racing(game)
+            ahead = np.asarray(game.race.ahead if game.race.ahead is not None else (0.0, 0.0, 0.0), float)
+            return self.outs, shade if game.race.body >= 0 else (ahead * 24.0, 40.0)
         if game.mode == "foot":
             return self.outs, shade
         long = spec_of(game.u.ship.kind)["long"]
@@ -1108,7 +1115,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, cosmos_arc.Arcology)
                 far = float(np.linalg.norm(np.asarray(n.p) - eye))
                 if far < 420:
                     self._node(land, n, stand, far)
-            if land.cave is None:
+            if land.cave is None and game.mode != "race":  # (nobody'd see it at that speed)
                 self._small(land, eye, up)
         for b in land.bases():
             if near(land.base_at(b), 700):

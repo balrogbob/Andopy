@@ -497,8 +497,8 @@ class Citizen:
             fee = 0 if self.land.perk("doctor") else 60
             f = O.foot(self.u)
             if f["health"] >= cybernetics.most(self.u):
-                self.said(t.name, "There's nothing the matter with you that I could charge for. Unless you'd like to be "
-                          "better than well: that's under Body.")
+                self.said(t.name, "There's nothing the matter with you that I could charge for. Unless you'd like to "
+                          "be better than well: that's under Body.")
             elif self.u.you.money >= fee:
                 self.u.you.money -= fee
                 f["health"] = cybernetics.most(self.u)

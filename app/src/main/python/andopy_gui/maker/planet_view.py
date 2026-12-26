@@ -300,8 +300,33 @@ in vec3 v_way;
 uniform sampler2D stars;
 uniform float disc;                      // how wide the sun is (the cosine of half its angle)
 uniform float shown;                     // whether there's a planet here
+uniform float clock;
 out vec4 frag;
 """ + _AIR + """
+float lump(vec3 p) {
+    vec3 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    vec4 k = vec4(0.0, 1.0, 57.0, 58.0) + i.x + i.y * 57.0 + i.z * 113.0;
+    vec4 a = fract(sin(k) * 43758.5453), b = fract(sin(k + 113.0) * 43758.5453);
+    a = mix(a, b, f.z);
+    a.xy = mix(a.xz, a.yw, f.x);
+    return mix(a.x, a.y, f.y);
+}
+vec3 star_near(vec3 way, float mu) {     // the face of a star that fills a good part of the sky, and what's round it
+    float wide = acos(clamp(mu, -1.0, 1.0)), half_ = acos(disc), r = wide / half_;
+    vec3 side = normalize(cross(sun, vec3(0.13, 0.95, 0.28))), top = cross(side, sun);
+    vec2 q = vec2(dot(way, side), dot(way, top)) / sin(half_);
+    float turn = atan(q.y, q.x);
+    float out_ = max(0.0, r - 1.0);
+    float curl = lump(vec3(cos(turn) * 5.0, sin(turn) * 5.0, r * 2.5 - clock * 0.05));
+    vec3 c = sunlight * (0.13 * exp(-out_ * 3.5) + 0.7 * curl * curl * exp(-out_ * 11.0));
+    vec3 p = vec3(q, sqrt(max(0.0, 1.0 - dot(q, q))));
+    float grain = lump(p * 34.0 + clock * 0.10) * 0.6 + lump(p * 80.0 - clock * 0.16) * 0.4;
+    float spot = smoothstep(0.70, 0.86, lump(p * 3.1 + 7.0)), glow_ = lump(p * 7.0 + clock * 0.02);
+    float heat = (0.25 + 0.75 * grain + 0.45 * glow_) * (0.55 + 0.45 * p.z) * (1.0 - 0.6 * spot);
+    vec3 face = sunlight * mix(vec3(0.50, 0.14, 0.03), vec3(1.6, 1.05, 0.55), clamp(heat, 0.0, 1.2));
+    return mix(face, c, smoothstep(0.994, 1.004, r));
+}
 void main() {
     vec3 way = normalize(v_way);
     vec2 uv = vec2(atan(way.x, way.z) / 6.2831853 + 0.5, asin(clamp(way.y, -1.0, 1.0)) / 3.14159265 + 0.5);
@@ -309,7 +334,8 @@ void main() {
     float mu = dot(way, sun);
     float edge = smoothstep(disc - (1.0 - disc) * 0.12, disc, mu);
     float wide = acos(clamp(mu, -1.0, 1.0)) / max(acos(disc), 1e-4);
-    c += sunlight * (edge * 30.0 + 0.9 / (1.0 + wide * wide * 0.6) + 0.04 / (1.0 + wide * 0.4));
+    if (disc < 0.995) c = c * (mu < disc ? 1.0 : 0.0) + star_near(way, mu);
+    else c += sunlight * (edge * 30.0 + 0.9 / (1.0 + wide * wide * 0.6) + 0.04 / (1.0 + wide * 0.4));
     vec3 through = vec3(1.0), glow = vec3(0.0);
     if (shown > 0.5 && thin > 0.0) {
         highp float b = dot(way, middle), cc = dot(middle, middle);
@@ -985,6 +1011,7 @@ class Sky:
         s = _shared("sky", lambda: scene.Shader(_ALL_VS, _SKY_FS)).use()
         s.set("back", look.back())
         s.set("disc", math.cos(look.disc))
+        s.set("clock", look.time % 3600.0)
         s.set("shown", 1.0 if planet is not None else 0.0)
         if planet is not None:
             planet._air(s, look)

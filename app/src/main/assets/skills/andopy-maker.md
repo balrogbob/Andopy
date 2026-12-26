@@ -982,6 +982,11 @@ turn on its ship, and `game.u.impostor(p)` says whether there's something at a f
 `game.u.you.more["cyber"]` holds the settings: `on`, `trade` (a borg's price), `chance`, `robots`, `rogue`, `impostor`,
 `loiter`.
 
+Racing (`procibattle.raceways`): `game.u.raceways(place)` are the courses raced from there, and
+`game.enter_race(way, league)` takes the player to one (league 0, 1 or 2, or None against the clock) and back afterwards.
+`game.race.heat` is the race: `.me.place`, `.me.laps`, `.standings()`. `game.u.racing()` holds what's been won and
+the settings: `on`, `paint` (0 to 15), `wins` in each league, and `best` laps.
+
 Genome Corp's station (`procibattle.arcology`, kind `"genome"`) is put together on the Station page:
 `game.u.karyon()` is the one that's adrift, once found, `game.u.raise_module(p, "turret", (3, 0, 1), turn=2)` builds onto
 one of yours, `game.u.leap(p, system)` takes it elsewhere, and `game.u.you.more["genome_plans"] = 1` lets the player build

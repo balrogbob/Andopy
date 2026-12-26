@@ -137,9 +137,11 @@ class Pages(Reign, Drafts, Assets):
         pages = self._city_pages() + pages + self._arc_pages() + self._base_pages()
         pages += self._toil_pages()
         pages += self._cyber_pages()
-        pages += [("Assets", self.page_assets), ("Fleet", self.page_fleet), ("Map", self.page_map),
-                  ("Pack", self.page_pack), ("Log", self.page_log),
-                  ("Options", self.page_options)]
+        pages = self._race_pages() if self.mode == "race" else pages + self._race_pages()
+        if self.mode != "race":
+            pages += [("Assets", self.page_assets), ("Fleet", self.page_fleet), ("Map", self.page_map),
+                      ("Pack", self.page_pack), ("Log", self.page_log),
+                      ("Options", self.page_options)]
         if imgui.begin_tab_bar("cosmos"):
             for name, page in pages:
                 flags = imgui.TabItemFlags_.set_selected if self.tab == name else 0

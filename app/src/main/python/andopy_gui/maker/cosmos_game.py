@@ -13,7 +13,7 @@ example Upon the Endless Sea and the Game Maker's space simulations both play it
     v.frame_begin(dt)                                        # each frame: the game goes on, unless a page is open
     v.draw_world(f); v.hud(f); v.menu(f)                     # the last two in an ImGui frame
 
-Modes: "raid" (fighting aboard somebody else's ship: cosmos_storm),
+Modes: "race" (cosmos_race), "raid" (fighting aboard somebody else's ship: cosmos_storm),
 "fly" (at the controls, also when docked or landed: parked is True then), "aboard" (walking about your ship as
 it flies), "deck" (in a station or a building) and "foot" (on a planet).
 """
@@ -25,8 +25,8 @@ import numpy as np
 
 from andopy_gui import awards, controls, hud, imgui, procgen, rumble, scene, talk, touch
 from andopy_gui.maker import cosmos_giant, cosmos_mech, cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view
-from andopy_gui.maker import cosmos_arc, cosmos_base, cosmos_city, cosmos_cyber, cosmos_radar, cosmos_work
-from andopy_gui.maker import texel_screen
+from andopy_gui.maker import cosmos_arc, cosmos_base, cosmos_city, cosmos_cyber, cosmos_race, cosmos_radar
+from andopy_gui.maker import cosmos_work, texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix
 from procibattle import deepspace as ds
 from procibattle import outland as O
@@ -55,7 +55,8 @@ NAMES = {
     }, "mech": {
         "a": "FIRE", "b": "SECOND", "c": "JETS", "d": "RUN", "e": "SCAN", "f": "BUILD", "g": "BLOW", "h": "VIEW",
         "i": "USE", "k": "SHIP", "menu": "MENU"
-    }, "deck": {"a": "HUNT", "i": "USE", "h": "VIEW", "d": "RUN", "menu": "MENU"}, "raid": {
+    }, "race": {"a": "GO", "b": "BRAKE", "c": "HOP", "d": "BOOST", "h": "VIEW", "menu": "MENU"},
+    "deck": {"a": "HUNT", "i": "USE", "h": "VIEW", "d": "RUN", "menu": "MENU"}, "raid": {
         "a": "FIRE", "b": "HEAL", "d": "RUN", "g": "GUN", "h": "VIEW", "i": "USE", "menu": "MENU"
     }
 }
@@ -75,6 +76,9 @@ PADS = {
         "ls": ("shift_l", "Run"), "y": ("q", "Scan"), "b": ("b", "What to build"), "rb": ("r", "Strike"),
         "lb": ("x", "Next to build"), "up": ("v", "View"), "down": ("l", "Lamps"), "select": ("tab", "Pages"),
         "left": ("t", "Your ship fires there"), "start": ("Escape", "Menu")
+    }, "race": {
+        "rt": ("@a", "Go"), "lt": ("@b", "Brake"), "a": ("space", "Hop"), "x": ("@d", "Boost"), "rb": ("@d", "Boost"),
+        "up": ("v", "View"), "start": ("Escape", "Menu")
     }, "raid": {
         "rt": ("@a", "Fire"), "a": ("e", "Use"), "x": ("e", "Use"), "ls": ("shift_l", "Run"), "rb": ("x", "Next gun"),
         "lb": ("h", "Medkit"), "up": ("v", "View"), "select": ("tab", "Pack"), "start": ("Escape", "Menu")
@@ -102,6 +106,8 @@ HELP = {
     "hover": (("W A S D", "drive"), ("Shift", "faster"), ("Space", "climb"), ("E", "get out"), ("V", "view"),
               ("Tab", "map")),
     "deck": (("W A S D", "walk"), ("E", "use"), ("Tab", "pages")),
+    "race": (("W S", "go, brake"), ("Mouse or A D", "steer"), ("R C", "up, down"), ("Shift", "boost"),
+             ("Space", "hop"), ("V", "view")),
     "suit": (("W A S D R C", "jets"), ("Mouse", "turn"), ("F", "go aboard, or call for help"))
 }
 WHITE, DIM, GOLD, RED, BLUE = (238, 244, 248), (160, 182, 196), (255, 214, 120), (255, 110, 84), (130, 200, 255)
@@ -122,7 +128,8 @@ def far_words(m):
 
 
 class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosmos_work.Toil, cosmos_base.Footing,
-             cosmos_radar.Scope, cosmos_arc.Warden, cosmos_city.Citizen, cosmos_cyber.Chrome, cosmos_menu.Pages):
+             cosmos_radar.Scope, cosmos_arc.Warden, cosmos_city.Citizen, cosmos_cyber.Chrome,
+             cosmos_race.Starter, cosmos_menu.Pages):
     """See the module doc. goal: what's to be done, for a corner of the screen."""
     goal = ""
 
@@ -682,6 +689,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
 
     def eye(self):
         """(where the eye is in metres from your ship, the way it looks, the way up, the field of view)."""
+        if self.mode == "race":
+            return self._race_cam()
         s, sc, fov = self.sc.ship, self.sc, 62.0
         if self.mode == "foot":
             L = self.land
@@ -889,7 +898,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         if "v" in tap or "h" in self.hits:
             if self.sc.manned:
                 self.trick()
-            elif self.mode == "fly":
+            elif self.mode in ("fly", "race"):
                 self.view = "chase" if self.view == "cockpit" else "cockpit"
             else:
                 self.view = "chase" if self.view == "eyes" else "eyes"
@@ -900,6 +909,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             self._walk(dt)
         elif self.mode == "raid":
             self._raiding(dt)
+        elif self.mode == "race":
+            self._race_hands(dt)
         else:
             self._indoor(dt)
 
@@ -1598,6 +1609,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                     sc.auto = ("hold", None)
             elif not (sc.docked or sc.ship.landed):
                 sc.ship.landed = True
+        elif self.mode == "race":
+            self._race_live(dt)
         elif self.mode == "raid":
             sc.step(dt)
             if self.deck is not None and self.then is None:
@@ -1718,6 +1731,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         """Where you are, in words."""
         u, s = self.u, self.sc.ship
         p = u.places.get(u.you.place)
+        if self.mode == "race":
+            return self.race.way["name"]
         if self.mode == "foot" or self.house:
             if self.land.under is not None:
                 return self.land.under.name
@@ -2154,11 +2169,13 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         inside = on and self.mode in ("deck", "aboard", "raid")
         storm = L.weather() if foot else ("", 0.0)
         push = abs(ship.push[2]) if flying else 0.0
+        racing = self.race.heat.me.going if on and self.mode == "race" and self.race.heat is not None else None
         want = {
             "engine": (0.10 + 0.22 * push +
                        (0.12 if ship.stride else 0)) if flying else
                       (0.10 + 0.22 * L.jetting + 0.12 * (L.speed > 1)) if foot and L.mech is not None else
-                      0.12 if foot and L.riding and L.mount is None else 0.0,
+                      0.12 if foot and L.riding and L.mount is None else
+                      0.16 + 0.10 * min(1.5, racing / 160.0) if racing is not None else 0.0,
             "wind": (0.10 + 0.25 * storm[1]) if foot and L.cave is None else 0.0,
             "rain": 0.3 * storm[1] if storm[0] in ("rain", "acid") else 0.0, "hum": 0.10 if inside or flying else 0.0,
             "crowd": 0.10 if self.mode == "deck" and on else 0.0,
@@ -2171,6 +2188,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             s["engine"].pitch = 0.40 + 0.25 * push + (0.35 if ship.stride else 0.0)
         elif foot and L.mech is not None and s.get("engine") is not None:
             s["engine"].pitch = 0.9 if L.jetting else 0.35 + 0.012 * L.speed
+        elif racing is not None and s.get("engine") is not None:
+            s["engine"].pitch = 0.45 + racing / 260.0 + (0.2 if self.race.heat.me.boosting else 0.0)
 
     # ------------------------------------------------------------------ the picture and what's written on it
     def draw_world(self, f):
@@ -2237,6 +2256,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             self._hud_foot(dl, f, k)
         elif self.mode == "raid":
             self._hud_raid(dl, f, k)
+        elif self.mode == "race":
+            self._hud_race(dl, f, k)
         else:
             self._hud_deck(dl, f, k)
         self._hud_mutiny(dl, f, k)
@@ -2246,11 +2267,13 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
 
     def _hud_words(self, dl, f, k):
         w, h, u = f.width, f.height, self.u
-        hud.text(dl, (16 * k, 12 * k), GOLD, f"{credits(u.you.money)} cr", 16 * k)
-        hud.text(dl, (16 * k, 32 * k), DIM, f"{u.system.name}  /  {self.where()}", 12 * k)
-        j = self.tale.job(u) or (u.you.jobs[0] if u.you.jobs else None)
-        y, said = 54 * k, min(480 * k, w * 0.64) / 2
-        if self.goal:
+        racing = self.mode == "race"  # (its own things are there)
+        j = None if racing else self.tale.job(u) or (u.you.jobs[0] if u.you.jobs else None)
+        y, said = (270 if racing else 54) * k, min(480 * k, w * 0.64) / 2
+        if not racing:
+            hud.text(dl, (16 * k, 12 * k), GOLD, f"{credits(u.you.money)} cr", 16 * k)
+            hud.text(dl, (16 * k, 32 * k), DIM, f"{u.system.name}  /  {self.where()}", 12 * k)
+        if self.goal and not racing:
             hud.text(dl, (16 * k, y), GOLD, self.goal, 13 * k)
             y += 20 * k
         if j:
@@ -2288,8 +2311,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 kind = "car" if self.mech_on()["kind"] == "car" else "mech"
                 if self.mech_on()["kind"] in citycars.CARS:
                     kind = "hover" if self.mech_on()["kind"] in citycars.HOVER else "wheels"
-            tips = "   ".join(f"{b}: {what}" for b, what in HELP[kind]
-                              if kind != "mech" or self.can_mech(what))
+            may = {"mech": self.can_mech, "race": self.can_race}.get(kind, bool)
+            tips = "   ".join(f"{b}: {what}" for b, what in HELP[kind] if may(what))
             if self.ctl.pads.active:
                 tips = "   ".join(f"{b}: {what.lower()}" for b, what in self.ctl.pads.help()[:7])
             hud.text(dl, (w / 2, h - 14 * k), DIM, tips, 12 * k, centre=True)
@@ -2650,6 +2673,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                     label = "NEXT"
                 elif n == "b" and what == "builder":
                     continue
+            if kind == "race" and not self.can_race(label.lower()):
+                continue
             if kind == "deck" and n == "a" and not (self.mode == "aboard" and self.sc.may_face()):
                 continue
             if kind == "fly" and n == "k" and (self.can_go_along() or self.sc.may_join()):

@@ -11375,8 +11375,119 @@ def test_endless_sea_cyber_city():
         check(f"endless sea: city {name} drawn", a.std() > 6.0, a.std())
 
 
+def test_endless_sea_racing():
+    """Upon the Endless Sea: signing on, a race in a tube to its end, a pipe on a planet, a circuit, and giving up."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import universe
+        game = g["game"]
+        did = []
+        was, game.did = game.did, lambda what, n=None: (did.append(what), was(what, n))
+        yield
+
+        def begin(kind):
+            u = universe.Universe(1)
+            for q in u.systems:
+                q.danger = 0
+            p, way = next((p, w) for p in u.places.values() for w in u.raceways(p) if w["kind"] == kind)
+            u.you.money, u.you.system, u.ship.system, u.you.place, u.ship.place = 5e4, p.system, p.system, p.id, p.id
+            yield from _set_out(g, "pilot", u)
+            yield from _made(game)
+            return u, p, way
+
+        def enter(way, league):
+            assert game.enter_race(way, league)
+            for _ in range(6000):
+                yield
+                if game.mode == "race" and game.then is None:
+                    break
+                time.sleep(0.01)
+            yield from _made(game)
+            return game.race.heat
+
+        def drive(h, frames):
+            """Yours goes as a rival's does."""
+            hands = game._race_hands
+
+            def auto(dt):
+                hands(dt)
+                if h.race is not None:
+                    return game.acts.update(throttle=0.5, steer=0.0, brake=0.0)
+                h.me.skill = 0.9
+                a = h.me.drive(1 / 60)
+                h.me.skill = None
+                game.acts.update(zip(("steer", "lift", "throttle", "brake", "boost", "hop"), a))
+
+            game._race_hands = auto
+            for _ in range(frames):
+                yield
+            del game._race_hands
+
+        u, p, way = yield from begin("reef")
+        game.open("Racing")
+        yield
+        yield
+        yield "race_page"
+        seen["page"] = [n for n, _ in game._race_pages()]
+        seen["shut"] = game.enter_race(way, 1), u.you.money
+        u.racing()["paint"] = 6
+        h = yield from enter(way, 0)
+        seen["grid"] = len(h.racers), h.me.paint, u.you.money, game.committed, len(game.race.things) > 5
+        yield "race_grid"
+        yield from drive(h, 190)
+        yield "race_tube"
+        seen["off"] = h.time > 1, h.me.speed > 60, h.me.s > 0
+        game.view = "cockpit"
+        yield
+        yield "race_cockpit"
+        h.me.s, h.me.gone, h.me.laps = h.laps * h.c.length - 150.0, h.laps - 1, h.laps - 1
+        yield from drive(h, 30)
+        for _ in range(400):
+            yield
+            if game.race is None:
+                break
+        seen["done"] = game.mode, game.state, u.racing()["wins"], u.you.money, "race" in did, "raced" in did
+        seen["best"] = way["id"] in u.racing()["best"]
+        game.state = "play"
+        for kind in ("pipe", "circuit"):
+            u, p, way = yield from begin(kind)
+            mode = game.mode
+            h = yield from enter(way, None)
+            yield from drive(h, 200)
+            yield f"race_{kind}"
+            q = game._race_flat(h.pose(h.me)[0])
+            over = math.hypot(*q) - game.land.R - game.land.high(tuple(v / math.hypot(*q) for v in q))
+            seen[kind] = len(h.racers), h.me.speed > 5, over
+            game.open()
+            yield
+            yield
+            seen[kind + "_pages"] = [n for n, _ in game._race_pages()]
+            game.shut()
+            game._dim(game.end_race)
+            for _ in range(60):
+                yield
+            seen[kind + "_back"] = game.race is None, game.mode == mode, game.state
+
+    _pictures("upon_the_endless_sea.py", play, "race", 90000, size=(960, 540))
+    check("race: a station with a course has a page for it", seen["page"] == ["Racing"], seen["page"])
+    check("race: nobody's in the Masters before they've won", seen["shut"] == (False, 5e4), seen["shut"])
+    check("race: sixteen on the grid, the fee paid, nothing saved", seen["grid"] == (16, 6, 49500.0, True, True),
+          seen["grid"])
+    check("race: and off they go", all(seen["off"]), seen["off"])
+    check("race: won, paid, and back where you were", seen["done"] == ("fly", "read", [1, 0, 0], 54500.0, True, True),
+          seen["done"])
+    check("race: the best lap's kept", seen["best"])
+    check("race: a pipe over the ground, by yourself", seen["pipe"][:2] == (1, True) and 0 < seen["pipe"][2] < 400,
+          seen["pipe"])
+    check("race: a car on the road", seen["circuit"][:2] == (1, True) and -2 < seen["circuit"][2] < 60, seen["circuit"])
+    for k in ("pipe", "circuit"):
+        check(f"race: {k}: its pages, and giving up", seen[k + "_pages"] == ["Race", "Options"] and
+              seen[k + "_back"] == (True, True, "play"), (seen[k + "_pages"], seen[k + "_back"]))
+
+
 def test_endless_sea_cybernetics():
-    """Upon the Endless Sea: a back alley surgeon, a full conversion, a robot gone wrong, and one that isn't a person."""
+    """Upon the Endless Sea: a back alley surgeon, a full conversion, a robot gone wrong, and one that's no person."""
     seen = {}
 
     def play(view, g):

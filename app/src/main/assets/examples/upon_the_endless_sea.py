@@ -83,7 +83,12 @@ BADGES = awards.Awards("saltstar_meridian", [
     awards.Award("borg", "All but the Brain", "Go through with a full conversion", icon="shield"),
     awards.Award("alley", "No Sign, No Questions", "Find a station's back alley surgeon", icon="quest", secret=True),
     awards.Award("rogue", "Industrial Relations", "Stop a robot of your own that's turned on you", icon="sword"),
-    awards.Award("impostor", "Nobody We Know", "Stop something that only looked like a person", icon="sword", secret=True),
+    awards.Award("impostor", "Nobody We Know", "Stop something that only looked like a person", icon="sword",
+                 secret=True),
+    awards.Award("raced", "Round and Round", "Finish a race, or a run against the clock", icon="luck"),
+    awards.Award("race", "First Past", "Win a race", icon="trophy"),
+    awards.Award("flare", "Factor Fifty", "Win a race round a star", icon="torch"),
+    awards.Award("grandprix", "Same Machine, Better Hands", "Win a Grand Prix", icon="trophy"),
     awards.Award("work", "Industry", "Own a factory", icon="torch"),
     awards.Award("money", "A Million", "Have a million credits", icon="gold", goal=1000000),
     awards.Award("tale", "The Meridian", "Open the old road", icon="trophy", secret=True)
@@ -130,7 +135,8 @@ class Game(cosmos_game.Voyage):
 
     def leaving(self):
         if self.committed:
-            imgui.text_wrapped("Nothing's saved while you're boarding: you'd go on from just before it.")
+            imgui.text_wrapped(f"Nothing's saved while you're {'racing' if self.race else 'boarding'}: "
+                               "you'd go on from just before it.")
             if imgui.button("Quit to the title", (-1, 40)):
                 self.stop_sounds()
                 self.state = "title"

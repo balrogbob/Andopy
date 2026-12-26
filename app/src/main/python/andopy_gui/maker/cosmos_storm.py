@@ -39,7 +39,7 @@ class Storm:
     # ------------------------------------------------------------------ over there
     @property
     def committed(self):
-        return self.sc is not None and (self.sc.podded or self.mode == "raid")
+        return self.sc is not None and (self.sc.podded or self.mode in ("raid", "race"))
 
     def can_go_along(self):
         sc = self.sc

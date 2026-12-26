@@ -110,6 +110,11 @@ def build(key):
         return b
     if what == "person":
         return people.make(*a)
+    if what == "racer":  # (a race "ship" or "car", in one of its paint jobs)
+        from procibattle.hifi import raceway
+        s = getattr(raceway, a[0])(*a[1:])
+        s.parts = {}
+        return s
     if what == "beast":
         seed, climate, plan, size, detail = a
         return wild.creature(seed, climate, plan, detail, size)
