@@ -25,7 +25,7 @@ from andopy_gui.maker.cosmos_art import frame, matrix, turn_y
 from andopy_gui.maker.cosmos_giant import Giantry
 from andopy_gui.maker.cosmos_mech import Machinery
 from procibattle import deepspace as ds
-from procibattle import bailing, colossus, holdings, outland, skirmish, space, underground
+from procibattle import bailing, colossus, genomeships, holdings, outland, skirmish, space, underground
 from procibattle.hifi.geo import place, pointing
 from procibattle.deepspace import spec_of
 from procibattle.universe import FACTIONS, STAR_COLOURS
@@ -658,7 +658,7 @@ class Picture(Machinery, Giantry):
                 self.ship_at(m.kind, style[0], style[1], self._shaking(m.id, m.long, matrix(m.ship.q, p)), far,
                              0.0 if m.out else 0.25 + 0.6 * abs(q[2]) + (0.4 if m.ship.stride else 0.0), aim=aim,
                              burn=burn, swing=sc.swings.get(m.id))
-                if m.craft and ds.base(m.kind) in colossus.CLAMPS:
+                if m.craft and (ds.base(m.kind) in colossus.CLAMPS or genomeships.is_one(m.kind)):
                     self._in_clamps(game, game.u.craft(m.craft), matrix(m.ship.q, p), far)
                 if m.out and random.random() < 0.25:  # (something's loose in her engine room)
                     back = add(sc.rel(m.ship.at), m.ship.ahead, -0.42 * m.long)
@@ -867,6 +867,11 @@ class Picture(Machinery, Giantry):
             if k.kind == "empty":
                 kind, style, _, q = bailing.derelict(k)
                 self.ship_at(kind, style, k.seed % 9999, matrix(q, p), far, glow=False)
+            elif k.kind == "genome":
+                got = next((q for q in sc.u.strays() if k.key == f"genome-{q[4]}"), None)
+                if got is not None:
+                    self.ship_at(got[0], genomeships.STYLE, 0, matrix(ds.qabout((0.2, 0.97, 0.1), k.seed), p), far,
+                                 glow=False)
             elif k.kind == "wreck":
                 kind = ("freighter", "frigate", "hauler", "corvette")[k.seed % 4]
                 n = len(self.outs)

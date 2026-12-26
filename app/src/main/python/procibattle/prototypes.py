@@ -25,7 +25,7 @@ import math
 import random
 from functools import lru_cache
 
-from . import crew
+from . import crew, genomeships
 from . import deepspace as ds
 from .deepspace import add, dot, mul, size, sub, unit
 
@@ -132,7 +132,7 @@ RAM = {"S": 600.0, "M": 5000.0, "L": 40000.0, "XL": 150000.0, "XXL": 400000.0}  
 
 
 def is_one(kind):
-    return isinstance(kind, str) and "!" in kind
+    return isinstance(kind, str) and "!" in kind and not genomeships.is_one(kind)
 
 
 def gift(kind):
@@ -183,12 +183,16 @@ def _spec(kind):
 
 def spec(kind):
     """How one flies: its line in deepspace.CLASSES."""
+    if genomeships.is_one(kind):
+        return genomeships.spec(kind)
     return dict(_spec(kind))
 
 
 def row(kind):
     """Its line in universe.SHIPS: what it holds, costs, its guns and turrets."""
     from .universe import SHIPS
+    if genomeships.is_one(kind):
+        return genomeships.row(kind)
     if kind not in PROTOTYPES:
         raise KeyError(kind)
     hold, price, guns, turrets = SHIPS[ds.base(kind)]
@@ -207,6 +211,8 @@ def _power(kind):
 @lru_cache(None)
 def hurts(kind):
     """How many times what its class's guns do one's guns do."""
+    if genomeships.is_one(kind):
+        return genomeships.HURTS
     if kind not in PROTOTYPES:
         return 1.0
     have = _power(ds.base(kind))
@@ -224,6 +230,9 @@ def bays(kind, usual):
 
 def room(kind, usual):
     """{size: how many} of the ships that may be aboard, and the room for them all (UNITS)."""
+    if genomeships.is_one(kind):  # (some of them outside)
+        usual = usual * 2 + genomeships.OUTSIDE
+        return {"S": usual}, usual
     if gift(kind) in ("dock", "colony"):
         return dict(MOST, S=100) if gift(kind) == "dock" else {"S": 100}, 100
     if has(kind, "hangar"):
@@ -677,7 +686,7 @@ class Gifts:
             if m.ghost <= 0:
                 self._vanish(m)
         mine = [0] if is_one(self.u.ship.kind) and not self.suited else []
-        some = mine + [m.id for m in self.movers.values() if "!" in m.kind and not m.empty and not m.ghost]
+        some = mine + [m.id for m in self.movers.values() if is_one(m.kind) and not m.empty and not m.ghost]
         for i in [i for i in self.gifts if i not in some]:
             del self.gifts[i]
         if not mine or gift(self.u.ship.kind) != "gunner":

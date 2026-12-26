@@ -10849,6 +10849,103 @@ def test_endless_sea_giants():
         check(f"endless sea: giant {name} drawn", a.std() > 6.0, a.std())
 
 
+def test_endless_sea_genome_ships():
+    """Upon the Endless Sea: a ship of Genome Corp's found adrift and taken, a suit round a fighter, and a frigate of
+    theirs with four small ships outside."""
+    seen, held = {}, set()
+
+    def play(view, g):
+        from procibattle import deepspace as ds, genomeships
+        game = g["game"]
+        yield
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        u, sc = game.u, game.sc
+        game._shoots = lambda name, *keys: name in held
+        game._leave()
+        # one of the two is a fighter, for now, and all there's to tell of it is told
+        q = u._strays()[0]
+        q[0] = "fighter!genome"
+        for _ in range(4):
+            u._tell_stray(0)
+        kind, system, _, at, i = u.strays()[0]
+        game.open("Mechs")
+        yield
+        yield "genome_told"
+        game.shut()
+        mine = u._craft("fighter", "league", "Wasp")
+        u.you.system = u.ship.system = mine.system = system
+        u.you.place = u.ship.place = mine.place = ""
+        sc.enter(system, at=ds.add(at, (0.0, 40.0, -170.0)), ahead=(0.0, -0.2, 1.0))
+        game.pic.arrive(sc)
+        game._moved()
+        game.parked, game.mode, game.view = False, "fly", "chase"
+        game.frame_begin(1 / 30)
+        for _ in range(20):
+            sc.trouble = 1.0e9
+            game.frame_begin(1 / 30)
+        seen["guards"] = len([m for m in sc.movers.values() if m.name == "Warden"])
+        sc.movers = {k: m for k, m in sc.movers.items() if m.kind == kind}
+        m = next(iter(sc.movers.values()))
+        seen["there"] = m.empty > 0
+        yield from _made(game, 900)
+        yield "genome_adrift"
+        did, game.did = game.did, lambda what, n=None: (seen.setdefault("did", []).append(what), did(what, n))
+        c = sc.claim(m, anywhere=True)
+        seen["claimed"] = c.kind == kind, len(u.strays())
+        yield
+        game.did = did
+        # into it, and its arms round a fighter
+        seen["held"] = u.stow(mine, c), bool(game.go_over(c)), u.ship is c and u.rider(c) is mine
+        sc.movers.clear()
+        yield from _made(game, 900)
+        seen["spec"] = sc.ship.spec["shield"] > 1.1 * genomeships.spec(kind)["shield"]
+        foe = sc._mover("corvette", "reavers", ds.add(sc.ship.at, ds.mul(sc.ship.ahead, 260.0)),
+                        ds.cross(sc.ship.ahead, sc.ship.top), "Prey")
+        foe.mode, foe.shield, sc.target = "hold", 1.0e6, foe.id
+        held.add("a")
+        yield
+        yield
+        yield "genome_suit"
+        held.clear()
+        seen["hurt"] = foe.shield < 1.0e6
+        sc.movers.clear()
+        big = u._craft("frigate!genome", genomeships.STYLE, "Nucleus")
+        some = [u._craft(k, s, k) for k, s in
+                (("fighter", "grown"), ("interceptor", "cut"), ("scout", "aumbrel"), ("bomber", "league"))]
+        seen["four"] = [u.stow(o, big) for o in some], u.clamped_on(big) == some
+        big.system, u.you.ship = system, big.id
+        sc.enter(system, at=sc.ship.at, ahead=(0.3, 0.0, 1.0))
+        game._moved()
+        sc.movers.clear()
+        yield from _made(game, 1500)
+        yield "genome_frigate"
+        game.view = "cockpit"
+        yield from _made(game, 900)
+        yield "genome_bridge"
+        # another system entered, and the picture not told yet
+        other = max(u.systems, key=lambda o: len(o.bodies))
+        u.you.system = u.ship.system = other.id
+        sc.enter(other.id, at=ds.add(sc.space.bodies[-1].at, (0.0, 0.0, 1.0e5)))
+        last = len(other.bodies)
+        sc.enter(other.id, at=sc.space.bodies[last].above((0.0, 1.0, 0.0), 9.0e4))
+        for k in [k for k in game.pic.planets if k >= 1]:
+            del game.pic.planets[k]
+        game._near_ground()
+        seen["jumped"] = sc.ship.body is sc.space.bodies[last]
+    _pictures("upon_the_endless_sea.py", play, "endless_sea", 6000, size=(640, 360))
+    check("endless sea: a jump to the last planet of a big system", seen["jumped"], seen)
+    check("endless sea: a lost ship of Genome Corp's, guarded, with nobody aboard", seen["guards"] == 3 and
+          seen["there"], seen)
+    check("endless sea: it's yours", seen["claimed"] == (True, 1) and "genome" in seen["did"], seen)
+    check("endless sea: a suit has its arms round a fighter", seen["held"] == (True, True, True) and seen["spec"], seen)
+    check("endless sea: and its beams hurt", seen["hurt"], seen)
+    check("endless sea: four small ships outside a frigate", seen["four"] == ([True] * 4, True), seen)
+    for name in ("told", "adrift", "suit", "frigate", "bridge"):
+        a = pngio.read_png(_endless_sea(f"genome_{name}"))[:, :, :3].astype(float)
+        check(f"endless sea: genome {name} drawn", a.std() > 6.0, a.std())
+
+
 def main():
     tests = parts.chosen([v for k, v in sorted(globals().items()) if k.startswith("test_")])
     for t in tests:

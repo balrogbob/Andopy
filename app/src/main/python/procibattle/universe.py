@@ -31,8 +31,8 @@ import random
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 
-from . import (bailing, boarding, colossus, crew, deepspace as ds, designing, fleets, founding, genome, holdings, mechs,
-               prototypes, realm)
+from . import (bailing, boarding, colossus, crew, deepspace as ds, designing, fleets, founding, genome, genomeships,
+               holdings, mechs, prototypes, realm)
 from .names import Names
 
 # what's bought and sold: name, usual price a tonne, and what sort of thing it is
@@ -482,6 +482,7 @@ class Craft:
     prize: bool = False  # claimed when nobody was in her: she fetches less
     left: list = field(default_factory=list)  # what was aboard her when you left her
     made: float = -1e9  # when she last built a drone
+    held = None  # the ship a suit of Genome Corp's has in its arms (procibattle.genomeships)
     know = {}  # what research has found out (You.tech: the universe sees to it)
     hurt_at: float = 0.0  # when one of Genome Corp's was last hurt, and what its hull was (procibattle.colossus)
     seen: float = 1.0
@@ -517,11 +518,11 @@ class Craft:
         """What its deepspace.Ship is made with."""
         s, hands = ds.spec_of(self.kind), self.skill("pilot")
         e = (1 + 0.12 * self.step("engine")) * (1 + 0.08 * hands)
-        return colossus.spec_with(
+        return genomeships.with_held(self, colossus.spec_with(
             self.kind, self.style, dict(push=tuple(p * e for p in s["push"]), fast=s["fast"] * e,
                     agile=s["agile"] * (1 + 0.06 * self.step("engine")) * (1 + 0.2 * hands),
                     stride=s["stride"] * (1 + 0.3 * self.step("drive")), hull=s["hull"] * (1 + 0.2 * self.step("hull")),
-                    shield=s["shield"] * (1 + 0.25 * self.step("shield"))))
+                    shield=s["shield"] * (1 + 0.25 * self.step("shield")))))
 
     @property
     def yours(self):
@@ -568,7 +569,8 @@ class You:
 
 
 class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
-               designing.Designers, prototypes.Provers, realm.Realms, holdings.Holdings, mechs.Machines):
+               designing.Designers, prototypes.Provers, realm.Realms, holdings.Holdings, mechs.Machines,
+               genomeships.Lineage):
     """See the module doc. size: how many systems."""
     _watched = 0.0
 
@@ -1784,6 +1786,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
 
     def patch(self, c, most=1e9):
         """Mends a ship with construction supplies from her own hold, up to so many tonnes: what's used."""
+        if genome.is_ship(c.kind):
+            return 0.0
         whole = max(1.0, build_cost(c.kind)["construction"] * 0.5)  # (for a hull that's all but gone)
         n = min(most, c.cargo.get("construction", 0.0), (1.0 - c.hull) * whole)
         if n > 0:

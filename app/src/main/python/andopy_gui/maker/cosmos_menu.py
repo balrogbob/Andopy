@@ -12,6 +12,7 @@ from procibattle import crew as C
 from procibattle import drones as D
 from procibattle import fleets as FL
 from procibattle import founding as F
+from procibattle import genomeships as GS
 from procibattle import outland as O
 from procibattle import prototypes as PR
 from procibattle import taming
@@ -421,6 +422,14 @@ class Pages(Reign, Drafts, Assets):
     @staticmethod
     def _gift(kind):
         """What a prototype can do."""
+        if GS.is_one(kind):
+            imgui.push_style_color(imgui.Col_.text, (1.0, 0.55, 0.75, 1.0))
+            imgui.text_wrapped("Genome Corp's, and the only one there is. Nothing destroys it: what's left of it is "
+                               "whole again after a day left alone. " + (
+                                   "Its arms close round a ship of its own class, and it has the use of her guns, her "
+                                   "thrusters and her shields besides its own two beams."
+                                   if GS.suit(kind) else f"{GS.OUTSIDE} small ships dock outside, on its arms."))
+            imgui.pop_style_color()
         if PR.is_one(kind):
             name, does, _, wait = PR.GIFTS[PR.gift(kind)]
             imgui.push_style_color(imgui.Col_.text, (0.55, 0.85, 1.0, 1.0))

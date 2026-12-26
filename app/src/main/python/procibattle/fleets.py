@@ -18,7 +18,7 @@ keeps to its task, picks its targets with the rest of its wing, dodges, and aims
 import math
 import random
 
-from . import colossus, crew, deepspace as ds, genome, prototypes
+from . import colossus, crew, deepspace as ds, genome, genomeships, prototypes
 from .names import Names
 
 add, sub, mul, dot, size, unit = ds.add, ds.sub, ds.mul, ds.dot, ds.size, ds.unit
@@ -104,8 +104,8 @@ class Wings:
     def hangar(self, c):
         """(how many ships a ship carries, how many she can)."""
         from .universe import BERTHS
-        if ds.base(c.kind) in colossus.CLAMPS:
-            return len(self.aboard(c)), colossus.CLAMPS[ds.base(c.kind)][1]
+        if ds.base(c.kind) in colossus.CLAMPS or genomeships.suit(c.kind):
+            return len(self.aboard(c)), colossus.CLAMPS.get(ds.base(c.kind), ("", 1))[1]
         units = prototypes.UNITS
         return (sum(units[ds.spec_of(o.kind)["size"]] for o in self.aboard(c)),
                 prototypes.room(c.kind, BERTHS.get(ds.base(c.kind), 0))[1])
@@ -155,7 +155,9 @@ class Wings:
             self.lay_up(c)
             return
         for o in [c, *self.aboard(c)]:
-            if o in self.you.ships:
+            if genome.is_ship(o.kind):  # (she was aboard)
+                self.lay_up(o)
+            elif o in self.you.ships:
                 self.you.ships.remove(o)
                 if o.kind not in ("suit", "boarding pod"):
                     self.say(f"The {o.name} has been lost.")
@@ -350,6 +352,7 @@ class Fleets:
 
     def _join(self, c, at=None, q=None, vel=None):
         """One of yours becomes a real ship, beside you or where she is."""
+        self.u._lend()
         side = self.ship.spec["long"] * 0.7 + ds.spec_of(c.kind)["long"] + 80.0
         at = at or self.space.move(self.ship.at, ds.qturn(self.ship.q, (side, 0.0, -side)))
         m = self._mover(c.kind, "you", at, self.ship.ahead, c.name, craft=c.id, mode="follow", changes=c.spec())
@@ -514,15 +517,17 @@ class Fleets:
         home = self._home_of(c)
         if home is None or home.stride > 2000:
             return
+        held = self.u.clamped_on(self.u.craft(c.aboard))
+        i = held.index(c) if c in held else -1
         c.aboard, c.order, c.task, c.place = 0, "follow", "", ""
         long = home.spec["long"]
         way = 1 if len(self.tubes) % 2 else -1
         at = self.space.move(home.at, ds.qturn(home.q, (way * long * 0.16, -long * 0.12 - 8.0, long * 0.1)))
         q, off = home.q, (way * 30.0, -12.0, 60.0)
-        if ds.base(home.kind) in colossus.CLAMPS:  # (let go of, where it's held)
-            p, turn = colossus.hold_of(ds.base(home.kind))
+        if i >= 0:  # (let go of, where it's held)
+            p, turn = colossus.hold_of(home.kind, i)
             at, q = self.space.move(home.at, ds.qturn(home.q, p)), ds.qmul(home.q, turn)
-            off = (0.0, 14.0 if p[1] > 0 else -14.0, 0.0)
+            off = (math.copysign(14.0, p[0]), 0.0, 0.0) if p[0] else (0.0, 14.0 if p[1] > 0 else -14.0, 0.0)
         m = self._join(c, at, q, add(home.vel, ds.qturn(home.q, off)))
         self.events.append(("launch", self.rel(m.ship.at), c.name))
         self._form_up()
@@ -534,10 +539,9 @@ class Fleets:
         if self.docked or self.landed or c is old or s.stride > 2000 or self.suited or self.podded:
             return False
         if c.aboard == old.id:
-            long = s.spec["long"]
-            at = self.space.move(s.at, ds.qturn(s.q, (0.0, -long * 0.12 - 12.0, long * 0.1)
-                                                if ds.base(s.kind) not in colossus.CLAMPS else
-                                                colossus.clear_of(ds.base(s.kind))))
+            long, held = s.spec["long"], u.clamped_on(old)
+            at = self.space.move(s.at, ds.qturn(s.q, colossus.clear_of(s.kind, held.index(c)) if c in held else
+                                                (0.0, -long * 0.12 - 12.0, long * 0.1)))
             c.aboard, c.order, c.task, old.order, old.task = 0, "stay", "", "follow", ""
             c.home, was = old.id, (s.at, s.q, s.vel)
             vel = add(s.vel, ds.qturn(s.q, (0.0, -14.0, 50.0)))
@@ -579,6 +583,7 @@ class Fleets:
         self.in_bays(0)
         self.u.you.ship = new.id
         self.u._change_over(old, new)
+        self.u._lend()
         s = ds.Ship(new.kind, self.space, at=at, ahead=self.ship.ahead, **new.spec())
         s.vel, s.q = vel, q or self.ship.q
         self.ship, self.pilot = s, ds.Pilot(s)

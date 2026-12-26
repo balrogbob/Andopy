@@ -1411,7 +1411,7 @@ class Outland(Delver, Tamer, Pilots, Barrage):
             u.you.money += money
             u.you.found.append(t.key)
             self.events.append(("lore", t.kind, r.choice(LORE[t.kind]), money))
-            if random.Random(f"clue-{u.seed}-{t.key}").random() < 0.35 and (told := u.vault_clue()):
+            if random.Random(f"clue-{u.seed}-{t.key}").random() < 0.35 and (told := u.genome_clue()):
                 self.events.append(("clue", told))
         elif t.kind == "lost":
             if not (spend(u, {"medkit": 1}) or spend(u, {"meal": 1})):
@@ -2394,7 +2394,7 @@ CHAT = {
 def chat(u, who, faction, rng=random):
     """Something somebody says: about themselves, a price, a war or the news."""
     k, here = rng.random(), u.systems[u.you.system]
-    if rng.random() < 0.05 and u.vault_known() < 3 and (told := u.vault_clue()):  # (what's exact is on the stones)
+    if rng.random() < 0.05 and (told := u.genome_clue(rng, 3)):  # (what's exact is on the stones)
         return f"You'll laugh. {told}."
     if k < 0.25 and (wars := [f for f in FACTIONS if f not in (faction, "you") and u.at_war(faction, f)]):
         return f"We're at war with {FACTIONS[rng.choice(wars)]['name'].replace('The ', 'the ')}, or hadn't you heard?"

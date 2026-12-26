@@ -965,6 +965,12 @@ armour. `land.call_fire(place)` has their ship in orbit fire. `land.crater(direc
 ships, kinds `"colossus"` and its carrier `"bearer"`; `game.helm.let_fall(ship)` drops the player in one. Genome Corp's
 hidden mech: `game.u.vault_at()`, `game.u.vault_lines()`; `game.u.you.more["genome"] = {"on": False}` leaves it out.
 
+Genome Corp's ships (`procibattle.genomeships`): one of each class that fights, kinds such as `"cruiser!genome"`, two of
+them adrift in each galaxy. `game.u.strays()` is where, `game.u.stray_lines(i)` what the player's been told, and
+`game.u.claim("fighter!genome", "aumbrel")` gives one. The scout, interceptor and fighter are suits: `game.u.stow(ship, suit)`
+puts a ship of the same class in its arms, and it has the use of her guns, thrusters and shields. The others take four
+small ships outside. The same `"on": False` leaves them out.
+
 Prototypes (`procibattle.prototypes`): one of each class for each people, a kind such as `"cruiser!league"`, and the
 Reavers' colony `prototypes.COLONY`. `PROTOTYPES[kind]` has her name and gift, `GIFTS[gift]` its title and what it does;
 `game.u.grant(kind)` gives you one (None if somebody has her, or she's lost and not yet built again), `game.trick()` uses her gift.

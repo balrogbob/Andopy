@@ -29,7 +29,7 @@ from andopy_gui.maker import texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix
 from procibattle import deepspace as ds
 from procibattle import outland as O
-from procibattle import colossus, mechs, prototypes, skirmish, voices
+from procibattle import colossus, genomeships, mechs, prototypes, skirmish, voices
 from procibattle.hifi.geo import place
 from procibattle.universe import FACTIONS, GOODS
 
@@ -1578,7 +1578,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
     def _near_ground(self):
         """The land under you is made as you come down to it."""
         s = self.sc.ship
-        if s.body is None or s.body.star:
+        if s.body is None or s.body.star or self.pic.system is not self.u.system:  # (just jumped)
             return
         i = self.sc.space.bodies.index(s.body) - 1
         if self.pic.planets[i].gas:
@@ -1599,7 +1599,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             if self.heard:
                 self.note(q[1])
         self.heard = len(u.news)
-        if any("!" in c.kind and c.yours for c in u.you.ships):
+        if any(prototypes.is_one(c.kind) and c.yours for c in u.you.ships):
             self.did("prototype")
         s = self.tale.stage(u)
         if s and s.get("foes") and self.mode == "fly" and not self.parked and sc.ship.height > 1.5e5:
@@ -1671,6 +1671,15 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 pic.zap(e[1], e[2], e[3])
                 if size(e[1]) < 1500 and random.random() < 0.5:
                     self.sound("laser", 0.12, random.uniform(1.6, 1.9), self._pan(e[1]))
+            elif k == "beams":  # (a suit of Genome Corp's)
+                pic.ray(e[1], e[2], (1.6, 0.45, 0.85), 0.16, 0.10)
+                if e[3]:
+                    pic.hit(e[2], 1.0)
+                if random.random() < 0.6:
+                    self.sound("laser", 0.12, random.uniform(0.62, 0.72), self._pan(e[1]))
+            elif k == "clue":
+                self.note(f"In its log: {e[1][0].lower()}{e[1][1:]}")
+                self.did("clue")
             elif k == "launch":
                 self.sound("warp_in", max(0.12, 0.3 - size(e[1]) / 3000), 1.4, self._pan(e[1]))
             elif k == "landed-on":
@@ -1810,7 +1819,11 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 self.note(f"They've left the {e[2]}: she's anybody's")
                 self.sound("ui_confirm", 0.35)
             elif k == "claimed":
-                self.note(f"The {e[1]}, {e[2]}, is yours")
+                self.note(f"The {e[1]}, {ds.called(e[2])}, is yours")
+                if genomeships.is_one(u.ship.kind) or any(genomeships.is_one(c.kind) and c.name == e[1]
+                                                          for c in u.you.ships):
+                    self.sound("quest_complete", 0.5, 0.9)
+                    self.did("genome")
             elif k == "pods":
                 self.note(f"{e[2]} got out of the {e[1]}: they make for {e[3]}")
             elif k == "air":

@@ -396,7 +396,7 @@ def base(kind):
 def called(kind):
     """What to call it: its class, or the name its designer gave it."""
     if "!" in kind:
-        return base(kind) + " prototype"
+        return "Genome Corp " + base(kind) if kind.endswith("!genome") else base(kind) + " prototype"
     return kind.split("~")[2] if kind.count("~") > 1 else kind
 
 

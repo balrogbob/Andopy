@@ -20,7 +20,7 @@ money and time. Each level of most of TECHS is worth a third of a fitting's step
 import functools
 
 
-from . import deepspace as ds
+from . import deepspace as ds, genome
 
 # name: (what it's called, the least, the most, what's usual, the group it's in, what the ends of it are)
 PARTS = {
@@ -267,6 +267,8 @@ class Designers:
             return why
         if c.id == self.you.ship:
             return "You came in her"
+        if genome.is_ship(c.kind):
+            return "Nothing in the yard will cut her"
         if self.design(c.kind, c.style) is not None:
             return "You know how she's made"
         return ""

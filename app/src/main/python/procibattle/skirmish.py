@@ -21,8 +21,8 @@ import math
 import random
 from dataclasses import dataclass, field
 
-from . import bailing, boarding, colossus, crew, deepspace as ds, drones, fleets, founding, holdings, prototypes
-from . import storming
+from . import bailing, boarding, colossus, crew, deepspace as ds, drones, fleets, founding, genome, genomeships
+from . import holdings, prototypes, storming
 from .universe import DRONES, FACTIONS, GOODS, SHIPS
 
 add, sub, mul, dot, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.unit, ds.size
@@ -194,7 +194,7 @@ class Mover:
 
 
 class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, founding.Sites, prototypes.Gifts,
-            storming.Stormers, holdings.Outworks, colossus.Strides):
+            storming.Stormers, holdings.Outworks, colossus.Strides, genomeships.Suits):
     """See the module doc."""
 
     def __init__(self, u, seed=0):
@@ -231,6 +231,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         self._giants_start()
         self.floats, self.raid, self.storm, self.clamped, self.stormed = [], None, None, None, ""
         self.target, self.near = None, []
+        self._suits_start()
+        u._lend()
         self.finds = finds(u, system)
         c = u.ship
         if u.you.place:
@@ -551,6 +553,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         self._tubes(dt)
         self._gifts(dt)
         self._giants_step(dt, fire)
+        self._suits_step()
         self._fly_shots(dt, moved)
         self._pods(dt)
         self._drifting(dt)
@@ -740,7 +743,10 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
     # ------------------------------------------------------------------ your guns
     def _mine_guns(self, dt, fire, missile, beam):
         s, c = self.ship, self.u.ship
-        n = c.guns[0]
+        n, k = c.guns[0], c.hurts
+        if genomeships.suit(c.kind):  # (two beams of its own, and the guns of what it holds)
+            self._suit_beams(dt, fire and not self.stunned)
+            n, k = (c.held.guns[0], c.held.hurts) if c.held else (0, 1.0)
         self.wait -= dt
         self.lock = max(0.0, self.lock - dt)
         t = self.movers.get(self.target)
@@ -768,7 +774,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
                     at = add(mul(s.top, s.spec["long"] * 0.13), aim, s.spec["long"] * 0.1)
                 way = unit(sub(mul(aim, max(600.0, size(self.rel(t.ship.at)) if t else 1500.0)), at)) if n > 1 else aim
                 self.shots.append(
-                    Shot(at, add(mul(way, speed), s.vel), far / speed, hurt * c.hurts, "you", 0,
+                    Shot(at, add(mul(way, speed), s.vel), far / speed, hurt * k, "you", 0,
                          big))
             self.events.append(("fire", ZERO, s.spec["size"], 0))
         if missile and c.missiles > 0 and self.lock <= 0 and t is not None and size(self.rel(t.ship.at)) < MISSILE[2]:
@@ -1236,7 +1242,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             o.mode = "drift"
         c = u.craft(m.craft)
         self.events.append(("boom", self.rel(m.ship.at), m.long))
-        self._wreck(m, c.style if c is not None else m.style or None)
+        if c is None or not genome.is_ship(c.kind):
+            self._wreck(m, c.style if c is not None else m.style or None)
         if m.empty:
             return
         a = self._struck_off(m, side)
@@ -1397,6 +1404,11 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
     def _found(self, f):
         u, r = self.u, random.Random(f.seed)
         f.done = True
+        if f.kind == "genome":  # (it's there again next time, till somebody takes it)
+            self.stray_near(f)
+            u.note("find", f.kind)
+            self.events.append(("found", f.key, f.name, "Its lights come on as you get close. It isn't alone."))
+            return
         u.you.found.append(f.key)
         u.note("find", f.kind)
         text = ""
@@ -1421,6 +1433,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             text = "Nobody living made this. The survey offices will argue for years."
             u.gain("relics", 1)
         self.events.append(("found", f.key, f.name, text))
+        if f.kind in ("beacon", "stone") and r.random() < 0.4 and (told := u.genome_clue(r)):
+            self.events.append(("clue", told))
         if f.kind != "stone" and r.random() < 0.35:
             self.ambush(far=7000.0)
 
@@ -1610,6 +1624,9 @@ def finds(u, system):
                  b["true"] / ds.SHRINK + r.uniform(1.2e6, 5e6))
         key = f"find-{system}-empty"
         out.append(Find(key, "empty", r.choice(NAMES["empty"]), at, r.randrange(1 << 20), key in u.you.found))
+    for _, where, _, at, i in u.strays():
+        if where == system:
+            out.append(Find(f"genome-{i}", "genome", "Something with its lights off", at, u.seed % 9973 + i))
     return out
 
 

@@ -11,7 +11,7 @@ from andopy_gui.maker import cosmos_menu
 from andopy_gui.maker.cosmos_art import matrix
 from procibattle import colossus as C
 from procibattle import deepspace as ds
-from procibattle import genome
+from procibattle import genome, genomeships
 from procibattle.hifi import giants
 from procibattle.hifi.geo import place
 
@@ -64,7 +64,7 @@ class Giantry:
     def _in_clamps(self, game, c, M, far):
         """The ships that hang outside one of yours."""
         for i, o in enumerate(game.u.clamped_on(c)):
-            p, q = C.hold_of(ds.base(c.kind), i)
+            p, q = C.hold_of(c.kind, i)
             self.ship_at(o.kind, o.style, o.paint, M @ matrix(q, p), far, 0.0, own=False)
 
 
@@ -262,4 +262,7 @@ class Strider:
         if c.kind == "colossus":
             m = self.sc.in_reach(0)
             return [(f"In reach: {m.name}", 13, (255, 214, 120))] if m is not None else []
+        if genomeships.suit(c.kind):
+            return [(f"Its arms round the {c.held.name}" if c.held else "Nothing in its arms", 12,
+                     OURS if c.held else (160, 182, 196))]
         return []

@@ -15,7 +15,7 @@ from andopy_gui import hud, imgui, rumble
 from andopy_gui.maker import cosmos_menu
 from procibattle import barrage as B
 from procibattle import deepspace as ds
-from procibattle import genome
+from procibattle import genome, genomeships
 from procibattle import mechs as R
 from procibattle import outland as O
 from procibattle.hifi.geo import place
@@ -912,13 +912,16 @@ class Drivers:
         self._page_giants()
         self._armour_line()
         told = u.vault_lines()
-        if told:
+        lost = [q for q in u.strays() if u.stray_known(q[4])]
+        if told or lost:
             cosmos_menu.big("What's said about Genome Corp")
             for text in told:
                 imgui.text_wrapped(text + ".")
             v = u.vault_at()
             if len(told) >= genome.CLUES and v[1] == u.you.system and imgui.button("Set a course for the vault"):
                 self.set_course(("way", v[1], v[2], v[3]), "the Genome Corp vault")
+        for q in lost:
+            self._stray_line(q)
         cosmos_menu.big("Yours")
         if not u.mechs:
             imgui.text_disabled("None. They're sold in towns, and at yards; or take one somebody's left standing.")
@@ -952,6 +955,19 @@ class Drivers:
             imgui.text_wrapped(s.about + ".")
             imgui.pop_id()
         del sc
+
+    def _stray_line(self, q):
+        """What you've been told about a ship of Genome Corp's."""
+        u, (kind, system, body, _, i) = self.u, q
+        imgui.push_id(f"stray{i}")
+        for text in u.stray_lines(i):
+            imgui.text_wrapped(text + ".")
+        if u.stray_known(i) >= 2 and system != u.you.system:
+            if imgui.button(f"Set a course for {u.systems[system].name}"):
+                self.set_course(("body", system, body))
+        elif u.stray_known(i) >= genomeships.CLUES and imgui.button(f"Set a course for the {ds.base(kind)}"):
+            self.set_course(("find", f"genome-{i}"))
+        imgui.pop_id()
 
     def _armour_line(self):
         g = O.foot(self.u)

@@ -37,13 +37,14 @@ GUARD, GUARD_WAIT, GUARD_FILL = 5200.0, 5.0, 16.0  # what the shields take; seco
 CHARGE = 2.2  # seconds
 REACH = 2400.0  # as far along the ground as the beam matters
 CLUES = 4
-SHIPS = ("chimera", )  # which of their classes of ship there are
+SHIPS = ("chimera", )  # which of their classes of ship there are, besides procibattle.genomeships'
+MARK = "!genome"
 CORE = 0.02  # what's left of a hull that can't be destroyed
 
 
 def is_ship(kind):
     """Whether a class of ship is one of theirs."""
-    return kind in SHIPS
+    return kind in SHIPS or isinstance(kind, str) and kind.endswith(MARK)
 
 
 def laid(c):

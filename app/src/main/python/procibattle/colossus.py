@@ -17,7 +17,7 @@ import random
 from types import SimpleNamespace
 
 from . import deepspace as ds
-from . import genome
+from . import genome, genomeships
 
 add, sub, mul, dot, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.unit, ds.size
 ZERO = (0.0, 0.0, 0.0)
@@ -80,11 +80,14 @@ class Giants:
 
     def clamped_on(self, c):
         """Those of your ships that hang outside another."""
-        return self.aboard(c) if ds.base(c.kind) in CLAMPS else []
+        return self.aboard(c) if ds.base(c.kind) in CLAMPS else self.outside(c)
 
     def _clamps(self, c, host):
         """For fits(): whether a ship can be held by another outside; None: it isn't that sort."""
         what = CLAMPS.get(ds.base(host.kind))
+        if genomeships.suit(host.kind):
+            return ds.base(c.kind) == ds.base(host.kind) and not genomeships.is_one(c.kind) and not self.aboard(host) \
+                and not c.aboard and not self.aboard(c)
         if c.kind == "colossus" and what is None:
             return False
         if what is None:
@@ -110,7 +113,8 @@ class Giants:
         self.recall(c)
         for o in self.aboard(c):
             o.aboard, o.home, o.order, o.place, o.system = 0, 0, "stay", p.id, p.system
-        c.hull, c.hurt_at, c.place, c.system, c.at = genome.CORE, self.time, p.id, p.system, ()
+        c.hull = c.seen = genome.CORE
+        c.hurt_at, c.place, c.system, c.at = self.time, p.id, p.system, ()
         c.order, c.task, c.aboard, c.home, c.agent = "stay", "", 0, 0, 0
         self.say(f"What's left of the {c.name} is brought in to {p.name}. Left alone for a day, she'll be whole.")
         return p
@@ -267,12 +271,18 @@ def hold_of(kind, i=0):
         return (0.0, -68.0, 26.0), ds.qabout((1.0, 0.0, 0.0), math.pi / 2)
     if kind == "chimera":
         return (0.0, 26.0, -26.0), ds.qabout((1.0, 0.0, 0.0), -math.pi / 2)
+    if genomeships.is_one(kind):
+        return genomeships.hold_of(kind, i)
     return ZERO, (1.0, 0.0, 0.0, 0.0)
 
 
-def clear_of(kind):
+def clear_of(kind, i=0):
     """And where it is once it's been let go of, and has room to turn."""
-    p = hold_of(kind)[0]
+    p = hold_of(kind, i)[0]
+    if genomeships.suit(kind):
+        return (p[0], p[1] * 4.5, p[2])
+    if genomeships.is_one(kind):
+        return (p[0] + math.copysign(28.0, p[0]), p[1], p[2])
     return (p[0], p[1] - 210.0, p[2]) if kind == "bearer" else (p[0], p[1] + 30.0, p[2] - 60.0)
 
 

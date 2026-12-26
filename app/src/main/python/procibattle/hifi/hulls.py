@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .. import deepspace, prototypes
+from .. import deepspace, genomeships, prototypes
 from ..noise import rng_for
 from .forms import FORMS
 from .geo import Loft, Solid, place, pointing, skin
@@ -1356,7 +1356,16 @@ def make(kind, style="league", seed=0, detail=1.0):
                 s.lash()
             _made[key] = s
             return s
-        if "!" in kind:  # (there's only one)
+        ours = genomeships.is_one(kind)
+        if ours:
+            from . import genomes
+            genomes.paint(s)
+            if genomeships.suit(kind):
+                genomes.suit(s)
+                _made[key] = s
+                return s
+            s.kind = deepspace.base(kind)
+        elif "!" in kind:  # (there's only one)
             from . import strange
             strange.paint(s)
             if kind == prototypes.COLONY:
@@ -1371,6 +1380,6 @@ def make(kind, style="league", seed=0, detail=1.0):
             s.lash()
         if "!" in kind:
             s.kind = kind
-            strange.dress(s)
+            (genomes if ours else strange).dress(s)
         _made[key] = s
     return _made[key]
