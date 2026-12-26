@@ -127,7 +127,7 @@ SHIPS = {
     "constructor": (5200, 14000000, 0, 10)
 }
 # (and hulls of your own, and what there's only one of)
-SHIPS = ds.Rows(SHIPS, lambda k: (prototypes if "!" in k else designing).row(k))
+SHIPS = ds.Rows(SHIPS, lambda k: (prototypes if "!" in k else designing).row(k), {"marauder": (60, 1450000, 4, 2)})
 NOTHING = (0, 0, 0, 0)  # (somebody in a suit)
 BERTHS = {"carrier": 12, "supercarrier": 30}  # how many small ships travel aboard
 # drones (procibattle.drones): what each holds (tonnes) and costs, its guns, and the job it's given to begin with; and
@@ -950,13 +950,14 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         """What a people thinks of you, -1 to 1 (your own think the world of you)."""
         return 1.0 if f == "you" else self.you.likes.get(f, 0.0)
 
-    def seize(self, p):
-        """A station is yours, by force."""
+    def seize(self, p, told=False):
+        """A station is yours, by force. told: its people have thought what they think of you already."""
         old = p.owner
         if old == "you":
             return
         p.style, p.owner, p.known, p.hull = p.looks, "you", True, max(0.1, p.hull)
-        self.liked(old, -0.25)
+        if not told:
+            self.liked(old, -0.25)
         self.boards.pop(p.id, None)
         self.say(f"{p.name} is yours.")
         self.note("seize", p.kind)
@@ -1609,9 +1610,19 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         need = {"S": -0.1, "M": 0.05, "L": 0.3, "XL": 0.5, "XXL": 0.7}
         low = {"constructor": 0.3}  # (it isn't a warship)
         rare = self.prototype_for_sale(p)
-        return ([rare] if rare else []) + [
+        only = [("marauder", SHIPS["marauder"][1])] if self.marauder_at() is p else []
+        return only + ([rare] if rare else []) + [
             (k, SHIPS[k][1] * (1.0 - 0.08 * max(0.0, v)) * (designing.EXTRA if k in yours else 1.0)) for k in sells
             if v >= low.get(k, need[ds.CLASSES[k]["size"]])]
+
+    def marauder_at(self):
+        """The port or yard where the Marauder is for sale: her owner's own business, so it's nobody's stock. None while
+        she's yours."""
+        if any(c.kind == "marauder" for c in self.you.ships):
+            return None
+        some = [p for p in self.places.values() if p.kind in ("port", "yard") and p.owner not in ("you", "reavers")]
+        n = self.you.more.get("marauders", 0)  # (when she's lost, she turns up somewhere else)
+        return min(some, key=lambda p: random.Random(f"marauder-{self.seed}-{n}-{p.id}").random(), default=None)
 
     def short(self, p, what):
         """What a place hasn't enough of to build something (build_cost's names, or tonnes of goods), counting what's in
@@ -1637,10 +1648,15 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         """A new ship, waiting at the place you're docked at, if they've the supplies to build one (see short())."""
         p = self.places.get(self.you.place)
         price = dict(self.for_sale(p)).get(kind) if p else None
-        rare = prototypes.is_one(kind)  # (it's built already)
+        rare = prototypes.is_one(kind) or kind == "marauder"  # (it's built already)
         if price is None or price > self.you.money or p.kind == "yard" and not rare and self.short(p, kind):
             return None
         self.you.money -= price
+        if kind == "marauder":
+            self.you.more["marauders"] = self.you.more.get("marauders", 0) + 1
+            c = self._craft(kind, "patched", "Marauder")
+            c.system, c.place, c.missiles = p.system, p.id, 4
+            return c
         if rare:
             return self.grant(kind)
         if p.kind == "yard":
@@ -1834,7 +1850,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
     def docked(self, place):
         """You've come in at a station or a town. What had to be brought there has been."""
         p = self.places[place]
-        if self.ship.kind == "suit":
+        if self.ship.kind in ("suit", "boarding pod"):
             self.doff(p)
         self.you.place, p.known = p.id, True
         self.ship.place, self.ship.system = p.id, p.system

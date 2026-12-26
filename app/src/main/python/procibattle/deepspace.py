@@ -343,13 +343,15 @@ CLASSES = {
 
 class Rows(dict):
     """A table of classes that has a line for every hull of anybody's own too (procibattle.designing), and for every
-    prototype (procibattle.prototypes), though it doesn't list them."""
+    prototype (procibattle.prototypes), and for the ships there's only one of, though it doesn't list them."""
 
-    def __init__(self, rows, make):
+    def __init__(self, rows, make, only=None):
         super().__init__(rows)
-        self._make = make
+        self._make, self.only = make, only or {}
 
     def __missing__(self, kind):
+        if kind in self.only:
+            return self.only[kind]
         if isinstance(kind, str) and ("~" in kind or "!" in kind):
             return self._make(kind)
         raise KeyError(kind)
@@ -361,7 +363,7 @@ class Rows(dict):
             return other
 
     def __contains__(self, kind):
-        return super().__contains__(kind) or isinstance(kind, str) and (
+        return super().__contains__(kind) or kind in self.only or isinstance(kind, str) and (
             "~" in kind or "!" in kind) and self.get(kind) is not None
 
 
@@ -370,7 +372,12 @@ def _own(kind):
     return (prototypes if "!" in kind else designing).spec(kind)
 
 
-CLASSES = Rows(CLASSES, _own)
+# ships there's only one of: nobody builds them, and they've no prototypes (the Marauder: procibattle.storming)
+UNIQUE = {
+    "marauder": dict(size="M", mass=330, long=56, push=(30, 21, 18), agile=1.15, turn=0.75, fast=270, boost=2.0,
+                     stride=2.6e6, lands=True, hull=3400, shield=2400)
+}
+CLASSES = Rows(CLASSES, _own, UNIQUE)
 
 
 def base(kind):
@@ -400,6 +407,8 @@ DRONES = {  # what ships carry (procibattle.drones): the same words
 SUIT = dict(size="S", mass=0.2, long=2.2, push=(9, 9, 9), agile=2.4, turn=1.3, fast=70, boost=2.0, stride=1.0,
             lands=False, hull=80, shield=10)  # somebody out in the dark (procibattle.bailing)
 
+POD = dict(size="S", mass=9, long=9, push=(48, 34, 34), agile=4.0, turn=1.8, fast=330, boost=1.8, stride=1.0,
+           lands=False, hull=420, shield=260)  # a boarding pod, with you in it (procibattle.storming)
 
 FORTS = {  # stations, when they're fought (procibattle.boarding): how long, their hull, their shield
     k: dict(size=z, mass=1e8, long=long, push=(0, 0, 0), agile=0.01, turn=0.01, fast=1, boost=1.0, stride=1.0,
@@ -412,7 +421,8 @@ FORTS = {  # stations, when they're fought (procibattle.boarding): how long, the
 
 def spec_of(kind):
     """What a class of ship, a drone, a station or somebody in a suit is like."""
-    return CLASSES.get(kind) or DRONES.get(kind) or FORTS.get(kind) or (SUIT if kind == "suit" else CLASSES[kind])
+    return CLASSES.get(kind) or DRONES.get(kind) or FORTS.get(kind) or (
+        SUIT if kind == "suit" else POD if kind == "boarding pod" else CLASSES[kind])
 
 
 SPOOL = 3.0  # seconds before the stride drive carries

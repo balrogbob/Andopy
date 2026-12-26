@@ -261,7 +261,7 @@ class Designers:
 
     def may_take_apart(self, c):
         """Why a ship can't be taken apart to see how she's made, or ""."""
-        if not c.yours or c.agent or c.kind == "suit":
+        if not c.yours or c.agent or c.kind in ("suit", "boarding pod"):
             return "She isn't yours to take apart"
         if why := self._yard(self.places.get(c.place)):
             return why

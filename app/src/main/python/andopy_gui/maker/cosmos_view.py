@@ -77,7 +77,10 @@ def quat_axes(q):
 
 def in_a_room(c):
     """Whether a craft's pilot sits in a room of it (its windows, or screens), and not under the hull's own glass."""
-    return spec_of(c.kind)["long"] >= 20 or c.style == "engine"
+    return c.kind != "boarding pod" and (spec_of(c.kind)["long"] >= 20 or c.style == "engine")
+
+
+SHUDDER = 1.1  # seconds
 
 
 class Sparks:
@@ -129,6 +132,7 @@ class Picture:
     def __init__(self, detail=1.0, store=None):
         self.detail = detail
         self.store = store or cosmos_art.Store(detail)
+        self.sharp = cosmos_art.Glow()  # what's lit in the rooms you're in
         self.view, self.glow = hifi_view.View(detail), cosmos_art.Glow()
         self.sparks, self.dirt = Sparks(), Sparks()  # round your ship; and on the ground, planet axes
         self.system, self.sky, self.sky_key = None, None, None
@@ -139,6 +143,7 @@ class Picture:
         self.wrecks, self.quiet, self.grown = [], {}, {}
         self.dust = np.random.default_rng(3).uniform(-1, 1, (260, 3))
         self.drift = np.zeros(3)
+        self.shaken = {}  # hulls something's gone off in (a mover's id, or a place's): when
         self.shapes = {}  # which hull each ship you've seen has
 
     # ------------------------------------------------------------------ a system
@@ -155,6 +160,7 @@ class Picture:
             self.planets[i] = space.planet(b["kind"], seed=b["seed"], radius_km=b["true"] / 1000.0)
         self.grown.clear()
         self.shapes.clear()
+        self.shaken.clear()
 
     def _ball_key(self, i, width):
         b = self.system.bodies[i]
@@ -215,7 +221,8 @@ class Picture:
     # ------------------------------------------------------------------ a frame
     def step(self, game, dt):
         self.time += dt
-        moved = np.asarray(game.sc.moved if game.mode in ("fly", "aboard") and not game.sc.docked else (0.0, 0.0, 0.0))
+        going = game.mode in ("fly", "aboard", "raid") and not game.sc.docked
+        moved = np.asarray(game.sc.moved if going else (0.0, 0.0, 0.0))
         self.sparks.step(dt, moved)
         self.dirt.step(dt)
         self.drift = np.mod(self.drift + moved / 120.0 + 1.0, 2.0) - 1.0
@@ -268,28 +275,33 @@ class Picture:
             self.on = T, np.asarray(s["eye"], float), s["scale"]
         if cave is not None:
             return self._under(game, look, cave)
-        inside = game.mode in ("deck", "aboard") or game.mode == "fly" and game.view == "cockpit"
+        inside = game.mode in ("deck", "aboard", "raid") or game.mode == "fly" and game.view == "cockpit"
         outs, shade = self._outside(game, look)
         ins = self._inside(game) if inside else None
-        self.over = game.mode in ("aboard", "fly")
+        self.over = game.mode in ("aboard", "fly") or game.mode == "raid" and not game.boards_station()
         self._shots(game)
         if self.pv is not None:
             v.lamps(self.lamps)  # (the ones that matter most)
             self.pv.lamps = v.lights if self.on is not None else ()
 
-        shaded = []
+        v.begin(look)
+        if shade is not None:
+            def round_it(reach, least):
+                return [
+                    t for t in outs if least < t[0].radius < reach * 6 and
+                    np.linalg.norm(np.asarray(t[1])[:3, 3] - shade[0]) < reach * 2.5 + t[0].radius * 1.3
+                ]
+
+            wide = 330.0 if self.on is not None and shade[1] < 200 else None  # (what's far off, on the ground)
+            v.shadows(round_it(shade[1], 0.0), *shade, wide, round_it(wide, 0.7) if wide else ())
+        shaded = v.dark
+        if self.pv is not None:  # (they fall on the ground too)
+            self.pv.shade = v if shaded and self.on is not None else None
 
         def things(a, b):
             v.begin(look, planet=planet if planet is not None and planet.seen < 2.0e5 else None)
             if a < 2000.0:
-                if shaded:  # (the middle's shadows do for the near part too)
-                    v.dark = shaded[0]
-                elif shade is not None:
-                    v.shadows([
-                        t for t in outs if t[0].radius < shade[1] *
-                        6 and np.linalg.norm(np.asarray(t[1])[:3, 3] - shade[0]) < shade[1] * 2.5 + t[0].radius * 1.3
-                    ], *shade)
-                    shaded.append(v.dark)
+                v.dark = shaded
                 v.lamps(self.lamps)
             v.draw(outs, a, b)
             if a >= 2000.0 or not inside:
@@ -490,6 +502,8 @@ class Picture:
         if M is None:
             return
         s = sc.ship
+        if game.mode == "raid" and not sc.stormed:
+            return  # (your pod's in the wall)
         far = float(np.linalg.norm(M[:3, 3]))
         flying = game.mode in ("fly", "aboard") and not sc.docked and not s.landed
         if game.mode == "aboard" or game.mode == "fly" and game.view == "cockpit" and in_a_room(c):
@@ -507,6 +521,28 @@ class Picture:
         low = s.body is not None and s.height < 6000 and self.pv is not None and \
             s.height - game.under() < 120 and size(s.vel) < 90
         self.ship_at(c.kind, c.style, c.paint, M, far, power, gear=not flying or low, aim=aim, burn=burn, own=True)
+
+    def shudder(self, m):
+        """Something's gone off inside a ship or a station (its Mover): she shakes, and sheds sparks."""
+        self.shaken[m.fort or m.id] = self.time
+        if not m.fort:
+            for _ in range(10):
+                way = unit([random.gauss(0, 1) for _ in range(3)])
+                q = ds.qturn(m.ship.q, (way[0] * 0.09 * m.long, way[1] * 0.07 * m.long, way[2] * 0.36 * m.long))
+                self.sparks.one(add(self.game.sc.rel(m.ship.at), q), add(m.ship.vel, ds.qturn(m.ship.q, way), 14.0),
+                                (1.0, 0.6, 0.25), m.long * 0.006 + 0.3, 1.0, 1.0)
+
+    def _shaking(self, i, long, M):
+        """A hull's matrix, as it shudders."""
+        t = self.time - self.shaken.get(i, -99.0)
+        if not 0 <= t < SHUDDER:
+            return M
+        k = (1 - t / SHUDDER)**2
+        a, b = math.sin(t * 47.0) * k, math.sin(t * 38.0 + 1.0) * k
+        s = min(2.2, long * 0.009)
+        turn = place((a * s, b * s * 0.8, 0.0), yaw=0.35 * b * min(1.0, 200.0 / long),
+                     roll=1.1 * a * min(1.0, 200.0 / long))
+        return M @ turn
 
     def _outside(self, game, look):
         self.outs, self.lamps = [], []
@@ -542,7 +578,7 @@ class Picture:
                 if m.empty:
                     self.ship_at(m.kind, style[0], style[1], matrix(m.ship.q, p), far, glow=False)
                     continue
-                self.ship_at(m.kind, style[0], style[1], matrix(m.ship.q, p), far,
+                self.ship_at(m.kind, style[0], style[1], self._shaking(m.id, m.long, matrix(m.ship.q, p)), far,
                              0.0 if m.out else 0.25 + 0.6 * abs(q[2]) + (0.4 if m.ship.stride else 0.0), aim=aim,
                              burn=burn)
                 if m.out and random.random() < 0.25:  # (something's loose in her engine room)
@@ -577,6 +613,8 @@ class Picture:
         if far > 3.5e6 or self.much(wide, far) < 0.002:
             return
         M = matrix(sc.turned(p), q)
+        if p.id in self.shaken and game.mode != "raid":
+            M = self._shaking(p.id, wide, M)
         if p.kind == "gate":
             m = self.store.afield("gate", FACTIONS.get(p.owner, FACTIONS["league"])["style"])
             if m is None:
@@ -596,7 +634,8 @@ class Picture:
         style = p.looks
         if p.was:
             return self._unfinished(sc, p, M, q, far, wide)
-        near = game.mode == "deck" and game.house is None and game.u.you.place == p.id or \
+        stormed = game.mode == "raid" and game.boards_station() == p.id
+        near = stormed or game.mode == "deck" and game.house is None and game.u.you.place == p.id or \
             sc.docked == p.id or far < wide * 6 and sc.asked == p.id
         m = self.store.station(p.kind, style, p.seed, 1.0 if near else self.much(wide, far))
         if m is None or "body" not in m.things:
@@ -609,7 +648,7 @@ class Picture:
             for at, colour, blink in m.made.lights[:80]:
                 if not blink or (self.time * 0.8 + at[0] * 0.01) % 1.0 < 0.14:
                     self.glow.dot((M @ np.array([*at, 1.0]))[:3], 3.0, mul(colour, 0.6))
-            if m.interior is not None and far < 4000 and "inside" in m.things and game.mode != "deck":
+            if m.interior is not None and far < 4000 and "inside" in m.things and game.mode != "deck" and not stormed:
                 self.outs.append((m.things["inside"], M @ m.made.frame))
             if sc.asked == p.id:  # lights to follow in
                 s = skirmish.SHAPES[p.kind]
@@ -687,7 +726,7 @@ class Picture:
             t = sc.movers.get(sc.raid.id)
             to = sc.space.look(at, t.ship.at) if t is not None else (0.0, 0.0, 1.0)
             M = matrix(ds.facing(unit(to), (0.0, 1.0, 0.1)), p)
-            self.ship_at("freight drone", sc.u.ship.style, 0, M, size(p), 0.9)
+            self.ship_at("boarding pod", sc.u.ship.style, 0, M, size(p), 0.9)
         for k in sc.floats:  # people in suits, and escape pods
             p = sub(sc.rel(k.at), E)
             suit = k.kind == "suit"
@@ -1182,15 +1221,41 @@ class Picture:
                                   add(mul(land.up, -9.0), (random.gauss(0, 1), random.gauss(0, 1), random.gauss(0, 1))),
                                   (0.5, 0.7, 1.0), 0.12, 0.3, 0.3)
             return
-        self.held(game, tool)
+        clip = game.clip()
+        self.held(game, tool, stand(land.p, land.ahead), clip if clip in ("walk", "run", "fly", "fall", "dig") else "idle",
+                  land.speed or None, land.pitch, high=size(sub(land.eye(), land.p)))
 
-    def held(self, game, tool):
-        """What you hold, seen from your own eyes."""
-        if not tool or game.view != "eyes":
+    def held(self, game, tool, M, clip, speed, pitch, high=1.66):
+        """Yourself and what you hold, seen from your own eyes: all of you but your head. M: where you stand."""
+        if game.view != "eyes":
             return
+        gun = self._gun_at(game, tool) if tool else None
+        who = game.looks()
+        m = self.store.person(who["people"], who["role"], who.get("seed", 1), 1.0)
+        if m is None or "body" not in m.things:
+            return
+        w = m.made
+        pose = w.pose(clip, self.time, speed=speed)
+        cast = pose.copy()
+        k = high / w.eye[1]  # (your eyes are where the picture's are)
+        M = M @ place((0.0, 0.0, -0.09))
+        M[:3, :3] = M[:3, :3] * k
+        w.within(pose, pitch)
+        if gun is not None:
+            G = np.linalg.inv(M) @ gun
+            G[:3, :3] *= k
+            two = tool in ("rifle", "cutter")
+            w.reach(pose, "r", G)
+            if two or tool == "pistol":
+                at = (0.0, -0.045, 0.27) if tool == "rifle" else (0.0, -0.05, 0.16) if two else (0.035, -0.045, 0.02)
+                w.reach(pose, "l", G @ place(at, yaw=-35.0) @ place(roll=-100.0))
+        self.outs.append((m.things["body"], M, pose, {"cast": cast}))
+
+    def _gun_at(self, game, tool):
+        """Where what you hold is, a bit under your eyes; it's put in the picture."""
         h = self.store.get(("tool", tool, "league"), 2.0)
         if h is None or "body" not in h.things:
-            return
+            return None
         k, t = game.bob, self.time
         R = self.look.view[:3, :3].T
         V = np.eye(4)
@@ -1200,6 +1265,7 @@ class Picture:
             (x + 0.012 * k * math.sin(t * 9), y + 0.012 * k * abs(math.cos(t * 9)) - 0.0, z - game.kick * 0.1), yaw=2.0,
             pitch=-game.kick * 8)
         self.outs.append((h.things["body"], M))
+        return M
 
     # ------------------------------------------------------------------ indoors
     def _inside(self, game):
@@ -1221,20 +1287,39 @@ class Picture:
         eye = np.linalg.inv(B)[:3, 3]
         for i, f in enumerate(game.deck.folk):
             far = math.hypot(f.at[0] - eye[0], f.at[1] - eye[2])
-            if far > 90:
+            if far > 90 or far < 0.45:  # (nor whoever you're looking out of)
                 continue
             look = (0.0, 0.0)
             if far < 5 and f.clip in ("idle", "talk", "sit"):
                 a = math.remainder(math.atan2(eye[0] - f.at[0], eye[2] - f.at[1]) - f.yaw, 2 * math.pi)
                 look = (max(-1.1, min(1.1, a)), 0.0)
             clip = "talk" if game.talking is f else f.clip
+            t, tool = self.time + i * 1.7, None
+            if game.mode == "raid":
+                tool = None if f.given or f.down >= 0 else "rifle"
+                t = f.down if f.down >= 0 else self.time + f.id * 1.7
             self.person(dict(people=f.people, role=f.role, seed=f.seed), B @ turn_y(f.yaw, (f.at[0], f.y, f.at[1])),
-                        clip, self.time + i * 1.7, far, f.speed or None, look)
+                        clip, t, far, f.speed or None, look, tool)
         d = game.deck
         if game.view != "eyes":
             clip = "run" if d.speed > 3.5 else "walk" if d.speed > 0.4 else "idle"
+            tool = game.in_hand() if game.mode == "raid" else None
+            if tool and clip == "idle":
+                clip = "aim"
             self.person(game.looks(), B @ turn_y(d.yaw, (d.at[0], d.y, d.at[1])), clip, self.time, 1.0, d.speed or None,
-                        mine=True)
+                        (0.0, d.pitch) if clip == "aim" else (0.0, 0.0), tool, mine=True)
+        else:
+            clip = "run" if d.speed > 3.5 else "walk" if d.speed > 0.4 else "idle"
+            self.held(game, game.in_hand() if game.mode == "raid" else None, B @ turn_y(d.yaw, (d.at[0], d.y, d.at[1])),
+                      clip, d.speed or None, d.pitch)
+        self.sharp.dots = []
+        for a, b, c, t in game.tracers if game.mode == "raid" else ():
+            p, q = ((B @ np.array([*v, 1.0]))[:3] for v in (a, b))
+            k = t / 0.14
+            self.sharp.streak(p, q, 0.035, mul(c, 1.6 * k))
+            self.sharp.streak(p, q, 0.010, (1.6 * k, ) * 3)
+            self.sharp.dot(q, 0.16, mul(c, 1.8 * k))
+            self.sharp.dot(p, 0.05, mul(c, 1.0 * k))
         self.outs = keep
         return B, out, inn
 
@@ -1255,6 +1340,7 @@ class Picture:
         v.counted = n
         v.lamps([((B @ np.array([*q, 1.0]))[:3], c, r) for q, c, r in inn.lamps])
         v.draw(out, a, b)
+        self.sharp.draw(look, a, b)
 
     # ------------------------------------------------------------------ the weather
     def _weather(self, land, turn, up, high):

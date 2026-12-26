@@ -661,13 +661,14 @@ def _small(s):
 
 
 def _medium(s):
-    """A crew's ship, with room to walk about: courier, corvette, gunship, freighter, miner."""
+    """A crew's ship, with room to walk about: courier, corvette, gunship, freighter, miner; and the
+    Marauder."""
     L, k, rng = s.long, s.kind, s.rng
     cell = max(0.9, L * 0.026)
     a = float(rng.uniform(0.94, 1.06))
     work = k in ("freighter", "miner")
     w, h = {
-        "courier": (0.095, 0.075), "corvette": (0.095, 0.07), "gunship": (0.115, 0.085), "freighter": (0.085, 0.075),
+        "courier": (0.095, 0.075), "corvette": (0.095, 0.07), "gunship": (0.115, 0.085), "marauder": (0.118, 0.072), "freighter": (0.085, 0.075),
         "miner": (0.10, 0.085)
     }[k]
     w *= a
@@ -754,6 +755,18 @@ def _medium(s):
         s.wing((x * 0.8, 0.5 * r, -0.33 * L), (x * 1.7, 2.3 * r, -0.44 * L), (0.16 * L, 0.08 * L), 0.02 * L)
         s.mount((0, top, -0.12 * L), (0, 1, 0), 0.030 * L)
         s.mount((x * 0.55, -r * 0.8, 0.1 * L), (0, -1, 0), 0.024 * L, True)
+    elif k == "marauder":  # broad and low, with a ram either side of her bows to hold a door open with
+        s.nozzle((x * 0.42, 0, -0.465 * L), 0.040 * L, 0.10 * L)
+        s.nozzle((x * 1.35, 0.1 * r, -0.33 * L), 0.044 * L, 0.26 * L)
+        s.wing((x * 0.95, 0.2 * r, -0.10 * L), (0.25 * L, -0.075 * L, -0.20 * L), (0.30 * L, 0.14 * L), 0.036 * L,
+               end="gun")
+        s.wing((x * 0.9, 0.5 * r, -0.36 * L), (x * 2.0, 1.7 * r, -0.47 * L), (0.15 * L, 0.07 * L), 0.022 * L)
+        s.wing((x * 0.8, -0.2 * r, 0.16 * L), (x * 1.15, -0.35 * r, 0.40 * L), (0.22 * L, 0.10 * L), 0.040 * L)
+        for i in range(5):
+            s.body.both(Solid().box((x * 0.16, r * 0.30, 0.050 * L), s.of("mark" if i % 2 else "metal"), 0.12,
+                                    (x * (1.02 - 0.012 * i), r * 0.05, (0.10 - i * 0.055) * L)))
+        s.mount((0, top, -0.16 * L), (0, 1, 0), 0.034 * L)
+        s.mount((x * 0.6, -r * 0.85, 0.0), (0, -1, 0), 0.024 * L, True)
     elif k == "gunship":
         s.nozzle((x * 0.5, 0.4 * r, -0.46 * L), 0.034 * L, 0.1 * L)
         s.nozzle((x * 0.5, -0.45 * r, -0.46 * L), 0.034 * L, 0.1 * L)
@@ -1274,9 +1287,49 @@ def _suit(s):
     s.eye, s.foot = (0.0, 0.62, 0.1), 1.05
 
 
+def _pod(s):
+    """A boarding pod: a cutting collar with claws round it in front, a barrel for the marines, a blister on top for
+    whoever flies it, and four engines."""
+    L, b, t = s.long, s.body, s.of
+    s.macro = 0.0
+    f = s.loft([(-0.40, 0.13, 0.13, 0.12), (-0.33, 0.175, 0.17, 0.16), (0.24, 0.175, 0.17, 0.16),
+                (0.33, 0.14, 0.14, 0.14)])
+    s.clad(f, L * 0.10, stripe=(0.58, 0.68))
+    z, r = 0.33 * L, 0.135 * L
+    b.lathe([(r * 0.70, -0.02 * L), (r * 1.10, -0.02 * L), (r * 1.16, 0.02 * L), (r * 1.10, 0.085 * L),
+             (r * 0.90, 0.10 * L), (r * 0.78, 0.085 * L), (r * 0.74, 0.0)], t("dark", "metal"), 40,
+            place((0.0, 0.0, z), pitch=90))
+    b.lathe([(r * 0.80, -0.006 * L), (r * 0.86, 0.004 * L), (r * 0.80, 0.012 * L)], ("lit", (1.0, 0.45, 0.12), 1.6), 40,
+            place((0.0, 0.0, z + 0.088 * L), pitch=90))  # what it cuts with
+    b.lathe([(0.0, 0.0), (r * 0.76, 0.0), (r * 0.76, 0.01 * L), (0.0, 0.01 * L)], t("second", "paint"), 32,
+            place((0.0, 0.0, z + 0.02 * L), pitch=90))  # and the door
+    for i in range(6):  # claws
+        a = math.radians(60 * i + 30)
+        c, d = math.cos(a), math.sin(a)
+        pts = [(c * r * q, d * r * q, z + e * L) for q, e in ((1.15, -0.03), (1.62, 0.05), (1.30, 0.16))]
+        b.tube(pts[:2], 0.017 * L, t("metal"), 12)
+        b.tube(pts[1:], 0.012 * L, t("mark"), 12)
+        for p, q in zip(pts, (0.026, 0.022, 0.014)):
+            b.ball(q * L, t("dark", "metal"), p, 10, 14)
+    for x in (-1, 1):  # engines, out on short arms
+        for y in (-1, 1):
+            b.box((0.10 * L, 0.030 * L, 0.12 * L), t("second"), 0.008 * L, (x * 0.175 * L, y * 0.095 * L, -0.27 * L))
+    for y in (-1, 1):
+        s.nozzle((0.235 * L, y * 0.10 * L, -0.33 * L), 0.045 * L)
+    b.boxes([(x * 0.172 * L, 0.02 * L, (0.14 - 0.11 * i) * L) for x in (-1, 1) for i in range(3)],
+            [(0.016 * L, 0.05 * L, 0.05 * L)] * 6, ("lit", (1.0, 0.85, 0.6), 0.5), 0.004 * L)
+    s.canopy(0.02 * L, 0.145 * L, 0.20 * L, 0.105 * L, 0.30 * L, 3)
+    s.light((0.18 * L, -0.03 * L, 0.27 * L), (0.1, 1.0, 0.2), 0.0, both=True, r=0.05)
+    s.light((0.0, 0.18 * L, -0.30 * L), (1.0, 0.35, 0.2), 1.0, r=0.06)
+    s.foot = -0.17 * L
+
+
+ODD = {"suit": _suit, "boarding pod": _pod}
+
+
 def make(kind, style="league", seed=0, detail=1.0):
     """A Ship (see the module doc); the same one each time for the same words."""
-    if kind not in deepspace.CLASSES and kind not in DRONES and kind != "suit":
+    if kind not in deepspace.CLASSES and kind not in DRONES and kind not in ODD:
         raise ValueError(f"unknown class {kind!r}: use one of {KINDS + DRONES}")
     if style not in STYLES:
         raise ValueError(f"unknown style {style!r}: use one of {list(STYLES)}")
@@ -1284,8 +1337,8 @@ def make(kind, style="league", seed=0, detail=1.0):
     if key not in _made:
         s = Ship(kind, style, seed, detail)
         size = deepspace.spec_of(kind)["size"]
-        if kind in DRONES or kind == "suit":
-            (_suit if kind == "suit" else _drone)(s)
+        if kind in DRONES or kind in ODD:
+            ODD.get(kind, _drone)(s)
             _made[key] = s
             return s
         if "~" in kind:  # (somebody's own)

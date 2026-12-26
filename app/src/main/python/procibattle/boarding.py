@@ -58,7 +58,26 @@ class Raid:
     left: float = 0.0  # seconds, of cutting or till somebody falls
     pods: list = field(default_factory=list)  # where they are (the chart)
     was: tuple = (0, 0)  # how many there were
+    you: bool = False  # you're with them (procibattle.storming),
+    mine: list = field(default_factory=list)  # and these Hands are in the back of your pod
+    late: float = 0.0  # seconds the others have waited for you
+    t: float = 0.0  # and that you've been on your way
     said: float = 0.0
+    din: float = 0.5  # seconds till there's more to be heard of it
+
+
+def storming_patience():
+    from .storming import PATIENCE
+    return PATIENCE
+
+
+CALLS = 0.25  # how often one who's killed gets a word out first
+CRIES = (
+    "I'm hit! I'm hit! Somebody, I'm at the", "Medic! I need a medic down here! Please",
+    "They're behind us! I can't, I can't get", "Captain? It's cold. Is somebody coming?",
+    "I'm down, I'm down! Don't leave me in here!", "Need help, second passage, it's just me now, they're",
+    "Tell them I held the door. Tell them", "Can anybody hear me? I can't feel my"
+)
 
 
 class Raids:
@@ -198,7 +217,7 @@ class Raids:
 
     def recall_marines(self, why=""):
         """They come back, those there are."""
-        r, self.raid = self.raid, None
+        r, self.raid, self.clamped = self.raid, None, None
         if r is not None:
             if why:
                 self.say(r.lead, why)
@@ -212,7 +231,7 @@ class Raids:
             return
         m = self.movers.get(r.id)
         r.men = [e for e in r.men if any(e[1] is h for h in e[0].crew)]
-        if m is None or not r.men or size(m.last) > 60000:
+        if m is None or not r.men and r.state != "fight" or size(m.last) > 60000:
             self.recall_marines("We've lost her. Coming home." if r.men else "")
             return
         if r.state == "away":
@@ -222,14 +241,34 @@ class Raids:
                 d = size(to)
                 r.pods[i] = self.space.move(at, ds.add(ds.mul(unit(to), min(max(0.0, d - near), (SPEED + size(
                     sub(m.ship.vel, self.ship.vel)) * 0.2) * dt)), m.ship.vel, dt))
-            if all(size(self.space.look(at, m.ship.at)) < near + 25.0 for at in r.pods):
-                if m.shield > m.spec["shield"] * 0.05:
+            there = all(size(self.space.look(at, m.ship.at)) < near + 25.0 for at in r.pods)
+            if r.you and not self.podded:
+                r.you = False
+                if not r.pods:
+                    return self.recall_marines("Standing down, then.")
+            if r.you and self.clamped is None:
+                r.t += dt
+                if r.t < DARK:  # (a station's take their time to come back, as a ship's do)
+                    m.calm = min(m.calm, 1.0)
+                if self._holds_on(m) and not self._get_hold(m) and self.raid is None:
+                    return
+                r.late += dt * there * bool(r.pods)
+                if r.late > storming_patience():
+                    r.you = False
+                    self.say(r.lead, "We can't hang about here, Captain. Going in without you.")
+                    r.men, r.mine = [e for e in r.men if e[1] not in r.mine], []
+                there = False
+            if there:
+                if m.shield > m.spec["shield"] * 0.05 and not r.you:
                     return self.recall_marines("Her shields are back up. We can't get hold. Coming home.")
                 r.state, k = "breach", max(0.0, min(1.0, m.hull / m.spec["hull"]))
                 r.left = (BREACH[0] + (BREACH[1] - BREACH[0]) * k) * self.u.cutting()
                 self.say(r.lead, f"We've got hold. Cutting in: {r.left:.0f} seconds.")
                 self.events.append(("raid", "breach", m.id))
             return
+        if r.you and r.state == "fight":
+            m.shield = 0.0
+            return self._storming(r, m)
         r.pods = [m.ship.at] * len(r.pods)
         m.shield = 0.0
         r.left -= dt
@@ -239,13 +278,18 @@ class Raids:
                 r.state, r.left, r.said = "fight", ROUND, 0.0
                 self.say(r.lead, "We're through. Going in.")
                 self.events.append(("raid", "fight", m.id))
+                if r.you:
+                    self.events.append(("storm", m.id))
             return
+        self._din(r, dt)
         while r.left <= 0 and r.men and r.foes:
             r.left += ROUND
             self._falls(r)
         if not r.foes:
             return self._taken(r, m)
         if not r.men:
+            if r.left > 0:  # (whoever's last may still be on the radio)
+                return
             self.raid = None
             self.say("Radio", f"Nothing more from the {ds.called(m.kind)}. The marines are gone.")
             self.events.append(("raid", "lost", m.id))
@@ -256,11 +300,27 @@ class Raids:
             lines = LINES["well" if k > 0.62 else "even" if k > 0.42 else "badly"]
             self.say(r.lead, self.rng.choice(lines).format(a=len(r.men), b=len(r.foes)))
 
+    def _din(self, r, dt):
+        """What's to be heard, and seen, of it through her hull: ("din", id, "shots" or "blast") among the events."""
+        r.din -= dt
+        if r.din <= 0:
+            loud = self.rng.random() < 0.22
+            r.din = self.rng.uniform(0.7, 2.4)
+            self.events.append(("din", r.id, "blast" if loud else "shots"))
+
     def odds(self, r=None):
         """How likely the next to fall is one of theirs."""
         r = r or self.raid
         a = sum(h.level for _, h, _ in r.men)
         return a / max(1, a + sum(r.foes) + HOME)
+
+    def _killed(self, c, h):
+        """A marine of yours dies, for good: some get a call for help out first."""
+        if self.rng.random() < CALLS:
+            self.say(h.name, self.rng.choice(CRIES))
+            self.events.append(("cry", h.name))
+        c.crew[:] = [o for o in c.crew if o is not h]
+        self.events.append(("killed", h.name, c.id))
 
     def _falls(self, r):
         """They shoot till somebody's down."""
@@ -279,7 +339,7 @@ class Raids:
                 r.men[0][2] -= 1
                 if r.men[0][2] <= 0:
                     c, h, _ = r.men.pop(0)
-                    c.crew[:] = [o for o in c.crew if o is not h]
+                    self._killed(c, h)
                     if h.name == r.lead and r.men:
                         r.lead = r.men[0][1].name
                     return
@@ -289,7 +349,9 @@ class Raids:
         u, self.raid = self.u, None
         for c in {id(e[0]): e[0] for e in r.men}.values():
             u.learn(c, "marine", 25.0 + 160.0 * r.was[1] / max(4, r.was[0]))
-        self.say(r.lead, f"She's ours, Captain. {len(r.men)} of {r.was[0]} of us left standing.")
+        self.say(r.lead if r.men else "Radio",
+                 f"She's ours, Captain. {len(r.men)} of {r.was[0]} of us left standing." if r.men else
+                 "She's yours, Captain. There's nobody else left to say so.")
         if m.fort:
             p = u.places[m.fort]
             self.movers.pop(m.id)

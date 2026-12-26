@@ -434,7 +434,7 @@ def on_system(game, name):
         _, spec["ship"] = imgui.input_text("Your ship's name", spec["ship"])
         for n, kind in enumerate(spec["ships"]):
             imgui.push_id(n)
-            _, spec["ships"][n] = combo("You fly" if n == 0 else "And have", kind, list(U.SHIPS))
+            _, spec["ships"][n] = combo("You fly" if n == 0 else "And have", kind, [*U.SHIPS, *U.SHIPS.only])
             if n:
                 imgui.same_line()
                 if small("Not that"):

@@ -6,8 +6,8 @@ new, and the big and small things of space that aren't ships: gates, cargo adrif
 
 PIECES stand on a grid of 4 m, 3.2 m a floor, with their floor's top at 0.2 (wall, window and doorway are on the +Z
 edge; turn them for the others): procibattle.outland builds with them. SITES are whole landmarks, middle at (0, 0):
-ruin, camp, stone, bones, lost, wreck, nest, cave (its mouth). SMALL: skiff, relic, tablet, clutch, pod, probe, missile, lifeboat. And
-the gate, its hole along Z, afield.GATE metres from its middle to its rim.
+ruin, camp, stone, bones, lost, wreck, nest, cave (its mouth). SMALL: skiff, relic, tablet, clutch,
+pod, probe, missile, lifeboat. And the gate, its hole along Z, afield.GATE metres from its middle to its rim.
 """
 import math
 

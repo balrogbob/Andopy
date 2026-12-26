@@ -150,7 +150,7 @@ class Wings:
         for o in [c, *self.aboard(c)]:
             if o in self.you.ships:
                 self.you.ships.remove(o)
-                if o.kind != "suit":
+                if o.kind not in ("suit", "boarding pod"):
                     self.say(f"The {o.name} has been lost.")
         for o in self.you.ships:
             if o.home == c.id:
@@ -517,7 +517,7 @@ class Fleets:
         """You go, in space, from a carrier to a ship aboard her, or land on a carrier of yours in the small one you
         fly: whether you did."""
         u, old, s = self.u, self.u.ship, self.ship
-        if self.docked or self.landed or c is old or s.stride > 2000 or self.suited:
+        if self.docked or self.landed or c is old or s.stride > 2000 or self.suited or self.podded:
             return False
         if c.aboard == old.id:
             long = s.spec["long"]
@@ -548,7 +548,7 @@ class Fleets:
 
     def lands_on(self):
         """The Craft of a carrier near enough to land on, in a small ship, or None."""
-        if self.docked or self.suited:
+        if self.docked or self.suited or self.podded:
             return None
         for m in self.movers.values():
             c = self.u.craft(m.craft) if m.craft else None

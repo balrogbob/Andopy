@@ -6,6 +6,8 @@ with a skeleton and ways of moving that suit them all.
     who.bones, who.height, who.eye, who.name
     pose = who.pose("walk", t, speed=1.4, look=(0.3, 0.1))       # (bones, 3, 4) matrices, from how it's made
     who.hand(pose, "r")                                          # a matrix for what's held in its right hand
+    who.reach(pose, "l", m)                                      # that hand where a matrix says (pose is changed)
+    who.within(pose, pitch)                                      # as it's seen from its own eyes: no head
 
 PEOPLES: human; aumbrel (tall and pale, long skulls, robes); grown (shelled, four arms); cut (crystal, facets, a head
 that floats); engine (machines) and patched (people again, masked, in whatever they've found). ROLES: crew, engineer,
@@ -113,6 +115,59 @@ class Person:
         m = np.eye(4)
         m[:3] = pose[i]
         return m @ self.grip[side]
+
+    def reach(self, pose, side, goal):
+        """Moves an arm so that hand() is a matrix (in its own axes), as near as the arm's length lets it."""
+        J, a, f, h = self.joints, AT["arm." + side], AT["fore." + side], AT["hand." + side]
+        wide = J[a][0] / max(1e-6, abs(J[a][0]))
+        H = np.asarray(goal, float) @ np.linalg.inv(self.grip[side])
+        wrist, s = H[:3, :3] @ J[h] + H[:3, 3], self.joint(pose, "arm." + side)
+        one, two = np.linalg.norm(J[f] - J[a]), np.linalg.norm(J[h] - J[f])
+        way = wrist - s
+        d = float(np.linalg.norm(way))
+        way = way / max(d, 1e-6)
+        if d > (one + two) * 0.99:  # (a shoulder gives a little)
+            give = min(0.16 * self.height / 1.8, d - (one + two) * 0.99)
+            s, d = s + way * give, d - give
+            if d > (one + two) * 0.99:
+                H[:3, 3] -= way * (d - (one + two) * 0.99)
+                d = (one + two) * 0.99
+        d = max(d, abs(one - two) + 0.01)
+        out = np.array([0.55 * wide, -1.0, -0.25])  # where the elbow goes
+        out = out - way * (out @ way)
+        out /= max(1e-6, np.linalg.norm(out))
+        k = (one**2 - two**2 + d * d) / (2 * d)
+        elbow = s + way * k + out * math.sqrt(max(0.0, one**2 - k * k))
+        end = s + way * d
+        for i, at, to, p in ((a, s, elbow, J[f] - J[a]), (f, elbow, end, J[h] - J[f])):
+            r = _along(to - at, out) @ _along(p, np.array([0.3 * wide, 0.0, -1.0])).T
+            pose[i, :, :3], pose[i, :, 3] = r, at - r @ J[i]
+        pose[h] = H[:3]
+        return pose
+
+    def within(self, pose, pitch=0.0):
+        """What it sees of itself, looking up by pitch: everything over the waist turns with its eyes, and there's no
+        head (it's all drawn in to the bottom of the neck)."""
+        eye = self.joint(pose, "head") + (0.0, self.eye[1] - self.joints[AT["head"]][1], 0.06)
+        for bones, k in ((("spine", "arm2.l", "fore2.l", "arm2.r", "fore2.r"), 0.45),
+                         (("chest", "neck", "arm.l", "fore.l", "hand.l", "arm.r", "fore.r", "hand.r"), 0.85)):
+            r = _turn(0, -pitch * k)
+            for b in bones:
+                i = AT[b]
+                pose[i, :, 3] = r @ (pose[i, :, 3] - eye) + eye
+                pose[i, :, :3] = r @ pose[i, :, :3]
+        for b in ("neck", "head"):
+            at = self.joint(pose, "neck") - (0.0, 0.05, 0.03)
+            pose[AT[b], :, :3], pose[AT[b], :, 3] = 0.0, at
+        return pose
+
+
+def _along(way, side):
+    """A frame with Z along a way, and Y as near to another as it gets."""
+    z = way / max(1e-9, np.linalg.norm(way))
+    y = side - z * (side @ z)
+    y = y / max(1e-9, np.linalg.norm(y))
+    return np.stack([np.cross(y, z), y, z], 1)
 
 
 def _turn(axis, a):

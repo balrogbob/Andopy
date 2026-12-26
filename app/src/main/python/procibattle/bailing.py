@@ -30,7 +30,8 @@ PODS = 40  # people to an escape pod
 YACHT = "fighter"
 PRIZES = ("Second Chance", "Windfall", "Foundling", "Loose End", "No Questions", "Leftover", "Finders Keepers", "Stray",
           "Other Foot", "Good As New")
-LEFT = {"scout": 4, "shuttle": 5, "courier": 5, "freighter": 3, "miner": 3, "fighter": 3, "corvette": 2, "gunship": 1}
+LEFT = {"scout": 4, "shuttle": 5, "courier": 5, "freighter": 3, "miner": 3, "fighter": 3, "corvette": 2, "gunship": 1,
+        "marauder": 1}
 
 
 @dataclass
@@ -116,7 +117,7 @@ class Lifeboats:
     def doff(self, p=None):
         """You're out of your suit, at a place: in a ship of yours that's there, or one that's brought round, or one
         that's lent."""
-        self.you.ships = [c for c in self.you.ships if c.kind != "suit"]
+        self.you.ships = [c for c in self.you.ships if c.kind not in ("suit", "boarding pod")]
         self.you.more.pop("air", None)
         if p is None:
             return
@@ -166,8 +167,11 @@ class Bails:
     def bail(self, lost=False, by=""):
         """You get out of your ship, because you must (lost) or because you'd rather: whether you did."""
         u, s, old = self.u, self.ship, self.u.ship
-        if self.docked or self.suited or not lost and (s.stride > 2000 or self.landed or s.landed):
+        if self.docked or self.suited or not lost and (
+                self.podded or s.stride > 2000 or self.landed or s.landed):
             return False
+        if self.podded:
+            self._pod_lost()
         long, was = s.spec["long"], (s.at, s.q, s.vel)
         n, home = u.cast_off(old, u.you.system)
         if not old.lent:
@@ -229,7 +233,8 @@ class Bails:
         if self.docked or self.ship.stride > 2000:
             return None
         near = [m for m in self.movers.values()
-                if (m.empty or self.suited and m.craft and not self._hired(m)) and size(m.last) < self.landing(m)]
+                if (m.empty or (self.suited or self.podded) and m.craft and not self._hired(m))
+                and size(m.last) < self.landing(m)]
         return min(near, key=lambda m: size(m.last), default=None)
 
     def _hired(self, m):
@@ -274,7 +279,9 @@ class Bails:
         m = next((m for m in self.movers.values() if m.craft == c.id), None)
         if m is None or c.hired or self.docked or s.stride > 2000 or size(self.rel(m.ship.at)) > self.landing(m):
             return False
-        was, suit = (s.at, s.q, s.vel), self.suited
+        if self.podded and self.raid is not None and self.raid.you:
+            self.recall_marines("Standing down, then.")
+        was, suit = (s.at, s.q, s.vel), self.suited or self.podded
         self.in_bays(m.id)
         self.movers.pop(m.id)
         c.order, c.task = "stay", ""

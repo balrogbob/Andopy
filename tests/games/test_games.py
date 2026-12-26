@@ -10015,7 +10015,7 @@ def _endless_sea(name):
 
 def test_endless_sea_in_space():
     """Upon the Endless Sea: out of the harbour, its pages, a fight, rock cut, a gate gone through, about the ship."""
-    from procibattle import crew, deepspace as ds, founding, universe
+    from procibattle import crew, deepspace as ds, founding, outland as O, universe
     seen, held = {}, {}
 
     def nose(s, way):
@@ -10126,6 +10126,105 @@ def test_endless_sea_in_space():
             game.frame_begin(1 / 30)
         seen["taken"] = u.you.ships[-1].kind, u.you.ships[-1] is not c
         u.you.ships.pop()
+        out = []  # and now with them: a pod flown over, the door, a fight, and her helm
+        for go in range(2):
+            sc.movers.clear()  # (somewhere quiet: a pod that's shot at doesn't always get there)
+            sc.trouble = 1e9
+            c.crew = [h for h in c.crew if h.job != "marine"]
+            c.crew += [crew.Hand(800 + i, f"N{i}", "marine", 5) for i in range(20)]
+            e = sc._mover("frigate", "reavers", sc.space.move(sc.ship.at, (0.0, 200.0, 900.0)), (1.0, 0.0, 0.0), "Rusk")
+            sc.target, e.shield, e.out, e.turrets, e.think = e.id, 0.0, 45.0, 1e9, 1e9
+            e.mode, e.ship.vel, e.sent, e.drones, e.missiles = "park", sc.ship.vel, 99, 0, 0
+            yield
+            asked = game.go_along(), sc.podded
+            game.go_along()
+            kept = game.slot.exists()
+            sc.auto = "pod", e.id
+            for _ in range(2400):
+                game.frame_begin(1 / 30)
+                if sc.clamped:
+                    break
+            yield
+            if not go:
+                yield "pod"
+            for _ in range(1500):
+                game.frame_begin(1 / 30)
+                if game.mode == "raid":
+                    break
+                time.sleep(0.01)
+            for _ in range(15):
+                game.frame_begin(1 / 30)
+            out.append((asked, kept, sc.podded, game.committed, game.mode, sc.raid.state))
+            if go:
+                break
+            d = game.deck
+            f = d.up("theirs")[0]
+            f.at, f.holds = d._spot_by(d.at, 6.0), True
+            d.yaw, cells = d._towards(d.at, f.at), u.you.pack["cell"]
+            game.acts["fire"] = True
+            game._raid_goes(0.01)
+            seen["shot"] = u.you.pack["cell"] < cells, bool(game.tracers)
+            yield from _made(game, 100)
+            yield
+            yield "storm"
+            d.theirs = []
+            for f in d.up("theirs"):
+                f.level = f.hits = 1
+                d._hit(f, True)
+            for _ in range(8):
+                game.frame_begin(1 / 30)
+            d.at = next(s.at for s in d.spots if s.what == "helm")
+            game.frame_begin(1 / 30)
+            seen["overcome"] = d.over, game.near
+            game._take_helm()
+            seen["helm"] = u.ship.kind, u.ship.prize, game.mode, game.committed
+            u.you.ships.remove(u.ship)
+            u.you.ship = c.id
+            sc.enter(u.you.system, at=sc.ship.at, ahead=sc.ship.ahead)
+            game._moved()
+        seen["along"] = out
+        game.deck.hurt(900.0, "a reaver")
+        game.frame_begin(1 / 30)
+        yield
+        yield "slain"
+        seen["slain"] = game.state, game.slot.exists()
+        game.state, game.slain = "play", ""
+        O.foot(u)["health"], game.deck.over = 100.0, ""
+        game.go_home()
+        seen["backed"] = u.ship is c, game.mode, sc.raid
+        sc.movers.clear()
+        p = next(p for p in sc.near if p.kind == "port")  # and into a port from its own hangar
+        was, likes = (sc.ship.at, sc.ship.ahead), dict(u.you.likes)
+        old, owner = (c.kind, c.style), p.owner
+        c.kind, c.style, u.you.likes[owner] = "marauder", "patched", 0.4
+        c.place = u.you.place = p.id
+        sc.enter(u.you.system)
+        game._moved()
+        game.parked = True
+        yield from _made(game, 300)
+        asked = game.storm_in(), game.storm_in()
+        for _ in range(900):
+            game.frame_begin(1 / 30)
+            if game.mode == "raid":
+                break
+            time.sleep(0.01)
+        d = game.deck
+        yield from _made(game, 100)
+        yield
+        yield "ramp"
+        seen["ramp"] = asked, game.mode, u.hostile("you", owner), d.chief in d.up("theirs"), game.committed
+        d.chief.hits = 1
+        d._hit(d.chief, True)
+        for _ in range(4):
+            game.frame_begin(1 / 30)
+        game.go_home()
+        seen["port"] = p.owner, sc.docked == p.id, game.mode, game.parked, game.committed
+        game._leave()
+        p.owner, (c.kind, c.style), u.you.likes = owner, old, likes
+        c.crew = [h for h in c.crew if h.job != "marine"]
+        c.place = u.you.place = ""
+        sc.enter(u.you.system, *was)
+        game._moved()
         c.crew = [h for h in c.crew if h.job != "marine"]
         game.new_draft()
         game.draft["name"] = "Night Heron"
@@ -10307,6 +10406,16 @@ def test_endless_sea_in_space():
     check("endless sea: a fight's won", seen["won"] == (0, 1), seen["won"])
     check("endless sea: rock's cut", sum(seen["dug"].values()) > 0.2, seen["dug"])
     check("endless sea: through the gate by itself", seen["through"][0], seen["through"])
+    pod = (False, False), True, True, True, "raid", "fight"
+    check("endless sea: over with them in a pod, asked twice", seen["along"] == [pod, pod], seen["along"])
+    check("endless sea: a fight aboard", seen["shot"] == (True, True) and seen["overcome"] == ("won", "helm"), seen)
+    check("endless sea: her helm's yours", seen["helm"] == ("frigate", True, "fly", False), seen["helm"])
+    check("endless sea: falling there is the end, save and all", seen["slain"] == ("slain", False), seen["slain"])
+    check("endless sea: and back by the pod's door", seen["backed"] == (True, "fly", None), seen["backed"])
+    check("endless sea: down the Marauder's ramp into a port",
+          seen["ramp"] == ((False, True), "raid", True, True, True), seen["ramp"])
+    check("endless sea: and it's yours when whoever commands it falls",
+          seen["port"] == ("you", True, "fly", True, False), seen["port"])
     check("endless sea: about the ship", seen["aboard"] == ("aboard", 0.0), seen["aboard"])
     check("endless sea: a turret manned, turned and left", seen["gun"] == ((True, True), True, True, False, "cockpit"),
           seen["gun"])
@@ -10315,15 +10424,15 @@ def test_endless_sea_in_space():
     check("endless sea: a dome", seen["dome"] == (True, True), seen["dome"])
     check("endless sea: a jump asks where to", seen["jump"] == (False, "menu", True), seen["jump"])
     check("endless sea: and goes there, and not again yet", seen["jumped"] == (True, True, False), seen["jumped"])
-    for name in ("turret", "dome", "title", "docked", "trade", "drones", "crew", "fleet", "suit", "raid", "draft",
-                 "build", "realm", "site", "map", "pack", "fight", "rock", "beyond", "aboard"):
+    for name in ("turret", "dome", "title", "docked", "trade", "drones", "crew", "fleet", "suit", "raid", "pod", "storm", "slain", "ramp",
+                 "draft", "build", "realm", "site", "map", "pack", "fight", "rock", "beyond", "aboard"):
         a = pngio.read_png(_endless_sea(name))[:, :, :3].astype(float)
         check(f"endless sea: {name} drawn", a.std() > 6.0, a.std())
 
 
 def _under_ground(game, land, held, seen):
     """Down a cave, through its wall, out again, a pit, and a creature that comes along."""
-    from procibattle import deepspace as ds, outland
+    from procibattle import outland
     home, u = land.up, game.u
     cave = next(s for s in land.caves_near() if not s.owner)
     land.go_to(land.put_flat(cave.d, 0.0, 5.5))
@@ -10363,7 +10472,11 @@ def _under_ground(game, land, held, seen):
     u.you.pack["timber"] += 20
     while not land.pets:
         land.feed(m)
+    game.view, land.pitch = "eyes", -0.4
     yield
+    yield
+    rows = [r[-1] for r in game.pic.outs if isinstance(r[-1], dict) and "cast" in r[-1]]
+    seen["body"] = len(rows), game.pic.pv.shade is game.pic.view, game.pic.view.wide_at is not None
     seen["ride"] = land.near().name.split()[0]
     game._use(land.near())
     for _ in range(20):
@@ -10473,6 +10586,7 @@ def test_endless_sea_on_the_ground():
           seen["ground"])
     check("endless sea: down into a cave", seen["mouth"] == "mouth" and seen["pieces"] > 1 and all(seen["cave"]),
           (seen["mouth"], seen["pieces"], seen["cave"]))
+    check("endless sea: your own arms, legs and shadow", seen["body"] == (1, True, True), seen["body"])
     check("endless sea: a pit, and a way down", seen["pit"][0] >= 8 and seen["pit"][1] > 4.5, seen["pit"])
     check("endless sea: a creature of one's own, ridden", seen["ride"] == "ride" and seen["mount"] == (True, True) and
           seen["off"] == (False, None), (seen["ride"], seen["mount"], seen["off"]))

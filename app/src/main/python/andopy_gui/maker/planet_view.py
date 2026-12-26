@@ -140,6 +140,35 @@ void main() {
 }
 """
 
+# How much of the sun gets past what's drawn in hifi_view's two shadow maps: the near one, and round it the wide one.
+_SHADE = """
+uniform highp sampler2D dark;                            // side by side: the near one, the wide one
+uniform highp mat4 shade_at, wide_at;
+uniform float shadowy, wide;                             // how wide a texel is, or 0; whether there's a wide one
+float past(highp vec3 p, float side, float bias) {
+    if (p.z <= 0.0 || p.z >= 1.0) return 1.0;
+    float sum = 0.0;
+    for (int i = -1; i <= 1; i++)
+        for (int j = -1; j <= 1; j++) {
+            vec2 q = p.xy + vec2(float(i), float(j)) * shadowy * 1.2;
+            sum += texture(dark, vec2((q.x + side) * 0.5, q.y)).r + bias > p.z ? 1.0 : 0.0;
+        }
+    return sum / 9.0;
+}
+float in_sun(highp vec3 at, vec3 n) {
+    if (shadowy <= 0.0) return 1.0;
+    float bias = 0.0006 + 0.0022 * (1.0 - max(dot(n, sun), 0.0)), much = 1.0;
+    highp vec3 p = (shade_at * vec4(at, 1.0)).xyz * 0.5 + 0.5;
+    float edge = smoothstep(0.42, 0.49, max(abs(p.x - 0.5), abs(p.y - 0.5)));
+    if (edge > 0.0 && wide > 0.0) {
+        highp vec3 w = (wide_at * vec4(at, 1.0)).xyz * 0.5 + 0.5;
+        float far = smoothstep(0.40, 0.49, max(abs(w.x - 0.5), abs(w.y - 0.5)));
+        if (far < 1.0) much = mix(past(w, 1.0, bias), 1.0, far);
+    }
+    return edge < 1.0 ? mix(past(p, 0.0, bias), much, edge) : much;
+}
+"""
+
 _GROUND_FS = """#version 300 es
 precision highp float;
 precision mediump sampler2D;
@@ -151,8 +180,9 @@ uniform vec4 lamp_at[8];                 // lights by night, from the eye, and h
 uniform vec3 lamp[8];
 uniform int lamps;
 uniform vec3 deep;
+uniform highp float scale;
 out vec4 frag;
-""" + _AIR + """
+""" + _AIR + _SHADE + """
 vec4 three(sampler2D t, vec3 p, vec3 w) {
     return texture(t, p.zy) * w.x + texture(t, p.xz) * w.y + texture(t, p.xy) * w.z;
 }
@@ -189,6 +219,7 @@ void main() {
     if (close > 0.0) n = normalize(n - clamp(bump * 0.05, -0.5, 0.5) * close);
     vec3 up = normalize(v_at - middle);
     float lit = max(dot(n, sun), 0.0);
+    if (lit > 0.0 && far * scale < 1200.0) lit *= in_sun(v_at * scale, normalize(v_normal));
     vec3 light = sun_at(v_at) * lit * 1.25 + sky_light(v_at, dot(n, up));
     for (int i = 0; i < lamps; i++) {
         vec3 l = lamp_at[i].xyz - v_at;
@@ -536,6 +567,7 @@ class PlanetView:
         self.ground = ground or worldground.Ground(planet)
         beta, haze, thin = AIR.get(planet.kind, ((0, 0, 0), 0.0, 0.0))
         self.lamps = ()
+        self.shade = None  # the hifi_view.View with the shadows of what stands on it
         self.air, self.thin = tuple(b * 1e-3 for b in beta) + (haze * 1e-3,), thin if body.air else 0.0
         self.patches, self.made, self.asked = {}, queue.Queue(), set()
         self.wanted, self.want, self.tick, self.stop = [], threading.Condition(), 0, False
@@ -738,6 +770,12 @@ class PlanetView:
                 s.set(f"lamp[{i}]", tuple(map(float, c)))
             if which == "ground":
                 s.set("lamps", len(self.lamps[:8]))
+                s.set("scale", self.scale)
+                if self.shade is not None:
+                    self.shade.shade(s, 4)
+                else:
+                    s.set("shadowy", 0.0)
+                    s.set("dark", 4)
             s.set("view", look.view)
             s.set("projection", proj)
             s.set("turned", turned)

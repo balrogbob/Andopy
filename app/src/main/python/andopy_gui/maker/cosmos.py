@@ -169,7 +169,7 @@ def choices(what, u=None):
     if what == "landmark":
         return [("", "Any")] + [(k, v[0][0]) for k, v in O.SITES.items()]
     if what == "ship":
-        return [("", "Any")] + [(k, k.capitalize()) for k in U.SHIPS]
+        return [("", "Any")] + [(k, k.capitalize()) for k in (*U.SHIPS, *U.SHIPS.only)]
     if what == "work":
         return [("", "Any")] + [(k, U.work_name(k)) for k in U.WORKS]
     if what == "build":

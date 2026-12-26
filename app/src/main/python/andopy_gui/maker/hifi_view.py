@@ -33,12 +33,10 @@ layout(location = 6) in vec4 weights;
 uniform vec4 pose[%d];
 #endif
 uniform mat4 view, projection, model;
-uniform mat4 shade_at;
 out vec3 v_at, v_normal;
 out vec2 v_uv;
 out vec4 v_color;
 flat out vec2 v_made;
-out vec3 v_shade;
 void main() {
     vec4 p = vec4(position, 1.0);
     vec3 n = normal;
@@ -56,7 +54,6 @@ void main() {
     v_uv = uv;
     v_color = color;
     v_made = made;
-    v_shade = (shade_at * vec4(v_at, 1.0)).xyz * 0.5 + 0.5;
     gl_Position = projection * view * vec4(v_at, 1.0);
 }
 """ % (BONES * 3)
@@ -69,11 +66,8 @@ in vec3 v_at, v_normal;
 in vec2 v_uv;
 in vec4 v_color;
 flat in vec2 v_made;
-in vec3 v_shade;
 uniform sampler2DArray shade, relief;
-uniform sampler2D dark;
 uniform float tile[TILES];
-uniform float shadowy;                                   // how wide a texel of the shadow map is, or 0
 uniform float outside;                                   // how much of the sun and the sky gets here
 uniform vec3 above, below;                               // the light from the sky, and from the ground
 uniform vec4 lamp_at[LAMPS];                             // and how far each reaches
@@ -85,17 +79,7 @@ uniform float seeing;                                    // through it: 1 is sol
 uniform float lit;                                       // its own lights: 1, or 0 when they're out
 uniform float macro;                                     // big plates over the small (metres), or 0
 out vec4 frag;
-""" + planet_view._AIR + """
-float lit_by_sun(vec3 n) {
-    if (shadowy <= 0.0) return 1.0;
-    vec3 p = v_shade;
-    if (any(lessThan(p, vec3(0.002))) || any(greaterThan(p, vec3(0.998)))) return 1.0;
-    float bias = 0.0006 + 0.0022 * (1.0 - max(dot(n, sun), 0.0)), sum = 0.0;
-    for (int i = -1; i <= 1; i++)
-        for (int j = -1; j <= 1; j++)
-            sum += texture(dark, p.xy + vec2(float(i), float(j)) * shadowy * 1.2).r + bias > p.z ? 1.0 : 0.0;
-    return sum / 9.0;
-}
+""" + planet_view._AIR + planet_view._SHADE + """
 vec3 around(vec3 d, float rough) {                       // what's mirrored from a way
     vec3 up = normalize(-middle);
     float h = dot(d, up);
@@ -147,7 +131,7 @@ void main() {
         base *= 1.0 - on;
     }
     vec3 f0 = mix(vec3(0.04), base, metal), body = base * (1.0 - metal);
-    vec3 light = sun_at(v_at) * 1.25 * outside * lit_by_sun(normalize(v_normal));
+    vec3 light = sun_at(v_at) * 1.25 * outside * in_sun(v_at, normalize(v_normal));
     vec3 c = shine(n, to, sun, f0, body, rough, light);
     vec3 up = normalize(-middle);
     c += body * mix(below, above, dot(n, up) * 0.5 + 0.5) * open_;
@@ -255,6 +239,7 @@ class View:
         self.map = 2048 if detail > 0.5 else 1024
         self.shaders, self.arrays, self.fbo = {}, None, None
         self.look, self.planet, self.dark, self.shade_at = None, None, False, np.eye(4)
+        self.wide_at = None
         self.lights, self.counted = [], 0
 
     def _shader(self, skin, dark=False):
@@ -281,43 +266,63 @@ class View:
             return -max(q[1]) * q[2] / (1.0 + float(np.linalg.norm(q[0])))
         self.lights = sorted(lamps, key=much)[:LAMPS]
 
-    def shadows(self, things, middle, radius):
-        """Draws the sun's shadow map of the things, for `radius` metres round a place."""
+    def shadows(self, things, middle, radius, wide=None, big=()):
+        """Draws the sun's shadow map of the things, for `radius` metres round a place, and one with less in it of the
+        big ones for `wide` metres round. ("cast" among a thing's own paint is the pose its shadow has, if that's
+        another.)"""
         if self.fbo is None:
             self.fbo, self.depth = g.glGenFramebuffers(1), g.glGenTextures(1)
             g.glBindTexture(g.GL_TEXTURE_2D, self.depth)
-            g.glTexImage2D(g.GL_TEXTURE_2D, 0, g.GL_DEPTH_COMPONENT24, self.map, self.map, 0, g.GL_DEPTH_COMPONENT,
+            g.glTexImage2D(g.GL_TEXTURE_2D, 0, g.GL_DEPTH_COMPONENT24, self.map * 2, self.map, 0, g.GL_DEPTH_COMPONENT,
                            g.GL_UNSIGNED_INT, None)
             for k, v in ((g.GL_TEXTURE_MIN_FILTER, g.GL_NEAREST), (g.GL_TEXTURE_MAG_FILTER, g.GL_NEAREST),
                          (g.GL_TEXTURE_WRAP_S, g.GL_CLAMP_TO_EDGE), (g.GL_TEXTURE_WRAP_T, g.GL_CLAMP_TO_EDGE)):
                 g.glTexParameteri(g.GL_TEXTURE_2D, k, v)
         was = g.glGetIntegerv(g.GL_FRAMEBUFFER_BINDING)
+        g.glBindFramebuffer(g.GL_FRAMEBUFFER, self.fbo)
+        g.glFramebufferTexture2D(g.GL_FRAMEBUFFER, g.GL_DEPTH_ATTACHMENT, g.GL_TEXTURE_2D, self.depth, 0)
+        g.glEnable(g.GL_DEPTH_TEST)
+        g.glDepthMask(True)
+        g.glClear(g.GL_DEPTH_BUFFER_BIT)
+        g.glDisable(g.GL_CULL_FACE)
+        self.shade_at, self.wide_at = self._shade_map(things, middle, radius, 0), None
+        if wide:
+            self.wide_at = self._shade_map(big, middle, wide, self.map)
+        g.glBindFramebuffer(g.GL_FRAMEBUFFER, was)
+        g.glViewport(*self.look.rect)
+        self.dark = True
+
+    def _shade_map(self, things, middle, radius, x):
         sun = self.look.sun
         side = np.cross((0.0, 1.0, 0.0) if abs(sun[1]) < 0.9 else (1.0, 0.0, 0.0), sun)
         side /= np.linalg.norm(side)
         m = np.eye(4)
         m[0, :3], m[1, :3], m[2, :3] = side / radius, np.cross(sun, side) / radius, -np.asarray(sun) / (radius * 3)
         m[:3, 3] = -m[:3, :3] @ np.asarray(middle, float)
-        self.shade_at = m.astype(np.float32)
-        g.glBindFramebuffer(g.GL_FRAMEBUFFER, self.fbo)
-        g.glFramebufferTexture2D(g.GL_FRAMEBUFFER, g.GL_DEPTH_ATTACHMENT, g.GL_TEXTURE_2D, self.depth, 0)
-        g.glViewport(0, 0, self.map, self.map)
-        g.glEnable(g.GL_DEPTH_TEST)
-        g.glDepthMask(True)
-        g.glClear(g.GL_DEPTH_BUFFER_BIT)
-        g.glDisable(g.GL_CULL_FACE)
+        m = m.astype(np.float32)
+        g.glViewport(x, 0, self.map, self.map)
         for skin in (False, True):
             some = [t for t in things if t[0].skin == skin]
             if some:
                 s = self._shader(skin, True)
-                s.set("view", self.shade_at)
+                s.set("view", m)
                 s.set("projection", np.eye(4, dtype=np.float32))
                 for t in some:
-                    self._place(s, t)
+                    own = t[-1] if isinstance(t[-1], dict) else {}
+                    self._place(s, (*t[:2], own["cast"]) if "cast" in own else t)
                     t[0].draw()
-        g.glBindFramebuffer(g.GL_FRAMEBUFFER, was)
-        g.glViewport(*self.look.rect)
-        self.dark = True
+        return m
+
+    def shade(self, s, unit):
+        """Gives a shader with planet_view._SHADE in it the shadows, on a texture unit."""
+        s.set("shadowy", 1.0 / self.map if self.dark else 0.0)
+        s.set("shade_at", self.shade_at)
+        s.set("wide", 1.0 if self.wide_at is not None else 0.0)
+        if self.wide_at is not None:
+            s.set("wide_at", self.wide_at)
+        s.set("dark", unit)
+        g.glActiveTexture(g.GL_TEXTURE0 + unit)
+        g.glBindTexture(g.GL_TEXTURE_2D, self.depth if self.fbo else 0)
 
     @staticmethod
     def _place(s, t):
@@ -362,7 +367,8 @@ class View:
                     own = t[-1] if isinstance(t[-1], dict) else None
                     if own:
                         for k, v in own.items():
-                            s.set(k, v)
+                            if k != "cast":
+                                s.set(k, v)
                     self._place(s, t)
                     t[0].draw(clear)
                     if own:
@@ -386,8 +392,6 @@ class View:
                 s.set(k, v)
         s.set("view", look.view)
         s.set("projection", proj)
-        s.set("shade_at", self.shade_at)
-        s.set("shadowy", 1.0 / self.map if self.dark else 0.0)
         s.set("outside", self.outside)
         s.set("above", self.sky)
         s.set("below", self.ground)
@@ -403,8 +407,8 @@ class View:
         for i, t in enumerate(surfaces.TILE):
             s.set(f"tile[{i}]", t)
         for unit, (kind, tex, name) in enumerate(((g.GL_TEXTURE_2D_ARRAY, self.arrays[0], "shade"),
-                                                  (g.GL_TEXTURE_2D_ARRAY, self.arrays[1], "relief"),
-                                                  (g.GL_TEXTURE_2D, self.depth if self.fbo else 0, "dark"))):
+                                                  (g.GL_TEXTURE_2D_ARRAY, self.arrays[1], "relief"))):
             g.glActiveTexture(g.GL_TEXTURE0 + unit)
             g.glBindTexture(kind, tex)
             s.set(name, unit)
+        self.shade(s, 2)

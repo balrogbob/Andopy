@@ -37,6 +37,8 @@ BADGES = awards.Awards("saltstar_meridian", [
     awards.Award("found", "First Stone", "Build a station of your own", icon="trophy"),
     awards.Award("drawn", "Drawing Board", "Design a hull of your own", icon="scroll"),
     awards.Award("seize", "Under New Management", "Take a station with your marines", icon="chest"),
+    awards.Award("storm", "After You, Captain", "Go through the door of a boarding pod yourself", icon="sword"),
+    awards.Award("ramp", "An Inside Job", "Board a station from its own hangar, down the Marauder's ramp", icon="shield"),
     awards.Award("claim", "Finders Keepers", "Claim a ship nobody's in", icon="chest"),
     awards.Award("realm", "Speaking for Somebody", "Found a people of your own", icon="scroll"),
     awards.Award("annex", "This Is Ours", "Make a system yours", icon="trophy"),
@@ -75,10 +77,26 @@ class Game(cosmos_game.Voyage):
             BADGES.unlock(what)
 
     def save(self):
+        if self.committed:
+            return  # (gone boarding yourself: what was saved as you left stands, till you're back)
         self.slot.write(self.to_dict(), f"{self.where()}, {self.u.system.name}, "
                         f"{cosmos_game.credits(self.u.you.money)} credits")
 
+    def finished(self, by):
+        self.slot.clear()
+
+    def farewell(self, f):
+        if imgui.button("To the title", (-1, 42)):
+            self.stop_sounds()
+            self.state = "title"
+
     def leaving(self):
+        if self.committed:
+            imgui.text_wrapped("Nothing's saved while you're boarding: you'd go on from just before it.")
+            if imgui.button("Quit to the title", (-1, 40)):
+                self.stop_sounds()
+                self.state = "title"
+            return
         imgui.text_wrapped("The game is saved whenever you dock or land, and now and then between.")
         if imgui.button("Save, and quit to the title", (-1, 40)):
             self.save()
@@ -128,7 +146,7 @@ class Game(cosmos_game.Voyage):
             self.arrive()
             self.save()
         was = self.state
-        out = was in ("play", "menu", "read")
+        out = was in ("play", "menu", "read", "slain")
         if out:
             self.frame_begin(dt)
             self.draw_world(f)
@@ -138,7 +156,8 @@ class Game(cosmos_game.Voyage):
         if out:
             self.hud(f)
         if was == self.state:  # (a key opens or shuts one page)
-            {"title": self.title, "menu": self.menu, "read": self.read}.get(self.state, lambda f: None)(f)
+            {"title": self.title, "menu": self.menu, "read": self.read, "slain": self.end_page}.get(
+                self.state, lambda f: None)(f)
         ui.render()
         ctl.end_frame()
 

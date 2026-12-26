@@ -13,7 +13,8 @@ example Upon the Endless Sea and the Game Maker's space simulations both play it
     v.frame_begin(dt)                                        # each frame: the game goes on, unless a page is open
     v.draw_world(f); v.hud(f); v.menu(f)                     # the last two in an ImGui frame
 
-Modes: "fly" (at the controls, also when docked or landed: parked is True then), "aboard" (walking about your ship as
+Modes: "raid" (fighting aboard somebody else's ship: cosmos_storm),
+"fly" (at the controls, also when docked or landed: parked is True then), "aboard" (walking about your ship as
 it flies), "deck" (in a station or a building) and "foot" (on a planet).
 """
 import math
@@ -23,7 +24,7 @@ import time
 import numpy as np
 
 from andopy_gui import awards, controls, hud, imgui, procgen, rumble, scene, talk, touch
-from andopy_gui.maker import cosmos_menu, cosmos_tale, cosmos_view, planet_view
+from andopy_gui.maker import cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view
 from andopy_gui.maker.cosmos_art import frame, matrix
 from procibattle import deepspace as ds
 from procibattle import outland as O
@@ -48,7 +49,9 @@ NAMES = {
     }, "foot": {
         "a": "FIRE", "b": "DIG", "c": "JUMP", "d": "RUN", "e": "SCAN", "f": "BUILD", "g": "GUN", "h": "VIEW",
         "i": "USE", "menu": "MENU"
-    }, "deck": {"i": "USE", "h": "VIEW", "d": "RUN", "menu": "MENU"}
+    }, "deck": {"i": "USE", "h": "VIEW", "d": "RUN", "menu": "MENU"}, "raid": {
+        "a": "FIRE", "b": "HEAL", "d": "RUN", "g": "GUN", "h": "VIEW", "i": "USE", "menu": "MENU"
+    }
 }
 PADS = {
     "fly": {
@@ -61,6 +64,9 @@ PADS = {
         "ls": ("shift_l", "Run"), "y": ("q", "Scan"), "b": ("b", "Build"), "rb": ("x", "Next gun"),
         "lb": ("r", "Turn a piece"), "up": ("v", "View"), "down": ("l", "Torch"), "select": ("tab", "Pack"),
         "start": ("Escape", "Menu")
+    }, "raid": {
+        "rt": ("@a", "Fire"), "a": ("e", "Use"), "x": ("e", "Use"), "ls": ("shift_l", "Run"), "rb": ("x", "Next gun"),
+        "lb": ("h", "Medkit"), "up": ("v", "View"), "select": ("tab", "Pack"), "start": ("Escape", "Menu")
     }, "deck": {
         "a": ("e", "Use"), "x": ("e", "Use"), "ls": ("shift_l", "Run"), "up": ("v", "View"), "select": ("tab", "Pages"),
         "start": ("Escape", "Menu")
@@ -70,6 +76,9 @@ HELP = {
     "fly": (("W S", "ahead, back"), ("A D", "aside"), ("R C", "up, down"), ("Mouse", "steer"), ("Q E", "roll"),
             ("J", "stride drive"), ("N", "autopilot"), ("F", "dock"), ("B", "drones"), ("O", "orders"),
             ("Z", "aim for engines"), ("K K", "leave her")),
+    "raid": (("W A S D", "walk"), ("Shift", "run"), ("Left button", "fire"), ("X", "next gun"), ("H", "medkit"),
+             ("E", "use")),
+    "pod": (("W A S D R C", "thrust"), ("Mouse", "steer"), ("N", "let it find the way"), ("F", "back aboard")),
     "foot": (("W A S D", "walk"), ("Space", "jump, jets"), ("Right button", "cut, dig"), ("Q", "scan"), ("E", "use"),
              ("B", "build"), ("Tab", "pack")), "deck": (("W A S D", "walk"), ("E", "use"), ("Tab", "pages")),
     "suit": (("W A S D R C", "jets"), ("Mouse", "turn"), ("F", "go aboard, or call for help"))
@@ -91,7 +100,7 @@ def far_words(m):
     return f"{m / 1.0e6:.1f} Mm" if m < 1.0e9 else f"{m / 1.0e9:.2f} Gm"
 
 
-class Voyage(cosmos_menu.Pages):
+class Voyage(cosmos_storm.Storm, cosmos_menu.Pages):
     """See the module doc. goal: what's to be done, for a corner of the screen."""
     goal = ""
 
@@ -119,6 +128,7 @@ class Voyage(cosmos_menu.Pages):
         self.hits, self.hit, self.kill, self.beam, self.bob, self.kick = set(), 0.0, False, None, 0.0, 0.0
         self.talking, self.line, self.page, self.tab, self.near = None, None, None, None, None
         self.wing, self.sure = None, 0.0
+        self._calm()
         self.slow, self.saved, self.steps, self.acts, self.shake = 0.0, 0.0, 0.0, {}, 0.0
         self.eye_at, self.lag, self.wait, self.reading, self.then = ZERO, None, "", None, None
         self.grounds, self.lines, self.heard, self.bound = {}, [], 0, ""
@@ -524,6 +534,8 @@ class Voyage(cosmos_menu.Pages):
         return self.u.you.looks
 
     def in_hand(self):
+        if self.mode == "raid":
+            return "pistol" if O.foot(self.u)["gun"] == "pistol" else "rifle"
         if self.building:
             return "pad"
         if self.land is None:
@@ -543,6 +555,12 @@ class Voyage(cosmos_menu.Pages):
     def deck_model(self, store):
         """(the Model of the rooms you're in, their matrix), for the picture."""
         u, E = self.u, self.pic.E
+        if self.mode == "raid":
+            m = self.storm_model()
+            if m is None:
+                return None
+            F, q, base = self.storm_frame()
+            return m, matrix(q, sub(base, E)) @ F
         if self.mode == "aboard" or self.mode == "fly":
             c = u.ship
             if self.mode == "fly" and not cosmos_view.in_a_room(c):
@@ -606,7 +624,7 @@ class Voyage(cosmos_menu.Pages):
             if self.bob:
                 eye = add(eye, up, 0.025 * self.bob * math.sin(self.t * 9.0) if self.view == "eyes" else 0.0)
             return (*self._on_foot_eye(eye, aim, up), 70.0)
-        if self.mode in ("deck", "aboard"):
+        if self.mode in ("deck", "aboard", "raid"):
             d = self.deck
             c, k = math.cos(d.pitch), math.sin(d.pitch)
             ahead = np.array([math.sin(d.yaw) * c, k, math.cos(d.yaw) * c])
@@ -629,7 +647,11 @@ class Voyage(cosmos_menu.Pages):
                     (b.at[0], 0.0, b.at[1]), yaw=b.yaw) @ (m.made.frame if m else np.eye(4))
                 R = W[:3, :3]
                 return (*self._on_foot_eye(tuple(R @ eye + W[:3, 3]), tuple(R @ ahead), tuple(R @ up)), 70.0)
-            if self.mode == "aboard":
+            if self.shake > 0 and self.mode == "raid":
+                ahead = ahead + np.array([random.random() - 0.5 for _ in range(3)]) * 0.03 * self.shake
+            if self.mode == "raid":
+                F, q, base = self.storm_frame()
+            elif self.mode == "aboard":
                 F, q, base = d.inn.frame, s.q, ZERO
             else:
                 p = self.u.places[self.u.you.place]
@@ -746,7 +768,7 @@ class Voyage(cosmos_menu.Pages):
         if "escape" in tap:
             return self.open("Log")
         if "tab" in tap or "i" in tap or "menu" in self.hits:
-            return self.open("Pack" if self.mode == "foot" else None)
+            return self.open("Pack" if self.mode in ("foot", "raid") else None)
         if "m" in tap:
             return self.open("Map")
         if "v" in tap or "h" in self.hits:
@@ -761,6 +783,8 @@ class Voyage(cosmos_menu.Pages):
             self._fly(dt)
         elif self.mode == "foot":
             self._walk(dt)
+        elif self.mode == "raid":
+            self._raiding(dt)
         else:
             self._indoor(dt)
 
@@ -817,12 +841,20 @@ class Voyage(cosmos_menu.Pages):
         if a["missile"] and a["scan"] and c.pads.active:  # (a pad's out of buttons: the two together)
             a["missile"] = a["scan"] = False
             self.trick()
+        with_them = c.tap("p") or c.pads.active and a["scan"] and c.tap("f")
+        if sc.podded:
+            self.stride = False
+            self._in_pod()
+            return
         if sc.auto and (n > 0.15 or roll):  # (a hand on the stick takes her back)
             sc.auto = None
             self.note("You have the helm")
         if sc.suited:
             self.stride = False
             self._floating()
+            return
+        if with_them or "k" in self.hits and self.can_go_along():
+            self.go_along()
             return
         if c.tap("k"):
             if self.t < self.sure:
@@ -1295,7 +1327,9 @@ class Voyage(cosmos_menu.Pages):
         if self.mode == "deck" and not self.house and self._in_ship(d.at) and not self._in_ship(was):
             d.at = was
         self.near = self._to_use_inside()
-        if c.tap("e", "f") or "i" in self.hits:
+        if c.tap("p"):
+            self.storm_in()
+        elif c.tap("e", "f") or "i" in self.hits:
             self._use_inside(self.near)
 
     def _report(self, h):
@@ -1406,6 +1440,10 @@ class Voyage(cosmos_menu.Pages):
                             "footstep_grass" if L.kind in ("terran", "jungle", "ocean") else "footstep_gravel")
             if not (sc.docked or sc.ship.landed):
                 sc.ship.landed = True
+        elif self.mode == "raid":
+            sc.step(dt)
+            if self.deck is not None and self.then is None:
+                self._raid_goes(dt)
         elif self.parked:
             sc.step(dt)
             if self.deck is not None:
@@ -1496,7 +1534,9 @@ class Voyage(cosmos_menu.Pages):
                 self.land.changed = None
                 self.pic.lands[self.land.body].cleared()
         self.saved += 0.5
-        if self.saved > 90 and (self.parked or not sc.combat):
+        if sc.raid is not None and sc.raid.you and sc.clamped is not None:
+            self.storm_model()  # (to be ready as the door opens)
+        if self.saved > 90 and not self.committed and (self.parked or not sc.combat):
             self.save()
             self.saved = 0.0
         self.did("money", u.you.money)
@@ -1638,15 +1678,37 @@ class Voyage(cosmos_menu.Pages):
                     self.note(f"{e[2]}'s engines are out" + (": the marines can go" if sc.marines() else ""))
                 self.sound("shield_down", 0.4, 0.7)
             elif k == "raid":
+                if e[1] == "back" and sc.podded and self.mode == "fly":
+                    self.note("It's off. Back to your ship", False)
                 if e[1] in ("breach", "fight"):
                     self.sound("arc_weld" if e[1] == "breach" else "door_slam", 0.3, 0.8)
                 elif e[1] == "lost":
                     self.sound("alarm", 0.3, 0.7)
+            elif k == "cry":
+                self.sound("hurt", 0.25, 0.9)
+            elif k == "killed":
+                self.note(f"{e[1]} is dead", False)
+            elif k == "din":
+                self._din(e[1], e[2])
+            elif k == "storm":
+                self._dim(self._go_in, "The door")
+            elif k == "clamped":
+                self.say("Got hold", 2.0)
+                self.shake = 0.8
+                self.sound("bump", 0.5, 0.6)
+                rumble.pulse(0.2, 0.7)
+            elif k == "slain":
+                self._slain(e[1])
+                return
+            elif k == "ours":
+                self.say(f"The {e[1]} is yours", 4.0)
+                self.did("claim", len([o for o in u.you.ships if o.prize]))
             elif k == "seized":
                 self.say(f"{e[1]} is yours", 4.0)
                 self.sound("level_up", 0.45)
                 self.did("seize")
-                self.save()
+                if not self.committed:
+                    self.save()
             elif k == "built":
                 self.say(f"{e[1]} is open", 4.0)
                 self.sound("build_complete", 0.5)
@@ -1896,7 +1958,7 @@ class Voyage(cosmos_menu.Pages):
         ship = self.sc.ship if on else None
         flying = on and self.mode in ("fly", "aboard") and not self.parked
         foot = on and self.mode == "foot"
-        inside = on and self.mode in ("deck", "aboard")
+        inside = on and self.mode in ("deck", "aboard", "raid")
         storm = L.weather() if foot else ("", 0.0)
         push = abs(ship.push[2]) if flying else 0.0
         want = {
@@ -1973,6 +2035,8 @@ class Voyage(cosmos_menu.Pages):
             self._hud_fly(dl, f, k)
         elif self.mode == "foot":
             self._hud_foot(dl, f, k)
+        elif self.mode == "raid":
+            self._hud_raid(dl, f, k)
         else:
             self._hud_deck(dl, f, k)
         self._hud_words(dl, f, k)
@@ -2016,7 +2080,9 @@ class Voyage(cosmos_menu.Pages):
                 hud.text(dl, (w / 2, y + 8 * k), WHITE, r, 14 * k, centre=True, alpha=min(1.0, t))
                 y += 18 * k
         if self.t < 60 and not self.ctl.touch and u.time < 1100 and w > 900 * k * 0.8:
-            kind = "deck" if self.mode in ("deck", "aboard") else "suit" if self.sc.suited else self.mode
+            kind = "deck" if self.mode in ("deck", "aboard") else self.mode
+            if kind == "fly" and (self.sc.suited or self.sc.podded):
+                kind = "suit" if self.sc.suited else "pod"
             tips = "   ".join(f"{b}: {what}" for b, what in HELP[kind])
             if self.ctl.pads.active:
                 tips = "   ".join(f"{b}: {what.lower()}" for b, what in self.ctl.pads.help()[:7])
@@ -2119,13 +2185,16 @@ class Voyage(cosmos_menu.Pages):
             hud.bar(dl, (w / 2 - 80 * k, h * 0.60, w / 2 + 80 * k, h * 0.60 + 8 * k), sc.scanning,
                     colour=(90, 200, 255))
             hud.text(dl, (w / 2, h * 0.60 - 12 * k), BLUE, "Scanning", 12 * k, centre=True)
+        if sc.podded and self._hud_pod(dl, f, k):
+            return
         near = next((p for p in sc.near if (p.dock or p.kind == "town") and size(sc.rel(p.at)) < 60000), None)
         carrier, m = sc.lands_on(), sc.boards()
         if m is not None:
             what = f"{'claim' if m.empty and not sc.suited else 'go aboard'} the {ds.called(m.kind)}"
             self.prompt(dl, f"{self.press('f', 'F', 'USE')}: {what}", k)
         elif sc.boardable(sc.movers.get(sc.target)) == "":
-            self.prompt(dl, f"{self.press('f', 'F', 'USE')}: send the marines over ({len(sc.marines())})", k)
+            self.prompt(dl, f"{self.press('f', 'F', 'USE')}: send the marines over ({len(sc.marines())})      "
+                        f"{self.along_key()}: go with them", k)
         elif (p := sc.ruin_near()) is not None and p.id != self.u.ship.builds:
             what = "build up the ruins of" if p.kind == "ruin" else "go on with"
             self.prompt(dl, f"{self.press('f', 'F', 'USE')}: {what} {p.name}", k)
@@ -2322,7 +2391,9 @@ class Voyage(cosmos_menu.Pages):
             return
         kind = "deck" if self.mode in ("deck", "aboard") else self.mode
         for n, label in NAMES[kind].items():
-            if n == "k" and not self.u.ship.drones or n == "l" and self.sc.gift_wait() is None:
+            if n == "k" and self.can_go_along():
+                label = "GO TOO"
+            elif n == "k" and not self.u.ship.drones or n == "l" and self.sc.gift_wait() is None:
                 continue
             if n == "i" and kind != "fly" and self.near is None and not (kind == "foot" and self.land.riding):
                 continue

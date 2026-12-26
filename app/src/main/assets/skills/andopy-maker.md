@@ -932,7 +932,10 @@ Ships that follow (`procibattle.fleets`) are told what to do with `game.order_al
 `game.sc.command("attack", wing, mover.id)`; `game.u.put(ship, 1)` and `game.u.form(1, "line")` make up wings.
 A lost ship leaves you in a suit (`game.sc.suited`) or, from a big one, in a fighter; `game.sc.bail()` does it on purpose,
 `game.sc.abandon(mover)` has somebody else leave theirs, and an empty ship (`mover.empty`) can be claimed.
-Marines take ships and stations: `game.sc.besiege(place)`, `game.sc.board(mover)`, `game.u.seize(place)`.
+Marines take ships and stations: `game.sc.besiege(place)`, `game.sc.board(mover)`, `game.u.seize(place)`. The player can go
+with them (P twice): `game.helm.go_along(True)`, or `game.helm.storm_in(True)` from a hangar in the Marauder (the kind
+`"marauder"`, for sale at `game.u.marauder_at()`). Whoever dies aboard has lost, save and all: `game.ended == "slain"`, and
+`on_lost(game)` runs. `game.helm.committed` is true while they're over there; nothing's saved meanwhile.
 Building: `game.sc.build("factory", makes=["food"])` with a construction ship, `game.sc.make(craft, "fighter")` aboard
 one or a carrier, `game.u.ruin(place)`.
 Designs (`procibattle.designing`): `game.u.you.designs`, `game.u.buy_plans(kind)`, `game.u.take_apart(craft)`,

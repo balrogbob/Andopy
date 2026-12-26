@@ -58,6 +58,9 @@ class _Helm(cosmos_game.Voyage):
         if "escape" not in self.ctl.tapped:  # (that's the game's menu)
             super().play(dt)
 
+    def finished(self, by):
+        self.game.slain(by)
+
     def leaving(self):
         g = self.game
         if imgui.button("The menu", (-1, 36 * g.pad.scale)):
@@ -129,6 +132,12 @@ class Voyages(stages.Stages):
             return None
         return {"key": cosmos.key(self.spec), "u": self.helm.to_dict(), "staying": self.staying}
 
+    def save(self):
+        """(What was saved before you went boarding stays, till you're back or it's over.)"""
+        if self.ended is None and self.u is not None and self.helm.committed:
+            return False
+        return super().save()
+
     def fits(self, k, state):
         return state.get("key") == cosmos.key(self.list()[k])
 
@@ -187,6 +196,12 @@ class Voyages(stages.Stages):
             self.scripts.call("on_lost", self)
         if self.over:
             self.save()
+
+    def slain(self, by):
+        """You've died aboard somebody else's ship: that voyage is over, and so is its save."""
+        self.ended, self.helm.state = "slain", "play"
+        self.scripts.call("on_lost", self)
+        self.save()
 
     def did(self, what, n=None):
         """Something's been done."""
@@ -282,12 +297,18 @@ class Voyages(stages.Stages):
     def ending(self, f):
         spec, won, took = self.spec, self.ended == "won", cosmos.minutes(self.u)
         said = f"{max(1, round(took))} minute{'s' * (round(took) > 1)}"
-        self.centred(f, (spec["end"]["title"] if won and spec["end"]["title"] else
-                         "That's that done" if won else "Out of time") + "###end", 420)
+        slain = self.ended == "slain"
+        title = spec["end"]["title"] if won and spec["end"]["title"] else \
+            "That's that done" if won else "That's all" if slain else "Out of time"
+        self.centred(f, title + "###end", 420)
+        if slain:
+            imgui.text_wrapped(f"You fell aboard {self.helm.slain}, and nobody in there was going to carry you to a "
+                               "harbour.")
         if won:
             stages.star_row(cosmos.stars(spec, took))
         got, n = cosmos.progress(self.u, spec)
         imgui.text_wrapped(f"{cosmos.words(spec)}: " + (f"done in {said}." if won else
+                                                        f"{got:,} of {n:,}, and there it ends." if slain else
                                                         f"{got:,} of {n:,} when the {spec['limit']} minutes were up."))
         if won and cosmos.stars(spec, took) < 3:
             imgui.text_disabled(f"Three stars: within {cosmos.par(spec)} minutes.")

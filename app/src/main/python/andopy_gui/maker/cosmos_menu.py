@@ -373,6 +373,9 @@ class Pages(Reign, Drafts):
             imgui.end_disabled()
             imgui.pop_id()
         sale = u.for_sale(p)
+        only = u.marauder_at()
+        if only is not None and only is not p:
+            imgui.text_disabled(f"They say the Marauder's for sale: {only.name}, {u.systems[only.system].name}.")
         if sale:
             imgui.separator()
             big("For sale")
@@ -398,6 +401,8 @@ class Pages(Reign, Drafts):
                     f"{q['long']:.0f} m, {q['fast']:.0f} m/s, shield {q['shield']:.0f}, hull {q['hull']:.0f}" +
                     ("" if q["lands"] else ", can't land"))
                 self._gift(kind)
+                if kind == "marauder":
+                    imgui.text_disabled("The only one there is. Room for 30 marines, and she boards stations from inside")
                 if lack:
                     imgui.text_colored((1.0, 0.7, 0.4, 1.0), "    They need " + " and ".join(
                         f"{n} t more {GOODS[g][0].lower()}" for g, n in lack.items()) + " to build her")
@@ -476,11 +481,28 @@ class Pages(Reign, Drafts):
             if hit:
                 self.sc.low = on
             imgui.text_disabled("Shields down, engines out, then the pods. With a station its shields will do.")
+        if self.can_go_along():
+            if imgui.button(f"Send the marines over ({len(self.sc.marines())})"):
+                self.shut()
+                self._ask()
+            imgui.same_line()
+            if imgui.button("Go with them: if you die in there it's over"):
+                self.go_along(True)
+            imgui.text_disabled("You fly a pod over yourself, and fight your way in with them.")
+        if self.sc.may_storm() is not None:
+            why = self.sc.may_storm()
+            off(not why)
+            if imgui.button(f"Board {p.name} from inside: if you die in there it's over"):
+                self.storm_in(True)
+            imgui.end_disabled()
+            whose = FACTIONS[p.owner]["name"]
+            imgui.text_disabled(why or f"Down the ramp with your marines, to find who commands. {whose} will be your "
+                                "enemies from that moment.")
         if self.sc.raid is not None:
             r = self.sc.raid
             imgui.text(f"Boarding {r.name}: {len(r.men)} of yours, about {len(r.foes)} of theirs")
             imgui.same_line()
-            if imgui.small_button("Call them back"):
+            if self.mode != "raid" and imgui.small_button("Call them back"):
                 self.sc.recall_marines("Pulling out. Coming home.")
         there = u.recruits(p) if p is not None else []
         ships = [u.ship] + [c for c in u.you.ships if c is not u.ship and not c.hired]

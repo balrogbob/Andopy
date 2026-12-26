@@ -21,7 +21,7 @@ import math
 import random
 from dataclasses import dataclass, field
 
-from . import bailing, boarding, crew, deepspace as ds, drones, fleets, founding, prototypes
+from . import bailing, boarding, crew, deepspace as ds, drones, fleets, founding, prototypes, storming
 from .universe import DRONES, FACTIONS, GOODS, SHIPS
 
 add, sub, mul, dot, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.unit, ds.size
@@ -192,7 +192,8 @@ class Mover:
         return self.ship.spec["long"]
 
 
-class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, founding.Sites, prototypes.Gifts):
+class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, founding.Sites, prototypes.Gifts,
+            storming.Stormers):
     """See the module doc."""
 
     def __init__(self, u, seed=0):
@@ -209,6 +210,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         self._start_fleet()
         self._start_bailing()
         self._start_raids()
+        self._start_storm()
         self._start_gifts()
         self.enter(u.you.system)
 
@@ -224,7 +226,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         for m in list(self.movers.values()):
             self._let_go(m)
         self.movers, self.shots, self.pods, self.rocks, self.hulks, self.orders = {}, [], [], [], [], []
-        self.floats, self.raid = [], None
+        self.floats, self.raid, self.storm, self.clamped, self.stormed = [], None, None, None, ""
         self.target, self.near = None, []
         self.finds = finds(u, system)
         c = u.ship
@@ -497,6 +499,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             s = self.ship
             if u.places[self.docked].kind == "town":
                 s.carry(dt)
+            if self.stormed:
+                self._from_inside()
             return
         for s in [self.ship] + [m.ship for m in self.movers.values()]:  # everybody at once, before they look about
             s.carry(dt)
@@ -513,26 +517,32 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         s = self.ship
         if self.held or self.stunned:
             stride = boost = False
+        if self.podded:
+            stride = False
         if self.suited:
             stride = False
             self.auto = self.auto if self.auto and self.auto[0] in ("dock", "match") else None
         want = dict(thrust=thrust, turn=turn, boost=boost, stride=stride)
         if self.auto:
             want = self._autopilot(dt) or want
-        if self.suited:
+        if self.suited or self.podded:
             want = dict(want, stride=False)
         foes = [m for m in self.movers.values() if self._foe(m) and size(self.rel(m.ship.at)) < HOLD and m.quarry == 0]
         self.combat = max(0.0, self.combat - dt) if not foes else 6.0
         was = s.at
-        s.step(dt, busy=bool(foes), carry=False, **want)
+        if self.clamped is None:
+            s.step(dt, busy=bool(foes), carry=False, **want)
         moved = self.space.look(was, s.at)
         self.moved = moved
-        self._bumps(dt)
+        if self.clamped is None:
+            self._bumps(dt)
         if self.docked:
             return
         self._mine_guns(dt, fire, missile, beam)
         self._scan(dt, scan)
         self._others(dt)
+        if self.clamped is not None:
+            self._cling()
         self._points(dt)
         self._flak_step(dt)
         self._tubes(dt)
@@ -634,7 +644,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
                         s.vel = add(s.vel, (0.0, 1.0, 0.0), -min(0.0, s.vel[1]))
                     if z < shape["mouth"] - d + r:
                         self._knock(p.at, 6.0)
-                elif self.solid is not None and size(q) < p_reach(p) * 1.4 and self.solid(p, q):
+                elif self.solid is not None and size(q) < p_reach(p) * 1.4 and not self._meets(p) and \
+                        self.solid(p, q):
                     n = unit(sub(self.rel(p.at), ZERO))
                     self._knock(p.at, size(s.vel), n)
         for k in self.rocks:
@@ -643,6 +654,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
                 self._knock(k.at, max(0.0, dot(s.vel, unit(v))), unit(v))
         for m in self.movers.values():
             v = self.rel(m.ship.at)
+            if self._meets(m):
+                continue
             if not m.fort and not m.ghost and size(v) < (m.long + s.spec["long"]) and self._in_hull(m, ZERO, r):
                 fast = max(0.0, dot(sub(s.vel, m.ship.vel), unit(v)))
                 if self._rams(m, fast):  # (straight through what's left of it)
@@ -1102,7 +1115,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
 
     def hurt_you(self, n, by=0, shield=True):
         """Your ship is hit."""
-        if self.docked or n <= 0:
+        if self.docked or n <= 0 or self.within:
             return
         s = self.ship.spec
         if shield and 0 in self.safe:
@@ -1149,7 +1162,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         self._leeched(by, t)
         yours = side == "you"
         rest = self._engines(m, n - t) if n > t else 0.0
-        floor = boarding.HELD if yours and (self._raided(m) or m.fort and self.low) else 0.0
+        floor = boarding.HELD if yours and (self._raided(m) or m.fort and self.low) or \
+            self.clamped is not None and self.clamped[0] == m.id else 0.0
         m.hull = max(m.hull - rest, min(m.hull, floor * m.spec["hull"])) if floor else m.hull - rest
         if yours and not self._foe(m) and m.side != "you" and not m.empty:
             if self.scold.get(m.id, 0) < self.u.time:
@@ -1399,6 +1413,13 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         what, to = self.auto[0], self.auto[1]
         if what == "hold":
             return pl.hold()
+        if what == "pod":  # to her hull, gently
+            m = self.movers.get(to)
+            if m is None:
+                self.auto = None
+                return None
+            slow = size(m.last) < m.long * (0.7 if not m.fort else 1.2) + 250.0
+            return pl.fly_to(m.ship.at, 0.0, pace=m.ship.vel, fast=storming.GENTLE * 0.7 if slow else None)
         if what == "fight":  # (you're at the turret, and somebody has to fly)
             m = self.movers.get(self.target)
             if m is None:
