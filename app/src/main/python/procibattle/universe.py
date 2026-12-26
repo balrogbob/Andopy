@@ -31,7 +31,7 @@ import random
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 
-from . import crew, deepspace as ds
+from . import crew, deepspace as ds, fleets
 from .names import Names
 
 # what's bought and sold: name, usual price a tonne, and what sort of thing it is
@@ -449,6 +449,12 @@ class Craft:
     drones: dict = field(default_factory=dict)  # DRONES: how many
     flights: dict = field(default_factory=dict)  # "kind:job": how many of them go and do it (procibattle.drones)
     crew: list = field(default_factory=list)  # procibattle.crew.Hand: whoever sails in her
+    wing: int = 0  # 1 to 6, or 0: none, with you (procibattle.fleets)
+    task: str = ""  # what she's been told, while she follows you (fleets.TASKS)
+    to: object = None  # and whom, or where
+    aboard: int = 0  # the carrier she's aboard
+    home: int = 0  # and the one she flies from
+    hired: float = 0.0  # a mercenary's, till then
     lent: bool = False  # the harbour's: a scout with no guns, that can't be sold, for whoever has nothing left
 
     def step(self, what):
@@ -481,8 +487,13 @@ class Craft:
                     stride=s["stride"] * (1 + 0.3 * self.step("drive")), hull=s["hull"] * (1 + 0.2 * self.step("hull")),
                     shield=s["shield"] * (1 + 0.25 * self.step("shield")))
 
+    @property
+    def yours(self):
+        """Whether she's yours to sell, fly and fit out."""
+        return not self.lent and not self.hired
+
     def worth(self):
-        if self.lent:
+        if not self.yours:
             return 0.0
         fitted = 1 + sum(FITTINGS[f][1] * n * (n + 1) / 2 for f, n in self.fit.items())
         return SHIPS[self.kind][1] * fitted + sum(DRONES[k][1] * n for k, n in self.drones.items())
@@ -515,7 +526,7 @@ class You:
     more: dict = field(default_factory=dict)  # anything a game wants kept
 
 
-class Universe(crew.Crews):
+class Universe(crew.Crews, fleets.Wings):
     """See the module doc. size: how many systems."""
     _watched = 0.0
 
@@ -1013,6 +1024,7 @@ class Universe(crew.Crews):
             self._watched += d
             if self._watched >= 5.0:
                 self._watch(self._watched)
+                self._fleet_watch(self._watched)
                 self._watched = 0.0
             for j in [j for j in self.you.jobs if j.get("until") and self.time > j["until"]]:
                 self.drop(j, "Too late")
@@ -1155,6 +1167,9 @@ class Universe(crew.Crews):
         a.plan["until"] = self.time + s
 
     def _job_wait(self, a):
+        c = self.craft(a.own) if a.own else None
+        if c is not None and self.places[a.here].dock:  # (one of yours is in: she can be had there)
+            return self.recall(c)
         self._wait(a, 60.0)
 
     def _stay(self, a, dt):
@@ -1382,8 +1397,7 @@ class Universe(crew.Crews):
         if a.own:
             c = self.craft(a.own)
             if c is not None:
-                self.say(f"The {c.name} has been lost at {self.places[a.here].name}.")
-                self.you.ships.remove(c)
+                self._gone(c)
         elif a.job == "fleet" and by:
             who = "you" if by == "you" else FACTIONS[by]["name"] if by in FACTIONS else by
             self.say(f"A {FACTIONS[a.faction]['name']} fleet is destroyed in {self.systems[a.system].name}, by {who}.")
@@ -1548,8 +1562,10 @@ class Universe(crew.Crews):
 
     def sell_ship(self, c):
         """A ship of yours that's docked with you, and isn't the one you came in."""
-        if c.id == self.you.ship or c.place != self.you.place or not c.place or c.agent or c.lent:
+        if c.id == self.you.ship or c.place != self.you.place or not c.place or c.agent or not c.yours:
             return 0.0
+        for o in self.aboard(c):
+            self.unstow(o)
         got = c.worth() * 0.62 * (0.4 + 0.6 * c.hull)
         self.you.ships.remove(c)
         for h in list(c.crew):  # (those there's room for come to yours; the rest are paid off)
@@ -1629,7 +1645,8 @@ class Universe(crew.Crews):
 
     def take(self, c):
         """Fly another of your ships: it must be docked where you are."""
-        if c.place and c.place == self.you.place:
+        if c.place and c.place == self.you.place and not c.hired:
+            c.aboard = c.home = 0
             self.recall(c)
             old, self.you.ship = self.ship, c.id
             old.order = "stay"
@@ -1661,15 +1678,22 @@ class Universe(crew.Crews):
 
     # ------------------------------------------------------------------ you: orders
     def order(self, c, what):
-        """What a ship you aren't flying does: stay, follow, trade, mine, patrol."""
-        if c.id == self.you.ship:
+        """What a ship you aren't flying does: stay, follow, trade, mine, and, with a pilot, patrol, scout, explore."""
+        if c.id == self.you.ship or c.hired and what in ("trade", "mine", "stay"):
             return False
+        if what in ("patrol", *fleets.AWAY) and not self.piloted(c):
+            return False
+        if c.aboard:
+            if not c.place:
+                return False
+            self.unstow(c)
+        c.task, c.to = "", None
         if what in ("trade", "mine") and SHIPS[c.kind][0] < 10:
             return False
         c.order = what
-        if what in ("trade", "mine", "patrol", "stay"):
+        if what in ("trade", "mine", "patrol", "stay", *fleets.AWAY):
             a = self.agents.get(c.agent)
-            if what == "stay" and a is None:
+            if what == "stay" and a is None and c.place:
                 return True
             if a is None:
                 here = c.place or min(self.spots(c.system), key=lambda p: math.dist(p.at, c.at or p.at)).id
@@ -1680,7 +1704,7 @@ class Universe(crew.Crews):
             a.job = "wait" if what == "stay" else what
             a.plan["until"] = 0.0
             if what == "stay":
-                a.goal = a.to or ""
+                self._berth(a)
         elif what == "follow":
             self.recall(c)
         return True
@@ -1696,6 +1720,7 @@ class Universe(crew.Crews):
                 c.cargo[g] = c.cargo.get(g, 0) + n
             self.live.discard(a.id)
         c.agent = 0
+        self._with_her(c)
 
     def followers(self):
         """Your ships that go where you go, and are in your system."""
@@ -1712,12 +1737,17 @@ class Universe(crew.Crews):
         self.ship.place, self.ship.system = p.id, p.system
         for c in self.followers():
             c.place = p.id
+            if c.home and self.craft(c.home) is not None:
+                self.stow(c, self.craft(c.home))
+        for c in [self.ship, *self.followers()]:
+            self._with_her(c)
         self._walk_off()
         self.note("visit", p.id)
 
     def undocked(self):
         for c in [self.ship, *self.followers()]:
             c.place = ""
+            self._with_her(c)
         self.you.place = ""
 
     def jump(self, to):
@@ -1727,6 +1757,7 @@ class Universe(crew.Crews):
         self.you.system = to
         for c in [self.ship, *with_you]:
             c.system = to
+            self._with_her(c)
         self.live.clear()
         self._know(to)
         return self.gate(to, came)
@@ -1736,8 +1767,7 @@ class Universe(crew.Crews):
         nearest other ship of yours can be had, or are lent a scout if there's none. Gives the place."""
         c = self.ship
         self.you.money -= min(self.you.money * 0.15, 0.1 * SHIPS[c.kind][1])
-        self.you.ships.remove(c)
-        self.say(f"The {c.name} has been lost.")
+        self._gone(c)
         for j in [j for j in self.you.jobs if j["goal"]["type"] == "escort" or j.get("cargo")]:
             self.drop(j, "Lost")
         return self.wake()
@@ -1745,10 +1775,11 @@ class Universe(crew.Crews):
     def wake(self):
         """You come to in a harbour, with the nearest of your ships or one that's lent: gives the place."""
         far = {}
-        for o in self.you.ships:
+        mine = [o for o in self.you.ships if not o.hired]
+        for o in mine:
             a = self.agents.get(o.agent)
             far[o.id] = len(self.route(self.you.system, a.system if a else o.system) or range(99)), not o.place, o.id
-        o = min(self.you.ships, key=lambda o: far[o.id], default=None)
+        o = min(mine, key=lambda o: far[o.id], default=None)
         spots = [p for p in self.markets(self.you.system, 99, "you") if p.dock or p.kind == "town"]
         p = next((p for p in spots if p.dock), spots[0] if spots else self.places[self.systems[0].places[0]])
         if o is None:
@@ -1761,6 +1792,7 @@ class Universe(crew.Crews):
             home = self.places.get(o.place)
             if home is not None and not self.hostile("you", home.owner):
                 p = home
+        o.aboard = o.home = 0
         o.order, self.you.ship, self.you.system = "stay", o.id, p.system
         self._know(p.system)
         self.live.clear()

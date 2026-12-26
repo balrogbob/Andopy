@@ -1,15 +1,26 @@
 """The pages of a space game (maker/cosmos_game.py): the market, jobs, ships and what's fitted to them, your other ships
 and works, the map, what you carry on foot and what can be made of it, the log, and the options."""
 import math
+import random
 
 from andopy_gui import hud, imgui
 from procibattle import deepspace as ds
 from procibattle import crew as C
 from procibattle import drones as D
+from procibattle import fleets as FL
 from procibattle import outland as O
 from procibattle.universe import DRONES, FACTIONS, FITTINGS, GOODS, TOP, WORKS, work_name
 
-ORDERS = {"stay": "Wait in harbour", "follow": "Come along", "trade": "Trade", "mine": "Mine", "patrol": "Patrol"}
+ORDERS = {
+    "stay": "Wait in harbour", "follow": "Come along", "trade": "Trade", "mine": "Mine", "patrol": "Patrol",
+    "scout": "Scout", "explore": "Explore"
+}
+ANSWERS = {
+    "follow": "Falling in", "hold": "Holding here", "dock": "Going in", "attack": "Going for your target",
+    "land": "Coming home", "protect": "Staying close to you", "intercept": "Going out to meet them",
+    "screen": "Keeping their fighters off you", "missiles": "Watching for missiles", "hunt": "Going after all of them",
+    "scout": "Having a look round", "explore": "Off to see what's out there"
+}
 KINDS = {
     "outpost": "Outpost", "refinery": "Refinery", "port": "Port", "yard": "Shipyard", "citadel": "Citadel",
     "factory": "Factory", "town": "Town", "gate": "Gate", "belt": "Asteroids"
@@ -312,11 +323,13 @@ class Pages:
             imgui.push_id(o.id)
             imgui.text(f"The {o.name}, {o.kind}, is here too")
             imgui.same_line()
+            off(not o.hired)
             if imgui.small_button("Fly her"):
                 self._take(o)
+            imgui.end_disabled()
             imgui.same_line()
-            off(not o.lent)
-            if imgui.small_button("Lent to you" if o.lent else
+            off(o.yours)
+            if imgui.small_button("Hired" if o.hired else "Lent to you" if o.lent else
                                   f"Sell her: {credits(o.worth() * 0.62 * (0.4 + 0.6 * o.hull))}"):
                 got = u.sell_ship(o)
                 self.note(f"Sold for {credits(got or 0)}")
@@ -408,7 +421,7 @@ class Pages:
         if hit:
             more["promote"] = on
         there = u.recruits(p) if p is not None else []
-        ships = [u.ship] + [c for c in u.you.ships if c is not u.ship]
+        ships = [u.ship] + [c for c in u.you.ships if c is not u.ship and not c.hired]
         for c in ships:
             crew, bunks = C.BERTHS[c.kind]
             marines = sum(h.job == "marine" for h in c.crew)
@@ -568,27 +581,43 @@ class Pages:
 
     # ------------------------------------------------------------------ your other ships, and your works
     def page_fleet(self, f):
-        u = self.u
+        u, sc = self.u, self.sc
         others = [c for c in u.you.ships if c is not u.ship]
-        big("Your other ships")
+        flying = not self.parked and self.mode in ("fly", "aboard")
         if not others:
+            big("Your other ships")
             imgui.text_disabled(
                 "None yet. Buy one at a port or a shipyard, and send her to trade, mine or fight for you.")
-        for c in others:
-            imgui.push_id(c.id)
-            at = u.places[c.place].name if c.place else "under way"
-            imgui.text(f"The {c.name}, {c.kind}: {at}, {u.systems[c.system].name}. Hull {c.hull * 100:.0f}%, earned "
-                       f"{credits(c.earned)}")
-            for what, words in ORDERS.items():
-                if imgui.radio_button(words, c.order == what) and c.order != what:
-                    u.order(c, what)
-                    self.note(f"The {c.name}: {words.lower()}")
-                    if self.sc and not self.parked:
-                        self.sc._follow()
-                imgui.same_line()
-            imgui.new_line()
-            imgui.separator()
-            imgui.pop_id()
+        elif flying and u.followers():
+            self._commands()
+        n, most = u.hangar(u.ship)
+        if most:
+            big(f"The {u.ship.name}'s hangar: {n} of {most}")
+            off(flying and n)
+            if imgui.small_button("Launch them all"):
+                self.note(f"{sc.launch()} to launch")
+            imgui.end_disabled()
+            imgui.same_line()
+            off(flying and any(c.home for c in u.followers()))
+            if imgui.small_button("Call them back aboard"):
+                sc.recover()
+            imgui.end_disabled()
+        for wing, ships in u.wings().items():
+            big(FL.NAMES[wing])
+            if len(ships) > 1 or wing:
+                for i, (form, words) in enumerate(FL.FORMS.items()):
+                    if i:
+                        imgui.same_line()
+                    if imgui.radio_button(f"{words}###form{wing}{form}", u.form(wing) == form):
+                        u.form(wing, form)
+                        if flying:
+                            sc._form_up()
+            for c in ships:
+                imgui.push_id(c.id)
+                self._ship_of_yours(c, flying)
+                imgui.separator()
+                imgui.pop_id()
+        self._for_hire()
         big("Your works")
         any_ = False
         for p in u.places.values():
@@ -611,6 +640,144 @@ class Pages:
                     self.did("work")
                 imgui.end_disabled()
                 imgui.pop_id()
+
+    def _commands(self):
+        """Orders to those with you: everybody, or a wing."""
+        u, sc = self.u, self.sc
+        wings = [w for w, q in u.wings().items() if any(c.order == "follow" and not c.aboard for c in q)]
+        if self.wing not in wings:
+            self.wing = None
+        big("Orders for")
+        for w in [None] + wings * (len(wings) > 1):
+            imgui.same_line()
+            if imgui.radio_button(f"{'Everybody' if w is None else FL.NAMES[w]}###to{w}", self.wing == w):
+                self.wing = w
+        some = [c for c in u.followers() if self.wing is None or c.wing == self.wing]
+        wide, x = imgui.get_content_region_avail()[0], 0.0
+        for task, (words, does, _) in FL.TASKS.items():
+            can = sum(u.can(c, task) for c in some)
+            if task == "land" and not can:
+                continue
+            w = imgui.calc_text_size(words)[0] + 24
+            if x and x + w < wide:
+                imgui.same_line()
+            else:
+                x = 0.0
+            x += w
+            off(can)
+            if imgui.button(words):
+                self.order_all(task, self.wing)
+            imgui.end_disabled()
+            if imgui.is_item_hovered():
+                imgui.set_tooltip(does if can else does + ". It takes a pilot")
+        if not any(u.piloted(c) for c in some):
+            imgui.text_disabled("They're on their autopilots, which only know the simple things. Pilots know the rest.")
+
+    def order_all(self, task, wing=None):
+        """Tells a wing, or everybody, and has them answer."""
+        got = self.sc.command(task, wing)
+        words = FL.TASKS[task][0].lower()
+        if not got:
+            self.say("Nothing's marked to attack" if task == "attack" else f"Nobody can: {words}")
+            self.sound("ui_error", 0.3)
+            return
+        c = got[0]
+        h = next((h for h in c.crew if h.job == "pilot"), None)
+        rest = f", and {len(got) - 1} more" if len(got) > 1 else ""
+        if h:
+            self.said(h.name, f"{random.choice(('Understood', 'Aye, Captain', 'Right you are'))}. {ANSWERS[task]}{rest}.")
+        else:
+            self.said(f"The {c.name}'s autopilot", f"Order taken: {words}{rest}.")
+        self.sound("ui_confirm", 0.35)
+
+    def _ship_of_yours(self, c, flying):
+        """One ship: how she is, which wing she's in, and what she's doing."""
+        u, sc = self.u, self.sc
+        host = u.craft(c.aboard) if c.aboard else None
+        at = f"aboard the {host.name}" if host else u.places[c.place].name if c.place else "under way"
+        pilot = max((h for h in c.crew if h.job == "pilot"), key=lambda h: h.level, default=None)
+        words = f"The {c.name}, {c.kind}: {at}, {u.systems[c.system].name}. Hull {c.hull * 100:.0f}%"
+        if c.earned:
+            words += f", earned {credits(c.earned)}"
+        imgui.text_wrapped(words)
+        so = f"{pilot.name}, {pilot.title.lower()}, level {pilot.level}" if pilot else "on her autopilot"
+        if c.hired:
+            so += f"; hired for {max(0, c.hired - u.time) / 60:.0f} minutes more"
+        if c.order == "follow" and flying:
+            so += f"; {FL.TASKS[c.task or 'follow'][0].lower()}"
+        imgui.text_disabled(so)
+        for w in range(FL.WINGS + 1):
+            if w:
+                imgui.same_line()
+            if imgui.radio_button(("None" if not w else str(w)) + f"###wing{w}", c.wing == w):
+                u.put(c, w)
+                if flying:
+                    sc._form_up()
+        imgui.same_line()
+        imgui.text_disabled("wing")
+        if host is not None:
+            off(flying and host is u.ship)
+            if imgui.small_button("Launch her"):
+                sc.launch(c)
+            imgui.same_line()
+            if imgui.small_button("Fly her yourself"):
+                self.switch_to(c)
+            imgui.end_disabled()
+            if host.place:
+                imgui.same_line()
+                if imgui.small_button("Take her off"):
+                    u.unstow(c)
+            return
+        first = True
+        for what, words in ORDERS.items():
+            if what in ("patrol", *FL.AWAY) and not pilot or c.hired and what in ("stay", "trade", "mine"):
+                continue
+            if not first:
+                imgui.same_line()
+            first = False
+            if imgui.radio_button(words, c.order == what) and c.order != what:
+                if u.order(c, what):
+                    self.note(f"The {c.name}: {words.lower()}")
+                else:
+                    self.sound("ui_error", 0.3)
+                if sc and not self.parked:
+                    sc._follow()
+        for o in u.you.ships:
+            if c.place and o.place == c.place and u.hangar(o)[1] and ds.CLASSES[c.kind]["size"] == "S":
+                if imgui.small_button(f"Put her aboard the {o.name}###in{o.id}") and not u.stow(c, o):
+                    self.sound("ui_error", 0.3)
+
+    def _for_hire(self):
+        u = self.u
+        p = u.places.get(u.you.place)
+        some = u.mercenaries(p) if p is not None else []
+        if not some:
+            return
+        big("Ships for hire")
+        for m in some:
+            imgui.push_id(f"merc{m['id']}")
+            off(m["price"] <= u.you.money)
+            if imgui.small_button(f"Hire: {credits(m['price'])}") and u.hire_ship(m):
+                self.note(f"The {m['name']} is with you")
+                self.sound("coin", 0.35)
+            imgui.end_disabled()
+            imgui.same_line()
+            imgui.text(f"The {m['name']}, {m['kind']}, crew of level {m['level']}")
+            imgui.same_line()
+            imgui.text_disabled(f"for {FL.HIRED / 60:.0f} minutes")
+            imgui.pop_id()
+
+    def switch_to(self, c):
+        """You leave a ship for another, out in space."""
+        if not self.sc.switch(c):
+            self.sound("ui_error", 0.3)
+            return False
+        self.pic.shapes.clear()
+        self.lag = None
+        self.shut()
+        self.mode, self.deck, self.house = "fly", None, None
+        self.sound("ui_confirm", 0.4)
+        return True
 
     # ------------------------------------------------------------------ the map
     def page_map(self, f):

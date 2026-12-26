@@ -21,8 +21,7 @@ import math
 import random
 from dataclasses import dataclass, field
 
-from . import crew, deepspace as ds
-from . import drones
+from . import crew, deepspace as ds, drones, fleets
 from .universe import DRONES, FACTIONS, GOODS, SHIPS
 
 add, sub, mul, dot, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.unit, ds.size
@@ -154,6 +153,10 @@ class Mover:
     beam: tuple = None  # what it's cutting or mending (from you)
     hurts: float = 1.0  # times what its guns do, and how quickly its shields come back: one of yours, by her crew
     crewed: float = 1.0
+    skill: float = 0.0  # her pilot's, 0 to 1: one of yours (0: she's on her autopilot)
+    struck: int = -1  # who hit it last
+    watch: float = 0.0  # till it shoots at missiles again
+    sent: int = 0  # fighters a carrier has launched
     drones: int = -1  # how many it can still send out (-1: it hasn't thought about it)
 
     @property
@@ -178,7 +181,7 @@ class Mover:
         return self.ship.spec["long"]
 
 
-class Scene(drones.Drones):
+class Scene(drones.Drones, fleets.Fleets):
     """See the module doc."""
 
     def __init__(self, u, seed=0):
@@ -192,6 +195,7 @@ class Scene(drones.Drones):
         self.turrets, self.heat, self.scanning, self.combat = 0.0, 0.0, 0.0, 0.0
         self.mined, self.gone, self.scold, self.beam, self.trouble = {}, set(), {}, None, 240.0
         self._start_drones()
+        self._start_fleet()
         self.enter(u.you.system)
 
     # ------------------------------------------------------------------ where
@@ -330,7 +334,7 @@ class Scene(drones.Drones):
         self.in_bays()
         for m in [m for m in self.movers.values() if m.craft]:
             self.movers.pop(m.id)
-        self.orders = []
+        self.orders, self.tubes = [], []
         self.u.docked(p.id)
         self.events.append(("docked", p.id))
 
@@ -341,14 +345,10 @@ class Scene(drones.Drones):
             self.movers.pop(m.id)
         if self.docked:
             return
-        for i, c in enumerate(self.u.followers()):
-            side, back = (i % 2 * 2 - 1) * (1 + i // 2), 1 + i // 2
-            gap = 70.0 + ds.CLASSES[c.kind]["long"] + self.ship.spec["long"]
-            slot = side * gap, 0.15 * gap, -back * gap
-            m = self._mover(c.kind, "you", self.space.move(self.ship.at, ds.qturn(self.ship.q, slot)), self.ship.ahead,
-                            c.name, craft=c.id, mode="follow", slot=slot, changes=c.spec())
-            m.hull, m.hurts, m.crewed = m.spec["hull"] * c.hull, c.hurts, 1 + c.skill("engineer")
-            m.ship.vel = self.ship.vel
+        new = [self._join(c) for c in self.u.followers()]
+        self._form_up()
+        for m in new:
+            m.ship.at = self.space.move(self.ship.at, ds.qturn(self.ship.q, m.slot))
 
     # ------------------------------------------------------------------ making them real
     def _mover(self, kind, side, at, ahead, name, changes=None, **more):
@@ -412,6 +412,7 @@ class Scene(drones.Drones):
             elif not m.craft and size(self.rel(m.ship.at)) > GONE:
                 self._let_go(m)
         self._hangars()
+        self._their_wings()
         self._locals()
 
     def _let_go(self, m):
@@ -505,6 +506,8 @@ class Scene(drones.Drones):
         self._scan(dt, scan)
         self._others(dt)
         self._points(dt)
+        self._flak_step(dt)
+        self._tubes(dt)
         self._fly_shots(dt, moved)
         self._pods(dt)
         self.calm += dt
@@ -786,7 +789,7 @@ class Scene(drones.Drones):
             want = self._drone_fly(m, d) if m.host >= 0 and m.mode != "fight" else self._fly(m, d, p, far)
             if m.id not in self.movers:
                 continue
-            if m.mode != "fight" and m.host < 0 and m.long < 200 and not self.docked:  # it keeps out of your way
+            if m.mode not in ("fight", "land") and m.host < 0 and m.long < 200 and not self.docked:  # it keeps out of your way
                 v = sub(m.ship.vel, self.ship.vel)
                 t = max(0.0, min(5.0, -dot(p, v) / max(1.0, dot(v, v))))
                 by = add(p, v, t)
@@ -801,6 +804,8 @@ class Scene(drones.Drones):
 
     def _mind(self, m, far):
         """What it does next."""
+        if m.craft:
+            return self._wingman(m, far)
         u = self.u
         a = u.agents.get(m.agent)
         armed = m.armed and not (a is not None and
@@ -872,7 +877,7 @@ class Scene(drones.Drones):
                     away = add(ds.qturn(s.q, (0.3, 0.8, 1.0)), unit(q), -0.8)
                     return dict(thrust=(0.4 * math.sin(m.seed), 0.5, 1.0), turn=pl.aim(away), boost=big == "S" and
                                 m.jink > 1.5)
-                if d < stand:
+                if d < stand and (m.skill or not m.craft):
                     m.jink = self.rng.uniform(1.8, 3.4)
                 ahead = 1.0 if d > stand * 3 else 0.72
                 sway = math.sin(u.time * 1.3 + m.seed) * (0.6 if d < 2500 else 0.15)
@@ -894,6 +899,8 @@ class Scene(drones.Drones):
                 return dict(pace=lead.vel)
             v = add(lead.vel, to, min(1.2, 260.0 / max(1.0, d)))
             return pl.go(v, pl.aim(lead.ahead if d < 900 else to, lead.top))
+        if m.mode in ("hold", "land"):
+            return self._wing_fly(m, dt)
         if m.mode == "flee":
             p0 = next((p for p in self.near if p.dock), None)
             if p0 is not None:
@@ -921,6 +928,9 @@ class Scene(drones.Drones):
             if a is not None and a.to:
                 a.plan["there"] = True
                 a.t1 = min(a.t1, u.time)
+            if m.craft and place is not None:
+                self._berthed(m, place)
+                return want
             if place is not None and (place.dock and m.spec["size"] in "SM" or place.kind in ("town", "gate")):
                 for o in [o for o in self.movers.values() if o.agent == m.agent]:
                     self.movers.pop(o.id)
@@ -949,7 +959,7 @@ class Scene(drones.Drones):
             if dot(unit(aim), s.ahead) > (0.985 if s.spec["size"] in "SM" else 0.95):
                 m.wait = 1.0 / rate * r.uniform(1.0, 1.5)
                 k = 0.8 if m.quarry == 0 else 1.0 if m.side == "you" else 0.7
-                skill = 0.012 if m.side == "reavers" else 0.010
+                skill = 0.018 - 0.014 * m.skill if m.craft else 0.012 if m.side == "reavers" else 0.010
                 w = unit(add(unit(aim), (r.gauss(0, 1), r.gauss(0, 1), r.gauss(0, 1)), skill))
                 x = s.spec["long"] * 0.2 * (1 if r.random() < 0.5 else -1)
                 self.shots.append(
@@ -1049,7 +1059,7 @@ class Scene(drones.Drones):
         if m is not None:
             for o in self.movers.values():  # yours come to help
                 if o.craft and o.mode == "follow":
-                    o.mode, o.quarry = "fight", m.id
+                    o.think = 0.0
         if self.hull <= 0:
             self.hull = 0.0
             self.events.append(("died", m.name if m else ""))
@@ -1082,7 +1092,8 @@ class Scene(drones.Drones):
                 else:
                     self.say(m.name, "Watch where you're shooting!")
         if m.mode != "fight" and m.host < 0 and m.hull > 0 and (by in self.movers or by == 0 and m.angry):
-            if m.armed and (by != 0 or yours):
+            m.struck = by
+            if m.armed and (by != 0 or yours) and not m.craft:
                 m.mode, m.quarry = "fight", by
         a = self.u.agents.get(m.agent)
         if a is not None:
@@ -1120,8 +1131,7 @@ class Scene(drones.Drones):
         if m.craft:
             c = u.craft(m.craft)
             if c is not None:
-                u.you.ships.remove(c)
-                u.say(f"The {c.name} has been lost.")
+                u._gone(c)
         if a is not None:
             if m.kind in a.wing:
                 a.wing.remove(m.kind)

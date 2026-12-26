@@ -928,6 +928,8 @@ and `game.send(ships, name, whose)` has ships come for you, if you're out in one
 Ships from a corvette up carry drones (`procibattle.drones`): `game.u.ship.drones = {"combat drone": 2}` gives some,
 `drones.assign(ship, kind, job, n)` sets them to work, `game.sc.drones_out` (B in play) has them out or home. Crews (`procibattle.crew`) are
 hired in harbours: `game.u.hire_many("gunner", 5)`, `game.u.ship.crew`, `ship.skill("gunner")`, `game.u.promote(hand)`.
+Ships that follow (`procibattle.fleets`) are told what to do with `game.order_all("protect")` or
+`game.sc.command("attack", wing, mover.id)`; `game.u.put(ship, 1)` and `game.u.form(1, "line")` make up wings.
 
 To put such a galaxy in a game of your own, use `andopy_gui.maker.cosmos_game.Voyage`, as `saltstar_meridian.py` does.
 

@@ -10015,7 +10015,7 @@ def _saltstar(name):
 
 def test_saltstar_in_space():
     """Saltstar Meridian: out of the harbour, its pages, a fight, rock cut, a gate gone through, about the ship."""
-    from procibattle import deepspace as ds
+    from procibattle import deepspace as ds, universe
     seen, held = {}, {}
 
     def nose(s, way):
@@ -10069,7 +10069,33 @@ def test_saltstar_in_space():
                 break
             game.frame_begin(1 / 30)
         seen["home"] = len(sc.out_drones()), sum(c.drones.values())
-        c.kind, c.drones, c.crew = kind, {}, c.crew[:1]
+        c.kind, c.drones, c.crew = "carrier", {}, c.crew[:1]
+        wren = universe.Craft(9001, "fighter", c.style, "Wren", c.system, order="follow")
+        u.you.ships.append(wren)
+        u.stow(wren, c)
+        sc.new_ship()
+        game.open("Fleet")
+        yield
+        yield "fleet"
+        game.shut()
+        sc.launch()
+        for _ in range(60):
+            game.frame_begin(1 / 30)
+        game.order_all("hold")
+        seen["wing"] = u.hangar(c)[0], wren.task, [m.mode for m in sc.movers.values() if m.craft]
+        game.order_all("land")
+        for _ in range(1500):
+            if wren.aboard:
+                break
+            game.frame_begin(1 / 30)
+        seen["out"] = game.switch_to(wren), sc.ship.kind, game.sc.lands_on() is c
+        yield
+        game._ask()
+        seen["in"] = u.ship is c, u.hangar(c)[0]
+        u.you.ships.remove(wren)
+        c.kind = kind
+        sc.new_ship()
+        s = sc.ship
         sc.ambush(["interceptor"], 700.0)
         for i in range(2400):
             foes = [m for m in sc.movers.values() if sc._foe(m)]
@@ -10131,6 +10157,9 @@ def test_saltstar_in_space():
     _pictures("saltstar_meridian.py", play, "saltstar", 6000, size=(640, 360))
     check("saltstar: it starts in harbour", seen["docked"][0] and seen["docked"][1], seen)
     check("saltstar: a crew's hired, and one of them's aboard", seen["crew"] == 6 and seen["hand"], seen)
+    check("saltstar: a fighter launched, and told to hold", seen["wing"][:2] == (0, "hold"), seen["wing"])
+    check("saltstar: out in her, and back aboard", seen["out"] == (True, "fighter", True) and seen["in"] == (True, 1),
+          (seen["out"], seen["in"]))
     check("saltstar: trade by drone", seen["afar"], seen)
     check("saltstar: drones go out", seen["drones"][:2] == ["cargo drone", "combat drone"], seen["drones"])
     check("saltstar: and come home", seen["home"] == (0, 3), seen["home"])
@@ -10138,7 +10167,7 @@ def test_saltstar_in_space():
     check("saltstar: rock's cut", sum(seen["dug"].values()) > 0.2, seen["dug"])
     check("saltstar: through the gate by itself", seen["through"][0], seen["through"])
     check("saltstar: about the ship", seen["aboard"] == ("aboard", 0.0), seen["aboard"])
-    for name in ("title", "docked", "trade", "drones", "crew", "map", "pack", "fight", "rock", "beyond", "aboard"):
+    for name in ("title", "docked", "trade", "drones", "crew", "fleet", "map", "pack", "fight", "rock", "beyond", "aboard"):
         a = pngio.read_png(_saltstar(name))[:, :, :3].astype(float)
         check(f"saltstar: {name} drawn", a.std() > 6.0, a.std())
 

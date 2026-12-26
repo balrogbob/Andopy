@@ -54,7 +54,7 @@ PADS = {
         "rt": ("@a", "Fire"), "lt": ("@b", "Mining beam"), "rb": ("g", "Missile"), "lb": ("shift_l", "Boost"),
         "a": ("@c", "Up"), "b": ("@d", "Down"), "x": ("f", "Dock or get out"), "y": ("j", "Stride drive"),
         "up": ("n", "Autopilot"), "down": ("h", "Scan"), "left": ("q", "Roll left"), "right": ("e", "Roll right"),
-        "rs": ("t", "Target"), "ls": ("v", "View"), "select": ("m", "Map"), "start": ("Escape", "Menu")
+        "rs": ("t", "Target"), "ls": ("v", "View"), "select": ("o", "Orders"), "start": ("Escape", "Menu")
     }, "foot": {
         "rt": ("@a", "Fire"), "lt": ("@b", "Cut and dig"), "a": ("space", "Jump, jets"), "x": ("e", "Use"),
         "ls": ("shift_l", "Run"), "y": ("q", "Scan"), "b": ("b", "Build"), "rb": ("x", "Next gun"),
@@ -67,7 +67,7 @@ PADS = {
 }
 HELP = {
     "fly": (("W S", "ahead, back"), ("A D", "aside"), ("R C", "up, down"), ("Mouse", "steer"), ("Q E", "roll"),
-            ("J", "stride drive"), ("N", "autopilot"), ("F", "dock"), ("B", "drones")),
+            ("J", "stride drive"), ("N", "autopilot"), ("F", "dock"), ("B", "drones"), ("O", "orders")),
     "foot": (("W A S D", "walk"), ("Space", "jump, jets"), ("Right button", "cut"), ("Q", "scan"), ("E", "use"),
              ("B", "build"), ("Tab", "pack")), "deck": (("W A S D", "walk"), ("E", "use"), ("Tab", "pages"))
 }
@@ -115,6 +115,7 @@ class Voyage(cosmos_menu.Pages):
         self.t, self.msg, self.msg_t, self.news, self.fade, self.black = 0.0, "", 0.0, [], 1.0, 0.0
         self.hits, self.hit, self.kill, self.beam, self.bob, self.kick = set(), 0.0, False, None, 0.0, 0.0
         self.talking, self.line, self.page, self.tab, self.near = None, None, None, None, None
+        self.wing = None
         self.slow, self.saved, self.steps, self.acts, self.shake = 0.0, 0.0, 0.0, {}, 0.0
         self.eye_at, self.lag, self.wait, self.reading, self.then = ZERO, None, "", None, None
         self.grounds, self.lines, self.heard, self.bound = {}, [], 0, ""
@@ -787,6 +788,8 @@ class Voyage(cosmos_menu.Pages):
             self._ask()
         if c.tap("b") or "k" in self.hits:
             self.call_drones()
+        if c.tap("o"):
+            self.open("Fleet")
         if c.tap("u"):
             self._aboard()
 
@@ -814,6 +817,11 @@ class Voyage(cosmos_menu.Pages):
     def _ask(self):
         """Dock at what's near, or land."""
         sc = self.sc
+        big = sc.lands_on()
+        if big is not None:
+            if self.switch_to(big):
+                self.say(f"Aboard the {big.name}")
+            return
         near = [p for p in sc.near if (p.dock or p.kind == "town") and size(sc.rel(p.at)) < 60000]
         if not near:
             self.say("Nowhere to dock within 60 km")
@@ -1115,10 +1123,11 @@ class Voyage(cosmos_menu.Pages):
         if c.hull < 0.6:
             return "She's holed, Captain. We're doing what we can with what we've got."
         lines = {
-            "pilot": ("She pulls a little to port. I've stopped apologising for it.", "Say when, and I'll take the watch."),
+            "pilot": ("She pulls a little to port. I've stopped apologising for it.",
+                      "Say when, and I'll take the watch."),
             "gunner": ("All mounts clear, Captain.", "I'd sooner not need them. But I'd sooner have them."),
-            "engineer": ("Mind the panel. It's not dangerous. It's just hot, and dangerous.", "She'll hold. She always says "
-                         "she won't, and she does."),
+            "engineer": ("Mind the panel. It's not dangerous. It's just hot, and dangerous.",
+                         "She'll hold. She always says she won't, and she does."),
             "purser": ("I got us two credits off a crate of bolts. It was a good crate.", "Never pay the first price."),
             "marine": ("We've drilled twice today. The bulkheads are terrified.", "Point at a hatch, Captain.")
         }[h.job]
@@ -1346,6 +1355,10 @@ class Voyage(cosmos_menu.Pages):
                 pic.zap(e[1], e[2], e[3])
                 if size(e[1]) < 1500 and random.random() < 0.5:
                     self.sound("laser", 0.12, random.uniform(1.6, 1.9), self._pan(e[1]))
+            elif k == "launch":
+                self.sound("warp_in", max(0.12, 0.3 - size(e[1]) / 3000), 1.4, self._pan(e[1]))
+            elif k == "landed-on":
+                self.note(f"The {e[1]} is aboard the {e[2]}")
             elif k == "pop":
                 pic.boom(e[1], e[2])
                 self.sound("explosion", min(0.3, 300 / (300 + size(e[1]))), 1.5, self._pan(e[1]))
@@ -1724,6 +1737,10 @@ class Voyage(cosmos_menu.Pages):
         if out or sc.drones_out and c.drones:
             busy = sum(m.mode not in ("near", "home", "back") for m in out)
             lines.append((f"Drones {len(out)} out, {busy} at work", 12 * k, GREEN))
+        mine = [m for m in sc.movers.values() if m.craft]
+        if mine:
+            busy = sum(m.mode == "fight" for m in mine)
+            lines.append((f"{len(mine)} with you" + f", {busy} fighting" * bool(busy), 12 * k, GREEN))
         if s.stride or self.stride:
             lines.append(("Stride drive", 13 * k, BLUE))
         elif not s.assist:
@@ -1770,7 +1787,10 @@ class Voyage(cosmos_menu.Pages):
                     colour=(90, 200, 255))
             hud.text(dl, (w / 2, h * 0.60 - 12 * k), BLUE, "Scanning", 12 * k, centre=True)
         near = next((p for p in sc.near if (p.dock or p.kind == "town") and size(sc.rel(p.at)) < 60000), None)
-        if near is not None and not sc.combat and not s.stride and not sc.auto:
+        carrier = sc.lands_on()
+        if carrier is not None:
+            self.prompt(dl, f"{self.press('f', 'F', 'USE')}: go aboard the {carrier.name}", k)
+        elif near is not None and not sc.combat and not s.stride and not sc.auto:
             what = "land at" if near.kind == "town" else "be brought in to" if sc.asked == near.id else "ask to dock at"
             self.prompt(dl, f"{self.press('f', 'F', 'USE')}: {what} {near.name}", k)
 

@@ -1,6 +1,6 @@
 """Crews and marines for the ships of a procibattle.universe: people hired in harbours and towns, each with a name, a
-job, a level from 1 to 5, experience, and a wage. They learn by doing, are promoted by you (and paid more), and walk off if
-they aren't paid. A fighter has a seat for one; a dreadnought sails with hundreds. Standard library only.
+job, a level from 1 to 5, experience, and a wage. They learn by doing, are promoted by you (and paid more), and walk off
+if they aren't paid. A fighter has a seat for one; a dreadnought sails with hundreds. Standard library only.
 
     p = u.places[u.you.place]
     u.recruits(p)                          # who's looking for work here: Hands, with .name, .job, .level, .wage, .fee
@@ -178,13 +178,15 @@ class Crews:
 
     def dismiss(self, h, c):
         """Paid off, in a harbour."""
-        if not c.place or h not in c.crew:
+        if not c.place or h not in c.crew or c.hired:
             return False
         c.crew.remove(h)
         return True
 
     def move(self, h, a, b):
         """From one ship to another that's docked with her, if there's room."""
+        if a.hired or b.hired:
+            return False
         if h not in a.crew or a is b or not a.place or a.place != b.place or not self.berths(b, h.job):
             return False
         a.crew.remove(h)
@@ -212,7 +214,8 @@ class Crews:
 
     def risers(self, c=None):
         """Those who could be promoted, aboard one ship or all of them."""
-        return [h for o in ([c] if c else self.you.ships) for h in o.crew if h.ready]
+        return [h for o in ([c] if c else self.you.ships) if not o.hired
+                for h in o.crew if h.ready]
 
     def promote(self, h):
         """The next level, and its wage."""
@@ -224,7 +227,7 @@ class Crews:
 
     def payroll(self, c=None):
         """What a payday comes to, for one ship or all."""
-        return sum(h.wage for o in ([c] if c else self.you.ships) for h in o.crew)
+        return sum(h.wage for o in ([c] if c else self.you.ships) if not o.hired for h in o.crew)
 
     def _fought(self, kind):
         """A ship of a class is destroyed by you or yours: those who were there have learnt from it."""
@@ -258,7 +261,7 @@ class Crews:
     def _pay(self):
         paid = short = 0
         for c in self.you.ships:
-            for h in c.crew:
+            for h in c.crew if not c.hired else ():
                 due = h.wage * (1 + h.owed)
                 if due <= self.you.money:
                     self.you.money -= due
