@@ -23,7 +23,7 @@ Founders is what a Universe has of it, and Sites what a Scene has. Standard libr
 import math
 import random
 
-from . import deepspace as ds, holdings, workships
+from . import arcology, deepspace as ds, holdings, workships
 from .deepspace import add, size
 from .names import Names
 
@@ -31,11 +31,12 @@ BUILDER = "constructor"
 # tonnes of (construction, manufacture, energy), and seconds, with nobody aboard to help
 PLANS = {
     "outpost": (240, 120, 80, 150), "refinery": (520, 260, 160, 240), "factory": (640, 320, 320, 270),
-    "port": (900, 460, 220, 330), "yard": (1250, 700, 260, 400), "citadel": (2500, 1400, 500, 600)
+    "port": (900, 460, 220, 330), "yard": (1250, 700, 260, 400), "citadel": (2500, 1400, 500, 600),
+    "genome": arcology.PLAN
 }
 WORD = {
     "port": "Port", "yard": "Yards", "refinery": "Refinery", "outpost": "Station", "citadel": "Citadel",
-    "factory": "Works"
+    "factory": "Works", "genome": "Arcology"
 }
 REUSED = 0.4  # how much of a ruin will still do
 NEAR = 20000.0  # how close she stays to what she's building (m)
@@ -67,6 +68,8 @@ class Founders:
             return "She's docked"
         if kind is not None and kind not in PLANS and kind not in holdings.OUTWORKS:
             return "Nobody knows how"
+        if kind == arcology.KIND and not self.knows_genome():
+            return "Nobody but Genome Corp ever knew how"
         return self.no_room(c.system, kind, at or c.at)
 
     def no_room(self, system, kind=None, at=None):
@@ -219,7 +222,7 @@ class Founders:
         """A station's finished."""
         p.kind, p.was, p.built, p.hull = p.was, "", 1.0, 1.0
         self._fit_out(p)
-        if p.owner == "you":
+        if p.owner == "you" and p.kind not in holdings.OUTWORKS:
             for g in p.stock:
                 p.stock[g] = p.room[g] * 0.1 if g in ("energy", "food", "water") else 0.0
             self.note("built", p.kind)
@@ -278,7 +281,8 @@ class Founders:
         for kind in ("site", "ruin"):
             for s in mine:
                 for p in self.spots(s.id, kind):
-                    if p.id not in busy and (kind == "ruin" and p.was in PLANS or p.owner == a.faction):
+                    if p.id not in busy and (kind == "ruin" and p.was in PLANS and p.was != arcology.KIND or
+                                             p.owner == a.faction):
                         return p
         if not self.politics or a.faction == "you" or self.rng.random() > 0.25:  # (yours are built where you say)
             return None

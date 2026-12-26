@@ -9,7 +9,9 @@
     x, z = inn.move((x, z), (dx, dz), 0.35)                      # sliding along what's in the way
 
 ROOMS (kinds): hall, corridor, bridge, cockpit, engine, quarters, bar, shop, market, office, cargo, medbay, yard,
-workshop, guard, garden, bay (a floor only: something else draws it). `spots` say where people stand or sit and
+workshop, guard, garden, bay (a floor only: something else draws it); with a way in on any side: mall, park, lookout,
+muster (marines), lift, control; and home, which is empty (procibattle.homes furnishes it).
+`spots` say where people stand or sit and
 what's to be had there: Spot(kind, at, yaw, what), kinds: stand, sit, counter (someone behind one, serving
 `what`), console, bed.
 STYLES are hulls.STYLES' names.
@@ -43,11 +45,15 @@ KITS = {
     "patched": dict(wall=("paint", (0.50, 0.42, 0.33)), trim=("paint", (0.66, 0.58, 0.18)),
                     dark=("plating", (0.24, 0.20, 0.18)), floor=("tread", (0.36, 0.31, 0.27)),
                     seat=("cloth", (0.38, 0.20, 0.14)), light=(1.0, 0.82, 0.55)),
+    "genome": dict(wall=("paint", (0.70, 0.68, 0.65)), trim=("composite", (0.15, 0.15, 0.19)),
+                   dark=("composite", (0.09, 0.09, 0.11)), floor=("composite", (0.25, 0.25, 0.29)),
+                   seat=("cloth", (0.42, 0.11, 0.19)), light=(1.0, 0.93, 0.91)),
 }
 # how a pane of glass glows when it's one to see out by: a clear window, or a screen showing what's outside
 CLEAR, SCREEN = -1.0, -2.0
 ROOMS = ("hall", "corridor", "bridge", "cockpit", "engine", "quarters", "bar", "shop", "market", "office", "cargo",
-         "medbay", "yard", "workshop", "guard", "garden", "bay")
+         "medbay", "yard", "workshop", "guard", "garden", "bay", "mall", "park", "lookout", "muster", "lift", "control",
+         "home")
 GOODS = [(0.75, 0.30, 0.14), (0.20, 0.45, 0.55), (0.62, 0.58, 0.30), (0.30, 0.48, 0.26), (0.50, 0.26, 0.46),
          (0.70, 0.70, 0.72)]
 
@@ -239,7 +245,7 @@ class Interior:
                 p = (r.x0 + (i + 0.5) * w / lx, t, r.z0 + (j + 0.5) * d / lz)
                 a = (min(0.5, w * 0.2), 0.06, min(2.4, d / lz * 0.62)) if along else (min(2.4, w / lx * 0.62), 0.06,
                                                                                       min(0.5, d * 0.2))
-                if self.style in ("aumbrel", "grown", "cut"):
+                if self.style in ("aumbrel", "grown", "cut", "genome"):
                     big = min(1.1, w / lx * 0.3, d / lz * 0.3)
                     s.lathe([(big, 0), (big * 1.1, -0.05), (big * 0.96, -0.09), (big * 0.9, -0.04)], k["trim"],
                             6 if self.style == "cut" else 28,
@@ -339,7 +345,7 @@ class Interior:
             for i in range(n + 1):  # posts
                 if i % 2 == 0 or n < 3:
                     x = float(np.clip(a + i * cell, a + 0.08, b - 0.08))
-                    if self.style in ("aumbrel", "grown"):
+                    if self.style in ("aumbrel", "grown", "genome"):
                         y = np.linspace(0, h - 0.05, 9)
                         s.tube(np.stack([np.full(9, x), y, 0.06 + 0.35 * (y / h)**5], -1), 0.075, k["trim"], 10)
                     elif self.style == "cut":
@@ -825,7 +831,7 @@ class Interior:
                     s = Solid()
                     if self.style == "cut":
                         s.lathe([(0.55, 0), (0.75, r.high * 0.4), (0.4, r.high)], self.kit["trim"], 6, None, 5.0)
-                    elif self.style in ("aumbrel", "grown"):
+                    elif self.style in ("aumbrel", "grown", "genome"):
                         s.lathe([(0.55, 0), (0.30, r.high * 0.25), (0.26, r.high * 0.6), (0.7, r.high * 0.95),
                                  (1.0, r.high)], self.kit["wall"], 28, None, 60)
                     else:
@@ -904,6 +910,202 @@ class Interior:
                           yaw=float(rng.uniform(0, 360))))
             self.put(s, (x, r.y, r.middle[1]), 0, (bw / 2, d * 0.42))
         self.spot("stand", (r.middle[0], r.y, r.middle[1]), 90.0, "", r.name)
+
+    # -- those with a way in on any side: the middle of each wall is left free
+    def _corners(self, r, off):
+        """The four corners, `off` metres in from both walls: (x, z, the way to the middle: sx, sz)."""
+        return [((r.x0 if x < 0 else r.x1) - x * off, (r.z0 if z < 0 else r.z1) - z * off, -x, -z)
+                for x in (-1, 1) for z in (-1, 1)]
+
+    def _bench(self, long=2.2):
+        s = Solid()
+        s.box((long, 0.12, 0.55), self.kit["seat"], 0.04, (0, 0.44, 0))
+        s.boxes([(q * long * 0.37, 0.2, 0) for q in (-1, 1)], [(0.12, 0.4, 0.45)] * 2, self.kit["dark"], 0.02)
+        return s
+
+    def _mall(self, r):
+        """A shop in each corner, open to the middle, and somewhere to sit."""
+        k, rng = self.kit, self.rng
+        big = min(r.size) * 0.5 - 4.2
+        for i, (x, z, sx, sz) in enumerate(self._corners(r, big / 2 + 0.1)):
+            what = ("goods", "arms", "goods", "crafting")[i]
+            yaw = 90.0 * sx
+            c = GOODS[(i * 2 + int(rng.integers(2))) % 6]
+            s = Solid()  # +z: out towards the middle aisle
+            high = min(3.4, r.high - 0.5)
+            s.box((big, 0.30, big), k["trim"], 0.06, (0, high, 0))
+            s.box((big + 0.1, 0.62, 0.16), ("paint", c), 0.03, (0, high - 0.1, big / 2))
+            s.box((big * 0.86, 0.07, 0.03), ("lit", tuple(0.5 + 0.5 * v for v in c), 1.6), 0.01,
+                  (0, high - 0.1, big / 2 + 0.09))
+            s.boxes([(q * (big / 2 - 0.12), high / 2, big / 2 - 0.12) for q in (-1, 1)], [(0.24, high, 0.24)] * 2,
+                    k["dark"], 0.04)
+            for q in (-1, 1):  # its sides
+                s.box((0.14, high, big - 0.5), k["wall"], 0.03, (q * (big / 2 - 0.07), high / 2, -0.1))
+            s.merge(self._counter(big * 0.56, what), place((0, 0, big * 0.12)))
+            for q in (-0.27, 0.27):
+                s.merge(self._shelf(big * 0.46, 2.2), place((q * big, 0, -big / 2 + 0.4)))
+            for q in (-0.36, 0.36):  # and what's on show in front
+                s.box((big * 0.18, 0.5, 0.7), k["dark"], 0.04, (q * big, 0.25, big / 2 - 0.6))
+                b = rng.uniform(0.25, 0.45, 3)
+                s.box(b, ("paint", GOODS[int(rng.integers(6))]), 0.03, (q * big, 0.5 + b[1] / 2, big / 2 - 0.6))
+            self.put(s, (x, r.y, z), yaw)
+            m = place((x, r.y, z), yaw=yaw)
+            for (a, b), (w, d) in (((0, big * 0.12), (big * 0.28 + 0.05, 0.36)), ((0, -big / 2 + 0.4), (big / 2, 0.3)),
+                                   ((-big / 2 + 0.07, -0.1), (0.1, big / 2)), ((big / 2 - 0.07, -0.1), (0.1, big / 2)),
+                                   ((-big * 0.36, big / 2 - 0.6), (big * 0.09, 0.35)),
+                                   ((big * 0.36, big / 2 - 0.6), (big * 0.09, 0.35))):
+                p = m @ (a, 0, b, 1)
+                self.blocks.append((p[0] - d, p[2] - w, p[0] + d, p[2] + w))
+            p, q = m @ (0, 0, -big * 0.10, 1), m @ (0.6, 0, big * 0.42, 1)
+            self.spot("counter", p[:3], yaw, what, r.name)
+            self.spot("stand", q[:3], yaw + 180, "", r.name)
+            self.lamps.append((tuple((m @ (0, high - 0.4, 0, 1))[:3]), tuple(1.8 * v for v in k["light"]), big))
+        cx, cz = r.middle
+        self.put(self._plant(1.7), (cx, r.y, cz), 0, (0.7, 0.7))
+        for a in range(4):
+            t = math.radians(45 + 90 * a)
+            p = (cx + 2.6 * math.sin(t), r.y, cz + 2.6 * math.cos(t))
+            self.put(self._bench(), p, 45 + 90 * a, (0.75, 0.75))
+            self.spot("sit", p, 45 + 90 * a, "", r.name)
+
+    def _park(self, r):
+        """Beds in the corners, trees in them, a pond in the middle and paths between."""
+        from . import wild
+        rng = self.rng
+        big = min(r.size) * 0.5 - 3.4
+        green = self.style not in ("cut", "engine")
+        for x, z, sx, sz in self._corners(r, big / 2 + 0.3):
+            s = Solid()
+            s.box((big, 0.42, big), self.kit["wall"], 0.10, (0, 0.21, 0))
+            s.box((big - 0.5, 0.06, big - 0.5), ("rock", (0.20, 0.15, 0.10)), 0.01, (0, 0.42, 0))
+            for i in range(int(big * big * 0.55)):
+                kind = str(rng.choice(["fern", "fern", "bulb", "grass", "grass", "shroom"]))
+                hue = (float(rng.uniform(0.12, 0.30)), float(rng.uniform(0.34, 0.5)), 0.15) if green else \
+                    self.kit["trim"][1]
+                s.merge(wild.plant(kind, int(rng.integers(40)), (hue, (0.4, 0.3, 0.2)), float(rng.uniform(0.4, 1.1)),
+                                   0.5), place((*(rng.uniform(-0.44, 0.44, 1) * big), 0.44, float(
+                                       rng.uniform(-0.44, 0.44)) * big), yaw=float(rng.uniform(0, 360))))
+            for i in range(2):
+                p = (sx * big * (0.05 - 0.3 * i), 0.4, sz * big * (0.28 * i - 0.12))
+                s.merge(wild.plant("tree", int(rng.integers(40)), ((0.20, 0.42, 0.16), (0.32, 0.24, 0.17)),
+                                   min(5.5, r.high * float(rng.uniform(0.55, 0.75)))), place(p))
+            self.put(s, (x, r.y, z), 0, (big / 2, big / 2))
+        cx, cz = r.middle
+        s = Solid()
+        s.lathe([(1.9, 0), (1.9, 0.40), (1.75, 0.46), (1.6, 0.42), (1.55, 0.2), (0, 0.2)], self.kit["wall"], 48)
+        s.disc(1.58, ("glass", (0.12, 0.40, 0.45), 0.1), (0, 0.32, 0), sides=40)
+        self.put(s, (cx, r.y, cz), 0, (1.7, 1.7))
+        for i, (dx, dz) in enumerate(((0, 1), (1, 0), (0, -1), (-1, 0))):
+            q = r.size[1 if dz else 0] * 0.30
+            p = (cx + dx * q + dz * 2.5, r.y, cz + dz * q - dx * 2.5)
+            yaw = {(0, 1): -90.0, (1, 0): 0.0, (0, -1): 90.0, (-1, 0): 180.0}[dx, dz]
+            self.put(self._bench(1.9), p, yaw, (0.95, 0.3))
+            self.spot("sit", p, yaw, "", r.name)
+        self.spot("stand", (cx + 2.4, r.y, cz + 1.0), -90.0, "", r.name)
+
+    def _lookout(self, r):
+        """Glass, seats that face it, and the stars on a table."""
+        cx, cz = r.middle
+        s = Solid()
+        s.lathe([(0.9, 0), (0.7, 0.3), (0.72, 0.66), (1.05, 0.80), (1.05, 0.88), (0.96, 0.90), (0, 0.90)],
+                self.kit["trim"], 44)
+        s.disc(0.94, ("lit", (0.10, 0.22, 0.42), 0.9), (0, 0.905, 0), sides=40)
+        for i in range(26):
+            a, q = i * 2.399, 0.16 * math.sqrt(i + 1)
+            s.ball(0.02 + 0.012 * (i % 3), ("lit", ((1.0, 0.85, 0.6), (0.6, 0.8, 1.0), (1.0, 0.5, 0.6))[i % 3], 2.4),
+                   (math.sin(a) * q, 1.15 + 0.10 * math.sin(i * 1.7), math.cos(a) * q), 5, 8)
+        self.put(s, (cx, r.y, cz), 0, (0.95, 0.95))
+        for x, z, sx, sz in self._corners(r, 3.2):
+            for yaw, dx, dz in ((-90.0 * sx, -0.7 * sx, 0.6 * sz), (0.0 if sz < 0 else 180.0, 0.9 * sx, -0.7 * sz)):
+                p = (x + dx, r.y, z + dz)
+                self.put(self._bench(2.4), p, yaw, (1.2, 0.3))
+                self.spot("sit", p, yaw, "", r.name)
+            self.put(self._plant(1.0), (x - 1.7 * sx, r.y, z - 1.7 * sz), 0, (0.42, 0.42))
+
+    def _muster(self, r):
+        """Marines': bunks in two corners, arms in the third, a mat to train on in the last."""
+        k = self.kit
+        at = self._corners(r, 3.6)
+        for n, (x, z, sx, sz) in enumerate(at):
+            if n < 2:
+                for i in range(3):
+                    s = Solid()
+                    for b in (0.42, 1.55):
+                        s.box((2.1, 0.14, 0.95), k["wall"], 0.03, (0, b, 0))
+                        s.box((2.0, 0.13, 0.86), ("cloth", (0.24, 0.28, 0.24)), 0.05, (0, b + 0.13, 0))
+                        s.box((0.4, 0.12, 0.6), ("cloth", (0.8, 0.8, 0.76)), 0.05, (-0.75, b + 0.24, 0))
+                    s.boxes([(a, 1.15, b) for a in (-1.08, 1.08) for b in (-0.46, 0.46)], [(0.07, 2.3, 0.07)] * 4,
+                            k["dark"], 0.01)
+                    s.box((0.5, 0.45, 0.6), k["trim"], 0.03, (1.5, 0.225, 0))
+                    p = (x - sx * 2.0, r.y, z + sz * (i * 1.9 - 2.6))
+                    self.put(s, p, 0 if sx > 0 else 180, (1.8, 0.52))
+                    self.spot("bed", (p[0], p[1] + 0.62, p[2]), 90 if sx > 0 else 270, "", r.name)
+            elif n == 2:
+                s = Solid()
+                s.box((5.0, 1.7, 0.12), k["dark"], 0.03, (0, 1.35, 0))
+                for i in range(9):
+                    s.merge(tool("rifle" if i % 3 else "pistol", "aumbrel"),
+                            place(((i - 4) * 0.52, 1.0 + 0.55 * (i % 2), 0.16), pitch=-90))
+                self.put(s, (x, r.y, r.z0 + 0.3 if z < r.middle[1] else r.z1 - 0.3), 0 if sz > 0 else 180, (2.5, 0.2))
+                c = (x, r.y, z)
+                self.put(self._counter(3.0, "arms"), c, 0 if sz > 0 else 180, (1.55, 0.36))
+                self.spot("counter", (x, r.y, z - sz * 0.9), 0 if sz > 0 else 180, "arms", r.name)
+            else:
+                s = Solid()
+                s.box((5.4, 0.06, 5.4), ("cloth", (0.18, 0.26, 0.34)), 0.02, (0, 0.03, 0))
+                s.box((3.2, 0.065, 3.2), ("cloth", (0.45, 0.14, 0.16)), 0.02, (0, 0.034, 0))
+                self.put(s, (x, r.y, z), 0)
+                for q in (-1, 1):
+                    self.spot("stand", (x + q * 0.9, r.y, z), -90.0 * q, "", r.name)
+        cx, cz = r.middle
+        self.put(self._table(0.7), (cx, r.y, cz), 0, (0.7, 0.7))
+        for q in (-1, 1):
+            self.put(self._chair(), (cx, r.y, cz + q * 1.15), 90 + 90 * q)
+            self.spot("sit", (cx, r.y, cz + q * 1.15), 90 + 90 * q, "", r.name)
+
+    def _lift(self, r):
+        """A turbolift: a car behind glass, with a post beside it to say where to."""
+        k, s = self.kit, Solid()
+        cx, cz = r.middle
+        h = r.high - 0.1
+        rad = min(1.35, min(r.size) * 0.5 - 1.5)
+        s.lathe([(rad + 0.25, 0), (rad + 0.25, 0.05), (0, 0.05)], k["trim"], 40)
+        s.lathe([(rad + 0.02, 0.055), (rad + 0.12, 0.055)], ("lit", (1.0, 0.45, 0.60), 1.8), 40)
+        s.lathe([(rad + 0.25, h), (rad + 0.25, h - 0.5), (rad, h - 0.55), (0, h - 0.55)][::-1], k["trim"], 40)
+        s.disc(rad * 0.8, ("lit", k["light"], 1.8), (0, h - 0.56, 0), (0, -1, 0), 32)
+        for i in range(3):  # posts behind, and glass between them
+            a = math.radians(100 + 80 * i)
+            s.tube([(math.sin(a) * rad, 0, math.cos(a) * rad), (math.sin(a) * rad, h, math.cos(a) * rad)], 0.09,
+                   k["dark"], 12)
+        a = np.radians(np.linspace(100, 260, 17))
+        wall = np.stack([np.stack([np.sin(a) * rad, np.full(17, y), np.cos(a) * rad], -1) for y in (0.1, h - 0.5)])
+        s.grid(wall, ("glass", (0.25, 0.12, 0.16), 0.2))
+        s.grid(wall, ("glass", (0.25, 0.12, 0.16), 0.2), flip=True)
+        self.put(s, (cx, r.y, cz))
+        for a in range(110, 251, 20):
+            t = math.radians(a)
+            x, z = cx + math.sin(t) * rad, cz + math.cos(t) * rad
+            self.blocks.append((x - 0.12, z - 0.12, x + 0.12, z + 0.12))
+        s = Solid()
+        s.lathe([(0.20, 0), (0.13, 0.1), (0.10, 0.9), (0.16, 1.02), (0, 1.02)], k["dark"], 20)
+        s.box((0.42, 0.05, 0.32), k["trim"], 0.02, matrix=place((0, 1.08, 0), pitch=25))
+        s.box((0.34, 0.01, 0.24), ("lit", (1.0, 0.45, 0.60), 1.2), 0, matrix=place((0, 1.11, 0.0), pitch=25))
+        p = (cx + rad + 0.55, r.y, cz + rad * 0.9)
+        self.put(s, p, 0, (0.18, 0.18))
+        self.spot("console", (p[0], r.y, p[2] + 0.8), 180.0, "lift", r.name)
+
+    def _control(self, r):
+        """Where a machine's run from: r.name says what's to be had there."""
+        side = self._free(r)[0]
+        w = min(3.4, (r.size[0] if side in "ns" else r.size[1]) - 2.0)
+        self.put(self._console(w, 3), *self._against(r, side, 0.0, 0.75), (w / 2, 0.45))
+        (x, y, z), yaw = self._against(r, side, 0.0, 1.75)
+        self.put(self._chair(1.25), (x, y, z), yaw + 180, (0.32, 0.32))
+        self.spot("console", self._against(r, side, 0.22, 1.8)[0], yaw + 180, r.name.split(" ")[0], r.name)
+        self._chart(r, self._free(r)[1], min(3.0, r.size[1] * 0.5), 1.1)
+
+    def _home(self, r):
+        """Nothing: whoever lives there sees to it."""
 
 
 def tool(kind="tool", style="league"):

@@ -57,6 +57,10 @@ BADGES = awards.Awards("saltstar_meridian", [
     awards.Award("raise", "Site Foreman", "Put up a building with a builder", icon="torch"),
     awards.Award("clue", "It Says Here", "Learn what Genome Corp left behind", icon="scroll"),
     awards.Award("genome", "Nobody Made Another", "Find what Genome Corp lost", icon="shield"),
+    awards.Award("karyon", "Somebody Left the Lights Off", "Come on the station Genome Corp lost", icon="quest"),
+    awards.Award("module", "Room to Grow", "Build ten modules onto a Genome station", icon="torch", goal=10),
+    awards.Award("home", "Make Yourself at Home", "Put something of your own in your apartment", icon="favourite"),
+    awards.Award("leapt", "Taking the House", "Take a whole station to another system", icon="up"),
     awards.Award("rebuilt", "Good as New, Nearly", "Bring a wreck back to life in a salvager's dock", icon="torch"),
     awards.Award("bribe", "It Fell Off", "Talk the police out of a pirate's ship", icon="chest"),
     awards.Award("drive", "Off the Road", "Drive the car that came from space", icon="luck"),
@@ -91,7 +95,7 @@ class Game(cosmos_game.Voyage):
             self.counts = self.u.you.more.setdefault("counts", {})
             self.counts[what] = self.counts.get(what, 0) + 1
             BADGES.best(COUNTED[what], self.counts[what])
-        elif what in ("systems", "ship", "money", "crew"):
+        elif what in ("systems", "ship", "money", "crew", "module"):
             BADGES.best(what, n)
         elif what in BADGES.by_id:
             BADGES.unlock(what)

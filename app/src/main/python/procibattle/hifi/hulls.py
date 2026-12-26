@@ -137,7 +137,8 @@ class Ship:
         """Plates over a hull, and what's on them."""
         k, rng = self.look, self.rng
         big = cell * k["plates"]
-        looks = [(0.80, self.of(main)), (0.13, self.of(second)), (0.03, self.of("dark")), (0.04, self.of("metal"))]
+        mix = k.get("mix", 0.13)
+        looks = [(0.93 - mix, self.of(main)), (mix, self.of(second)), (0.03, self.of("dark")), (0.04, self.of("metal"))]
         if self.style == "patched":
             looks = [(0.34, self.of("main")), (0.22, self.of("second")), (0.12, ("paint", (0.36, 0.38, 0.40))),
                      (0.10, ("paint", (0.50, 0.42, 0.20))), (0.12, self.of("metal")), (0.10, self.of("dark",

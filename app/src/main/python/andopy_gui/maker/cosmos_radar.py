@@ -1,6 +1,6 @@
 """The radar of a ship in a space game, and the boxes round what it sees: red for foes, yellow allies, blue neutral
-ships, green your own and white for everything that's only a thing. What's out of view is marked at the edge of the screen it's
-nearest to, and arrows round the middle point to your target and to where you're going.
+ships, green your own and white for everything that's only a thing. What's out of view is marked at the edge of
+the screen it's nearest to, and arrows round the middle point to your target and to where you're going.
 
 Scope is a part of cosmos_game.Voyage. What's seen, and whose side it's on, are procibattle.radar's."""
 import math

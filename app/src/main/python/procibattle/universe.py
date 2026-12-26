@@ -31,8 +31,8 @@ import random
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 
-from . import (bailing, boarding, colossus, crew, deepspace as ds, designing, fleets, founding, genome, genomeships,
-               holdings, mechs, prototypes, realm, strongholds, workships)
+from . import (arcology, bailing, boarding, colossus, crew, deepspace as ds, designing, fleets, founding, genome,
+               genomeships, holdings, mechs, prototypes, realm, strongholds, workships)
 from .names import Names
 
 # what's bought and sold: name, usual price a tonne, and what sort of thing it is
@@ -171,7 +171,7 @@ CLIMATE = {
 }
 
 KINDS = (*AIR, "gas_giant", "ice_giant")  # of worlds
-STATIONS = ("port", "outpost", "refinery", "yard", "citadel", "factory")
+STATIONS = ("port", "outpost", "refinery", "yard", "citadel", "factory", "genome")
 BELTS = ("ore", "copper", "nickel", "silica", "ice", "rock")
 MOST_SYSTEMS, MOST_WORLDS, MOST_STATIONS, MOST_TOWNS, MOST_MOONS = 40, 7, 8, 5, 3
 # what a universe may be told of how it begins. A system, world or station by hand has these, and whatever is None or
@@ -375,6 +375,8 @@ class Place:
     @property
     def looks(self):
         """How it's built (hifi.hulls.STYLES)."""
+        if arcology.KIND in (self.kind, self.was):
+            return arcology.STYLE
         return self.style or FACTIONS.get(self.owner, FACTIONS["league"])["style"]
 
     @property
@@ -582,7 +584,7 @@ class You:
 
 class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                designing.Designers, prototypes.Provers, realm.Realms, holdings.Holdings, mechs.Machines,
-               genomeships.Lineage, workships.Workers, strongholds.Founded):
+               genomeships.Lineage, workships.Workers, strongholds.Founded, arcology.Arcologies):
     """See the module doc. size: how many systems."""
     _watched = 0.0
 
@@ -889,7 +891,9 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                                                                                                   0.3))), moon=moon)
 
     def _place(self, s, kind, name, at, owner, body, **more):
-        i = f"{s.id}.{len(s.places)}"
+        n = len(s.places)
+        while (i := f"{s.id}.{n}") in self.places:  # (one may have gone, or come from elsewhere)
+            n += 1
         self.places[i] = Place(i, name, kind, s.id, tuple(at), owner, body, seed=self.rng.randrange(1, 9999), **more)
         s.places.append(i)
         return self.places[i]
@@ -902,12 +906,18 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
             "refinery": ["refinery", "smelter", "purifier", "line_energy"],
             "port": ["foundry", "fab", "lab", "kitchen", "atelier"], "yard": ["press", "foundry", "press"],
             "citadel": ["armoury", "press"], "factory": list(LINES),
-            "town": ["farm", "farm", "kitchen", "lab", "atelier", "foundry", "fab"]
+            "genome": ["line_construction"], "town": ["farm", "farm", "kitchen", "lab", "atelier", "foundry", "fab"]
         }.get(p.kind)
         if kinds is None:
             return
-        n = {"outpost": 1, "refinery": 2, "port": 2, "yard": 2, "citadel": 2, "factory": 3, "town": p.size}[p.kind]
-        if not p.works:
+        if p.kind == arcology.KIND:
+            if p.owner != "you" and not p.has.get("modules"):
+                p.has["modules"] = arcology.some_modules(p.seed)
+            self._arc_opens(p)
+            self._lines_there(p)
+        n = {"genome": 1, "outpost": 1, "refinery": 2, "port": 2, "yard": 2, "citadel": 2, "factory": 3,
+             "town": p.size}[p.kind]
+        if not p.works and p.kind != arcology.KIND:
             p.works = [[k, r.uniform(0, 40), ""] for k in r.sample(kinds, min(n, len(kinds)))]
         if p.kind == "town" and not any(w[0] == "farm" for w in p.works):
             p.works[0][0] = "farm"
@@ -918,13 +928,15 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
     def _stores(self, p):
         big = {"outpost": 260, "refinery": 520, "port": 700, "yard": 700,
                "citadel": 900, "factory": 900}.get(p.kind, 160 + 150 * p.size)
+        if p.kind == arcology.KIND:
+            big = 900 + 500 * self.has_module(p, "stores")
         keep = {}
         for k, _, _ in p.works:
             for g in (*WORKS[k][0], *WORKS[k][1]):
                 keep[g] = big
         for g in EATS:
             keep.setdefault(g, big * 0.5)
-        if p.kind in ("yard", "citadel"):
+        if p.kind in ("yard", "citadel", "genome"):
             for g in FITS_OUT:
                 keep.setdefault(g, big * (2.2 if g in ("construction", "manufacture") else 0.6))
         if p.kind in ("port", "town"):
@@ -937,7 +949,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         takes = {g for k, _, _ in p.works for g in WORKS[k][0]}
         gives = {g for k, _, _ in p.works for g in WORKS[k][1]}
         p.wants = sorted((takes | set(EATS)
-                          | (set(FITS_OUT) if p.kind in ("yard", "citadel") else set())) - gives)
+                          | (set(FITS_OUT) if p.kind in ("yard", "citadel", "genome") else set())) - gives)
         for g, v in keep.items():
             fine = {"raw": 1.4, "made": 1.0, "fine": 0.5, "found": 0.3}[GOODS[g][2]]
             p.room[g] = round(v * fine)
@@ -1108,6 +1120,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                 self._holdings_step(self._watched)
                 self._docks_step(self._watched)
                 self._strongholds_step(self._watched)
+                self._arcology_step(self._watched)
                 self._regrow()
                 self._watched = 0.0
             for j in [j for j in self.you.jobs if j.get("until") and self.time > j["until"]]:
@@ -1122,7 +1135,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                 if any(p.stock.get(g, 0) < n
                        for g, n in takes.items()) or all(p.stock.get(g, 0) >= p.room[g] for g in gives):
                     continue
-                w[1] += dt * min(1.0, 0.5 + 0.6 * p.hull)
+                w[1] += dt * min(1.0, 0.5 + 0.6 * p.hull) * arcology.quality(p)
                 while w[1] >= long and all(p.stock.get(g, 0) >= n for g, n in takes.items()):
                     w[1] -= long
                     gain = sum(n * p.price(g) for g, n in gives.items()) - sum(n * p.price(g) for g, n in takes.items())
@@ -1201,8 +1214,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
             elif self._workers(s, jobs, at):
                 pass
             elif capital and jobs.count("fleet") < most:
-                yard = next((p for p in marks if p.kind == "yard"), marks[0])
-                if s.owner == "you" and (yard.kind != "yard" or self.you.money < realm.FLEET):
+                yard = next((p for p in marks if self.is_yard(p)), marks[0])
+                if s.owner == "you" and (not self.is_yard(yard) or self.you.money < realm.FLEET):
                     pass
                 elif yard.stock.get("plates", 0) > 30 and yard.stock.get("arms", 0) > 12:
                     if s.owner == "you":
@@ -1372,7 +1385,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
             near = self.rng.sample(near, 14)
         for g in p.room:
             have = p.stock[g] - (0.25 * p.room[g] if g in p.wants else 0.0)
-            if have < 2 or g in strongholds.COST and strongholds.is_one(p):  # (it builds with those)
+            if have < 2 or g in arcology.PLAN_OF and p.owner == "you" and (
+                    strongholds.is_one(p) or p.kind == arcology.KIND):  # (it builds with those)
                 continue
             for q in near:
                 if g not in q.room:
@@ -1509,11 +1523,11 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
             if p.dock or p.kind == "town":  # the place's own guns
                 for b in who:
                     if self.hostile(p.owner, "you" if b.own else b.faction) and p.hull > 0.3:
-                        b.hull -= dt * (6.0 if p.kind != "citadel" else 60.0) / max(
+                        b.hull -= dt * (6.0 if p.kind != "citadel" else 60.0) * self.battery(p) / max(
                             0.3,
                             b.strength() / max(0.05, b.hull)) / 240.0
                         b.plan["hit"] = p.owner
-                        p.hull = max(0.2, p.hull - dt * b.strength() / 60000.0)
+                        p.hull = max(0.2, p.hull - dt * b.strength() / 60000.0 * self.shot_at(p))
                         self.fought(p, dt / 1500.0)
                 if p.dock and p.hull <= 0.3:
                     self._shelled(p, who, dt)

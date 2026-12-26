@@ -235,7 +235,7 @@ class Toil:
         kind = m.rack[W.CELL][0]
         big(f"The {m.name}")
         imgui.text_wrapped(f"One of her four clamps has a pirate's {ds.called(kind)} in it, shot about but in one "
-                           "piece. It'll be broken up when she gets in. Her captain might be talked round. Or might not: "
+                           "piece. It'll be broken up when she gets in. Her captain might be talked round. Or not: "
                            "offering is a crime, if it isn't taken.")
         for i, (share, words) in enumerate(OFFERS):
             if imgui.radio_button(f"{words}: {credits(sc.bribe_price(m, share))}###offer{i}", self.share == i):

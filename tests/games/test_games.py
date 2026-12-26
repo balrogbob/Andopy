@@ -11095,6 +11095,147 @@ def test_endless_sea_working_ships():
         check(f"endless sea: work {name} drawn", a.std() > 6.0, a.std())
 
 
+def test_endless_sea_genome_station():
+    """Upon the Endless Sea: Genome Corp's station: built onto, walked about in, furnished, and taken elsewhere."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import arcology, deepspace as ds, homes
+        from procibattle.hifi import arcology as looks
+        game = g["game"]
+        yield
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        u, sc = game.u, game.sc
+        for s in u.systems:
+            s.danger, s.seen = 0.0, True
+        s = u.system
+        p = u._place(s, "site", "Karyon", u._berth_for(s), "you", 0, was="genome", built=0.0)
+        u.raise_site(p, {k: 9e9 for k in arcology.PLAN_OF}, 1e5)
+
+        def build(*m):
+            p.stock.update({k: p.room[k] for k in arcology.PLAN_OF})
+            got = game.raise_there(p, *m)
+            if got is not None:
+                p.has["modules"][-1][6] = 0.0
+            return got is not None
+        seen["built"] = [build(*m) for m in (
+            ("concourse", (3, 0, 0)), ("turbolift", (4, 0, 0)), ("turbolift", (4, 1, 0)), ("gallery", (4, 1, -1)),
+            ("turret", (3, 0, 1), 2), ("factory", (5, 0, 0), 3, 2), ("drive", (-3, 0, 0), 1), ("turret", (9, 9, 9)))]
+        u._lines_there(p)
+        u._stores(p)
+        for kind in ("frigate", "corvette", "scout"):
+            o = u._craft(kind, "league", kind)
+            o.system, o.place = p.system, p.id
+        # from outside, with one still going up
+        p.stock.update({k: p.room[k] for k in arcology.PLAN_OF})
+        game.raise_there(p, "garden", (3, 0, -1))
+        game._leave()
+        q = ds.add(p.at, ds.qturn(sc.turned(p), (420.0, 240.0, 420.0)))
+        sc.enter(u.you.system, at=q)
+        sc.ship.q = ds.facing(ds.unit(ds.sub(p.at, q)), (0.0, 1.0, 0.0))
+        sc.ship.vel, game.view = (0.0, 0.0, 0.0), "cockpit"
+        yield from _made(game, 900)
+        yield "genome_station"
+        seen["solid"] = game._solid(p, arcology.middle_of((5, 0, 0))), game._solid(p, (0.0, 0.0, 900.0))
+        game.open("Station")
+        game._arc_state().update(kind="turret")
+        yield
+        free = game._arc_places(p, "turret", 0)
+        game._arc_state()["at"] = next(iter(free))
+        yield
+        yield "genome_page"
+        seen["free"] = len(free) > 3 and all(not u.fits_there(p, "turret", c, t[0]) for c, t in free.items())
+        game._arc_state()["at"] = (3, 0, 1)
+        yield
+        game.shut()
+        # inside
+        u.you.place = u.ship.place = p.id
+        sc.enter(u.you.system)
+        sc.docked, game.parked, game.mode = p.id, True, "fly"
+        for _ in range(3000):
+            if game._out():
+                break
+            time.sleep(0.01)
+            yield
+        seen["deck"] = game.mode, game.arc_level, game.near
+        rooms = looks.home_rooms()
+        d = game.deck
+        d.at, d.yaw, d.pitch = (rooms[0][0] + 5.0, rooms[0][3] - 6.0), math.pi, -0.55
+        game.view = "eyes"
+        yield
+        yield
+        seen["home"], n = game.near, len(p.has["home"]["things"])
+        money = u.you.money = 50000.0
+        game.open("Home")
+        yield
+        yield
+        game.carry("tree", 3)
+        yield from _made(game, 900)
+        yield "genome_home"
+        seen["put"] = game.put_down(), len(p.has["home"]["things"]) - n, money - u.you.money
+        x, z = p.has["home"]["things"][-1][1:3]
+        yield
+        seen["way"] = d.inn.floor(x, z, 0.3) is None and homes.price("tree")
+        lift = next(s for s in d.spots if s.what == "lift" and s.room == "lift")
+        d.at, d.yaw = lift.at, math.radians(lift.yaw)
+        yield
+        yield
+        seen["lift"] = game._arc_words(game.near)
+        game.open("Lift")
+        yield
+        game.shut()
+        game.ride((4, 1, 0))
+        for _ in range(3000):
+            if game.arc_level == 1:
+                break
+            time.sleep(0.01)
+            yield
+        seen["up"] = game.arc_level, {r.kind for r in game.deck.inn.rooms}
+        yield from _made(game, 900)
+        yield "genome_up"
+        # finished while you're there: there's a garden now
+        game.ride((0, 0, 0))
+        for _ in range(3000):
+            if game.arc_level == 0 and game.then is None:
+                break
+            time.sleep(0.01)
+            yield
+        p.has["modules"][-1][6] = 0.0
+        for _ in range(3000):
+            if any(r.kind == "park" for r in game.deck.inn.rooms):
+                break
+            time.sleep(0.01)
+            yield
+        seen["grown"] = any(r.kind == "park" for r in game.deck.inn.rooms)
+        to = next(q.id for q in u.systems if not u.may_leap(p, q.id) or q.id != p.system)
+        p.stock["energy"] = 900.0
+        seen["leap"] = u.may_leap(p, to), u.leap(p, to)
+        for _ in range(500):
+            game.frame_begin(0.1)
+            if p.system == to:
+                break
+        for _ in range(4):
+            yield
+        seen["there"] = u.you.system == to and p.system == to and game.mode == "deck" and sc.docked == p.id
+        again = type(u).from_dict(json.loads(json.dumps(u.to_dict())))
+        seen["kept"] = again.places[p.id].has["home"] == p.has["home"] and \
+            again.modules(again.places[p.id]) == u.modules(p)
+        yield from _made(game, 900)
+    _pictures("upon_the_endless_sea.py", play, "endless_sea", 20000, size=(640, 360))
+    check("endless sea: a Genome station is built onto", seen["built"] == [True] * 7 + [False], seen)
+    check("endless sea: its modules are solid, and the page knows where more could go", seen["solid"] == (True, False) and
+          seen["free"], seen)
+    check("endless sea: one walks out into it", seen["deck"][0] == "deck", seen)
+    check("endless sea: the apartment's furnished", seen["home"] == "home" and seen["put"] == (True, 1, 320) and
+          seen["way"] == 320, seen)
+    check("endless sea: its turbolifts go to other decks", seen["lift"] == "take the turbolift" and
+          seen["up"] == (1, {"lift", "corridor", "lookout"}), seen)
+    check("endless sea: a deck grows while you're on it", seen["grown"], seen)
+    check("endless sea: the whole station goes to another system", seen["leap"] == ("", True) and seen["there"], seen)
+    check("endless sea: and it's all in the save", seen["kept"], seen)
+
+
 def test_endless_sea_base_of_a_colossus():
     """Upon the Endless Sea: a colossus that fell is made into a base, which builds, and has docks for your ships."""
     seen = {}

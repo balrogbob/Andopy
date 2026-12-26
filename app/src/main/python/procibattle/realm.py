@@ -343,6 +343,8 @@ class Realms:
 
     def _taken_back(self, p, f):
         """A station you'd taken is theirs again, unless there are marines to say no."""
+        if self._repelled(p, f):
+            return None
         guard = [h for h in self.you.more.get("posted", {}).get(p.id, ()) if h["job"] == "marine"]
         if guard:
             fell = sorted(guard, key=lambda h: h["level"])[:max(1, len(guard) // 3)]

@@ -6,6 +6,7 @@ The rules are procibattle.holdings'."""
 import math
 
 from andopy_gui import imgui
+from andopy_gui.maker.cosmos_draft import slip_words
 from procibattle import crew as C
 from procibattle import deepspace as ds
 from procibattle import fleets as FL
@@ -371,12 +372,15 @@ class Assets:
             some = sorted(p.stock.items(), key=lambda e: -e[1])
             words = ", ".join(f"{GOODS[g][0].lower()} {n:.0f} t" for g, n in some[:8] if n >= 1)
             imgui.text_wrapped(f"In store: {words or 'nothing'}")
-        if p.kind == "factory":
+        if u.most_lines(p):
             if imgui.collapsing_header("What it makes", imgui.TreeNodeFlags_.default_open):
                 self._lines_of(p)
         elif p.works:
             imgui.text_wrapped("Works: " + ", ".join(work_name(w[0]).lower() for w in p.works))
-        if p.kind == "yard" and imgui.collapsing_header("Ships", imgui.TreeNodeFlags_.default_open):
+        if p.kind == "genome" and imgui.button("Its modules, docks and yard", (-1, 32)):
+            self._arc_state()["id"] = p.id
+            self.tab = "Station"
+        if u.is_yard(p) and imgui.collapsing_header("Ships", imgui.TreeNodeFlags_.default_open):
             self._yard_of(p)
         if strongholds.is_one(p):
             self._base_works(p)
@@ -395,7 +399,7 @@ class Assets:
             else:
                 x = 0.0
             x += w
-            imgui.begin_disabled(g not in now and len(now) >= 4 or now == [g])
+            imgui.begin_disabled(g not in now and len(now) >= self.u.most_lines(p) or now == [g])
             hit, on = imgui.checkbox(name, g in now)
             imgui.end_disabled()
             if hit and self.u.set_lines(p, [*now, g] if on else [q for q in now if q != g]):
@@ -405,8 +409,8 @@ class Assets:
         """What a yard's at, and what it could begin."""
         u = self.u
         for n, (what, kind, _, left, whole, _) in enumerate(p.slips):
-            doing = "Taking apart" if what == "study" else "Building"
-            imgui.text(f"{doing} a {ds.called(kind)}" + (f": {left / 60:.1f} minutes" if n == 0 else ", next"))
+            words = slip_words(what, kind)
+            imgui.text(words[0].upper() + words[1:] + (f": {left / 60:.1f} minutes" if n == 0 else ", next"))
             if n == 0:
                 imgui.progress_bar(1.0 - left / max(whole, 1e-6), (-1, 6), "")
         for i, d in enumerate(u.you.designs):
@@ -428,7 +432,10 @@ class Assets:
         """A station or an outwork, anywhere you've been."""
         u, g = self.u, self.plans
         kinds = {k: v[5] for k, v in H.OUTWORKS.items()}
-        kinds.update({k: k.capitalize() if k != "yard" else "Shipyard" for k in F.PLANS})
+        kinds.update({k: k.capitalize() if k != "yard" else "Shipyard" for k in F.PLANS
+                      if k != "genome"})
+        if u.knows_genome():
+            kinds["genome"] = "Genome station"
         g["what"] = kind = pick("What", g["what"], kinds)
         imgui.push_item_width(imgui.get_content_region_avail()[0] * 0.45)
         small = kind in H.OUTWORKS

@@ -759,9 +759,9 @@ class Drivers:
         elif L.dropping:
             self.prompt(dl, "Steer for where you'd like to come down", k, DIM)
         elif L.on and L.speed < 1.0 and L.calm > 6:
-            self.prompt(dl, f"{self.press('e', 'E', 'USE')}: climb out" + (
-                f"      {self.press('b', 'B', 'BUILD')}: what to build" if q["kind"] == "builder" else f"      {self.press('b', 'B', 'BUILD')}: make a base of it"
-                if q["kind"] == "colossus" else ""), k, DIM)
+            more = {"builder": "what to build", "colossus": "make a base of it"}.get(q["kind"])
+            self.prompt(dl, f"{self.press('e', 'E', 'USE')}: climb out" +
+                        (f"      {self.press('b', 'B', 'BUILD')}: {more}" if more else ""), k, DIM)
 
     def _hud_overhead(self, dl, f, k):
         """The ships that are up there, for something that can reach them."""
@@ -922,6 +922,7 @@ class Drivers:
                 imgui.text_disabled("Her shells don't know you from anybody else.")
         self._page_giants()
         self._armour_line()
+        self.page_karyon()
         told = u.vault_lines()
         lost = [q for q in u.strays() if u.stray_known(q[4])]
         if told or lost:

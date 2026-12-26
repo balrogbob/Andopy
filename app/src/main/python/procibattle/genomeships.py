@@ -22,7 +22,7 @@ import random
 from functools import lru_cache
 
 from . import deepspace as ds
-from . import genome, spacecar
+from . import arcology, genome, spacecar
 
 add, sub, mul, dot, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.unit, ds.size
 ZERO = (0.0, 0.0, 0.0)
@@ -124,7 +124,7 @@ class Lineage:
         """[kind, system, body, x, y, z, how much you've been told] of each; kind "": it's been found."""
         more = self.you.more
         got = more.get("strays")
-        if got is None or len(got) <= FEW:  # (none yet, or a save from before there was a car)
+        if got is None or len(got) <= FEW + 1:  # (none yet, or a save from before there was a car, or a station)
             old, got = got or [], []
             r = random.Random(f"genome-ships-{self.seed}")
             v = self.vault_at()
@@ -132,7 +132,7 @@ class Lineage:
             far = [i for i in some if i and self.systems[i].danger > 0.2 and (v is None or i != v[1])]
             far = far or some[1:] or some
             r.shuffle(far)
-            for i, k in enumerate((*r.sample(KINDS, FEW), CAR) if far else ()):
+            for i, k in enumerate((*r.sample(KINDS, FEW), CAR, arcology.KIND) if far else ()):
                 s = self.systems[far[i % len(far)]]
                 n = r.randrange(len(s.bodies))
                 way = unit((r.uniform(-1, 1), r.uniform(-0.7, 0.7), r.uniform(-1, 1)))
@@ -164,6 +164,11 @@ class Lineage:
                     "the stars",
                     f"Its owner drove it to {s.name}, got out to look at the view, and was never seen again",
                     f"It's still up there, a long way out from {s.bodies[b]['name']}, with its lights off",
+                    f"Just where it drifts, near {s.bodies[b]['name']}: it's marked for you now"][:n]
+        if k == arcology.KIND:
+            return ["Genome Corp lived aboard its own station. When people came to ask questions, it left",
+                    f"It stopped in {s.name}, and it has never answered a call since",
+                    f"It's a long way out from {s.bodies[b]['name']}: whole, dark, and big enough to live in",
                     f"Just where it drifts, near {s.bodies[b]['name']}: it's marked for you now"][:n]
         a = "an" if what[0] in "aeiou" else "a"
         return [f"Genome Corp built {a} {what} of its own. It was never sold, and it was never scrapped",
@@ -287,6 +292,16 @@ class Suits:
         if got is None:
             return
         kind, r = got[0], random.Random(f.seed)
+        if kind == arcology.KIND:
+            p = self.u._come_on_it(got[1], got[2], f.at)
+            for n, k in enumerate(GUARDS["L"]):
+                off = unit((r.uniform(-1, 1), r.uniform(-0.5, 0.5), r.uniform(-1, 1)))
+                g = self._mover(k, "reavers", self.space.move(f.at, mul(off, 1500.0 + 200.0 * n)), mul(off, -1), "Warden",
+                                mode="fight", quarry=0, angry=True)
+                g.style, g.nerve = "engine", True
+            self.near = sorted(self.u.spots(), key=lambda q: math.dist(q.at, self.ship.at))[:4]
+            self.events.append(("karyon", p.id))
+            return
         m = self._empty(kind, "league", f.at, 1.0, style=STYLE)
         m.empty = 1.0e9
         m.ship.q = ds.qabout(unit((r.uniform(-1, 1), 1.0, r.uniform(-1, 1))), r.uniform(0, 6))

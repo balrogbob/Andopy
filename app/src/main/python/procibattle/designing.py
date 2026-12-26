@@ -20,7 +20,7 @@ money and time. Each level of most of TECHS is worth a third of a fitting's step
 import functools
 
 
-from . import deepspace as ds, genome
+from . import arcology, deepspace as ds, genome
 
 # name: (what it's called, the least, the most, what's usual, the group it's in, what the ends of it are)
 PARTS = {
@@ -229,9 +229,14 @@ class Designers:
         return True
 
     # ------------------------------------------------------------------ yards of your own
-    def _yard(self, p):
-        if p is None or p.kind != "yard" or p.owner != "you":
-            return "That takes a yard of your own"
+    def is_yard(self, p, what="build"):
+        """Whether ships are built there; what: "study", taken apart."""
+        return p.kind == "yard" or self.has_module(p, "yard") > 0 or \
+            what == "study" and self.has_module(p, "skunkworks") > 0
+
+    def _yard(self, p, what="build"):
+        if p is None or not self.is_yard(p, what) or p.owner != "you":
+            return "That takes a yard of your own" + (", or skunkworks" if what == "study" else "")
         return "The yard has all it can do" if len(p.slips) >= QUEUE else ""
 
     def to_build(self, kind):
@@ -263,7 +268,7 @@ class Designers:
         """Why a ship can't be taken apart to see how she's made, or ""."""
         if not c.yours or c.agent or c.kind in ("suit", "boarding pod"):
             return "She isn't yours to take apart"
-        if why := self._yard(self.places.get(c.place)):
+        if why := self._yard(self.places.get(c.place), "study"):
             return why
         if c.id == self.you.ship:
             return "You came in her"
@@ -305,6 +310,14 @@ class Designers:
                 return
             p.slips.pop(0)
             what, kind, style = job[:3]
+            if kind == arcology.KIND:
+                self._unravelled(p)
+                continue
+            if what == "spy":  # (procibattle.arcology)
+                self._learn(kind, style)
+                self.you.lore += LEARNT[ds.spec_of(kind)["size"]] * 0.5
+                self.say(f"The drones are back at {p.name}. You know how to build a {ds.called(kind)} now.")
+                continue
             if what == "vehicle":  # (procibattle.strongholds)
                 self._rolls_out(p, kind, style)
             elif what == "study":

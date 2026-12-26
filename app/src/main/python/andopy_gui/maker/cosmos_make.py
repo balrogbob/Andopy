@@ -100,6 +100,8 @@ def build(key):
         return stations.ruin(*a)
     if what == "site":  # (and how far on it is: 0 to 4)
         return stations.site(*a)
+    if what.startswith("arc ") or what in ("arc", "furniture"):
+        return arc(what, a)
     if what == "house":
         b = habitat.make(*a)
         b.inside()
@@ -122,6 +124,23 @@ def build(key):
     if what == "tool":
         return rooms.tool(*a)
     return afield.make(*a)  # ("afield", kind, style, seed)
+
+
+def arc(what, a):
+    """What there is of Genome Corp's station, besides its core (procibattle.hifi.arcology)."""
+    from procibattle.hifi import arcology, furnish, hulls, stations
+    if what == "arc":  # a module: its kind, look and detail
+        return arcology.module(*a[:2], 0, a[2])
+    if what == "arc joint":  # (which, and how long)
+        return arcology.joint(*a)
+    if what == "arc deck":  # (the station's seed, which deck, what's on it, the apartment's walls and floor)
+        seed, level, rows, (wall, floor) = a
+        return arcology.deck(seed, 1.0, level, rows, {"wall": wall, "floor": floor, "things": []})
+    if what == "furniture":  # (kind and colour)
+        return furnish.make(*a)
+    kind, look, stage = a  # a module that's being built, or a ship in the yard: how far on it is, 0 to 4
+    s = arcology.module(kind, look, 0, 0.5) if what == "arc site" else hulls.make(kind, look, 0, 0.5)
+    return stations.part(s, (0.04, 0.16, 0.34, 0.56, 0.80)[stage], 0, True)
 
 
 def path(key, folder):

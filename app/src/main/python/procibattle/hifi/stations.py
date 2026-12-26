@@ -23,7 +23,8 @@ from .rooms import Interior
 KINDS = {
     "outpost": (260.0, (84.0, 26.0, 70.0), 6.0), "refinery": (720.0, (110.0, 34.0, 90.0), 10.0),
     "port": (900.0, (190.0, 52.0, 120.0), 13.0), "yard": (1400.0, (170.0, 48.0, 110.0), 16.0),
-    "citadel": (2200.0, (230.0, 64.0, 140.0), 24.0), "factory": (1000.0, (150.0, 44.0, 110.0), 13.0)
+    "citadel": (2200.0, (230.0, 64.0, 140.0), 24.0), "factory": (1000.0, (150.0, 44.0, 110.0), 13.0),
+    "genome": (600.0, (120.0, 44.0, 110.0), 6.0)  # (hifi.arcology builds it, in its own way whatever the style)
 }
 GATE = 6.0, 4.6
 
@@ -162,7 +163,8 @@ def _all_round(s, f, cell, w, ranges=None, mirror=True, bits=1.0, main="main", s
     from .geo import skin
     rng = s.rng
     big = cell * s.look["plates"]
-    looks = [(0.90, s.of(main)), (0.07, s.of(second)), (0.03, s.of("metal"))]
+    mix = s.look.get("mix", 0.07)
+    looks = [(0.97 - mix, s.of(main)), (mix, s.of(second)), (0.03, s.of("metal"))]
     if s.style == "patched":
         looks = [(0.40, s.of("main")), (0.24, s.of("second")), (0.12, ("paint", (0.36, 0.38, 0.40))),
                  (0.12, s.of("metal")), (0.12, s.of("dark", "plating"))]
@@ -459,6 +461,9 @@ def _inside(s):
     """The halls behind a station's hangar."""
     w, h, d = s.bay
     k = s.kind
+    if k == "genome":
+        from . import arcology
+        return arcology.deck(s.seed, s.detail)
     inn = Interior(s.style, f"{s.kind}-{s.seed}", s.detail)
     inn.room("bay", -w / 2 + 1, -d, w / 2 - 1, -1.5, high=h, name="bay")
     big = {
@@ -521,6 +526,9 @@ def make(kind="port", style="league", seed=0, detail=1.0):
     if style not in STYLES:
         raise ValueError(f"unknown style {style!r}: use one of {list(STYLES)}")
     key = kind, style, seed, round(detail, 2)
+    if key not in _made and kind == "genome":
+        from . import arcology
+        _made[key] = arcology.build(Station(kind, "aumbrel", seed, detail))
     if key not in _made:
         _made[key] = _build(Station(kind, style, seed, detail))
     return _made[key]

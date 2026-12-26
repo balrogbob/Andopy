@@ -17,6 +17,13 @@ def builders(style):
     return next((f["name"] for k, f in FACTIONS.items() if f["style"] == style and k != "you"), style.capitalize())
 
 
+def slip_words(what, kind):
+    """What a yard's at."""
+    if kind == "genome":
+        return "finding out how Genome Corp built a station"
+    return {"study": "taking apart", "spy": "having drones look into"}.get(what, "building") + f" a {ds.called(kind)}"
+
+
 def _off(on):
     imgui.begin_disabled(not on)
 
@@ -43,7 +50,7 @@ class Drafts:
             return self._drafting(f)
         u = self.u
         here = u.places.get(u.you.place)
-        own = here if here is not None and here.kind == "yard" and here.owner == "you" else None
+        own = here if here is not None and u.is_yard(here, "study") and here.owner == "you" else None
         if imgui.button("Draw a hull of your own", (-1, 36)):
             self.new_draft()
         self._slips()
@@ -126,12 +133,12 @@ class Drafts:
         """What your yards are at."""
         for p in self.u.places.values():
             for n, (what, kind, _, left, whole, _) in enumerate(p.slips if p.owner == "you" else ()):
-                doing = "taking apart" if what == "study" else "building"
+                doing = slip_words(what, kind)
                 if n == 0:
-                    imgui.text(f"{p.name}: {doing} a {ds.called(kind)}, {left / 60:.1f} minutes")
+                    imgui.text(f"{p.name}: {doing}, {left / 60:.1f} minutes")
                     imgui.progress_bar(1.0 - left / max(whole, 1e-6), (-1, 6), "")
                 else:
-                    imgui.text_disabled(f"    then {doing} a {ds.called(kind)}")
+                    imgui.text_disabled(f"    then {doing}")
 
     def lay_down(self, p, kind, style):
         if self.u.lay_down(p, kind, style):

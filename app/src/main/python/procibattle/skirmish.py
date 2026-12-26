@@ -21,6 +21,7 @@ import math
 import random
 from dataclasses import dataclass, field
 
+from . import arcology
 from . import bailing, boarding, colossus, crew, deepspace as ds, drones, fleets, founding, genome, genomeships
 from . import holdings, prototypes, radar, storming, workships
 from .universe import DRONES, FACTIONS, GOODS, SHIPS
@@ -48,9 +49,10 @@ HOLD = 14000.0  # a foe nearer than this holds the stride drive down
 PORTS = {
     "outpost": (260.0, (84.0, 26.0, 70.0)), "refinery": (720.0, (110.0, 34.0, 90.0)),
     "port": (900.0, (190.0, 52.0, 120.0)), "yard": (1400.0, (170.0, 48.0, 110.0)),
-    "citadel": (2200.0, (230.0, 64.0, 140.0)), "factory": (1000.0, (150.0, 44.0, 110.0))
+    "citadel": (2200.0, (230.0, 64.0, 140.0)), "factory": (1000.0, (150.0, 44.0, 110.0)),
+    "genome": (600.0, (120.0, 44.0, 110.0))
 }
-TURRETS = {"outpost": 6, "refinery": 8, "factory": 8, "port": 18, "yard": 20, "citadel": 56}
+TURRETS = {"outpost": 6, "refinery": 8, "factory": 8, "port": 18, "yard": 20, "citadel": 56, "genome": 16}
 GATE = 420.0  # half as wide as a gate's hole
 
 
@@ -115,6 +117,7 @@ class Find:
     at: tuple
     seed: int
     done: bool = False
+    near: float = 900.0  # how close one has to come
 
 
 @dataclass
@@ -198,7 +201,7 @@ class Mover:
 
 class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, founding.Sites, prototypes.Gifts,
             storming.Stormers, holdings.Outworks, colossus.Strides, genomeships.Suits,
-            workships.Workings, radar.Radar):
+            workships.Workings, radar.Radar, arcology.Batteries):
     """See the module doc."""
 
     def __init__(self, u, seed=0):
@@ -218,6 +221,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         self._start_storm()
         self._start_gifts()
         self._start_outworks()
+        self._start_batteries()
         self.enter(u.you.system)
 
     # ------------------------------------------------------------------ where
@@ -487,7 +491,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             if not p.dock:
                 continue
             mine = [m for m in self.movers.values() if m.into == "+" + p.id]
-            want = {"outpost": 2, "refinery": 3, "port": 7, "yard": 6, "citadel": 9, "factory": 5}[p.kind]
+            want = {"outpost": 2, "refinery": 3, "port": 7, "yard": 6, "citadel": 9, "factory": 5, "genome": 4}[p.kind]
             if size(self.rel(p.at)) < 25000 and len(mine) < want and sum(m.host < 0 for m in
                                                                                      self.movers.values()) < 40:
                 r = self.rng
@@ -512,6 +516,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         """dt seconds (up to a tenth), the universe's too."""
         u = self.u
         u.step(dt)
+        if went := u.you.more.pop("leapt", None):  # (a station with a drive of its own)
+            self._has_leapt(*went)
         self.space.turn(dt)
         self._spin()
         self._slow = getattr(self, "_slow", 1.0) + dt
@@ -577,6 +583,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         self._raids(dt)
         self._sites(dt)
         self._outworks_step(dt)
+        self._batteries_step(dt)
         if self.docked:
             return
         self.calm += dt
@@ -598,7 +605,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
                 p.known = True
                 self.u.note("pass", p.id)
         for f in self.finds:
-            if not f.done and size(self.rel(f.at)) < 900.0 and size(self.ship.vel) < 400 and not self.ship.stride:
+            if not f.done and size(self.rel(f.at)) < f.near and size(self.ship.vel) < 400 and not self.ship.stride:
                 self._found(f)
         self.trouble -= 0.5
         if self.trouble <= 0 and not self.suited:  # somebody's lying in wait
@@ -848,7 +855,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             v = self.ship.vel if m is self else m.ship.vel
             p = add(p, sub(v, s.vel), d / speed)
             r = self.rng
-            miss = d * 0.012
+            miss = d * getattr(s, "stray", 0.012)
             p = add(p, (r.uniform(-1, 1), r.uniform(-1, 1), r.uniform(-1, 1)), miss)
             start = add(
                 at,
@@ -1597,6 +1604,8 @@ def egg(a, b, long, wide, r=0.0):
 def p_reach(p):
     """How far a station reaches from its middle."""
     kind = p.kind if p.dock else p.was or p.kind
+    if kind == arcology.KIND:
+        return arcology.reach_of(p)
     return PORTS[kind][0] * 0.42 if kind in PORTS else holdings.OUTWORKS[kind][4] * 0.5
 
 
@@ -1652,9 +1661,12 @@ def finds(u, system):
                  b["true"] / ds.SHRINK + r.uniform(1.2e6, 5e6))
         key = f"find-{system}-empty"
         out.append(Find(key, "empty", r.choice(NAMES["empty"]), at, r.randrange(1 << 20), key in u.you.found))
-    for _, where, _, at, i in u.strays():
+    for k, where, _, at, i in u.strays():
         if where == system:
-            out.append(Find(f"genome-{i}", "genome", "Something with its lights off", at, u.seed % 9973 + i))
+            big = k == arcology.KIND
+            what = "Something very big, with its lights off" if big else "Something with its lights off"
+            out.append(Find(f"genome-{i}", "genome", what, at, u.seed % 9973 + i,
+                            near=4000.0 if big else 900.0))
     return out
 
 

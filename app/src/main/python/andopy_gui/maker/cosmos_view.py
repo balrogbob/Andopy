@@ -20,14 +20,14 @@ import numpy as np
 from andopy_gui import scene
 from andopy_gui import gl
 from andopy_gui.gl import gles as g
-from andopy_gui.maker import cosmos_art, hifi_view, planet_view, texel_screen
+from andopy_gui.maker import cosmos_arc, cosmos_art, hifi_view, planet_view, texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix, turn_y
 from andopy_gui.maker.cosmos_giant import Giantry
 from andopy_gui.maker.cosmos_mech import Machinery
 from andopy_gui.maker.cosmos_base import Standing
 from andopy_gui.maker.cosmos_work import Racks
 from procibattle import deepspace as ds
-from procibattle import bailing, colossus, genomeships, holdings, outland, skirmish, space, underground
+from procibattle import arcology, bailing, colossus, genomeships, holdings, outland, skirmish, space, underground
 from procibattle.hifi.geo import place, pointing
 from procibattle.deepspace import spec_of
 from procibattle.universe import FACTIONS, STAR_COLOURS
@@ -131,7 +131,7 @@ class Sparks:
         return out
 
 
-class Picture(Machinery, Giantry, Racks, Standing):
+class Picture(Machinery, Giantry, Racks, Standing, cosmos_arc.Arcology):
     """See the module doc. detail: 1 for a PC, less for something slower."""
 
     def __init__(self, detail=1.0, store=None):
@@ -186,6 +186,8 @@ class Picture(Machinery, Giantry, Racks, Standing):
             keys.append(("station", p.kind, p.looks, p.seed % 3, 0.2))
         if here is not None and here.kind != "town":
             keys.append(("station", here.kind, here.looks, here.seed % 3, 1.0))
+            if cosmos_arc.ours(here):
+                keys += cosmos_arc.keys_of(here, game.arc_level)
         if game.deck is not None and game.mode == "deck":
             keys += [("person", f.people, f.role, f.seed % 9, 0.2) for f in game.deck.folk]
         if game.mode == "foot" or here is not None and here.kind == "town":
@@ -695,9 +697,10 @@ class Picture(Machinery, Giantry, Racks, Standing):
         far = size(q)
         if (p.was or p.kind) in holdings.OUTWORKS:
             return self._outwork(sc, p, q, far)
-        wide = 2 * skirmish.GATE if p.kind == "gate" else {
-            "outpost": 260, "refinery": 700, "port": 900, "yard": 1400, "citadel": 2200, "factory": 1000
-        }[p.was or p.kind]
+        wide = 2 * skirmish.GATE if p.kind == "gate" else 2 * arcology.reach_of(p) if arcology.KIND in (
+            p.kind, p.was) else {
+                "outpost": 260, "refinery": 700, "port": 900, "yard": 1400, "citadel": 2200, "factory": 1000
+            }[p.was or p.kind]
         if far > 3.5e6 or self.much(wide, far) < 0.002:
             return
         M = matrix(sc.turned(p), q)
@@ -729,6 +732,10 @@ class Picture(Machinery, Giantry, Racks, Standing):
         if m is None or "body" not in m.things:
             return
         self.outs.append((m.things["body"], M, {"macro": m.made.macro}))
+        if cosmos_arc.ours(p):
+            if near:  # (you may be out in it soon)
+                self.store.ask(cosmos_arc.deck_key(p, 0), 4.5)
+            self._arc_parts(sc, p, game, M, far)
         if "turret" in m.things and m.made.turrets and far < 12000:
             for at, up, sz in m.made.turrets:
                 self.outs.append((m.things["turret"], M @ pointing(at, up, (0, 0, 1)) @ np.diag([sz, sz, sz, 1.0])))
@@ -869,14 +876,18 @@ class Picture(Machinery, Giantry, Racks, Standing):
         for k in sc.finds:
             p = sub(sc.rel(k.at), E)
             far = size(p)
-            if far > 60000 or k.done and k.kind != "wreck":
+            if far > (6.0e5 if k.near > 3000 else 60000) or k.done and k.kind != "wreck":
                 continue
             if k.kind == "empty":
                 kind, style, _, q = bailing.derelict(k)
                 self.ship_at(kind, style, k.seed % 9999, matrix(q, p), far, glow=False)
             elif k.kind == "genome":
                 got = next((q for q in sc.u.strays() if k.key == f"genome-{q[4]}"), None)
-                if got is not None:
+                if got is not None and got[0] == arcology.KIND:
+                    m = self.store.get(("ruin", arcology.KIND, arcology.STYLE, 0), 4.0)
+                    if m is not None and "body" in m.things:
+                        self.outs.append((m.things["body"], matrix((1.0, 0.0, 0.0, 0.0), p), {"macro": 8.0}))
+                elif got is not None:
                     self.ship_at(got[0], genomeships.STYLE, 0, matrix(ds.qabout((0.2, 0.97, 0.1), k.seed), p), far,
                                  glow=False)
             elif k.kind == "wreck":
@@ -1450,6 +1461,7 @@ class Picture(Machinery, Giantry, Racks, Standing):
                 t = f.down if f.down >= 0 else self.time + f.id * 1.7
             self.person(dict(people=f.people, role=f.role, seed=f.seed), B @ turn_y(f.yaw, (f.at[0], f.y, f.at[1])),
                         clip, t, far, f.speed or None, look, tool)
+        self._arc_home(game, B, eye)
         d = game.deck
         if game.view != "eyes":
             clip = "run" if d.speed > 3.5 else "walk" if d.speed > 0.4 else "idle"

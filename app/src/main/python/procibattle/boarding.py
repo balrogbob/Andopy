@@ -33,7 +33,7 @@ ROUND = 3.0  # seconds: somebody falls
 HELD = 0.05  # with your people aboard, your side won't shoot her further down than this
 DUES = 0.08  # of what traders bring to a station of yours
 # who's at home in a station
-GARRISON = {"outpost": 16, "refinery": 36, "factory": 40, "port": 70, "yard": 90, "citadel": 220}
+GARRISON = {"outpost": 16, "refinery": 36, "factory": 40, "port": 70, "yard": 90, "citadel": 220, "genome": 60}
 TOUGH = {"reavers": (60, 30, 8, 2, 0), "engine": (25, 35, 25, 10, 5), "combine": (55, 30, 10, 4, 1)}  # by level
 USUAL = (45, 32, 15, 6, 2)
 LINES = {

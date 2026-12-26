@@ -25,7 +25,7 @@ import numpy as np
 
 from andopy_gui import awards, controls, hud, imgui, procgen, rumble, scene, talk, touch
 from andopy_gui.maker import cosmos_giant, cosmos_mech, cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view
-from andopy_gui.maker import cosmos_base, cosmos_radar, cosmos_work, texel_screen
+from andopy_gui.maker import cosmos_arc, cosmos_base, cosmos_radar, cosmos_work, texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix
 from procibattle import deepspace as ds
 from procibattle import outland as O
@@ -115,8 +115,8 @@ def far_words(m):
     return f"{m / 1.0e6:.1f} Mm" if m < 1.0e9 else f"{m / 1.0e9:.2f} Gm"
 
 
-class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosmos_work.Toil, cosmos_base.Footing, cosmos_radar.Scope,
-             cosmos_menu.Pages):
+class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosmos_work.Toil, cosmos_base.Footing,
+             cosmos_radar.Scope, cosmos_arc.Warden, cosmos_menu.Pages):
     """See the module doc. goal: what's to be done, for a corner of the screen."""
     goal = ""
 
@@ -339,6 +339,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
 
     def _solid(self, p, q):
         m = self.pic.store.station(p.kind, p.looks, p.seed, 1.0)
+        if cosmos_arc.ours(p):
+            return cosmos_arc.solid(p, m.made if m is not None else None, q)
         return m is not None and bool(m.made.holds(np.array([q], float), 2.0)[0])
 
     def under(self):
@@ -524,6 +526,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         self.free, self.talking = [0.0, 0.0], None
 
     def _station_model(self, p):
+        if cosmos_arc.ours(p):  # (the deck you're on, as it is now)
+            self.arc_level = self.arc_level if self.mode == "deck" else 0
+            return self._arc_floor(p, self.arc_level)
         m = self.pic.store.models.get(("station", p.kind, p.looks, p.seed % 3, 1.0))
         if m is None:
             self.pic.store.ask(("station", p.kind, p.looks, p.seed % 3, 1.0), 0.0)
@@ -801,6 +806,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             self.black = 0.0
             if self.state == "play":
                 self.play(dt)
+        self._arc_step()
         if self.state == "play" or self.state == "menu" and self.mode in ("fly", "aboard") and not self.parked:
             self._live(dt)
         self.radio.update(dt)
@@ -1414,10 +1420,13 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 self.stand()
             self.near = None
             return
+        busy = self._arc_hands()
         was = d.at
         d.walk((x, z), dt, run)
         if self.mode == "deck" and not self.house and self._in_ship(d.at) and not self._in_ship(was):
             d.at = was
+        if busy:
+            return
         self.near = self._to_use_inside()
         if c.tap("p"):
             self.storm_in()
@@ -1447,7 +1456,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
     def _in_ship(self, at):
         """Whether a place on a hangar's floor is under your ship's belly."""
         p, s = self.u.places[self.u.you.place], self.sc.ship
-        if s.spec["size"] not in "SM":
+        if s.spec["size"] not in "SM" or self.arc_level:
             return False
         m = self._station_model(p)
         x, _, z, _ = skirmish.SHAPES[p.kind]["pads"][self._berth(p)]
@@ -1469,6 +1478,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             if r is not None and r.x0 - 0.5 < d.at[0] < r.x1 + 0.5 and r.z0 - 1.6 < d.at[1] < r.z1 + 1:
                 return "out"
             return None
+        if self.arc_level or self._arc_near():
+            return self._arc_near()
         p, s = self.u.places[self.u.you.place], self.sc.ship
         x, _, z, _ = skirmish.SHAPES[p.kind]["pads"][self._berth(p)]
         F = self._station_model(p).made.frame
@@ -1477,7 +1488,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         return "ship" if math.hypot(at[0] - x, at[1] - z) < near else None
 
     def _use_inside(self, t):
-        if t is None:
+        if t is None or self._arc_use(t):
             return
         if t == "ship":
             self._dim(self._board, "Aboard")
@@ -1676,7 +1687,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         sc, u, pic = self.sc, self.u, self.pic
         for e in sc.take():
             k = e[0]
-            if self._giant_event(e):
+            if self._giant_event(e) or self._arc_event(e):
                 continue
             if k == "fire":
                 m = sc.movers.get(e[3])
@@ -2533,6 +2544,10 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         if self.seat is not None:
             self.prompt(dl, f"{self.press('e', 'E', 'USE')}: get up", k)
             return
+        held = self._arc_prompt()
+        if held is not None:
+            self.prompt(dl, held[0], k, RED if held[1] else WHITE)
+            return
         if t is None:
             d = self.deck
             r = next((r for r in d.inn.rooms if r.x0 <= d.at[0] <= r.x1 and r.z0 <= d.at[1] <= r.z1), None)
@@ -2543,7 +2558,10 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             "goods": "goods", "missions": "work", "ships": "ships and fittings", "crafting": "the bench",
             "healing": "the medic", "arms": "arms", "bar": "the bar"
         }
-        if t == "ship":
+        words = self._arc_words(t)
+        if words is not None:
+            text = words
+        elif t == "ship":
             text = f"board the {self.u.ship.name}"
         elif t == "out":
             text = "go out"

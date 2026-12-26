@@ -152,7 +152,7 @@ class Reign:
         if got:
             r["fleets"] = n
         imgui.text_disabled(f"{credits(R.FLEET)} credits each, and {credits(R.KEEP)} a minute. {len(out)} about now.")
-        if r["fleets"] > len(out) and not any(p.kind == "yard" and p.owner == "you" for p in u.spots(seat)):
+        if r["fleets"] > len(out) and not any(u.is_yard(p) and p.owner == "you" for p in u.spots(seat)):
             imgui.text_wrapped("There's no shipyard of yours at the capital to build them.")
         at = [s for s in u.systems if s.owner not in ("", "you") and u.at_war("you", s.owner)]
         ids = [-2, -1] + [s.id for s in at]

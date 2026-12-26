@@ -2239,7 +2239,7 @@ class Deck:
                     Folk(names.word(), role or "trader", f["people"], r.randrange(1, 9), s.at, math.radians(s.yaw),
                          "idle", y, s.what))
             elif r.random() < {"sit": 0.35, "console": 0.4, "stand": 0.35}.get(
-                    s.kind, 0.0) * crowd and s.what != "helm" and len(self.folk) < 34:
+                    s.kind, 0.0) * crowd and (s.kind != "console" or s.what in ("", "crew")) and len(self.folk) < 34:
                 self.taken.add(i)
                 self.folk.append(
                     Folk(names.word(), role or r.choice(["crew", "engineer", "civilian", "trader", "pilot"]),

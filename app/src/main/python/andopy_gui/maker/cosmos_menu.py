@@ -34,13 +34,14 @@ KINDS = {
     "outpost": "Outpost", "refinery": "Refinery", "port": "Port", "yard": "Shipyard", "citadel": "Citadel",
     "factory": "Factory", "town": "Town", "gate": "Gate", "belt": "Asteroids",
     "site": "Being built", "ruin": "Ruin",
-    "satellite": "Survey satellite", "mines": "Minefield", "platform": "Defence platform"
+    "genome": "Genome station", "satellite": "Survey satellite", "mines": "Minefield", "platform": "Defence platform"
 }
 LARGE = {  # what a station's for, for whoever's building one
     "outpost": "Purifies, smelts or gathers sunlight. A roof over your head",
     "refinery": "Ore into metal, gas into fuel", "factory": "Makes up to four goods, of your choosing",
     "port": "Trade, people looking for work, and mercenaries", "yard": "Builds and sells every class of ship",
-    "citadel": "Holds a system: heavy guns and thick walls"
+    "citadel": "Holds a system: heavy guns and thick walls",
+    "genome": "Put together out of modules, whatever you like, and it can go to other systems"
 }
 WIDE, BOTH = imgui.TableColumnFlags_.width_stretch, imgui.TableFlags_.row_bg | imgui.TableFlags_.borders_inner_v
 
@@ -132,7 +133,7 @@ class Pages(Reign, Drafts, Assets):
         if u.realm or not u.may_declare():
             pages.append(("Realm", self.page_realm))
         pages.append(("Mechs", self.page_mechs))
-        pages += self._base_pages()
+        pages += self._arc_pages() + self._base_pages()
         pages += self._toil_pages()
         pages += [("Assets", self.page_assets), ("Fleet", self.page_fleet), ("Map", self.page_map),
                   ("Pack", self.page_pack), ("Log", self.page_log),
@@ -395,7 +396,7 @@ class Pages(Reign, Drafts, Assets):
             for kind, price in sale:
                 q = ds.CLASSES[kind]
                 imgui.push_id("buy" + kind)
-                lack = u.short(p, kind) if p.kind == "yard" and "!" not in kind else None  # (or she's built already)
+                lack = u.short(p, kind) if u.is_yard(p) and "!" not in kind else None  # (or she's built already)
                 off(price <= u.you.money and not lack)
                 if imgui.small_button("Buy"):
                     o = u.buy_ship(kind)
@@ -722,9 +723,12 @@ class Pages(Reign, Drafts, Assets):
             if imgui.button(f"{words} {p.name}"):
                 self.rebuild(p)
         big(f"Stations, by the {c.name}")
+        u = self.u
         why = sc.may_build()
         imgui.text_disabled(why or "It's begun ahead of you, and takes a while. Keep near, with supplies in the hold.")
         for kind, need in F.PLANS.items():
+            if kind == "genome" and not u.knows_genome():
+                continue
             imgui.push_id("found" + kind)
             off(not why and not sc.may_build(kind))
             if imgui.small_button(f"Build a {KINDS[kind].lower()}" if kind != "outpost" else "Build an outpost"):

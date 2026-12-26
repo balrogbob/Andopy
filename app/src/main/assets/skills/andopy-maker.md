@@ -967,7 +967,10 @@ ships, kinds `"colossus"` and its carrier `"bearer"`; `game.helm.let_fall(ship)`
 `game.u.strongholds()` are theirs, and `game.u.make_there(p, "tank")` has one build a vehicle or a small ship. Genome Corp's
 hidden mech: `game.u.vault_at()`, `game.u.vault_lines()`; `game.u.you.more["genome"] = {"on": False}` leaves it out.
 
-Genome Corp's ships (`procibattle.genomeships`): one of each class that fights, kinds such as `"cruiser!genome"`, two of
+Genome Corp's station (`procibattle.arcology`, kind `"genome"`) is put together on the Station page:
+`game.u.karyon()` is the one that's adrift, once found, `game.u.raise_module(p, "turret", (3, 0, 1), turn=2)` builds onto
+one of yours, `game.u.leap(p, system)` takes it elsewhere, and `game.u.you.more["genome_plans"] = 1` lets the player build
+them. Genome Corp's ships (`procibattle.genomeships`): one of each class that fights, kinds such as `"cruiser!genome"`, two of
 them adrift in each galaxy. `game.u.strays()` is where, `game.u.stray_lines(i)` what the player's been told, and
 `game.u.claim("fighter!genome", "aumbrel")` gives one. The scout, interceptor and fighter are suits: `game.u.stow(ship, suit)`
 puts a ship of the same class in its arms, and it has the use of her guns, thrusters and shields. The others take four

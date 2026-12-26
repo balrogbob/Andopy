@@ -22,7 +22,7 @@ import math
 import random
 from dataclasses import asdict, dataclass, field
 
-from . import crew, deepspace as ds, strongholds
+from . import arcology, crew, deepspace as ds, strongholds
 from .deepspace import add, size
 
 # tonnes of (construction, manufacture, energy), seconds, how wide (m), and what it's called
@@ -457,6 +457,8 @@ class Holdings:
             return "Beside what?"
         if not self.systems[system].seen:
             return "Nobody's been there"
+        if kind == arcology.KIND and not self.knows_genome():
+            return "Nobody but Genome Corp ever knew how"
         return self.no_room(system, kind)
 
     def commission(self, kind, system, by="", c=None, name="", makes=()):
@@ -506,11 +508,16 @@ class Holdings:
         p.kind, p.owner, p.built = "ruin", "", min(p.built, 0.4)
         return True
 
+    def most_lines(self, p):
+        """How many things a place can make at once, as its owner says."""
+        from .universe import MOST_LINES
+        return MOST_LINES if p.kind == "factory" else self.has_module(p, "factory")
+
     def set_lines(self, p, goods):
         """What a factory of yours makes: up to four goods. What's half done of the others is lost."""
-        from .universe import MOST_LINES, WORKS
-        goods = [g for g in dict.fromkeys(goods) if "line_" + g in WORKS][:MOST_LINES]
-        if p.owner != "you" or p.kind != "factory" or not goods:
+        from .universe import WORKS
+        goods = [g for g in dict.fromkeys(goods) if "line_" + g in WORKS][:self.most_lines(p)]
+        if p.owner != "you" or not goods:
             return False
         old = {w[0]: w for w in p.works}
         p.works = [old.get("line_" + g, ["line_" + g, 0.0, ""]) for g in goods]
