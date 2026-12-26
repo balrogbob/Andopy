@@ -140,7 +140,7 @@ void main() {
         n = normalize(n + (t * (lie.x * 2.0 - 1.0) + b * (lie.y * 2.0 - 1.0)) * inversesqrt(max(big, 1e-30)) * 0.5);
     }
     float rough = clamp(r.z, 0.05, 1.0), metal = r.w * 0.72, open_ = v_color.a, a = 1.0;
-    vec3 glow = linear(v_color.rgb) * v_made.y * linear(s.rgb) * 2.0;
+    vec3 glow = linear(v_color.rgb) * max(v_made.y, 0.0) * linear(s.rgb) * 2.0;
     if (m == WINDOWS) {                                  // the lit ones are bright in the picture
         float on = smoothstep(0.47, 0.6, s.r);
         glow = vec3(1.0, 0.80, 0.52) * on * s.r * (1.1 + v_made.y) ;
@@ -164,6 +164,12 @@ void main() {
     if (m == GLASS) {
         a = clamp(0.28 + 0.72 * pow(1.0 - nv, 3.0) + dot(c, vec3(0.2)), 0.0, 1.0);
         if (v_made.y > 0.0) a = max(a, 0.75);
+        if (v_made.y < -1.5) {                           // a screen: what's outside, by its cameras
+            float line = 0.5 + 0.5 * sin(v_uv.y * 700.0) * clamp(1.0 - far * 0.12, 0.0, 1.0);
+            c = vec3(0.10, 0.16, 0.20);
+            a = 0.10 + 0.10 * line;
+        } else if (v_made.y < -0.5) a *= 0.16;           // a clear window
+        else if (!gl_FrontFacing) a = 0.05 + 0.12 * pow(1.0 - nv, 3.0);  // a canopy, from in it
     }
     c = mix(c, burn.rgb, burn.a * (0.35 + 0.65 * pow(1.0 - nv, 2.0)));
     vec3 through;

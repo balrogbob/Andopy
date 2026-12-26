@@ -338,9 +338,11 @@ def town(style="league", seed=0, size=2):
 
 # ---------------------------------------------------------------------- the rooms in ships
 def aboard(ship):
-    """The rooms of a ship a person can walk about (a rooms.Interior, built), or None for those with only a seat.
+    """The rooms of a ship a person can walk about (a rooms.Interior, built). The smallest ships have them too, though
+    there's more room in there than there is ship.
 
-    Its cockpit's windows look ahead; .frame is the matrix from its axes to the ship's, .way_out where the way outside
+    Its cockpit's windows look ahead (or are screens, .screens, where it's deep in the hull or the hull has no glass); .frame is the matrix from its axes to the ship's, .eye where the
+    pilot looks from (the ship's axes), .way_out where the way outside
     is, on its floor (x, z). The seats are spots: `helm` is the pilot's.
     """
     if getattr(ship, "_aboard", None) is None:
@@ -351,10 +353,9 @@ def aboard(ship):
 def _aboard(ship):
     lo, hi = ship.body.bounds()
     long, high = float(hi[2] - lo[2]), float(hi[1] - lo[1])
-    if ship.long < 20:
-        return None
-    big = long > 180
+    big, small = long > 180, ship.long < 20
     inn = Interior(ship.style, f"aboard-{ship.kind}-{ship.seed}", ship.detail)
+    inn.screens = big or ship.style == "engine"
     long_in = min(max(17.0, long * 0.62), 26.0 if not big else 44.0)
     w = min(max(3.4, float(hi[0] - lo[0]) * 0.22), 6.0 if not big else 14.0)
     h = 2.6 if not big else 4.0
@@ -374,6 +375,12 @@ def _aboard(ship):
         eng = inn.room("engine", -7, hall.z1 + 0.4, 7, hall.z1 + 0.4 + rest * 0.34, 6.0)
         inn.door(hall, eng)
         out = 0.0, hall.z1 - 1.4
+    elif small:  # the cockpit, a bunk and a locker, and what drives it
+        live = inn.room("quarters", -1.7, z, 1.7, z + 3.6, h, name="cabin")
+        inn.door(cock, live, 1.0)
+        eng = inn.room("engine", -1.5, live.z1 + 0.4, 1.5, live.z1 + 3.6, h)
+        inn.door(live, eng, 1.0)
+        out = 0.0, (live.z0 + live.z1) / 2
     else:
         hold = ship.kind in ("freighter", "hauler", "courier", "shuttle", "miner")
         live = inn.room("quarters", -w / 2, z, w / 2, z + rest * (0.28 if hold else 0.42), h)
@@ -390,6 +397,8 @@ def _aboard(ship):
     y = ship.eye[1] - 1.6 if not big else (lo[1] + high * 0.6)
     front = ship.eye[2] + 1.5 if not big else float(lo[2] + hi[2]) / 2 + long_in / 2
     inn.frame = place((0, y, front), yaw=180)
+    helm = next(q for q in inn.spots if q.what == "helm").at
+    inn.eye = ship.eye if not big else tuple(float(v) for v in (inn.frame @ (helm[0], helm[1] + 1.42, helm[2], 1.0))[:3])
     return inn
 
 

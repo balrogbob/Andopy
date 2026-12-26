@@ -44,6 +44,8 @@ KITS = {
                     dark=("plating", (0.24, 0.20, 0.18)), floor=("tread", (0.36, 0.31, 0.27)),
                     seat=("cloth", (0.38, 0.20, 0.14)), light=(1.0, 0.82, 0.55)),
 }
+# how a pane of glass glows when it's one to see out by: a clear window, or a screen showing what's outside
+CLEAR, SCREEN = -1.0, -2.0
 ROOMS = ("hall", "corridor", "bridge", "cockpit", "engine", "quarters", "bar", "shop", "market", "office", "cargo",
          "medbay", "yard", "workshop", "guard", "garden", "bay")
 GOODS = [(0.75, 0.30, 0.14), (0.20, 0.45, 0.55), (0.62, 0.58, 0.30), (0.30, 0.48, 0.26), (0.50, 0.26, 0.46),
@@ -89,6 +91,7 @@ class Interior:
         self.style, self.kit, self.detail = style, KITS[style], detail
         self.rng = rng_for("hifi-rooms", style, seed)
         self.rooms, self.doors, self.solid = [], [], Solid()
+        self.screens = False  # its windows are screens, for rooms with no outside wall
         self.lamps, self.spots, self.blocks = [], [], []
         # the light there is everywhere in it: from above, and off the floor
         dim = 0.62 if style in ("grown", "engine", "patched") else 0.80
@@ -297,9 +300,14 @@ class Interior:
                 y0, y1 = h * 0.20, h * 0.86
                 s.quads([[(a, 0, 0), (b, 0, 0), (b, y0, 0), (a, y0, 0)], [(a, y1, 0), (b, y1, 0), (b, h, 0),
                                                                           (a, h, 0)]], k["wall"], 0.7)
-                s.quads([[(a, y0, -0.02), (b, y0, -0.02), (b, y1, -0.02), (a, y1, -0.02)]],
-                        ("glass", (0.05, 0.07, 0.09)))
-                n = max(1, round((b - a) / 2.6))
+                if self.screens:  # (cameras on the hull, on screens from wall to wall: its glow says so)
+                    s.quads([[(a, y0, -0.02), (b, y0, -0.02), (b, y1, -0.02), (a, y1, -0.02)]],
+                            ("glass", (0.05, 0.07, 0.09), SCREEN))
+                else:
+                    s.quads([[(a, y0, -0.02), (b, y0, -0.02), (b, y1, -0.02), (a, y1, -0.02)]],
+                            ("glass", (0.05, 0.07, 0.09), CLEAR))
+                n = max(1, round((b - a) / 3.4))
+                n += n % 2 == 0 and r.kind in ("cockpit", "bridge")  # (no post dead ahead)
                 for i in range(n + 1):
                     x = a + (b - a) * i / n
                     s.box((0.12, y1 - y0, 0.18), k["dark"], 0.02, (np.clip(x, a + 0.06, b - 0.06), (y0 + y1) / 2, 0.02))
@@ -722,7 +730,7 @@ class Interior:
             self.put(self._chair(1.1), (cx + x, r.y, r.z0 + 1.55), 180, (0.3, 0.3))
             self.spot("console" if x <= 0 else "sit", (cx + x, r.y, r.z0 + 1.55), 180, "helm" if x <= 0 else "crew",
                       r.name)
-        self.put(self._console(w * 0.86, 3), (cx, r.y, r.z0 + 0.62), 0, (w * 0.45, 0.42))
+        self.put(self._console(w * 0.86, max(3, round(w / 1.1) // 2 * 2 + 1)), (cx, r.y - 0.14, r.z0 + 0.62), 0, (w * 0.45, 0.42))
 
     def _engine(self, r):
         cx, cz = r.middle

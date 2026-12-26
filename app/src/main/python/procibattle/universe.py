@@ -13,7 +13,7 @@ to make. Standard library only: a game draws it and flies in it (procibattle.ski
     u.news                                       # what's happened, newest last
     d = u.to_dict(); u = universe.Universe.from_dict(d)    # JSON
 
-You (u.you) own ships (Craft), one of which you fly; the others follow orders: "stay", "follow", "trade", "mine",
+You (u.you) own ships (Craft), one of which you fly and may lose; the others follow orders: "stay", "follow", "trade", "mine",
 "patrol". Works can be bought, and earn by themselves. Everything that flies is an Agent on its way from place to
 place; those a game has made real are in u.live, and their fights are its own to settle (u.lost).
 
@@ -397,9 +397,15 @@ class Craft:
     agent: int = 0  # while it goes about by itself
     earned: float = 0.0
     missiles: int = 8
+    lent: bool = False  # the harbour's: a scout with no guns, that can't be sold, for whoever has nothing left
 
     def step(self, what):
         return self.fit.get(what, 0)
+
+    @property
+    def guns(self):
+        """How many fixed guns and turrets she has."""
+        return (0, 0) if self.lent else SHIPS[self.kind][2:4]
 
     @property
     def room(self):
@@ -418,6 +424,8 @@ class Craft:
                     shield=s["shield"] * (1 + 0.25 * self.step("shield")))
 
     def worth(self):
+        if self.lent:
+            return 0.0
         p = SHIPS[self.kind][1]
         return p * (1 + sum(FITTINGS[f][1] * n * (n + 1) / 2 for f, n in self.fit.items()))
 
@@ -1374,7 +1382,7 @@ class Universe:
 
     def sell_ship(self, c):
         """A ship of yours that's docked with you, and isn't the one you came in."""
-        if c.id == self.you.ship or c.place != self.you.place or not c.place or c.agent:
+        if c.id == self.you.ship or c.place != self.you.place or not c.place or c.agent or c.lent:
             return 0.0
         got = c.worth() * 0.62 * (0.4 + 0.6 * c.hull)
         self.you.ships.remove(c)
@@ -1400,7 +1408,7 @@ class Universe:
 
     @staticmethod
     def missiles(c):
-        return {"S": 8, "M": 24, "L": 60, "XL": 120, "XXL": 200
+        return 0 if c.lent else {"S": 8, "M": 24, "L": 60, "XL": 120, "XXL": 200
                 }[ds.CLASSES[c.kind]["size"]] * (2 if c.kind == "bomber" else 1)
 
     def pay_mend(self, c):
@@ -1512,18 +1520,38 @@ class Universe:
         return self.gate(to, came)
 
     def die(self):
-        """Your ship is gone; you're picked up, with less than you had. Gives the place you wake at."""
+        """Your ship is gone, and what was in her; you're picked up, with less money than you had. You wake where the
+        nearest other ship of yours can be had, or are lent a scout if there's none. Gives the place."""
         c = self.ship
-        fee = min(self.you.money * 0.15, 0.1 * SHIPS[c.kind][1])
-        self.you.money -= fee
-        c.cargo, c.hull, c.missiles = {}, 0.6, self.missiles(c)
-        spots = [p for p in self.markets(self.you.system, 9, "you") if p.dock or p.kind == "town"]
-        p = next((p for p in spots if p.dock), spots[0] if spots else self.places[self.systems[0].places[0]])
-        self.you.system = p.system
-        self._know(p.system)
-        self.live.clear()
+        self.you.money -= min(self.you.money * 0.15, 0.1 * SHIPS[c.kind][1])
+        self.you.ships.remove(c)
+        self.say(f"The {c.name} has been lost.")
         for j in [j for j in self.you.jobs if j["goal"]["type"] == "escort" or j.get("cargo")]:
             self.drop(j, "Lost")
+        return self.wake()
+
+    def wake(self):
+        """You come to in a harbour, with the nearest of your ships or one that's lent: gives the place."""
+        far = {}
+        for o in self.you.ships:
+            a = self.agents.get(o.agent)
+            far[o.id] = len(self.route(self.you.system, a.system if a else o.system) or range(99)), not o.place, o.id
+        o = min(self.you.ships, key=lambda o: far[o.id], default=None)
+        spots = [p for p in self.markets(self.you.system, 99, "you") if p.dock or p.kind == "town"]
+        p = next((p for p in spots if p.dock), spots[0] if spots else self.places[self.systems[0].places[0]])
+        if o is None:
+            i, self.next = self.next, self.next + 1
+            o = Craft(i, "scout", FACTIONS[p.owner or "league"]["style"], "Borrowed Light", p.system, p.id, missiles=0,
+                      lent=True)
+            self.you.ships.append(o)
+        else:
+            self.recall(o)
+            home = self.places.get(o.place)
+            if home is not None and not self.hostile("you", home.owner):
+                p = home
+        o.order, self.you.ship, self.you.system = "stay", o.id, p.system
+        self._know(p.system)
+        self.live.clear()
         self.docked(p.id)
         return p
 

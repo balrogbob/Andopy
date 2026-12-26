@@ -645,7 +645,7 @@ class Scene:
     # ------------------------------------------------------------------ your guns
     def _mine_guns(self, dt, fire, missile, beam):
         s, c = self.ship, self.u.ship
-        n = SHIPS[c.kind][2]
+        n = c.guns[0]
         self.wait -= dt
         self.lock = max(0.0, self.lock - dt)
         t = self.movers.get(self.target)
@@ -678,14 +678,14 @@ class Scene:
             self.events.append(("missile", ZERO, 0))
         if beam and not s.stride:
             self._dig(dt)
-        if SHIPS[c.kind][3]:
+        if c.guns[1]:
             self.turrets -= dt
             if self.turrets <= 0:
                 foes = [
                     m for m in self.movers.values()
                     if self._foe(m) and (m.angry or m.quarry == 0 or m.id == self.target or m.side == "reavers")
                 ]
-                self.turrets = self._turret(s, SHIPS[c.kind][3], foes, "you", 0, ZERO, 1 + 0.18 * c.step("guns"))
+                self.turrets = self._turret(s, c.guns[1], foes, "you", 0, ZERO, 1 + 0.18 * c.step("guns"))
 
     def lead(self, t, speed, at=ZERO, vel=None):
         """Where to aim (from you) to hit a mover with shots so fast, from a place (from you) that moves."""

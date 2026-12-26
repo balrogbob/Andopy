@@ -487,9 +487,6 @@ class Voyage(cosmos_menu.Pages):
     def _aboard(self):
         """Up from the seat, to walk about the ship."""
         c = self.u.ship
-        if c.kind in ("interceptor", "fighter", "scout"):
-            self.say("There's only the seat in this one")
-            return
         m = self.pic.store.get(("aboard", c.kind, c.style), 0.0)
         if m is None:
             self.wait = "One moment"
@@ -526,6 +523,8 @@ class Voyage(cosmos_menu.Pages):
         u, E = self.u, self.pic.E
         if self.mode == "aboard" or self.mode == "fly":
             c = u.ship
+            if self.mode == "fly" and not cosmos_view.in_a_room(c):
+                return None  # (under its own glass)
             m = store.get(("aboard", c.kind, c.style), 0.5)
             return (m, matrix(self.sc.ship.q, mul(E, -1.0)) @ m.interior.frame) if m is not None else None
         if self.house:
@@ -614,6 +613,10 @@ class Voyage(cosmos_menu.Pages):
         if self.view == "cockpit":
             made = self.hull_of()
             e = made.eye if made is not None else (0.0, 1.0, s.spec["long"] * 0.2)
+            if s.spec["long"] > 180:  # (its bridge is deep in it)
+                c = self.u.ship
+                m = self.pic.store.models.get(("aboard", c.kind, c.style))
+                e = m.interior.eye if m is not None else e
             E = ds.qturn(s.q, tuple(map(float, e)))
             c = math.cos(pitch)
             ahead = add(add(mul(z, math.cos(yaw) * c), x, -math.sin(yaw) * c), y, math.sin(pitch))
@@ -1331,8 +1334,11 @@ class Voyage(cosmos_menu.Pages):
                 self.sound("bump", 0.5, 0.7)
             elif k == "died":
                 self.fade = 1.0
-                self._home(f"The ship's gone. {e[1] or 'The dark'} had the better of you: you're picked up, a little "
-                           "poorer.")
+                c = u.ship
+                self._home(f"The ship's gone, and all she carried. {e[1] or 'The dark'} had the better of you: you're "
+                           "picked up, a little poorer. " +
+                           ("The harbour lends you a scout. She has no guns, and she isn't yours to sell." if c.lent
+                            else f"The {c.name} is waiting for you."))
             elif k in ("docked", "landed"):
                 self._park(True)
                 self.sound("lever", 0.4, 0.7)

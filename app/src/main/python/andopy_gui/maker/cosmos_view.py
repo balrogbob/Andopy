@@ -74,6 +74,11 @@ def quat_axes(q):
     return ds.qturn(q, (1.0, 0.0, 0.0)), ds.qturn(q, (0.0, 1.0, 0.0)), ds.qturn(q, (0.0, 0.0, 1.0))
 
 
+def in_a_room(c):
+    """Whether a craft's pilot sits in a room of it (its windows, or its screens), and not under the hull's own glass."""
+    return CLASSES[c.kind]["long"] >= 20 or c.style == "engine"
+
+
 class Sparks:
     """Bits of light that fly off and die away, in some frame of their own."""
 
@@ -249,6 +254,7 @@ class Picture:
         inside = game.mode in ("deck", "aboard") or game.mode == "fly" and game.view == "cockpit"
         outs, shade = self._outside(game, look)
         ins = self._inside(game) if inside else None
+        self.over = game.mode in ("aboard", "fly")
         self._shots(game)
         if self.pv is not None:
             v.lamps(self.lamps)  # (the ones that matter most)
@@ -389,7 +395,7 @@ class Picture:
         s = sc.ship
         far = float(np.linalg.norm(M[:3, 3]))
         flying = game.mode in ("fly", "aboard") and not sc.docked and not s.landed
-        if game.mode == "aboard" or game.mode == "fly" and game.view == "cockpit" and CLASSES[c.kind]["long"] >= 20:
+        if game.mode == "aboard" or game.mode == "fly" and game.view == "cockpit" and in_a_room(c):
             return  # (you're in its rooms)
         power = min(1.0, 0.18 + abs(s.push[2]) * 0.6 + (0.5 if s.stride else 0.0)) if flying else 0.0
         burn = (1.0, 0.45, 0.15, min(0.8, s.heat * 0.9)) if flying and s.heat > 0.05 else None
@@ -931,7 +937,11 @@ class Picture:
 
     # ------------------------------------------------------------------ indoors
     def _inside(self, game):
-        """The rooms you're in: (their matrix, what to draw, the Interior)."""
+        """The rooms you're in: (their matrix, what to draw, the Interior), or what the pilot sits in (None for it)."""
+        if game.mode == "fly" and not in_a_room(game.u.ship):
+            c, M = game.u.ship, game.ship_matrix(self.E)
+            m = self.store.ship(c.kind, c.style, c.paint, 1.0)
+            return (M, [(m.things["tub"], M)], None) if m is not None and M is not None and "tub" in m.things else None
         got = game.deck_model(self.store)
         if got is None:
             return None
@@ -969,6 +979,12 @@ class Picture:
         B, out, inn = ins
         v = self.view
         n = v.counted
+        if inn is None or self.over:  # (nothing outside comes through a ship's walls)
+            g.glDepthMask(True)
+            g.glClear(g.GL_DEPTH_BUFFER_BIT)
+        if inn is None:
+            v.draw(out, a, b)
+            return
         v.begin(look, sky=inn.sky, ground=inn.ground, outside=0.0)
         v.counted = n
         v.lamps([((B @ np.array([*q, 1.0]))[:3], c, r) for q, c, r in inn.lamps])

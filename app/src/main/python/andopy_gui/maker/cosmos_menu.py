@@ -288,9 +288,12 @@ class Pages:
             if imgui.small_button("Fly her"):
                 self._take(o)
             imgui.same_line()
-            if imgui.small_button(f"Sell her: {credits(o.worth() * 0.7)}"):
+            off(not o.lent)
+            if imgui.small_button("Lent to you" if o.lent else
+                                  f"Sell her: {credits(o.worth() * 0.62 * (0.4 + 0.6 * o.hull))}"):
                 got = u.sell_ship(o)
                 self.note(f"Sold for {credits(got or 0)}")
+            imgui.end_disabled()
             imgui.pop_id()
         sale = u.for_sale(p)
         if sale:

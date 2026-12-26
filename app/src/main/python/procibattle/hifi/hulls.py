@@ -3,7 +3,8 @@ building, each made afresh from a number.
 
     ship = hulls.make("corvette", style="league", seed=3)          # detail=1.0 near, 0.5, 0.2 from far off
     ship.body                      # a geo.Solid: the hull and all that's fixed to it, its middle at (0, 0, 0)
-    ship.parts                     # {"turret": Solid, "barrels": Solid, "gear": Solid, "ramp": Solid}: what moves
+    ship.parts                     # {"turret": Solid, "barrels": Solid, "gear": Solid, "ramp": Solid, "tub": Solid}: what moves,
+                                   # and what the pilot sits in (for the view from .eye: draw it over the hull)
     ship.engines                   # [(place, radius)] of the nozzles, for their flames
     ship.guns                      # [place] of what fires ahead; ship.turrets: [(place, up, size)]
     ship.docks                     # [(place, the way out)] of its airlocks; ship.bays: hangars (see Bay)
@@ -330,17 +331,59 @@ class Ship:
         if self.style == "engine":  # nobody looks out of these
             clear = ("lit", self.look["glow"], 0.4)
         s.grid(f.at(U, V), clear, nor=f.normal(U, V))
-        r = max(0.03, wide * 0.028)
+        r = max(0.02, wide * 0.018)
         for u in np.linspace(0.12, 0.82, frames):
             s.tube(f.at(np.full(15, u), np.linspace(0.26, 0.74, 15)), r, self.of("second", "metal"), 6)
-        for v in (0.27, 0.73) + ((0.5, ) if self.style != "aumbrel" else ()):
-            s.tube(f.at(np.linspace(0, 1, 17), np.full(17, v)), r * (1.5 if v != 0.5 else 0.9),
-                   self.of("second", "metal"), 6)
-        s.box((wide * 0.36, high * 0.7, long * 0.16), ("rubber", (0.10, 0.10, 0.11)), 0.04,
-              (0, y + high * 0.28, z - long * 0.17))
-        s.box((wide * 0.62, high * 0.3, long * 0.14), self.of("dark"), 0.03, (0, y + high * 0.18, z + long * 0.2))
-        s.box((wide * 0.4, high * 0.12, 0.02), self.shine, 0.0, (0, y + high * 0.36, z + long * 0.13))
+        for v in (0.27, 0.73):
+            s.tube(f.at(np.linspace(0, 1, 17), np.full(17, v)), r * 1.5, self.of("second", "metal"), 6)
+        if self.style != "aumbrel":  # (a spine behind the pilot: nothing in the way ahead)
+            s.tube(f.at(np.linspace(0, 0.34, 9), np.full(9, 0.5)), r, self.of("second", "metal"), 6)
+        self._controls(z, y, wide, high, long)
         self.eye = (0.0, y + high * 0.72, z - long * 0.05)
+
+    def _controls(self, z, y, wide, high, long):
+        """The seat seen through the glass, and parts["tub"]: what the pilot has about them, at its own true size
+        whatever the hull's. It's to be drawn over the hull, from the pilot's eye."""
+        dark, trim = ("rubber", (0.10, 0.10, 0.11)), self.of("dark")
+        self.body.box((wide * 0.36, high * 0.62, long * 0.10), dark, 0.04, (0, y + high * 0.22, z - long * 0.19))
+        self.body.box((wide * 0.20, high * 0.22, long * 0.06), dark, 0.03, (0, y + high * 0.62, z - long * 0.20))
+        s, (ex, ey, ez) = Solid(), (0.0, y + high * 0.72, z - long * 0.05)
+        glow, at = np.array(self.look["glow"], float), place((ex, ey, ez))
+        m = at @ place((0, -0.47, 0.80), pitch=22)  # the panel: facing the pilot, tilted up
+        s.box((1.02, 0.36, 0.06), trim, 0.03, matrix=m)
+        s.box((1.10, 0.025, 0.24), dark, 0.012, (0, -0.285, 0.84), matrix=at)
+        for x, w in ((-0.33, 0.27), (0.0, 0.33), (0.33, 0.27)):
+            s.box((w, 0.25, 0.012), dark, 0.004, matrix=m @ place((x, 0.02, -0.032)))
+            s.box((w * 0.93, 0.225, 0.004), ("lit", tuple(glow * 0.07 + 0.012), 0.5), 0,
+                  matrix=m @ place((x, 0.02, -0.040)))
+            if x:  # bars, as they stand
+                for i in range(6):
+                    h = 0.03 + 0.13 * ((i * 7 + (3 if x > 0 else 0)) % 6) / 6
+                    s.box((w * 0.09, h, 0.003), ("lit", tuple(glow), 0.6), 0,
+                          matrix=m @ place((x + w * (i - 2.5) * 0.145, h / 2 - 0.075, -0.043)))
+            else:  # and a scope
+                for r in (0.03, 0.065, 0.10):
+                    s.tube([(m @ (r * math.cos(q), r * math.sin(q) + 0.02, -0.043, 1.0))[:3] for q in np.linspace(0, 6.283, 25)],
+                           0.0014, ("lit", tuple(glow), 0.5), 4)
+                s.boxes([(0.03, 0.05, -0.043), (-0.05, 0.01, -0.043), (0.015, -0.03, -0.043)], [(0.009, 0.009, 0.003)] * 3,
+                        ("lit", (1.0, 0.55, 0.15), 1.0), 0, matrix=m)
+        s.boxes([(-0.45 + 0.1 * i, -0.145, -0.036) for i in range(10)], [(0.045, 0.022, 0.014)] * 10,
+                self.of("second"), 0.004, matrix=m)
+        for side in (-1, 1):  # the sides, with a sill, and a shelf of switches
+            s.box((0.05, 0.9, 1.9), trim, 0.02, (side * 0.60, -0.76, 0.05), matrix=at)
+            s.box((0.09, 0.05, 1.95), self.of("second"), 0.02, (side * 0.60, -0.31, 0.05), matrix=at)
+            s.box((0.20, 0.10, 1.05), trim, 0.02, (side * 0.47, -0.55, 0.16), matrix=at)
+            s.box((0.15, 0.01, 0.95), dark, 0.004, (side * 0.47, -0.498, 0.16), matrix=at)
+            s.boxes([(side * 0.47 + dx, -0.488, -0.10 + 0.09 * i) for i in range(5) for dx in (-0.04, 0.0, 0.04)],
+                    [(0.022, 0.016, 0.03)] * 15, dark, 0.004, matrix=at)
+            s.boxes([(side * 0.47 + dx, -0.488, -0.055 + 0.18 * i) for i in range(3) for dx in (-0.04, 0.04)],
+                    [(0.012, 0.012, 0.012)] * 6, ("lit", tuple(glow), 0.8), 0, matrix=at)
+            s.box((0.035, 0.13, 0.045), dark, 0.014, (side * 0.44, -0.43, 0.42), matrix=at)  # stick, and throttle
+            s.box((0.05, 0.03, 0.05), self.of("metal"), 0.008, (side * 0.44, -0.50, 0.42), matrix=at)
+        s.box((1.2, 0.05, 2.0), dark, 0.01, (0, -1.2, 0.05), matrix=at)
+        s.box((0.50, 0.75, 0.12), dark, 0.05, (0, -0.42, -0.42), matrix=at)
+        s.box((0.30, 0.20, 0.10), dark, 0.04, (0, 0.04, -0.40), matrix=at)
+        self.parts["tub"] = s
 
     def light(self, at, colour, blink=0.0, both=False, r=None):
         r = r or max(0.05, self.long * 0.0025)
