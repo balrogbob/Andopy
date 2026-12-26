@@ -102,7 +102,7 @@ def build(out, gnu=False, exe=None):
         print("no Android NDK here (ANDROID_NDK_ROOT, ANDROID_HOME): C++ code won't link on the device")
     hidden = ["-O2", "-fvisibility=hidden"]
     cxx = hidden + ["-std=c++17"]
-    c23 = ["-nostdinc", "-I" + os.path.join(ANDOC, "include"), "-O2"]
+    c23 = ["-nostdinc", "-I" + os.path.join(ANDOC, "include"), "-O2", "-ffp-contract=off"]   # as its Makefile
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         for arch in ARCHES:
             d = os.path.join(out, "lib", arch)
