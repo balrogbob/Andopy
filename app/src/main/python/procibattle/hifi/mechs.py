@@ -236,7 +236,7 @@ class Mech(Ship):
         to 1} just after a shot; swing: a blow with its left hand, 0 to 1 through it; spread: its wings; lean: ahead and
         to the right, for flying (radians); work: a builder's arms at it, 0 to 1; ground: how far the ground is under
         each foot from level, or None."""
-        S, C, T = math.sin, math.cos, 2 * math.pi
+        S, T = math.sin, 2 * math.pi
         k, J = self.scale, self.joints
         spec, ix = self.spec, self.index
         L1, L2 = spec["leg"]
@@ -682,7 +682,7 @@ def _tank(s):
 def _pelvis(s):
     sp, t = s.spec, s.of
     hx, hy = sp["hip"]
-    r, (w, h, d) = sp["limb"], sp["torso"]
+    r, w = sp["limb"], sp["torso"][0]
     b = s.bone("pelvis", (0, hy, 0))
     if sp["legs"] == "tracks":
         b.box((hx * 1.9, 0.9, 4.0), t("second"), 0.10, (0, -0.55, 0), (0.86, 0.86))

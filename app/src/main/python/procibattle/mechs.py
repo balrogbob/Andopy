@@ -17,8 +17,9 @@ builds, and power armour for whoever goes on foot. Rules only: procibattle.hifi.
 
 LIGHT ones are quick, have a shoulder and an arm to put weapons on, and jets that lift them to the edge of the air.
 HEAVY ones have two shoulders, which take what ships carry, a chest and a hand; they're slow, can't jump, and take a
-great deal of killing. Each people is good at something: GIFTS. Others have them as well: in towns, camps, and wherever two peoples
-fight on the ground (outland.SITES "front"). One that's been left standing, or whose pilot has got out, can be taken.
+great deal of killing. Each people is good at something: GIFTS. Others have them as well: in towns, camps, and wherever
+two peoples fight on the ground (outland.SITES "front"). One that's been left standing, or whose pilot has got out, can
+be taken.
 
 Power armour (ARMOUR) goes over the suit: land.f["armour"]. Standard library only.
 """
@@ -450,7 +451,7 @@ class Pilots:
         if not self.climb(q):
             return False
         self.dropping, self.on = True, False
-        self.p = mul(self.up, self.R + self.high(self.up) + max(1600.0, min(7000.0, self.edge() * 0.8)))
+        self.p = mul(self.up, self.R + self.high(self.up) + max(1600.0, min(4200.0, self.edge() * 0.8)))
         self.vel = mul(self.up, -FALL)
         self.pitch = -0.9
         self.events.append(("drop", q))

@@ -10662,6 +10662,82 @@ def test_endless_sea_on_the_ground():
         check(f"endless sea: {name} drawn", a.std() > 6.0, a.std())
 
 
+def test_endless_sea_mechs():
+    """Upon the Endless Sea: a drop from orbit in a heavy mech, both views of it, shots, blows and what's built."""
+    seen, held = {}, set()
+
+    def play(view, g):
+        game = g["game"]
+        yield
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        u, sc, s = game.u, game.sc, game.sc.ship
+        u.ship.kind = "cruiser"
+        sc.new_ship()
+        if game.parked:
+            game._leave()
+        town = next(p for p in u.spots() if p.kind == "town")
+        b = sc.space.bodies[town.body + 1]
+        s.at, s.vel = b.above(b.outside(town.way), 9.0e4), (0.0, 0.0, 0.0)
+        s.sense()
+        game.course = ("place", town.id)
+        q, w = u.new_mech("heavy", "league"), u.new_mech("builder", "engine")
+        seen["stowed"] = u.stow_mech(q, u.ship), u.stow_mech(w, u.ship)
+        yield
+        game.open("Mechs")
+        yield
+        yield "mech_page"
+        game.shut()
+        game.go_down(q)
+        land = game.land
+        game._shoots = lambda name, *keys: name in held
+        for _ in range(1200):
+            game.frame_begin(1 / 30)
+            if not land.dropping:
+                break
+        seen["down"] = game.mode, land.mech is q, land.on, q["health"]
+        for look in ("eyes", "chase"):
+            game.view = look
+            yield from _made(game, 300)
+            yield f"mech_{look}"
+        shots = []
+        held.update("ab")
+        for i in range(60):
+            n = len(land.shells)
+            game.frame_begin(1 / 30)
+            shots.append(len(land.shells) > n)
+            if i == 30:
+                yield "mech_fires"
+        held.clear()
+        seen["shots"] = any(shots), land.blow()
+        yield
+        seen["called"] = land.call_fire(land.put_flat(land.up, 0.0, 150.0)) == "", len(land.coming)
+        game.fetch_up()
+        seen["up"] = game.mode, q["ship"] == u.ship.id
+        game.go_down(w)
+        land = game.land
+        u.you.pack.update(stone=99, metal=99, circuit=20)
+        yield
+        seen["raised"] = land.mech is w, land.raise_work("tower")
+        for _ in range(1300):
+            game.frame_begin(1 / 30)
+            if land.works[-1]["done"] >= 1:
+                break
+        yield from _made(game, 300)
+        yield "mech_works"
+        seen["works"] = land.works[-1]["done"]
+    _pictures("upon_the_endless_sea.py", play, "endless_sea", 6000, size=(640, 360))
+    check("endless sea: mechs go aboard", seen["stowed"] == (True, True), seen["stowed"])
+    check("endless sea: dropped from orbit, on its feet", seen["down"] == ("foot", True, True, 1.0), seen["down"])
+    check("endless sea: a mech fires and strikes", seen["shots"] == (True, True), seen["shots"])
+    check("endless sea: your ship fires from orbit", seen["called"][0] and seen["called"][1] > 3, seen["called"])
+    check("endless sea: fetched up again", seen["up"] == ("fly", True), seen["up"])
+    check("endless sea: a builder puts up a tower", seen["raised"] == (True, "") and seen["works"] >= 1, seen)
+    for name in ("page", "eyes", "chase", "fires", "works"):
+        a = pngio.read_png(_endless_sea(f"mech_{name}"))[:, :, :3].astype(float)
+        check(f"endless sea: mech {name} drawn", a.std() > 6.0, a.std())
+
+
 def main():
     tests = parts.chosen([v for k, v in sorted(globals().items()) if k.startswith("test_")])
     for t in tests:

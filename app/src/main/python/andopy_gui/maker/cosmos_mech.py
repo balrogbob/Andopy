@@ -366,8 +366,9 @@ class Drivers:
 
     def can_mech(self, what):
         """Whether the mech you're in has a use for a key: what HELP says it does."""
-        s, L = mechs.spec(self.mech_on()["kind"], self.mech_on()["who"]), self.land
-        return {"jets": s.kind == "light", "arms": bool(s.mounts), "shoulders": bool(s.mounts), "strike": s.kind != "tank",
+        s, L = R.spec(self.mech_on()["kind"], self.mech_on()["who"]), self.land
+        return {"jets": s.kind == "light", "arms": bool(s.mounts), "shoulders": bool(s.mounts),
+                "strike": s.kind != "tank",
                 "build": s.kind == "builder", "your ship fires": bool(L.yours_over())}.get(what, True)
 
     def mech_on(self):
