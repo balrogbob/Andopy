@@ -6579,7 +6579,7 @@ def test_planet_view():
     was = 0.0
     for k, (h, angle, _, patches, over, asked, sun) in enumerate(seen["all"]):
         a = np.asarray(pngio.read_png(shots[k + 1]), float)[:, :, :3]
-        check(f"planet {h:g}: far and near", [round(v[1]) for v in asked] == [4000000, 3000], asked)
+        check(f"planet {h:g}: far and near", [round(v[1]) for v in asked] == [4000000, 3000, 120], asked)
         if h > 1e6:                                    # a ball in the middle: as wide as its angle says
             want = px * math.tan(angle)
             r = np.hypot(*np.meshgrid(np.arange(320) - 159.5, np.arange(240) - 119.5))

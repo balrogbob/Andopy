@@ -1,0 +1,1002 @@
+"""The picture of a space game: ships, stations, gates and rocks round yours, planets from a dot to the grass, towns and
+landmarks on them, people and creatures, and the rooms you walk about in. What there is comes from procibattle's
+skirmish, outland and hifi modules; a game (maker/cosmos_game.py) says where the eye is.
+
+    pic = cosmos_view.Picture()
+    pic.arrive(scene)                                  # a system is entered
+    pic.wanted(game)                                   # the keys (cosmos_art) a loading screen should wait for
+    pic.step(game, dt)                                 # blasts and sparks go on
+    pic.draw(f, game)
+
+What it asks of a game: u, sc (a skirmish.Scene), mode ("fly", "aboard", "deck" or "foot"), land (an outland.Outland or
+None), deck (an outland.Deck or None), house (which building the deck's in: (town's Place, index), or None), and eye():
+(where the eye is in metres from your ship along the chart's axes, the way it looks, the way up, the field of view).
+"""
+import math
+import random
+
+import numpy as np
+
+from andopy_gui import scene
+from andopy_gui.gl import gles as g
+from andopy_gui.maker import cosmos_art, hifi_view, planet_view
+from andopy_gui.maker.cosmos_art import frame, matrix, turn_y
+from procibattle import deepspace as ds
+from procibattle import outland, skirmish, space
+from procibattle.hifi.geo import place, pointing
+from procibattle.deepspace import CLASSES
+from procibattle.universe import FACTIONS, STAR_COLOURS
+
+add, sub, mul, dot, cross, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.cross, ds.unit, ds.size
+SKIES = ("deep", "deep", "nebula", "core")
+FIRE = {
+    "you": (0.5, 1.0, 0.55), "league": (0.45, 0.7, 1.0), "combine": (1.0, 0.8, 0.3), "aumbrel": (0.4, 1.0, 0.95),
+    "grown": (0.6, 1.0, 0.3), "cut": (0.85, 0.5, 1.0), "engine": (1.0, 0.35, 0.2), "reavers": (1.0, 0.45, 0.15)
+}
+VEIN = {
+    "stone": None, "ore": (0.95, 0.50, 0.18), "silica": (0.85, 0.85, 0.70), "ice": (0.55, 0.80, 1.0),
+    "scrap": (0.55, 0.30, 0.12), "crystal": (0.75, 0.45, 1.0), "metal": (0.95, 0.55, 0.22)
+}
+STONE = {
+    "desert": (0.55, 0.40, 0.27), "arid": (0.48, 0.30, 0.22), "ice": (0.55, 0.60, 0.66), "tundra": (0.42, 0.42, 0.42),
+    "lava": (0.17, 0.15, 0.15), "toxic": (0.36, 0.38, 0.27), "crystal": (0.40, 0.36, 0.48)
+}
+# what grows on each kind of planet: its trees, its small things, and pairs of hues for leaves and stems
+GREEN = {
+    "terran": (("tree", "tree", "palm"), ("fern", "grass", "grass"), (((0.20, 0.36, 0.14), (0.30, 0.22, 0.15)),
+                                                                      ((0.42, 0.30, 0.10), (0.28, 0.20, 0.14)))),
+    "ocean": (("palm", "tree"), ("grass", "fern"), (((0.24, 0.42, 0.18), (0.38, 0.30, 0.20)), )),
+    "jungle": (("palm", "tree", "bulb"), ("fern", "fern", "tendril"), (((0.12, 0.38, 0.16), (0.24, 0.18, 0.12)),
+                                                                       ((0.38, 0.14, 0.34), (0.20, 0.18, 0.18)))),
+    "city": (("tree", ), ("grass", ), (((0.26, 0.36, 0.18), (0.28, 0.22, 0.16)), )),
+    "desert": (("cactus", "palm"), ("grass", "cactus"), (((0.42, 0.44, 0.24), (0.40, 0.30, 0.20)), )),
+    "arid": (("cactus", "bulb"), ("tendril", ), (((0.50, 0.26, 0.20), (0.36, 0.24, 0.20)), )),
+    "ice": (("crystal", ), (), (((0.60, 0.80, 0.95), (0.40, 0.45, 0.50)), )),
+    "tundra": (("tree", ), ("grass", ),
+               (((0.22, 0.32, 0.26), (0.26, 0.22, 0.20)),
+                ((0.50, 0.24, 0.16), (0.26, 0.22, 0.20)))), "lava": ((), (), (((0.5, 0.2, 0.1), (0.2, 0.1, 0.1)), )),
+    "toxic": (("shroom", "bulb", "tendril"), ("shroom", "fern"),
+              (((0.46, 0.50, 0.14), (0.42, 0.40, 0.28)),
+               ((0.50, 0.20, 0.48), (0.46, 0.42, 0.36)))), "barren": ((), (), (((0.4, 0.4, 0.4), (0.3, 0.3, 0.3)), )),
+    "crystal": (("crystal", "bulb"), ("crystal", ), (((0.55, 0.40, 0.80), (0.35, 0.30, 0.45)), ((0.30, 0.65, 0.70),
+                                                                                                (0.30, 0.34, 0.40))))
+}
+DRIVES = {
+    "S": (0.55, 0.78, 1.0), "M": (0.5, 0.75, 1.0), "L": (0.6, 0.8, 1.0), "XL": (0.65, 0.8, 1.0), "XXL": (0.7, 0.85, 1.0)
+}
+PEOPLE_DRIVE = {
+    "grown": (0.6, 1.0, 0.35), "cut": (0.85, 0.5, 1.0), "engine": (1.0, 0.4, 0.2), "patched": (1.0, 0.65, 0.3),
+    "aumbrel": (0.4, 1.0, 0.9)
+}
+
+
+def quat_axes(q):
+    return ds.qturn(q, (1.0, 0.0, 0.0)), ds.qturn(q, (0.0, 1.0, 0.0)), ds.qturn(q, (0.0, 0.0, 1.0))
+
+
+class Sparks:
+    """Bits of light that fly off and die away, in some frame of their own."""
+
+    def __init__(self, most=1400):
+        self.a, self.most, self.r = np.zeros((0, 13)), most, random.Random(5)
+        self.new = []  # place 3, velocity 3, colour 3, radius, how it grows, age, life
+
+    def one(self, p, v, colour, r, life, grow=0.0):
+        self.new.append((*p, *v, *colour, r, grow, 0.0, life))
+
+    def burst(self, p, n, speed, colour, r, life, v=(0.0, 0.0, 0.0), grow=0.0):
+        for _ in range(n):
+            d = unit((self.r.gauss(0, 1), self.r.gauss(0, 1), self.r.gauss(0, 1)), (0.0, 1.0, 0.0))
+            k = speed * self.r.uniform(0.15, 1.0)
+            self.one(p, add(v, d, k), colour, r * self.r.uniform(0.5, 1.2), life * self.r.uniform(0.5, 1.2), grow)
+
+    def step(self, dt, moved=None):
+        if self.new:
+            self.a = np.concatenate([self.a, np.array(self.new, float)])[-self.most:]
+            self.new = []
+        a = self.a
+        if len(a):
+            if moved is not None:
+                a[:, :3] -= moved
+            a[:, :3] += a[:, 3:6] * dt
+            a[:, 9] += a[:, 10] * dt
+            a[:, 11] += dt
+            self.a = a[a[:, 11] < a[:, 12]]
+
+    def rows(self, eye, turn=None, long=0.035):
+        """For Glow.many, about an eye (and with the axes turned)."""
+        a = self.a
+        if not len(a):
+            return ()
+        out = np.zeros((len(a), 10))
+        p, v = a[:, :3] - eye, a[:, 3:6] * long / 2
+        if turn is not None:
+            p, v = p @ turn.T, v @ turn.T
+        k = 1.0 - a[:, 11] / a[:, 12]
+        out[:, :3], out[:, 3:6], out[:, 6:9], out[:, 9] = p, v, a[:, 6:9] * k[:, None], a[:, 9]
+        return out
+
+
+class Picture:
+    """See the module doc. detail: 1 for a PC, less for something slower."""
+
+    def __init__(self, detail=1.0, store=None):
+        self.detail = detail
+        self.store = store or cosmos_art.Store(detail)
+        self.view, self.glow = hifi_view.View(detail), cosmos_art.Glow()
+        self.sparks, self.dirt = Sparks(), Sparks()  # round your ship; and on the ground, planet axes
+        self.system, self.sky, self.sky_key = None, None, None
+        self.planets, self.balls, self.lands = {}, {}, {}
+        self.time, self.flash, self.look, self.pv, self.on = 0.0, [], None, None, None
+        self.wrecks, self.quiet, self.grown = [], {}, {}
+        self.dust = np.random.default_rng(3).uniform(-1, 1, (260, 3))
+        self.drift = np.zeros(3)
+        self.shapes = {}  # which hull each ship you've seen has
+
+    # ------------------------------------------------------------------ a system
+    def arrive(self, sc):
+        """A system is entered."""
+        for v in self.lands.values():
+            v.close()
+        self.system, self.lands, self.balls, self.planets = sc.u.system, {}, {}, {}
+        s = self.system
+        k = (sc.u.seed * 7 + s.id) % 6
+        self.sky_key = ("sky", SKIES[k % len(SKIES)], k)
+        self.sky = None
+        for i, b in enumerate(s.bodies):
+            self.planets[i] = space.planet(b["kind"], seed=b["seed"], radius_km=b["true"] / 1000.0)
+        self.grown.clear()
+        self.shapes.clear()
+
+    def _ball_key(self, i, width):
+        b = self.system.bodies[i]
+        return "ball", b["kind"], b["seed"], round(b["true"]), width
+
+    def wanted(self, game):
+        """What to have before the picture's shown."""
+        u, sc = game.u, game.sc
+        keys = [self.sky_key + (1024, )] + [self._ball_key(i, 256) for i in range(len(self.system.bodies))]
+        c = u.ship
+        keys.append(("ship", c.kind, c.style, c.paint % 4, 1.0 if self.detail > 0.8 else 0.5))
+        near = sorted((p for p in u.spots() if p.dock and p.kind != "town"), key=lambda p: size(sc.rel(p.at)))[:1]
+        here = u.places.get(u.you.place)
+        for p in near:
+            keys.append(("station", p.kind, FACTIONS[p.owner]["style"], p.seed % 3, 0.2))
+        if here is not None and here.kind != "town":
+            keys.append(("station", here.kind, FACTIONS[here.owner]["style"], here.seed % 3, 1.0))
+        if game.deck is not None and game.mode == "deck":
+            keys += [("person", f.people, f.role, f.seed % 9, 0.2) for f in game.deck.folk]
+        if game.mode == "foot" or here is not None and here.kind == "town":
+            keys += self._town_keys(game)
+        return list(dict.fromkeys(keys))
+
+    def _town_keys(self, game):
+        land, keys = game.land, []
+        if land is None:
+            return keys
+        for p in land.towns:
+            if math.dist(p.way, land.up) * land.R < 1500:
+                keys += [("house", b.kind, FACTIONS[p.owner]["style"], b.seed, 1.0) for b in land.layout(p).places]
+        keys += [("person", m.look["people"], m.look["role"], m.seed % 9, 0.2) for m in land.mobs.values() if m.look]
+        return keys
+
+    def ball(self, i):
+        """A planet from afar, in as much detail as has been made."""
+        got = self.balls.get(i)
+        for w in (1024, 512, 256):
+            if got is not None and got[0] >= w:
+                break
+            k = self._ball_key(i, w)
+            m = self.store.models.get(k)
+            if m is not None:
+                got = self.balls[i] = w, planet_view.Ball(self.planets[i], self.body(i), pixels=m.made)
+                break
+        return got[1] if got else None
+
+    def body(self, i):
+        return self._space.bodies[i + 1]
+
+    def ground(self, sc, i, ground=None):
+        """The PlanetView of a planet, made as it's neared."""
+        if i not in self.lands and not self.planets[i].gas:
+            self._space = sc.space
+            self.lands[i] = planet_view.PlanetView(self.planets[i], self.body(i), ground)
+        return self.lands.get(i)
+
+    # ------------------------------------------------------------------ a frame
+    def step(self, game, dt):
+        self.time += dt
+        moved = np.asarray(game.sc.moved if game.mode in ("fly", "aboard") and not game.sc.docked else (0.0, 0.0, 0.0))
+        self.sparks.step(dt, moved)
+        self.dirt.step(dt)
+        self.drift = np.mod(self.drift + moved / 120.0 + 1.0, 2.0) - 1.0
+        for q in self.flash:
+            q[3] -= dt
+        self.flash = [q for q in self.flash if q[3] > 0]
+        self.store.step()
+
+    def much(self, long, far):
+        """How much of the screen's height something so long fills."""
+        return long / max(0.1, far) / (2 * math.tan(math.radians(self.look.fov / 2)))
+
+    def draw(self, f, game):
+        """Everything, from game.eye()."""
+        sc, self.game = game.sc, game
+        self._space = sc.space
+        E, ahead, top, fov = game.eye()
+        self.E = E = tuple(map(float, E))
+        at = game.eye_at
+        star = sc.space.bodies[0]
+        sun = unit(sub(star.at, at), (0.0, 1.0, 0.0))
+        disc = min(0.05, max(0.004, math.asin(min(0.9, star.small * 0.5 / max(1.0, size(sub(star.at, at)))))))
+        cam = scene.Camera((0.0, 0.0, 0.0), ahead, top, fov)
+        look = self.look = planet_view.Look(cam, f, at, sun=sun, colour=STAR_COLOURS[self.system.star], time=self.time,
+                                            disc=disc)
+        g.glViewport(*look.rect)
+        near = self._planets(sc, look)
+        self._sky(look, near)
+        v, planet, far_ball = self.view, None, None
+        if near is not None:
+            i, pv = near
+            self.pv, planet, far_ball = pv, pv, self.ball(i)
+        else:
+            self.pv = None
+        self.on = None
+        if self.pv is not None and game.land is not None and game.land.body == near[0] and self.pv.seen < 60000:
+            s = self.pv.body.sight(look.at)
+            T = np.asarray(planet_view._turning(self.pv.body), float)
+            self.on = T, np.asarray(s["eye"], float), s["scale"]
+        inside = game.mode in ("deck", "aboard") or game.mode == "fly" and game.view == "cockpit"
+        outs, shade = self._outside(game, look)
+        ins = self._inside(game) if inside else None
+        self._shots(game)
+        if self.pv is not None:
+            v.lamps(self.lamps)  # (the ones that matter most)
+            self.pv.lamps = v.lights if self.on is not None else ()
+
+        shaded = []
+
+        def things(a, b):
+            v.begin(look, planet=planet if planet is not None and planet.seen < 2.0e5 else None)
+            if a < 2000.0:
+                if shaded:  # (the middle's shadows do for the near part too)
+                    v.dark = shaded[0]
+                elif shade is not None:
+                    v.shadows([
+                        t for t in outs if t[0].radius < shade[1] *
+                        6 and np.linalg.norm(np.asarray(t[1])[:3, 3] - shade[0]) < shade[1] * 2.5 + t[0].radius * 1.3
+                    ], *shade)
+                    shaded.append(v.dark)
+                v.lamps(self.lamps)
+            v.draw(outs, a, b)
+            if a >= 2000.0 or not inside:
+                self.glow.draw(look, a, b)
+            else:
+                self._within(look, ins, a, b)
+
+        if near is not None and near[1].leaves:
+            near[1].scene(look, things, ball=far_ball, near=0.08 if inside else 0.15)
+        else:
+            things(2900.0, 4.0e6)
+            for a, b in ((118.0, 3000.0), (0.08, 120.0)):
+                g.glClear(g.GL_DEPTH_BUFFER_BIT)
+                things(a, b)
+        self.glow.dots = []
+        return look
+
+    def _sky(self, look, near):
+        for w in (2048, 1024):
+            m = self.store.models.get(self.sky_key + (w, ))
+            if m is not None:
+                m.used = self.store.now
+                if self.sky is None or self.sky[0] < w:
+                    self.sky = w, planet_view.Sky(m.made)
+                break
+        if self.sky is None or self.sky[0] < 2048 and self.detail > 0.8:
+            self.store.ask(self.sky_key + (2048 if self.sky else 1024, ), 6.0 if self.sky else 0.0)
+        if self.sky is None:
+            g.glDepthMask(True)
+            g.glClearColor(0.01, 0.012, 0.02, 1.0)
+            g.glClear(g.GL_COLOR_BUFFER_BIT | g.GL_DEPTH_BUFFER_BIT)
+        else:
+            self.sky[1].draw(look, near[1] if near is not None else None)
+        s = look.view[:3, :3] @ look.sun  # the sun's own glare
+        if s[2] < 0:
+            self.glow.dot(look.sun * 2.0e6, 2.0e6 * look.disc * 7, tuple(0.5 * c for c in look.colour))
+        todo = []
+        for i in range(len(self.system.bodies)):
+            if near is not None and i == near[0]:
+                continue
+            b = self.ball(i)
+            s = self.body(i).sight(look.at)
+            wide = s["angle"] / math.radians(look.fov / 2)
+            for w in (256, ) if wide < 0.06 else (256, 512) if wide < 0.3 or self.detail < 0.8 else (256, 1024):
+                self.store.ask(self._ball_key(i, w), 1.0 if w == 256 else 7.0 - min(1.0, wide))
+            if b is not None and wide > 0.0004:
+                todo.append((float(np.linalg.norm(s["middle"])), b))
+        for _, b in sorted(todo, key=lambda t: -t[0]):
+            b.draw(look)
+
+    def _planets(self, sc, look):
+        """The planet whose ground's to be seen: (its number, its PlanetView), or None."""
+        b, _, _ = sc.space.near(look.at)
+        i = sc.space.bodies.index(b) - 1 if b is not None else -1
+        if i < 0 or self.planets[i].gas:
+            return None
+        s = b.sight(look.at)
+        if s["seen"] > b.true * 3.3:
+            return None
+        pv = self.ground(sc, i)
+        pv.sink = 0.15 if self.game.house else 0.0  # (its floor's level with the ground)
+        pv.follow(look)
+        if s["seen"] > b.true * 1.2 and pv.ready < 0.9 and self.ball(i) is not None and s["seen"] > b.true * 2.9:
+            return None
+        return i, pv
+
+    # ------------------------------------------------------------------ out in the open
+    def ship_at(self, kind, style, seed, M, far, power=0.0, gear=False, aim=None, burn=None, glow=True, own=False):
+        """Puts a ship in the picture: its matrix, how far off it is, and how hard it's pushing (0 to 1)."""
+        spec = CLASSES[kind]
+        if far > spec["long"] * 1600:
+            return None
+        m = self.store.ship(kind, style, seed, 1.0 if own else self.much(spec["long"], far))
+        if m is None or "body" not in m.things:
+            return None
+        s, more = m.made, {"macro": m.made.macro, "lit": 0.12 + 0.88 * min(1.0, power * 3.0)}
+        if burn:
+            more["burn"] = burn
+        self.outs.append((m.things["body"], M, more))
+        if m.key[-1] > 0.3:
+            if gear and "gear" in m.things:
+                self.outs.append((m.things["gear"], M))
+            if gear and "ramp" in m.things and own:
+                self.outs.append((m.things["ramp"], M))
+            if s.turrets and "turret" in m.things and far < spec["long"] * 60:
+                back = np.linalg.inv(M[:3, :3])
+                for q, up, sz in s.turrets:
+                    T = M @ pointing(q, up, (0, 0, 1)) @ np.diag([sz, sz, sz, 1.0])
+                    tip = -8.0
+                    if aim is not None:
+                        w = back @ (np.asarray(aim) - (M @ np.array([*q, 1.0]))[:3])
+                        w = np.linalg.inv(pointing(q, up, (0, 0, 1))[:3, :3]) @ w
+                        T = T @ turn_y(math.atan2(w[0], w[2]))
+                        tip = -max(-4.0, min(70.0, math.degrees(math.atan2(w[1], math.hypot(w[0], w[2])))))
+                    self.outs.append((m.things["turret"], T))
+                    if "barrels" in m.things:
+                        self.outs.append((m.things["barrels"], T @ place(s.barrel, pitch=tip)))
+        if glow and power > 0.02 and s.engines and self.much(spec["long"], far) > 0.004:
+            colour = PEOPLE_DRIVE.get(style, DRIVES[spec["size"]])
+            back = M[:3, :3] @ np.array([0.0, 0.0, -1.0])
+            for q, r in s.engines[:8 if own else 5]:
+                p = (M @ np.array([*q, 1.0]))[:3]
+                k = power * (0.92 + 0.08 * math.sin(self.time * 40 + q[0]))
+                self.glow.dot(p + back * r * 0.4, r * 1.5, mul(colour, 0.5 + 0.6 * k))
+                self.glow.streak(p, p + back * r * (2.0 + 9.0 * k), r * 0.75, mul(colour, 0.55 * k))
+                self.glow.streak(p, p + back * r * (1.0 + 5.0 * k), r * 0.35, mul((1.0, 1.0, 1.0), 0.8 * k))
+        if far < spec["long"] * 260 and glow:  # (its lights are what's seen of it from far off)
+            r = max(0.25 + spec["long"] * 0.004, far * 0.0032)
+            for q, colour, blink in s.lights[:None if far < spec["long"] * 40 else 4]:
+                if not blink or (self.time * 0.9 + q[0]) % 1.0 < 0.12:
+                    self.glow.dot((M @ np.array([*q, 1.0]))[:3], r, mul(colour, 0.7))
+        return m
+
+    def _own(self, game, look):
+        """Your own ship, wherever it stands."""
+        sc, c = game.sc, game.u.ship
+        M = game.ship_matrix(self.E)
+        if M is None:
+            return
+        s = sc.ship
+        far = float(np.linalg.norm(M[:3, 3]))
+        flying = game.mode in ("fly", "aboard") and not sc.docked and not s.landed
+        if game.mode == "aboard" or game.mode == "fly" and game.view == "cockpit" and CLASSES[c.kind]["long"] >= 20:
+            return  # (you're in its rooms)
+        power = min(1.0, 0.18 + abs(s.push[2]) * 0.6 + (0.5 if s.stride else 0.0)) if flying else 0.0
+        burn = (1.0, 0.45, 0.15, min(0.8, s.heat * 0.9)) if flying and s.heat > 0.05 else None
+        if self.quiet.get("shield", 0) > self.time:
+            burn = (0.4, 0.75, 1.0, 0.7 * (self.quiet["shield"] - self.time) / 0.3)
+        t = sc.movers.get(sc.target)
+        aim = sub(sc.rel(t.ship.at), self.E) if t is not None and flying else None
+        low = s.body is not None and s.height < 6000 and self.pv is not None and \
+            s.height - game.under() < 120 and size(s.vel) < 90
+        self.ship_at(c.kind, c.style, c.paint, M, far, power, gear=not flying or low, aim=aim, burn=burn, own=True)
+
+    def _outside(self, game, look):
+        self.outs, self.lamps = [], []
+        sc, E = game.sc, self.E
+        self._own(game, look)
+        flying = not sc.docked
+        shade = None
+        for p in self._space_places(sc):
+            self._station(sc, p, game)
+        if flying or game.mode == "foot":
+            for m in sc.movers.values():
+                p = sub(sc.rel(m.ship.at), E)
+                far = size(p)
+                q = m.ship.push
+                burn = (0.4, 0.75, 1.0, 0.8) if self.quiet.get(m.id, 0) > self.time else None
+                aim = None
+                if m.quarry == 0:
+                    aim = mul(E, -1.0)
+                elif m.quarry in sc.movers:
+                    aim = sub(sc.rel(sc.movers[m.quarry].ship.at), E)
+                style = self.shapes.get(m.id)
+                if style is None:
+                    c = game.u.craft(m.craft) if m.craft else None
+                    side = m.side if m.side in FACTIONS else "league"
+                    style = self.shapes[m.id] = (c.style, c.paint) if c is not None else (FACTIONS[side]["style"],
+                                                                                          m.seed)
+                self.ship_at(m.kind, style[0], style[1], matrix(m.ship.q, p), far,
+                             0.25 + 0.6 * abs(q[2]) + (0.4 if m.ship.stride else 0.0), aim=aim, burn=burn)
+        if flying and game.mode != "foot":
+            self._adrift(sc)
+            self._motes(sc)
+        if self.on is not None:
+            shade = self._on_ground(game)
+        if game.mode == "foot":
+            return self.outs, shade
+        long = CLASSES[game.u.ship.kind]["long"]
+        if game.mode == "fly" and game.view != "cockpit":
+            M = game.ship_matrix(E)
+            if M is not None:
+                return self.outs, (M[:3, 3], long * 0.8)
+        return self.outs, shade
+
+    def _space_places(self, sc):
+        return [p for p in sc.u.spots() if p.kind not in ("town", "belt")]
+
+    def station_matrix(self, sc, p):
+        return matrix(sc.turned(p), sub(sc.rel(p.at), self.E))
+
+    def _station(self, sc, p, game):
+        q = sub(sc.rel(p.at), self.E)
+        far = size(q)
+        wide = 2 * skirmish.GATE if p.kind == "gate" else {
+            "outpost": 260, "refinery": 700, "port": 900, "yard": 1400, "citadel": 2200
+        }[p.kind]
+        if far > 3.5e6 or self.much(wide, far) < 0.002:
+            return
+        M = matrix(sc.turned(p), q)
+        if p.kind == "gate":
+            m = self.store.afield("gate", FACTIONS.get(p.owner, FACTIONS["league"])["style"])
+            if m is None:
+                return
+            self.outs.append((m.things["body"], M, {"macro": 0.5}))
+            x, y, _ = quat_axes(sc.turned(p))
+            if far < 60000:  # what's in the ring, turning
+                for i in range(90):
+                    a = i * 2.39996 + self.time * (0.10 + 0.25 / (1 + i % 7))
+                    r = skirmish.GATE * 0.96 * math.sqrt((i + 0.5) / 90)
+                    c, s = math.cos(a) * r, math.sin(a) * r
+                    b = a - 0.30
+                    e, t = math.cos(b) * r, math.sin(b) * r
+                    self.glow.streak(add(add(q, x, c), y, s), add(add(q, x, e), y, t), 9 + r * 0.05,
+                                     mul((0.22, 0.42, 0.75), 0.35 + 0.25 * math.sin(self.time * 2 + i)))
+            return
+        style = FACTIONS[p.owner]["style"]
+        near = game.mode == "deck" and game.house is None and game.u.you.place == p.id or \
+            sc.docked == p.id or far < wide * 6 and sc.asked == p.id
+        m = self.store.station(p.kind, style, p.seed, 1.0 if near else self.much(wide, far))
+        if m is None or "body" not in m.things:
+            return
+        self.outs.append((m.things["body"], M, {"macro": m.made.macro}))
+        if "turret" in m.things and m.made.turrets and far < 12000:
+            for at, up, sz in m.made.turrets:
+                self.outs.append((m.things["turret"], M @ pointing(at, up, (0, 0, 1)) @ np.diag([sz, sz, sz, 1.0])))
+        if far < 25000:
+            for at, colour, blink in m.made.lights[:80]:
+                if not blink or (self.time * 0.8 + at[0] * 0.01) % 1.0 < 0.14:
+                    self.glow.dot((M @ np.array([*at, 1.0]))[:3], 3.0, mul(colour, 0.6))
+            if m.interior is not None and far < 4000 and "inside" in m.things and game.mode != "deck":
+                self.outs.append((m.things["inside"], M @ m.made.frame))
+            if sc.asked == p.id:  # lights to follow in
+                s = skirmish.SHAPES[p.kind]
+                w = s["bay"][0] * 0.42
+                for i in range(16):
+                    z = s["mouth"] + i * 90.0
+                    k = 0.35 + 0.65 * max(0.0, math.sin(self.time * 5 + i * 0.7))
+                    for x in (-w, w):
+                        self.glow.dot((M @ np.array([x, -s["bay"][1] * 0.42, z, 1.0]))[:3], 3.5,
+                                      mul((0.35, 1.0, 0.55), k))
+
+    def rock(self, seed, colour, vein, far, wide):
+        d = 1.0 if self.much(wide, far) > 0.12 else 0.3
+        k = ("rock", seed % 7 + 1, colour, vein)
+        return self.store.models.get(k + (d,)) and self.store.get(k + (d,)) or self.store.get(k + (d,), 3.0) or \
+            self.store.models.get(k + (0.3,))
+
+    def _adrift(self, sc):
+        E = self.E
+        for k in sc.rocks:
+            p = sub(sc.rel(k.at), E)
+            far = size(p)
+            m = self.rock(k.seed, (0.40, 0.37, 0.34), VEIN.get(k.good, VEIN["ore"]), far, k.size)
+            if m is None or "body" not in m.things:
+                continue
+            a = self.time * (0.02 + (k.seed % 5) * 0.008) + k.seed
+            q = ds.qabout(unit((math.sin(k.seed), 1.0, math.cos(k.seed * 1.7))), a)
+            self.outs.append((m.things["body"], matrix(q, p, k.size)))
+        for k in sc.pods:
+            p = sub(sc.rel(k.at), E)
+            m = self.store.afield("lifeboat" if k.good == "people" else "pod")
+            if m is not None:
+                q = ds.qabout(unit((1.0, 0.6, 0.2)), self.time * 0.5 + k.id)
+                self.outs.append((m.things["body"], matrix(q, p, 1.6)))
+            if self.time % 1.2 < 0.25:
+                self.glow.dot(p, 5.0, (0.9, 0.6, 0.2))
+        for k in sc.finds:
+            p = sub(sc.rel(k.at), E)
+            far = size(p)
+            if far > 60000 or k.done and k.kind != "wreck":
+                continue
+            if k.kind == "wreck":
+                kind = ("freighter", "frigate", "hauler", "corvette")[k.seed % 4]
+                n = len(self.outs)
+                self.ship_at(kind, ("league", "patched", "aumbrel")[k.seed % 3], k.seed,
+                             matrix(ds.qabout(unit((0.4, 1.0, 0.3)), self.time * 0.02 + k.seed), p), far, glow=False)
+                self.outs[n:] = [(*t[:2], dict(t[2] if len(t) > 2 else {}, paint=(0.24, 0.21, 0.20)))
+                                 for t in self.outs[n:]]
+            else:
+                m = self.store.afield("probe")
+                if m is not None:
+                    self.outs.append((m.things["body"], matrix(ds.qabout((0.0, 1.0, 0.0), self.time * 0.2), p, 3.0)))
+                if self.time % 2.0 < 0.3:
+                    self.glow.dot(p, 12.0, (1.0, 0.4, 0.25))
+
+    def _motes(self, sc):
+        """Dust going by, so that you see that you're moving."""
+        s = sc.ship
+        air = s.body is not None and s.height < max(3000.0, s.body.air)
+        if air:
+            return
+        moving = s.moving
+        n = size(moving)
+        if s.stride > 500:  # stars drawn out by the drive
+            w, k = unit(moving), min(1.0, s.stride / 3.0e5)
+            for i in range(90):
+                a, r = i * 2.4, 30.0 + (i * 37 % 90)
+                x, y = ds.qturn(s.q, (1.0, 0.0, 0.0)), ds.qturn(s.q, (0.0, 1.0, 0.0))
+                z = ((i * 97.0 - self.time * (900 + 900 * k)) % 1400.0) - 300.0
+                p = sub(add(add(mul(w, z), x, math.cos(a) * r), y, math.sin(a) * r), self.E)
+                self.glow.streak(p, add(p, w, 60.0 + 160 * k), 0.16, (0.25, 0.35, 0.55))
+            return
+        q = np.mod(self.dust - self.drift + 1.0, 2.0) - 1.0
+        q = q * 120.0 - self.E
+        d = np.linalg.norm(q, axis=1)
+        some = q[(d > 6) & (d < 110)]
+        way = mul(moving, min(0.03, 6.0 / max(1.0, n)))
+        for p in some:
+            self.glow.streak(p, add(tuple(p), way), 0.05, (0.35, 0.37, 0.42))
+
+    # ------------------------------------------------------------------ shots and blasts
+    def _shots(self, game):
+        sc, E = game.sc, self.E
+        if game.mode in ("fly", "aboard") and not sc.docked:
+            for s in sc.shots:
+                p = sub(s.at, E)
+                if s.aim >= 0:
+                    w = unit(s.vel)
+                    m = self.store.afield("missile")
+                    if m is not None:
+                        x, y, z = quat_axes(ds.facing(w))
+                        self.outs.append((m.things["body"], frame(x, y, z, p) @ np.diag([1.5, 1.5, 1.5, 1.0])))
+                    self.glow.streak(add(p, w, -26.0), add(p, w, -2.0), 1.1, (1.0, 0.6, 0.25))
+                    self.glow.dot(add(p, w, -3.0), 5.0, (1.0, 0.7, 0.35))
+                    if random.random() < 0.6:
+                        self.sparks.one(add(s.at, w, -5.0), (0.0, 0.0, 0.0), (0.22, 0.20, 0.18), 2.4, 1.6, 1.5)
+                    continue
+                c = FIRE.get(s.paint or s.side, FIRE["league"])
+                w = unit(sub(s.vel, sc.ship.vel))
+                n = 14.0 + 26.0 * s.big
+                self.glow.streak(p, add(p, w, n), 0.35 + 0.8 * s.big, mul(c, 1.3))
+                self.glow.streak(p, add(p, w, n), 0.12 + 0.3 * s.big, (1.2, 1.2, 1.2))
+            if game.beam:  # the mining beam: (from, to), from your ship
+                a, b = (sub(q, E) for q in game.beam)
+                self.glow.streak(a, b, 0.5, (0.4, 1.0, 0.7))
+                self.glow.streak(a, b, 0.16, (1.2, 1.4, 1.3))
+                self.glow.dot(b, 7.0 + math.sin(self.time * 50), (0.5, 1.0, 0.7))
+            self.glow.many(self.sparks.rows(np.asarray(E)))
+        for p, r, c, t, long in self.flash:
+            k = max(0.0, t / long)
+            self.glow.dot(sub(p, E), r * (1.25 - 0.4 * k), mul(c, 2.2 * k * k))
+
+    def boom(self, p, big, v=(0.0, 0.0, 0.0)):
+        """A blast, places from your ship."""
+        r = max(6.0, big)
+        self.flash.append([p, r * 2.4, (1.0, 0.75, 0.45), 0.7, 0.7])
+        self.flash.append([p, r * 5.0, (0.5, 0.4, 0.35), 0.25, 0.25])
+        self.sparks.burst(p, 40, r * 1.5, (1.0, 0.55, 0.2), r * 0.10, 1.6, v)
+        self.sparks.burst(p, 26, r * 0.7, (0.7, 0.25, 0.08), r * 0.30, 2.4, v, r * 0.1)
+        self.sparks.burst(p, 24, r * 3.0, (1.2, 1.0, 0.7), r * 0.02 + 0.2, 1.2, v)
+
+    def hit(self, p, big, rock=False):
+        c = (0.9, 0.75, 0.55) if rock else (0.7, 0.85, 1.0)
+        self.sparks.burst(p, 7, 60.0, c, 0.5 + big * 0.4, 0.45)
+        self.flash.append([p, 4.0 + 6 * big, c, 0.12, 0.12])
+
+    def muzzle(self, p, big, side):
+        self.flash.append([p, 2.0 + 5.0 * big, FIRE.get(side, FIRE["league"]), 0.07, 0.07])
+
+    # ------------------------------------------------------------------ on a planet
+    def stand(self, p, way=None, d=None):
+        """A matrix for something on the ground at p (the planet's axes), looking some way along it."""
+        T, eye, scale = self.on
+        turn = T[:3, :3]
+        d = d if d is not None else unit(p)
+        z = way or (0.3, 0.2, 0.9)
+        z = unit(sub(z, mul(d, dot(z, d))), (0.0, 0.0, 1.0))
+        M = np.eye(4)
+        M[:3, 0], M[:3, 1], M[:3, 2] = cross(d, z), d, z
+        M[:3, :3] = turn @ M[:3, :3] * scale
+        M[:3, 3] = turn @ (np.asarray(p, float) - eye) * scale
+        return M
+
+    def plot(self, d):
+        """The axes of a place on the ground: east, up and south."""
+        e = unit((d[2], 0.0, -d[0]), (1.0, 0.0, 0.0))
+        return self.stand(mul(d, self.game.land.R + self.game.land.high(d)), mul(cross(d, e), -1.0), d)
+
+    def _on_ground(self, game):
+        """Everything that stands on it near the eye. Gives (the shadows' middle, their reach)."""
+        land, store = game.land, self.store
+        T, eye, scale = self.on
+        turn = T[:3, :3]
+        up = eye / np.linalg.norm(eye)
+        stand, plot = self.stand, self.plot
+
+        def near(p, far):
+            return float(np.linalg.norm(np.asarray(p, float) - eye)) < far
+
+        t = self.time
+        dark = min(1.0, max(0.0, 0.25 - float(np.dot(up, T[:3, :3].T @ self.look.sun))) / 0.25)
+        for p in land.towns:
+            q = mul(p.way, land.R + p.has.get("high", 0.0))
+            if near(q, 6000):
+                self._town(game, p, plot(tuple(p.way)), dark)
+        low = land.R + land.high(tuple(up))
+        high = float(np.linalg.norm(eye)) - low
+        if high < 2500:
+            for q in land.sites.values():
+                if near(q.p, 1800):
+                    self._site(game, q, plot(q.d), dark)
+        if high < 260:
+            for n in land.nodes.values():
+                far = float(np.linalg.norm(np.asarray(n.p) - eye))
+                if far < 420:
+                    self._node(land, n, stand, far)
+            self._small(land, eye, up)
+        for b in land.bases():
+            if near(land.base_at(b), 700):
+                self._base(land, b, turn, eye, scale)
+        for q in land.things.values():
+            if q.kind in ("crate", "relic", "tablet", "clutch") and q.site is not None and near(q.p, 160):
+                m = store.afield(q.kind, "league", q.seed % 3 if q.kind == "tablet" else 0)
+                if m is not None:
+                    M = stand(q.p, land._flat(tuple(math.sin(q.seed + k) for k in (0, 2, 4))))
+                    self.outs.append((m.things["body"], M))
+            elif q.kind == "lost" and near(q.p, 160):
+                self.person(dict(people="human", role="pilot", seed=q.seed), stand(q.p, mul(land.ahead, -1.0)), "sit",
+                            t, 30.0)
+        if high < 300:
+            for m in land.mobs.values():
+                self._mob(land, m, stand, eye)
+        k = land.f["skiff"]
+        m = store.afield("skiff") if k and k["on"] == land.key else None
+        if m is not None and not land.riding:
+            d = tuple(k["way"])
+            self.outs.append((m.things["body"], stand(mul(d, land.R + land.high(d)))))
+        if game.mode == "foot":
+            self._you(game, land, stand)
+            if land.beam:  # (the cutter's, from your hand)
+                hand = add(add(add(land.p, land.up, 1.25), land.right(), 0.28), land.ahead, 0.55)
+                a, b = (tuple(turn @ (np.asarray(q, float) - eye)) for q in (hand, land.beam))
+                self.glow.streak(a, b, 0.035, (1.0, 0.55, 0.2))
+                self.glow.dot(b, 0.4 + 0.1 * math.sin(t * 60), (1.0, 0.6, 0.25))
+            if dark > 0.1 and game.torch:
+                w = np.asarray(self.look.view[:3, :3].T @ np.array([0.0, 0.0, -1.0]))
+                self.lamps.append((w * 2.0, mul((1.0, 0.95, 0.85), 2.2 * dark), 34.0))
+        elif game.mode == "fly" and dark > 0.1:  # (her own lights, on the ground)
+            deep, long = max(4.0, game.sc.ship.height - game.under()), game.sc.ship.spec["long"]
+            if deep < 420:
+                d = np.asarray(game.sc.ship.ahead, float)
+                for k in (0.3, 1.6):
+                    self.lamps.append((-np.asarray(self.E) + d * (long * 0.4 + k * deep) - turn @ up * deep * 0.55,
+                                       mul((1.0, 0.96, 0.88), 2.6 * dark), 60.0 + deep * 1.9))
+        self.glow.many(self.dirt.rows(eye, turn))
+        self._weather(land, turn, up, high)
+        reach = 34.0 if high < 60 else min(320.0, high * 2.0)
+        w = self.look.view[:3, :3].T @ np.array([0.0, 0.0, -1.0])
+        if high > 60:
+            return turn @ (-up * high) + w * 0.0, reach
+        return w * reach * 0.6, reach
+
+    def _town(self, game, p, P, dark):
+        land, style = game.land, FACTIONS[p.owner]["style"]
+        far = float(np.linalg.norm(P[:3, 3]))
+        for i, b in enumerate(land.layout(p).places):
+            m = self.store.house(b.kind, style, b.seed)
+            if m is None or "body" not in m.things:
+                continue
+            M = P @ place((b.at[0], 0.0, b.at[1]), yaw=b.yaw)
+            self.outs.append((m.things["body"], M, {"macro": m.made.macro}))
+            if "glass" in m.things:
+                self.outs.append((m.things["glass"], M))
+            near = float(np.linalg.norm(M[:3, 3])) < 45
+            if near and "inside" in m.things and not (game.house and game.house[1] == i):
+                self.outs.append((m.things["inside"], M))
+            if dark > 0.15 and far < 900:
+                for q, colour, reach in getattr(m.made, "lamps", ())[:3]:
+                    self.lamps.append(((M @ np.array([*q, 1.0]))[:3], mul(colour, dark), reach))
+            if far < 2500:
+                for q, colour, blink in m.made.lights:
+                    if not blink or (self.time * 0.8 + b.at[0]) % 1.0 < 0.2:
+                        self.glow.dot((M @ np.array([*q, 1.0]))[:3], 0.35, mul(colour, 0.5))
+
+    def _site(self, game, q, P, dark):
+        land = game.land
+        if q.kind == "homestead":
+            for kind, seed, (x, z), yaw in q.buildings:
+                m = self.store.house(kind, q.style, seed)
+                if m is not None and "body" in m.things:
+                    M = P @ place((x, 0.0, z), yaw=math.degrees(yaw) if abs(yaw) < 7 else yaw)
+                    self.outs.append((m.things["body"], M, {"macro": m.made.macro}))
+                    if "glass" in m.things:
+                        self.outs.append((m.things["glass"], M))
+            return
+        if q.kind == "vein":
+            return
+        m = self.store.afield(q.kind, q.style or "league", q.seed % 4)
+        if m is None:
+            return
+        n = land.slope(q.d, 6.0) if q.kind in ("wreck", "bones", "nest", "lost", "stone") else q.d
+        T, eye, scale = self.on
+        M = self.stand(mul(q.d, land.R + land.high(q.d)), (0.0, 1.0, 0.0), n)
+        self.outs.append((m.things["body"], M))
+        if q.kind == "camp":
+            f = 0.8 + 0.2 * math.sin(self.time * 11) * math.sin(self.time * 7.3)
+            self.glow.dot((M @ np.array([0, 0.5, 0, 1.0]))[:3], 1.3, mul((1.0, 0.45, 0.12), 0.6 * f))
+            self.lamps.append(((M @ np.array([0, 1.0, 0, 1.0]))[:3], mul((1.0, 0.5, 0.2), 2.5 * f), 18.0))
+            if random.random() < 0.2:
+                self.dirt.one(add(q.p, land.up, 0.6), add(mul(land.up, 1.6), (random.uniform(-.4, .4), 0, 0)),
+                              (1.0, 0.45, 0.1), 0.03, 1.6)
+        if q.kind == "lost" and self.time % 1.6 < 0.3:
+            self.glow.dot((M @ np.array([2.6, 2.4, -1.2, 1.0]))[:3], 3.0, (1.0, 0.3, 0.15))
+
+    def hues(self, land):
+        trees, small, pairs = GREEN.get(land.kind, GREEN["terran"])
+        return trees, small, pairs[land.info["seed"] % len(pairs)]
+
+    def _node(self, land, n, stand, far):
+        trees, _, hues = self.hues(land)
+        way = (math.sin(n.seed * 2.1), math.cos(n.seed * 3.3), math.sin(n.seed))
+        if n.kind == "tree" or n.kind == "crystal":
+            kind = "crystal" if n.kind == "crystal" else trees[n.seed % len(trees)] if trees else "crystal"
+            pair = ((0.70, 0.45, 0.95), (0.4, 0.35, 0.5)) if n.kind == "crystal" else hues
+            high = 2.2 if n.kind == "crystal" else {
+                "tree": 7.5, "palm": 8.0, "cactus": 3.6, "shroom": 5.0, "bulb": 4.2, "tendril": 5.0, "crystal": 4.0
+            }[kind]
+            m = self.store.get(("plant", kind, n.seed % 5 + 1, pair, high, 1.0 if far < 60 else 0.5), 4.6)
+            if m is not None and "body" in m.things:
+                M = stand(n.p, way)
+                M[:3, :3] *= 0.75 + 0.5 * (n.seed % 7) / 7
+                self.outs.append((m.things["body"], M))
+            return
+        m = self.rock(n.seed, STONE.get(land.kind, (0.42, 0.39, 0.36)), VEIN.get(n.kind), far, n.size * 2)
+        if m is not None and "body" in m.things:
+            M = stand(add(n.p, unit(n.p), n.size * 0.12), way)
+            M[:3, :3] *= max(0.8, n.size * 1.25)
+            self.outs.append((m.things["body"], M))
+
+    def _small(self, land, eye, up):
+        """Grass, ferns and stones round you: the same ones each time."""
+        _, small, hues = self.hues(land)
+        if not small or self.detail < 0.4:
+            return
+        across, reach = 7.0, 30.0 if self.detail < 0.9 else 46.0
+        f, a, b = land._face(tuple(up))
+        n = int(land.R * math.pi / 2 / across)
+        x, y = int((a + 1) / 2 * n), int((b + 1) / 2 * n)
+        k = int(reach / across) + 1
+        N, U, V = (np.array(q, float) for q in outland.L.FACES[f])
+        if len(self.grown) > 1500:
+            self.grown.clear()
+        made = 0
+        for i in range(x - k, x + k + 1):
+            for j in range(y - k, y + k + 1):
+                key = land.key, f, i, j
+                got = self.grown.get(key)
+                if got is None:
+                    if made > 12:
+                        continue
+                    made += 1
+                    r = random.Random(f"{key}")
+                    d = N + U * ((i + r.random()) * 2 / n - 1) + V * ((j + r.random()) * 2 / n - 1)
+                    d = tuple(map(float, d / np.linalg.norm(d)))
+                    h = land.high(d)
+                    if h < land.sea + 1.0 or land.built(d) or r.random() < 0.25 or dot(land.slope(d), d) < 0.86:
+                        got = self.grown[key] = ()
+                    else:
+                        got = self.grown[key] = (mul(d, land.R + h - 0.03), r.choice(small), r.randrange(1, 5),
+                                                 r.uniform(0.6, 1.3), (r.gauss(0, 1), r.gauss(0, 1), r.gauss(0, 1)))
+                if not got:
+                    continue
+                p, kind, seed, s, way = got
+                far = float(np.linalg.norm(np.asarray(p) - eye))
+                if far > reach:
+                    continue
+                m = self.store.get(("plant", kind, seed, hues, {"grass": 0.5, "fern": 0.7}.get(kind, 0.6), 0.5), 4.8)
+                if m is not None and "body" in m.things:
+                    M = self.stand(p, way)
+                    M[:3, :3] *= s * min(1.0, (reach - far) / 8.0)
+                    self.outs.append((m.things["body"], M))
+
+    def _base(self, land, b, turn, eye, scale):
+        x, y, z = land.axes(b)
+        P = np.eye(4)
+        P[:3, 0], P[:3, 1], P[:3, 2] = x, y, z
+        P[:3, :3] = turn @ P[:3, :3]
+        P[:3, 3] = turn @ (np.asarray(land.base_at(b), float) - eye)
+        for q in b["pieces"]:
+            self.piece(P, q)
+
+    def piece(self, P, q, **more):
+        m = self.store.afield(q["kind"], more.pop("style", "league"))
+        if m is None:
+            return
+        M = P @ place((q["x"] * outland.GRID, q["y"] * outland.STOREY, q["z"] * outland.GRID), yaw=90.0 * q["r"])
+        self.outs.append((m.things["body"], M, more) if more else (m.things["body"], M))
+        if q["kind"] == "lamp" and not more:
+            self.lamps.append(((M @ np.array([0, 2.7, 0, 1.0]))[:3], (2.0, 1.8, 1.4), 16.0))
+        if q["kind"] == "beacon" and self.time % 1.4 < 0.4 and not more:
+            self.glow.dot((M @ np.array([0, 4.05, 0, 1.0]))[:3], 1.4, (0.35, 0.7, 1.0))
+
+    # ------------------------------------------------------------------ people and creatures
+    def person(self, who, M, clip, t, far, speed=None, look=(0.0, 0.0), tool=None, phase=0.0, burn=None, mine=False):
+        m = self.store.person(who["people"], who["role"], who.get("seed", 1), 1.0 if mine else self.much(1.8, far))
+        if m is None or "body" not in m.things:
+            return None
+        pose = m.made.pose(clip, t, speed=speed, look=look, phase=phase)
+        row = m.things["body"], M, pose
+        self.outs.append(row + ({"burn": burn}, ) if burn else row)
+        if tool and far < 60:
+            h = self.store.get(("tool", tool, who.get("style", "league")), 4.0)
+            if h is not None and "body" in h.things:
+                self.outs.append((h.things["body"], M @ np.asarray(m.made.hand(pose, "r"), float)))
+        return m, pose
+
+    def _mob(self, land, m, stand, eye):
+        far = float(np.linalg.norm(np.asarray(m.p) - eye))
+        if far > (450 if m.size > 2.5 else 260):
+            return
+        up = unit(m.p)
+        M = stand(add(m.p, up, m.lift), m.way)
+        burn = (1.0, 0.9, 0.7, 0.8) if self.quiet.get(("mob", m.id), 0) > self.time else None
+        if m.kind == "beast":
+            q = self.store.beast(m.species, m.size, self.much(m.size * 1.4, far))
+            if q is None or "body" not in q.things:
+                return
+            pose = q.made.pose(m.clip, m.down if m.clip == "down" else self.time + m.seed, speed=m.speed or None)
+            row = q.things["body"], M, pose
+            self.outs.append(row + ({"burn": burn}, ) if burn else row)
+            return
+        look = dict(m.look, seed=m.seed)
+        if m.kind == "warden":
+            M[:3, :3] *= 1.15
+        clip = "down" if m.mode == "down" else m.clip
+        self.person(look, M, clip, m.down if clip == "down" else self.time + m.seed, far, m.speed or None,
+                    tool="rifle" if m.kind in ("raider", "warden") else None, burn=burn)
+
+    def _you(self, game, land, stand):
+        """Yourself, or what's in your hands."""
+        you = game.looks()
+        if land.riding:
+            m = self.store.afield("skiff")
+            M = stand(add(land.p, land.up, 0.25), land.ahead)
+            if m is not None:
+                self.outs.append((m.things["body"], M))
+                self.glow.dot((M @ np.array([0, 0.2, 0, 1.0]))[:3], 0.9, (0.15, 0.3, 0.45))
+            if game.view != "eyes":
+                self.person(you, M @ place((0, 0.18, -0.2)), "sit", self.time, 1.0, mine=True)
+            return
+        tool = game.in_hand()
+        if game.view != "eyes":
+            clip = game.clip()
+            self.person(you, stand(land.p, land.ahead), clip, self.time, 1.0, land.speed or None,
+                        (0.0, land.pitch) if clip in ("aim", "dig", "idle") else (0.0, 0.0), tool, mine=True)
+            if land.jetting:
+                p = sub(add(land.p, land.up, 1.0), mul(land.ahead, 0.3))
+                for _ in range(2):
+                    self.dirt.one(p,
+                                  add(mul(land.up, -9.0), (random.gauss(0, 1), random.gauss(0, 1), random.gauss(0, 1))),
+                                  (0.5, 0.7, 1.0), 0.12, 0.3, 0.3)
+            return
+        self.held(game, tool)
+
+    def held(self, game, tool):
+        """What you hold, seen from your own eyes."""
+        if not tool or game.view != "eyes":
+            return
+        h = self.store.get(("tool", tool, "league"), 2.0)
+        if h is None or "body" not in h.things:
+            return
+        k, t = game.bob, self.time
+        R = self.look.view[:3, :3].T
+        V = np.eye(4)
+        V[:3, 0], V[:3, 1], V[:3, 2] = -R[:, 0], R[:, 1], -R[:, 2]
+        x, y, z = (-0.23, -0.25, 0.52) if tool in ("rifle", "scatter", "lance") else (-0.22, -0.23, 0.55)
+        M = V @ place(
+            (x + 0.012 * k * math.sin(t * 9), y + 0.012 * k * abs(math.cos(t * 9)) - 0.0, z - game.kick * 0.1), yaw=2.0,
+            pitch=-game.kick * 8)
+        self.outs.append((h.things["body"], M))
+
+    # ------------------------------------------------------------------ indoors
+    def _inside(self, game):
+        """The rooms you're in: (their matrix, what to draw, the Interior)."""
+        got = game.deck_model(self.store)
+        if got is None:
+            return None
+        m, B = got
+        inn, out = m.interior, []
+        if "inside" in m.things:
+            out.append((m.things["inside"], B))
+        if game.mode == "fly":
+            return B, out, inn
+        keep, self.outs = self.outs, out
+        eye = np.linalg.inv(B)[:3, 3]
+        for i, f in enumerate(game.deck.folk):
+            far = math.hypot(f.at[0] - eye[0], f.at[1] - eye[2])
+            if far > 90:
+                continue
+            look = (0.0, 0.0)
+            if far < 5 and f.clip in ("idle", "talk", "sit"):
+                a = math.remainder(math.atan2(eye[0] - f.at[0], eye[2] - f.at[1]) - f.yaw, 2 * math.pi)
+                look = (max(-1.1, min(1.1, a)), 0.0)
+            clip = "talk" if game.talking is f else f.clip
+            self.person(dict(people=f.people, role=f.role, seed=f.seed), B @ turn_y(f.yaw, (f.at[0], f.y, f.at[1])),
+                        clip, self.time + i * 1.7, far, f.speed or None, look)
+        d = game.deck
+        if game.view != "eyes":
+            clip = "run" if d.speed > 3.5 else "walk" if d.speed > 0.4 else "idle"
+            self.person(game.looks(), B @ turn_y(d.yaw, (d.at[0], d.y, d.at[1])), clip, self.time, 1.0, d.speed or None,
+                        mine=True)
+        self.outs = keep
+        return B, out, inn
+
+    def _within(self, look, ins, a, b):
+        self.glow.draw(look, a, b)
+        if ins is None:
+            return
+        B, out, inn = ins
+        v = self.view
+        n = v.counted
+        v.begin(look, sky=inn.sky, ground=inn.ground, outside=0.0)
+        v.counted = n
+        v.lamps([((B @ np.array([*q, 1.0]))[:3], c, r) for q, c, r in inn.lamps])
+        v.draw(out, a, b)
+
+    # ------------------------------------------------------------------ the weather
+    def _weather(self, land, turn, up, high):
+        kind, hard = land.weather()
+        if hard <= 0.02 or high > 400:
+            return
+        n = int(260 * hard * self.detail)
+        fall, wind, colour, r, long = {
+            "rain": (16.0, 3.0, (0.16, 0.18, 0.22), 0.012, 0.045), "snow": (1.6, 5.0, (0.5, 0.5, 0.55), 0.03, 0.0),
+            "dust": (0.4, 16.0, (0.22, 0.16, 0.09), 0.10, 0.05), "ash": (1.0, 4.0, (0.4, 0.16, 0.06), 0.03, 0.0),
+            "acid": (12.0, 4.0, (0.16, 0.24, 0.06), 0.014, 0.05), "glitter": (0.8, 6.0, (0.5, 0.35, 0.7), 0.03, 0.0)
+        }[kind]
+        e = np.asarray(unit((up[2], 0.0, -up[0]), (1.0, 0.0, 0.0)))
+        s = np.cross(up, e)
+        v = e * wind - up * fall
+        q = self.dust[np.arange(n) % len(self.dust)] * (1.0 + 0.37 * (np.arange(n) // len(self.dust)))[:, None]
+        t = self.time
+        local = np.mod(q * 14.0 + np.array([wind * t, -fall * t, 0.7 * t]) + 14.0, 28.0) - 14.0
+        p = local[:, :1] * e + local[:, 1:2] * up + local[:, 2:] * s
+        out = np.zeros((n, 10))
+        out[:, :3], out[:, 3:6], out[:, 6:9], out[:, 9] = p @ turn.T, (v * long / 2) @ turn.T, colour, r
+        self.glow.many(out)
+
+    def close(self):
+        for v in self.lands.values():
+            v.close()
+        self.lands = {}

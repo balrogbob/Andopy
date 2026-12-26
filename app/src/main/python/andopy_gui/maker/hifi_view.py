@@ -82,6 +82,7 @@ uniform int lamps;
 uniform vec3 paint;                                      // tints it all
 uniform vec4 burn;                                       // a glow over all of it (a hit, a shield, heat)
 uniform float seeing;                                    // through it: 1 is solid
+uniform float lit;                                       // its own lights: 1, or 0 when they're out
 uniform float macro;                                     // big plates over the small (metres), or 0
 out vec4 frag;
 """ + planet_view._AIR + """
@@ -159,7 +160,7 @@ void main() {
         if (k > 0.0) c += shine(n, to, l / d, f0, body, rough, lamp[i] * k * k / (0.35 + 2.4 * d * d / (lamp_at[i].w
             * lamp_at[i].w) * 4.0)) * (0.35 + 0.65 * open_);
     }
-    c += glow;
+    c += glow * (m == WINDOWS ? 1.0 : lit);
     if (m == GLASS) {
         a = clamp(0.28 + 0.72 * pow(1.0 - nv, 3.0) + dot(c, vec3(0.2)), 0.0, 1.0);
         if (v_made.y > 0.0) a = max(a, 0.75);
@@ -265,8 +266,8 @@ class View:
         if planet is not None and outside > 0:
             _, blue = planet.daylight(look)
             thick = 1.0 if planet.thin else 0.25
-            self.sky = np.maximum(self.sky, blue * 1.5 * thick)
-            self.ground = np.maximum(self.ground, blue * 0.55 * thick)
+            self.sky = np.maximum(self.sky, blue * 2.6 * thick)
+            self.ground = np.maximum(self.ground, blue * 1.15 * thick)
 
     def lamps(self, lamps):
         """[(place, colour, reach)], from the eye: the sixteen that matter most are used."""
@@ -328,7 +329,7 @@ class View:
 
     def draw(self, things, near=0.1, far=5000.0, paint=(1.0, 1.0, 1.0), burn=(0.0, 0.0, 0.0, 0.0), seeing=1.0):
         """things: [(thing, matrix)] or [(thing, matrix, pose)], and for each its own paint after that if wanted (a
-        dict: {"paint": ..., "burn": ..., "seeing": ..., "macro": ...} last)."""
+        dict: {"paint": ..., "burn": ..., "seeing": ..., "macro": ..., "lit": ...} last)."""
         look, sides = self.look, self.look.sides()
         seen = [(d, t) for t in things for d in (self._seen(t, sides, near, far),) if d is not None]
         if not seen:
@@ -359,7 +360,8 @@ class View:
                     self._place(s, t)
                     t[0].draw(clear)
                     if own:
-                        for k, v in (("paint", paint), ("burn", burn), ("seeing", seeing), ("macro", 0.0)):
+                        for k, v in (("paint", paint), ("burn", burn), ("seeing", seeing), ("macro", 0.0),
+                                     ("lit", 1.0)):
                             s.set(k, v)
                 g.glDisable(g.GL_BLEND)
                 g.glDepthMask(True)
@@ -387,6 +389,7 @@ class View:
         s.set("burn", burn)
         s.set("seeing", seeing)
         s.set("macro", 0.0)
+        s.set("lit", 1.0)
         s.set("lamps", len(self.lights))
         for i, (p, c, reach) in enumerate(self.lights):
             s.set(f"lamp_at[{i}]", tuple(p) + (reach,))

@@ -9916,6 +9916,222 @@ def test_vibrations_there_are():
     check("vibrations: the games ask for some", asked > 40, asked)
 
 
+def _made(game, most=1500):
+    """Until everything the picture asked for is there."""
+    for i in range(most):
+        store, pv = game.pic.store, game.pic.pv
+        if i > 6 and not store.queue and not store.made and "making" not in store.asked.values() \
+                and (pv is None or pv.ready > 0.97):
+            return
+        time.sleep(0.02)
+        yield
+
+
+def _set_out(g, start, u=None):
+    """Saltstar Meridian from its title into the game."""
+    from procibattle import universe
+    game = g["game"]
+    g["ctl"].set_mode("mouse", False)
+    game.speak, game.light = False, True
+    game.begin(u or universe.Universe(1), start)
+    while game.state == "loading":
+        yield
+
+
+def _saltstar(name):
+    return shot(f"saltstar_{name}")
+
+
+def test_saltstar_in_space():
+    """Saltstar Meridian: out of the harbour, its pages, a fight, rock cut, a gate gone through, about the ship."""
+    from procibattle import deepspace as ds
+    seen, held = {}, {}
+
+    def nose(s, way):
+        s.q, s.spin = ds.facing(ds.unit(way), (0.0, 1.0, 0.0)), (0.0, 0.0, 0.0)
+
+    def play(view, g):
+        game = g["game"]
+        yield
+        yield "title"
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        game._shoots = lambda name, *keys: name in held         # (the triggers)
+        u, sc, s = game.u, game.sc, game.sc.ship
+        seen["docked"] = game.parked, u.you.place
+        yield "docked"
+        for page in ("Trade", "Jobs", "Ships", "Fleet", "Map", "Pack", "Log", "Options"):
+            game.open(page)
+            yield
+            yield page.lower()
+        game.shut()
+        game._leave()
+        s.at, s.vel = sc.space.move(s.at, ds.mul(s.n, 30000.0)), (0.0, 0.0, 0.0)
+        s.sense()
+        yield from _made(game, 300)
+        yield "space"
+        sc.ambush(["interceptor"], 700.0)
+        for i in range(2400):
+            foes = [m for m in sc.movers.values() if sc._foe(m)]
+            if not foes:
+                break
+            sc.target, sc.hull = foes[0].id, 1.0
+            held["a"] = True
+            nose(s, sc.lead(foes[0], 1400.0) or sc.rel(foes[0].ship.at))
+            game.frame_begin(1 / 30)
+            if i == 40:
+                yield
+                yield "fight"
+        held.clear()
+        seen["won"] = len(foes), game.counts.get("kill")
+        belt = next(p for p in u.spots() if p.kind == "belt" and p.body < 0)
+        s.at, s.vel = ds.add(belt.at, (900.0, 120.0, 300.0)), (0.0, 0.0, 0.0)
+        s.sense()
+        for _ in range(60):
+            game.frame_begin(1 / 30)
+        rock = min(sc.rocks, key=lambda r: ds.size(sc.rel(r.at)))
+        v = sc.rel(rock.at)
+        s.at, s.vel = ds.add(s.at, ds.mul(ds.unit(v), ds.size(v) - rock.size - 60.0)), (0.0, 0.0, 0.0)
+        s.sense()
+        for i in range(400):
+            held["b"] = True
+            nose(s, sc.rel(rock.at))
+            game.frame_begin(1 / 30)
+            if i == 30:
+                yield from _made(game, 200)
+                yield "rock"
+        held.clear()
+        seen["dug"] = dict(u.ship.cargo)
+        gate = next(p for p in u.spots() if p.kind == "gate")
+        game.set_course(("place", next(p.id for p in u.spots(gate.to) if p.dock)))
+        s.at = ds.add(gate.at, ds.mul(ds.unit(ds.sub(s.at, gate.at)), 9000.0))
+        s.vel = (0.0, 0.0, 0.0)
+        s.sense()
+        yield
+        game.go_there()
+        for i in range(4000):
+            game.frame_begin(1 / 20)
+            if u.you.system == gate.to:
+                break
+            if i % 100 == 0:
+                yield
+        seen["through"] = u.you.system == gate.to, i
+        yield
+        yield "beyond"
+        for _ in range(600):
+            game._aboard()
+            if game.mode == "aboard":
+                break
+            time.sleep(0.02)
+            yield
+        seen["aboard"] = game.mode, game.deck and game.deck.y
+        yield
+        yield "aboard"
+    _pictures("saltstar_meridian.py", play, "saltstar", 6000, size=(640, 360))
+    check("saltstar: it starts in harbour", seen["docked"][0] and seen["docked"][1], seen)
+    check("saltstar: a fight's won", seen["won"] == (0, 1), seen["won"])
+    check("saltstar: rock's cut", sum(seen["dug"].values()) > 0.2, seen["dug"])
+    check("saltstar: through the gate by itself", seen["through"][0], seen["through"])
+    check("saltstar: about the ship", seen["aboard"] == ("aboard", 0.0), seen["aboard"])
+    for name in ("title", "docked", "trade", "map", "pack", "fight", "rock", "beyond", "aboard"):
+        a = pngio.read_png(_saltstar(name))[:, :, :3].astype(float)
+        check(f"saltstar: {name} drawn", a.std() > 6.0, a.std())
+
+
+def test_saltstar_on_the_ground():
+    """Saltstar Meridian: a settler cuts ore, builds, saves and comes back to it, flies up and lands by itself."""
+    import json
+
+    from procibattle import deepspace as ds, universe
+    seen, held = {}, {}
+
+    def play(view, g):
+        game = g["game"]
+        yield
+        yield from _set_out(g, "settler")
+        yield from _made(game)
+        game._shoots = lambda name, *keys: name in held
+        land, u = game.land, game.u
+        seen["start"] = game.mode, game.tale.stage(u)["title"]
+        yield "town"
+        house = next(t for t in land.things.values() if t.kind == "door")
+        game._indoors(house)
+        yield from _made(game, 200)
+        seen["indoors"] = game.mode
+        yield "indoors"
+        game._outdoors()
+        e = ds.unit((land.up[2], 0.0, -land.up[0]))
+        land.go_to(ds.unit(ds.add(land.up, e, 700.0 / land.R)))
+        yield from _made(game, 300)
+        rock = min((n for n in land.nodes.values() if n.kind == "ore"), key=lambda n: ds.size(ds.sub(n.p, land.p)))
+        way = land._flat(ds.sub(rock.p, land.p))
+        land.p = ds.add(rock.p, way, -4.0)
+        land.ahead, land.pitch = way, -0.15
+        for i in range(260):
+            held["b"] = True
+            game.frame_begin(1 / 30)
+            if i == 40:
+                yield "ore"
+        held.clear()
+        seen["ore"] = u.you.pack.get("ore", 0)
+        u.you.pack.update(stone=200, timber=100)
+        for _ in range(12):
+            game.building = None
+            game._plan()
+            if game.building:
+                break
+            land.go_to(ds.unit(ds.add(land.up, e, 150.0 / land.R)))
+        b = land.base_near(60.0)
+        why = [land.build(b, dict(kind="floor", x=x, y=0, z=z, r=0)) for x in range(2) for z in range(2)]
+        why += [land.build(b, dict(kind="wall", x=0, y=0, z=0, r=2)),
+                land.build(b, dict(kind="crate", x=1, y=0, z=1, r=0))]
+        seen["built"] = why, len(b["pieces"])
+        land.pitch = -0.4
+        yield from _made(game, 300)
+        yield "base"
+        seen["ground"] = game.pic.pv.ground is land.ground, game.pic.pv.ready
+        d = json.loads(json.dumps(game.to_dict()))
+        yield from _set_out(g, None, universe.Universe.from_dict(d))
+        bases = game.land.bases()
+        seen["again"] = game.mode, len(bases), len(bases[0]["pieces"]), game.u.you.pack.get("ore", 0)
+        g["ctl"].set_mode("touch", False)
+        yield
+        yield "touch"
+        g["ctl"].set_mode("mouse", False)
+        u, sc, s = game.u, game.sc, game.sc.ship
+        town = next(p for p in u.spots() if p.kind == "town" and not u.hostile("you", p.owner))
+        game._board()
+        game._leave()
+        yield
+        body = sc.space.bodies[town.body + 1]
+        n, h = body.up(town.at)
+        s.at, s.vel = body.above(n, h + 500.0), (0.0, 0.0, 0.0)
+        s.sense()
+        game.set_course(("place", town.id))
+        yield
+        game.go_there()
+        for i in range(6000):
+            game.frame_begin(1 / 30)
+            if game.parked:
+                break
+            if i % 200 == 0:
+                yield
+        seen["landed"] = game.parked, u.you.place == town.id, sc.hull
+        yield
+        yield "landed"
+    _pictures("saltstar_meridian.py", play, "saltstar", 6000, size=(640, 360))
+    check("saltstar: a settler starts on foot, with a job", seen["start"] == ("foot", "First light"), seen["start"])
+    check("saltstar: in at a door", seen["indoors"] == "deck", seen["indoors"])
+    check("saltstar: ore's cut", seen["ore"] >= 4, seen["ore"])
+    check("saltstar: a base is built", not any(seen["built"][0]) and seen["built"][1] == 6, seen["built"])
+    check("saltstar: and the ground under it made anew", seen["ground"][0] and seen["ground"][1] > 0.95, seen["ground"])
+    check("saltstar: saved, and back in it", seen["again"] == ("foot", 1, 6, seen["ore"]), seen)
+    check("saltstar: she lands by herself, unhurt", seen["landed"] == (True, True, 1.0), seen["landed"])
+    for name in ("town", "indoors", "ore", "base", "touch", "landed"):
+        a = pngio.read_png(_saltstar(name))[:, :, :3].astype(float)
+        check(f"saltstar: {name} drawn", a.std() > 6.0, a.std())
+
+
 def main():
     tests = parts.chosen([v for k, v in sorted(globals().items()) if k.startswith("test_")])
     for t in tests:

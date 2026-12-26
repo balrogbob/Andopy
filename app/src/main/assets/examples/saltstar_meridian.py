@@ -1,0 +1,135 @@
+"""Saltstar Meridian: a whole galaxy to live in. Fly by Newton between worlds that are as big as worlds, trade, mine,
+fight and own a fleet; dock at a station and walk about in it; land, and walk away over the hill. There are seven
+peoples, who quarrel without you, and a road between the stars that nobody has used for eleven thousand years.
+(procibattle's deepspace, universe, skirmish and outland for the rules, its hifi modules for the models. What's on the
+screen, and the controls, are andopy_gui.maker's cosmos_game, cosmos_view and cosmos_menu, which the Game Maker's space
+simulations share.) The models are detailed and it's meant for a PC; "Lighter picture" on the title is for the rest.
+
+Begin as a pilot, with a ship and a berth, or as a settler in a town on a planet, and never leave it if you like.
+
+In flight, keys and mouse: the mouse steers, W and S push ahead and back, A and D aside, R up and C down, Q and E roll,
+Shift boosts. J is the stride drive, that carries you between worlds; N has the autopilot take you where the course
+leads. The left button fires, the right one is the mining beam, G a missile, T picks a target, H held scans, F asks to
+dock or land, U gets up from the seat, X turns flight assist off, V is the view, M the map, Tab the pages, Escape the
+log. On foot: W A S D and the mouse, Space jumps (held: the jets), Shift runs, E uses, the left button shoots, the
+right one cuts and digs, Q scans, B builds, X changes guns, L is the torch.
+Touch: the left side moves, a drag looks or steers, and the buttons say what they do. A gamepad works all of it.
+"""
+import random
+
+from andopy_gui import awards, controls, gl, imgui, procgen, saves, scene
+from andopy_gui.maker import cosmos_game, cosmos_tale
+from procibattle import universe
+
+BADGES = awards.Awards("saltstar_meridian", [
+    awards.Award("dock", "Harbour Lights", "Dock at a station", icon="harbour"),
+    awards.Award("land", "Boots on the Ground", "Land on a world", icon="down"),
+    awards.Award("find", "What Was That?", "Find something adrift", icon="luck"),
+    awards.Award("lore", "Old Words", "Read one of the old stones", icon="scroll"),
+    awards.Award("kills", "Clear Lanes", "See off twenty ships", icon="sword", goal=20),
+    awards.Award("jobs", "Reliable", "Do fifteen jobs", icon="quest", goal=15),
+    awards.Award("species", "Naturalist", "Put twelve kinds of creature in the book", icon="favourite", goal=12),
+    awards.Award("sites", "Off the Path", "Come upon twenty landmarks", icon="trophy", goal=20),
+    awards.Award("systems", "Long Way Round", "See ten systems", icon="up", goal=10),
+    awards.Award("ship", "A Small Fleet", "Own five ships", icon="chest", goal=5),
+    awards.Award("work", "Industry", "Own a factory", icon="torch"),
+    awards.Award("money", "A Million", "Have a million credits", icon="gold", goal=1000000),
+    awards.Award("tale", "The Meridian", "Open the old road", icon="trophy", secret=True)
+])
+COUNTED = {"kill": "kills", "job": "jobs", "species": "species", "site": "sites"}
+
+view = gl.window("Saltstar Meridian")
+ui = imgui.Renderer(view)
+ctl = controls.Controls(view)
+
+
+class Game(cosmos_game.Voyage):
+
+    def __init__(self):
+        super().__init__(view, ctl, cosmos_tale.MERIDIAN)
+        self.slot = saves.Slot("saltstar_meridian")
+        self.loader, self.start = None, "pilot"
+        self.light = False
+        self.counts = {}
+
+    def did(self, what, n=None):
+        if what in COUNTED:
+            self.counts = self.u.you.more.setdefault("counts", {})
+            self.counts[what] = self.counts.get(what, 0) + 1
+            BADGES.best(COUNTED[what], self.counts[what])
+        elif what in ("systems", "ship", "money"):
+            BADGES.best(what, n)
+        elif what in ("dock", "land", "find", "lore", "work", "tale"):
+            BADGES.unlock(what)
+
+    def save(self):
+        self.slot.write(self.to_dict(), f"{self.where()}, {self.u.system.name}, "
+                        f"{cosmos_game.credits(self.u.you.money)} credits")
+
+    def leaving(self):
+        imgui.text_wrapped("The game is saved whenever you dock or land, and now and then between.")
+        if imgui.button("Save, and quit to the title", (-1, 40)):
+            self.save()
+            self.stop_sounds()
+            self.state = "title"
+
+    def begin(self, u, start=None):
+        self.pic.detail = self.pic.store.detail = self.pic.view.detail = 0.5 if self.light else 1.0
+        self.loader = procgen.Loader(self.lay_out(u, start), "Saltstar Meridian", budget=0.03)
+        self.state = "loading"
+
+    # -- each frame
+
+    def title(self, f):
+        self.window(f, "Saltstar Meridian", 480)
+        imgui.text_wrapped("Worlds as big as worlds, seven peoples who don't agree, and a road nobody remembers "
+                           "building.")
+        imgui.spacing()
+        if self.slot.asking or not self.slot.exists():
+            for name, s in cosmos_tale.MERIDIAN["starts"].items():
+                if imgui.radio_button(s["title"], self.start == name):
+                    self.start = name
+                imgui.same_line()
+                imgui.text_disabled("")
+            imgui.new_line()
+            imgui.text_wrapped(cosmos_tale.MERIDIAN["starts"][self.start]["text"])
+        pick = saves.menu(self.slot, "Set out")
+        if pick == "continue":
+            d = self.slot.read()
+            if d is not None:
+                self.begin(universe.Universe.from_dict(d))
+        elif pick == "new":
+            self.begin(universe.Universe(random.randrange(1, 10000)), self.start)
+        _, self.light = imgui.checkbox("Lighter picture (for a slower machine)", self.light)
+        cosmos_game.options(self)
+        BADGES.menu()
+        imgui.end()
+
+    def draw(self, f):
+        dt = min(f.dt, 0.05)
+        ctl.update(playing=self.state == "play")
+        if self.state == "loading":
+            if not self.loader.run():
+                self.loader.screen(f, ui, (0.02, 0.03, 0.06, 1))
+                ctl.end_frame()
+                return
+            self.arrive()
+            self.save()
+        was = self.state
+        out = was in ("play", "menu", "read")
+        if out:
+            self.frame_begin(dt)
+            self.draw_world(f)
+        else:
+            scene.clear((0.02, 0.03, 0.06, 1))
+        ui.new_frame(f)
+        if out:
+            self.hud(f)
+        if was == self.state:  # (a key opens or shuts one page)
+            {"title": self.title, "menu": self.menu, "read": self.read}.get(self.state, lambda f: None)(f)
+        ui.render()
+        ctl.end_frame()
+
+
+game = Game()
+gl.run(view, game.draw)

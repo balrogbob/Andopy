@@ -1,0 +1,1897 @@
+"""A space game to live in, on a view: fly by Newton, trade, fight, dock and get out, land and walk away over the hill.
+The rules are procibattle's universe, skirmish and outland; the pictures cosmos_view's; the pages cosmos_menu's. The
+example Saltstar Meridian and the Game Maker's space simulations both play it.
+
+    class Mine(cosmos_game.Voyage):
+        def did(self, what, n=None): ...         # for achievements
+        def save(self): ...                      # something worth saving has happened
+        def leaving(self): ...                   # ImGui buttons on the options page: ways out
+
+    v = Mine(view, ctl, tale=cosmos_tale.MERIDIAN)           # ctl: a controls.Controls
+    for part, words in v.lay_out(u, "pilot"): ...            # u: a universe.Universe (for procgen.Loader)
+    v.arrive()
+    v.frame_begin(dt)                                        # each frame: the game goes on, unless a page is open
+    v.draw_world(f); v.hud(f); v.menu(f)                     # the last two in an ImGui frame
+
+Modes: "fly" (at the controls, also when docked or landed: parked is True then), "aboard" (walking about your ship as
+it flies), "deck" (in a station or a building) and "foot" (on a planet).
+"""
+import math
+import random
+import time
+
+import numpy as np
+
+from andopy_gui import controls, hud, imgui, procgen, rumble, scene, talk, touch
+from andopy_gui.maker import cosmos_menu, cosmos_tale, cosmos_view, planet_view
+from andopy_gui.maker.cosmos_art import frame, matrix
+from procibattle import deepspace as ds
+from procibattle import outland as O
+from procibattle import skirmish, voices
+from procibattle.hifi.geo import place
+from procibattle.universe import FACTIONS, GOODS
+
+add, sub, mul, dot, cross, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.cross, ds.unit, ds.size
+ZERO = (0.0, 0.0, 0.0)
+# the touch screen's buttons: where, and what each is called in flight, on foot and indoors
+BUTTONS = {
+    "menu": (0.91, 0.0, 1.0, 0.12), "a": (0.86, 0.72, 1.0, 1.0), "b": (0.73, 0.80, 0.86, 1.0),
+    "c": (0.87, 0.48, 1.0, 0.70), "d": (0.74, 0.58, 0.87, 0.79), "e": (0.61, 0.83, 0.73, 1.0),
+    "f": (0.49, 0.83, 0.61, 1.0), "g": (0.37, 0.83, 0.49, 1.0), "h": (0.90, 0.14, 1.0, 0.30),
+    "i": (0.42, 0.62, 0.58, 0.80), "j": (0.90, 0.31, 1.0, 0.47)
+}
+NAMES = {
+    "fly": {
+        "a": "FIRE", "b": "BEAM", "c": "UP", "d": "DOWN", "e": "DRIVE", "f": "TARGET", "g": "AUTO", "h": "VIEW",
+        "i": "USE", "j": "ROCKET", "menu": "MENU"
+    }, "foot": {
+        "a": "FIRE", "b": "DIG", "c": "JUMP", "d": "RUN", "e": "SCAN", "f": "BUILD", "g": "GUN", "h": "VIEW",
+        "i": "USE", "menu": "MENU"
+    }, "deck": {"i": "USE", "h": "VIEW", "d": "RUN", "menu": "MENU"}
+}
+PADS = {
+    "fly": {
+        "rt": ("@a", "Fire"), "lt": ("@b", "Mining beam"), "rb": ("g", "Missile"), "lb": ("shift_l", "Boost"),
+        "a": ("@c", "Up"), "b": ("@d", "Down"), "x": ("f", "Dock or get out"), "y": ("j", "Stride drive"),
+        "up": ("n", "Autopilot"), "down": ("h", "Scan"), "left": ("q", "Roll left"), "right": ("e", "Roll right"),
+        "rs": ("t", "Target"), "ls": ("v", "View"), "select": ("m", "Map"), "start": ("Escape", "Menu")
+    }, "foot": {
+        "rt": ("@a", "Fire"), "lt": ("@b", "Cut and dig"), "a": ("space", "Jump, jets"), "x": ("e", "Use"),
+        "ls": ("shift_l", "Run"), "y": ("q", "Scan"), "b": ("b", "Build"), "rb": ("x", "Next gun"),
+        "lb": ("r", "Turn a piece"), "up": ("v", "View"), "down": ("l", "Torch"), "select": ("tab", "Pack"),
+        "start": ("Escape", "Menu")
+    }, "deck": {
+        "a": ("e", "Use"), "x": ("e", "Use"), "ls": ("shift_l", "Run"), "up": ("v", "View"), "select": ("tab", "Pages"),
+        "start": ("Escape", "Menu")
+    }
+}
+HELP = {
+    "fly": (("W S", "ahead, back"), ("A D", "aside"), ("R C", "up, down"), ("Mouse", "steer"), ("Q E", "roll"),
+            ("J", "stride drive"), ("N", "autopilot"), ("F", "dock")),
+    "foot": (("W A S D", "walk"), ("Space", "jump, jets"), ("Right button", "cut"), ("Q", "scan"), ("E", "use"),
+             ("B", "build"), ("Tab", "pack")), "deck": (("W A S D", "walk"), ("E", "use"), ("Tab", "pages"))
+}
+WHITE, DIM, GOLD, RED, BLUE = (238, 244, 248), (160, 182, 196), (255, 214, 120), (255, 110, 84), (130, 200, 255)
+GREEN = (140, 240, 170)
+BUILD = list(O.PIECES)
+
+
+def credits(n):
+    return f"{n:,.0f}".replace(",", " ")
+
+
+def far_words(m):
+    if m < 1000:
+        return f"{m:.0f} m"
+    if m < 1.0e6:
+        return f"{m / 1000:.1f} km" if m < 1.0e5 else f"{m / 1000:.0f} km"
+    return f"{m / 1.0e6:.1f} Mm" if m < 1.0e9 else f"{m / 1.0e9:.2f} Gm"
+
+
+class Voyage(cosmos_menu.Pages):
+    """See the module doc."""
+
+    def __init__(self, view, ctl, tale=None, detail=1.0, own=None, picture=None):
+        self.gl, self.ctl, own = view, ctl, own or (lambda region: region)
+        pad = touch.layer(view)
+        self.btn = {n: own(pad.button(area, name=n)) for n, area in BUTTONS.items()}
+        self.stick = own(pad.stick((0.0, 0.38, 0.36, 1.0)))
+        self.look = own(pad.drag((0.0, 0.0, 1.0, 1.0)))
+        self.tale = cosmos_tale.Tale(tale)
+        self.pic = picture or cosmos_view.Picture(detail)
+        self.radio = talk.Radio(gap=5.0)
+        self.speak, self.steady = True, 1.0
+        self.u = self.sc = self.land = self.deck = self.house = None
+        self.state = "title"
+        self.tune, self.loops, self.barks = None, {}, {}
+        self.clear()
+
+    def clear(self):
+        """As a game starts."""
+        self.mode, self.view, self.parked = "fly", "chase", False
+        self.aim, self.free, self.stride, self.running, self.torch = [0.0, 0.0], [0.0, 0.0], False, False, True
+        self.course, self.asked_out, self.building, self.turned = None, 0.0, None, 0
+        self.t, self.msg, self.msg_t, self.news, self.fade, self.black = 0.0, "", 0.0, [], 1.0, 0.0
+        self.hits, self.hit, self.kill, self.beam, self.bob, self.kick = set(), 0.0, False, None, 0.0, 0.0
+        self.talking, self.line, self.page, self.tab, self.near = None, None, None, None, None
+        self.slow, self.saved, self.steps, self.acts, self.shake = 0.0, 0.0, 0.0, {}, 0.0
+        self.eye_at, self.lag, self.wait, self.reading, self.then = ZERO, None, "", None, None
+        self.grounds, self.lines, self.heard, self.bound = {}, [], 0, ""
+
+    # ------------------------------------------------------------------ what a game says
+    def did(self, what, n=None):
+        """Something's been done, for achievements."""
+
+    def save(self):
+        """Something worth saving has happened."""
+
+    def leaving(self):
+        """ImGui buttons on the options page: ways out."""
+
+    # ------------------------------------------------------------------ starting
+    def lay_out(self, u, start=None):
+        """Makes what there must be to begin with. start: how, for a new game."""
+        self.clear()
+        self.u = u
+        yield 0.02, "The stars"
+        kept = u.you.more.get("game", {})
+        if start == "settler":
+            self._settle()
+        self.sc = skirmish.Scene(u)
+        self.sc.ground, self.sc.solid = self._ground, self._solid
+        self.pic.arrive(self.sc)
+        if u.you.place or kept.get("landed"):
+            yield 0.05, "The harbour" if u.you.place and u.places[u.you.place].dock else "The ground"
+            self._park()
+        mode = "foot" if start == "settler" else kept.get("mode", "fly")
+        if mode == "foot" and self.sc.ship.landed:
+            self._out()
+            if kept.get("way"):
+                self.land.go_to(tuple(kept["way"]))
+        self.eye()
+        while True:
+            k = self.pic.store.need(self.pic.wanted(self))
+            if self.land is not None:
+                pv = self.pic.ground(self.sc, self.land.body, self.land.ground)
+                E, ahead, top, fov = self.eye()
+                pv.follow(planet_view.Look(scene.Camera(ZERO, ahead, top, fov), _Frame(), self.eye_at))
+                k = 0.8 * k + 0.2 * pv.ready
+            if k > 0.985:
+                break
+            time.sleep(0.02)  # (they're made by others: let them)
+            yield 0.12 + 0.86 * k, "Ships, stations and worlds"
+        if start:
+            self.tale.begin(self, start)
+        yield 1.0, "Ready"
+
+    def _settle(self):
+        """A settler begins in a town, on a world with air, the ship on its pad."""
+        u = self.u
+        towns = [p for p in u.spots() if p.kind == "town"]
+        good = ("terran", "jungle", "ocean", "desert", "tundra", "city")
+        p = next((p for k in good for p in towns if u.system.bodies[p.body]["kind"] == k), towns[0] if towns else None)
+        if p is not None:
+            u.you.place, u.ship.place, u.ship.system = p.id, p.id, u.you.system
+            p.known = True
+
+    def arrive(self):
+        """The loading's over."""
+        self.state, self.fade = "play", 1.0
+        self.look.take()
+        self.stop_sounds()
+        self.start_sounds()
+        self.pic.store.tidy()
+
+    def start_sounds(self):
+        self.tune = procgen.Music("exploration", self.u.seed % 7 + 1, volume=0.10)
+        self.loops = {
+            k: procgen.play(n, 0.0, p, loop=True) for k, (n, p) in {
+                "engine": ("engine_jet",
+                           0.45), "wind": ("amb_wind",
+                                           0.9), "rain": ("amb_rain",
+                                                          1.0), "hum": ("amb_mine",
+                                                                        0.55), "crowd": ("amb_crowd",
+                                                                                         0.9), "night": ("amb_night",
+                                                                                                         1.0)
+            }.items()
+        }
+
+    def stop_sounds(self):
+        self.radio.stop()
+        rumble.stop()
+        for s in (self.tune, *self.loops.values()):
+            if s is not None:
+                s.stop()
+        self.tune, self.loops = None, {}
+
+    # ------------------------------------------------------------------ words
+    def say(self, text, seconds=2.8):
+        self.msg, self.msg_t = text, seconds
+
+    def note(self, text, good=True):
+        self.news = [q for q in self.news if q[0] != text][-5:] + [[text, 6.0, good]]
+
+    def sound(self, name, volume=0.5, pitch=1.0, pan=0.0):
+        procgen.play(name, volume, pitch, pan)
+
+    def said(self, who, text, seconds=None):
+        """Somebody says something: it's written, and spoken in a voice of theirs."""
+        if not text:
+            return
+        self.lines.append((who, text))
+        del self.lines[:-60]
+        self.line = [who, text, seconds or 2.5 + len(text) * 0.055]
+        if self.speak and who:
+            v = self.tale.data.get("voices", {}).get(who)
+            kind, seed = v or (("man", "woman", "elder")[sum(map(ord, who)) % 3], sum(map(ord, who)) % 40)
+            b = self.barks.get(who)
+            if b is None:
+                b = self.barks[who] = voices.Barks(voices.voice(kind, seed), voices.Language(seed % 7), {}, True)
+            b.lines["now"] = [text]
+            b._last.pop("now", None)
+            self.radio.mode = "speak"
+            self.radio.say(b, "now", who, answer=True)
+
+    def tale_said(self, who, text, stage):
+        """A stage of the story begins."""
+        self.say(stage["title"], 4.5)
+        self.said(who, text)
+        self.sound("discovery", 0.4)
+        gift = stage.get("gift") or {}
+        self.u.you.money += gift.get("money", 0)
+        for item, n in gift.get("items", {}).items():
+            O.give(self.u, item, n)
+        self.did("stage", self.tale.state(self.u)["at"])
+        if self.mode == "foot":
+            self._pin()
+
+    def tale_over(self, end):
+        self.u.you.money += end.get("money", 0)
+        self.reading = [end.get("title", "The end"), end.get("text", ""), None]
+        self.state = "read"
+        self.said(end.get("who", ""), end.get("say", ""))
+        self.sound("quest_complete", 0.6)
+        self.did("tale")
+
+    # ------------------------------------------------------------------ the ground, for the rules
+    def land_body(self, at):
+        b, _, _ = self.sc.space.near(at)
+        return self.sc.space.bodies.index(b) - 1 if b is not None else -1
+
+    def _land_on(self, body, at=None):
+        """The Outland of a body of this system (made as you come near it, or get out)."""
+        if self.land is None or self.land.body != body or self.land.system != self.u.you.system:
+            key = self.u.you.system, body
+            if key not in self.grounds:
+                self.grounds = {key: O.make_ground(self.u, *key)}
+            self.land = O.Outland(self.u, body, at, self.grounds[key])
+            self.land.walls = None
+            pv = self.pic.lands.pop(body, None)
+            if pv is not None:
+                pv.close()
+            self.pic.ground(self.sc, body, self.land.ground)
+            self.sc._spin()
+        return self.land
+
+    def _ground(self, body, way):
+        """(height, normal) under a ship."""
+        i = self.sc.space.bodies.index(body) - 1
+        if self.land is None or self.land.body != i:
+            return -1e9, way
+        way = tuple(map(float, way))
+        high = self.land.high(way)
+        if self.land.sea is not None and self.land.sea is not False and self.land.ground.sea:
+            high = max(high, 0.0)
+        return high, self.land.slope(way, 3.0)
+
+    def _solid(self, p, q):
+        m = self.pic.store.station(p.kind, FACTIONS[p.owner]["style"], p.seed, 1.0)
+        return m is not None and bool(m.made.holds(np.array([q], float), 2.0)[0])
+
+    def under(self):
+        """The ground's height under your ship."""
+        s = self.sc.ship
+        if s.body is None or self.land is None or self.land.body != self.sc.space.bodies.index(s.body) - 1:
+            return 0.0
+        return self.land.high(s.body.inside(s.n))
+
+    def hull_of(self, c=None):
+        c = c or self.u.ship
+        m = self.pic.store.ship(c.kind, c.style, c.paint, 1.0)
+        return m.made if m is not None else None
+
+    def _tall(self):
+        made, s = self.hull_of(), self.sc.ship
+        if made is not None and made.foot:
+            s.tall = -float(made.foot) + 0.02
+        return getattr(s, "tall", s.spec["long"] * 0.13 + 0.8)
+
+    # ------------------------------------------------------------------ parked, and getting about
+    def _pad(self, land, p):
+        """Where a town has you land: the way of a pad, from its planet's middle."""
+        pads = [b for b in land.layout(p).places if b.kind.startswith("pad")]
+        small = [b for b in pads if b.r * 1.7 >= self.sc.ship.spec["long"]] or pads
+        if not small:
+            return land.put_flat(p.way, 0.0, 30.0 + 40.0 * p.size)
+        b = small[p.seed % len(small)]
+        return land.put_flat(p.way, *b.at)
+
+    def _roof(self, land, p, way):
+        """Whether a town's building is where your ship would stand."""
+        r = self.sc.ship.spec["long"] * 0.3
+        return any(
+            math.dist(way, land.put_flat(p.way, *b.at)) * land.R < b.r * 0.6 + r for b in land.layout(p).places
+            if not b.kind.startswith("pad"))
+
+    def _park(self, down=False):
+        """Your ship is put where it stands: a hangar, the end of an arm, a town's pad, or the open ground. down: it's
+        come down by itself, and stays there if it isn't on somebody's roof."""
+        u, sc, s = self.u, self.sc, self.sc.ship
+        p = u.places.get(u.you.place)
+        self.stride = False
+        if p is not None and p.dock:
+            q, shape = sc.turned(p), skirmish.SHAPES[p.kind]
+            if s.spec["size"] in "SM":
+                x, y, z, _ = shape["pads"][self._berth(p)]
+                s.at = sc.spot(p, (x, y + self._tall(), z))
+            else:
+                s.at = sc.spot(p, (shape["arms"] + s.spec["long"] * 0.3 + 60.0, 0.0, shape["mouth"] * 0.4))
+            s.q, s.vel, s.spin = q, ZERO, ZERO
+            s.sense()
+        else:
+            if p is not None:
+                body, way = p.body, None
+            else:
+                kept = u.you.more.get("ship_way")
+                body = kept[1] if kept and kept[0] == u.you.system else self.land_body(s.at)
+                way = tuple(kept[2:]) if kept and kept[0] == u.you.system else s.body.inside(s.n)
+            land = self._land_on(body, p or way)
+            here = tuple(map(float, s.body.inside(s.n))) if down else None
+            if here and (p is None or not self._roof(land, p, here)):
+                way = here
+            if way is None:
+                way = self._pad(land, p)
+            b = sc.space.bodies[body + 1]
+            up = b.outside(way)
+            s.at = b.above(up, max(land.high(way), 0.0 if land.sea else -1e9) + self._tall())
+            s.vel, s.spin, s.stride = ZERO, ZERO, 0.0
+            s.sense()
+            s.q = ds.facing(unit(sub(s.ahead, mul(up, dot(s.ahead, up))), cross(up, (0.3, 1.0, 0.2))), up)
+            s.landed, u.you.at = True, s.at
+            if p is None:
+                sc.landed = b.name
+            u.you.more["ship_way"] = [u.you.system, body, *map(float, way)]
+        self.parked, self.aim, self.free = True, [0.0, 0.0], [0.0, 0.0]
+
+    def _berth(self, p):
+        return 0
+
+    def _leave(self):
+        """Off: out of the hangar, or up."""
+        u, sc, s = self.u, self.sc, self.sc.ship
+        self.parked, self.mode, self.deck, self.house, self.talking = False, "fly", None, None, None
+        ground = s.landed
+        u.you.more.pop("ship_way", None)
+        if sc.docked:
+            sc.leave()
+        sc.landed = ""
+        if ground:
+            s.landed = False
+            s.at = add(s.at, s.n, 1.5)
+            s.vel = add(s.vel, s.n, 7.0)
+            s.sense()
+            self.did("off")
+        self.sound("engine_jet", 0.4, 0.8)
+        self.say(f"The {u.ship.name} is away", 2.0)
+        u.note("leave")
+        self.aim, self.lag = [0.0, 0.0], None
+
+    def _dim(self, then, words=""):
+        """The picture goes dark, something's done, and it comes back."""
+        if self.then is None:
+            self.then, self.wait = then, words
+
+    def _out(self):
+        """Out of your ship: into the hangar, or onto the ground."""
+        u, sc = self.u, self.sc
+        p = u.places.get(u.you.place)
+        self.view = "eyes" if self.view in ("cockpit", "eyes") else self.view
+        if p is not None and p.dock:
+            m = self._station_model(p)
+            if m is None:
+                return False
+            x, _, z, big = skirmish.SHAPES[p.kind]["pads"][self._berth(p)]
+            back = np.linalg.inv(m.made.frame)
+            at = None
+            if sc.ship.spec["size"] in "SM":
+                side = 1 if x < 0 else -1
+                for off in (0.36, 0.5, 0.62, 0.8):
+                    q = (back @ np.array([x + side * (sc.ship.spec["long"] * off + 2.5), 0.0, z, 1.0]))
+                    if m.interior.floor(q[0], q[2], 0.4) is not None:
+                        at = float(q[0]), float(q[2])
+                        break
+            self.deck = O.Deck(m.interior, p.owner, p.seed + int(u.time // 900), at=at, yaw=math.pi)
+            self.mode, self.house = "deck", None
+        else:
+            kept = u.you.more.get("ship_way")
+            way = tuple(kept[2:])
+            land = self._land_on(kept[1], way)
+            land.walls = self._hull_wall
+            land.go_to(land.put_flat(way, sc.ship.spec["long"] * 0.55 + 3.0, 0.0))
+            land.vel, land.pitch = ZERO, 0.0
+            land.ahead = land._flat(sub(land.p, mul(way, size(land.p))))
+            self.mode, self.deck, self.house = "foot", None, None
+            u.note("walk")
+            self._pin()
+        self.near = None
+        return True
+
+    def _hull_wall(self, p, r):
+        """Whether your own parked ship is in the way, on foot."""
+        kept, L = self.u.you.more.get("ship_way"), self.land
+        if not kept or kept[1] != L.body:
+            return False
+        d = tuple(kept[2:])
+        v = sub(p, mul(d, size(p)))
+        if size(v) > self.sc.ship.spec["long"]:
+            return False
+        q = ds.qback(self.sc.ship.q, L_out(self, v))
+        long = self.sc.ship.spec["long"]
+        return (q[0] / (long * 0.13 + r))**2 + (q[2] / (long * 0.42 + r))**2 < 1.0
+
+    def _board(self):
+        """Back in your seat."""
+        self.mode, self.deck, self.house, self.near, self.parked = "fly", None, None, None, True
+        self.view = "cockpit" if self.view == "eyes" else self.view
+        self.free, self.talking = [0.0, 0.0], None
+
+    def _station_model(self, p):
+        m = self.pic.store.models.get(("station", p.kind, FACTIONS[p.owner]["style"], p.seed % 3, 1.0))
+        if m is None:
+            self.pic.store.ask(("station", p.kind, FACTIONS[p.owner]["style"], p.seed % 3, 1.0), 0.0)
+        return m
+
+    def _indoors(self, thing):
+        """Through a building's door."""
+        p = self.u.places[thing.more["town"]]
+        i = thing.more["index"]
+        b = self.land.layout(p).places[i]
+        m = self.pic.store.house(b.kind, FACTIONS[p.owner]["style"], b.seed)
+        if m is None or m.interior is None:
+            return
+        self.house, self.mode = (p, i), "deck"
+        out = next((r for r in m.interior.rooms if r.name == "out"), None)
+        at = None
+        if out is not None:  # just inside the door
+            for z in (0.8, 1.4, 2.0, 2.8):
+                q = (out.x0 + out.x1) / 2, out.z0 - z
+                if m.interior.floor(*q, 0.35) is not None:
+                    at = q
+                    break
+        self.deck = O.Deck(m.interior, p.owner, b.seed, 0.8, at=at, yaw=math.pi)
+        self.near = None
+        self.sound("lever", 0.4)
+
+    def _outdoors(self):
+        p, i = self.house
+        b = self.land.layout(p).places[i]
+        a, off = math.radians(b.yaw), b.r * 0.72 + 2.6
+        L = self.land
+        L.go_to(L.put_flat(p.way, b.at[0] + math.sin(a) * off, b.at[1] + math.cos(a) * off))
+        L.ahead = L._flat(sub(L.p, mul(L.put_flat(p.way, *b.at), size(L.p))))
+        L.pitch, self.mode, self.deck, self.house, self.near = 0.0, "foot", None, None, None
+        self.sound("lever", 0.4, 0.9)
+
+    def _aboard(self):
+        """Up from the seat, to walk about the ship."""
+        c = self.u.ship
+        if c.kind in ("interceptor", "fighter", "scout"):
+            self.say("There's only the seat in this one")
+            return
+        m = self.pic.store.get(("aboard", c.kind, c.style), 0.0)
+        if m is None:
+            self.wait = "One moment"
+            return
+        helm = next((s for s in m.interior.spots if getattr(s, "what", "") == "helm"), None)
+        self.deck = O.Deck(m.interior, "league", c.id, 0.7 if ds.CLASSES[c.kind]["size"] not in "S" else 0.0,
+                           at=(0.0, helm.at[-1] + 1.4) if helm else None, yaw=0.0)
+        self.view = "eyes"  # (there's no room behind you in most)
+        self.mode, self.near = "aboard", None
+
+    # ------------------------------------------------------------------ where things are, for the picture
+    def looks(self):
+        return self.u.you.looks
+
+    def in_hand(self):
+        if self.building:
+            return "pad"
+        if self.land is None:
+            return ""
+        return "cutter" if self.acts.get("dig") else {
+            "pistol": "pistol", "rifle": "rifle", "scatter": "rifle", "lance": "rifle"
+        }[self.land.f["gun"]]
+
+    def clip(self):
+        L = self.land
+        if self.acts.get("dig"):
+            return "dig"
+        if self.acts.get("fire") and L.speed < 0.4:
+            return "aim"
+        return L.clip
+
+    def deck_model(self, store):
+        """(the Model of the rooms you're in, their matrix), for the picture."""
+        u, E = self.u, self.pic.E
+        if self.mode == "aboard" or self.mode == "fly":
+            c = u.ship
+            m = store.get(("aboard", c.kind, c.style), 0.5)
+            return (m, matrix(self.sc.ship.q, mul(E, -1.0)) @ m.interior.frame) if m is not None else None
+        if self.house:
+            p, i = self.house
+            b = self.land.layout(p).places[i]
+            m = store.house(b.kind, FACTIONS[p.owner]["style"], b.seed)
+            if m is None or self.pic.on is None:
+                return None
+            return m, self.pic.plot(tuple(p.way)) @ place((b.at[0], 0.0, b.at[1]), yaw=b.yaw) @ m.made.frame
+        p = u.places[u.you.place]
+        m = self._station_model(p)
+        return (m, self.pic.station_matrix(self.sc, p) @ m.made.frame) if m is not None else None
+
+    def ship_matrix(self, E):
+        """Your ship's, seen from E; None where it isn't to be seen."""
+        kept, L = self.u.you.more.get("ship_way"), self.land
+        if self.sc.ship.landed and kept and L is not None and self.pic.on is not None and L.body == kept[1]:
+            way = tuple(kept[2:])
+            b = self.sc.space.bodies[L.body + 1]
+            p = mul(way, L.R + max(L.high(way), 0.0 if L.sea else -1e9) + self._tall())
+            T, eye, scale = self.pic.on
+            z = T[:3, :3].T @ np.array(self.sc.ship.ahead)
+            y = np.array(b.inside(self.sc.ship.top))
+            M = frame(np.cross(y, z), y, z)
+            M[:3, :3] = T[:3, :3] @ M[:3, :3]
+            M[:3, 3] = T[:3, :3] @ (np.asarray(p) - eye) * scale
+            return M
+        return matrix(self.sc.ship.q, mul(E, -1.0))
+
+    def _on_foot_eye(self, eye, ahead, up):
+        """From the planet's own axes to the picture's."""
+        b = self.sc.space.bodies[self.land.body + 1]
+        self.eye_at = b.above(b.outside(unit(eye)), size(eye) - self.land.R)
+        return self.sc.space.look(self.sc.ship.at, self.eye_at), b.outside(ahead), b.outside(up)
+
+    def eye(self):
+        """(where the eye is in metres from your ship, the way it looks, the way up, the field of view)."""
+        s, sc, fov = self.sc.ship, self.sc, 62.0
+        if self.mode == "foot":
+            L = self.land
+            eye, aim, up = L.eye(), L.aim(), L.up
+            if self.view != "eyes":
+                back = 5.0 if L.riding else 3.1
+                p = add(add(add(eye, up, 0.35), aim, -back), L.right(), 0.55)
+                k = L.R + L.high(unit(p)) + 0.35
+                eye = mul(unit(p), k) if size(p) < k else p
+            if self.bob:
+                eye = add(eye, up, 0.025 * self.bob * math.sin(self.t * 9.0) if self.view == "eyes" else 0.0)
+            return (*self._on_foot_eye(eye, aim, up), 70.0)
+        if self.mode in ("deck", "aboard"):
+            d = self.deck
+            c, k = math.cos(d.pitch), math.sin(d.pitch)
+            ahead = np.array([math.sin(d.yaw) * c, k, math.cos(d.yaw) * c])
+            eye = np.array([d.at[0], d.y + 1.66 + 0.02 * self.bob * math.sin(self.t * 9.0), d.at[1]])
+            if self.view != "eyes":
+                right = np.array([-math.cos(d.yaw), 0.0, math.sin(d.yaw)])
+                far = 2.6
+                while far > 0.4 and d.inn.floor(*(eye - ahead * far + right * 0.35)[[0, 2]], 0.15) is None:
+                    far -= 0.3
+                eye = eye - ahead * far + right * 0.35 + np.array([0.0, 0.22, 0.0])
+            up = np.array([0.0, 1.0, 0.0])
+            if self.house:
+                p, i = self.house
+                L = self.land
+                b = L.layout(p).places[i]
+                m = self.pic.store.house(b.kind, FACTIONS[p.owner]["style"], b.seed)
+                w = tuple(p.way)
+                e = unit((w[2], 0.0, -w[0]), (1.0, 0.0, 0.0))
+                W = frame(e, w, mul(cross(w, e), -1.0), mul(w, L.R + L.high(w))) @ place(
+                    (b.at[0], 0.0, b.at[1]), yaw=b.yaw) @ (m.made.frame if m else np.eye(4))
+                R = W[:3, :3]
+                return (*self._on_foot_eye(tuple(R @ eye + W[:3, 3]), tuple(R @ ahead), tuple(R @ up)), 70.0)
+            if self.mode == "aboard":
+                F, q, base = d.inn.frame, s.q, ZERO
+            else:
+                p = self.u.places[self.u.you.place]
+                m = self._station_model(p)
+                F, q, base = m.made.frame, sc.turned(p), sc.rel(p.at)
+            R = F[:3, :3]
+            E = add(base, ds.qturn(q, tuple(map(float, R @ eye + F[:3, 3]))))
+            self.eye_at = sc.space.move(s.at, E)
+            return E, ds.qturn(q, tuple(map(float, R @ ahead))), ds.qturn(q, tuple(map(float, R @ up))), 70.0
+        # at the controls
+        x, y, z = cosmos_view.quat_axes(s.q)
+        yaw, pitch = self.free
+        if self.view == "cockpit":
+            made = self.hull_of()
+            e = made.eye if made is not None else (0.0, 1.0, s.spec["long"] * 0.2)
+            E = ds.qturn(s.q, tuple(map(float, e)))
+            c = math.cos(pitch)
+            ahead = add(add(mul(z, math.cos(yaw) * c), x, -math.sin(yaw) * c), y, math.sin(pitch))
+            top = add(mul(y, math.cos(pitch)), add(mul(z, math.cos(yaw)), x, -math.sin(yaw)), -math.sin(pitch))
+            fov = 72.0
+        else:
+            long = s.spec["long"]
+            back, high = long * 1.25 + 7.0, long * 0.34 + 1.8
+            q = self.lag if self.lag is not None and not self.parked else s.q
+            lx, ly, lz = cosmos_view.quat_axes(q)
+            c = math.cos(pitch)
+            ahead = add(add(mul(lz, math.cos(yaw) * c), lx, -math.sin(yaw) * c), ly, math.sin(pitch))
+            top = add(mul(ly, math.cos(pitch)), add(mul(lz, math.cos(yaw)), lx, -math.sin(yaw)), -math.sin(pitch))
+            E = add(mul(ahead, -back), top, high)
+            if s.body is not None and s.height < 4000:  # (over the ground)
+                low = s.height - self.under() + dot(E, s.n)
+                if low < 2.0:
+                    E = add(E, s.n, 2.0 - low)
+            p = self.u.places.get(self.u.you.place)
+            if self.parked and p is not None and p.dock and s.spec["size"] in "SM":  # inside the hangar
+                shape = skirmish.SHAPES[p.kind]
+                v = sc.inside(p, sc.space.move(s.at, E))
+                w, h, deep = shape["bay"]
+                e = shape["mouth"]
+                v = (max(-w / 2 + 4, min(w / 2 - 4, v[0])), max(-h / 2 + 1.5,
+                                                                min(h / 2 - 3,
+                                                                    v[1])), max(e - deep + 4, min(e + 60, v[2])))
+                E = sub(ds.qturn(sc.turned(p), v), mul(sc.rel(p.at), -1.0))
+            fov = 60.0 + 10.0 * min(1.0, s.stride / 2.0e5) + (4.0 if self.acts.get("boost") else 0.0)
+        if self.shake > 0:
+            r = random.random
+            ahead = add(ahead, (r() - 0.5, r() - 0.5, r() - 0.5), 0.02 * self.shake)
+        self.eye_at = sc.space.move(s.at, E)
+        return E, unit(ahead), unit(top), fov
+
+    # ------------------------------------------------------------------ a frame
+    def frame_begin(self, dt):
+        """Time goes by. Call it every frame; in state "play" the player's hands are read."""
+        self.t += dt
+        self.hits = {n for n, b in self.btn.items() if b.pressed}
+        self.acts = {}
+        if self.then is not None:
+            self.black = min(1.0, self.black + dt * 5)
+            if self.black >= 1.0:
+                got = self.then()
+                if got is not False:
+                    self.then, self.wait, self.fade = None, "", 1.0
+        else:
+            self.black = 0.0
+            if self.state == "play":
+                self.play(dt)
+        if self.state == "play" or self.state == "menu" and self.mode in ("fly", "aboard") and not self.parked:
+            self._live(dt)
+        self.radio.update(dt)
+        self.msg_t -= dt
+        self.fade = max(0.0, self.fade - dt * 1.6)
+        self.hit = max(0.0, self.hit - dt * 4)
+        self.kick = max(0.0, self.kick - dt * 6)
+        self.shake = max(0.0, self.shake - dt * 2.5)
+        if self.line:
+            self.line[2] -= dt
+            if self.line[2] <= 0:
+                self.line = None
+        for q in self.news:
+            q[1] -= dt
+        self.news = [q for q in self.news if q[1] > 0]
+        if self.tune is not None:
+            self.tune.update()
+        self._noises()
+        self.pic.step(self, dt)
+
+    def bind(self):
+        kind = "deck" if self.mode in ("deck", "aboard") else self.mode
+        if self.bound != kind:
+            self.bound = kind
+            self.ctl.pads.bind(PADS[kind])
+        return kind
+
+    def play(self, dt):
+        """The player's hands."""
+        self.bind()
+        tap = self.ctl.tapped
+        if "escape" in tap:
+            return self.open("Log")
+        if "tab" in tap or "i" in tap or "menu" in self.hits:
+            return self.open("Pack" if self.mode == "foot" else None)
+        if "m" in tap:
+            return self.open("Map")
+        if "v" in tap or "h" in self.hits:
+            if self.mode == "fly":
+                self.view = "chase" if self.view == "cockpit" else "cockpit"
+            else:
+                self.view = "chase" if self.view == "eyes" else "eyes"
+            self.free = [0.0, 0.0]
+        if self.mode == "fly":
+            self._fly(dt)
+        elif self.mode == "foot":
+            self._walk(dt)
+        else:
+            self._indoor(dt)
+
+    def _turning(self):
+        """How far the look has moved, in radians."""
+        dx, dy = self.ctl.look(self.look)
+        k = 2.6 / max(300.0, self.ctl.pad.size[1])
+        return dx * k * self.steady, dy * k * self.steady
+
+    def _moves(self):
+        sx, sy = self.stick.value
+        x = self.ctl.axis(("a", "left"), ("d", "right")) + math.copysign(abs(sx)**1.3, sx)
+        z = self.ctl.axis(("s", "down"), ("w", "up")) - math.copysign(abs(sy)**1.3, sy)
+        return max(-1.0, min(1.0, x)), max(-1.0, min(1.0, z))
+
+    def _shoots(self, name, *keys):
+        c = self.ctl
+        return self.btn[name].held or c.down(
+            *[k for k in keys if isinstance(k, str)]) or c.locked and any(k in c.buttons
+                                                                          for k in keys if isinstance(k, int))
+
+    def _fly(self, dt):
+        c, sc, s = self.ctl, self.sc, self.sc.ship
+        dx, dy = self._turning()
+        x, z = self._moves()
+        rise = float(c.down("r", "prior") or self.btn["c"].held) - float(c.down("c", "next") or self.btn["d"].held)
+        if self.parked:  # you look round, till you leave
+            self.free[0] = math.remainder(self.free[0] + dx, 2 * math.pi)
+            self.free[1] = max(-1.2, min(1.2, self.free[1] - dy))
+            self.near = None
+            if rise > 0 or c.tap("space"):
+                self._dim(self._leave)
+            elif c.tap("f", "u", "e") or "i" in self.hits:
+                self._dim(self._out, "The lock")
+            return
+        for i, v in ((0, dx * 1.5), (1, dy * 1.5)):
+            self.aim[i] += v
+        n = math.hypot(*self.aim)
+        if n > 1:
+            self.aim = [v / n for v in self.aim]
+        back = math.exp(-dt * (0.25 if c.mouse and not c.pads.active else 2.2))
+        self.aim = [v * back for v in self.aim]
+        n = math.hypot(*self.aim)
+        k = 0.0 if n < 0.04 else ((n - 0.04) / 0.96)**1.35 / n
+        roll = c.axis(("q", ), ("e", ))
+        a = self.acts
+        a.update(thrust=(-x, rise, z), turn=(-self.aim[1] * k, self.aim[0] * k, roll),
+                 boost=c.down("shift_l", "shift_r"), fire=self._shoots("a", 1), beam=self._shoots("b", 3),
+                 scan=c.down("h"), missile=c.tap("g") or "j" in self.hits)
+        if sc.auto and (n > 0.15 or roll):  # (a hand on the stick takes her back)
+            sc.auto = None
+            self.note("You have the helm")
+        if c.tap("j") or "e" in self.hits:
+            self.stride = not self.stride
+            if self.stride:
+                top, why = s.limit()
+                if not top:
+                    self.stride = False
+                    self.say(f"{why} for the stride drive")
+                else:
+                    self.sound("warp_in", 0.35, 0.8)
+        if c.tap("x"):
+            s.assist = not s.assist
+            self.say("Flight assist on" if s.assist else "Flight assist off: she keeps what you give her")
+        if c.tap("t") or "f" in self.hits:
+            self._pick()
+        if c.tap("n") or "g" in self.hits:
+            self.go_there()
+        if c.tap("f") or "i" in self.hits:
+            self._ask()
+        if c.tap("u"):
+            self._aboard()
+
+    def _pick(self):
+        """The next target: whoever's ahead, then foes, nearest first."""
+        sc = self.sc
+        got = sc.ahead_of_you()
+        if got is None or got == sc.target:
+            foes = sorted((size(sc.rel(m.ship.at)), m.id) for m in sc.movers.values() if sc._foe(m))
+            ids = [i for _, i in foes]
+            got = ids[(ids.index(sc.target) + 1) % len(ids)] if sc.target in ids else ids[0] if ids else got
+        sc.target = got
+        self.sound("ui_click", 0.3, 1.3)
+
+    def _ask(self):
+        """Dock at what's near, or land."""
+        sc = self.sc
+        near = [p for p in sc.near if (p.dock or p.kind == "town") and size(sc.rel(p.at)) < 60000]
+        if not near:
+            self.say("Nowhere to dock within 60 km")
+            return
+        p = min(near, key=lambda p: size(sc.rel(p.at)))
+        if p.dock and sc.asked == p.id:
+            sc.auto = ("dock", p.id)
+            self.say("The harbour has the helm")
+        elif p.dock:
+            if sc.ask(p):
+                self.note(f"Again for the harbour to bring you in: {self.press('f', 'F', 'USE')}")
+        elif self.u.hostile("you", p.owner):
+            self.said(p.name, "You're not welcome here. Turn about.")
+        elif not sc.ship.spec["lands"]:
+            self.say("She's too big to land. Take something smaller down")
+        else:
+            sc.auto = ("land", p.id)
+            self.say(f"Landing at {p.name}")
+
+    def press(self, key, name, button):
+        return button if self.ctl.touch else self.ctl.prompt(key, name)
+
+    # ------------------------------------------------------------------ where to
+    def goal_of(self, j):
+        """Where a job wants you: ("place", id), ("body", system, number), ("way", ...) on foot, ("mover", id), or
+        None."""
+        u, g = self.u, j["goal"]
+        if j.get("ready"):
+            return ("place", j["from"]) if j["from"] in u.places else None
+        if j.get("mark"):
+            s, b = map(int, j["mark"]["on"].split(":"))
+            return "way", s, b, tuple(j["mark"]["way"])
+        if j.get("agent"):
+            a = u.agents.get(j["agent"])
+            return ("place", a.to or a.here) if a else None
+        key = g["key"][0] if isinstance(g["key"], list) and g["key"] else g["key"]
+        if g["type"] in ("visit", "pass") and key in u.places:
+            return "place", key
+        if g["type"] == "bring":
+            return "place", g["key"].split(":")[0]
+        if g["type"] == "scan" and ":" in str(key):
+            s, b = map(int, key.split(":"))
+            return "body", s, b
+        if g["type"] == "system":
+            way = u.route(u.you.system, int(key))
+            return ("place", u.gate(u.you.system, way[1]).id) if way and len(way) > 1 else None
+        return None
+
+    def set_course(self, to, words=""):
+        self.course = to
+        if to:
+            self.note(f"Course: {words or self.course_name()}")
+
+    def course_name(self):
+        c = self.course
+        if not c:
+            return ""
+        if c[0] == "place":
+            return self.u.places[c[1]].name
+        if c[0] == "find":
+            return next((f.name for f in self.sc.finds if f.key == c[1]), "a signal")
+        return self.u.systems[c[1]].bodies[c[2]]["name"]
+
+    def course_at(self, course=None):
+        """Where a course leads, on this system's chart (a gate on the way, for another's), or None."""
+        c, u = course or self.course, self.u
+        if not c:
+            return None
+        if c[0] == "find":
+            return next((f.at for f in self.sc.finds if f.key == c[1]), None)
+        s = u.places[c[1]].system if c[0] == "place" else c[1]
+        if s != u.you.system:
+            way = u.route(u.you.system, s)
+            return u.gate(u.you.system, way[1]).at if way and len(way) > 1 else None
+        if c[0] == "place":
+            return u.places[c[1]].at
+        b = self.sc.space.bodies[c[2] + 1]
+        if c[0] == "way":
+            return b.above(b.outside(c[3]), self.land.high(c[3]) if self.land and self.land.body == c[2] else 0.0)
+        return b.at
+
+    def go_there(self):
+        """The autopilot, to where the course (or the first job) leads."""
+        sc, u = self.sc, self.u
+        if sc.auto:
+            sc.auto, self.stride = None, False
+            self.say("You have the helm")
+            return
+        if self.course is None:
+            self.course = next((g for g in map(self.goal_of, u.you.jobs) if g), None)
+        c = self.course
+        if c is None:
+            self.say("No course set: open the map")
+            return
+        s = u.places[c[1]].system if c[0] == "place" else u.you.system if c[0] == "find" else c[1]
+        if s != u.you.system:
+            way = u.route(u.you.system, s)
+            if not way:
+                self.say("There's no way there")
+                return
+            sc.auto = "go", u.gate(u.you.system, way[1]).id, True
+        elif c[0] == "place":
+            p = u.places[c[1]]
+            lands = p.kind == "town" and sc.ship.spec["lands"] and not u.hostile("you", p.owner)
+            sc.auto = ("dock" if p.dock else "land" if lands else "go", p.id)
+        elif c[0] == "find":
+            sc.auto = "at", self.course_at()
+        else:
+            b = sc.space.bodies[c[2] + 1]
+            up = b.outside(c[3]) if c[0] == "way" else unit(sub(sc.ship.at, b.at))
+            sc.auto = "at", b.above(up, max(9000.0, b.air * 4) if c[0] == "way" else b.small * 0.45)
+        self.say(f"Autopilot: {self.course_name()}")
+        self.sound("ui_confirm", 0.35)
+
+    # ------------------------------------------------------------------ on foot
+    def _walk(self, dt):
+        c, L = self.ctl, self.land
+        dx, dy = self._turning()
+        x, z = self._moves()
+        if "d" in self.hits:
+            self.running = not self.running
+        run = c.down("shift_l", "shift_r") or self.running and c.touch
+        a = self.acts
+        if self.building:
+            fire = c.tap(1) and c.locked or "a" in self.hits
+            if c.tap("r") or "g" in self.hits:
+                self.turned += 1
+            if c.wheel:
+                k = BUILD.index(self.building) + (1 if c.wheel < 0 else -1)
+                self.building = BUILD[k % len(BUILD)]
+            if fire:
+                self._build()
+            elif c.tap(3) or "b" in self.hits:
+                self._unbuild()
+            a.update(fire=False, dig=False)
+        else:
+            a.update(fire=self._shoots("a", 1), dig=self._shoots("b", 3) and not L.riding)
+            if c.wheel or c.tap("x") or "g" in self.hits:
+                self._gun(1 if c.wheel <= 0 else -1)
+            for i, k in enumerate("1234"):
+                if c.tap(k) and i < len(L.f["guns"]):
+                    L.f["gun"] = L.f["guns"][i]
+        if c.tap("b") or "f" in self.hits:
+            self._plan()
+        if c.tap("l"):
+            self.torch = not self.torch
+        a.update(move=(x, z), run=run, jump=c.down("space") or self.btn["c"].held, look=(dx, -dy), scan=c.tap("q") or
+                 "e" in self.hits)
+        self.near = self._to_use()
+        if (c.tap("e", "f") or "i" in self.hits):
+            if L.riding:
+                L.get_off()
+            elif self.near is not None:
+                self._use(self.near)
+
+    def _gun(self, k):
+        f = self.land.f
+        f["gun"] = f["guns"][(f["guns"].index(f["gun"]) + k) % len(f["guns"])]
+        self.sound("equip", 0.25, 1.4)
+
+    def _to_use(self):
+        """What's in reach: a Thing, or "ship"."""
+        L, kept = self.land, self.u.you.more.get("ship_way")
+        t = L.near()
+        if t is None and kept and kept[0] == L.system and kept[1] == L.body:
+            q = mul(tuple(kept[2:]), size(L.p))
+            if size(sub(q, L.p)) < self.sc.ship.spec["long"] * 0.62 + 4.0:
+                return "ship"
+        return t
+
+    def _use(self, t):
+        L, u = self.land, self.u
+        if t == "ship":
+            self._dim(self._board, "Aboard")
+            return
+        if t.kind == "door":
+            self._dim(lambda: self._indoors(t))
+            return
+        if t.kind == "folk":
+            m = L.mobs.get(t.more.get("mob"))
+            p = u.places.get(t.more.get("town"))
+            owner = p.owner if p else t.site.owner if t.site else "league"
+            if m is not None:
+                m.way = L._flat(sub(L.p, m.p), m.up if hasattr(m, "up") else unit(m.p))
+            self.said(t.name.split(",")[0], O.chat(u, t.name, owner))
+            giver = p or t.site
+            if giver is not None:
+                n = L.hand(giver)
+                if n:
+                    self.note(f"Handed over: {n}")
+                if t.more.get("jobs") or t.more.get("trade"):
+                    self.giver = giver
+                    self.open("Jobs")
+            return
+        got = L.use(t)
+        if got == "skiff":
+            self.sound("engine_jet", 0.3, 1.5)
+        elif got == "bed":
+            L.sleep(t)
+            self._dim(self._sleep, "Sleep")
+        elif got in ("bench", "crate"):
+            self.at_bench = t
+            self.open("Pack")
+
+    def _sleep(self):
+        self.sc.rest(420.0)
+        self.note("You sleep until the light changes")
+        self.save()
+
+    def _plan(self):
+        """Start (or stop) building."""
+        L = self.land
+        if self.building:
+            self.building = None
+            return
+        if L.riding:
+            return
+        b = L.base_near(60.0)
+        if b is None:
+            if L.built(L.up, 20.0):
+                self.say("Not here: this ground's somebody's")
+                return
+            b = L.found()
+            if not isinstance(b, dict):
+                self.say(str(b))
+                return
+            self.pic.lands[L.body].cleared()
+            self.note("A base is begun here. It's yours")
+        self.building = "floor"
+
+    def _aimed(self):
+        L = self.land
+        b = L.base_near(60.0)
+        if b is None:
+            return None, None
+        q = L.aimed(b, self.building)
+        if q is not None:
+            q["r"] = (q["r"] + self.turned) % 4
+        return b, q
+
+    def _build(self):
+        b, q = self._aimed()
+        if q is None:
+            return
+        why = self.land.build(b, q)
+        if why:
+            self.say(why, 1.6)
+            self.sound("ui_error", 0.3)
+        else:
+            self.sound("build_complete", 0.5)
+
+    def _unbuild(self):
+        b, q = self._aimed()
+        if q is None:
+            return
+        for p in list(b["pieces"]):
+            if all(p[k] == q[k] for k in ("kind", "x", "y", "z")):
+                self.land.unbuild(b, p)
+                self.sound("dig", 0.4)
+                return
+
+    def _pin(self):
+        """Something for the compass, when the story wants old stones read."""
+        s, L = self.tale.stage(self.u), self.land
+        if s is None or L is None or s["goal"][0] not in ("lore", "landmark"):
+            return
+        want = ("stone", "bones", "ruin") if s["goal"][0] == "lore" else None
+        k = next((q for q in L.sites_near(L.up) if (want is None or q.kind in want) and q.key not in L.f["known"]),
+                 None)
+        j = self.tale.job(self.u)
+        if k is not None and j is not None:
+            j["mark"] = {"on": L.key, "way": list(k.d)}
+
+    # ------------------------------------------------------------------ indoors
+    def _indoor(self, dt):
+        c, d = self.ctl, self.deck
+        dx, dy = self._turning()
+        x, z = self._moves()
+        if "d" in self.hits:
+            self.running = not self.running
+        d.yaw = math.remainder(d.yaw - dx, 2 * math.pi)
+        d.pitch = max(-1.3, min(1.3, d.pitch - dy))
+        run = c.down("shift_l", "shift_r") or self.running and c.touch
+        was = d.at
+        d.walk((x, z), dt, run)
+        if self.mode == "deck" and not self.house and self._in_ship(d.at) and not self._in_ship(was):
+            d.at = was
+        self.near = self._to_use_inside()
+        if c.tap("e", "f") or "i" in self.hits:
+            self._use_inside(self.near)
+
+    def _in_ship(self, at):
+        """Whether a place on a hangar's floor is under your ship's belly."""
+        p, s = self.u.places[self.u.you.place], self.sc.ship
+        if s.spec["size"] not in "SM":
+            return False
+        m = self._station_model(p)
+        x, _, z, _ = skirmish.SHAPES[p.kind]["pads"][self._berth(p)]
+        F = m.made.frame
+        q = F[:3, :3] @ np.array([at[0], 0.0, at[1]]) + F[:3, 3]
+        long = s.spec["long"]
+        return ((q[0] - x) / (long * 0.15 + 0.4))**2 + ((q[2] - z) / (long * 0.42 + 0.4))**2 < 1.0
+
+    def _to_use_inside(self):
+        d = self.deck
+        t = d.near()
+        if t is not None:
+            return t
+        if self.mode == "aboard":
+            way = d.inn.way_out
+            return "out" if self.parked and math.dist(d.at, way) < 2.2 else None
+        if self.house:
+            r = next((r for r in d.inn.rooms if r.name == "out"), None)
+            if r is not None and r.x0 - 0.5 < d.at[0] < r.x1 + 0.5 and r.z0 - 1.6 < d.at[1] < r.z1 + 1:
+                return "out"
+            return None
+        p, s = self.u.places[self.u.you.place], self.sc.ship
+        x, _, z, _ = skirmish.SHAPES[p.kind]["pads"][self._berth(p)]
+        F = self._station_model(p).made.frame
+        at = F[0, 3] + d.at[0] * F[0, 0], F[2, 3] + d.at[1] * F[2, 2]
+        near = s.spec["long"] * 0.62 + 4.0 if s.spec["size"] in "SM" else 18.0
+        return "ship" if math.hypot(at[0] - x, at[1] - z) < near else None
+
+    def _use_inside(self, t):
+        if t is None:
+            return
+        if t == "ship":
+            self._dim(self._board, "Aboard")
+        elif t == "out":
+            self._dim(self._outdoors if self.house else self._out)
+        elif getattr(t, "what", "") == "helm":
+            self.mode, self.deck, self.near = "fly", None, None
+            self.view = "cockpit" if self.view == "eyes" else self.view
+        elif isinstance(t, O.Folk):
+            self.talking = t
+            t.yaw = math.atan2(self.deck.at[0] - t.at[0], self.deck.at[1] - t.at[1]) if not t.stays else t.yaw
+            self.said(t.name, O.chat(self.u, t.name, self.deck.faction))
+            self.giver = None
+            page = {
+                "goods": "Trade", "missions": "Jobs", "ships": "Ships", "crafting": "Pack", "healing": "Pack",
+                "arms": "Pack", "bar": "Jobs"
+            }.get(t.what)
+            if t.what == "healing":
+                f = O.foot(self.u)
+                f["health"] = 100.0
+                self.note("The medic sees to you")
+            if page and self.mode == "deck":
+                self.open(page)
+        elif t.kind == "bed":
+            self._dim(self._sleep_ship, "Sleep")
+        elif t.kind == "console":
+            self.open("Map")
+
+    def _sleep_ship(self):
+        if self.parked:
+            self.sc.rest(300.0)
+        O.foot(self.u)["health"] = 100.0
+        self.note("You wake, and it's later")
+
+    # ------------------------------------------------------------------ the rules go on
+    def _live(self, dt):
+        a, sc, u = self.acts, self.sc, self.u
+        self.slow += dt
+        if self.mode == "foot":
+            sc.step(dt)
+            L = self.land
+            L.step(dt, a.get("move", (0.0, 0.0)), a.get("run", False), a.get("jump", False), a.get("look", (0.0, 0.0)),
+                   a.get("fire", False), a.get("dig", False), a.get("scan", False))
+            self._foot_events()
+            k = min(1.0, L.speed / 3.4) if L.on and not L.riding else 0.0
+            self.bob += (k - self.bob) * min(1.0, dt * 8)
+            self._footsteps(dt, L.speed if L.on and not L.riding else 0.0,
+                            "footstep_grass" if L.kind in ("terran", "jungle", "ocean") else "footstep_gravel")
+            if not (sc.docked or sc.ship.landed):
+                sc.ship.landed = True
+        elif self.parked:
+            sc.step(dt)
+            if self.deck is not None:
+                self._deck_goes(dt)
+        else:
+            hands = {k: a[k] for k in ("thrust", "turn", "boost", "fire", "missile", "beam", "scan") if k in a}
+            if self.mode == "aboard":
+                self._deck_goes(dt)
+                if not sc.auto:
+                    sc.auto = ("hold", None)
+            if sc.auto and sc.auto[0] == "land":
+                p = u.places[sc.auto[1]]
+                if p.system == u.you.system and self.land is not None and self.land.body == p.body:
+                    sc.auto = "land", p.id, self._pad(self.land, p)
+            s = sc.ship
+            self._near_ground()
+            sc.step(dt, stride=self.stride, **hands)
+            if self.stride and (s.held or sc.auto):
+                if s.held and not sc.auto:
+                    self.say(f"The drive won't carry: {s.held.lower()}" if s.held else "")
+                self.stride = False
+            if self.lag is None:
+                self.lag = s.q
+            side = 1.0 if sum(m * n for m, n in zip(self.lag, s.q)) >= 0 else -1.0
+            self.lag = ds.qunit(tuple(p + (q * side - p) * min(1.0, dt * 7) for p, q in zip(self.lag, s.q)))
+            if sc.beam is not None:
+                e = ds.qturn(s.q, (0.0, -s.spec["long"] * 0.06, s.spec["long"] * 0.4))
+                self.beam = e, add(e, s.ahead, sc.beam or 600.0)
+            else:
+                self.beam = None
+        if self.mode != "fly" or self.parked:
+            self.beam = None
+        self._space_events()
+        if self.slow > 0.5:
+            self.slow = 0.0
+            self._now_and_then()
+
+    def _deck_goes(self, dt):
+        d = self.deck
+        d.step(dt)
+        self.bob += (min(1.0, d.speed / 2.9) - self.bob) * min(1.0, dt * 8)
+        self._footsteps(dt, d.speed, "footstep_stone")
+
+    def _footsteps(self, dt, speed, name):
+        self.steps += dt * speed / (1.5 if speed < 4 else 2.3)
+        if self.steps > 1.0:
+            self.steps -= 1.0
+            self.sound(name, 0.16, random.uniform(0.9, 1.1))
+
+    def _near_ground(self):
+        """The land under you is made as you come down to it."""
+        s = self.sc.ship
+        if s.body is None or s.body.star:
+            return
+        i = self.sc.space.bodies.index(s.body) - 1
+        if self.pic.planets[i].gas:
+            return
+        if s.height < 60000:
+            way = tuple(map(float, s.body.inside(s.n)))
+            self._land_on(i, way)
+            if self.slow < 0.02 or self.slow >= 0.5 and s.height < 3500:
+                self.land.over(way)
+        elif self.land is not None and s.height > 200000:
+            self.land = None
+
+    def _now_and_then(self):
+        u, sc = self.u, self.sc
+        if self.tale.step(self):
+            self.save()
+        for q in u.news[self.heard:]:
+            if self.heard:
+                self.note(q[1])
+        self.heard = len(u.news)
+        s = self.tale.stage(u)
+        if s and s.get("foes") and self.mode == "fly" and not self.parked and sc.ship.height > 1.5e5:
+            t = self.tale.state(u)
+            if not [m for m in sc.movers.values() if m.name == s["foes"][1]] and t.get("sent") != u.time // 90:
+                t["sent"] = u.time // 90
+                j = self.tale.job(u)
+                n = max(1, j["goal"]["n"] - j["goal"]["got"]) if j else 1
+                wing, name, side = s["foes"]
+                sc.ambush(wing[:n], 7000.0, name, side, s.get("say"))
+        if self.land is not None:
+            got = getattr(self.land, "changed", None)
+            if got is not None and self.land.body in self.pic.lands:
+                self.land.changed = None
+                self.pic.lands[self.land.body].cleared()
+        self.saved += 0.5
+        if self.saved > 90 and (self.parked or not sc.combat):
+            self.save()
+            self.saved = 0.0
+        self.did("money", u.you.money)
+
+    def to_dict(self):
+        """What to save."""
+        L = self.land
+        mode = "foot" if self.mode == "foot" or self.house else "fly"
+        self.u.you.more["game"] = {
+            "mode": mode, "landed": bool(self.sc.ship.landed),
+            "way": list(L.up) if mode == "foot" and L is not None else None
+        }
+        return self.u.to_dict()
+
+    def where(self):
+        """Where you are, in words."""
+        u, s = self.u, self.sc.ship
+        p = u.places.get(u.you.place)
+        if self.mode == "foot" or self.house:
+            near = next((q for q in self.land.towns if math.dist(q.way, self.land.up) * self.land.R < 600), None)
+            return near.name if near else self.land.info["name"]
+        if p is not None:
+            return p.name
+        return f"near {s.body.name}" if s.body is not None else u.system.name
+
+    # ------------------------------------------------------------------ what's happened
+    def _pan(self, p):
+        v = unit(tuple(p))
+        return max(-0.8, min(0.8, -dot(v, self.sc.ship.right)))
+
+    def _space_events(self):
+        sc, u, pic = self.sc, self.u, self.pic
+        for e in sc.take():
+            k = e[0]
+            if k == "fire":
+                m = sc.movers.get(e[3])
+                pic.muzzle(e[1], {"S": 0.3, "M": 0.6}.get(e[2], 1.0), m.side if m else "you")
+                far = size(e[1])
+                if far < 3000 and self.mode != "foot":
+                    self.sound("plasma_bolt" if e[2] in ("L", "XL", "XXL") else "laser", 0.22 / (1 + far / 500),
+                               random.uniform(0.9, 1.1), self._pan(e[1]))
+            elif k == "missile":
+                self.sound("missile_launch", 0.4)
+            elif k == "hit":
+                pic.hit(e[1], e[2], e[3])
+                if not e[3] and sc.target in sc.movers and size(sub(sc.rel(sc.movers[sc.target].ship.at), e[1])) < 200:
+                    self.hit, self.kill = 1.0, False
+                    pic.quiet[sc.target] = pic.time + 0.25
+            elif k == "boom":
+                pic.boom(e[1], e[2])
+                self.sound("explosion", min(0.7, 900 / (300 + size(e[1]))), 1.0 if e[2] < 60 else 0.7, self._pan(e[1]))
+                self.shake = max(self.shake, min(1.0, 120 / (20 + size(e[1]))))
+                self.hit, self.kill = 1.0, True
+                s = self.tale.stage(u)
+                if s and s["goal"][0] == "foes" and size(e[1]) > 1.0:
+                    u.note("foes")
+                self.did("kill")
+            elif k in ("hull", "shield"):
+                self.shake = max(self.shake, 0.7 if k == "hull" else 0.25)
+                if k == "shield":
+                    pic.quiet["shield"] = pic.time + 0.3
+                self.sound("shield_hit" if k == "shield" else "bump", 0.35)
+                rumble.pulse(0.15, 0.5 if k == "hull" else 0.2)
+            elif k == "bump":
+                self.shake = 1.0
+                self.sound("bump", 0.5, 0.7)
+            elif k == "died":
+                self.fade = 1.0
+                self._home(f"The ship's gone. {e[1] or 'The dark'} had the better of you: you're picked up, a little "
+                           "poorer.")
+            elif k in ("docked", "landed"):
+                self._park(True)
+                self.sound("lever", 0.4, 0.7)
+                if k == "docked":
+                    p = u.places[e[1]]
+                    self.say(p.name, 3.0)
+                    self._bring()
+                    self.course = None if self.course == ("place", p.id) else self.course
+                    self.did("dock")
+                else:
+                    self.say(f"Down on {e[1]}", 3.0)
+                    self.did("land")
+                self.save()
+            elif k == "jump":
+                pic.arrive(sc)
+                self.land, self.grounds, self.fade = None, {}, 1.0
+                self.say(u.systems[e[1]].name, 3.5)
+                self.sound("warp_in", 0.5)
+                self.did("systems", sum(s.seen for s in u.systems))
+                if self.course and self.sc.auto is None:
+                    self.go_there()
+            elif k == "say":
+                self.said(e[1], e[2])
+            elif k == "contact":
+                self.note("Reavers!" if sc.movers.get(e[1]) and sc.movers[e[1]].side == "reavers" else "Contact", False)
+                self.sound("alarm", 0.35)
+            elif k == "got":
+                self.note(f"Taken aboard: {e[2]:.0f} t of {GOODS[e[1]][0].lower()}" if e[1] in
+                          GOODS else "Taken aboard")
+                self.sound("coin", 0.35)
+            elif k == "mined":
+                self.note(f"Mined: {GOODS[e[1]][0].lower()}, {u.ship.cargo.get(e[1], 0):.0f} t in the hold")
+                self.did("mine")
+            elif k == "full":
+                self.note("The hold is full", False)
+            elif k == "scanned":
+                self.note(f"{e[2]}: surveyed. 300 credits")
+                self.sound("discovery", 0.4)
+                self.did("scan")
+            elif k == "looked":
+                m = sc.movers.get(e[1])
+                what = ", ".join(f"{n:.0f} t {GOODS[g][0].lower()}" for g, n in e[2].items() if n > 0.5) or "nothing"
+                self.note(f"{m.name if m else 'She'} carries {what}")
+            elif k == "sweep":
+                self.note(f"{e[1]} signal{'s' * (e[1] != 1)} out there. See the map" if e[1] else "Nothing but stars")
+                self.sound("chirp", 0.3)
+            elif k == "found":
+                self.said("", "")
+                self.note(f"{e[2]}: {e[3]}")
+                self.sound("discovery", 0.5)
+                self.did("find")
+                if self.course == ("find", e[1]):
+                    self.course = None
+            elif k == "there":
+                self.say("Here we are")
+                self.sound("ui_confirm", 0.3)
+                if self.course and self.course[0] != "find" and self.course[0] != "place":
+                    self.course = None
+            elif k == "locked":
+                self.note("Missile! Turn, and boost", False)
+                self.sound("alarm", 0.4, 1.4)
+            elif k == "paid":
+                self.note(f"{e[1]}: {credits(e[2])} credits")
+                self.sound("quest_complete", 0.4)
+                self.did("job")
+
+    def _bring(self):
+        """What jobs asked to have brought here is handed over."""
+        for j in list(self.u.you.jobs):
+            n = self.u.deliver(j)
+            if n:
+                self.note(f"Delivered: {n:.0f} t")
+
+    def _home(self, words):
+        """You've lost the ship, and wake in a harbour."""
+        self.pic.arrive(self.sc)
+        self.land, self.grounds, self.mode, self.deck, self.house = None, {}, "fly", None, None
+        self._park()
+        self.reading, self.state = ["Picked up", words, None], "read"
+
+    def _foot_events(self):
+        L, u, pic = self.land, self.u, self.pic
+        for e in L.take():
+            k = e[0]
+            if k == "shot":
+                a, b, what = e[1], e[2], e[3]
+                mine = what in O.GUNS
+                if mine:
+                    a = add(add(a, L.aim(), 0.5), add(mul(L.right(), 0.2), L.up, -0.18))
+                    self.kick = 1.0
+                    rumble.pulse(0.05, 0.2)
+                c = (0.6, 0.9, 1.0) if mine else (1.0, 0.5, 0.25)
+                way = sub(b, a)
+                n = size(way)
+                for i in range(max(1, int(min(n, 60) / 5))):
+                    p = add(a, way, i / max(1, int(min(n, 60) / 5)))
+                    pic.dirt.one(p, mul(unit(way), 90.0), c, 0.05, 0.09)
+                pic.dirt.burst(b, 6, 3.0, (1.0, 0.8, 0.5), 0.05, 0.35)
+                far = math.dist(a, L.p)
+                self.sound({"scatter": "gunshot", "lance": "plasma_bolt"}.get(what, "laser"), 0.3 / (1 + far / 30),
+                           1.2 if what == "pistol" else 1.0)
+                if mine and e[4]:
+                    pic.quiet["mob", e[4]] = pic.time + 0.12
+            elif k == "hit":
+                self.hit, self.kill = 1.0, False
+            elif k == "fell":
+                self.hit, self.kill = 1.0, True
+            elif k == "hurt":
+                self.shake = 0.6
+                self.sound("hurt", 0.4)
+                rumble.pulse(0.15, 0.5)
+            elif k == "died":
+                self.fade = 1.0
+                self.building = None
+                self.reading, self.state = [
+                    "You wake", "Somebody found you and carried you in. What you were carrying "
+                    "is lighter than it was.", None
+                ], "read"
+            elif k in ("got", "full"):
+                if k == "got":
+                    self.note(f"+{e[2]:.0f} {O.ITEMS[e[1]][0].lower()}")
+                    self.sound("pickup", 0.25, random.uniform(0.95, 1.1))
+                else:
+                    self.note("Your pack is full", False)
+            elif k == "broke":
+                pic.dirt.burst(e[1].p, 18, 4.0, (0.4, 0.36, 0.3), 0.12, 0.7)
+                self.sound("rock_break", 0.4)
+            elif k == "empty":
+                self.sound("ui_error", 0.25)
+                self.say("No cells left: make some at a bench, or buy them", 1.6)
+            elif k == "money":
+                self.note(f"+{credits(e[1])} credits")
+                self.sound("coin", 0.4)
+            elif k == "say":
+                self.say(e[1])
+            elif k == "lore":
+                self.reading, self.state = [{"stone": "The stone", "tablet": "Carved here", "bones": "The bones"}[e[1]],
+                                            e[2], f"{credits(e[3])} credits for a record of it"], "read"
+                self.sound("discovery", 0.5)
+                u.note("lore", e[1])
+                self._pin()
+                self.did("lore")
+            elif k == "rescued":
+                self.said(e[1], "I'd stopped expecting anybody. Thank you.")
+                self.note(f"+{credits(e[2])} credits")
+            elif k == "species":
+                self.note(f"New to the book: {e[1].name}. {e[2]} credits")
+                self.sound("discovery", 0.4)
+                self.did("species")
+            elif k == "scan":
+                self.sound("chirp", 0.35, 1.3)
+                pic.dirt.burst(add(L.p, L.up, 1.0), 60, 40.0, (0.3, 0.8, 1.0), 0.10, 0.7)
+            elif k == "site":
+                self.say(e[1].name, 3.0)
+                self.sound("discovery", 0.35)
+                self.did("site")
+            elif k == "town":
+                self.say(e[1].name, 3.0)
+            elif k == "cleared":
+                self.note(f"{e[1].name}: cleared")
+                self.sound("quest_complete", 0.4)
+            elif k == "growl":
+                self.sound("growl", 0.35)
+            elif k == "alarm":
+                self.sound("alarm", 0.25, 1.5)
+
+    def _noises(self):
+        s, L, on = self.loops, self.land, self.state in ("play", "menu", "read") and self.sc is not None
+        if not s:
+            return
+        ship = self.sc.ship if on else None
+        flying = on and self.mode in ("fly", "aboard") and not self.parked
+        foot = on and self.mode == "foot"
+        inside = on and self.mode in ("deck", "aboard")
+        storm = L.weather() if foot else ("", 0.0)
+        push = abs(ship.push[2]) if flying else 0.0
+        want = {
+            "engine": (0.10 + 0.22 * push +
+                       (0.12 if ship.stride else 0)) if flying else 0.12 if foot and L.riding else 0.0,
+            "wind": (0.10 + 0.25 * storm[1]) if foot else 0.0,
+            "rain": 0.3 * storm[1] if storm[0] in ("rain", "acid") else 0.0, "hum": 0.10 if inside or flying else 0.0,
+            "crowd": 0.10 if self.mode == "deck" and on else 0.0,
+            "night": 0.12 if foot and L.sun(self.sc) < -0.05 and L.species else 0.0
+        }
+        for k, v in want.items():
+            if s.get(k) is not None:
+                s[k].volume = v
+        if flying and s.get("engine") is not None:
+            s["engine"].pitch = 0.40 + 0.25 * push + (0.35 if ship.stride else 0.0)
+
+    # ------------------------------------------------------------------ the picture and what's written on it
+    def draw_world(self, f):
+        if self.wait and self.mode == "fly" and self.then is None:
+            c = self.u.ship
+            if ("aboard", c.kind, c.style) in self.pic.store.models:
+                self.wait = ""
+                self._aboard()
+        look = self.pic.draw(f, self)
+        self.seen = look
+        return look
+
+    def spot(self, f, p):
+        """Where a place (from the eye) is on the screen: (x, y, whether it's ahead)."""
+        look = self.pic.look
+        v = look.view[:3, :3] @ np.asarray(p, float)
+        t = math.tan(math.radians(look.fov / 2))
+        z = max(1e-6, abs(v[2]))
+        x, y = v[0] / z / t / f.width * f.height, v[1] / z / t
+        return (0.5 + x / 2) * f.width, (0.5 - y / 2) * f.height, v[2] < 0
+
+    def pointer(self, dl, f, p, label, colour, k, edge=True, sizes=7.0):
+        """A mark over a place (from the eye), at the edge of the screen if it's out of view."""
+        x, y, ok = self.spot(f, p)
+        w, h = f.width, f.height
+        m = 46 * k
+        out = not ok or not (m < x < w - m and m < y < h - m)
+        if out:
+            if not edge:
+                return
+            dx, dy = (x - w / 2) * (1 if ok else -1), (y - h / 2) * (1 if ok else -1)
+            n = max(abs(dx) / (w / 2 - m), abs(dy) / (h / 2 - m), 1e-6)
+            x, y = w / 2 + dx / n, h / 2 + dy / n
+        s = sizes * k
+        dl.add_quad((x, y - s), (x + s, y), (x, y + s), (x - s, y), hud.col(colour, 0.95), 2.0)
+        hud.text(dl, (x, y + s + 9 * k), colour, label, 12 * k, centre=True, alpha=0.9)
+
+    def bar(self, dl, x, y, w, v, colour, label, k):
+        hud.text(dl, (x, y - 2 * k), DIM, label, 11.5 * k)
+        x0 = x + 52 * k
+        dl.add_rect_filled((x0, y + 2 * k), (x0 + w, y + 9 * k), hud.col((0, 0, 0), 0.5), 3)
+        dl.add_rect_filled((x0, y + 2 * k), (x0 + w * max(0.0, min(1.0, v)), y + 9 * k),
+                           hud.col(RED if v < 0.25 else colour, 0.95), 3)
+
+    def hud(self, f):
+        """What's written over the picture (in an ImGui frame)."""
+        self.shape = f.width, f.height
+        dl = imgui.get_background_draw_list()
+        w, h = f.width, f.height
+        k = max(0.8, min(2.4, min(w, h) / 620))
+        if self.black > 0 or self.fade > 0:
+            dl.add_rect_filled((0, 0), (w, h), hud.col((2, 4, 8), max(self.black, self.fade)))
+            if self.wait and self.black > 0.5:
+                hud.text(dl, (w / 2, h / 2), WHITE, self.wait, 18 * k, centre=True)
+        if self.state != "play":
+            return
+        if self.mode == "fly":
+            self._hud_fly(dl, f, k)
+        elif self.mode == "foot":
+            self._hud_foot(dl, f, k)
+        else:
+            self._hud_deck(dl, f, k)
+        self._hud_words(dl, f, k)
+        self._buttons(dl, k)
+        self.ctl.hint(f, "Click to play  -  Esc for the menu")
+
+    def _hud_words(self, dl, f, k):
+        w, h, u = f.width, f.height, self.u
+        hud.text(dl, (16 * k, 12 * k), GOLD, f"{credits(u.you.money)} cr", 16 * k)
+        hud.text(dl, (16 * k, 32 * k), DIM, f"{u.system.name}  /  {self.where()}", 12 * k)
+        j = self.tale.job(u) or (u.you.jobs[0] if u.you.jobs else None)
+        y, said = 54 * k, min(480 * k, w * 0.64) / 2
+        if j:
+            g = j["goal"]
+            hud.text(dl, (16 * k, y), WHITE, j["title"] + (f"  {g['got']:.0f}/{g['n']:.0f}" if g["n"] > 1 else ""),
+                     14 * k)
+            for s in hud.wrapped(j["text"], min(330 * k, w / 2 - said - 30 * k), 12 * k)[:4]:
+                y += 16 * k
+                hud.text(dl, (16 * k, y), DIM, s, 12 * k)
+            y += 22 * k
+        for text, t, good in self.news:
+            hud.text(dl, (16 * k, y), GREEN if good else RED, text, 13 * k, alpha=min(1.0, t))
+            y += 17 * k
+        if self.msg_t > 0:
+            hud.text(dl, (w / 2, h * 0.27), GOLD, self.msg, 21 * k, centre=True, alpha=min(1.0, self.msg_t * 2))
+        if self.line and self.line[1]:
+            who, text, t = self.line
+            rows = hud.wrapped(text, min(460 * k, w * 0.6), 14 * k)
+            # (at the top: the ship's, or you are, below)
+            y, wide = (46 if w > 800 * k else 172) * k, said
+            if self.ctl.touch:
+                y = max(y, 112 * k)
+            dl.add_rect_filled((w / 2 - wide, y - 24 * k), (w / 2 + wide, y + len(rows) * 18 * k + 2 * k),
+                               hud.col((6, 12, 20), 0.62 * min(1.0, t)), 8)
+            hud.text(dl, (w / 2, y - 11 * k), BLUE, who, 13 * k, centre=True, alpha=min(1.0, t))
+            for r in rows:
+                hud.text(dl, (w / 2, y + 8 * k), WHITE, r, 14 * k, centre=True, alpha=min(1.0, t))
+                y += 18 * k
+        if self.t < 60 and not self.ctl.touch and u.time < 1100 and w > 900 * k * 0.8:
+            kind = "deck" if self.mode in ("deck", "aboard") else self.mode
+            tips = "   ".join(f"{b}: {what}" for b, what in HELP[kind])
+            if self.ctl.pads.active:
+                tips = "   ".join(f"{b}: {what.lower()}" for b, what in self.ctl.pads.help()[:7])
+            hud.text(dl, (w / 2, h - 14 * k), DIM, tips, 12 * k, centre=True)
+
+    def prompt(self, dl, text, k, colour=WHITE):
+        """What a key would do now, along the bottom."""
+        size = 15 * k
+        tw = imgui.calc_text_size(text)[0] * size / max(1.0, imgui.get_font_size())
+        x, y = self.shape[0] / 2, self.shape[1] * (0.90 if not self.ctl.touch else 0.76)
+        dl.add_rect_filled((x - tw / 2 - 12 * k, y - 13 * k), (x + tw / 2 + 12 * k, y + 13 * k),
+                           hud.col((6, 12, 20), 0.6), 7)
+        hud.text(dl, (x, y), colour, text, size, centre=True)
+
+    def _hud_fly(self, dl, f, k):
+        w, h, sc, s, E = f.width, f.height, self.sc, self.sc.ship, self.pic.E
+        y = h - 78 * k
+        x = 16 * k if not self.ctl.touch else w * 0.38
+        if self.ctl.touch:
+            y = h * 0.02 + 6 * k
+        for label, v, c in (("Shield", sc.shield, BLUE), ("Hull", sc.hull, (120, 230, 190)), ("Guns", sc.energy, GOLD),
+                            ("Boost", s.juice, (230, 170, 255))):
+            self.bar(dl, x, y, 120 * k, v, c, label, k)
+            y += 15 * k
+        c = self.u.ship
+        room = c.room
+        x1 = w - 16 * k
+        speed = s.stride or size(s.vel)
+        lines = [(f"{far_words(speed)}/s", 22 * k, WHITE)]
+        if s.body is not None and s.height < 5.0e6 or self.parked:
+            lines.append((f"{s.body.name}, {far_words(max(0.0, s.height - self.under()))} up", 12 * k, DIM))
+        lines.append((f"Hold {c.load + self.u.held():.0f}/{room:.0f} t    Missiles {c.missiles}", 12 * k, DIM))
+        if s.stride or self.stride:
+            lines.append(("Stride drive", 13 * k, BLUE))
+        elif not s.assist:
+            lines.append(("Assist off", 13 * k, GOLD))
+        if sc.auto:
+            lines.append((f"Autopilot: {'holding' if sc.auto[0] == 'hold' else self.course_name() or sc.auto[0]}",
+                          13 * k, GREEN))
+        y = h - (27 + 17 * len(lines)) * k if not self.ctl.touch else 18 * k
+        if self.ctl.touch:  # (clear of the buttons)
+            x1 = self.btn["h"].rect()[0] - 10 * k
+        for text, sz, col in lines:
+            tw = imgui.calc_text_size(text)[0] * sz / max(1.0, imgui.get_font_size())
+            hud.text(dl, (x1 - tw, y - (8 * k if sz > 20 * k else 0)), col, text, sz)
+            y += 17 * k
+        if self.parked:
+            p = self.u.places.get(self.u.you.place)
+            go, out = self.press("r", "R", "UP"), self.press("f", "F", "USE")
+            big = p is not None and p.dock
+            self.prompt(
+                dl, f"{go}: {'cast off' if big else 'take off'}      {out}: get out      "
+                f"{self.press('tab', 'Tab', 'MENU')}: {'the market, jobs and yard' if p else 'pages'}", k)
+            return
+        self._places(dl, f, k)
+        # where the nose points, and where the stick is
+        ahead = add(mul(s.ahead, 5000.0), E, -1.0)
+        cx, cy, ok = self.spot(f, ahead)
+        if ok:
+            hud.crosshair(dl, (cx, cy), "cross", 5 * k, size=7 * k)
+            hud.hit_marker(dl, (cx, cy), self.hit, self.kill, 12 * k)
+            r = 70 * k
+            ax, ay = self.aim
+            if math.hypot(ax, ay) > 0.03:
+                dl.add_line((cx, cy), (cx + ax * r, cy + ay * r), hud.col(BLUE, 0.45), 1.5)
+                dl.add_circle((cx + ax * r, cy + ay * r), 5 * k, hud.col(BLUE, 0.9), 16, 1.5)
+        v = s.vel
+        if size(v) > 12 and dot(unit(v), s.ahead) < 0.997:  # and where she's really going
+            x, y, ok = self.spot(f, mul(unit(v), 5000.0))
+            if ok:
+                dl.add_circle((x, y), 6 * k, hud.col(GREEN, 0.8), 16, 1.5)
+                dl.add_line((x - 11 * k, y), (x - 6 * k, y), hud.col(GREEN, 0.8), 1.5)
+                dl.add_line((x + 6 * k, y), (x + 11 * k, y), hud.col(GREEN, 0.8), 1.5)
+        if sc.scanning > 0:
+            hud.bar(dl, (w / 2 - 80 * k, h * 0.60, w / 2 + 80 * k, h * 0.60 + 8 * k), sc.scanning,
+                    colour=(90, 200, 255))
+            hud.text(dl, (w / 2, h * 0.60 - 12 * k), BLUE, "Scanning", 12 * k, centre=True)
+        near = next((p for p in sc.near if (p.dock or p.kind == "town") and size(sc.rel(p.at)) < 60000), None)
+        if near is not None and not sc.combat and not s.stride and not sc.auto:
+            what = "land at" if near.kind == "town" else "be brought in to" if sc.asked == near.id else "ask to dock at"
+            self.prompt(dl, f"{self.press('f', 'F', 'USE')}: {what} {near.name}", k)
+
+    def _places(self, dl, f, k):
+        """What's about, in flight: harbours, gates, worlds, ships and where you're going."""
+        sc, u, E = self.sc, self.u, self.pic.E
+        look = self.pic.look
+        flat = lambda at: sub(sc.rel(at), E)  # noqa: E731
+        goal = self.course_at()
+        shown = []
+
+        def mark(p, label, colour, **more):
+            x, y, ok = self.spot(f, p)
+            if ok and any(abs(x - a) < 70 * k and abs(y - b) < 24 * k for a, b in shown):
+                return
+            if ok:
+                shown.append((x, y))
+            self.pointer(dl, f, p, label, colour, k, **more)
+
+        if goal is not None:
+            p = flat(goal)
+            mark(p, f"{self.course_name()}  {far_words(size(p))}", GOLD)
+        for j in u.you.jobs[:6]:
+            to = self.goal_of(j)
+            at = self.course_at(to) if to and to != self.course else None
+            if at is not None:
+                p = flat(at)
+                mark(p, f"{j['title'][:26]}  {far_words(size(p))}", (255, 180, 90), edge=j.get("tale", False), sizes=6)
+        t = sc.movers.get(sc.target)
+        for m in sorted(sc.movers.values(), key=lambda m: m is not t):
+            p = flat(m.ship.at)
+            far = size(p)
+            foe = sc._foe(m)
+            colour = RED if foe else GREEN if m.side == "you" else BLUE
+            if m is t:
+                x, y, ok = self.spot(f, p)
+                if ok:
+                    r = max(14 * k, m.long / far / math.tan(math.radians(look.fov / 2)) * f.height * 0.32)
+                    for a in (-1, 1):
+                        for b in (-1, 1):
+                            q = x + a * r, y + b * r
+                            dl.add_line(q, (q[0] - a * 9 * k, q[1]), hud.col(colour), 2.0)
+                            dl.add_line(q, (q[0], q[1] - b * 9 * k), hud.col(colour), 2.0)
+                    hud.text(dl, (x, y + r + 10 * k), colour, f"{m.name}, {m.kind}  {far_words(far)}", 12 * k,
+                             centre=True)
+                    hud.bar(dl, (x - 30 * k, y + r + 18 * k, x + 30 * k, y + r + 21 * k),
+                            m.shield / max(1.0, m.spec["shield"]), colour=(110, 180, 255), rounding=1)
+                    hud.bar(dl, (x - 30 * k, y + r + 23 * k, x + 30 * k, y + r + 26 * k), m.hull / m.spec["hull"],
+                            colour=(120, 230, 190), rounding=1)
+                    if foe and far < 6000:  # where to shoot, to hit it
+                        gun = skirmish.GUNS[sc.ship.spec["size"]]
+                        x, y, ok = self.spot(f, sub(sc.lead(t, gun[2]), E))
+                        if ok:
+                            dl.add_circle((x, y), 8 * k, hud.col(GOLD, 0.95), 20, 2.0)
+                else:
+                    self.pointer(dl, f, p, m.name, colour, k)
+            elif foe and far < 20000:
+                self.pointer(dl, f, p, far_words(far), RED, k, sizes=5)
+            elif far < 9000:
+                x, y, ok = self.spot(f, p)
+                if ok:
+                    dl.add_circle_filled((x, y), 2 * k, hud.col(colour, 0.8))
+        for p in sorted(u.spots(), key=lambda p: size(sc.rel(p.at))):
+            q = flat(p.at)
+            far = size(q)
+            if p.kind == "town" and (far > 4.0e6 or dot(q, sub(q, flat(self._middle(p)))) > 0):
+                continue
+            if far < 5.0e8 and len(shown) < 14:
+                c = tuple(int(255 * v) for v in FACTIONS[p.owner]["colour"]) if p.owner else (170, 190, 205)
+                name = f"Gate to {u.systems[p.to].name}" if p.kind == "gate" else p.name
+                mark(q, f"{name}  {far_words(far)}", c, edge=False, sizes=4)
+        for d in sc.signals():
+            mark(flat(d.at), f"{d.name}  {far_words(size(sc.rel(d.at)))}", (220, 160, 255), edge=False, sizes=5)
+        for i, b in enumerate(u.system.bodies):
+            q = flat(sc.space.bodies[i + 1].at)
+            if sc.ship.body is not sc.space.bodies[i + 1] and len(shown) < 18:
+                mark(q, b["name"], (150, 165, 175), edge=False, sizes=3)
+
+    def _middle(self, p):
+        return self.sc.space.bodies[p.body + 1].at
+
+    def _hud_foot(self, dl, f, k):
+        w, h, L = f.width, f.height, self.land
+        g = L.f
+        y = h - 92 * k if not self.ctl.touch else 6 * k
+        x = 16 * k if not self.ctl.touch else w * 0.38
+        most = 60.0 + 35.0 * g["gear"].get("suit", 0)
+        for label, v, c in (("Health", g["health"] / 100, (120, 230, 170)), ("Shield", g["shield"] / most, BLUE),
+                            ("Suit", g["suit"], GOLD), ("Jets", g["jet"], (230, 170, 255))):
+            self.bar(dl, x, y, 120 * k, v, c, label, k)
+            y += 15 * k
+        name = "Cutter" if self.acts.get("dig") else g["gun"].capitalize()
+        text = f"{name}   {self.u.you.pack.get('cell', 0)} cells" if not self.building else \
+            f"{O.PIECES[self.building][0]}:  " + "  ".join(f"{self.u.you.pack.get(i, 0)}/{n} {O.ITEMS[i][0].lower()}"
+                                                          for i, n in O.PIECES[self.building][1].items())
+        tw = imgui.calc_text_size(text)[0] * 15 * k / max(1.0, imgui.get_font_size())
+        right, yy = w - 16 * k, h - 40 * k
+        if self.ctl.touch:  # (clear of the buttons)
+            right, yy = self.btn["h"].rect()[0] - 10 * k, 14 * k
+        hud.text(dl, (right - tw, yy), WHITE, text, 15 * k)
+        storm, hard = L.weather()
+        note = f"{storm} storm" if hard > 0.3 else ""
+        if L.sheltered:
+            note = "sheltered"
+        elif L.harsh() > 0.6 and not note:
+            note = "hard on the suit"
+        tw = imgui.calc_text_size(note)[0] * 12 * k / max(1.0, imgui.get_font_size())
+        hud.text(dl, (right - tw, yy + 18 * k), DIM, note, 12 * k)
+        b = self.pic.pv.body if self.pic.pv else None
+        for kind, name, p, far in L.markers()[:9]:
+            if b is None or self.pic.on is None:
+                break
+            T, eye, _ = self.pic.on
+            q = tuple(T[:3, :3] @ (np.asarray(p, float) + np.asarray(L.up) * 2.0 - eye))
+            c = {"ship": GREEN, "job": (255, 180, 90), "town": BLUE, "base": (210, 190, 255),
+                 "skiff": GREEN}.get(kind, DIM)
+            if far > 12 and (far < 9000 or kind in ("job", "ship", "town")):
+                self.pointer(dl, f, q, f"{name[:26]}  {far_words(far)}", c, k, edge=kind in ("job", "ship"), sizes=5)
+        hud.crosshair(dl, (w / 2, h / 2), "dot" if self.view != "eyes" else "cross", 5 * k + 6 * k * self.kick,
+                      size=6 * k)
+        hud.hit_marker(dl, (w / 2, h / 2), self.hit, self.kill, 11 * k)
+        t = self.near
+        if self.building:
+            b, q = self._aimed()
+            why = L.fits(b, q) if q else "Look at your base"
+            self.prompt(
+                dl, why or f"{self.press('@a', 'Left button', 'FIRE')}: put it here      wheel: another piece      "
+                f"{self.press('r', 'R', 'GUN')}: turn it      {self.press('b', 'B', 'BUILD')}: done", k,
+                WHITE if not why else RED)
+        elif L.riding:
+            self.prompt(dl, f"{self.press('e', 'E', 'USE')}: get off", k, DIM)
+        elif t is not None:
+            verb = {"door": "go in", "folk": "talk to", "ship": "board", "bed": "sleep", "skiff": "ride"}
+            text = f"board the {self.u.ship.name}" if t == "ship" else f"{verb.get(t.kind, '')} {t.name}".strip()
+            self.prompt(dl, f"{self.press('e', 'E', 'USE')}: {text}", k)
+
+    def _hud_deck(self, dl, f, k):
+        w, h, t = f.width, f.height, self.near
+        if self.view == "eyes":
+            dl.add_circle_filled((w / 2, h / 2), 2 * k, hud.col(WHITE, 0.6))
+        if t is None:
+            d = self.deck
+            r = next((r for r in d.inn.rooms if r.x0 <= d.at[0] <= r.x1 and r.z0 <= d.at[1] <= r.z1), None)
+            if r is not None:
+                hud.text(dl, (w - 110 * k, h - 24 * k), DIM, r.name.capitalize(), 13 * k)
+            return
+        jobs = {
+            "goods": "goods", "missions": "work", "ships": "ships and fittings", "crafting": "the bench",
+            "healing": "the medic", "arms": "arms", "bar": "the bar"
+        }
+        if t == "ship":
+            text = f"board the {self.u.ship.name}"
+        elif t == "out":
+            text = "go out"
+        elif isinstance(t, O.Folk):
+            text = f"talk to {t.name}" + (f" ({jobs[t.what]})" if t.what in jobs else "")
+        else:
+            text = "take the helm" if getattr(
+                t, "what", "") == "helm" else {"bed": "sleep", "console": "look at the charts"}.get(t.kind, "sit down")
+        self.prompt(dl, f"{self.press('e', 'E', 'USE')}: {text}", k)
+
+    def _buttons(self, dl, k):
+        if not self.ctl.touch or self.state != "play":
+            return
+        kind = "deck" if self.mode in ("deck", "aboard") else self.mode
+        for n, label in NAMES[kind].items():
+            if n == "i" and kind != "fly" and self.near is None and not (kind == "foot" and self.land.riding):
+                continue
+            b = self.btn[n]
+            x0, y0, x1, y1 = b.rect()
+            p, r = ((x0 + x1) / 2, (y0 + y1) / 2), min(x1 - x0, y1 - y0) * 0.44
+            c = (130, 50, 40) if label == "FIRE" else (20, 44, 66)
+            dl.add_circle_filled(p, r, hud.col(c, 0.85 if b.held else 0.5))
+            hud.text(dl, p, WHITE, label, min(14 * k, r * (0.60 if len(label) < 5 else 0.46)), centre=True)
+        x0, y0, x1, y1 = self.stick.rect()
+        sx, sy = self.stick.value
+        c, r = self.stick.center or ((x0 + x1) / 2, y0 + (y1 - y0) * 0.6), self.stick.radius_px
+        dl.add_circle(c, r, hud.col(WHITE, 0.3), 32, 2.0)
+        dl.add_circle_filled((c[0] + sx * r, c[1] + sy * r), r * 0.36, hud.col(WHITE, 0.4))
+
+
+def L_out(game, v):
+    """A direction of the planet's own axes, in the chart's."""
+    return game.sc.space.bodies[game.land.body + 1].outside(v)
+
+
+class _Frame:
+    """The shape of a picture, before there is one."""
+    width, height, aspect = 1280, 720, 16 / 9
+
+
+def options(game):
+    """The boxes to tick, for a title or the options page."""
+    _, game.speak = imgui.checkbox("People talk aloud", game.speak)
+    _, game.steady = imgui.slider_float("Look speed", game.steady, 0.3, 2.5, "%.1f")
+    controls.option(game.ctl)

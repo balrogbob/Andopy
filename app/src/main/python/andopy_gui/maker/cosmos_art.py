@@ -1,0 +1,374 @@
+"""The models of a space game, made as they're wanted: procibattle.hifi's take from a tenth of a second to ten each, so
+a thread makes them while the game goes on (roughly at first, then in full), and what's been made is kept on disk.
+
+    store = cosmos_art.Store()
+    m = store.ship("corvette", "league", 3, 0.4)     # 0.4: how much of the screen it fills. A Model, or None as yet
+    m.made                                           # the hulls.Ship itself (engines, turrets, holds(...) and so on)
+    m.things["body"]                                 # hifi_view.Things on the GPU
+    store.step()                                     # each frame: a little of what's been made goes to the GPU
+    store.need([("station", "port", "league", 2, 1.0)])      # for a loading screen: how much of it is there, 0 to 1
+
+    glow = cosmos_art.Glow()                         # light that adds up: shots, flames, blasts, dust
+    glow.dot(p, r, colour); glow.streak(a, b, r, colour)
+    glow.draw(look, near, far)
+
+matrix(q, at, size) and turn_y(yaw, at) make the 4x4 matrices everything's drawn with.
+"""
+import heapq
+import itertools
+import os
+import threading
+import time
+
+import numpy as np
+
+from andopy_gui import scene
+from andopy_gui.gl import gles as g
+from andopy_gui.maker import cosmos_make, hifi_view, planet_view
+from andopy_gui.maker.cosmos_make import Packed
+
+KEPT = 700 * 2**20  # bytes of models kept on disk
+DETAILS = (1.0, 0.5, 0.2)
+
+
+def matrix(q, at=(0.0, 0.0, 0.0), size=1.0):
+    """From a quaternion (w, x, y, z)."""
+    w, x, y, z = q
+    m = np.eye(4)
+    m[:3, :3] = ((1 - 2 * (y * y + z * z), 2 * (x * y - w * z),
+                  2 * (x * z + w * y)), (2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)),
+                 (2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)))
+    if size != 1.0:
+        m[:3, :3] *= size
+    m[:3, 3] = at
+    return m
+
+
+def turn_y(yaw, at=(0.0, 0.0, 0.0), size=1.0):
+    """Turned about Y by radians: 0 looks along +Z, a quarter turn along +X."""
+    s, c = np.sin(yaw), np.cos(yaw)
+    m = np.eye(4)
+    m[0, 0], m[0, 2], m[2, 0], m[2, 2] = c, s, -s, c
+    if size != 1.0:
+        m[:3, :3] *= size
+    m[:3, 3] = at
+    return m
+
+
+def frame(x, y, z, at=(0.0, 0.0, 0.0)):
+    """From three axes."""
+    m = np.eye(4)
+    m[:3, 0], m[:3, 1], m[:3, 2], m[:3, 3] = x, y, z, at
+    return m
+
+
+class Model:
+    """Something made, and on the GPU."""
+
+    def __init__(self, key, made):
+        self.key, self.made, self.used = key, made, 0.0
+        self.todo, self.things = {}, {}
+        self.interior, self.weight = None, 0
+        if key[0] in ("ball", "sky"):
+            return
+        interior = made if key[0] == "aboard" else getattr(made, "_inside", None)
+        if key[0] != "aboard":
+            a = made.a if isinstance(made, Packed) else getattr(made, "arrays", None)
+            if isinstance(made, Packed):
+                self.todo["body"] = made
+            elif isinstance(a, dict):
+                self.todo["body"] = a
+            else:
+                self.todo["body"] = made.body
+                self.todo.update({k: v for k, v in made.parts.items() if isinstance(v, Packed)})
+                glass = getattr(made, "glass", None)
+                if isinstance(glass, Packed):
+                    self.todo["glass"] = glass
+        if interior is not None:
+            self.todo["inside"] = interior.solid
+        self.interior = interior
+
+    def upload(self):
+        """One part of it. Gives whether that's all."""
+        if self.todo:
+            k = next(iter(self.todo))
+            v = self.todo.pop(k)
+            a = v if isinstance(v, dict) else v.arrays()
+            if len(a["idx"]):
+                self.things[k] = hifi_view.Thing(a)
+                self.weight += len(a["pos"]) * 56 + len(a["idx"]) * 12
+        return not self.todo
+
+    def delete(self):
+        for t in self.things.values():
+            t.delete()
+        self.things = {}
+
+
+class Store:
+    """See the module doc. detail: 1 (a PC's) or less: what's drawn close to."""
+
+    MOST = 900 * 2**20  # bytes on the GPU
+
+    def __init__(self, detail=1.0, disk=True, threads=None):
+        self.detail, self.models, self.failed = detail, {}, {}
+        self.queue, self.asked, self.want = [], {}, threading.Condition()
+        self.count, self.made, self.stopped, self.now = itertools.count(), [], False, 0.0
+        self.folder = os.path.join(cosmos_make.top(), cosmos_make.stamp()) if disk else None
+        # on a PC other processes do the making; a phone has only this one
+        self.helped = planet_view.helped()
+        for _ in range(threads or (max(1, min(3, (os.cpu_count() or 2) - 1)) if self.helped else 1)):
+            threading.Thread(target=self._work, daemon=True).start()
+
+    # ------------------------------------------------------------------ making
+    def _work(self):
+        helper = None
+        while True:
+            with self.want:
+                while not self.queue and not self.stopped:
+                    self.want.wait()
+                if self.stopped:
+                    if helper is not None:
+                        helper.close()
+                    return
+                _, _, key = heapq.heappop(self.queue)
+                if self.asked.get(key) == "making" or key in self.models:
+                    continue
+                self.asked[key] = "making"
+            try:
+                if self.helped and helper is None:
+                    helper = cosmos_make.Helper(self.folder)
+                got = helper.fetch(key) if helper is not None else None
+                if got is None:
+                    got = cosmos_make.fetch(key, self.folder)
+            except Exception as e:  # noqa: BLE001  (one model that can't be made mustn't stop the rest)
+                self.failed[key] = e
+                got = None
+            with self.want:
+                self.made.append((key, got))
+            time.sleep(0.002)
+
+    def close(self):
+        """Nothing more's to be made."""
+        with self.want:
+            self.stopped = True
+            self.want.notify_all()
+
+    def tidy(self):
+        """Old models go from the disk, once it's holding more than it should."""
+        top, files = cosmos_make.top(), []
+        for here, _, names in os.walk(top):
+            for n in names:
+                p = os.path.join(here, n)
+                try:
+                    st = os.stat(p)
+                    files.append((os.path.basename(here) == os.path.basename(self.folder or
+                                                                             ""), st.st_mtime, st.st_size, p))
+                except OSError:
+                    pass
+        size = sum(f[2] for f in files)
+        for ours, _, n, p in sorted(files):
+            if size <= KEPT and ours:
+                break
+            if size <= KEPT / 2:
+                break
+            try:
+                os.remove(p)
+                size -= n
+            except OSError:
+                pass
+
+    def ask(self, key, order=5.0):
+        """Have something made, the lowest order first."""
+        with self.want:
+            old = self.asked.get(key)
+            if key in self.models or old == "making" or key in self.failed or old is not None and old <= order:
+                return
+            self.asked[key] = order
+            heapq.heappush(self.queue, (order, next(self.count), key))
+            self.want.notify()
+
+    def step(self, seconds=0.004):
+        """What's been made goes to the GPU, for so long at the most."""
+        self.now = t0 = time.monotonic()
+        while self.made:
+            key, got = self.made[0]
+            m = self.models.get(key)
+            if m is None:
+                if got is None:
+                    self.made.pop(0)
+                    self.asked.pop(key, None)
+                    continue
+                m = Model(key, got)
+                m.used = t0
+            while not m.upload():
+                pass
+            self.models[key] = m
+            self.asked.pop(key, None)
+            self.made.pop(0)
+            if time.monotonic() - t0 > seconds:
+                break
+        if sum(m.weight for m in self.models.values()) > self.MOST:
+            for k in sorted(self.models, key=lambda k: self.models[k].used)[:12]:
+                if t0 - self.models[k].used > 20.0:
+                    self.models.pop(k).delete()
+
+    def get(self, key, order=5.0):
+        """A Model, or None: it's asked for then."""
+        m = self.models.get(key)
+        if m is None:
+            self.ask(key, order)
+            return None
+        m.used = self.now
+        return m
+
+    def need(self, keys):
+        """How much of these is there, 0 to 1; what isn't is asked for first."""
+        for i, k in enumerate(keys):
+            self.ask(k, i * 0.001)
+        self.step(0.02)
+        return sum(k in self.models or k in self.failed for k in keys) / max(1, len(keys))
+
+    # ------------------------------------------------------------------ in as much detail as shows
+    def best(self, key, much, order=5.0):
+        """The best there is of a key without its detail, for something that fills so much of the screen."""
+        want = 0 if much > 0.30 else 1 if much > 0.09 else 2
+        if self.detail < 0.9:
+            want = min(2, want + 1)
+        for i in [want] + [i for i in (0, 1, 2) if i != want]:
+            m = self.models.get(key + (DETAILS[i], ))
+            if m is not None:
+                break
+        if m is None:
+            self.ask(key + (0.2, ), order - 3.0)
+        if want < 2 and (m is None or m.key[-1] != DETAILS[want]):
+            self.ask(key + (DETAILS[want], ), order + 1.0 - min(1.0, much))
+        if m is not None:
+            m.used = self.now
+        return m
+
+    def ship(self, kind, style, seed, much=0.5):
+        return self.best(("ship", kind, style, seed % 4), much)
+
+    def station(self, kind, style, seed, much=0.5):
+        if 0.09 < much <= 0.30:  # (the middle detail costs as much as the whole)
+            much = 0.05
+        return self.best(("station", kind, style, seed % 3), much, 4.0)
+
+    def person(self, people, role, seed, much=0.5):
+        return self.best(("person", people, role, seed % 9), much, 4.5)
+
+    def beast(self, sp, size, much=0.5):
+        return self.best(("beast", sp.seed, sp.climate, sp.plan, round(size, 2)), much, 4.5)
+
+    def house(self, kind, style, seed, much=1.0):
+        return self.get(("house", kind, style, seed, 1.0), 4.0)
+
+    def afield(self, kind, style="league", seed=0):
+        return self.get(("afield", kind, style, seed), 4.2)
+
+
+# --------------------------------------------------------------------------- light that adds up
+_GLOW_VS = """#version 300 es
+precision highp float;
+layout(location = 0) in vec3 at;
+layout(location = 1) in vec3 along;                      // half its length, to its far end (0: a round dot)
+layout(location = 2) in vec4 colour;                     // with its radius
+layout(location = 3) in vec2 corner;
+uniform mat4 view, projection;
+uniform float dot_size;                                  // the smallest it's drawn, as a share of its distance
+out vec2 v_uv;
+out vec3 v_colour;
+void main() {
+    vec3 p = (view * vec4(at, 1.0)).xyz, w = mat3(view) * along;
+    float far = max(length(p), 0.01), r = max(colour.a, far * dot_size);
+    vec3 side, up;
+    float l = length(w);
+    vec3 way = cross(w, p);
+    if (l > 1e-5 && length(way) > 1e-6 * far) {
+        side = w + w / l * r;
+        up = normalize(way) * r;
+    } else {
+        side = vec3(r, 0.0, 0.0);
+        up = vec3(0.0, r, 0.0);
+    }
+    v_uv = corner;
+    float thin = colour.a / r;
+    v_colour = colour.rgb * (l > 1e-5 ? thin : thin * thin);
+    gl_Position = projection * vec4(p + side * corner.x + up * corner.y, 1.0);
+}
+"""
+_GLOW_FS = """#version 300 es
+precision mediump float;
+in vec2 v_uv;
+in vec3 v_colour;
+out vec4 frag;
+void main() {
+    float d = clamp(1.0 - dot(v_uv, v_uv), 0.0, 1.0);
+    vec3 c = v_colour * d * d;
+    frag = vec4(c / (1.0 + 0.25 * c), 0.0);
+}
+"""
+
+
+class Glow:
+    """Dots and streaks of light, added to what's behind them. Places are from the eye."""
+
+    MOST = 6000
+
+    def __init__(self):
+        self.vao, self.clear = None, True
+        self.dots = []
+
+    def dot(self, p, r, colour):
+        self.dots.append((p[0], p[1], p[2], 0.0, 0.0, 0.0, colour[0], colour[1], colour[2], r))
+
+    def streak(self, a, b, r, colour):
+        self.dots.append(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2, (b[0] - a[0]) / 2, (b[1] - a[1]) / 2,
+                          (b[2] - a[2]) / 2, colour[0], colour[1], colour[2], r))
+
+    def many(self, rows):
+        """(n, 10): the middle, half the length, the colour and the radius."""
+        self.dots.extend(map(tuple, rows))
+
+    def _make(self):
+        s = self.shader = scene.Shader(_GLOW_VS, _GLOW_FS)
+        s.use()
+        self.vao = g.glGenVertexArrays(1)
+        self.buffer = g.glGenBuffers(1)
+        g.glBindVertexArray(self.vao)
+        g.glBindBuffer(g.GL_ARRAY_BUFFER, self.buffer)
+        for loc, n, at in ((0, 3, 0), (1, 3, 12), (2, 4, 24), (3, 2, 40)):
+            g.glEnableVertexAttribArray(loc)
+            g.glVertexAttribPointer(loc, n, g.GL_FLOAT, g.GL_FALSE, 48, at)
+        g.glBindVertexArray(0)
+
+    def draw(self, look, near, far, smallest=0.0008):
+        if not self.dots:
+            return
+        if self.vao is None:
+            self._make()
+        a = np.array(self.dots[:self.MOST], np.float32)
+        d = np.linalg.norm(a[:, :3], axis=1) - np.linalg.norm(a[:, 3:6], axis=1)
+        a = a[(d < far) & (d + 2 * np.linalg.norm(a[:, 3:6], axis=1) > near)]
+        if not len(a):
+            return
+        v = np.zeros((len(a), 6, 12), np.float32)
+        v[:, :, :10] = a[:, None]
+        v[:, :, 10:] = ((-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1))
+        s = self.shader.use()
+        s.set("view", look.view)
+        s.set("projection", look.projection(near, far))
+        s.set("dot_size", smallest)
+        g.glEnable(g.GL_DEPTH_TEST)
+        g.glDepthMask(False)
+        g.glDisable(g.GL_CULL_FACE)
+        g.glEnable(g.GL_BLEND)
+        g.glBlendFunc(g.GL_ONE, g.GL_ONE)
+        g.glBindVertexArray(self.vao)
+        g.glBindBuffer(g.GL_ARRAY_BUFFER, self.buffer)
+        g.glBufferData(g.GL_ARRAY_BUFFER, v, g.GL_DYNAMIC_DRAW)
+        g.glDrawArrays(g.GL_TRIANGLES, 0, len(a) * 6)
+        g.glBindVertexArray(0)
+        g.glDisable(g.GL_BLEND)
+        g.glDepthMask(True)

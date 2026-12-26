@@ -1,0 +1,687 @@
+"""The pages of a space game (maker/cosmos_game.py): the market, jobs, ships and what's fitted to them, your other ships
+and works, the map, what you carry on foot and what can be made of it, the log, and the options."""
+import math
+
+from andopy_gui import hud, imgui
+from procibattle import deepspace as ds
+from procibattle import outland as O
+from procibattle.universe import FACTIONS, FITTINGS, GOODS, TOP, WORKS
+
+ORDERS = {"stay": "Wait in harbour", "follow": "Come along", "trade": "Trade", "mine": "Mine", "patrol": "Patrol"}
+KINDS = {
+    "outpost": "Outpost", "refinery": "Refinery", "port": "Port", "yard": "Shipyard", "citadel": "Citadel",
+    "town": "Town", "gate": "Gate", "belt": "Asteroids"
+}
+WIDE, BOTH = imgui.TableColumnFlags_.width_stretch, imgui.TableFlags_.row_bg | imgui.TableFlags_.borders_inner_v
+
+
+def credits(n):
+    return f"{n:,.0f}".replace(",", " ")
+
+
+def big(text, colour=(1.0, 0.85, 0.5, 1.0)):
+    imgui.text_colored(colour, text)
+
+
+def off(on):
+    """Buttons that can't be pressed now are grey."""
+    imgui.begin_disabled(not on)
+
+
+class Pages:
+    """What maker/cosmos_game.Voyage shows when its menu's open."""
+
+    giver = at_bench = None
+    amount, picked, whole = 10, None, False
+
+    def open(self, tab=None):
+        self.state, self.tab = "menu", tab
+        self.sound("ui_click", 0.3)
+
+    def shut(self):
+        self.state, self.at_bench = "play", None
+        self.look.take()
+        if self.mode != "foot":
+            self.giver = None
+
+    def window(self, f, title, width=460, where=0.5):
+        k = max(1.0, imgui.get_font_size() / 13.0)
+        imgui.set_next_window_pos((f.width / 2, f.height * where), imgui.Cond_.always, (0.5, where))
+        imgui.set_next_window_size((min(width * k, f.width - 16), 0))
+        imgui.set_next_window_size_constraints((100, 0), (f.width, f.height - 12))
+        W = imgui.WindowFlags_
+        imgui.begin(title, None, W.no_collapse | W.no_move | W.no_resize)
+
+    def read(self, f):
+        """Something to read, in state "read"."""
+        title, text, more = self.reading
+        self.window(f, title + "###read", 520, 0.42)
+        imgui.text_wrapped(text)
+        if more:
+            imgui.spacing()
+            big(more)
+        imgui.spacing()
+        go = imgui.button("Go on", (-1, 42))
+        imgui.set_item_default_focus()
+        imgui.end()
+        if go or {"escape", "return", "e", "f"} & self.ctl.tapped:
+            self.state, self.reading = "play", None
+            self.look.take()
+
+    def menu(self, f):
+        """The pages, in state "menu"."""
+        u = self.u
+        p = u.places.get(u.you.place)
+        self.window(f, f"{self.where()}, {u.system.name}:  {credits(u.you.money)} credits###cosmos", 860)
+        go = imgui.button("Back", (-1, 36))
+        imgui.set_item_default_focus()
+        if go or {"escape", "tab"} & self.ctl.tapped:
+            self.shut()
+        pages = []
+        if p is not None and p.market:
+            pages.append(("Trade", self.page_trade))
+        pages.append(("Jobs", self.page_jobs))
+        pages.append(("Ships", self.page_ships))
+        pages += [("Fleet", self.page_fleet), ("Map", self.page_map), ("Pack", self.page_pack), ("Log", self.page_log),
+                  ("Options", self.page_options)]
+        if imgui.begin_tab_bar("cosmos"):
+            for name, page in pages:
+                flags = imgui.TabItemFlags_.set_selected if self.tab == name else 0
+                if imgui.begin_tab_item(name, None, flags):
+                    imgui.begin_child("page", (0, max(140, min(f.height * 0.62, f.height - 150))))
+                    page(f)
+                    imgui.end_child()
+                    imgui.end_tab_item()
+            self.tab = None
+            imgui.end_tab_bar()
+        imgui.end()
+
+    # ------------------------------------------------------------------ the market
+    def _amounts(self):
+        for n in (1, 10, 50, 250):
+            if n != 1:
+                imgui.same_line()
+            if imgui.radio_button(f"{n} t", self.amount == n):
+                self.amount = n
+        imgui.same_line()
+        if imgui.radio_button("All there's room for", self.amount == 100000):
+            self.amount = 100000
+
+    def page_trade(self, f):
+        u = self.u
+        p, c = u.places[u.you.place], u.ship
+        imgui.text(f"{p.name}: {KINDS[p.kind].lower()} of {FACTIONS[p.owner]['name']}. You're {u.standing(p.owner)}.")
+        imgui.text(f"The {c.name}'s hold: {c.load + u.held():.0f} of {c.room:.0f} t")
+        self._amounts()
+        goods = sorted(set(p.room) | {g for g in c.cargo if g in p.room}, key=lambda g: (g not in c.cargo, GOODS[g][0]))
+        if not goods:
+            imgui.text_disabled("Nothing's bought or sold here.")
+        elif imgui.begin_table("goods", 6, BOTH):
+            for n in ("Goods", "In store", "Aboard", "Buy at", "Sell at", "##do"):
+                imgui.table_setup_column(n)
+            imgui.table_headers_row()
+            for g in goods:
+                imgui.table_next_row()
+                imgui.push_id(g)
+                have = c.cargo.get(g, 0.0)
+                full = p.fill(g)
+                usual = p.price(g) / GOODS[g][1]
+                imgui.table_next_column()
+                imgui.text(GOODS[g][0])
+                imgui.table_next_column()
+                imgui.text(f"{p.stock[g]:.0f} t")
+                if full < 0.2:
+                    imgui.same_line()
+                    imgui.text_colored((1.0, 0.7, 0.4, 1.0), "short")
+                imgui.table_next_column()
+                imgui.text(f"{have:.0f} t" if have else "")
+                imgui.table_next_column()
+                col = (0.55, 0.95, 0.65, 1) if usual < 0.85 else (1.0, 0.6, 0.5, 1) if usual > 1.2 else (0.85, 0.9,
+                                                                                                         0.95, 1)
+                imgui.text_colored(col, f"{p.price(g, 'buy'):.0f}")
+                imgui.table_next_column()
+                imgui.text(f"{p.price(g, 'sell'):.0f}")
+                imgui.table_next_column()
+                off(p.stock[g] >= 1 and c.room - c.load - u.held() >= 1)
+                if imgui.small_button("Buy"):
+                    n = min(self.amount, int(p.stock[g]), int(c.room - c.load - u.held()),
+                            int(u.you.money / max(1.0, p.price(g, "buy"))))
+                    while n > 0 and p.quote(g, n, "buy") > u.you.money:
+                        n = int(n * 0.9)
+                    got = u.buy(g, n) if n > 0 else 0
+                    self.sound("coin" if got else "ui_error", 0.35)
+                imgui.end_disabled()
+                imgui.same_line()
+                off(have > 0)
+                if imgui.small_button("Sell"):
+                    got = u.sell(g, min(self.amount, have))
+                    self.sound("coin" if got else "ui_error", 0.35)
+                    if got:
+                        self.did("sold", got)
+                imgui.end_disabled()
+                imgui.pop_id()
+            imgui.end_table()
+        best = self._tip(p, c)
+        if best:
+            imgui.text_wrapped(best)
+
+    def _tip(self, p, c):
+        """The harbour's word on what to carry (worked out now and then)."""
+        u = self.u
+        k = p.id, int(u.time // 60), round(c.load)
+        if getattr(self, "_tipped", (None, ))[0] != k:
+            got = u.deal(p, max(1.0, c.room - c.load), money=u.you.money)
+            text = ""
+            if got:
+                g, n, to, gain = got
+                q = u.places[to]
+                text = f"They say: {GOODS[g][0].lower()} fetches more at {q.name}, in {u.systems[q.system].name}. " \
+                       f"{n:.0f} t would make about {credits(gain)}."
+            self._tipped = k, text
+        return self._tipped[1]
+
+    # ------------------------------------------------------------------ work
+    def page_jobs(self, f):
+        u = self.u
+        p = u.places.get(u.you.place)
+        here = self.giver if self.giver is not None else p
+        if here is not None:
+            big(f"To be had at {here.name}")
+            jobs = list(u.board(p)) if p is not None else []
+            foot = []
+            town = here if getattr(here, "kind", "") in ("town", "homestead") else None
+            if town is not None and self.land is not None:
+                foot = self.land.board(town)
+            if not jobs and not foot:
+                imgui.text_disabled("Nothing just now. Come back in a while.")
+            for j in foot + jobs:
+                imgui.push_id(j["id"])
+                imgui.text(j["title"])
+                imgui.same_line()
+                imgui.text_colored((0.6, 0.95, 0.7, 1.0),
+                                   f"{credits(j['pay'])}" + ("   on foot" if j.get("foot") else ""))
+                imgui.text_wrapped(j["text"])
+                if imgui.small_button("Take it on"):
+                    why = self.land.accept(j) if j.get("foot") else u.accept(j)
+                    self.note(why or f"Taken on: {j['title']}", not why)
+                    self.sound("ui_error" if why else "ui_confirm", 0.35)
+                imgui.separator()
+                imgui.pop_id()
+        big("What you've taken on")
+        if not u.you.jobs:
+            imgui.text_disabled("Nothing. Harbours, towns and homesteads all have work.")
+        for j in list(u.you.jobs):
+            g = j["goal"]
+            imgui.push_id("mine" + j["id"])
+            got = f"  {g['got']:.0f}/{g['n']:.0f}" if g["n"] > 1 else ""
+            imgui.text(j["title"] + got + ("  (done: go back for the money)" if j.get("ready") else ""))
+            imgui.text_wrapped(j["text"])
+            if j["until"]:
+                left = j["until"] - u.time
+                imgui.text_colored((1.0, 0.75, 0.45, 1.0), f"{max(0, left) / 60:.0f} minutes left")
+            to = self.goal_of(j)
+            if to:
+                if imgui.small_button("Set a course"):
+                    self.set_course(to)
+                imgui.same_line()
+            if g["type"] == "bring" and p is not None and g["key"].startswith(p.id):
+                if imgui.small_button("Hand over what you have"):
+                    self._bring()
+                imgui.same_line()
+            if not j.get("tale") and imgui.small_button("Give it up"):
+                u.drop(j)
+            else:
+                imgui.new_line()
+            imgui.separator()
+            imgui.pop_id()
+
+    # ------------------------------------------------------------------ ships
+    def page_ships(self, f):
+        u = self.u
+        p, c = u.places.get(u.you.place), u.ship
+        s = c.spec()
+        base = ds.CLASSES[c.kind]
+        big(f"The {c.name}, {c.kind}")
+        imgui.text(
+            f"Hull {c.hull * 100:.0f}%    hold {c.load + u.held():.0f}/{c.room:.0f} t    missiles {c.missiles}    "
+            f"worth {credits(c.worth())}")
+        imgui.text_disabled(f"{base['long']:.0f} m long, {s.get('fast', base['fast']):.0f} m/s, stride "
+                            f"{s.get('stride', base['stride']) / 1000:,.0f} km/s".replace(",", " ") +
+                            ("" if base["lands"] else ", too big to land"))
+        if p is None or not (p.dock or p.kind == "town"):
+            imgui.text_disabled("Dock somewhere to mend and fit her out.")
+            self._cargo(c)
+            return
+        cost = u.mend(c)
+        if cost and imgui.button(f"Mend her and fill the racks: {credits(cost)}"):
+            u.pay_mend(c)
+            self.sc.hull = c.hull
+            self.sound("anvil", 0.35)
+        if imgui.begin_table("fit", 4, BOTH):
+            for what, (name, _, does) in FITTINGS.items():
+                imgui.table_next_row()
+                imgui.push_id(what)
+                imgui.table_next_column()
+                imgui.text(name)
+                imgui.table_next_column()
+                imgui.text("I" * c.step(what) + "." * (TOP - c.step(what)))
+                imgui.table_next_column()
+                imgui.text_disabled(does)
+                imgui.table_next_column()
+                price = u.fitting(c, what)
+                if price is None:
+                    imgui.text_disabled("the best there is")
+                else:
+                    off(price <= u.you.money)
+                    if imgui.small_button(f"Fit: {credits(price)}") and u.fit(c, what):
+                        self._refit()
+                        self.sound("anvil", 0.35)
+                        self.did("fit")
+                    imgui.end_disabled()
+                imgui.pop_id()
+            imgui.end_table()
+        mine = [o for o in u.you.ships if o is not c and o.place == p.id]
+        for o in mine:
+            imgui.push_id(o.id)
+            imgui.text(f"The {o.name}, {o.kind}, is here too")
+            imgui.same_line()
+            if imgui.small_button("Fly her"):
+                self._take(o)
+            imgui.same_line()
+            if imgui.small_button(f"Sell her: {credits(o.worth() * 0.7)}"):
+                got = u.sell_ship(o)
+                self.note(f"Sold for {credits(got or 0)}")
+            imgui.pop_id()
+        sale = u.for_sale(p)
+        if sale:
+            imgui.separator()
+            big("For sale")
+            for kind, price in sale:
+                q = ds.CLASSES[kind]
+                imgui.push_id("buy" + kind)
+                off(price <= u.you.money)
+                if imgui.small_button("Buy"):
+                    o = u.buy_ship(kind)
+                    if o:
+                        self.note(f"The {o.name} is yours")
+                        self.sound("quest_complete", 0.4)
+                        self.did("ship", len(u.you.ships))
+                imgui.end_disabled()
+                imgui.same_line()
+                imgui.text(f"{kind.capitalize()}: {credits(price)}")
+                imgui.same_line()
+                imgui.text_disabled(
+                    f"{q['long']:.0f} m, {q['fast']:.0f} m/s, shield {q['shield']:.0f}, hull {q['hull']:.0f}" +
+                    ("" if q["lands"] else ", can't land"))
+                imgui.pop_id()
+        self._cargo(c)
+
+    def _cargo(self, c):
+        if c.cargo:
+            imgui.separator()
+            big("In the hold")
+            for g, n in list(c.cargo.items()):
+                imgui.push_id("drop" + g)
+                imgui.text(f"{GOODS[g][0]}: {n:.0f} t")
+                imgui.same_line()
+                if imgui.small_button("Throw it out"):
+                    del c.cargo[g]
+                imgui.pop_id()
+
+    def _refit(self):
+        """The ship you fly has changed."""
+        self.sc.new_ship()
+        self._park()
+
+    def _take(self, o):
+        if self.u.take(o):
+            self.pic.shapes.clear()
+            self._refit()
+            self.mode, self.deck, self.house = "fly", None, None
+            self.sound("ui_confirm", 0.4)
+        else:
+            self.sound("ui_error", 0.3)
+
+    # ------------------------------------------------------------------ your other ships, and your works
+    def page_fleet(self, f):
+        u = self.u
+        others = [c for c in u.you.ships if c is not u.ship]
+        big("Your other ships")
+        if not others:
+            imgui.text_disabled(
+                "None yet. Buy one at a port or a shipyard, and send her to trade, mine or fight for you.")
+        for c in others:
+            imgui.push_id(c.id)
+            at = u.places[c.place].name if c.place else "under way"
+            imgui.text(f"The {c.name}, {c.kind}: {at}, {u.systems[c.system].name}. Hull {c.hull * 100:.0f}%, earned "
+                       f"{credits(c.earned)}")
+            for what, words in ORDERS.items():
+                if imgui.radio_button(words, c.order == what) and c.order != what:
+                    u.order(c, what)
+                    self.note(f"The {c.name}: {words.lower()}")
+                    if self.sc and not self.parked:
+                        self.sc._follow()
+                imgui.same_line()
+            imgui.new_line()
+            imgui.separator()
+            imgui.pop_id()
+        big("Your works")
+        any_ = False
+        for p in u.places.values():
+            for w in p.works:
+                if w[2] == "you":
+                    any_ = True
+                    takes, gives, _ = WORKS[w[0]]
+                    imgui.text(f"{w[0].capitalize()} at {p.name}: " + ", ".join(takes) + " into " + ", ".join(gives))
+        if not any_:
+            imgui.text_disabled("None. A place whose people trust you will sell you one: it pays for itself in time.")
+        p = u.places.get(u.you.place)
+        if p is not None:
+            for kind, price in u.works_for_sale(p):
+                imgui.push_id("work" + kind)
+                off(price <= u.you.money)
+                if imgui.small_button(f"Build {'an' if kind[0] in 'aeiou' else 'a'} {kind} here: {credits(price)}"
+                                      ) and u.buy_work(kind):
+                    self.sound("build_complete", 0.5)
+                    self.did("work")
+                imgui.end_disabled()
+                imgui.pop_id()
+
+    # ------------------------------------------------------------------ the map
+    def page_map(self, f):
+        u = self.u
+        if imgui.radio_button("This system", not self.whole):
+            self.whole = False
+        imgui.same_line()
+        if imgui.radio_button("All the systems", self.whole):
+            self.whole = True
+        if self.course:
+            imgui.same_line()
+            if imgui.small_button(f"Forget the course to {self.course_name()}"):
+                self.course = None
+        wide = max(200.0, imgui.get_content_region_avail()[0])
+        high = max(170.0, min(imgui.get_content_region_avail()[1] * 0.58, wide * 0.6))
+        x0, y0 = imgui.get_cursor_screen_pos()
+        dl = imgui.get_window_draw_list()
+        dl.add_rect_filled((x0, y0), (x0 + wide, y0 + high), hud.col((6, 10, 18)), 6)
+        imgui.invisible_button("chart", (wide, high))
+        click = imgui.is_item_clicked()
+        mx, my = imgui.get_mouse_pos()
+        spots, near = [], None
+        k = max(1.0, imgui.get_font_size() / 13.0)
+
+        def put(x, y, r, colour, label, what):
+            spots.append((x, y, what))
+            dl.add_circle_filled((x, y), r, hud.col(colour))
+            if label:
+                hud.text(dl, (x + r + 3, y - 7 * k), colour, label, 11 * k)
+
+        if self.whole:
+            xs, ys = [s.xy[0] for s in u.systems], [s.xy[1] for s in u.systems]
+            a, b, c, d = min(xs), max(xs), min(ys), max(ys)
+            at = {
+                s.id: (x0 + 40 + (s.xy[0] - a) / max(1e-6, b - a) * (wide - 130),
+                       y0 + 24 + (s.xy[1] - c) / max(1e-6, d - c) * (high - 48)) for s in u.systems
+            }
+            for s in u.systems:
+                for t in s.gates:
+                    if t > s.id and (s.seen or u.systems[t].seen):
+                        dl.add_line(at[s.id], at[t], hud.col((70, 90, 120)), 1.5)
+            for s in u.systems:
+                known = s.seen or any(u.systems[t].seen for t in s.gates)
+                if not known:
+                    continue
+                colour = tuple(int(255 * v) for v in FACTIONS[s.owner]["colour"]) if s.owner else (150, 160, 170)
+                if s.id == u.you.system:
+                    dl.add_circle(at[s.id], 11 * k, hud.col((255, 255, 255)), 24, 1.5)
+                put(*at[s.id], 6 * k if s.seen else 4 * k, colour, s.name, ("system", s.id))
+        else:
+            far = max(math.hypot(p.at[0], p.at[2]) for p in u.spots())
+            far = max(far, max(math.hypot(b["at"][0], b["at"][2]) for b in u.system.bodies))
+            cx, cy, r = x0 + wide / 2, y0 + high / 2, high * 0.47
+
+            def flat(at):  # (the middle's spread out, or it'd be a heap)
+                n = math.hypot(at[0], at[2])
+                m = (n / far)**0.55 * r / max(1e-6, n)
+                return cx + at[0] * m * 1.55, cy + at[2] * m
+
+            dl.add_circle_filled((cx, cy), 7 * k, hud.col((255, 236, 170)))
+            for i, b in enumerate(u.system.bodies):
+                x, y = flat(b["at"])
+                put(x, y, (3 if b.get("moon") else 5) * k, (150, 160, 170), "" if b.get("moon") else b["name"],
+                    ("body", u.you.system, i))
+            for p in u.spots():
+                if p.kind == "town":
+                    continue
+                x, y = flat(p.at)
+                colour = tuple(int(255 * v) for v in FACTIONS[p.owner]["colour"]) if p.owner else (120, 135, 150)
+                dl.add_rect_filled((x - 3 * k, y - 3 * k), (x + 3 * k, y + 3 * k), hud.col(colour))
+                spots.append((x, y, ("place", p.id)))
+            for d in self.sc.signals():
+                put(*flat(d.at), 3 * k, (220, 160, 255), "", ("find", d.key))
+            at = flat(self.sc.ship.at)
+            dl.add_triangle_filled((at[0], at[1] - 6 * k), (at[0] - 5 * k, at[1] + 5 * k),
+                                   (at[0] + 5 * k, at[1] + 5 * k), hud.col((255, 255, 255)))
+            goal = self.course_at()
+            if goal:
+                dl.add_line(at, flat(goal), hud.col((255, 214, 120), 0.7), 1.5)
+        if click:
+            near = min(spots, key=lambda s: math.hypot(s[0] - mx, s[1] - my), default=None)
+            if near and math.hypot(near[0] - mx, near[1] - my) < 24 * k:
+                self.picked = near[2]
+        self._picked()
+        if self.whole:
+            return
+        for p in sorted(u.spots(), key=lambda p: (p.kind == "belt", p.kind == "town", p.name)):
+            imgui.push_id("at" + p.id)
+            name = f"Gate to {u.systems[p.to].name}" if p.kind == "gate" else p.name
+            if imgui.selectable(
+                    f"{name}   {KINDS[p.kind]}" + (f", {FACTIONS[p.owner]['name']}" if p.owner else "") +
+                (f", on {u.system.bodies[p.body]['name']}" if p.kind == "town" else ""),
+                    self.picked == ("place", p.id)):
+                self.picked = "place", p.id
+            imgui.pop_id()
+        for d in self.sc.signals():
+            if imgui.selectable(f"{d.name}   Signal###{d.key}", self.picked == ("find", d.key)):
+                self.picked = "find", d.key
+
+    def _picked(self):
+        """What's chosen on the map, and the button to go there."""
+        u, t = self.u, self.picked
+        if t is None:
+            imgui.text_disabled("Choose somewhere to set a course.")
+            return
+        go = None
+        if t[0] == "system":
+            s = u.systems[t[1]]
+            way = u.route(u.you.system, s.id)
+            imgui.text(f"{s.name}: {FACTIONS[s.owner]['name'] if s.owner else 'nobody owns it'}. " +
+                       (f"{len(way) - 1} jumps. " if way and len(way) > 1 else "") +
+                       ("Dangerous." if s.danger > 0.35 else "Watch yourself." if s.danger > 0.15 else "Quiet."))
+            if way and len(way) > 1:
+                p = next((q for q in u.spots(s.id) if q.dock), None) or u.spots(s.id)[0]
+                go = "place", p.id
+        elif t[0] == "place" and t[1] in u.places:
+            p = u.places[t[1]]
+            imgui.text(f"{p.name}: {KINDS[p.kind].lower()}" + (f" of {FACTIONS[p.owner]['name']}" if p.owner else ""))
+            if p.known and p.wants:
+                imgui.text_disabled("They want " + ", ".join(GOODS[g][0].lower() for g in p.wants[:5]))
+            go = t
+        elif t[0] == "body" and t[1] == u.you.system:
+            b = u.system.bodies[t[2]]
+            imgui.text(
+                f"{b['name']}: {b['kind'].replace('_', ' ')}, {b['true'] / 1000:,.0f} km through its middle and out, "
+                f"{b['gravity'] / 9.8:.1f} g")
+            go = t
+        elif t[0] == "find":
+            go = t
+        else:
+            self.picked = None
+        if go:
+            if imgui.button("Set a course"):
+                self.set_course(go)
+            imgui.same_line()
+            off(self.mode == "fly" and not self.parked)
+            if imgui.button("And go, on the autopilot"):
+                self.set_course(go)
+                self.sc.auto = None
+                self.shut()
+                self.go_there()
+            imgui.end_disabled()
+
+    # ------------------------------------------------------------------ on foot
+    def page_pack(self, f):
+        u, pack = self.u, self.u.you.pack
+        g = O.foot(u)
+        most = g["slots"] + 4 * g["gear"].get("pack", 0)
+        kind = getattr(self.at_bench, "kind", "")
+        p = u.places.get(u.you.place)
+        what = getattr(self.talking, "what", "") if self.mode == "deck" else ""
+        shop = p is not None and self.mode != "foot" or self.giver is not None
+        big(f"Your pack: {O.slots(pack)} of {most} slots.   Health {g['health']:.0f}, suit {g['suit'] * 100:.0f}%")
+        if not pack:
+            imgui.text_disabled("Empty.")
+        for i, n in list(pack.items()):
+            if n <= 0:
+                continue
+            imgui.push_id("p" + i)
+            imgui.text(f"{O.ITEMS[i][0]}: {n:.0f}")
+            if i in ("medkit", "meal", "filter"):
+                imgui.same_line()
+                if imgui.small_button("Use"):
+                    self.sound("heal" if O.eat(u, i) else "ui_error", 0.35)
+            if shop and O.ITEMS[i][1]:
+                imgui.same_line()
+                k = min(n, 10 if n >= 10 else 1)
+                if imgui.small_button(f"Sell {k:.0f}: {credits(O.price(i, 'sell') * k)}"):
+                    O.sell(u, i, k)
+                    self.sound("coin", 0.3)
+            if kind == "crate":
+                imgui.same_line()
+                if imgui.small_button("Put away"):
+                    self._store(i, n)
+            imgui.pop_id()
+        if kind == "crate" and self.land is not None:
+            b = self.land.base_near()
+            if b:
+                big("In your base's crates")
+                for i, n in list(b.get("store", {}).items()):
+                    if n > 0 and imgui.small_button(f"Take {n:.0f} {O.ITEMS[i][0].lower()}###t{i}"):
+                        self.land.store(b, i, -n)
+        big("Make" if kind == "bench" or what == "crafting" else "Make (at a bench)")
+        bench = kind == "bench" or what == "crafting" or self.mode == "aboard"
+        for i, (n, takes) in O.RECIPES.items():
+            imgui.push_id("m" + i)
+            can = bench and O.spend(u, takes, False)
+            off(can)
+            if imgui.small_button(f"{O.ITEMS[i][0]}" + (f" x{n}" if n > 1 else "")):
+                got = O.craft(u, i)
+                self.sound("craft_done" if got else "ui_error", 0.4)
+                self.did("craft")
+            imgui.end_disabled()
+            imgui.same_line()
+            imgui.text_disabled("  ".join(f"{pack.get(k, 0):.0f}/{v} {O.ITEMS[k][0].lower()}"
+                                          for k, v in takes.items()))
+            imgui.pop_id()
+        big("Gear")
+        for t, (name, does) in O.GEAR.items():
+            imgui.push_id("g" + t)
+            cost = O.upgrade_cost(u, t)
+            imgui.text(f"{name} {'I' * g['gear'].get(t, 0)}")
+            imgui.same_line()
+            imgui.text_disabled(does)
+            if cost:
+                money, takes = cost
+                imgui.same_line()
+                off(bench and money <= u.you.money and O.spend(u, takes, False))
+                if imgui.small_button(f"Better: {credits(money)}, " + ", ".join(f"{v} {O.ITEMS[k][0].lower()}"
+                                                                                for k, v in takes.items())):
+                    if O.upgrade(u, t):
+                        self.sound("skill_up", 0.4)
+                        self.did("gear")
+                imgui.end_disabled()
+            imgui.pop_id()
+        if shop:
+            big("To buy, for the ground")
+            # (whoever you're talking to sells their own; from the ship, all the counters' together)
+            for i in O.FOR_SALE.get(what) or dict.fromkeys(i for kinds in O.FOR_SALE.values() for i in kinds):
+                imgui.push_id("b" + i)
+                n = 20 if i == "cell" else 1
+                if imgui.small_button(f"{O.ITEMS[i][0]}" + (f" x{n}" if n > 1 else "") +
+                                      f": {credits(O.price(i) * n)}"):
+                    self.sound("coin" if O.buy(u, i, n) else "ui_error", 0.3)
+                imgui.pop_id()
+                imgui.same_line()
+            imgui.new_line()
+            for i, spec in O.GUNS.items():
+                if i not in g["guns"] and what in ("", "goods", "arms"):
+                    if imgui.small_button(f"{i.capitalize()}: {credits(spec[-1])}") and O.buy_gun(u, i):
+                        self.sound("equip", 0.4)
+                    imgui.same_line()
+            imgui.new_line()
+        if self.land is not None and self.mode == "foot":
+            if g["skiff"] is None:
+                off(u.you.money >= O.SKIFF and self.giver is not None)
+                if imgui.button(f"Buy a skiff, to ride: {credits(O.SKIFF)}"):
+                    self.land.buy_skiff()
+                imgui.end_disabled()
+            elif not self.land.riding and imgui.button("Whistle for your skiff"):
+                self.land.buy_skiff()
+            if self.sc.ship.spec["lands"] and imgui.button(f"Call the {u.ship.name} down to you"):
+                self._call()
+
+    def _store(self, i, n):
+        b = self.land.base_near()
+        if b:
+            self.land.store(b, i, n)
+
+    def _call(self):
+        """Your ship flies itself to where you are."""
+        L = self.land
+        way = L.put_flat(L.up, 0.0, -(self.sc.ship.spec["long"] * 0.7 + 8.0))
+        if L.built(way, 12.0) or L.sea and L.high(way) < 1.0:
+            self.note("There's nowhere for her to stand here", False)
+            return
+        self.sc.set_down(L.body, way, L.high(way), self._tall())
+        self.u.you.more["ship_way"] = [L.system, L.body, *map(float, way)]
+        self.sound("engine_jet", 0.5, 0.7)
+        self.shut()
+
+    # ------------------------------------------------------------------ the log
+    def page_log(self, f):
+        u = self.u
+        s = self.tale.stage(u)
+        if s:
+            big(s["title"])
+            j = self.tale.job(u)
+            imgui.text_wrapped(j["text"] if j else s.get("text", ""))
+            imgui.spacing()
+        big("Who thinks what of you")
+        for p, d in FACTIONS.items():
+            if p == "reavers":
+                continue
+            wars = [FACTIONS[o]["name"] for o in FACTIONS if o not in (p, "reavers") and u.at_war(p, o)]
+            c = d["colour"]
+            imgui.text_colored((*c, 1.0), d["name"])
+            imgui.same_line()
+            imgui.text(f"{u.standing(p)} ({u.you.likes.get(p, 0) * 100:+.0f})" +
+                       (f"   at war with {', '.join(wars)}" if wars else ""))
+            imgui.text_disabled("    " + d["about"])
+        big("News")
+        for _, text in u.news[-12:][::-1]:
+            imgui.text_wrapped(text)
+        if self.lines:
+            big("Said to you")
+            for who, text in self.lines[-10:][::-1]:
+                imgui.text_wrapped(f"{who}: {text}" if who else text)
+        t = u.you.tally
+        big("So far")
+        imgui.text_wrapped(
+            f"{t.get('jobs', 0)} jobs, {t.get('kill', 0)} ships shot down, {len(u.you.found)} things found, "
+            f"{sum(s.seen for s in u.systems)} of {len(u.systems)} systems seen.")
+
+    def page_options(self, f):
+        from andopy_gui.maker import cosmos_game
+        cosmos_game.options(self)
+        imgui.separator()
+        self.leaving()

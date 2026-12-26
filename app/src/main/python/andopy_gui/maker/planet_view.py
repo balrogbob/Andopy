@@ -17,12 +17,13 @@ says it has from there; its air goes with it.
 """
 import math
 import queue
+import os
 import threading
 
 import andopy_noise
 import numpy as np
 
-from andopy_gui import scene
+from andopy_gui import _platform, scene
 from andopy_gui.gl import gles as g
 from procibattle import worldground
 
@@ -98,7 +99,7 @@ vec3 sun_at(highp vec3 p) {
 vec3 sky_light(highp vec3 p, float up) {
     float day = smoothstep(-0.18, 0.35, dot(normalize(p - middle), sun));
     vec3 blue = thin > 0.0 ? mix(vec3(0.5), air.rgb / max(air.b, max(air.r, air.g)), 0.55) * 0.42 : vec3(0.03);
-    return (sunlight * blue * day + vec3(0.012, 0.014, 0.02)) * (0.72 + 0.28 * up);
+    return (sunlight * blue * day + vec3(0.045, 0.055, 0.080)) * (0.72 + 0.28 * up);
 }
 vec3 film(vec3 c) {
     c = max(c, 0.0) * 0.5;
@@ -146,6 +147,9 @@ in vec3 v_at, v_tile, v_normal, v_own, v_color, v_glow;
 in vec4 v_mix;
 uniform sampler2D grass, sand, rock, snow;
 uniform float wet;                       // the sea's level counts
+uniform vec4 lamp_at[8];                 // lights by night, from the eye, and how far each reaches
+uniform vec3 lamp[8];
+uniform int lamps;
 uniform vec3 deep;
 out vec4 frag;
 """ + _AIR + """
@@ -178,6 +182,7 @@ void main() {
     if (near > 0.0) d *= mix(vec3(1.0), ground_like(v_tile / 32.0, w).rgb * 2.0, near * 0.8);
     if (some > 0.0) d *= mix(vec3(1.0), ground_like(v_tile / 512.0, w).rgb * 2.0, some * 0.8);
     vec3 c = linear(clamp(v_color, 0.0, 1.0)) * d * d;
+    c = mix(vec3(dot(c, vec3(0.30, 0.59, 0.11))), c, 0.62) * vec3(1.06, 1.0, 0.94);   // (no lawn is that green)
     vec3 dx = dFdx(v_at), dy = dFdy(v_at);               // (the bumps, from how high the picture is)
     float hx = dFdx(high), hy = dFdy(high);
     vec3 bump = (cross(dy, n) * hx + cross(n, dx) * hy) / max(dot(dx, cross(dy, n)), 1e-9);
@@ -185,6 +190,11 @@ void main() {
     vec3 up = normalize(v_at - middle);
     float lit = max(dot(n, sun), 0.0);
     vec3 light = sun_at(v_at) * lit * 1.25 + sky_light(v_at, dot(n, up));
+    for (int i = 0; i < lamps; i++) {
+        vec3 l = lamp_at[i].xyz - v_at;
+        float e = length(l), k = clamp(1.0 - e / lamp_at[i].w, 0.0, 1.0), q = e / lamp_at[i].w;
+        light += lamp[i] * k * k * (0.25 + 0.75 * max(dot(n, l) / e, 0.0)) / (0.35 + 9.6 * q * q);
+    }
     vec3 out_ = c * light + linear(v_glow) * (1.0 - 0.85 * smoothstep(-0.1, 0.15, dot(up, sun))) * 1.3;
     vec3 through;
     vec3 haze = breathe(way, 0.0, far, through, 6);
@@ -378,6 +388,7 @@ void main() {
         vec2 uv = vec2(atan(d.x, d.z) / 6.2831853 + 0.5, asin(clamp(d.y, -1.0, 1.0)) / 3.14159265 + 0.5);
         float lod = log2(max(1.0, hit * pixel * float(textureSize(skin, 0).x) * 0.13));
         vec3 c = linear(textureLod(skin, uv, lod).rgb), dark = linear(textureLod(night, uv, lod).rgb);
+        c = mix(vec3(dot(c, vec3(0.30, 0.59, 0.11))), c, 0.62) * vec3(1.06, 1.0, 0.94);   // (as the ground is)
         c = mix(c, vec3(0.86), textureLod(cover, uv, lod).a * cloudy);
         vec3 p = way * hit * ground;
         float day = max(dot(n, sun), 0.0);
@@ -508,6 +519,11 @@ def _pictures():
     return [scene.Texture(p, smooth=True, repeat=True) for p in worldground.details()]
 
 
+def helped():
+    """Whether other processes make things for this one: on a PC they do."""
+    return not _platform.on_android() and "ANDOPY_NO_HELPERS" not in os.environ
+
+
 class PlanetView:
     """One planet (see the module doc)."""
 
@@ -519,13 +535,16 @@ class PlanetView:
         self.planet, self.body = planet, body
         self.ground = ground or worldground.Ground(planet)
         beta, haze, thin = AIR.get(planet.kind, ((0, 0, 0), 0.0, 0.0))
+        self.lamps = ()
         self.air, self.thin = tuple(b * 1e-3 for b in beta) + (haze * 1e-3,), thin if body.air else 0.0
         self.patches, self.made, self.asked = {}, queue.Queue(), set()
         self.wanted, self.want, self.tick, self.stop = [], threading.Condition(), 0, False
         self.leaves, self.shown, self.eye = set(), [], None
+        self.there, self.sink = ([], None, None), 0.0  # (sink: metres too low it's drawn: under a floor)
+        self.stale, self.flats = set(), len(self.ground.flats)
         self.cover = None
-        self.thread = threading.Thread(target=self._make, daemon=True)
-        self.thread.start()
+        for _ in range(2 if helped() else 1):
+            threading.Thread(target=self._make, daemon=True).start()
         liquid = self.ground.liquid
         from procibattle import landing
         self.deep = tuple(c / 255.0 for c in landing.LIQUID_COLOURS.get(liquid, (20, 60, 100)))
@@ -533,36 +552,56 @@ class PlanetView:
 
     # ------------------------------------------------------------------ making patches
     def _make(self):
+        from andopy_gui.maker import cosmos_make
+        helper = None                                           # (another process does it, on a PC)
         while True:
             with self.want:
                 while not self.wanted and not self.stop:
-                    self.want.wait()
+                    if not self.want.wait(8.0) and helper is not None:
+                        helper = helper.close()                 # (nothing's been wanted for a while)
                 if self.stop:
+                    if helper is not None:
+                        helper.close()
                     return
                 key = self.wanted.pop(0)
-            self.made.put((key, self.ground.arrays(key)))
+                self.asked.add(key)
+            if helper is None and helped():
+                helper = cosmos_make.Helper()
+            flats = len(self.ground.flats)
+            got = helper.patch(self.ground, key) if helper is not None else None
+            self.made.put((key, got if got is not None else self.ground.arrays(key), flats))
 
     def close(self):
         with self.want:
             self.stop = True
-            self.want.notify()
+            self.want.notify_all()
 
     def cleared(self):
-        """The ground has changed (Ground.flat): it's made afresh."""
-        for p in self.patches.values():
-            p.delete()
-        self.patches.clear()
-        self.asked.clear()
+        """The ground has changed (Ground.flat): the patches it touches are made afresh, and drawn as they were until
+        then. (It's found out by itself, in the next frame.)"""
+        new, self.flats = self.ground.flats[self.flats:], len(self.ground.flats)
+        self.stale |= {k for k, p in self.patches.items() if self._touched(p, new)}
+
+    def _touched(self, p, flats):
+        return any(float(np.linalg.norm(p.origin - np.asarray(at, float) * (self.ground.R + high)))
+                   < p.radius + r + blend + 60.0 for at, r, blend, high in flats)
 
     def take(self, most=None):
         """What the thread has made goes to the GPU."""
         for _ in range(most or self.A_FRAME):
             try:
-                key, a = self.made.get_nowait()
+                key, a, flats = self.made.get_nowait()
             except queue.Empty:
                 return
             self.asked.discard(key)
-            self.patches[key] = _Patch(a)
+            p = _Patch(a)
+            if self._touched(p, self.ground.flats[flats:]):     # (it's from before something was built there)
+                p.delete()
+                continue
+            if key in self.patches:
+                self.patches[key].delete()
+            self.patches[key] = p
+            self.stale.discard(key)
 
     def sight(self, look):
         return self.body.sight(look.at)
@@ -590,23 +629,30 @@ class PlanetView:
         self.shown, missing = [], []
         for f in range(6):
             self._show((f, 0, 0, 0), missing)
-        for key in self.shown:
-            self.patches[key].used = self.tick
+        some = [self.patches[key] for key in self.shown]
+        for p in some:
+            p.used = self.tick
+        eye = self.eye + self.eye / np.linalg.norm(self.eye) * self.sink
+        self.there = some, np.array([p.origin for p in some]).reshape(-1, 3) - eye, np.array([p.radius for p in some])
         missing.sort(key=lambda k: k[1])
+        if len(self.ground.flats) != self.flats:
+            self.cleared()
+        old = [k for k in self.shown if k in self.stale] if self.stale else []
         with self.want:
-            self.wanted = [k for k in missing if k not in self.asked or k in self.wanted][:400]
-            self.asked = set(self.wanted) | {k for k in self.asked if k not in self.patches and k not in missing}
-            self.want.notify()
+            self.wanted = [k for k in dict.fromkeys(old + missing) if k not in self.asked][:400]
+            if self.wanted:
+                self.want.notify_all()
         if len(self.patches) > self.MOST:
             old = sorted((k for k in self.patches if k[1] > 1), key=lambda k: self.patches[k].used)
             for k in old[:len(self.patches) - self.MOST]:
                 if self.patches[k].used < self.tick:
                     self.patches.pop(k).delete()
+                    self.stale.discard(k)
 
     @property
     def ready(self):
         """How much of what's wanted is there, 0 to 1."""
-        have = sum(k in self.patches for k in self.leaves)
+        have = sum(k in self.patches and k not in self.stale for k in self.leaves)
         return have / max(1, len(self.leaves))
 
     def _whole(self, key, missing):
@@ -666,13 +712,12 @@ class PlanetView:
         sides = look.sides() @ turned[:3, :3]                   # (in the planet's axes)
         todo, t = [], math.tan(math.radians(look.fov / 2))
         corner = math.sqrt(1.0 + t * t * (1.0 + look.aspect ** 2))  # (depth is ahead; distance, to the corners too)
-        for key in self.shown:
-            p = self.patches[key]
-            off = p.origin - self.eye
-            d, r = float(np.linalg.norm(off)), p.radius
-            if (d - r) * self.scale > far * corner or (d + r) * self.scale < near or (sides @ off < -r).any():
-                continue
-            todo.append((d, p, off))
+        some, off, r = self.there
+        if some:
+            d = np.sqrt((off * off).sum(1))
+            ok = ((d - r) * self.scale <= far * corner) & ((d + r) * self.scale >= near) & (off @ sides.T >= -r[:, None]
+                                                                                            ).all(1)
+            todo = [(float(d[i]), some[i], off[i]) for i in np.nonzero(ok)[0]]
         if not todo:
             return 0
         todo.sort(key=lambda t: t[0])
@@ -685,6 +730,11 @@ class PlanetView:
             fs = _GROUND_FS if which == "ground" else _SEA_FS
             s = _shared(which, lambda: scene.Shader(_GROUND_VS, fs)).use()
             self._air(s, look)
+            for i, (q, c, reach) in enumerate(self.lamps[:8] if which == "ground" else ()):
+                s.set(f"lamp_at[{i}]", tuple(map(float, q)) + (float(reach),))
+                s.set(f"lamp[{i}]", tuple(map(float, c)))
+            if which == "ground":
+                s.set("lamps", len(self.lamps[:8]))
             s.set("view", look.view)
             s.set("projection", proj)
             s.set("turned", turned)
@@ -712,10 +762,11 @@ class PlanetView:
         g.glActiveTexture(g.GL_TEXTURE0)
         return len(todo)
 
-    SPLIT = 3000.0  # where the far part of a scene ends and the near part begins (metres)
+    SPLIT = 3000.0  # where the far part of a scene ends and the middle begins (metres)
+    CLOSE = 120.0  # and the middle, and the near part begins
 
     def scene(self, look, things=None, near=0.15, ball=None):
-        """All of it, in two parts, far and near, each with the whole of the depth range to itself. things(near, far)
+        """All of it, in three parts, far to near, each with the whole of the depth range to itself. things(near, far)
         draws whatever else is there, with those as the camera's; ball: the planet's Ball, to fade over it from afar."""
         low = self.under_clouds
         if low:
@@ -728,10 +779,11 @@ class PlanetView:
             self.clouds(look)
         if things is not None:
             things(self.SPLIT * 0.98, 4.0e6)
-        g.glClear(g.GL_DEPTH_BUFFER_BIT)
-        self.draw(look, near, self.SPLIT * 1.02)
-        if things is not None:
-            things(near, self.SPLIT)
+        for a, b in ((self.CLOSE, self.SPLIT), (near, self.CLOSE)):
+            g.glClear(g.GL_DEPTH_BUFFER_BIT)
+            self.draw(look, a, b * 1.02)
+            if things is not None:
+                things(a * 0.98 if a == self.CLOSE else a, b)
 
     def clouds(self, look):
         """The clouds, over the ground seen from above or behind it from below (draw them before it then)."""
@@ -794,19 +846,24 @@ class Ball:
     """A planet from far off: a picture of it, with its rings and its air. Gas giants are only ever this. A PlanetView's
     ground takes over from it bit by bit as it's neared (over), so there's no moment when it changes."""
 
-    def __init__(self, planet, body, width=1024):
+    def __init__(self, planet, body, width=1024, pixels=None):
+        """pixels: pictures(planet, width), if they've been made already."""
         self.planet, self.body = planet, body
         beta, haze, thin = AIR.get(planet.kind, ((0.004, 0.009, 0.016), 0.004, 60000.0) if planet.gas
                                    else ((0, 0, 0), 0.0, 0.0))
         k = 0.12 if planet.gas else 1.0
         self.air, self.thin = tuple(b * 1e-3 * k for b in beta) + (haze * 1e-3 * k,), thin if body.air else 0.0
-        night, cover = planet.glow_texture(width // 2), planet.cloud_texture(width // 2)
-        self.pixels = (planet.texture(width), np.zeros((2, 2, 3), np.uint8) if night is None else night,
-                       np.zeros((2, 2, 4), np.uint8) if cover is None else cover)
+        self.pixels = pixels or self.pictures(planet, width)
         self.tex = None
         r = planet.rings
         self.ring = (r["inner"], r["outer"], r["seed"] % 97 / 9.0, 1.0) if r else (0.0, 0.0, 0.0, 0.0)
         self.ringed = tuple(c / 255.0 for c in r["colour"]) if r else (1.0, 1.0, 1.0)
+
+    @staticmethod
+    def pictures(planet, width=1024):
+        """Its skin, its lights at night and its clouds."""
+        from andopy_gui.maker import cosmos_make
+        return cosmos_make.ball(planet, width)
 
     def over(self, look):
         """How much of the ball shows over the ground: 1 far off, 0 near."""
@@ -872,7 +929,8 @@ class Sky:
     """The stars behind everything, the sun, and the air of the planet one's near."""
 
     def __init__(self, sky, width=2048):
-        self.pixels = sky.panorama(width)
+        """sky: a space.SpaceSky, or its panorama()."""
+        self.pixels = sky if isinstance(sky, np.ndarray) else sky.panorama(width)
         self.stars = None
 
     def draw(self, look, planet=None):

@@ -1052,6 +1052,13 @@ class Outland:
             self.u.note("gather", item, got)
         return got
 
+    def over(self, d):
+        """You're above a direction, in a ship: what's down there is made real (towns' people, landmarks)."""
+        self.up, self.vel = unit(d), ZERO
+        self.p = mul(self.up, self.R + self.high(self.up))
+        self.ahead = self._flat(self.ahead)
+        self._around()
+
     def ray(self, a, way, far):
         """The first mob a shot meets, and how far it goes (the ground stops it too)."""
         best, stop = None, far

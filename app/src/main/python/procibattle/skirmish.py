@@ -500,8 +500,8 @@ class Scene:
             if self.rng.random() < self.u.system.danger and not self.combat and self.ship.height > 3.0e5:
                 self.ambush()
 
-    def ambush(self, wing=None, far=9000.0, name="Reaver"):
-        """Reavers come out of nowhere."""
+    def ambush(self, wing=None, far=9000.0, name="Reaver", side="reavers", says=None):
+        """Reavers (or another people's ships) come out of nowhere."""
         r, big = self.rng, self.ship.spec["size"]
         wing = wing or r.choice({
             "S": [["interceptor", "interceptor"], ["fighter", "interceptor"]],
@@ -511,11 +511,10 @@ class Scene:
         out = []
         for i, k in enumerate(wing):
             at = self.space.move(self.ship.at, add(mul(way, far), (i * 90.0 + ds.CLASSES[k]["long"], i * 40.0, 0.0)))
-            m = self._mover(k, "reavers", at, mul(way, -1), name, mode="fight", quarry=0)
+            m = self._mover(k, side, at, mul(way, -1), name, mode="fight", quarry=0, angry=True)
             out.append(m)
         self.say(
-            name,
-            r.choice([
+            name, says or r.choice([
                 "Cut your engines and open your hold.", "Nice ship. Ours now.", "Nobody's coming. Drop your cargo.",
                 "There you are."
             ]))
@@ -575,20 +574,24 @@ class Scene:
             v = self.rel(m.ship.at)
             if size(v) < (m.long + s.spec["long"]) and self._in_hull(m, ZERO, r):
                 self._knock(m.ship.at, max(0.0, dot(sub(s.vel, m.ship.vel), unit(v))), unit(v))
-        if s.body is not None and s.height < 14000 and self.ground is not None and not s.body.star:
-            self._down(dt)
+        s.below = None
+        if s.body is not None and s.height < 150000 and self.ground is not None and not s.body.star:
+            s.below, normal = self.ground(s.body, s.body.inside(s.n))
+            if s.height < s.below + 4000:
+                self._down(s.below, normal)
         elif s.body is not None and s.height < (s.body.small * 0.15 if s.body.star else 0.0):
             self.hurt_you(dt * s.spec["hull"] * 0.3, shield=False)
             if s.height < 0:
                 s.at = s.body.above(s.n, 10.0)
                 s.vel = mul(s.n, 100.0)
 
-    def _down(self, dt):
+    def _down(self, high, normal):
         """Near the ground: landing, and towns."""
         s = self.ship
-        high, normal = self.ground(s.body, s.body.inside(s.n))
         tall = getattr(s, "tall", s.spec["long"] * 0.09 + 1.5)
         got = s.touch(high, s.body.outside(normal), tall)
+        if got:
+            s.stride = 0.0
         if got == "hit" and s.blow > 14:
             self.hurt_you((s.blow - 10)**2 * 0.4 * s.spec["mass"]**0.4)
             self.events.append(("bump", s.blow))
@@ -1245,10 +1248,11 @@ class Scene:
             return self._near(p, 20000.0 if p.kind == "belt" else 12000.0)
         if p.kind == "town":
             b, n, high = self.space.bodies[p.body + 1], *self.space.near(p.at)[1:]
-            if s.body is not b or s.height > high + 3500 or size(self.rel(p.at)) > 9000:
-                return pl.fly_to(add(p.at, n, 2200.0), 400.0)
-            high = self.ground(b, b.inside(n))[0] if self.ground else high
-            return pl.set_down(self.auto[2] if len(self.auto) > 2 else p.at, high,
+            if s.body is not b or s.height > high + 1500 or size(self.rel(p.at)) > 4000:
+                return pl.fly_to(add(p.at, n, 900.0), 200.0)
+            way = self.auto[2] if len(self.auto) > 2 else b.inside(n)  # (a pad, in the planet's own axes: it turns)
+            high = self.ground(b, way)[0] if self.ground else high
+            return pl.set_down(b.above(b.outside(way), high), high,
                                getattr(s, "tall", s.spec["long"] * 0.09 + 1.5))
         if what != "dock":
             return self._near(p, p_reach(p) + 2500.0)

@@ -121,7 +121,7 @@ def facing(ahead, up=(0.0, 1.0, 0.0)):
 # ------------------------------------------------------------------------------------------------- worlds
 
 SHRINK = 12.0  # how many times too small a planet is on the chart
-LO, HI = 4000.0, 3.0e7  # under LO a planet has its true size, over HI the chart's
+LO, HI = 18000.0, 3.4e7  # under LO a planet has its true size, over HI the chart's
 
 
 class Body:
@@ -331,7 +331,8 @@ CLASSES = {
                         boost=1.2, stride=1.6e6, lands=False, hull=640000, shield=320000),
 }
 SPOOL = 3.0  # seconds before the stride drive carries
-LEAN = 3.5  # it goes no faster than would take this many seconds to the nearest ground
+LEAN = 2.6  # it goes no faster than would take this many seconds to the nearest ground
+LOW = 700.0  # nor lower than this over ground that's known (Ship.below)
 CLEAR = 6000.0  # and not at all lower than this, nor in air (up to five times its height)
 DRAG = 2.6e-4
 
@@ -351,6 +352,7 @@ class Ship:
         self.push = (0.0, 0.0, 0.0)  # what the thrusters are doing, -1 to 1 (for their flames)
         self.heat = 0.0  # of coming down through air, 0 to 1
         self.held = ""  # why the drive won't carry
+        self.below = None  # the height of the ground under it, if the game says: the drive then carries lower down
         self.sense()
 
     def sense(self):
@@ -368,13 +370,18 @@ class Ship:
 
     def floor(self):
         """The height under which the stride drive won't carry."""
-        return max(CLEAR, self.body.air * 5) if self.body is not None else 0.0
+        if self.body is None:
+            return 0.0
+        high = max(CLEAR, self.body.air * 5)
+        return min(high, self.below + LOW) if self.below is not None else high
 
     def limit(self):
         """How fast the stride drive can go here (0: not at all), and why."""
         low = self.floor()
         if self.landed or self.body is not None and self.height < low:
             return 0.0, "Too low"
+        if self.below is not None:  # (it slows as the ground comes up, whatever the ground does)
+            return min(self.spec["stride"], max(150.0, (self.height - self.below - LOW * 0.6) / LEAN)), ""
         return min(self.spec["stride"], max(2000.0, (self.height - low * 0.9) / LEAN)), ""
 
     def step(self, dt, thrust=(0.0, 0.0, 0.0), turn=(0.0, 0.0, 0.0), boost=False, stride=False, pace=None, busy=False,
@@ -565,10 +572,16 @@ class Pilot:
                 side = unit(sub(m, mul(s.n, dot(m, s.n))), s.right)
                 rise = 2.5 * (over - s.height) / gone
                 way = unit(add(side, s.n, max(-3.0, min(3.0, rise))))
+        if s.body is not None and s.height < s.body.hi and s.space.near(at)[0] is not s.body:
+            # (a line on the chart isn't one here: sideways, the planet's bigger than it's drawn there)
+            wide = (s.body.radius(s.height) + s.height) / (s.body.small + s.height)
+            rise = dot(way, s.n)
+            way = unit(add(mul(s.n, rise), sub(way, mul(s.n, rise)), wide))
         lined = dot(s.ahead, way)
         top, _ = s.limit()
-        run = far / max(LEAN, 3.0)
-        if far > 8000 + near and top and (s.stride or far > 2.0e4):
+        run = far / LEAN
+        least = 8000.0 if s.below is None else 500.0
+        if far > least + near and top and (s.stride or far > least * 2.5):
             on = lined > 0.995 and s.stride < run or s.stride and s.stride < run * 0.9
             return self.go(mul(way, s.spec["fast"] * 0.5), self.aim(way, up), stride=bool(on))
         d = max(0.0, far - near)
@@ -584,11 +597,14 @@ class Pilot:
         s = self.ship
         way = s.space.look(s.at, at)
         flat = sub(way, mul(s.n, dot(way, s.n)))
-        off, high = size(flat), s.height - ground - tall
+        off = size(flat)
+        if s.below is not None and off < 40:
+            ground = s.below
+        high = s.height - ground - tall
         self.left = math.hypot(off, high)
         v = mul(unit(flat, (0.0, 0.0, 0.0)), min(s.spec["fast"] * 0.6, off * 0.35)) if off > 0.3 else (0.0, 0.0, 0.0)
         soft = max(2.0, s.spec["push"][2] - s.body.pull(s.height)) * 0.4  # (what it can surely brake by)
-        fall = min(s.spec["fast"] * 0.6, math.sqrt(2 * soft * max(0.0, high - 6)) + 1.5, 1.5 + high * 0.5)
+        fall = min(s.spec["fast"] * 0.6, math.sqrt(2 * soft * max(0.0, high - 6)) + 2.5, max(1.5, 2.5 + high * 0.5))
         sink = fall if off < 12 + high * 0.5 else (fall * 0.6 if high > 150 else -4.0)
         look = flat if off > 120 else sub(s.ahead, mul(s.n, dot(s.ahead, s.n)))
         return self.go(add(v, s.n, -sink), self.aim(unit(look, s.ahead), s.n))

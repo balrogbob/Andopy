@@ -645,6 +645,7 @@ world point's pixel (health bars and names with imgui's draw lists).
   `pennywort_waters.py` (a maker fishing game), `marlwick_line.py` (a maker railway game),
   `lost_property.py` (a maker stealth game), `wintergate.py` (a maker strategy game),
   `kettleford_watch.py` (a maker tactics game) and
+  `saltstar_meridian.py` (a galaxy to fly and walk in, on `andopy_gui.maker.cosmos_game`),
   `galactic_dominion.py` (a galactic RTS on `procibattle.dominion`, the rules with no graphics: a
   galaxy, a system and a planet view, four races with their own ships and buildings, AI rivals by
   race and difficulty, shields lit where shots land, research with `world.research(faction, tech)` and
@@ -730,3 +731,11 @@ def draw(look):                                                # a planet_view.L
     view.lamps([((0, 3, -5), (2, 1.9, 1.7), 12.0)])            # (place, colour, reach): the 16 that matter most
     view.draw(things, 0.1, 4000)
 ```
+
+### A whole space game to live in
+
+`andopy_gui.maker.cosmos_game.Voyage` is all of it on a view: flight, trade, fights, docking, landing, towns, bases and
+the pages of the menu, over `procibattle.universe`, `skirmish` and `outland`. `saltstar_meridian.py` is a subclass with
+a title page, awards and saves; the module's docstring shows the calls. Its story is a `cosmos_tale`. Models and ground
+are made on threads and in helper processes, so `draw_world` never waits for them: until they're in, something plainer
+is drawn. `ANDOPY_NO_HELPERS=1` keeps it all in one process.
