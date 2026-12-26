@@ -978,6 +978,10 @@ wrecks: `sc.take_in(sc.salvage())`, then `u.dock_work(ship, "scrap")` or `"rebui
 come for whoever's wanted (`u.crime(people, fine)`, `u.wanted(people)`, `sc.settle(people)`), and one with a pirate's ship
 in her clamps can be bribed: `sc.bribe(sc.police(), share)`.
 
+The radar (`procibattle.radar`, drawn by `andopy_gui.maker.cosmos_radar`): `game.sc.contacts()` lists what it sees, nearest
+first, each with `stand` (`"foe"`, `"ally"`, `"neutral"`, `"yours"`, `"object"`), `name`, `far` and `at`. On the screen they
+have boxes: red, yellow, blue, green and white. `game.sc.ping()` does what holding H does: a minute of seeing 250 km.
+
 Prototypes (`procibattle.prototypes`): one of each class for each people, a kind such as `"cruiser!league"`, and the
 Reavers' colony `prototypes.COLONY`. `PROTOTYPES[kind]` has her name and gift, `GIFTS[gift]` its title and what it does;
 `game.u.grant(kind)` gives you one (None if somebody has her, or she's lost and not yet built again), `game.trick()` uses her gift.

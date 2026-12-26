@@ -22,7 +22,7 @@ import random
 from dataclasses import dataclass, field
 
 from . import bailing, boarding, colossus, crew, deepspace as ds, drones, fleets, founding, genome, genomeships
-from . import holdings, prototypes, storming, workships
+from . import holdings, prototypes, radar, storming, workships
 from .universe import DRONES, FACTIONS, GOODS, SHIPS
 
 add, sub, mul, dot, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.unit, ds.size
@@ -198,7 +198,7 @@ class Mover:
 
 class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, founding.Sites, prototypes.Gifts,
             storming.Stormers, holdings.Outworks, colossus.Strides, genomeships.Suits,
-            workships.Workings):
+            workships.Workings, radar.Radar):
     """See the module doc."""
 
     def __init__(self, u, seed=0):
@@ -561,6 +561,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             return
         self._mine_guns(dt, fire, missile, beam)
         self._scan(dt, scan)
+        self._radar_step(dt)
         self._others(dt)
         if self.clamped is not None:
             self._cling()
@@ -1397,6 +1398,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             self.scanning += dt / 3.0
             if self.scanning >= 1.0:
                 self.scanning = 0.0
+                self.ping()
                 if key not in u.you.found:
                     u.you.found.append(key)
                     u.you.money += 300
@@ -1411,12 +1413,14 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             self.scanning += dt / 2.0
             if self.scanning >= 1.0:
                 self.scanning = 0.0
+                self.ping()
                 a = u.agents.get(m.agent)
                 self.events.append(("looked", m.id, dict(a.cargo) if a else {}))
             return
-        self.scanning += dt / 4.0  # or a wide sweep, for signals
+        self.scanning += dt / 4.0  # or a wide sweep, for signals and ships far off
         if self.scanning >= 1.0:
             self.scanning = 0.0
+            self.ping()
             got = [f for f in self.finds if not f.done and math.dist(f.at, s.at) < 2.5e7 * reach]
             for f in got:
                 if f.key not in u.you.more.setdefault("signals", []):

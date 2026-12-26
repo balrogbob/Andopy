@@ -25,13 +25,13 @@ import numpy as np
 
 from andopy_gui import awards, controls, hud, imgui, procgen, rumble, scene, talk, touch
 from andopy_gui.maker import cosmos_giant, cosmos_mech, cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view
-from andopy_gui.maker import cosmos_work, texel_screen
+from andopy_gui.maker import cosmos_radar, cosmos_work, texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix
 from procibattle import deepspace as ds
 from procibattle import outland as O
 from procibattle import colossus, genomeships, mechs, prototypes, skirmish, voices
 from procibattle.hifi.geo import place
-from procibattle.universe import FACTIONS, GOODS
+from procibattle.universe import GOODS
 
 add, sub, mul, dot, cross, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.cross, ds.unit, ds.size
 ZERO = (0.0, 0.0, 0.0)
@@ -41,12 +41,12 @@ BUTTONS = {
     "c": (0.87, 0.48, 1.0, 0.70), "d": (0.74, 0.58, 0.87, 0.79), "e": (0.61, 0.83, 0.73, 1.0),
     "f": (0.49, 0.83, 0.61, 1.0), "g": (0.37, 0.83, 0.49, 1.0), "h": (0.90, 0.14, 1.0, 0.30),
     "i": (0.42, 0.62, 0.58, 0.80), "j": (0.90, 0.31, 1.0, 0.47), "k": (0.60, 0.65, 0.73, 0.81),
-    "l": (0.74, 0.38, 0.87, 0.56)
+    "l": (0.74, 0.38, 0.87, 0.56), "m": (0.55, 0.0, 0.68, 0.23)
 }
 NAMES = {
     "fly": {
         "a": "FIRE", "b": "BEAM", "c": "UP", "d": "DOWN", "e": "DRIVE", "f": "TARGET", "g": "AUTO", "h": "VIEW",
-        "i": "USE", "j": "ROCKET", "k": "DRONES", "l": "POWER", "menu": "MENU"
+        "i": "USE", "j": "ROCKET", "k": "DRONES", "l": "POWER", "m": "RADAR", "menu": "MENU"
     }, "foot": {
         "a": "FIRE", "b": "DIG", "c": "JUMP", "d": "RUN", "e": "SCAN", "f": "BUILD", "g": "GUN", "h": "VIEW",
         "i": "USE", "k": "SHIP", "menu": "MENU"
@@ -83,7 +83,7 @@ PADS = {
 }
 HELP = {
     "fly": (("W S", "ahead, back"), ("A D", "aside"), ("R C", "up, down"), ("Mouse", "steer"), ("Q E", "roll"),
-            ("J", "stride drive"), ("N", "autopilot"), ("F", "dock"), ("B", "drones"), ("O", "orders"),
+            ("J", "stride drive"), ("N", "autopilot"), ("F", "dock"), ("H", "scan"), ("B", "drones"), ("O", "orders"),
             ("Z", "aim for engines"), ("K K", "leave her")),
     "raid": (("W A S D", "walk"), ("Shift", "run"), ("Left button", "fire"), ("X", "next gun"), ("H", "medkit"),
              ("E", "use")),
@@ -115,7 +115,7 @@ def far_words(m):
     return f"{m / 1.0e6:.1f} Mm" if m < 1.0e9 else f"{m / 1.0e9:.2f} Gm"
 
 
-class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosmos_work.Toil,
+class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosmos_work.Toil, cosmos_radar.Scope,
              cosmos_menu.Pages):
     """See the module doc. goal: what's to be done, for a corner of the screen."""
     goal = ""
@@ -905,7 +905,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         a = self.acts
         a.update(thrust=(-x, rise, z), turn=(-self.aim[1] * k, self.aim[0] * k, roll),
                  boost=c.down("shift_l", "shift_r"), fire=self._shoots("a", 1), beam=self._shoots("b", 3),
-                 scan=c.down("h"), missile=c.tap("g") or "j" in self.hits)
+                 scan=self._scope_step(dt) or c.down("h"), missile=c.tap("g") or "j" in self.hits)
         if a["missile"] and a["scan"] and c.pads.active:  # (a pad's out of buttons: the two together)
             a["missile"] = a["scan"] = False
             self.trick()
@@ -2127,7 +2127,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         if out:
             if not edge:
                 return
-            dx, dy = (x - w / 2) * (1 if ok else -1), (y - h / 2) * (1 if ok else -1)
+            dx, dy = x - w / 2, y - h / 2
             n = max(abs(dx) / (w / 2 - m), abs(dy) / (h / 2 - m), 1e-6)
             x, y = w / 2 + dx / n, h / 2 + dy / n
         s = sizes * k
@@ -2197,7 +2197,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             # (at the top: the ship's, or you are, below)
             y, wide = (46 if w > 800 * k else 172) * k, said
             if self.ctl.touch:
-                y = max(y, 112 * k)
+                y = max(y, (170 if self.mode == "fly" else 112) * k)
             y = max(y, awards.room(h) + 26 * k)
             dl.add_rect_filled((w / 2 - wide, y - 24 * k), (w / 2 + wide, y + len(rows) * 18 * k + 2 * k),
                                hud.col((6, 12, 20), 0.62 * min(1.0, t)), 8)
@@ -2360,9 +2360,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
     def _places(self, dl, f, k):
         """What's about, in flight: harbours, gates, worlds, ships and where you're going."""
         sc, u, E = self.sc, self.u, self.pic.E
-        look = self.pic.look
         flat = lambda at: sub(sc.rel(at), E)  # noqa: E731
-        goal = self.course_at()
+        goal = self._aim_of_it()
+        self.contacts = sc.contacts()
         shown = []
 
         def mark(p, label, colour, **more):
@@ -2374,58 +2374,21 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             self.pointer(dl, f, p, label, colour, k, **more)
 
         if goal is not None:
-            p = flat(goal)
-            mark(p, f"{self.course_name()}  {far_words(size(p))}", GOLD)
+            shown.append(self._objective(dl, f, k, sub(goal[1], E), goal[0]))
         for j in u.you.jobs[:6]:
             to = self.goal_of(j)
             at = self.course_at(to) if to and to != self.course else None
             if at is not None:
                 p = flat(at)
                 mark(p, f"{j['title'][:26]}  {far_words(size(p))}", (255, 180, 90), edge=j.get("tale", False), sizes=6)
-        t = sc.movers.get(sc.target)
-        for m in sorted(sc.movers.values(), key=lambda m: m is not t):
-            p = flat(m.ship.at)
-            far = size(p)
-            foe = sc._foe(m)
-            if m.side != "you" and sc.unseen(m.id, far):
-                continue
-            colour = RED if foe else GREEN if m.side == "you" else GOLD if m.empty else BLUE
-            if m is t:
-                x, y, ok = self.spot(f, p)
-                if ok:
-                    r = max(14 * k, m.long / far / math.tan(math.radians(look.fov / 2)) * f.height * 0.32)
-                    for a in (-1, 1):
-                        for b in (-1, 1):
-                            q = x + a * r, y + b * r
-                            dl.add_line(q, (q[0] - a * 9 * k, q[1]), hud.col(colour), 2.0)
-                            dl.add_line(q, (q[0], q[1] - b * 9 * k), hud.col(colour), 2.0)
-                    hud.text(dl, (x, y + r + 10 * k), colour, f"{m.name}, {ds.called(m.kind)}  {far_words(far)}",
-                             12 * k, centre=True)
-                    hud.bar(dl, (x - 30 * k, y + r + 18 * k, x + 30 * k, y + r + 21 * k),
-                            m.shield / max(1.0, m.spec["shield"]), colour=(110, 180, 255), rounding=1)
-                    hud.bar(dl, (x - 30 * k, y + r + 23 * k, x + 30 * k, y + r + 26 * k), m.hull / m.spec["hull"],
-                            colour=(120, 230, 190), rounding=1)
-                    self._takeable(dl, m, x, y + r, k)
-                    if foe and far < 6000:  # where to shoot, to hit it
-                        gun = skirmish.GUNS[sc.ship.spec["size"]]
-                        x, y, ok = self.spot(f, sub(sc.lead(t, gun[2]), E))
-                        if ok:
-                            dl.add_circle((x, y), 8 * k, hud.col(GOLD, 0.95), 20, 2.0)
-                else:
-                    self.pointer(dl, f, p, m.name, colour, k)
-            elif foe and far < 20000:
-                self.pointer(dl, f, p, far_words(far), RED, k, sizes=5)
-            elif far < 9000:
-                x, y, ok = self.spot(f, p)
-                if ok:
-                    dl.add_circle_filled((x, y), (2 if m.host < 0 else 1.4) * k, hud.col(colour, 0.8))
+        self._marked(dl, f, k, shown)
         for p in sorted(u.spots(), key=lambda p: size(sc.rel(p.at))):
             q = flat(p.at)
             far = size(q)
             if p.kind == "town" and (far > 4.0e6 or dot(q, sub(q, flat(self._middle(p)))) > 0):
                 continue
             if far < 5.0e8 and len(shown) < 14:
-                c = tuple(int(255 * v) for v in FACTIONS[p.owner]["colour"]) if p.owner else (170, 190, 205)
+                c = cosmos_radar.COLOURS[sc.stands(p.owner, False)]
                 name = f"Gate to {u.systems[p.to].name}" if p.kind == "gate" else p.name
                 mark(q, f"{name}  {far_words(far)}", c, edge=False, sizes=4)
         for d in sc.signals():
@@ -2434,6 +2397,44 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             q = flat(sc.space.bodies[i + 1].at)
             if sc.ship.body is not sc.space.bodies[i + 1] and len(shown) < 18:
                 mark(q, b["name"], (150, 165, 175), edge=False, sizes=3)
+        self._boxes(dl, f, k, shown)
+        if not sc.suited:
+            self._radar(dl, f, k)
+
+    def _marked(self, dl, f, k, shown):
+        """Round your target: how it's doing, and where to shoot to hit it."""
+        sc, E = self.sc, self.pic.E
+        t = sc.movers.get(sc.target)
+        self.kept = None
+        if t is None or t.side != "you" and sc.unseen(t.id, size(sc.rel(t.ship.at))):
+            return
+        p = sub(sc.rel(t.ship.at), E)
+        far = size(p)
+        colour = cosmos_radar.COLOURS[sc.stand_of(t)]
+        self._toward(dl, f, k, p, colour, 82 * k)
+        x, y, ok = self.spot(f, p)
+        if not ok or not (0 < x < f.width and 0 < y < f.height):
+            self.kept = self._tagged(dl, f, k, p, t.name, colour)
+            return
+        r = max(14 * k, t.long / far / math.tan(math.radians(self.pic.look.fov / 2)) * f.height * 0.32)
+        for a in (-1, 1):
+            for b in (-1, 1):
+                q = x + a * r, y + b * r
+                dl.add_line(q, (q[0] - a * 9 * k, q[1]), hud.col(colour), 2.0)
+                dl.add_line(q, (q[0], q[1] - b * 9 * k), hud.col(colour), 2.0)
+        shown.append((x, y + r))
+        hud.text(dl, (x, y + r + 10 * k), colour, f"{t.name}, {ds.called(t.kind)}  {far_words(far)}", 12 * k,
+                 centre=True)
+        hud.bar(dl, (x - 30 * k, y + r + 18 * k, x + 30 * k, y + r + 21 * k), t.shield / max(1.0, t.spec["shield"]),
+                colour=(110, 180, 255), rounding=1)
+        hud.bar(dl, (x - 30 * k, y + r + 23 * k, x + 30 * k, y + r + 26 * k), t.hull / t.spec["hull"],
+                colour=(120, 230, 190), rounding=1)
+        self._takeable(dl, t, x, y + r, k)
+        if sc._foe(t) and far < 6000:
+            gun = skirmish.GUNS[sc.ship.spec["size"]]
+            x, y, ok = self.spot(f, sub(sc.lead(t, gun[2]), E))
+            if ok:
+                dl.add_circle((x, y), 8 * k, hud.col(GOLD, 0.95), 20, 2.0)
 
     def _middle(self, p):
         return self.sc.space.bodies[p.body + 1].at
@@ -2567,6 +2568,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             elif kind == "fly" and n == "k" and not self.u.ship.drones or n == "l" and self.sc.gift_wait() is None:
                 continue
             if n == "i" and kind != "fly" and self.near is None and not (kind == "foot" and self.land.riding):
+                continue
+            if n == "m":  # (it's drawn as what it is)
                 continue
             b = self.btn[n]
             x0, y0, x1, y1 = b.rect()

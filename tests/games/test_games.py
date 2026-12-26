@@ -11084,6 +11084,76 @@ def test_endless_sea_working_ships():
         check(f"endless sea: work {name} drawn", a.std() > 6.0, a.std())
 
 
+def test_endless_sea_radar():
+    """Upon the Endless Sea: the radar, boxes round the ships in the colours of their sides, those out of view along the
+    edge, and arrows to the target and to where you're going."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import deepspace as ds
+        game = g["game"]
+        yield
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        u, sc = game.u, game.sc
+        game._leave()
+        p = next(p for p in u.spots() if p.dock)
+        sc.enter(u.you.system, at=ds.add(p.at, (0.0, 3000.0, -22000.0)), ahead=(0.0, -0.1, 1.0))
+        game.pic.arrive(sc)
+        game._moved()
+        game.parked, game.mode, game.view = False, "fly", "chase"
+        sc.trouble = 1.0e9
+        sc.movers.clear()
+        u.you.likes["combine"] = -0.9
+
+        def put(kind, side, way, name):
+            m = sc._mover(kind, side, sc.space.move(sc.ship.at, ds.qturn(sc.ship.q, way)), sc.ship.ahead, name,
+                          mode="park")
+            m.goal = m.ship.at
+            return m
+
+        put("corvette", "combine", (-200.0, 60.0, 900.0), "Ahead")
+        put("corvette", "league", (-900.0, 150.0, 2600.0), "Watch")
+        put("corvette", "you", (150.0, 60.0, 600.0), "Mine")
+        behind = put("frigate", "combine", (-6000.0, 0.0, -6000.0), "Behind")  # (that's to the right)
+        for i in range(3):
+            put("fighter", "combine", (6000.0, 100.0 * i, -6000.0), f"Left {i}")
+        game.course = ("place", p.id)
+        sc.target = behind.id
+        for _ in range(3):
+            yield
+        yield from _made(game, 900)
+        yield "radar"
+        w = game.shape[0]
+        seen["kept"] = game.kept[0] > w / 2
+        left = [h for h in game.crowds if h[0] < w / 2]
+        seen["crowd"] = len(left) <= 2 and sum(h[5] for h in left) >= 3
+        seen["stands"] = {c.name: c.stand for c in game.contacts if c.name in ("Ahead", "Watch", "Mine", "Behind")}
+        seen["goal"] = game._aim_of_it()[0] == game.course_name()
+        game.hits = {"m"}
+        game._scope_step(0.0)
+        game.hits = set()
+        for _ in range(200):
+            sc.trouble = 1.0e9
+            game.frame_begin(1 / 30)
+            if sc.pinged:
+                break
+        seen["ping"] = sc.pinged > 50, game._scope_step(0.0)
+        yield
+        yield "radar_ping"
+    _pictures("upon_the_endless_sea.py", play, "endless_sea", 6000, size=(640, 360))
+    check("endless sea: whose side they're on", seen["stands"] == {
+        "Ahead": "foe", "Watch": "neutral", "Mine": "yours", "Behind": "foe"}, seen)
+    check("endless sea: what's behind you to the right is marked on the right", seen["kept"], seen)
+    check("endless sea: ships out of view crowd together at the edge", seen["crowd"], seen)
+    check("endless sea: where you're going", seen["goal"], seen)
+    check("endless sea: a tap on the radar scans", seen["ping"] == (True, False), seen)
+    a = pngio.read_png(_endless_sea("radar"))[:, :, :3].astype(int)
+    red = (a[:, :, 0] > 200) & (a[:, :, 1] < 130) & (a[:, :, 2] < 120)
+    green = (a[:, :, 1] > 200) & (a[:, :, 0] < 150) & (a[:, :, 2] < 180)
+    check("endless sea: red and green boxes", red.sum() > 40 and green.sum() > 15, (red.sum(), green.sum()))
+
+
 def main():
     tests = parts.chosen([v for k, v in sorted(globals().items()) if k.startswith("test_")])
     for t in tests:
