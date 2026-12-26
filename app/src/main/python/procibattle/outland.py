@@ -19,6 +19,7 @@ steps nothing of the universe's: skirmish.Scene.step() (or Universe.step) goes o
     deck = outland.Deck(interior, "league", seed=3)        # the people in a hifi.rooms.Interior: .folk
     deck.step(dt); deck.walk((dx, dz)); deck.near()        # you among them: .at, .y
 """
+import itertools
 import math
 import random
 from dataclasses import dataclass, field, replace
@@ -1987,12 +1988,14 @@ class Folk:
     t: float = 0.0
     speed: float = 0.0
     stays: bool = True
+    hand: int = 0  # one of your own crew (procibattle.crew.Hand)
 
 
 class Deck:
-    """The people in an Interior, and you among them. style: a faction's; crowd: how full it is."""
+    """The people in an Interior, and you among them. style: a faction's; crowd: how full it is; crew: who they are
+    (procibattle.crew.Hands), if it's a ship of yours: nobody else is aboard."""
 
-    def __init__(self, inn, faction="league", seed=0, crowd=1.0, at=None, yaw=0.0):
+    def __init__(self, inn, faction="league", seed=0, crowd=1.0, at=None, yaw=0.0, crew=None):
         self.inn, self.faction = inn, faction
         r = self.rng = random.Random(f"deck-{seed}")
         f = FACTIONS[faction]
@@ -2027,9 +2030,42 @@ class Deck:
                         Folk(names.word(), r.choice(["crew", "civilian", "trader", "engineer", "guard"]), f["people"],
                              r.randrange(1, 9), (x, z), r.uniform(0, 6), "idle", inn.floor(x, z), stays=False,
                              t=r.uniform(0, 9)))
+        if crew is not None:
+            self._muster(crew)
         self.at = at or self._door()
         self.yaw, self.pitch, self.speed = yaw, 0.0, 0.0
         self.y = inn.floor(*self.at) or 0.0
+
+    def _muster(self, crew):
+        """The crew at their places, as many as are up and about: the best of each job first."""
+        r, ranks = self.rng, {}
+        for h in sorted(crew, key=lambda h: -h.level):
+            ranks.setdefault(h.job, []).append(h)
+        turn = [h for row in itertools.zip_longest(*ranks.values()) for h in row if h is not None]
+        self.folk, self.taken = [], set()
+        work = [(i, s) for i, s in enumerate(self.spots) if s.kind in ("console", "stand", "sit") and s.what != "helm"]
+        work.sort(key=lambda e: ("console", "stand", "sit").index(e[1].kind))
+        rooms = [q for q in self.inn.rooms if q.name != "out" and min(q.x1 - q.x0, q.z1 - q.z0) > 1.2]
+        for h in turn[:max(4, min(34, len(work) + 2 * len(rooms)))]:
+            role = {"gunner": "crew", "purser": "trader", "marine": "guard"}.get(h.job, h.job)
+            if work and (r.random() < 0.65 or not rooms):
+                i, s = work.pop(0)
+                self.taken.add(i)
+                at, yaw = s.at, math.radians(s.yaw)
+                clip, stays = {"sit": "sit", "console": "work"}.get(s.kind, "idle"), s.kind != "stand"
+            elif rooms:
+                yaw, clip, stays = r.uniform(0, 6), r.choice(("idle", "talk")), False
+                for _ in range(12):
+                    q = r.choice(rooms)
+                    at = r.uniform(q.x0 + 0.5, q.x1 - 0.5), r.uniform(q.z0 + 0.5, q.z1 - 0.5)
+                    if self.inn.floor(*at, 0.35) is not None and all(math.dist(at, f.at) > 0.9 for f in self.folk):
+                        break
+                else:
+                    continue
+            else:
+                break
+            self.folk.append(Folk(h.name, role, h.people, h.seed, tuple(at), yaw, clip, self.inn.floor(*at) or 0.0,
+                                  stays=stays, t=r.uniform(3, 20), hand=h.id))
 
     def _door(self):
         for name in ("out", "bay", "hall"):

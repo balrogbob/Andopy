@@ -31,7 +31,7 @@ import random
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 
-from . import deepspace as ds
+from . import crew, deepspace as ds
 from .names import Names
 
 # what's bought and sold: name, usual price a tonne, and what sort of thing it is
@@ -448,6 +448,7 @@ class Craft:
     missiles: int = 8
     drones: dict = field(default_factory=dict)  # DRONES: how many
     flights: dict = field(default_factory=dict)  # "kind:job": how many of them go and do it (procibattle.drones)
+    crew: list = field(default_factory=list)  # procibattle.crew.Hand: whoever sails in her
     lent: bool = False  # the harbour's: a scout with no guns, that can't be sold, for whoever has nothing left
 
     def step(self, what):
@@ -473,17 +474,27 @@ class Craft:
 
     def spec(self):
         """What its deepspace.Ship is made with."""
-        s, e = ds.CLASSES[self.kind], 1 + 0.12 * self.step("engine")
+        s, hands = ds.CLASSES[self.kind], self.skill("pilot")
+        e = (1 + 0.12 * self.step("engine")) * (1 + 0.08 * hands)
         return dict(push=tuple(p * e for p in s["push"]), fast=s["fast"] * e,
-                    agile=s["agile"] * (1 + 0.06 * self.step("engine")),
+                    agile=s["agile"] * (1 + 0.06 * self.step("engine")) * (1 + 0.2 * hands),
                     stride=s["stride"] * (1 + 0.3 * self.step("drive")), hull=s["hull"] * (1 + 0.2 * self.step("hull")),
                     shield=s["shield"] * (1 + 0.25 * self.step("shield")))
 
     def worth(self):
         if self.lent:
             return 0.0
-        p = SHIPS[self.kind][1]
-        return sum(DRONES[k][1] * n for k, n in self.drones.items()) + p * (1 + sum(FITTINGS[f][1] * n * (n + 1) / 2 for f, n in self.fit.items()))
+        fitted = 1 + sum(FITTINGS[f][1] * n * (n + 1) / 2 for f, n in self.fit.items())
+        return SHIPS[self.kind][1] * fitted + sum(DRONES[k][1] * n for k, n in self.drones.items())
+
+    def skill(self, job):
+        """How well her crew do a job, 0 to 1."""
+        return crew.skill(self, job) if self.crew else 0.0
+
+    @property
+    def hurts(self):
+        """How many times what her guns would do bare."""
+        return (1 + 0.18 * self.step("guns")) * (1 + 0.4 * self.skill("gunner"))
 
 
 @dataclass
@@ -504,8 +515,9 @@ class You:
     more: dict = field(default_factory=dict)  # anything a game wants kept
 
 
-class Universe:
+class Universe(crew.Crews):
     """See the module doc. size: how many systems."""
+    _watched = 0.0
 
     def __init__(self, seed=0, size=14, name="Captain", start="league", plan=None):
         plan = {**PLAN, **(plan or {})}
@@ -998,6 +1010,10 @@ class Universe:
             if due["politics"] >= 60.0:
                 self._politics()
                 due["politics"] = 0.0
+            self._watched += d
+            if self._watched >= 5.0:
+                self._watch(self._watched)
+                self._watched = 0.0
             for j in [j for j in self.you.jobs if j.get("until") and self.time > j["until"]]:
                 self.drop(j, "Too late")
 
@@ -1165,7 +1181,9 @@ class Universe:
         if got and a.own:
             c = self.craft(a.own)
             if c:
-                got += sum(0.3 * GOODS[g][1] * n for g, n in sold.items())  # (and a haulier's fee)
+                fee = 0.3 * (1 + 0.5 * c.skill("purser"))  # (and a haulier's fee)
+                got += sum(fee * GOODS[g][1] * n for g, n in sold.items())
+                self.learn(c, "purser", min(20.0, got / 2000))
                 c.earned += got
                 self.you.money += got
         elif got and p.owner in self.purse:
@@ -1442,10 +1460,16 @@ class Universe:
                 del c.cargo[g]
         return got
 
+    @property
+    def haggle(self):
+        """What your pursers get you: a share off what you buy, and on what you sell."""
+        return 0.03 * self.ship.skill("purser")
+
     def hand_over(self, p, g, n):
         """Goods sold to a place by whoever brings them: (tonnes, credits)."""
         n = min(n, max(0, p.room.get(g, 0) - p.stock.get(g, 0)))
-        got = p.quote(g, n, "sell") if n > 0 else 0.0
+        got = p.quote(g, n, "sell") * (1 + self.haggle) if n > 0 else 0.0
+        self.learn(self.ship, "purser", min(20.0, got / 2000))
         if n > 0:
             p.stock[g] += n
             self.you.money += got
@@ -1456,10 +1480,11 @@ class Universe:
     def take_on(self, p, g, n):
         """Goods bought from a place, as far as they and your money go: (tonnes, credits)."""
         n = min(n, p.stock.get(g, 0))
-        while n > 0 and p.quote(g, n, "buy") > self.you.money:
+        less = 1 - self.haggle
+        while n > 0 and p.quote(g, n, "buy") * less > self.you.money:
             n -= max(1, n // 12)
         n = int(max(0, n))
-        cost = p.quote(g, n, "buy") if n else 0.0
+        cost = p.quote(g, n, "buy") * less if n else 0.0
         self.you.money -= cost
         if n:
             p.stock[g] -= n
@@ -1527,6 +1552,9 @@ class Universe:
             return 0.0
         got = c.worth() * 0.62 * (0.4 + 0.6 * c.hull)
         self.you.ships.remove(c)
+        for h in list(c.crew):  # (those there's room for come to yours; the rest are paid off)
+            if self.berths(self.ship, h.job):
+                self.ship.crew.append(h)
         self.you.money += got
         return got
 
@@ -1603,8 +1631,9 @@ class Universe:
         """Fly another of your ships: it must be docked where you are."""
         if c.place and c.place == self.you.place:
             self.recall(c)
-            self.ship.order = "stay"
-            self.you.ship = c.id
+            old, self.you.ship = self.ship, c.id
+            old.order = "stay"
+            self._change_over(old, c)
             return True
         return False
 
@@ -1683,6 +1712,7 @@ class Universe:
         self.ship.place, self.ship.system = p.id, p.system
         for c in self.followers():
             c.place = p.id
+        self._walk_off()
         self.note("visit", p.id)
 
     def undocked(self):
@@ -1913,6 +1943,7 @@ class Universe:
         self.you.money += j["pay"]
         self.liked(j["owner"], j["like"])
         self.you.tally["jobs"] = self.you.tally.get("jobs", 0) + 1
+        self.learn(self.ship, "", 8)
         self.say(f"Paid {j['pay']:,.0f} for: {j['title']}.")
         return j
 
@@ -1936,6 +1967,7 @@ class Universe:
             return []
         size = {"S": 1.0, "M": 1.6, "L": 3.0, "XL": 5.0, "XXL": 8.0}[ds.CLASSES[kind]["size"]]
         out = self.note("kill", faction)
+        self._fought(kind)
         if faction == "reavers":
             s = self.system
             if s.owner:
@@ -1983,6 +2015,8 @@ class Universe:
         u.agents = {a["id"]: Agent(**a) for a in d["agents"]}
         y = dict(d["you"])
         y["ships"] = [back(Craft, c, "at") for c in y["ships"]]
+        for c in y["ships"]:
+            c.crew = [crew.Hand(**h) for h in c.crew]
         u.you = back(You, y, "at")
         if d.get("v", 1) < 2:
             u._more_goods()

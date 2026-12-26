@@ -1104,14 +1104,16 @@ def _drone(s):
             b.box((fat * L * 0.7, L * 0.05, L * 0.16), t("second"), L * 0.01, (x * fat * L * 1.05, 0.0, a * L * 0.55))
             # the gripper: three fingers a side
             for h in (-0.05, 0.05):
-                arm((x * fat * L * 0.7, y * 0.6 + h * L, z * L * 0.8), (x * L * 0.20, y * 0.5 + h * L, z * L + L * 0.10),
+                arm((x * fat * L * 0.7, y * 0.6 + h * L, z * L * 0.8),
+                    (x * L * 0.20, y * 0.5 + h * L, z * L + L * 0.10),
                     (x * L * 0.07, y * 0.5 + h * L, z * L + L * 0.25), L * 0.012)
         b.box((fat * L * 1.5, L * 0.03, L * 0.34), t("dark", "grille"), L * 0.006, (0.0, y * 1.08, -L * 0.06))
         s.gun((fat * L * 0.55, fat * L * 0.95, z * L * 0.5), L * 0.26, L * 0.014)
     elif k == "combat":
         s.nozzle((fat * L * 0.0, 0.0, a * L), L * 0.075, both=False)
         s.wing((fat * L * 0.8, 0.0, -L * 0.12), (L * 0.33, L * 0.05, -L * 0.26), (L * 0.30, L * 0.12), L * 0.022)
-        s.wing((fat * L * 0.5, fat * L * 0.6, -L * 0.24), (L * 0.13, L * 0.24, -L * 0.36), (L * 0.16, L * 0.07), L * 0.016)
+        s.wing((fat * L * 0.5, fat * L * 0.6, -L * 0.24), (L * 0.13, L * 0.24, -L * 0.36), (L * 0.16, L * 0.07),
+               L * 0.016)
         for x in (-1, 1):
             s.gun((x * fat * L * 1.25, -L * 0.02, L * 0.14), L * 0.46, L * 0.018)
         p = (0.0, y * 1.05, L * 0.06)  # the little turret, under it

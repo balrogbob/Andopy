@@ -926,7 +926,8 @@ Scripts get `on_voyage(game, spec)`, `on_step(game, title)`, `on_dock(game, plac
 and `game.send(ships, name, whose)` has ships come for you, if you're out in one.
 
 Ships from a corvette up carry drones (`procibattle.drones`): `game.u.ship.drones = {"combat drone": 2}` gives some,
-`drones.assign(ship, kind, job, n)` sets them to work, `game.sc.drones_out` (B in play) has them out or home.
+`drones.assign(ship, kind, job, n)` sets them to work, `game.sc.drones_out` (B in play) has them out or home. Crews (`procibattle.crew`) are
+hired in harbours: `game.u.hire_many("gunner", 5)`, `game.u.ship.crew`, `ship.skill("gunner")`, `game.u.promote(hand)`.
 
 To put such a galaxy in a game of your own, use `andopy_gui.maker.cosmos_game.Voyage`, as `saltstar_meridian.py` does.
 

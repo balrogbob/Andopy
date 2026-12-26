@@ -10041,6 +10041,14 @@ def test_saltstar_in_space():
         game.open("Drones")
         yield
         yield "drones"
+        was = len(c.crew)
+        for job in ("pilot", "gunner", "marine"):
+            u.you.money += 5000.0
+            u.hire_many(job, 2, c)
+        game.open("Crew")
+        yield
+        yield "crew"
+        seen["crew"] = len(c.crew) - was
         game.shut()
         game._leave()
         for _ in range(20):
@@ -10061,7 +10069,7 @@ def test_saltstar_in_space():
                 break
             game.frame_begin(1 / 30)
         seen["home"] = len(sc.out_drones()), sum(c.drones.values())
-        c.kind, c.drones = kind, {}
+        c.kind, c.drones, c.crew = kind, {}, c.crew[:1]
         sc.ambush(["interceptor"], 700.0)
         for i in range(2400):
             foes = [m for m in sc.movers.values() if sc._foe(m)]
@@ -10117,10 +10125,12 @@ def test_saltstar_in_space():
             time.sleep(0.02)
             yield
         seen["aboard"] = game.mode, game.deck and game.deck.y
+        seen["hand"] = [f.name for f in game.deck.folk] == [h.name for h in u.ship.crew]
         yield
         yield "aboard"
     _pictures("saltstar_meridian.py", play, "saltstar", 6000, size=(640, 360))
     check("saltstar: it starts in harbour", seen["docked"][0] and seen["docked"][1], seen)
+    check("saltstar: a crew's hired, and one of them's aboard", seen["crew"] == 6 and seen["hand"], seen)
     check("saltstar: trade by drone", seen["afar"], seen)
     check("saltstar: drones go out", seen["drones"][:2] == ["cargo drone", "combat drone"], seen["drones"])
     check("saltstar: and come home", seen["home"] == (0, 3), seen["home"])
@@ -10128,7 +10138,7 @@ def test_saltstar_in_space():
     check("saltstar: rock's cut", sum(seen["dug"].values()) > 0.2, seen["dug"])
     check("saltstar: through the gate by itself", seen["through"][0], seen["through"])
     check("saltstar: about the ship", seen["aboard"] == ("aboard", 0.0), seen["aboard"])
-    for name in ("title", "docked", "trade", "drones", "map", "pack", "fight", "rock", "beyond", "aboard"):
+    for name in ("title", "docked", "trade", "drones", "crew", "map", "pack", "fight", "rock", "beyond", "aboard"):
         a = pngio.read_png(_saltstar(name))[:, :, :3].astype(float)
         check(f"saltstar: {name} drawn", a.std() > 6.0, a.std())
 

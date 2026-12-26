@@ -21,7 +21,7 @@ import math
 import random
 from dataclasses import dataclass, field
 
-from . import deepspace as ds
+from . import crew, deepspace as ds
 from . import drones
 from .universe import DRONES, FACTIONS, GOODS, SHIPS
 
@@ -152,6 +152,8 @@ class Mover:
     task: object = None  # what it's at: a pod, a wreck, a missile, an order
     recalled: bool = False
     beam: tuple = None  # what it's cutting or mending (from you)
+    hurts: float = 1.0  # times what its guns do, and how quickly its shields come back: one of yours, by her crew
+    crewed: float = 1.0
     drones: int = -1  # how many it can still send out (-1: it hasn't thought about it)
 
     @property
@@ -345,7 +347,7 @@ class Scene(drones.Drones):
             slot = side * gap, 0.15 * gap, -back * gap
             m = self._mover(c.kind, "you", self.space.move(self.ship.at, ds.qturn(self.ship.q, slot)), self.ship.ahead,
                             c.name, craft=c.id, mode="follow", slot=slot, changes=c.spec())
-            m.hull = m.spec["hull"] * c.hull
+            m.hull, m.hurts, m.crewed = m.spec["hull"] * c.hull, c.hurts, 1 + c.skill("engineer")
             m.ship.vel = self.ship.vel
 
     # ------------------------------------------------------------------ making them real
@@ -507,7 +509,9 @@ class Scene(drones.Drones):
         self._pods(dt)
         self.calm += dt
         if self.calm > 5.0:
-            self.shield = min(1.0, self.shield + dt / 14.0)
+            self.shield = min(1.0, self.shield + dt / 14.0 * (1 + self.u.ship.skill("engineer")))
+        if self.hull < 1.0 and u.ship.crew:
+            self.hull = min(1.0, self.hull + dt * crew.MENDING * u.ship.skill("engineer"))
         self.energy = min(1.0, self.energy + dt * 0.24)
         if s.heat > 0.55 and s.body is not None:
             self.hurt_you(dt * s.spec["hull"] * 0.02 * s.heat, shield=False)
@@ -695,7 +699,7 @@ class Scene(drones.Drones):
                 at = ds.qturn(s.q, (x, -s.spec["long"] * 0.03, s.spec["long"] * 0.4))
                 way = unit(sub(mul(aim, max(600.0, size(self.rel(t.ship.at)) if t else 1500.0)), at)) if n > 1 else aim
                 self.shots.append(
-                    Shot(at, add(mul(way, speed), s.vel), far / speed, hurt * (1 + 0.18 * c.step("guns")), "you", 0,
+                    Shot(at, add(mul(way, speed), s.vel), far / speed, hurt * c.hurts, "you", 0,
                          big))
             self.events.append(("fire", ZERO, s.spec["size"], 0))
         if missile and c.missiles > 0 and self.lock <= 0 and t is not None and size(self.rel(t.ship.at)) < MISSILE[2]:
@@ -703,7 +707,7 @@ class Scene(drones.Drones):
             c.missiles -= 1
             self.shots.append(
                 Shot(ds.qturn(s.q, (0.0, -s.spec["long"] * 0.12, 0.0)), add(s.vel, s.ahead, 120.0), 18.0,
-                     MISSILE[0] * (1 + 0.18 * c.step("guns")) * (2.2 if c.kind == "bomber" else 1.0), "you", 0, 1.0,
+                     MISSILE[0] * c.hurts * (2.2 if c.kind == "bomber" else 1.0), "you", 0, 1.0,
                      t.id, MISSILE[1]))
             self.events.append(("missile", ZERO, 0))
         if beam and not s.stride:
@@ -715,7 +719,7 @@ class Scene(drones.Drones):
                     m for m in self.movers.values()
                     if self._foe(m) and (m.angry or m.quarry == 0 or m.id == self.target or m.side == "reavers")
                 ]
-                self.turrets = self._turret(s, c.guns[1], foes, "you", 0, ZERO, 1 + 0.18 * c.step("guns"))
+                self.turrets = self._turret(s, c.guns[1], foes, "you", 0, ZERO, c.hurts)
 
     def lead(self, t, speed, at=ZERO, vel=None):
         """Where to aim (from you) to hit a mover with shots so fast, from a place (from you) that moves."""
@@ -770,7 +774,9 @@ class Scene(drones.Drones):
             m.calm += d
             m.talk -= d
             if m.calm > 6 and m.shield < m.spec["shield"]:
-                m.shield = min(m.spec["shield"], m.shield + d * m.spec["shield"] / 18)
+                m.shield = min(m.spec["shield"], m.shield + d * m.spec["shield"] / 18 * m.crewed)
+            if m.crewed > 1 and m.hull < m.spec["hull"]:
+                m.hull = min(m.spec["hull"], m.hull + d * crew.MENDING * (m.crewed - 1) * m.spec["hull"])
             m.think -= d
             if m.think <= 0:
                 m.think = self.rng.uniform(0.5, 0.9)
@@ -948,7 +954,7 @@ class Scene(drones.Drones):
                 x = s.spec["long"] * 0.2 * (1 if r.random() < 0.5 else -1)
                 self.shots.append(
                     Shot(add(p, ds.qturn(s.q, (x, 0.0, s.spec["long"] * 0.4))), add(mul(w, speed), s.vel), far / speed,
-                         hurt * spec[2] * k, m.side, m.id, big, paint=m.side))
+                         hurt * spec[2] * k * m.hurts, m.side, m.id, big, paint=m.side))
                 self.events.append(("fire", p, s.spec["size"], m.id))
         if m.missiles > 0 and 1200 < d < 7000 and r.random() < dt * (0.03 if m.kind != "bomber" else 0.12):
             m.missiles -= 1
@@ -969,7 +975,7 @@ class Scene(drones.Drones):
             foes = [x for x in self.movers.values() if self._foes(m, x)]
             if m.side != "you" and self._foe(m):
                 foes.append(self)
-            m.turrets = self._turret(s, spec[3], foes, m.side, m.id, p, 1.2)
+            m.turrets = self._turret(s, spec[3], foes, m.side, m.id, p, 1.2 * m.hurts)
 
     # ------------------------------------------------------------------ shots
     def _fly_shots(self, dt, moved):
@@ -1182,7 +1188,8 @@ class Scene(drones.Drones):
             v = self.rel(h.at)
             along = dot(v, s.ahead)
             off = math.sqrt(max(0.0, dot(v, v) - along * along))
-            if off < h.long * 0.3 + 6 and 0 < along and along - h.long * 0.3 < 1600 and (best is None or along < best[0]):
+            if off < h.long * 0.3 + 6 and 0 < along and along - h.long * 0.3 < 1600 and (
+                    best is None or along < best[0]):
                 best = along - h.long * 0.3, h
         skim = next((p for p in self.near if p.kind == "belt" and p.body >= 0 and size(self.rel(p.at)) < 4.0e5), None)
         rate = {"S": 0.10, "M": 0.35, "L": 1.2, "XL": 2.0, "XXL": 2.0

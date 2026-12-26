@@ -492,8 +492,8 @@ class Voyage(cosmos_menu.Pages):
             self.wait = "One moment"
             return
         helm = next((s for s in m.interior.spots if getattr(s, "what", "") == "helm"), None)
-        self.deck = O.Deck(m.interior, "league", c.id, 0.7 if ds.CLASSES[c.kind]["size"] not in "S" else 0.0,
-                           at=(0.0, helm.at[-1] + 1.4) if helm else None, yaw=0.0)
+        self.deck = O.Deck(m.interior, "league", c.id, 0.0, at=(0.0, helm.at[-1] + 1.4) if helm else None, yaw=0.0,
+                           crew=c.crew)
         self.view = "eyes"  # (there's no room behind you in most)
         self.mode, self.near = "aboard", None
 
@@ -1105,6 +1105,25 @@ class Voyage(cosmos_menu.Pages):
         if c.tap("e", "f") or "i" in self.hits:
             self._use_inside(self.near)
 
+    def _report(self, h):
+        """What one of your crew has to say."""
+        c, r = self.u.ship, random
+        if h.owed:
+            return f"That's {h.owed} payday{'s' * (h.owed > 1)} missed, Captain. I'm a patient person. Not a saint."
+        if h.ready:
+            return "I've learnt all I'm going to at this grade, Captain. If you were thinking of a promotion."
+        if c.hull < 0.6:
+            return "She's holed, Captain. We're doing what we can with what we've got."
+        lines = {
+            "pilot": ("She pulls a little to port. I've stopped apologising for it.", "Say when, and I'll take the watch."),
+            "gunner": ("All mounts clear, Captain.", "I'd sooner not need them. But I'd sooner have them."),
+            "engineer": ("Mind the panel. It's not dangerous. It's just hot, and dangerous.", "She'll hold. She always says "
+                         "she won't, and she does."),
+            "purser": ("I got us two credits off a crate of bolts. It was a good crate.", "Never pay the first price."),
+            "marine": ("We've drilled twice today. The bulkheads are terrified.", "Point at a hatch, Captain.")
+        }[h.job]
+        return r.choice(lines)
+
     def _in_ship(self, at):
         """Whether a place on a hangar's floor is under your ship's belly."""
         p, s = self.u.places[self.u.you.place], self.sc.ship
@@ -1150,6 +1169,10 @@ class Voyage(cosmos_menu.Pages):
         elif isinstance(t, O.Folk):
             self.talking = t
             t.yaw = math.atan2(self.deck.at[0] - t.at[0], self.deck.at[1] - t.at[1]) if not t.stays else t.yaw
+            h = next((h for h in self.u.ship.crew if h.id == t.hand), None) if t.hand else None
+            if h is not None:
+                self.said(f"{h.name}, {h.title.lower()}", self._report(h))
+                return
             self.said(t.name, O.chat(self.u, t.name, self.deck.faction))
             self.giver = None
             page = {

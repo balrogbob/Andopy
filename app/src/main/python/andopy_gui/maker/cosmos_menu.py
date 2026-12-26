@@ -4,6 +4,7 @@ import math
 
 from andopy_gui import hud, imgui
 from procibattle import deepspace as ds
+from procibattle import crew as C
 from procibattle import drones as D
 from procibattle import outland as O
 from procibattle.universe import DRONES, FACTIONS, FITTINGS, GOODS, TOP, WORKS, work_name
@@ -72,7 +73,6 @@ class Pages:
     def menu(self, f):
         """The pages, in state "menu"."""
         u = self.u
-        p = u.places.get(u.you.place)
         self.window(f, f"{self.where()}, {u.system.name}:  {credits(u.you.money)} credits###cosmos", 860)
         go = imgui.button("Back", (-1, 36))
         imgui.set_item_default_focus()
@@ -83,6 +83,7 @@ class Pages:
             pages.append(("Trade", self.page_trade))
         pages.append(("Jobs", self.page_jobs))
         pages.append(("Ships", self.page_ships))
+        pages.append(("Crew", self.page_crew))
         if any(c.bays for c in u.you.ships):
             pages.append(("Drones", self.page_drones))
         pages += [("Fleet", self.page_fleet), ("Map", self.page_map), ("Pack", self.page_pack), ("Log", self.page_log),
@@ -386,6 +387,124 @@ class Pages:
             self.sound("ui_confirm", 0.4)
         else:
             self.sound("ui_error", 0.3)
+
+    # ------------------------------------------------------------------ your crews
+    def page_crew(self, f):
+        u, more = self.u, self.u.you.more
+        p = u.places.get(u.you.place)
+        bill = u.payroll()
+        if bill:
+            left = max(0.0, more.get("payday", u.time + C.PAYDAY) - u.time)
+            big(f"Wages: {credits(bill)} every {C.PAYDAY / 60:.0f} minutes, next in {left / 60:.0f}")
+        ready = u.risers()
+        if ready:
+            rise = sum(round(C.JOBS[h.job][1] * C.PAY[h.level]) - h.wage for h in ready)
+            if imgui.button(f"Promote the {len(ready)} who've earned it: {credits(rise)} more a payday"):
+                for h in ready:
+                    u.promote(h)
+                self._crew_changed()
+                self.sound("quest_complete", 0.4)
+        hit, on = imgui.checkbox("Promote them as they earn it", bool(more.get("promote")))
+        if hit:
+            more["promote"] = on
+        there = u.recruits(p) if p is not None else []
+        ships = [u.ship] + [c for c in u.you.ships if c is not u.ship]
+        for c in ships:
+            crew, bunks = C.BERTHS[c.kind]
+            marines = sum(h.job == "marine" for h in c.crew)
+            you = int(c is u.ship)
+            imgui.push_id(c.id)
+            words = f"The {c.name}, {c.kind}: {len(c.crew) - marines + you} of {crew} berths"
+            words += f", {marines} of {bunks} marines" * bool(bunks)
+            if imgui.collapsing_header(f"{words}###ship", imgui.TreeNodeFlags_.default_open if you else 0):
+                self._crew_of(c, p, there)
+            imgui.pop_id()
+        if there:
+            self._recruits(there, p)
+        elif p is None:
+            imgui.text_disabled("Harbours and towns are where people look for work.")
+
+    def _crew_of(self, c, p, there):
+        u, want = self.u, C.wanted(c.kind)
+        here = p is not None and c.place == p.id
+        for job, (name, _, does) in C.JOBS.items():
+            mine = [h for h in c.crew if h.job == job]
+            if not want[job] and not mine:
+                continue
+            imgui.push_id(job)
+            levels = [sum(h.level == n + 1 for h in mine) for n in range(C.TOP)]
+            imgui.text(f"{name}: {len(mine)} of {want[job]}")
+            imgui.same_line()
+            what = "  ".join(f"{n} at level {i + 1}" for i, n in enumerate(levels) if n)
+            imgui.text_disabled(f"{what}   {c.skill(job) * 100:.0f}% as good as can be" if mine else does)
+            some = sorted((h for h in there if h.job == job), key=lambda h: h.fee) if here else []
+            room = min(u.berths(c, job), max(0, want[job] - len(mine)), len(some))
+            for n in sorted({min(1, room), min(10, room), room} - {0}):
+                fee = sum(h.fee for h in some[:n])
+                off(fee <= u.you.money)
+                if imgui.small_button(f"Hire {n}: {credits(fee)}") and u.hire_many(job, n, c):
+                    self._crew_changed()
+                    self.sound("coin", 0.35)
+                    self.did("crew", sum(len(o.crew) for o in u.you.ships))
+                imgui.end_disabled()
+                imgui.same_line()
+            imgui.new_line() if room else None
+            if mine and imgui.tree_node(f"Who they are###who{job}"):
+                for h in sorted(mine, key=lambda h: (-h.level, -h.xp))[:40]:
+                    self._hand(h, c, here)
+                if len(mine) > 40:
+                    imgui.text_disabled(f"and {len(mine) - 40} more")
+                imgui.tree_pop()
+            imgui.pop_id()
+
+    def _hand(self, h, c, here):
+        """One of your crew: what they are, and what can be done about them."""
+        u = self.u
+        imgui.push_id(h.id)
+        imgui.text(f"{h.name}, {h.title.lower()}")
+        imgui.same_line()
+        so = f", {h.xp:.0f} of {C.RISE[h.level]} to the next" if h.level < C.TOP else ""
+        imgui.text_disabled(f"level {h.level}{so}, paid {h.wage}" + f", owed {h.owed}" * bool(h.owed))
+        if h.ready:
+            imgui.same_line()
+            if imgui.small_button("Promote"):
+                u.promote(h)
+                self._crew_changed()
+        if here:
+            for o in u.you.ships:
+                if o is not c and o.place == c.place and u.berths(o, h.job):
+                    imgui.same_line()
+                    if imgui.small_button(f"To the {o.name}###to{o.id}") and u.move(h, c, o):
+                        self._crew_changed()
+            imgui.same_line()
+            if imgui.small_button("Pay off") and u.dismiss(h, c):
+                self._crew_changed()
+        imgui.pop_id()
+
+    def _recruits(self, there, p):
+        """The best of those looking for work, to be picked by name."""
+        u, c = self.u, self.u.ship
+        big(f"Looking for work at {p.name}: {len(there)}")
+        for h in sorted(there, key=lambda h: (-h.level, h.job))[:16]:
+            imgui.push_id(h.id)
+            for o in [o for o in u.you.ships if o.place == p.id]:
+                off(h.fee <= u.you.money and u.berths(o, h.job))
+                if imgui.small_button(("Hire" if o is c else f"For the {o.name}") + f"###{o.id}") and u.hire(h, o):
+                    self._crew_changed()
+                    self.sound("coin", 0.35)
+                    self.did("crew", sum(len(o.crew) for o in u.you.ships))
+                imgui.end_disabled()
+                imgui.same_line()
+            quick = ", quick to learn" if h.knack > 1.2 else ", slow to learn" if h.knack < 0.8 else ""
+            imgui.text(f"{h.name}, {h.title.lower()}")
+            imgui.same_line()
+            imgui.text_disabled(f"level {h.level}{quick}: {credits(h.fee)} now, {h.wage} a payday")
+            imgui.pop_id()
+
+    def _crew_changed(self):
+        """She handles as her pilots do."""
+        if self.parked and self.u.you.place:
+            self._refit()
 
     # ------------------------------------------------------------------ drones
     def page_drones(self, f):

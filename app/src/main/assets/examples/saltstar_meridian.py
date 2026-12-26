@@ -32,6 +32,7 @@ BADGES = awards.Awards("saltstar_meridian", [
     awards.Award("sites", "Off the Path", "Come upon twenty landmarks", icon="trophy", goal=20),
     awards.Award("systems", "Long Way Round", "See ten systems", icon="up", goal=10),
     awards.Award("ship", "A Small Fleet", "Own five ships", icon="chest", goal=5),
+    awards.Award("crew", "All Hands", "Have fifty people in your crews", icon="chest", goal=50),
     awards.Award("work", "Industry", "Own a factory", icon="torch"),
     awards.Award("money", "A Million", "Have a million credits", icon="gold", goal=1000000),
     awards.Award("tale", "The Meridian", "Open the old road", icon="trophy", secret=True)
@@ -57,7 +58,7 @@ class Game(cosmos_game.Voyage):
             self.counts = self.u.you.more.setdefault("counts", {})
             self.counts[what] = self.counts.get(what, 0) + 1
             BADGES.best(COUNTED[what], self.counts[what])
-        elif what in ("systems", "ship", "money"):
+        elif what in ("systems", "ship", "money", "crew"):
             BADGES.best(what, n)
         elif what in ("dock", "land", "find", "lore", "work", "tale"):
             BADGES.unlock(what)
