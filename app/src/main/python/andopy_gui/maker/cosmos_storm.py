@@ -46,9 +46,10 @@ class Storm:
         return not sc.podded and not sc.docked and sc.boardable(sc.movers.get(sc.target)) == ""
 
     def go_along(self, sure=False):
-        """You take a pod over to the target yourself: whether you're off."""
+        """You take a pod over to the target yourself (or to your marines, who're at it already): whether you're off."""
         sc = self.sc
-        if not self.can_go_along():
+        late = sc.may_join()
+        if not late and not self.can_go_along():
             self.say(sc.boardable(sc.movers.get(sc.target)) or "Nothing to board here")
             self.sound("ui_error", 0.3)
             return False
@@ -59,7 +60,7 @@ class Storm:
             return False
         self.dare = 0.0
         self.save()
-        if sc.go_along() is None:
+        if (sc.join_raid() if late else sc.go_along()) is None:
             return False
         if self.state == "menu":
             self.shut()
@@ -137,7 +138,7 @@ class Storm:
             self._pick()
         if c.tap("x"):
             sc.ship.assist = not sc.ship.assist
-        if (c.tap("n") or "g" in self.hits) and r is not None and r.you and sc.clamped is None:
+        if (c.tap("n") or "g" in self.hits) and r is not None and (r.you or r.joining) and sc.clamped is None:
             sc.auto = None if sc.auto else ("pod", r.id)
             self.say("The pod finds its own way" if sc.auto else "You have the pod")
             self.sound("ui_confirm", 0.35)
@@ -155,8 +156,10 @@ class Storm:
     def _storm_key(self):
         """(What's there to be made, a place's id or a Mover) of what you're boarding, or None."""
         sc, u = self.sc, self.u
-        if sc.stormed:
-            p = u.places[sc.stormed]
+        if sc.rampage == "mutiny":
+            return ("aboard", u.ship.kind, u.ship.style), sc
+        if sc.stormed or sc.rampage:
+            p = u.places[sc.stormed or sc.docked]
             return ("station", p.kind, p.looks, p.seed % 3, 1.0), p
         i = sc.clamped[0] if sc.clamped is not None else None
         p = u.places.get(i) if isinstance(i, str) else None
@@ -320,7 +323,9 @@ class Storm:
         self.acts["fire"] = self._shoots("a", 1)
         self.near = d.near()
         if c.tap("e", "f") or "i" in self.hits:
-            if self.near == "helm":
+            if self.sc.rampage:
+                pass
+            elif self.near == "helm":
                 self._dim(self._take_helm)
             elif self.near == "pod":
                 if d.over == "won":
@@ -330,13 +335,6 @@ class Storm:
                     self.say("Again, to fall back: everybody out", AGAIN)
                 else:
                     self._dim(self.go_home)
-
-    def heal(self):
-        ok = O.eat(self.u, "medkit")
-        self.sound("heal" if ok else "ui_error", 0.4)
-        if not ok:
-            self.say("No medkits" if not self.u.you.pack.get("medkit") else "You're whole", 1.4)
-        return ok
 
     def _raid_goes(self, dt):
         """The fight, a moment of it."""
@@ -348,6 +346,8 @@ class Storm:
         self.tracers = [q for q in self.tracers if q[3] > 0]
         for e in d.take():
             k = e[0]
+            if self._body_event(e):
+                continue
             if k == "shot":
                 self._shot(*e[1:])
             elif k == "hit":
@@ -373,6 +373,12 @@ class Storm:
                 self.say(f"The last {e[1]} give up" if e[1] > 1 else "The last of them gives up", 3.0)
             elif k == "won":
                 self.sound("level_up", 0.45)
+                if self.sc.rampage:
+                    self._loose_over()
+                    return
+            elif k == "slain" and self.sc.rampage:
+                self._loose_over()
+                return
             elif k == "slain":
                 self._slain(e[1])
                 return
@@ -398,14 +404,15 @@ class Storm:
         """In a pod: how near you are, and how fast."""
         sc, r = self.sc, self.sc.raid
         w, h = f.width, f.height
-        if r is None or not r.you:
+        if r is None or not (r.you or r.joining):
             return False
         m = sc.movers.get(r.id)
         if m is None:
             return False
         if sc.clamped is not None:
             v = max(0.0, r.left)
-            text = f"Cutting in: {v:.0f} s" if r.state == "breach" else "Holding on, till the others are there"
+            text = f"Cutting in: {v:.0f} s" if r.state == "breach" else "Going in" if r.joining else \
+                "Holding on, till the others are there"
             hud.text(dl, (w / 2, h * 0.64), GOLD, text, 20 * k, centre=True)
             if r.state == "breach":
                 hud.bar(dl, (w / 2 - 110 * k, h * 0.68, w / 2 + 110 * k, h * 0.68 + 7 * k),
@@ -433,8 +440,7 @@ class Storm:
         g = O.foot(self.u)
         y = h - 62 * k if not self.ctl.touch else 6 * k
         x = 16 * k if not self.ctl.touch else w * 0.38
-        most = 60.0 + 35.0 * g["gear"].get("suit", 0)
-        for label, v, c in (("Health", g["health"] / 100, (120, 230, 170)), ("Shield", g["shield"] / most, BLUE)):
+        for label, v, c in self.body_bars():
             self.bar(dl, x, y, 120 * k, v, c, label, k)
             y += 15 * k
         pack = self.u.you.pack
@@ -446,8 +452,11 @@ class Storm:
         hud.text(dl, (right - tw, yy), WHITE, text, 15 * k)
         text = f"{d.yours_left} of yours, {d.theirs_left} of theirs" if not d.over else (
             "It's yours" if self.sc.stormed else "She's yours")
+        tint = GOLD
+        if self.sc.rampage:
+            text, tint = self._hud_loose(dl, f, k)
         tw = imgui.calc_text_size(text)[0] * 14 * k / max(1.0, imgui.get_font_size())
-        hud.text(dl, (right - tw, yy + 18 * k), GOLD, text, 14 * k)
+        hud.text(dl, (right - tw, yy + 18 * k), tint, text, 14 * k)
         got = self.deck_model(self.pic.store)
         if got is not None:
             B = got[1]
@@ -457,8 +466,12 @@ class Storm:
                 if ok and math.dist(o.at, d.at) < 40:
                     dl.add_triangle_filled((x - 4 * k, y - 5 * k), (x + 4 * k, y - 5 * k), (x, y),
                                            hud.col(GREEN, 0.85))
-            self.pointer(dl, f, at(d.door[0], d.y + 1.2, d.door[1]), "Ramp" if self.sc.stormed else "Pod", BLUE, k,
-                         edge=bool(d.over), sizes=5)
+            if self.sc.rampage:
+                o = d.wolf
+                self.pointer(dl, f, at(o.at[0], o.y + 1.4, o.at[1]), o.name, RED, k, edge=True, sizes=5)
+            else:
+                self.pointer(dl, f, at(d.door[0], d.y + 1.2, d.door[1]), "Ramp" if self.sc.stormed else "Pod",
+                             BLUE, k, edge=bool(d.over), sizes=5)
             if d.chief is not None and d.chief.down < 0 and not d.over:
                 o = d.chief
                 self.pointer(dl, f, at(o.at[0], o.y + 1.4, o.at[1]), f"{o.name}, commanding", GOLD, k, edge=True,
@@ -473,6 +486,9 @@ class Storm:
         if g["health"] < 35 and not d.over:
             hud.text(dl, (w / 2, h * 0.62), RED, "You're badly hurt" + (
                 f"   {self.press('h', 'H', 'HEAL')}: medkit" if pack.get("medkit") else ""), 15 * k, centre=True)
+        self._hud_seen(dl, f, k, got[1] if got is not None else None)
+        if self.sc.rampage:
+            return
         if self.near == "helm":
             self.prompt(dl, f"{self.press('e', 'E', 'USE')}: take her helm yourself", k)
         elif self.near == "pod":

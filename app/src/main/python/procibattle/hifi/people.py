@@ -24,6 +24,8 @@ from .geo import Solid, place
 from .sculpt import Field
 
 PEOPLES = ("human", "aumbrel", "grown", "cut", "engine", "patched")
+MADE = ("robot", "borg")  # nobody's people: built
+PARTS = ("cyborg", "wolf")  # any of the peoples, with machines in them ("human*cyborg"), or with their skin torn
 ROLES = ("crew", "engineer", "officer", "guard", "trader", "pilot", "civilian", "suit", "armour")
 CLIPS = ("idle", "walk", "run", "talk", "work", "sit", "fly", "fall", "aim", "wave", "hurt", "down", "cheer", "dig")
 BONES = ("hips", "spine", "chest", "neck", "head", "arm.l", "fore.l", "hand.l", "arm.r", "fore.r", "hand.r", "thigh.l",
@@ -1018,14 +1020,18 @@ def _cut(who):
 
 
 def _engine(who):
-    """A machine: plates on joints, one eye."""
+    """A machine: plates on joints, one eye. (A robot's in brighter paint; a borg has kept its face.)"""
     rng = who.rng
     tall = float(rng.normal(1.95, 0.08))
     k = _skeleton(who, tall, 1.0, 1.12, 1.05, 0.7)
     J = who.joints
     main = [(0.42, 0.43, 0.46), (0.56, 0.52, 0.44), (0.30, 0.33, 0.36), (0.50, 0.24, 0.16)][int(rng.integers(4))]
+    if who.people == "robot":
+        main = [(0.80, 0.81, 0.82), (0.86, 0.62, 0.14), (0.30, 0.52, 0.60), (0.72, 0.36, 0.14)][int(rng.integers(4))]
+    elif who.people == "borg":
+        main = [(0.16, 0.17, 0.20), (0.62, 0.60, 0.55), (0.24, 0.30, 0.38), (0.34, 0.14, 0.14)][int(rng.integers(4))]
     look, dark, steel = ("paint", main), ("composite", (0.10, 0.10, 0.11)), ("metal", (0.62, 0.63, 0.66))
-    glow = ("lit", (1.0, 0.28, 0.12) if rng.random() < 0.6 else (0.3, 0.85, 1.0), 3.0)
+    glow = ("lit", (1.0, 0.28, 0.12) if rng.random() < 0.6 and who.people == "engine" else (0.3, 0.85, 1.0), 3.0)
 
     def limb(a, b, ra, rb, bone, box=True):
         a, b = np.asarray(a, float), np.asarray(b, float)
@@ -1100,6 +1106,10 @@ def _engine(who):
     o = Solid()
     b = place(J[AT["head"]], size=k)
     o.tube([J[AT["neck"]] - (0, 0.06 * k, 0), J[AT["head"]] + (0, 0.05 * k, 0)], 0.03 * k, steel, 14)
+    if who.people == "borg":
+        who.fix(o, "head")
+        _kept(who, k, look, dark, steel, glow)
+        return
     if rng.random() < 0.5:
         o.box((0.16, 0.15, 0.20), look, 0.025, (0, 0.11, 0.0), (0.85, 0.8), matrix=b)
         o.box((0.125, 0.05, 0.02), dark, 0.006, (0, 0.115, 0.095), matrix=b)
@@ -1115,6 +1125,75 @@ def _engine(who):
     who.eyes = 1
 
 
+def _kept(who, k, look, dark, steel, glow):
+    """A borg's head: the face it had, cast in pale alloy, and plates round the back of it."""
+    who.jaw, who.brow, who.neck, who.lips = 1.0, 0.9, 0.9, 1.0
+    face, c = _face(who, k, "human")
+    m = face.mesh(who.step * (0.44 if who.detail > 0.6 else 0.7),
+                  keep=[(who.joints[AT["neck"]] - (0, 0.01 * k, 0), (0, 1, 0))], soft=0.03)
+    pale = np.array([(0.74, 0.74, 0.72), (0.66, 0.60, 0.50), (0.50, 0.53, 0.58)][int(who.rng.integers(3))])
+    who.add(m, ("paint", tuple(pale)), np.repeat(pale[None], len(m["pos"]), 0))
+    _eyes(who, c, k, (0.25, 0.85, 1.0), glow=2.0)
+    o, b = Solid(), place(c, size=k)
+    o.ball(1.0, look, (0, 0.034, -0.030), 18, 28, (0.086, 0.088, 0.094), matrix=b)
+    o.box((0.030, 0.012, 0.17), steel, 0.004, (0, 0.121, -0.022), (0.7, 0.9), matrix=b)
+    for a in (-1, 1):
+        o.lathe([(0.030, 0), (0.032, 0.008), (0.024, 0.016), (0, 0.016)], steel, 20,
+                b @ place((a * 0.078, 0.004, -0.018), roll=-90 * a))
+        o.box((0.006, 0.010, 0.050), glow, 0.002, (a * 0.087, 0.050, -0.030), matrix=b)
+        o.tube([(b @ (a * 0.05, -0.075, -0.03, 1))[:3], (b @ (a * 0.055, -0.13, -0.05, 1))[:3],
+                (b @ (a * 0.06, -0.20, -0.06, 1))[:3]], 0.009 * k, dark, 8)
+    who.fix(o, "head")
+
+
+def _chrome(who, torn=False):
+    """Machines in somebody: an arm, an eye and the side of a head. torn: it's a machine that wore them."""
+    J, k = who.joints, who.height / 1.8
+    steel, dark = ("metal", (0.60, 0.62, 0.66)), ("composite", (0.08, 0.08, 0.09))
+    glow = ("lit", (1.0, 0.16, 0.10) if torn else (0.35, 0.9, 1.0), 4.0 if torn else 2.6)
+    side = "r" if torn or who.seed % 2 else "l"
+    b = place(J[AT["head"]] + np.array([0.0, 0.110, 0.012]) * k, size=k)
+    o, e = Solid(), 1 if J[AT["arm." + side]][0] > 0 else -1
+    human = who.people.split("*")[0] in ("human", "patched")
+    if human:
+        o.lathe([(0.0, 0.0), (0.019, 0.0), (0.021, 0.006), (0.017, 0.014), (0.012, 0.014)], steel, 22,
+                b @ place((e * 0.032, 0.006, 0.084), pitch=90, yaw=e * 8))
+        o.disc(0.011 * k, glow, tuple((b @ (e * 0.0335, 0.006, 0.0995, 1))[:3]), (0, 0, 1), 18)
+        o.boxes([(e * 0.074, 0.020, 0.020), (e * 0.078, 0.042, -0.018), (e * 0.072, -0.030, 0.012)],
+                [(0.014, 0.030, 0.040), (0.014, 0.026, 0.050), (0.012, 0.020, 0.036)], steel, 0.003, matrix=b)
+        o.boxes([(e * 0.0855, 0.042, -0.018 + 0.014 * i) for i in (-1, 0, 1)], [(0.002, 0.016, 0.005)] * 3, glow,
+                0.0005, matrix=b)
+    who.fix(o, "head")
+    for s in ("l", "r") if torn else (side, ):
+        a, h, m = J[AT["fore." + s]], J[AT["hand." + s]], 1 if s == "l" else -1
+        g = who.grip[s]
+        o, v = Solid(), h - a
+        for r, x, y in ((0.034, 0.06, 0.50), (0.031, 0.54, 0.94)):  # (two sleeves, and what drives them between)
+            o.tube([a + v * x, a + v * y], [(r + 0.012) * k, (r + 0.006) * k], steel, 18)
+        o.tube([a + v * 0.48, a + v * 0.56], 0.043 * k, glow, 18)
+        o.ball(0.050 * k, dark, tuple(a), 10, 16)
+        who.fix(o, "fore." + s)
+        o, w = Solid(), g[:3, 2]
+        o.box((0.036, 0.078, 0.080), steel, 0.008, (0, 0, -0.045), (0.9, 0.9),
+              matrix=g @ np.diag([k * 1.25, k * 1.2, k * 1.2, 1]))
+        o.boxes([(m * -0.024, y, -0.045) for y in (-0.02, 0.0, 0.02)], [(0.004, 0.006, 0.05)] * 3, dark, 0.001,
+                matrix=g @ np.diag([k * 1.25, k * 1.2, k * 1.2, 1]))
+        o.tube([h - w * 0.01 * k, h + w * 0.02 * k], 0.034 * k, dark, 14)
+        who.fix(o, "hand." + s)
+    if torn:
+        c = J[AT["chest"]]
+        o = Solid()
+        o.box((0.10, 0.13, 0.03), dark, 0.006, tuple(c + np.array([0.05, 0.03, 0.128]) * k), matrix=None)
+        o.boxes([tuple(c + np.array([0.05, 0.03 + 0.03 * i, 0.146]) * k) for i in (-1, 0, 1)],
+                [(0.07 * k, 0.008 * k, 0.006 * k)] * 3, glow, 0.001)
+        who.fix(o, "chest")
+
+
+def made(people, make=""):
+    """What to call somebody who's been worked on, for make(): what they were born, and procibattle.robots' make."""
+    return make if make in MADE else f"{people}*{make}" if make in PARTS and "*" not in people else people
+
+
 _made = {}
 
 
@@ -1124,7 +1203,9 @@ ARMOUR = {  # power armour's plates, what's under and on them, and its lamps
     "aumbrel": ((0.88, 0.87, 0.82), (0.72, 0.56, 0.24), (0.35, 1.0, 0.95)),
     "grown": ((0.20, 0.34, 0.20), (0.42, 0.16, 0.36), (0.6, 1.0, 0.35)),
     "cut": ((0.42, 0.40, 0.72), (0.22, 0.24, 0.50), (0.85, 0.5, 1.0)),
-    "engine": ((0.26, 0.27, 0.29), (0.70, 0.10, 0.08), (1.0, 0.3, 0.15))
+    "engine": ((0.26, 0.27, 0.29), (0.70, 0.10, 0.08), (1.0, 0.3, 0.15)),
+    "robot": ((0.74, 0.75, 0.76), (0.86, 0.60, 0.12), (0.35, 0.85, 1.0)),
+    "borg": ((0.20, 0.21, 0.24), (0.55, 0.56, 0.60), (0.35, 0.85, 1.0))
 }
 
 
@@ -1251,17 +1332,20 @@ def _armour(who):
 
 def make(people="human", role="crew", seed=0, detail=1.0):
     """A Person (see the module doc); the same one each time for the same words."""
-    if people not in PEOPLES:
+    people, _, chrome = people.partition("*")
+    if people not in PEOPLES + MADE or chrome not in ("", *PARTS):
         raise ValueError(f"unknown people {people!r}: use one of {PEOPLES}")
     if role not in ROLES:
         raise ValueError(f"unknown role {role!r}: use one of {ROLES}")
-    key = people, role, seed, round(detail, 2)
+    key = people, chrome, role, seed, round(detail, 2)
     if key not in _made:
         who = Person(people, role, seed, detail)
         if people in ("human", "patched"):
             _human(who, people == "patched")
         else:
-            {"aumbrel": _aumbrel, "grown": _grown, "cut": _cut, "engine": _engine}[people](who)
+            {"aumbrel": _aumbrel, "grown": _grown, "cut": _cut}.get(people, _engine)(who)
+        if chrome and role not in ("armour", "suit"):
+            _chrome(who, chrome == "wolf")
         if role == "armour":
             _armour(who)
         _made[key] = who.done()

@@ -15,9 +15,9 @@ engineers bring shields up sooner and mend the hull under way; pursers get bette
 board others.
 """
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from . import deepspace as ds, prototypes
+from . import deepspace as ds, prototypes, robots
 from .names import Names
 
 # each job: what it's called, the wage at level 1 (each payday), and what it's for
@@ -69,10 +69,13 @@ class Hand:
     knack: float = 1.0  # how quickly they learn
     owed: int = 0  # paydays missed
     yours: bool = False  # they were in a ship of yours, and got out (procibattle.bailing)
+    make: str = ""  # or "robot", "cyborg", "borg" (procibattle.robots)
+    rogue: bool = False  # a robot that could turn on you: nothing tells you
+    mood: float = robots.MOOD  # how they feel about you, 0 to 1
 
     @property
     def wage(self):
-        return round(JOBS[self.job][1] * PAY[self.level - 1])
+        return round(JOBS[self.job][1] * PAY[self.level - 1] * robots.MAKES[self.make][2])
 
     @property
     def fee(self):
@@ -146,6 +149,7 @@ class Crews:
                 xp = RISE[level - 1] + (r.uniform(0, 0.8) * (RISE[level] - RISE[level - 1]) if level < TOP else 0)
                 out.append(Hand(-1 - i, names.word(), job, level, round(xp, 1), f["people"], r.randrange(1, 9),
                                 round(r.uniform(0.7, 1.4), 2)))
+            robots.among(self, p, out, random.Random(f"made-{self.seed}-{p.id}-{when}"))
         gone = self.you.more.get("hired", {}).get(p.id, [when])
         gone = set(gone[1:]) if gone[0] == when else ()
         return old + [h for h in pool[key] if h.id not in gone]
@@ -181,7 +185,7 @@ class Crews:
     def _sign(self, h, c):
         """Aboard, with a number of their own."""
         i, self.next = self.next, self.next + 1
-        c.crew.append(Hand(i, h.name, h.job, h.level, h.xp, h.people, h.seed, h.knack))
+        c.crew.append(replace(h, id=i, owed=0, yours=False))
         self.note("hire", h.job)
 
     def hire_many(self, job, n, c=None, level=1):
@@ -294,14 +298,19 @@ class Crews:
                 if due <= self.you.money:
                     self.you.money -= due
                     paid, h.owed = paid + due, 0
+                    h.mood = min(1.0, h.mood + robots.PAID)
                 else:
                     h.owed += 1
+                    h.mood = max(0.0, h.mood + robots.UNPAID)
                     short += 1
         for h in self._ashore():
             due = Hand(**h).wage
             if due <= self.you.money:
                 self.you.money -= due
                 paid += due
+                h["mood"] = min(1.0, h.get("mood", robots.MOOD) + robots.PAID)
+            else:
+                h["mood"] = max(0.0, h.get("mood", robots.MOOD) + robots.UNPAID)
         if short:
             self.say(f"There's no money for {short} of your crew's wages. They won't wait for ever.")
         elif paid:

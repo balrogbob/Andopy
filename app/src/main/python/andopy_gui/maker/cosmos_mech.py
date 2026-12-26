@@ -693,7 +693,7 @@ class Drivers:
                   if q["kind"] not in citycars.CARS else KIND[q["kind"]], 13 * k)
         rows = [("Armour", q["health"], GREEN if q["health"] > 0.35 else RED),
                 ("Power", L.capacitor, (230, 170, 255) if L.capacitor > 0.2 or self.t % 0.5 < 0.3 else RED),
-                ("You", L.f["health"] / 100, (120, 230, 170))]
+                ("You", *self.body_bars()[0][1:])]
         if q["who"] == "genome":
             rows[1] = ("Jets", L.capacitor, (255, 130, 190))
             if q["kind"] == "light":

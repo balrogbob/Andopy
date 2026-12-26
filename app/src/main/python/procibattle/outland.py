@@ -29,7 +29,7 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from . import citylife, citywork, cybercity
+from . import citylife, citywork, cybercity, cybernetics, robots
 from . import deepspace as ds
 from . import genome
 from . import landing as L
@@ -333,8 +333,10 @@ def buy_gun(u, gun):
 
 def eat(u, item):
     """A medkit, a meal or a filter: gives whether it did anything."""
-    f = foot(u)
-    what = {"medkit": ("health", 60.0, 100.0), "meal": ("health", 25.0, 100.0), "filter": ("suit", 0.6, 1.0)}[item]
+    f, well = foot(u), cybernetics.most(u)
+    what = {"medkit": ("health", 60.0, well), "meal": ("health", 25.0, well), "filter": ("suit", 0.6, 1.0)}[item]
+    if what[0] == "health" and cybernetics.trades(u):  # (there's nobody in there to feed)
+        return False
     if f[what[0]] >= what[2] * 0.97 or not spend(u, {item: 1}):
         return False
     f[what[0]] = min(what[2], f[what[0]] + what[1])
@@ -363,7 +365,8 @@ def species_of(u, system, body):
     return out
 
 
-class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fixers, citylife.Townsfolk):
+class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fixers, citylife.Townsfolk,
+              robots.Impostors):
     """See the module doc. at: where you stand: a town, or a direction from the planet's middle (its own axes)."""
 
     def __init__(self, u, body, at=None, ground=None, system=None):
@@ -716,8 +719,9 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             self._open_vault(s)
         if s.kind == "camp" and not gone:
             for _ in range(r.randrange(3, 7)):
-                self._mob("raider", self.put(s.d, *ring(4, 16)), r.randrange(1, 7), 70.0, site=s.key, name="Reaver",
-                          look=dict(people=r.choice(["patched", "patched", "human"]), role="guard", style="patched"))
+                self._chrome(self._mob(
+                    "raider", self.put(s.d, *ring(4, 16)), r.randrange(1, 7), 70.0, site=s.key, name="Reaver",
+                    look=dict(people=r.choice(["patched", "patched", "human"]), role="guard", style="patched")))
             odds = r.random()
             if odds < 0.45:  # (as often as not, nobody's in it)
                 who, kind = "reavers", "heavy" if odds < 0.07 else "tank" if odds < 0.2 else "light"
@@ -825,6 +829,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             ids.append(m.id)
             key = f"{p.id}/folk{i}"
             self.things[key] = Thing(key, "folk", m.p, m.name, None, m.seed, 2.6, dict(town=p.id, mob=m.id))
+        self._plant(p, ids)
         self._garrison(p, ids)
 
     # ------------------------------------------------------------------ time
@@ -875,7 +880,8 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         if self.mech is not None:
             self._go_mech(dt, move, run, jump)
             return
-        suit = mechs.ARMOUR if self.armoured else dict(run=1.0, jump=1.0, jet=1.0)
+        suit, b = mechs.ARMOUR if self.armoured else dict(run=1.0, jump=1.0, jet=1.0), cybernetics.body(self.u)
+        suit = dict(run=suit["run"] * b["run"], jump=suit["jump"] * b["jump"], jet=suit["jet"])
         self.up = unit(self.p)
         self.ahead = self._flat(self.ahead)
         x, z = move
@@ -1000,7 +1006,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
     def _wear(self, dt):
         f = self.f
         self.calm += dt
-        most = 60.0 + 35.0 * f["gear"].get("suit", 0)
+        most, b = cybernetics.shield(self.u), cybernetics.body(self.u)
         plate = f.get("armour")
         if plate and plate["on"]:
             hard = mechs.ARMOUR["suit"]
@@ -1009,18 +1015,22 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         else:
             hard = 1.0
         if self.calm > 4.0:
-            f["shield"] = min(most, f["shield"] + dt * most / 7.0)
+            f["shield"] = min(most, f["shield"] + dt * most / 7.0 * b["regen"])
         self.sheltered = self.in_shelter()
         if self.sheltered:
             f["suit"] = min(1.0, f["suit"] + dt / 12.0)
         else:
+            hard *= b["suit"]
             f["suit"] = max(0.0, f["suit"] - dt * hard * self.harsh() / (600.0 * (1 + 0.5 * f["gear"].get("suit", 0))))
-            if f["suit"] <= 0.0 and self.harsh() > 0:
+            if f["suit"] <= 0.0 and self.harsh() * hard > 0:
                 f["health"] -= dt * 2.5
                 if f["health"] <= 0:
                     self._die("the weather")
-        if self.calm > 12.0 and f["health"] < 40.0:
-            f["health"] = min(40.0, f["health"] + dt * 1.2)
+        well = 40.0 if b["heal"] <= 1 else cybernetics.most(self.u) * min(1.0, 0.3 + 0.35 * b["heal"])
+        if self.calm > 12.0 and f["health"] < well:
+            f["health"] = min(well, f["health"] + dt * 1.2 * b["heal"])
+        if low := cybernetics.run(self.u, dt, self.sheltered):
+            self.events.append(("power", low))
 
     def in_shelter(self):
         if self.cave is not None:
@@ -1057,6 +1067,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             self._hurt_mech(n, by)
             return
         self.calm = 0.0
+        n = n * cybernetics.body(self.u)["fall"] if by == "fall" else cybernetics.soak(self.u, n, self.rng)
         plate = f.get("armour")
         if plate and plate["on"] and plate["plate"] > 0:
             t = min(n * 0.8, plate["plate"] * mechs.ARMOUR["plate"])
@@ -1068,7 +1079,9 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             n -= t
         f["health"] -= n
         self.events.append(("hurt", by, n))
-        if f["health"] <= 0:
+        if f["health"] <= 0 and cybernetics.spared(self.u):
+            self.events.append(("spared", ))
+        elif f["health"] <= 0:
             self._die(by)
 
     def _die(self, by):
@@ -1119,7 +1132,8 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
 
     # ------------------------------------------------------------------ what you do
     def _act(self, dt, fire, dig, scan):
-        f, u, gear = self.f, self.u, self.f["gear"]
+        f, u, gear, b = self.f, self.u, self.f["gear"], cybernetics.body(self.u)
+        cut = (1 + 0.5 * gear.get("cutter", 0)) * b["hurt"]
         self.wait -= dt
         self.beam = None
         eye, aim = self.eye(), self.aim()
@@ -1137,14 +1151,14 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
                 if m.mode == "down" or m.kind == "folk" or m.pet:
                     continue
                 if size(v) < 3.2 + m.size * 0.4 and dot(unit(v), aim) > 0.8:
-                    self.strike(m, 34 * dt * (1 + 0.5 * gear.get("cutter", 0)))
+                    self.strike(m, 34 * dt * cut)
                     self.beam = m.p
                     best = None
                     break
             into = self._dig_at(eye, aim) if best is None and self.beam is None else None
             if into is not None:
                 self.beam = into
-                self.dig_t += dt * 2.0 * (1 + 0.5 * gear.get("cutter", 0))
+                self.dig_t += dt * 2.0 * cut
                 if self.dig_t >= 1.0:
                     self.dig_t = 0.0
                     if self.delve(into):
@@ -1152,7 +1166,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             if best is not None:
                 n = best[1]
                 self.beam = add(n.p, self.up, 0.7)
-                self.dig_t += dt * 2.2 * (1 + 0.5 * gear.get("cutter", 0))
+                self.dig_t += dt * 2.2 * cut
                 if self.dig_t >= 1.0:
                     k = min(n.left, 2)
                     self.dig_t = 0.0
@@ -1170,15 +1184,15 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
                 self.wait = 0.4
                 self.events.append(("empty", ))
             else:
-                self.wait = 1.0 / rate
+                self.wait = 1.0 / (rate * b["rate"])
                 spend(u, {"cell": cells})
                 self._startle_city()
-                hurt *= (1 + 0.25 * gear.get("gun", 0)) * (mechs.ARMOUR["gun"] if self.armoured else 1.0)
+                hurt *= (1 + 0.25 * gear.get("gun", 0)) * (mechs.ARMOUR["gun"] if self.armoured else 1.0) * b["hurt"]
                 for _ in range(pellets):
                     r = self.rng
                     way = unit(
                         add(aim, (r.gauss(0, 1), r.gauss(0, 1), r.gauss(0, 1)),
-                            spread * (1.6 if self.speed > 4 else 1.0)))
+                            spread * b["spread"] * (1.6 if self.speed > 4 else 1.0)))
                     if f["gun"] == "thumper":  # (it's thrown, and bursts)
                         a = add(eye, way, 0.8)
                         self.shells.append(mechs.Shell(a, mul(way, 75.0), "cannon", hurt, BURST, "you", 0, 4.0,
@@ -1329,6 +1343,10 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             if r.random() < 0.18 or m.kind == "warden":
                 self._get("circuit", 1)
             self._city_fell(m)
+            if m.look.get("make"):
+                q = u.wolf_stopped(u.places.get(m.site)) if m.kind == "wolf" else cybernetics.salvage(
+                    u, f"{self.key}-{m.id}-{u.time:.0f}")
+                self.events.append(("part", q))
             if m.kind == "raider":
                 u.you.money += 60
                 u.note("raider", self.key)
@@ -1665,7 +1683,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             m.t -= dt
             m.wait -= dt
             {"beast": self._be_beast, "folk": self._be_folk, "mech": self._be_mech, "ganger": self._be_ganger,
-             "police": self._be_police}.get(m.kind, self._be_foe)(m, dt, d)
+             "police": self._be_police, "wolf": self._be_wolf}.get(m.kind, self._be_foe)(m, dt, d)
         # nobody stands in anybody
         near = [m for m in self.mobs.values() if m.mode != "down" and
                 math.dist(m.p, self.p) < (300 if m.kind == "mech" else 40)]
@@ -1814,8 +1832,10 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             miss = add(b, (r.uniform(-1, 1), r.uniform(-1, 1), r.uniform(-1, 1)), 1.6)
             self.events.append(("shot", a, b if hit else miss, m.kind, -1 if hit else 0))
             self._face_you(m, 1.0)
+            made = m.look.get("make")
+            m.wait *= 0.5 if made else 1.0
             if hit:
-                self.hurt(5.0 if m.kind != "warden" else 15.0, m.name)
+                self.hurt((1.8 if made else 1.0) * 5.0 if m.kind != "warden" else 15.0, m.name)
 
     def hidden(self, a, b):
         """Whether the ground (or your base's walls) is in the way from a to b."""
@@ -1839,6 +1859,8 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         return self.walls is not None and any(self.walls(add(a, sub(b, a), i / 16), 0.1) for i in range(1, 16))
 
     def _be_folk(self, m, dt, d):
+        if "wolf" in m.look and self._wolf_waits(m, dt, d):
+            return
         (self._be_citizen if m.look.get("street") else self._stroll)(m, dt, d)
 
     def _stroll(self, m, dt, d):
@@ -2063,7 +2085,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
     def sleep(self, thing=None):
         """In a bed: you're well again, and wake here if anything happens. The game passes the time."""
         f = self.f
-        f["health"], f["suit"] = 100.0, 1.0
+        f["health"], f["suit"] = f["health"] if cybernetics.trades(self.u) else cybernetics.most(self.u), 1.0
         f["bed"] = [self.system, self.body, *self.up]
         self.u.note("sleep", self.key)
 
@@ -2270,6 +2292,7 @@ class Folk:
     speed: float = 0.0
     stays: bool = True
     hand: int = 0  # one of your own crew (procibattle.crew.Hand)
+    make: str = ""  # and what they're made of (procibattle.robots)
 
 
 class Deck:
@@ -2346,7 +2369,7 @@ class Deck:
             else:
                 break
             self.folk.append(Folk(h.name, role, h.people, h.seed, tuple(at), yaw, clip, self.inn.floor(*at) or 0.0,
-                                  stays=stays, t=r.uniform(3, 20), hand=h.id))
+                                  stays=stays, t=r.uniform(3, 20), hand=h.id, make=h.make))
 
     def _door(self):
         for name in ("out", "bay", "hall"):
@@ -2476,6 +2499,8 @@ CHAT = {
 def chat(u, who, faction, rng=random):
     """Something somebody says: about themselves, a price, a war or the news."""
     k, here = rng.random(), u.systems[u.you.system]
+    if rng.random() < 0.03 and (told := u.alley_clue(rng)):
+        return f"You didn't hear it from me. {told}."
     if rng.random() < 0.05 and (told := u.genome_clue(rng, 3)):  # (what's exact is on the stones)
         return f"You'll laugh. {told}."
     if k < 0.25 and (wars := [f for f in FACTIONS if f not in (faction, "you") and u.at_war(faction, f)]):

@@ -11375,6 +11375,135 @@ def test_endless_sea_cyber_city():
         check(f"endless sea: city {name} drawn", a.std() > 6.0, a.std())
 
 
+def test_endless_sea_cybernetics():
+    """Upon the Endless Sea: a back alley surgeon, a full conversion, a robot gone wrong, and one that isn't a person."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import crew, cybernetics, outland, universe
+        game = g["game"]
+        did = []
+        was, game.did = game.did, lambda what, n=None: (did.append(what), was(what, n))
+        yield
+        u = universe.Universe(3)
+        for q in u.systems:
+            q.danger = 0
+        settings = cybernetics.settings(u)
+        settings["impostor"] = 0.0
+        p = next(q for q in u.places.values() if u.surgeon(q) == "alley")
+        u.you.money, u.you.system, u.ship.system, u.you.place, u.ship.place = 5e6, p.system, p.system, p.id, p.id
+        u.ship.kind = "frigate"
+        u.ship.crew += [crew.Hand(500 + i, f"Mara {i}", "marine", 2, make=("robot", "cyborg", "borg")[i % 3], seed=i)
+                        for i in range(6)]
+        yield from _set_out(g, "pilot", u)
+        yield from _made(game)
+        seen["hidden"] = "Body" not in [n for n, _ in game._cyber_pages()]
+        while game._out() is False:
+            yield
+        for _ in range(4):
+            yield
+        d = game.deck
+        t = d.doctor
+        d.at = t.at[0] + 0.9, t.at[1] + 0.9
+        d.yaw = math.atan2(t.at[0] - d.at[0], t.at[1] - d.at[1])
+        game._use_inside(t)
+        yield
+        seen["page"] = game.state, [n for n, _ in game._cyber_pages()], "alley" in did
+        yield from _made(game)
+        yield "cyber_page"
+        for part in list(u.implants(p))[:3]:
+            game._fitted(u.implant(p, part), part["name"])
+        seen["fitted"] = len(cybernetics.augments(u)) > 1, "augment" in did
+        plain = game.body_bars()
+        assert u.convert(p)
+        seen["borg"] = game.looks()["people"], [b[0] for b in plain], [b[0] for b in game.body_bars()]
+        f = outland.foot(u)
+        f["health"] = 100.0
+        u.you.pack["metal"] = 2
+        seen["mend"] = game.heal(), f["health"]
+        game.shut()
+        game.view = "chase"
+        yield from _made(game)
+        yield "cyber_borg"
+        game.view = "eyes"
+        # somebody on the deck who isn't
+        settings["impostor"], settings["loiter"] = 1.0, 0.0
+        u.impostor = lambda q: q is p
+        game._out()
+        for _ in range(200):
+            yield
+            if game.mode == "raid":
+                break
+        d = game.deck
+        seen["loose"] = game.mode, game.sc.rampage, d.wolf.hits, game.committed
+        d.at, d.yaw = d.at, d._towards(d.at, d.wolf.at)
+        yield from _made(game)
+        yield "cyber_unmasked"
+        while d.wolf.down < 0:
+            d._hit(d.wolf, True)
+        for _ in range(6):
+            yield
+        seen["stopped"] = game.mode, game.sc.rampage, "impostor" in did, len(cybernetics.spares(u))
+        del u.impostor
+        # one of the crew
+        assert game._leave() is not False
+        for _ in range(4):
+            yield
+        yield from _made(game)
+        h = next(h for h in u.ship.crew if h.make == "robot")
+        h.rogue = True
+        for _ in range(900):
+            game._aboard()
+            if game.mode == "aboard":
+                break
+            yield
+        assert u.snap(u.ship, h)
+        yield
+        game.open("Crew")
+        yield
+        yield "cyber_crew"
+        game.shut()
+        seen["hunt"] = game.hunt(), game.mode, game.deck.wolf.name == h.name
+        for _ in range(4):
+            outland.foot(u)["health"] = 100.0
+            yield
+        yield from _made(game)
+        yield "cyber_hunt"
+        d = game.deck
+        while d.wolf.down < 0:
+            d._hit(d.wolf, True)
+        for _ in range(6):
+            yield
+        seen["over"] = game.mode, u.mutiny, h in u.ship.crew, "rogue" in did
+        # and lost to one
+        h = next(h for h in u.ship.crew if h.make == "robot")
+        h.rogue = True
+        u.snap(u.ship, h)
+        assert game.hunt()
+        f["health"], f["shield"] = 1.0, 0.0
+        for _ in range(40):
+            if game.deck.over:
+                break
+            game.deck.hurt(500.0, h.name)
+        for _ in range(4):
+            yield
+        seen["woke"] = game.state, game.mode, u.mutiny, f["health"] > 50
+
+    _pictures("upon_the_endless_sea.py", play, "endless_sea", 6000, size=(640, 360))
+    check("endless sea: a surgeon you have to find", seen["hidden"] and seen["page"] == ("menu", ["Body"], True), seen)
+    check("endless sea: parts fitted", seen["fitted"] == (True, True), seen)
+    check("endless sea: a full conversion runs on energy", seen["borg"] == (
+        "borg", ["Health", "Shield"], ["Health", "Shield", "Energy"]) and seen["mend"] == (True, 135.0), seen)
+    check("endless sea: something that isn't a person", seen["loose"] == ("raid", "impostor", 20, True) and
+          seen["stopped"][:3] == ("deck", "", True) and seen["stopped"][3] > 0, seen)
+    check("endless sea: a robot of yours hunted down", seen["hunt"] == (True, "raid", True) and
+          seen["over"] == ("aboard", None, False, True), seen)
+    check("endless sea: losing to one costs a while in bed", seen["woke"] == ("read", "aboard", None, True), seen)
+    for name in ("page", "borg", "unmasked", "crew", "hunt"):
+        a = pngio.read_png(_endless_sea(f"cyber_{name}"))[:, :, :3].astype(float)
+        check(f"endless sea: cyber {name} drawn", a.std() > 6.0, a.std())
+
+
 def test_endless_sea_base_of_a_colossus():
     """Upon the Endless Sea: a colossus that fell is made into a base, which builds, and has docks for your ships."""
     seen = {}

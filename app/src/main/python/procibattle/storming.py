@@ -31,8 +31,10 @@ from dataclasses import dataclass, field
 
 from . import boarding, deepspace as ds
 from .names import Names
+from . import cybernetics
 from .deepspace import add, mul, size, sub, unit
 from .outland import GUNS, Deck, Folk, foot, spend
+from .robots import chromed, kind_of, strength
 
 ZERO = (0.0, 0.0, 0.0)
 FOE = -0.35  # universe's: under this they shoot at you
@@ -52,6 +54,7 @@ SEE, NEAR = 36.0, 13.0  # metres
 BLOW = (13.0, 2.0)  # what one of their hits does to you, and more for each level
 INSIDE = -0.5  # what a station's people think of being boarded by a guest
 CHIEF = 5, 9  # the level of whoever commands a station, and the hits they take
+QUICK = {"robot": 0.75, "cyborg": 0.5, "borg": 0.35, "wolf": 0.3}  # how soon they shoot again
 CELLS, LEFT = 90, 14  # what the marines see you have, and what's to be picked up from whoever's down
 
 
@@ -73,10 +76,12 @@ class Fighter(Folk):
     left: int = 0  # cells to be had from it
     chief: bool = False  # it commands: when it falls, that's that
     goal: tuple = field(default=())
+    meek: bool = False  # it's nobody's soldier: it keeps out of the way
 
 
 class Melee(Deck):
     """The fight aboard. It's a Deck: .folk (Fighters), .at, .yaw, .pitch, .walk()."""
+    yields = True  # the last of them give up
 
     def __init__(self, scene, raid, inn, faction="league", people=None, at=None, shut=None, chief=""):
         """at: where you come in (a pod's door, otherwise); shut(at): whether something stands there that isn't the
@@ -106,7 +111,7 @@ class Melee(Deck):
                                    chief=True, left=LEFT)
             for _ in range(min(2, len(self.theirs) - 1)):
                 n = self.theirs.pop()
-                self._add("theirs", n, n, self._spot_by(self.chief.at, 4.0), role="guard", holds=True, left=LEFT)
+                self._their(n, self._spot_by(self.chief.at, 4.0), role="guard", holds=True, left=LEFT)
         self._fill()
         f = foot(self.u)
         f["health"] = max(f["health"], 60.0)
@@ -239,7 +244,7 @@ class Melee(Deck):
     def _yours(self, e):
         _, h, hits = e
         return self._add("yours", h.level, hits, self._spot_by(self.door, 3.0), name=h.name, people=h.people,
-                         seed=h.seed, hand=h.id, entry=e)
+                         seed=h.seed, hand=h.id, entry=e, make=h.make)
 
     def _their_spot(self):
         """Somewhere they could come from: not under your eyes."""
@@ -272,8 +277,12 @@ class Melee(Deck):
             self.come = COME
             n = self.theirs.pop()
             role = self.rng.choice(("guard", "guard", "crew", "engineer", "officer"))
-            self._add("theirs", n, n, self._their_spot(), role=role, holds=self.rng.random() < 0.45,
-                      left=LEFT if self.rng.random() < 0.7 else 0)
+            self._their(n, self._their_spot(), role=role, holds=self.rng.random() < 0.45,
+                        left=LEFT if self.rng.random() < 0.7 else 0)
+
+    def _their(self, n, at, **more):
+        """One of theirs who can take so many hits: past what people can, there's something in them."""
+        return self._add("theirs", min(n, 5), n, at, make=kind_of(n), **more)
 
     def up(self, side):
         return [f for f in self.folk if f.side == side and f.down < 0 and not f.given]
@@ -321,7 +330,8 @@ class Melee(Deck):
             return False
         f, r = foot(self.u), self.rng
         hurt, rate, far, spread, cells, pellets, _ = GUNS[f["gun"]]
-        self.wait = 1.0 / rate
+        b = cybernetics.body(self.u)
+        self.wait = 1.0 / (rate * b["rate"])
         if self.u.you.pack.get("cell", 0) < cells:
             self.wait = 0.5
             self.events.append(("empty", ))
@@ -334,12 +344,12 @@ class Melee(Deck):
         for _ in range(pellets):
             way = self.aim()
             if spread:
-                way = unit(add(way, [r.gauss(0, spread) for _ in range(3)]))
+                way = unit(add(way, [r.gauss(0, spread * b["spread"]) for _ in range(3)]))
             t, who = self._ray(a, way, far)
             self.events.append(("shot", a, add(a, way, t), "you", who.id if who else 0))
             if who is not None:
                 met = who.id
-                who.wound += hurt * (1 + 0.25 * f["gear"].get("gun", 0))
+                who.wound += hurt * (1 + 0.25 * f["gear"].get("gun", 0)) * b["hurt"]
                 while who.wound >= LIFE and who.down < 0:
                     who.wound -= LIFE
                     self._hit(who, True)
@@ -353,11 +363,14 @@ class Melee(Deck):
         if self.over or n <= 0:
             return
         self.calm = 0.0
+        n = cybernetics.soak(self.u, n, self.rng)
         t = min(n, f["shield"])
         f["shield"] -= t
         f["health"] -= n - t
         self.events.append(("hurt", by, n - t))
-        if f["health"] <= 0:
+        if f["health"] <= 0 and cybernetics.spared(self.u):
+            self.events.append(("spared", ))
+        elif f["health"] <= 0:
             f["health"] = 0.0
             self.over = "lost"
             self.events.append(("slain", by))
@@ -371,6 +384,8 @@ class Melee(Deck):
             return
         f.down, f.clip, f.path, f.speed = 0.0, "down", [], 0.0
         self.events.append(("fell", f.id, f.side, f.name, yours))
+        if yours and f.make in ("cyborg", "borg"):
+            self.events.append(("part", cybernetics.salvage(self.u, f"{self.raid.id}-{self.raid.name}-{f.id}")))
         if f.entry is not None:
             self._gone(f.entry)
         if f.chief:  # there's nobody left to tell them to go on
@@ -395,7 +410,7 @@ class Melee(Deck):
         self.elsewhere += dt
         if self.elsewhere >= boarding.ROUND:
             self.elsewhere = 0.0
-            a, b = sum(e[1].level for e in self.rest), sum(self.theirs) + boarding.HOME
+            a, b = sum(strength(e[1]) for e in self.rest), sum(self.theirs) + boarding.HOME
             if self.rng.random() < a / (a + b):
                 self.theirs[0] -= 1
                 if self.theirs[0] <= 0:
@@ -414,9 +429,10 @@ class Melee(Deck):
         self.t += dt
         self.calm += dt
         g = foot(self.u)
-        most = 60.0 + 35.0 * g["gear"].get("suit", 0)
-        if self.calm > 5.0:
-            g["shield"] = min(most, g["shield"] + dt * 12.0)
+        most, b = cybernetics.shield(self.u), cybernetics.body(self.u)
+        g["shield"] = min(most, g["shield"] + dt * 12.0 * b["regen"] * (self.calm > 5.0))
+        if low := cybernetics.run(self.u, dt):
+            self.events.append(("power", low))
         self.looked = 0
         for f in self.folk:
             if f.down >= 0:
@@ -437,7 +453,8 @@ class Melee(Deck):
         self._fill()
         left, mine = self.theirs_left, self.yours_left + 1
         self.raid.foes = [f.hits for f in self.up("theirs")] + self.theirs
-        if left and not self.theirs and left <= max(1, self.raid.was[1] // 8) and mine >= left * 3 and self.t > 20:
+        few = left <= max(1, self.raid.was[1] // 8) and mine >= left * 3
+        if left and self.yields and not self.theirs and few and self.t > 20:
             for f in self.up("theirs"):  # there's no more to be won
                 f.given, f.clip, f.speed, f.path = True, "idle", 0.0, []
             self.events.append(("yield", left))
@@ -468,7 +485,9 @@ class Melee(Deck):
                     break
             if f.foe < 0:
                 self._whither(f, foes)
-        if f.foe >= 0:
+        if f.meek:
+            self._cowers(f, dt)
+        elif f.foe >= 0:
             foe = next((o for o in self.folk if o.id == f.foe and o.down < 0 and not o.given), None) if f.foe else self
             if foe is None:
                 f.foe, f.think = -1, 0.0
@@ -476,19 +495,31 @@ class Melee(Deck):
             d = math.dist(f.at, foe.at)
             f.yaw += math.remainder(self._towards(f.at, foe.at) - f.yaw, 2 * math.pi) * min(1.0, dt * 9)
             if d > NEAR and f.cool > 0.7:  # nearer, between shots
-                self._go(f, foe.at, 2.6, dt, turn=False)
+                self._go(f, foe.at, 2.6 * (1.5 if f.make else 1.0), dt, turn=False)
             else:
                 f.speed, f.clip = 0.0, "aim"
             if f.cool <= 0:
-                f.cool = SHOTS * r.uniform(0.7, 1.3)
+                f.cool = SHOTS * r.uniform(0.7, 1.3) * QUICK.get(f.make, 1.0)
                 self._fires(f, foe, d)
         elif f.path:
             to = f.path[0]
-            self._go(f, to, 3.6, dt)
+            self._go(f, to, 3.6 * (1.4 if f.make else 1.0), dt)
             if f.path and math.dist(f.at, to) < 0.35:
                 f.path.pop(0)
         else:
             f.speed, f.clip = 0.0, "idle"
+
+    def _cowers(self, f, dt):
+        """Somebody who isn't a soldier: away from it, or down on the floor."""
+        if f.foe >= 0 and not f.path and self.looked < 2:
+            self.looked += 1
+            f.path = self.path(f.at, self._their_spot())
+        if f.path:
+            self._go(f, f.path[0], 3.8, dt)
+            if f.path and math.dist(f.at, f.path[0]) < 0.35:
+                f.path.pop(0)
+        else:
+            f.speed, f.clip = 0.0, "sit"
 
     def _whither(self, f, foes):
         """Nobody in sight: where it goes."""
@@ -579,7 +610,7 @@ class Stormers:
     def go_along(self, m=None):
         """You go over with the marines: at the controls of a pod. Gives the Raid, or None (see boardable)."""
         m = m or self.movers.get(self.target)
-        u, old, s = self.u, self.u.ship, self.ship
+        old, s = self.u.ship, self.ship
         if self.docked or self.podded or s.stride > 2000 or self.boardable(m) != "":
             return None
         r = self.board(m)
@@ -587,6 +618,39 @@ class Stormers:
         own = [e for e in r.men if e[0] is old] or r.men
         r.mine = [e[1] for e in own[:WITH]]
         r.pods = r.pods[:math.ceil((len(r.men) - len(r.mine)) / boarding.SEATS)]
+        return self._in_a_pod(r, m)
+
+    def may_join(self):
+        """Whether you could go after your marines, who are at it without you."""
+        r = self.raid
+        return r is not None and not r.you and not r.joining and r.state in ("breach", "fight") and not (
+            self.docked or self.podded or self.suited or self.ship.stride > 2000) and r.id in self.movers and \
+            size(self.movers[r.id].last) < boarding.REACH * 3 + self.movers[r.id].long
+
+    def join_raid(self):
+        """You go over to them, in a pod: the fight goes on till you're there. Gives the Raid, or None (may_join)."""
+        if not self.may_join():
+            return None
+        self.raid.joining = True
+        return self._in_a_pod(self.raid, self.movers[self.raid.id])
+
+    def _arrives(self, r, m):
+        """You're nearly with them: whether you're in."""
+        if not self.podded:
+            r.joining = False
+        elif self.clamped is None:
+            if self._holds_on(m):
+                self._get_hold(m)
+        elif r.state == "fight":
+            r.you, r.joining, r.mine = True, False, []
+            self.say(r.lead, "Good to see you, Captain. Mind your head.")
+            self.events.append(("storm", m.id))
+            return True
+        return False
+
+    def _in_a_pod(self, r, m):
+        """Out of your ship, and off to a mover."""
+        u, old, s = self.u, self.u.ship, self.ship
         was = s.at, s.q, s.vel
         new = u._craft(POD, old.style, "Boarding pod", lent=True, paint=old.paint)
         self.ours, self.prize = old.id, 0
@@ -612,7 +676,7 @@ class Stormers:
     def _meets(self, o):
         """Whether your pod's meant to touch this (a Mover or a Place), and slowly enough."""
         r = self.raid
-        m = self.movers.get(r.id) if self.podded and r is not None and r.you else None
+        m = self.movers.get(r.id) if self.podded and r is not None and (r.you or r.joining) else None
         if m is None or o is not m and m.fort != o.id:
             return False
         return size(sub(self.ship.vel, m.ship.vel)) <= GENTLE
@@ -672,9 +736,10 @@ class Stormers:
             return None
         u, r = self.u, self.rng
         c, p = u.ship, u.places[self.docked]
-        men = [[c, h, h.level] for h in sorted((h for h in c.crew if h.job == "marine"), key=lambda h: -h.level)]
+        men = [[c, h, strength(h)] for h in sorted((h for h in c.crew if h.job == "marine"),
+                                                   key=lambda h: -strength(h))]
         n = max(6, round(boarding.GARRISON[p.kind] * r.uniform(0.45, 0.8)))
-        foes = r.choices((1, 2, 3, 4, 5), boarding.TOUGH.get(p.owner, boarding.USUAL), k=n)
+        foes = chromed(u, r.choices((1, 2, 3, 4, 5), boarding.TOUGH.get(p.owner, boarding.USUAL), k=n), r)
         self.raid = boarding.Raid(-1, p.name, men, foes, men[0][1].name, "fight", was=(len(men), n + 1), you=True,
                                   mine=[e[1] for e in men[:WITH]])
         self.stormed, owner = p.id, p.owner
@@ -746,7 +811,7 @@ class Stormers:
         if not self.podded:
             return None
         won = self.storm is not None and self.storm.over == "won"
-        if self.raid is not None and self.raid.you:
+        if self.raid is not None and (self.raid.you or self.raid.joining and not self.craft_waits()):
             self.recall_marines("Falling back. Everybody out." if self.storm is not None else "Standing down, then.")
         self.storm = None
         return self._into(self.ours) or won and self._into(self.prize) or self._adrift_in_pod()
@@ -783,6 +848,8 @@ class Stormers:
     def _pod_lost(self):
         """The pod's gone, and those in the back with it."""
         r, self.clamped = self.raid, None
+        if r is not None:
+            r.joining = False
         if r is None or not r.you:
             return
         for e in [e for e in r.men if e[1] in r.mine]:

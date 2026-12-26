@@ -30,6 +30,7 @@ from andopy_gui.maker.cosmos_work import Racks
 from procibattle import deepspace as ds
 from procibattle import citycars, cybercity
 from procibattle import arcology, bailing, colossus, genomeships, holdings, outland, skirmish, space, underground
+from procibattle.hifi import people
 from procibattle.hifi.geo import place, pointing
 from procibattle.deepspace import spec_of
 from procibattle.universe import FACTIONS, STAR_COLOURS
@@ -191,7 +192,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, cosmos_arc.Arcology)
             if cosmos_arc.ours(here):
                 keys += cosmos_arc.keys_of(here, game.arc_level)
         if game.deck is not None and game.mode == "deck":
-            keys += [("person", f.people, f.role, f.seed % 9, 0.2) for f in game.deck.folk]
+            keys += [("person", people.made(f.people, f.make), f.role, f.seed % 9, 0.2) for f in game.deck.folk]
         if game.mode == "foot" or here is not None and here.kind == "town":
             keys += self._town_keys(game)
         return list(dict.fromkeys(keys))
@@ -206,8 +207,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, cosmos_arc.Arcology)
                     keys += self._city_keys(land, p)
             elif math.dist(p.way, land.up) * land.R < 1500:
                 keys += [("house", b.kind, p.looks, b.seed, 1.0) for b in land.layout(p).places]
-        keys += [("person", m.look["people"], m.look["role"], m.seed % 9, 0.2) for m in land.mobs.values()
-                 if m.look and "people" in m.look]
+        keys += [("person", people.made(m.look["people"], m.look.get("make", "")), m.look["role"], m.seed % 9, 0.2)
+                 for m in land.mobs.values() if m.look and "people" in m.look]
         keys += [("mech", m.look["mech"], m.look["who"], 1, 0.2) for m in land.mobs.values()
                  if m.kind == "mech" and m.look["mech"] not in citycars.CARS]
         if land.mech is not None and land.mech["kind"] in citycars.CARS:
@@ -1319,7 +1320,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, cosmos_arc.Arcology)
 
     # ------------------------------------------------------------------ people and creatures
     def person(self, who, M, clip, t, far, speed=None, look=(0.0, 0.0), tool=None, phase=0.0, burn=None, mine=False):
-        m = self.store.person(who["people"], who["role"], who.get("seed", 1), 1.0 if mine else self.much(1.8, far))
+        kind = people.made(who["people"], who.get("make", ""))
+        m = self.store.person(kind, who["role"], who.get("seed", 1), 1.0 if mine else self.much(1.8, far))
         if m is None or "body" not in m.things:
             return None
         pose = m.made.pose(clip, t, speed=speed, look=look, phase=phase)
@@ -1354,7 +1356,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, cosmos_arc.Arcology)
             M[:3, :3] *= 1.15
         clip = "down" if m.mode == "down" else m.clip
         self.person(look, M, clip, m.down if clip == "down" else self.time + m.seed, far, m.speed or None,
-                    tool="rifle" if m.kind in ("raider", "warden") or m.kind in (
+                    tool="rifle" if m.kind in ("raider", "warden", "wolf") or m.kind in (
                         "ganger", "police") and m.mode in ("fight", "down") else None, burn=burn)
 
     def _you(self, game, land, stand):
@@ -1470,8 +1472,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, cosmos_arc.Arcology)
             if game.mode == "raid":
                 tool = None if f.given or f.down >= 0 else "rifle"
                 t = f.down if f.down >= 0 else self.time + f.id * 1.7
-            self.person(dict(people=f.people, role=f.role, seed=f.seed), B @ turn_y(f.yaw, (f.at[0], f.y, f.at[1])),
-                        clip, t, far, f.speed or None, look, tool)
+            who = dict(people=f.people, role=f.role, seed=f.seed, make=f.make)
+            self.person(who, B @ turn_y(f.yaw, (f.at[0], f.y, f.at[1])), clip, t, far, f.speed or None, look, tool)
         self._arc_home(game, B, eye)
         if game.house:
             self._city_home(game, B)

@@ -78,6 +78,12 @@ BADGES = awards.Awards("saltstar_meridian", [
     awards.Award("friend", "Somebody to Call", "See one of a city's people through their whole story",
                  icon="favourite"),
     awards.Award("shop", "Allow Twelve Hours", "Have something large sent on to a port", icon="quest"),
+    awards.Award("augment", "Improvements", "Have something put in you that you weren't born with", icon="torch"),
+    awards.Award("chromed", "Eight for Eight", "Fill every place there is for a cybernetic part", icon="luck"),
+    awards.Award("borg", "All but the Brain", "Go through with a full conversion", icon="shield"),
+    awards.Award("alley", "No Sign, No Questions", "Find a station's back alley surgeon", icon="quest", secret=True),
+    awards.Award("rogue", "Industrial Relations", "Stop a robot of your own that's turned on you", icon="sword"),
+    awards.Award("impostor", "Nobody We Know", "Stop something that only looked like a person", icon="sword", secret=True),
     awards.Award("work", "Industry", "Own a factory", icon="torch"),
     awards.Award("money", "A Million", "Have a million credits", icon="gold", goal=1000000),
     awards.Award("tale", "The Meridian", "Open the old road", icon="trophy", secret=True)

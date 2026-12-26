@@ -14,7 +14,7 @@ import math
 import random
 from dataclasses import asdict, dataclass
 
-from . import crew, deepspace as ds, genome, genomeships, prototypes
+from . import crew, cybernetics, deepspace as ds, genome, genomeships, prototypes
 from .deepspace import add, mul, size, unit
 
 AIR = 600.0  # seconds, in a suit
@@ -385,7 +385,7 @@ class Bails:
             if m.empty <= 0.01 or size(m.last) > 9e4:
                 self.movers.pop(m.id)
                 self.target = None if self.target == m.id else self.target
-        if self.suited:
+        if self.suited and not cybernetics.airless(self.u):
             was = self.air
             self.u.you.more["air"] = now = was - dt
             for t in (300, 120, 30):

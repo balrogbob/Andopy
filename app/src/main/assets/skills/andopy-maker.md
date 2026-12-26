@@ -974,6 +974,14 @@ somewhere) and `land.city.c` is its plan (`.doors`, `.cells`). `game.door` is th
 `land.talk_to("doctor")` are the people with stories, `game.u.rent_home(game.u.lodging(p, door, level))` gives them a
 home, `game.u.purchase(("fit", "engine"), p)` buys as a shop does and `game.u.parcels` is what's been sent on.
 
+Cybernetics (`procibattle.cybernetics`, `robots`, `automata`): `cybernetics.augments(game.u)` is what's in the player,
+`cybernetics.salvage(game.u, "a seed")` gives them a part and `game.u.implant(p, part)` has a surgeon fit it;
+`game.u.surgeon(p)` is `"clinic"`, `"alley"` or `""`, and `game.u.convert(p)` makes a full conversion borg of them. A crew
+hand's `make` is `""`, `"robot"`, `"cyborg"` (worth ten marines) or `"borg"` (twenty). `game.u.snap(ship, hand)` has a robot
+turn on its ship, and `game.u.impostor(p)` says whether there's something at a far-off place that isn't a person.
+`game.u.you.more["cyber"]` holds the settings: `on`, `trade` (a borg's price), `chance`, `robots`, `rogue`, `impostor`,
+`loiter`.
+
 Genome Corp's station (`procibattle.arcology`, kind `"genome"`) is put together on the Station page:
 `game.u.karyon()` is the one that's adrift, once found, `game.u.raise_module(p, "turret", (3, 0, 1), turn=2)` builds onto
 one of yours, `game.u.leap(p, system)` takes it elsewhere, and `game.u.you.more["genome_plans"] = 1` lets the player build

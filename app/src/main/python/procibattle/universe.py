@@ -34,6 +34,7 @@ from dataclasses import asdict, dataclass, field
 from . import (arcology, bailing, boarding, colossus, crew, deepspace as ds, designing, emporium, fleets, founding,
                genome,
                genomeships, holdings, lodgings, mechs, prototypes, realm, strongholds, workships)
+from . import cybernetics, robots
 from .names import Names
 
 # what's bought and sold: name, usual price a tonne, and what sort of thing it is
@@ -586,7 +587,7 @@ class You:
 class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                designing.Designers, prototypes.Provers, realm.Realms, holdings.Holdings, mechs.Machines,
                genomeships.Lineage, workships.Workers, strongholds.Founded, arcology.Arcologies, emporium.Emporia,
-               lodgings.Lodgings):
+               lodgings.Lodgings, cybernetics.Surgeons, robots.Robots):
     """See the module doc. size: how many systems."""
     _watched = 0.0
 
@@ -1123,6 +1124,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                 self._prove(self._watched)
                 self._parcels_step()
                 self._lodgings_step()
+                self._robots_step(self._watched)
                 self._holdings_step(self._watched)
                 self._docks_step(self._watched)
                 self._strongholds_step(self._watched)

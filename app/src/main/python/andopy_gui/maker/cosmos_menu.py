@@ -9,6 +9,7 @@ from andopy_gui.maker.cosmos_draft import Drafts
 from andopy_gui.maker.cosmos_reign import Reign
 from procibattle import deepspace as ds
 from procibattle import crew as C
+from procibattle import cybernetics
 from procibattle import drones as D
 from procibattle import fleets as FL
 from procibattle import founding as F
@@ -135,6 +136,7 @@ class Pages(Reign, Drafts, Assets):
         pages.append(("Mechs", self.page_mechs))
         pages = self._city_pages() + pages + self._arc_pages() + self._base_pages()
         pages += self._toil_pages()
+        pages += self._cyber_pages()
         pages += [("Assets", self.page_assets), ("Fleet", self.page_fleet), ("Map", self.page_map),
                   ("Pack", self.page_pack), ("Log", self.page_log),
                   ("Options", self.page_options)]
@@ -504,6 +506,10 @@ class Pages(Reign, Drafts, Assets):
             if hit:
                 self.sc.low = on
             imgui.text_disabled("Shields down, engines out, then the pods. With a station its shields will do.")
+        if self.sc.may_join():
+            if imgui.button("Go over to your marines: if you die in there it's over"):
+                self.go_along(True)
+            imgui.text_disabled("You fly a pod over while they fight on, and join them.")
         if self.can_go_along():
             if imgui.button(f"Send the marines over ({len(self.sc.marines())})"):
                 self.shut()
@@ -546,6 +552,7 @@ class Pages(Reign, Drafts, Assets):
 
     def _crew_of(self, c, p, there):
         u, want = self.u, C.wanted(c.kind)
+        self._bonus(c)
         here = p is not None and c.place == p.id
         for job, (name, _, does) in C.JOBS.items():
             mine = [h for h in c.crew if h.job == job]
@@ -581,7 +588,7 @@ class Pages(Reign, Drafts, Assets):
         """One of your crew: what they are, and what can be done about them."""
         u = self.u
         imgui.push_id(h.id)
-        imgui.text(f"{h.name}, {h.title.lower()}")
+        imgui.text(f"{h.name}, {h.title.lower()}{self._made_of(h)}")
         imgui.same_line()
         so = f", {h.xp:.0f} of {C.RISE[h.level]} to the next" if h.level < C.TOP else ""
         imgui.text_disabled(f"level {h.level}{so}, paid {h.wage}" + f", owed {h.owed}" * bool(h.owed))
@@ -616,7 +623,7 @@ class Pages(Reign, Drafts, Assets):
                 imgui.end_disabled()
                 imgui.same_line()
             quick = ", quick to learn" if h.knack > 1.2 else ", slow to learn" if h.knack < 0.8 else ""
-            imgui.text(f"{h.name}, {h.title.lower()}")
+            imgui.text(f"{h.name}, {h.title.lower()}{self._made_of(h)}")
             imgui.same_line()
             imgui.text_disabled(f"level {h.level}{quick}: {credits(h.fee)} now, {h.wage} a payday")
             imgui.pop_id()
@@ -1205,6 +1212,8 @@ class Pages(Reign, Drafts, Assets):
         what = getattr(self.talking, "what", "") if self.mode == "deck" else ""
         shop = p is not None and self.mode != "foot" or self.giver is not None
         big(f"Your pack: {O.slots(pack)} of {most} slots.   Health {g['health']:.0f}, suit {g['suit'] * 100:.0f}%")
+        if cybernetics.trades(u) and imgui.small_button("Mend or charge yourself"):
+            self.heal()
         if not pack:
             imgui.text_disabled("Empty.")
         for i, n in list(pack.items()):

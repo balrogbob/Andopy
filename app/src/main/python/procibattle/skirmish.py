@@ -21,7 +21,7 @@ import math
 import random
 from dataclasses import dataclass, field
 
-from . import arcology
+from . import arcology, automata
 from . import citylife, cybercity
 from . import bailing, boarding, colossus, crew, deepspace as ds, drones, fleets, founding, genome, genomeships
 from . import holdings, prototypes, radar, storming, workships
@@ -201,7 +201,7 @@ class Mover:
 
 
 class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, founding.Sites, prototypes.Gifts,
-            storming.Stormers, holdings.Outworks, colossus.Strides, genomeships.Suits,
+            storming.Stormers, automata.Rampages, holdings.Outworks, colossus.Strides, genomeships.Suits,
             workships.Workings, radar.Radar, arcology.Batteries):
     """See the module doc."""
 
@@ -220,6 +220,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         self._start_bailing()
         self._start_raids()
         self._start_storm()
+        self._start_rampage()
         self._start_gifts()
         self._start_outworks()
         self._start_batteries()
@@ -582,6 +583,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         self._pods(dt)
         self._drifting(dt)
         self._raids(dt)
+        self._hacked()
         self._sites(dt)
         self._outworks_step(dt)
         self._batteries_step(dt)

@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 
 from . import deepspace as ds, prototypes
 from .deepspace import size, sub, unit
+from .robots import LOSS, chromed, strength
 
 ZERO = (0.0, 0.0, 0.0)
 REACH = 3000.0  # how far off the pods can be sent from, and
@@ -63,6 +64,8 @@ class Raid:
     late: float = 0.0  # seconds the others have waited for you
     t: float = 0.0  # and that you've been on your way
     said: float = 0.0
+    joining: bool = False  # you're on your way to them, in a pod of your own
+    asked: bool = False  # they've asked for help
     din: float = 0.5  # seconds till there's more to be heard of it
 
 
@@ -198,15 +201,15 @@ class Raids:
         m = m or self.movers.get(self.target)
         if self.boardable(m) != "":
             return None
-        men = [[c, h, h.level + 2 * (prototypes.gift(c.kind) == "boarders")]
-               for c, h in sorted(self.marines(), key=lambda e: -e[1].level)]
+        men = [[c, h, strength(h) + 2 * (prototypes.gift(c.kind) == "boarders")]
+               for c, h in sorted(self.marines(), key=lambda e: -strength(e[1]))]
         r = self.rng
         if m.fort:
             n = GARRISON[m.kind]
         else:
             n = prototypes.berths(m.kind)[1]
         n = max(2, round(n * r.uniform(0.45, 0.8)))
-        foes = r.choices((1, 2, 3, 4, 5), TOUGH.get(m.side, USUAL), k=n)
+        foes = chromed(self.u, r.choices((1, 2, 3, 4, 5), TOUGH.get(m.side, USUAL), k=n), r)
         pods = math.ceil(len(men) / SEATS)
         at = [self.space.move(self.ship.at, ds.qturn(self.ship.q, ((i % 5 - 2) * 14.0, -20.0 - 9.0 * (i // 5), 0.0)))
               for i in range(min(20, pods))]
@@ -271,6 +274,8 @@ class Raids:
             return self._storming(r, m)
         r.pods = [m.ship.at] * len(r.pods)
         m.shield = 0.0
+        if r.joining and self._arrives(r, m):
+            return
         r.left -= dt
         r.said += dt
         if r.state == "breach":
@@ -299,6 +304,10 @@ class Raids:
             k = self.odds(r)
             lines = LINES["well" if k > 0.62 else "even" if k > 0.42 else "badly"]
             self.say(r.lead, self.rng.choice(lines).format(a=len(r.men), b=len(r.foes)))
+            if k <= 0.42 and not r.asked and not r.joining:
+                r.asked = True
+                self.say(r.lead, "If you've a gun and a pod to spare, Captain, now's the time.")
+                self.events.append(("help", r.id))
 
     def _din(self, r, dt):
         """What's to be heard, and seen, of it through her hull: ("din", id, "shots" or "blast") among the events."""
@@ -311,7 +320,7 @@ class Raids:
     def odds(self, r=None):
         """How likely the next to fall is one of theirs."""
         r = r or self.raid
-        a = sum(h.level for _, h, _ in r.men)
+        a = sum(strength(h) for _, h, _ in r.men)
         return a / max(1, a + sum(r.foes) + HOME)
 
     def _killed(self, c, h):
@@ -320,6 +329,8 @@ class Raids:
             self.say(h.name, self.rng.choice(CRIES))
             self.events.append(("cry", h.name))
         c.crew[:] = [o for o in c.crew if o is not h]
+        for o in c.crew:
+            o.mood = max(0.0, o.mood + LOSS)
         self.events.append(("killed", h.name, c.id))
 
     def _falls(self, r):

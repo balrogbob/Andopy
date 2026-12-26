@@ -20,7 +20,7 @@ system, mines and a defence platform hurt whoever's no friend of yours and comes
 of it, and Outworks what a Scene has. Standard library only."""
 import math
 import random
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 
 from . import arcology, crew, deepspace as ds, strongholds
 from .deepspace import add, size
@@ -360,7 +360,7 @@ class Holdings:
             return False
         i, self.next = self.next, self.next + 1
         self.note("hire", h.job)
-        self._pod([asdict(crew.Hand(i, h.name, h.job, h.level, h.xp, h.people, h.seed, h.knack))], p.system, c,
+        self._pod([asdict(replace(h, id=i, owed=0, yours=False))], p.system, c,
                   self._same(p, c))
         return True
 

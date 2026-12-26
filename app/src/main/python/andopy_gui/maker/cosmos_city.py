@@ -12,7 +12,7 @@ import numpy as np
 
 from andopy_gui import hud, imgui, rumble
 from andopy_gui.maker.cosmos_art import frame
-from procibattle import citycars, citytales, cybercity, homes, mechs
+from procibattle import citycars, citytales, cybercity, cybernetics, homes, mechs
 from procibattle import deepspace as ds
 from procibattle import outland as O
 from procibattle.hifi import cityrooms, traffic
@@ -496,11 +496,12 @@ class Citizen:
         if what == "healing":
             fee = 0 if self.land.perk("doctor") else 60
             f = O.foot(self.u)
-            if f["health"] >= 100:
-                self.said(t.name, "There's nothing the matter with you that I could charge for.")
+            if f["health"] >= cybernetics.most(self.u):
+                self.said(t.name, "There's nothing the matter with you that I could charge for. Unless you'd like to be "
+                          "better than well: that's under Body.")
             elif self.u.you.money >= fee:
                 self.u.you.money -= fee
-                f["health"] = 100.0
+                f["health"] = cybernetics.most(self.u)
                 self.note(f"Patched up{f', for {fee}' if fee else ''}")
                 self.sound("heal", 0.4)
             self.giver = self.land.desk(q) if q.what in ("clinic", "mega") else None

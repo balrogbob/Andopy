@@ -25,7 +25,8 @@ import numpy as np
 
 from andopy_gui import awards, controls, hud, imgui, procgen, rumble, scene, talk, touch
 from andopy_gui.maker import cosmos_giant, cosmos_mech, cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view
-from andopy_gui.maker import cosmos_arc, cosmos_base, cosmos_city, cosmos_radar, cosmos_work, texel_screen
+from andopy_gui.maker import cosmos_arc, cosmos_base, cosmos_city, cosmos_cyber, cosmos_radar, cosmos_work
+from andopy_gui.maker import texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix
 from procibattle import deepspace as ds
 from procibattle import outland as O
@@ -54,7 +55,7 @@ NAMES = {
     }, "mech": {
         "a": "FIRE", "b": "SECOND", "c": "JETS", "d": "RUN", "e": "SCAN", "f": "BUILD", "g": "BLOW", "h": "VIEW",
         "i": "USE", "k": "SHIP", "menu": "MENU"
-    }, "deck": {"i": "USE", "h": "VIEW", "d": "RUN", "menu": "MENU"}, "raid": {
+    }, "deck": {"a": "HUNT", "i": "USE", "h": "VIEW", "d": "RUN", "menu": "MENU"}, "raid": {
         "a": "FIRE", "b": "HEAL", "d": "RUN", "g": "GUN", "h": "VIEW", "i": "USE", "menu": "MENU"
     }
 }
@@ -121,7 +122,7 @@ def far_words(m):
 
 
 class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosmos_work.Toil, cosmos_base.Footing,
-             cosmos_radar.Scope, cosmos_arc.Warden, cosmos_city.Citizen, cosmos_menu.Pages):
+             cosmos_radar.Scope, cosmos_arc.Warden, cosmos_city.Citizen, cosmos_cyber.Chrome, cosmos_menu.Pages):
     """See the module doc. goal: what's to be done, for a corner of the screen."""
     goal = ""
 
@@ -596,8 +597,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
     # ------------------------------------------------------------------ where things are, for the picture
     def looks(self):
         if self.mode == "foot" and self.land is not None and self.land.armoured:
-            return dict(self.u.you.looks, role="armour")
-        return self.u.you.looks
+            return self._remade(dict(self.u.you.looks, role="armour"))
+        return self._remade(self.u.you.looks)
 
     def in_hand(self):
         if self.mode == "raid":
@@ -969,7 +970,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             self.stride = False
             self._floating()
             return
-        if with_them or "k" in self.hits and self.can_go_along():
+        if with_them or "k" in self.hits and self.can_go_along() or "k" in self.hits and sc.may_join():
             self.go_along()
             return
         if c.tap("k"):
@@ -1333,6 +1334,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             self._dim(lambda: self._indoors(t))
             return
         if t.kind == "folk":
+            self._suspect(t)
             m = L.mobs.get(t.more.get("mob"))
             p = u.places.get(t.more.get("town"))
             owner = p.owner if p else t.site.owner if t.site else "league"
@@ -1470,8 +1472,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         if busy:
             return
         self.near = self._to_use_inside()
-        if c.tap("p"):
-            self.storm_in()
+        if c.tap("p") or "a" in self.hits:
+            self.hunt() or self.storm_in()
         elif c.tap("e", "f") or "i" in self.hits:
             self._use_inside(self.near)
 
@@ -1532,7 +1534,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         return "ship" if math.hypot(at[0] - x, at[1] - z) < near else None
 
     def _use_inside(self, t):
-        if t is None or self._city_use(t) or self._arc_use(t):
+        if t is None or self._cyber_use(t) or self._city_use(t) or self._arc_use(t):
             return
         if t == "ship":
             self._dim(self._board, "Aboard")
@@ -1556,7 +1558,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             }.get(t.what)
             if t.what == "healing":
                 f = O.foot(self.u)
-                f["health"] = 100.0
+                f["health"] = cosmos_cyber.Y.most(self.u)
                 self.note("The medic sees to you")
             if page and self.mode == "deck":
                 self.open(page)
@@ -1570,7 +1572,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
     def _sleep_ship(self):
         if self.parked:
             self.sc.rest(300.0)
-        O.foot(self.u)["health"] = 100.0
+        f = O.foot(self.u)
+        f["health"] = f["health"] if cosmos_cyber.Y.trades(self.u) else cosmos_cyber.Y.most(self.u)
         self.note("You wake, and it's later")
 
     # ------------------------------------------------------------------ the rules go on
@@ -1604,6 +1607,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             if self.deck is not None:
                 self._deck_goes(dt)
                 self._city_live(dt)
+                self._cyber_live(dt)
         else:
             hands = {k: a[k] for k in ("thrust", "turn", "boost", "fire", "missile", "beam", "scan") if k in a}
             if self.mode == "aboard":
@@ -1865,6 +1869,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 self._din(e[1], e[2])
             elif k == "storm":
                 self._dim(self._go_in, "The door")
+            elif k == "help":
+                self.note(f"They need you over there. {self.along_key()}: take a pod to them", False)
+                self.sound("alarm", 0.35, 1.1)
             elif k == "clamped":
                 self.say("Got hold", 2.0)
                 self.shake = 0.8
@@ -2029,7 +2036,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         L, u, pic = self.land, self.u, self.pic
         for e in L.take():
             k = e[0]
-            if self._city_event(e) or self._mech_event(e):
+            if self._city_event(e) or self._mech_event(e) or self._body_event(e):
                 continue
             if k == "shot":
                 a, b, what = e[1], e[2], e[3]
@@ -2232,6 +2239,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             self._hud_raid(dl, f, k)
         else:
             self._hud_deck(dl, f, k)
+        self._hud_mutiny(dl, f, k)
         self._hud_words(dl, f, k)
         self._buttons(dl, k)
         self.ctl.hint(f, "Click to play  -  Esc for the menu")
@@ -2514,9 +2522,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         g = L.f
         y = h - 92 * k if not self.ctl.touch else 6 * k
         x = 16 * k if not self.ctl.touch else w * 0.38
-        most = 60.0 + 35.0 * g["gear"].get("suit", 0)
-        rows = [("Health", g["health"] / 100, (120, 230, 170)), ("Shield", g["shield"] / most, BLUE),
-                ("Suit", g["suit"], GOLD), ("Jets", g["jet"], (230, 170, 255))]
+        rows = self.body_bars() + [("Suit", g["suit"], GOLD), ("Jets", g["jet"], (230, 170, 255))]
+        if cosmos_cyber.Y.airless(self.u):
+            rows.pop(-2)
         if L.armoured:
             rows.insert(1, ("Plates", g["armour"]["plate"], (200, 214, 224)))
             y -= 15 * k if not self.ctl.touch else 0
@@ -2610,7 +2618,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             return
         jobs = {
             "goods": "goods", "missions": "work", "ships": "ships and fittings", "crafting": "the bench",
-            "healing": "the medic", "arms": "arms", "bar": "the bar"
+            "healing": "the medic", "arms": "arms", "bar": "the bar", "alley": "no sign, no questions"
         }
         words = self._city_words(t) or self._arc_words(t)
         if words is not None:
@@ -2642,7 +2650,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                     label = "NEXT"
                 elif n == "b" and what == "builder":
                     continue
-            if kind == "fly" and n == "k" and self.can_go_along():
+            if kind == "deck" and n == "a" and not (self.mode == "aboard" and self.sc.may_face()):
+                continue
+            if kind == "fly" and n == "k" and (self.can_go_along() or self.sc.may_join()):
                 label = "GO TOO"
             elif kind == "fly" and n == "k" and not self.u.ship.drones or n == "l" and self.sc.gift_wait() is None:
                 continue

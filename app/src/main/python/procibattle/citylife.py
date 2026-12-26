@@ -327,6 +327,7 @@ class Townsfolk:
                           name=w.c.gangs[gang],
                           look=dict(people=r.choice(("patched", "patched", "human")), role="guard", style="patched",
                                     town=w.p.id, street=True, gang=gang))
+            self._chrome(m)
             if fight:
                 m.mode = "fight"
             out.append(m)
