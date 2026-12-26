@@ -10,8 +10,8 @@
 
 ROOMS (kinds): hall, corridor, bridge, cockpit, engine, quarters, bar, shop, market, office, cargo, medbay, yard,
 workshop, guard, garden, bay (a floor only: something else draws it). `spots` say where people stand or sit and
-what's to be had
-there: Spot(kind, at, yaw, what), kinds: stand, sit, counter (someone behind one, serving `what`), console, bed.
+what's to be had there: Spot(kind, at, yaw, what), kinds: stand, sit, counter (someone behind one, serving
+`what`), console, bed.
 STYLES are hulls.STYLES' names.
 """
 import math

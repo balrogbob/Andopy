@@ -183,13 +183,14 @@ class Body:
         "seen": how high that is, "angle": half the width it has in the sky (radians)}."""
         n, h = self.up(at)
         f, r = self.seen(h), self.radius(h)
-        return {"middle": mul(n, -(r + h)), "scale": r / self.true, "seen": f,
-                "eye": mul(self.inside(n), self.true + f),
-                "angle": math.asin(min(1.0, self.true / max(self.true, self.true + f)))}
+        return {
+            "middle": mul(n, -(r + h)), "scale": r / self.true, "seen": f, "eye": mul(self.inside(n), self.true + f),
+            "angle": math.asin(min(1.0, self.true / max(self.true, self.true + f)))
+        }
 
     def pull(self, h):
         """Gravity at a height."""
-        return self.gravity / (1.0 + max(0.0, self.seen(h)) / self.true) ** 2
+        return self.gravity / (1.0 + max(0.0, self.seen(h)) / self.true)**2
 
     def thick(self, h):
         """How thick the air is at a height: 1 at the sea, 0 in space."""
@@ -255,7 +256,7 @@ class Space:
                 to = add(add(at, n, rise * (1 - k)), d, k)
                 n2, h2 = b.up(to)  # (along a curved ground: the height is what was risen, and its bend)
                 r, side = b.radius(h) + h, size(sub(d, mul(n, rise)))
-                want = math.sqrt((r + rise) ** 2 + side * side) - r + h
+                want = math.sqrt((r + rise)**2 + side * side) - r + h
                 at = add(to, n2, want - h2)
             done += part
         return at
@@ -279,7 +280,8 @@ class Space:
         for b in self.bodies:
             d = sub(b.at, at)
             t = dot(d, way)
-            if 0 < t < far and dot(d, d) - t * t < (b.small * (1 + slack)) ** 2:
+            wide = max(slack, 0.45) if b.star and slack else slack  # (a wide berth for a star)
+            if 0 < t < far and dot(d, d) - t * t < (b.small * (1 + wide))**2:
                 return b
         return None
 
@@ -299,8 +301,8 @@ CLASSES = {
                     stride=2.4e6, lands=True, hull=420, shield=320),
     "bomber": dict(size="S", mass=46, long=26, push=(34, 22, 19), agile=2.0, turn=1.1, fast=280, boost=2.0,
                    stride=2.0e6, lands=True, hull=900, shield=520),
-    "scout": dict(size="S", mass=16, long=16, push=(56, 34, 30), agile=3.6, turn=1.7, fast=460, boost=2.8,
-                  stride=4.0e6, lands=True, hull=240, shield=260),
+    "scout": dict(size="S", mass=16, long=16, push=(56, 34, 30), agile=3.6, turn=1.7, fast=460, boost=2.8, stride=4.0e6,
+                  lands=True, hull=240, shield=260),
     "shuttle": dict(size="S", mass=30, long=20, push=(30, 24, 22), agile=2.2, turn=1.2, fast=260, boost=1.8,
                     stride=2.0e6, lands=True, hull=380, shield=260),
     "courier": dict(size="M", mass=90, long=34, push=(38, 24, 22), agile=1.7, turn=1.0, fast=320, boost=2.2,
@@ -387,7 +389,7 @@ class Ship:
         thrust = tuple(max(-1.0, min(1.0, t)) for t in thrust)
         turn = tuple(max(-1.0, min(1.0, t)) for t in turn)
         if self.landed:
-            self.vel, self.spin, self.stride, self.push = (0.0,) * 3, (0.0,) * 3, 0.0, (0.0,) * 3
+            self.vel, self.spin, self.stride, self.push = (0.0, ) * 3, (0.0, ) * 3, 0.0, (0.0, ) * 3
             if thrust[1] <= 0.3:
                 return
             self.landed = False
@@ -399,8 +401,8 @@ class Ship:
         if self.assist:
             spin = tuple(w + max(-most, min(most, t - w)) for w, t in zip(spin, want))
         else:
-            spin = tuple(max(-s["turn"] * 1.6, min(s["turn"] * 1.6, w + t / s["turn"] * most))
-                         for w, t in zip(spin, want))
+            spin = tuple(
+                max(-s["turn"] * 1.6, min(s["turn"] * 1.6, w + t / s["turn"] * most)) for w, t in zip(spin, want))
         self.spin = spin
         rate = size(spin)
         if rate > 1e-9:
@@ -423,15 +425,16 @@ class Ship:
             need = mul(need, k)
         lift = max(side, g * 1.4 if s["lands"] else side)  # (what lands can always hold itself up)
         cap = ((side, side), (side, lift), (back, ahead * k))
-        got = tuple(max(-c[0] * (k if j < 2 else 1.0), min(c[1] * (k if j < 2 else 1.0), a))
-                    for j, (a, c) in enumerate(zip(need, cap)))
+        got = tuple(
+            max(-c[0] * (k if j < 2 else 1.0), min(c[1] * (k if j < 2 else 1.0), a))
+            for j, (a, c) in enumerate(zip(need, cap)))
         self.push = tuple(a / (c[1] if a > 0 else c[0]) for a, c in zip(got, cap))
         v = add(add(self.vel, qturn(self.q, got), dt), n, -g * dt)
         # ---- air
         speed = size(v)
         if thick > 1e-6 and speed:
             v = mul(v, 1 / (1 + DRAG * thick * speed * dt))
-            self.heat += (min(1.0, math.sqrt(thick) * (speed / 1800.0) ** 3) - self.heat) * min(1.0, dt * 1.5)
+            self.heat += (min(1.0, math.sqrt(thick) * (speed / 1800.0)**3) - self.heat) * min(1.0, dt * 1.5)
         else:
             self.heat = max(0.0, self.heat - dt * 0.5)
         self.vel = v
@@ -483,9 +486,11 @@ class Ship:
         return "hit"
 
     def to_dict(self):
-        return {"kind": self.kind, "at": list(self.at), "vel": list(self.vel), "q": list(self.q),
-                "spin": list(self.spin), "assist": self.assist, "landed": self.landed, "juice": self.juice,
-                "stride": self.stride, "spool": self.spool}
+        return {
+            "kind": self.kind, "at": list(self.at), "vel": list(self.vel), "q": list(self.q), "spin": list(self.spin),
+            "assist": self.assist, "landed": self.landed, "juice": self.juice, "stride": self.stride,
+            "spool": self.spool
+        }
 
     @classmethod
     def from_dict(cls, d, space, **changes):

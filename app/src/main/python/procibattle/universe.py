@@ -1,0 +1,1535 @@
+"""A living universe for a space game: star systems joined by gates, peoples who trade, quarrel and go to war, places
+that make things out of other things, ships that carry them, work to be had, and somebody (you) with a ship and a name
+to make. Standard library only: a game draws it and flies in it (procibattle.skirmish is what happens close by).
+
+    from procibattle import universe
+    u = universe.Universe(seed=7)
+    u.step(1.0)                                  # a second goes by, everywhere
+    u.system.places, u.system.bodies             # where you are; u.systems for all, u.route(a, b) through the gates
+    port = u.places[u.you.place]                 # where you're docked (None in flight)
+    port.price("ore"), u.buy("ore", 10), u.sell("ore", 10)
+    u.board(port), u.accept(job), u.note("scan", key)      # a job's done once its goal's noted often enough
+    u.standing("league"), u.hostile("engine", "league")
+    u.news                                       # what's happened, newest last
+    d = u.to_dict(); u = universe.Universe.from_dict(d)    # JSON
+
+You (u.you) own ships (Craft), one of which you fly; the others follow orders: "stay", "follow", "trade", "mine",
+"patrol". Works can be bought, and earn by themselves. Everything that flies is an Agent on its way from place to
+place; those a game has made real are in u.live, and their fights are its own to settle (u.lost).
+
+Money is credits, cargo tonnes, places on a system's chart metres (procibattle.deepspace), times seconds.
+"""
+import math
+import random
+from dataclasses import asdict, dataclass, field
+
+from . import deepspace as ds
+from .names import Names
+
+# what's bought and sold: name, usual price a tonne, and what sort of thing it is
+GOODS = {
+    "ore": ("Ore", 42, "raw"), "ice": ("Ice", 22, "raw"), "gas": ("Gas", 34, "raw"), "silica": ("Silica", 48, "raw"),
+    "biomass": ("Biomass", 26, "raw"), "water": ("Water", 45,
+                                                 "made"), "food": ("Food", 64, "made"), "metal": ("Metal", 104, "made"),
+    "fuel": ("Fuel", 82, "made"), "parts": ("Machine parts", 260, "fine"), "circuits": ("Circuits", 310, "fine"),
+    "medicine": ("Medicine", 280, "fine"), "plates": ("Hull plates", 540, "fine"), "arms": ("Arms", 720, "fine"),
+    "luxuries": ("Luxuries", 460, "fine"), "relics": ("Relics", 1500, "found")
+}
+RAW = {"ore": "ore", "ice": "ice", "gas": "gas", "silica": "silica"}  # what's mined, by what a belt or giant has
+# what works do: takes, gives, and seconds for a run of it
+WORKS = {
+    "smelter": ({"ore": 12, "fuel": 2}, {"metal": 10}, 55), "purifier": ({"ice": 12}, {"water": 15}, 45),
+    "refinery": ({"gas": 12}, {"fuel": 13}, 45), "farm": ({"water": 5}, {"biomass": 14, "food": 5}, 60),
+    "kitchen": ({"biomass": 10, "water": 3}, {"food": 8}, 50), "foundry": ({"metal": 8, "fuel": 2}, {"parts": 4}, 80),
+    "fab": ({"silica": 10, "metal": 3}, {"circuits": 3}, 80), "lab": ({"biomass": 8, "water": 4}, {"medicine": 3}, 80),
+    "press": ({"metal": 7, "parts": 2}, {"plates": 3}, 100), "armoury": ({"parts": 4, "circuits": 2}, {"arms": 3}, 110),
+    "atelier": ({"circuits": 1, "biomass": 8}, {"luxuries": 3}, 90)
+}
+WORK_PRICE = {
+    "smelter": 90000, "purifier": 60000, "refinery": 80000, "farm": 65000, "kitchen": 70000, "foundry": 160000,
+    "fab": 190000, "lab": 170000, "press": 260000, "armoury": 340000, "atelier": 220000
+}
+EATS = {"food": 1.0, "water": 0.8, "medicine": 0.12, "luxuries": 0.12, "fuel": 0.3}  # a town of size 1, tonnes a minute
+
+# the peoples: how they build (hifi.hulls.STYLES), who they are (hifi.people.PEOPLES), names, colour, how they behave
+FACTIONS = {
+    "league": dict(name="Halden League", style="league", people="human", names="grand", colour=(0.36, 0.62, 1.0),
+                   warlike=0.25, trade=1.0,
+                   about="Miners' and haulers' towns that agreed on one set of laws, and argue about them."),
+    "combine": dict(name="Vesper Combine", style="patched", people="human", names="clipped", colour=(0.95, 0.72, 0.25),
+                    warlike=0.35, trade=1.4, about="Families of traders. They'll carry anything and forget who asked."),
+    "aumbrel": dict(name="Aumbrel Concord", style="aumbrel", people="aumbrel", names="flowing",
+                    colour=(0.45, 0.95, 0.9), warlike=0.15, trade=0.9,
+                    about="Tall, patient, very old. They keep gardens in the dark between stars."),
+    "grown": dict(name="The Thicket", style="grown", people="grown", names="frost", colour=(0.5, 0.95, 0.4),
+                  warlike=0.55, trade=0.6, about="Their ships are planted, not built. They don't care to be crowded."),
+    "cut": dict(name="The Facet Courts", style="cut", people="cut", names="flowing", colour=(0.8, 0.5, 1.0),
+                warlike=0.45, trade=0.7,
+                about="Minds in crystal who settle a quarrel by degrees, over centuries, or at once."),
+    "engine": dict(name="The Ordinate", style="engine", people="engine", names="hard", colour=(1.0, 0.35, 0.25),
+                   warlike=0.8, trade=0.4,
+                   about="Machines still carrying out the last order they were given: make room."),
+    "reavers": dict(name="Reavers", style="patched", people="patched", names="hard", colour=(0.85, 0.3, 0.2),
+                    warlike=1.0, trade=0.0, about="Whoever has a gun, a hold to fill and no harbour that wants them.")
+}
+PEOPLES = [f for f in FACTIONS if f != "reavers"]
+# how they start out with each other
+FEELINGS = {("league", "combine"): 0.45, ("league", "aumbrel"): 0.35, ("league", "grown"): -0.15,
+            ("league", "cut"): 0.05, ("league", "engine"): -0.55, ("combine", "aumbrel"): 0.2,
+            ("combine", "grown"): 0.0, ("combine", "cut"): 0.2, ("combine", "engine"): -0.25, ("aumbrel", "grown"): 0.3,
+            ("aumbrel", "cut"): -0.3, ("aumbrel", "engine"): -0.5, ("grown", "cut"): -0.4, ("grown", "engine"): -0.45,
+            ("cut", "engine"): -0.1}
+WAR, PEACE = -0.5, -0.2
+FOE = -0.35  # under this standing they shoot at you
+RANKS = [(-1.0, "Hunted"), (-0.65, "Enemy"), (FOE, "Unwelcome"), (-0.1, "Stranger"), (0.1, "Known"), (0.3, "Trusted"),
+         (0.55, "Friend"), (0.8, "Honoured")]
+
+# what each class holds (tonnes), costs, and where its guns are: fixed ones, and turrets
+SHIPS = {
+    "scout": (12, 38000, 1, 0), "interceptor": (4, 62000, 3, 0), "shuttle": (30, 26000, 1, 0),
+    "fighter": (8, 84000, 4, 0), "bomber": (14, 150000, 2, 1), "courier": (90, 190000, 2, 1),
+    "corvette": (70, 520000, 4, 2), "gunship": (110, 900000, 4, 4), "freighter": (420, 480000, 1, 2),
+    "miner": (320, 420000, 2, 1), "frigate": (320, 4200000, 2, 8), "destroyer": (700, 13500000, 4, 14),
+    "hauler": (4200, 6800000, 0, 6), "cruiser": (1500, 38000000, 6, 22), "carrier": (2600, 62000000, 0, 26),
+    "supercarrier": (5200, 150000000, 0, 44), "dreadnought": (3200, 190000000, 10, 60)
+}
+BERTHS = {"carrier": 12, "supercarrier": 30}  # how many small ships travel aboard
+# what can be fitted: each step up costs more of what the ship is worth
+FITTINGS = {
+    "engine": ("Engines", 0.10, "+12% push and speed"), "shield": ("Shields", 0.12, "+25% shields"),
+    "hull": ("Armour", 0.10, "+20% hull"), "guns": ("Guns", 0.14, "+18% damage"), "hold": ("Hold", 0.08, "+25% cargo"),
+    "drive": ("Stride drive", 0.10, "+30% stride"), "scanner": ("Scanner", 0.05, "Finds things from further off")
+}
+TOP = 4  # steps of each
+STARS = ["yellow", "orange", "red_dwarf", "white_star", "blue_white"]
+STAR_COLOURS = {
+    "yellow": (1.0, 0.95, 0.85), "orange": (1.0, 0.82, 0.62), "red_dwarf": (1.0, 0.62, 0.45),
+    "white_star": (0.95, 0.97, 1.0), "blue_white": (0.78, 0.87, 1.0)
+}
+AIR = {
+    "terran": 8500, "ocean": 9000, "jungle": 10500, "desert": 7500, "arid": 3200, "ice": 3000, "tundra": 7000,
+    "lava": 6000, "toxic": 12000, "barren": 0, "crystal": 2600, "city": 8500
+}
+SAFE = ("terran", "ocean", "jungle", "tundra", "desert", "city")  # air that can be breathed
+CLIMATE = {
+    "terran": "earth", "ocean": "earth", "jungle": "earth", "desert": "desert", "arid": "desert", "ice": "ice",
+    "tundra": "ice", "lava": "lava", "toxic": "strange", "barren": None, "crystal": "strange", "city": "earth"
+}
+
+
+def clamp(x, a, b):
+    return a if x < a else b if x > b else x
+
+
+# ------------------------------------------------------------------------------------------------- where things are
+@dataclass
+class Place:
+    """Somewhere to go: a station, a town on a planet, a gate, or a belt of asteroids."""
+    id: str
+    name: str
+    kind: str  # outpost, refinery, port, yard, citadel, town, gate, belt
+    system: int
+    at: tuple  # on the chart
+    owner: str = ""
+    body: int = -1  # the one it's at (or stands on)
+    way: tuple = ()  # a town's: from its planet's middle, the planet's own axes
+    size: int = 1
+    seed: int = 0
+    to: int = -1  # a gate's: the system beyond
+    has: dict = field(default_factory=dict)  # a belt's: what can be mined, and how much of it is that
+    works: list = field(default_factory=list)  # [kind, how far on (s), whose]
+    stock: dict = field(default_factory=dict)
+    room: dict = field(default_factory=dict)
+    wants: list = field(default_factory=list)
+    hull: float = 1.0
+    known: bool = False
+
+    @property
+    def market(self):
+        return bool(self.room)
+
+    @property
+    def dock(self):
+        return self.kind in ("outpost", "refinery", "port", "yard", "citadel")
+
+    def fill(self, g):
+        return clamp(self.stock.get(g, 0) / max(1.0, self.room.get(g, 1.0)), 0.0, 1.0)
+
+    def price(self, g, side="mid", dn=0.0):
+        """A tonne of it here; side "buy" is what you pay, "sell" what you're paid. dn: tonnes more or less there."""
+        if g not in self.room:
+            return 0.0
+        f = clamp((self.stock.get(g, 0) + dn) / max(1.0, self.room[g]), 0.0, 1.0)
+        base = GOODS[g][1] * (1.62 - 1.24 * f)
+        return base * {"mid": 1.0, "buy": 1.035, "sell": 0.965}[side]
+
+    def quote(self, g, n, side):
+        """What n tonnes come to: the price moves as they go."""
+        s = -1 if side == "buy" else 1
+        return n * (self.price(g, side) + self.price(g, side, s * n)) / 2
+
+
+@dataclass
+class System:
+    id: int
+    name: str
+    star: str
+    xy: tuple
+    owner: str
+    danger: float
+    bodies: list = field(default_factory=list)  # dicts: name, kind, seed, at, true, gravity, air, day, axis, moon
+    gates: list = field(default_factory=list)  # the systems it's joined to
+    places: list = field(default_factory=list)  # ids
+    seen: bool = False
+    held: float = 0.0  # how long somebody's fleet has stood here unopposed
+    by: str = ""
+
+    def space(self):
+        """Its deepspace.Space, the star first."""
+        out = [ds.Body(self.name, true=2.4e8, gravity=0.0, star=True)]
+        for b in self.bodies:
+            out.append(
+                ds.Body(b["name"], b["at"], b["true"], gravity=b["gravity"], air=b["air"], day=b["day"], axis=b["axis"],
+                        kind=b["kind"], seed=b["seed"]))
+        return ds.Space(out)
+
+
+# ------------------------------------------------------------------------------------------------- who's about
+@dataclass
+class Agent:
+    """A ship, or several together, on its way somewhere or busy there."""
+    id: int
+    job: str  # trade, mine, patrol, fleet, raid, courier, mark (a job's quarry)
+    faction: str
+    wing: list  # the classes in it, the leader first
+    name: str
+    system: int
+    here: str  # the place it left, or is at
+    to: str = ""  # the place it's going to in this system
+    t0: float = 0.0
+    t1: float = 0.0
+    goal: str = ""  # the place it's going to in the end
+    cargo: dict = field(default_factory=dict)
+    hold: float = 0.0
+    hull: float = 1.0
+    plan: dict = field(default_factory=dict)
+    own: int = 0  # one of your ships' ids
+    seed: int = 0
+
+    @property
+    def kind(self):
+        return self.wing[0]
+
+    def strength(self):
+        return self.hull * sum((ds.CLASSES[k]["hull"] + ds.CLASSES[k]["shield"]) / 1000.0 for k in self.wing)
+
+
+@dataclass
+class Craft:
+    """A ship of yours."""
+    id: int
+    kind: str
+    style: str
+    name: str
+    system: int
+    place: str = ""  # where it's docked, or ""
+    at: tuple = ()  # else where it is
+    hull: float = 1.0
+    cargo: dict = field(default_factory=dict)
+    fit: dict = field(default_factory=dict)  # FITTINGS: steps
+    order: str = "stay"
+    paint: int = 0
+    agent: int = 0  # while it goes about by itself
+    earned: float = 0.0
+    missiles: int = 8
+
+    def step(self, what):
+        return self.fit.get(what, 0)
+
+    @property
+    def room(self):
+        return SHIPS[self.kind][0] * (1 + 0.25 * self.step("hold"))
+
+    @property
+    def load(self):
+        return sum(self.cargo.values())
+
+    def spec(self):
+        """What its deepspace.Ship is made with."""
+        s, e = ds.CLASSES[self.kind], 1 + 0.12 * self.step("engine")
+        return dict(push=tuple(p * e for p in s["push"]), fast=s["fast"] * e,
+                    agile=s["agile"] * (1 + 0.06 * self.step("engine")),
+                    stride=s["stride"] * (1 + 0.3 * self.step("drive")), hull=s["hull"] * (1 + 0.2 * self.step("hull")),
+                    shield=s["shield"] * (1 + 0.25 * self.step("shield")))
+
+    def worth(self):
+        p = SHIPS[self.kind][1]
+        return p * (1 + sum(FITTINGS[f][1] * n * (n + 1) / 2 for f, n in self.fit.items()))
+
+
+@dataclass
+class You:
+    name: str = "Captain"
+    money: float = 6000.0
+    system: int = 0
+    place: str = ""  # docked at
+    ship: int = 1  # the one you fly
+    ships: list = field(default_factory=list)
+    likes: dict = field(default_factory=dict)  # each people's opinion of you, -1 to 1
+    jobs: list = field(default_factory=list)
+    found: list = field(default_factory=list)  # keys of what's been scanned or discovered
+    tally: dict = field(default_factory=dict)  # what you've done, how often
+    pack: dict = field(default_factory=dict)  # what you carry on foot (procibattle.outland)
+    looks: dict = field(default_factory=lambda: dict(people="human", role="pilot", seed=1))
+    at: tuple = ()  # where, in flight
+    more: dict = field(default_factory=dict)  # anything a game wants kept
+
+
+class Universe:
+    """See the module doc. size: how many systems."""
+
+    def __init__(self, seed=0, size=14, name="Captain", start="league"):
+        self.seed, self.time, self.news, self.live = seed, 0.0, [], set()
+        self.rng = random.Random(f"universe-{seed}")
+        self.systems, self.places, self.agents = [], {}, {}
+        self.next, self.boards, self.wars = 1, {}, []
+        self.feel = {}
+        for a in FACTIONS:
+            for b in FACTIONS:
+                if a < b:
+                    v = -1.0 if "reavers" in (a, b) else FEELINGS.get((a, b), FEELINGS.get((b, a), 0.0))
+                    self.feel[f"{a}|{b}"] = v
+        self._due = {"make": 0.0, "think": 0.0, "politics": 45.0, "crew": 0.0}
+        self.purse = {f: 4.0e6 for f in PEOPLES}
+        self._lay_out(max(4, size), start)
+        home = self.systems[0]
+        port = next(p for p in home.places if self.places[p].kind == "port")
+        self.you = You(name=name, place=port, likes={f: 0.0 for f in FACTIONS})
+        self.you.likes.update({start: 0.15, "reavers": -1.0, "engine": -0.2 if start != "engine" else 0.15})
+        self.you.ships.append(Craft(1, "shuttle", FACTIONS[start]["style"], "Second Wind", 0, port))
+        self.next = 2
+        self._know(0)
+        for _ in range(len(self.systems) * 9):
+            self._crew()
+        for _ in range(30):  # (so that there's traffic about from the start)
+            self._agents(20.0)
+            self.time += 20.0
+            self._make(20.0)
+        self.news = [(self.time, "You have a ship, a berth and a little money.")]
+
+    # ------------------------------------------------------------------ making it
+    def _lay_out(self, n, start):
+        r = self.rng
+        names, used = Names(r.randrange(1 << 30), "grand"), set()
+
+        def fresh(style=None):
+            src = names if style is None else Names(r.randrange(1 << 30), style)
+            for _ in range(40):
+                w = src.word()
+                if w not in used and 3 < len(w) < 10:
+                    used.add(w)
+                    return w
+            used.add(w := f"{src.word()} {len(used)}")
+            return w
+
+        pts = []
+        for i in range(n):
+            best = None
+            for _ in range(60):
+                p = (r.uniform(-1, 1) * (1 + n * 0.03), r.uniform(-1, 1) * (0.7 + n * 0.02)) if i else (0.0, 0.0)
+                d = min((math.dist(p, q) for q in pts), default=9)
+                if best is None or d > best[0] and d < 0.62 or best[0] > 0.62 > d > 0.3:
+                    best = d, p
+            pts.append(best[1])
+        links = set()
+        joined = {0}
+        while len(joined) < n:  # near ones first, so that all can be reached
+            a, b = min(((a, b) for a in joined for b in range(n) if b not in joined),
+                       key=lambda e: math.dist(pts[e[0]], pts[e[1]]))
+            links.add((min(a, b), max(a, b)))
+            joined.add(b)
+        for a in range(n):
+            for b in sorted(range(n), key=lambda b: math.dist(pts[a], pts[b]))[1:3]:
+                if sum(a in e for e in links) < 4 and sum(b in e for e in links) < 4:
+                    links.add((min(a, b), max(a, b)))
+        # who lives where: capitals far from each other, then whoever's nearest
+        order = [start] + [f for f in PEOPLES if f != start]
+        caps = {start: 0}
+        for f in order[1:]:
+            left = [i for i in range(n) if i not in caps.values()]
+            if not left:
+                break
+            caps[f] = max(
+                left, key=lambda i: min(math.dist(pts[i], pts[c]) for c in caps.values()) + r.uniform(0, 0.25) -
+                (0.35
+                 if FEELINGS.get((start, f), FEELINGS.get((f, start), 0)) > 0.3 else 0) * math.dist(pts[i], pts[0]))
+        self.capital = caps
+        for i in range(n):
+            mine = next((f for f, c in caps.items() if c == i), None)
+            near = min(caps, key=lambda f: math.dist(pts[i], pts[caps[f]]) + r.uniform(0, 0.2))
+            owner = mine or (near if r.random() < 0.86 else "")
+            danger = 0.05 if i == 0 else 0.15 if mine else r.uniform(0.2, 0.9) if owner else 0.95
+            s = System(i, fresh(FACTIONS[owner]["names"] if owner else "hard"),
+                       r.choice(STARS[:3] if i else STARS[:1]) if r.random() < 0.8 else r.choice(STARS), pts[i], owner,
+                       danger)
+            s.gates = [b if a == i else a for a, b in sorted(links) if i in (a, b)]
+            self.systems.append(s)
+        for s in self.systems:
+            self._furnish(s, fresh, s.id in caps.values())
+        for s in self.systems:
+            for q in s.places:
+                self._fit_out(self.places[q])
+
+    def _furnish(self, s, fresh, capital):
+        """A system's planets, moons, belts, stations, towns and gates."""
+        r = self.rng
+        home = s.id == 0
+        n = 4 if home else r.randrange(3, 6)
+        roman, far, turn = ("I", "II", "III", "IV", "V", "VI", "VII"), 6.5e7, r.uniform(0, 6.28)
+        inner, outer = ["lava", "desert", "arid", "barren", "toxic",
+                        "crystal"], ["ice", "barren", "crystal", "gas_giant", "ice_giant", "tundra"]
+        warm = ["terran", "ocean", "jungle", "desert", "tundra", "toxic"]
+        for i in range(n):
+            t = i / max(1, n - 1)
+            kind = "terran" if home and i == 1 else "gas_giant" if home and i == 3 else r.choice(
+                inner if t < 0.3 else warm if t < 0.65 else outer)
+            if capital and i == 1:
+                kind = {"grown": "jungle", "cut": "crystal", "engine": "lava",
+                        "aumbrel": "ocean"}.get(s.owner, "terran")
+            turn += 2.4 + r.uniform(-0.5, 0.5)
+            far *= r.uniform(1.18, 1.42) if i else 1.0
+            far += 2.2e7 if "giant" in kind else 0.0
+            at = (math.sin(turn) * far, r.uniform(-0.05, 0.05) * far, math.cos(turn) * far)
+            b = self._body(f"{s.name} {roman[i]}", kind, at)
+            s.bodies.append(b)
+            k = len(s.bodies) - 1
+            for m in range(r.choice([0, 1, 1]) if "giant" not in kind else r.randrange(1, 4)) if not (
+                    home and i == 1) else range(1):
+                a, d = r.uniform(0, 6.28), (1.5e7 + 1.1e7 * m) * (2.0 if "giant" in kind else 1.0)
+                mat = ds.add(at, (math.sin(a) * d, r.uniform(-0.2, 0.2) * d, math.cos(a) * d))
+                s.bodies.append(
+                    self._body(f"{b['name']} {'abc'[m]}", r.choice(["barren", "ice", "barren", "arid", "crystal"]), mat,
+                               k))
+        solid = [i for i, b in enumerate(s.bodies) if b["true"] < 2e7]
+        # stations
+        kinds = (["port", "yard", "refinery", "outpost"] + (["citadel"] if s.owner not in ("combine", ) else ["port"])
+                 if capital else r.sample(["port", "refinery", "outpost", "outpost", "refinery"], r.randrange(2, 4))
+                 if s.owner else ["outpost"] * r.randrange(0, 2))
+        for j, kind in enumerate(kinds):
+            i = 1 if home and kind == "port" and j == 0 else r.randrange(len(s.bodies))
+            b = s.bodies[i]
+            w = ds.unit((r.uniform(-1, 1), r.uniform(-0.3, 0.3), r.uniform(-1, 1)))
+            at = ds.add(b["at"], w, b["true"] / ds.SHRINK + r.uniform(1.1e6, 2.4e6) + j * 2.0e5)
+            word = {
+                "port": "Port", "yard": "Yards", "refinery": "Refinery", "outpost": "Station", "citadel": "Citadel"
+            }[kind]
+            nm = fresh(FACTIONS[s.owner]["names"] if s.owner else "hard")
+            self._place(s, kind, f"{word} {nm}" if kind == "port" else f"{nm} {word}", at, s.owner or "combine", i)
+        # towns
+        for i in solid:
+            b = s.bodies[i]
+            nice = b["kind"] in SAFE
+            m = (3 if home and i == 1 else r.randrange(2, 4) if capital and nice else
+                 r.randrange(0, 3) if nice else r.randrange(0, 2)) if (s.owner) else int(r.random() < 0.3)
+            for q in range(m):
+                a, y = r.uniform(0, 6.28), r.uniform(-0.55, 0.55)
+                w = (math.sin(a) * math.sqrt(1 - y * y), y, math.cos(a) * math.sqrt(1 - y * y))
+                size = 4 if capital and i == 1 and q == 0 else 3 if home and q == 1 else r.choice([1, 1, 2, 2, 3])
+                at = ds.add(b["at"], w, b["true"] / ds.SHRINK)
+                self._place(s, "town", fresh(FACTIONS[s.owner]["names"] if s.owner else "clipped"), at, s.owner or
+                            "combine", i, way=w, size=size)
+        # belts, and clouds of gas at the giants
+        m = 1 + (r.random() < 0.6) if not home else 2
+        for q in range(m):
+            a, d = r.uniform(0, 6.28), r.uniform(7.0e7, 1.6e8)
+            main = "ore" if home and q == 0 else r.choice(["ore", "ore", "ice", "silica"])
+            has = {main: 0.6}
+            for g in ("ore", "ice", "silica"):
+                if g != main:
+                    has[g] = r.choice([0.1, 0.2, 0.3])
+            word = {"ore": "Shoals", "ice": "Drift", "silica": "Glitter"}[main]
+            self._place(s, "belt", f"{fresh()} {word}", (math.sin(a) * d, r.uniform(-1, 1) * 1.5e7, math.cos(a) * d),
+                        "", -1, has=has)
+        for i, b in enumerate(s.bodies):
+            if "giant" in b["kind"]:
+                at = ds.add(b["at"], (1.0, 0.1, 0.0), b["true"] / ds.SHRINK + 3.0e6)
+                self._place(s, "belt", f"{b['name']} Skim", at, "", i, has={"gas": 0.8, "ice": 0.2})
+        edge = max(ds.size(b["at"]) for b in s.bodies) * 1.12
+        for g in s.gates:
+            o = self.systems[g]
+            a = math.atan2(o.xy[0] - s.xy[0], o.xy[1] - s.xy[1])
+            self._place(s, "gate", f"{o.name} Gate", (math.sin(a) * edge, 0.0, math.cos(a) * edge), "", -1, to=g)
+
+    def _body(self, name, kind, at, moon=-1):
+        r = self.rng
+        if "giant" in kind:
+            true, g, air = (r.uniform(4.5e7, 6.5e7) if kind == "gas_giant" else r.uniform(2.0e7, 3.0e7)), 14.0, 0.0
+        else:
+            true = r.uniform(4.6e6, 7.2e6) if moon < 0 else r.uniform(0.9e6, 2.6e6)
+            g = 9.6 * (true / 6.3e6) * r.uniform(0.9, 1.1) if moon < 0 else r.uniform(1.4, 4.2)
+            air = float(AIR.get(kind, 0)) * (1.0 if moon < 0 else 0.5)
+        return dict(name=name, kind=kind, seed=r.randrange(1, 10000), at=tuple(at), true=true, gravity=g, air=air,
+                    day=r.uniform(2700, 6000), axis=ds.unit((r.uniform(-0.3, 0.3), 1.0, r.uniform(-0.3,
+                                                                                                  0.3))), moon=moon)
+
+    def _place(self, s, kind, name, at, owner, body, **more):
+        i = f"{s.id}.{len(s.places)}"
+        self.places[i] = Place(i, name, kind, s.id, tuple(at), owner, body, seed=self.rng.randrange(1, 9999), **more)
+        s.places.append(i)
+        return self.places[i]
+
+    def _fit_out(self, p):
+        """What a place makes, stores and wants."""
+        r = self.rng
+        kinds = {
+            "outpost": ["purifier", "smelter", "refinery"], "refinery": ["refinery", "smelter", "purifier"],
+            "port": ["foundry", "fab", "lab", "kitchen", "atelier"], "yard": ["press", "foundry", "press"],
+            "citadel": ["armoury", "press"], "town": ["farm", "farm", "kitchen", "lab", "atelier", "foundry", "fab"]
+        }.get(p.kind)
+        if kinds is None:
+            return
+        n = {"outpost": 1, "refinery": 2, "port": 2, "yard": 2, "citadel": 2, "town": p.size}[p.kind]
+        p.works = [[k, r.uniform(0, 40), ""] for k in r.sample(kinds, min(n, len(kinds)))]
+        if p.kind == "town" and not any(w[0] == "farm" for w in p.works):
+            p.works[0][0] = "farm"
+        self._stores(p)
+        for g in p.room:
+            p.stock[g] = p.room[g] * r.uniform(0.2, 0.75)
+
+    def _stores(self, p):
+        big = {"outpost": 260, "refinery": 520, "port": 700, "yard": 700,
+               "citadel": 900}.get(p.kind, 160 + 150 * p.size)
+        keep = {}
+        for k, _, _ in p.works:
+            for g in (*WORKS[k][0], *WORKS[k][1]):
+                keep[g] = big
+        for g in EATS:
+            keep.setdefault(g, big * 0.5)
+        if p.kind in ("yard", "citadel"):
+            for g in ("plates", "arms", "circuits"):
+                keep.setdefault(g, big * 0.6)
+        if p.kind in ("port", "town"):
+            keep.setdefault("relics", 40)
+        takes = {g for k, _, _ in p.works for g in WORKS[k][0]}
+        gives = {g for k, _, _ in p.works for g in WORKS[k][1]}
+        p.wants = sorted((takes | set(EATS)
+                          | ({"plates", "arms", "circuits"} if p.kind in ("yard", "citadel") else set())) - gives)
+        for g, v in keep.items():
+            fine = {"raw": 1.4, "made": 1.0, "fine": 0.5, "found": 0.3}[GOODS[g][2]]
+            p.room[g] = round(v * fine)
+            p.stock.setdefault(g, 0.0)
+
+    # ------------------------------------------------------------------ finding things out
+    system = property(lambda self: self.systems[self.you.system])
+    ship = property(lambda self: next(c for c in self.you.ships if c.id == self.you.ship))
+
+    def craft(self, i):
+        return next((c for c in self.you.ships if c.id == i), None)
+
+    def feeling(self, a, b):
+        return 1.0 if a == b else self.feel.get(f"{min(a, b)}|{max(a, b)}", 0.0)
+
+    def _shift(self, a, b, d):
+        if a != b and "reavers" not in (a, b) and a in FACTIONS and b in FACTIONS:
+            k = f"{min(a, b)}|{max(a, b)}"
+            self.feel[k] = clamp(self.feel[k] + d, -1.0, 1.0)
+
+    def at_war(self, a, b):
+        return "|".join(sorted((a, b))) in self.wars
+
+    def hostile(self, a, b):
+        """Whether two would fight on sight ("you" is you)."""
+        if a == b:
+            return False
+        if "you" in (a, b):
+            return self.you.likes.get(b if a == "you" else a, 0.0) < FOE
+        return "reavers" in (a, b) or self.at_war(a, b)
+
+    def standing(self, f):
+        """What a people calls you."""
+        v = self.you.likes.get(f, 0.0)
+        return [name for low, name in RANKS if v >= low][-1]
+
+    def liked(self, f, d):
+        """A people's opinion of you changes; those they're at odds with see it the other way, a little."""
+        if f not in self.you.likes or f == "reavers":
+            return
+        d *= 1.0 if d < 0 else 1.0 - 0.6 * max(0.0, self.you.likes[f])
+        self.you.likes[f] = clamp(self.you.likes[f] + d, -1.0, 1.0)
+        for g in PEOPLES:
+            if g != f and self.feeling(f, g) < -0.3:
+                self.you.likes[g] = clamp(self.you.likes[g] - d * 0.3, -1.0, 1.0)
+
+    def route(self, a, b, who=None):
+        """The systems from a to b, both included, or None. who: not through where they'd be shot at."""
+        back, line = {a: None}, [a]
+        for i in line:
+            if i == b:
+                break
+            for g in self.systems[i].gates:
+                o = self.systems[g].owner
+                if g not in back and not (who and g != b and o and self.hostile(who, o)):
+                    back[g] = i
+                    line.append(g)
+        if b not in back:
+            return self.route(a, b) if who else None
+        out = [b]
+        while back[out[-1]] is not None:
+            out.append(back[out[-1]])
+        return out[::-1]
+
+    def gate(self, a, b):
+        """The gate in system a that leads to b."""
+        return next(p for p in (self.places[i] for i in self.systems[a].places) if p.kind == "gate" and p.to == b)
+
+    def spots(self, system=None, *kinds):
+        """The places of a system (yours, unless it's said), of some kinds."""
+        s = self.systems[self.you.system if system is None else system]
+        return [self.places[i] for i in s.places if not kinds or self.places[i].kind in kinds]
+
+    def markets(self, near=None, hops=2, who=None):
+        """Markets within some jumps of a system, that would have somebody's ship in."""
+        ok, line = {near: 0}, [near]
+        for i in line:
+            if ok[i] < hops:
+                for g in self.systems[i].gates:
+                    if g not in ok:
+                        ok[g] = ok[i] + 1
+                        line.append(g)
+        return [p for i in line for p in self.spots(i) if p.market and not (who and self.hostile(who, p.owner))]
+
+    def where(self, a):
+        """Where an agent is on the chart just now."""
+        p = self.places[a.here].at
+        if not a.to or self.time >= a.t1:
+            return self.places[a.to].at if a.to else p
+        q = self.places[a.to].at
+        k = clamp((self.time - a.t0) / max(1.0, a.t1 - a.t0), 0.0, 1.0)
+        k = k * k * (3 - 2 * k)
+        side = ds.cross(ds.unit(ds.sub(q, p)), (0.0, 1.0, 0.0))  # (a bow in it: not through what's between)
+        return ds.add(ds.add(p, ds.sub(q, p), k), side, math.sin(k * math.pi) * (4.0e6 + 1.0e6 * (a.id % 7)))
+
+    def about(self, at, reach, system=None):
+        """The agents within reach of a place in a system: [(how far, agent)]."""
+        s = self.you.system if system is None else system
+        out = [(math.dist(self.where(a), at), a) for a in self.agents.values() if a.system == s]
+        return sorted([e for e in out if e[0] < reach], key=lambda e: e[0])
+
+    def say(self, text):
+        self.news.append((self.time, text))
+        del self.news[:-120]
+
+    def _know(self, i):
+        s = self.systems[i]
+        if not s.seen:
+            s.seen = True
+            if i:
+                self.note("system", str(i))
+        for p in self.spots(i):
+            if p.kind != "town" or p.owner == s.owner:
+                p.known = True
+
+    # ------------------------------------------------------------------ time
+    def step(self, dt):
+        """Time goes by: works work, ships go about, peoples think. Any dt; big ones are cut up."""
+        while dt > 0:
+            d = min(dt, 5.0)
+            dt -= d
+            self.time += d
+            due = self._due
+            due["think"] += d
+            due["make"] += d
+            due["politics"] += d
+            due["crew"] += d
+            if due["think"] >= 1.0:
+                self._agents(due["think"])
+                due["think"] = 0.0
+            if due["make"] >= 10.0:
+                self._make(due["make"])
+                due["make"] = 0.0
+            if due["crew"] >= 6.0:
+                self._crew()
+                due["crew"] = 0.0
+            if due["politics"] >= 60.0:
+                self._politics()
+                due["politics"] = 0.0
+            for j in [j for j in self.you.jobs if j.get("until") and self.time > j["until"]]:
+                self.drop(j, "Too late")
+
+    def _make(self, dt):
+        for p in self.places.values():
+            if not p.room:
+                continue
+            for w in p.works:
+                takes, gives, long = WORKS[w[0]]
+                if any(p.stock.get(g, 0) < n
+                       for g, n in takes.items()) or all(p.stock.get(g, 0) >= p.room[g] for g in gives):
+                    continue
+                w[1] += dt
+                while w[1] >= long and all(p.stock.get(g, 0) >= n for g, n in takes.items()):
+                    w[1] -= long
+                    gain = sum(n * p.price(g) for g, n in gives.items()) - sum(n * p.price(g) for g, n in takes.items())
+                    for g, n in takes.items():
+                        p.stock[g] -= n
+                    for g, n in gives.items():
+                        p.stock[g] = min(p.room[g], p.stock.get(g, 0) + n)
+                    if w[2] == "you":
+                        self.you.money += max(40.0, gain * 1.5)
+                        self.you.tally["works"] = self.you.tally.get("works", 0) + max(40.0, gain * 1.5)
+            size = p.size if p.kind == "town" else 1.2
+            for g, n in EATS.items():
+                p.stock[g] = max(0.0, p.stock[g] - n * size * dt / 60.0)
+            for g, room in p.room.items():  # and what goes by without being seen
+                level = 0.62 if g not in p.wants else 0.30
+                p.stock[g] += (level * room - p.stock[g]) * min(1.0, dt / 2400.0)
+            p.hull = min(1.0, p.hull + dt / 1800.0)
+
+    # ------------------------------------------------------------------ what flies
+    def _new(self, job, faction, wing, here, **more):
+        r = self.rng
+        i, self.next = self.next, self.next + 1
+        word = Names(r.randrange(1 << 30), FACTIONS[faction]["names"]).word()
+        a = Agent(i, job, faction, list(wing), more.pop("name", word), self.places[here].system, here,
+                  seed=r.randrange(1, 9999), **more)
+        a.hold = sum(SHIPS[k][0] for k in wing)
+        self.agents[i] = a
+        return a
+
+    def _crew(self):
+        """New ships, where there are fewer than there should be."""
+        r = self.rng
+        s = r.choice(self.systems)
+        here = [a for a in self.agents.values() if a.plan.get("home") == s.id]
+        marks = [p for p in self.spots(s.id) if p.market]
+        if s.owner and marks:
+            jobs = [a.job for a in here]
+            rich = FACTIONS[s.owner]["trade"]
+            capital = self.capital.get(s.owner) == s.id
+            at = r.choice(marks).id
+            home = {"home": s.id}
+            if jobs.count("trade") < round(3 + 2 * rich + 2 * capital):
+                self._new("trade", s.owner,
+                          [r.choice(["freighter", "freighter", "courier", "hauler" if capital else "courier"])], at,
+                          plan=home)
+            elif jobs.count("mine") < 2 + capital:
+                self._new("mine", s.owner, ["miner"], at, plan=home)
+            elif jobs.count("patrol") < 1 + round(2 * capital + FACTIONS[s.owner]["warlike"]):
+                self._new(
+                    "patrol", s.owner,
+                    r.choice([["corvette", "fighter", "fighter"], ["fighter", "fighter", "interceptor"],
+                              ["gunship", "interceptor", "interceptor"], ["frigate", "fighter"]]), at, plan=home)
+            elif capital and jobs.count("fleet") < 1 + round(2 * FACTIONS[s.owner]["warlike"]):
+                yard = next((p for p in marks if p.kind == "yard"), marks[0])
+                if yard.stock.get("plates", 0) > 30 and yard.stock.get("arms", 0) > 12:
+                    yard.stock["plates"] -= 30
+                    yard.stock["arms"] -= 12
+                    self._new(
+                        "fleet", s.owner,
+                        r.choice([["cruiser", "destroyer", "frigate", "fighter", "fighter", "fighter"],
+                                  ["carrier", "frigate", "frigate"] + ["fighter"] * 4 + ["bomber"] * 2,
+                                  ["destroyer", "destroyer", "frigate", "corvette", "corvette"],
+                                  ["dreadnought", "destroyer", "frigate", "frigate", "gunship"]]), yard.id, plan=home)
+        raiders = [a for a in self.agents.values() if a.job == "raid" and a.system == s.id]
+        if r.random() < s.danger * 0.8 and len(raiders) < 1 + round(3 * s.danger):
+            spots = self.spots(s.id, "belt", "gate")
+            if spots:
+                self._new(
+                    "raid", "reavers",
+                    r.choice([["interceptor", "interceptor"], ["fighter", "interceptor"], ["corvette", "fighter"],
+                              ["fighter", "fighter", "bomber"], ["gunship", "fighter", "fighter"]]),
+                    r.choice(spots).id, plan={"home": s.id})
+
+    def _send(self, a, place):
+        """Off to a place, through the gates if it's in another system."""
+        a.goal = place
+        p = self.places[place]
+        if p.system == a.system:
+            a.to = place
+        else:
+            way = self.route(a.system, p.system, "you" if a.own else a.faction)
+            if not way or len(way) < 2:
+                a.goal = a.to = ""
+                return False
+            a.to = self.gate(a.system, way[1]).id
+        far = math.dist(self.places[a.here].at, self.places[a.to].at)
+        slow = max(ds.CLASSES[k]["stride"] for k in a.wing[:1])
+        a.t0, a.t1 = self.time, self.time + 40.0 + far / (slow * 0.55)
+        return True
+
+    def _agents(self, dt):
+        for a in list(self.agents.values()):
+            if a.id not in self.agents or a.id in self.live and a.plan.get("busy"):
+                continue
+            if a.to:
+                if self.time < a.t1:
+                    continue
+                if a.id in self.live and not a.plan.get("there"):  # (a real one gets there when it gets there)
+                    if self.time < a.t1 + 240:
+                        continue
+                a.plan.pop("there", None)
+                a.here, a.to = a.to, ""
+                g = self.places[a.here]
+                if g.kind == "gate" and a.goal != g.id:  # through it
+                    came = a.system
+                    a.system = g.to
+                    a.here = self.gate(g.to, came).id
+                    self.live.discard(a.id)
+                    self._send(a, a.goal)
+                    continue
+            if a.goal and a.here != a.goal:
+                self._send(a, a.goal)
+                continue
+            a.goal = ""
+            if self.time < a.plan.get("until", 0.0):
+                self._stay(a, dt)
+                continue
+            getattr(self, "_job_" + a.job, self._job_wait)(a)
+        self._battles(dt)
+
+    def _wait(self, a, s):
+        a.plan["until"] = self.time + s
+
+    def _job_wait(self, a):
+        self._wait(a, 60.0)
+
+    def _stay(self, a, dt):
+        if a.job == "mine" and a.plan.get("dig"):
+            room = a.hold - sum(a.cargo.values())
+            g = a.plan["dig"]
+            a.cargo[g] = a.cargo.get(g, 0) + min(room, dt * a.hold / 110.0)
+            if room <= 0.5:
+                a.plan["until"] = 0.0
+
+    def _unload(self, a):
+        """Sells what it brought, as far as there's room; gives what it came to."""
+        p, got, sold = self.places[a.here], 0.0, {}
+        for g, n in list(a.cargo.items()):
+            if g not in p.room:
+                continue
+            m = min(n, max(0.0, p.room[g] - p.stock[g]))
+            if m > 0:
+                got += p.quote(g, m, "sell")
+                p.stock[g] += m
+                a.cargo[g], sold[g] = n - m, m
+            if a.cargo[g] < 0.01:
+                del a.cargo[g]
+        if got and a.own:
+            c = self.craft(a.own)
+            if c:
+                got += sum(0.3 * GOODS[g][1] * n for g, n in sold.items())  # (and a haulier's fee)
+                c.earned += got
+                self.you.money += got
+        elif got and p.owner in self.purse:
+            self.purse[p.owner] += got * 0.02
+        return got
+
+    def _job_trade(self, a):
+        p = self.places[a.here]
+        if a.cargo:
+            if p.market:
+                self._unload(a)
+            if a.cargo:  # somewhere that wants it
+                g = max(a.cargo, key=a.cargo.get)
+                best = [
+                    q for q in self.markets(a.system, 2, "you" if a.own else a.faction)
+                    if g in q.room and q.fill(g) < 0.9 and q.id != a.here
+                ]
+                if best:
+                    self._send(a, max(best, key=lambda q: q.price(g)).id)
+                else:
+                    a.cargo.clear()
+                return self._wait(a, 20.0)
+        if not p.market:
+            near = self.markets(a.system, 1, "you" if a.own else a.faction)
+            if near:
+                self._send(a, self.rng.choice(near).id)
+            return self._wait(a, 25.0)
+        best = self.deal(p, a.hold, "you" if a.own else a.faction, self.you.money if a.own else 1e9, 2,
+                         0.3 if a.own else 0.0)
+        if best is None:
+            near = [q for q in self.markets(a.system, 1, "you" if a.own else a.faction) if q.id != p.id]
+            if near and self.rng.random() < 0.6:
+                self._send(a, self.rng.choice(near).id)
+            return self._wait(a, 40.0)
+        g, n, q, _ = best
+        cost = p.quote(g, n, "buy")
+        p.stock[g] -= n
+        a.cargo[g] = a.cargo.get(g, 0) + n
+        if a.own:
+            self.you.money -= cost
+            self.craft(a.own).earned -= cost
+        self._send(a, q)
+        self._wait(a, 25.0)
+
+    def deal(self, p, hold, who="you", money=1e9, hops=2, fee=0.0):
+        """The best thing to buy at a place and sell somewhere near: (good, tonnes, place id, gain), or None."""
+        best = None
+        near = [q for q in self.markets(p.system, hops, who) if q.id != p.id]
+        if len(near) > 14:
+            near = self.rng.sample(near, 14)
+        for g in p.room:
+            have = p.stock[g] - (0.25 * p.room[g] if g in p.wants else 0.0)
+            if have < 2:
+                continue
+            for q in near:
+                if g not in q.room:
+                    continue
+                n = min(hold, have, (q.room[g] - q.stock[g]) * 0.7, money * 0.8 / max(1.0, p.price(g, "buy")))
+                if n < 2:
+                    continue
+                gain = q.quote(g, n, "sell") - p.quote(g, n, "buy") + fee * GOODS[g][1] * n
+                gain *= 1.0 if q.system == p.system else 0.6
+                if gain > 60 and (best is None or gain > best[3]):
+                    best = g, n, q.id, gain
+        return best
+
+    def _job_mine(self, a):
+        p = self.places[a.here]
+        if sum(a.cargo.values()) > a.hold * 0.6:
+            if p.market and self._unload(a) and sum(a.cargo.values()) < a.hold * 0.5:
+                return self._wait(a, 20.0)
+            g = max(a.cargo, key=a.cargo.get)
+            best = [
+                q for q in self.markets(a.system, 1, "you" if a.own else a.faction)
+                if g in q.room and q.fill(g) < 0.95 and q.id != a.here
+            ]
+            if best:
+                self._send(a, max(best, key=lambda q: q.price(g) * (1.0 if q.system == a.system else 0.8)).id)
+            else:
+                a.cargo.clear()
+            return self._wait(a, 15.0)
+        if p.kind == "belt":
+            r = self.rng.random() * sum(p.has.values())
+            for g, w in p.has.items():
+                r -= w
+                if r <= 0:
+                    break
+            a.plan["dig"] = g
+            return self._wait(a, 120.0)
+        a.plan.pop("dig", None)
+        belts = [q for i in [a.system] + self.systems[a.system].gates for q in self.spots(i, "belt")]
+        here = [q for q in belts if q.system == a.system]
+        if belts:
+            self._send(a, self.rng.choice(here if here and self.rng.random() < 0.85 else belts).id)
+        self._wait(a, 10.0)
+
+    def _job_patrol(self, a):
+        """Round the places of its system, and to where there's trouble."""
+        side = "you" if a.own else a.faction
+        foes = [
+            b for b in self.agents.values()
+            if b.system == a.system and self.hostile(side, "you" if b.own else b.faction)
+        ]
+        if foes and self.rng.random() < 0.6:
+            b = self.rng.choice(foes)
+            self._send(a, b.to or b.here)
+        elif a.plan.get("home", a.system) != a.system:
+            self._send(a, self.rng.choice(self.spots(a.plan["home"])).id)
+        else:
+            self._send(a, self.rng.choice(self.spots(a.system)).id)
+        self._wait(a, 45.0)
+        a.hull = min(1.0, a.hull + 0.15)
+
+    def _job_raid(self, a):
+        r = self.rng
+        prey = [b for b in self.agents.values() if b.system == a.system and b.job in ("trade", "mine", "courier")]
+        if prey and r.random() < 0.65:
+            b = r.choice(prey)
+            self._send(a, b.to or b.here)
+        elif r.random() < 0.12:
+            self._send(a, r.choice(self.spots(r.choice(self.systems[a.system].gates), "belt", "gate")).id)
+        else:
+            self._send(a, r.choice(self.spots(a.system, "belt", "gate")).id)
+        self._wait(a, 60.0)
+
+    def _job_mark(self, a):
+        """Somebody's looking for this one: it keeps about where it is."""
+        near = self.spots(a.system, "belt", "gate") or self.spots(a.system)
+        if self.rng.random() < 0.3 and not a.plan.get("sit"):
+            self._send(a, self.rng.choice(near).id)
+        self._wait(a, 150.0)
+
+    def _job_fleet(self, a):
+        foes = [f for f in PEOPLES if self.at_war(f, a.faction)]
+        a.hull = min(1.0, a.hull + 0.08)
+        if foes and a.hull > 0.5:
+            goals = [s for s in self.systems if s.owner in foes and s.id not in self.capital.values()]
+            mine = [s for s in self.systems if s.owner == a.faction and s.by and s.by != a.faction]
+            goals = mine or goals
+            if goals:
+                goals.sort(key=lambda s: len(self.route(a.system, s.id) or range(99)))
+                s = goals[0]
+                spot = next((p for p in self.spots(s.id) if p.dock), None) or self.spots(s.id, "gate")[0]
+                if a.here != spot.id:
+                    self._send(a, spot.id)
+                    return self._wait(a, 20.0)
+                return self._wait(a, 40.0)
+        home = self.capital.get(a.faction, a.system)
+        if a.system != home:
+            self._send(a, self.spots(home, "yard", "citadel", "port")[0].id)
+        else:
+            self._send(a, self.rng.choice([p for p in self.spots(home) if p.kind != "belt"]).id)
+        self._wait(a, 120.0)
+
+    # ------------------------------------------------------------------ fights nobody's there to see
+    def _battles(self, dt):
+        at = {}
+        for a in self.agents.values():
+            if a.id not in self.live:
+                at.setdefault(a.to if a.to and self.time > a.t1 - 30 else a.here if not a.to else "", []).append(a)
+        at.pop("", None)
+        for spot, who in at.items():
+            if len(who) < 2 and self.places[spot].owner == "" or not any(b.job in ("raid", "fleet", "patrol", "mark")
+                                                                         for b in who):
+                continue
+            armed = {a.id: a.strength() * (1.0 if a.job in ("raid", "fleet", "patrol", "mark") else 0.12) for a in who}
+            for a in who:
+                foes = [b for b in who if self.hostile("you" if a.own else a.faction, "you" if b.own else b.faction)]
+                if foes:
+                    b = min(foes, key=lambda b: b.strength())
+                    b.hull -= dt * armed[a.id] / max(0.3, b.strength() / max(0.05, b.hull)) / 60.0 / 4.0
+                    b.plan["hit"] = "you" if a.own else a.faction
+            p = self.places[spot]
+            if p.dock or p.kind == "town":  # the place's own guns
+                for b in who:
+                    if self.hostile(p.owner, "you" if b.own else b.faction) and p.hull > 0.3:
+                        b.hull -= dt * (6.0 if p.kind != "citadel" else 60.0) / max(
+                            0.3,
+                            b.strength() / max(0.05, b.hull)) / 240.0
+                        b.plan["hit"] = p.owner
+                        p.hull = max(0.2, p.hull - dt * b.strength() / 60000.0)
+            for a in who:
+                if a.hull <= 0:
+                    self.lost(a, a.plan.get("hit", ""))
+
+    def lost(self, a, by=""):
+        """An agent (or its number) is destroyed. by: whose doing it was ("you", a people)."""
+        a = self.agents.pop(a if isinstance(a, int) else a.id, None)
+        if a is None:
+            return
+        self.live.discard(a.id)
+        if a.own:
+            c = self.craft(a.own)
+            if c is not None:
+                self.say(f"The {c.name} has been lost at {self.places[a.here].name}.")
+                self.you.ships.remove(c)
+        elif a.job == "fleet" and by:
+            who = "you" if by == "you" else FACTIONS[by]["name"] if by in FACTIONS else by
+            self.say(f"A {FACTIONS[a.faction]['name']} fleet is destroyed in {self.systems[a.system].name}, by {who}.")
+        elif by == "reavers" and a.system == self.you.system:
+            self.say(f"Reavers have taken the {a.name}, near {self.places[a.here].name}.")
+        if by in PEOPLES and a.faction in PEOPLES:
+            self._shift(by, a.faction, -0.01)
+        return a
+
+    # ------------------------------------------------------------------ peoples
+    def _politics(self):
+        r = self.rng
+        pairs = [(a, b) for i, a in enumerate(PEOPLES) for b in PEOPLES[i + 1:]]
+        for a, b in pairs:
+            k = f"{min(a, b)}|{max(a, b)}"
+            start = FEELINGS.get((a, b), FEELINGS.get((b, a), 0.0))
+            heat = (FACTIONS[a]["warlike"] + FACTIONS[b]["warlike"]) / 2
+            touch = any(self.systems[g].owner == b for s in self.systems if s.owner == a for g in s.gates)
+            at_war = k in self.wars
+            d = r.gauss(0, 0.024) + (start - self.feel[k]) * 0.03 - (0.012 * heat
+                                                                     if touch else 0.0) + (0.014 if at_war else 0.0)
+            self.feel[k] = clamp(self.feel[k] + d, -1.0, 1.0)
+            if not at_war and self.feel[k] < WAR and (touch or r.random() < 0.3) and len(self.wars) < 3:
+                self.wars.append(k)
+                self.feel[k] = min(self.feel[k], -0.7)
+                self.say(f"War: {FACTIONS[a]['name']} and {FACTIONS[b]['name']}.")
+            elif at_war and self.feel[k] > PEACE:
+                self.wars.remove(k)
+                self.feel[k] = -0.05
+                self.say(f"Peace between {FACTIONS[a]['name']} and {FACTIONS[b]['name']}.")
+        for s in self.systems:  # whose is it now?
+            fleets = [a for a in self.agents.values() if a.system == s.id and a.job == "fleet"]
+            sides = {a.faction for a in fleets}
+            foes = {f for f in sides if s.owner and self.at_war(f, s.owner)}
+            if foes and not (s.owner in sides) and s.id not in self.capital.values():
+                f = sorted(foes)[0]
+                s.held = s.held + 60.0 if s.by == f else 60.0
+                s.by = f
+                if s.held == 60.0:
+                    self.say(f"{FACTIONS[f]['name']} fleets have entered {s.name}.")
+                if s.held >= 900.0:
+                    self.say(f"{s.name} has fallen to {FACTIONS[f]['name']}.")
+                    old, s.owner, s.held, s.by = s.owner, f, 0.0, ""
+                    for p in self.spots(s.id):
+                        if p.owner == old:
+                            p.owner = f
+            else:
+                s.held, s.by = max(0.0, s.held - 60.0), s.by if s.held > 60 else ""
+        for f, v in self.you.likes.items():  # old quarrels fade, down to a shrug
+            if f != "reavers" and v < -0.05:
+                self.you.likes[f] = v + 0.002
+
+    # ------------------------------------------------------------------ you: trade
+    def buy(self, g, n):
+        """Tonnes bought, where you're docked."""
+        p, c = self.places.get(self.you.place), self.ship
+        if p is None or g not in p.room or g not in p.stock:
+            return 0
+        n = min(n, p.stock[g], c.room - c.load)
+        while n > 0 and p.quote(g, n, "buy") > self.you.money:
+            n -= max(1, n // 12)
+        n = int(max(0, n))
+        if n:
+            self.you.money -= p.quote(g, n, "buy")
+            p.stock[g] -= n
+            c.cargo[g] = c.cargo.get(g, 0) + n
+        return n
+
+    def sell(self, g, n):
+        """Credits got for some of what's in your hold."""
+        p, c = self.places.get(self.you.place), self.ship
+        if p is None or g not in p.room:
+            return 0.0
+        n = min(n, c.cargo.get(g, 0), max(0, p.room[g] - p.stock[g]))
+        got = p.quote(g, n, "sell") if n > 0 else 0.0
+        if n > 0:
+            p.stock[g] += n
+            c.cargo[g] -= n
+            if c.cargo[g] < 0.01:
+                del c.cargo[g]
+            self.you.money += got
+            self.you.tally["traded"] = self.you.tally.get("traded", 0) + got
+            self.liked(p.owner, min(0.01, got / 4.0e6))
+        return got
+
+    def gain(self, g, n, craft=None):
+        """Something taken aboard (mined, found, picked up): what there was room for."""
+        c = craft or self.ship
+        n = min(n, c.room - c.load)
+        if n > 0:
+            c.cargo[g] = c.cargo.get(g, 0) + n
+        return max(0.0, n)
+
+    # ------------------------------------------------------------------ you: ships and works
+    def for_sale(self, p):
+        """[(class, price)] at a yard, a port or a town with one: what's sold to somebody they know that well."""
+        v = self.you.likes.get(p.owner, 0.0)
+        if v < -0.1:
+            return []
+        sells = {"yard": list(SHIPS), "citadel": ["corvette", "gunship", "frigate", "destroyer"]
+                 }.get(p.kind, ["scout", "shuttle", "interceptor", "fighter", "courier", "miner", "freighter"]
+                       if p.kind == "port" or p.size >= 2 else ["scout", "shuttle"])
+        need = {"S": -0.1, "M": 0.05, "L": 0.3, "XL": 0.5, "XXL": 0.7}
+        return [(k, SHIPS[k][1] * (1.0 - 0.08 * max(0.0, v))) for k in sells if v >= need[ds.CLASSES[k]["size"]]]
+
+    def buy_ship(self, kind, name=None):
+        """A new ship, waiting at the place you're docked at."""
+        p = self.places.get(self.you.place)
+        price = dict(self.for_sale(p)).get(kind) if p else None
+        if price is None or price > self.you.money:
+            return None
+        self.you.money -= price
+        i, self.next = self.next, self.next + 1
+        word = name or Names(self.rng.randrange(1 << 30), "grand").word()
+        c = Craft(i, kind, FACTIONS[p.owner]["style"], word, p.system, p.id)
+        self.you.ships.append(c)
+        self.note("ship", kind)
+        return c
+
+    def sell_ship(self, c):
+        """A ship of yours that's docked with you, and isn't the one you came in."""
+        if c.id == self.you.ship or c.place != self.you.place or not c.place or c.agent:
+            return 0.0
+        got = c.worth() * 0.62 * (0.4 + 0.6 * c.hull)
+        self.you.ships.remove(c)
+        self.you.money += got
+        return got
+
+    def fitting(self, c, what):
+        """What the next step of a fitting costs, or None when there's none."""
+        n = c.step(what)
+        return SHIPS[c.kind][1] * FITTINGS[what][1] * (n + 1) if n < TOP else None
+
+    def fit(self, c, what):
+        cost = self.fitting(c, what)
+        if cost is None or cost > self.you.money or not c.place:
+            return False
+        self.you.money -= cost
+        c.fit[what] = c.step(what) + 1
+        return True
+
+    def mend(self, c):
+        """What repairs and new missiles cost; pay() does it."""
+        return (1 - c.hull) * SHIPS[c.kind][1] * 0.12 + (self.missiles(c) - c.missiles) * 90
+
+    @staticmethod
+    def missiles(c):
+        return {"S": 8, "M": 24, "L": 60, "XL": 120, "XXL": 200
+                }[ds.CLASSES[c.kind]["size"]] * (2 if c.kind == "bomber" else 1)
+
+    def pay_mend(self, c):
+        cost = self.mend(c)
+        if cost > self.you.money:
+            return False
+        self.you.money -= cost
+        c.hull, c.missiles = 1.0, self.missiles(c)
+        return True
+
+    def take(self, c):
+        """Fly another of your ships: it must be docked where you are."""
+        if c.place and c.place == self.you.place:
+            self.recall(c)
+            self.ship.order = "stay"
+            self.you.ship = c.id
+            return True
+        return False
+
+    def works_for_sale(self, p):
+        """[(work, price)] that could be built at a place by somebody its people trust."""
+        if not p.market or self.you.likes.get(p.owner, 0) < 0.1 or sum(w[2] == "you"
+                                                                       for w in p.works) >= 2 or len(p.works) >= 6:
+            return []
+        have = {w[0] for w in p.works}
+        kinds = [k for k in WORKS if k not in have and (k != "farm" or p.kind == "town")]
+        return [(k, WORK_PRICE[k]) for k in kinds]
+
+    def buy_work(self, kind):
+        p = self.places.get(self.you.place)
+        price = dict(self.works_for_sale(p)).get(kind) if p else None
+        if price is None or price > self.you.money:
+            return False
+        self.you.money -= price
+        p.works.append([kind, 0.0, "you"])
+        self._stores(p)
+        self.note("work", kind)
+        return True
+
+    # ------------------------------------------------------------------ you: orders
+    def order(self, c, what):
+        """What a ship you aren't flying does: stay, follow, trade, mine, patrol."""
+        if c.id == self.you.ship:
+            return False
+        if what in ("trade", "mine") and SHIPS[c.kind][0] < 10:
+            return False
+        c.order = what
+        if what in ("trade", "mine", "patrol", "stay"):
+            a = self.agents.get(c.agent)
+            if what == "stay" and a is None:
+                return True
+            if a is None:
+                here = c.place or min(self.spots(c.system), key=lambda p: math.dist(p.at, c.at or p.at)).id
+                a = self._new("wait", "league", [c.kind], here, name=c.name, own=c.id, plan={"home": c.system})
+                a.cargo, c.cargo = c.cargo, {}
+                a.hull, c.agent, c.place = c.hull, a.id, ""
+            a.hold = c.room
+            a.job = "wait" if what == "stay" else what
+            a.plan["until"] = 0.0
+            if what == "stay":
+                a.goal = a.to or ""
+        elif what == "follow":
+            self.recall(c)
+        return True
+
+    def recall(self, c):
+        """It stops going about by itself, wherever it is."""
+        a = self.agents.pop(c.agent, None)
+        if a is not None:
+            c.system, c.at, c.hull = a.system, self.where(a), max(0.05, a.hull)
+            p = self.places[a.here]
+            c.place = p.id if not a.to and p.dock else ""
+            for g, n in a.cargo.items():
+                c.cargo[g] = c.cargo.get(g, 0) + n
+            self.live.discard(a.id)
+        c.agent = 0
+
+    def followers(self):
+        """Your ships that go where you go, and are in your system."""
+        return [
+            c for c in self.you.ships
+            if c.order == "follow" and c.id != self.you.ship and not c.agent and c.system == self.you.system
+        ]
+
+    # ------------------------------------------------------------------ you: coming and going
+    def docked(self, place):
+        """You've come in at a station or a town. What had to be brought there has been."""
+        p = self.places[place]
+        self.you.place, p.known = p.id, True
+        self.ship.place, self.ship.system = p.id, p.system
+        for c in self.followers():
+            c.place = p.id
+        self.note("visit", p.id)
+
+    def undocked(self):
+        for c in [self.ship, *self.followers()]:
+            c.place = ""
+        self.you.place = ""
+
+    def jump(self, to):
+        """Through a gate, with whoever follows."""
+        came = self.you.system
+        with_you = self.followers()
+        self.you.system = to
+        for c in [self.ship, *with_you]:
+            c.system = to
+        self.live.clear()
+        self._know(to)
+        return self.gate(to, came)
+
+    def die(self):
+        """Your ship is gone; you're picked up, with less than you had. Gives the place you wake at."""
+        c = self.ship
+        fee = min(self.you.money * 0.15, 0.1 * SHIPS[c.kind][1])
+        self.you.money -= fee
+        c.cargo, c.hull, c.missiles = {}, 0.6, self.missiles(c)
+        spots = [p for p in self.markets(self.you.system, 9, "you") if p.dock or p.kind == "town"]
+        p = next((p for p in spots if p.dock), spots[0] if spots else self.places[self.systems[0].places[0]])
+        self.you.system = p.system
+        self._know(p.system)
+        self.live.clear()
+        for j in [j for j in self.you.jobs if j["goal"]["type"] == "escort" or j.get("cargo")]:
+            self.drop(j, "Lost")
+        self.docked(p.id)
+        return p
+
+    # ------------------------------------------------------------------ work
+    def board(self, p):
+        """The jobs to be had at a place: new ones every few minutes."""
+        turn = int((self.time + p.seed) // 600)
+        old = self.boards.get(p.id)
+        if old is None or old["turn"] != turn:
+            r = random.Random(f"{self.seed}-{p.id}-{turn}")
+            jobs = [
+                self._job(p, r, i)
+                for i in range(3 + (p.kind in ("port", "citadel")) + (p.kind == "town" and p.size > 1))
+            ]
+            old = self.boards[p.id] = {"turn": turn, "jobs": [j for j in jobs if j]}
+            if len(self.boards) > 40:
+                self.boards.pop(next(iter(self.boards)))
+        return old["jobs"]
+
+    def _job(self, p, r, i):
+        """One: {id, kind, title, text, from, owner, goal {type, key, n, got}, pay, like, until, back, ...}. `back`:
+        it's paid when you come back with the news."""
+        here, near = self.systems[p.system], self.markets(p.system, 2, p.owner)
+        other = [q for q in near if q.id != p.id]
+        danger, name = here.danger, FACTIONS[p.owner]["name"]
+        kinds = ["deliver", "deliver", "supply", "hunt", "patrol", "scan", "carry"
+                 ] + (["mark", "hunt"] if danger > 0.1 else [])
+        if any(self.at_war(p.owner, f) for f in PEOPLES):
+            kinds += ["war", "war"]
+        kind = r.choice(kinds)
+        j = dict(id=f"{p.id}-{int(self.time)}-{i}", kind=kind, owner=p.owner, back=False, until=0.0, like=0.03,
+                 **{"from": p.id})
+        if kind in ("deliver", "carry") and other:
+            q = r.choice(other)
+            hops = len(self.route(p.system, q.system) or [0]) - 1
+            if kind == "deliver":
+                n = r.choice([4, 6, 10, 16, 24, 60, 120])
+                g = r.choice(["food", "medicine", "parts", "circuits", "luxuries", "water", "arms"])
+                j.update(title=f"Take {n} t of {GOODS[g][0].lower()} to {q.name}", cargo=n,
+                         goal=self._goal("visit",
+                                         q.id), text=f"It's packed and waiting. {q.name} is {self._way(p, q)}.",
+                         pay=500 + n * GOODS[g][1] * 0.25 + 900 * hops)
+            else:
+                m = r.randrange(1, 5)
+                who = r.choice([
+                    "a surveyor", "a cook", "two engineers", "somebody's grandmother", "a quiet clerk",
+                    "a singer and a trunk", "a botanist", "three students"
+                ])
+                j.update(title=f"Passage to {q.name} for {who}", cargo=m, goal=self._goal("visit", q.id),
+                         text=f"They'd like to be there soon, and in one piece. {q.name} is {self._way(p, q)}.",
+                         pay=900 + 1300 * hops, until=self.time + 1200 + 600 * hops)
+        elif kind == "supply" and p.wants:
+            g = min(p.wants, key=lambda g: p.fill(g) + r.uniform(0, 0.4))
+            n = r.choice([5, 10, 20, 40])
+            j.update(title=f"{p.name} is short of {GOODS[g][0].lower()}",
+                     text=f"Bring {n} t, from anywhere, and they'll pay over the price.",
+                     goal=self._goal("bring", f"{p.id}:{g}", n), pay=n * GOODS[g][1] * 2.1, good=g)
+        elif kind == "hunt":
+            n = r.randrange(2, 6)
+            j.update(title=f"Reavers in {here.name}",
+                     text=f"{name} will pay for {n} of their ships, once they're gone.",
+                     goal=self._goal("kill", "reavers", n), pay=1600 * n * (1 + danger), like=0.05)
+        elif kind == "patrol":
+            spots = r.sample(self.spots(p.system), min(3, len(here.places)))
+            j.update(title=f"Look in at {len(spots)} places round {here.name}",
+                     text="Fly by " + ", ".join(q.name for q in spots) + ". Within a hundred kilometres will do.",
+                     goal=self._goal("pass", [q.id for q in spots], len(spots)), pay=1500 + 700 * len(spots))
+        elif kind == "scan":
+            s = self.systems[r.choice([p.system, *here.gates])]
+            k = r.randrange(len(s.bodies))
+            b = s.bodies[k]
+            j.update(title=f"Survey {b['name']}", text=f"Scan it from no more than 3 000 km. It's in {s.name}.",
+                     goal=self._goal("scan", f"{s.id}:{k}"), pay=1200 + 1000 * (s.id != p.system), back=True)
+        elif kind == "mark":
+            who = Names(r.randrange(1 << 30), "hard").word()
+            wing = r.choice([["corvette", "interceptor"], ["gunship"], ["fighter", "fighter", "interceptor"],
+                             ["frigate", "fighter"]])
+            j.update(
+                title=f"Wanted: {who}",
+                text=f"Last seen near {here.name}'s belts, with {len(wing) - 1 or 'no'} others. "
+                f"{name} doesn't need them back.", goal=self._goal("mark", who),
+                pay=5200 * len(wing) + (16000 if wing[0] == "frigate" else 0), like=0.07, wing=wing)
+        elif kind == "war":
+            f = next(f for f in PEOPLES if self.at_war(p.owner, f))
+            n = r.randrange(3, 8)
+            j.update(title=f"Fight for {name}", text=f"{n} ships of {FACTIONS[f]['name']}, wherever you find them.",
+                     goal=self._goal("kill", f, n), pay=3200 * n, like=0.08)
+        else:
+            return None
+        j["pay"] = float(round(j["pay"] * (1 + 0.25 * max(0, self.you.likes.get(p.owner, 0))) / 10) * 10)
+        return j
+
+    @staticmethod
+    def _goal(kind, key, n=1):
+        return {"type": kind, "key": key, "n": n, "got": 0}
+
+    def _way(self, p, q):
+        n = len(self.route(p.system, q.system) or [0]) - 1
+        return f"in {self.systems[q.system].name}, {n} jump{'s' * (n != 1)} from here" if n else "in this system"
+
+    def accept(self, j):
+        """Take a job on. Gives "" or why it can't be."""
+        if len(self.you.jobs) >= 12:
+            return "You have enough to do"
+        if j.get("cargo"):
+            if self.ship.room - self.ship.load - self.held() < j["cargo"]:
+                return f"There isn't room for {j['cargo']} t"
+        j = dict(
+            j, goal=dict(j["goal"],
+                         key=list(j["goal"]["key"]) if isinstance(j["goal"]["key"], list) else j["goal"]["key"]))
+        if j["kind"] == "mark":
+            spots = self.spots(self.places[j["from"]].system, "belt") or self.spots(self.places[j["from"]].system,
+                                                                                    "gate")
+            a = self._new("mark", "reavers", j["wing"],
+                          self.rng.choice(spots).id, name=j["goal"]["key"], plan={"home": -1})
+            j["agent"] = a.id
+        self.you.jobs.append(j)
+        for b in self.boards.values():
+            b["jobs"] = [o for o in b["jobs"] if o["id"] != j["id"]]
+        return ""
+
+    def held(self):
+        """Room taken by what's sealed for others."""
+        return sum(j.get("cargo", 0) for j in self.you.jobs)
+
+    def drop(self, j, why=""):
+        if j in self.you.jobs:
+            self.you.jobs.remove(j)
+            self.agents.pop(j.get("agent", -1), None)
+            self.liked(j["owner"], -0.03)
+            self.say(f"{why or 'Given up'}: {j['title']}.")
+
+    def add_job(self, title, text, kind, goal, pay, owner="league", place="", **more):
+        """A job of a game's own: goal is (type, key, how many)."""
+        j = dict(id=f"x{self.next}", kind=kind, title=title, text=text, owner=owner, goal=self._goal(*goal),
+                 pay=float(pay), back=False, until=0.0, like=0.03)
+        j.update(more, **{"from": place or self.you.place})
+        self.next += 1
+        self.you.jobs.append(j)
+        return j
+
+    def note(self, kind, key="", n=1):
+        """Something's been done; the jobs it finishes are paid and given back. Kinds the module notes itself: visit,
+        kill, mark, ship, work, system; a game's to note: scan, pass, bring (deliver() does) and its own."""
+        t = self.you.tally if hasattr(self, "you") else {}
+        t[kind] = t.get(kind, 0) + n
+        out = []
+        if not hasattr(self, "you"):
+            return out
+        for j in list(self.you.jobs):
+            g = j["goal"]
+            if j.get("ready"):
+                if kind == "visit" and key == j["from"]:
+                    out.append(self._paid(j))
+                continue
+            if g["type"] != kind:
+                continue
+            if isinstance(g["key"], list):
+                if key not in g["key"]:
+                    continue
+                g["key"].remove(key)
+            elif g["key"] not in ("", key):
+                continue
+            g["got"] = min(g["n"], g["got"] + n)
+            if g["got"] >= g["n"]:
+                if j["back"]:
+                    j["ready"] = True
+                    self.say(f"Done: {j['title']}. {self.places[j['from']].name} will pay.")
+                else:
+                    out.append(self._paid(j))
+        return out
+
+    def _paid(self, j):
+        if j in self.you.jobs:
+            self.you.jobs.remove(j)
+        self.you.money += j["pay"]
+        self.liked(j["owner"], j["like"])
+        self.you.tally["jobs"] = self.you.tally.get("jobs", 0) + 1
+        self.say(f"Paid {j['pay']:,.0f} for: {j['title']}.")
+        return j
+
+    def deliver(self, j):
+        """Hand over what a "bring" job asked for: what's in the hold of it, up to what's wanted."""
+        g, c = j["goal"], self.ship
+        if g["type"] != "bring" or not g["key"].startswith(self.you.place + ":"):
+            return 0
+        n = min(g["n"] - g["got"], int(c.cargo.get(j["good"], 0)))
+        if n > 0:
+            c.cargo[j["good"]] -= n
+            if c.cargo[j["good"]] < 0.01:
+                del c.cargo[j["good"]]
+            self.note("bring", g["key"], n)
+        return n
+
+    def shot(self, faction, kind, agent=None, died=True):
+        """You've hit (or destroyed) somebody's ship: what everyone thinks of it."""
+        if not died:
+            self.liked(faction, -0.02)
+            return []
+        size = {"S": 1.0, "M": 1.6, "L": 3.0, "XL": 5.0, "XXL": 8.0}[ds.CLASSES[kind]["size"]]
+        out = self.note("kill", faction)
+        if faction == "reavers":
+            s = self.system
+            if s.owner:
+                self.liked(s.owner, 0.006 * size)
+            self.you.money += 250 * size
+        else:
+            self.liked(faction, -0.04 * size)
+            for f in PEOPLES:
+                if self.at_war(f, faction):
+                    self.liked(f, 0.01 * size)
+        a = self.agents.get(agent) if isinstance(agent, int) else agent
+        if a is not None and a.job == "mark" and kind == a.wing[0]:
+            out += self.note("mark", a.name)
+        return out
+
+    # ------------------------------------------------------------------ keeping it
+    def to_dict(self):
+        return {
+            "seed": self.seed, "time": self.time, "next": self.next, "news": [list(n)
+                                                                              for n in self.news], "feel": self.feel,
+            "wars": self.wars, "purse": self.purse, "due": self._due, "capital": self.capital, "boards": self.boards,
+            "systems": [asdict(s) for s in self.systems], "places": [asdict(p) for p in self.places.values()],
+            "agents": [asdict(a) for a in self.agents.values()], "you": asdict(self.you)
+        }
+
+    @classmethod
+    def from_dict(cls, d):
+        u = cls.__new__(cls)
+        u.seed, u.time, u.next, u.live = d["seed"], d["time"], d["next"], set()
+        u.news, u.feel, u.wars = [tuple(n) for n in d["news"]], dict(d["feel"]), list(d["wars"])
+        u.purse, u._due, u.capital, u.boards = dict(d["purse"]), dict(d["due"]), dict(d["capital"]), dict(d["boards"])
+        u.rng = random.Random(f"universe-{u.seed}-{u.time}")
+
+        def back(kind, e, *points):
+            e = dict(e)
+            for p in points:
+                e[p] = tuple(e[p])
+            return kind(**e)
+
+        u.systems = [back(System, s, "xy") for s in d["systems"]]
+        for s in u.systems:
+            s.bodies = [dict(b, at=tuple(b["at"]), axis=tuple(b["axis"])) for b in s.bodies]
+        u.places = {p["id"]: back(Place, p, "at", "way") for p in d["places"]}
+        u.agents = {a["id"]: Agent(**a) for a in d["agents"]}
+        y = dict(d["you"])
+        y["ships"] = [back(Craft, c, "at") for c in y["ships"]]
+        u.you = back(You, y, "at")
+        return u
