@@ -2448,6 +2448,57 @@ def test_marlwick_line():
     check("marlwick: the frame is drawn", busy(shot("marlwick_line.png")) > 10)
 
 
+def test_wintergate():
+    """Wintergate: the strategy example saves its maker project; a battle's fought, and is there the next time."""
+    import tempfile
+    os.environ["ANDOPY_WORKSPACE"] = ws = tempfile.mkdtemp(prefix="andopy-winter-")
+    seen = {}
+
+    def ready(game):
+        while game.state == "loading" and not game.loader.run():
+            pass
+        if game.state == "loading":
+            game._enter(game.loader.result)
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"], seen["locked"] = game.state, [game.unlocked(k) for k in range(3)]
+        game.go(0)
+
+    def digging(view, g):
+        ready(g["game"])
+        for _ in range(600):                                    # (a minute of it)
+            g["game"].world.step()
+
+    def after(view, g):
+        game = g["game"]
+        seen["ore"], seen["t"] = game.world.sides[0].tally["ore"], game.world.t
+        seen["errors"] = list(game.scripts.errors)
+
+    r = harness.run("wintergate.py", frames=80, size=(960, 540), save={76: shot("wintergate.png")},
+                    script={4: [go], 8: [digging], 78: [after]})
+    folder = os.path.join(ws, "games", "wintergate")
+    check("wintergate ran", r.frames == 80)
+    check("wintergate: saved as a maker project", os.path.exists(os.path.join(folder, "game.json"))
+          and os.path.exists(os.path.join(folder, "scripts", "radio.py")))
+    check("wintergate: the first battle is open, the rest wait", seen.get("title") == "title"
+          and seen.get("locked") == [True, False, False], seen)
+    check("wintergate: the navvies dig", seen.get("ore", 0) >= 50, seen)
+    check("wintergate: no script errors", seen.get("errors") == [], seen)
+
+    def again(view, g):
+        seen["had"] = g["game"].load()
+
+    def there(view, g):
+        ready(g["game"])
+        seen["on"] = g["game"].world.t - seen["t"]
+
+    harness.run("wintergate.py", frames=12, size=(960, 540), script={4: [again], 8: [there]}, keep_saves=True)
+    os.environ["ANDOPY_WORKSPACE"] = harness.WORKSPACE
+    check("wintergate: the battle is carried on", seen.get("had") and 0 <= seen.get("on", -1) < 20, seen)
+    check("wintergate: the frame is drawn", busy(shot("wintergate.png")) > 10)
+
+
 def test_lost_property():
     """Lost Property: the stealth example saves its maker project; W creeps in, and the night's there the next time."""
     import tempfile

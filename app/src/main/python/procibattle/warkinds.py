@@ -249,4 +249,62 @@ STUDIES = {
     "flux": dict(title="Flux", about="Shields come back twice as fast.", ore=150, gas=150, time=85, levels=1),
 }
 
-__all__ = ["UNITS", "BUILDINGS", "FACTIONS", "ROLES", "TRICKS", "STUDIES", "SHOTS"]
+# ------------------------------------------------------------------------------------------ a game's own changes
+
+KINDS = {**UNITS, **BUILDINGS}
+CAN_CHANGE = {              # what adjust() takes, with how far it goes (for dmg, cool and range: the weapon's)
+    "title": None, "about": None, "ore": (0, 2000), "gas": (0, 2000), "supply": (0, 20), "time": (1, 400),
+    "hp": (1, 9000), "shield": (0, 9000), "armour": (0, 20), "speed": (0.5, 9), "sight": (3, 16), "dmg": (1, 400),
+    "cool": (0.1, 8), "range": (0.2, 16)
+}
+_WAS = {}
+
+
+def wrong(changes):
+    """What's the matter with some changes ({kind: {what: value}}), as a list of strings."""
+    out = []
+    for kind, d in changes.items():
+        if kind not in KINDS:
+            out.append(f"there's no {kind!r}")
+            continue
+        for k, v in d.items():
+            if k not in CAN_CHANGE:
+                out.append(f"{kind}: {k} can't be changed")
+            elif CAN_CHANGE[k] is None:
+                if not isinstance(v, str) or not v.strip():
+                    out.append(f"{kind}: {k} needs some words")
+            elif type(v) not in (int, float) or not CAN_CHANGE[k][0] <= v <= CAN_CHANGE[k][1]:
+                out.append(f"{kind}: {k} should be {CAN_CHANGE[k][0]} to {CAN_CHANGE[k][1]}")
+            elif k in ("dmg", "cool", "range") and not _spec(kind)["weapon"]:
+                out.append(f"{kind} has no weapon")
+            elif k == "speed" and not KINDS[kind]["unit"]:
+                out.append(f"{kind} can't move")
+    return out
+
+
+def _spec(kind):
+    return _WAS.get(kind, KINDS[kind])
+
+
+def adjust(changes=None):
+    """Changes some kinds, {kind: {what: value}} (see CAN_CHANGE), until the next call: everything not named is as it
+    was, so adjust() puts it all back. For every battle there is, so a game does it before it makes its World."""
+    changes = changes or {}
+    why = wrong(changes)
+    if why:
+        raise ValueError(why[0])
+    for kind, was in _WAS.items():
+        KINDS[kind].clear()
+        KINDS[kind].update(was)
+    _WAS.clear()
+    for kind, d in changes.items():
+        spec = KINDS[kind]
+        _WAS[kind] = dict(spec)
+        gun = {k: v for k, v in d.items() if k in ("dmg", "cool", "range")}
+        spec.update({k: v for k, v in d.items() if k not in gun})
+        if gun:
+            spec["weapon"] = dict(spec["weapon"], **gun)
+
+
+__all__ = ["UNITS", "BUILDINGS", "KINDS", "CAN_CHANGE", "adjust", "wrong", "FACTIONS", "ROLES", "TRICKS",
+           "STUDIES", "SHOTS"]

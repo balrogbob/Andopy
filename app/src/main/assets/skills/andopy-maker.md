@@ -1,6 +1,6 @@
 ---
 name: andopy-maker
-summary: Andopy's game maker (andopy_gui.maker): 3D, 2D RPG, space, tower defence, racing, platform, card and board, titan, planes-and-boats, tactics, farming, submarine, fishing, railway and stealth games as a folder with game.json (play mode, player, levels, placed things) and Python scripts that subclass maker.Prop, Npc, Enemy, Exit... Read before making or changing one.
+summary: Andopy's game maker (andopy_gui.maker): 3D, 2D RPG, space, tower defence, racing, platform, card and board, titan, planes-and-boats, tactics, farming, submarine, fishing, railway, stealth and strategy games as a folder with game.json (play mode, player, levels, placed things) and Python scripts that subclass maker.Prop, Npc, Enemy, Exit... Read before making or changing one.
 ---
 # The game maker: `andopy_gui.maker`
 
@@ -16,7 +16,7 @@ p = project.new("games/mine", preset="crypt")     # presets: crypt, village, ski
                                                   # hollowstar, farhaul, starling, larkspur, thistledown, lanternhook,
                                                   # stonewake, tamarisk, kettleford, lowlight,
                                                   # rookery, cuttlewick, pennywort, marlwick,
-                                                  # lostproperty
+                                                  # lostproperty, wintergate
 p = project.load("games/mine")
 lv = p.levels[0]
 p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
@@ -832,13 +832,60 @@ is the mission, and `game.took` how many seconds it's been.
 To put a building at night on the screen in a game of your own, subclass `andopy_gui.maker.night_view.NightView`, as
 `quietfoot_and_daughter.py` does.
 
+## Strategy
+
+Mode `"strategy"` (`andopy_gui.maker.strategy_play.Battles`; the rules, without a window, are
+`andopy_gui.maker.strategy`, on `procibattle.warfront`), kept in `"strategy"`:
+
+```python
+from andopy_gui.maker import project, strategy
+p = project.new("games/winter", preset="wintergate")
+st = project.strategy_settings(p.data)     # p.data["strategy"], with what's missing filled in
+spec = dict(project.DEFAULTS_STRATEGY_BATTLE, name="The Causeway", theme="rust", size=72, goal="hunt", par=10, spare=20,
+            units=[{"side": 1, "kind": "maw", "at": [58, 14], "tag": "target"}],
+            events=[{"when": {"time": 90}, "again": 180,
+                     "do": [["say", "Hale", "Here they come."],
+                            ["spawn", 1, "nipper", 6, 60, 60, ["attack", 12, 12], ""]]}])
+f = strategy.blank(spec)                   # open ground, laid out by hand; without it the field comes from "seed"
+strategy.brush(f, "high", [(14, 14)], 11, 2)              # the last number: 2 draws it on both sides, 4 on all four
+strategy.brush(f, "start", [(14, 14)], 1, 2)
+strategy.brush(f, "road", [(14, 14), (36, 36)], 2.5, 2)   # makes ramps where it climbs
+spec["map"] = f.to_dict()
+strategy.check(spec)                       # what's wrong with it, or would stop it being won, in words: always look
+st["battles"].append(spec)
+strategy.trial(st, len(st["battles"]) - 1) # the computer plays every side: won, minutes, lost, stars
+```
+
+- `goal`: `raze` (every building of the others), `survive` (`minutes`), `gather` (`ore`), `reach` (`place`: [x, y, r],
+  by those tagged `"keep"` if there are any) or `hunt` (everything tagged `"target"`). Losing anything tagged `"keep"`
+  loses the battle. A star for winning, one within `par` minutes (0: any), one for losing no more than `spare`.
+- `sides` (2 to 4; the first is the player's): `people` (compact, skarn, lattice), `who` (you, friend, computer),
+  `level` (easy, normal, hard, brutal, or still: does only as events say), `team`, `starts` (base, or nothing but what's
+  put there), `ore`, `gas`, and `allow` (the kinds they may make, or None for all).
+- `units`: [{"side", "kind", "at": [x, y], "tag"}], buildings too. The kinds are `procibattle.warkinds.KINDS`.
+- `events`: `when` has `time`, `has`, `ore`, `inside`, `gone`, `razed`, `flag` or `told`, all of which must hold
+  (`strategy.WHENS`); `do` has rows of `say`, `spawn`, `give`, `light`, `order`, `flag` and `win` (`strategy.DOES`).
+- The brushes: low, middle, high, road, pool, rock, clear, start, site, ore, rich, vent, lift. `brush` returns why it
+  couldn't, or `""`.
+- `st["kinds"]` changes units and buildings for the whole game: {"trooper": {"title": "Ranger", "hp": 55}}, of
+  `warkinds.CAN_CHANGE` (title, about, ore, gas, supply, time, hp, shield, armour, speed, sight, dmg, cool, range).
+
+Scripts get `on_battle(game, spec)`, `on_second(game, t)`, `on_built(game, thing)`, `on_made(game, thing)`,
+`on_dead(game, kind, owner, by, x, y)`, `on_learnt(game, side, study)`, `on_goal(game, goal, done)`,
+`on_battle_won(game, stars)`, `on_lost(game)`, `on_update(game, dt)`, `on_won(game)`, and `on_save`/`on_load`.
+`game.world` is the `procibattle.warfront.World`; `game.tell(who, text)` has somebody speak, `game.bring(side, kind, n,
+x, y, order=None, tag="")` brings troops, and `game.count(side, *kinds)` counts them. With friends, change the battle
+only in `on_second` and the hooks for what happens in it, never in `on_update`.
+
+To put such a battle on the screen in a game of your own, use `andopy_gui.maker.war_match.Match`, as `skarnfall.py` does.
+
 ## game.json
 
 - `mode`: `"first_person"`, `"third_person"`, `"commander"` (top-down; you order units about),
   `"rpg2d"` (a 2D RPG), `"space"` (a space game), `"tower"` (tower defence), `"racing"`, `"platformer"`,
   `"table"` (cards and board games), `"titan"` (titan missions), `"voyage"` (planes and boats),
   `"tactics"` (turn-based battles), `"farm"` (farming), `"dive"` (submarines), `"fishing"`,
-  `"railway"` or `"stealth"`: see above.
+  `"railway"`, `"stealth"` or `"strategy"`: see above.
 - `player`: `{"model": {asset, variant, seed}, "health", "speed", "attack": {"kind": "bolt"|"melee",
   "damage", "rate", "range"}, "viewmodel", "ward"}`. `ward` (first and third person, optional):
   `{"capacity": 45, "duration": 8.0, "cooldown": 12.0}`, a shield spell cast with G, the middle mouse
@@ -1002,7 +1049,7 @@ fields are `game`, `id`, `name`, `kind`, `props` (a copy), `pos` (numpy), `yaw`,
 
 ## Playing with friends
 
-First and third person, table, tactics, racing, platformer and tower games have *Play with friends* on their title
+First and third person, table, tactics, racing, platformer, tower and strategy games have *Play with friends* on their title
 screen (`"friends": false` in game.json takes it away). Nothing needs writing for it, but scripts should know this:
 
 - Everybody runs their own copy of the game and its scripts. Only identical copies meet.
@@ -1014,7 +1061,7 @@ screen (`"friends": false` in game.json takes it away). Nothing needs writing fo
 - A foe's `update()` runs on the host's device alone. In it use `self.game.target_for(self)`, not `game.player`, and
   `self.strike(target)` or `target.hurt(n, self)`: the blow finds its way to the right device.
 - `shared(changes, who)` is called when a friend's doing changed a thing: play its sound or start its animation there.
-- **Games in stages** (table, tactics, tower): every device plays the same moves and must come to the same thing. Hooks
+- **Games in stages** (table, tactics, tower, strategy): every device plays the same moves and must come to the same thing. Hooks
   run on all of them, so use `game.luck` (a `random.Random` that's the same for everybody), never `random`, the clock
   or which device it is.
 - `level`, with floor, walk, path, anchor, can_stand, clear_line and bounds.

@@ -91,6 +91,11 @@
                somebody to bring out of a lock-up, and the auction house that sells what it finds. Its script is the
                office's ledger.
 
+    wintergate Wintergate (strategy): six battles (maker.strategy) for a mining town in the ice when something under it
+               wakes: a first base, a crawler to bring up the ice road (a map drawn by hand), a long night, a wager over
+               ore, three old machines to be put out, and a last battle to be shared with a friend. The town's hands
+               have names and numbers of their own ("kinds"), and its script is the town's radio.
+
     p = presets.make("village")          # a Project (not saved)
     presets.scripts("village")           # {file name: Python source} for its scripts folder
 """
@@ -108,7 +113,7 @@ NAMES = {"crypt": "Crypt Crawler", "village": "Village Quest", "skirmish": "Skir
          "kettleford": "The Kettleford Watch", "lowlight": "Lowlight Deep",
          "rookery": "Rookery Lane", "cuttlewick": "Cuttlewick Sound",
          "pennywort": "Pennywort Waters", "marlwick": "The Marlwick Line",
-         "lostproperty": "Lost Property"}
+         "lostproperty": "Lost Property", "wintergate": "Wintergate"}
 ABOUT = {
     "crypt": "First person: down through a crypt, a cave and a tomb. Foes, loot and keys are placed for you.",
     "village": "Third person: a valley village, a captain's quest, wolves in the hills and a crypt below.",
@@ -154,6 +159,8 @@ ABOUT = {
                 "one home. Fetch the milk, sort the yard, shovel your own coal, and mind the station cat.",
     "lostproperty": "Stealth: seven nights with the clerk of a lost property office, who fetches things back for the "
                     "people who lost them. Creep, hide, throw a penny, and put everything in the ledger.",
+    "wintergate": "Strategy: six battles for a mining town in the ice. Build a base, gather ore, make an army, see a "
+                  "crawler up the ice road, last a very long night, and share the final battle with a friend.",
     "works": "Third person: a copper works half built. Link the coal drill to the furnace with belt, build "
              "more drills and furnaces, and fill the crate with bars.",
 }
@@ -1953,6 +1960,150 @@ def lostproperty():
     return d
 
 
+WINTERGATE_SCRIPT = '''"""The town's radio: Dot reads out what's happened, as if it were the weather."""
+
+LULL = ["Snow later. Then more snow.", "Whoever has the good kettle, bring it back.", "Tonight's soup is orange.",
+        "The mayor says well done. The mayor is under a table."]
+
+
+def on_battle(game, spec):
+    game.flags["fell"] = game.flags["aired"] = 0
+
+
+def on_dead(game, kind, owner, by, x, y):
+    if owner == 1:
+        game.flags["fell"] += 1
+        if game.flags["fell"] == 50:
+            game.tell("Dot", "That's fifty of them. I've run out of chalk.")
+
+
+def on_second(game, t):
+    if t % 200 == 150 and game.flags["aired"] < 3:
+        game.flags["aired"] += 1
+        game.tell("Dot", game.luck.choice(LULL))
+
+
+def on_battle_won(game, stars):
+    game.flags["won"] = game.flags.get("won", 0) + 1
+'''
+SCRIPTS["wintergate"] = {"radio.py": WINTERGATE_SCRIPT}
+
+
+def wintergate():
+    from andopy_gui.maker import strategy
+    from procibattle import warfield
+    d = proj.default_data("strategy", NAMES["wintergate"])
+    d["about"] = ABOUT["wintergate"]
+    st = proj.strategy_settings(d)
+    st.update(battles=[], kinds={"rigger": {"title": "Navvy", "about": "Digs, builds by hand and mends anything."},
+                                 "trooper": {"title": "Ranger", "hp": 55, "about": "The town's own, in good boots."}},
+              won_text="The ice has gone quiet, and so has Dot, for nearly a minute. Wintergate is still on the map, "
+                       "and the kettle's been found.")
+
+    def side(people="skarn", who="computer", team=1, **kw):
+        return dict(proj.DEFAULTS_STRATEGY_SIDE, people=people, who=who, team=team, **kw)
+
+    def us(**kw):
+        return side("compact", "you", 0, **dict({"name": "Wintergate"}, **kw))
+
+    def put(who, kind, *spots, tag=""):
+        return [{"side": who, "kind": kind, "at": [x, y], "tag": tag} for x, y in spots]
+
+    def event(when, *do, again=None):
+        return {"when": when, "do": [list(q) for q in do], "again": again}
+
+    def battle(name, **kw):
+        return proj.new_stage(st["battles"], proj.DEFAULTS_STRATEGY_BATTLE, name, **kw)
+
+    battle("The Thaw", seed=11, size=64, theme="glacier", par=12, sides=[us(ore=150), side(name="The Thaw")],
+           intro="Something's come up through the ice. Put the navvies on the ore, build a depot and a barracks, and "
+                 "raise some rangers.",
+           hint="Ore first, always. Two barracks make twice as many rangers, and a dozen of them can go visiting.",
+           events=[event({"time": 5}, ["say", "Dot", "This is Radio Wintergate. It is cold. Something is eating the "
+                                                     "east fence."]),
+                   event({"has": {"barracks": 1}}, ["say", "Constable Hale", "Barracks is up. Depots next, or they'll "
+                                                                             "be sleeping in the snow."]),
+                   event({"has": {"trooper": 8}}, ["say", "Constable Hale", "That's enough to go and be rude to them "
+                                                                            "with. They're at the far corner."])])
+    f = warfield.blank(88, "glacier", 2)                         # the ice road, drawn by hand
+    way = [(12, 76), (30, 74), (38, 58), (18, 46), (26, 28), (46, 34), (54, 56), (74, 62), (76, 40), (58, 18), (76, 10)]
+    for (ax, ay), (bx, by) in zip(way, way[1:]):
+        for i in range(12):
+            strategy.brush(f, "middle", [(ax + (bx - ax) * i / 12, ay + (by - ay) * i / 12)], 3.2)
+    for (x, y), r in zip(way, (7, 5, 6, 6, 7, 5, 6, 6, 5, 6, 7)):
+        strategy.brush(f, "middle", [(x, y)], r)
+    for (x, y), r in (((38, 54), 1.8), ((22, 25), 2.0), ((55, 61), 1.8), ((79, 41), 1.6), ((8, 80), 2.0)):
+        strategy.brush(f, "pool", [(x, y)], r)
+    for x, y in ((33, 77), (14, 43), (50, 32), (71, 66), (55, 14)):
+        strategy.brush(f, "rock", [(x, y)], 1.0)
+
+    def near(x, y, n):
+        return [(x + a, y + b) for a, b in ((0, 0), (1, 1), (-1, 1), (1, -1), (-1, -1), (2, 0), (-2, 0), (0, 2))[:n]]
+    battle("The Ice Road", theme="glacier", size=88, map=f.to_dict(), goal="reach", place=[76, 10, 4], par=4, spare=5,
+           sides=[us(starts="nothing"), side(name="The Thaw", starts="nothing", level="still")],
+           units=put(0, "strider", (10, 77), tag="keep") + put(0, "trooper", *near(14, 74, 8))
+           + put(0, "medic", (10, 74), (11, 79)) + put(0, "breacher", (17, 73), (17, 75), (17, 77))
+           + put(1, "nipper", *near(38, 58, 6), *near(18, 46, 5), *near(28, 31, 4), *near(74, 62, 8))
+           + put(1, "spitter", *near(26, 28, 3), *near(54, 56, 2), *near(58, 18, 3))
+           + put(1, "brute", (52, 55), (55, 53)) + put(1, "maw", (76, 40), (79, 44))
+           + put(1, "brute", (60, 20), (61, 17), (62, 20)),
+           intro="The town's only crawler is at the bottom of the ice road, with the winter's medicine in it. See it "
+                 "to the top.",
+           hint="Rangers in front, the crawler behind, medics by the breachers. Attack towards a place, and stop to "
+                "mend.",
+           events=[event({"inside": [38, 58, 6], "side": 0}, ["say", "Constable Hale", "Tracks. Little ones. Lots."]),
+                   event({"inside": [26, 28, 6], "side": 0}, ["say", "Constable Hale", "Rangers from the hill farm! "
+                                                                                      "Fall in at the back."],
+                         ["spawn", 0, "trooper", 5, 24, 32, None, ""]),
+                   event({"inside": [54, 56, 6], "side": 0}, ["say", "Constable Hale", "Behind us!"],
+                         ["spawn", 1, "nipper", 8, 46, 34, ["attack", 54, 56], ""]),
+                   event({"inside": [76, 40, 6], "side": 0}, ["spawn", 0, "lancer", 3, 74, 46, None, ""],
+                         ["say", "Dot", "I've sent the darts team. They're better than they sound."]),
+                   event({"inside": [58, 18, 6], "side": 0}, ["say", "Dot", "I can see your lamps from the window."],
+                         ["spawn", 1, "nipper", 7, 76, 40, ["attack", 58, 18], ""])])
+    night = [event({"time": 20}, ["say", "Dot", "Sunset, six minutes past three. Sunrise, eventually."])]
+    for i, (kind, n) in enumerate((("nipper", 4), ("nipper", 6), ("spitter", 3), ("nipper", 9), ("brute", 2),
+                                   ("spitter", 5), ("nipper", 12), ("brute", 4))):
+        x, y = ((52, 12), (12, 51))[i % 2]
+        night.append(event({"time": 95 + 45 * i}, ["spawn", 1, kind, n, x, y, ["attack", 10, 12], ""]))
+    night[3]["do"].append(["say", "Constable Hale", "They come from the east, then the south. They're taking turns!"])
+    night[6]["do"].append(["say", "Dot", "Some big ones. I'd describe them, but children may be listening."])
+    battle("The Long Night", seed=11, size=64, theme="glacier", goal="survive", minutes=8, spare=20, events=night,
+           sides=[us(ore=300), side(name="The Thaw", starts="nothing", level="still")],
+           intro="Every one of them is coming tonight. Keep the town standing for eight minutes.",
+           hint="Turrets by the command post, navvies behind them to mend, and rangers wherever there's shouting.")
+    battle("The Wager", seed=5, size=64, theme="ash", goal="gather", ore=2500, par=6, spare=5,
+           sides=[us(name="Wintergate"), side("compact", name="Harl & Daughters", level="easy")],
+           intro="Harl & Daughters say they can out-dig us. First to two and a half thousand of ore has the seam, and "
+                 "the other buys supper.",
+           hint="More navvies, and a second command post by the next ore. Nobody said they'd play fair, either.",
+           events=[event({"ore": 2500, "side": 1}, ["say", "Harl", "That's the bell! I'll have the soup."], ["win", 1]),
+                   event({"ore": 1200, "side": 0}, ["say", "Harl", "Beginner's luck. Is that a second shift?"])])
+    old = "Something older"
+    battle("The Quiet Machines", seed=5, size=72, theme="deck", goal="hunt", par=14, spare=20,
+           sides=[us(ore=200), side("lattice", name=old, starts="nothing", level="still")],
+           units=put(1, "beacon", (62, 60), tag="") + put(1, "vault", (57, 57), (60, 13), (13, 58), tag="target")
+           + put(1, "spike", (55, 60), (59, 55), (57, 15), (62, 16), (15, 55))
+           + put(1, "sentinel", (56, 53), (58, 52), (57, 17), (59, 17), (16, 59), (16, 57), (55, 52))
+           + put(1, "arcer", (60, 54), (61, 14), (14, 60)),
+           intro="Under the ice there's a floor, and on the floor there are machines, and three of them are humming. "
+                 "Put them out.",
+           hint="Breachers go in front of the spikes, bastions behind. One vault at a time: they don't come after you "
+                "until you wake them.",
+           events=[event({"gone": "target"}, ["say", old, "One term lost. Recounting."],
+                         ["spawn", 1, "sentinel", 3, 57, 54, ["attack", 12, 12], ""]),
+                   event({"gone": "target", "count": 2}, ["say", old, "Two terms lost. This is becoming subtraction."],
+                         ["spawn", 1, "refractor", 1, 57, 54, ["attack", 12, 12], ""])])
+    battle("Wintergate", seed=8, size=96, theme="glacier", par=25, spare=60,
+           sides=[us(), side("compact", "friend", 0, name="Harl & Daughters", level="normal"),
+                  side(name="The Thaw", level="normal"), side("lattice", name=old, level="easy")],
+           intro="All of it, all at once, and Harl's lot on our side for a change. If you know somebody, bring them.",
+           hint="Take one of them out of it early, together. An ally's base is worth a walk.",
+           events=[event({"time": 4}, ["say", "Harl", "Supper's on whoever loses their command post first."])])
+    d["scripts"] = ["scripts/radio.py"]
+    return d
+
+
 # achievements: (id, title, about, icon, when, goal, what)
 _FIRST = ("first", "First of Many", "Bring down a foe", "attack", "kill", 1, "")
 AWARDS = {
@@ -2069,6 +2220,12 @@ AWARDS = {
                      ("found", "Every Little Thing", "Find ten little things", "bag", "quest", 10, "found"),
                      ("stars", "A Tidy Office", "Win every star", "trophy", "stars", "all", ""),
                      ("won", "Closing Time", "Finish every job", "book", "won", 1, "")],
+    "wintergate": [("first", "Mind the Step", "Win a battle", "boots", "level", 1, ""),
+                   ("kills", "Out of Chalk", "Beat 250 of them", "attack", "kill", 250, ""),
+                   ("army", "Good Boots", "Raise 100 rangers", "party", "item", 100, "trooper"),
+                   ("walker", "Heavy Machinery", "Build a bastion", "defence", "item", 1, "bastion"),
+                   ("stars", "Radio Star", "Win every star", "favourite", "stars", "all", ""),
+                   ("won", "The Kettle's Been Found", "Win every battle", "trophy", "won", 1, "")],
 }
 
 
@@ -2094,7 +2251,8 @@ def make(name):
                          "lanternhook": lanternhook, "stonewake": stonewake, "tamarisk": tamarisk,
                          "kettleford": kettleford, "lowlight": lowlight,
                          "rookery": rookery, "cuttlewick": cuttlewick, "pennywort": pennywort,
-                         "marlwick": marlwick, "lostproperty": lostproperty}[name]()
+                         "marlwick": marlwick, "lostproperty": lostproperty,
+                         "wintergate": wintergate}[name]()
     data["awards"] = awards_of(name, data)
     return proj.Project(data)
 

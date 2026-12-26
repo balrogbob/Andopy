@@ -68,20 +68,20 @@ def skirmish(plan):
 
 class Match(war_view.WarView):
 
-    def __init__(self, view, ctl, name="Battle", room=None, awards=None, ppc=None, colours=None):
-        super().__init__(view, ctl, ppc, colours)
+    def __init__(self, view, ctl, name="Battle", room=None, awards=None, ppc=None, colours=None, own=None):
+        """own: for a game that has menus and a party of its own (maker/strategy_play.py): see WarView."""
+        super().__init__(view, ctl, ppc, colours, *([own] if own else []))
         self.name, self.awards = name, awards
         self.state = ""  # "", loading, waiting (for friends), play, over
         self.loader = None
         self.title, self.more_buttons = name, ()
         self.after = 0.0
         self.told_end = self.resumed = False
-        self.pause = pausing.Pause(ctl, area=(0.93, 0.0, 1.0, 0.1), how=self.how, leave="Leave the battle",
-                                   lost=self.lost, awards=awards, more=self.options)
+        self.pause = None if own else pausing.Pause(ctl, area=(0.93, 0.0, 1.0, 0.1), how=self.how,
+                                                    leave="Leave the battle", lost=self.lost, awards=awards,
+                                                    more=self.options)
         self.party = None if room is None else together.Party(self, None, 4, room)
-        self.row, self.marks, self.mend = collections.deque(), {}, None
-        self.spoken, self.host_t = 0, 0.0
-        self.wants, self.said_marks, self.at = set(), [], 0
+        self.fresh()
         self.frame_t, self.watch = 0.0, None
 
     def how(self):
@@ -102,12 +102,15 @@ class Match(war_view.WarView):
         self.stop()
         self.pause.close()
         self.title, self.resumed, self.more_buttons = title or self.name, resumed, more
-        self.row.clear()
-        self.marks, self.mend, self.host_t, self.spoken = {}, None, 0.0, 0
+        self.fresh()
         self.told_end, self.after = False, 0.0
-        self.wants, self.said_marks, self.at = set(), [], 0
         self.loader = procgen.Loader(self.lay_out(world, me), self.title)
         self.state = "loading"
+
+    def fresh(self):
+        """Forgets what friends have said: another battle's coming."""
+        self.row, self.sums, self.mend = collections.deque(), {}, None
+        self.spoken, self.wants, self.said_marks, self.at = 0, set(), [], 0
 
     def _loaded(self):
         self.arrive(self.resumed)
@@ -223,6 +226,24 @@ class Match(war_view.WarView):
         imgui.text_disabled(f"after {war_view.clock(w.time)}")
         for g in w.goals:
             imgui.text_wrapped(("Done: " if g.get("done") else "Not done: ") + g["text"])
+        self.tally()
+        out = None
+        if self.friends:
+            if imgui.button("Back to the lobby" if self.party.hosting else "Leave", (-1, 44 * s)):
+                self.party.to_lobby()
+        else:
+            for id, text, only in self.more_buttons:
+                if (self.won or not only) and imgui.button(f"{text}###{id}", (-1, 44 * s)):
+                    out = id
+            if imgui.button("Back", (-1, 44 * s)):
+                out = "back"
+        imgui.end()
+        if out:
+            self.quit(out)
+
+    def tally(self):
+        """A table of what everybody has done, in the window that's open."""
+        w = self.w
         cols = [("Ore", "ore"), ("Gas", "gas"), ("Made", "made"), ("Lost", "lost"), ("Beaten", "killed"),
                 ("Razed", "razed")]
         if imgui.begin_table("tally", len(cols) + 1, imgui.TableFlags_.row_bg | imgui.TableFlags_.sizing_stretch_prop):
@@ -238,19 +259,6 @@ class Match(war_view.WarView):
                     imgui.table_next_column()
                     imgui.text(str(int(side.tally[k])))
             imgui.end_table()
-        out = None
-        if self.friends:
-            if imgui.button("Back to the lobby" if self.party.hosting else "Leave", (-1, 44 * s)):
-                self.party.to_lobby()
-        else:
-            for id, text, only in self.more_buttons:
-                if (self.won or not only) and imgui.button(f"{text}###{id}", (-1, 44 * s)):
-                    out = id
-            if imgui.button("Back", (-1, 44 * s)):
-                out = "back"
-        imgui.end()
-        if out:
-            self.quit(out)
 
     def quit(self, how):
         """Out of the battle. how: "left" while it was going on, or a button of the verdict."""
@@ -343,7 +351,7 @@ class Match(war_view.WarView):
             self.mend = num(msg["at"], 0, 1 << 30, True), warfront.restore(json.loads(d))
 
     def party_left(self, who):
-        self.row.append((self._read(), "left", self.party.seat(who)))
+        self.row.append((self._read(), "left", self.seat_of(who)))
 
     party_turns = True
 
@@ -366,6 +374,10 @@ class Match(war_view.WarView):
         else:
             super().send(cmd)
 
+    def seat_of(self, who):
+        """The side somebody has."""
+        return self.party.seat(who)
+
     def _read(self):
         """How many of the party's orders have been read."""
         return len(self.party.log) - len(self.party.orders)
@@ -386,7 +398,7 @@ class Match(war_view.WarView):
                 if who == 0:
                     self.row.extend([(at, "step", None)] * GO)
             elif who in party.names:
-                self.row.append((at, "do", (party.seat(who), cmd)))
+                self.row.append((at, "do", (self.seat_of(who), cmd)))
         if self.mend is not None and self._read() >= self.mend[0]:
             at, world = self.mend
             self.mend = None
@@ -416,7 +428,7 @@ class Match(war_view.WarView):
         """The host gives its battle to whoever's has gone wrong, between one of the row's orders and the next."""
         here = self.w.t
         for who, t, m in [s for s in self.said_marks if s[1] <= here]:
-            if self.marks.get(t, m) != m and who in self.party.here:
+            if self.sums.get(t, m) != m and who in self.party.here:
                 self.wants.add(who)
         self.said_marks = [s for s in self.said_marks if s[1] > here][-200:]
         if self.wants and not (self.row and self.row[0][0] == self.at):
@@ -435,8 +447,8 @@ class Match(war_view.WarView):
                 if w.t % 100 == 0:
                     m = w.mark()
                     if self.party.hosting:
-                        self.marks[w.t] = m
-                        self.marks.pop(w.t - 3000, None)
+                        self.sums[w.t] = m
+                        self.sums.pop(w.t - 3000, None)
                     else:
                         self.party.say({"mark": [w.t, m]}, to=0)
             return True

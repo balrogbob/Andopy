@@ -39,7 +39,8 @@ import time
 from andopy_gui import net
 
 SPEAKS = 1                                      # changes when what's said does
-MODES = {"table": 4, "tactics": 4, "racing": 6, "platformer": 4, "tower": 4, "first_person": 4, "third_person": 4}
+MODES = {"table": 4, "tactics": 4, "racing": 6, "platformer": 4, "tower": 4, "first_person": 4, "third_person": 4,
+         "strategy": 4}
 COLOURS = ((0.35, 0.65, 1.0), (1.0, 0.55, 0.35), (0.45, 0.9, 0.45), (0.95, 0.8, 0.3), (0.85, 0.5, 0.95),
            (0.4, 0.9, 0.9))                     # the people's, in the order they sit
 NONSENSE = (KeyError, TypeError, ValueError, IndexError, AttributeError, OverflowError,

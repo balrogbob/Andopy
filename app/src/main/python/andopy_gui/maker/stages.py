@@ -1,8 +1,8 @@
 """What the maker's games in stages share: tower defence maps (maker/tower_play.py), race tracks
 (maker/racing_play.py), platformer levels (maker/platformer_play.py), tables (maker/table_play.py), titan missions
 (maker/titan_war.py), trips by plane and boat (maker/voyage_play.py), battles (maker/tactics_play.py), farms
-(maker/farm_play.py), dives (maker/dive_play.py), outings (maker/fishing_play.py), runs (maker/railway_play.py) and
-jobs (maker/stealth_play.py). A game is a list of stages, each opened by the one before and worth up to three stars.
+(maker/farm_play.py), dives (maker/dive_play.py), outings (maker/fishing_play.py), runs (maker/railway_play.py),
+jobs (maker/stealth_play.py) and strategy battles (maker/strategy_play.py). A game is a list of stages, each opened by the one before and worth up to three stars.
 Stages has the title, the choice of stages, loading, the saved game, the menu, the words on the screen and the script
 hooks; a game says how a stage is built, stepped and drawn.
 
@@ -53,6 +53,8 @@ class Stages(awards.Host):
 
     KIND = "stage"
     PAD, PAD_POINTER = {"start": ("Escape", "Menu")}, False     # a gamepad's buttons in play (andopy_gui.gamepad)
+    MENU_WIDE = 300
+    PAD_STICK = ("w", "a", "s", "d")
     BACK = (0.07, 0.09, 0.08, 1)               # behind the title and the loading bar
 
     def __init__(self, project, view, ui, editor=False, start=None):
@@ -419,7 +421,8 @@ class Stages(awards.Host):
         """The menu, and the end of a stage."""
         tall = (-1, 40 * self.pad.scale)
         if self.menu_open:
-            self.centred(f, f"{self.list()[self.index]['name']}###menu", 300)
+            self.centred(f, f"{self.list()[self.index]['name']}###menu", self.MENU_WIDE)
+            self.menu_extras()
             if imgui.button("Back to it", tall):
                 self.menu_open = False
             if self.together:
@@ -432,6 +435,9 @@ class Stages(awards.Host):
             imgui.end()
         elif self.over:
             self.ending(f)
+
+    def menu_extras(self):
+        """More for the menu's window: what there is to do, options."""
 
     def party_buttons(self, tall):
         """The menu's way out, with friends: the host takes everybody along."""
@@ -517,7 +523,7 @@ class Stages(awards.Host):
         self.time += dt
         self.msg_t -= dt
         self.frame_ = f
-        self.keys.pads.bind(self.PAD, pointer=self.PAD_POINTER)
+        self.keys.pads.bind(self.PAD, pointer=self.PAD_POINTER, stick_keys=self.PAD_STICK)
         playing = self.state == "play" and not self.menu_open and not self.over
         self.keys.update(playing=playing and not self.windowed)
         for region in self._mine:

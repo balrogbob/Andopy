@@ -6469,6 +6469,190 @@ def test_saves_stealth():
     _saved("lostproperty", change, look, first=6, frames=8)
 
 
+def test_strategy_rules():
+    """maker.strategy: the preset and what's wrong with a battle, drawing its ground, and the computer trying some."""
+    from andopy_gui.maker import presets, strategy
+    from procibattle import warkinds
+    p = presets.make("wintergate")
+    check("strategy: the preset's valid", proj.validate(p.data) == [], proj.validate(p.data))
+    st = proj.strategy_settings(p.data)
+    for spec in st["battles"]:
+        check(f"strategy: {spec['name']} can be fought", strategy.check(spec) == [], strategy.check(spec))
+    base = proj.strategy_settings({})["battles"][0]
+    you, foe = base["sides"]
+    unit = {"side": 1, "kind": "nipper", "at": [20, 20], "tag": ""}
+    for word, change in (("theme should", {"theme": "moon"}), ("size should", {"size": 71}),
+                         ("2 to 4", {"sides": [you]}), ("first side", {"sides": [foe, you]}),
+                         ("people should", {"sides": [you, dict(foe, people="elves")]}),
+                         ("another team", {"sides": [you, dict(foe, team=0)]}),
+                         ("no 'cow'", {"units": [dict(unit, kind="cow")]}),
+                         ("to allow", {"sides": [dict(you, allow=["cow"]), foe]}), ("nothing to hunt", {"goal": "hunt"}),
+                         ("no place", {"goal": "reach"}), ("minutes should", {"minutes": 0}),
+                         ("waits for nothing", {"events": [{"when": {}, "do": [["win", 0]]}]}),
+                         ("does nothing", {"events": [{"when": {"time": 1}, "do": []}]}),
+                         ("can't be 0", {"events": [{"when": {"told": 0}, "do": [["win", 0]]}]}),
+                         ("can't wait", {"events": [{"when": {"moon": 1}, "do": [["win", 0]]}]}),
+                         ("can't 'dance'", {"events": [{"when": {"time": 1}, "do": [["dance"]]}]}),
+                         ("spawn:", {"events": [{"when": {"time": 1}, "do": [["spawn", 1, "cow", 1, 2, 3]]}]})):
+        got = strategy.problems(dict(base, **change))
+        check(f"strategy: it says {word!r}", any(word in q for q in got), got)
+    alone = [dict(you, starts="nothing"), dict(foe, starts="nothing")]
+    got = strategy.check(dict(base, sides=alone))
+    check("strategy: nobody there, and nothing to raze", len(got) == 2 and "neither" in got[0]
+          and "raze" in got[1], got)
+    spec = dict(base, goal="reach", place=[60, 60, 2])
+    strategy.blank(spec)
+    f = strategy.field(spec)
+    got = strategy.check(spec, f)
+    check("strategy: somewhere to start is wanted", "nowhere to start" in got[0], got)
+    for what, at, r in (("high", (12, 12), 11), ("start", (12, 12), 1)):
+        check(f"strategy: {what} is drawn", strategy.brush(f, what, [at], r, 2) == "")
+    check("strategy: not one on another", "room" in strategy.brush(f, "start", [(14, 12)], 1, 2))
+    got = strategy.check(spec, f)
+    check("strategy: there's no way down yet", any("reached" in q for q in got)
+          and any("walked" in q for q in got), got)
+    strategy.brush(f, "road", [(12, 12), (36, 36)], 2.5, 2)
+    strategy.brush(f, "vent", [(36, 20)], 1, 2)
+    check("strategy: a road puts it right", strategy.check(spec, f) == [], strategy.check(spec, f))
+    spec["map"] = f.to_dict()
+    check("strategy: and it's kept", proj.validate({"mode": "strategy"} | p.data) == [] and strategy.field(spec).text()
+          == f.text())
+    for k in (0, 1, 2, 3):
+        got = strategy.trial(st, k, level="normal")
+        check(f"strategy: {st['battles'][k]['name']} can be won", got["won"] and got["stars"] >= 1, got)
+    check("strategy: the changed kinds are put back", warkinds.KINDS["trooper"]["title"] == "Trooper")
+    w = strategy.world(st, st["battles"][0])
+    check("strategy: rangers are tougher", warkinds.KINDS["trooper"]["hp"] == 55 and w.sides[1].name == "The Thaw")
+    strategy.adjust(None)
+
+
+def test_strategy_play():
+    """Wintergate: the title, a barracks bought by touch, the menu, a win and its stars, a loss, and the ice road."""
+    seen = {}
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"] = game.state
+        game.slot.clear()
+        seen["locked"] = [game.unlocked(k) for k in range(6)]
+        game.go(0)
+
+    def ready(view, g):
+        game = g["game"]
+        _stage_ready(game)
+        w = game.world
+        seen["sides"] = [(s.name, s.people, s.ai) for s in w.sides]
+        seen["names"] = [t.spec["title"] for t in w.of(0, "rigger")][0], game.count(0, "rigger")
+        game.war.go(*w.field.starts[0])
+
+    def tap(view, g):
+        game = g["game"]
+        t = game.world.of(0, "command")[0]
+        x, y = game.war.screen(*game.war.scene.ground.flat(t.x, t.y))
+        harness.touch(view, "down", x, y, 1)
+
+    def tapped(view, g):
+        game = g["game"]
+        t = game.world.of(0, "command")[0]
+        x, y = game.war.screen(*game.war.scene.ground.flat(t.x, t.y))
+        harness.touch(view, "up", x, y, 1)
+
+    def order(view, g):
+        game = g["game"]
+        seen["chosen"] = [t.kind for t in game.war.things()]
+        ore = game.world.sides[0].ore
+        next(q for q in game.war.card() if q and q["title"] == "Navvy")["act"]()
+        seen["spent"] = ore - game.world.sides[0].ore
+        x0, y0, x1, y1 = game.menu_btn.rect()
+        harness.touch(view, "down", (x0 + x1) / 2, (y0 + y1) / 2, 2)
+
+    def menu(view, g):
+        game = g["game"]
+        x0, y0, x1, y1 = game.menu_btn.rect()
+        harness.touch(view, "up", (x0 + x1) / 2, (y0 + y1) / 2, 2)
+        seen["menu"], seen["t"] = game.menu_open, game.world.t
+
+    def shut(view, g):
+        game = g["game"]
+        seen["still"] = game.world.t == seen["t"]
+        game.menu_open = False
+        game.bring(1, "nipper", 3, 20, 20)
+        seen["came"] = game.count(1, "nipper")
+        for t in game.world.of(1, "nipper"):
+            game.world._gone(t, game.world.of(0, "command")[0])
+
+    def win(view, g):
+        game = g["game"]
+        seen["felled"] = game.flags["fell"]
+        game.world._end(0)
+
+    def won(view, g):
+        game = g["game"]
+        seen["won"], seen["stars"], seen["next"] = game.ended, dict(game.stars), game.unlocked(1)
+        seen["flag"], seen["errors"] = game.flags.get("won"), list(game.scripts.errors)
+        game.go(1)
+
+    def road(view, g):
+        game = g["game"]
+        _stage_ready(game)
+        seen["mark"] = game.war.marks[0][:3]
+        for t in list(game.world.units(0)):
+            if t.tag == "keep":
+                game.world._gone(t, game.world.of(1, "maw")[0])
+
+    def lost(view, g):
+        game = g["game"]
+        seen["lost"] = game.ended, "The Ice Road" in game.stars, [q.get("done") for q in game.world.goals]
+        seen["errors2"] = list(game.scripts.errors)
+
+    game = PLAYSTAGES % {"work": WORK, "name": "wintergate", "mod": "strategy_play", "cls": "Battles"}
+    r = harness.run(program("play_strategy.py", game), frames=300, size=(960, 540),
+                    save={3: shot("maker_strategy_title.png"), 30: shot("maker_strategy_start.png"),
+                          46: shot("maker_strategy_menu.png"), 210: shot("maker_strategy_end.png"),
+                          222: shot("maker_strategy_road.png"), 298: shot("maker_strategy_lost.png")},
+                    script={4: [go], 6: [ready], 20: [tap], 23: [tapped], 32: [order], 35: [menu], 48: [shut],
+                            60: [win], 212: [won], 214: [road], 296: [lost]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen, r.error)
+    check("strategy: it opens on its title, the first battle open", seen.get("title") == "title"
+          and seen.get("locked") == [True] + [False] * 5, seen)
+    check("strategy: its sides", seen.get("sides") == [("Wintergate", "compact", None),
+                                                          ("The Thaw", "skarn", "easy")], seen)
+    check("strategy: the game's own names", seen.get("names") == ("Navvy", 8), seen)
+    check("strategy: a tap chooses, and the card buys", seen.get("chosen") == ["command"] and seen["spent"] == 50, seen)
+    check("strategy: the menu's button stops the clock", seen.get("menu") and seen["still"], seen)
+    check("strategy: scripts bring troops and hear of them", seen.get("came") == 3 and seen["felled"] == 3, seen)
+    check("strategy: a win has three stars, and opens the next", seen.get("won") == "won" and seen["next"]
+          and seen["stars"] == {"The Thaw": 3} and seen["flag"] == 1, seen)
+    check("strategy: the mark on the ice road", seen.get("mark") == (76, 10, 4), seen)
+    check("strategy: losing the crawler loses it", seen.get("lost") == ("lost", False, [None, False]), seen)
+    check("strategy: the script ran without errors", seen.get("errors") == [] and seen["errors2"] == [], seen)
+    for name in ("title", "start", "menu", "end", "road", "lost"):
+        check(f"strategy: maker_strategy_{name}.png is drawn", busy(shot(f"maker_strategy_{name}.png")) > 10)
+
+
+def test_saves_strategy():
+    def look(game):
+        w = game.world
+        return {"stars": dict(game.stars), "index": game.index, "mark": w.mark() if w.t == 40 else None, "t": w.t,
+                "ranger": w.of(0, "trooper")[0].hp, "at": [round(v, 1) for v in game.war.cam],
+                "won": game.flags.get("won")}
+
+    def change(game):
+        game.stars = {"The Thaw": 3, "The Ice Road": 1}
+        game.go(1)
+        _stage_ready(game)
+        game.world.of(0, "trooper")[0].hp = 33.0
+        for _ in range(40):
+            game.world.step()
+        game.world.pop_events()
+        game.war.go(60, 20)
+        game.flags["won"] = 2
+        return look(game)
+
+    _saved("wintergate", change, look, first=6, frames=8)
+
+
 def test_editor_stealth():
     from andopy_gui.maker import stealth
     seen = {}
@@ -6565,6 +6749,163 @@ def test_editor_stealth():
     check("editor stealth: every place has a name", len(stealth.PLACES) == 14)
     for name in ("maker_stealth_edit.png", "maker_stealth_edit2.png", "maker_stealth_edit3.png"):
         check(f"editor stealth: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_editor_strategy():
+    """The strategy editor: ground drawn on both sides, a road, ore, troops put, moved and tagged, events, a unit
+    changed, the computer trying it, and Play here."""
+    import copy
+    from andopy_gui import imgui
+    from andopy_gui.maker import strategy
+    seen, opened = {}, []
+
+    def start(view, g):
+        g["app"].open("wintergate", "wintergate")
+
+    def show(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        ed.tab = d.TAB
+        ed.project.data["strategy"]["battles"].append(dict(d.DEFAULTS, name="Mine", size=56))
+        d.sel = 6
+        d.chosen()
+        d.st = d.settings()
+
+    def bare(view, g):
+        d = g["app"].editor.map_side
+        strategy.blank(d.spec)
+        d.chosen()
+
+    def draw(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        spec = d.spec
+        d.mirror, d.brush, d.size = 2, "high", 10.0
+        _drag(ed, (13, 13))
+        seen["high"] = [spec["map"]["rows"][y][2 * x] for x, y in ((13, 13), (42, 42), (27, 27))]
+        d.brush = "start"
+        _drag(ed, (13, 13))
+        seen["starts"], seen["wrong"] = len(spec["map"]["starts"]), bool(d.checked())
+        d.brush, d.size = "road", 2.5
+        _drag(ed, (13, 13), (20, 20), (28, 28))
+        seen["right"] = d.checked()
+        d.brush, d.size = "pool", 2.0
+        _drag(ed, (30, 12), (38, 12))
+        seen["pool"] = [spec["map"]["rows"][12][2 * x + 1] for x in (30, 34, 38)]
+        d.brush, d.mirror = "ore", 1
+        n = len(spec["map"]["nodes"])
+        _drag(ed, (28, 44))
+        d.brush = "lift"
+        seen["ore"] = len(spec["map"]["nodes"]) - n
+        _drag(ed, (28, 44))
+        seen["lifted"] = len(spec["map"]["nodes"]) - n
+
+    def put(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        spec = d.spec
+        d.brush, d.side, d.kind = "unit", 1, "brute"
+        _drag(ed, (30, 30))
+        d.brush = "look"
+        _drag(ed, (30, 30))
+        seen["picked"] = d.pick
+        _drag(ed, (30, 30), (32, 26))
+        u = spec["units"][0]
+        u["tag"] = "target"
+        seen["unit"] = u["kind"], u["side"], [round(v) for v in u["at"]]
+        spec["goal"] = "hunt"
+        spec["events"].append({"when": {"time": 30}, "do": [["spawn", 1, "nipper", 3, 5, 5, ["attack", 9, 9], ""]],
+                               "again": None})
+        spec["events"].append({"when": {"inside": [5, 5, 4]}, "do": [["say", "A", "B"], ["light", 0, 5, 5, 4, 9]],
+                               "again": 30})
+        d.event = 0
+        d.placing = (spec["events"][0]["do"][0], 4)
+        _drag(ed, (40, 20))
+        seen["placed"] = spec["events"][0]["do"][0][4:6], d.placing
+        d.st["kinds"]["brute"] = {"hp": 40}
+        seen["valid"] = proj.validate(ed.project.data), d.checked()
+
+    def second(view, g):
+        g["app"].editor.map_side.event = 1
+
+    def panel(view, g):
+        if not opened:
+            opened.append(panels(g["app"].editor.map_side))
+        next(opened[0], None)
+
+    def panels(d):                                              # every setting there is, opened up
+        spec = d.spec
+        kept = copy.deepcopy(spec["events"]), d.event, imgui.collapsing_header
+        imgui.collapsing_header = lambda *a, **k: True
+        does = [v[1] for v in strategy.DOES.values()]
+        spec["events"][:] = [{"when": {k: copy.deepcopy(v[1])}, "do": copy.deepcopy(does), "again": None}
+                             for k, v in strategy.WHENS.items()]
+        spec["sides"][1]["allow"] = ["nipper"]
+        for d.event in range(len(spec["events"])):
+            yield
+        seen["panels"] = proj.validate(d.ed.project.data)
+        for spec["goal"] in strategy.GOALS:
+            yield
+        spec["events"][:], d.event, imgui.collapsing_header = kept
+        spec["goal"], spec["sides"][1]["allow"] = "hunt", None
+
+    def ask(view, g):
+        d = g["app"].editor.map_side
+        d.asked = json.dumps([d.said, d.sel, d.st["kinds"]], sort_keys=True)
+
+    def tried(view, g):
+        d = g["app"].editor.map_side
+        d.tester.thread.join()
+        seen["tried"] = d.tester.done.get(d.asked, ({}, ""))[0]
+
+    def game_tab(view, g):
+        ed = g["app"].editor
+        ed.tab = "Game"
+        ed.map_side.changing = "trooper"
+
+    def play(view, g):
+        g["app"].editor.play(6, here=True)
+
+    def playing(view, g):
+        game = g["app"].editor.game
+        _stage_ready(game)
+        seen["here"] = game.index, game.slot, [t.spec["hp"] for t in game.world.of(1, "brute")]
+
+    def stop(view, g):
+        g["app"].editor.game.keys.tapped.add("escape")
+
+    def back(view, g):
+        ed = g["app"].editor
+        seen["back"] = ed.game is None and ed.region.enabled
+        ed.tab = ed.map_side.TAB
+        ed.map_side.sel = 4
+        ed.map_side.chosen()
+
+    script = {5: [start], 10: [show], 20: [bare], 23: [draw], 30: [put], 47: [second], 48: [ask], 51: [tried],
+              56: [game_tab], 66: [play], 70: [playing], 90: [stop], 100: [back]}
+    script.update({k: [panel] for k in range(31, 46)})
+    r = harness.run(program("edit_strategy.py", EDIT % {"games": os.path.join(WORK, "games_strategy")}), frames=130,
+                    size=(1000, 620), save={18: shot("maker_strategy_edit.png"), 50: shot("maker_strategy_edit2.png"),
+                                            62: shot("maker_strategy_edit3.png"),
+                                            128: shot("maker_strategy_edit4.png")}, script=script)
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("editor strategy: every setting's drawn, and changes nothing by itself", r.error is None
+          and seen.get("panels") == [], seen)
+    check("editor strategy: high ground, on both sides", seen.get("high") == ["2", "2", "1"], seen)
+    check("editor strategy: starts that can't be reached are told of", seen.get("starts") == 2 and seen["wrong"], seen)
+    check("editor strategy: a road puts it right", seen.get("right") == [], seen)
+    check("editor strategy: a pool all along a drag", seen.get("pool") == ["~"] * 3, seen)
+    check("editor strategy: ore, and none", seen.get("ore") == 1 and seen["lifted"] == 0, seen)
+    check("editor strategy: a unit's put, picked and moved", seen.get("picked") == 0
+          and seen["unit"] == ("brute", 1, [32, 26]), seen)
+    check("editor strategy: an event's place chosen on the map", seen.get("placed") == ([40, 20], None), seen)
+    check("editor strategy: still valid", seen.get("valid") == ([], []), seen)
+    check("editor strategy: the computer wins it", seen.get("tried", {}).get("won"), seen)
+    check("editor strategy: Play here fights it, with the units changed", seen.get("here") == (6, None, [40]), seen)
+    check("editor strategy: and back", seen.get("back"), seen)
+    for k in ("", "2", "3", "4"):
+        check(f"editor strategy: maker_strategy_edit{k}.png is drawn", busy(shot(f"maker_strategy_edit{k}.png")) > 10)
 
 
 # --------------------------------------------------------------------------- gamepads (andopy_gui.gamepad)

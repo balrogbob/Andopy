@@ -42,7 +42,8 @@ def clock(t):
 
 class WarView:
 
-    def __init__(self, view, ctl, ppc=None, colours=None):
+    def __init__(self, view, ctl, ppc=None, colours=None, own=lambda region: region):
+        """own: a game's own way of keeping what's on its touch layer (maker/stages.py)."""
         self.view, self.ctl = view, ctl
         self.scene = war_scene.Scene(ppc or 48, colours or war_scene.COLOURS)
         self.sound = None
@@ -53,7 +54,8 @@ class WarView:
         self.speed = 1.0
         self.quiet = False  # nobody's hands are on it: a battle that's only a picture
         self.fingers = {}
-        ctl.pad.on_touch(down=self._down, move=self._move, up=self._up, name="battle")
+        own(ctl.pad.on_touch(down=self._down, move=self._move, up=self._up, name="battle"))
+        self.marks = []  # places to show all the while: [(x, y, how wide, colour), ...]
         ctl.pads.bind(PADS, pointer=True, stick_keys=("Up", "Left", "Down", "Right"))
         self.reset()
 
@@ -784,7 +786,7 @@ class WarView:
         w, sc = self.w, self.scene
         ctl = self.ctl
         fine = ctl.mouse or ctl.pads.active
-        ghost, rings, lines = None, [], []
+        ghost, rings, lines = None, list(self.marks), []
         hover = None
         busy = imgui.get_io().want_capture_mouse
         if self.arm is not None and self.arm[0] == "build":
@@ -914,8 +916,9 @@ class WarView:
         dl = imgui.get_background_draw_list()
         size = 17 * s
         x, y, h = f.width - 52 * s, 6 * s, 24 * s
-        full = side.used >= side.cap and side.cap < 200
-        rows = (("supply", f"{side.used}/{side.cap}", (255, 130, 110) if full else (235, 240, 245)),
+        full = side.used >= side.cap and 0 < side.cap < 200
+        used = f"{side.used}/{side.cap}" if side.cap else f"{side.used}"
+        rows = (("supply", used, (255, 130, 110) if full else (235, 240, 245)),
                 ("gas", f"{int(side.gas)}", (235, 240, 245)), ("ore", f"{int(side.ore)}", (235, 240, 245)))
         for icon, text, colour in rows:
             w = max(34 * s, imgui.calc_text_size(text)[0] * size / imgui.get_font_size())
@@ -926,7 +929,7 @@ class WarView:
             hudkit.text(dl, (x + h, y + (h - size) / 2), colour, text, size)
         hudkit.text(dl, (10 * s, 8 * s), (190, 205, 220), clock(self.w.time), 15 * s)
         y = 30 * s
-        wrap = min(f.width * 0.42, 330 * s)
+        wrap = min(f.width * (0.24 if f.width > f.height else 0.42), 330 * s)  # (clear of the radio)
         for g in self.w.goals:
             done = g.get("done")
             colour = (130, 230, 140) if done else (240, 110, 95) if done is False else (240, 230, 190)

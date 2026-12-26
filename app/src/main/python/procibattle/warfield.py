@@ -8,6 +8,7 @@ and rocks, the same for every side, with a place to start and places to expand t
     f.nodes                     # what's in the ground: dict(kind "ore" or "vent", x, y, w, h, amount)
     f.h[y][x], f.wall[y][x]     # how high a cell is (0 to 2; between, on a ramp), and what bars it: "" if nothing does
     f = warfield.parse(rows, ...)          # one laid out by hand (text() gives the rows of any field)
+    warfield.Brush(warfield.blank(72), mirror=2)        # draws one
 
 Every cell can be walked on or can't: the foot of a cliff is a cell of its own that can't, so nobody need ask about
 steps between cells. What flies minds none of it. Two sides are a half turn apart, and four a quarter turn.
@@ -154,6 +155,8 @@ class _Noise:
 def _turned(n, players, x, y):
     """A cell and what stands for it on the other sides."""
     m = n - 1
+    if players == 1:
+        return [(x, y)]
     if players <= 2:
         return [(x, y), (m - x, m - y)]
     return [(x, y), (m - y, x), (m - x, m - y), (y, m - x)]
@@ -334,4 +337,137 @@ def _name(rng):
     return rng.choice(first.split()) + " " + rng.choice(last.split())
 
 
-__all__ = ["Field", "THEMES", "SIZES", "generate", "parse"]
+# ---------------------------------------------------------------------------------------------------- drawing them
+
+
+def blank(n=72, theme="rust", level=1):
+    """An empty field, level all over, to draw on with a Brush."""
+    if not 32 <= n <= 144:
+        raise ValueError("a field is 32 to 144 cells a side")
+    f = Field(n, theme)
+    f.h = [[float(level)] * n for _ in range(n)]
+    for i in range(n):
+        for a, b in ((i, 0), (i, n - 1), (0, i), (n - 1, i)):
+            f.wall[b][a] = "edge"
+    return f
+
+
+class Brush:
+    """Draws on a field, for an editor: everything's done once (mirror 1), a half turn round as well (2) or on all four
+    sides (4), so that a field stays as fair as it was. Cliffs are put right after each stroke.
+
+        b = Brush(blank(72, "ash"), mirror=2)
+        b.ground(12, 12, 9, 2)                  # high ground
+        b.road([(12, 12), (36, 36)], 2.5)       # a way down from it, with ramps where they're needed
+        b.base(12, 12)                          # somewhere to start, with ore and gas behind it
+        b.bar(30, 20, 3, "pool")
+    """
+
+    def __init__(self, field, mirror=1):
+        if mirror not in (1, 2, 4):
+            raise ValueError("mirror is 1, 2 or 4")
+        self.f, self.mirror = field, mirror
+
+    def _as(self, fn):
+        f = self.f
+        was, f.players = f.players, self.mirror
+        try:
+            fn(f)
+        finally:
+            f.players = was
+        f.cliffs()
+        f.players = 2 if len(f.starts) <= 2 else 4
+
+    def _cells(self, x, y, r):
+        n = self.f.n
+        for b in range(max(1, int(y - r)), min(n - 1, int(y + r) + 2)):
+            for a in range(max(1, int(x - r)), min(n - 1, int(x + r) + 2)):
+                if (a - x) ** 2 + (b - y) ** 2 <= r * r + 0.01:
+                    yield from _turned(n, self.mirror, a, b)
+
+    def ground(self, x, y, r, level):
+        """Level ground, 0 to 2, with nothing on it."""
+        def fn(f):
+            for a, b in self._cells(x, y, r):
+                f.h[b][a], f.wall[b][a] = float(level), ""
+        self._as(fn)
+
+    def road(self, points, wide=2.4):
+        """A way through whatever's there, up and down by ramps."""
+        self._as(lambda f: _road(f, [(float(x), float(y)) for x, y in points], wide))
+
+    def bar(self, x, y, r, what):
+        """Pools or rocks, or "" to clear them away."""
+        if what not in ("pool", "rock", ""):
+            raise ValueError(f"{what!r} can't be drawn: pool, rock, or nothing")
+
+        def fn(f):
+            full = {(k["x"] + i, k["y"] + j) for k in f.nodes for i in range(k["w"]) for j in range(k["h"])}
+            for a, b in self._cells(x, y, r):
+                if (a, b) not in full:
+                    f.wall[b][a] = what
+                    if what == "pool":
+                        f.h[b][a] = float(int(f.h[b][a]))
+        self._as(fn)
+
+    def deposit(self, x, y, kind="ore", rich=False):
+        """Ore, or a vent of gas, if there's room for it: whether there was."""
+        n, m = self.f.n, self.f.n - 1
+        w, h = (2, 1) if kind == "ore" else (3, 3)
+        x, y = int(x), int(y)
+        turns = [(x, y, w, h)]
+        if self.mirror > 1:
+            turns.append((m - x - w + 1, m - y - h + 1, w, h))
+        if self.mirror > 2:
+            turns += [(m - y - h + 1, x, h, w), (y, m - x - w + 1, h, w)]
+        full = {(k["x"] + i, k["y"] + j) for k in self.f.nodes for i in range(k["w"]) for j in range(k["h"])}
+        for a, b, c, d in turns:
+            cells = {(a + i, b + j) for i in range(c) for j in range(d)}
+            if cells & full or any(not 2 <= v < n - 2 for cell in cells for v in cell) or \
+                    len({self.f.h[q][p] for p, q in cells}) > 1 or any(self.f.wall[q][p] for p, q in cells):
+                return False
+            full |= cells
+        for a, b, c, d in turns:
+            self.f.nodes.append(dict(kind=kind, x=a, y=b, w=c, h=d, rich=bool(rich and kind == "ore"),
+                                     amount=VENT if kind == "vent" else RICH if rich else ORE))
+        return True
+
+    def base(self, x, y, start=True, ore=8, vents=1, rich=False):
+        """A place for a base (start: where a side begins), cleared and levelled, with ore and gas behind it."""
+        x, y, n = int(x), int(y), self.f.n
+        places = list(dict.fromkeys(_turned(n, self.mirror, x, y)))
+        near = [s for s in self.f.sites for p in places if (s["x"] - p[0]) ** 2 + (s["y"] - p[1]) ** 2 < 18 ** 2]
+        if near or not 9 <= x < n - 9 or not 9 <= y < n - 9 or start and len(self.f.starts) + len(places) > 4:
+            return False
+        if any((a - c) ** 2 + (b - d) ** 2 < 18 ** 2 for i, (a, b) in enumerate(places) for c, d in places[:i]):
+            return False
+
+        def fn(f):
+            _disc(f, x, y, 10.0, f.level(x, y))
+            f.nodes = [k for k in f.nodes if all((k["x"] - a) ** 2 + (k["y"] - b) ** 2 > 11 ** 2 for a, b in places)]
+            keep, mid = set(), (n - 1) / 2
+            _lode(f, x, y, (x - mid or 0.1, y - mid), ore, vents, rich, keep)
+            for a, b in keep:
+                f.wall[b][a] = ""
+            if start:
+                f.starts += places
+            f.sites += [dict(x=a, y=b, start=bool(start), rich=bool(rich)) for a, b in places]
+        self._as(fn)
+        return True
+
+    def lift(self, x, y, r=0.7):
+        """Takes away the ore, vents and bases at a place (not the ground): whether there were any."""
+        f = self.f
+        cells = set(self._cells(x, y, r)) | set(_turned(f.n, self.mirror, int(x), int(y)))
+
+        def on(k):
+            return any((k["x"] + i, k["y"] + j) in cells for i in range(k["w"]) for j in range(k["h"]))
+        nodes = [k for k in f.nodes if not on(k)]
+        sites = [s for s in f.sites if all((s["x"] - a) ** 2 + (s["y"] - b) ** 2 > 6 for a, b in cells)]
+        starts = [s for s in f.starts if all((s[0] - a) ** 2 + (s[1] - b) ** 2 > 6 for a, b in cells)]
+        gone = len(nodes) < len(f.nodes) or len(sites) < len(f.sites) or len(starts) < len(f.starts)
+        f.nodes, f.sites, f.starts = nodes, sites, starts
+        return gone
+
+
+__all__ = ["Field", "Brush", "THEMES", "SIZES", "generate", "blank", "parse"]

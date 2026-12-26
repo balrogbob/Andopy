@@ -28,7 +28,7 @@ import random
 from heapq import heappop, heappush
 
 from . import warfield
-from .warkinds import BUILDINGS, FACTIONS, ROLES, SHOTS, STUDIES, TRICKS, UNITS
+from .warkinds import BUILDINGS, FACTIONS, KINDS, ROLES, SHOTS, STUDIES, TRICKS, UNITS
 
 DT = 0.1
 CAP = 200                       # the most supply anybody can have
@@ -36,7 +36,6 @@ START = dict(ore=50, gas=0, workers=8)
 LOAD = {"ore": 5, "rich": 7, "vent": 4}
 DIG = {"ore": 2.0, "vent": 1.5}
 LOOK = 4                        # steps between looks round (fog)
-KINDS = {**UNITS, **BUILDINGS}
 ORDERS = ("move", "attack", "kill", "follow", "gather", "return", "build", "mend", "hold", "stop", "patrol", "trick")
 QUIET = 8.0                     # seconds without a hit before shields come back
 
@@ -1755,8 +1754,8 @@ class World:
         """story: a list of dict(when=..., do=[...], again=seconds or None). when, all of which must hold:
         time (seconds), flag, gone (a tag: how many, by count, default 1), inside ([x, y, r], with side, default 0),
         has ({kind: how many}, with side), ore (gathered, with side), told (the k-th of the story happened), after
-        ([k, seconds]: so long after the k-th), lost (a side has nothing left), razed (a side has no buildings left),
-        goal ([id, done]). Things put on the field with a tag keep it, for inside as well: tag, with inside.
+        ([k, seconds]: so long after the k-th), lost (a side, or every one of a list, has nothing left), razed (no
+        buildings), goal ([id, done]). Things put on the field with a tag keep it, for inside as well: tag, with inside.
         do: ["say", who, text], ["spawn", side, kind, n, x, y, order?, tag?], ["give", side, ore, gas],
         ["light", team, x, y, r, seconds], ["flag", name], ["goal", id, done], ["add", goal], ["limit", side, kinds],
         ["order", tag, order], ["win", team]."""
@@ -1781,10 +1780,14 @@ class World:
             return False
         if "after" in w and self.t < self.told.get(w["after"][0], 1 << 40) + int(w["after"][1] / DT):
             return False
-        if "lost" in w and any(t.owner == w["lost"] for t in self.things.values()):
-            return False
-        if "razed" in w and any(t.owner == w["razed"] and not t.spec["unit"] for t in self.things.values()):
-            return False
+        if "lost" in w:
+            who = w["lost"] if isinstance(w["lost"], list) else [w["lost"]]
+            if any(t.owner in who for t in self.things.values()):
+                return False
+        if "razed" in w:
+            who = w["razed"] if isinstance(w["razed"], list) else [w["razed"]]
+            if any(t.owner in who and not t.spec["unit"] for t in self.things.values()):
+                return False
         if "goal" in w and not any(g["id"] == w["goal"][0] and g.get("done") == w["goal"][1] for g in self.goals):
             return False
         if "ore" in w and self.sides[side].tally["ore"] < w["ore"]:

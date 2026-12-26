@@ -28,7 +28,7 @@ gl.run(view, game.frame)
 KINDS = {"lanternhook": ("table_play", "Tables"), "kettleford": ("tactics_play", "Skirmishes"),
          "larkspur": ("racing_play", "Racing"), "thistledown": ("platformer_play", "Platformer"),
          "starling": ("tower_play", "Defence"), "village": ("runtime", "Game"), "claim": ("runtime", "Game"),
-         "crypt": ("runtime", "Game")}
+         "crypt": ("runtime", "Game"), "wintergate": ("strategy_play", "Battles")}
 
 
 def online(k):
@@ -391,9 +391,33 @@ def play_claim(game, seen, me):
     seen["foes"] = [[e.key, e.alive] for e in foes]
 
 
+def play_strategy(game, seen, me):
+    """Both send their workers for a walk; the guest's battle is put wrong, and must be put right by the host's."""
+    war, w, marks = game.war, game.world, {}
+    seen["me"], seen["names"] = game.me, [s.name for s in w.sides]
+    mine = w.of(game.me, "rigger")
+    x, y = w.field.starts[game.me]
+    war.send({"do": "order", "ids": [t.id for t in mine[:3]], "order": ["move", x + 6, y + 6]})
+    yield from until(lambda: any(t.orders and t.orders[0][0] == "move" for t in mine[:3]), 10)
+    seen["walks"] = [t.orders[0][0] for t in mine[:3] if t.orders]
+    spoilt = False
+    end = time.monotonic() + 80
+    while war.w.t < 460 and time.monotonic() < end:
+        w = war.w
+        if w.t % 100 == 0 and w.t:
+            marks[w.t] = w.mark()
+        if me and w.t >= 120 and not spoilt:
+            spoilt = True
+            w.sides[0].ore += 500
+        time.sleep(0.003)
+        yield
+    seen["marks"] = sorted(marks.items())
+    yield from until(lambda: False, 1.0)
+
+
 PLAYS = {"trouble": play_trouble, "quest": play_quest, "claim": play_claim, "table": play_table,
          "tactics": play_tactics, "racing": play_racing, "platformer": play_platformer,
-         "tower": play_tower}
+         "tower": play_tower, "strategy": play_strategy}
 
 
 def guest(k, name, how, address):
@@ -552,6 +576,17 @@ def test_friends_tower():
     check("friends tower: a battle gone astray is put right", b.get("mended", 999) < 500, b)
 
 
+def test_friends_strategy():
+    a, b = pair(17, "wintergate", "strategy", {"stage": 5}, shot("friends_strategy.png"))
+    check("friends strategy: each has a base", (a.get("me"), b.get("me")) == (0, 1) and a["names"] == b["names"]
+          and a["names"][:2] == ["Wren", "Ada"], (a, b))
+    check("friends strategy: their orders are followed", "move" in a.get("walks", ()) and "move" in b.get("walks", ()),
+          (a, b))
+    ours, theirs = dict(map(tuple, a.get("marks", ()))), dict(map(tuple, b.get("marks", ())))
+    both = [t for t in ours if ours[t] == theirs.get(t)]
+    check("friends strategy: the same battle, and put right when it isn't", 100 in both and 400 in both, (a, b))
+
+
 def test_friends_quest():
     a, b = pair(9, "village", "quest", {"level": 0}, shot("friends_quest.png"))
     same("quest", a, b, "quest", "up", "bounty", "drops", "pay", "blade", "cleared", "things",
@@ -603,6 +638,10 @@ def test_friends_trouble_platformer():
 
 def test_friends_trouble_tower():
     trouble(15, "starling", {"stage": 0})
+
+
+def test_friends_trouble_strategy():
+    trouble(18, "wintergate", {"stage": 5})
 
 
 def test_friends_trouble_crypt():
@@ -660,6 +699,7 @@ def test_friends_setting():
 
 TESTS = [test_friends_setting, test_friends_board, test_friends_track, test_friends_duel, test_friends_tactics,
          test_friends_racing, test_friends_platformer, test_friends_platformer_race, test_friends_tower,
+         test_friends_strategy, test_friends_trouble_strategy,
          test_friends_quest, test_friends_claim, test_friends_trouble_table, test_friends_trouble_tactics,
          test_friends_trouble_racing, test_friends_trouble_platformer, test_friends_trouble_tower,
          test_friends_trouble_crypt]

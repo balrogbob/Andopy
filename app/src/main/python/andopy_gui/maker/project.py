@@ -27,8 +27,9 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
                           maker/dive.py; its dives are in "dive"), "fishing" (a rod, five sorts of water and what
                           lives in them: see maker/fishing.py; its outings are in "fishing"),
                           "railway" (trains, a timetable and a line: see maker/railway.py; its runs are in
-                          "railway") or "stealth" (creeping about at night: see maker/stealth.py; its jobs are in
-                          "stealth"): none of these twelve use levels
+                          "railway"), "stealth" (creeping about at night: see maker/stealth.py; its jobs are in
+                          "stealth") or "strategy" (bases, armies and fog in two dimensions: see
+                          maker/strategy.py; its battles are in "strategy"): none of these thirteen use levels
     player                {"model": {asset, variant, seed}, "health", "speed", "attack": {...},
                            "viewmodel": {asset, variant} (first person)}
     army                  commander mode: [{"model", "count", "health", "damage", "range", "speed", "cost"}]
@@ -91,7 +92,7 @@ from andopy_gui import awards
 FORMAT = "andopy.game/1"
 MODES = ("first_person", "third_person", "commander", "rpg2d", "space", "tower", "racing", "platformer",
          "table", "titan", "voyage", "tactics", "farm", "dive", "fishing", "railway",
-         "stealth")
+         "stealth", "strategy")
 MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "commander": "Commander (RTS)",
               "rpg2d": "2D RPG (top-down or isometric)",
               "space": "Space (fly a ship between star systems)",
@@ -106,7 +107,8 @@ MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "c
               "dive": "Submarine (wrecks, sonar and salvage)",
               "fishing": "Fishing (ponds, rivers, ice and the sea)",
               "railway": "Railway (trains, timetables and shunting)",
-              "stealth": "Stealth (creeping about at night)"}
+              "stealth": "Stealth (creeping about at night)",
+              "strategy": "Strategy (2D: bases, armies and fog)"}
 STAGED = MODES[5:]                      # the ones that are a list of stages: each has a part of its own by its name
 
 # level assets the maker offers, with a label; any other walkable asset id works in game.json too
@@ -486,6 +488,23 @@ DEFAULTS_STEALTH_JOB = {
     "kit": {"coin": 3, "smoke": 1}, "skills": [], "level": "", "limit": 0, "ghost": False, "second": True, "intro": "",
 }
 
+# the strategy mode's (maker/strategy.py says what a battle has; maker/strategy_play.py)
+DEFAULTS_STRATEGY = {
+    # kinds: changes to units and buildings, {"trooper": {"title": "Guard", "hp": 60}} (procibattle.warkinds.adjust);
+    # talk: troops answer, and people in a story have voices
+    "battles": [], "unlock": True, "talk": True, "kinds": {}, "seed": 1, "intro": "", "won_text": "",
+}
+DEFAULTS_STRATEGY_SIDE = {"people": "skarn", "who": "computer", "team": 1, "name": "", "level": "easy",
+                          "starts": "base", "ore": 50, "gas": 0, "allow": None}
+DEFAULTS_STRATEGY_BATTLE = {
+    # minutes, ore and place are for the goals that need them; par: minutes for the second star (0: any will do), and
+    # spare: how many may be lost for the third
+    "name": "Battle", "seed": 1, "theme": "rust", "size": 72, "map": None,
+    "sides": [dict(DEFAULTS_STRATEGY_SIDE, people="compact", who="you", team=0), DEFAULTS_STRATEGY_SIDE],
+    "units": [], "goal": "raze", "minutes": 8, "ore": 1500, "place": None, "events": [], "par": 15, "spare": 25,
+    "hint": "", "intro": "",
+}
+
 # the tactics mode's (maker/tactics.py says how a battle is laid out by hand; maker/tactics_play.py)
 DEFAULTS_TACTICS = {
     # grow: people get experience, and choose what to learn; shop: gold buys arms, charms and people between battles;
@@ -800,6 +819,29 @@ def validate_stealth(st):
     out = _names("stealth", "job", st.get("jobs"))
     for i, m in enumerate(st.get("jobs") or []):
         out += [f"job {i + 1}: {p}" for p in stealth.problems(dict(DEFAULTS_STEALTH_JOB, **m))]
+    return out
+
+
+def strategy_settings(data):
+    """A project's (or game.json dict's) "strategy" part, with anything missing filled in (in place)."""
+    st = _staged(data, "strategy", DEFAULTS_STRATEGY, "battles", DEFAULTS_STRATEGY_BATTLE, "Battle 1")
+    for m in st["battles"]:
+        for s in m["sides"]:
+            for k, v in DEFAULTS_STRATEGY_SIDE.items():
+                s.setdefault(k, copy.deepcopy(v))
+    return st
+
+
+def validate_strategy(st):
+    """Problems with a "strategy" dict (a list of strings)."""
+    from andopy_gui.maker import strategy
+    from procibattle import warkinds
+    out = _names("strategy", "battle", st.get("battles"))
+    out += [f"strategy kinds: {why}" for why in warkinds.wrong(st.get("kinds") or {})]
+    for i, m in enumerate(st.get("battles") or []):
+        m = dict(DEFAULTS_STRATEGY_BATTLE, **m)
+        m["sides"] = [dict(DEFAULTS_STRATEGY_SIDE, **s) for s in m["sides"]]
+        out += [f"battle {i + 1}: {p}" for p in strategy.problems(m)]
     return out
 
 
