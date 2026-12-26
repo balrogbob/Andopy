@@ -6870,6 +6870,7 @@ ground = worldground.Ground(planet)
 body = deepspace.Body("Home", true=ground.R, air=8000.0)
 view = gl.window("planet")
 land, ball = V.PlanetView(planet, body, ground), V.Ball(planet, body, 512)
+land.MOST = 60  # (fewer kept than are wanted at once: they come all the same)
 stars = V.Sky(space.sky(seed=3), 256)
 d = ground.dry(space.direction(25, 40))
 high = ground.stand(d)[0]

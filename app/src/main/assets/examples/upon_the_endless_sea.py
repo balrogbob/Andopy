@@ -12,7 +12,7 @@ Shift boosts. J is the stride drive, that carries you between worlds; N has the 
 leads. The left button fires, the right one is the mining beam, G a missile, T picks a target, H held scans, F asks to
 dock or land, U gets up from the seat, X turns flight assist off, V is the view, M the map, Tab the pages, Escape the
 log. On foot: W A S D and the mouse, Space jumps (held: the jets), Shift runs, E uses, the left button shoots, the
-right one cuts and digs, Q scans, B builds, X changes guns, L is the torch.
+right one cuts and digs (straight down, if you like), Q scans, B builds, X changes guns, L is the torch.
 Touch: the left side moves, a drag looks or steers, and the buttons say what they do. A gamepad works all of it.
 """
 import random
@@ -40,6 +40,9 @@ BADGES = awards.Awards("saltstar_meridian", [
     awards.Award("claim", "Finders Keepers", "Claim a ship nobody's in", icon="chest"),
     awards.Award("realm", "Speaking for Somebody", "Found a people of your own", icon="scroll"),
     awards.Award("annex", "This Is Ours", "Make a system yours", icon="trophy"),
+    awards.Award("cave", "Down There", "Go into a cave", icon="down"),
+    awards.Award("dug", "Rabbit Hole", "Dig until there's a way down", icon="down"),
+    awards.Award("tame", "Good With Animals", "Make a creature your own", icon="favourite"),
     awards.Award("prototype", "One of One", "Have a ship there's only one of", icon="luck"),
     awards.Award("work", "Industry", "Own a factory", icon="torch"),
     awards.Award("money", "A Million", "Have a million credits", icon="gold", goal=1000000),

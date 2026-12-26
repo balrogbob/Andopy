@@ -107,10 +107,12 @@ class Ground(L.Surface):
         self.hills = HILLS.get(planet.kind, HILLS["barren"]) if hills is None else hills
         self._turns = L._rotations(OCTAVES + 3, planet.seed * 17 + 3)
         self.flats = []  # [(direction, radius, blend, height)]
+        self.digs = []  # [(direction, how deep)]: pits
+        self.changes = []  # [(direction, radius, height)]: where it's been changed, for whoever draws it
         self._tri = self._skirt = None
 
     # ------------------------------------------------------------------ heights
-    def elevation(self, d):
+    def elevation(self, d, dug=True):
         d = np.asarray(d, float)
         h = super().elevation(d)
         h = h + self._close(d, h)
@@ -120,7 +122,36 @@ class Ground(L.Surface):
             if near.any():
                 w = 1.0 - L._smooth(r, r + blend, far)
                 h = np.where(near, h + (high - h) * w, h)
+        if dug and self.digs:
+            mid = d.reshape(-1, 3)[d.size // 6]
+            wide = np.linalg.norm(d.reshape(-1, 3) - mid, axis=-1).max() * self.R + 9.0
+            for at, deep in self.digs:
+                if np.linalg.norm(at - mid) * self.R < wide:
+                    far = np.linalg.norm(d - at, axis=-1) * self.R
+                    h = h - deep * (1.0 - L._smooth(*self.brim(deep), far))
         return h
+
+    @staticmethod
+    def brim(deep):
+        """How far from its middle a pit's bottom ends, and its sides."""
+        return 0.7, 2.2 + 0.45 * deep
+
+    def dig(self, d, deep):
+        """A pit there, so deep. One that's there already (at the very same place) is that deep from now on."""
+        self.undig(d)
+        self.digs.append((np.asarray(d, float), float(deep)))
+        self._changed(d)
+
+    def _changed(self, d):
+        d = np.asarray(d, float)
+        self.changes.append((d, 8.0, float(self.elevation(d[None], dug=False)[0])))
+
+    def undig(self, d):
+        """Filled in."""
+        some = [q for q in self.digs if np.linalg.norm(q[0] - d) * self.R > 0.3]
+        if len(some) < len(self.digs):
+            self.digs = some
+            self._changed(d)
 
     def _close(self, d, h):
         """The hills: what's added to the planet's own heights h."""
@@ -188,6 +219,7 @@ class Ground(L.Surface):
         if self.sea:
             high = max(high, 2.5)
         self.flats.append((d, float(radius), float(blend), high))
+        self.changes.append((d, float(radius + blend), high))
         self._patches.clear()
         return high
 

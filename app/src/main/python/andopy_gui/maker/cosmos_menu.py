@@ -13,6 +13,7 @@ from procibattle import fleets as FL
 from procibattle import founding as F
 from procibattle import outland as O
 from procibattle import prototypes as PR
+from procibattle import taming
 from procibattle.universe import DRONES, FACTIONS, FITTINGS, GOODS, SHIPS, TOP, WORKS, work_name
 
 ORDERS = {
@@ -1234,7 +1235,8 @@ class Pages(Reign, Drafts):
                         self.sound("equip", 0.4)
                     imgui.same_line()
             imgui.new_line()
-        if self.land is not None and self.mode == "foot":
+        self._creatures()
+        if self.land is not None and self.mode == "foot" and self.land.cave is None:
             if g["skiff"] is None:
                 off(u.you.money >= O.SKIFF and self.giver is not None)
                 if imgui.button(f"Buy a skiff, to ride: {credits(O.SKIFF)}"):
@@ -1244,6 +1246,32 @@ class Pages(Reign, Drafts):
                 self.land.buy_skiff()
             if self.sc.ship.spec["lands"] and imgui.button(f"Call the {u.ship.name} down to you"):
                 self._call()
+
+    def _creatures(self):
+        """Those that are yours."""
+        L, pets = self.land, O.foot(self.u).get("pets", [])
+        if not pets:
+            return
+        big("Your creatures")
+        for p in list(pets):
+            imgui.push_id(p["id"])
+            _, p["name"] = imgui.input_text(f"a {p['of']}###name", p["name"][:20])
+            wait = p["hurt"] - self.u.time
+            imgui.text_disabled(f"Away, getting well: {wait:.0f} s" if wait > 0 else
+                                f"{taming.WAYS[p['order']]}, {p['health'] * 100:.0f}% well")
+            off(L is not None and self.mode == "foot")
+            for order, word in (("follow", "Come along"), ("stay", "Wait here"), ("rest", "Go aboard")):
+                imgui.same_line()
+                off(p["order"] != order)
+                if imgui.small_button(word):
+                    ok = L.tell(p, order)
+                    self.sound("ui_confirm" if ok else "ui_error", 0.3)
+                imgui.end_disabled()
+            imgui.same_line()
+            if imgui.small_button("Let it go"):
+                L.free(p)
+            imgui.end_disabled()
+            imgui.pop_id()
 
     def _store(self, i, n):
         b = self.land.base_near()

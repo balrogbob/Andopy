@@ -22,7 +22,7 @@ from andopy_gui.gl import gles as g
 from andopy_gui.maker import cosmos_art, hifi_view, planet_view
 from andopy_gui.maker.cosmos_art import frame, matrix, turn_y
 from procibattle import deepspace as ds
-from procibattle import bailing, outland, skirmish, space
+from procibattle import bailing, outland, skirmish, space, underground
 from procibattle.hifi.geo import place, pointing
 from procibattle.deepspace import spec_of
 from procibattle.universe import FACTIONS, STAR_COLOURS
@@ -132,6 +132,7 @@ class Picture:
         self.view, self.glow = hifi_view.View(detail), cosmos_art.Glow()
         self.sparks, self.dirt = Sparks(), Sparks()  # round your ship; and on the ground, planet axes
         self.system, self.sky, self.sky_key = None, None, None
+        self.walls = None  # (the Cave that's drawn, {chunk: Thing})
         self.planets, self.balls, self.lands = {}, {}, {}
         self.time, self.flash, self.look, self.pv, self.on = 0.0, [], None, None, None
         self.zaps, self.rays, self.rings = [], [], []
@@ -250,8 +251,10 @@ class Picture:
         g.glViewport(*look.rect)
         if game.sample is not None and game.state == "menu":
             return self._sample(f, game)
+        cave = game.land.cave if game.mode == "foot" and game.land is not None else None
         near = self._planets(sc, look)
-        self._sky(look, near)
+        if cave is None:
+            self._sky(look, near)
         v, planet, far_ball = self.view, None, None
         if near is not None:
             i, pv = near
@@ -263,6 +266,8 @@ class Picture:
             s = self.pv.body.sight(look.at)
             T = np.asarray(planet_view._turning(self.pv.body), float)
             self.on = T, np.asarray(s["eye"], float), s["scale"]
+        if cave is not None:
+            return self._under(game, look, cave)
         inside = game.mode in ("deck", "aboard") or game.mode == "fly" and game.view == "cockpit"
         outs, shade = self._outside(game, look)
         ins = self._inside(game) if inside else None
@@ -301,6 +306,59 @@ class Picture:
                 things(a, b)
         self.glow.dots = []
         return look
+
+    def _under(self, game, look, cave):
+        """In a cave: its rock, what's in it, and the light you've brought."""
+        self.outs, self.lamps, self.over = [], [], False
+        g.glDepthMask(True)
+        g.glClearColor(0.0, 0.0, 0.0, 1.0)
+        g.glClear(g.GL_COLOR_BUFFER_BIT | g.GL_DEPTH_BUFFER_BIT)
+        if self.walls is None or self.walls[0] is not cave:
+            self._no_walls()
+            self.walls = cave, {}
+        parts = self.walls[1]
+        tone = STONE.get(game.land.kind, (0.42, 0.39, 0.36))
+        T, eye, scale = self.on
+        x, _, z = game.land.in_cave(game.land.p)
+        many = underground.CHUNK * underground.CELL
+        todo = sorted(cave.stale, key=lambda k: math.hypot((k[0] + 0.5) * many - x, (k[1] + 0.5) * many - z))
+        for k in todo[:None if not parts else 2]:  # (all of it, to begin with)
+            a = cave.arrays(k, tone)
+            if k in parts:
+                parts.pop(k).delete()
+            if len(a["idx"]):
+                parts[k] = hifi_view.Thing(a)
+        m = np.eye(4)
+        m[:3, :3] = np.stack(game.land.cave_axes, 1)
+        m[:3, 3] = np.asarray(game.land.of_cave(*cave.way_in), float) - m[:3, :3] @ np.asarray(cave.way_in) - eye
+        W = np.eye(4)
+        W[:3, :3], W[:3, 3] = T[:3, :3] @ m[:3, :3], T[:3, :3] @ m[:3, 3]
+        self._on_ground(game)
+        self.outs += [(t, W) for t in parts.values()]
+        glow = game.land.info["seed"] % 3
+        hue = ((0.25, 0.9, 0.75), (0.45, 0.55, 1.0), (0.75, 0.95, 0.35))[glow]
+        for i, (a, y, b, r, h) in enumerate(cave.rooms):  # (something grows down here that shines a little)
+            if cave.own:
+                break
+            p = np.array([a + r * 0.5 * math.sin(i * 2.4), y + 0.5, b + r * 0.5 * math.cos(i * 2.4)])
+            p = W[:3, :3] @ p + W[:3, 3]
+            if np.linalg.norm(p) < 60:
+                self.lamps.append((p, mul(hue, 0.9), 5.0 + r * 1.3))
+        v = self.view
+        for a, b in ((118.0, 400.0), (0.08, 120.0)):
+            g.glClear(g.GL_DEPTH_BUFFER_BIT)
+            v.begin(look, sky=(0.030, 0.034, 0.040), ground=(0.020, 0.020, 0.022), outside=0.0)
+            v.lamps(self.lamps)
+            v.draw(self.outs, a, b)
+            self.glow.draw(look, a, b)
+        self.glow.dots = []
+        return look
+
+    def _no_walls(self):
+        if self.walls is not None:
+            for t in self.walls[1].values():
+                t.delete()
+        self.walls = None
 
     def _sample(self, f, game):
         """A ship by itself, turning, beside the page that tells of it (cosmos_draft.Drafts.sample)."""
@@ -838,6 +896,8 @@ class Picture:
 
         t = self.time
         dark = min(1.0, max(0.0, 0.25 - float(np.dot(up, T[:3, :3].T @ self.look.sun))) / 0.25)
+        if land.cave is not None:
+            dark = 1.0
         for p in land.towns:
             q = mul(p.way, land.R + p.has.get("high", 0.0))
             if near(q, 6000):
@@ -853,7 +913,8 @@ class Picture:
                 far = float(np.linalg.norm(np.asarray(n.p) - eye))
                 if far < 420:
                     self._node(land, n, stand, far)
-            self._small(land, eye, up)
+            if land.cave is None:
+                self._small(land, eye, up)
         for b in land.bases():
             if near(land.base_at(b), 700):
                 self._base(land, b, turn, eye, scale)
@@ -871,7 +932,7 @@ class Picture:
                 self._mob(land, m, stand, eye)
         k = land.f["skiff"]
         m = store.afield("skiff") if k and k["on"] == land.key else None
-        if m is not None and not land.riding:
+        if m is not None and land.cave is None and (not land.riding or land.mount is not None):
             d = tuple(k["way"])
             self.outs.append((m.things["body"], stand(mul(d, land.R + land.high(d)))))
         if game.mode == "foot":
@@ -934,6 +995,9 @@ class Picture:
             return
         if q.kind == "vein":
             return
+        if q.kind == "cave":
+            self._mouth(q, P)
+            return
         m = self.store.afield(q.kind, q.style or "league", q.seed % 4)
         if m is None:
             return
@@ -950,6 +1014,19 @@ class Picture:
                               (1.0, 0.45, 0.1), 0.03, 1.6)
         if q.kind == "lost" and self.time % 1.6 < 0.3:
             self.glow.dot((M @ np.array([2.6, 2.4, -1.2, 1.0]))[:3], 3.0, (1.0, 0.3, 0.15))
+
+    def _mouth(self, q, P):
+        """A cave's way in; over diggings of your own, a pit with a lamp by it."""
+        if q.owner:
+            m = self.store.afield("lamp")
+            if m is not None:
+                M = P @ place((2.9, 0.0, 0.0))
+                self.outs.append((m.things["body"], M))
+                self.lamps.append(((M @ np.array([0, 2.7, 0, 1.0]))[:3], (2.0, 1.8, 1.4), 14.0))
+            return
+        m = self.store.afield("cave", "league", q.seed % 4)
+        if m is not None:  # (it's come out of by the south, as outland.Delver.come_up has it)
+            self.outs.append((m.things["body"], P))
 
     def hues(self, land):
         trees, small, pairs = GREEN.get(land.kind, GREEN["terran"])
@@ -1078,6 +1155,12 @@ class Picture:
     def _you(self, game, land, stand):
         """Yourself, or what's in your hands."""
         you = game.looks()
+        if land.mount is not None:
+            b = land.mount
+            if game.view != "eyes":
+                self.person(you, stand(add(land.p, land.up, b.size * 0.80 - 0.45), land.ahead), "sit", self.time, 1.0,
+                            mine=True)
+            return
         if land.riding:
             m = self.store.afield("skiff")
             M = stand(add(land.p, land.up, 0.25), land.ahead)
@@ -1196,6 +1279,7 @@ class Picture:
         self.glow.many(out)
 
     def close(self):
+        self._no_walls()
         for v in self.lands.values():
             v.close()
         self.lands = {}

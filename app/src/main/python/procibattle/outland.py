@@ -13,6 +13,9 @@ draws what it says. Needs numpy (for procibattle.worldground).
     t = land.near(); land.use(t)                           # a crate, a relic, a door, somebody to talk to...
     for e in land.take(): ...                              # ("got", item, n), ("hurt", how), ("site", site), ...
 
+Caves and digging are procibattle.underground's (land.cave, land.go_under(site), land.pit(direction)), and creatures of
+your own procibattle.taming's (land.pets, land.feed(mob), land.mount): both are parts of an Outland.
+
 What you own on foot is in u.you.pack (ITEMS), and all else in u.you.more["foot"], so it's saved with the universe. It
 steps nothing of the universe's: skirmish.Scene.step() (or Universe.step) goes on beside it.
 
@@ -31,6 +34,8 @@ from . import landing as L
 from . import space as S
 from . import worldground
 from .names import Names
+from .taming import Tamer
+from .underground import Delver
 from .universe import CLIMATE, FACTIONS
 
 add, sub, mul, dot, cross, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.cross, ds.unit, ds.size
@@ -188,6 +193,9 @@ class Mob:
     herd: str = ""
     down: float = 0.0
     phase: float = 0.0
+    trust: int = 0  # how often you've fed it
+    pet: int = 0  # which of your creatures it is
+    prey: int = 0  # whom it's after, for you
 
 
 def foot(u):
@@ -342,7 +350,7 @@ def species_of(u, system, body):
     return out
 
 
-class Outland:
+class Outland(Delver, Tamer):
     """See the module doc. at: where you stand: a town, or a direction from the planet's middle (its own axes)."""
 
     def __init__(self, u, body, at=None, ground=None, system=None):
@@ -365,6 +373,7 @@ class Outland:
         self.town_layouts, self.town_mobs, self.jetting = {}, {}, False
         for b in self.bases():
             self._level(b)
+        self._dig_all()
         at = getattr(at, "way", None) or (at if at is not None else self._start())
         d = tuple(map(float, worldground.unit(at)))
         self.p, self.up = mul(d, self.R + self.high(d)), d
@@ -393,7 +402,11 @@ class Outland:
             x = (np.arange(18) / 16.0)
             a, b = (i + x) * 2 / n - 1, (j + x) * 2 / n - 1
             d = N + a[None, :, None] * U + b[:, None, None] * V
-            t = self.ground.height(d / np.linalg.norm(d, axis=-1, keepdims=True)).tolist()
+            d = d / np.linalg.norm(d, axis=-1, keepdims=True)
+            mid = tuple(d[8, 8].tolist())
+            pits = [(tuple(at.tolist()), deep, *self.ground.brim(deep)) for at, deep in self.ground.digs
+                    if math.dist(at, mid) * self.R < 45]
+            t = self.ground.elevation(d, dug=False).tolist(), pits  # (pits are finer than this: they're added after)
             if len(self.tiles) > 900:
                 for k in list(self.tiles)[:300]:
                     del self.tiles[k]
@@ -401,16 +414,24 @@ class Outland:
         return t
 
     def high(self, d):
-        """The ground's height at a direction (quick: from tiles)."""
+        """The ground's height at a direction (quick: from tiles), or the floor's of the cave you're in."""
+        if self.cave is not None:
+            return self._cave_high(d)
         f, a, b = self._face(d)
         n = int(self.R * math.pi / 2 / 36.0)
         x, y = (a + 1) / 2 * n, (b + 1) / 2 * n
         i, j = min(n - 1, max(0, int(x))), min(n - 1, max(0, int(y)))
-        t = self._tile((f, i, j, n))
+        t, pits = self._tile((f, i, j, n))
+        low = 0.0
+        for at, deep, a, b in pits:
+            v = (math.dist(at, d) * self.R - a) / (b - a)
+            if v < 1.0:
+                v = max(0.0, v)
+                low += deep * (1.0 - v * v * (3 - 2 * v))
         x, y = (x - i) * 16, (y - j) * 16
         i, j = min(16, int(x)), min(16, int(y))
         x, y = x - i, y - j
-        return (t[j][i] * (1 - x) + t[j][i + 1] * x) * (1 - y) + (t[j + 1][i] * (1 - x) + t[j + 1][i + 1] * x) * y
+        return (t[j][i] * (1 - x) + t[j][i + 1] * x) * (1 - y) + (t[j + 1][i] * (1 - x) + t[j + 1][i + 1] * x) * y - low
 
     def slope(self, d, step=1.2):
         """The way straight off the ground there."""
@@ -464,7 +485,7 @@ class Outland:
     def weather(self):
         """(what kind of storm, how hard it's blowing: 0 to 1), the same everywhere within some way of you."""
         kind = STORMS.get(self.kind, "")
-        if not kind:
+        if not kind or self.cave is not None:
             return "", 0.0
         t = self.u.time / 420.0 + self.info["seed"] % 97 + 3.0 * self.up[0] + 2.0 * self.up[2]
         v = math.sin(t) + 0.6 * math.sin(t * 2.17 + 1.3) + 0.4 * math.sin(t * 4.3)
@@ -472,6 +493,8 @@ class Outland:
 
     def harsh(self):
         """How fast being out here wears your suit down (1: ten minutes of it)."""
+        if self.cave is not None:
+            return 0.0
         kind, storm = self.weather()
         h = HARSH.get(self.kind, 0.0)
         if storm:
@@ -486,6 +509,12 @@ class Outland:
     def _around(self):
         """What's near you is made real, and what's far off is let go."""
         keep, u = set(), self.u
+        self._pets_about()
+        if self.cave is not None:  # (it's all there from the start)
+            for m in [m for m in self.mobs.values() if m.mode == "down" and m.down > 40]:
+                del self.mobs[m.id]
+            return
+        self._find_caves(keep)
         for k in self._keys(CELL_SITE):
             keep.add(("s", *k))
             if ("s", *k) not in self.cells:
@@ -548,7 +577,7 @@ class Outland:
             elif q is None:
                 self.marks.pop(p.id, None)
         for m in list(self.mobs.values()):
-            if m.kind == "beast" and math.dist(m.p, self.p) > 700 or m.mode == "down" and m.down > 40:
+            if m.kind == "beast" and math.dist(m.p, self.p) > 700 and not m.pet or m.mode == "down" and m.down > 40:
                 del self.mobs[m.id]
         for b in self.bases():
             self._show(b)
@@ -660,6 +689,8 @@ class Outland:
             thing("tablet", *ring(5, 9), "Carved wall")
         if s.kind == "nest":
             thing("clutch", *ring(1, 4), "Shed pelts")
+        if s.kind == "cave":
+            thing("mouth", 0.0, 0.0, s.name, 5.0)
         if s.kind == "stone":
             thing("stone", 0.0, 0.0, s.name, 4.5)
         if s.kind == "bones":
@@ -750,7 +781,8 @@ class Outland:
         return e
 
     def eye(self):
-        return add(self.p, self.up, EYE + (0.35 if self.riding else 0.0))
+        tall = EYE if self.mount is None else 0.55 + self.mount.size * 0.95
+        return add(self.p, self.up, tall + (0.35 if self.riding and self.mount is None else 0.0))
 
     def aim(self):
         """Where you look."""
@@ -775,18 +807,21 @@ class Outland:
             x, z = x / n, z / n
         ground = self.R + self.high(self.up)
         off = size(self.p) - ground
-        self.water = max(0.0, self.R - size(self.p)) if self.sea else 0.0
-        top = (30.0 if run else 19.0) if self.riding else 6.4 if run else 3.4
-        if self.water > 1.1 and not self.riding:
+        self.water = max(0.0, self.R - size(self.p)) if self.sea and self.cave is None else 0.0
+        skiff = self.riding and self.mount is None
+        top = (30.0 if run else 19.0) if skiff else 6.4 if run else 3.4
+        if self.mount is not None:
+            top = PLANS[self.mount.species.plan][1] * (2.3 if run else 1.0)
+        if self.water > 1.1 and not skiff:
             top = 2.4
         want = add(mul(self.right(), x * top), self.ahead, z * top)
         rise = dot(self.vel, self.up)
         flat = sub(self.vel, mul(self.up, rise))
-        grip = (1.8 if self.riding else 10.0) if off < 0.3 or self.riding else 2.5
+        grip = (1.8 if skiff else 5.0 if self.riding else 10.0) if off < 0.3 or skiff else 2.5
         flat = add(flat, sub(want, flat), min(1.0, grip * dt))
         rise -= self.gravity * dt
         jet = self.riding is False and jump and f["jet"] > 0.02
-        if self.riding:
+        if skiff:
             lift = 1.0 - (min(off, size(self.p) - self.R) if self.sea else off)
             rise = rise + (lift * 26.0 - rise * 7.0 + self.gravity) * dt
             if jump and off < 2.5:
@@ -797,13 +832,15 @@ class Outland:
             rise += (self.gravity + 9.0) * dt
             rise = min(rise, 7.5)
             f["jet"] = max(0.0, f["jet"] - dt / (2.4 + 1.1 * f["gear"].get("jet", 0)))
+        elif self.mount is not None and jump and off < 0.15 and self.on:
+            rise = 6.0 if self.gravity < 14 else 7.5
         elif self.water > 1.1:
             rise += (self.gravity + (self.water - 1.35) * 5.0 - rise * 3.0) * dt
         self.jetting = jet
         if off < 0.1 and not jet:
             f["jet"] = min(1.0, f["jet"] + dt / 1.8)
         # steep ground slides
-        if off < 0.3 and not self.riding:
+        if off < 0.3 and not self.riding and self.cave is None:
             s = self.slope(self.up)
             lean = dot(s, self.up)
             if lean < 0.66:
@@ -813,6 +850,9 @@ class Outland:
                 flat = mul(flat, 1.0 + max(-0.45, min(0.1, k)) * min(1.0, dt * 6)) if size(flat) > 0.2 else flat
         self.vel = add(flat, self.up, rise)
         step = self._clear(self.p, mul(flat, dt), 0.4)
+        if self._roof(add(self.p, step), rise):
+            rise = 0.0
+            self.vel = flat
         self.p = add(add(self.p, step), self.up, rise * dt)
         self.up = unit(self.p)
         ground = self.R + self.high(self.up)
@@ -821,8 +861,8 @@ class Outland:
             ground = deck
         h = size(self.p)
         self.on = False
-        if h <= ground + (0.35 if rise <= 0.01 and not self.riding and off < 0.4 else 0.0):
-            if rise < -11 and not self.riding:
+        if h <= ground + (0.35 if rise <= 0.01 and not skiff and off < 0.4 else 0.0):
+            if rise < -11 and not skiff:
                 self.hurt((-rise - 11) * 7, "fall")
             self.p = mul(self.up, ground)
             self.vel = sub(self.vel, mul(self.up, min(0.0, rise)))
@@ -831,12 +871,14 @@ class Outland:
         self.clip = "sit" if self.riding else (
             "fly" if jet or self.water > 1.1 else "fall"
             if not self.on and off > 0.6 else "idle" if self.speed < 0.3 else "run" if self.speed > 4.4 else "walk")
-        if self.riding:
+        if skiff:
             f["skiff"]["way"] = list(self.up)
         f["at"] = [self.system, self.body, *self.up]
 
     def _clear(self, p, step, r):
         """A step, kept out of buildings and walls: slid along them."""
+        if self.cave is not None:
+            return self._cave_step(p, step)
         if self.walls is not None and self.walls(add(p, step), r):
             for v in (self.ahead, self.right()):
                 s = mul(v, dot(step, v))
@@ -893,6 +935,8 @@ class Outland:
             f["health"] = min(40.0, f["health"] + dt * 1.2)
 
     def in_shelter(self):
+        if self.cave is not None:
+            return False
         ship = self.u.you.more.get("ship_way")
         if ship and ship[0] == self.system and ship[1] == self.body and math.dist(ship[2:], self.up) * self.R < 14:
             return True
@@ -950,11 +994,16 @@ class Outland:
         else:
             d = tuple(u.you.more.get("ship_way", [0, 0, *self.up])[2:])
         self.riding = False
+        if self.cave is not None:
+            self.cave = self.under = None
         self.go_to(d)
 
     def go_to(self, d):
         """You're somewhere else on the planet."""
         d = unit(tuple(map(float, d)))
+        self.cave = self.under = self.look_from = None
+        if self.mount is not None:
+            self.riding, self.mount = False, None
         for s in list(self.sites.values()):
             self._close(s)
         self.mobs, self.nodes, self.things, self.sites, self.cells, self.town_mobs = {}, {}, {}, {}, {}, {}
@@ -978,11 +1027,21 @@ class Outland:
                     best = d, n
             for m in self.mobs.values():
                 v = sub(add(m.p, self.up, m.lift + m.size * 0.5), eye)
-                if m.mode != "down" and m.kind != "folk" and size(v) < 3.2 + m.size * 0.4 and dot(unit(v), aim) > 0.8:
+                if m.mode == "down" or m.kind == "folk" or m.pet:
+                    continue
+                if size(v) < 3.2 + m.size * 0.4 and dot(unit(v), aim) > 0.8:
                     self.strike(m, 34 * dt * (1 + 0.5 * gear.get("cutter", 0)))
                     self.beam = m.p
                     best = None
                     break
+            into = self._dig_at(eye, aim) if best is None and self.beam is None else None
+            if into is not None:
+                self.beam = into
+                self.dig_t += dt * 2.0 * (1 + 0.5 * gear.get("cutter", 0))
+                if self.dig_t >= 1.0:
+                    self.dig_t = 0.0
+                    if self.delve(into):
+                        self.events.append(("dug", into))
             if best is not None:
                 n = best[1]
                 self.beam = add(n.p, self.up, 0.7)
@@ -1017,7 +1076,8 @@ class Outland:
                     if m is not None:
                         self.strike(m, hurt)
                 for m in self.mobs.values():  # everything hears it
-                    if m.kind == "beast" and m.mode != "fight" and math.dist(m.p, self.p) < 90 and m.species.bold < 0.6:
+                    if m.kind == "beast" and m.species.bold < 0.6 and not m.pet and m.mode != "fight" and \
+                            math.dist(m.p, self.p) < 90:
                         m.mode, m.t = "flee", 6.0
         if scan:
             self.scan_t += dt / 1.2
@@ -1067,11 +1127,14 @@ class Outland:
             d = far * (i / 12.0)**1.6
             q = add(a, way, d)
             u = unit(q)
-            if size(q) < self.R + self.high(u):
+            if self.cave is None and size(q) < self.R + self.high(u):
                 stop = d
                 break
+        if self.cave is not None:
+            rock = (i * 0.6 for i in range(1, 170) if self.cave.air(*self.in_cave(add(a, way, i * 0.6))) <= 0)
+            stop = min(far, next(rock, far))
         for m in self.mobs.values():
-            if m.mode == "down":
+            if m.mode == "down" or m.pet:
                 continue
             tall = m.size * (1.1 if m.kind == "beast" else 1.0)
             c = add(m.p, unit(m.p), m.lift + tall * 0.5)
@@ -1086,13 +1149,14 @@ class Outland:
                     stop, best = t, m
         return best, stop
 
-    def strike(self, m, n):
-        """You've hit a mob."""
+    def strike(self, m, n, pet=False):
+        """You've hit a mob (or a creature of yours has)."""
         u = self.u
-        if m.mode == "down":
+        if m.mode == "down" or m.pet:
             return
         m.health -= n
-        self.events.append(("hit", m.id, n))
+        if not pet:
+            self.events.append(("hit", m.id, n))
         if m.kind == "folk":
             town = u.places.get(m.site)
             owner = town.owner if town else self.sites[m.site].owner if m.site in self.sites else ""
@@ -1173,6 +1237,8 @@ class Outland:
         """What to point at: [(kind, name, place, how far)], nearest first: towns, landmarks you know
         of, jobs, your ship, skiff and bases."""
         out, f = [], self.f
+        if self.cave is not None:
+            return [("ship", t.name, t.p, math.dist(t.p, self.p)) for t in self.things.values() if t.kind == "up"]
         for p in self.towns:
             out.append(("town", p.name, mul(p.way, self.R + 10)))
         for s in self.sites.values():
@@ -1196,9 +1262,9 @@ class Outland:
     def near(self):
         """The thing in reach, nearest the middle of your view, or None."""
         best, eye, aim = None, self.eye(), self.aim()
-        things = list(self.things.values())
+        things = list(self.things.values()) + self._beasts_near()
         k = self.f["skiff"]
-        if k and k["on"] == self.key and not self.riding:
+        if self.cave is None and k and k["on"] == self.key and not self.riding:
             things.append(
                 Thing("skiff", "skiff", mul(tuple(k["way"]), self.R + self.high(tuple(k["way"]))), "Skiff", reach=3.5))
         for t in things:
@@ -1221,6 +1287,14 @@ class Outland:
         if t.kind == "skiff":
             self.riding = True
             return "skiff"
+        if t.kind in ("beast", "pet"):
+            return self._use_beast(t)
+        if t.kind == "mouth":
+            self.go_under(t.site)
+            return "mouth"
+        if t.kind == "up":
+            self.come_up()
+            return "up"
         if t.kind == "crate" and t.site is not None:
             if any(m.site == t.site.key and m.mode != "down" and m.kind == "raider" for m in self.mobs.values()):
                 self.events.append(("say", "Not while they're about."))
@@ -1266,9 +1340,9 @@ class Outland:
         return t.kind
 
     def get_off(self):
-        """Off the skiff."""
+        """Off the skiff, or your creature."""
         if self.riding:
-            self.riding = False
+            self.riding, self.mount = False, None
             self.p = add(self.p, self.right(), 1.6)
 
     def buy_skiff(self, at=None):
@@ -1452,6 +1526,17 @@ class Outland:
             m.way = unit(sub(m.way, mul(up, dot(m.way, up))), want)
         s = min(speed, far / max(dt, 1e-3))
         d = unit(add(m.p, m.way, s * dt))
+        if self.cave is not None:
+            self.look_from = self.in_cave(m.p)[1]
+            h = self.high(d)
+            self.look_from = None
+            x, _, z = self.in_cave(d)
+            y = h + self.R - self.cave_low
+            if abs(y - self.in_cave(m.p)[1]) > 1.3 or not self.cave.open(x, y, z, min(1.7, m.size), 0.3):
+                m.speed, m.t = 0.0, min(m.t, 0.4)
+                return far
+            m.p, m.speed = mul(d, self.R + h), s
+            return far
         h = self.high(d)
         if self.sea and h < -0.4 and not m.lift:
             m.speed, m.t = 0.0, 0.0  # (not into the sea)
@@ -1466,6 +1551,11 @@ class Outland:
     def _be_beast(self, m, dt, d):
         s, r = m.species, self.rng
         _, fast, _, hit = PLANS[s.plan]
+        if m.pet:
+            self._pet_goes(m, dt, d)
+            return
+        if m.t <= 0 and d < 30 and m.mode != "fight" and self.tempted(m):  # it's seen what you've got
+            m.t, m.mode, m.goal = r.uniform(1.0, 2.0), "roam", add(self.p, unit(sub(m.p, self.p), self.ahead), 1.6)
         if m.t <= 0:
             m.t = r.uniform(2.5, 8.0)
             if m.mode != "fight" and s.bold > 0.55 and d < 26 + 10 * s.bold and not self.in_shelter():
@@ -1563,6 +1653,9 @@ class Outland:
 
     def hidden(self, a, b):
         """Whether the ground (or your base's walls) is in the way from a to b."""
+        if self.cave is not None:
+            n = max(2, int(math.dist(a, b) / 0.8))
+            return any(self.cave.air(*self.in_cave(add(a, sub(b, a), i / n))) <= 0.0 for i in range(1, n))
         for i in range(1, 6):
             q = add(a, sub(b, a), i / 6)
             if size(q) < self.R + self.high(unit(q)):

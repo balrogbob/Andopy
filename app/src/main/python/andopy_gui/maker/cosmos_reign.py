@@ -43,8 +43,8 @@ class Reign:
         if r is None:
             b = self.banner = self.banner or {"name": "", "colour": R.COLOURS[0], "style": u.ship.style}
             _big("A people of your own")
-            imgui.text_wrapped("You've a station, and people who live by it. Give them a name, and they can hold systems, "
-                               "raise taxes and fleets, and go to war or not.")
+            imgui.text_wrapped("You've a station, and people who live by it. Give them a name, and they can hold "
+                               "systems, raise taxes and fleets, and go to war or not.")
             if b["style"] not in STYLES:
                 b["style"] = list(STYLES)[0]
             self._banner(b)
@@ -114,8 +114,8 @@ class Reign:
         _big("Systems")
         mine = u.domain()
         if not mine:
-            imgui.text_wrapped("None yet. A system's yours for the asking once you've a station there and its old people "
-                               "have none: take theirs with marines, or shoot them down and build.")
+            imgui.text_wrapped("None yet. A system's yours for the asking once you've a station there and its "
+                               "old people have none: take theirs with marines, or shoot them down and build.")
         for s in mine:
             imgui.push_id(s.id)
             seat = u.capital.get("you") == s.id

@@ -944,6 +944,10 @@ A people of one's own (`procibattle.realm`), once there's a station of yours: `g
 `game.u.start_war("engine")`, `game.u.make_peace("engine")`, `game.u.ally("league")`; `may_declare()` and
 `may_annex(i)` say why not, `""` if you can.
 
+On foot, `game.land` (a `procibattle.outland.Outland`, or None): `land.caves_near()`, `land.go_under(site)`,
+`land.come_up()`, `land.cave` (None outside), `land.pit(direction)` digs a bite of ground, `land.delve(p)` of a cave's
+wall; `land.pets`, `land.feed(mob)`, `land.tell(pet, "follow" | "stay" | "rest")`, `land.free(pet)`, `land.mount`.
+
 Prototypes (`procibattle.prototypes`): one of each class for each people, a kind such as `"cruiser!league"`, and the
 Reavers' colony `prototypes.COLONY`. `PROTOTYPES[kind]` has her name and gift, `GIFTS[gift]` its title and what it does;
 `game.u.grant(kind)` gives you one (None if somebody has her, or she's lost and not yet built again), `game.trick()` uses her gift.

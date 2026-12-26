@@ -173,7 +173,7 @@ class Helper:
 
     def patch(self, ground, key):
         """worldground.Ground.arrays(key); the ground's sent over when it's new or has changed."""
-        k = id(ground), len(ground.flats)
+        k = id(ground), len(ground.changes)
         got = self._ask((("patch", key, None if k == self.ground else ground), None))
         self.ground = k if got is not None else None
         return got

@@ -541,7 +541,7 @@ class PlanetView:
         self.wanted, self.want, self.tick, self.stop = [], threading.Condition(), 0, False
         self.leaves, self.shown, self.eye = set(), [], None
         self.there, self.sink = ([], None, None), 0.0  # (sink: metres too low it's drawn: under a floor)
-        self.stale, self.flats = set(), len(self.ground.flats)
+        self.stale, self.flats = set(), len(self.ground.changes)
         self.cover = None
         for _ in range(2 if helped() else 1):
             threading.Thread(target=self._make, daemon=True).start()
@@ -567,7 +567,7 @@ class PlanetView:
                 self.asked.add(key)
             if helper is None and helped():
                 helper = cosmos_make.Helper()
-            flats = len(self.ground.flats)
+            flats = len(self.ground.changes)
             got = helper.patch(self.ground, key) if helper is not None else None
             self.made.put((key, got if got is not None else self.ground.arrays(key), flats))
 
@@ -579,12 +579,12 @@ class PlanetView:
     def cleared(self):
         """The ground has changed (Ground.flat): the patches it touches are made afresh, and drawn as they were until
         then. (It's found out by itself, in the next frame.)"""
-        new, self.flats = self.ground.flats[self.flats:], len(self.ground.flats)
+        new, self.flats = self.ground.changes[self.flats:], len(self.ground.changes)
         self.stale |= {k for k, p in self.patches.items() if self._touched(p, new)}
 
     def _touched(self, p, flats):
         return any(float(np.linalg.norm(p.origin - np.asarray(at, float) * (self.ground.R + high)))
-                   < p.radius + r + blend + 60.0 for at, r, blend, high in flats)
+                   < p.radius + r + 60.0 for at, r, high in flats)
 
     def take(self, most=None):
         """What the thread has made goes to the GPU."""
@@ -595,7 +595,7 @@ class PlanetView:
                 return
             self.asked.discard(key)
             p = _Patch(a)
-            if self._touched(p, self.ground.flats[flats:]):     # (it's from before something was built there)
+            if self._touched(p, self.ground.changes[flats:]):     # (it's from before something was built there)
                 p.delete()
                 continue
             if key in self.patches:
@@ -635,7 +635,7 @@ class PlanetView:
         eye = self.eye + self.eye / np.linalg.norm(self.eye) * self.sink
         self.there = some, np.array([p.origin for p in some]).reshape(-1, 3) - eye, np.array([p.radius for p in some])
         missing.sort(key=lambda k: k[1])
-        if len(self.ground.flats) != self.flats:
+        if len(self.ground.changes) != self.flats:
             self.cleared()
         old = [k for k in self.shown if k in self.stale] if self.stale else []
         with self.want:
@@ -643,6 +643,9 @@ class PlanetView:
             if self.wanted:
                 self.want.notify_all()
         if len(self.patches) > self.MOST:
+            for k in self.leaves | self.inner:  # (those that wait for their neighbours are wanted as well)
+                if k in self.patches:
+                    self.patches[k].used = self.tick
             old = sorted((k for k in self.patches if k[1] > 1), key=lambda k: self.patches[k].used)
             for k in old[:len(self.patches) - self.MOST]:
                 if self.patches[k].used < self.tick:

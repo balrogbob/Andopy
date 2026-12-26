@@ -70,7 +70,7 @@ HELP = {
     "fly": (("W S", "ahead, back"), ("A D", "aside"), ("R C", "up, down"), ("Mouse", "steer"), ("Q E", "roll"),
             ("J", "stride drive"), ("N", "autopilot"), ("F", "dock"), ("B", "drones"), ("O", "orders"),
             ("Z", "aim for engines"), ("K K", "leave her")),
-    "foot": (("W A S D", "walk"), ("Space", "jump, jets"), ("Right button", "cut"), ("Q", "scan"), ("E", "use"),
+    "foot": (("W A S D", "walk"), ("Space", "jump, jets"), ("Right button", "cut, dig"), ("Q", "scan"), ("E", "use"),
              ("B", "build"), ("Tab", "pack")), "deck": (("W A S D", "walk"), ("E", "use"), ("Tab", "pages")),
     "suit": (("W A S D R C", "jets"), ("Mouse", "turn"), ("F", "go aboard, or call for help"))
 }
@@ -590,8 +590,18 @@ class Voyage(cosmos_menu.Pages):
             eye, aim, up = L.eye(), L.aim(), L.up
             if self.view != "eyes":
                 back = 5.0 if L.riding else 3.1
-                p = add(add(add(eye, up, 0.35), aim, -back), L.right(), 0.55)
-                k = L.R + L.high(unit(p)) + 0.35
+                if L.mount is not None:
+                    back = 3.4 + 1.4 * L.mount.size
+                if L.cave is not None:  # (as far back as the rock lets it)
+                    a = add(eye, up, 0.1)
+                    way, far = add(mul(aim, -back), add(mul(up, 0.25), L.right(), 0.45)), 0.0
+                    while far < 1.0 and L.cave.air(*L.in_cave(add(a, way, far + 0.1))) > 0.25:
+                        far += 0.1
+                    p = add(a, way, far)
+                    k = 0.0
+                else:
+                    p = add(add(add(eye, up, 0.35), aim, -back), L.right(), 0.55)
+                    k = L.R + L.high(unit(p)) + 0.35
                 eye = mul(unit(p), k) if size(p) < k else p
             if self.bob:
                 eye = add(eye, up, 0.025 * self.bob * math.sin(self.t * 9.0) if self.view == "eyes" else 0.0)
@@ -1150,7 +1160,7 @@ class Voyage(cosmos_menu.Pages):
         """What's in reach: a Thing, or "ship"."""
         L, kept = self.land, self.u.you.more.get("ship_way")
         t = L.near()
-        if t is None and kept and kept[0] == L.system and kept[1] == L.body:
+        if t is None and L.cave is None and kept and kept[0] == L.system and kept[1] == L.body:
             q = mul(tuple(kept[2:]), size(L.p))
             if size(sub(q, L.p)) < self.sc.ship.spec["long"] * 0.62 + 4.0:
                 return "ship"
@@ -1180,8 +1190,16 @@ class Voyage(cosmos_menu.Pages):
                     self.giver = giver
                     self.open("Jobs")
             return
+        if t.kind in ("mouth", "up"):
+            self.building = None
+            self._dim(lambda: L.use(t), "Down" if t.kind == "mouth" else "Up")
+            return
         got = L.use(t)
-        if got == "skiff":
+        if got in ("fed", "pat", "mount"):
+            self.sound("chirp" if got != "mount" else "equip", 0.35, 0.8)
+            if got == "mount":
+                self.building = None
+        elif got == "skiff":
             self.sound("engine_jet", 0.3, 1.5)
         elif got == "bed":
             L.sleep(t)
@@ -1202,6 +1220,9 @@ class Voyage(cosmos_menu.Pages):
             self.building = None
             return
         if L.riding:
+            return
+        if L.cave is not None:
+            self.say("Not down here")
             return
         b = L.base_near(60.0)
         if b is None:
@@ -1486,7 +1507,7 @@ class Voyage(cosmos_menu.Pages):
         mode = "foot" if self.mode == "foot" or self.house else "fly"
         self.u.you.more["game"] = {
             "mode": mode, "landed": bool(self.sc.ship.landed),
-            "way": list(L.up) if mode == "foot" and L is not None else None
+            "way": list(L.surface_way()) if mode == "foot" and L is not None else None
         }
         return self.u.to_dict()
 
@@ -1495,6 +1516,8 @@ class Voyage(cosmos_menu.Pages):
         u, s = self.u, self.sc.ship
         p = u.places.get(u.you.place)
         if self.mode == "foot" or self.house:
+            if self.land.under is not None:
+                return self.land.under.name
             near = next((q for q in self.land.towns if math.dist(q.way, self.land.up) * self.land.R < 600), None)
             return near.name if near else self.land.info["name"]
         if p is not None:
@@ -1843,6 +1866,24 @@ class Voyage(cosmos_menu.Pages):
             elif k == "cleared":
                 self.note(f"{e[1].name}: cleared")
                 self.sound("quest_complete", 0.4)
+            elif k == "dug":
+                pic.dirt.burst(e[1], 14, 3.5, (0.4, 0.36, 0.3), 0.10, 0.6)
+                self.sound("dig", 0.35, random.uniform(0.9, 1.1))
+            elif k == "through":
+                self.say("It opens out below. There's a way down: diggings of your own", 4.0)
+                self.sound("rock_break", 0.5, 0.7)
+                self.did("dug")
+            elif k == "under":
+                self.say(e[1].name, 3.0)
+                self.did("cave")
+            elif k == "fed":
+                self.note(f"It takes it. {e[2] * 100:.0f}% yours")
+            elif k == "tamed":
+                self.say(f"The {e[1]['of']} is yours. Call it {e[1]['name']}", 4.0)
+                self.sound("discovery", 0.5)
+                self.did("tame")
+            elif k == "beaten":
+                self.note(f"{e[1]} has crept off to lick its wounds. It'll be back", False)
             elif k == "growl":
                 self.sound("growl", 0.35)
             elif k == "alarm":
@@ -1860,11 +1901,12 @@ class Voyage(cosmos_menu.Pages):
         push = abs(ship.push[2]) if flying else 0.0
         want = {
             "engine": (0.10 + 0.22 * push +
-                       (0.12 if ship.stride else 0)) if flying else 0.12 if foot and L.riding else 0.0,
-            "wind": (0.10 + 0.25 * storm[1]) if foot else 0.0,
+                       (0.12 if ship.stride else 0)) if flying else
+                      0.12 if foot and L.riding and L.mount is None else 0.0,
+            "wind": (0.10 + 0.25 * storm[1]) if foot and L.cave is None else 0.0,
             "rain": 0.3 * storm[1] if storm[0] in ("rain", "acid") else 0.0, "hum": 0.10 if inside or flying else 0.0,
             "crowd": 0.10 if self.mode == "deck" and on else 0.0,
-            "night": 0.12 if foot and L.sun(self.sc) < -0.05 and L.species else 0.0
+            "night": 0.12 if foot and L.cave is None and L.sun(self.sc) < -0.05 and L.species else 0.0
         }
         for k, v in want.items():
             if s.get(k) is not None:
@@ -2215,6 +2257,8 @@ class Voyage(cosmos_menu.Pages):
         note = f"{storm} storm" if hard > 0.3 else ""
         if L.sheltered:
             note = "sheltered"
+        elif L.cave is not None:
+            note = "underground"
         elif L.harsh() > 0.6 and not note:
             note = "hard on the suit"
         tw = imgui.calc_text_size(note)[0] * 12 * k / max(1.0, imgui.get_font_size())
@@ -2243,7 +2287,8 @@ class Voyage(cosmos_menu.Pages):
         elif L.riding:
             self.prompt(dl, f"{self.press('e', 'E', 'USE')}: get off", k, DIM)
         elif t is not None:
-            verb = {"door": "go in", "folk": "talk to", "ship": "board", "bed": "sleep", "skiff": "ride"}
+            verb = {"door": "go in", "folk": "talk to", "ship": "board", "bed": "sleep", "skiff": "ride",
+                    "mouth": "go down into"}
             text = f"board the {self.u.ship.name}" if t == "ship" else f"{verb.get(t.kind, '')} {t.name}".strip()
             self.prompt(dl, f"{self.press('e', 'E', 'USE')}: {text}", k)
 

@@ -6,7 +6,7 @@ new, and the big and small things of space that aren't ships: gates, cargo adrif
 
 PIECES stand on a grid of 4 m, 3.2 m a floor, with their floor's top at 0.2 (wall, window and doorway are on the +Z
 edge; turn them for the others): procibattle.outland builds with them. SITES are whole landmarks, middle at (0, 0):
-ruin, camp, stone, bones, lost, wreck, nest. SMALL: skiff, relic, tablet, clutch, pod, probe, missile, lifeboat. And
+ruin, camp, stone, bones, lost, wreck, nest, cave (its mouth). SMALL: skiff, relic, tablet, clutch, pod, probe, missile, lifeboat. And
 the gate, its hole along Z, afield.GATE metres from its middle to its rim.
 """
 import math
@@ -20,7 +20,7 @@ from .wild import rock
 
 PIECES = ("floor", "wall", "window", "doorway", "roof", "stair", "lamp", "crate", "bench", "bed", "extractor",
           "planter", "beacon", "turret", "pad", "fire")
-SITES = ("ruin", "camp", "stone", "bones", "lost", "wreck", "nest")
+SITES = ("ruin", "camp", "stone", "bones", "lost", "wreck", "nest", "cave")
 SMALL = ("skiff", "relic", "tablet", "clutch", "pod", "probe", "missile", "lifeboat")
 KINDS = PIECES + SITES + SMALL + ("gate", )
 GATE = 420.0
@@ -411,6 +411,23 @@ def _nest(s, k, r):
         s.tube([(math.sin(a) * d, 0.1 + 0.5 * float(r.random()), math.cos(a) * d),
                 (math.sin(b) * d, 0.2 + 0.6 * float(r.random()), math.cos(b) * d)], [0.07, 0.03],
                ("plant", (0.24, 0.17, 0.11)), 6)
+
+
+def _cave(s, k, r):
+    """A way down between great stones, dark inside. You go in from +Z."""
+    tone = STONES[int(r.integers(4))]
+    for x, y, z, big, tall in ((-2.7, 0.9, -0.2, 3.4, 1.25), (2.7, 0.8, 0.0, 3.2, 1.3), (0.2, 3.5, -0.4, 4.6, 0.62),
+                               (-1.7, 2.6, -1.5, 3.2, 0.9), (1.8, 2.7, -1.4, 3.0, 0.9), (0.0, 1.2, -5.0, 5.0, 0.9),
+                               (-3.9, 0.3, 1.8, 1.7, 0.8), (3.7, 0.2, 2.1, 1.4, 0.8)):
+        _stone_of(s, r, big, (x, y, z), tall, tone, 0.8 if big > 3 else 0.4)
+    n = 24  # the dark itself: a throat that goes in and down
+    rings = []
+    for z, w, h, y in ((0.1, 1.45, 2.5, -0.15), (-1.2, 1.4, 2.4, -0.3), (-2.6, 1.3, 2.3, -0.6)):
+        a = np.linspace(0, 2 * math.pi, n + 1)
+        rings.append(np.stack([np.sin(a) * w, y + h / 2 - np.cos(a) * h / 2, np.full(n + 1, z)], -1))
+    for (a, b), c in zip(zip(rings, rings[1:]), (0.05, 0.015)):
+        s.grid(np.stack([a, b]), ("rock", (c, c, c)), 0.1, flip=True)
+    s.disc(1.5, ("rubber", (0.0, 0.0, 0.0)), (0, 0.5, -2.5), (0, 0, 1), 20, open_=0.0)
 
 
 # ---------------------------------------------------------------------- small things

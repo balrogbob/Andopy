@@ -10321,6 +10321,67 @@ def test_endless_sea_in_space():
         check(f"endless sea: {name} drawn", a.std() > 6.0, a.std())
 
 
+def _under_ground(game, land, held, seen):
+    """Down a cave, through its wall, out again, a pit, and a creature that comes along."""
+    from procibattle import deepspace as ds, outland
+    home, u = land.up, game.u
+    cave = next(s for s in land.caves_near() if not s.owner)
+    land.go_to(land.put_flat(cave.d, 0.0, 5.5))
+    yield
+    seen["mouth"] = land.near().kind
+    game._use(land.near())
+    for _ in range(60):
+        game.frame_begin(1 / 30)
+    land.mobs.clear()
+    land.pitch, land.ahead = 0.0, land._flat(land.cave_axes[0])
+    yield from _made(game, 200)
+    yield "cave"
+    land.nodes.clear()
+    land.things.clear()
+    for _ in range(60):  # (up to the wall)
+        land.step(1 / 30, move=(0, 1))
+    n, held["b"] = len(land.cave.dug), True
+    for _ in range(240):
+        game.frame_begin(1 / 30)
+        land.mobs.clear()
+    held.clear()
+    yield
+    game.to_dict()
+    seen["cave"] = game.where(), len(land.cave.dug) > n, u.you.more["game"]["way"] == list(land.surface_way())
+    seen["pieces"] = len(game.pic.walls[1])
+    game._foot_events()
+    land.come_up()
+    land.go_to(land.put_flat(land.up, 0.0, -25.0))
+    d, was = land.put_flat(land.up, 0.0, -12.0), 0
+    low = land.high(d)
+    while land.pit(d) == "dug":
+        was += 1
+    seen["pit"] = was, low - land.high(d)
+    land.mobs.clear()
+    m = land._beast(outland.Species("0:0:0", "Tessel", "strider", 3, 2.4, 0.1, 1, "warm", False),
+                    land.put(land.up, 0.0, -3.0))
+    u.you.pack["timber"] += 20
+    while not land.pets:
+        land.feed(m)
+    yield
+    seen["ride"] = land.near().name.split()[0]
+    game._use(land.near())
+    for _ in range(20):
+        game.frame_begin(1 / 30)
+    yield from _made(game, 400)
+    yield "ride"
+    seen["mount"] = land.mount is not None, land.riding
+    land.get_off()
+    game.open("Pack")
+    yield
+    yield
+    game.shut()
+    seen["off"] = land.riding, land.mount
+    land.go_to(home)
+    u.you.pack["ore"] = seen["ore"]
+    yield
+
+
 def test_endless_sea_on_the_ground():
     """Upon the Endless Sea: a settler cuts ore, builds, saves and comes back to it, flies up and lands by itself."""
     import json
@@ -10373,6 +10434,7 @@ def test_endless_sea_on_the_ground():
         yield from _made(game, 300)
         yield "base"
         seen["ground"] = game.pic.pv.ground is land.ground, game.pic.pv.ready
+        yield from _under_ground(game, land, held, seen)
         d = json.loads(json.dumps(game.to_dict()))
         yield from _set_out(g, None, universe.Universe.from_dict(d))
         bases = game.land.bases()
@@ -10409,9 +10471,14 @@ def test_endless_sea_on_the_ground():
     check("endless sea: a base is built", not any(seen["built"][0]) and seen["built"][1] == 6, seen["built"])
     check("endless sea: and the ground under it made anew", seen["ground"][0] and seen["ground"][1] > 0.95,
           seen["ground"])
+    check("endless sea: down into a cave", seen["mouth"] == "mouth" and seen["pieces"] > 1 and all(seen["cave"]),
+          (seen["mouth"], seen["pieces"], seen["cave"]))
+    check("endless sea: a pit, and a way down", seen["pit"][0] >= 8 and seen["pit"][1] > 4.5, seen["pit"])
+    check("endless sea: a creature of one's own, ridden", seen["ride"] == "ride" and seen["mount"] == (True, True) and
+          seen["off"] == (False, None), (seen["ride"], seen["mount"], seen["off"]))
     check("endless sea: saved, and back in it", seen["again"] == ("foot", 1, 6, seen["ore"]), seen)
     check("endless sea: she lands by herself, unhurt", seen["landed"] == (True, True, 1.0), seen["landed"])
-    for name in ("town", "indoors", "ore", "base", "touch", "landed"):
+    for name in ("town", "indoors", "ore", "base", "cave", "ride", "touch", "landed"):
         a = pngio.read_png(_endless_sea(name))[:, :, :3].astype(float)
         check(f"endless sea: {name} drawn", a.std() > 6.0, a.std())
 

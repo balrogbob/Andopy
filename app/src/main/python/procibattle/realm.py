@@ -312,7 +312,8 @@ class Realms:
                 self.start_war(f, by=f)
 
     def _leaves_you(self, s):
-        """A system has had enough of you: it joins whoever's nearest. Your stations there stay yours. Whether it goes."""
+        """A system has had enough of you: it joins whoever's nearest. Your stations there stay
+        yours. Whether it goes."""
         from .universe import PEOPLES
         near = [q for q in self.systems if q.owner in PEOPLES]
         if not near:
