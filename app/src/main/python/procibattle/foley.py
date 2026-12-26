@@ -20,7 +20,8 @@ work (picks on rock, chopping, digging, the anvil, quenching, bellows,
 sawing, bubbling, pouring, grinding, snipping, milking, harvesting, crafting chimes)
 and farm animals (moo, baa, cluck, snort), pets (bark, whine, meow, purr,
 chirp, squawk), sports (ball_bounce, ball_kick, bat_crack, racket_hit,
-puck_hit, whistle, net_swish, weights_clank), trains (chuff,
+puck_hit, whistle, net_swish, weights_clank), far futures (laser,
+plasma_bolt, ray, energy_blade, arc_weld, acid_spit, splatter, warp_in, burrow), trains (chuff,
 steam_whistle, diesel_horn, rail_joint, coupling, rail_squeal,
 steam_hiss, crossing_bell, shovel_coal), platformer sounds (jump, stomp,
 bump, spring, gem), table sounds (card_flip, card_slide, shuffle,
@@ -1364,6 +1365,121 @@ SPORT_SOUNDS = {"ball_bounce": ball_bounce, "ball_kick": ball_kick, "bat_crack":
                 "weights_clank": weights_clank, "amb_crowd": amb_crowd}
 
 
+# --------------------------------------------------------------------------- far futures: rays, plasma, slime
+
+def laser(rng, pitch=1.0):
+    """A quick ray: a bright note falling fast."""
+    p = _vary(rng, pitch)
+    d = 0.28
+    t = _t(d)
+    f = 260 * p + 2400 * p * np.exp(-t / 0.035)
+    x = (osc(f, shape="saw") * 0.5 + osc(f * 1.5) * 0.4) * np.exp(-t / 0.07)
+    return normalize(low(x, 6500) + high(noise(d, rng), 5000) * np.exp(-t / 0.012) * 0.4, 0.8)
+
+
+def plasma_bolt(rng, pitch=1.0):
+    """A ball of plasma let go: a thump, and a fizz going after it."""
+    p = _vary(rng, pitch)
+    d = 0.55
+    t = _t(d)
+    body = osc(np.geomspace(520 * p, 90 * p, len(t)), shape="triangle") * np.exp(-t / 0.13)
+    buzz = osc(180 * p + 60 * p * np.sin(2 * np.pi * 34 * t), shape="saw") * np.exp(-t / 0.1) * 0.35
+    fizz = band(noise(d, rng), 3200 * p, 1800) * np.exp(-t / 0.16) * 0.7
+    return normalize(reverb(low(body + buzz, 3000) + fizz, rng, 0.25, 0.15, 0.25), 0.85)
+
+
+def energy_blade(rng, pitch=1.0):
+    """A blade of light going past, and through."""
+    p = _vary(rng, pitch)
+    d = 0.42
+    t = _t(d)
+    pass_by = np.exp(-((t - 0.12) / 0.07) ** 2)
+    hum = (osc(118 * p * (1 + 0.35 * pass_by), shape="saw") + osc(121 * p * (1 + 0.35 * pass_by), shape="saw")) * 0.4
+    cut = high(noise(d, rng), 2600) * np.exp(-np.clip(t - 0.15, 0, None) / 0.06) * (t > 0.15) * 0.7
+    return normalize(low(hum, 1800) * (0.2 + pass_by) * np.clip((d - t) / 0.1, 0, 1) + cut, 0.8)
+
+
+def ray(rng, pitch=1.0):
+    """A sweeping beam: it whines, holds and lets go."""
+    p = _vary(rng, pitch, 0.03)
+    d = 0.7
+    t = _t(d)
+    f = 640 * p * (1 + 0.25 * np.clip(t / 0.12, 0, 1)) * (1 + 0.012 * np.sin(2 * np.pi * 27 * t))
+    x = osc(f, shape="square") * 0.25 + osc(f * 2.01) * 0.3 + osc(f / 4, shape="saw") * 0.3
+    shape = np.clip(t / 0.03, 0, 1) * np.clip((d - t) / 0.3, 0, 1) ** 1.5
+    sear = high(noise(d, rng), 4200) * 0.18
+    return normalize(reverb((low(x, 5200) + sear) * shape, rng, 0.35, 0.2, 0.3), 0.8)
+
+
+def arc_weld(rng, pitch=1.0):
+    """A torch: crackling electricity."""
+    d = 0.4
+    x = np.zeros(_n(d))
+    for _ in range(26):
+        i = int(rng.uniform(0, d - 0.03) * RATE)
+        n = _n(rng.uniform(0.004, 0.02))
+        x[i:i + n] += noise(n / RATE, rng)[:n] * rng.uniform(0.3, 1.0)
+    buzz = osc(100 * pitch, d, "saw") * 0.18
+    return normalize((high(x, 1500) + low(buzz, 1200)) * env(d, 0.01, None, 1.0, 0.1), 0.6)
+
+
+def acid_spit(rng, pitch=1.0):
+    """Something wet, thrown hard."""
+    p = _vary(rng, pitch, 0.1)
+    d = 0.42
+    t = _t(d)
+    throat = osc(np.geomspace(330 * p, 120 * p, len(t)), shape="saw") * np.exp(-t / 0.05) * 0.5
+    wet = band(noise(d, rng), 1500 * p, 900) * np.exp(-((t - 0.05) / 0.045) ** 2)
+    hiss = high(noise(d, rng), 4500) * np.exp(-np.clip(t - 0.06, 0, None) / 0.12) * (t > 0.06) * 0.35
+    return normalize((low(throat, 1600) + wet + hiss) * np.clip((d - t) / 0.08, 0, 1), 0.8)
+
+
+def splatter(rng, pitch=1.0):
+    """Flesh giving way: something bursts, and what was in it lands."""
+    p = _vary(rng, pitch, 0.1)
+    d = 0.8
+    t = _t(d)
+    burst = low(noise(d, rng, "pink"), 900 * p) * np.exp(-t / 0.07) * 1.3
+    x = burst + osc(np.geomspace(160 * p, 50 * p, len(t))) * np.exp(-t / 0.06) * 0.6
+    for _ in range(9):
+        i = int(rng.uniform(0.05, d - 0.12) * RATE)
+        f = rng.uniform(300, 900) * p
+        drop = osc(np.geomspace(f, f * rng.uniform(1.5, 2.6), _n(0.05))) * env(0.05, 0.005, 0.03, 0.0)
+        x[i:i + len(drop)] += drop * rng.uniform(0.1, 0.35)
+    return normalize(x, 0.85)
+
+
+def warp_in(rng, pitch=1.0):
+    """Something arrives from nowhere: a rush drawn in, a note, and still air."""
+    p = _vary(rng, pitch, 0.03)
+    d = 1.1
+    t = _t(d)
+    rise = np.clip(t / 0.5, 0, 1) ** 3 * (t < 0.5) + (t >= 0.5) * np.exp(-(t - 0.5) / 0.16)
+    rush = band(noise(d, rng), 1800 * p, 1500) * rise * 0.7
+    f = p * np.where(t < 0.5, 220 + 660 * (t / 0.5) ** 2, 880)
+    note = (osc(f) * 0.5 + osc(f * 1.5) * 0.3) * rise
+    return normalize(reverb(rush + note, rng, 0.6, 0.35, 0.7), 0.8)
+
+
+def burrow(rng, pitch=1.0):
+    """Claws, going down through earth."""
+    p = _vary(rng, pitch, 0.08)
+    d = 0.9
+    t = _t(d)
+    earth = low(noise(d, rng, "brown"), 420 * p) * env(d, 0.05, None, 1.0, 0.35)
+    x = earth * 1.2
+    for k in range(7):
+        i = int((0.04 + k * 0.11 + rng.uniform(0, 0.03)) * RATE)
+        dig = _sfx.bandpass(noise(0.09, rng), 300 * p, 1800 * p) * env(0.09, 0.01, 0.05, 0.0)
+        n = min(len(dig), len(x) - i)
+        x[i:i + n] += dig[:n] * (1 - k * 0.1)
+    return normalize(x * np.clip((d - t) / 0.2, 0, 1), 0.8)
+
+
+FUTURE_SOUNDS = {"laser": laser, "plasma_bolt": plasma_bolt, "energy_blade": energy_blade, "ray": ray,
+                 "arc_weld": arc_weld, "acid_spit": acid_spit, "splatter": splatter, "warp_in": warp_in, "burrow": burrow}
+
+
 # --------------------------------------------------------------------------- trains
 
 def chuff(rng, pitch=1.0):
@@ -1484,7 +1600,8 @@ SOUNDS = {
     "amb_night": amb_night, "amb_rain": amb_rain, "amb_rain_roof": amb_rain_roof, "amb_wind": amb_wind,
     "amb_river": amb_river, "thunder": thunder, "thunder_far": thunder_far,
     "amb_tavern": amb_tavern, "amb_fire": amb_fire, "amb_battle": amb_battle,
-    **WORK_SOUNDS, **PLATFORM_SOUNDS, **TABLE_SOUNDS, **PET_SOUNDS, **SPORT_SOUNDS, **TRAIN_SOUNDS,
+    **WORK_SOUNDS, **PLATFORM_SOUNDS, **TABLE_SOUNDS, **PET_SOUNDS, **SPORT_SOUNDS, **FUTURE_SOUNDS,
+    **TRAIN_SOUNDS,
 }
 LOOPING = {name for name in SOUNDS if name.startswith("amb_")}
 

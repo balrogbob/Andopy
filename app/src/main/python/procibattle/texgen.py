@@ -230,7 +230,7 @@ def painter_for(name):
     from . import alientex, emergencytex, malltex, megatex, schooltex, shiptex, spacetex, sportstex, tombtex, urbantex
     from . import (arcadetex, cavetex, frosttex, garagetex, hangartex, heritagetex, jungletex, leisuretex,
                    pantrytex, pennanttex, railtex, salvagetex, seatex, tabletex, uplandtex, embertex, pagodatex,
-                   bazaartex, workstex, civictex, pettex, cockpittex, farmtex, undertex)
+                   bazaartex, workstex, civictex, pettex, cockpittex, farmtex, undertex, fronttex)
     painter = (kittex.PAINTERS.get(name) or urbantex.PAINTERS.get(name) or sitetex.PAINTERS.get(name)
                or towntex.PAINTERS.get(name) or naturetex.PAINTERS.get(name) or cybertex.PAINTERS.get(name)
                or folktex.PAINTERS.get(name) or dungeontex.PAINTERS.get(name) or beasttex.PAINTERS.get(name)
@@ -251,7 +251,7 @@ def painter_for(name):
                or bazaartex.PAINTERS.get(name) or workstex.PAINTERS.get(name)
                or civictex.PAINTERS.get(name) or pettex.PAINTERS.get(name)
                or cockpittex.PAINTERS.get(name) or farmtex.PAINTERS.get(name)
-               or undertex.PAINTERS.get(name))
+               or undertex.PAINTERS.get(name) or fronttex.PAINTERS.get(name))
     return painter
 
 
@@ -260,11 +260,14 @@ def layout_tiles(layout="rts", scheme="woodland", team="blue", tile=128, seed=0,
     lay = atlas.layout(layout)
     if lay.name == "rts":
         return atlas_tiles(scheme, team, tile, seed, skin, camo_style)
+    from . import fronttex
     shared = atlas_tiles(scheme, team, tile, seed, skin, camo_style)
     out = {}
     for name in lay.slots:
         painter = painter_for(name)
-        if painter is not None:
+        if name in fronttex.TEAMED:                     # (the tiles that take the side's colour)
+            out[name] = fronttex.TEAMED[name](tile, _rng("atlas", lay.name, seed, name), atlas.parse_colour(team))
+        elif painter is not None:
             out[name] = painter(tile, _rng("atlas", lay.name, seed, name))
         elif name in shared:
             out[name] = shared[name]

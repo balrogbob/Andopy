@@ -2147,6 +2147,33 @@ ARCADE = register_layout(Layout(
     cutout={"range_ring"}))
 
 
+# --------------------------------------------------------------------------- front (the warfront kit)
+
+FRONT_COLOURS = {
+    # the Meridian Compact
+    "fr_plate": (196, 186, 166), "fr_steel": (112, 120, 128), "fr_dark": (54, 58, 66), "fr_track": (66, 62, 58),
+    "fr_vent": (70, 74, 80), "fr_glass": (62, 132, 156), "fr_lamp": (255, 196, 96), "fr_flame": (255, 130, 40),
+    "fr_pad": (138, 136, 130), "fr_hatch": (122, 118, 110), "fr_stripe": (150, 126, 52), "fr_scorch": (46, 40, 38),
+    # the skarn
+    "sk_hide": (112, 86, 62), "sk_shell": (104, 74, 48), "sk_bone": (222, 206, 170), "sk_flesh": (164, 74, 70),
+    "sk_vein": (58, 50, 48), "sk_sac": (76, 220, 176), "sk_membrane": (182, 116, 88), "sk_eye": (255, 214, 70),
+    "sk_root": (78, 62, 50),
+    # the lattice
+    "la_pale": (232, 230, 236), "la_stone": (52, 46, 68), "la_rose": (204, 142, 130), "la_light": (190, 130, 255),
+    "la_core": (176, 96, 255), "la_facet": (150, 116, 206),
+    # what's in the ground
+    "ore_plain": (84, 190, 222), "ore_rich": (240, 190, 84), "ore_rock": (104, 96, 90), "ore_gas": (150, 240, 110),
+    # in the side's colour
+    "team_plate": (40, 92, 214), "team_hide": (40, 92, 214), "team_enamel": (40, 92, 214), "team_light": (99, 137, 226),
+}
+
+FRONT = register_layout(Layout(
+    "front", list(FRONT_COLOURS), 8, 8, FRONT_COLOURS,
+    unlit={"ore_plain", "ore_rich", "fr_lamp", "fr_flame", "sk_sac", "sk_eye", "la_light", "la_core", "ore_gas", "team_light"},
+    graphic={"fr_plate", "fr_steel", "fr_track", "fr_vent", "fr_glass", "fr_pad", "fr_hatch", "fr_stripe", "sk_shell",
+             "la_facet", "team_plate"}))
+
+
 # --------------------------------------------------------------------------- leisure (fishing and golf kits)
 
 LEISURE_SHARED = [

@@ -670,6 +670,9 @@ world point's pixel (health bars and names with imgui's draw lists).
   seen from outside and walked about in with `nav`), `tansy_vale_railway.py` (trains on
   `procibattle.railroad`: a long line of track, ground and scenery cut into pieces so that only what's in
   sight is drawn, tunnel mouths cut out of the ground in its shader, and cabs to sit in),
+  `skarnfall.py` (real-time strategy on `procibattle.warfront`: models drawn once into a texture array from sixteen sides
+  and in every pose, then hundreds of units as one batch of sprites sorted by where they stand, a ground mesh whose shader
+  has the fog of war),
   `brackmoor_company.py` (mechs and power armour on `procibattle.mechwar`: machines posed each frame with
   `mechframe.stand`, models for late arrivals built on a thread, buildings and trees that come down, and
   meshes handed back between contracts), `harrowfen_banner.py` (turn-based tactics on

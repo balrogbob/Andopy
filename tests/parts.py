@@ -13,6 +13,7 @@ SECONDS = {"test_editor_rpg2d": 283, "test_rpg2d": 247, "test_jrpg_iso": 199, "t
            "test_jrpg_topdown": 59, "test_example_saves": 57, "test_racing_room": 51, "test_saves_blocks": 51,
            "test_gamepad_village_and_blocks": 46, "test_venues": 46, "test_saves_3d": 44, "test_factory_mouse": 43,
            "test_2d_mouse": 42, "test_golf_room_mini": 42, "test_bramblecombe_farm": 35,
+           "test_skarnfall": 25, "test_skarnfall_room": 60,
            "test_brinehollow_salvage": 60, "test_mouse_brinehollow": 40, "test_gamepad_brinehollow": 32}
 USUAL = 10
 

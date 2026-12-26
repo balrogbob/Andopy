@@ -3819,6 +3819,421 @@ def _to_the_right(game, yaw):
     return float(right[0] * to[0] + right[2] * to[1])
 
 
+def _middle(game, t):
+    """The point of the screen a thing of the battle stands at."""
+    return game.screen(*game.scene.ground.flat(t.x, t.y))
+
+
+def _card(game, icon):
+    """The middle of a button of the command card, by its picture."""
+    s, f = game.ctl.pad.scale, game.frame
+    slots = game.card()
+    i = next(k for k, v in enumerate(slots) if v and v["icon"] == icon)
+    b, gap = max(34 * s, min(f.height * 0.115, 60 * s, f.width * 0.088)), max(2.0, 3 * s)
+    x, y = f.width - (5 * b + 6 * gap) - gap, f.height - (3 * b + 4 * gap) - gap        # (rows left out are at its top)
+    return x + gap + i % 5 * (b + gap) + b / 2, y + gap + i // 5 * (b + gap) + b / 2
+
+
+def _ready(game):
+    """Until the battle that's behind the title, or the one to be played, is loaded."""
+    while game.state == "loading" or not game.state and not game.show.done:
+        yield
+
+
+def test_skarnfall():
+    seen = {}
+
+    def play(view, g):
+        game = g["game"]
+
+        def tap(x, y):
+            for a in ("down", "up"):
+                harness.touch(view, a, x, y)
+                yield
+                yield
+            yield
+        yield from _ready(game)
+        yield "title.png"
+        for page in ("campaign", "skirmish"):
+            game.page = page
+            yield
+            yield f"{page}.png"
+        game.mission("boots")
+        yield from _ready(game)
+        w, me = game.w, game.me
+        for _ in range(3):
+            yield
+        riggers = [u for u in w.units(me)]
+        yield from tap(*_middle(game, riggers[0]))
+        yield
+        yield
+        seen["tap"] = [w.things[i].kind for i in game.chosen]
+        yield from tap(*_card(game, "build"))
+        yield
+        yield
+        seen["page"] = game.building
+        w.sides[me].ore = 1000
+        yield
+        yield from tap(*_card(game, "barracks"))
+        yield
+        yield
+        seen["armed"] = game.arm
+        home = w.of(me, "command")[0]
+        spot = next((home.x + x, home.y + y) for y in (6, 5, 7) for x in (0, 3, -3, 5) if not w.cant_build(
+            me, "barracks", home.x + x, home.y + y))
+        at = game.screen(*game.scene.ground.flat(*spot))
+        yield from tap(*at)
+        yield
+        yield
+        seen["ghost"] = game.put is not None and game.arm is not None
+        yield "ghost.png"
+        yield from tap(*at)
+        for _ in range(400):
+            yield
+            if w.of(me, "barracks"):
+                break
+        seen["laid"] = len(w.of(me, "barracks")), game.arm
+        cam = list(game.cam)                                            # drag to look about
+        harness.touch(view, "down", 500, 300)
+        yield
+        for k in range(8):
+            harness.touch(view, "move", 500 - 20 * k, 300 - 10 * k)
+            yield
+        harness.touch(view, "up", 360, 230)
+        yield
+        seen["drag"] = game.cam[0] - cam[0], game.cam[1] - cam[1]
+        zoom = game.zoom
+        harness.touch(view, "down", 400, 300, 0)
+        harness.touch(view, "down", 500, 300, 1)
+        yield
+        for k in range(1, 9):
+            harness.touch(view, "move", 500 + 12 * k, 300, 1)
+            yield
+        harness.touch(view, "up", 400, 300, 0)
+        harness.touch(view, "up", 596, 300, 1)
+        yield
+        seen["pinch"] = game.zoom / zoom
+        game.cam[:] = game.scene.ground.flat(home.x, home.y)
+        game.zoom = 27.0
+        yield
+        game.boxing = True                                              # the box button, and a drag round them all
+        us = [_middle(game, u) for u in w.units(me)]
+        x0, y0 = min(x for x, _ in us) - 20, min(y for _, y in us) - 30
+        x1, y1 = max(x for x, _ in us) + 20, max(y for _, y in us) + 20
+        harness.touch(view, "down", max(2, x0), max(2, y0))
+        yield
+        harness.touch(view, "move", x1, y1)
+        yield
+        harness.touch(view, "up", x1, y1)
+        yield
+        seen["box"] = len(game.chosen), len(w.units(me))
+        ore = next(k for k in w.nodes.values() if k.kind == "ore" and w.known(me, *k.centre))
+        yield from tap(*game.screen(*game.scene.ground.flat(*ore.centre)))
+        for _ in range(8):
+            yield
+        seen["gather"] = sum(bool(u.orders) and u.orders[0][0] == "gather" for u in game.things())
+        game.pause.open()
+        t = w.t
+        for _ in range(10):
+            yield
+        yield "pause.png"
+        seen["paused"] = w.t - t
+        game.pause.close()
+        yield
+        game.quit("left")                                               # kept, and gone on with
+        seen["left"] = game.state, game.kept["battle"]["title"], game.page
+        yield from _ready(game)
+        d = game.slot.read()["battle"]
+        again = g["warfront"].restore(d["world"])
+        seen["kept"] = again.mark() == w.mark()
+        game.playing = d["playing"]
+        game.fight(again, d["title"], d["me"], True)
+        yield from _ready(game)
+        for _ in range(5):
+            yield
+        w = game.w
+        for t in w.of(1):                                               # and won
+            w._gone(t, None)
+        for _ in range(900):
+            yield
+            if w.over and game.after > 3:
+                break
+        yield "won.png"
+        seen["won"] = game.won, sorted(game.kept["done"]), g["BADGES"].has("first"), game.kept["battle"]
+        game.quit("next")
+        seen["next"] = game.page, game.pick
+        yield from _ready(game)
+        yield
+
+    r = _pictures("skarnfall.py", play, "skarnfall", frames=9000)
+    check("skarnfall: a tap chooses a rigger", seen["tap"] == ["rigger"], seen)
+    check("skarnfall: BUILD opens its page, and a barracks is armed", seen["page"]
+          and seen["armed"] == ("build", "barracks"), seen)
+    check("skarnfall: one tap shows it, another builds it", seen["ghost"] and seen["laid"] == (1, None), seen)
+    check("skarnfall: a drag moves the field with the finger", seen["drag"][0] > 1 and seen["drag"][1] > 0.4, seen)
+    check("skarnfall: a pinch zooms in", 0.4 < seen["pinch"] < 0.8, seen)
+    check("skarnfall: a box chooses everybody in it", seen["box"][0] == seen["box"][1] > 6, seen)
+    check("skarnfall: a tap on ore sends them to it", seen["gather"] > 5, seen)
+    check("skarnfall: a pause is one", seen["paused"] == 0, seen)
+    check("skarnfall: a battle left is kept as it was", seen["left"] == ("", "First Boots", "campaign")
+          and seen["kept"], seen)
+    check("skarnfall: won, and marked so", seen["won"] == (True, ["boots"], True, None), seen)
+    check("skarnfall: the next mission is chosen", seen["next"] == ("campaign", "convoy"), seen)
+    for k in ("title", "campaign", "skirmish", "ghost", "pause", "won"):
+        check(f"skarnfall: {k} is drawn", busy(shot(f"skarnfall_{k}.png")) > 15)
+    check("skarnfall ran", r.frames > 300)
+
+
+def test_mouse_skarnfall():
+    seen = {}
+
+    def play(view, g):
+        game, ctl = g["game"], g["ctl"]
+        yield
+        ctl.set_mode("mouse", save_it=False)
+        yield from _ready(game)
+        game.playing = {"plan": game.plan()}
+        w = g["warfront"].World(g["warfield"].generate(5, 2, 56, "rust"),
+                                [dict(people="skarn"), dict(people="compact")], 1)
+        game.fight(w, "Test")
+        yield from _ready(game)
+        me = game.me
+        x, y = w.of(me, "heart")[0].x, w.of(me, "heart")[0].y
+        for k in range(6):
+            w.add(me, "nipper", x + 3 + k * 0.8, y + 5)
+        w.add(me, "pod", x + 6, y - 2)
+        for _ in range(4):
+            yield
+
+        def click(xy, b=1, to=None):
+            harness.mouse(view, "motion", *xy)
+            yield
+            harness.mouse(view, "press", *xy, b=b)
+            yield
+            if to:
+                for k in (0.5, 1.0):
+                    harness.mouse(view, "motion", xy[0] + (to[0] - xy[0]) * k, xy[1] + (to[1] - xy[1]) * k)
+                    yield
+            harness.mouse(view, "release", *(to or xy), b=b)
+            yield
+            yield
+
+        def press(k):
+            harness.key(view, k)
+            yield
+            yield
+        us = [_middle(game, u) for u in w.units(me) if u.kind == "nipper"]
+        yield from click((min(x for x, _ in us) - 15, min(y for _, y in us) - 25), 1,
+                         (max(x for x, _ in us) + 15, max(y for _, y in us) + 15))
+        seen["box"] = sorted({w.things[i].kind for i in game.chosen}), len(game.chosen)
+        harness.key(view, "Control_L", "down")
+        yield from press("2")
+        harness.key(view, "Control_L", "up")
+        yield
+        yield from click(_middle(game, w.of(me, "heart")[0]))
+        seen["heart"] = [w.things[i].kind for i in game.chosen]
+        larvae = len(w.of(me, "heart")[0].queue)
+        yield from press("q")
+        seen["q"] = len(w.of(me, "heart")[0].queue) - larvae
+        yield from press("2")
+        seen["group"] = len(game.chosen)
+        there = game.scene.ground.flat(x + 6, y + 8)
+        at = game.screen(*there)
+        yield from click(at, 3)
+        u = w.things[game.chosen[0]]
+        seen["move"] = u.orders[0][0], math.dist(u.orders[0][1:3], (x + 6, y + 8)) < 3
+        yield from press("a")
+        seen["armed"] = game.arm
+        yield from click(at)
+        seen["attack"] = u.orders[0][0], game.arm
+        yield from press("w")
+        seen["stop"] = u.orders
+        cam = game.cam[0]
+        harness.key(view, "Right", "down")
+        for _ in range(10):
+            yield
+        harness.key(view, "Right", "up")
+        yield
+        seen["right"] = game.cam[0] - cam
+        zoom = game.zoom
+        harness.mouse(view, "wheel", *at, d=1)
+        yield
+        yield
+        seen["wheel"] = game.zoom / zoom
+        yield from press("h")
+        seen["home"] = [w.things[i].kind for i in game.chosen]
+        yield from press("F1")
+        yield from press("F2")
+        seen["army"] = len(game.chosen)
+        yield from press("Escape")
+        seen["escape"] = game.chosen, game.pause.on
+        yield from press("Escape")
+        seen["pause"] = game.pause.on
+        yield from press("Escape")
+        seen["resume"] = game.pause.on
+
+    harness.run("skarnfall.py", frames=5000, drive=play)
+    check("mouse, skarnfall: a drag chooses the nippers in it", seen["box"] == (["nipper"], 6), seen)
+    check("mouse, skarnfall: a click chooses the heart, and Q makes a tender", seen["heart"] == ["heart"]
+          and seen["q"] == 1, seen)
+    check("mouse, skarnfall: Control sets a group, and its number chooses it", seen["group"] == 6, seen)
+    check("mouse, skarnfall: a right click sends them", seen["move"] == ("move", True), seen)
+    check("mouse, skarnfall: A and a click attacks, W stops", seen["armed"] == ("attack",) and seen["attack"] == (
+        "attack", None) and not seen["stop"], seen)
+    check("mouse, skarnfall: right looks right, and the wheel zooms in", seen["right"] > 1
+          and seen["wheel"] < 0.95, seen)
+    check("mouse, skarnfall: H is home and F2 the army", seen["home"] == ["heart"] and seen["army"] == 6, seen)
+    check("mouse, skarnfall: Escape lets go, then pauses, then goes on", seen["escape"] == ([], False) and seen["pause"]
+          and not seen["resume"], seen)
+
+
+def test_gamepad_skarnfall():
+    seen = {}
+
+    def play(view, g, p):
+        game = g["game"]
+        yield from p.wake()
+        yield from _ready(game)
+        game.mission("convoy")
+        yield from _ready(game)
+        w = game.w
+        yield
+        yield
+        yield from p.tap("y")
+        seen["y"] = len(game.chosen), len(game.army())
+        x = game.ctl.pointer[0]
+        yield from p.hold(12, lx=1.0)
+        seen["pointer"] = game.ctl.pointer[0] - x
+        yield from p.tap("x")
+        seen["x"] = [w.things[i].orders[:1] for i in game.chosen]
+        cam = game.cam[1]
+        yield from p.hold(12, ry=1.0)
+        seen["right stick"] = game.cam[1] - cam
+        yield from p.tap("b")
+        seen["b"] = len(game.chosen)
+        yield from p.tap("start")
+        seen["start"] = game.pause.on
+
+    harness.pad_run("skarnfall.py", play, frames=4000, size=(960, 540))
+    check("gamepad, skarnfall: Y chooses the army", seen["y"][0] == seen["y"][1] > 10, seen)
+    check("gamepad, skarnfall: the left stick is the pointer and X sends them", seen["pointer"] > 20 and seen["x"]
+          and seen["x"][0][0][0] in ("move", "kill"), seen)
+    check("gamepad, skarnfall: the right stick moves the field", seen["right stick"] > 0.5, seen)
+    check("gamepad, skarnfall: B lets go and Start pauses", seen["b"] == 0 and seen["start"], seen)
+
+
+def war_guest(k, address):
+    """The other end of test_skarnfall_room: takes the Skarn, gives orders, has its battle spoilt and mended, leaves."""
+    net, seen = _online(int(k)), {}
+    net._settings["name"] = "Ada"
+
+    def play(view, g):
+        game = g["game"]
+        yield from _ready(game)
+        game.page = "lobby"
+        game.party.lobby.open(net.join("skarnfall/1", "Ada", address))
+        yield from _until(lambda: game.party.room.state == "open")
+        yield
+        game.party.wish("skarn")
+        yield from _until(lambda: game.state == "play", 60)
+        w = game.w
+        seen["people"], seen["me"] = w.sides[game.me].people, game.me
+        us = w.units(game.me)
+        game.choose([u.id for u in us[:3]])
+        game.order(["move", w.n / 2, w.n / 2])
+        yield from _until(lambda: us[0].orders and us[0].orders[0][0] == "move")
+        seen["ordered"] = us[0].orders[0][:1]
+        yield from _until(lambda: w.t > 120, 60)
+        w.sides[0].ore += 7                                         # (as if it had gone wrong here)
+        w.rng.random()
+        yield from _until(lambda: game.w is not w, 60)
+        seen["mended"] = game.w is not w
+        w = game.w
+        yield from _until(lambda: w.t >= 420, 60)
+        yield "theirs.png"
+        seen["marks"] = sorted(game.told.items())
+        game.quit("left")
+        yield
+        seen["home"] = game.state, game.party.room is None
+
+    def told(game_class):
+        """Notes what each hundredth step came to."""
+        one = game_class.one
+
+        def noted(self):
+            one(self)
+            if self.w.t % 100 == 0:
+                self.told[self.w.t] = self.w.mark()
+        game_class.one, game_class.told = noted, {}
+    from andopy_gui.maker import war_match
+    told(war_match.Match)
+    _pictures("skarnfall.py", play, "war_guest", 90000, size=(640, 360))
+    print(json.dumps(seen))
+
+
+def test_skarnfall_room():
+    """Skarnfall between two programs: the same battle at both ends, one that went wrong is put right, and the computer
+    goes on for a friend who leaves."""
+    import subprocess
+    net, seen = _online(9), {}
+    other = []
+
+    def play(view, g):
+        game = g["game"]
+        yield from _ready(game)
+        game.page = "lobby"
+        yield
+        game.party.lobby.open(net.host("skarnfall/1", "Wren", seats=4))
+        yield from _until(lambda: game.party.room.state == "open")
+        env = dict(os.environ, ANDOPY_SAVES=os.path.join(SHOTS, "saves9"))
+        other.append(subprocess.Popen(
+            [sys.executable, os.path.abspath(__file__), "war_guest", "9", _here(game.party.room)], env=env,
+            stdout=subprocess.PIPE, stderr=open(os.path.join(SHOTS, "war_guest9.log"), "w"), text=True))
+        yield from _until(lambda: game.party.choice.get("p1") == "skarn", 60)
+        yield
+        yield "lobby.png"
+        undo = _press(g["imgui"], "Start")
+        yield
+        undo()
+        yield from _until(lambda: game.state == "play", 60)
+        w, marks = game.w, {}
+        seen["sides"] = [(s.people, s.team, s.ai) for s in w.sides]
+        while not w.sides[1].ai and w.t < 1500:
+            if w.t % 100 == 0 and w.t:
+                marks[w.t] = w.mark()
+            time.sleep(0.004)
+            yield
+        seen["marks"], seen["left"] = marks, (w.sides[1].ai, len(w.minds))
+        yield "alone.png"
+        t = w.t
+        yield from _until(lambda: w.t > t + 20)
+        seen["goes on"] = w.t - t
+        game.party.to_lobby()
+        yield from _ready(game)
+        seen["page"] = game.page
+
+    _pictures("skarnfall.py", play, "war_room", 90000, size=(960, 540))
+    try:
+        out, _ = other[0].communicate(timeout=60)
+    finally:
+        other[0].kill()
+    theirs = json.loads(out.strip().splitlines()[-1]) if out.strip() else {"error": "see its log"}
+    both = seen, theirs
+    check("war room: everybody has the people they chose", [s[0] for s in seen["sides"][:2]] == ["compact", "skarn"]
+          and theirs.get("people") == "skarn" and theirs["me"] == 1, both)
+    check("war room: friends are on one side, and the computer on the other", [s[1] for s in seen["sides"]] == [0, 0, 1]
+          and seen["sides"][2][2] == "normal", both)
+    check("war room: an order goes round and comes back", theirs.get("ordered") == ["move"], both)
+    same = [t for t, m in theirs.get("marks", ()) if t in seen["marks"] and m == seen["marks"][t]]
+    check("war room: the same battle at both ends, before it's spoilt and after it's mended", theirs.get("mended")
+          and 100 in same and 400 in same, both)
+    check("war room: the computer goes on for a friend who leaves", seen["left"] == ("normal", 2)
+          and seen["goes on"] > 20, both)
+    check("war room: and back", theirs.get("home") == ["", True] and seen["page"] == "lobby", both)
+    for name in ("war_room_lobby.png", "war_room_alone.png", "war_guest_theirs.png"):
+        check(f"war room: {name} is drawn", busy(shot(name)) > 10)
+
+
 def test_bramblecombe_farm():
     seen = {}
 
