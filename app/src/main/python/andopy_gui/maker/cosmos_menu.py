@@ -11,6 +11,7 @@ from procibattle import drones as D
 from procibattle import fleets as FL
 from procibattle import founding as F
 from procibattle import outland as O
+from procibattle import prototypes as PR
 from procibattle.universe import DRONES, FACTIONS, FITTINGS, GOODS, SHIPS, TOP, WORKS, work_name
 
 ORDERS = {
@@ -304,6 +305,7 @@ class Pages(Drafts):
         s = c.spec()
         base = ds.spec_of(c.kind)
         big(f"The {c.name}, {ds.called(c.kind)}")
+        self._gift(c.kind)
         imgui.text(
             f"Hull {c.hull * 100:.0f}%    hold {c.load + u.held():.0f}/{c.room:.0f} t    missiles {c.missiles}    "
             f"worth {credits(c.worth())}")
@@ -373,7 +375,7 @@ class Pages(Drafts):
             for kind, price in sale:
                 q = ds.CLASSES[kind]
                 imgui.push_id("buy" + kind)
-                lack = u.short(p, kind) if p.kind == "yard" else None  # (elsewhere they're built already)
+                lack = u.short(p, kind) if p.kind == "yard" and "!" not in kind else None  # (or she's built already)
                 off(price <= u.you.money and not lack)
                 if imgui.small_button("Buy"):
                     o = u.buy_ship(kind)
@@ -383,16 +385,30 @@ class Pages(Drafts):
                         self.did("ship", len(u.you.ships))
                 imgui.end_disabled()
                 imgui.same_line()
-                imgui.text(f"{ds.called(kind).capitalize()}: {credits(price)}")
+                name = ds.called(kind).capitalize()
+                if PR.is_one(kind):
+                    name = f"The {PR.PROTOTYPES[kind]['name']}, {ds.called(kind)}"
+                imgui.text(f"{name}: {credits(price)}")
                 imgui.same_line()
                 imgui.text_disabled(
                     f"{q['long']:.0f} m, {q['fast']:.0f} m/s, shield {q['shield']:.0f}, hull {q['hull']:.0f}" +
                     ("" if q["lands"] else ", can't land"))
+                self._gift(kind)
                 if lack:
                     imgui.text_colored((1.0, 0.7, 0.4, 1.0), "    They need " + " and ".join(
                         f"{n} t more {GOODS[g][0].lower()}" for g, n in lack.items()) + " to build her")
                 imgui.pop_id()
         self._cargo(c)
+
+    @staticmethod
+    def _gift(kind):
+        """What a prototype can do."""
+        if PR.is_one(kind):
+            name, does, _, wait = PR.GIFTS[PR.gift(kind)]
+            imgui.push_style_color(imgui.Col_.text, (0.55, 0.85, 1.0, 1.0))
+            imgui.text_wrapped(f"The only one there is. {name}: {does[0].lower()}{does[1:]}." +
+                               (" (Y uses it)" if wait else ""))
+            imgui.pop_style_color()
 
     @staticmethod
     def _line(takes, gives):
@@ -926,7 +942,7 @@ class Pages(Drafts):
                 if sc and not self.parked:
                     sc._follow()
         for o in u.you.ships:
-            if o is not c and c.place and o.place == c.place and u.hangar(o)[1] and ds.spec_of(c.kind)["size"] == "S":
+            if o is not c and c.place and o.place == c.place and u.fits(c, o):
                 if imgui.small_button(f"Put her aboard the {o.name}###in{o.id}") and not u.stow(c, o):
                     self.sound("ui_error", 0.3)
 
@@ -1013,8 +1029,9 @@ class Pages(Drafts):
                 for t in s.gates:
                     if t > s.id and (s.seen or u.systems[t].seen):
                         dl.add_line(at[s.id], at[t], hud.col((70, 90, 120)), 1.5)
+            near = self.sc.jumps() if PR.has(u.ship.kind, "jump") else ()
             for s in u.systems:
-                known = s.seen or any(u.systems[t].seen for t in s.gates)
+                known = s.seen or s.id in near or any(u.systems[t].seen for t in s.gates)
                 if not known:
                     continue
                 colour = tuple(int(255 * v) for v in FACTIONS[s.owner]["colour"]) if s.owner else (150, 160, 170)
@@ -1087,6 +1104,14 @@ class Pages(Drafts):
             if way and len(way) > 1:
                 p = next((q for q in u.spots(s.id) if q.dock), None) or u.spots(s.id)[0]
                 go = "place", p.id
+            if PR.has(u.ship.kind, "jump") and s.id in self.sc.jumps() and self.mode == "fly" and not self.parked:
+                wait = self.sc.gift_wait()
+                off(not wait)
+                if imgui.button(f"Jump there in {wait:.0f} s" if wait else "Jump there now"):
+                    self.shut()
+                    self.trick(s.id)
+                imgui.end_disabled()
+                imgui.same_line()
         elif t[0] == "place" and t[1] in u.places:
             p = u.places[t[1]]
             imgui.text(f"{p.name}: {kind_of(p).lower()}" + (f" of {FACTIONS[p.owner]['name']}" if p.owner else ""))

@@ -18,7 +18,7 @@ keeps to its task, picks its targets with the rest of its wing, dodges, and aims
 import math
 import random
 
-from . import crew, deepspace as ds
+from . import crew, deepspace as ds, prototypes
 from .names import Names
 
 add, sub, mul, dot, size, unit = ds.add, ds.sub, ds.mul, ds.dot, ds.size, ds.unit
@@ -93,7 +93,7 @@ class Wings:
     def can(self, c, task):
         """Whether a ship could do a thing: its autopilot only knows the simple ones."""
         if task == "land":
-            return bool(self.craft(c.home)) and ds.spec_of(c.kind)["size"] == "S"
+            return (h := self.craft(c.home)) is not None and self.fits(c, h)
         if task == "attack" and not sum(c.guns):
             return False
         if task in ("protect", "intercept", "screen", "missiles", "hunt") and not sum(c.guns):
@@ -104,15 +104,26 @@ class Wings:
     def hangar(self, c):
         """(how many ships a ship carries, how many she can)."""
         from .universe import BERTHS
-        return len(self.aboard(c)), BERTHS.get(ds.base(c.kind), 0)
+        units = prototypes.UNITS
+        return (sum(units[ds.spec_of(o.kind)["size"]] for o in self.aboard(c)),
+                prototypes.room(c.kind, BERTHS.get(ds.base(c.kind), 0))[1])
+
+    def fits(self, c, host):
+        """Whether there's room for a ship aboard another."""
+        from .universe import BERTHS
+        z = ds.spec_of(c.kind)["size"]
+        some, most = prototypes.room(host.kind, BERTHS.get(ds.base(host.kind), 0))
+        if c is host or not some.get(z) or self.aboard(c):
+            return False
+        return (sum(ds.spec_of(o.kind)["size"] == z for o in self.aboard(host)) < some[z]
+                and self.hangar(host)[0] + prototypes.UNITS[z] <= most)
 
     def aboard(self, c):
         return [o for o in self.you.ships if o.aboard == c.id]
 
     def stow(self, c, host):
         """A small ship goes aboard a carrier."""
-        n, most = self.hangar(host)
-        if c is host or n >= most or ds.spec_of(c.kind)["size"] != "S" or c.id == self.you.ship:
+        if not self.fits(c, host) or c.id == self.you.ship:
             return False
         if c.agent or host.agent:
             return False
@@ -198,7 +209,8 @@ class Wings:
                 self.say(f"The {c.name}'s time is up. She has gone her own way.")
             host = self.craft(c.aboard) if c.aboard else None
             if host is not None:
-                c.hull = min(1.0, c.hull + dt / 300 * (0.3 + crew.skill(host, "engineer")))
+                whole = 60 if prototypes.gift(host.kind) == "dock" else 300
+                c.hull = min(1.0, c.hull + dt / whole * (0.3 + crew.skill(host, "engineer")))
                 c.missiles = max(c.missiles, 8)
 
     # ------------------------------------------------------------------ away by themselves
@@ -258,7 +270,7 @@ class Fleets:
     """The part of a skirmish.Scene that has to do with them."""
 
     def _start_fleet(self):
-        self.tubes, self._tube, self._flak = [], 0.0, 0.0
+        self.tubes, self._tube, self._flak, self._wave = [], 0.0, 0.0, 0
         for c in self.u.you.ships:
             if c.task == "attack":  # (whoever that was)
                 c.task = "follow"
@@ -485,7 +497,8 @@ class Fleets:
         self._tube -= dt
         if not self.tubes or self._tube > 0:
             return
-        self._tube = 0.9
+        self._wave += 1
+        self._tube = 0.9 if self._wave % prototypes.WAVE else prototypes.PAUSE  # (the pads are cleared)
         c = self.u.craft(self.tubes.pop(0))
         if c is None or not c.aboard:
             return
@@ -516,8 +529,7 @@ class Fleets:
             self._join(old, *was)
         else:
             m = next((m for m in self.movers.values() if m.craft == c.id), None)
-            n, most = u.hangar(c)
-            if m is None or n >= most or s.spec["size"] != "S" or size(m.last) > self.landing(m):
+            if m is None or not u.fits(old, c) or size(m.last) > self.landing(m):
                 return False
             self.in_bays(0)
             self.in_bays(m.id)
@@ -536,13 +548,12 @@ class Fleets:
 
     def lands_on(self):
         """The Craft of a carrier near enough to land on, in a small ship, or None."""
-        if self.docked or self.ship.spec["size"] != "S" or self.suited:
+        if self.docked or self.suited:
             return None
         for m in self.movers.values():
             c = self.u.craft(m.craft) if m.craft else None
             if c is not None and size(m.last) < self.landing(m):
-                n, most = self.u.hangar(c)
-                if n < most:
+                if self.u.fits(self.u.ship, c):
                     return c
         return None
 
@@ -582,9 +593,12 @@ class Fleets:
         """Other people's carriers send out fighters when it comes to it."""
         flying = sum(m.lead > 0 and not m.agent for m in self.movers.values())
         for m in list(self.movers.values()):
-            if m.side == "you" or m.kind not in THEIRS or m.mode != "fight" or flying > 20:
+            if m.side == "you" or m.mode != "fight" or flying > 20 or m.ghost:
                 continue
-            if m.sent >= THEIRS[m.kind] or size(m.last) > OUT:
+            most = THEIRS.get(ds.base(m.kind), 0) if m.host < 0 and not m.fort else 0
+            if prototypes.has(m.kind, "hangar"):
+                most = max(4, most * 2)
+            if m.sent >= most or size(m.last) > OUT:
                 continue
             m.sent += 1
             flying += 1

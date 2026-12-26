@@ -14,7 +14,7 @@ import math
 import random
 from dataclasses import asdict, dataclass
 
-from . import crew, deepspace as ds
+from . import crew, deepspace as ds, prototypes
 from .deepspace import add, mul, size, unit
 
 AIR = 600.0  # seconds, in a suit
@@ -102,7 +102,9 @@ class Lifeboats:
         """A ship nobody's in becomes yours."""
         have = {c.name for c in self.you.ships}
         r = random.Random(f"prize-{self.seed}-{self.next}")
-        c = self._craft(kind, style, r.choice([n for n in PRIZES if n not in have] or PRIZES), paint=seed, prize=True,
+        name = prototypes.PROTOTYPES[kind]["name"] if prototypes.is_one(kind) else r.choice(
+            [n for n in PRIZES if n not in have] or PRIZES)
+        c = self._craft(kind, style, name, paint=seed, prize=True,
                         order="follow")
         c.hull = max(0.1, min(1.0, hull))
         for g, n in (cargo or {}).items():
@@ -306,7 +308,7 @@ class Bails:
         if m.nerve or m.craft or m.host >= 0 or m.hull > m.spec["hull"] * NERVE:
             return False
         m.nerve = True
-        if self.rng.random() >= BAILS[m.spec["size"]]:
+        if self.rng.random() >= BAILS[m.spec["size"]] * (2.5 if prototypes.is_one(m.kind) else 1.0) or m.ghost:
             return False
         self.abandon(m)
         return True

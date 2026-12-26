@@ -342,15 +342,15 @@ CLASSES = {
 
 
 class Rows(dict):
-    """A table of classes that has a line for every hull of anybody's own too (procibattle.designing), though it doesn't
-    list them."""
+    """A table of classes that has a line for every hull of anybody's own too (procibattle.designing), and for every
+    prototype (procibattle.prototypes), though it doesn't list them."""
 
     def __init__(self, rows, make):
         super().__init__(rows)
         self._make = make
 
     def __missing__(self, kind):
-        if isinstance(kind, str) and "~" in kind:
+        if isinstance(kind, str) and ("~" in kind or "!" in kind):
             return self._make(kind)
         raise KeyError(kind)
 
@@ -361,24 +361,27 @@ class Rows(dict):
             return other
 
     def __contains__(self, kind):
-        return super().__contains__(kind) or isinstance(kind, str) and "~" in kind and self.get(kind) is not None
+        return super().__contains__(kind) or isinstance(kind, str) and (
+            "~" in kind or "!" in kind) and self.get(kind) is not None
 
 
 def _own(kind):
-    from . import designing
-    return designing.spec(kind)
+    from . import designing, prototypes
+    return (prototypes if "!" in kind else designing).spec(kind)
 
 
 CLASSES = Rows(CLASSES, _own)
 
 
 def base(kind):
-    """The class a kind of ship is, or was drawn from (procibattle.designing)."""
-    return kind.split("~", 1)[0]
+    """The class a kind of ship is, or was drawn from (procibattle.designing, procibattle.prototypes)."""
+    return kind.split("~", 1)[0].split("!", 1)[0]
 
 
 def called(kind):
     """What to call it: its class, or the name its designer gave it."""
+    if "!" in kind:
+        return base(kind) + " prototype"
     return kind.split("~")[2] if kind.count("~") > 1 else kind
 
 

@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from .. import deepspace
 from ..noise import rng_for
 from .geo import Solid, place
 from .hulls import STYLES
@@ -382,7 +383,7 @@ def _aboard(ship):
         inn.door(live, eng, 1.0)
         out = 0.0, (live.z0 + live.z1) / 2
     else:
-        hold = ship.kind.split("~")[0] in ("freighter", "hauler", "courier", "shuttle", "miner")
+        hold = deepspace.base(ship.kind) in ("freighter", "hauler", "courier", "shuttle", "miner")
         live = inn.room("quarters", -w / 2, z, w / 2, z + rest * (0.28 if hold else 0.42), h)
         inn.door(cock, live, 1.2)
         mid = inn.room("cargo", -w / 2, live.z1 + 0.4, w / 2, live.z1 + 0.4 + rest * (0.42 if hold else 0.28),

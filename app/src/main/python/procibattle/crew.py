@@ -17,7 +17,7 @@ board others.
 import random
 from dataclasses import dataclass
 
-from . import deepspace as ds
+from . import deepspace as ds, prototypes
 from .names import Names
 
 # each job: what it's called, the wage at level 1 (each payday), and what it's for
@@ -85,7 +85,7 @@ class Hand:
 
 def wanted(kind, guns=True):
     """How many of each job a ship has work for: {job: number}, her berths all filled."""
-    n, bunks = BERTHS.get(ds.base(kind), (1, 0))
+    n, bunks = prototypes.berths(kind)
     out = {"pilot": max(1, round(n * 0.08)), "gunner": 0, "engineer": 0, "purser": 0, "marine": bunks}
     left = n - out["pilot"]
     if left > 1:
@@ -111,7 +111,7 @@ class Crews:
     # ------------------------------------------------------------------ room
     def berths(self, c, job="pilot"):
         """How many more a ship has room for: of her crew, or marines."""
-        crew, bunks = BERTHS.get(ds.base(c.kind), (1, 0))
+        crew, bunks = prototypes.berths(c.kind)
         marines = sum(h.job == "marine" for h in c.crew)
         if job == "marine":
             return max(0, bunks - marines)
@@ -204,7 +204,7 @@ class Crews:
     def _change_over(self, old, new):
         """You go from one ship to another. If there's no berth for you both, her pilot takes the old one."""
         crew = [h for h in new.crew if h.job != "marine"]
-        if len(crew) >= BERTHS.get(ds.base(new.kind), (1, 0))[0] and self.berths(old):
+        if len(crew) >= prototypes.berths(new.kind)[0] and self.berths(old):
             h = next((h for h in crew if h.job == "pilot"), crew[-1])
             new.crew.remove(h)
             old.crew.append(h)

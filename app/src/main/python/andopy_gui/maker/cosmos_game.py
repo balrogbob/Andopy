@@ -1,6 +1,6 @@
 """A space game to live in, on a view: fly by Newton, trade, fight, dock and get out, land and walk away over the hill.
 The rules are procibattle's universe, skirmish and outland; the pictures cosmos_view's; the pages cosmos_menu's. The
-example Saltstar Meridian and the Game Maker's space simulations both play it.
+example Upon the Endless Sea and the Game Maker's space simulations both play it.
 
     class Mine(cosmos_game.Voyage):
         def did(self, what, n=None): ...         # for achievements
@@ -27,7 +27,7 @@ from andopy_gui.maker import cosmos_menu, cosmos_tale, cosmos_view, planet_view
 from andopy_gui.maker.cosmos_art import frame, matrix
 from procibattle import deepspace as ds
 from procibattle import outland as O
-from procibattle import skirmish, voices
+from procibattle import prototypes, skirmish, voices
 from procibattle.hifi.geo import place
 from procibattle.universe import FACTIONS, GOODS
 
@@ -38,12 +38,13 @@ BUTTONS = {
     "menu": (0.91, 0.0, 1.0, 0.12), "a": (0.86, 0.72, 1.0, 1.0), "b": (0.73, 0.80, 0.86, 1.0),
     "c": (0.87, 0.48, 1.0, 0.70), "d": (0.74, 0.58, 0.87, 0.79), "e": (0.61, 0.83, 0.73, 1.0),
     "f": (0.49, 0.83, 0.61, 1.0), "g": (0.37, 0.83, 0.49, 1.0), "h": (0.90, 0.14, 1.0, 0.30),
-    "i": (0.42, 0.62, 0.58, 0.80), "j": (0.90, 0.31, 1.0, 0.47), "k": (0.60, 0.65, 0.73, 0.81)
+    "i": (0.42, 0.62, 0.58, 0.80), "j": (0.90, 0.31, 1.0, 0.47), "k": (0.60, 0.65, 0.73, 0.81),
+    "l": (0.74, 0.38, 0.87, 0.56)
 }
 NAMES = {
     "fly": {
         "a": "FIRE", "b": "BEAM", "c": "UP", "d": "DOWN", "e": "DRIVE", "f": "TARGET", "g": "AUTO", "h": "VIEW",
-        "i": "USE", "j": "ROCKET", "k": "DRONES", "menu": "MENU"
+        "i": "USE", "j": "ROCKET", "k": "DRONES", "l": "POWER", "menu": "MENU"
     }, "foot": {
         "a": "FIRE", "b": "DIG", "c": "JUMP", "d": "RUN", "e": "SCAN", "f": "BUILD", "g": "GUN", "h": "VIEW",
         "i": "USE", "menu": "MENU"
@@ -315,7 +316,20 @@ class Voyage(cosmos_menu.Pages):
     def _pad(self, land, p):
         """Where a town has you land: the way of a pad, from its planet's middle."""
         pads = [b for b in land.layout(p).places if b.kind.startswith("pad")]
-        small = [b for b in pads if b.r * 1.7 >= self.sc.ship.spec["long"]] or pads
+        long = self.sc.ship.spec["long"]
+        if long > 120:  # (beside it, on the most level ground there is)
+            best = None
+            for i in range(36):
+                a, r = i * 2.4, long * 0.55 + 130.0 + 70.0 * p.size + 14.0 * i
+                way = land.put_flat(p.way, math.cos(a) * r, math.sin(a) * r)
+                k = [land.high(land.put_flat(way, x * long * 0.4, y * long * 0.4)) for x, y in (
+                    (0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))]
+                bad = max(k) - min(k) + (500.0 if land.sea and min(k) < 0 else 0.0) + r * 0.02
+                if not self._roof(land, p, way) and (best is None or bad < best[0]):
+                    best = bad, way
+            if best is not None:
+                return best[1]
+        small = [b for b in pads if b.r * 1.7 >= long] or pads
         if not small:
             return land.put_flat(p.way, 0.0, 30.0 + 40.0 * p.size)
         b = small[p.seed % len(small)]
@@ -422,7 +436,12 @@ class Voyage(cosmos_menu.Pages):
             way = tuple(kept[2:])
             land = self._land_on(kept[1], way)
             land.walls = self._hull_wall
-            land.go_to(land.put_flat(way, sc.ship.spec["long"] * 0.55 + 3.0, 0.0))
+            long = sc.ship.spec["long"]
+            if long > 120:  # (from under her side, not a walk from her bows)
+                b = sc.space.bodies[kept[1] + 1]
+                land.go_to(unit(add(mul(way, land.R), b.inside(sc.ship.right), -(long * 0.13 + 12.0))))
+            else:
+                land.go_to(land.put_flat(way, long * 0.55 + 3.0, 0.0))
             land.vel, land.pitch = ZERO, 0.0
             land.ahead = land._flat(sub(land.p, mul(way, size(land.p))))
             self.mode, self.deck, self.house = "foot", None, None
@@ -615,6 +634,16 @@ class Voyage(cosmos_menu.Pages):
         yaw, pitch = self.free
         if sc.suited:
             self.view = "chase"
+        if sc.manned:  # behind the gun
+            made, ahead = self.hull_of(), unit(sc.gun)
+            at, up, r = made.turrets[-1] if made is not None and made.turrets else (
+                (0.0, s.spec["long"] * 0.1, 0.0), (0, 1, 0), 1.0)
+            top = unit(sub(y, mul(ahead, dot(y, ahead))), y)
+            E = add(add(ds.qturn(s.q, tuple(map(float, at))), y, r * 1.5), ahead, -r * 1.2)
+            if self.shake > 0:
+                ahead = unit(add(ahead, [random.random() - 0.5 for _ in range(3)], 0.02 * self.shake))
+            self.eye_at = sc.space.move(s.at, E)
+            return E, ahead, top, 62.0
         if self.view == "cockpit":
             made = self.hull_of()
             e = made.eye if made is not None else (0.0, 1.0, s.spec["long"] * 0.2)
@@ -711,7 +740,9 @@ class Voyage(cosmos_menu.Pages):
         if "m" in tap:
             return self.open("Map")
         if "v" in tap or "h" in self.hits:
-            if self.mode == "fly":
+            if self.sc.manned:
+                self.trick()
+            elif self.mode == "fly":
                 self.view = "chase" if self.view == "cockpit" else "cockpit"
             else:
                 self.view = "chase" if self.view == "eyes" else "eyes"
@@ -755,6 +786,10 @@ class Voyage(cosmos_menu.Pages):
             elif c.tap("f", "u", "e") or "i" in self.hits:
                 self._dim(self._out, "The lock")
             return
+        if sc.manned:  # (the mouse is the gun's, and her keys are hers)
+            self._gunning(dx, dy)
+            dx = dy = 0.0
+            self.aim = [0.0, 0.0]
         for i, v in ((0, dx * 1.5), (1, dy * 1.5)):
             self.aim[i] += v
         n = math.hypot(*self.aim)
@@ -769,6 +804,9 @@ class Voyage(cosmos_menu.Pages):
         a.update(thrust=(-x, rise, z), turn=(-self.aim[1] * k, self.aim[0] * k, roll),
                  boost=c.down("shift_l", "shift_r"), fire=self._shoots("a", 1), beam=self._shoots("b", 3),
                  scan=c.down("h"), missile=c.tap("g") or "j" in self.hits)
+        if a["missile"] and a["scan"] and c.pads.active:  # (a pad's out of buttons: the two together)
+            a["missile"] = a["scan"] = False
+            self.trick()
         if sc.auto and (n > 0.15 or roll):  # (a hand on the stick takes her back)
             sc.auto = None
             self.note("You have the helm")
@@ -802,12 +840,58 @@ class Voyage(cosmos_menu.Pages):
             self._ask()
         if c.tap("b") or "k" in self.hits:
             self.call_drones()
+        if c.tap("y") or "l" in self.hits:
+            self.trick()
         if c.tap("o"):
             self.open("Fleet")
         if c.tap("z"):
             self.aim_low()
         if c.tap("u"):
             self._aboard()
+
+    def _gunning(self, dx, dy):
+        """The turret you've taken, turned."""
+        sc, y = self.sc, self.sc.ship.top
+        way = unit(sc.gun)
+        side = unit(cross(way, y), self.sc.ship.right)
+        way = add(way, side, dx)
+        high = max(-0.35, min(1.35, math.asin(max(-1.0, min(1.0, dot(unit(way), y)))) - dy))
+        flat = unit(sub(way, mul(y, dot(way, y))), self.sc.ship.ahead)
+        sc.gun = add(mul(flat, math.cos(high)), y, math.sin(high))
+
+    def trick(self, to=None):
+        """What only a ship like yours can do. to: a system, for a jump drive. Whether it was done."""
+        sc, u = self.sc, self.u
+        g = prototypes.gift(u.ship.kind)
+        jumps = prototypes.has(u.ship.kind, "jump")
+        if jumps and to is None and not sc.gift_wait():
+            c, near = self.course, sc.jumps()
+            s = None if c is None or c[0] == "find" else u.places[c[1]].system if c[0] == "place" else c[1]
+            way = u.route(u.you.system, s) if s not in (None, u.you.system) else None
+            to = next((q for q in (way or [])[::-1] if q in near), None)
+            if to is None:
+                self.whole, self.picked = True, None
+                self.open("Map")
+                self.note(f"{prototypes.GIFTS[g][0]}: choose a system")
+                return False
+        why = sc.use(to)
+        if why:
+            self.say(why)
+            self.sound("ui_error", 0.3)
+            return False
+        if g == "gunner":
+            if sc.manned:
+                self.was_view, self.view = self.view, "chase"
+                self.say(f"The gun is yours. {self.press('y', 'Y', 'POWER')}: leave it", 3.0)
+                if sc.auto:
+                    self.said(self.pilot_name(), "I have the helm. Shoot straight.")
+            else:
+                self.view = getattr(self, "was_view", "chase")
+            self.sound("lever", 0.4, 1.2)
+        return True
+
+    def pilot_name(self):
+        return next((h.name for h in self.u.ship.crew if h.job == "pilot"), "The helm")
 
     def aim_low(self):
         """Whether your guns are for the engines."""
@@ -1374,6 +1458,8 @@ class Voyage(cosmos_menu.Pages):
             if self.heard:
                 self.note(q[1])
         self.heard = len(u.news)
+        if any("!" in c.kind and c.yours for c in u.you.ships):
+            self.did("prototype")
         s = self.tale.stage(u)
         if s and s.get("foes") and self.mode == "fly" and not self.parked and sc.ship.height > 1.5e5:
             t = self.tale.state(u)
@@ -1478,6 +1564,48 @@ class Voyage(cosmos_menu.Pages):
                     pic.quiet["shield"] = pic.time + 0.3
                 self.sound("shield_hit" if k == "shield" else "bump", 0.35)
                 rumble.pulse(0.15, 0.5 if k == "hull" else 0.2)
+            elif k == "gift":
+                t = prototypes.GIFTS[e[2]][0]
+                m = sc.movers.get(e[1])
+                if e[1] == 0:
+                    self.say(t, 2.0)
+                elif m is not None and size(sc.rel(m.ship.at)) < 15000:
+                    self.note(f"The {m.name}: {t.lower()}", m.side == "you")
+                self.sound({"veil": "ward_cast", "decoy": "ward_cast", "blink": "warp_in", "lance": "ray",
+                            "salvo": "missile_launch", "bubble": "shield_up", "pulse": "thunder"}.get(e[2], "lever"),
+                           0.45 if e[1] == 0 else 0.2)
+            elif k == "veil":
+                pic.ring(e[1], e[2] * 1.3, (0.6, 0.4, 1.2), 0.8)
+            elif k == "blink":
+                pic.ray(e[1], add(e[1], e[2]) if e[4] else mul(e[2], -1.0), (0.4, 1.0, 1.3), e[3] * 0.12, 0.5)
+                pic.ring(e[1] if e[4] else mul(e[2], -1.0), e[3] * 1.6, (0.4, 1.0, 1.3), 0.7)
+                if e[4] == 0:
+                    self.fade = 0.35
+            elif k == "lance":
+                pic.ray(e[1], e[2], cosmos_view.FIRE.get(e[3], cosmos_view.FIRE["league"]), max(1.5, e[4] * 0.02), 0.9)
+                self.shake = max(self.shake, 0.6 if size(e[1]) < 600 else 0.0)
+            elif k == "pulse":
+                pic.ring(e[1], e[2], (0.7, 0.9, 1.3), 1.6)
+            elif k == "arc":
+                pic.arc(e[1], e[2])
+                if size(e[1]) < 4000:
+                    self.sound("arc_weld", 0.2, random.uniform(0.9, 1.3), self._pan(e[1]))
+            elif k == "held":
+                self.note("Something's holding her: the drives won't start", False)
+                self.stride = False
+                self.sound("alarm", 0.3, 0.7)
+            elif k == "spool":
+                self.note(f"The {e[2]} is about to jump: her engines, quickly", False)
+                self.sound("whine", 0.4, 0.7)
+            elif k == "away":
+                pic.ring(e[1], e[2] * 2.0, (0.4, 0.6, 1.3), 1.4)
+                pic.flash.append([e[1], e[2] * 3.0, (0.6, 0.8, 1.3), 0.8, 0.8])
+                self.note(f"The {e[3]} has jumped away", False)
+                self.sound("warp_in", 0.4, 0.7)
+            elif k == "rammed":
+                pic.hit(e[1], 3.0, True)
+                self.shake = 1.0
+                self.sound("car_crash", 0.5, 0.7)
             elif k == "bump":
                 self.shake = 1.0
                 self.sound("bump", 0.5, 0.7)
@@ -1893,6 +2021,12 @@ class Voyage(cosmos_menu.Pages):
             lines.append((f"{len(mine)} with you" + f", {busy} fighting" * bool(busy), 12 * k, GREEN))
         if sc.low:
             lines.append(("Aiming for engines", 12 * k, GOLD))
+        wait = sc.gift_wait()
+        if wait is not None:
+            t, on = prototypes.GIFTS[prototypes.gift(c.kind)][0], sc.in_use()
+            how = "hold Scan, press Missile" if self.ctl.pads.active else self.press("y", "Y", "ready")
+            how = f"{on:.0f} s" if on else f"in {wait:.0f} s" if wait >= 1 else "at the gun" if sc.manned else how
+            lines.append((f"{t}: {how}", 12 * k, BLUE if on or sc.manned else DIM if wait >= 1 else GREEN))
         if sc.building:
             p = self.u.places[self.u.ship.builds]
             lines.append((f"{p.name}: {p.built * 100:.0f}%" + {
@@ -1922,7 +2056,7 @@ class Voyage(cosmos_menu.Pages):
             return
         self._places(dl, f, k)
         # where the nose points, and where the stick is
-        ahead = add(mul(s.ahead, 5000.0), E, -1.0)
+        ahead = add(mul(unit(sc.gun) if sc.manned else s.ahead, 5000.0), E, -1.0)
         cx, cy, ok = self.spot(f, ahead)
         if ok:
             hud.crosshair(dl, (cx, cy), "cross", 5 * k, size=7 * k)
@@ -2007,6 +2141,8 @@ class Voyage(cosmos_menu.Pages):
             p = flat(m.ship.at)
             far = size(p)
             foe = sc._foe(m)
+            if m.side != "you" and sc.unseen(m.id, far):
+                continue
             colour = RED if foe else GREEN if m.side == "you" else GOLD if m.empty else BLUE
             if m is t:
                 x, y, ok = self.spot(f, p)
@@ -2141,7 +2277,7 @@ class Voyage(cosmos_menu.Pages):
             return
         kind = "deck" if self.mode in ("deck", "aboard") else self.mode
         for n, label in NAMES[kind].items():
-            if n == "k" and not self.u.ship.drones:
+            if n == "k" and not self.u.ship.drones or n == "l" and self.sc.gift_wait() is None:
                 continue
             if n == "i" and kind != "fly" and self.near is None and not (kind == "foot" and self.land.riding):
                 continue

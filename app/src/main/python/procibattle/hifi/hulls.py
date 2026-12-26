@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .. import deepspace
+from .. import deepspace, prototypes
 from ..noise import rng_for
 from .forms import FORMS
 from .geo import Loft, Solid, place, pointing, skin
@@ -1295,10 +1295,21 @@ def make(kind, style="league", seed=0, detail=1.0):
                 s.lash()
             _made[key] = s
             return s
+        if "!" in kind:  # (there's only one)
+            from . import strange
+            strange.paint(s)
+            if kind == prototypes.COLONY:
+                strange.colony(s, _tower)
+                _made[key] = s
+                return s
+            s.kind = deepspace.base(kind)  # (its class, as far as it goes)
         FORMS.get(style, _small if size == "S" else _medium if size == "M" else _large)(s)
-        if kind == "constructor":
+        if s.kind == "constructor":
             _gantry(s)
         if style == "patched":
             s.lash()
+        if "!" in kind:
+            s.kind = kind
+            strange.dress(s)
         _made[key] = s
     return _made[key]

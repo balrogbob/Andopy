@@ -303,13 +303,13 @@ class Designers:
             p.slips.pop(0)
             what, kind, style = job[:3]
             if what == "study":
-                self._learn(kind, style)
-                self.you.lore += LEARNT[ds.spec_of(kind)["size"]]
+                self._learn(ds.base(kind) if "!" in kind else kind, style)  # (there's no building another)
+                self.you.lore += LEARNT[ds.spec_of(kind)["size"]] * (3 if "!" in kind else 1)
                 from .universe import build_cost
                 for g, n in build_cost(kind).items():
                     if g in p.room:
                         p.stock[g] = min(p.room[g], p.stock.get(g, 0.0) + n * 0.4)
-                self.say(f"The yard at {p.name} knows how to build a {ds.called(kind)} now.")
+                self.say(f"The yard at {p.name} knows how to build a {ds.base(kind) if "!" in kind else ds.called(kind)} now.")
             else:
                 i, self.next = self.next, self.next + 1
                 word = Names(self.rng.randrange(1 << 30), "grand").word()

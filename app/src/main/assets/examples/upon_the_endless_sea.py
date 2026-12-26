@@ -1,4 +1,4 @@
-"""Saltstar Meridian: a whole galaxy to live in. Fly by Newton between worlds that are as big as worlds, trade, mine,
+"""Upon the Endless Sea: a whole galaxy to live in. Fly by Newton between worlds that are as big as worlds, trade, mine,
 fight and own a fleet; dock at a station and walk about in it; land, and walk away over the hill. There are seven
 peoples, who quarrel without you, and a road between the stars that nobody has used for eleven thousand years.
 (procibattle's deepspace, universe, skirmish and outland for the rules, its hifi modules for the models. What's on the
@@ -21,6 +21,7 @@ from andopy_gui import awards, controls, gl, imgui, procgen, saves, scene
 from andopy_gui.maker import cosmos_game, cosmos_tale
 from procibattle import universe
 
+# (the game was called Saltstar Meridian once: its saves and achievements still go by that)
 BADGES = awards.Awards("saltstar_meridian", [
     awards.Award("dock", "Harbour Lights", "Dock at a station", icon="harbour"),
     awards.Award("land", "Boots on the Ground", "Land on a world", icon="down"),
@@ -37,13 +38,14 @@ BADGES = awards.Awards("saltstar_meridian", [
     awards.Award("drawn", "Drawing Board", "Design a hull of your own", icon="scroll"),
     awards.Award("seize", "Under New Management", "Take a station with your marines", icon="chest"),
     awards.Award("claim", "Finders Keepers", "Claim a ship nobody's in", icon="chest"),
+    awards.Award("prototype", "One of One", "Have a ship there's only one of", icon="luck"),
     awards.Award("work", "Industry", "Own a factory", icon="torch"),
     awards.Award("money", "A Million", "Have a million credits", icon="gold", goal=1000000),
     awards.Award("tale", "The Meridian", "Open the old road", icon="trophy", secret=True)
 ])
 COUNTED = {"kill": "kills", "job": "jobs", "species": "species", "site": "sites"}
 
-view = gl.window("Saltstar Meridian")
+view = gl.window("Upon the Endless Sea")
 ui = imgui.Renderer(view)
 ctl = controls.Controls(view)
 
@@ -64,7 +66,7 @@ class Game(cosmos_game.Voyage):
             BADGES.best(COUNTED[what], self.counts[what])
         elif what in ("systems", "ship", "money", "crew"):
             BADGES.best(what, n)
-        elif what in ("dock", "land", "find", "lore", "work", "tale"):
+        elif what in BADGES.by_id:
             BADGES.unlock(what)
 
     def save(self):
@@ -80,13 +82,13 @@ class Game(cosmos_game.Voyage):
 
     def begin(self, u, start=None):
         self.pic.detail = self.pic.store.detail = self.pic.view.detail = 0.5 if self.light else 1.0
-        self.loader = procgen.Loader(self.lay_out(u, start), "Saltstar Meridian", budget=0.03)
+        self.loader = procgen.Loader(self.lay_out(u, start), "Upon the Endless Sea", budget=0.03)
         self.state = "loading"
 
     # -- each frame
 
     def title(self, f):
-        self.window(f, "Saltstar Meridian", 480)
+        self.window(f, "Upon the Endless Sea", 480)
         imgui.text_wrapped("Worlds as big as worlds, seven peoples who don't agree, and a road nobody remembers "
                            "building.")
         imgui.spacing()

@@ -134,7 +134,7 @@ class Picture:
         self.system, self.sky, self.sky_key = None, None, None
         self.planets, self.balls, self.lands = {}, {}, {}
         self.time, self.flash, self.look, self.pv, self.on = 0.0, [], None, None, None
-        self.zaps = []
+        self.zaps, self.rays, self.rings = [], [], []
         self.wrecks, self.quiet, self.grown = [], {}, {}
         self.dust = np.random.default_rng(3).uniform(-1, 1, (260, 3))
         self.drift = np.zeros(3)
@@ -224,6 +224,10 @@ class Picture:
         for q in self.zaps:
             q[3] -= dt
         self.zaps = [q for q in self.zaps if q[3] > 0]
+        for some in (self.rays, self.rings):
+            for q in some:
+                q[4] -= dt
+            some[:] = [q for q in some if q[4] > 0]
         self.store.step()
 
     def much(self, long, far):
@@ -438,6 +442,10 @@ class Picture:
             burn = (0.4, 0.75, 1.0, 0.7 * (self.quiet["shield"] - self.time) / 0.3)
         t = sc.movers.get(sc.target)
         aim = sub(sc.rel(t.ship.at), self.E) if t is not None and flying else None
+        if sc.manned:
+            aim = mul(sc.gun, 3000.0)
+        if sc.unseen(0) and flying:
+            burn = (0.5, 0.3, 1.0, 0.8)
         low = s.body is not None and s.height < 6000 and self.pv is not None and \
             s.height - game.under() < 120 and size(s.vel) < 90
         self.ship_at(c.kind, c.style, c.paint, M, far, power, gear=not flying or low, aim=aim, burn=burn, own=True)
@@ -458,6 +466,12 @@ class Picture:
                 far = size(p)
                 q = m.ship.push
                 burn = (0.4, 0.75, 1.0, 0.8) if self.quiet.get(m.id, 0) > self.time else None
+                if sc.unseen(m.id):  # (veiled: yours glow, others are next to nothing)
+                    if m.side != "you":
+                        if far < 4000 and random.random() < 0.3:
+                            self.glow.dot(p, m.long * random.uniform(0.1, 0.4), (0.05, 0.03, 0.10))
+                        continue
+                    burn = (0.5, 0.3, 1.0, 0.8)
                 aim = None
                 if m.quarry == 0:
                     aim = mul(E, -1.0)
@@ -709,6 +723,7 @@ class Picture:
                 c, a, b = FIRE.get(side, FIRE["league"]), sub(a, E), sub(b, E)
                 self.glow.streak(a, b, 0.35, mul(c, 14.0 * t))
                 self.glow.streak(a, b, 0.10, (18.0 * t, ) * 3)
+            self._gifts(sc, E)
             for m in sc.movers.values():  # and what they cut and weld with
                 if m.beam is not None and size(m.last) < 5000:
                     a, b = sub(sc.rel(m.ship.at), E), sub(m.beam, E)
@@ -741,6 +756,52 @@ class Picture:
 
     def zap(self, a, b, side):
         self.zaps.append([a, b, side, 0.09])
+
+    def ray(self, a, b, colour, r, long):
+        """A beam that fades."""
+        self.rays.append([a, b, colour, r, long, long])
+
+    def ring(self, p, far, colour, long):
+        """Something that spreads from a place, as far as that."""
+        self.rings.append([p, far, colour, 0.0, long, long])
+
+    def arc(self, a, b):
+        """Lightning."""
+        n = 9
+        w = size(sub(b, a)) / n * 0.35
+        p = [a] + [add(add(a, sub(b, a), i / n), [random.uniform(-w, w) for _ in range(3)]) for i in range(1, n)] + [b]
+        for u, v in zip(p, p[1:]):
+            self.ray(u, v, (0.7, 0.85, 1.4), 0.5, 0.22)
+
+    def _globe(self, p, r, colour, many=5):
+        """Rings round a place, for something with the shape of a ball."""
+        t = np.linspace(0, 2 * math.pi, 41)
+        for i in range(many):
+            a, h = i * math.pi / many, (i + 0.5) / many * 2 - 1
+            c = math.sqrt(1 - h * h)
+            for q in (np.stack([np.cos(t) * math.cos(a), np.sin(t), np.cos(t) * math.sin(a)], 1),
+                      np.stack([np.cos(t) * c, np.full_like(t, h), np.sin(t) * c], 1)):
+                q = q * r + np.asarray(p, float)
+                rows = np.empty((40, 10))
+                rows[:, :3], rows[:, 3:6] = (q[1:] + q[:-1]) / 2, (q[1:] - q[:-1]) / 2
+                rows[:, 6:9], rows[:, 9] = colour, np.maximum(0.3, np.linalg.norm(rows[:, :3], axis=1) * 0.0016)
+                self.glow.many(rows)
+
+    def _gifts(self, sc, E):
+        """What prototypes do that's to be seen."""
+        for a, b, c, r, t, long in self.rays:
+            k = t / long
+            a, b = sub(a, E), sub(b, E)
+            self.glow.streak(a, b, r * (0.6 + 0.8 * k), mul(c, 1.2 * k))
+            self.glow.streak(a, b, r * 0.3, (1.6 * k, ) * 3)
+        for p, far, c, _, t, long in self.rings:
+            k = t / long
+            self._globe(sub(p, E), far * (1.0 - k * k), mul(c, 0.7 * k), 4)
+        for i, s in sc.gifts.items():
+            if s["on"] > 0 and (i == 0 or i in sc.movers) and sc._is(i, "bubble"):
+                p = (0.0, 0.0, 0.0) if i == 0 else sc.rel(sc.movers[i].ship.at)
+                long = sc.ship.spec["long"] if i == 0 else sc.movers[i].long
+                self._globe(sub(p, E), 2000.0 + long, mul((0.25, 0.6, 0.9), min(1.0, s["on"])), 8)
 
     def muzzle(self, p, big, side):
         self.flash.append([p, 2.0 + 5.0 * big, FIRE.get(side, FIRE["league"]), 0.07, 0.07])

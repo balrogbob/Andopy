@@ -17,7 +17,7 @@ Raids is what a Scene has of it. Standard library only."""
 import math
 from dataclasses import dataclass, field
 
-from . import crew, deepspace as ds
+from . import deepspace as ds, prototypes
 from .deepspace import size, sub, unit
 
 ZERO = (0.0, 0.0, 0.0)
@@ -168,7 +168,7 @@ class Raids:
             return "You've no marines"
         if m.shield > m.spec["shield"] * 0.03:
             return "Her shields are up"
-        if not m.fort and not m.out:
+        if not m.fort and not m.out and not any(prototypes.gift(c.kind) == "boarders" for c, _ in self.marines()):
             return "Her engines are running"
         if size(m.last) > REACH + m.long * 0.5:
             return f"Get within {(REACH + m.long * 0.5) / 1000:.0f} km"
@@ -179,12 +179,13 @@ class Raids:
         m = m or self.movers.get(self.target)
         if self.boardable(m) != "":
             return None
-        men = [[c, h, h.level] for c, h in sorted(self.marines(), key=lambda e: -e[1].level)]
+        men = [[c, h, h.level + 2 * (prototypes.gift(c.kind) == "boarders")]
+               for c, h in sorted(self.marines(), key=lambda e: -e[1].level)]
         r = self.rng
         if m.fort:
             n = GARRISON[m.kind]
         else:
-            n = crew.BERTHS[ds.base(m.kind)][1]
+            n = prototypes.berths(m.kind)[1]
         n = max(2, round(n * r.uniform(0.45, 0.8)))
         foes = r.choices((1, 2, 3, 4, 5), TOUGH.get(m.side, USUAL), k=n)
         pods = math.ceil(len(men) / SEATS)

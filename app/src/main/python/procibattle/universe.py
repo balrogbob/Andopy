@@ -31,7 +31,7 @@ import random
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 
-from . import bailing, boarding, crew, deepspace as ds, designing, fleets, founding
+from . import bailing, boarding, crew, deepspace as ds, designing, fleets, founding, prototypes
 from .names import Names
 
 # what's bought and sold: name, usual price a tonne, and what sort of thing it is
@@ -126,7 +126,8 @@ SHIPS = {
     "supercarrier": (5200, 150000000, 0, 44), "dreadnought": (3200, 190000000, 10, 60),
     "constructor": (5200, 14000000, 0, 10)
 }
-SHIPS = ds.Rows(SHIPS, designing.row)  # (and hulls of your own)
+# (and hulls of your own, and what there's only one of)
+SHIPS = ds.Rows(SHIPS, lambda k: (prototypes if "!" in k else designing).row(k))
 NOTHING = (0, 0, 0, 0)  # (somebody in a suit)
 BERTHS = {"carrier": 12, "supercarrier": 30}  # how many small ships travel aboard
 # drones (procibattle.drones): what each holds (tonnes) and costs, its guns, and the job it's given to begin with; and
@@ -496,7 +497,8 @@ class Craft:
     @property
     def bays(self):
         """How many drones she can carry."""
-        return designing.bays(self.kind, BAYS[ds.spec_of(self.kind)["size"]] * (3 if "carrier" in self.kind else 1))
+        n = BAYS[ds.spec_of(self.kind)["size"]] * (3 if "carrier" in self.kind else 1)
+        return prototypes.bays(self.kind, n) if "!" in self.kind else designing.bays(self.kind, n)
 
     @property
     def load(self):
@@ -529,7 +531,7 @@ class Craft:
     @property
     def hurts(self):
         """How many times what her guns would do bare."""
-        return (1 + 0.18 * self.step("guns")) * (1 + 0.4 * self.skill("gunner"))
+        return (1 + 0.18 * self.step("guns")) * (1 + 0.4 * self.skill("gunner")) * prototypes.hurts(self.kind)
 
 
 @dataclass
@@ -555,7 +557,7 @@ class You:
 
 
 class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
-               designing.Designers):
+               designing.Designers, prototypes.Provers):
     """See the module doc. size: how many systems."""
     _watched = 0.0
 
@@ -1073,6 +1075,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
             if self._watched >= 5.0:
                 self._watch(self._watched)
                 self._fleet_watch(self._watched)
+                self._prove(self._watched)
                 self._watched = 0.0
             for j in [j for j in self.you.jobs if j.get("until") and self.time > j["until"]]:
                 self.drop(j, "Too late")
@@ -1161,7 +1164,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                 for g, n in build_cost(next(reversed(self.agents.values())).kind).items() if yard else ():
                     yard.stock[g] = max(0.0, yard.stock.get(g, 0.0) - n * 0.4)
         raiders = [a for a in self.agents.values() if a.job == "raid" and a.system == s.id]
-        if r.random() < s.danger * 0.8 and len(raiders) < 1 + round(3 * s.danger):
+        reach = self.reaving(s)
+        if r.random() < s.danger * 0.8 * reach and len(raiders) < 1 + round(3 * s.danger * reach):
             spots = self.spots(s.id, "belt", "gate")
             if spots:
                 self._new(
@@ -1583,8 +1587,10 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                        if p.kind == "port" or p.size >= 2 else ["scout", "shuttle"])
         need = {"S": -0.1, "M": 0.05, "L": 0.3, "XL": 0.5, "XXL": 0.7}
         low = {"constructor": 0.3}  # (it isn't a warship)
-        return [(k, SHIPS[k][1] * (1.0 - 0.08 * max(0.0, v)) * (designing.EXTRA if k in yours else 1.0)) for k in sells
-                if v >= low.get(k, need[ds.CLASSES[k]["size"]])]
+        rare = self.prototype_for_sale(p)
+        return ([rare] if rare else []) + [
+            (k, SHIPS[k][1] * (1.0 - 0.08 * max(0.0, v)) * (designing.EXTRA if k in yours else 1.0)) for k in sells
+            if v >= low.get(k, need[ds.CLASSES[k]["size"]])]
 
     def short(self, p, what):
         """What a place hasn't enough of to build something (build_cost's names, or tonnes of goods), counting what's in
@@ -1610,9 +1616,12 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         """A new ship, waiting at the place you're docked at, if they've the supplies to build one (see short())."""
         p = self.places.get(self.you.place)
         price = dict(self.for_sale(p)).get(kind) if p else None
-        if price is None or price > self.you.money or p.kind == "yard" and self.short(p, kind):
+        rare = prototypes.is_one(kind)  # (it's built already)
+        if price is None or price > self.you.money or p.kind == "yard" and not rare and self.short(p, kind):
             return None
         self.you.money -= price
+        if rare:
+            return self.grant(kind)
         if p.kind == "yard":
             self._use(p, build_cost(kind))
         i, self.next = self.next, self.next + 1

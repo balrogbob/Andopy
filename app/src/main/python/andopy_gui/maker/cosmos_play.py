@@ -5,7 +5,7 @@ dock, land and walk.
     game = cosmos_play.Voyages(project, view, ui)
     gl.run(view, game.frame)
 
-The controls are cosmos_game's (Saltstar Meridian's), with Tab for the pages, M the map and Esc the game's menu. What's
+The controls are cosmos_game's (Upon the Endless Sea's), with Tab for the pages, M the map and Esc the menu. What's
 on the screen is maker/cosmos_game.py, cosmos_view.py and cosmos_menu.py, and the rules are maker/cosmos.py over
 procibattle's universe, skirmish and outland.
 

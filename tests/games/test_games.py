@@ -9999,7 +9999,7 @@ def _made(game, most=1500):
 
 
 def _set_out(g, start, u=None):
-    """Saltstar Meridian from its title into the game."""
+    """Upon the Endless Sea from its title into the game."""
     from procibattle import universe
     game = g["game"]
     g["ctl"].set_mode("mouse", False)
@@ -10009,12 +10009,12 @@ def _set_out(g, start, u=None):
         yield
 
 
-def _saltstar(name):
-    return shot(f"saltstar_{name}")
+def _endless_sea(name):
+    return shot(f"endless_sea_{name}")
 
 
-def test_saltstar_in_space():
-    """Saltstar Meridian: out of the harbour, its pages, a fight, rock cut, a gate gone through, about the ship."""
+def test_endless_sea_in_space():
+    """Upon the Endless Sea: out of the harbour, its pages, a fight, rock cut, a gate gone through, about the ship."""
     from procibattle import crew, deepspace as ds, founding, universe
     seen, held = {}, {}
 
@@ -10232,37 +10232,80 @@ def test_saltstar_in_space():
         seen["hand"] = [f.name for f in game.deck.folk] == [h.name for h in u.ship.crew]
         yield
         yield "aboard"
-    _pictures("saltstar_meridian.py", play, "saltstar", 6000, size=(640, 360))
-    check("saltstar: it starts in harbour", seen["docked"][0] and seen["docked"][1], seen)
-    check("saltstar: a crew's hired, and one of them's aboard", seen["crew"] == 6 and seen["hand"], seen)
-    check("saltstar: a fighter launched, and told to hold", seen["wing"][:2] == (0, "hold"), seen["wing"])
-    check("saltstar: out in her, and back aboard", seen["out"] == (True, "fighter", True) and seen["in"] == (True, 1),
-          (seen["out"], seen["in"]))
-    check("saltstar: out in a suit, and back", seen["suit"] == (True, True) and seen["back"] == (True, False),
+
+        def fly(kind, near=0.0):
+            """In one of a kind, out in the open, with somebody ahead."""
+            u.you.ship = u.grant(kind).id
+            u.ship.system = u.you.system
+            sc.enter(u.you.system, at=sc.ship.at, ahead=sc.ship.ahead)
+            game._moved()
+            sc.movers.clear()
+            sc.trouble = 1e9
+            m = sc._mover("corvette", "reavers", sc.space.move(sc.ship.at, ds.mul(sc.ship.ahead, 1500.0)),
+                          (0.0, 0.0, 1.0), "Rook", angry=True)
+            sc.target = m.id
+            game.frame_begin(0.02)
+            return m
+        fly("fighter!league")
+        yield from _made(game, 300)
+        game.view = "cockpit"
+        was = game.trick(), sc.manned
+        game._gunning(0.4, 0.0)
+        turned = ds.dot(ds.unit(sc.gun), sc.ship.ahead)
+        yield from _made(game, 100)
+        yield
+        yield "turret"
+        seen["gun"] = was, 0.85 < turned < 0.96, game.trick(), sc.manned, game.view
+        m = fly("fighter!aumbrel")
+        yield from _made(game, 300)
+        seen["dome"] = game.trick(), 0 in sc.safe or game.frame_begin(0.02) or 0 in sc.safe
+        yield
+        yield "dome"
+        fly("courier!league")
+        sc.movers.clear()
+        game.course = None
+        seen["jump"] = game.trick(), game.state, game.whole
+        yield
+        yield
+        game.shut()
+        to = sc.jumps()[-1]
+        seen["jumped"] = game.trick(to), u.you.system == to, game.trick(to)
+    _pictures("upon_the_endless_sea.py", play, "endless_sea", 6000, size=(640, 360))
+    check("endless sea: it starts in harbour", seen["docked"][0] and seen["docked"][1], seen)
+    check("endless sea: a crew's hired, and one of them's aboard", seen["crew"] == 6 and seen["hand"], seen)
+    check("endless sea: a fighter launched, and told to hold", seen["wing"][:2] == (0, "hold"), seen["wing"])
+    check("endless sea: out in her, and back aboard", seen["out"] == (True, "fighter", True)
+          and seen["in"] == (True, 1), (seen["out"], seen["in"]))
+    check("endless sea: out in a suit, and back", seen["suit"] == (True, True) and seen["back"] == (True, False),
           (seen["suit"], seen["back"]))
-    check("saltstar: an empty ship claimed", seen["claimed"] == (1, True), seen["claimed"])
-    check("saltstar: a hull of your own", seen["drawn"] == (True, True, None), seen["drawn"])
-    check("saltstar: research", seen["study"] == (True, "engine"), seen["study"])
-    check("saltstar: a station of your own", seen["site"] == ("site", "outpost", "Too near")
+    check("endless sea: an empty ship claimed", seen["claimed"] == (1, True), seen["claimed"])
+    check("endless sea: a hull of your own", seen["drawn"] == (True, True, None), seen["drawn"])
+    check("endless sea: research", seen["study"] == (True, "engine"), seen["study"])
+    check("endless sea: a station of your own", seen["site"] == ("site", "outpost", "Too near")
           and seen["open"][:2] == ("outpost", "you"), (seen["site"], seen["open"]))
-    check("saltstar: ships built aboard", seen["made"] == ("follow", True, None), seen["made"])
-    check("saltstar: marines take a frigate", seen["pods"] == ("", None, 4) and seen["taken"] == ("frigate", True),
+    check("endless sea: ships built aboard", seen["made"] == ("follow", True, None), seen["made"])
+    check("endless sea: marines take a frigate", seen["pods"] == ("", None, 4) and seen["taken"] == ("frigate", True),
           (seen["pods"], seen["taken"]))
-    check("saltstar: trade by drone", seen["afar"], seen)
-    check("saltstar: drones go out", seen["drones"][:2] == ["cargo drone", "combat drone"], seen["drones"])
-    check("saltstar: and come home", seen["home"] == (0, 3), seen["home"])
-    check("saltstar: a fight's won", seen["won"] == (0, 1), seen["won"])
-    check("saltstar: rock's cut", sum(seen["dug"].values()) > 0.2, seen["dug"])
-    check("saltstar: through the gate by itself", seen["through"][0], seen["through"])
-    check("saltstar: about the ship", seen["aboard"] == ("aboard", 0.0), seen["aboard"])
-    for name in ("title", "docked", "trade", "drones", "crew", "fleet", "suit", "raid", "draft", "build", "site", "map",
-                  "pack", "fight", "rock", "beyond", "aboard"):
-        a = pngio.read_png(_saltstar(name))[:, :, :3].astype(float)
-        check(f"saltstar: {name} drawn", a.std() > 6.0, a.std())
+    check("endless sea: trade by drone", seen["afar"], seen)
+    check("endless sea: drones go out", seen["drones"][:2] == ["cargo drone", "combat drone"], seen["drones"])
+    check("endless sea: and come home", seen["home"] == (0, 3), seen["home"])
+    check("endless sea: a fight's won", seen["won"] == (0, 1), seen["won"])
+    check("endless sea: rock's cut", sum(seen["dug"].values()) > 0.2, seen["dug"])
+    check("endless sea: through the gate by itself", seen["through"][0], seen["through"])
+    check("endless sea: about the ship", seen["aboard"] == ("aboard", 0.0), seen["aboard"])
+    check("endless sea: a turret manned, turned and left", seen["gun"] == ((True, True), True, True, False, "cockpit"),
+          seen["gun"])
+    check("endless sea: a dome", seen["dome"] == (True, True), seen["dome"])
+    check("endless sea: a jump asks where to", seen["jump"] == (False, "menu", True), seen["jump"])
+    check("endless sea: and goes there, and not again yet", seen["jumped"] == (True, True, False), seen["jumped"])
+    for name in ("turret", "dome", "title", "docked", "trade", "drones", "crew", "fleet", "suit", "raid", "draft", "build",
+                 "site", "map", "pack", "fight", "rock", "beyond", "aboard"):
+        a = pngio.read_png(_endless_sea(name))[:, :, :3].astype(float)
+        check(f"endless sea: {name} drawn", a.std() > 6.0, a.std())
 
 
-def test_saltstar_on_the_ground():
-    """Saltstar Meridian: a settler cuts ore, builds, saves and comes back to it, flies up and lands by itself."""
+def test_endless_sea_on_the_ground():
+    """Upon the Endless Sea: a settler cuts ore, builds, saves and comes back to it, flies up and lands by itself."""
     import json
 
     from procibattle import deepspace as ds, universe
@@ -10342,17 +10385,18 @@ def test_saltstar_on_the_ground():
         seen["landed"] = game.parked, u.you.place == town.id, sc.hull
         yield
         yield "landed"
-    _pictures("saltstar_meridian.py", play, "saltstar", 6000, size=(640, 360))
-    check("saltstar: a settler starts on foot, with a job", seen["start"] == ("foot", "First light"), seen["start"])
-    check("saltstar: in at a door", seen["indoors"] == "deck", seen["indoors"])
-    check("saltstar: ore's cut", seen["ore"] >= 4, seen["ore"])
-    check("saltstar: a base is built", not any(seen["built"][0]) and seen["built"][1] == 6, seen["built"])
-    check("saltstar: and the ground under it made anew", seen["ground"][0] and seen["ground"][1] > 0.95, seen["ground"])
-    check("saltstar: saved, and back in it", seen["again"] == ("foot", 1, 6, seen["ore"]), seen)
-    check("saltstar: she lands by herself, unhurt", seen["landed"] == (True, True, 1.0), seen["landed"])
+    _pictures("upon_the_endless_sea.py", play, "endless_sea", 6000, size=(640, 360))
+    check("endless sea: a settler starts on foot, with a job", seen["start"] == ("foot", "First light"), seen["start"])
+    check("endless sea: in at a door", seen["indoors"] == "deck", seen["indoors"])
+    check("endless sea: ore's cut", seen["ore"] >= 4, seen["ore"])
+    check("endless sea: a base is built", not any(seen["built"][0]) and seen["built"][1] == 6, seen["built"])
+    check("endless sea: and the ground under it made anew", seen["ground"][0] and seen["ground"][1] > 0.95,
+          seen["ground"])
+    check("endless sea: saved, and back in it", seen["again"] == ("foot", 1, 6, seen["ore"]), seen)
+    check("endless sea: she lands by herself, unhurt", seen["landed"] == (True, True, 1.0), seen["landed"])
     for name in ("town", "indoors", "ore", "base", "touch", "landed"):
-        a = pngio.read_png(_saltstar(name))[:, :, :3].astype(float)
-        check(f"saltstar: {name} drawn", a.std() > 6.0, a.std())
+        a = pngio.read_png(_endless_sea(name))[:, :, :3].astype(float)
+        check(f"endless sea: {name} drawn", a.std() > 6.0, a.std())
 
 
 def main():

@@ -21,7 +21,7 @@ import math
 import random
 from dataclasses import dataclass, field
 
-from . import bailing, boarding, crew, deepspace as ds, drones, fleets, founding
+from . import bailing, boarding, crew, deepspace as ds, drones, fleets, founding, prototypes
 from .universe import DRONES, FACTIONS, GOODS, SHIPS
 
 add, sub, mul, dot, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.unit, ds.size
@@ -166,6 +166,7 @@ class Mover:
     out: float = 0.0  # and seconds till they run again
     style: str = ""  # how it's built, if not as its side builds
     drones: int = -1  # how many it can still send out (-1: it hasn't thought about it)
+    ghost: float = 0.0  # it's only the image of one, for so many seconds (procibattle.prototypes)
 
     @property
     def kind(self):
@@ -191,7 +192,7 @@ class Mover:
         return self.ship.spec["long"]
 
 
-class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, founding.Sites):
+class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, founding.Sites, prototypes.Gifts):
     """See the module doc."""
 
     def __init__(self, u, seed=0):
@@ -208,6 +209,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         self._start_fleet()
         self._start_bailing()
         self._start_raids()
+        self._start_gifts()
         self.enter(u.you.system)
 
     # ------------------------------------------------------------------ where
@@ -372,7 +374,10 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         s = ds.Ship(kind, self.space, at=at, ahead=ahead, **(changes or {}))
         m = Mover(i, s, ds.Pilot(s), side, name, seed=self.rng.randrange(1, 9999), **more)
         m.hull, m.shield = m.spec["hull"], m.spec["shield"]
-        m.missiles = {"S": 1, "M": 4, "L": 10, "XL": 20, "XXL": 30}[m.spec["size"]] * (3 if kind == "bomber" else 1)
+        if "!" in kind:
+            m.hurts = prototypes.hurts(kind)
+        m.missiles = {"S": 1, "M": 4, "L": 10, "XL": 20, "XXL": 30}[m.spec["size"]]
+        m.missiles *= 3 if ds.base(kind) == "bomber" else 1
         m.last = self.rel(at)
         self.movers[i] = m
         return m
@@ -506,6 +511,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             self.auto = None
             self.events.append(("auto", ""))
         s = self.ship
+        if self.held or self.stunned:
+            stride = boost = False
         if self.suited:
             stride = False
             self.auto = self.auto if self.auto and self.auto[0] in ("dock", "match") else None
@@ -529,6 +536,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         self._points(dt)
         self._flak_step(dt)
         self._tubes(dt)
+        self._gifts(dt)
         self._fly_shots(dt, moved)
         self._pods(dt)
         self._drifting(dt)
@@ -635,8 +643,12 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
                 self._knock(k.at, max(0.0, dot(s.vel, unit(v))), unit(v))
         for m in self.movers.values():
             v = self.rel(m.ship.at)
-            if not m.fort and size(v) < (m.long + s.spec["long"]) and self._in_hull(m, ZERO, r):
-                self._knock(m.ship.at, max(0.0, dot(sub(s.vel, m.ship.vel), unit(v))), unit(v))
+            if not m.fort and not m.ghost and size(v) < (m.long + s.spec["long"]) and self._in_hull(m, ZERO, r):
+                fast = max(0.0, dot(sub(s.vel, m.ship.vel), unit(v)))
+                if self._rams(m, fast):  # (straight through what's left of it)
+                    s.vel = mul(s.vel, 0.94)
+                    continue
+                self._knock(m.ship.at, fast, unit(v))
         s.below = None
         if s.body is not None and s.height < 150000 and self.ground is not None and not s.body.star:
             s.below, normal = self.ground(s.body, s.body.inside(s.n))
@@ -681,7 +693,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             s.vel = add(s.vel, n, -1.5 * v)
         s.at = self.space.move(s.at, mul(n, -max(2.0, v * 0.03)))
         s.stride = 0.0
-        if blow > 25:
+        if blow > 25 and not self._is(0, "prow"):
             self.hurt_you((blow - 20) * s.spec["mass"]**0.5 * 1.2)
             self.events.append(("bump", blow))
 
@@ -715,11 +727,17 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         self.lock = max(0.0, self.lock - dt)
         t = self.movers.get(self.target)
         self.beam = None
+        if self.stunned:
+            fire = missile = False
+        if fire and n or missile:
+            self.loud = 8.0
         if fire and n and self.wait <= 0 and self.energy > 0.03 and not s.stride:
             hurt, rate, speed, far, big = GUNS[s.spec["size"]]
             self.wait = 1.0 / rate
             self.energy -= 0.035
             aim = s.ahead
+            if self.manned:  # (the gun, not the bows, is where you're looking)
+                aim, hurt = unit(self.gun), hurt * 1.6
             if t is not None:  # a little help: within five degrees of where it will be
                 p = self.lead(t, speed)
                 if dot(unit(p), aim) > math.cos(math.radians(5.0)) and size(p) < far * 1.2:
@@ -728,6 +746,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             for i in range(n):
                 x = (i - (n - 1) / 2) * wide / max(1, n - 1) * 2 if n > 1 else 0.0
                 at = ds.qturn(s.q, (x, -s.spec["long"] * 0.03, s.spec["long"] * 0.4))
+                if self.manned:
+                    at = add(mul(s.top, s.spec["long"] * 0.13), aim, s.spec["long"] * 0.1)
                 way = unit(sub(mul(aim, max(600.0, size(self.rel(t.ship.at)) if t else 1500.0)), at)) if n > 1 else aim
                 self.shots.append(
                     Shot(at, add(mul(way, speed), s.vel), far / speed, hurt * c.hurts, "you", 0,
@@ -748,7 +768,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             if self.turrets <= 0:
                 foes = [
                     m for m in self.movers.values()
-                    if self._foe(m) and not self._spared(m) and
+                    if self._foe(m) and not self._spared(m) and not self.unseen(m.id) and
                     (m.angry or m.quarry == 0 or m.id == self.target or m.side == "reavers")
                 ]
                 self.turrets = self._turret(s, c.guns[1], foes, "you", 0, ZERO, c.hurts)
@@ -856,12 +876,12 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         if m.mode != "fight" and armed:
             reach = 14000.0 if m.side != "you" else 9000.0
             best = None
-            if m.side != "you" and self._foe(m) and far < reach and not self.suited:
+            if m.side != "you" and self._foe(m) and far < reach and not self.suited and not self.unseen(0, far):
                 best = far, 0
             for o in self.movers.values():
                 if o is not m and self._foes(m, o):
                     d = size(self.space.look(m.ship.at, o.ship.at))
-                    if d < reach and (best is None or d < best[0]):
+                    if d < reach and (best is None or d < best[0]) and not self.unseen(o.id, d):
                         best = d, o.id
             if best is not None:
                 m.quarry, m.mode = best[1], "fight"
@@ -1004,24 +1024,26 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
                     Shot(add(p, ds.qturn(s.q, (x, 0.0, s.spec["long"] * 0.4))), add(mul(w, speed), s.vel), far / speed,
                          hurt * spec[2] * k * m.hurts, m.side, m.id, big, paint=m.side))
                 self.events.append(("fire", p, s.spec["size"], m.id))
-        if m.missiles > 0 and 1200 < d < 7000 and r.random() < dt * (0.03 if m.kind != "bomber" else 0.12):
+        base = ds.base(m.kind)
+        if m.missiles > 0 and 1200 < d < 7000 and r.random() < dt * (0.03 if base != "bomber" else 0.12):
             m.missiles -= 1
             self.shots.append(
                 Shot(add(p, s.ahead, 4.0), add(s.vel, s.ahead, 100.0), 16.0,
-                     MISSILE[0] * (0.6 if m.quarry == 0 else 1.0) * (2.0 if m.kind == "bomber" else 1.0), m.side, m.id,
+                     MISSILE[0] * (0.6 if m.quarry == 0 else 1.0) * (2.0 if base == "bomber" else 1.0), m.side, m.id,
                      1.0, m.quarry, MISSILE[1], m.side))
             self.events.append(("missile", p, m.id))
             if m.quarry == 0:
                 self.events.append(("locked", m.id))
-        if m.kind in ("gunship", "bomber", "corvette") and m.missiles > 0 and d < 3000 and r.random() < dt * 0.03:
+        if base in ("gunship", "bomber", "corvette") and m.missiles > 0 and d < 3000 and r.random() < dt * 0.03:
             m.missiles -= 1  # and something left behind for whoever follows
             self.shots.append(
                 Shot(add(p, s.ahead, -m.long), mul(s.vel, 0.02), drones.MINE[2], drones.MINE[0], m.side, m.id, 1.0, -2,
                      paint=m.side, mine=True))
             self.events.append(("mine", p, m.id))
         if spec[3] and m.turrets <= 0:
-            foes = [x for x in self.movers.values() if self._foes(m, x) and not (m.side == "you" and self._spared(x))]
-            if m.side != "you" and self._foe(m) and not self.suited:
+            foes = [x for x in self.movers.values() if self._foes(m, x) and not (m.side == "you" and self._spared(x))
+                    and not self.unseen(x.id)]
+            if m.side != "you" and self._foe(m) and not self.suited and not self.unseen(0):
                 foes.append(self)
             m.turrets = self._turret(s, spec[3], foes, m.side, m.id, p, 1.2 * m.hurts)
 
@@ -1083,11 +1105,15 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         if self.docked or n <= 0:
             return
         s = self.ship.spec
+        if shield and 0 in self.safe:
+            self.events.append(("shield", 0.0))
+            return
         self.calm = 0.0 if shield else self.calm
         if shield:
             t = min(n, self.shield * s["shield"])
             self.shield -= t / s["shield"]
             n -= t
+            self._leeched(by, t)
         if n > 0:
             self.hull -= n / s["hull"]
             self.events.append(("hull", n))
@@ -1113,9 +1139,14 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
 
     def hurt(self, m, n, side="you", by=0):
         """A mover is hit, by a side (and the mover it came from)."""
+        if m.id in self.safe:
+            return
+        if m.ghost:
+            return self._vanish(m)
         m.calm = 0.0
         t = min(n, max(0.0, m.shield))
         m.shield -= t
+        self._leeched(by, t)
         yours = side == "you"
         rest = self._engines(m, n - t) if n > t else 0.0
         floor = boarding.HELD if yours and (self._raided(m) or m.fort and self.low) else 0.0
@@ -1266,6 +1297,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         skim = next((p for p in self.near if p.kind == "belt" and p.body >= 0 and size(self.rel(p.at)) < 4.0e5), None)
         rate = {"S": 0.10, "M": 0.35, "L": 1.2, "XL": 2.0, "XXL": 2.0
                 }[s.spec["size"]] * (5.0 if ds.base(self.u.ship.kind) == "miner" else 1.0)
+        rate *= 4.0 if self._is(0, "foundry") else 1.0
         if best is not None:
             k = best[1]
             self.beam = max(10.0, best[0])
@@ -1367,6 +1399,11 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         what, to = self.auto[0], self.auto[1]
         if what == "hold":
             return pl.hold()
+        if what == "fight":  # (you're at the turret, and somebody has to fly)
+            m = self.movers.get(self.target)
+            if m is None:
+                return pl.hold()
+            return pl.fly_to(m.ship.at, 500.0 + m.long * 1.5 + s.spec["long"] * 3, pace=m.ship.vel)
         if what == "follow":
             m = self.movers.get(to)
             if m is None:

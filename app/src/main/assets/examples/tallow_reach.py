@@ -4,8 +4,8 @@ be had, a quarrel with some machines who look after a graveyard, and sixteen sys
 big as worlds, and grow as you come down to them. Up to three stars a voyage, for the minutes it took. Each opens the
 next.
 
-The controls are Saltstar Meridian's (saltstar_meridian.py): in flight the mouse steers, W A S D and R C push, N is the
-autopilot and F docks; on foot W A S D walks, Space jumps, E uses, the right button cuts and B builds. Tab has the pages
+The controls are Upon the Endless Sea's (upon_the_endless_sea.py): in flight the mouse steers, W A S D and R C push, N
+is the autopilot and F docks; on foot W A S D walks, Space jumps, E uses, the right button cuts and B builds. Tab has the pages
 (market, jobs, ships, map, pack), and Esc is the menu. Touch and a gamepad work too. The game is saved as you go.
 
 The game is a maker project: it is saved to games/tallow_reach in your workspace the first time, so the Game Maker
