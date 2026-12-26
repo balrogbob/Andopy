@@ -925,6 +925,9 @@ Scripts get `on_voyage(game, spec)`, `on_step(game, title)`, `on_dock(game, plac
 `game.speak(who, words)` has somebody speak, `game.tell(text)` puts a line in the news, `game.pay(credits, why)` pays,
 and `game.send(ships, name, whose)` has ships come for you, if you're out in one.
 
+Ships from a corvette up carry drones (`procibattle.drones`): `game.u.ship.drones = {"combat drone": 2}` gives some,
+`drones.assign(ship, kind, job, n)` sets them to work, `game.sc.drones_out` (B in play) has them out or home.
+
 To put such a galaxy in a game of your own, use `andopy_gui.maker.cosmos_game.Voyage`, as `saltstar_meridian.py` does.
 
 ## game.json

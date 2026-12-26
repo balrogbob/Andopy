@@ -4,8 +4,9 @@ import math
 
 from andopy_gui import hud, imgui
 from procibattle import deepspace as ds
+from procibattle import drones as D
 from procibattle import outland as O
-from procibattle.universe import FACTIONS, FITTINGS, GOODS, TOP, WORKS, work_name
+from procibattle.universe import DRONES, FACTIONS, FITTINGS, GOODS, TOP, WORKS, work_name
 
 ORDERS = {"stay": "Wait in harbour", "follow": "Come along", "trade": "Trade", "mine": "Mine", "patrol": "Patrol"}
 KINDS = {
@@ -78,10 +79,12 @@ class Pages:
         if go or {"escape", "tab"} & self.ctl.tapped:
             self.shut()
         pages = []
-        if p is not None and p.market:
+        if self._market() is not None:
             pages.append(("Trade", self.page_trade))
         pages.append(("Jobs", self.page_jobs))
         pages.append(("Ships", self.page_ships))
+        if any(c.bays for c in u.you.ships):
+            pages.append(("Drones", self.page_drones))
         pages += [("Fleet", self.page_fleet), ("Map", self.page_map), ("Pack", self.page_pack), ("Log", self.page_log),
                   ("Options", self.page_options)]
         if imgui.begin_tab_bar("cosmos"):
@@ -107,9 +110,25 @@ class Pages:
         if imgui.radio_button("All there's room for", self.amount == 100000):
             self.amount = 100000
 
+    def _market(self):
+        """Where trade can be done from here: where you're docked, or what your freight drones can reach."""
+        u, sc = self.u, self.sc
+        p = u.places.get(u.you.place)
+        if p is not None:
+            return p if p.market else None
+        if sc is None or not u.ship.drones.get("freight drone") or self.mode not in ("fly", "aboard"):
+            return None
+        near = [(ds.size(sc.rel(q.at)), q) for q in sc.near if q.market and not u.hostile("you", q.owner)]
+        far, p = min(near, key=lambda e: e[0], default=(math.inf, None))
+        return p if far < sc.reach(u.ship) else None
+
     def page_trade(self, f):
         u = self.u
-        p, c = u.places[u.you.place], u.ship
+        p, c = self._market(), u.ship
+        afar = p.id != u.you.place
+        if afar:
+            big(f"By drone: {len(self.sc.orders)} loads waiting to go" if self.sc.orders else
+                "By drone: you needn't dock, only stay within reach")
         imgui.text(f"{p.name}: {KINDS[p.kind].lower()} of {FACTIONS[p.owner]['name']}. You're {u.standing(p.owner)}.")
         imgui.text(f"The {c.name}'s hold: {c.load + u.held():.0f} of {c.room:.0f} t")
         self._amounts()
@@ -152,15 +171,16 @@ class Pages:
                             int(u.you.money / max(1.0, p.price(g, "buy"))))
                     while n > 0 and p.quote(g, n, "buy") > u.you.money:
                         n = int(n * 0.9)
-                    got = u.buy(g, n) if n > 0 else 0
+                    got = 0 if n <= 0 else self.sc.trade("buy", p.id, g, n) if afar else u.buy(g, n)
                     self.sound("coin" if got else "ui_error", 0.35)
                 imgui.end_disabled()
                 imgui.same_line()
                 off(have > 0)
                 if imgui.small_button("Sell"):
-                    got = u.sell(g, min(self.amount, have))
+                    n = min(self.amount, have)
+                    got = self.sc.trade("sell", p.id, g, n) if afar else u.sell(g, n)
                     self.sound("coin" if got else "ui_error", 0.35)
-                    if got:
+                    if got and not afar:
                         self.did("sold", got)
                 imgui.end_disabled()
                 imgui.pop_id()
@@ -263,6 +283,8 @@ class Pages:
             self.sound("anvil", 0.35)
         if imgui.begin_table("fit", 4, BOTH):
             for what, (name, _, does) in FITTINGS.items():
+                if what == "drones" and not c.bays:
+                    continue
                 imgui.table_next_row()
                 imgui.push_id(what)
                 imgui.table_next_column()
@@ -364,6 +386,66 @@ class Pages:
             self.sound("ui_confirm", 0.4)
         else:
             self.sound("ui_error", 0.3)
+
+    # ------------------------------------------------------------------ drones
+    def page_drones(self, f):
+        u, sc = self.u, self.sc
+        p = u.places.get(u.you.place)
+        shop = u.sells_drones(p)
+        out = sc.drones_out
+        if imgui.button("Call the drones home" if out else "Send the drones out", (-1, 34)):
+            self.call_drones()
+        imgui.text_disabled(f"They go when you're under way, keep within {sc.reach(u.ship) / 1000:.0f} km, and come "
+                            "aboard by themselves when you dock, stride or jump.")
+        for c in [c for c in u.you.ships if c.bays and (c is u.ship or c.order == "follow" or c.place == u.you.place)]:
+            D.ready(c)
+            imgui.push_id(c.id)
+            n = sum(c.drones.values())
+            big(f"The {c.name}: {n} of {c.bays} bays, {D.MOST[ds.CLASSES[c.kind]['size']] + 2 * c.step('drones')} "
+                "out at once")
+            for kind, (hold, price, guns, _) in DRONES.items():
+                have = c.drones.get(kind, 0)
+                if not have and not (shop and c.place == u.you.place):
+                    continue
+                imgui.push_id(kind)
+                q = ds.DRONES[kind]
+                imgui.text(f"{kind.capitalize()}: {have}")
+                imgui.same_line()
+                words = [f"hull {q['hull']}, {q['fast']} m/s"]
+                if hold:
+                    words.append(f"holds {hold} t")
+                if guns:
+                    words.append("a blaster" if guns == 1 else "twin blasters, and a turret that stops missiles")
+                imgui.text_disabled(", ".join(words))
+                if shop and c.place == u.you.place:
+                    off(price <= u.you.money and n < c.bays)
+                    if imgui.small_button(f"Buy: {credits(price)}") and u.buy_drone(kind, c):
+                        self.sound("coin", 0.35)
+                    imgui.end_disabled()
+                    imgui.same_line()
+                    off(have > 0)
+                    if imgui.small_button(f"Sell: {credits(price * 0.6)}") and u.sell_drone(kind, c):
+                        self.sound("coin", 0.35)
+                    imgui.end_disabled()
+                for job in D.CAN[kind] if have and kind != "freight drone" else ():
+                    name, does = D.JOBS[job]
+                    now = c.flights.get(f"{kind}:{job}", 0)
+                    imgui.push_id(job)
+                    if imgui.small_button(" - "):
+                        D.assign(c, kind, job, now - 1)
+                    imgui.same_line()
+                    if imgui.small_button(" + "):
+                        D.assign(c, kind, job, now + 1)
+                    imgui.same_line()
+                    imgui.text(f"{now}  {name}")
+                    imgui.same_line()
+                    imgui.text_disabled(does)
+                    imgui.pop_id()
+                if have and kind == "freight drone":
+                    imgui.text_disabled("Near a market, the Trade page works from the ship: they carry it across.")
+                imgui.pop_id()
+            imgui.separator()
+            imgui.pop_id()
 
     # ------------------------------------------------------------------ your other ships, and your works
     def page_fleet(self, f):

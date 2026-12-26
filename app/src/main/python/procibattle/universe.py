@@ -44,7 +44,7 @@ GOODS = {
                                                  "made"), "food": ("Food", 64, "made"), "metal": ("Metal", 104, "made"),
     "fuel": ("Fuel", 82, "made"), "parts": ("Machine parts", 260, "fine"), "circuits": ("Circuits", 310, "fine"),
     "medicine": ("Medicine", 280, "fine"), "plates": ("Hull plates", 540, "fine"), "arms": ("Arms", 720, "fine"),
-    "luxuries": ("Luxuries", 460, "fine"), "relics": ("Relics", 1500, "found")
+    "luxuries": ("Luxuries", 460, "fine"), "scrap": ("Scrap", 30, "raw"), "relics": ("Relics", 1500, "found")
 }
 RAW = ("ore", "copper", "nickel", "rock", "silica", "ice", "gas")  # what's mined, from belts and giants
 ORES = ("ore", "copper", "nickel", "rock", "silica")  # what supplies are made of, with energy
@@ -124,11 +124,19 @@ SHIPS = {
     "supercarrier": (5200, 150000000, 0, 44), "dreadnought": (3200, 190000000, 10, 60)
 }
 BERTHS = {"carrier": 12, "supercarrier": 30}  # how many small ships travel aboard
+# drones (procibattle.drones): what each holds (tonnes) and costs, its guns, and the job it's given to begin with; and
+# how many a ship has bays for
+DRONES = {
+    "cargo drone": (4, 2600, 1, "collect"), "combat drone": (0, 4800, 2, "guard"),
+    "freight drone": (30, 9500, 0, "trade"), "construction drone": (10, 8200, 0, "repair")
+}
+BAYS = {"S": 0, "M": 4, "L": 12, "XL": 24, "XXL": 40}
 # what can be fitted: each step up costs more of what the ship is worth
 FITTINGS = {
     "engine": ("Engines", 0.10, "+12% push and speed"), "shield": ("Shields", 0.12, "+25% shields"),
     "hull": ("Armour", 0.10, "+20% hull"), "guns": ("Guns", 0.14, "+18% damage"), "hold": ("Hold", 0.08, "+25% cargo"),
-    "drive": ("Stride drive", 0.10, "+30% stride"), "scanner": ("Scanner", 0.05, "Finds things from further off")
+    "drive": ("Stride drive", 0.10, "+30% stride"), "scanner": ("Scanner", 0.05, "Finds things from further off"),
+    "drones": ("Drone control", 0.05, "+5 km of reach, and two more out at once")
 }
 TOP = 4  # steps of each
 STARS = ["yellow", "orange", "red_dwarf", "white_star", "blue_white"]
@@ -438,6 +446,8 @@ class Craft:
     agent: int = 0  # while it goes about by itself
     earned: float = 0.0
     missiles: int = 8
+    drones: dict = field(default_factory=dict)  # DRONES: how many
+    flights: dict = field(default_factory=dict)  # "kind:job": how many of them go and do it (procibattle.drones)
     lent: bool = False  # the harbour's: a scout with no guns, that can't be sold, for whoever has nothing left
 
     def step(self, what):
@@ -451,6 +461,11 @@ class Craft:
     @property
     def room(self):
         return SHIPS[self.kind][0] * (1 + 0.25 * self.step("hold"))
+
+    @property
+    def bays(self):
+        """How many drones she can carry."""
+        return BAYS[ds.CLASSES[self.kind]["size"]] * (3 if "carrier" in self.kind else 1)
 
     @property
     def load(self):
@@ -468,7 +483,7 @@ class Craft:
         if self.lent:
             return 0.0
         p = SHIPS[self.kind][1]
-        return p * (1 + sum(FITTINGS[f][1] * n * (n + 1) / 2 for f, n in self.fit.items()))
+        return sum(DRONES[k][1] * n for k, n in self.drones.items()) + p * (1 + sum(FITTINGS[f][1] * n * (n + 1) / 2 for f, n in self.fit.items()))
 
 
 @dataclass
@@ -835,6 +850,8 @@ class Universe:
                 keep.setdefault(g, big * (2.2 if g in ("construction", "manufacture") else 0.6))
         if p.kind in ("port", "town"):
             keep.setdefault("relics", 40)
+        if p.dock:
+            keep.setdefault("scrap", big * 0.3)
         if p.kind in ("outpost", "refinery"):  # (whatever miners bring in)
             for g in ORES:
                 keep.setdefault(g, big * 0.6)
@@ -1408,13 +1425,8 @@ class Universe:
         p, c = self.places.get(self.you.place), self.ship
         if p is None or g not in p.room or g not in p.stock:
             return 0
-        n = min(n, p.stock[g], c.room - c.load)
-        while n > 0 and p.quote(g, n, "buy") > self.you.money:
-            n -= max(1, n // 12)
-        n = int(max(0, n))
+        n, _ = self.take_on(p, g, min(n, c.room - c.load))
         if n:
-            self.you.money -= p.quote(g, n, "buy")
-            p.stock[g] -= n
             c.cargo[g] = c.cargo.get(g, 0) + n
         return n
 
@@ -1423,17 +1435,35 @@ class Universe:
         p, c = self.places.get(self.you.place), self.ship
         if p is None or g not in p.room:
             return 0.0
-        n = min(n, c.cargo.get(g, 0), max(0, p.room[g] - p.stock[g]))
-        got = p.quote(g, n, "sell") if n > 0 else 0.0
+        n, got = self.hand_over(p, g, min(n, c.cargo.get(g, 0)))
         if n > 0:
-            p.stock[g] += n
             c.cargo[g] -= n
             if c.cargo[g] < 0.01:
                 del c.cargo[g]
+        return got
+
+    def hand_over(self, p, g, n):
+        """Goods sold to a place by whoever brings them: (tonnes, credits)."""
+        n = min(n, max(0, p.room.get(g, 0) - p.stock.get(g, 0)))
+        got = p.quote(g, n, "sell") if n > 0 else 0.0
+        if n > 0:
+            p.stock[g] += n
             self.you.money += got
             self.you.tally["traded"] = self.you.tally.get("traded", 0) + got
             self.liked(p.owner, min(0.01, got / 4.0e6))
-        return got
+        return n, got
+
+    def take_on(self, p, g, n):
+        """Goods bought from a place, as far as they and your money go: (tonnes, credits)."""
+        n = min(n, p.stock.get(g, 0))
+        while n > 0 and p.quote(g, n, "buy") > self.you.money:
+            n -= max(1, n // 12)
+        n = int(max(0, n))
+        cost = p.quote(g, n, "buy") if n else 0.0
+        self.you.money -= cost
+        if n:
+            p.stock[g] -= n
+        return n, cost
 
     def gain(self, g, n, craft=None):
         """Something taken aboard (mined, found, picked up): what there was room for."""
@@ -1503,6 +1533,8 @@ class Universe:
     def fitting(self, c, what):
         """What the next step of a fitting costs, or None when there's none."""
         n = c.step(what)
+        if what == "drones" and not c.bays:
+            return None
         return SHIPS[c.kind][1] * FITTINGS[what][1] * (n + 1) if n < TOP else None
 
     def fit(self, c, what):
@@ -1512,6 +1544,32 @@ class Universe:
         self.you.money -= cost
         c.fit[what] = c.step(what) + 1
         return True
+
+    def sells_drones(self, p):
+        """Whether drones can be bought and sold at a place."""
+        return p is not None and p.dock and self.you.likes.get(p.owner, 0.0) >= -0.1
+
+    def buy_drone(self, kind, c=None):
+        """A drone for a ship docked where you are (yours, or another of yours), if she has a bay for it."""
+        c = c or self.ship
+        if not self.sells_drones(self.places.get(self.you.place)) or c.place != self.you.place or \
+                sum(c.drones.values()) >= c.bays or self.you.money < DRONES[kind][1]:
+            return False
+        self.you.money -= DRONES[kind][1]
+        c.drones[kind] = c.drones.get(kind, 0) + 1
+        k = f"{kind}:{DRONES[kind][3]}"
+        c.flights[k] = c.flights.get(k, 0) + 1
+        return True
+
+    def sell_drone(self, kind, c=None):
+        c = c or self.ship
+        if not c.drones.get(kind) or not self.sells_drones(self.places.get(self.you.place)):
+            return 0.0
+        c.drones[kind] -= 1
+        if not c.drones[kind]:
+            del c.drones[kind]
+        self.you.money += DRONES[kind][1] * 0.6
+        return DRONES[kind][1] * 0.6
 
     def mend(self, c):
         """What repairs and new missiles cost; pay() does it."""

@@ -10035,12 +10035,33 @@ def test_saltstar_in_space():
             game.open(page)
             yield
             yield page.lower()
+        c = u.ship
+        kind, c.kind, c.drones = c.kind, "corvette", {"cargo drone": 1, "combat drone": 1, "freight drone": 1}
+        c.flights = {"cargo drone:collect": 1, "combat drone:guard": 1}
+        game.open("Drones")
+        yield
+        yield "drones"
         game.shut()
         game._leave()
+        for _ in range(20):
+            game.frame_begin(1 / 30)
+        seen["afar"] = game._market() is not None                # (the freight drone could trade from here)
         s.at, s.vel = sc.space.move(s.at, ds.mul(s.n, 30000.0)), (0.0, 0.0, 0.0)
         s.sense()
         yield from _made(game, 300)
         yield "space"
+        game.call_drones()
+        for _ in range(60):
+            game.frame_begin(1 / 30)
+        seen["drones"] = sorted(m.kind for m in sc.out_drones())
+        yield
+        game.call_drones()
+        for _ in range(900):
+            if not sc.out_drones():
+                break
+            game.frame_begin(1 / 30)
+        seen["home"] = len(sc.out_drones()), sum(c.drones.values())
+        c.kind, c.drones = kind, {}
         sc.ambush(["interceptor"], 700.0)
         for i in range(2400):
             foes = [m for m in sc.movers.values() if sc._foe(m)]
@@ -10100,11 +10121,14 @@ def test_saltstar_in_space():
         yield "aboard"
     _pictures("saltstar_meridian.py", play, "saltstar", 6000, size=(640, 360))
     check("saltstar: it starts in harbour", seen["docked"][0] and seen["docked"][1], seen)
+    check("saltstar: trade by drone", seen["afar"], seen)
+    check("saltstar: drones go out", seen["drones"][:2] == ["cargo drone", "combat drone"], seen["drones"])
+    check("saltstar: and come home", seen["home"] == (0, 3), seen["home"])
     check("saltstar: a fight's won", seen["won"] == (0, 1), seen["won"])
     check("saltstar: rock's cut", sum(seen["dug"].values()) > 0.2, seen["dug"])
     check("saltstar: through the gate by itself", seen["through"][0], seen["through"])
     check("saltstar: about the ship", seen["aboard"] == ("aboard", 0.0), seen["aboard"])
-    for name in ("title", "docked", "trade", "map", "pack", "fight", "rock", "beyond", "aboard"):
+    for name in ("title", "docked", "trade", "drones", "map", "pack", "fight", "rock", "beyond", "aboard"):
         a = pngio.read_png(_saltstar(name))[:, :, :3].astype(float)
         check(f"saltstar: {name} drawn", a.std() > 6.0, a.std())
 

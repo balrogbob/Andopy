@@ -38,12 +38,12 @@ BUTTONS = {
     "menu": (0.91, 0.0, 1.0, 0.12), "a": (0.86, 0.72, 1.0, 1.0), "b": (0.73, 0.80, 0.86, 1.0),
     "c": (0.87, 0.48, 1.0, 0.70), "d": (0.74, 0.58, 0.87, 0.79), "e": (0.61, 0.83, 0.73, 1.0),
     "f": (0.49, 0.83, 0.61, 1.0), "g": (0.37, 0.83, 0.49, 1.0), "h": (0.90, 0.14, 1.0, 0.30),
-    "i": (0.42, 0.62, 0.58, 0.80), "j": (0.90, 0.31, 1.0, 0.47)
+    "i": (0.42, 0.62, 0.58, 0.80), "j": (0.90, 0.31, 1.0, 0.47), "k": (0.60, 0.65, 0.73, 0.81)
 }
 NAMES = {
     "fly": {
         "a": "FIRE", "b": "BEAM", "c": "UP", "d": "DOWN", "e": "DRIVE", "f": "TARGET", "g": "AUTO", "h": "VIEW",
-        "i": "USE", "j": "ROCKET", "menu": "MENU"
+        "i": "USE", "j": "ROCKET", "k": "DRONES", "menu": "MENU"
     }, "foot": {
         "a": "FIRE", "b": "DIG", "c": "JUMP", "d": "RUN", "e": "SCAN", "f": "BUILD", "g": "GUN", "h": "VIEW",
         "i": "USE", "menu": "MENU"
@@ -67,7 +67,7 @@ PADS = {
 }
 HELP = {
     "fly": (("W S", "ahead, back"), ("A D", "aside"), ("R C", "up, down"), ("Mouse", "steer"), ("Q E", "roll"),
-            ("J", "stride drive"), ("N", "autopilot"), ("F", "dock")),
+            ("J", "stride drive"), ("N", "autopilot"), ("F", "dock"), ("B", "drones")),
     "foot": (("W A S D", "walk"), ("Space", "jump, jets"), ("Right button", "cut"), ("Q", "scan"), ("E", "use"),
              ("B", "build"), ("Tab", "pack")), "deck": (("W A S D", "walk"), ("E", "use"), ("Tab", "pages"))
 }
@@ -785,8 +785,20 @@ class Voyage(cosmos_menu.Pages):
             self.go_there()
         if c.tap("f") or "i" in self.hits:
             self._ask()
+        if c.tap("b") or "k" in self.hits:
+            self.call_drones()
         if c.tap("u"):
             self._aboard()
+
+    def call_drones(self):
+        """Out they go, or home."""
+        sc, c = self.sc, self.u.ship
+        if not any(o.drones for o in (c, *self.u.followers())):
+            self.say("No drones aboard" if c.bays else "She has no bays for drones")
+            return
+        sc.drones_out = not sc.drones_out
+        self.say("Drones away" if sc.drones_out else "Drones, come home")
+        self.sound("ui_confirm", 0.35)
 
     def _pick(self):
         """The next target: whoever's ahead, then foes, nearest first."""
@@ -1307,6 +1319,27 @@ class Voyage(cosmos_menu.Pages):
                 if far < 3000 and self.mode != "foot":
                     self.sound("plasma_bolt" if e[2] in ("L", "XL", "XXL") else "laser", 0.22 / (1 + far / 500),
                                random.uniform(0.9, 1.1), self._pan(e[1]))
+            elif k == "zap":
+                pic.zap(e[1], e[2], e[3])
+                if size(e[1]) < 1500 and random.random() < 0.5:
+                    self.sound("laser", 0.12, random.uniform(1.6, 1.9), self._pan(e[1]))
+            elif k == "pop":
+                pic.boom(e[1], e[2])
+                self.sound("explosion", min(0.3, 300 / (300 + size(e[1]))), 1.5, self._pan(e[1]))
+            elif k == "drone":
+                if e[1] == "lost":
+                    self.note(f"A {e[2]} is lost", False)
+                elif e[1] == "out":
+                    self.sound("lever", 0.2, 1.5)
+            elif k == "traded":
+                verb = "Sold" if e[1] == "sell" else "Bought"
+                self.note(f"{verb} {e[3]:.0f} t of {GOODS[e[2]][0].lower()} for {credits(e[4])}" if e[3] else
+                          f"No deal over the {GOODS[e[2]][0].lower()}", bool(e[3]))
+                self.sound("coin" if e[3] else "ui_error", 0.35)
+                if e[1] == "sell" and e[4]:
+                    self.did("sold", e[4])
+            elif k == "mine":
+                self.sound("lever", 0.3, 0.6, self._pan(e[1]))
             elif k == "missile":
                 self.sound("missile_launch", 0.4)
             elif k == "hit":
@@ -1664,6 +1697,10 @@ class Voyage(cosmos_menu.Pages):
         if s.body is not None and s.height < 5.0e6 or self.parked:
             lines.append((f"{s.body.name}, {far_words(max(0.0, s.height - self.under()))} up", 12 * k, DIM))
         lines.append((f"Hold {c.load + self.u.held():.0f}/{room:.0f} t    Missiles {c.missiles}", 12 * k, DIM))
+        out = sc.out_drones(0)
+        if out or sc.drones_out and c.drones:
+            busy = sum(m.mode not in ("near", "home", "back") for m in out)
+            lines.append((f"Drones {len(out)} out, {busy} at work", 12 * k, GREEN))
         if s.stride or self.stride:
             lines.append(("Stride drive", 13 * k, BLUE))
         elif not s.assist:
@@ -1772,7 +1809,7 @@ class Voyage(cosmos_menu.Pages):
             elif far < 9000:
                 x, y, ok = self.spot(f, p)
                 if ok:
-                    dl.add_circle_filled((x, y), 2 * k, hud.col(colour, 0.8))
+                    dl.add_circle_filled((x, y), (2 if m.host < 0 else 1.4) * k, hud.col(colour, 0.8))
         for p in sorted(u.spots(), key=lambda p: size(sc.rel(p.at))):
             q = flat(p.at)
             far = size(q)
@@ -1877,6 +1914,8 @@ class Voyage(cosmos_menu.Pages):
             return
         kind = "deck" if self.mode in ("deck", "aboard") else self.mode
         for n, label in NAMES[kind].items():
+            if n == "k" and not self.u.ship.drones:
+                continue
             if n == "i" and kind != "fly" and self.near is None and not (kind == "foot" and self.land.riding):
                 continue
             b = self.btn[n]

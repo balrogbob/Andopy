@@ -224,7 +224,7 @@ class Space:
     """The chart: the bodies, and what a metre is at each place."""
 
     def __init__(self, bodies=()):
-        self.bodies = list(bodies)
+        self.bodies, self._asked = list(bodies), (None, None)
         for b in self.bodies:  # none reaches into another's growing
             gaps = [size(sub(b.at, o.at)) - b.small - o.small for o in self.bodies if o is not b]
             if gaps:
@@ -232,12 +232,17 @@ class Space:
 
     def near(self, at):
         """(the nearest body, the way up, the height), or (None, up, a very long way)."""
-        best = None, (0.0, 1.0, 0.0), 1e18
+        if at is self._asked[0]:  # (your own place is asked for over and over)
+            return self._asked[1]
+        best, low = None, 1e18
         for b in self.bodies:
-            n, h = b.up(at)
-            if h < best[2]:
-                best = b, n, h
-        return best
+            h = math.dist(at, b.at) - b.small
+            if h < low:
+                best, low = b, h
+        got = (best, *best.up(at)) if best is not None else (None, (0.0, 1.0, 0.0), 1e18)
+        if type(at) is tuple:
+            self._asked = at, got
+        return got
 
     def move(self, at, way):
         """The place `way` (true metres, the chart's axes) from another."""
@@ -332,6 +337,23 @@ CLASSES = {
     "dreadnought": dict(size="XXL", mass=3.1e6, long=2400, push=(3.4, 2, 1.8), agile=0.016, turn=0.032, fast=95,
                         boost=1.2, stride=1.6e6, lands=False, hull=640000, shield=320000),
 }
+DRONES = {  # what ships carry (procibattle.drones): the same words
+    "cargo drone": dict(size="S", mass=1.5, long=5, push=(60, 44, 40), agile=6.0, turn=2.6, fast=330, boost=1.7,
+                        stride=2.0e5, lands=False, hull=90, shield=40),
+    "combat drone": dict(size="S", mass=1.6, long=6, push=(74, 50, 46), agile=6.5, turn=2.8, fast=430, boost=1.9,
+                         stride=2.0e5, lands=False, hull=130, shield=70),
+    "freight drone": dict(size="S", mass=9, long=11, push=(36, 28, 24), agile=3.0, turn=1.6, fast=260, boost=1.4,
+                          stride=2.0e5, lands=False, hull=180, shield=60),
+    "construction drone": dict(size="S", mass=4, long=8, push=(44, 34, 32), agile=4.0, turn=2.0, fast=260, boost=1.4,
+                               stride=2.0e5, lands=False, hull=160, shield=60)
+}
+
+
+def spec_of(kind):
+    """What a class of ship, or a drone, is like."""
+    return CLASSES.get(kind) or DRONES[kind]
+
+
 SPOOL = 3.0  # seconds before the stride drive carries
 LEAN = 2.6  # it goes no faster than would take this many seconds to the nearest ground
 LOW = 700.0  # nor lower than this over ground that's known (Ship.below)
@@ -345,7 +367,7 @@ class Ship:
 
     def __init__(self, kind, space, at=(0.0, 0.0, 0.0), vel=(0.0, 0.0, 0.0), ahead=None, up=None, **changes):
         self.kind, self.space, self.at, self.vel = kind, space, tuple(map(float, at)), tuple(map(float, vel))
-        self.spec = dict(CLASSES[kind], **changes)
+        self.spec = dict(spec_of(kind), **changes)
         b, n, _ = space.near(self.at)
         self.q = facing(ahead or ((0.0, 0.0, 1.0) if abs(n[2]) < 0.9 else (1.0, 0.0, 0.0)), up or n)
         self.spin = (0.0, 0.0, 0.0)

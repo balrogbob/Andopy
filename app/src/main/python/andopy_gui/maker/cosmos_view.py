@@ -24,7 +24,7 @@ from andopy_gui.maker.cosmos_art import frame, matrix, turn_y
 from procibattle import deepspace as ds
 from procibattle import outland, skirmish, space
 from procibattle.hifi.geo import place, pointing
-from procibattle.deepspace import CLASSES
+from procibattle.deepspace import CLASSES, spec_of
 from procibattle.universe import FACTIONS, STAR_COLOURS
 
 add, sub, mul, dot, cross, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.cross, ds.unit, ds.size
@@ -134,6 +134,7 @@ class Picture:
         self.system, self.sky, self.sky_key = None, None, None
         self.planets, self.balls, self.lands = {}, {}, {}
         self.time, self.flash, self.look, self.pv, self.on = 0.0, [], None, None, None
+        self.zaps = []
         self.wrecks, self.quiet, self.grown = [], {}, {}
         self.dust = np.random.default_rng(3).uniform(-1, 1, (260, 3))
         self.drift = np.zeros(3)
@@ -219,6 +220,9 @@ class Picture:
         for q in self.flash:
             q[3] -= dt
         self.flash = [q for q in self.flash if q[3] > 0]
+        for q in self.zaps:
+            q[3] -= dt
+        self.zaps = [q for q in self.zaps if q[3] > 0]
         self.store.step()
 
     def much(self, long, far):
@@ -343,7 +347,7 @@ class Picture:
     # ------------------------------------------------------------------ out in the open
     def ship_at(self, kind, style, seed, M, far, power=0.0, gear=False, aim=None, burn=None, glow=True, own=False):
         """Puts a ship in the picture: its matrix, how far off it is, and how hard it's pushing (0 to 1)."""
-        spec = CLASSES[kind]
+        spec = spec_of(kind)
         if far > spec["long"] * 1600:
             return None
         m = self.store.ship(kind, style, seed, 1.0 if own else self.much(spec["long"], far))
@@ -531,6 +535,15 @@ class Picture:
                 self.outs.append((m.things["body"], matrix(q, p, 1.6)))
             if self.time % 1.2 < 0.25:
                 self.glow.dot(p, 5.0, (0.9, 0.6, 0.2))
+        for k in sc.hulks:  # what's left of ships
+            p = sub(sc.rel(k.at), E)
+            n = len(self.outs)
+            a = k.seed + self.time * (0.10 if k.long < 60 else 0.02)
+            self.ship_at(k.kind, k.style, k.seed, matrix(ds.qabout(unit((0.7, 0.4, 0.5 + k.seed % 3)), a), p), size(p),
+                         glow=False)
+            self._char(n)
+            if k.time > 860 and random.random() < 0.3:
+                self.sparks.one(add(p, E), k.vel, (1.0, 0.5, 0.15), k.long * 0.02 + 0.3, 1.5, 1.0)
         for k in sc.finds:
             p = sub(sc.rel(k.at), E)
             far = size(p)
@@ -541,14 +554,18 @@ class Picture:
                 n = len(self.outs)
                 self.ship_at(kind, ("league", "patched", "aumbrel")[k.seed % 3], k.seed,
                              matrix(ds.qabout(unit((0.4, 1.0, 0.3)), self.time * 0.02 + k.seed), p), far, glow=False)
-                self.outs[n:] = [(*t[:2], dict(t[2] if len(t) > 2 else {}, paint=(0.24, 0.21, 0.20)))
-                                 for t in self.outs[n:]]
+                self._char(n)
             else:
                 m = self.store.afield("probe")
                 if m is not None:
                     self.outs.append((m.things["body"], matrix(ds.qabout((0.0, 1.0, 0.0), self.time * 0.2), p, 3.0)))
                 if self.time % 2.0 < 0.3:
                     self.glow.dot(p, 12.0, (1.0, 0.4, 0.25))
+
+    def _char(self, n):
+        """What's been put in the picture since is burnt out."""
+        self.outs[n:] = [(*t[:2], dict(t[2] if len(t) > 2 else {}, paint=(0.24, 0.21, 0.20), lit=0.0))
+                         for t in self.outs[n:]]
 
     def _motes(self, sc):
         """Dust going by, so that you see that you're moving."""
@@ -581,6 +598,13 @@ class Picture:
         if game.mode in ("fly", "aboard") and not sc.docked:
             for s in sc.shots:
                 p = sub(s.at, E)
+                if s.mine:
+                    m = self.store.afield("probe")
+                    if m is not None and size(p) < 4000:
+                        self.outs.append((m.things["body"], matrix(ds.qabout((0.3, 1.0, 0.0), self.time * 0.7), p, 1.4)))
+                    if self.time % 0.8 < 0.2:
+                        self.glow.dot(p, 5.0 + size(p) * 0.004, (1.4, 0.15, 0.08))
+                    continue
                 if s.aim >= 0:
                     w = unit(s.vel)
                     m = self.store.afield("missile")
@@ -597,6 +621,16 @@ class Picture:
                 n = 14.0 + 26.0 * s.big
                 self.glow.streak(p, add(p, w, n), 0.35 + 0.8 * s.big, mul(c, 1.3))
                 self.glow.streak(p, add(p, w, n), 0.12 + 0.3 * s.big, (1.2, 1.2, 1.2))
+            for a, b, side, t in self.zaps:  # the drones' little turrets
+                c, a, b = FIRE.get(side, FIRE["league"]), sub(a, E), sub(b, E)
+                self.glow.streak(a, b, 0.35, mul(c, 14.0 * t))
+                self.glow.streak(a, b, 0.10, (18.0 * t, ) * 3)
+            for m in sc.movers.values():  # and what they cut and weld with
+                if m.beam is not None and size(m.last) < 5000:
+                    a, b = sub(sc.rel(m.ship.at), E), sub(m.beam, E)
+                    b = add(b, ((m.seed % 7 - 3) * 0.5, math.sin(self.time * 3 + m.seed) * 2.0, (m.seed % 5 - 2) * 0.6))
+                    self.glow.streak(a, b, 0.14, (1.2, 0.8, 0.35))
+                    self.glow.dot(b, 2.2 + 1.4 * math.sin(self.time * 60 + m.id), (1.4, 1.1, 0.7))
             if game.beam:  # the mining beam: (from, to), from your ship
                 a, b = (sub(q, E) for q in game.beam)
                 self.glow.streak(a, b, 0.5, (0.4, 1.0, 0.7))
@@ -620,6 +654,9 @@ class Picture:
         c = (0.9, 0.75, 0.55) if rock else (0.7, 0.85, 1.0)
         self.sparks.burst(p, 7, 60.0, c, 0.5 + big * 0.4, 0.45)
         self.flash.append([p, 4.0 + 6 * big, c, 0.12, 0.12])
+
+    def zap(self, a, b, side):
+        self.zaps.append([a, b, side, 0.09])
 
     def muzzle(self, p, big, side):
         self.flash.append([p, 2.0 + 5.0 * big, FIRE.get(side, FIRE["league"]), 0.07, 0.07])

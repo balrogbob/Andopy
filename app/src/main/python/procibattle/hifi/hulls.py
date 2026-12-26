@@ -1,5 +1,5 @@
-"""Ships in high detail: the 17 classes of procibattle.deepspace, from interceptors to dreadnoughts, in six ways of
-building, each made afresh from a number.
+"""Ships in high detail: the 17 classes of procibattle.deepspace, from interceptors to dreadnoughts, and the DRONES they
+carry, in six ways of building, each made afresh from a number.
 
     ship = hulls.make("corvette", style="league", seed=3)          # detail=1.0 near, 0.5, 0.2 from far off
     ship.body                      # a geo.Solid: the hull and all that's fixed to it, its middle at (0, 0, 0)
@@ -46,6 +46,7 @@ STYLES = {
                     stuff="paint", plates=0.95, high=1.6, bits=1.0, windows=True, wings="swept"),
 }
 KINDS = list(deepspace.CLASSES)
+DRONES = list(deepspace.DRONES)
 
 
 @dataclass
@@ -63,7 +64,7 @@ class Ship:
 
     def __init__(self, kind, style, seed, detail):
         self.kind, self.style, self.seed, self.detail = kind, style, seed, detail
-        self.long = float(deepspace.CLASSES[kind]["long"])
+        self.long = float(deepspace.spec_of(kind)["long"])
         self.look = STYLES[style]
         self.body, self.parts = Solid(), {}
         self.engines, self.guns, self.turrets, self.docks, self.bays, self.lights = [], [], [], [], [], []
@@ -1070,16 +1071,107 @@ def _hauler(s, cell):
 _made = {}
 
 
+def _drone(s):
+    """The small things ships send out: nobody sits in them."""
+    L, k, b, t = s.long, s.kind.split()[0], s.body, s.of
+    cell = L * 0.11
+    s.macro = 0.0
+    fat = {"cargo": 0.13, "combat": 0.10, "freight": 0.10, "construction": 0.13}[k]
+    ends = {"cargo": (-0.34, 0.22), "combat": (-0.40, 0.42), "freight": (-0.46, 0.46), "construction": (-0.40, 0.24)}[k]
+    a, z = ends
+    f = s.loft([(a, fat * 0.75, fat * 0.7, fat * 0.7), (a + 0.05, fat, fat * 0.95, fat * 0.9),
+                (z - 0.12, fat, fat * 0.95, fat * 0.9), (z, fat * 0.55, fat * 0.55, fat * 0.5)])
+    s.clad(f, cell, stripe=(0.55, 0.64))
+    y = -fat * L
+    # its one eye, and a lamp by it
+    r = fat * L * 0.42
+    eye = (0.0, 0.0, z * L)
+    b.lathe([(r * 1.25, -r * 0.5), (r * 1.3, r * 0.1), (r, r * 0.22)], t("dark", "metal"), 28, place(eye, pitch=90))
+    b.ball(r, ("lit", s.look["glow"], 1.4), (0.0, 0.0, z * L - r * 0.45), 14, 24)
+    s.light((0.0, fat * L * 1.1, (a + 0.10) * L), s.look["glow"], 1.1, r=0.10)
+    s.light((fat * L * 0.9, 0.0, z * L * 0.8), (1.0, 0.75, 0.3), 0.0, both=True, r=0.08)
+    s.masts([(fat * L * 0.4, fat * L * 0.9, a * L * 0.5)], L * 0.12)
+
+    def arm(p, q, w, thick):
+        b.tube([p, q], thick, t("metal"), 12)
+        b.tube([q, w], thick * 0.8, t("second", "paint"), 12)
+        for c, e in ((p, 1.7), (q, 1.6), (w, 1.4)):
+            b.ball(thick * e, t("mark"), c, 10, 16)
+
+    if k == "cargo":
+        s.nozzle((fat * L * 1.25, 0.0, a * L * 0.75), L * 0.055)
+        for x in (-1, 1):  # what holds the engines on
+            b.box((fat * L * 0.7, L * 0.05, L * 0.16), t("second"), L * 0.01, (x * fat * L * 1.05, 0.0, a * L * 0.55))
+            # the gripper: three fingers a side
+            for h in (-0.05, 0.05):
+                arm((x * fat * L * 0.7, y * 0.6 + h * L, z * L * 0.8), (x * L * 0.20, y * 0.5 + h * L, z * L + L * 0.10),
+                    (x * L * 0.07, y * 0.5 + h * L, z * L + L * 0.25), L * 0.012)
+        b.box((fat * L * 1.5, L * 0.03, L * 0.34), t("dark", "grille"), L * 0.006, (0.0, y * 1.08, -L * 0.06))
+        s.gun((fat * L * 0.55, fat * L * 0.95, z * L * 0.5), L * 0.26, L * 0.014)
+    elif k == "combat":
+        s.nozzle((fat * L * 0.0, 0.0, a * L), L * 0.075, both=False)
+        s.wing((fat * L * 0.8, 0.0, -L * 0.12), (L * 0.33, L * 0.05, -L * 0.26), (L * 0.30, L * 0.12), L * 0.022)
+        s.wing((fat * L * 0.5, fat * L * 0.6, -L * 0.24), (L * 0.13, L * 0.24, -L * 0.36), (L * 0.16, L * 0.07), L * 0.016)
+        for x in (-1, 1):
+            s.gun((x * fat * L * 1.25, -L * 0.02, L * 0.14), L * 0.46, L * 0.018)
+        p = (0.0, y * 1.05, L * 0.06)  # the little turret, under it
+        b.lathe([(L * 0.062, -L * 0.012), (L * 0.066, 0.0), (L * 0.05, L * 0.012)], t("dark", "metal"), 28, place(p))
+        b.ball(L * 0.045, t("metal"), (0.0, y * 1.05 - L * 0.02, L * 0.06), 16, 24)
+        q = np.array([0.0, y * 1.05 - L * 0.03, L * 0.06])
+        b.tube([q, q + (0.0, -L * 0.03, L * 0.09)], L * 0.012, t("dark", "metal"), 12)
+        b.ball(L * 0.011, ("lit", (1.0, 0.35, 0.25), 2.0), tuple(q + (0.0, -L * 0.031, L * 0.094)), 8, 12)
+    elif k == "freight":
+        w, h = L * 0.17, L * 0.15
+        for i in range(3):  # what it carries, in three boxes under it
+            c = (0.0, y - h * 0.62, (i - 1) * L * 0.245)
+            b.box((w * 2, h, L * 0.225), t("main" if i % 2 else "second", "paint"), L * 0.008, c)
+            b.boxes([(x * w * 0.98, c[1], c[2] + e * L * 0.075) for x in (-1, 1) for e in (-1, 0, 1)],
+                    [(L * 0.012, h * 0.92, L * 0.02)] * 6, t("mark"), L * 0.002)
+        for x in (-1, 1):
+            b.tube([(x * w * 0.8, y * 0.6, -L * 0.40), (x * w * 0.8, y * 0.6, L * 0.40)], L * 0.012, t("metal"), 12)
+            for e in (-0.37, -0.12, 0.12, 0.37):
+                b.tube([(x * w * 0.8, y * 0.6, e * L), (x * w * 0.8, y - h * 0.2, e * L)], L * 0.009, t("metal"), 8)
+        s.nozzle((fat * L * 1.35, fat * L * 0.35, a * L * 0.92), L * 0.045)
+        for x in (-1, 1):
+            b.box((fat * L * 0.8, L * 0.035, L * 0.12), t("second"), L * 0.008,
+                  (x * fat * L * 1.1, fat * L * 0.35, a * L * 0.72))
+    else:
+        s.nozzle((fat * L * 1.2, fat * L * 0.3, a * L * 0.72), L * 0.05)
+        for x in (-1, 1):
+            b.box((fat * L * 0.7, L * 0.05, L * 0.16), t("second"), L * 0.01,
+                  (x * fat * L * 1.05, fat * L * 0.3, a * L * 0.5))
+            arm((x * fat * L * 0.9, y * 0.4, L * 0.10), (x * L * 0.26, y * 0.2 + L * 0.06, L * 0.30),
+                (x * L * 0.10, y * 0.9, L * 0.44), L * 0.016)
+            tip = np.array([x * L * 0.10, y * 0.9, L * 0.44])
+            if x > 0:  # a torch in one hand, a claw in the other
+                b.tube([tip, tip + (0.0, 0.0, L * 0.07)], L * 0.010, t("dark", "metal"), 10)
+                b.ball(L * 0.010, ("lit", (1.0, 0.8, 0.45), 3.0), tuple(tip + (0.0, 0.0, L * 0.074)), 8, 12)
+            else:
+                for e in (-1, 1):
+                    b.tube([tip, tip + (e * L * 0.025, 0.0, L * 0.03), tip + (e * L * 0.008, 0.0, L * 0.065)],
+                           L * 0.007, t("metal"), 8)
+        # a reel of plate and a tank, on its back
+        b.lathe([(0, -L * 0.07), (L * 0.075, -L * 0.07), (L * 0.075, -L * 0.055), (L * 0.05, -L * 0.055),
+                 (L * 0.05, L * 0.055), (L * 0.075, L * 0.055), (L * 0.075, L * 0.07), (0, L * 0.07)], t("mark"), 28,
+                place((0.0, fat * L * 1.15, -L * 0.02), roll=90))
+        s.pod((0.0, fat * L * 1.05, -L * 0.24), L * 0.2, L * 0.045)
+    s.foot = float(min(p[0][:, 1].min() for p in b.parts))
+
+
 def make(kind, style="league", seed=0, detail=1.0):
     """A Ship (see the module doc); the same one each time for the same words."""
-    if kind not in KINDS:
-        raise ValueError(f"unknown class {kind!r}: use one of {KINDS}")
+    if kind not in KINDS and kind not in DRONES:
+        raise ValueError(f"unknown class {kind!r}: use one of {KINDS + DRONES}")
     if style not in STYLES:
         raise ValueError(f"unknown style {style!r}: use one of {list(STYLES)}")
     key = kind, style, seed, round(detail, 2)
     if key not in _made:
         s = Ship(kind, style, seed, detail)
-        size = deepspace.CLASSES[kind]["size"]
+        size = deepspace.spec_of(kind)["size"]
+        if kind in DRONES:
+            _drone(s)
+            _made[key] = s
+            return s
         FORMS.get(style, _small if size == "S" else _medium if size == "M" else _large)(s)
         if style == "patched":
             s.lash()
