@@ -472,7 +472,7 @@ class Picture:
         far = size(q)
         wide = 2 * skirmish.GATE if p.kind == "gate" else {
             "outpost": 260, "refinery": 700, "port": 900, "yard": 1400, "citadel": 2200, "factory": 1000
-        }[p.kind]
+        }[p.was or p.kind]
         if far > 3.5e6 or self.much(wide, far) < 0.002:
             return
         M = matrix(sc.turned(p), q)
@@ -493,6 +493,8 @@ class Picture:
                                      mul((0.22, 0.42, 0.75), 0.35 + 0.25 * math.sin(self.time * 2 + i)))
             return
         style = p.looks
+        if p.was:
+            return self._unfinished(sc, p, M, q, far, wide)
         near = game.mode == "deck" and game.house is None and game.u.you.place == p.id or \
             sc.docked == p.id or far < wide * 6 and sc.asked == p.id
         m = self.store.station(p.kind, style, p.seed, 1.0 if near else self.much(wide, far))
@@ -517,6 +519,33 @@ class Picture:
                     for x in (-w, w):
                         self.glow.dot((M @ np.array([x, -s["bay"][1] * 0.42, z, 1.0]))[:3], 3.5,
                                       mul((0.35, 1.0, 0.55), k))
+
+    def _unfinished(self, sc, p, M, q, far, wide):
+        """A station that's being built, or what's left of one."""
+        site = p.kind == "site"
+        stage = min(4, int(p.built * 5))
+        m = self.store.get(("site", p.was, p.looks, p.seed % 3, stage) if site else
+                           ("ruin", p.was, p.looks, p.seed % 3), 4.0)
+        if m is None and site:  # (till the next stage is made, the last one)
+            m = next((e for i in range(4, -1, -1)
+                      if (e := self.store.models.get(("site", p.was, p.looks, p.seed % 3, i))) is not None), None)
+        if m is not None and "body" in m.things:
+            self.outs.append((m.things["body"], M, {"macro": wide / 40.0}))
+        if far > 25000:
+            return
+        r = wide * 0.22
+        if site and (sc.building == "on" or sc.u.ship.builds != p.id and int(self.time) % 7 < 5):  # welders
+            for i in range(5):
+                a = (int(self.time * 0.7 + i * 0.37) * 7 + i * 13) % 97
+                at = (math.sin(a * 1.7) * r, math.cos(a * 2.3) * r, math.sin(a * 0.9) * r)
+                w = tuple((M @ np.array([*at, 1.0]))[:3])
+                if random.random() < 0.6:
+                    self.glow.dot(w, wide * 0.012 + 2.0, mul((0.7, 0.85, 1.3), random.uniform(0.4, 1.4)))
+                if random.random() < 0.10:
+                    self.sparks.burst(add(w, self.E), 5, 25.0, (1.0, 0.75, 0.4), 0.8, 0.9)
+        elif not site and random.random() < 0.05:
+            w = [random.gauss(0, r) for _ in range(3)]
+            self.sparks.one(add(add(q, w), self.E), (0.0, 0.0, 0.0), (0.9, 0.4, 0.12), wide * 0.006 + 1.0, 1.6, 1.0)
 
     def rock(self, seed, colour, vein, far, wide):
         d = 1.0 if self.much(wide, far) > 0.12 else 0.3
@@ -626,7 +655,8 @@ class Picture:
                 if s.mine:
                     m = self.store.afield("probe")
                     if m is not None and size(p) < 4000:
-                        self.outs.append((m.things["body"], matrix(ds.qabout((0.3, 1.0, 0.0), self.time * 0.7), p, 1.4)))
+                        q = ds.qabout((0.3, 1.0, 0.0), self.time * 0.7)
+                        self.outs.append((m.things["body"], matrix(q, p, 1.4)))
                     if self.time % 0.8 < 0.2:
                         self.glow.dot(p, 5.0 + size(p) * 0.004, (1.4, 0.15, 0.08))
                     continue

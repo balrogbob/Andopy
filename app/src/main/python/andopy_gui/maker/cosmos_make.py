@@ -96,6 +96,10 @@ def build(key):
         if a[3] >= 1.0:
             s.inside()
         return s
+    if what == "ruin":  # (its kind, style and seed)
+        return stations.ruin(*a)
+    if what == "site":  # (and how far on it is: 0 to 4)
+        return stations.site(*a)
     if what == "house":
         b = habitat.make(*a)
         b.inside()

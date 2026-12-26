@@ -524,3 +524,79 @@ def make(kind="port", style="league", seed=0, detail=1.0):
     if key not in _made:
         _made[key] = _build(Station(kind, style, seed, detail))
     return _made[key]
+
+
+def part(s, left, seed=0, grow=False):
+    """What there is of a station that's being built (grow: from the middle outwards) or has been shot to pieces: a
+    Solid. left: how much of it, 0 to 1. Its plates have an inside, and girders show where they're missing."""
+    out, L, rng = Solid(), s.long, rng_for("hifi-part", s.kind, s.style, seed)
+    parts = s.body.parts
+    pts = np.concatenate([p[0] for p in parts])
+    lo, hi = pts.min(0), pts.max(0)
+    cell = L * (0.035 if grow else 0.07)
+    big = max(hi - lo)
+
+    def high(c):
+        k = np.floor(c / cell).astype(np.int64)
+        h = (k[:, 0] * 73856093 ^ k[:, 1] * 19349663 ^ k[:, 2] * 83492791 ^ (seed + 1) * 2654435) & 0xffff
+        h = h / 65535.0
+        if grow:
+            far = np.linalg.norm(c - (lo + hi) / 2, axis=1) / (big * 0.55)
+            return far + 0.25 * (h - 0.5)
+        w = np.sin(c[:, 0] / big * 13 + seed) + np.sin(c[:, 1] / big * 17 + seed * 2) + np.sin(c[:, 2] / big * 15 + 1)
+        return (w / 6 + 0.5) * 0.7 + h * 0.3
+
+    level = left**0.6 * 1.12
+    if not grow:
+        level = np.quantile(np.concatenate([high(p[0][::7]) for p in parts if len(p[5])]), left)
+
+    base = 0
+    for pos, nor, uv, col, mat, idx in parts:
+        i = idx - base
+        base += len(pos)
+        if not len(i):
+            continue
+        i = i[high(pos[i].mean(1)) < level]
+        if not len(i):
+            continue
+        used, i = np.unique(i, return_inverse=True)
+        i = i.reshape(-1, 3)
+        c, m = col[used].copy(), mat[used].copy()
+        if grow:
+            c[:, :3] = c[:, :3] * 0.6 + 0.4 * np.array([0.44, 0.40, 0.33])  # (primer)
+        else:
+            c[:, :3] *= 0.42
+        m[:, 1] = 0.0  # nobody's lit anything
+        out.parts.append((pos[used], nor[used], uv[used], c, m, i + out.n))
+        out.n += len(used)
+        c = c.copy()
+        c[:, :3] = 0.05
+        out.parts.append((pos[used] - nor[used] * 0.4, -nor[used], uv[used], c, m, i[:, ::-1] + out.n))
+        out.n += len(used)
+    # girders: a lattice inside the hull that was, or will be
+    n, look = 13, ("metal", (0.40, 0.36, 0.30) if grow else (0.12, 0.11, 0.10))
+    gap = big * 0.92 / (n - 1)
+    mid, r = (lo + hi) / 2, L * 0.0016
+    g = np.stack(np.meshgrid(*[np.arange(n)] * 3, indexing="ij"), -1).reshape(-1, 3)
+    at = mid + (g - (n - 1) / 2) * gap
+    near = np.zeros(len(at), bool)
+    for f in s.lofts:
+        near |= f.holds(at, gap * 0.45)
+    ok = {tuple(k) for k, e in zip(g, near) if e}
+    for k in sorted(ok):
+        for d in ((1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0), (0, 1, 1)):
+            j = tuple(np.add(k, d))
+            if j in ok and rng.random() < (0.8 if grow else 0.5):
+                p, q = (mid + (np.array(e) - (n - 1) / 2) * gap for e in (k, j))
+                out.tube([p, q], r * (1.0 if sum(d) == 1 else 0.6), look, 6)
+    return out
+
+
+def ruin(kind, style="league", seed=0, detail=0.5):
+    """A station that's been destroyed: a Solid."""
+    return part(make(kind, style, seed, detail), 0.55, seed)
+
+
+def site(kind, style="league", seed=0, stage=1, detail=0.5):
+    """A station that's being built, at stage 0 to 4: a Solid."""
+    return part(make(kind, style, seed, detail), (0.02, 0.16, 0.34, 0.56, 0.80)[stage], seed, True)

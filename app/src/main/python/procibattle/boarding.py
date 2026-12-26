@@ -65,7 +65,7 @@ class Raids:
     """For Scene."""
 
     def _start_raids(self):
-        self.raid, self.low = None, False
+        self.raid, self.low, self.building = None, False, ""
 
     # ------------------------------------------------------------------ stations to fight
     def besiege(self, p):

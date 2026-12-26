@@ -10015,7 +10015,7 @@ def _saltstar(name):
 
 def test_saltstar_in_space():
     """Saltstar Meridian: out of the harbour, its pages, a fight, rock cut, a gate gone through, about the ship."""
-    from procibattle import crew, deepspace as ds, universe
+    from procibattle import crew, deepspace as ds, founding, universe
     seen, held = {}, {}
 
     def nose(s, way):
@@ -10127,6 +10127,32 @@ def test_saltstar_in_space():
         seen["taken"] = u.you.ships[-1].kind, u.you.ships[-1] is not c
         u.you.ships.pop()
         c.crew = [h for h in c.crew if h.job != "marine"]
+        was, owner, u.system.owner = c.kind, u.system.owner, ""
+        c.kind, c.cargo, at = "constructor", {**founding.needs("outpost"), "energy": 200.0}, sc.ship.at
+        sc.new_ship()
+        sc.ship.at = ds.add(at, sc.ship.n, 90000.0)
+        sc.ship.sense()
+        game.open("Build")
+        yield
+        yield "build"
+        site = game.found("outpost")
+        seen["site"] = site.kind, site.was, sc.may_build("port")[:8]
+        for _ in range(3000):
+            sc.step(0.05)
+            if site.dock:
+                break
+            if _ == 1500:
+                yield
+                yield "site"
+        game.frame_begin(1 / 30)
+        seen["open"] = site.kind, site.owner, "found" in game.done if hasattr(game, "done") else True
+        c.cargo = {"construction": 200.0, "manufacture": 200.0}
+        seen["made"] = sc.make(c, "fighter").order, sc.make(c, "cargo drone"), sc.make(c, "frigate")
+        u.you.ships.pop()
+        u.ruin(site)
+        yield
+        c.kind, c.cargo, c.drones, c.flights, u.system.owner = was, {}, {}, {}, owner
+        sc.ship.at = at
         sc.new_ship()
         s = sc.ship
         sc.ambush(["interceptor"], 700.0)
@@ -10196,6 +10222,9 @@ def test_saltstar_in_space():
     check("saltstar: out in a suit, and back", seen["suit"] == (True, True) and seen["back"] == (True, False),
           (seen["suit"], seen["back"]))
     check("saltstar: an empty ship claimed", seen["claimed"] == (1, True), seen["claimed"])
+    check("saltstar: a station of your own", seen["site"] == ("site", "outpost", "Too near")
+          and seen["open"][:2] == ("outpost", "you"), (seen["site"], seen["open"]))
+    check("saltstar: ships built aboard", seen["made"] == ("follow", True, None), seen["made"])
     check("saltstar: marines take a frigate", seen["pods"] == ("", None, 4) and seen["taken"] == ("frigate", True),
           (seen["pods"], seen["taken"]))
     check("saltstar: trade by drone", seen["afar"], seen)
@@ -10205,7 +10234,8 @@ def test_saltstar_in_space():
     check("saltstar: rock's cut", sum(seen["dug"].values()) > 0.2, seen["dug"])
     check("saltstar: through the gate by itself", seen["through"][0], seen["through"])
     check("saltstar: about the ship", seen["aboard"] == ("aboard", 0.0), seen["aboard"])
-    for name in ("title", "docked", "trade", "drones", "crew", "fleet", "suit", "raid", "map", "pack", "fight", "rock", "beyond", "aboard"):
+    for name in ("title", "docked", "trade", "drones", "crew", "fleet", "suit", "raid", "build", "site", "map",
+                  "pack", "fight", "rock", "beyond", "aboard"):
         a = pngio.read_png(_saltstar(name))[:, :, :3].astype(float)
         check(f"saltstar: {name} drawn", a.std() > 6.0, a.std())
 

@@ -8,12 +8,13 @@ from procibattle import deepspace as ds
 from procibattle import crew as C
 from procibattle import drones as D
 from procibattle import fleets as FL
+from procibattle import founding as F
 from procibattle import outland as O
-from procibattle.universe import DRONES, FACTIONS, FITTINGS, GOODS, TOP, WORKS, work_name
+from procibattle.universe import DRONES, FACTIONS, FITTINGS, GOODS, SHIPS, TOP, WORKS, build_cost, work_name
 
 ORDERS = {
     "stay": "Wait in harbour", "follow": "Come along", "trade": "Trade", "mine": "Mine", "patrol": "Patrol",
-    "scout": "Scout", "explore": "Explore"
+    "scout": "Scout", "explore": "Explore", "build": "Build"
 }
 ANSWERS = {
     "follow": "Falling in", "hold": "Holding here", "dock": "Going in", "attack": "Going for your target",
@@ -23,13 +24,27 @@ ANSWERS = {
 }
 KINDS = {
     "outpost": "Outpost", "refinery": "Refinery", "port": "Port", "yard": "Shipyard", "citadel": "Citadel",
-    "factory": "Factory", "town": "Town", "gate": "Gate", "belt": "Asteroids"
+    "factory": "Factory", "town": "Town", "gate": "Gate", "belt": "Asteroids",
+    "site": "Being built", "ruin": "Ruin"
+}
+LARGE = {  # what a station's for, for whoever's building one
+    "outpost": "Purifies, smelts or gathers sunlight. A roof over your head",
+    "refinery": "Ore into metal, gas into fuel", "factory": "Makes up to four goods, of your choosing",
+    "port": "Trade, people looking for work, and mercenaries", "yard": "Builds and sells every class of ship",
+    "citadel": "Holds a system: heavy guns and thick walls"
 }
 WIDE, BOTH = imgui.TableColumnFlags_.width_stretch, imgui.TableFlags_.row_bg | imgui.TableFlags_.borders_inner_v
 
 
 def credits(n):
     return f"{n:,.0f}".replace(",", " ")
+
+
+def kind_of(p):
+    """What a place is, in words."""
+    if p.kind == "site":
+        return f"{KINDS[p.was]}, being built, {p.built * 100:.0f}%"
+    return f"Ruins of a {KINDS[p.was].lower()}" if p.kind == "ruin" else KINDS[p.kind]
 
 
 def big(text, colour=(1.0, 0.85, 0.5, 1.0)):
@@ -46,6 +61,7 @@ class Pages:
 
     giver = at_bench = None
     amount, picked, whole = 10, None, False
+    makes = ["construction", "manufacture", "energy"]
 
     def open(self, tab=None):
         self.state, self.tab = "menu", tab
@@ -97,6 +113,8 @@ class Pages:
         pages.append(("Crew", self.page_crew))
         if any(c.bays for c in u.you.ships):
             pages.append(("Drones", self.page_drones))
+        if self._builders():
+            pages.append(("Build", self.page_build))
         pages += [("Fleet", self.page_fleet), ("Map", self.page_map), ("Pack", self.page_pack), ("Log", self.page_log),
                   ("Options", self.page_options)]
         if imgui.begin_tab_bar("cosmos"):
@@ -595,11 +613,139 @@ class Pages:
             imgui.separator()
             imgui.pop_id()
 
+    # ------------------------------------------------------------------ building
+    def _builders(self):
+        """Your ships that can build something, those that are here."""
+        u = self.u
+        here = [c for c in u.you.ships if c is u.ship or c.system == u.you.system and
+                (c.order == "follow" or c.place and c.place == u.you.place)]
+        return [c for c in here if u.can_make(c) and not c.hired and not c.agent]
+
+    def page_build(self, f):
+        u, sc = self.u, self.sc
+        flying = not self.parked and self.mode in ("fly", "aboard")
+        c = sc.builder() if flying else None
+        for p in [p for p in u.places.values() if p.kind == "site" and p.owner == "you"]:
+            who = next((o for o in u.you.ships if o.builds == p.id), None)
+            big(f"{p.name}, {u.systems[p.system].name}: {p.built * 100:.0f}%")
+            imgui.progress_bar(p.built, (-1, 6), "")
+            if who is None:
+                imgui.text_disabled("Nobody's working on it. A construction ship can go on with it.")
+            else:
+                a = u.agents.get(who.agent)
+                lack = u.lacks(p, a.cargo if a is not None else who.cargo)
+                imgui.text_disabled(f"The {who.name} is at it. " + (
+                    "Still to come: " + ", ".join(f"{math.ceil(n)} t {GOODS[g][0].lower()}" for g, n in lack.items())
+                    if lack else "She has all it takes."))
+        if c is not None:
+            self._stations_to_build(c)
+        for o in self._builders():
+            self._makes(o)
+
+    def _stations_to_build(self, c):
+        sc = self.sc
+        p = sc.ruin_near()
+        if p is not None:
+            words = "Build up the ruins of" if p.kind == "ruin" else "Go on with"
+            if imgui.button(f"{words} {p.name}"):
+                self.rebuild(p)
+        big(f"Stations, by the {c.name}")
+        why = sc.may_build()
+        imgui.text_disabled(why or "It's begun ahead of you, and takes a while. Keep near, with supplies in the hold.")
+        for kind, need in F.PLANS.items():
+            imgui.push_id("found" + kind)
+            off(not why and not sc.may_build(kind))
+            if imgui.small_button(f"Build a {KINDS[kind].lower()}" if kind != "outpost" else "Build an outpost"):
+                self.found(kind)
+            imgui.end_disabled()
+            imgui.same_line()
+            imgui.text_disabled(f"{LARGE[kind]}. {need[3] / 60:.0f} minutes")
+            self._needed(F.needs(kind), c)
+            if kind == "factory":
+                self._lines()
+            imgui.pop_id()
+
+    def _lines(self):
+        """What a factory's to make."""
+        lines = [k[5:] for k in WORKS if k.startswith("line_")]
+        wide, x = imgui.get_content_region_avail()[0], 0.0
+        for g in lines:
+            name = GOODS[g][0]
+            w = imgui.calc_text_size(name)[0] + 46
+            if x and x + w < wide:
+                imgui.same_line()
+            else:
+                x = 0.0
+            x += w
+            off(g in self.makes or len(self.makes) < 4)
+            hit, on = imgui.checkbox(name, g in self.makes)
+            imgui.end_disabled()
+            if hit:
+                self.makes = [*self.makes, g] if on else [q for q in self.makes if q != g]
+
+    @staticmethod
+    def _needed(need, c):
+        """Tonnes a hold has, of what something takes."""
+        ok = all(c.cargo.get(g, 0) >= n - 1e-6 for g, n in need.items())
+        words = ", ".join(f"{GOODS[g][0].lower()} {c.cargo.get(g, 0):.0f}/{n:g} t" for g, n in need.items())
+        imgui.text_colored((0.6, 0.8, 0.65, 1.0) if ok else (1.0, 0.7, 0.4, 1.0), "    " + words)
+
+    def _makes(self, c):
+        u = self.u
+        imgui.push_id(f"makes{c.id}")
+        big(f"Built aboard the {c.name}, {c.kind}")
+        wait = u.wait_to_make(c)
+        if wait > 0:
+            imgui.text_disabled(f"Her workshop can put together another drone in {math.ceil(wait / 60)} minutes.")
+        for kind in u.can_make(c):
+            imgui.push_id(kind)
+            why = u.may_make(c, kind)
+            off(not why)
+            if imgui.small_button("Build"):
+                got = self.sc.make(c, kind)
+                if got:
+                    self.sound("build_complete", 0.4)
+                    self.note(f"A new {kind}" if got is True else f"The {got.name}, {kind}, is ready")
+                    self.did("made", u.you.tally.get("made", 0))
+            imgui.end_disabled()
+            imgui.same_line()
+            hold = DRONES[kind][0] if kind in DRONES else SHIPS[kind][0]
+            imgui.text(f"{kind.capitalize()}" + (f", holds {hold} t" if hold else "") +
+                       (f"   ({c.drones.get(kind, 0)} aboard)" if kind in DRONES else ""))
+            if why and not why.startswith("Short") and not wait:
+                imgui.same_line()
+                imgui.text_disabled(why)
+            self._needed(build_cost(kind), c)
+            imgui.pop_id()
+        imgui.pop_id()
+
+    def found(self, kind):
+        """Begins a station ahead."""
+        p = self.sc.build(kind, makes=self.makes if kind == "factory" else ())
+        if p is None:
+            self.sound("ui_error", 0.3)
+            return None
+        self.shut()
+        self.say(f"{p.name} is begun")
+        self.sound("arc_weld", 0.4)
+        return p
+
+    def rebuild(self, p):
+        if self.sc.rebuild(p):
+            self.shut()
+            self.say(f"Work on {p.name} begins")
+            self.sound("arc_weld", 0.4)
+        else:
+            self.sound("ui_error", 0.3)
+
     # ------------------------------------------------------------------ your other ships, and your works
     def page_fleet(self, f):
         u, sc = self.u, self.sc
         others = [c for c in u.you.ships if c is not u.ship]
         flying = not self.parked and self.mode in ("fly", "aboard")
+        if u.ship.builds and u.ship.builds in u.places:
+            p = u.places[u.ship.builds]
+            imgui.text(f"You're building {p.name}: {p.built * 100:.0f}%")
         if not others:
             big("Your other ships")
             imgui.text_disabled(
@@ -638,7 +784,7 @@ class Pages:
         if own:
             big("Your stations")
             for p in own:
-                imgui.text(f"{p.name}, {KINDS[p.kind].lower()}, {u.systems[p.system].name}. Hull {p.hull * 100:.0f}%")
+                imgui.text(f"{p.name}, {kind_of(p).lower()}, {u.systems[p.system].name}. Hull {p.hull * 100:.0f}%")
             imgui.text_disabled(f"Traders have paid you {credits(u.you.tally.get('dues', 0))} in dues. "
                                 "What's in their stores is yours.")
         big("Your works")
@@ -758,6 +904,8 @@ class Pages:
         first = True
         for what, words in ORDERS.items():
             if what in ("patrol", *FL.AWAY) and not pilot or c.hired and what in ("stay", "trade", "mine"):
+                continue
+            if what == "build" and not c.builds:
                 continue
             if not first:
                 imgui.same_line()
@@ -906,7 +1054,7 @@ class Pages:
             imgui.push_id("at" + p.id)
             name = f"Gate to {u.systems[p.to].name}" if p.kind == "gate" else p.name
             if imgui.selectable(
-                    f"{name}   {KINDS[p.kind]}" + (f", {FACTIONS[p.owner]['name']}" if p.owner else "") +
+                    f"{name}   {kind_of(p)}" + (f", {FACTIONS[p.owner]['name']}" if p.owner else "") +
                 (f", on {u.system.bodies[p.body]['name']}" if p.kind == "town" else ""),
                     self.picked == ("place", p.id)):
                 self.picked = "place", p.id
@@ -933,7 +1081,7 @@ class Pages:
                 go = "place", p.id
         elif t[0] == "place" and t[1] in u.places:
             p = u.places[t[1]]
-            imgui.text(f"{p.name}: {KINDS[p.kind].lower()}" + (f" of {FACTIONS[p.owner]['name']}" if p.owner else ""))
+            imgui.text(f"{p.name}: {kind_of(p).lower()}" + (f" of {FACTIONS[p.owner]['name']}" if p.owner else ""))
             if p.known and p.wants:
                 imgui.text_disabled("They want " + ", ".join(GOODS[g][0].lower() for g in p.wants[:5]))
             go = t

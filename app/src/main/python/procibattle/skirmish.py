@@ -21,7 +21,7 @@ import math
 import random
 from dataclasses import dataclass, field
 
-from . import bailing, boarding, crew, deepspace as ds, drones, fleets
+from . import bailing, boarding, crew, deepspace as ds, drones, fleets, founding
 from .universe import DRONES, FACTIONS, GOODS, SHIPS
 
 add, sub, mul, dot, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.unit, ds.size
@@ -191,7 +191,7 @@ class Mover:
         return self.ship.spec["long"]
 
 
-class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids):
+class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, founding.Sites):
     """See the module doc."""
 
     def __init__(self, u, seed=0):
@@ -533,6 +533,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids):
         self._pods(dt)
         self._drifting(dt)
         self._raids(dt)
+        self._sites(dt)
         if self.docked:
             return
         self.calm += dt
@@ -1117,7 +1118,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids):
         m.shield -= t
         yours = side == "you"
         rest = self._engines(m, n - t) if n > t else 0.0
-        floor = 0.02 if m.fort else boarding.HELD if yours and self._raided(m) else 0.0
+        floor = boarding.HELD if yours and (self._raided(m) or m.fort and self.low) else 0.0
         m.hull = max(m.hull - rest, min(m.hull, floor * m.spec["hull"])) if floor else m.hull - rest
         if yours and not self._foe(m) and m.side != "you" and not m.empty:
             if self.scold.get(m.id, 0) < self.u.time:
@@ -1157,6 +1158,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids):
         self.movers.pop(m.id, None)
         if self.target == m.id:
             self.target = None
+        if m.fort:
+            return self._ruined(m, side)
         if m.host >= 0:
             _, c = self._host(m)
             self.events.append(("pop", self.rel(m.ship.at), m.long))
@@ -1395,7 +1398,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids):
             high = self.ground(b, way)[0] if self.ground else high
             return pl.set_down(b.above(b.outside(way), high), high,
                                getattr(s, "tall", s.spec["long"] * 0.09 + 1.5))
-        if what != "dock":
+        if what != "dock" or not p.dock:
             return self._near(p, p_reach(p) + 2500.0)
         # a station: to in front of it, then in along the lights
         shape, small = SHAPES[p.kind], s.spec["size"] in "SM"
@@ -1475,7 +1478,7 @@ def egg(a, b, long, wide, r=0.0):
 
 def p_reach(p):
     """How far a station reaches from its middle."""
-    return PORTS[p.kind][0] * 0.42
+    return PORTS[p.kind if p.dock else p.was][0] * 0.42
 
 
 def rocks(p, cell, mined=None):

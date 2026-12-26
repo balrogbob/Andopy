@@ -31,7 +31,7 @@ import random
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 
-from . import bailing, boarding, crew, deepspace as ds, fleets
+from . import bailing, boarding, crew, deepspace as ds, fleets, founding
 from .names import Names
 
 # what's bought and sold: name, usual price a tonne, and what sort of thing it is
@@ -123,7 +123,8 @@ SHIPS = {
     "corvette": (70, 520000, 4, 2), "gunship": (110, 900000, 4, 4), "freighter": (420, 480000, 1, 2),
     "miner": (320, 420000, 2, 1), "frigate": (320, 4200000, 2, 8), "destroyer": (700, 13500000, 4, 14),
     "hauler": (4200, 6800000, 0, 6), "cruiser": (1500, 38000000, 6, 22), "carrier": (2600, 62000000, 0, 26),
-    "supercarrier": (5200, 150000000, 0, 44), "dreadnought": (3200, 190000000, 10, 60)
+    "supercarrier": (5200, 150000000, 0, 44), "dreadnought": (3200, 190000000, 10, 60),
+    "constructor": (5200, 14000000, 0, 10)
 }
 NOTHING = (0, 0, 0, 0)  # (somebody in a suit)
 BERTHS = {"carrier": 12, "supercarrier": 30}  # how many small ships travel aboard
@@ -184,7 +185,10 @@ def work_name(kind):
 
 
 def build_cost(kind):
-    """What a ship is built of: tonnes of {"construction", "manufacture"}."""
+    """What a ship or a drone is built of: tonnes of {"construction", "manufacture"}."""
+    if kind in DRONES:
+        n = DRONES[kind][1] / 1300.0
+        return {"construction": round(n * 0.5, 1), "manufacture": round(n * 0.5, 1)}
     n = 4.0 * (SHIPS[kind][1] / 10000.0)**0.62
     return {"construction": max(4, round(n)), "manufacture": max(3, round(n * 0.6))}
 
@@ -351,6 +355,8 @@ class Place:
     hull: float = 1.0
     known: bool = False
     style: str = ""  # how it's built, if whoever has it didn't build it
+    was: str = ""  # a ruin's or a site's (procibattle.founding): the kind it was, or is going to be
+    built: float = 1.0  # and how much of it there is
 
     @property
     def looks(self):
@@ -396,6 +402,7 @@ class System:
     seen: bool = False
     held: float = 0.0  # how long somebody's fleet has stood here unopposed
     by: str = ""
+    taken: bool = False  # in a war
 
     def space(self):
         """Its deepspace.Space, the star first."""
@@ -466,6 +473,8 @@ class Craft:
     hired: float = 0.0  # a mercenary's, till then
     prize: bool = False  # claimed when nobody was in her: she fetches less
     left: list = field(default_factory=list)  # what was aboard her when you left her
+    made: float = -1e9  # when she last built a drone
+    builds: str = ""  # a construction ship's: the site she's at work on
     lent: bool = False  # the harbour's: a scout with no guns, that can't be sold, for whoever has nothing left
 
     def step(self, what):
@@ -537,7 +546,7 @@ class You:
     more: dict = field(default_factory=dict)  # anything a game wants kept
 
 
-class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats):
+class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders):
     """See the module doc. size: how many systems."""
     _watched = 0.0
 
@@ -556,7 +565,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats):
                     self.feel[f"{a}|{b}"] = v
         self._due = {"make": 0.0, "think": 0.0, "politics": 45.0, "crew": 0.0}
         self.purse = {f: 4.0e6 for f in PEOPLES}
-        self.politics = bool(plan["politics"])
+        self.politics, self.grows = bool(plan["politics"]), plan["systems"] is None
         if plan["systems"] is not None:
             self._by_hand(plan["systems"], plan["links"])
             start = self.systems[0].owner or start
@@ -730,10 +739,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats):
             b, j = s.bodies[i], sum(self.places[q].dock for q in s.places)
             w = ds.unit((r.uniform(-1, 1), r.uniform(-0.3, 0.3), r.uniform(-1, 1)))
             at = ds.add(b["at"], w, b["true"] / ds.SHRINK + r.uniform(1.1e6, 2.4e6) + j * 2.0e5)
-        word = {
-            "port": "Port", "yard": "Yards", "refinery": "Refinery", "outpost": "Station", "citadel": "Citadel",
-            "factory": "Works"
-        }[kind]
+        word = founding.WORD[kind]
         owner = s.owner or "combine" if owner is None else owner
         nm = fresh(FACTIONS[owner]["names"] if owner in FACTIONS else "hard")
         p = self._place(s, kind, name or (f"{word} {nm}" if kind == "port" else f"{nm} {word}"), at, owner, i)
@@ -1075,7 +1081,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats):
                         p.stock[g] -= n
                     for g, n in gives.items():
                         p.stock[g] = min(p.room[g], p.stock.get(g, 0) + n)
-                    if w[2] == "you":
+                    if w[2] == "you" and p.owner != "you":  # (at your own places the goods are yours)
                         self.you.money += max(40.0, gain * 1.5)
                         self.you.tally["works"] = self.you.tally.get("works", 0) + max(40.0, gain * 1.5)
             size = p.size if p.kind == "town" else 1.2
@@ -1083,6 +1089,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats):
                 p.stock[g] = max(0.0, p.stock[g] - n * size * dt / 60.0)
             for g, room in p.room.items():  # and what goes by without being seen
                 level = 0.62 if g not in p.wants else 0.30
+                if p.owner == "you":  # (what your places have was made there, or brought)
+                    break
                 p.stock[g] += (level * room - p.stock[g]) * min(1.0, dt / 2400.0)
             p.hull = min(1.0, p.hull + dt / 1800.0)
 
@@ -1109,7 +1117,9 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats):
             capital = self.capital.get(s.owner) == s.id
             at = r.choice(marks).id
             home, was = {"home": s.id}, len(self.agents)
-            if jobs.count("trade") < round(3 + 2 * rich + 2 * capital):
+            if self._builders(s, jobs, at):
+                pass
+            elif jobs.count("trade") < round(3 + 2 * rich + 2 * capital):
                 self._new("trade", s.owner,
                           [r.choice(["freighter", "freighter", "courier", "hauler" if capital else "courier"])], at,
                           plan=home)
@@ -1416,6 +1426,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats):
                             b.strength() / max(0.05, b.hull)) / 240.0
                         b.plan["hit"] = p.owner
                         p.hull = max(0.2, p.hull - dt * b.strength() / 60000.0)
+                if p.dock and p.hull <= 0.3:
+                    self._shelled(p, who, dt)
             for a in who:
                 if a.hull <= 0:
                     self.lost(a, a.plan.get("hit", ""))
@@ -1473,7 +1485,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats):
                     self.say(f"{FACTIONS[f]['name']} fleets have entered {s.name}.")
                 if s.held >= 900.0:
                     self.say(f"{s.name} has fallen to {FACTIONS[f]['name']}.")
-                    old, s.owner, s.held, s.by = s.owner, f, 0.0, ""
+                    old, s.owner, s.held, s.by, s.taken = s.owner, f, 0.0, "", True
                     for p in self.spots(s.id):
                         if p.owner == old:
                             p.style, p.owner = p.looks, f
@@ -1554,7 +1566,9 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats):
                  }.get(p.kind, ["scout", "shuttle", "interceptor", "fighter", "courier", "miner", "freighter"]
                        if p.kind == "port" or p.size >= 2 else ["scout", "shuttle"])
         need = {"S": -0.1, "M": 0.05, "L": 0.3, "XL": 0.5, "XXL": 0.7}
-        return [(k, SHIPS[k][1] * (1.0 - 0.08 * max(0.0, v))) for k in sells if v >= need[ds.CLASSES[k]["size"]]]
+        low = {"constructor": 0.3}  # (it isn't a warship)
+        return [(k, SHIPS[k][1] * (1.0 - 0.08 * max(0.0, v))) for k in sells
+                if v >= low.get(k, need[ds.CLASSES[k]["size"]])]
 
     def short(self, p, what):
         """What a place hasn't enough of to build something (build_cost's names, or tonnes of goods), counting what's in
@@ -1632,10 +1646,14 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats):
                 sum(c.drones.values()) >= c.bays or self.you.money < DRONES[kind][1]:
             return False
         self.you.money -= DRONES[kind][1]
+        self._new_drone(c, kind)
+        return True
+
+    @staticmethod
+    def _new_drone(c, kind):
         c.drones[kind] = c.drones.get(kind, 0) + 1
         k = f"{kind}:{DRONES[kind][3]}"
         c.flights[k] = c.flights.get(k, 0) + 1
-        return True
 
     def sell_drone(self, kind, c=None):
         c = c or self.ship
@@ -1689,7 +1707,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats):
     def works_for_sale(self, p):
         """[(work, price)] that could be built at a place by somebody its people trust."""
         most = MOST_LINES if p.kind == "factory" else 6
-        yours = sum(w[2] == "you" for w in p.works)
+        yours = sum(w[2] == "you" for w in p.works) if p.owner != "you" else 0
         if not p.market or self.regard(p.owner) < 0.1 or yours >= 2 or len(p.works) >= most:
             return []
         have = {w[0] for w in p.works}
@@ -1723,7 +1741,9 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats):
         if what in ("trade", "mine") and SHIPS[c.kind][0] < 10:
             return False
         c.order = what
-        if what in ("trade", "mine", "patrol", "stay", *fleets.AWAY):
+        if what == "build" and not self.places.get(c.builds):
+            return False
+        if what in ("trade", "mine", "patrol", "stay", "build", *fleets.AWAY):
             a = self.agents.get(c.agent)
             if what == "stay" and a is None and c.place:
                 return True
@@ -2060,7 +2080,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats):
         return {
             "v": 2, "seed": self.seed, "time": self.time, "next": self.next, "news": [list(n)
                                                                               for n in self.news], "feel": self.feel,
-            "politics": self.politics,
+            "politics": self.politics, "grows": self.grows,
             "wars": self.wars, "purse": self.purse, "due": self._due, "capital": self.capital, "boards": self.boards,
             "systems": [asdict(s) for s in self.systems], "places": [asdict(p) for p in self.places.values()],
             "agents": [asdict(a) for a in self.agents.values()], "you": asdict(self.you)
@@ -2073,6 +2093,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats):
         u.news, u.feel, u.wars = [tuple(n) for n in d["news"]], dict(d["feel"]), list(d["wars"])
         u.purse, u._due, u.capital, u.boards = dict(d["purse"]), dict(d["due"]), dict(d["capital"]), dict(d["boards"])
         u.rng, u.politics = random.Random(f"universe-{u.seed}-{u.time}"), d.get("politics", True)
+        u.grows = d.get("grows", True)
 
         def back(kind, e, *points):
             e = dict(e)

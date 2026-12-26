@@ -803,12 +803,14 @@ def _large(s):
     """Ships that never land: frigate, destroyer, hauler, cruiser, carrier, supercarrier, dreadnought."""
     L, k, rng = s.long, s.kind, s.rng
     cell = {
-        "frigate": 5.0, "destroyer": 7.5, "hauler": 9.0, "cruiser": 12.0, "carrier": 20.0, "supercarrier": 32.0,
-        "dreadnought": 34.0
+        "frigate": 5.0, "destroyer": 7.5, "hauler": 9.0, "cruiser": 12.0, "constructor": 14.0,
+        "carrier": 20.0, "supercarrier": 32.0, "dreadnought": 34.0
     }[k]
     a = float(rng.uniform(0.94, 1.06))
     if k == "hauler":
         return _hauler(s, cell)
+    if k == "constructor":
+        return _constructor(s, cell)
     if k in ("carrier", "supercarrier"):
         return _carrier(s, cell)
     w, h = {
@@ -1068,6 +1070,80 @@ def _hauler(s, cell):
     s.eye = (0.0, h * L * 0.95 + 0.04 * L, 0.42 * L)
 
 
+def _constructor(s, cell):
+    """A block of engines, a spine hung with drums and crates, and a yard's crew quarters behind the gantry."""
+    L, rng = s.long, s.rng
+    w, h = 0.085, 0.055
+    t = s.loft([(-0.48, w * 0.8, h * 0.8, h * 0.8), (-0.44, w, h, h), (-0.30, w, h, h),
+                (-0.24, w * 0.5, h * 0.6, h * 0.6)])
+    s.clad(t, cell, stripe=(0.55, 0.62), windows=0.25)
+    g = s.loft([(-0.28, w * 0.26, h * 0.4, h * 0.4), (0.06, w * 0.26, h * 0.4, h * 0.4)], n=(6, 6))
+    s.clad(g, cell * 0.7, main="dark", second="metal")
+    q = s.loft([(0.02, w * 0.7, h * 0.8, h * 0.8), (0.05, w * 1.05, h * 1.15, h), (0.12, w * 1.05, h * 1.15, h),
+                (0.16, w * 0.6, h * 0.7, h * 0.7)])
+    s.clad(q, cell * 0.8, windows=0.4, stripe=(0.42, 0.5))
+    r = 0.030 * L
+    for i, z in enumerate(np.linspace(-0.205, -0.02, 5)):  # what it builds with
+        for x, y in ((0.052, 0.030), (0.052, -0.030)):
+            m = place((x * L, y * L, (z - 0.016) * L), pitch=90)
+            drum = Solid().lathe([(0, 0), (r * 0.7, 0), (r, r * 0.25), (r, 0.032 * L - r * 0.25), (r * 0.7, 0.032 * L),
+                                  (0, 0.032 * L)], s.of("mark" if (i + (y > 0)) % 3 == 0 else "second", "plating"), 28,
+                                 m)
+            s.body.both(drum)
+        s.body.boxes([(0, y * 0.052 * L, z * L) for y in (-1, 1)],
+                     [(0.03 * L * rng.uniform(0.8, 1.3), 0.026 * L, 0.03 * L)] * 2, s.of("main", "plating"), 0.8)
+        s.body.boxes([(0, 0, (z + 0.02) * L)], [(0.15 * L, 1.6, 1.6)], s.of("metal"), 0.2)
+    s.lofts.append(Loft([(-0.23 * L, 0.082 * L, 0.06 * L, 0.06 * L, 0, 8, 8, 0),
+                         (0.0, 0.082 * L, 0.06 * L, 0.06 * L, 0, 8, 8, 0)]))
+    _tower(s, 0.085 * L, h * L * 1.1, 0.05 * L, cell)
+    for x, y in ((0.35, 0.0), (0.78, 0.35), (0.78, -0.35)):
+        s.nozzle((x * w * L, y * h * L, -0.475 * L), 0.017 * L, 0.035 * L)
+    for z in (-0.40, -0.34):
+        for v in (0.44, 0.06):
+            u = (z * L - t.z0) / t.length
+            s.mount(tuple(t.at(u, v)), tuple(t.normal(u, v)), 0.011 * L, True)
+    s.airlock((-w * L * 1.05, 0, 0.085 * L), (-1.0, 0.0, 0.0), 2.6)
+    for z in (-0.42, 0.09):
+        s.light((w * L * 1.08, 0, z * L), (0.1, 1.0, 0.2), both=True)
+    s.eye = (0.0, h * L * 1.1 + 0.045 * L, 0.10 * L)
+
+
+def _gantry(s):
+    """What a construction ship builds in: four long trusses ahead of her, with cranes that run on them."""
+    L, rng = s.long, s.rng
+    z0, z1, r = 0.06 * L, 0.56 * L, 0.115 * L
+    a, metal, mark = 0.0075 * L, s.of("metal"), s.of("mark")
+    n = 15
+    zz = np.linspace(z0, z1, n)
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            x, y = sx * r, sy * r * 0.8
+            for dx, dy in ((-a, -a), (a, -a), (-a, a), (a, a)):  # chords, and what's between them
+                s.body.box((1.7, 1.7, z1 - z0), metal, 0.2, (x + dx, y + dy, (z0 + z1) / 2))
+            s.body.boxes([(x, y + e * a, z) for z in zz for e in (-1, 1)], [(a * 2, 1.1, 1.1)] * (2 * n), metal, 0.1)
+            s.body.boxes([(x + e * a, y, z) for z in zz for e in (-1, 1)], [(1.1, a * 2, 1.1)] * (2 * n), metal, 0.1)
+            for i in range(n - 1):
+                e = 1 if i % 2 else -1
+                for f in (-1, 1):
+                    s.body.tube([(x + f * a, y - e * a, zz[i]), (x + f * a, y + e * a, zz[i + 1])], 0.55, metal, 6)
+            q = float(rng.uniform(0.35, 0.85)) * (z1 - z0) + z0  # a crane, and its arm reaching in
+            s.body.box((a * 3.2, a * 3.2, a * 3.6), mark, 0.6, (x, y, q))
+            s.body.box((a * 2.0, a * 1.6, a * 2.0), s.of("main", "plating"), 0.5, (x, y + sy * a * 2.3, q))
+            elbow = (x * 0.62, y * 1.12, q + a * 2)
+            hand = (x * 0.30, y * 0.42, q + a * 5)
+            s.body.tube([(x, y, q), elbow], a * 0.42, mark, 10)
+            s.body.ball(a * 0.6, metal, elbow, 8, 12)
+            s.body.tube([elbow, hand], a * 0.30, mark, 10)
+            s.body.box((a * 0.9, a * 0.9, a * 1.3), metal, 0.3, hand)
+            s.light(hand, (1.0, 0.72, 0.3), 0.0, r=a * 0.3)
+            s.light((x, y + sy * a * 1.4, z1), (1.0, 0.6, 0.1), 1.2, r=a * 0.35)
+            s.body.box((r * 2 * 0.5 - a, a * 1.4, a * 1.4), metal, 0.4, (x * 0.5, y, z0 + a))  # to the ship
+            s.body.box((a * 1.4, r * 0.8 - a, a * 1.4), metal, 0.4, (x, y * 0.5, z0 + a))
+    for z in (z0 + a, z0 + (z1 - z0) * 0.5, z1 - a):  # frames that hold them apart
+        s.body.boxes([(0, e * r * 0.8, z) for e in (-1, 1)], [(2 * r - 2 * a, a * 1.1, a * 1.1)] * 2, metal, 0.4)
+        s.body.boxes([(e * r, 0, z) for e in (-1, 1)], [(a * 1.1, 1.6 * r - 2 * a, a * 1.1)] * 2, metal, 0.4)
+
+
 _made = {}
 
 
@@ -1213,6 +1289,8 @@ def make(kind, style="league", seed=0, detail=1.0):
             _made[key] = s
             return s
         FORMS.get(style, _small if size == "S" else _medium if size == "M" else _large)(s)
+        if kind == "constructor":
+            _gantry(s)
         if style == "patched":
             s.lash()
         _made[key] = s

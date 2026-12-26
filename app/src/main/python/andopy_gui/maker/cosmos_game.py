@@ -888,6 +888,9 @@ class Voyage(cosmos_menu.Pages):
             self.sound("missile_launch", 0.4, 0.7)
             self.did("raid")
             return
+        p = sc.ruin_near()
+        if p is not None and p.id != self.u.ship.builds:
+            return self.rebuild(p)
         big = sc.lands_on()
         if big is not None:
             if self.switch_to(big):
@@ -1493,6 +1496,14 @@ class Voyage(cosmos_menu.Pages):
                 self.sound("level_up", 0.45)
                 self.did("seize")
                 self.save()
+            elif k == "built":
+                self.say(f"{e[1]} is open", 4.0)
+                self.sound("build_complete", 0.5)
+                self.did("found")
+                self.save()
+            elif k == "ruined":
+                self.say(f"{e[1]} is destroyed", 4.0)
+                self.did("ruin")
             elif k == "bailed":
                 self._bailed(e)
             elif k == "abandoned":
@@ -1882,6 +1893,11 @@ class Voyage(cosmos_menu.Pages):
             lines.append((f"{len(mine)} with you" + f", {busy} fighting" * bool(busy), 12 * k, GREEN))
         if sc.low:
             lines.append(("Aiming for engines", 12 * k, GOLD))
+        if sc.building:
+            p = self.u.places[self.u.ship.builds]
+            lines.append((f"{p.name}: {p.built * 100:.0f}%" + {
+                "far": ", go back to it", "short": ", out of supplies", "on": ""}[sc.building], 13 * k,
+                GREEN if sc.building == "on" else GOLD))
         if s.stride or self.stride:
             lines.append(("Stride drive", 13 * k, BLUE))
         elif not s.assist:
@@ -1934,6 +1950,9 @@ class Voyage(cosmos_menu.Pages):
             self.prompt(dl, f"{self.press('f', 'F', 'USE')}: {what}", k)
         elif sc.boardable(sc.movers.get(sc.target)) == "":
             self.prompt(dl, f"{self.press('f', 'F', 'USE')}: send the marines over ({len(sc.marines())})", k)
+        elif (p := sc.ruin_near()) is not None and p.id != self.u.ship.builds:
+            what = "build up the ruins of" if p.kind == "ruin" else "go on with"
+            self.prompt(dl, f"{self.press('f', 'F', 'USE')}: {what} {p.name}", k)
         elif sc.suited and (near is None or size(sc.rel(near.at)) > 6000 or not near.dock):
             self.prompt(dl, f"{self.press('f', 'F', 'USE')}: call to be picked up", k)
         elif carrier is not None:

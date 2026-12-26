@@ -14,16 +14,18 @@ from .geo import Solid, place
 BROAD = {
     "interceptor": 0.8, "fighter": 1.0, "bomber": 1.3, "scout": 0.85, "shuttle": 1.4, "courier": 0.9, "corvette": 1.0,
     "gunship": 1.25, "freighter": 1.5, "miner": 1.35, "frigate": 0.85, "destroyer": 0.9, "hauler": 1.5, "cruiser": 0.95,
+    "constructor": 1.0,
     "carrier": 1.4, "supercarrier": 1.5, "dreadnought": 1.35
 }
 # (along the back, on the flanks, under it): how many turrets, the first two on both sides
 TURRETS = {
     "bomber": (1, 0, 0), "courier": (1, 0, 0), "corvette": (1, 1, 0), "gunship": (2, 1, 1), "freighter": (1, 0, 0),
     "miner": (1, 0, 0), "frigate": (2, 1, 1), "destroyer": (3, 2, 1), "hauler": (1, 1, 0), "cruiser": (4, 3, 2),
+    "constructor": (2, 2, 0),
     "carrier": (4, 4, 3), "supercarrier": (6, 5, 4), "dreadnought": (7, 5, 4)
 }
 CELLS = {
-    "frigate": 5.0, "destroyer": 7.5, "hauler": 9.0, "cruiser": 12.0, "carrier": 20.0, "supercarrier": 32.0,
+    "frigate": 5.0, "destroyer": 7.5, "hauler": 9.0, "cruiser": 12.0, "constructor": 14.0, "carrier": 20.0, "supercarrier": 32.0,
     "dreadnought": 34.0
 }
 BAYS = {

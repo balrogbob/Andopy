@@ -332,6 +332,8 @@ CLASSES = {
                     stride=2.0e6, lands=False, hull=120000, shield=60000),
     "carrier": dict(size="XL", mass=6e5, long=1150, push=(5, 3, 2.6), agile=0.035, turn=0.06, fast=120, boost=1.3,
                     stride=1.8e6, lands=False, hull=210000, shield=110000),
+    "constructor": dict(size="XL", mass=3.2e5, long=880, push=(5, 3, 3), agile=0.05, turn=0.08, fast=130, boost=1.3,
+                        stride=1.8e6, lands=False, hull=90000, shield=40000),
     "supercarrier": dict(size="XXL", mass=2.4e6, long=2100, push=(3.6, 2.2, 2), agile=0.018, turn=0.035, fast=100,
                          boost=1.2, stride=1.6e6, lands=False, hull=420000, shield=240000),
     "dreadnought": dict(size="XXL", mass=3.1e6, long=2400, push=(3.4, 2, 1.8), agile=0.016, turn=0.032, fast=95,
