@@ -156,17 +156,20 @@ class Movers:
         return [it for it in self.items if (kind is None or it["kind"] == kind)
                 and float(np.linalg.norm(it["pos"] - p)) < radius]
 
+    def matrix(self, it):
+        """Where a mover's part is now."""
+        offset, rot = list(it["offset"]), list(it["rot"])
+        (rot if it["type"] == "rotate" else offset)[it["axis"]] += it["open"] * it["range"]
+        local = np.array(self._euler(rot), dtype=np.float32)
+        local[:3, 3] = offset
+        return it["parent"] @ local
+
     def draw(self, r, team="blue"):
         if not self.items:
             return
         tex = procgen.texture(self.layout, team=team)
         for it in self.items:
-            offset, rot = list(it["offset"]), list(it["rot"])
-            amount = it["open"] * it["range"]
-            (rot if it["type"] == "rotate" else offset)[it["axis"]] += amount
-            local = np.array(self._euler(rot), dtype=np.float32)
-            local[:3, 3] = offset
-            m = it["parent"] @ local
+            m = self.matrix(it)
             for mesh, rel in it["meshes"]:
                 r.draw(mesh, m @ rel, tex)
 

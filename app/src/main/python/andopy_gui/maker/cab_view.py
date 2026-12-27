@@ -25,7 +25,7 @@ import textwrap
 import threading
 
 import numpy as np
-from andopy_gui import controls, hud, imgui, procgen, rumble, scene, talk, touch
+from andopy_gui import controls, hud, imgui, procgen, rumble, scene, stereo, talk, touch
 from andopy_gui.gl import gles as g
 from procibattle import fonts, people, texgen, voices
 from procibattle import railroad as R
@@ -395,7 +395,7 @@ class Seen:
             self._made = mid, np.linalg.norm(b[:, 3:] - mid, axis=1), np.array(self.reach)
         mid, size, reach = self._made
         cam = r.camera
-        m = np.asarray(cam.projection_matrix(r.aspect), float) @ np.asarray(cam.view_matrix(), float)
+        m = stereo.wide(np.asarray(cam.projection_matrix(r.aspect), float)) @ np.asarray(cam.view_matrix(), float)
         ok = np.linalg.norm(mid - np.asarray(cam.position, float), axis=1) - size < reach
         for row in (m[3] + m[0], m[3] - m[0], m[3] + m[1], m[3] - m[1], m[3]):
             ok &= mid @ row[:3] + row[3] > -size * np.linalg.norm(row[:3])

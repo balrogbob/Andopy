@@ -618,6 +618,9 @@ class Pane:
         return False
 
 
+through = None              # in a headset: what the player sees through any Camera (see andopy_gui.stereo)
+
+
 class Camera:
     """A perspective camera: position, target, up, fov (degrees), near, far."""
 
@@ -628,10 +631,12 @@ class Camera:
         self.fov, self.near, self.far = fov, near, far
 
     def view_matrix(self):
-        return look_at(self.position, self.target, self.up)
+        m = look_at(self.position, self.target, self.up)
+        return m if through is None else through.view(self, m)
 
     def projection_matrix(self, aspect):
-        return perspective(self.fov, aspect, self.near, self.far)
+        m = perspective(self.fov, aspect, self.near, self.far)
+        return m if through is None else through.projection(self, aspect, m)
 
 
 class OrbitCamera(Camera):

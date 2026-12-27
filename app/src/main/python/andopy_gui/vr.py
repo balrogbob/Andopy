@@ -10,6 +10,10 @@ In menus, and in games that know nothing of gamepads, the trigger presses what t
 that does know them has every stick and button to itself; one played with a pointer (strategy) has the hand for it, the
 left stick for the wheel and the right one to pan. A real gamepad works too, in place of the hands or with them.
 
+A 3D game's world is all round you; Menu + B puts it on the screen, and again steps back in. Its HUD is on glasses, in
+play, and its menus are on a screen in front of you. On foot, you aim by looking and the right stick turns you by steps
+(andopy_gui.stereo has how, and what a game may say about it).
+
     ANDOPY_VR=1 andopy run game.py        (or "andopy run --vr game.py"; ANDOPY_VR=pretend needs no headset)
 
 A game made for it draws the world round the player instead:
@@ -42,7 +46,7 @@ import types
 
 import numpy as np
 
-from andopy_gui import _platform, gamepad, rumble
+from andopy_gui import _platform, gamepad, rumble, stereo
 from andopy_gui.gl._frame import Frame
 
 __all__ = ["start", "stage", "stop", "wanted", "available", "why", "place", "Pose", "Hand", "Panel", "Eye", "Stage",
@@ -342,21 +346,31 @@ class Hand:
         self.here = False
         self.grip, self.aim = Pose(), Pose()
         self.tip = np.zeros(3)
+        self.speed, self.turning = np.zeros(3), np.zeros(3)      # m/s and radians/s
         self.trigger = self.squeeze = 0.0
         self.stick = (0.0, 0.0)                          # right and up are positive
         self.held, self.pressed, self.released = set(), set(), set()
         self.busy = False
+        self.keeps = False                               # it holds something in a game's world (physics.Hands says)
         self.on = None                                   # the Panel it's pointing at or touching: (panel, u, v, far)
         self.shape = "point"                             # how it's drawn: "point", "open", "fist"
+        self.at = None                                   # where it's drawn, if not where it is: on what it holds
         self.shown = True
 
     def buzz(self, hard=0.4, seconds=0.03, rate=0.0):
         self.stage.headset.buzz(self.side, max(0.0, min(1.0, hard)), seconds, rate)
 
-    def _read(self, c):
-        self.here = bool(c.here)
+    def _read(self, c, dt=0.0):
+        was_here, self.here = self.here, bool(c.here)
         if self.here:
-            self.grip, self.aim = Pose.of(c.grip), Pose.of(c.aim)
+            old, self.grip, self.aim = (self.grip, self.aim), Pose.of(c.grip), Pose.of(c.aim)
+            if was_here and dt > 1e-4:                   # (a little smoothed: one bad frame isn't a blow)
+                turn = self.aim.R @ old[1].R.T
+                turn = np.array([turn[2, 1] - turn[1, 2], turn[0, 2] - turn[2, 0], turn[1, 0] - turn[0, 1]]) / 2
+                self.speed = self.speed * 0.5 + (self.grip.p - old[0].p) / dt * 0.5
+                self.turning = self.turning * 0.5 + turn / dt * 0.5
+            else:
+                self.speed, self.turning = np.zeros(3), np.zeros(3)
         self.trigger, self.squeeze, self.stick = c.trigger, c.squeeze, (c.stick[0], c.stick[1])
         was = self.held
         held = {n for n, bit in BUTTON_BITS.items() if c.buttons & bit}
@@ -519,11 +533,17 @@ class Stage:
         self.after = None                                # after(eye): over the panels, under the hands
         self.panels = None                               # None: the big screen
         self.big = Panel(at=place((0.0, 0.0, -2.4)), wide=3.2, move=True)
+        self.glasses = Panel(at=place((0.0, 0.0, -2.0)), head=True, over=True)       # a game's HUD, in its world
+        self.world = stereo.World(self)
+        self.world.want = settings()["inside"]
         self._menu, self._start, self._now = (None, False), -9.0, 0.0      # (see _chord)
         self.pad = True                                  # whether the hands are a gamepad too
         self.focused, self.recentred, self.time, self.period = False, 0, 0.0, 1 / 72
         self.models = None                               # {shape: Mesh} for the right hand (procibattle's)
         self._g, self._scene = g, scene
+        self.menu = Panel(at=place((0.0, 0.0, -1.9)), wide=2.2, move=True)          # and its menus
+        self._menus = self._stepped = self._plays = False
+        self._taken = 0
         self._down = None                                # the hand whose finger is on a panel: (hand, how)
         self._eyes, self._t, self._t0, self.frames = {}, None, time.perf_counter(), 0
         self._quad = scene.Mesh([(-0.5, -0.5, 0), (0.5, -0.5, 0), (0.5, 0.5, 0), (-0.5, 0.5, 0)], None,
@@ -586,11 +606,13 @@ class Stage:
             self.head = Pose.of(c.head)
             self.eyes = [Eye(e, Pose.of(c.eye[e]), tuple(c.fov[e]), *self.headset.sizes[e]) for e in (0, 1)]
         for h, was in zip(self.hands, c.hand):
-            h._read(was)
-            h.busy, h.shown = False, True
+            h._read(was, dt)
+            h.busy, h.keeps, h.shown, h.at = h.keeps, False, True, None
             h.shape = "fist" if "grip" in h.held else "point"
         if self.before is not None:
             self.before(self)
+        self.world.steer()
+        self._place_big()
         self._point(dt)
         w, h = self.canvas.width, self.canvas.height
         self.view.size_px = (w, h)
@@ -604,24 +626,55 @@ class Stage:
         g.glClear(g.GL_COLOR_BUFFER_BIT | g.GL_DEPTH_BUFFER_BIT | g.GL_STENCIL_BUFFER_BIT)
         f = Frame(self.view, w, h, self.view._scale(), now - self._t0, dt, self.frames)
         gamepad.layer(self.view).frame()
-        keep = draw(f)
+        inside = False
+        self.world.begin(self.eyes if c.draw and self.scene is None and self.panels is None else ())
+        try:
+            keep = draw(f)
+        finally:
+            inside = self.world.finish()
         if getattr(self.view, "_vr", None) is not self:  # (it was switched off in there)
+            self.world._empty()
             return keep
+        if inside and self.world.armed is not None and not self._menus:
+            r = int(h * 0.022)                           # (its crosshairs are for the head: there's a dot instead)
+            g.glBindFramebuffer(g.GL_FRAMEBUFFER, self.canvas.fbo)
+            g.glEnable(g.GL_SCISSOR_TEST)
+            g.glScissor(w // 2 - r, h // 2 - r, 2 * r, 2 * r)
+            g.glClearColor(0.0, 0.0, 0.0, 0.0)
+            g.glClear(g.GL_COLOR_BUFFER_BIT)
+            g.glDisable(g.GL_SCISSOR_TEST)
         g.glBindTexture(g.GL_TEXTURE_2D, self.canvas.texture.id)
         g.glGenerateMipmap(g.GL_TEXTURE_2D)
         shown = []
         for eye in self.eyes if c.draw else ():
-            texture = self.headset.take(eye.index)
-            if not texture:
+            if inside and eye.index == 0:                # (its world's in there already)
+                if not self._taken:
+                    continue
+            elif not self._ready(eye):
                 continue
-            self._eye(eye, texture)
-            shown.append((eye, texture))
+            elif inside:
+                self.world.draw(eye)
+            self._eye(eye, inside)
+            shown.append((eye, self._taken))
             if not self.headset.pretend:                 # (it can't be looked at once it's given back)
                 self._mirror(shown[-1:], shot)
                 self.headset.give(eye.index)
         if self.headset.pretend and shown:
             self._mirror(shown, shot)
+        self.world._empty()
         return keep
+
+    def _place_big(self):
+        """The screen for a game's menus while its world's all round: where the player looks when they come up."""
+        pads = gamepad.layer(self.view)
+        self._plays = self._plays or pads.playing        # (a game that never says it's played has only the one way)
+        menus = self.world.on and self._plays and not pads.playing
+        if menus and not self._menus:
+            ahead = -self.head.R[:, 2]
+            yaw = math.degrees(math.atan2(-ahead[0], -ahead[2]))
+            at = self.head.p + turned(yaw) @ np.array([0.0, -0.1, -1.9])
+            self.menu.at = place(at, yaw)
+        self._menus = menus
 
     def _current(self):
         """The view's own GL context, on a PC, whatever its window is doing."""
@@ -633,7 +686,14 @@ class Stage:
             self._g._bind_default_vao()
 
     def _shown_panels(self):
-        return [p for p in (self.panels if self.panels is not None else [self.big]) if p.shown]
+        if self.panels is not None:
+            return [p for p in self.panels if p.shown]
+        if not self.world.on:
+            return [self.big] if self.big.shown else []
+        if self._menus:
+            return [self.menu]
+        self.glasses.wide = 4.0 * math.tan(math.radians(stereo.FOV / 2)) * self.canvas.width / self.canvas.height
+        return [self.glasses]
 
     def _at(self, p):
         return self.head.matrix @ p.at if p.head else p.at
@@ -738,7 +798,7 @@ class Stage:
             if h.busy or not h.here:
                 continue
             if flat or h.on is None or not h.on[0].touch:
-                axes[side + "t"] = h.trigger
+                axes[side + "t"] = 1.0 if self.world.swing(h.side) else h.trigger
             if flat or pointing or h.on is None or not h.on[0].touch:
                 axes[side + "x"], axes[side + "y"] = h.stick[0], -h.stick[1]
             held |= {n for n, k in ((side + "b", "grip"), (first, "first"), (second, "second"), (side + "s", "stick"))
@@ -746,6 +806,11 @@ class Stage:
         if pointing and not flat:                        # a hand points better than a stick: that one's the wheel
             y = axes.get("ly", 0.0)
             axes.update(lx=0.0, ly=0.0, lt=max(0.0, y), rt=max(0.0, -y))
+        if flat and self.world.on and self.world.kind == "inside" and not any("menu" in h.held for h in self.hands):
+            self.world.stick(axes.get("rx", 0.0))        # (the head looks up and down)
+            axes["rx"] = axes["ry"] = 0.0
+            x, y = self.world.walk(axes.get("lx", 0.0), -axes.get("ly", 0.0))
+            axes["lx"], axes["ly"] = x, -y
         self._chord(axes, held)
         if real is not None and gamepad._busy(real) > 0.05:
             held |= real.buttons
@@ -768,13 +833,29 @@ class Stage:
                 held.discard("a")
                 way.add("select")
             held |= way
-            self._menu = was, used or bool(way)
+            step = "b" in held
+            held.discard("b")
+            if step and not self._stepped:
+                self.step_in(not self.world.want)
+            self._stepped = step
+            self._menu = was, used or bool(way) or step
         else:
             if was is not None and not used:
                 self._start = now
             self._menu = None, False
         if now - self._start < 0.12:
             held.add("start")
+
+    def step_in(self, inside=True):
+        """Into a 3D game's world, or out of it to the big screen (Menu + B does it too). It's remembered."""
+        self.world.want = bool(inside)
+        settings()["inside"] = bool(inside)
+        try:
+            os.makedirs(os.path.dirname(_path()), exist_ok=True)
+            with open(_path(), "w") as f:
+                json.dump(settings(), f)
+        except OSError:
+            pass
 
     def _shake(self, where, pattern):
         hard, long = max((max(a, b) for _, a, b in pattern), default=0.0), sum(d for d, _, _ in pattern)
@@ -838,7 +919,11 @@ class Stage:
         except self._g.GLError:
             pass
 
-    def _eye(self, eye, texture):
+    def _ready(self, eye, colour=(0.0, 0.0, 0.0, 1.0)):
+        """Takes an eye's next picture and gets it ready to draw in. False if there's none."""
+        self._taken = texture = self.headset.take(eye.index)
+        if not texture:
+            return False
         g = self._g
         draw, out, n, _ = self._target(eye)
         g.glBindFramebuffer(g.GL_FRAMEBUFFER, out)
@@ -852,9 +937,19 @@ class Stage:
         g.glDisable(g.GL_SCISSOR_TEST)
         g.glDepthMask(True)
         g.glColorMask(True, True, True, True)
-        g.glClearColor(0.0, 0.0, 0.0, 1.0)
+        g.glClearColor(*colour)
         g.glClear(g.GL_COLOR_BUFFER_BIT | g.GL_DEPTH_BUFFER_BIT | g.GL_STENCIL_BUFFER_BIT)
-        if self.scene is not None:
+        return True
+
+    def _eye(self, eye, inside=False):
+        """The rest of an eye's picture: a world of the game's own, the panels and the hands."""
+        g = self._g
+        draw, out, n, _ = self._target(eye)
+        g.glBindFramebuffer(g.GL_FRAMEBUFFER, draw)
+        g.glViewport(0, 0, eye.width, eye.height)
+        if inside:
+            pass
+        elif self.scene is not None:
             self.scene(eye)
             g.glBindFramebuffer(g.GL_FRAMEBUFFER, draw)
             g.glViewport(0, 0, eye.width, eye.height)
@@ -939,11 +1034,22 @@ class Stage:
         g.glDisable(g.GL_BLEND)
         g.glDisable(g.GL_CULL_FACE)
         models = self._hand_models()
+        aim = self.world.aim() if self.world.on and not self._menus else None
+        if aim is not None:                              # where a shot would go
+            g.glDisable(g.GL_DEPTH_TEST)
+            self.solid(eye, self._dot, place(aim * 12.0) @ np.diag([0.08, 0.08, 0.08, 1.0]), (1.0, 0.45, 0.3, 1.0), 0.0)
+            g.glEnable(g.GL_DEPTH_TEST)
         for h in self.hands:
-            if not h.here or not h.shown:
+            if not h.here or not h.shown or (self.world.on and not self.world.hands and not self._menus
+                                                 and h.at is None):
                 continue
-            m = h.grip.matrix
-            m[:3, :3] = h.aim.R                          # (a controller's grip leans: the hand goes the way it points)
+            if self.world.armed == h.side and not h.keeps and not self._menus:
+                continue                                 # (the weapon has a hand on it)
+            if h.at is not None:
+                m = np.array(h.at)
+            else:
+                m = h.grip.matrix
+                m[:3, :3] = h.aim.R                      # (a controller's grip leans: the hand goes the way it points)
             if h.side == 0:
                 m = m @ np.diag([-1.0, 1.0, 1.0, 1.0])
             mesh = models.get(h.shape) or models["point"]
@@ -1022,6 +1128,25 @@ class Stage:
 
 # --------------------------------------------------------------------------- starting and stopping
 
+_settings = {}
+
+
+def _path():
+    return os.path.join(os.path.dirname(gamepad._path()), "vr.json")
+
+
+def settings():
+    """What the player likes in a headset: {"inside"}: whether 3D games are all round them, or on the big screen."""
+    if not _settings:
+        _settings["inside"] = True
+        try:
+            with open(_path()) as f:
+                _settings["inside"] = bool(json.load(f).get("inside", True))
+        except (OSError, ValueError, AttributeError):
+            pass
+    return _settings
+
+
 def wanted():
     """Whether this program was started for a headset: ANDOPY_VR is "1" ("pretend": one that isn't there)."""
     return os.environ.get("ANDOPY_VR", "").strip().lower() not in ("", "0", "no", "off", "false")
@@ -1048,6 +1173,9 @@ def start(view, headset=None, **options):
     if stage(view) is not None:
         return stage(view)
     why = ""
+    if not _platform.desktop():                          # (GL may not have been started yet)
+        from andopy_gui.gl import _android
+        _android._ensure_context()
     try:
         if headset is None:
             if os.environ.get("ANDOPY_VR", "").strip().lower() == "pretend":

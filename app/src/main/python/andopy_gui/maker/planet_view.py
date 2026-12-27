@@ -23,7 +23,7 @@ import threading
 import andopy_noise
 import numpy as np
 
-from andopy_gui import _platform, scene
+from andopy_gui import _platform, scene, stereo
 from andopy_gui.gl import gles as g
 from procibattle import worldground
 
@@ -547,6 +547,8 @@ class Look:
         self.colour = colour
         self.view = np.asarray(camera.view_matrix(), np.float64)
         self.fov, self.aspect = camera.fov, frame.aspect
+        if scene.through is not None:                    # (in a headset it has another lens than its own)
+            self.fov = 2 * math.degrees(math.atan(1 / float(camera.projection_matrix(frame.aspect)[1][1])))
         rect = np.zeros(4, np.int32)
         g.glGetIntegerv(g.GL_VIEWPORT, rect)
         self.rect = tuple(int(v) for v in rect)
@@ -561,7 +563,7 @@ class Look:
 
     def sides(self):
         """The view's four sides and what's behind it, as planes facing in: (5, 3) normals through the eye."""
-        m = np.asarray(self.projection(0.5, 10.0), np.float64) @ self.view
+        m = np.asarray(stereo.wide(self.projection(0.5, 10.0)), np.float64) @ self.view
         s = np.stack([m[3] + m[0], m[3] - m[0], m[3] + m[1], m[3] - m[1], m[3]])[:, :3]
         return s / np.linalg.norm(s, axis=1, keepdims=True)
 

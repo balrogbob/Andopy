@@ -35,7 +35,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import procgen
+from andopy_gui import procgen, scene
 
 
 def _np(v):
@@ -48,6 +48,7 @@ class Behaviour:
     reach = 2.2            # how near for use()
     solid = False          # whether the player bumps into it
     animated = False       # drawn as a Rig with clips (characters, creatures, units)
+    body = None            # in a headset, its physics.Body if it can be picked up (maker.things)
 
     def __init__(self, game, spec, pos):
         self.game, self.spec = game, spec
@@ -173,6 +174,8 @@ class Behaviour:
         return False
 
     def matrix(self):
+        if self.body is not None:            # (maker.things: it may lie on its side by now)
+            return self.body.matrix.astype(np.float32) @ scene.scale(self.scale)
         return procgen.yaw_matrix(*self.pos, self.yaw, self.scale)
 
     def draw(self, r):
