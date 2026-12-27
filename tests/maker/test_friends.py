@@ -45,6 +45,9 @@ def here(room):
     return "127.0.0.1:" + (room.addresses[0].split(":") + ["47611"])[1]
 
 
+SLOWEST = 240           # seconds a game may take: a busy machine draws a few frames a second, for both ends of it
+
+
 def until(cond, seconds=15.0):
     """Frames of a driver (yield from this) until cond() holds, in real time."""
     end = time.monotonic() + seconds
@@ -89,7 +92,7 @@ def play_table(game, seen, me):
         elif t.mine() and not t.busy() and t.g.turn == 1:
             t.choose(D.think(t.g, "steady", 3))
         return t.result is not None or t.spec["kind"] == "board" and moves() >= long and not t.going
-    yield from until(step, 90)
+    seen["in time"] = yield from until(step, SLOWEST)
     d = t.g.to_dict()
     if t.spec["kind"] == "duel" and t.turned:
         d = dict(d, turn=3 - d["turn"], sides=d["sides"][::-1])
@@ -132,7 +135,7 @@ def play_tactics(game, seen, me):
             if to != u.at:
                 f.order("walk", u.id, to)
         return False
-    yield from until(step, 90)
+    seen["in time"] = yield from until(step, SLOWEST)
     yield from until(lambda: not f.busy, 5)
     b = game.battle
     seen["round"], seen["over"] = b.round, b.over
@@ -414,7 +417,7 @@ def play_strategy(game, seen, me):
     yield from until(lambda: any(t.orders and t.orders[0][0] == "move" for t in mine[:3]), 10)
     seen["walks"] = [t.orders[0][0] for t in mine[:3] if t.orders]
     spoilt = False
-    end = time.monotonic() + 80
+    end = time.monotonic() + SLOWEST
     while war.w.t < 460 and time.monotonic() < end:
         w = war.w
         if me and w.t >= 120 and not spoilt:
@@ -444,7 +447,7 @@ def guest(k, name, how, address):
             yield from PLAYS[how](game, seen, game.party.me)
         except Exception:
             seen["error"] = traceback.format_exc()
-        yield from until(lambda: not game.together, 30)         # (the host takes us back to the lobby)
+        yield from until(lambda: not game.together, SLOWEST)    # (the host takes us back to the lobby)
         seen["lobby"] = game.state
         seen["script errors"] = list(game.scripts.errors)
 
@@ -501,6 +504,8 @@ def pair(k, name, how, choice, picture=None):
     for who, d in (("host", seen), ("guest", theirs)):
         check(f"friends {name} {choice}: the {who}'s program is fine", not d.get("error") and not d.get("run")
               and d.get("lobby") == "lobby" and not d.get("script errors"), d)
+        check(f"friends {name} {choice}: the {who} played it to the end in time", d.get("in time", True),
+              d.get("round"))
     return seen, theirs
 
 
@@ -553,7 +558,7 @@ def test_friends_duel():
 
 def test_friends_tactics():
     a, b = pair(4, "kettleford", "tactics", {"stage": 0, "level": "normal"}, shot("friends_tactics.png"))
-    same("tactics", a, b, "end", "round")
+    same("tactics", a, b, "round", "over", "end")
     check("friends tactics: the band is shared out", a.get("mine") and b.get("mine")
           and not set(a["mine"]) & set(b["mine"]), (a.get("mine"), b.get("mine")))
 
