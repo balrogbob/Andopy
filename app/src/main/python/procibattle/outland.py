@@ -22,6 +22,7 @@ steps nothing of the universe's: skirmish.Scene.step() (or Universe.step) goes o
     deck = outland.Deck(interior, "league", seed=3)        # the people in a hifi.rooms.Interior: .folk
     deck.step(dt); deck.walk((dx, dz)); deck.near()        # you among them: .at, .y
 """
+import contextlib
 import itertools
 import math
 import random
@@ -209,6 +210,8 @@ class Mob:
     trust: int = 0  # how often you've fed it
     pet: int = 0  # which of your creatures it is
     prey: int = 0  # whom it's after, for you
+    whose: int = -1  # whose program has it: a friend's seat (procibattle.caravan), or this one
+    friend: int = 0  # it is a friend: their seat + 1
 
 
 def foot(u):
@@ -382,6 +385,12 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         self.rng = random.Random(f"land-{u.seed}-{self.key}-{u.time}")
         self.species = species_of(u, self.system, body)
         self.tiles, self.mobs, self.nodes, self.things, self.sites = {}, {}, {}, {}, {}
+        self.shared, self.whom = None, None  # friends on this ground; and which of them a mob's going for
+        if u.shared is not None:
+            from .caravan import Caravan
+            if u.shared.land is not None:
+                u.shared.land.leave()
+            self.shared = u.shared.land = Caravan(self, u.shared)
         self.cells, self.events, self.next, self.marks = {}, [], 1, {}
         self.towns = [p for p in u.spots(self.system) if p.kind == "town" and p.body == body]
         self.vel, self.pitch, self.on, self.riding, self.water = ZERO, 0.0, True, False, 0.0
@@ -576,7 +585,8 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
                 keep.add(c)
                 if c not in self.cells:
                     self.cells[c] = 1
-                    self._herd(k)
+                    with self._of(f"{self.key}/h{k}", lambda c=c: c in self.cells):
+                        self._herd(k)
         for c in [c for c in self.cells if c not in keep]:
             v = self.cells.pop(c)
             if c[0] == "n":
@@ -611,7 +621,8 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             if q is not None and strongholds.is_one(p):
                 self.layout(p)
             if q is not None and p.id not in self.town_mobs:
-                self._people_of(p)
+                with self._of(p.id, lambda p=p: p.id in self.town_mobs):
+                    self._people_of(p)
             elif q is None and p.id in self.town_mobs:
                 for i in self.town_mobs.pop(p.id):
                     self.mobs.pop(i, None)
@@ -670,14 +681,26 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         for _ in range(s.herd):
             self._beast(s, self.put(d, r.uniform(-14, 14), r.uniform(-14, 14)), str(k))
 
+    @contextlib.contextmanager
+    def _of(self, src, still):
+        """While what a place has is made: its friends may have it already (procibattle.caravan)."""
+        if self.shared is not None:
+            self.shared.begins(src, still)
+        yield
+        if self.shared is not None:
+            self.shared.ends()
+
     def _mob(self, kind, p, seed, health, **more):
         i, self.next = self.next, self.next + 1
+        if self.shared is not None:
+            i = self.shared.new_id()
         a = self.rng.uniform(0, 2 * math.pi)
         up = unit(p)
         e = self._flat((1.0, 0.0, 0.0), up)
         m = Mob(i, kind, p, add(mul(e, math.cos(a)), cross(up, e), math.sin(a)), seed, health, health, home=p,
                 phase=self.rng.uniform(0, 9), **more)
-        self.mobs[i] = m
+        if self.shared is None or i not in self.mobs and not self.shared.has():
+            self.mobs[i] = m
         return m
 
     def _beast(self, s, p, herd=""):
@@ -704,6 +727,10 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
     def _open(self, s):
         """A landmark's people, beasts and things are there now."""
         self.marks[s.key] = 1
+        with self._of(s.key, lambda: s.key in self.marks):
+            self._fill(s)
+
+    def _fill(self, s):
         r, taken, u = random.Random(f"o-{s.seed}"), self.f["taken"], self.u
         gone = taken.get(s.key + "!") is not None and u.time - taken[s.key + "!"] < 7200
 
@@ -851,8 +878,12 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         self._barrage(dt)
         if self.shells:
             self._fly_shells(dt)
+        if self.shared is not None:
+            self.shared.step(dt)
 
     def take(self):
+        if self.shared is not None:
+            self.shared.tell()
         e, self.events = self.events, []
         return e
 
@@ -988,7 +1019,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         for b in self.bases():
             if math.dist(p, self.base_at(b)) < 80:
                 step = self._walls_of(b, p, step, r)
-        return self._works_clear(p, step, r) if self.works else step
+        return self._works_clear(p, step, r) if self.works_here() else step
 
     def put_flat(self, d, east, south):
         e = unit((d[2], 0.0, -d[0]), (1.0, 0.0, 0.0))
@@ -1034,6 +1065,8 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             self.events.append(("power", low))
 
     def in_shelter(self):
+        if self.whom is not None:
+            return bool(self.sheltered)
         if self.cave is not None:
             return False
         if self.mech is not None:
@@ -1062,6 +1095,9 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
     def hurt(self, n, by=""):
         """You're hit."""
         f = self.f
+        if self.whom is not None:  # (it's a friend that is)
+            self.shared.hurt(self.whom, n, by)
+            return
         if self.dead or n <= 0:
             return
         if self.mech is not None:
@@ -1123,6 +1159,8 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         self.shells = []
         if self.mount is not None:
             self.riding, self.mount = False, None
+        if self.shared is not None:
+            self.shared.leave()
         for s in list(self.sites.values()):
             self._close(s)
         self.mobs, self.nodes, self.things, self.sites, self.cells, self.town_mobs = {}, {}, {}, {}, {}, {}
@@ -1149,7 +1187,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
                     best = d, n
             for m in self.mobs.values():
                 v = sub(add(m.p, self.up, m.lift + m.size * 0.5), eye)
-                if m.mode == "down" or m.kind == "folk" or m.pet:
+                if m.mode == "down" or m.kind == "folk" or m.pet or m.friend:
                     continue
                 if size(v) < 3.2 + m.size * 0.4 and dot(unit(v), aim) > 0.8:
                     self.strike(m, 34 * dt * cut)
@@ -1196,8 +1234,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
                             spread * b["spread"] * (1.6 if self.speed > 4 else 1.0)))
                     if f["gun"] == "thumper":  # (it's thrown, and bursts)
                         a = add(eye, way, 0.8)
-                        self.shells.append(mechs.Shell(a, mul(way, 75.0), "cannon", hurt, BURST, "you", 0, 4.0,
-                                                       heavy=9.0))
+                        self._shell(mechs.Shell(a, mul(way, 75.0), "cannon", hurt, BURST, "you", 0, 4.0, heavy=9.0))
                         self.events.append(("shot", eye, add(eye, way, 3.0), f["gun"], 0))
                         continue
                     m, d = self.ray(eye, way, far)
@@ -1266,7 +1303,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             rock = (i * 0.6 for i in range(1, 170) if self.cave.air(*self.in_cave(add(a, way, i * 0.6))) <= 0)
             stop = min(far, next(rock, far))
         for m in self.mobs.values():
-            if m.mode == "down" or m.pet or m.id == self._skip:
+            if m.mode == "down" or m.pet or m.id == self._skip or m.friend and not (self._skip or self.shared.c.duel):
                 continue
             tall = m.size * (1.1 if m.kind == "beast" else 1.0)
             c = add(m.p, unit(m.p), m.lift + tall * 0.5)
@@ -1289,6 +1326,11 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             return
         others = by is not None or whose != "you"
         pet = pet or others
+        if m.whose >= 0:
+            self.shared.strike(m, n, by, whose)
+            if not pet and (not m.friend or self.shared.c.duel):
+                self.events.append(("hit", m.id, n))
+            return
         if m.kind == "mech":
             self._mech_struck(m, n, by, whose)
             if not pet:
@@ -1323,6 +1365,8 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
 
     def _falls(self, m, yours=True):
         u, r = self.u, self.rng
+        if self.shared is not None and m.whose < 0:
+            yours = self.shared.fell(m, yours)
         m.mode, m.clip, m.speed, m.down = "down", "down", 0.0, 0.0
         if m.kind == "mech":
             self._mech_falls(m, yours)
@@ -1351,6 +1395,11 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             if m.kind == "raider":
                 u.you.money += 60
                 u.note("raider", self.key)
+        self._cleared(m)
+
+    def _cleared(self, m, yours=True):
+        """One's down: whether a landmark has no more of them. (yours: or a friend's doing.)"""
+        u = self.u
         if m.site and self.sites.get(m.site, m).kind not in (m.kind, "front") and not any(
                 o.site == m.site and o.mode != "down" and not o.look.get("empty") for o in self.mobs.values()):
             s = self.sites[m.site]
@@ -1358,7 +1407,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             self.events.append(("cleared", s))
             u.note("clear", s.key)
             owner = u.systems[self.system].owner
-            if s.kind == "camp" and owner:
+            if s.kind == "camp" and owner and yours:
                 u.liked(owner, 0.03)
 
     def _scan(self, eye, aim):
@@ -1675,19 +1724,29 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
     # ------------------------------------------------------------------ the others
     def _mobs(self, dt):
         for m in list(self.mobs.values()):
-            d = math.dist(m.p, self.p)
+            d, friend = math.dist(m.p, self.p), None
+            if m.whose >= 0:
+                self.shared.goes(m, dt)
+                continue
             if m.mode == "down":
                 m.down += dt
                 continue
+            if self.shared is not None and not m.pet:
+                friend, d = self.shared.nearest(m, d)
             if d > (1000 if m.kind == "mech" else 260) and m.kind != "folk" or d > 160 and m.kind == "folk":
                 m.speed, m.clip = 0.0, "idle"
                 continue
             m.t -= dt
             m.wait -= dt
-            {"beast": self._be_beast, "folk": self._be_folk, "mech": self._be_mech, "ganger": self._be_ganger,
-             "police": self._be_police, "wolf": self._be_wolf}.get(m.kind, self._be_foe)(m, dt, d)
+            does = {"beast": self._be_beast, "folk": self._be_folk, "mech": self._be_mech, "ganger": self._be_ganger,
+                    "police": self._be_police, "wolf": self._be_wolf}.get(m.kind, self._be_foe)
+            if friend is None or m.kind in ("mech", "police"):
+                does(m, dt, d)
+                continue
+            with self.shared.about(friend):
+                does(m, dt, d)
         # nobody stands in anybody
-        near = [m for m in self.mobs.values() if m.mode != "down" and
+        near = [m for m in self.mobs.values() if m.mode != "down" and m.whose < 0 and
                 math.dist(m.p, self.p) < (300 if m.kind == "mech" else 40)]
         for i, a in enumerate(near):
             for b in near[i + 1:]:
@@ -1848,7 +1907,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             q = add(a, sub(b, a), i / 6)
             if size(q) < self.R + self.high(unit(q)):
                 return True
-        if self.works and self._walled(a, b):
+        if self.works_here() and self._walled(a, b):
             return True
         if self.city is not None and self.city.c.hit(self.city.inn(a), self.city.inn(b)) is not None:
             return True
@@ -1903,7 +1962,8 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
 
     # ------------------------------------------------------------------ a base of your own
     def bases(self):
-        return [b for b in self.f["bases"] if b["on"] == self.key]
+        out = [b for b in self.f["bases"] if b["on"] == self.key]
+        return out if self.shared is None else out + [b for some in self.shared.bases.values() for b in some]
 
     def base_at(self, b):
         return mul(tuple(b["way"]), self.R + b["high"])
@@ -2015,6 +2075,8 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         if not why:
             spend(self.u, PIECES[q["kind"]][1])
             b["pieces"].append(dict(q))
+            if "by" in b:
+                self.shared.builds(b, q, True)
             self.u.note("build", q["kind"])
             self.events.append(("built", q))
             self._show(b)
@@ -2024,6 +2086,8 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         """Take a piece down: half of it's got back."""
         if q in b["pieces"]:
             b["pieces"].remove(q)
+            if "by" in b:
+                self.shared.builds(b, q, False)
             for g, n in PIECES[q["kind"]][1].items():
                 self._get(g, max(1, n // 2))
             for k in [k for k, t in self.things.items() if t.more.get("piece") is q]:
@@ -2057,7 +2121,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
                 if k:
                     b["store"][g] = min(ITEMS[g][2] * 6, b["store"].get(g, 0) + k)
         b = self.base_near(90)
-        if b is not None:
+        if b is not None and "by" not in b:  # (a friend's are the friend's to fire)
             for q in b["pieces"]:
                 if q["kind"] == "turret":
                     p = self.of_base(b, q["x"] * GRID, q["y"] * STOREY + 1.6, q["z"] * GRID)
@@ -2065,8 +2129,11 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
                             (m.kind != "mech" or self.against(m, None))]
                     if foes:
                         m = min(foes, key=lambda m: math.dist(m.p, p))
-                        m.health -= 14
                         self.events.append(("shot", p, add(m.p, self.up, 1.0), "turret", m.id))
+                        if m.whose >= 0:
+                            self.strike(m, 14, whose="turret")
+                            continue
+                        m.health -= 14
                         if m.health <= 0:
                             self._falls(m, yours=False)
 
@@ -2078,10 +2145,14 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             if n:
                 spend(self.u, {item: n})
                 s[item] = s.get(item, 0) + n
+                if "by" in b:
+                    self.shared.stores(b, item, n)
             return n
         n = give(self.u, item, min(-n, int(s.get(item, 0))))
         if n:
             s[item] -= n
+            if "by" in b:
+                self.shared.stores(b, item, -n)
             if s[item] < 1:
                 s.pop(item)
         return n

@@ -307,6 +307,8 @@ class Provers:
     # ------------------------------------------------------------------ on trial
     def _prove(self, dt):
         """Every few seconds: who has one out, what's been lost, and where the Reavers' colony is."""
+        if not self.leads:  # (a friend's program sees to the rest)
+            return self._ship_works(dt)
         rare = self._rare()
         live = sorted(self._live_ones())
         for k in set(rare["live"]) - set(live):
@@ -688,7 +690,8 @@ class Gifts:
             if m.ghost <= 0:
                 self._vanish(m)
         mine = [0] if gift(self.u.ship.kind) and not self.suited else []
-        some = mine + [m.id for m in self.movers.values() if is_one(m.kind) and not m.empty and not m.ghost]
+        some = mine + [m.id for m in self.movers.values() if is_one(m.kind) and not m.empty and not m.ghost and
+                       m.whose < 0]
         for i in [i for i in self.gifts if i not in some]:
             del self.gifts[i]
         if not self.seat and (not mine or gift(self.u.ship.kind) != "gunner"):

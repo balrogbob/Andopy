@@ -86,6 +86,9 @@ class Shot:
     speed: float = 0.0
     paint: str = ""
     mine: bool = False  # it waits for somebody
+    sham: bool = False  # it's a friend's (procibattle.convoy): only to be seen
+    told: bool = False  # and whether yours have been shown to them
+    key: int = 0
 
 
 @dataclass
@@ -175,6 +178,13 @@ class Mover:
     berth: int = -1  # the clamp it came out of
     law: bool = False  # it's the police
     ghost: float = 0.0  # it's only the image of one, for so many seconds (procibattle.prototypes)
+    whose: int = -1  # the friend whose program flies it (procibattle.convoy), or -1: it's flown here
+    friend: int = 0  # it's a friend's own ship: their seat, and 1
+    kept: bool = False  # it goes where that friend goes
+    mark: int = 0  # what we've been told of it, and where it is
+    turned: tuple = (1.0, 0.0, 0.0, 0.0)
+    off: tuple = ZERO
+    reach: float = 0.0
 
     @property
     def kind(self):
@@ -208,7 +218,9 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
     def __init__(self, u, seed=0):
         self.u, self.rng = u, random.Random(f"scene-{u.seed}-{seed}-{u.time}")
         self.movers, self.shots, self.pods, self.events = {}, [], [], []
-        self.next = 1
+        self.next, self.shown, self.credit = 1, 0, None
+        if u.shared is not None:  # (friends are about: procibattle.convoy)
+            u.shared.begin(self)
         self.solid, self.ground = None, None
         self.target, self.auto, self.docked, self.landed = None, None, u.you.place, ""
         self.asked = None  # the station that expects you
@@ -237,7 +249,9 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         self._spin()
         self.in_bays()
         for m in list(self.movers.values()):
-            self._let_go(m)
+            if m.whose < 0:
+                self._let_go(m)
+        self.system = system
         self.movers, self.shots, self.pods, self.rocks, self.hulks, self.orders = {}, [], [], [], [], []
         self._giants_start()
         self.floats, self.raid, self.storm, self.clamped, self.stormed = [], None, None, None, ""
@@ -320,7 +334,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         return self.spot(p, (0.0, 0.0, s["mouth"] + far))
 
     def take(self):
-        e, self.events = self.events, []
+        e, self.events, self.shown = self.events, [], 0
         return e
 
     def say(self, who, text):
@@ -368,6 +382,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         self.shots = [s for s in self.shots if s.aim != 0]
         self.shield = 1.0
         self.in_bays()
+        if self.u.shared is not None:
+            self.u.shared.hand_all()
         for m in [m for m in self.movers.values() if m.craft]:
             self.movers.pop(m.id)
         self.orders, self.tubes = [], []
@@ -405,6 +421,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
     def _realise(self):
         u, r = self.u, self.rng
         live = {m.agent for m in self.movers.values() if m.agent}
+        if u.shared is not None:
+            live |= u.shared.elsewhere
         for far, a in u.about(self.ship.at, SEEN * 1.6):
             if a.id in live or sum(m.host < 0 for m in self.movers.values()) > 46:
                 continue
@@ -452,7 +470,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         for m in list(self.movers.values()):
             if m.agent and m.agent not in u.agents:
                 self.movers.pop(m.id)  # (gone, or recalled)
-            elif m.host >= 0:
+            elif m.host >= 0 or m.whose >= 0:
                 pass
             elif not m.craft and size(self.rel(m.ship.at)) > GONE:
                 self._let_go(m)
@@ -470,6 +488,9 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
 
     def _let_go(self, m):
         a = self.u.agents.get(m.agent)
+        if self.u.shared is not None and self.u.shared.hand(m):  # (a friend who's near flies it from now on)
+            set.discard(self.u.live, m.agent)
+            a = None
         if a is not None:
             rest = [o for o in self.movers.values() if o.agent == a.id and o.id != m.id]
             if not rest:
@@ -519,24 +540,32 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
     def step(self, dt, thrust=ZERO, turn=ZERO, boost=False, stride=False, fire=False, missile=False, beam=False,
              scan=False):
         """dt seconds (up to a tenth), the universe's too."""
-        u = self.u
-        u.step(dt)
+        u, with_you = self.u, self.u.shared
+        if with_you is not None:
+            world = with_you.world(dt)
+            u.step(world)
+            with_you.sign(u.you.more)
+        else:
+            world = dt
+            u.step(dt)
         if went := u.you.more.pop("leapt", None):  # (a station with a drive of its own)
             self._has_leapt(*went)
         self._hollow_scene()
-        self.space.turn(dt)
+        self.space.turn(world)
         self._spin()
+        if with_you is not None:
+            with_you.before(self, dt)
         self._slow = getattr(self, "_slow", 1.0) + dt
         if self.docked:
             self.calm += dt
             s = self.ship
             if u.places[self.docked].kind == "town":
-                s.carry(dt)
+                s.carry(world)
             if self.stormed:
                 self._from_inside()
             return
         for s in [self.ship] + [m.ship for m in self.movers.values()]:  # everybody at once, before they look about
-            s.carry(dt)
+            s.carry(world)
         if self._slow >= 0.5:
             self._slow = 0.0
             self.near = sorted(u.spots(), key=lambda p: math.dist(p.at, self.ship.at))[:4]
@@ -604,6 +633,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         if s.heat > 0.55 and s.body is not None:
             self.hurt_you(dt * s.spec["hull"] * 0.02 * s.heat, shield=False)
         u.you.at, u.ship.at, u.ship.hull = s.at, s.at, self.hull
+        if with_you is not None:
+            with_you.after(self)
         self._gates(moved)
 
     def _look_out(self):
@@ -619,7 +650,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         self.trouble -= 0.5
         if self.trouble <= 0 and not self.suited:  # somebody's lying in wait
             self.trouble = self.rng.uniform(260, 700)
-            if self.rng.random() < self.u.system.danger and not self.combat and self.ship.height > 3.0e5:
+            if (self.u.shared is None or self.u.shared.leads()) and \
+                    self.rng.random() < self.u.system.danger and not self.combat and self.ship.height > 3.0e5:
                 self.ambush()
 
     def ambush(self, wing=None, far=9000.0, name="Reaver", side="reavers", says=None):
@@ -920,6 +952,9 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         for m in list(self.movers.values()):
             if m.id not in self.movers:
                 continue
+            if m.whose >= 0:
+                self.u.shared.fly(m, dt)
+                continue
             p = m.last = self.rel(m.ship.at)
             far = size(p)
             m.keep += dt
@@ -1185,7 +1220,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
                         hit = self
             if hit is None:
                 for m in self.movers.values():
-                    if m.id == b.by or m.side == b.side:
+                    if m.id == b.by or m.side == b.side and not (m.friend and b.by == 0 and self.u.shared.duel):
                         continue
                     if math.dist(m.last, q) < m.long + 200 and self._in_hull(m, a, b.big, q):
                         hit = m
@@ -1200,7 +1235,9 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
                     keep.append(b)
                 continue
             self.events.append(("hit", q, b.big, isinstance(hit, Rock)))
-            if hit is self:
+            if b.sham:  # (whoever fired it says what it did)
+                pass
+            elif hit is self:
                 self.hurt_you(b.hurt, by=b.by)
             elif isinstance(hit, Mover):
                 self.hurt(hit, b.hurt, b.side, b.by)
@@ -1238,17 +1275,25 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             self.hull = 0.0
             if self.bail(True, m.name if m else ""):
                 return
-            self.events.append(("died", m.name if m else ""))
-            self.events.append(("boom", ZERO, self.ship.spec["long"]))
-            for o in self.out_drones(0):  # (they go with her)
-                self.movers.pop(o.id)
-            p = self.u.die()
-            self.auto = None
-            self.enter(p.system)
-            self.hull, self.shield = self.u.ship.hull, 1.0
+            self._perish(m.name if m else "")
+
+    def _perish(self, by):
+        """Your ship's gone, and you with her, as far as anybody can tell: you wake in a harbour."""
+        self.events.append(("died", by))
+        self.events.append(("boom", ZERO, self.ship.spec["long"]))
+        if self.u.shared is not None:
+            self.u.shared.after(self)
+        for o in self.out_drones(0):  # (they go with her)
+            self.movers.pop(o.id)
+        p = self.u.die()
+        self.auto = None
+        self.enter(p.system)
+        self.hull, self.shield = self.u.ship.hull, 1.0
 
     def hurt(self, m, n, side="you", by=0):
         """A mover is hit, by a side (and the mover it came from)."""
+        if m.whose >= 0:
+            return self.u.shared.hit(m, n, side, by)
         if m.id in self.safe:
             return
         if m.ghost:
@@ -1317,7 +1362,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         for o in [o for o in self.movers.values() if o.host == m.id]:
             o.mode = "drift"
         c = u.craft(m.craft)
-        self.events.append(("boom", self.rel(m.ship.at), m.long))
+        theirs = side == "you" and self.credit is not None  # (a friend's shot)
+        self.events.append(("boom", self.rel(m.ship.at), m.long, *(["friend"] if theirs else [])))
         if c is None or not genome.is_ship(c.kind):
             self._wreck(m, c.style if c is not None else m.style or None)
         if m.empty:
@@ -1348,9 +1394,14 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         """A ship's no longer anybody's: what comes of it for whoever did it. Gives its Agent, if it had one."""
         u = self.u
         a = u.agents.get(m.agent)
-        if side == "you":
+        mark = a.name if a is not None and a.job == "mark" and m.kind == a.wing[0] else ""
+        if side == "you" and self.credit is not None:  # (a friend's shot)
+            u.shared.won(self.credit, m.side, m.kind, mark)
+        elif side == "you":
             for j in u.shot(m.side, m.kind, a):
                 self.events.append(("paid", j["title"], j["pay"]))
+            if mark and u.shared is not None:
+                u.shared.send(["mark", mark])
         if a is not None:
             if m.kind in a.wing:
                 a.wing.remove(m.kind)
@@ -1361,8 +1412,11 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
 
     # ------------------------------------------------------------------ what's adrift
     def drop(self, at, vel, good, n):
-        self.pods.append(Pod(self.next, at, mul(vel, 0.25), good, n))
+        p = Pod(self.next, at, mul(vel, 0.25), good, n)
+        self.pods.append(p)
         self.next += 1
+        if self.u.shared is not None:
+            self.u.shared.put("pod", p.id, p.at, p.vel, good, n)
 
     def _pods(self, dt):
         for p in list(self.pods):
@@ -1374,6 +1428,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             if d < 30 + self.ship.spec["long"] * 0.6 and not self.ship.stride:
                 got = self.u.gain(p.good, p.n)
                 self.pods.remove(p)
+                if got and self.u.shared is not None:
+                    self.u.shared.put("took", p.id)
                 self.events.append(("got", p.good, got) if got else ("full", p.good, p.n))
                 if got:
                     self.u.note("salvage", p.good, got)

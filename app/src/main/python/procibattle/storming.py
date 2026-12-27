@@ -763,7 +763,7 @@ class Stormers:
             return
         self.raid = None
         if f.over == "lost":
-            self.events.append(("slain", r.name))
+            self._fallen(r.name)
             return
         p = self.u.places[self.stormed]
         self.u.learn(self.u.ship, "marine", 25.0 + 160.0 * r.was[1] / max(4, r.was[0]))
@@ -772,6 +772,16 @@ class Stormers:
                  "The station's yours, Captain. There's nobody else left to say so.")
         self.u.seize(p, told=True)
         self.events.append(("seized", p.name, p.id))
+
+    def _fallen(self, by):
+        """You've died in there. With friends about it isn't all over: somebody has fetched you out."""
+        if self.u.shared is None:
+            self.events.append(("slain", by))
+            return
+        self.storm, self.raid, self.stormed, self.clamped = None, None, "", None
+        f = foot(self.u)
+        f["health"] = max(f["health"], 40.0)
+        self._perish(by)
 
     def _out_of_there(self):
         """Back up the ramp: still docked if the station's yours, and away at once if it isn't."""
@@ -790,7 +800,7 @@ class Stormers:
             return
         if f.over == "lost":
             self.raid = None
-            self.events.append(("slain", m.name))
+            self._fallen(m.name)
             return
         off = self.clamped[1] if self.clamped else ZERO
         fort, name = m.fort, m.name

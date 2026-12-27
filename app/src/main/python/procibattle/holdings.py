@@ -549,7 +549,7 @@ class Holdings:
                 if q["when"] <= self.time:
                     self._lands(q)
         out = [p for p in self.outworks()]
-        if not out:
+        if not out or not self.leads:
             return
         eyes = {p.system for p in out if p.kind == "satellite"}
         warned = more.setdefault("warned", {})

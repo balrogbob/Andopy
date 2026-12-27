@@ -40,7 +40,7 @@ from andopy_gui import net
 
 SPEAKS = 1                                      # changes when what's said does
 MODES = {"table": 4, "tactics": 4, "racing": 6, "platformer": 4, "tower": 4, "first_person": 4, "third_person": 4,
-         "strategy": 4}
+         "strategy": 4, "cosmos": 4}
 COLOURS = ((0.35, 0.65, 1.0), (1.0, 0.55, 0.35), (0.45, 0.9, 0.45), (0.95, 0.8, 0.3), (0.85, 0.5, 0.95),
            (0.4, 0.9, 0.9))                     # the people's, in the order they sit
 NONSENSE = (KeyError, TypeError, ValueError, IndexError, AttributeError, OverflowError,
@@ -268,8 +268,8 @@ class Party:
             elif what == "closed":
                 self._over(room.why)
                 return
-        if self.on and not getattr(self.game, "party_turns", False):
-            self.take()                                         # (nothing but those who've left)
+        while self.on and not getattr(self.game, "party_turns", False) and self.take() is not None:
+            pass
         if self.on and room.hosting and self.t0 is None and self.since is not None and (
                 self.ready >= {p for p in self.here if p in room.people and not room.people[p].away}
                 or time.monotonic() - self.since > SLOW):

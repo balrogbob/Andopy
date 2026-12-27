@@ -455,7 +455,7 @@ class Arcologies:
             if k := self.has_module(p, "barracks"):
                 p.has["guard"] = min(float(round(GUARD * k * q)), p.has.get("guard", 0.0) + k * dt / DRILL)
             if k := self.has_module(p, "hab"):
-                self.you.money += RENT * k * q * dt / 60.0 * max(0.2, p.hull)
+                self._comes_in(RENT * k * q * dt / 60.0 * max(0.2, p.hull))
             if p.has.get("leap"):
                 self._leaping(p, dt)
 

@@ -344,6 +344,7 @@ class Shell:
     left: float = 6.0
     goal: tuple = ()
     heavy: float = 0.0  # how much it falls
+    sham: bool = False  # it's a friend's, and only to be seen here
 
 
 class Pilots(genome.Unbroken, colossus.Treads, spacecar.Hover):
@@ -432,6 +433,8 @@ class Pilots(genome.Unbroken, colossus.Treads, spacecar.Hover):
     def _use_mech(self, t):
         m = self.mobs.get(t.more["mob"])
         if m is None or m.mode == "down":
+            return ""
+        if m.whose >= 0 and not self.shared.take(m):
             return ""
         q = self.u.mech(m.look.get("own"))
         if q is None and m.look["mech"] == "giant":
@@ -779,7 +782,7 @@ class Pilots(genome.Unbroken, colossus.Treads, spacecar.Hover):
         damage *= MIGHT.get(s.kind, 1.0) * more * (1.25 if by is None and self.f.get("mech_guns") else 1.0)
         if fast:
             v = mul(way, fast)
-            self.shells.append(Shell(a, v, w, damage, burst, side, who, far / fast, goal if "miss" in w else ()))
+            self._shell(Shell(a, v, w, damage, burst, side, who, far / fast, goal if "miss" in w else ()))
             self.events.append(("fired", a, add(a, way, 4.0), w, who))
             return
         hit, d, you = self._sees_along(a, way, far, by)
@@ -890,6 +893,11 @@ class Pilots(genome.Unbroken, colossus.Treads, spacecar.Hover):
         self.hurt(18.0, "the wreck")
 
     # ------------------------------------------------------------------ shells, and what bursts
+    def _shell(self, s):
+        self.shells.append(s)
+        if self.shared is not None:
+            self.shared.fired(s)
+
     def _fly_shells(self, dt):
         """Everything in the air goes on, and what's reached something bursts."""
         out = []
@@ -901,6 +909,11 @@ class Pilots(genome.Unbroken, colossus.Treads, spacecar.Hover):
             if s.heavy:
                 s.vel = sub(s.vel, mul(unit(s.p), s.heavy * dt))
             step, fast = mul(s.vel, dt), size(s.vel)
+            if s.sham:
+                s.p = add(s.p, step)
+                if s.left > 0 and size(s.p) > self.R + self.high(unit(s.p)):
+                    out.append(s)
+                continue
             by = self.mobs.get(s.by) if s.by > 0 else None
             way = unit(s.vel)
             if s.by == 0:  # (yours can't hit you on its way out)
@@ -951,7 +964,7 @@ class Pilots(genome.Unbroken, colossus.Treads, spacecar.Hover):
         for w in self.works_here():
             if math.dist(self.work_at(w), at) < wide + WORKS[w["kind"]][3][0] * 0.5 and w["done"] > 0:
                 w["hurt"] = w.get("hurt", 0.0) + damage / 9000.0
-                if w["hurt"] >= 1.0:
+                if w["hurt"] >= 1.0 and "by" not in w:
                     self.works.remove(w)
                     self.events.append(("boom", self.work_at(w), 12.0, "work"))
 
@@ -1251,7 +1264,8 @@ class Pilots(genome.Unbroken, colossus.Treads, spacecar.Hover):
 
     # ------------------------------------------------------------------ big works
     def works_here(self):
-        return [w for w in self.works if w["on"] == self.key]
+        out = [w for w in self.works if w["on"] == self.key]
+        return out if self.shared is None else out + [w for some in self.shared.works.values() for w in some]
 
     def work_at(self, w):
         d = tuple(w["way"])
@@ -1332,6 +1346,8 @@ class Pilots(genome.Unbroken, colossus.Treads, spacecar.Hover):
                      m.look.get("own")]
         self.raising = None
         for w in here:
+            if "by" in w:  # (it's a friend's: their program sees to it)
+                continue
             if w["done"] < 1.0:
                 p = self.work_at(w)
                 n = sum(math.dist(p, b) < WORK_NEAR for b in builders)

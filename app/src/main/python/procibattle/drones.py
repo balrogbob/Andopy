@@ -113,7 +113,7 @@ class Drones:
 
     def in_bays(self, host=None):
         """They're aboard at once (she docks, jumps or strides), with whatever they carry."""
-        for m in [m for m in self.movers.values() if m.host >= 0 and host in (None, m.host)]:
+        for m in [m for m in self.movers.values() if m.host >= 0 and host in (None, m.host) and m.whose < 0]:
             self._home(m)
 
     def _home(self, m):
@@ -166,7 +166,7 @@ class Drones:
         self._scouts_back()
         many = sum(m.host > 0 and m.side != "you" for m in self.movers.values())
         for m in list(self.movers.values()):
-            if m.side == "you" or m.host >= 0 or not THEIRS[m.spec["size"]] or not m.armed:
+            if m.side == "you" or m.host >= 0 or m.whose >= 0 or not THEIRS[m.spec["size"]] or not m.armed:
                 continue
             mine = self.out_drones(m.id)
             most = THEIRS[m.spec["size"]] * (2 if ds.base(m.kind) in ("carrier", "supercarrier") else 1)
@@ -501,7 +501,7 @@ class Drones:
     # ------------------------------------------------------------------ the little turrets, missiles and mines
     def _points(self, dt):
         for m in list(self.movers.values()):
-            if m.host < 0 or m.kind != "combat drone" or m.id not in self.movers:
+            if m.host < 0 or m.kind != "combat drone" or m.id not in self.movers or m.whose >= 0:
                 continue
             m.turrets -= dt
             if m.turrets > 0 or size(m.last) > 25000:
@@ -527,6 +527,8 @@ class Drones:
         """A missile or a mine goes off where it is, too soon."""
         if b in self.shots:
             self.shots.remove(b)
+            if b.sham:
+                self.u.shared.burst(b)
             self.events.append(("hit", b.at, 2.5, False))
 
     def _near_mine(self, b):
@@ -547,4 +549,6 @@ class Drones:
                  style or FACTIONS.get(m.side, FACTIONS["league"])["style"], m.seed, SALVAGE[m.spec["size"]])
         self.next += 1
         self.hulks = (self.hulks + [h])[-14:]
+        if self.u.shared is not None:
+            self.u.shared.put("hulk", h.id, h.at, h.vel, h.kind, h.style, h.seed, h.left)
         return h

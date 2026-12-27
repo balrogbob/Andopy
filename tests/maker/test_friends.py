@@ -5,6 +5,7 @@ Run: python tests/maker/test_friends.py [test names]  (exits nonzero on failure;
 Without names it runs them all, each in a program of its own, a few at a time.
 """
 import json
+import math
 import os
 import random
 import subprocess
@@ -28,7 +29,8 @@ gl.run(view, game.frame)
 KINDS = {"lanternhook": ("table_play", "Tables"), "kettleford": ("tactics_play", "Skirmishes"),
          "larkspur": ("racing_play", "Racing"), "thistledown": ("platformer_play", "Platformer"),
          "starling": ("tower_play", "Defence"), "village": ("runtime", "Game"), "claim": ("runtime", "Game"),
-         "crypt": ("runtime", "Game"), "wintergate": ("strategy_play", "Battles")}
+         "crypt": ("runtime", "Game"), "wintergate": ("strategy_play", "Battles"),
+         "tallow": ("cosmos_play", "Voyages")}
 
 
 def online(k):
@@ -429,7 +431,128 @@ def play_strategy(game, seen, me):
     yield from until(lambda: False, 1.0)
 
 
-PLAYS = {"trouble": play_trouble, "quest": play_quest, "claim": play_claim, "table": play_table,
+def both(game, word):
+    """Waits until the other end has got this far too."""
+    party = game.party
+    party.order(["at", word])
+    yield from until(lambda: any(w == 1 - party.me and c == ["at", word] for w, c in party.log), 60)
+
+
+def play_cosmos(game, seen, me):
+    """On a deck together, then out in their ships; the guest does what the story asks, and gives the host money."""
+    from procibattle import convoy
+    helm, u, other = game.helm, game.u, convoy.FRIEND + 1 - me
+    seen["galaxy"] = json.dumps({k: v for k, v in u.to_dict().items() if k in ("systems", "boards", "capital")})[:4000]
+    helm._out()
+    seen["deck"] = yield from until(lambda: game.company.shown, 30)
+    if me:                                                      # (over to where the host stands, face to face)
+        yield from until(lambda: False, 1.0)
+        x, _, z, _ = game.company.shown[0]
+        helm.deck.at = x, z + 3.5
+        helm.deck.yaw = math.pi
+    else:
+        helm.deck.yaw = 0.0
+        yield from until(lambda: math.dist(game.company.shown[1][:3:2], helm.deck.at) < 5, 20)
+    store = helm.pic.store                                      # (whoever's there has to be made first)
+    yield from until(lambda: all(k in store.models for k in game.company.wanted()), 60)
+    yield from until(lambda: False, 1.0)
+    seen["drawn"] = len(game.company.wanted()) == 2 and all(k in store.models for k in game.company.wanted())
+    seen["where"] = [round(v, 1) for v in helm.deck.at], [round(v, 1) for v in game.company.shown[1 - me][:3:2]]
+    yield shot(f"friends_cosmos_deck{me}.png")
+    yield from both(game, "deck")
+    helm.open("Friends")
+    was = u.time
+    yield from until(lambda: False, 1.0)
+    seen["menu goes on"] = u.time - was > 0.3
+    yield shot(f"friends_cosmos_page{me}.png")
+    helm.shut()
+    yield from both(game, "page")
+    helm._board()
+    yield from until(lambda: game.company.friends[1 - me].pose is None, 20)
+    helm._leave()
+    sc = helm.sc
+    seen["ship"] = yield from until(lambda: other in sc.movers, 60)
+    if me:
+        seen["gave"] = game.company.c.give(0, 500)
+        game.company.c.send(["word", "Follow me"])
+    else:
+        seen["got"] = yield from until(lambda: any("500" in n[0] for n in helm.news), 40)
+        seen["said"] = yield from until(lambda: ("Ada", "Follow me") in helm.lines, 40)
+    yield from both(game, "given")
+    seen["tag"] = [c.name for c in sc.contacts() if c.id == other and c.stand == "friend"] != []
+    yield from until(lambda: False, 1.0)
+    yield shot(f"friends_cosmos_space{me}.png")
+    yield from both(game, "space")
+    tale = helm.tale
+    seen["stages"] = []
+    for k in range(2, 5):                                       # (casting off was the first)
+        yield from until(lambda: tale.state(u)["at"] == k - 1 and tale.job(u) is not None, 40)
+        if me == k % 2:                                         # (by turns)
+            yield from until(lambda: False, 1.5)
+            g = tale.job(u)["goal"]
+            u.note(g["type"], g["key"], g["n"])
+        yield from until(lambda: tale.state(u)["at"] == k and tale.job(u) is not None, 40)
+        seen["stages"].append([tale.state(u)["at"], tale.job(u)["title"], tale.job(u)["goal"]["key"]])
+    seen["progress"] = list(game.company.progress())
+    seen["time"] = u.time
+    seen["party"] = game.party.time()
+    yield from until(lambda: False, 1.5)
+
+
+def play_cosmos_foot(game, seen, me):
+    """On foot in the same town; then it's kept, and gone on with; then a race that the guest wins."""
+    from procibattle import convoy
+    from procibattle.deepspace import unit
+    helm, other = game.helm, convoy.FRIEND + 1 - me
+    L = helm.land
+    seen["foot"] = [helm.mode, L.key]
+    seen["there"] = yield from until(lambda: other in L.mobs, 40)
+    yield from until(lambda: False, 1.0)
+    if me:
+        there = unit(L.mobs[other].p)
+        L.go_to(L.put_flat(there, 0.0, 4.0))
+    yield from until(lambda: other in L.mobs and math.dist(L.mobs[other].p, L.p) < 6, 30)
+    yield from until(lambda: False, 1.5)
+    to = [q - p for p, q in zip(L.p, L.mobs[other].p)]
+    L.ahead = unit(L._flat(to))
+    yield from until(lambda: False, 1.0)
+    seen["at"] = [round(float(v), 1) for v in L.p], [round(float(v), 1) for v in L.mobs[other].p]
+    yield shot(f"friends_cosmos_foot{me}.png")
+    yield from both(game, "foot")
+    game.u.you.money = 1234.0 + me
+    if me:
+        game.company.send_mine()
+    else:
+        yield from until(lambda: "1" in game.company.yous, 20)
+        seen["kept"] = game.company.keep()
+        game._kept, game.party.choice["again"] = None, True
+        game._kept = False
+        game.party.deal()
+    old = game.company
+    yield from until(lambda: game.company is not old and game.state == "play", 60)
+    yield from ready(game)
+    seen["again"] = round(game.u.you.money), helm.mode, game.company.session, game.u.you.more["played"] > 1.0
+    seen["there again"] = yield from until(lambda: other in helm.land.mobs, 40)
+    old = game.company
+    if me == 0:
+        yield from until(lambda: False, 1.0)
+        game.party.choice.update(again=False, way="race", stage=2)
+        game.party.deal()
+    yield from until(lambda: game.company is not old and game.state == "play", 60)
+    yield from ready(game)
+    seen["race"] = game.company.race, game.spec["goal"]
+    if me:
+        game.u.you.tally["jobs"] = 4
+    yield from until(lambda: game.over, 40)
+    seen["over"] = game.ended, game.company.lost_to()
+    yield shot(f"friends_cosmos_over{me}.png")
+    was = game.u.time
+    yield from until(lambda: game.u.time > was + 0.3, 10)
+    seen["goes on"] = game.u.time > was + 0.3
+
+
+PLAYS = {"trouble": play_trouble, "cosmos": play_cosmos, "foot": play_cosmos_foot,
+         "quest": play_quest, "claim": play_claim, "table": play_table,
          "tactics": play_tactics, "racing": play_racing, "platformer": play_platformer,
          "tower": play_tower, "strategy": play_strategy}
 
@@ -603,6 +726,68 @@ def test_friends_strategy():
     check("friends strategy: the same battle, and put right when it isn't", 100 in both and 400 in both, (a, b))
 
 
+def test_friends_cosmos():
+    a, b = pair(19, "tallow", "cosmos", {"stage": 0, "way": "together", "duel": False}, shot("friends_cosmos.png"))
+    same("cosmos", a, b, "galaxy", "stages", "progress")
+    check("friends cosmos: they meet on the deck, where each says they are", a.get("deck") and b.get("deck") and all(
+        abs(p - q) < 0.4 for x, y in ((a, b), (b, a)) for p, q in zip(x["where"][0], y["where"][1])), (a, b))
+    check("friends cosmos: the models of whoever's there are made", a.get("drawn") and b.get("drawn"), (a, b))
+    check("friends cosmos: and out in their ships, by name on the radar", a.get("ship") and b.get("ship")
+          and a.get("tag") and b.get("tag"), (a, b))
+    check("friends cosmos: time doesn't stop for a menu", a.get("menu goes on") and b.get("menu goes on"), (a, b))
+    check("friends cosmos: money and words arrive", b.get("gave") and a.get("got") and a.get("said"), (a, b))
+    check("friends cosmos: the story's one for both, whoever does the step", [s[0] for s in a.get("stages", ())]
+          == [2, 3, 4] and a.get("progress", (0, 0))[0] == 4, (a, b))
+    check("friends cosmos: one clock", all("party" in d for d in (a, b)) and abs(
+        a["time"] - a["party"] - b["time"] + b["party"]) < 1.0, (a, b))
+    for name in ("deck", "page", "space"):
+        check(f"friends cosmos: friends_cosmos_{name}0.png is drawn", busy(shot(f"friends_cosmos_{name}0.png")) > 6)
+
+
+def test_friends_cosmos_foot():
+    a, b = pair(20, "tallow", "foot", {"stage": 1, "way": "together", "duel": False})
+    check("friends cosmos: they meet in town, on their feet", a.get("there") and b.get("there") and a["foot"]
+          == b["foot"] and a["foot"][0] == "foot" and all(abs(p - q) < 1.0 for x, y in ((a, b), (b, a)) for p, q in zip(
+              x["at"][0], y["at"][1])), (a, b))
+    check("friends cosmos: it's kept, and each has their own again", a.get("kept") and a.get("again") == (
+        1234, "foot", 1, True) and b.get("again") == [1235, "foot", 1, True] and a.get("there again")
+        and b.get("there again"), (a, b))
+    check("friends cosmos: a race is the guest's, who was there first", a.get("over") == ("lost", "Ada")
+          and b.get("over") == ["won", ""] and a.get("goes on") and b.get("goes on"), (a, b))
+
+
+def test_friends_cosmos_kept():
+    """A galaxy that was kept, dealt out again to people who sit elsewhere now, and one who's new."""
+    from andopy_gui.maker import cosmos, cosmos_company, presets
+    from andopy_gui.maker import project as proj
+    st = proj.cosmos_settings(presets.make("tallow").data)
+    spec = st["voyages"][0]
+    d = cosmos.make(spec, st["peoples"]).to_dict()
+    works = [w for p in d["places"] for w in p["works"]]
+    works[0][2], works[1][2] = "you", "#1"
+    mine, theirs = dict(d["you"], money=77.0), dict(d["you"], money=88.0)
+    kept = {"u": cosmos_company.numbered(json.loads(json.dumps(d)), {}), "roll": ["Wren", "Ada"], "session": 2,
+            "yous": {"Wren": cosmos_company.pack(mine), "Ada": cosmos_company.pack(theirs)}, "way": "together"}
+    deal = dict(cosmos_company.dealt(kept, ["Ada", "Wren", "Pip"]), way="together", duel=False)
+    cosmos_company.checked(deal, spec, st["peoples"])
+    got = []
+    for seat in range(3):
+        u, new = cosmos_company.universe(deal, seat, spec, st["peoples"])
+        got.append([u.you.money, new, [w[2] for p in u.to_dict()["places"] for w in p["works"]][:2]])
+    check("friends kept: each has their own part and works again, wherever they sit", got == [
+        [88.0, False, ["#1", "you"]], [77.0, False, ["you", "#0"]], [2500.0, True, ["#1", "#0"]]]
+        and deal["session"] == 3, got)
+    taken = []
+    for bad in ({"u": "x"}, {"u": cosmos_company.pack({"seed": spec["seed"]})}, {"yous": {"9": "x"}}, {"roll": [1]},
+                {"yous": {"0": cosmos_company.pack([1])}}, {"session": -1}, {"way": "z"}, {"duel": 1}):
+        try:
+            cosmos_company.checked(dict(deal, **bad), spec, st["peoples"])
+            taken.append(bad)
+        except (KeyError, TypeError, ValueError, IndexError, AttributeError, OverflowError):
+            pass
+    check("friends kept: nonsense is refused", not taken, taken)
+
+
 def test_friends_quest():
     a, b = pair(9, "village", "quest", {"level": 0}, shot("friends_quest.png"))
     same("quest", a, b, "quest", "up", "bounty", "drops", "pay", "blade", "cleared", "things",
@@ -660,6 +845,10 @@ def test_friends_trouble_strategy():
     trouble(18, "wintergate", {"stage": 5})
 
 
+def test_friends_trouble_cosmos():
+    trouble(21, "tallow", {"stage": 2, "way": "together", "duel": False})
+
+
 def test_friends_trouble_crypt():
     trouble(16, "crypt", {"level": 0})
 
@@ -697,7 +886,8 @@ def test_friends_setting():
     check("friends setting: the editor switches it off", seen.get("asked") and seen.get("before") is True
           and seen.get("after") is False, seen)
     can = {name: together.wanted(presets.make(name)) for name in ("crypt", "village", "claim", "skirmish", "bramble",
-                                                                  "starling", "lanternhook", "stonewake", "tamarisk")}
+                                                                  "starling", "lanternhook", "stonewake", "tamarisk",
+                                                                  "tallow")}
     check("friends setting: the modes that can be played together", can == dict(
         dict.fromkeys(can, True), skirmish=False, bramble=False, stonewake=False, tamarisk=False), can)
     for name in ("crypt", "claim"):
@@ -715,7 +905,8 @@ def test_friends_setting():
 
 TESTS = [test_friends_setting, test_friends_board, test_friends_track, test_friends_duel, test_friends_tactics,
          test_friends_racing, test_friends_platformer, test_friends_platformer_race, test_friends_tower,
-         test_friends_strategy, test_friends_trouble_strategy,
+         test_friends_strategy, test_friends_trouble_strategy, test_friends_cosmos, test_friends_cosmos_foot,
+         test_friends_cosmos_kept, test_friends_trouble_cosmos,
          test_friends_quest, test_friends_claim, test_friends_trouble_table, test_friends_trouble_tactics,
          test_friends_trouble_racing, test_friends_trouble_platformer, test_friends_trouble_tower,
          test_friends_trouble_crypt]

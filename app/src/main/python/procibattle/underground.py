@@ -337,6 +337,8 @@ class Delver:
             self._smooth_out(min(some[:len(some) // 2], key=lambda q: q[4]))
         some.append([*map(float, d), round(deep, 2), round(wide, 2)])
         self.ground.dig(d, *some[-1][3:])
+        if self.shared is not None:
+            self.shared.dug("crater", some[-1])
         self._redig(d, wide * 1.6)
         return True
 
@@ -410,6 +412,8 @@ class Delver:
             i = len(pits) - 1
         pits[i][3] = round(deep + PIT, 2)
         self.ground.dig(tuple(pits[i][:3]), pits[i][3])
+        if self.shared is not None:
+            self.shared.dug("pit", pits[i])
         self._forget(tuple(pits[i][:3]), 12)
         self.u.note("dig", self.key)
         if pits[i][3] < DEEP:
@@ -417,6 +421,8 @@ class Delver:
         key = f"{self.key}/c-own{len(self._caves())}.{int(self.u.time)}"
         self._caves()[key] = dict(way=pits[i][:3], own=True, name="Your diggings", dug=[],
                                   seed=self.rng.randrange(1 << 30), on=self.key)
+        if self.shared is not None:
+            self.shared.dug_through(key)
         self._around()
         self.events.append(("through", key))
         return "way"
@@ -488,6 +494,8 @@ class Delver:
         from .outland import Thing
         kept = self._caves().get(s.key, {})
         self.get_off()
+        if self.shared is not None:
+            self.shared.leave()
         for o in list(self.sites.values()):
             self._close(o)
         self.mobs, self.nodes, self.things, self.sites, self.cells, self.town_mobs = {}, {}, {}, {}, {}, {}
@@ -506,7 +514,8 @@ class Delver:
         self.up = unit(self.p)
         self.ahead, self.pitch = self._flat(self.cave_axes[2]), 0.0
         self.marks[s.key] = 2
-        self._furnish()
+        with self._of(s.key + "/in", lambda: self.cave is not None):
+            self._furnish()
         key = s.key + "/up"
         self.things[key] = Thing(key, "up", self.of_cave(x, y, z - 1.8), "The way out", None, 0, 3.0)
         if s.key not in self.f["known"]:
@@ -643,6 +652,8 @@ class Delver:
         kept["dug"] = self.cave.dug
         if got <= 0.0:
             return ""
+        if self.shared is not None:
+            self.shared.dug("cut", self.cave.dug[-1])
         self._get(r.choices(["stone", "ore", "silica", "crystal"], [70, 18, 9, 3])[0], max(1, round(got / 1.6)))
         self.u.note("dig", self.key)
         return "dug"

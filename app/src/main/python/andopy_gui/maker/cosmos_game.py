@@ -33,6 +33,7 @@ from procibattle import deepspace as ds
 from procibattle import outland as O
 from procibattle import citycars, citylife, colossus, cybercity, genomeships, mechs, prototypes, skirmish, strongholds
 from procibattle import prometheus, voices
+from procibattle.convoy import Told
 from procibattle.hifi.geo import place
 from procibattle.universe import GOODS
 
@@ -135,6 +136,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
              cosmos_race.Starter, cosmos_menu.Pages):
     """See the module doc. goal: what's to be done, for a corner of the screen."""
     goal = ""
+    mates = None  # a maker/cosmos_company.Company, while friends are in it too
 
     def __init__(self, view, ctl, tale=None, detail=1.0, own=None, picture=None):
         self.gl, self.ctl, own = view, ctl, own or (lambda region: region)
@@ -406,7 +408,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         small = [b for b in pads if b.r * 1.7 >= long] or pads
         if not small:
             return land.put_flat(p.way, 0.0, 30.0 + 40.0 * p.size)
-        b = small[p.seed % len(small)]
+        b = small[(p.seed + (self.mates.me if self.mates is not None else 0)) % len(small)]
         return land.put_flat(p.way, *b.at)
 
     def _roof(self, land, p, way):
@@ -431,7 +433,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 x, y, z, _ = shape["pads"][self._berth(p)]
                 s.at = sc.spot(p, (x, y + self._tall(), z))
             else:
-                s.at = sc.spot(p, (shape["arms"] + s.spec["long"] * 0.3 + 60.0, 0.0, shape["mouth"] * 0.4))
+                side, on = self._quay(self.mates.me if self.mates is not None else 0)
+                s.at = sc.spot(p, (side * (shape["arms"] + s.spec["long"] * (0.3 + on) + 60.0), 0.0,
+                                   shape["mouth"] * 0.4))
             s.q, s.vel, s.spin = q, ZERO, ZERO
             s.sense()
         else:
@@ -459,8 +463,14 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             u.you.more["ship_way"] = [u.you.system, body, *map(float, way)]
         self.parked, self.aim, self.free = True, [0.0, 0.0], [0.0, 0.0]
 
-    def _berth(self, p):
-        return 0
+    def _berth(self, p, seat=None):
+        """Which of a hangar's pads your ship stands on (or a friend's)."""
+        seat = seat if seat is not None else self.mates.me if self.mates is not None else 0
+        return seat % len(skirmish.SHAPES[p.kind]["pads"])
+
+    def _quay(self, seat):
+        """Which arm a ship that's too big for the hangar lies at, and how far along: (1 or -1, 0, 1...)."""
+        return (1, -1)[seat % 2], seat // 2
 
     def _leave(self):
         """Off: out of the hangar, or up."""
@@ -859,7 +869,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 self.play(dt)
         self._arc_step()
         self._flag_step()
-        if self.state == "play" or self.state == "menu" and self.mode in ("fly", "aboard") and not self.parked:
+        if self.state == "play" or self.state == "menu" and self.mode in ("fly", "aboard") and not self.parked or \
+                self.mates is not None and self.state in ("menu", "read"):
             self._live(dt)
         self.radio.update(dt)
         self.msg_t -= dt
@@ -1397,6 +1408,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             self.open("Pack")
 
     def _sleep(self):
+        if self.mates is not None:  # (nobody has their time to themselves)
+            self.note("You lie down for a while. The others are about, so it's no later")
+            return
         self.sc.rest(420.0)
         self.note("You sleep until the light changes")
         self.save()
@@ -1592,11 +1606,11 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             self.sit(t)
 
     def _sleep_ship(self):
-        if self.parked:
+        if self.parked and self.mates is None:
             self.sc.rest(300.0)
         f = O.foot(self.u)
         f["health"] = f["health"] if cosmos_cyber.Y.trades(self.u) else cosmos_cyber.Y.most(self.u)
-        self.note("You wake, and it's later")
+        self.note("You wake, and it's later" if self.mates is None else "You feel better for that")
 
     # ------------------------------------------------------------------ the rules go on
     def _live(self, dt):
@@ -1709,7 +1723,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         if any(prototypes.is_one(c.kind) and c.yours for c in u.you.ships):
             self.did("prototype")
         s = self.tale.stage(u)
-        if s and s.get("foes") and self.mode == "fly" and not self.parked and sc.ship.height > 1.5e5:
+        if s and s.get("foes") and self.mode == "fly" and not self.parked and sc.ship.height > 1.5e5 and \
+                (self.mates is None or self.mates.c.leads()):
             t = self.tale.state(u)
             if not [m for m in sc.movers.values() if m.name == s["foes"][1]] and t.get("sent") != u.time // 90:
                 t["sent"] = u.time // 90
@@ -1824,9 +1839,17 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 pic.boom(e[1], e[2])
                 self.sound("explosion", min(0.7, 900 / (300 + size(e[1]))), 1.0 if e[2] < 60 else 0.7, self._pan(e[1]))
                 self.shake = max(self.shake, min(1.0, 120 / (20 + size(e[1]))))
+                if type(e) is Told or len(e) > 3:  # (a friend's doing, or something in their program)
+                    continue
                 self.hit, self.kill = 1.0, True
                 s = self.tale.stage(u)
                 if s and s["goal"][0] == "foes" and size(e[1]) > 1.0:
+                    u.note("foes")
+                self.did("kill")
+            elif k == "won":  # (your shot, and a ship that a friend's program flew)
+                self.hit, self.kill = 1.0, True
+                s = self.tale.stage(u)
+                if s and s["goal"][0] == "foes":
                     u.note("foes")
                 self.did("kill")
             elif k in ("hull", "shield"):
@@ -2277,6 +2300,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         else:
             self._hud_deck(dl, f, k)
         self._hud_mutiny(dl, f, k)
+        if self.mates is not None:
+            self.mates.hud(dl, f, k)
         self._hud_words(dl, f, k)
         self._buttons(dl, k)
         self.ctl.hint(f, "Click to play  -  Esc for the menu")
@@ -2493,6 +2518,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         flat = lambda at: sub(sc.rel(at), E)  # noqa: E731
         goal = self._aim_of_it()
         self.contacts = sc.contacts()
+        if self.mates is not None:
+            self.mates.rename(self.contacts)
         shown = []
 
         def mark(p, label, colour, **more):

@@ -151,8 +151,8 @@ class Barrage:
                 if t - dt > 0:
                     self.coming.append((t - dt, at, lean, damage, wide, side))
                     continue
-                self.shells.append(Shell(add(at, lean, HIGH), mul(lean, -FAST), "orbital", damage, wide, side, -1,
-                                         HIGH / FAST + 2.0))
+                self._shell(Shell(add(at, lean, HIGH), mul(lean, -FAST), "orbital", damage, wide, side, -1,
+                                  HIGH / FAST + 2.0))
                 self.events.append(("incoming", at, side))
         if self.cave is not None or not self.overhead or self.dead:
             return

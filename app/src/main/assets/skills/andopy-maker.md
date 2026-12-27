@@ -1217,7 +1217,7 @@ fields are `game`, `id`, `name`, `kind`, `props` (a copy), `pos` (numpy), `yaw`,
 
 ## Playing with friends
 
-First and third person, table, tactics, racing, platformer, tower and strategy games have *Play with friends* on their title
+First and third person, table, tactics, racing, platformer, tower, strategy and space simulation (cosmos) games have *Play with friends* on their title
 screen (`"friends": false` in game.json takes it away). Nothing needs writing for it, but scripts should know this:
 
 - Everybody runs their own copy of the game and its scripts. Only identical copies meet.
@@ -1229,6 +1229,11 @@ screen (`"friends": false` in game.json takes it away). Nothing needs writing fo
 - A foe's `update()` runs on the host's device alone. In it use `self.game.target_for(self)`, not `game.player`, and
   `self.strike(target)` or `target.hurt(n, self)`: the blow finds its way to the right device.
 - `shared(changes, who)` is called when a friend's doing changed a thing: play its sound or start its animation there.
+- **Space simulation** (cosmos). Each device runs the hooks for what its own player did, so `game.pay()` in `on_kill()`
+  pays whoever made the kill. The story's steps are everybody's: `on_step()` runs on every device. `game.send()` has
+  ships come for one player, and everybody sees them; to send them once, do it only `if game.company is None or
+  game.company.hosting`. `game.company` is None without friends; else it has `friends` (by seat: `system`, `place`,
+  `ship`, `hull`), `name(seat)`, `race` and `progress()`.
 - **Games in stages** (table, tactics, tower, strategy): every device plays the same moves and must come to the same thing. Hooks
   run on all of them, so use `game.luck` (a `random.Random` that's the same for everybody), never `random`, the clock
   or which device it is.
