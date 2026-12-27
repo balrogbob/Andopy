@@ -10024,6 +10024,64 @@ def _voyage(name):
     return shot(f"voyage_{name}")
 
 
+def packed():
+    """Space games with Andopy's Python packed in a zip, as the app on a phone has it: a folder of modules can't be
+    listed or read there, and no other process helps. (test_voyage_packed runs this.)"""
+    import andopy_gui
+    seen = {"packed": ".zip" in andopy_gui.__file__}
+
+    def play(view, g):
+        game = g["game"]
+        for start in ("pilot", "settler"):
+            yield from _set_out(g, start)
+            yield from _made(game)
+            store = game.pic.store
+            seen[start] = game.mode, len(store.models) > 5, sorted(map(repr, store.failed.items())), store.helped
+            seen["kept"] = os.path.isdir(store.folder) and len(os.listdir(store.folder)) > 5
+            game.stop_sounds()
+        yield "packed"
+    _pictures(VOYAGE, play, "voyage", 9000, size=(640, 360))
+
+    def tallow(view, g):
+        game = g["game"]
+        yield
+        game.light = True
+        game.go(0)
+        yield from _until(lambda: game.state == "play", 90)
+        yield from _made(game.helm)
+        seen["tallow"] = game.state, sorted(map(repr, game.helm.pic.store.failed.items()))
+        yield
+    _pictures("tallow_reach.py", tallow, "tallow", 9000, size=(640, 360))
+    print(json.dumps(seen))
+
+
+def test_voyage_packed():
+    import py_compile
+    import subprocess
+    import zipfile
+    app, z = os.path.join(harness.ROOT, "app", "src", "main", "python"), os.path.join(SHOTS, "packed.zip")
+    with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as out:
+        for here, dirs, names in os.walk(app):
+            dirs[:] = [d for d in dirs if d != "__pycache__"]
+            for n in names:
+                at = os.path.join(here, n)
+                if n.endswith(".py"):
+                    pyc = py_compile.compile(at, os.path.join(SHOTS, "packed.pyc"), doraise=True)
+                    out.write(pyc, os.path.relpath(at, app) + "c")
+                elif not n.endswith(".pyc"):
+                    out.write(at, os.path.relpath(at, app))
+    env = dict(os.environ, ANDOPY_TEST_PYTHON=z, ANDOPY_NO_HELPERS="1",
+               ANDOPY_WORKSPACE=os.path.join(SHOTS, "packed_workspace"))
+    r = subprocess.run([sys.executable, os.path.abspath(__file__), "packed"], env=env, text=True, timeout=600,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    seen = json.loads(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 else {}
+    check("voyage, packed: it runs", seen.get("packed"), (r.stdout + r.stderr)[-1500:])
+    check("voyage, packed: everything's made", seen.get("pilot") == ["fly", True, [], False]
+          and seen.get("settler") == ["foot", True, [], False], seen)
+    check("voyage, packed: and kept for next time", seen.get("kept"), seen)
+    check("voyage, packed: Tallow Reach too", seen.get("tallow") == ["play", []], seen)
+
+
 def test_voyage_in_space():
     """A space game: out of the harbour, its pages, a fight, rock cut, a gate gone through, about the ship."""
     from procibattle import crew, deepspace as ds, founding, outland as O, universe
@@ -12019,7 +12077,7 @@ def main():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] and sys.argv[1].endswith("_guest"):         # (the other end of a game between two)
+    if sys.argv[1:] and (sys.argv[1].endswith("_guest") or sys.argv[1] == "packed"):     # (run by a test above)
         globals()[sys.argv[1]](*sys.argv[2:])
     else:
         main()

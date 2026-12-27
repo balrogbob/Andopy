@@ -16,7 +16,8 @@ SECONDS = {"test_editor_rpg2d": 283, "test_rpg2d": 247, "test_jrpg_iso": 199, "t
            "test_skarnfall": 25, "test_skarnfall_room": 60,
            "test_brinehollow_salvage": 60, "test_mouse_brinehollow": 40, "test_gamepad_brinehollow": 32,
            "test_voyage_racing": 270, "test_voyage_in_space": 146, "test_voyage_genome_ships": 118,
-           "test_voyage_mechs": 114, "test_voyage_genome_station": 110, "test_voyage_on_the_ground": 103,
+           "test_voyage_mechs": 114, "test_voyage_packed": 100, "test_voyage_genome_station": 110,
+           "test_voyage_on_the_ground": 103,
            "test_voyage_cyber_city": 92, "test_voyage_hollow_world": 90, "test_voyage_giants": 83,
            "test_voyage_base_of_a_colossus": 79, "test_voyage_working_ships": 55, "test_tallow_reach": 46,
            "test_voyage_cybernetics": 44, "test_voyage_prometheus": 37, "test_voyage_radar": 28}
