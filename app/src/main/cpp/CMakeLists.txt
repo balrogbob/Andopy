@@ -32,8 +32,9 @@ target_link_libraries(andopy_imgui GLESv3 log)
 # andopy_gui.gl.batch) calls GL through function addresses Python hands it; andopy_surface.c is surface weather
 # (snow, ice, glaze, grip) for andopy_surface; andopy_belts.c steps procibattle.factory's conveyor belts.
 # andopy_texel.c turns captured cube probes into texel-splat quads and casts rays (BVH) for andopy_texel.
+# andopy_noise.c is procibattle's 3D noise for andopy_noise.
 add_library(andopy_voxel SHARED andopy_voxel.c andopy_voxel_model.c andopy_draw.c andopy_surface.c andopy_belts.c
-            andopy_texel.c)
+            andopy_texel.c andopy_noise.c)
 target_include_directories(andopy_voxel PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(andopy_voxel PRIVATE -O2 -w -fvisibility=hidden)
 target_link_libraries(andopy_voxel m)

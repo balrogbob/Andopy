@@ -40,7 +40,8 @@ fields along its lane (mode "farm", maker/farm_edit.py);
 a sea's wrecks and bases (mode "dive", maker/dive_edit.py); a pond's or a river's weeds, holes and places to fish from
 (mode "fishing", maker/fishing_edit.py);
 a railway's stations and works (mode "railway", maker/railway_edit.py); or a building at night, its rooms and the rounds
-in it (mode "stealth", maker/stealth_edit.py).
+in it (mode "stealth", maker/stealth_edit.py); or a battlefield of cliffs, roads, ore and armies (mode "strategy",
+maker/strategy_edit.py); or a galaxy, its systems, worlds and gates (mode "cosmos", maker/cosmos_edit.py).
 """
 
 import copy
@@ -705,7 +706,13 @@ class Editor:
         look = d.setdefault("look", dict(proj.LOOK_DEFAULTS))
         _, look["style"] = _combo("Style", look.get("style", "standard"), proj.LOOK_STYLES,
                                   ["Standard", "Texel splatting (3D pixel art)"])
-        if look["style"] == "texel":
+        if look["style"] == "texel" and d["mode"] == "cosmos":
+            _, look["pixels"] = _combo("Pixel size", int(look.get("pixels", 256)), proj.LOOK_COSMOS,
+                                       ["Chunky (96)", "Medium (128)", "Fine (192)", "Finer (256)", "384", "512",
+                                        "Finest (640)"])
+            _, look["outlines"] = imgui.checkbox("Outlines", bool(look.get("outlines", True)))
+            imgui.text_disabled("Players can change it in the options.")
+        elif look["style"] == "texel":
             _, look["pixels"] = _combo("Pixel size", int(look.get("pixels", 128)), proj.LOOK_PIXELS,
                                        ["Chunky (96)", "Medium (128)", "Fine (192)",
                                         "Finer (256, PC)", "Finest (384, PC)"])

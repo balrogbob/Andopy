@@ -194,6 +194,32 @@ def explosion(rng, pitch=1.0, size=1.0):
     return normalize(reverb(mix, rng, 0.8, 0.3, 1.2 * size))
 
 
+def blaster_muffled(rng, pitch=1.0):
+    """Blasters answering one another, on the far side of a ship's hull."""
+    d = 1.7
+    n = int(round(d * RATE))
+    x, t = np.zeros(n), 0.03
+    while t < 1.15:
+        k = 0.16
+        m, i = int(round(k * RATE)), int(t * RATE)
+        top = rng.uniform(420, 760) * pitch
+        shot = osc(np.geomspace(top, top * 0.22, m), shape="square") * 0.5 + noise(k, rng) * 0.6
+        x[i:i + m] += shot * exp_decay(k, 0.05) * rng.uniform(0.45, 1.0)
+        t += rng.choice([0.09, 0.11, 0.13, 0.28])
+    return normalize(reverb(lowpass2(x, 520 * pitch), rng, 0.6, 0.35, 0.5))
+
+
+def blast_muffled(rng, pitch=1.0):
+    """Something going off inside a hull: a thud, and the plates groaning after it."""
+    d = 2.2
+    n = int(round(d * RATE))
+    thud = lowpass2(noise(d, rng), 380 * pitch) * exp_decay(d, 0.30) * 4.0
+    sub = osc(np.geomspace(70, 28, n) * pitch, shape="sine") * exp_decay(d, 0.45) * 0.6
+    wave = np.linspace(rng.uniform(95, 120), 70, n) * pitch
+    groan = lowpass(osc(wave, shape="saw"), 300) * env(n, 0.25, 1.4, 0.0, curve=2) * 0.16
+    return normalize(reverb(drive(thud + sub, 1.6) + groan, rng, 0.8, 0.3, 1.0))
+
+
 def small_explosion(rng, pitch=1.0):
     return explosion(rng, pitch * 1.4, size=0.5)
 
@@ -433,6 +459,7 @@ def unit_lost(rng, pitch=1.0):
 
 SOUNDS = {
     "gunshot": gunshot, "mg_burst": mg_burst, "cannon": cannon, "explosion": explosion,
+    "blaster_muffled": blaster_muffled, "blast_muffled": blast_muffled,
     "small_explosion": small_explosion, "missile_launch": missile_launch, "ricochet": ricochet,
     "splash": splash, "engine_tank": engine_tank, "engine_truck": engine_truck, "engine_prop": engine_prop,
     "engine_jet": engine_jet, "engine_boat": engine_boat, "ui_click": ui_click, "ui_hover": ui_hover,

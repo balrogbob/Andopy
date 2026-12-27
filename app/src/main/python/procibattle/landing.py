@@ -102,6 +102,7 @@ class Surface:
     """A planet's ground as a quadtree of cube-sphere patches (see the module doc).
     Heights are metres above the planet's sea level; positions are metres in the
     planet frame."""
+    rise = 0.0  # how soon the land climbs from the shore
 
     def __init__(self, planet, finest=400.0, detail=None):
         if planet.gas:
@@ -134,7 +135,8 @@ class Surface:
         if self.sea:  # most land low, a little of it high (peaks), seas shelving down
             up = np.clip((rank - self.sea) / max(1e-6, 1 - self.sea), 0, 1)
             down = np.clip((self.sea - rank) / max(self.sea, 1e-6), 0, 1)
-            base = np.where(rank >= self.sea, up ** 2.6 * self.land, -(down ** 0.7) * self.depth)
+            rise = self.rise * up + (1.0 - self.rise) * up ** 2.6
+            base = np.where(rank >= self.sea, rise * self.land, -(down ** 0.7) * self.depth)
             high = up
         else:
             base = rank ** 2.0 * self.land

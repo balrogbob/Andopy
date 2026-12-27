@@ -28,7 +28,7 @@ gl.run(view, game.frame)
 KINDS = {"lanternhook": ("table_play", "Tables"), "kettleford": ("tactics_play", "Skirmishes"),
          "larkspur": ("racing_play", "Racing"), "thistledown": ("platformer_play", "Platformer"),
          "starling": ("tower_play", "Defence"), "village": ("runtime", "Game"), "claim": ("runtime", "Game"),
-         "crypt": ("runtime", "Game")}
+         "crypt": ("runtime", "Game"), "wintergate": ("strategy_play", "Battles")}
 
 
 def online(k):
@@ -43,6 +43,9 @@ def online(k):
 
 def here(room):
     return "127.0.0.1:" + (room.addresses[0].split(":") + ["47611"])[1]
+
+
+SLOWEST = 240           # seconds a game may take: a busy machine draws a few frames a second, for both ends of it
 
 
 def until(cond, seconds=15.0):
@@ -89,7 +92,7 @@ def play_table(game, seen, me):
         elif t.mine() and not t.busy() and t.g.turn == 1:
             t.choose(D.think(t.g, "steady", 3))
         return t.result is not None or t.spec["kind"] == "board" and moves() >= long and not t.going
-    yield from until(step, 90)
+    seen["in time"] = yield from until(step, SLOWEST)
     d = t.g.to_dict()
     if t.spec["kind"] == "duel" and t.turned:
         d = dict(d, turn=3 - d["turn"], sides=d["sides"][::-1])
@@ -132,7 +135,7 @@ def play_tactics(game, seen, me):
             if to != u.at:
                 f.order("walk", u.id, to)
         return False
-    yield from until(step, 90)
+    seen["in time"] = yield from until(step, SLOWEST)
     yield from until(lambda: not f.busy, 5)
     b = game.battle
     seen["round"], seen["over"] = b.round, b.over
@@ -391,9 +394,44 @@ def play_claim(game, seen, me):
     seen["foes"] = [[e.key, e.alive] for e in foes]
 
 
+def noted(war):
+    """What each hundredth step of a battle comes to, as it's taken: a frame that catches up takes several."""
+    marks, one = {}, war.one
+
+    def step():
+        one()
+        if war.w.t % 100 == 0:
+            marks[war.w.t] = war.w.mark()
+    war.one = step
+    return marks
+
+
+def play_strategy(game, seen, me):
+    """Both send their workers for a walk; the guest's battle is put wrong, and must be put right by the host's."""
+    war, w = game.war, game.world
+    marks = noted(war)
+    seen["me"], seen["names"] = game.me, [s.name for s in w.sides]
+    mine = w.of(game.me, "rigger")
+    x, y = w.field.starts[game.me]
+    war.send({"do": "order", "ids": [t.id for t in mine[:3]], "order": ["move", x + 6, y + 6]})
+    yield from until(lambda: any(t.orders and t.orders[0][0] == "move" for t in mine[:3]), 10)
+    seen["walks"] = [t.orders[0][0] for t in mine[:3] if t.orders]
+    spoilt = False
+    end = time.monotonic() + SLOWEST
+    while war.w.t < 460 and time.monotonic() < end:
+        w = war.w
+        if me and w.t >= 120 and not spoilt:
+            spoilt = True
+            w.sides[0].ore += 500
+        time.sleep(0.003)
+        yield
+    seen["marks"] = sorted(marks.items())
+    yield from until(lambda: False, 1.0)
+
+
 PLAYS = {"trouble": play_trouble, "quest": play_quest, "claim": play_claim, "table": play_table,
          "tactics": play_tactics, "racing": play_racing, "platformer": play_platformer,
-         "tower": play_tower}
+         "tower": play_tower, "strategy": play_strategy}
 
 
 def guest(k, name, how, address):
@@ -409,7 +447,7 @@ def guest(k, name, how, address):
             yield from PLAYS[how](game, seen, game.party.me)
         except Exception:
             seen["error"] = traceback.format_exc()
-        yield from until(lambda: not game.together, 30)         # (the host takes us back to the lobby)
+        yield from until(lambda: not game.together, SLOWEST)    # (the host takes us back to the lobby)
         seen["lobby"] = game.state
         seen["script errors"] = list(game.scripts.errors)
 
@@ -466,6 +504,8 @@ def pair(k, name, how, choice, picture=None):
     for who, d in (("host", seen), ("guest", theirs)):
         check(f"friends {name} {choice}: the {who}'s program is fine", not d.get("error") and not d.get("run")
               and d.get("lobby") == "lobby" and not d.get("script errors"), d)
+        check(f"friends {name} {choice}: the {who} played it to the end in time", d.get("in time", True),
+              d.get("round"))
     return seen, theirs
 
 
@@ -518,7 +558,7 @@ def test_friends_duel():
 
 def test_friends_tactics():
     a, b = pair(4, "kettleford", "tactics", {"stage": 0, "level": "normal"}, shot("friends_tactics.png"))
-    same("tactics", a, b, "end", "round")
+    same("tactics", a, b, "round", "over", "end")
     check("friends tactics: the band is shared out", a.get("mine") and b.get("mine")
           and not set(a["mine"]) & set(b["mine"]), (a.get("mine"), b.get("mine")))
 
@@ -550,6 +590,17 @@ def test_friends_tower():
     same("tower", a, b, "built", "modes")
     check("friends tower: both build", a.get("built") == 4, (a, b))
     check("friends tower: a battle gone astray is put right", b.get("mended", 999) < 500, b)
+
+
+def test_friends_strategy():
+    a, b = pair(17, "wintergate", "strategy", {"stage": 5}, shot("friends_strategy.png"))
+    check("friends strategy: each has a base", (a.get("me"), b.get("me")) == (0, 1) and a["names"] == b["names"]
+          and a["names"][:2] == ["Wren", "Ada"], (a, b))
+    check("friends strategy: their orders are followed", "move" in a.get("walks", ()) and "move" in b.get("walks", ()),
+          (a, b))
+    ours, theirs = dict(map(tuple, a.get("marks", ()))), dict(map(tuple, b.get("marks", ())))
+    both = [t for t in ours if ours[t] == theirs.get(t)]
+    check("friends strategy: the same battle, and put right when it isn't", 100 in both and 400 in both, (a, b))
 
 
 def test_friends_quest():
@@ -603,6 +654,10 @@ def test_friends_trouble_platformer():
 
 def test_friends_trouble_tower():
     trouble(15, "starling", {"stage": 0})
+
+
+def test_friends_trouble_strategy():
+    trouble(18, "wintergate", {"stage": 5})
 
 
 def test_friends_trouble_crypt():
@@ -660,6 +715,7 @@ def test_friends_setting():
 
 TESTS = [test_friends_setting, test_friends_board, test_friends_track, test_friends_duel, test_friends_tactics,
          test_friends_racing, test_friends_platformer, test_friends_platformer_race, test_friends_tower,
+         test_friends_strategy, test_friends_trouble_strategy,
          test_friends_quest, test_friends_claim, test_friends_trouble_table, test_friends_trouble_tactics,
          test_friends_trouble_racing, test_friends_trouble_platformer, test_friends_trouble_tower,
          test_friends_trouble_crypt]

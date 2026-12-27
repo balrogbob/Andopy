@@ -1,6 +1,6 @@
 ---
 name: andopy-maker
-summary: Andopy's game maker (andopy_gui.maker): 3D, 2D RPG, space, tower defence, racing, platform, card and board, titan, planes-and-boats, tactics, farming, submarine, fishing, railway and stealth games as a folder with game.json (play mode, player, levels, placed things) and Python scripts that subclass maker.Prop, Npc, Enemy, Exit... Read before making or changing one.
+summary: Andopy's game maker (andopy_gui.maker): 3D, 2D RPG, space, space simulation, tower defence, racing, platform, card and board, titan, planes-and-boats, tactics, farming, submarine, fishing, railway, stealth and strategy games as a folder with game.json (play mode, player, levels, things) and Python scripts that subclass maker.Prop, Npc, Enemy... Read before making or changing one.
 ---
 # The game maker: `andopy_gui.maker`
 
@@ -16,7 +16,7 @@ p = project.new("games/mine", preset="crypt")     # presets: crypt, village, ski
                                                   # hollowstar, farhaul, starling, larkspur, thistledown, lanternhook,
                                                   # stonewake, tamarisk, kettleford, lowlight,
                                                   # rookery, cuttlewick, pennywort, marlwick,
-                                                  # lostproperty
+                                                  # lostproperty, wintergate, tallow
 p = project.load("games/mine")
 lv = p.levels[0]
 p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
@@ -832,13 +832,227 @@ is the mission, and `game.took` how many seconds it's been.
 To put a building at night on the screen in a game of your own, subclass `andopy_gui.maker.night_view.NightView`, as
 `quietfoot_and_daughter.py` does.
 
+## Strategy
+
+Mode `"strategy"` (`andopy_gui.maker.strategy_play.Battles`; the rules, without a window, are
+`andopy_gui.maker.strategy`, on `procibattle.warfront`), kept in `"strategy"`:
+
+```python
+from andopy_gui.maker import project, strategy
+p = project.new("games/winter", preset="wintergate")
+st = project.strategy_settings(p.data)     # p.data["strategy"], with what's missing filled in
+spec = dict(project.DEFAULTS_STRATEGY_BATTLE, name="The Causeway", theme="rust", size=72, goal="hunt", par=10, spare=20,
+            units=[{"side": 1, "kind": "maw", "at": [58, 14], "tag": "target"}],
+            events=[{"when": {"time": 90}, "again": 180,
+                     "do": [["say", "Hale", "Here they come."],
+                            ["spawn", 1, "nipper", 6, 60, 60, ["attack", 12, 12], ""]]}])
+f = strategy.blank(spec)                   # open ground, laid out by hand; without it the field comes from "seed"
+strategy.brush(f, "high", [(14, 14)], 11, 2)              # the last number: 2 draws it on both sides, 4 on all four
+strategy.brush(f, "start", [(14, 14)], 1, 2)
+strategy.brush(f, "road", [(14, 14), (36, 36)], 2.5, 2)   # makes ramps where it climbs
+spec["map"] = f.to_dict()
+strategy.check(spec)                       # what's wrong with it, or would stop it being won, in words: always look
+st["battles"].append(spec)
+strategy.trial(st, len(st["battles"]) - 1) # the computer plays every side: won, minutes, lost, stars
+```
+
+- `goal`: `raze` (every building of the others), `survive` (`minutes`), `gather` (`ore`), `reach` (`place`: [x, y, r],
+  by those tagged `"keep"` if there are any) or `hunt` (everything tagged `"target"`). Losing anything tagged `"keep"`
+  loses the battle. A star for winning, one within `par` minutes (0: any), one for losing no more than `spare`.
+- `sides` (2 to 4; the first is the player's): `people` (compact, skarn, lattice), `who` (you, friend, computer),
+  `level` (easy, normal, hard, brutal, or still: does only as events say), `team`, `starts` (base, or nothing but what's
+  put there), `ore`, `gas`, and `allow` (the kinds they may make, or None for all).
+- `units`: [{"side", "kind", "at": [x, y], "tag"}], buildings too. The kinds are `procibattle.warkinds.KINDS`.
+- `events`: `when` has `time`, `has`, `ore`, `inside`, `gone`, `razed`, `flag` or `told`, all of which must hold
+  (`strategy.WHENS`); `do` has rows of `say`, `spawn`, `give`, `light`, `order`, `flag` and `win` (`strategy.DOES`).
+- The brushes: low, middle, high, road, pool, rock, clear, start, site, ore, rich, vent, lift. `brush` returns why it
+  couldn't, or `""`.
+- `st["kinds"]` changes units and buildings for the whole game: {"trooper": {"title": "Ranger", "hp": 55}}, of
+  `warkinds.CAN_CHANGE` (title, about, ore, gas, supply, time, hp, shield, armour, speed, sight, dmg, cool, range).
+
+Scripts get `on_battle(game, spec)`, `on_second(game, t)`, `on_built(game, thing)`, `on_made(game, thing)`,
+`on_dead(game, kind, owner, by, x, y)`, `on_learnt(game, side, study)`, `on_goal(game, goal, done)`,
+`on_battle_won(game, stars)`, `on_lost(game)`, `on_update(game, dt)`, `on_won(game)`, and `on_save`/`on_load`.
+`game.world` is the `procibattle.warfront.World`; `game.tell(who, text)` has somebody speak, `game.bring(side, kind, n,
+x, y, order=None, tag="")` brings troops, and `game.count(side, *kinds)` counts them. With friends, change the battle
+only in `on_second` and the hooks for what happens in it, never in `on_update`.
+
+To put such a battle on the screen in a game of your own, use `andopy_gui.maker.war_match.Match`, as `skarnfall.py` does.
+
+## Space simulation
+
+Mode `"cosmos"` (`andopy_gui.maker.cosmos_play.Voyages`; the rules, without a window, are `andopy_gui.maker.cosmos`,
+on `procibattle.universe`), kept in `"cosmos"`. (`"space"` is the simpler game: a designed ship, flown between systems.)
+
+```python
+from andopy_gui.maker import cosmos, project
+p = project.new("games/lamps", preset="tallow")
+st = project.cosmos_settings(p.data)       # p.data["cosmos"], with what's missing filled in
+spec = dict(project.DEFAULTS_COSMOS_VOYAGE, name="The Long Way", seed=7, size=12, people="league", ships=["courier"],
+            money=3000, begin="ship", par=30, story=[
+                cosmos.step("visit", title="Tea first", who="Aunt Fen", say="You'll want tea before anything.",
+                            text="Dock at {place}.", goal=["visit", "@near", 1], pay=300),
+                cosmos.step("foes", title="Company", foes=[["fighter", "interceptor"], "Sid's lot", "reavers"])],
+            end={"title": "Home", "text": "The kettle's still warm.", "who": "Aunt Fen", "say": "Well?", "money": 0})
+u = cosmos.make(spec, st["peoples"])       # its procibattle.universe.Universe (peoples' names are changed until adjust())
+cosmos.check(spec, u)                      # what's wrong with it, or couldn't be done there, in words: always look
+cosmos.by_hand(spec, u)                    # its galaxy becomes spec["systems"] and spec["links"], to be changed
+cosmos.gate(spec, 0, 5)                    # joins two systems, or parts them; first(spec, k) begins at another
+st["voyages"].append(spec)
+```
+
+- `goal`: `story`, `money`, `jobs`, `kills`, `systems`, `species`, `landmarks`, `ships`, `races` (won), `pets`, `stations`
+  (your own) and `territory` (systems you hold), with `count`, or `free`, which
+  has no end and holds up nothing after it. `limit` is the minutes there are (0: any), `par` those for three stars.
+- `begin`: `ship` or `foot` (in a town, with a ship on the pad). A story whose steps are all on foot (`gather`, `lore`,
+  `landmark`, `build`) never leaves the ground.
+- `story`: steps with `title`, `text`, `who`, `say`, `goal` ([what, which, how many]), `pay`, `gift` ({"money", "items"})
+  and `foes` ([ships, name, whose]). `cosmos.STEPS` has what can be asked, `cosmos.choices(what, u)` which of it there
+  is, and `cosmos.NEEDS` which feature a step is about. A place is `"@near"`, `"@town"`, `"@city"` (a cyber city),
+  `"@race"` (the nearest with racing), `"@people:league"`, or its name; `{place}` in the words becomes its name. Besides
+  flying and gathering there are `tame`, `cave`, `dig`, `clear`, `craft`, `hire`, `research`, `claim`, `seize`, `built`,
+  `mech`, `steal`, `raised`, `race`, `won_race`, `city`, `friend`, `augment`, `prototype`, `genome`, `rebuilt`, `realm`,
+  `annex`, `ally`, `stronghold`; `wake`, `lance`, `warp` and `beat_grey` for the hollow world; `prometheus` and `beam`.
+- `off`: what the voyage does without, names from `procibattle.features.FEATURES`: `["cities", "racing", "mechs"]`. It's
+  then neither sold, met nor offered. A quiet story on one world wants most of them off; a new voyage has them all.
+  `cyber` changes `procibattle.cybernetics.SETTINGS`: `{"robots": 0.0, "trade": False}`; `hollow` changes
+  `procibattle.hollow.SETTINGS`, in days (an hour each) but for `waves`: `{"grace": 1.0, "waves": 2}`.
+- `systems` (None: made from `seed`, `size` and `people`): rows of `universe.SYSTEM` (`name`, `at`, `owner`, `star`,
+  `danger`, `capital`, `worlds`, `stations`, `belts`), worlds of `universe.WORLD` (`name`, `kind`, `moons`, `towns`, and
+  `city`: a cyber city's name, `""` for any, None for none, and `hollow`: whether it's the hollow world, one at most),
+  stations of `universe.STATION` (`name`, `kind`, `world`: which it goes round, `makes`: up to four goods of a
+  `factory`; with every station said by hand, give what's needed a factory somewhere). What's None is made up. The first
+  system is where you begin; `links` are the gates, as pairs, and every system has to be reached.
+- `ships`, `ship` (its name), `money`, `fit`, `cargo`, `pack`, `likes`, `wars`, `politics` (peoples fall out and make up)
+  and `danger` (times as many reavers): how it begins.
+- `st["peoples"]` changes the peoples for the whole game: {"league": {"name": "The Chandlers", "warlike": 0.1}}.
+  `st["voices"]` says who sounds like what: {"Aunt Fen": ["elder", 12]}.
+
+Scripts get `on_voyage(game, spec)`, `on_step(game, title)`, `on_dock(game, place)`, `on_land(game, world)`,
+`on_system(game, name)`, `on_kill(game)`, `on_job(game)`, `on_found(game)`, `on_landmark(game)`, `on_species(game)`,
+`on_lore(game)`, `on_sold(game, credits)`, `on_bought(game, kind)`, `on_voyage_won(game, stars)`, `on_lost(game)`,
+`on_update(game, dt)`, `on_won(game)`, and `on_save`/`on_load`. Of the rest there are `on_tamed(game)`, `on_cave(game)`,
+`on_dug(game)`, `on_cleared(game)`, `on_crafted(game, item)`, `on_raised(game, work)`, `on_mech(game, kind)`,
+`on_stolen(game, kind)`, `on_claimed(game, kind)`, `on_seized(game, kind)`, `on_built(game, kind)`, `on_hired(game, job)`,
+`on_research(game, tech)`, `on_race(game, kind)`, `on_race_won(game, league)`, `on_city(game, name)`, `on_friend(game)`,
+`on_arrested(game)`, `on_crime(game, people)`, `on_augment(game, slot)`, `on_borg(game, who)`, `on_prototype(game, kind)`,
+`on_genome(game, what)`, `on_realm(game)`, `on_annexed(game, system)`, `on_fell(game, system)`, `on_ally(game, people)`,
+`on_woken(game)`, `on_lance_built(game)`, `on_lance(game, what)`, `on_warp(game, system)`, `on_grey(game, wave)`,
+`on_world_lost(game)`, `on_world_retaken(game)`, `on_grey_beaten(game)`, `on_prize(game)`, `on_beam(game, kind)`,
+and `on_note(game, what, which)` for whatever the universe notes. `game.allow("racing", False)` leaves a feature out from
+then on. `game.u` is the Universe (`game.u.you` the player);
+`game.speak(who, words)` has somebody speak, `game.tell(text)` puts a line in the news, `game.pay(credits, why)` pays,
+and `game.send(ships, name, whose)` has ships come for you, if you're out in one.
+
+Ships from a corvette up carry drones (`procibattle.drones`): `game.u.ship.drones = {"combat drone": 2}` gives some,
+`drones.assign(ship, kind, job, n)` sets them to work, `game.sc.drones_out` (B in play) has them out or home. Crews (`procibattle.crew`) are
+hired in harbours: `game.u.hire_many("gunner", 5)`, `game.u.ship.crew`, `ship.skill("gunner")`, `game.u.promote(hand)`.
+Ships that follow (`procibattle.fleets`) are told what to do with `game.order_all("protect")` or
+`game.sc.command("attack", wing, mover.id)`; `game.u.put(ship, 1)` and `game.u.form(1, "line")` make up wings.
+A lost ship leaves you in a suit (`game.sc.suited`) or, from a big one, in a fighter; `game.sc.bail()` does it on purpose,
+`game.sc.abandon(mover)` has somebody else leave theirs, and an empty ship (`mover.empty`) can be claimed.
+Marines take ships and stations: `game.sc.besiege(place)`, `game.sc.board(mover)`, `game.u.seize(place)`. The player can go
+with them (P twice): `game.helm.go_along(True)`, or `game.helm.storm_in(True)` from a hangar in the Marauder (the kind
+`"marauder"`, for sale at `game.u.marauder_at()`). Whoever dies aboard has lost, save and all: `game.ended == "slain"`, and
+`on_lost(game)` runs. `game.helm.committed` is true while they're over there; nothing's saved meanwhile.
+Building: `game.sc.build("factory", makes=["food"])` with a construction ship, `game.sc.make(craft, "fighter")` aboard
+one or a carrier, `game.u.ruin(place)`.
+Designs (`procibattle.designing`): `game.u.you.designs`, `game.u.buy_plans(kind)`, `game.u.take_apart(craft)`,
+`game.u.lay_down(yard, kind)`; a hull of one's own is a kind, `designing.code("frigate", {"wings": 2}, "Long Night")`, kept
+with `game.u.keep(kind, "league")`. Research: `game.u.you.lore`, `game.u.you.tech`, `game.u.begin("engine")`.
+All that's the player's, anywhere (`procibattle.holdings`): `game.u.holdings(kind="war")`, `game.u.send(ship, place.id,
+"patrol")`, `ship.habit = "trade"`, `game.u.transfer(hands, ship, station)` by pod, `game.u.hire_from(place, hand, ship)`,
+`game.u.commission("platform", system, by=place.id)` (also "satellite", "mines" and every kind of station),
+`game.u.set_lines(factory, ["food"])`. `game.helm.change_to(ship)` takes the player to another of their ships, shown;
+`game.sc.change(ship)` does it at once.
+
+A people of one's own (`procibattle.realm`), once there's a station of yours: `game.u.declare("Tern Hollow", colour,
+"cut")`, `game.u.annex(system_id)`, `game.u.realm` (`"tax"` 0 to 3, `"fleets"`, `"mood"`), `game.u.aim(system_id)`,
+`game.u.start_war("engine")`, `game.u.make_peace("engine")`, `game.u.ally("league")`; `may_declare()` and
+`may_annex(i)` say why not, `""` if you can.
+
+On foot, `game.land` (a `procibattle.outland.Outland`, or None): `land.caves_near()`, `land.go_under(site)`,
+`land.come_up()`, `land.cave` (None outside), `land.pit(direction)` digs a bite of ground, `land.delve(p)` of a cave's
+wall; `land.pets`, `land.feed(mob)`, `land.tell(pet, "follow" | "stay" | "rest")`, `land.free(pet)`, `land.mount`.
+
+Mechs (`procibattle.mechs`): `game.u.mechs` are the player's own, dicts; `game.u.new_mech("heavy", "league")` gives one
+(light, heavy, tank or builder), `land.set_down_mech(q)` stands it by the player, `land.climb(q)`, `land.mech` is the one
+they're in, `land.add_mech("tank", "reavers", direction)` puts somebody else's there and `land.buy_armour()` is power
+armour. `land.call_fire(place)` has their ship in orbit fire. `land.crater(direction, wide, deep)` digs a crater and
+`land.burst(place, damage, wide, "you", 0)` is an explosion that digs its own; `land.fought(place)` and
+`game.u.trouble(place)` (0 to 1) say how much fighting there's been, which slows building and mending. Ship-sized ones are
+ships, kinds `"colossus"` and its carrier `"bearer"`; `game.helm.let_fall(ship)` drops the player in one, and
+`land.settle_giant()` makes a base of it, or of its wreck (`procibattle.strongholds`; `land.may_settle()` says why not):
+`game.u.strongholds()` are theirs, and `game.u.make_there(p, "tank")` has one build a vehicle or a small ship. Genome Corp's
+hidden mech: `game.u.vault_at()`, `game.u.vault_lines()`; `game.u.you.more["genome"] = {"on": False}` leaves it out.
+
+Cyber cities (`procibattle.cybercity`): `game.u.cities()` are the places that are one. While the player's in one,
+`land.city` says where (`land.city.inn(land.p)` is x, y, z in its streets, `land.go_to(land.city.way(x, z))` takes them
+somewhere) and `land.city.c` is its plan (`.doors`, `.cells`). `game.door` is the door they're behind, or None.
+`land.crime(0.5, sure=True)` sets the police on them, `land.heat` is how much they're wanted, `land.contacts()` and
+`land.talk_to("doctor")` are the people with stories, `game.u.rent_home(game.u.lodging(p, door, level))` gives them a
+home, `game.u.purchase(("fit", "engine"), p)` buys as a shop does and `game.u.parcels` is what's been sent on.
+
+Cybernetics (`procibattle.cybernetics`, `robots`, `automata`): `cybernetics.augments(game.u)` is what's in the player,
+`cybernetics.salvage(game.u, "a seed")` gives them a part and `game.u.implant(p, part)` has a surgeon fit it;
+`game.u.surgeon(p)` is `"clinic"`, `"alley"` or `""`, and `game.u.convert(p)` makes a full conversion borg of them. A crew
+hand's `make` is `""`, `"robot"`, `"cyborg"` (worth ten marines) or `"borg"` (twenty). `game.u.snap(ship, hand)` has a robot
+turn on its ship, and `game.u.impostor(p)` says whether there's something at a far-off place that isn't a person.
+`game.u.you.more["cyber"]` holds the settings: `on`, `trade` (a borg's price), `chance`, `robots`, `rogue`, `impostor`,
+`loiter`.
+
+The hollow world (`procibattle.hollow`): `game.u.hollow` is what's known of it (`state`: `"asleep"`, `"awake"`, or `"grey"`
+when they've taken it), `game.u.well()` the way in, over its pole, and `game.u.waken()` opens it, with 300 t of energy
+modules and 60 t of circuits in ships that are there. `game.u.within_id` is the system inside it, where stations are built
+as anywhere; `game.u.raise_base(ship, way)` puts a base on its ground, `game.u.arm_lance()` begins the lance out of what
+the stations inside have, `game.u.lance_targets()` and `game.u.fire(what)` use it, and a Genome station inside takes the
+whole world along when it leaps. `game.u.greys()` are the wings that come for it.
+
+The Prometheus (`procibattle.prometheus`) is yours when they're beaten, unless `"prometheus"` is in `off`:
+`game.u.prometheus()` is her Craft or None, `game.u.pocket(c)` how full her pocket is (a small ship takes 1 of 200, a medium
+one 10), `game.u.on_pads(c)` who stands on her deck, `game.u.to_pad(o)` and `game.u.to_pocket(o)` move one between them, and
+`game.u.beam(p, o)` sends a ship from a Genome station `p` with a `"gate"` module into her pocket, wherever she is. An end
+screen says it's over, with a way on.
+
+Racing (`procibattle.raceways`): `game.u.raceways(place)` are the courses raced from there, and
+`game.enter_race(way, league)` takes the player to one (league 0, 1 or 2, or None against the clock) and back afterwards.
+`game.race.heat` is the race: `.me.place`, `.me.laps`, `.standings()`. `game.u.racing()` holds what's been won and
+the settings: `on`, `paint` (0 to 15), `wins` in each league, and `best` laps.
+
+Genome Corp's station (`procibattle.arcology`, kind `"genome"`) is put together on the Station page:
+`game.u.karyon()` is the one that's adrift, once found, `game.u.raise_module(p, "turret", (3, 0, 1), turn=2)` builds onto
+one of yours, `game.u.leap(p, system)` takes it elsewhere, and `game.u.you.more["genome_plans"] = 1` lets the player build
+them. Genome Corp's ships (`procibattle.genomeships`): one of each class that fights, kinds such as `"cruiser!genome"`, two of
+them adrift in each galaxy. `game.u.strays()` is where, `game.u.stray_lines(i)` what the player's been told, and
+`game.u.claim("fighter!genome", "aumbrel")` gives one. The scout, interceptor and fighter are suits: `game.u.stow(ship, suit)`
+puts a ship of the same class in its arms, and it has the use of her guns, thrusters and shields. The others take four
+small ships outside. Kind `"spacecar"` is their hover car, a small ship with a jump drive: landed, `land.walk_on(ship)`
+has the player driving it (`land.mech["kind"] == "car"`). The same `"on": False` leaves them all out.
+
+Working ships (`procibattle.workships`): each people's own miner, freighter and salvager (`workships.kind_of(people,
+"mine")`, small to very large), and the `"pocket carrier"`, with four small ships in open clamps. A salvager's dock takes
+wrecks: `sc.take_in(sc.salvage())`, then `u.dock_work(ship, "scrap")` or `"rebuild"` (80% of what she was). Police carriers
+come for whoever's wanted (`u.crime(people, fine)`, `u.wanted(people)`, `sc.settle(people)`), and one with a pirate's ship
+in her clamps can be bribed: `sc.bribe(sc.police(), share)`.
+
+The radar (`procibattle.radar`, drawn by `andopy_gui.maker.cosmos_radar`): `game.sc.contacts()` lists what it sees, nearest
+first, each with `stand` (`"foe"`, `"ally"`, `"neutral"`, `"yours"`, `"object"`), `name`, `far` and `at`. On the screen they
+have boxes: red, yellow, blue, green and white. `game.sc.ping()` does what holding H does: a minute of seeing 250 km.
+
+Prototypes (`procibattle.prototypes`): one of each class for each people, a kind such as `"cruiser!league"`, and the
+Reavers' colony `prototypes.COLONY`. `PROTOTYPES[kind]` has her name and gift, `GIFTS[gift]` its title and what it does;
+`game.u.grant(kind)` gives you one (None if somebody has her, or she's lost and not yet built again), `game.trick()` uses her gift.
+
+To put such a galaxy in a game of your own, use `andopy_gui.maker.cosmos_game.Voyage`: its docstring shows
+the calls.
+
 ## game.json
 
 - `mode`: `"first_person"`, `"third_person"`, `"commander"` (top-down; you order units about),
   `"rpg2d"` (a 2D RPG), `"space"` (a space game), `"tower"` (tower defence), `"racing"`, `"platformer"`,
   `"table"` (cards and board games), `"titan"` (titan missions), `"voyage"` (planes and boats),
   `"tactics"` (turn-based battles), `"farm"` (farming), `"dive"` (submarines), `"fishing"`,
-  `"railway"` or `"stealth"`: see above.
+  `"railway"`, `"stealth"`, `"strategy"` or `"cosmos"` (a space simulation): see above.
 - `player`: `{"model": {asset, variant, seed}, "health", "speed", "attack": {"kind": "bolt"|"melee",
   "damage", "rate", "range"}, "viewmodel", "ward"}`. `ward` (first and third person, optional):
   `{"capacity": 45, "duration": 8.0, "cooldown": 12.0}`, a shield spell cast with G, the middle mouse
@@ -876,7 +1090,8 @@ To put a building at night on the screen in a game of your own, subclass `andopy
 - `work`: the pack, starting tools and items, and the speed of growing things (see Work above).
 - `factory`: builder mode and machine speed (see Factory above).
 - `ships`: the game's ship designs, the player's ship and what refits allow (see Ships above).
-- `look` (first and third person): `{"style": "standard"|"texel", "pixels": 96|128|192|256|384, "outlines":
+- `look` (first and third person, and space simulations, where `pixels` goes up to 640, everything's in texels, there's no
+  `eye` or `blocky`, and `game.helm.looks_so(256)` changes it): `{"style": "standard"|"texel", "pixels": 96|128|192|256|384, "outlines":
   true, "eye": true, "blocky": 0}`. `"texel"` draws the level with texel splatting (andopy_texel: 3D pixel art
   from grid-snapped cube probes; `pixels` is the probe size, `eye` fills gaps behind things) lit by the sun,
   the level's placed lights and a lamp in dark levels. Still entities (props, exits, stations: a plain model,
@@ -1002,7 +1217,7 @@ fields are `game`, `id`, `name`, `kind`, `props` (a copy), `pos` (numpy), `yaw`,
 
 ## Playing with friends
 
-First and third person, table, tactics, racing, platformer and tower games have *Play with friends* on their title
+First and third person, table, tactics, racing, platformer, tower and strategy games have *Play with friends* on their title
 screen (`"friends": false` in game.json takes it away). Nothing needs writing for it, but scripts should know this:
 
 - Everybody runs their own copy of the game and its scripts. Only identical copies meet.
@@ -1014,7 +1229,7 @@ screen (`"friends": false` in game.json takes it away). Nothing needs writing fo
 - A foe's `update()` runs on the host's device alone. In it use `self.game.target_for(self)`, not `game.player`, and
   `self.strike(target)` or `target.hurt(n, self)`: the blow finds its way to the right device.
 - `shared(changes, who)` is called when a friend's doing changed a thing: play its sound or start its animation there.
-- **Games in stages** (table, tactics, tower): every device plays the same moves and must come to the same thing. Hooks
+- **Games in stages** (table, tactics, tower, strategy): every device plays the same moves and must come to the same thing. Hooks
   run on all of them, so use `game.luck` (a `random.Random` that's the same for everybody), never `random`, the clock
   or which device it is.
 - `level`, with floor, walk, path, anchor, can_stand, clear_line and bounds.

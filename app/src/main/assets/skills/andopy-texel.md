@@ -126,3 +126,7 @@ r.end()
   person (`andopy_gui.maker.texel.TexelView`).
 - The bundled example `cinderhill_vigil.py` is a whole game on it: a first-person dusk hilltop with beacons to
   kindle (point lights going into the probes), wisps as blocky actors, BVH walking and a dawn that relights the hill.
+- Games where everything moves (space simulations, `hifi_view` and `planet_view` pictures): `andopy_gui.maker.texel_screen`
+  puts the whole picture into texels, without probes. `t = Texels(256)` (96 to 640), `f = t.begin(frame)`, draw as ever,
+  `t.take(look, near, far)` after each depth range, then `t.finish(look, shells)`: shells say what the texels stay put
+  on, `held(0.9)` for hands and `t.shell("deck", axes, eye, 1.5, reach=60, now=look.time)` for a ship or the ground.

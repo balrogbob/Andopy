@@ -23,6 +23,9 @@ What the game has to have:
     party_turns                         True for a game of turns, that calls party.take()
     party_back(who)                     somebody is back after a dropped connection (me: so am I): tell them again
     party_out(why)                      it's over: back to the lobby
+    party_mine(im)                      (if it's there) draws what everybody chooses for themselves in the lobby;
+                                        party.wish(what) asks for it, and the host's
+    party_wish(who, what)               puts it in party.choice, if it's something they may have
 
 Only the same game finds the same game: the room's name has a mark made from game.json and the scripts, so nobody ever
 gets a level, a rule or a script from somebody else.
@@ -36,7 +39,8 @@ import time
 from andopy_gui import net
 
 SPEAKS = 1                                      # changes when what's said does
-MODES = {"table": 4, "tactics": 4, "racing": 6, "platformer": 4, "tower": 4, "first_person": 4, "third_person": 4}
+MODES = {"table": 4, "tactics": 4, "racing": 6, "platformer": 4, "tower": 4, "first_person": 4, "third_person": 4,
+         "strategy": 4}
 COLOURS = ((0.35, 0.65, 1.0), (1.0, 0.55, 0.35), (0.45, 0.9, 0.45), (0.95, 0.8, 0.3), (0.85, 0.5, 0.95),
            (0.4, 0.9, 0.9))                     # the people's, in the order they sit
 NONSENSE = (KeyError, TypeError, ValueError, IndexError, AttributeError, OverflowError,
@@ -129,6 +133,17 @@ class Party:
         imgui.end_disabled()
         if room.hosting and json.dumps(self.choice) != was:
             room.send({"set": self.choice}, key="set")
+        if hasattr(self.game, "party_mine"):
+            self.game.party_mine(imgui)
+
+    def wish(self, what):
+        """Asks the host for something of one's own (its game's party_wish has it)."""
+        self.room.send({"wish": what}, to=0) if not self.hosting else self._wish(0, what)
+
+    def _wish(self, who, what):
+        if not self.on and hasattr(self.game, "party_wish"):
+            self.game.party_wish(who, what)
+            self.room.send({"set": self.choice}, key="set")
 
     def _why(self, room):
         return self.game.party_why(self.choice, sum(not p.away for p in room.people.values()))
@@ -275,6 +290,8 @@ class Party:
         elif who == 0 and "set" in msg and not room.hosting:
             self.choice = {str(k)[:20]: v for k, v in list(msg["set"].items())[:20]
                            if type(v) in (int, bool, str) and len(str(v)) < 40}
+        elif "wish" in msg and room.hosting:
+            self._wish(who, msg["wish"])
         elif who == 0 and "lobby" in msg:
             if self.on:
                 self._over("")

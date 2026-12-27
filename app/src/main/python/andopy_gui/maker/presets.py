@@ -91,6 +91,15 @@
                somebody to bring out of a lock-up, and the auction house that sells what it finds. Its script is the
                office's ledger.
 
+    wintergate Wintergate (strategy): six battles (maker.strategy) for a mining town in the ice when something under it
+               wakes: a first base, a crawler to bring up the ice road (a map drawn by hand), a long night, a wager over
+               ore, three old machines to be put out, and a last battle to be shared with a friend. The town's hands
+               have names and numbers of their own ("kinds"), and its script is the town's radio.
+
+    tallow     Tallow Reach (space simulation): six voyages (maker.cosmos): a lamplighter's round through a galaxy laid
+               out by hand, a new home on a world nobody has to leave, odd jobs, a war, and sixteen systems to do as you
+               like in. Some of the peoples have other names there, and its script is Aunt Tansy, on the radio.
+
     p = presets.make("village")          # a Project (not saved)
     presets.scripts("village")           # {file name: Python source} for its scripts folder
 """
@@ -108,7 +117,7 @@ NAMES = {"crypt": "Crypt Crawler", "village": "Village Quest", "skirmish": "Skir
          "kettleford": "The Kettleford Watch", "lowlight": "Lowlight Deep",
          "rookery": "Rookery Lane", "cuttlewick": "Cuttlewick Sound",
          "pennywort": "Pennywort Waters", "marlwick": "The Marlwick Line",
-         "lostproperty": "Lost Property"}
+         "lostproperty": "Lost Property", "wintergate": "Wintergate", "tallow": "Tallow Reach"}
 ABOUT = {
     "crypt": "First person: down through a crypt, a cave and a tomb. Foes, loot and keys are placed for you.",
     "village": "Third person: a valley village, a captain's quest, wolves in the hills and a crypt below.",
@@ -154,6 +163,10 @@ ABOUT = {
                 "one home. Fetch the milk, sort the yard, shovel your own coal, and mind the station cat.",
     "lostproperty": "Stealth: seven nights with the clerk of a lost property office, who fetches things back for the "
                     "people who lost them. Creep, hide, throw a penny, and put everything in the ledger.",
+    "wintergate": "Strategy: six battles for a mining town in the ice. Build a base, gather ore, make an army, see a "
+                  "crawler up the ice road, last a very long night, and share the final battle with a friend.",
+    "tallow": "Space simulation: six voyages round Tallow Reach. Light the lamps of three systems, live on one world "
+              "and never leave it, take what work there is, fight the Sextons, or have a galaxy to yourself.",
     "works": "Third person: a copper works half built. Link the coal drill to the furnace with belt, build "
              "more drills and furnaces, and fill the crate with bars.",
 }
@@ -1953,6 +1966,343 @@ def lostproperty():
     return d
 
 
+WINTERGATE_SCRIPT = '''"""The town's radio: Dot reads out what's happened, as if it were the weather."""
+
+LULL = ["Snow later. Then more snow.", "Whoever has the good kettle, bring it back.", "Tonight's soup is orange.",
+        "The mayor says well done. The mayor is under a table."]
+
+
+def on_battle(game, spec):
+    game.flags["fell"] = game.flags["aired"] = 0
+
+
+def on_dead(game, kind, owner, by, x, y):
+    if owner == 1:
+        game.flags["fell"] += 1
+        if game.flags["fell"] == 50:
+            game.tell("Dot", "That's fifty of them. I've run out of chalk.")
+
+
+def on_second(game, t):
+    if t % 200 == 150 and game.flags["aired"] < 3:
+        game.flags["aired"] += 1
+        game.tell("Dot", game.luck.choice(LULL))
+
+
+def on_battle_won(game, stars):
+    game.flags["won"] = game.flags.get("won", 0) + 1
+'''
+SCRIPTS["wintergate"] = {"radio.py": WINTERGATE_SCRIPT}
+
+
+def wintergate():
+    from andopy_gui.maker import strategy
+    from procibattle import warfield
+    d = proj.default_data("strategy", NAMES["wintergate"])
+    d["about"] = ABOUT["wintergate"]
+    st = proj.strategy_settings(d)
+    st.update(battles=[], kinds={"rigger": {"title": "Navvy", "about": "Digs, builds by hand and mends anything."},
+                                 "trooper": {"title": "Ranger", "hp": 55, "about": "The town's own, in good boots."}},
+              won_text="The ice has gone quiet, and so has Dot, for nearly a minute. Wintergate is still on the map, "
+                       "and the kettle's been found.")
+
+    def side(people="skarn", who="computer", team=1, **kw):
+        return dict(proj.DEFAULTS_STRATEGY_SIDE, people=people, who=who, team=team, **kw)
+
+    def us(**kw):
+        return side("compact", "you", 0, **dict({"name": "Wintergate"}, **kw))
+
+    def put(who, kind, *spots, tag=""):
+        return [{"side": who, "kind": kind, "at": [x, y], "tag": tag} for x, y in spots]
+
+    def event(when, *do, again=None):
+        return {"when": when, "do": [list(q) for q in do], "again": again}
+
+    def battle(name, **kw):
+        return proj.new_stage(st["battles"], proj.DEFAULTS_STRATEGY_BATTLE, name, **kw)
+
+    battle("The Thaw", seed=11, size=64, theme="glacier", par=12, sides=[us(ore=150), side(name="The Thaw")],
+           intro="Something's come up through the ice. Put the navvies on the ore, build a depot and a barracks, and "
+                 "raise some rangers.",
+           hint="Ore first, always. Two barracks make twice as many rangers, and a dozen of them can go visiting.",
+           events=[event({"time": 5}, ["say", "Dot", "This is Radio Wintergate. It is cold. Something is eating the "
+                                                     "east fence."]),
+                   event({"has": {"barracks": 1}}, ["say", "Constable Hale", "Barracks is up. Depots next, or they'll "
+                                                                             "be sleeping in the snow."]),
+                   event({"has": {"trooper": 8}}, ["say", "Constable Hale", "That's enough to go and be rude to them "
+                                                                            "with. They're at the far corner."])])
+    f = warfield.blank(88, "glacier", 2)                         # the ice road, drawn by hand
+    way = [(12, 76), (30, 74), (38, 58), (18, 46), (26, 28), (46, 34), (54, 56), (74, 62), (76, 40), (58, 18), (76, 10)]
+    for (ax, ay), (bx, by) in zip(way, way[1:]):
+        for i in range(12):
+            strategy.brush(f, "middle", [(ax + (bx - ax) * i / 12, ay + (by - ay) * i / 12)], 3.2)
+    for (x, y), r in zip(way, (7, 5, 6, 6, 7, 5, 6, 6, 5, 6, 7)):
+        strategy.brush(f, "middle", [(x, y)], r)
+    for (x, y), r in (((38, 54), 1.8), ((22, 25), 2.0), ((55, 61), 1.8), ((79, 41), 1.6), ((8, 80), 2.0)):
+        strategy.brush(f, "pool", [(x, y)], r)
+    for x, y in ((33, 77), (14, 43), (50, 32), (71, 66), (55, 14)):
+        strategy.brush(f, "rock", [(x, y)], 1.0)
+
+    def near(x, y, n):
+        return [(x + a, y + b) for a, b in ((0, 0), (1, 1), (-1, 1), (1, -1), (-1, -1), (2, 0), (-2, 0), (0, 2))[:n]]
+    battle("The Ice Road", theme="glacier", size=88, map=f.to_dict(), goal="reach", place=[76, 10, 4], par=4, spare=5,
+           sides=[us(starts="nothing"), side(name="The Thaw", starts="nothing", level="still")],
+           units=put(0, "strider", (10, 77), tag="keep") + put(0, "trooper", *near(14, 74, 8))
+           + put(0, "medic", (10, 74), (11, 79)) + put(0, "breacher", (17, 73), (17, 75), (17, 77))
+           + put(1, "nipper", *near(38, 58, 6), *near(18, 46, 5), *near(28, 31, 4), *near(74, 62, 8))
+           + put(1, "spitter", *near(26, 28, 3), *near(54, 56, 2), *near(58, 18, 3))
+           + put(1, "brute", (52, 55), (55, 53)) + put(1, "maw", (76, 40), (79, 44))
+           + put(1, "brute", (60, 20), (61, 17), (62, 20)),
+           intro="The town's only crawler is at the bottom of the ice road, with the winter's medicine in it. See it "
+                 "to the top.",
+           hint="Rangers in front, the crawler behind, medics by the breachers. Attack towards a place, and stop to "
+                "mend.",
+           events=[event({"inside": [38, 58, 6], "side": 0}, ["say", "Constable Hale", "Tracks. Little ones. Lots."]),
+                   event({"inside": [26, 28, 6], "side": 0}, ["say", "Constable Hale", "Rangers from the hill farm! "
+                                                                                      "Fall in at the back."],
+                         ["spawn", 0, "trooper", 5, 24, 32, None, ""]),
+                   event({"inside": [54, 56, 6], "side": 0}, ["say", "Constable Hale", "Behind us!"],
+                         ["spawn", 1, "nipper", 8, 46, 34, ["attack", 54, 56], ""]),
+                   event({"inside": [76, 40, 6], "side": 0}, ["spawn", 0, "lancer", 3, 74, 46, None, ""],
+                         ["say", "Dot", "I've sent the darts team. They're better than they sound."]),
+                   event({"inside": [58, 18, 6], "side": 0}, ["say", "Dot", "I can see your lamps from the window."],
+                         ["spawn", 1, "nipper", 7, 76, 40, ["attack", 58, 18], ""])])
+    night = [event({"time": 20}, ["say", "Dot", "Sunset, six minutes past three. Sunrise, eventually."])]
+    for i, (kind, n) in enumerate((("nipper", 4), ("nipper", 6), ("spitter", 3), ("nipper", 9), ("brute", 2),
+                                   ("spitter", 5), ("nipper", 12), ("brute", 4))):
+        x, y = ((52, 12), (12, 51))[i % 2]
+        night.append(event({"time": 95 + 45 * i}, ["spawn", 1, kind, n, x, y, ["attack", 10, 12], ""]))
+    night[3]["do"].append(["say", "Constable Hale", "They come from the east, then the south. They're taking turns!"])
+    night[6]["do"].append(["say", "Dot", "Some big ones. I'd describe them, but children may be listening."])
+    battle("The Long Night", seed=11, size=64, theme="glacier", goal="survive", minutes=8, spare=20, events=night,
+           sides=[us(ore=300), side(name="The Thaw", starts="nothing", level="still")],
+           intro="Every one of them is coming tonight. Keep the town standing for eight minutes.",
+           hint="Turrets by the command post, navvies behind them to mend, and rangers wherever there's shouting.")
+    battle("The Wager", seed=5, size=64, theme="ash", goal="gather", ore=2500, par=6, spare=5,
+           sides=[us(name="Wintergate"), side("compact", name="Harl & Daughters", level="easy")],
+           intro="Harl & Daughters say they can out-dig us. First to two and a half thousand of ore has the seam, and "
+                 "the other buys supper.",
+           hint="More navvies, and a second command post by the next ore. Nobody said they'd play fair, either.",
+           events=[event({"ore": 2500, "side": 1}, ["say", "Harl", "That's the bell! I'll have the soup."], ["win", 1]),
+                   event({"ore": 1200, "side": 0}, ["say", "Harl", "Beginner's luck. Is that a second shift?"])])
+    old = "Something older"
+    battle("The Quiet Machines", seed=5, size=72, theme="deck", goal="hunt", par=14, spare=20,
+           sides=[us(ore=200), side("lattice", name=old, starts="nothing", level="still")],
+           units=put(1, "beacon", (62, 60), tag="") + put(1, "vault", (57, 57), (60, 13), (13, 58), tag="target")
+           + put(1, "spike", (55, 60), (59, 55), (57, 15), (62, 16), (15, 55))
+           + put(1, "sentinel", (56, 53), (58, 52), (57, 17), (59, 17), (16, 59), (16, 57), (55, 52))
+           + put(1, "arcer", (60, 54), (61, 14), (14, 60)),
+           intro="Under the ice there's a floor, and on the floor there are machines, and three of them are humming. "
+                 "Put them out.",
+           hint="Breachers go in front of the spikes, bastions behind. One vault at a time: they don't come after you "
+                "until you wake them.",
+           events=[event({"gone": "target"}, ["say", old, "One term lost. Recounting."],
+                         ["spawn", 1, "sentinel", 3, 57, 54, ["attack", 12, 12], ""]),
+                   event({"gone": "target", "count": 2}, ["say", old, "Two terms lost. This is becoming subtraction."],
+                         ["spawn", 1, "refractor", 1, 57, 54, ["attack", 12, 12], ""])])
+    battle("Wintergate", seed=8, size=96, theme="glacier", par=25, spare=60,
+           sides=[us(), side("compact", "friend", 0, name="Harl & Daughters", level="normal"),
+                  side(name="The Thaw", level="normal"), side("lattice", name=old, level="easy")],
+           intro="All of it, all at once, and Harl's lot on our side for a change. If you know somebody, bring them.",
+           hint="Take one of them out of it early, together. An ally's base is worth a walk.",
+           events=[event({"time": 4}, ["say", "Harl", "Supper's on whoever loses their command post first."])])
+    d["scripts"] = ["scripts/radio.py"]
+    return d
+
+# ---- Tallow Reach (a space simulation)
+TALLOW_SCRIPT = '''"""Tallow Reach's radio. The game is a maker.cosmos_play.Voyages, game.u procibattle's universe."""
+FIRST = {
+    "on_dock": ("Harbourmaster Obb", "Mind the paint. It's older than you are."),
+    "on_kill": ("Aunt Tansy", "I heard that from here. Are you eating properly?"),
+    "on_landmark": ("Aunt Tansy", "Write down where that is. No, properly. With a pencil."),
+    "on_found": ("Harbourmaster Obb", "Finders keepers, as long as I never find out."),
+}
+
+
+def once(game, what):
+    if not game.flags.get(what):
+        game.flags[what] = True
+        game.speak(*FIRST[what])
+
+
+def on_dock(game, place):
+    once(game, "on_dock")
+
+
+def on_kill(game):
+    once(game, "on_kill")
+
+
+def on_landmark(game):
+    once(game, "on_landmark")
+
+
+def on_found(game):
+    once(game, "on_found")
+
+
+def on_race_won(game, league):
+    game.speak("Pim", "You did it! I had money on somebody else, but you did it!")
+
+
+def on_tamed(game):
+    game.tell("Tansy says it can sleep in the scullery")
+
+
+def on_bought(game, kind):
+    game.tell(f"Tansy's knitting something for the {kind}")
+
+
+def on_system(game, name):
+    if name == "The Gutter" and not game.flags.get("gutter"):
+        game.flags["gutter"] = True
+        game.speak("Aunt Tansy", "That's the Gutter. Nobody goes there on purpose, so be quick about it.")
+        game.send(["interceptor"], "Wick-thief", "reavers")
+
+
+def on_voyage_won(game, stars):
+    if stars == 3:
+        game.pay(1000, "A bonus for being quick")
+'''
+SCRIPTS["tallow"] = {"radio.py": TALLOW_SCRIPT}
+
+
+def tallow():
+    d = proj.default_data("cosmos", NAMES["tallow"])
+    d["about"] = ABOUT["tallow"]
+    d["scripts"] = ["scripts/radio.py"]
+    st = proj.cosmos_settings(d)
+    st.update(
+        voyages=[], voices={"Aunt Tansy": ["elder", 12], "Harbourmaster Obb": ["man", 5], "Sexton": ["robot", 9],
+                            "Pim": ["woman", 30]},
+        peoples={"league": {"name": "The Chandlers", "about": "Candle-makers, once. Now they light anything, and carry "
+                                                              "the rest."},
+                 "combine": {"name": "Penny & Daughters", "about": "A shop with nine hundred ships and one till."},
+                 "engine": {"name": "The Sextons", "about": "Machines that were left to look after a graveyard, and "
+                                                            "have been widening it."}},
+        won_text="Every lamp in Tallow Reach is lit, and Aunt Tansy has put the kettle on. It's a big kettle.")
+
+    def system(name, at, owner="league", **kw):
+        return dict({"name": name, "at": at, "owner": owner}, **kw)
+
+    def world(name, kind, moons=(), towns=()):
+        return {"name": name, "kind": kind, "moons": list(moons), "towns": list(towns)}
+
+    def station(name, kind="outpost", at=0):
+        return {"name": name, "kind": kind, "world": at}
+
+    def works(name, world, *makes):
+        return dict(station(name, "factory", world), makes=list(makes))
+
+    def step(title, what, which, n, who, say, text, pay=500, **kw):
+        return dict(proj.DEFAULTS_COSMOS_STEP, title=title, goal=[what, which, n], who=who, say=say, text=text,
+                    pay=pay, **kw)
+
+    def voyage(name, **kw):
+        return proj.new_stage(st["voyages"], proj.DEFAULTS_COSMOS_VOYAGE, name, **kw)
+
+    reach = [
+        system("Tallow", [0.0, 0.0], star="yellow", danger=0.0, belts=["ore", "copper"],
+               worlds=[world("Drip", "arid"), world("Wick", "terran", ["ice"], ["Candleford", "Upper Snuff"]),
+                       world("Old Fat", "gas_giant", ["barren"])],
+               stations=[station("Lamp Harbour", "port", 1), station("The Tallow Works", "refinery", 2),
+                         works("Bright Idea", 0, "energy", "manufacture", "construction", "fuel")]),
+        system("Farthing", [0.8, 0.25], "combine", star="orange", danger=0.15, belts=["silica", "ore"],
+               worlds=[world("Ha'penny", "desert", [], ["Till"]), world("Groat", "tundra", ["ice"], ["Small Change"])],
+               stations=[station("Penny's Counter", "port", 0), station("The Back Room", "yard", 1),
+                         works("Odds and Ends", 1, "parts", "circuits", "metal", "luxuries")]),
+        system("Low Candle", [0.35, -0.75], star="red_dwarf", danger=0.35, belts=["ice", "nickel"],
+               worlds=[world("Gloam", "ice", [], ["Dimsdale"]), world("Ember", "lava")],
+               stations=[station("Last Match"), works("The Warm Kitchen", 0, "water", "biomass", "food", "medicine")]),
+        system("The Gutter", [1.1, -0.65], "", star="red_dwarf", danger=0.9, belts=["ore", "silica", "rock"],
+               worlds=[world("Slops", "toxic"), world("Bung", "barren")], stations=[]),
+        system("Sexton's Rest", [1.7, -0.15], "engine", star="white_star", danger=0.3, belts=["silica"],
+               worlds=[world("The Long Lawn", "crystal", ["barren", "barren"], ["Bedding"]), world("Spade", "barren")],
+               stations=[station("The Gatehouse", "citadel", 0), station("Tool Shed", "yard", 1),
+                         works("The Quiet Shift", 1, "plates", "arms", "energy", "metal")])]
+    gates = [[0, 1], [0, 2], [1, 3], [2, 3], [3, 4]]
+
+    voyage("The Lamplighter's Round", seed=4, systems=copy.deepcopy(reach), links=copy.deepcopy(gates), danger=0.6,
+           par=40, ship="Short Wick", money=2500, story=[
+               step("Cast off", "leave", "", 1, "Aunt Tansy", "There you are. Somebody has to do the lamps, and you're "
+                    "the only one who answered. Take her out, and don't scrape the wall.",
+                    "Take the Short Wick out of Lamp Harbour. Hold forward, and go gently."),
+               step("Oil for the round", "visit", "The Tallow Works", 1, "Aunt Tansy", "First, the Works. They'll say "
+                    "there's no oil. There's always oil.", "Dock at the Tallow Works, which goes round Old Fat."),
+               step("A letter for Candleford", "visit", "Candleford", 1, "Harbourmaster Obb", "While you're about it: "
+                    "this wants to go down to Candleford. By hand. It's a love letter, so don't fold it.",
+                    "Land at Candleford, on Wick. The autopilot knows the way down.", 900),
+               step("Next door", "system", "Farthing", 1, "Aunt Tansy", "Tallow's lit. Farthing next, through the "
+                    "gate. Don't buy anything.", "Set a course for Farthing on the map. The gate does the rest.", 900),
+               step("Somebody's been at the lamps", "foes", "", 2, "Pim", "Pim here, Penny's youngest. Two of the "
+                    "lamps have gone, and I can see who's got them. They've seen you too.",
+                    "See off the two wick-thieves. T picks one out, and the left button's the guns.", 2500,
+                    foes=[["fighter", "interceptor"], "Wick-thief", "reavers"]),
+               step("The last lamp", "visit", "Last Match", 1, "Aunt Tansy", "One more, and it's the one nobody likes. "
+                    "Low Candle. Knock first.", "Light the last lamp, at Last Match in Low Candle.", 3000)],
+           end={"title": "All lit", "text": "From up here you can see all three of them, if you know where to look. "
+                                            "Nobody has said thank you, which is how you can tell it was done "
+                                            "properly.",
+                "who": "Aunt Tansy", "say": "Well, I can see them from my window. Come in and get warm.",
+                "money": 5000})
+
+    voyage("Dry Boots", seed=9, begin="foot", par=30, money=400, ship="Not Today", politics=False, danger=0.0,
+           systems=[system("Tallow", [0.0, 0.0], star="yellow", danger=0.0, belts=[], stations=[],
+                           worlds=[world("Wick", "terran", ["ice"], ["Upper Snuff", "Candleford"])])], links=[],
+           pack={"meal": 2, "filter": 1}, story=[
+               step("Something to stand on", "gather", "stone", 20, "Pim", "You've got the plot past the last lamp. "
+                    "It's mostly bog. You'll want stone.", "Cut twenty stone out of the rocks. The right button cuts.",
+                    300),
+               step("A roof, eventually", "gather", "timber", 12, "Pim", "And timber. The trees won't mind. Well, one "
+                    "might.", "Cut twelve timber.", 300),
+               step("Four corners", "build", "floor", 4, "Pim", "Now put a floor down somewhere dry. B, and then the "
+                    "left button.", "Walk out of town, and build four pieces of floor.", 600,
+                    gift={"money": 0, "items": {"stone": 40}}),
+               step("Who lives here, then", "landmark", "", 2, "Aunt Tansy", "You'll want to know the neighbours. Go "
+                    "for a walk. Q shows you what's about.", "Come upon two places out in the country.", 900),
+               step("What's written down", "lore", "", 1, "Aunt Tansy", "There's a stone out there my mother used to "
+                    "talk to. See if it's still in a mood.", "Find an old stone, or bones, and read it.", 1200)],
+           end={"title": "Home, more or less", "text": "It has a floor. It has a view. It has, after dark, something "
+                                                       "large that walks past and doesn't stop. You've lived in worse, "
+                                                       "and paid for it.",
+                "who": "Pim", "say": "It's leaning. No, it's nice. It's leaning nicely.", "money": 1500})
+
+    voyage("Odd Jobs", seed=12, goal="jobs", count=4, par=45, systems=copy.deepcopy(reach), danger=0.6,
+           links=copy.deepcopy(gates), ship="Short Wick", money=8000, ships=["courier"],
+           intro="Every harbour has a board, and every board has work on it. Do any four jobs. Tab shows them.")
+
+    voyage("The Sextons' Quarrel", seed=21, goal="kills", count=6, par=30, systems=copy.deepcopy(reach),
+           links=copy.deepcopy(gates), wars=[["league", "engine"]], politics=False, danger=1.6, likes={"engine": -0.8},
+           ships=["corvette", "fighter"], ship="Bell, Book", money=20000, fit={"guns": 1, "shield": 1},
+           intro="The Sextons have decided that Tallow Reach is part of the graveyard. See off six ships, theirs or "
+                 "anybody's who's helping.")
+
+    voyage("The Wick & Tallow Cup", seed=17, size=9, par=50, money=6000, ship="Third Wheel", danger=0.4, politics=False,
+           off=["genome", "prototypes", "marauder", "giants", "building", "outworks", "realm", "mercenaries", "police"],
+           cyber={"impostor": 0.0, "rogue": 0.0}, story=[
+               step("Where they keep the noise", "visit", "@city", 1, "Pim", "I've put your name down for the Cup. "
+                    "Don't look like that. It's in {place}, where they keep the noise.",
+                    "Go to {place}. It's a city: land at its harbour, or walk in.", 900),
+               step("Once round, for luck", "race", "", 1, "Pim", "Get round once without hitting anything I'd have to "
+                    "pay for. Nobody's asking you to win. Yet.",
+                    "Run a race, or go round against the clock. The Racing page is where it's done.", 600),
+               step("Something with legs", "tame", "", 1, "Aunt Tansy", "You'll want company after all that. Not a "
+                    "person. Something with legs, that's glad to see you.", "Find out what a wild creature likes, "
+                    "hold still, and feed it till it follows you.", 900,
+                    gift={"money": 0, "items": {"meat": 6, "fibre": 6}}),
+               step("First, for once", "won_race", "", 1, "Pim", "Right. Now I'm asking you to win.",
+                    "Win a race, in any league.", 5000)],
+           end={"title": "The Cup", "text": "It's smaller than it looked in the picture, and it's a candlestick. "
+                                            "There's a name on it already, and it's nearly yours.",
+                "who": "Aunt Tansy", "say": "It'll do for the hall. Wipe its feet, whatever it is.", "money": 4000})
+
+    voyage("On Your Own Account", seed=33, goal="free", size=16, people="combine", ships=["shuttle"], money=9000,
+           ship="Second Helping",
+           intro="Sixteen systems, a shuttle and nine thousand credits. Nobody's told you what to do. "
+                 "Nobody's going to.")
+    return d
+
+
 # achievements: (id, title, about, icon, when, goal, what)
 _FIRST = ("first", "First of Many", "Bring down a foe", "attack", "kill", 1, "")
 AWARDS = {
@@ -2069,14 +2419,28 @@ AWARDS = {
                      ("found", "Every Little Thing", "Find ten little things", "bag", "quest", 10, "found"),
                      ("stars", "A Tidy Office", "Win every star", "trophy", "stars", "all", ""),
                      ("won", "Closing Time", "Finish every job", "book", "won", 1, "")],
+    "wintergate": [("first", "Mind the Step", "Win a battle", "boots", "level", 1, ""),
+                   ("kills", "Out of Chalk", "Beat 250 of them", "attack", "kill", 250, ""),
+                   ("army", "Good Boots", "Raise 100 rangers", "party", "item", 100, "trooper"),
+                   ("walker", "Heavy Machinery", "Build a bastion", "defence", "item", 1, "bastion"),
+                   ("stars", "Radio Star", "Win every star", "favourite", "stars", "all", ""),
+                   ("won", "The Kettle's Been Found", "Win every battle", "trophy", "won", 1, "")],
+    "tallow": [("land", "Mind the Bog", "Land on a world", "down", "quest", 1, "land"),
+               ("lamps", "Lamplighter", "Finish the round", "torch", "level", 1, "The Lamplighter's Round"),
+               ("home", "It's Leaning Nicely", "Make a home on Wick", "home", "level", 1, "Dry Boots"),
+               ("walk", "Properly, With a Pencil", "Come upon ten landmarks", "scroll", "quest", 10, "site"),
+               ("jobs", "Reliable", "Do ten jobs", "quest", "quest", 10, "job"),
+               ("stars", "Every Lamp Lit", "Win every star", "favourite", "stars", "all", ""),
+               ("won", "A Big Kettle", "Finish every voyage", "trophy", "won", 1, "")],
 }
 
 
 def awards_of(name, data):
     """A preset's achievements, as game.json has them."""
     part, lists = data.get(data["mode"], {}), ("maps", "tracks", "levels", "tables", "missions", "trips", "battles",
-                                               "farms", "dives", "outings", "runs", "jobs")
-    stages = 3 * len(next((part[k] for k in lists if isinstance(part, dict) and part.get(k)), ()))
+                                               "farms", "dives", "outings", "runs", "jobs", "voyages")
+    stages = next((part[k] for k in lists if isinstance(part, dict) and part.get(k)), ())
+    stages = 3 * sum(m.get("goal") != "free" for m in stages)
     return [{"id": i, "title": title, "about": about, "icon": icon, "when": when, "what": what, "secret": False,
              "goal": stages if goal == "all" else goal}
             for i, title, about, icon, when, goal, what in AWARDS.get(name, ())]
@@ -2094,7 +2458,8 @@ def make(name):
                          "lanternhook": lanternhook, "stonewake": stonewake, "tamarisk": tamarisk,
                          "kettleford": kettleford, "lowlight": lowlight,
                          "rookery": rookery, "cuttlewick": cuttlewick, "pennywort": pennywort,
-                         "marlwick": marlwick, "lostproperty": lostproperty}[name]()
+                         "marlwick": marlwick, "lostproperty": lostproperty,
+                         "wintergate": wintergate, "tallow": tallow}[name]()
     data["awards"] = awards_of(name, data)
     return proj.Project(data)
 

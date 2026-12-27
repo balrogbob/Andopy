@@ -73,6 +73,11 @@ host puts somebody somewhere, count it: what they sent before that is out of dat
 While others play on there is no pause: open the menu over the running game. When somebody has `"left"`, let a computer
 player take their place, or end the game kindly.
 
+A battle of hundreds (`andopy_gui/maker/war_match.py`, for `examples/skarnfall.py`) sends no states at all: everybody runs
+the same rules, which use only seeded random numbers and `+ - * /` and `sqrt`, and the host puts all commands in one row
+with a word to go on every fifth of a second. Each compares a number for the whole battle now and then, and one whose
+battle has gone another way is sent the host's.
+
 ## The internet
 
 `andopy_gui/relay.py` is a server in one file that needs only Python: `andopy relay --password "..."` on a PC, or

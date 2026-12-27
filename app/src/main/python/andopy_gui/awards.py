@@ -348,6 +348,14 @@ def _picture(dl, icon, centre, size, alpha=1.0):
                  hud.col((255, 255, 255), alpha) if alpha < 1 else imgui.color_u32(1, 1, 1))
 
 
+def room(height):
+    """How far down a window this high the announcement comes, in pixels: 0 if there's none. (For words up there.)"""
+    if not _queue:
+        return 0.0
+    from andopy_gui import imgui
+    return height * 0.03 + imgui.get_font_size() * 4.5
+
+
 def announce(dt):
     """Draws the achievement being announced, over everything (imgui.Renderer.render does this)."""
     if not _queue:

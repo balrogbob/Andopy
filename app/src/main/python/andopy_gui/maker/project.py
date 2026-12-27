@@ -27,8 +27,10 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
                           maker/dive.py; its dives are in "dive"), "fishing" (a rod, five sorts of water and what
                           lives in them: see maker/fishing.py; its outings are in "fishing"),
                           "railway" (trains, a timetable and a line: see maker/railway.py; its runs are in
-                          "railway") or "stealth" (creeping about at night: see maker/stealth.py; its jobs are in
-                          "stealth"): none of these twelve use levels
+                          "railway"), "stealth" (creeping about at night: see maker/stealth.py; its jobs are in
+                          "stealth"), "strategy" (bases, armies and fog in two dimensions: see
+                          maker/strategy.py; its battles are in "strategy") or "cosmos" (a galaxy to fly and walk
+                          in: see maker/cosmos.py; its voyages are in "cosmos"): none of these fourteen use levels
     player                {"model": {asset, variant, seed}, "health", "speed", "attack": {...},
                            "viewmodel": {asset, variant} (first person)}
     army                  commander mode: [{"model", "count", "health", "damage", "range", "speed", "cost"}]
@@ -47,7 +49,9 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
                           "pixels": probe texels a side (96, 128, 192, 256 or 384: smaller is chunkier;
                           the last two for PCs), "outlines",
                           "eye": fill what the probe can't see, "blocky": 0, or 2-4 to draw creatures and
-                          people at that fraction of the resolution}; first and third person only
+                          people at that fraction of the resolution}; first and third person, and
+                          space simulations (maker/texel_screen.py: everything in texels, "pixels" up to
+                          640, no "eye" or "blocky")
     ships                 ship designs (procibattle.shipyard; maker/ships.py): {"designs": [design, ...],
                           "player": the design the player starts with, "era", "max_tier", "unlocked": None
                           (every part) or the part ids and families the player starts with}; shipyards
@@ -91,7 +95,7 @@ from andopy_gui import awards
 FORMAT = "andopy.game/1"
 MODES = ("first_person", "third_person", "commander", "rpg2d", "space", "tower", "racing", "platformer",
          "table", "titan", "voyage", "tactics", "farm", "dive", "fishing", "railway",
-         "stealth")
+         "stealth", "strategy", "cosmos")
 MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "commander": "Commander (RTS)",
               "rpg2d": "2D RPG (top-down or isometric)",
               "space": "Space (fly a ship between star systems)",
@@ -106,7 +110,9 @@ MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "c
               "dive": "Submarine (wrecks, sonar and salvage)",
               "fishing": "Fishing (ponds, rivers, ice and the sea)",
               "railway": "Railway (trains, timetables and shunting)",
-              "stealth": "Stealth (creeping about at night)"}
+              "stealth": "Stealth (creeping about at night)",
+              "strategy": "Strategy (2D: bases, armies and fog)",
+              "cosmos": "Space simulation (whole worlds, on foot and in flight)"}
 STAGED = MODES[5:]                      # the ones that are a list of stages: each has a part of its own by its name
 
 # level assets the maker offers, with a label; any other walkable asset id works in game.json too
@@ -213,6 +219,7 @@ WORK_VARIANT = {"rock": "source", "herb": "source", "animal": "animal", "station
 SHIP_ERAS = ("scifi", "space")
 LOOK_STYLES = ("standard", "texel")
 LOOK_PIXELS = (96, 128, 192, 256, 384)
+LOOK_COSMOS = LOOK_PIXELS + (512, 640)                    # space simulations (maker/texel_screen.py)
 LOOK_DEFAULTS = {"style": "standard", "pixels": 128, "outlines": True, "eye": True, "blocky": 0}
 SHIPS_DEFAULTS = {"designs": [], "player": "", "era": "scifi", "max_tier": 2, "unlocked": None}
 
@@ -484,6 +491,44 @@ DEFAULTS_STEALTH_JOB = {
     # kit, skills: of procibattle's stealth GADGETS and UPGRADES; level: "" (the player's), easy, normal or hard;
     # limit: minutes (0: any); ghost: being seen loses it; second: caught, you can go back to the last quiet moment
     "kit": {"coin": 3, "smoke": 1}, "skills": [], "level": "", "limit": 0, "ghost": False, "second": True, "intro": "",
+}
+
+# the strategy mode's (maker/strategy.py says what a battle has; maker/strategy_play.py)
+DEFAULTS_STRATEGY = {
+    # kinds: changes to units and buildings, {"trooper": {"title": "Guard", "hp": 60}} (procibattle.warkinds.adjust);
+    # talk: troops answer, and people in a story have voices
+    "battles": [], "unlock": True, "talk": True, "kinds": {}, "seed": 1, "intro": "", "won_text": "",
+}
+DEFAULTS_STRATEGY_SIDE = {"people": "skarn", "who": "computer", "team": 1, "name": "", "level": "easy",
+                          "starts": "base", "ore": 50, "gas": 0, "allow": None}
+DEFAULTS_STRATEGY_BATTLE = {
+    # minutes, ore and place are for the goals that need them; par: minutes for the second star (0: any will do), and
+    # spare: how many may be lost for the third
+    "name": "Battle", "seed": 1, "theme": "rust", "size": 72, "map": None,
+    "sides": [dict(DEFAULTS_STRATEGY_SIDE, people="compact", who="you", team=0), DEFAULTS_STRATEGY_SIDE],
+    "units": [], "goal": "raze", "minutes": 8, "ore": 1500, "place": None, "events": [], "par": 15, "spare": 25,
+    "hint": "", "intro": "",
+}
+
+# the space simulation mode's (maker/cosmos.py says what they mean; maker/cosmos_play.py)
+DEFAULTS_COSMOS = {
+    # peoples: changes to them, {"league": {"name": "The Tin League", "warlike": 0.1}} (procibattle.universe.adjust);
+    # voices: who sounds like what in a story, {"Aunt Fen": ["woman", 3]}; talk: whether people are heard
+    "voyages": [], "unlock": True, "talk": True, "peoples": {}, "voices": {}, "seed": 1, "intro": "", "won_text": "",
+}
+DEFAULTS_COSMOS_STEP = {"title": "Go and see", "who": "", "say": "", "text": "", "goal": ["visit", "@near", 1],
+                        "pay": 500, "foes": None, "gift": None}
+DEFAULTS_COSMOS_VOYAGE = {
+    "name": "Voyage", "seed": 1, "goal": "story", "count": 0, "limit": 0, "par": 0, "begin": "ship",
+    "story": [DEFAULTS_COSMOS_STEP], "end": {"title": "", "text": "", "who": "", "say": "", "money": 0},
+    # the galaxy: made (size systems, begun among people), or laid out by hand
+    "size": 14, "people": "league", "systems": None, "links": [], "danger": 1.0, "politics": True, "wars": [],
+    # off: what it does without (procibattle.features.FEATURES); cyber: changes to cybernetics.SETTINGS;
+    # hollow: to hollow.SETTINGS (days, but for waves)
+    "off": [], "cyber": {}, "hollow": {},
+    # what you have, and what's thought of you
+    "money": 6000, "ships": ["shuttle"], "ship": "Second Wind", "fit": {}, "cargo": {}, "pack": {}, "likes": {},
+    "intro": "",
 }
 
 # the tactics mode's (maker/tactics.py says how a battle is laid out by hand; maker/tactics_play.py)
@@ -803,6 +848,55 @@ def validate_stealth(st):
     return out
 
 
+def strategy_settings(data):
+    """A project's (or game.json dict's) "strategy" part, with anything missing filled in (in place)."""
+    st = _staged(data, "strategy", DEFAULTS_STRATEGY, "battles", DEFAULTS_STRATEGY_BATTLE, "Battle 1")
+    for m in st["battles"]:
+        for s in m["sides"]:
+            for k, v in DEFAULTS_STRATEGY_SIDE.items():
+                s.setdefault(k, copy.deepcopy(v))
+    return st
+
+
+def cosmos_settings(data):
+    """A project's (or game.json dict's) "cosmos" part, with anything missing filled in (in place)."""
+    st = _staged(data, "cosmos", DEFAULTS_COSMOS, "voyages", DEFAULTS_COSMOS_VOYAGE, "Voyage 1")
+    for m in st["voyages"]:
+        for s in m["story"]:
+            for k, v in DEFAULTS_COSMOS_STEP.items():
+                s.setdefault(k, copy.deepcopy(v))
+        for k, v in DEFAULTS_COSMOS_VOYAGE["end"].items():
+            m["end"].setdefault(k, v)
+    return st
+
+
+def validate_cosmos(st):
+    """Problems with a "cosmos" dict (a list of strings)."""
+    from andopy_gui.maker import cosmos
+    from procibattle import universe
+    out = _names("cosmos", "voyage", st.get("voyages"))
+    out += [f"cosmos peoples: there are none called {f!r}" for f in st.get("peoples") or {}
+            if f not in universe.FACTIONS]
+    out += [f"cosmos voices: {who} should have [one of {cosmos.VOICES}, a number]"
+            for who, v in (st.get("voices") or {}).items() if len(v) != 2 or v[0] not in cosmos.VOICES]
+    for i, m in enumerate(st.get("voyages") or []):
+        out += [f"voyage {i + 1}: {p}" for p in cosmos.problems(dict(DEFAULTS_COSMOS_VOYAGE, **m))]
+    return out
+
+
+def validate_strategy(st):
+    """Problems with a "strategy" dict (a list of strings)."""
+    from andopy_gui.maker import strategy
+    from procibattle import warkinds
+    out = _names("strategy", "battle", st.get("battles"))
+    out += [f"strategy kinds: {why}" for why in warkinds.wrong(st.get("kinds") or {})]
+    for i, m in enumerate(st.get("battles") or []):
+        m = dict(DEFAULTS_STRATEGY_BATTLE, **m)
+        m["sides"] = [dict(DEFAULTS_STRATEGY_SIDE, **s) for s in m["sides"]]
+        out += [f"battle {i + 1}: {p}" for p in strategy.problems(m)]
+    return out
+
+
 def validate_platformer(st):
     """Problems with a "platformer" dict (a list of strings). Whether each goal can be reached takes longer to
     say: see platformer.check."""
@@ -1091,8 +1185,9 @@ def validate(data):
     look = data.get("look") or {}
     if look.get("style", "standard") not in LOOK_STYLES:
         out.append(f"look.style should be one of {LOOK_STYLES}")
-    if look.get("pixels", 128) not in LOOK_PIXELS:
-        out.append(f"look.pixels should be one of {LOOK_PIXELS}")
+    pixels = LOOK_COSMOS if data.get("mode") == "cosmos" else LOOK_PIXELS
+    if look.get("pixels", 128) not in pixels:
+        out.append(f"look.pixels should be one of {pixels}")
     if look.get("blocky", 0) not in (0, 1, 2, 3, 4):
         out.append("look.blocky should be 0 to 4")
     names = set()

@@ -643,8 +643,9 @@ world point's pixel (health bars and names with imgui's draw lists).
   `stonewake_march.py` (a maker titan game), `tamarisk_mail.py` (a maker game of planes and boats),
   `rookery_lane.py` (a maker farming game), `cuttlewick_sound.py` (a maker submarine game),
   `pennywort_waters.py` (a maker fishing game), `marlwick_line.py` (a maker railway game),
-  `lost_property.py` (a maker stealth game),
-  `kettleford_watch.py` (a maker tactics game) and
+  `lost_property.py` (a maker stealth game), `wintergate.py` (a maker strategy game),
+  `tallow_reach.py` (a maker space simulation),
+  `kettleford_watch.py` (a maker tactics game),
   `galactic_dominion.py` (a galactic RTS on `procibattle.dominion`, the rules with no graphics: a
   galaxy, a system and a planet view, four races with their own ships and buildings, AI rivals by
   race and difficulty, shields lit where shots land, research with `world.research(faction, tech)` and
@@ -670,6 +671,9 @@ world point's pixel (health bars and names with imgui's draw lists).
   seen from outside and walked about in with `nav`), `tansy_vale_railway.py` (trains on
   `procibattle.railroad`: a long line of track, ground and scenery cut into pieces so that only what's in
   sight is drawn, tunnel mouths cut out of the ground in its shader, and cabs to sit in),
+  `skarnfall.py` (real-time strategy on `procibattle.warfront`: models drawn once into a texture array from sixteen sides
+  and in every pose, then hundreds of units as one batch of sprites sorted by where they stand, a ground mesh whose shader
+  has the fog of war),
   `brackmoor_company.py` (mechs and power armour on `procibattle.mechwar`: machines posed each frame with
   `mechframe.stand`, models for late arrivals built on a thread, buildings and trees that come down, and
   meshes handed back between contracts), `harrowfen_banner.py` (turn-based tactics on
@@ -679,3 +683,59 @@ world point's pixel (health bars and names with imgui's draw lists).
   takes its light, and what you can see, from a map on the floor). The games use `procgen.Loader`.
 - The same code runs on a PC (`andopy run game.py`, see the README's "Andopy for PC"): the mouse is
   finger 0 and keys come as Tk `<Key>` events, so bind keys as well as touch buttons where it helps.
+
+## Whole planets, from space to the ground
+
+`procibattle.deepspace` flies ships with real momentum among worlds that grow, unseen, to their true size as they are
+approached; `procibattle.worldground` is the ground of such a world; `andopy_gui.maker.planet_view` draws it, with its
+sea, clouds, air and sun, and its night side's lights.
+
+```python
+from andopy_gui.maker import planet_view as V
+from procibattle import deepspace, space, worldground
+planet = space.planet("terran", seed=4)
+ground = worldground.Ground(planet)
+body = deepspace.Body("Home", true=ground.R, air=8000.0)     # on the system's chart
+land, ball, sky = V.PlanetView(planet, body, ground), V.Ball(planet, body), V.Sky(space.sky(seed=3))
+
+def frame(f):                                                 # camera: a scene.Camera at (0, 0, 0)
+    look = V.Look(camera, f, ship.at, sun=(0.4, 0.5, 0.75), time=t)
+    land.follow(look)                                         # patches are made on a thread; land.ready is 0 to 1
+    sky.draw(look, land)                                      # first: it clears the picture
+    land.scene(look, things, ball=ball)                       # things(near, far) draws ships and people, twice
+```
+
+- Everything is drawn from the eye, at (0, 0, 0): give things their place less the ship's (`Space.look(at, to)`).
+- Other planets are a `Ball` each: `ball.draw(look)` after the sky, the furthest first. Gas giants are only that.
+- `land.lights(look, renderer.lights)` lights what stands on the ground as the ground is.
+- After `ground.flat(...)` clears a place, call `land.cleared()`. `land.close()` ends its thread.
+- `andopy_noise.use()` makes procibattle's planets and skies several times as quickly (planet_view does it itself).
+
+### High-detail ships, stations, towns and people
+
+`procibattle.hifi` makes models of tens to hundreds of thousands of triangles for PCs (`detail` 1.0; 0.3 suits a phone);
+`andopy_gui.maker.hifi_view` draws them.
+
+```python
+from andopy_gui.maker import hifi_view as W
+from procibattle.hifi import geo, hulls, people, stations
+view = W.View()
+ship, who = hulls.make("corvette", "league"), people.make("human", "engineer", seed=7)
+hull, body = W.Thing(ship.body.arrays()), W.Thing(who.arrays)  # once; they're slow to make
+
+def draw(look):                                                # a planet_view.Look; everything from the eye
+    things = [(hull, geo.place((0, 0, -60), yaw=30), {"macro": ship.macro}),
+              (body, geo.place((2, -1.7, -4)), who.pose("walk", look.time))]
+    view.begin(look)                                           # indoors: sky=inn.sky, ground=inn.ground, outside=0
+    view.shadows(things, (0, 0, -40), 60)
+    view.lamps([((0, 3, -5), (2, 1.9, 1.7), 12.0)])            # (place, colour, reach): the 16 that matter most
+    view.draw(things, 0.1, 4000)
+```
+
+### A whole space game to live in
+
+`andopy_gui.maker.cosmos_game.Voyage` is all of it on a view: flight, trade, fights, docking, landing, towns, bases and
+the pages of the menu, over `procibattle.universe`, `skirmish` and `outland`. A game of its own is
+a subclass with a title page, awards and saves; the module's docstring shows the calls. Its story is a `cosmos_tale`. Models and ground
+are made on threads and in helper processes, so `draw_world` never waits for them: until they're in, something plainer
+is drawn. `ANDOPY_NO_HELPERS=1` keeps it all in one process.

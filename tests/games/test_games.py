@@ -2448,6 +2448,128 @@ def test_marlwick_line():
     check("marlwick: the frame is drawn", busy(shot("marlwick_line.png")) > 10)
 
 
+def test_tallow_reach():
+    """Tallow Reach: the space simulation example saves its maker project; a day on foot, and it's there next time."""
+    import tempfile
+    os.environ["ANDOPY_WORKSPACE"] = ws = tempfile.mkdtemp(prefix="andopy-tallow-")
+    seen = {}
+
+    def ready(game):
+        while game.state == "loading" and not game.loader.run():
+            pass
+        if game.state == "loading":
+            game._enter(game.loader.result)
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"], seen["locked"] = game.state, [game.unlocked(k) for k in range(5)]
+        game.light = True
+        game.go(1)
+
+    def there(view, g):
+        game = g["game"]
+        ready(game)
+        game.keys.set_mode("mouse", False)
+        seen["foot"] = game.helm.mode, len(game.u.systems), game.helm.tale.stage(game.u)["title"]
+        seen["at"] = [round(v, 1) for v in game.land.p]
+        game.keys.held.add("w")
+
+    def walked(view, g):
+        game = g["game"]
+        game.keys.held.discard("w")
+        seen["far"] = math.dist(seen["at"], game.land.p)
+        for what in ("gather", "gather", "build"):
+            goal = game.helm.tale.job(game.u)["goal"]
+            seen.setdefault("goals", []).append(goal["type"])
+            game.u.note(goal["type"], goal["key"], goal["n"])
+            game.helm.tale.step(game.helm)
+        seen["next"], seen["stone"] = game.helm.tale.stage(game.u)["title"], game.u.you.pack.get("stone", 0)
+
+    def after(view, g):
+        game = g["game"]
+        seen["errors"] = list(game.scripts.errors)
+
+    r = harness.run("tallow_reach.py", frames=60, size=(960, 540), save={56: shot("tallow_reach.png")},
+                    script={4: [go], 8: [there], 40: [walked], 58: [after]})
+    folder = os.path.join(ws, "games", "tallow_reach")
+    check("tallow ran", r.frames == 60)
+    check("tallow: saved as a maker project", os.path.exists(os.path.join(folder, "game.json"))
+          and os.path.exists(os.path.join(folder, "scripts", "radio.py")))
+    check("tallow: the first voyage is open, the rest wait", seen.get("title") == "title"
+          and seen.get("locked") == [True, False, False, False, False], seen)
+    check("tallow: a voyage that begins on foot, on the only world there is", seen.get("foot") == (
+        "foot", 1, "Something to stand on"), seen)
+    check("tallow: W walks", seen.get("far", 0) > 0.5, seen)
+    check("tallow: a story that stays on the ground", seen.get("goals") == ["gather", "gather", "build"]
+          and seen["next"] == "Who lives here, then" and seen["stone"] >= 40, seen)
+    check("tallow: no script errors", seen.get("errors") == [], seen)
+
+    def again(view, g):
+        seen["had"] = g["game"].load()
+
+    def still(view, g):
+        game = g["game"]
+        ready(game)
+        seen["on"] = game.index, game.helm.tale.stage(game.u)["title"], game.helm.mode
+
+    harness.run("tallow_reach.py", frames=12, size=(960, 540), script={4: [again], 8: [still]}, keep_saves=True)
+    os.environ["ANDOPY_WORKSPACE"] = harness.WORKSPACE
+    check("tallow: the voyage is carried on", seen.get("had") and seen.get("on") == (
+        1, "Who lives here, then", "foot"), seen)
+    check("tallow: the frame is drawn", busy(shot("tallow_reach.png")) > 10)
+
+
+def test_wintergate():
+    """Wintergate: the strategy example saves its maker project; a battle's fought, and is there the next time."""
+    import tempfile
+    os.environ["ANDOPY_WORKSPACE"] = ws = tempfile.mkdtemp(prefix="andopy-winter-")
+    seen = {}
+
+    def ready(game):
+        while game.state == "loading" and not game.loader.run():
+            pass
+        if game.state == "loading":
+            game._enter(game.loader.result)
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"], seen["locked"] = game.state, [game.unlocked(k) for k in range(3)]
+        game.go(0)
+
+    def digging(view, g):
+        ready(g["game"])
+        for _ in range(600):                                    # (a minute of it)
+            g["game"].world.step()
+
+    def after(view, g):
+        game = g["game"]
+        seen["ore"], seen["t"] = game.world.sides[0].tally["ore"], game.world.t
+        seen["errors"] = list(game.scripts.errors)
+
+    r = harness.run("wintergate.py", frames=80, size=(960, 540), save={76: shot("wintergate.png")},
+                    script={4: [go], 8: [digging], 78: [after]})
+    folder = os.path.join(ws, "games", "wintergate")
+    check("wintergate ran", r.frames == 80)
+    check("wintergate: saved as a maker project", os.path.exists(os.path.join(folder, "game.json"))
+          and os.path.exists(os.path.join(folder, "scripts", "radio.py")))
+    check("wintergate: the first battle is open, the rest wait", seen.get("title") == "title"
+          and seen.get("locked") == [True, False, False], seen)
+    check("wintergate: the navvies dig", seen.get("ore", 0) >= 50, seen)
+    check("wintergate: no script errors", seen.get("errors") == [], seen)
+
+    def again(view, g):
+        seen["had"] = g["game"].load()
+
+    def there(view, g):
+        ready(g["game"])
+        seen["on"] = g["game"].world.t - seen["t"]
+
+    harness.run("wintergate.py", frames=12, size=(960, 540), script={4: [again], 8: [there]}, keep_saves=True)
+    os.environ["ANDOPY_WORKSPACE"] = harness.WORKSPACE
+    check("wintergate: the battle is carried on", seen.get("had") and 0 <= seen.get("on", -1) < 20, seen)
+    check("wintergate: the frame is drawn", busy(shot("wintergate.png")) > 10)
+
+
 def test_lost_property():
     """Lost Property: the stealth example saves its maker project; W creeps in, and the night's there the next time."""
     import tempfile
@@ -3819,6 +3941,425 @@ def _to_the_right(game, yaw):
     return float(right[0] * to[0] + right[2] * to[1])
 
 
+def _middle(game, t):
+    """The point of the screen a thing of the battle stands at."""
+    return game.screen(*game.scene.ground.flat(t.x, t.y))
+
+
+def _card(game, icon):
+    """The middle of a button of the command card, by its picture."""
+    s, f = game.ctl.pad.scale, game.frame
+    slots = game.card()
+    i = next(k for k, v in enumerate(slots) if v and v["icon"] == icon)
+    b, gap = max(34 * s, min(f.height * 0.115, 60 * s, f.width * 0.088)), max(2.0, 3 * s)
+    x, y = f.width - (5 * b + 6 * gap) - gap, f.height - (3 * b + 4 * gap) - gap        # (rows left out are at its top)
+    return x + gap + i % 5 * (b + gap) + b / 2, y + gap + i // 5 * (b + gap) + b / 2
+
+
+def _ready(game):
+    """Until the battle that's behind the title, or the one to be played, is loaded."""
+    while game.state == "loading" or not game.state and not game.show.done:
+        yield
+
+
+def test_skarnfall():
+    seen = {}
+
+    def play(view, g):
+        game = g["game"]
+
+        def tap(x, y):
+            for a in ("down", "up"):
+                harness.touch(view, a, x, y)
+                yield
+                yield
+            yield
+        yield from _ready(game)
+        yield "title.png"
+        for page in ("campaign", "skirmish"):
+            game.page = page
+            yield
+            yield f"{page}.png"
+        game.mission("boots")
+        yield from _ready(game)
+        w, me = game.w, game.me
+        for _ in range(3):
+            yield
+        riggers = [u for u in w.units(me)]
+        yield from tap(*_middle(game, riggers[0]))
+        yield
+        yield
+        seen["tap"] = [w.things[i].kind for i in game.chosen]
+        yield from tap(*_card(game, "build"))
+        yield
+        yield
+        seen["page"] = game.building
+        w.sides[me].ore = 1000
+        yield
+        yield from tap(*_card(game, "barracks"))
+        yield
+        yield
+        seen["armed"] = game.arm
+        home = w.of(me, "command")[0]
+        spot = next((home.x + x, home.y + y) for y in (6, 5, 7) for x in (0, 3, -3, 5) if not w.cant_build(
+            me, "barracks", home.x + x, home.y + y))
+        at = game.screen(*game.scene.ground.flat(*spot))
+        yield from tap(*at)
+        yield
+        yield
+        seen["ghost"] = game.put is not None and game.arm is not None
+        yield "ghost.png"
+        yield from tap(*at)
+        for _ in range(400):
+            yield
+            if w.of(me, "barracks"):
+                break
+        seen["laid"] = len(w.of(me, "barracks")), game.arm
+        cam = list(game.cam)                                            # drag to look about
+        harness.touch(view, "down", 500, 300)
+        yield
+        for k in range(8):
+            harness.touch(view, "move", 500 - 20 * k, 300 - 10 * k)
+            yield
+        harness.touch(view, "up", 360, 230)
+        yield
+        seen["drag"] = game.cam[0] - cam[0], game.cam[1] - cam[1]
+        zoom = game.zoom
+        harness.touch(view, "down", 400, 300, 0)
+        harness.touch(view, "down", 500, 300, 1)
+        yield
+        for k in range(1, 9):
+            harness.touch(view, "move", 500 + 12 * k, 300, 1)
+            yield
+        harness.touch(view, "up", 400, 300, 0)
+        harness.touch(view, "up", 596, 300, 1)
+        yield
+        seen["pinch"] = game.zoom / zoom
+        game.cam[:] = game.scene.ground.flat(home.x, home.y)
+        game.zoom = 27.0
+        yield
+        game.boxing = True                                              # the box button, and a drag round them all
+        us = [_middle(game, u) for u in w.units(me)]
+        x0, y0 = min(x for x, _ in us) - 20, min(y for _, y in us) - 30
+        x1, y1 = max(x for x, _ in us) + 20, max(y for _, y in us) + 20
+        harness.touch(view, "down", max(2, x0), max(2, y0))
+        yield
+        harness.touch(view, "move", x1, y1)
+        yield
+        harness.touch(view, "up", x1, y1)
+        yield
+        seen["box"] = len(game.chosen), len(w.units(me))
+        ore = next(k for k in w.nodes.values() if k.kind == "ore" and w.known(me, *k.centre))
+        yield from tap(*game.screen(*game.scene.ground.flat(*ore.centre)))
+        for _ in range(8):
+            yield
+        seen["gather"] = sum(bool(u.orders) and u.orders[0][0] == "gather" for u in game.things())
+        game.pause.open()
+        t = w.t
+        for _ in range(10):
+            yield
+        yield "pause.png"
+        seen["paused"] = w.t - t
+        game.pause.close()
+        yield
+        game.quit("left")                                               # kept, and gone on with
+        seen["left"] = game.state, game.kept["battle"]["title"], game.page
+        yield from _ready(game)
+        d = game.slot.read()["battle"]
+        again = g["warfront"].restore(d["world"])
+        seen["kept"] = again.mark() == w.mark()
+        game.playing = d["playing"]
+        game.fight(again, d["title"], d["me"], True)
+        yield from _ready(game)
+        for _ in range(5):
+            yield
+        w = game.w
+        for t in w.of(1):                                               # and won
+            w._gone(t, None)
+        for _ in range(900):
+            yield
+            if w.over and game.after > 3:
+                break
+        yield "won.png"
+        seen["won"] = game.won, sorted(game.kept["done"]), g["BADGES"].has("first"), game.kept["battle"]
+        game.quit("next")
+        seen["next"] = game.page, game.pick
+        yield from _ready(game)
+        yield
+
+    r = _pictures("skarnfall.py", play, "skarnfall", frames=9000)
+    check("skarnfall: a tap chooses a rigger", seen["tap"] == ["rigger"], seen)
+    check("skarnfall: BUILD opens its page, and a barracks is armed", seen["page"]
+          and seen["armed"] == ("build", "barracks"), seen)
+    check("skarnfall: one tap shows it, another builds it", seen["ghost"] and seen["laid"] == (1, None), seen)
+    check("skarnfall: a drag moves the field with the finger", seen["drag"][0] > 1 and seen["drag"][1] > 0.4, seen)
+    check("skarnfall: a pinch zooms in", 0.4 < seen["pinch"] < 0.8, seen)
+    check("skarnfall: a box chooses everybody in it", seen["box"][0] == seen["box"][1] > 6, seen)
+    check("skarnfall: a tap on ore sends them to it", seen["gather"] > 5, seen)
+    check("skarnfall: a pause is one", seen["paused"] == 0, seen)
+    check("skarnfall: a battle left is kept as it was", seen["left"] == ("", "First Boots", "campaign")
+          and seen["kept"], seen)
+    check("skarnfall: won, and marked so", seen["won"] == (True, ["boots"], True, None), seen)
+    check("skarnfall: the next mission is chosen", seen["next"] == ("campaign", "convoy"), seen)
+    for k in ("title", "campaign", "skirmish", "ghost", "pause", "won"):
+        check(f"skarnfall: {k} is drawn", busy(shot(f"skarnfall_{k}.png")) > 15)
+    check("skarnfall ran", r.frames > 300)
+
+
+def test_mouse_skarnfall():
+    seen = {}
+
+    def play(view, g):
+        game, ctl = g["game"], g["ctl"]
+        yield
+        ctl.set_mode("mouse", save_it=False)
+        yield from _ready(game)
+        game.playing = {"plan": game.plan()}
+        w = g["warfront"].World(g["warfield"].generate(5, 2, 56, "rust"),
+                                [dict(people="skarn"), dict(people="compact")], 1)
+        game.fight(w, "Test")
+        yield from _ready(game)
+        me = game.me
+        x, y = w.of(me, "heart")[0].x, w.of(me, "heart")[0].y
+        for k in range(6):
+            w.add(me, "nipper", x + 3 + k * 0.8, y + 5)
+        w.add(me, "pod", x + 6, y - 2)
+        for _ in range(4):
+            yield
+
+        def click(xy, b=1, to=None):
+            harness.mouse(view, "motion", *xy)
+            yield
+            harness.mouse(view, "press", *xy, b=b)
+            yield
+            if to:
+                for k in (0.5, 1.0):
+                    harness.mouse(view, "motion", xy[0] + (to[0] - xy[0]) * k, xy[1] + (to[1] - xy[1]) * k)
+                    yield
+            harness.mouse(view, "release", *(to or xy), b=b)
+            yield
+            yield
+
+        def press(k):
+            harness.key(view, k)
+            yield
+            yield
+        us = [_middle(game, u) for u in w.units(me) if u.kind == "nipper"]
+        yield from click((min(x for x, _ in us) - 15, min(y for _, y in us) - 25), 1,
+                         (max(x for x, _ in us) + 15, max(y for _, y in us) + 15))
+        seen["box"] = sorted({w.things[i].kind for i in game.chosen}), len(game.chosen)
+        harness.key(view, "Control_L", "down")
+        yield from press("2")
+        harness.key(view, "Control_L", "up")
+        yield
+        yield from click(_middle(game, w.of(me, "heart")[0]))
+        seen["heart"] = [w.things[i].kind for i in game.chosen]
+        larvae = len(w.of(me, "heart")[0].queue)
+        yield from press("q")
+        seen["q"] = len(w.of(me, "heart")[0].queue) - larvae
+        yield from press("2")
+        seen["group"] = len(game.chosen)
+        there = game.scene.ground.flat(x + 6, y + 8)
+        at = game.screen(*there)
+        yield from click(at, 3)
+        u = w.things[game.chosen[0]]
+        seen["move"] = u.orders[0][0], math.dist(u.orders[0][1:3], (x + 6, y + 8)) < 3
+        yield from press("a")
+        seen["armed"] = game.arm
+        yield from click(at)
+        seen["attack"] = u.orders[0][0], game.arm
+        yield from press("w")
+        seen["stop"] = u.orders
+        cam = game.cam[0]
+        harness.key(view, "Right", "down")
+        for _ in range(10):
+            yield
+        harness.key(view, "Right", "up")
+        yield
+        seen["right"] = game.cam[0] - cam
+        zoom = game.zoom
+        harness.mouse(view, "wheel", *at, d=1)
+        yield
+        yield
+        seen["wheel"] = game.zoom / zoom
+        yield from press("h")
+        seen["home"] = [w.things[i].kind for i in game.chosen]
+        yield from press("F1")
+        yield from press("F2")
+        seen["army"] = len(game.chosen)
+        yield from press("Escape")
+        seen["escape"] = game.chosen, game.pause.on
+        yield from press("Escape")
+        seen["pause"] = game.pause.on
+        yield from press("Escape")
+        seen["resume"] = game.pause.on
+
+    harness.run("skarnfall.py", frames=5000, drive=play)
+    check("mouse, skarnfall: a drag chooses the nippers in it", seen["box"] == (["nipper"], 6), seen)
+    check("mouse, skarnfall: a click chooses the heart, and Q makes a tender", seen["heart"] == ["heart"]
+          and seen["q"] == 1, seen)
+    check("mouse, skarnfall: Control sets a group, and its number chooses it", seen["group"] == 6, seen)
+    check("mouse, skarnfall: a right click sends them", seen["move"] == ("move", True), seen)
+    check("mouse, skarnfall: A and a click attacks, W stops", seen["armed"] == ("attack",) and seen["attack"] == (
+        "attack", None) and not seen["stop"], seen)
+    check("mouse, skarnfall: right looks right, and the wheel zooms in", seen["right"] > 1
+          and seen["wheel"] < 0.95, seen)
+    check("mouse, skarnfall: H is home and F2 the army", seen["home"] == ["heart"] and seen["army"] == 6, seen)
+    check("mouse, skarnfall: Escape lets go, then pauses, then goes on", seen["escape"] == ([], False) and seen["pause"]
+          and not seen["resume"], seen)
+
+
+def test_gamepad_skarnfall():
+    seen = {}
+
+    def play(view, g, p):
+        game = g["game"]
+        yield from p.wake()
+        yield from _ready(game)
+        game.mission("convoy")
+        yield from _ready(game)
+        w = game.w
+        yield
+        yield
+        yield from p.tap("y")
+        seen["y"] = len(game.chosen), len(game.army())
+        x = game.ctl.pointer[0]
+        yield from p.hold(12, lx=1.0)
+        seen["pointer"] = game.ctl.pointer[0] - x
+        yield from p.tap("x")
+        seen["x"] = [w.things[i].orders[:1] for i in game.chosen]
+        cam = game.cam[1]
+        yield from p.hold(12, ry=1.0)
+        seen["right stick"] = game.cam[1] - cam
+        yield from p.tap("b")
+        seen["b"] = len(game.chosen)
+        yield from p.tap("start")
+        seen["start"] = game.pause.on
+
+    harness.pad_run("skarnfall.py", play, frames=4000, size=(960, 540))
+    check("gamepad, skarnfall: Y chooses the army", seen["y"][0] == seen["y"][1] > 10, seen)
+    check("gamepad, skarnfall: the left stick is the pointer and X sends them", seen["pointer"] > 20 and seen["x"]
+          and seen["x"][0][0][0] in ("move", "kill"), seen)
+    check("gamepad, skarnfall: the right stick moves the field", seen["right stick"] > 0.5, seen)
+    check("gamepad, skarnfall: B lets go and Start pauses", seen["b"] == 0 and seen["start"], seen)
+
+
+def war_guest(k, address):
+    """The other end of test_skarnfall_room: takes the Skarn, gives orders, has its battle spoilt and mended, leaves."""
+    net, seen = _online(int(k)), {}
+    net._settings["name"] = "Ada"
+
+    def play(view, g):
+        game = g["game"]
+        yield from _ready(game)
+        game.page = "lobby"
+        game.party.lobby.open(net.join("skarnfall/1", "Ada", address))
+        yield from _until(lambda: game.party.room.state == "open")
+        yield
+        game.party.wish("skarn")
+        yield from _until(lambda: game.state == "play", 60)
+        w = game.w
+        seen["people"], seen["me"] = w.sides[game.me].people, game.me
+        us = w.units(game.me)
+        game.choose([u.id for u in us[:3]])
+        game.order(["move", w.n / 2, w.n / 2])
+        yield from _until(lambda: us[0].orders and us[0].orders[0][0] == "move")
+        seen["ordered"] = us[0].orders[0][:1]
+        yield from _until(lambda: w.t > 120, 60)
+        w.sides[0].ore += 7                                         # (as if it had gone wrong here)
+        w.rng.random()
+        yield from _until(lambda: game.w is not w, 60)
+        seen["mended"] = game.w is not w
+        w = game.w
+        yield from _until(lambda: w.t >= 420, 60)
+        yield "theirs.png"
+        seen["marks"] = sorted(game.told.items())
+        game.quit("left")
+        yield
+        seen["home"] = game.state, game.party.room is None
+
+    def told(game_class):
+        """Notes what each hundredth step came to."""
+        one = game_class.one
+
+        def noted(self):
+            one(self)
+            if self.w.t % 100 == 0:
+                self.told[self.w.t] = self.w.mark()
+        game_class.one, game_class.told = noted, {}
+    from andopy_gui.maker import war_match
+    told(war_match.Match)
+    _pictures("skarnfall.py", play, "war_guest", 90000, size=(640, 360))
+    print(json.dumps(seen))
+
+
+def test_skarnfall_room():
+    """Skarnfall between two programs: the same battle at both ends, one that went wrong is put right, and the computer
+    goes on for a friend who leaves."""
+    import subprocess
+    net, seen = _online(9), {}
+    other = []
+
+    def play(view, g):
+        game = g["game"]
+        yield from _ready(game)
+        game.page = "lobby"
+        yield
+        game.party.lobby.open(net.host("skarnfall/1", "Wren", seats=4))
+        yield from _until(lambda: game.party.room.state == "open")
+        env = dict(os.environ, ANDOPY_SAVES=os.path.join(SHOTS, "saves9"))
+        other.append(subprocess.Popen(
+            [sys.executable, os.path.abspath(__file__), "war_guest", "9", _here(game.party.room)], env=env,
+            stdout=subprocess.PIPE, stderr=open(os.path.join(SHOTS, "war_guest9.log"), "w"), text=True))
+        yield from _until(lambda: game.party.choice.get("p1") == "skarn", 60)
+        yield
+        yield "lobby.png"
+        undo = _press(g["imgui"], "Start")
+        yield
+        undo()
+        yield from _until(lambda: game.state == "play", 60)
+        w, marks, one = game.w, {}, game.one
+
+        def noted():                    # (as it's taken: a frame that catches up takes several steps)
+            one()
+            if not game.w.sides[1].ai and game.w.t % 100 == 0:
+                marks[game.w.t] = game.w.mark()
+        game.one = noted
+        seen["sides"] = [(s.people, s.team, s.ai) for s in w.sides]
+        while not w.sides[1].ai and w.t < 1500:
+            time.sleep(0.004)
+            yield
+        seen["marks"], seen["left"] = marks, (w.sides[1].ai, len(w.minds))
+        yield "alone.png"
+        t = w.t
+        yield from _until(lambda: w.t > t + 20)
+        seen["goes on"] = w.t - t
+        game.party.to_lobby()
+        yield from _ready(game)
+        seen["page"] = game.page
+
+    _pictures("skarnfall.py", play, "war_room", 90000, size=(960, 540))
+    try:
+        out, _ = other[0].communicate(timeout=60)
+    finally:
+        other[0].kill()
+    theirs = json.loads(out.strip().splitlines()[-1]) if out.strip() else {"error": "see its log"}
+    both = seen, theirs
+    check("war room: everybody has the people they chose", [s[0] for s in seen["sides"][:2]] == ["compact", "skarn"]
+          and theirs.get("people") == "skarn" and theirs["me"] == 1, both)
+    check("war room: friends are on one side, and the computer on the other", [s[1] for s in seen["sides"]] == [0, 0, 1]
+          and seen["sides"][2][2] == "normal", both)
+    check("war room: an order goes round and comes back", theirs.get("ordered") == ["move"], both)
+    same = [t for t, m in theirs.get("marks", ()) if t in seen["marks"] and m == seen["marks"][t]]
+    check("war room: the same battle at both ends, before it's spoilt and after it's mended", theirs.get("mended")
+          and 100 in same and 400 in same, both)
+    check("war room: the computer goes on for a friend who leaves", seen["left"] == ("normal", 2)
+          and seen["goes on"] > 20, both)
+    check("war room: and back", theirs.get("home") == ["", True] and seen["page"] == "lobby", both)
+    for name in ("war_room_lobby.png", "war_room_alone.png", "war_guest_theirs.png"):
+        check(f"war room: {name} is drawn", busy(shot(name)) > 10)
+
+
 def test_bramblecombe_farm():
     seen = {}
 
@@ -4542,7 +5083,8 @@ def test_banner_room():
         yield "muster.png"
         game.bring()
         yield
-        seen["waits"] = game.state
+        # (it waits, unless the friend, a program of its own, was quicker and has chosen already)
+        seen["waits"] = game.state == ("muster" if sum(map(bool, game.bands.values())) < 2 else "loading")
         yield from _until(lambda: game.state == "fight", 60)
         _frail(game)
         seen["began"], seen["side"] = _battle_mark(game), game.our
@@ -4586,7 +5128,7 @@ def test_banner_room():
         other[0].kill()
     theirs = json.loads(out.strip().splitlines()[-1]) if out.strip() else {"error": "see its log"}
     both = seen, theirs
-    check("banner room: they choose, and wait for each other", seen.get("waits") == "muster"
+    check("banner room: they choose, and wait for each other", seen.get("waits") is True
           and theirs.get("bring") == 4 and theirs["ours"][0] == "rogue" and seen["kinds"] == theirs["ours"], both)
     check("banner room: a side each, of the same battle", {seen.get("side"), theirs.get("side")} == {0, 1}
           and seen["began"] == theirs["began"] and theirs["not ours"] is False, both)
@@ -9380,6 +9922,9 @@ def test_awards():
         g["cups"] = cups()
         g["cups"].best("moon", 0)
         for n in range(1, 260):
+            # (still up for its picture, however slow the frames are)
+            if n <= 30 and awards._queue:
+                awards._queue[0][1] = min(awards._queue[0][1], 0.8)
             if n == 180:
                 seen["over"] = not awards._queue
                 harness.touch(view, "down", 100, 235)
@@ -9448,6 +9993,2013 @@ def test_vibrations_there_are():
                 for name in given(c.args[0]):
                     check(f"vibrations: {os.path.basename(path)}:{c.lineno}: {name}", name in rumble.EFFECTS)
     check("vibrations: the games ask for some", asked > 40, asked)
+
+
+VOYAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "space_voyage.py")  # a bare game on cosmos_game
+
+
+def _made(game, most=1500):
+    """Until everything the picture asked for is there."""
+    for i in range(most):
+        store, pv = game.pic.store, game.pic.pv
+        if i > 6 and not store.queue and not store.made and "making" not in store.asked.values() \
+                and (pv is None or pv.ready > 0.97):
+            return
+        time.sleep(0.02)
+        yield
+
+
+def _set_out(g, start, u=None):
+    """A space game (cosmos_game) from its title into the game."""
+    from procibattle import universe
+    game = g["game"]
+    g["ctl"].set_mode("mouse", False)
+    game.speak, game.light = False, True
+    game.begin(u or universe.Universe(1), start)
+    while game.state == "loading":
+        yield
+
+
+def _voyage(name):
+    return shot(f"voyage_{name}")
+
+
+def test_voyage_in_space():
+    """A space game: out of the harbour, its pages, a fight, rock cut, a gate gone through, about the ship."""
+    from procibattle import crew, deepspace as ds, founding, outland as O, universe
+    seen, held = {}, {}
+
+    def nose(s, way):
+        s.q, s.spin = ds.facing(ds.unit(way), (0.0, 1.0, 0.0)), (0.0, 0.0, 0.0)
+
+    def play(view, g):
+        game = g["game"]
+        yield
+        yield "title"
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        game._shoots = lambda name, *keys: name in held         # (the triggers)
+        u, sc, s = game.u, game.sc, game.sc.ship
+        seen["docked"] = game.parked, u.you.place
+        yield "docked"
+        for n in (640, 128):                        # in texels: they stay put on the stars as the eye turns
+            game.looks_so(n)
+            yield
+            yield f"texels{n}"
+        game.looks_so(0)
+        seen["look"] = u.you.more["look"], game.pic.texels
+        for page in ("Trade", "Jobs", "Ships", "Fleet", "Map", "Pack", "Log", "Options"):
+            game.open(page)
+            yield
+            yield page.lower()
+        c = u.ship
+        kind, c.kind, c.drones = c.kind, "corvette", {"cargo drone": 1, "combat drone": 1, "freight drone": 1}
+        c.flights = {"cargo drone:collect": 1, "combat drone:guard": 1}
+        game.open("Drones")
+        yield
+        yield "drones"
+        was = len(c.crew)
+        for job in ("pilot", "gunner", "marine"):
+            u.you.money += 5000.0
+            u.hire_many(job, 2, c)
+        game.open("Crew")
+        yield
+        yield "crew"
+        seen["crew"] = len(c.crew) - was
+        game.shut()
+        game._leave()
+        for _ in range(20):
+            game.frame_begin(1 / 30)
+        seen["afar"] = game._market() is not None                # (the freight drone could trade from here)
+        s.at, s.vel = sc.space.move(s.at, ds.mul(s.n, 30000.0)), (0.0, 0.0, 0.0)
+        s.sense()
+        yield from _made(game, 300)
+        yield "space"
+        game.call_drones()
+        for _ in range(60):
+            game.frame_begin(1 / 30)
+        seen["drones"] = sorted(m.kind for m in sc.out_drones())
+        yield
+        game.call_drones()
+        for _ in range(900):
+            if not sc.out_drones():
+                break
+            game.frame_begin(1 / 30)
+        seen["home"] = len(sc.out_drones()), sum(c.drones.values())
+        c.kind, c.drones, c.crew = "carrier", {}, c.crew[:1]
+        wren = universe.Craft(9001, "fighter", c.style, "Wren", c.system, order="follow")
+        u.you.ships.append(wren)
+        u.stow(wren, c)
+        sc.new_ship()
+        game.open("Fleet")
+        yield
+        yield "fleet"
+        game.shut()
+        sc.launch()
+        for _ in range(60):
+            game.frame_begin(1 / 30)
+        game.order_all("hold")
+        seen["wing"] = u.hangar(c)[0], wren.task, [m.mode for m in sc.movers.values() if m.craft]
+        game.order_all("land")
+        for _ in range(1500):
+            if wren.aboard:
+                break
+            game.frame_begin(1 / 30)
+        seen["out"] = game.switch_to(wren), sc.ship.kind, game.sc.lands_on() is c
+        yield
+        game._ask()
+        seen["in"] = u.ship is c, u.hangar(c)[0]
+        u.you.ships.remove(wren)
+        c.kind = kind
+        sc.new_ship()
+        game.get_out()
+        for _ in range(8):
+            game.frame_begin(1 / 30)
+        yield
+        yield "suit"
+        seen["suit"] = sc.suited, sc.boards() is not None
+        game._ask()
+        seen["back"] = u.ship is c, sc.suited
+        e = sc._mover("shuttle", "reavers", sc.space.move(sc.ship.at, (0.0, 60.0, 150.0)), (1.0, 0.0, 0.0), "Rask")
+        sc.abandon(e)
+        yield
+        n = len(u.you.ships)
+        game._ask()
+        seen["claimed"] = len(u.you.ships) - n, u.you.ships[-1].prize
+        u.you.ships.pop()
+        sc.new_ship()
+        c.crew += [crew.Hand(700 + i, f"M{i}", "marine", 5) for i in range(40)]
+        e = sc._mover("frigate", "reavers", sc.space.move(sc.ship.at, (0.0, 200.0, 1500.0)), (1.0, 0.0, 0.0), "Rask")
+        sc.target, e.shield, e.out, e.turrets, e.think = e.id, 0.0, 45.0, 1e9, 1e9
+        yield
+        seen["pods"] = sc.boardable(e), game._ask(), len(sc.raid.pods)
+        for _ in range(60):
+            game.frame_begin(1 / 30)
+        yield
+        yield "raid"
+        for _ in range(9000):
+            if sc.raid is None:
+                break
+            game.frame_begin(1 / 30)
+        seen["taken"] = u.you.ships[-1].kind, u.you.ships[-1] is not c
+        u.you.ships.pop()
+        out = []  # and now with them: a pod flown over, the door, a fight, and her helm
+        for go in range(2):
+            sc.movers.clear()  # (somewhere quiet: a pod that's shot at doesn't always get there)
+            sc.trouble = 1e9
+            c.crew = [h for h in c.crew if h.job != "marine"]
+            c.crew += [crew.Hand(800 + i, f"N{i}", "marine", 5) for i in range(20)]
+            e = sc._mover("frigate", "reavers", sc.space.move(sc.ship.at, (0.0, 200.0, 900.0)), (1.0, 0.0, 0.0), "Rusk")
+            sc.target, e.shield, e.out, e.turrets, e.think = e.id, 0.0, 45.0, 1e9, 1e9
+            e.mode, e.ship.vel, e.sent, e.drones, e.missiles = "park", sc.ship.vel, 99, 0, 0
+            yield
+            asked = game.go_along(), sc.podded
+            game.go_along()
+            kept = game.slot.exists()
+            sc.auto = "pod", e.id
+            for _ in range(2400):
+                game.frame_begin(1 / 30)
+                if sc.clamped:
+                    break
+            yield
+            if not go:
+                yield "pod"
+            for _ in range(1500):
+                game.frame_begin(1 / 30)
+                if game.mode == "raid":
+                    break
+                time.sleep(0.01)
+            for _ in range(15):
+                game.frame_begin(1 / 30)
+            out.append((asked, kept, sc.podded, game.committed, game.mode, sc.raid.state))
+            if go:
+                break
+            d = game.deck
+            f = d.up("theirs")[0]
+            f.at, f.holds = d._spot_by(d.at, 6.0), True
+            d.yaw, cells = d._towards(d.at, f.at), u.you.pack["cell"]
+            game.acts["fire"] = True
+            game._raid_goes(0.01)
+            seen["shot"] = u.you.pack["cell"] < cells, bool(game.tracers)
+            yield from _made(game, 100)
+            yield
+            yield "storm"
+            d.theirs = []
+            for f in d.up("theirs"):
+                f.level = f.hits = 1
+                d._hit(f, True)
+            for _ in range(8):
+                game.frame_begin(1 / 30)
+            d.at = next(s.at for s in d.spots if s.what == "helm")
+            game.frame_begin(1 / 30)
+            seen["overcome"] = d.over, game.near
+            game._take_helm()
+            seen["helm"] = u.ship.kind, u.ship.prize, game.mode, game.committed
+            u.you.ships.remove(u.ship)
+            u.you.ship = c.id
+            sc.enter(u.you.system, at=sc.ship.at, ahead=sc.ship.ahead)
+            game._moved()
+        seen["along"] = out
+        game.deck.hurt(900.0, "a reaver")
+        game.frame_begin(1 / 30)
+        yield
+        yield "slain"
+        seen["slain"] = game.state, game.slot.exists()
+        game.state, game.slain = "play", ""
+        O.foot(u)["health"], game.deck.over = 100.0, ""
+        game.go_home()
+        seen["backed"] = u.ship is c, game.mode, sc.raid
+        sc.movers.clear()
+        p = next(p for p in sc.near if p.kind == "port")  # and into a port from its own hangar
+        was, likes = (sc.ship.at, sc.ship.ahead), dict(u.you.likes)
+        old, owner = (c.kind, c.style), p.owner
+        c.kind, c.style, u.you.likes[owner] = "marauder", "patched", 0.4
+        c.place = u.you.place = p.id
+        sc.enter(u.you.system)
+        game._moved()
+        game.parked = True
+        yield from _made(game, 300)
+        asked = game.storm_in(), game.storm_in()
+        for _ in range(900):
+            game.frame_begin(1 / 30)
+            if game.mode == "raid":
+                break
+            time.sleep(0.01)
+        d = game.deck
+        yield from _made(game, 100)
+        yield
+        yield "ramp"
+        seen["ramp"] = asked, game.mode, u.hostile("you", owner), d.chief in d.up("theirs"), game.committed
+        d.chief.hits = 1
+        d._hit(d.chief, True)
+        for _ in range(4):
+            game.frame_begin(1 / 30)
+        game.go_home()
+        seen["port"] = p.owner, sc.docked == p.id, game.mode, game.parked, game.committed
+        game._leave()
+        p.owner, (c.kind, c.style), u.you.likes = owner, old, likes
+        c.crew = [h for h in c.crew if h.job != "marine"]
+        c.place = u.you.place = ""
+        sc.enter(u.you.system, *was)
+        game._moved()
+        c.crew = [h for h in c.crew if h.job != "marine"]
+        game.new_draft()
+        game.draft["name"] = "Night Heron"
+        game.draft["parts"].update(wings=2, span=15, jets=3, main=11, mark=7, engine=13, hold=7)
+        drawn = game.drawn(), game.draft["style"]
+        game.open("Designs")
+        yield
+        yield
+        for _ in range(400):
+            if getattr(game.pic, "shown", None) == drawn:
+                break
+            time.sleep(0.05)
+            yield
+        yield "draft"
+        seen["drawn"] = game.keep_draft(), u.design(drawn[0]) is not None, game.sample
+        u.you.lore = 50.0
+        seen["study"] = game.look_into("engine"), u.you.study[0]
+        game.open("Research")
+        yield
+        yield
+        was, owner, u.system.owner = c.kind, u.system.owner, ""
+        c.kind, c.cargo, at = "constructor", {**founding.needs("outpost"), "energy": 200.0}, sc.ship.at
+        sc.new_ship()
+        sc.ship.at = ds.add(at, sc.ship.n, 90000.0)
+        sc.ship.sense()
+        game.open("Build")
+        yield
+        yield "build"
+        site = game.found("outpost")
+        seen["site"] = site.kind, site.was, sc.may_build("port")[:8]
+        for _ in range(3000):
+            sc.step(0.05)
+            if site.dock:
+                break
+            if _ == 1500:
+                yield
+                yield "site"
+        game.frame_begin(1 / 30)
+        seen["open"] = site.kind, site.owner, "found" in game.done if hasattr(game, "done") else True
+        c.cargo = {"construction": 200.0, "manufacture": 200.0}
+        seen["made"] = sc.make(c, "fighter").order, sc.make(c, "cargo drone"), sc.make(c, "frigate")
+        u.you.ships.pop()
+        u.ruin(site)
+        yield
+        c.kind, c.cargo, c.drones, c.flights, u.system.owner = was, {}, {}, {}, owner
+        sc.ship.at = at
+        sc.new_ship()
+        s = sc.ship
+        sc.ambush(["interceptor"], 700.0)
+        for i in range(2400):
+            foes = [m for m in sc.movers.values() if sc._foe(m)]
+            if not foes:
+                break
+            sc.target, sc.hull = foes[0].id, 1.0
+            held["a"] = True
+            nose(s, sc.lead(foes[0], 1400.0) or sc.rel(foes[0].ship.at))
+            game.frame_begin(1 / 30)
+            if i == 40:
+                yield
+                yield "fight"
+        held.clear()
+        seen["won"] = len(foes), game.counts.get("kill")
+        belt = next(p for p in u.spots() if p.kind == "belt" and p.body < 0)
+        s.at, s.vel = ds.add(belt.at, (900.0, 120.0, 300.0)), (0.0, 0.0, 0.0)
+        s.sense()
+        for _ in range(60):
+            game.frame_begin(1 / 30)
+        rock = min(sc.rocks, key=lambda r: ds.size(sc.rel(r.at)))
+        v = sc.rel(rock.at)
+        s.at, s.vel = ds.add(s.at, ds.mul(ds.unit(v), ds.size(v) - rock.size - 60.0)), (0.0, 0.0, 0.0)
+        s.sense()
+        for i in range(400):
+            held["b"] = True
+            nose(s, sc.rel(rock.at))
+            game.frame_begin(1 / 30)
+            if i == 30:
+                yield from _made(game, 200)
+                yield "rock"
+        held.clear()
+        seen["dug"] = dict(u.ship.cargo)
+        gate = next(p for p in u.spots() if p.kind == "gate")
+        game.set_course(("place", next(p.id for p in u.spots(gate.to) if p.dock)))
+        s.at = ds.add(gate.at, ds.mul(ds.unit(ds.sub(s.at, gate.at)), 9000.0))
+        s.vel = (0.0, 0.0, 0.0)
+        s.sense()
+        yield
+        game.go_there()
+        for i in range(4000):
+            game.frame_begin(1 / 20)
+            if u.you.system == gate.to:
+                break
+            if i % 100 == 0:
+                yield
+        seen["through"] = u.you.system == gate.to, i
+        for i in range(1500):  # (and on to where the course leads, not back)
+            game.frame_begin(1 / 20)
+            if sc.docked:
+                break
+            if i % 100 == 0:
+                yield
+        seen["on"] = u.you.system == gate.to, sc.docked or sc.auto and sc.auto[0]
+        if sc.docked:
+            game._leave()
+        sc.auto = None
+        yield
+        yield "beyond"
+        for _ in range(600):
+            game._aboard()
+            if game.mode == "aboard":
+                break
+            time.sleep(0.02)
+            yield
+        seen["aboard"] = game.mode, game.deck and game.deck.y
+        seen["hand"] = [f.name for f in game.deck.folk] == [h.name for h in u.ship.crew]
+        yield
+        yield "aboard"
+
+        def fly(kind, near=0.0):
+            """In one of a kind, out in the open, with somebody ahead."""
+            u.you.ship = u.grant(kind).id
+            u.ship.system = u.you.system
+            sc.enter(u.you.system, at=sc.ship.at, ahead=sc.ship.ahead)
+            game._moved()
+            sc.movers.clear()
+            sc.trouble = 1e9
+            m = sc._mover("corvette", "reavers", sc.space.move(sc.ship.at, ds.mul(sc.ship.ahead, 1500.0)),
+                          (0.0, 0.0, 1.0), "Rook", angry=True)
+            sc.target = m.id
+            game.frame_begin(0.02)
+            return m
+        fly("fighter!league")
+        yield from _made(game, 300)
+        game.view = "cockpit"
+        was = game.trick(), sc.manned
+        game._gunning(0.4, 0.0)
+        turned = ds.dot(ds.unit(sc.gun), sc.ship.ahead)
+        yield from _made(game, 100)
+        yield
+        yield "turret"
+        seen["gun"] = was, 0.85 < turned < 0.96, game.trick(), sc.manned, game.view
+        fly("fighter!aumbrel")
+        yield from _made(game, 300)
+        seen["dome"] = game.trick(), 0 in sc.safe or game.frame_begin(0.02) or 0 in sc.safe
+        yield
+        yield "dome"
+        there = next(q for q in u.systems if q.owner not in ("", "you") and q.id not in u.capital.values())
+        for p in [p for p in u.spots(there.id) if p.dock]:
+            u.seize(p)
+        game.open("Realm")
+        yield
+        yield
+        game.banner.update(name="Tern Hollow", colour=(0.25, 0.75, 0.95))
+        yield
+        seen["realm"] = game.declare(), game.annex(there), there.owner, universe.FACTIONS["you"]["name"]
+        yield
+        yield "realm"
+        game.whole, game.picked = True, ("system", there.id)
+        game.open("Map")
+        yield
+        game.shut()
+        fly("courier!league")
+        came = u.you.system
+        sc.movers.clear()
+        game.course = None
+        seen["jump"] = game.trick(), game.state, game.whole
+        yield
+        yield
+        game.shut()
+        to = sc.jumps()[-1]
+        seen["jumped"] = game.trick(to), u.you.system == to, game.trick(to)
+        yield from _made(game, 300)
+        # everything that's yours, and by pod to another ship, somewhere else
+        sc.movers.clear()
+        sc.auto = ("hold", None)
+        other = universe.Craft(990, "freighter", "league", "Long Way", came)
+        u.you.ships.append(other)
+        port = next(p for p in u.spots(came) if p.dock)
+        u.you.likes[port.owner] = 0.5  # (now and then a people minds that you've begun your own)
+        other.at = ds.add(port.at, (0.0, 9000.0, 20000.0))
+        game.asset = "ship", other.id
+        game.open("Assets")
+        yield
+        yield
+        yield "assets"
+        game.shut()
+        game.view = "chase"
+        seen["pod"] = [u.may_change(other), game.change_to(other), game.trip["stage"]]
+        while game.trip["t"] < 0.5:
+            yield
+        yield "podout"
+        for _ in range(4000):
+            if game.trip is None or game.trip["stage"] == "in":
+                break
+            yield
+        seen["pod"] += [game.trip and game.trip["stage"], u.ship is other, u.you.system == came]
+        for _ in range(4000):
+            if game.trip is None:
+                break
+            yield
+        seen["pod"].append((game.trip, game.mode, game.parked))
+        sc.movers.clear()
+        u.ship.crew[:] = [crew.Hand(901, "Una", "pilot", 1)]
+        game._aboard()
+        for _ in range(400):
+            if game.deck is not None and game.mode == "aboard":
+                break
+            yield
+            game._aboard()
+        free = next(s for i, s in enumerate(game.deck.spots) if s.kind == "sit" and i not in game.deck.taken)
+        game._use_inside(free)
+        yield
+        seen["seat"] = [game.state, game.seat is not None, game.flown()]
+        game.shut()
+        game.set_course(("place", port.id))
+        game.sc.auto = None
+        game.go_there()
+        yield
+        seen["seat"] += [game.mode, game.sc.auto[0]]
+        game.stand()
+        seen["seat"].append(game.seat)
+    _pictures(VOYAGE, play, "voyage", 6000, size=(640, 360))
+    check("voyage: it starts in harbour", seen["docked"][0] and seen["docked"][1], seen)
+    check("voyage: a look that's kept with the save", seen["look"] == ([0, True], None), seen["look"])
+    a, b, c = (pngio.read_png(_voyage(n))[150:, :, :3].astype(int) for n in ("docked", "texels640", "texels128"))
+    same = [float((abs(np.diff(p, axis=1)).max(2) == 0).mean()) for p in (a, b, c)]
+    check("voyage: drawn in texels", same[2] > same[0] + 0.1 and abs(b - a).mean() < 12, (same, abs(b - a).mean()))
+    check("voyage: a crew's hired, and one of them's aboard", seen["crew"] == 6 and seen["hand"], seen)
+    check("voyage: a fighter launched, and told to hold", seen["wing"][:2] == (0, "hold"), seen["wing"])
+    check("voyage: out in her, and back aboard", seen["out"] == (True, "fighter", True)
+          and seen["in"] == (True, 1), (seen["out"], seen["in"]))
+    check("voyage: out in a suit, and back", seen["suit"] == (True, True) and seen["back"] == (True, False),
+          (seen["suit"], seen["back"]))
+    check("voyage: an empty ship claimed", seen["claimed"] == (1, True), seen["claimed"])
+    check("voyage: a hull of your own", seen["drawn"] == (True, True, None), seen["drawn"])
+    check("voyage: research", seen["study"] == (True, "engine"), seen["study"])
+    check("voyage: a station of your own", seen["site"] == ("site", "outpost", "Too near")
+          and seen["open"][:2] == ("outpost", "you"), (seen["site"], seen["open"]))
+    check("voyage: ships built aboard", seen["made"] == ("follow", True, None), seen["made"])
+    check("voyage: marines take a frigate", seen["pods"] == ("", None, 4) and seen["taken"] == ("frigate", True),
+          (seen["pods"], seen["taken"]))
+    check("voyage: trade by drone", seen["afar"], seen)
+    check("voyage: drones go out", seen["drones"][:2] == ["cargo drone", "combat drone"], seen["drones"])
+    check("voyage: and come home", seen["home"] == (0, 3), seen["home"])
+    check("voyage: a fight's won", seen["won"] == (0, 1), seen["won"])
+    check("voyage: rock's cut", sum(seen["dug"].values()) > 0.2, seen["dug"])
+    check("voyage: through the gate by itself", seen["through"][0], seen["through"])
+    check("voyage: and on from there, not back", seen["on"][0] and seen["on"][1], seen["on"])
+    pod = (False, False), True, True, True, "raid", "fight"
+    check("voyage: over with them in a pod, asked twice", seen["along"] == [pod, pod], seen["along"])
+    check("voyage: a fight aboard", seen["shot"] == (True, True) and seen["overcome"] == ("won", "helm"), seen)
+    check("voyage: her helm's yours", seen["helm"] == ("frigate", True, "fly", False), seen["helm"])
+    check("voyage: falling there is the end, save and all", seen["slain"] == ("slain", False), seen["slain"])
+    check("voyage: and back by the pod's door", seen["backed"] == (True, "fly", None), seen["backed"])
+    check("voyage: down the Marauder's ramp into a port",
+          seen["ramp"] == ((False, True), "raid", True, True, True), seen["ramp"])
+    check("voyage: and it's yours when whoever commands it falls",
+          seen["port"] == ("you", True, "fly", True, False), seen["port"])
+    check("voyage: about the ship", seen["aboard"] == ("aboard", 0.0), seen["aboard"])
+    check("voyage: a turret manned, turned and left", seen["gun"] == ((True, True), True, True, False, "cockpit"),
+          seen["gun"])
+    check("voyage: a people, and a system of its own", seen["realm"] == (True, True, "you", "Tern Hollow"),
+          seen["realm"])
+    check("voyage: a dome", seen["dome"] == (True, True), seen["dome"])
+    check("voyage: a jump asks where to", seen["jump"] == (False, "menu", True), seen["jump"])
+    check("voyage: and goes there, and not again yet", seen["jumped"] == (True, True, False), seen["jumped"])
+    check("voyage: by pod to another ship, systems away",
+          seen["pod"] == ["", True, "out", "in", True, True, (None, "fly", False)], seen["pod"])
+    check("voyage: in a free seat, with everything to hand, while your pilot flies her",
+          seen["seat"] == ["menu", True, True, "aboard", "dock", None], seen["seat"])
+    for name in ("turret", "dome", "title", "docked", "trade", "drones", "crew", "fleet", "suit", "raid", "pod",
+                 "storm", "slain", "ramp", "assets", "podout", "draft", "build", "realm", "site",
+                 "map", "pack", "fight", "rock", "beyond", "aboard"):
+        a = pngio.read_png(_voyage(name))[:, :, :3].astype(float)
+        check(f"voyage: {name} drawn", a.std() > 6.0, a.std())
+
+
+def _under_ground(game, land, held, seen):
+    """Down a cave, through its wall, out again, a pit, and a creature that comes along."""
+    from procibattle import outland
+    home, u = land.up, game.u
+    cave = next(s for s in land.caves_near() if not s.owner)
+    land.go_to(land.put_flat(cave.d, 0.0, 5.5))
+    yield
+    seen["mouth"] = land.near().kind
+    game._use(land.near())
+    for _ in range(60):
+        game.frame_begin(1 / 30)
+    land.mobs.clear()
+    land.pitch, land.ahead = 0.0, land._flat(land.cave_axes[0])
+    yield from _made(game, 200)
+    yield "cave"
+    land.nodes.clear()
+    land.things.clear()
+    for _ in range(60):  # (up to the wall)
+        land.step(1 / 30, move=(0, 1))
+    n, held["b"] = len(land.cave.dug), True
+    for _ in range(240):
+        game.frame_begin(1 / 30)
+        land.mobs.clear()
+    held.clear()
+    yield
+    game.to_dict()
+    seen["cave"] = game.where(), len(land.cave.dug) > n, u.you.more["game"]["way"] == list(land.surface_way())
+    seen["pieces"] = len(game.pic.walls[1])
+    game._foot_events()
+    land.come_up()
+    land.go_to(land.put_flat(land.up, 0.0, -25.0))
+    d, was = land.put_flat(land.up, 0.0, -12.0), 0
+    low = land.high(d)
+    while land.pit(d) == "dug":
+        was += 1
+    seen["pit"] = was, low - land.high(d)
+    land.mobs.clear()
+    m = land._beast(outland.Species("0:0:0", "Tessel", "strider", 3, 2.4, 0.1, 1, "warm", False),
+                    land.put(land.up, 0.0, -3.0))
+    u.you.pack["timber"] += 20
+    while not land.pets:
+        land.feed(m)
+    game.view, land.pitch = "eyes", -0.4
+    yield
+    yield
+    rows = [r[-1] for r in game.pic.outs if isinstance(r[-1], dict) and "cast" in r[-1]]
+    seen["body"] = len(rows), game.pic.pv.shade is game.pic.view, game.pic.view.wide_at is not None
+    seen["ride"] = land.near().name.split()[0]
+    game._use(land.near())
+    for _ in range(20):
+        game.frame_begin(1 / 30)
+    yield from _made(game, 400)
+    yield "ride"
+    seen["mount"] = land.mount is not None, land.riding
+    land.get_off()
+    game.open("Pack")
+    yield
+    yield
+    game.shut()
+    seen["off"] = land.riding, land.mount
+    land.go_to(home)
+    u.you.pack["ore"] = seen["ore"]
+    yield
+
+
+def test_voyage_on_the_ground():
+    """A space game: a settler cuts ore, builds, saves and comes back to it, flies up and lands by itself."""
+    import json
+
+    from procibattle import deepspace as ds, universe
+    seen, held = {}, {}
+
+    def play(view, g):
+        game = g["game"]
+        yield
+        yield from _set_out(g, "settler")
+        yield from _made(game)
+        game._shoots = lambda name, *keys: name in held
+        land, u = game.land, game.u
+        seen["start"] = game.mode, game.tale.stage(u)["title"]
+        yield "town"
+        house = next(t for t in land.things.values() if t.kind == "door")
+        game._indoors(house)
+        yield from _made(game, 200)
+        seen["indoors"] = game.mode
+        yield "indoors"
+        game._outdoors()
+        e = ds.unit((land.up[2], 0.0, -land.up[0]))
+        land.go_to(ds.unit(ds.add(land.up, e, 700.0 / land.R)))
+        yield from _made(game, 300)
+        rock = min((n for n in land.nodes.values() if n.kind == "ore"), key=lambda n: ds.size(ds.sub(n.p, land.p)))
+        way = land._flat(ds.sub(rock.p, land.p))
+        land.p = ds.add(rock.p, way, -4.0)
+        land.ahead, land.pitch = way, -0.15
+        for i in range(260):
+            held["b"] = True
+            game.frame_begin(1 / 30)
+            if i == 40:
+                yield "ore"
+        held.clear()
+        seen["ore"] = u.you.pack.get("ore", 0)
+        u.you.pack.update(stone=200, timber=100)
+        for _ in range(12):
+            game.building = None
+            game._plan()
+            if game.building:
+                break
+            land.go_to(ds.unit(ds.add(land.up, e, 150.0 / land.R)))
+        b = land.base_near(60.0)
+        why = [land.build(b, dict(kind="floor", x=x, y=0, z=z, r=0)) for x in range(2) for z in range(2)]
+        why += [land.build(b, dict(kind="wall", x=0, y=0, z=0, r=2)),
+                land.build(b, dict(kind="crate", x=1, y=0, z=1, r=0))]
+        seen["built"] = why, len(b["pieces"])
+        land.pitch = -0.4
+        yield from _made(game, 300)
+        yield "base"
+        seen["ground"] = game.pic.pv.ground is land.ground, game.pic.pv.ready
+        yield from _under_ground(game, land, held, seen)
+        d = json.loads(json.dumps(game.to_dict()))
+        yield from _set_out(g, None, universe.Universe.from_dict(d))
+        bases = game.land.bases()
+        seen["again"] = game.mode, len(bases), len(bases[0]["pieces"]), game.u.you.pack.get("ore", 0)
+        g["ctl"].set_mode("touch", False)
+        yield
+        yield "touch"
+        g["ctl"].set_mode("mouse", False)
+        u, sc, s = game.u, game.sc, game.sc.ship
+        town = next(p for p in u.spots() if p.kind == "town" and not u.hostile("you", p.owner))
+        game._board()
+        game._leave()
+        yield
+        body = sc.space.bodies[town.body + 1]
+        n, h = body.up(town.at)
+        s.at, s.vel = body.above(n, h + 500.0), (0.0, 0.0, 0.0)
+        s.sense()
+        game.set_course(("place", town.id))
+        yield
+        game.go_there()
+        for i in range(6000):
+            game.frame_begin(1 / 30)
+            if game.parked:
+                break
+            if i % 200 == 0:
+                yield
+        seen["landed"] = game.parked, u.you.place == town.id, sc.hull
+        yield
+        yield "landed"
+    _pictures(VOYAGE, play, "voyage", 6000, size=(640, 360))
+    check("voyage: a settler starts on foot, with a job", seen["start"] == ("foot", "Rocks"), seen["start"])
+    check("voyage: in at a door", seen["indoors"] == "deck", seen["indoors"])
+    check("voyage: ore's cut", seen["ore"] >= 4, seen["ore"])
+    check("voyage: a base is built", not any(seen["built"][0]) and seen["built"][1] == 6, seen["built"])
+    check("voyage: and the ground under it made anew", seen["ground"][0] and seen["ground"][1] > 0.95,
+          seen["ground"])
+    check("voyage: down into a cave", seen["mouth"] == "mouth" and seen["pieces"] > 1 and all(seen["cave"]),
+          (seen["mouth"], seen["pieces"], seen["cave"]))
+    check("voyage: your own arms, legs and shadow", seen["body"] == (1, True, True), seen["body"])
+    check("voyage: a pit, and a way down", seen["pit"][0] >= 8 and seen["pit"][1] > 4.5, seen["pit"])
+    check("voyage: a creature of one's own, ridden", seen["ride"] == "ride" and seen["mount"] == (True, True) and
+          seen["off"] == (False, None), (seen["ride"], seen["mount"], seen["off"]))
+    check("voyage: saved, and back in it", seen["again"] == ("foot", 1, 6, seen["ore"]), seen)
+    check("voyage: she lands by herself, unhurt", seen["landed"] == (True, True, 1.0), seen["landed"])
+    for name in ("town", "indoors", "ore", "base", "cave", "ride", "touch", "landed"):
+        a = pngio.read_png(_voyage(name))[:, :, :3].astype(float)
+        check(f"voyage: {name} drawn", a.std() > 6.0, a.std())
+
+
+def test_voyage_mechs():
+    """A space game: a drop from orbit in a heavy mech, both views of it, shots, blows and what's built."""
+    seen, held = {}, set()
+
+    def play(view, g):
+        game = g["game"]
+        yield
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        u, sc, s = game.u, game.sc, game.sc.ship
+        u.ship.kind = "cruiser"
+        sc.new_ship()
+        if game.parked:
+            game._leave()
+        town = next(p for p in u.spots() if p.kind == "town")
+        b = sc.space.bodies[town.body + 1]
+        s.at, s.vel = b.above(b.outside(town.way), 9.0e4), (0.0, 0.0, 0.0)
+        s.sense()
+        game.course = ("place", town.id)
+        q, w = u.new_mech("heavy", "league"), u.new_mech("builder", "engine")
+        seen["stowed"] = u.stow_mech(q, u.ship), u.stow_mech(w, u.ship)
+        yield
+        game.open("Mechs")
+        yield
+        yield "mech_page"
+        game.shut()
+        game.go_down(q)
+        land = game.land
+        game._shoots = lambda name, *keys: name in held
+        for _ in range(1200):
+            game.frame_begin(1 / 30)
+            if not land.dropping:
+                break
+        seen["down"] = game.mode, land.mech is q, land.on, q["health"]
+        for look in ("eyes", "chase"):
+            game.view = look
+            yield from _made(game, 300)
+            yield f"mech_{look}"
+        shots = []
+        held.update("ab")
+        for i in range(60):
+            n = len(land.shells)
+            game.frame_begin(1 / 30)
+            shots.append(len(land.shells) > n)
+            if i == 30:
+                yield "mech_fires"
+        held.clear()
+        seen["shots"] = any(shots), land.blow()
+        yield
+        seen["called"] = land.call_fire(land.put_flat(land.up, 0.0, 150.0)) == "", len(land.coming)
+        game.fetch_up()
+        seen["up"] = game.mode, q["ship"] == u.ship.id
+        game.go_down(w)
+        land = game.land
+        u.you.pack.update(stone=99, metal=99, circuit=20)
+        yield
+        seen["raised"] = land.mech is w, land.raise_work("tower")
+        for _ in range(1300):
+            game.frame_begin(1 / 30)
+            if land.works[-1]["done"] >= 1:
+                break
+        yield from _made(game, 300)
+        yield "mech_works"
+        seen["works"] = land.works[-1]["done"]
+    _pictures(VOYAGE, play, "voyage", 6000, size=(640, 360))
+    check("voyage: mechs go aboard", seen["stowed"] == (True, True), seen["stowed"])
+    check("voyage: dropped from orbit, on its feet", seen["down"] == ("foot", True, True, 1.0), seen["down"])
+    check("voyage: a mech fires and strikes", seen["shots"] == (True, True), seen["shots"])
+    check("voyage: your ship fires from orbit", seen["called"][0] and seen["called"][1] > 3, seen["called"])
+    check("voyage: fetched up again", seen["up"] == ("fly", True), seen["up"])
+    check("voyage: a builder puts up a tower", seen["raised"] == (True, "") and seen["works"] >= 1, seen)
+    for name in ("page", "eyes", "chase", "fires", "works"):
+        a = pngio.read_png(_voyage(f"mech_{name}"))[:, :, :3].astype(float)
+        check(f"voyage: mech {name} drawn", a.std() > 6.0, a.std())
+
+
+def test_voyage_giants():
+    """A space game: a colossus out of its bearer's arms and down on a planet, and a Chimera that's a ship as
+    well as a mech."""
+    seen, held = {}, set()
+
+    def play(view, g):
+        from procibattle import deepspace as ds, genome
+        game = g["game"]
+        yield
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        u, sc = game.u, game.sc
+        game._shoots = lambda name, *keys: name in held
+        game._leave()
+        host, a = u._craft("bearer", "league", "Long Arm"), u._craft("colossus", "grown", "Old Oak")
+        seen["stowed"] = u.stow(a, host)
+        town = next(p for p in u.spots() if p.kind == "town")
+        b = sc.space.bodies[town.body + 1]
+        up = ds.unit(ds.add(b.outside(town.way), (0.02, 0.01, 0.0)))
+        for c in (host, a):
+            c.system, c.place = u.you.system, ""
+        u.you.ship, u.you.place = host.id, ""
+        sc.enter(u.you.system, at=b.above(up, 1.5e5), ahead=ds.unit(ds.cross(up, (0.0, 1.0, 0.1))))
+        game._moved()
+        game.parked, game.mode, game.view = False, "fly", "chase"
+        yield from _made(game, 600)
+        yield "giant_bearer"
+        seen["may"] = game.droppable() == [a]
+        seen["taken"] = game.switch_to(a), u.ship is a
+        sc.movers = {i: m for i, m in sc.movers.items() if m.craft == host.id}
+        yield from _made(game, 600)
+        yield "giant_colossus"
+        foe = sc._mover("cruiser", "reavers", ds.add(sc.ship.at, ds.mul(sc.ship.ahead, 190.0)),
+                        ds.cross(sc.ship.ahead, sc.ship.top), "Prey")
+        foe.mode, was = "hold", (foe.hull, foe.shield)
+        held.add("a")
+        for _ in range(60):
+            game.frame_begin(1 / 30)
+        held.clear()
+        seen["fist"] = (foe.hull, foe.shield) != was
+        sc.movers.pop(foe.id, None)
+        seen["fell"] = game.let_fall(a), game.mode, u.ship is host
+        land = game.land
+        for _ in range(1500):
+            game.frame_begin(1 / 30)
+            if not land.dropping:
+                break
+        q = land.mech
+        seen["hole"] = len(land._craters()), q is not None and 300 < q["ends"] - u.time < 1210
+        game.view = "chase"
+        yield from _made(game, 300)
+        yield "giant_down"
+        q["ends"] = u.time
+        for _ in range(3):
+            game.frame_begin(1 / 30)
+        seen["broken"] = land.mech is None and not u.mechs
+        yield
+        # the one that's a ship too
+        c = u._craft("chimera", "engine", "Chimera")
+        c.system = u.you.system
+        u.you.more.pop("orbit", None)
+        way = tuple(map(float, land.put_flat(land.up, 400.0, 0.0)))
+        u.you.ship = c.id
+        sc.enter(u.you.system, at=b.above(up, 1.5e5))
+        u.you.more["ship_way"] = [u.you.system, town.body, *way]
+        sc.set_down(town.body, way, max(land.high(way), 0.0), game._tall())
+        game._board()
+        game._moved()
+        game._park()
+        yield from _made(game, 1500)
+        seen["still"] = game.pic.pv.ready, game.pic.pv.body is sc.ship.body
+        yield "giant_parked"
+        seen["feet"] = abs(sc.ship.height - game.under() - 54.5) < 1.0
+        game._walk_on()
+        land = game.land
+        seen["walks"] = game.mode, land.mech and land.mech["kind"], land.arm_in()
+        held.add("b")
+        for _ in range(6):
+            game.frame_begin(1 / 30)
+        held.clear()
+        seen["arm"] = land.arm_in()
+        yield from _made(game, 1500)
+        yield "giant_walks"
+        kept = game.to_dict()
+        seen["kept"] = kept["you"]["ship"] == c.id if "you" in kept else True
+        for _ in range(900):
+            land.step(1 / 30, jump=True)
+            game.frame_begin(1 / 30)
+            if game.mode == "fly":
+                break
+        seen["flies"] = game.mode, u.ship is c, not [q for q in u.mechs if q["kind"] == "giant"]
+        yield "giant_flies"
+        c.hull = 0.0
+        seen["lives"] = genome.is_ship("chimera") and u.craft(c.id) is c
+    _pictures(VOYAGE, play, "voyage", 6000, size=(640, 360))
+    check("voyage: a colossus in its bearer's arms", seen["stowed"] and seen["may"], seen)
+    check("voyage: into the colossus, and it punches", seen["taken"] == (True, True) and seen["fist"], seen)
+    check("voyage: a colossus falls, and leaves a hole", seen["fell"] == (True, "foot", True) and
+          seen["hole"] == (1, True), seen)
+    check("voyage: and gives way in time", seen["broken"], seen)
+    check("voyage: the ground stays put under another ship of yours", seen["still"][0] > 0.97 and
+          seen["still"][1], seen["still"])
+    check("voyage: the Chimera stands on its feet, and walks", seen["feet"] and
+          seen["walks"][:2] == ("foot", "giant"), seen)
+    check("voyage: her arm's a cannon, once a minute", seen["arm"] > 55, seen["arm"])
+    check("voyage: she takes off again", seen["flies"] == ("fly", True, True), seen["flies"])
+    for name in ("bearer", "colossus", "down", "parked", "walks", "flies"):
+        a = pngio.read_png(_voyage(f"giant_{name}"))[:, :, :3].astype(float)
+        check(f"voyage: giant {name} drawn", a.std() > 6.0, a.std())
+
+
+def test_voyage_genome_ships():
+    """A space game: a ship of Genome Corp's found adrift and taken, a suit round a fighter, and a frigate of
+    theirs with four small ships outside."""
+    seen, held = {}, set()
+
+    def play(view, g):
+        from procibattle import deepspace as ds, genomeships, outland
+        game = g["game"]
+        yield
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        u, sc = game.u, game.sc
+        game._shoots = lambda name, *keys: name in held
+        game._leave()
+        # one of the two is a fighter, for now, and all there's to tell of it is told
+        q = u._strays()[0]
+        q[0] = "fighter!genome"
+        for _ in range(4):
+            u._tell_stray(0)
+        kind, system, _, at, i = u.strays()[0]
+        game.open("Mechs")
+        yield
+        yield "genome_told"
+        game.shut()
+        mine = u._craft("fighter", "league", "Wasp")
+        u.you.system = u.ship.system = mine.system = system
+        u.you.place = u.ship.place = mine.place = ""
+        sc.enter(system, at=ds.add(at, (0.0, 40.0, -170.0)), ahead=(0.0, -0.2, 1.0))
+        game.pic.arrive(sc)
+        game._moved()
+        game.parked, game.mode, game.view = False, "fly", "chase"
+        game.frame_begin(1 / 30)
+        for _ in range(20):
+            sc.trouble = 1.0e9
+            game.frame_begin(1 / 30)
+        seen["guards"] = len([m for m in sc.movers.values() if m.name == "Warden"])
+        sc.movers = {k: m for k, m in sc.movers.items() if m.kind == kind}
+        m = next(iter(sc.movers.values()))
+        seen["there"] = m.empty > 0
+        yield from _made(game, 900)
+        yield "genome_adrift"
+        did, game.did = game.did, lambda what, n=None: (seen.setdefault("did", []).append(what), did(what, n))
+        c = sc.claim(m, anywhere=True)
+        seen["claimed"] = c.kind == kind, len(u.strays())
+        yield
+        game.did = did
+        # into it, and its arms round a fighter
+        seen["held"] = u.stow(mine, c), bool(game.go_over(c)), u.ship is c and u.rider(c) is mine
+        sc.movers.clear()
+        yield from _made(game, 900)
+        seen["spec"] = sc.ship.spec["shield"] > 1.1 * genomeships.spec(kind)["shield"]
+        foe = sc._mover("corvette", "reavers", ds.add(sc.ship.at, ds.mul(sc.ship.ahead, 260.0)),
+                        ds.cross(sc.ship.ahead, sc.ship.top), "Prey")
+        foe.mode, foe.shield, sc.target = "hold", 1.0e6, foe.id
+        held.add("a")
+        yield
+        yield
+        yield "genome_suit"
+        held.clear()
+        seen["hurt"] = foe.shield < 1.0e6
+        sc.movers.clear()
+        big = u._craft("frigate!genome", genomeships.STYLE, "Nucleus")
+        some = [u._craft(k, s, k) for k, s in
+                (("fighter", "grown"), ("interceptor", "cut"), ("scout", "aumbrel"), ("bomber", "league"))]
+        seen["four"] = [u.stow(o, big) for o in some], u.clamped_on(big) == some
+        big.system, u.you.ship = system, big.id
+        sc.enter(system, at=sc.ship.at, ahead=(0.3, 0.0, 1.0))
+        game._moved()
+        sc.movers.clear()
+        yield from _made(game, 1500)
+        yield "genome_frigate"
+        game.view = "cockpit"
+        yield from _made(game, 900)
+        yield "genome_bridge"
+        # the car: down on a planet, and driven
+        t = next(p for p in u.places.values() if p.kind == "town")
+        car = u.claim(genomeships.CAR, genomeships.STYLE)
+        u.you.system = car.system = t.system
+        u.you.ship, u.you.place, car.place = car.id, "", ""
+        land = outland.Outland(u, t.body, t.way)
+        way = land.put_flat(t.way, 500.0, 300.0)
+        sc.enter(t.system)
+        b = sc.space.bodies[t.body + 1]
+        sc.enter(t.system, at=b.above(b.outside(way), 5000.0))
+        game.pic.arrive(sc)
+        sc.set_down(t.body, way, land.high(way), game._tall())
+        u.you.more["ship_way"] = [t.system, t.body, *map(float, way)]
+        game._moved()
+        game.parked, game.mode, game.view = True, "fly", "chase"
+        yield from _made(game, 1500)
+        seen["words"] = "drive" in game._ahead_words()
+        game._great_ones(0.1, 1.0)
+        for _ in range(60):
+            yield
+            if game.mode == "foot":
+                break
+        L = game.land
+        seen["car"] = L.mech["kind"], game.can_mech("strike"), game.can_mech("jets")
+        game._moves = lambda: (0.0, 1.0)
+        for _ in range(60):
+            game.frame_begin(1 / 30)
+        seen["fast"] = L.speed
+        yield from _made(game, 1500)
+        yield "genome_car"
+        game.view = "eyes"
+        yield
+        yield "genome_wheel"
+        seen["way"] = game.to_dict()["you"]["more"]["ship_way"][2:] == list(L.up)
+        step = L.step
+        L.step = lambda dt, move, run, jump, *more: step(dt, move, run, True, *more)
+        for _ in range(300):
+            game.frame_begin(1 / 30)
+            if game.mode != "foot":
+                break
+        seen["up"] = game.mode, sc.ship.landed, u.ship is car, len(u.mechs)
+        del game._moves
+        game.view = "cockpit"
+        yield
+        # another system entered, and the picture not told yet
+        other = max(u.systems, key=lambda o: len(o.bodies))
+        u.you.system = u.ship.system = other.id
+        sc.enter(other.id, at=ds.add(sc.space.bodies[-1].at, (0.0, 0.0, 1.0e5)))
+        last = len(other.bodies)
+        sc.enter(other.id, at=sc.space.bodies[last].above((0.0, 1.0, 0.0), 9.0e4))
+        for k in [k for k in game.pic.planets if k >= 1]:
+            del game.pic.planets[k]
+        game._near_ground()
+        seen["jumped"] = sc.ship.body is sc.space.bodies[last]
+    _pictures(VOYAGE, play, "voyage", 6000, size=(640, 360))
+    check("voyage: the car can be driven", seen["words"] and seen["car"] == ("car", False, True) and
+          20 < seen["fast"] < 80 and seen["way"], seen)
+    check("voyage: and up it goes, a ship", seen["up"] == ("fly", False, True, 0), seen)
+    check("voyage: a jump to the last planet of a big system", seen["jumped"], seen)
+    check("voyage: a lost ship of Genome Corp's, guarded, with nobody aboard", seen["guards"] == 3 and
+          seen["there"], seen)
+    check("voyage: it's yours", seen["claimed"] == (True, 3) and "genome" in seen["did"], seen)
+    check("voyage: a suit has its arms round a fighter", seen["held"] == (True, True, True) and seen["spec"], seen)
+    check("voyage: and its beams hurt", seen["hurt"], seen)
+    check("voyage: four small ships outside a frigate", seen["four"] == ([True] * 4, True), seen)
+    for name in ("told", "adrift", "suit", "frigate", "bridge"):
+        a = pngio.read_png(_voyage(f"genome_{name}"))[:, :, :3].astype(float)
+        check(f"voyage: genome {name} drawn", a.std() > 6.0, a.std())
+
+
+def test_voyage_working_ships():
+    """A space game: a wreck taken into a salvager's dock and rebuilt, a pocket carrier with ships in clamps,
+    and the police: an offer, a crime and a fine."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import deepspace as ds, drones, workships
+        game = g["game"]
+        yield
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        u, sc = game.u, game.sc
+        game._leave()
+        for s in u.systems:
+            s.danger = 0.0
+        c = u._craft("salvager", "league", "Magpie")
+        taxi = u._craft(workships.POCKET, "league", "Taxi", order="follow")
+        some = [u._craft(k, "league", k, order="follow") for k in ("fighter", "interceptor")]
+        seen["clamped"] = [u.stow(o, taxi) for o in some]
+        u.you.ship, u.you.place, c.place = c.id, "", ""
+        p = next(p for p in u.spots() if p.dock)
+        sc.enter(u.you.system, at=ds.add(p.at, (0.0, 70000.0, 0.0)), ahead=(1.0, 0.0, 0.0))
+        game.pic.arrive(sc)
+        game._moved()
+        game.parked, game.mode, game.view = False, "fly", "chase"
+        sc.trouble = 1.0e9
+
+        def off(way):
+            return sc.space.move(sc.ship.at, ds.qturn(sc.ship.q, way))
+
+        h = drones.Hulk(sc.next, off((0.0, -30.0, 170.0)), sc.ship.vel, "corvette", "patched", 7, 30.0)
+        sc.next += 1
+        sc.hulks.append(h)
+        a = next(a for a in u.agents.values() if a.job == "police" and a.faction == u.system.owner)
+        a.plan["held"] = "bomber"
+        m = sc._mover(workships.POCKET, a.faction, off((-110.0, 30.0, 250.0)), sc.ship.ahead, a.name, agent=a.id,
+                      mode="park")
+        m.goal = m.ship.at
+        sc._rack_up(m, a)
+        u.live.add(a.id)
+        yield
+        yield from _made(game, 1500)
+        yield "work_wreck"
+        seen["words"] = game._toil_use(True)
+        game._ask()
+        seen["in"] = c.dock.get("kind"), list(sc.hulks)
+        game.open("Dock")
+        yield
+        yield "work_page"
+        game.shut()
+        c.cargo.update({k: n + 1 for k, n in u.dock_needs(c).items()})
+        seen["works"] = u.dock_work(c, "rebuild")
+        c.dock["done"] = 0.3
+        sc.target = m.id
+        seen["police"] = game._toil_use(True)
+        yield from _made(game, 900)
+        yield "work_dock"
+        game._ask()
+        yield
+        yield "work_police"
+        sc.rng.random = lambda: 0.999
+        u.you.money = 1.0e6
+        seen["bribe"] = sc.bribe(m, 1.0)
+        game.shut()
+        game.frame_begin(1 / 30)
+        seen["wanted"] = [n for n, _ in game._toil_pages()], game._toil_lines()[0][1]
+        del sc.rng.random
+        seen["paid"] = sc.settle(a.faction), sc._foe(m)
+        did, game.did = game.did, lambda what, n=None: (seen.setdefault("did", []).append(what), did(what, n))
+        c.dock["done"] = 0.9999
+        for _ in range(400):
+            game.frame_begin(1 / 30)
+            if "rebuilt" in seen.get("did", ()):
+                break
+        game.did = did
+        o = u.you.ships[-1]
+        seen["raised"] = o.kind, o.worn, any(m.craft == o.id for m in sc.movers.values())
+    _pictures(VOYAGE, play, "voyage", 6000, size=(640, 360))
+    check("voyage: a wreck goes into the dock", seen["words"].startswith("take the wreck") and
+          seen["in"] == ("corvette", []) and seen["works"] == "", seen)
+    check("voyage: small ships in a pocket carrier's clamps", seen["clamped"] == [True, True], seen)
+    check("voyage: the police can be called about what they've caught", "bomber" in seen["police"], seen)
+    check("voyage: a bribe that isn't taken", seen["bribe"] == "" and
+          seen["wanted"] == (["Dock", "Police"], "red"),
+          seen)
+    check("voyage: a fine", seen["paid"] == (True, False), seen)
+    check("voyage: rebuilt", seen["raised"] == ("corvette", 0.8, True) and "rebuilt" in seen["did"], seen)
+    for name in ("wreck", "page", "dock", "police"):
+        a = pngio.read_png(_voyage(f"work_{name}"))[:, :, :3].astype(float)
+        check(f"voyage: work {name} drawn", a.std() > 6.0, a.std())
+
+
+def test_voyage_genome_station():
+    """A space game: Genome Corp's station: built onto, walked about in, furnished, and taken elsewhere."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import arcology, deepspace as ds, homes
+        from procibattle.hifi import arcology as looks
+        game = g["game"]
+        yield
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        u, sc = game.u, game.sc
+        for s in u.systems:
+            s.danger, s.seen = 0.0, True
+        s = u.system
+        p = u._place(s, "site", "Karyon", u._berth_for(s), "you", 0, was="genome", built=0.0)
+        u.raise_site(p, {k: 9e9 for k in arcology.PLAN_OF}, 1e5)
+
+        def build(*m):
+            p.stock.update({k: p.room[k] for k in arcology.PLAN_OF})
+            got = game.raise_there(p, *m)
+            if got is not None:
+                p.has["modules"][-1][6] = 0.0
+            return got is not None
+        seen["built"] = [build(*m) for m in (
+            ("concourse", (3, 0, 0)), ("turbolift", (4, 0, 0)), ("turbolift", (4, 1, 0)), ("gallery", (4, 1, -1)),
+            ("turret", (3, 0, 1), 2), ("factory", (5, 0, 0), 3, 2), ("drive", (-3, 0, 0), 1), ("turret", (9, 9, 9)))]
+        u._lines_there(p)
+        u._stores(p)
+        for kind in ("frigate", "corvette", "scout"):
+            o = u._craft(kind, "league", kind)
+            o.system, o.place = p.system, p.id
+        # from outside, with one still going up
+        p.stock.update({k: p.room[k] for k in arcology.PLAN_OF})
+        game.raise_there(p, "garden", (3, 0, -1))
+        game._leave()
+        q = ds.add(p.at, ds.qturn(sc.turned(p), (420.0, 240.0, 420.0)))
+        sc.enter(u.you.system, at=q)
+        sc.ship.q = ds.facing(ds.unit(ds.sub(p.at, q)), (0.0, 1.0, 0.0))
+        sc.ship.vel, game.view = (0.0, 0.0, 0.0), "cockpit"
+        yield from _made(game, 900)
+        yield "genome_station"
+        seen["solid"] = game._solid(p, arcology.middle_of((5, 0, 0))), game._solid(p, (0.0, 0.0, 900.0))
+        game.open("Station")
+        game._arc_state().update(kind="turret")
+        yield
+        free = game._arc_places(p, "turret", 0)
+        game._arc_state()["at"] = next(iter(free))
+        yield
+        yield "genome_page"
+        seen["free"] = len(free) > 3 and all(not u.fits_there(p, "turret", c, t[0]) for c, t in free.items())
+        game._arc_state()["at"] = (3, 0, 1)
+        yield
+        game.shut()
+        # inside
+        u.you.place = u.ship.place = p.id
+        sc.enter(u.you.system)
+        sc.docked, game.parked, game.mode = p.id, True, "fly"
+        for _ in range(3000):
+            if game._out():
+                break
+            time.sleep(0.01)
+            yield
+        seen["deck"] = game.mode, game.arc_level, game.near
+        rooms = looks.home_rooms()
+        d = game.deck
+        d.at, d.yaw, d.pitch = (rooms[0][0] + 5.0, rooms[0][3] - 6.0), math.pi, -0.55
+        game.view = "eyes"
+        yield
+        yield
+        seen["home"], n = game.near, len(p.has["home"]["things"])
+        money = u.you.money = 50000.0
+        game.open("Home")
+        yield
+        yield
+        game.carry("tree", 3)
+        yield from _made(game, 900)
+        yield "genome_home"
+        seen["put"] = game.put_down(), len(p.has["home"]["things"]) - n, money - u.you.money
+        x, z = p.has["home"]["things"][-1][1:3]
+        yield
+        seen["way"] = d.inn.floor(x, z, 0.3) is None and homes.price("tree")
+        lift = next(s for s in d.spots if s.what == "lift" and s.room == "lift")
+        d.at, d.yaw = lift.at, math.radians(lift.yaw)
+        yield
+        yield
+        seen["lift"] = game._arc_words(game.near)
+        game.open("Lift")
+        yield
+        game.shut()
+        game.ride((4, 1, 0))
+        for _ in range(3000):
+            if game.arc_level == 1:
+                break
+            time.sleep(0.01)
+            yield
+        seen["up"] = game.arc_level, {r.kind for r in game.deck.inn.rooms}
+        yield from _made(game, 900)
+        yield "genome_up"
+        # finished while you're there: there's a garden now
+        game.ride((0, 0, 0))
+        for _ in range(3000):
+            if game.arc_level == 0 and game.then is None:
+                break
+            time.sleep(0.01)
+            yield
+        p.has["modules"][-1][6] = 0.0
+        for _ in range(3000):
+            if any(r.kind == "park" for r in game.deck.inn.rooms):
+                break
+            time.sleep(0.01)
+            yield
+        seen["grown"] = any(r.kind == "park" for r in game.deck.inn.rooms)
+        to = next(q.id for q in u.systems if not u.may_leap(p, q.id) or q.id != p.system)
+        p.stock["energy"] = 900.0
+        seen["leap"] = u.may_leap(p, to), u.leap(p, to)
+        for _ in range(500):
+            game.frame_begin(0.1)
+            if p.system == to:
+                break
+        for _ in range(4):
+            yield
+        seen["there"] = u.you.system == to and p.system == to and game.mode == "deck" and sc.docked == p.id
+        again = type(u).from_dict(json.loads(json.dumps(u.to_dict())))
+        seen["kept"] = again.places[p.id].has["home"] == p.has["home"] and \
+            again.modules(again.places[p.id]) == u.modules(p)
+        yield from _made(game, 900)
+    _pictures(VOYAGE, play, "voyage", 20000, size=(640, 360))
+    check("voyage: a Genome station is built onto", seen["built"] == [True] * 7 + [False], seen)
+    check("voyage: its modules are solid, and the page knows where more could go",
+          seen["solid"] == (True, False) and
+          seen["free"], seen)
+    check("voyage: one walks out into it", seen["deck"][0] == "deck", seen)
+    check("voyage: the apartment's furnished", seen["home"] == "home" and seen["put"] == (True, 1, 320) and
+          seen["way"] == 320, seen)
+    check("voyage: its turbolifts go to other decks", seen["lift"] == "take the turbolift" and
+          seen["up"] == (1, {"lift", "corridor", "lookout"}), seen)
+    check("voyage: a deck grows while you're on it", seen["grown"], seen)
+    check("voyage: the whole station goes to another system", seen["leap"] == ("", True) and seen["there"], seen)
+    check("voyage: and it's all in the save", seen["kept"], seen)
+
+
+def test_voyage_cyber_city():
+    """A space game: a cyber city landed at, walked, lived in, driven through, worked in and saved in."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import cybercity, universe
+        game = g["game"]
+        yield
+        u = universe.Universe(3)
+        p = u.cities()[0]
+        u.you.money, u.you.system, u.ship.system, u.you.place, u.ship.place = 5e6, p.system, p.system, p.id, p.id
+        for q in u.systems:
+            q.danger = 0
+        yield from _set_out(g, "pilot", u)
+        yield from _made(game)
+        seen["down"] = game.parked, game.where() == p.name
+        game._out()
+        for _ in range(5):
+            yield
+        L = game.land
+        c, w = L.city.c, L.city
+        seen["about"] = len(L.mobs) > 2, len(L.autos) > 2
+
+        def go(d, off=2.5):
+            a = math.radians(d.yaw)
+            L.go_to(w.way(d.at[0] + math.sin(a) * off, d.at[1] + math.cos(a) * off))
+            L.ahead = L._flat(w.turn(math.radians(d.yaw + 180)))
+            for _ in range(4):
+                game.frame_begin(1 / 30)
+
+        def enter(what):
+            d = next(q for q in c.doors if q.what == what)
+            go(d)
+            t = game.near
+            assert t is not None and t.kind == "door", (what, t)
+            for _ in range(900):
+                if game._indoors(t) is not False:
+                    break
+                yield
+            for _ in range(4):
+                yield
+
+        x, z, yaw = c.near_street(*next(q for q in c.cells.values() if q.kind == "mega").at)
+        L.go_to(w.way(x, z))
+        L.ahead = L._flat(w.turn(math.radians(yaw)))
+        for _ in range(30):
+            game.frame_begin(1 / 30)
+        yield from _made(game, 900)
+        yield "city_street"
+        game.open("City")
+        yield
+        yield "city_map"
+        game.shut()
+        yield from enter("guns")
+        seen["shop"] = game.mode, bool(game.house), any(f.what for f in game.deck.folk)
+        game.open("Shop")
+        yield
+        yield "city_shop"
+        game.shut()
+        kept = json.loads(json.dumps(game.to_dict()))
+        seen["saved"] = kept["you"]["more"]["game"]["mode"]
+        game._outdoors()
+        yield
+        seen["out"] = game.mode, L.city is not None
+        yield from enter("mega")
+        level = next(i for i, q in enumerate(cybercity.STOPS) if q[2] == "homes")
+        game.ride_to(level)
+        for _ in range(900):
+            yield
+            if game.level == level and game.then is None:
+                break
+        q = game.lodging()
+        seen["flat"] = game.level == level, q is not None and u.rent_home(q) == "", len(u.lodgings())
+        yield
+        yield "city_flat"
+        game.open("Assets")
+        yield
+        game.shut()
+        top = len(cybercity.STOPS) - 1
+        game.ride_to(top)
+        for _ in range(900):
+            yield
+            if game.mode == "foot":
+                break
+        seen["roof"] = game.mode, w.inn(L.p)[1] > 150
+        yield
+        yield "city_roof"
+        L.go_to(w.way(x, z))
+        m = u.new_mech("saloon", "city", {})
+        m["at"] = [L.system, L.body, *L.up]
+        L.climb(m)
+        was = L.p
+        for _ in range(60):
+            L.step(1 / 30, move=(0.0, 1.0))
+        seen["drove"] = math.dist(was, L.p) > 15, L.mech is m
+        yield
+        yield "city_car"
+        L.get_off()
+        d = next(q for q in c.doors if q.what == "office")
+        j = L.board(L.desk(d))[0]
+        seen["job"] = L.accept(j), bool(game.goal_of(u.you.jobs[-1]))
+        yield
+        L.crime(1.0, sure=True)
+        yield
+        seen["wanted"] = L.heat > 0
+        L.hurt(1000, "somebody")
+        for _ in range(3):
+            yield
+        seen["woke"] = game.state, L.f["health"] > 0
+        yield
+        game.state = "play"
+        yield
+        again = type(u).from_dict(json.loads(json.dumps(game.to_dict())))
+        seen["kept"] = len(again.lodgings()), len(again.you.jobs)
+        yield from _set_out(g, "pilot", again)
+        for _ in range(5):
+            yield
+        seen["again"] = game.mode, game.land.city is not None and game.land.city.p.id == p.id
+
+    _pictures(VOYAGE, play, "voyage", 9000, size=(640, 360))
+    check("voyage: a ship lands on a city's pad", seen["down"] == (True, True), seen)
+    check("voyage: people and cars are about in it", seen["about"] == (True, True), seen)
+    check("voyage: its shops are gone into", seen["shop"] == ("deck", True, True), seen)
+    check("voyage: a save in there has you at the door", seen["saved"] == "foot", seen)
+    check("voyage: and out again", seen["out"] == ("foot", True), seen)
+    check("voyage: a flat up a megabuilding, rented", seen["flat"] == (True, True, 1), seen)
+    check("voyage: its lift goes to the roof", seen["roof"] == ("foot", True), seen)
+    check("voyage: a car drives", seen["drove"] == (True, True), seen)
+    check("voyage: an office has work", seen["job"] == ("", True), seen)
+    check("voyage: a crime is minded", seen["wanted"], seen)
+    check("voyage: you wake in a hospital", seen["woke"] == ("read", True), seen)
+    check("voyage: a city's things are kept", seen["kept"] == (1, 2) and seen["again"] == ("foot", True), seen)
+    for name in ("street", "map", "shop", "flat", "roof", "car"):
+        a = pngio.read_png(_voyage(f"city_{name}"))[:, :, :3].astype(float)
+        check(f"voyage: city {name} drawn", a.std() > 6.0, a.std())
+
+
+def test_voyage_racing():
+    """A space game: signing on, a race in a tube to its end, a pipe on a planet, a circuit, and giving up."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import universe
+        game = g["game"]
+        did = []
+        was, game.did = game.did, lambda what, n=None: (did.append(what), was(what, n))
+        yield
+
+        def begin(kind):
+            u = universe.Universe(1)
+            for q in u.systems:
+                q.danger = 0
+            p, way = next((p, w) for p in u.places.values() for w in u.raceways(p) if w["kind"] == kind)
+            u.you.money, u.you.system, u.ship.system, u.you.place, u.ship.place = 5e4, p.system, p.system, p.id, p.id
+            yield from _set_out(g, "pilot", u)
+            yield from _made(game)
+            return u, p, way
+
+        def enter(way, league):
+            assert game.enter_race(way, league)
+            for _ in range(6000):
+                yield
+                if game.mode == "race" and game.then is None:
+                    break
+                time.sleep(0.01)
+            yield from _made(game)
+            return game.race.heat
+
+        def drive(h, frames):
+            """Yours goes as a rival's does."""
+            hands = game._race_hands
+
+            def auto(dt):
+                hands(dt)
+                if h.race is not None:
+                    return game.acts.update(throttle=0.5, steer=0.0, brake=0.0)
+                h.me.skill = 0.9
+                a = h.me.drive(1 / 60)
+                h.me.skill = None
+                game.acts.update(zip(("steer", "lift", "throttle", "brake", "boost", "hop"), a))
+
+            game._race_hands = auto
+            for _ in range(frames):
+                yield
+            del game._race_hands
+
+        u, p, way = yield from begin("reef")
+        game.open("Racing")
+        yield
+        yield
+        yield "race_page"
+        seen["page"] = [n for n, _ in game._race_pages()]
+        seen["shut"] = game.enter_race(way, 1), u.you.money
+        u.racing()["paint"] = 6
+        h = yield from enter(way, 0)
+        seen["grid"] = len(h.racers), h.me.paint, u.you.money, game.committed, len(game.race.things) > 5
+        yield "race_grid"
+        yield from drive(h, 190)
+        yield "race_tube"
+        seen["off"] = h.time > 1, h.me.speed > 60, h.me.s > 0
+        game.view = "cockpit"
+        yield
+        yield "race_cockpit"
+        h.me.s, h.me.gone, h.me.laps = h.laps * h.c.length - 150.0, h.laps - 1, h.laps - 1
+        yield from drive(h, 30)
+        for _ in range(400):
+            yield
+            if game.race is None:
+                break
+        seen["done"] = game.mode, game.state, u.racing()["wins"], u.you.money, "race" in did, "raced" in did
+        seen["best"] = way["id"] in u.racing()["best"]
+        game.state = "play"
+        for kind in ("pipe", "circuit"):
+            u, p, way = yield from begin(kind)
+            mode = game.mode
+            h = yield from enter(way, None)
+            yield from drive(h, 200)
+            yield f"race_{kind}"
+            q = game._race_flat(h.pose(h.me)[0])
+            over = math.hypot(*q) - game.land.R - game.land.high(tuple(v / math.hypot(*q) for v in q))
+            seen[kind] = len(h.racers), h.me.speed > 5, over
+            game.open()
+            yield
+            yield
+            seen[kind + "_pages"] = [n for n, _ in game._race_pages()]
+            game.shut()
+            game._dim(game.end_race)
+            for _ in range(60):
+                yield
+            seen[kind + "_back"] = game.race is None, game.mode == mode, game.state
+
+    _pictures(VOYAGE, play, "race", 90000, size=(960, 540))
+    check("race: a station with a course has a page for it", seen["page"] == ["Racing"], seen["page"])
+    check("race: nobody's in the Masters before they've won", seen["shut"] == (False, 5e4), seen["shut"])
+    check("race: sixteen on the grid, the fee paid, nothing saved", seen["grid"] == (16, 6, 49500.0, True, True),
+          seen["grid"])
+    check("race: and off they go", all(seen["off"]), seen["off"])
+    check("race: won, paid, and back where you were", seen["done"] == ("fly", "read", [1, 0, 0], 54500.0, True, True),
+          seen["done"])
+    check("race: the best lap's kept", seen["best"])
+    check("race: a pipe over the ground, by yourself", seen["pipe"][:2] == (1, True) and 0 < seen["pipe"][2] < 400,
+          seen["pipe"])
+    check("race: a car on the road", seen["circuit"][:2] == (1, True) and -2 < seen["circuit"][2] < 60, seen["circuit"])
+    for k in ("pipe", "circuit"):
+        check(f"race: {k}: its pages, and giving up", seen[k + "_pages"] == ["Race", "Options"] and
+              seen[k + "_back"] == (True, True, "play"), (seen[k + "_pages"], seen[k + "_back"]))
+
+
+def test_voyage_cybernetics():
+    """A space game: a back alley surgeon, a full conversion, a robot gone wrong, and one that's no person."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import crew, cybernetics, outland, universe
+        game = g["game"]
+        did = []
+        was, game.did = game.did, lambda what, n=None: (did.append(what), was(what, n))
+        yield
+        u = universe.Universe(3)
+        for q in u.systems:
+            q.danger = 0
+        settings = cybernetics.settings(u)
+        settings["impostor"] = 0.0
+        p = next(q for q in u.places.values() if u.surgeon(q) == "alley")
+        u.you.money, u.you.system, u.ship.system, u.you.place, u.ship.place = 5e6, p.system, p.system, p.id, p.id
+        u.ship.kind = "frigate"
+        u.ship.crew += [crew.Hand(500 + i, f"Mara {i}", "marine", 2, make=("robot", "cyborg", "borg")[i % 3], seed=i)
+                        for i in range(6)]
+        yield from _set_out(g, "pilot", u)
+        yield from _made(game)
+        seen["hidden"] = "Body" not in [n for n, _ in game._cyber_pages()]
+        while game._out() is False:
+            yield
+        for _ in range(4):
+            yield
+        d = game.deck
+        t = d.doctor
+        d.at = t.at[0] + 0.9, t.at[1] + 0.9
+        d.yaw = math.atan2(t.at[0] - d.at[0], t.at[1] - d.at[1])
+        game._use_inside(t)
+        yield
+        seen["page"] = game.state, [n for n, _ in game._cyber_pages()], "alley" in did
+        yield from _made(game)
+        yield "cyber_page"
+        for part in list(u.implants(p))[:3]:
+            game._fitted(u.implant(p, part), part["name"])
+        seen["fitted"] = len(cybernetics.augments(u)) > 1, "augment" in did
+        plain = game.body_bars()
+        assert u.convert(p)
+        seen["borg"] = game.looks()["people"], [b[0] for b in plain], [b[0] for b in game.body_bars()]
+        f = outland.foot(u)
+        f["health"] = 100.0
+        u.you.pack["metal"] = 2
+        seen["mend"] = game.heal(), f["health"]
+        game.shut()
+        game.view = "chase"
+        yield from _made(game)
+        yield "cyber_borg"
+        game.view = "eyes"
+        # somebody on the deck who isn't
+        settings["impostor"], settings["loiter"] = 1.0, 0.0
+        u.impostor = lambda q: q is p
+        game._out()
+        for _ in range(200):
+            yield
+            if game.mode == "raid":
+                break
+        d = game.deck
+        seen["loose"] = game.mode, game.sc.rampage, d.wolf.hits, game.committed
+        d.at, d.yaw = d.at, d._towards(d.at, d.wolf.at)
+        yield from _made(game)
+        yield "cyber_unmasked"
+        while d.wolf.down < 0:
+            d._hit(d.wolf, True)
+        for _ in range(6):
+            yield
+        seen["stopped"] = game.mode, game.sc.rampage, "impostor" in did, len(cybernetics.spares(u))
+        del u.impostor
+        # one of the crew
+        assert game._leave() is not False
+        for _ in range(4):
+            yield
+        yield from _made(game)
+        h = next(h for h in u.ship.crew if h.make == "robot")
+        h.rogue = True
+        for _ in range(900):
+            game._aboard()
+            if game.mode == "aboard":
+                break
+            yield
+        assert u.snap(u.ship, h)
+        yield
+        game.open("Crew")
+        yield
+        yield "cyber_crew"
+        game.shut()
+        seen["hunt"] = game.hunt(), game.mode, game.deck.wolf.name == h.name
+        for _ in range(4):
+            outland.foot(u)["health"] = 100.0
+            yield
+        yield from _made(game)
+        yield "cyber_hunt"
+        d = game.deck
+        while d.wolf.down < 0:
+            d._hit(d.wolf, True)
+        for _ in range(6):
+            yield
+        seen["over"] = game.mode, u.mutiny, h in u.ship.crew, "rogue" in did
+        # and lost to one
+        h = next(h for h in u.ship.crew if h.make == "robot")
+        h.rogue = True
+        u.snap(u.ship, h)
+        assert game.hunt()
+        f["health"], f["shield"] = 1.0, 0.0
+        for _ in range(40):
+            if game.deck.over:
+                break
+            game.deck.hurt(500.0, h.name)
+        for _ in range(4):
+            yield
+        seen["woke"] = game.state, game.mode, u.mutiny, f["health"] > 50
+
+    _pictures(VOYAGE, play, "voyage", 6000, size=(640, 360))
+    check("voyage: a surgeon you have to find", seen["hidden"] and seen["page"] == ("menu", ["Body"], True), seen)
+    check("voyage: parts fitted", seen["fitted"] == (True, True), seen)
+    check("voyage: a full conversion runs on energy", seen["borg"] == (
+        "borg", ["Health", "Shield"], ["Health", "Shield", "Energy"]) and seen["mend"] == (True, 135.0), seen)
+    check("voyage: something that isn't a person", seen["loose"] == ("raid", "impostor", 20, True) and
+          seen["stopped"][:3] == ("deck", "", True) and seen["stopped"][3] > 0, seen)
+    check("voyage: a robot of yours hunted down", seen["hunt"] == (True, "raid", True) and
+          seen["over"] == ("aboard", None, False, True), seen)
+    check("voyage: losing to one costs a while in bed", seen["woke"] == ("read", "aboard", None, True), seen)
+    for name in ("page", "borg", "unmasked", "crew", "hunt"):
+        a = pngio.read_png(_voyage(f"cyber_{name}"))[:, :, :3].astype(float)
+        check(f"voyage: cyber {name} drawn", a.std() > 6.0, a.std())
+
+
+def test_voyage_base_of_a_colossus():
+    """A space game: a colossus that fell is made into a base, which builds, and has docks for your ships."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import deepspace as ds, outland, strongholds
+        game = g["game"]
+        yield
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        u, sc = game.u, game.sc
+        town = next(p for p in u.spots() if p.kind == "town")
+        land = outland.Outland(u, town.body, town.way)
+        for n in range(80):
+            way = land.put_flat(town.way, 1500.0 + 60 * n, 900.0 + 97 * (n % 7))
+            if not land.sea or land.high(way) > 8:
+                break
+        c = u._craft("freighter", "league", "Mule")
+        c.system, c.place, u.you.ship, u.you.place = u.you.system, "", c.id, ""
+        c.cargo.update(construction=60.0, manufacture=40.0)
+        sc.new_ship()
+        game._leave()
+        b, by = sc.space.bodies[town.body + 1], land.put_flat(way, 330.0, 100.0)
+        sc.enter(u.you.system, at=b.above(b.outside(way), 5000.0))
+        sc.set_down(town.body, by, land.high(by), game._tall())
+        u.you.more["ship_way"] = [u.you.system, town.body, *map(float, by)]
+        game._moved()
+        game.parked, game.mode = True, "fly"
+        yield
+        game._out()
+        for _ in range(20):
+            yield
+        land = game.land
+        land.go_to(way)
+        land.sites.clear()
+        q = u.set_foot(u._craft("colossus", "aumbrel", "Old Oak"))
+        q["at"] = [land.system, land.body, *way]
+        land.set_down_mech(q)
+        u.time = q["ends"] + 1
+        land._mechs_about()
+        land.go_to(land.put_flat(way, 0.0, 80.0))
+        for _ in range(3):
+            game.frame_begin(1 / 30)
+        seen["wreck"] = game.near and game.near.kind, len(u.fallen), land.may_settle()
+        game._use(game.near)
+        yield
+        yield "base_page"
+        game.shut()
+        p = game.make_base()
+        seen["begun"] = p is not None and strongholds.is_one(p), u.fallen, c.cargo.get("construction")
+        u.step(strongholds.RAISING + 10)
+        p.stock.update(construction=90.0, manufacture=90.0)
+        o = u._craft("corvette", "aumbrel", "Second")
+        o.system, o.place = p.system, p.id
+        seen["makes"] = game.make_there(p, "tank"), game.make_there(p, "shuttle")
+        ships = len(u.you.ships)
+        u.step(200)
+        seen["made"] = [m["kind"] for m in u.mechs], len(u.you.ships) - ships
+        eye = land.put_flat(way, -60.0, 330.0)
+        land.go_to(eye)
+        land.ahead, land.pitch = land._flat(ds.sub(ds.mul(way, land.R), land.p)), 0.2
+        for _ in range(40):
+            game.frame_begin(1 / 30)
+        seen["berths"] = sorted((s.kind, k.kind) for s, k in land.berths(p))
+        yield from _made(game, 900)
+        yield "base_up"
+        game.asset = ("place", p.id)
+        game.open("Assets")
+        yield
+        yield "base_assets"
+        game.shut()
+        seen["listed"] = any(o.it is p for o in u.holdings())
+        again = type(u).from_dict(json.loads(json.dumps(u.to_dict())))
+        seen["kept"] = [s.name for s in again.strongholds()] == [p.name]
+        pad = game._pad(land, p)
+        small = u._craft("scout", "league", "Third")
+        u.you.ship = small.id
+        sc.new_ship()
+        seen["pads"] = pad != game._pad(land, p) and land.high(game._pad(land, p)) > p.has["high"] + 0.1
+    _pictures(VOYAGE, play, "voyage", 6000, size=(640, 360))
+    check("voyage: a fallen colossus lies there to be used", seen["wreck"] == ("fallen", 1, ""), seen)
+    check("voyage: a base is made of it", seen["begun"] == (True, [], 20.0), seen)
+    check("voyage: it builds vehicles and small ships", seen["makes"] == (True, True) and
+          seen["made"] == (["tank"], 1), seen)
+    check("voyage: your ships stand in its docks", seen["berths"] ==
+          [("pad", "shuttle"), ("pad dock", "corvette")],
+          seen)
+    check("voyage: it's on the assets page, and in the save", seen["listed"] and seen["kept"], seen)
+    check("voyage: a small ship lands on the pad that's free", seen["pads"], seen)
+    for name in ("page", "up", "assets"):
+        a = pngio.read_png(_voyage(f"base_{name}"))[:, :, :3].astype(float)
+        check(f"voyage: base {name} drawn", a.std() > 6.0, a.std())
+
+
+def test_voyage_hollow_world():
+    """A space game: the world that rings is woken and gone into, built in, its lance fired, and moved."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import deepspace as ds, hollow
+        game = g["game"]
+        yield
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        u, sc = game.u, game.sc
+        for s in u.systems:
+            s.danger = 0.0
+        w, h = u.well(), u.hollow
+        seen["hidden"] = [n for n, _ in game._world_pages()], w.known
+        h["told"] = 2
+
+        def go(system, at, to):
+            u.you.system = u.ship.system = system
+            u.you.place = u.ship.place = ""
+            sc.docked = ""
+            sc.enter(system, at=at, ahead=ds.unit(ds.sub(to, at)))
+            game.pic.arrive(sc)
+            game.land, game.parked, game.mode = None, False, "fly"
+
+        go(w.system, ds.add(w.at, (400.0, 4200.0, -5200.0)), w.at)
+        for _ in range(3):
+            yield
+        seen["asleep"] = game._world_use(True), [n for n, _ in game._world_pages()]
+        yield from _made(game, 900)
+        game.open("World")
+        yield
+        yield "hol_asleep"
+        game.shut()
+        u.ship.cargo = {"energy": 300.0, "circuits": 60.0}
+        seen["ready"] = game._world_use(True)
+        game._ask()
+        yield
+        seen["woken"] = h["state"], u.ship.cargo
+        yield from _made(game, 900)
+        yield "hol_well"
+        # what it takes to finish the lance, and something to point it at
+        p = u._place(u.systems[u.within_id], "port", "Halfway Down", (9.0e5, 2.0e5, 1.0e5), "you", -1)
+        u._stores(p)
+        p.has["style"] = "league"
+        p.stock.update(hollow.LANCE)
+        seen["arm"] = u.arm_lance(), h["lance"] > 0
+        u.step(ds.DAY * 1.01)
+        seen["built"] = h["lance"]
+        p.stock["energy"] = hollow.CHARGE
+        o = u._place(u.system, "outpost", "Lantern Hold", ds.add(w.at, (9.0e4, 3.0e4, 5.0e4)), "reavers", -1)
+        u._stores(o)
+        game.open("World")
+        yield
+        game.aimed = "place", o.id
+        yield
+        yield "hol_awake"
+        seen["fired"] = game.fire_lance(("place", o.id)), o.kind, game.state
+        yield
+        seen["beam"] = len(game.pic.rays) > 3
+        # down the well
+        go(w.system, ds.add(w.at, (0.0, 1500.0, 0.0)), w.at)
+        for _ in range(400):
+            sc.ship.vel = (0.0, -500.0, 0.0)
+            game.frame_begin(1 / 30)
+            if u.you.system == u.within_id:
+                break
+        seen["in"] = u.you.system == u.within_id, sc.space.wall == hollow.WALL
+        yield from _made(game, 900)
+        yield "hol_in"
+        # as far as the ground lets you
+        go(u.within_id, (0.0, 0.0, hollow.WALL - 2.0e4), (0.0, 0.0, hollow.WALL))
+        for _ in range(60):
+            sc.ship.vel = (0.0, 0.0, 9.0e4)
+            game.frame_begin(1 / 30)
+        seen["wall"] = ds.size(sc.ship.at) < hollow.WALL
+        k = u._grey_ship(h["system"])
+        seen["said"] = [words for words, _ in game._world_lines()]
+        u.agents.pop(k.id)
+        to = next(s.id for s in u.systems if s.bodies and s.id != h["system"])
+        u._world_leaps(to)
+        for _ in range(3):
+            yield
+        seen["moved"] = w.system == to and u.you.system == u.within_id and u.system.gates == [to]
+        again = type(u).from_dict(json.loads(json.dumps(u.to_dict())))
+        seen["kept"] = again.hollow == u.hollow and again.systems[u.within_id].inside
+    _pictures(VOYAGE, play, "voyage", 6000, size=(640, 360))
+    check("voyage: the world that rings is a secret at first", seen["hidden"] == ([], False), seen)
+    check("voyage: its ring says what it lacks", "short of" in seen["asleep"][0] and
+          seen["asleep"][1] == ["World"],
+          seen)
+    check("voyage: and opens for what it takes", seen["ready"] == "open the ring" and
+          seen["woken"] == ("awake", {}), seen)
+    check("voyage: the lance is built, and fired", seen["arm"] == (True, True) and seen["built"] == 1.0 and
+          seen["fired"] == (True, "ruin", "play") and seen["beam"], seen)
+    check("voyage: the way in is down the well", seen["in"] == (True, True), seen)
+    check("voyage: there's ground at the end of it", seen["wall"], seen)
+    check("voyage: the grey are announced", len(seen["said"]) == 1 and "grey" in seen["said"][0], seen)
+    check("voyage: the whole world goes elsewhere, you in it", seen["moved"] and seen["kept"], seen)
+    for name in ("asleep", "well", "awake", "in"):
+        a = pngio.read_png(_voyage(f"hol_{name}"))[:, :, :3].astype(float)
+        check(f"voyage: hollow {name} drawn", a.std() > 6.0, a.std())
+
+
+def test_voyage_prometheus():
+    """A space game: beating the grey brings the Prometheus, an end that needn't be one, and all there is to do
+    aboard: her deck, her pocket, her guns and her captain's quarters."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import deepspace as ds, prometheus as P
+        from procibattle.universe import Craft
+        game = g["game"]
+        yield
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        u, sc = game.u, game.sc
+        for s in u.systems:
+            s.danger = 0.0
+        w, h = u.well(), u.hollow
+        u.you.system = u.ship.system = w.system
+        u.you.place = u.ship.place = ""
+        u.ship.cargo = {"energy": 300.0, "circuits": 60.0}
+        u.you.at = u.ship.at = ds.add(w.at, (400.0, 4200.0, -5200.0))
+        u.waken()
+        h["beaten"] = True
+        c = u._prize()
+        for i, kind in enumerate(("corvette", "fighter", "scout")):
+            o = Craft(900 + i, kind, "league", f"Ember {i}", c.system, order="aboard", aboard=c.id, home=c.id)
+            u.you.ships.append(o)
+            if i < 2:
+                seen[kind] = u.to_pad(o)
+        sc.docked = ""
+        sc.enter(w.system, at=ds.add(w.at, (400.0, 9000.0, -12000.0)), ahead=(0.0, 0.0, 1.0))
+        game.pic.arrive(sc)
+        game.land, game.parked, game.mode = None, False, "fly"
+        for _ in range(240):
+            yield
+            if game.finale:
+                break
+        her = next(m for m in sc.movers.values() if m.craft == c.id)
+        seen["met"] = c.order, ds.size(her.last) < 1500, game.state
+        yield from _made(game, 900)
+        yield "pro_end"
+        game._end_finale()
+        yield
+        seen["on"] = game.state, game.finale, bool(u.you.more["ended"])
+        sc.ship.at, sc.ship.vel = sc.space.move(her.ship.at, (0.0, 160.0, 0.0)), her.ship.vel
+        yield
+        yield
+        seen["over"] = game.go_over(c), u.ship is c, [o and o.kind for o in u.on_pads(c)]
+        yield from _made(game, 900)
+        out = next(o for o in u.you.ships if o.kind == "scout")
+        seen["pocket"] = u.pocket(c), sc.beam_out(out), u.pocket(c), out.aboard
+        game.open("Prometheus")
+        yield
+        yield
+        yield "pro_page"
+        game.shut()
+        seen["gun"] = game.man_gun("starboard"), sc.manned, bool(sc.seat)
+        yield
+        yield
+        game.trick()
+        seen["up"] = sc.manned
+        game._aboard()
+        for _ in range(200):
+            yield
+            if game.deck is not None:
+                break
+        yield from _made(game, 900)
+        d = game.deck
+        spots = {s.what: s for s in d.spots}
+        seen["spots"] = sorted(spots)
+        for name, at in (("deck", ((-4, 86), 20)), ("bar", ((-26, 8), 20)), ("home", ((21, 40), 130))):
+            d.at, d.yaw, d.pitch = at[0], math.radians(at[1]), -0.05
+            for _ in range(3):
+                yield
+            yield from _made(game, 900)
+            yield f"pro_{name}"
+            seen[name] = d.inn.where(*d.at).kind
+        game._flag_use(spots["gun port"])
+        yield
+        seen["seat"] = game.mode, sc.manned
+        game.trick()
+        yield
+        seen["back"] = game.mode, game.deck is d
+        small = u.on_pads(c)[1]
+        game.switch_to(small)
+        for _ in range(6):
+            yield
+        seen["off"] = u.ship is small, game.mode, u.on_pads(c)[1]
+        again = type(u).from_dict(json.loads(json.dumps(u.to_dict())))
+        seen["kept"] = again.prometheus().kind == P.KIND and again.you.more["ended"] == u.you.more["ended"]
+    _pictures(VOYAGE, play, "voyage", 8000, size=(640, 360))
+    check("voyage: the Prometheus comes to whoever beat the grey", seen["met"] == ("follow", True, "menu"), seen)
+    check("voyage: that's an end, but not the end", seen["on"] == ("play", None, True), seen)
+    check("voyage: ships stand on her deck", seen["over"] == (True, True, ["corvette", "fighter", None]), seen)
+    check("voyage: and are beamed out of her pocket", seen["pocket"] == ((1, 200), "", (0, 200), 0), seen)
+    check("voyage: her guns are taken, and left", seen["gun"][0] and seen["gun"][1] and not seen["up"], seen)
+    check("voyage: or taken on foot, and it's back to the room", seen["seat"][0] == "fly" and seen["seat"][1]
+          and seen["back"] == ("aboard", True), seen)
+    check("voyage: she has a deck, a bar and quarters to walk about in", [seen[k] for k in (
+        "deck", "bar", "home")] == ["flightdeck", "embers", "home"] and {"gun port", "gun starboard"} <= set(
+            seen["spots"]), seen)
+    check("voyage: a fighter's flown off her deck", seen["off"] == (True, "fly", None), seen)
+    check("voyage: a save keeps her", seen["kept"], seen)
+    for name in ("end", "page", "deck", "bar", "home"):
+        a = pngio.read_png(_voyage(f"pro_{name}"))[:, :, :3].astype(float)
+        check(f"voyage: Prometheus's {name} drawn", a.std() > 6.0, a.std())
+
+
+def test_voyage_radar():
+    """A space game: the radar, boxes round the ships in the colours of their sides, those out of view along the
+    edge, and arrows to the target and to where you're going."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import deepspace as ds
+        game = g["game"]
+        yield
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        u, sc = game.u, game.sc
+        game._leave()
+        p = next(p for p in u.spots() if p.dock)
+        sc.enter(u.you.system, at=ds.add(p.at, (0.0, 3000.0, -22000.0)), ahead=(0.0, -0.1, 1.0))
+        game.pic.arrive(sc)
+        game._moved()
+        game.parked, game.mode, game.view = False, "fly", "chase"
+        sc.trouble = 1.0e9
+        sc.movers.clear()
+        u.you.likes["combine"] = -0.9
+
+        def put(kind, side, way, name):
+            m = sc._mover(kind, side, sc.space.move(sc.ship.at, ds.qturn(sc.ship.q, way)), sc.ship.ahead, name,
+                          mode="park")
+            m.goal = m.ship.at
+            return m
+
+        put("corvette", "combine", (-200.0, 60.0, 900.0), "Ahead")
+        put("corvette", "league", (-900.0, 150.0, 2600.0), "Watch")
+        put("corvette", "you", (150.0, 60.0, 600.0), "Mine")
+        behind = put("frigate", "combine", (-6000.0, 0.0, -6000.0), "Behind")  # (that's to the right)
+        for i in range(3):
+            put("fighter", "combine", (6000.0, 100.0 * i, -6000.0), f"Left {i}")
+        game.course = ("place", p.id)
+        sc.target = behind.id
+        for _ in range(3):
+            yield
+        yield from _made(game, 900)
+        yield "radar"
+        w = game.shape[0]
+        seen["kept"] = game.kept[0] > w / 2
+        left = [h for h in game.crowds if h[0] < w / 2]
+        seen["crowd"] = len(left) <= 2 and sum(h[5] for h in left) >= 3
+        seen["stands"] = {c.name: c.stand for c in game.contacts if c.name in ("Ahead", "Watch", "Mine", "Behind")}
+        seen["goal"] = game._aim_of_it()[0] == game.course_name()
+        game.hits = {"m"}
+        game._scope_step(0.0)
+        game.hits = set()
+        for _ in range(200):
+            sc.trouble = 1.0e9
+            game.frame_begin(1 / 30)
+            if sc.pinged:
+                break
+        seen["ping"] = sc.pinged > 50, game._scope_step(0.0)
+        yield
+        yield "radar_ping"
+    _pictures(VOYAGE, play, "voyage", 6000, size=(640, 360))
+    check("voyage: whose side they're on", seen["stands"] == {
+        "Ahead": "foe", "Watch": "neutral", "Mine": "yours", "Behind": "foe"}, seen)
+    check("voyage: what's behind you to the right is marked on the right", seen["kept"], seen)
+    check("voyage: ships out of view crowd together at the edge", seen["crowd"], seen)
+    check("voyage: where you're going", seen["goal"], seen)
+    check("voyage: a tap on the radar scans", seen["ping"] == (True, False), seen)
+    a = pngio.read_png(_voyage("radar"))[:, :, :3].astype(int)
+    red = (a[:, :, 0] > 200) & (a[:, :, 1] < 130) & (a[:, :, 2] < 120)
+    green = (a[:, :, 1] > 200) & (a[:, :, 0] < 150) & (a[:, :, 2] < 180)
+    check("voyage: red and green boxes", red.sum() > 40 and green.sum() > 15, (red.sum(), green.sum()))
 
 
 def main():
