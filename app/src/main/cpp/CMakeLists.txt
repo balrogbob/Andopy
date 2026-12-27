@@ -39,6 +39,13 @@ target_include_directories(andopy_voxel PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(andopy_voxel PRIVATE -O2 -w -fvisibility=hidden)
 target_link_libraries(andopy_voxel m)
 
+# Virtual reality, through OpenXR (its headers are in openxr/): andopy_gui.vr loads it with ctypes. It opens the
+# headset's own library itself (on Android the OpenXR loader, libopenxr_loader.so, which an app made for a headset has).
+add_library(andopy_xr SHARED andopy_xr.c)
+target_include_directories(andopy_xr PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(andopy_xr PRIVATE -O2 -Wall -fvisibility=hidden)
+target_link_libraries(andopy_xr log m dl)
+
 # AndoC: Andopy's C compiler (the andoc/ submodule), which lets pip build C extensions on the device (see
 # app/src/main/python/andopy_cc.py). It is an executable, named libandoc.so so that the APK ships it as a native
 # library: Android runs only files from the app's nativeLibraryDir, and only native libraries are placed there.

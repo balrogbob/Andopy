@@ -65,15 +65,16 @@ _ARROWS = {"up": "Up", "down": "Down", "left": "Left", "right": "Right", "a": "R
 
 class State:
     """A gamepad at one moment. axes: lx, ly, rx, ry (-1..1, right and down positive), lt, rt (0..1);
-    buttons: the names held (BUTTONS); dev: Android's number for it."""
+    buttons: the names held (BUTTONS); dev: Android's number for it; names: what its own buttons are called, where
+    that isn't NAMES."""
 
-    __slots__ = ("axes", "buttons", "name", "dev")
+    __slots__ = ("axes", "buttons", "name", "dev", "names")
 
-    def __init__(self, axes=None, buttons=(), name="Gamepad", dev=None):
+    def __init__(self, axes=None, buttons=(), name="Gamepad", dev=None, names=None):
         self.axes = dict.fromkeys(AXES, 0.0)
         self.axes.update(axes or {})
         self.buttons = set(buttons)
-        self.name, self.dev = name, dev
+        self.name, self.dev, self.names = name, dev, names or NAMES
 
     def stick(self, side):
         """(x, y) of the "l" or "r" stick, its dead zone taken off and never past 1."""
@@ -112,6 +113,11 @@ def every(view=None):
     """The State of each gamepad that's connected, always in the same order: a player for each."""
     if _source is not None:
         return [s for s in (_source(),) if s is not None]
+    return plugged(view)
+
+
+def plugged(view=None):
+    """The State of each real gamepad, whatever set_source has put in their place."""
     app = getattr(view, "_app", None)
     if app is not None:                                # Android: the app's events keep these (tkinter)
         return [State(p["axes"], p["buttons"], p.get("name") or "Gamepad", dev)
@@ -243,17 +249,20 @@ class Gamepad:
         if self.active:
             for name, (t, _) in (self.binds if self.playing else self.menu_binds or self.binds).items():
                 if t == target or target in t.split("|"):
-                    return NAMES[name]
+                    return self.state.names.get(name, NAMES[name])
         return other
 
     def help(self):
         """[(button's name, what it does)] for the binds with labels, and the sticks."""
+        names = {**NAMES, **self.state.names}
         out = [("Left stick", "Pointer" if self.pointer_play else "Move")]
         if self.pointer_play:
             out += [("A", "Click"), ("Right stick", "Pan"), ("LT RT", "Zoom")]
+            if "pointer" in names:                     # (it has a better way to point: a hand's)
+                out = [(names["pointer"], "Click"), ("Right stick", "Pan"), ("Left stick", "Zoom")]
         elif self._look_area() is not None:
             out.append(("Right stick", "Look"))
-        return out + [(NAMES[n], label) for binds in (self.binds, self.menu_binds) for n, (_, label) in binds.items()
+        return out + [(names[n], label) for binds in (self.binds, self.menu_binds) for n, (_, label) in binds.items()
                       if label]
 
     # -- each frame

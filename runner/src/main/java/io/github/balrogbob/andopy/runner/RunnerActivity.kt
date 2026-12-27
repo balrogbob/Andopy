@@ -127,7 +127,7 @@ class RunnerActivity : AppCompatActivity() {
             var code: Int
             try {
                 files.extractIfNeeded()
-                for (lib in listOf("andopy_audio", "andopy_gl", "andopy_imgui", "andopy_voxel")) {
+                for (lib in listOf("andopy_audio", "andopy_gl", "andopy_imgui", "andopy_voxel", "andopy_xr")) {
                     try {
                         System.loadLibrary(lib)
                     } catch (e: UnsatisfiedLinkError) {

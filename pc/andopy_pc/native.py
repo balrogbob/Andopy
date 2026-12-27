@@ -1,5 +1,5 @@
-"""Building Andopy's native libraries for a PC: Dear ImGui (libandopy_imgui), sound (libandopy_audio) and voxels
-(libandopy_voxel),
+"""Building Andopy's native libraries for a PC: Dear ImGui (libandopy_imgui), sound (libandopy_audio), voxels
+(libandopy_voxel) and headsets (libandopy_xr),
 from the same C/C++ sources as the Android app (app/src/main/cpp), with the platform's compiler (gcc or
 clang on Linux and macOS, MSVC on Windows). setuptools finds the compiler where it's installed; without it (new
 virtual environments don't have it, and Python 3.12 dropped distutils) gcc or clang are called directly.
@@ -23,12 +23,16 @@ IMGUI_SOURCES = ["andopy_imgui.cpp", "cimgui/cimgui.cpp", "imgui/imgui.cpp", "im
 AUDIO_SOURCES = ["andopy_audio.c"]
 VOXEL_SOURCES = ["andopy_voxel.c", "andopy_voxel_model.c", "andopy_draw.c", "andopy_surface.c", "andopy_belts.c",
                  "andopy_texel.c", "andopy_noise.c"]
-LIBRARIES = {"andopy_imgui": IMGUI_SOURCES, "andopy_audio": AUDIO_SOURCES, "andopy_voxel": VOXEL_SOURCES}
+XR_SOURCES = ["andopy_xr.c"]
+LIBRARIES = {"andopy_imgui": IMGUI_SOURCES, "andopy_audio": AUDIO_SOURCES, "andopy_voxel": VOXEL_SOURCES,
+             "andopy_xr": XR_SOURCES}
 # what each source pulls in, for telling when a build is out of date
 _DEPENDS = {"andopy_imgui": ["andopy_imconfig.h", "andopy_imgui_layout.inc", "imgui/imgui.h",
                              "imgui/backends/imgui_impl_opengl3_loader.h", "cimgui/cimgui.h"],
             "andopy_audio": ["miniaudio.h", "stb_vorbis.c"],
-            "andopy_voxel": ["stb/stb_voxel_render.h", "stb/stb_perlin.h", "stb/stb_image.h"]}
+            "andopy_voxel": ["stb/stb_voxel_render.h", "stb/stb_perlin.h", "stb/stb_image.h"],
+            "andopy_xr": ["openxr/openxr.h", "openxr/openxr_loader_negotiation.h",
+                          "openxr/openxr_platform_defines.h"]}
 
 
 def file_name(name):
@@ -111,7 +115,7 @@ def _find_compiler():
 
 
 def build(name, cpp, out_dir, verbose=False):
-    """Compiles library name ("andopy_imgui", "andopy_audio" or "andopy_voxel") from the sources in cpp into out_dir.
+    """Compiles library name (one of LIBRARIES) from the sources in cpp into out_dir.
     Returns the library's path."""
     sources = LIBRARIES[name]
     os.makedirs(out_dir, exist_ok=True)

@@ -55,6 +55,7 @@ class Person:
         self.rng = rng_for("hifi-person", people, role, seed)
         self.pieces, self.height, self.joints = [], 1.8, np.zeros((len(BONES), 3))
         self.step = 0.012 / max(0.18, detail)
+        self.fingers = {}  # {side: [each finger's joints, how thick it is], the thumb's last}
 
     # ------------------------------------------------------------------ gathering its parts
     def add(self, m, look, tint=None, uv=None):
@@ -150,6 +151,31 @@ class Person:
         pose[h] = H[:3]
         return pose
 
+    def grasp(self, pose, side, goal):
+        """Moves an arm so that its hand closes on a bar (hifi.controls' grips): a 4x4 matrix in the middle of the bar,
+        +Y along it to the thumb, +Z ahead over the knuckles."""
+        k = self.height / 1.8
+        out = place(((-0.012 if side == "r" else 0.012) * k, 0.0, -0.004 * k))
+        return self.reach(pose, side, np.asarray(goal, float) @ out)
+
+    def handed(self, shape="open"):
+        """Its hands in another shape (SHAPES), which clips don't move: {"body": arrays() without them, "l", "r":
+        theirs}, all for the same pose. A robot's claws and the like stay as they are."""
+        a = self.arrays
+        hands = {s: AT["hand." + s] for s in "lr"}
+        most = a["bones"][np.arange(len(a["bones"])), a["weights"].argmax(1)].astype(int)
+        whose = most[a["idx"]]
+        out, left = {}, np.ones(len(a["idx"]), bool)
+        for s, b in hands.items():
+            mine = (whose == b).sum(1) >= 2
+            left &= ~mine
+            part = _part(a, a["idx"][mine])
+            if self.fingers.get(s) and len(part["pos"]):
+                part["pos"], part["nor"] = _curled(self, s, part["pos"], part["nor"], shape)
+            out[s] = part
+        out["body"] = _part(a, a["idx"][left])
+        return out
+
     def within(self, pose, pitch=0.0):
         """What it sees of itself, looking up by pitch: everything over the waist turns with its eyes, and there's no
         head (it's all drawn in to the bottom of the neck)."""
@@ -165,6 +191,68 @@ class Person:
             at = self.joint(pose, "neck") - (0.0, 0.05, 0.03)
             pose[AT[b], :, :3], pose[AT[b], :, 3] = 0.0, at
         return pose
+
+
+SHAPES = {  # how far each joint of a finger is bent from straight ahead (degrees), and the thumb across the palm
+    "open": ((4, 9, 16), None, -8), "hold": ((58, 104, 168), None, 58), "fist": ((74, 168, 236), None, 64),
+    "point": ((70, 160, 230), (2, 5, 8), 64)
+}
+
+
+def _part(a, idx):
+    """Some of a model's triangles, by themselves."""
+    use, back = np.unique(idx, return_inverse=True)
+    return {**{k: v[use] for k, v in a.items() if k != "idx"}, "idx": back.reshape(-1, 3).astype(np.uint32)}
+
+
+def _about(axis, a):
+    """A turn about any axis."""
+    x, y, z = axis
+    q = np.array([[0, -z, y], [z, 0, -x], [-y, x, 0]])
+    return np.eye(3) + math.sin(a) * q + (1 - math.cos(a)) * (q @ q)
+
+
+def _curled(who, side, pos, nor, shape):
+    """A hand's places and normals with its fingers in a shape."""
+    if shape not in SHAPES:
+        raise ValueError(f"no shape {shape!r} for a hand: use one of {', '.join(SHAPES)}")
+    rest, first, over = SHAPES[shape]
+    m = who.grip[side]
+    way, thumb = m[:3, 2], m[:3, 1]
+    palm = -m[:3, 0] if m[1, 0] > 0 else m[:3, 0]
+    k, wrist = who.height / 1.8, who.joints[AT["hand." + side]]
+    axis = np.cross(way, palm)
+    lines = [(wrist - way * 0.05 * k, wrist + way * 0.072 * k, 0.027 * k, np.eye(3), np.zeros(3), -1)]
+    *fingers, last = who.fingers[side]
+    top = max(range(len(fingers)), key=lambda i: fingers[i][0] @ thumb)
+    for i, (*j, r) in enumerate(fingers):
+        want, at = (first if first and i == top else rest), j[0]
+        for a, b, w in zip(j[:-1], j[1:], want):
+            d = b - a
+            R = _about(axis, math.radians(w) - math.atan2(d @ palm, d @ way))
+            lines.append((a, b, r, R, at - R @ a, i))
+            at = at + R @ d
+    a, b, c, r = last
+    R = _about(thumb, math.radians(over) * (1 if np.cross(thumb, way) @ palm > 0 else -1))
+    lines.append((a, b, r, R, a - R @ a, 99))
+    S = _about(axis, 0.6 if over > 0 else 0.0) @ R
+    lines.append((b, c, r * 0.9, S, a + R @ (b - a) - S @ b, 99))
+    far = np.empty((len(lines), len(pos)))
+    for i, (a, b, r, *_) in enumerate(lines):
+        d = b - a
+        t = np.clip((pos - a) @ d / (d @ d), 0.0, 1.0)
+        far[i] = np.linalg.norm(pos - a - t[:, None] * d, axis=1) - r
+    own = np.array([q[5] for q in lines])
+    near = np.where(own[:, None] >= 0, far, 1e9).argmin(0)  # (a place goes with one finger, and the palm)
+    far[(own[:, None] >= 0) & (own[:, None] != own[near][None])] = 1e9
+    w = np.exp(-np.clip(far - far.min(0), 0.0, 1.0) / (0.0028 * k))
+    w /= w.sum(0)
+    p, n = np.zeros(pos.shape), np.zeros(pos.shape)
+    for (*_, R, o, _), v in zip(lines, w):
+        p += v[:, None] * (pos @ R.T + o)
+        n += v[:, None] * (nor @ R.T)
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+    return p.astype(np.float32), n.astype(np.float32)
 
 
 def _along(way, side):
@@ -393,6 +481,7 @@ def _hand(who, k, s, fingers=4, fat=1.0):
     way, thumb, back = m[:3, 2], m[:3, 1], m[:3, 0]
     back = back if back[1] > 0 else -back  # out over its knuckles
     w = 0.018 * (4 / max(fingers, 1))**0.5
+    made = who.fingers["l" if s == ".l" else "r"] = []
     f.cone(who.joints[AT["fore" + s]] * 0.12 + h * 0.88, h, 0.027 * k * fat, 0.026 * k * fat, bone, 0.01)
     f.cone(h + way * 0.03 * k - thumb * 0.012 * k, h + way * 0.075 * k - thumb * 0.012 * k, 0.026 * k * fat,
            0.024 * k * fat, bone, 0.02 * k)
@@ -406,11 +495,13 @@ def _hand(who, k, s, fingers=4, fat=1.0):
         c = b + (way * 0.022 - back * 0.018) * long
         d = c + (way * 0.008 - back * 0.018) * long
         r = 0.0098 * k * fat * (4 / fingers)**0.4
+        made.append((a, b, c, d, r))
         f.cone(a, b, r * 1.08, r, bone, 0.006 * k).cone(b, c, r, r * 0.94, bone,
                                                         0.004 * k).cone(c, d, r * 0.94, r * 0.8, bone, 0.004 * k)
     a = h + way * 0.030 * k + thumb * 0.022 * k
     b = a + (way * 0.026 + thumb * 0.026 - back * 0.008) * k
     f.cone(a, b, 0.015 * k * fat, 0.0125 * k * fat, bone, 0.012 * k)
+    made.append((a, b, b + (way * 0.030 + thumb * 0.008 - back * 0.008) * k, 0.0125 * k * fat))
     f.cone(b, b + (way * 0.030 + thumb * 0.008 - back * 0.008) * k, 0.012 * k * fat, 0.0095 * k * fat, bone, 0.004 * k)
     return f
 

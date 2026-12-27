@@ -42,13 +42,13 @@ object Workspace {
     }
 
     /**
-     * Loads the audio, GL, Dear ImGui and voxel libraries and tells Python where the workspace and the user's skills
+     * Loads the audio, GL, Dear ImGui, voxel and headset libraries and tells Python where the workspace and the user's skills
      * are, as ANDOPY_WORKSPACE and ANDOPY_SKILLS,
      * so scripts can import helpers kept in a skill folder. Python must be started.
      */
     fun exportToPython(context: Context) {
         // Loaded here so that Python's ctypes finds it already in the process, by name.
-        for (lib in listOf("andopy_audio", "andopy_gl", "andopy_imgui", "andopy_voxel")) {
+        for (lib in listOf("andopy_audio", "andopy_gl", "andopy_imgui", "andopy_voxel", "andopy_xr")) {
             try {
                 System.loadLibrary(lib)
             } catch (e: UnsatisfiedLinkError) {
