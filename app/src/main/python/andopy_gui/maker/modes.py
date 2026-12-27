@@ -280,8 +280,8 @@ class FirstPerson(Walker):
     def place_camera(self, f):
         p, cam = self.game.player, self.game.cam
         cam.fov, cam.near, cam.far = 72, 0.03, 200
-        eye = p.pos + _np((0, 1.6 + math.sin(self.bob) * 0.04, 0))
-        cam.position = eye
+        eye = p.pos + _np((0, 1.6 + (math.sin(self.bob) * 0.04 if scene.through is None else 0.0), 0))
+        cam.position = eye                   # (in a headset the player's own head does the nodding)
         cam.target = eye + forward(p.yaw, p.pitch)
 
     def draw_overlay(self, r):

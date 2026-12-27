@@ -42,13 +42,14 @@ object Workspace {
     }
 
     /**
-     * Loads the audio, GL, Dear ImGui and voxel libraries and tells Python where the workspace and the user's skills
+     * Loads the audio, GL, Dear ImGui, voxel and headset libraries and tells Python where the workspace and the user's skills
      * are, as ANDOPY_WORKSPACE and ANDOPY_SKILLS,
-     * so scripts can import helpers kept in a skill folder. Python must be started.
+     * so scripts can import helpers kept in a skill folder, and whether they're to be shown [inHeadset] (ANDOPY_VR).
+     * Python must be started.
      */
-    fun exportToPython(context: Context) {
+    fun exportToPython(context: Context, inHeadset: Boolean = false) {
         // Loaded here so that Python's ctypes finds it already in the process, by name.
-        for (lib in listOf("andopy_audio", "andopy_gl", "andopy_imgui", "andopy_voxel")) {
+        for (lib in listOf("andopy_audio", "andopy_gl", "andopy_imgui", "andopy_voxel", "andopy_xr")) {
             try {
                 System.loadLibrary(lib)
             } catch (e: UnsatisfiedLinkError) {
@@ -59,6 +60,7 @@ object Workspace {
         environ.callAttr("__setitem__", "ANDOPY_NATIVE_LIB_DIR", context.applicationInfo.nativeLibraryDir)
         environ.callAttr("__setitem__", "ANDOPY_WORKSPACE", root(context).absolutePath)
         environ.callAttr("__setitem__", "ANDOPY_SKILLS", File(root(context), "skills").absolutePath)
+        if (inHeadset) environ.callAttr("__setitem__", "ANDOPY_VR", "1")
     }
 
     /** Where pip installs packages at runtime. */

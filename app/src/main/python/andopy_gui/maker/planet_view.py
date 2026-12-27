@@ -23,7 +23,7 @@ import threading
 import andopy_noise
 import numpy as np
 
-from andopy_gui import _platform, scene
+from andopy_gui import _platform, scene, stereo
 from andopy_gui.gl import gles as g
 from procibattle import worldground
 
@@ -42,6 +42,8 @@ uniform vec4 air;                 // what the air scatters (r g b, per metre at 
 uniform highp float thin;         // the height over which it thins (0: none)
 uniform vec3 sun;                 // the way to it
 uniform vec3 sunlight;
+uniform highp float under;        // how far under water the eye is (metres), or 0
+uniform vec3 murk;                // the water's colour
 
 // how much air a ray from p goes through, up to its end
 highp float depth_up(highp float r, float mu) {
@@ -57,7 +59,25 @@ highp float depth_up(highp float r, float mu) {
 }
 
 // the light the air sends along a way, over so many metres, and in `through` how much comes past it
+// what's seen through water, with the eye in it: only so far, and darker the deeper it is
+vec3 sunk(vec3 way, highp float far, out vec3 through) {
+    vec3 up = -normalize(middle);
+    float climb = dot(way, up);
+    float go = climb > 0.0 ? min(far, under / max(climb, 1e-4)) : far;
+    vec3 tone = murk / max(max(murk.r, murk.g), max(murk.b, 0.02));
+    vec3 lost = 0.0035 + 0.0150 * (1.0 - tone) * (1.0 - tone);
+    through = exp(-lost * min(go, 1e5));
+    float day = 0.05 + 0.95 * smoothstep(-0.12, 0.35, dot(up, sun));
+    float deep_ = max(0.0, under - climb * min(go, 130.0));
+    vec3 glow = tone * dot(sunlight, vec3(0.13)) * day * (0.045 + 0.60 * exp(-deep_ / 110.0));
+    return glow * (1.0 - through);
+}
+vec3 dim(highp float deep_) {                    // what's left of the daylight so far down
+    vec3 tone = murk / max(max(murk.r, murk.g), max(murk.b, 0.02));
+    return mix(tone, vec3(1.0), exp(-deep_ / 14.0)) * (0.05 + 0.95 * exp(-deep_ / 120.0));
+}
 vec3 breathe(vec3 way, highp float from, highp float far, out vec3 through, const int steps) {
+    if (under > 0.0) return sunk(way, far, through);
     through = vec3(1.0);
     if (thin <= 0.0 || far <= from) return vec3(0.0);
     vec3 beta = air.rgb;
@@ -92,6 +112,7 @@ vec3 sun_at(highp vec3 p) {
     float mu = dot(q, sun) / r;
     float low = -sqrt(max(0.0, 1.0 - (ground / r) * (ground / r)));
     float up = smoothstep(low - 0.012, low + 0.012, mu);
+    if (under > 0.0) return sunlight * up * dim(max(0.0, ground - r));
     if (thin <= 0.0) return sunlight * up;
     highp float d = depth_up(max(r, ground + 1.0), max(mu, low + 0.002));
     return sunlight * up * exp(-(air.rgb + air.w * 1.1) * min(d, 1e8));
@@ -99,7 +120,8 @@ vec3 sun_at(highp vec3 p) {
 vec3 sky_light(highp vec3 p, float up) {
     float day = smoothstep(-0.18, 0.35, dot(normalize(p - middle), sun));
     vec3 blue = thin > 0.0 ? mix(vec3(0.5), air.rgb / max(air.b, max(air.r, air.g)), 0.55) * 0.42 : vec3(0.03);
-    return (sunlight * blue * day + vec3(0.045, 0.055, 0.080)) * (0.72 + 0.28 * up);
+    vec3 sky = (sunlight * blue * day + vec3(0.045, 0.055, 0.080)) * (0.72 + 0.28 * up);
+    return under > 0.0 ? sky * dim(max(0.0, ground - length(p - middle))) : sky;
 }
 vec3 film(vec3 c) {
     c = max(c, 0.0) * 0.5;
@@ -240,6 +262,7 @@ in vec4 v_mix;
 uniform float time;
 uniform vec3 deep;                       // its colour
 uniform float burning;                   // it's lava
+uniform highp vec2 part;                 // what's drawn of it now: from how far ahead of the eye, and up to where
 out vec4 frag;
 """ + _AIR + """
 vec3 waves(vec2 p, float t) {
@@ -255,6 +278,8 @@ vec3 waves(vec2 p, float t) {
     return n;
 }
 void main() {
+    highp float ahead = 1.0 / gl_FragCoord.w;
+    if (ahead < part.x || ahead >= part.y) discard;
     float far = length(v_at);
     vec3 way = v_at / far;
     vec3 up = normalize(v_at - middle);
@@ -263,6 +288,17 @@ void main() {
     float calm = 1.0 / (1.0 + far / 450.0);
     vec3 s = waves(p, time) * calm;
     vec3 n = normalize(up + e * s.x + o * s.y);
+    if (under > 0.0) {                                   // from below: a bright round window, and a mirror about it
+        float out_ = smoothstep(0.60, 0.74, dot(n, way) + s.x * 0.6);
+        vec3 through, haze = sunk(way, far, through), tone = murk / max(max(murk.r, murk.g), max(murk.b, 0.02));
+        float beam = pow(max(dot(normalize(way + n * 0.15), sun), 0.0), 90.0);
+        vec3 dome = sky_light(v_at, 1.0) * 2.2 + sunlight * 1.6 * beam;
+        float glint = clamp(0.5 + (s.x + s.y) * 6.0, 0.0, 1.0);
+        vec3 c = mix(tone * sky_light(v_at, 1.0) * (0.25 + 0.35 * glint), dome * (0.75 + 0.35 * glint), out_);
+        if (burning > 0.5) c = linear(deep) * 2.0;
+        frag = vec4(film(c * through + haze), 1.0);
+        return;
+    }
     float see = max(dot(n, -way), 0.0);
     float mirror = 0.02 + 0.98 * pow(1.0 - see, 5.0);
     vec3 sunny = sun_at(v_at), dome = sky_light(v_at, 1.0) * 2.0;
@@ -270,7 +306,7 @@ void main() {
     vec3 half_ = normalize(sun - way);
     float shine = pow(max(dot(n, half_), 0.0), mix(60.0, 420.0, calm)) * mix(0.8, 6.0, calm);
     vec3 c = mix(body, dome, mirror * 0.75) + sunny * shine * 0.6;
-    float a = mix(0.74, 0.97, clamp(mirror * 2.0 + far / 3000.0, 0.0, 1.0));
+    float a = mix(0.86, 0.97, clamp(mirror * 2.0 + far / 3000.0, 0.0, 1.0));
     if (burning > 0.5) {
         float crust = sin(p.x * 0.13 + s.x * 9.0 + time * 0.1) * sin(p.y * 0.11 - s.y * 9.0) * 0.5 + 0.5;
         c = mix(linear(deep) * 2.2, vec3(0.03, 0.01, 0.01), smoothstep(0.35, 0.8, crust) * 0.8);
@@ -339,6 +375,11 @@ out vec4 frag;
     if (disc < 0.995) c = c * (mu < disc ? 1.0 : 0.0) + star_near(way, mu);
     else c += sunlight * (edge * 30.0 + 0.9 / (1.0 + wide * wide * 0.6) + 0.04 / (1.0 + wide * 0.4));
     vec3 through = vec3(1.0), glow = vec3(0.0);
+    if (under > 0.0) {
+        glow = sunk(way, 1e6, through);
+        frag = vec4(film(sky_light(way, 1.0) * 1.6 * through + glow), 1.0);
+        return;
+    }
     if (shown > 0.5 && thin > 0.0) {
         highp float b = dot(way, middle), cc = dot(middle, middle);
         highp float top = ground + thin * 9.0;
@@ -506,6 +547,8 @@ class Look:
         self.colour = colour
         self.view = np.asarray(camera.view_matrix(), np.float64)
         self.fov, self.aspect = camera.fov, frame.aspect
+        if scene.through is not None:                    # (in a headset it has another lens than its own)
+            self.fov = 2 * math.degrees(math.atan(1 / float(camera.projection_matrix(frame.aspect)[1][1])))
         rect = np.zeros(4, np.int32)
         g.glGetIntegerv(g.GL_VIEWPORT, rect)
         self.rect = tuple(int(v) for v in rect)
@@ -520,7 +563,7 @@ class Look:
 
     def sides(self):
         """The view's four sides and what's behind it, as planes facing in: (5, 3) normals through the eye."""
-        m = np.asarray(self.projection(0.5, 10.0), np.float64) @ self.view
+        m = np.asarray(stereo.wide(self.projection(0.5, 10.0)), np.float64) @ self.view
         s = np.stack([m[3] + m[0], m[3] - m[0], m[3] + m[1], m[3] - m[1], m[3]])[:, :3]
         return s / np.linalg.norm(s, axis=1, keepdims=True)
 
@@ -603,6 +646,7 @@ class PlanetView:
         self.there, self.sink = ([], None, None), 0.0  # (sink: metres too low it's drawn: under a floor)
         self.stale, self.flats = set(), len(self.ground.changes)
         self.cover = None
+        self.seen, self.dry = 0.0, False  # (how high the eye is; dry: it's in a cave or a room, whatever the height)
         for _ in range(2 if helped() else 1):
             threading.Thread(target=self._make, daemon=True).start()
         liquid = self.ground.liquid
@@ -643,7 +687,7 @@ class PlanetView:
         self.stale |= {k for k, p in self.patches.items() if self._touched(p, new)}
 
     def _touched(self, p, flats):
-        cell = p.radius * 1.4 / self.ground.n  # (what's smaller than that doesn't show in it)
+        cell = p.size / self.ground.n  # (what's smaller than that doesn't show in it)
         return any(cell < r * 2.0 and float(np.linalg.norm(p.origin - np.asarray(at, float) * (self.ground.R + high)))
                    < p.radius + r + 60.0 for at, r, high in flats)
 
@@ -768,10 +812,19 @@ class PlanetView:
         s.set("thin", self.thin)
         s.set("sun", look.sun)
         s.set("sunlight", tuple(c * 2.6 for c in look.colour))
+        s.set("under", self.under)
+        s.set("murk", tuple(max(0.02, c)**2.2 for c in self.deep))
 
-    def draw(self, look, near=0.3, far=1e12):
+    @property
+    def under(self):
+        """How far under water the eye is (metres), or 0."""
+        return max(0.0, -float(self.seen)) if self.ground.sea and not self.dry else 0.0
+
+    def draw(self, look, near=0.3, far=1e12, sea=None):
         """The ground and the sea between two distances from the eye (metres as they're drawn), with a depth range of
-        their own: draw the far part first, clear the depth, then the near part, and what stands on it."""
+        their own: draw the far part first, clear the depth, then the near part, and what stands on it. sea: from where
+        to where the sea's drawn, if not all of that (it can be seen through: where two parts lap, it'd be there
+        twice)."""
         turned = _turning(self.body)
         sides = look.sides() @ turned[:3, :3]                   # (in the planet's axes)
         todo, t = [], math.tan(math.radians(look.fov / 2))
@@ -812,6 +865,8 @@ class PlanetView:
             g.glEnable(g.GL_DEPTH_TEST)
             g.glEnable(g.GL_CULL_FACE)
             g.glCullFace(g.GL_BACK)
+            if which == "sea" and self.under:
+                g.glDisable(g.GL_CULL_FACE)
             if which == "ground":
                 for k, name in enumerate(("grass", "sand", "rock", "snow")):
                     pics[k].bind(k)
@@ -820,6 +875,7 @@ class PlanetView:
                 s.set("deep", self.deep)
                 s.set("burning", 1.0 if self.burning else 0.0)
                 s.set("time", look.time % 3600.0)
+                s.set("part", sea or (near, far))
                 g.glEnable(g.GL_BLEND)
                 g.glBlendFunc(g.GL_SRC_ALPHA, g.GL_ONE_MINUS_SRC_ALPHA)
             for _, p, off in some:
@@ -839,10 +895,10 @@ class PlanetView:
         """All of it, in three parts, far to near, each with the whole of the depth range to itself. things(near, far)
         draws whatever else is there, with those as the camera's; ball: the planet's Ball, to fade over it from afar."""
         low = self.under_clouds
-        if low:
+        if low and not self.under:
             self.clouds(look)
         far = self.SPLIT * 0.98, 4.0e8  # (the same for the ground and for what's on it, or they don't meet)
-        self.draw(look, *far)
+        self.draw(look, *far, (self.SPLIT, 1e12))
         over = ball.over(look) if ball is not None else 0.0
         if over > 0.0:
             ball.draw(look, over, limb=False)
@@ -850,9 +906,10 @@ class PlanetView:
             self.clouds(look)
         if things is not None:
             things(*far)
-        for a, b in ((self.CLOSE * 0.98, self.SPLIT * 1.02), (near, self.CLOSE * 1.02)):
+        for a, b, sea in ((self.CLOSE * 0.98, self.SPLIT * 1.02, (self.CLOSE, self.SPLIT)),
+                          (near, self.CLOSE * 1.02, (0.0, self.CLOSE))):
             g.glClear(g.GL_DEPTH_BUFFER_BIT)
-            self.draw(look, a, b)
+            self.draw(look, a, b, sea)
             if things is not None:
                 things(a, b)
 
@@ -901,6 +958,9 @@ class PlanetView:
         day = min(1.0, max(0.0, (mu + 0.18) / 0.53))
         day = day * day * (3 - 2 * day)
         thick = math.exp(-max(0.0, self.seen) / self.thin) if self.thin else 0.0
+        if self.under:
+            day *= 0.10 + 0.90 * math.exp(-self.under / 120.0)
+            sun = sun * math.exp(-self.under / 120.0)
         blue = np.array(self.air[:3]) / max(max(self.air[:3]), 1e-12) * 0.45 + 0.4 if self.thin else np.zeros(3)
         return sun, blue * day * thick * 0.55 + 0.05
 
@@ -1019,6 +1079,7 @@ class Sky:
             planet._air(s, look)
         else:
             s.set("thin", 0.0)
+            s.set("under", 0.0)
             s.set("sun", look.sun)
             s.set("sunlight", tuple(c * 2.6 for c in look.colour))
         self.stars.bind(0)

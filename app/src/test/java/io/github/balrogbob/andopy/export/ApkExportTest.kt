@@ -106,7 +106,33 @@ class ApkExportTest {
             assertEquals(3, manifest.attribute("manifest", BinaryXml.ATTR_VERSION_CODE)?.data)
         }
         println("Exported ${out.length()} bytes to $out")
+        forHeadset(template, host, project, key, File(work, "headset.apk"))
         work.deleteRecursively()
+    }
+
+    /** The same game for a headset, whose own categories an ordinary app must not have. */
+    private fun forHeadset(template: ByteArray, host: File, project: File, key: SigningKey, out: File) {
+        fun manifest(headset: Boolean): BinaryXml {
+            val exporter = ApkExporter({ template.inputStream() }, listOf(host), project, null, key)
+            val options = ExportOptions("CI Game", "com.example.vr", 1, "1.0", "main.py", headset = headset,
+                abis = setOf("arm64-v8a"))
+            assertTrue(exporter.config(options).contains("\"headset\": $headset"))
+            exporter.export(options, out)
+            ZipFile(out).use { z ->
+                assertNotNull("the OpenXR loader", z.getEntry("lib/arm64-v8a/libopenxr_loader.so"))
+                return BinaryXml(z.getInputStream(z.getEntry("AndroidManifest.xml")).readBytes())
+            }
+        }
+        val vr = manifest(true)
+        val flat = manifest(false)
+        for (name in ApkExporter.HEADSET_NAMES.values) {
+            assertTrue(name, name in vr.strings)
+            assertFalse(name, name in flat.strings)
+        }
+        for ((xml, value) in listOf(vr to -1, flat to 0)) {
+            val at = xml.attributes("uses-feature", BinaryXml.ATTR_NAME).indexOfFirst { it.stringValue == ApkExporter.HEAD_TRACKING }
+            assertEquals(value, xml.attributes("uses-feature", BinaryXml.ATTR_REQUIRED)[at].data)
+        }
     }
 
     /** A 1×1 PNG. */

@@ -9,6 +9,9 @@
     <string name="close_files">Close files</string>
 
     <string name="run">Run</string>
+    <string name="run_headset">Run in the headset</string>
+    <string name="headset_error">The program stopped in the headset</string>
+    <string name="ask_ai_fix">Ask the assistant</string>
     <string name="rerun">Run again</string>
     <string name="undo">Undo</string>
     <string name="redo">Redo</string>
@@ -233,6 +236,7 @@
     </string-array>
     <string name="export_fullscreen">Full screen (hide the status and navigation bars)</string>
     <string name="export_keep_screen_on">Keep the screen on</string>
+    <string name="export_headset">For a VR headset (Meta Quest): 3D games go all round the player</string>
     <string name="export_packages">Include installed packages (%1$s)</string>
     <string name="export_abis">Devices</string>
     <string name="export_abi_arm">Phones and tablets (arm64)</string>

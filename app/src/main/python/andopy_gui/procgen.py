@@ -43,7 +43,7 @@ import time
 
 import numpy as np
 
-from andopy_gui import scene
+from andopy_gui import scene, stereo
 from andopy_gui.gl import gles as g
 
 __all__ = ["build", "kits", "texture", "atlas_pixels", "Static", "Rig", "Renderer", "Lights", "renderer",
@@ -549,7 +549,7 @@ class Renderer:
         """Draws through these matrices from here on, until the next begin() or resume()."""
         self.shader.set("view", view)
         self.shader.set("projection", projection)
-        clip = np.asarray(projection) @ np.asarray(view)          # the view's six sides, as planes facing in
+        clip = stereo.wide(np.asarray(projection)) @ np.asarray(view)  # its six sides, facing in
         sides = np.concatenate([clip[3] + clip[:3], clip[3] - clip[:3]])
         self._sides = (sides / np.maximum(np.linalg.norm(sides[:, :3], axis=1, keepdims=True), 1e-9)).tolist()
 
@@ -1909,6 +1909,36 @@ class Viewmodel:
         self.fov, self.near = self.model.meta.get("fov", 65.0), self.model.meta.get("near", 0.03)
         self.clip = "draw" if "draw" in self.rig.clips else "idle"
         self.t = 0.0
+        self._grip = None
+
+    def _in_hand(self):
+        """In a headset the weapon is in the player's own hand: (where to draw it, what of it isn't), or None."""
+        world = scene.through
+        if world is None or not hasattr(world, "carry"):
+            return None
+        if self._grip is None:
+            parts, rest = self.model.parts, self.rig.matrices(self.rig.frame("idle", 0.0))
+            left = "hand_l" in parts and "hand_r" in parts and any(abs(v) > 0.01 for v in parts["hand_r"].offset)
+            hand = "hand_l" if left or "hand_r" not in parts else "hand_r"
+            muzzle = self.model.meta.get("sockets", {}).get("muzzle")
+            back = np.eye(4)
+            if hand in parts and parts[hand].mesh is not None:
+                at = np.mean([p for t in parts[hand].mesh.tris for p in t[:3]], axis=0)
+                back[:3, 3] = -(np.asarray(rest[hand], float) @ np.array([*at, 1.0]))[:3]
+            if muzzle is not None:                       # what shoots points where the hand does
+                way = np.asarray(rest[muzzle["part"]], float)[:3, :3] @ np.asarray(muzzle["normal"], float)
+                z = -way / np.linalg.norm(way)
+                x = np.cross((0.0, 1.0, 0.0), z)
+                x /= np.linalg.norm(x)
+                turn = np.eye(4)
+                turn[:3, :3] = np.stack([x, np.cross(z, x), z])
+                back = turn @ back
+            swings = muzzle is None and self.model.meta.get("asset", "").split("/")[-1] in ("melee", "fists", "tool")
+            others = ("arm_", "hand_l" if hand == "hand_r" else "hand_r")
+            self._grip = int(hand == "hand_r"), swings, back, others
+        side, swings, back, others = self._grip
+        m = world.carry(side, swings)
+        return None if m is None else ((m @ back).astype(np.float32), others, swings)
 
     @property
     def busy(self):
@@ -1929,10 +1959,21 @@ class Viewmodel:
         elif not self.rig.clips[self.clip].get("loop", False) and self.t >= self.rig.clip_length(self.clip):
             self.clip, self.t = base, 0.0
 
+    _at = None                                           # where it was drawn in a headset's hand, else None
+
     def _base(self, r):
         return np.linalg.inv(np.asarray(r._view, dtype=np.float32))
 
     def draw(self, r, tint=(1, 1, 1, 1)):
+        held = self._in_hand()
+        if held is not None:
+            clip, t = ("idle", 0.0) if held[2] or self.clip == "walk" else (self.clip, self.t)
+            self._at = held[0], clip, t
+            self.rig.draw(r, held[0], clip=clip, time=t, tint=tint, hide=held[1])
+            return
+        self._at = None
+        if any(h.keeps for h in getattr(getattr(scene.through, "stage", None), "hands", ())):    # (it's put away)
+            return
         g.glClear(g.GL_DEPTH_BUFFER_BIT)
         self.rig.draw(r, self._base(r), clip=self.clip, time=self.t, tint=tint)
 
@@ -1941,8 +1982,9 @@ class Viewmodel:
         s = self.model.meta.get("sockets", {}).get(name)
         if s is None:
             return None
-        mats = self.rig.matrices(self.rig.frame(self.clip, self.t))
-        return (self._base(r) @ mats[s["part"]] @ np.array([*s["pos"], 1.0], dtype=np.float32))[:3]
+        base, clip, t = self._at or (self._base(r), self.clip, self.t)
+        mats = self.rig.matrices(self.rig.frame(clip, t))
+        return (base @ mats[s["part"]] @ np.array([*s["pos"], 1.0], dtype=np.float32))[:3]
 
 
 class Cockpit:

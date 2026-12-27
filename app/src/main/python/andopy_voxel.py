@@ -1324,6 +1324,7 @@ class Renderer:
 
     def _visible(self, world):
         """Chunks in the view frustum, with their distances."""
+        from andopy_gui import stereo
         keys = list(self.chunks)
         if not keys:
             return []
@@ -1335,7 +1336,7 @@ class Renderer:
             corners[:, k, 1] = sy if k & 2 else 0
             corners[:, k, 2] = c[:, 1] + (CHUNK if k & 4 else 0)
         corners[:, :, 3] = 1
-        clip = corners @ self.pv.T
+        clip = corners @ (stereo.wide(self.projection) @ self.view).T
         w = clip[..., 3:4]
         out = np.zeros(len(keys), bool)
         for axis in range(3):

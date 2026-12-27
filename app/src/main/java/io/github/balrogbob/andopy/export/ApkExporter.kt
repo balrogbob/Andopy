@@ -25,6 +25,8 @@ data class ExportOptions(
     val includePackages: Boolean = true,
     /** The CPU types to include; fewer makes a smaller APK that runs on fewer devices. */
     val abis: Set<String> = setOf("arm64-v8a", "x86_64"),
+    /** For a standalone headset: it opens all round the player there (and on a phone as any app does). */
+    val headset: Boolean = false,
 )
 
 /**
@@ -103,7 +105,8 @@ class ApkExporter(
         append("  \"entry\": ").append(jsonString(o.entry.replace(File.separatorChar, '/'))).append(",\n")
         append("  \"orientation\": ").append(jsonString(o.orientation)).append(",\n")
         append("  \"fullscreen\": ").append(o.fullscreen).append(",\n")
-        append("  \"keep_screen_on\": ").append(o.keepScreenOn).append("\n")
+        append("  \"keep_screen_on\": ").append(o.keepScreenOn).append(",\n")
+        append("  \"headset\": ").append(o.headset).append("\n")
         append("}\n")
     }
 
@@ -150,6 +153,17 @@ class ApkExporter(
 
     internal fun patchManifest(bytes: ByteArray, o: ExportOptions): ByteArray {
         val xml = BinaryXml(bytes)
+        if (o.headset) {
+            // The template's own names for these do nothing: a headset would give any app that has them the whole view.
+            for ((name, real) in HEADSET_NAMES) {
+                if (xml.replaceInStrings(name, real) == 0) throw ExportException("The app template is damaged ($name not found).")
+            }
+            val features = xml.attributes("uses-feature", BinaryXml.ATTR_NAME)
+            val required = xml.attributes("uses-feature", BinaryXml.ATTR_REQUIRED)
+            if (features.size == required.size) {
+                features.zip(required).filter { it.first.stringValue == HEAD_TRACKING }.forEach { it.second.setBoolean(true) }
+            }
+        }
         if (xml.replaceInStrings(TEMPLATE_PACKAGE, o.packageName) == 0) {
             throw ExportException("The app template is damaged (package name not found).")
         }
@@ -225,6 +239,12 @@ class ApkExporter(
 
     companion object {
         const val TEMPLATE_PACKAGE = "io.github.balrogbob.andopy.template"
+        /** What the template calls a headset's intent categories, and what they are. */
+        val HEADSET_NAMES = mapOf(
+            "$TEMPLATE_PACKAGE.category.HEADSET" to "com.oculus.intent.category.VR",
+            "$TEMPLATE_PACKAGE.category.IMMERSIVE" to "org.khronos.openxr.intent.category.IMMERSIVE_HMD",
+        )
+        const val HEAD_TRACKING = "android.hardware.vr.headtracking"
         const val APP_ASSETS = "andopy_app"
         const val SITE_ASSETS = "andopy_site"
         const val FILE_LIST = "andopy_files.txt"

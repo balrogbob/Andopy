@@ -1371,6 +1371,14 @@ def run(view, draw, fps=None):
         _pump(0.0)
         if not (view._alive and view.master._alive):
             break
+        stage = _headset(view)
+        if stage is not None:                          # (the headset says when the next frame is)
+            last = limit and stage.frames + 1 >= limit
+            keep = stage.step(draw, shot if last else None)
+            last = limit and stage.frames >= limit
+            if keep is False or last:
+                break
+            continue
         f = view.begin()
         if f is None:
             _pump(0.05)
@@ -1389,6 +1397,17 @@ def run(view, draw, fps=None):
             left = min_dt - (time.perf_counter() - start)
             if left > 0:
                 time.sleep(left)
+
+
+def _headset(view):
+    """The view's vr.Stage, if it's shown in a headset (or was asked to be: ANDOPY_VR)."""
+    if getattr(view, "_vr", None) is None and not os.environ.get("ANDOPY_VR"):
+        return None
+    from andopy_gui import vr
+    if view.master._handle is None:
+        view.master._show()
+    glfw.make_context_current(view.master._handle)
+    return vr._maybe(view)
 
 
 def _save_frame(frame, path):

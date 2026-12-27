@@ -44,6 +44,7 @@ from andopy_gui.maker import project as proj
 from andopy_gui.maker import seafloor
 from andopy_gui.maker import ships as ships_mod
 from andopy_gui.maker import texel as texel_mod
+from andopy_gui.maker import things
 from andopy_gui.maker import world
 
 TEAM = "blue"
@@ -235,6 +236,7 @@ class Game(awards.Host):
         self.project, self.view, self.ui, self.editor = project, view, ui, editor
         if hasattr(self, "map2d"):           # played again: the last play's touches, sounds and splats go
             self.map2d.leave()
+            self.things.close()
             self.mode.leave()
             self.stop_sounds()
             if self._texel is not None:
@@ -269,6 +271,7 @@ class Game(awards.Host):
         self.climate = None                  # maker.climate: snow, ice and exposure outdoors
         self.works = None                    # maker.factory: the level's belts and machines
         self.map2d = map2d.Map2D(self)       # maker.map2d: the level from above, as sprites (M)
+        self.things = things.Things(self)     # maker.things: in a headset, things to pick up and throw
         self.block_ice = None                # voxel_level.Ice: ice on a cold block world's water
         self.digging = None                  # maker.digging: the player digs a block world's blocks
         self.thunder = procgen.WeatherSounds(volume=0.7, warm=False)   # the weather's ambient plays as air
@@ -861,6 +864,7 @@ class Game(awards.Host):
                     self._safe(e.update, dt)
             if self.company.guest:
                 self.company.follow(e, dt)
+        self.things.step(dt)
         self._touches()
         if self.talking is None and self.shop is None and not busy:
             if self.keys.tap("r"):
@@ -1126,7 +1130,7 @@ class Game(awards.Host):
     def texel_view(self):
         """The level's maker.texel.TexelView when the game's look is texel splatting (None otherwise, or
         where it can't be: other modes, block worlds, no native library)."""
-        if not texel_mod.wanted(self):
+        if not texel_mod.wanted(self) or scene.through is not None:      # (its picture is for one eye)
             return None
         look = dict(self.project.data.get("look") or {})
         t = self._texel
@@ -1185,6 +1189,7 @@ class Game(awards.Host):
             self.climate.draw(r)
         for e in shown:
             self._safe(e.draw, r)
+        self.things.draw(r)
         self._safe(self.works.draw, r)
         self._safe(self.company.draw, r, self.cam.position, far)
         if not (tv is not None and blocky is not None and self.project.mode == "third_person"):
@@ -1554,6 +1559,7 @@ class Game(awards.Host):
         """Lets go of the touch regions and sounds (the editor calls this when play stops)."""
         self.mode.leave()
         self.map2d.leave()
+        self.things.close()
         self.stop_sounds()
         if self.company.party is not None:
             self.company.party.leave()

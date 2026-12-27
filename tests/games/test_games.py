@@ -10082,6 +10082,247 @@ def test_voyage_packed():
     check("voyage, packed: Tallow Reach too", seen.get("tallow") == ["play", []], seen)
 
 
+def test_voyage_in_a_headset():
+    """A space game through a headset: the wheel and the lever are taken hold of, a finger's put to the buttons and
+    the screen, the hands are the player's own, and out of the seat they go where the player's do."""
+    from andopy_gui import gamepad, imgui, vr
+    from andopy_gui.maker import cosmos_helm as H
+    seen, F = {}, H.FLIP[:3, :3]
+
+    def play(view, g):
+        head = vr.Pretend(size=(480, 480))
+        kept, keeps, item = dict(vr.settings()), vr.keep, imgui.begin_tab_item
+        vr.keep = lambda **what: vr.settings().update(what)
+        vr.settings().update(inside=True, helm=True, swapped=False)
+        s = vr.start(view, head, samples=1)
+        game = g["game"]
+        helm = game.helm
+
+        def at(side, p, tilt=0.0, yaw=0.0):
+            """A hand to a place about the seat (in the helm's axes)."""
+            head.grip[side] = head.aim[side] = vr.Pose(F @ np.asarray(p, float), vr.turned(yaw, tilt))
+
+        def finger(p, R):
+            """The right one's end to a place in the headset's."""
+            head.grip[1] = head.aim[1] = vr.Pose(np.asarray(p) - R @ np.array([0.0, 0.012, -0.105]), R)
+
+        def wait(n):
+            for _ in range(n):
+                yield
+
+        try:
+            yield from _set_out(g, "pilot")
+            yield from _made(game)
+            yield from wait(4)
+            sc = game.sc
+            seen["seat"] = game.view, helm.fly, helm.seat, s.world.kind, s.grips, s._strip == H.STRIP
+            bars = helm.grips()
+            right = min((0, 1), key=lambda i: bars["wheel", i][0, 3])       # (+X is to the left)
+            wheel, lever = bars["wheel", right][:3, 3], bars["throttle", 0][:3, 3]
+            at(1, wheel)
+            at(0, lever)
+            yield from wait(2)
+            at(0, lever + (0.0, 0.0, 0.10))
+            yield from wait(2)
+            seen["bumped"] = helm.lever, helm.held == [None, None]          # nothing's moved without the grip
+            at(0, lever)
+            yield
+            head.squeeze[:] = [1.0, 1.0]
+            yield from wait(2)
+            seen["held"] = [e and e[0][0] for e in helm.held], [h.shown for h in s.hands]
+            at(0, lever + (0.0, -0.01, 0.11))                               # ahead: she casts off
+            yield from _until(lambda: not game.parked, 60)
+            yield from _made(game, 300)
+            yield from wait(4)
+            seen["away"] = [e and e[0][0] for e in helm.held], game.acts["thrust"][2]
+            acts = {}
+            for name, off in (("turn", (0, -0.09, 0)), ("shift", (-0.045, 0, 0)), ("pull", (0, 0, -0.06)),
+                              ("push", (0, 0, 0.06)), ("still", (0, 0, 0))):
+                at(1, wheel + off)
+                for _ in range(40):
+                    yield
+                    if abs(helm.wheel["turn"] - (0.602 if name == "turn" else 0.0)) < 0.02 and \
+                            abs(helm.wheel["push"] - off[2]) < 0.003:
+                        break
+                yield
+                acts[name] = game.acts["turn"]
+            seen["acts"] = acts
+            vr.settings()["swapped"] = True
+            at(1, wheel + (0, -0.09, 0))
+            yield from wait(12)
+            seen["swapped"] = game.acts["turn"]
+            vr.settings()["swapped"] = False
+            at(1, wheel)
+            yield from wait(8)
+            head.trigger[1] = 1.0
+            yield from wait(2)
+            seen["fire"] = game.acts["fire"], game.acts["beam"]
+            head.buttons[1] = {"first"}
+            yield from wait(2)
+            seen["beam"] = game.acts["fire"], game.acts["beam"]
+            head.trigger[1], head.buttons[1] = 0.0, set()
+            m = sc._mover("fighter", "reavers", sc.space.move(sc.ship.at, ds_mul(sc.ship.ahead, 1500.0)),
+                          sc.ship.ahead, "Mark")
+            head.buttons[0] = {"first"}
+            yield from wait(2)
+            seen["target"] = sc.target == m.id
+            head.buttons[0], game.u.ship.missiles, sc.lock = {"second"}, 3, 0.0
+            yield from wait(2)
+            seen["missile"], head.buttons[0] = game.u.ship.missiles, set()
+            head.trigger[0] = 1.0
+            yield from wait(2)
+            seen["stride"], head.trigger[0] = game.stride or "stride" in game.msg, 0.0
+            yield "headset_wheel"
+
+            head.squeeze[1] = 0.0                       # let go: a finger on the board
+            R, back = vr.turned(-30.0, -40.0), H.FLIP @ H.BOARD
+            x, y = H.SPOTS[5]
+            assist = sc.ship.assist
+            for z in (-0.06, -0.03, -0.006, -0.006, -0.05):
+                finger((back @ np.array([x, y, z, 1.0]))[:3], R)
+                yield
+            seen["button"] = assist, sc.ship.assist, helm.held[0] is not None
+            tabs, tab = [], []
+
+            def noted(name, *a):
+                open_ = item(name, *a)
+                if name == "Fleet":
+                    tab[:] = [*imgui.get_item_rect_min(), *imgui.get_item_rect_max()]
+                return open_
+            imgui.begin_tab_item = noted
+            page = game.page_map
+            game.page_map = lambda f: (tabs.append(s.time), page(f))
+            game.open("Map")                            # (the menu button's: it comes up on the screen)
+            head.head = vr.Pose((0, 0, 0), vr.turned(-34, -8))
+            yield from wait(3)
+            seen["screen"] = game.state, len(tabs) >= 2, gamepad.layer(view).playing
+            across, down = (tab[0] + tab[2]) / 2 - s.size[0], (tab[1] + tab[3]) / 2
+            P = helm.screen.at @ np.array([(across / H.PAGE[0] - 0.5) * H.WIDE, (0.5 - down / H.PAGE[1]) * H.HIGH, 0,
+                                           1.0])
+            n = helm.screen.at[:3, 2]
+            R = helm.screen.at[:3, :3]
+            for z in (0.05, 0.02, -0.005, -0.005, 0.05, 0.05):
+                finger(P[:3] + n * z, R)
+                yield
+            before = len(tabs)
+            yield from wait(3)
+            seen["touched"] = game.state, len(tabs) - before
+            yield "headset_screen"
+
+            game._aboard()                              # up, and about the ship
+            yield from _until(lambda: game.mode == "aboard" and game.then is None, 60)
+            yield from _made(game, 300)
+            head.head = vr.Pose((0, 0, 0), np.eye(3))
+            head.squeeze[:] = [0.0, 0.0]
+            at(1, (-0.2, -0.3, 0.4))
+            at(0, (0.2, -0.3, 0.4))
+            yield from wait(4)
+            seen["about"] = s.world.kind, helm.fly, helm.seat, s.grips, [h.shown for h in s.hands]
+            yaw = game.deck.yaw
+            head.head = vr.Pose((0, 0, 0), vr.turned(40))
+            yield from wait(12)
+            seen["looks"] = math.degrees(math.remainder(game.deck.yaw - yaw, 2 * math.pi))
+            yield "headset_aboard"
+            game.view = "chase"
+            yield from wait(3)
+            seen["behind"] = s.world.kind, [s._useful(h) for h in s.hands]
+        finally:
+            imgui.begin_tab_item, vr.keep = item, keeps
+            vr.settings().update(kept)
+            vr.stop(view)
+
+    def ds_mul(v, k):
+        return tuple(a * k for a in v)
+
+    _pictures(VOYAGE, play, "voyage", 9000, size=(640, 360))
+    check("headset: at the wheel, the pages on their screen", seen.get("seat") == (
+        "cockpit", True, True, "riding", False, True), seen.get("seat"))
+    check("headset: what's bumped stays", seen.get("bumped") == (0.0, True), seen.get("bumped"))
+    check("headset: the grip takes hold, with the player's own hands", seen.get("held") == (
+        ["throttle", "wheel"], [False, False]), seen.get("held"))
+    check("headset: the lever ahead casts off, and she goes", seen.get("away", [0, 0])[0] == ["throttle", "wheel"] and
+          seen["away"][1] > 0.4, seen.get("away"))
+    a = seen.get("acts", {})
+    check("headset: turned to the right, she yaws", a.get("turn", (0, 0, 0))[1] > 0.3 and abs(a["turn"][2]) < 0.1, a)
+    check("headset: shifted, she banks", a.get("shift", (0, 0, 0))[2] > 0.5 and abs(a["shift"][1]) < 0.1, a)
+    check("headset: pulled, her nose comes up; pushed, it goes down",
+          a.get("pull", (0, ))[0] > 0.5 and a.get("push", (0, ))[0] < -0.5, a)
+    check("headset: let be, she's still", max(map(abs, a.get("still", (1, )))) < 0.05, a)
+    check("headset: or the other way about", seen.get("swapped", (0, 1, 0))[1] == 0 and seen["swapped"][2] > 0.3,
+          seen.get("swapped"))
+    check("headset: the trigger's the guns', or the beam's", seen.get("fire") == (True, False) and
+          seen.get("beam") == (False, True), (seen.get("fire"), seen.get("beam")))
+    check("headset: the lever's buttons", seen.get("target") and seen.get("missile") == 2 and seen.get("stride"),
+          [seen.get(k) for k in ("target", "missile", "stride")])
+    check("headset: a finger on a button", seen.get("button") == (True, False, True), seen.get("button"))
+    check("headset: pages while she flies", seen.get("screen") == ("play", True, True), seen.get("screen"))
+    check("headset: and another by a touch", seen.get("touched") == ("play", 0), seen.get("touched"))
+    check("headset: about the ship", seen.get("about") == ("inside", False, False, True, [False, False]),
+          seen.get("about"))
+    check("headset: the player looks where the head does", abs(seen.get("looks", 0) - 40) < 3, seen.get("looks"))
+    check("headset: no hands in a view from behind", seen.get("behind") == ("outside", [False, False]),
+          seen.get("behind"))
+
+
+def test_voyage_headset_on_foot():
+    """On a planet, where up is whichever way it is: what's carried is in the player's hand, and aimed by it."""
+    from andopy_gui import vr
+    seen = {}
+
+    def play(view, g):
+        head = vr.Pretend(size=(480, 480))
+        kept = dict(vr.settings())
+        vr.settings().update(inside=True)
+        s = vr.start(view, head, samples=1)
+        game = g["game"]
+        try:
+            yield from _set_out(g, "settler")
+            yield from _made(game)
+            L = game.land
+            head.grip[0] = head.aim[0] = vr.Pose((-0.25, -0.35, -0.35), np.eye(3))
+            for yaw, tilt in ((0, -5), (25, 10)):
+                head.grip[1] = head.aim[1] = vr.Pose((0.15, -0.25, -0.45), vr.turned(yaw, tilt))
+                for _ in range(16):
+                    yield
+                up = s.world.ground[:, 1]
+                want = s.world.origin[:3, :3] @ head.aim[1].R @ np.array([0.0, 0.0, -1.0])
+                aim = np.array(game.sc.space.bodies[L.body + 1].outside(L.aim()))
+                seen[yaw] = s.world.armed, float(aim @ want), float(up @ np.array(L_up(game)))
+                yield f"headset_foot{yaw}"
+            seen["kind"], seen["hands"] = s.world.kind, [h.shown for h in s.hands]
+            head.stick[1] = (1.0, 0.0)
+            was = s.world.base
+            for _ in range(3):
+                yield
+            head.stick[1] = (0.0, 0.0)
+            for _ in range(8):
+                yield
+            seen["step"] = (was - s.world.base + 180) % 360 - 180
+            at = L.p
+            head.stick[0] = (0.0, 1.0)
+            for _ in range(15):
+                yield
+            went = np.array(game.sc.space.bodies[L.body + 1].outside(tuple(b - a for a, b in zip(at, L.p))))
+            ahead = s.world.origin[:3, :3] @ np.array([0.0, 0.0, -1.0])
+            seen["walks"] = float(went @ ahead / max(1e-9, np.linalg.norm(went))), float(np.linalg.norm(went))
+        finally:
+            vr.settings().update(kept)
+            vr.stop(view)
+
+    def L_up(game):
+        return game.sc.space.bodies[game.land.body + 1].outside(game.land.up)
+
+    _pictures(VOYAGE, play, "voyage", 9000, size=(640, 360))
+    check("headset, on foot: from the player's own eyes", seen.get("kind") == "inside", seen)
+    check("headset, on foot: up is the planet's", all(seen.get(k, (0, 0, 0))[2] > 0.9999 for k in (0, 25)), seen)
+    check("headset, on foot: the gun's in the hand, and goes where it points",
+          all(seen.get(k, (0, 0, 0))[0] == 1 and seen[k][1] > 0.998 for k in (0, 25)), seen)
+    check("headset, on foot: with arms of their own", seen.get("hands") == [False, False], seen.get("hands"))
+    check("headset, on foot: a push of the stick's a step round", abs(abs(seen.get("step", 0)) - 30) < 1, seen)
+    check("headset, on foot: ahead's where they look", seen.get("walks", (0, 0))[0] > 0.9 and seen["walks"][1] > 0.3,
+          seen.get("walks"))
+
+
 def test_voyage_in_space():
     """A space game: out of the harbour, its pages, a fight, rock cut, a gate gone through, about the ship."""
     from procibattle import crew, deepspace as ds, founding, outland as O, universe
@@ -10742,6 +10983,104 @@ def test_voyage_on_the_ground():
     for name in ("town", "indoors", "ore", "base", "cave", "ride", "touch", "landed"):
         a = pngio.read_png(_voyage(name))[:, :, :3].astype(float)
         check(f"voyage: {name} drawn", a.std() > 6.0, a.std())
+
+
+def test_voyage_sea():
+    """A space game: the sea stays there however near you come, the camera's kept out of it and out of the ground, and
+    a ship can go in, down to the bottom, and out again."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import deepspace as ds, outland
+        game = g["game"]
+        yield
+        yield from _set_out(g, "pilot")
+        u, sc, s = game.u, game.sc, game.sc.ship
+        if game.parked:
+            game._leave()
+        sc.near, sc.trouble = [], 1e9
+        i, land = next((i, k) for i, k in ((i, outland.make_ground(u, u.you.system, i)) for i, p in
+                                           sorted(game.pic.planets.items()) if not p.gas) if k.sea and
+                       k.liquid != "lava")
+        b, r = sc.space.bodies[i + 1], np.random.default_rng(1)
+        d = r.normal(size=(3000, 3))
+        d /= np.linalg.norm(d, axis=1)[:, None]
+        high, sun = land.height(d), ds.unit(ds.sub(sc.space.bodies[0].at, b.at))
+        day = [k for k in range(3000) if ds.dot(b.outside(tuple(d[k])), sun) > 0.5]
+
+        def over(want):
+            return tuple(map(float, d[min(day, key=lambda k: abs(high[k] - want))]))
+
+        def put(way, up, pitch=-0.35, down=0.0):
+            s.at, s.landed, s.stride = b.above(b.outside(way), up), False, 0.0
+            s.sense()
+            s.vel = ds.mul(s.n, -down)
+            s.q = ds.facing(ds.add(ds.unit(ds.cross(s.n, (0.3, 1.0, 0.2))), s.n, pitch), s.n)
+
+        def camera():
+            n, h = b.up(sc.space.move(s.at, game.pic.E))
+            return h, h - game.land.high(b.inside(n))
+
+        deep, dry = over(-700.0), over(120.0)
+        for name, up in (("high", 90.0), ("low", 14.0)):
+            for k in range(200):
+                put(deep, up)
+                game.frame_begin(1 / 60)
+                yield
+                if k > 4 and game.pic.pv is not None and game.pic.pv.ready > 0.98:
+                    break
+                time.sleep(0.02)
+            put(deep, up)
+            yield f"sea_{name}"
+            pv = game.pic.pv  # (every patch of it that comes near is drawn with what's near)
+            some, off, far = pv.there
+            seen[name] = all(np.linalg.norm(p.origin / np.linalg.norm(p.origin) * land.R - p.origin) <= a
+                             for p, a in zip(some, far) if p.sea is not None)
+        eyes = []
+        for pitch in (0.0, 0.5, 1.2, -0.6):  # the nose up: the camera's low behind her
+            put(deep, 3.0, pitch)
+            game.frame_begin(1 / 60)
+            yield
+            eyes.append(camera()[0] > 0.9)
+            put(dry, float(land.height(np.array([dry]))[0]) + 5.0, pitch)
+            game.frame_begin(1 / 60)
+            yield
+            eyes.append(camera()[1] > 1.0)
+        seen["camera"] = eyes
+        sc.shield = sc.hull = 1.0
+        put(deep, 60.0, -0.9, 170.0)
+        for _ in range(60):
+            game.frame_begin(1 / 30)
+        yield "sea_under"
+        seen["in"] = s.deep > 5, sc.shield < 0.95, sc.hull > 0.9, s.speed < 55, camera()[0] < 0
+        floor = float(land.height(np.array([deep]))[0])
+        put(deep, floor + game._tall() + 1.0, 0.0, 2.0)
+        for _ in range(120):
+            s.vel = ds.mul(s.n, -2.0)
+            game.frame_begin(1 / 30)
+            if game.parked:
+                break
+        yield
+        yield "sea_floor"
+        seen["bed"] = game.parked, s.height < floor + 40, game.sea_over() > 600, bool(u.you.more.get("ship_deep"))
+        game.save()
+        game._leave()
+        put(deep, -25.0, 1.5, -30.0)
+        s.sense()
+        for _ in range(90):
+            s.vel = ds.mul(s.n, 30.0)
+            game.frame_begin(1 / 30)
+        yield
+        seen["out"] = s.height > 5, not s.deep, "ship_deep" not in u.you.more
+    _pictures(VOYAGE, play, "voyage", 6000, size=(480, 270))
+    check("voyage: the sea's there, near and far", seen["high"] and seen["low"], seen)
+    check("voyage: the camera's out of the water and the ground", all(seen["camera"]), seen["camera"])
+    check("voyage: into the sea, hurt but whole", all(seen["in"]), seen["in"])
+    check("voyage: she stands on the bottom", all(seen["bed"]), seen["bed"])
+    check("voyage: and comes out again", all(seen["out"]), seen["out"])
+    for name in ("sea_high", "sea_low"):
+        a = pngio.read_png(_voyage(name))[150:180, 40:440, :3].astype(float)
+        check(f"voyage: {name} is water, not sand", a[..., 2].mean() > a[..., 0].mean() + 25, a.mean((0, 1)))
 
 
 def test_voyage_mechs():

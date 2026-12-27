@@ -229,6 +229,15 @@ def _alive(widget):
     return True
 
 
+def _headset(view):
+    """The view's vr.Stage, if it's shown in a headset (or was asked to be: ANDOPY_VR)."""
+    if getattr(view, "_vr", None) is None and not os.environ.get("ANDOPY_VR"):
+        return None
+    from andopy_gui import vr
+    _ensure_context()
+    return vr._maybe(view)
+
+
 def run(view, draw, fps=None):
     """Calls draw(frame) for every frame of view until its window closes (or draw returns False).
 
@@ -243,6 +252,11 @@ def run(view, draw, fps=None):
             app.conn.process_pending()
             if not _alive(view):
                 break
+            stage = _headset(view)
+            if stage is not None:                      # (the headset says when the next frame is)
+                if stage.step(draw) is False:
+                    break
+                continue
             f = view.begin()
             if f is None:
                 time.sleep(0.02)

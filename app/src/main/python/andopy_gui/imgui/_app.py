@@ -4,7 +4,7 @@ fonts) and the OpenGL ES renderer."""
 import os
 from ctypes import c_char_p, c_float, c_int, c_void_p
 
-from andopy_gui import awards, gl, touch
+from andopy_gui import awards, gl, scene, touch
 from andopy_gui.gl import gles
 
 from . import _bindings as b
@@ -205,7 +205,9 @@ class Renderer:
             self._start(frame)
         lib.igSetCurrentContext(self.ctx)
         io = self.io
-        io.display_size = (frame.width, frame.height)
+        stage = getattr(self.view, "_vr", None)          # (in a headset there may be more beside it: vr.Stage.strip)
+        self.shown = frame.width, frame.height
+        io.display_size = (frame.width + (stage._strip if stage is not None else 0), frame.height)
         io.display_framebuffer_scale = (1.0, 1.0)
         io.delta_time = frame.dt if frame.dt > 0 else 1 / 60
         lib.aim_renderer_new_frame()
@@ -225,7 +227,10 @@ class Renderer:
             pads.draw()         # the pointer a gamepad moves
         awards.announce(self.io.delta_time)
         b.render()
-        lib.aim_renderer_draw()
+        if scene.through is not None:                    # (in a headset: it's for the glasses, not the world)
+            scene.through.flat(lib.aim_renderer_draw)
+        else:
+            lib.aim_renderer_draw()
         self._check()
         want = bool(self.io.want_text_input)
         if want != self._keyboard:

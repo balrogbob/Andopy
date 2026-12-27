@@ -75,8 +75,11 @@ class Pages(Reign, Drafts, Assets):
     makes = ["construction", "manufacture", "energy"]
 
     def open(self, tab=None):
-        self.state, self.tab = "menu", tab
         self.sound("ui_click", 0.3)
+        self.tab = tab
+        if self.helm.seat and self.state == "play" and self.finale is None:     # (it's on the screen by the chair)
+            return
+        self.state = "menu"
 
     def shut(self):
         self.state, self.at_bench, self.sample = "play", None, None
@@ -85,6 +88,9 @@ class Pages(Reign, Drafts, Assets):
             self.giver = None
 
     def window(self, f, title, width=460, where=0.5):
+        if self.helm.paging:
+            self.helm.window(title)
+            return
         k, wide = max(1.0, imgui.get_font_size() / 13.0), f.width - 16
         if self.sample is not None:  # (with room for a ship beside it)
             imgui.set_next_window_pos((8, f.height * where), imgui.Cond_.always, (0.0, where))
@@ -119,10 +125,11 @@ class Pages(Reign, Drafts, Assets):
             return
         u = self.u
         self.window(f, f"{self.where()}, {u.system.name}:  {credits(u.you.money)} credits###cosmos", 860)
-        go = imgui.button("Back", (-1, 36))
-        imgui.set_item_default_focus()
-        if go or {"escape", "tab"} & self.ctl.tapped:
-            self.shut()
+        if not self.helm.paging:
+            go = imgui.button("Back", (-1, 36))
+            imgui.set_item_default_focus()
+            if go or {"escape", "tab"} & self.ctl.tapped:
+                self.shut()
         pages = []
         if self._market() is not None:
             pages.append(("Trade", self.page_trade))

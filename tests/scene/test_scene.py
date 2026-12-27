@@ -130,6 +130,12 @@ def test_obj_and_render_target():
             scene.draw(mesh, cam, target, color=(1, 1, 0), lit=False)
         img = target.read_pixels()
         check("render target drawn", px(img, 16, 16) == (255, 255, 0, 255) and px(img, 0, 0) == (0, 0, 0, 255))
+        was = g.glGetIntegerv(g.GL_FRAMEBUFFER_BINDING)
+        with target:                                 # looked at while drawn into, then back to the view
+            inside = target.read_pixels()
+            check("render target read while drawn into", g.glGetIntegerv(g.GL_FRAMEBUFFER_BINDING) == target.fbo
+                  and np.array_equal(inside, img))
+        check("render target gives the view back", g.glGetIntegerv(g.GL_FRAMEBUFFER_BINDING) == was != target.fbo)
         sphere = scene.Mesh.sphere()
         check("sphere has normals", sphere.has_normals and sphere.count > 100)
         g.check_error("obj")

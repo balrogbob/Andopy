@@ -287,3 +287,10 @@ del _name
 # ------------------------------------------------------------------ running
 
 from ._app import Renderer, run, take_check_failure  # noqa: E402,F401
+
+
+def shown():
+    """(width, height) of what there is to see, in pixels: the display's size, but for what a headset has beside it."""
+    from . import _app
+    ui = _app._active
+    return getattr(ui, "shown", None) or tuple(_b.get_io().display_size)

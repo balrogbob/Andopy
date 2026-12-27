@@ -348,8 +348,8 @@ class Ground(L.Surface):
 
     def arrays(self, key):
         """A patch for a GPU: key, level, size (metres), origin (float64, the planet's axes), radius (of a ball about
-        the origin that holds it), and per vertex pos, slide (how far off the coarser patch has it), nor, nor2 (its
-        normal there), col, col2 (RGB, 0 to 1), mix (grass, sand, rock, snow, 0 to 1), glow (RGB); idx, wound to be seen
+        the origin that holds it and its water), and per vertex pos, slide (how far off the coarser patch has it), nor,
+        nor2 (its normal there), col, col2 (RGB, 0 to 1), mix (grass, sand, rock, snow, 0 to 1), glow (RGB); idx, wound to be seen
         from outside; sea: the water's (pos, slide), or None where there's none."""
         n = self.n
         d = self.directions(key, n, pad=2)
@@ -383,4 +383,5 @@ class Ground(L.Surface):
         if self.liquid and np.linalg.norm(P, axis=-1).min() < self.R + 1.0:
             sea = d * self.R - origin
             out["sea"] = tuple(a.reshape(-1, 3).astype(np.float32) for a in (sea, self._coarse(sea) - sea))
+            out["radius"] = max(out["radius"], float(np.linalg.norm(sea, axis=-1).max()))  # (far over a deep floor)
         return out

@@ -15,7 +15,9 @@ the controls and draws what it says.
 
 Places "rel" are true metres from your ship along the chart's axes: what a camera at (0, 0, 0) sees. Hooks a game sets:
 sc.solid(place, p) says whether a station has hull at a point of its own axes; sc.ground(body, way) gives (height,
-normal) of a planet's ground in a direction of the planet's own axes.
+normal) of a planet's ground in a direction of the planet's own axes, and the height of its sea after those if there's
+one that ships can go into (deepspace.WATER, SPLASH: how fast; events: ("splash", how hard, speed), ("surfaced",
+speed)).
 """
 import math
 import random
@@ -225,6 +227,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         self.target, self.auto, self.docked, self.landed = None, None, u.you.place, ""
         self.asked = None  # the station that expects you
         self.shield, self.energy, self.calm, self.wait, self.lock = 1.0, 1.0, 9.0, 0.0, 0.0
+        self.locked = None  # who your turrets keep to (turret_lock())
         self.turrets, self.heat, self.scanning, self.combat = 0.0, 0.0, 0.0, 0.0
         self.mined, self.gone, self.scold, self.beam, self.trouble = {}, set(), {}, None, 240.0
         self._start_drones()
@@ -738,12 +741,13 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
                     s.vel = mul(s.vel, 0.94)
                     continue
                 self._knock(m.ship.at, fast, unit(v))
-        s.below = None
+        s.below, s.sea = None, None
         if s.body is not None and s.height < 150000 and self.ground is not None and not s.body.star:
-            s.below, normal = self.ground(s.body, s.body.inside(s.n))
+            s.below, normal, *sea = self.ground(s.body, s.body.inside(s.n))
+            floor = self._water(sea[0] if sea else None)
             if s.height < s.below + 4000:
                 self._towers()
-                self._down(s.below, normal)
+                self._down(floor, normal)
             else:
                 self._over = None
         elif s.body is not None and s.height < (s.body.small * 0.15 if s.body.star else 0.0):
@@ -751,6 +755,38 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             if s.height < 0:
                 s.at = s.body.above(s.n, 10.0)
                 s.vel = mul(s.n, 100.0)
+
+    _swims = None  # whether your ship was under water, when that was last asked
+
+    def _water(self, sea):
+        """The sea under your ship, or over it: she goes into it, and it hurts if that's fast. (A suit and a pod stay on
+        top.) sea: its height, or None where there's none, or none to go into. Gives the height of what she'd
+        stand on."""
+        s, floor = self.ship, self.ship.below
+        if sea is None or floor >= sea:
+            self._swims = False
+            return floor
+        if self.suited or s.kind in ("suit", "boarding pod"):
+            s.below = max(floor, sea)
+            return s.below
+        s.sea, under = sea, s.height < sea
+        if not under:  # (what's under her is the water)
+            s.below = max(floor, sea)
+        was, self._swims = self._swims, under
+        if was is None or was == under or s.landed:
+            return floor
+        fast = size(s.vel)
+        if not under:
+            self.events.append(("surfaced", fast))
+            return floor
+        s.stride = 0.0
+        down = max(0.0, -dot(s.vel, s.n))
+        blow = down + 0.5 * size(add(s.vel, s.n, down))
+        self.events.append(("splash", blow, fast))
+        much = ds.splash(blow)
+        if much:
+            self.hurt_you(much * (s.spec["hull"] + s.spec["shield"]))
+        return floor
 
     _over = None  # the city you're flying in, and where in it you were
 
@@ -906,6 +942,12 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
                     if self._foe(m) and not self._spared(m) and not self.unseen(m.id) and
                     (m.angry or m.quarry == 0 or m.id == self.target or m.side == "reavers")
                 ]
+                if self.locked is not None:
+                    only = [m for m in foes if m.id == self.locked]
+                    if only and size(self.rel(only[0].ship.at)) < 12000:
+                        foes = only
+                    elif self.locked not in self.movers:
+                        self.locked = None
                 self.turrets = self._turret(s, c.guns[1], foes, "you", 0, ZERO, c.hurts)
 
     def lead(self, t, speed, at=ZERO, vel=None):
@@ -1676,6 +1718,14 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         best = [(size(self.rel(m.ship.at)), m.id) for m in self.movers.values()
                 if (self._foe(m) if foes else m.side != "you")]
         return min(best)[1] if best else None
+
+    def turret_lock(self):
+        """Your turrets keep to your target, while it's anywhere near; or, asked again, go for whoever's nearest. Whom
+        they're set on now (an id), or None."""
+        if not self.u.ship.guns[1]:
+            return None
+        self.locked = self.target if self.target is not None and self.locked != self.target else None
+        return self.locked
 
     def ahead_of_you(self):
         """The ship nearest the middle of the view, or None."""

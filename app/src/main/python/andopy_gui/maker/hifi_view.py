@@ -388,6 +388,7 @@ class View:
             self.planet._air(s, look)
         else:
             for k, v in (("middle", (0.0, -1e9, 0.0)), ("ground", 1.0), ("air", (0.0, 0.0, 0.0, 0.0)), ("thin", 0.0),
+                         ("under", 0.0),
                          ("sun", look.sun), ("sunlight", tuple(c * 2.6 for c in look.colour))):
                 s.set(k, v)
         s.set("view", look.view)

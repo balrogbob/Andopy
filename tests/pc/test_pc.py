@@ -356,6 +356,15 @@ def png_size(path):
     return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
 
 
+def test_info_without_a_display(_out=None):
+    """andopy info says what isn't there, on a computer with no screen, and goes on."""
+    if not sys.platform.startswith("linux"):
+        return
+    r = cli("info", env={"DISPLAY": "", "WAYLAND_DISPLAY": ""}, timeout=300)
+    check("info: without a display", r.returncode == 0 and "OpenGL: not available" in r.stdout
+          and "headset: not available" in r.stdout and "Cython:" in r.stdout, r.stdout[-2000:])
+
+
 def test_games(out):
     for game in ("rts_skirmish", "fps_crypt", "rpg_village"):
         shot = os.path.join(out, game + ".png")
@@ -363,6 +372,38 @@ def test_games(out):
                 env={"ANDOPY_FRAMES": "120", "ANDOPY_SCREENSHOT": shot, "ANDOPY_WINDOW": "640x400"})
         check(f"game {game}: runs", r.returncode == 0, r.stdout[-2000:])
         check(f"game {game}: screenshot", os.path.exists(shot) and png_size(shot)[0] > 100)
+
+
+def test_headset(out):
+    """andopy run --vr, in a window of its own, with a runtime made for the tests and with none."""
+    if not sys.platform.startswith("linux"):
+        return
+    lib, about = os.path.join(out, "libfake_runtime.so"), os.path.join(out, "fake.json")
+    subprocess.run([os.environ.get("CC", "cc"), "-shared", "-fPIC", "-I" + os.path.join(ROOT, "app/src/main/cpp"),
+                    os.path.join(ROOT, "tests", "xr", "fake_runtime.c"), "-o", lib, "-ldl"], check=True)
+    with open(about, "w") as f:
+        f.write('{"runtime": {"library_path": "%s"}}' % lib)
+    game = os.path.join(out, "turning.py")
+    with open(game, "w") as f:
+        f.write("""
+from andopy_gui import gl, vr
+from andopy_gui.gl import gles as g
+view, n = gl.window("Turning"), []
+def draw(f):
+    n.append(f.width)
+    g.glClearColor(0.9, 0.3, 0.1, 1.0)
+    g.glClear(g.GL_COLOR_BUFFER_BIT)
+gl.run(view, draw)
+print("frames", len(n), "headset", vr.stage(view) is not None and vr.stage(view).headset.name)
+""")
+    shot = os.path.join(out, "headset.png")
+    env = {"ANDOPY_FRAMES": "30", "ANDOPY_SCREENSHOT": shot, "ANDOPY_WINDOW": "640x400", "XR_RUNTIME_JSON": about}
+    r = cli("run", "--vr", game, env=env)
+    check("headset: the game runs in it", r.returncode == 0 and "headset Fake headset" in r.stdout, r.stdout[-2000:])
+    check("headset: the window shows what it sees", os.path.exists(shot) and png_size(shot)[0] > 100)
+    r = cli("run", "--vr", game, env=dict(env, XR_RUNTIME_JSON=os.path.join(out, "none.json")))
+    check("headset: with none, the window it is", r.returncode == 0 and "no OpenXR runtime" in r.stdout and
+          "headset False" in r.stdout, r.stdout[-2000:])
 
 
 def test_maker(out):
@@ -447,7 +488,7 @@ def main():
         failures.append("events/native")
     if not QUICK:
         out = tempfile.mkdtemp(prefix="andopy-pc-")
-        for t in (test_games, test_maker, test_compile, test_bare_build):
+        for t in (test_info_without_a_display, test_games, test_headset, test_maker, test_compile, test_bare_build):
             try:
                 t(out)
             except Exception:

@@ -17,12 +17,13 @@ No ads, no accounts, no "premium" packages. Licensed under Apache 2.0, apart fro
 - **GUI programs:** `tkinter`, `tkinter.ttk` and `turtle` work, drawn with native Android views. See [GUI programs](#gui-programs-tkinter-and-turtle).
 - **3D games without asset files:** OpenGL ES, Dear ImGui, multitouch and a bundled 3D model generator (units, characters, items, villages, forests, dungeons), with first-person, strategy and role-playing example games, and texel splatting for 3D pixel art. See [Generated 3D assets and example games](#generated-3d-assets-and-example-games).
 - **Game maker:** make 3D games from generated levels, things placed in an editor and Python scripts, played in first person, third person or as a commander, or 2D role-playing games, top-down or isometric; export them as standalone games or as levels for Godot, Unity, glTF or the web. See [Game maker](#game-maker).
+- **Virtual reality:** every game plays in a headset, on a big screen or with its 3D world all round you and your own hands in it: on a Meta Quest by itself, or on a PC through OpenXR (SteamVR, Virtual Desktop). See [Virtual reality](#virtual-reality).
 - **Andopy for PC:** the same libraries on Windows, macOS and Linux, so the games run unchanged on a PC, with Cython compiling the hot loops. See [Andopy for PC](#andopy-for-pc).
 - **Git and GitHub:** clone repositories into the workspace, commit, pull, push, switch and create branches, and open pull requests, with a GitHub token. The assistant can do the same, and can copy a library's source straight into your project. See [Git and GitHub](#git-and-github).
 - **Export as an app:** turn a script and its folder into a standalone, signed APK you can install, share or publish, built on the phone and offline. See [Exporting apps](#exporting-apps).
 - Every program runs in its own process with a fresh interpreter, so a crash or infinite loop can never take the editor down with it.
 
-Python 3.13 is provided by [Chaquopy](https://github.com/chaquo/chaquopy) (MIT license). Dear ImGui and cimgui are MIT licensed. On a PC, windows come from [GLFW](https://www.glfw.org/) (zlib license) and compiling uses [Cython](https://cython.org/) (Apache 2.0). Sound uses [miniaudio](https://github.com/mackron/miniaudio) and [stb_vorbis](https://github.com/nothings/stb) (both public domain or MIT-0/MIT). Block worlds use [stb_voxel_render, stb_perlin and stb_image](https://github.com/nothings/stb) (public domain), vendored in `app/src/main/cpp/stb/`. The editor is [Sora Editor](https://github.com/Rosemoe/sora-editor) (LGPL 2.1) with the MagicPython TextMate grammar (MIT license).
+Python 3.13 is provided by [Chaquopy](https://github.com/chaquo/chaquopy) (MIT license). Dear ImGui and cimgui are MIT licensed. On a PC, windows come from [GLFW](https://www.glfw.org/) (zlib license) and compiling uses [Cython](https://cython.org/) (Apache 2.0). Sound uses [miniaudio](https://github.com/mackron/miniaudio) and [stb_vorbis](https://github.com/nothings/stb) (both public domain or MIT-0/MIT). Block worlds use [stb_voxel_render, stb_perlin and stb_image](https://github.com/nothings/stb) (public domain), vendored in `app/src/main/cpp/stb/`. Headsets are reached through Khronos's [OpenXR](https://github.com/KhronosGroup/OpenXR-SDK) headers and Android loader (Apache 2.0 or MIT). The editor is [Sora Editor](https://github.com/Rosemoe/sora-editor) (LGPL 2.1) with the MagicPython TextMate grammar (MIT license).
 
 ## Download
 
@@ -548,6 +549,7 @@ A **space simulation** (play mode *Space simulation*, `andopy_gui.maker.cosmos_p
 What there is in such a galaxy (`andopy_gui.maker.cosmos_game`, over `procibattle.deepspace`, `universe`, `skirmish` and `outland`; a game of your own can be a subclass of its `Voyage`):
 
 - **Flight**: ships keep the speed they have, with six ways to push and flight assist to switch off. A radar and coloured boxes show who's about (red foes, yellow allies, blue neutral ships, green yours, white things); hold H to scan further. Planets grow as you come down to them, with no loading and no seam.
+- Seas to fly into: slowly does no harm, fast costs shield and hull, and the deeper a ship goes the slower she moves. She can stand on the bottom, too.
 - **Fleets and crews**: anything from an interceptor to a carrier, drones with jobs of their own, wings, formations and orders, crews and marines who learn and want their wages, boarding on foot, escape pods, and one page with all that's yours across the galaxy.
 - **Building**: stations, factories, yards, satellites, mines and gun platforms, research, hulls you draw yourself, prototypes (one of each class for each people), and a people of your own with systems, taxes, wars and allies.
 - **On the ground**: towns, wild animals to tame, ruins, caves, digging, bases to build, power armour, mechs light and heavy, tanks and builders, fire from orbit, craters, and a colossus that can be made into a base.
@@ -586,6 +588,8 @@ andopy relay --password WORD     # a relay for playing together over the interne
 ```
 
 Without installing, `python pc/andopy.py run GAME.py` runs a program from a checkout: the native libraries are built on first use with the system's C/C++ compiler (gcc or clang, or MSVC on Windows) into `~/.cache/andopy_pc`. It needs `pip install numpy glfw` and, on Debian, Ubuntu or a Chromebook's Linux, `sudo apt install build-essential`; on Windows, `setuptools` too.
+
+**Virtual reality.** `andopy run --vr GAME.py` plays any game in a headset, through OpenXR. See [Virtual reality](#virtual-reality).
 
 **Cython.** A wheel compiles the hot modules (mesh math, LOD, noise, pathfinding, the procgen renderer, touch and the GL bindings) with Cython, untyped so they behave exactly as the Python does; a module that won't compile stays Python. `andopy compile GAME.py` compiles a program too, into `__andopy_build__/` beside it, and `andopy run` then uses it for as long as the source is unchanged (`--source` runs the Python). Cython's [pure Python mode](https://cython.readthedocs.io/en/latest/src/tutorial/pure.html) adds C types in Python syntax (`import cython`, `x: cython.double`, `@cython.cfunc`) where a loop needs more; Andopy bundles Cython's shadow module, so the same file still runs uncompiled on the phone. Typed `.pxd` files for the shared modules go in `pc/cython/`.
 
@@ -630,12 +634,29 @@ pip can build a package written in C or C++ on the device, with AndoC, a compile
 
 AndoC's compiler and its resources (headers, the C library stubs for Android API 24, and Python's headers) are packaged in the app. They are extracted to the app's storage the first time they are needed. Before building Andopy's APK, run `python3 tools/build_andoc_rt.py` once: it builds AndoC's runtime archives for the app to carry (128-bit and bit-precise integers, the C23 and complex number functions Android's C library lacks, and the C++ runtime and standard library, which needs the Android NDK: it is found through `ANDROID_NDK_ROOT` or `ANDROID_HOME`). Without them the app still builds, but C code that uses `_BitInt` or those functions, and most C++ code, doesn't link on the device. Exported apps do not include AndoC; the packages it builds go into exported apps like any other installed package.
 
+## Virtual reality
+
+Any game that runs with `gl.run()` plays in a headset, unchanged:
+
+- A 2D game is on a big screen in front of you. Point at it and pull the trigger, or touch it; a grip takes hold of the screen and moves it.
+- A 3D game's world is all round you, with its HUD on glasses and its menus on a screen that comes up when they're open. **Menu + B** puts it on the big screen instead, and back.
+- The controllers are the gamepad the game already knows: sticks, triggers and grips, A, B, X and Y, with Menu as Start (held, the right stick is the d-pad).
+- In first person your hands are your own: the grip picks things up, turns wheels and pulls levers, and what you let go of flies. Bumping things pushes them, and presses buttons. Seen from behind or above, the hands stay away till there's something for them to do.
+- In space games you fly from the pilot's seat with a flight wheel in one hand and the throttle in the other. The wheel turns for yaw, pushes and pulls for pitch, and shifts from side to side for bank. Trigger fires, the first button picks a weapon, the second holds the turrets on your target. The throttle has target, missile and, on its trigger, the stride drive. A board of buttons and a touch screen with the ship's pages are beside you, and the chairs aboard have the screen too.
+
+**On a Meta Quest (2, 3, 3S, Pro).** Turn on developer mode for the headset, then install Andopy's APK on it with a computer (`adb install andopy.apk`, or SideQuest); it's among the apps from unknown sources. Open a game and choose **Run in the headset** in the menu. Or export the game with *For a VR headset* ticked, on the headset or on a phone, and install that APK: it opens straight into the game. If the headset's GPU can't keep up, the picture gets a little less sharp by itself until it can. After an error, the traceback is shown on a flat panel.
+
+**On a PC.** `andopy run --vr GAME.py`, with SteamVR, Virtual Desktop or Meta's link set as the active OpenXR runtime (`andopy info` says which is). `ANDOPY_VR=pretend` stands in for a headset when there's none to try with, and `ANDOPY_VR_SCALE=0.8` draws fewer pixels.
+
+Games can do more with a headset than that, with `andopy_gui.vr` (panels anywhere, hands, a world of their own) and `andopy_gui.physics` (things that fall, stack and swing, and hands that hold them); the assistant's `andopy-vr` guide shows how.
+
 ## Exporting apps
 
 *Export as app (APK)…* in the menu builds an installable Android app from the open file. The app starts that script the way the Run button does: a tkinter, OpenGL or Dear ImGui window fills the screen once it opens, and text output, `input()` and tracebacks show in a plain console otherwise. The app closes when a windowed program ends without printing anything.
 
 - **What goes in:** every file in the open file's folder and its subfolders (hidden files and `__pycache__` are left out), so data files, images and sounds the program opens by relative path work as before. The packages you installed with pip (numpy…) can be included too. At first start the app copies its files to its own storage, so the program can also write files next to itself.
 - **Name, package and version:** the package name is the app's identity on Android and in stores; by default it's `io.github.balrogbob.andopy.app.<name>`. Raise the version code for every update you want to install over an older one. The choices are kept in the folder (`.andopy_app.json`), with the icon you pick (`.andopy_icon.png`, cropped to a square).
+- **For a VR headset:** ticked, the app opens all round you on a Meta Quest (2, 3, 3S, Pro) or another standalone headset with OpenXR, and stays an ordinary app on a phone. It's for OpenGL and Dear ImGui programs. See [Virtual reality](#virtual-reality).
 - **Options:** screen orientation, full screen, keep the screen on, and which devices to build for (arm64 phones and tablets, x86_64 emulators and Chromebooks; one of them makes a smaller APK).
 - **Signing:** apps are signed with a key Andopy makes for you on the first export. Android only installs an update of an app signed with the same key, so use *Save key* to keep a copy of it (a PKCS#12 file, password `andopy`) before you uninstall Andopy or change phones.
 - **Install, share or save** the APK when it's built. Installing needs your permission for Andopy to install apps (Android asks the first time).

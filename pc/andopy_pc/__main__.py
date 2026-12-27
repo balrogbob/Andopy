@@ -26,6 +26,9 @@ import shutil
 import sys
 
 
+VR = "in a headset (OpenXR: SteamVR, Virtual Desktop, Meta's link)"
+
+
 def _setup():
     import andopy_pc
     andopy_pc.setup()
@@ -90,6 +93,11 @@ def cmd_info(args):
         print("sound:", andopy_audio._lib._name)
     except Exception as e:
         print("sound: not available:", e)
+    try:
+        from andopy_gui import vr
+        print("headset (OpenXR):", vr.runtime()[0])
+    except Exception as e:
+        print("headset: not available:", e)
     from andopy_pc import cython as cy
     mods = cy.compiled_shared()
     print(f"Cython: {len(mods)} compiled modules" + (": " + ", ".join(mods) if mods else
@@ -141,6 +149,7 @@ def main(argv=None):
     r = sub.add_parser("run", help="run a program")
     r.add_argument("script")
     r.add_argument("args", nargs=argparse.REMAINDER)
+    r.add_argument("--vr", action="store_true", help=VR)
     r.add_argument("--source", action="store_true", help="run the .py even if a compiled version exists")
     r.set_defaults(fn=cmd_run)
     e = sub.add_parser("examples", help="copy Andopy's example programs")
@@ -154,6 +163,7 @@ def main(argv=None):
     c.set_defaults(fn=cmd_compile)
     m = sub.add_parser("maker", help="the game maker's editor")
     m.add_argument("folder", nargs="?", help="a game's folder (made if it's new)")
+    m.add_argument("--vr", action="store_true", help=VR)
     m.add_argument("--preset", help="start a new game from a preset (see andopy maker --help)")
     m.set_defaults(fn=cmd_maker)
     q = sub.add_parser("relay", help="a relay, for playing together over the internet", add_help=False,
@@ -161,9 +171,12 @@ def main(argv=None):
     q.add_argument("args", nargs="*")
     q.set_defaults(fn=cmd_relay)
     pl = sub.add_parser("play", help="play a game made with the game maker")
+    pl.add_argument("--vr", action="store_true", help=VR)
     pl.add_argument("folder")
     pl.set_defaults(fn=cmd_play)
     args = p.parse_args(argv)
+    if getattr(args, "vr", False):
+        os.environ.setdefault("ANDOPY_VR", "1")
     args.fn(args)
 
 

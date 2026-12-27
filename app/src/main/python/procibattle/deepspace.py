@@ -475,6 +475,19 @@ LEAN = 2.6  # it goes no faster than would take this many seconds to the nearest
 LOW = 700.0  # nor lower than this over ground that's known (Ship.below)
 CLEAR = 6000.0  # and not at all lower than this, nor in air (up to five times its height)
 DRAG = 2.6e-4
+WATER = ((10000.0, 50.0), (20000.0, 30.0), (math.inf, 15.0))  # under water: down to a depth, no faster than this (m/s)
+SPLASH = 50.0  # it goes into water unharmed at this
+WRECK = 450.0  # and so much faster than that breaks a sound ship, her shield and all
+
+
+def sea_pace(deep):
+    """How fast a ship can go so far under water (metres)."""
+    return next(v for most, v in WATER if deep <= most)
+
+
+def splash(blow):
+    """What share of a ship's shield and hull together it costs to meet water at a speed (m/s)."""
+    return (max(0.0, blow - SPLASH) / WRECK)**1.5
 
 
 class Ship:
@@ -493,6 +506,7 @@ class Ship:
         self.heat = 0.0  # of coming down through air, 0 to 1
         self.held = ""  # why the drive won't carry
         self.below = None  # the height of the ground under it, if the game says: the drive then carries lower down
+        self.sea = None  # the height of the water here, if there's any it can go into
         self.sense()
 
     def sense(self):
@@ -502,6 +516,11 @@ class Ship:
     top = property(lambda self: qturn(self.q, (0.0, 1.0, 0.0)))
     right = property(lambda self: qturn(self.q, (1.0, 0.0, 0.0)))
     speed = property(lambda self: size(self.vel))
+
+    @property
+    def deep(self):
+        """How far under water it is (metres), or 0."""
+        return max(0.0, self.sea - self.height) if self.sea is not None else 0.0
 
     @property
     def moving(self):
@@ -518,6 +537,8 @@ class Ship:
     def limit(self):
         """How fast the stride drive can go here (0: not at all), and why."""
         low = self.floor()
+        if self.deep:
+            return 0.0, "Under water"
         if self.landed or self.body is not None and self.height < low:
             return 0.0, "Too low"
         if self.below is not None:  # (it slows as the ground comes up, whatever the ground does)
@@ -565,12 +586,18 @@ class Ship:
         ahead, back, side = s["push"]
         g = b.pull(h) if b is not None else 0.0
         thick = b.thick(h) if b is not None else 0.0
+        deep = self.deep
+        wet = min(1.0, deep / (1.0 + s["long"] * 0.08))  # how much of it is in the water: that holds it up
+        g, thick = g * (1.0 - wet), thick * (1.0 - wet)
+        most, fast = sea_pace(deep), s["fast"]
+        if wet:
+            fast = min(fast, most / s["boost"] if boost else most)
         boost = boost and self.juice > 0 and not self.stride
         self.juice = max(0.0, self.juice - dt / 6) if boost else min(1.0, self.juice + dt / 14)
         k = s["boost"] if boost else 1.0
         if self.assist:
             base = pace or (0.0, 0.0, 0.0)
-            aim = tuple(t * s["fast"] * (k if j == 2 else 1.0) * (1.0 if j == 2 and t > 0 else 0.6)
+            aim = tuple(t * fast * (k if j == 2 else 1.0) * (1.0 if j == 2 and t > 0 else 0.6)
                         for j, t in enumerate(thrust))
             short = sub(add(base, qturn(self.q, aim)), self.vel)
             need = qback(self.q, add(mul(short, 1 / max(dt, 0.12)), n, g))
@@ -591,6 +618,9 @@ class Ship:
             self.heat += (min(1.0, math.sqrt(thick) * (speed / 1800.0)**3) - self.heat) * min(1.0, dt * 1.5)
         else:
             self.heat = max(0.0, self.heat - dt * 0.5)
+        if wet and speed > 0:  # (water stops what's too fast for it, soon)
+            to = most + (speed - most) * math.exp(-2.4 * wet * dt) if speed > most else speed
+            v = mul(v, to / speed * (1.0 if self.assist else math.exp(-0.12 * wet * dt)))
         self.vel = v
         # ---- the stride drive
         top, self.held = self.limit()

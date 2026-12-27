@@ -32,12 +32,19 @@ target_link_libraries(andopy_imgui GLESv3 log)
 # andopy_gui.gl.batch) calls GL through function addresses Python hands it; andopy_surface.c is surface weather
 # (snow, ice, glaze, grip) for andopy_surface; andopy_belts.c steps procibattle.factory's conveyor belts.
 # andopy_texel.c turns captured cube probes into texel-splat quads and casts rays (BVH) for andopy_texel.
-# andopy_noise.c is procibattle's 3D noise for andopy_noise.
+# andopy_noise.c is procibattle's 3D noise for andopy_noise; andopy_phys.c is rigid bodies for andopy_gui.physics.
 add_library(andopy_voxel SHARED andopy_voxel.c andopy_voxel_model.c andopy_draw.c andopy_surface.c andopy_belts.c
-            andopy_texel.c andopy_noise.c)
+            andopy_texel.c andopy_noise.c andopy_phys.c)
 target_include_directories(andopy_voxel PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(andopy_voxel PRIVATE -O2 -w -fvisibility=hidden)
 target_link_libraries(andopy_voxel m)
+
+# Virtual reality, through OpenXR (its headers are in openxr/): andopy_gui.vr loads it with ctypes. It opens the
+# headset's own library itself (on Android the OpenXR loader, libopenxr_loader.so, which an app made for a headset has).
+add_library(andopy_xr SHARED andopy_xr.c)
+target_include_directories(andopy_xr PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(andopy_xr PRIVATE -O2 -Wall -fvisibility=hidden)
+target_link_libraries(andopy_xr log m dl)
 
 # AndoC: Andopy's C compiler (the andoc/ submodule), which lets pip build C extensions on the device (see
 # app/src/main/python/andopy_cc.py). It is an executable, named libandoc.so so that the APK ships it as a native

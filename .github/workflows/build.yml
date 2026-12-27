@@ -117,6 +117,12 @@ jobs:
       - name: 3D scene test (Python, draws offscreen on Mesa)
         run: python tests/scene/test_scene.py
 
+      - name: Virtual reality test (Python, builds andopy_xr and a stand-in for a headset's program with gcc)
+        run: python tests/xr/test_xr.py
+
+      - name: Physics test (Python, builds andopy_phys with gcc)
+        run: python tests/physics/test_physics.py
+
       - name: AndoC pip build test (Python, builds andoc with cc)
         run: python tests/andoc/test_andoc_pip.py
 

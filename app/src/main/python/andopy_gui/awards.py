@@ -168,7 +168,7 @@ class Awards:
             return
         if imgui.button(f"{label}  {self.got} of {len(self)}###awards", (-1, height)):
             imgui.open_popup("##awards_list")
-        w, h = imgui.get_io().display_size
+        w, h = imgui.shown()
         em = imgui.get_font_size()
         imgui.set_next_window_pos((w / 2, h / 2), imgui.Cond_.always, (0.5, 0.5))
         imgui.set_next_window_size((min(em * 30, w * 0.94), h * 0.88))
@@ -373,7 +373,7 @@ def announce(dt):
     if t >= SHOWN:
         _queue.pop(0)
         return
-    w, h = imgui.get_io().display_size
+    w, h = imgui.shown()
     em = imgui.get_font_size()
     big, small = em * 1.15, em * 0.82
     wide = max(imgui.calc_text_size(a.title)[0] * big / em, imgui.calc_text_size("Achievement")[0] * small / em)

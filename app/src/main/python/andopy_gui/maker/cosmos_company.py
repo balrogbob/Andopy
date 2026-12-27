@@ -139,6 +139,7 @@ class Company:
         self.session = deal["session"]
         self.roll = list(deal.get("roll") or [self.party.names[i] for i in self.order])
         self.c = None
+        self.sunk = set()  # whose ships stand on the bottom of a sea
         self.got, self.down, self.shown, self.yous = {}, {}, {}, dict(deal.get("yous") or {})
         self.first, self.over = None, None  # who was there first, and how it ended ("won", "lost")
         self.pose_t = self.tell_t = self.mine_t = 0.0
@@ -312,7 +313,8 @@ class Company:
         self.tell("got", int(cosmos.progress(u, spec)[0]), key="got")
         way = u.you.more.get("ship_way")
         down = helm.parked or helm.mode in ("foot", "deck")
-        self.tell("down", list(way) if way and down and way[0] == u.you.system else None, key="down")
+        deep = [1] if helm.sea_over() else []  # (she's on the bottom of the sea)
+        self.tell("down", [*way, *deep] if way and down and way[0] == u.you.system else None, key="down")
         if spec["goal"] != "story" or self.race or not self.hosting:
             return
         t, j = helm.tale.state(u), helm.tale.job(u)
@@ -335,6 +337,7 @@ class Company:
         if len(d) != 3 or not 0.9 < ds.size(d) < 1.1:
             raise ValueError("nowhere")
         self.down[seat] = s, body, ds.unit(d)
+        (self.sunk.add if len(way) > 5 and way[5] == 1 else self.sunk.discard)(seat)
 
     # ------------------------------------------------------------------ the goal
     def progress(self):
@@ -550,9 +553,9 @@ class Company:
         return out
 
     def ships_down(self, land):
-        """Friends' ships that stand on this ground: [(which way it is from its middle, their Friend)]."""
+        """Friends' ships that stand on this ground: [(which way from its middle, their Friend, is it under water)]."""
         sc = self.helm.sc
-        return [(way, f) for i, (s, body, way) in self.down.items()
+        return [(way, f, i in self.sunk) for i, (s, body, way) in self.down.items()
                 if (f := self.friends.get(i)) is not None and f.kind and s == land.system and body == land.body and
                 (convoy.FRIEND + i not in sc.movers)]
 

@@ -17,6 +17,7 @@ What moves is one table, meta["drives"]: which value moves which part, how and h
 
 Values (all optional; what a cockpit has is in cockpits.values(m)):
     steer, roll_stick, pitch_stick, pedals    -1..1, right, right, nose up and right are positive
+    shift_stick                               -1..1, a flight wheel moved sideways: right is positive
     throttle, brake, clutch, collective       0..1 (throttle -1..1 in boats)
     gear                                      -1, 0, 1, 2... (the lever leans)
     speed, altitude, climb, depth             m/s, m, m/s, m (each dial's end is in cockpits.scales(m))
@@ -362,6 +363,7 @@ class Cab:
         self.drive(value, name, "x", ins, (-swing, swing))
         if hands:
             self.hand(name, (0.0, length, 0.0), hands, rot_z(PI / 2 * hands), elbow=(0.3 * hands, -0.5, -0.8))
+        return lv
 
     def pedals(self, x, y, z, names=("clutch", "brake", "throttle"), gap=0.12, plate="brushed_alu"):
         """Pedals in a row from the left, each pressed by its value ("pedals": a pair, left and right)."""
@@ -2411,6 +2413,130 @@ def control(variant="wheel_road", seed=0, hands="none"):
     return c.done()
 
 
+GRABS = ["flight_wheel", "throttle", "button", "button_panel", "switch", "switch_row", "dial", "handle", "screen",
+         "touch_screen"]
+
+
+def grab(variant="flight_wheel", seed=0, hands="none"):
+    """Something made to be taken hold of or pressed by a hand in virtual reality, by itself: no stand, its back
+    (+Z) goes on a wall or a console. meta["grips"] says where hands hold it: [{"part", "at", "way"}], and
+    meta["pushes"] what a finger presses: [{"part", "at", "radius", "value"}]."""
+    c = Cab("grab", variant, seed, (0.0, 0.25, -0.6), 0.25, "car_red", hands if hands != "auto" else "glove_black")
+    grips, pushes = [], []
+
+    def button(p, value, u, v, r=0.016, colour="red"):
+        """A cap in a ring, that goes in as its value goes to 1."""
+        p.bezel(u, v, r, "chrome", 0.3, 0.012, 14)
+        p.disc(u, v, r, "dash_black", 0.001, 14)
+        cap = c.part(f"button_{value}", p.at(u, v, 0.0), parent=p.name)
+        cap.merge(cylinder(r * 0.9, r * 0.8, 0.012, f"lamp_{colour}", 14, "z", (0.0, 0.0, -0.007)))
+        c.drive(value, f"button_{value}", "z", (0.0, 1.0), (0.0, 0.007), kind="slide")
+        pushes.append({"part": f"button_{value}", "at": [0.0, 0.0, -0.013], "radius": round(r * 1.2, 4),
+                       "value": value})
+
+    def switch(p, value, u, v, colour="green"):
+        """A toggle that tips up as its value goes to 1, with a lamp over it."""
+        p.block(u, v, 0.032, 0.055, 0.004, "gunmetal")
+        x, y, _ = p.at(u, v)
+        p.mesh.merge(cylinder(0.009, 0.008, 0.008, "steel", 6, "z", (x, y, -0.008)))
+        t = c.part(f"switch_{value}", p.at(u, v, 0.010), parent=p.name)
+        t.merge(cylinder(0.0055, 0.0035, 0.03, "chrome", 8, "z", (0.0, 0.0, -0.014)))
+        c.drive(value, f"switch_{value}", "x", (0.0, 1.0), (-0.42, 0.42))
+        p.lamp(value, u, v + 0.022, 0.004, colour)
+        pushes.append({"part": f"switch_{value}", "at": [0.0, 0.0, -0.028], "radius": 0.018, "value": value})
+
+    if variant == "flight_wheel":
+        c.shell.merge(S.bevel_box(0.24, 0.088, 0.03, 0.008, "dash_black", (0.0, 0.0, 0.3)))
+        shift = c.part("wheel_shift")                                     # from side to side, in and out, and round
+        shift.merge(cylinder(0.034, 0.034, 0.07, "gunmetal", 12, "z", (0.0, 0.0, 0.25)))
+        slide = c.part("wheel_slide", parent="wheel_shift")
+        slide.merge(cylinder(0.02, 0.02, 0.27, "chrome", 10, "z", (0.0, 0.0, 0.15)))
+        w = c.part("wheel", parent="wheel_slide")
+        w.merge(S.bevel_box(0.12, 0.08, 0.045, 0.012, "dash_black"))
+        p = Panel(c, "display", c.part("display", (0.0, 0.0, -0.0215), parent="wheel"))
+        p.screen("wheel", 0.0, 0.0, 0.07, 0.036, "screen_target", "gunmetal", 0.004)
+        for s in (-1, 1):
+            w.merge(_rail([(s * 0.045, -0.012, 0.0), (s * 0.1, -0.034, 0.0), (s * 0.15, -0.058, 0.0)], 0.012,
+                          "dash_black", 8))
+            w.merge(_rail([(s * 0.15, -0.066, 0.0), (s * 0.159, -0.02, 0.0), (s * 0.158, 0.05, 0.0),
+                           (s * 0.15, 0.08, 0.0)], 0.017, "rubber", 9))
+            w.merge(S.bevel_box(0.04, 0.026, 0.044, 0.008, "dash_black", (s * 0.15, 0.09, 0.0)))
+            w.merge(box(0.012, 0.024, 0.012, "steel", center=(s * 0.153, 0.058, 0.021)))
+            side = "left" if s > 0 else "right"
+            for k, colour in ((-1, "red"), (1, "blue")):
+                name = f"thumb_{side}_{'a' if k < 0 else 'b'}"
+                b = c.part(name, (s * 0.15 + k * 0.009, 0.103, -0.006), parent="wheel")
+                b.merge(cylinder(0.0055, 0.0045, 0.006, f"lamp_{colour}", 8, "y", (0.0, 0.002, 0.0)))
+                c.drive(name, name, "y", (0.0, 1.0), (0.0, -0.004), kind="slide")
+            grips.append({"part": "wheel", "at": [round(s * 0.159, 4), 0.005, 0.0], "way": [0.0, 1.0, 0.0]})
+            c.hand("wheel", (s * 0.159, 0.005, 0.0), s, steady=("roll_stick", 1.1))
+        c.drive("roll_stick", "wheel", "z", (-1.0, 1.0), (-1.1, 1.1))
+        c.drive("shift_stick", "wheel_shift", "x", (-1.0, 1.0), (0.05, -0.05), kind="slide")
+        c.drive("pitch_stick", "wheel_slide", "z", (-1.0, 1.0), (0.07, -0.07), kind="slide")
+    elif variant == "throttle":
+        c.shell.merge(S.bevel_box(0.11, 0.06, 0.23, 0.01, "panel_grey", (0.0, -0.03, 0.0)))
+        c.shell.merge(box(0.02, 0.004, 0.19, "dash_black", center=(0.0, 0.001, 0.0)))
+        for i in range(9):
+            c.shell.merge(box(0.014 if i % 4 else 0.022, 0.003, 0.004, "white_paint",
+                              center=(-0.036, 0.001, -0.08 + 0.02 * i)))
+        lv = c.lever("throttle", 0.0, -0.06, 0.0, 0.18, 0.5, bar=0.1, hands=1 if c.hands != "none" else 0, grip=0.025)
+        for s in (-1, 1):                                                 # a trigger and two buttons, either hand's
+            lv.merge(box(0.024, 0.012, 0.014, "steel", center=(s * 0.032, 0.178, 0.023)))
+            lv.merge(S.bevel_box(0.026, 0.046, 0.044, 0.008, "dash_black", (s * 0.062, 0.182, 0.0)))
+            side = "left" if s > 0 else "right"
+            for k, colour in ((-1, "red"), (1, "blue")):
+                name = f"thumb_{side}_{'a' if k < 0 else 'b'}"
+                b = c.part(name, (s * 0.062, 0.182 - k * 0.009, -0.022), parent="lever_throttle")
+                b.merge(cylinder(0.0055, 0.0045, 0.006, f"lamp_{colour}", 8, "z", (0.0, 0.0, -0.002)))
+                c.drive(name, name, "z", (0.0, 1.0), (0.0, 0.004), kind="slide")
+        grips.append({"part": "lever_throttle", "at": [0.0, 0.18, 0.0], "way": [1.0, 0.0, 0.0]})
+    elif variant == "handle":
+        for s in (-1, 1):
+            c.shell.merge(box(0.034, 0.046, 0.01, "gunmetal", center=(s * 0.085, 0.0, -0.005)))
+            c.shell.merge(_rail([(s * 0.085, 0.0, -0.008), (s * 0.085, 0.0, -0.036), (s * 0.072, 0.0, -0.05)], 0.0095,
+                                "chrome", 8))
+        c.shell.merge(cylinder(0.0105, 0.0105, 0.15, "chrome", 10, "x", (0.0, 0.0, -0.05)))
+        c.shell.merge(cylinder(0.015, 0.015, 0.12, "rubber", 10, "x", (0.0, 0.0, -0.05)))
+        grips.append({"part": "shell", "at": [0.0, 0.0, -0.05], "way": [1.0, 0.0, 0.0]})
+        c.hand("shell", (0.0, 0.0, -0.05), 1, rot_z(PI / 2))
+    elif variant in ("screen", "touch_screen"):
+        big = variant == "touch_screen"
+        w, h = (0.42, 0.3) if big else (0.2, 0.14)
+        p = c.panel("panel", (0.0, 0.0, 0.0), w + 0.05, h + 0.05, "dash_black", depth=0.02, bevel=0.006)
+        p.screen("main", 0.0, 0.0, w, h, "screen_map" if big else "screen_status", "gunmetal", 0.008)
+        c.shell.merge(_rail([(0.0, -h * 0.15, 0.03), (0.0, -h * 0.3, 0.08), (0.0, -h / 2 - 0.09, 0.1)], 0.013, "steel",
+                            8))
+        c.shell.merge(cylinder(0.03, 0.03, 0.014, "gunmetal", 12, "y", (0.0, -h / 2 - 0.095, 0.1)))
+        if big:
+            for k, colour in enumerate(("green", "amber", "red")):
+                p.lamp("power", (k - 1) * 0.02, -h / 2 - 0.0165, 0.003, colour, 0.2 + 0.3 * k, f"power_{k + 1}")
+    else:
+        size = {"button_panel": (0.2, 0.13), "switch_row": (0.24, 0.08), "dial": (0.08, 0.08)}.get(variant,
+                                                                                                    (0.06, 0.08))
+        p = c.panel("panel", (0.0, 0.0, 0.0), *size, "panel_grey", depth=0.012, bevel=0.003)
+        if variant == "button":
+            button(p, "press", 0.0, 0.0, 0.019)
+        elif variant == "button_panel":
+            for i, colour in enumerate(("red", "amber", "green", "blue", "green", "amber")):
+                button(p, f"press_{i + 1}", (i % 3 - 1) * 0.06, 0.028 - 0.056 * (i // 3), 0.016, colour)
+        elif variant == "switch":
+            switch(p, "flick", 0.0, 0.0)
+        elif variant == "switch_row":
+            for i in range(5):
+                switch(p, f"flick_{i + 1}", (i - 2) * 0.044, 0.0, ("green", "green", "amber", "green", "red")[i])
+        else:
+            for i in range(11):
+                a = -SWEEP + 2 * SWEEP * i / 10
+                p.block(math.sin(a) * 0.032, math.cos(a) * 0.032, 0.003, 0.003, 0.002, "white_paint")
+            k = c.part("knob", p.at(0.0, 0.0, 0.0), parent="panel")
+            k.merge(cylinder(0.024, 0.021, 0.022, "gunmetal", 14, "z", (0.0, 0.0, -0.011)))
+            k.merge(box(0.003, 0.016, 0.002, "white_paint", center=(0.0, 0.011, -0.023)))
+            c.drive("turn", "knob", "z", (0.0, 1.0), (-SWEEP, SWEEP))
+            pushes.append({"part": "knob", "at": [0.0, 0.0, -0.022], "radius": 0.028, "value": "turn"})
+    c.m.meta["grips"], c.m.meta["pushes"] = grips, pushes
+    return c.done()
+
+
 # --------------------------------------------------------------------------- driving them
 
 def values(model):
@@ -2551,4 +2677,9 @@ register("cockpit", "seat", seat, SEATS, tags=("cockpit", "furniture", "seat"), 
 register("cockpit", "control", control, CONTROLS, tags=("cockpit", "prop", "control"), layout=LAYOUT,
          clips=_clips(control),
          doc="Steering wheels, sticks, levers and instruments by themselves.",
+         params={"hands": Param("none", choices=HANDS, doc="gloves or skin on the control")})
+register("cockpit", "grab", grab, GRABS, tags=("cockpit", "prop", "control", "vr"), layout=LAYOUT,
+         clips=_clips(grab),
+         doc="Controls to take hold of or press by hand: a flight wheel, a throttle, buttons, switches, a dial, a "
+             "handle and small screens.",
          params={"hands": Param("none", choices=HANDS, doc="gloves or skin on the control")})
