@@ -6,7 +6,8 @@ import sys
 import time
 
 import os
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "app", "src", "main", "python"))
+sys.path.insert(0, os.environ.get("ANDOPY_TEST_PYTHON") or os.path.join(     # (a packed copy, as the app has it)
+    os.path.dirname(os.path.abspath(__file__)), "..", "..", "app", "src", "main", "python"))
 
 from andopy_gui import _core  # noqa: E402
 

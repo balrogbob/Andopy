@@ -62,10 +62,16 @@ def stamp():
     """Changes whenever the modules that make things do."""
     import procibattle.hifi as pack
     h, here = hashlib.sha1(b"2"), os.path.dirname(pack.__file__)
-    for n in sorted(os.listdir(here)):
-        if n.endswith((".py", ".pyc")):
-            with open(os.path.join(here, n), "rb") as f:
-                h.update(f.read())
+    try:
+        names = [n for n in sorted(os.listdir(here)) if n.endswith((".py", ".pyc"))]
+    except OSError:
+        names = []
+    for n in names:
+        with open(os.path.join(here, n), "rb") as f:
+            h.update(f.read())
+    if not names:  # (in the app they're packed inside it: there's no such folder, but it says which version they are)
+        from andopy_gui import procgen
+        h.update(procgen._revision().encode())
     return h.hexdigest()[:12]
 
 
