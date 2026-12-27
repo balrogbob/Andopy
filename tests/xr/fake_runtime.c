@@ -198,6 +198,8 @@ static XrResult XRAPI_CALL f_BeginFrame(XrSession s, const XrFrameBeginInfo* b) 
     g_begun = 1;
     return XR_SUCCESS;
 }
+static int g_shown[2][2];
+OUT int fake_shown(int eye, int which) { return g_shown[eye][which]; }
 static XrResult XRAPI_CALL f_EndFrame(XrSession s, const XrFrameEndInfo* e) {
     (void)s;
     TYPE(e, XR_TYPE_FRAME_END_INFO);
@@ -216,6 +218,8 @@ static XrResult XRAPI_CALL f_EndFrame(XrSession s, const XrFrameEndInfo* e) {
             NEED(c >= 0 && c < g_chain_count, "an eye without pictures");
             NEED(!g_chains[c].taken && g_chains[c].next, "a picture that wasn't given back");
             NEED(q->subImage.imageRect.extent.width <= g_chains[c].w, "more of a picture than there is");
+            g_shown[v][0] = q->subImage.imageRect.extent.width;
+            g_shown[v][1] = q->subImage.imageRect.extent.height;
             NEED(q->fov.angleLeft < 0 && q->fov.angleRight > 0 && q->fov.angleUp > q->fov.angleDown, "an odd view");
         }
     }

@@ -121,6 +121,7 @@ static XrPath g_hands[2];
 static XrSwapchain g_chain[CHAINS];
 static uint32_t g_images[CHAINS][MAX_IMAGES], g_count[CHAINS];
 static int32_t g_wide[CHAINS], g_high[CHAINS];
+static float g_part = 1;  /* how much of the eyes' pictures is drawn, each way (axr_part) */
 static int g_taken[CHAINS], g_drawn[CHAINS];
 static XrView g_views[EYES];
 static XrTime g_time;
@@ -869,6 +870,10 @@ AXR_API int axr_frame(AxrFrame* out) {
     return 0;
 }
 
+/* How much of the eyes' pictures is drawn from here on, each way, from their lower left corner: fewer pixels for a
+   GPU that can't keep up. The headset stretches them to fill the eyes as ever. */
+AXR_API void axr_part(float part) { g_part = part < 0.1f ? 0.1f : part > 1 ? 1 : part; }
+
 /* The texture to draw an eye into, till axr_give(). 0: there's none. */
 AXR_API unsigned axr_take(int eye) {
     if (!g_begun || !g_draw || eye < 0 || eye >= CHAINS || g_chain[eye] == XR_NULL_HANDLE ||
@@ -893,6 +898,9 @@ AXR_API void axr_give(int eye) {
     g_drawn[eye] = 1;
 }
 
+/* vr.py works them out the same way. */
+static int32_t part_of(int32_t whole) { return (int32_t)((float)whole * g_part + 0.5f); }
+
 /* Ends the frame, and shows the eyes if both were drawn. */
 AXR_API int axr_show(float near_to, float far_to) {
     if (!g_begun) return 0;
@@ -913,8 +921,8 @@ AXR_API int axr_show(float near_to, float far_to) {
         eyes[e].pose = g_views[e].pose;
         eyes[e].fov = g_views[e].fov;
         eyes[e].subImage.swapchain = g_chain[e];
-        eyes[e].subImage.imageRect.extent.width = g_wide[e];
-        eyes[e].subImage.imageRect.extent.height = g_high[e];
+        eyes[e].subImage.imageRect.extent.width = part_of(g_wide[e]);
+        eyes[e].subImage.imageRect.extent.height = part_of(g_high[e]);
         if (got != 63) continue;
         XrCompositionLayerSpaceWarpInfoFB* m = &moved[e];
         m->type = XR_TYPE_COMPOSITION_LAYER_SPACE_WARP_INFO_FB;

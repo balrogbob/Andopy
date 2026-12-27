@@ -42,7 +42,13 @@ import kotlin.concurrent.thread
  * This activity lives in the separate ":runner" process. When it closes, the process is
  * killed, so each run gets a fresh interpreter and runaway programs are always stopped.
  */
-class ConsoleActivity : AppCompatActivity() {
+open class ConsoleActivity : AppCompatActivity() {
+
+    /** Whether the program is shown in a headset (HeadsetActivity). */
+    protected open val inHeadset get() = false
+
+    /** The program has ended, with the end of its error output. */
+    protected open fun onEnded(code: Int, errors: String) {}
 
     private lateinit var toolbar: MaterialToolbar
     private lateinit var scroll: ScrollView
@@ -206,7 +212,7 @@ class ConsoleActivity : AppCompatActivity() {
                 val py = Python.getInstance()
                 val module = py.getModule("andopy_runner")
                 runner = module
-                Workspace.exportToPython(this@ConsoleActivity)
+                Workspace.exportToPython(this@ConsoleActivity, inHeadset)
                 val result = when (mode) {
                     MODE_REPL -> module.callAttr("run_repl", bridge, site, home, workDir)
                     MODE_PIP -> module.callAttr("run_pip", args, bridge, site, home, cache)
@@ -276,6 +282,7 @@ class ConsoleActivity : AppCompatActivity() {
         if (intent.getBooleanExtra(EXTRA_CLOSE_WHEN_DONE, false)) {
             output.postDelayed({ if (!isFinishing) finish() }, CLOSE_DELAY_MS)
         }
+        onEnded(code, errorTail.toString().trim())
     }
 
     /** Ends the program (if it still runs) and closes the console, noting [why] in the output and log. */

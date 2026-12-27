@@ -162,6 +162,7 @@ def _native():
                                 ("axr_size", None, [ctypes.c_int, IP, IP]), ("axr_rate", F, [F]),
                                 ("axr_frame", ctypes.c_int, [ctypes.POINTER(_FrameC)]),
                                 ("axr_take", ctypes.c_uint, [ctypes.c_int]), ("axr_give", None, [ctypes.c_int]),
+                                ("axr_part", None, [F]),
                                 ("axr_show", ctypes.c_int, [F, F]),
                                 ("axr_buzz", None, [ctypes.c_int, F, F, F]),
                                 ("axr_controller", ctypes.c_char_p, [ctypes.c_int]), ("axr_close", None, [])):
@@ -251,6 +252,9 @@ class _OpenXR:
     def give(self, which):
         self.lib.axr_give(which)
 
+    def part(self, much):
+        self.lib.axr_part(much)
+
     def show(self, near=0.1, far=100.0):
         self._fine(self.lib.axr_show(near, far))
 
@@ -318,6 +322,9 @@ class Pretend:
         return self.textures[which].id
 
     def give(self, which):
+        pass
+
+    def part(self, much):
         pass
 
     def show(self, near=0.1, far=100.0):
@@ -520,6 +527,50 @@ void main() {
 """
 
 
+class Sharpness:
+    """How much of the eyes' pictures to draw, each way, for a headset's own GPU to keep up: 1 is all of it.
+
+    When frames come late for a while, it tries the least; if that's no quicker, it isn't the pixels that hold things
+    up, and they're all drawn again. If it is, it goes up by steps for as long as frames come on time."""
+
+    STEPS = (0.6, 0.7, 0.8, 0.9, 1.0)
+
+    def __init__(self):
+        self.step, self.trying, self.was = len(self.STEPS) - 1, None, 0.0
+        self._n, self._sum, self._rest = 0, 0.0, 3.0      # (what a game loads as it starts says nothing)
+
+    @property
+    def now(self):
+        return self.STEPS[self.step]
+
+    def frame(self, dt, period):
+        """After every frame: how long it took, and how long the headset gives it. How much to draw of the next."""
+        if dt <= 0.0 or dt > 0.25:                       # (something was loading)
+            return self.now
+        if self._rest > 0.0:
+            self._rest -= dt
+            return self.now
+        self._n, self._sum = self._n + 1, self._sum + dt
+        if self._sum < 1.0:
+            return self.now
+        took = self._sum / self._n / period
+        self._n, self._sum = 0, 0.0
+        late, top = took > 1.15, len(self.STEPS) - 1
+        if self.trying == "least":
+            self.trying = None
+            if took > self.was * 0.92:                   # (no help)
+                self.step, self._rest = top, 30.0
+        elif self.trying == "more":
+            self.trying = None
+            if late:
+                self.step, self._rest = self.step - 1, 20.0
+        elif late and self.step:
+            self.was, self.step, self.trying, self._rest = took, 0, "least", 0.2
+        elif not late and self.step < top:
+            self.step, self.trying, self._rest = self.step + 1, "more", 0.2
+        return self.now
+
+
 class Stage:
     """A view, shown in a headset. vr.start(view) makes it."""
 
@@ -556,6 +607,8 @@ class Stage:
         self._ray = scene.Mesh.cube(1.0)
         self._dot = scene.Mesh.sphere(0.5, 12, 8)
         self._late = self._how_many()
+        self.sharp = 1.0                                 # how much of the eyes' pictures is drawn, each way
+        self.sharpness = Sharpness() if _platform.on_android() else None   # (sets it: a PC's own settings do there)
         self.canvas, self.size = None, canvas            # size: what the game sees of it; the rest's to its right
         self.strip = self._strip = 0                     # so many pixels more, for panels of a world's own (more)
         self.more = []                                   # Panels in a game's world, with its glasses: it fills this
@@ -591,7 +644,7 @@ class Stage:
         c = self.headset.frame()
         if c.state < 0:
             stop(self.view)
-            return None
+            return False if _platform.on_android() else None     # (a headset of its own has no window to go on in)
         self.focused = c.state == 2
         self.recentred = c.recentred
         if c.state == 0:
@@ -611,8 +664,12 @@ class Stage:
         self._t, self.time, self.period, self.floor = now, c.time, c.period or 1 / 72, c.floor or self.floor
         self.frames += 1
         if c.draw:
+            if self.sharpness is not None:
+                self.sharp = self.sharpness.frame(dt, self.period)
+            self.headset.part(self.sharp)
+            sizes = [[int(n * self.sharp + 0.5) for n in size] for size in self.headset.sizes[:2]]
             self.head = Pose.of(c.head)
-            self.eyes = [Eye(e, Pose.of(c.eye[e]), tuple(c.fov[e]), *self.headset.sizes[e]) for e in (0, 1)]
+            self.eyes = [Eye(e, Pose.of(c.eye[e]), tuple(c.fov[e]), *sizes[e]) for e in (0, 1)]
         for h, was in zip(self.hands, c.hand):
             h._read(was, dt)
             h.busy, h.keeps, h.shown, h.at = h.keeps, False, True, None
@@ -888,7 +945,8 @@ class Stage:
         straight in)."""
         g, key = self._g, eye.index
         got = self._eyes.get(key)
-        if got is not None and got[3] == (eye.width, eye.height, self.samples):
+        w, h = self.headset.sizes[key]                   # (whole, whatever's drawn of it: see Sharpness)
+        if got is not None and got[3] == (w, h, self.samples):
             return got
         kind = g.GL_SRGB8_ALPHA8 if self.headset.srgb else g.GL_RGBA8
         most = int(g.glGetIntegerv(g.GL_MAX_SAMPLES))
@@ -898,21 +956,21 @@ class Stage:
         g.glBindRenderbuffer(g.GL_RENDERBUFFER, depth)
         if self._late is not None or n < 2:
             if n >= 2:
-                self._late[1](g.GL_RENDERBUFFER, n, g.GL_DEPTH24_STENCIL8, eye.width, eye.height)
+                self._late[1](g.GL_RENDERBUFFER, n, g.GL_DEPTH24_STENCIL8, w, h)
             else:
-                g.glRenderbufferStorage(g.GL_RENDERBUFFER, g.GL_DEPTH24_STENCIL8, eye.width, eye.height)
+                g.glRenderbufferStorage(g.GL_RENDERBUFFER, g.GL_DEPTH24_STENCIL8, w, h)
             g.glBindFramebuffer(g.GL_FRAMEBUFFER, out)
             g.glFramebufferRenderbuffer(g.GL_FRAMEBUFFER, g.GL_DEPTH_STENCIL_ATTACHMENT, g.GL_RENDERBUFFER, depth)
             draw = out
         else:
             draw, colour = g.glGenFramebuffers(1), g.glGenRenderbuffers(1)
-            g.glRenderbufferStorageMultisample(g.GL_RENDERBUFFER, n, g.GL_DEPTH24_STENCIL8, eye.width, eye.height)
+            g.glRenderbufferStorageMultisample(g.GL_RENDERBUFFER, n, g.GL_DEPTH24_STENCIL8, w, h)
             g.glBindRenderbuffer(g.GL_RENDERBUFFER, colour)
-            g.glRenderbufferStorageMultisample(g.GL_RENDERBUFFER, n, kind, eye.width, eye.height)
+            g.glRenderbufferStorageMultisample(g.GL_RENDERBUFFER, n, kind, w, h)
             g.glBindFramebuffer(g.GL_FRAMEBUFFER, draw)
             g.glFramebufferRenderbuffer(g.GL_FRAMEBUFFER, g.GL_COLOR_ATTACHMENT0, g.GL_RENDERBUFFER, colour)
             g.glFramebufferRenderbuffer(g.GL_FRAMEBUFFER, g.GL_DEPTH_STENCIL_ATTACHMENT, g.GL_RENDERBUFFER, depth)
-        self._eyes[key] = got = draw, out, n, (eye.width, eye.height, self.samples)
+        self._eyes[key] = got = draw, out, n, (w, h, self.samples)
         return got
 
     def _raw(self):
@@ -1222,5 +1280,6 @@ def _maybe(view):
     """gl.run() asks at its start: the view's Stage, if the program was started for a headset."""
     if stage(view) is None and wanted() and not getattr(view, "_vr_tried", False):
         view._vr_tried = True
-        start(view)
+        if start(view) is None and _platform.on_android():
+            raise XrError(why)                           # (nothing else could be seen)
     return stage(view)

@@ -38,6 +38,7 @@ import io.github.balrogbob.andopy.ai.AiSettingsDialog
 import io.github.balrogbob.andopy.ai.AssistantPanel
 import io.github.balrogbob.andopy.ai.ProjectTools
 import io.github.balrogbob.andopy.ai.CodeSuggester
+import io.github.balrogbob.andopy.gui.Headset
 import io.github.balrogbob.andopy.mcp.McpDialog
 import io.github.balrogbob.andopy.mcp.McpTools
 import io.github.rosemoe.sora.event.ContentChangeEvent
@@ -76,9 +77,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 ConsoleActivity.RESULT_ASK_AI -> {
-                    val error = result.data?.getStringExtra(ConsoleActivity.EXTRA_ERROR).orEmpty()
-                    drawer.openDrawer(GravityCompat.END)
-                    assistant.ask(getString(R.string.ai_fix_prompt, error), forceIncludeFile = true)
+                    askToFix(result.data?.getStringExtra(ConsoleActivity.EXTRA_ERROR).orEmpty())
                 }
             }
         }
@@ -238,6 +237,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshFiles()
+        showHeadsetError()
     }
 
     override fun onDestroy() {
@@ -376,7 +376,7 @@ class MainActivity : AppCompatActivity() {
 
     // ---- Running ---------------------------------------------------------------------------
 
-    private fun runCurrent(configure: (Intent) -> Unit = {}) {
+    private fun runCurrent(inHeadset: Boolean = false, configure: (Intent) -> Unit = {}) {
         val doc = document
         if (doc == null || (dirty && !save())) {
             if (doc == null) promptNewFile(initialText = editor.text.toString())
@@ -396,7 +396,28 @@ class MainActivity : AppCompatActivity() {
             .putExtra(ConsoleActivity.EXTRA_ARGS, splitArgs(prefs.scriptArgs))
             .putExtra(ConsoleActivity.EXTRA_TITLE, doc.name)
         configure(intent)
-        launchConsole(intent)
+        if (inHeadset) launchInHeadset(HeadsetActivity.of(this, intent)) else launchConsole(intent)
+    }
+
+    /** A task of its own, as headsets need: nothing comes back from it but what HeadsetActivity keeps (onResume). */
+    private fun launchInHeadset(intent: Intent) {
+        val wait = if (Workspace.killRunner(this)) 300L else 0L
+        Handler(Looper.getMainLooper()).postDelayed({ startActivity(intent) }, wait)
+    }
+
+    private fun showHeadsetError() {
+        val error = HeadsetActivity.takeError(this) ?: return
+        AlertDialog.Builder(this)
+            .setTitle(R.string.headset_error)
+            .setMessage(error)
+            .setPositiveButton(android.R.string.ok, null)
+            .setNeutralButton(R.string.ask_ai_fix) { _, _ -> askToFix(error) }
+            .show()
+    }
+
+    private fun askToFix(error: String) {
+        drawer.openDrawer(GravityCompat.END)
+        assistant.ask(getString(R.string.ai_fix_prompt, error), forceIncludeFile = true)
     }
 
     private fun exportApp() {
@@ -431,7 +452,7 @@ class MainActivity : AppCompatActivity() {
         }
         if (document == null) return "No file is open in the editor. Ask the user to save it as a file first."
         if (dirty && !save()) return "The open file couldn't be saved, so it wasn't run."
-        runCurrent(options)
+        runCurrent(configure = options)
         return null
     }
 
@@ -734,6 +755,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPrepareOptionsMenu(menu: Menu): Boolean {
+        menu.findItem(R.id.action_run_headset).isVisible = Headset.here(this)
         menu.findItem(R.id.action_word_wrap).isChecked = prefs.wordWrap
         menu.findItem(R.id.action_auto_save).isChecked = prefs.autoSave
         return super.onPrepareOptionsMenu(menu)
@@ -742,6 +764,7 @@ class MainActivity : AppCompatActivity() {
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
             R.id.action_run -> runCurrent()
+            R.id.action_run_headset -> runCurrent(inHeadset = true)
             R.id.action_assistant -> {
                 if (drawer.isDrawerOpen(GravityCompat.END)) drawer.closeDrawer(GravityCompat.END)
                 else drawer.openDrawer(GravityCompat.END)

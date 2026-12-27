@@ -1,5 +1,6 @@
 package io.github.balrogbob.andopy.runner
 
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Typeface
 import android.os.Bundle
@@ -28,6 +29,7 @@ import com.chaquo.python.Python
 import io.github.balrogbob.andopy.ConsoleBridge
 import io.github.balrogbob.andopy.gui.GuiBridge
 import io.github.balrogbob.andopy.gui.GuiHost
+import io.github.balrogbob.andopy.gui.Headset
 import kotlin.concurrent.thread
 
 /**
@@ -51,10 +53,13 @@ class RunnerActivity : AppCompatActivity() {
     private var guiShown = false
     private var hadWindow = false
     private var hadOutput = false
+    /** Exported for a headset, and in one. */
+    private var inHeadset = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         files = AppFiles(this)
+        inHeadset = files.config.optBoolean("headset") && Headset.here(this) && Headset.show(this)
         applyConfig()
         setContentView(R.layout.activity_runner)
         if (files.config.optBoolean("fullscreen")) findViewById<View>(R.id.root).fitsSystemWindows = false
@@ -106,12 +111,12 @@ class RunnerActivity : AppCompatActivity() {
 
     private fun applyConfig() {
         val c = files.config
-        requestedOrientation = when (c.optString("orientation")) {
+        requestedOrientation = when (if (inHeadset) "landscape" else c.optString("orientation")) {
             "portrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
             "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
-        if (c.optBoolean("keep_screen_on")) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (inHeadset || c.optBoolean("keep_screen_on")) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (c.optBoolean("fullscreen")) {
             WindowCompat.setDecorFitsSystemWindows(window, false)
             WindowInsetsControllerCompat(window, window.decorView).apply {
@@ -139,6 +144,7 @@ class RunnerActivity : AppCompatActivity() {
                     env.callAttr("__setitem__", "ANDOPY_NATIVE_LIB_DIR", applicationInfo.nativeLibraryDir)
                     env.callAttr("__setitem__", "ANDOPY_WORKSPACE", files.appDir.absolutePath)
                     env.callAttr("__setitem__", "ANDOPY_EXPORTED_APP", "1")
+                    if (inHeadset) env.callAttr("__setitem__", "ANDOPY_VR", "1")
                 }
                 val result = py.getModule("andopy_runner").callAttr(
                     "run_script", files.entry.absolutePath, bridge, files.siteDir.absolutePath,
@@ -158,6 +164,16 @@ class RunnerActivity : AppCompatActivity() {
         gui.shutdown()
         running = false
         inputRow.visibility = View.GONE
+        if (inHeadset) {
+            // The console can't be seen there: what went wrong goes on a panel of its own.
+            if (code != 0) {
+                val said = output.text.toString().trimEnd() + "\n\n" + getString(R.string.crashed)
+                startActivity(Intent(this, ReportActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .putExtra(ReportActivity.EXTRA_TEXT, said.takeLast(ReportActivity.MAX_CHARS)))
+            }
+            finish()
+            return
+        }
         if (code == 0 && !hadOutput) {
             // A program that only showed a window (or nothing) closes with it.
             finish()

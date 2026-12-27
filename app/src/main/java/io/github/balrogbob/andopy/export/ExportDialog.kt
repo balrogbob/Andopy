@@ -28,6 +28,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import io.github.balrogbob.andopy.R
 import io.github.balrogbob.andopy.Workspace
+import io.github.balrogbob.andopy.gui.Headset
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -107,6 +108,7 @@ class ExportDialog(private val activity: AppCompatActivity) {
         }
         val fullscreen = check(R.string.export_fullscreen, saved?.optBoolean("fullscreen") ?: false)
         val screenOn = check(R.string.export_keep_screen_on, saved?.optBoolean("keep_screen_on") ?: false)
+        val headset = check(R.string.export_headset, saved?.optBoolean("headset") ?: Headset.here(activity))
         val site = Workspace.sitePackages(activity)
         val siteSize = folderSize(site)
         val packages = check(R.string.export_packages, saved?.optBoolean("packages", siteSize > 0) ?: (siteSize > 0)).apply {
@@ -161,7 +163,7 @@ class ExportDialog(private val activity: AppCompatActivity) {
         form.addView(label(R.string.export_version_code)); form.addView(versionCode)
         form.addView(iconRow)
         form.addView(label(R.string.export_orientation)); form.addView(orientationPicker)
-        form.addView(fullscreen); form.addView(screenOn); form.addView(packages)
+        form.addView(fullscreen); form.addView(screenOn); form.addView(headset); form.addView(packages)
         form.addView(label(R.string.export_abis)); form.addView(arm); form.addView(x86)
         form.addView(TextView(activity).apply {
             setPadding(0, dp(10), 0, dp(8))
@@ -193,6 +195,7 @@ class ExportDialog(private val activity: AppCompatActivity) {
                 fullscreen = fullscreen.isChecked,
                 keepScreenOn = screenOn.isChecked,
                 includePackages = packages.isChecked,
+                headset = headset.isChecked,
                 abis = abis,
             )
             dialog.dismiss()
@@ -329,7 +332,7 @@ class ExportDialog(private val activity: AppCompatActivity) {
             .put("name", o.appName).put("package", o.packageName)
             .put("version_code", o.versionCode).put("version_name", o.versionName)
             .put("orientation", o.orientation).put("fullscreen", o.fullscreen).put("keep_screen_on", o.keepScreenOn)
-            .put("packages", o.includePackages).put("abis", JSONArray(o.abis.toList()))
+            .put("packages", o.includePackages).put("headset", o.headset).put("abis", JSONArray(o.abis.toList()))
         File(project, SETTINGS_FILE).writeText(json.toString(1))
     }
 

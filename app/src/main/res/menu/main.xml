@@ -5,6 +5,7 @@
     <item android:id="@+id/action_redo" android:icon="@drawable/ic_redo" android:title="@string/redo" app:showAsAction="ifRoom" />
     <item android:id="@+id/action_assistant" android:icon="@drawable/ic_assistant" android:title="@string/ai_assistant" app:showAsAction="always" />
     <item android:id="@+id/action_run" android:icon="@drawable/ic_run" android:title="@string/run" app:showAsAction="always" />
+    <item android:id="@+id/action_run_headset" android:title="@string/run_headset" android:visible="false" />
     <item android:id="@+id/action_save" android:title="@string/save" />
     <item android:id="@+id/action_new" android:title="@string/new_file" />
     <item android:id="@+id/action_open_device" android:title="@string/open_from_device" />

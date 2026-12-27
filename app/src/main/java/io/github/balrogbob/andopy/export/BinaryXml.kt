@@ -291,9 +291,11 @@ class BinaryXml(bytes: ByteArray) {
         const val TYPE_INT_BOOLEAN = 0x12
 
         const val ATTR_LABEL = 0x01010001
+        const val ATTR_NAME = 0x01010003
         const val ATTR_DEBUGGABLE = 0x0101000f
         const val ATTR_SCREEN_ORIENTATION = 0x0101001e
         const val ATTR_VERSION_CODE = 0x0101021b
         const val ATTR_VERSION_NAME = 0x0101021c
+        const val ATTR_REQUIRED = 0x0101028e
     }
 }

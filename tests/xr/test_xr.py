@@ -158,6 +158,17 @@ def test_openxr():
         img = picture(lib.fake_picture(0), 320, 352)
         check("the game's on the big screen", ((img[..., 0] > 180) & (img[..., 1] < 90)).sum() > 2000,
               img.reshape(-1, 4).mean(0))
+        whole = picture(lib.fake_picture(1), 320, 352)
+        s.sharp = 0.6
+        for _ in range(5):
+            yield
+        check("less of it is drawn", (lib.fake_shown(1, 0), lib.fake_shown(1, 1)) == (192, 211) and
+              s.eyes[1].width == 192, (lib.fake_shown(1, 0), lib.fake_shown(1, 1)))
+        part = picture(lib.fake_picture(1), 320, 352)[352 - 211:, :192]
+        at = np.ix_(((np.arange(211) + 0.5) / 0.6).astype(int), ((np.arange(192) + 0.5) / 0.6).astype(int))
+        off = np.abs(whole[at] - part).max(-1) > 60
+        check("the same view, in its lower left corner", off.mean() < 0.03, off.mean())
+        s.sharp = 1.0
         lib.fake_render(0)
         yield
         yield
@@ -192,6 +203,26 @@ def test_openxr():
     check("frames were shown", seen and seen[0] > 10, seen)
     check("a real runtime wouldn't mind", not lib.fake_wrong(), lib.fake_wrong().decode())
     check("it's let go of", lib.fake_left() == 0)
+
+
+def test_sharpness():
+    """Fewer pixels when a headset's GPU can't keep up, and only if it's them that take the time."""
+    def play_on(sharp, took, seconds):
+        t, seen = 0.0, []
+        while t < seconds:
+            dt = took(sharp.now)
+            seen.append(sharp.frame(dt, 1 / 72))
+            t += dt
+        return seen
+
+    fine = vr.Sharpness()
+    check("all of it, when it's quick", set(play_on(fine, lambda k: 1 / 72, 30)) == {1.0})
+    pixels = vr.Sharpness()
+    seen = play_on(pixels, lambda k: max(1.0, 1.7 * k * k) / 72, 60)
+    check("as much as it can do", seen[-1] == 0.8 and seen.count(0.8) > len(seen) * 0.7, seen[-1])
+    slow = vr.Sharpness()
+    seen = play_on(slow, lambda k: 1.8 / 72, 60)
+    check("no less, if that's no help", seen.count(1.0) > len(seen) * 0.9, seen.count(1.0) / len(seen))
 
 
 def test_no_runtime():

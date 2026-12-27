@@ -334,8 +334,42 @@ val andocResources = tasks.register<PackAndocResources>("packAndocResources") {
     onlyIf { andocDir.resolve("include/stddef.h").isFile }
 }
 
+/**
+ * The OpenXR loader for standalone headsets (Khronos's own build of it), which andopy_gui.vr opens by name. Its AAR
+ * keeps the libraries where only a C++ build finds them, so they're taken out for the APK here.
+ */
+abstract class UnpackOpenXr : DefaultTask() {
+    @get:InputFiles
+    abstract val aar: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun unpack() {
+        val out = outputDir.get().asFile
+        out.deleteRecursively()
+        ZipFile(aar.singleFile).use { zip ->
+            for (abi in listOf("arm64-v8a", "x86_64")) {
+                val name = "prefab/modules/openxr_loader/libs/android.$abi/libopenxr_loader.so"
+                val e = zip.getEntry(name) ?: throw GradleException("$name isn't in ${aar.singleFile}")
+                val to = out.resolve("$abi/libopenxr_loader.so")
+                to.parentFile.mkdirs()
+                zip.getInputStream(e).use { input -> to.outputStream().use { input.copyTo(it) } }
+            }
+        }
+    }
+}
+
+val openXrLoader = tasks.register<UnpackOpenXr>("unpackOpenXr") {
+    aar.from(configurations.detachedConfiguration(
+        dependencies.create("org.khronos.openxr:openxr_loader_for_android:1.1.41@aar")))
+    outputDir.set(layout.buildDirectory.dir("generated/openxr/jniLibs"))
+}
+
 androidComponents {
     onVariants { variant ->
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(openXrLoader, UnpackOpenXr::outputDir)
         variant.sources.assets?.addGeneratedSourceDirectory(packExportTemplate, PackExportTemplate::outputDir)
         variant.sources.assets?.addGeneratedSourceDirectory(andocResources, PackAndocResources::outputDir)
     }
