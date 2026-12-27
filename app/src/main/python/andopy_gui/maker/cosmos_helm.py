@@ -44,6 +44,11 @@ WORDS = {"f": "Dock button", "e": "Grip", "r": "Lever ahead", "n": "Autopilot bu
          "g": "Lever's second button", "j": "Lever's trigger", "y": "Power button", "k": "Get out"}
 
 
+def _roomy(craft):
+    from andopy_gui.maker import cosmos_view               # (it's the one that draws all this)
+    return cosmos_view.in_a_room(craft)
+
+
 def _share(v, most, dead=0.08):
     """How much of its way something's gone, -1 to 1, with a little that's nothing, and gentle to begin with."""
     v = max(-1.0, min(1.0, v / most))
@@ -57,7 +62,8 @@ class Helm:
 
     def __init__(self, game):
         self.game, self.stage = game, None
-        self.fly = self.seat = self.paging = self.fresh = False
+        self.fly = self.seat = self.paging = False
+        self.fresh = None                                # the galaxy that's been begun in the headset
         self.held = [None, None]                         # what each hand has: (control, which grip, ...)
         self.over = [None, None]                         # what each is near enough to take
         self.wheel = {"turn": 0.0, "push": 0.0, "shift": 0.0}
@@ -78,10 +84,10 @@ class Helm:
         if self.stage is None:
             if stage is not None:
                 stage.more, stage.grips = [], True
-            self.fly = self.seat = self.fresh = False
+            self.fly, self.seat, self.fresh = False, False, None
             return
-        if not self.fresh and g.state == "play":         # (from your own eyes, to begin with)
-            self.fresh = True
+        if self.fresh is not g.u and g.state == "play":  # (from your own eyes, to begin with)
+            self.fresh = g.u
             g.view = "cockpit" if g.mode in ("fly", "race") else "eyes"
             if g.mode == "fly":
                 g.say("Squeeze the grips by the wheel and the lever, and she's yours", 6.0)
@@ -381,6 +387,8 @@ class Helm:
             add("wheel", place(WHEEL), self.wheel)
             add("throttle", place(LEVER), {"throttle": self.lever})
             out += [(t, W @ BOARD) for _, t in self._parts("board", self._plate)]
+            if _roomy(self.game.u.ship):
+                out += [(t, W) for _, t in self._parts("stand", self._stand)]
             for (x, y), d in zip(SPOTS, self.pressed):
                 add("button", BOARD @ place((x, y, 0.0)), {"press": d})
         return out
@@ -392,6 +400,18 @@ class Helm:
         s.box((0.268, 0.158, 0.003), dark, 0.001, (0.0, -0.004, 0.0002))
         s.tube([(0.0, -0.02, 0.02), (0.0, -0.05, 0.10), (0.0, -0.05, 0.20)], 0.018, metal, 14)
         return [("plate", s.arrays())]
+
+    def _stand(self):
+        """What the wheel, the board and the screen are on, where there's a floor and nothing else before the chair."""
+        body, dark, metal, glow = controls.STYLES[self.style]
+        s, z = geo.Solid(), WHEEL[2] + 0.33
+        s.box((0.17, 1.10, 0.07), body, 0.020, (0.0, WHEEL[1] - 0.50, z))
+        s.box((0.05, 0.86, 0.01), dark, 0.003, (0.0, WHEEL[1] - 0.52, z - 0.037))
+        for at in (BOARD @ np.array([0.0, -0.05, 0.10, 1.0]), SCREEN @ np.array([0.0, -HIGH / 2 - 0.06, 0.03, 1.0])):
+            x, y, d = at[:3]
+            low = WHEEL[1] - 0.16
+            s.tube([(x, y, d), (x, low + 0.05, d), (x * 0.8, low, d + (z - d) * 0.3), (0.0, low, z)], 0.020, metal, 14)
+        return [("stand", s.arrays())]
 
     # ------------------------------------------------------------------ whose hands they are
     def body(self, pic, tool=None, clip="idle", speed=None, high=None):
