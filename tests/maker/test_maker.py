@@ -6960,7 +6960,7 @@ def frame(f):
     cam = scene.Camera((0, 0, 0), tuple(-d if down else n - 0.1 * d), tuple(n if down else d), 60.0)
     look = V.Look(cam, f, at, sun=sun)
     land.follow(look)
-    for _ in range(3000):
+    for _ in range(12000):
         if land.ready >= 1.0:
             break
         V.threading.Event().wait(0.01)

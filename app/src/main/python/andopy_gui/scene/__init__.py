@@ -540,16 +540,16 @@ class RenderTarget:
         g.glBindFramebuffer(g.GL_FRAMEBUFFER, 0)
         if status != g.GL_FRAMEBUFFER_COMPLETE:
             raise gl.GLError(f"render target incomplete (status {status:#x})")
-        self._saved = None
+        self._saved = []                 # what was drawn into before, for each `with` it's in (they nest)
 
     def __enter__(self):
-        self._saved = (g.glGetIntegerv(g.GL_FRAMEBUFFER_BINDING), _viewport())
+        self._saved.append((g.glGetIntegerv(g.GL_FRAMEBUFFER_BINDING), _viewport()))
         g.glBindFramebuffer(g.GL_FRAMEBUFFER, self.fbo)
         g.glViewport(0, 0, self.width, self.height)
         return self
 
     def __exit__(self, *exc):
-        fbo, vp = self._saved
+        fbo, vp = self._saved.pop()
         g.glBindFramebuffer(g.GL_FRAMEBUFFER, fbo)
         g.glViewport(*vp)
         return False
