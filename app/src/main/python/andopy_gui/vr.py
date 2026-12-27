@@ -386,14 +386,15 @@ class Panel:
     """A part of the canvas, somewhere. area: (left, top, right, bottom) on it, in its pixels (None: all of it).
     at: a 4x4 matrix (vr.place()), the middle, facing +z; with head=True, from the head instead of the seat.
     wide: metres. touch: it's pointed at and touched. over: drawn over whatever is nearer. move: taken hold of, with a
-    grip, it goes where the hand takes it. back: a colour behind it."""
+    grip, it goes where the hand takes it. back: a colour behind it. near: one of Stage.more, that an empty hand can
+    point at (its trigger's a press then) though the game's being played."""
 
     def __init__(self, area=None, at=None, wide=1.0, head=False, touch=True, over=False, move=False, back=None,
-                 alpha=1.0, shown=True):
+                 alpha=1.0, shown=True, near=False):
         self.area, self.at, self.wide = area, place((0, 0, -2.0)) if at is None else np.asarray(at, float), wide
         self.head, self.touch, self.over, self.move = head, touch, over, move
         self.back, self.alpha, self.shown = back, alpha, shown
-        self.carried = None
+        self.near, self.carried = near, None
 
     def rect(self, canvas):
         return self.area or (0, 0, *canvas)
@@ -538,6 +539,7 @@ class Stage:
         self.world.want = settings()["inside"]
         self._menu, self._start, self._now = (None, False), -9.0, 0.0      # (see _chord)
         self.pad = True                                  # whether the hands are a gamepad too
+        self.grips = True                                # and whether its bumpers are the grips
         self.focused, self.recentred, self.time, self.period = False, 0, 0.0, 1 / 72
         self.models = None                               # {shape: Mesh} for the right hand (procibattle's)
         self._g, self._scene = g, scene
@@ -554,7 +556,9 @@ class Stage:
         self._ray = scene.Mesh.cube(1.0)
         self._dot = scene.Mesh.sphere(0.5, 12, 8)
         self._late = self._how_many()
-        self.canvas = None
+        self.canvas, self.size = None, canvas            # size: what the game sees of it; the rest's to its right
+        self.strip = self._strip = 0                     # so many pixels more, for panels of a world's own (more)
+        self.more = []                                   # Panels in a game's world, with its glasses: it fills this
         self._was_scale = view.__dict__.get("_scale")
         view._scale = lambda: scale
         self.resize(*canvas)
@@ -566,6 +570,8 @@ class Stage:
     # ------------------------------------------------------------------ the canvas
     def resize(self, width, height):
         """Makes the canvas another size."""
+        self.size, self._strip = (width, height), self.strip
+        width += self.strip
         if self.canvas is not None:
             if (self.canvas.width, self.canvas.height) == (width, height):
                 return
@@ -576,7 +582,7 @@ class Stage:
         g.glTexParameteri(g.GL_TEXTURE_2D, g.GL_TEXTURE_MIN_FILTER, g.GL_LINEAR_MIPMAP_LINEAR)
         g.glGenerateMipmap(g.GL_TEXTURE_2D)
         g.glBindTexture(g.GL_TEXTURE_2D, 0)
-        self.view.size_px = (width, height)
+        self.view.size_px = self.size
 
     # ------------------------------------------------------------------ a frame
     def step(self, draw, shot=None):
@@ -600,6 +606,8 @@ class Stage:
         g, now = self._g, time.perf_counter()
         dt = 0.0 if self._t is None else now - self._t
         self._now = now
+        if self.strip != self._strip:
+            self.resize(*self.size)
         self._t, self.time, self.period, self.floor = now, c.time, c.period or 1 / 72, c.floor or self.floor
         self.frames += 1
         if c.draw:
@@ -614,7 +622,7 @@ class Stage:
         self.world.steer()
         self._place_big()
         self._point(dt)
-        w, h = self.canvas.width, self.canvas.height
+        w, h = self.size
         self.view.size_px = (w, h)
         self._current()
         g.glBindFramebuffer(g.GL_FRAMEBUFFER, self.canvas.fbo)
@@ -692,8 +700,8 @@ class Stage:
             return [self.big] if self.big.shown else []
         if self._menus:
             return [self.menu]
-        self.glasses.wide = 4.0 * math.tan(math.radians(stereo.FOV / 2)) * self.canvas.width / self.canvas.height
-        return [self.glasses]
+        self.glasses.wide = 4.0 * math.tan(math.radians(stereo.FOV / 2)) * self.size[0] / self.size[1]
+        return [self.glasses] + [p for p in self.more if p.shown]
 
     def _at(self, p):
         return self.head.matrix @ p.at if p.head else p.at
@@ -701,7 +709,7 @@ class Stage:
     # ------------------------------------------------------------------ pointing and touching
     def _point(self, dt):
         """What the hands point at, touch and carry, told to the view as a finger."""
-        size, panels = (self.canvas.width, self.canvas.height), [p for p in self._shown_panels() if p.touch]
+        size, panels = self.size, [p for p in self._shown_panels() if p.touch]
         flat = self._sole()                              # (then the triggers are the game's own)
         for h in self.hands:
             h.on, h.touching = None, False
@@ -720,7 +728,9 @@ class Stage:
                 if near is not None and -0.06 < near[2] < 0.10:
                     best, h.touching = (p, *near), True
                     break
-                got = p.meets(h.aim.p, h.aim.ahead, size, self._at(p)) if not flat else None
+                got = p.meets(h.aim.p, h.aim.ahead, size, self._at(p)) if not flat or p.near else None
+                if got is not None and p.near and got[2] > 2.5:
+                    got = None
                 if got is not None and (best is None or got[2] < best[3]):
                     best = (p, *got)
             h.on = best
@@ -797,11 +807,12 @@ class Stage:
         for h, side, first, second in zip(self.hands, "lr", "xa", "yb"):
             if h.busy or not h.here:
                 continue
-            if flat or h.on is None or not h.on[0].touch:
+            if (flat or h.on is None or not h.on[0].touch) and not (h.on is not None and h.on[0].near):
                 axes[side + "t"] = 1.0 if self.world.swing(h.side) else h.trigger
             if flat or pointing or h.on is None or not h.on[0].touch:
                 axes[side + "x"], axes[side + "y"] = h.stick[0], -h.stick[1]
-            held |= {n for n, k in ((side + "b", "grip"), (first, "first"), (second, "second"), (side + "s", "stick"))
+            held |= {n for n, k in ((side + "b", "grip" if self.grips else ""), (first, "first"), (second, "second"),
+                                       (side + "s", "stick"))
                      if k in h.held}
         if pointing and not flat:                        # a hand points better than a stick: that one's the wheel
             y = axes.get("ly", 0.0)
@@ -849,13 +860,7 @@ class Stage:
     def step_in(self, inside=True):
         """Into a 3D game's world, or out of it to the big screen (Menu + B does it too). It's remembered."""
         self.world.want = bool(inside)
-        settings()["inside"] = bool(inside)
-        try:
-            os.makedirs(os.path.dirname(_path()), exist_ok=True)
-            with open(_path(), "w") as f:
-                json.dump(settings(), f)
-        except OSError:
-            pass
+        keep(inside=bool(inside))
 
     def _shake(self, where, pattern):
         hard, long = max((max(a, b) for _, a, b in pattern), default=0.0), sum(d for d, _, _ in pattern)
@@ -986,6 +991,7 @@ class Stage:
         g, s = self._g, self._shaders["panel"].use()
         P = eye.projection(eye.near, eye.far) @ eye.view
         w, h = self.canvas.width, self.canvas.height
+        size = self.size
         g.glActiveTexture(g.GL_TEXTURE0)
         g.glBindTexture(g.GL_TEXTURE_2D, self.canvas.texture.id)
         s.set("picture", 0)
@@ -995,8 +1001,8 @@ class Stage:
         g.glDepthMask(False)
         for p in sorted(self._shown_panels(), key=lambda p: p.over):
             (g.glDisable if p.over else g.glEnable)(g.GL_DEPTH_TEST)
-            at = self._at(p) @ np.diag([p.wide, p.high((w, h)), 1.0, 1.0])
-            x0, y0, x1, y1 = p.rect((w, h))
+            at = self._at(p) @ np.diag([p.wide, p.high(size), 1.0, 1.0])
+            x0, y0, x1, y1 = p.rect(size)
             s.set("at", (P @ at).astype(np.float32))
             s.set("part", (x0 / w, 1 - y1 / h, x1 / w, 1 - y0 / h))
             s.set("back", tuple(p.back) if p.back else (0.0, 0.0, 0.0, 0.0))
@@ -1028,6 +1034,11 @@ class Stage:
                 self.models = {"point": self._scene.Mesh.cube(0.05)}
         return self.models
 
+    def _useful(self, h):
+        """Whether a hand has any business in the picture: not in a game that's seen from behind or from above, but for
+        what it points at, touches or holds."""
+        return not self.world.on or self.world.hands or self._menus or h.at is not None or h.on is not None or h.keeps
+
     def _draw_hands(self, eye):
         g = self._g
         g.glEnable(g.GL_DEPTH_TEST)
@@ -1040,8 +1051,7 @@ class Stage:
             self.solid(eye, self._dot, place(aim * 12.0) @ np.diag([0.08, 0.08, 0.08, 1.0]), (1.0, 0.45, 0.3, 1.0), 0.0)
             g.glEnable(g.GL_DEPTH_TEST)
         for h in self.hands:
-            if not h.here or not h.shown or (self.world.on and not self.world.hands and not self._menus
-                                                 and h.at is None):
+            if not h.here or not self._useful(h) or not h.shown and h.on is None:
                 continue
             if self.world.armed == h.side and not h.keeps and not self._menus:
                 continue                                 # (the weapon has a hand on it)
@@ -1052,8 +1062,8 @@ class Stage:
                 m[:3, :3] = h.aim.R                      # (a controller's grip leans: the hand goes the way it points)
             if h.side == 0:
                 m = m @ np.diag([-1.0, 1.0, 1.0, 1.0])
-            mesh = models.get(h.shape) or models["point"]
-            self.solid(eye, mesh, m)
+            if h.shown:                                  # (a game may draw it itself: hands of who's played)
+                self.solid(eye, models.get(h.shape) or models["point"], m)
             if h.on is None or h.touching or h.busy:
                 if h.touching:
                     self._mark(eye, h, 0.008)
@@ -1069,7 +1079,7 @@ class Stage:
     def _mark(self, eye, h, size):
         """A dot where a hand's pointing."""
         p, u, v, _ = h.on
-        high = p.high((self.canvas.width, self.canvas.height))
+        high = p.high(self.size)
         at = self._at(p) @ place(((u - 0.5) * p.wide, (0.5 - v) * high, 0.002)) @ np.diag([size, size, size, 1.0])
         down = self._down is not None and self._down[0] is h
         self.solid(eye, self._dot, at, (1.0, 0.75, 0.3, 1.0) if down else (0.6, 0.9, 1.0, 1.0), 0.0)
@@ -1136,15 +1146,27 @@ def _path():
 
 
 def settings():
-    """What the player likes in a headset: {"inside"}: whether 3D games are all round them, or on the big screen."""
+    """What the player likes in a headset: {"inside"}: whether 3D games are all round them, or on the big screen; and
+    what games keep there with keep()."""
     if not _settings:
         _settings["inside"] = True
         try:
             with open(_path()) as f:
-                _settings["inside"] = bool(json.load(f).get("inside", True))
-        except (OSError, ValueError, AttributeError):
+                _settings.update(json.load(f))
+        except (OSError, ValueError, TypeError):
             pass
     return _settings
+
+
+def keep(**what):
+    """Remembers what the player has chosen, for settings(): keep(swapped=True)."""
+    settings().update(what)
+    try:
+        os.makedirs(os.path.dirname(_path()), exist_ok=True)
+        with open(_path(), "w") as f:
+            json.dump(settings(), f)
+    except OSError:
+        pass
 
 
 def wanted():

@@ -26,7 +26,7 @@ import numpy as np
 from andopy_gui import awards, controls, hud, imgui, procgen, rumble, scene, talk, touch
 from andopy_gui.maker import cosmos_giant, cosmos_mech, cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view
 from andopy_gui.maker import cosmos_arc, cosmos_base, cosmos_city, cosmos_cyber, cosmos_hollow, cosmos_prometheus
-from andopy_gui.maker import cosmos_race, cosmos_radar
+from andopy_gui.maker import cosmos_helm, cosmos_race, cosmos_radar
 from andopy_gui.maker import cosmos_work, texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix
 from procibattle import deepspace as ds
@@ -151,6 +151,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         self.texels, self.lined = 0, True  # (drawn in texels, so many a side; with outlines)
         self.u = self.sc = self.land = self.deck = self.house = None
         self.state = "title"
+        self.helm = cosmos_helm.Helm(self)  # (what hands take hold of, in a headset)
         self.tune, self.loops, self.barks = None, {}, {}
         self.clear()
 
@@ -909,6 +910,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         self.t += dt
         self.hits = {n for n, b in self.btn.items() if b.pressed}
         self.acts = {}
+        self.helm.step(dt)
         if self.then is not None:
             self.black = min(1.0, self.black + dt * 5)
             if self.black >= 1.0:
@@ -1038,6 +1040,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         a.update(thrust=(-x, rise, z), turn=(-self.aim[1] * k, self.aim[0] * k, roll),
                  boost=c.down("shift_l", "shift_r"), fire=self._shoots("a", 1), beam=self._shoots("b", 3),
                  scan=self._scope_step(dt) or c.down("h"), missile=c.tap("g") or "j" in self.hits)
+        self.helm.feed(a)
         if a["missile"] and a["scan"] and c.pads.active:  # (a pad's out of buttons: the two together)
             a["missile"] = a["scan"] = False
             self.trick()
@@ -1256,7 +1259,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             self.say(f"Landing at {p.name}")
 
     def press(self, key, name, button):
-        return button if self.ctl.touch else self.ctl.prompt(key, name)
+        return self.helm.words(key) or button if self.ctl.touch else self.helm.words(key) or self.ctl.prompt(key, name)
 
     # ------------------------------------------------------------------ where to
     def goal_of(self, j):
@@ -2344,6 +2347,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         """What's written over the picture (in an ImGui frame)."""
         self.shape = f.width, f.height
         dl = imgui.get_background_draw_list()
+        self.helm.page(dl)
         w, h = f.width, f.height
         k = max(0.8, min(2.4, min(w, h) / 620))
         if self.black > 0 or self.fade > 0:
@@ -2371,7 +2375,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             self.mates.hud(dl, f, k)
         self._hud_words(dl, f, k)
         self._buttons(dl, k)
-        self.ctl.hint(f, "Click to play  -  Esc for the menu")
+        if self.helm.stage is None:
+            self.ctl.hint(f, "Click to play  -  Esc for the menu")
 
     def _hud_words(self, dl, f, k):
         w, h, u = f.width, f.height, self.u
@@ -2425,6 +2430,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             tips = "   ".join(f"{b}: {what}" for b, what in HELP[kind] if may(what))
             if self.ctl.pads.active:
                 tips = "   ".join(f"{b}: {what.lower()}" for b, what in self.ctl.pads.help()[:7])
+            tips = self.helm.tips() or tips
             hud.text(dl, (w / 2, h - 14 * k), DIM, tips, 12 * k, centre=True)
 
     def can_here(self, what):
@@ -2860,3 +2866,4 @@ def options(game):
         game.chose = True
         game.looks_so(sizes[k], lined)
     controls.option(game.ctl)
+    cosmos_helm.options(game)

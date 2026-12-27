@@ -83,7 +83,8 @@ from fakegui import bridge  # noqa: E402  (also puts Andopy's Python on the path
 
 import tkinter as tk  # noqa: E402
 from andopy_gui import gl  # noqa: E402
-from andopy_gui.gl.gles import GL_RGBA, GL_UNSIGNED_BYTE, glReadPixels  # noqa: E402
+from andopy_gui.gl.gles import (GL_FRAMEBUFFER, GL_RGBA, GL_UNSIGNED_BYTE, glBindFramebuffer,  # noqa: E402
+                                 glReadPixels)
 from procibattle import pngio  # noqa: E402
 
 import numpy as np  # noqa: E402
@@ -135,6 +136,17 @@ class Result:
         self.error = None
         self.globals = None
         self.seconds = 0.0
+
+
+def _eyes(stage):
+    """What a pretend headset's eyes see, side by side."""
+    both = []
+    for eye in stage.eyes:
+        glBindFramebuffer(GL_FRAMEBUFFER, stage._target(eye)[1])
+        raw = glReadPixels(0, 0, eye.width, eye.height, GL_RGBA, GL_UNSIGNED_BYTE)
+        both.append(np.frombuffer(raw, np.uint8).reshape(eye.height, eye.width, 4)[::-1, :, :3])
+    glBindFramebuffer(GL_FRAMEBUFFER, 0)
+    return np.ascontiguousarray(np.concatenate(both, axis=1))
 
 
 def run(example, frames=60, size=(960, 540), save=None, script=None, dt=1 / 30, keep_saves=False,
@@ -199,6 +211,15 @@ def run(example, frames=60, size=(960, 540), save=None, script=None, dt=1 / 30, 
                 app.conn.flush()
                 app.conn.process_pending()
                 clock["t"] += dt
+                stage = getattr(view, "_vr", None)
+                if stage is not None:                       # (a headset, that drive has put on: what its eyes see)
+                    keep, res.frames = stage.step(draw), n
+                    if n in save:
+                        res.saved[n] = path = save[n]
+                        pngio.write_png(path, _eyes(stage))
+                    if keep is False:
+                        break
+                    continue
                 f = view.begin()
                 if f is None:
                     continue

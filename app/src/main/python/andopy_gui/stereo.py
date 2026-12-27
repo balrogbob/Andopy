@@ -15,7 +15,11 @@ is says how the head goes with it:
               is a model on a table: the farther away it looks from, the smaller the world.
 
 A game may say so itself: camera.kind = "inside". camera.scale is how many of its metres are one of the player's, and
-camera.hands = False leaves the player's hands out, for a game that draws arms of its own.
+camera.ground, for one on foot where up isn't always up (a deck of a ship that rolls): a 3x3 matrix, which way what they
+stand on is turned; without it, it's worked out from the camera's up as they go along.
+camera.hands = False leaves the player's hands out, for a game that draws arms of its own. Only somebody seen from the
+inside has hands to begin with: in a view from behind or above they come up when there's something for them to do (a
+menu, a panel to point at, a thing that's held), or with camera.hands = True, as in a cockpit with levers to take.
 """
 
 import ctypes
@@ -126,6 +130,7 @@ class World:
         self.on = False                                  # whether it had a world to show, in the last frame
         self.scale, self.kind = 1.0, "outside"
         self.hands = True
+        self.ground = np.eye(3)                          # how what the player stands on is turned
         self.origin = np.eye(4)                          # from the player's seat to the game's world
         self.lens = None                                 # the last projection a Camera gave
         self.base = None                                 # inside: which way the seat faces (yaw, degrees)
@@ -196,10 +201,15 @@ class World:
             if abs(up[0]) + abs(up[2]) > 1e-3 * abs(up[1]) or up[1] < 0:
                 camera.rides = True
             kind = "riding" if getattr(camera, "rides", False) else "inside" if far < 1.6 else "outside"
+        if kind != "riding":                             # (as if its up were up)
+            if not self._cams:
+                self._stand(up, getattr(camera, "ground", None))
+            ahead = self.ground.T @ ahead
         scale = getattr(camera, "scale", None) or (max(1.0, far / 5.0) if kind == "outside" else 1.0)
         if not self._cams:                               # the first is the one that says
             self.kind, self.scale = kind, float(scale)
-            self.hands = getattr(camera, "hands", True)
+            hands = getattr(camera, "hands", None)
+            self.hands = kind == "inside" if hands is None else hands
             self._raws = _yaw_of(ahead), math.degrees(math.asin(max(-1.0, min(1.0, ahead[1]))))
         self._cams += 1
         if kind == "inside":
@@ -209,6 +219,8 @@ class World:
             level = _about_y(_yaw_of(ahead)) @ _about_x(math.copysign(max(0.0, abs(slope) - EASY), slope))
         else:
             level = R.T
+        if kind != "riding":
+            level = self.ground @ level
         if self._cams == 1:
             self.origin[:3, :3], self.origin[:3, 3] = level * scale, at
         turn = level @ head.R
@@ -216,6 +228,28 @@ class World:
         out[:3, :3] = turn.T
         out[:3, 3] = -turn.T @ (at + level @ head.p * scale)
         return out.astype(np.float32)
+
+    def _stand(self, up, ground):
+        if ground is not None:
+            self.ground = np.asarray(ground, float)
+            return
+        up = up / max(1e-9, float(np.linalg.norm(up)))
+        if up[1] > 1.0 - 1e-7:
+            self.ground = np.eye(3)
+            return
+        was = self.ground[:, 1]                          # carried along, the shortest way from the last
+        c = float(was @ up)
+        if c > 1.0 - 1e-12:
+            return
+        if c < -0.99:
+            was, self.ground, c = np.array([0.0, 1.0, 0.0]), np.eye(3), float(up[1])
+            if c < -0.99:
+                self.ground = np.diag([1.0, -1.0, -1.0])
+                return
+        v = np.cross(was, up)
+        k = np.array([[0.0, -v[2], v[1]], [v[2], 0.0, -v[0]], [-v[1], v[0], 0.0]])
+        q, r = np.linalg.qr((np.eye(3) + k + k @ k / (1.0 + c)) @ self.ground)
+        self.ground = q * np.sign(np.diag(r))
 
     def projection(self, camera, aspect, m):
         """What its projection_matrix() gives: the glasses' own, so that marks on them are where things are."""
@@ -367,7 +401,7 @@ class World:
         """Back to the canvas, as the game left it."""
         g, c = self.stage._g, self.stage.canvas
         self._raw["glBindFramebuffer"](g.GL_FRAMEBUFFER, c.fbo)
-        self._raw["glViewport"](0, 0, c.width, c.height)
+        self._raw["glViewport"](0, 0, *self.stage.size)
         self._where = "canvas"
 
     def _route(self):
@@ -564,8 +598,7 @@ class World:
         def glViewport(x, y, w, h):
             if world._where == "away":
                 return raw["glViewport"](x, y, w, h)
-            c = world.stage.canvas
-            world._whole = (x, y, w, h) == (0, 0, c.width, c.height)
+            world._whole = (x, y, w, h) == (0, 0, *world.stage.size)
             if world._where == "eye":
                 if world._whole:
                     return None

@@ -284,7 +284,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
 
     def draw(self, f, game):
         """Everything, from game.eye()."""
-        t = self.texels
+        t = self.texels if scene.through is None else None  # (a headset has its own two pictures)
         if t is not None:
             try:
                 f = t.begin(f)
@@ -296,6 +296,21 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             return look
         t.finish(look, self._shells(look, game))
         return look
+
+    @staticmethod
+    def _stands(cam, game, ahead, top):
+        """For a headset: what kind of eyes these are (andopy_gui.stereo)."""
+        on_foot = game.mode in ("foot", "deck", "aboard", "raid")
+        if not on_foot or game.mech_on() is not None:
+            cam.kind = "riding"
+            return
+        cam.kind, cam.scale = "inside" if game.view == "eyes" else "outside", 1.0
+        if game.mode != "foot":                          # (a deck turns with its ship: which way it's laid)
+            u, f = np.asarray(top, float), np.asarray(ahead, float)
+            f = f - u * (f @ u)
+            f /= max(1e-9, np.linalg.norm(f))
+            side, s, c = np.cross(u, f), math.sin(game.deck.yaw), math.cos(game.deck.yaw)
+            cam.ground = np.column_stack([f * s + side * c, u, f * c - side * s])
 
     def _take(self, look, a, b):
         if self.texels is not None:
@@ -338,6 +353,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         sun = unit(sub(star.at, at), (0.0, 1.0, 0.0))
         disc = min(0.6, max(0.004, math.asin(min(0.9, star.small * 0.5 / max(1.0, size(sub(star.at, at)))))))
         cam = scene.Camera((0.0, 0.0, 0.0), ahead, top, fov)
+        self._stands(cam, game, ahead, top)
         look = self.look = planet_view.Look(cam, f, at, sun=sun, colour=STAR_COLOURS[self.system.star], time=self.time,
                                             disc=disc)
         g.glViewport(*look.rect)
@@ -366,6 +382,10 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             game.view == "eyes" and game.mech_on() is not None
         outs, shade = self._outside(game, look)
         ins = self._inside(game) if inside else None
+        if ins is not None and game.helm.seat:
+            ins[1].extend(game.helm.rows())
+            if game.mode == "fly":
+                ins[1].extend(game.helm.body(self, clip="sit") or ())
         self.over = game.mode in ("aboard", "fly") or game.mode == "raid" and not game.boards_station()
         self._shots(game)
         if self.pv is not None:
@@ -1504,6 +1524,9 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         """Yourself and what you hold, seen from your own eyes: all of you but your head. M: where you stand."""
         if game.view != "eyes":
             return
+        if (rows := game.helm.body(self, tool, "sit" if game.seat else clip, speed, None if game.seat else high)):
+            self.outs.extend(rows)
+            return
         gun = self._gun_at(game, tool) if tool else None
         who = game.looks()
         m = self.store.person(who["people"], who["role"], who.get("seed", 1), 1.0)
@@ -1550,7 +1573,9 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         if game.mode == "fly" and not in_a_room(game.u.ship):
             c, M = game.u.ship, game.ship_matrix(self.E)
             m = self.store.ship(c.kind, c.style, c.paint, 1.0)
-            return (M, [(m.things["tub"], M)], None) if m is not None and M is not None and "tub" in m.things else None
+            out = [(m.things[k], M) for k in ("tub", "levers") if k in m.things and (k == "tub" or not game.helm.fly)] \
+                if m is not None else []
+            return (M, out, None) if m is not None and M is not None and "tub" in m.things else None
         got = game.deck_model(self.store)
         if got is None:
             return None

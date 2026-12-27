@@ -345,11 +345,12 @@ class Ship:
 
     def _controls(self, z, y, wide, high, long):
         """The seat seen through the glass, and parts["tub"]: what the pilot has about them, at its own true size
-        whatever the hull's. It's to be drawn over the hull, from the pilot's eye."""
+        whatever the hull's. It's to be drawn over the hull, from the pilot's eye. parts["levers"]: the small ones on
+        the shelves at the sides, to be left out where hands take hold of hifi.controls instead."""
         dark, trim = ("rubber", (0.10, 0.10, 0.11)), self.of("dark")
         self.body.box((wide * 0.36, high * 0.62, long * 0.10), dark, 0.04, (0, y + high * 0.22, z - long * 0.19))
         self.body.box((wide * 0.20, high * 0.22, long * 0.06), dark, 0.03, (0, y + high * 0.62, z - long * 0.20))
-        s, (ex, ey, ez) = Solid(), (0.0, y + high * 0.72, z - long * 0.05)
+        s, v, (ex, ey, ez) = Solid(), Solid(), (0.0, y + high * 0.72, z - long * 0.05)
         glow, at = np.array(self.look["glow"], float), place((ex, ey, ez))
         self.sat = float(ex), float(ey), float(ez)
         m = at @ place((0, -0.47, 0.80), pitch=22)  # the panel: facing the pilot, tilted up
@@ -378,16 +379,16 @@ class Ship:
             s.box((0.09, 0.05, 1.95), self.of("second"), 0.02, (side * 0.60, -0.31, 0.05), matrix=at)
             s.box((0.20, 0.10, 1.05), trim, 0.02, (side * 0.47, -0.55, 0.16), matrix=at)
             s.box((0.15, 0.01, 0.95), dark, 0.004, (side * 0.47, -0.498, 0.16), matrix=at)
-            s.boxes([(side * 0.47 + dx, -0.488, -0.10 + 0.09 * i) for i in range(5) for dx in (-0.04, 0.0, 0.04)],
+            v.boxes([(side * 0.47 + dx, -0.488, -0.10 + 0.09 * i) for i in range(5) for dx in (-0.04, 0.0, 0.04)],
                     [(0.022, 0.016, 0.03)] * 15, dark, 0.004, matrix=at)
-            s.boxes([(side * 0.47 + dx, -0.488, -0.055 + 0.18 * i) for i in range(3) for dx in (-0.04, 0.04)],
+            v.boxes([(side * 0.47 + dx, -0.488, -0.055 + 0.18 * i) for i in range(3) for dx in (-0.04, 0.04)],
                     [(0.012, 0.012, 0.012)] * 6, ("lit", tuple(glow), 0.8), 0, matrix=at)
-            s.box((0.035, 0.13, 0.045), dark, 0.014, (side * 0.44, -0.43, 0.42), matrix=at)  # stick, and throttle
-            s.box((0.05, 0.03, 0.05), self.of("metal"), 0.008, (side * 0.44, -0.50, 0.42), matrix=at)
+            v.box((0.035, 0.13, 0.045), dark, 0.014, (side * 0.44, -0.43, 0.42), matrix=at)  # stick, and throttle
+            v.box((0.05, 0.03, 0.05), self.of("metal"), 0.008, (side * 0.44, -0.50, 0.42), matrix=at)
         s.box((1.2, 0.05, 2.0), dark, 0.01, (0, -1.2, 0.05), matrix=at)
         s.box((0.50, 0.75, 0.12), dark, 0.05, (0, -0.42, -0.42), matrix=at)
         s.box((0.30, 0.20, 0.10), dark, 0.04, (0, 0.04, -0.40), matrix=at)
-        self.parts["tub"] = s
+        self.parts["tub"], self.parts["levers"] = s, v
 
     def light(self, at, colour, blink=0.0, both=False, r=None):
         r = r or max(0.05, self.long * 0.0025)

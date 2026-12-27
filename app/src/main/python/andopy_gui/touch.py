@@ -354,7 +354,7 @@ class TouchLayer:
         return ms / 1000.0 if isinstance(ms, (int, float)) else time.monotonic()
 
     def _down(self, e):
-        if self.suspended:
+        if self.suspended and not getattr(e, "from_pad", False):     # (a hand in a headset still has its finger)
             return
         pads = getattr(self.view, "_gamepad", None)
         if pads is not None and not getattr(e, "from_pad", False):

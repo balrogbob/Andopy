@@ -227,6 +227,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         self.target, self.auto, self.docked, self.landed = None, None, u.you.place, ""
         self.asked = None  # the station that expects you
         self.shield, self.energy, self.calm, self.wait, self.lock = 1.0, 1.0, 9.0, 0.0, 0.0
+        self.locked = None  # who your turrets keep to (turret_lock())
         self.turrets, self.heat, self.scanning, self.combat = 0.0, 0.0, 0.0, 0.0
         self.mined, self.gone, self.scold, self.beam, self.trouble = {}, set(), {}, None, 240.0
         self._start_drones()
@@ -941,6 +942,12 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
                     if self._foe(m) and not self._spared(m) and not self.unseen(m.id) and
                     (m.angry or m.quarry == 0 or m.id == self.target or m.side == "reavers")
                 ]
+                if self.locked is not None:
+                    only = [m for m in foes if m.id == self.locked]
+                    if only and size(self.rel(only[0].ship.at)) < 12000:
+                        foes = only
+                    elif self.locked not in self.movers:
+                        self.locked = None
                 self.turrets = self._turret(s, c.guns[1], foes, "you", 0, ZERO, c.hurts)
 
     def lead(self, t, speed, at=ZERO, vel=None):
@@ -1711,6 +1718,14 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         best = [(size(self.rel(m.ship.at)), m.id) for m in self.movers.values()
                 if (self._foe(m) if foes else m.side != "you")]
         return min(best)[1] if best else None
+
+    def turret_lock(self):
+        """Your turrets keep to your target, while it's anywhere near; or, asked again, go for whoever's nearest. Whom
+        they're set on now (an id), or None."""
+        if not self.u.ship.guns[1]:
+            return None
+        self.locked = self.target if self.target is not None and self.locked != self.target else None
+        return self.locked
 
     def ahead_of_you(self):
         """The ship nearest the middle of the view, or None."""

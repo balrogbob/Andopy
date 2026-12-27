@@ -205,7 +205,9 @@ class Renderer:
             self._start(frame)
         lib.igSetCurrentContext(self.ctx)
         io = self.io
-        io.display_size = (frame.width, frame.height)
+        stage = getattr(self.view, "_vr", None)          # (in a headset there may be more beside it: vr.Stage.strip)
+        self.shown = frame.width, frame.height
+        io.display_size = (frame.width + (stage._strip if stage is not None else 0), frame.height)
         io.display_framebuffer_scale = (1.0, 1.0)
         io.delta_time = frame.dt if frame.dt > 0 else 1 / 60
         lib.aim_renderer_new_frame()
