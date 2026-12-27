@@ -19,7 +19,7 @@ import math
 import numpy as np
 
 from ..noise import rng_for
-from . import surfaces
+from . import faces, surfaces
 from .geo import Solid, place
 from .sculpt import Field
 
@@ -36,6 +36,7 @@ SKINS = [(0.93, 0.76, 0.66), (0.85, 0.65, 0.52), (0.72, 0.51, 0.38), (0.56, 0.38
          (0.30, 0.20, 0.15)]
 HAIRS = [(0.07, 0.06, 0.06), (0.16, 0.10, 0.07), (0.32, 0.20, 0.11), (0.55, 0.38, 0.18), (0.72, 0.60, 0.40),
          (0.42, 0.16, 0.08), (0.62, 0.62, 0.64)]
+IRISES = [(0.22, 0.12, 0.06), (0.16, 0.30, 0.48), (0.22, 0.36, 0.20), (0.34, 0.25, 0.12)]
 CLOTH = {
     "crew": ((0.24, 0.31, 0.42), (0.75, 0.46, 0.14)), "engineer": ((0.52, 0.33, 0.12), (0.20, 0.21, 0.24)),
     "officer": ((0.13, 0.16, 0.25), (0.78, 0.66, 0.36)), "guard": ((0.20, 0.22, 0.25), (0.45, 0.48, 0.52)),
@@ -427,114 +428,6 @@ def _foot(who, k, s, big=1.0):
     return f
 
 
-def _face(who, k, kind):
-    """A head's Field, and what to colour: (field, middle of the head)."""
-    rng, f, b = who.rng, Field(), AT["head"]
-    c = who.joints[b] + np.array([0.0, 0.110, 0.012]) * k
-    r = rng.uniform(-1, 1, 12)
-
-    def e(x, y, z):
-        return c + np.array([x, y, z]) * k
-
-    def s(x, y, z):
-        return np.array([x, y, z]) * k
-
-    f.cone(who.joints[AT["neck"]], who.joints[b] + s(0, 0.03, -0.004), 0.056 * k * who.neck, 0.052 * k * who.neck,
-           AT["neck"], 0.02 * k)
-    f.ball(e(0, 0.022, -0.014), s(0.076 + 0.002 * r[0], 0.090, 0.095), b, 0.03 * k)
-    f.ball(e(0, -0.022, 0.026), s(0.064 + 0.003 * r[1], 0.078, 0.062), b, 0.03 * k)
-    jaw = who.jaw
-    f.cone(e(-0.030 * jaw, -0.072, 0.030), e(0.030 * jaw, -0.072, 0.030), 0.030 * k, None, b, 0.030 * k)
-    f.ball(e(0, -0.094 - 0.002 * r[2], 0.060), s(0.020 * jaw, 0.016, 0.018), b, 0.024 * k)
-    for m in (1, -1):
-        f.ball(e(m * 0.044, -0.020 + 0.003 * r[3], 0.056), s(0.022, 0.018, 0.020), b, 0.024 * k)
-        f.cone(e(m * 0.010, 0.028, 0.083), e(m * 0.044, 0.030, 0.068), 0.0085 * k * who.brow, 0.007 * k, b, 0.014 * k)
-        f.cut_ball(e(m * 0.031, 0.006, 0.097), s(0.017, 0.0115, 0.018), 0.012 * k)
-        f.ball(e(m * 0.031, 0.006, 0.0705), 0.0172 * k, b, 0.006 * k)
-        f.cut_ball(e(m * 0.0312, 0.0050, 0.093), s(0.0128, 0.0043 + 0.0006 * r[4], 0.020), 0.0016 * k)
-        a = math.radians(14) * m
-        turn = np.array([[math.cos(a), 0, math.sin(a)], [0, 1, 0], [-math.sin(a), 0, math.cos(a)]])
-        f.ball(e(m * 0.080, 0.000, -0.012), s(0.0085, 0.031, 0.019), b, 0.006 * k, turn)
-        f.cut_ball(e(m * 0.0885, 0.002, -0.008), s(0.006, 0.018, 0.010), 0.006 * k, turn)
-    wide = 1.0 + 0.18 * r[5]
-    f.cone(e(0, 0.018, 0.084), e(0, -0.024, 0.103 + 0.004 * r[6]), 0.0085 * k, 0.0125 * k * wide, b, 0.014 * k)
-    for m in (1, -1):
-        f.ball(e(m * 0.0115 * wide, -0.030, 0.095), s(0.0085, 0.0075, 0.010), b, 0.006 * k)
-        f.cut_ball(e(m * 0.0062 * wide, -0.0385, 0.099), 0.0038 * k, 0.003 * k)
-    full = who.lips
-    f.cone(e(-0.025, -0.0610, 0.0780), e(0, -0.0575, 0.0900), 0.0036 * k * full, 0.0052 * k * full, b, 0.007 * k)
-    f.cone(e(0.025, -0.0610, 0.0780), e(0, -0.0575, 0.0900), 0.0036 * k * full, 0.0052 * k * full, b, 0.007 * k)
-    f.cone(e(-0.016, -0.0662, 0.0820), e(0.016, -0.0662, 0.0820), 0.0052 * k * full, None, b, 0.008 * k)
-    f.cut_ball(e(0, -0.0618, 0.0965), s(0.030, 0.0010, 0.012), 0.0020 * k)
-    return f, c
-
-
-def _eyes(who, c, k, colour, size=1.0, spots=None, glow=0.0):
-    s = Solid()
-    for x, y, z in spots or [(m * 0.031, 0.006, 0.0722) for m in (1, -1)]:
-        r = 0.0148 * k * size
-        p = c + np.array([x, y, z]) * k
-        way = np.array([x * 0.6, 0.0, 1.0]) if spots is None else np.array([x * 6, y * 3, 1.0])
-        way /= np.linalg.norm(way)
-        n = 18 if who.detail > 0.6 else 8
-        if spots is not None:
-            s.ball(r, ("glass" if glow == 0 else "lit", colour, glow or 0.02), p, n // 2, n)
-            continue
-        s.ball(r, ("composite", (0.80, 0.78, 0.76)), p, n // 2, n)
-        for rr, col, o in ((0.0076, tuple(0.4 * c for c in colour), 0.0003), (0.0068, colour, 0.0006),
-                           (0.0034, (0.015, 0.015, 0.02), 0.0009)):
-            d = math.sqrt(max(0.0, r * r - (rr * k)**2)) + o * k
-            s.disc(rr * k, ("rubber" if rr < 0.004 else "composite", col), p + way * d, way, n)
-    who.fix(s, "head")
-
-
-def _hair(who, c, k, style, colour):
-    if style == "none":
-        return
-    b, rng = AT["head"], who.rng
-    f = Field()
-    thick = {"buzz": 0.004, "short": 0.011, "swept": 0.016, "long": 0.014, "tail": 0.010, "bun": 0.010,
-             "crest": 0.004}[style]
-
-    def e(x, y, z):
-        return c + np.array([x, y, z]) * k
-
-    def s(x, y, z):
-        return np.array([x, y, z]) * k
-
-    f.ball(e(0, 0.024, -0.016), s(0.0775 + thick, 0.091 + thick, 0.096 + thick), b, 0.02 * k)
-    if style == "swept":
-        f.cone(e(-0.02, 0.105, 0.05), e(0.045, 0.110, -0.01), 0.026 * k, 0.03 * k, b, 0.03 * k)
-        f.cone(e(-0.045, 0.085, 0.045), e(0.01, 0.115, 0.03), 0.018 * k, 0.024 * k, b, 0.03 * k)
-    if style == "long":
-        for x in (-0.058, 0.058):
-            f.cone(e(x, 0.0, -0.035), e(x * 1.05, -0.155, -0.050), 0.034 * k, 0.024 * k, b, 0.04 * k)
-        f.cone(e(0, 0, -0.070), e(0, -0.17, -0.080), 0.050 * k, 0.034 * k, b, 0.04 * k, (1.3, 1, 0.7))
-    if style in ("tail", "bun"):
-        f.ball(e(0, 0.052, -0.115), 0.030 * k, b, 0.012 * k)
-    if style == "tail":
-        f.cone(e(0, 0.045, -0.125), e(0, -0.10, -0.135), 0.024 * k, 0.012 * k, b, 0.02 * k)
-    if style == "crest":
-        for i in range(7):
-            a = math.radians(-30 + i * 24)
-            f.cone(e(0, 0.02 + 0.09 * math.cos(a), -0.015 + 0.095 * math.sin(-a) * -1),
-                   e(0, 0.02 + 0.145 * math.cos(a), -0.02 + 0.14 * math.sin(a)), 0.013 * k, 0.005 * k, b, 0.01 * k)
-    # the face, and round the ears, are clear of it
-    f.cut_ball(e(0, -0.050, 0.108), s(0.074, 0.119 + 0.006 * rng.uniform(-1, 1), 0.075), 0.012 * k)
-    if style != "long":
-        for m in (1, -1):
-            f.cut_ball(e(m * 0.09, -0.028, 0.006), s(0.035, 0.040, 0.034), 0.010 * k)
-        f.cut_ball(e(0, -0.115, -0.03), s(0.12, 0.080, 0.12), 0.012 * k)
-    f.wrinkle(e(0, 0.03, -0.01), 0.3 * k, (0.75, 0.1, 0.65) if style != "swept" else (0.5, 0.2, -0.85), 95.0 / k,
-              0.0016 * k)
-    m = f.mesh(who.step * 0.62, keep=[(e(0, -0.20, 0), (0, 1, 0))])
-    if m:
-        m["bones"][:], m["weights"][:] = 0, 0
-        low = np.clip((c[1] - 0.09 * k - m["pos"][:, 1]) / (0.1 * k), 0, 1) * 0.55  # (what hangs follows its chest)
-        m["bones"][:, 0], m["bones"][:, 1], m["weights"][:, 0], m["weights"][:, 1] = b, AT["chest"], 1 - low, low
-    who.add(m, ("hair", colour))
-
-
 def _wrinkles(f, who, k, deep=0.0022):
     J = who.joints
     for s in (".l", ".r"):
@@ -554,10 +447,10 @@ def _human(who, masked=False):
     tall = float(rng.normal(1.68 if female else 1.79, 0.055))
     bulk = float(np.clip(rng.normal(0.93 if female else 1.03, 0.07), 0.82, 1.22)) * (1.06 if role == "guard" else 1.0)
     k = _skeleton(who, tall, 1.0, 0.92 if female else 1.0)
-    who.jaw, who.brow, who.neck, who.lips = (0.86, 0.8, 0.88, 1.12) if female else (1.08, 1.1, 1.08, 0.95)
     body = _body(who, k, bulk, 1.0, 0.90 if female else 1.0, 1.07 if female else 0.98)
-    skin = np.array(SKINS[int(rng.integers(len(SKINS)))]) * float(rng.uniform(0.95, 1.05))
-    hair = HAIRS[int(rng.choice(len(HAIRS), p=[0.26, 0.26, 0.16, 0.1, 0.06, 0.06, 0.10]))]
+    near = SKINS[int(rng.integers(len(SKINS)))]
+    skin = np.array(near) * float(rng.uniform(0.95, 1.05))
+    hair = HAIRS[int(rng.choice(len(HAIRS), p=[0.27, 0.27, 0.18, 0.12, 0.07, 0.07, 0.02]))]
     main, trim = (np.array(c) for c in CLOTH[role])
     if role in ("civilian", "trader") or masked:
         main = np.array([(0.42, 0.20, 0.18), (0.20, 0.32, 0.38), (0.46, 0.42, 0.34), (0.26, 0.24, 0.32),
@@ -567,44 +460,36 @@ def _human(who, masked=False):
     main, trim = tuple(main), tuple(trim)
     helmet = role == "suit" or (role == "guard" and rng.random() < 0.6) or (role == "pilot" and rng.random() < 0.45)
     # head
-    face, c = _face(who, k, "human")
-    m = face.mesh(who.step * (0.44 if who.detail > 0.6 else 0.7),
-                  keep=[(who.joints[AT["neck"]] - (0, 0.01 * k, 0), (0, 1, 0))], soft=0.03)
-    p = (m["pos"] - c) / k
-    tint = np.repeat(skin[None], len(p), 0)
-
-    def spot(at, r):
-        return np.exp(-(((p - at) / r)**2).sum(1))[:, None]
-
-    red = skin * (1.0, 0.72, 0.70)
-    for a in (-1, 1):
-        tint += (red - tint) * spot((a * 0.045, -0.025, 0.07), (0.026, 0.02, 0.05)) * 0.35
-        tint += (red - tint) * spot((a * 0.085, 0.0, -0.01), (0.02, 0.04, 0.03)) * 0.3
-        tint += (np.array(hair) * 0.8 - tint) * np.clip(
-            spot((a * 0.029, 0.0315 - 0.0, 0.085), (0.021, 0.0052, 0.05)) * 1.5, 0, 0.88)
-        tint += (skin * 0.45 - tint) * np.clip(spot((a * 0.031, 0.0125, 0.09), (0.016, 0.0022, 0.03)) * 1.2, 0, 0.6)
-    lip = skin * ((1.0, 0.58, 0.58) if female else (0.95, 0.74, 0.70))
-    tint += (lip - tint) * np.clip(spot((0, -0.0615, 0.092), (0.026, 0.0070, 0.03)) * 1.2, 0, 0.75)
-    beard = not female and rng.random() < 0.45
-    if beard:
-        on = np.clip(spot((0, -0.085, 0.04),
-                          (0.07, 0.035, 0.06)) * 1.6, 0, 1) * (p[:, 1:2] < -0.030) * (p[:, 2:] > -0.03)
-        on *= 1.0 - np.clip(spot((0, -0.0615, 0.092), (0.024, 0.0095, 0.03)) * 1.5, 0, 1)
-        tint += (np.array(hair) - tint) * on * float(rng.uniform(0.25, 0.75))
-    who.add(m, ("skin", tuple(skin)), np.clip(tint, 0, 1))
-    _eyes(who, c, k, [(0.20, 0.11, 0.05), (0.12, 0.25, 0.42), (0.18, 0.32, 0.18),
-                      (0.30, 0.22, 0.10)][int(rng.choice(4, p=[0.5, 0.2, 0.12, 0.18]))])
-    if role not in ("suit", "armour"):  # (those have it all covered)
-        style = str(
-            rng.choice(
-                ["long", "tail", "bun", "swept", "short"] if female else ["short", "swept", "buzz", "none", "short"]))
-        if helmet:
-            style = "buzz"
-        _hair(who, c, k, style, hair)
+    tone = SKINS.index(near) / (len(SKINS) - 1)
+    plan = faces.Plan(rng, female, None, float(np.clip((tone - 0.45) * 1.8 + rng.normal(0, 0.2), 0, 1)))
+    grey = plan.age > 0.62 and rng.random() < 0.7
+    if grey:
+        hair = tuple(np.array(HAIRS[-1]) * rng.uniform(0.8, 1.2))
+    elif tone > 0.45 and rng.random() < 0.85:
+        hair = HAIRS[int(rng.integers(2))]
+    if not female:
+        plan.beard = str(rng.choice(faces.BEARDS, p=[0.46, 0.20, 0.06, 0.08, 0.12, 0.08]))
+    style = str(rng.choice(["long", "tail", "bun", "bob", "swept", "short", "curly"], p=[
+        0.2, 0.18, 0.16, 0.16, 0.08, 0.1, 0.12]) if female else rng.choice(
+            ["short", "swept", "buzz", "none", "receding", "curly", "tail", "crest"], p=[
+                0.34, 0.18, 0.14, 0.08, 0.06, 0.12, 0.05, 0.03]))
+    if tone > 0.6 and style in ("long", "swept", "bob") and rng.random() < 0.6:
+        style = "afro" if female else "buzz"
+    iris = IRISES[int(rng.choice(4, p=[0.5, 0.2, 0.12, 0.18] if tone < 0.5 else [0.8, 0.02, 0.03, 0.15]))]
+    if role in ("suit", "armour"):  # (those have it all covered)
+        style = "none"
+    elif helmet:
+        style = "buzz"
+    if style in faces.DOWN:
+        plan.ear_out = 10.0  # (under it)
+    head = faces.build(who, plan, skin, hair, iris, k)
+    head.hairs(style)
+    c = head.c
     _clothes(who, body, k, main, trim, dark, skin, role, helmet, c, bulk)
     if masked:
         s = Solid()
-        s.lathe([(0.030, 0), (0.044, 0.006), (0.046, 0.03), (0.030, 0.045)], ("rubber", (0.16, 0.15, 0.14)), 20,
+        s.lathe([(0.030, 0), (0.044, 0.006), (0.046, 0.03), (0.030, 0.045), (0, 0.048)],
+                ("rubber", (0.16, 0.15, 0.14)), 20,
                 place(c + np.array([0, -0.058, 0.062]) * k, pitch=80, size=k))
         for a in (-1, 1):
             s.lathe([(0, -0.02), (0.021, -0.02), (0.021, 0.014), (0.017, 0.02), (0, 0.02)],
@@ -682,7 +567,8 @@ def _clothes(who, body, k, main, trim, dark, skin, role, helmet, c, bulk):
         n = J[AT["neck"]]
         f = Field().cone(n + (0, -0.05 * k, 0.004), J[AT["head"]] + (0, 0.0, 0.0), 0.080 * k, 0.062 * k, AT["neck"],
                          0.01)
-        who.add(f.mesh(step * 0.7, 0, [(n + (0, 0.018 * k, 0), (0, 1, 0.25)), (n + (0, 0.052 * k, 0), (0, -1, 0.25))]),
+        who.add(f.mesh(min(step * 0.7, 0.014), 0, [(n + (0, 0.018 * k, 0), (0, 1, 0.25)),
+                                                   (n + (0, 0.052 * k, 0), (0, -1, 0.25))]),
                 (cloth, trim if role != "guard" else dark))
     chest = Solid()
     cz = float(p[(np.abs(p[:, 0]) < 0.03) & (np.abs(p[:, 1] - J[2][1]) < 0.05)][:, 2].max()) if len(p) else 0.1
@@ -779,9 +665,10 @@ def _clothes(who, body, k, main, trim, dark, skin, role, helmet, c, bulk):
                        0.018 * k, AT["head"], 0.02 * k)
             f.cut_ball(c + np.array([0, -0.055, 0.125]) * k, np.array([0.075, 0.105, 0.10]) * k, 0.008 * k)
             f.cut_ball(c + np.array([0, -0.12, 0.0]) * k, np.array([0.07, 0.10, 0.12]) * k, 0.01 * k)
-            who.add(f.mesh(step * 0.8), ("composite", trim if role == "guard" else (0.80, 0.80, 0.78)))
+            who.add(f.mesh(min(step * 0.8, 0.012)), ("composite", trim if role == "guard" else (0.80, 0.80, 0.78)))
             v = Field().ball(c + np.array([0, 0.012, -0.012]) * k, np.array([0.091, 0.085, 0.121]) * k, AT["head"])
-            m = v.mesh(step * 0.8, 0, [(c + np.array([0, 0.048, 0]) * k, down), (c + np.array([0, -0.030, 0]) * k, up),
+            m = v.mesh(min(step * 0.8, 0.012), 0, [(c + np.array([0, 0.048, 0]) * k, down),
+                                                   (c + np.array([0, -0.030, 0]) * k, up),
                                        (c + np.array([0, 0, 0.030]) * k, (0, 0, 1))])
             who.add(m, ("glass", (0.10, 0.12, 0.14) if role == "guard" else (0.5, 0.35, 0.1)))
         who.fix(h, "head")
@@ -796,32 +683,24 @@ def _aumbrel(who):
     pale = np.array([(0.80, 0.82, 0.86), (0.72, 0.80, 0.82), (0.86, 0.80, 0.78),
                      (0.62, 0.66, 0.78)][int(rng.integers(4))])
     robe = [(0.80, 0.78, 0.72), (0.18, 0.26, 0.38), (0.45, 0.30, 0.42), (0.20, 0.36, 0.34)][int(rng.integers(4))]
-    gold, b, J, step = (0.86, 0.66, 0.30), AT["head"], who.joints, who.step
-    c = J[b] + np.array([0, 0.11, 0.0]) * k
+    gold, J, step = (0.86, 0.66, 0.30), who.joints, who.step
+    plan = faces.Plan(rng, bool(rng.random() < 0.5), float(rng.uniform(0.0, 0.5)))
+    plan.long, plan.wide, plan.tall = 1.0, plan.wide * 0.93, plan.tall * 1.04
+    plan.jaw, plan.point = plan.jaw * 0.80, 1.6
+    plan.big_eye, plan.dark_eye, plan.tilt, plan.eye_far = float(rng.uniform(1.25, 1.45)), True, 0.0036, 0.0312
+    plan.nose, plan.nose_wide, plan.bridge, plan.ridge = plan.nose * 0.72, 0.72, 0.0045, 0.0010
+    plan.mouth, plan.lips, plan.cheek = plan.mouth * 0.82, 0.62, plan.cheek + 0.0014
+    plan.point_ear, plan.ear, plan.neck, plan.freckles, plan.plump = float(rng.uniform(0.5, 1.1)), 1.02, 0.80, 0.0, 0.0
 
-    def e(x, y, z):
-        return c + np.array([x, y, z]) * k
+    def striped(p):
+        s = np.clip(np.sin(p[:, 2] * 90.0 + np.abs(p[:, 0]) * 40.0) * 2.0, 0, 1) * np.clip((p[:, 1] - 0.05) * 20, 0, 1)
+        return s[:, None] * 0.35, np.array([0.30, 0.42, 0.60])
+
+    faces.build(who, plan, pale, pale * 0.55, (0.03, 0.05, 0.10), k, over=striped)
 
     def s(x, y, z):
         return np.array([x, y, z]) * k
 
-    f = Field().cone(J[AT["neck"]] - s(0, 0.03, 0), J[b] + s(0, 0.03, 0), 0.040 * k, 0.036 * k, AT["neck"], 0.02)
-    f.ball(e(0, 0.03, -0.015), s(0.066, 0.085, 0.088), b, 0.03 * k)
-    f.cone(e(0, 0.045, -0.03), e(0, 0.125, -0.17), 0.064 * k, 0.026 * k, b, 0.05 * k)
-    f.cone(e(0, -0.015, 0.03), e(0, -0.085, 0.052), 0.046 * k, 0.016 * k, b, 0.03 * k)
-    for m in (1, -1):
-        f.cone(e(m * 0.012, 0.045, 0.078), e(m * 0.056, 0.058, 0.040), 0.008 * k, 0.006 * k, b, 0.014 * k)
-        f.cut_ball(e(m * 0.033, 0.018, 0.078), s(0.026, 0.017, 0.016), 0.01 * k)
-        f.cut_ball(e(m * 0.006, -0.032, 0.074), s(0.0022, 0.006, 0.006), 0.003 * k)
-        f.cone(e(m * 0.052, 0.09, -0.02), e(m * 0.03, 0.135, -0.15), 0.010 * k, 0.005 * k, b, 0.014 * k)
-    f.cone(e(0, 0.03, 0.072), e(0, -0.028, 0.076), 0.006 * k, 0.007 * k, b, 0.012 * k)
-    f.cut_ball(e(0, -0.058, 0.072), s(0.016, 0.0014, 0.01), 0.003 * k)
-    m = f.mesh(step * 0.5, keep=[(J[AT["neck"]] - s(0, 0.02, 0), (0, 1, 0))])
-    p = (m["pos"] - c) / k
-    stripe = np.clip(np.sin(p[:, 2] * 90.0 + np.abs(p[:, 0]) * 40.0) * 2.0, 0, 1) * np.clip((p[:, 1] - 0.05) * 20, 0, 1)
-    tint = pale * (1 - 0.35 * stripe[:, None]) + np.array([0.30, 0.42, 0.60]) * 0.35 * stripe[:, None]
-    who.add(m, ("skin", tuple(pale)), tint)
-    _eyes(who, c, k, (0.03, 0.05, 0.10), 1.45, [(m_ * 0.031, 0.016, 0.055) for m_ in (1, -1)])
     who.eyes = 2
     up, down = (0, 1, 0), (0, -1, 0)
     hip = J[0][1]
@@ -944,13 +823,16 @@ def _grown(who):
              e(m * 0.088, 0.215, 0.14)],
             np.array([0.006, 0.004, 0.003, 0.0015]) * k, look, 8)
     who.fix(o, "head")
-    m = f.mesh(step * 0.5, keep=[(J[AT["neck"]], (0, 1, 0))])
+    m = f.mesh(min(step * 0.5, 0.013), keep=[(J[AT["neck"]], (0, 1, 0))])  # (its jaws are thin)
     p = (m["pos"] - c) / k
     on = np.clip((p[:, 1] - 0.045) * 30, 0, 1)[:, None]
     who.add(m, look, shell * (1 - on * 0.6) + np.array(spot) * on * 0.6)
     glow = (0.95, 0.70, 0.12) if rng.random() < 0.5 else (0.4, 0.95, 0.3)
-    _eyes(who, c, k, glow, 1.0,
-          [(m_ * 0.038, 0.026, 0.072) for m_ in (1, -1)] + [(m_ * 0.060, 0.044, 0.050) for m_ in (1, -1)], 0.7)
+    o = Solid()
+    for x, y, z in ((0.038, 0.026, 0.072), (0.060, 0.044, 0.050)):
+        for m in (1, -1):
+            o.ball(0.0148 * k, ("lit", glow, 0.7), e(m * x, y, z), *((9, 18) if who.detail > 0.6 else (4, 8)))
+    who.fix(o, "head")
 
 
 def _cut(who):
@@ -1127,13 +1009,10 @@ def _engine(who):
 
 def _kept(who, k, look, dark, steel, glow):
     """A borg's head: the face it had, cast in pale alloy, and plates round the back of it."""
-    who.jaw, who.brow, who.neck, who.lips = 1.0, 0.9, 0.9, 1.0
-    face, c = _face(who, k, "human")
-    m = face.mesh(who.step * (0.44 if who.detail > 0.6 else 0.7),
-                  keep=[(who.joints[AT["neck"]] - (0, 0.01 * k, 0), (0, 1, 0))], soft=0.03)
     pale = np.array([(0.74, 0.74, 0.72), (0.66, 0.60, 0.50), (0.50, 0.53, 0.58)][int(who.rng.integers(3))])
-    who.add(m, ("paint", tuple(pale)), np.repeat(pale[None], len(m["pos"]), 0))
-    _eyes(who, c, k, (0.25, 0.85, 1.0), glow=2.0)
+    plan = faces.Plan(who.rng, bool(who.rng.random() < 0.5), 0.1)
+    plan.freckles, plan.neck = 0.0, 0.92
+    c = faces.build(who, plan, pale, iris=(0.25, 0.85, 1.0), k=k, metal=("paint", tuple(pale)), glow=2.0).c
     o, b = Solid(), place(c, size=k)
     o.ball(1.0, look, (0, 0.034, -0.030), 18, 28, (0.086, 0.088, 0.094), matrix=b)
     o.box((0.030, 0.012, 0.17), steel, 0.004, (0, 0.121, -0.022), (0.7, 0.9), matrix=b)

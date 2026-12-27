@@ -1035,6 +1035,10 @@ wrecks: `sc.take_in(sc.salvage())`, then `u.dock_work(ship, "scrap")` or `"rebui
 come for whoever's wanted (`u.crime(people, fine)`, `u.wanted(people)`, `sc.settle(people)`), and one with a pirate's ship
 in her clamps can be bribed: `sc.bribe(sc.police(), share)`.
 
+Ships can fly under water. Into the sea at up to 50 m/s does no harm (`deepspace.SPLASH`); faster costs shield and hull.
+Under water `ship.deep` is the depth in metres and `deepspace.sea_pace(depth)` the top speed: 50 m/s to 10 km down, 30 to
+20 km, 15 below. A ship can be set down on the bottom, but you can't step out there. Molten seas are deadly.
+
 The radar (`procibattle.radar`, drawn by `andopy_gui.maker.cosmos_radar`): `game.sc.contacts()` lists what it sees, nearest
 first, each with `stand` (`"foe"`, `"ally"`, `"neutral"`, `"yours"`, `"object"`), `name`, `far` and `at`. On the screen they
 have boxes: red, yellow, blue, green and white. `game.sc.ping()` does what holding H does: a minute of seeing 250 km.

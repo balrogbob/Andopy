@@ -548,6 +548,7 @@ A **space simulation** (play mode *Space simulation*, `andopy_gui.maker.cosmos_p
 What there is in such a galaxy (`andopy_gui.maker.cosmos_game`, over `procibattle.deepspace`, `universe`, `skirmish` and `outland`; a game of your own can be a subclass of its `Voyage`):
 
 - **Flight**: ships keep the speed they have, with six ways to push and flight assist to switch off. A radar and coloured boxes show who's about (red foes, yellow allies, blue neutral ships, green yours, white things); hold H to scan further. Planets grow as you come down to them, with no loading and no seam.
+- Seas to fly into: slowly does no harm, fast costs shield and hull, and the deeper a ship goes the slower she moves. She can stand on the bottom, too.
 - **Fleets and crews**: anything from an interceptor to a carrier, drones with jobs of their own, wings, formations and orders, crews and marines who learn and want their wages, boarding on foot, escape pods, and one page with all that's yours across the galaxy.
 - **Building**: stations, factories, yards, satellites, mines and gun platforms, research, hulls you draw yourself, prototypes (one of each class for each people), and a people of your own with systems, taxes, wars and allies.
 - **On the ground**: towns, wild animals to tame, ruins, caves, digging, bases to build, power armour, mechs light and heavy, tanks and builders, fire from orbit, craters, and a colossus that can be made into a base.

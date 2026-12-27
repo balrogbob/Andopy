@@ -345,15 +345,15 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         return self.land
 
     def _ground(self, body, way):
-        """(height, normal) under a ship."""
+        """(height, normal, the sea's height or None) under a ship. (What's molten can't be gone into.)"""
         i = self.sc.space.bodies.index(body) - 1
         if self.land is None or self.land.body != i:
-            return -1e9, way
+            return -1e9, way, None
         way = tuple(map(float, way))
-        high = self.land.high(way)
-        if self.land.sea is not None and self.land.sea is not False and self.land.ground.sea:
-            high = max(high, 0.0)
-        return high, self.land.slope(way, 3.0)
+        high, sea = self.land.high(way), 0.0 if self.land.sea else None
+        if sea is not None and self.land.ground.liquid == "lava":
+            high, sea = max(high, 0.0), None
+        return high, self.land.slope(way, 3.0), sea
 
     def _solid(self, p, q):
         m = self.pic.store.station(p.kind, p.looks, p.seed, 1.0)
@@ -362,11 +362,54 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         return m is not None and bool(m.made.holds(np.array([q], float), 2.0)[0])
 
     def under(self):
-        """The ground's height under your ship."""
+        """The height of what's under your ship: the ground, or the sea she's over."""
         s = self.sc.ship
         if s.body is None or self.land is None or self.land.body != self.sc.space.bodies.index(s.body) - 1:
             return 0.0
-        return self.land.high(s.body.inside(s.n))
+        high = self.land.high(s.body.inside(s.n))
+        return max(high, 0.0) if self.land.sea and s.height > -0.5 else high
+
+    def _stands(self, land, way):
+        """The height of what your parked ship stands on: the ground, or the sea if she's afloat."""
+        high = land.high(way)
+        return max(high, 0.0) if land.sea and not self.u.you.more.get("ship_deep") else high
+
+    def sea_over(self):
+        """How deep the water is where your ship's parked (metres)."""
+        kept = self.u.you.more.get("ship_way")
+        if not kept or self.land is None or not self.u.you.more.get("ship_deep"):
+            return 0.0
+        return max(0.0, -float(self.land.high(tuple(kept[2:]))))
+
+    def _clear_eye(self, at, E, up):
+        """A camera's place about your ship (at: hers): out of the ground, and on her side of the water."""
+        s, b = self.sc.ship, self.sc.ship.body
+        if b is None or self.land is None or self.land.body != self.sc.space.bodies.index(b) - 1:
+            return E
+        sea = self.land.sea and s.height > -0.5
+
+        def low(e):
+            """(the way up there, how much too low it is)."""
+            n, h = b.up(self.sc.space.move(at, e))
+            high = self.land.high(b.inside(n))
+            return n, max(high + 1.5, 1.3 if sea else -1e9) - h
+
+        n, short = low(E)
+        if short > 0:  # nearer to her, if that's out of it, and over what's left
+            best = E, n, short
+            for t in (0.85, 0.7, 0.55, 0.42, 0.32):
+                e = mul(E, t)
+                n, short = low(e)
+                if short < best[2]:
+                    best = e, n, short
+                if short <= 0.5:
+                    break
+            E = add(best[0], best[1], max(0.0, best[2]))
+        if self.land.sea and not sea:  # she's under water, and so is it
+            n, h = b.up(self.sc.space.move(at, E))
+            if h > -0.7 and self.land.high(b.inside(n)) < -2.5:
+                E = add(E, n, -0.7 - h)
+        return E
 
     def hull_of(self, c=None):
         c = c or self.u.ship
@@ -453,7 +496,11 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 way = self._pad(land, p)
             b = sc.space.bodies[body + 1]
             up = b.outside(way)
-            s.at = b.above(up, max(land.high(way), 0.0 if land.sea else -1e9) + self._tall())
+            if down:  # (come down on the bottom of the sea, or in the shallows)
+                u.you.more["ship_deep"] = bool(land.sea and land.high(way) < 0.0 and s.sea is not None)
+            elif p is not None:
+                u.you.more.pop("ship_deep", None)
+            s.at = b.above(up, self._stands(land, way) + self._tall())
             s.vel, s.spin, s.stride = ZERO, ZERO, 0.0
             s.sense()
             s.q = ds.facing(unit(sub(s.ahead, mul(up, dot(s.ahead, up))), cross(up, (0.3, 1.0, 0.2))), up)
@@ -478,6 +525,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         self.parked, self.mode, self.deck, self.house, self.talking = False, "fly", None, None, None
         ground = s.landed
         u.you.more.pop("ship_way", None)
+        u.you.more.pop("ship_deep", None)
         if sc.docked:
             sc.leave()
         sc.landed = ""
@@ -674,7 +722,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         if self.sc.ship.landed and kept and L is not None and self.pic.on is not None and L.body == kept[1]:
             way = tuple(kept[2:])
             b = self.sc.space.bodies[L.body + 1]
-            p = mul(way, L.R + max(L.high(way), 0.0 if L.sea else -1e9) + self._tall())
+            p = mul(way, L.R + self._stands(L, way) + self._tall())
             T, eye, scale = self.pic.on
             z = T[:3, :3].T @ np.array(self.sc.ship.ahead)
             y = np.array(b.inside(self.sc.ship.top))
@@ -690,6 +738,12 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         self.eye_at = b.above(b.outside(unit(eye)), size(eye) - self.land.R)
         return self.sc.space.look(self.sc.ship.at, self.eye_at), b.outside(ahead), b.outside(up)
 
+    @staticmethod
+    def _low(L, p, by):
+        """How near a planet's middle a camera can come at a place: over the ground, and the water if you are."""
+        high = L.high(unit(p))
+        return L.R + by + (max(high, 0.0) if L.sea and size(L.eye()) > L.R else high)
+
     def _behind(self, at, back):
         """A camera's place, so far from what it follows: nearer if there's a wall, and never in the ground."""
         L, far = self.land, size(back)
@@ -697,7 +751,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             k = L._city_hit(at, unit(back), far + 0.4) - 0.4
             back = mul(back, max(0.12, min(1.0, k / far)))
         p = add(at, back)
-        k = L.R + L.high(unit(p)) + 0.4
+        k = self._low(L, p, 0.4)
         return mul(unit(p), k) if size(p) < k else p
 
     def eye(self):
@@ -717,12 +771,12 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                     eye = self._behind(add(L.p, up, 1.4 * k), add(mul(aim, -6.6 * k - min(1.6, L.speed / 26)), up, 1.2))
                 elif L.mech["kind"] == "car":
                     p = add(add(L.p, up, 2.9), aim, -8.5 - 2.0 * min(1.0, L.speed / 70))
-                    k = L.R + L._under_car(unit(p)) + 0.6
+                    k = max(L.R + L._under_car(unit(p)) + 0.6, self._low(L, p, 0.6))
                     eye = mul(unit(p), k) if size(p) < k else p
                 else:
                     p = add(add(add(L.p, up, tall * (0.95 if tall > 5 else 1.35)), aim, -tall * 1.7 - 2.0), L.right(),
                             tall * 0.28)
-                    k = L.R + L.high(unit(p)) + 0.6
+                    k = self._low(L, p, 0.6)
                     eye = mul(unit(p), k) if size(p) < k else p
                 if self.shake > 0:
                     aim = unit(add(aim, [random.random() - 0.5 for _ in range(3)], 0.022 * self.shake))
@@ -742,7 +796,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                     p, k = self._behind(eye, add(add(mul(aim, -back), up, 0.35), L.right(), 0.55)), 0.0
                 else:
                     p = add(add(add(eye, up, 0.35), aim, -back), L.right(), 0.55)
-                    k = L.R + L.high(unit(p)) + 0.35
+                    k = self._low(L, p, 0.35)
                 eye = mul(unit(p), k) if size(p) < k else p
             if self.bob:
                 eye = add(eye, up, 0.025 * self.bob * math.sin(self.t * 9.0) if self.view == "eyes" else 0.0)
@@ -830,10 +884,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             ahead = add(add(mul(lz, math.cos(yaw) * c), lx, -math.sin(yaw) * c), ly, math.sin(pitch))
             top = add(mul(ly, math.cos(pitch)), add(mul(lz, math.cos(yaw)), lx, -math.sin(yaw)), -math.sin(pitch))
             E = add(mul(ahead, -back), top, high)
-            if s.body is not None and s.height < 4000:  # (over the ground)
-                low = s.height - self.under() + dot(E, s.n)
-                if low < 2.0:
-                    E = add(E, s.n, 2.0 - low)
+            if s.body is not None and s.height < 4000:  # (over the ground, and the water)
+                E = self._clear_eye(s.at, E, s.n)
             p = self.u.places.get(self.u.you.place)
             if self.parked and p is not None and p.dock and s.spec["size"] in "SM":  # inside the hangar
                 shape = skirmish.SHAPES[p.kind]
@@ -962,6 +1014,10 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             if rise > 0 or c.tap("space"):
                 self._dim(self._leave)
             elif c.tap("f", "u", "e") or "i" in self.hits:
+                if self.sea_over() > 2.5:
+                    self.say("Too deep to step out")
+                    self.sound("ui_error", 0.3)
+                    return
                 self._dim(self._out, "The lock")
             return
         if sc.manned:  # (the mouse is the gun's, and her keys are hers)
@@ -1101,6 +1157,10 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
     def get_out(self):
         """You leave your ship, out here: in a suit, or the captain's yacht."""
         self.sure = 0.0
+        if self.sc.ship.deep > 3.0:
+            self.say("Not under water: come up first")
+            self.sound("ui_error", 0.3)
+            return False
         if self.sc.bail():
             self.shut()
             return True
@@ -1903,6 +1963,13 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             elif k == "bump":
                 self.shake = 1.0
                 self.sound("bump", 0.5, 0.7)
+            elif k in ("splash", "surfaced"):
+                hard = e[1] > ds.SPLASH and k == "splash"
+                pic.splash(sc, e[1])
+                self.shake = max(self.shake, min(1.0, e[1] / 150.0) if k == "splash" else 0.15)
+                self.sound("splash", 0.6 if k == "splash" else 0.35, 0.6 if hard else 0.9)
+                if hard:
+                    self.note(f"Too fast into the water: {e[1]:.0f} m/s. Under {ds.SPLASH:.0f} does no harm", False)
             elif k == "engines":
                 t = sc.movers.get(e[1])
                 if e[1] == sc.target or t is not None and t.quarry == 0:
@@ -2395,7 +2462,15 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         if sc.space.wall:
             lines.append((f"{far_words(max(0.0, sc.space.wall - size(s.at)))} off the ground", 12 * k, DIM))
         elif s.body is not None and s.height < 5.0e6 or self.parked:
-            lines.append((f"{s.body.name}, {far_words(max(0.0, s.height - self.under()))} up", 12 * k, DIM))
+            under = max(0.0, s.height - self.under())
+            if s.deep:
+                lines.append((f"{far_words(s.deep)} deep, {far_words(under)} off the bottom", 12 * k, DIM))
+                lines.append((f"No faster than {ds.sea_pace(s.deep):.0f} m/s down here", 11 * k, DIM))
+            else:
+                over = "over the water" if s.sea is not None and s.below == s.sea and s.height < 3000 else "up"
+                lines.append((f"{s.body.name}, {far_words(under)} {over}", 12 * k, DIM))
+                if over != "up" and size(s.vel) > ds.SPLASH and s.height < 1200:
+                    lines.append((f"Go in under {ds.SPLASH:.0f} m/s", 12 * k, RED))
         if sc.suited:
             t = max(0, int(sc.air))
             lines.append((f"Air {t // 60}:{t % 60:02}", 16 * k, RED if t < 120 else GREEN))
@@ -2445,8 +2520,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             p = self.u.places.get(self.u.you.place)
             go, out = self.press("r", "R", "UP"), self.press("f", "F", "USE")
             big = p is not None and p.dock
+            leave = f"{out}: get out      " if self.sea_over() <= 2.5 else ""
             self.prompt(
-                dl, f"{go}: {'cast off' if big else 'take off'}      {out}: get out      "
+                dl, f"{go}: {'cast off' if big else 'take off'}      {leave}"
                 f"{self._ahead_words()}"
                 f"{self.press('tab', 'Tab', 'MENU')}: {'the market, jobs and yard' if p else 'pages'}", k)
             return

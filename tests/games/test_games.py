@@ -10744,6 +10744,104 @@ def test_voyage_on_the_ground():
         check(f"voyage: {name} drawn", a.std() > 6.0, a.std())
 
 
+def test_voyage_sea():
+    """A space game: the sea stays there however near you come, the camera's kept out of it and out of the ground, and
+    a ship can go in, down to the bottom, and out again."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import deepspace as ds, outland
+        game = g["game"]
+        yield
+        yield from _set_out(g, "pilot")
+        u, sc, s = game.u, game.sc, game.sc.ship
+        if game.parked:
+            game._leave()
+        sc.near, sc.trouble = [], 1e9
+        i, land = next((i, k) for i, k in ((i, outland.make_ground(u, u.you.system, i)) for i, p in
+                                           sorted(game.pic.planets.items()) if not p.gas) if k.sea and
+                       k.liquid != "lava")
+        b, r = sc.space.bodies[i + 1], np.random.default_rng(1)
+        d = r.normal(size=(3000, 3))
+        d /= np.linalg.norm(d, axis=1)[:, None]
+        high, sun = land.height(d), ds.unit(ds.sub(sc.space.bodies[0].at, b.at))
+        day = [k for k in range(3000) if ds.dot(b.outside(tuple(d[k])), sun) > 0.5]
+
+        def over(want):
+            return tuple(map(float, d[min(day, key=lambda k: abs(high[k] - want))]))
+
+        def put(way, up, pitch=-0.35, down=0.0):
+            s.at, s.landed, s.stride = b.above(b.outside(way), up), False, 0.0
+            s.sense()
+            s.vel = ds.mul(s.n, -down)
+            s.q = ds.facing(ds.add(ds.unit(ds.cross(s.n, (0.3, 1.0, 0.2))), s.n, pitch), s.n)
+
+        def camera():
+            n, h = b.up(sc.space.move(s.at, game.pic.E))
+            return h, h - game.land.high(b.inside(n))
+
+        deep, dry = over(-700.0), over(120.0)
+        for name, up in (("high", 90.0), ("low", 14.0)):
+            for k in range(200):
+                put(deep, up)
+                game.frame_begin(1 / 60)
+                yield
+                if k > 4 and game.pic.pv is not None and game.pic.pv.ready > 0.98:
+                    break
+                time.sleep(0.02)
+            put(deep, up)
+            yield f"sea_{name}"
+            pv = game.pic.pv  # (every patch of it that comes near is drawn with what's near)
+            some, off, far = pv.there
+            seen[name] = all(np.linalg.norm(p.origin / np.linalg.norm(p.origin) * land.R - p.origin) <= a
+                             for p, a in zip(some, far) if p.sea is not None)
+        eyes = []
+        for pitch in (0.0, 0.5, 1.2, -0.6):  # the nose up: the camera's low behind her
+            put(deep, 3.0, pitch)
+            game.frame_begin(1 / 60)
+            yield
+            eyes.append(camera()[0] > 0.9)
+            put(dry, float(land.height(np.array([dry]))[0]) + 5.0, pitch)
+            game.frame_begin(1 / 60)
+            yield
+            eyes.append(camera()[1] > 1.0)
+        seen["camera"] = eyes
+        sc.shield = sc.hull = 1.0
+        put(deep, 60.0, -0.9, 170.0)
+        for _ in range(60):
+            game.frame_begin(1 / 30)
+        yield "sea_under"
+        seen["in"] = s.deep > 5, sc.shield < 0.95, sc.hull > 0.9, s.speed < 55, camera()[0] < 0
+        floor = float(land.height(np.array([deep]))[0])
+        put(deep, floor + game._tall() + 1.0, 0.0, 2.0)
+        for _ in range(120):
+            s.vel = ds.mul(s.n, -2.0)
+            game.frame_begin(1 / 30)
+            if game.parked:
+                break
+        yield
+        yield "sea_floor"
+        seen["bed"] = game.parked, s.height < floor + 40, game.sea_over() > 600, bool(u.you.more.get("ship_deep"))
+        game.save()
+        game._leave()
+        put(deep, -25.0, 1.5, -30.0)
+        s.sense()
+        for _ in range(90):
+            s.vel = ds.mul(s.n, 30.0)
+            game.frame_begin(1 / 30)
+        yield
+        seen["out"] = s.height > 5, not s.deep, "ship_deep" not in u.you.more
+    _pictures(VOYAGE, play, "voyage", 6000, size=(480, 270))
+    check("voyage: the sea's there, near and far", seen["high"] and seen["low"], seen)
+    check("voyage: the camera's out of the water and the ground", all(seen["camera"]), seen["camera"])
+    check("voyage: into the sea, hurt but whole", all(seen["in"]), seen["in"])
+    check("voyage: she stands on the bottom", all(seen["bed"]), seen["bed"])
+    check("voyage: and comes out again", all(seen["out"]), seen["out"])
+    for name in ("sea_high", "sea_low"):
+        a = pngio.read_png(_voyage(name))[150:180, 40:440, :3].astype(float)
+        check(f"voyage: {name} is water, not sand", a[..., 2].mean() > a[..., 0].mean() + 25, a.mean((0, 1)))
+
+
 def test_voyage_mechs():
     """A space game: a drop from orbit in a heavy mech, both views of it, shots, blows and what's built."""
     seen, held = {}, set()
