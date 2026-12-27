@@ -10348,7 +10348,8 @@ def test_voyage_in_space():
         sc.ship.at = at
         sc.new_ship()
         s = sc.ship
-        sc.ambush(["interceptor"], 700.0)
+        for m in sc.ambush(["interceptor"], 700.0):
+            m.nerve = True  # (this one stays to the end: now and then a beaten crew leaves its ship, and that's no kill)
         for i in range(2400):
             foes = [m for m in sc.movers.values() if sc._foe(m)]
             if not foes:
