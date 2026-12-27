@@ -356,6 +356,15 @@ def png_size(path):
     return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
 
 
+def test_info_without_a_display(_out=None):
+    """andopy info says what isn't there, on a computer with no screen, and goes on."""
+    if not sys.platform.startswith("linux"):
+        return
+    r = cli("info", env={"DISPLAY": "", "WAYLAND_DISPLAY": ""}, timeout=300)
+    check("info: without a display", r.returncode == 0 and "OpenGL: not available" in r.stdout
+          and "headset: not available" in r.stdout and "Cython:" in r.stdout, r.stdout[-2000:])
+
+
 def test_games(out):
     for game in ("rts_skirmish", "fps_crypt", "rpg_village"):
         shot = os.path.join(out, game + ".png")
@@ -479,7 +488,7 @@ def main():
         failures.append("events/native")
     if not QUICK:
         out = tempfile.mkdtemp(prefix="andopy-pc-")
-        for t in (test_games, test_headset, test_maker, test_compile, test_bare_build):
+        for t in (test_info_without_a_display, test_games, test_headset, test_maker, test_compile, test_bare_build):
             try:
                 t(out)
             except Exception:

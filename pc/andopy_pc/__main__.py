@@ -93,10 +93,10 @@ def cmd_info(args):
         print("sound:", andopy_audio._lib._name)
     except Exception as e:
         print("sound: not available:", e)
-    from andopy_gui import vr
     try:
+        from andopy_gui import vr
         print("headset (OpenXR):", vr.runtime()[0])
-    except vr.XrError as e:
+    except Exception as e:
         print("headset: not available:", e)
     from andopy_pc import cython as cy
     mods = cy.compiled_shared()
