@@ -269,7 +269,7 @@ class Realms:
         if not r:
             return
         n = sum(self.accounts().values()) * dt / 60.0
-        self.you.money = max(0.0, self.you.money + n)
+        self._comes_in(n)
         r["income"] = r.get("income", 0.0) + n
         if self.you.money <= 0 and n < 0:  # (nobody fights for nothing)
             a = next((a for a in self.agents.values() if a.job == "fleet" and a.faction == "you" and

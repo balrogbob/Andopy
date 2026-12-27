@@ -145,6 +145,8 @@ class Pages(Reign, Drafts, Assets):
         pages += self._toil_pages() + self._world_pages() + self._flag_pages()
         pages += self._cyber_pages()
         pages = self._race_pages() if self.mode == "race" else pages + self._race_pages()
+        if self.mates is not None:
+            pages.append(("Friends", self.mates.page))
         if self.mode != "race":
             pages += [("Assets", self.page_assets), ("Fleet", self.page_fleet), ("Map", self.page_map),
                       ("Pack", self.page_pack), ("Log", self.page_log),
@@ -1106,6 +1108,10 @@ class Pages(Reign, Drafts, Assets):
                 if s.id == u.you.system:
                     dl.add_circle(at[s.id], 11 * k, hud.col((255, 255, 255)), 24, 1.5)
                 put(*at[s.id], 6 * k if s.seen else 4 * k, colour, s.name, ("system", s.id))
+            for n, (i, s, _) in enumerate(self.mates.marks() if self.mates is not None else ()):
+                x, y = at[s]
+                dl.add_circle_filled((x - 9 * k, y + (6 + 5 * n) * k), 3 * k, hud.col(self.mates.colour(i)))
+                hud.text(dl, (x + 9 * k, y + (5 + 11 * n) * k), self.mates.colour(i), self.mates.name(i), 10 * k)
         else:
             far = max(math.hypot(p.at[0], p.at[2]) for p in u.spots())
             far = max(far, max(math.hypot(b["at"][0], b["at"][2]) for b in u.system.bodies))
@@ -1130,6 +1136,11 @@ class Pages(Reign, Drafts, Assets):
                 spots.append((x, y, ("place", p.id)))
             for d in self.sc.signals():
                 put(*flat(d.at), 3 * k, (220, 160, 255), "", ("find", d.key))
+            for i, s, there in self.mates.marks() if self.mates is not None else ():
+                if s == u.you.system:
+                    x, y = flat(there)
+                    dl.add_circle_filled((x, y), 4 * k, hud.col(self.mates.colour(i)))
+                    hud.text(dl, (x + 7 * k, y + 2 * k), self.mates.colour(i), self.mates.name(i), 10 * k)
             at = flat(self.sc.ship.at)
             dl.add_triangle_filled((at[0], at[1] - 6 * k), (at[0] - 5 * k, at[1] + 5 * k),
                                    (at[0] + 5 * k, at[1] + 5 * k), hud.col((255, 255, 255)))

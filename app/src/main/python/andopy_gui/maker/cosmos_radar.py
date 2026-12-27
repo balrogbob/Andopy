@@ -10,10 +10,11 @@ from procibattle import deepspace as ds
 
 COLOURS = {
     "foe": (255, 92, 78), "ally": (246, 250, 84), "neutral": (110, 180, 255), "yours": (120, 240, 150),
+    "friend": (222, 140, 255),
     "object": (232, 238, 242)
 }
 GOLD, DIM = (255, 178, 44), (160, 182, 196)
-ORDER = ("foe", "ally", "yours", "neutral", "object")  # whose tag is written, where there's no room for all
+ORDER = ("foe", "friend", "ally", "yours", "neutral", "object")  # whose tag is written, where there's no room for all
 TAGS = 14
 SPOT = 7.0  # a box is never smaller
 
@@ -199,7 +200,7 @@ class Scope:
         (cx, cy), R = self._scope_place(f, k)
         flat, tall = 0.46, 0.5
         near = sc.radar_reach()
-        far = max([near] + [c.far for c in self.contacts if c.what == "ship" and c.stand != "yours"]) \
+        far = max([near] + [c.far for c in self.contacts if c.what == "ship" and c.stand not in ("yours", "friend")]) \
             if sc.pinged > 0 else near
         share = lambda d: min(1.0, math.log1p(d / 600.0) / math.log1p(far / 600.0))  # noqa: E731
         ring = lambda r: [(cx + math.sin(a) * R * r, cy - math.cos(a) * R * r * flat)  # noqa: E731

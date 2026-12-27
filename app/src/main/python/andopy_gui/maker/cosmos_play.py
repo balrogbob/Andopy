@@ -30,9 +30,12 @@ on_warp(game, system), on_grey(game, wave) as they come, on_world_lost(game), on
 on_grey_beaten(game), then on_prize(game) as the Prometheus is yours, and on_beam(game, class) as she beams a ship.
 Whatever else procibattle.universe notes comes to on_note(game, what, which), as all of these
 do. game.allow("racing", False) leaves a feature out from then on, and game.allow("racing") puts it back.
+
+Up to four can be in the one galaxy (maker/cosmos_company.py has what's shared). Everybody runs the hooks for what they
+did themselves, on their own device, and game.pay gives to them alone; game.company.friends says who else there is.
 """
 from andopy_gui import _platform, imgui, rumble
-from andopy_gui.maker import cosmos, cosmos_game, cosmos_tale, stages
+from andopy_gui.maker import cosmos, cosmos_company, cosmos_game, cosmos_tale, stages
 from procibattle import universe as U
 
 HOOKS = {
@@ -82,6 +85,8 @@ class _Helm(cosmos_game.Voyage):
         return kind
 
     def play(self, dt):
+        if self.mates is not None and (self.game.menu_open or self.game.over):
+            return  # (it goes on without your hands)
         if "escape" not in self.ctl.tapped:  # (that's the game's menu)
             super().play(dt)
 
@@ -111,6 +116,7 @@ class Voyages(stages.Stages):
         self.keys.lock_wanted = True
         self.u, self.ended, self.staying, self.was, self.heard = None, None, False, "play", []
         self.light = _platform.on_android()
+        self.company, self.deal, self._kept = None, None, False
         self.helm = _Helm(self)
         self.helm.speak = bool(self.st["talk"])
         look = self.project.data.get("look") or {}
@@ -140,17 +146,33 @@ class Voyages(stages.Stages):
         U.adjust(self.st["peoples"])
         helm, spec = self.helm, self.spec
         kept = self._resumed["state"] if self._resumed is not None else None
-        u = U.Universe.from_dict(kept["u"]) if kept is not None else cosmos.make(spec, self.st["peoples"])
-        helm.tale = cosmos_tale.Tale(cosmos.tale(spec, self.st) if spec["goal"] == "story" else None)
+        new, helm.mates, self.company = kept is None, None, None
+        if self.together and "u" in self.deal:
+            u, new = cosmos_company.universe(self.deal, self.party.seat(self.party.me), spec, self.st["peoples"])
+        elif kept is not None:
+            u = U.Universe.from_dict(kept["u"])
+        else:
+            u = cosmos.make(spec, self.st["peoples"])
+        kind = cosmos_tale.Tale
+        if self.together:  # (before there's a Scene: it asks who else is about)
+            self.company = helm.mates = cosmos_company.Company(self, self.deal)
+            self.company.begin(u, new)
+            kind = kind if self.company.hosting or self.company.race else cosmos_company.Followed
+        helm.tale = kind(cosmos.tale(spec, self.st) if spec["goal"] == "story" else None)
         helm.pic.detail = helm.pic.store.detail = helm.pic.view.detail = 0.5 if self.light else 1.0
-        start = None if kept is not None else "settler" if spec["begin"] == "foot" else "pilot"
+        start = None if not new else "settler" if spec["begin"] == "foot" else "pilot"
         yield from helm.lay_out(u, start)
         return u
 
     def begin(self, made, state):
         self.u, self.ended, self.staying = made, None, bool(state and state["staying"])
-        self.heard, made.heard = [], lambda what, which, n: self.heard.append((what, which))
+        self.heard, made.heard = [], self._note
         self.helm.arrive()
+
+    def _note(self, what, which, n):
+        self.heard.append((what, which))
+        if self.company is not None:
+            self.company.noted(what, which, n)
 
     def begun(self, spec):
         if spec["goal"] != "story" or spec["intro"]:
@@ -165,6 +187,8 @@ class Voyages(stages.Stages):
 
     def save(self):
         """(What was saved before you went boarding stays, till you're back or it's over.)"""
+        if self.together:
+            return self.company is not None and self.company.hosting and self.company.keep()
         if self.ended is None and self.u is not None and self.helm.committed:
             return False
         return super().save()
@@ -197,15 +221,21 @@ class Voyages(stages.Stages):
 
     def step(self, dt):
         helm = self.helm
-        if self.held or self.over:
+        if self.held or self.over and not self.together:
             return
         helm.frame_begin(dt)
         helm.bind()
-        you = self.u.you
-        you.more["played"] = you.more.get("played", 0.0) + dt
+        if self.company is not None:
+            self.company.step(dt)
+        else:
+            you = self.u.you
+            you.more["played"] = you.more.get("played", 0.0) + dt
         self._noted()
         self.scripts.call("on_update", self, dt)
-        if not self.staying and helm.state == "play" and helm.then is None:
+        if self.company is not None:
+            if not self.staying and not self.over and helm.state != "read" and self.company.settled():
+                self._end(self.company.over == "won")
+        elif not self.staying and helm.state == "play" and helm.then is None:
             self._settle()
 
     def _noted(self):
@@ -234,19 +264,25 @@ class Voyages(stages.Stages):
             return
         got, n = cosmos.progress(u, spec)
         took = cosmos.minutes(u)
-        if got >= n:
-            stars = cosmos.stars(spec, took)
+        if got >= n or spec["limit"] and took >= spec["limit"]:
+            self._end(got >= n)
+
+    def _end(self, won):
+        """That's the voyage."""
+        if won and not (self.company is not None and self.company.lost_to()):
+            stars = cosmos.stars(self.spec, cosmos.minutes(self.u))
             self.ended = "won"
             self.play("level_up", 0.7)
             rumble.play("success")
             self.scripts.call("on_voyage_won", self, stars)
             self.won(stars)
-        elif spec["limit"] and took >= spec["limit"]:
+        else:
             self.ended = "lost"
             self.play("fail", 0.6)
             self.scripts.call("on_lost", self)
-        if self.over:
-            self.save()
+        if self.helm.state != "play" and self.company is not None:
+            self.helm.shut()
+        self.save()
 
     def slain(self, by):
         """You've died aboard somebody else's ship: that voyage is over, and so is its save."""
@@ -314,6 +350,55 @@ class Voyages(stages.Stages):
 
     def stopped(self):
         self.helm.stop_sounds()
+        if self.company is not None:
+            self.company.end()
+            self.company = self.helm.mates = None
+
+    # ------------------------------------------------------------------ with friends (see maker/cosmos_company.py)
+    def kept_together(self):
+        """The last voyage with friends that this device hosted, or None."""
+        if self._kept is False:
+            slot = cosmos_company.slot_for(self)
+            d = slot.read() if slot is not None else None
+            self._kept = d if isinstance(d, dict) and "roll" in d else None
+        return self._kept
+
+    def party_more(self, im, choice, hosting):
+        if choice.get("stage") in self.party_stages():
+            cosmos_company.chosen(im, self, choice, hosting)
+
+    def party_set(self, choice, who):
+        people = self.party.room.people
+        return cosmos_company.settle(self, choice, [people[i].name for i in who])
+
+    def party_check(self, deal):
+        cosmos_company.checked(deal, self.list()[deal["stage"]], self.st["peoples"])
+
+    def party_go(self):
+        if self.party.time() > 1.0 and self.company is not None:
+            self.company.late()
+
+    def party_heard(self, who, msg):
+        if self.company is not None and type(msg) is dict:
+            self.company.heard(who, msg)
+
+    def party_left(self, who):
+        super().party_left(who)
+        if self.company is not None:
+            self.company.left(who)
+
+    def party_back(self, who):
+        if self.company is not None:
+            self.company.back(who)
+
+    def party_out(self, why):
+        super().party_out(why)
+        self.u, self.ended, self._kept = None, None, False
+        self.party.choice.pop("again", None)
+
+    def party_next(self, k):
+        self.party.choice["again"], self._kept = False, None
+        super().party_next(k)
 
     def finish(self):
         super().finish()
@@ -329,13 +414,23 @@ class Voyages(stages.Stages):
     def hud(self, f):
         helm, clear = self.helm, not self.menu_open and not self.over
         if clear and helm.state == "play":
-            helm.goal = "" if self.staying else cosmos.short(self.u, self.spec)
+            helm.goal = "" if self.staying else self._short()
             helm.hud(f)
             self.words(f, f.height * 0.3, 0.6)
         elif clear and helm.state == "menu" and self.was == "menu":
             helm.menu(f)
         elif clear and helm.state == "read":
             helm.read(f)
+
+    def _short(self):
+        """How it's going, in a few words."""
+        if self.company is None:
+            return cosmos.short(self.u, self.spec)
+        text = cosmos.short(self.u, self.spec, self.company.progress())
+        first = self.company.standings()[0] if self.company.race else None
+        if first and first[0] != self.company.me and self.spec["goal"] != "story":
+            text += f"  ({self.company.name(first[0])}: {first[1]:,})".replace(",", " ")
+        return text
 
     def lighter(self):
         changed, self.light = imgui.checkbox("Lighter picture (for a slower machine)", self.light)
@@ -345,29 +440,30 @@ class Voyages(stages.Stages):
         self.lighter()
 
     def menu_extras(self):
-        imgui.text_wrapped(cosmos.words(self.spec) + ". " + cosmos.short(self.u, self.spec))
+        imgui.text_wrapped(cosmos.words(self.spec) + ". " + self._short())
         if self.lighter():
             self.helm.pic.detail = self.helm.pic.view.detail = 0.5 if self.light else 1.0
 
     def ending(self, f):
         spec, won, took = self.spec, self.ended == "won", cosmos.minutes(self.u)
         said = f"{max(1, round(took))} minute{'s' * (round(took) > 1)}"
-        slain = self.ended == "slain"
+        slain, first = self.ended == "slain", self.company.lost_to() if self.company is not None else ""
         title = spec["end"]["title"] if won and spec["end"]["title"] else \
-            "That's that done" if won else "That's all" if slain else "Out of time"
+            "That's that done" if won else "That's all" if slain else \
+            f"{first} was there first" if first else "Out of time"
         self.centred(f, title + "###end", 420)
         if slain:
             imgui.text_wrapped(f"You fell aboard {self.helm.slain}, and nobody in there was going to carry you to a "
                                "harbour.")
         if won:
             stages.star_row(cosmos.stars(spec, took))
-        got, n = cosmos.progress(self.u, spec)
+        got, n = cosmos.progress(self.u, spec) if self.company is None else self.company.progress()
         imgui.text_wrapped(f"{cosmos.words(spec)}: " + (f"done in {said}." if won else
-                                                        f"{got:,} of {n:,}, and there it ends." if slain else
+                                                        f"{got:,} of {n:,}, and there it ends." if slain or first else
                                                         f"{got:,} of {n:,} when the {spec['limit']} minutes were up."))
         if won and cosmos.stars(spec, took) < 3:
             imgui.text_disabled(f"Three stars: within {cosmos.par(spec)} minutes.")
-        if won and imgui.button("Stay, and go where you like", (-1, 40 * self.pad.scale)):
+        if (won or first) and imgui.button("Stay, and go where you like", (-1, 40 * self.pad.scale)):
             self.ended, self.staying = None, True
             self.save()
         self.end_buttons(won)

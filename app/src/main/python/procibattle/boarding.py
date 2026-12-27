@@ -182,7 +182,7 @@ class Raids:
 
     def boardable(self, m):
         """Why your marines can't go over to a mover yet, "" if they can, or None if there's nothing to be had there."""
-        if m is None or m.craft or m.empty or m.host >= 0 or m.side == "you" or m.spec["size"] == "S" or \
+        if m is None or m.craft or m.empty or m.host >= 0 or m.kept or m.side == "you" or m.spec["size"] == "S" or \
                 self.suited or not self.u.allows("boarding") or m.side == "grey":  # (there's no way into theirs)
             return None
         if self.raid is not None:
@@ -200,7 +200,7 @@ class Raids:
     def board(self, m=None):
         """Pods away, to the target (or a mover): the Raid, or None."""
         m = m or self.movers.get(self.target)
-        if self.boardable(m) != "":
+        if self.boardable(m) != "" or self.u.shared is not None and not self.u.shared.take(m):
             return None
         men = [[c, h, strength(h) + 2 * (prototypes.gift(c.kind) == "boarders")]
                for c, h in sorted(self.marines(), key=lambda e: -strength(e[1]))]

@@ -403,7 +403,7 @@ class Workings:
             self.events.append(("raised", c.name, c.kind, self.rel(m.ship.at)))
         self.u.raised = None
         for m in list(self.movers.values()):
-            if m.empty or m.craft or m.host >= 0:
+            if m.empty or m.craft or m.host >= 0 or m.whose >= 0:
                 continue
             if m.kind == POCKET:
                 self._taxi(m)
@@ -422,6 +422,8 @@ class Workings:
         m.mode, m.goal = "park", h.at
         if far < m.long * 0.5 + h.long * 0.5 + 500:
             self.hulks.remove(h)
+            if self.u.shared is not None:
+                self.u.shared.put("took", h.id)
             m.rack = [(h.kind, h.style, h.seed)]
             a.plan["has"] = h.kind
             self.events.append(("taken in", m.name, h.kind, self.rel(h.at)))

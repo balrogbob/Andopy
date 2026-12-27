@@ -216,7 +216,7 @@ class Impostors:
 
     def _plant(self, p, ids):
         """Among a town's people, perhaps, one that isn't."""
-        some = [self.mobs[i] for i in ids if self.mobs[i].kind == "folk"]
+        some = [self.mobs[i] for i in ids if i in self.mobs and self.mobs[i].kind == "folk"]
         if some and self.u.impostor(p):
             m = self.rng.choice(some)
             m.look["wolf"] = self.u.wolf_waits(self.rng)

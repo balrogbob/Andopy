@@ -625,7 +625,7 @@ class Fleets:
         """Other people's carriers send out fighters when it comes to it."""
         flying = sum(m.lead > 0 and not m.agent for m in self.movers.values())
         for m in list(self.movers.values()):
-            if m.side == "you" or m.mode != "fight" or flying > 20 or m.ghost:
+            if m.side == "you" or m.mode != "fight" or flying > 20 or m.ghost or m.whose >= 0:
                 continue
             most = THEIRS.get(ds.base(m.kind), 0) if m.host < 0 and not m.fort else 0
             if prototypes.has(m.kind, "hangar"):

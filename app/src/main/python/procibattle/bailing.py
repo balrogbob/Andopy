@@ -254,6 +254,8 @@ class Bails:
         if not m.empty or size(m.last) > self.landing(m) and not anywhere:
             return None
         u = self.u
+        if u.shared is not None and not u.shared.take(m):
+            return None
         if m.whole is not None:
             c = m.whole
             c.order, c.system, c.place = "follow", u.you.system, ""
@@ -382,7 +384,7 @@ class Bails:
             f.at = self.space.move(f.at, mul(f.vel, dt))
             if f.left < 0:
                 self.floats.remove(f)
-        for m in [m for m in self.movers.values() if m.empty]:
+        for m in [m for m in self.movers.values() if m.empty and m.whose < 0]:
             m.empty = max(0.01, m.empty - dt)
             if m.empty <= 0.01 or size(m.last) > 9e4:
                 self.movers.pop(m.id)

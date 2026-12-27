@@ -51,6 +51,8 @@ class Tamer:
         """A wild one's given something. Whether it took it."""
         from .outland import spend
         s, u = m.species, self.u
+        if m.whose >= 0 and not self.shared.take(m):
+            return False
         if m.mode == "down" or not spend(u, {self.likes(s): 1}):
             from .outland import ITEMS
             self.events.append(("say", f"It'd like some {ITEMS[self.likes(s)][0].lower()}."))

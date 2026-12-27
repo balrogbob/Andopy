@@ -623,6 +623,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
     """See the module doc. size: how many systems."""
     _watched = 0.0
     heard = None  # a game's own: called with whatever's noted, (kind, key, how many)
+    shared = None  # the procibattle.convoy.Convoy, when friends are in it too
+    _public = False  # whether what's said is everybody's news
 
     def __init__(self, seed=0, size=14, name="Captain", start="league", plan=None):
         plan = {**PLAN, **(plan or {})}
@@ -950,7 +952,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
 
     def _place(self, s, kind, name, at, owner, body, **more):
         n = len(s.places)
-        while (i := f"{s.id}.{n}") in self.places:  # (one may have gone, or come from elsewhere)
+        tail = self.shared.tail if self.shared is not None else ""
+        while (i := f"{s.id}.{n}{tail}") in self.places:  # (one may have gone, or come from elsewhere)
             n += 1
         self.places[i] = Place(i, name, kind, s.id, tuple(at), owner, body, seed=self.rng.randrange(1, 9999), **more)
         s.places.append(i)
@@ -1128,8 +1131,22 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         out = [(math.dist(self.where(a), at), a) for a in self.agents.values() if a.system == s]
         return sorted([e for e in out if e[0] < reach], key=lambda e: e[0])
 
+    @property
+    def leads(self):
+        """Whether what goes on by itself in the galaxy goes on in this program (and isn't told by a friend's)."""
+        return self.shared is None or self.shared.hosting
+
+    def _comes_in(self, n):
+        """Money from what's everybody's: each has a share."""
+        if self.shared is not None:
+            n *= self.shared.share
+            self.shared.owe(n)
+        self.you.money = max(0.0, self.you.money + n)
+
     def say(self, text):
         self.news.append((self.time, text))
+        if self._public and self.shared is not None:
+            self.shared.tell(text)
         del self.news[:-120]
 
     def _know(self, i):
@@ -1160,15 +1177,21 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                 self._agents(due["think"])
                 due["think"] = 0.0
             if due["make"] >= 10.0:
+                self._public = self.leads
                 self._make(due["make"])
+                self._public = False
                 self._research(due["make"])
                 due["make"] = 0.0
             if due["crew"] >= 6.0:
-                self._crew()
+                if self.leads:
+                    self._crew()
                 due["crew"] = 0.0
             if due["politics"] >= 60.0:
-                self._politics()
-                self._rule(due["politics"])
+                if self.leads:
+                    self._public = True
+                    self._politics()
+                    self._rule(due["politics"])
+                    self._public = False
                 due["politics"] = 0.0
             self._watched += d
             if self._watched >= 5.0:
@@ -1180,9 +1203,12 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                 self._robots_step(self._watched)
                 self._holdings_step(self._watched)
                 self._docks_step(self._watched)
-                self._strongholds_step(self._watched)
-                self._arcology_step(self._watched)
-                self._hollow_step(self._watched)
+                if self.leads:
+                    self._public = True
+                    self._strongholds_step(self._watched)
+                    self._arcology_step(self._watched)
+                    self._hollow_step(self._watched)
+                    self._public = False
                 self._regrow()
                 self._watched = 0.0
             for j in [j for j in self.you.jobs if j.get("until") and self.time > j["until"]]:
@@ -1191,6 +1217,10 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
     def _make(self, dt):
         for p in self.places.values():
             if not p.room:
+                continue
+            if not self.leads:  # (all but what you've had laid down there yourself)
+                if p.slips:
+                    self._slips(p, dt)
                 continue
             for w in p.works:
                 takes, gives, long = WORKS[w[0]]
@@ -1208,6 +1238,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                     if w[2] == "you" and p.owner != "you":  # (at your own places the goods are yours)
                         self.you.money += max(40.0, gain * 1.5)
                         self.you.tally["works"] = self.you.tally.get("works", 0) + max(40.0, gain * 1.5)
+                    elif w[2][:1] == "#" and p.owner != "you" and self.shared is not None:  # (a friend's)
+                        self.shared.owe(max(40.0, gain * 1.5), w[2])
             size = p.size if p.kind == "town" else 1.2
             for g, n in EATS.items():
                 p.stock[g] = max(0.0, p.stock[g] - n * size * dt / 60.0)
@@ -1333,6 +1365,10 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         for a in list(self.agents.values()):
             if a.id not in self.agents or a.id in self.live and a.plan.get("busy"):
                 continue
+            if self.shared is not None:
+                if not self.shared.runs(a):
+                    continue
+                self._public = not a.own
             if a.to:
                 if self.time < a.t1:
                     continue
@@ -1357,7 +1393,10 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                 self._stay(a, dt)
                 continue
             getattr(self, "_job_" + a.job, self._job_wait)(a)
-        self._battles(dt)
+        if self.leads:
+            self._public = True
+            self._battles(dt)
+        self._public = False
 
     def _wait(self, a, s):
         a.plan["until"] = self.time + s

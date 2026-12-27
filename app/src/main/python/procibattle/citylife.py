@@ -312,7 +312,9 @@ class Townsfolk:
         self._stood[key] = u.time
         if gone or not nooks or not den and r.random() > (0.55 if c.kind == "den" else 0.3):
             return
-        self.gangers(c.gang, w.c.spot(c, r.choice(nooks)), r.randrange(5, 8) if den else r.randrange(2, 5), key, r)
+        with self._of(key, lambda: key in self._stood):
+            n = r.randrange(5, 8) if den else r.randrange(2, 5)
+            self.gangers(c.gang, w.c.spot(c, r.choice(nooks)), n, key, r)
 
     def gangers(self, gang, at, n, key, r=None, fight=False):
         """So many of a gang's, about a place. Gives their mobs."""

@@ -161,9 +161,10 @@ def minutes(u):
     return u.you.more.get("played", 0.0) / 60
 
 
-def short(u, spec):
-    """How it's going, in a few words, for a corner of the screen ("" for a story: its step is there already)."""
-    got, n = progress(u, spec)
+def short(u, spec, done=None):
+    """How it's going, in a few words, for a corner of the screen ("" for a story: its step is there already).
+    done: what progress() gives, if it's friends' together."""
+    got, n = done or progress(u, spec)
     left = f", {max(0, int(spec['limit'] - minutes(u) + 0.99))} min left" if spec["limit"] else ""
     if spec["goal"] in ("story", "free"):
         return left[2:].capitalize()

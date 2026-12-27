@@ -199,6 +199,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             keys += [("person", people.made(f.people, f.make), f.role, f.seed % 9, 0.2) for f in game.deck.folk]
         if game.mode == "foot" or here is not None and here.kind == "town":
             keys += self._town_keys(game)
+        if game.mates is not None:
+            keys += game.mates.wanted()
         return list(dict.fromkeys(keys))
 
     def _town_keys(self, game):
@@ -652,6 +654,10 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         shade = None
         for p in self._space_places(sc):
             self._station(sc, p, game)
+        if sc.docked and game.mates is not None and game.mode not in ("raid", "race"):
+            p = game.u.places.get(game.u.you.place)
+            if p is not None and p.dock and p.kind in skirmish.SHAPES:
+                self._ships_in(game, p)
         if flying or game.mode == "foot":
             for m in sc.movers.values():
                 if m.fort:
@@ -1146,6 +1152,9 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         if m is not None and land.cave is None and (not land.riding or land.mount is not None):
             d = tuple(k["way"])
             self.outs.append((m.things["body"], stand(mul(d, land.R + land.high(d)))))
+        if land.cave is None and game.mates is not None:
+            for way, who in game.mates.ships_down(land):
+                self._ship_stands(land, way, who, stand, eye)
         if land.cave is None:
             self._works_stand(game, land, stand, eye)
         if game.mode == "foot":
@@ -1349,6 +1358,42 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
                 self.outs.append((h.things["body"], M @ np.asarray(m.made.hand(pose, "r"), float)))
         return m, pose
 
+    def _style(self, who):
+        """How a friend's ship is built and painted."""
+        return str(who.look.get("style", "league")), int(who.look.get("paint", 1))
+
+    def _stood(self, who):
+        """How high a friend's ship's middle is over what it stands on."""
+        m = self.store.ship(who.kind, *self._style(who), 1.0)
+        foot = getattr(getattr(m, "made", None), "foot", None)
+        return -float(foot) + 0.02 if foot else spec_of(who.kind)["long"] * 0.13 + 0.8
+
+    def _ship_stands(self, land, way, who, stand, eye):
+        """A friend's ship, on the ground."""
+        p = mul(way, land.R + max(land.high(way), 0.0 if land.sea else -1e9) + self._stood(who))
+        far = float(np.linalg.norm(np.asarray(p) - eye))
+        if far < spec_of(who.kind)["long"] * 60:
+            self.ship_at(who.kind, *self._style(who), stand(p), far, 0.0, gear=True, glow=False)
+
+    def _ships_in(self, game, p):
+        """Friends' ships in the harbour you're docked at."""
+        sc, shape, mine = game.sc, skirmish.SHAPES[p.kind], game.mates.me
+        taken = {game._berth(p, mine)} if sc.ship.spec["size"] in "SM" else set()
+        for seat, who in game.mates.berthed(p):
+            long = spec_of(who.kind)["long"]
+            if spec_of(who.kind)["size"] in "SM":
+                n = game._berth(p, seat)
+                if n in taken:  # (there's no more room to show it)
+                    continue
+                taken.add(n)
+                x, y, z, _ = shape["pads"][n]
+                at = x, y + self._stood(who), z
+            else:
+                side, on = game._quay(seat)
+                at = side * (shape["arms"] + long * (0.3 + on) + 60.0), 0.0, shape["mouth"] * 0.4
+            q = sub(sc.rel(sc.spot(p, at)), self.E)
+            self.ship_at(who.kind, *self._style(who), matrix(sc.turned(p), q), size(q), 0.0, gear=True, glow=False)
+
     def _mob(self, land, m, stand, eye):
         far = float(np.linalg.norm(np.asarray(m.p) - eye))
         if m.kind == "mech":
@@ -1367,12 +1412,24 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             row = q.things["body"], M, pose
             self.outs.append(row + ({"burn": burn}, ) if burn else row)
             return
-        look = dict(m.look, seed=m.seed)
+        look = dict(m.look, seed=m.look.get("seed", m.seed) if m.friend else m.seed)
+        if m.friend and "people" not in look:  # (they haven't said yet)
+            return
+        if m.friend and m.look["what"]:  # (a friend, on a skiff or on a beast's back)
+            what = m.look["what"]
+            q = self.store.afield("skiff") if what == "skiff" else None
+            if q is not None:
+                S = stand(add(m.p, up, 0.25), m.way)
+                self.outs.append((q.things["body"], S))
+                self.glow.dot((S @ np.array([0, 0.2, 0, 1.0]))[:3], 0.9, (0.15, 0.3, 0.45))
+                M = S @ place((0, 0.18, -0.2))
+            self.person(look, M, "sit", self.time, far)
+            return
         if m.kind == "warden":
             M[:3, :3] *= 1.15
         clip = "down" if m.mode == "down" else m.clip
         self.person(look, M, clip, m.down if clip == "down" else self.time + m.seed, far, m.speed or None,
-                    tool="rifle" if m.kind in ("raider", "warden", "wolf") or m.kind in (
+                    tool="rifle" if m.kind in ("raider", "warden", "wolf") or m.friend or m.kind in (
                         "ganger", "police") and m.mode in ("fight", "down") else None, burn=burn)
 
     def _you(self, game, land, stand):
@@ -1495,6 +1552,10 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         self._arc_home(game, B, eye)
         if game.house:
             self._city_home(game, B)
+        for look, at, yaw, clip, speed, pitch in game.mates.figures() if game.mates is not None else ():
+            far = math.dist(at, eye)
+            if far > 0.45:
+                self.person(look, B @ turn_y(yaw, at), clip, self.time + 0.7, far, speed or None)
         d = game.deck
         if game.view != "eyes":
             clip = "run" if d.speed > 3.5 else "walk" if d.speed > 0.4 else "idle"

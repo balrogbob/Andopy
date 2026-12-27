@@ -99,7 +99,7 @@ class Tale:
             more["good"] = which
         j = u.add_job(s["title"], text, "tale", (what, key, n), s.get("pay", 0), owner=u.system.owner or "league",
                       tale=True, **more)
-        t["job"] = j["id"]
+        t["job"], t["where"] = j["id"], words["place"]
         game.tale_said(s.get("who", ""), s.get("say", "").replace("{place}", words["place"]), s)
 
     @staticmethod

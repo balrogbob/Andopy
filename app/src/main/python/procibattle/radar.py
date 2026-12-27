@@ -1,7 +1,8 @@
 """What a ship's radar makes of all that's round it, for procibattle.skirmish. Standard library only.
 
     for c in sc.contacts():                 # nearest first
-        c.stand, c.name, c.at, c.far        # "foe", "ally", "neutral", "yours" or "object"; metres from you
+        c.stand, c.name, c.at, c.far        # "foe", "ally", "neutral", "yours", "friend" (somebody who plays with
+                                            # you) or "object"; metres from you
     sc.radar_reach()                        # how far it sees by itself, metres
     sc.ping()                               # a scan's done: for a minute it sees everything in the system within PING
 
@@ -17,7 +18,7 @@ SUIT = 3000.0  # what a helmet makes out
 PING = 250000.0  # what a scan reaches
 MINUTE = 60.0  # how long what it found is shown
 PEACEFUL = ("trade", "mine", "salvage")
-STANDS = ("foe", "ally", "neutral", "yours", "object")
+STANDS = ("foe", "ally", "neutral", "yours", "friend", "object")
 
 
 @dataclass
@@ -60,7 +61,7 @@ class Radar:
     def stand_of(self, m):
         """What a mover is to you."""
         if m.side == "you":
-            return "yours"
+            return "friend" if m.friend else "yours"
         if m.empty:
             return "object"
         if self._foe(m):

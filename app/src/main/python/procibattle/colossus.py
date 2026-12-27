@@ -203,7 +203,7 @@ class Strides:
             if self.swings[i] > 9.0 or i and i not in self.movers:
                 del self.swings[i]
         for m in list(self.movers.values()):
-            if m.host < 0 and stands(m.kind) and not m.empty:
+            if m.host < 0 and m.whose < 0 and stands(m.kind) and not m.empty:
                 if m.mode == "fight" and m.id in self.movers:
                     self.fist(m.id, self.style_of(m)[0] if not m.craft else self.u.craft(m.craft).style)
                 if m.hull < m.spec["hull"] and self._grows(m):
