@@ -114,6 +114,12 @@ def test_openxr():
     check("no headset: no stage", vr.start(view) is None and "isn't connected" in vr.why, vr.why)
     check("nothing's left of it", lib.fake_left() == 0)
     lib.fake_no_headset(0)
+    lib.fake_no_pictures(1)
+    check("no pictures: whose fault, and with which OpenGL", vr.start(view) is None and all(
+        t in vr.why for t in ("xrEnumerateSwapchainImages: ", "Fake runtime", "wants OpenGL 4.3", "Mesa")), vr.why)
+    print(vr.why)
+    check("nothing's left of that", lib.fake_left() == 0)
+    lib.fake_no_pictures(0)
     os.environ["ANDOPY_VR"] = "1"
     seen, hand = [], "/user/hand/%s/input/%s"
 

@@ -241,6 +241,45 @@ static int find_context(void) {
 #endif
 }
 
+/* A function of OpenGL 1.1's (or ES's), by name. */
+static void* gl_symbol(const char* name) {
+#ifdef _WIN32
+    return symbol(open_library("opengl32.dll"), name);
+#elif defined(__ANDROID__)
+    return symbol(open_library("libGLESv3.so"), name);
+#else
+    void* lib = open_library("libGL.so.1");
+    return symbol(lib ? lib : g_egl_lib, name);
+#endif
+}
+
+#ifdef _WIN32
+#define GL_CALL WINAPI
+#else
+#define GL_CALL
+#endif
+
+static XrVersion g_least;  /* the OpenGL the runtime asks for */
+
+/* Says why a session didn't start, with what the player would be asked next: whose runtime, and which OpenGL. */
+static int fail_start(const char* what, XrResult r) {
+    fail(what, r);
+    const char* (GL_CALL* text)(unsigned) = (const char* (GL_CALL*)(unsigned))gl_symbol("glGetString");
+    const char* version = text ? text(0x1F02) : NULL;   /* GL_VERSION, GL_RENDERER */
+    const char* card = text ? text(0x1F01) : NULL;
+    size_t n = strlen(g_error);
+    snprintf(g_error + n, sizeof g_error - n, " (%.80s; it wants OpenGL %d.%d; this is %.80s on %.80s)",
+             g_runtime[0] ? g_runtime : "unknown runtime", (int)XR_VERSION_MAJOR(g_least),
+             (int)XR_VERSION_MINOR(g_least), version ? version : "?", card ? card : "?");
+    return -1;
+}
+
+/* Forgets errors of the program's own, which a runtime might take for its. */
+static void clear_errors(void) {
+    unsigned (GL_CALL* error)(void) = (unsigned (GL_CALL*)(void))gl_symbol("glGetError");
+    for (int i = 0; error && i < 16 && error(); i++) {}
+}
+
 /* Some runtimes leave their own context current, or none. */
 static void keep_context(void) {
 #ifdef _WIN32
@@ -590,14 +629,18 @@ static int chain(int e, int64_t format, XrSwapchainUsageFlags use, int foveation
         r = xr.CreateSwapchain(g_session, &c, &g_chain[e]);
     }
     keep_context();
-    if (XR_FAILED(r)) return fail("xrCreateSwapchain", r);
+    if (XR_FAILED(r)) return fail_start("xrCreateSwapchain", r);
     GlImage images[MAX_IMAGES];
     memset(images, 0, sizeof images);
     for (int i = 0; i < MAX_IMAGES; i++)
         images[i].type = g_has_gles ? XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR : XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_KHR;
-    r = xr.EnumerateSwapchainImages(g_chain[e], MAX_IMAGES, &g_count[e], (XrSwapchainImageBaseHeader*)images);
+    clear_errors();
+    r = xr.EnumerateSwapchainImages(g_chain[e], 0, &g_count[e], NULL);
+    if (XR_SUCCEEDED(r) && g_count[e] > MAX_IMAGES) r = XR_ERROR_SIZE_INSUFFICIENT;
+    if (XR_SUCCEEDED(r))
+        r = xr.EnumerateSwapchainImages(g_chain[e], g_count[e], &g_count[e], (XrSwapchainImageBaseHeader*)images);
     keep_context();
-    if (XR_FAILED(r)) return fail("xrEnumerateSwapchainImages", r);
+    if (XR_FAILED(r)) return fail_start("xrEnumerateSwapchainImages", r);
     for (uint32_t i = 0; i < g_count[e]; i++) g_images[e][i] = images[i].image;
     g_taken[e] = g_drawn[e] = 0;
     return 0;
@@ -615,8 +658,10 @@ AXR_API int axr_start(float scale, int foveation, int warp) {
     if (needs) {  /* (it has to be asked, whatever it says) */
         GlNeeds got = { g_has_gles ? XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_ES_KHR
                                    : XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_KHR };
-        needs(g_instance, g_system, &got);
+        g_least = 0;
+        if (XR_SUCCEEDED(needs(g_instance, g_system, &got))) g_least = got.least;
     }
+    clear_errors();
     BindWgl wgl = { XR_TYPE_GRAPHICS_BINDING_OPENGL_WIN32_KHR, NULL, g_gl.draw, g_gl.context };
     BindGlx glx = { XR_TYPE_GRAPHICS_BINDING_OPENGL_XLIB_KHR, NULL, g_gl.display, g_gl.visual, g_gl.config,
                     (unsigned long)(uintptr_t)g_gl.draw, g_gl.context };
@@ -633,7 +678,7 @@ AXR_API int axr_start(float scale, int foveation, int warp) {
     keep_context();
     if (XR_FAILED(r)) {
         g_session = XR_NULL_HANDLE;
-        return fail("xrCreateSession", r);
+        return fail_start("xrCreateSession", r);
     }
     g_running = g_begun = g_focus = g_over = 0;
     if (!space(XR_REFERENCE_SPACE_TYPE_LOCAL, &g_local)) return fail("no LOCAL space", 0);

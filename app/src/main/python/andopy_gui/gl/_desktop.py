@@ -78,12 +78,13 @@ def _on_glfw_error(code, desc):
 
 def _attempts():
     want = os.environ.get("ANDOPY_GL_API", "").strip().lower()
-    gl_compat = ("gl", 3, 3)
+    # 3.3 will do for drawing, but headsets' programs want 4.x, and some drivers give just what they're asked for
+    gl_compat = [("gl", 4, 6), ("gl", 4, 5), ("gl", 4, 3), ("gl", 3, 3)]
     core = ("core", 4, 1) if sys.platform == "darwin" else ("core", 3, 3)
     es = ("es", 3, 0)
-    order = {"gl": [gl_compat, core, es], "core": [core, es], "es": [es, gl_compat, core]}.get(want)
+    order = {"gl": [*gl_compat, core, es], "core": [core, es], "es": [es, *gl_compat, core]}.get(want)
     if order is None:
-        order = [core, ("core", 3, 2)] if sys.platform == "darwin" else [gl_compat, core, es]
+        order = [core, ("core", 3, 2)] if sys.platform == "darwin" else [*gl_compat, core, es]
     return order
 
 

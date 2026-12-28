@@ -15,6 +15,8 @@
 enum { CHAINS = 6, IMAGES = 3, PATHS = 200, ACTIONS = 16 };
 
 typedef struct { XrStructureType type; void* next; uint32_t image; } GlImage;
+static int g_no_pictures;
+OUT void fake_no_pictures(int on) { g_no_pictures = on; }
 
 static char g_wrong[4000], g_paths[PATHS][XR_MAX_PATH_LENGTH];
 static int g_path_count, g_known_profile[8], g_profiles;
@@ -147,7 +149,10 @@ static XrResult XRAPI_CALL f_GetSystemProperties(XrInstance i, XrSystemId s, XrS
     return XR_SUCCESS;
 }
 static XrResult XRAPI_CALL f_GetOpenGLGraphicsRequirementsKHR(XrInstance i, XrSystemId s, void* n) {
-    (void)i, (void)s, (void)n;
+    (void)i, (void)s;
+    typedef struct { XrStructureType type; void* next; XrVersion least, most; } Needs;
+    ((Needs*)n)->least = XR_MAKE_VERSION(4, 3, 0);
+    ((Needs*)n)->most = XR_MAKE_VERSION(5, 0, 0);
     g_asked_needs = 1;
     return XR_SUCCESS;
 }
@@ -348,6 +353,8 @@ static XrResult XRAPI_CALL f_DestroySwapchain(XrSwapchain s) {
 static XrResult XRAPI_CALL f_EnumerateSwapchainImages(XrSwapchain s, uint32_t cap, uint32_t* n,
                                                      XrSwapchainImageBaseHeader* b) {
     GlImage* g = (GlImage*)b;
+    NEED(!cap || cap >= IMAGES, "there wasn't room for the pictures");
+    if (g_no_pictures && cap) return XR_ERROR_RUNTIME_FAILURE;
     *n = IMAGES;
     for (uint32_t i = 0; i < cap && i < IMAGES; i++) {
         TYPE(&g[i], (XrStructureType)1000023004);  /* ..._SWAPCHAIN_IMAGE_OPENGL_KHR */
